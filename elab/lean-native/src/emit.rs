@@ -1657,8 +1657,7 @@ thread_local! {
     static MSGS: std::cell::RefCell<Vec<(String, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The LLVM symbol of a function's code (named by its Lean name, for profiles), its interpreter entry (`#entry`) or a
-/// slot's stub (`#stub`).
+/// The LLVM symbol of a function's code (named by its Lean name, for profiles) or a slot's stub (`#stub`).
 /// The symbol of a function called directly: of a function the library's modules share ([`Layout::exported`]), its
 /// name with `%` and `@` escaped (a linker reads `@` in a global symbol's name as its version), else its own.
 fn direct_symbol(name: &str, layout: &Layout) -> String {
@@ -1956,21 +1955,32 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         for (g, bytes) in MSGS.with(|m| std::mem::take(&mut *m.borrow_mut())) {
             let _ = writeln!(out, "{g} = private unnamed_addr constant [{} x i8] c\"{}\"", bytes.len(), bytes_lit(&bytes));
         }
-        // The interpreter's entry.
-        let loads: Vec<String> = (0..nparams).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
-        let _ = writeln!(out, "define internal i64 {}(ptr %ctx, ptr %args){section} {{\n{}\n  %r = call tailcc i64 {sym}(ptr %ctx{}{})\n  ret i64 %r\n}}\n", symbol_of(&sym_name, "#entry"),
-            loads.join("\n"), if params.is_empty() { "" } else { ", " }, params.join(", "));
         funs.push((sym_name, sym, off, head.params.len(), head.name));
     }
-    // Stubs: a slot's callee through the runtime.
+    // The interpreter's entries, one for each arity: the context, the function's code and a pointer to the arguments.
+    let arities: std::collections::BTreeSet<usize> = funs.iter().map(|f| f.3).collect();
+    for n in arities {
+        let loads: Vec<String> = (0..n).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
+        let args: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
+        let _ = writeln!(out, "define private i64 @entry.{n}(ptr %ctx, ptr %f, ptr %args) {{\n{}\n  %r = call tailcc i64 %f(ptr %ctx{args})\n  ret i64 %r\n}}\n", loads.join("\n"));
+    }
+    // Stubs: a slot's callee through the runtime. Each slot's stub passes its slot and callee name to the module's
+    // stub of its arity.
+    let mut arities = std::collections::BTreeSet::new();
     for (k, s) in slots.slots.iter().enumerate() {
         let Some(n) = s.arity else { continue };
-        let params: Vec<String> = (0..n).map(|i| format!("i64 %a{i}")).collect();
-        let _ = writeln!(out, "define internal tailcc i64 {}(ptr %ctx, {}) {{\n  %buf = alloca [{n} x i64]", symbol_of(&name_string(s.name), "#stub"), params.join(", "));
+        arities.insert(n);
+        let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
+        let _ = writeln!(out, "define private tailcc i64 {}(ptr %ctx{params}) {{\n  %r = tail call tailcc i64 @stub.{n}(ptr %ctx{params}, i64 {}, ptr @slot.name.{k})\n  ret i64 %r\n}}\n",
+            symbol_of(&name_string(s.name), "#stub"), SLOT_WORDS * k);
+    }
+    for n in arities {
+        let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
+        let _ = writeln!(out, "define private tailcc i64 @stub.{n}(ptr %ctx{params}, i64 %k, ptr %name) {{\n  %buf = alloca [{} x i64]", n.max(1));
         for i in 0..n {
             let _ = writeln!(out, "  %p{i} = getelementptr i64, ptr %buf, i64 {i}\n  store i64 %a{i}, ptr %p{i}");
         }
-        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 {}\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr @slot.name.{k})\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid.m = and i64 %fid.w, {}\n  %fid1 = sub i64 %fid.m, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n", SLOT_WORDS * k, !lean_rt::native::PRIM_BIT as i64);
+        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 %k\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr %name)\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid.m = and i64 %fid.w, {}\n  %fid1 = sub i64 %fid.m, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n", !lean_rt::native::PRIM_BIT as i64);
     }
     // The descriptor.
     // The descriptor's data is grouped by when the runtime reads it, so that each group fills its own pages across
@@ -2001,10 +2011,10 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         }
     }
     let fty = "{ i64, i64, i64, i64, i64 }";
-    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, sym, decl, nparams, _))| {
+    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (_, sym, decl, nparams, _))| {
         let at = |f: u32| format!("getelementptr ([{nf} x {fty}], ptr @funs, i64 0, i64 {i}, i32 {f})");
         let fname = match source { Source::Image(..) => "i64 0".to_string(), Source::Declarations => rel(&format!("@fun.name.{i}"), at(4)) };
-        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams}, {fname} }}", rel(sym, at(1)), rel(&symbol_of(n, "#entry"), at(2)))
+        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams}, {fname} }}", rel(sym, at(1)), rel(&format!("@entry.{nparams}"), at(2)))
     }).collect();
     let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
     let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {

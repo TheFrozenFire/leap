@@ -16,7 +16,7 @@ pub const CHECKED: bool = cfg!(feature = "rc-check");
 pub const HEAP_CHECK: bool = cfg!(feature = "heap-check");
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 13;
+pub const VERSION: u64 = 14;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -93,14 +93,14 @@ pub struct NativeCtx {
 }
 
 /// A function's native code: the entry native code calls (`tailcc`, the context then the arguments as words) and the
-/// adapter the interpreter calls (the context and a pointer to the argument words).
+/// adapter of its arity the interpreter calls it through (the context, that entry and a pointer to the argument words).
 #[derive(Clone, Copy)]
 pub struct NativeFn {
     pub direct: *const (),
     pub adapter: Adapter,
 }
 
-pub type Adapter = unsafe extern "C" fn(*mut NativeCtx, *const u64) -> u64;
+pub type Adapter = unsafe extern "C" fn(*mut NativeCtx, *const (), *const u64) -> u64;
 
 /// A library's index of module descriptors.
 #[repr(C)]

@@ -557,7 +557,7 @@ impl<H: Host> Rt<H> {
     /// runtime through `ctx.rt`, which holds a pointer derived from this call's `&mut self` while it runs and the outer
     /// native call's again once it returns: the callbacks of native code always use the innermost live reference.
     #[inline]
-    pub(crate) fn call_native(&mut self, adapter: Adapter, args: &[u64]) -> Result<u64, Trap> {
+    pub(crate) fn call_native(&mut self, n: NativeFn, args: &[u64]) -> Result<u64, Trap> {
         let context = H::cell_context(self) as *const usize;
         let me = self as *mut Rt<H> as *mut ();
         let st = self.native.as_mut().expect("native state");
@@ -565,7 +565,7 @@ impl<H: Host> Rt<H> {
         unsafe {
             let outer = std::mem::replace(&mut (*ctx).rt, me);
             let outer_context = std::mem::replace(&mut (*ctx).cell_context, context);
-            let r = adapter(ctx, args.as_ptr());
+            let r = (n.adapter)(ctx, n.direct, args.as_ptr());
             (*ctx).rt = outer;
             (*ctx).cell_context = outer_context;
             if (*ctx).trapped != 0 {
