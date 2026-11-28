@@ -423,10 +423,12 @@ struct ImportedFunctions<H: Host> {
 /// An imported function directory whose reachable Lean objects have shared reference counts.
 pub struct SharedFunctions<H: Host>(std::sync::Arc<ImportedFunctions<H>>);
 
-/// A runtime's own functions for another runtime of this process ([`Rt::local_decls`]).
+/// A runtime's own functions for another runtime of this process ([`Rt::local_decls`]). It owns a reference to each
+/// name and declaration, all shared between threads, so that what the runtime they come from replaces or frees
+/// meanwhile stays alive for the runtime that installs them.
 #[derive(Default)]
 pub struct LocalDecls {
-    /// ID, name and declaration (shared between threads).
+    /// ID, name and declaration.
     decls: Vec<(u32, O, O)>,
     /// ID and name of each registered function.
     registered: Vec<(u32, O)>,
@@ -434,8 +436,15 @@ pub struct LocalDecls {
     refused: Vec<(u32, O)>,
 }
 
-// SAFETY: the declarations are marked shared between threads and the names are persistent.
+// SAFETY: every object it holds is shared between threads (or persistent), and it owns a reference to each.
 unsafe impl Send for LocalDecls {}
+
+impl Drop for LocalDecls {
+    fn drop(&mut self) {
+        for &(_, name, decl) in &self.decls { dec(name); dec(decl); }
+        for &(_, name) in self.registered.iter().chain(&self.refused) { dec(name); }
+    }
+}
 
 impl LocalDecls {
     /// The functions with nothing to install, by their ID and name in the runtime they come from.
@@ -885,9 +894,13 @@ impl<H: Host> Rt<H> {
                 let source = |f: &Fun<H>| f.head.as_ref().map(|h| h.source() as usize);
                 if source(changed) == source(&self.fns.imported.fns[id]) { continue; }
             }
+            // Shared between threads before the references the packet takes, so that their counts are atomic.
+            crate::obj::mark_mt(f.name);
+            inc(f.name);
             match f.head.as_ref().map(|h| h.source()) {
                 Some(decl) if !is_scalar(decl) => {
                     crate::obj::mark_mt(decl);
+                    inc(decl);
                     local.decls.push((id as u32, f.name, decl));
                 }
                 _ if matches!(f.kind, Kind::Prim(..)) => local.registered.push((id as u32, f.name)),
@@ -3430,6 +3443,9 @@ mod tests {
         let referenced = owner.fun_id(mk_name("Local.referenced"));
         let decls = owner.local_decls();
         let (imported, f) = (owner.find(mk_name("Local.imported")).unwrap(), owner.find(mk_name("Local.f")).unwrap());
+        // The owner replaces its declaration after the snapshot: the packet keeps the one it took alive.
+        owner.replace_decl(extern_decl("Local.f"));
+        unsafe { assert!(ref_count(local) < 0, "the packet's declaration is shared between threads"); }
 
         let mut worker = Rt::new(TestHost);
         worker.add_decl(extern_decl("Local.imported"));
