@@ -10,6 +10,8 @@ pub(crate) struct Objects {
     /// Converted immutable graphs made persistent by their owners; their addresses cannot be recycled.
     persistent: super::persistent::Persistent,
     published: Published,
+    /// Indexed immutable subgraphs whose values contain no runtime-specific handle or closure.
+    handoff_pure: rustc_hash::FxHashSet<State>,
     pub(crate) versions: rustc_hash::FxHashSet<usize>,
     /// The extension versions whose states the declaration has made lasting, and those states' addresses. Each entry
     /// holds its version's object: a version's states change in place only while that object is exclusive, and the
@@ -193,6 +195,12 @@ impl Objects {
         self.owned_states.clear();
         self.owned_versions.clear();
         self.clear_memo();
+        if self.published.nodes.len() >= self.published.live_after_sweep.saturating_mul(2).max(4096) {
+            self.handoff_pure.retain(|s| unsafe {
+                ref_count(s.0) == 0 || !self.published.nodes.contains(&s.0)
+                    || !matches!(ref_count(s.0), 2 | -2)
+            });
+        }
         self.published.collect_grown(&mut self.persistent);
         crate::shared::clear_map(&mut self.stable);
     }
@@ -200,7 +208,17 @@ impl Objects {
     /// After a module, whose extension states the next one no longer reads: release what only the index keeps.
     pub(crate) fn end_module(&mut self) {
         self.end_declaration();
+        self.handoff_pure.clear();
         self.published.collect(&mut self.persistent);
+    }
+
+    pub(crate) fn handoff_is_pure(&self, o: O) -> bool { self.handoff_pure.contains(&o) }
+
+    /// A published node's reference in the index certifies its lifetime and immutable edges.
+    pub(crate) fn handoff_remember_pure(&mut self, o: O) {
+        if unsafe { ref_count(o) == 0 } || self.published.nodes.contains(&o) {
+            self.handoff_pure.insert(State::retain(o));
+        }
     }
 
     /// [`Objects::copy_immutable`], indexing the immutable compound values it meets as published, so that a later
