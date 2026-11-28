@@ -860,20 +860,20 @@ theorem isListBlock_sound {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (
       · funext x; exact x.elim0
   · funext a; exact a.elim0
 
-/-- Verified check that `(natPos, listPos, charPos, charOfNatPos, stringOfListPos, stringPos)`
+/-- Verified check that `(natPos, listPos, charPos, charOfNatPos, stringOfListPos, stringPos, stringSort)`
 satisfy every obligation of `KStrAccel.Valid`. -/
 def verifyStrAccel (fuel : Nat) (kE : KEnv) (ka : KAccel)
-    (natPos listPos charPos charOfNatPos stringOfListPos stringPos : Nat) : Bool :=
+    (natPos listPos charPos charOfNatPos stringOfListPos stringPos stringSort : Nat) : Bool :=
   match kE[natPos]?, kE[listPos]?, kE[charPos]?, kE[charOfNatPos]?, kE[stringOfListPos]? with
   | some (.inductive kNat), some (.inductive kList), some (.inductive kChar),
     some (.def 0 _ _ _), some (.def 0 _ _ _) =>
     isNatShape kNat && isListBlock kList && isCharShape kChar &&
-    checkKClosedType fuel kE ka 0 (.ind stringPos 0 #[] #[] #[]) &&
+    checkKClosedType fuel kE ka 0 (.ind stringPos stringSort #[] #[] #[]) &&
     checkKTermType fuel kE ka 0 (.const charOfNatPos #[])
       (.forallE (.ind natPos 0 #[] #[] #[]) (.ind charPos 0 #[] #[] #[])) &&
     checkKTermType fuel kE ka 0 (.const stringOfListPos #[])
       (.forallE (.ind listPos 0 #[.zero] #[.ind charPos 0 #[] #[] #[]] #[])
-        (.ind stringPos 0 #[] #[] #[]))
+        (.ind stringPos stringSort #[] #[] #[]))
   | _, _, _, _, _ => false
 
 private theorem getDef0_of_getElem? {ζ : Sigs} {kE : KEnv} {E : Env ζ} {pos : Nat}
@@ -889,11 +889,11 @@ private theorem getDef0_of_getElem? {ζ : Sigs} {kE : KEnv} {E : Env ζ} {pos : 
   cases hent with | @«def» _ _ _ _ η hlu _ _ => exact ⟨η, hlu⟩
 
 theorem verifyStrAccel_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {fuel : Nat}
-    {natPos listPos charPos charOfNatPos stringOfListPos stringPos : Nat}
+    {natPos listPos charPos charOfNatPos stringOfListPos stringPos stringSort : Nat}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
-    (h : verifyStrAccel fuel kE ka natPos listPos charPos charOfNatPos stringOfListPos stringPos = true) :
+    (h : verifyStrAccel fuel kE ka natPos listPos charPos charOfNatPos stringOfListPos stringPos stringSort = true) :
     KStrAccel.Valid E ⟨⟨natPos, listPos, charPos, charOfNatPos, stringOfListPos⟩,
-      .ind stringPos 0 #[] #[] #[]⟩ := by
+      .ind stringPos stringSort #[] #[] #[]⟩ := by
   unfold verifyStrAccel at h
   cases hN : kE[natPos]? with
   | none => rw [hN] at h; cases h
@@ -957,11 +957,11 @@ theorem verifyStrAccel_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} 
                           have hdolE0 : KExpr.Denotes E 0 0 (.const stringOfListPos #[]) (.const ηOfList ![]) := by
                             rw [← hlv0]; exact .const hluOL rfl fun j => j.elim0
                           obtain rfl := hdolE.unique_of_noProj (by simp [KExpr.noProj]) hdolE0
-                          have hStrWkDen : KExpr.Denotes E 0 1 (.ind stringPos 0 #[] #[] #[]) strTy.wk := by
+                          have hStrWkDen : KExpr.Denotes E 0 1 (.ind stringPos stringSort #[] #[] #[]) strTy.wk := by
                             simpa [KExpr.lift, Expr.wkN] using KExpr.lift0_denotes (d := 1) hStrDen
                           have hdolT0 : KExpr.Denotes E 0 0
                               (.forallE (.ind listPos 0 #[.zero] #[.ind charPos 0 #[] #[] #[]] #[])
-                                (.ind stringPos 0 #[] #[] #[]))
+                                (.ind stringPos stringSort #[] #[] #[]))
                               (.forallE (.list ηList .zero (.char ηChar)) strTy.wk) := by
                             refine .forallE ?_ hStrWkDen
                             have hlv1 : (fun j : Fin 1 => (⟦(![RawLevel.zero] : Fin 1 → RawLevel 0) j⟧ : Level 0)) = ![Level.zero] := by

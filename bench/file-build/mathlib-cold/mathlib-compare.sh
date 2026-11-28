@@ -1,0 +1,94 @@
+#!/usr/bin/env bash
+# From the Leap checkout, compare a retained cold build against the pinned stock exports.
+# Usage: mathlib-compare.sh BUILD OUT
+set -euo pipefail
+build=$1
+out=$2
+repo=$PWD
+shared=$HOME/code/leap-scratch
+toolchain=leanprover--lean4---v4.35.0
+lean=${ELAN_HOME:-$HOME/.elan}/toolchains/$toolchain/bin/lean
+stock=$shared/term-elab
+sources=$shared/projects/CompPoly/.lake/packages
+pin=$(awk '$1 == "Mathlib" { print $2 }' "$build/inputs.txt")
+revision=$(awk '$1 == "Leap" { print $2 }' "$build/inputs.txt")
+set=$(cat "$build/artifact-set.txt")
+test -s "$set/modules.txt"
+test "$(git -C "$sources/mathlib" rev-parse HEAD)" = "$pin"
+format=$(python3 -B bench/remote/export-format.py rev "$revision")
+cmp <(printf '%s\n' "${format%%/*}") "$stock/mathlib-modules/export-format"
+cmp <(printf '%s\n' "${format#*/}") "$stock/meta/export-format"
+python3 - "$sources" <<'PINS'
+import json
+from pathlib import Path
+import subprocess
+import sys
+
+sources = Path(sys.argv[1])
+manifest = json.loads((sources / "mathlib/lake-manifest.json").read_text())
+for package in manifest["packages"]:
+    actual = subprocess.check_output(
+        ["git", "-C", sources / package["name"], "rev-parse", "HEAD"], text=True
+    ).strip()
+    assert actual == package["rev"], (package["name"], actual, package["rev"])
+PINS
+
+mkdir -p "$out"
+work=$(mktemp -d "$HOME/scratch/mathlib-compare.XXXXXX")
+trap 'rm -rf -- "$work"' EXIT
+ref_path=$(cat "$shared/verif-elab/comppoly-env/lean-path.txt")
+LEAN_PATH="$ref_path" LEAN_NUM_THREADS=2 "$lean" --run "$repo/bench/file-build/ParseExport.lean" \
+  "$work/stock-parser.jsonl" Mathlib > "$out/stock-parser.log" 2>&1
+LEAP_BUILD_CACHE="$work/cache" /usr/bin/time -f 'wall=%e user=%U sys=%S maxrss_kib=%M' -o "$out/time.txt" \
+  "$repo/elab/target/release/leap-elab" compare-artifacts "$set" "$build/status.jsonl" \
+    "$stock/mathlib-modules" "$stock/meta" "$work/stock-parser.jsonl" "$work/comparison" \
+    > "$out/compare.log" 2>&1
+cp "$work/comparison/status.jsonl" "$out/status.jsonl"
+python3 - "$build" "$out" <<'VERIFY'
+from collections import Counter
+import json
+from pathlib import Path
+import sys
+
+build, out = map(Path, sys.argv[1:])
+plan = json.loads((build / "plan.json").read_text())
+source = plan["modules"]
+index = {module["name"]: i for i, module in enumerate(source)}
+assert len(index) == len(source)
+with (build / "status.jsonl").open() as f:
+    built = [r for line in f if (r := json.loads(line))["status"] == "built"]
+with (out / "status.jsonl").open() as f:
+    compared = list(map(json.loads, f))
+keys = lambda rows: {(row["module"], row["artifact"]) for row in rows}
+assert len(compared) == len(built) == len(keys(built)) == len(keys(compared))
+assert keys(compared) == keys(built)
+
+# The plan is in import order. Count each downstream module once per divergence.
+dependents = [0] * len(source)
+for i in reversed(range(len(source))):
+    downstream = dependents[i] | (1 << i)
+    for imp in source[i]["imports"]:
+        j = index.get(imp["module"])
+        if j is not None:
+            assert j < i, (source[i]["name"], imp["module"])
+            dependents[j] |= downstream
+differences = [
+    dict(row, downstream=dependents[index[row["module"]]].bit_count())
+    for row in compared if not row["compatible"]
+]
+differences.sort(key=lambda row: (-row["downstream"], row["module"]))
+per_package = {}
+for row in compared:
+    pkg = source[index[row["module"]]]["package"]
+    counts = per_package.setdefault(pkg, Counter())
+    counts["compared"] += 1
+    counts["compatible"] += bool(row["compatible"])
+summary = dict(
+    compared=len(compared), compatible=len(compared) - len(differences),
+    perPackage=per_package, differences=differences,
+)
+(out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
+print(f"{summary['compatible']}/{summary['compared']} built artifacts compatible with stock")
+for row in differences:
+    print(row["downstream"], row["module"], row["firstDifference"])
+VERIFY

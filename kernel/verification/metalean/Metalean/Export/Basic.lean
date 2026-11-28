@@ -93,7 +93,7 @@ inductive Decl where
   | «theorem» (c : ConstantDecl) (value : Expr)
   | «opaque» (c : ConstantDecl) (value : Expr) (isUnsafe : Bool)
   | quot (c : ConstantDecl) (kind : QuotKind)
-  | «inductive» (types : List InductiveType) (ctors : List Constructor) (recNames : List Name)
+  | «inductive» (types : List InductiveType) (ctors : List Constructor) (recs : List ConstantDecl)
 deriving DecidableEq, Repr
 
 def Decl.name : Decl → Name
@@ -404,7 +404,7 @@ def parseDecl (t : Tables) (j : Json) : Except String (Option Decl) := do
   | "inductive" => do
     let types ← (← arrayAt o "types").mapM (parseInductiveType t)
     let ctors ← (← arrayAt o "ctors").mapM (parseConstructor t)
-    let recs ← (← arrayAt o "recs").mapM fun r => t.nameAt r "name"
+    let recs ← (← arrayAt o "recs").mapM (parseConstant t)
     pure (some (.inductive types ctors recs))
   | "meta" => pure none
   | _ => throw "declaration"

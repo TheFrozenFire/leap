@@ -868,3 +868,21 @@ fn callback_frames_continue_while_the_engine_grew() {
         rt.host.set_test_elab(std::ptr::null_mut());
     }).unwrap().join().unwrap();
 }
+
+/// An isolated context reads its caller's indices and numbers only the declarations past them, in an overlay of its
+/// own: the caller numbers its declarations afterwards as if the isolated context had not run.
+#[test]
+fn isolated_indices_leave_the_callers_numbering() {
+    let mut caller = DeclarationIndices::default();
+    assert_eq!(caller.reserve(3, 0, |_| false), 3);
+    let mut isolated = caller.isolated();
+    assert_eq!(isolated.get(2), Some(2));
+    assert_eq!(isolated.reserve(5, isolated.next, |id| id == 3), 4);
+    assert_eq!((isolated.get(3), isolated.get(4)), (Some(2), Some(3)));
+    isolated.set(1, 7);
+    assert_eq!(isolated.get(1), Some(7));
+    // The caller has none of the isolated context's indices.
+    assert_eq!((caller.get(1), caller.get(3), caller.get(4)), (Some(1), None, None));
+    assert_eq!(caller.reserve(5, 10, |_| false), 12);
+    assert_eq!((caller.get(3), caller.get(4)), (Some(10), Some(11)));
+}
