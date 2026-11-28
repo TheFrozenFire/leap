@@ -102,11 +102,21 @@ impl<C: Core> Elab<C> {
     pub fn unfold_eqn_for(&mut self, c: Name, non_rec: bool) -> R<Option<Name>> {
         let name = self.eq_like_name(c, "eq_def");
         let realizes = self.realizes(name);
+        let replay = realizes && self.m.find(name).is_some();
         let start = self.realization_start();
         let r = self.in_empty_lctx(|me| me.with_exporting(false, |me| {
             me.without_tactic_hygiene(|me| me.unfold_eqn_for_core(c, non_rec))
         }))?;
         if realizes && r.is_some() {
+            // A theorem realized by an earlier async proof is checked again in this proof's environment.
+            // Its snapshot task reports the realization's warnings here as well.
+            if replay && let Some(made) = self.realization_of(name) {
+                for &n in made.iter() {
+                    if let Some(c) = self.m.find(n).cloned() {
+                        self.warn_if_realization_uses_sorry(&c)?;
+                    }
+                }
+            }
             self.realized_on_branch(name, start);
         } else if !realizes {
             self.note_replay(name);

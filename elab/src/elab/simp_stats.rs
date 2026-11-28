@@ -307,12 +307,18 @@ impl<C: Core> Elab<C> {
         Syntax::node(k, vec![pre, rev, term])
     }
 
-    /// Lean's `Match.isMatchEqnTheorem`: an equation theorem (`eq_def`, `eq_unfold`, `eq_<n>`) of a matcher.
-    fn is_match_eqn_theorem(&mut self, n: Name) -> bool {
-        let n = self.m.st_ref().names.erase_macro_scopes(n);
-        let Some(s) = self.m.st_ref().names.last_str(n) else { return false };
-        let eqn_like = s == "eq_def" || s == "eq_unfold" || s.strip_prefix("eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit()));
-        eqn_like && self.m.info().matchers.contains_key(&self.m.st_ref().names.prefix(n))
+    /// Lean's `Match.isMatchEqnTheorem`: one of the equations registered for a matcher.
+    pub(in crate::elab) fn is_match_eqn_theorem(&mut self, n: Name) -> bool {
+        let names = &self.m.st_ref().names;
+        let Some(i) = names.last_str(names.erase_macro_scopes(n))
+            .and_then(|s| s.strip_prefix("eq_"))
+            .and_then(|s| s.parse::<usize>().ok()) else { return false };
+        let matcher = names.prefix(n);
+        if self.m.info().matchers.get(&matcher).is_some_and(|mi| i > 0 && i <= mi.alt_num_params.len()) {
+            return true;
+        }
+        let user = self.private_to_user(matcher);
+        self.m.info().matchers.get(&user).is_some_and(|mi| i > 0 && i <= mi.alt_num_params.len())
     }
 
     /// Lean's `Name.isInaccessibleUserName`.

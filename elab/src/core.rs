@@ -173,7 +173,7 @@ pub trait Core: 'static {
     /// Check and keep a batch. An explicit mutual block contains precisely the submitted definitions.
     fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool, limits: &crate::kernel::worker::Limits) -> R<()>;
     /// The kernel heartbeat budget of declarations checked after their command, keyed by their installation.
-    fn limit_pending_declarations(&mut self, names: &[Name], heartbeats: u64);
+    fn limit_pending_declarations(&mut self, names: &[Name], heartbeats: u64, max_rec_depth: u32);
     /// Check a declaration against its live auxiliary prefix without publishing either. The auxiliary
     /// declarations are still owned by the surrounding term elaboration.
     fn check_staged_declaration_batch(&mut self, prefix: &[&Const], cs: &[&Const], mutual: bool) -> R<()>;
@@ -977,11 +977,11 @@ impl Core for Meta {
         }).collect::<R<Vec<_>>>()?;
         kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual, limits).map_err(crate::meta::Ex::error)
     }
-    fn limit_pending_declarations(&mut self, names: &[Name], heartbeats: u64) {
+    fn limit_pending_declarations(&mut self, names: &[Name], heartbeats: u64, max_rec_depth: u32) {
         if let Some(kernel) = self.kernel.as_mut() {
             for &name in names {
                 if let Some(index) = self.env.index_of(name) {
-                    kernel.limit_pending(index, heartbeats);
+                    kernel.limit_pending(index, heartbeats, max_rec_depth);
                 }
             }
         }

@@ -220,12 +220,12 @@ fn module_index(d: *const Desc) -> u64 {
     })
 }
 
-/// A loaded module: its descriptor, where its IR image is mapped, its table once made, and its library and position
-/// in the library's index.
+/// A loaded module: its descriptor, where its IR image is mapped, its table (made when the module loads, so native code
+/// reads it without a check), and its library and position in the library's index.
 struct Module {
     desc: *const Desc,
     begin: usize,
-    table: Option<Box<[u64]>>,
+    table: Box<[u64]>,
     library: usize,
     position: usize,
 }
@@ -295,7 +295,6 @@ impl State {
             ext_sproj: n_ext_sproj::<H>,
             trap: n_trap::<H>,
             first: n_first::<H>,
-            table: n_table::<H>,
             name_node: n_name_node,
             name_cmp: n_name_cmp,
             app_data: n_app_data,
@@ -305,6 +304,7 @@ impl State {
             live: n_live,
             name_eq: n_name_eq,
             pop_check: n_pop_check,
+            cell_context: &ESCAPED_CONTEXT,
         });
         Box::new(State { ctx, tables, libraries: Vec::new(), modules: Vec::new(), by_index: Default::default(), trap: None, pending: Default::default(), pending_named: Default::default(), by_decl: Default::default() })
     }
@@ -371,9 +371,14 @@ unsafe fn raise<H: Host>(ctx: *mut NativeCtx, t: Trap) -> u64 {
     0
 }
 
+/// The word native code gets from a runtime call: its value, or 0 after raising its trap. A call with an object result
+/// (never 0) shows a trap by its result alone, so a value never comes with the trap flag set.
 unsafe fn ok<H: Host>(ctx: *mut NativeCtx, r: Result<u64, Trap>) -> u64 {
     match r {
-        Ok(v) => v,
+        Ok(v) => {
+            assert_eq!(unsafe { (*ctx).trapped }, 0, "a runtime call's value with a trap raised");
+            v
+        }
         Err(t) => unsafe { raise::<H>(ctx, t) },
     }
 }
@@ -514,14 +519,11 @@ unsafe extern "C" fn n_app_data(f: u64, a: u64) -> u64 {
     crate::prog::expr_app_data(f, a)
 }
 
-unsafe extern "C" fn n_table<H: Host>(ctx: *mut NativeCtx, mi: u64) -> *mut u64 {
-    let rt = unsafe { rt::<H>(ctx) };
-    let st = rt.native.as_ref().expect("native state");
-    let m = &st.modules[st.by_index[&mi]];
-    let d = unsafe { &*m.desc };
+/// The table of a module of descriptor `d` mapped at `begin`, its slots starting at their stubs or at the callees an
+/// earlier run under the same function directory resolved them to (`resolved`).
+fn make_table<H: Host>(rt: &Rt<H>, d: &Desc, begin: usize, resolved: Option<&[u32]>) -> Box<[u64]> {
     let ns = d.nslots as usize;
     let mut table = vec![0u64; SLOT_WORDS * ns + d.nlits as usize].into_boxed_slice();
-    let resolved = st.libraries[m.library].resolved.get(m.position).filter(|r| !r.is_empty());
     for k in 0..ns {
         let stub = unsafe { rel(d.slot_stubs.add(k)) } as u64;
         table[SLOT_WORDS * k] = stub;
@@ -534,7 +536,7 @@ unsafe extern "C" fn n_table<H: Host>(ctx: *mut NativeCtx, mi: u64) -> *mut u64 
     for j in 0..d.nlits as usize {
         let l = unsafe { &*d.lits.add(j) };
         table[SLOT_WORDS * ns + j] = if l.kind == 2 {
-            (m.begin + l.len as usize) as u64
+            (begin + l.len as usize) as u64
         } else {
             let bytes = unsafe { std::slice::from_raw_parts(rel(&l.bytes), l.len as usize) };
             let s = std::str::from_utf8(bytes).expect("UTF-8 literal");
@@ -547,12 +549,7 @@ unsafe extern "C" fn n_table<H: Host>(ctx: *mut NativeCtx, mi: u64) -> *mut u64 
             }
         };
     }
-    let st = rt.native.as_mut().expect("native state");
-    let m = &mut st.modules[st.by_index[&mi]];
-    let p = table.as_mut_ptr();
-    m.table = Some(table);
-    st.tables[mi as usize] = p;
-    p
+    table
 }
 
 impl<H: Host> Rt<H> {
@@ -561,13 +558,16 @@ impl<H: Host> Rt<H> {
     /// native call's again once it returns: the callbacks of native code always use the innermost live reference.
     #[inline]
     pub(crate) fn call_native(&mut self, adapter: Adapter, args: &[u64]) -> Result<u64, Trap> {
+        let context = H::cell_context(self) as *const usize;
         let me = self as *mut Rt<H> as *mut ();
         let st = self.native.as_mut().expect("native state");
         let ctx = &mut *st.ctx as *mut NativeCtx;
         unsafe {
             let outer = std::mem::replace(&mut (*ctx).rt, me);
+            let outer_context = std::mem::replace(&mut (*ctx).cell_context, context);
             let r = adapter(ctx, args.as_ptr());
             (*ctx).rt = outer;
+            (*ctx).cell_context = outer_context;
             if (*ctx).trapped != 0 {
                 (*ctx).trapped = 0;
                 let st = self.native.as_mut().expect("native state");
@@ -658,10 +658,15 @@ impl<H: Host> Rt<H> {
                     _ => { self.native.as_mut().unwrap().pending.insert(decl, (n, fd.nparams > 0)); }
                 }
             }
-            let st = self.native.as_mut().unwrap();
-            if !st.by_index.contains_key(&mi) {
+            if !self.native.as_ref().unwrap().by_index.contains_key(&mi) {
+                let begin = im.as_ref().map_or(0, |im| im.begin);
+                let st = self.native.as_ref().unwrap();
+                let resolved = st.libraries[library].resolved.get(position).filter(|r| !r.is_empty()).map(|r| &r[..]);
+                let mut table = make_table(self, d, begin, resolved);
+                let st = self.native.as_mut().unwrap();
+                st.tables[mi as usize] = table.as_mut_ptr();
                 st.by_index.insert(mi, st.modules.len());
-                st.modules.push(Module { desc: d, begin: im.as_ref().map_or(0, |im| im.begin), table: None, library, position });
+                st.modules.push(Module { desc: d, begin, table, library, position });
             }
             loaded.modules += 1;
         }
@@ -840,7 +845,7 @@ impl<H: Host> Rt<H> {
         let imported = self.fns.imported_len() as u64;
         let mut merged: Vec<Option<Vec<Box<[u32]>>>> = vec![None; st.libraries.len()];
         for m in &st.modules {
-            let Some(table) = &m.table else { continue };
+            let table = &m.table;
             let lib = &st.libraries[m.library];
             let d = unsafe { &*m.desc };
             let ns = d.nslots as usize;
@@ -871,7 +876,7 @@ impl<H: Host> Rt<H> {
         let Some(st) = self.native.as_mut() else { return };
         for m in &mut st.modules {
             let d = unsafe { &*m.desc };
-            let Some(table) = &mut m.table else { continue };
+            let table = &mut m.table;
             for k in 0..d.nslots as usize {
                 let w = table[SLOT_WORDS * k + 1] & !PRIM_BIT;
                 if w == 0 { continue; }

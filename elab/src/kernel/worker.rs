@@ -104,7 +104,7 @@ enum Request {
     /// Commit the entered module and answer its kernel section (BLAKE3, then the bytes).
     CommitModule(Provenance),
     RollbackModule,
-    Check(#[serde(with = "bytes")] Vec<u8>, Vec<u64>),
+    Check(#[serde(with = "bytes")] Vec<u8>, Vec<CheckLimit>),
     Inductive(#[serde(with = "bytes")] Vec<u8>),
     /// Check a batch and keep it installed as a tentative layer: the elaborator publishes it next, or retracts it.
     /// Its last declarations, the candidates, are checked within the heartbeat budget (`Limits`), the others without.
@@ -125,11 +125,15 @@ enum Request {
 
 /// The heartbeat budget of a tentative check's last `candidates` declarations, none with 0.
 #[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
-pub(crate) struct Budget { candidates: usize, heartbeats: u64 }
+pub(crate) struct Budget { candidates: usize, heartbeats: u64, max_rec_depth: u32 }
+
+/// Per-declaration limits paired with the declarations in transport order.
+#[derive(Serialize, Deserialize, Clone, Copy, Default, PartialEq, Eq, Debug)]
+struct CheckLimit { heartbeats: u64, max_rec_depth: u32 }
 
 impl Budget {
     #[cfg(test)]
-    const NONE: Self = Budget { candidates: 0, heartbeats: 0 };
+    const NONE: Self = Budget { candidates: 0, heartbeats: 0, max_rec_depth: 0 };
 }
 
 /// Lean's limits on an `addDecl` check (`Environment.addDecl`'s `maxHeartbeat` and `cancelTk?`): the kernel's heartbeat
@@ -137,12 +141,13 @@ impl Budget {
 /// polls. A cancelled check is interrupted in the worker ([`CANCEL`], set by `SIGUSR1`).
 pub struct Limits<'a> {
     pub heartbeats: u64,
+    pub max_rec_depth: u32,
     pub cancelled: &'a dyn Fn() -> bool,
 }
 
 impl Limits<'static> {
     /// No budget, never cancelled: checks Lean makes without limits (the pending declarations of a kernel query).
-    pub const NONE: Self = Limits { heartbeats: 0, cancelled: &|| false };
+    pub const NONE: Self = Limits { heartbeats: 0, max_rec_depth: 0, cancelled: &|| false };
 }
 
 #[derive(Serialize, Deserialize)]
@@ -307,7 +312,7 @@ impl BuildKernel {
                 if batch.is_empty() {
                     return Ok(());
                 }
-                let budget = Budget { candidates: candidates.len(), heartbeats: limits.heartbeats };
+                let budget = Budget { candidates: candidates.len(), heartbeats: limits.heartbeats, max_rec_depth: limits.max_rec_depth };
                 w.request(&Request::Tentative(Writer::transport(st, &batch), mutual, budget));
                 w.done_unless(limits.cancelled)?;
                 w.kept.remove_replayed(env, &pending);
@@ -319,7 +324,7 @@ impl BuildKernel {
                 let mut batch = pending.to_vec();
                 batch.extend_from_slice(candidates);
                 static UNCANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-                leap_kernel::limits::with_limits(limits.heartbeats, &UNCANCELLED, || validate(k, st, &batch, mutual))
+                leap_kernel::limits::with_limits(limits.heartbeats, limits.max_rec_depth, &UNCANCELLED, || validate(k, st, &batch, mutual))
             }
         }
     }
@@ -444,9 +449,9 @@ impl BuildKernel {
         }
     }
 
-    pub fn limit_pending(&mut self, index: usize, heartbeats: u64) {
-        if let Self::Background(w) = self && heartbeats != 0 {
-            w.limits.insert(index, heartbeats);
+    pub fn limit_pending(&mut self, index: usize, heartbeats: u64, max_rec_depth: u32) {
+        if let Self::Background(w) = self && (heartbeats != 0 || max_rec_depth != 0) {
+            w.limits.insert(index, CheckLimit { heartbeats, max_rec_depth });
         }
     }
 
@@ -701,7 +706,7 @@ pub struct Worker {
     /// replacement, and the constant the kernel takes instead (none for the declaration's own axiom view).
     refused_before: rustc_hash::FxHashMap<Name, (String, Fallback, Option<Const>)>,
     /// Bounded checks of asynchronously published declarations, by their installation index.
-    limits: rustc_hash::FxHashMap<usize, u64>,
+    limits: rustc_hash::FxHashMap<usize, CheckLimit>,
 }
 
 /// A constant the kernel checked: the elaborator's environment's constant at a position, as itself (modules that do
@@ -829,9 +834,9 @@ impl Worker {
         let (packet, written) = Writer::transport_ordered(st, &cs);
         let batch = written.iter().map(|c| (c.name, self.kept.key(env, c), name(st, c.name))).collect();
         let budgets = written.iter().map(|c| match self.kept.key(env, c) {
-            Some(Confirmed::At(index) | Confirmed::Held(index)) => self.limits.get(&index).copied().unwrap_or(0),
-            _ => 0,
-        }).collect::<Vec<u64>>();
+            Some(Confirmed::At(index) | Confirmed::Held(index)) => self.limits.get(&index).copied().unwrap_or_default(),
+            _ => CheckLimit::default(),
+        }).collect::<Vec<_>>();
         self.request(&Request::Check(packet, budgets));
         self.pending = Some(batch);
         Ok(())
@@ -1349,7 +1354,7 @@ fn check_within(kernel: &mut Kernel, st: &Store, cs: &[&Const], mutual: Option<u
         kernel.check_finished_batch(st, unlimited, None)?;
     }
     if candidates.is_empty() { return Ok(()) }
-    leap_kernel::limits::with_limits(budget.heartbeats, &CANCEL, || kernel.check_finished_batch(st, candidates, mutual))
+    leap_kernel::limits::with_limits(budget.heartbeats, budget.max_rec_depth, &CANCEL, || kernel.check_finished_batch(st, candidates, mutual))
 }
 
 #[cfg(test)]
@@ -1424,19 +1429,23 @@ impl Fallback {
 /// refuses it, one declaration or mutual block at a time, a refused single declaration replaced as `addAsAxiom`
 /// does while the rest of the batch is checked against the environment with the replacement. A refused block
 /// refuses the request.
-fn check_recovering(kernel: &mut Kernel, st: &mut Store, cs: &[&Const], budgets: &[u64]) -> Result<Vec<Refusal>, String> {
+fn check_recovering(kernel: &mut Kernel, st: &mut Store, cs: &[&Const], budgets: &[CheckLimit]) -> Result<Vec<Refusal>, String> {
     assert!(budgets.is_empty() || budgets.len() == cs.len());
     if budgets.is_empty() || budgets.iter().all(|&budget| budget == budgets[0]) {
-        let budget = budgets.first().copied().unwrap_or(0);
-        if leap_kernel::limits::with_limits(budget, &CANCEL, || attempt(kernel, st, cs))?.is_ok() {
+        let budget = budgets.first().copied().unwrap_or_default();
+        if leap_kernel::limits::with_limits(budget.heartbeats, budget.max_rec_depth, &CANCEL, || attempt(kernel, st, cs))?.is_ok() {
             return Ok(Vec::new());
         }
     }
     let mut refused = Vec::new();
     for unit in units(st, cs) {
-        let budget = unit.iter().filter_map(|(i, _)| budgets.get(*i)).copied().filter(|&limit| limit != 0).min().unwrap_or(0);
+        let limits = unit.iter().filter_map(|(i, _)| budgets.get(*i));
+        let budget = CheckLimit {
+            heartbeats: limits.clone().map(|limit| limit.heartbeats).filter(|&n| n != 0).min().unwrap_or(0),
+            max_rec_depth: limits.map(|limit| limit.max_rec_depth).filter(|&n| n != 0).min().unwrap_or(0),
+        };
         let unit: Vec<&Const> = unit.into_iter().map(|(_, c)| c).collect();
-        let Err((message, report)) = leap_kernel::limits::with_limits(budget, &CANCEL, || attempt(kernel, st, &unit))? else { continue };
+        let Err((message, report)) = leap_kernel::limits::with_limits(budget.heartbeats, budget.max_rec_depth, &CANCEL, || attempt(kernel, st, &unit))? else { continue };
         let [c] = unit[..] else { return Err(message) };
         if matches!(c.kind, Kind::Induct { .. } | Kind::Ctor { .. } | Kind::Rec { .. } | Kind::Quot(..)) {
             return Err(message);
@@ -1644,6 +1653,8 @@ pub fn serve() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const fn h(heartbeats: u64) -> CheckLimit { CheckLimit { heartbeats, max_rec_depth: 0 } }
     use crate::expr::BI;
 
     fn check(packet: Vec<u8>) -> Request {
@@ -1667,7 +1678,7 @@ mod tests {
         let constructor = Const { name: ctor, lparams: vec![], ty: unit,
             kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, unsafe_: false };
         let (packet, written) = Writer::transport_ordered(&st, &[&axiom, &axiom, &constructor, &block, &constructor]);
-        let budgets: Vec<u64> = written.iter().map(|c| if c.name == axiom.name { 1_000_000 } else { 2_000_000 }).collect();
+        let budgets: Vec<CheckLimit> = written.iter().map(|c| h(if c.name == axiom.name { 1_000_000 } else { 2_000_000 })).collect();
         assert_eq!(written.iter().map(|c| c.name).collect::<Vec<_>>(), [axiom.name, root, ctor]);
         let (mut st, decoded) = crate::ingest::read_module(st, &packet);
         assert_eq!(decoded.iter().map(|c| c.name).collect::<Vec<_>>(), [axiom.name, root, ctor]);
@@ -1709,7 +1720,7 @@ mod tests {
         let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32],
             imports: &[], partial_axioms: &[] };
         kernel.input.begin_module_artifact(&module).unwrap();
-        assert!(check_recovering(&mut kernel, &mut st, &refs, &[1_000_000, 2_000_000, 3_000_000, 4_000_000]).unwrap().is_empty());
+        assert!(check_recovering(&mut kernel, &mut st, &refs, &[h(1_000_000), h(2_000_000), h(3_000_000), h(4_000_000)]).unwrap().is_empty());
     }
 
     #[test]
@@ -1737,7 +1748,7 @@ mod tests {
         kernel.input.begin_module_artifact(&module).unwrap();
         let prefix = definitions.iter().collect::<Vec<_>>();
         assert!(check_recovering(&mut kernel, &mut st, &prefix, &[]).unwrap().is_empty());
-        let refused = check_recovering(&mut kernel, &mut st, &[&c], &[1]).unwrap();
+        let refused = check_recovering(&mut kernel, &mut st, &[&c], &[h(1)]).unwrap();
         assert_eq!(refused.len(), 1);
         assert!(refused[0].message.contains("deterministic timeout"), "{}", refused[0].message);
     }
