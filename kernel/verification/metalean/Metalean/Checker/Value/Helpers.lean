@@ -50,6 +50,7 @@ def KExpr.lift (c d : Nat) : KExpr → KExpr
   | .bvar idx => .bvar (if idx < c then idx else idx + d)
   | .sort l => .sort l
   | .const pos ls => .const pos ls
+  | .head h => .head h
   | .ind pos s ls ps is =>
       .ind pos s ls
         (ps.attach.map fun ⟨e, _⟩ => e.lift c d)
@@ -128,6 +129,10 @@ theorem KExpr.lift_denotes {ζ : Sigs} {E : Env ζ} {ℓ k c d : Nat}
       exact .bvar (by omega)
   | .sort _, .sort hl => unfold KExpr.lift; exact .sort hl
   | .const _ _, .const hlu hsz hls => unfold KExpr.lift; exact .const hlu hsz hls
+  | .head _, .head hd =>
+    unfold KExpr.lift
+    rw [Expr.wkClosed_rename]
+    exact .head hd
   | .ind _ _ _ ps is, .ind hs hlu hls hdls hps hdps his hdis =>
     unfold KExpr.lift
     exact .ind hs hlu hls hdls (by simpa using hps)
@@ -242,6 +247,7 @@ def KExpr.instSubst (fls : Array FLevel) (sub : Array KExpr) (c : Nat) : KExpr �
       else .bvar idx
   | .sort l => .sort (l.inst fls)
   | .const pos ls => .const pos (ls.map (·.inst fls))
+  | .head h => .head (h.instLevels fls)
   | .ind pos s ls ps is =>
       .ind pos s (ls.map (·.inst fls))
         (ps.attach.map fun ⟨e, _⟩ => e.instSubst fls sub c)
@@ -358,6 +364,11 @@ theorem KExpr.instSubst_denotes {ζ : Sigs} {E : Env ζ} {ℓ₁ ℓ₂ m n c : 
     exact .const hlu (by simpa using hsz) (fun j => by
       simp only [Array.getElem_map]
       exact (hls j).inst hfls hdfls)
+  | .head _, .head hd =>
+    unfold KExpr.instSubst
+    change KExpr.Denotes E ℓ₂ (n + c) _ (Expr.subst _ ((_ : Expr ζ ℓ₁ _){fun j => (⟦rls j⟧ : Level ℓ₂)}))
+    rw [Expr.wkClosed_instL, Expr.wkClosed_subst, ← HeadSpec.term_instL]
+    exact .head (hd.instL hfls hdfls)
   | .ind pos s ls ps is, .ind hs hlu hls hdls hps hdps his hdis =>
     unfold KExpr.instSubst
     simp only [Expr.instL, Expr.subst, mk_inst_fn]
@@ -1172,6 +1183,78 @@ private theorem charList_mentions_false {ζ : Sigs} {ℓ k : Nat}
       have hr0 : rv = 0 := by change rv < 1 at hrv; omega
       subst hr0; simpa using charList_mentions_false ηNat ηList ηChar ηOfNat v cs
 
+private theorem wkClosed_mentions_false {ζ : Sigs} {ℓ n : Nat} (e : Expr ζ ℓ 0) (v : Var n) :
+    (e.wkClosed (n := n)).mentions v = false := by
+  have h : ∀ {a b : Nat} (ρ : Ren a b) (e : Expr ζ ℓ a) (w : Var b),
+      (∀ u : Var a, ρ u ≠ w) → (e.rename ρ).mentions w = false := by
+    intro a b ρ e
+    induction e generalizing b with
+    | var u =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, beq_eq_false_iff_ne]
+      exact hne u
+    | sort _ | const _ _ => intro _ _; rfl
+    | ind _ _ _ ps is ihp ihi =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, Bool.or_eq_false_iff, List.any_eq_false,
+        List.mem_finRange, true_implies, Bool.not_eq_true]
+      exact ⟨fun p => ihp p ρ w hne, fun i => ihi i ρ w hne⟩
+    | ctor _ _ _ _ ps fds rs ihp ihf ihr =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, Bool.or_eq_false_iff, List.any_eq_false,
+        List.mem_finRange, true_implies, Bool.not_eq_true]
+      exact ⟨⟨fun p => ihp p ρ w hne, fun f => ihf f ρ w hne⟩, fun r => ihr r ρ w hne⟩
+    | recr _ _ _ _ ps ms mins is maj ihp ihm ihmin ihi ihmaj =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, Bool.or_eq_false_iff, List.any_eq_false,
+        List.mem_finRange, true_implies, Bool.not_eq_true]
+      exact ⟨⟨⟨⟨⟨⟨fun p => ihp p ρ w hne, fun s => ihm (.inl s) ρ w hne⟩,
+        fun a => ihm (.inr a) ρ w hne⟩, fun s c => ihmin (.inl s) c ρ w hne⟩,
+        fun a c => ihmin (.inr a) c ρ w hne⟩, fun i => ihi i ρ w hne⟩, ihmaj ρ w hne⟩
+    | quot _ _ α r ihα ihr =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, Bool.or_eq_false_iff]
+      exact ⟨ihα ρ w hne, ihr ρ w hne⟩
+    | quotMk _ _ α r a ihα ihr iha =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, Bool.or_eq_false_iff]
+      exact ⟨⟨ihα ρ w hne, ihr ρ w hne⟩, iha ρ w hne⟩
+    | quotLift _ _ _ α r β f h' a ihα ihr ihβ ihf ihh iha =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, Bool.or_eq_false_iff]
+      exact ⟨⟨⟨⟨⟨ihα ρ w hne, ihr ρ w hne⟩, ihβ ρ w hne⟩, ihf ρ w hne⟩, ihh ρ w hne⟩, iha ρ w hne⟩
+    | quotInd _ _ α r β f a ihα ihr ihβ ihf iha =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, Bool.or_eq_false_iff]
+      exact ⟨⟨⟨⟨ihα ρ w hne, ihr ρ w hne⟩, ihβ ρ w hne⟩, ihf ρ w hne⟩, iha ρ w hne⟩
+    | app f a ihf iha =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, Bool.or_eq_false_iff]
+      exact ⟨ihf ρ w hne, iha ρ w hne⟩
+    | lam t b iht ihb =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, Bool.or_eq_false_iff]
+      refine ⟨iht ρ w hne, ihb ρ.lift w.castSucc fun u => ?_⟩
+      cases u using Fin.lastCases with
+      | last => simp [Ren.lift_last, Fin.ext_iff]; omega
+      | cast u => simp [Ren.lift_castSucc, Fin.ext_iff]; exact fun h => hne u (Fin.ext h)
+    | forallE t b iht ihb =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, Bool.or_eq_false_iff]
+      refine ⟨iht ρ w hne, ihb ρ.lift w.castSucc fun u => ?_⟩
+      cases u using Fin.lastCases with
+      | last => simp [Ren.lift_last, Fin.ext_iff]; omega
+      | cast u => simp [Ren.lift_castSucc, Fin.ext_iff]; exact fun h => hne u (Fin.ext h)
+    | letE t v' b iht ihv ihb =>
+      intro w hne
+      simp only [Expr.rename, Expr.mentions, Bool.or_eq_false_iff]
+      refine ⟨⟨iht ρ w hne, ihv ρ w hne⟩, ihb ρ.lift w.castSucc fun u => ?_⟩
+      cases u using Fin.lastCases with
+      | last => simp [Ren.lift_last, Fin.ext_iff]; omega
+      | cast u => simp [Ren.lift_castSucc, Fin.ext_iff]; exact fun h => hne u (Fin.ext h)
+  rw [Expr.wkClosed_eq_rename]
+  exact h Fin.elim0 e v fun u => u.elim0
+
 /-- For any projection-free `KExpr`, `KExpr.mentions` agrees exactly with `Expr.mentions`. -/
 theorem KExpr.mentions_denotes {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e : KExpr} {e' : Expr ζ ℓ k}
     (hnp : e.noProj = true) (h : KExpr.Denotes E ℓ k e e')
@@ -1184,6 +1267,7 @@ theorem KExpr.mentions_denotes {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e : KExpr
     omega
   | sort _ => simp [KExpr.mentions, Expr.mentions]
   | const _ _ _ => simp [KExpr.mentions, Expr.mentions]
+  | head _ => simp [KExpr.mentions, wkClosed_mentions_false]
   | ind _ _ _ _ hps _ his _ ihps ihis =>
     simp only [KExpr.noProj, Bool.and_eq_true] at hnp
     simp only [KExpr.mentions, Expr.mentions]
@@ -1335,5 +1419,242 @@ def kProjMotiveBody (punitPos pos s : Nat) (kI : KInductive) (kc : KCtor)
           KExpr.proj punitPos pos s (.inl j.val) (.bvar 0)
         else .bvar 0
       some (baseTy.instSubst fls (psSub ++ fdsSub) 0)
+
+/-! ### Unified named-head runtime helpers (`asHeadApp`, `splitHeadArgs`, `headArity`,
+`checkHeadValid`, `headTypeKExpr`) -/
+
+/-- Decompose either a bare `.head h` or any saturated inductive/quotient `KExpr` into
+its unified `KHead` and left-to-right argument array. -/
+def KExpr.asHeadApp : KExpr → Option (KHead × Array KExpr)
+  | .head h => some (h, #[])
+  | .ind pos s ls ps is => some (.ind pos s ls, ps ++ is)
+  | .ctor pos s c ls ps fds recFds => some (.ctor pos s c ls, ps ++ fds ++ recFds)
+  | .recr pos s ls l ps ms mins is maj =>
+    some (.recr pos s ls l, ps ++ ms ++ mins ++ is ++ #[maj])
+  | .quot pos l α r => some (.quot pos .type #[l], #[α, r])
+  | .quotMk pos l α r a => some (.quot pos .mk #[l], #[α, r, a])
+  | .quotLift pos l₁ l₂ α r β f h a => some (.quot pos .lift #[l₁, l₂], #[α, r, β, f, h, a])
+  | .quotInd pos l α r β f a => some (.quot pos .ind #[l], #[α, r, β, f, a])
+  | _ => none
+
+/-- Split the first `arity` applied arguments off a snoc-order neutral spine `sp`, returning
+`(args_in_application_order, remaining_snoc_spine)`. Returns `none` when under-applied. -/
+def splitHeadArgs (sp : List Val) (arity : Nat) : Option (Array Val × List Val) :=
+  let len := sp.length
+  if len < arity then none
+  else some (Array.mk (sp.drop (len - arity)).reverse, sp.take (len - arity))
+
+/-- Full saturation arity of a `KHead` in `kE`. -/
+def headArity (kE : KEnv) : KHead → Option Nat
+  | .ind pos s _ =>
+    match kE[pos]? with
+    | some (.inductive kI) => (kI.indices[s]?).map fun idxTele => kI.params.size + idxTele.size
+    | _ => none
+  | .ctor pos s c _ =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      (kI.ctors[s]?.bind (·[c]?)).map fun kc =>
+        kI.params.size + kc.ordinary.size + kc.recursive.size
+    | _ => none
+  | .recr pos sNat _ _ =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      let nidx? := match sNat with
+        | .inl s₀ => (kI.indices[s₀]?).map Array.size
+        | .inr a => (kI.auxSorts[a]?).map KAuxSort.nindices
+      nidx?.map fun nidx => kI.params.size + kI.motiveCount + kI.minorCount + nidx + 1
+    | _ => none
+  | .quot pos kind _ =>
+    match kE[pos]? with
+    | some (.quot _) =>
+      some (match kind with | .type => 2 | .mk => 3 | .lift => 6 | .ind => 5)
+    | _ => none
+
+/-- Check that a saturated inductive/quotient `KExpr` has the exact per-segment array sizes
+required by `KExpr.Denotes` (always `true` for `.head` and quotient constructors). -/
+def KExpr.headArgSizesOk (kE : KEnv) : KExpr → Bool
+  | .head _ => true
+  | .ind pos s _ ps is =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      match kI.indices[s]? with
+      | some idxTele => ps.size == kI.params.size && is.size == idxTele.size
+      | none => false
+    | _ => false
+  | .ctor pos s c _ ps fds recFds =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      match kI.ctors[s]?.bind (·[c]?) with
+      | some kc =>
+        ps.size == kI.params.size && fds.size == kc.ordinary.size && recFds.size == kc.recursive.size
+      | none => false
+    | _ => false
+  | .recr pos sNat _ _ ps ms mins is _ =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      let nidx? := match sNat with
+        | .inl s₀ => (kI.indices[s₀]?).map Array.size
+        | .inr a => (kI.auxSorts[a]?).map KAuxSort.nindices
+      match nidx? with
+      | some nidx =>
+        ps.size == kI.params.size && ms.size == kI.motiveCount &&
+          mins.size == kI.minorCount && is.size == nidx
+      | none => false
+    | _ => false
+  | .quot .. | .quotMk .. | .quotLift .. | .quotInd .. => true
+  | _ => false
+
+/-- Check that a `KHead` is well-formed (valid entry, sort/ctor index, universe levels,
+and `recAllowed` for recursors) at universe scope `ℓ` under caller level environment `ρls`. -/
+def checkHeadValid (kE : KEnv) (ℓ : Nat) (ρls : Array FLevel) : KHead → Bool
+  | .ind pos s fls =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      s < kI.indices.size && fls.size == kI.nlevels && checkLevelsValid ρls.size fls
+    | _ => false
+  | .ctor pos s c fls =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      (kI.ctors[s]?.bind (·[c]?)).isSome && fls.size == kI.nlevels && checkLevelsValid ρls.size fls
+    | _ => false
+  | .recr pos sNat fls fl =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      fls.size == kI.nlevels && checkLevelsValid ρls.size fls && checkLevelValid ρls.size fl &&
+        kI.recAllowed ℓ (fls.map (·.inst ρls)) (fl.inst ρls) &&
+        match sNat with
+        | .inl s₀ => s₀ < kI.indices.size
+        | .inr a => a < kI.auxSorts.size
+    | _ => false
+  | .quot pos kind fls =>
+    match kE[pos]? with
+    | some (.quot _) =>
+      checkLevelsValid ρls.size fls && fls.size == (match kind with | .lift => 2 | _ => 1)
+    | _ => false
+
+/-- Build the flattened array of primary case types for `headTypeKExpr` on `.recr`. -/
+def kRecrPrimaryCaseTys (pos : Nat) (kI : KInductive) : Array KExpr :=
+  let nparams := kI.params.size
+  let nmotives := kI.motiveCount
+  (List.range kI.nsorts).foldl (fun acc s₀ =>
+    match kI.ctors[s₀]? with
+    | some cs =>
+      (List.range cs.size).foldl (fun acc c =>
+        let caseIdx := acc.size
+        let sub := kBlockVars caseIdx nmotives ++ kBlockVars (caseIdx + nmotives) nparams
+        acc.push ((kPrimaryCaseFnTypeExpr pos s₀ c kI).instSubst (FLevel.params kI.nlevels) sub 0))
+        acc
+    | none => acc) #[]
+
+/-- Build the flattened array of auxiliary case types for `headTypeKExpr` on `.recr`. -/
+def kRecrAuxCaseTys (kE : KEnv) (pos : Nat) (kI : KInductive) : Array KExpr :=
+  let nparams := kI.params.size
+  let nmotives := kI.motiveCount
+  let baseOffset := kI.primaryMinorOffset kI.nsorts
+  (List.range kI.nnested).foldl (fun acc a =>
+    match kI.auxSorts[a]? with
+    | some kaux =>
+      (List.range kaux.ctors.size).foldl (fun acc c =>
+        let caseIdx := baseOffset + acc.size
+        let sub := kBlockVars caseIdx nmotives ++ kBlockVars (caseIdx + nmotives) nparams
+        acc.push ((kAuxCaseFnTypeExpr kE pos a c kI).instSubst (FLevel.params kI.nlevels) sub 0))
+        acc
+    | none => acc) #[]
+
+/-- Build the closed Pi type `(lsEnv, tyKExpr)` of any `KHead`, denoting `H.type` at `VEnv.mk lsEnv []`. -/
+def headTypeKExpr (kE : KEnv) : KHead → Option (Array FLevel × KExpr)
+  | .ind pos s fls =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      match kI.indices[s]? with
+      | some idxTele => some (fls, kPiTele kI.params (kPiTele idxTele (.sort kI.level)))
+      | none => none
+    | _ => none
+  | .ctor pos s c fls =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      match kI.ctors[s]?.bind (·[c]?) with
+      | some kc =>
+        let nparams := kI.params.size
+        let nfields := kc.ordinary.size
+        let nrec := kc.recursive.size
+        let ordTys := kc.ordinary.map (·.type)
+        let recTys := Array.ofFn fun r : Fin nrec =>
+          (kRecFieldTypeExpr pos kI nfields kc.recursive[r]).lift 0 r.val
+        let ret := KExpr.ind pos s (FLevel.params kI.nlevels)
+          (kBlockVars (nfields + nrec) nparams)
+          (kc.targetIndices.map (·.lift 0 nrec))
+        some (fls, kPiTele kI.params (kPiTele ordTys (kPiTele recTys ret)))
+      | none => none
+    | _ => none
+  | .recr pos sNat fls fl =>
+    match kE[pos]? with
+    | some (.inductive kI) => do
+      let nparams := kI.params.size
+      let nsorts := kI.nsorts
+      let nmotives := kI.motiveCount
+      let nmins := kI.minorCount
+      let primMotiveTys := Array.ofFn fun s₀ : Fin nsorts =>
+        let idxTele := kI.indices[s₀.val]?.getD #[]
+        (kMotiveTypeExpr pos s₀.val kI.nlevels nparams idxTele).lift 0 s₀.val
+      let auxMotiveTys ← (Array.ofFn fun a : Fin kI.nnested => a).mapM fun a =>
+        let kaux : KAuxSort := kI.auxSorts[a]
+        match kE[kaux.containerPos]? with
+        | some (KEntry.inductive kIa) =>
+          (kIa.indices[kaux.sort]?).map fun idxTele =>
+            ((kMotiveTypeExpr kaux.containerPos kaux.sort kIa.nlevels kIa.params.size idxTele).instSubst
+              (kaux.levels.push (.param kI.nlevels)) kaux.params 0).lift 0 (nsorts + a.val)
+        | _ => none
+      let primCaseTys := kRecrPrimaryCaseTys pos kI
+      let auxCaseTys := kRecrAuxCaseTys kE pos kI
+      let idxTys ← match sNat with
+        | .inl s₀ =>
+          (kI.indices[s₀]?).map fun idxTele => kTeleLift idxTele (nmotives + nmins)
+        | .inr a =>
+          match kI.auxSorts[a]? with
+          | some kaux =>
+            match kE[kaux.containerPos]? with
+            | some (KEntry.inductive kIa) =>
+              (kIa.indices[kaux.sort]?).map fun idxTele =>
+                let shiftedPs := kaux.params.map (·.lift 0 (nmotives + nmins))
+                Array.ofFn fun j : Fin idxTele.size =>
+                  idxTele[j].instSubst kaux.levels shiftedPs j.val
+            | _ => none
+          | none => none
+      let nidx := idxTys.size
+      let majTy := kSortTypeExpr pos kI sNat (FLevel.params kI.nlevels)
+        (kBlockVars (nmotives + nmins + nidx) nparams) (kBlockVars 0 nidx)
+      let retTy := KExpr.app
+        (kApps (.bvar (1 + nidx + nmins + (nmotives - 1 - kI.motiveIdx sNat))) (kBlockVars 1 nidx))
+        (.bvar 0)
+      some (fls.push fl,
+        kPiTele kI.params
+          (kPiTele primMotiveTys
+            (kPiTele auxMotiveTys
+              (kPiTele primCaseTys
+                (kPiTele auxCaseTys
+                  (kPiTele idxTys (.forallE majTy retTy)))))))
+    | _ => none
+  | .quot pos kind fls =>
+    match kE[pos]? with
+    | some (.quot eqPos) =>
+      match kind with
+      | .type =>
+        some (fls, .forallE (.sort (.param 0)) (.forallE kQuotRelTypeExpr (.sort (.param 0))))
+      | .mk =>
+        some (fls, .forallE (.sort (.param 0)) (.forallE kQuotRelTypeExpr
+          (.forallE (.bvar 1) (.quot pos (.param 0) (.bvar 2) (.bvar 1)))))
+      | .lift =>
+        some (fls, .forallE (.sort (.param 0)) (.forallE kQuotRelTypeExpr
+          (.forallE (.sort (.param 1))
+            (.forallE (.forallE (.bvar 2) (.bvar 1))
+              (.forallE (kQuotCompatTypeExpr eqPos)
+                (.forallE (.quot pos (.param 0) (.bvar 4) (.bvar 3)) (.bvar 3)))))))
+      | .ind =>
+        some (fls, .forallE (.sort (.param 0)) (.forallE kQuotRelTypeExpr
+          (.forallE (kQuotMotiveTypeExpr pos)
+            (.forallE (kQuotMinorTypeExpr pos)
+              (.forallE (.quot pos (.param 0) (.bvar 3) (.bvar 2)) (.app (.bvar 2) (.bvar 0)))))))
+    | _ => none
 
 end Metalean.Checker.Value

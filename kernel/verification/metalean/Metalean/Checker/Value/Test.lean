@@ -1175,20 +1175,110 @@ def testMemoCache : Bool :=
       match evalM kE {} 0 100 natZero ρ0 st1 with
       | none => false
       | some (v2, st2) =>
-        let (ok1, st3) := convM kE {} 0 100 0 v1 v2 st2
+        let (ok1, st3) := convM kE {} 0 100 VCtx.empty v1 v2 st2
         -- Symmetric cache hit with fuel = 1 (insufficient to unfold `idNat` from scratch!)
-        let (okSymHit, _) := convM kE {} 0 1 0 v2 v1 st3
+        let (okSymHit, _) := convM kE {} 0 1 VCtx.empty v2 v1 st3
         match evalM kE {} 0 100 lam1 ρ0 st3 with
         | none => false
         | some (vl1, st4) =>
           match evalM kE {} 0 100 lam2 ρ0 st4 with
           | none => false
           | some (vl2, st5) =>
-            let (okLam, st6) := convM kE {} 0 100 0 vl1 vl2 st5
+            let (okLam, st6) := convM kE {} 0 100 VCtx.empty vl1 vl2 st5
             -- Opened lambda body pair must be cached at depth 1 and hit with fuel = 1
-            let (okLamHit, _) := convM kE {} 0 1 0 vl2 vl1 st6
+            let (okLamHit, _) := convM kE {} 0 1 VCtx.empty vl2 vl1 st6
             ok1 && okSymHit && okLam && okLamHit &&
               (st6.equalCache.size > 0) && (st6.evalCache.size > 0)
 #guard testMemoCache
+
+/-! ### Stage 4 Tests: Partial-Arity Heads, `Nat` Literals, and Generalized Derived Projections -/
+
+/-- Partial-arity named heads (`.head`) and `Nat` literals (`.natLit`):
+1. `Nat.succ` as bare `.head (.ctor 2 0 1 #[])` has type `Nat → Nat` and converts to `fun n => Nat.succ n` (η).
+2. Applying `.head (.ctor 2 0 1 #[])` to `.natLit 2 2` converts to `.natLit 2 3` and to `succ (succ (succ zero))`.
+3. Partial `.head (.ind 4 0 #[])` (Vec) applied to `Nat` then `0` converts to `Vec Nat 0`. -/
+def testPartialHeadsAndNatLit : Bool :=
+  let ka : KAccel := { natPos? := some 2 }
+  let succHead := KExpr.head (.ctor 2 0 1 #[])
+  let succLam := KExpr.lam natTy (natSucc (.bvar 0))
+  let thmEtaTy := eqTy lOne (KExpr.forallE natTy natTy) succHead succLam
+  let thmEtaVal := eqRefl lOne (KExpr.forallE natTy natTy) succLam
+  let nat3 := natSucc (natSucc (natSucc natZero))
+  let thmLitTy := eqTy lOne natTy (.app succHead (.natLit 2 2)) nat3
+  let thmLitVal := eqRefl lOne natTy (.natLit 2 3)
+  let vecPart := KExpr.app (.app (.head (.ind 4 0 #[])) natTy) (.natLit 2 0)
+  let vecSat := KExpr.ind 4 0 #[] #[natTy] #[natZero]
+  let thmVecTy := eqTy lTwo (.sort lOne) vecPart vecSat
+  let thmVecVal := eqRefl lTwo (.sort lOne) vecSat
+  let ds : List KDecl :=
+    KDecl.«theorem» 0 thmEtaTy thmEtaVal ::
+    KDecl.«theorem» 0 thmLitTy thmLitVal ::
+    KDecl.«theorem» 0 thmVecTy thmVecVal :: List.nil
+  (baseEnv?.bind (fun kE => checkDecls 200 kE ds ka)).isSome
+#guard testPartialHeadsAndNatLit
+
+/-- Generalized derived projections (`KExpr.proj`):
+1. Recursive/nested owner `Tree : Type | node : List Tree → Tree`: projecting field `.inr 0`
+   recovers the stored `List Tree`.
+2. Prop-masked owner `Masked (P : Prop) : Prop | mk : Nat → P → Masked P`: projecting the
+   proof field `.inl 1` is accepted, while projecting the data field `.inl 0` (`Nat : Type`)
+   from `Prop` is rejected. -/
+def kPUnit : KInductive := {
+  nlevels := 1
+  params := #[]
+  indices := #[#[]]
+  level := .param 0
+  ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[] }]]
+  auxSorts := #[]
+}
+
+def kMasked : KInductive := {
+  nlevels := 0
+  params := #[.sort lZero]
+  indices := #[#[]]
+  level := lZero
+  ctors := #[#[{
+    ordinary := #[{ type := natTy, level := lOne }, { type := .bvar 1, level := lZero }]
+    recursive := #[]
+    targetIndices := #[]
+  }]]
+  auxSorts := #[]
+}
+
+def testGeneralizedProj : Bool :=
+  let ka : KAccel := { punitPos? := some 9 }
+  -- pos 9: PUnit, pos 10: Tree (nested)
+  let kTree10 : KInductive := {
+    kTree with
+    auxSorts := #[{
+      containerPos := 3, sort := 0, nindices := 0, levels := #[]
+      params := #[.ind 10 0 #[] #[] #[]]
+      ctors := #[
+        { ctorNfields := 0, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] },
+        { ctorNfields := 1, ctorNrecFields := 1, ihFieldPos := #[0, 1], ihTarget := #[.inl 0, .inr 0],
+          ihTele := #[#[], #[]], ihIndices := #[#[], #[]] }
+      ]
+    }]
+  }
+  let treeTy := KExpr.ind 10 0 #[] #[] #[]
+  let listTreeTy := KExpr.ind 3 0 #[] #[treeTy] #[]
+  let nilT := KExpr.ctor 3 0 0 #[] #[treeTy] #[] #[]
+  let leaf := KExpr.ctor 10 0 0 #[] #[] #[] #[nilT]
+  let thmTreeProjTy := eqTy lOne listTreeTy (.proj 9 10 0 (.inr 0) leaf) nilT
+  let thmTreeProjVal := eqRefl lOne listTreeTy nilT
+  let treeOk := (baseEnv?.bind (fun kE =>
+    checkDecls 300 kE (KDecl.«inductive» kPUnit :: KDecl.«inductive» kTree10 ::
+      KDecl.«theorem» 0 thmTreeProjTy thmTreeProjVal :: List.nil) ka)).isSome
+  -- pos 9: PUnit, pos 10: Masked (Prop with Nat and P fields)
+  let maskedVal := KExpr.ctor 10 0 0 #[] #[trueTy] #[natZero, trueIntro] #[]
+  let goodProjDecl := KDecl.«theorem» 0 trueTy (.proj 9 10 0 (.inl 1) maskedVal)
+  let badProjDecl := KDecl.«def» 0 natTy (.proj 9 10 0 (.inl 0) maskedVal)
+  let maskedEnv? := baseEnv?.bind (fun kE =>
+    checkDecls 200 kE (KDecl.«inductive» kPUnit :: KDecl.«inductive» kMasked :: List.nil) ka)
+  let maskedOk := match maskedEnv? with
+    | none => false
+    | some kE => (checkDecl 200 kE goodProjDecl ka).isSome && (checkDecl 200 kE badProjDecl ka).isNone
+  treeOk && maskedOk
+#guard testGeneralizedProj
 
 end Metalean.Checker.Value.Test
