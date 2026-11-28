@@ -1601,17 +1601,14 @@ impl Fun<'_> {
                     }
                 }
                 let labels: Vec<String> = alts.iter().map(|_| self.l()).collect();
-                let dl = match default {
-                    Some(i) => labels[i].clone(),
-                    None => self.l(),
-                };
+                // Without a default, the last constructor's alternative takes the tags no other covers, as in stock's
+                // code: a well-typed value has one of the constructors' tags.
+                if default.is_none() {
+                    default = assigned.pop().map(|(_, i)| i);
+                }
+                let dl = labels[default.expect("a case with an alternative")].clone();
                 let cases: Vec<String> = assigned.iter().map(|(c, i)| format!("i64 {c}, label %{}", labels[*i])).collect();
                 self.line(&format!("switch i64 {tg}, label %{dl} [ {} ]", cases.join(" ")));
-                if default.is_none() {
-                    self.begin(&dl);
-                    let msg = format!("no alternative for a tag of x_{x} in {}", self.name);
-                    self.trap(&msg);
-                }
                 let used: Vec<usize> = assigned.iter().map(|(_, i)| *i).chain(default).collect();
                 if plain { self.plain.push(*x); }
                 for (i, (_, _, b)) in alts.iter().enumerate() {
