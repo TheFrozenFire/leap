@@ -433,15 +433,13 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
         crate::elab::lean_meta::freeze_import_layers();
+        crate::elab::lean_meta::note_file_mappings();
         crate::elab::lean_meta::build_image_caches(&mut cx.e);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings });
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
-            recovery::Fork::Parent(code) => {
-                crate::elab::lean_meta::save_runtime_caches::<crate::meta::Meta>();
-                return Some(code);
-            }
+            recovery::Fork::Parent(code) => return Some(code),
             recovery::Fork::Lane(index) => index,
         };
         drop(zygote);
@@ -449,6 +447,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         crate::instr::after_fork();
         // Small objects from chunks of the lane's own: a lane that filled the inherited chunks' free cells would copy them.
         lean_rt::obj::after_fork();
+        crate::elab::lean_meta::layer_for_lane(&mut cx.e);
         crate::elab::lean_meta::begin_learning();
         startup = crate::instr::count_with_workers();
         startup_cycles = crate::instr::cycles_with_workers();
@@ -714,7 +713,6 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
         super::checkpoint::save_parser_report(&stripe.learned_dir(), m, &cx.ps.report(&cx.e.m.st.names));
     }
-    if !recovery::in_lane() { crate::elab::lean_meta::save_runtime_caches::<crate::meta::Meta>(); }
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let mut externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
@@ -1871,8 +1869,9 @@ enum App {
 }
 
 /// Run module `m`'s `main` with the shell arguments `args` (`--run-main`) in a child process forked from the build,
-/// as its own program: its standard output and error, both, in OUT/M.run, and its exit status in OUT/M.run-exit (128
-/// plus the signal that ended it, as a shell reports it; a trap of the runtime's instead: `trap: MESSAGE`). The process
+/// as its own program: its standard output and error, both, in OUT/M.run, its exit status in OUT/M.run-exit (128
+/// plus the signal that ended it, as a shell reports it; a trap of the runtime's instead: `trap: MESSAGE`), and what
+/// it observed outside the process in OUT/M.observed when its `main` returned (`lean_meta::run_main`). The process
 /// exit, panic or crash of a program ends the child alone. The program's executable (`IO.appPath`) is `app`'s.
 fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     use std::io::Write;
@@ -1904,7 +1903,7 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
                 libc::dup2(output.as_raw_fd(), 1);
                 libc::dup2(output.as_raw_fd(), 2);
             }
-            let code = match crate::elab::lean_meta::run_main(&mut cx.e, args, &app_path) {
+            let code = match crate::elab::lean_meta::run_main(&mut cx.e, args, &app_path, &cx.out.join(format!("{m}.observed"))) {
                 Ok(code) => code as i32,
                 Err(trap) => {
                     std::fs::write(&exit_file, format!("trap: {trap}\n")).expect("the run's trap");

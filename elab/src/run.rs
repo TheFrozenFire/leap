@@ -214,7 +214,6 @@ pub fn run(e: &mut Elab<crate::meta::Meta>, corpus: &str, export: &str, out_dir:
         }
     }
     crate::elab::lean_meta::end_declaration::<crate::meta::Meta>();
-    crate::elab::lean_meta::save_runtime_caches::<crate::meta::Meta>();
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     e.m.qlog_finish();
     res.flush().unwrap();
