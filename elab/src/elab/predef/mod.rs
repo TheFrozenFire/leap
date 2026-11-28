@@ -307,8 +307,6 @@ impl<C: Core> Elab<C> {
         if structural {
             self.structural_recursion(clique, &measures, target, group)
         } else if clique.iter().any(|p| p.termination.partial_fixpoint.is_some()) {
-            group.realizations.extend(clique.iter().map(|p| SaveOptions(p.name)));
-            group.realizations.extend(clique.iter().rev().map(|p| Enable(p.name)));
             self.partial_fixpoint(clique, target, group)
         } else if wf {
             self.wf_recursion(clique, measures, target, group)

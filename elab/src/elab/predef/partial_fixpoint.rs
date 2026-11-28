@@ -527,6 +527,10 @@ impl<C: Core> Elab<C> {
                 self.note_aux_registration(super::super::decl::AuxRestore::Red(p.name, prev));
             }
         }
+        // `Mutual.addPreDefAttributes`' `saveEqnAffectingOptions` and `enableRealizationsForConst`, in reverse, which
+        // the group's owner applies after the attributes.
+        group.realizations.extend(clique.iter().map(|p| super::super::decl::PreDefRealization::SaveOptions(p.name)));
+        group.realizations.extend(clique.iter().rev().map(|p| super::super::decl::PreDefRealization::Enable(p.name)));
         Ok(out)
     }
 
