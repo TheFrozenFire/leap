@@ -70,24 +70,37 @@ fn main() {
         input(&mut hash, Path::new(path));
     }
     leapmeta_key(&mut hash);
+    toolchain(&mut hash);
+    println!("cargo:rustc-env=LEAP_BUILD_ID={}", hash.finalize());
+    // The images' startup caches (`startup/`: their extension entry index and the runtime's function directory) are
+    // made by lean-rt's loader and the image index alone, so other changes to the binary keep them.
+    let mut images = blake3::Hasher::new();
+    for path in ["lean-rt/build.rs", "lean-rt/Cargo.toml", "lean-rt/Cargo.lock", "lean-rt/src", "src/elab/lean_meta/image_index.rs"] {
+        input(&mut images, Path::new(path));
+    }
+    toolchain(&mut images);
+    println!("cargo:rustc-env=LEAP_IMAGE_CACHE_ID={}", images.finalize());
+}
+
+/// The compiler and the build's configuration.
+fn toolchain(hash: &mut blake3::Hasher) {
     let rustc = std::env::var_os("RUSTC").unwrap();
     let version = Command::new(rustc).arg("-vV").output().unwrap();
     assert!(version.status.success());
-    bytes(&mut hash, &version.stdout);
+    bytes(hash, &version.stdout);
     for name in ["TARGET", "PROFILE", "OPT_LEVEL", "DEBUG", "CARGO_ENCODED_RUSTFLAGS", "RUSTFLAGS",
         "RUSTC_WRAPPER", "RUSTC_WORKSPACE_WRAPPER", "CARGO_INCREMENTAL"]
     {
         println!("cargo:rerun-if-env-changed={name}");
-        bytes(&mut hash, name.as_bytes());
-        bytes(&mut hash, std::env::var(name).unwrap_or_default().as_bytes());
+        bytes(hash, name.as_bytes());
+        bytes(hash, std::env::var(name).unwrap_or_default().as_bytes());
     }
     let mut config: Vec<_> = std::env::vars().filter(|(key, _)| key.starts_with("CARGO_CFG_")
         || key.starts_with("CARGO_FEATURE_") || key.starts_with("CARGO_PROFILE_")).collect();
     config.sort();
     for (key, value) in config {
         println!("cargo:rerun-if-env-changed={key}");
-        bytes(&mut hash, key.as_bytes());
-        bytes(&mut hash, value.as_bytes());
+        bytes(hash, key.as_bytes());
+        bytes(hash, value.as_bytes());
     }
-    println!("cargo:rustc-env=LEAP_BUILD_ID={}", hash.finalize());
 }

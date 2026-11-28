@@ -699,7 +699,7 @@ impl Worker {
     fn select_branch(&mut self, env: &Env, branch: Option<&crate::meta::BranchView>) {
         let branch = branch.filter(|v| !v.is_empty());
         if match (&self.branch, branch) {
-            (Some(previous), Some(next)) => std::rc::Rc::ptr_eq(previous, next) || previous == next,
+            (Some(previous), Some(next)) => std::sync::Arc::ptr_eq(previous, next) || previous == next,
             (None, None) => true,
             _ => false,
         } {

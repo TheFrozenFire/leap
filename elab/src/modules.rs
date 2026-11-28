@@ -968,8 +968,7 @@ impl Modules {
             h.update(f.file_name().as_encoded_bytes());
             h.update(&lean_rt::region::file_identity(&m));
         }
-        let cache = crate::elab::lean_meta::cache_dir().join("startup").join(lean_rt::native::hex(&h.finalize().as_bytes()[..16]));
-        std::fs::create_dir_all(&cache).unwrap_or_else(|e| panic!("{}: {e}", cache.display()));
+        let cache = crate::elab::lean_meta::startup_cache(&h.finalize());
         Self::cached(&cache.join("module-visibility.bin"), dir, names, env)
     }
     fn cached(path: &Path, dir: &Path, names: &mut Names, env: &Env) -> Modules {

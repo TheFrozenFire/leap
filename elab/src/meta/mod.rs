@@ -1447,7 +1447,7 @@ pub struct ViewSaved {
 /// How the engine's work for a Lean environment sees constants of the module that environment does not see as the
 /// constant index has them (`Meta::replace_branch_view`): hidden (`None`), or as the earlier constant of the name at
 /// its index position.
-pub type BranchView = std::rc::Rc<rustc_hash::FxHashMap<Name, Option<u32>>>;
+pub type BranchView = std::sync::Arc<rustc_hash::FxHashMap<Name, Option<u32>>>;
 
 /// The selected constants and the auxiliary prefix at entry. Auxiliaries that native work introduces
 /// inside this view are visible even when the view hides an installation of their name.
@@ -1668,7 +1668,7 @@ pub struct Meta {
     pub exporting: bool,
     /// The position of each module in the current module's import order (`Modules::import_rank`): the order its
     /// imported instances entered Lean's instance tree.
-    pub import_rank: Rc<[u32]>,
+    pub import_rank: std::sync::Arc<[u32]>,
     /// Instance candidates shared across declarations.
     pub xcands: xcands::XCands,
     pub lasting: lasting::Lasting,
@@ -1857,7 +1857,7 @@ impl Meta {
             loaded: None,
             import_all_modules: Vec::new(),
             exporting: true,
-            import_rank: Rc::from([]),
+            import_rank: std::sync::Arc::from([]),
             xcands: xcands::XCands::default(),
             lasting: lasting::Lasting::default(),
             fvbound: fvbound::FvBound::default(),
@@ -2095,7 +2095,7 @@ impl Meta {
     }
 
     pub fn swap_branch_view(&mut self, saved: &mut BranchState) {
-        let changed = !std::rc::Rc::ptr_eq(&saved.view, &self.branch_view) && saved.view != self.branch_view;
+        let changed = !std::sync::Arc::ptr_eq(&saved.view, &self.branch_view) && saved.view != self.branch_view;
         if changed || (!saved.view.is_empty() && saved.aux_revision != self.branch_aux_revision) {
             self.environment_generation += 1;
             self.branch_view_changes += 1;
@@ -2119,7 +2119,7 @@ impl Meta {
     /// The view sees the constant index's constant `n`: the work added it.
     pub fn branch_take_up(&mut self, n: Name) {
         if self.branch_hides(n) {
-            Rc::make_mut(&mut self.branch_view).remove(&n);
+            std::sync::Arc::make_mut(&mut self.branch_view).remove(&n);
             self.branch_viewing = !self.branch_view.is_empty();
             self.environment_generation += 1;
             self.branch_view_changes += 1;

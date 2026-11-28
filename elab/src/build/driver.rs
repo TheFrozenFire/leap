@@ -241,7 +241,13 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     crate::elab::lean_meta::precompiled::set_precompiled(settings.iter()
         .filter(|(_, row)| serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
         .map(|(m, _)| m.clone()));
-    let roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
+    let static_roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
+    // A running program may import any module of its set at run time (`Lean.importModules`): its run maps them all, and
+    // runs at start the initializers of its static imports alone.
+    let roots = if run_main.is_some() {
+        crate::elab::lean_meta::set_program_roots(static_roots);
+        layout.names[..layout.deps].to_vec()
+    } else { static_roots };
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);
