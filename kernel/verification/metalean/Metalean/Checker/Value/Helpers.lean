@@ -72,6 +72,9 @@ def KExpr.lift (c d : Nat) : KExpr → KExpr
       .quotLift pos l₁ l₂ (α.lift c d) (r.lift c d) (β.lift c d) (f.lift c d) (h.lift c d) (a.lift c d)
   | .quotInd pos l α r β f a =>
       .quotInd pos l (α.lift c d) (r.lift c d) (β.lift c d) (f.lift c d) (a.lift c d)
+  | .natLit np n => .natLit np n
+  | .strLit sp s => .strLit sp s
+  | .proj pu p s fi e => .proj pu p s fi (e.lift c d)
   | .app f a => .app (f.lift c d) (a.lift c d)
   | .lam t b => .lam (t.lift c d) (b.lift (c + 1) d)
   | .forallE t b => .forallE (t.lift c d) (b.lift (c + 1) d)
@@ -200,6 +203,16 @@ theorem KExpr.lift_denotes {ζ : Sigs} {E : Env ζ} {ℓ k c d : Nat}
     unfold KExpr.lift
     exact .quotInd hlu hl (KExpr.lift_denotes hα) (KExpr.lift_denotes hr)
       (KExpr.lift_denotes hβ) (KExpr.lift_denotes hf) (KExpr.lift_denotes ha)
+  | .natLit _ _, .natLit hlu =>
+    unfold KExpr.lift; simpa only [Expr.natLit_rename] using KExpr.Denotes.natLit hlu
+  | .strLit _ _, .strLit hN hL hC hON hOL =>
+    unfold KExpr.lift
+    simpa only [Expr.strLit, Expr.stringOfList, Expr.rename, Expr.charList_rename, Fin.fun_vecEmpty] using
+      KExpr.Denotes.strLit hN hL hC hON hOL
+  | .proj _ _ _ _ _, .proj hs hi hluU hlu hfi hOK he =>
+    unfold KExpr.lift
+    rw [canonicalProjTerm_rename]
+    exact .proj hs hi hluU hlu hfi hOK (KExpr.lift_denotes he)
   | .app _ _, .app hf ha =>
     unfold KExpr.lift; exact .app (KExpr.lift_denotes hf) (KExpr.lift_denotes ha)
   | .lam _ _, .lam ht hb =>
@@ -256,6 +269,9 @@ def KExpr.instSubst (fls : Array FLevel) (sub : Array KExpr) (c : Nat) : KExpr �
       .quotInd pos (l.inst fls)
         (α.instSubst fls sub c) (r.instSubst fls sub c) (β.instSubst fls sub c)
         (f.instSubst fls sub c) (a.instSubst fls sub c)
+  | .natLit np n => .natLit np n
+  | .strLit sp s => .strLit sp s
+  | .proj pu p s fi e => .proj pu p s fi (e.instSubst fls sub c)
   | .app f a => .app (f.instSubst fls sub c) (a.instSubst fls sub c)
   | .lam t b => .lam (t.instSubst fls sub c) (b.instSubst fls sub (c + 1))
   | .forallE t b => .forallE (t.instSubst fls sub c) (b.instSubst fls sub (c + 1))
@@ -447,6 +463,33 @@ theorem KExpr.instSubst_denotes {ζ : Sigs} {E : Env ζ} {ℓ₁ ℓ₂ m n c : 
       (KExpr.instSubst_denotes hfls hdfls hsub hdsub hβ)
       (KExpr.instSubst_denotes hfls hdfls hsub hdsub hf)
       (KExpr.instSubst_denotes hfls hdfls hsub hdsub ha)
+  | .natLit _ num, @KExpr.Denotes.natLit _ _ _ _ _ _ ηNat hlu =>
+    unfold KExpr.instSubst
+    rw [show Expr.instL (fun j => (⟦rls j⟧ : Level ℓ₂)) (Expr.natLit ηNat num) = Expr.natLit ηNat num from
+      Expr.natLit_instL _ ηNat num, Expr.natLit_subst]
+    exact KExpr.Denotes.natLit hlu
+  | .strLit _ str, @KExpr.Denotes.strLit _ _ _ _ _ _ ηNat ηList ηChar ηOfNat ηOfList hN hL hC hON hOL =>
+    unfold KExpr.instSubst
+    have hcl : Expr.subst (σ.liftN c) (Expr.instL (fun j => (⟦rls j⟧ : Level ℓ₂))
+        (Expr.strLit ηNat ηList ηChar ηOfNat ηOfList str : Expr ζ ℓ₁ (m + c))) =
+        Expr.strLit ηNat ηList ηChar ηOfNat ηOfList str := by
+      unfold Expr.strLit Expr.stringOfList
+      rw [show Expr.instL (fun j => (⟦rls j⟧ : Level ℓ₂))
+          (((Expr.const ηOfList ![]).app (Expr.charList ηNat ηList ηChar ηOfNat str.toList)) : Expr ζ ℓ₁ (m + c)) =
+          (Expr.const ηOfList ![]).app (Expr.charList ηNat ηList ηChar ηOfNat str.toList) from by
+        change (((Expr.const ηOfList ![]).app (Expr.charList ηNat ηList ηChar ηOfNat str.toList)) : Expr ζ ℓ₁ (m + c)){fun j => (⟦rls j⟧ : Level ℓ₂)} = _
+        rw [Expr.instL_app, Expr.charList_instL]
+        simp [InstLevel.inst, Expr.instL, Fin.fun_vecEmpty]]
+      rw [Expr.subst, Expr.charList_subst]
+      simp [Expr.subst]
+    rw [hcl]
+    exact KExpr.Denotes.strLit hN hL hC hON hOL
+  | .proj _ _ _ _ _, @KExpr.Denotes.proj _ _ _ _ _ _ _ _ η ηU hs _ hi _ _ _ _ _ _ _ hluU hlu hfi hOK he =>
+    unfold KExpr.instSubst
+    rw [show Expr.instL (fun j => (⟦rls j⟧ : Level ℓ₂)) (canonicalProjTerm E η ηU ⟨_, hs⟩ _ hi _ _ _ _ _) =
+        canonicalProjTerm E η ηU ⟨_, hs⟩ _ hi _ _ _ _ _ from canonicalProjTerm_instL ..,
+      canonicalProjTerm_subst]
+    exact .proj hs hi hluU hlu hfi (hOK.instL _) (KExpr.instSubst_denotes hfls hdfls hsub hdsub he)
   | .app _ _, .app hf ha =>
     unfold KExpr.instSubst
     simp only [Expr.instL, Expr.subst]
@@ -1033,5 +1076,264 @@ theorem kQuoteStructProj_denotes {ζ : Sigs} {E : Env ζ} {ℓ k pos : Nat} {ι 
       (by simp [IndSig.allNindices, Fin.eq_zero_of_isEmpty hst.no_indices])
       (fun i => hst.no_indices.elim i)
       hdmaj
+
+/-! ### `KExpr.mentions_denotes` and `kProjMotiveBody` -/
+
+private theorem array_attach_all_get_h {α : Type _} (xs : Array α) (p : α → Bool)
+    (h : xs.attach.all (fun ⟨x, _⟩ => p x) = true) (i : Nat) (hi : i < xs.size) :
+    p (xs[i]'hi) = true := by
+  have hall := Array.all_eq_true.mp h i (by simp [hi])
+  simpa using hall
+
+private theorem array_attach_any_eq_iff {α : Type _} (xs : Array α) (p : α → Bool) :
+    (xs.attach.any fun ⟨x, _⟩ => p x) = true ↔ ∃ (i : Nat) (hi : i < xs.size), p xs[i] = true := by
+  rw [← Array.any_toList, List.any_eq_true]
+  constructor
+  · rintro ⟨⟨x, hx⟩, _, hpx⟩
+    have hmem : x ∈ xs.toList := Array.mem_toList_iff.mpr hx
+    obtain ⟨i, hi, rfl⟩ := List.getElem_of_mem hmem
+    exact ⟨i, hi, hpx⟩
+  · rintro ⟨i, hi, hpi⟩
+    refine ⟨⟨xs[i], Array.getElem_mem hi⟩, ?_, hpi⟩
+    have hmem : (⟨xs[i], Array.getElem_mem hi⟩ : { x // x ∈ xs }) ∈ xs.attach := by
+      have : (⟨xs[i], Array.getElem_mem hi⟩ : { x // x ∈ xs }) = xs.attach[i]'(by simp [hi]) := by
+        simp
+      rw [this]; exact Array.getElem_mem _
+    exact Array.mem_toList_iff.mpr hmem
+
+private theorem array_attach_any_eq_fin_any {α : Type _} {m : Nat} (xs : Array α)
+    (hsz : xs.size = m) (p : α → Bool) (q : Fin m → Bool)
+    (hpq : ∀ i : Fin m, p (xs[i.val]'(hsz.symm ▸ i.isLt)) = q i) :
+    (xs.attach.any fun ⟨x, _⟩ => p x) = (List.finRange m).any q := by
+  apply Bool.eq_iff_iff.mpr
+  rw [array_attach_any_eq_iff, List.any_eq_true]
+  constructor
+  · rintro ⟨i, hi, hpi⟩
+    exact ⟨⟨i, hsz ▸ hi⟩, List.mem_finRange _, (hpq ⟨i, hsz ▸ hi⟩).symm.trans hpi⟩
+  · rintro ⟨i, _, hqi⟩
+    exact ⟨i.val, hsz.symm ▸ i.isLt, (hpq i).trans hqi⟩
+
+private theorem exists_primaryMinorOffset_eq (ι : IndSig) :
+    ∀ (k : Nat) (_hk : k ≤ ι.nsorts) {i : Nat}, i < ι.primaryMinorOffset k →
+      ∃ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)), ι.primaryMinorOffset s.val + c.val = i
+  | 0, _, _, hi => by simp [IndSig.primaryMinorOffset] at hi
+  | k + 1, hk, i, hi => by
+    have hlt : k < ι.nsorts := by omega
+    simp only [IndSig.primaryMinorOffset, hlt, ↓reduceDIte] at hi
+    by_cases h1 : i < ι.primaryMinorOffset k
+    · exact exists_primaryMinorOffset_eq ι k (by omega) h1
+    · exact ⟨⟨k, hlt⟩, ⟨i - ι.primaryMinorOffset k, by omega⟩, by simp; omega⟩
+
+private theorem exists_auxMinorOffset_eq (ι : IndSig) :
+    ∀ (k : Nat) (_hk : k ≤ ι.nnested) {i : Nat}, i < ι.auxMinorOffset k →
+      ∃ (t : ι.SortIdx) (c : Fin (ι.allNctors t)), ι.minorIdx t c = i
+  | 0, _, i, hi => by
+    simp only [IndSig.auxMinorOffset] at hi
+    obtain ⟨s, c, heq⟩ := exists_primaryMinorOffset_eq ι ι.nsorts (Nat.le_refl _) hi
+    exact ⟨.inl s, c, heq⟩
+  | k + 1, hk, i, hi => by
+    have hlt : k < ι.nnested := by omega
+    simp only [IndSig.auxMinorOffset, hlt, ↓reduceDIte] at hi
+    by_cases h1 : i < ι.auxMinorOffset k
+    · exact exists_auxMinorOffset_eq ι k (by omega) h1
+    · refine ⟨.inr ⟨k, hlt⟩, ⟨i - ι.auxMinorOffset k, ?_⟩, by simp [IndSig.minorIdx]; omega⟩
+      change i - ι.auxMinorOffset k < ι.auxNctors ⟨k, hlt⟩
+      omega
+
+private theorem natLit_mentions_false {ζ : Sigs} {ℓ k : Nat}
+    (ηNat : Head ζ (.inductive Nat.sig)) (v : Var k) :
+    ∀ n : Nat, (Expr.natLit ηNat n : Expr ζ ℓ k).mentions v = false
+  | 0 => by simp [Expr.natLit, Expr.mentions]
+  | n + 1 => by
+    simp only [Expr.natLit, Expr.succ, Expr.mentions, Bool.or_eq_false_iff,
+      List.any_eq_false, List.mem_finRange, true_implies]
+    refine ⟨⟨fun p => Fin.elim0 p, fun f => Fin.elim0 f⟩, fun r => ?_⟩
+    rcases r with ⟨rv, hrv⟩
+    have hrv0 : rv = 0 := by change rv < 1 at hrv; omega
+    subst hrv0
+    simpa using natLit_mentions_false ηNat v n
+
+private theorem charList_mentions_false {ζ : Sigs} {ℓ k : Nat}
+    (ηNat : Head ζ (.inductive Nat.sig)) (ηList : Head ζ (.inductive List.sig))
+    (ηChar : Head ζ (.inductive Char.sig)) (ηOfNat : Head ζ (.const .def 0))
+    (v : Var k) : ∀ cs : List Char, (Expr.charList ηNat ηList ηChar ηOfNat cs : Expr ζ ℓ k).mentions v = false
+  | [] => by simp [Expr.charList_nil, Expr.mentions]
+  | c :: cs => by
+    rw [Expr.charList_cons]
+    simp only [Expr.mentions, Bool.or_eq_false_iff, List.any_eq_false, List.mem_finRange, true_implies]
+    refine ⟨⟨fun p => ?_, fun f => ?_⟩, fun r => ?_⟩
+    · rcases p with ⟨pv, hpv⟩
+      have hp0 : pv = 0 := by change pv < 1 at hpv; omega
+      subst hp0; simp [Expr.mentions]
+    · rcases f with ⟨fv, hfv⟩
+      have hf0 : fv = 0 := by change fv < 1 at hfv; omega
+      subst hf0; simp [Expr.mentions, natLit_mentions_false]
+    · rcases r with ⟨rv, hrv⟩
+      have hr0 : rv = 0 := by change rv < 1 at hrv; omega
+      subst hr0; simpa using charList_mentions_false ηNat ηList ηChar ηOfNat v cs
+
+/-- For any projection-free `KExpr`, `KExpr.mentions` agrees exactly with `Expr.mentions`. -/
+theorem KExpr.mentions_denotes {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e : KExpr} {e' : Expr ζ ℓ k}
+    (hnp : e.noProj = true) (h : KExpr.Denotes E ℓ k e e')
+    {idx : Nat} (hidx : idx < k) :
+    e.mentions idx = e'.mentions ⟨k - 1 - idx, by omega⟩ := by
+  induction h generalizing idx with
+  | @bvar k i hi =>
+    apply Bool.eq_iff_iff.mpr
+    simp only [KExpr.mentions, Expr.mentions, beq_iff_eq, Fin.ext_iff]
+    omega
+  | sort _ => simp [KExpr.mentions, Expr.mentions]
+  | const _ _ _ => simp [KExpr.mentions, Expr.mentions]
+  | ind _ _ _ _ hps _ his _ ihps ihis =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    simp only [KExpr.mentions, Expr.mentions]
+    congr 1
+    · exact array_attach_any_eq_fin_any _ hps _ _ fun p =>
+        ihps p (array_attach_all_get_h _ _ hnp.1 _ _) hidx
+    · exact array_attach_any_eq_fin_any _ his _ _ fun i =>
+        ihis i (array_attach_all_get_h _ _ hnp.2 _ _) hidx
+  | ctor _ _ _ _ _ hps _ hfds _ hrec _ ihps ihfds ihrec =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    simp only [KExpr.mentions, Expr.mentions]
+    congr 1
+    · congr 1
+      · exact array_attach_any_eq_fin_any _ hps _ _ fun p =>
+          ihps p (array_attach_all_get_h _ _ hnp.1.1 _ _) hidx
+      · exact array_attach_any_eq_fin_any _ hfds _ _ fun f =>
+          ihfds f (array_attach_all_get_h _ _ hnp.1.2 _ _) hidx
+    · exact array_attach_any_eq_fin_any _ hrec _ _ fun r =>
+        ihrec r (array_attach_all_get_h _ _ hnp.2 _ _) hidx
+  | @recr k' _ _ ι _ _ _ _ _ fms fmins _ _ _ _ _ ms' mins' _ _ _ _ _ _ _ hps _ hms _ hmins _ his _ _
+      ihps ihms ihmins ihis ihmaj =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    simp only [KExpr.mentions, Expr.mentions]
+    have hp := array_attach_any_eq_fin_any _ hps _ _ fun p =>
+      ihps p (array_attach_all_get_h _ _ hnp.1.1.1.1 _ _) hidx
+    have hi := array_attach_any_eq_fin_any _ his _ _ fun i =>
+      ihis i (array_attach_all_get_h _ _ hnp.1.2 _ _) hidx
+    have hmaj := ihmaj hnp.2 hidx
+    have hm : (fms.attach.any fun ⟨e, _⟩ => e.mentions idx) =
+        ((List.finRange ι.nsorts).any (fun s => (ms' (.inl s)).mentions ⟨k' - 1 - idx, by omega⟩) ||
+          (List.finRange ι.nnested).any (fun a => (ms' (.inr a)).mentions ⟨k' - 1 - idx, by omega⟩)) := by
+      apply Bool.eq_iff_iff.mpr
+      rw [array_attach_any_eq_iff]
+      simp only [Bool.or_eq_true, List.any_eq_true, List.mem_finRange, true_and]
+      constructor
+      · rintro ⟨i, hilt, hmi⟩
+        have hlt : i < ι.nsorts + ι.nnested := by simpa [IndSig.motiveCount, hms] using hilt
+        by_cases hs : i < ι.nsorts
+        · left
+          refine ⟨⟨i, hs⟩, ?_⟩
+          have heq := ihms (.inl ⟨i, hs⟩) (array_attach_all_get_h _ _ hnp.1.1.1.2 _ _) hidx
+          simpa [IndSig.motiveIdx] using heq.symm.trans hmi
+        · right
+          refine ⟨⟨i - ι.nsorts, by omega⟩, ?_⟩
+          have heq := ihms (.inr ⟨i - ι.nsorts, by omega⟩) (array_attach_all_get_h _ _ hnp.1.1.1.2 _ _) hidx
+          have hidxEq : ι.motiveIdx (.inr ⟨i - ι.nsorts, by omega⟩) = i := by
+            simp [IndSig.motiveIdx]; omega
+          simp only [hidxEq] at heq
+          exact heq.symm.trans hmi
+      · rintro (⟨s, hms'⟩ | ⟨a, hma'⟩)
+        · refine ⟨ι.motiveIdx (.inl s), hms.symm ▸ ι.motiveIdx_lt (.inl s), ?_⟩
+          exact (ihms (.inl s) (array_attach_all_get_h _ _ hnp.1.1.1.2 _ _) hidx).trans hms'
+        · refine ⟨ι.motiveIdx (.inr a), hms.symm ▸ ι.motiveIdx_lt (.inr a), ?_⟩
+          exact (ihms (.inr a) (array_attach_all_get_h _ _ hnp.1.1.1.2 _ _) hidx).trans hma'
+    have hmin : (fmins.attach.any fun ⟨e, _⟩ => e.mentions idx) =
+        ((List.finRange ι.nsorts).any (fun s => (List.finRange _).any fun c => (mins' (.inl s) c).mentions ⟨k' - 1 - idx, by omega⟩) ||
+          (List.finRange ι.nnested).any (fun a => (List.finRange _).any fun c => (mins' (.inr a) c).mentions ⟨k' - 1 - idx, by omega⟩)) := by
+      apply Bool.eq_iff_iff.mpr
+      rw [array_attach_any_eq_iff]
+      simp only [Bool.or_eq_true, List.any_eq_true, List.mem_finRange, true_and]
+      constructor
+      · rintro ⟨i, hilt, hmi⟩
+        have hlt : i < ι.minorCount := hmins ▸ hilt
+        obtain ⟨t, c, hteq⟩ := exists_auxMinorOffset_eq ι ι.nnested (Nat.le_refl _) hlt
+        cases t with
+        | inl s =>
+          left
+          refine ⟨s, c, ?_⟩
+          have heq := ihmins (.inl s) c (array_attach_all_get_h _ _ hnp.1.1.2 _ _) hidx
+          simp only [hteq] at heq
+          exact heq.symm.trans hmi
+        | inr a =>
+          right
+          refine ⟨a, c, ?_⟩
+          have heq := ihmins (.inr a) c (array_attach_all_get_h _ _ hnp.1.1.2 _ _) hidx
+          simp only [hteq] at heq
+          exact heq.symm.trans hmi
+      · rintro (⟨s, c, hms'⟩ | ⟨a, c, hma'⟩)
+        · refine ⟨ι.minorIdx (.inl s) c, hmins.symm ▸ ι.minorIdx_lt (.inl s) c, ?_⟩
+          exact (ihmins (.inl s) c (array_attach_all_get_h _ _ hnp.1.1.2 _ _) hidx).trans hms'
+        · refine ⟨ι.minorIdx (.inr a) c, hmins.symm ▸ ι.minorIdx_lt (.inr a) c, ?_⟩
+          exact (ihmins (.inr a) c (array_attach_all_get_h _ _ hnp.1.1.2 _ _) hidx).trans hma'
+    rw [hp, hi, hmaj, hm, hmin]
+    simp only [Bool.or_assoc]
+  | quot _ _ _ _ ihα ihr =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    simp only [KExpr.mentions, Expr.mentions, ihα hnp.1 hidx, ihr hnp.2 hidx]
+  | quotMk _ _ _ _ _ ihα ihr iha =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    simp only [KExpr.mentions, Expr.mentions, ihα hnp.1.1 hidx, ihr hnp.1.2 hidx, iha hnp.2 hidx]
+  | quotLift _ _ _ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    simp only [KExpr.mentions, Expr.mentions, ihα hnp.1.1.1.1.1 hidx, ihr hnp.1.1.1.1.2 hidx,
+      ihβ hnp.1.1.1.2 hidx, ihf hnp.1.1.2 hidx, ihh hnp.1.2 hidx, iha hnp.2 hidx]
+  | quotInd _ _ _ _ _ _ _ ihα ihr ihβ ihf iha =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    simp only [KExpr.mentions, Expr.mentions, ihα hnp.1.1.1.1 hidx, ihr hnp.1.1.1.2 hidx,
+      ihβ hnp.1.1.2 hidx, ihf hnp.1.2 hidx, iha hnp.2 hidx]
+  | natLit _ =>
+    simp [KExpr.mentions, natLit_mentions_false]
+  | strLit _ _ _ _ _ =>
+    simp [KExpr.mentions, Expr.mentions, charList_mentions_false]
+  | proj => simp [KExpr.noProj] at hnp
+  | app _ _ ihf iha =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    simp only [KExpr.mentions, Expr.mentions, ihf hnp.1 hidx, iha hnp.2 hidx]
+  | @lam k _ _ _ _ _ _ iht ihb =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    simp only [KExpr.mentions, Expr.mentions, iht hnp.1 hidx]
+    have hb := ihb hnp.2 (show idx + 1 < k + 1 by omega)
+    have hfin : (⟨k + 1 - 1 - (idx + 1), by omega⟩ : Var (k + 1)) =
+        (⟨k - 1 - idx, by omega⟩ : Var k).castSucc := Fin.ext (by simp; omega)
+    rw [hfin] at hb
+    rw [hb]
+  | @forallE k _ _ _ _ _ _ iht ihb =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    simp only [KExpr.mentions, Expr.mentions, iht hnp.1 hidx]
+    have hb := ihb hnp.2 (show idx + 1 < k + 1 by omega)
+    have hfin : (⟨k + 1 - 1 - (idx + 1), by omega⟩ : Var (k + 1)) =
+        (⟨k - 1 - idx, by omega⟩ : Var k).castSucc := Fin.ext (by simp; omega)
+    rw [hfin] at hb
+    rw [hb]
+  | @letE k _ _ _ _ _ _ _ _ _ iht ihv ihb =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    simp only [KExpr.mentions, Expr.mentions, iht hnp.1.1 hidx, ihv hnp.1.2 hidx]
+    have hb := ihb hnp.2 (show idx + 1 < k + 1 by omega)
+    have hfin : (⟨k + 1 - 1 - (idx + 1), by omega⟩ : Var (k + 1)) =
+        (⟨k - 1 - idx, by omega⟩ : Var k).castSucc := Fin.ext (by simp; omega)
+    rw [hfin] at hb
+    rw [hb]
+
+/-- Pure `KExpr` for `canonicalProjMotive E η ηU s c hi ls Subst.id fieldIdx` at universe depth `ℓ`
+and binder depth `kI.params.size + 1` (`bvar 0` = receiver, `bvar (np - p)` = param `p`).
+Returns `none` if the field's base type contains `.proj` (never true for admitted inductives). -/
+def kProjMotiveBody (punitPos pos s : Nat) (kI : KInductive) (kc : KCtor)
+    (fls : Array FLevel) (fieldIdx : Sum Nat Nat) : Option KExpr :=
+  let np := kI.params.size
+  let psSub := Array.ofFn fun p : Fin np => KExpr.bvar (np - p.val)
+  let baseTy? : Option (KExpr × Nat) :=
+    match fieldIdx with
+    | .inl f => kc.ordinary[f]?.map fun fd => (fd.type, f)
+    | .inr r => kc.recursive[r]?.map fun krf =>
+        (kRecFieldTypeExpr pos kI kc.ordinary.size krf, kc.ordinary.size)
+  baseTy?.bind fun (baseTy, nf) =>
+    if !baseTy.noProj then none
+    else
+      let fdsSub := Array.ofFn fun j : Fin nf =>
+        if baseTy.mentions (nf - 1 - j.val) then
+          KExpr.proj punitPos pos s (.inl j.val) (.bvar 0)
+        else .bvar 0
+      some (baseTy.instSubst fls (psSub ++ fdsSub) 0)
 
 end Metalean.Checker.Value
