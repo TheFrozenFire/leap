@@ -1,0 +1,57 @@
+#!/usr/bin/env bash
+# bench/gate/gate.sh SHA OUT: the CI, the correctness gate a landing passes (land runs it on its merge), on SHA's tree:
+# its shards at once, each a remote-run on a gate VM of its own (pool role gate), into OUT/NAME with its log in
+# OUT/NAME.log; then the verdict (verdict.py: nothing in the CI's scope fails), OUT/verdict.txt, the exit status 0 when it
+# passes. Two CIs run at a time, each taking a gate slot ($R/gate-slot.K) for its whole run; a third waits for one.
+# Each run is a line of $R/gates.jsonl (the dashboard's velocity data): when it was asked for, when it got its slot and
+# when it ended, the revision, the verdict and its number of failures, the shards' VM time and cost, and the causes
+# the CI covers (causes.json).
+#   mathlib-1..3  cold leap builds of select.py's Mathlib shards, compared with stock (shard-mathlib.sh)
+#   core-tests    select.py's Lean core slice with IR, then its Lean tests (shard-core-tests.sh): OUT/core, OUT/tests
+set -euo pipefail
+sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
+mkdir -p "$2"
+out=$(cd "$2" && pwd)
+R=$HOME/code/leap-scratch/remote
+echo "$sha" > "$out/revision"
+asked=$(date +%s)
+slot=
+while [ -z "$slot" ]; do
+  for k in 0 1; do
+    exec {fd}>> "$R/gate-slot.$k"
+    if flock -n "$fd"; then slot=$k; break; fi
+    exec {fd}>&-
+  done
+  [ -n "$slot" ] || sleep 30
+done
+started=$(date +%s)
+tree=$(mktemp -d /tmp/gate.XXXXXX)
+git -C "$HOME/code/leap" worktree add -q --detach "$tree" "$sha"
+trap 'git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
+cd "$tree"
+shard() {
+  local name=$1 t=$SECONDS status=0
+  shift
+  REMOTE_TYPE=xlarge bench/remote/remote-run "$@" > "$out/$name.log" 2>&1 || status=$?
+  echo "$name $status $((SECONDS - t))" >> "$out/shards.txt"
+}
+: > "$out/shards.txt"
+pids=()
+for k in 1 2 3; do
+  shard "mathlib-$k" bench/gate/shard-mathlib.sh "$out/mathlib-$k" "bench/gate/mathlib-$k.txt" &
+  pids+=($!)
+done
+shard core-tests bench/gate/shard-core-tests.sh "$out" &
+pids+=($!)
+wait "${pids[@]}"
+status=0
+python3 -B bench/gate/verdict.py "$out" || status=$?
+ended=$(date +%s)
+seconds=$(awk '{s += $3} END {print s + 0}' "$out/shards.txt")
+jq -nc --argjson asked "$asked" --argjson started "$started" --argjson ended "$ended" --arg revision "$sha" \
+  --argjson pass "$([ "$status" = 0 ] && echo true || echo false)" --argjson failures "$(jq '.failures | length' "$out/verdict.json")" \
+  --argjson vmSeconds "$seconds" --argjson covered "$(jq .covered bench/gate/causes.json)" --argjson causes "$(jq .causes bench/gate/causes.json)" \
+  '{asked: $asked, started: $started, ended: $ended, revision: $revision, pass: $pass, failures: $failures,
+    vmSeconds: $vmSeconds, dollars: ($vmSeconds / 3600 * 0.20), covered: $covered, causes: $causes}' >> "$R/gates.jsonl"
+cat "$out/verdict.txt"
+exit "$status"
