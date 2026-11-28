@@ -34,8 +34,10 @@ const FILE_PSS_COST: u32 = 400;
 #[derive(Clone, Copy)]
 struct Rollup { file_pss: u64, private: u64, anon: u64 }
 
-/// Each process's last `smaps_rollup` walk, when it was read, and how long until it is read again.
-type FilePss = FxHashMap<u32, (Rollup, Instant, Duration)>;
+/// Each process's last `smaps_rollup` walk, when it was read, and how long until it is read again; and the walks so
+/// far, with the time they took.
+#[derive(Default)]
+struct FilePss { last: FxHashMap<u32, (Rollup, Instant, Duration)>, walks: u64, walk_time: Duration }
 
 /// A module's memory: the private dirty memory of the build's process and of its workers.
 #[derive(Default, Serialize)]
@@ -93,7 +95,7 @@ fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss, exact: bool) -
     }
     let kib = |text: &str, key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok()).map(|kib| kib * 1024);
     let Some(anon) = kib(&fs::read_to_string(path.join("status"))?, "RssAnon:") else { return Ok(row) };
-    let rollup = match file_pss.get(&pid) {
+    let rollup = match file_pss.last.get(&pid) {
         Some(&(rollup, at, interval)) if !exact && at.elapsed() < interval => Some(rollup),
         _ => {
             let start = Instant::now();
@@ -104,8 +106,11 @@ fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss, exact: bool) -
                 private: field("Private_Dirty:")?,
                 anon,
             }))();
-            let interval = FILE_PSS_INTERVAL.max(start.elapsed() * FILE_PSS_COST);
-            if let Some(rollup) = rollup { file_pss.insert(pid, (rollup, start, interval)); }
+            let took = start.elapsed();
+            file_pss.walks += 1;
+            file_pss.walk_time += took;
+            let interval = FILE_PSS_INTERVAL.max(took * FILE_PSS_COST);
+            if let Some(rollup) = rollup { file_pss.last.insert(pid, (rollup, start, interval)); }
             rollup
         }
     };
@@ -137,7 +142,7 @@ fn capture(root: u32, file_pss: &mut FilePss, exact: bool) -> (Memory, TreePss, 
             Err(e) => processes.push(Process { pid, name: e.to_string(), pss: None, private: None, shared_vm_with: None }),
         }
     }
-    file_pss.retain(|pid, _| seen.contains(pid));
+    file_pss.last.retain(|pid, _| seen.contains(pid));
     let of_root = |f: fn(&Process) -> Option<u64>| processes.iter().find(|p| p.pid == root).and_then(f);
     let of_workers = |f: fn(&Process) -> Option<u64>| processes.iter().filter(|p| p.pid != root).map(f).sum();
     let memory = Memory { private: of_root(|p| p.private), workers_private: of_workers(|p| p.private) };
@@ -154,6 +159,11 @@ struct Peaks {
     peak_module: Option<String>,
     peak_sample: u64,
     peak_pid: u32,
+    /// The `smaps_rollup` walks the samplers writing this summary made, and the seconds they took.
+    #[serde(default)]
+    smaps_walks: u64,
+    #[serde(default)]
+    smaps_walk_seconds: f64,
 }
 
 impl Peaks {
@@ -197,7 +207,10 @@ impl Recorder {
 
     /// A sample of `pid`'s tree, each process's `smaps_rollup` walked again when `exact`.
     pub(super) fn sample(&mut self, pid: u32, exact: bool) -> Memory {
+        let walks = (self.file_pss.walks, self.file_pss.walk_time);
         let (memory, tree, processes) = capture(pid, &mut self.file_pss, exact);
+        self.peaks.smaps_walks += self.file_pss.walks - walks.0;
+        self.peaks.smaps_walk_seconds += (self.file_pss.walk_time - walks.1).as_secs_f64();
         self.sequence += 1;
         let sample = self.sequence;
         let pss = tree.pss.zip(tree.workers_pss).map(|(p, w)| p + w);
