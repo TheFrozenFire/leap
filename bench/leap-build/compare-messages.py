@@ -1,0 +1,79 @@
+#!/usr/bin/env python3
+"""Each module's messages, a `leap build`'s against stock's build of it.
+
+`compare-messages.py stock LEAN_PATH MODULES OUT`: stock's messages of the modules the file MODULES lists (an export's
+modules.txt, one module a line), each read from its Lake trace on the search path the file LEAN_PATH holds (a
+lean-path.txt: `DIR/M.trace` of the first DIR that has it, whose `log` Lake replays). OUT gets one row per module that
+has a trace, {module, messages: [{level, message}]}, its infos, warnings and errors in log order; a module without a
+trace (Lean core's, the toolchain's) gets none.
+
+`compare-messages.py compare STOCK LEAP OUT`: each module `leap build` built in the workspace LEAP (the statuses of
+.lake/leap/dependencies and .lake/leap/build, a module both have the second's) with its messages (the build's
+`M.messages`) compared with its row of STOCK, a `stock` file. Messages compare as Lake logs them: severity, line, column
+and text, in order. OUT gets one row per module: {module, messagesCompatible, firstMessageDifference}; a module STOCK
+has no row of is not compatible."""
+import json, re, sys
+from pathlib import Path
+
+def stock(lean_path, modules, out):
+    dirs = [Path(d) for d in Path(lean_path).read_text().strip().split(':') if d]
+    with open(out, 'w') as f:
+        for module in Path(modules).read_text().split():
+            rel = Path(*module.split('.')).with_suffix('.trace')
+            trace = next((d / rel for d in dirs if (d / rel).is_file()), None)
+            if trace is None:
+                continue
+            log = [{'level': e['level'], 'message': e['message']} for e in json.loads(trace.read_text()).get('log', [])
+                   if e['level'] in ('info', 'warning', 'error')]
+            f.write(json.dumps({'module': module, 'messages': log}) + '\n')
+
+# Stock's message: `FILE:LINE:COL: TEXT` with its level beside it.
+STOCK = re.compile(r'(?s)[^\n]*?\.lean:(\d+):(\d+): (.*)')
+# leap's: a header `LINE:COL[-LINE:COL]: SEVERITY[(NAME)]: TEXT`, the lines up to the next header its text.
+LEAP = re.compile(r'(\d+):(\d+)(?:-\d+:\d+)?: (info|warning|error)(?:\([^)]*\))?: ?(.*)')
+
+def stock_messages(entries):
+    return [(e['level'], int(m[1]), int(m[2]), m[3].strip()) if (m := STOCK.match(e['message']))
+            else (e['level'], None, None, e['message'].strip()) for e in entries]
+
+def leap_messages(path):
+    msgs = []
+    for line in (path.read_text() if path.is_file() else '').splitlines():
+        if m := LEAP.fullmatch(line):
+            msgs.append([m[3], int(m[1]), int(m[2]), m[4]])
+        elif msgs:
+            msgs[-1][3] += '\n' + line
+        else:
+            msgs.append(['info', None, None, line])
+    return [(s, l, c, t.strip()) for s, l, c, t in msgs]
+
+def compare(stock_file, leap, out):
+    theirs = {r['module']: stock_messages(r['messages']) for r in map(json.loads, Path(stock_file).read_text().splitlines())}
+    rows = {}
+    for build in ('dependencies', 'build'):
+        status = Path(leap) / '.lake/leap' / build / 'status.jsonl'
+        if status.is_file():
+            for line in status.read_text().splitlines():
+                r = json.loads(line)
+                rows[r['module']] = (r, status.parent / f'{r["module"]}.messages')
+    show = lambda m: None if m is None else f'{m[0]}: {m[1]}:{m[2]}: {m[3][:300]}'
+    with open(out, 'w') as f:
+        for module, (r, messages) in rows.items():
+            if r['status'] != 'built':
+                continue
+            ours = leap_messages(messages)
+            if module not in theirs:
+                diff = 'stock has no messages of the module'
+            elif theirs[module] == ours:
+                diff = None
+            else:
+                a = theirs[module]
+                i = next((i for i, (x, y) in enumerate(zip(a, ours)) if x != y), min(len(a), len(ours)))
+                diff = {'index': i, 'stock': show(a[i] if i < len(a) else None), 'leap': show(ours[i] if i < len(ours) else None),
+                        'counts': [len(a), len(ours)]}
+            f.write(json.dumps({'module': module, 'messagesCompatible': diff is None, 'firstMessageDifference': diff}) + '\n')
+
+match sys.argv[1:]:
+    case ['stock', lean_path, modules, out]: stock(lean_path, modules, out)
+    case ['compare', stock_file, leap, out]: compare(stock_file, leap, out)
+    case _: sys.exit('usage: compare-messages.py stock LEAN_PATH MODULES OUT | compare STOCK LEAP OUT')
