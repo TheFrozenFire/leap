@@ -6792,33 +6792,42 @@ fn decode_inductive<C: Core>(rt: &mut Rt<H<C>>, d: O) -> R<Option<InductDecl>> {
     Ok(Some((lparams, nparams, types, unsafe_)))
 }
 
+/// `IO.CancelToken` is an optional token whose `setRef` Lean's `checkInterrupted` reads.
+fn cancel_token_set(cancel: O) -> bool {
+    !is_scalar(cancel) && unsafe { *cell_val(ctor_get(ctor_get(cancel, 0), 1)) } != bx(0)
+}
+
 lean_rt::prim! {
     /// Lean's `addDeclCheck (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)` (`lean_elab_add_decl`,
     /// under `Environment.addDeclCore`): Lean code adding a declaration to an environment itself.
-    pub(super) fn add_decl_check[C: Core](rt: H<C>, env: Obj, _max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, _cancel: Ref) -> Obj {
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true))
+    pub(super) fn add_decl_check[C: Core](rt: H<C>, env: Obj, max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
+        let cancelled = || cancel_token_set(cancel.raw());
+        let limits = crate::kernel::worker::Limits { heartbeats: max_heartbeats as u64, cancelled: &cancelled };
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true, &limits))
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Kernel.Environment.addDeclCore (env) (maxHeartbeats) (maxRecDepth) (decl : @&) (cancelTk? : @&)`
     /// (`lean_add_decl`): `addDeclCheck` on a kernel environment.
-    pub(super) fn kernel_add_decl[C: Core](rt: H<C>, env: Obj, _max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, _cancel: Ref) -> Obj {
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true))
+    pub(super) fn kernel_add_decl[C: Core](rt: H<C>, env: Obj, max_heartbeats: usize, _max_rec_depth: usize, decl: Ref, cancel: Ref) -> Obj {
+        let cancelled = || cancel_token_set(cancel.raw());
+        let limits = crate::kernel::worker::Limits { heartbeats: max_heartbeats as u64, cancelled: &cancelled };
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), true, &limits))
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Kernel.Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_add_decl_without_checking`).
     pub(super) fn kernel_add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false))
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false, &crate::kernel::worker::Limits::NONE))
     }
 }
 
 lean_rt::prim! {
     /// Lean's `Environment.addDeclWithoutChecking (env) (decl : @&)` (`lean_elab_add_decl_without_checking`).
     pub(super) fn add_decl_without_checking[C: Core](rt: H<C>, env: Obj, decl: Ref) -> Obj {
-        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false))
+        owned(add_decl_to(rt, env.borrow().raw(), decl.raw(), false, &crate::kernel::worker::Limits::NONE))
     }
 }
 
@@ -6828,11 +6837,11 @@ lean_rt::prim! {
 /// published at a new constants epoch and the environment at that epoch is returned (one that drops it gives them up,
 /// `forget_unseen`); refused, the kernel's exception. A saved environment's value (`importEnv?`'s) takes the
 /// declaration in its own context (`realize::add_to_saved`).
-fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> {
-    realize::add_to_saved(rt, env, |rt| add_decl_here(rt, env, d, check))
+fn add_decl_to<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool, limits: &crate::kernel::worker::Limits) -> R<u64> {
+    realize::add_to_saved(rt, env, |rt| add_decl_here(rt, env, d, check, limits))
 }
 
-fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64> {
+fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool, limits: &crate::kernel::worker::Limits) -> R<u64> {
     let added: crate::meta::R<Vec<Name>> = match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {
             let aux = decode_decls(rt, d)?;
@@ -6854,7 +6863,7 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
                 let export = super::LeanExport { exporting, force: false, private_in_public: false };
                 let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
                 if check {
-                    elab.m.check_declaration_batch(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>(), mutual)?;
+                    elab.m.check_declaration_batch(&decls.iter().map(|(c, _)| c).collect::<Vec<_>>(), mutual, limits)?;
                 }
                 for (c, export) in decls {
                     if let Err(e) = elab.publish_lean_const(c, export) {
@@ -7309,7 +7318,11 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
             let decls = aux.into_iter().map(|x| elab.prepare_lean_const(x, export)).collect::<crate::meta::R<Vec<_>>>()?;
             if !async_check {
                 let batch = decls.iter().map(|(c, _)| c).collect::<Vec<_>>();
-                if let Err(e) = elab.m.check_declaration_batch(&batch, mutual) {
+                let (_, heartbeats) = super::boundary::core_heartbeat_budget(a[2] as O);
+                let cancel = unsafe { ctor_get(ctor_get(a[2] as O, 0), 10) };
+                let cancelled = || cancel_token_set(cancel);
+                let limits = crate::kernel::worker::Limits { heartbeats, cancelled: &cancelled };
+                if let Err(e) = elab.m.check_declaration_batch(&batch, mutual, &limits) {
                     let report = elab.m.take_kernel_report();
                     let recovered = elab.publish_refused(decls, mutual)?;
                     refused = Some((report, recovered));
@@ -7333,6 +7346,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
                 return super::kernel_exception::kernel_error(rt, report.as_ref(), &msg, opts);
             }
             return super::boundary::meta_error(rt, &msg);
+        }
+        if async_check {
+            let (_, heartbeats) = super::boundary::core_heartbeat_budget(a[2] as O);
+            rt.elab().m.limit_pending_declarations(&names, heartbeats);
         }
         added_constants(rt, &names, state);
         return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
