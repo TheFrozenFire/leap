@@ -319,6 +319,21 @@ def lean_tests_lane():
     return {'run': d.name, 'time': iso(d / 'revision'), 'finished': (d / 'finished').is_file()}
 
 
+# The cold leap build's copies of the projects (the Lean package worker's cold.sh) and the names the card gives them.
+COLD_PROJECTS = {'CompPoly': 'CompPoly', 'CompStark': 'CompStark', 'aeneas-lib': 'Aeneas'}
+
+
+def cold_projects():
+    """Each project's latest cold `leap build` (cold.sh's leap-build-cold/PROJECT.json, one line: the leap revision it
+    built with, when it finished, its exit status and seconds, and the modules' counts)."""
+    rows = []
+    for name, shown in COLD_PROJECTS.items():
+        path = SCRATCH / 'leap-build-cold' / f'{name}.json'
+        if path.is_file():
+            rows.append({**json.loads(path.read_text()), 'project': shown})
+    return rows
+
+
 def cold_mathlib():
     """The newest cold all-Mathlib run the Init/Std worker compared with stock (core-dev/mathlib-cold-parity-REV, its
     comparison/summary.json): its revision and generation (build/inputs.txt), wall time (build/time.txt), the build's
@@ -582,6 +597,7 @@ def main():
         data['spend'] = list(daily_spend())
         data['leanTestsLane'] = lean_tests_lane()
         data['coldMathlib'] = cold_mathlib()
+        data['coldProjects'] = cold_projects()
         data['velocity'] = velocity.velocity()
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())

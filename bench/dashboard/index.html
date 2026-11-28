@@ -383,8 +383,9 @@ function render() {
     for (const row of rows) { const tr = el('tr', {}, b); row.forEach((v, i) => el('td', heads[i][1] ? { class: 'n' } : {}, tr, v)); }
   };
   const P = DATA.coldProjects || [];
-  if (P.length) table(c, [['project', 0], ['built', 1], ['cached', 1], ['time', 1], ['revision', 0]],
-    P.map(r => [r.project, `${r.built}/${r.total}`, fmt(r.cached), `${fmt(r.wall / 60, 1)} min`, r.revision.slice(0, 9)]));
+  if (P.length) table(c, [['project', 0], ['built', 1], ['failed', 1], ['blocked', 1], ['cached', 1], ['time', 1], ['revision', 0], ['finished', 0]],
+    P.map(r => [r.project, `${fmt(r.built)}/${fmt(r.total)}`, fmt(r.failed), fmt(r.blocked), fmt(r.cached), `${fmt(r.seconds / 60, 1)} min`,
+      r.revision.slice(0, 9), fmtTime(Date.parse(r.finished))]));
   else el('p', { class: 'sub' }, c, 'No cold leap build of CompPoly, CompStark or Aeneas on record yet.');
   const M = DATA.coldMathlib;
   if (M) {
