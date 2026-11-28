@@ -2574,13 +2574,19 @@ pub(crate) fn settle_record_layers<C: Core>() -> bool {
     Meta::<C>::enter_alone().is_some_and(|mut meta| env::settle_record_layers(&mut meta.rt))
 }
 
-/// The end of a run: write the interpreter's code prepared in it to the prepared-code store (`cache_dir`), and with
-/// `LEAP_NATIVE_REPORT` say how much of the native library is resident.
-pub fn finish_run<C: Core>() {
+/// Keep the prepared code and the resolved slots of this process for later runs, which skip preparing and resolving
+/// them: uncharged, as compiling native code is. A build's lanes leave this to their zygote, which takes their prepared
+/// code ([`absorb_learned`]): each would otherwise merge and rewrite the stores.
+pub fn save_runtime_caches<C: Core>() {
     let Some(mut meta) = Meta::<C>::enter_alone() else { return };
-    // Kept for later runs, which skip preparing the code: uncharged, as compiling native code is.
     crate::instr::uncharged(|| meta.rt.save_prepared());
     crate::instr::uncharged(|| meta.rt.save_resolved_slots());
+}
+
+/// The end of a run: a profiling run's functions that ran, and with `LEAP_NATIVE_REPORT` how much of the native
+/// library is resident.
+pub fn finish_run<C: Core>() {
+    let Some(mut meta) = Meta::<C>::enter_alone() else { return };
     // A profiling run's report: the functions that ran, added to those of earlier runs (`lean_native::HOT`).
     if native_mode() == NativeMode::Profile {
         let path = std::env::var("LEAP_NATIVE_HOT_OUT").unwrap();

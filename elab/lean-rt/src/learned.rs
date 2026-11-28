@@ -9,16 +9,28 @@
 use crate::interp::{Host, Kind, Rt};
 use crate::native::{decode_name_temp, encode_name};
 use crate::obj::*;
+use std::sync::Mutex;
+use std::sync::atomic::{AtomicBool, Ordering};
 
+/// What a process did since the fork, recorded as it happens: no step of learning visits every function.
+#[derive(Default)]
 pub(crate) struct Learning {
-    /// Whether each function had prepared code at the fork.
-    coded: Vec<bool>,
-    /// Whether each function's signature was decoded at the fork.
-    decoded: Vec<bool>,
-    /// Whether each function's value was computed at the fork.
-    computed: Vec<bool>,
-    /// The declarations added since the fork, with their functions.
+    /// The functions it prepared code for.
+    coded: Vec<u32>,
+    /// The constants whose values it computed.
+    computed: Vec<u32>,
+    /// The declarations it added, with their functions.
     decls: Vec<(u32, O)>,
+}
+
+/// Whether this process is learning ([`Rt::begin_learning`]): signatures decoded since are recorded in [`DECODED`].
+static LEARNING: AtomicBool = AtomicBool::new(false);
+/// The declarations (their addresses) whose signatures a learning process decoded, on any thread.
+static DECODED: Mutex<Vec<usize>> = Mutex::new(Vec::new());
+
+/// A signature decoded from declaration `decl` (`Head`'s first `Deref`): recorded while learning.
+pub(crate) fn note_decoded(decl: O) {
+    if LEARNING.load(Ordering::Relaxed) { DECODED.lock().unwrap().push(decl as usize); }
 }
 
 /// A function a process learned: its encoded name, and the address of the declaration it added (0 for none).
@@ -27,15 +39,24 @@ pub type Learned = (Vec<u8>, usize);
 impl<H: Host> Rt<H> {
     /// Start recording what this process learns: call right after the fork.
     pub fn begin_learning(&mut self) {
-        let coded = self.fns.iter().map(|f| f.code.is_some()).collect();
-        let decoded = self.fns.iter().map(|f| f.head.as_ref().is_some_and(|h| h.is_decoded())).collect();
-        let computed = (0..self.fns.len() as u32).map(|f| self.is_constant(f)).collect();
-        self.learning = Some(Box::new(Learning { coded, decoded, computed, decls: Vec::new() }));
+        self.learning = Some(Box::default());
+        DECODED.lock().unwrap().clear();
+        LEARNING.store(true, Ordering::Relaxed);
     }
 
     /// A declaration added: kept while learning.
     pub(crate) fn learn_decl(&mut self, f: u32, d: O) {
         if let Some(l) = &mut self.learning { l.decls.push((f, d)); }
+    }
+
+    /// Code prepared for function `f`: kept while learning.
+    pub(crate) fn learn_code(&mut self, f: u32) {
+        if let Some(l) = &mut self.learning { l.coded.push(f); }
+    }
+
+    /// The value of constant `f` computed: kept while learning.
+    pub(crate) fn learn_constant(&mut self, f: u32) {
+        if let Some(l) = &mut self.learning { l.computed.push(f); }
     }
 
     /// What this process learned since [`Rt::begin_learning`]: the declarations it added, each with its address, and
@@ -46,17 +67,16 @@ impl<H: Host> Rt<H> {
         let mut seen = rustc_hash::FxHashSet::default();
         let mut out = Vec::new();
         for &(f, d) in &l.decls {
-            if seen.insert(f) {
-                out.push((encode_name(self.fns[f as usize].name), d as usize));
-            }
+            let name = encode_name(self.fns[f as usize].name);
+            if seen.insert(name.clone()) { out.push((name, d as usize)); }
         }
-        for (f, fun) in self.fns.iter().enumerate() {
-            let coded = fun.code.is_some() && !l.coded.get(f).copied().unwrap_or(false) && self.preparable(f as u32);
-            let decoded = fun.head.as_ref().is_some_and(|h| h.is_decoded()) && !l.decoded.get(f).copied().unwrap_or(false);
-            let computed = self.is_constant(f as u32) && !l.computed.get(f).copied().unwrap_or(false);
-            if (coded || decoded || computed) && seen.insert(f as u32) {
-                out.push((encode_name(fun.name), 0));
-            }
+        let functions = l.coded.iter().filter(|&&f| self.preparable(f)).chain(&l.computed).map(|&f| self.fns[f as usize].name);
+        // A declaration's first field is its name, in both of its constructors.
+        let decoded: Vec<usize> = std::mem::take(&mut *DECODED.lock().unwrap());
+        let signatures = decoded.iter().map(|&d| unsafe { ctor_get(d as O, 0) });
+        for n in functions.chain(signatures) {
+            let name = encode_name(n);
+            if seen.insert(name.clone()) { out.push((name, 0)); }
         }
         out
     }

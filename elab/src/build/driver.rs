@@ -438,7 +438,10 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings });
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
-            recovery::Fork::Parent(code) => return Some(code),
+            recovery::Fork::Parent(code) => {
+                crate::elab::lean_meta::save_runtime_caches::<crate::meta::Meta>();
+                return Some(code);
+            }
             recovery::Fork::Lane(index) => index,
         };
         drop(zygote);
@@ -711,6 +714,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
         super::checkpoint::save_parser_report(&stripe.learned_dir(), m, &cx.ps.report(&cx.e.m.st.names));
     }
+    if !recovery::in_lane() { crate::elab::lean_meta::save_runtime_caches::<crate::meta::Meta>(); }
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
     let mut externs = crate::elab::lean_meta::unverified_externs_reached::<crate::meta::Meta>();
