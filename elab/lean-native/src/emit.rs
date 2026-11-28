@@ -1626,7 +1626,8 @@ impl Fun<'_> {
 }
 
 /// The type names of a `case` that can be on a host object: `Expr` and `Level` (whose values can be handles), and the
-/// impure phase's `obj` and `tobj`, which stand for any type. A `case` on any other type reads its object's tag.
+/// impure phase's `obj` and `tobj` of a `case` with only a default, which stand for any type. A `case` on any other type
+/// reads its object's tag.
 const HOST_CASED: [&str; 4] = ["Lean.Expr", "Lean.Level", "obj", "tobj"];
 
 thread_local! {
