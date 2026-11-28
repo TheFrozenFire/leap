@@ -457,13 +457,34 @@ impl Input {
     /// would briefly hold them twice.
     pub(crate) fn read(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
         self.transaction_ready()?;
-        let result = self.read_inner(input, size);
+        let result = self.read_inner(input, size, false);
         self.transaction_result(result)
     }
-    fn read_inner(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+    /// Read and check an export in one-shot CLI mode, consuming `self` so no
+    /// caller can observe the ingest-only index and interning tables dropped
+    /// before spawning checking workers.
+    #[allow(dead_code)]
+    pub(crate) fn read_and_check(mut self, input: impl Read + Send, size: Option<u64>) -> (Result<()>, usize) {
+        assert!(self.transaction.is_none(), "read_and_check requires no active transaction");
+        let result = self.read_inner(input, size, true);
+        (result, self.count)
+    }
+    fn release_ingest_tables(&mut self) {
+        self.names = IndexMap::default();
+        self.levels = IndexMap::default();
+        self.exprs = IndexMap::default();
+        self.dependencies = Vec::new();
+        self.level_param_ids = FxHashMap::default();
+        self.level_masks = Vec::new();
+        self.param_mask_table = Vec::new();
+        self.param_mask_ids = FxHashMap::default();
+        self.t.clear_hints();
+        self.env.drop_intern_for_checking();
+    }
+    fn read_inner(&mut self, input: impl Read + Send, size: Option<u64>, drop_ingest: bool) -> Result<()> {
         if let Some(size) = size {
-            // An export spends more than 48 bytes on each expression record.
-            let nodes = usize::try_from(size / 48).unwrap_or(usize::MAX);
+            // Real exports spend ~54–56 bytes per expression record (Init 54.1, Mathlib 55.3).
+            let nodes = usize::try_from(size / 54).unwrap_or(usize::MAX);
             self.t.reserve(nodes);
             self.exprs.dense.reserve(nodes);
             self.names.dense.reserve((nodes / 64).max(64));
@@ -499,6 +520,9 @@ impl Input {
         if let Err(late_err) = read_result {
             self.dep_graph = DepGraph::default();
             if self.jobs.len() >= BATCH {
+                if drop_ingest {
+                    self.release_ingest_tables();
+                }
                 self.submit(STORE_BYTES)?;
                 self.finish()?;
             }
@@ -541,6 +565,9 @@ impl Input {
         self.dep_graph.owner = Vec::new();
         self.dep_graph.name_to_job = Vec::new();
         self.dep_graph.stamp = Vec::new();
+        if drop_ingest {
+            self.release_ingest_tables();
+        }
         self.flush()
     }
     /// Read a line with the general reader and commit it; the first line is
@@ -1188,12 +1215,13 @@ impl Input {
             }
             self.dep_graph.name_to_job[name_idx] = job_idx;
         }
+        let d = std::sync::Arc::new(d);
         self.jobs.push(Job {
-            decl: d.clone(),
+            decl: std::sync::Arc::clone(&d),
             value,
             theorem,
         });
-        self.env.insert(d)?;
+        self.env.insert_arc(d)?;
         if !self.defer_submit && self.jobs.len() >= BATCH {
             self.submit(STORE_BYTES)?;
         }
@@ -2231,7 +2259,7 @@ struct CheckingBudget {
 }
 
 struct Job {
-    decl: Decl,
+    decl: std::sync::Arc<Decl>,
     value: Option<Expr>,
     theorem: bool,
 }
