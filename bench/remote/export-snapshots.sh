@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# export-snapshots.sh stage OUT PROJECT... | exchange STAGE: each project's module binaries, elaboration metadata and
+# export-snapshots.sh stage OUT PROJECT... | exchange STAGE REV: each project's module binaries, elaboration metadata and
 # snapshot regenerated from the same pinned oleans with this checkout: `stage` into OUT/PROJECT inside a remote-run job
 # (land runs it for comppoly, compstark, aeneas and mathlib before it takes the write lock), `exchange` puts a stage's
-# into the shared data's working copy, under the write lock.
+# made with revision REV (a SHA) into the shared data's working copy, under the write lock.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 cd "$here/../.."
@@ -42,12 +42,13 @@ if [[ ${1:-} == stage ]]; then
   exit 0
 fi
 
-# exchange STAGE: STAGE's exports and snapshots (a stage job's) in the shared data's working copy, under the write lock;
-# the displaced ones stay in STAGE for rollback.
-[[ ${1:-} == exchange ]] && [[ $# == 2 ]] || { echo "usage: export-snapshots.sh stage OUT PROJECT... | exchange STAGE" >&2; exit 2; }
-stage=$2
-schema=$(python3 "$here/snap-schema.py" rev HEAD)
-format=$(python3 "$here/export-format.py" rev HEAD)
+# exchange STAGE REV: STAGE's exports and snapshots (a stage job's, made with REV) in the shared data's working copy,
+# under the write lock; the displaced ones stay in STAGE for rollback. REV's formats are resolved in this script's
+# repository, the shared checkout land runs from, so REV is a SHA.
+[[ ${1:-} == exchange ]] && [[ $# == 3 ]] || { echo "usage: export-snapshots.sh stage OUT PROJECT... | exchange STAGE REV" >&2; exit 2; }
+stage=$2 rev=$3
+schema=$(python3 "$here/snap-schema.py" rev "$rev")
+format=$(python3 "$here/export-format.py" rev "$rev")
 pairs=()
 for p in "${projects[@]}"; do
   cmp <(printf '%s\n' "${format%%/*}") "$stage/$p/modules/export-format"

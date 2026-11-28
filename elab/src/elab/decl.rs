@@ -8,6 +8,8 @@ use crate::level::{LNode, Level};
 use crate::meta::{Ex, R, err};
 use crate::name::Name;
 use crate::syntax::Syntax;
+use crate::branch_terms::{BranchSyntax, TermRoots};
+use crate::meta::branch::BranchContext;
 
 /// A section variable: one bound name with its binder syntax.
 #[derive(Clone, Debug)]
@@ -100,6 +102,178 @@ struct DeclBodyInputs {
     user_univs: Vec<Name>,
     modifiers: super::predef::Modifiers,
     fork: bool,
+}
+
+/// Declaration-body inputs and native context owned independently of the command thread.
+struct BranchBodyInputs {
+    context: BranchContext,
+    kind: DeclKind,
+    decl: BranchSyntax,
+    val: BranchSyntax,
+    decl_id: BranchSyntax,
+    unsafe_: bool,
+    ty_stx: Option<BranchSyntax>,
+    saved: crate::meta::Ctx,
+    header_ids: Vec<u32>,
+    bfvar_count: usize,
+    body_lctx: Option<crate::meta::Ctx>,
+    used_for_thm: Option<Vec<u32>>,
+    var_ids: Vec<u32>,
+    fun_local: Option<u32>,
+    termination: BranchTerminationHints,
+    modifiers: BranchModifiers,
+    fork: bool,
+}
+
+struct BranchTerminationBy {
+    ref_: BranchSyntax,
+    structural: bool,
+    vars: Vec<BranchSyntax>,
+    body: BranchSyntax,
+}
+
+struct BranchTerminationHints {
+    ref_: BranchSyntax,
+    by_q: Option<BranchSyntax>,
+    by: Option<BranchTerminationBy>,
+    partial_fixpoint: Option<BranchSyntax>,
+    decreasing_by: Option<BranchSyntax>,
+    extra_params: usize,
+}
+
+struct BranchModifiers {
+    compute_kind: super::predef::ComputeKind,
+    unsafe_: bool,
+    partial: bool,
+    nonrec: bool,
+    attrs: Vec<BranchSyntax>,
+    doc: Option<BranchSyntax>,
+}
+
+impl BranchBodyInputs {
+    fn capture(inputs: DeclBodyInputs, m: &crate::meta::Meta, source: &std::rc::Rc<str>) -> Self {
+        let DeclBodyInputs {
+            kind, decl, val, decl_id, decl_name, unsafe_, header, ty, ty_stx, saved,
+            header_ids, bfvars, body_lctx, used_for_thm, var_ids, fun_local, termination,
+            user_univs, modifiers, fork,
+        } = inputs;
+        let syntax = |s: &Syntax| BranchSyntax::capture(s, &m.st, source);
+        let roots = TermRoots {
+            names: std::iter::once(decl_name).chain(user_univs).collect(),
+            levels: Vec::new(),
+            exprs: std::iter::once(header).chain(std::iter::once(ty)).chain(bfvars.iter().copied()).collect(),
+        };
+        let bfvar_count = bfvars.len();
+        let context = BranchContext::capture(m, roots);
+        let termination = BranchTerminationHints {
+            ref_: syntax(&termination.ref_),
+            by_q: termination.by_q.as_ref().map(syntax),
+            by: termination.by.as_ref().map(|by| BranchTerminationBy {
+                ref_: syntax(&by.ref_), structural: by.structural,
+                vars: by.vars.iter().map(syntax).collect(), body: syntax(&by.body),
+            }),
+            partial_fixpoint: termination.partial_fixpoint.as_ref().map(syntax),
+            decreasing_by: termination.decreasing_by.as_ref().map(syntax),
+            extra_params: termination.extra_params,
+        };
+        let modifiers = BranchModifiers {
+            compute_kind: modifiers.compute_kind, unsafe_: modifiers.unsafe_,
+            partial: modifiers.partial, nonrec: modifiers.nonrec,
+            attrs: modifiers.attrs.iter().map(syntax).collect(),
+            doc: modifiers.doc.as_ref().map(syntax),
+        };
+        Self {
+            context, kind, decl: syntax(&decl), val: syntax(&val), decl_id: syntax(&decl_id),
+            unsafe_, ty_stx: ty_stx.as_ref().map(syntax), saved, header_ids, bfvar_count,
+            body_lctx, used_for_thm, var_ids, fun_local, termination, modifiers, fork,
+        }
+    }
+
+    fn replay(self, m: &mut crate::meta::Meta) -> DeclBodyInputs {
+        let roots = self.context.replay(m);
+        assert_eq!(roots.exprs.len(), self.bfvar_count + 2);
+        let mut exprs = roots.exprs.into_iter();
+        let (header, ty) = (exprs.next().unwrap(), exprs.next().unwrap());
+        let mut names = roots.names.into_iter();
+        let decl_name = names.next().unwrap();
+        let syntax = |s: BranchSyntax, m: &mut crate::meta::Meta| s.replay(&mut m.st);
+        let termination = super::predef::TerminationHints {
+            ref_: syntax(self.termination.ref_, m),
+            by_q: self.termination.by_q.map(|s| syntax(s, m)),
+            by: self.termination.by.map(|by| super::predef::TerminationBy {
+                ref_: syntax(by.ref_, m), structural: by.structural,
+                vars: by.vars.into_iter().map(|s| syntax(s, m)).collect(),
+                body: syntax(by.body, m),
+            }),
+            partial_fixpoint: self.termination.partial_fixpoint.map(|s| syntax(s, m)),
+            decreasing_by: self.termination.decreasing_by.map(|s| syntax(s, m)),
+            extra_params: self.termination.extra_params,
+        };
+        let modifiers = super::predef::Modifiers {
+            compute_kind: self.modifiers.compute_kind,
+            unsafe_: self.modifiers.unsafe_, partial: self.modifiers.partial,
+            nonrec: self.modifiers.nonrec,
+            attrs: self.modifiers.attrs.into_iter().map(|s| syntax(s, m)).collect(),
+            doc: self.modifiers.doc.map(|s| syntax(s, m)),
+        };
+        DeclBodyInputs {
+            kind: self.kind, decl: syntax(self.decl, m), val: syntax(self.val, m),
+            decl_id: syntax(self.decl_id, m), decl_name, unsafe_: self.unsafe_, header, ty,
+            ty_stx: self.ty_stx.map(|s| syntax(s, m)), saved: self.saved,
+            header_ids: self.header_ids, bfvars: exprs.collect(), body_lctx: self.body_lctx,
+            used_for_thm: self.used_for_thm, var_ids: self.var_ids, fun_local: self.fun_local,
+            termination, user_univs: names.collect(), modifiers, fork: self.fork,
+        }
+    }
+}
+
+#[cfg(test)]
+mod branch_body_tests {
+    use super::*;
+    use crate::env::{Env, Store};
+    use crate::info::Info;
+
+    #[test]
+    fn body_inputs_cross_store_and_thread_boundary() {
+        fn assert_send<T: Send>() {}
+        assert_send::<BranchBodyInputs>();
+        let mut source = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let name = source.st.names.of("Proof.body");
+        let nat = source.st.names.of("Nat");
+        let ty = source.st.cnst(nat, &[]);
+        let inputs = DeclBodyInputs {
+            kind: DeclKind::Theorem,
+            decl: Syntax::ident(name),
+            val: Syntax::atom("by"),
+            decl_id: Syntax::ident(name),
+            decl_name: name,
+            unsafe_: false,
+            header: ty,
+            ty,
+            ty_stx: Some(Syntax::atom("Nat")),
+            saved: crate::meta::Ctx(0),
+            header_ids: Vec::new(),
+            bfvars: Vec::new(),
+            body_lctx: None,
+            used_for_thm: None,
+            var_ids: Vec::new(),
+            fun_local: None,
+            termination: super::super::predef::TerminationHints::none(),
+            user_univs: Vec::new(),
+            modifiers: super::super::predef::Modifiers::default(),
+            fork: true,
+        };
+        let packet = BranchBodyInputs::capture(inputs, &source, &std::rc::Rc::from(""));
+        let mut target = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        target.st.names.of("other.first");
+        let copied = packet.replay(&mut target);
+        assert_eq!(target.st.names.display(copied.decl_name), "Proof.body");
+        assert_eq!(copied.val.atom_val(), Some("by"));
+        assert_eq!(copied.ty_stx.unwrap().atom_val(), Some("Nat"));
+        let crate::expr::E::Const(copied_nat, _) = target.st.get(copied.ty) else { panic!("body type") };
+        assert_eq!(target.st.names.display(copied_nat), "Nat");
+        assert!(copied.fork);
+    }
 }
 
 /// The command branch's data for checking and recording an asynchronous proof result.
