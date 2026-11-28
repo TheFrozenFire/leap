@@ -2794,34 +2794,47 @@ pub(crate) fn cache_dir() -> std::path::PathBuf {
 
 /// The startup cache directory of `key` (`startup/` in [`cache_dir`], named by the key's first 16 bytes), created and
 /// marked used now. A process reads and writes its startup caches while it starts, so [`prune_startup`] removes the
-/// directories that are not among the most recently used and that no process has used for a day.
+/// directories that are not among the most recently used and that no process has used for a day. Processes prune
+/// concurrently: a directory or file another process removes in between is gone, a cache miss for whoever reads it,
+/// and the cache files are each written beside their place and renamed into it.
 pub(crate) fn startup_cache(key: &blake3::Hash) -> std::path::PathBuf {
     let root = cache_dir().join("startup");
     let dir = root.join(lean_rt::native::hex(&key.as_bytes()[..16]));
-    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let now = std::time::SystemTime::now();
-    std::fs::File::open(&dir).and_then(|d| d.set_modified(now)).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    // A pruning process may remove an idle directory between its creation and its use mark: then it is made again.
+    loop {
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        match std::fs::File::open(&dir).and_then(|d| d.set_modified(now)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            r => r.unwrap_or_else(|e| panic!("{}: {e}", dir.display())),
+        }
+        break;
+    }
     prune_startup(&root, now).unwrap_or_else(|e| panic!("{}: {e}", root.display()));
     dir
 }
 
 /// Remove the directories in `root` beyond the 8 most recently used that were last used a day or more before `now`.
+/// An entry another process removes meanwhile is skipped; `root` itself is never removed.
 fn prune_startup(root: &std::path::Path, now: std::time::SystemTime) -> std::io::Result<()> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let mut dirs = Vec::new();
     for entry in std::fs::read_dir(root)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            dirs.push((entry.metadata()?.modified()?, entry.path()));
-        }
+        let entry = match entry { Err(e) if gone(&e) => continue, r => r? };
+        let used = match entry.metadata().and_then(|m| if m.is_dir() { m.modified().map(Some) } else { Ok(None) }) {
+            Err(e) if gone(&e) => continue,
+            r => r?,
+        };
+        if let Some(used) = used { dirs.push((used, entry.path())); }
     }
     dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    let idle = |used: std::time::SystemTime| now.duration_since(used).unwrap_or_default() >= std::time::Duration::from_secs(24 * 3600);
     for (used, dir) in dirs.into_iter().skip(8) {
-        if now.duration_since(used).unwrap_or_default() >= std::time::Duration::from_secs(24 * 3600) {
-            match std::fs::remove_dir_all(&dir) {
-                // Another process pruning at the same time removed it first.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                r => r?,
-            }
+        // Its use mark again, as late as possible: a process may have taken the directory since it was listed.
+        if !idle(used) || !std::fs::metadata(&dir).and_then(|m| m.modified()).is_ok_and(idle) { continue; }
+        match std::fs::remove_dir_all(&dir) {
+            Err(e) if gone(&e) => {}
+            r => r?,
         }
     }
     Ok(())
@@ -2850,6 +2863,19 @@ mod startup_cache_tests {
         let mut left: Vec<String> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["00", "01", "02", "03", "04", "05", "06", "07"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An entry that is gone by the time it is examined (here a link to nothing, as a directory another process removed
+    /// after the listing) is skipped, not an error.
+    #[test]
+    fn prune_skips_entries_removed_meanwhile() {
+        let root = std::env::temp_dir().join(format!("leap-startup-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("kept")).unwrap();
+        std::os::unix::fs::symlink(root.join("removed"), root.join("gone")).unwrap();
+        super::prune_startup(&root, SystemTime::now()).unwrap();
+        assert!(root.join("kept").is_dir());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

@@ -989,7 +989,11 @@ impl Modules {
                 let saved = SavedModules { added_names: NameDelta::capture(names, first), names: modules.names, imports: modules.imports,
                     is_module: modules.is_module, of_const: modules.of_const, form: modules.form,
                     axioms: modules.axioms.keys().collect(), adopted: modules.adopted };
-                crate::env::replace(path, &bincode::serialize(&saved).expect("serialize dependency visibility")).expect("save dependency visibility");
+                // A pruning process may have removed the directory meanwhile: the next process then reads the modules again.
+                match crate::env::replace(path, &bincode::serialize(&saved).expect("serialize dependency visibility")) {
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                    r => r.unwrap_or_else(|e| panic!("{}: {e}", path.display())),
+                }
                 Modules { names: saved.names, imports: saved.imports, is_module: saved.is_module, of_const: saved.of_const,
                     form: saved.form, adopted: saved.adopted, ..modules }
             }
