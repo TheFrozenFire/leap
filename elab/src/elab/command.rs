@@ -749,7 +749,7 @@ impl<C: Core> Elab<C> {
         self.macro_candidates_of.clear();
         self.native_tactic_unhandled = false;
         self.effects = CommandEffects::default();
-        self.module_records.clear();
+        self.module_records = Vec::new();
     }
 
     /// The end of the file: Lean leaves the namespaces and sections still open as they are.
