@@ -25,6 +25,29 @@ use std::hash::BuildHasher;
 mod abi;
 pub use abi::*;
 
+/// Have the kernel read the pages of the library holding `addr` only as they are touched: a build runs a small part of
+/// a library's code, scattered over it, and read-around would bring most of the file into the page cache.
+unsafe fn read_on_touch(addr: *const u8) {
+    unsafe extern "C" fn each(info: *mut libc::dl_phdr_info, _: usize, addr: *mut libc::c_void) -> libc::c_int {
+        unsafe {
+            let info = &*info;
+            let phdrs = std::slice::from_raw_parts(info.dlpi_phdr, info.dlpi_phnum as usize);
+            let at = addr as usize;
+            let loads = || phdrs.iter().filter(|h| h.p_type == libc::PT_LOAD);
+            if !loads().any(|h| (info.dlpi_addr as usize + h.p_vaddr as usize..info.dlpi_addr as usize + (h.p_vaddr + h.p_memsz) as usize).contains(&at)) {
+                return 0;
+            }
+            for h in loads() {
+                let begin = (info.dlpi_addr as usize + h.p_vaddr as usize) & !4095;
+                let end = info.dlpi_addr as usize + (h.p_vaddr + h.p_memsz) as usize;
+                libc::madvise(begin as *mut libc::c_void, end - begin, libc::MADV_RANDOM);
+            }
+            1
+        }
+    }
+    unsafe { libc::dl_iterate_phdr(Some(each), addr as *mut libc::c_void) };
+}
+
 /// The most modules native code is loaded for in one process.
 const MAX_MODULES: usize = 1 << 14;
 
@@ -569,6 +592,7 @@ impl<H: Host> Rt<H> {
             }
             let sym = std::ffi::CString::new(INDEX_SYMBOL).unwrap();
             let p = libc::dlsym(h, sym.as_ptr()) as *const Index;
+            if !p.is_null() { read_on_touch(p as *const u8); }
             if p.is_null() {
                 return Err(format!("{} has no {INDEX_SYMBOL}", lib.display()));
             }
