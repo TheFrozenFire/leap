@@ -7,7 +7,8 @@ relative to elab/lean-meta ('/'-separated, sorted by UTF-8 bytes), each framed a
 ASCII, a NUL and its bytes. The set's name is the SHA-256 of the source key, a NUL, REV's artifact format key
 (artifact-format.py), a NUL and REV's set layout key, so that a set of another artifact format or layout is another
 directory. The layout key is the SHA-256 of REV's bench/remote/cadical.sh, which makes the set's bin/ (the solver
-bv_decide runs beside the runtime's IO.appPath, SET/bin/lean)."""
+bv_decide runs beside the runtime's IO.appPath, SET/bin/lean). A revision without cadical.sh (main's of before the sets
+had a bin/) reads a set named without a layout key, as those sets were."""
 import hashlib, subprocess, sys
 from pathlib import Path
 
@@ -29,13 +30,17 @@ def source_key(rev):
 
 
 def layout_key(rev):
-    return hashlib.sha256(git('cat-file', 'blob', f'{rev}:bench/remote/cadical.sh')).hexdigest()
+    path = f'{rev}:bench/remote/cadical.sh'
+    if subprocess.run(['git', '-C', str(REPO), 'cat-file', '-e', path], capture_output=True).returncode != 0:
+        return None
+    return hashlib.sha256(git('cat-file', 'blob', path)).hexdigest()
 
 
 def set_name(rev):
     artifact = subprocess.run([sys.executable, '-B', str(REPO / 'bench/remote/artifact-format.py'), 'key', rev],
                               cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
-    return hashlib.sha256(f'{source_key(rev)}\0{artifact}\0{layout_key(rev)}'.encode()).hexdigest()
+    layout = layout_key(rev)
+    return hashlib.sha256(f'{source_key(rev)}\0{artifact}'.encode() + (f'\0{layout}'.encode() if layout else b'')).hexdigest()
 
 
 if __name__ == '__main__':
