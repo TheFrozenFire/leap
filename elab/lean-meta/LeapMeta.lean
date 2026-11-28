@@ -2035,8 +2035,10 @@ def callbackSimpTheorems (sets : Array Name) (hasBase : Bool) (thms : Array Simp
     | some base => pure base
     | none => do
       let mut base : SimpTheoremsArray := if hasBase then #[] else #[{}]
+      -- The simp call recorded its sets' extensions when it resolved them (`elabSimpArgs`' `resolveExt`); rebuilding
+      -- them here is the callback's, which records nothing.
       for n in sets do
-        if let some ext ← getSimpExtension? n then
+        if let some ext := (← simpExtensionMapRef.get)[n]? then
           base := base.push (← ext.getTheorems)
       pure base
   let mut t := base[0]?.getD {}
