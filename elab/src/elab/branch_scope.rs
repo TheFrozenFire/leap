@@ -52,6 +52,8 @@ enum BranchRedChange {
 /// The packet's names and syntax can be replayed against an independent worker store.
 pub(super) struct BranchNativeScope {
     terms: BranchTerms,
+    /// Registration prefixes that the native scope events index into.
+    registrations: (usize, usize, usize),
     ns: u32,
     opens: Vec<BranchOpenDecl>,
     univs: Vec<u32>,
@@ -128,7 +130,12 @@ impl BranchExtensionScope {
 
 impl BranchNativeScope {
     /// Capture the command scope at the proof's signature. Local ext, simproc and macro registrations require their own packet.
-    pub(super) fn capture(scope: &Scope, st: &Store, source: &Rc<str>) -> Result<Self, String> {
+    pub(super) fn capture(
+        scope: &Scope,
+        st: &Store,
+        info: &crate::info::Info,
+        source: &Rc<str>,
+    ) -> Result<Self, String> {
         if !scope.local_ext.is_empty()
             || !scope.ext_erasures.is_empty()
             || !scope.simproc_erasures.is_empty()
@@ -137,6 +144,26 @@ impl BranchNativeScope {
             return Err(
                 "proof signature has native local registrations outside the scope packet".into(),
             );
+        }
+        let registrations = (
+            info.instances.len(),
+            info.unification_hints.entries.len(),
+            info.red.extra_len(),
+        );
+        if scope
+            .instance_scope
+            .iter()
+            .any(|event| event.after > registrations.0)
+            || scope
+                .unification_hint_scope
+                .iter()
+                .any(|event| event.after > registrations.1)
+            || scope
+                .red_scope
+                .iter()
+                .any(|event| event.after > registrations.2)
+        {
+            return Err("proof signature has a scope event beyond its registration prefix".into());
         }
         let mut roots = TermRoots {
             names: Vec::new(),
@@ -247,6 +274,7 @@ impl BranchNativeScope {
             .collect();
         Ok(Self {
             terms: BranchTerms::capture(st, &roots),
+            registrations,
             ns,
             opens,
             univs,
@@ -267,7 +295,21 @@ impl BranchNativeScope {
         })
     }
 
-    pub(super) fn replay(self, st: &mut Store, options: super::lean_meta::ScopeOptions) -> Scope {
+    pub(super) fn replay(
+        self,
+        st: &mut Store,
+        info: &crate::info::Info,
+        options: super::lean_meta::ScopeOptions,
+    ) -> Scope {
+        assert_eq!(
+            (
+                info.instances.len(),
+                info.unification_hints.entries.len(),
+                info.red.extra_len()
+            ),
+            self.registrations,
+            "proof worker registration prefixes must match the signature",
+        );
         let names = self.terms.replay(st).names;
         let at = |i: u32| names[i as usize];
         Scope {
@@ -414,19 +456,19 @@ mod tests {
             active: super::super::local_entries::LocalEntries::of_module(vec![opened]),
             instance_scope: super::super::local_entries::LocalEntries::of_module(vec![
                 crate::info::InstanceScopeEvent {
-                    after: 7,
+                    after: 0,
                     action: InstanceScopeAction::Open(opened),
                 },
             ]),
             unification_hint_scope: super::super::local_entries::LocalEntries::of_module(vec![
                 crate::info::UnificationHintScope {
-                    after: 3,
+                    after: 0,
                     action: UnificationHintAction::Open(opened),
                 },
             ]),
             red_scope: super::super::local_entries::LocalEntries::of_module(vec![
                 crate::info::RedScopeEvent {
-                    after: 5,
+                    after: 0,
                     change: crate::info::RedScopeChange::Open(opened),
                 },
             ]),
@@ -444,10 +486,13 @@ mod tests {
             }],
             ..Scope::default()
         };
-        let packet = BranchNativeScope::capture(&scope, &source, &Rc::from("")).unwrap();
+        let source_info = crate::info::Info::default();
+        let packet =
+            BranchNativeScope::capture(&scope, &source, &source_info, &Rc::from("")).unwrap();
         let mut worker = Store::empty();
         worker.names.of("unrelated");
-        let replayed = packet.replay(&mut worker, Default::default());
+        let worker_info = crate::info::Info::default();
+        let replayed = packet.replay(&mut worker, &worker_info, Default::default());
         assert_eq!(worker.names.display(replayed.ns), "Proof.Scope");
         assert_eq!(worker.names.display(replayed.univs[0]), "u");
         assert_eq!(worker.names.display(replayed.vars[0].name), "x");
@@ -471,7 +516,7 @@ mod tests {
             },
             crate::record::MODULE_LAYER,
         );
-        assert!(BranchNativeScope::capture(&scope, &source, &Rc::from("")).is_err());
+        assert!(BranchNativeScope::capture(&scope, &source, &source_info, &Rc::from("")).is_err());
 
         let ops = [
             ScopeOp::Push,
