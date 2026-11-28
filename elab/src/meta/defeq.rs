@@ -149,6 +149,14 @@ pub type FunInfo = Rc<Vec<ParamInfo>>;
 /// A defeq cache key (Lean's `DefEqCacheKey`): the two terms in a fixed order and the configuration's key.
 pub type DefEqKey = (Expr, Expr, u64);
 
+/// A comparison can read a metavariable through a local let value without either term mentioning it.
+/// Reuse those answers within the same metavariable state and local context.
+#[derive(Default)]
+pub struct LocalDefEqCache {
+    revision: (u64, usize),
+    pub(super) values: FxHashMap<(DefEqKey, super::Ctx, u32), bool>,
+}
+
 #[derive(Default)]
 pub struct DefEqState {
     /// Lean's `defEqTrans`: results of problems with metavariables (or under a custom unfolding predicate), keyed by
@@ -207,6 +215,7 @@ impl Meta {
         result
     }
     fn reset_defeq_perm_cache(&mut self) {
+        crate::shared::clear_map(&mut self.caches.defeq_local.values);
         let c = &mut self.caches.defeq;
         if c.is_empty() {
             return;
@@ -1790,6 +1799,13 @@ impl Meta {
         if let Some(&r) = cached {
             return Ok(r);
         }
+        let revision = (self.assign_epoch, self.trail.len());
+        let local_key = (key, self.lctx, self.depth);
+        let local = &self.caches.defeq_local;
+        if local.revision == revision && let Some(&r) = local.values.get(&local_key) {
+            self.whnf_let_mvar = true;
+            return Ok(r);
+        }
         let np = self.postponed.len();
         if self.trace_defeq {
             eprintln!("{:w$}{} =?= {}", "", crate::pp::pp(self, t, 6), crate::pp::pp(self, s, 6), w = self.defeq_depth);
@@ -1797,8 +1813,7 @@ impl Meta {
         self.defeq_depth += 1;
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
         let r = self.expensive(t, s);
-        // An answer reached through a let value with metavariables changes with their assignments, which leave the
-        // terms as they are: not cached.
+        // Unfolding a local let can reveal metavariables whose assignments leave the cache key unchanged.
         let let_mvar = self.whnf_let_mvar;
         self.whnf_let_mvar |= outer;
         self.defeq_depth -= 1;
@@ -1806,8 +1821,17 @@ impl Meta {
             eprintln!("{:w$}=> {:?}", "", r, w = self.defeq_depth);
         }
         let r = r?;
-        if np == self.postponed.len() && !let_mvar {
-            if closed {
+        if np == self.postponed.len() {
+            if let_mvar {
+                if revision == (self.assign_epoch, self.trail.len()) {
+                    let local = &mut self.caches.defeq_local;
+                    if local.revision != revision {
+                        local.values.clear();
+                        local.revision = revision;
+                    }
+                    local.values.insert(local_key, r);
+                }
+            } else if closed {
                 self.caches.defeq_closed.insert(key, r);
             } else if perm {
                 self.caches.defeq.insert(key, r);
@@ -2830,6 +2854,38 @@ mod tests {
         let ga = m.st.app(g, arg);
         assert!(m.is_def_eq(ga, fa).unwrap());
         assert!(m.caches.delta.keys().all(|&(_, app)| app != fa));
+    }
+
+    #[test]
+    fn let_value_comparisons_follow_assignment_rollback() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let one = m.st.lv.succ(Level(0));
+        let sort = m.st.sort(one);
+        m.env.push(Const { name: m.k.nat, lparams: Vec::new(), ty: sort, kind: Kind::Axiom, unsafe_: false });
+        let f = m.n("f");
+        let ty = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        m.env.push(Const { name: f, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false });
+        let f = m.st.cnst(f, &[]);
+        let value = m.new_mvar(nat, MKind::Natural);
+        let E::MVar(id) = m.st.get(value) else { unreachable!() };
+        let local = m.push_local(Name::ANON, nat, Some(value), BI::Default, false);
+        let zero = m.st.nat_lit(0);
+        let one = m.st.nat_lit(1);
+        let lhs = m.st.app(f, local);
+        let rhs = m.st.app(f, zero);
+        let saved = m.save();
+
+        m.assign(id, zero);
+        assert!(m.defeq(lhs, rhs).unwrap());
+        assert!(!m.caches.defeq_local.values.is_empty());
+        m.whnf_let_mvar = false;
+        assert!(m.defeq(lhs, rhs).unwrap());
+        assert!(m.whnf_let_mvar);
+
+        m.restore(saved);
+        m.assign(id, one);
+        assert!(!m.defeq(lhs, rhs).unwrap());
     }
 
     #[test]

@@ -33,6 +33,7 @@ pub struct Caches {
     pub sunfold: FxHashMap<Name, Option<Name>>,
     /// Lean's `defEqPerm`: results of problems without metavariables, reset by every top-level `is_def_eq`.
     pub defeq: FxHashMap<super::defeq::DefEqKey, bool>,
+    pub defeq_local: super::defeq::LocalDefEqCache,
     /// Results of problems without free variables or metavariables, which no local context can change: kept across
     /// `is_def_eq` calls while the environment, its auxiliary declarations, exporting view and reducibility statuses are those of
     /// `closed_stamp`.
@@ -69,6 +70,7 @@ impl Caches {
         crate::shared::clear_map(&mut self.is_class);
         crate::shared::clear_map(&mut self.sunfold);
         crate::shared::clear_map(&mut self.defeq);
+        crate::shared::clear_map(&mut self.defeq_local.values);
         crate::shared::clear_map(&mut self.defeq_closed);
         crate::shared::clear_map(&mut self.binding);
         crate::shared::clear_map(&mut self.inst_pos);
@@ -96,6 +98,7 @@ impl Default for Caches {
             is_class: FxHashMap::default(),
             sunfold: FxHashMap::default(),
             defeq: FxHashMap::default(),
+            defeq_local: Default::default(),
             defeq_closed: FxHashMap::default(),
             closed_stamp: (0, 0, false),
             binding: FxHashMap::default(),
