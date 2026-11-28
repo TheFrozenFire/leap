@@ -1008,7 +1008,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if let Err(x) = e.lean_meta_header_checks(&header.to_syntax()) {
         return Status::Failed { stage: "import", command: None, line: None, kind: None, reason: message(e, x) };
     }
-    let (mut consts, mut entries, mut parser_entries) = (Vec::new(), Vec::new(), Vec::new());
+    let (mut consts, mut parser_entries) = (Vec::new(), Vec::new());
     let aliases = cx.ps.alias_info.clone();
     let profiling = std::env::var_os("LEAP_PROFILE_BUILD").is_some();
     // Lean's frontend logs a command's parse and elaboration errors and goes on with the next command; a module whose
@@ -1131,7 +1131,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 }
             }
             consts.extend(effects.consts);
-            entries.extend(effects.entries.into_records());
+            e.module_records.extend(effects.entries.into_records());
             let handler: std::rc::Rc<str> = "".into();
             for (at, (c, scope)) in effects.commands.into_iter().enumerate() {
                 todo.insert(at, (c, handler.clone(), Some(scope)));
@@ -1175,6 +1175,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     if let Some(failed) = first_error {
         return failed;
     }
+    let mut entries = std::mem::take(&mut e.module_records);
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
     // Extra dependencies come from the final environment: Lean commands may replace their extension state.
     entries.retain(|r| !matches!(r, crate::record::Record::ExtraModUse { .. }));
