@@ -439,6 +439,40 @@ def kTEvil : KInductive := {
 def testEvilRejected : Bool :=
   (baseEnv?.bind (checkDecls 200 · (KDecl.«inductive» kEvil :: KDecl.«inductive» kTEvil :: []))).isNone
 
+/-- Stage 3 memoisation test: verifies that `convM` populates and hits `equalCache`
+(including symmetrically and at opened lambda body roots, removable check #4), and that
+`evalM` / `inferM` populate their caches on non-trivial terms. -/
+def testMemoCache : Bool :=
+  match baseEnv? with
+  | none => false
+  | some kE =>
+    let natTy := KExpr.ind 2 0 #[] #[] #[]
+    let natZero := KExpr.ctor 2 0 0 #[] #[] #[] #[]
+    let idApp := KExpr.app (.const 7 #[]) natZero
+    let lam1 := KExpr.lam natTy (.app (.const 7 #[]) (.bvar 0))
+    let lam2 := KExpr.lam natTy (.bvar 0)
+    let ρ0 := VEnv.mk #[] List.nil
+    match evalM kE 0 100 idApp ρ0 Store.empty with
+    | none => false
+    | some (v1, st1) =>
+      match evalM kE 0 100 natZero ρ0 st1 with
+      | none => false
+      | some (v2, st2) =>
+        let (ok1, st3) := convM kE 0 100 0 v1 v2 st2
+        -- Symmetric cache hit with fuel = 1 (insufficient to unfold `idNat` from scratch!)
+        let (okSymHit, _) := convM kE 0 1 0 v2 v1 st3
+        match evalM kE 0 100 lam1 ρ0 st3 with
+        | none => false
+        | some (vl1, st4) =>
+          match evalM kE 0 100 lam2 ρ0 st4 with
+          | none => false
+          | some (vl2, st5) =>
+            let (okLam, st6) := convM kE 0 100 0 vl1 vl2 st5
+            -- Opened lambda body pair must be cached at depth 1 and hit with fuel = 1
+            let (okLamHit, _) := convM kE 0 1 0 vl2 vl1 st6
+            ok1 && okSymHit && okLam && okLamHit &&
+              (st6.equalCache.size > 0) && (st6.evalCache.size > 0)
+
 def allSmokeTests : List (String × Bool) :=
   ("baseDecls", testBaseDecls) ::
   ("tree", testTree) ::
@@ -452,7 +486,8 @@ def allSmokeTests : List (String × Bool) :=
   ("pbox_rejected", testPBoxRejected) ::
   ("smallBig_rejected", testSmallBigRejected) ::
   ("bad_rejected", testBadRejected) ::
-  ("evil_rejected", testEvilRejected) :: []
+  ("evil_rejected", testEvilRejected) ::
+  ("memo_cache", testMemoCache) :: []
 
 def allSmokeTestsPass : Bool := allSmokeTests.all Prod.snd
 

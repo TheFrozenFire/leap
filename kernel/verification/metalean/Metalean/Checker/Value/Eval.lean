@@ -6,6 +6,7 @@ Authors: Jeremy Chen
 module
 
 public import Metalean.Checker.Value.Helpers
+public import Metalean.Checker.Value.Store
 
 @[expose] public section
 
@@ -13,7 +14,7 @@ namespace Metalean.Checker.Value
 
 open Metalean.Checker.Fast (FLevel)
 
-/-! ### Higher-order collection helpers (outside the fuel mutual block) -/
+/-! ### Higher-order collection helpers (pure, kept for `BuilderDenotes` compatibility) -/
 
 /-- Apply a monadic binary function to a snoc-ordered spine (oldest/rightmost element first). -/
 def foldrSpineM {α β : Type} (f : α → β → Option α) (init : α) : List β → Option α
@@ -72,1048 +73,1278 @@ def getConstType (kE : KEnv) (pos : Nat) : Option (Nat × KExpr) :=
   | some (.def nlevels ty _ _) => some (nlevels, ty)
   | _ => none
 
-/-! ### Core pure fuel-indexed value-based kernel (`eval`, `apply`, `whnf`, `inferVal`, `inferOnly`, `conv`, `quote`, `infer`) -/
+/-! ### Cache-eligibility predicates (avoid hashing O(1) atoms) -/
 
-/-- Proof-irrelevance check parameterized by the recursive kernel operations. -/
-def convProofIrrel (ℓ : Nat) (inferValFn : Val → Option Val) (whnfFn : Val → Option Val)
-    (convFn : Val → Val → Bool) (w₁ w₂ : Val) : Bool :=
-  match inferValFn w₁ with
-  | some t₁ =>
-    match inferValFn t₁ with
-    | some s₁ =>
-      match whnfFn s₁ with
-      | some (.sort u₁) =>
+/-- Only memoise `evalM` on compound expressions (skipping O(1) `.bvar`/`.sort`/`.const`/`.lam`/`.forallE`). -/
+def shouldCacheEval : KExpr → Bool
+  | .bvar _ | .sort _ | .const _ _ | .lam _ _ | .forallE _ _ => false
+  | _ => true
+
+/-- Only memoise `whnfM` on potentially reducible neutrals. -/
+def shouldCacheWhnf (unfoldDelta : Bool) : Val → Bool
+  | .neutral (.const _ _) _ => unfoldDelta
+  | .neutral (.structProj ..) _ => true
+  | .neutral (.quotLift ..) _ => true
+  | .neutral (.quotInd ..) _ => true
+  | .neutral (.recr ..) _ => true
+  | _ => false
+
+/-- Only memoise `inferValM` on non-trivial values. -/
+def shouldCacheInferVal : Val → Bool
+  | .sort _ => false
+  | .neutral (.var _ _) [] => false
+  | _ => true
+
+/-- Only memoise `inferOnlyM` / `inferM` on compound expressions. -/
+def shouldCacheInfer : KExpr → Bool
+  | .bvar _ | .sort _ => false
+  | _ => true
+
+/-! ### Stateful conversion helpers (`convProofIrrelM`, `convHeadEqM`, `convWildcardM`) -/
+
+/-- Proof-irrelevance check threading `Store` (retains all valid cache entries on failure). -/
+def convProofIrrelM (ℓ : Nat) (inferValFn : Val → StoreM Val) (whnfFn : Val → StoreM Val)
+    (convFn : Val → Val → Store → Bool × Store) (w₁ w₂ : Val) (st : Store) : Bool × Store :=
+  match inferValFn w₁ st with
+  | some (t₁, st₁) =>
+    match inferValFn t₁ st₁ with
+    | some (s₁, st₂) =>
+      match whnfFn s₁ st₂ with
+      | some (.sort u₁, st₃) =>
         if kLevelEq ℓ u₁ .zero then
-          match inferValFn w₂ with
-          | some t₂ => convFn t₁ t₂
-          | none => false
-        else false
-      | _ => false
-    | none => false
-  | none => false
+          match inferValFn w₂ st₃ with
+          | some (t₂, st₄) => convFn t₁ t₂ st₄
+          | none => (false, st₃)
+        else (false, st₃)
+      | some (_, st₃) => (false, st₃)
+      | none => (false, st₂)
+    | none => (false, st₁)
+  | none => (false, st)
 
-/-- Rigid neutral head + spine congruence check, parameterized by `convFn`. -/
-def convHeadEq (ℓ : Nat) (convFn : Val → Val → Bool) (w₁ w₂ : Val) : Bool :=
+/-- Rigid neutral head comparison threading `Store` (without spines). -/
+def convHeadOnlyM (ℓ : Nat) (convFn : Val → Val → Store → Bool × Store)
+    (h₁ h₂ : VHead) (st : Store) : Bool × Store :=
+  match h₁, h₂ with
+  | .var l₁ _, .var l₂ _ => (l₁ == l₂, st)
+  | .const p₁ ls₁, .const p₂ ls₂ =>
+    (p₁ == p₂ && kLevelsEq ℓ ls₁ ls₂, st)
+  | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂ =>
+    if p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ then
+      let (b1, st1) := all2ArrStore convFn ps₁ ps₂ st
+      if b1 then all2ArrStore convFn is₁ is₂ st1 else (false, st1)
+    else (false, st)
+  | .ctor p₁ s₁ c₁ ls₁ ps₁ fds₁ rec₁, .ctor p₂ s₂ c₂ ls₂ ps₂ fds₂ rec₂ =>
+    if p₁ == p₂ && s₁ == s₂ && c₁ == c₂ && kLevelsEq ℓ ls₁ ls₂ then
+      let (b1, st1) := all2ArrStore convFn ps₁ ps₂ st
+      if b1 then
+        let (b2, st2) := all2ArrStore convFn fds₁ fds₂ st1
+        if b2 then all2ArrStore convFn rec₁ rec₂ st2 else (false, st2)
+      else (false, st1)
+    else (false, st)
+  | .recr p₁ s₁ ls₁ l₁ ps₁ ms₁ mins₁ is₁ m₁,
+    .recr p₂ s₂ ls₂ l₂ ps₂ ms₂ mins₂ is₂ m₂ =>
+    if p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ && kLevelEq ℓ l₁ l₂ then
+      let (b1, st1) := all2ArrStore convFn ps₁ ps₂ st
+      if b1 then
+        let (b2, st2) := all2ArrStore convFn ms₁ ms₂ st1
+        if b2 then
+          let (b3, st3) := all2ArrStore convFn mins₁ mins₂ st2
+          if b3 then
+            let (b4, st4) := all2ArrStore convFn is₁ is₂ st3
+            if b4 then convFn m₁ m₂ st4 else (false, st4)
+          else (false, st3)
+        else (false, st2)
+      else (false, st1)
+    else (false, st)
+  | .structProj p₁ s₁ f₁ ls₁ ps₁ m₁, .structProj p₂ s₂ f₂ ls₂ ps₂ m₂ =>
+    if p₁ == p₂ && s₁ == s₂ && f₁ == f₂ && kLevelsEq ℓ ls₁ ls₂ then
+      let (b1, st1) := all2ArrStore convFn ps₁ ps₂ st
+      if b1 then convFn m₁ m₂ st1 else (false, st1)
+    else (false, st)
+  | .quot p₁ l₁ α₁ r₁, .quot p₂ l₂ α₂ r₂ =>
+    if p₁ == p₂ && kLevelEq ℓ l₁ l₂ then
+      let (b1, st1) := convFn α₁ α₂ st
+      if b1 then convFn r₁ r₂ st1 else (false, st1)
+    else (false, st)
+  | .quotMk p₁ l₁ α₁ r₁ a₁, .quotMk p₂ l₂ α₂ r₂ a₂ =>
+    if p₁ == p₂ && kLevelEq ℓ l₁ l₂ then
+      let (b1, st1) := convFn α₁ α₂ st
+      if b1 then
+        let (b2, st2) := convFn r₁ r₂ st1
+        if b2 then convFn a₁ a₂ st2 else (false, st2)
+      else (false, st1)
+    else (false, st)
+  | .quotLift p₁ l₁₁ l₁₂ α₁ r₁ β₁ f₁ h₁ a₁,
+    .quotLift p₂ l₂₁ l₂₂ α₂ r₂ β₂ f₂ h₂ a₂ =>
+    if p₁ == p₂ && kLevelEq ℓ l₁₁ l₂₁ && kLevelEq ℓ l₁₂ l₂₂ then
+      let (b1, st1) := convFn α₁ α₂ st
+      if b1 then
+        let (b2, st2) := convFn r₁ r₂ st1
+        if b2 then
+          let (b3, st3) := convFn β₁ β₂ st2
+          if b3 then
+            let (b4, st4) := convFn f₁ f₂ st3
+            if b4 then
+              let (b5, st5) := convFn h₁ h₂ st4
+              if b5 then convFn a₁ a₂ st5 else (false, st5)
+            else (false, st4)
+          else (false, st3)
+        else (false, st2)
+      else (false, st1)
+    else (false, st)
+  | .quotInd p₁ l₁ α₁ r₁ β₁ f₁ a₁, .quotInd p₂ l₂ α₂ r₂ β₂ f₂ a₂ =>
+    if p₁ == p₂ && kLevelEq ℓ l₁ l₂ then
+      let (b1, st1) := convFn α₁ α₂ st
+      if b1 then
+        let (b2, st2) := convFn r₁ r₂ st1
+        if b2 then
+          let (b3, st3) := convFn β₁ β₂ st2
+          if b3 then
+            let (b4, st4) := convFn f₁ f₂ st3
+            if b4 then convFn a₁ a₂ st4 else (false, st4)
+          else (false, st3)
+        else (false, st2)
+      else (false, st1)
+    else (false, st)
+  | _, _ => (false, st)
+
+/-- Rigid neutral head + spine congruence check threading `Store`. -/
+def convHeadEqM (ℓ : Nat) (convFn : Val → Val → Store → Bool × Store)
+    (w₁ w₂ : Val) (st : Store) : Bool × Store :=
   match w₁, w₂ with
   | .neutral h₁ sp₁, .neutral h₂ sp₂ =>
-    let hOk : Bool :=
-      match h₁, h₂ with
-      | .var l₁ _, .var l₂ _ => l₁ == l₂
-      | .const p₁ ls₁, .const p₂ ls₂ =>
-        p₁ == p₂ && kLevelsEq ℓ ls₁ ls₂
-      | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂ =>
-        p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ &&
-        all2Arr convFn ps₁ ps₂ && all2Arr convFn is₁ is₂
-      | .ctor p₁ s₁ c₁ ls₁ ps₁ fds₁ rec₁, .ctor p₂ s₂ c₂ ls₂ ps₂ fds₂ rec₂ =>
-        p₁ == p₂ && s₁ == s₂ && c₁ == c₂ && kLevelsEq ℓ ls₁ ls₂ &&
-        all2Arr convFn ps₁ ps₂ && all2Arr convFn fds₁ fds₂ && all2Arr convFn rec₁ rec₂
-      | .recr p₁ s₁ ls₁ l₁ ps₁ ms₁ mins₁ is₁ m₁,
-        .recr p₂ s₂ ls₂ l₂ ps₂ ms₂ mins₂ is₂ m₂ =>
-        p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ && kLevelEq ℓ l₁ l₂ &&
-        all2Arr convFn ps₁ ps₂ && all2Arr convFn ms₁ ms₂ &&
-        all2Arr convFn mins₁ mins₂ && all2Arr convFn is₁ is₂ && convFn m₁ m₂
-      | .structProj p₁ s₁ f₁ ls₁ ps₁ m₁, .structProj p₂ s₂ f₂ ls₂ ps₂ m₂ =>
-        p₁ == p₂ && s₁ == s₂ && f₁ == f₂ && kLevelsEq ℓ ls₁ ls₂ &&
-        all2Arr convFn ps₁ ps₂ && convFn m₁ m₂
-      | .quot p₁ l₁ α₁ r₁, .quot p₂ l₂ α₂ r₂ =>
-        p₁ == p₂ && kLevelEq ℓ l₁ l₂ && convFn α₁ α₂ && convFn r₁ r₂
-      | .quotMk p₁ l₁ α₁ r₁ a₁, .quotMk p₂ l₂ α₂ r₂ a₂ =>
-        p₁ == p₂ && kLevelEq ℓ l₁ l₂ && convFn α₁ α₂ && convFn r₁ r₂ && convFn a₁ a₂
-      | .quotLift p₁ l₁₁ l₁₂ α₁ r₁ β₁ f₁ h₁ a₁,
-        .quotLift p₂ l₂₁ l₂₂ α₂ r₂ β₂ f₂ h₂ a₂ =>
-        p₁ == p₂ && kLevelEq ℓ l₁₁ l₂₁ && kLevelEq ℓ l₁₂ l₂₂ &&
-        convFn α₁ α₂ && convFn r₁ r₂ && convFn β₁ β₂ &&
-        convFn f₁ f₂ && convFn h₁ h₂ && convFn a₁ a₂
-      | .quotInd p₁ l₁ α₁ r₁ β₁ f₁ a₁, .quotInd p₂ l₂ α₂ r₂ β₂ f₂ a₂ =>
-        p₁ == p₂ && kLevelEq ℓ l₁ l₂ && convFn α₁ α₂ && convFn r₁ r₂ &&
-        convFn β₁ β₂ && convFn f₁ f₂ && convFn a₁ a₂
-      | _, _ => false
-    hOk && all2List convFn sp₁ sp₂
-  | _, _ => false
+    let (hRes, st₁) := convHeadOnlyM ℓ convFn h₁ h₂ st
+    if hRes then all2ListStore convFn sp₁ sp₂ st₁ else (false, st₁)
+  | _, _ => (false, st)
 
-/-- Wildcard (lazy delta, neutral congruence, structure η) conversion branch. -/
-def convWildcard (kE : KEnv) (ℓ : Nat)
-    (evalFn : KExpr → VEnv → Option Val)
-    (applyFn : Val → Val → Option Val)
-    (whnfFn : Val → Option Val)
-    (inferValFn : Val → Option Val)
-    (convFn : Val → Val → Bool)
-    (w₁ w₂ : Val) : Bool :=
+/-- Wildcard (lazy delta, neutral congruence, structure η) conversion branch threading `Store`. -/
+def convWildcardM (kE : KEnv) (ℓ : Nat)
+    (evalFn : KExpr → VEnv → StoreM Val)
+    (applyFn : Val → Val → StoreM Val)
+    (whnfFn : Val → StoreM Val)
+    (inferValFn : Val → StoreM Val)
+    (convFn : Val → Val → Store → Bool × Store)
+    (w₁ w₂ : Val) (st : Store) : Bool × Store :=
   match getDefInfo kE w₁, getDefInfo kE w₂ with
   | some (pos₁, fls₁, val₁, h₁, sp₁), some (pos₂, fls₂, val₂, h₂, sp₂) =>
-    if pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂ &&
-        all2List convFn sp₁ sp₂ then true
+    let (sameHead, st0) : Bool × Store :=
+      if pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂ then
+        all2ListStore convFn sp₁ sp₂ st
+      else (false, st)
+    if sameHead then (true, st0)
     else if h₁ > h₂ then
-      match (do
-        let vb ← evalFn val₁ (VEnv.mk fls₁ [])
-        foldrSpineM applyFn vb sp₁) with
-      | some w₁' => convFn w₁' w₂
-      | none => false
+      match evalFn val₁ (VEnv.mk fls₁ []) st0 with
+      | some (vb, st1) =>
+        match foldrSpineMStore applyFn vb sp₁ st1 with
+        | some (w₁', st2) => convFn w₁' w₂ st2
+        | none => (false, st1)
+      | none => (false, st0)
     else if h₂ > h₁ then
-      match (do
-        let vb ← evalFn val₂ (VEnv.mk fls₂ [])
-        foldrSpineM applyFn vb sp₂) with
-      | some w₂' => convFn w₁ w₂'
-      | none => false
+      match evalFn val₂ (VEnv.mk fls₂ []) st0 with
+      | some (vb, st1) =>
+        match foldrSpineMStore applyFn vb sp₂ st1 with
+        | some (w₂', st2) => convFn w₁ w₂' st2
+        | none => (false, st1)
+      | none => (false, st0)
     else
-      match (do
-        let vb₁ ← evalFn val₁ (VEnv.mk fls₁ [])
-        let w₁' ← foldrSpineM applyFn vb₁ sp₁
-        let vb₂ ← evalFn val₂ (VEnv.mk fls₂ [])
-        let w₂' ← foldrSpineM applyFn vb₂ sp₂
-        pure (w₁', w₂')) with
-      | some (w₁', w₂') => convFn w₁' w₂'
-      | none => false
+      match evalFn val₁ (VEnv.mk fls₁ []) st0 with
+      | some (vb₁, st1) =>
+        match foldrSpineMStore applyFn vb₁ sp₁ st1 with
+        | some (w₁', st2) =>
+          match evalFn val₂ (VEnv.mk fls₂ []) st2 with
+          | some (vb₂, st3) =>
+            match foldrSpineMStore applyFn vb₂ sp₂ st3 with
+            | some (w₂', st4) => convFn w₁' w₂' st4
+            | none => (false, st3)
+          | none => (false, st2)
+        | none => (false, st1)
+      | none => (false, st0)
   | some (_, fls₁, val₁, _, sp₁), none =>
-    match (do
-      let vb ← evalFn val₁ (VEnv.mk fls₁ [])
-      foldrSpineM applyFn vb sp₁) with
-    | some w₁' => convFn w₁' w₂
-    | none => false
+    match evalFn val₁ (VEnv.mk fls₁ []) st with
+    | some (vb, st1) =>
+      match foldrSpineMStore applyFn vb sp₁ st1 with
+      | some (w₁', st2) => convFn w₁' w₂ st2
+      | none => (false, st1)
+    | none => (false, st)
   | none, some (_, fls₂, val₂, _, sp₂) =>
-    match (do
-      let vb ← evalFn val₂ (VEnv.mk fls₂ [])
-      foldrSpineM applyFn vb sp₂) with
-    | some w₂' => convFn w₁ w₂'
-    | none => false
+    match evalFn val₂ (VEnv.mk fls₂ []) st with
+    | some (vb, st1) =>
+      match foldrSpineMStore applyFn vb sp₂ st1 with
+      | some (w₂', st2) => convFn w₁ w₂' st2
+      | none => (false, st1)
+    | none => (false, st)
   | none, none =>
-    if convHeadEq ℓ convFn w₁ w₂ then true
+    let (hEq, st1) := convHeadEqM ℓ convFn w₁ w₂ st
+    if hEq then (true, st1)
     else
-      match inferValFn w₁, inferValFn w₂ with
-      | some t₁, some t₂ =>
-        match whnfFn t₁ with
-        | some (.neutral (.ind pos s fls vps _) []) =>
-          if s == 0 then
-            match kE[pos]? with
-            | some (.inductive kI) =>
-              if kI.isStructure then
-                if convFn (.neutral (.ind pos 0 fls vps #[]) []) t₂ then
-                  match kI.ctors[0]?.bind (·[0]?) with
-                  | some kc =>
-                    (List.range kc.ordinary.size).all fun f =>
-                      convFn
-                        (.neutral (.structProj pos 0 f fls vps w₁) [])
-                        (.neutral (.structProj pos 0 f fls vps w₂) [])
-                  | none => false
-                else false
-              else false
-            | _ => false
-          else false
-        | _ => false
-      | _, _ => false
+      match inferValFn w₁ st1 with
+      | some (t₁, st2) =>
+        match inferValFn w₂ st2 with
+        | some (t₂, st3) =>
+          match whnfFn t₁ st3 with
+          | some (.neutral (.ind pos s fls vps _) [], st4) =>
+            if s == 0 then
+              match kE[pos]? with
+              | some (.inductive kI) =>
+                if kI.isStructure then
+                  let (tyEq, st5) := convFn (.neutral (.ind pos 0 fls vps #[]) []) t₂ st4
+                  if tyEq then
+                    match kI.ctors[0]?.bind (·[0]?) with
+                    | some kc =>
+                      let ps₁ := Array.ofFn fun f : Fin kc.ordinary.size =>
+                        Val.neutral (.structProj pos 0 f.val fls vps w₁) []
+                      let ps₂ := Array.ofFn fun f : Fin kc.ordinary.size =>
+                        Val.neutral (.structProj pos 0 f.val fls vps w₂) []
+                      all2ArrStore convFn ps₁ ps₂ st5
+                    | none => (false, st5)
+                  else (false, st5)
+                else (false, st4)
+              | _ => (false, st4)
+            else (false, st4)
+          | some (_, st4) => (false, st4)
+          | none => (false, st3)
+        | none => (false, st2)
+      | none => (false, st1)
+
+/-! ### Memoised fuel-indexed value-based kernel (`evalM`, `applyM`, `whnfM`, `inferValM`,
+`inferOnlyM`, `convM`, `quoteM`, `inferM`) -/
 
 mutual
 
-/-- Evaluate a `KExpr` in a value environment `ρ` (Algorithmic twin of `nbe.rs::eval`). -/
-def eval (kE : KEnv) (ℓ : Nat) : Nat → KExpr → VEnv → Option Val
-  | 0, _, _ => none
-  | fuel + 1, e, ρ =>
-    match e with
-    | .bvar idx => ρ.values[idx]?
-    | .sort fl => some (.sort (fl.inst ρ.levels))
-    | .const pos fls => some (.neutral (.const pos (fls.map (·.inst ρ.levels))) [])
-    | .ind pos s fls ps is => do
-      let vps ← ps.mapM (eval kE ℓ fuel · ρ)
-      let vis ← is.mapM (eval kE ℓ fuel · ρ)
-      some (.neutral (.ind pos s (fls.map (·.inst ρ.levels)) vps vis) [])
-    | .ctor pos s c fls ps fds recFds => do
-      let vps ← ps.mapM (eval kE ℓ fuel · ρ)
-      let vfds ← fds.mapM (eval kE ℓ fuel · ρ)
-      let vrec ← recFds.mapM (eval kE ℓ fuel · ρ)
-      some (.neutral (.ctor pos s c (fls.map (·.inst ρ.levels)) vps vfds vrec) [])
-    | .recr pos s fls fl ps ms mins is maj => do
-      let vps ← ps.mapM (eval kE ℓ fuel · ρ)
-      let vms ← ms.mapM (eval kE ℓ fuel · ρ)
-      let vmins ← mins.mapM (eval kE ℓ fuel · ρ)
-      let vis ← is.mapM (eval kE ℓ fuel · ρ)
-      let vmaj ← eval kE ℓ fuel maj ρ
-      some (.neutral (.recr pos s (fls.map (·.inst ρ.levels)) (fl.inst ρ.levels)
-        vps vms vmins vis vmaj) [])
-    | .quot pos fl α r => do
-      let vα ← eval kE ℓ fuel α ρ
-      let vr ← eval kE ℓ fuel r ρ
-      some (.neutral (.quot pos (fl.inst ρ.levels) vα vr) [])
-    | .quotMk pos fl α r a => do
-      let vα ← eval kE ℓ fuel α ρ
-      let vr ← eval kE ℓ fuel r ρ
-      let va ← eval kE ℓ fuel a ρ
-      some (.neutral (.quotMk pos (fl.inst ρ.levels) vα vr va) [])
-    | .quotLift pos fl₁ fl₂ α r β f h a => do
-      let vα ← eval kE ℓ fuel α ρ
-      let vr ← eval kE ℓ fuel r ρ
-      let vβ ← eval kE ℓ fuel β ρ
-      let vf ← eval kE ℓ fuel f ρ
-      let vh ← eval kE ℓ fuel h ρ
-      let va ← eval kE ℓ fuel a ρ
-      some (.neutral (.quotLift pos (fl₁.inst ρ.levels) (fl₂.inst ρ.levels)
-        vα vr vβ vf vh va) [])
-    | .quotInd pos fl α r β f a => do
-      let vα ← eval kE ℓ fuel α ρ
-      let vr ← eval kE ℓ fuel r ρ
-      let vβ ← eval kE ℓ fuel β ρ
-      let vf ← eval kE ℓ fuel f ρ
-      let va ← eval kE ℓ fuel a ρ
-      some (.neutral (.quotInd pos (fl.inst ρ.levels) vα vr vβ vf va) [])
-    | .app f a => do
-      let vf ← eval kE ℓ fuel f ρ
-      let va ← eval kE ℓ fuel a ρ
-      apply kE ℓ fuel vf va
-    | .lam dom body => some (.lam dom ρ body)
-    | .forallE dom body => some (.pi dom ρ body)
-    | .letE _ val body => do
-      let vv ← eval kE ℓ fuel val ρ
-      eval kE ℓ fuel body (ρ.push vv)
+/-- Memoised evaluation of a `KExpr` in a value environment `ρ` (twin of `nbe.rs::eval`). -/
+def evalM (kE : KEnv) (ℓ : Nat) : Nat → KExpr → VEnv → StoreM Val
+  | 0, _, _, _ => none
+  | fuel + 1, e, ρ, st =>
+    withCache (shouldCacheEval e) (·.evalCache) (fun s m => { s with evalCache := m }) (e, ρ)
+      (match e with
+      | .bvar idx => StoreM.ofOption ρ.values[idx]?
+      | .sort fl => pure (.sort (fl.inst ρ.levels))
+      | .const pos fls => pure (.neutral (.const pos (fls.map (·.inst ρ.levels))) [])
+      | .ind pos s fls ps is => do
+        let vps ← mapMStore (evalM kE ℓ fuel · ρ) ps
+        let vis ← mapMStore (evalM kE ℓ fuel · ρ) is
+        pure (.neutral (.ind pos s (fls.map (·.inst ρ.levels)) vps vis) [])
+      | .ctor pos s c fls ps fds recFds => do
+        let vps ← mapMStore (evalM kE ℓ fuel · ρ) ps
+        let vfds ← mapMStore (evalM kE ℓ fuel · ρ) fds
+        let vrec ← mapMStore (evalM kE ℓ fuel · ρ) recFds
+        pure (.neutral (.ctor pos s c (fls.map (·.inst ρ.levels)) vps vfds vrec) [])
+      | .recr pos s fls fl ps ms mins is maj => do
+        let vps ← mapMStore (evalM kE ℓ fuel · ρ) ps
+        let vms ← mapMStore (evalM kE ℓ fuel · ρ) ms
+        let vmins ← mapMStore (evalM kE ℓ fuel · ρ) mins
+        let vis ← mapMStore (evalM kE ℓ fuel · ρ) is
+        let vmaj ← evalM kE ℓ fuel maj ρ
+        pure (.neutral (.recr pos s (fls.map (·.inst ρ.levels)) (fl.inst ρ.levels)
+          vps vms vmins vis vmaj) [])
+      | .quot pos fl α r => do
+        let vα ← evalM kE ℓ fuel α ρ
+        let vr ← evalM kE ℓ fuel r ρ
+        pure (.neutral (.quot pos (fl.inst ρ.levels) vα vr) [])
+      | .quotMk pos fl α r a => do
+        let vα ← evalM kE ℓ fuel α ρ
+        let vr ← evalM kE ℓ fuel r ρ
+        let va ← evalM kE ℓ fuel a ρ
+        pure (.neutral (.quotMk pos (fl.inst ρ.levels) vα vr va) [])
+      | .quotLift pos fl₁ fl₂ α r β f h a => do
+        let vα ← evalM kE ℓ fuel α ρ
+        let vr ← evalM kE ℓ fuel r ρ
+        let vβ ← evalM kE ℓ fuel β ρ
+        let vf ← evalM kE ℓ fuel f ρ
+        let vh ← evalM kE ℓ fuel h ρ
+        let va ← evalM kE ℓ fuel a ρ
+        pure (.neutral (.quotLift pos (fl₁.inst ρ.levels) (fl₂.inst ρ.levels)
+          vα vr vβ vf vh va) [])
+      | .quotInd pos fl α r β f a => do
+        let vα ← evalM kE ℓ fuel α ρ
+        let vr ← evalM kE ℓ fuel r ρ
+        let vβ ← evalM kE ℓ fuel β ρ
+        let vf ← evalM kE ℓ fuel f ρ
+        let va ← evalM kE ℓ fuel a ρ
+        pure (.neutral (.quotInd pos (fl.inst ρ.levels) vα vr vβ vf va) [])
+      | .app f a => do
+        let vf ← evalM kE ℓ fuel f ρ
+        let va ← evalM kE ℓ fuel a ρ
+        applyM kE ℓ fuel vf va
+      | .lam dom body => pure (.lam dom ρ body)
+      | .forallE dom body => pure (.pi dom ρ body)
+      | .letE _ val body => do
+        let vv ← evalM kE ℓ fuel val ρ
+        evalM kE ℓ fuel body (ρ.push vv)) st
 
-/-- Apply a value `vf` to an argument value `va` (β-reducing `.lam` immediately). -/
-def apply (kE : KEnv) (ℓ : Nat) : Nat → Val → Val → Option Val
-  | 0, _, _ => none
-  | fuel + 1, vf, va =>
+/-- Apply a value `vf` to an argument value `va` (β-reducing `.lam` immediately), threading `Store`. -/
+def applyM (kE : KEnv) (ℓ : Nat) : Nat → Val → Val → StoreM Val
+  | 0, _, _, _ => none
+  | fuel + 1, vf, va, st =>
     match vf with
-    | .lam _ ρ body => eval kE ℓ fuel body (ρ.push va)
-    | .neutral h sp => some (.neutral h (va :: sp))
+    | .lam _ ρ body => evalM kE ℓ fuel body (ρ.push va) st
+    | .neutral h sp => some (.neutral h (va :: sp), st)
     | _ => none
 
-/-- Weak-head normal form on values.
-- `unfoldDelta = true`: unfolds transparent definitions.
-- `unfoldDelta = false`: stops at transparent definitions for lazy delta conversion.
-Implements δ, `structProj` ι (no Prop recheck: removable #7), quotient ι (no major fitting: removable #6),
-primary/auxiliary ι (no major fitting: removable #5), primary/auxiliary structure η (no major recheck:
-removable #10; Corollary 2.10), and K-like reduction (Theorem 2.9). -/
-def whnf (kE : KEnv) (ℓ : Nat) : Nat → Bool → Nat → Val → Option Val
-  | 0, _, _, _ => none
-  | fuel + 1, unfoldDelta, depth, v =>
-    match v with
-    | .neutral h sp =>
-      match h with
-      | .const pos fls =>
-        if unfoldDelta then
+/-- Memoised weak-head normal form on values. -/
+def whnfM (kE : KEnv) (ℓ : Nat) : Nat → Bool → Nat → Val → StoreM Val
+  | 0, _, _, _, _ => none
+  | fuel + 1, unfoldDelta, depth, v, st =>
+    withCache (shouldCacheWhnf unfoldDelta v) (·.whnfCache) (fun s m => { s with whnfCache := m })
+      (unfoldDelta, depth, v)
+      (match v with
+      | .neutral h sp =>
+        match h with
+        | .const pos fls =>
+          if unfoldDelta then
+            match kE[pos]? with
+            | some (.def _ _ val _) => do
+              let vb ← evalM kE ℓ fuel val (VEnv.mk fls [])
+              let v' ← foldrSpineMStore (applyM kE ℓ fuel) vb sp
+              whnfM kE ℓ fuel unfoldDelta depth v'
+            | _ => pure v
+          else pure v
+        | .structProj pos s f fls vps vmaj => do
+          let maj' ← whnfM kE ℓ fuel true depth vmaj
+          match maj' with
+          | .neutral (.ctor pos' s' c' _ _ vfds _) [] =>
+            if pos' == pos && s' == s && c' == 0 then
+              match vfds[f]? with
+              | some vf => do
+                let v' ← foldrSpineMStore (applyM kE ℓ fuel) vf sp
+                whnfM kE ℓ fuel unfoldDelta depth v'
+              | none => pure v
+            else pure v
+          | _ => pure v
+        | .quotLift pos _ _ _ _ _ vf _ va => do
+          let qa' ← whnfM kE ℓ fuel true depth va
+          match qa' with
+          | .neutral (.quotMk pos' _ _ _ a) [] =>
+            if pos' == pos then do
+              let vr ← applyM kE ℓ fuel vf a
+              let v' ← foldrSpineMStore (applyM kE ℓ fuel) vr sp
+              whnfM kE ℓ fuel unfoldDelta depth v'
+            else pure v
+          | _ => pure v
+        | .quotInd pos _ _ _ _ vf va => do
+          let qa' ← whnfM kE ℓ fuel true depth va
+          match qa' with
+          | .neutral (.quotMk pos' _ _ _ a) [] =>
+            if pos' == pos then do
+              let vr ← applyM kE ℓ fuel vf a
+              let v' ← foldrSpineMStore (applyM kE ℓ fuel) vr sp
+              whnfM kE ℓ fuel unfoldDelta depth v'
+            else pure v
+          | _ => pure v
+        | .recr pos sNat fls fl vps vms vmins vis vmaj =>
           match kE[pos]? with
-          | some (.def _ _ val _) => do
-            let vb ← eval kE ℓ fuel val (VEnv.mk fls [])
-            let v' ← foldrSpineM (apply kE ℓ fuel) vb sp
-            whnf kE ℓ fuel unfoldDelta depth v'
-          | _ => some v
-        else some v
-      | .structProj pos s f fls vps vmaj => do
-        let maj' ← whnf kE ℓ fuel true depth vmaj
-        match maj' with
-        | .neutral (.ctor pos' s' c' _ _ vfds _) [] =>
-          if pos' == pos && s' == s && c' == 0 then
-            match vfds[f]? with
-            | some vf => do
-              let v' ← foldrSpineM (apply kE ℓ fuel) vf sp
-              whnf kE ℓ fuel unfoldDelta depth v'
-            | none => some v
-          else some v
-        | _ => some v
-      | .quotLift pos _ _ _ _ _ vf _ va => do
-        let qa' ← whnf kE ℓ fuel true depth va
-        match qa' with
-        | .neutral (.quotMk pos' _ _ _ a) [] =>
-          if pos' == pos then do
-            let vr ← apply kE ℓ fuel vf a
-            let v' ← foldrSpineM (apply kE ℓ fuel) vr sp
-            whnf kE ℓ fuel unfoldDelta depth v'
-          else some v
-        | _ => some v
-      | .quotInd pos _ _ _ _ vf va => do
-        let qa' ← whnf kE ℓ fuel true depth va
-        match qa' with
-        | .neutral (.quotMk pos' _ _ _ a) [] =>
-          if pos' == pos then do
-            let vr ← apply kE ℓ fuel vf a
-            let v' ← foldrSpineM (apply kE ℓ fuel) vr sp
-            whnf kE ℓ fuel unfoldDelta depth v'
-          else some v
-        | _ => some v
-      | .recr pos sNat fls fl vps vms vmins vis vmaj =>
-        match kE[pos]? with
-        | some (.inductive kI) =>
-          match sNat with
-          | .inl s₀ =>
-            -- 1. K-like reduction (Theorem 2.9, primary sort in Prop with 1 0-field ctor)
-            let tryKLike : Option (Option Val) := do
-              let ctors ← kI.ctors[s₀]?
-              if ctors.size == 1 then
-                let kc := ctors[0]!
-                if kc.ordinary.isEmpty && kc.recursive.isEmpty &&
-                    kLevelEq ℓ (kI.level.inst fls) .zero then
-                  let ctorIs ← kc.targetIndices.mapM (eval kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
-                  if all2Arr (conv kE ℓ fuel depth) vis ctorIs then
-                    match vmins[kI.minorIdx (.inl s₀) 0]? with
-                    | some vmin => some (do
-                        let v' ← foldrSpineM (apply kE ℓ fuel) vmin sp
-                        whnf kE ℓ fuel unfoldDelta depth v')
-                    | none => some none
-                  else some none
-                else some none
-              else some none
-            match tryKLike with
-            | some (some res) => res
-            | _ => do
-              let maj' ← whnf kE ℓ fuel true depth vmaj
-              match maj' with
-              | .neutral (.ctor pos' s' c _ _ vfds vrec) [] =>
-                if pos' == pos && s' == s₀ then
-                  match kI.ctors[s₀]?.bind (·[c]?), vmins[kI.minorIdx (.inl s₀) c]? with
-                  | some kc, some vmin =>
-                    if vfds.size == kc.ordinary.size && vrec.size == kc.recursive.size then do
-                      let psRev := vps.toList.reverse
-                      let fdsRev := vfds.toList.reverse
-                      let msRev := vms.toList.reverse
-                      let minsRev := vmins.toList.reverse
-                      let ihs ← (Array.ofFn fun idx : Fin kc.recursive.size => idx).mapM fun idx => do
-                        let krf := kc.recursive[idx]
-                        let r := vrec[idx.val]!
-                        if krf.tele.isEmpty then
-                          let ihIs ← krf.indices.mapM
-                            (eval kE ℓ fuel · (VEnv.mk fls (fdsRev ++ psRev)))
-                          some (.neutral (.recr pos krf.target fls fl vps vms vmins ihIs r) [])
-                        else
-                          let ihExpr := mkRecIHExpr pos kI.nlevels kI.params.size
-                            vms.size vmins.size vfds.size krf.target krf.tele krf.indices
-                          let ihEnv := VEnv.mk (fls.push fl)
-                            (fdsRev ++ psRev ++ [r] ++ minsRev ++ msRev)
-                          eval kE ℓ fuel ihExpr ihEnv
-                      let r1 ← vfds.foldlM (apply kE ℓ fuel) vmin
-                      let r2 ← vrec.foldlM (apply kE ℓ fuel) r1
-                      let r3 ← ihs.foldlM (apply kE ℓ fuel) r2
-                      let v' ← foldrSpineM (apply kE ℓ fuel) r3 sp
-                      whnf kE ℓ fuel unfoldDelta depth v'
-                    else some v
-                  | _, _ => some v
-                else some v
-              | _ =>
-                -- Primary structure η (no major recheck: removable #10)
-                if kI.isStructure && s₀ == 0 then
-                  match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
-                  | some kc, some vmin => do
-                    let projs := Array.ofFn fun f : Fin kc.ordinary.size =>
-                      Val.neutral (.structProj pos 0 f.val fls vps maj') []
-                    let r1 ← projs.foldlM (apply kE ℓ fuel) vmin
-                    let v' ← foldrSpineM (apply kE ℓ fuel) r1 sp
-                    whnf kE ℓ fuel unfoldDelta depth v'
-                  | _, _ => some v
-                else some v
-          | .inr a =>
-            match kI.auxSorts[a]? with
-            | some kaux =>
-              match kE[kaux.containerPos]? with
-              | some (.inductive kIa) =>
-                -- 1. Auxiliary K-like reduction (Theorem 2.9, auxiliary sort in Prop)
-                let tryAuxKLike : Option (Option Val) := do
-                  let ctors ← kIa.ctors[kaux.sort]?
+          | some (.inductive kI) =>
+            match sNat with
+            | .inl s₀ => fun st0 =>
+              let (kHit?, st1) : Option Val × Store :=
+                match kI.ctors[s₀]? with
+                | some ctors =>
                   if ctors.size == 1 then
-                    let kcA := ctors[0]!
-                    let kac ← kaux.ctors[0]?
-                    let auxLs := kaux.levels.map (·.inst fls)
-                    if kcA.ordinary.isEmpty && kcA.recursive.isEmpty && kac.ihFieldPos.isEmpty &&
-                        kLevelEq ℓ (kIa.level.inst auxLs) .zero then
-                      let vauxPs ← kaux.params.mapM
-                        (eval kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
-                      let ctorIs ← kcA.targetIndices.mapM
-                        (eval kE ℓ fuel · (VEnv.mk auxLs vauxPs.toList.reverse))
-                      if all2Arr (conv kE ℓ fuel depth) vis ctorIs then
-                        match vmins[kI.minorIdx (.inr a) 0]? with
-                        | some vmin => some (do
-                            let v' ← foldrSpineM (apply kE ℓ fuel) vmin sp
-                            whnf kE ℓ fuel unfoldDelta depth v')
-                        | none => some none
-                      else some none
-                    else some none
-                  else some none
-                match tryAuxKLike with
-                | some (some res) => res
-                | _ => do
-                  let maj' ← whnf kE ℓ fuel true depth vmaj
+                    let kc := ctors[0]!
+                    if kc.ordinary.isEmpty && kc.recursive.isEmpty &&
+                        kLevelEq ℓ (kI.level.inst fls) .zero then
+                      match mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
+                          kc.targetIndices st0 with
+                      | some (ctorIs, stA) =>
+                        let (eqOk, stB) := all2ArrStore (convM kE ℓ fuel depth) vis ctorIs stA
+                        if eqOk then (vmins[kI.minorIdx (.inl s₀) 0]?, stB)
+                        else (none, stB)
+                      | none => (none, st0)
+                    else (none, st0)
+                  else (none, st0)
+                | none => (none, st0)
+              match kHit? with
+              | some vmin =>
+                (do
+                  let v' ← foldrSpineMStore (applyM kE ℓ fuel) vmin sp
+                  whnfM kE ℓ fuel unfoldDelta depth v') st1
+              | none =>
+                (do
+                  let maj' ← whnfM kE ℓ fuel true depth vmaj
                   match maj' with
-                  | .neutral (.ctor cPos cSort c _ _ vfds vrec) [] =>
-                    if cPos == kaux.containerPos && cSort == kaux.sort then
-                      match kaux.ctors[c]?, vmins[kI.minorIdx (.inr a) c]? with
-                      | some kac, some vmin =>
-                        if vfds.size == kac.ctorNfields && vrec.size == kac.ctorNrecFields then do
+                  | .neutral (.ctor pos' s' c _ _ vfds vrec) [] =>
+                    if pos' == pos && s' == s₀ then
+                      match kI.ctors[s₀]?.bind (·[c]?), vmins[kI.minorIdx (.inl s₀) c]? with
+                      | some kc, some vmin =>
+                        if vfds.size == kc.ordinary.size && vrec.size == kc.recursive.size then do
                           let psRev := vps.toList.reverse
                           let fdsRev := vfds.toList.reverse
-                          let recRev := vrec.toList.reverse
                           let msRev := vms.toList.reverse
                           let minsRev := vmins.toList.reverse
-                          let ihs ← (Array.ofFn fun idx : Fin kac.ihFieldPos.size => idx).mapM fun idx => do
-                            let fp := kac.ihFieldPos[idx]
-                            let target ← kac.ihTarget[idx.val]?
-                            let tele ← kac.ihTele[idx.val]?
-                            let idxs ← kac.ihIndices[idx.val]?
-                            let r ← if fp < vfds.size then vfds[fp]? else vrec[fp - vfds.size]?
-                            if tele.isEmpty then
-                              let ihIs ← idxs.mapM
-                                (eval kE ℓ fuel · (VEnv.mk fls (recRev ++ fdsRev ++ psRev)))
-                              some (.neutral (.recr pos target fls fl vps vms vmins ihIs r) [])
+                          let ihs ← mapMStore (fun idx : Fin kc.recursive.size => do
+                            let krf := kc.recursive[idx]
+                            let r := vrec[idx.val]!
+                            if krf.tele.isEmpty then
+                              let ihIs ← mapMStore
+                                (evalM kE ℓ fuel · (VEnv.mk fls (fdsRev ++ psRev))) krf.indices
+                              pure (Val.neutral (.recr pos krf.target fls fl vps vms vmins ihIs r) [])
                             else
                               let ihExpr := mkRecIHExpr pos kI.nlevels kI.params.size
-                                vms.size vmins.size (vfds.size + vrec.size) target tele idxs
-                              let ihEnv := VEnv.mk (fls.push fl)
-                                (recRev ++ fdsRev ++ psRev ++ [r] ++ minsRev ++ msRev)
-                              eval kE ℓ fuel ihExpr ihEnv
-                          let r1 ← vfds.foldlM (apply kE ℓ fuel) vmin
-                          let r2 ← vrec.foldlM (apply kE ℓ fuel) r1
-                          let r3 ← ihs.foldlM (apply kE ℓ fuel) r2
-                          let v' ← foldrSpineM (apply kE ℓ fuel) r3 sp
-                          whnf kE ℓ fuel unfoldDelta depth v'
-                        else some v
-                      | _, _ => some v
-                    else some v
-                  | _ =>
-                    -- Auxiliary structure η (Corollary 2.10, `WHRed.structAuxIota_defeq`)
-                    if kIa.isStructure && kaux.sort == 0 then
-                      match kIa.ctors[0]?.bind (·[0]?), kaux.ctors[0]?, vmins[kI.minorIdx (.inr a) 0]? with
-                      | some kcA, some kac, some vmin =>
-                        if kcA.ordinary.size == kac.ctorNfields && kac.ctorNrecFields == 0 then do
-                          let auxLs := kaux.levels.map (·.inst fls)
-                          let vauxPs ← kaux.params.mapM
-                            (eval kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
-                          let projs := Array.ofFn fun f : Fin kcA.ordinary.size =>
-                            Val.neutral (.structProj kaux.containerPos 0 f.val auxLs vauxPs maj') []
-                          let psRev := vps.toList.reverse
-                          let fdsRev := projs.toList.reverse
-                          let msRev := vms.toList.reverse
-                          let minsRev := vmins.toList.reverse
-                          let ihs ← (Array.ofFn fun idx : Fin kac.ihFieldPos.size => idx).mapM fun idx => do
-                            let fp := kac.ihFieldPos[idx]
-                            let target ← kac.ihTarget[idx.val]?
-                            let tele ← kac.ihTele[idx.val]?
-                            let idxs ← kac.ihIndices[idx.val]?
-                            let r ← projs[fp]?
-                            if tele.isEmpty then
-                              let ihIs ← idxs.mapM
-                                (eval kE ℓ fuel · (VEnv.mk fls (fdsRev ++ psRev)))
-                              some (.neutral (.recr pos target fls fl vps vms vmins ihIs r) [])
-                            else
-                              let ihExpr := mkRecIHExpr pos kI.nlevels kI.params.size
-                                vms.size vmins.size projs.size target tele idxs
+                                vms.size vmins.size vfds.size krf.target krf.tele krf.indices
                               let ihEnv := VEnv.mk (fls.push fl)
                                 (fdsRev ++ psRev ++ [r] ++ minsRev ++ msRev)
-                              eval kE ℓ fuel ihExpr ihEnv
-                          let r1 ← projs.foldlM (apply kE ℓ fuel) vmin
-                          let r2 ← ihs.foldlM (apply kE ℓ fuel) r1
-                          let v' ← foldrSpineM (apply kE ℓ fuel) r2 sp
-                          whnf kE ℓ fuel unfoldDelta depth v'
-                        else some v
-                      | _, _, _ => some v
-                    else some v
-              | _ => some v
-            | none => some v
-        | _ => some v
-      | _ => some v
-    | _ => some v
+                              evalM kE ℓ fuel ihExpr ihEnv)
+                            (Array.ofFn fun idx : Fin kc.recursive.size => idx)
+                          let r1 ← foldlMStore (applyM kE ℓ fuel) vmin vfds
+                          let r2 ← foldlMStore (applyM kE ℓ fuel) r1 vrec
+                          let r3 ← foldlMStore (applyM kE ℓ fuel) r2 ihs
+                          let v' ← foldrSpineMStore (applyM kE ℓ fuel) r3 sp
+                          whnfM kE ℓ fuel unfoldDelta depth v'
+                        else pure v
+                      | _, _ => pure v
+                    else pure v
+                  | _ =>
+                    if kI.isStructure && s₀ == 0 then
+                      match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
+                      | some kc, some vmin => do
+                        let projs := Array.ofFn fun f : Fin kc.ordinary.size =>
+                          Val.neutral (.structProj pos 0 f.val fls vps maj') []
+                        let r1 ← foldlMStore (applyM kE ℓ fuel) vmin projs
+                        let v' ← foldrSpineMStore (applyM kE ℓ fuel) r1 sp
+                        whnfM kE ℓ fuel unfoldDelta depth v'
+                      | _, _ => pure v
+                    else pure v) st1
+            | .inr a =>
+              match kI.auxSorts[a]? with
+              | some kaux =>
+                match kE[kaux.containerPos]? with
+                | some (.inductive kIa) => fun st0 =>
+                  let (kHit?, st1) : Option Val × Store :=
+                    match kIa.ctors[kaux.sort]? with
+                    | some ctors =>
+                      if ctors.size == 1 then
+                        let kcA := ctors[0]!
+                        match kaux.ctors[0]? with
+                        | some kac =>
+                          let auxLs := kaux.levels.map (·.inst fls)
+                          if kcA.ordinary.isEmpty && kcA.recursive.isEmpty &&
+                              kac.ihFieldPos.isEmpty &&
+                              kLevelEq ℓ (kIa.level.inst auxLs) .zero then
+                            match mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
+                                kaux.params st0 with
+                            | some (vauxPs, stA) =>
+                              match mapMStore (evalM kE ℓ fuel · (VEnv.mk auxLs vauxPs.toList.reverse))
+                                  kcA.targetIndices stA with
+                              | some (ctorIs, stB) =>
+                                let (eqOk, stC) := all2ArrStore (convM kE ℓ fuel depth) vis ctorIs stB
+                                if eqOk then (vmins[kI.minorIdx (.inr a) 0]?, stC)
+                                else (none, stC)
+                              | none => (none, stA)
+                            | none => (none, st0)
+                          else (none, st0)
+                        | none => (none, st0)
+                      else (none, st0)
+                    | none => (none, st0)
+                  match kHit? with
+                  | some vmin =>
+                    (do
+                      let v' ← foldrSpineMStore (applyM kE ℓ fuel) vmin sp
+                      whnfM kE ℓ fuel unfoldDelta depth v') st1
+                  | none =>
+                    (do
+                      let maj' ← whnfM kE ℓ fuel true depth vmaj
+                      match maj' with
+                      | .neutral (.ctor cPos cSort c _ _ vfds vrec) [] =>
+                        if cPos == kaux.containerPos && cSort == kaux.sort then
+                          match kaux.ctors[c]?, vmins[kI.minorIdx (.inr a) c]? with
+                          | some kac, some vmin =>
+                            if vfds.size == kac.ctorNfields && vrec.size == kac.ctorNrecFields then do
+                              let psRev := vps.toList.reverse
+                              let fdsRev := vfds.toList.reverse
+                              let recRev := vrec.toList.reverse
+                              let msRev := vms.toList.reverse
+                              let minsRev := vmins.toList.reverse
+                              let ihs ← mapMStore (fun idx : Fin kac.ihFieldPos.size => do
+                                let fp := kac.ihFieldPos[idx]
+                                let target ← StoreM.ofOption kac.ihTarget[idx.val]?
+                                let tele ← StoreM.ofOption kac.ihTele[idx.val]?
+                                let idxs ← StoreM.ofOption kac.ihIndices[idx.val]?
+                                let r ← StoreM.ofOption (if fp < vfds.size then vfds[fp]? else vrec[fp - vfds.size]?)
+                                if tele.isEmpty then
+                                  let ihIs ← mapMStore
+                                    (evalM kE ℓ fuel · (VEnv.mk fls (recRev ++ fdsRev ++ psRev))) idxs
+                                  pure (Val.neutral (.recr pos target fls fl vps vms vmins ihIs r) [])
+                                else
+                                  let ihExpr := mkRecIHExpr pos kI.nlevels kI.params.size
+                                    vms.size vmins.size (vfds.size + vrec.size) target tele idxs
+                                  let ihEnv := VEnv.mk (fls.push fl)
+                                    (recRev ++ fdsRev ++ psRev ++ [r] ++ minsRev ++ msRev)
+                                  evalM kE ℓ fuel ihExpr ihEnv)
+                                (Array.ofFn fun idx : Fin kac.ihFieldPos.size => idx)
+                              let r1 ← foldlMStore (applyM kE ℓ fuel) vmin vfds
+                              let r2 ← foldlMStore (applyM kE ℓ fuel) r1 vrec
+                              let r3 ← foldlMStore (applyM kE ℓ fuel) r2 ihs
+                              let v' ← foldrSpineMStore (applyM kE ℓ fuel) r3 sp
+                              whnfM kE ℓ fuel unfoldDelta depth v'
+                            else pure v
+                          | _, _ => pure v
+                        else pure v
+                      | _ =>
+                        if kIa.isStructure && kaux.sort == 0 then
+                          match (kIa.ctors[0]?.bind (·[0]?) : Option KCtor),
+                                (kaux.ctors[0]? : Option KAuxCtor),
+                                (vmins[kI.minorIdx (.inr a) 0]? : Option Val) with
+                          | some kcA, some kac, some vmin =>
+                            if kcA.ordinary.size == kac.ctorNfields && kac.ctorNrecFields == 0 then do
+                              let auxLs := kaux.levels.map (fun l : FLevel => l.inst fls)
+                              let vauxPs ← mapMStore
+                                (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse)) kaux.params
+                              let projs := Array.ofFn fun f : Fin kcA.ordinary.size =>
+                                Val.neutral (.structProj kaux.containerPos 0 f.val auxLs vauxPs maj') []
+                              let psRev := vps.toList.reverse
+                              let fdsRev := projs.toList.reverse
+                              let msRev := vms.toList.reverse
+                              let minsRev := vmins.toList.reverse
+                              let ihs ← mapMStore (fun idx : Fin kac.ihFieldPos.size => do
+                                let fp := kac.ihFieldPos[idx]
+                                let target ← StoreM.ofOption kac.ihTarget[idx.val]?
+                                let tele ← StoreM.ofOption kac.ihTele[idx.val]?
+                                let idxs ← StoreM.ofOption kac.ihIndices[idx.val]?
+                                let r ← StoreM.ofOption projs[fp]?
+                                if tele.isEmpty then
+                                  let ihIs ← mapMStore
+                                    (evalM kE ℓ fuel · (VEnv.mk fls (fdsRev ++ psRev))) idxs
+                                  pure (Val.neutral (.recr pos target fls fl vps vms vmins ihIs r) [])
+                                else
+                                  let ihExpr := mkRecIHExpr pos kI.nlevels kI.params.size
+                                    vms.size vmins.size projs.size target tele idxs
+                                  let ihEnv := VEnv.mk (fls.push fl)
+                                    (fdsRev ++ psRev ++ [r] ++ minsRev ++ msRev)
+                                  evalM kE ℓ fuel ihExpr ihEnv)
+                                (Array.ofFn fun idx : Fin kac.ihFieldPos.size => idx)
+                              let r1 ← foldlMStore (applyM kE ℓ fuel) vmin projs
+                              let r2 ← foldlMStore (applyM kE ℓ fuel) r1 ihs
+                              let v' ← foldrSpineMStore (applyM kE ℓ fuel) r2 sp
+                              whnfM kE ℓ fuel unfoldDelta depth v'
+                            else pure v
+                          | _, _, _ => pure v
+                        else pure v) st1
+                | _ => pure v
+              | none => pure v
+          | _ => pure v
+        | _ => pure v
+      | _ => pure v) st
 
-/-- Conditional infer-only on a runtime value `v` (assumes `v`'s representative is well-typed). -/
-def inferVal (kE : KEnv) (ℓ : Nat) : Nat → Nat → Val → Option Val
-  | 0, _, _ => none
-  | fuel + 1, depth, v =>
-    match v with
-    | .sort fl => some (.sort fl.succ)
-    | .lam dom ρ body => do
-      let vd ← eval kE ℓ fuel dom ρ
-      some (.lamType vd ρ body)
-    | .pi dom ρ body => do
-      let td ← inferOnly kE ℓ fuel depth dom ρ
-      let .sort u ← whnf kE ℓ fuel true depth td | none
-      let vd ← eval kE ℓ fuel dom ρ
-      let tb ← inferOnly kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
-      let .sort w ← whnf kE ℓ fuel true (depth + 1) tb | none
-      some (.sort (u.imax w))
-    | .lamType vd ρ body => do
-      let td ← inferVal kE ℓ fuel depth vd
-      let .sort u ← whnf kE ℓ fuel true depth td | none
-      let tbt ← inferOnly kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
-      let tB ← inferVal kE ℓ fuel (depth + 1) tbt
-      let .sort w ← whnf kE ℓ fuel true (depth + 1) tB | none
-      some (.sort (u.imax w))
-    | .neutral h sp => do
-      let th ←
-        match h with
-        | .var _ ty => some ty
-        | .const pos fls => do
-          let (_, ty) ← getConstType kE pos
-          eval kE ℓ fuel ty (VEnv.mk fls [])
-        | .ind pos _ fls _ _ =>
-          match kE[pos]? with
-          | some (.inductive kI) => some (.sort (kI.level.inst fls))
-          | _ => none
-        | .ctor pos s c fls vps vfds _ =>
-          match kE[pos]? with
-          | some (.inductive kI) => do
-            let kc ← kI.ctors[s]?.bind (·[c]?)
-            let vis ← kc.targetIndices.mapM
-              (eval kE ℓ fuel · (VEnv.mk fls (vfds.toList.reverse ++ vps.toList.reverse)))
-            some (.neutral (.ind pos s fls vps vis) [])
-          | _ => none
-        | .recr pos sNat _ _ _ vms _ vis vmaj =>
-          match kE[pos]? with
-          | some (.inductive kI) => do
-            let motive ← vms[kI.motiveIdx sNat]?
-            let r1 ← vis.foldlM (apply kE ℓ fuel) motive
-            apply kE ℓ fuel r1 vmaj
-          | _ => none
-        | .structProj pos s f fls vps vmaj =>
-          match kE[pos]? with
-          | some (.inductive kI) => do
-            let kc ← kI.ctors[s]?.bind (·[0]?)
-            let fd ← kc.ordinary[f]?
-            let prevProjs := Array.ofFn fun i : Fin f =>
-              Val.neutral (.structProj pos s i.val fls vps vmaj) []
-            eval kE ℓ fuel fd.type (VEnv.mk fls (prevProjs.toList.reverse ++ vps.toList.reverse))
-          | _ => none
-        | .quot _ fl _ _ => some (.sort fl)
-        | .quotMk pos fl vα vr _ => some (.neutral (.quot pos fl vα vr) [])
-        | .quotLift _ _ _ _ _ vβ _ _ _ => some vβ
-        | .quotInd _ _ _ _ vβ _ va => apply kE ℓ fuel vβ va
-      foldrSpineM (fun tf va => do
-        match tf with
-        -- Removable check #9: instantiate `Val.lamType` without domain WHNF!
-        | .lamType _ ρ' body' => inferOnly kE ℓ fuel depth body' (ρ'.push va)
-        | _ =>
-          match ← whnf kE ℓ fuel true depth tf with
-          | .pi _ ρ' body' => eval kE ℓ fuel body' (ρ'.push va)
-          | .lamType _ ρ' body' => inferOnly kE ℓ fuel depth body' (ρ'.push va)
-          | _ => none) th sp
-
-/-- Conditional infer-only on a `KExpr` in `ρ` (assumes `e[ρ]` is well-typed). -/
-def inferOnly (kE : KEnv) (ℓ : Nat) : Nat → Nat → KExpr → VEnv → Option Val
+/-- Memoised conditional infer-only on a runtime value `v`. -/
+def inferValM (kE : KEnv) (ℓ : Nat) : Nat → Nat → Val → StoreM Val
   | 0, _, _, _ => none
-  | fuel + 1, depth, e, ρ =>
-    match e with
-    | .bvar idx => do
-      let v ← ρ.values[idx]?
-      inferVal kE ℓ fuel depth v
-    | .sort fl => some (.sort (fl.inst ρ.levels).succ)
-    | .lam dom body => do
-      let vd ← eval kE ℓ fuel dom ρ
-      some (.lamType vd ρ body)
-    | .forallE dom body => do
-      let td ← inferOnly kE ℓ fuel depth dom ρ
-      let .sort u ← whnf kE ℓ fuel true depth td | none
-      let vd ← eval kE ℓ fuel dom ρ
-      let tb ← inferOnly kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
-      let .sort w ← whnf kE ℓ fuel true (depth + 1) tb | none
-      some (.sort (u.imax w))
-    | .letE _ val body => do
-      let vv ← eval kE ℓ fuel val ρ
-      inferOnly kE ℓ fuel depth body (ρ.push vv)
-    | .app f a => do
-      let tf ← inferOnly kE ℓ fuel depth f ρ
-      let va ← eval kE ℓ fuel a ρ
-      match tf with
-      -- Removable check #9: instantiate `Val.lamType` without domain WHNF!
-      | .lamType _ ρ' body' => inferOnly kE ℓ fuel depth body' (ρ'.push va)
-      | _ =>
-        match ← whnf kE ℓ fuel true depth tf with
-        | .pi _ ρ' body' => eval kE ℓ fuel body' (ρ'.push va)
-        | .lamType _ ρ' body' => inferOnly kE ℓ fuel depth body' (ρ'.push va)
-        | _ => none
-    | .const pos fls => do
-      let (_, ty) ← getConstType kE pos
-      eval kE ℓ fuel ty (VEnv.mk (fls.map (·.inst ρ.levels)) [])
-    | .ind pos _ fls _ _ =>
-      match kE[pos]? with
-      | some (.inductive kI) => some (.sort (kI.level.inst (fls.map (·.inst ρ.levels))))
-      | _ => none
-    | .ctor pos s c fls ps fds _ =>
-      match kE[pos]? with
-      | some (.inductive kI) => do
-        let kc ← kI.ctors[s]?.bind (·[c]?)
-        let ls' := fls.map (·.inst ρ.levels)
-        let vps ← ps.mapM (eval kE ℓ fuel · ρ)
-        let vfds ← fds.mapM (eval kE ℓ fuel · ρ)
-        let vis ← kc.targetIndices.mapM
-          (eval kE ℓ fuel · (VEnv.mk ls' (vfds.toList.reverse ++ vps.toList.reverse)))
-        some (.neutral (.ind pos s ls' vps vis) [])
-      | _ => none
-    | .recr pos sNat _ _ _ ms _ is maj =>
-      match kE[pos]? with
-      | some (.inductive kI) => do
-        let mExpr ← ms[kI.motiveIdx sNat]?
-        let vm ← eval kE ℓ fuel mExpr ρ
-        let vis ← is.mapM (eval kE ℓ fuel · ρ)
-        let vmaj ← eval kE ℓ fuel maj ρ
-        let r1 ← vis.foldlM (apply kE ℓ fuel) vm
-        apply kE ℓ fuel r1 vmaj
-      | _ => none
-    | .quot _ fl _ _ => some (.sort (fl.inst ρ.levels))
-    | .quotMk pos fl α r _ => do
-      let vα ← eval kE ℓ fuel α ρ
-      let vr ← eval kE ℓ fuel r ρ
-      some (.neutral (.quot pos (fl.inst ρ.levels) vα vr) [])
-    | .quotLift _ _ _ _ _ β _ _ _ => eval kE ℓ fuel β ρ
-    | .quotInd _ _ _ _ β _ a => do
-      let vβ ← eval kE ℓ fuel β ρ
-      let va ← eval kE ℓ fuel a ρ
-      apply kE ℓ fuel vβ va
+  | fuel + 1, depth, v, st =>
+    withCache (shouldCacheInferVal v) (·.inferValCache) (fun s m => { s with inferValCache := m })
+      (depth, v)
+      (match v with
+      | .sort fl => pure (.sort fl.succ)
+      | .lam dom ρ body => do
+        let vd ← evalM kE ℓ fuel dom ρ
+        pure (.lamType vd ρ body)
+      | .pi dom ρ body => do
+        let td ← inferOnlyM kE ℓ fuel depth dom ρ
+        let wtd ← whnfM kE ℓ fuel true depth td
+        match wtd with
+        | .sort u => do
+          let vd ← evalM kE ℓ fuel dom ρ
+          let tb ← inferOnlyM kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
+          let wtb ← whnfM kE ℓ fuel true (depth + 1) tb
+          match wtb with
+          | .sort w => pure (.sort (u.imax w))
+          | _ => StoreM.fail
+        | _ => StoreM.fail
+      | .lamType vd ρ body => do
+        let td ← inferValM kE ℓ fuel depth vd
+        let wtd ← whnfM kE ℓ fuel true depth td
+        match wtd with
+        | .sort u => do
+          let tbt ← inferOnlyM kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
+          let tB ← inferValM kE ℓ fuel (depth + 1) tbt
+          let wtB ← whnfM kE ℓ fuel true (depth + 1) tB
+          match wtB with
+          | .sort w => pure (.sort (u.imax w))
+          | _ => StoreM.fail
+        | _ => StoreM.fail
+      | .neutral h sp => do
+        let thM : StoreM Val :=
+          match h with
+          | .var _ ty => pure ty
+          | .const pos fls => do
+            let (_, ty) ← StoreM.ofOption (getConstType kE pos)
+            evalM kE ℓ fuel ty (VEnv.mk fls [])
+          | .ind pos _ fls _ _ =>
+            match kE[pos]? with
+            | some (.inductive kI) => pure (.sort (kI.level.inst fls))
+            | _ => StoreM.fail
+          | .ctor pos s c fls vps vfds _ =>
+            match kE[pos]? with
+            | some (.inductive kI) => do
+              let kc ← StoreM.ofOption (kI.ctors[s]?.bind (·[c]?))
+              let vis ← mapMStore
+                (evalM kE ℓ fuel · (VEnv.mk fls (vfds.toList.reverse ++ vps.toList.reverse)))
+                kc.targetIndices
+              pure (.neutral (.ind pos s fls vps vis) [])
+            | _ => StoreM.fail
+          | .recr pos sNat _ _ _ vms _ vis vmaj =>
+            match kE[pos]? with
+            | some (.inductive kI) => do
+              let motive ← StoreM.ofOption vms[kI.motiveIdx sNat]?
+              let r1 ← foldlMStore (applyM kE ℓ fuel) motive vis
+              applyM kE ℓ fuel r1 vmaj
+            | _ => StoreM.fail
+          | .structProj pos s f fls vps vmaj =>
+            match kE[pos]? with
+            | some (.inductive kI) => do
+              let kc ← StoreM.ofOption (kI.ctors[s]?.bind (·[0]?))
+              let fd ← StoreM.ofOption kc.ordinary[f]?
+              let prevProjs := Array.ofFn fun i : Fin f =>
+                Val.neutral (.structProj pos s i.val fls vps vmaj) []
+              evalM kE ℓ fuel fd.type (VEnv.mk fls (prevProjs.toList.reverse ++ vps.toList.reverse))
+            | _ => StoreM.fail
+          | .quot _ fl _ _ => pure (.sort fl)
+          | .quotMk pos fl vα vr _ => pure (.neutral (.quot pos fl vα vr) [])
+          | .quotLift _ _ _ _ _ vβ _ _ _ => pure vβ
+          | .quotInd _ _ _ _ vβ _ va => applyM kE ℓ fuel vβ va
+        let th ← thM
+        foldrSpineMStore (fun tf va =>
+          match tf with
+          | .lamType _ ρ' body' => inferOnlyM kE ℓ fuel depth body' (ρ'.push va)
+          | _ => do
+            let wtf ← whnfM kE ℓ fuel true depth tf
+            match wtf with
+            | .pi _ ρ' body' => evalM kE ℓ fuel body' (ρ'.push va)
+            | .lamType _ ρ' body' => inferOnlyM kE ℓ fuel depth body' (ρ'.push va)
+            | _ => StoreM.fail) th sp) st
 
-/-- Strong definitional equality (`DefEqSpec`) on runtime values `v₁, v₂`.
-Also serves as type conversion (`TypeEqSpec`) when both endpoints are types.
-Removes checks #1 (`conv_lambdas` body-type), #2 (`conv_eta` body-type), #3 (second exposed Π),
-and #10 (structure-η major recheck). -/
-def conv (kE : KEnv) (ℓ : Nat) : Nat → Nat → Val → Val → Bool
-  | 0, _, _, _ => false
-  | fuel + 1, depth, v₁, v₂ =>
-    if v₁ == v₂ then true
-    else
-      match whnf kE ℓ fuel false depth v₁, whnf kE ℓ fuel false depth v₂ with
-      | some w₁, some w₂ =>
-        if w₁ == w₂ then true
-        else
-          -- Try proof irrelevance (strong: requires `w₁ : T₁ : Prop` and `conv T₁ T₂`)
-          let tryProofIrrel : Bool :=
-            convProofIrrel ℓ (inferVal kE ℓ fuel depth) (whnf kE ℓ fuel true depth)
-              (conv kE ℓ fuel depth) w₁ w₂
-          -- Structural cases on weak-head forms
-          match w₁, w₂ with
-          | .sort l₁, .sort l₂ => kLevelEq ℓ l₁ l₂
-          -- Π / lamType (removable check #3: single domain comparison, no second exposed Π check)
-          | .pi d₁ ρ₁ b₁, .pi d₂ ρ₂ b₂ =>
-            match eval kE ℓ fuel d₁ ρ₁, eval kE ℓ fuel d₂ ρ₂ with
-            | some vd₁, some vd₂ =>
-              if conv kE ℓ fuel depth vd₁ vd₂ then
-                let x := Val.neutral (.var depth vd₁) []
-                match eval kE ℓ fuel b₁ (ρ₁.push x), eval kE ℓ fuel b₂ (ρ₂.push x) with
-                | some vb₁, some vb₂ => conv kE ℓ fuel (depth + 1) vb₁ vb₂
-                | _, _ => false
-              else false
-            | _, _ => false
-          | .pi d₁ ρ₁ b₁, .lamType vd₂ ρ₂ b₂ =>
-            match eval kE ℓ fuel d₁ ρ₁ with
-            | some vd₁ =>
-              if conv kE ℓ fuel depth vd₁ vd₂ then
-                let x := Val.neutral (.var depth vd₁) []
-                match eval kE ℓ fuel b₁ (ρ₁.push x),
-                      inferOnly kE ℓ fuel (depth + 1) b₂ (ρ₂.push x) with
-                | some vb₁, some vb₂ => conv kE ℓ fuel (depth + 1) vb₁ vb₂
-                | _, _ => false
-              else false
-            | none => false
-          | .lamType vd₁ ρ₁ b₁, .pi d₂ ρ₂ b₂ =>
-            match eval kE ℓ fuel d₂ ρ₂ with
-            | some vd₂ =>
-              if conv kE ℓ fuel depth vd₁ vd₂ then
-                let x := Val.neutral (.var depth vd₁) []
-                match inferOnly kE ℓ fuel (depth + 1) b₁ (ρ₁.push x),
-                      eval kE ℓ fuel b₂ (ρ₂.push x) with
-                | some vb₁, some vb₂ => conv kE ℓ fuel (depth + 1) vb₁ vb₂
-                | _, _ => false
-              else false
-            | none => false
-          | .lamType vd₁ ρ₁ b₁, .lamType vd₂ ρ₂ b₂ =>
-            if conv kE ℓ fuel depth vd₁ vd₂ then
-              let x := Val.neutral (.var depth vd₁) []
-              match inferOnly kE ℓ fuel (depth + 1) b₁ (ρ₁.push x),
-                    inferOnly kE ℓ fuel (depth + 1) b₂ (ρ₂.push x) with
-              | some vb₁, some vb₂ => conv kE ℓ fuel (depth + 1) vb₁ vb₂
-              | _, _ => false
-            else false
-          -- Lambdas (removable check #1: no body-type inference or comparison)
-          | .lam d₁ ρ₁ b₁, .lam d₂ ρ₂ b₂ =>
-            if tryProofIrrel then true
+/-- Memoised conditional infer-only on a `KExpr` in `ρ`. -/
+def inferOnlyM (kE : KEnv) (ℓ : Nat) : Nat → Nat → KExpr → VEnv → StoreM Val
+  | 0, _, _, _, _ => none
+  | fuel + 1, depth, e, ρ, st =>
+    withCache (shouldCacheInfer e) (·.inferOnlyCache) (fun s m => { s with inferOnlyCache := m })
+      (depth, e, ρ)
+      (match e with
+      | .bvar idx => do
+        let v ← StoreM.ofOption ρ.values[idx]?
+        inferValM kE ℓ fuel depth v
+      | .sort fl => pure (.sort (fl.inst ρ.levels).succ)
+      | .lam dom body => do
+        let vd ← evalM kE ℓ fuel dom ρ
+        pure (.lamType vd ρ body)
+      | .forallE dom body => do
+        let td ← inferOnlyM kE ℓ fuel depth dom ρ
+        let wtd ← whnfM kE ℓ fuel true depth td
+        match wtd with
+        | .sort u => do
+          let vd ← evalM kE ℓ fuel dom ρ
+          let tb ← inferOnlyM kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
+          let wtb ← whnfM kE ℓ fuel true (depth + 1) tb
+          match wtb with
+          | .sort w => pure (.sort (u.imax w))
+          | _ => StoreM.fail
+        | _ => StoreM.fail
+      | .letE _ val body => do
+        let vv ← evalM kE ℓ fuel val ρ
+        inferOnlyM kE ℓ fuel depth body (ρ.push vv)
+      | .app f a => do
+        let tf ← inferOnlyM kE ℓ fuel depth f ρ
+        let va ← evalM kE ℓ fuel a ρ
+        match tf with
+        | .lamType _ ρ' body' => inferOnlyM kE ℓ fuel depth body' (ρ'.push va)
+        | _ => do
+          let wtf ← whnfM kE ℓ fuel true depth tf
+          match wtf with
+          | .pi _ ρ' body' => evalM kE ℓ fuel body' (ρ'.push va)
+          | .lamType _ ρ' body' => inferOnlyM kE ℓ fuel depth body' (ρ'.push va)
+          | _ => StoreM.fail
+      | .const pos fls => do
+        let (_, ty) ← StoreM.ofOption (getConstType kE pos)
+        evalM kE ℓ fuel ty (VEnv.mk (fls.map (·.inst ρ.levels)) [])
+      | .ind pos _ fls _ _ =>
+        match kE[pos]? with
+        | some (.inductive kI) => pure (.sort (kI.level.inst (fls.map (·.inst ρ.levels))))
+        | _ => StoreM.fail
+      | .ctor pos s c fls ps fds _ =>
+        match kE[pos]? with
+        | some (.inductive kI) => do
+          let kc ← StoreM.ofOption (kI.ctors[s]?.bind (·[c]?))
+          let ls' := fls.map (·.inst ρ.levels)
+          let vps ← mapMStore (evalM kE ℓ fuel · ρ) ps
+          let vfds ← mapMStore (evalM kE ℓ fuel · ρ) fds
+          let vis ← mapMStore
+            (evalM kE ℓ fuel · (VEnv.mk ls' (vfds.toList.reverse ++ vps.toList.reverse)))
+            kc.targetIndices
+          pure (.neutral (.ind pos s ls' vps vis) [])
+        | _ => StoreM.fail
+      | .recr pos sNat _ _ _ ms _ is maj =>
+        match kE[pos]? with
+        | some (.inductive kI) => do
+          let mExpr ← StoreM.ofOption ms[kI.motiveIdx sNat]?
+          let vm ← evalM kE ℓ fuel mExpr ρ
+          let vis ← mapMStore (evalM kE ℓ fuel · ρ) is
+          let vmaj ← evalM kE ℓ fuel maj ρ
+          let r1 ← foldlMStore (applyM kE ℓ fuel) vm vis
+          applyM kE ℓ fuel r1 vmaj
+        | _ => StoreM.fail
+      | .quot _ fl _ _ => pure (.sort (fl.inst ρ.levels))
+      | .quotMk pos fl α r _ => do
+        let vα ← evalM kE ℓ fuel α ρ
+        let vr ← evalM kE ℓ fuel r ρ
+        pure (.neutral (.quot pos (fl.inst ρ.levels) vα vr) [])
+      | .quotLift _ _ _ _ _ β _ _ _ => evalM kE ℓ fuel β ρ
+      | .quotInd _ _ _ _ β _ a => do
+        let vβ ← evalM kE ℓ fuel β ρ
+        let va ← evalM kE ℓ fuel a ρ
+        applyM kE ℓ fuel vβ va) st
+
+/-- Memoised strong definitional equality (`DefEqSpec`) on runtime values `v₁, v₂`.
+Checks `equalCache` (symmetric lookup) before WHNF, including at opened lambda body roots
+(removable check #4), and caches every proved equality pair `(depth, v₁, v₂)`. -/
+def convM (kE : KEnv) (ℓ : Nat) : Nat → Nat → Val → Val → Store → Bool × Store
+  | 0, _, _, _, st => (false, st)
+  | fuel + 1, depth, v₁, v₂, st =>
+    withConvCache depth v₁ v₂ (fun st =>
+      match whnfM kE ℓ fuel false depth v₁ st with
+        | none => (false, st)
+        | some (w₁, st1) =>
+          match whnfM kE ℓ fuel false depth v₂ st1 with
+          | none => (false, st1)
+          | some (w₂, st2) =>
+            if w₁ == w₂ then (true, st2)
             else
-              match eval kE ℓ fuel d₁ ρ₁, eval kE ℓ fuel d₂ ρ₂ with
-              | some vd₁, some vd₂ =>
-                if conv kE ℓ fuel depth vd₁ vd₂ then
-                  let x := Val.neutral (.var depth vd₁) []
-                  match eval kE ℓ fuel b₁ (ρ₁.push x), eval kE ℓ fuel b₂ (ρ₂.push x) with
-                  | some vb₁, some vb₂ => conv kE ℓ fuel (depth + 1) vb₁ vb₂
-                  | _, _ => false
-                else false
-              | _, _ => false
-          -- Function η left (removable check #2: domain check retained, no body-type ops)
-          | .lam d₁ ρ₁ b₁, w₂ =>
-            if tryProofIrrel then true
-            else
-              -- First check if w₂ is a delta-unfoldable def; if so unfold it before η!
-              match getDefInfo kE w₂ with
-              | some (_, fls₂, val₂, _, sp₂) =>
-                match (do
-                  let vb ← eval kE ℓ fuel val₂ (VEnv.mk fls₂ [])
-                  foldrSpineM (apply kE ℓ fuel) vb sp₂) with
-                | some w₂' => conv kE ℓ fuel depth w₁ w₂'
-                | none => false
-              | none =>
-                match eval kE ℓ fuel d₁ ρ₁, inferVal kE ℓ fuel depth w₂ with
-                | some vd₁, some t₂ =>
-                  let dom₂? : Option Val :=
-                    match whnf kE ℓ fuel true depth t₂ with
-                    | some (.pi d₂ ρ₂ _) => eval kE ℓ fuel d₂ ρ₂
-                    | some (.lamType vd₂ _ _) => some vd₂
-                    | _ => none
-                  match dom₂? with
-                  | some vd₂ =>
-                    if conv kE ℓ fuel depth vd₁ vd₂ then
+              match w₁, w₂ with
+              | .sort l₁, .sort l₂ => (kLevelEq ℓ l₁ l₂, st2)
+              | .pi d₁ ρ₁ b₁, .pi d₂ ρ₂ b₂ =>
+                match evalM kE ℓ fuel d₁ ρ₁ st2 with
+                | none => (false, st2)
+                | some (vd₁, st3) =>
+                  match evalM kE ℓ fuel d₂ ρ₂ st3 with
+                  | none => (false, st3)
+                  | some (vd₂, st4) =>
+                    let (domOk, st5) := convM kE ℓ fuel depth vd₁ vd₂ st4
+                    if domOk then
                       let x := Val.neutral (.var depth vd₁) []
-                      match eval kE ℓ fuel b₁ (ρ₁.push x), apply kE ℓ fuel w₂ x with
-                      | some vb₁, some vb₂ => conv kE ℓ fuel (depth + 1) vb₁ vb₂
-                      | _, _ => false
-                    else false
-                  | none => false
-                | _, _ => false
-          -- Function η right
-          | w₁, .lam _ _ _ =>
-            if tryProofIrrel then true
-            else
-              match getDefInfo kE w₁ with
-              | some (_, fls₁, val₁, _, sp₁) =>
-                match (do
-                  let vb ← eval kE ℓ fuel val₁ (VEnv.mk fls₁ [])
-                  foldrSpineM (apply kE ℓ fuel) vb sp₁) with
-                | some w₁' => conv kE ℓ fuel depth w₁' w₂
-                | none => false
-              | none => conv kE ℓ fuel depth w₂ w₁
-          -- Both non-sort, non-Π, non-λ (neutrals or mismatched)
-          | _, _ =>
-            if tryProofIrrel then true
-            else
-              convWildcard kE ℓ (eval kE ℓ fuel) (apply kE ℓ fuel)
-                (whnf kE ℓ fuel true depth) (inferVal kE ℓ fuel depth)
-                (conv kE ℓ fuel depth) w₁ w₂
-      | _, _ => false
+                      match evalM kE ℓ fuel b₁ (ρ₁.push x) st5 with
+                      | none => (false, st5)
+                      | some (vb₁, st6) =>
+                        match evalM kE ℓ fuel b₂ (ρ₂.push x) st6 with
+                        | none => (false, st6)
+                        | some (vb₂, st7) => convM kE ℓ fuel (depth + 1) vb₁ vb₂ st7
+                    else (false, st5)
+              | .pi d₁ ρ₁ b₁, .lamType vd₂ ρ₂ b₂ =>
+                match evalM kE ℓ fuel d₁ ρ₁ st2 with
+                | none => (false, st2)
+                | some (vd₁, st3) =>
+                  let (domOk, st4) := convM kE ℓ fuel depth vd₁ vd₂ st3
+                  if domOk then
+                    let x := Val.neutral (.var depth vd₁) []
+                    match evalM kE ℓ fuel b₁ (ρ₁.push x) st4 with
+                    | none => (false, st4)
+                    | some (vb₁, st5) =>
+                      match inferOnlyM kE ℓ fuel (depth + 1) b₂ (ρ₂.push x) st5 with
+                      | none => (false, st5)
+                      | some (vb₂, st6) => convM kE ℓ fuel (depth + 1) vb₁ vb₂ st6
+                  else (false, st4)
+              | .lamType vd₁ ρ₁ b₁, .pi d₂ ρ₂ b₂ =>
+                match evalM kE ℓ fuel d₂ ρ₂ st2 with
+                | none => (false, st2)
+                | some (vd₂, st3) =>
+                  let (domOk, st4) := convM kE ℓ fuel depth vd₁ vd₂ st3
+                  if domOk then
+                    let x := Val.neutral (.var depth vd₁) []
+                    match inferOnlyM kE ℓ fuel (depth + 1) b₁ (ρ₁.push x) st4 with
+                    | none => (false, st4)
+                    | some (vb₁, st5) =>
+                      match evalM kE ℓ fuel b₂ (ρ₂.push x) st5 with
+                      | none => (false, st5)
+                      | some (vb₂, st6) => convM kE ℓ fuel (depth + 1) vb₁ vb₂ st6
+                  else (false, st4)
+              | .lamType vd₁ ρ₁ b₁, .lamType vd₂ ρ₂ b₂ =>
+                let (domOk, st3) := convM kE ℓ fuel depth vd₁ vd₂ st2
+                if domOk then
+                  let x := Val.neutral (.var depth vd₁) []
+                  match inferOnlyM kE ℓ fuel (depth + 1) b₁ (ρ₁.push x) st3 with
+                  | none => (false, st3)
+                  | some (vb₁, st4) =>
+                    match inferOnlyM kE ℓ fuel (depth + 1) b₂ (ρ₂.push x) st4 with
+                    | none => (false, st4)
+                    | some (vb₂, st5) => convM kE ℓ fuel (depth + 1) vb₁ vb₂ st5
+                else (false, st3)
+              | .lam d₁ ρ₁ b₁, .lam d₂ ρ₂ b₂ =>
+                let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ℓ fuel depth)
+                  (whnfM kE ℓ fuel true depth) (convM kE ℓ fuel depth) w₁ w₂ st2
+                if piOk then (true, st3)
+                else
+                  match evalM kE ℓ fuel d₁ ρ₁ st3 with
+                  | none => (false, st3)
+                  | some (vd₁, st4) =>
+                    match evalM kE ℓ fuel d₂ ρ₂ st4 with
+                    | none => (false, st4)
+                    | some (vd₂, st5) =>
+                      let (domOk, st6) := convM kE ℓ fuel depth vd₁ vd₂ st5
+                      if domOk then
+                        let x := Val.neutral (.var depth vd₁) []
+                        match evalM kE ℓ fuel b₁ (ρ₁.push x) st6 with
+                        | none => (false, st6)
+                        | some (vb₁, st7) =>
+                          match evalM kE ℓ fuel b₂ (ρ₂.push x) st7 with
+                          | none => (false, st7)
+                          | some (vb₂, st8) => convM kE ℓ fuel (depth + 1) vb₁ vb₂ st8
+                      else (false, st6)
+              | .lam d₁ ρ₁ b₁, w₂ =>
+                let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ℓ fuel depth)
+                  (whnfM kE ℓ fuel true depth) (convM kE ℓ fuel depth) w₁ w₂ st2
+                if piOk then (true, st3)
+                else
+                  match getDefInfo kE w₂ with
+                  | some (_, fls₂, val₂, _, sp₂) =>
+                    match evalM kE ℓ fuel val₂ (VEnv.mk fls₂ []) st3 with
+                    | none => (false, st3)
+                    | some (vb, st4) =>
+                      match foldrSpineMStore (applyM kE ℓ fuel) vb sp₂ st4 with
+                      | none => (false, st4)
+                      | some (w₂', st5) => convM kE ℓ fuel depth w₁ w₂' st5
+                  | none =>
+                    match evalM kE ℓ fuel d₁ ρ₁ st3 with
+                    | none => (false, st3)
+                    | some (vd₁, st4) =>
+                      match inferValM kE ℓ fuel depth w₂ st4 with
+                      | none => (false, st4)
+                      | some (t₂, st5) =>
+                        match whnfM kE ℓ fuel true depth t₂ st5 with
+                        | some (.pi d₂ ρ₂ _, st6) =>
+                          match evalM kE ℓ fuel d₂ ρ₂ st6 with
+                          | none => (false, st6)
+                          | some (vd₂, st7) =>
+                            let (domOk, st8) := convM kE ℓ fuel depth vd₁ vd₂ st7
+                            if domOk then
+                              let x := Val.neutral (.var depth vd₁) []
+                              match evalM kE ℓ fuel b₁ (ρ₁.push x) st8 with
+                              | none => (false, st8)
+                              | some (vb₁, st9) =>
+                                match applyM kE ℓ fuel w₂ x st9 with
+                                | none => (false, st9)
+                                | some (vb₂, st10) => convM kE ℓ fuel (depth + 1) vb₁ vb₂ st10
+                            else (false, st8)
+                        | some (.lamType vd₂ _ _, st6) =>
+                          let (domOk, st7) := convM kE ℓ fuel depth vd₁ vd₂ st6
+                          if domOk then
+                            let x := Val.neutral (.var depth vd₁) []
+                            match evalM kE ℓ fuel b₁ (ρ₁.push x) st7 with
+                            | none => (false, st7)
+                            | some (vb₁, st8) =>
+                              match applyM kE ℓ fuel w₂ x st8 with
+                              | none => (false, st8)
+                              | some (vb₂, st9) => convM kE ℓ fuel (depth + 1) vb₁ vb₂ st9
+                          else (false, st7)
+                        | some (_, st6) => (false, st6)
+                        | none => (false, st5)
+              | w₁, .lam _ _ _ =>
+                let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ℓ fuel depth)
+                  (whnfM kE ℓ fuel true depth) (convM kE ℓ fuel depth) w₁ w₂ st2
+                if piOk then (true, st3)
+                else
+                  match getDefInfo kE w₁ with
+                  | some (_, fls₁, val₁, _, sp₁) =>
+                    match evalM kE ℓ fuel val₁ (VEnv.mk fls₁ []) st3 with
+                    | none => (false, st3)
+                    | some (vb, st4) =>
+                      match foldrSpineMStore (applyM kE ℓ fuel) vb sp₁ st4 with
+                      | none => (false, st4)
+                      | some (w₁', st5) => convM kE ℓ fuel depth w₁' w₂ st5
+                  | none => convM kE ℓ fuel depth w₂ w₁ st3
+              | _, _ =>
+                let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ℓ fuel depth)
+                  (whnfM kE ℓ fuel true depth) (convM kE ℓ fuel depth) w₁ w₂ st2
+                if piOk then (true, st3)
+                else
+                  convWildcardM kE ℓ (evalM kE ℓ fuel) (applyM kE ℓ fuel)
+                    (whnfM kE ℓ fuel true depth) (inferValM kE ℓ fuel depth)
+                    (convM kE ℓ fuel depth) w₁ w₂ st3) st
 
-/-- Read back a runtime value `v` to a `KExpr` at binder depth `depth`. -/
-def quote (kE : KEnv) (ℓ : Nat) : Nat → Nat → Val → Option KExpr
-  | 0, _, _ => none
-  | fuel + 1, depth, v =>
-    match v with
-    | .sort fl => some (.sort fl)
+/-- Read back a runtime value `v` to a `KExpr` at binder depth `depth`, threading `Store`. -/
+def quoteM (kE : KEnv) (ℓ : Nat) : Nat → Nat → Val → StoreM KExpr
+  | 0, _, _, _ => none
+  | fuel + 1, depth, v, st =>
+    ((match v with
+    | .sort fl => pure (.sort fl)
     | .lam dom ρ body => do
-      let vd ← eval kE ℓ fuel dom ρ
-      let qd ← quote kE ℓ fuel depth vd
-      let vb ← eval kE ℓ fuel body (ρ.push (.neutral (.var depth vd) []))
-      let qb ← quote kE ℓ fuel (depth + 1) vb
-      some (.lam qd qb)
+      let vd ← evalM kE ℓ fuel dom ρ
+      let qd ← quoteM kE ℓ fuel depth vd
+      let vb ← evalM kE ℓ fuel body (ρ.push (.neutral (.var depth vd) []))
+      let qb ← quoteM kE ℓ fuel (depth + 1) vb
+      pure (.lam qd qb)
     | .pi dom ρ body => do
-      let vd ← eval kE ℓ fuel dom ρ
-      let qd ← quote kE ℓ fuel depth vd
-      let vb ← eval kE ℓ fuel body (ρ.push (.neutral (.var depth vd) []))
-      let qb ← quote kE ℓ fuel (depth + 1) vb
-      some (.forallE qd qb)
+      let vd ← evalM kE ℓ fuel dom ρ
+      let qd ← quoteM kE ℓ fuel depth vd
+      let vb ← evalM kE ℓ fuel body (ρ.push (.neutral (.var depth vd) []))
+      let qb ← quoteM kE ℓ fuel (depth + 1) vb
+      pure (.forallE qd qb)
     | .lamType vd ρ body => do
-      let qd ← quote kE ℓ fuel depth vd
-      let vb ← inferOnly kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
-      let qb ← quote kE ℓ fuel (depth + 1) vb
-      some (.forallE qd qb)
+      let qd ← quoteM kE ℓ fuel depth vd
+      let vb ← inferOnlyM kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
+      let qb ← quoteM kE ℓ fuel (depth + 1) vb
+      pure (.forallE qd qb)
     | .neutral h sp => do
-      let qh ←
+      let qhM : StoreM KExpr :=
         match h with
         | .var lvl _ =>
-          if lvl < depth then some (.bvar (depth - 1 - lvl)) else none
-        | .const pos fls => some (.const pos fls)
+          if lvl < depth then pure (.bvar (depth - 1 - lvl)) else StoreM.fail
+        | .const pos fls => pure (.const pos fls)
         | .ind pos s fls vps vis => do
-          let qps ← vps.mapM (quote kE ℓ fuel depth)
-          let qis ← vis.mapM (quote kE ℓ fuel depth)
-          some (.ind pos s fls qps qis)
+          let qps ← mapMStore (quoteM kE ℓ fuel depth) vps
+          let qis ← mapMStore (quoteM kE ℓ fuel depth) vis
+          pure (.ind pos s fls qps qis)
         | .ctor pos s c fls vps vfds vrec => do
-          let qps ← vps.mapM (quote kE ℓ fuel depth)
-          let qfds ← vfds.mapM (quote kE ℓ fuel depth)
-          let qrec ← vrec.mapM (quote kE ℓ fuel depth)
-          some (.ctor pos s c fls qps qfds qrec)
+          let qps ← mapMStore (quoteM kE ℓ fuel depth) vps
+          let qfds ← mapMStore (quoteM kE ℓ fuel depth) vfds
+          let qrec ← mapMStore (quoteM kE ℓ fuel depth) vrec
+          pure (.ctor pos s c fls qps qfds qrec)
         | .recr pos sNat fls fl vps vms vmins vis vmaj => do
-          let qps ← vps.mapM (quote kE ℓ fuel depth)
-          let qms ← vms.mapM (quote kE ℓ fuel depth)
-          let qmins ← vmins.mapM (quote kE ℓ fuel depth)
-          let qis ← vis.mapM (quote kE ℓ fuel depth)
-          let qmaj ← quote kE ℓ fuel depth vmaj
-          some (.recr pos sNat fls fl qps qms qmins qis qmaj)
+          let qps ← mapMStore (quoteM kE ℓ fuel depth) vps
+          let qms ← mapMStore (quoteM kE ℓ fuel depth) vms
+          let qmins ← mapMStore (quoteM kE ℓ fuel depth) vmins
+          let qis ← mapMStore (quoteM kE ℓ fuel depth) vis
+          let qmaj ← quoteM kE ℓ fuel depth vmaj
+          pure (.recr pos sNat fls fl qps qms qmins qis qmaj)
         | .structProj pos _ f fls vps vmaj =>
           match kE[pos]? with
           | some (.inductive kI) => do
-            let qps ← vps.mapM (quote kE ℓ fuel depth)
-            let qmaj ← quote kE ℓ fuel depth vmaj
-            some (kQuoteStructProj pos kI fls qps f qmaj)
-          | _ => none
+            let qps ← mapMStore (quoteM kE ℓ fuel depth) vps
+            let qmaj ← quoteM kE ℓ fuel depth vmaj
+            pure (kQuoteStructProj pos kI fls qps f qmaj)
+          | _ => StoreM.fail
         | .quot pos fl vα vr => do
-          let qα ← quote kE ℓ fuel depth vα
-          let qr ← quote kE ℓ fuel depth vr
-          some (.quot pos fl qα qr)
+          let qα ← quoteM kE ℓ fuel depth vα
+          let qr ← quoteM kE ℓ fuel depth vr
+          pure (.quot pos fl qα qr)
         | .quotMk pos fl vα vr va => do
-          let qα ← quote kE ℓ fuel depth vα
-          let qr ← quote kE ℓ fuel depth vr
-          let qa ← quote kE ℓ fuel depth va
-          some (.quotMk pos fl qα qr qa)
+          let qα ← quoteM kE ℓ fuel depth vα
+          let qr ← quoteM kE ℓ fuel depth vr
+          let qa ← quoteM kE ℓ fuel depth va
+          pure (.quotMk pos fl qα qr qa)
         | .quotLift pos fl₁ fl₂ vα vr vβ vf vh va => do
-          let qα ← quote kE ℓ fuel depth vα
-          let qr ← quote kE ℓ fuel depth vr
-          let qβ ← quote kE ℓ fuel depth vβ
-          let qf ← quote kE ℓ fuel depth vf
-          let qh ← quote kE ℓ fuel depth vh
-          let qa ← quote kE ℓ fuel depth va
-          some (.quotLift pos fl₁ fl₂ qα qr qβ qf qh qa)
+          let qα ← quoteM kE ℓ fuel depth vα
+          let qr ← quoteM kE ℓ fuel depth vr
+          let qβ ← quoteM kE ℓ fuel depth vβ
+          let qf ← quoteM kE ℓ fuel depth vf
+          let qh ← quoteM kE ℓ fuel depth vh
+          let qa ← quoteM kE ℓ fuel depth va
+          pure (.quotLift pos fl₁ fl₂ qα qr qβ qf qh qa)
         | .quotInd pos fl vα vr vβ vf va => do
-          let qα ← quote kE ℓ fuel depth vα
-          let qr ← quote kE ℓ fuel depth vr
-          let qβ ← quote kE ℓ fuel depth vβ
-          let qf ← quote kE ℓ fuel depth vf
-          let qa ← quote kE ℓ fuel depth va
-          some (.quotInd pos fl qα qr qβ qf qa)
-      foldrSpineM (fun acc a => do
-        let qa ← quote kE ℓ fuel depth a
-        some (.app acc qa)) qh sp
+          let qα ← quoteM kE ℓ fuel depth vα
+          let qr ← quoteM kE ℓ fuel depth vr
+          let qβ ← quoteM kE ℓ fuel depth vβ
+          let qf ← quoteM kE ℓ fuel depth vf
+          let qa ← quoteM kE ℓ fuel depth va
+          pure (.quotInd pos fl qα qr qβ qf qa)
+      let qh ← qhM
+      foldrSpineMStore (fun acc a => do
+        let qa ← quoteM kE ℓ fuel depth a
+        pure (KExpr.app acc qa)) qh sp) : StoreM KExpr) st
 
-/-- Full type inference of a raw `KExpr` in a certified value environment `ρ` (`EnvTyped`).
-Certifies well-scopedness, denotability, and typing of the entire expression in `E[Γ]`. -/
-def infer (kE : KEnv) (ℓ : Nat) : Nat → Nat → KExpr → VEnv → Option Val
-  | 0, _, _, _ => none
-  | fuel + 1, depth, e, ρ =>
-    match e with
-    | .bvar idx => do
-      let v ← ρ.values[idx]?
-      inferVal kE ℓ fuel depth v
-    | .sort fl => do
-      guard (checkLevelValid ρ.levels.size fl)
-      let fl' := fl.inst ρ.levels
-      some (.sort fl'.succ)
-    | .const pos fls => do
-      let (nlevels, ty) ← getConstType kE pos
-      guard (fls.size == nlevels && checkLevelsValid ρ.levels.size fls)
-      let ls' := fls.map (·.inst ρ.levels)
-      eval kE ℓ fuel ty (VEnv.mk ls' [])
-    | .ind pos s fls ps is =>
-      match kE[pos]? with
-      | some (.inductive kI) => do
-        guard (fls.size == kI.nlevels && checkLevelsValid ρ.levels.size fls)
+/-- Memoised full type inference of a raw `KExpr` in a certified value environment `ρ`. -/
+def inferM (kE : KEnv) (ℓ : Nat) : Nat → Nat → KExpr → VEnv → StoreM Val
+  | 0, _, _, _, _ => none
+  | fuel + 1, depth, e, ρ, st =>
+    withCache (shouldCacheInfer e) (·.inferCache) (fun s m => { s with inferCache := m })
+      (depth, e, ρ)
+      (match e with
+      | .bvar idx => do
+        let v ← StoreM.ofOption ρ.values[idx]?
+        inferValM kE ℓ fuel depth v
+      | .sort fl => do
+        StoreM.guard (checkLevelValid ρ.levels.size fl)
+        let fl' := fl.inst ρ.levels
+        pure (.sort fl'.succ)
+      | .const pos fls => do
+        let (nlevels, ty) ← StoreM.ofOption (getConstType kE pos)
+        StoreM.guard (fls.size == nlevels && checkLevelsValid ρ.levels.size fls)
         let ls' := fls.map (·.inst ρ.levels)
-        let idxTele ← kI.indices[s]?
-        let vps ← checkTeleM (infer kE ℓ fuel depth · ρ) (eval kE ℓ fuel · ρ)
-          (eval kE ℓ fuel) (conv kE ℓ fuel depth) ls' [] kI.params ps
-        let _ ← checkTeleM (infer kE ℓ fuel depth · ρ) (eval kE ℓ fuel · ρ)
-          (eval kE ℓ fuel) (conv kE ℓ fuel depth) ls' vps.toList.reverse idxTele is
-        some (.sort (kI.level.inst ls'))
-      | _ => none
-    | .ctor pos s c fls ps fds recFds =>
-      match kE[pos]? with
-      | some (.inductive kI) => do
-        guard (fls.size == kI.nlevels && checkLevelsValid ρ.levels.size fls)
-        let ls' := fls.map (·.inst ρ.levels)
-        let kc ← kI.ctors[s]?.bind (·[c]?)
-        let vps ← checkTeleM (infer kE ℓ fuel depth · ρ) (eval kE ℓ fuel · ρ)
-          (eval kE ℓ fuel) (conv kE ℓ fuel depth) ls' [] kI.params ps
-        let vfds ← checkTeleM (infer kE ℓ fuel depth · ρ) (eval kE ℓ fuel · ρ)
-          (eval kE ℓ fuel) (conv kE ℓ fuel depth) ls' vps.toList.reverse
-          (kc.ordinary.map (·.type)) fds
-        guard (recFds.size == kc.recursive.size)
-        let rfEnv := VEnv.mk ls' (vfds.toList.reverse ++ vps.toList.reverse)
-        let _ ← (Array.ofFn fun idx : Fin kc.recursive.size => idx).mapM fun idx => do
-          let arg ← recFds[idx.val]?
-          let tArg ← infer kE ℓ fuel depth arg ρ
-          let tExp ← eval kE ℓ fuel (kRecFieldTypeExpr pos kI kc.ordinary.size kc.recursive[idx]) rfEnv
-          guard (conv kE ℓ fuel depth tArg tExp)
-          pure ()
-        let vis ← kc.targetIndices.mapM (eval kE ℓ fuel · rfEnv)
-        some (.neutral (.ind pos s ls' vps vis) [])
-      | _ => none
-    | .recr pos sNat fls fl ps ms mins is maj =>
-      match kE[pos]? with
-      | some (.inductive kI) => do
-        guard (fls.size == kI.nlevels && checkLevelsValid ρ.levels.size fls && checkLevelValid ρ.levels.size fl)
-        let ls' := fls.map (·.inst ρ.levels)
-        let l' := fl.inst ρ.levels
-        guard (kI.recAllowed ℓ ls' l')
-        let vps ← checkTeleM (infer kE ℓ fuel depth · ρ) (eval kE ℓ fuel · ρ)
-          (eval kE ℓ fuel) (conv kE ℓ fuel depth) ls' [] kI.params ps
-        guard (ms.size == kI.motiveCount)
-        let psRev := vps.toList.reverse
-        -- Check primary motives
-        let _ ← (Array.ofFn fun s₀ : Fin kI.nsorts => s₀).mapM fun s₀ => do
-          let idxTele ← kI.indices[s₀.val]?
-          let mExpr ← ms[s₀.val]?
-          let tm ← infer kE ℓ fuel depth mExpr ρ
-          let exp ← eval kE ℓ fuel
-            (kMotiveTypeExpr pos s₀.val kI.nlevels kI.params.size idxTele)
-            (VEnv.mk (ls'.push l') psRev)
-          guard (conv kE ℓ fuel depth tm exp)
-          pure ()
-        -- Check auxiliary motives
-        let _ ← (Array.ofFn fun a : Fin kI.nnested => a).mapM fun a => do
-          let kaux := kI.auxSorts[a]
-          let some (KEntry.inductive kIa) := kE[kaux.containerPos]? | none
-          let idxTele ← kIa.indices[kaux.sort]?
-          let auxLs := kaux.levels.map (·.inst ls')
-          let vauxPs ← kaux.params.mapM (eval kE ℓ fuel · (VEnv.mk ls' psRev))
-          let mExpr ← ms[kI.nsorts + a.val]?
-          let tm ← infer kE ℓ fuel depth mExpr ρ
-          let exp ← eval kE ℓ fuel
-            (kMotiveTypeExpr kaux.containerPos kaux.sort kIa.nlevels kIa.params.size idxTele)
-            (VEnv.mk (auxLs.push l') vauxPs.toList.reverse)
-          guard (conv kE ℓ fuel depth tm exp)
-          pure ()
-        let vms ← ms.mapM (eval kE ℓ fuel · ρ)
-        guard (mins.size == kI.minorCount)
-        let caseEnv := VEnv.mk ls' (psRev ++ vms.toList.reverse)
-        -- Check primary minors
-        let _ ← (Array.ofFn fun s₀ : Fin kI.nsorts => s₀).mapM fun s₀ => do
-          let cs := kI.ctors[s₀]
-          (Array.ofFn fun c : Fin cs.size => c).mapM fun c => do
-            let minExpr ← mins[kI.minorIdx (.inl s₀.val) c.val]?
-            let tmin ← infer kE ℓ fuel depth minExpr ρ
-            let exp ← eval kE ℓ fuel (kPrimaryCaseFnTypeExpr pos s₀.val c.val kI) caseEnv
-            guard (conv kE ℓ fuel depth tmin exp)
-            pure ()
-        -- Check auxiliary minors
-        let _ ← (Array.ofFn fun a : Fin kI.nnested => a).mapM fun a => do
-          let kaux := kI.auxSorts[a]
-          (Array.ofFn fun c : Fin kaux.ctors.size => c).mapM fun c => do
-            let minExpr ← mins[kI.minorIdx (.inr a.val) c.val]?
-            let tmin ← infer kE ℓ fuel depth minExpr ρ
-            let exp ← eval kE ℓ fuel (kAuxCaseFnTypeExpr kE pos a.val c.val kI) caseEnv
-            guard (conv kE ℓ fuel depth tmin exp)
-            pure ()
-        -- Check target indices and major premise
-        let (vis, expectedMajTy) ←
-          match sNat with
-          | .inl s₀ => do
-            let idxTele ← kI.indices[s₀]?
-            let vis ← checkTeleM (infer kE ℓ fuel depth · ρ) (eval kE ℓ fuel · ρ)
-              (eval kE ℓ fuel) (conv kE ℓ fuel depth) ls' psRev idxTele is
-            pure (vis, Val.neutral (.ind pos s₀ ls' vps vis) [])
-          | .inr a => do
-            let kaux ← kI.auxSorts[a]?
-            let some (KEntry.inductive kIa) := kE[kaux.containerPos]? | none
-            let idxTele ← kIa.indices[kaux.sort]?
+        evalM kE ℓ fuel ty (VEnv.mk ls' [])
+      | .ind pos s fls ps is =>
+        match kE[pos]? with
+        | some (.inductive kI) => do
+          StoreM.guard (fls.size == kI.nlevels && checkLevelsValid ρ.levels.size fls)
+          let ls' := fls.map (·.inst ρ.levels)
+          let idxTele ← StoreM.ofOption kI.indices[s]?
+          let vps ← checkTeleStore (inferM kE ℓ fuel depth · ρ) (evalM kE ℓ fuel · ρ)
+            (evalM kE ℓ fuel) (convM kE ℓ fuel depth) ls' [] kI.params ps
+          let _ ← checkTeleStore (inferM kE ℓ fuel depth · ρ) (evalM kE ℓ fuel · ρ)
+            (evalM kE ℓ fuel) (convM kE ℓ fuel depth) ls' vps.toList.reverse idxTele is
+          pure (.sort (kI.level.inst ls'))
+        | _ => StoreM.fail
+      | .ctor pos s c fls ps fds recFds =>
+        match kE[pos]? with
+        | some (.inductive kI) => do
+          StoreM.guard (fls.size == kI.nlevels && checkLevelsValid ρ.levels.size fls)
+          let ls' := fls.map (·.inst ρ.levels)
+          let kc ← StoreM.ofOption (kI.ctors[s]?.bind (·[c]?))
+          let vps ← checkTeleStore (inferM kE ℓ fuel depth · ρ) (evalM kE ℓ fuel · ρ)
+            (evalM kE ℓ fuel) (convM kE ℓ fuel depth) ls' [] kI.params ps
+          let vfds ← checkTeleStore (inferM kE ℓ fuel depth · ρ) (evalM kE ℓ fuel · ρ)
+            (evalM kE ℓ fuel) (convM kE ℓ fuel depth) ls' vps.toList.reverse
+            (kc.ordinary.map (·.type)) fds
+          StoreM.guard (recFds.size == kc.recursive.size)
+          let rfEnv := VEnv.mk ls' (vfds.toList.reverse ++ vps.toList.reverse)
+          let _ ← mapMStore (fun idx : Fin kc.recursive.size => do
+            let arg ← StoreM.ofOption recFds[idx.val]?
+            let tArg ← inferM kE ℓ fuel depth arg ρ
+            let tExp ← evalM kE ℓ fuel (kRecFieldTypeExpr pos kI kc.ordinary.size kc.recursive[idx]) rfEnv
+            StoreM.guardConv (convM kE ℓ fuel depth tArg tExp)
+            pure ()) (Array.ofFn fun idx : Fin kc.recursive.size => idx)
+          let vis ← mapMStore (evalM kE ℓ fuel · rfEnv) kc.targetIndices
+          pure (.neutral (.ind pos s ls' vps vis) [])
+        | _ => StoreM.fail
+      | .recr pos sNat fls fl ps ms mins is maj =>
+        match kE[pos]? with
+        | some (.inductive kI) => do
+          StoreM.guard (fls.size == kI.nlevels && checkLevelsValid ρ.levels.size fls && checkLevelValid ρ.levels.size fl)
+          let ls' := fls.map (·.inst ρ.levels)
+          let l' := fl.inst ρ.levels
+          StoreM.guard (kI.recAllowed ℓ ls' l')
+          let vps ← checkTeleStore (inferM kE ℓ fuel depth · ρ) (evalM kE ℓ fuel · ρ)
+            (evalM kE ℓ fuel) (convM kE ℓ fuel depth) ls' [] kI.params ps
+          StoreM.guard (ms.size == kI.motiveCount)
+          let psRev := vps.toList.reverse
+          let _ ← mapMStore (fun s₀ : Fin kI.nsorts => do
+            let idxTele ← StoreM.ofOption kI.indices[s₀.val]?
+            let mExpr ← StoreM.ofOption ms[s₀.val]?
+            let tm ← inferM kE ℓ fuel depth mExpr ρ
+            let exp ← evalM kE ℓ fuel
+              (kMotiveTypeExpr pos s₀.val kI.nlevels kI.params.size idxTele)
+              (VEnv.mk (ls'.push l') psRev)
+            StoreM.guardConv (convM kE ℓ fuel depth tm exp)
+            pure ()) (Array.ofFn fun s₀ : Fin kI.nsorts => s₀)
+          let _ ← mapMStore (fun a : Fin kI.nnested => do
+            let kaux := kI.auxSorts[a]
+            let some (KEntry.inductive kIa) := kE[kaux.containerPos]? | StoreM.fail
+            let idxTele ← StoreM.ofOption kIa.indices[kaux.sort]?
             let auxLs := kaux.levels.map (·.inst ls')
-            let vauxPs ← kaux.params.mapM (eval kE ℓ fuel · (VEnv.mk ls' psRev))
-            let vis ← checkTeleM (infer kE ℓ fuel depth · ρ) (eval kE ℓ fuel · ρ)
-              (eval kE ℓ fuel) (conv kE ℓ fuel depth) auxLs vauxPs.toList.reverse idxTele is
-            pure (vis, Val.neutral (.ind kaux.containerPos kaux.sort auxLs vauxPs vis) [])
-        let tmaj ← infer kE ℓ fuel depth maj ρ
-        guard (conv kE ℓ fuel depth tmaj expectedMajTy)
-        let vmaj ← eval kE ℓ fuel maj ρ
-        let motive ← vms[kI.motiveIdx sNat]?
-        let r1 ← vis.foldlM (apply kE ℓ fuel) motive
-        apply kE ℓ fuel r1 vmaj
-      | _ => none
-    | .quot pos fl α r =>
-      match kE[pos]? with
-      | some (.quot _) => do
-        guard (checkLevelValid ρ.levels.size fl)
-        let l' := fl.inst ρ.levels
-        let tα ← infer kE ℓ fuel depth α ρ
-        guard (conv kE ℓ fuel depth tα (.sort l'))
-        let vα ← eval kE ℓ fuel α ρ
-        let tr ← infer kE ℓ fuel depth r ρ
-        let relTy ← eval kE ℓ fuel kQuotRelTypeExpr (VEnv.mk #[l'] [vα])
-        guard (conv kE ℓ fuel depth tr relTy)
-        some (.sort l')
-      | _ => none
-    | .quotMk pos fl α r a =>
-      match kE[pos]? with
-      | some (.quot _) => do
-        guard (checkLevelValid ρ.levels.size fl)
-        let l' := fl.inst ρ.levels
-        let tα ← infer kE ℓ fuel depth α ρ
-        guard (conv kE ℓ fuel depth tα (.sort l'))
-        let vα ← eval kE ℓ fuel α ρ
-        let tr ← infer kE ℓ fuel depth r ρ
-        let relTy ← eval kE ℓ fuel kQuotRelTypeExpr (VEnv.mk #[l'] [vα])
-        guard (conv kE ℓ fuel depth tr relTy)
-        let vr ← eval kE ℓ fuel r ρ
-        let ta ← infer kE ℓ fuel depth a ρ
-        guard (conv kE ℓ fuel depth ta vα)
-        some (.neutral (.quot pos l' vα vr) [])
-      | _ => none
-    | .quotLift pos fl₁ fl₂ α r β f h a =>
-      match kE[pos]? with
-      | some (.quot eqPos) => do
-        guard (checkLevelValid ρ.levels.size fl₁ && checkLevelValid ρ.levels.size fl₂)
-        let l₁' := fl₁.inst ρ.levels
-        let l₂' := fl₂.inst ρ.levels
-        let tα ← infer kE ℓ fuel depth α ρ
-        guard (conv kE ℓ fuel depth tα (.sort l₁'))
-        let vα ← eval kE ℓ fuel α ρ
-        let tr ← infer kE ℓ fuel depth r ρ
-        let relTy ← eval kE ℓ fuel kQuotRelTypeExpr (VEnv.mk #[l₁'] [vα])
-        guard (conv kE ℓ fuel depth tr relTy)
-        let vr ← eval kE ℓ fuel r ρ
-        let tβ ← infer kE ℓ fuel depth β ρ
-        guard (conv kE ℓ fuel depth tβ (.sort l₂'))
-        let vβ ← eval kE ℓ fuel β ρ
-        let tf ← infer kE ℓ fuel depth f ρ
-        let arrTy ← eval kE ℓ fuel kArrowExpr (VEnv.mk #[] [vβ, vα])
-        guard (conv kE ℓ fuel depth tf arrTy)
-        let vf ← eval kE ℓ fuel f ρ
-        let th ← infer kE ℓ fuel depth h ρ
-        let compatTy ← eval kE ℓ fuel (kQuotCompatTypeExpr eqPos)
-          (VEnv.mk #[l₁', l₂'] [vf, vβ, vr, vα])
-        guard (conv kE ℓ fuel depth th compatTy)
-        let ta ← infer kE ℓ fuel depth a ρ
-        guard (conv kE ℓ fuel depth ta (.neutral (.quot pos l₁' vα vr) []))
-        some vβ
-      | _ => none
-    | .quotInd pos fl α r β f a =>
-      match kE[pos]? with
-      | some (.quot _) => do
-        guard (checkLevelValid ρ.levels.size fl)
-        let l' := fl.inst ρ.levels
-        let tα ← infer kE ℓ fuel depth α ρ
-        guard (conv kE ℓ fuel depth tα (.sort l'))
-        let vα ← eval kE ℓ fuel α ρ
-        let tr ← infer kE ℓ fuel depth r ρ
-        let relTy ← eval kE ℓ fuel kQuotRelTypeExpr (VEnv.mk #[l'] [vα])
-        guard (conv kE ℓ fuel depth tr relTy)
-        let vr ← eval kE ℓ fuel r ρ
-        let tβ ← infer kE ℓ fuel depth β ρ
-        let motTy ← eval kE ℓ fuel (kQuotMotiveTypeExpr pos) (VEnv.mk #[l'] [vr, vα])
-        guard (conv kE ℓ fuel depth tβ motTy)
-        let vβ ← eval kE ℓ fuel β ρ
-        let tf ← infer kE ℓ fuel depth f ρ
-        let minTy ← eval kE ℓ fuel (kQuotMinorTypeExpr pos) (VEnv.mk #[l'] [vβ, vr, vα])
-        guard (conv kE ℓ fuel depth tf minTy)
-        let ta ← infer kE ℓ fuel depth a ρ
-        guard (conv kE ℓ fuel depth ta (.neutral (.quot pos l' vα vr) []))
-        let va ← eval kE ℓ fuel a ρ
-        apply kE ℓ fuel vβ va
-      | _ => none
-    | .app f a => do
-      let tf ← infer kE ℓ fuel depth f ρ
-      let ta ← infer kE ℓ fuel depth a ρ
-      match tf with
-      | .lamType vd ρ' body' => do
-        -- Removable check #3 & #9: single domain check, no domain WHNF on lamType!
-        guard (conv kE ℓ fuel depth ta vd)
-        let va ← eval kE ℓ fuel a ρ
-        inferOnly kE ℓ fuel depth body' (ρ'.push va)
-      | _ =>
-        match ← whnf kE ℓ fuel true depth tf with
-        | .pi dom ρ' body' => do
-          let vd ← eval kE ℓ fuel dom ρ'
-          guard (conv kE ℓ fuel depth ta vd)
-          let va ← eval kE ℓ fuel a ρ
-          eval kE ℓ fuel body' (ρ'.push va)
+            let vauxPs ← mapMStore (evalM kE ℓ fuel · (VEnv.mk ls' psRev)) kaux.params
+            let mExpr ← StoreM.ofOption ms[kI.nsorts + a.val]?
+            let tm ← inferM kE ℓ fuel depth mExpr ρ
+            let exp ← evalM kE ℓ fuel
+              (kMotiveTypeExpr kaux.containerPos kaux.sort kIa.nlevels kIa.params.size idxTele)
+              (VEnv.mk (auxLs.push l') vauxPs.toList.reverse)
+            StoreM.guardConv (convM kE ℓ fuel depth tm exp)
+            pure ()) (Array.ofFn fun a : Fin kI.nnested => a)
+          let vms ← mapMStore (evalM kE ℓ fuel · ρ) ms
+          StoreM.guard (mins.size == kI.minorCount)
+          let caseEnv := VEnv.mk ls' (psRev ++ vms.toList.reverse)
+          let _ ← mapMStore (fun s₀ : Fin kI.nsorts => do
+            let cs := kI.ctors[s₀]
+            let _ ← mapMStore (fun c : Fin cs.size => do
+              let minExpr ← StoreM.ofOption mins[kI.minorIdx (.inl s₀.val) c.val]?
+              let tmin ← inferM kE ℓ fuel depth minExpr ρ
+              let exp ← evalM kE ℓ fuel (kPrimaryCaseFnTypeExpr pos s₀.val c.val kI) caseEnv
+              StoreM.guardConv (convM kE ℓ fuel depth tmin exp)
+              pure ()) (Array.ofFn fun c : Fin cs.size => c)
+            pure ()) (Array.ofFn fun s₀ : Fin kI.nsorts => s₀)
+          let _ ← mapMStore (fun a : Fin kI.nnested => do
+            let kaux := kI.auxSorts[a]
+            let _ ← mapMStore (fun c : Fin kaux.ctors.size => do
+              let minExpr ← StoreM.ofOption mins[kI.minorIdx (.inr a.val) c.val]?
+              let tmin ← inferM kE ℓ fuel depth minExpr ρ
+              let exp ← evalM kE ℓ fuel (kAuxCaseFnTypeExpr kE pos a.val c.val kI) caseEnv
+              StoreM.guardConv (convM kE ℓ fuel depth tmin exp)
+              pure ()) (Array.ofFn fun c : Fin kaux.ctors.size => c)
+            pure ()) (Array.ofFn fun a : Fin kI.nnested => a)
+          let targetM : StoreM (Array Val × Val) :=
+            match sNat with
+            | .inl s₀ => do
+              let idxTele ← StoreM.ofOption kI.indices[s₀]?
+              let vis ← checkTeleStore (inferM kE ℓ fuel depth · ρ) (evalM kE ℓ fuel · ρ)
+                (evalM kE ℓ fuel) (convM kE ℓ fuel depth) ls' psRev idxTele is
+              pure (vis, Val.neutral (.ind pos s₀ ls' vps vis) [])
+            | .inr a => do
+              let kaux ← StoreM.ofOption kI.auxSorts[a]?
+              let some (KEntry.inductive kIa) := kE[kaux.containerPos]? | StoreM.fail
+              let idxTele ← StoreM.ofOption kIa.indices[kaux.sort]?
+              let auxLs := kaux.levels.map (·.inst ls')
+              let vauxPs ← mapMStore (evalM kE ℓ fuel · (VEnv.mk ls' psRev)) kaux.params
+              let vis ← checkTeleStore (inferM kE ℓ fuel depth · ρ) (evalM kE ℓ fuel · ρ)
+                (evalM kE ℓ fuel) (convM kE ℓ fuel depth) auxLs vauxPs.toList.reverse idxTele is
+              pure (vis, Val.neutral (.ind kaux.containerPos kaux.sort auxLs vauxPs vis) [])
+          let (vis, expectedMajTy) ← targetM
+          let tmaj ← inferM kE ℓ fuel depth maj ρ
+          StoreM.guardConv (convM kE ℓ fuel depth tmaj expectedMajTy)
+          let vmaj ← evalM kE ℓ fuel maj ρ
+          let motive ← StoreM.ofOption vms[kI.motiveIdx sNat]?
+          let r1 ← foldlMStore (applyM kE ℓ fuel) motive vis
+          applyM kE ℓ fuel r1 vmaj
+        | _ => StoreM.fail
+      | .quot pos fl α r =>
+        match kE[pos]? with
+        | some (.quot _) => do
+          StoreM.guard (checkLevelValid ρ.levels.size fl)
+          let l' := fl.inst ρ.levels
+          let tα ← inferM kE ℓ fuel depth α ρ
+          StoreM.guardConv (convM kE ℓ fuel depth tα (.sort l'))
+          let vα ← evalM kE ℓ fuel α ρ
+          let tr ← inferM kE ℓ fuel depth r ρ
+          let relTy ← evalM kE ℓ fuel kQuotRelTypeExpr (VEnv.mk #[l'] [vα])
+          StoreM.guardConv (convM kE ℓ fuel depth tr relTy)
+          pure (.sort l')
+        | _ => StoreM.fail
+      | .quotMk pos fl α r a =>
+        match kE[pos]? with
+        | some (.quot _) => do
+          StoreM.guard (checkLevelValid ρ.levels.size fl)
+          let l' := fl.inst ρ.levels
+          let tα ← inferM kE ℓ fuel depth α ρ
+          StoreM.guardConv (convM kE ℓ fuel depth tα (.sort l'))
+          let vα ← evalM kE ℓ fuel α ρ
+          let tr ← inferM kE ℓ fuel depth r ρ
+          let relTy ← evalM kE ℓ fuel kQuotRelTypeExpr (VEnv.mk #[l'] [vα])
+          StoreM.guardConv (convM kE ℓ fuel depth tr relTy)
+          let vr ← evalM kE ℓ fuel r ρ
+          let ta ← inferM kE ℓ fuel depth a ρ
+          StoreM.guardConv (convM kE ℓ fuel depth ta vα)
+          pure (.neutral (.quot pos l' vα vr) [])
+        | _ => StoreM.fail
+      | .quotLift pos fl₁ fl₂ α r β f h a =>
+        match kE[pos]? with
+        | some (.quot eqPos) => do
+          StoreM.guard (checkLevelValid ρ.levels.size fl₁ && checkLevelValid ρ.levels.size fl₂)
+          let l₁' := fl₁.inst ρ.levels
+          let l₂' := fl₂.inst ρ.levels
+          let tα ← inferM kE ℓ fuel depth α ρ
+          StoreM.guardConv (convM kE ℓ fuel depth tα (.sort l₁'))
+          let vα ← evalM kE ℓ fuel α ρ
+          let tr ← inferM kE ℓ fuel depth r ρ
+          let relTy ← evalM kE ℓ fuel kQuotRelTypeExpr (VEnv.mk #[l₁'] [vα])
+          StoreM.guardConv (convM kE ℓ fuel depth tr relTy)
+          let vr ← evalM kE ℓ fuel r ρ
+          let tβ ← inferM kE ℓ fuel depth β ρ
+          StoreM.guardConv (convM kE ℓ fuel depth tβ (.sort l₂'))
+          let vβ ← evalM kE ℓ fuel β ρ
+          let tf ← inferM kE ℓ fuel depth f ρ
+          let arrTy ← evalM kE ℓ fuel kArrowExpr (VEnv.mk #[] [vβ, vα])
+          StoreM.guardConv (convM kE ℓ fuel depth tf arrTy)
+          let vf ← evalM kE ℓ fuel f ρ
+          let th ← inferM kE ℓ fuel depth h ρ
+          let compatTy ← evalM kE ℓ fuel (kQuotCompatTypeExpr eqPos)
+            (VEnv.mk #[l₁', l₂'] [vf, vβ, vr, vα])
+          StoreM.guardConv (convM kE ℓ fuel depth th compatTy)
+          let ta ← inferM kE ℓ fuel depth a ρ
+          StoreM.guardConv (convM kE ℓ fuel depth ta (.neutral (.quot pos l₁' vα vr) []))
+          pure vβ
+        | _ => StoreM.fail
+      | .quotInd pos fl α r β f a =>
+        match kE[pos]? with
+        | some (.quot _) => do
+          StoreM.guard (checkLevelValid ρ.levels.size fl)
+          let l' := fl.inst ρ.levels
+          let tα ← inferM kE ℓ fuel depth α ρ
+          StoreM.guardConv (convM kE ℓ fuel depth tα (.sort l'))
+          let vα ← evalM kE ℓ fuel α ρ
+          let tr ← inferM kE ℓ fuel depth r ρ
+          let relTy ← evalM kE ℓ fuel kQuotRelTypeExpr (VEnv.mk #[l'] [vα])
+          StoreM.guardConv (convM kE ℓ fuel depth tr relTy)
+          let vr ← evalM kE ℓ fuel r ρ
+          let tβ ← inferM kE ℓ fuel depth β ρ
+          let motTy ← evalM kE ℓ fuel (kQuotMotiveTypeExpr pos) (VEnv.mk #[l'] [vr, vα])
+          StoreM.guardConv (convM kE ℓ fuel depth tβ motTy)
+          let vβ ← evalM kE ℓ fuel β ρ
+          let tf ← inferM kE ℓ fuel depth f ρ
+          let minTy ← evalM kE ℓ fuel (kQuotMinorTypeExpr pos) (VEnv.mk #[l'] [vβ, vr, vα])
+          StoreM.guardConv (convM kE ℓ fuel depth tf minTy)
+          let ta ← inferM kE ℓ fuel depth a ρ
+          StoreM.guardConv (convM kE ℓ fuel depth ta (.neutral (.quot pos l' vα vr) []))
+          let va ← evalM kE ℓ fuel a ρ
+          applyM kE ℓ fuel vβ va
+        | _ => StoreM.fail
+      | .app f a => do
+        let tf ← inferM kE ℓ fuel depth f ρ
+        let ta ← inferM kE ℓ fuel depth a ρ
+        match tf with
         | .lamType vd ρ' body' => do
-          guard (conv kE ℓ fuel depth ta vd)
-          let va ← eval kE ℓ fuel a ρ
-          inferOnly kE ℓ fuel depth body' (ρ'.push va)
-        | _ => none
-    | .lam dom body => do
-      let td ← infer kE ℓ fuel depth dom ρ
-      let .sort _ ← whnf kE ℓ fuel true depth td | none
-      let vd ← eval kE ℓ fuel dom ρ
-      let _ ← infer kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
-      some (.lamType vd ρ body)
-    | .forallE dom body => do
-      let td ← infer kE ℓ fuel depth dom ρ
-      let .sort u ← whnf kE ℓ fuel true depth td | none
-      let vd ← eval kE ℓ fuel dom ρ
-      let tb ← infer kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
-      let .sort w ← whnf kE ℓ fuel true (depth + 1) tb | none
-      some (.sort (u.imax w))
-    | .letE ty val body => do
-      let tty ← infer kE ℓ fuel depth ty ρ
-      let .sort _ ← whnf kE ℓ fuel true depth tty | none
-      let vty ← eval kE ℓ fuel ty ρ
-      let tval ← infer kE ℓ fuel depth val ρ
-      guard (conv kE ℓ fuel depth tval vty)
-      let vval ← eval kE ℓ fuel val ρ
-      infer kE ℓ fuel depth body (ρ.push vval)
+          StoreM.guardConv (convM kE ℓ fuel depth ta vd)
+          let va ← evalM kE ℓ fuel a ρ
+          inferOnlyM kE ℓ fuel depth body' (ρ'.push va)
+        | _ => do
+          let wtf ← whnfM kE ℓ fuel true depth tf
+          match wtf with
+          | .pi dom ρ' body' => do
+            let vd ← evalM kE ℓ fuel dom ρ'
+            StoreM.guardConv (convM kE ℓ fuel depth ta vd)
+            let va ← evalM kE ℓ fuel a ρ
+            evalM kE ℓ fuel body' (ρ'.push va)
+          | .lamType vd ρ' body' => do
+            StoreM.guardConv (convM kE ℓ fuel depth ta vd)
+            let va ← evalM kE ℓ fuel a ρ
+            inferOnlyM kE ℓ fuel depth body' (ρ'.push va)
+          | _ => StoreM.fail
+      | .lam dom body => do
+        let td ← inferM kE ℓ fuel depth dom ρ
+        let wtd ← whnfM kE ℓ fuel true depth td
+        match wtd with
+        | .sort _ => do
+          let vd ← evalM kE ℓ fuel dom ρ
+          let _ ← inferM kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
+          pure (.lamType vd ρ body)
+        | _ => StoreM.fail
+      | .forallE dom body => do
+        let td ← inferM kE ℓ fuel depth dom ρ
+        let wtd ← whnfM kE ℓ fuel true depth td
+        match wtd with
+        | .sort u => do
+          let vd ← evalM kE ℓ fuel dom ρ
+          let tb ← inferM kE ℓ fuel (depth + 1) body (ρ.push (.neutral (.var depth vd) []))
+          let wtb ← whnfM kE ℓ fuel true (depth + 1) tb
+          match wtb with
+          | .sort w => pure (.sort (u.imax w))
+          | _ => StoreM.fail
+        | _ => StoreM.fail
+      | .letE ty val body => do
+        let tty ← inferM kE ℓ fuel depth ty ρ
+        let wtty ← whnfM kE ℓ fuel true depth tty
+        match wtty with
+        | .sort _ => do
+          let vty ← evalM kE ℓ fuel ty ρ
+          let tval ← inferM kE ℓ fuel depth val ρ
+          StoreM.guardConv (convM kE ℓ fuel depth tval vty)
+          let vval ← evalM kE ℓ fuel val ρ
+          inferM kE ℓ fuel depth body (ρ.push vval)
+        | _ => StoreM.fail) st
 
 end
 
-/-- Type conversion wrapper (`TypeEqSpec`). Directly delegates to strong `conv`. -/
+/-! ### Type conversion and pure entry points (starting from `Store.empty`) -/
+
+/-- Memoised type conversion wrapper (`TypeEqSpec`). Directly delegates to strong `convM`. -/
+def convTypesM (kE : KEnv) (ℓ fuel depth : Nat) (v₁ v₂ : Val) (st : Store) : Bool × Store :=
+  convM kE ℓ fuel depth v₁ v₂ st
+
+/-- Pure `eval` starting from `Store.empty`. -/
+def eval (kE : KEnv) (ℓ fuel : Nat) (e : KExpr) (ρ : VEnv) : Option Val :=
+  (evalM kE ℓ fuel e ρ Store.empty).map Prod.fst
+
+/-- Pure `apply` starting from `Store.empty`. -/
+def apply (kE : KEnv) (ℓ fuel : Nat) (vf va : Val) : Option Val :=
+  (applyM kE ℓ fuel vf va Store.empty).map Prod.fst
+
+/-- Pure `whnf` starting from `Store.empty`. -/
+def whnf (kE : KEnv) (ℓ fuel : Nat) (unfoldDelta : Bool) (depth : Nat) (v : Val) : Option Val :=
+  (whnfM kE ℓ fuel unfoldDelta depth v Store.empty).map Prod.fst
+
+/-- Pure `inferVal` starting from `Store.empty`. -/
+def inferVal (kE : KEnv) (ℓ fuel depth : Nat) (v : Val) : Option Val :=
+  (inferValM kE ℓ fuel depth v Store.empty).map Prod.fst
+
+/-- Pure `inferOnly` starting from `Store.empty`. -/
+def inferOnly (kE : KEnv) (ℓ fuel depth : Nat) (e : KExpr) (ρ : VEnv) : Option Val :=
+  (inferOnlyM kE ℓ fuel depth e ρ Store.empty).map Prod.fst
+
+/-- Pure `conv` starting from `Store.empty`. -/
+def conv (kE : KEnv) (ℓ fuel depth : Nat) (v₁ v₂ : Val) : Bool :=
+  (convM kE ℓ fuel depth v₁ v₂ Store.empty).1
+
+/-- Pure `convTypes` starting from `Store.empty`. -/
 def convTypes (kE : KEnv) (ℓ fuel depth : Nat) (v₁ v₂ : Val) : Bool :=
-  conv kE ℓ fuel depth v₁ v₂
+  (convTypesM kE ℓ fuel depth v₁ v₂ Store.empty).1
+
+/-- Pure `quote` starting from `Store.empty`. -/
+def quote (kE : KEnv) (ℓ fuel depth : Nat) (v : Val) : Option KExpr :=
+  (quoteM kE ℓ fuel depth v Store.empty).map Prod.fst
+
+/-- Pure `infer` starting from `Store.empty`. -/
+def infer (kE : KEnv) (ℓ fuel depth : Nat) (e : KExpr) (ρ : VEnv) : Option Val :=
+  (inferM kE ℓ fuel depth e ρ Store.empty).map Prod.fst
 
 end Metalean.Checker.Value

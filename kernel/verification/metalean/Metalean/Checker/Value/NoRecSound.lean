@@ -506,8 +506,7 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
             have hg2 : (ps₂[p.val]?.getD default) = ps₂[p.val]'(by omega) := by
               simp [Array.getElem?_eq_getElem (show p.val < ps₂.size by omega)]
             rw [hg1, hg2] at hp
-            have hpe := KExpr.eq_of_beq hp
-            exact (hdps₁ p).unique (hpe ▸ hdps₂ p)
+            exact (hdps₁ p).unique (hp ▸ hdps₂ p)
           have his' : is₁' = is₂' := by
             funext i
             have hi := hisEq i.val (by omega)
@@ -516,8 +515,7 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
             have hg2 : (is₂[i.val]?.getD default) = is₂[i.val]'(by omega) := by
               simp [Array.getElem?_eq_getElem (show i.val < is₂.size by omega)]
             rw [hg1, hg2] at hi
-            have hie := KExpr.eq_of_beq hi
-            exact (hdis₁ i).unique (hie ▸ hdis₂ i)
+            exact (hdis₁ i).unique (hi ▸ hdis₂ i)
           rw [hls', hps', his'] at hdef₁
           exact ⟨t₁', t₂', hdt₁, hdt₂, (TypeEqR.ofDefEq hdef₁).trans (TypeEqR.ofDefEq hdef₂).symm⟩
         · -- forallE / forallE
