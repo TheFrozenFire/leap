@@ -205,6 +205,12 @@ lane() {
     done
   fi
   native_objects_put "$id" /home/agent/validate/.native-marker
+  # The lane's VM goes before its reruns lease theirs: each takes a validation VM other than this one, and a lane that
+  # held its own meanwhile would wait on another lane's reruns, which wait on it.
+  vm_release "$id"
+  exec {LEASE_FD}>&-
+  lease_key_release
+  trap - EXIT
   # Incomplete parts, each again on a VM of its own.
   for rerun in $(cat "$products/rerun-$i" 2>/dev/null); do
     (REMOTE_LOST=$id lane "rerun-$rerun" "$rerun") &

@@ -3090,9 +3090,11 @@ impl<'a> Engine<'a> {
         Ok(r)
     }
 
-    /// Comparisons and head reductions share the enclosing argument probe's
-    /// budget. Exhaustion unwinds to that probe before a result is cached.
+    /// Comparisons and head reductions take a heartbeat, and share the
+    /// enclosing argument probe's budget. Exhaustion unwinds to that probe
+    /// before a result is cached.
     fn charge_probe(&mut self) -> Result<()> {
+        self.heartbeat()?;
         if let Some(left) = self.probe {
             if left == 0 {
                 self.aborted = true;
@@ -3101,6 +3103,13 @@ impl<'a> Engine<'a> {
             self.probe = Some(left - 1);
         }
         Ok(())
+    }
+
+    /// A heartbeat (`limits`): once the check's budget is spent or it is
+    /// cancelled, every heartbeat fails, and so does the check.
+    #[inline]
+    fn heartbeat(&mut self) -> Result<()> {
+        crate::limits::beat().map_err(Into::into)
     }
 
     /// One lazy delta step of a definition application `v` in conversion.
@@ -4288,6 +4297,7 @@ impl<'a> Engine<'a> {
                 self.string_type(s, check)
             }
             _ => {
+                self.heartbeat()?;
                 let cacheable = !self.view().has_free(e);
                 if !cacheable && check && self.view().meta(e).short_bound() == 0 {
                     let root = self.view().root_of(env);
@@ -5622,6 +5632,40 @@ impl<'a> Engine<'a> {
 mod tests {
     use super::*;
 
+    /// A spent heartbeat budget fails conversion at its first unfolding
+    /// (`charge_probe`), and rejects the check even when the check goes on
+    /// as if the comparison had not failed.
+    #[test]
+    fn a_limit_reached_in_conversion_rejects_the_check() {
+        use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature};
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let [nat, zero, succ, two] = ["Nat", "Nat.zero", "Nat.succ", "two"].map(|n| input.env.name(n));
+        let nt = input.t.constant(nat, &[]);
+        let st = input.t.node(Node::Pi(nt, nt));
+        let signature = |name, ty| Signature { name, params: vec![], ty };
+        input.declare(Declaration::Inductive(InductiveBlock { params: 0, types: vec![Inductive {
+            signature: signature(nat, ty), indices: 0, unsafe_: false,
+            constructors: vec![Constructor { signature: signature(zero, nt), fields: 0, unsafe_: false },
+                Constructor { signature: signature(succ, st), fields: 1, unsafe_: false }],
+        }] })).unwrap();
+        let (z, s) = (input.t.constant(zero, &[]), input.t.constant(succ, &[]));
+        let literal = input.t.app(s, z);
+        let literal = input.t.app(s, literal);
+        input.declare(Declaration::Definition { signature: signature(two, nt), value: literal, hints: crate::env::Hints::Regular(1), safety: Safety::Safe }).unwrap();
+        input.flush().unwrap();
+        let mut en = Engine::new(std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false);
+        let unfolded = en.named(two, &[]);
+        let value = en.eval(ROOT, literal).ok().unwrap();
+        let caught = crate::limits::Limits::SPENT.check(|| {
+            assert!(en.conv(unfolded, value).is_err());
+            Ok(())
+        });
+        assert!(matches!(caught.unwrap_err().exception(), KernelException::DeterministicTimeout));
+        assert!(en.conv(unfolded, value).ok().unwrap());
+    }
+
     #[test]
     fn native_gcd_and_pow_on_two_zeros() {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
@@ -6623,7 +6667,7 @@ mod tests {
             identity: None,
         };
         let (_, _, result) =
-            crate::check::check_declaration(t, &env, Store::default(), &decl, Some(val), false);
+            crate::check::check_declaration(t, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::NONE);
         let err = result.unwrap_err();
         assert!(
             !matches!(err, Error::Unsupported(_)),

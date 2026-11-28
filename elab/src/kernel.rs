@@ -1562,7 +1562,7 @@ impl crate::meta::Meta {
         let result = (|| {
             let pending = self.kernel_pending.iter().map(|&n| self.env.get(n).ok_or_else(|| Ex::error("kernel check: pending declaration is absent"))).collect::<crate::meta::R<Vec<_>>>()?;
             if !pending.is_empty() || kernel.has_parked() {
-                kernel.check_tentative(&self.st, &self.env, &pending, &[], false).map_err(Ex::error)?;
+                kernel.check_tentative(&self.st, &self.env, &pending, &[], false, &crate::kernel::worker::Limits::NONE).map_err(Ex::error)?;
             }
             kernel.query(&mut self.st, &params, &aux, &closed, xs.len(), op).map_err(Ex::error)
         })();

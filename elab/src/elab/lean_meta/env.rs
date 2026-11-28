@@ -3622,9 +3622,13 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
 fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O, c: Name) -> R<Option<usize>> {
     imported(rt, module)?;
     let i = match rt.elab().m.module_of(c) {
-        // A constant: its module's position (`const2ModIdx` from the modules' constants).
-        Some(m) => {
-            return Ok(rt.host.exts.headers[&module.0].by_native_module.get(&m).copied());
+        // A constant: the position of the first of the module's imports, in its import order, that holds it
+        // (`finalizeImport`'s `const2ModIdx.insertIfNew` over the imports' constants), which for a constant several
+        // imports realized independently need not be the module that declared it first in the build.
+        Some(_) => {
+            let holders = rt.elab().m.module_holders(c);
+            let positions = &rt.host.exts.headers[&module.0].by_native_module;
+            return Ok(holders.iter().filter_map(|m| positions.get(m).copied()).min());
         }
         // An auxiliary declaration of the compiler: the module whose IR has it (`extraConstNames`).
         None => match extra_owner(rt, n) {
