@@ -15,7 +15,8 @@ CPUs 0-7 with Lean's thread count at 8, lake's parallel jobs and each lean's thr
 the peak PSS of the build's process tree, file-backed pages such as mapped .olean files included, sampled every 250 ms
 by `leap-elab measure-memory` as leap's file build samples its own (peakPss); the peak anonymous memory of the
 build's cgroup, sampled every 10 ms by bench/cgroup-anon-peak.py (peakCgroup); and the peak of that anonymous memory
-plus the processes' file-backed and shared PSS (peakMemory), the measure leap's builds are compared on."""
+plus the page cache charged to the cgroup from cold caches, dropped before each round (the build is its VM's only job):
+peakMemory, the measure leap's builds are compared on."""
 import hashlib, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -69,6 +70,7 @@ def measure_round(out, p, i):
         (build / '.lake').mkdir()
         (build / '.lake/packages').symlink_to(project / '.lake/packages')
         peak, tree = Path(tmp) / 'peak', Path(tmp) / 'memory'
+        subprocess.run(['bash', '-c', 'sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null'], check=True)
         env = {k: v for k, v in os.environ.items() if k != 'LEAN_PATH'}
         env.update(LEAN_NUM_THREADS=str(JOBS), LAKE_ARTIFACT_CACHE='false', LAKE_RESTORE_ARTIFACTS='false', LAKE_NO_CACHE='true',
                    XDG_RUNTIME_DIR=f'/run/user/{os.getuid()}', PEAK=str(peak), SAMPLER=str(SAMPLER))
@@ -85,7 +87,7 @@ def measure_round(out, p, i):
         value, millis, memory, memory_millis, memory_anon, memory_file = map(int, peak.read_text().split())
         pss = json.loads((tree / 'memory.json').read_text())['peakPss']
     return {'peakPss': pss, 'peakCgroup': value, 'peakCgroupMillis': millis, 'peakMemory': memory,
-            'peakMemoryMillis': memory_millis, 'peakMemoryAnon': memory_anon, 'peakMemoryFilePss': memory_file}
+            'peakMemoryMillis': memory_millis, 'peakMemoryAnon': memory_anon, 'peakMemoryFile': memory_file}
 
 
 if __name__ == '__main__':

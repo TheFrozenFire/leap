@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """stock-wall.py P OUT.json: stock's wall time for a full build of project P on this machine's CPUs 0-7 (the 8-core
 build validation measures ours on, validate-part.sh's files-P): a cold `lake build` of the pinned project against its
-built dependencies, three times, into OUT.json (each run's wall seconds and their median, with the CPU model).
+built dependencies from cold caches (the page cache dropped before each, as file_build drops it before ours), three
+times, into OUT.json (each run's wall seconds and their median, with the CPU model).
 Stock's time changes only with its inputs (the toolchain and the project's manifest), so validation measures it once
 per CPU model and VM type (validate.sh's stock baseline)."""
 import json
@@ -27,6 +28,7 @@ for n in range(RUNS):
         subprocess.run(['rsync', '-a', '--exclude=/.git', '--exclude=/.lake', f'{project}/', f'{tmp}/'], check=True)
         os.mkdir(f'{tmp}/.lake')
         os.symlink(project / '.lake/packages', f'{tmp}/.lake/packages')
+        subprocess.run(['bash', '-c', 'sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null'], check=True)
         start = time.monotonic()
         subprocess.run(['taskset', '-c', '0-7', str(Path.home() / '.elan/bin/lake'), '--old', '--no-cache', 'build'],
                        cwd=tmp, env=env, check=True)
