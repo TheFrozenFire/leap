@@ -59,12 +59,13 @@ declare -A rc_modules=(
 declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/CompStark [aeneas]=$s/aeneas-lib/backends/lean)
 # file_build BIN P DIR [MODULE...]: BIN's file build of project P into DIR, its log in DIR.log, on CPUs 0-7 (the 8-core
 # build the span models, whatever the VM's size). The build runs in a
-# cgroup of its own (a scope of the user's systemd), and DIR/memory.json gets the peak of the anonymous memory charged to
-# it, the build's processes together, as peakCgroup, and the peak of that anonymous memory plus the processes'
-# file-backed and shared PSS as peakMemory, with its two parts then (peakMemoryAnon, peakMemoryFilePss), each with when
-# the build reached it (peakCgroupMillis, peakMemoryMillis; bench/cgroup-anon-peak.py): unlike the build's own samples of its process tree, which charge each forked process the
-# anonymous pages it shares with the zygote, these count each page once, miss no short peak of a child and do not depend
-# on what earlier builds left in the page cache.
+# cgroup of its own (a scope of the user's systemd), from cold caches (dropped just before: the part is its VM's only
+# job), and DIR/memory.json gets the peak of the anonymous memory charged to it, the build's processes together, as
+# peakCgroup, and the peak of that anonymous memory plus the page cache charged to it (every file page the build read or
+# wrote) as peakMemory, with its two parts then (peakMemoryAnon, peakMemoryFile), each with when the build reached it
+# (peakCgroupMillis, peakMemoryMillis; bench/cgroup-anon-peak.py): unlike the build's own samples of its process tree,
+# which charge each forked process the anonymous pages it shares with the zygote, these count each page once and miss no
+# short peak of a child.
 # The projects' dependency sets are built over our own Lean core: a file build runs on the complete artifact toolchain set
 # of this checkout's LeapMeta (deps/leap/DIR, LEAP_TOOLCHAIN), which carries that core, with BIN's native library for it.
 # The checkout is the source tree elab/lean-meta is in: the performance parts' tree holds only binaries and a link to it.
@@ -77,6 +78,8 @@ file_build() {
     { echo "build failed: no artifact toolchain set deps/leap/$name for this checkout" > "$d.log"; return 0; }
   LEAP_TOOLCHAIN=$s/deps/leap/$name "$src/elab/native.sh" "$bin" > "$d.native.log" 2>&1 ||
     { { echo "build failed: the native library did not build from deps/leap/$name"; cat "$d.native.log"; } > "$d.log"; return 0; }
+  { sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches > /dev/null; } ||
+    { echo "build failed: the page cache could not be dropped" > "$d.log"; return 0; }
   PEAK=$d.peak SAMPLER=$(dirname "$0")/cgroup-anon-peak.py XDG_RUNTIME_DIR=/run/user/$(id -u) \
     LEAP_TOOLCHAIN=$s/deps/leap/$name LEAP_LEAN_PATH="$(cat "$s/verif-elab/$p-env/lean-path.txt"):$image" \
     taskset -c 0-7 /usr/bin/systemd-run --user --scope -q --collect -p MemoryAccounting=yes bash -c \
@@ -85,7 +88,7 @@ file_build() {
     "$bin" build "${checkout[$p]}" "$s/deps/$p" "$s/verif-elab/$p-env/modules" "$s/verif-elab/$p-env/meta" "$s/parse/stock/$p/export.jsonl" \
     "$d" "$@" > "$d.log" 2>&1 || echo "build failed: $p" >> "$d.log"
   if [ -s "$d.peak" ] && [ -s "$d/memory.json" ]; then
-    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"], m["peakMemory"], m["peakMemoryMillis"], m["peakMemoryAnon"], m["peakMemoryFilePss"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
+    python3 -c 'import json, sys; p = sys.argv[1]; m = json.load(open(p)); m["peakCgroup"], m["peakCgroupMillis"], m["peakMemory"], m["peakMemoryMillis"], m["peakMemoryAnon"], m["peakMemoryFile"] = map(int, open(sys.argv[2]).read().split()); json.dump(m, open(p, "w"))' \
       "$d/memory.json" "$d.peak"
   fi
   rm -f "$d.peak"

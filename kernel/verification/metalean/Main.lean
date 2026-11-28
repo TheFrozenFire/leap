@@ -8,7 +8,7 @@ module
 import Cli
 import Metalean.Checker.Slow.Loader
 import Metalean.Checker.Fast.Loader
-import Metalean.Checker.Value.Raw
+import Metalean.Checker.Value.RawSound
 import Metalean.Export.Driver
 
 /-! # Main

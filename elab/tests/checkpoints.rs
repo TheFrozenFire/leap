@@ -2490,3 +2490,8 @@ fn frontend_lakefiles_check_in_separate_environments() {
             String::from_utf8_lossy(&output.stderr));
     }
 }
+
+#[test]
+fn grind_set_config_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_set_config_records.lean"))]);
+}

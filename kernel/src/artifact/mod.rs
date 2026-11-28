@@ -48,10 +48,11 @@ pub struct Section {
     pub hash: Digest,
 }
 
-/// An entered native module and the enclosing checkpoint for its publication.
+/// An entered native module, the toolchain it was entered with, and the enclosing checkpoint for its publication.
 pub struct ModuleCheckpoint {
     module: Checkpoint,
     publication: Checkpoint,
+    toolchain: Digest,
 }
 
 pub(super) struct Installed {
@@ -190,6 +191,7 @@ impl Input {
         let checkpoint = ModuleCheckpoint {
             module: module_checkpoint,
             publication,
+            toolchain: module.toolchain,
         };
         if let Err(error) = self.enter_module_view(module.index, module.name, &imports.direct, module.partial_axioms) {
             self.rollback_module_artifact(checkpoint)?;
@@ -220,6 +222,11 @@ impl Input {
         hasher: &H,
     ) -> Result<Section> {
         self.owns_checkpoint(&checkpoint.module)?;
+        // A module without imports has no import whose toolchain pins its own: its section carries the one it was entered with.
+        if module.toolchain != checkpoint.toolchain {
+            self.rollback_module_artifact(checkpoint)?;
+            return Err("kernel artifact toolchain differs from the entered module".into());
+        }
         let imports = match self.artifact_commit_imports(module) {
             Ok(imports) => imports,
             Err(error) => {
