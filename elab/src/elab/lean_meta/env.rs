@@ -7207,7 +7207,9 @@ fn realize_const_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], realize: Obj) -> R<
     }
     let start = rt.elab().realization_start();
     let layer = super::layers::enter(rt);
+    rt.elab().realization_depth += 1;
     let r = rt.apply(realize.into_raw(), &args);
+    rt.elab().realization_depth -= 1;
     let inner = unsafe { *cell_val(state) };
     let ended = rt.call_borrowing(end, &[outer.0 as u64, inner as u64, a[5], bx(0) as u64]);
     let r = match ended {
@@ -7353,6 +7355,17 @@ lean_rt::prim! {
     }
 }
 
+lean_rt::prim! {
+    /// `IO.processCommandsIncrementally (inputCtx) (parserState) (commandState) (old?)`, the frontend run under
+    /// `IO.processCommands` (Lake's `lakefile.lean` elaboration, Lean code's own frontend): an independent run whose
+    /// name generator starts again, so its metavariable names are its own (`state::isolated`), not those of the
+    /// caller or of earlier runs.
+    fn process_commands_incrementally[C: Core](rt: H<C>, input: Obj, parser_state: Obj, command_state: Obj, old: Obj,
+        w: Erased) -> Obj<lean_rt::view::IoResult<Any>> {
+        super::state::isolated(rt, |rt| rt.fallback_fn((input, parser_state, command_state, old, w)))
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_level: u32, plugins: O, load_exts: bool, level: u8,
     arts: O) -> R<Obj<lean_rt::view::IoResult<Any>>> {
@@ -7467,6 +7480,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.find?", find::<C>()),
         ("Lean.Kernel.Environment.find?", kernel_find::<C>()),
         ("Lean.importModules", import_modules::<C>()),
+        ("Lean.Elab.IO.processCommandsIncrementally", process_commands_incrementally::<C>()),
         ("Lean.Environment.contains", contains::<C>()),
         ("Lean.Environment.findConstVal?", find_const_val::<C>()),
         ("Lean.Environment.findTask", find_task::<C>()),

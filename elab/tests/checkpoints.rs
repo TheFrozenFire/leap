@@ -251,6 +251,13 @@ fn restored_attribute_scripts_leave_their_mod_uses() {
     check_project(&[("CompPoly", include_str!("fixtures/additive_ext_restored_mod_use.lean"))]);
 }
 
+/// The extra module uses a realization records (a matcher's splitter and equations, which `split` realizes) stay out
+/// of the module, as `realizeConst` replays none of them.
+#[test]
+fn realized_match_equations_leave_no_mod_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/realized_match_equations_mod_uses.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
@@ -2244,4 +2251,12 @@ fn replayed_constants_keep_realization_records() {
 #[test]
 fn xcache_hit_fixes_local_instance_levels() {
     check_project(&[("CompPoly", include_str!("fixtures/xcache_hit_level_check.lean"))]);
+}
+
+/// Each of Lean code's frontend runs (`IO.processCommands`, Lake's `lakefile.lean` elaboration) names its
+/// metavariables with a name generator of its own: the second run's coercion `"widget" : FilePath` finds its
+/// instance, though its instance search names a metavariable as the first run named another.
+#[test]
+fn frontend_runs_have_their_own_metavariable_names() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/frontend_run_metavariable_names.lean"))]);
 }
