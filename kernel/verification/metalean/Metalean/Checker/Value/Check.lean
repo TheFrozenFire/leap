@@ -32,8 +32,8 @@ inductive KDecl where
   | inductive (I : KInductive)
   deriving Inhabited
 
-/-- Compute maximum height of definitions referenced by `e`, used for δ-unfolding priority. -/
 mutual
+/-- Compute maximum height of definitions referenced by `e`, used for δ-unfolding priority. -/
 def kExprMaxHeight (kE : KEnv) : KExpr → Nat
   | .bvar _ | .sort _ => 0
   | .const pos _ =>
@@ -146,65 +146,76 @@ theorem KEq.isEq_sound {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.in
     | mk nl np ns nn ni nc cts ani anc acts =>
       dsimp only at hι_nlev hι_npar hι_nsor hι_nnest hι_nind hι_nct hι_ct
       subst hι_nlev; subst hι_npar; subst hι_nsor; subst hι_nnest
+      have hni : ni = Eq.sig.nindices := funext hι_nind
+      have hnc : nc = Eq.sig.nctors := funext hι_nct
+      have hani : ani = Eq.sig.auxNindices := funext fun a => a.elim0
+      have hanc : anc = Eq.sig.auxNctors := funext fun a => a.elim0
+      subst hni; subst hnc; subst hani; subst hanc
       unfold Eq.sig
       congr 1
-      · funext s; exact hι_nind s
-      · funext s; exact hι_nct s
-      · apply heq_of_eqRec_eq
-        swap
-        · funext s c; exact hι_ct s c
-        · rfl
-      · funext a; exact a.elim0
-      · funext a; exact a.elim0
+      · funext s c; exact hι_ct s c
       · funext a; exact a.elim0
   subst hι
   refine ⟨rfl, ?_⟩
   cases I with
   | mk params indices level ctors auxSorts =>
     have hpEq : params = Eq.block.params := by
-      apply Ctx.ext
-      intro p _ hp
-      have hp0 := hden.params.entries p hp
-      rw [hparamsEq] at hp0
-      have hp_cases : p = 0 ∨ p = 1 := by omega
-      rcases hp_cases with rfl | rfl
-      · cases hp0 with | sort hrl =>
-        cases hrl with | param => rfl
-      · cases hp0 with | bvar => rfl
+      cases params with
+      | snoc p1 t1 =>
+        cases p1 with
+        | snoc p0 t0 =>
+          cases p0 with
+          | nil =>
+            have hp0 := hden.params.entries 0 (by simp)
+            have hp1 := hden.params.entries 1 (by simp)
+            simp only [hparamsEq, Ctx.entry_snoc_self,
+              Ctx.entry_snoc_of_lt _ _ _ _ (by omega : 0 < 1)] at hp0 hp1
+            cases hp0 with | sort hrl =>
+            cases hrl with | param =>
+            cases hp1 with | bvar =>
+            rfl
     have hiEq : indices = Eq.block.indices := by
       funext s
-      have hs0 : s = 0 := Fin.ext (by omega)
+      have hs0 : s = 0 := Fin.ext (by simp at s; omega)
       subst hs0
-      apply Ctx.ext
-      intro p hp1 hp2
-      have hpeq : p = 2 := by omega
-      subst hpeq
-      have hi0 := (hden.indices 0).entries 0 (by omega)
-      rw [hind0Eq] at hi0
-      cases hi0 with | bvar => rfl
-    have hlEq : level = Eq.block.level := by
+      have hi0 := (hden.indices 0).entries 0 (by simp)
+      cases hidx0 : indices 0 with
+      | snoc i0 t2 =>
+        cases i0 with
+        | nil =>
+          dsimp only at hi0
+          rw [hidx0] at hi0
+          simp only [Fin.val_zero, hind0Eq, Ctx.entry_snoc_self] at hi0
+          cases hi0 with | bvar =>
+          rfl
+        | snoc i1 _ =>
+          have := i1.le; omega
+    have hlEq : level = (Eq.block (ζ := ζ)).level := by
       obtain ⟨rl, hrl, heq⟩ := hden.level
       rw [hlev] at hrl
       cases hrl
       exact heq.symm
     have hcEq : ctors = Eq.block.ctors := by
       funext s c
-      have hs0 : s = 0 := Fin.ext (by omega)
-      have hc0 : c = 0 := Fin.ext (by omega)
-      subst hs0; subst hc0
+      have hs0 : s = 0 := Fin.ext (by have := s.isLt; simp at this; omega)
+      subst hs0
+      have hc0 : c = 0 := Fin.ext (by have := c.isLt; have := hι_nct 0; simp)
+      subst hc0
       cases hcs : ctors 0 0 with
       | mk ord rec tgt =>
         have hcd := hden.ctors 0 0
+        dsimp only at hcd
         rw [hcs] at hcd
         congr 1
         · funext f; exact f.elim0
         · funext f; exact f.elim0
         · funext i
-          have hi0 : i = 0 := Fin.ext (by omega)
+          have hi0 : i = 0 := Fin.ext (by have := i.isLt; have := hι_nind 0; simp)
           subst hi0
           have ht0 := hcd.targetIndices 0
-          rw [htgt0Eq] at ht0
-          cases ht0 with | bvar => rfl
+          simp only [Fin.val_zero, htgt0Eq] at ht0
+          generalize ht : tgt 0 = t at ht0 ⊢
+          cases ht0; rfl
     have haEq : auxSorts = Eq.block.auxSorts := by
       funext a; exact a.elim0
     simp [Eq.block, hpEq, hiEq, hlEq, hcEq, haEq]
@@ -229,7 +240,7 @@ def checkKTeleTypes (kE : KEnv) (ℓ fuel baseLen : Nat) (levelBound? : Option F
         | some lv => guard (kLevelLe ℓ (.imax u lv) lv)
         | none => pure ()
         let vty ← eval kE ℓ fuel tele[i] ρ
-        go (i + 1) (Val.neutral (.var depth vty) [] :: curVs)
+        go (i + 1) (Val.neutral (.var depth vty) List.nil :: curVs)
       | _ => none
     else some curVs
   termination_by tele.size - i
@@ -251,7 +262,7 @@ def checkKOrdFields (kE : KEnv) (kI : KInductive) (fuel : Nat) (requireSmall : B
       if requireSmall then
         guard (kLevelLe kI.nlevels (.imax kf.level kI.level) kI.level)
       let vty ← eval kE kI.nlevels fuel kf.type ρ
-      go (f + 1) (Val.neutral (.var depth vty) [] :: curVs)
+      go (f + 1) (Val.neutral (.var depth vty) List.nil :: curVs)
     else some curVs
   termination_by ords.size - f
   go 0 psVs
@@ -298,14 +309,14 @@ def buildAuxFieldTele (kE : KEnv) (kaux : KAuxSort) (c : Nat) : Option (Array KE
     let kf := kc.ordinary[f]
     let args := kaux.params.map (·.lift 0 f.val) ++
       Array.ofFn (fun q : Fin f.val => KExpr.bvar (f.val - 1 - q.val))
-    (kf.type.instLevels kaux.levels).substArr 0 args
+    kf.type.instSubst kaux.levels args 0
   let recTele := Array.ofFn fun r : Fin kc.recursive.size =>
     let krf := kc.recursive[r]
     let rfExpr := kRecFieldTypeExpr kaux.containerPos kIa kc.ordinary.size krf
     let shift := kc.ordinary.size + r.val
     let args := kaux.params.map (·.lift 0 shift) ++
       Array.ofFn (fun q : Fin kc.ordinary.size => KExpr.bvar (shift - 1 - q.val))
-    (rfExpr.instLevels kaux.levels).substArr 0 args
+    rfExpr.instSubst kaux.levels args 0
   pure (ordTele ++ recTele)
 
 /-- Wrap a codomain `body` in Π-binders from a telescope `tele`. -/
@@ -353,7 +364,7 @@ def checkOrdinaryInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) : Bool :=
     guard (kI.indices.size == kI.ctors.size)
     let fls := FLevel.params kI.nlevels
     -- (M1) params
-    let psVs ← checkKTeleTypes kE kI.nlevels fuel 0 none [] kI.params
+    let psVs ← checkKTeleTypes kE kI.nlevels fuel 0 none List.nil kI.params
     let nparams := kI.params.size
     -- (M2) indices
     allM kI.indices.size fun s => do
@@ -403,7 +414,7 @@ def checkGeneralInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) : Bool :=
     let selfPos := kE.size
     let nparams := kI.params.size
     -- (M1) params
-    let psVs ← checkKTeleTypes kE kI.nlevels fuel 0 none [] kI.params
+    let psVs ← checkKTeleTypes kE kI.nlevels fuel 0 none List.nil kI.params
     -- (M2) indices
     allM kI.indices.size fun s => do
       let idxTele ← kI.indices[s]?
@@ -412,7 +423,7 @@ def checkGeneralInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) : Bool :=
     -- (M6)–(M8) auxiliary sorts
     allM kI.auxSorts.size fun a => do
       let kaux ← kI.auxSorts[a]?
-      let some (.inductive kIa) := kE[kaux.containerPos]? | none
+      let some (.«inductive» kIa) := kE[kaux.containerPos]? | none
       let idxTeleA ← kIa.indices[kaux.sort]?
       let csA ← kIa.ctors[kaux.sort]?
       guard (kaux.nindices == idxTeleA.size)
@@ -465,7 +476,7 @@ def checkGeneralInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) : Bool :=
         let ordVs ← checkKOrdFields kE kI fuel false psVs kc.ordinary
         let nfields := kc.ordinary.size
         let ordDepth := nparams + nfields
-        let ordTele := kc.ordinary.map (·.type)
+        let ordTele := kc.ordinary.map KField.type
         -- (M5) target indices in `kE`
         let _ ← checkTeleM
           (infer kE kI.nlevels fuel ordDepth · (VEnv.mk fls ordVs))
@@ -482,15 +493,8 @@ def checkGeneralInductive (fuel : Nat) (kE : KEnv) (kI : KInductive) : Bool :=
           guard (noRecCheckTeleArgs kE kI kI.nlevels fuel (kI.params ++ ordTele ++ krf.tele) tLs tPs tIdxTele krf.indices)
           pure ()).isSome
 
-/-- Decidable consistency admission check for a nested inductive block (from
-`ideas/nested-inductive-consistency.md` conditions 2–5):
-- Condition 4 (stored-body universe bounds): every ordinary field and recursive binder telescope
-  satisfies `LevelOK` against the block's level (and container views satisfy stored-body bounds).
-- Condition 5 (relevance): `(M6)` holds at every constructor-bearing view (already checked by `checkGeneralInductive`).
-- Conditions 2–3 (strict positivity & fixed parameters/keys): the new head `selfPos` never occurs
-  in binder domains of recursive fields, index types, or to the left of an arrow in container
-  parameter expressions. -/
 mutual
+/-- Check that `pos` does not occur negatively (only strictly positively in container params). -/
 def kExprNoNegOcc (pos : Nat) : KExpr → Bool
   | .bvar _ | .sort _ | .const _ _ => true
   | .ind p _ _ ps is =>
@@ -537,14 +541,14 @@ def kExprNoOcc (pos : Nat) : KExpr → Bool
   | .letE t v b => kExprNoOcc pos t && kExprNoOcc pos v && kExprNoOcc pos b
 
 def kExprListNoNegOcc (pos : Nat) : List KExpr → Bool
-  | [] => true
+  | List.nil => true
   | x :: xs => kExprNoNegOcc pos x && kExprListNoNegOcc pos xs
 
 def kExprArrNoNegOcc (pos : Nat) (xs : Array KExpr) : Bool :=
   kExprListNoNegOcc pos xs.toList
 
 def kExprListNoOcc (pos : Nat) : List KExpr → Bool
-  | [] => true
+  | List.nil => true
   | x :: xs => kExprNoOcc pos x && kExprListNoOcc pos xs
 
 def kExprArrNoOcc (pos : Nat) (xs : Array KExpr) : Bool :=
@@ -552,38 +556,81 @@ def kExprArrNoOcc (pos : Nat) (xs : Array KExpr) : Bool :=
 end
 
 /-- Check the decidable consistency admission conditions of `ideas/nested-inductive-consistency.md`
-on a nested inductive block `kI` over `kE`. -/
+on a nested inductive block `kI` over `kE`:
+- Ordinary fields satisfy `LevelOK`; recursive binder telescopes and child keys do not mention `selfPos`.
+- Every auxiliary view satisfies relevance `(M6)` and stored-body universe bounds.
+- Every specialized container index telescope, non-IH ordinary field, container recursive binder
+  telescope, container output key (`targetIndices`), and IH binder/index telescope is `selfPos`-free
+  (ruling out `Neg`, `Cont`, `D`, `Stamp`, `Bad`, `Small/Big`, `PBox`, `Evil` while admitting
+  `Tree`/`List`, `VT`/`Vec`, `Rose`, `Phantom (T → Bool)`, and `AppBox (fun Y => Y) T`). -/
 def checkNestedConsistency (kE : KEnv) (kI : KInductive) : Bool :=
   let selfPos := kE.size
-  -- Ordinary fields satisfy stored-body universe bound `LevelOK`
   kI.ctors.all (fun cs =>
     cs.all fun kc =>
       kc.ordinary.all (fun kf => kLevelLe kI.nlevels (.imax kf.level kI.level) kI.level) &&
-      kc.recursive.all (fun krf => kExprArrNoOcc selfPos krf.indices)) &&
-  -- Auxiliary views: strictly positive parameter occurrences, fixed keys, stored-body bounds
+      kc.recursive.all (fun krf =>
+        kExprArrNoOcc selfPos krf.tele && kExprArrNoOcc selfPos krf.indices)) &&
   kI.auxSorts.all fun kaux =>
     match kE[kaux.containerPos]? with
-    | some (.inductive kIa) =>
-      kExprArrNoNegOcc selfPos kaux.params &&
+    | some (.«inductive» kIa) =>
+      let idxTeleOK :=
+        match kIa.indices[kaux.sort]? with
+        | some idxTele =>
+          (List.range idxTele.size).all fun i =>
+            let ty := (idxTele[i]?.getD default).instSubst kaux.levels
+              (kaux.params.map (·.lift 0 i) ++ Array.ofFn (fun q : Fin i => KExpr.bvar (i - 1 - q.val))) 0
+            kExprNoOcc selfPos ty
+        | none => false
+      let ctorsOK :=
+        match kIa.ctors[kaux.sort]? with
+        | some csA =>
+          kaux.ctors.size == csA.size &&
+          (List.range csA.size).all fun c =>
+            let kcA := csA[c]?.getD default
+            let kac := kaux.ctors[c]?.getD default
+            let ihSet := kac.ihFieldPos
+            -- Non-IH ordinary fields of container must not mention `selfPos`
+            let ordOK := (List.range kcA.ordinary.size).all fun f =>
+              if ihSet.contains f then true
+              else
+                let kf := kcA.ordinary[f]?.getD default
+                let args := kaux.params.map (·.lift 0 f) ++
+                  Array.ofFn (fun q : Fin f => KExpr.bvar (f - 1 - q.val))
+                kExprNoOcc selfPos (kf.type.instSubst kaux.levels args 0)
+            -- Container recursive binder telescopes must not mention `selfPos`
+            let recTeleOK := kcA.recursive.all fun krf =>
+              (List.range krf.tele.size).all fun j =>
+                let shift := kcA.ordinary.size + j
+                let args := kaux.params.map (·.lift 0 shift) ++
+                  Array.ofFn (fun q : Fin shift => KExpr.bvar (shift - 1 - q.val))
+                kExprNoOcc selfPos ((krf.tele[j]?.getD default).instSubst kaux.levels args 0)
+            -- Container target output keys must not mention `selfPos`
+            let tgtOK := kcA.targetIndices.all fun ti =>
+              let args := kaux.params.map (·.lift 0 kcA.ordinary.size) ++
+                Array.ofFn (fun q : Fin kcA.ordinary.size => KExpr.bvar (kcA.ordinary.size - 1 - q.val))
+              kExprNoOcc selfPos (ti.instSubst kaux.levels args 0)
+            ordOK && recTeleOK && tgtOK &&
+            kac.ihTele.all (kExprArrNoOcc selfPos) &&
+            kac.ihIndices.all (kExprArrNoOcc selfPos)
+        | none => false
+      idxTeleOK &&
       (kaux.ctors.isEmpty || kLevelLe kI.nlevels kI.level (.imax kI.level (kIa.level.inst kaux.levels))) &&
       (kLevelEq kI.nlevels kI.level .zero ||
         kLevelLe kI.nlevels (kIa.level.inst kaux.levels) kI.level) &&
-      kaux.ctors.all (fun kac =>
-        kac.ihTele.all (kExprArrNoOcc selfPos) &&
-        kac.ihIndices.all (kExprArrNoOcc selfPos))
+      ctorsOK
     | _ => false
 
 /-- Check and admit a single declaration `d : KDecl` into `kE : KEnv`. -/
 def checkDecl (fuel : Nat) (kE : KEnv) : KDecl → Option KEnv
-  | .axiom nlevels ty => do
-    let ρ := VEnv.mk (FLevel.params nlevels) []
+  | .«axiom» nlevels ty => do
+    let ρ := VEnv.mk (FLevel.params nlevels) List.nil
     let tTy ← infer kE nlevels fuel 0 ty ρ
     let wTy ← whnf kE nlevels fuel true 0 tTy
     match wTy with
-    | .sort _ => some (kE.push (.axiom nlevels ty))
+    | .sort _ => some (kE.push (.«axiom» nlevels ty))
     | _ => none
-  | .def nlevels ty val => do
-    let ρ := VEnv.mk (FLevel.params nlevels) []
+  | .«def» nlevels ty val => do
+    let ρ := VEnv.mk (FLevel.params nlevels) List.nil
     let tTy ← infer kE nlevels fuel 0 ty ρ
     let wTy ← whnf kE nlevels fuel true 0 tTy
     match wTy with
@@ -592,10 +639,10 @@ def checkDecl (fuel : Nat) (kE : KEnv) : KDecl → Option KEnv
       let tVal ← infer kE nlevels fuel 0 val ρ
       guard (conv kE nlevels fuel 0 tVal vTy)
       let height := kExprMaxHeight kE val + 1
-      some (kE.push (.def nlevels ty val height))
+      some (kE.push (.«def» nlevels ty val height))
     | _ => none
-  | .theorem nlevels ty val => do
-    let ρ := VEnv.mk (FLevel.params nlevels) []
+  | .«theorem» nlevels ty val => do
+    let ρ := VEnv.mk (FLevel.params nlevels) List.nil
     let tTy ← infer kE nlevels fuel 0 ty ρ
     let wTy ← whnf kE nlevels fuel true 0 tTy
     match wTy with
@@ -604,10 +651,10 @@ def checkDecl (fuel : Nat) (kE : KEnv) : KDecl → Option KEnv
       let vTy ← eval kE nlevels fuel ty ρ
       let tVal ← infer kE nlevels fuel 0 val ρ
       guard (conv kE nlevels fuel 0 tVal vTy)
-      some (kE.push (.opaque nlevels ty))
+      some (kE.push (.«opaque» nlevels ty))
     | _ => none
-  | .opaque nlevels ty val => do
-    let ρ := VEnv.mk (FLevel.params nlevels) []
+  | .«opaque» nlevels ty val => do
+    let ρ := VEnv.mk (FLevel.params nlevels) List.nil
     let tTy ← infer kE nlevels fuel 0 ty ρ
     let wTy ← whnf kE nlevels fuel true 0 tTy
     match wTy with
@@ -615,36 +662,36 @@ def checkDecl (fuel : Nat) (kE : KEnv) : KDecl → Option KEnv
       let vTy ← eval kE nlevels fuel ty ρ
       let tVal ← infer kE nlevels fuel 0 val ρ
       guard (conv kE nlevels fuel 0 tVal vTy)
-      some (kE.push (.opaque nlevels ty))
+      some (kE.push (.«opaque» nlevels ty))
     | _ => none
   | .quot eqPos => do
-    let some (.inductive kEq) := kE[eqPos]? | none
+    let some (.«inductive» kEq) := kE[eqPos]? | none
     guard (KEq.isEq kEq)
     some (kE.push (.quot eqPos))
-  | .inductive kI =>
+  | .«inductive» kI =>
     if kI.auxSorts.isEmpty && checkOrdinaryInductive fuel kE kI then
-      some (kE.push (.inductive kI))
+      some (kE.push (.«inductive» kI))
     else if checkGeneralInductive fuel kE kI && checkNestedConsistency kE kI then
-      some (kE.push (.inductive kI))
+      some (kE.push (.«inductive» kI))
     else
       none
 
 /-- Check a stream of declarations `ds : List KDecl` starting from `kE`. -/
 def checkDecls (fuel : Nat) (kE : KEnv) : List KDecl → Option KEnv
-  | [] => some kE
+  | List.nil => some kE
   | d :: ds => do
     let kE' ← checkDecl fuel kE d
     checkDecls fuel kE' ds
 
 /-- Check a stream of axiom-free ordinary (`SetSmall`) declarations, guaranteeing `Metalean.consistency`. -/
 def checkDeclSmall (fuel : Nat) (kE : KEnv) : KDecl → Option KEnv
-  | .axiom _ _ => none
-  | .inductive kI =>
-    if checkOrdinaryInductive fuel kE kI then some (kE.push (.inductive kI)) else none
+  | .«axiom» _ _ => none
+  | .«inductive» kI =>
+    if checkOrdinaryInductive fuel kE kI then some (kE.push (.«inductive» kI)) else none
   | d => checkDecl fuel kE d
 
 def checkDeclsSmall (fuel : Nat) (kE : KEnv) : List KDecl → Option KEnv
-  | [] => some kE
+  | List.nil => some kE
   | d :: ds => do
     let kE' ← checkDeclSmall fuel kE d
     checkDeclsSmall fuel kE' ds

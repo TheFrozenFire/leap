@@ -27,15 +27,15 @@ private theorem envTyped_id {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ 
   fun v => ⟨_, hΓ.var v⟩
 
 private theorem envRep_params_nil {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
-    EnvRep E (.nil : Ctx ζ ℓ 0 0) (VEnv.mk (FLevel.params ℓ) []) RawLevel.param Subst.id :=
+    EnvRep E (.nil : Ctx ζ ℓ 0 0) (VEnv.mk (FLevel.params ℓ) List.nil) RawLevel.param Subst.id :=
   .mk (by simp) (fun j => by simpa using FLevel.denotes_params j) rfl (fun _ hi => absurd hi (by omega))
 
 private theorem envRep_snoc_fresh {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ : Ctx ζ ℓ 0 n} {fls : Array FLevel} {vs : List Val}
     {rls : Fin ℓ → RawLevel ℓ} {vty : Val} {t : Expr ζ ℓ n}
     (hρ : EnvRep E Γ (VEnv.mk fls vs) rls Subst.id)
-    (ht : Val.Rep E Γ vty t) :
-    EnvRep E (Γ.snoc t) (VEnv.mk fls (Val.neutral (.var n vty) [] :: vs)) rls Subst.id := by
+    (ht : Val.Rep E Γ vty t) (htTy : E[Γ] ⊢ t typ) :
+    EnvRep E (Γ.snoc t) (VEnv.mk fls (Val.neutral (.var n vty) List.nil :: vs)) rls Subst.id := by
   cases hρ with | mk hls hdls hvs hdvs =>
   refine .mk hls hdls (by simp [hvs]) fun idx hidx => ?_
   cases idx with
@@ -43,15 +43,20 @@ private theorem envRep_snoc_fresh {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     simp only [List.getElem_cons_zero]
     have hfin : (⟨n + 1 - 1 - 0, by omega⟩ : Var (n + 1)) = Fin.last n := Fin.ext (by simp)
     rw [hfin]
-    exact .neutral (sp' := []) (.var (Nat.lt_succ_self n) (by simpa [Ctx.get] using ht.wk t))
+    obtain ⟨u, htu⟩ := htTy
+    have htwk : E[Γ.snoc t] ⊢ t.wk : .sort u := by
+      simpa [Expr.wk, Expr.wkFrom, Expr.rename] using htu.wk t
+    exact .neutral (sp' := List.nil)
+      (.var (Nat.lt_succ_self n) (ht.wk t) (.ofDefEq (by simpa [Ctx.get] using htwk)))
       rfl (fun _ hi => absurd hi (by simp))
   | succ k =>
     simp only [List.getElem_cons_succ]
     have hk : k < n := by omega
     have hprev := (hdvs k hk).wk t
-    have hfin : (⟨n + 1 - 1 - (k + 1), by omega⟩ : Var (n + 1)) = (⟨n - 1 - k, by omega⟩ : Var n).castSucc :=
-      Fin.ext (by simp; omega)
-    simpa [Subst.id, Expr.wk, hfin] using hprev
+    have hlt : n - 1 - k < n := by omega
+    have hpos : 0 < n := by omega
+    have hidxEq : n - 1 - k = n - (k + 1) := by omega
+    simpa [Subst.id, Expr.wk, Expr.wkFrom, Ren.wkFrom, Expr.rename, hlt, hpos, hidxEq] using hprev
 
 private theorem envRep_wkN_params {ζ : Sigs} {E : Env ζ} {ℓ a b : Nat}
     {Γ : Ctx ζ ℓ 0 a} {Δ : Ctx ζ ℓ a b} {fls : Array FLevel} {psVs : List Val}
@@ -62,19 +67,43 @@ private theorem envRep_wkN_params {ζ : Sigs} {E : Env ζ} {ℓ a b : Nat}
   | nil =>
     cases hρ with | mk h1 h2 h3 h4 =>
     exact .mk h1 h2 h3 fun idx hidx => by simpa [Subst.id] using h4 idx hidx
-  | snoc Δ t ih =>
+  | @snoc c Δ t ih =>
     cases ih with | mk h1 h2 h3 h4 =>
+    have hle := Δ.le
     exact .mk h1 h2 h3 fun idx hidx => by
       have h := (h4 idx hidx).wk t
-      simpa [Expr.wk] using h
+      have hlt : a - 1 - idx < c := by omega
+      simpa [Expr.wk, Expr.wkFrom, Ren.wkFrom, Expr.rename, hlt] using h
 
 private theorem level_param_inst_eq {ℓ : Nat} :
     (fun j : Fin ℓ => (⟦RawLevel.param j⟧ : Level ℓ)) = Level.param := by
   funext j; rfl
 
+private theorem expr_instL_param_eq {ζ : Sigs} {ℓ n : Nat} (e : Expr ζ ℓ n) :
+    e.instL (fun j => (⟦RawLevel.param j⟧ : Level ℓ)) = e := by
+  rw [level_param_inst_eq]
+  change e{(Level.param : Param ℓ → Level ℓ)} = e
+  exact Expr.instL_param e
+
 private theorem expr_instL_param_subst_id {ζ : Sigs} {ℓ n : Nat} (e : Expr ζ ℓ n) :
     (e.instL fun j => (⟦RawLevel.param j⟧ : Level ℓ)).subst Subst.id = e := by
-  rw [level_param_inst_eq, Expr.instL_param, Expr.subst_id]
+  rw [expr_instL_param_eq, Expr.subst_id]
+
+private theorem TypeEq.wk' {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
+    (t : Expr ζ ℓ n) {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ] ⊢ t₁ ≡ t₂ typ) :
+    E[Γ.snoc t] ⊢ t₁.wk ≡ t₂.wk typ := by
+  induction h using Relation.TransGen.trans_induction_on with
+  | single d =>
+    obtain ⟨u, d⟩ := d
+    exact .ofDefEq (by simpa [Expr.wk, Expr.wkFrom, Expr.rename] using d.wk t)
+  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
+
+private theorem TypeEq.map_ctx {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}
+    (h12 : ∀ {e₁ e₂ t}, E[Γ₁] ⊢ e₁ ≡ e₂ : t → E[Γ₂] ⊢ e₁ ≡ e₂ : t)
+    {t₁ t₂ : Expr ζ ℓ n} (h : E[Γ₁] ⊢ t₁ ≡ t₂ typ) : E[Γ₂] ⊢ t₁ ≡ t₂ typ := by
+  induction h using Relation.TransGen.trans_induction_on with
+  | single d => obtain ⟨u, d⟩ := d; exact .ofDefEq (h12 d)
+  | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
 
 /-! ### Entrywise convertible contexts (`CtxConv`) -/
 
@@ -103,8 +132,8 @@ private theorem CtxConv.get_eq {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ�
   | snoc hprev ht ih =>
     intro v
     cases v using Fin.lastCases with
-    | last => exact ht.wk _
-    | cast w => exact (ih w).wk _
+    | last => simpa [Ctx.get] using TypeEq.wk' _ ht
+    | cast w => simpa [Ctx.get, Nat.ne_of_lt w.isLt] using TypeEq.wk' _ (ih w)
 
 private theorem CtxConv.transport_and_symm {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}
     (h : CtxConv E Γ₁ Γ₂) :
@@ -116,10 +145,7 @@ private theorem CtxConv.transport_and_symm {ζ : Sigs} {E : Env ζ} {ℓ n : Nat
   | nil => exact ⟨id, id, id, id⟩
   | @snoc n Γ₁ Γ₂ t₁ t₂ hprev ht ih =>
     obtain ⟨h12, h21, hwf12, hwf21⟩ := ih
-    have ht_in_2 : E[Γ₂] ⊢ t₁ ≡ t₂ typ := by
-      induction ht using Relation.TransGen.trans_induction_on with
-      | single h => obtain ⟨u, h⟩ := h; exact .ofDefEq (h12 h)
-      | trans _ _ ih₁ ih₂ => exact ih₁.trans ih₂
+    have ht_in_2 : E[Γ₂] ⊢ t₁ ≡ t₂ typ := TypeEq.map_ctx h12 ht
     have hwf_snoc12 : E[Γ₁.snoc t₁] ⊢ ok → E[Γ₂.snoc t₂] ⊢ ok := by
       intro hok
       cases hok with | snoc hok1 _ =>
@@ -131,24 +157,32 @@ private theorem CtxConv.transport_and_symm {ζ : Sigs} {E : Env ζ} {ℓ n : Nat
     have h12_snoc : ∀ {e₁ e₂ t}, E[Γ₁.snoc t₁] ⊢ e₁ ≡ e₂ : t → E[Γ₂.snoc t₂] ⊢ e₁ ≡ e₂ : t := by
       intro e₁ e₂ t hd
       have h1 : E[Γ₁.snoc t₂] ⊢ e₁ ≡ e₂ : t := Defeq.snocConvTy ht hd
-      -- Now transport `Γ₁.snoc t₂` to `Γ₂.snoc t₂` by `Subst.id`
       have hsub : E[Γ₂.snoc t₂] ⊢ (Subst.id : Subst ζ ℓ (n + 1) (n + 1)) ⊣ Γ₁.snoc t₂ := by
         intro v
         cases v using Fin.lastCases with
         | last =>
           have ⟨u, ht₂⟩ := ht_in_2.right
-          have hvar : E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : t₂.wk := Defeq.var (ht₂.wk t₂)
-          simpa [Subst.id, Expr.subst_id, Ctx.get] using hvar
+          have htwk : E[Γ₂.snoc t₂] ⊢ t₂.wk : .sort u := by
+            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₂.wk t₂
+          have hvar : E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : t₂.wk := by
+            simpa [Ctx.get] using Defeq.var (Γ := Γ₂.snoc t₂) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
+          change E[Γ₂.snoc t₂] ⊢ .var (Fin.last n) : ((Γ₁.snoc t₂).get (Fin.last n)).subst Subst.id
+          rw [Expr.subst_id]
+          simpa [Ctx.get] using hvar
         | cast w =>
+          have hne : w.val ≠ n := Nat.ne_of_lt w.isLt
           have hget : E[Γ₁] ⊢ Γ₁.get w ≡ Γ₂.get w typ := hprev.get_eq w
-          have hget2 : E[Γ₂] ⊢ Γ₁.get w ≡ Γ₂.get w typ := by
-            induction hget using Relation.TransGen.trans_induction_on with
-            | single d => obtain ⟨u, d⟩ := d; exact .ofDefEq (h12 d)
-            | trans _ _ a b => exact a.trans b
+          have hget2 : E[Γ₂] ⊢ Γ₁.get w ≡ Γ₂.get w typ := TypeEq.map_ctx h12 hget
           have ⟨u, hw2⟩ := hget2.right
-          have hvar : E[Γ₂.snoc t₂] ⊢ .var w.castSucc : (Γ₂.get w).wk := Defeq.var (hw2.wk t₂)
-          have hconv : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk ≡ (Γ₁.get w).wk typ := (hget2.symm).wk t₂
-          simpa [Subst.id, Expr.subst_id, Ctx.get] using hconv.conv hvar
+          have hw2wk : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk : .sort u := by
+            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw2.wk t₂
+          have hvar : E[Γ₂.snoc t₂] ⊢ .var w.castSucc : (Γ₂.get w).wk := by
+            have h0 := Defeq.var (Γ := Γ₂.snoc t₂) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw2wk)
+            simpa [Ctx.get, hne] using h0
+          have hconv : E[Γ₂.snoc t₂] ⊢ (Γ₂.get w).wk ≡ (Γ₁.get w).wk typ := TypeEq.wk' t₂ hget2.symm
+          change E[Γ₂.snoc t₂] ⊢ .var w.castSucc : ((Γ₁.snoc t₂).get w.castSucc).subst Subst.id
+          rw [Expr.subst_id]
+          simpa [Ctx.get, hne] using hconv.conv hvar
       simpa [Expr.subst_id] using h1.substitution hsub
     have h21_snoc : ∀ {e₁ e₂ t}, E[Γ₂.snoc t₂] ⊢ e₁ ≡ e₂ : t → E[Γ₁.snoc t₁] ⊢ e₁ ≡ e₂ : t := by
       intro e₁ e₂ t hd
@@ -158,14 +192,26 @@ private theorem CtxConv.transport_and_symm {ζ : Sigs} {E : Env ζ} {ℓ n : Nat
         cases v using Fin.lastCases with
         | last =>
           have ⟨u, ht₁⟩ := ht.left
-          have hvar : E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : t₁.wk := Defeq.var (ht₁.wk t₁)
-          simpa [Subst.id, Expr.subst_id, Ctx.get] using hvar
+          have htwk : E[Γ₁.snoc t₁] ⊢ t₁.wk : .sort u := by
+            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using ht₁.wk t₁
+          have hvar : E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : t₁.wk := by
+            simpa [Ctx.get] using Defeq.var (Γ := Γ₁.snoc t₁) (v := Fin.last n) (by simpa [Ctx.get] using htwk)
+          change E[Γ₁.snoc t₁] ⊢ .var (Fin.last n) : ((Γ₂.snoc t₁).get (Fin.last n)).subst Subst.id
+          rw [Expr.subst_id]
+          simpa [Ctx.get] using hvar
         | cast w =>
+          have hne : w.val ≠ n := Nat.ne_of_lt w.isLt
           have hget : E[Γ₁] ⊢ Γ₁.get w ≡ Γ₂.get w typ := hprev.get_eq w
           have ⟨u, hw1⟩ := hget.left
-          have hvar : E[Γ₁.snoc t₁] ⊢ .var w.castSucc : (Γ₁.get w).wk := Defeq.var (hw1.wk t₁)
-          have hconv : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk ≡ (Γ₂.get w).wk typ := hget.wk t₁
-          simpa [Subst.id, Expr.subst_id, Ctx.get] using hconv.conv hvar
+          have hw1wk : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk : .sort u := by
+            simpa [Expr.wk, Expr.wkFrom, Expr.rename] using hw1.wk t₁
+          have hvar : E[Γ₁.snoc t₁] ⊢ .var w.castSucc : (Γ₁.get w).wk := by
+            have h0 := Defeq.var (Γ := Γ₁.snoc t₁) (v := w.castSucc) (by simpa [Ctx.get, hne] using hw1wk)
+            simpa [Ctx.get, hne] using h0
+          have hconv : E[Γ₁.snoc t₁] ⊢ (Γ₁.get w).wk ≡ (Γ₂.get w).wk typ := TypeEq.wk' t₁ hget
+          change E[Γ₁.snoc t₁] ⊢ .var w.castSucc : ((Γ₂.snoc t₁).get w.castSucc).subst Subst.id
+          rw [Expr.subst_id]
+          simpa [Ctx.get, hne] using hconv.conv hvar
       simpa [Expr.subst_id] using h1.substitution hsub
     exact ⟨h12_snoc, h21_snoc, hwf_snoc12, hwf_snoc21⟩
 
@@ -222,7 +268,10 @@ private theorem checkKTeleTypes_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
       simp only [Nat.lt_irrefl, ↓reduceDIte, Option.some.injEq] at hcall
       subst hcall
       have hex : tele.extract 0 tele.size = tele := by
-        apply Array.ext; · simp; · intro j _ _; simp
+        apply Array.ext
+        · simp
+        · intro j _ _
+          simp
       rw [hex] at hΔs
       exact ⟨Δs, Δv, hΔs, hwfs, hΓs, hΓv, hcv, hρ₀⟩
     | succ d ih =>
@@ -242,14 +291,15 @@ private theorem checkKTeleTypes_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
           | sort u =>
             obtain ⟨t', T', hdt', htyRep, ht'Ty⟩ := infer_sound hE hkE hΓv hρ₀ (envTyped_id hΓv) hinf
             rw [expr_instL_param_subst_id] at ht'Ty
-            obtain ⟨rT, hrT, hdefT⟩ := whnf_sound hE hkE hΓv htyRep hwty
-            cases hrT with | sort hru =>
             have ⟨_, hTsort⟩ := ht'Ty.regular
-            have htSort_v : E[Γ_val ++ Δv] ⊢ t' : .sort ⟦_⟧ :=
+            obtain ⟨rT, hrT, hdefT⟩ := whnf_sound hE hkE hΓv htyRep ⟨_, hTsort⟩ hwty
+            cases hrT with | sort hru =>
+            rename_i rlu
+            have htSort_v : E[Γ_val ++ Δv] ⊢ t' : .sort ⟦rlu⟧ :=
               (TypeEq.ofDefEq (hdefT _ hTsort)).conv ht'Ty
-            have htSort_s : E[Γ_syn ++ Δs] ⊢ t' : .sort ⟦_⟧ := hcv.toLeft htSort_v
+            have htSort_s : E[Γ_syn ++ Δs] ⊢ t' : .sort ⟦rlu⟧ := hcv.toLeft htSort_v
             have hbound : ∀ lv (rlv : RawLevel ℓ), levelBound? = some lv → FLevel.Denotes lv rlv →
-                Level.imax ⟦_⟧ ⟦rlv⟧ ≤ ⟦rlv⟧ := by
+                Level.imax ⟦rlu⟧ ⟦rlv⟧ ≤ ⟦rlv⟧ := by
               intro lv rlv hlv hrlv
               rw [hlv] at hcall
               simp only [guard, pure] at hcall
@@ -258,7 +308,7 @@ private theorem checkKTeleTypes_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
               exact kLevelLe_sound hle (.imax hru hrlv) hrlv
             have hcall' : (eval kE ℓ fuel tele[i] (VEnv.mk (FLevel.params ℓ) curVs)).bind
                 (fun vty => checkKTeleTypes.go kE ℓ fuel n levelBound? tele (i + 1)
-                  (Val.neutral (.var (n + i) vty) [] :: curVs)) = some outVs := by
+                  (Val.neutral (.var (n + i) vty) List.nil :: curVs)) = some outVs := by
               cases hlb : levelBound? with
               | none => rw [hlb] at hcall; simpa using hcall
               | some lv =>
@@ -276,27 +326,26 @@ private theorem checkKTeleTypes_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
               have hrt'Eq_s : E[Γ_syn ++ Δs] ⊢ t' ≡ rt' : .sort _ := hcv.toLeft hrt'Eq_v
               have hextr : tele.extract 0 (i + 1) = (tele.extract 0 i).push tele[i] := by
                 apply Array.ext
-                · simp [Array.size_extract]; omega
+                · simp [Array.size_extract]
                 · intro j hj₁ hj₂
                   simp only [Array.size_extract] at hj₁
                   by_cases hj : j < i
                   · rw [Array.getElem_push_lt (by simp [Array.size_extract]; omega)]
                     simp [Array.getElem_extract]
                   · have hjeq : j = i := by omega
-                    subst hjeq
-                    have hsz : (tele.extract 0 i).size = i := by simp [Array.size_extract]; omega
-                    rw [show ((tele.extract 0 i).push tele[i])[i]'hj₂ = tele[i] by
-                      simpa [hsz] using Array.getElem_push_eq (xs := tele.extract 0 i) (x := tele[i])]
+                    subst j
+                    have hpush : ((tele.extract 0 i).push tele[i])[i]'hj₂ = tele[i] := by simp
+                    rw [hpush]
                     simp [Array.getElem_extract]
               exact ih (i + 1) (by omega) (by omega)
-                (Val.neutral (.var (n + i) vty) [] :: curVs)
+                (Val.neutral (.var (n + i) vty) List.nil :: curVs)
                 (Δs.snoc t') (Δv.snoc rt')
                 (by rw [hextr]; exact hΔs.snoc hdt')
                 (.snoc hwfs ⟨_, hbound, htSort_s⟩)
                 (.snoc hΓs ⟨_, htSort_s⟩)
                 (.snoc hΓv ⟨_, hrt'Eq_v.right⟩)
                 (.snoc hcv (.ofDefEq hrt'Eq_s))
-                (envRep_snoc_fresh hρ₀ hrt'Rep)
+                (envRep_snoc_fresh hρ₀ hrt'Rep ⟨_, hrt'Eq_v.right⟩)
                 hcall'
           | _ => cases hcall
   exact hgo 0 (Nat.zero_le _) vs .nil .nil ⟨by simp, fun _ hj => by omega⟩ .nil hΓ_syn hΓ_val hconv0 hρ h
@@ -306,13 +355,13 @@ private theorem checkKTeleTypes_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
 theorem checkDecl_axiom_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : Nat}
     {kE₀ kE₁ : KEnv} {ty : KExpr}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀)
-    (h : checkDecl fuel kE₀ (.axiom nlevels ty) = some kE₁) :
+    (h : checkDecl fuel kE₀ (.«axiom» nlevels ty) = some kE₁) :
     ∃ (ty' : Expr ζ₀ nlevels 0),
-      EntryWF E₀ (.axiom ty') ∧
-      EnvWF (E₀.snoc (.axiom ty')) ∧
-      KEnv.Denotes kE₁ (E₀.snoc (.axiom ty')) := by
+      EntryWF E₀ (.«axiom» ty') ∧
+      EnvWF (E₀.snoc (.«axiom» ty')) ∧
+      KEnv.Denotes kE₁ (E₀.snoc (.«axiom» ty')) := by
   simp only [checkDecl, Bind.bind] at h
-  cases hinf : infer kE₀ nlevels fuel 0 ty (VEnv.mk (FLevel.params nlevels) []) with
+  cases hinf : infer kE₀ nlevels fuel 0 ty (VEnv.mk (FLevel.params nlevels) List.nil) with
   | none => rw [hinf] at h; cases h
   | some tTy =>
     rw [hinf, Option.bind_some] at h
@@ -327,27 +376,27 @@ theorem checkDecl_axiom_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : 
         obtain ⟨ty', T', hdty', htTyRep, hty'Ty⟩ :=
           infer_sound hE₀ hkE₀ .nil envRep_params_nil (envTyped_id .nil) hinf
         rw [expr_instL_param_subst_id] at hty'Ty
-        obtain ⟨rT, hrT, hdefT⟩ := whnf_sound hE₀ hkE₀ .nil htTyRep hw
-        cases hrT with | sort hru =>
         have ⟨_, hTsort⟩ := hty'Ty.regular
+        obtain ⟨rT, hrT, hdefT⟩ := whnf_sound hE₀ hkE₀ .nil htTyRep ⟨_, hTsort⟩ hw
+        cases hrT with | sort hru =>
         have htySort : E₀[.nil] ⊢ ty' : .sort _ := (TypeEq.ofDefEq (hdefT _ hTsort)).conv hty'Ty
-        have hent : EntryWF E₀ (.axiom ty') := .axiom ⟨_, htySort⟩
+        have hent : EntryWF E₀ (.«axiom» ty') := .«axiom» ⟨_, htySort⟩
         refine ⟨ty', hent, .snoc hE₀ hent, hkE₀.snoc ?_⟩
-        have hlu : (ζ₀.snoc (.const .axiom nlevels)).lookup kE₀.size = some ⟨.const .axiom nlevels, .here⟩ := by
+        have hlu : (ζ₀.snoc (.const .«axiom» nlevels)).lookup kE₀.size = some ⟨.const .«axiom» nlevels, .here⟩ := by
           rw [hkE₀.size]; exact sigs_lookup_snoc_self ζ₀ _
-        exact .axiom hlu (by simpa [Env.get, Entry.constType] using hdty'.map (.step .refl))
+        exact .«axiom» hlu (by simpa [Env.get, Entry.constType, Entry.map, Env.Prefix.sigs] using hdty'.map (.step .refl))
       | _ => cases h
 
 theorem checkDecl_def_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : Nat}
     {kE₀ kE₁ : KEnv} {ty val : KExpr}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀)
-    (h : checkDecl fuel kE₀ (.def nlevels ty val) = some kE₁) :
+    (h : checkDecl fuel kE₀ (.«def» nlevels ty val) = some kE₁) :
     ∃ (ty' val' : Expr ζ₀ nlevels 0),
-      EntryWF E₀ (.def ty' val') ∧
-      EnvWF (E₀.snoc (.def ty' val')) ∧
-      KEnv.Denotes kE₁ (E₀.snoc (.def ty' val')) := by
+      EntryWF E₀ (.«def» ty' val') ∧
+      EnvWF (E₀.snoc (.«def» ty' val')) ∧
+      KEnv.Denotes kE₁ (E₀.snoc (.«def» ty' val')) := by
   simp only [checkDecl, Bind.bind] at h
-  cases hinfT : infer kE₀ nlevels fuel 0 ty (VEnv.mk (FLevel.params nlevels) []) with
+  cases hinfT : infer kE₀ nlevels fuel 0 ty (VEnv.mk (FLevel.params nlevels) List.nil) with
   | none => rw [hinfT] at h; cases h
   | some tTy =>
     rw [hinfT, Option.bind_some] at h
@@ -357,11 +406,11 @@ theorem checkDecl_def_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : Na
       rw [hw, Option.bind_some] at h
       cases wTy with
       | sort u =>
-        cases hev : eval kE₀ nlevels fuel ty (VEnv.mk (FLevel.params nlevels) []) with
+        cases hev : eval kE₀ nlevels fuel ty (VEnv.mk (FLevel.params nlevels) List.nil) with
         | none => rw [hev] at h; cases h
         | some vTy =>
           rw [hev, Option.bind_some] at h
-          cases hinfV : infer kE₀ nlevels fuel 0 val (VEnv.mk (FLevel.params nlevels) []) with
+          cases hinfV : infer kE₀ nlevels fuel 0 val (VEnv.mk (FLevel.params nlevels) List.nil) with
           | none => rw [hinfV] at h; cases h
           | some tVal =>
             rw [hinfV, Option.bind_some] at h
@@ -371,9 +420,9 @@ theorem checkDecl_def_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : Na
               obtain ⟨ty', T', hdty', htTyRep, hty'Ty⟩ :=
                 infer_sound hE₀ hkE₀ .nil envRep_params_nil (envTyped_id .nil) hinfT
               rw [expr_instL_param_subst_id] at hty'Ty
-              obtain ⟨rT, hrT, hdefT⟩ := whnf_sound hE₀ hkE₀ .nil htTyRep hw
-              cases hrT with | sort hru =>
               have ⟨_, hTsort⟩ := hty'Ty.regular
+              obtain ⟨rT, hrT, hdefT⟩ := whnf_sound hE₀ hkE₀ .nil htTyRep ⟨_, hTsort⟩ hw
+              cases hrT with | sort hru =>
               have htySort : E₀[.nil] ⊢ ty' : .sort _ := (TypeEq.ofDefEq (hdefT _ hTsort)).conv hty'Ty
               obtain ⟨rTy, hrTyRep, hdefTy⟩ := eval_sound hE₀ hkE₀ .nil hdty' envRep_params_nil hev
               rw [expr_instL_param_subst_id] at hdefTy
@@ -385,26 +434,26 @@ theorem checkDecl_def_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : Na
               have hconv := conv_sound hE₀ hkE₀ .nil htValRep hrTyRep hTValSort htyEq.right hc
               have hvalTy : E₀[.nil] ⊢ val' : ty' :=
                 ((TypeEq.ofDefEq hconv).trans (TypeEq.ofDefEq htyEq.symm)).conv hval'Ty
-              have hent : EntryWF E₀ (.def ty' val') := .def ⟨_, htySort⟩ hvalTy
+              have hent : EntryWF E₀ (.«def» ty' val') := .«def» ⟨_, htySort⟩ hvalTy
               refine ⟨ty', val', hent, .snoc hE₀ hent, hkE₀.snoc ?_⟩
-              have hlu : (ζ₀.snoc (.const .def nlevels)).lookup kE₀.size = some ⟨.const .def nlevels, .here⟩ := by
+              have hlu : (ζ₀.snoc (.const .«def» nlevels)).lookup kE₀.size = some ⟨.const .«def» nlevels, .here⟩ := by
                 rw [hkE₀.size]; exact sigs_lookup_snoc_self ζ₀ _
-              exact .def hlu
-                (by simpa [Env.get, Entry.constType] using hdty'.map (.step .refl))
-                (by simpa [Env.get, Entry.defValue] using hdval'.map (.step .refl))
+              exact .«def» hlu
+                (by simpa [Env.get, Entry.constType, Entry.map, Env.Prefix.sigs] using hdty'.map (.step .refl))
+                (by simpa [Env.get, Entry.defValue, Entry.map, Env.Prefix.sigs] using hdval'.map (.step .refl))
             · simp only [Bool.not_eq_true] at hc; simp [hc, guard] at h
       | _ => cases h
 
 theorem checkDecl_theorem_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : Nat}
     {kE₀ kE₁ : KEnv} {ty val : KExpr}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀)
-    (h : checkDecl fuel kE₀ (.theorem nlevels ty val) = some kE₁) :
+    (h : checkDecl fuel kE₀ (.«theorem» nlevels ty val) = some kE₁) :
     ∃ (ty' : Expr ζ₀ nlevels 0),
-      EntryWF E₀ (.opaque ty') ∧
-      EnvWF (E₀.snoc (.opaque ty')) ∧
-      KEnv.Denotes kE₁ (E₀.snoc (.opaque ty')) := by
+      EntryWF E₀ (.«opaque» ty') ∧
+      EnvWF (E₀.snoc (.«opaque» ty')) ∧
+      KEnv.Denotes kE₁ (E₀.snoc (.«opaque» ty')) := by
   simp only [checkDecl, Bind.bind] at h
-  cases hinfT : infer kE₀ nlevels fuel 0 ty (VEnv.mk (FLevel.params nlevels) []) with
+  cases hinfT : infer kE₀ nlevels fuel 0 ty (VEnv.mk (FLevel.params nlevels) List.nil) with
   | none => rw [hinfT] at h; cases h
   | some tTy =>
     rw [hinfT, Option.bind_some] at h
@@ -416,23 +465,23 @@ theorem checkDecl_theorem_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels 
       | sort u =>
         by_cases hz : kLevelEq nlevels u .zero = true
         · simp only [hz, guard, pure, ↓reduceIte, Option.bind_some] at h
-          cases hev : eval kE₀ nlevels fuel ty (VEnv.mk (FLevel.params nlevels) []) with
+          cases hev : eval kE₀ nlevels fuel ty (VEnv.mk (FLevel.params nlevels) List.nil) with
           | none => rw [hev] at h; cases h
           | some vTy =>
             rw [hev, Option.bind_some] at h
-            cases hinfV : infer kE₀ nlevels fuel 0 val (VEnv.mk (FLevel.params nlevels) []) with
+            cases hinfV : infer kE₀ nlevels fuel 0 val (VEnv.mk (FLevel.params nlevels) List.nil) with
             | none => rw [hinfV] at h; cases h
             | some tVal =>
               rw [hinfV, Option.bind_some] at h
               by_cases hc : conv kE₀ nlevels fuel 0 tVal vTy = true
-              · simp only [hc, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq] at h
+              · simp only [hc, ↓reduceIte, Option.bind_some, Option.some.injEq] at h
                 subst h
                 obtain ⟨ty', T', hdty', htTyRep, hty'Ty⟩ :=
                   infer_sound hE₀ hkE₀ .nil envRep_params_nil (envTyped_id .nil) hinfT
                 rw [expr_instL_param_subst_id] at hty'Ty
-                obtain ⟨rT, hrT, hdefT⟩ := whnf_sound hE₀ hkE₀ .nil htTyRep hw
-                cases hrT with | sort hru =>
                 have ⟨_, hTsort⟩ := hty'Ty.regular
+                obtain ⟨rT, hrT, hdefT⟩ := whnf_sound hE₀ hkE₀ .nil htTyRep ⟨_, hTsort⟩ hw
+                cases hrT with | sort hru =>
                 have htySort : E₀[.nil] ⊢ ty' : .sort _ := (TypeEq.ofDefEq (hdefT _ hTsort)).conv hty'Ty
                 obtain ⟨rTy, hrTyRep, hdefTy⟩ := eval_sound hE₀ hkE₀ .nil hdty' envRep_params_nil hev
                 rw [expr_instL_param_subst_id] at hdefTy
@@ -444,25 +493,25 @@ theorem checkDecl_theorem_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels 
                 have hconv := conv_sound hE₀ hkE₀ .nil htValRep hrTyRep hTValSort htyEq.right hc
                 have hvalTy : E₀[.nil] ⊢ val' : ty' :=
                   ((TypeEq.ofDefEq hconv).trans (TypeEq.ofDefEq htyEq.symm)).conv hval'Ty
-                have hent : EntryWF E₀ (.opaque ty') := .opaque hvalTy ⟨_, htySort⟩
+                have hent : EntryWF E₀ (.«opaque» ty') := .«opaque» hvalTy ⟨_, htySort⟩
                 refine ⟨ty', hent, .snoc hE₀ hent, hkE₀.snoc ?_⟩
-                have hlu : (ζ₀.snoc (.const .opaque nlevels)).lookup kE₀.size = some ⟨.const .opaque nlevels, .here⟩ := by
+                have hlu : (ζ₀.snoc (.const .«opaque» nlevels)).lookup kE₀.size = some ⟨.const .«opaque» nlevels, .here⟩ := by
                   rw [hkE₀.size]; exact sigs_lookup_snoc_self ζ₀ _
-                exact .opaque hlu (by simpa [Env.get, Entry.constType] using hdty'.map (.step .refl))
-              · simp only [Bool.not_eq_true] at hc; simp [hc, guard] at h
+                exact .«opaque» hlu (by simpa [Env.get, Entry.constType, Entry.map, Env.Prefix.sigs] using hdty'.map (.step .refl))
+              · simp only [Bool.not_eq_true] at hc; simp [hc] at h
         · simp only [Bool.not_eq_true] at hz; simp [hz, guard] at h
       | _ => cases h
 
 theorem checkDecl_opaque_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : Nat}
     {kE₀ kE₁ : KEnv} {ty val : KExpr}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀)
-    (h : checkDecl fuel kE₀ (.opaque nlevels ty val) = some kE₁) :
+    (h : checkDecl fuel kE₀ (.«opaque» nlevels ty val) = some kE₁) :
     ∃ (ty' : Expr ζ₀ nlevels 0),
-      EntryWF E₀ (.opaque ty') ∧
-      EnvWF (E₀.snoc (.opaque ty')) ∧
-      KEnv.Denotes kE₁ (E₀.snoc (.opaque ty')) := by
+      EntryWF E₀ (.«opaque» ty') ∧
+      EnvWF (E₀.snoc (.«opaque» ty')) ∧
+      KEnv.Denotes kE₁ (E₀.snoc (.«opaque» ty')) := by
   simp only [checkDecl, Bind.bind] at h
-  cases hinfT : infer kE₀ nlevels fuel 0 ty (VEnv.mk (FLevel.params nlevels) []) with
+  cases hinfT : infer kE₀ nlevels fuel 0 ty (VEnv.mk (FLevel.params nlevels) List.nil) with
   | none => rw [hinfT] at h; cases h
   | some tTy =>
     rw [hinfT, Option.bind_some] at h
@@ -472,11 +521,11 @@ theorem checkDecl_opaque_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels :
       rw [hw, Option.bind_some] at h
       cases wTy with
       | sort u =>
-        cases hev : eval kE₀ nlevels fuel ty (VEnv.mk (FLevel.params nlevels) []) with
+        cases hev : eval kE₀ nlevels fuel ty (VEnv.mk (FLevel.params nlevels) List.nil) with
         | none => rw [hev] at h; cases h
         | some vTy =>
           rw [hev, Option.bind_some] at h
-          cases hinfV : infer kE₀ nlevels fuel 0 val (VEnv.mk (FLevel.params nlevels) []) with
+          cases hinfV : infer kE₀ nlevels fuel 0 val (VEnv.mk (FLevel.params nlevels) List.nil) with
           | none => rw [hinfV] at h; cases h
           | some tVal =>
             rw [hinfV, Option.bind_some] at h
@@ -486,9 +535,9 @@ theorem checkDecl_opaque_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels :
               obtain ⟨ty', T', hdty', htTyRep, hty'Ty⟩ :=
                 infer_sound hE₀ hkE₀ .nil envRep_params_nil (envTyped_id .nil) hinfT
               rw [expr_instL_param_subst_id] at hty'Ty
-              obtain ⟨rT, hrT, hdefT⟩ := whnf_sound hE₀ hkE₀ .nil htTyRep hw
-              cases hrT with | sort hru =>
               have ⟨_, hTsort⟩ := hty'Ty.regular
+              obtain ⟨rT, hrT, hdefT⟩ := whnf_sound hE₀ hkE₀ .nil htTyRep ⟨_, hTsort⟩ hw
+              cases hrT with | sort hru =>
               have htySort : E₀[.nil] ⊢ ty' : .sort _ := (TypeEq.ofDefEq (hdefT _ hTsort)).conv hty'Ty
               obtain ⟨rTy, hrTyRep, hdefTy⟩ := eval_sound hE₀ hkE₀ .nil hdty' envRep_params_nil hev
               rw [expr_instL_param_subst_id] at hdefTy
@@ -500,11 +549,11 @@ theorem checkDecl_opaque_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels :
               have hconv := conv_sound hE₀ hkE₀ .nil htValRep hrTyRep hTValSort htyEq.right hc
               have hvalTy : E₀[.nil] ⊢ val' : ty' :=
                 ((TypeEq.ofDefEq hconv).trans (TypeEq.ofDefEq htyEq.symm)).conv hval'Ty
-              have hent : EntryWF E₀ (.opaque ty') := .opaque hvalTy ⟨_, htySort⟩
+              have hent : EntryWF E₀ (.«opaque» ty') := .«opaque» hvalTy ⟨_, htySort⟩
               refine ⟨ty', hent, .snoc hE₀ hent, hkE₀.snoc ?_⟩
-              have hlu : (ζ₀.snoc (.const .opaque nlevels)).lookup kE₀.size = some ⟨.const .opaque nlevels, .here⟩ := by
+              have hlu : (ζ₀.snoc (.const .«opaque» nlevels)).lookup kE₀.size = some ⟨.const .«opaque» nlevels, .here⟩ := by
                 rw [hkE₀.size]; exact sigs_lookup_snoc_self ζ₀ _
-              exact .opaque hlu (by simpa [Env.get, Entry.constType] using hdty'.map (.step .refl))
+              exact .«opaque» hlu (by simpa [Env.get, Entry.constType, Entry.map, Env.Prefix.sigs] using hdty'.map (.step .refl))
             · simp only [Bool.not_eq_true] at hc; simp [hc, guard] at h
       | _ => cases h
 
@@ -524,7 +573,7 @@ theorem checkDecl_quot_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel eqPos : Nat
     cases ent with
     | «inductive» kEq =>
       by_cases his : KEq.isEq kEq = true
-      · simp only [his, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq] at h
+      · simp only [his, guard, Bind.bind, pure, ↓reduceIte, Option.bind_some, Option.some.injEq] at h
         subst h
         obtain ⟨ι, η, hlu, hden⟩ := hkE₀.getInd hke
         obtain ⟨hι, hblock⟩ := KEq.isEq_sound hden his
@@ -535,7 +584,7 @@ theorem checkDecl_quot_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel eqPos : Nat
           rw [hkE₀.size]; exact sigs_lookup_snoc_self ζ₀ .quot
         have hluEq : (ζ₀.snoc .quot).lookup eqPos = some ⟨.inductive Eq.sig, .there η⟩ :=
           Env.lookup_map (E₁ := E₀.as) (E₂ := (E₀.snoc (.quot η)).as) (.step .refl) hlu
-        exact .quot hluQ (by simpa [Env.get, Entry.eqHead] using hluEq)
+        exact .quot hluQ (by simpa [Env.get, Entry.eqHead, Entry.map, Head.map] using hluEq)
       · simp only [Bool.not_eq_true] at his; simp [his, guard] at h
     | _ => cases h
 
@@ -566,7 +615,7 @@ private theorem checkKOrdFields_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
       CtxConv E (Γp_syn ++ Δ_syn) (Γp_val ++ Δ_val) ∧
       EnvRep E (Γp_val ++ Δ_val) (VEnv.mk (FLevel.params ι.nlevels) outVs) RawLevel.param Subst.id := by
   unfold checkKOrdFields at h
-  rw [hnl, hnp] at h
+  rw [hnp] at h
   have hgo : ∀ (k : Nat) (hk : k ≤ ords.size) (curVs : List Val)
       (fds₀ : (f : Fin k) → Field ζ ι f.val)
       (Δs Δv : Ctx ζ ι.nlevels ι.nparams (ι.nparams + k)),
@@ -617,7 +666,7 @@ private theorem checkKOrdFields_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
         | some t =>
           rw [hinf, Option.bind_some] at call
           by_cases hc : conv kE ι.nlevels fuel (ι.nparams + k) t (.sort ords[k].level) = true
-          · simp only [hc, guard, pure, ↓reduceIte, Option.bind_some] at call
+          · simp only [hc, ↓reduceIte, Option.bind_some] at call
             obtain ⟨rlf, hrlf⟩ := checkLevelValid_sound hlv
             obtain ⟨ft', T', hdft', htRep, hft'Ty⟩ := infer_sound hE hkE hΓv₀ hρ (envTyped_id hΓv₀) hinf
             rw [expr_instL_param_subst_id] at hft'Ty
@@ -628,18 +677,18 @@ private theorem checkKOrdFields_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
             have hsm_k : requireSmall = true → Level.imax ⟦rlf⟧ ⟦rlI⟧ ≤ ⟦rlI⟧ := by
               intro hrs
               rw [hrs] at call
-              simp only [↓reduceIte, guard, pure] at call
+              simp only [↓reduceIte] at call
               split at call; swap; cases call
               rename_i hle
               exact kLevelLe_sound hle (.imax hrlf hrlI) hrlI
             have hcall' : (eval kE ι.nlevels fuel ords[k].type (VEnv.mk (FLevel.params ι.nlevels) curVs)).bind
                 (fun vty => checkKOrdFields.go kE kI fuel requireSmall ords ι.nparams (k + 1)
-                  (Val.neutral (.var (ι.nparams + k) vty) [] :: curVs)) = some outVs := by
+                  (Val.neutral (.var (ι.nparams + k) vty) List.nil :: curVs)) = some outVs := by
               cases hrs : requireSmall with
               | false => rw [hrs] at call; simpa using call
               | true =>
                 rw [hrs] at call
-                simp only [↓reduceIte, guard, pure] at call
+                simp only [↓reduceIte] at call
                 split at call; · simpa using call
                 · cases call
             cases hev : eval kE ι.nlevels fuel ords[k].type (VEnv.mk (FLevel.params ι.nlevels) curVs) with
@@ -652,43 +701,43 @@ private theorem checkKOrdFields_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
               have hrftEq_s : E[Γp_syn ++ Δs] ⊢ ft' ≡ rft' : .sort ⟦rlf⟧ := hcv.toLeft hrftEq_v
               let fd_k : Field ζ ι k := ⟨ft', ⟦rlf⟧⟩
               let fds₁ : (f : Fin (k + 1)) → Field ζ ι f.val :=
-                fun f => if hlt : f.val < k then fds₀ ⟨f.val, hlt⟩ else (show f.val = k by omega) ▸ fd_k
+                Fin.lastCases (motive := fun f : Fin (k + 1) => Field ζ ι f.val) fd_k fds₀
               refine ih (k + 1) (by omega) (by omega)
-                (Val.neutral (.var (ι.nparams + k) vty) [] :: curVs) fds₁ (Δs.snoc ft') (Δv.snoc rft')
+                (Val.neutral (.var (ι.nparams + k) vty) List.nil :: curVs) fds₁ (Δs.snoc ft') (Δv.snoc rft')
                 ?_ ?_ ?_ ?_ (.snoc hΓs₀ ⟨_, hftSort_s⟩) (.snoc hΓv₀ ⟨_, hrftEq_v.right⟩)
-                (.snoc hcv (.ofDefEq hrftEq_s)) (envRep_snoc_fresh hρ hrft'Rep) hcall'
-              · intro f; dsimp only [fds₁]; split
-                · exact hdf _
-                · rename_i hge
-                  have hfeq : f.val = k := by omega
-                  cases hfeq
-                  exact ⟨hdft', rlf, hrlf, rfl⟩
-              · intro f; dsimp only [fds₁]; split
-                · rename_i hlt
-                  rw [Ctx.entry_snoc_of_lt _ _ _ _ (by omega)]
-                  exact hent ⟨f.val, hlt⟩
-                · rename_i hge
-                  have hfeq : f.val = k := by omega
-                  cases hfeq
-                  rw [Ctx.entry_snoc_self]
-              · intro f; dsimp only [fds₁]; split
-                · rename_i hlt
-                  obtain ⟨Δpre, hpre, hwf'⟩ := hwf ⟨f.val, hlt⟩
-                  refine ⟨Δpre, fun g => ?_, hwf'⟩
-                  have hglt : g.val < k := by omega
-                  simp [hglt, hpre g]
-                · rename_i hge
-                  have hfeq : f.val = k := by omega
-                  cases hfeq
-                  refine ⟨Δs, fun g => ?_, ⟨hftSort_s⟩⟩
-                  simp [g.isLt, hent g]
-              · intro hrs f; dsimp only [fds₁]; split
-                · exact hsm hrs _
-                · rename_i hge
-                  have hfeq : f.val = k := by omega
-                  cases hfeq
-                  exact hsm_k hrs
-          · simp only [Bool.not_eq_true] at hc; simp [hc, guard] at call
+                (.snoc hcv (.ofDefEq hrftEq_s)) (envRep_snoc_fresh hρ hrft'Rep ⟨_, hrftEq_v.right⟩) hcall'
+              · intro f
+                cases f using Fin.lastCases with
+                | last =>
+                  simpa [fds₁, fd_k] using KField.Denotes.mk hdft' ⟨rlf, hrlf, rfl⟩
+                | cast g =>
+                  simpa [fds₁] using hdf g
+              · intro f
+                cases f using Fin.lastCases with
+                | last =>
+                  simp [fds₁, fd_k]
+                | cast g =>
+                  simpa [fds₁, Ctx.entry_snoc_of_lt _ _ _ _ (Nat.add_lt_add_left g.isLt ι.nparams)] using hent g
+              · intro f
+                cases f using Fin.lastCases with
+                | last =>
+                  refine ⟨Δs, fun g => ?_, ?_⟩
+                  · change Δs.entry _ _ = (fds₁ g.castSucc).type
+                    rw [show fds₁ g.castSucc = fds₀ g from Fin.lastCases_castSucc g]
+                    exact hent g
+                  · dsimp only [fds₁]; rw [Fin.lastCases_last]; exact ⟨hftSort_s⟩
+                | cast g =>
+                  obtain ⟨Δpre, hpre, hwf'⟩ := hwf g
+                  refine ⟨Δpre, fun j => ?_, by dsimp only [fds₁]; rw [Fin.lastCases_castSucc]; exact hwf'⟩
+                  change Δpre.entry _ _ = (fds₁ (⟨j.val, by omega⟩ : Fin k).castSucc).type
+                  rw [show fds₁ (⟨j.val, by omega⟩ : Fin k).castSucc = fds₀ ⟨j.val, by omega⟩ from
+                    Fin.lastCases_castSucc ⟨j.val, by omega⟩]
+                  exact hpre j
+              · intro hrs f
+                cases f using Fin.lastCases with
+                | last => simpa [fds₁, fd_k] using hsm_k hrs
+                | cast g => simpa [fds₁] using hsm hrs g
+          · simp only [Bool.not_eq_true] at hc; simp [hc] at call
       · simp only [Bool.not_eq_true] at hlv; simp [hlv, guard] at call
   exact hgo 0 (Nat.zero_le _) psVs (fun f => f.elim0) .nil .nil
     (fun f => f.elim0) (fun f => f.elim0) (fun f => f.elim0) (fun _ f => f.elim0)
@@ -700,11 +749,11 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
     {Δ_idx : Ctx ζ ℓ a (a + m)}
     {curVs psVs : List Val} {idxTele args : Array KExpr} {vis : Array Val}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E)
-    (hΓs : E[Γ_syn] ⊢ ok) (hΓv : E[Γ_val] ⊢ ok) (hcv : CtxConv E Γ_syn Γ_val)
+    (hΓv : E[Γ_val] ⊢ ok) (hcv : CtxConv E Γ_syn Γ_val)
     (hρ : EnvRep E Γ_val (VEnv.mk (FLevel.params ℓ) curVs) RawLevel.param Subst.id)
+    (hpa : a ≤ n)
     (hρp : EnvRep E Γ_val (VEnv.mk (FLevel.params ℓ) psVs) RawLevel.param
       (fun p : Fin a => .var ⟨p.val, by omega⟩))
-    (hpa : a ≤ n)
     (hσp : E[Γ_val] ⊢ (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n)) ⊣ Γ_p)
     (hidxWF : TeleWF E (fun _ => True) Γ_p Δ_idx)
     (hidxDen : KTele.Denotes E ℓ a (a + m) idxTele Δ_idx)
@@ -722,11 +771,10 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
             (Fin.append (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n))
               fun prev : Fin i.val => is' (prev.castLE i.isLt.le))) := by
   unfold checkTeleM at h
-  by_cases hsz : (args.size == idxTele.size) = true
-  · simp only [hsz, guard, pure, ↓reduceIte, Option.bind_some] at h
-    simp only [beq_iff_eq] at hsz
+  by_cases hsz : idxTele.size = args.size
+  · simp only [hsz, ↓reduceDIte] at h
     have hm : idxTele.size = m := by have := hidxDen.size; omega
-    have hargsSz : args.size = m := hsz.trans hm
+    have hargsSz : args.size = m := hsz.symm.trans hm
     have hgo : ∀ (i : Nat) (hi : i ≤ m) (curVals : List Val) (acc : Array Val)
         (is₀ : Fin i → Expr ζ ℓ n) (ris₀ : Fin i → Expr ζ ℓ n),
         (∀ j : Fin i, KExpr.Denotes E ℓ n (args[j.val]'(by omega)) (is₀ j)) →
@@ -740,7 +788,7 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
         checkTeleM.go (infer kE ℓ fuel n · (VEnv.mk (FLevel.params ℓ) curVs))
           (eval kE ℓ fuel · (VEnv.mk (FLevel.params ℓ) curVs))
           (eval kE ℓ fuel) (conv kE ℓ fuel n)
-          (FLevel.params ℓ) idxTele args i curVals acc = some vis →
+          (FLevel.params ℓ) idxTele args hsz i curVals acc = some vis →
         ∃ (is' : Fin m → Expr ζ ℓ n),
           (∀ j : Fin m, KExpr.Denotes E ℓ n (args[j.val]'(hargsSz.symm ▸ j.isLt)) (is' j)) ∧
           (∀ j : Fin m,
@@ -760,8 +808,6 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
         have hilt : i < idxTele.size := by omega
         unfold checkTeleM.go at hcall
         simp only [hilt, ↓reduceDIte, Bind.bind] at hcall
-        have harg_get : args[i]? = some (args[i]'(by omega)) := Array.getElem?_eq_getElem (by omega)
-        rw [harg_get, Option.bind_some] at hcall
         cases hinf : infer kE ℓ fuel n (args[i]'(by omega)) (VEnv.mk (FLevel.params ℓ) curVs) with
         | none => rw [hinf] at hcall; cases hcall
         | some tArg =>
@@ -782,21 +828,23 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
                   rw [← ctx_entry_eq_proj' Δ_idx ⟨i, by omega⟩]
                   exact hidxDen.entries i (by omega)
                 obtain ⟨rExp, hrExpRep, hdefExp⟩ := eval_sound hE hkE hΓv hentDen hρ_i hexp
-                rw [level_param_inst_eq, Expr.instL_param] at hdefExp
+                rw [expr_instL_param_eq] at hdefExp
                 -- Get sort typing of `(Δ_idx.proj i)` under `is₀`, then congruence to `ris₀`
                 let xs : Fin m → Expr ζ ℓ n := fun q => if hq : q.val < i then is₀ ⟨q.val, hq⟩ else .sort .zero
                 have hExpIsType : E[Γ_val] ⊢ (Δ_idx.proj ⟨i, by omega⟩).subst
                     (Fin.append (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n)) is₀) typ := by
                   have h1 := hidxWF.entry_isType (p := ⟨i, by omega⟩) (xs := xs) hσp (fun q hq => by
                     have hqlt : q.val < i := hq
-                    have hxq : xs q = is₀ ⟨q.val, hqlt⟩ := dif_pos hqlt
+                    have hxq : xs q = is₀ ⟨q.val, hqlt⟩ := by simp [xs, hqlt]
                     have hprev : (fun prev : Fin q.val => xs (prev.castLE q.isLt.le)) =
-                        (fun prev : Fin q.val => is₀ ⟨prev.val, by omega⟩) := by
-                      funext prev; exact dif_pos (by omega)
+                        (fun prev : Fin q.val => is₀ ⟨prev.val, by have := prev.isLt; omega⟩) := by
+                      funext prev
+                      have hplt : prev.val < i := by have := prev.isLt; omega
+                      simp [xs, hplt]
                     rw [hxq, hprev, ctx_entry_eq_proj' Δ_idx q]
                     exact (hisEq ⟨q.val, hqlt⟩).left)
                   have hprev : (fun prev : Fin i => xs (prev.castLE (by omega))) = is₀ := by
-                    funext prev; exact dif_pos prev.isLt
+                    funext prev; simp [xs, prev.isLt]
                   rw [hprev, ctx_entry_eq_proj' Δ_idx ⟨i, by omega⟩] at h1
                   exact h1
                 obtain ⟨u, hExpTy_is⟩ := hExpIsType
@@ -810,11 +858,11 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
                   cases v using Fin.addCases with
                   | left p =>
                     simp only [Fin.append_left]
-                    exact .inl rfl
+                    exact .inl trivial
                   | right j =>
                     simp only [Fin.append_right]
                     exact .inr ⟨_, hisEq j⟩
-                have hExpEq := hdefExp u hExpCongr.right
+                have hExpEq := hdefExp (.sort u) hExpCongr.right
                 have ⟨_, hTiSort⟩ := hei'Ty.regular
                 have hconv := conv_sound hE hkE hΓv htArgRep hrExpRep hTiSort hExpEq.right hc
                 have hei'Ty' : E[Γ_val] ⊢ ei' :
@@ -837,9 +885,9 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
                   | zero =>
                     simp only [List.getElem_cons_zero]
                     have hfin : (⟨a + (i + 1) - 1 - 0, by omega⟩ : Var (a + (i + 1))) =
-                        Fin.natAdd a (Fin.last i) := Fin.ext (by simp; omega)
+                        Fin.natAdd a (Fin.last i) := Fin.ext (by simp)
                     rw [hfin, Fin.append_right]
-                    have hdif : ris₁ (Fin.last i) = rei' := dif_neg (Nat.lt_irrefl i)
+                    have hdif : ris₁ (Fin.last i) = rei' := by simp [ris₁]
                     rw [hdif]
                     exact hrei'Rep
                   | succ k =>
@@ -860,29 +908,30 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
                           Fin.natAdd a ⟨i - 1 - k, by omega⟩ := Fin.ext (by simp; omega)
                       rw [hfin1, Fin.append_right]
                       rw [hfin2, Fin.append_right] at hprev
-                      have hdif : ris₁ ⟨i - 1 - k, by omega⟩ = ris₀ ⟨i - 1 - k, by omega⟩ :=
-                        dif_pos (by omega)
+                      have hlt' : i - 1 - k < i := by omega
+                      have hdif : ris₁ ⟨i - 1 - k, by omega⟩ = ris₀ ⟨i - 1 - k, hlt'⟩ := by
+                        simp [ris₁, hlt']
                       rw [hdif]
                       exact hprev
                 refine ih (i + 1) (by omega) (by omega) (vArg :: curVals) (acc.push vArg) is₁ ris₁
                   ?_ ?_ hρ_next hcall
                 · intro j; dsimp only [is₁]; split
-                  · exact hdis _
+                  · rename_i hlt; exact hdis ⟨j.val, hlt⟩
                   · rename_i hge
                     have hjeq : j.val = i := by omega
                     simpa [hjeq] using hdei'
                 · intro j; dsimp only [is₁, ris₁]; split
                   · rename_i hlt
                     have hprev : (fun prev : Fin j.val => if h : prev.val < i then is₀ ⟨prev.val, h⟩ else ei') =
-                        (fun prev : Fin j.val => is₀ ⟨prev.val, by omega⟩) := by
-                      funext prev; exact dif_pos (by omega)
+                        (fun prev : Fin j.val => is₀ ⟨prev.val, by have := prev.isLt; omega⟩) := by
+                      funext prev; simp [show prev.val < i by have := prev.isLt; omega]
                     rw [hprev]
                     exact hisEq ⟨j.val, hlt⟩
                   · rename_i hge
                     have hjeq : j.val = i := by omega
                     have hprev : (fun prev : Fin j.val => if h : prev.val < i then is₀ ⟨prev.val, h⟩ else ei') =
-                        (fun prev : Fin j.val => is₀ ⟨prev.val, by omega⟩) := by
-                      funext prev; exact dif_pos (by omega)
+                        (fun prev : Fin j.val => is₀ ⟨prev.val, by have := prev.isLt; omega⟩) := by
+                      funext prev; simp [show prev.val < i by have := prev.isLt; omega]
                     rw [hprev]
                     cases j with | mk jv hjlt =>
                     dsimp only at hjeq; subst hjeq
@@ -896,9 +945,9 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
       have hfin : (⟨a + 0 - 1 - idx, by omega⟩ : Var (a + 0)) = Fin.castAdd 0 ⟨a - 1 - idx, by omega⟩ := Fin.ext (by simp)
       rw [hfin, Fin.append_left]
       exact h5
-    obtain ⟨is', hdis, hisTy⟩ := hgo 0 (Nat.zero_le _) psVs #[] Fin.elim0 Fin.elim0
+    obtain ⟨is', hdis, hisTy⟩ := hgo 0 (Nat.zero_le _) psVs (Array.mkEmpty idxTele.size) Fin.elim0 Fin.elim0
       (fun j => j.elim0) (fun j => j.elim0) hρ_0 h
     exact ⟨hargsSz, is', hdis, fun i => hcv.toLeft (hisTy i)⟩
-  · simp only [Bool.not_eq_true] at hsz; simp [hsz, guard] at h
+  · simp [hsz] at h
 
 end Metalean.Checker.Value

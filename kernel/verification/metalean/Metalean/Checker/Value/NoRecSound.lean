@@ -38,7 +38,7 @@ theorem TeleWF.toNoRec {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Indu
   | snoc _ ht ih =>
     obtain ⟨u, hPu, hty⟩ := ht
     refine .snoc ih ⟨u, hPu, ?_⟩
-    simpa [Ctx.map_append] using hty.toNoRec (I := I)
+    simpa [Ctx.map_append] using Defeq.toNoRec (I := I) hty
 
 theorem CtxWF.toNoRec {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
     {ℓ n : Nat} {Γ : Ctx ζ₀ ℓ 0 n} (h : E₀[Γ] ⊢ ok) :
@@ -47,7 +47,7 @@ theorem CtxWF.toNoRec {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Induc
   | nil => exact .nil
   | snoc _ ht ih =>
     obtain ⟨u, hty⟩ := ht
-    exact .snoc ih ⟨u, hty.toNoRec⟩
+    exact .snoc ih ⟨u, Defeq.toNoRec (I := I) hty⟩
 
 theorem CtxWFR.get_typed {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {ℓ n : Nat}
     {Γ : Ctx ζ ℓ 0 n} (hΓ : CtxWFR E K Γ) (v : Var n) :
@@ -58,10 +58,11 @@ theorem CtxWFR.get_typed {ζ : Sigs} {E : Env ζ} {K : HeadRuleSet ζ} {ℓ n : 
     cases v using Fin.lastCases with
     | last =>
       obtain ⟨u, hty⟩ := ht
-      exact ⟨u, hty.wk t⟩
+      exact ⟨u, by simpa [Ctx.get_last, Expr.wk] using hty.wk t⟩
     | cast w =>
       obtain ⟨u, hty⟩ := ih w
-      exact ⟨u, hty.wk t⟩
+      have hne : w.val ≠ m := Nat.ne_of_lt w.isLt
+      exact ⟨u, by simpa [Ctx.get, Fin.val_castSucc, hne, Expr.wk] using hty.wk t⟩
 
 theorem KTele.Denotes.snoc {ζ : Sigs} {E : Env ζ} {ℓ a b : Nat}
     {kt : Array KExpr} {Δ : Ctx ζ ℓ a b} {e : KExpr} {t : Expr ζ ℓ b}
@@ -80,14 +81,10 @@ theorem KTele.Denotes.snoc {ζ : Sigs} {E : Env ζ} {ℓ a b : Nat}
       have hget : (kt.push e)[b - a]'(by have := hΔ.size; simp; omega) = e := by
         simpa [hΔ.size] using Array.getElem_push_eq (xs := kt) (x := e)
       rw [hget]
-      have hab : a + (b - a) = b := by omega
-      have hent : (Δ.snoc t).entry (Nat.le_add_right a (b - a)) (by omega) ≍ t := by
-        have h1 := Ctx.entry_snoc_self Δ t hle (Nat.lt_succ_self b)
-        revert h1; generalize h : a + (b - a) = p; subst hab; intro h1; exact heq_of_eq h1
-      cases hab
-      have heq : (Δ.snoc t).entry (Nat.le_add_right a (b - a)) (by omega) = t := eq_of_heq hent
-      rw [heq]
-      exact ht
+      have hcast : ∀ {m : Nat} (hm : m = b) (h1 : a ≤ m) (h2 : m < b + 1),
+          KExpr.Denotes E ℓ b e t → KExpr.Denotes E ℓ m e ((Δ.snoc t).entry h1 h2) := by
+        intro m hm h1 h2 h; subst hm; rw [Ctx.entry_snoc_self]; exact h
+      exact hcast (by omega) _ _ ht
 
 /-! ### Mutual soundness invariant for the `NoRec` family-only checker -/
 
@@ -165,7 +162,8 @@ private structure NoRecSound {ζ₀ : Sigs} {ι : IndSig} (kE₀ : KEnv) (kI : K
         (∀ i : Fin m, KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n (args[i.val]'(hsz.symm ▸ i.isLt)) (args' i)) ∧
         (∀ i : Fin m,
           DefeqNoRec E₀ I Γ (args' i) (args' i)
-            ((Δ.proj i){fun j => ⟦rls j⟧}.subst (Fin.append σ₀ fun prev : Fin i.val => args' (prev.castLE i.isLt.le))))
+            (Expr.subst (Fin.append σ₀ fun prev : Fin i.val => args' (prev.castLE i.isLt.le))
+              ((Δ.proj i){fun j => (⟦rls j⟧ : Level ℓ)})))
 
 private theorem noRecSound_zero {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI : KInductive}
     {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {ℓ : Nat} :
@@ -177,7 +175,7 @@ private theorem noRecSound_zero {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI 
   convType _ _ h := by simp [noRecConvType] at h
   checkTeleArgs _ _ _ _ _ _ _ h := by simp [noRecCheckTeleArgs] at h
 
-private theorem ctx_entry_eq_proj' {ζ : Sigs} {ℓ a k : Nat} (Δ : Ctx ζ ℓ a (a + k)) (i : Fin k) :
+theorem ctx_entry_eq_proj' {ζ : Sigs} {ℓ a k : Nat} (Δ : Ctx ζ ℓ a (a + k)) (i : Fin k) :
     Δ.entry (Nat.le_add_right a i.val) (Nat.add_lt_add_left i.isLt a) = Δ.proj i := by
   induction i using Fin.lastInduction with
   | last => cases Δ with | snoc _ _ => simp [Ctx.entry_snoc_self, Ctx.proj_last]
@@ -185,6 +183,74 @@ private theorem ctx_entry_eq_proj' {ζ : Sigs} {ℓ a k : Nat} (Δ : Ctx ζ ℓ 
     cases Δ with
     | snoc _ _ =>
       simp [Ctx.entry_snoc_of_lt _ _ _ _ (Nat.add_lt_add_left f.isLt a), Ctx.proj_castSucc, ih]
+
+private theorem KTele.Denotes.castZero {ζ : Sigs} {E : Env ζ} {ℓ m : Nat}
+    {kt : Array KExpr} {Δ : Ctx ζ ℓ 0 m}
+    (h : KTele.Denotes E ℓ 0 m kt Δ) :
+    KTele.Denotes E ℓ 0 (0 + m) kt (Δ.castEnd (Nat.zero_add m).symm) := by
+  have hgen : ∀ {b : Nat} (hb : m = b), KTele.Denotes E ℓ 0 m kt Δ → KTele.Denotes E ℓ 0 b kt (Δ.castEnd hb) := by
+    intro b hb h; subst hb; exact h
+  exact hgen (Nat.zero_add m).symm h
+
+private theorem proj_castZero_subst_append_elim0 {ζ : Sigs} {ℓ₀ ℓ m n : Nat}
+    (Δ : Ctx ζ ℓ₀ 0 m) (ls : Fin ℓ₀ → Level ℓ) (ps : Fin m → Expr ζ ℓ n) (p : Fin m) :
+    Expr.subst (Fin.append Fin.elim0 fun prev : Fin p.val => ps (prev.castLE p.isLt.le))
+      ((Ctx.proj p (Δ.castEnd (Nat.zero_add m).symm)){ls}) =
+    Expr.subst (fun prev : Fin p.val => ps (prev.castLE p.isLt.le))
+      ((Δ.entry (Nat.zero_le p.val) p.isLt){ls}) := by
+  rw [← ctx_entry_eq_proj' (Δ.castEnd (Nat.zero_add m).symm) p]
+  have hcast : ∀ {b : Nat} (hb : m = b) (a : Nat) (ha : a = p.val) (h1 : 0 ≤ a) (h2 : a < b)
+      (σ : Fin a → Expr ζ ℓ n),
+      (∀ v : Fin a, σ v = ps ⟨v.val, by omega⟩) →
+      Expr.subst σ ((Ctx.entry (Δ.castEnd hb) h1 h2){ls}) =
+        Expr.subst (fun prev : Fin p.val => ps (prev.castLE p.isLt.le))
+          ((Δ.entry (Nat.zero_le p.val) p.isLt){ls}) := by
+    intro b hb a ha h1 h2 σ hσ; subst hb; subst ha
+    congr 1; funext v; exact hσ v
+  exact hcast (Nat.zero_add m).symm (0 + p.val) (Nat.zero_add p.val) _ _ _ fun v => by
+    cases v using Fin.addCases with
+    | left u => exact u.elim0
+    | right u => simp only [Fin.append_right, Fin.val_natAdd, Nat.zero_add]; rfl
+
+private theorem KExpr.lift0_closed_denotes {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
+    {e : KExpr} {e' : Expr ζ ℓ 0} (he : KExpr.Denotes E ℓ 0 e e') :
+    KExpr.Denotes E ℓ n (e.lift 0 n) e'.wkClosed := by
+  have h1 := KExpr.lift0_denotes (d := n) he
+  rw [Expr.wkN_eq_rename] at h1
+  have hwkEq : ∀ m : Nat, (e'.wkClosed : Expr ζ ℓ m) = e'.rename (fun v => v.elim0) := by
+    intro m
+    induction m with
+    | zero =>
+      change e' = e'.rename (fun v => v.elim0)
+      rw [show (fun v : Var 0 => (v.elim0 : Var 0)) = Ren.id from funext fun v => v.elim0, Expr.rename_id]
+    | succ m ih =>
+      change (e'.wkClosed : Expr ζ ℓ m).wk = _
+      rw [ih, Expr.wk, Expr.wkFrom, Expr.rename_rename]
+      congr 1; funext v; exact v.elim0
+  have hgen : ∀ {k : Nat} (hk : 0 + n = k),
+      KExpr.Denotes E ℓ k (e.lift 0 n) e'.wkClosed := by
+    intro k hk; subst hk
+    rw [hwkEq]
+    have hren : (fun v : Var 0 => (v.elim0 : Var (0 + n))) = Ren.wkN n := funext fun v => v.elim0
+    rw [hren]; exact h1
+  exact hgen (Nat.zero_add n)
+
+private theorem snoc_get_there_step {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    {sig : Sig} (η : Head ζ₀ sig) :
+    (E₀.snoc (.inductive I)).get (.there η) = (E₀.get η).map (.step .refl) :=
+  Env.get_map (E₁ := E₀) (E₂ := E₀.snoc (.inductive I)) (.step .refl) η
+
+private theorem snoc_constType_there {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    {kind : ConstKind} {nlevels : Nat} (η : Head ζ₀ (.const kind nlevels)) :
+    ((E₀.snoc (.inductive I)).get (.there η)).constType = (E₀.get η).constType.map (.step .refl) := by
+  rw [snoc_get_there_step η]
+  cases E₀.get η <;> rfl
+
+private theorem snoc_defValue_there {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
+    {nlevels : Nat} (η : Head ζ₀ (.const .def nlevels)) :
+    ((E₀.snoc (.inductive I)).get (.there η)).defValue = (E₀.get η).defValue.map (.step .refl) := by
+  rw [snoc_get_there_step η]
+  cases E₀.get η; rfl
 
 private theorem noRecCheckTeleArgs_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI : KInductive}
     {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {ℓ fuel : Nat}
@@ -206,7 +272,8 @@ private theorem noRecCheckTeleArgs_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KE
         (∀ i : Fin m, KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n (args[i.val]'(hsz.symm ▸ i.isLt)) (args' i)) ∧
         (∀ i : Fin m,
           DefeqNoRec E₀ I Γ (args' i) (args' i)
-            ((Δ.proj i){fun j => ⟦rls j⟧}.subst (Fin.append σ₀ fun prev : Fin i.val => args' (prev.castLE i.isLt.le)))) := by
+            (Expr.subst (Fin.append σ₀ fun prev : Fin i.val => args' (prev.castLE i.isLt.le))
+              ((Δ.proj i){fun j => (⟦rls j⟧ : Level ℓ)}))) := by
   intro n ℓ₀ a m ctx Γ fls rls prefixArgs tele args σ₀ Δ hΓ hctx hls hdls hpre hdpre htele hchk
   simp only [noRecCheckTeleArgs, Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at hchk
   obtain ⟨hsz, hall⟩ := hchk
@@ -217,8 +284,8 @@ private theorem noRecCheckTeleArgs_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KE
         (∀ i : Fin k, KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n (args[i.val]'(by omega)) (args' i)) ∧
         (∀ i : Fin k,
           DefeqNoRec E₀ I Γ (args' i) (args' i)
-            ((Δ.proj ⟨i.val, by omega⟩){fun j => ⟦rls j⟧}.subst
-              (Fin.append σ₀ fun prev : Fin i.val => args' ⟨prev.val, by omega⟩))) := by
+            (Expr.subst (Fin.append σ₀ fun prev : Fin i.val => args' ⟨prev.val, by omega⟩)
+              ((Δ.proj ⟨i.val, by omega⟩){fun j => (⟦rls j⟧ : Level ℓ)}))) := by
     intro k
     induction k with
     | zero => intro _; exact ⟨Fin.elim0, fun i => i.elim0, fun i => i.elim0⟩
@@ -241,11 +308,11 @@ private theorem noRecCheckTeleArgs_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KE
         cases v using Fin.addCases with
         | left p =>
           have hlt : p.val < prefixArgs.size := by omega
-          simp only [Fin.castAdd, Fin.append_left, Array.getElem_append_left hlt]
+          simp only [Fin.val_castAdd, Fin.append_left, Array.getElem_append_left hlt]
           exact hdpre p
         | right q =>
           have hge : prefixArgs.size ≤ a + q.val := by omega
-          simp only [Fin.natAdd, Fin.append_right, Array.getElem_append_right hge, Array.getElem_extract]
+          simp only [Fin.val_natAdd, Fin.append_right, Array.getElem_append_right hge, Array.getElem_extract]
           have hidx : 0 + (a + q.val - prefixArgs.size) = q.val := by omega
           simpa [hidx] using hdprev q
       have hentDen : KExpr.Denotes (E₀.snoc (.inductive I)) ℓ₀ (a + k) (tele[k]'hk_lt)
@@ -254,9 +321,9 @@ private theorem noRecCheckTeleArgs_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KE
         exact htele.entries k (by omega)
       have hexpDen : KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n
           (instTeleEntry fls prefixArgs args tele k hk_lt)
-          ((Δ.proj ⟨k, by omega⟩){fun j => ⟦rls j⟧}.subst (Fin.append σ₀ prev')) := by
+          (Expr.subst (Fin.append σ₀ prev') ((Δ.proj ⟨k, by omega⟩){fun j => (⟦rls j⟧ : Level ℓ)})) := by
         unfold instTeleEntry
-        exact KExpr.substArr_zero_denotes hcatSz hcatDen (KExpr.instLevels_denotes hls hdls hentDen)
+        exact KExpr.instSubst0_denotes hls hdls hcatSz hcatDen hentDen
       obtain ⟨ek, hdek, htyk⟩ := ih.check hΓ hctx hexpDen hstep
       let next' : Fin (k + 1) → Expr (ζ₀.snoc (.inductive ι)) ℓ n :=
         fun i => if h : i.val < k then prev' ⟨i.val, h⟩ else ek
@@ -264,7 +331,7 @@ private theorem noRecCheckTeleArgs_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KE
       · intro i
         dsimp only [next']
         split
-        · exact hdprev _
+        · rename_i hlt; exact hdprev ⟨i.val, hlt⟩
         · rename_i hge
           have heq : i.val = k := by omega
           simpa [heq] using hdek
@@ -277,13 +344,11 @@ private theorem noRecCheckTeleArgs_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KE
             funext prev; simp [show prev.val < k by omega]
           simpa [hfn] using htyprev ⟨i.val, hlt⟩
         · rename_i hge
-          have heq : i.val = k := by omega
-          have hfn : (fun prev : Fin i.val => if h : prev.val < k then prev' ⟨prev.val, h⟩ else ek) ≍ prev' := by
-            cases heq
-            exact heq_of_eq (funext fun prev => by simp [prev.isLt])
-          cases heq
-          have hfn' : (fun prev : Fin k => if h : prev.val < k then prev' ⟨prev.val, h⟩ else ek) = prev' :=
-            eq_of_heq hfn
+          rcases i with ⟨iv, hiv⟩
+          have heq : iv = k := by simp only at hge; omega
+          subst heq
+          have hfn' : (fun prev : Fin iv => if h : prev.val < iv then prev' ⟨prev.val, h⟩ else ek) = prev' :=
+            funext fun prev => by simp [prev.isLt]
           simpa [hfn'] using htyk
   obtain ⟨args', hd, hty⟩ := haux m le_rfl
   exact ⟨hargsSz, args', hd, hty⟩
@@ -425,30 +490,31 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
           rw [hleq] at hdef₁
           exact ⟨t₁', t₂', hdt₁, hdt₂, (TypeEqR.ofDefEq hdef₁).trans (TypeEqR.ofDefEq hdef₂).symm⟩
         · -- ind / ind
+          rename_i p₁ s₁ ls₁ ps₁ is₁ p₂ s₂ ls₂ ps₂ is₂
           simp only [Bool.and_eq_true, beq_iff_eq, List.all_eq_true, List.mem_range] at h
           obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hlsEq⟩, hpsSz⟩, hisSz⟩, hpsEq⟩, hisEq⟩ := h
-          cases hdw₁ with | ind hs₁ hlu₁ hfls₁ hdfls₁ hps₁ hdps₁ his₁ hdis₁ =>
-          cases hdw₂ with | ind hs₂ hlu₂ hfls₂ hdfls₂ hps₂ hdps₂ his₂ hdis₂ =>
+          cases hdw₁ with | @ind _ _ _ _ _ _ _ _ _ ps₁' hs₁ is₁' hlu₁ hfls₁ hdfls₁ hps₁ hdps₁ his₁ hdis₁ =>
+          cases hdw₂ with | @ind _ _ _ _ _ _ _ _ _ ps₂' hs₂ is₂' hlu₂ hfls₂ hdfls₂ hps₂ hdps₂ his₂ hdis₂ =>
           have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
           cases hpair
           have hls' := kLevelsEq_sound hlsEq hfls₁ hfls₂ hdfls₁ hdfls₂
-          have hps' : ps' = ps'✝ := by
+          have hps' : ps₁' = ps₂' := by
             funext p
             have hp := hpsEq p.val (by omega)
-            have hg1 : (ps[p.val]?.getD default) = ps[p.val]'(by omega) := by
-              simp [Array.getElem?_eq_getElem (show p.val < ps.size by omega)]
-            have hg2 : (ps✝[p.val]?.getD default) = ps✝[p.val]'(by omega) := by
-              simp [Array.getElem?_eq_getElem (show p.val < ps✝.size by omega)]
+            have hg1 : (ps₁[p.val]?.getD default) = ps₁[p.val]'(by omega) := by
+              simp [Array.getElem?_eq_getElem (show p.val < ps₁.size by omega)]
+            have hg2 : (ps₂[p.val]?.getD default) = ps₂[p.val]'(by omega) := by
+              simp [Array.getElem?_eq_getElem (show p.val < ps₂.size by omega)]
             rw [hg1, hg2] at hp
             have hpe := KExpr.eq_of_beq hp
             exact (hdps₁ p).unique (hpe ▸ hdps₂ p)
-          have his' : is' = is'✝ := by
+          have his' : is₁' = is₂' := by
             funext i
             have hi := hisEq i.val (by omega)
-            have hg1 : (is[i.val]?.getD default) = is[i.val]'(by omega) := by
-              simp [Array.getElem?_eq_getElem (show i.val < is.size by omega)]
-            have hg2 : (is✝[i.val]?.getD default) = is✝[i.val]'(by omega) := by
-              simp [Array.getElem?_eq_getElem (show i.val < is✝.size by omega)]
+            have hg1 : (is₁[i.val]?.getD default) = is₁[i.val]'(by omega) := by
+              simp [Array.getElem?_eq_getElem (show i.val < is₁.size by omega)]
+            have hg2 : (is₂[i.val]?.getD default) = is₂[i.val]'(by omega) := by
+              simp [Array.getElem?_eq_getElem (show i.val < is₂.size by omega)]
             rw [hg1, hg2] at hi
             have hie := KExpr.eq_of_beq hi
             exact (hdis₁ i).unique (hie ▸ hdis₂ i)
@@ -460,14 +526,14 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
           cases hdw₁ with | forallE hd₁ hb₁ =>
           cases hdw₂ with | forallE hd₂ hb₂ =>
           obtain ⟨d₁', d₂', hdd₁, hdd₂, hconvD⟩ := ih.convType hΓ hctx hd_c
-          obtain rfl := hd₁.unique hdd₁
-          obtain rfl := hd₂.unique hdd₂
+          obtain rfl := hdd₁.unique hd₁
+          obtain rfl := hdd₂.unique hd₂
           have ⟨ud₁, hd₁_ty⟩ := hconvD.left
           have hΓd₁ : CtxWFR (E₀.snoc (.inductive I)) .noRec (Γ.snoc d₁') := .snoc hΓ ⟨ud₁, hd₁_ty⟩
           have hctx_d₁ := hctx.snoc hd₁
           obtain ⟨b₁', b₂', hdb₁, hdb₂, hconvB⟩ := ih.convType hΓd₁ hctx_d₁ hb_c
-          obtain rfl := hb₁.unique hdb₁
-          obtain rfl := hb₂.unique hdb₂
+          obtain rfl := hdb₁.unique hb₁
+          obtain rfl := hdb₂.unique hb₂
           have hpi1 := TypeEqR.forallE_cod hd₁_ty hconvB
           have ⟨ub₂, hb₂_ty⟩ := hconvB.right
           have hpi2 := TypeEqR.forallE_dom hconvD hb₂_ty
@@ -501,7 +567,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
       obtain ⟨rfl, rfl⟩ := h
       obtain ⟨hlt, htyDen⟩ := ctxLookupType_denotes hctx hlu
-      obtain ⟨u, hgetTy⟩ := hΓ.get_typed ⟨n - 1 - idx, by omega⟩
+      obtain ⟨u, hgetTy⟩ := CtxWFR.get_typed hΓ ⟨n - 1 - idx, by omega⟩
       exact ⟨.var ⟨n - 1 - idx, by omega⟩, .var ⟨n - 1 - idx, by omega⟩, Γ.get ⟨n - 1 - idx, by omega⟩, u,
         .bvar hlt, .bvar hlt, htyDen, .var hgetTy, hgetTy⟩
   | sort fl =>
@@ -528,21 +594,21 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           simp only [Bool.and_eq_true, beq_iff_eq] at hv
           obtain ⟨hflsSz, hflsVal⟩ := hv
           obtain ⟨rls, hdrls⟩ := checkLevelsValid_sound hflsSz hflsVal
-          obtain ⟨_, η, hlu, htyDen⟩ := hkE₀.getConst (by simp [getConstType, hke])
+          obtain ⟨_, η, hlu, htyDen⟩ := hkE₀.getConst (show getConstType kE₀ pos = some (nlevels, cty) by simp [getConstType, hke])
           have hwf := hE₀.constEntryWF η
           obtain ⟨u, hct0⟩ := hwf.constType (Γ := .nil) (fun j => ⟦rls j⟧)
-          have hct1 : DefeqNoRec E₀ I Γ ((E'.get (.there η)).constType{fun j => ⟦rls j⟧}.wkClosed)
-              ((E'.get (.there η)).constType{fun j => ⟦rls j⟧}.wkClosed) (.sort u) := by
-            have h1 := (hct0.toNoRec (I := I)).wkClosed (Γ := Γ)
-            simpa [Env.get_map, Entry.constType] using h1
-          have htyDen' : KExpr.Denotes E' ℓ n ((cty.instLevels fls).lift 0 ctx.size)
-              ((E'.get (.there η)).constType{fun j => ⟦rls j⟧}.wkClosed) := by
-            have h1 := KExpr.lift0_denotes (d := n) (KExpr.instLevels_denotes hflsSz hdrls (htyDen.map (.step .refl)))
+          have hct1 : DefeqNoRec E₀ I Γ (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)}))
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) (.sort u) := by
+            have h1 := (Defeq.toNoRec (I := I) hct0).wkClosed (Γ := Γ)
+            simpa [E', snoc_constType_there, Expr.wkClosed] using h1
+          have htyDen' : KExpr.Denotes E' ℓ n ((cty.instSubst fls #[] 0).lift 0 ctx.size)
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) := by
             rw [hctx.size]
-            simpa [Env.get_map, Entry.constType, Expr.wkClosed] using h1
+            have h1 := KExpr.lift0_closed_denotes (n := n) (KExpr.instLevels0_denotes hflsSz hdrls (htyDen.map (E₂ := E') (.step .refl)))
+            simpa [E', snoc_constType_there, Env.Prefix.sigs] using h1
           exact ⟨.const (.there η) (fun j => ⟦rls j⟧), .const (.there η) (fun j => ⟦rls j⟧), _, u,
-            .const (Env.lookup_map (.step .refl) hlu) hflsSz hdrls,
-            .const (Env.lookup_map (.step .refl) hlu) hflsSz hdrls,
+            .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
+            .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
             htyDen', .constDF hct1 trivial, hct1⟩
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | «opaque» nlevels cty =>
@@ -553,21 +619,21 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           simp only [Bool.and_eq_true, beq_iff_eq] at hv
           obtain ⟨hflsSz, hflsVal⟩ := hv
           obtain ⟨rls, hdrls⟩ := checkLevelsValid_sound hflsSz hflsVal
-          obtain ⟨_, η, hlu, htyDen⟩ := hkE₀.getConst (by simp [getConstType, hke])
+          obtain ⟨_, η, hlu, htyDen⟩ := hkE₀.getConst (show getConstType kE₀ pos = some (nlevels, cty) by simp [getConstType, hke])
           have hwf := hE₀.constEntryWF η
           obtain ⟨u, hct0⟩ := hwf.constType (Γ := .nil) (fun j => ⟦rls j⟧)
-          have hct1 : DefeqNoRec E₀ I Γ ((E'.get (.there η)).constType{fun j => ⟦rls j⟧}.wkClosed)
-              ((E'.get (.there η)).constType{fun j => ⟦rls j⟧}.wkClosed) (.sort u) := by
-            have h1 := (hct0.toNoRec (I := I)).wkClosed (Γ := Γ)
-            simpa [Env.get_map, Entry.constType] using h1
-          have htyDen' : KExpr.Denotes E' ℓ n ((cty.instLevels fls).lift 0 ctx.size)
-              ((E'.get (.there η)).constType{fun j => ⟦rls j⟧}.wkClosed) := by
-            have h1 := KExpr.lift0_denotes (d := n) (KExpr.instLevels_denotes hflsSz hdrls (htyDen.map (.step .refl)))
+          have hct1 : DefeqNoRec E₀ I Γ (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)}))
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) (.sort u) := by
+            have h1 := (Defeq.toNoRec (I := I) hct0).wkClosed (Γ := Γ)
+            simpa [E', snoc_constType_there, Expr.wkClosed] using h1
+          have htyDen' : KExpr.Denotes E' ℓ n ((cty.instSubst fls #[] 0).lift 0 ctx.size)
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) := by
             rw [hctx.size]
-            simpa [Env.get_map, Entry.constType, Expr.wkClosed] using h1
+            have h1 := KExpr.lift0_closed_denotes (n := n) (KExpr.instLevels0_denotes hflsSz hdrls (htyDen.map (E₂ := E') (.step .refl)))
+            simpa [E', snoc_constType_there, Env.Prefix.sigs] using h1
           exact ⟨.const (.there η) (fun j => ⟦rls j⟧), .const (.there η) (fun j => ⟦rls j⟧), _, u,
-            .const (Env.lookup_map (.step .refl) hlu) hflsSz hdrls,
-            .const (Env.lookup_map (.step .refl) hlu) hflsSz hdrls,
+            .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
+            .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
             htyDen', .constDF hct1 trivial, hct1⟩
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | «def» nlevels cty cval height =>
@@ -581,36 +647,36 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           have hwf := hE₀.constEntryWF η
           obtain ⟨u, hct0⟩ := hwf.constType (Γ := .nil) (fun j => ⟦rls j⟧)
           have hdv0 := hwf.defValue (Γ := .nil) (fun j => ⟦rls j⟧)
-          have hct1 : DefeqNoRec E₀ I Γ ((E'.get (.there η)).constType{fun j => ⟦rls j⟧}.wkClosed)
-              ((E'.get (.there η)).constType{fun j => ⟦rls j⟧}.wkClosed) (.sort u) := by
-            have h1 := (hct0.toNoRec (I := I)).wkClosed (Γ := Γ)
-            simpa [Env.get_map, Entry.constType] using h1
-          have hdv1 : DefeqNoRec E₀ I Γ ((E'.get (.there η)).defValue{fun j => ⟦rls j⟧}.wkClosed)
-              ((E'.get (.there η)).defValue{fun j => ⟦rls j⟧}.wkClosed)
-              ((E'.get (.there η)).constType{fun j => ⟦rls j⟧}.wkClosed) := by
-            have h1 := (hdv0.toNoRec (I := I)).wkClosed (Γ := Γ)
-            simpa [Env.get_map, Entry.constType, Entry.defValue] using h1
+          have hct1 : DefeqNoRec E₀ I Γ (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)}))
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) (.sort u) := by
+            have h1 := (Defeq.toNoRec (I := I) hct0).wkClosed (Γ := Γ)
+            simpa [E', snoc_constType_there, Expr.wkClosed] using h1
+          have hdv1 : DefeqNoRec E₀ I Γ (Expr.wkClosed ((E'.get (.there η)).defValue{fun j => (⟦rls j⟧ : Level ℓ)}))
+              (Expr.wkClosed ((E'.get (.there η)).defValue{fun j => (⟦rls j⟧ : Level ℓ)}))
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) := by
+            have h1 := (Defeq.toNoRec (I := I) hdv0).wkClosed (Γ := Γ)
+            simpa [E', snoc_constType_there, snoc_defValue_there, Expr.wkClosed] using h1
           have hdelta : DefeqNoRec E₀ I Γ (.const (.there η) (fun j => ⟦rls j⟧))
-              ((E'.get (.there η)).defValue{fun j => ⟦rls j⟧}.wkClosed)
-              ((E'.get (.there η)).constType{fun j => ⟦rls j⟧}.wkClosed) :=
-            .delta hdv1 hct1 trivial
-          have htyDen' : KExpr.Denotes E' ℓ n ((cty.instLevels fls).lift 0 ctx.size)
-              ((E'.get (.there η)).constType{fun j => ⟦rls j⟧}.wkClosed) := by
-            have h1 := KExpr.lift0_denotes (d := n) (KExpr.instLevels_denotes hflsSz hdrls (htyDen.map (.step .refl)))
+              (Expr.wkClosed ((E'.get (.there η)).defValue{fun j => (⟦rls j⟧ : Level ℓ)}))
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) :=
+            .delta hct1 hdv1 trivial
+          have htyDen' : KExpr.Denotes E' ℓ n ((cty.instSubst fls #[] 0).lift 0 ctx.size)
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) := by
             rw [hctx.size]
-            simpa [Env.get_map, Entry.constType, Expr.wkClosed] using h1
-          have hvalDen' : KExpr.Denotes E' ℓ n ((cval.instLevels fls).lift 0 ctx.size)
-              ((E'.get (.there η)).defValue{fun j => ⟦rls j⟧}.wkClosed) := by
-            have h1 := KExpr.lift0_denotes (d := n) (KExpr.instLevels_denotes hflsSz hdrls (hvalDen.map (.step .refl)))
+            have h1 := KExpr.lift0_closed_denotes (n := n) (KExpr.instLevels0_denotes hflsSz hdrls (htyDen.map (E₂ := E') (.step .refl)))
+            simpa [E', snoc_constType_there, Env.Prefix.sigs] using h1
+          have hvalDen' : KExpr.Denotes E' ℓ n ((cval.instSubst fls #[] 0).lift 0 ctx.size)
+              (Expr.wkClosed ((E'.get (.there η)).defValue{fun j => (⟦rls j⟧ : Level ℓ)})) := by
             rw [hctx.size]
-            simpa [Env.get_map, Entry.defValue, Expr.wkClosed] using h1
-          cases hwa : noRecWhnfAt kE₀ kI ℓ fuel ctx ((cval.instLevels fls).lift 0 ctx.size) ((cty.instLevels fls).lift 0 ctx.size) with
+            have h1 := KExpr.lift0_closed_denotes (n := n) (KExpr.instLevels0_denotes hflsSz hdrls (hvalDen.map (E₂ := E') (.step .refl)))
+            simpa [E', snoc_defValue_there, Env.Prefix.sigs] using h1
+          cases hwa : noRecWhnfAt kE₀ kI ℓ fuel ctx ((cval.instSubst fls #[] 0).lift 0 ctx.size) ((cty.instSubst fls #[] 0).lift 0 ctx.size) with
           | none =>
             rw [hwa] at h
             simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, rfl⟩ := h
             exact ⟨.const (.there η) (fun j => ⟦rls j⟧), _, _, u,
-              .const (Env.lookup_map (.step .refl) hlu) hflsSz hdrls, hvalDen', htyDen', hdelta, hct1⟩
+              .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls, hvalDen', htyDen', hdelta, hct1⟩
           | some w₀ =>
             rw [hwa] at h
             simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
@@ -618,7 +684,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             obtain ⟨v'₂, w', hdv₂, hdw, hdefW⟩ := ih.whnfAt hΓ hctx htyDen' hwa
             obtain rfl := hvalDen'.unique hdv₂
             exact ⟨.const (.there η) (fun j => ⟦rls j⟧), w', _, u,
-              .const (Env.lookup_map (.step .refl) hlu) hflsSz hdrls, hdw, htyDen', hdelta.trans hdefW, hct1⟩
+              .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls, hdw, htyDen', hdelta.trans hdefW, hct1⟩
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | _ => cases h
   | ind pos s fls ps is =>
@@ -649,10 +715,10 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
               obtain ⟨rfl, rfl⟩ := h
               have hlu : (ζ₀.snoc (.inductive ι)).lookup kE₀.size = some ⟨.inductive ι, .here⟩ := by
                 rw [hkE₀.size]; exact sigs_lookup_snoc_self ζ₀ (.inductive ι)
-              obtain ⟨hpsSz, ps', hdps, hpsTy⟩ := ih.checkTeleArgs hΓ hctx hflsSz' hdrls rfl
-                (fun v => v.elim0) (hHdr.params.map (.step .refl)) hchkP
+              obtain ⟨hpsSz, ps', hdps, hpsTy⟩ := ih.checkTeleArgs (a := 0) (prefixArgs := #[])
+                hΓ hctx hflsSz' hdrls rfl (fun v => v.elim0) (hHdr.params.map (E₂ := E') (.step .refl)).castZero hchkP
               obtain ⟨hisSz, is', hdis, hisTy⟩ := ih.checkTeleArgs hΓ hctx hflsSz' hdrls hpsSz hdps
-                ((hHdr.indices ⟨s, hs⟩).map (.step .refl)) hchkI
+                ((hHdr.indices ⟨s, hs⟩).map (E₂ := E') (.step .refl)) hchkI
               obtain ⟨rlI, hrlI, heqI⟩ := hHdr.level
               have hlvEq : ((E'.get .here).block.level : Level ι.nlevels){fun j => (⟦rls j⟧ : Level ℓ)} =
                   (⟦rlI.inst rls⟧ : Level ℓ) := by
@@ -661,14 +727,11 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
               have hpsTy' : ∀ p, DefeqNoRec E₀ I Γ (ps' p) (ps' p) ((E'.get .here).block.paramType (fun j => ⟦rls j⟧) ps' p) := by
                 intro p
                 have hp := hpsTy p
-                have hfin : (Fin.append (Fin.elim0 : Subst _ ℓ 0 n) fun prev : Fin p.val => ps' (prev.castLE p.isLt.le)) ≍
-                    (fun prev : Fin p.val => ps' (prev.castLE p.isLt.le)) := by
-                  have h0 : 0 + p.val = p.val := Nat.zero_add p.val
-                  cases h0; exact heq_of_eq (funext fun v => by simp)
-                simpa [Inductive.paramType, Env.get, Inductive.map] using hp
+                rw [proj_castZero_subst_append_elim0] at hp
+                exact hp
               have hisTy' : ∀ i, DefeqNoRec E₀ I Γ (is' i) (is' i) ((E'.get .here).block.indexType (fun j => ⟦rls j⟧) ⟨s, hs⟩ ps' is' i) := by
                 intro i
-                simpa [Inductive.indexType, Env.get, Inductive.map] using hisTy i
+                exact hisTy i
               refine ⟨.ind .here ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps' is',
                 .ind .here ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps' is',
                 .sort ⟦rlI.inst rls⟧, .succ ⟦rlI.inst rls⟧,
@@ -711,21 +774,25 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                 · simp only [hchkI, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
                   obtain ⟨rfl, rfl⟩ := h
                   have hlu' := Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu
-                  obtain ⟨hpsSz, ps', hdps, hpsTy⟩ := ih.checkTeleArgs hΓ hctx hflsSz' hdrls rfl
-                    (fun v => v.elim0) (hdena.params.map (.step .refl)) hchkP
+                  obtain ⟨hpsSz, ps', hdps, hpsTy⟩ := ih.checkTeleArgs (a := 0) (prefixArgs := #[])
+                    hΓ hctx hflsSz' hdrls rfl (fun v => v.elim0) (hdena.params.map (E₂ := E') (.step .refl)).castZero hchkP
                   obtain ⟨hisSz, is', hdis, hisTy⟩ := ih.checkTeleArgs hΓ hctx hflsSz' hdrls hpsSz hdps
-                    ((hdena.indices ⟨s, hs⟩).map (.step .refl)) hchkI
+                    ((hdena.indices ⟨s, hs⟩).map (E₂ := E') (.step .refl)) hchkI
                   obtain ⟨rlIa, hrlIa, heqIa⟩ := hdena.level
+                  have hblk : (E'.get (.there ηa)).block = (E₀.get ηa).block.map (.step .refl) := by
+                    dsimp only [E']; rw [snoc_get_there_step ηa, Entry.block_map]
                   have hlvEq : ((E'.get (.there ηa)).block.level : Level ιa.nlevels){fun j => (⟦rls j⟧ : Level ℓ)} =
                       (⟦rlIa.inst rls⟧ : Level ℓ) := by
-                    change ((E₀.get ηa).block.map (.step .refl)).level{fun j => (⟦rls j⟧ : Level ℓ)} = _
+                    rw [hblk]
                     simp only [Inductive.map, ← heqIa]; exact (Level.mk_inst rls rlIa).symm
                   have hpsTy' : ∀ p, DefeqNoRec E₀ I Γ (ps' p) (ps' p) ((E'.get (.there ηa)).block.paramType (fun j => ⟦rls j⟧) ps' p) := by
                     intro p
-                    simpa [Inductive.paramType, Env.get_map, Inductive.map] using hpsTy p
+                    have hp := hpsTy p
+                    rw [proj_castZero_subst_append_elim0] at hp
+                    rw [hblk]; exact hp
                   have hisTy' : ∀ i, DefeqNoRec E₀ I Γ (is' i) (is' i) ((E'.get (.there ηa)).block.indexType (fun j => ⟦rls j⟧) ⟨s, hs⟩ ps' is' i) := by
                     intro i
-                    simpa [Inductive.indexType, Env.get_map, Inductive.map] using hisTy i
+                    rw [hblk]; exact hisTy i
                   refine ⟨.ind (.there ηa) ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps' is',
                     .ind (.there ηa) ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps' is',
                     .sort ⟦rlIa.inst rls⟧, .succ ⟦rlIa.inst rls⟧,
@@ -774,7 +841,10 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                 rw [hdena.ctorsRow ⟨s, hs⟩] at this; exact this
               rw [Array.getElem?_eq_getElem (by rw [hdena.ctorsRow ⟨s, hs⟩]; exact hc), Option.some.injEq] at hkc
               subst hkc
+              set kc := (kIa.ctors[s]'(by rw [hdena.ctorsSize]; exact hs))[c]'(by rw [hdena.ctorsRow ⟨s, hs⟩]; exact hc)
               have hcden := hdena.ctors ⟨s, hs⟩ ⟨c, hc⟩
+              have hblk : (E'.get (.there ηa)).block = (E₀.get ηa).block.map (.step .refl) := by
+                dsimp only [E']; rw [snoc_get_there_step ηa, Entry.block_map]
               by_cases hchkP : noRecCheckTeleArgs kE₀ kI ℓ fuel ctx fls #[] kIa.params ps = true
               · simp only [hchkP, guard, ↓reduceIte, Option.bind_some] at h
                 by_cases hfdsSz : (fds.size == kc.ordinary.size) = true
@@ -784,201 +854,212 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                     simp only [beq_iff_eq] at hfdsSz hrecSz
                     have hfdsSz' : fds.size = (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields := hfdsSz.trans hcden.ordinarySize
                     have hrecSz' : recFds.size = (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nrecFields := hrecSz.trans hcden.recursiveSize
-                    rw [Option.bind_eq_some_iff] at h; obtain ⟨_, hokOrd, h⟩ := h
-                    rw [Option.bind_eq_some_iff] at h; obtain ⟨_, hokRec, h⟩ := h
-                    cases hidx : kIa.indices[s]? with
-                    | none => rw [hidx] at h; cases h
-                    | some idxTele =>
-                      rw [hidx, Option.bind_some] at h
-                      have hsI : s < kIa.indices.size := by rw [hdena.indicesSize]; exact hs
-                      rw [Array.getElem?_eq_getElem hsI, Option.some.injEq] at hidx
-                      subst hidx
-                      rw [Option.bind_eq_some_iff] at h; obtain ⟨_, hchkTgt, h⟩ := h
-                      simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
-                      obtain ⟨rfl, rfl⟩ := h
-                      have hlu' := Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu
-                      obtain ⟨hpsSz, ps', hdps, hpsTy⟩ := ih.checkTeleArgs hΓ hctx hflsSz' hdrls rfl
-                        (fun v => v.elim0) (hdena.params.map (.step .refl)) hchkP
-                      have hpsTy' : ∀ p, DefeqNoRec E₀ I Γ (ps' p) (ps' p) ((E'.get (.there ηa)).block.paramType (fun j => ⟦rls j⟧) ps' p) := by
-                        intro p; simpa [Inductive.paramType, Env.get_map, Inductive.map] using hpsTy p
-                      -- Check ordinary fields inductively
-                      simp only [guard, pure] at hokOrd hokRec hchkTgt
-                      split at hokOrd; swap; cases hokOrd
-                      rename_i hordAll
-                      split at hokRec; swap; cases hokRec
-                      rename_i hrecAll
-                      split at hchkTgt; swap; cases hchkTgt
-                      rename_i htgtChk
-                      simp only [List.all_eq_true, List.mem_range, Bool.and_eq_true, Option.isSome_iff_exists] at hordAll hrecAll
-                      have hordAux : ∀ k (hk : k ≤ (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields),
-                          ∃ (fds' : Fin k → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
-                            (fLs : Fin k → Level ℓ),
-                            (∀ f : Fin k, KExpr.Denotes E' ℓ n (fds[f.val]'(by omega)) (fds' f)) ∧
-                            (∀ f : Fin k,
-                              DefeqNoRec E₀ I Γ (fds' f) (fds' f)
-                                ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).ordinary ⟨f.val, by omega⟩).type{fun j => ⟦rls j⟧}.subst
-                                  (Fin.append ps' fun prev : Fin f.val => fds' ⟨prev.val, by omega⟩))) ∧
-                            (∀ f : Fin k,
-                              DefeqNoRec E₀ I Γ
-                                ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).ordinary ⟨f.val, by omega⟩).type{fun j => ⟦rls j⟧}.subst
-                                  (Fin.append ps' fun prev : Fin f.val => fds' ⟨prev.val, by omega⟩))
-                                ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).ordinary ⟨f.val, by omega⟩).type{fun j => ⟦rls j⟧}.subst
-                                  (Fin.append ps' fun prev : Fin f.val => fds' ⟨prev.val, by omega⟩))
-                                (.sort (fLs f))) := by
-                        intro k
-                        induction k with
-                        | zero => intro _; exact ⟨Fin.elim0, Fin.elim0, fun f => f.elim0, fun f => f.elim0, fun f => f.elim0⟩
-                        | succ k ihk =>
-                          intro hk
-                          obtain ⟨prev', prevLs, hdprev, htyprev, hsortprev⟩ := ihk (by omega)
-                          have hk_lt : k < kc.ordinary.size := by rw [hcden.ordinarySize]; omega
-                          obtain ⟨hck, ⟨⟨wfk, flfk⟩, hwf_k⟩⟩ := hordAll k hk_lt
-                          have hkf_get : (kc.ordinary[k]?.getD default) = kc.ordinary[k]'hk_lt := by
-                            simp [Array.getElem?_eq_getElem hk_lt]
-                          have hfd_get : (fds[k]?.getD default) = fds[k]'(by omega) := by
-                            simp [Array.getElem?_eq_getElem (show k < fds.size by omega)]
-                          rw [hkf_get, hfd_get] at hck hwf_k
-                          have hcatSz : (ps ++ fds.extract 0 k).size = ιa.nparams + k := by
-                            simp [hpsSz, Array.size_extract]; omega
-                          have hcatDen : ∀ v : Fin (ιa.nparams + k),
-                              KExpr.Denotes E' ℓ n ((ps ++ fds.extract 0 k)[v.val]'(hcatSz.symm ▸ v.isLt))
-                                (Fin.append ps' prev' v) := by
-                            intro v
-                            cases v using Fin.addCases with
-                            | left p => simp [Fin.append_left, Array.getElem_append_left (show p.val < ps.size by omega), hdps p]
-                            | right q =>
-                              have hge : ps.size ≤ ιa.nparams + q.val := by omega
-                              simp only [Fin.natAdd, Fin.append_right, Array.getElem_append_right hge, Array.getElem_extract]
-                              simpa [show 0 + (ιa.nparams + q.val - ps.size) = q.val by omega] using hdprev q
-                          have hfDen : KExpr.Denotes E' ℓ n
-                              (((kc.ordinary[k]'hk_lt).type.instLevels fls).substArr 0 (ps ++ fds.extract 0 k))
-                              ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).ordinary ⟨k, by omega⟩).type{fun j => ⟦rls j⟧}.subst
-                                (Fin.append ps' prev')) := by
-                            have h1 := ((hcden.ordinary ⟨k, by omega⟩).type).map (.step .refl)
-                            have h2 := KExpr.substArr_zero_denotes hcatSz hcatDen (KExpr.instLevels_denotes hflsSz' hdrls h1)
-                            simpa [Env.get_map, Inductive.map, Ctor.map, Field.map] using h2
-                          obtain ⟨ek, hdek, htyk⟩ := ih.check hΓ hctx hfDen hck
-                          obtain ⟨ft', _, rlk, hdft', _, _, hdefk⟩ := ih.whnfType hΓ hctx hwf_k
-                          obtain rfl := hfDen.unique hdft'
-                          let next' : Fin (k + 1) → Expr (ζ₀.snoc (.inductive ι)) ℓ n :=
-                            fun f => if h : f.val < k then prev' ⟨f.val, h⟩ else ek
-                          let nextLs : Fin (k + 1) → Level ℓ :=
-                            fun f => if h : f.val < k then prevLs ⟨f.val, h⟩ else ⟦rlk⟧
-                          refine ⟨next', nextLs, ?_, ?_, ?_⟩
-                          · intro f; dsimp only [next']; split
-                            · exact hdprev _
-                            · simpa [show f.val = k by omega] using hdek
-                          · intro f; dsimp only [next']; split
-                            · rename_i hlt
-                              have hfn : (fun prev : Fin f.val => if h : prev.val < k then prev' ⟨prev.val, h⟩ else ek) =
-                                  (fun prev : Fin f.val => prev' ⟨prev.val, by omega⟩) := funext fun prev => by simp [show prev.val < k by omega]
-                              simpa [hfn] using htyprev ⟨f.val, hlt⟩
-                            · rename_i hge
-                              have heq : f.val = k := by omega
-                              have hfn : (fun prev : Fin f.val => if h : prev.val < k then prev' ⟨prev.val, h⟩ else ek) ≍ prev' := by
-                                cases heq; exact heq_of_eq (funext fun prev => by simp [prev.isLt])
-                              cases heq
-                              have hfn' : (fun prev : Fin k => if h : prev.val < k then prev' ⟨prev.val, h⟩ else ek) = prev' := eq_of_heq hfn
-                              simpa [hfn'] using htyk
-                          · intro f; dsimp only [next', nextLs]; split
-                            · rename_i hlt
-                              have hfn : (fun prev : Fin f.val => if h : prev.val < k then prev' ⟨prev.val, h⟩ else ek) =
-                                  (fun prev : Fin f.val => prev' ⟨prev.val, by omega⟩) := funext fun prev => by simp [show prev.val < k by omega]
-                              simpa [hfn] using hsortprev ⟨f.val, hlt⟩
-                            · rename_i hge
-                              have heq : f.val = k := by omega
-                              have hfn : (fun prev : Fin f.val => if h : prev.val < k then prev' ⟨prev.val, h⟩ else ek) ≍ prev' := by
-                                cases heq; exact heq_of_eq (funext fun prev => by simp [prev.isLt])
-                              cases heq
-                              have hfn' : (fun prev : Fin k => if h : prev.val < k then prev' ⟨prev.val, h⟩ else ek) = prev' := eq_of_heq hfn
-                              simpa [hfn'] using hdefk.left
-                      obtain ⟨fds', fieldLs, hdfds, hfdsTy, hfdsSort⟩ := hordAux _ le_rfl
-                      -- Recursive fields
-                      have hcatFullSz : (ps ++ fds).size = ιa.nparams + (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields := by
-                        simp [hpsSz, hfdsSz']
-                      have hcatFullDen : ∀ v : Fin (ιa.nparams + (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields),
-                          KExpr.Denotes E' ℓ n ((ps ++ fds)[v.val]'(hcatFullSz.symm ▸ v.isLt))
-                            (Fin.append ps' fds' v) := by
-                        intro v
-                        cases v using Fin.addCases with
-                        | left p => simp [Fin.append_left, Array.getElem_append_left (show p.val < ps.size by omega), hdps p]
-                        | right f =>
-                          have hge : ps.size ≤ ιa.nparams + f.val := by omega
-                          simp only [Fin.natAdd, Fin.append_right, Array.getElem_append_right hge]
-                          simpa [show ιa.nparams + f.val - ps.size = f.val by omega] using hdfds f
-                      have hrecAll' : ∀ f : Fin (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nrecFields,
-                          ∃ (rf' : Expr (ζ₀.snoc (.inductive ι)) ℓ n) (rl : Level ℓ),
-                            KExpr.Denotes E' ℓ n (recFds[f.val]'(hrecSz'.symm ▸ f.isLt)) rf' ∧
-                            DefeqNoRec E₀ I Γ rf' rf'
-                              ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).recursive f).instantiatedType
-                                (E'.get (.there ηa)).block (.there ηa) (fun j => ⟦rls j⟧) ps' (Fin.append ps' fds')) ∧
+                    have hsI : s < kIa.indices.size := by rw [hdena.indicesSize]; exact hs
+                    simp only [Array.getElem?_eq_getElem hsI, guard, pure, Option.bind_eq_bind, Option.bind_some] at h
+                    split at h; swap; cases h
+                    rename_i hordAll
+                    simp only [Option.bind_some] at h
+                    split at h; swap; cases h
+                    rename_i hrecAll
+                    simp only [Option.bind_some] at h
+                    split at h; swap; cases h
+                    rename_i htgtChk
+                    simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
+                    obtain ⟨rfl, rfl⟩ := h
+                    have hlu' := Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu
+                    obtain ⟨hpsSz, ps', hdps, hpsTy⟩ := ih.checkTeleArgs (a := 0) (prefixArgs := #[])
+                      hΓ hctx hflsSz' hdrls rfl (fun v => v.elim0) (hdena.params.map (E₂ := E') (.step .refl)).castZero hchkP
+                    have hpsTy' : ∀ p, DefeqNoRec E₀ I Γ (ps' p) (ps' p) ((E'.get (.there ηa)).block.paramType (fun j => ⟦rls j⟧) ps' p) := by
+                      intro p
+                      have hp := hpsTy p
+                      rw [proj_castZero_subst_append_elim0] at hp
+                      rw [hblk]; exact hp
+                    -- Check ordinary fields inductively
+                    simp only [List.all_eq_true, List.mem_range, Bool.and_eq_true, Option.isSome_iff_exists] at hordAll hrecAll
+                    have hordAux : ∀ k (hk : k ≤ (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields),
+                        ∃ (fds' : Fin k → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+                          (fLs : Fin k → Level ℓ),
+                          (∀ f : Fin k, KExpr.Denotes E' ℓ n (fds[f.val]'(by omega)) (fds' f)) ∧
+                          (∀ f : Fin k,
+                            DefeqNoRec E₀ I Γ (fds' f) (fds' f)
+                              (Expr.subst (Fin.append ps' fun prev : Fin f.val => fds' ⟨prev.val, by omega⟩)
+                                ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).ordinary ⟨f.val, by omega⟩).type{fun j => (⟦rls j⟧ : Level ℓ)}))) ∧
+                          (∀ f : Fin k,
                             DefeqNoRec E₀ I Γ
-                              ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).recursive f).instantiatedType
-                                (E'.get (.there ηa)).block (.there ηa) (fun j => ⟦rls j⟧) ps' (Fin.append ps' fds'))
-                              ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).recursive f).instantiatedType
-                                (E'.get (.there ηa)).block (.there ηa) (fun j => ⟦rls j⟧) ps' (Fin.append ps' fds'))
-                              (.sort rl) := by
-                        intro f
-                        have hf_lt : f.val < kc.recursive.size := by rw [hcden.recursiveSize]; exact f.isLt
-                        obtain ⟨hck, ⟨⟨_, flf⟩, hwf_f⟩⟩ := hrecAll f.val hf_lt
-                        have hkrf_get : (kc.recursive[f.val]?.getD default) = kc.recursive[f.val]'hf_lt := by
-                          simp [Array.getElem?_eq_getElem hf_lt]
-                        have hrf_get : (recFds[f.val]?.getD default) = recFds[f.val]'(hrecSz'.symm ▸ f.isLt) := by
-                          simp [Array.getElem?_eq_getElem (show f.val < recFds.size by omega)]
-                        rw [hkrf_get, hrf_get] at hck hwf_f
-                        have hdena' : KInductive.Denotes E' (.there ηa) kIa (E'.get (.there ηa)).block := by
-                          simpa [Env.get_map] using hdena.map (.step .refl)
-                        obtain ⟨rfE', hrfEDen, hrfEEq⟩ := kRecFieldTypeExpr_spec hlu' hdena' ⟨s, hs⟩ ⟨c, hc⟩ f
-                        have hrfEDen' := KExpr.substArr_zero_denotes hcatFullSz hcatFullDen
-                          (KExpr.instLevels_denotes hflsSz' hdrls hrfEDen)
-                        rw [hrfEEq (fun j => ⟦rls j⟧) ps' fds'] at hrfEDen'
-                        obtain ⟨rf', hdrf', htyrf'⟩ := ih.check hΓ hctx hrfEDen' hck
-                        obtain ⟨rt', _, rlf, hdrt', _, _, hdefrt⟩ := ih.whnfType hΓ hctx hwf_f
-                        obtain rfl := hrfEDen'.unique hdrt'
-                        exact ⟨rf', ⟦rlf⟧, hdrf', htyrf', hdefrt.left⟩
-                      choose recFds' recFieldLs hdrec hrecTy hrecSort using hrecAll'
-                      -- Target indices checked against `kIa.indices[s]` → `indDF` gives exact return type sort!
-                      obtain ⟨htgtSz, tgtIs', hdtgt, htgtTy⟩ := ih.checkTeleArgs hΓ hctx hflsSz' hdrls hpsSz hdps
-                        ((hdena.indices ⟨s, hs⟩).map (.step .refl)) htgtChk
-                      have htgtEq : tgtIs' = (((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds') := by
-                        funext i
-                        have h1 := (hcden.targetIndices i).map (.step .refl)
-                        have h2 := KExpr.substArr_zero_denotes hcatFullSz hcatFullDen (KExpr.instLevels_denotes hflsSz' hdrls h1)
-                        have h3 := hdtgt i
-                        simp only [Array.getElem_map] at h3
-                        have h4 := h3.unique h2
-                        simpa [Ctor.targetIndex, Env.get_map, Inductive.map, Ctor.map] using h4
-                      subst htgtEq
-                      have htgtTy' : ∀ i, DefeqNoRec E₀ I Γ
-                          ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds') i)
-                          ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds') i)
-                          ((E'.get (.there ηa)).block.indexType (fun j => ⟦rls j⟧) ⟨s, hs⟩ ps'
-                            (((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds') i) := by
-                        intro i; simpa [Inductive.indexType, Env.get_map, Inductive.map] using htgtTy i
-                      have hretSort : DefeqNoRec E₀ I Γ
-                          (.ind (.there ηa) ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps'
-                            (((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds'))
-                          (.ind (.there ηa) ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps'
-                            (((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds'))
-                          (.sort ((E'.get (.there ηa)).block.level{fun j => ⟦rls j⟧})) :=
-                        .indDF hpsTy' htgtTy' trivial
-                      have hretDen : KExpr.Denotes E' ℓ n
-                          (KExpr.ind pos s fls ps (kc.targetIndices.map fun ti => (ti.instLevels fls).substArr 0 (ps ++ fds)))
-                          (.ind (.there ηa) ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps'
-                            (((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds')) :=
-                        .ind hs hlu' hflsSz' hdrls hpsSz hdps htgtSz hdtgt
-                      refine ⟨.ctor (.there ηa) ⟨s, hs⟩ ⟨c, hc⟩ (fun j => ⟦rls j⟧) ps' fds' recFds',
-                        .ctor (.there ηa) ⟨s, hs⟩ ⟨c, hc⟩ (fun j => ⟦rls j⟧) ps' fds' recFds',
-                        _, _,
-                        .ctor hs hc hlu' hflsSz' hdrls hpsSz hdps hfdsSz' hdfds hrecSz' hdrec,
-                        .ctor hs hc hlu' hflsSz' hdrls hpsSz hdps hfdsSz' hdfds hrecSz' hdrec,
-                        hretDen,
-                        .ctorDF hpsTy' hfdsTy hrecTy hfdsSort hrecSort hretSort trivial,
-                        hretSort⟩
+                              (Expr.subst (Fin.append ps' fun prev : Fin f.val => fds' ⟨prev.val, by omega⟩)
+                                ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).ordinary ⟨f.val, by omega⟩).type{fun j => (⟦rls j⟧ : Level ℓ)}))
+                              (Expr.subst (Fin.append ps' fun prev : Fin f.val => fds' ⟨prev.val, by omega⟩)
+                                ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).ordinary ⟨f.val, by omega⟩).type{fun j => (⟦rls j⟧ : Level ℓ)}))
+                              (.sort (fLs f))) := by
+                      intro k
+                      induction k with
+                      | zero => intro _; exact ⟨Fin.elim0, Fin.elim0, fun f => f.elim0, fun f => f.elim0, fun f => f.elim0⟩
+                      | succ k ihk =>
+                        intro hk
+                        obtain ⟨prev', prevLs, hdprev, htyprev, hsortprev⟩ := ihk (by omega)
+                        have hk_lt : k < kc.ordinary.size := by rw [hcden.ordinarySize]; omega
+                        obtain ⟨hck, ⟨⟨wfk, flfk⟩, hwf_k⟩⟩ := hordAll k hk_lt
+                        have hkf_get : (kc.ordinary[k]?.getD default) = kc.ordinary[k]'hk_lt := by
+                          simp [Array.getElem?_eq_getElem hk_lt]
+                        have hfd_get : (fds[k]?.getD default) = fds[k]'(by omega) := by
+                          simp [Array.getElem?_eq_getElem (show k < fds.size by omega)]
+                        rw [hkf_get] at hck hwf_k
+                        rw [hfd_get] at hck
+                        have hcatSz : (ps ++ fds.extract 0 k).size = ιa.nparams + k := by
+                          simp [hpsSz, Array.size_extract]; omega
+                        have hcatDen : ∀ v : Fin (ιa.nparams + k),
+                            KExpr.Denotes E' ℓ n ((ps ++ fds.extract 0 k)[v.val]'(hcatSz.symm ▸ v.isLt))
+                              (Fin.append ps' prev' v) := by
+                          intro v
+                          cases v using Fin.addCases with
+                          | left p =>
+                            simp only [Fin.val_castAdd, Fin.append_left, Array.getElem_append_left (show p.val < ps.size by omega)]
+                            exact hdps p
+                          | right q =>
+                            have hge : ps.size ≤ ιa.nparams + q.val := by omega
+                            simp only [Fin.val_natAdd, Fin.append_right, Array.getElem_append_right hge, Array.getElem_extract]
+                            simpa [show 0 + (ιa.nparams + q.val - ps.size) = q.val by omega] using hdprev q
+                        have hfDen : KExpr.Denotes E' ℓ n
+                            ((kc.ordinary[k]'hk_lt).type.instSubst fls (ps ++ fds.extract 0 k) 0)
+                            (Expr.subst (Fin.append ps' prev')
+                              ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).ordinary ⟨k, by omega⟩).type{fun j => (⟦rls j⟧ : Level ℓ)})) := by
+                          have h1 := ((hcden.ordinary ⟨k, by omega⟩).type).map (E₂ := E') (.step .refl)
+                          have h2 := KExpr.instSubst0_denotes hflsSz' hdrls hcatSz hcatDen h1
+                          rw [hblk]; exact h2
+                        obtain ⟨ek, hdek, htyk⟩ := ih.check hΓ hctx hfDen hck
+                        obtain ⟨ft', _, rlk, hdft', _, _, hdefk⟩ := ih.whnfType hΓ hctx hwf_k
+                        obtain rfl := hfDen.unique hdft'
+                        let next' : Fin (k + 1) → Expr (ζ₀.snoc (.inductive ι)) ℓ n :=
+                          fun f => if h : f.val < k then prev' ⟨f.val, h⟩ else ek
+                        let nextLs : Fin (k + 1) → Level ℓ :=
+                          fun f => if h : f.val < k then prevLs ⟨f.val, h⟩ else ⟦rlk⟧
+                        refine ⟨next', nextLs, ?_, ?_, ?_⟩
+                        · intro f; dsimp only [next']; split
+                          · rename_i hlt; exact hdprev ⟨f.val, hlt⟩
+                          · rename_i hge; simpa [show f.val = k by omega] using hdek
+                        · intro f; dsimp only [next']; split
+                          · rename_i hlt
+                            have hfn : (fun prev : Fin f.val => if h : prev.val < k then prev' ⟨prev.val, h⟩ else ek) =
+                                (fun prev : Fin f.val => prev' ⟨prev.val, by omega⟩) := funext fun prev => by simp [show prev.val < k by omega]
+                            simpa [hfn] using htyprev ⟨f.val, hlt⟩
+                          · rename_i hge
+                            rcases f with ⟨fv, hfv⟩
+                            have heq : fv = k := by simp only at hge; omega
+                            subst heq
+                            have hfn' : (fun prev : Fin fv => if h : prev.val < fv then prev' ⟨prev.val, h⟩ else ek) = prev' :=
+                              funext fun prev => by simp [prev.isLt]
+                            simpa [hfn'] using htyk
+                        · intro f; dsimp only [next', nextLs]; split
+                          · rename_i hlt
+                            have hfn : (fun prev : Fin f.val => if h : prev.val < k then prev' ⟨prev.val, h⟩ else ek) =
+                                (fun prev : Fin f.val => prev' ⟨prev.val, by omega⟩) := funext fun prev => by simp [show prev.val < k by omega]
+                            simpa [hfn] using hsortprev ⟨f.val, hlt⟩
+                          · rename_i hge
+                            rcases f with ⟨fv, hfv⟩
+                            have heq : fv = k := by simp only at hge; omega
+                            subst heq
+                            have hfn' : (fun prev : Fin fv => if h : prev.val < fv then prev' ⟨prev.val, h⟩ else ek) = prev' :=
+                              funext fun prev => by simp [prev.isLt]
+                            simpa [hfn'] using hdefk.left
+                    obtain ⟨fds', fieldLs, hdfds, hfdsTy, hfdsSort⟩ := hordAux _ le_rfl
+                    -- Recursive fields
+                    have hcatFullSz : (ps ++ fds).size = ιa.nparams + (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields := by
+                      simp [hpsSz, hfdsSz']
+                    have hcatFullDen : ∀ v : Fin (ιa.nparams + (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields),
+                        KExpr.Denotes E' ℓ n ((ps ++ fds)[v.val]'(hcatFullSz.symm ▸ v.isLt))
+                          (Fin.append ps' fds' v) := by
+                      intro v
+                      cases v using Fin.addCases with
+                      | left p =>
+                        simp only [Fin.val_castAdd, Fin.append_left, Array.getElem_append_left (show p.val < ps.size by omega)]
+                        exact hdps p
+                      | right f =>
+                        have hge : ps.size ≤ ιa.nparams + f.val := by omega
+                        simp only [Fin.val_natAdd, Fin.append_right, Array.getElem_append_right hge]
+                        simpa [show ιa.nparams + f.val - ps.size = f.val by omega] using hdfds f
+                    have hrecAll' : ∀ f : Fin (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nrecFields,
+                        ∃ (rf' : Expr (ζ₀.snoc (.inductive ι)) ℓ n) (rl : Level ℓ),
+                          KExpr.Denotes E' ℓ n (recFds[f.val]'(hrecSz'.symm ▸ f.isLt)) rf' ∧
+                          DefeqNoRec E₀ I Γ rf' rf'
+                            ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).recursive f).instantiatedType
+                              (E'.get (.there ηa)).block (.there ηa) (fun j => ⟦rls j⟧) ps' (Fin.append ps' fds')) ∧
+                          DefeqNoRec E₀ I Γ
+                            ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).recursive f).instantiatedType
+                              (E'.get (.there ηa)).block (.there ηa) (fun j => ⟦rls j⟧) ps' (Fin.append ps' fds'))
+                            ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).recursive f).instantiatedType
+                              (E'.get (.there ηa)).block (.there ηa) (fun j => ⟦rls j⟧) ps' (Fin.append ps' fds'))
+                            (.sort rl) := by
+                      intro f
+                      have hf_lt : f.val < kc.recursive.size := by rw [hcden.recursiveSize]; exact f.isLt
+                      obtain ⟨hck, ⟨⟨_, flf⟩, hwf_f⟩⟩ := hrecAll f.val hf_lt
+                      have hkrf_get : (kc.recursive[f.val]?.getD default) = kc.recursive[f.val]'hf_lt := by
+                        simp [Array.getElem?_eq_getElem hf_lt]
+                      have hrf_get : (recFds[f.val]?.getD default) = recFds[f.val]'(hrecSz'.symm ▸ f.isLt) := by
+                        simp [Array.getElem?_eq_getElem (show f.val < recFds.size by omega)]
+                      rw [hkrf_get] at hck hwf_f
+                      rw [hrf_get] at hck
+                      have hdena' : KInductive.Denotes E' (.there ηa) kIa (E'.get (.there ηa)).block := by
+                        rw [hblk]; exact hdena.map (E₂ := E') (.step .refl)
+                      obtain ⟨rfE', hrfEDen, hrfEEq⟩ := kRecFieldTypeExpr_spec hlu' hdena'
+                        (s := ⟨s, hs⟩) (c := ⟨c, hc⟩) f (fun j => ⟦rls j⟧) ps' fds'
+                      have hrfEDen0 : KExpr.Denotes E' ιa.nlevels (ιa.nparams + (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields)
+                          (kRecFieldTypeExpr pos kIa kc.ordinary.size (kc.recursive[f.val]'hf_lt)) rfE' := by
+                        simpa [kc, hcden.ordinarySize] using hrfEDen
+                      have hrfEDen' := KExpr.instSubst0_denotes hflsSz' hdrls hcatFullSz hcatFullDen hrfEDen0
+                      rw [hrfEEq] at hrfEDen'
+                      obtain ⟨rf', hdrf', htyrf'⟩ := ih.check hΓ hctx hrfEDen' hck
+                      obtain ⟨rt', _, rlf, hdrt', _, _, hdefrt⟩ := ih.whnfType hΓ hctx hwf_f
+                      obtain rfl := hrfEDen'.unique hdrt'
+                      exact ⟨rf', ⟦rlf⟧, hdrf', htyrf', hdefrt.left⟩
+                    choose recFds' recFieldLs hdrec hrecTy hrecSort using hrecAll'
+                    -- Target indices checked against `kIa.indices[s]` → `indDF` gives exact return type sort!
+                    obtain ⟨htgtSz, tgtIs', hdtgt, htgtTy⟩ := ih.checkTeleArgs hΓ hctx hflsSz' hdrls hpsSz hdps
+                      ((hdena.indices ⟨s, hs⟩).map (E₂ := E') (.step .refl)) htgtChk
+                    have htgtEq : tgtIs' = (((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds') := by
+                      funext i
+                      have h1 := (hcden.targetIndices i).map (E₂ := E') (.step .refl)
+                      have h2 := KExpr.instSubst0_denotes hflsSz' hdrls hcatFullSz hcatFullDen h1
+                      have h3 := hdtgt i
+                      simp only [Array.getElem_map] at h3
+                      have h4 := h3.unique h2
+                      rw [hblk]; exact h4
+                    subst htgtEq
+                    have htgtTy' : ∀ i, DefeqNoRec E₀ I Γ
+                        ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds') i)
+                        ((((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds') i)
+                        ((E'.get (.there ηa)).block.indexType (fun j => ⟦rls j⟧) ⟨s, hs⟩ ps'
+                          (((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds') i) := by
+                      intro i
+                      have h := htgtTy i
+                      convert h using 1
+                      rw [Inductive.indexType]
+                      have hidxEq : ((E'.get (.there ηa)).block.indices ⟨s, hs⟩) = ((E₀.get ηa).block.indices ⟨s, hs⟩).map (.step .refl) := by
+                        rw [hblk]; rfl
+                      rw [hidxEq]; rfl
+                    have hretSort : DefeqNoRec E₀ I Γ
+                        (.ind (.there ηa) ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps'
+                          (((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds'))
+                        (.ind (.there ηa) ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps'
+                          (((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds'))
+                        (.sort ((E'.get (.there ηa)).block.level{fun j => ⟦rls j⟧})) :=
+                      .indDF hpsTy' htgtTy' trivial
+                    have hretDen : KExpr.Denotes E' ℓ n
+                        (KExpr.ind pos s fls ps (kc.targetIndices.map fun ti => ti.instSubst fls (ps ++ fds) 0))
+                        (.ind (.there ηa) ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps'
+                          (((E'.get (.there ηa)).block.ctors ⟨s, hs⟩ ⟨c, hc⟩).targetIndex (fun j => ⟦rls j⟧) ps' fds')) :=
+                      .ind hs hlu' hflsSz' hdrls hpsSz hdps htgtSz hdtgt
+                    refine ⟨.ctor (.there ηa) ⟨s, hs⟩ ⟨c, hc⟩ (fun j => ⟦rls j⟧) ps' fds' recFds',
+                      .ctor (.there ηa) ⟨s, hs⟩ ⟨c, hc⟩ (fun j => ⟦rls j⟧) ps' fds' recFds',
+                      _, _,
+                      .ctor hs hc hlu' hflsSz' hdrls hpsSz hdps hfdsSz' hdfds hrecSz' hdrec,
+                      .ctor hs hc hlu' hflsSz' hdrls hpsSz hdps hfdsSz' hdfds hrecSz' hdrec,
+                      hretDen,
+                      .ctorDF hpsTy' hfdsTy hrecTy hfdsSort hrecSort hretSort trivial,
+                      hretSort⟩
                   · simp only [Bool.not_eq_true] at hrecSz; simp [hrecSz, guard] at h
                 · simp only [Bool.not_eq_true] at hfdsSz; simp [hfdsSz, guard] at h
               · simp only [Bool.not_eq_true] at hchkP; simp [hchkP, guard] at h
-        | _ => simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
+        · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | _ => cases h
   | forallE t b =>
     simp only [noRecInferWhnf, Bind.bind] at h
@@ -1039,11 +1120,12 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           have hΓt : CtxWFR E' .noRec (Γ.snoc t') := .snoc hΓ ⟨⟦rlu⟧, hdeft.left⟩
           obtain ⟨b', _, _, _, hdb, _, _, _, _⟩ := ih.inferWhnf hΓt (hctx.snoc hdt) hb0
           obtain ⟨bv', w', r', ur, hdbv, hdw, hdr, hdefbv, hrSort⟩ := ih.inferWhnf hΓ hctx h
-          have hbvDen : KExpr.Denotes E' ℓ n (b.subst1 0 v) (b'.inst v') :=
-            KExpr.subst1_zero_denotes hdv hdb
+          have hbvDen : KExpr.Denotes E' ℓ n (KExpr.subst1At ℓ ctx.size v b) (b'.inst v') := by
+            rw [show ctx.size = n by simpa using hctx.size]
+            exact KExpr.subst1At_denotes hdv hdb
           obtain rfl := hdbv.unique hbvDen
           exact ⟨.letE t' v' b', w', r', ur, .letE hdt hdv hdb, hdw, hdr,
-            (.zeta hdeft.left hdefv hrSort hdefbv.left).trans hdefbv, hrSort⟩
+            (DefeqR.zeta hdeft.left hdefv hrSort hdefbv.left).trans hdefbv, hrSort⟩
       · simp only [Bool.not_eq_true] at hcv; simp [hcv, guard] at h
   | app f a =>
     simp only [noRecInferWhnf, Bind.bind] at h
@@ -1059,6 +1141,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
         rw [hwtf, Option.bind_some] at h
         cases wtf with
         | forallE d cod =>
+          simp only [Bind.bind] at h
           cases hd : noRecWhnfType kE₀ kI ℓ fuel ctx d with
           | none => rw [hd] at h; cases h
           | some pd =>
@@ -1069,7 +1152,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
               rw [hcod, Option.bind_some] at h
               by_cases hca : noRecCheck kE₀ kI ℓ fuel ctx a d = true
               · simp only [hca, guard, ↓reduceIte, Option.bind_some] at h
-                cases hres : noRecWhnfType kE₀ kI ℓ fuel ctx (cod.subst1 0 a) with
+                cases hres : noRecWhnfType kE₀ kI ℓ fuel ctx (KExpr.subst1At ℓ ctx.size a cod) with
                 | none => rw [hres] at h; cases h
                 | some _ =>
                   rw [hres, Option.bind_some] at h
@@ -1078,17 +1161,18 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   obtain rfl := hdtf.unique hdtf₂
                   cases hdwtf with | forallE hdd hdcod =>
                   obtain ⟨d'₂, _, rld, hdd₂, _, _, hdefd⟩ := ih.whnfType hΓ hctx hd
-                  obtain rfl := hdd.unique hdd₂
+                  obtain rfl := hdd₂.unique hdd
                   have hΓd : CtxWFR E' .noRec (Γ.snoc d'₂) := .snoc hΓ ⟨⟦rld⟧, hdefd.left⟩
                   obtain ⟨cod'₂, _, rlcod, hdcod₂, _, _, hdefcod⟩ := ih.whnfType hΓd (hctx.snoc hdd) hcod
-                  obtain rfl := hdcod.unique hdcod₂
+                  obtain rfl := hdcod₂.unique hdcod
                   obtain ⟨a', hda, hdefa⟩ := ih.check hΓ hctx hdd hca
                   have hcodInst : DefeqNoRec E₀ I Γ (cod'₂.inst a') (cod'₂.inst a') (.sort ⟦rlcod⟧) :=
-                    hdefcod.left.inst hdefa
+                    DefeqR.inst_congr hdefcod.left hdefa HeadRuleSet.noRec_quotRegular
                   have happ : DefeqNoRec E₀ I Γ (.app f' a') (.app wf' a') (cod'₂.inst a') :=
                     .appDF hdefd.left hdefcod.left ((TypeEqR.ofDefEq hdefwtf).conv hdeff) hdefa hcodInst
-                  have hresDen : KExpr.Denotes E' ℓ n (cod.subst1 0 a) (cod'₂.inst a') :=
-                    KExpr.subst1_zero_denotes hda hdcod
+                  have hresDen : KExpr.Denotes E' ℓ n (KExpr.subst1At ℓ ctx.size a cod) (cod'₂.inst a') := by
+                    rw [show ctx.size = n by simpa using hctx.size]
+                    exact KExpr.subst1At_denotes hda hdcod
                   cases wf with
                   | lam td body =>
                     by_cases hctd : noRecConvType kE₀ kI ℓ fuel ctx td d = true
@@ -1105,26 +1189,29 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                         · simp only [hctb, ↓reduceIte] at h
                           cases hdwf with | lam hdtd hdbody =>
                           obtain ⟨td'₂, d'₃, hdtd₂, hdd₃, hconvTd⟩ := ih.convType hΓ hctx hctd
-                          obtain rfl := hdtd.unique hdtd₂
-                          obtain rfl := hdd.unique hdd₃
+                          obtain rfl := hdtd₂.unique hdtd
+                          obtain rfl := hdd₃.unique hdd
                           have ⟨utd, htdSort⟩ := hconvTd.left
                           have hΓtd : CtxWFR E' .noRec (Γ.snoc td'₂) := .snoc hΓ ⟨utd, htdSort⟩
                           obtain ⟨body'₂, _, tb', utb, hdbody₂, _, hdtb, hdefbody, htbSort⟩ :=
                             ih.inferWhnf hΓtd (hctx.snoc hdtd) hbody
-                          obtain rfl := hdbody.unique hdbody₂
+                          obtain rfl := hdbody₂.unique hdbody
                           obtain ⟨tb'₂, cod'₃, hdtb₂, hdcod₃, hconvTb⟩ := ih.convType hΓd (hctx.snoc hdd) hctb
                           obtain rfl := hdtb.unique hdtb₂
                           obtain rfl := hdcod.unique hdcod₃
                           have ha_td : DefeqNoRec E₀ I Γ a' a' td'₂ := hconvTd.symm.conv hdefa
                           have hbeta : DefeqNoRec E₀ I Γ (.app (.lam td'₂ body'₂) a') (body'₂.inst a') (tb'.inst a') :=
-                            .beta htdSort htbSort hdefbody.left ha_td (htbSort.inst ha_td) (hdefbody.left.inst ha_td)
+                            .beta htdSort htbSort hdefbody.left ha_td
+                              (DefeqR.inst_congr htbSort ha_td HeadRuleSet.noRec_quotRegular)
+                              (DefeqR.inst_congr hdefbody.left ha_td HeadRuleSet.noRec_quotRegular)
                           have htbInst : TypeEqNoRec E₀ I Γ (tb'.inst a') (cod'₂.inst a') :=
                             TypeEqR.inst_congr₂ hconvTb hdefa HeadRuleSet.noRec_quotRegular
                           have hstep : DefeqNoRec E₀ I Γ (.app f' a') (body'₂.inst a') (cod'₂.inst a') :=
                             happ.trans (htbInst.conv hbeta)
-                          have hredDen : KExpr.Denotes E' ℓ n (body.subst1 0 a) (body'₂.inst a') :=
-                            KExpr.subst1_zero_denotes hda hdbody
-                          cases hwa : noRecWhnfAt kE₀ kI ℓ fuel ctx (body.subst1 0 a) (cod.subst1 0 a) with
+                          have hredDen : KExpr.Denotes E' ℓ n (KExpr.subst1At ℓ ctx.size a body) (body'₂.inst a') := by
+                            rw [show ctx.size = n by simpa using hctx.size]
+                            exact KExpr.subst1At_denotes hda hdbody
+                          cases hwa : noRecWhnfAt kE₀ kI ℓ fuel ctx (KExpr.subst1At ℓ ctx.size a body) (KExpr.subst1At ℓ ctx.size a cod) with
                           | none =>
                             rw [hwa] at h; simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
                             obtain ⟨rfl, rfl⟩ := h
@@ -1224,7 +1311,8 @@ theorem noRecCheckTeleArgs_sound {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
       (∀ i : Fin m, KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n (args[i.val]'(hsz.symm ▸ i.isLt)) (args' i)) ∧
       (∀ i : Fin m,
         DefeqNoRec E₀ I Γ (args' i) (args' i)
-          ((Δ.proj i){fun j => ⟦rls j⟧}.subst (Fin.append σ₀ fun prev : Fin i.val => args' (prev.castLE i.isLt.le)))) :=
+          (Expr.subst (Fin.append σ₀ fun prev : Fin i.val => args' (prev.castLE i.isLt.le))
+            ((Δ.proj i){fun j => (⟦rls j⟧ : Level ℓ)}))) :=
   (noRecSound_ind hE₀ hkE₀ hHdr fuel).checkTeleArgs hΓ hctx hls hdls hpre hdpre htele h
 
 theorem noRecCheckTele_sound {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI : KInductive}
@@ -1260,17 +1348,18 @@ theorem noRecCheckTele_sound {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI : K
       obtain ⟨tk', _, rlk, hdtk, _, _, hdeftk⟩ := noRecWhnfType_sound hE₀ hkE₀ hHdr hΓΔ hctxΔ hwk
       have hextr : tele.extract 0 (k + 1) = (tele.extract 0 k).push (tele[k]'(by omega)) := by
         apply Array.ext
-        · simp [Array.size_extract]; omega
+        · simp [Array.size_extract]
         · intro i hi₁ hi₂
           simp only [Array.size_extract] at hi₁
           by_cases hlt : i < k
           · rw [Array.getElem_push_lt (by simp [Array.size_extract]; omega)]
             simp [Array.getElem_extract]
           · have heq : i = k := by omega
-            subst heq
+            subst i
             have hsz : (tele.extract 0 k).size = k := by simp [Array.size_extract]; omega
-            rw [show (tele.extract 0 k).push (tele[k]'(by omega)) |>.getElem k hi₂ = tele[k]'(by omega) by
-              simpa [hsz] using Array.getElem_push_eq (xs := tele.extract 0 k) (x := tele[k]'(by omega))]
+            have hpush : ((tele.extract 0 k).push (tele[k]'(by omega)))[k]'hi₂ = tele[k]'(by omega) := by
+              simp [hsz]
+            rw [hpush]
             simp [Array.getElem_extract]
       refine ⟨Δ.snoc tk', ?_, .snoc hΔwf ⟨⟦rlk⟧, trivial, hdeftk.left⟩,
         .snoc hΓΔ ⟨⟦rlk⟧, hdeftk.left⟩, ?_⟩
@@ -1278,7 +1367,9 @@ theorem noRecCheckTele_sound {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI : K
       · rw [hextr, ← Array.push_append]; exact hctxΔ.snoc hdtk
   obtain ⟨Δ, hΔ, hΔwf, _, _⟩ := haux tele.size le_rfl
   have hex : tele.extract 0 tele.size = tele := by
-    apply Array.ext; · simp; · intro i _ _; simp
+    apply Array.ext
+    · simp
+    · intro i _ _; simp
   rw [hex] at hΔ
   exact ⟨Δ, hΔ, hΔwf⟩
 
