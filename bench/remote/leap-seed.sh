@@ -3,8 +3,9 @@
 # remote-run job, where no set of the format exists to refresh from (leap-refresh.sh). LEAN is the format's Lean core set
 # (the dependency lane's lean part, over its core part); on it (LEAP_TOOLCHAIN), this checkout's LeapMeta is built over
 # it (dependencies.py's leapmeta part), then this checkout's leap-elab builds its native library from the new set. OUT
-# gets the part's directory (OUT/leapmeta: set, summary.json, statuses), OUT/native.log and the set's tags: leapmeta-key
-# (leapmeta-key.py rev), leapmeta-revision and producer-revision (both this checkout's HEAD). Exits nonzero when a step
+# gets the part's directory (OUT/leapmeta: set, summary.json, statuses), OUT/native.log, the set's tags: leapmeta-key
+# (leapmeta-key.py rev), leapmeta-revision and producer-revision (both this checkout's HEAD), and its bin/cadical
+# (cadical.sh, OUT/cadical.log). Exits nonzero when a step
 # fails or a LeapMeta module is not compatible; bench/remote/leap-publish.sh publishes OUT/leapmeta/set as deps/leap/DIR
 # (leapmeta-key.py dir).
 set -euo pipefail
@@ -21,4 +22,6 @@ PY
 python3 -B "$tree/bench/remote/leapmeta-key.py" rev HEAD > "$out/leapmeta/set/leapmeta-key"
 git -C "$tree" rev-parse HEAD > "$out/leapmeta/set/leapmeta-revision"
 cp "$out/leapmeta/set/leapmeta-revision" "$out/leapmeta/set/producer-revision"
+# No set of the format to copy cadical from: it is built from source.
+bash "$tree/bench/remote/cadical.sh" "$out/leapmeta/set" /nonexistent > "$out/cadical.log" 2>&1
 (cd "$tree/elab" && LEAP_TOOLCHAIN=$out/leapmeta/set ./native.sh target/release/leap-elab) > "$out/native.log" 2>&1
