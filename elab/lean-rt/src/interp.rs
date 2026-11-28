@@ -1789,7 +1789,7 @@ impl<H: Host> Rt<H> {
     }
 
     /// The value of a nullary declaration: its initializer's result, or its body's, computed once.
-    fn constant(&mut self, f: u32) -> R<u64> {
+    pub(crate) fn constant(&mut self, f: u32) -> R<u64> {
         match self.initialized_constant(f)? {
             Ok(v) => Ok(v),
             Err(e) => {
@@ -1798,6 +1798,16 @@ impl<H: Host> Rt<H> {
                 trap(format!("initializer of {} failed: {msg}", self.name_of(f)))
             }
         }
+    }
+
+    /// A nullary declaration without an initializer whose value is not computed yet.
+    pub(crate) fn computable(&self, f: u32) -> bool {
+        !self.is_constant(f) && !self.inits.contains_key(&f) && self.fns[f as usize].head.as_ref().is_some_and(|h| h.params.is_empty())
+    }
+
+    /// Release the use of constant `f`'s value `v` that [`Rt::constant`] gave.
+    pub(crate) fn release_constant_use(&self, f: u32, v: u64) {
+        if matches!(self.entry[f as usize], Entry::ConstShared(_)) { dec(v as O); }
     }
 
     /// [`Rt::constant`], with the `IO.Error` its initializer threw, owned, as `Err`.
