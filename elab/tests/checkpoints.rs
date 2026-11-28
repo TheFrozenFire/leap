@@ -2261,6 +2261,13 @@ fn extra_mod_uses_of_a_rejected_simp_rewrite() {
     ]);
 }
 
+/// A macro that macro code expands through `expandMacro?` (`low`, inside `eval_prio`) is recorded with the macro that
+/// ran it, as `liftMacroM` records `expandedMacroDecls`.
+#[test]
+fn extra_mod_uses_of_a_nested_macro() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_nested_macro.lean"))]);
+}
+
 /// A tactic elaborator over a quotation pattern records the `Init.Coe` use stock's expansion of its coercions does.
 #[test]
 fn extra_mod_uses_of_coercions_in_a_tactic() {
