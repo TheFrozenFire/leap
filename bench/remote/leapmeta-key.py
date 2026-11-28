@@ -4,8 +4,10 @@ reads (~/code/leap-scratch/deps/leap/DIR). The source key, which leap-elab's bui
 compares with a set's leapmeta-key before it runs on the set, is the lowercase hex SHA-256 over
 elab/lean-meta/LeapMeta.lean and every elab/lean-meta/LeapMeta/**/*.lean in REV's tree, in the order of their paths
 relative to elab/lean-meta ('/'-separated, sorted by UTF-8 bytes), each framed as its path, a NUL, its length in decimal
-ASCII, a NUL and its bytes. The set's name is the SHA-256 of the source key, a NUL and REV's artifact format key
-(artifact-format.py), so that a set of another artifact format is another directory."""
+ASCII, a NUL and its bytes. The set's name is the SHA-256 of the source key, a NUL, REV's artifact format key
+(artifact-format.py), a NUL and REV's set layout key, so that a set of another artifact format or layout is another
+directory. The layout key is the SHA-256 of REV's bench/remote/cadical.sh, which makes the set's bin/ (the solver
+bv_decide runs beside the runtime's IO.appPath, SET/bin/lean)."""
 import hashlib, subprocess, sys
 from pathlib import Path
 
@@ -26,10 +28,14 @@ def source_key(rev):
     return digest.hexdigest()
 
 
+def layout_key(rev):
+    return hashlib.sha256(git('cat-file', 'blob', f'{rev}:bench/remote/cadical.sh')).hexdigest()
+
+
 def set_name(rev):
     artifact = subprocess.run([sys.executable, '-B', str(REPO / 'bench/remote/artifact-format.py'), 'key', rev],
                               cwd=REPO, capture_output=True, text=True, check=True).stdout.strip()
-    return hashlib.sha256(f'{source_key(rev)}\0{artifact}'.encode()).hexdigest()
+    return hashlib.sha256(f'{source_key(rev)}\0{artifact}\0{layout_key(rev)}'.encode()).hexdigest()
 
 
 if __name__ == '__main__':

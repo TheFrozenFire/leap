@@ -3072,6 +3072,10 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
             for module in &set.modules {
                 assert_eq!(module.header.origin, crate::artifact::Origin::Built, "{}: stand-in in the artifact toolchain", module.header.module);
             }
+            if let Err(e) = crate::build::deps::toolchain_programs(dir) {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
         }
         let data = set.module_data();
         if !complete {
