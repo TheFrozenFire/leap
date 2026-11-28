@@ -632,8 +632,12 @@ private theorem convWildcardM_inv {Inv : Store → Prop} {kE : KEnv} {ℓ : Nat}
                                 split at h
                                 · cases hkc : kI.ctors[0]?.bind (·[0]?) with
                                   | some kc =>
-                                    rw [hkc] at h
-                                    exact all2ArrStore_inv hi5 hconv' h
+                                    rw [hkc] at h; dsimp only at h
+                                    split at h
+                                    · cases h; exact hi5
+                                    · split at h
+                                      · exact all2ArrStore_inv hi5 hconv' h
+                                      · cases h; exact hi5
                                   | none => rw [hkc] at h; cases h; exact hi5
                                 · cases h; exact hi5
                             · cases h; exact hi4
@@ -1162,29 +1166,24 @@ private abbrev whnfRecrPrimaryRun (kE : KEnv) (ℓ fuel : Nat) (unfoldDelta : Bo
     (fls : Array FLevel) (fl : FLevel) (vps vms vmins vis : Array Val) (vmaj : Val)
     (sp : List Val) (kI : KInductive) : StoreM Val := fun st0 =>
   let v := Val.neutral (.recr pos (.inl s₀) fls fl vps vms vmins vis vmaj) sp
-  let (kHit?, st1) : Option Val × Store :=
-    match kI.ctors[s₀]? with
-    | some ctors =>
-      if ctors.size == 1 then
-        let kc := ctors[0]!
-        if kc.ordinary.isEmpty && kc.recursive.isEmpty &&
-            kLevelEq ℓ (kI.level.inst fls) .zero then
-          match mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
-              kc.targetIndices st0 with
-          | some (ctorIs, stA) =>
-            let (eqOk, stB) := all2ArrStore (convM kE ℓ fuel depth) vis ctorIs stA
-            if eqOk then (vmins[kI.minorIdx (.inl s₀) 0]?, stB)
-            else (none, stB)
-          | none => (none, st0)
-        else (none, st0)
-      else (none, st0)
-    | none => (none, st0)
-  match kHit? with
-  | some vmin =>
-    (do
-      let v' ← foldrSpineMStore (applyM kE ℓ fuel) vmin sp
-      whnfM kE ℓ fuel unfoldDelta depth v') st1
-  | none =>
+  if kI.isK && s₀ == 0 then
+    match kI.ctors[0]?.bind (·[0]?) with
+    | some kc =>
+      match mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
+          kc.targetIndices st0 with
+      | some (ctorIs, stA) =>
+        let (eqOk, stB) := all2ArrStore (convM kE ℓ fuel depth) vis ctorIs stA
+        if eqOk then
+          match vmins[kI.minorIdx (.inl 0) 0]? with
+          | some vmin =>
+            (do
+              let v' ← foldrSpineMStore (applyM kE ℓ fuel) vmin sp
+              whnfM kE ℓ fuel unfoldDelta depth v') stB
+          | none => some (v, stB)
+        else some (v, stB)
+      | none => some (v, st0)
+    | none => some (v, st0)
+  else
     (do
       let maj' ← whnfM kE ℓ fuel true depth vmaj
       match maj' with
@@ -1220,7 +1219,7 @@ private abbrev whnfRecrPrimaryRun (kE : KEnv) (ℓ fuel : Nat) (unfoldDelta : Bo
           | _, _ => pure v
         else pure v
       | _ =>
-        if kI.isStructure && s₀ == 0 then
+        if kI.isStructure && s₀ == 0 && !kLevelEq ℓ (kI.level.inst fls) .zero then
           match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
           | some kc, some vmin => do
             let projs := Array.ofFn fun f : Fin kc.ordinary.size =>
@@ -1229,48 +1228,7 @@ private abbrev whnfRecrPrimaryRun (kE : KEnv) (ℓ fuel : Nat) (unfoldDelta : Bo
             let v' ← foldrSpineMStore (applyM kE ℓ fuel) r1 sp
             whnfM kE ℓ fuel unfoldDelta depth v'
           | _, _ => pure v
-        else pure v) st1
-
-private theorem whnfRecrPrimary_kHit_inv {ζ : Sigs} {kE : KEnv} {E : Env ζ}
-    {ℓ fuel depth s₀ : Nat} {fls : Array FLevel} {vps vmins vis : Array Val}
-    {kI : KInductive} {st0 st1 : Store} {kHit? : Option Val}
-    (ih : FuelSound kE E ℓ fuel) (hst0 : StoreInv E ℓ st0)
-    (h : (match kI.ctors[s₀]? with
-      | some ctors =>
-        if ctors.size == 1 then
-          let kc := ctors[0]!
-          if kc.ordinary.isEmpty && kc.recursive.isEmpty &&
-              kLevelEq ℓ (kI.level.inst fls) .zero then
-            match mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
-                kc.targetIndices st0 with
-            | some (ctorIs, stA) =>
-              let (eqOk, stB) := all2ArrStore (convM kE ℓ fuel depth) vis ctorIs stA
-              if eqOk then (vmins[kI.minorIdx (.inl s₀) 0]?, stB)
-              else (none, stB)
-            | none => (none, st0)
-          else (none, st0)
-        else (none, st0)
-      | none => (none, st0)) = (kHit?, st1)) :
-    StoreInv E ℓ st1 := by
-  cases hct : kI.ctors[s₀]? with
-  | none => rw [hct] at h; cases h; exact hst0
-  | some ctors =>
-    rw [hct] at h; dsimp only at h
-    split at h
-    · split at h
-      · cases hm : mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
-            (ctors[0]!).targetIndices st0 with
-        | none => rw [hm] at h; cases h; exact hst0
-        | some pA =>
-          rw [hm] at h; dsimp only at h
-          have hstA := mapMStore_inv hst0 (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) hm
-          cases hc : all2ArrStore (convM kE ℓ fuel depth) vis pA.1 pA.2 with
-          | mk b stB =>
-            rw [hc] at h; dsimp only at h
-            have hstB := all2ArrStore_inv hstA (fun _ _ _ _ _ h1 h2 => ih.conv_inv h1 h2) hc
-            split at h <;> (cases h; exact hstB)
-      · cases h; exact hst0
-    · cases h; exact hst0
+        else pure v) st0
 
 private theorem whnfRecrPrimary_inv {ζ : Sigs} {kE : KEnv} {E : Env ζ}
     {ℓ fuel depth pos s₀ : Nat} {unfoldDelta : Bool}
@@ -1280,97 +1238,95 @@ private theorem whnfRecrPrimary_inv {ζ : Sigs} {kE : KEnv} {E : Env ζ}
     (hw : whnfRecrPrimaryRun kE ℓ fuel unfoldDelta depth pos s₀ fls fl vps vms vmins vis vmaj sp kI st = some (w, st')) :
     StoreInv E ℓ st' := by
   unfold whnfRecrPrimaryRun at hw
-  cases hk : (match kI.ctors[s₀]? with
-    | some ctors =>
-      if ctors.size == 1 then
-        let kc := ctors[0]!
-        if kc.ordinary.isEmpty && kc.recursive.isEmpty &&
-            kLevelEq ℓ (kI.level.inst fls) .zero then
-          match mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
-              kc.targetIndices st with
-          | some (ctorIs, stA) =>
-            let (eqOk, stB) := all2ArrStore (convM kE ℓ fuel depth) vis ctorIs stA
-            if eqOk then (vmins[kI.minorIdx (.inl s₀) 0]?, stB)
-            else (none, stB)
-          | none => (none, st)
-        else (none, st)
-      else (none, st)
-    | none => (none, st)) with
-  | mk kHit? st1 =>
-    rw [hk] at hw; dsimp only at hw
-    have hst1 := whnfRecrPrimary_kHit_inv ih hst hk
-    cases kHit? with
-    | some vmin =>
-      obtain ⟨_, s₂, hfold, hw'⟩ := storeM_bind_eq_some hw
-      exact ih.whnf_inv (foldrSpineMStore_inv hst1 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold) hw'
-    | none =>
-      obtain ⟨maj', s₂, hmaj, hw⟩ := storeM_bind_eq_some hw
-      have hst2 := ih.whnf_inv hst1 hmaj
-      have hstEta : ∀ (h : (if kI.isStructure && s₀ == 0 then
-          match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
-          | some kc, some vmin => do
-            let projs := Array.ofFn fun f : Fin kc.ordinary.size =>
-              Val.neutral (.structProj pos 0 f.val fls vps maj') []
-            let r1 ← foldlMStore (applyM kE ℓ fuel) vmin projs
-            let v' ← foldrSpineMStore (applyM kE ℓ fuel) r1 sp
-            whnfM kE ℓ fuel unfoldDelta depth v'
-          | _, _ => pure (Val.neutral (.recr pos (.inl s₀) fls fl vps vms vmins vis vmaj) sp)
-        else pure (Val.neutral (.recr pos (.inl s₀) fls fl vps vms vmins vis vmaj) sp)) s₂ = some (w, st')),
-          StoreInv E ℓ st' := by
-        intro h
-        split at h
-        · cases hkc : kI.ctors[0]?.bind (·[0]?) with
-          | none => rw [hkc] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
-          | some kc =>
-            rw [hkc] at h
-            cases hvm : vmins[0]? with
-            | none => rw [hvm] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
+  split at hw
+  · cases hkc : kI.ctors[0]?.bind (·[0]?) with
+    | none => rw [hkc] at hw; cases hw; exact hst
+    | some kc =>
+      rw [hkc] at hw; dsimp only at hw
+      cases hm : mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse)) kc.targetIndices st with
+      | none => rw [hm] at hw; cases hw; exact hst
+      | some pA =>
+        rw [hm] at hw; dsimp only at hw
+        have hstA := mapMStore_inv hst (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) hm
+        cases hc : all2ArrStore (convM kE ℓ fuel depth) vis pA.1 pA.2 with
+        | mk eqOk stB =>
+          rw [hc] at hw; dsimp only at hw
+          have hstB := all2ArrStore_inv hstA (fun _ _ _ _ _ h1 h2 => ih.conv_inv h1 h2) hc
+          split at hw
+          · cases hvm : vmins[kI.minorIdx (.inl 0) 0]? with
+            | none => rw [hvm] at hw; cases hw; exact hstB
             | some vmin =>
-              rw [hvm] at h
-              obtain ⟨_, s₃, hr1, h⟩ := storeM_bind_eq_some h
-              obtain ⟨_, s₄, hfold, h⟩ := storeM_bind_eq_some h
-              have hs3 := foldlMStore_inv hst2 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr1
-              have hs4 := foldrSpineMStore_inv hs3 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold
-              exact ih.whnf_inv hs4 h
-        · obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
-      cases maj' with
-      | neutral hm spm =>
-        cases hm with
-        | ctor pos' s' c _ _ vfds vrec =>
-          cases spm with
-          | nil =>
-            dsimp only at hw
-            split at hw
-            · cases hkc : kI.ctors[s₀]?.bind (·[c]?) with
-              | none => rw [hkc] at hw; obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-              | some kc =>
-                rw [hkc] at hw
-                cases hvm : vmins[kI.minorIdx (.inl s₀) c]? with
-                | none => rw [hvm] at hw; obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-                | some vmin =>
-                  rw [hvm] at hw; dsimp only at hw
-                  split at hw
-                  · obtain ⟨_, s₃, hihs, hw⟩ := storeM_bind_eq_some hw
-                    obtain ⟨_, s₄, hr1, hw⟩ := storeM_bind_eq_some hw
-                    obtain ⟨_, s₅, hr2, hw⟩ := storeM_bind_eq_some hw
-                    obtain ⟨_, s₆, hr3, hw⟩ := storeM_bind_eq_some hw
-                    obtain ⟨_, s₇, hfold, hw⟩ := storeM_bind_eq_some hw
-                    have hs3 : StoreInv E ℓ s₃ := mapMStore_inv hst2 (fun idx _ sa sb hsa hstep => by
-                      split at hstep
-                      · obtain ⟨_, sc, h1, h2⟩ := storeM_bind_eq_some hstep
-                        obtain ⟨_, rfl⟩ := storeM_pure_eq_some h2
-                        exact mapMStore_inv hsa (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1
-                      · exact ih.eval_inv hsa hstep) hihs
-                    have hs4 := foldlMStore_inv hs3 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr1
-                    have hs5 := foldlMStore_inv hs4 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr2
-                    have hs6 := foldlMStore_inv hs5 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr3
-                    have hs7 := foldrSpineMStore_inv hs6 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold
-                    exact ih.whnf_inv hs7 hw
-                  · obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-            · obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
-          | cons _ _ => exact hstEta hw
-        | _ => exact hstEta hw
+              rw [hvm] at hw
+              obtain ⟨_, s₂, hfold, hw'⟩ := storeM_bind_eq_some hw
+              exact ih.whnf_inv (foldrSpineMStore_inv hstB (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold) hw'
+          · cases hw; exact hstB
+  · obtain ⟨maj', s₂, hmaj, hw⟩ := storeM_bind_eq_some hw
+    have hst2 := ih.whnf_inv hst hmaj
+    have hstEta : ∀ (h : (if kI.isStructure && s₀ == 0 && !kLevelEq ℓ (kI.level.inst fls) .zero then
+        match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
+        | some kc, some vmin => do
+          let projs := Array.ofFn fun f : Fin kc.ordinary.size =>
+            Val.neutral (.structProj pos 0 f.val fls vps maj') []
+          let r1 ← foldlMStore (applyM kE ℓ fuel) vmin projs
+          let v' ← foldrSpineMStore (applyM kE ℓ fuel) r1 sp
+          whnfM kE ℓ fuel unfoldDelta depth v'
+        | _, _ => pure (Val.neutral (.recr pos (.inl s₀) fls fl vps vms vmins vis vmaj) sp)
+      else pure (Val.neutral (.recr pos (.inl s₀) fls fl vps vms vmins vis vmaj) sp)) s₂ = some (w, st')),
+        StoreInv E ℓ st' := by
+      intro h
+      split at h
+      · cases hkc : kI.ctors[0]?.bind (·[0]?) with
+        | none => rw [hkc] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
+        | some kc =>
+          rw [hkc] at h
+          cases hvm : vmins[0]? with
+          | none => rw [hvm] at h; obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
+          | some vmin =>
+            rw [hvm] at h
+            obtain ⟨_, s₃, hr1, h⟩ := storeM_bind_eq_some h
+            obtain ⟨_, s₄, hfold, h⟩ := storeM_bind_eq_some h
+            have hs3 := foldlMStore_inv hst2 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr1
+            have hs4 := foldrSpineMStore_inv hs3 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold
+            exact ih.whnf_inv hs4 h
+      · obtain ⟨_, rfl⟩ := storeM_pure_eq_some h; exact hst2
+    cases maj' with
+    | neutral hm spm =>
+      cases hm with
+      | ctor pos' s' c _ _ vfds vrec =>
+        cases spm with
+        | nil =>
+          dsimp only at hw
+          split at hw
+          · cases hkc : kI.ctors[s₀]?.bind (·[c]?) with
+            | none => rw [hkc] at hw; obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
+            | some kc =>
+              rw [hkc] at hw
+              cases hvm : vmins[kI.minorIdx (.inl s₀) c]? with
+              | none => rw [hvm] at hw; obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
+              | some vmin =>
+                rw [hvm] at hw; dsimp only at hw
+                split at hw
+                · obtain ⟨_, s₃, hihs, hw⟩ := storeM_bind_eq_some hw
+                  obtain ⟨_, s₄, hr1, hw⟩ := storeM_bind_eq_some hw
+                  obtain ⟨_, s₅, hr2, hw⟩ := storeM_bind_eq_some hw
+                  obtain ⟨_, s₆, hr3, hw⟩ := storeM_bind_eq_some hw
+                  obtain ⟨_, s₇, hfold, hw⟩ := storeM_bind_eq_some hw
+                  have hs3 : StoreInv E ℓ s₃ := mapMStore_inv hst2 (fun idx _ sa sb hsa hstep => by
+                    split at hstep
+                    · obtain ⟨_, sc, h1, h2⟩ := storeM_bind_eq_some hstep
+                      obtain ⟨_, rfl⟩ := storeM_pure_eq_some h2
+                      exact mapMStore_inv hsa (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) h1
+                    · exact ih.eval_inv hsa hstep) hihs
+                  have hs4 := foldlMStore_inv hs3 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr1
+                  have hs5 := foldlMStore_inv hs4 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr2
+                  have hs6 := foldlMStore_inv hs5 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hr3
+                  have hs7 := foldrSpineMStore_inv hs6 (fun _ _ _ _ _ h1 h2 => ih.apply_inv h1 h2) hfold
+                  exact ih.whnf_inv hs7 hw
+                · obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
+          · obtain ⟨_, rfl⟩ := storeM_pure_eq_some hw; exact hst2
+        | cons _ _ => exact hstEta hw
       | _ => exact hstEta hw
+    | _ => exact hstEta hw
 
 private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel n pos : Nat}
     {unfoldDelta : Bool} {Γ : Ctx ζ ℓ 0 n} {ι : IndSig} {η : Head ζ (.inductive ι)}
@@ -1411,148 +1367,137 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ
   obtain ⟨T0, hT0⟩ := ht0
   obtain ⟨Th, hrecTy⟩ := applySpine_head_typed hT0
   unfold whnfRecrPrimaryRun at hw
-  cases hkl : (match kI.ctors[s₀.val]? with
-    | some ctors =>
-      if ctors.size == 1 then
-        let kc := ctors[0]!
-        if kc.ordinary.isEmpty && kc.recursive.isEmpty &&
-            kLevelEq ℓ (kI.level.inst fls) .zero then
-          match mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
-              kc.targetIndices st with
-          | some (ctorIs, stA) =>
-            let (eqOk, stB) := all2ArrStore (convM kE ℓ fuel n) vis ctorIs stA
-            if eqOk then (vmins[kI.minorIdx (.inl s₀.val) 0]?, stB)
-            else (none, stB)
-          | none => (none, st)
-        else (none, st)
-      else (none, st)
-    | none => (none, st)) with
-  | mk kHit? st1 =>
-    rw [hkl] at hw; dsimp only at hw
-    have hst1 := whnfRecrPrimary_kHit_inv ih hst hkl
-    cases kHit? with
-    | some vmin =>
-      -- Primary K-like reduction (Theorem 2.9)
-      have hs_lt : s₀.val < kI.ctors.size := by rw [hden.ctorsSize]; exact s₀.isLt
-      simp only [Array.getElem?_eq_getElem hs_lt] at hkl
-      split at hkl; swap; cases hkl
-      rename_i hnc1
-      simp only [beq_iff_eq] at hnc1
-      have hc0_lt : 0 < ι.nctors s₀ := by rw [← hden.ctorsRow s₀, hnc1]; omega
-      let c₀ : Fin (ι.nctors s₀) := ⟨0, hc0_lt⟩
-      have hcden := hden.ctors s₀ c₀
-      have hkc_eq : (kI.ctors[s₀.val]'hs_lt)[0]! = (kI.ctors[s₀.val]'hs_lt)[0]'(by omega) :=
-        getElem!_pos _ 0 (by omega)
-      rw [hkc_eq] at hkl
-      split at hkl; swap; cases hkl
-      rename_i hcond
-      simp only [Bool.and_eq_true, Array.isEmpty_iff_size_eq_zero] at hcond
-      obtain ⟨⟨hord0, hrec0⟩, hlev0⟩ := hcond
-      have hnf0 : (ι.ctors s₀ c₀).nfields = 0 := by rw [← hcden.ordinarySize]; exact hord0
-      have hnr0 : (ι.ctors s₀ c₀).nrecFields = 0 := by rw [← hcden.recursiveSize]; exact hrec0
-      cases hci : mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
-          ((kI.ctors[s₀.val]'hs_lt)[0]'(by omega)).targetIndices st with
-      | none => rw [hci] at hkl; cases hkl
-      | some pA =>
-        rw [hci] at hkl; dsimp only at hkl
-        cases hconvA : all2ArrStore (convM kE ℓ fuel n) vis pA.1 pA.2 with
-        | mk eqOk stB =>
-          rw [hconvA] at hkl; dsimp only at hkl
-          cases eqOk with
-          | false => simp at hkl
-          | true =>
-            simp only [↓reduceIte] at hkl
-            have hmi_eq : kI.minorIdx (.inl s₀.val) 0 = ι.minorIdx (.inl s₀) c₀ :=
-              hden.minorIdx_eq (.inl s₀) c₀
-            have hmi_lt : kI.minorIdx (.inl s₀.val) 0 < vmins.size := by
-              rw [hmi_eq, hmins]; exact ι.minorIdx_lt (.inl s₀) c₀
-            rw [Array.getElem?_eq_getElem hmi_lt] at hkl
-            simp only [Prod.mk.injEq, Option.some.injEq] at hkl
-            obtain ⟨rfl, rfl⟩ := hkl
-            obtain ⟨v', s₂, hfold, hw'⟩ := storeM_bind_eq_some hw
-            have hminRep : Val.Rep E Γ (vmins[kI.minorIdx (.inl s₀.val) 0]'hmi_lt) (mins' (.inl s₀) c₀) := by
-              simpa [hmi_eq] using hdmins (.inl s₀) c₀
-            obtain ⟨hs₂, r', hr', hdefr'⟩ := foldrSpineM_apply_sound hE ih hst1 hΓ hminRep hlen hsp hfold
-            have hB := hE.inductiveWF η
-            have ⟨ps₁, _, _, is₁, _, _, hps₁, _, _, his₁, hmaj₁, _, _⟩ := Defeq.recr_inv hrecTy
-            have hpsu p := hB.paramType_conv p hps₁
-            have hisu i := hB.indexType_conv i hps₁ his₁
-            have hlevEq : (E.get η).block.level{fun j => (⟦rls j⟧ : Level ℓ)} = .zero := by
-              obtain ⟨rlI, hrlI, heqI⟩ := hden.level
-              rw [← heqI, ← Level.mk_inst]
-              exact kLevelEq_sound hlev0 (hrlI.inst hls hdls) .zero
-            have hindProp : E[Γ] ⊢ .ind η s₀ (fun j => ⟦rls j⟧) ps' is' : .prop := by
-              have h2 : E[Γ] ⊢ .ind η s₀ (fun j => ⟦rls j⟧) ps₁ is₁ ≡
-                  .ind η s₀ (fun j => ⟦rls j⟧) ps' is' : .sort ((E.get η).block.level{fun j => ⟦rls j⟧}) :=
-                Defeq.indDF hps₁ his₁
-              rw [hlevEq] at h2; exact h2.right
-            have hmajTy : E[Γ] ⊢ maj' : .ind η s₀ (fun j => ⟦rls j⟧) ps' is' :=
-              (TypeEq.ofDefEq (Defeq.indDF hps₁ his₁)).conv (by simpa [Inductive.sortType_inl] using hmaj₁.right)
-            have hρps : EnvRep E Γ (VEnv.mk fls vps.toList.reverse) rls
-                (Fin.append ps' (fun f : Fin (ι.ctors s₀ c₀).nfields => absurd f.isLt (by omega))) := by
-              refine .mk hls hdls (by simp [hps, hnf0]) fun idx hidx => ?_
-              rw [List.getElem_reverse]
-              have hv : (⟨ι.nparams + (ι.ctors s₀ c₀).nfields - 1 - idx, by omega⟩ :
-                  Var (ι.nparams + (ι.ctors s₀ c₀).nfields)) =
-                  Fin.castAdd _ ⟨ι.nparams - 1 - idx, by omega⟩ := Fin.ext (by simp; omega)
-              rw [hv, Fin.append_left]
-              simpa [hps, hnf0] using hdps ⟨ι.nparams - 1 - idx, by omega⟩
-            obtain ⟨hctorIsSz, hstA, rctorIs, hrctorIs, hdefCtorIs⟩ :=
-              eval_array_sound ih hst hΓ hcden.targetSize hcden.targetIndices hρps hci
-            let fds0 : Fin (ι.ctors s₀ c₀).nfields → Expr ζ ℓ n := fun f => absurd f.isLt (by omega)
-            let rec0 : Fin (ι.ctors s₀ c₀).nrecFields → Expr ζ ℓ n := fun f => absurd f.isLt (by omega)
-            have hctorTy0 : E[Γ] ⊢ .ctor η s₀ c₀ (fun j => ⟦rls j⟧) ps' fds0 rec0 :
-                .ind η s₀ (fun j => ⟦rls j⟧) ps' (fun i =>
-                  ((((E.get η).block.ctors s₀ c₀).targetIndices i).instL fun j => ⟦rls j⟧).subst
-                    (Fin.append ps' fds0)) :=
-              Defeq.ctorDF
-                (fds₁ := fds0) (fds₂ := fds0) (recFds₁ := rec0) (recFds₂ := rec0)
-                (fieldLevels := fun f => absurd f.isLt (by omega))
-                (recFieldLevels := fun f => absurd f.isLt (by omega))
-                hpsu (fun f => absurd f.isLt (by omega)) (fun f => absurd f.isLt (by omega))
-                (fun f => absurd f.isLt (by omega)) (fun f => absurd f.isLt (by omega))
-                (Defeq.indDF hpsu fun i =>
-                  (hB.targetIndex_congr s₀ c₀ i hpsu (fds₁ := fds0) (fds₂ := fds0)
-                    (fun f => absurd f.isLt (by omega))).left)
-            obtain ⟨_, _, hconvIdx⟩ := all2ArrStore_eq_true hstA
-              (fun _ _ _ _ _ h1 h2 => ih.conv_inv h1 h2) hconvA
-            have hisEq : ∀ i : Fin (ι.nindices s₀),
-                E[Γ] ⊢ is' i ≡
-                  ((((E.get η).block.ctors s₀ c₀).targetIndices i).instL fun j => ⟦rls j⟧).subst
-                    (Fin.append ps' fds0) :
-                  (E.get η).block.indexType (fun j => ⟦rls j⟧) s₀ ps' is' i := by
-              intro i
-              have hti := (hB.targetIndex_congr s₀ c₀ i hpsu (fds₁ := fds0) (fds₂ := fds0)
-                (fun f => absurd f.isLt (by omega))).left
-              have h1 := hdefCtorIs i _ hti
-              obtain ⟨sc1, _, hsc1, _, hci'⟩ := hconvIdx i.val (by omega) (by omega)
-              have hc := ih.conv hsc1 hΓ (hdis i) (hrctorIs i) (hisu i) h1.right hci'
-              exact hc.trans (Defeq.retype hE hΓ h1.symm hc.right)
-            have hctorTy : E[Γ] ⊢ .ctor η s₀ c₀ (fun j => ⟦rls j⟧) ps' fds0 rec0 :
-                .ind η s₀ (fun j => ⟦rls j⟧) ps' is' :=
-              (TypeEq.ofDefEq (Defeq.indDF hpsu hisEq)).symm.conv hctorTy0
-            have hklike : ∀ {T}, E[Γ] ⊢ .recr η (.inl s₀) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' : T →
-                E[Γ] ⊢ .recr η (.inl s₀) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' ≡ mins' (.inl s₀) c₀ : T := by
-              intro T hT
-              have hkl' := WHRed.klike_defeq hE hΓ hindProp hmajTy hctorTy hT
-              have hiota0 : (E.get η).block.iotaRhs η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' s₀ c₀ fds0 rec0 = mins' (.inl s₀) c₀ := by
-                unfold Inductive.iotaRhs
-                rw [expr_apps_zero_eq hnr0, expr_apps_zero_eq hnr0, expr_apps_zero_eq hnf0]
-              rwa [hiota0] at hkl'
-            have hstep1 : ∀ T, E[Γ] ⊢ applySpine (.recr η (.inl s₀) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' : T →
-                E[Γ] ⊢ applySpine (.recr η (.inl s₀) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' ≡ r' : T := fun T hT =>
-              have h1 := applySpine_head_defeq hE hΓ (fun h => hklike h) hT
-              h1.trans (hdefr' T h1.right)
-            obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₂ hΓ hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw'
-            exact ⟨r, hr, fun T hT => (hstep1 T hT).trans (hdefr T (hstep1 T hT).right)⟩
-    | none =>
-      -- K-like did not fire: WHNF the major premise
+  split at hw
+  · -- Primary K-like reduction (Theorem 2.9)
+    rename_i hkCond
+    simp only [Bool.and_eq_true, beq_iff_eq] at hkCond
+    obtain ⟨hkFlag, hs0eq⟩ := hkCond
+    have hs_eq : s₀ = ⟨0, by omega⟩ := Fin.ext hs0eq
+    unfold KInductive.isK at hkFlag
+    simp only [Bool.and_eq_true, beq_iff_eq, Array.isEmpty_iff_size_eq_zero] at hkFlag
+    obtain ⟨⟨⟨hctSz1, _⟩, hlev0⟩, hct0⟩ := hkFlag
+    have hs0_lt : 0 < kI.ctors.size := by omega
+    simp only [Array.getElem?_eq_getElem hs0_lt, Bool.and_eq_true, beq_iff_eq] at hct0
+    obtain ⟨hnc1, hc0Prop⟩ := hct0
+    have hc0_lt_k : 0 < (kI.ctors[0]'hs0_lt).size := by omega
+    simp only [Array.getElem?_eq_getElem hc0_lt_k, Bool.and_eq_true, Array.isEmpty_iff_size_eq_zero] at hc0Prop
+    obtain ⟨hord0, hrec0⟩ := hc0Prop
+    have hs0_sig : 0 < ι.nsorts := by rw [← hden.ctorsSize]; exact hs0_lt
+    have hs_eq' : s₀ = ⟨0, hs0_sig⟩ := Fin.ext hs0eq
+    subst hs_eq'
+    have hc0_lt : 0 < ι.nctors ⟨0, hs0_sig⟩ := by rw [← hden.ctorsRow ⟨0, hs0_sig⟩, hnc1]; omega
+    let c₀ : Fin (ι.nctors ⟨0, hs0_sig⟩) := ⟨0, hc0_lt⟩
+    have hcden := hden.ctors ⟨0, hs0_sig⟩ c₀
+    have hnf0 : (ι.ctors ⟨0, hs0_sig⟩ c₀).nfields = 0 := by rw [← hcden.ordinarySize]; exact hord0
+    have hnr0 : (ι.ctors ⟨0, hs0_sig⟩ c₀).nrecFields = 0 := by rw [← hcden.recursiveSize]; exact hrec0
+    simp only [Array.getElem?_eq_getElem hs0_lt, Option.bind_some, Array.getElem?_eq_getElem hc0_lt_k] at hw
+    cases hci : mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
+        ((kI.ctors[0]'hs0_lt)[0]'hc0_lt_k).targetIndices st with
+    | none => rw [hci] at hw; cases hw; exact ⟨_, hvRep, fun _ h => h⟩
+    | some pA =>
+      rw [hci] at hw; dsimp only at hw
+      have hstA := mapMStore_inv hst (fun _ _ _ _ h1 h2 => ih.eval_inv h1 h2) hci
+      cases hconvA : all2ArrStore (convM kE ℓ fuel n) vis pA.1 pA.2 with
+      | mk eqOk stB =>
+        rw [hconvA] at hw; dsimp only at hw
+        have hstB := all2ArrStore_inv hstA (fun _ _ _ _ _ h1 h2 => ih.conv_inv h1 h2) hconvA
+        cases eqOk with
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hw
+          cases hw
+          exact ⟨_, hvRep, fun _ h => h⟩
+        | true =>
+          simp only [↓reduceIte] at hw
+          have hmi_eq : kI.minorIdx (.inl 0) 0 = ι.minorIdx (.inl ⟨0, hs0_sig⟩) c₀ :=
+            hden.minorIdx_eq (.inl ⟨0, hs0_sig⟩) c₀
+          have hmi_lt : kI.minorIdx (.inl 0) 0 < vmins.size := by
+            rw [hmi_eq, hmins]; exact ι.minorIdx_lt (.inl ⟨0, hs0_sig⟩) c₀
+          rw [Array.getElem?_eq_getElem hmi_lt] at hw; dsimp only at hw
+          obtain ⟨v', s₂, hfold, hw'⟩ := storeM_bind_eq_some hw
+          have hminRep : Val.Rep E Γ (vmins[kI.minorIdx (.inl 0) 0]'hmi_lt) (mins' (.inl ⟨0, hs0_sig⟩) c₀) := by
+            simpa [hmi_eq] using hdmins (.inl ⟨0, hs0_sig⟩) c₀
+          obtain ⟨hs₂, r', hr', hdefr'⟩ := foldrSpineM_apply_sound hE ih hstB hΓ hminRep hlen hsp hfold
+          have hB := hE.inductiveWF η
+          have ⟨ps₁, _, _, is₁, _, _, hps₁, _, _, his₁, hmaj₁, _, _⟩ := Defeq.recr_inv hrecTy
+          have hpsu p := hB.paramType_conv p hps₁
+          have hisu i := hB.indexType_conv i hps₁ his₁
+          have hlevEq : (E.get η).block.level{fun j => (⟦rls j⟧ : Level ℓ)} = .zero := by
+            obtain ⟨rlI, hrlI, heqI⟩ := hden.level
+            have h0 : (E.get η).block.level = .zero := by
+              rw [← heqI]
+              exact kLevelEq_sound (by rw [← hden.nlevelsEq]; exact hlev0) hrlI .zero
+            rw [h0]; rfl
+          have hindProp : E[Γ] ⊢ .ind η ⟨0, hs0_sig⟩ (fun j => ⟦rls j⟧) ps' is' : .prop := by
+            have h2 : E[Γ] ⊢ .ind η ⟨0, hs0_sig⟩ (fun j => ⟦rls j⟧) ps₁ is₁ ≡
+                .ind η ⟨0, hs0_sig⟩ (fun j => ⟦rls j⟧) ps' is' : .sort ((E.get η).block.level{fun j => ⟦rls j⟧}) :=
+              Defeq.indDF hps₁ his₁
+            rw [hlevEq] at h2; exact h2.right
+          have hmajTy : E[Γ] ⊢ maj' : .ind η ⟨0, hs0_sig⟩ (fun j => ⟦rls j⟧) ps' is' :=
+            (TypeEq.ofDefEq (Defeq.indDF hps₁ his₁)).conv (by simpa [Inductive.sortType_inl] using hmaj₁.right)
+          have hρps : EnvRep E Γ (VEnv.mk fls vps.toList.reverse) rls
+              (Fin.append ps' (fun f : Fin (ι.ctors ⟨0, hs0_sig⟩ c₀).nfields => absurd f.isLt (by omega))) := by
+            refine .mk hls hdls (by simp [hps, hnf0]) fun idx hidx => ?_
+            rw [List.getElem_reverse]
+            have hv : (⟨ι.nparams + (ι.ctors ⟨0, hs0_sig⟩ c₀).nfields - 1 - idx, by omega⟩ :
+                Var (ι.nparams + (ι.ctors ⟨0, hs0_sig⟩ c₀).nfields)) =
+                Fin.castAdd _ ⟨ι.nparams - 1 - idx, by omega⟩ := Fin.ext (by simp; omega)
+            rw [hv, Fin.append_left]
+            simpa [hps, hnf0] using hdps ⟨ι.nparams - 1 - idx, by omega⟩
+          obtain ⟨hctorIsSz, _, rctorIs, hrctorIs, hdefCtorIs⟩ :=
+            eval_array_sound ih hst hΓ hcden.targetSize hcden.targetIndices hρps hci
+          let fds0 : Fin (ι.ctors ⟨0, hs0_sig⟩ c₀).nfields → Expr ζ ℓ n := fun f => absurd f.isLt (by omega)
+          let rec0 : Fin (ι.ctors ⟨0, hs0_sig⟩ c₀).nrecFields → Expr ζ ℓ n := fun f => absurd f.isLt (by omega)
+          have hctorTy0 : E[Γ] ⊢ .ctor η ⟨0, hs0_sig⟩ c₀ (fun j => ⟦rls j⟧) ps' fds0 rec0 :
+              .ind η ⟨0, hs0_sig⟩ (fun j => ⟦rls j⟧) ps' (fun i =>
+                ((((E.get η).block.ctors ⟨0, hs0_sig⟩ c₀).targetIndices i).instL fun j => ⟦rls j⟧).subst
+                  (Fin.append ps' fds0)) :=
+            Defeq.ctorDF
+              (fds₁ := fds0) (fds₂ := fds0) (recFds₁ := rec0) (recFds₂ := rec0)
+              (fieldLevels := fun f => absurd f.isLt (by omega))
+              (recFieldLevels := fun f => absurd f.isLt (by omega))
+              hpsu (fun f => absurd f.isLt (by omega)) (fun f => absurd f.isLt (by omega))
+              (fun f => absurd f.isLt (by omega)) (fun f => absurd f.isLt (by omega))
+              (Defeq.indDF hpsu fun i =>
+                (hB.targetIndex_congr ⟨0, hs0_sig⟩ c₀ i hpsu (fds₁ := fds0) (fds₂ := fds0)
+                  (fun f => absurd f.isLt (by omega))).left)
+          obtain ⟨_, _, hconvIdx⟩ := all2ArrStore_eq_true hstA
+            (fun _ _ _ _ _ h1 h2 => ih.conv_inv h1 h2) hconvA
+          have hisEq : ∀ i : Fin (ι.nindices ⟨0, hs0_sig⟩),
+              E[Γ] ⊢ is' i ≡
+                ((((E.get η).block.ctors ⟨0, hs0_sig⟩ c₀).targetIndices i).instL fun j => ⟦rls j⟧).subst
+                  (Fin.append ps' fds0) :
+                (E.get η).block.indexType (fun j => ⟦rls j⟧) ⟨0, hs0_sig⟩ ps' is' i := by
+            intro i
+            have hti := (hB.targetIndex_congr ⟨0, hs0_sig⟩ c₀ i hpsu (fds₁ := fds0) (fds₂ := fds0)
+              (fun f => absurd f.isLt (by omega))).left
+            have h1 := hdefCtorIs i _ hti
+            obtain ⟨sc1, _, hsc1, _, hci'⟩ := hconvIdx i.val (by omega) (by omega)
+            have hc := ih.conv hsc1 hΓ (hdis i) (hrctorIs i) (hisu i) h1.right hci'
+            exact hc.trans (Defeq.retype hE hΓ h1.symm hc.right)
+          have hctorTy : E[Γ] ⊢ .ctor η ⟨0, hs0_sig⟩ c₀ (fun j => ⟦rls j⟧) ps' fds0 rec0 :
+              .ind η ⟨0, hs0_sig⟩ (fun j => ⟦rls j⟧) ps' is' :=
+            (TypeEq.ofDefEq (Defeq.indDF hpsu hisEq)).symm.conv hctorTy0
+          have hklike : ∀ {T}, E[Γ] ⊢ .recr η (.inl ⟨0, hs0_sig⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' : T →
+              E[Γ] ⊢ .recr η (.inl ⟨0, hs0_sig⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' ≡ mins' (.inl ⟨0, hs0_sig⟩) c₀ : T := by
+            intro T hT
+            have hkl' := WHRed.klike_defeq hE hΓ hindProp hmajTy hctorTy hT
+            have hiota0 : (E.get η).block.iotaRhs η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' ⟨0, hs0_sig⟩ c₀ fds0 rec0 = mins' (.inl ⟨0, hs0_sig⟩) c₀ := by
+              unfold Inductive.iotaRhs
+              rw [expr_apps_zero_eq hnr0, expr_apps_zero_eq hnr0, expr_apps_zero_eq hnf0]
+            rwa [hiota0] at hkl'
+          have hstep1 : ∀ T, E[Γ] ⊢ applySpine (.recr η (.inl ⟨0, hs0_sig⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' : T →
+              E[Γ] ⊢ applySpine (.recr η (.inl ⟨0, hs0_sig⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' ≡ r' : T := fun T hT =>
+            have h1 := applySpine_head_defeq hE hΓ (fun h => hklike h) hT
+            h1.trans (hdefr' T h1.right)
+          obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₂ hΓ hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw'
+          exact ⟨r, hr, fun T hT => (hstep1 T hT).trans (hdefr T (hstep1 T hT).right)⟩
+  · -- Non-K-like: WHNF the major premise
       obtain ⟨majV, s₂, hmajW, hw⟩ := storeM_bind_eq_some hw
-      have hst2 := ih.whnf_inv hst1 hmajW
+      have hst2 := ih.whnf_inv hst hmajW
       have hmajTy0 : ∃ Tm, E[Γ] ⊢ maj' : Tm := by
         have ⟨_, _, _, _, _, _, _, _, _, _, hm, _, _⟩ := Defeq.recr_inv hrecTy
         exact ⟨_, hm.right⟩
-      obtain ⟨rmaj, hrmaj, hdefmaj⟩ := ih.whnf hst1 hΓ hdmaj hmajTy0 hmajW
+      obtain ⟨rmaj, hrmaj, hdefmaj⟩ := ih.whnf hst hΓ hdmaj hmajTy0 hmajW
       have hrecMaj : ∀ {T}, E[Γ] ⊢ .recr η (.inl s₀) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' : T →
           E[Γ] ⊢ .recr η (.inl s₀) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' ≡
             .recr η (.inl s₀) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' rmaj : T := fun hT =>
@@ -1697,7 +1642,7 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ
         · obtain ⟨rfl, _⟩ := storeM_pure_eq_some hw; exact ⟨_, hvRep, fun _ h => h⟩
         rename_i hstCond
         simp only [Bool.and_eq_true, beq_iff_eq] at hstCond
-        obtain ⟨hist, hs0eq⟩ := hstCond
+        obtain ⟨⟨hist, hs0eq⟩, _⟩ := hstCond
         obtain ⟨hs0, hc0, hstS⟩ := KInductive.isStructure_sound hden hist
         have hs_eq : s₀ = ⟨0, hs0⟩ := Fin.ext hs0eq
         subst hs_eq
@@ -1826,7 +1771,8 @@ private abbrev whnfRecrAuxRun (kE : KEnv) (ℓ fuel : Nat) (unfoldDelta : Bool) 
           | _, _ => pure v
         else pure v
       | _ =>
-        if kIa.isStructure && kaux.sort == 0 then
+        if kIa.isStructure && kaux.sort == 0 &&
+            !kLevelEq ℓ (kIa.level.inst (kaux.levels.map (fun l : FLevel => l.inst fls))) .zero then
           match (kIa.ctors[0]?.bind (·[0]?) : Option KCtor),
                 (kaux.ctors[0]? : Option KAuxCtor),
                 (vmins[kI.minorIdx (.inr a) 0]? : Option Val) with
@@ -1970,7 +1916,8 @@ private theorem whnfRecrAux_inv {ζ : Sigs} {kE : KEnv} {E : Env ζ}
     | none =>
       obtain ⟨maj', s₂, hmaj, hw⟩ := storeM_bind_eq_some hw
       have hst2 := ih.whnf_inv hst1 hmaj
-      have hstEta : ∀ (h : (if kIa.isStructure && kaux.sort == 0 then
+      have hstEta : ∀ (h : (if kIa.isStructure && kaux.sort == 0 &&
+          !kLevelEq ℓ (kIa.level.inst (kaux.levels.map (fun l : FLevel => l.inst fls))) .zero then
           match (kIa.ctors[0]?.bind (·[0]?) : Option KCtor),
                 (kaux.ctors[0]? : Option KAuxCtor),
                 (vmins[kI.minorIdx (.inr a) 0]? : Option Val) with
@@ -2663,11 +2610,12 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fue
         obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₇ hΓ hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw
         exact ⟨r, hr, fun T hT => (hstep1 T hT).trans (hdefr T (hstep1 T hT).right)⟩
       · -- Auxiliary structure η reduction (Corollary 2.10, `WHRed.structAuxIota_defeq`)
-        by_cases hstCond : (kIa'.isStructure && (kI.auxSorts[a.val]'ha_lt).sort == 0) = true; swap
+        by_cases hstCond : (kIa'.isStructure && (kI.auxSorts[a.val]'ha_lt).sort == 0 &&
+            !kLevelEq ℓ (kIa'.level.inst ((kI.auxSorts[a.val]'ha_lt).levels.map (fun l : FLevel => l.inst fls))) .zero) = true; swap
         · simp only [Bool.not_eq_true] at hstCond; simp only [hstCond, Bool.false_eq_true, ↓reduceIte] at hw; obtain ⟨rfl, _⟩ := storeM_pure_eq_some hw; exact ⟨_, hvRep, fun _ h => h⟩
         simp only [hstCond, ↓reduceIte] at hw
         simp only [Bool.and_eq_true, beq_iff_eq] at hstCond
-        obtain ⟨hist, hsort0⟩ := hstCond
+        obtain ⟨⟨hist, hsort0⟩, _⟩ := hstCond
         obtain ⟨hs0, hc0, hstS⟩ := KInductive.isStructure_sound hkIa_den hist
         have hauxSortEq : aux.sort = ⟨0, hs0⟩ := Fin.ext (by rw [← hauxden.sortEq, hsort0])
         have hc0_aux : 0 < ι.auxNctors a := by rw [← aux.nctors_eq, hauxSortEq]; exact hc0
@@ -5698,8 +5646,6 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                                                 have hc0' : 0 < kI.ctors[0].size := by rw [hden.ctorsRow ⟨0, hs0'⟩]; exact hc0
                                                 simp only [Array.getElem?_eq_getElem hcs0, Option.bind_some,
                                                   Array.getElem?_eq_getElem hc0'] at hconv
-                                                obtain ⟨_, _, hprojsConv⟩ :=
-                                                  all2ArrStore_eq_true hs8 (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hconv
                                                 have ⟨_, hT₁'_sort⟩ := hr₁_T₁'.regular
                                                 have hr₁_ind0 : E[Γ] ⊢ r₁ : .ind η ⟨0, hs0⟩ (fun j => ⟦rls j⟧) ps' is' :=
                                                   (TypeEq.ofDefEq (hdefT₁ _ hT₁'_sort)).conv hr₁_T₁'
@@ -5728,24 +5674,31 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                                                       ((((E.get η).block.ctors ⟨0, hs0⟩ ⟨0, hc0⟩).ordinary f).type.instL fun j => ⟦rls j⟧).subst
                                                         (Fin.append ps' fun prev : Fin f.val =>
                                                           hstStruct.projTerm η (fun j => ⟦rls j⟧) ps' (prev.castLE f.isLt.le) r₁) := by
-                                                  intro f
-                                                  have hp1 := hstStruct.projTerm_hasType hB f hΓ hpsu hr₁_ind0
-                                                  have hp2 := hstStruct.projTerm_hasType hB f hΓ hpsu hr₂_ind0
-                                                  have hrep1 : Val.Rep E Γ (.neutral (.structProj pos 0 f.val fls vps w₁) [])
-                                                      (hstStruct.projTerm η (fun j => ⟦rls j⟧) ps' f r₁) :=
-                                                    .neutral (sp' := [])
-                                                      (.structProj hs0 hstStruct f.isLt hlu hls hdls hps hdps hr₁)
-                                                      rfl (fun _ hi => absurd hi (by simp))
-                                                  have hrep2 : Val.Rep E Γ (.neutral (.structProj pos 0 f.val fls vps w₂) [])
-                                                      (hstStruct.projTerm η (fun j => ⟦rls j⟧) ps' f r₂) :=
-                                                    .neutral (sp' := [])
-                                                      (.structProj hs0 hstStruct f.isLt hlu hls hdls hps hdps hr₂)
-                                                      rfl (fun _ hi => absurd hi (by simp))
-                                                  have hflt : f.val < (kI.ctors[0][0]).ordinary.size := by rw [hcden.ordinarySize]; exact f.isLt
-                                                  obtain ⟨sa, _, hsa, _, hcf⟩ := hprojsConv f.val (by simp [hflt]) (by simp [hflt])
-                                                  simp only [Array.getElem_ofFn] at hcf
-                                                  have hpeq := ih.conv hsa hΓ hrep1 hrep2 hp1 hp2 hcf
-                                                  rwa [hstStruct.projType_eq] at hpeq
+                                                  split at hconv
+                                                  · rename_i hemp
+                                                    simp only [Array.isEmpty_iff_size_eq_zero, hcden.ordinarySize] at hemp
+                                                    intro f; exact absurd f.isLt (by omega)
+                                                  · split at hconv; swap; simp at hconv
+                                                    obtain ⟨_, _, hprojsConv⟩ :=
+                                                      all2ArrStore_eq_true hs8 (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hconv
+                                                    intro f
+                                                    have hp1 := hstStruct.projTerm_hasType hB f hΓ hpsu hr₁_ind0
+                                                    have hp2 := hstStruct.projTerm_hasType hB f hΓ hpsu hr₂_ind0
+                                                    have hrep1 : Val.Rep E Γ (.neutral (.structProj pos 0 f.val fls vps w₁) [])
+                                                        (hstStruct.projTerm η (fun j => ⟦rls j⟧) ps' f r₁) :=
+                                                      .neutral (sp' := [])
+                                                        (.structProj hs0 hstStruct f.isLt hlu hls hdls hps hdps hr₁)
+                                                        rfl (fun _ hi => absurd hi (by simp))
+                                                    have hrep2 : Val.Rep E Γ (.neutral (.structProj pos 0 f.val fls vps w₂) [])
+                                                        (hstStruct.projTerm η (fun j => ⟦rls j⟧) ps' f r₂) :=
+                                                      .neutral (sp' := [])
+                                                        (.structProj hs0 hstStruct f.isLt hlu hls hdls hps hdps hr₂)
+                                                        rfl (fun _ hi => absurd hi (by simp))
+                                                    have hflt : f.val < (kI.ctors[0][0]).ordinary.size := by rw [hcden.ordinarySize]; exact f.isLt
+                                                    obtain ⟨sa, _, hsa, _, hcf⟩ := hprojsConv f.val (by simp [hflt]) (by simp [hflt])
+                                                    simp only [Array.getElem_ofFn] at hcf
+                                                    have hpeq := ih.conv hsa hΓ hrep1 hrep2 hp1 hp2 hcf
+                                                    rwa [hstStruct.projType_eq] at hpeq
                                                 have hreb₁ := hstStruct.rebuildTerm_hasType hB hstStruct.indices hΓ hpsu hr₁_ind0
                                                 have hreb₂ := hstStruct.rebuildTerm_hasType hB hstStruct.indices hΓ hpsu hr₂_ind0
                                                 have heta₁ := Defeq.etaStruct hstStruct hpsu hr₁_ind0 hreb₁

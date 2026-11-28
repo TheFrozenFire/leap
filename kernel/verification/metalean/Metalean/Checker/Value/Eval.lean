@@ -218,6 +218,12 @@ def convHeadEqM (ℓ : Nat) (convFn : Val → Val → Store → Bool × Store)
     if hRes then all2ListStore convFn sp₁ sp₂ st₁ else (false, st₁)
   | _, _ => (false, st)
 
+/-- Whether `v` is a saturated zero-index structure constructor for `(pos, 0, 0)` with `nfields` ordinary fields. -/
+def isMatchingStructCtor (pos nfields : Nat) : Val → Bool
+  | .neutral (.ctor p s c _ _ fds rec) [] =>
+    p == pos && s == 0 && c == 0 && fds.size == nfields && rec.isEmpty
+  | _ => false
+
 /-- Wildcard (lazy delta, neutral congruence, structure η) conversion branch threading `Store`. -/
 def convWildcardM (kE : KEnv) (ℓ : Nat)
     (evalFn : KExpr → VEnv → StoreM Val)
@@ -292,11 +298,15 @@ def convWildcardM (kE : KEnv) (ℓ : Nat)
                   if tyEq then
                     match kI.ctors[0]?.bind (·[0]?) with
                     | some kc =>
-                      let ps₁ := Array.ofFn fun f : Fin kc.ordinary.size =>
-                        Val.neutral (.structProj pos 0 f.val fls vps w₁) []
-                      let ps₂ := Array.ofFn fun f : Fin kc.ordinary.size =>
-                        Val.neutral (.structProj pos 0 f.val fls vps w₂) []
-                      all2ArrStore convFn ps₁ ps₂ st5
+                      if kc.ordinary.isEmpty then (true, st5)
+                      else if isMatchingStructCtor pos kc.ordinary.size w₁ ||
+                          isMatchingStructCtor pos kc.ordinary.size w₂ then
+                        let ps₁ := Array.ofFn fun f : Fin kc.ordinary.size =>
+                          Val.neutral (.structProj pos 0 f.val fls vps w₁) []
+                        let ps₂ := Array.ofFn fun f : Fin kc.ordinary.size =>
+                          Val.neutral (.structProj pos 0 f.val fls vps w₂) []
+                        all2ArrStore convFn ps₁ ps₂ st5
+                      else (false, st5)
                     | none => (false, st5)
                   else (false, st5)
                 else (false, st4)
@@ -437,29 +447,24 @@ def whnfM (kE : KEnv) (ℓ : Nat) : Nat → Bool → Nat → Val → StoreM Val
           | some (.inductive kI) =>
             match sNat with
             | .inl s₀ => fun st0 =>
-              let (kHit?, st1) : Option Val × Store :=
-                match kI.ctors[s₀]? with
-                | some ctors =>
-                  if ctors.size == 1 then
-                    let kc := ctors[0]!
-                    if kc.ordinary.isEmpty && kc.recursive.isEmpty &&
-                        kLevelEq ℓ (kI.level.inst fls) .zero then
-                      match mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
-                          kc.targetIndices st0 with
-                      | some (ctorIs, stA) =>
-                        let (eqOk, stB) := all2ArrStore (convM kE ℓ fuel depth) vis ctorIs stA
-                        if eqOk then (vmins[kI.minorIdx (.inl s₀) 0]?, stB)
-                        else (none, stB)
-                      | none => (none, st0)
-                    else (none, st0)
-                  else (none, st0)
-                | none => (none, st0)
-              match kHit? with
-              | some vmin =>
-                (do
-                  let v' ← foldrSpineMStore (applyM kE ℓ fuel) vmin sp
-                  whnfM kE ℓ fuel unfoldDelta depth v') st1
-              | none =>
+              if kI.isK && s₀ == 0 then
+                match kI.ctors[0]?.bind (·[0]?) with
+                | some kc =>
+                  match mapMStore (evalM kE ℓ fuel · (VEnv.mk fls vps.toList.reverse))
+                      kc.targetIndices st0 with
+                  | some (ctorIs, stA) =>
+                    let (eqOk, stB) := all2ArrStore (convM kE ℓ fuel depth) vis ctorIs stA
+                    if eqOk then
+                      match vmins[kI.minorIdx (.inl 0) 0]? with
+                      | some vmin =>
+                        (do
+                          let v' ← foldrSpineMStore (applyM kE ℓ fuel) vmin sp
+                          whnfM kE ℓ fuel unfoldDelta depth v') stB
+                      | none => some (v, stB)
+                    else some (v, stB)
+                  | none => some (v, st0)
+                | none => some (v, st0)
+              else
                 (do
                   let maj' ← whnfM kE ℓ fuel true depth vmaj
                   match maj' with
@@ -495,7 +500,7 @@ def whnfM (kE : KEnv) (ℓ : Nat) : Nat → Bool → Nat → Val → StoreM Val
                       | _, _ => pure v
                     else pure v
                   | _ =>
-                    if kI.isStructure && s₀ == 0 then
+                    if kI.isStructure && s₀ == 0 && !kLevelEq ℓ (kI.level.inst fls) .zero then
                       match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
                       | some kc, some vmin => do
                         let projs := Array.ofFn fun f : Fin kc.ordinary.size =>
@@ -504,7 +509,7 @@ def whnfM (kE : KEnv) (ℓ : Nat) : Nat → Bool → Nat → Val → StoreM Val
                         let v' ← foldrSpineMStore (applyM kE ℓ fuel) r1 sp
                         whnfM kE ℓ fuel unfoldDelta depth v'
                       | _, _ => pure v
-                    else pure v) st1
+                    else pure v) st0
             | .inr a =>
               match kI.auxSorts[a]? with
               | some kaux =>
@@ -581,7 +586,8 @@ def whnfM (kE : KEnv) (ℓ : Nat) : Nat → Bool → Nat → Val → StoreM Val
                           | _, _ => pure v
                         else pure v
                       | _ =>
-                        if kIa.isStructure && kaux.sort == 0 then
+                        if kIa.isStructure && kaux.sort == 0 &&
+                            !kLevelEq ℓ (kIa.level.inst (kaux.levels.map (fun l : FLevel => l.inst fls))) .zero then
                           match (kIa.ctors[0]?.bind (·[0]?) : Option KCtor),
                                 (kaux.ctors[0]? : Option KAuxCtor),
                                 (vmins[kI.minorIdx (.inr a) 0]? : Option Val) with

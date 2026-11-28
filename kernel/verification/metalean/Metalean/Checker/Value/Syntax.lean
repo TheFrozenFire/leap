@@ -403,6 +403,18 @@ def isStructure (I : KInductive) : Bool :=
     else false
   else false
 
+/-- Stock K-like inductive flag: single primary sort, no nested views,
+single zero-field constructor in `Prop`. -/
+def isK (I : KInductive) : Bool :=
+  I.ctors.size == 1 && I.auxSorts.isEmpty &&
+    kLevelEq I.nlevels I.level .zero &&
+    match I.ctors[0]? with
+    | some cs => cs.size == 1 &&
+      match cs[0]? with
+      | some c => c.ordinary.isEmpty && c.recursive.isEmpty
+      | none => false
+    | none => false
+
 /-- Pure decidable check of `Inductive.Subsingleton`. -/
 def isSubsingleton (I : KInductive) : Bool :=
   I.auxSorts.isEmpty &&
