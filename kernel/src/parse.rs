@@ -487,10 +487,14 @@ impl Input {
         });
         self.defer_submit = false;
         self.recording_deps = false;
-        if read_result.is_err() {
+        if let Err(late_err) = read_result {
             self.dep_graph = DepGraph::default();
+            if self.jobs.len() >= BATCH {
+                self.submit(STORE_BYTES)?;
+                self.finish()?;
+            }
+            return Err(late_err);
         }
-        read_result?;
         if lines == 0 {
             return Err("missing metadata".into());
         }
@@ -2803,6 +2807,33 @@ mod tests {
                 assert_eq!(error.to_string(), first);
             }
         }
+    }
+
+    #[test]
+    fn later_ingest_or_duplicate_error_does_not_preempt_earlier_queued_type_error() {
+        let mut prefix = String::from(
+            "{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n{\"ie\":0,\"sort\":0}\n{\"il\":1,\"succ\":0}\n{\"ie\":1,\"sort\":1}\n",
+        );
+        // Job 0 is ill-typed (`Sort 0 : Sort 0`), followed by BATCH valid definitions.
+        prefix.push_str(
+            "{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Bad\"}}\n{\"def\":{\"name\":1,\"levelParams\":[],\"type\":0,\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1]}}\n",
+        );
+        for i in 2..=(BATCH + 1) {
+            prefix.push_str(&format!(
+                "{{\"in\":{i},\"str\":{{\"pre\":0,\"str\":\"D{i}\"}}}}\n{{\"def\":{{\"name\":{i},\"levelParams\":[],\"type\":1,\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[{i}]}}}}\n"
+            ));
+        }
+        let mut with_dup = prefix.clone();
+        with_dup.push_str(
+            "{\"def\":{\"name\":1,\"levelParams\":[],\"type\":1,\"value\":0,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1]}}\n",
+        );
+        let error = input_with(1).read(with_dup.as_bytes(), None).unwrap_err().to_string();
+        assert!(error.starts_with("Bad: "), "expected earlier type error for Bad, got: {error}");
+
+        let mut with_parse = prefix;
+        with_parse.push_str("{not valid json\n");
+        let error = input_with(1).read(with_parse.as_bytes(), None).unwrap_err().to_string();
+        assert!(error.starts_with("Bad: "), "expected earlier type error for Bad, got: {error}");
     }
 }
 

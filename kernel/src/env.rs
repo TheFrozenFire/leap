@@ -108,6 +108,18 @@ pub(crate) struct DeclMeta {
     pub(crate) height: u32,
 }
 
+/// Snapshot-bound dense declaration and metadata tables.
+/// Holds `Arc` clones of the snapshotted `decls` and `name_map` so neither map
+/// can be mutated in place while the cache is live; any mutation replaces the
+/// `Arc` and invalidates `checking_cache()` via `Arc::ptr_eq`.
+pub(crate) struct CheckingCache {
+    decls: Arc<Map<Name, Arc<Decl>>>,
+    name_map: Arc<Map<Arc<str>, Name>>,
+    pub(crate) known: crate::nbe::Known,
+    pub(crate) dense_decls: Option<Vec<Option<Arc<Decl>>>>,
+    pub(crate) decl_meta: Option<Vec<DeclMeta>>,
+}
+
 #[derive(Default)]
 pub struct Environment {
     pub decls: Arc<Map<Name, Arc<Decl>>>,
@@ -115,12 +127,20 @@ pub struct Environment {
     pub name_map: Arc<Map<Arc<str>, Name>>,
     pub(crate) name_keys: crate::arena::Arena<NameKey>,
     pub(crate) name_intern: Map<NameKey, Name>,
-    pub(crate) cached_known: Option<crate::nbe::Known>,
-    pub(crate) dense_decls: Option<Arc<Vec<Option<Arc<Decl>>>>>,
-    pub(crate) decl_meta: Option<Arc<Vec<DeclMeta>>>,
+    pub(crate) checking_cache: Option<Arc<CheckingCache>>,
 }
 impl Environment {
+    #[inline(always)]
+    pub(crate) fn checking_cache(&self) -> Option<&CheckingCache> {
+        let cache = self.checking_cache.as_deref()?;
+        if Arc::ptr_eq(&self.decls, &cache.decls) && Arc::ptr_eq(&self.name_map, &cache.name_map) {
+            Some(cache)
+        } else {
+            None
+        }
+    }
     pub(crate) fn begin_transaction(&mut self) -> crate::check::Result<usize> {
+        self.checking_cache = None;
         if Arc::strong_count(&self.decls) != 1 || Arc::strong_count(&self.name_map) != 1 {
             return Err("checkpoint requires exclusive environment maps".into());
         }
@@ -143,6 +163,7 @@ impl Environment {
         self.name_intern.commit();
     }
     pub(crate) fn rollback_transaction(&mut self, names: usize) {
+        self.checking_cache = None;
         Arc::get_mut(&mut self.decls)
             .expect("shared transaction environment")
             .rollback();
@@ -225,19 +246,26 @@ impl Environment {
                     dense[idx] = Some(Arc::clone(decl));
                 }
             }
-            (Some(Arc::new(dense)), Some(Arc::new(meta)))
+            (Some(dense), Some(meta))
         } else {
             (None, None)
         };
-        Self {
-            decls: Arc::clone(&self.decls),
-            names: self.names.fork(),
-            name_map: Arc::clone(&self.name_map),
-            name_keys: self.name_keys.fork(),
-            name_intern: Map::default(),
-            cached_known: Some(known),
+        let decls = Arc::clone(&self.decls);
+        let name_map = Arc::clone(&self.name_map);
+        let checking_cache = Some(Arc::new(CheckingCache {
+            decls: Arc::clone(&decls),
+            name_map: Arc::clone(&name_map),
+            known,
             dense_decls,
             decl_meta,
+        }));
+        Self {
+            decls,
+            names: self.names.fork(),
+            name_map,
+            name_keys: self.name_keys.fork(),
+            name_intern: Map::default(),
+            checking_cache,
         }
     }
     pub fn name(&mut self, s: &str) -> Name {
@@ -309,6 +337,7 @@ impl Environment {
         entry.insert(n);
         self.name_keys.push(key);
         self.names.push(display.clone());
+        self.checking_cache = None;
         copy_on_write(&mut self.name_map).insert(display, n);
         n
     }
@@ -383,7 +412,7 @@ impl Environment {
     }
     #[inline(always)]
     pub fn get(&self, n: Name) -> crate::check::Result<&Decl> {
-        if let Some(dense) = &self.dense_decls {
+        if let Some(dense) = self.checking_cache().and_then(|c| c.dense_decls.as_deref()) {
             return dense
                 .get(n as usize)
                 .and_then(|d| d.as_deref())
@@ -396,7 +425,7 @@ impl Environment {
     }
     #[inline(always)]
     pub(crate) fn contains_decl(&self, n: Name) -> bool {
-        if let Some(meta) = &self.decl_meta {
+        if let Some(meta) = self.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
             return meta.get(n as usize).is_some_and(|m| m.flags & 1 != 0);
         }
         self.decls.contains_key(&n)
@@ -415,6 +444,7 @@ impl Environment {
         if self.decls.contains_key(&d.name) {
             return Err(crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.names[d.name as usize])));
         }
+        self.checking_cache = None;
         copy_on_write(&mut self.decls).insert(d.name, Arc::new(d));
         Ok(())
     }
@@ -640,6 +670,44 @@ mod tests {
         let text = e.str_name(a, "#0");
         assert_ne!(number, text);
         assert_eq!(path, e.str_name(a, "b"));
+    }
+    #[test]
+    fn snapshot_cache_invalidates_when_decls_are_mutated() {
+        let mut env = Environment::new();
+        let a = env.name("A");
+        let b = env.name("B");
+        env.insert(Decl {
+            name: a,
+            params: vec![],
+            ty: 0,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let mut snap = env.snapshot_for_checking();
+        assert!(snap.checking_cache().is_some());
+        assert!(snap.contains_decl(a) && !snap.contains_decl(b));
+        // Direct mutation through `pub decls` invalidates the snapshot cache.
+        snap.decls = Arc::new(Map::default());
+        assert!(snap.checking_cache().is_none());
+        assert!(!snap.contains_decl(a) && snap.get(a).is_err());
+        // `insert` on a snapshot invalidates the snapshot cache too.
+        let mut snap2 = env.snapshot_for_checking();
+        snap2
+            .insert(Decl {
+                name: b,
+                params: vec![],
+                ty: 0,
+                kind: Kind::Axiom,
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            })
+            .unwrap();
+        assert!(snap2.checking_cache().is_none());
+        assert!(snap2.contains_decl(a) && snap2.contains_decl(b));
     }
 }
 

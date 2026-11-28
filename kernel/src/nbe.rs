@@ -935,7 +935,7 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline(always)]
     fn class(self, n: Name) -> Class {
-        if let Some(meta) = &self.env.decl_meta {
+        if let Some(meta) = self.env.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
             return match meta.get(n as usize).map_or(0, |m| m.class) {
                 1 => Class::Definition,
                 2 => Class::Recursor,
@@ -1206,7 +1206,7 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline(always)]
     fn nonrec_structure(self, n: Name) -> bool {
-        if let Some(meta) = &self.env.decl_meta {
+        if let Some(meta) = self.env.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
             return meta.get(n as usize).is_some_and(|m| m.flags & 2 != 0);
         }
         matches!(&self.env.decls.get(&n).map(|d| &d.kind),
@@ -1218,7 +1218,7 @@ impl<'v, 'a> View<'v, 'a> {
         let Val::Neutral(Head::Const(n, _, Class::Definition), _) = self.val(v) else {
             return (0, 0);
         };
-        if let Some(meta) = &self.env.decl_meta {
+        if let Some(meta) = self.env.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
             let m = meta[n as usize];
             return ((m.flags >> 2) & 3, m.height);
         }
@@ -1298,7 +1298,9 @@ impl<'a> Engine<'a> {
             s.last_scope.3 = scope;
             scope
         };
-        let known = env.cached_known.unwrap_or_else(|| Known::new(env));
+        let known = env
+            .checking_cache()
+            .map_or_else(|| Known::new(env), |c| c.known);
         Self {
             #[cfg(debug_assertions)]
             frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
@@ -5196,7 +5198,7 @@ impl<'a> Engine<'a> {
     // ------------------------------------------------------------ entry points
 
     /// Check a declaration's type telescope iteratively and return its sort level.
-    pub fn check_decl_type(&mut self, ty: Expr) -> crate::check::Result<Level> {
+    pub(crate) fn check_decl_type(&mut self, ty: Expr) -> crate::check::Result<Level> {
         let r = self.check_telescope(ty);
         diagnostic::verdict(self, r)
     }
@@ -5266,7 +5268,7 @@ impl<'a> Engine<'a> {
 
     /// Check a declaration's value against its already-checked type by peeling
     /// matching `(Lam, Pi)` binders in lockstep.
-    pub fn check_decl_value(&mut self, value: Expr, ty: Expr) -> crate::check::Result<bool> {
+    pub(crate) fn check_decl_value(&mut self, value: Expr, ty: Expr) -> crate::check::Result<bool> {
         let r = self.check_value(value, ty);
         diagnostic::verdict(self, r)
     }
@@ -5297,14 +5299,14 @@ impl<'a> Engine<'a> {
                     ))
                     .into());
                 }
-                let dv = self.eval(env, a)?;
                 if !all_same || a != b {
                     let dt = self.infer(true, env, a)?;
                     self.source_sort_level(dt, env, a)?;
-                    if a != b {
-                        all_same = false;
-                        doms.push((dv, env, b));
-                    }
+                }
+                let dv = self.eval(env, a)?;
+                if a != b {
+                    all_same = false;
+                    doms.push((dv, env, b));
                 }
                 let x = self.fresh(self.d, dv);
                 self.d += 1;
@@ -6365,5 +6367,40 @@ mod tests {
         *result = 0;
         copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
         assert!(!checked_field_projection(&mut input, boxed));
+    }
+
+    #[test]
+    fn check_decl_value_types_diverging_lambda_domain_before_evaluating() {
+        let mut t = Terms::new();
+        let mut env = Environment::new();
+        let prop = t.node(Node::Sort(0));
+        let b0 = t.node(Node::Bound(0));
+        // Untyped Ω = (fun (y : Prop) => y y) (fun (y : Prop) => y y)
+        let yy = t.node(Node::App(b0, b0));
+        let half = t.node(Node::Lam(prop, yy));
+        let omega = t.node(Node::App(half, half));
+        let ty = t.node(Node::Pi(prop, prop));
+        let val = t.node(Node::Lam(omega, b0));
+        t.freeze();
+        let bad = env.name("bad");
+        let decl = Decl {
+            name: bad,
+            params: vec![],
+            ty,
+            kind: Kind::Definition {
+                value: val,
+                hints: Hints::Abbrev,
+            },
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        };
+        let (_, _, result) =
+            crate::check::check_declaration(t, &env, Store::default(), &decl, Some(val), false);
+        let err = result.unwrap_err();
+        assert!(
+            !matches!(err, Error::Unsupported(_)),
+            "expected deterministic type error, not Unsupported(DeepRecursion): {err:?}"
+        );
     }
 }

@@ -104,11 +104,11 @@ impl<T: Copy + Default> Table<T> {
         let key = words(key);
         loop {
             let slot = self.slots[i];
-            if slot.key == key {
-                return Some(slot.value);
-            }
             if slot.key == EMPTY {
                 return None;
+            }
+            if slot.key == key {
+                return Some(slot.value);
             }
             i = (i + 1) & mask;
         }
@@ -312,5 +312,7 @@ mod tests {
         t.clear();
         assert_eq!(t.len(), 0);
         assert_eq!(t.get(1), None);
+        t.insert(1, 42);
+        assert_eq!(t.get(u64::MAX), None);
     }
 }
