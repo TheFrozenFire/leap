@@ -2848,18 +2848,56 @@ mod tests {
         let error = err.to_string();
         assert!(error.starts_with("Bad: "), "expected earlier type error for Bad, got: {error}");
 
-        // Exit code preservation: earlier exit-code-1 type error beats a later exit-code-2 decline (unsafe inductive).
-        let unsafe_inductive =
-            "{\"in\":99999,\"str\":{\"pre\":0,\"str\":\"UnsafeInd\"}}\n\
-             {\"inductive\":{\"types\":[{\"name\":99999,\"levelParams\":[],\"type\":0,\"numParams\":0,\"numIndices\":0,\"all\":[99999],\"ctors\":[],\"numNested\":0,\"isRec\":false,\"isReflexive\":false,\"isUnsafe\":true}],\"ctors\":[],\"recs\":[]}}\n";
-        let control = format!(
-            "{{\"meta\":{{\"format\":{{\"version\":\"3.1.0\"}}}}}}\n{{\"ie\":0,\"sort\":0}}\n{unsafe_inductive}"
+        // Exit code preservation: earlier exit-code-1 type error beats a later exit-code-2 decline.
+        // An inductive whose type reduces `Nat.pow 2 (2^32)` declines with exit code 2 on its own.
+        let nat_ref = include_str!("nat_reference/v4.34.1.ndjson");
+        let decline_inductive = concat!(
+            "{\"il\":1000001,\"succ\":0}\n",
+            "{\"il\":1000002,\"succ\":1000001}\n",
+            "{\"ie\":1000000,\"sort\":0}\n",
+            "{\"ie\":1000001,\"sort\":1000001}\n",
+            "{\"ie\":1000002,\"const\":{\"name\":71,\"us\":[]}}\n",
+            "{\"ie\":1000003,\"const\":{\"name\":75,\"us\":[1000002]}}\n",
+            "{\"ie\":1000004,\"const\":{\"name\":164,\"us\":[]}}\n",
+            "{\"ie\":1000005,\"natVal\":\"2\"}\n",
+            "{\"ie\":1000006,\"natVal\":\"4294967296\"}\n",
+            "{\"ie\":1000007,\"app\":{\"fn\":1000004,\"arg\":1000005}}\n",
+            "{\"ie\":1000008,\"app\":{\"fn\":1000007,\"arg\":1000006}}\n",
+            "{\"ie\":1000009,\"lam\":{\"name\":0,\"type\":1000002,\"body\":1000001,\"binderInfo\":\"default\"}}\n",
+            "{\"ie\":1000010,\"lam\":{\"name\":0,\"type\":1000001,\"body\":1000000,\"binderInfo\":\"default\"}}\n",
+            "{\"ie\":1000011,\"lam\":{\"name\":0,\"type\":1000002,\"body\":1000010,\"binderInfo\":\"default\"}}\n",
+            "{\"ie\":1000012,\"app\":{\"fn\":1000003,\"arg\":1000009}}\n",
+            "{\"ie\":1000013,\"app\":{\"fn\":1000012,\"arg\":1000000}}\n",
+            "{\"ie\":1000014,\"app\":{\"fn\":1000013,\"arg\":1000011}}\n",
+            "{\"ie\":1000015,\"app\":{\"fn\":1000014,\"arg\":1000008}}\n",
+            "{\"in\":1000001,\"str\":{\"pre\":0,\"str\":\"DeclineInd\"}}\n",
+            "{\"inductive\":{\"types\":[{\"name\":1000001,\"levelParams\":[],\"type\":1000015,\"numParams\":0,\"numIndices\":0,\"all\":[1000001],\"ctors\":[],\"numNested\":0,\"isRec\":false,\"isReflexive\":false,\"isUnsafe\":false}],\"ctors\":[],\"recs\":[]}}\n",
         );
+        let mut control = String::from(nat_ref);
+        control.push_str(decline_inductive);
         let control_err = input_with(1).read(control.as_bytes(), None).unwrap_err();
-        assert_eq!(crate::verified_driver::status(Some(&control_err)), 2);
+        assert_eq!(
+            crate::verified_driver::status(Some(&control_err)),
+            2,
+            "expected exit-code-2 decline for control, got: {control_err}"
+        );
 
-        let mut with_decline = prefix;
-        with_decline.push_str(unsafe_inductive);
+        let mut with_decline = String::from(nat_ref);
+        with_decline.push_str("{\"il\":1000001,\"succ\":0}\n{\"il\":1000002,\"succ\":1000001}\n{\"ie\":1000000,\"sort\":0}\n{\"ie\":1000001,\"sort\":1000001}\n");
+        with_decline.push_str(
+            "{\"in\":1000002,\"str\":{\"pre\":0,\"str\":\"Bad\"}}\n{\"def\":{\"name\":1000002,\"levelParams\":[],\"type\":1000000,\"value\":1000000,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1000002]}}\n",
+        );
+        for i in 0..BATCH {
+            let id = 1000003 + i;
+            with_decline.push_str(&format!(
+                "{{\"in\":{id},\"str\":{{\"pre\":0,\"str\":\"D{id}\"}}}}\n{{\"def\":{{\"name\":{id},\"levelParams\":[],\"type\":1000001,\"value\":1000000,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[{id}]}}}}\n"
+            ));
+        }
+        // Skip the duplicate il/ie header lines from `decline_inductive` (reusing 1000000/1000001).
+        for line in decline_inductive.lines().skip(4) {
+            with_decline.push_str(line);
+            with_decline.push('\n');
+        }
         let err = input_with(1).read(with_decline.as_bytes(), None).unwrap_err();
         assert_eq!(crate::verified_driver::status(Some(&err)), 1);
         let error = err.to_string();
