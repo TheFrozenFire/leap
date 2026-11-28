@@ -307,6 +307,16 @@ def lean_tests(out):
             'commitTime': commit_time(sha), 'dirs': dirs}
 
 
+def lean_tests_lane():
+    """The Lean test suite lane's latest run (bench/lean-tests/daily.sh), finished or not, so that the page says when its
+    numbers are not the latest run's."""
+    runs = [d for d in sorted((SCRATCH / 'lean-tests/runs').iterdir()) if RUN.match(d.name) and (d / 'revision').is_file()]
+    if not runs:
+        return None
+    d = runs[-1]
+    return {'run': d.name, 'time': iso(d / 'revision'), 'finished': (d / 'finished').is_file()}
+
+
 KERNEL_PROOF = 'origin/kernel-proof'
 OPEN_INPUTS = 'kernel/verification/notes/OPEN-INPUTS.md'
 PROOF = 'kernel/verification/aeneas/lean/Proof/'
@@ -540,6 +550,7 @@ def main():
         # Steps in a series that a change of what is measured made, not a change of speed (steps.json).
         data['steps'] = json.loads((HERE / 'steps.json').read_text())
         data['spend'] = list(daily_spend())
+        data['leanTestsLane'] = lean_tests_lane()
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 

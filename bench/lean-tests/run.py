@@ -22,7 +22,7 @@ and measurements normalized, equals FILE.out.expected (or is empty without one, 
 FILE.out.ignored), and the exit status is the pile's. Lean runs as the runner runs it, in the pile's directory, with
 the runner's options; with `--root=..` for the piles in tests/, so the file is module `PILE.NAME` (private names follow
 it). Ours is also scored ignoring end positions."""
-import errno, json, os, re, shutil, signal, subprocess, sys, tempfile
+import errno, hashlib, json, os, re, shutil, signal, subprocess, sys, tempfile
 from typing import NamedTuple
 from threading import Lock
 from concurrent.futures import ThreadPoolExecutor, as_completed
@@ -565,6 +565,11 @@ def build(out, shard, shards, files):
     checkpoint_env = os.environ.get('LEAP_BUILD_CHECKPOINTS')
     checkpoints = Path(checkpoint_env) if checkpoint_env else None
     results = checkpoint_rows(checkpoints, len(targets)) if checkpoints else {}
+    if checkpoints:
+        # The store's key, the shard's targets, after which remote-run copies the store back (follow.py); a run's
+        # store is its own (daily.sh's OUT/checkpoints-K), so it holds no checkpoints of other targets.
+        checkpoints.mkdir(parents=True, exist_ok=True)
+        (checkpoints / 'key').write_text(hashlib.sha256(json.dumps(targets).encode()).hexdigest() + '\n')
     if results:
         print(f'Resuming shard {shard} with {len(results)} of {len(targets)} tests checkpointed', flush=True)
     # Daily jobs use a temporary directory so remote-run only transfers completed rows.

@@ -27,7 +27,7 @@ pub type Hash = [u8; 32];
 /// of the old format unreadable (`bench/remote/artifact-format.py`).
 pub const FORMAT: [(&str, &str); 6] = [
     ("container", "8e7e48389f46d1891063142a2e108989ff543fe4b6571170cf632527ea85307c"),
-    ("entries", "023cda5b35e25e7810ef29e8dccb2aae370acc5d1692ae97a3f89e8e087a1984"),
+    ("entries", "00778030c8f12cc250dce4f23ba9e33ad61487d35c75132ee057ee85d5bcb682"),
     ("constants", "f5ec1155dbf51fbd815057c1716b3268ee06e1e7e24d904befee9782e41cf331"),
     ("records", "9f3e7b77b98aa1b32eb62ad58cad0855fae4efe67617c54512daecfa4aabaed1"),
     ("module", "5384933374ec8314e5b2b49a25beb58ce6e0161ce561664ef6889a219d6776ca"),
@@ -49,20 +49,12 @@ fn format_digest() -> blake3::Hash {
 
 /// The format's digest ([`format_digest`], which a test checks): what tools without BLAKE3 read of a revision's format
 /// (`bench/remote/artifact-format.py`).
-pub const FORMAT_DIGEST: &str = "e513cb9f1e689d8a8037b158bdb8cf2a167b5feefed557e837794cd3be0bb6e2";
-
-/// A format digest, and the identity the dependency sets of that format carry: the one they were published under
-/// before the format was its fixtures' bytes.
-const BASELINE: (&str, &str) = ("e513cb9f1e689d8a8037b158bdb8cf2a167b5feefed557e837794cd3be0bb6e2", "7da2f06ea6caae95b71c8ef53738bf3a225c3f651b338a928161e3e822b234d5");
+pub const FORMAT_DIGEST: &str = "70c0cf6412fc78f5abe556b36a5a41a4201448c3b6386bdc424c5c9496d1b6c1";
 
 /// The toolchain identity every kernel section of the build names and every dependency set records: its format's
-/// digest, or for [`BASELINE`]'s format the identity its sets carry.
+/// digest.
 pub fn toolchain() -> Hash {
-    let digest = format_digest();
-    if digest.to_hex().as_str() == BASELINE.0 {
-        return of_hex(BASELINE.1).expect("the baseline identity");
-    }
-    *digest.as_bytes()
+    *format_digest().as_bytes()
 }
 
 #[test]
