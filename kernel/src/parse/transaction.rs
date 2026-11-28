@@ -542,6 +542,8 @@ impl Input {
             }
         }
         self.dependencies.truncate(checkpoint.dependencies);
+        self.expr_param_ok.clear();
+        self.level_masks.clear();
         self.count = checkpoint.count;
         self.string_package = checkpoint.string_package;
         self.views.rollback(&self.t, &self.env, checkpoint.views);

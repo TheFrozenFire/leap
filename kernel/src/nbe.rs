@@ -365,6 +365,8 @@ pub struct Store {
     /// Direct-mapped Pi instantiation cache `(pi_v, arg_v) -> codomain_v`.
     insts: Lossy<V, 16>,
     sorts: FxHashMap<Level, V>,
+    /// Cached `Val::Sort(0)` (`Prop`) value ID, or `UNUSED` until created.
+    prop_val: V,
     extended: EnvIndex,
     subst_ids: FxHashMap<(Name, List), u32>,
     /// Locals by local context, index, type and value.
@@ -436,6 +438,7 @@ impl Default for Store {
             vars: Default::default(),
             insts: Default::default(),
             sorts: Default::default(),
+            prop_val: UNUSED,
             extended: Default::default(),
             subst_ids: Default::default(),
             local_ids: Default::default(),
@@ -500,6 +503,7 @@ impl Store {
             vars,
             insts,
             sorts,
+            prop_val,
             extended,
             subst_ids,
             local_ids,
@@ -553,6 +557,7 @@ impl Store {
         vars.clear();
         insts.clear();
         sorts.clear();
+        *prop_val = UNUSED;
         extended.clear();
         subst_ids.clear();
         local_ids.clear();
@@ -904,7 +909,20 @@ impl<'v, 'a> View<'v, 'a> {
         }
     }
 
+    #[inline(always)]
     fn class(self, n: Name) -> Class {
+        if let Some(meta) = &self.env.decl_meta {
+            return match meta.get(n as usize).map_or(0, |m| m.class) {
+                1 => Class::Definition,
+                2 => Class::Recursor,
+                3 => Class::Constructor,
+                4 => Class::Inductive,
+                5 => Class::QuotLift,
+                6 => Class::QuotInd,
+                7 => Class::QuotMk,
+                _ => Class::Opaque,
+            };
+        }
         match self.env.decls.get(&n).map(|d| &d.kind) {
             Some(Kind::Definition { .. }) => Class::Definition,
             Some(Kind::Recursor { .. }) => Class::Recursor,
@@ -1162,15 +1180,24 @@ impl<'v, 'a> View<'v, 'a> {
         }
     }
 
+    #[inline(always)]
     fn nonrec_structure(self, n: Name) -> bool {
+        if let Some(meta) = &self.env.decl_meta {
+            return meta.get(n as usize).is_some_and(|m| m.flags & 2 != 0);
+        }
         matches!(&self.env.decls.get(&n).map(|d| &d.kind),
             Some(Kind::Inductive { indices: 0, ctors, recursive: false, .. }) if ctors.len() == 1)
     }
 
+    #[inline(always)]
     fn delta_rank(self, v: V) -> (u8, u32) {
         let Val::Neutral(Head::Const(n, _, Class::Definition), _) = self.val(v) else {
             return (0, 0);
         };
+        if let Some(meta) = &self.env.decl_meta {
+            let m = meta[n as usize];
+            return ((m.flags >> 2) & 3, m.height);
+        }
         match self.env.decls.get(&n).map(|d| &d.kind) {
             Some(Kind::Definition { hints, .. }) => match hints {
                 Hints::Abbrev => (2, 0),
@@ -1395,16 +1422,17 @@ impl<'a> Engine<'a> {
     /// A constant as a value: a neutral with an empty spine. A constant not
     /// (yet) declared is an opaque atom; inferring its type fails.
     fn constant(&mut self, n: Name, levels: List) -> V {
-        if let Some(v) = self.s.heads.get(pack(n, levels.0)) {
+        let key = pack(n, levels.0);
+        if let Some(v) = self.s.heads.get(key) {
             return v;
         }
-        let declared = self.env.decls.contains_key(&n);
+        let declared = self.env.contains_decl(n);
         let v = self.push(Val::Neutral(
             Head::Const(n, levels, self.view().class(n)),
             0,
         ));
         if declared {
-            self.s.heads.insert(pack(n, levels.0), v);
+            self.s.heads.insert(key, v);
         }
         v
     }
@@ -1978,6 +2006,11 @@ impl<'a> Engine<'a> {
     }
 
     fn const_levels(&mut self, e: Expr) -> List {
+        if let Node::Const(_, us) = self.view().node(e)
+            && us.is_empty()
+        {
+            return List(0);
+        }
         if let Some(&l) = self.s.const_lists.get(&e) {
             return l;
         }
@@ -2010,6 +2043,14 @@ impl<'a> Engine<'a> {
     fn eval_leaf(&mut self, env: EnvId, e: Expr) -> Result<V> {
         match *self.view().node(e) {
             Node::Free(i) => self.local(i),
+            Node::Sort(0) => {
+                if self.s.prop_val != UNUSED {
+                    return Ok(self.s.prop_val);
+                }
+                let v = self.sort(0);
+                self.s.prop_val = v;
+                Ok(v)
+            }
             Node::Sort(l) => {
                 let key = pack(self.s.envs[env.0 as usize].subst, e);
                 if let Some(v) = self.s.consts.get(key) {
@@ -2023,7 +2064,10 @@ impl<'a> Engine<'a> {
                 }
                 Ok(v)
             }
-            Node::Const(n, _) => {
+            Node::Const(n, ref us) => {
+                if us.is_empty() {
+                    return Ok(self.constant(n, List(0)));
+                }
                 let key = pack(self.s.envs[env.0 as usize].subst, e);
                 if let Some(v) = self.s.consts.get(key) {
                     return Ok(v);
@@ -2033,7 +2077,7 @@ impl<'a> Engine<'a> {
                 let v = self.constant(n, levels);
                 // Like `constant`, only declared constants of frozen terms
                 // keep their value.
-                if (e as usize) < self.t.nodes.base_len() && self.env.decls.contains_key(&n) {
+                if (e as usize) < self.t.nodes.base_len() && self.env.contains_decl(n) {
                     self.s.consts.insert(key, v);
                 }
                 Ok(v)
@@ -3864,8 +3908,9 @@ impl<'a> Engine<'a> {
                 let l = self.s.u.succ(l);
                 Ok(self.sort(l))
             }
-            Node::Const(n, _) => {
-                let key = pack(self.s.envs[env.0 as usize].subst, e);
+            Node::Const(n, ref us) => {
+                let mono = us.is_empty();
+                let key = pack(if mono { NONE } else { self.s.envs[env.0 as usize].subst }, e);
                 if let Some((t, levels, checked)) = self.s.const_infer.get(key) {
                     if check && checked != self.scope {
                         self.check_constant(n, levels)?;
@@ -3873,8 +3918,12 @@ impl<'a> Engine<'a> {
                     }
                     return Ok(t);
                 }
-                let levels = self.const_levels(e);
-                let levels = self.subst_list(env, levels);
+                let levels = if mono {
+                    List(0)
+                } else {
+                    let levels = self.const_levels(e);
+                    self.subst_list(env, levels)
+                };
                 if check {
                     self.check_constant(n, levels)?;
                 }

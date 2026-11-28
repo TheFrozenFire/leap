@@ -208,6 +208,15 @@ pub struct Input {
     /// quotient declaration.
     pub(crate) checks: Store,
     dependencies: Vec<bool>,
+    dep_todo: Vec<Expr>,
+    /// Memoized universe-parameter bitmasks for `check_universe_scope`.
+    level_param_ids: FxHashMap<Name, u8>,
+    level_masks: Vec<u64>,
+    param_mask_table: Vec<u64>,
+    param_mask_ids: FxHashMap<u64, u8>,
+    expr_param_ok: Vec<u8>,
+    param_todo: Vec<Expr>,
+    param_marked: Vec<(Expr, u8)>,
     transaction: Option<std::sync::Arc<()>>,
     dependency_undo: Vec<usize>,
     transaction_failed: bool,
@@ -275,6 +284,14 @@ impl Input {
             stores: Vec::new(),
             checks: Store::default(),
             dependencies: Vec::new(),
+            dep_todo: Vec::new(),
+            level_param_ids: FxHashMap::default(),
+            level_masks: Vec::new(),
+            param_mask_table: vec![0],
+            param_mask_ids: FxHashMap::default(),
+            expr_param_ok: Vec::new(),
+            param_todo: Vec::new(),
+            param_marked: Vec::new(),
             transaction: None,
             dependency_undo: Vec::new(),
             transaction_failed: false,
@@ -406,6 +423,8 @@ impl Input {
             let nodes = usize::try_from(size / 48).unwrap_or(usize::MAX);
             self.t.reserve(nodes);
             self.exprs.dense.reserve(nodes);
+            self.names.dense.reserve((nodes / 64).max(64));
+            self.env.reserve_for_export(nodes);
         }
         let mut lines = 0;
         let mut doc = crate::json::Document::default();
@@ -462,6 +481,11 @@ impl Input {
                 self.t.hints.previous.allocation_counts()
             );
         }
+        // Release ingest-only scratch tables before spawning checking workers.
+        self.expr_param_ok = Vec::new();
+        self.param_todo = Vec::new();
+        self.param_marked = Vec::new();
+        self.dep_todo = Vec::new();
         self.flush()
     }
     /// Read a line with the general reader and commit it; the first line is
@@ -991,13 +1015,146 @@ impl Input {
     /// declaration's own universe parameters. The structural scanner, run only
     /// on rejection, supplies the error.
     fn check_universe_scope(&mut self, root: Expr, params: &[Name], name: Name) -> Result<()> {
-        if !self.t.meta[root as usize].polymorphic || crate::inductive::params_within(&self.t, root, params) {
+        if !self.t.meta[root as usize].polymorphic || self.params_within_fast(root, params) {
             return Ok(());
         }
         match self.check_uninterpreted_expr(root, params, &[], false) {
             Err(error) => Err(self.declaration_scope_error(error, name, root)),
             Ok(()) => unreachable!("params_within rejects only disallowed universes"),
         }
+    }
+
+    fn level_param_bit(&mut self, name: Name) -> Option<u64> {
+        if let Some(&bit) = self.level_param_ids.get(&name) {
+            return Some(1u64 << bit);
+        }
+        let next = self.level_param_ids.len();
+        if next >= 63 {
+            return None;
+        }
+        let bit = next as u8;
+        self.level_param_ids.insert(name, bit);
+        Some(1u64 << bit)
+    }
+
+    fn level_mask(&mut self, l: Level) -> u64 {
+        let len = self.t.u.levels.len();
+        if self.level_masks.len() < len {
+            let start = self.level_masks.len();
+            self.level_masks.resize(len, 0);
+            for i in start..len {
+                let mask = match self.t.u.levels[i] {
+                    Univ::Zero => 0,
+                    Univ::Param(p) => self.level_param_bit(p).unwrap_or(1u64 << 63),
+                    Univ::Succ(a) => self.level_masks[a as usize],
+                    Univ::Max(a, b) | Univ::IMax(a, b) => {
+                        self.level_masks[a as usize] | self.level_masks[b as usize]
+                    }
+                };
+                self.level_masks[i] = mask;
+            }
+        }
+        self.level_masks[l as usize]
+    }
+
+    fn params_within_fast(&mut self, root: Expr, params: &[Name]) -> bool {
+        let mut decl_mask = 0u64;
+        for &p in params {
+            let Some(bit) = self.level_param_bit(p) else {
+                return crate::inductive::params_within(&self.t, root, params);
+            };
+            decl_mask |= bit;
+        }
+        let mask_id = if let Some(&id) = self.param_mask_ids.get(&decl_mask) {
+            id
+        } else if self.param_mask_table.len() < 256 {
+            let id = self.param_mask_table.len() as u8;
+            self.param_mask_table.push(decl_mask);
+            self.param_mask_ids.insert(decl_mask, id);
+            id
+        } else {
+            return crate::inductive::params_within(&self.t, root, params);
+        };
+        let nodes_len = self.t.nodes.len();
+        if self.expr_param_ok.len() < nodes_len {
+            self.expr_param_ok.resize(nodes_len, 0);
+        }
+        let root_id = self.expr_param_ok[root as usize];
+        if root_id != 0 && (self.param_mask_table[root_id as usize] & !decl_mask) == 0 {
+            return true;
+        }
+        // Ensure level_masks covers all levels before walking expressions.
+        if self.level_masks.len() < self.t.u.levels.len() {
+            let last = (self.t.u.levels.len() - 1) as Level;
+            let _ = self.level_mask(last);
+        }
+        self.param_todo.clear();
+        self.param_marked.clear();
+        self.param_todo.push(root);
+        let mut ok = true;
+        let mut overflow = false;
+        while let Some(e) = self.param_todo.pop() {
+            let idx = e as usize;
+            if !self.t.meta[idx].polymorphic {
+                continue;
+            }
+            let prev = self.expr_param_ok[idx];
+            if prev != 0 && (self.param_mask_table[prev as usize] & !decl_mask) == 0 {
+                continue;
+            }
+            self.expr_param_ok[idx] = mask_id;
+            self.param_marked.push((e, prev));
+            match &self.t.nodes[idx] {
+                Node::Sort(l) => {
+                    let lm = self.level_masks[*l as usize];
+                    if lm & (1u64 << 63) != 0 {
+                        overflow = true;
+                        break;
+                    }
+                    if lm & !decl_mask != 0 {
+                        ok = false;
+                        break;
+                    }
+                }
+                Node::Const(_, us) => {
+                    for &l in us.as_slice() {
+                        let lm = self.level_masks[l as usize];
+                        if lm & (1u64 << 63) != 0 {
+                            overflow = true;
+                            break;
+                        }
+                        if lm & !decl_mask != 0 {
+                            ok = false;
+                            break;
+                        }
+                    }
+                    if !ok || overflow {
+                        break;
+                    }
+                }
+                Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
+                    self.param_todo.push(*a);
+                    self.param_todo.push(*b);
+                }
+                Node::Let(a, b, c) => {
+                    self.param_todo.push(*a);
+                    self.param_todo.push(*b);
+                    self.param_todo.push(*c);
+                }
+                Node::Proj(_, _, a) => self.param_todo.push(*a),
+                _ => {}
+            }
+        }
+        if !ok || overflow {
+            for &(e, prev) in self.param_marked.iter().rev() {
+                self.expr_param_ok[e as usize] = prev;
+            }
+            if overflow {
+                return crate::inductive::params_within(&self.t, root, params);
+            }
+            return false;
+        }
+        true
     }
 
     /// Every root expression of a submitted declaration is closed, as Lean's
@@ -1182,38 +1339,44 @@ impl Input {
         if self.mark_dependency(e) {
             return Ok(());
         }
-        let mut todo = vec![e];
-        while let Some(e) = todo.pop() {
-            let transactional = self.transaction.is_some();
-            let mut visit = |e: Expr| {
-                if !std::mem::replace(&mut self.dependencies[e as usize], true) {
-                    if transactional { self.dependency_undo.push(e as usize); }
-                    todo.push(e);
+        let mut todo = std::mem::take(&mut self.dep_todo);
+        todo.clear();
+        todo.push(e);
+        let result = (|| -> Result<()> {
+            while let Some(e) = todo.pop() {
+                let transactional = self.transaction.is_some();
+                let mut visit = |e: Expr| {
+                    if !std::mem::replace(&mut self.dependencies[e as usize], true) {
+                        if transactional { self.dependency_undo.push(e as usize); }
+                        todo.push(e);
+                    }
+                };
+                match self.t.nodes[e as usize] {
+                    Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+                        visit(a);
+                        visit(b);
+                    }
+                    Node::Let(a, b, c) => {
+                        visit(a);
+                        visit(b);
+                        visit(c);
+                    }
+                    Node::Proj(n, _, a) => {
+                        visit(a);
+                        self.get_dependency(n)?;
+                    }
+                    Node::Const(n, _) => {
+                        self.get_dependency(n)?;
+                    }
+                    Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                    Node::Str(_) => self.string_literal_support()?,
+                    _ => {}
                 }
-            };
-            match self.t.nodes[e as usize] {
-                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
-                    visit(a);
-                    visit(b);
-                }
-                Node::Let(a, b, c) => {
-                    visit(a);
-                    visit(b);
-                    visit(c);
-                }
-                Node::Proj(n, _, a) => {
-                    visit(a);
-                    self.get_dependency(n)?;
-                }
-                Node::Const(n, _) => {
-                    self.get_dependency(n)?;
-                }
-                Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                Node::Str(_) => self.string_literal_support()?,
-                _ => {}
             }
-        }
-        Ok(())
+            Ok(())
+        })();
+        self.dep_todo = todo;
+        result
     }
     fn mark_dependency(&mut self, e: Expr) -> bool {
         let old = std::mem::replace(&mut self.dependencies[e as usize], true);
@@ -1545,6 +1708,8 @@ fn reorder_jobs(jobs: &[Job], t: &Terms, name_count: usize) -> Vec<usize> {
     for (i, job) in jobs.iter().enumerate() {
         name_to_job[job.decl.name as usize] = i as u32;
     }
+    let frozen = t.frozen();
+    let contiguous = frozen.nodes.contiguous();
     let mut owner = vec![u32::MAX; t.nodes.len()];
     let mut dep_stamp = vec![u32::MAX; n];
     let mut in_deg = vec![0u32; n];
@@ -1565,7 +1730,11 @@ fn reorder_jobs(jobs: &[Job], t: &Terms, name_count: usize) -> Vec<usize> {
             if prev == iu {
                 continue;
             }
-            match &t.nodes[idx] {
+            let node = match contiguous.get(idx) {
+                Some(n) => n,
+                None => &t.nodes[idx],
+            };
+            match node {
                 Node::Const(name, _) => {
                     owner[idx] = iu;
                     let dep = name_to_job[*name as usize];

@@ -113,6 +113,7 @@ impl ReductionCheckpoint {
             vars,
             insts: _,
             sorts,
+            prop_val: _,
             extended,
             subst_ids,
             local_ids,
@@ -233,6 +234,7 @@ impl ReductionCheckpoint {
         s.vars = self.vars;
         s.insts.clear();
         s.sorts = self.sorts;
+        s.prop_val = UNUSED;
         s.extended = self.extended;
         s.subst_ids = self.subst_ids;
         s.local_ids = self.local_ids;

@@ -96,6 +96,18 @@ pub enum NameKey {
     Str(Name, Arc<str>),
     Num(Name, BigUint),
 }
+/// Compact per-name metadata cached on checking snapshots for O(1) class,
+/// delta-rank, and structure queries without hashing or dereferencing `Arc<Decl>`.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DeclMeta {
+    /// 0=Opaque, 1=Definition, 2=Recursor, 3=Constructor, 4=Inductive,
+    /// 5=QuotLift, 6=QuotInd, 7=QuotMk.
+    pub(crate) class: u8,
+    /// bit 0: declared; bit 1: nonrec_structure; bits 2..4: hints kind (0=opaque, 1=regular, 2=abbrev).
+    pub(crate) flags: u8,
+    pub(crate) height: u32,
+}
+
 #[derive(Default)]
 pub struct Environment {
     pub decls: Arc<Map<Name, Arc<Decl>>>,
@@ -104,6 +116,8 @@ pub struct Environment {
     pub(crate) name_keys: crate::arena::Arena<NameKey>,
     pub(crate) name_intern: Map<NameKey, Name>,
     pub(crate) cached_known: Option<crate::nbe::Known>,
+    pub(crate) dense_decls: Option<Arc<Vec<Option<Arc<Decl>>>>>,
+    pub(crate) decl_meta: Option<Arc<Vec<DeclMeta>>>,
 }
 impl Environment {
     pub(crate) fn begin_transaction(&mut self) -> crate::check::Result<usize> {
@@ -153,12 +167,68 @@ impl Environment {
         copy_on_write(&mut e.name_map).insert(Arc::from(""), 0);
         e
     }
+    /// Pre-size name and declaration tables for a fresh export of `nodes` expressions.
+    pub(crate) fn reserve_for_export(&mut self, nodes: usize) {
+        if self.names.len() > 1 || self.decls.len() > 0 {
+            return;
+        }
+        let names_est = (nodes / 64).max(64);
+        let decls_est = (nodes / 128).max(64);
+        self.names.reserve(names_est);
+        self.name_keys.reserve(names_est);
+        self.name_intern.reserve(names_est);
+        copy_on_write(&mut self.name_map).reserve(names_est);
+        copy_on_write(&mut self.decls).reserve(decls_est);
+    }
+
     /// Immutable checker view. Structural name records are shared through
     /// the same append-only arena as expressions. Only the parser interns names.
     pub fn snapshot_for_checking(&mut self) -> Self {
         assert!(self.names.freeze(), "cannot freeze displayed names");
         assert!(self.name_keys.freeze(), "cannot freeze structural names");
         let known = crate::nbe::Known::new(self);
+        let (dense_decls, decl_meta) = if self.decls.is_local_only() {
+            let n_names = self.names.len();
+            let mut dense = vec![None; n_names];
+            let mut meta = vec![DeclMeta::default(); n_names];
+            for (&name, decl) in self.decls.iter() {
+                let idx = name as usize;
+                if idx < n_names {
+                    let (class, flags, height) = match &decl.kind {
+                        Kind::Definition { hints, .. } => match *hints {
+                            Hints::Abbrev => (1, 1 | (2 << 2), 0),
+                            Hints::Opaque => (1, 1, 0),
+                            Hints::Regular(h) => (1, 1 | (1 << 2), h),
+                        },
+                        Kind::Recursor { .. } => (2, 1, 0),
+                        Kind::Constructor { .. } => (3, 1, 0),
+                        Kind::Inductive {
+                            indices: 0,
+                            ctors,
+                            recursive: false,
+                            ..
+                        } if ctors.len() == 1 => (4, 1 | 2, 0),
+                        Kind::Inductive { .. } => (4, 1, 0),
+                        Kind::Quot(kind) => match kind.as_str() {
+                            "lift" => (5, 1, 0),
+                            "ind" => (6, 1, 0),
+                            "ctor" => (7, 1, 0),
+                            _ => (0, 1, 0),
+                        },
+                        _ => (0, 1, 0),
+                    };
+                    meta[idx] = DeclMeta {
+                        class,
+                        flags,
+                        height,
+                    };
+                    dense[idx] = Some(Arc::clone(decl));
+                }
+            }
+            (Some(Arc::new(dense)), Some(Arc::new(meta)))
+        } else {
+            (None, None)
+        };
         Self {
             decls: Arc::clone(&self.decls),
             names: self.names.fork(),
@@ -166,6 +236,8 @@ impl Environment {
             name_keys: self.name_keys.fork(),
             name_intern: Map::default(),
             cached_known: Some(known),
+            dense_decls,
+            decl_meta,
         }
     }
     pub fn name(&mut self, s: &str) -> Name {
@@ -309,11 +381,25 @@ impl Environment {
             _ => false,
         }
     }
+    #[inline(always)]
     pub fn get(&self, n: Name) -> crate::check::Result<&Decl> {
+        if let Some(dense) = &self.dense_decls {
+            return dense
+                .get(n as usize)
+                .and_then(|d| d.as_deref())
+                .ok_or_else(|| self.unknown_constant(n));
+        }
         self.decls
             .get(&n)
             .map(Arc::as_ref)
             .ok_or_else(|| self.unknown_constant(n))
+    }
+    #[inline(always)]
+    pub(crate) fn contains_decl(&self, n: Name) -> bool {
+        if let Some(meta) = &self.decl_meta {
+            return meta.get(n as usize).is_some_and(|m| m.flags & 1 != 0);
+        }
+        self.decls.contains_key(&n)
     }
     pub(crate) fn unknown_constant(&self, n: Name) -> crate::error::Error {
         let message = match self.names.try_get(n as usize) {

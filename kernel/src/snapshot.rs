@@ -248,6 +248,8 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
         name_intern,
         decls: Arc::new(decls),
         cached_known: None,
+        dense_decls: None,
+        decl_meta: None,
     };
     input.count = image.count;
     Ok(input)
