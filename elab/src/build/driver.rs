@@ -677,9 +677,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             line["elaborationRuns"] = json!({"native": stages.meta[0], "irRuntime": stages.meta[1]});
             line["compileRuns"] = json!({"native": stages.compile_meta[0], "irRuntime": stages.compile_meta[1]});
         }
-        let (memory_after, peak_uss) = memory.as_ref().expect("the build's sampler").end_module();
+        let (memory_after, peak_private) = memory.as_ref().expect("the build's sampler").end_module();
         let growth = memory_after.total().zip(memory_before.total()).map(|(after, before)| after as i64 - before as i64);
-        line["memory"] = json!({"before": memory_before, "after": memory_after, "peakUss": peak_uss, "growth": growth});
+        line["memory"] = json!({"before": memory_before, "after": memory_after, "peakPrivate": peak_private, "growth": growth});
         if profiling {
             line["memory"]["terms"] = json!({"total": cx.e.m.st.ex.len(), "persistent": cx.e.m.st.ex.persisted_len(), "local": cx.e.m.st.ex.local_len(), "constants": cx.e.m.env.len(), "names": cx.e.m.st.names.len()});
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();

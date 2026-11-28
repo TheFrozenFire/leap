@@ -129,15 +129,15 @@ for p in projects:
     for name, memory in [('leap', leap_memory), ('stock lake build', stock_memory.get(p, {}))]:
         if memory.get('peakMemory') is not None:
             count(('memory (GiB)', f'{name} peak memory'), p, memory['peakMemory'])
-    # A module's memory: its process's and workers' private memory (USS), which pages shared with the zygote and other
+    # A module's memory: its process's and workers' private dirty memory, which pages shared with the zygote and other
     # lanes do not change.
     measured = [s['memory'] for s in statuses if s.get('memory', {}).get('growth') is not None
-                and 'uss' in s['memory']['before']]
+                and 'private' in s['memory']['before']]
     if measured:
-        count(('memory (GiB)', 'largest module USS growth'), p, max(m['growth'] for m in measured))
+        count(('memory (GiB)', 'largest module private-memory growth'), p, max(m['growth'] for m in measured))
         first, last = measured[0]['before'], measured[-1]['after']
-        growth = last['uss'] + last['workersUss'] - first['uss'] - first['workersUss']
-        count(('memory (GiB)', 'retained USS growth across modules'), p, growth)
+        growth = last['private'] + last['workersPrivate'] - first['private'] - first['workersPrivate']
+        count(('memory (GiB)', 'retained private-memory growth across modules'), p, growth)
 
 SECTIONS = ('modules', 'memory (GiB)', 'first blockers', 'failures by stage', 'on stand-ins', 'on stand-ins: failures of all modules by command kind or reason',
             'setup', 'instructions of the compatible modules (G)', 'speed', 'Lean core elaborators on the meta layer (inclusive)')

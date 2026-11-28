@@ -1,15 +1,16 @@
 //! Simultaneous memory of a build and its descendants, in bytes: each process's resident anonymous memory, read at
-//! every sample, and from `smaps_rollup` its share of file-backed and shared memory and its private memory, a walk of
+//! every sample, and from `smaps_rollup` its share of file-backed and shared memory and its private dirty memory, a walk of
 //! its page tables that slows the process it reads and costs more the more memory it maps, so each process's is reread
 //! at most every [`FILE_PSS_INTERVAL`], and no sooner than [`FILE_PSS_COST`] times as long as its last walk took. A
 //! forked process is charged in full the anonymous pages it still shares with the process it was forked from, so the
 //! tree's total counts a shared page once per process that has it. The build's memory counting each page once is its
 //! cgroup's (`bench/cgroup-anon-peak.py`, validation's `peakMemory`).
 //!
-//! A module's memory is its process's private memory, USS (`Private_Clean` and `Private_Dirty`): what the module's
-//! process has that no other process shares, which neither the pages a lane shares with the zygote and its siblings
-//! nor how many of them still share each page changes. A module's boundaries read it exactly; between walks it is the
-//! last walk's private memory and the anonymous memory resident since, which is the process's own.
+//! A module's memory is its process's private dirty memory (`Private_Dirty`): the anonymous pages it wrote, fresh or
+//! copied from the zygote, which neither the pages a lane shares with the zygote and its siblings nor how many of them
+//! still share each page changes. (A lane's private clean pages are file pages no sibling has mapped yet, which depend
+//! on what the siblings read.) A module's boundaries read it exactly; between walks it is the last walk's private dirty
+//! memory and the anonymous memory resident since, which is the process's own.
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -28,24 +29,24 @@ const FILE_PSS_INTERVAL: Duration = Duration::from_secs(2);
 /// while it walks. File-backed memory changes slowly; the anonymous part is read at every sample.
 const FILE_PSS_COST: u32 = 400;
 
-/// What a walk of a process's `smaps_rollup` read, in bytes: its file-backed and shared PSS, its private memory and its
-/// resident anonymous memory at that walk.
+/// What a walk of a process's `smaps_rollup` read, in bytes: its file-backed and shared PSS, its private dirty memory
+/// and its resident anonymous memory at that walk.
 #[derive(Clone, Copy)]
 struct Rollup { file_pss: u64, private: u64, anon: u64 }
 
 /// Each process's last `smaps_rollup` walk, when it was read, and how long until it is read again.
 type FilePss = FxHashMap<u32, (Rollup, Instant, Duration)>;
 
-/// A module's memory: the private memory (USS) of the build's process and of its workers.
+/// A module's memory: the private dirty memory of the build's process and of its workers.
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Memory {
-    pub uss: Option<u64>,
-    pub workers_uss: Option<u64>,
+    pub private: Option<u64>,
+    pub workers_private: Option<u64>,
 }
 
 impl Memory {
-    pub fn total(&self) -> Option<u64> { Some(self.uss? + self.workers_uss?) }
+    pub fn total(&self) -> Option<u64> { Some(self.private? + self.workers_private?) }
 }
 
 /// The tree's PSS: the build's process's and its workers'.
@@ -57,7 +58,7 @@ struct Process {
     pid: u32,
     name: String,
     pss: Option<u64>,
-    uss: Option<u64>,
+    private: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     shared_vm_with: Option<u32>,
 }
@@ -75,7 +76,7 @@ fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss, exact: bool) -
             name = String::from_utf8_lossy(role).into_owned();
         }
     }
-    let mut row = Process { pid, name, pss: None, uss: None, shared_vm_with: None };
+    let mut row = Process { pid, name, pss: None, private: None, shared_vm_with: None };
     // A vfork child uses the parent's actual mm until exec. Its smaps_rollup describes the very
     // same mappings, even for PSS. A normal fork has a distinct mm and apportions shared pages.
     const PF_FORKNOEXEC: u64 = 0x40;
@@ -86,7 +87,7 @@ fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss, exact: bool) -
         if cmp == 0 {
             row.shared_vm_with = Some(parent);
             row.pss = Some(0);
-            row.uss = Some(0);
+            row.private = Some(0);
             return Ok(row);
         }
     }
@@ -100,7 +101,7 @@ fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss, exact: bool) -
             let field = |key| kib(&text, key);
             let rollup = (|| Some(Rollup {
                 file_pss: field("Pss_File:")? + field("Pss_Shmem:")?,
-                private: field("Private_Clean:")? + field("Private_Dirty:")?,
+                private: field("Private_Dirty:")?,
                 anon,
             }))();
             let interval = FILE_PSS_INTERVAL.max(start.elapsed() * FILE_PSS_COST);
@@ -111,7 +112,7 @@ fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss, exact: bool) -
     if let Some(r) = rollup {
         row.pss = Some(anon + r.file_pss);
         // Anonymous memory that became resident since the walk is the process's own.
-        row.uss = Some((r.private + anon).saturating_sub(r.anon));
+        row.private = Some((r.private + anon).saturating_sub(r.anon));
     }
     Ok(row)
 }
@@ -133,13 +134,13 @@ fn capture(root: u32, file_pss: &mut FilePss, exact: bool) -> (Memory, TreePss, 
         match process(pid, parent, file_pss, exact) {
             Ok(row) => processes.push(row),
             Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => (),
-            Err(e) => processes.push(Process { pid, name: e.to_string(), pss: None, uss: None, shared_vm_with: None }),
+            Err(e) => processes.push(Process { pid, name: e.to_string(), pss: None, private: None, shared_vm_with: None }),
         }
     }
     file_pss.retain(|pid, _| seen.contains(pid));
     let of_root = |f: fn(&Process) -> Option<u64>| processes.iter().find(|p| p.pid == root).and_then(f);
     let of_workers = |f: fn(&Process) -> Option<u64>| processes.iter().filter(|p| p.pid != root).map(f).sum();
-    let memory = Memory { uss: of_root(|p| p.uss), workers_uss: of_workers(|p| p.uss) };
+    let memory = Memory { private: of_root(|p| p.private), workers_private: of_workers(|p| p.private) };
     let tree = TreePss { pss: of_root(|p| p.pss), workers_pss: of_workers(|p| p.pss) };
     (memory, tree, processes)
 }
@@ -201,12 +202,12 @@ impl Recorder {
         let sample = self.sequence;
         let pss = tree.pss.zip(tree.workers_pss).map(|(p, w)| p + w);
         let row = serde_json::json!({"sample":sample,"elapsedMillis":self.start.elapsed().as_millis(),"module":self.module,
-            "rootPid":pid,"pss":pss,"uss":memory.total(),"processes":processes});
+            "rootPid":pid,"pss":pss,"private":memory.total(),"processes":processes});
         let mut line = row.to_string();
         line.push('\n');
         self.trace.write_all(line.as_bytes()).expect("write memory sample");
-        if let Some(uss) = memory.total() {
-            self.module_peak = Some(self.module_peak.unwrap_or(0).max(uss));
+        if let Some(private) = memory.total() {
+            self.module_peak = Some(self.module_peak.unwrap_or(0).max(private));
         }
         if let (Some(parent), Some(workers)) = (tree.pss, tree.workers_pss)
             && self.peaks.observe(parent, workers, &self.module, pid, sample)
@@ -265,7 +266,7 @@ impl Tracker {
         s.recorder.sample(std::process::id(), true)
     }
 
-    /// The module's memory as it ends, read exactly, and its peak USS.
+    /// The module's memory as it ends, read exactly, and its peak.
     pub fn end_module(&self) -> (Memory, Option<u64>) {
         let mut s = self.state.0.lock().expect("memory sampler");
         let memory = s.recorder.sample(std::process::id(), true);
@@ -342,21 +343,21 @@ mod tests {
             let row = row.unwrap();
             assert_eq!(row.shared_vm_with, shared.then_some(parent));
             assert_eq!(row.pss.unwrap() == 0, shared);
-            assert_eq!(row.uss.unwrap() == 0, shared);
+            assert_eq!(row.private.unwrap() == 0, shared);
         }
     }
 
     #[test]
-    fn private_memory_grows_by_what_the_process_writes_and_not_by_what_it_shares() {
+    fn private_dirty_memory_grows_by_what_the_process_writes() {
         const SIZE: usize = 64 << 20;
         let me = std::process::id();
         let mut file_pss = FilePss::default();
-        let before = process(me, None, &mut file_pss, true).unwrap().uss.unwrap();
+        let before = process(me, None, &mut file_pss, true).unwrap().private.unwrap();
         let mut block = vec![0u8; SIZE];
         for page in block.chunks_mut(4096) { page[0] = 1; }
-        // Between walks, the anonymous memory resident since the last one is counted as private.
-        let between = process(me, None, &mut file_pss, false).unwrap().uss.unwrap();
-        let after = process(me, None, &mut file_pss, true).unwrap().uss.unwrap();
+        // Between walks, the anonymous memory resident since the last one counts as private dirty memory.
+        let between = process(me, None, &mut file_pss, false).unwrap().private.unwrap();
+        let after = process(me, None, &mut file_pss, true).unwrap().private.unwrap();
         std::hint::black_box(&block);
         assert!(between >= before + SIZE as u64 * 9 / 10, "{before} {between}");
         assert!(after >= before + SIZE as u64 * 9 / 10, "{before} {after}");
