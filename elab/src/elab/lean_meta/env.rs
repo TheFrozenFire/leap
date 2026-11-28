@@ -5518,16 +5518,21 @@ pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> 
             let e = ctor_get(out, 0);
             inc(e);
             dec(out);
-            let s = rt.call(rt.host.fns.io_error_to_string, &[e as u64])? as O;
-            let m = format!("building {what} failed: {}", str_ref(s));
-            dec(s);
-            return trap(m);
+            return io_error_trap(rt, e, what);
         }
         let v = ctor_get(out, 0);
         inc(v);
         dec(out);
         Ok(v)
     }
+}
+
+/// The trap of `IO.Error` `e` (owned), which building `what` threw.
+pub(super) fn io_error_trap<C: Core, T>(rt: &mut Rt<H<C>>, e: O, what: &str) -> R<T> {
+    let s = rt.call(rt.host.fns.io_error_to_string, &[e as u64])? as O;
+    let m = format!("building {what} failed: {}", str_ref(s));
+    dec(s);
+    trap(m)
 }
 
 /// The persistent extension (`PersistentEnvExtension`, borrowed) whose environment extension has index `i`.

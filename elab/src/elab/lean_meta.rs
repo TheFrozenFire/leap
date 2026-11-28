@@ -2637,7 +2637,10 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
             rt.elab().m.set_server_level(module, server);
         })
         .and_then(|()| traces::begin_profile(rt))
-        .and_then(|()| env::run_initializers(rt, module))
+        .and_then(|()| match env::run_initializers(rt, module)? {
+            Ok(()) => Ok(()),
+            Err(e) => env::io_error_trap(rt, e, "the imports' initializers"),
+        })
         .and_then(|()| env::environment(rt, module))
         // The linters of the module's imports (`Leap.scopeLinters`).
         .and_then(|env| {
