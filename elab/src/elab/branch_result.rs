@@ -1,6 +1,8 @@
 //! An elaborated declaration transported back to the command thread.
+use super::Elab;
 use super::decl::{DeclKind, Elaborated, PreDefGroup, PreDefRealization};
 use crate::branch_terms::{BranchSyntax, BranchTerms, TermRoots};
+use crate::core::Core;
 use crate::env::{Block, Hints, Store};
 use crate::modules::Exported;
 use crate::name::Name;
@@ -43,23 +45,77 @@ pub(super) struct BranchElaborated {
 /// Published constants and extension records that a worker applies in module order.
 pub(super) struct BranchModuleDelta {
     constants: Vec<u8>,
+    module_count: usize,
     exports: Vec<Exported>,
     records: Vec<(RecordLayer, serde_json::Value)>,
 }
 
 impl BranchModuleDelta {
+    /// Freeze the module additions visible at the signature of an asynchronous proof.
+    pub(super) fn at_signature(e: &Elab<crate::meta::Meta>) -> Self {
+        let m = &e.m;
+        let modules = m.modules.as_ref().expect("proof branch outside a module");
+        let current = modules.current.expect("proof branch outside a module");
+        let constants = modules.constants(current)
+            .filter(|&i| i >= m.env().imported_len() && i < m.env().len())
+            .filter_map(|i| {
+                let c = m.env().at(i);
+                (m.branch_installation(c.name) == Some(i as u32) && m.sees_name_in_view(c.name))
+                    .then(|| (c.clone(), modules.exported_form(current, i).expect("module constant export")))
+            })
+            .collect::<Vec<_>>();
+        let records = e.module_records.iter()
+            .map(|record| (crate::record::MODULE_LAYER, record.clone()))
+            .chain(e.effects.entries.visible_tagged().map(|(layer, record)| (layer, record.clone())))
+            .collect::<Vec<_>>();
+        let aux = m.aux.entries().map(|(c, export)| (c.clone(), export)).collect::<Vec<_>>();
+        Self::capture_with_aux(&m.st, &constants, &aux, &records)
+    }
+
+    /// Install the selected module additions in a worker opened on the same imported snapshot.
+    pub(super) fn install(self, e: &mut Elab<crate::meta::Meta>) -> Result<(), String> {
+        assert_eq!(e.m.env.len(), e.m.env.imported_len(), "proof worker needs a fresh module view");
+        assert!(e.m.aux.is_empty() && e.module_records.is_empty(), "proof worker needs a fresh declaration view");
+        let module_count = self.module_count;
+        let (constants, records) = self.replay(&mut e.m.st)?;
+        for (i, (constant, export)) in constants.into_iter().enumerate() {
+            if i < module_count {
+                e.m.add_const(constant, export);
+            } else {
+                e.m.aux.push(constant, export);
+            }
+        }
+        // The worker starts at this environment. Its preceding layers cannot be selected by the proof, so their
+        // visible records form its module baseline; the proof's own records take fresh layers after this point.
+        for (_, record) in records {
+            e.m.add_entry(&record);
+            e.module_records.push(record);
+        }
+        Ok(())
+    }
+
     pub(super) fn capture(
         st: &Store,
         constants: &[(crate::env::Const, Exported)],
         records: &[(RecordLayer, Record)],
     ) -> Self {
+        Self::capture_with_aux(st, constants, &[], records)
+    }
+
+    fn capture_with_aux(
+        st: &Store,
+        constants: &[(crate::env::Const, Exported)],
+        aux: &[(crate::env::Const, Exported)],
+        records: &[(RecordLayer, Record)],
+    ) -> Self {
         let wire = crate::build::write::Writer::transport(
             st,
-            &constants.iter().map(|(c, _)| c).collect::<Vec<_>>(),
+            &constants.iter().chain(aux).map(|(c, _)| c).collect::<Vec<_>>(),
         );
         Self {
             constants: wire,
-            exports: constants.iter().map(|(_, export)| *export).collect(),
+            module_count: constants.len(),
+            exports: constants.iter().chain(aux).map(|(_, export)| *export).collect(),
             records: records
                 .iter()
                 .map(|(layer, record)| (*layer, record.to_json(&st.names)))
@@ -324,5 +380,67 @@ mod tests {
             panic!("protected record")
         };
         assert_eq!(target.names.display(protected), "Proof.helper");
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_PROOF_SNAPSHOT"]
+    fn signature_view_reaches_a_separate_worker_store() {
+        use crate::elab::proof_worker::ProofWorker;
+        use crate::record::Tag;
+
+        let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
+        let open = |path: &str| {
+            let mut m = crate::load(path);
+            m.modules = Some(crate::modules::Modules::load(
+                std::path::Path::new(path), &mut m.st.names, &m.env,
+            ));
+            Elab::new(m)
+        };
+        let mut main = open(&snapshot);
+        let module = main.m.modules.as_ref().unwrap().name(0);
+        let module_name = main.m.st.names.display(module).to_string();
+        main.m.enter_module(module);
+        let name = main.m.st.names.of("Proof.worker.helper");
+        let ty = main.m.st.mk(E::Nat(71));
+        let value = main.m.st.mk(E::Nat(72));
+        let constant = Const {
+            name, lparams: Vec::new(), ty,
+            kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false,
+        };
+        main.m.add_const(constant.clone(), Exported::Axiom);
+        main.effects.consts.push(constant);
+        let aux_name = main.m.st.names.of("Proof.worker.aux");
+        main.m.aux.push(Const {
+            name: aux_name, lparams: Vec::new(), ty,
+            kind: Kind::Axiom, unsafe_: false,
+        }, Exported::AsIs);
+        let committed = Record::Tag(Tag::Protected, name);
+        main.m.add_entry(&committed);
+        main.module_records.push(committed);
+        let visible = Record::Tag(Tag::Noncomputable, name);
+        main.m.add_entry(&visible);
+        main.effects.entries.push(visible);
+        main.effects.entries.layer = 7;
+        main.effects.entries.push(Record::Tag(Tag::Defeq, name));
+        main.effects.entries.set_layer_visibility(7, false);
+
+        let packet = BranchModuleDelta::at_signature(&main);
+        let worker = ProofWorker::start(move || {
+            let mut e = open(&snapshot);
+            let module = e.m.st.names.of(&module_name);
+            e.m.enter_module(module);
+            Ok((e, ()))
+        }).unwrap();
+        let found = worker.submit(move |e| {
+            packet.install(e).unwrap();
+            let n = e.m.st.names.of("Proof.worker.helper");
+            let expected = e.m.st.mk(E::Nat(72));
+            assert_eq!(e.m.find(n).unwrap().value(), Some(expected));
+            let aux = e.m.st.names.of("Proof.worker.aux");
+            assert!(e.m.find(aux).is_some());
+            assert!(!e.m.info.defeq.contains(&n));
+            (e.m.info.protected.contains(&n), e.module_records.len(), e.effects.entries.len(), e.m.aux.len())
+        }).unwrap().recv().unwrap();
+        assert_eq!(found, (true, 2, 0, 1));
     }
 }
