@@ -3,6 +3,7 @@
 //! of every module the kernel has installed, which the kernel's sections of its importers name.
 use super::layout::Layout;
 use crate::artifact::{DirectImport, Hash, Header, Import, Manifest, Origin};
+use crate::kernel::worker::{NativeModule, WireName, wire_name};
 use std::path::PathBuf;
 
 pub(super) struct Artifacts {
@@ -21,10 +22,12 @@ pub(super) struct Artifacts {
     present: Vec<Option<(Hash, bool)>>,
     /// The hash of each installed module's kernel section.
     kernel: Vec<Option<Hash>>,
+    /// Partial definitions that their declaring module exports as axioms.
+    partial_axioms: Vec<(u32, WireName)>,
 }
 
 impl Artifacts {
-    pub(super) fn new(dir: PathBuf, base: Hash, layout: &Layout) -> Self {
+    pub(super) fn new(dir: PathBuf, base: Hash, layout: &Layout, partial_axioms: Vec<(u32, WireName)>) -> Self {
         let direct: Vec<Vec<(usize, DirectImport)>> = layout.imports.iter().map(|is| is.iter().map(|(j, flags)| (*j, DirectImport {
             module: layout.names[*j].clone(),
             public: flags.contains('p'), all: flags.contains('a'), meta: flags.contains('m'),
@@ -34,7 +37,7 @@ impl Artifacts {
         let mut rank = vec![0; layout.names.len()];
         for (i, k) in order.into_iter().enumerate() { rank[k] = i; }
         let n = layout.names.len();
-        Artifacts { dir, base, names: layout.names.clone(), deps: layout.deps, direct, rank, present: vec![None; n], kernel: vec![None; n] }
+        Artifacts { dir, base, names: layout.names.clone(), deps: layout.deps, direct, rank, present: vec![None; n], kernel: vec![None; n], partial_axioms }
     }
 
     /// Module `k` is in the environment, from the artifact `hash` of origin `origin`.
@@ -45,6 +48,19 @@ impl Artifacts {
     /// Module `k`'s kernel section, of hash `hash`, is installed in the kernel.
     pub(super) fn set_kernel(&mut self, k: usize, hash: Hash) {
         self.kernel[k] = Some(hash);
+    }
+
+    pub(super) fn record_partial_axioms<'a>(&mut self, k: usize, st: &crate::env::Store,
+        consts: impl IntoIterator<Item = &'a crate::env::Const>, visibility: &serde_json::Value,
+    ) {
+        let Some(axioms) = visibility["axioms"].as_array().filter(|axioms| !axioms.is_empty()) else { return };
+        self.partial_axioms.extend(consts.into_iter().filter_map(|c| {
+            if !matches!(c.kind, crate::env::Kind::Def { partial: true, .. }) {
+                return None;
+            }
+            axioms.contains(&crate::record::name_json(&st.names, c.name))
+                .then(|| (k as u32, wire_name(&st.names, c.name)))
+        }));
     }
 
     pub(super) fn name(&self, k: usize) -> &str {
@@ -93,10 +109,20 @@ impl Artifacts {
 
     /// Module `k` as the kernel's sections name it: the kernel section of each direct import, in source order, repeats
     /// included. Every direct import is installed in the kernel.
-    pub(super) fn native(&self, k: usize) -> crate::kernel::worker::NativeModule {
+    pub(super) fn native(&self, k: usize, modules: &crate::modules::Modules) -> NativeModule {
         let imports = self.direct[k].iter().map(|&(j, _)| {
             (j as u32, self.kernel[j].unwrap_or_else(|| panic!("{} imports {}, which the kernel does not have", self.names[k], self.names[j])))
         }).collect();
-        crate::kernel::worker::NativeModule { index: k as u32, name: self.names[k].clone(), imports }
+        let partial_axioms = if self.partial_axioms.is_empty() {
+            Vec::new()
+        } else {
+            let current = modules.index(modules.name(k as u32)).expect("known module");
+            let view = modules.visible(current);
+            self.partial_axioms.iter().filter(|&&(owner, _)| {
+                let m = modules.index(modules.name(owner)).expect("known partial axiom owner");
+                view.contains(m) && !view.private(m)
+            }).cloned().collect()
+        };
+        NativeModule { index: k as u32, name: self.names[k].clone(), imports, partial_axioms }
     }
 }

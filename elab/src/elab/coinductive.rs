@@ -602,6 +602,11 @@ impl<C: Core> Elab<C> {
         for (j, sg) in self.meta_cases(g, hs[0], &[], false, None)?.into_iter().enumerate() {
             let t = self.goal_type(sg.g);
             let kept: Vec<Expr> = shapes[j].kept.iter().zip(&sg.fields).filter(|(k, _)| **k).map(|(_, &f)| f).collect();
+            // `splitThenConstructor`'s `evalTactic (← `(tactic| constructor!))`, which records the macro.
+            if shapes[j].neqs.is_some() {
+                let kind = self.m.n("Lean.Parser.Tactic.constructorBang");
+                self.record_macro_alternative(kind, "Init.Meta")?;
+            }
             let p = self.or_select(t, j, n, &kept, shapes[j].neqs)?;
             self.m.assign(sg.g, p);
         }

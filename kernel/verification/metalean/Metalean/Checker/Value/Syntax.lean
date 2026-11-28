@@ -9,8 +9,8 @@ public import Metalean.Checker.Fast.Level
 public import Metalean.Syntax.Env
 public import Metalean.Syntax.Structure
 public import Metalean.Level.Raw.Normalize
+public import Metalean.Typing.Env.Defs
 import Metalean.Syntax.Substitution
-import Metalean.Typing.Env.Defs
 
 @[expose] public section
 
@@ -426,9 +426,11 @@ def recAllowed (I : KInductive) (ℓ : Nat) (ls : Array FLevel) (l : FLevel) : B
 
 end KInductive
 
-/-- Pure environment entry in the value-based kernel. -/
+/-- Pure environment entry in the value-based kernel.
+Keeps `theorem` (statement in `Prop`) distinct from `opaque` (statement in any `Sort u`). -/
 inductive KEntry where
   | axiom (nlevels : Nat) (ty : KExpr)
+  | theorem (nlevels : Nat) (ty : KExpr)
   | opaque (nlevels : Nat) (ty : KExpr)
   | def (nlevels : Nat) (ty val : KExpr) (height : Nat)
   | inductive (I : KInductive)
@@ -437,6 +439,13 @@ inductive KEntry where
 
 /-- Pure kernel environment (array of entries indexed by position `pos`). -/
 abbrev KEnv := Array KEntry
+
+/-- Observable list of admitted axioms in `kE`: `(position, nlevels, type)` for every `.axiom` entry. -/
+def KEnv.admittedAxioms (kE : KEnv) : List (Nat × Nat × KExpr) :=
+  (List.range kE.size).filterMap fun pos =>
+    match (kE[pos]? : Option KEntry) with
+    | some (.axiom nlevels ty) => some (pos, nlevels, ty)
+    | _ => none
 
 /-! ### Denotation of `KExpr`, `KInductive`, and `KEnv` into Metalean's syntax -/
 
@@ -898,6 +907,11 @@ inductive KEntry.Denotes {ζ : Sigs} (E : Env ζ) (pos : Nat) : KEntry → Prop 
       ζ.lookup pos = some ⟨.const .axiom nlevels, η⟩ →
       KExpr.Denotes E nlevels 0 ft (E.get η).constType →
       KEntry.Denotes E pos (.axiom nlevels ft)
+  | theorem {nlevels : Nat} {ft : KExpr} {η : Head ζ (.const .opaque nlevels)} :
+      ζ.lookup pos = some ⟨.const .opaque nlevels, η⟩ →
+      KExpr.Denotes E nlevels 0 ft (E.get η).constType →
+      (E[.nil] ⊢ (E.get η).constType : .sort .zero) →
+      KEntry.Denotes E pos (.theorem nlevels ft)
   | opaque {nlevels : Nat} {ft : KExpr} {η : Head ζ (.const .opaque nlevels)} :
       ζ.lookup pos = some ⟨.const .opaque nlevels, η⟩ →
       KExpr.Denotes E nlevels 0 ft (E.get η).constType →

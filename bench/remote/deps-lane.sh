@@ -66,6 +66,8 @@ echo "total: $(( $(date +%s) - start )) s" >> "$out/timing.txt"
 python3 -B "$board" "$out"
 [ ! -e "$out/mathlib-all.done" ] || python3 -I -B "$REMOTE_DIR/mathlib-check-adapt.py" "$out" || true
 ! deps_stale || "$REMOTE_DIR/shared-write" "$REMOTE_DIR/deps-publish.sh" "$out"
+# A project's set deps-publish.sh refused fails the run, its sets otherwise published.
+[ ! -s "$out/refused.txt" ] || { echo "deps-lane.sh: sets not published, their projects' builds would have no usable artifact for:" >&2; cat "$out/refused.txt" >&2; exit 1; }
 if [ "$(wc -l < "$out/complete.txt")" -ne "${#parts[@]}" ]; then
   exit 1
 fi

@@ -423,6 +423,8 @@ theorem KEnv.Denotes.getConst {ζ : Sigs} {kE : KEnv} {E : Env ζ}
     cases entry with
     | «axiom» nl t =>
       cases h; cases hent with | «axiom» hlu ht => exact ⟨.axiom, _, hlu, ht⟩
+    | «theorem» nl t =>
+      cases h; cases hent with | «theorem» hlu ht _ => exact ⟨.opaque, _, hlu, ht⟩
     | «opaque» nl t =>
       cases h; cases hent with | «opaque» hlu ht => exact ⟨.opaque, _, hlu, ht⟩
     | «def» nl t v ht' =>
@@ -479,6 +481,7 @@ theorem KEnv.Denotes.getInd_of_lookup {ζ : Sigs} {kE : KEnv} {E : Env ζ}
   generalize hke : kE[pos] = ent at hent
   cases hent with
   | «axiom» hlu' => rw [hlu] at hlu'; cases hlu'
+  | «theorem» hlu' => rw [hlu] at hlu'; cases hlu'
   | «opaque» hlu' => rw [hlu] at hlu'; cases hlu'
   | «def» hlu' => rw [hlu] at hlu'; cases hlu'
   | quot hlu' => rw [hlu] at hlu'; cases hlu'

@@ -3237,7 +3237,7 @@ impl Meta {
             self.caches.whnf.clear();
             self.caches.unfold.clear();
             self.caches.matcher.clear();
-            self.caches.defeq.clear();
+            self.caches.clear_defeq_per_call();
             self.caches.defeq_closed.clear();
             self.caches.binding.clear();
             self.caches.infer.clear();
