@@ -1856,9 +1856,12 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         rt.host.hs.lmvar_name.insert(j, k);
         rt.host.hs.lmvar_logged.insert(j);
         rt.host.sync.level_indices.set(j, index);
+        let retired = rt.host.hs.retired.contains_key(&NameKey(k));
         if let Some(prev) = rt.host.hs.lmvar_of.insert(NameKey(k), j) {
             rt.host.hs.renamed.push(k, Some(prev), j, true);
             if prev != j { rt.host.hs.rebind_mvar_name(); }
+        } else if retired {
+            rt.host.hs.rebind_mvar_name();
         }
         lmvars.insert(j);
         lopen.insert(j);

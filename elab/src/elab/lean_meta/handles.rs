@@ -1634,6 +1634,17 @@ mod tests {
         h.mvar_of.insert(NameKey(name.borrow().raw()), 1);
         h.rebind_mvar_name();
         assert_eq!(h.aliases().exprs.get(&2), Some(&1));
+
+        let level_name: Obj<lean_rt::views::Name> = unsafe { Obj::<Any>::from_raw(lean_rt::name::mk_name_str(bx(0), "sameLevelId")).cast() };
+        h.variable_names.retain(level_name.borrow().erase());
+        h.lmvar_name.insert(3, level_name.borrow().raw());
+        h.lmvar_name.insert(4, level_name.borrow().raw());
+        h.lmvar_of.insert(NameKey(level_name.borrow().raw()), 3);
+        h.rebind_mvar_name();
+        assert_eq!(h.aliases().levels.get(&4), Some(&3));
+        h.lmvar_of.insert(NameKey(level_name.borrow().raw()), 4);
+        h.rebind_mvar_name();
+        assert_eq!(h.aliases().levels.get(&3), Some(&4));
     }
 
     fn local(h: &mut Handles, kind: usize, id: u32) -> O {
