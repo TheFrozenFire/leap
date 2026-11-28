@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # deps-run.sh PART...: run or resume the dependency validation's parts PART... (deps-lane.sh) at main's head. An
-# unfinished run of the same parts resumes when it is of main's head and started today; otherwise it is marked
-# abandoned and a run of main's head starts. Runs of different part sets run side by side.
+# unfinished run of the same parts resumes when it is of main's head, started today and did not end (OUT/ended, which
+# each run gets when its lane exits, complete or not); otherwise it is marked abandoned and a run of main's head starts,
+# unless a run of these parts at main's head ended already. Runs of different part sets run side by side.
 set -euo pipefail
 repo=$HOME/code/leap
 d=$HOME/code/leap-scratch/validate-deps
@@ -16,7 +17,7 @@ tree=$HOME/code/leap-deps-$set
 
 git -C "$repo" fetch -q origin
 resume=false
-if [ -s "$pending" ] && [ ! -e "$(cat "$pending")/finished" ]; then
+if [ -s "$pending" ] && [ ! -e "$(cat "$pending")/finished" ] && [ ! -e "$(cat "$pending")/ended" ]; then
   old=$(cat "$pending")
   started=${old##*/}
   if [ "$(cat "$old/revision")" = "$(git -C "$repo" rev-parse origin/main)" ] && [ "${started%%-*}" = "$(date +%m%d)" ]; then
@@ -33,6 +34,11 @@ if "$resume"; then
   export REMOTE_SHARED_GENERATION=$(cat "$out/generation")
 else
   sha=$(git -C "$repo" rev-parse --verify "origin/main^{commit}")
+  for run in "$d"/*-"${sha:0:9}"; do
+    if { [ -e "$run/ended" ] || [ -e "$run/finished" ]; } && [ "$(cat "$run/parts.txt" 2> /dev/null)" = "$(printf '%s\n' "$@")" ]; then
+      exit 0
+    fi
+  done
   out=$d/$(date +%m%d-%H%M)-${sha:0:9}
   # A run of another part set may start this minute at this revision: the directory is claimed by its creation.
   until mkdir "$out" 2> /dev/null; do sleep 60; out=$d/$(date +%m%d-%H%M)-${sha:0:9}; done
@@ -59,7 +65,10 @@ printf '%s\n' "$SHARED_PINNED" > "$out/generation"
 printf '%s\n' "$out" > "$pending.tmp"
 mv "$pending.tmp" "$pending"
 
-"$repo/bench/remote/deps-lane.sh" "$tree" "$out" "$@"
+status=0
+"$repo/bench/remote/deps-lane.sh" "$tree" "$out" "$@" || status=$?
+touch "$out/ended"
 unlink "$pending"
 # Older runs' dependency sets and checkpoints go: the two latest runs of each part keep theirs.
 python3 -B "$repo/bench/remote/deps-prune.py"
+exit "$status"

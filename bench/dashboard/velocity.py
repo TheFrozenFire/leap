@@ -1,0 +1,137 @@
+"""velocity.py: how fast work moves through main, for the dashboard (collect.py): each day's landing wall times, and for
+each regression a bisection pinned on a commit, the time from that commit's push to the push of the fix.
+
+Push times are the shared checkout's: its reflog of origin/main records each push from this host (every checkout here is
+a worktree of it) and each fetch, so a commit's push is the first reflog entry whose commit contains it. Landings are land's
+records (~/code/leap-scratch/remote/lands.jsonl), a landing's wall time from land's start to its end. Regressions are the
+culprit commits of the closure check's runs (mathlib-check/RUN/culprits.txt, its modules ours again in RUN/status.jsonl),
+of the dependency lane's mathlib part (validate-deps/RUN/culprits.txt, in RUN/mathlib/status.jsonl) and of the
+validations' bisections (validate/RUN/culprits.txt, its items in passes.txt again): a regression is fixed at
+the push of the first later run's revision that has the culprit and finds every item of it passing again; a fix is
+later than its push by at most the time between two runs."""
+import json, re, statistics, subprocess
+from datetime import datetime, timezone
+from pathlib import Path
+
+SCRATCH = Path.home() / 'code/leap-scratch'
+REPO = Path.home() / 'code/leap'
+RUN = re.compile(r'^\d{4}-\d{4}-[0-9a-f]{7,}$')
+CULPRIT = re.compile(r'^([0-9a-f]{12}) (.*)$')
+
+
+def git(*a):
+    return subprocess.run(['git', '-C', str(REPO), *a], capture_output=True, text=True)
+
+
+def pushes():
+    """(time, commit) of origin/main's heads as the shared checkout saw them, oldest first."""
+    out = git('reflog', 'show', '--date=unix', '--format=%H %gd', 'refs/remotes/origin/main').stdout.split('\n')
+    rows = []
+    for line in out:
+        m = re.match(r'^([0-9a-f]{40}) .*@\{(\d+)\}$', line)
+        if m:
+            rows.append((int(m.group(2)), m.group(1)))
+    return sorted(rows)
+
+
+def contains(head, commit):
+    return git('merge-base', '--is-ancestor', commit, head).returncode == 0
+
+
+def pushed(commit, heads):
+    """The time of the first of HEADS (pushes(), oldest first) that contains COMMIT, or None: main only grows."""
+    lo, hi = 0, len(heads)
+    while lo < hi:
+        mid = (lo + hi) // 2
+        if contains(heads[mid][1], commit):
+            hi = mid
+        else:
+            lo = mid + 1
+    return heads[lo][0] if lo < len(heads) else None
+
+
+def iso(t):
+    return datetime.fromtimestamp(t, timezone.utc).isoformat(timespec='seconds')
+
+
+def landings():
+    """Each day's (UTC) landings that put a commit on main: their count and the median and 90th percentile of their wall
+    times in seconds."""
+    path = SCRATCH / 'remote/lands.jsonl'
+    days = {}
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        r = json.loads(line)
+        if r['landed']:
+            days.setdefault(iso(r['end'])[:10], []).append(r['end'] - r['start'])
+    rows = []
+    for day, walls in sorted(days.items()):
+        walls.sort()
+        p90 = walls[min(len(walls) - 1, round(0.9 * (len(walls) - 1)))]
+        rows.append({'day': day, 'time': f'{day}T12:00:00+00:00', 'landings': len(walls),
+                     'median': statistics.median(walls), 'p90': p90})
+    return rows
+
+
+def culprits(path):
+    """(commit, subject, items) of each culprit a culprits.txt names: its line, then its items, indented two spaces (a
+    closure check's 'MODULE: status, reason'; a validation's passes.txt item)."""
+    found = []
+    for line in path.read_text().splitlines():
+        if m := CULPRIT.match(line):
+            found.append((m.group(1), m.group(2), []))
+        elif found and line.startswith('  ') and not line.startswith('   '):
+            item = line[2:]
+            found[-1][2].append(item.split(':', 1)[0] if path.parent.parent.name in ('mathlib-check', 'validate-deps') else item)
+    return [c for c in found if c[2]]
+
+
+def ours(row):
+    return row is not None and row['status'] == 'built' and row.get('compatible') is True
+
+
+def closure_passes(run):
+    path = run / 'status.jsonl' if run.parent.name == 'mathlib-check' else run / 'mathlib/status.jsonl'
+    rows = {r['module']: r for r in map(json.loads, path.read_text().splitlines())} if path.is_file() else {}
+    return {m for m, r in rows.items() if ours(r)}
+
+
+def validation_passes(run):
+    return set((run / 'passes.txt').read_text().splitlines())
+
+
+def regressions():
+    """One record per culprit commit (its first report): lane, commit, subject, items, pushed, fixed (None while open)."""
+    heads = pushes()
+    lanes = (('closure check', SCRATCH / 'mathlib-check', 'finished', closure_passes),
+             ('dependency lane', SCRATCH / 'validate-deps', 'mathlib.done', closure_passes),
+             ('validation', SCRATCH / 'validate', 'passes.txt', validation_passes))
+    records, seen = [], set()
+    for lane, base, done, passes in lanes:
+        runs = sorted(d for d in base.iterdir() if RUN.match(d.name) and (d / done).exists() and (d / 'revision').is_file())
+        for i, run in enumerate(runs):
+            if not (run / 'culprits.txt').is_file():
+                continue
+            for commit, subject, items in culprits(run / 'culprits.txt'):
+                if commit in seen:
+                    continue
+                seen.add(commit)
+                at = pushed(commit, heads)
+                if at is None:
+                    continue
+                fixed = None
+                for later in runs[i + 1:]:
+                    revision = (later / 'revision').read_text().strip()
+                    if contains(revision, commit) and set(items) <= passes(later):
+                        fixed = pushed(revision, heads)
+                        break
+                records.append({'lane': lane, 'commit': commit, 'subject': subject[:120], 'items': len(items),
+                                'run': run.name, 'pushed': iso(at), 'fixed': iso(fixed) if fixed else None})
+    return sorted(records, key=lambda r: r['pushed'])
+
+
+def velocity():
+    return {'landings': landings(), 'regressions': regressions()}
+
+
+if __name__ == '__main__':
+    print(json.dumps(velocity(), indent=1))

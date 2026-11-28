@@ -735,6 +735,8 @@ impl<C: Core> Elab<C> {
         let prev = self.m.info_mut().sparse_cases_on.insert(name, si);
         self.note_aux_registration(super::decl::AuxRestore::Sparse(name, prev));
         self.module_matchers.push(name.into());
+        // `mkSparseCasesOn`'s `enableRealizationsForConst`.
+        self.enable_realizations(name);
         Ok(name)
     }
 

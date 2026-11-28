@@ -24,6 +24,7 @@ pub mod congr_simp;
 pub mod conv;
 pub mod decl;
 mod branch_result;
+mod branch_scope;
 mod proof_worker;
 pub mod deriving;
 mod deprecated_syntax;
@@ -644,6 +645,9 @@ pub struct Elab<C: Core> {
     /// The constants of `realized_by`: the module's, whichever Lean environment branch realized them, as Lean
     /// memoizes a realization for every branch.
     pub(in crate::elab) realized_consts: rustc_hash::FxHashSet<Name>,
+    /// The module's constants with a realization context (`enableRealizationsForConst`), from where Lean's elaborators
+    /// and Lean code give them one: only these, and imported constants, have constants realized for them.
+    pub(in crate::elab) realizations_enabled: rustc_hash::FxHashSet<Name>,
     /// The module's entries of the realizations its environment does not hold: made on a branch Lean code left, they
     /// stay memoized and return to the module when a request replays them into its environment.
     pub(in crate::elab) held_realizations: rustc_hash::FxHashMap<Name, HeldRealization>,
@@ -926,6 +930,7 @@ impl<C: Core> Elab<C> {
             proof_branch_starts: Default::default(),
             proof_branches: Default::default(),
             realized_consts: Default::default(),
+            realizations_enabled: Default::default(),
             held_realizations: Default::default(),
             realized_for: Default::default(),
             realization_owners_generation: 0,

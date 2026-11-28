@@ -60,14 +60,14 @@ def completed_parts():
 
 
 def validations(project):
-    """(time, run, revision) of every validation run with a board whose file build of PROJECT completed, oldest first;
-    its time is its board's."""
+    """(time, run, revision) of every validation run whose file build of PROJECT completed (files-PROJECT in
+    RUN/complete.txt, which validate.sh writes once the part's statuses are here), finished or not, oldest first; its
+    time is its statuses'."""
     result = []
     for d in sorted((SCRATCH / 'validate').iterdir()):
-        incomplete = set(text(d / 'parts.txt').split()) - set(text(d / 'complete.txt').split())
-        if RUN.match(d.name) and (d / 'passes.txt').is_file() and (d / f'files/{project}/status.jsonl').is_file() \
-                and f'files-{project}' not in incomplete:
-            result.append((iso(d / 'passes.txt'), d.name, text(d / 'revision').strip()))
+        status = d / f'files/{project}/status.jsonl'
+        if RUN.match(d.name) and f'files-{project}' in text(d / 'complete.txt').split() and status.is_file():
+            result.append((iso(status), d.name, text(d / 'revision').strip()))
     return sorted(result)
 
 

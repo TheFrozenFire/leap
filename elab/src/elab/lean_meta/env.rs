@@ -3568,12 +3568,11 @@ fn image_extra_names<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> Vec<O> {
 }
 
 /// The names of the IR declarations `decls` (`declMapExt` entries, borrowed) without a constant of the environment, in
-/// order, borrowed.
+/// order, borrowed. A name the native name table lacks has no constant, so the test adds none of them to the table.
 fn auxiliary_ir_names<C: Core>(rt: &mut Rt<H<C>>, decls: O) -> Vec<O> {
     (0..unsafe { array_size(decls) }).map(|k| unsafe { ctor_get(array_get(decls, k), 0) })
         .filter(|&n| {
-            let native = native_name(&mut rt.host, n);
-            rt.elab().m.env().index_of(native).is_none()
+            super::syntax::known_native_name(&mut rt.host, n).is_none_or(|native| rt.elab().m.env().index_of(native).is_none())
         })
         .collect()
 }

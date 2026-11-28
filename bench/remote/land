@@ -64,10 +64,18 @@ sets() {
     { echo "land: making the dependency sets failed (above); run land again to resume it" >&2; exit 1; }
 }
 err=$(mktemp)
+# Each run of land is a line of ~/code/leap-scratch/remote/lands.jsonl when it ends (the dashboard's landing times): its
+# start and end (Unix seconds), exit status, candidate (HEAD when it began), branch, VM, and the commit it put on main
+# (empty unless it landed).
+candidate=$(git rev-parse HEAD) branch=$(git rev-parse --abbrev-ref HEAD) started=$(date +%s) landed=
 # A landing that regenerated the shared data and did not publish it (it failed after) puts the working copy back to the
 # published generation, which main reads, and lets go of the write lock.
 regenerated= published= late=
-trap 'rm -f "$err"; if [ -n "$regenerated" ] && [ -z "$published" ]; then echo "land: putting the shared data back to its published generation" >&2; (source "$remote/lib.sh" && shared_restore); fi' EXIT
+trap 'status=$?; rm -f "$err"; if [ -n "$regenerated" ] && [ -z "$published" ]; then echo "land: putting the shared data back to its published generation" >&2; (source "$remote/lib.sh" && shared_restore); fi
+  jq -nc --argjson start "$started" --argjson end "$(date +%s)" --argjson status "$status" --arg candidate "$candidate" \
+    --arg branch "$branch" --arg vm "$REMOTE_VM" --arg landed "$landed" \
+    "{start: \$start, end: \$end, status: \$status, candidate: \$candidate, branch: \$branch, vm: \$vm, landed: \$landed}" \
+    >> "$HOME/code/leap-scratch/remote/lands.jsonl" || true' EXIT
 # A landing's builds take about 30 GB on the VM: one with less free fails partway, after an hour.
 # (lib.sh in a subshell: its functions would replace land's.)
 # A VM stopped while idle is resumed first (vm-wake's).

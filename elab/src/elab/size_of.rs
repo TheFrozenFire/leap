@@ -6,7 +6,7 @@ use crate::core::Core;
 use crate::env::{Const, Hints, Block, Kind};
 use crate::expr::{BI, E, Expr};
 use crate::level::Level;
-use crate::meta::{R, err};
+use crate::meta::{R, err, msg_data::MsgData};
 use crate::modules::Exported;
 use crate::name::Name;
 use rustc_hash::FxHashMap;
@@ -31,7 +31,7 @@ impl<C: Core> Elab<C> {
     /// `mkSizeOfInstances` for the block of `ty`, with the instances exposed even when a constructor is private, under
     /// its `prependError`.
     pub(super) fn add_size_of_instances(&mut self, ty: Name, functions_export: Exported, exported: Exported) -> R<()> {
-        let prefix = crate::md!["failed to generate `SizeOf` instance for `", crate::meta::msg_data::MsgData::ConstName(ty), "`:"];
+        let prefix = crate::md!["failed to generate `SizeOf` instance for `", MsgData::ConstName(ty), "`:"];
         self.prepend_error(prefix, |me| me.add_size_of_instances_core(ty, functions_export, exported))
     }
 
@@ -320,7 +320,10 @@ impl<C: Core> Elab<C> {
             Ok(Const { name, lparams, ty, kind: Kind::Def { value, hints: Hints::Abbrev, all: Block::Alone, partial: false }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
-        self.add_derived(res?, exported, &[])
+        self.add_derived(res?, exported, &[])?;
+        // `mkSizeOfFn`'s `enableRealizationsForConst`.
+        self.enable_realizations(name);
+        Ok(())
     }
 
     /// `T._sizeOf_inst : ∀ params indices insts, SizeOf (T params indices)`, `SizeOf.mk` of `fn`, an instance.
@@ -367,6 +370,8 @@ impl<C: Core> Elab<C> {
         let rec = self.instance_record(name, 1000)?;
         self.m.add_entry(&rec);
         self.effects.entries.push(rec);
+        // `mkSizeOfInstances`' `enableRealizationsForConst`, after `registerInstance`.
+        self.enable_realizations(name);
         Ok(())
     }
 
@@ -463,7 +468,10 @@ impl<C: Core> Elab<C> {
         let l = self.whnf_inst(lhs)?;
         let r = self.whnf_inst(rhs)?;
         let (Some((a1, b1)), Some((a2, b2))) = (self.nat_add_parts(l), self.nat_add_parts(r)) else {
-            return err(format!("failed to generate sizeOf theorem for {} (use `set_option genSizeOfSpec false` to disable theorem generation), expected 'Nat.add' application", self.m.st_ref().names.display(cx.ctor)));
+            return self.size_of_unexpected(cx, crate::md![
+                "expected 'Nat.add' application, lhs is ", MsgData::indent_expr(lhs),
+                "\nrhs is", MsgData::indent_expr(rhs),
+            ]);
         };
         let p1 = self.size_of_add_proof(cx, ys, a1, a2)?;
         let p2 = self.size_of_step(cx, ys, b1, b2)?;
@@ -517,13 +525,18 @@ impl<C: Core> Elab<C> {
         err(format!("failed to generate sizeOf theorem for {}, (use `set_option genSizeOfSpec false` to disable theorem generation)", self.m.st_ref().names.display(cx.ctor)))
     }
 
+    fn size_of_unexpected<T>(&mut self, cx: &NestedCx, message: MsgData) -> R<T> {
+        let prefix = format!("failed to generate sizeOf theorem for {} (use `set_option genSizeOfSpec false` to disable theorem generation), ", self.m.st_ref().names.display(cx.ctor));
+        self.throw_msg(crate::md![prefix, message])
+    }
+
     /// `recToSizeOf`: a recursor application as the application of its `_sizeOf_<i>`.
     fn rec_to_size_of(&mut self, cx: &NestedCx, e: Expr) -> R<Expr> {
         let (f, args) = self.m.st_ref().app_args(e);
         let E::Const(rec, us) = self.m.st_ref().get(f) else { return self.size_of_failed(cx) };
         let Some(Kind::Rec { nparams, nmotives, nminors, nindices, .. }) = self.m.find(rec).map(|k| k.kind.clone()) else { return self.size_of_failed(cx) };
         let Some(&size_of) = cx.fns.rec_map.get(&rec) else {
-            return err(format!("failed to generate sizeOf theorem for {} (use `set_option genSizeOfSpec false` to disable theorem generation), expected recursor application", self.m.st_ref().names.display(cx.ctor)));
+            return self.size_of_unexpected(cx, crate::md!["expected recursor application ", MsgData::indent_expr(e)]);
         };
         let first = (nparams + nmotives + nminors) as usize;
         let ni = nindices as usize;

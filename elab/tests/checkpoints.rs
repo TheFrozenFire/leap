@@ -2236,6 +2236,19 @@ fn extra_mod_uses_of_unfold_equations() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_unfold_eq_def.lean"))]);
 }
 
+/// A tactic elaborator over a quotation pattern records the `Init.Coe` use stock's expansion of its coercions does.
+#[test]
+fn extra_mod_uses_of_coercions_in_a_tactic() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/extra_mod_uses_coe_fcongr.lean"))]);
+}
+
+/// A hypothesis whose statement applies a `let`-bound predicate rewrites the predicate's occurrences to `True`, with or
+/// without a `let` variable among the arguments to unfold.
+#[test]
+fn simp_uses_a_let_predicate_hypothesis() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_let_predicate_hypothesis.lean"))]);
+}
+
 /// A `simp` run's callbacks into Lean code rebuild its simp sets without recording their extensions.
 #[test]
 fn simp_callbacks_record_no_simp_set_extension() {

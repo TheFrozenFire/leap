@@ -5,14 +5,18 @@ digest of the Lean version, the container version and `FORMAT`, the hashes of th
 fixtures, which the elaborator's tests check), or `BASELINE`'s identity for its digest; a revision from before the
 format was its fixtures' carries the baseline's. A change means every published dependency set is unreadable to B's
 elaborator (land makes them again, deps-sets.sh).
-artifact-format.py key REV: a key of REV's format, the same for revisions of the same format."""
+artifact-format.py key REV: a key of REV's format, the same for revisions of the same format. Revisions are this
+script's repository's, whatever the working directory."""
 import re
 import subprocess
 import sys
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent.parent
 
 
 def git(*args):
-    return subprocess.run(['git', *args], capture_output=True, text=True, check=True).stdout
+    return subprocess.run(['git', '-C', str(REPO), *args], capture_output=True, text=True, check=True).stdout
 
 
 def identity(rev):

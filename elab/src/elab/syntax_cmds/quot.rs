@@ -1646,10 +1646,10 @@ impl<H: Host> Q<'_, H> {
                 let call_some = self.app(yes_id.clone(), somes);
                 let null = self.n("null");
                 let inner = self.compile(vec![d.clone()], vec![(vec![Pat::Quot(Stx::node(null, contents))], call_some), (vec![Pat::Hole], n)])?;
+                // An `if` on the `Bool`, as stock writes it: its elaboration coerces the condition to `Prop`, and the
+                // coercion's expansion records the module of its instances.
                 let is_none = self.capp("Lean.Syntax.isNone", vec![d.clone()]);
-                let tru = self.cid("Bool.true");
-                let eq = self.capp("Eq", vec![is_none, tru]);
-                let body = self.capp("ite", vec![eq, call_none, inner]);
+                let body = self.node("termIfThenElse", vec![Syntax::atom("if"), is_none, Syntax::atom("then"), call_none, Syntax::atom("else"), inner]);
                 let hole = self.node("Lean.Parser.Term.hole", vec![Syntax::atom("_")]);
                 let mut binders = vec![hole];
                 binders.extend(ids.iter().map(|&x| Syntax::ident(x)));

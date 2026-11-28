@@ -277,8 +277,7 @@ impl<C: Core> Elab<C> {
             self.effects.consts.push(added);
         }
         for &b in &ctx.below_names {
-            let c = self.mk_cases_on(b)?;
-            self.add_derived(c, exported, &["reducible", "auxRecursor"])?;
+            self.add_cases_on(b, exported)?;
         }
         Ok(())
     }

@@ -65,6 +65,10 @@ done
 echo "total: $(( $(date +%s) - start )) s" >> "$out/timing.txt"
 python3 -B "$board" "$out"
 [ ! -e "$out/mathlib-all.done" ] || python3 -I -B "$REMOTE_DIR/mathlib-check-adapt.py" "$out" || true
+# The mathlib part's regressions against the previous one, bisected as the closure check's are (mathlib-check-lane.py
+# deps), in a unit of its own (at most two hours) so that the lane's next run starts meanwhile.
+[ ! -e "$out/mathlib.done" ] || systemd-run --user --unit="deps-bisect-${out##*/}" --collect -q -p RuntimeMaxSec=7200 \
+  -E PATH="$PATH" -E HOME="$HOME" python3 -I -B "$REMOTE_DIR/mathlib-check-lane.py" deps "$out" || true
 ! deps_stale || "$REMOTE_DIR/shared-write" "$REMOTE_DIR/deps-publish.sh" "$out"
 # A project's set deps-publish.sh refused fails the run, its sets otherwise published.
 [ ! -s "$out/refused.txt" ] || { echo "deps-lane.sh: sets not published, their projects' builds would have no usable artifact for:" >&2; cat "$out/refused.txt" >&2; exit 1; }
