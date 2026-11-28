@@ -35,7 +35,7 @@ const WINDOW_BITS: u32 = 16;
 /// interning and checking caches below, including the engine's local caches.
 /// Reuse of suffix IDs is safe only after restoring all of those roots and
 /// checking that the successful result is itself in the old prefix.
-struct ReductionCheckpoint {
+pub(super) struct ReductionCheckpoint {
     #[cfg(any(debug_assertions, test))]
     terms: (usize, usize),
     vals: Vec<Slot>,
@@ -85,7 +85,7 @@ struct ReductionCheckpoint {
 }
 
 impl ReductionCheckpoint {
-    fn new(en: &Engine<'_>) -> Self {
+    pub(super) fn new(en: &Engine<'_>) -> Self {
         // Levels, level lists and syntax-only facts keep their stable IDs on
         // either outcome. Classify every Store field here when the store changes.
         let Store {
@@ -115,7 +115,6 @@ impl ReductionCheckpoint {
             heads,
             vars,
             insts: _,
-            scratch_frame: _,
             sorts,
             prop_val: _,
             extended,
@@ -197,7 +196,7 @@ impl ReductionCheckpoint {
         }
     }
 
-    fn restore(mut self, en: &mut Engine<'_>, input: V, output: V) {
+    pub(super) fn restore(mut self, en: &mut Engine<'_>, input: V, output: V) {
         debug_assert!((input.0 as usize) < self.vals.len());
         debug_assert!(
             (output.0 as usize) < self.vals.len(),
@@ -314,6 +313,10 @@ impl Engine<'_> {
             assert!(env(n.parent) && env(n.base) && env(n.pruned) && subst(n.subst));
             if n.frame_start == NONE {
                 assert!(value(n.value));
+            } else if is_dense_frame(n.frame_start) {
+                let start = (n.frame_start & !DENSE_FRAME) as usize;
+                assert!(start <= s.frame_values.len());
+                assert!((n.len as usize) <= s.frame_values.len() - start);
             } else {
                 assert!((n.frame_start as usize) <= s.frame_values.len());
                 assert!(
