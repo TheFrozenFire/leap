@@ -540,7 +540,9 @@ def shard_targets(prep, shard, shards, files=()):
             q, _, case = t.replace('«', '').replace('»', '').partition('@')
             d, name = q.split('.', 1)
             return test_rel(d, case or name)
-        targets = [t for t in targets if rel(t) in set(files)]
+        # In the files' order, so that a caller's ordering decides the shards (the CI balances its tests by cost).
+        order = {f: i for i, f in enumerate(files)}
+        targets = sorted((t for t in targets if rel(t) in order), key=lambda t: order[rel(t)])
     return targets[shard::shards]
 
 
