@@ -29,13 +29,17 @@ thread_local! {
     static INDEX: RefCell<Option<Index>> = const { RefCell::new(None) };
 }
 
-/// The name of declaration `d` (`d.name`, the first field of its signature), unless a field is a host object.
+/// The name of declaration `d` (`d.name`: `Decl` extends `Signature`, whose first field is the name), unless a field
+/// is a host object or the field read is not a name (another layout of `Decl`), for which the loop's body compares.
 unsafe fn decl_name(d: O) -> Option<O> {
     unsafe {
         if is_scalar(d) || tag(d) == EXTERNAL { return None; }
         let signature = ctor_get(d, 0);
         if is_scalar(signature) || tag(signature) == EXTERNAL { return None; }
-        Some(ctor_get(signature, 0))
+        let name = ctor_get(signature, 0);
+        // `Name.anonymous` is the scalar 0; `.str` and `.num` are constructors 1 and 2 with two fields and the hash.
+        let is_name = if is_scalar(name) { name == bx(0) } else { matches!(tag(name), 1 | 2) && ctor_num_objs(name) == 2 };
+        is_name.then_some(name)
     }
 }
 
