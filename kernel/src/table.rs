@@ -184,6 +184,102 @@ impl<T: Copy + Default> Table<T> {
     }
 }
 
+/// Fixed-size direct-mapped cache with O(1) epoch clearing.
+/// Allocated lazily on first insertion so empty stores use zero heap memory.
+#[derive(Clone, Copy)]
+struct LossySlot<T: Copy> {
+    key: u64,
+    epoch: u32,
+    value: T,
+}
+
+#[derive(Clone)]
+pub struct Lossy<T: Copy, const BITS: u32> {
+    slots: Vec<LossySlot<T>>,
+    epoch: u32,
+}
+
+impl<T: Copy + Default, const BITS: u32> Default for Lossy<T, BITS> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            epoch: 1,
+        }
+    }
+}
+
+impl<T: Copy + Default, const BITS: u32> Lossy<T, BITS> {
+    #[inline(always)]
+    fn idx(key: u64) -> usize {
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - BITS)) as usize
+    }
+
+    #[inline(always)]
+    pub fn get(&self, key: u64) -> Option<T> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let slot = self.slots[Self::idx(key)];
+        if slot.epoch == self.epoch && slot.key == key {
+            Some(slot.value)
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub fn insert(&mut self, key: u64, value: T) {
+        if self.slots.is_empty() {
+            self.alloc();
+        }
+        let i = Self::idx(key);
+        self.slots[i] = LossySlot {
+            key,
+            epoch: self.epoch,
+            value,
+        };
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc(&mut self) {
+        self.slots = vec![
+            LossySlot {
+                key: 0,
+                epoch: 0,
+                value: T::default(),
+            };
+            1usize << BITS
+        ];
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        if self.slots.is_empty() {
+            return;
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            for slot in &mut self.slots {
+                slot.epoch = 0;
+            }
+            self.epoch = 1;
+        }
+    }
+
+    pub fn size(&self) -> usize {
+        self.slots.len() * std::mem::size_of::<LossySlot<T>>()
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    pub(crate) fn all_entries(&self, valid: impl Fn(u32, u32, T) -> bool) -> bool {
+        let epoch = self.epoch;
+        self.slots.iter().all(|slot| {
+            slot.epoch != epoch || valid((slot.key >> 32) as u32, slot.key as u32, slot.value)
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
