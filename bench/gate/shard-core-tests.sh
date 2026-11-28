@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# remote-run bench/gate/shard-core-tests.sh OUT: the CI's Lean core and Lean test parts, on one gate VM in the
+# candidate's checkout, one after the other.
+# OUT/core: select.py's core slice: core-roots.txt's Init and Std modules from source over none (dependencies.py core,
+#   which compares each module's declarations, records and IR with stock's), then lean-roots.txt's Lean and Lake modules
+#   over that set (dependencies.py lean), into OUT/core/{core,lean} (summary.json, status.jsonl).
+# OUT/tests: select.py's tests (tests.txt), each a build of its own (bench/lean-tests/run.py build, its two shards at
+#   once), into OUT/tests/ours-K.jsonl.
+set -uo pipefail
+out=$1
+here=bench/gate
+status=0
+part() {
+  local name=$1 w=/tmp/gate-$1
+  shift
+  rm -rf "$w" "$out/core/$name"
+  mkdir -p "$out/core/$name"
+  python3 -B bench/file-build/dependencies.py "$w" "$@" > "$out/core/$name/log" 2>&1 || status=1
+  for f in summary.json build/status.jsonl; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/core/$name/"; done
+  [ ! -d "$w/set" ] || cp -a "$w/set" "$out/core/$name/set"
+}
+part core core $(cat "$here/core-roots.txt")
+if [ -s "$out/core/core/set/modules.txt" ]; then
+  part lean lean --deps "$out/core/core/set" $(cat "$here/lean-roots.txt")
+fi
+mkdir -p "$out/tests"
+pids=()
+for k in 0 1; do
+  python3 -B bench/lean-tests/run.py build "$out/tests" "$k/2" $(cat "$here/tests.txt") > "$out/tests/shard-$k.log" 2>&1 &
+  pids+=($!)
+done
+for p in "${pids[@]}"; do wait "$p" || status=1; done
+exit "$status"

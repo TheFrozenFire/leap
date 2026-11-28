@@ -206,7 +206,7 @@ def change (st : FState) (ds : Declarations) (d : Declaration) : EIO Failure (Ch
   | .opaque c value isUnsafe =>
     if isUnsafe then throw (.decline .unsafe) else stepOpaque st ds d c value
   | .quot c kind => stepQuot st c kind
-  | .inductive types ctors recNames => stepInductive st ds d types ctors recNames
+  | .inductive types ctors recs => stepInductive st ds d types ctors (recs.map (·.name))
 
 def Pending.result (p : Pending) : DriverM (PLift p.P) := do
   match ← IO.wait p.task with
