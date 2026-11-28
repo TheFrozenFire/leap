@@ -40,6 +40,7 @@ struct ReductionCheckpoint {
     terms: (usize, usize),
     vals: Vec<Slot>,
     spines: usize,
+    spine_args: usize,
     envs: Vec<EnvNode>,
     frame_values: usize,
     frame_ids: EnvIndex,
@@ -52,20 +53,20 @@ struct ReductionCheckpoint {
     nat_ids: FxHashMap<Arc<BigUint>, V>,
     substs: usize,
     locals: usize,
-    apps: Table<V>,
-    proj_apps: FxHashMap<(V, Elim), V>,
+    neus: NeuIndex,
     heads: Table<V>,
     vars: Table<V>,
-    sorts: FxHashMap<Level, V>,
+    sorts: Table<V>,
     extended: EnvIndex,
-    subst_ids: FxHashMap<(Name, List), u32>,
+    subst_ids: Table<u32>,
     local_ids: FxHashMap<(u32, u32, Expr, Option<Expr>), V>,
     literals: FxHashMap<Expr, V>,
-    subst_levels: FxHashMap<(u32, Level), Level>,
-    subst_lists: FxHashMap<(u32, List), List>,
+    subst_levels: Table<Level>,
+    subst_lists: Table<List>,
     eval: Table<V>,
     consts: Table<V>,
     const_infer: Table<(V, List, u32)>,
+    const_subst_lists: Table<List>,
     const_types: FxHashMap<(Name, List), V>,
     unfolded: FxHashMap<(Name, List), V>,
     rules: FxHashMap<(Name, Expr, u32), V>,
@@ -93,6 +94,7 @@ impl ReductionCheckpoint {
             imported: _,
             vals,
             spines,
+            spine_args,
             envs,
             frame_values,
             frame_ids,
@@ -102,16 +104,20 @@ impl ReductionCheckpoint {
             complete_envs,
             sparse_bytes,
             lists: _,
+            list1: _,
+            list2: _,
             list_ids: _,
             nats,
             nat_ids,
             substs,
             locals,
-            apps,
-            proj_apps,
+            neus,
             heads,
             vars,
+            insts: _,
+            scratch_frame: _,
             sorts,
+            prop_val: _,
             extended,
             subst_ids,
             local_ids,
@@ -123,6 +129,7 @@ impl ReductionCheckpoint {
             consts,
             const_infer,
             const_lists: _,
+            const_subst_lists,
             const_types,
             unfolded,
             rules,
@@ -136,6 +143,7 @@ impl ReductionCheckpoint {
             unequal,
             incongruent,
             scopes: _,
+            last_scope: _,
             native: _,
             signatures: _,
         } = &en.s;
@@ -144,6 +152,7 @@ impl ReductionCheckpoint {
             terms: en.t.checkpoint(),
             vals: vals.clone(),
             spines: spines.len(),
+            spine_args: spine_args.len(),
             envs: envs.clone(),
             frame_values: frame_values.len(),
             frame_ids: frame_ids.clone(),
@@ -156,8 +165,7 @@ impl ReductionCheckpoint {
             nat_ids: nat_ids.clone(),
             substs: substs.len(),
             locals: locals.len(),
-            apps: apps.clone(),
-            proj_apps: proj_apps.clone(),
+            neus: neus.clone(),
             heads: heads.clone(),
             vars: vars.clone(),
             sorts: sorts.clone(),
@@ -170,6 +178,7 @@ impl ReductionCheckpoint {
             eval: eval.clone(),
             consts: consts.clone(),
             const_infer: const_infer.clone(),
+            const_subst_lists: const_subst_lists.clone(),
             const_types: const_types.clone(),
             unfolded: unfolded.clone(),
             rules: rules.clone(),
@@ -195,7 +204,9 @@ impl ReductionCheckpoint {
             "reduction result escapes its checkpoint"
         );
         let s = &mut en.s;
-        self.apps.match_capacity(&s.apps);
+        self.neus.match_capacity(&s.neus, |id| {
+            neu_hash_of(&self.vals, &s.spines, &s.spine_args, id)
+        });
         self.eval.match_capacity(&s.eval);
         self.extended.match_capacity(&s.extended, |id| {
             let env = self.envs[id.0 as usize];
@@ -210,6 +221,7 @@ impl ReductionCheckpoint {
         s.vals.truncate(self.vals.len());
         s.vals.copy_from_slice(&self.vals);
         s.spines.truncate(self.spines);
+        s.spine_args.truncate(self.spine_args);
         s.envs.truncate(self.envs.len());
         s.envs.copy_from_slice(&self.envs);
         s.frame_values.truncate(self.frame_values);
@@ -223,11 +235,12 @@ impl ReductionCheckpoint {
         s.nat_ids = self.nat_ids;
         s.substs.truncate(self.substs);
         s.locals.truncate(self.locals);
-        s.apps = self.apps;
-        s.proj_apps = self.proj_apps;
+        s.neus = self.neus;
         s.heads = self.heads;
         s.vars = self.vars;
+        s.insts.clear();
         s.sorts = self.sorts;
+        s.prop_val = UNUSED;
         s.extended = self.extended;
         s.subst_ids = self.subst_ids;
         s.local_ids = self.local_ids;
@@ -237,6 +250,7 @@ impl ReductionCheckpoint {
         s.eval = self.eval;
         s.consts = self.consts;
         s.const_infer = self.const_infer;
+        s.const_subst_lists = self.const_subst_lists;
         s.const_types = self.const_types;
         s.unfolded = self.unfolded;
         s.rules = self.rules;
@@ -275,10 +289,6 @@ impl Engine<'_> {
         let level = |l: Level| (l as usize) < s.u.levels.len();
         let list = |l: List| (l.0 as usize) < s.lists.len();
         let subst = |k: u32| k == NONE || (k as usize) < s.substs.len();
-        let elim = |e: Elim| match e {
-            Elim::App(a) => value(a),
-            Elim::Proj(..) => true,
-        };
         for slot in &s.vals {
             assert!(slot.red >= STUCK || value(V(slot.red)));
             assert!(slot.whnf_or_domain == NONE || value(V(slot.whnf_or_domain)));
@@ -290,7 +300,7 @@ impl Engine<'_> {
                         && match head {
                             Head::Var(_, ty) => value(ty),
                             Head::Local(i) => (i as usize) < s.locals.len(),
-                            Head::Str(e) => expr(e),
+                            Head::Proj(_, _, r) => value(r),
                             Head::Const(_, l, _) => list(l),
                         },
                 Val::Lam(d, e, b) | Val::Pi(d, e, b) => expr(d) && env(e) && expr(b),
@@ -301,7 +311,7 @@ impl Engine<'_> {
             });
         }
         for n in &s.envs {
-            assert!(env(n.parent) && env(n.pruned) && subst(n.subst));
+            assert!(env(n.parent) && env(n.base) && env(n.pruned) && subst(n.subst));
             if n.frame_start == NONE {
                 assert!(value(n.value));
             } else {
@@ -316,8 +326,9 @@ impl Engine<'_> {
         assert!(
             s.spines
                 .iter()
-                .all(|n| (n.prev as usize) < s.spines.len() && elim(n.end.elim()))
+                .all(|n| (n.start as usize) + (n.len as usize) <= s.spine_args.len())
         );
+        assert!(s.spine_args.iter().copied().all(value));
         assert!(s.substs.iter().all(|x| env(x.root) && list(x.levels)));
         assert!(
             s.locals
@@ -332,8 +343,7 @@ impl Engine<'_> {
         assert!(s.level_eqs.keys().all(|&(a, b)| level(a) && level(b)));
         assert!(
             s.imported
-                .iter()
-                .all(|(&a, &b)| (a as usize) < terms.1 && level(b))
+                .all_entries(|_, a, b| (a as usize) < terms.1 && level(b))
         );
         assert!(s.lists.iter().all(|ls| ls.iter().copied().all(level)));
         assert!(
@@ -341,7 +351,11 @@ impl Engine<'_> {
                 .iter()
                 .all(|(ls, &l)| list(l) && ls == &s.lists[l.0 as usize])
         );
-        assert!(s.const_lists.iter().all(|(&e, &l)| expr(e) && list(l)));
+        assert!(s.const_lists.all_entries(|_, e, l| expr(e) && list(l)));
+        assert!(
+            s.const_subst_lists
+                .all_entries(|k, e, l| subst(k) && expr(e) && list(l))
+        );
         assert!(
             self.locals
                 .iter()
@@ -357,10 +371,7 @@ impl Engine<'_> {
                 && self.local_infer.all_entries(ev)
         );
         assert!(self.local_values.iter().flatten().copied().all(value));
-        assert!(
-            s.apps
-                .all_entries(|a, b, v| value(V(a)) && value(V(b)) && value(v))
-        );
+        assert!(s.neus.ids_below(s.vals.len()));
         assert!(s.extended.ids_below(s.envs.len()) && s.frame_ids.ids_below(s.envs.len()));
         assert!(
             s.sparse_keys
@@ -372,15 +383,10 @@ impl Engine<'_> {
                 .iter()
                 .all(|((k, vs), &e)| subst(*k) && env(e) && vs.iter().all(|&(_, v)| value(v)))
         );
-        assert!(
-            s.proj_apps
-                .iter()
-                .all(|(&(v, e), &r)| value(v) && elim(e) && value(r))
-        );
         assert!(s.heads.all_entries(|_, l, v| list(List(l)) && value(v)));
         assert!(s.vars.all_entries(|_, t, v| value(V(t)) && value(v)));
-        assert!(s.sorts.iter().all(|(&l, &v)| level(l) && value(v)));
-        assert!(s.subst_ids.iter().all(|(&(_, l), &k)| list(l) && subst(k)));
+        assert!(s.sorts.all_entries(|_, l, v| level(l) && value(v)));
+        assert!(s.subst_ids.all_entries(|_, l, k| list(List(l)) && subst(k)));
         assert!(
             s.local_ids
                 .iter()
@@ -389,13 +395,11 @@ impl Engine<'_> {
         assert!(s.literals.iter().all(|(&e, &v)| expr(e) && value(v)));
         assert!(
             s.subst_levels
-                .iter()
-                .all(|(&(k, l), &r)| subst(k) && level(l) && level(r))
+                .all_entries(|k, l, r| subst(k) && level(l) && level(r))
         );
         assert!(
             s.subst_lists
-                .iter()
-                .all(|(&(k, l), &r)| subst(k) && list(l) && list(r))
+                .all_entries(|k, l, r| subst(k) && list(List(l)) && list(r))
         );
         assert!(
             s.consts
@@ -637,16 +641,16 @@ mod tests {
         let output = en.sort(0);
         let syntax = en.t.checkpoint();
         let suffix = en.s.vals.len();
-        let initial_apps = en.s.apps.len();
-        assert!(!en.s.const_lists.contains_key(&head));
+        let initial_neus = en.s.neus.len();
+        assert!(en.s.const_lists.get(u64::from(head)).is_none());
         en.in_whnf = true;
         assert_eq!(en.scoped_whnf(input).ok(), Some(output));
         en.in_whnf = false;
         assert_eq!(en.t.checkpoint(), syntax);
         assert_eq!(en.locals[local as usize].1, Some(body));
-        assert_eq!(en.s.apps.len(), initial_apps);
-        let list = en.s.const_lists[&head];
-        let level = en.s.imported[&one];
+        assert_eq!(en.s.neus.len(), initial_neus);
+        let list = en.s.const_lists.get(u64::from(head)).unwrap();
+        let level = en.s.imported.get(u64::from(one)).unwrap();
         assert_eq!(en.view().levels(list), &[level]);
         assert!(en.s.heads.get(pack(f, list.0)).is_none());
         assert!(en.s.eval.get(pack(ROOT.0, application)).is_none());
@@ -654,7 +658,7 @@ mod tests {
         assert_eq!(replacement.0 as usize, suffix);
         let rebuilt = en.eval(ROOT, application).ok().unwrap();
         assert!(matches!(en.view().val(rebuilt),
-            Val::Neutral(Head::Const(n,l,_), sp) if n==f && l==list && en.view().args(sp).as_slice()==[output]));
+            Val::Neutral(Head::Const(n,l,_), sp) if n==f && l==list && en.view().args(sp)==[output]));
         assert_eq!(en.whnf(input).ok(), Some(output));
         en.assert_reduction_roots(syntax);
     }

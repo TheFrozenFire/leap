@@ -114,6 +114,23 @@ pub fn native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Name {
     n
 }
 
+/// The native name of a Lean name `o` (borrowed) when the native name table has it, without adding it: a name the table
+/// lacks names no constant.
+pub fn known_native_name<C: Core>(h: &mut MetaHost<C>, o: O) -> Option<Name> {
+    if is_scalar(o) {
+        return Some(Name::ANON);
+    }
+    if unsafe { ref_count(o) == 0 } && let Some(&n) = h.native_names.get(&(o as usize)) {
+        return Some(n);
+    }
+    let pre = known_native_name(h, unsafe { ctor_get(o, 0) })?;
+    let names = &h.elab_held().m.st_ref().names;
+    unsafe {
+        let c = ctor_get(o, 1);
+        if tag(o) == 1 { names.find_str(pre, str_ref(c)) } else { names.find(pre, Part::Num(unbx(c) as u64)) }
+    }
+}
+
 /// Whether native name `n` has the components of the Lean name `o` (borrowed), as `native_name` makes them.
 pub(super) fn same_name(names: &crate::name::Names, mut n: Name, mut o: O) -> bool {
     loop {
