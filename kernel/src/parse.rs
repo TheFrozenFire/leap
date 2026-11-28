@@ -304,9 +304,16 @@ impl Drop for Input {
     }
 }
 impl Input {
+    /// A reader a snapshot may be taken of: no check pending, no transaction or mutual block open, and no failed check
+    /// outside a transaction, whose rejected declarations the reader still holds.
     pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
-        if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() && self.clique.is_none() { Ok(()) }
-        else { Err(std::io::Error::other("snapshot requires a reader without pending checks")) }
+        if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() && self.clique.is_none()
+            && !self.transaction_failed
+        {
+            Ok(())
+        } else {
+            Err(std::io::Error::other("snapshot requires a reader without pending or failed checks"))
+        }
     }
     pub fn new(threads: NonZeroUsize) -> Self {
         Self {
