@@ -4753,6 +4753,7 @@ private theorem envRep_init_params {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ m : Na
   exact hrps ⟨m - 1 - idx, by omega⟩
 
 set_option maxHeartbeats 800000 in
+-- Large case split across all KExpr term formers (ind, ctor, recr, quot*) in infer_step.
 private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (ih : FuelSound kE E ℓ fuel) :
     ∀ {n ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 n} {e : KExpr}
