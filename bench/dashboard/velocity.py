@@ -72,6 +72,25 @@ def landings():
     return rows
 
 
+def gates():
+    """Each day's (UTC) CI runs (bench/gate/gate.sh's records, ~/code/leap-scratch/remote/gates.jsonl): how many and how
+    many passed, the median and 90th percentile of their wall times from slot to verdict, the median wait for a gate
+    slot, and the causes the CI covered (the newest run's)."""
+    path = SCRATCH / 'remote/gates.jsonl'
+    days = {}
+    for line in path.read_text().splitlines() if path.is_file() else []:
+        r = json.loads(line)
+        days.setdefault(iso(r['ended'])[:10], []).append(r)
+    out = []
+    for day, runs in sorted(days.items()):
+        walls = sorted(r['ended'] - r['started'] for r in runs)
+        out.append({'day': day, 'time': f'{day}T12:00:00+00:00', 'runs': len(runs), 'passed': sum(r['pass'] for r in runs),
+                    'median': statistics.median(walls), 'p90': walls[min(len(walls) - 1, round(0.9 * (len(walls) - 1)))],
+                    'wait': statistics.median(r['started'] - r['asked'] for r in runs),
+                    'covered': runs[-1]['covered'], 'causes': runs[-1]['causes']})
+    return out
+
+
 def culprits(path):
     """(commit, subject, items) of each culprit a culprits.txt names: its line, then its items, indented two spaces (a
     closure check's 'MODULE: status, reason'; a validation's passes.txt item)."""
@@ -130,7 +149,7 @@ def regressions():
 
 
 def velocity():
-    return {'landings': landings(), 'regressions': regressions()}
+    return {'landings': landings(), 'regressions': regressions(), 'gates': gates()}
 
 
 if __name__ == '__main__':

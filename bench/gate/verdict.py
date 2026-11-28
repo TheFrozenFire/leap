@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""verdict.py OUT: the gate's verdict on the shards' results in OUT (gate.sh's), into OUT/verdict.json and
+OUT/verdict.txt, exit status 0 when the gate passes. The gate passes only when nothing in its scope fails: every module
+of Lean core (OUT/core: Init and Std, then Lean and Lake) built, compatible with stock and IR-compatible; every module
+of each Mathlib shard and project (OUT/NAME/build, OUT/NAME/comparison: the cold `leap build`'s status and the
+comparison's with stock) built and compatible; every test of the Lean test suite stock passes (OUT/tests) passing. A
+shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
+deviations: bench/lean-tests/deviations.tsv for the Lean tests and bench/file-build/ir-deviations.tsv for Lean core's IR."""
+import json, sys
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+sys.path.insert(0, str(REPO / 'bench/lean-tests'))
+
+
+def rows(path):
+    return [json.loads(line) for line in path.read_text().splitlines()] if path.is_file() else None
+
+
+def first_line(text):
+    return (text or '').strip().splitlines()[0][:240] if (text or '').strip() else ''
+
+
+def core(out, failures):
+    """Lean core: each part's statuses (shard-core-tests.sh's OUT/core/PART/status.jsonl) against its plan; an IR
+    difference of a recorded IR deviation (bench/file-build/ir-deviations.tsv) is not a failure."""
+    ir_deviations = dict(line.split('\t', 1) for line in (REPO / 'bench/file-build/ir-deviations.tsv').read_text().splitlines())
+    for part in ('core', 'lean'):
+        d = out / 'core' / part
+        status = rows(d / 'status.jsonl')
+        summary = json.loads((d / 'summary.json').read_text()) if (d / 'summary.json').is_file() else {}
+        if status is None or not summary.get('complete'):
+            failures.append(('core', part, 'did not complete: ' + ('no statuses' if status is None else
+                             f"{summary.get('recorded')}/{summary.get('expected')} modules recorded")))
+            continue
+        for r in status:
+            if r.get('status') != 'built':
+                failures.append(('core', r['module'], f"{r.get('status')}: {first_line(r.get('reason'))}"))
+            elif r.get('compatible') is not True:
+                failures.append(('core', r['module'], 'incompatible: ' + first_line(r.get('firstDifference'))))
+            elif r.get('irCompatible') is False and r['module'] not in ir_deviations:
+                failures.append(('core', r['module'], 'IR differs: ' + first_line(str(r.get('irDifference')))))
+
+
+def cold(out, name, failures):
+    """A cold `leap build` shard (Mathlib's or a project's): its build's audit (OUT/NAME/build/summary.json, its counts
+    and coverage) and its comparison with stock (OUT/NAME/comparison/status.jsonl)."""
+    d = out / name
+    summary = json.loads((d / 'build/summary.json').read_text()) if (d / 'build/summary.json').is_file() else None
+    if summary is None:
+        failures.append((name, '', 'no build summary'))
+        return
+    coverage = summary.get('coverage', {})
+    if coverage.get('recorded') != coverage.get('planned') or coverage.get('missing_rows'):
+        failures.append((name, '', f"{coverage.get('recorded')}/{coverage.get('planned')} modules recorded"))
+    if summary.get('cached'):
+        failures.append((name, '', f"{summary['cached']} modules came from a cache"))
+    for root in summary.get('roots', []):
+        failures.append((name, root['module'], f"failed ({root.get('stage')}), blocking {root.get('blocks')}: {first_line(root.get('reason'))}"))
+    compared = rows(d / 'comparison/status.jsonl')
+    if compared is None:
+        failures.append((name, '', 'no comparison with stock'))
+        return
+    for r in compared:
+        if r.get('compatible') is not True:
+            failures.append((name, r['module'], 'incompatible: ' + first_line(r.get('firstDifference'))))
+
+
+def tests(out, failures):
+    """The CI's Lean tests (tests.txt): each one's row (run.py's OUT/tests/ours-K.jsonl), all of them present."""
+    import run
+    deviations = dict(line.split('\t', 1) for line in (REPO / 'bench/lean-tests/deviations.tsv').read_text().splitlines())
+    # The tests the run was asked to run: the nightly's (OUT/tests.txt), or the CI's selection.
+    files = ((out / 'tests.txt') if (out / 'tests.txt').is_file() else HERE / 'tests.txt').read_text().split()
+    for k in (0, 1):
+        ours = rows(out / 'tests' / f'ours-{k}.jsonl')
+        expected = len(run.shard_targets(run.PREP, k, 2, files))
+        if ours is None or len(ours) != expected:
+            failures.append(('tests', f'shard {k}', f"{0 if ours is None else len(ours)}/{expected} tests recorded"))
+            continue
+        for r in ours:
+            test = run.test_rel(r['dir'], r['name'])
+            if not r['pass'] and test not in deviations:
+                failures.append(('tests', test, f"{r.get('status')}: {first_line(r.get('reason'))}"))
+
+
+def main():
+    out = Path(sys.argv[1])
+    failures = []
+    core(out, failures)
+    for name in sorted(p.name for p in out.iterdir() if (p / 'build').is_dir()):
+        cold(out, name, failures)
+    tests(out, failures)
+    verdict = {'pass': not failures, 'revision': (out / 'revision').read_text().strip(),
+               'failures': [{'part': p, 'item': i, 'first': f} for p, i, f in failures]}
+    (out / 'verdict.json').write_text(json.dumps(verdict, indent=1) + '\n')
+    lines = [f"gate {'PASSES' if not failures else 'FAILS'} at {verdict['revision'][:12]}: {len(failures)} failures"]
+    lines += [f'  {p} {i}: {f}' for p, i, f in failures]
+    (out / 'verdict.txt').write_text('\n'.join(lines) + '\n')
+    print('\n'.join(lines[:60]))
+    sys.exit(0 if not failures else 1)
+
+
+if __name__ == '__main__':
+    main()

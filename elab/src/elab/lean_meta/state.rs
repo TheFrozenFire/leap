@@ -308,6 +308,9 @@ struct DeclarationIndices {
     /// The index of each native ID, `NO_INDEX` for one that has none. Tasks share these indices with the
     /// expressions they return, so restoring a task's context reuses the ID in its native expressions.
     by_id: Rc<RefCell<Vec<usize>>>,
+    /// An isolated context's indices (`isolate`): it reads its caller's `by_id` and numbers the declarations that has
+    /// no index here, so that the caller's numbering stays as if the isolated context had not run.
+    own: Option<Rc<RefCell<rustc_hash::FxHashMap<u32, usize>>>>,
     /// Every native ID below has an index.
     reserved: usize,
     /// One past the largest index seen or reserved in the running task.
@@ -318,23 +321,47 @@ const NO_INDEX: usize = usize::MAX;
 
 impl DeclarationIndices {
     fn get(&self, id: u32) -> Option<usize> {
+        if let Some(own) = &self.own && let Some(&index) = own.borrow().get(&id) { return Some(index); }
         self.by_id.borrow().get(id as usize).copied().filter(|&index| index != NO_INDEX)
+    }
+
+    /// The indices of an isolated context run in this one: this one's, which it reads, and its own past them.
+    fn isolated(&self) -> Self {
+        let own = self.own.as_ref().map_or_else(Default::default, |own| own.borrow().clone());
+        DeclarationIndices { by_id: self.by_id.clone(), own: Some(Rc::new(RefCell::new(own))), reserved: self.reserved, next: self.next }
     }
 
     /// Number new native declarations in creation order and return the context's updated counter. Live declarations
     /// follow indices already reserved by nested projections, whose counters may be ahead of the caller's. An undone
     /// declaration takes the index before the context's counter and leaves it unchanged.
     fn reserve(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
-        let mut by_id = self.by_id.borrow_mut();
-        if by_id.len() < count { by_id.resize(count, NO_INDEX); }
-        for id in self.reserved.min(count)..count {
-            if by_id[id] != NO_INDEX { continue; }
+        let from = self.reserved.min(count);
+        let mut number = |counter: &mut usize, next: usize, id: usize| -> usize {
             if undone(id as u32) {
-                by_id[id] = counter.saturating_sub(1);
+                counter.saturating_sub(1)
             } else {
-                let index = counter.max(self.next);
-                by_id[id] = index;
-                counter = index + 1;
+                let index = (*counter).max(next);
+                *counter = index + 1;
+                index
+            }
+        };
+        match &self.own {
+            None => {
+                let mut by_id = self.by_id.borrow_mut();
+                if by_id.len() < count { by_id.resize(count, NO_INDEX); }
+                for id in from..count {
+                    if by_id[id] != NO_INDEX { continue; }
+                    by_id[id] = number(&mut counter, self.next, id);
+                }
+            }
+            Some(own) => {
+                let by_id = self.by_id.borrow();
+                let mut own = own.borrow_mut();
+                for id in from..count {
+                    if by_id.get(id).is_some_and(|&index| index != NO_INDEX) || own.contains_key(&(id as u32)) { continue; }
+                    let index = number(&mut counter, self.next, id);
+                    own.insert(id as u32, index);
+                }
             }
         }
         self.reserved = self.reserved.max(count);
@@ -343,10 +370,15 @@ impl DeclarationIndices {
     }
 
     fn set(&mut self, id: u32, index: usize) {
-        let id = id as usize;
-        let mut by_id = self.by_id.borrow_mut();
-        if by_id.len() <= id { by_id.resize(id + 1, NO_INDEX); }
-        by_id[id] = index;
+        match &self.own {
+            None => {
+                let id = id as usize;
+                let mut by_id = self.by_id.borrow_mut();
+                if by_id.len() <= id { by_id.resize(id + 1, NO_INDEX); }
+                by_id[id] = index;
+            }
+            Some(own) => { own.borrow_mut().insert(id, index); }
+        }
         self.next = self.next.max(index + 1);
     }
 
@@ -1082,7 +1114,10 @@ fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::H
     let pending = el.pending.clone();
     let mut names = super::handles::Handles::default();
     swap(&mut rt.host.hs, &mut names);
-    let fresh = Sync::new(rt.host.sync.f);
+    let mut fresh = Sync::new(rt.host.sync.f);
+    // The native metavariables keep their indices: the isolated context numbers only those its caller has not.
+    fresh.expr_indices = rt.host.sync.expr_indices.isolated();
+    fresh.level_indices = rt.host.sync.level_indices.isolated();
     let outer = std::mem::replace(&mut rt.host.sync, fresh);
     let result = initial(rt, &[]).and_then(|base| { drop(base); f(rt) });
     rt.host.sync.end_declaration();

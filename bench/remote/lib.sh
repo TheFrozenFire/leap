@@ -54,6 +54,8 @@ vm_state() { bo info "$1" | jq -r .sandbox.state; }
 # they measure wall time or peak memory (remote-run's REMOTE_EXCLUSIVE=1 on a `worker`, large: 8 cores, 16 GB;
 # REMOTE_TYPE=xlarge on a `worker-xl`), or are the validation's parts (`validate`) or the kernel session's Lake builds
 # (`kernel`: each runs a Lean process per core, and two builds together overran the VM's memory cap).
+# A VM of any other own role runs one lease at a time: a measured build there (a file build that drops the page cache
+# before it) is the only job on its VM.
 role_slots() { case $1 in shared) echo 1 2 ;; *) echo 0 ;; esac; }
 # vm_slots ID: the slots of VM ID, its own role's (pool.tsv's second column): a VM serving another role besides its own
 # (a validation xlarge serving shared jobs) runs that role's jobs one at a time, in its own slots.
