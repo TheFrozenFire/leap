@@ -3072,6 +3072,10 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
             for module in &set.modules {
                 assert_eq!(module.header.origin, crate::artifact::Origin::Built, "{}: stand-in in the artifact toolchain", module.header.module);
             }
+            if let Err(e) = crate::build::deps::toolchain_programs(dir) {
+                eprintln!("error: {e}");
+                std::process::exit(1);
+            }
         }
         let data = set.module_data();
         if !complete {
@@ -4949,13 +4953,18 @@ impl<C: Core> Elab<C> {
 
     /// The entries `recordExtraModUseFromDecl decl isMeta` makes under the current exporting view, memoized.
     fn extra_mod_uses_entries(&mut self, decl: crate::name::Name, is_meta: bool) -> R<std::rc::Rc<[(crate::name::Name, bool, bool)]>> {
-        let key = (self.module, decl, is_meta, self.exporting());
+        let key = (self.module, decl, is_meta, self.records_exporting());
         if let Some(es) = self.extra_mod_uses_of.get(&key) {
             return Ok(es.clone());
         }
         let es: std::rc::Rc<[_]> = self.extra_mod_uses_of_decl(decl, is_meta, key.3)?.into();
         self.extra_mod_uses_of.insert(key, es.clone());
         Ok(es)
+    }
+
+    /// Lean's `env.isExporting`, which records take: only a `module` file's `setExporting` changes it from `false`.
+    fn records_exporting(&self) -> bool {
+        self.module_file && self.exporting()
     }
 
     /// Whether `record_extra_mod_use_from_decl decl is_meta` would add an entry the module does not have.
@@ -4972,7 +4981,7 @@ impl<C: Core> Elab<C> {
     /// Lean's `recordExtraModUse module isMeta` under the current exporting view: none for the current module.
     pub(in crate::elab) fn record_extra_mod_use(&mut self, module: crate::name::Name, is_meta: bool) -> R<()> {
         if module != self.module {
-            let exported = self.exporting();
+            let exported = self.records_exporting();
             self.record_extra_mod_use_core(module, exported, is_meta, None)?;
         }
         Ok(())
