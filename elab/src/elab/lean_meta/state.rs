@@ -1856,8 +1856,12 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         rt.host.hs.lmvar_name.insert(j, k);
         rt.host.hs.lmvar_logged.insert(j);
         rt.host.sync.level_indices.set(j, index);
+        let retired = rt.host.hs.retired.contains_key(&NameKey(k));
         if let Some(prev) = rt.host.hs.lmvar_of.insert(NameKey(k), j) {
             rt.host.hs.renamed.push(k, Some(prev), j, true);
+            if prev != j { rt.host.hs.rebind_mvar_name(); }
+        } else if retired {
+            rt.host.hs.rebind_mvar_name();
         }
         lmvars.insert(j);
         lopen.insert(j);
@@ -1971,8 +1975,12 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(k) });
         rt.host.hs.mvar_name.insert(idx, k);
         rt.host.sync.expr_indices.set(idx, lean_index);
+        let retired = rt.host.hs.retired.contains_key(&NameKey(k));
         let prev = rt.host.hs.mvar_of.insert(NameKey(k), idx);
         rt.host.hs.renamed.push(k, prev, idx, false);
+        if prev.is_some_and(|old| old != idx) || retired {
+            rt.host.hs.rebind_mvar_name();
+        }
         if let Some(prev) = prev {
             let (a, b) = (rt.elab().m.st().mvar(prev), rt.elab().m.st().mvar(idx));
             moved.insert(a, b);

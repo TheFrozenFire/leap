@@ -610,7 +610,7 @@ impl<C: Core> Elab<C> {
             });
             self.end_scopes(None)?;
             self.scope.add_local_attrs(r?);
-            self.m.set_reducibility_scope(self.scope.red_scope.shared());
+            self.scope.sync(&mut self.m);
             return Ok(());
         }
         // `expandNamespacedDeclaration` runs before the command elaborators for a declaration.
@@ -3198,7 +3198,7 @@ impl<C: Core> Elab<C> {
             let layer = self.m.local_entry_layer();
             self.scope_effect(ParserEffect::PopScope(layer));
         }
-        self.m.set_reducibility_scope(self.scope.red_scope.shared());
+        self.scope.sync(&mut self.m);
         Ok(())
     }
 

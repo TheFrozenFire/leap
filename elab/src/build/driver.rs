@@ -540,7 +540,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             let settings = settings.remove(m);
             // The module's key in the user's cache, and the cache's artifact of it.
             let key = cache.as_ref().and_then(|_| {
-                cache_key(&layout, &cx.artifacts, &base, &set_hashes, k, settings.as_deref().map_or("", |raw| raw.get()))
+                cache_key(&layout, &base, &set_hashes, k, settings.as_deref().map_or("", |raw| raw.get()), |j| cx.artifacts.artifact(j))
             });
             let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
                 let entry = cache.lookup(key)?;
@@ -709,6 +709,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     drop(status);
     if recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
         crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
+        super::checkpoint::save_parser_report(&stripe.learned_dir(), m, &cx.ps.report(&cx.e.m.st.names));
     }
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
@@ -937,8 +938,8 @@ impl Reference {
 /// built so far.
 pub(super) struct Cx {
     pub(super) e: crate::elab::Elab<crate::meta::Meta>,
-    ps: crate::parse::parsers::Parsers,
-    parser_boot: Option<(crate::expr::Exprs, crate::env::Env)>,
+    pub(super) ps: crate::parse::parsers::Parsers,
+    pub(super) parser_boot: Option<(crate::expr::Exprs, crate::env::Env)>,
     pub(super) export: crate::parse::state::Export,
     /// Why the kernel did not load, if it did not.
     unloaded: Option<String>,
@@ -954,13 +955,13 @@ pub(super) struct Cx {
 }
 
 /// Module `k`'s key in the user's cache over the set of key `base`: its source, its Lake settings `settings` and its
-/// imports' artifacts, the set's (`set_hashes`) or the build's (`artifacts`); none while an import of the build's has none.
-pub(super) fn cache_key(layout: &Layout, artifacts: &super::artifacts::Artifacts, base: &crate::artifact::Hash,
-    set_hashes: &[crate::artifact::Hash], k: usize, settings: &str) -> Option<crate::artifact::Hash>
+/// imports' artifacts, the set's (`set_hashes`) or the build's (`artifact`); none while an import of the build's has none.
+pub(super) fn cache_key(layout: &Layout, base: &crate::artifact::Hash, set_hashes: &[crate::artifact::Hash], k: usize,
+    settings: &str, mut artifact: impl FnMut(usize) -> Option<crate::artifact::Hash>) -> Option<crate::artifact::Hash>
 {
     let source = std::fs::read(&layout.files[k]).unwrap_or_default();
     let imports: Vec<crate::artifact::Hash> = layout.imports[k].iter()
-        .map(|&(j, _)| if j < layout.deps { Some(set_hashes[j]) } else { artifacts.artifact(j) }).collect::<Option<_>>()?;
+        .map(|&(j, _)| if j < layout.deps { Some(set_hashes[j]) } else { artifact(j) }).collect::<Option<_>>()?;
     Some(super::user_cache::UserCache::key(base, &layout.names[k], &source, settings, &imports))
 }
 
