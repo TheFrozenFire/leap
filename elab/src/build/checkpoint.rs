@@ -377,7 +377,10 @@ impl<'a> Zygote<'a> {
             self.settled[k] = true;
         }
         // The restored terms stay in the file the lanes map; their pages are the page cache's.
-        if installed { self.cx.e.m.st.ex.release_file_pages(); }
+        if installed {
+            self.cx.e.m.st.ex.release_file_pages();
+            crate::elab::lean_meta::note_file_mappings();
+        }
         self.cx.e.m.info.index_namespaces();
         self.absorb_learned();
         self.absorb_parser_reports();
