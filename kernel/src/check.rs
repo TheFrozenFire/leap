@@ -31,6 +31,7 @@ pub fn check_declaration(
         d.unsafe_,
         d.partial,
     );
+    en.limit_recursion(limits.max_rec_depth());
     let r = limits.check(|| check_typed(&mut en, d, value, theorem));
     let (mut t, store) = en.into_parts();
     let r = match r {

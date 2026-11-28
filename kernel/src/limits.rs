@@ -1,5 +1,5 @@
-//! Lean's limits on a declaration check: the heartbeat budget `addDecl` passes (`Core.getMaxHeartbeats`) and its
-//! cancellation token. As stock's kernel calls `check_system` when it infers a type, takes a weak head step or compares
+//! Lean's limits on a declaration check: the heartbeat budget, recursion depth and cancellation token `addDecl` passes.
+//! As stock's kernel calls `check_system` when it infers a type, takes a weak head step or compares
 //! two terms, the engine takes a heartbeat at each type inference, head reduction step and conversion step. Once the
 //! budget is spent or the check is cancelled, every heartbeat fails, and the check of the declaration fails with
 //! `deterministicTimeout` or `interrupted` whatever the engine made of the failures: a limit only rejects.
@@ -23,15 +23,15 @@ thread_local! {
 #[derive(Clone, Copy)]
 enum Exceeded { Heartbeats, Cancelled }
 
-/// Declare with a budget of `heartbeats` for each declaration's check, none with 0 (as Lean's `maxHeartbeats 0`),
+/// Declare with a budget of `heartbeats` and `max_rec_depth` for each declaration's check, none with 0,
 /// cancelled once `cancel` is set (an async-signal-safe store, so a signal handler can set it): the checks of the
 /// definitions, theorems, opaque constants and axioms `f` declares, on whichever thread checks them.
-pub fn with_limits<T>(heartbeats: u64, cancel: &'static AtomicBool, f: impl FnOnce() -> T) -> T {
+pub fn with_limits<T>(heartbeats: u64, max_rec_depth: u32, cancel: &'static AtomicBool, f: impl FnOnce() -> T) -> T {
     struct Restore(Limits);
     impl Drop for Restore {
         fn drop(&mut self) { DECLARING.set(self.0) }
     }
-    let limits = Limits { heartbeats: if heartbeats == 0 { u64::MAX } else { heartbeats }, cancel };
+    let limits = Limits { heartbeats: if heartbeats == 0 { u64::MAX } else { heartbeats }, max_rec_depth, cancel };
     let _restore = Restore(DECLARING.replace(limits));
     f()
 }
@@ -40,20 +40,25 @@ pub fn with_limits<T>(heartbeats: u64, cancel: &'static AtomicBool, f: impl FnOn
 #[derive(Clone, Copy)]
 pub(crate) struct Limits {
     heartbeats: u64,
+    max_rec_depth: u32,
     cancel: &'static AtomicBool,
 }
 
 impl Limits {
-    pub(crate) const NONE: Self = Limits { heartbeats: u64::MAX, cancel: &NEVER };
+    pub(crate) const NONE: Self = Limits { heartbeats: u64::MAX, max_rec_depth: 0, cancel: &NEVER };
 
     /// Those of the declarations this thread declares now.
     pub(crate) fn declaring() -> Self {
         DECLARING.get()
     }
 
+    pub(crate) fn max_rec_depth(self) -> u32 {
+        self.max_rec_depth
+    }
+
     /// None left, for tests of a check that reaches its limit.
     #[cfg(test)]
-    pub(crate) const SPENT: Self = Limits { heartbeats: 0, cancel: &NEVER };
+    pub(crate) const SPENT: Self = Limits { heartbeats: 0, max_rec_depth: 0, cancel: &NEVER };
 
     /// Check a declaration with `check` within these limits: its verdict, or the limit it reached.
     pub(crate) fn check<T>(self, check: impl FnOnce() -> crate::check::Result<T>) -> crate::check::Result<T> {
@@ -74,6 +79,12 @@ impl Limits {
             Some(limit) => Err(exceeded(limit)),
         }
     }
+}
+
+/// The NBE engine's nesting limit for a check. Lean permits sixteen kernel frames per configured
+/// elaborator recursion level; the engine's physical ceiling still bounds its stack use.
+pub(crate) fn recursion_limit(configured: u32, physical: u32) -> u32 {
+    if configured == 0 { physical } else { physical.min(configured.saturating_mul(16)) }
 }
 
 fn exceeded(limit: Exceeded) -> Error {
@@ -137,7 +148,7 @@ mod tests {
         let qt = input.t.app(pf, literal);
         let value = input.t.constant(p, &[]);
         input.flush().unwrap();
-        with_limits(heartbeats, cancel, || input.declare(Declaration::Definition {
+        with_limits(heartbeats, 0, cancel, || input.declare(Declaration::Definition {
             signature: signature(q, qt), value, hints: Hints::Abbrev, safety: Safety::Safe,
         }))?;
         input.flush()
