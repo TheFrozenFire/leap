@@ -342,14 +342,20 @@ fn declaration_indices_survive_partial_and_nested_projections() {
             m.new_mvar(ty, MKind::Natural)
         };
         let outer_hole = hole(&mut elab.m);
+        // The outer hole arrives with its index. The next native hole is undone before projection.
+        rt.host.sync.expr_indices.set(0, 0);
+        rt.host.sync.level_indices.set(0, 0);
+        let saved = elab.m.save();
+        hole(&mut elab.m);
+        elab.m.restore(saved);
         elab.m.enter_depth();
         let holes = [outer_hole, hole(&mut elab.m)];
         let outer = initial(rt, &[holes[1]]).unwrap().into_raw();
-        for index in [1, 0, 1] {
+        for (index, native_id) in [(1, 2), (0, 0), (1, 2)] {
             let caller = rt.host.sync.suspend();
             let ctx = initial(rt, &[holes[index]]).unwrap().into_raw();
             let expr_decl = declaration(ctx);
-            let id = rt.host.hs.lmvar_name[&(index as u32)];
+            let id = rt.host.hs.lmvar_name[&native_id];
             let level_decl = super::super::phm::id_value::<Any>(unsafe { Ref::from_raw(ctor_get(ctx, mctx::LDECLS)).cast() }, unsafe { Ref::from_raw(id).cast() }).unwrap().raw();
             unsafe {
                 assert_eq!(meta_depth(ctx, mctx::DEPTH).unwrap(), 1);

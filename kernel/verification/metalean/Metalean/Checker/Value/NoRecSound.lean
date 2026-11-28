@@ -506,8 +506,7 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
             have hg2 : (ps₂[p.val]?.getD default) = ps₂[p.val]'(by omega) := by
               simp [Array.getElem?_eq_getElem (show p.val < ps₂.size by omega)]
             rw [hg1, hg2] at hp
-            have hpe := KExpr.eq_of_beq hp
-            exact (hdps₁ p).unique (hpe ▸ hdps₂ p)
+            exact (hdps₁ p).unique (hp ▸ hdps₂ p)
           have his' : is₁' = is₂' := by
             funext i
             have hi := hisEq i.val (by omega)
@@ -516,8 +515,7 @@ private theorem noRecConvType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
             have hg2 : (is₂[i.val]?.getD default) = is₂[i.val]'(by omega) := by
               simp [Array.getElem?_eq_getElem (show i.val < is₂.size by omega)]
             rw [hg1, hg2] at hi
-            have hie := KExpr.eq_of_beq hi
-            exact (hdis₁ i).unique (hie ▸ hdis₂ i)
+            exact (hdis₁ i).unique (hi ▸ hdis₂ i)
           rw [hls', hps', his'] at hdef₁
           exact ⟨t₁', t₂', hdt₁, hdt₂, (TypeEqR.ofDefEq hdef₁).trans (TypeEqR.ofDefEq hdef₂).symm⟩
         · -- forallE / forallE
@@ -587,6 +585,31 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       rw [hke] at h
       cases ent with
       | «axiom» nlevels cty =>
+        simp only [Bind.bind] at h
+        by_cases hv : (fls.size == nlevels && checkLevelsValid ℓ fls) = true
+        · simp only [hv, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          simp only [Bool.and_eq_true, beq_iff_eq] at hv
+          obtain ⟨hflsSz, hflsVal⟩ := hv
+          obtain ⟨rls, hdrls⟩ := checkLevelsValid_sound hflsSz hflsVal
+          obtain ⟨_, η, hlu, htyDen⟩ := hkE₀.getConst (show getConstType kE₀ pos = some (nlevels, cty) by simp [getConstType, hke])
+          have hwf := hE₀.constEntryWF η
+          obtain ⟨u, hct0⟩ := hwf.constType (Γ := .nil) (fun j => ⟦rls j⟧)
+          have hct1 : DefeqNoRec E₀ I Γ (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)}))
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) (.sort u) := by
+            have h1 := (Defeq.toNoRec (I := I) hct0).wkClosed (Γ := Γ)
+            simpa [E', snoc_constType_there, Expr.wkClosed] using h1
+          have htyDen' : KExpr.Denotes E' ℓ n ((cty.instSubst fls #[] 0).lift 0 ctx.size)
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) := by
+            rw [hctx.size]
+            have h1 := KExpr.lift0_closed_denotes (n := n) (KExpr.instLevels0_denotes hflsSz hdrls (htyDen.map (E₂ := E') (.step .refl)))
+            simpa [E', snoc_constType_there, Env.Prefix.sigs] using h1
+          exact ⟨.const (.there η) (fun j => ⟦rls j⟧), .const (.there η) (fun j => ⟦rls j⟧), _, u,
+            .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
+            .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
+            htyDen', .constDF hct1 trivial, hct1⟩
+        · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
+      | «theorem» nlevels cty =>
         simp only [Bind.bind] at h
         by_cases hv : (fls.size == nlevels && checkLevelsValid ℓ fls) = true
         · simp only [hv, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
