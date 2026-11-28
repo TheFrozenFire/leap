@@ -2329,6 +2329,13 @@ fn extra_mod_uses_of_dsimp_on_a_recursor_at_a_literal() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dsimp_nat_rec.lean"))]);
 }
 
+/// A `public instance`'s named priority outside a `public section` is expanded under the declaration's own visibility
+/// (`mkDefView` under `isInferredPublic`), so the priority's macro is an exported use.
+#[test]
+fn extra_mod_uses_of_a_public_instance_priority() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_public_instance_priority.lean"))]);
+}
+
 /// A tactic elaborator over a quotation pattern records the `Init.Coe` use stock's expansion of its coercions does.
 #[test]
 fn extra_mod_uses_of_coercions_in_a_tactic() {
