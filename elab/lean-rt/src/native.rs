@@ -227,7 +227,8 @@ struct Module {
 /// table starts with them resolved, so that a run looks up only the slots no earlier run used.
 struct Library {
     path: std::path::PathBuf,
-    modules: usize,
+    /// The number of slots of each of its modules, by position.
+    nslots: Vec<usize>,
     resolved: Vec<Box<[u32]>>,
 }
 
@@ -616,11 +617,9 @@ impl<H: Host> Rt<H> {
             }
         }
         let library = self.native.as_ref().unwrap().libraries.len();
-        let resolved = self.directory_key.as_ref().and_then(|key| {
-            let nslots: Vec<usize> = (0..index.n as usize).map(|i| unsafe { (**index.modules.add(i)).nslots } as usize).collect();
-            read_resolved(&resolved_path(lib, key), &nslots)
-        });
-        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), modules: index.n as usize, resolved: resolved.unwrap_or_default() });
+        let nslots: Vec<usize> = (0..index.n as usize).map(|i| unsafe { (**index.modules.add(i)).nslots } as usize).collect();
+        let resolved = self.directory_key.as_ref().and_then(|key| read_resolved(&resolved_path(lib, key), &nslots));
+        self.native.as_mut().unwrap().libraries.push(Library { path: lib.to_path_buf(), nslots, resolved: resolved.unwrap_or_default() });
         let mut checked_prims = rustc_hash::FxHashSet::default();
         for (d, im, position) in found {
             self.check_prims(d, &mut checked_prims)?;
@@ -842,34 +841,35 @@ impl<H: Host> Rt<H> {
         out
     }
 
-    /// Point every resolved slot at its callee's native code, or at the slot's stub.
     /// Keep the slots this run resolved to imported functions for the next runs under the same function directory, with
-    /// those kept before (see [`Library`]): for each library with a slot resolved anew.
+    /// those kept before (see [`Library`]): for each library with a slot resolved anew, merged into what the file holds
+    /// now (the build's other processes keep theirs too), written only when that gains a slot.
     pub fn save_resolved_slots(&self) {
         let (Some(st), Some(key)) = (self.native.as_ref(), self.directory_key.as_ref()) else { return };
         let imported = self.fns.imported_len() as u64;
-        let mut merged: Vec<Option<Vec<Box<[u32]>>>> = vec![None; st.libraries.len()];
+        // By library: each slot resolved anew, as its module's position, the slot and its function plus one.
+        let mut anew: Vec<Vec<(usize, usize, u32)>> = vec![Vec::new(); st.libraries.len()];
         for m in &st.modules {
-            let table = &m.table;
             let lib = &st.libraries[m.library];
-            let d = unsafe { &*m.desc };
-            let ns = d.nslots as usize;
-            for k in 0..ns {
-                let w = table[SLOT_WORDS * k + 1] & !PRIM_BIT;
+            for k in 0..lib.nslots[m.position] {
+                let w = m.table[SLOT_WORDS * k + 1] & !PRIM_BIT;
                 if w == 0 || w > imported { continue; }
                 let kept = lib.resolved.get(m.position).and_then(|r| r.get(k)).copied().unwrap_or(0);
-                if kept as u64 == w { continue; }
-                let libs = merged[m.library].get_or_insert_with(|| {
-                    if lib.resolved.is_empty() { vec![Box::default(); lib.modules] } else { lib.resolved.clone() }
-                });
-                if libs[m.position].is_empty() { libs[m.position] = vec![0; ns].into_boxed_slice(); }
-                libs[m.position][k] = w as u32;
+                if kept as u64 != w { anew[m.library].push((m.position, k, w as u32)); }
             }
         }
-        for (lib, resolved) in st.libraries.iter().zip(merged) {
-            let Some(resolved) = resolved else { continue };
-            let payload = bincode::serialize(&resolved).expect("encode resolved slots");
+        for (lib, anew) in st.libraries.iter().zip(anew) {
+            if anew.is_empty() { continue; }
             let path = resolved_path(&lib.path, key);
+            let mut resolved = read_resolved(&path, &lib.nslots).unwrap_or_else(|| vec![Box::default(); lib.nslots.len()]);
+            let mut gained = false;
+            for (position, k, w) in anew {
+                let r = &mut resolved[position];
+                if r.is_empty() { *r = vec![0; lib.nslots[position]].into_boxed_slice(); }
+                if r[k] != w { r[k] = w; gained = true; }
+            }
+            if !gained { continue; }
+            let payload = bincode::serialize(&resolved).expect("encode resolved slots");
             let tmp = path.with_extension(format!("tmp{}", std::process::id()));
             let mut bytes = blake3::hash(&payload).as_bytes().to_vec();
             bytes.extend(payload);
@@ -877,6 +877,7 @@ impl<H: Host> Rt<H> {
         }
     }
 
+    /// Point every resolved slot at its callee's native code, or at the slot's stub.
     pub(crate) fn link_native(&mut self) {
         let Some(st) = self.native.as_mut() else { return };
         for m in &mut st.modules {
