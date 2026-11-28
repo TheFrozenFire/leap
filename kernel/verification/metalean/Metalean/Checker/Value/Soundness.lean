@@ -4276,7 +4276,7 @@ private theorem getDefInfo_unfold_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ} {�
       | some entry =>
         rw [hget] at hinfo
         cases entry with
-        | «axiom» _ _ | «opaque» _ _ | «inductive» _ | quot _ => cases hinfo
+        | «axiom» _ _ | «theorem» _ _ | «opaque» _ _ | «inductive» _ | quot _ => cases hinfo
         | «def» nlevels ty' val' height' =>
           simp only [Option.some.injEq, Prod.mk.injEq] at hinfo
           obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := hinfo

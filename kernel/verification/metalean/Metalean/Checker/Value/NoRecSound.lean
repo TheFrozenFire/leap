@@ -609,6 +609,31 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
             htyDen', .constDF hct1 trivial, hct1⟩
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
+      | «theorem» nlevels cty =>
+        simp only [Bind.bind] at h
+        by_cases hv : (fls.size == nlevels && checkLevelsValid ℓ fls) = true
+        · simp only [hv, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          simp only [Bool.and_eq_true, beq_iff_eq] at hv
+          obtain ⟨hflsSz, hflsVal⟩ := hv
+          obtain ⟨rls, hdrls⟩ := checkLevelsValid_sound hflsSz hflsVal
+          obtain ⟨_, η, hlu, htyDen⟩ := hkE₀.getConst (show getConstType kE₀ pos = some (nlevels, cty) by simp [getConstType, hke])
+          have hwf := hE₀.constEntryWF η
+          obtain ⟨u, hct0⟩ := hwf.constType (Γ := .nil) (fun j => ⟦rls j⟧)
+          have hct1 : DefeqNoRec E₀ I Γ (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)}))
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) (.sort u) := by
+            have h1 := (Defeq.toNoRec (I := I) hct0).wkClosed (Γ := Γ)
+            simpa [E', snoc_constType_there, Expr.wkClosed] using h1
+          have htyDen' : KExpr.Denotes E' ℓ n ((cty.instSubst fls #[] 0).lift 0 ctx.size)
+              (Expr.wkClosed ((E'.get (.there η)).constType{fun j => (⟦rls j⟧ : Level ℓ)})) := by
+            rw [hctx.size]
+            have h1 := KExpr.lift0_closed_denotes (n := n) (KExpr.instLevels0_denotes hflsSz hdrls (htyDen.map (E₂ := E') (.step .refl)))
+            simpa [E', snoc_constType_there, Env.Prefix.sigs] using h1
+          exact ⟨.const (.there η) (fun j => ⟦rls j⟧), .const (.there η) (fun j => ⟦rls j⟧), _, u,
+            .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
+            .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
+            htyDen', .constDF hct1 trivial, hct1⟩
+        · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | «opaque» nlevels cty =>
         simp only [Bind.bind] at h
         by_cases hv : (fls.size == nlevels && checkLevelsValid ℓ fls) = true

@@ -69,6 +69,7 @@ def getDefInfo (kE : KEnv) : Val → Option (Nat × Array FLevel × KExpr × Nat
 def getConstType (kE : KEnv) (pos : Nat) : Option (Nat × KExpr) :=
   match kE[pos]? with
   | some (.axiom nlevels ty) => some (nlevels, ty)
+  | some (.theorem nlevels ty) => some (nlevels, ty)
   | some (.opaque nlevels ty) => some (nlevels, ty)
   | some (.def nlevels ty _ _) => some (nlevels, ty)
   | _ => none

@@ -195,6 +195,13 @@ theorem KEntry.Denotes.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env �
     have hct : (E₂.get (η.map pre.sigs)).constType = (E₁.get η).constType.map pre.sigs := by
       rw [hget]; cases E₁.get η; rfl
     exact .axiom (Env.lookup_map pre hlu) (hct ▸ ht.map pre)
+  | @«theorem» _ _ η hlu ht hprop =>
+    have hget := Env.get_map pre η
+    have hct : (E₂.get (η.map pre.sigs)).constType = (E₁.get η).constType.map pre.sigs := by
+      rw [hget]; cases E₁.get η; rfl
+    have hprop' : E₂[.nil] ⊢ (E₂.get (η.map pre.sigs)).constType : .sort .zero := by
+      rw [hct]; exact Defeq.map pre hprop
+    exact .theorem (Env.lookup_map pre hlu) (hct ▸ ht.map pre) hprop'
   | @«opaque» _ _ η hlu ht =>
     have hget := Env.get_map pre η
     have hct : (E₂.get (η.map pre.sigs)).constType = (E₁.get η).constType.map pre.sigs := by
@@ -905,6 +912,9 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
     | .const pos fls =>
       match kE₀[pos]? with
       | some (.axiom nlevels ty) => do
+        guard (fls.size == nlevels && checkLevelsValid ℓ fls)
+        pure (.const pos fls, (ty.instSubst fls #[] 0).lift 0 ctx.size)
+      | some (.theorem nlevels ty) => do
         guard (fls.size == nlevels && checkLevelsValid ℓ fls)
         pure (.const pos fls, (ty.instSubst fls #[] 0).lift 0 ctx.size)
       | some (.opaque nlevels ty) => do
