@@ -5530,7 +5530,7 @@ pub(super) fn est_value<C: Core>(rt: &mut Rt<H<C>>, out: O, what: &str) -> R<O> 
 /// The trap of `IO.Error` `e` (owned), which building `what` threw.
 pub(super) fn io_error_trap<C: Core, T>(rt: &mut Rt<H<C>>, e: O, what: &str) -> R<T> {
     let s = rt.call(rt.host.fns.io_error_to_string, &[e as u64])? as O;
-    let m = format!("building {what} failed: {}", str_ref(s));
+    let m = format!("building {what} failed: {}", unsafe { str_ref(s) });
     dec(s);
     trap(m)
 }
