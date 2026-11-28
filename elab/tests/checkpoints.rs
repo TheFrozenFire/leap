@@ -1761,6 +1761,13 @@ fn congr_simp_result_dependencies_use_the_unreduced_type() {
     check_project(&[("CompPoly", include_str!("fixtures/congr_simp_result_type_unreduced.lean"))]);
 }
 
+/// A `@[congr]` hypothesis proved by a proof-free simp step is `Iff.of_eq rfl` at the simplified side, which rejects
+/// the congruence theorem when the step unfolded a non-reducible definition.
+#[test]
+fn congr_hypothesis_iff_of_eq_takes_the_proof_sides() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_congr_hypothesis_unfold_rfl.lean"))]);
+}
+
 /// A `simp` argument that fails to elaborate is dropped with the messages its elaboration logged.
 #[test]
 fn failed_simp_argument_drops_its_messages() {
