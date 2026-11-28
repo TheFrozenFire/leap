@@ -28,7 +28,7 @@ shard() {
   local name=$1 t=$SECONDS status=0
   shift
   REMOTE_TYPE=xlarge bench/remote/remote-run "$@" > "$out/$name.log" 2>&1 || status=$?
-  echo "$name $status $((SECONDS - t))" >> "$out/shards.txt"
+  echo "$name $status $((SECONDS - t)) $(grep -q '^remote: resuming .*, stopped while idle$' "$out/$name.log" && echo cold || echo warm)" >> "$out/shards.txt"
 }
 : > "$out/shards.txt"
 shard mathlib bench/gate/shard-mathlib.sh "$out/mathlib" bench/gate/mathlib-all.txt &
