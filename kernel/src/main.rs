@@ -42,19 +42,19 @@ fn main() {
         .name("commit".into())
         .stack_size(parse::STACK_BYTES)
         .spawn(move || {
-            let mut input = parse::Input::new(threads);
+            let input = parse::Input::new(threads);
             // The export's size, when standard input is a file.
             let size = std::fs::metadata("/dev/stdin")
                 .ok()
                 .filter(|m| m.is_file())
                 .map(|m| m.len());
-            let r = input.read(std::io::stdin(), size);
+            let (r, count) = input.read_and_check(std::io::stdin(), size);
             let status = verified_driver::status(r.as_ref().err());
             match r {
                 Ok(()) => {
                     eprintln!(
                         "checked {} declaration groups ({} threads configured)",
-                        input.count, threads
+                        count, threads
                     );
                 }
                 Err(e) => {

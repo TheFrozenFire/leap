@@ -91,6 +91,16 @@ impl Const {
             _ => 0,
         }
     }
+
+    /// The axiom view of a declaration whose value is hidden by `Lean.addDeclCore`.
+    pub(crate) fn exported_axiom(&self) -> Self {
+        let unsafe_ = match self.kind {
+            Kind::Thm { .. } => false,
+            Kind::Def { partial, .. } => self.unsafe_ || partial,
+            _ => self.unsafe_,
+        };
+        Self { name: self.name, lparams: self.lparams.clone(), ty: self.ty, kind: Kind::Axiom, unsafe_ }
+    }
 }
 
 /// Terms, levels and names, shared by the whole elaborator.

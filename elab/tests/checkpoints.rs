@@ -1032,6 +1032,41 @@ fn lanes_build_each_module_once() {
     }
 }
 
+/// Lanes resuming from a checkpoint store build again, once each, a module whose checkpoint is not this build's (its
+/// artifact is another build's) and its importer, whose manifest names that artifact, and restore the rest.
+#[test]
+fn lanes_rebuild_a_stale_checkpoint_once() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/lanes_split_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/lanes_split_b.lean")),
+        ("CompPoly", include_str!("fixtures/checkpoint_duplicate_importer.lean")),
+    ]);
+    let checkpoints = project.0.join("checkpoints");
+    let vars = [("LEAP_BUILD_LANES", "2".into()), ("LEAP_BUILD_CHECKPOINTS", checkpoints.clone())];
+    let first = project.0.join("first");
+    run_build(&project, &first, "CompPoly", &vars);
+    // The checkpoint of `Bias` names `LawfulBEq`'s artifact, as a store of a build of other inputs would have it.
+    let rows: Vec<(std::path::PathBuf, serde_json::Value)> = std::fs::read_dir(&checkpoints).unwrap().flatten()
+        .filter(|e| e.file_name().to_string_lossy().chars().all(|c| c.is_ascii_digit()))
+        .map(|e| { let path = e.path().join("status.json"); let row = serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap(); (path, row) })
+        .collect();
+    let row = |m: &str| rows.iter().find(|(_, r)| r["module"] == m).unwrap_or_else(|| panic!("{m}: {rows:?}")).clone();
+    let (bias_path, mut bias) = row("CompPoly.Data.Bytes.Bias");
+    let own = bias["artifact"].clone();
+    bias["artifact"] = row("CompPoly.Data.Classes.LawfulBEq").1["artifact"].clone();
+    std::fs::write(&bias_path, format!("{bias}\n")).unwrap();
+    let second = project.0.join("second");
+    let stderr = run_build(&project, &second, "CompPoly", &vars);
+    let built_lines: Vec<&str> = stderr.lines().filter(|l| l.contains("file build: ")).collect();
+    assert_eq!(built_lines.len(), 2, "{stderr}");
+    assert_eq!(stderr.lines().filter(|l| l.contains("withdrew 2 checkpoints")).count(), 1, "{stderr}");
+    let mut built = statuses(&second, &stderr);
+    built.sort();
+    assert_eq!(built, ["CompPoly", "CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"]);
+    let republished: serde_json::Value = serde_json::from_str(&std::fs::read_to_string(&bias_path).unwrap()).unwrap();
+    assert_eq!(republished["artifact"], own, "{stderr}");
+}
+
 /// A lane that crashes in a module, after building another, replays without it: the module fails, and the build's
 /// trace still has a unit for everything a unit waits on, the crashed lane's earlier module, the crashed module and the
 /// importer it blocks included.
@@ -2199,6 +2234,44 @@ fn extra_mod_uses_of_ext_iff_scripts() {
 #[test]
 fn extra_mod_uses_of_unfold_equations() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_unfold_eq_def.lean"))]);
+}
+
+/// A declaration that two imports realized independently is a use of the first of them in the importer's import order,
+/// whichever the build installed first.
+#[test]
+fn extra_mod_uses_of_a_twice_realized_declaration() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_realized_twice_a.lean"))]);
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_realized_twice_b.lean"))]);
+}
+
+/// A simp theorem that matched and whose rewrite simp then rejected for unassigned metavariables counts as used: its
+/// module is a dependency (`tryTheoremCore` records it before the rejection).
+#[test]
+fn extra_mod_uses_of_a_rejected_simp_rewrite() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/simp_rejected_rewrite_box.lean")),
+        ("CompPoly", include_str!("fixtures/simp_rejected_rewrite_use.lean")),
+    ]);
+}
+
+/// A macro that macro code expands through `expandMacro?` (`low`, inside `eval_prio`) is recorded with the macro that
+/// ran it, as `liftMacroM` records `expandedMacroDecls`.
+#[test]
+fn extra_mod_uses_of_a_nested_macro() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_nested_macro.lean"))]);
+}
+
+/// A tactic elaborator over a quotation pattern records the `Init.Coe` use stock's expansion of its coercions does.
+#[test]
+fn extra_mod_uses_of_coercions_in_a_tactic() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/extra_mod_uses_coe_fcongr.lean"))]);
+}
+
+/// A hypothesis whose statement applies a `let`-bound predicate rewrites the predicate's occurrences to `True`, with or
+/// without a `let` variable among the arguments to unfold.
+#[test]
+fn simp_uses_a_let_predicate_hypothesis() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_let_predicate_hypothesis.lean"))]);
 }
 
 /// A `simp` run's callbacks into Lean code rebuild its simp sets without recording their extensions.

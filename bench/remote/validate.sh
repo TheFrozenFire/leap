@@ -127,9 +127,10 @@ lane() {
     # One build, the measured one (the measure profile, without profile-guided passes), for every part: the binary the
     # performance parts measure is the one the others run.
     if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --profile measure -q --target-dir target/performance && (cd lean-meta && lake build -q) && ./native.sh target/performance/measure/leap-elab" > "$out/build.log" 2>&1; then
-      vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/leap-elab" "$id:$tree/elab/target/performance/measure/native" "$products/"
-      # The parts run the elaborator at target/release (validate-part.sh), as the other lane's VM gets it.
-      vm_ssh "$id" "mkdir -p $tree/elab/target/release && cp -a $tree/elab/target/performance/measure/leap-elab $tree/elab/target/performance/measure/native $tree/elab/target/release/"
+      vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/leap-elab" "$id:$tree/elab/target/performance/measure/leap-launch" "$id:$tree/elab/target/performance/measure/native" "$products/"
+      # The parts run the elaborator at target/release (validate-part.sh), as the other lane's VM gets it, with the
+      # launcher its leap build writes program executables from (the leap-build part).
+      vm_ssh "$id" "mkdir -p $tree/elab/target/release && cp -a $tree/elab/target/performance/measure/leap-elab $tree/elab/target/performance/measure/leap-launch $tree/elab/target/performance/measure/native $tree/elab/target/release/"
       vm_rsync "$id" -a "$id:$tree/elab/lean-meta/.lake" "$products/"
       cp -a "$products/leap-elab" "$products/leap-elab-perf"
       cp -a "$products/native" "$products/native-perf"
@@ -142,7 +143,7 @@ lane() {
     until [ -e "$products/built" ] || [ -e "$products/failed" ]; do sleep 5; done
     [ -e "$products/built" ] || return 0
     vm_ssh "$id" "mkdir -p $tree/elab/target/release"
-    vm_rsync "$id" -a "$products/leap-elab" "$products/native" "$id:$tree/elab/target/release/"
+    vm_rsync "$id" -a "$products/leap-elab" "$products/leap-launch" "$products/native" "$id:$tree/elab/target/release/"
     vm_rsync "$id" -a --delete "$products/.lake" "$id:$tree/elab/lean-meta/"
   fi
   [ -e "$products/built" ] || return 0
@@ -166,6 +167,12 @@ lane() {
       echo "$part $cpu, $vtype" >> "$out/cpus.txt"
       [ "$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")" = "$oom" ] || why="ran out of memory${why:+, $why}"
       [ "$part" = "${part#perf-}" ] || [ -s "$products/leap-elab-perf" ] || why="release build failed"
+      # A project's file build reaches the host as it completes (its statuses; the rest with the lane's results below),
+      # before complete.txt names it, so that the end-to-end board (closure-board.py) takes it whatever the other parts do.
+      if [ -z "$why" ] && [[ $part = files-* ]]; then
+        mkdir -p "$out/files/${part#files-}"
+        vm_rsync "$id" -a "$id:$out/files/${part#files-}/status.jsonl" "$out/files/${part#files-}/" || why="its statuses did not copy back"
+      fi
       [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
       if [ -n "$why" ]; then
         # Its partial results never reach the board; on its first try it runs again on a VM of its own.
@@ -199,6 +206,12 @@ lane() {
     done
   fi
   native_objects_put "$id" /home/agent/validate/.native-marker
+  # The lane's VM goes before its reruns lease theirs: each takes a validation VM other than this one, and a lane that
+  # held its own meanwhile would wait on another lane's reruns, which wait on it.
+  vm_release "$id"
+  exec {LEASE_FD}>&-
+  lease_key_release
+  trap - EXIT
   # Incomplete parts, each again on a VM of its own.
   for rerun in $(cat "$products/rerun-$i" 2>/dev/null); do
     (REMOTE_LOST=$id lane "rerun-$rerun" "$rerun") &

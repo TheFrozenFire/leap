@@ -20,7 +20,7 @@ impl Entry {
         match self.exported {
             Exported::AsIs => Some(&self.constant),
             Exported::Axiom => Some(self.axiom.get_or_init(|| {
-                Box::new(Const { kind: Kind::Axiom, ..self.constant.clone() })
+                Box::new(self.constant.exported_axiom())
             })),
             Exported::Absent => None,
         }

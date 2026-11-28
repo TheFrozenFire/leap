@@ -2833,8 +2833,6 @@ impl<C: Core> Elab<C> {
         for a in extra_args {
             r = self.congr_fun_res(r, a)?;
         }
-        // `tryTheoremCore`'s `recordSimpTheorem` of the theorem it rewrote with.
-        self.record_simp_theorem(ctx, label.origin.clone());
         Ok(Some(r))
     }
 
@@ -2954,6 +2952,9 @@ impl<C: Core> Elab<C> {
             // `Simp.tryTheoremCore`: a theorem's `binderNameHint`s resolved in its instance.
             let hint = me.m.n("binderNameHint");
             let rhs = if me.mentions_any(ty, &[hint]) { me.resolve_binder_name_hint(rhs) } else { rhs };
+            // `tryTheoremCore.go`'s `recordSimpTheorem`: the theorem counts as used once it matched, before the caller
+            // rejects a result with unassigned metavariables (a rule matched by proof irrelevance, say).
+            me.record_simp_theorem(ctx, label.origin.clone());
             if me.m.has_assignable_mvar(rhs) {
                 if traces.rewrite {
                     me.trace_simp_theorem(label, perm, REWRITE_TRACE, vec![TracePart::Text(", resulting expression has unassigned metavariables")])?;
@@ -4653,7 +4654,13 @@ impl<C: Core> Elab<C> {
             return self.mk_simp_theorems_from_const(c, post, inv, prio);
         }
         let mut out = Vec::new();
-        for (p, _) in self.preprocess(h, inv, false)? {
+        // `withConfigWithKey config`: the statements come from `ctx`'s index configuration, which unfolds a let-variable
+        // only with `zetaDelta` or when the arguments name it, so that a hypothesis `p x` about a let-bound `p` rewrites
+        // the occurrences of `p x`.
+        let delta = self.m.enter_zeta_delta(ctx.cfg.zeta_delta, ctx.index_zeta_set.clone());
+        let preprocessed = self.preprocess(h, inv, false);
+        self.m.exit_zeta_delta(delta);
+        for (p, _) in preprocessed? {
             let Some((keys, perm)) = self.thm_keys(p, ctx.cfg, ctx.index_zeta_set.clone())? else { continue };
             // `mkSimpTheoremFromExpr` indexes a proof term with `noIndexAtArgs`.
             let keys = no_index_at_args(&keys);

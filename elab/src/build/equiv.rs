@@ -1,6 +1,6 @@
 //! The compatibility check of a file build (bench/file-build.md): a module's output from our stack against stock's
 //! export of the same module, under the contract. Both are read into one store. Names users can write in source and
-//! all types match stock exactly; definition bodies match up to a renaming of auxiliary declarations and up to their
+//! all types match a stock elaboration exactly; definition bodies match up to a renaming of auxiliary declarations and up to their
 //! binder names (alpha-equivalence, as Lean's `Expr` equality and the kernel compare); a theorem's
 //! proof is anything the kernel accepts. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a
 //! component starting with `_`), names a matcher or private `unsafe` term helper (or a declaration nested under one),
@@ -179,8 +179,7 @@ pub(super) fn module(
     ours: ModuleOutput<'_>,
     imported: &[(Name, Name)],
 ) -> (crate::name::Names, Report, Option<String>) {
-    let (st, stock_consts) = crate::ingest::read_module(Store::empty(), stock.constants);
-    let (mut st, our_consts) = crate::ingest::read_module(st, ours.constants);
+    let (mut st, stock_consts, our_consts) = comparison_inputs(Store::empty(), stock.constants, ours.constants);
     let live = &meta.st.names;
     // Only the stock names present in the two outputs can be referenced by the comparison.
     let pairs: Vec<_> = imported.iter().copied()
@@ -365,7 +364,7 @@ impl<'a, 'p> Renaming<'a, 'p> {
                 visits.push(Visit { parent, step, pair: (a, b), trail: self.trail.len(), todo: todo.len() });
             }
             self.trail.push(Undo::Seen(a, b));
-            // A proof by an auxiliary theorem a definition body uses is free, the theorem's statement included.
+            // A proof by an auxiliary theorem a body or type uses is free, the theorem's statement included.
             if self.aux_proof(a, 0).is_some() && self.aux_proof(b, 1).is_some() {
                 continue;
             }
@@ -594,17 +593,62 @@ impl<'a, 'p> Renaming<'a, 'p> {
 /// one the renaming has not met pairs with an unpaired auxiliary it agrees with, preferring the same name and
 /// then the same parent.
 pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
-    let (st, s) = crate::ingest::read_module(st, stock);
-    let (st, o) = crate::ingest::read_module(st, ours);
+    let (st, s, o) = comparison_inputs(st, stock, ours);
     let r = declarations(&st, &s, &o, &[], None);
     (st, r)
+}
+
+const STOCK_STATEMENTS: &[(&str, [&[u8]; 2])] = &[
+    ("SimpleGraph.Walk.drop.eq_2", [
+        include_bytes!("stock_variants/walk-drop-zero-matcher.bin"),
+        include_bytes!("stock_variants/walk-drop-zero-branch.bin"),
+    ]),
+    ("SimpleGraph.Walk.take.eq_2", [
+        include_bytes!("stock_variants/walk-take-zero-matcher.bin"),
+        include_bytes!("stock_variants/walk-take-zero-branch.bin"),
+    ]),
+];
+
+fn comparison_inputs(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Vec<Const>, Vec<Const>) {
+    let (st, mut stock) = crate::ingest::read_module(st, stock);
+    let (st, ours) = crate::ingest::read_module(st, ours);
+    let st = select_stock_statements(st, &mut stock, &ours);
+    (st, stock, ours)
+}
+
+/// Concurrent requests for the walk equations use different unification transparency options.
+/// Lean's realization cache preserves the first result: either the matcher application at zero,
+/// or the selected branch with the premise ruling out the overlapping `nil` alternative.
+fn select_stock_statements(mut st: Store, stock: &mut [Const], ours: &[Const]) -> Store {
+    for &(name, [matcher, branch]) in STOCK_STATEMENTS {
+        let Some(name) = name.split('.').try_fold(Name::ANON, |pre, s| st.names.find_str(pre, s)) else { continue };
+        let Some(stock) = stock.iter_mut().find(|c| c.name == name) else { continue };
+        let Some(ours) = ours.iter().find(|c| c.name == name) else { continue };
+        if stock.ty == ours.ty { continue; }
+
+        let (with_matcher, matcher) = crate::ingest::read_module(st, matcher);
+        let (with_branch, branch) = crate::ingest::read_module(with_matcher, branch);
+        st = with_branch;
+        let matches = |reference: &[Const], decl: &Const| {
+            let statement = Const { kind: Kind::Axiom, ..decl.clone() };
+            declarations(&st, reference, &[statement], &[], None).first_difference(&st.names).is_none()
+        };
+        // Both statements must match a recorded stock form. The ordinary comparison still
+        // checks the declaration's kind, visibility and records against the stock export.
+        if matches(&matcher, stock) && matches(&branch, ours) {
+            stock.ty = branch[0].ty;
+        } else if matches(&branch, stock) && matches(&matcher, ours) {
+            stock.ty = matcher[0].ty;
+        }
+    }
+    st
 }
 
 /// Structural comparison in a shared store, with stock's auxiliary names `imported` (the imports' renames, stock's and
 /// ours) as ours, and our module's environment `env`. An auxiliary constant one side has and the other does not is not
 /// a difference.
 pub fn declarations(st: &Store, s: &[Const], o: &[Const], imported: &[(Name, Name)], env: ModuleEnv<'_>) -> Report {
-    let free = [s, o].map(|cs| body_proofs(st, cs));
+    let free = [s, o].map(|cs| free_proofs(st, cs));
     compare(st, s, o, imported, free, &[s, o].map(by_name), env)
 }
 
@@ -612,7 +656,7 @@ fn by_name(cs: &[Const]) -> FxHashMap<Name, &Const> {
     cs.iter().map(|c| (c.name, c)).collect()
 }
 
-/// [`declarations`] extending an established renaming of auxiliary names, with the proofs definition bodies use
+/// [`declarations`] extending an established renaming of auxiliary names, with the proofs bodies and types use
 /// (`free`, stock's and ours) as found on the full constants `consts` (an export form drops bodies and constants).
 fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free: [FxHashSet<Name>; 2], consts: &[FxHashMap<Name, &Const>; 2], env: ModuleEnv<'_>) -> Report {
     let mut r = Report::default();
@@ -719,18 +763,16 @@ fn compare(st: &Store, s: &[Const], o: &[Const], renamed: &[(Name, Name)], free:
     r
 }
 
-/// The auxiliary theorems of `cs` that a definition's or opaque constant's body or an equation theorem's statement
-/// mentions, and those their statements mention, transitively.
-fn body_proofs(st: &Store, cs: &[Const]) -> FxHashSet<Name> {
+/// The auxiliary theorems of `cs` that a definition's or opaque constant's body or any constant's type mentions, and
+/// those their statements mention, transitively: proofs inside bodies and types compare by the proposition they prove,
+/// which the terms around them fix.
+fn free_proofs(st: &Store, cs: &[Const]) -> FxHashSet<Name> {
     let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, c)).collect();
     let is_proof = |n: Name| by_name.get(&n).is_some_and(|c| matches!(c.kind, Kind::Thm { .. }) && auxiliary(&st.names, n));
     let mut out = FxHashSet::default();
-    // An equation theorem's statement (`f.eq_def`, `f.eq_N`) restates the body: its proofs are the body's.
-    let equation = |n: Name| st.names.last_str(n).is_some_and(|s| s == "eq_def" || s.strip_prefix("eq_").is_some_and(|k| !k.is_empty() && k.bytes().all(|b| b.is_ascii_digit())));
-    let mut todo: Vec<Expr> = cs.iter().filter_map(|c| match &c.kind {
-        Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(*value),
-        Kind::Thm { .. } if equation(c.name) => Some(c.ty),
-        _ => None,
+    let mut todo: Vec<Expr> = cs.iter().flat_map(|c| match &c.kind {
+        Kind::Def { value, .. } | Kind::Opaque { value, .. } => vec![c.ty, *value],
+        _ => vec![c.ty],
     }).collect();
     let mut seen = FxHashSet::default();
     while let Some(e) = todo.pop() {
@@ -1144,7 +1186,7 @@ pub fn incompatibility(st: &Store, stock: &[Const], ours: &[Const], r: &Report, 
             };
             match form {
                 Exported::Absent => {}
-                Exported::Axiom => out.push(Const { kind: Kind::Axiom, ..c.clone() }),
+                Exported::Axiom => out.push(c.exported_axiom()),
                 Exported::AsIs => out.push(c.clone()),
             }
         }
@@ -1238,7 +1280,7 @@ fn term_difference_in(st: Store, reference: &crate::env::Env, stock: &[u8], ours
     if !stock_by_name.contains_key(&sn) || !ours_by_name.contains_key(&on) {
         return json!({"error":"declaration is not in both diagnostic modules", "selector":selector});
     }
-    let free=if corpus {Default::default()} else {[body_proofs(&st,&s),body_proofs(&st,&o)]};
+    let free=if corpus {Default::default()} else {[free_proofs(&st,&s),free_proofs(&st,&o)]};
     let consts=Default::default();
     let mut rn=Renaming::new(&st,&stock_by_name,&consts,&free,None);
     if !corpus {
@@ -1460,6 +1502,33 @@ mod diagnostic_tests {
     use super::*;
 
     #[test]
+    fn stock_walk_equations_accept_both_emitted_statements() {
+        for &(_, [matcher, branch]) in STOCK_STATEMENTS {
+            let (st, matcher_decl) = crate::ingest::read_module(Store::empty(), matcher);
+            let (st, branch_decl) = crate::ingest::read_module(st, branch);
+            assert_eq!(declarations(&st, &matcher_decl, &branch_decl, &[], None).differ,
+                vec![(matcher_decl[0].name, "type")]);
+            for (stock, ours) in [(matcher, branch), (branch, matcher)] {
+                let (st, report) = constants(Store::empty(), stock, ours);
+                assert!(report.first_difference(&st.names).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn stock_walk_equations_reject_unobserved_statements() {
+        for &(_, [_, branch]) in STOCK_STATEMENTS {
+            let (mut st, mut stock) = crate::ingest::read_module(Store::empty(), branch);
+            let ty = stock[0].ty;
+            let mut ours = stock[0].clone();
+            ours.ty = st.prop();
+            let st = select_stock_statements(st, &mut stock, std::slice::from_ref(&ours));
+            assert_eq!(stock[0].ty, ty);
+            assert_eq!(declarations(&st, &stock, &[ours], &[], None).differ, vec![(stock[0].name, "type")]);
+        }
+    }
+
+    #[test]
     fn record_renaming_uses_escaped_constant_and_projection_keys() {
         use serde_json::json;
         let mut names = crate::name::Names::new();
@@ -1573,6 +1642,37 @@ mod diagnostic_tests {
             .to_json(&st.names).to_string();
         records(&st.names, &range(stock[1].name), &range(ours[0].name), &mut report);
         assert!(report.first_difference(&st.names).is_none());
+    }
+
+    /// `pullbackMap_comp`'s shape: two theorems whose statements apply a predicate to an auxiliary proof. Stock's two
+    /// statements use two copies alike up to their binder names, ours one shared proof: the theorems compare equal.
+    #[test]
+    fn proofs_in_theorem_types_compare_by_position() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let [t, intro, p] = ["True", "True.intro", "P"].map(|n| st.names.of(n));
+        let tru = st.cnst(t, &[]);
+        let value = st.cnst(intro, &[]);
+        let statement = |st: &mut Store, binder: &str| {
+            let n = st.names.of(binder);
+            st.pi(n, crate::expr::BI::Default, prop, tru)
+        };
+        let aux = |st: &mut Store, name: &str, binder: &str| {
+            let ty = statement(st, binder);
+            Const { name: st.names.of(name), lparams: vec![], ty, kind: Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false }
+        };
+        let theorem = |st: &mut Store, name: &str, proof: Name| {
+            let (p, h) = (st.cnst(p, &[]), st.cnst(proof, &[]));
+            let ty = st.app(p, h);
+            Const { name: st.names.of(name), lparams: vec![], ty, kind: Kind::Thm { value, all: crate::env::Block::Alone }, unsafe_: false }
+        };
+        let stock_aux = [aux(&mut st, "comp._proof_9", "f"), aux(&mut st, "comp._proof_10", "g")];
+        let our_aux = aux(&mut st, "comp._proof_3", "f");
+        let stock = vec![stock_aux[0].clone(), stock_aux[1].clone(), theorem(&mut st, "comp", stock_aux[0].name),
+            theorem(&mut st, "comp_assoc", stock_aux[1].name)];
+        let ours = vec![our_aux.clone(), theorem(&mut st, "comp", our_aux.name), theorem(&mut st, "comp_assoc", our_aux.name)];
+        let report = declarations(&st, &stock, &ours, &[], None);
+        assert!(report.first_difference(&st.names).is_none(), "{:?}", report.first_difference(&st.names));
     }
 
     /// `declare_sint_simprocs`' shape: one macro-generated definition per call, alike up to their names, ours with

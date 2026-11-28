@@ -368,7 +368,7 @@ impl<C: Core> Elab<C> {
             self.mark_meta(aux);
         }
         self.compile_published(&[aux])?;
-        self.equation_views.enable(aux, &self.m.info().red);
+        self.enable_realizations(aux);
         // The instance command (`mkInstanceCmdWith`): `instance inst {a}… [Inhabited a]… : Inhabited (@T a…) :=
         // ⟨aux⟩`.
         let mut binders = Vec::new();

@@ -2224,6 +2224,8 @@ impl<C: Core> Elab<C> {
             let prev = self.m.info_mut().red.insert(d.name, r);
             self.note_aux_registration(super::decl::AuxRestore::Red(d.name, prev));
         }
+        // `addMatcher`'s `enableRealizationsForConst`, a splitter's too.
+        self.enable_realizations(d.name);
         if self.m.opts().bootstrap_gen_matcher_code {
             self.queue_realization_compile(vec![d.name], super::CompileErrors::Report, for_const);
         }
@@ -2240,6 +2242,8 @@ impl<C: Core> Elab<C> {
         self.module_matchers.push(ModuleMatcher { name, key: Some((value, compile)) });
         self.add_aux_decl(d, Some(mi), red)?;
         self.fork_on_add(kind, true);
+        // `addMatcher`'s `enableRealizationsForConst`.
+        self.enable_realizations(name);
         if self.m.opts().bootstrap_gen_matcher_code {
             self.compile_later(&[name]);
         }

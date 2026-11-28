@@ -349,7 +349,9 @@ impl<C: Core> Elab<C> {
             return Err(Ex::Error(self.message_with_const("invalid {...} notation, constructor for `", sname, "` is marked as private")));
         }
         let (flat, cty, lps) = self.flat_constructor(ctor, |c| (c.name, c.ty, c.lparams.clone()))?;
-        let us: Vec<Level> = lps.iter().map(|_| self.m.new_lmvar()).collect();
+        // `mkFreshLevelMVars`: the last universe parameter gets the first metavariable, which decides how
+        // `Level.normalize` orders the metavariables in a `max` the constructor's levels reach.
+        let us = self.fresh_levels(lps.len());
         let mut t = self.m.st().instantiate_lparams(cty, &lps, &us);
         let mut params = Vec::with_capacity(nparams as usize);
         let mut insts = Vec::new();

@@ -295,8 +295,7 @@ impl<C: Core> Elab<C> {
         let Some(cases_on) = self.m.env().get(cases_name).cloned() else {
             return err(format!("unknown constant '{}'", self.m.st_ref().names.display(cases_name)));
         };
-        let c = self.mk_cases_on(impl_name)?;
-        self.add_derived(c, crate::modules::Exported::AsIs, &["reducible", "auxRecursor"])?;
+        self.add_cases_on(impl_name, crate::modules::Exported::AsIs)?;
         let impl_cases = self.suffixed(impl_name, &["casesOn"]);
         let ni = cx.indices.len();
         let lctx = self.m.lctx();

@@ -3,7 +3,7 @@
 //! one file per module key, which names the artifact built for the key, the module's messages, which a build that takes
 //! the artifact reports again, and the files its elaboration read (`include_str` and the like) with their BLAKE3, which
 //! a lookup checks: the artifact is the key's only while they are unchanged. A module's key is BLAKE3 over the artifact
-//! toolchain identity, the identity of the dependency set it is built over (its artifact's header names it), the
+//! toolchain identity, the checker revision, the identity of the dependency set it is built over (its artifact's header names it), the
 //! module's name, its source, its Lake settings (all its effective options) and its direct imports' artifact hashes in
 //! header order.
 //! Artifacts and entries are written once, by rename, so concurrent builds need no lock.
@@ -35,7 +35,7 @@ impl UserCache {
     /// The key of module `module`, built over the dependency set `base` (its identity), with source `source`, Lake
     /// settings `settings` and direct imports' artifacts `imports`.
     pub(crate) fn key(base: &Hash, module: &str, source: &[u8], settings: &str, imports: &[Hash]) -> Hash {
-        let mut h = blake3::Hasher::new();
+        let mut h = blake3::Hasher::new_derive_key("leap module cache v2");
         h.update(&crate::artifact::toolchain());
         h.update(base);
         for part in [module.as_bytes(), source, settings.as_bytes()] {
@@ -75,7 +75,7 @@ impl UserCache {
     }
 
     /// The store's artifact `artifact` in the build's store `build` as well.
-    pub(super) fn fetch(&self, artifact: &Hash, build: &Path) {
+    pub(crate) fn fetch(&self, artifact: &Hash, build: &Path) {
         link(&crate::artifact::path(&self.store, artifact), &crate::artifact::path(build, artifact));
     }
 

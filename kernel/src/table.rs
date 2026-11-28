@@ -73,11 +73,11 @@ impl<T: Copy + Default> Table<T> {
         let key = words(key);
         loop {
             let slot = self.slots[i];
-            if slot.key == key {
-                return Probe::Found(slot.value);
-            }
             if slot.key == EMPTY {
                 return Probe::Vacant(i);
+            }
+            if slot.key == key {
+                return Probe::Found(slot.value);
             }
             i = (i + 1) & mask;
         }
@@ -104,28 +104,35 @@ impl<T: Copy + Default> Table<T> {
         let key = words(key);
         loop {
             let slot = self.slots[i];
-            if slot.key == key {
-                return Some(slot.value);
-            }
             if slot.key == EMPTY {
                 return None;
+            }
+            if slot.key == key {
+                return Some(slot.value);
             }
             i = (i + 1) & mask;
         }
     }
 
     pub fn insert(&mut self, key: u64, value: T) {
-        match self.probe(key) {
-            Probe::Found(_) => {
-                let mask = self.slots.len() - 1;
-                let mut i = self.home(key);
-                let key = words(key);
-                while self.slots[i].key != key {
-                    i = (i + 1) & mask;
-                }
-                self.slots[i].value = value;
+        debug_assert!(key != u64::MAX);
+        if self.len >= self.limit {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut i = self.home(key);
+        let key_words = words(key);
+        loop {
+            let slot = self.slots[i].key;
+            if slot == EMPTY {
+                self.insert_at(i, key, value);
+                return;
             }
-            Probe::Vacant(slot) => self.insert_at(slot, key, value),
+            if slot == key_words {
+                self.slots[i].value = value;
+                return;
+            }
+            i = (i + 1) & mask;
         }
     }
 
@@ -151,11 +158,15 @@ impl<T: Copy + Default> Table<T> {
 
     pub fn clear(&mut self) {
         if self.len > 0 {
-            let filler = self.filler;
-            self.slots.fill(Slot {
-                key: EMPTY,
-                value: filler,
-            });
+            if self.slots.len() > (1 << 16) && self.len * 4 < self.slots.len() {
+                self.slots = Vec::new();
+                self.limit = 0;
+                self.shift = 64;
+            } else {
+                for slot in &mut self.slots {
+                    slot.key = EMPTY;
+                }
+            }
             self.len = 0;
         }
     }
@@ -181,6 +192,102 @@ impl<T: Copy + Default> Table<T> {
                 self.slots[i] = slot;
             }
         }
+    }
+}
+
+/// Fixed-size direct-mapped cache with O(1) epoch clearing.
+/// Allocated lazily on first insertion so empty stores use zero heap memory.
+#[derive(Clone, Copy)]
+struct LossySlot<T: Copy> {
+    key: u64,
+    epoch: u32,
+    value: T,
+}
+
+#[derive(Clone)]
+pub struct Lossy<T: Copy, const BITS: u32> {
+    slots: Vec<LossySlot<T>>,
+    epoch: u32,
+}
+
+impl<T: Copy + Default, const BITS: u32> Default for Lossy<T, BITS> {
+    fn default() -> Self {
+        Self {
+            slots: Vec::new(),
+            epoch: 1,
+        }
+    }
+}
+
+impl<T: Copy + Default, const BITS: u32> Lossy<T, BITS> {
+    #[inline(always)]
+    fn idx(key: u64) -> usize {
+        (key.wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - BITS)) as usize
+    }
+
+    #[inline(always)]
+    pub fn get(&self, key: u64) -> Option<T> {
+        if self.slots.is_empty() {
+            return None;
+        }
+        let slot = self.slots[Self::idx(key)];
+        if slot.epoch == self.epoch && slot.key == key {
+            Some(slot.value)
+        } else {
+            None
+        }
+    }
+
+    #[inline(always)]
+    pub fn insert(&mut self, key: u64, value: T) {
+        if self.slots.is_empty() {
+            self.alloc();
+        }
+        let i = Self::idx(key);
+        self.slots[i] = LossySlot {
+            key,
+            epoch: self.epoch,
+            value,
+        };
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn alloc(&mut self) {
+        self.slots = vec![
+            LossySlot {
+                key: 0,
+                epoch: 0,
+                value: T::default(),
+            };
+            1usize << BITS
+        ];
+    }
+
+    #[inline]
+    pub fn clear(&mut self) {
+        if self.slots.is_empty() {
+            return;
+        }
+        self.epoch = self.epoch.wrapping_add(1);
+        if self.epoch == 0 {
+            for slot in &mut self.slots {
+                slot.epoch = 0;
+            }
+            self.epoch = 1;
+        }
+    }
+
+    pub fn size(&self) -> usize {
+        self.slots.len() * std::mem::size_of::<LossySlot<T>>()
+    }
+
+    #[cfg(any(debug_assertions, test))]
+    pub(crate) fn all_entries(&self, valid: impl Fn(u32, u32, T) -> bool) -> bool {
+        let epoch = self.epoch;
+        self.slots.iter().all(|slot| {
+            slot.epoch != epoch || valid((slot.key >> 32) as u32, slot.key as u32, slot.value)
+        })
     }
 }
 
@@ -212,5 +319,7 @@ mod tests {
         t.clear();
         assert_eq!(t.len(), 0);
         assert_eq!(t.get(1), None);
+        t.insert(1, 42);
+        assert_eq!(t.get(u64::MAX), None);
     }
 }

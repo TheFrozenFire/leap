@@ -102,8 +102,10 @@ unsafe def plan (ws : Workspace) (out : System.FilePath) (specs : List String) :
       for mod in mods do
         visit ws frontend mod {}
   let (_, _, rows) ← visitAll.run ({}, #[])
+  -- The environment Lake runs the workspace's programs in (`lake exe`, `lake env`): each variable set, or unset.
+  let env := ws.augmentedEnvVars.map fun (name, value) => Json.arr #[toJson name, toJson value]
   IO.FS.writeFile out (Json.mkObj [("root", toJson ws.root.id?), ("targets", Json.arr (targets.map (·.1))),
-    ("modules", Json.arr rows)]).compress
+    ("modules", Json.arr rows), ("env", Json.arr env)]).compress
 
 /-- `leap-lake-options options TARGETS PREFIX`: the options of the modules the file TARGETS lists (`options`);
 `leap-lake-options plan OUT PREFIX TARGET…`: the build plan of the Lake targets in the file OUT (`plan`). PREFIX is the

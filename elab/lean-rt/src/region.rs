@@ -289,8 +289,8 @@ impl Compactor {
         Ok(())
     }
 
-    /// The objects reachable from `root` not written before, as the next part: each object once (sharing is kept),
-    /// persistent, arrays and strings without spare capacity, big numbers in GMP's layout, thunks and tasks by their
+    /// The objects reachable from `root` not written before, as the next part: each object once, and byte-equal objects
+    /// once (max sharing), persistent, arrays and strings without spare capacity, big numbers in GMP's layout, thunks and tasks by their
     /// values, as Lean's `object_compactor` writes them. An external object is written as the owned object `external`
     /// gives for it, retained until serialization finishes. Unforced thunks are not data and fail; so do closures unless
     /// `closure_name` gives the name of a closure's function (borrowed), which the image then holds in its place
@@ -300,19 +300,24 @@ impl Compactor {
         let fail = Error::Format;
         let start = self.size.div_ceil(PART_ALIGN) * PART_ALIGN;
         let part_base = self.base + start;
-        // The new objects in the order they are written, each with its offset in the part; externals map to their
-        // replacements.
-        let mut order: Vec<(O, usize)> = Vec::new();
+        // Each object's offset in the part; externals map to their replacements. Objects are written after their
+        // children (post-order), so that an object's bytes, its children's addresses included, are final when it is
+        // written: one byte-equal to an object written before takes that one's offset (`max_sharing`, as Lean's
+        // `object_compactor` shares), but references, which are mutable, and big numbers, which point into themselves.
         let mut at: rustc_hash::FxHashMap<usize, usize> = rustc_hash::FxHashMap::default();
         let mut replaced: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
         let mut ref_values: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
-        let mut end = HEADER + 8;
+        let mut shared: rustc_hash::FxHashMap<u64, Vec<(usize, usize)>> = rustc_hash::FxHashMap::default();
+        let mut out = vec![0u8; HEADER + 8];
         let mut has_closures = false;
         // Each closure's function name, by the closure.
         let mut fun_names: rustc_hash::FxHashMap<usize, O> = rustc_hash::FxHashMap::default();
-        let mut todo = vec![root];
-        while let Some(mut o) = todo.pop() {
-            if is_scalar(o) || at.contains_key(&(o as usize)) || self.known(o).is_some() {
+        // The objects whose children are being written: an object met again among them is a cycle, which only a
+        // reference may close (its offset is taken before its value is written).
+        let mut open: rustc_hash::FxHashSet<usize> = rustc_hash::FxHashSet::default();
+        let mut todo: Vec<(O, bool)> = vec![(root, false)];
+        while let Some((mut o, children_done)) = todo.pop() {
+            if is_scalar(o) || self.known(o).is_some() {
                 continue;
             }
             unsafe {
@@ -325,56 +330,183 @@ impl Compactor {
                             r
                         }
                     };
-                    if is_scalar(r) || at.contains_key(&(r as usize)) || self.known(r).is_some() {
+                    if is_scalar(r) || self.known(r).is_some() {
                         continue;
                     }
                     o = r;
                 }
                 let t = tag(o);
+                if !children_done {
+                    if at.contains_key(&(o as usize)) {
+                        continue;
+                    }
+                    if !open.insert(o as usize) {
+                        return Err(fail("a cycle of objects not through a reference".into()));
+                    }
+                    todo.push((o, true));
+                    match t {
+                        _ if t <= MAX_CTOR_TAG => todo.extend((0..ctor_num_objs(o)).map(|i| (ctor_get(o, i), false))),
+                        ARRAY => todo.extend((0..array_size(o)).map(|i| (array_get(o, i), false))),
+                        SCALAR_ARRAY | STRING | MPZ => {}
+                        THUNK | TASK | REF => {
+                            let v = if t == REF && shared_ref(o) {
+                                let value = read_ref(o, false);
+                                ref_values.insert(o as usize, Replacement(value));
+                                value
+                            } else if t == THUNK {
+                                thunk_value(o)
+                            } else if t == TASK {
+                                task_result(o)
+                            } else {
+                                *cell_val(o)
+                            };
+                            if v.is_null() {
+                                return Err(fail("an unforced thunk".into()));
+                            }
+                            if t == REF {
+                                // Its offset before its value's, which may point back to it.
+                                at.insert(o as usize, out.len());
+                                out.resize(out.len() + 16, 0);
+                                open.remove(&(o as usize));
+                            }
+                            todo.push((v, false));
+                        }
+                        CLOSURE => {
+                            let Some(name_of) = closure_name.as_mut() else { return Err(fail("a closure".into())) };
+                            let name = name_of(closure_fun(o));
+                            has_closures = true;
+                            fun_names.insert(o as usize, name);
+                            todo.push((name, false));
+                            todo.extend((0..closure_fixed(o)).map(|i| (*closure_args(o).add(i), false)));
+                        }
+                        _ => return Err(fail(format!("an object with tag {t}"))),
+                    }
+                    continue;
+                }
+                open.remove(&(o as usize));
+                let ptr = |x: O| -> u64 {
+                    if is_scalar(x) {
+                        return x as u64;
+                    }
+                    let x = replaced.get(&(x as usize)).map_or(x, |r| r.0);
+                    if is_scalar(x) {
+                        return x as u64;
+                    }
+                    match at.get(&(x as usize)) {
+                        Some(&off) => (part_base + off) as u64,
+                        None => self.known(x).expect("a child written before its parent or in a dependency") as u64,
+                    }
+                };
+                let header = |b: &mut [u8], cs_sz: u16, other: u8| {
+                    b[4..6].copy_from_slice(&cs_sz.to_le_bytes());
+                    b[6] = other;
+                    b[7] = t;
+                };
+                let put = |b: &mut [u8], off: usize, v: u64| b[off..off + 8].copy_from_slice(&v.to_le_bytes());
+                if t == REF {
+                    let off = at[&(o as usize)];
+                    let value = ref_values.get(&(o as usize)).map_or_else(|| *cell_val(o), |v| v.0);
+                    header(&mut out[off..off + 16], 16, 0);
+                    let p = ptr(value);
+                    put(&mut out[off..off + 16], 8, p);
+                    continue;
+                }
                 let size = match t {
-                    _ if t <= MAX_CTOR_TAG => {
-                        todo.extend((0..ctor_num_objs(o)).map(|i| ctor_get(o, i)));
-                        (*o).cs_sz as usize
-                    }
-                    ARRAY => {
-                        todo.extend((0..array_size(o)).map(|i| array_get(o, i)));
-                        24 + 8 * array_size(o)
-                    }
+                    _ if t <= MAX_CTOR_TAG => (*o).cs_sz as usize,
+                    ARRAY => 24 + 8 * array_size(o),
                     SCALAR_ARRAY => 24 + sarray_elem(o) * array_size(o),
                     STRING => 32 + str_size(o),
                     MPZ => 24 + 8 * mpz_limbs(&mpz_value(o)).len(),
-                    THUNK | TASK | REF => {
-                        let v = if t == REF && shared_ref(o) {
-                            let value = read_ref(o, false);
-                            ref_values.insert(o as usize, Replacement(value));
-                            value
-                        } else if t == THUNK {
-                            thunk_value(o)
-                        } else if t == TASK {
-                            task_result(o)
-                        } else {
-                            *cell_val(o)
-                        };
-                        if v.is_null() {
-                            return Err(fail("an unforced thunk".into()));
+                    THUNK | TASK => 24,
+                    CLOSURE => 24 + 8 * closure_fixed(o),
+                    _ => unreachable!("visited above"),
+                };
+                let mut b = vec![0u8; (size + 7) & !7];
+                let off = out.len();
+                match t {
+                    _ if t <= MAX_CTOR_TAG => {
+                        let n = ctor_num_objs(o);
+                        header(&mut b, (*o).cs_sz, (*o).other);
+                        let scalar = 8 + 8 * n;
+                        b[scalar..size].copy_from_slice(std::slice::from_raw_parts(o.cast::<u8>().add(scalar), size - scalar));
+                        for i in 0..n {
+                            put(&mut b, 8 + 8 * i, ptr(ctor_get(o, i)));
                         }
-                        todo.push(v);
-                        if t == REF { 16 } else { 24 }
+                    }
+                    ARRAY => {
+                        header(&mut b, 0, 0);
+                        let n = array_size(o);
+                        put(&mut b, 8, n as u64);
+                        put(&mut b, 16, n as u64);
+                        for i in 0..n {
+                            put(&mut b, 24 + 8 * i, ptr(array_get(o, i)));
+                        }
+                    }
+                    SCALAR_ARRAY => {
+                        header(&mut b, 0, other(o));
+                        let n = array_size(o);
+                        let bytes = sarray_elem(o) * n;
+                        put(&mut b, 8, n as u64);
+                        put(&mut b, 16, n as u64);
+                        b[24..24 + bytes].copy_from_slice(std::slice::from_raw_parts((o as *const u8).add(24), bytes));
+                    }
+                    STRING => {
+                        header(&mut b, 0, 0);
+                        let n = str_size(o);
+                        put(&mut b, 8, n as u64);
+                        put(&mut b, 16, n as u64);
+                        put(&mut b, 24, str_len(o) as u64);
+                        b[32..32 + n].copy_from_slice(std::slice::from_raw_parts((o as *const u8).add(32), n));
+                    }
+                    MPZ => {
+                        header(&mut b, 0, 0);
+                        let v = mpz_value(o);
+                        let limbs = mpz_limbs(&v);
+                        let n = limbs.len() as i32;
+                        b[8..12].copy_from_slice(&n.to_le_bytes());
+                        let signed = if v.sign() == num_bigint::Sign::Minus { -n } else { n };
+                        b[12..16].copy_from_slice(&signed.to_le_bytes());
+                        put(&mut b, 16, (part_base + off + 24) as u64);
+                        for (i, l) in limbs.iter().enumerate() {
+                            put(&mut b, 24 + 8 * i, *l);
+                        }
+                    }
+                    THUNK | TASK => {
+                        header(&mut b, 24, 0);
+                        let value = if t == THUNK { thunk_value(o) } else { task_result(o) };
+                        put(&mut b, 8, ptr(value));
                     }
                     CLOSURE => {
-                        let Some(name_of) = closure_name.as_mut() else { return Err(fail("a closure".into())) };
-                        let name = name_of(closure_fun(o));
-                        has_closures = true;
-                        fun_names.insert(o as usize, name);
-                        todo.push(name);
-                        todo.extend((0..closure_fixed(o)).map(|i| *closure_args(o).add(i)));
-                        24 + 8 * closure_fixed(o)
+                        header(&mut b, 0, 0);
+                        put(&mut b, crate::layout::CLOSURE_FUN as usize, ptr(fun_names[&(o as usize)]));
+                        let (arity, fixed) = (closure_arity(o) as u16, closure_fixed(o) as u16);
+                        b[crate::layout::CLOSURE_ARITY as usize..][..2].copy_from_slice(&arity.to_le_bytes());
+                        b[crate::layout::CLOSURE_FIXED as usize..][..2].copy_from_slice(&fixed.to_le_bytes());
+                        for i in 0..fixed as usize {
+                            put(&mut b, crate::layout::CLOSURE_ARGS as usize + 8 * i, ptr(*closure_args(o).add(i)));
+                        }
                     }
-                    _ => return Err(fail(format!("an object with tag {t}"))),
+                    _ => unreachable!("sized above"),
+                }
+                if t == MPZ {
+                    at.insert(o as usize, off);
+                    out.extend_from_slice(&b);
+                    continue;
+                }
+                let key = {
+                    use std::hash::{BuildHasher, Hasher};
+                    let mut h = rustc_hash::FxBuildHasher.build_hasher();
+                    h.write(&b);
+                    h.finish()
                 };
-                at.insert(o as usize, end);
-                order.push((o, end));
-                end += (size + 7) & !7;
+                let candidates = shared.entry(key).or_default();
+                if let Some(&(same, _)) = candidates.iter().find(|&&(c, len)| len == b.len() && out[c..c + len] == b[..]) {
+                    at.insert(o as usize, same);
+                } else {
+                    candidates.push((off, b.len()));
+                    at.insert(o as usize, off);
+                    out.extend_from_slice(&b);
+                }
             }
         }
         // An external's address stands for its replacement's.
@@ -384,115 +516,21 @@ impl Compactor {
                 at.insert(x, off);
             }
         }
-        let ptr = |o: O| -> u64 {
-            if is_scalar(o) {
-                return o as u64;
-            }
-            if let Some(r) = replaced.get(&(o as usize)) {
-                if is_scalar(r.0) {
-                    return r.0 as u64;
-                }
-            }
-            match at.get(&(o as usize)) {
-                Some(&off) => (part_base + off) as u64,
-                None => {
-                    let o = replaced.get(&(o as usize)).map_or(o, |r| r.0);
-                    self.known(o).expect("an object written before or in a dependency") as u64
-                }
+        let root_ptr = {
+            let r = if is_scalar(root) { root } else { replaced.get(&(root as usize)).map_or(root, |r| r.0) };
+            if is_scalar(r) {
+                r as u64
+            } else {
+                at.get(&(r as usize)).map(|&off| (part_base + off) as u64)
+                    .unwrap_or_else(|| self.known(r).expect("the root written or in a dependency") as u64)
             }
         };
-        let mut out = vec![0u8; end];
         out[..5].copy_from_slice(b"olean");
         out[5] = if has_closures { CLOSURE_VERSION } else { 2 };
         out[7..13].copy_from_slice(b"4.35.0");
         out[80..88].copy_from_slice(&part_base.to_le_bytes());
-        out[HEADER..HEADER + 8].copy_from_slice(&ptr(root).to_le_bytes());
-        let put = |out: &mut Vec<u8>, off: usize, v: u64| out[off..off + 8].copy_from_slice(&v.to_le_bytes());
-        for &(o, off) in &order {
-            unsafe {
-                let t = tag(o);
-                let header = |out: &mut Vec<u8>, cs_sz: u16, other: u8| {
-                    out[off..off + 4].copy_from_slice(&0i32.to_le_bytes());
-                    out[off + 4..off + 6].copy_from_slice(&cs_sz.to_le_bytes());
-                    out[off + 6] = other;
-                    out[off + 7] = t;
-                };
-                match t {
-                    _ if t <= MAX_CTOR_TAG => {
-                        let n = ctor_num_objs(o);
-                        let size = (*o).cs_sz as usize;
-                        header(&mut out, (*o).cs_sz, (*o).other);
-                        let scalar = 8 + 8 * n;
-                        out[off + scalar..off + size].copy_from_slice(std::slice::from_raw_parts(o.cast::<u8>().add(scalar), size - scalar));
-                        for i in 0..n {
-                            put(&mut out, off + 8 + 8 * i, ptr(ctor_get(o, i)));
-                        }
-                    }
-                    ARRAY => {
-                        header(&mut out, 0, 0);
-                        let n = array_size(o);
-                        put(&mut out, off + 8, n as u64);
-                        put(&mut out, off + 16, n as u64);
-                        for i in 0..n {
-                            put(&mut out, off + 24 + 8 * i, ptr(array_get(o, i)));
-                        }
-                    }
-                    SCALAR_ARRAY => {
-                        header(&mut out, 0, other(o));
-                        let n = array_size(o);
-                        let bytes = sarray_elem(o) * n;
-                        put(&mut out, off + 8, n as u64);
-                        put(&mut out, off + 16, n as u64);
-                        out[off + 24..off + 24 + bytes].copy_from_slice(std::slice::from_raw_parts((o as *const u8).add(24), bytes));
-                    }
-                    STRING => {
-                        header(&mut out, 0, 0);
-                        let n = str_size(o);
-                        put(&mut out, off + 8, n as u64);
-                        put(&mut out, off + 16, n as u64);
-                        put(&mut out, off + 24, str_len(o) as u64);
-                        out[off + 32..off + 32 + n].copy_from_slice(std::slice::from_raw_parts((o as *const u8).add(32), n));
-                    }
-                    MPZ => {
-                        header(&mut out, 0, 0);
-                        let v = mpz_value(o);
-                        let limbs = mpz_limbs(&v);
-                        let n = limbs.len() as i32;
-                        out[off + 8..off + 12].copy_from_slice(&n.to_le_bytes());
-                        let signed = if v.sign() == num_bigint::Sign::Minus { -n } else { n };
-                        out[off + 12..off + 16].copy_from_slice(&signed.to_le_bytes());
-                        put(&mut out, off + 16, (part_base + off + 24) as u64);
-                        for (i, l) in limbs.iter().enumerate() {
-                            put(&mut out, off + 24 + 8 * i, *l);
-                        }
-                    }
-                    THUNK | TASK | REF => {
-                        header(&mut out, if t == REF { 16 } else { 24 }, 0);
-                        let value = match t {
-                            REF => ref_values.get(&(o as usize)).map_or_else(|| *cell_val(o), |v| v.0),
-                            THUNK => thunk_value(o),
-                            TASK => task_result(o),
-                            _ => unreachable!(),
-                        };
-                        put(&mut out, off + 8, ptr(value));
-                    }
-                    CLOSURE => {
-                        header(&mut out, 0, 0);
-                        put(&mut out, off + crate::layout::CLOSURE_FUN as usize, ptr(fun_names[&(o as usize)]));
-                        let (arity, fixed) = (closure_arity(o) as u16, closure_fixed(o) as u16);
-                        out[off + crate::layout::CLOSURE_ARITY as usize..][..2].copy_from_slice(&arity.to_le_bytes());
-                        out[off + crate::layout::CLOSURE_FIXED as usize..][..2].copy_from_slice(&fixed.to_le_bytes());
-                        for i in 0..fixed as usize {
-                            put(&mut out, off + crate::layout::CLOSURE_ARGS as usize + 8 * i, ptr(*closure_args(o).add(i)));
-                        }
-                    }
-                    _ => unreachable!("sized above"),
-                }
-            }
-        }
-        for (o, off) in &order {
-            self.at.insert(*o as usize, part_base + off);
-        }
+        out[HEADER..HEADER + 8].copy_from_slice(&root_ptr.to_le_bytes());
+        let end = out.len();
         for (&x, &off) in &at {
             self.at.entry(x).or_insert(part_base + off);
         }

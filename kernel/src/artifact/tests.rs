@@ -41,6 +41,7 @@ fn module<'a>(
         name,
         imports,
         toolchain: TOOLCHAIN,
+        partial_axioms: &[],
     }
 }
 
@@ -1050,6 +1051,81 @@ fn mapped_bootstrap_restores_import_bindings_and_aliases() {
     .unwrap();
     import(&mut importer, &consumer, &section);
     assert_eq!(importer.count, replay.count);
+}
+
+#[test]
+fn partial_axiom_views_are_scoped_to_the_importing_module() {
+    use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
+
+    let mut producer = input();
+    let source = module(1, "Source", &[]);
+    let checkpoint = begin(&mut producer, &source);
+    let prop = producer.t.node(Node::Sort(0));
+    let claim = axiom(&mut producer, "Claim", prop);
+    let ty = producer.t.constant(claim, &[]);
+    let name = producer.env.name("loop");
+    let value = producer.t.constant(name, &[]);
+    let signature = Signature { name, params: vec![], ty };
+    producer.declare(Declaration::Definition {
+        signature, value, hints: Hints::Opaque, safety: Safety::Partial,
+    }).unwrap();
+    let section = producer.commit_module_artifact(checkpoint, &source, Provenance::Source).unwrap();
+    let sections = [(source.index, section.hash)];
+
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&producer, &file.0, &sections, TOOLCHAIN).unwrap();
+    let mapped = load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+    let mut replayed = input();
+    import(&mut replayed, &source, &section);
+
+    for mut lane in [producer, mapped, replayed] {
+        let imports = [Import { module: source.index, hash: section.hash }];
+        let name = lane.env.name("loop");
+        let ty = lane.env.get(name).unwrap().ty;
+        assert!(lane.env.get(name).unwrap().partial);
+        let axioms = [(source.index, name)];
+        let public = Module { partial_axioms: &axioms, ..module(2, "Public", &imports) };
+        let outer = begin(&mut lane, &public);
+        let d = lane.env.get(name).unwrap();
+        assert!(matches!(d.kind, Kind::Axiom) && d.unsafe_ && !d.partial);
+        let value = lane.t.constant(name, &[]);
+        let downstream = lane.env.name("downstream");
+        let inner = lane.checkpoint().unwrap();
+        let proof = Declaration::Theorem {
+            signature: Signature { name: downstream, params: vec![], ty },
+            value,
+        };
+        let error = lane.declare(proof).and_then(|()| lane.flush()).unwrap_err().to_string();
+        assert!(error.contains("it uses unsafe declaration 'loop'"), "{error}");
+        lane.rollback(inner).unwrap();
+        let use_partial = || Declaration::Definition {
+            signature: Signature { name: downstream, params: vec![], ty },
+            value, hints: Hints::Opaque, safety: Safety::Partial,
+        };
+        let inner = lane.checkpoint().unwrap();
+        let error = lane.declare(use_partial()).unwrap_err().to_string();
+        assert!(error.contains("it uses unsafe declaration 'loop'"), "{error}");
+        lane.rollback(inner).unwrap();
+        assert!(lane.env.get(name).unwrap().unsafe_);
+        lane.commit_module_artifact(outer, &public, Provenance::Source).unwrap();
+        assert!(lane.env.get(name).unwrap().partial);
+
+        let private = module(3, "Private", &imports);
+        let checkpoint = begin(&mut lane, &private);
+        lane.declare(use_partial()).unwrap();
+        let private_section = lane.commit_module_artifact(checkpoint, &private, Provenance::Source).unwrap();
+
+        // Replaying a section under the public view must recheck its use of the import.
+        let mut check = input();
+        import(&mut check, &source, &section);
+        check.name_native_module(private.index, private.name).unwrap();
+        let axioms = [(source.index, check.env.name("loop"))];
+        let exported = Module { partial_axioms: &axioms, ..private };
+        let error = check.import_module_artifact(&exported, &private_section.bytes, private_section.hash)
+            .unwrap_err().to_string();
+        assert!(error.contains("it uses unsafe declaration 'loop'"), "{error}");
+        assert!(check.env.get(axioms[0].1).unwrap().partial);
+    }
 }
 
 #[test]

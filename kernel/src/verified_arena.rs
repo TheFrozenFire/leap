@@ -38,10 +38,14 @@ impl<T> Arena<T> {
         &self.base
     }
     /// Make room for `n` more elements in an unshared arena; the contents do
-    /// not change.
+    /// not change. When the frozen prefix is still empty, reserve `tail` so
+    /// subsequent pushes write directly into it and the first `freeze()` swaps
+    /// the single allocation into `base` without copying or holding both.
     pub fn reserve(&mut self, n: usize) {
         if !self.private && self.tail.is_empty() {
-            if let Some(base) = Arc::get_mut(&mut self.base) {
+            if self.base.is_empty() {
+                self.tail.reserve(n);
+            } else if let Some(base) = Arc::get_mut(&mut self.base) {
                 base.reserve(n);
             }
         }
