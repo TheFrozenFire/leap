@@ -32,6 +32,8 @@ pub struct Module<'a> {
     pub toolchain: Digest,
     /// Direct imports in source order, including repeated occurrences.
     pub imports: &'a [Import],
+    /// Imported partial definitions seen as unsafe axioms, by owner and structural display name.
+    pub partial_axioms: &'a [(u32, Name)],
 }
 
 impl Module<'_> {
@@ -189,7 +191,7 @@ impl Input {
             module: module_checkpoint,
             publication,
         };
-        if let Err(error) = self.enter_module(module.index, module.name, &imports.direct) {
+        if let Err(error) = self.enter_module_view(module.index, module.name, &imports.direct, module.partial_axioms) {
             self.rollback_module_artifact(checkpoint)?;
             return Err(error);
         }
