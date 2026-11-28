@@ -73,11 +73,11 @@ impl<T: Copy + Default> Table<T> {
         let key = words(key);
         loop {
             let slot = self.slots[i];
-            if slot.key == key {
-                return Probe::Found(slot.value);
-            }
             if slot.key == EMPTY {
                 return Probe::Vacant(i);
+            }
+            if slot.key == key {
+                return Probe::Found(slot.value);
             }
             i = (i + 1) & mask;
         }
@@ -115,17 +115,24 @@ impl<T: Copy + Default> Table<T> {
     }
 
     pub fn insert(&mut self, key: u64, value: T) {
-        match self.probe(key) {
-            Probe::Found(_) => {
-                let mask = self.slots.len() - 1;
-                let mut i = self.home(key);
-                let key = words(key);
-                while self.slots[i].key != key {
-                    i = (i + 1) & mask;
-                }
-                self.slots[i].value = value;
+        debug_assert!(key != u64::MAX);
+        if self.len >= self.limit {
+            self.grow();
+        }
+        let mask = self.slots.len() - 1;
+        let mut i = self.home(key);
+        let key_words = words(key);
+        loop {
+            let slot = self.slots[i].key;
+            if slot == EMPTY {
+                self.insert_at(i, key, value);
+                return;
             }
-            Probe::Vacant(slot) => self.insert_at(slot, key, value),
+            if slot == key_words {
+                self.slots[i].value = value;
+                return;
+            }
+            i = (i + 1) & mask;
         }
     }
 

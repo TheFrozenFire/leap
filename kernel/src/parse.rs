@@ -2849,11 +2849,17 @@ mod tests {
         assert!(error.starts_with("Bad: "), "expected earlier type error for Bad, got: {error}");
 
         // Exit code preservation: earlier exit-code-1 type error beats a later exit-code-2 decline (unsafe inductive).
-        let mut with_decline = prefix;
-        with_decline.push_str(
+        let unsafe_inductive =
             "{\"in\":99999,\"str\":{\"pre\":0,\"str\":\"UnsafeInd\"}}\n\
-             {\"inductive\":{\"types\":[{\"name\":99999,\"levelParams\":[],\"type\":0,\"numParams\":0,\"numIndices\":0,\"all\":[99999],\"ctors\":[],\"numNested\":0,\"isRec\":false,\"isReflexive\":false,\"isUnsafe\":true}],\"ctors\":[],\"recs\":[]}}\n",
+             {\"inductive\":{\"types\":[{\"name\":99999,\"levelParams\":[],\"type\":0,\"numParams\":0,\"numIndices\":0,\"all\":[99999],\"ctors\":[],\"numNested\":0,\"isRec\":false,\"isReflexive\":false,\"isUnsafe\":true}],\"ctors\":[],\"recs\":[]}}\n";
+        let control = format!(
+            "{{\"meta\":{{\"format\":{{\"version\":\"3.1.0\"}}}}}}\n{{\"ie\":0,\"sort\":0}}\n{unsafe_inductive}"
         );
+        let control_err = input_with(1).read(control.as_bytes(), None).unwrap_err();
+        assert_eq!(crate::verified_driver::status(Some(&control_err)), 2);
+
+        let mut with_decline = prefix;
+        with_decline.push_str(unsafe_inductive);
         let err = input_with(1).read(with_decline.as_bytes(), None).unwrap_err();
         assert_eq!(crate::verified_driver::status(Some(&err)), 1);
         let error = err.to_string();

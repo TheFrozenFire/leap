@@ -2,7 +2,7 @@
 
 A Lean 4 kernel checker for lean4export NDJSON streams, part of leap, a faster Lean stack. It reads the export on standard input, type checks safe, total declarations, installs unsafe and partial plain declarations as uninterpreted entries, and exits 0 to accept, 1 to reject and 2 to decline. At `KERNEL_THREADS=4` it accepts all six main Arena corpora (init-prelude, init, std, cedar, cslib, con-leche) and Mathlib.
 
-On Mathlib it executes **626 G user instructions** (all threads) and peaks at **9.2 GB**; the Arena leaderboard's virtual time for that is about 1.7 minutes against the official kernel's 32.3. On an idle 8-core i7-10700, an earlier revision (`0bd12f8`, 2,358 G instructions) took 105.6 s of wall time against 2,230.7 s for the official kernel (0.047×) and 39.5 s for sokonanoda.
+On Mathlib (profile-guided release build on a 16-vCPU AMD EPYC Linux VM, `KERNEL_THREADS=4`) it executes **499.3 G user instructions** (all threads), takes **75.4 s** of wall time, and peaks at **6.93 GiB** RSS; the Arena leaderboard's virtual time at 6.0 G instructions/s is about 1.4 minutes. Single-threaded (`KERNEL_THREADS=1`) on the same VM it executes **490.4 G user instructions** and peaks at **5.89 GiB** RSS.
 
 **The whole-executable set-theoretic soundness theorem remains unproved.** Term arenas, universe levels, the generic scope operations and several helpers are verified with Verus; the term store that implements those operations' interface, the evaluator and conversion engine that check declarations, and inductive validation are not. The argument and its limits are below.
 
@@ -100,16 +100,18 @@ On the suite without the slices, sokonanoda (revision `9a021b6`, with the Arena'
 
 ## Measurements
 
-Instruction counts are user-mode instructions of the whole process (`perf stat -e instructions:u`) at `KERNEL_THREADS=4`; the Arena leaderboard ranks by them at 6.0 G instructions per second. Peak memory is the process's maximum resident set.
+Instruction counts are user-mode instructions of the whole process (`perf stat -e instructions:u`) for the profile-guided release build (`./build.sh`) on a 16-vCPU AMD EPYC Linux VM (31 GiB RAM); the Arena leaderboard ranks by `KERNEL_THREADS=4` user instructions at 6.0 G instructions per second. Peak memory is the process's maximum resident set (`/usr/bin/time -f %M`).
 
-| Input | Instructions | Peak memory |
-| --- | ---: | ---: |
-| init | 28.6 G | 2.1 GB |
-| Mathlib | 625 G | 9.3 GB |
+| Input | Threads | Instructions | Wall time | Peak memory |
+| --- | ---: | ---: | ---: | ---: |
+| init | 4 | 26.1 G | 3.9 s | 1.87 GiB |
+| init | 1 | 23.5 G | 9.3 s | 0.74 GiB |
+| Mathlib | 4 | 499.3 G | 75.4 s | 6.93 GiB |
+| Mathlib | 1 | 490.4 G | 213.9 s | 5.89 GiB |
 
-For comparison on the same host, sokonanoda (revision `9a021b6`, built as the Arena builds it, for the native processor and profile-guided) executes 30.0 G instructions on init and 540 G on Mathlib. Wall times on this shared host vary with its load; the idle-machine figures in the summary are for revision `0bd12f8`, before the profile-guided build, run scheduling and the hash table.
+For comparison on the same VM, the pre-optimization baseline on `main` executed 29.0 G instructions (1.92 GiB) on `init` at 4 threads and 624.8 G instructions (7.28 GiB) on Mathlib at 4 threads (613.6 G / 6.32 GiB at 1 thread).
 
-Three proofs by computation from verification projects on Lean 4.35.0, each checked in a slice export of its dependency closure (`tests/slice.py`) at `KERNEL_THREADS=1`, net of the same slice with the proof replaced by an axiom; the official kernel is the Arena's `official` checker (Lean 4.34.1) on the same slices:
+Measured separately on an earlier baseline host, three proofs by computation from verification projects on Lean 4.35.0, each checked in a slice export of its dependency closure (`tests/slice.py`) at `KERNEL_THREADS=1`, net of the same slice with the proof replaced by an axiom; the official kernel is the Arena's `official` checker (Lean 4.34.1) on the same slices:
 
 | Declaration | Instructions | Official kernel |
 | --- | ---: | ---: |
