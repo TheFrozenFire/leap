@@ -175,4 +175,49 @@ mod tests {
         let interrupted = declare_unfolding(0, &CANCELLED).unwrap_err();
         assert!(matches!(interrupted.exception(), KernelException::Interrupted), "{interrupted:?}");
     }
+
+    /// A declaration check uses the recursion limit captured when it was submitted, including
+    /// when the check runs on a different thread from the declaration call.
+    fn declare_deep_value(max_rec_depth: u32, wide_spine: bool) -> Result<(), crate::error::Error> {
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let [nat, zero, succ, f, result] = ["Nat", "Nat.zero", "Nat.succ", "f", "result"].map(|n| input.env.name(n));
+        let nt = input.t.constant(nat, &[]);
+        let st = input.t.node(Node::Pi(nt, nt));
+        let signature = |name, ty| Signature { name, params: vec![], ty };
+        input.declare(Declaration::Inductive(InductiveBlock { params: 0, types: vec![Inductive {
+            signature: signature(nat, ty), indices: 0, unsafe_: false,
+            constructors: vec![Constructor { signature: signature(zero, nt), fields: 0, unsafe_: false },
+                Constructor { signature: signature(succ, st), fields: 1, unsafe_: false }],
+        }] }))?;
+        let z = input.t.constant(zero, &[]);
+        let value = if wide_spine {
+            let mut ft = nt;
+            for _ in 0..32 { ft = input.t.node(Node::Pi(nt, ft)); }
+            input.declare(Declaration::Axiom { signature: signature(f, ft), unsafe_: false })?;
+            let mut value = input.t.constant(f, &[]);
+            for _ in 0..32 { value = input.t.app(value, z); }
+            value
+        } else {
+            let s = input.t.constant(succ, &[]);
+            let mut value = z;
+            for _ in 0..32 { value = input.t.app(s, value); }
+            value
+        };
+        input.flush()?;
+        with_limits(0, max_rec_depth, &NEVER, || input.declare(Declaration::Definition {
+            signature: signature(result, nt), value, hints: Hints::Opaque, safety: Safety::Safe,
+        }))?;
+        input.flush()
+    }
+
+    #[test]
+    fn recursion_limit_bounds_nested_arguments_and_application_spines() {
+        for wide_spine in [false, true] {
+            assert!(declare_deep_value(0, wide_spine).is_ok());
+            let error = declare_deep_value(1, wide_spine).unwrap_err();
+            assert!(matches!(error.exception(), KernelException::DeepRecursion), "{error:?}");
+        }
+    }
 }
