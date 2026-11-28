@@ -241,7 +241,13 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     crate::elab::lean_meta::precompiled::set_precompiled(settings.iter()
         .filter(|(_, row)| serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
         .map(|(m, _)| m.clone()));
-    let roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
+    let static_roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
+    // A running program may import any module of its set at run time (`Lean.importModules`): its run maps them all, and
+    // runs at start the initializers of its static imports alone.
+    let roots = if run_main.is_some() {
+        crate::elab::lean_meta::set_program_roots(static_roots);
+        layout.names[..layout.deps].to_vec()
+    } else { static_roots };
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);
@@ -954,6 +960,9 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let text = std::fs::read(&file).map(|b| crlf_to_lf(decode_lossy_utf8(&b)));
     let name = enter_module(cx, m);
     stages.load += crate::instr::raw() - i0;
+    if let Some(reason) = cx.e.m.import_conflict() {
+        return Status::Failed { stage: "import", command: None, line: None, kind: None, reason };
+    }
     let text = match text {
         Ok(t) => t,
         Err(e) => return Status::Failed { stage: "load", command: None, line: None, kind: None, reason: e.to_string() },
@@ -1169,7 +1178,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
     let own: rustc_hash::FxHashSet<crate::name::Name> = consts.iter().map(|c| c.name).collect();
     // Extra dependencies come from the final environment: Lean commands may replace their extension state.
     entries.retain(|r| !matches!(r, crate::record::Record::ExtraModUse { .. }));
-    match e.extra_mod_uses_in_scope() {
+    match e.extra_mod_uses_for_export() {
         Ok(uses) => entries.extend(uses.into_iter().rev().map(|(module, exported, meta)| crate::record::Record::ExtraModUse { module, exported, meta })),
         Err(error) => return Status::Failed { stage: "write", command: None, line: None, kind: None, reason: message(e, error) },
     }

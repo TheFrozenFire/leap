@@ -321,7 +321,7 @@ pub(in crate::elab::lean_meta) fn owned<C: Core, T>(rt: &mut Rt<H<C>>, value: Re
 
 fn owned_state<C: Core>(rt: &mut Rt<H<C>>, o: O) -> R<(O, bool)> {
     let mut objects = std::mem::take(&mut rt.host.exts.realizations.objects);
-    let r = objects.copy_immutable(rt, unsafe { Ref::from_raw(o) });
+    let r = objects.copy_immutable_indexed(rt, unsafe { Ref::from_raw(o) });
     rt.host.exts.realizations.objects = objects;
     r.map(|(value, stable)| (value.into_raw(), stable))
 }
@@ -594,10 +594,12 @@ fn register_context<C: Core>(rt: &mut Rt<H<C>>, context: impl FnOnce(ContextSlot
 /// the root's imports' (as `freeze_context` makes the imported view of the current module), with the records of the
 /// modules it sees and no extension state yet, which it builds in itself (`context_state`). Its header has the trust
 /// level `trust_level` and no main module, and its realizations the options `opts` (borrowed). With `load_exts`, the
-/// `[init]` declarations of the build's modules it imports run first, as Lean's `runInitAttrs` does at import, and its
-/// extensions have their imported states; without, their initial states.
+/// `[init]` declarations of the modules it imports that have not run run first (`run_initializers`), as Lean's
+/// `runInitAttrs` does at import, and its extensions have their imported states; without, their initial states. `Err`:
+/// the `IO.Error` an initializer threw, owned; the root is then not kept for another import of the same key, which
+/// runs the initializers not reached.
 pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, native: crate::meta::realize::Environment,
-    view: &[(String, bool)], order: &[(String, bool)], key: ImportKey, opts: O) -> R<O> {
+    view: &[(String, bool)], order: &[(String, bool)], key: ImportKey, opts: O) -> R<Result<O, O>> {
     let (trust_level, load_exts) = (key.2, key.3);
     let header = unsafe {
         let h = copy_ctor(header(rt, root)?.0);
@@ -646,11 +648,12 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     let context = register_context(rt, |_slot| Context { module: root, module_file, native, records, view: root_view,
         realization_barriers: Vec::new(), epoch, template, extensions_loaded: load_exts, built: Default::default(), _slot });
     let env = State(root_environment(rt, &context, opts)?);
-    rt.host.exts.realizations.import_roots.insert(key, context.clone());
-    if load_exts {
-        with_scope(rt, context._slot.id, |rt| run_initializers(rt, root))?;
+    rt.host.exts.realizations.import_roots.insert(key.clone(), context.clone());
+    if load_exts && let Err(e) = with_scope(rt, context._slot.id, |rt| run_initializers(rt, root))? {
+        rt.host.exts.realizations.import_roots.remove(&key);
+        return Ok(Err(e));
     }
-    Ok(env.into_object())
+    Ok(Ok(env.into_object()))
 }
 
 /// The imports of a program's `importModules` that name its import root: each import (module, public, all, meta),
@@ -1415,7 +1418,7 @@ mod tests {
             e.m.enter_module(e.module);
             e.project_options.push(("maxRecDepth".into(), "321".into()));
             let module = e.module;
-            enter_module(rt, &[("RealizeTests".into(), true), ("Source".into(), true)], &[("RealizeTests".into(), true)]);
+            enter_module(rt, &[("RealizeTests".into(), true), ("Source".into(), true)], &[("RealizeTests".into(), true)], |_| true);
             let env_root = environment(rt, module).unwrap();
             let env = env_root.0;
             let f = rt.find(lean_rt::images::mk_name("Leap.RealizeTests.imported")).unwrap();
