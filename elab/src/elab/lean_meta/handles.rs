@@ -190,6 +190,12 @@ pub struct Handles {
     pub fvar_decl: FxHashMap<u32, Obj>,
     pub mvar_name: FxHashMap<u32, O>,
     pub mvar_of: FxHashMap<NameKey, u32>,
+    /// A Lean metavariable name can be declared again in another context. External expression handles retain the
+    /// native IDs they were made with, so their IDs are resolved against the current name bindings on entry.
+    rebound_names: bool,
+    aliases: Option<std::rc::Rc<Aliases>>,
+    remapped_exprs: FxHashMap<Expr, Expr>,
+    remapped_levels: FxHashMap<Level, Level>,
     /// Whether the declaration's synchronizations took up a value Lean code assigned to a metavariable: until one
     /// has, no term Lean code instantiates can hold a value of its own whose identity Lean's `instantiateMVars` keeps.
     pub lean_assigned_values: bool,
@@ -217,6 +223,12 @@ struct Application {
     arg: u32,
     persisted: usize,
     result: O,
+}
+
+#[derive(Default)]
+struct Aliases {
+    exprs: FxHashMap<u32, u32>,
+    levels: FxHashMap<u32, u32>,
 }
 
 impl Handles {
@@ -252,13 +264,15 @@ impl Handles {
         other.applications = None;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_held, conv_collected, mvar_name, mvar_of, lmvar_name, lmvar_of, lmvar_log, lmvar_logged,
-            renamed, retired);
+            renamed, retired, rebound_names, aliases, remapped_exprs, remapped_levels);
     }
     pub(super) fn retain_variable_name(&mut self, name: Ref) { self.variable_names.retain(name); }
     /// Name metavariables as the list `to` has them: undo the entries of the current list that `to` lacks, newest
-    /// first, and replay those `to` has that the current one lacks, oldest first. Whether it replayed any.
+    /// first, and replay those `to` has that the current one lacks, oldest first. Whether bindings changed.
     pub(super) fn rename_to(&mut self, to: &Renames) -> bool {
         let (mut from, mut target) = (self.renamed.clone(), to.clone());
+        let changed = !from.same(&target);
+        let mut rebound = false;
         let mut redo = Vec::new();
         while !from.same(&target) {
             let (f, t) = (from.len(), target.len());
@@ -266,7 +280,7 @@ impl Handles {
                 let r = from.0.clone().expect("a longer list");
                 let of = if r.level { &mut self.lmvar_of } else { &mut self.mvar_of };
                 match r.prev {
-                    Some(j) => { of.insert(NameKey(r.name), j); }
+                    Some(j) => { rebound |= of.insert(NameKey(r.name), j).is_some_and(|old| old != j); }
                     None => {
                         if let Some(j) = of.remove(&NameKey(r.name)) {
                             self.retired.insert(NameKey(r.name), j);
@@ -283,13 +297,49 @@ impl Handles {
         }
         for r in redo.iter().rev() {
             let of = if r.level { &mut self.lmvar_of } else { &mut self.mvar_of };
-            of.insert(NameKey(r.name), r.next);
+            rebound |= of.insert(NameKey(r.name), r.next).is_some_and(|old| old != r.next);
             if r.prev.is_none() {
                 self.retired.remove(&NameKey(r.name));
             }
         }
         self.renamed = to.clone();
-        !redo.is_empty()
+        if changed {
+            self.rebound_names |= rebound;
+            self.invalidate_aliases();
+        }
+        changed
+    }
+
+    /// The binding of a Lean metavariable name changed. An external handle made under an earlier binding may still
+    /// be held by Lean code and must resolve that name in the current context when it comes back to the engine.
+    pub(super) fn rebind_mvar_name(&mut self) {
+        self.rebound_names = true;
+        self.invalidate_aliases();
+        self.release_conversions();
+    }
+
+    fn invalidate_aliases(&mut self) {
+        self.aliases = None;
+        self.remapped_exprs.clear();
+        self.remapped_levels.clear();
+    }
+
+    fn aliases(&mut self) -> std::rc::Rc<Aliases> {
+        if self.aliases.is_none() {
+            let mut aliases = Aliases::default();
+            for (&old, &name) in &self.mvar_name {
+                if let Some(&current) = self.mvar_of.get(&NameKey(name)) && old != current {
+                    aliases.exprs.insert(old, current);
+                }
+            }
+            for (&old, &name) in &self.lmvar_name {
+                if let Some(&current) = self.lmvar_of.get(&NameKey(name)) && old != current {
+                    aliases.levels.insert(old, current);
+                }
+            }
+            self.aliases = Some(std::rc::Rc::new(aliases));
+        }
+        self.aliases.as_ref().expect("aliases initialized").clone()
     }
     pub fn set_fvar_decl(&mut self, x: u32, d: Ref) {
         self.fvar_decl.insert(x, d.to_owned());
@@ -326,6 +376,8 @@ impl Handles {
         crate::shared::clear_map(&mut self.fvar_decl);
         crate::shared::clear_map(&mut self.mvar_name);
         crate::shared::clear_map(&mut self.mvar_of);
+        self.rebound_names = false;
+        self.invalidate_aliases();
         self.lean_assigned_values = false;
         crate::shared::clear_map(&mut self.lmvar_name);
         crate::shared::clear_map(&mut self.lmvar_of);
@@ -832,7 +884,7 @@ impl Handles {
         let prev = self.mvar_of.insert(NameKey(name), i);
         self.renamed.push(name, prev, i, false);
         self.retired.remove(&NameKey(name));
-        if prev.is_some() { self.release_conversions(); }
+        if prev.is_some() { self.rebind_mvar_name(); }
     }
 }
 
@@ -1220,7 +1272,7 @@ pub fn to_expr<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
     let _meter = super::meters::enter(super::meters::Kind::Terms);
     if o.is_external() {
         let (kind, _) = live(o)?;
-        return if kind == K_EXPR { Ok(Expr(unsafe { handle_store_id(o.raw()) })) }
+        return if kind == K_EXPR { Ok(remap_external_expr(h, Expr(unsafe { handle_store_id(o.raw()) }))) }
             else { trap(format!("an external object of kind {kind} as a term")) };
     }
     if h.hs.conv_held.len() > h.hs.conv_collected.saturating_mul(2).max(1 << 16) {
@@ -1229,6 +1281,56 @@ pub fn to_expr<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
     let mut memo = std::mem::take(&mut h.hs.conv);
     let r = to_expr_go(h, o, &mut memo);
     h.hs.conv = memo;
+    r
+}
+
+fn remap_level(lv: &mut crate::level::LevelStore, l: Level, aliases: &FxHashMap<u32, u32>) -> Level {
+    if aliases.is_empty() || !lv.has_mvar(l) { return l; }
+    match lv.get(l) {
+        LNode::MVar(i) => aliases.get(&i).map_or(l, |&j| lv.mvar(j)),
+        LNode::Succ(a) => {
+            let a = remap_level(lv, a, aliases);
+            lv.succ(a)
+        }
+        LNode::Max(a, b) | LNode::IMax(a, b) => {
+            let imax = matches!(lv.get(l), LNode::IMax(..));
+            let (a, b) = (remap_level(lv, a, aliases), remap_level(lv, b, aliases));
+            if imax { lv.imax_raw(a, b) } else { lv.max_raw(a, b) }
+        }
+        _ => l,
+    }
+}
+
+/// Resolve a handle's metavariable names in the current Lean context. Pure Lean constructors already resolve their
+/// names during conversion; a handle can have been constructed before Lean redeclared one of those names.
+fn remap_external_expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Expr {
+    if !h.hs.rebound_names || !h.elab_held().m.st_ref().ex.has_any_mvar(e) { return e; }
+    if let Some(&r) = h.hs.remapped_exprs.get(&e) { return r; }
+    let aliases = h.hs.aliases();
+    if aliases.exprs.is_empty() && aliases.levels.is_empty() { return e; }
+    let r = h.elab_held().m.st().replace(e, &mut |st, sub, _| match st.get(sub) {
+        E::MVar(i) => aliases.exprs.get(&i).map(|&j| st.mvar(j)),
+        E::Sort(l) => {
+            let new = remap_level(&mut st.lv, l, &aliases.levels);
+            (new != l).then(|| st.sort(new))
+        }
+        E::Const(n, us) if !aliases.levels.is_empty() && st.lv.list_flags(us) & crate::level::HAS_MVAR != 0 => {
+            let old = st.lv.list_get(us).to_vec();
+            let new: Vec<_> = old.iter().map(|&l| remap_level(&mut st.lv, l, &aliases.levels)).collect();
+            (old != new).then(|| st.cnst(n, &new))
+        }
+        _ => None,
+    });
+    h.hs.remapped_exprs.insert(e, r);
+    r
+}
+
+fn remap_external_level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Level {
+    if !h.hs.rebound_names || !h.elab_held().m.st_ref().lv.has_mvar(l) { return l; }
+    if let Some(&r) = h.hs.remapped_levels.get(&l) { return r; }
+    let aliases = h.hs.aliases();
+    let r = remap_level(&mut h.elab_held().m.st().lv, l, &aliases.levels);
+    h.hs.remapped_levels.insert(l, r);
     r
 }
 
@@ -1281,14 +1383,16 @@ fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
     let m = match h.elab_held().m.st_ref().get(e) { E::MVar(m) => m, _ => unreachable!("a metavariable") };
     h.hs.retain_variable_name(id);
     h.hs.mvar_name.insert(m, id.raw());
-    h.hs.mvar_of.insert(NameKey(id.raw()), m);
+    if h.hs.mvar_of.insert(NameKey(id.raw()), m).is_some() || h.hs.retired.contains_key(&NameKey(id.raw())) {
+        h.hs.rebind_mvar_name();
+    }
     e
 }
 
 fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref, memo: &mut FxHashMap<usize, Expr>) -> R<Expr> {
     if o.is_external() {
         let (k, _) = live(o)?;
-        return if k == K_EXPR { Ok(Expr(unsafe { handle_store_id(o.raw()) })) } else { trap(format!("an external object of kind {k} as a term")) };
+        return if k == K_EXPR { Ok(remap_external_expr(h, Expr(unsafe { handle_store_id(o.raw()) }))) } else { trap(format!("an external object of kind {k} as a term")) };
     }
     // Only shared nodes need a DAG memo. Retaining a unique node would keep a temporary
     // expression alive and prevent Lean's interpreter from updating it in place.
@@ -1449,7 +1553,7 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
     }
     if o.is_external() {
         let (k, _) = live(o)?;
-        return if k == K_LEVEL { Ok(Level(unsafe { handle_store_id(o.raw()) })) } else { trap(format!("an external object of kind {k} as a level")) };
+        return if k == K_LEVEL { Ok(remap_external_level(h, Level(unsafe { handle_store_id(o.raw()) }))) } else { trap(format!("an external object of kind {k} as a level")) };
     }
     let f = |i| o.field(i);
     Ok(match o.tag() {
@@ -1513,6 +1617,24 @@ pub(super) fn lmvar_order<C: Core>(h: &mut MetaHost<C>, lean_name: crate::name::
 mod tests {
     use super::*;
     use lean_rt::interp::Host;
+
+    #[test]
+    fn aliases_follow_redeclared_metavariable_names_across_restores() {
+        let mut h = Handles::default();
+        let name: Obj<lean_rt::views::Name> = unsafe { Obj::<Any>::from_raw(lean_rt::name::mk_name_str(bx(0), "sameMVarId")).cast() };
+        h.variable_names.retain(name.borrow().erase());
+        h.mvar_name.insert(1, name.borrow().raw());
+        h.mvar_name.insert(2, name.borrow().raw());
+        h.mvar_of.insert(NameKey(name.borrow().raw()), 1);
+        assert_eq!(h.aliases().exprs.get(&2), Some(&1));
+
+        h.mvar_of.insert(NameKey(name.borrow().raw()), 2);
+        h.rebind_mvar_name();
+        assert_eq!(h.aliases().exprs.get(&1), Some(&2));
+        h.mvar_of.insert(NameKey(name.borrow().raw()), 1);
+        h.rebind_mvar_name();
+        assert_eq!(h.aliases().exprs.get(&2), Some(&1));
+    }
 
     fn local(h: &mut Handles, kind: usize, id: u32) -> O {
         let i = h.new_slot(false, id, 0);
