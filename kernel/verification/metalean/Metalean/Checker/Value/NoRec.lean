@@ -895,6 +895,56 @@ def instTeleEntry (ls : Array FLevel) (prefixArgs : Array KExpr) (args : Array K
     (tele : Array KExpr) (i : Nat) (hi : i < tele.size) : KExpr :=
   tele[i].instSubst ls (prefixArgs ++ args.extract 0 i) 0
 
+/-- Build the `KExpr` for `Inductive.motiveType` (primary or auxiliary sort `t`) of an earlier block
+`kIa` at `pos` instantiated at `(fls, fl, ps)`. -/
+def noRecMotiveType (kE₀ : KEnv) (pos : Nat) (kIa : KInductive) (fls : Array FLevel) (fl : FLevel)
+    (ps : Array KExpr) (t : Sum Nat Nat) : Option KExpr :=
+  match t with
+  | .inl s₀ => do
+    let idxTele ← kIa.indices[s₀]?
+    pure ((kMotiveTypeExpr pos s₀ kIa.nlevels kIa.params.size idxTele).instSubst (fls.push fl) ps 0)
+  | .inr a => do
+    let kaux ← kIa.auxSorts[a]?
+    match kE₀[kaux.containerPos]? with
+    | some (.inductive kIc) => do
+      let idxTele ← kIc.indices[kaux.sort]?
+      let auxLs := kaux.levels.map (·.inst fls)
+      let auxPs := kaux.params.map (·.instSubst fls ps 0)
+      pure ((kMotiveTypeExpr kaux.containerPos kaux.sort kIc.nlevels kIc.params.size idxTele).instSubst
+        (auxLs.push fl) auxPs 0)
+    | _ => none
+
+/-- Build the `KExpr` for `Env.allCaseFnType` of an earlier block `kIa` at `pos`. -/
+def noRecCaseFnType (kE₀ : KEnv) (pos : Nat) (kIa : KInductive) (fls : Array FLevel)
+    (ps ms : Array KExpr) (t : Sum Nat Nat) (c : Nat) : KExpr :=
+  match t with
+  | .inl s₀ => (kPrimaryCaseFnTypeExpr pos s₀ c kIa).instSubst fls (ms ++ ps) 0
+  | .inr a => (kAuxCaseFnTypeExpr kE₀ pos a c kIa).instSubst fls (ms ++ ps) 0
+
+/-- Build the primary iota RHS `KExpr` for an earlier block `kIa` at `pos`. -/
+def noRecPrimaryIotaRhs (pos : Nat) (kIa : KInductive) (kc : KCtor) (fls : Array FLevel) (fl : FLevel)
+    (ps ms mins fds recFds : Array KExpr) (vmin : KExpr) : KExpr :=
+  let ihs := Array.ofFn fun r : Fin kc.recursive.size =>
+    let krf := kc.recursive[r]
+    (mkRecIHExpr pos kIa.nlevels kIa.params.size ms.size mins.size fds.size
+      krf.target krf.tele krf.indices).instSubst (fls.push fl)
+      (ms ++ mins ++ #[recFds[r.val]?.getD default] ++ ps ++ fds) 0
+  kApps (kApps (kApps vmin fds) recFds) ihs
+
+/-- Build the auxiliary iota RHS `KExpr` for an earlier block `kIa` at `pos`. -/
+def noRecAuxIotaRhs (pos : Nat) (kIa : KInductive) (kac : KAuxCtor) (fls : Array FLevel) (fl : FLevel)
+    (ps ms mins fds recFds : Array KExpr) (vmin : KExpr) : KExpr :=
+  let ihs := Array.ofFn fun r : Fin kac.ihFieldPos.size =>
+    let fp := kac.ihFieldPos[r]
+    let target := kac.ihTarget[r.val]?.getD (.inl 0)
+    let tele := kac.ihTele[r.val]?.getD #[]
+    let idxs := kac.ihIndices[r.val]?.getD #[]
+    let rVal := if fp < fds.size then fds[fp]?.getD default else recFds[fp - fds.size]?.getD default
+    (mkRecIHExpr pos kIa.nlevels kIa.params.size ms.size mins.size (fds.size + recFds.size)
+      target tele idxs).instSubst (fls.push fl)
+      (ms ++ mins ++ #[rVal] ++ ps ++ fds ++ recFds) 0
+  kApps (kApps (kApps vmin fds) recFds) ihs
+
 mutual
 /-- Infer a type AND weak-head-reduce `e` in the family-only fragment `DefeqNoRec`:
 returns `(w, ty)` with `E'[Γ] ⊢[.noRec] e ≡ w : ty` and `E'[Γ] ⊢[.noRec] ty : .sort u`. -/
@@ -969,6 +1019,195 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
         let retTy := KExpr.ind pos s fls ps tgtIs
         pure (.ctor pos s c fls ps fds recFds, retTy)
       | _ => none
+    | .recr pos sNat fls fl ps ms mins is maj =>
+      -- Strictly earlier recursors only (`pos < kE₀.size`)!
+      match kE₀[pos]? with
+      | some (.inductive kIa) => do
+        guard (fls.size == kIa.nlevels && checkLevelsValid ℓ fls &&
+          checkLevelValid ℓ fl && kIa.recAllowed ℓ fls fl)
+        guard (noRecCheckTeleArgs kE₀ kI ℓ fuel ctx fls #[] kIa.params ps)
+        guard (ms.size == kIa.motiveCount)
+        guard (mins.size == kIa.minorCount)
+        -- Check all motives (primary + auxiliary)
+        let okMotivesP := (List.range kIa.nsorts).all fun t =>
+          match noRecMotiveType kE₀ pos kIa fls fl ps (.inl t) with
+          | some mTy => noRecCheck kE₀ kI ℓ fuel ctx (ms[t]?.getD default) mTy
+          | none => false
+        guard okMotivesP
+        let okMotivesA := (List.range kIa.nnested).all fun a =>
+          match noRecMotiveType kE₀ pos kIa fls fl ps (.inr a) with
+          | some mTy => noRecCheck kE₀ kI ℓ fuel ctx (ms[kIa.nsorts + a]?.getD default) mTy
+          | none => false
+        guard okMotivesA
+        -- Check all minors (primary + auxiliary)
+        let okMinorsP := (List.range kIa.nsorts).all fun t =>
+          match kIa.ctors[t]? with
+          | some cs => (List.range cs.size).all fun c =>
+              let cTy := noRecCaseFnType kE₀ pos kIa fls ps ms (.inl t) c
+              noRecCheck kE₀ kI ℓ fuel ctx (mins[kIa.minorIdx (.inl t) c]?.getD default) cTy
+          | none => false
+        guard okMinorsP
+        let okMinorsA := (List.range kIa.nnested).all fun a =>
+          match kIa.auxSorts[a]? with
+          | some kaux => (List.range kaux.ctors.size).all fun c =>
+              let cTy := noRecCaseFnType kE₀ pos kIa fls ps ms (.inr a) c
+              noRecCheck kE₀ kI ℓ fuel ctx (mins[kIa.minorIdx (.inr a) c]?.getD default) cTy
+          | none => false
+        guard okMinorsA
+        -- Check indices and major for selected sort `sNat`
+        let (okIdx, majTy, validSort) : Bool × KExpr × Bool :=
+          match sNat with
+          | .inl s₀ =>
+            match kIa.indices[s₀]? with
+            | some idxTele =>
+              (noRecCheckTeleArgs kE₀ kI ℓ fuel ctx fls ps idxTele is,
+               KExpr.ind pos s₀ fls ps is, true)
+            | none => (false, .sort .zero, false)
+          | .inr a =>
+            match kIa.auxSorts[a]? with
+            | some kaux =>
+              match kE₀[kaux.containerPos]? with
+              | some (.inductive kIc) =>
+                match kIc.indices[kaux.sort]? with
+                | some idxTele =>
+                  let auxLs := kaux.levels.map (·.inst fls)
+                  let auxPs := kaux.params.map (·.instSubst fls ps 0)
+                  (noRecCheckTeleArgs kE₀ kI ℓ fuel ctx auxLs auxPs idxTele is,
+                   KExpr.ind kaux.containerPos kaux.sort auxLs auxPs is, true)
+                | none => (false, .sort .zero, false)
+              | _ => (false, .sort .zero, false)
+            | none => (false, .sort .zero, false)
+        guard (validSort && okIdx)
+        let (wmaj, tmaj) ← noRecInferWhnf kE₀ kI ℓ fuel ctx maj
+        guard (noRecConvType kE₀ kI ℓ fuel ctx tmaj majTy)
+        let mHead ← ms[kIa.motiveIdx sNat]?
+        let resTy := KExpr.app (kApps mHead is) maj
+        guard (noRecCheck kE₀ kI ℓ fuel ctx resTy (.sort fl))
+        -- Attempt iota reduction if `wmaj` is a matching constructor
+        let fallback := pure (.recr pos sNat fls fl ps ms mins is maj, resTy)
+        match sNat, wmaj with
+        | .inl s₀, .ctor cpos cs c cfls cps fds recFds =>
+          if cpos == pos && cs == s₀ && kLevelsEq ℓ cfls fls && cps == ps then
+            match kIa.ctors[s₀]?.bind (·[c]?), mins[kIa.minorIdx (.inl s₀) c]?, kIa.indices[s₀]? with
+            | some kc, some vmin, some idxTele =>
+              if fds.size == kc.ordinary.size && recFds.size == kc.recursive.size then
+                let okOrd := (List.range kc.ordinary.size).all fun f =>
+                  let kf := kc.ordinary[f]?.getD default
+                  noRecCheck kE₀ kI ℓ fuel ctx (fds[f]?.getD default)
+                    (kf.type.instSubst fls (ps ++ fds.extract 0 f) 0)
+                let okRec := (List.range kc.recursive.size).all fun f =>
+                  let krf := kc.recursive[f]?.getD default
+                  noRecCheck kE₀ kI ℓ fuel ctx (recFds[f]?.getD default)
+                    ((kRecFieldTypeExpr pos kIa kc.ordinary.size krf).instSubst fls (ps ++ fds) 0)
+                let tgtIs := kc.targetIndices.map (·.instSubst fls (ps ++ fds) 0)
+                let iotaTy := KExpr.app (kApps mHead tgtIs) (.ctor pos s₀ c fls ps fds recFds)
+                let rhs := noRecPrimaryIotaRhs pos kIa kc fls fl ps ms mins fds recFds vmin
+                if okOrd && okRec &&
+                    noRecConvTeleArgs kE₀ kI ℓ fuel ctx fls ps idxTele is tgtIs &&
+                    noRecCheck kE₀ kI ℓ fuel ctx iotaTy (.sort fl) &&
+                    noRecCheck kE₀ kI ℓ fuel ctx rhs iotaTy &&
+                    noRecConvAt kE₀ kI ℓ fuel ctx resTy iotaTy (.sort fl) then
+                  match noRecWhnfAt kE₀ kI ℓ fuel ctx rhs resTy with
+                  | some w => pure (w, resTy)
+                  | none => pure (rhs, resTy)
+                else fallback
+              else fallback
+            | _, _, _ => fallback
+          else fallback
+        | .inr a, .ctor cpos cs c cfls cps fds recFds =>
+          match kIa.auxSorts[a]? with
+          | some kaux =>
+            let auxLs := kaux.levels.map (·.inst fls)
+            let auxPs := kaux.params.map (·.instSubst fls ps 0)
+            if cpos == kaux.containerPos && cs == kaux.sort && kLevelsEq ℓ cfls auxLs && cps == auxPs then
+              match kE₀[kaux.containerPos]? with
+              | some (.inductive kIc) =>
+                match kIc.ctors[kaux.sort]?.bind (·[c]?), kaux.ctors[c]?,
+                      mins[kIa.minorIdx (.inr a) c]?, kIc.indices[kaux.sort]? with
+                | some kcA, some kac, some vmin, some idxTele =>
+                  if fds.size == kcA.ordinary.size && recFds.size == kcA.recursive.size then
+                    let okOrd := (List.range kcA.ordinary.size).all fun f =>
+                      let kf := kcA.ordinary[f]?.getD default
+                      noRecCheck kE₀ kI ℓ fuel ctx (fds[f]?.getD default)
+                        (kf.type.instSubst auxLs (auxPs ++ fds.extract 0 f) 0)
+                    let okRec := (List.range kcA.recursive.size).all fun f =>
+                      let krf := kcA.recursive[f]?.getD default
+                      noRecCheck kE₀ kI ℓ fuel ctx (recFds[f]?.getD default)
+                        ((kRecFieldTypeExpr kaux.containerPos kIc kcA.ordinary.size krf).instSubst
+                          auxLs (auxPs ++ fds) 0)
+                    let tgtIs := kcA.targetIndices.map (·.instSubst auxLs (auxPs ++ fds) 0)
+                    let iotaTy := KExpr.app (kApps mHead tgtIs)
+                      (.ctor kaux.containerPos kaux.sort c auxLs auxPs fds recFds)
+                    let rhs := noRecAuxIotaRhs pos kIa kac fls fl ps ms mins fds recFds vmin
+                    if okOrd && okRec &&
+                        noRecConvTeleArgs kE₀ kI ℓ fuel ctx auxLs auxPs idxTele is tgtIs &&
+                        noRecCheck kE₀ kI ℓ fuel ctx iotaTy (.sort fl) &&
+                        noRecCheck kE₀ kI ℓ fuel ctx rhs iotaTy &&
+                        noRecConvAt kE₀ kI ℓ fuel ctx resTy iotaTy (.sort fl) then
+                      match noRecWhnfAt kE₀ kI ℓ fuel ctx rhs resTy with
+                      | some w => pure (w, resTy)
+                      | none => pure (rhs, resTy)
+                    else fallback
+                  else fallback
+                | _, _, _, _ => fallback
+              | _ => fallback
+            else fallback
+          | none => fallback
+        | _, _ => fallback
+      | _ => none
+    | .quot pos fl α r =>
+      match kE₀[pos]? with
+      | some (.quot _) => do
+        guard (checkLevelValid ℓ fl)
+        guard (noRecCheck kE₀ kI ℓ fuel ctx α (.sort fl))
+        guard (noRecCheck kE₀ kI ℓ fuel ctx r (kQuotRelTypeExpr.instSubst #[fl] #[α] 0))
+        pure (.quot pos fl α r, .sort fl)
+      | _ => none
+    | .quotMk pos fl α r a =>
+      match kE₀[pos]? with
+      | some (.quot _) => do
+        guard (checkLevelValid ℓ fl)
+        guard (noRecCheck kE₀ kI ℓ fuel ctx α (.sort fl))
+        guard (noRecCheck kE₀ kI ℓ fuel ctx r (kQuotRelTypeExpr.instSubst #[fl] #[α] 0))
+        guard (noRecCheck kE₀ kI ℓ fuel ctx a α)
+        pure (.quotMk pos fl α r a, .quot pos fl α r)
+      | _ => none
+    | .quotLift pos fl₁ fl₂ α r β f h a =>
+      match kE₀[pos]? with
+      | some (.quot eqPos) => do
+        guard (checkLevelValid ℓ fl₁ && checkLevelValid ℓ fl₂)
+        guard (noRecCheck kE₀ kI ℓ fuel ctx α (.sort fl₁))
+        guard (noRecCheck kE₀ kI ℓ fuel ctx r (kQuotRelTypeExpr.instSubst #[fl₁] #[α] 0))
+        guard (noRecCheck kE₀ kI ℓ fuel ctx β (.sort fl₂))
+        guard (noRecCheck kE₀ kI ℓ fuel ctx f (kArrowExpr.instSubst #[] #[α, β] 0))
+        guard (noRecCheck kE₀ kI ℓ fuel ctx h
+          ((kQuotCompatTypeExpr eqPos).instSubst #[fl₁, fl₂] #[α, r, β, f] 0))
+        let (wa, ta) ← noRecInferWhnf kE₀ kI ℓ fuel ctx a
+        guard (noRecConvType kE₀ kI ℓ fuel ctx ta (.quot pos fl₁ α r))
+        match wa with
+        | .quotMk pos' fl' α' r' a₀ =>
+          if pos' == pos && kLevelEq ℓ fl' fl₁ && α' == α && r' == r &&
+              noRecCheck kE₀ kI ℓ fuel ctx a₀ α &&
+              noRecCheck kE₀ kI ℓ fuel ctx (.app f a₀) β then
+            match noRecWhnfAt kE₀ kI ℓ fuel ctx (.app f a₀) β with
+            | some w => pure (w, β)
+            | none => pure (.app f a₀, β)
+          else pure (.quotLift pos fl₁ fl₂ α r β f h a, β)
+        | _ => pure (.quotLift pos fl₁ fl₂ α r β f h a, β)
+      | _ => none
+    | .quotInd pos fl α r β f a =>
+      match kE₀[pos]? with
+      | some (.quot _) => do
+        guard (checkLevelValid ℓ fl)
+        guard (noRecCheck kE₀ kI ℓ fuel ctx α (.sort fl))
+        guard (noRecCheck kE₀ kI ℓ fuel ctx r (kQuotRelTypeExpr.instSubst #[fl] #[α] 0))
+        guard (noRecCheck kE₀ kI ℓ fuel ctx β ((kQuotMotiveTypeExpr pos).instSubst #[fl] #[α, r] 0))
+        guard (noRecCheck kE₀ kI ℓ fuel ctx f ((kQuotMinorTypeExpr pos).instSubst #[fl] #[α, r, β] 0))
+        guard (noRecCheck kE₀ kI ℓ fuel ctx a (.quot pos fl α r))
+        let resTy := KExpr.app β a
+        guard (noRecCheck kE₀ kI ℓ fuel ctx resTy (.sort .zero))
+        pure (.quotInd pos fl α r β f a, resTy)
+      | _ => none
     | .forallE t b => do
       let (_, u) ← noRecWhnfType kE₀ kI ℓ fuel ctx t
       let (_, v) ← noRecWhnfType kE₀ kI ℓ fuel (ctx.push t) b
@@ -1007,7 +1246,6 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
           else pure (.app wf a, resTy)
         | _ => pure (.app wf a, resTy)
       | _ => none
-    | _ => none
 
 /-- Reduce `e` at a known type `ty` (producing `E'[Γ] ⊢[.noRec] e ≡ w : ty`). -/
 def noRecWhnfAt (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
@@ -1041,6 +1279,82 @@ def noRecCheck (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
     | some (_, ty) => noRecConvType kE₀ kI ℓ fuel ctx ty expectedTy
     | none => false
 
+/-- Check `E'[Γ] ⊢[.noRec] e₁ ≡ e₂ : ty` (definitional equality of two terms at a known type `ty`). -/
+def noRecConvAt (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
+    Nat → Array KExpr → KExpr → KExpr → KExpr → Bool
+  | 0, _, _, _, _ => false
+  | fuel + 1, ctx, e₁, e₂, ty =>
+    match noRecWhnfAt kE₀ kI ℓ fuel ctx e₁ ty, noRecWhnfAt kE₀ kI ℓ fuel ctx e₂ ty with
+    | some w₁, some w₂ =>
+      if w₁ == w₂ then true
+      else if noRecCheck kE₀ kI ℓ fuel ctx ty (.sort .zero) then true
+      else
+        match w₁, w₂ with
+        | .sort l₁, .sort l₂ => kLevelEq ℓ l₁ l₂
+        | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂ =>
+          if p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ then
+            match getNoRecIndHeader kE₀ kI p₁ with
+            | some (nlevels, params, indices, level) =>
+              if ls₁.size == nlevels && checkLevelsValid ℓ ls₁ then
+                match indices[s₁]? with
+                | some idxTele =>
+                  noRecConvTeleArgs kE₀ kI ℓ fuel ctx ls₁ #[] params ps₁ ps₂ &&
+                  noRecConvTeleArgs kE₀ kI ℓ fuel ctx ls₁ ps₁ idxTele is₁ is₂ &&
+                  noRecConvType kE₀ kI ℓ fuel ctx (.sort (level.inst ls₁)) ty
+                | none => false
+              else false
+            | none => false
+          else false
+        | .ctor p₁ s₁ c₁ ls₁ ps₁ fds₁ rec₁, .ctor p₂ s₂ c₂ ls₂ ps₂ fds₂ rec₂ =>
+          if p₁ == p₂ && s₁ == s₂ && c₁ == c₂ && kLevelsEq ℓ ls₁ ls₂ then
+            match kE₀[p₁]? with
+            | some (.inductive kIa) =>
+              if ls₁.size == kIa.nlevels && checkLevelsValid ℓ ls₁ then
+                match kIa.ctors[s₁]?.bind (·[c₁]?), kIa.indices[s₁]? with
+                | some kc, some idxTele =>
+                  fds₁.size == kc.ordinary.size && fds₂.size == kc.ordinary.size &&
+                  rec₁.size == kc.recursive.size && rec₂.size == kc.recursive.size &&
+                  noRecConvTeleArgs kE₀ kI ℓ fuel ctx ls₁ #[] kIa.params ps₁ ps₂ &&
+                  ((List.range kc.ordinary.size).all fun f =>
+                    let kf := kc.ordinary[f]?.getD default
+                    let fTy₁ := kf.type.instSubst ls₁ (ps₁ ++ fds₁.extract 0 f) 0
+                    let fTy₂ := kf.type.instSubst ls₁ (ps₂ ++ fds₂.extract 0 f) 0
+                    noRecConvAt kE₀ kI ℓ fuel ctx (fds₁[f]?.getD default) (fds₂[f]?.getD default) fTy₁ &&
+                    match noRecWhnfType kE₀ kI ℓ fuel ctx fTy₁ with
+                    | some (_, flf) => noRecConvAt kE₀ kI ℓ fuel ctx fTy₁ fTy₂ (.sort flf)
+                    | none => false) &&
+                  ((List.range kc.recursive.size).all fun f =>
+                    let krf := kc.recursive[f]?.getD default
+                    let rfE := kRecFieldTypeExpr p₁ kIa kc.ordinary.size krf
+                    let fTy₁ := rfE.instSubst ls₁ (ps₁ ++ fds₁) 0
+                    let fTy₂ := rfE.instSubst ls₁ (ps₂ ++ fds₂) 0
+                    noRecConvAt kE₀ kI ℓ fuel ctx (rec₁[f]?.getD default) (rec₂[f]?.getD default) fTy₁ &&
+                    match noRecWhnfType kE₀ kI ℓ fuel ctx fTy₁ with
+                    | some (_, flf) => noRecConvAt kE₀ kI ℓ fuel ctx fTy₁ fTy₂ (.sort flf)
+                    | none => false) &&
+                  (let tgtIs₁ := kc.targetIndices.map (·.instSubst ls₁ (ps₁ ++ fds₁) 0)
+                   let tgtIs₂ := kc.targetIndices.map (·.instSubst ls₁ (ps₂ ++ fds₂) 0)
+                   noRecConvTeleArgs kE₀ kI ℓ fuel ctx ls₁ ps₁ idxTele tgtIs₁ tgtIs₂ &&
+                   noRecConvType kE₀ kI ℓ fuel ctx (.ind p₁ s₁ ls₁ ps₁ tgtIs₁) ty)
+                | _, _ => false
+              else false
+            | _ => false
+          else false
+        | .app f₁ a₁, .app f₂ a₂ =>
+          match noRecInferWhnf kE₀ kI ℓ fuel ctx f₁ with
+          | some (_, tf₁) =>
+            match noRecWhnfType kE₀ kI ℓ fuel ctx tf₁ with
+            | some (.forallE d cod, _) =>
+              (noRecWhnfType kE₀ kI ℓ fuel ctx d).isSome &&
+              (noRecWhnfType kE₀ kI ℓ fuel (ctx.push d) cod).isSome &&
+              noRecConvAt kE₀ kI ℓ fuel ctx f₁ f₂ (.forallE d cod) &&
+              noRecConvAt kE₀ kI ℓ fuel ctx a₁ a₂ d &&
+              noRecConvType kE₀ kI ℓ fuel ctx (KExpr.subst1At ℓ ctx.size a₁ cod) ty
+            | _ => false
+          | none => false
+        | _, _ => false
+    | _, _ => false
+
 /-- Check `TypeEqNoRec E₀ I Γ t₁ t₂` (both sides well-formed types). -/
 def noRecConvType (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
     Nat → Array KExpr → KExpr → KExpr → Bool
@@ -1056,10 +1370,32 @@ def noRecConvType (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
           noRecConvType kE₀ kI ℓ fuel ctx d₁ d₂ &&
           noRecConvType kE₀ kI ℓ fuel (ctx.push d₁) b₁ b₂
         | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂ =>
-          p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ &&
-          ps₁.size == ps₂.size && is₁.size == is₂.size &&
-          (List.range ps₁.size).all (fun i => (ps₁[i]?.getD default) == (ps₂[i]?.getD default)) &&
-          (List.range is₁.size).all (fun i => (is₁[i]?.getD default) == (is₂[i]?.getD default))
+          if p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ &&
+              ps₁.size == ps₂.size && is₁.size == is₂.size then
+            if (List.range ps₁.size).all (fun i => (ps₁[i]?.getD default) == (ps₂[i]?.getD default)) &&
+               (List.range is₁.size).all (fun i => (is₁[i]?.getD default) == (is₂[i]?.getD default)) then
+              true
+            else
+              match getNoRecIndHeader kE₀ kI p₁ with
+              | some (nlevels, params, indices, _) =>
+                if ls₁.size == nlevels && checkLevelsValid ℓ ls₁ then
+                  match indices[s₁]? with
+                  | some idxTele =>
+                    noRecConvTeleArgs kE₀ kI ℓ fuel ctx ls₁ #[] params ps₁ ps₂ &&
+                    noRecConvTeleArgs kE₀ kI ℓ fuel ctx ls₁ ps₁ idxTele is₁ is₂
+                  | none => false
+                else false
+              | none => false
+          else false
+        | .quot p₁ l₁ α₁ r₁, .quot p₂ l₂ α₂ r₂ =>
+          if p₁ == p₂ && kLevelEq ℓ l₁ l₂ then
+            match kE₀[p₁]? with
+            | some (.quot _) =>
+              checkLevelValid ℓ l₁ &&
+              noRecConvAt kE₀ kI ℓ fuel ctx α₁ α₂ (.sort l₁) &&
+              noRecConvAt kE₀ kI ℓ fuel ctx r₁ r₂ (kQuotRelTypeExpr.instSubst #[l₁] #[α₁] 0)
+            | _ => false
+          else false
         | _, _ => false
     | _, _ => false
 
@@ -1073,6 +1409,18 @@ def noRecCheckTeleArgs (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
         if h : i < tele.size then
           let expTy := instTeleEntry fls prefixArgs args tele i h
           noRecCheck kE₀ kI ℓ fuel ctx (args[i]?.getD default) expTy
+        else false
+
+/-- Check two telescopes of argument expressions `args₁`, `args₂` are pairwise convertible against `tele`. -/
+def noRecConvTeleArgs (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
+    Nat → Array KExpr → Array FLevel → Array KExpr → Array KExpr → Array KExpr → Array KExpr → Bool
+  | 0, _, _, _, _, _, _ => false
+  | fuel + 1, ctx, fls, prefixArgs, tele, args₁, args₂ =>
+    args₁.size == tele.size && args₂.size == tele.size &&
+      (List.range tele.size).all fun i =>
+        if h : i < tele.size then
+          let expTy := instTeleEntry fls prefixArgs args₁ tele i h
+          noRecConvAt kE₀ kI ℓ fuel ctx (args₁[i]?.getD default) (args₂[i]?.getD default) expTy
         else false
 end
 
