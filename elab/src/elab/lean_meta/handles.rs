@@ -194,6 +194,7 @@ pub struct Handles {
     /// another context resolve their native IDs against the current name binding on entry.
     rebound_names: bool,
     aliases: Option<std::rc::Rc<Aliases>>,
+    level_seen: Option<(Option<u64>, std::rc::Rc<FxHashSet<u32>>)>,
     scoped_aliases: Option<ScopedAliases>,
     /// Whether the declaration's synchronizations took up a value Lean code assigned to a metavariable: until one
     /// has, no term Lean code instantiates can hold a value of its own whose identity Lean's `instantiateMVars` keeps.
@@ -232,7 +233,7 @@ struct Aliases {
 
 /// Name aliases and conversions of external handles for one synchronized context and native metavariable state.
 struct ScopedAliases {
-    key: (Option<u64>, usize, usize, u64),
+    key: (Option<u64>, u64),
     names: std::rc::Rc<Aliases>,
     exprs: FxHashMap<Expr, Expr>,
     levels: FxHashMap<Level, Level>,
@@ -271,7 +272,7 @@ impl Handles {
         other.applications = None;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_held, conv_collected, mvar_name, mvar_of, lmvar_name, lmvar_of, lmvar_log, lmvar_logged,
-            renamed, retired, rebound_names, aliases, scoped_aliases);
+            renamed, retired, rebound_names, aliases, level_seen, scoped_aliases);
     }
     pub(super) fn retain_variable_name(&mut self, name: Ref) { self.variable_names.retain(name); }
     /// Name metavariables as the list `to` has them: undo the entries of the current list that `to` lacks, newest
@@ -384,6 +385,7 @@ impl Handles {
         crate::shared::clear_map(&mut self.mvar_of);
         self.rebound_names = false;
         self.invalidate_aliases();
+        self.level_seen = None;
         self.lean_assigned_values = false;
         crate::shared::clear_map(&mut self.lmvar_name);
         crate::shared::clear_map(&mut self.lmvar_of);
@@ -1311,22 +1313,24 @@ fn remap_level(lv: &mut crate::level::LevelStore, l: Level, aliases: &FxHashMap<
 /// identities when a nested context reuses their names. The filtered aliases and their conversions live together:
 /// a result computed for another context must not be reused here.
 fn scoped_aliases<C: Core>(h: &mut MetaHost<C>) -> std::rc::Rc<Aliases> {
-    let (mvars, lmvars, revision) = {
-        let m = &h.elab_held().m;
-        (m.num_mvars(), m.num_lmvars(), m.assignment_revision())
-    };
-    let key = (h.sync.versions.last().map(|v| v.seq), mvars, lmvars, revision);
+    let seq = h.sync.versions.last().map(|v| v.seq);
+    let key = (seq, h.elab_held().m.assignment_revision());
     if h.hs.scoped_aliases.as_ref().is_none_or(|scope| scope.key != key) {
         let mut aliases = (*h.hs.aliases()).clone();
-        let version = h.sync.versions.last().map(|v| (v.mvars, v.declared.clone(), v.lmvars.clone(),
-            h.hs.lmvar_log.iter().take(v.llog).copied().collect::<FxHashSet<_>>()));
+        if h.hs.level_seen.as_ref().is_none_or(|(seen_seq, _)| *seen_seq != seq) {
+            let seen = h.sync.versions.last().map(|v| h.hs.lmvar_log.iter().take(v.llog).copied().collect())
+                .unwrap_or_default();
+            h.hs.level_seen = Some((seq, std::rc::Rc::new(seen)));
+        }
+        let named = h.hs.level_seen.as_ref().expect("level names initialized").1.clone();
+        let version = h.sync.versions.last().map(|v| (v.mvars, v.declared.clone(), v.lmvars.clone()));
         aliases.exprs.retain(|&old, _| {
-            !h.elab_held().m.mdecl(old).declared() || version.as_ref().is_some_and(|(mvars, declared, _, _)| {
+            !h.elab_held().m.mdecl(old).declared() || version.as_ref().is_some_and(|(mvars, declared, _)| {
                 (old as usize) < *mvars && !declared.contains(&old)
             })
         });
         aliases.levels.retain(|&old, _| {
-            h.elab_held().m.lmvar_depth(old) == u32::MAX || version.as_ref().is_some_and(|(_, _, lmvars, named)| {
+            h.elab_held().m.lmvar_depth(old) == u32::MAX || version.as_ref().is_some_and(|(_, _, lmvars)| {
                 named.contains(&old) && !lmvars.contains(&old)
             })
         });
