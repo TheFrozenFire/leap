@@ -309,6 +309,9 @@ impl Handles {
         let (bindings, retired) = self.metavariable_names.maps(level);
         let previous = bindings.insert(NameKey(name), id);
         let retired = retired.remove(&NameKey(name));
+        if previous == Some(id) && retired.is_none() {
+            return previous;
+        }
         self.metavariable_names.history.push(name, previous, id, level);
         if previous.or(retired).is_some_and(|old| old != id) {
             self.rebind_mvar_name();
@@ -1473,6 +1476,7 @@ fn undeclared_mvar<C: Core>(h: &mut MetaHost<C>, id: Ref) -> Expr {
     e
 }
 
+// The memo stays with its owned objects on Handles so rebinding during this walk also discards earlier conversions.
 fn to_expr_go<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Expr> {
     if o.is_external() {
         let (k, _) = live(o)?;
