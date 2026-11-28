@@ -207,18 +207,20 @@ theorem applySpine_congr {Γ : Ctx ζ ℓ 0 n} {h₁ h₂ t₁ t₂ : Expr ζ �
 
 /-! ### Substitution congruence without domain-telescope well-formedness -/
 
-/-- If `σ₁ v ≡ σ₂ v` at some type for every variable `v`, and `e.subst σ₁ : A`, then
-`e.subst σ₁ ≡ e.subst σ₂ : A`. No well-formedness of a source context for `e` is required. -/
-theorem Defeq.subst_congr_of_typed {Γ : Ctx ζ ℓ 0 n}
+/-- If for every variable `v`, either `σ₁ v = σ₂ v` or `σ₁ v ≡ σ₂ v` at some type, and
+`e.subst σ₁ : A`, then `e.subst σ₁ ≡ e.subst σ₂ : A`. No well-formedness of a source context or
+typing of unchanged (possibly dead) variables is required. -/
+theorem Defeq.subst_congr_or_eq {Γ : Ctx ζ ℓ 0 n}
     {σ₁ σ₂ : Subst ζ ℓ m n} {e : Expr ζ ℓ m} {A : Expr ζ ℓ n}
     (hE : EnvWF E) (hΓ : E[Γ] ⊢ ok)
-    (hσ : ∀ v : Var m, ∃ T : Expr ζ ℓ n, E[Γ] ⊢ σ₁ v ≡ σ₂ v : T)
+    (hσ : ∀ v : Var m, σ₁ v = σ₂ v ∨ ∃ T : Expr ζ ℓ n, E[Γ] ⊢ σ₁ v ≡ σ₂ v : T)
     (ht : E[Γ] ⊢ e.subst σ₁ : A) :
     E[Γ] ⊢ e.subst σ₁ ≡ e.subst σ₂ : A := by
   induction e generalizing n Γ A with
   | var v =>
-    obtain ⟨T, h⟩ := hσ v
-    exact Defeq.retype hE hΓ h ht
+    rcases hσ v with heq | ⟨T, h⟩
+    · simp only [Expr.subst] at ht ⊢; rw [← heq]; exact ht
+    · exact Defeq.retype hE hΓ h ht
   | sort u => exact ht
   | const η ls => exact ht
   | ind η s ls ps is ihps ihis =>
@@ -310,13 +312,15 @@ theorem Defeq.subst_congr_of_typed {Γ : Ctx ζ ℓ 0 n}
     have ⟨⟨_, hdom₁⟩, ⟨_, ht'⟩⟩ := hπ.forallE_inv
     have hdom := ihdom hΓ hσ hdom₁
     have hΓ' : E[Γ.snoc (dom.subst σ₁)] ⊢ ok := hΓ.snoc ⟨_, hdom₁⟩
-    have hσ' : ∀ w : Var (_ + 1), ∃ T, E[Γ.snoc (dom.subst σ₁)] ⊢ σ₁.lift w ≡ σ₂.lift w : T := by
+    have hσ' : ∀ w : Var (_ + 1),
+        σ₁.lift w = σ₂.lift w ∨ ∃ T, E[Γ.snoc (dom.subst σ₁)] ⊢ σ₁.lift w ≡ σ₂.lift w : T := by
       intro w
       cases w using Fin.lastCases with
-      | last => exact ⟨_, by simpa using hΓ'.varLast⟩
+      | last => exact .inl (by simp)
       | cast v =>
-        obtain ⟨T, hv⟩ := hσ v
-        exact ⟨T.wk, by simpa using hv.wk (dom.subst σ₁)⟩
+        rcases hσ v with heq | ⟨T, hv⟩
+        · exact .inl (by simp [heq])
+        · exact .inr ⟨T.wk, by simpa using hv.wk (dom.subst σ₁)⟩
     have hbody₁ := ihbody hΓ' hσ' hbody
     exact hA.symm.conv
       (.lamDF hdom ht' (Defeq.snocConv hdom ht') hbody₁ (Defeq.snocConv hdom hbody₁))
@@ -324,13 +328,15 @@ theorem Defeq.subst_congr_of_typed {Γ : Ctx ζ ℓ 0 n}
     have ⟨l₁, l₂, hdom₁, hcod₁, hA⟩ := Defeq.forallE_ty_inv ht
     have hdom := ihdom hΓ hσ hdom₁
     have hΓ' : E[Γ.snoc (dom.subst σ₁)] ⊢ ok := hΓ.snoc ⟨_, hdom₁⟩
-    have hσ' : ∀ w : Var (_ + 1), ∃ T, E[Γ.snoc (dom.subst σ₁)] ⊢ σ₁.lift w ≡ σ₂.lift w : T := by
+    have hσ' : ∀ w : Var (_ + 1),
+        σ₁.lift w = σ₂.lift w ∨ ∃ T, E[Γ.snoc (dom.subst σ₁)] ⊢ σ₁.lift w ≡ σ₂.lift w : T := by
       intro w
       cases w using Fin.lastCases with
-      | last => exact ⟨_, by simpa using hΓ'.varLast⟩
+      | last => exact .inl (by simp)
       | cast v =>
-        obtain ⟨T, hv⟩ := hσ v
-        exact ⟨T.wk, by simpa using hv.wk (dom.subst σ₁)⟩
+        rcases hσ v with heq | ⟨T, hv⟩
+        · exact .inl (by simp [heq])
+        · exact .inr ⟨T.wk, by simpa using hv.wk (dom.subst σ₁)⟩
     have hcod := ihcod hΓ' hσ' hcod₁
     exact hA.symm.conv (.forallEDF hdom hcod (Defeq.snocConv hdom hcod))
   | letE ty val body ihty ihval ihbody =>
@@ -338,10 +344,11 @@ theorem Defeq.subst_congr_of_typed {Γ : Ctx ζ ℓ 0 n}
     have hty := ihty hΓ hσ hty₁
     have hval := ihval hΓ hσ hval₁
     have hσ' : ∀ w : Var (_ + 1),
-        ∃ T, E[Γ] ⊢ (σ₁.extend (val.subst σ₁)) w ≡ (σ₂.extend (val.subst σ₂)) w : T := by
+        (σ₁.extend (val.subst σ₁)) w = (σ₂.extend (val.subst σ₂)) w ∨
+          ∃ T, E[Γ] ⊢ (σ₁.extend (val.subst σ₁)) w ≡ (σ₂.extend (val.subst σ₂)) w : T := by
       intro w
       cases w using Fin.lastCases with
-      | last => exact ⟨_, by simpa using hval⟩
+      | last => exact .inr ⟨_, by simpa using hval⟩
       | cast v => simpa using hσ v
     have hinst₁' : E[Γ] ⊢ body.subst (σ₁.extend (val.subst σ₁)) : r := by
       rwa [← Expr.inst_subst_lift]
@@ -351,6 +358,16 @@ theorem Defeq.subst_congr_of_typed {Γ : Ctx ζ ℓ 0 n}
     have hzeta₁ := Defeq.zeta hty₁ hval₁ hr hinst₁
     have hzeta₂ := Defeq.zeta hty.right (.defeqDF hty hval.right) hr hbody'.right
     exact hA.symm.conv (hzeta₁.trans (hbody'.trans hzeta₂.symm))
+
+/-- If `σ₁ v ≡ σ₂ v` at some type for every variable `v`, and `e.subst σ₁ : A`, then
+`e.subst σ₁ ≡ e.subst σ₂ : A`. No well-formedness of a source context for `e` is required. -/
+theorem Defeq.subst_congr_of_typed {Γ : Ctx ζ ℓ 0 n}
+    {σ₁ σ₂ : Subst ζ ℓ m n} {e : Expr ζ ℓ m} {A : Expr ζ ℓ n}
+    (hE : EnvWF E) (hΓ : E[Γ] ⊢ ok)
+    (hσ : ∀ v : Var m, ∃ T : Expr ζ ℓ n, E[Γ] ⊢ σ₁ v ≡ σ₂ v : T)
+    (ht : E[Γ] ⊢ e.subst σ₁ : A) :
+    E[Γ] ⊢ e.subst σ₁ ≡ e.subst σ₂ : A :=
+  Defeq.subst_congr_or_eq hE hΓ (fun v => .inr (hσ v)) ht
 
 theorem lift_both_typed_hyp {Γ : Ctx ζ ℓ 0 n} {d : Expr ζ ℓ n}
     {σ₁ σ₂ : Subst ζ ℓ m n}

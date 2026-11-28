@@ -74,6 +74,134 @@ def getConstType (kE : KEnv) (pos : Nat) : Option (Nat × KExpr) :=
 
 /-! ### Core pure fuel-indexed value-based kernel (`eval`, `apply`, `whnf`, `inferVal`, `inferOnly`, `conv`, `quote`, `infer`) -/
 
+/-- Proof-irrelevance check parameterized by the recursive kernel operations. -/
+def convProofIrrel (ℓ : Nat) (inferValFn : Val → Option Val) (whnfFn : Val → Option Val)
+    (convFn : Val → Val → Bool) (w₁ w₂ : Val) : Bool :=
+  match inferValFn w₁ with
+  | some t₁ =>
+    match inferValFn t₁ with
+    | some s₁ =>
+      match whnfFn s₁ with
+      | some (.sort u₁) =>
+        if kLevelEq ℓ u₁ .zero then
+          match inferValFn w₂ with
+          | some t₂ => convFn t₁ t₂
+          | none => false
+        else false
+      | _ => false
+    | none => false
+  | none => false
+
+/-- Rigid neutral head + spine congruence check, parameterized by `convFn`. -/
+def convHeadEq (ℓ : Nat) (convFn : Val → Val → Bool) (w₁ w₂ : Val) : Bool :=
+  match w₁, w₂ with
+  | .neutral h₁ sp₁, .neutral h₂ sp₂ =>
+    let hOk : Bool :=
+      match h₁, h₂ with
+      | .var l₁ _, .var l₂ _ => l₁ == l₂
+      | .const p₁ ls₁, .const p₂ ls₂ =>
+        p₁ == p₂ && kLevelsEq ℓ ls₁ ls₂
+      | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂ =>
+        p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ &&
+        all2Arr convFn ps₁ ps₂ && all2Arr convFn is₁ is₂
+      | .ctor p₁ s₁ c₁ ls₁ ps₁ fds₁ rec₁, .ctor p₂ s₂ c₂ ls₂ ps₂ fds₂ rec₂ =>
+        p₁ == p₂ && s₁ == s₂ && c₁ == c₂ && kLevelsEq ℓ ls₁ ls₂ &&
+        all2Arr convFn ps₁ ps₂ && all2Arr convFn fds₁ fds₂ && all2Arr convFn rec₁ rec₂
+      | .recr p₁ s₁ ls₁ l₁ ps₁ ms₁ mins₁ is₁ m₁,
+        .recr p₂ s₂ ls₂ l₂ ps₂ ms₂ mins₂ is₂ m₂ =>
+        p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ && kLevelEq ℓ l₁ l₂ &&
+        all2Arr convFn ps₁ ps₂ && all2Arr convFn ms₁ ms₂ &&
+        all2Arr convFn mins₁ mins₂ && all2Arr convFn is₁ is₂ && convFn m₁ m₂
+      | .structProj p₁ s₁ f₁ ls₁ ps₁ m₁, .structProj p₂ s₂ f₂ ls₂ ps₂ m₂ =>
+        p₁ == p₂ && s₁ == s₂ && f₁ == f₂ && kLevelsEq ℓ ls₁ ls₂ &&
+        all2Arr convFn ps₁ ps₂ && convFn m₁ m₂
+      | .quot p₁ l₁ α₁ r₁, .quot p₂ l₂ α₂ r₂ =>
+        p₁ == p₂ && kLevelEq ℓ l₁ l₂ && convFn α₁ α₂ && convFn r₁ r₂
+      | .quotMk p₁ l₁ α₁ r₁ a₁, .quotMk p₂ l₂ α₂ r₂ a₂ =>
+        p₁ == p₂ && kLevelEq ℓ l₁ l₂ && convFn α₁ α₂ && convFn r₁ r₂ && convFn a₁ a₂
+      | .quotLift p₁ l₁₁ l₁₂ α₁ r₁ β₁ f₁ h₁ a₁,
+        .quotLift p₂ l₂₁ l₂₂ α₂ r₂ β₂ f₂ h₂ a₂ =>
+        p₁ == p₂ && kLevelEq ℓ l₁₁ l₂₁ && kLevelEq ℓ l₁₂ l₂₂ &&
+        convFn α₁ α₂ && convFn r₁ r₂ && convFn β₁ β₂ &&
+        convFn f₁ f₂ && convFn h₁ h₂ && convFn a₁ a₂
+      | .quotInd p₁ l₁ α₁ r₁ β₁ f₁ a₁, .quotInd p₂ l₂ α₂ r₂ β₂ f₂ a₂ =>
+        p₁ == p₂ && kLevelEq ℓ l₁ l₂ && convFn α₁ α₂ && convFn r₁ r₂ &&
+        convFn β₁ β₂ && convFn f₁ f₂ && convFn a₁ a₂
+      | _, _ => false
+    hOk && all2List convFn sp₁ sp₂
+  | _, _ => false
+
+/-- Wildcard (lazy delta, neutral congruence, structure η) conversion branch. -/
+def convWildcard (kE : KEnv) (ℓ : Nat)
+    (evalFn : KExpr → VEnv → Option Val)
+    (applyFn : Val → Val → Option Val)
+    (whnfFn : Val → Option Val)
+    (inferValFn : Val → Option Val)
+    (convFn : Val → Val → Bool)
+    (w₁ w₂ : Val) : Bool :=
+  match getDefInfo kE w₁, getDefInfo kE w₂ with
+  | some (pos₁, fls₁, val₁, h₁, sp₁), some (pos₂, fls₂, val₂, h₂, sp₂) =>
+    if pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂ &&
+        all2List convFn sp₁ sp₂ then true
+    else if h₁ > h₂ then
+      match (do
+        let vb ← evalFn val₁ (VEnv.mk fls₁ [])
+        foldrSpineM applyFn vb sp₁) with
+      | some w₁' => convFn w₁' w₂
+      | none => false
+    else if h₂ > h₁ then
+      match (do
+        let vb ← evalFn val₂ (VEnv.mk fls₂ [])
+        foldrSpineM applyFn vb sp₂) with
+      | some w₂' => convFn w₁ w₂'
+      | none => false
+    else
+      match (do
+        let vb₁ ← evalFn val₁ (VEnv.mk fls₁ [])
+        let w₁' ← foldrSpineM applyFn vb₁ sp₁
+        let vb₂ ← evalFn val₂ (VEnv.mk fls₂ [])
+        let w₂' ← foldrSpineM applyFn vb₂ sp₂
+        pure (w₁', w₂')) with
+      | some (w₁', w₂') => convFn w₁' w₂'
+      | none => false
+  | some (_, fls₁, val₁, _, sp₁), none =>
+    match (do
+      let vb ← evalFn val₁ (VEnv.mk fls₁ [])
+      foldrSpineM applyFn vb sp₁) with
+    | some w₁' => convFn w₁' w₂
+    | none => false
+  | none, some (_, fls₂, val₂, _, sp₂) =>
+    match (do
+      let vb ← evalFn val₂ (VEnv.mk fls₂ [])
+      foldrSpineM applyFn vb sp₂) with
+    | some w₂' => convFn w₁ w₂'
+    | none => false
+  | none, none =>
+    if convHeadEq ℓ convFn w₁ w₂ then true
+    else
+      match inferValFn w₁, inferValFn w₂ with
+      | some t₁, some t₂ =>
+        match whnfFn t₁ with
+        | some (.neutral (.ind pos s fls vps _) []) =>
+          if s == 0 then
+            match kE[pos]? with
+            | some (.inductive kI) =>
+              if kI.isStructure then
+                if convFn (.neutral (.ind pos 0 fls vps #[]) []) t₂ then
+                  match kI.ctors[0]?.bind (·[0]?) with
+                  | some kc =>
+                    (List.range kc.ordinary.size).all fun f =>
+                      convFn
+                        (.neutral (.structProj pos 0 f fls vps w₁) [])
+                        (.neutral (.structProj pos 0 f fls vps w₂) [])
+                  | none => false
+                else false
+              else false
+            | _ => false
+          else false
+        | _ => false
+      | _, _ => false
+
 mutual
 
 /-- Evaluate a `KExpr` in a value environment `ρ` (Algorithmic twin of `nbe.rs::eval`). -/
@@ -536,20 +664,8 @@ def conv (kE : KEnv) (ℓ : Nat) : Nat → Nat → Val → Val → Bool
         else
           -- Try proof irrelevance (strong: requires `w₁ : T₁ : Prop` and `conv T₁ T₂`)
           let tryProofIrrel : Bool :=
-            match inferVal kE ℓ fuel depth w₁ with
-            | some t₁ =>
-              match inferVal kE ℓ fuel depth t₁ with
-              | some s₁ =>
-                match whnf kE ℓ fuel true depth s₁ with
-                | some (.sort u₁) =>
-                  if kLevelEq ℓ u₁ .zero then
-                    match inferVal kE ℓ fuel depth w₂ with
-                    | some t₂ => conv kE ℓ fuel depth t₁ t₂
-                    | none => false
-                  else false
-                | _ => false
-              | none => false
-            | none => false
+            convProofIrrel ℓ (inferVal kE ℓ fuel depth) (whnf kE ℓ fuel true depth)
+              (conv kE ℓ fuel depth) w₁ w₂
           -- Structural cases on weak-head forms
           match w₁, w₂ with
           | .sort l₁, .sort l₂ => kLevelEq ℓ l₁ l₂
@@ -653,121 +769,9 @@ def conv (kE : KEnv) (ℓ : Nat) : Nat → Nat → Val → Val → Bool
           | _, _ =>
             if tryProofIrrel then true
             else
-              -- Lazy delta unfolding by height (same-head spine check first)
-              match getDefInfo kE w₁, getDefInfo kE w₂ with
-              | some (pos₁, fls₁, val₁, h₁, sp₁), some (pos₂, fls₂, val₂, h₂, sp₂) =>
-                if pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂ &&
-                    all2List (conv kE ℓ fuel depth) sp₁ sp₂ then true
-                else if h₁ > h₂ then
-                  match (do
-                    let vb ← eval kE ℓ fuel val₁ (VEnv.mk fls₁ [])
-                    foldrSpineM (apply kE ℓ fuel) vb sp₁) with
-                  | some w₁' => conv kE ℓ fuel depth w₁' w₂
-                  | none => false
-                else if h₂ > h₁ then
-                  match (do
-                    let vb ← eval kE ℓ fuel val₂ (VEnv.mk fls₂ [])
-                    foldrSpineM (apply kE ℓ fuel) vb sp₂) with
-                  | some w₂' => conv kE ℓ fuel depth w₁ w₂'
-                  | none => false
-                else
-                  match (do
-                    let vb₁ ← eval kE ℓ fuel val₁ (VEnv.mk fls₁ [])
-                    let w₁' ← foldrSpineM (apply kE ℓ fuel) vb₁ sp₁
-                    let vb₂ ← eval kE ℓ fuel val₂ (VEnv.mk fls₂ [])
-                    let w₂' ← foldrSpineM (apply kE ℓ fuel) vb₂ sp₂
-                    pure (w₁', w₂')) with
-                  | some (w₁', w₂') => conv kE ℓ fuel depth w₁' w₂'
-                  | none => false
-              | some (_, fls₁, val₁, _, sp₁), none =>
-                match (do
-                  let vb ← eval kE ℓ fuel val₁ (VEnv.mk fls₁ [])
-                  foldrSpineM (apply kE ℓ fuel) vb sp₁) with
-                | some w₁' => conv kE ℓ fuel depth w₁' w₂
-                | none => false
-              | none, some (_, fls₂, val₂, _, sp₂) =>
-                match (do
-                  let vb ← eval kE ℓ fuel val₂ (VEnv.mk fls₂ [])
-                  foldrSpineM (apply kE ℓ fuel) vb sp₂) with
-                | some w₂' => conv kE ℓ fuel depth w₁ w₂'
-                | none => false
-              | none, none =>
-                -- Rigid neutral head + spine congruence
-                let headEq : Bool :=
-                  match w₁, w₂ with
-                  | .neutral h₁ sp₁, .neutral h₂ sp₂ =>
-                    let hOk : Bool :=
-                      match h₁, h₂ with
-                      | .var l₁ _, .var l₂ _ => l₁ == l₂
-                      | .const p₁ ls₁, .const p₂ ls₂ =>
-                        p₁ == p₂ && kLevelsEq ℓ ls₁ ls₂
-                      | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂ =>
-                        p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ &&
-                        all2Arr (conv kE ℓ fuel depth) ps₁ ps₂ &&
-                        all2Arr (conv kE ℓ fuel depth) is₁ is₂
-                      | .ctor p₁ s₁ c₁ ls₁ ps₁ fds₁ rec₁, .ctor p₂ s₂ c₂ ls₂ ps₂ fds₂ rec₂ =>
-                        p₁ == p₂ && s₁ == s₂ && c₁ == c₂ && kLevelsEq ℓ ls₁ ls₂ &&
-                        all2Arr (conv kE ℓ fuel depth) ps₁ ps₂ &&
-                        all2Arr (conv kE ℓ fuel depth) fds₁ fds₂ &&
-                        all2Arr (conv kE ℓ fuel depth) rec₁ rec₂
-                      | .recr p₁ s₁ ls₁ l₁ ps₁ ms₁ mins₁ is₁ m₁,
-                        .recr p₂ s₂ ls₂ l₂ ps₂ ms₂ mins₂ is₂ m₂ =>
-                        p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ && kLevelEq ℓ l₁ l₂ &&
-                        all2Arr (conv kE ℓ fuel depth) ps₁ ps₂ &&
-                        all2Arr (conv kE ℓ fuel depth) ms₁ ms₂ &&
-                        all2Arr (conv kE ℓ fuel depth) mins₁ mins₂ &&
-                        all2Arr (conv kE ℓ fuel depth) is₁ is₂ &&
-                        conv kE ℓ fuel depth m₁ m₂
-                      | .structProj p₁ s₁ f₁ ls₁ ps₁ m₁, .structProj p₂ s₂ f₂ ls₂ ps₂ m₂ =>
-                        p₁ == p₂ && s₁ == s₂ && f₁ == f₂ && kLevelsEq ℓ ls₁ ls₂ &&
-                        all2Arr (conv kE ℓ fuel depth) ps₁ ps₂ &&
-                        conv kE ℓ fuel depth m₁ m₂
-                      | .quot p₁ l₁ α₁ r₁, .quot p₂ l₂ α₂ r₂ =>
-                        p₁ == p₂ && kLevelEq ℓ l₁ l₂ &&
-                        conv kE ℓ fuel depth α₁ α₂ && conv kE ℓ fuel depth r₁ r₂
-                      | .quotMk p₁ l₁ α₁ r₁ a₁, .quotMk p₂ l₂ α₂ r₂ a₂ =>
-                        p₁ == p₂ && kLevelEq ℓ l₁ l₂ &&
-                        conv kE ℓ fuel depth α₁ α₂ && conv kE ℓ fuel depth r₁ r₂ &&
-                        conv kE ℓ fuel depth a₁ a₂
-                      | .quotLift p₁ l₁₁ l₁₂ α₁ r₁ β₁ f₁ h₁ a₁,
-                        .quotLift p₂ l₂₁ l₂₂ α₂ r₂ β₂ f₂ h₂ a₂ =>
-                        p₁ == p₂ && kLevelEq ℓ l₁₁ l₂₁ && kLevelEq ℓ l₁₂ l₂₂ &&
-                        conv kE ℓ fuel depth α₁ α₂ && conv kE ℓ fuel depth r₁ r₂ &&
-                        conv kE ℓ fuel depth β₁ β₂ && conv kE ℓ fuel depth f₁ f₂ &&
-                        conv kE ℓ fuel depth h₁ h₂ && conv kE ℓ fuel depth a₁ a₂
-                      | .quotInd p₁ l₁ α₁ r₁ β₁ f₁ a₁, .quotInd p₂ l₂ α₂ r₂ β₂ f₂ a₂ =>
-                        p₁ == p₂ && kLevelEq ℓ l₁ l₂ &&
-                        conv kE ℓ fuel depth α₁ α₂ && conv kE ℓ fuel depth r₁ r₂ &&
-                        conv kE ℓ fuel depth β₁ β₂ && conv kE ℓ fuel depth f₁ f₂ &&
-                        conv kE ℓ fuel depth a₁ a₂
-                      | _, _ => false
-                    hOk && all2List (conv kE ℓ fuel depth) sp₁ sp₂
-                  | _, _ => false
-                if headEq then true
-                else
-                  -- Structure / unit η (removable check #10: no major recheck)
-                  match inferVal kE ℓ fuel depth w₁, inferVal kE ℓ fuel depth w₂ with
-                  | some t₁, some t₂ =>
-                    match whnf kE ℓ fuel true depth t₁ with
-                    | some (.neutral (.ind pos s fls vps _) []) =>
-                      if s == 0 then
-                        match kE[pos]? with
-                        | some (.inductive kI) =>
-                          if kI.isStructure then
-                            if conv kE ℓ fuel depth (.neutral (.ind pos 0 fls vps #[]) []) t₂ then
-                              match kI.ctors[0]?.bind (·[0]?) with
-                              | some kc =>
-                                (List.range kc.ordinary.size).all fun f =>
-                                  conv kE ℓ fuel depth
-                                    (.neutral (.structProj pos 0 f fls vps w₁) [])
-                                    (.neutral (.structProj pos 0 f fls vps w₂) [])
-                              | none => false
-                            else false
-                          else false
-                        | _ => false
-                      else false
-                    | _ => false
-                  | _, _ => false
+              convWildcard kE ℓ (eval kE ℓ fuel) (apply kE ℓ fuel)
+                (whnf kE ℓ fuel true depth) (inferVal kE ℓ fuel depth)
+                (conv kE ℓ fuel depth) w₁ w₂
       | _, _ => false
 
 /-- Read back a runtime value `v` to a `KExpr` at binder depth `depth`. -/
