@@ -2178,6 +2178,12 @@ fn extra_mod_uses_of_unfold_equations() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_unfold_eq_def.lean"))]);
 }
 
+/// A `simp` run's callbacks into Lean code rebuild its simp sets without recording their extensions.
+#[test]
+fn simp_callbacks_record_no_simp_set_extension() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_simp_callback_sets.lean"))]);
+}
+
 /// `instantiateMVars` of a metavariable Lean code assigned is the value it assigned, the same object wherever the
 /// metavariable occurs (grind's pointer-keyed tables rely on it).
 #[test]
