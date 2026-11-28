@@ -1014,9 +1014,8 @@ fn lanes_build_each_module_once() {
     }
 }
 
-/// Lanes resuming from a checkpoint store build again, once, a module whose checkpoint is not this build's (its artifact
-/// is another build's), and restore the rest: the importer's checkpoint stays, since the module's artifact comes out the
-/// same.
+/// Lanes resuming from a checkpoint store build again, once each, a module whose checkpoint is not this build's (its
+/// artifact is another build's) and its importer, whose manifest names that artifact, and restore the rest.
 #[test]
 fn lanes_rebuild_a_stale_checkpoint_once() {
     let project = fixture(&[
@@ -1041,7 +1040,8 @@ fn lanes_rebuild_a_stale_checkpoint_once() {
     let second = project.0.join("second");
     let stderr = run_build(&project, &second, "CompPoly", &vars);
     let built_lines: Vec<&str> = stderr.lines().filter(|l| l.contains("file build: ")).collect();
-    assert_eq!(built_lines.len(), 1, "{stderr}");
+    assert_eq!(built_lines.len(), 2, "{stderr}");
+    assert_eq!(stderr.lines().filter(|l| l.contains("withdrew 2 checkpoints")).count(), 1, "{stderr}");
     let mut built = statuses(&second, &stderr);
     built.sort();
     assert_eq!(built, ["CompPoly", "CompPoly.Data.Bytes.Bias", "CompPoly.Data.Classes.LawfulBEq"]);
