@@ -2412,7 +2412,8 @@ fn file_mappings_are_the_listing_lines_with_a_path() {
 }
 
 thread_local! {
-    /// A forked process's file mappings at the fork: those it shares with its zygote.
+    /// The file mappings the zygote listed last ([`note_file_mappings`]), which a process forked from it shares. One
+    /// it made since is missing, which only leaves the declarations in it to be found by name.
     static INHERITED: std::cell::RefCell<Vec<(usize, usize)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
@@ -2437,7 +2438,6 @@ pub fn layer_for_lane<C: Core>(e: &mut Elab<C>) {
 }
 
 pub fn begin_learning() {
-    INHERITED.with(|m| *m.borrow_mut() = file_mappings());
     if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() { meta.rt.begin_learning(); }
 }
 
@@ -2461,8 +2461,13 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
 pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Learned]) -> (usize, usize) {
     let Some(mut meta) = Meta::enter(e) else { return (0, 0) };
     // A declaration in a file this process mapped is the same object in every process forked from it.
-    let files = file_mappings();
-    meta.rt.absorb(learned, &mut |o| in_ranges(&files, o as usize))
+    INHERITED.with(|files| meta.rt.absorb(learned, &mut |o| in_ranges(&files.borrow(), o as usize)))
+}
+
+/// List the file mappings of the build's zygote for the processes it forks next ([`absorb_learned`]'s, and theirs):
+/// before its first fork, and after it maps the artifacts of modules it installs.
+pub fn note_file_mappings() {
+    INHERITED.with(|m| *m.borrow_mut() = file_mappings());
 }
 
 pub fn freeze_import_layers() {
