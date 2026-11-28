@@ -1053,8 +1053,10 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     // The cycle counter starts with the worker.
     crate::instr::cycles_with_threads();
     let mut start = crate::instr::count_with_threads();
-    // Every module the build imports arrives as a section, its dependencies' as their bootstrap sections.
-    let mut kernel = Kernel::empty(std::num::NonZeroUsize::MIN);
+    // Every module the build imports arrives as a section, its dependencies' as their bootstrap sections. The process
+    // ends with the worker, so the kernel is never dropped: dropping it only writes the pages a forked worker shares
+    // with the one it was forked from, copying them to free them.
+    let mut kernel = std::mem::ManuallyDrop::new(Kernel::empty(std::num::NonZeroUsize::MIN));
     // Retain declarations and handles beside the elaborator, without bootstrap value caches or freed pages.
     kernel.input.flush().map_err(|e| e.to_string())?;
     release_checking_memory(&mut kernel)?;
@@ -1064,6 +1066,7 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
         match fork_worker(&name)? {
             // The forked worker serves its client from the kernel as it was, its counters from zero.
             Forked::Child(stream) => {
+                FORKED.store(true, std::sync::atomic::Ordering::Relaxed);
                 crate::instr::cycles_with_threads();
                 start = crate::instr::count_with_threads();
                 input = Box::new(BufReader::new(stream.try_clone().map_err(|e| e.to_string())?));
@@ -1073,9 +1076,13 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
             Forked::Parent(pid) => send(&mut output, &done(start, Ok(pid.to_le_bytes().to_vec())))?,
         }
     }
-    drop(kernel);
     send(&mut output, &done(start, Ok(Vec::new())))
 }
+
+/// Whether this worker is one a worker forked for a client (`Request::Fork`): it serves that client's process and ends
+/// with it, so freeing its checking memory at a module's end only copies the pages it shares with the worker it was
+/// forked from.
+static FORKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 enum Forked {
     /// In the forked worker: its client's connection.
@@ -1427,7 +1434,7 @@ impl ModuleTransaction {
     fn commit(&mut self, kernel: &mut Kernel, provenance: Provenance) -> Result<(crate::artifact::Hash, Vec<u8>), String> {
         let (module, checkpoint, _) = self.0.take().expect("active module");
         let section = module.with_kernel(|m| kernel.input.commit_module_artifact(checkpoint, m, provenance.kernel())).map_err(|e| e.to_string())?;
-        release_checking_memory(kernel)?;
+        if !FORKED.load(std::sync::atomic::Ordering::Relaxed) { release_checking_memory(kernel)?; }
         Ok((section.hash, section.bytes))
     }
     fn rollback(&mut self, kernel: &mut Kernel) -> Result<(), String> {
