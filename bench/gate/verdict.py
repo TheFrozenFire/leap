@@ -5,7 +5,7 @@ of Lean core (OUT/core: Init and Std, then Lean and Lake) built, compatible with
 of each Mathlib shard and project (OUT/NAME/build, OUT/NAME/comparison: the cold `leap build`'s status and the
 comparison's with stock) built and compatible; every test of the Lean test suite stock passes (OUT/tests) passing. A
 shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
-deviations: bench/lean-tests/deviations.tsv for the Lean tests."""
+deviations: bench/lean-tests/deviations.tsv for the Lean tests and bench/file-build/ir-deviations.tsv for Lean core's IR."""
 import json, sys
 from pathlib import Path
 
@@ -23,7 +23,9 @@ def first_line(text):
 
 
 def core(out, failures):
-    """Lean core: each part's statuses (shard-core-tests.sh's OUT/core/PART/status.jsonl) against its plan."""
+    """Lean core: each part's statuses (shard-core-tests.sh's OUT/core/PART/status.jsonl) against its plan; an IR
+    difference of a recorded IR deviation (bench/file-build/ir-deviations.tsv) is not a failure."""
+    ir_deviations = dict(line.split('\t', 1) for line in (REPO / 'bench/file-build/ir-deviations.tsv').read_text().splitlines())
     for part in ('core', 'lean'):
         d = out / 'core' / part
         status = rows(d / 'status.jsonl')
@@ -37,8 +39,8 @@ def core(out, failures):
                 failures.append(('core', r['module'], f"{r.get('status')}: {first_line(r.get('reason'))}"))
             elif r.get('compatible') is not True:
                 failures.append(('core', r['module'], 'incompatible: ' + first_line(r.get('firstDifference'))))
-            elif r.get('irCompatible') is False:
-                failures.append(('core', r['module'], 'IR differs: ' + first_line(r.get('irDifference'))))
+            elif r.get('irCompatible') is False and r['module'] not in ir_deviations:
+                failures.append(('core', r['module'], 'IR differs: ' + first_line(str(r.get('irDifference')))))
 
 
 def cold(out, name, failures):
