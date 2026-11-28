@@ -238,6 +238,8 @@ struct Fun<'a> {
     /// The variables an enclosing `case` read the tag of as objects of a type the host never represents: their
     /// projections read their fields.
     plain: Vec<u32>,
+    /// Whether a call's null object result reaches the `nullres` block: a trap's result, or one that is no object.
+    null: bool,
 }
 
 impl Fun<'_> {
@@ -324,7 +326,8 @@ impl Fun<'_> {
         let c = self.t();
         self.line(&format!("{c} = icmp eq i64 {r}, 0"));
         let ok = self.l();
-        self.line(&format!("br i1 {c}, label %trap, label %{ok}, !prof !0"));
+        self.line(&format!("br i1 {c}, label %nullres, label %{ok}, !prof !0"));
+        self.null = true;
         self.begin(&ok);
     }
     /// Continue only when no trap was raised.
@@ -717,10 +720,12 @@ impl Fun<'_> {
                 }
             }
             Bi::ArraySize | Bi::ArrayUSize => {
+                self.checked_array(&vs[1]);
                 let n = self.load("i64", &vs[1], layout::ARRAY_SIZE);
                 if bi == Bi::ArraySize { self.bx(&n) } else { n }
             }
             Bi::Get { owned, usize } => {
+                self.checked_array(&vs[1]);
                 let i = if usize { vs[2].clone() } else { self.unbx(&vs[2]) };
                 let off = self.t();
                 self.line(&format!("{off} = shl i64 {i}, 3"));
@@ -824,6 +829,11 @@ impl Fun<'_> {
 
     /// An inline form on objects (or `mixHash`) on argument words `vs`, calling slot `k` where it does not apply.
     fn inline_obj(&mut self, form: Form, k: u32, vs: &[String]) -> String {
+        match form {
+            Form::Push | Form::Set { .. } => self.checked_array(&vs[1]),
+            Form::GetD { .. } => self.checked_array(&vs[2]),
+            _ => {}
+        }
         match form {
             Form::PtrAddr => return vs[1].clone(),
             Form::BytesSize { string } => {
@@ -1186,6 +1196,21 @@ impl Fun<'_> {
         let v = self.t();
         self.line(&format!("{v} = load i64, ptr {p}"));
         v
+    }
+
+    /// With [`CHECKED`], that the operand `a` of an inline array form is an array: never one of the host's externals
+    /// of an array type (the environment's extension arrays), which only the host's functions read.
+    fn checked_array(&mut self, a: &str) {
+        if !CHECKED { return; }
+        let tg = self.load("i8", a, layout::TAG);
+        let c = self.t();
+        self.line(&format!("{c} = icmp eq i64 {tg}, {}", lean_rt::obj::ARRAY));
+        let (yes, no) = (self.l(), self.l());
+        self.line(&format!("br i1 {c}, label %{yes}, label %{no}"));
+        self.begin(&no);
+        let msg = format!("an inline array form on a non-array in {}", self.name);
+        self.trap(&msg);
+        self.begin(&yes);
     }
 
     fn is_external(&mut self, o: &str) -> String {
@@ -1874,11 +1899,24 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         let fi = funs.len();
         let fname = name_string(head.name);
         let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else { "" };
-        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, plain: Vec::new() };
+        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, plain: Vec::new(), null: false };
         f.block(&code.body);
         for (j, jp) in code.jps.iter().enumerate() {
             f.begin(&format!("jp{j}"));
             f.block(&jp.body);
+        }
+        if f.null {
+            // A null object result without a trap raised is no Lean value (an emptied `ST.Ref`'s content).
+            f.begin("nullres");
+            let p = f.t();
+            f.line(&format!("{p} = load i64, ptr %ctx"));
+            let raised = f.t();
+            f.line(&format!("{raised} = icmp ne i64 {p}, 0"));
+            let none = f.l();
+            f.line(&format!("br i1 {raised}, label %trap, label %{none}"));
+            f.begin(&none);
+            let msg = format!("a null object result in {}", f.name);
+            f.trap(&msg);
         }
         let body = std::mem::take(&mut f.out);
         let buf = f.buf;

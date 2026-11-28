@@ -371,9 +371,14 @@ unsafe fn raise<H: Host>(ctx: *mut NativeCtx, t: Trap) -> u64 {
     0
 }
 
+/// The word native code gets from a runtime call: its value, or 0 after raising its trap. A call with an object result
+/// (never 0) shows a trap by its result alone, so a value never comes with the trap flag set.
 unsafe fn ok<H: Host>(ctx: *mut NativeCtx, r: Result<u64, Trap>) -> u64 {
     match r {
-        Ok(v) => v,
+        Ok(v) => {
+            assert_eq!(unsafe { (*ctx).trapped }, 0, "a runtime call's value with a trap raised");
+            v
+        }
         Err(t) => unsafe { raise::<H>(ctx, t) },
     }
 }
