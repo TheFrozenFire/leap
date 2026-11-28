@@ -423,6 +423,19 @@ struct ImportedFunctions<H: Host> {
 /// An imported function directory whose reachable Lean objects have shared reference counts.
 pub struct SharedFunctions<H: Host>(std::sync::Arc<ImportedFunctions<H>>);
 
+/// A runtime's immutable import directory and function numbering. A runtime over it runs no startup initializers.
+pub struct SharedImports<H: Host> {
+    functions: SharedFunctions<H>,
+    names: crate::load::FunctionIndex,
+    reduced: FxHashMap<u32, u32>,
+    exported: FxHashMap<u32, u32>,
+    inits: FxHashMap<u32, u32>,
+    key: Option<blake3::Hash>,
+}
+
+// SAFETY: the function directory's Lean objects are marked shared by `shared_imports`.
+unsafe impl<H: Host> Send for SharedImports<H> {}
+
 // SAFETY: `Functions::share_imported` marks reachable Lean objects before making this value.
 // The directory never changes after `finish_imports`; lazy signature and primitive caches use OnceLock.
 unsafe impl<H: Host> Send for SharedFunctions<H> {}
@@ -479,6 +492,12 @@ impl<H: Host> Functions<H> {
         for (mine, theirs) in self.imported.fns.iter().zip(shared.0.fns.iter()) {
             assert!(unsafe { crate::name::name_eq_raw(mine.name, theirs.name) }, "shared function names differ");
         }
+        self.imported = shared.0;
+    }
+
+    fn install_shared_empty(&mut self, shared: SharedFunctions<H>) {
+        assert!(self.imported.fns.is_empty() && self.added.is_empty(), "shared imports require a fresh runtime");
+        self.changed.resize_with(shared.0.fns.len(), || None);
         self.imported = shared.0;
     }
 }
@@ -831,6 +850,34 @@ impl<H: Host> Rt<H> {
 
     /// Share the immutable import directory with a runtime loaded from the same images.
     pub fn shared_functions(&self) -> SharedFunctions<H> { self.fns.share_imported() }
+
+    /// Share the already linked import directory with another runtime in this process.
+    pub fn shared_imports(&self) -> SharedImports<H> {
+        let imported = self.fns.imported_len() as u32;
+        let only_imported = |(name, target): (&u32, &u32)| *name < imported && *target < imported;
+        SharedImports {
+            functions: self.fns.share_imported(),
+            names: if self.imported_names.is_empty() {
+                crate::load::FunctionIndex::new_prefix(&self.fns, imported as usize)
+            } else { self.imported_names.clone() },
+            reduced: self.reduced_original.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
+            exported: self.exported_original.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
+            inits: self.inits.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
+            key: self.directory_key,
+        }
+    }
+
+    /// Install a linked directory without decoding its image declarations again.
+    pub(crate) fn install_shared_imports(&mut self, shared: SharedImports<H>) {
+        assert!(self.entry.is_empty(), "shared imports require a fresh runtime");
+        self.entry.resize_with(shared.functions.0.fns.len(), || Entry::Slow);
+        self.fns.install_shared_empty(shared.functions);
+        self.imported_names = shared.names;
+        self.reduced_original = shared.reduced;
+        self.exported_original = shared.exported;
+        self.inits = shared.inits;
+        self.directory_key = shared.key;
+    }
 
     /// Keep local function changes while replacing the import base with the shared directory.
     pub fn install_shared_functions(&mut self, shared: SharedFunctions<H>) {
@@ -3292,6 +3339,31 @@ mod tests {
         assert_eq!(imported, copied);
         assert!(matches!(owner.fns[0].kind, Kind::Ir));
         dec(name);
+    }
+
+    #[test]
+    fn shared_imports_index_cold_directory_and_exclude_runtime_declarations() {
+        use crate::images::mk_name;
+        let mut owner = Rt::new(TestHost);
+        let imported = mk_name("Shared.imported");
+        owner.install_head(imported, None, Kind::Ir, false);
+        owner.fns.finish_imports();
+        owner.by_name.insert(NameKey(imported), 0);
+        let local = mk_name("Shared.local");
+        owner.install_head(local, None, Kind::Ir, false);
+        owner.by_name.insert(NameKey(local), 1);
+        owner.inits.insert(0, 1);
+        owner.reduced_original.insert(1, 0);
+        let shared = owner.shared_imports();
+        let mut worker = Rt::new(TestHost);
+        worker.install_shared_imports(shared);
+        assert_eq!(worker.find(imported), Some(0));
+        assert_eq!(worker.find(local), None);
+        assert!(worker.inits.is_empty());
+        assert!(worker.init_order.is_empty());
+        assert!(worker.reduced_original.is_empty());
+        dec(imported);
+        dec(local);
     }
 
     #[test]
