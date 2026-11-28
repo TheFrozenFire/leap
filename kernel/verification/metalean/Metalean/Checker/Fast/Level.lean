@@ -29,6 +29,13 @@ def hasParam : FLevel → Bool
   | max l₁ l₂ | imax l₁ l₂ => l₁.hasParam || l₂.hasParam
   | param _ => true
 
+/-- Fast O(1) syntactic check that a universe level is strictly positive under every assignment. -/
+def isAlwaysNonZero : FLevel → Bool
+  | succ _ => true
+  | max l₁ l₂ => l₁.isAlwaysNonZero || l₂.isAlwaysNonZero
+  | imax _ l₂ => l₂.isAlwaysNonZero
+  | _ => false
+
 def inst (us : Array FLevel) : FLevel → FLevel
   | zero => zero
   | succ l => succ (l.inst us)
