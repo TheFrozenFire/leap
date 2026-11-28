@@ -488,8 +488,8 @@ IDLE_STOP=$R/idle-stop.txt
 # stop_idle: stop each pool VM, each VM of $IDLE_STOP and each worker's own VM (worker_vms) that is idle, and record it
 # in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
 # its own with vm-wake ID before working on it over ssh). Idle means no lease held for 10 minutes on a pool VM, which a
-# lease resumes within minutes, and 30 on the others, whose workers also work on them over ssh (no slot locked, its
-# last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
+# lease resumes within minutes, and 30 on the validation's VMs, whose resume would delay the next main head's results,
+# and on the others, whose workers also work on them over ssh (no slot locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
 # session, job, systemd-run unit or build process running, a 5-minute load of at most 1), checked over ssh (at most
 # every 10 minutes per VM, $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
 # file with two hard links, /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
@@ -500,7 +500,7 @@ stop_idle() {
     [ ! -e "$R/stopped/$id" ] || continue
     last=$(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1} END {print t + 0}')
     quiet=1800
-    ! awk -v id="$id" '$1 == id {f = 1} END {exit !f}' "$R/pool.tsv" || quiet=600
+    ! awk -v id="$id" '$1 == id && $2 != "validate" {f = 1} END {exit !f}' "$R/pool.tsv" || quiet=600
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -10 2>/dev/null)" ] || continue
     fds=()
