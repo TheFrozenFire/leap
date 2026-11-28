@@ -190,14 +190,9 @@ unsafe fn relocate(r: &Region, deps: &[Region]) -> Result<O, String> {
     }
 }
 
-/// The closures of region `r` when its image holds some ([`CLOSURE_VERSION`]): each one's function field is the address
-/// of the function's name (a Lean name in the image), for the reading process to resolve to its function.
-pub fn closures(r: &Region) -> Vec<O> {
-    let mut out = Vec::new();
+/// The objects of region `r`, in the order they are laid out.
+fn for_each_object(r: &Region, mut f: impl FnMut(O)) {
     unsafe {
-        if *((r.begin + 5) as *const u8) != CLOSURE_VERSION {
-            return out;
-        }
         let mut next = r.begin + HEADER + 8;
         let end = r.begin + r.size;
         while next < end {
@@ -211,20 +206,37 @@ pub fn closures(r: &Region) -> Vec<O> {
                     MPZ => 24 + 8 * (*((o as *const u8).add(12) as *const i32)).unsigned_abs() as usize,
                     REF => 16,
                     THUNK | TASK => 24,
-                    CLOSURE => { out.push(o); 24 + 8 * closure_fixed(o) }
+                    CLOSURE => 24 + 8 * closure_fixed(o),
                     _ => unreachable!("an image's objects are sized when it is mapped"),
                 }
             };
+            f(o);
             next += (sz + 7) & !7;
         }
     }
+}
+
+/// The closures of region `r` when its image holds some ([`CLOSURE_VERSION`]): each one's function field is the address
+/// of the function's name (a Lean name in the image), for the reading process to resolve to its function.
+pub fn closures(r: &Region) -> Vec<O> {
+    let mut out = Vec::new();
+    if unsafe { *((r.begin + 5) as *const u8) } != CLOSURE_VERSION {
+        return out;
+    }
+    for_each_object(r, |o| if unsafe { tag(o) } == CLOSURE { out.push(o) });
     out
 }
 
-/// A compacted region's bytes, and whether every serialized object is immutable.
+/// Whether region `r` holds a mutable cell (a `Ref`, `Thunk` or `Task`): one without any holds only immutable values.
+pub fn holds_mutable_cells(r: &Region) -> bool {
+    let mut mutable = false;
+    for_each_object(r, |o| mutable |= matches!(unsafe { tag(o) }, REF | THUNK | TASK));
+    mutable
+}
+
+/// A compacted region's bytes.
 pub struct Compacted {
     pub bytes: Vec<u8>,
-    pub immutable: bool,
 }
 
 /// The objects reachable from `root` as a compacted region at base address `base`, which [`map_section`] maps
@@ -297,7 +309,6 @@ impl Compactor {
         let mut ref_values: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
         let mut shared: rustc_hash::FxHashMap<u64, Vec<(usize, usize)>> = rustc_hash::FxHashMap::default();
         let mut out = vec![0u8; HEADER + 8];
-        let mut immutable = true;
         let mut has_closures = false;
         // Each closure's function name, by the closure.
         let mut fun_names: rustc_hash::FxHashMap<usize, O> = rustc_hash::FxHashMap::default();
@@ -338,7 +349,6 @@ impl Compactor {
                         ARRAY => todo.extend((0..array_size(o)).map(|i| (array_get(o, i), false))),
                         SCALAR_ARRAY | STRING | MPZ => {}
                         THUNK | TASK | REF => {
-                            immutable = false;
                             let v = if t == REF && shared_ref(o) {
                                 let value = read_ref(o, false);
                                 ref_values.insert(o as usize, Replacement(value));
@@ -527,7 +537,7 @@ impl Compactor {
         self.replacements.extend(replaced.into_values());
         self.replacements.extend(ref_values.into_values());
         self.size = start + end;
-        Ok(Compacted { bytes: out, immutable })
+        Ok(Compacted { bytes: out })
     }
 }
 
@@ -633,17 +643,13 @@ mod tests {
             o
         };
         let entries = compact(root, 0x5a5a_0000_0000, &mut |o| Ok(if unsafe { external_kind(o) } == 7 { mk_string("handle") } else { bx(0) })).unwrap();
-        assert!(entries.immutable);
-        let cell = unsafe { alloc_cell(REF, bx(42), bx(0)) };
-        let replacement = compact(cell, 0x5a5a_0000_0000, &mut |_| unreachable!()).unwrap();
-        dec(cell);
-        assert!(!replacement.immutable);
         // The region at a page boundary inside a larger file, as module artifacts hold it.
         let mut file = vec![9u8; 8192];
         file.extend_from_slice(&entries.bytes);
         std::fs::write(&path, &file).unwrap();
         let content = *blake3::hash(&entries.bytes).as_bytes();
         let r = map_section(&path, &File::open(&path).unwrap(), 8192, entries.bytes.len(), &content).unwrap();
+        assert!(!holds_mutable_cells(&r));
         unsafe {
             let a = ctor_get(r.root, 0);
             assert_eq!(array_size(a), 4);
@@ -667,6 +673,7 @@ mod tests {
         Compactor::new(0x5a5a_1000_0000, Vec::new()).save(&path, cell, &mut |_| unreachable!(), None).unwrap();
         dec(cell);
         let initial = read(&path, &[]).unwrap();
+        assert!(holds_mutable_cells(&initial));
         let updated = dir.join("updated.olean");
         unsafe {
             assert!(shared_ref(initial.root));
