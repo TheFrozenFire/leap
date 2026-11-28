@@ -22,15 +22,16 @@ open CategoryTheory Presheaf
 variable {ζ : Sigs} {E : Env ζ} {ℓ : Nat}
   {ι : IndSig} {η : Head ζ (.inductive ι)} {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ}
   {Γ₁ Γ₂ Γ₃ : CtxCat E ℓ} {ps : Fin ι.nparams → Expr ζ ℓ Γ₁.as.len}
-  {ms : Fin ι.nsorts → Expr ζ ℓ Γ₁.as.len}
-  {mins : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ Γ₁.as.len}
+  {ms : ι.SortIdx → Expr ζ ℓ Γ₁.as.len}
+  {mins : (s : ι.SortIdx) → Fin (ι.allNctors s) → Expr ζ ℓ Γ₁.as.len}
   (h : RecData Γ₁ η ls l ps ms mins) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
   (f : Fin (ι.ctors s c).nrecFields)
 
 theorem CtorSection.eq_of_recovery (herased : (E.get η).block.level{ls} = .zero)
+    (hno : ι.nnested = 0)
     {s : Fin ι.nsorts} {c : Fin (ι.nctors s)} {σ : Γ₂ ⟶ Γ₁}
     {indexNames : Fin (ι.nindices s) → Tm_ Γ₂}
-    (sect : CtorSection h s c σ) (sect' : CtorSection h s c σ)
+    (sect : CtorSection h (.inl s) c σ) (sect' : CtorSection h (.inl s) c σ)
     (hn : RecoveryNames η s c ls indexNames sect.names)
     (hn' : RecoveryNames η s c ls indexNames sect'.names) : sect = sect' := by
   have ⟨α, hα⟩ := RawCtx.toCtx.map_surjective sect.hom
@@ -56,7 +57,7 @@ theorem CtorSection.eq_of_recovery (herased : (E.get η).block.level{ls} = .zero
           exact Or.inr (of_names _ (hni.trans hnj.symm))
         · have hz : (((E.get η).block.ctors s c).ordinary f).level{ls} = .zero := by
             simpa using hf
-          have hp := (h.block.ctors s c).ordinaryFieldExpr f
+          have hp := h.block.ordinaryFieldExpr s c f
             (h.fields s c).param (CtorInstance.generic h.toIndData s c).typed.ordinary
           rw [hz] at hp
           refine Or.inl (Defeq.substitution (t := .prop) α.typed ?_)
@@ -67,10 +68,14 @@ theorem CtorSection.eq_of_recovery (herased : (E.get η).block.level{ls} = .zero
           exact hp
     · rw [← fieldVar_natAdd h.toIndData s c f]
       have hi := h.ihTyping s c f
-      have hp := Defeq.indDF hi.param hi.index
-      rw [herased] at hp
+      have hsort := h.block.sortType_congr ((ι.ctors s c).recursiveTarget f) hi.param hi.index
+      have hview : E.viewLevel η ls ((ι.ctors s c).recursiveTarget f) = .zero := by
+        cases ht : (ι.ctors s c).recursiveTarget f with
+        | inr a => exact Fin.elim0 (a.cast hno)
+        | inl s' => simpa [Env.viewLevel] using herased
+      rw [hview] at hsort
       have hp := Ctx.pi_prop (fieldTelescope h.toIndData s c f)
-        (CtxCat.ctorFieldTarget h.toIndData s c f).as.wf hp
+        (CtxCat.ctorFieldTarget h.toIndData s c f).as.wf hsort
       refine Or.inl (Defeq.substitution (t := .prop) α.typed ?_)
       rw [CtxCat.ctorFields_get_recursive]
       exact hp
@@ -96,9 +101,9 @@ include h in
 theorem RecData.recovery_eligible (hresult : l.rel = true)
     (herased : (E.get η).block.level{ls} = .zero)
     (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
-    ι.nctors s = 1 ∧ ((E.get η).block.ctors s c).Eligible (E.get η).block.level := by
+    ι.nctors s = 1 ∧ ((E.get η).block.ctors s c).Eligible (E.get η).block.level ∧ ι.nnested = 0 := by
   rcases h.allowed with hsubsingleton | hle
-  · exact ⟨hsubsingleton.nctors_eq_one c, hsubsingleton.eligible s c⟩
+  · exact ⟨hsubsingleton.nctors_eq_one c, hsubsingleton.eligible s c, hsubsingleton.no_nested⟩
   · refine absurd (Level.ext fun ν => ?_) (by simpa using hresult)
     simpa using Level.le_imax_iff.mp hle ν (by simp [herased])
 
@@ -113,10 +118,10 @@ theorem proofConstructor_isDirected (hresult : l.rel = true)
   · exact ⟨b, hb, ha.trans bot_le, le_rfl⟩
   rcases hb with hb | ⟨c', sect', hn', hb⟩
   · exact ⟨a, Or.inr ⟨c, sect, hn, ha⟩, le_rfl, hb.trans bot_le⟩
-  have hsingle := (h.recovery_eligible hresult herased s c).1
+  have ⟨hsingle, _, hno⟩ := h.recovery_eligible hresult herased s c
   have hc : c' = c := Fin.ext (by have := c'.isLt; have := c.isLt; omega)
   subst c'
-  obtain rfl := CtorSection.eq_of_recovery h herased sect sect' hn hn'
+  obtain rfl := CtorSection.eq_of_recovery h herased hno sect sect' hn hn'
   have hfields : ∀ i,
       (recoveredField η s c ls (fun j => (indices j).pullback σ₂) i).IsDirected :=
     recoveredField_isDirected s c _ fun j => ΩLower.IsDirected.pullback (hindices j) σ₂
@@ -124,19 +129,22 @@ theorem proofConstructor_isDirected (hresult : l.rel = true)
   exact ⟨z, Or.inr ⟨c, sect, hn, hz⟩, haz, hbz⟩
 
 theorem recoverMajor_isDirected
-    (hresult : l.rel = true) (s : Fin ι.nsorts)
-    (source : Γ₂ ⟶ Γ₁) (indexNames : Fin (ι.nindices s) → Tm_ Γ₂)
-    (indices : Fin (ι.nindices s) → RawFamily Γ₂) (major : RawFamily Γ₂)
+    (hresult : l.rel = true) (s : ι.SortIdx)
+    (source : Γ₂ ⟶ Γ₁) (indexNames : Fin (ι.allNindices s) → Tm_ Γ₂)
+    (indices : Fin (ι.allNindices s) → RawFamily Γ₂) (major : RawFamily Γ₂)
     (σ : Γ₃ ⟶ Γ₂) (ρ : RawValuation Γ₃)
     (hindices : ∀ i, ((indices i).app _ σ.op ρ).IsDirected)
     (hmajor : (major.app _ σ.op ρ).IsDirected) :
     ((recoverMajor h s source indexNames indices major).app _ σ.op ρ).IsDirected := by
-  by_cases hrel : Level.rel ((E.get η).block.level{ls}) = true
-  · simpa only [recoverMajor, hrel, ↓reduceIte] using hmajor
-  · have hz : (E.get η).block.level{ls} = .zero := by simpa using hrel
-    simp only [recoverMajor, hrel]
-    exact proofConstructor_isDirected h hresult hz s
-      (σ ≫ source) (fun i => (Tm E ℓ).map σ.op (indexNames i))
-      (fun i => (indices i).app _ σ.op ρ) hindices
+  cases s with
+  | inr a => exact hmajor
+  | inl s₀ =>
+    by_cases hrel : Level.rel ((E.get η).block.level{ls}) = true
+    · simpa only [recoverMajor, hrel, ↓reduceIte] using hmajor
+    · have hz : (E.get η).block.level{ls} = .zero := by simpa using hrel
+      simp only [recoverMajor, hrel]
+      exact proofConstructor_isDirected h hresult hz s₀
+        (σ ≫ source) (fun i => (Tm E ℓ).map σ.op (indexNames i))
+        (fun i => (indices i).app _ σ.op ρ) hindices
 
 end Metalean.CoherentShape

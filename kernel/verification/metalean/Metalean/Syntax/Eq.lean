@@ -25,15 +25,18 @@ def ctorDecl :
   indices _ := #t[#0]
   level := .zero
   ctors | ⟨0, _⟩, ⟨0, _⟩ => ctorDecl
+  auxSorts a := Fin.elim0 a
 
 @[simp] theorem block_map (pre : ζ₁ ⟶ ζ₂) :
     (@block ζ₁).map pre = @block ζ₂ := by
-  dsimp [Inductive.map]
-  congr
-  funext s c
-  refine Fin.cases ?_ (fun i => Fin.elim0 i) s
-  refine Fin.cases ?_ (fun i => Fin.elim0 i) c
-  dsimp [Ctor.map]
-  congr <;> exact Subsingleton.elim _ _
+  dsimp [Inductive.map, block]
+  congr 1
+  · funext s c
+    refine Fin.cases ?_ (fun i => Fin.elim0 i) s
+    refine Fin.cases ?_ (fun i => Fin.elim0 i) c
+    dsimp [Ctor.map]
+    congr <;> exact Subsingleton.elim _ _
+  · funext a
+    exact Fin.elim0 a
 
 end Metalean.Eq

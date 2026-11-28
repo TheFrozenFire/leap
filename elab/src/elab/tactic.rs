@@ -195,7 +195,8 @@ impl<C: Core> Elab<C> {
         let mut goals: Goals = vec![g];
         let code = by.arg(1);
         let by_token = by.arg(0);
-        let r = self.with_err_to_sorry(recover, |me| {
+        let lctx = self.m.mdecl(g).lctx;
+        let r = self.with_tactic_context(lctx, |me| me.with_err_to_sorry(recover, |me| {
             // The block and its keyword each show the tactic state, including a canonical synthetic `by`.
             me.with_tactic_info(by, Name::ANON, &mut goals, |me, gs| {
                 me.with_tactic_info(&by_token, Name::ANON, gs, |me, gs| {
@@ -203,7 +204,7 @@ impl<C: Core> Elab<C> {
                 })
             })?;
             me.synthesize(Postpone::No)
-        });
+        }));
         self.tactic_recover = saved_recover;
         self.run_tactics = saved_run;
         self.pending = saved_pending;
@@ -215,6 +216,13 @@ impl<C: Core> Elab<C> {
             }
             Err(ex) => Err(ex),
         }
+    }
+
+    pub(super) fn with_tactic_context<T>(&mut self, lctx: crate::meta::Ctx, f: impl FnOnce(&mut Self) -> T) -> T {
+        let outer = self.tactic_lctx.replace(lctx);
+        let result = f(self);
+        self.tactic_lctx = outer;
+        result
     }
 
     /// `TacticMVarKind.logError`: an auto-param's block that fails says whose default it is.
@@ -370,7 +378,8 @@ impl<C: Core> Elab<C> {
     }
 
     fn eval_tactic_core(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
-        // Each tactic starts in the main goal's context (`withMainContext`).
+        // Native handlers can work directly in the main goal's context. Lean handlers start in the
+        // tactic runner's ambient context and enter a goal's context when requested.
         if let Some(&g) = goals.iter().find(|&&g| !self.m.is_assigned(g)) {
             self.enter_goal(g);
         }

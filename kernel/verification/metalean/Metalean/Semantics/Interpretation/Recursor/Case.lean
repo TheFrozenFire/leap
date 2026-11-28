@@ -19,9 +19,9 @@ open CategoryTheory MonoidalCategory Presheaf
 variable {ζ : Sigs} {E : Env ζ} {ℓ : Nat}
   {Γ₁ Γ₂ Γ₃ : CtxCat E ℓ} {ι : IndSig} {η : Head ζ (.inductive ι)}
   {ls : Fin ι.nlevels → Level ℓ} {l : Level ℓ} {ps : Fin ι.nparams → Expr ζ ℓ Γ₁.as.len}
-  {ms : Fin ι.nsorts → Expr ζ ℓ Γ₁.as.len}
-  {mins : (s : Fin ι.nsorts) → Fin (ι.nctors s) → Expr ζ ℓ Γ₁.as.len}
-  {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
+  {ms : ι.SortIdx → Expr ζ ℓ Γ₁.as.len}
+  {mins : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ Γ₁.as.len}
+  {s : ι.SortIdx} {c : Fin (ι.allNctors s)}
 
 noncomputable def caseArgs {k n : Nat} (hyps : Fin n → RawValue Γ₁)
     (names : Fin k → Tm_ Γ₁) (args : Fin k → RawValue Γ₁) :
@@ -65,16 +65,16 @@ variable {h : RecData Γ₁ η ls l ps ms mins}
 def Observed {σ₁ : Γ₂ ⟶ Γ₁} {σ₂ : Γ₃ ⟶ Γ₂}
     (majorName : Tm_ Γ₂) (X : RawValue Γ₂)
     (sect : CtorSection h s c (σ₂ ≫ σ₁))
-    (fields : Fin (CtorHead.mk η s c).arity → CoherentShape Γ₃) : Prop :=
-  ¬ (E.get η).block.IsStructure s c ∧ ((ctorMap ⟨η, s, c⟩ sect.names fields) ∈ X.app σ₂) ∨
-    ∃ hstruct : (E.get η).block.IsStructure s c,
+    (fields : Fin (allCtorHead E η s c).arity → CoherentShape Γ₃) : Prop :=
+  ¬ AllIsStructure E η s c ∧ ((ctorMap (allCtorHead E η s c) sect.names fields) ∈ X.app σ₂) ∨
+    ∃ hstruct : AllIsStructure E η s c,
       sect.ProjectsFrom hstruct ((Tm E ℓ).map σ₂.op majorName) ∧
-        ∀ i, ((fields i) ∈ (RawValue.proj ⟨η, s, c⟩ i X).app σ₂)
+        ∀ i, ((fields i) ∈ (RawValue.proj (allCtorHead E η s c) i X).app σ₂)
 
 theorem Observed.mono {majorName : Tm_ Γ₂} {X Y : RawValue Γ₂} {σ₁ : Γ₂ ⟶ Γ₁}
     {σ₂ : Γ₃ ⟶ Γ₂}
     {sect : CtorSection h s c (σ₂ ≫ σ₁)}
-    {fields : Fin (CtorHead.mk η s c).arity → CoherentShape Γ₃}
+    {fields : Fin (allCtorHead E η s c).arity → CoherentShape Γ₃}
     (hXY : X ≤ Y) (hobs : Observed majorName X sect fields) :
     Observed majorName Y sect fields := by
   rcases hobs with ⟨hns, hX⟩ | ⟨hstruct, hp, hf⟩
@@ -84,7 +84,7 @@ theorem Observed.mono {majorName : Tm_ Γ₂} {X Y : RawValue Γ₂} {σ₁ : Γ
 theorem Observed.natural {majorName : Tm_ Γ₂} {X : RawValue Γ₂} {σ₁ : Γ₂ ⟶ Γ₁}
     {σ₂ : Γ₃ ⟶ Γ₂}
     {sect : CtorSection h s c (σ₂ ≫ σ₁)}
-    {fields : Fin (CtorHead.mk η s c).arity → CoherentShape Γ₃}
+    {fields : Fin (allCtorHead E η s c).arity → CoherentShape Γ₃}
     (hobs : Observed majorName X sect fields) {Γ₄ : CtxCat E ℓ} (σ₃ : Γ₄ ⟶ Γ₃) :
     Observed majorName X ((sect.pullback σ₃).congr (Category.assoc σ₃ σ₂ σ₁).symm)
       fun i => reindex σ₃ (fields i) := by
@@ -100,14 +100,14 @@ theorem Observed.natural {majorName : Tm_ Γ₂} {X : RawValue Γ₂} {σ₁ : �
 variable (h)
 
 noncomputable def rawRecCase
-    (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    (ih : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁)
+    (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    (ih : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁)
     (σ₁ : Γ₂ ⟶ Γ₁) (ρ : RawValuation Γ₂)
     (majorName : Tm_ Γ₂) (X : RawValue Γ₂) : RawValue Γ₂ where
   app σ₂ := {
-    carrier := {y | y ≤ ⊥ ∨ ∃ (c : Fin (ι.nctors s))
+    carrier := {y | y ≤ ⊥ ∨ ∃ (c : Fin (ι.allNctors s))
       (sect : CtorSection h s c (σ₂ ≫ σ₁))
-      (fields : Fin (CtorHead.mk η s c).arity → CoherentShape _),
+      (fields : Fin (allCtorHead E η s c).arity → CoherentShape _),
       Observed majorName X sect fields ∧
         (y ∈ (rawApps ((minValue c).app _ (σ₂ ≫ σ₁).op (ρ.pullback σ₂))
           (Fin.append sect.names fun f => sect.ihName f)
@@ -120,8 +120,8 @@ noncomputable def rawRecCase
   natural σ₂ σ₃ y hy := by
     rcases hy with hy | ⟨c, sect, fields, hobs, hy⟩
     · exact Or.inl (le_bot_iff.mpr (le_bot_iff.mp (CoherentShape.Le.reindex σ₃ hy)))
-    · refine Or.inr ⟨c, (sect.pullback σ₃).congr (Category.assoc σ₃ σ₂ σ₁).symm, fun i => reindex σ₃ (fields i),
-        hobs.natural σ₃, ?_⟩
+    · refine Or.inr ⟨c, (sect.pullback σ₃).congr (Category.assoc σ₃ σ₂ σ₁).symm,
+        fun i => reindex σ₃ (fields i), hobs.natural σ₃, ?_⟩
       have hy' := ΩLower.natural _ (𝟙 _) σ₃ y hy
       have hih : (fun f => ((ih c f).app _ (σ₂ ≫ σ₁).op (ρ.pullback σ₂)).pullback σ₃) =
           fun f => (ih c f).app _ ((σ₂ ≫ σ₁).op ≫ σ₃.op) ((ρ.pullback σ₂).pullback σ₃) :=
@@ -131,8 +131,8 @@ noncomputable def rawRecCase
       simpa [RawValuation.pullback_comp] using hy'
   bottom _ := Or.inl bot_le
 
-theorem pullback_rawRecCase (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    (ih : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁)
+theorem pullback_rawRecCase (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    (ih : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁)
     (σ₁ : Γ₂ ⟶ Γ₁) (ρ : RawValuation Γ₂)
     (majorName : Tm_ Γ₂) (X : RawValue Γ₂) (σ₂ : Γ₃ ⟶ Γ₂) :
     (rawRecCase h minValue ih σ₁ ρ majorName X).pullback σ₂ =
@@ -162,8 +162,8 @@ theorem pullback_rawRecCase (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ
           rwa [hmap] at hpp
       · simpa [RawValuation.pullback_comp] using hy
 
-theorem rawRecCase_mono (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    {ih ih' : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁}
+theorem rawRecCase_mono (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    {ih ih' : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁}
     (hih : ∀ c f, ih c f ≤ ih' c f)
     (σ₁ : Γ₂ ⟶ Γ₁) {ρ ρ' : RawValuation Γ₂} (hρ : ρ ≤ ρ') (majorName : Tm_ Γ₂)
     {X X' : RawValue Γ₂} (hX : X ≤ X') :
@@ -176,17 +176,17 @@ theorem rawRecCase_mono (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
         (caseArgs_mono (fun f _ g a ha => ((ih' c f).app _ (σ₂ ≫ σ₁).op).hom.monotone hpull g a
           (hih c f _ (σ₂ ≫ σ₁).op (ρ.pullback σ₂) g a ha)) _ fun _ {_} _ _ hz => hz) _ _ hy⟩
 
-theorem rawRecCase_isDirected_tail (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    {ih : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁}
+theorem rawRecCase_isDirected_tail (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    {ih : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁}
     (σ₁ : Γ₂ ⟶ Γ₁) (ρ : RawValuation Γ₂)
     (hdir : ∀ c f {Γ₃ : CtxCat E ℓ} (σ₂ : Γ₃ ⟶ Γ₂),
       ((ih c f).app _ (σ₂ ≫ σ₁).op (ρ.pullback σ₂)).IsDirected)
     (majorName : Tm_ Γ₂) (X : RawValue Γ₂)
-    (hmin : ∀ (c : Fin (ι.nctors s)) {Γ₃ : CtxCat E ℓ} (σ₂ : Γ₃ ⟶ Γ₂),
+    (hmin : ∀ (c : Fin (ι.allNctors s)) {Γ₃ : CtxCat E ℓ} (σ₂ : Γ₃ ⟶ Γ₂),
       ((minValue c).app _ (σ₂ ≫ σ₁).op (ρ.pullback σ₂)).IsDirected)
     {σ₂ : Γ₃ ⟶ Γ₂}
     (sect : CtorSection h s c (σ₂ ≫ σ₁))
-    {fields₁ fields₂ fields : Fin (CtorHead.mk η s c).arity → CoherentShape Γ₃}
+    {fields₁ fields₂ fields : Fin (allCtorHead E η s c).arity → CoherentShape Γ₃}
     (hobs : Observed majorName X sect fields)
     (hle₁ : ∀ i, fields₁ i ≤ fields i) (hle₂ : ∀ i, fields₂ i ≤ fields i)
     {a b : CoherentShape Γ₃}
@@ -210,13 +210,13 @@ theorem rawRecCase_isDirected_tail (minValue : (c : Fin (ι.nctors s)) → RawFa
       (fun i => (principalIdeal (fields i)).property) idx⟩) (𝟙 Γ₃) ha' hb'
   exact ⟨y, Or.inr ⟨c, sect, fields, hobs, hy⟩, hay, hby⟩
 
-theorem rawRecCase_isDirected (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    {ih : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁}
+theorem rawRecCase_isDirected (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    {ih : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁}
     (σ₁ : Γ₂ ⟶ Γ₁) (ρ : RawValuation Γ₂)
     (hdir : ∀ c f {Γ₃ : CtxCat E ℓ} (σ₂ : Γ₃ ⟶ Γ₂),
       ((ih c f).app _ (σ₂ ≫ σ₁).op (ρ.pullback σ₂)).IsDirected)
     (majorName : Tm_ Γ₂) {X : RawValue Γ₂} (hX : X.IsDirected)
-    (hmin : ∀ (c : Fin (ι.nctors s)) {Γ₃ : CtxCat E ℓ} (σ₂ : Γ₃ ⟶ Γ₂),
+    (hmin : ∀ (c : Fin (ι.allNctors s)) {Γ₃ : CtxCat E ℓ} (σ₂ : Γ₃ ⟶ Γ₂),
       ((minValue c).app _ (σ₂ ≫ σ₁).op (ρ.pullback σ₂)).IsDirected) :
     (rawRecCase h minValue ih σ₁ ρ majorName X).IsDirected := by
   intro Γ₃ σ₂ a b ha hb
@@ -232,7 +232,7 @@ theorem rawRecCase_isDirected (minValue : (c : Fin (ι.nctors s)) → RawFamily 
       obtain rfl : c₂ = c₁ := by
         rcases ctorMap_head_eq hz₂ with hbot | heq
         · exact absurd (ctorMap_le_bot_iff.mp hbot).1 hns₂
-        · simpa using heq
+        · exact allCtorHead_injective heq
       have hle₂ : ∀ i, fields₂ i ≤ fields i := ctorMap_le_field hz₂
       obtain rfl : sect₂ = sect₁ := CtorSection.eq_of_names_eq (ctorMap_names_eq hns₂ hz₂)
       exact rawRecCase_isDirected_tail h minValue σ₁ ρ hdir majorName X hmin sect₂
@@ -251,8 +251,8 @@ theorem rawRecCase_isDirected (minValue : (c : Fin (ι.nctors s)) → RawFamily 
         (Or.inr ⟨hstruct₁, hp₁, hg⟩) hg₁ hg₂ ha hb
 
 noncomputable def rawRecCaseFamily
-    (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    (ih : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁) :
+    (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    (ih : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁) :
     RawActionFamily Γ₁ :=
   (show Functor.HomObj ((RawValuation.presheaf E ℓ) ⊗ ΩLower.presheaf (pointedOrder E ℓ))
     (ΩLower.presheaf (pointedOrder E ℓ)) (coyoneda.obj (Opposite.op (Opposite.op Γ₁)) ⊗ Tm E ℓ) from {
@@ -262,24 +262,24 @@ noncomputable def rawRecCaseFamily
       naturality g p := Preord.ext fun x =>
         (pullback_rawRecCase h minValue ih p.1.unop x.1 p.2 x.2 g.unop).symm }).curry
 
-theorem rawRecCaseFamily_value (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    (ih : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁)
+theorem rawRecCaseFamily_value (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    (ih : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁)
     (σ : Γ₂ ⟶ Γ₁) (ρ : RawValuation Γ₂) (label : Tm_ Γ₂) (X : RawValue Γ₂) :
     ((rawRecCaseFamily h minValue ih).app _ σ.op ρ).app _ ((𝟙 Γ₂).op, label) X =
       rawRecCase h minValue ih σ ρ label X := by
   change rawRecCase h minValue ih (𝟙 Γ₂ ≫ σ) (ρ.pullback (𝟙 Γ₂)) label X = _
   rw [Category.id_comp, RawValuation.pullback_id]
 
-theorem rawRecCaseFamily_mono (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    {ih₁ ih₂ : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁}
+theorem rawRecCaseFamily_mono (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    {ih₁ ih₂ : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁}
     (hih : ∀ c f, ih₁ c f ≤ ih₂ c f) :
     rawRecCaseFamily h minValue ih₁ ≤ rawRecCaseFamily h minValue ih₂ :=
   fun _ σ _ _ p _ => rawRecCase_mono h minValue hih (p.1.unop ≫ σ.unop) le_rfl p.2
     fun _ _ hz => hz
 
-theorem rawRecCaseFamily_isFinitary {minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁}
+theorem rawRecCaseFamily_isFinitary {minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁}
     (hmin : ∀ c, (minValue c).IsFinitary)
-    {ih : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁}
+    {ih : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁}
     (hih : ∀ c f, (ih c f).IsFinitary) : (rawRecCaseFamily h minValue ih).IsFinitary := by
   intro Γ₂ σ i ρ X label
   have hval (I : RawValue Γ₂) :
@@ -312,8 +312,8 @@ theorem rawRecCaseFamily_isFinitary {minValue : (c : Fin (ι.nctors s)) → RawF
       fun J hJ => Or.inr ⟨c, sect, fields, hobs, ?_⟩
     rwa [RawValuation.pullback_id]
 
-theorem rawRecCaseFamily_isActionFinitary (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    (ih : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁) :
+theorem rawRecCaseFamily_isActionFinitary (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    (ih : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁) :
     (rawRecCaseFamily h minValue ih).IsActionFinitary := by
   intro Γ₂ σ₁ ρ Γ₃ σ₂ label
   refine ΩLower.IsFinitary.of_eventually fun X _ hy => ?_
@@ -322,12 +322,13 @@ theorem rawRecCaseFamily_isActionFinitary (minValue : (c : Fin (ι.nctors s)) �
   · rcases hobs with ⟨hns, hX⟩ | ⟨hstruct, hp, hf⟩
     · exact (ΩLower.eventually_mem hX).mono fun J hJ =>
         Or.inr ⟨c, sect, fields, Or.inl ⟨hns, hJ⟩, hy⟩
-    · exact (Filter.eventually_all.mpr fun i => RawValue.proj_eventually ⟨η, s, c⟩ i (hf i)).mono
+    · exact (Filter.eventually_all.mpr fun i =>
+          RawValue.proj_eventually (allCtorHead E η s c) i (hf i)).mono
         fun J hJ => Or.inr ⟨c, sect, fields, Or.inr ⟨hstruct, hp, hJ⟩, hy⟩
 
-theorem rawRecCase_le_iSup (minValue : (c₁ : Fin (ι.nctors s)) → RawFamily Γ₁)
-    {ih : (c₁ : Fin (ι.nctors s)) → Fin (ι.ctors s c₁).nrecFields → RawFamily Γ₁}
-    {ihs : Nat → (c₁ : Fin (ι.nctors s)) → Fin (ι.ctors s c₁).nrecFields → RawFamily Γ₁}
+theorem rawRecCase_le_iSup (minValue : (c₁ : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    {ih : (c₁ : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c₁) → RawFamily Γ₁}
+    {ihs : Nat → (c₁ : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c₁) → RawFamily Γ₁}
     (hle : ∀ c₁ f, ih c₁ f ≤ ⨆ n, ihs n c₁ f) (hmono : ∀ c₁ f, Monotone fun n => ihs n c₁ f)
     (σ₁ : Γ₂ ⟶ Γ₁) (ρ : RawValuation Γ₂)
     (majorName : Tm_ Γ₂) (X : RawValue Γ₂) :
@@ -371,9 +372,9 @@ theorem rawRecCase_le_iSup (minValue : (c₁ : Fin (ι.nctors s)) → RawFamily 
     have ⟨n, hy₂⟩ := (ΩLower.mem_iSup_of_nonempty ..).mp hy₂
     exact (ΩLower.mem_iSup_of_nonempty ..).mpr ⟨n, Or.inr ⟨c₁, sect, fields, hobs, hy₂⟩⟩
 
-theorem rawRecCaseFamily_le_iSup (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    {ih : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁}
-    {ihs : Nat → (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁}
+theorem rawRecCaseFamily_le_iSup (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    {ih : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁}
+    {ihs : Nat → (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁}
     (hle : ∀ c f, ih c f ≤ ⨆ n, ihs n c f) (hmono : ∀ c f, Monotone fun n => ihs n c f) :
     rawRecCaseFamily h minValue ih ≤ ⨆ n, rawRecCaseFamily h minValue (ihs n) := by
   intro X σ ρ Y p I Γ₃ g y hy
@@ -383,14 +384,15 @@ theorem rawRecCaseFamily_le_iSup (minValue : (c : Fin (ι.nctors s)) → RawFami
   rw [RawActionFamily.iSup_app, ΩLower.homObj_iSup_app]
   exact (ΩLower.mem_iSup_of_nonempty ..).mpr ⟨n, hy⟩
 
-theorem mem_rawRecCase_ctor (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    (ih : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁)
+theorem mem_rawRecCase_ctor (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    (ih : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁)
     (σ₁ : Γ₂ ⟶ Γ₁) (ρ : RawValuation Γ₂) (sect : CtorSection h s c σ₁)
-    (xs : Fin (CtorHead.mk η s c).arity → RawValue Γ₂) (majorName : Tm_ Γ₂)
-    (hname : ∀ hstruct : (E.get η).block.IsStructure s c, sect.ProjectsFrom hstruct majorName)
+    (xs : Fin (allCtorHead E η s c).arity → RawValue Γ₂) (majorName : Tm_ Γ₂)
+    (hname : ∀ hstruct : AllIsStructure E η s c, sect.ProjectsFrom hstruct majorName)
     (σ₂ : Γ₃ ⟶ Γ₂) (y : CoherentShape Γ₃) :
-    (y ∈ (rawRecCase h minValue ih σ₁ ρ majorName (RawValue.ctor ⟨η, s, c⟩ sect.names xs)).app σ₂) ↔
-      y ≤ ⊥ ∨ ∃ fields : Fin (CtorHead.mk η s c).arity → CoherentShape Γ₃,
+    (y ∈ (rawRecCase h minValue ih σ₁ ρ majorName
+        (RawValue.ctor (allCtorHead E η s c) sect.names xs)).app σ₂) ↔
+      y ≤ ⊥ ∨ ∃ fields : Fin (allCtorHead E η s c).arity → CoherentShape Γ₃,
         (∀ i, ((fields i) ∈ (xs i).app σ₂)) ∧
           (y ∈ (rawApps ((minValue c).app _ (σ₂ ≫ σ₁).op (ρ.pullback σ₂))
             (Fin.append (sect.pullback σ₂).names fun f => (sect.pullback σ₂).ihName f)
@@ -405,26 +407,27 @@ theorem mem_rawRecCase_ctor (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ
         obtain rfl : c₁ = c := by
           rcases ctorMap_head_eq hle with hbot | heq
           · exact absurd (ctorMap_le_bot_iff.mp hbot).1 hns
-          · simpa using heq
+          · exact allCtorHead_injective heq
         obtain rfl : sect₁ = sect.pullback σ₂ :=
           CtorSection.eq_of_names_eq (by simpa using ctorMap_names_eq hns hle)
         exact Or.inr ⟨fields, fun i => (ΩLower.app _ σ₂).lower (ctorMap_le_field hle i) (hxs i), hy⟩
       · obtain rfl : c₁ = c := (hstruct.ctor_unique c).symm
-        obtain rfl : sect₁ = sect.pullback σ₂ := CtorSection.eq_of_projectsFrom sect₁ (sect.pullback σ₂) hp ((hname hstruct).pullback σ₂)
+        obtain rfl : sect₁ = sect.pullback σ₂ :=
+          CtorSection.eq_of_projectsFrom sect₁ (sect.pullback σ₂) hp ((hname hstruct).pullback σ₂)
         exact Or.inr ⟨fields, fun i => by simpa [RawValue.proj_ctor] using hf i, hy⟩
   · rintro (hy | ⟨fields, hfields, hy⟩)
     · exact Or.inl hy
     · refine Or.inr ⟨c, sect.pullback σ₂, fields, ?_, hy⟩
-      by_cases hstruct : (E.get η).block.IsStructure s c
+      by_cases hstruct : AllIsStructure E η s c
       · refine Or.inr ⟨hstruct, (hname hstruct).pullback σ₂, fun i => ?_⟩
         rw [RawValue.proj_ctor]
         exact hfields i
       · exact Or.inl ⟨hstruct, ⟨fields, hfields, by simp⟩⟩
 
-theorem rawApps_case_names (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁) (σ₁ : Γ₂ ⟶ Γ₁)
+theorem rawApps_case_names (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁) (σ₁ : Γ₂ ⟶ Γ₁)
     (ρ : RawValuation Γ₂)
     (sect : CtorSection h s c σ₁) (σ₂ : Γ₃ ⟶ Γ₂)
-    (args : Fin ((CtorHead.mk η s c).arity + (ι.ctors s c).nrecFields) → RawValue Γ₃) :
+    (args : Fin ((allCtorHead E η s c).arity + ι.allCtorNIhs s c) → RawValue Γ₃) :
     rawApps (((minValue c).app _ σ₁.op ρ).pullback σ₂)
         (fun idx => (Tm E ℓ).map σ₂.op
           (Fin.append sect.names (fun f => sect.ihName f) idx)) args =
@@ -434,13 +437,14 @@ theorem rawApps_case_names (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ�
   rw [RawFamily.app_pullback, Fin.append_comp]
   simp
 
-theorem rawRecCase_ctor (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
-    (ih : (c : Fin (ι.nctors s)) → Fin (ι.ctors s c).nrecFields → RawFamily Γ₁)
+theorem rawRecCase_ctor (minValue : (c : Fin (ι.allNctors s)) → RawFamily Γ₁)
+    (ih : (c : Fin (ι.allNctors s)) → Fin (ι.allCtorNIhs s c) → RawFamily Γ₁)
     (σ₁ : Γ₂ ⟶ Γ₁) (ρ : RawValuation Γ₂) (sect : CtorSection h s c σ₁)
-    (xs : Fin (CtorHead.mk η s c).arity → RawValue Γ₂) (hxs : ∀ i, (xs i).IsDirected)
+    (xs : Fin (allCtorHead E η s c).arity → RawValue Γ₂) (hxs : ∀ i, (xs i).IsDirected)
     (majorName : Tm_ Γ₂)
-    (hname : ∀ hstruct : (E.get η).block.IsStructure s c, sect.ProjectsFrom hstruct majorName) :
-    rawRecCase h minValue ih σ₁ ρ majorName (RawValue.ctor ⟨η, s, c⟩ sect.names xs) =
+    (hname : ∀ hstruct : AllIsStructure E η s c, sect.ProjectsFrom hstruct majorName) :
+    rawRecCase h minValue ih σ₁ ρ majorName
+        (RawValue.ctor (allCtorHead E η s c) sect.names xs) =
       rawApps ((minValue c).app _ σ₁.op ρ) (Fin.append sect.names fun f => sect.ihName f)
         (caseArgs (fun f => (ih c f).app _ σ₁.op ρ) sect.names xs) := by
   ext Γ₃ σ₂ y
@@ -464,7 +468,7 @@ theorem rawRecCase_ctor (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
   · intro hy
     have ⟨zs, hzs, hy⟩ := exists_shapes_of_mem_rawApps _ σ₂ _ _ y hy
     rw [rawApps_case_names] at hy
-    have hrec : ∀ f, ∃ fields : Fin (CtorHead.mk η s c).arity → CoherentShape Γ₃,
+    have hrec : ∀ f, ∃ fields : Fin (allCtorHead E η s c).arity → CoherentShape Γ₃,
         (∀ i, ((fields i) ∈ (xs i).app σ₂)) ∧
           ((zs (Fin.natAdd _ f)) ∈ (rawApps ((ih c f).app _ (σ₂ ≫ σ₁).op (ρ.pullback σ₂))
             (fun i => (Tm E ℓ).map σ₂.op (sect.names i))
@@ -476,8 +480,8 @@ theorem rawRecCase_ctor (minValue : (c : Fin (ι.nctors s)) → RawFamily Γ₁)
       rw [RawFamily.app_pullback] at hf
       exact ⟨fields, hmem, hf⟩
     choose fieldsOf hfieldsOf happ using hrec
-    have hmajor (i : Fin (CtorHead.mk η s c).arity) : ((zs (Fin.castAdd _ i)) ∈ (xs i).app σ₂) := by
-      simpa [caseArgs] using hzs (Fin.castAdd (ι.ctors s c).nrecFields i)
+    have hmajor (i : Fin (allCtorHead E η s c).arity) : ((zs (Fin.castAdd _ i)) ∈ (xs i).app σ₂) := by
+      simpa [caseArgs] using hzs (Fin.castAdd (ι.allCtorNIhs s c) i)
     choose b hb hble using fun i =>
       ΩLower.IsDirected.exists_upper_fin (hxs i) σ₂ (fun f => fieldsOf f i) fun f =>
         hfieldsOf f i

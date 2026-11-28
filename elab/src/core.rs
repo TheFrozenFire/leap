@@ -172,6 +172,9 @@ pub trait Core: 'static {
     }
     /// Check and keep a batch. An explicit mutual block contains precisely the submitted definitions.
     fn check_declaration_batch(&mut self, cs: &[&Const], mutual: bool) -> R<()>;
+    /// Check a declaration against its live auxiliary prefix without publishing either. The auxiliary
+    /// declarations are still owned by the surrounding term elaboration.
+    fn check_staged_declaration_batch(&mut self, prefix: &[&Const], cs: &[&Const], mutual: bool) -> R<()>;
     /// Take back declarations `check_declarations` checked that will not be published.
     fn retract_declarations(&mut self, names: &[Name]) -> R<()>;
     /// The current module's constants `names`, which Lean code that went back from their environments declares again:
@@ -517,6 +520,8 @@ pub trait Core: 'static {
     fn unfold_definition_any(&mut self, e: Expr) -> R<Option<Expr>>;
     /// Lean's `reduceMatcher?`.
     fn reduce_matcher(&mut self, e: Expr) -> R<crate::meta::whnf::Matcher>;
+    /// Lean's `reduceRecMatcher?`, one matcher, recursor, quotient or auxiliary recursor step.
+    fn reduce_rec_matcher(&mut self, e: Expr) -> R<Option<Expr>>;
     fn infer(&mut self, e: Expr) -> R<Expr>;
     fn get_level(&mut self, ty: Expr) -> R<Level>;
     fn is_type(&mut self, e: Expr) -> R<bool>;
@@ -622,6 +627,11 @@ pub trait Core: 'static {
     fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)>;
     /// The header Lean's import gives module `module`, when the modules are known.
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader>;
+    /// Module `module` imports at the server level when `server` holds (`Modules::set_server_level`).
+    fn set_server_level(&mut self, module: Name, server: bool);
+    /// Whether module `module` is in the current module's environment (`Modules::loaded`): every module, without
+    /// modules.
+    fn loads_module(&self, module: Name) -> bool;
     /// Whether a module the current one imports exportedly declares namespace `n` (`registerNamespace`'s check: the
     /// namespace's visibility is public).
     fn namespace_exported(&mut self, n: Name) -> bool;
@@ -953,6 +963,14 @@ impl Core for Meta {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
         kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual).map_err(crate::meta::Ex::error)
+    }
+    fn check_staged_declaration_batch(&mut self, prefix: &[&Const], cs: &[&Const], mutual: bool) -> R<()> {
+        self.select_kernel_branch();
+        let Some(kernel) = self.kernel.as_mut() else { return Ok(()) };
+        let pending = self.kernel_pending.iter().map(|&n| {
+            self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
+        }).collect::<R<Vec<_>>>()?;
+        kernel.probe_declarations(&mut self.st, &self.env, &pending, prefix, cs, mutual).map_err(crate::meta::Ex::error)
     }
     fn take_kernel_report(&mut self) -> Option<crate::kernel::report::Report> {
         self.kernel.as_mut().and_then(|k| k.take_report())
@@ -1644,6 +1662,9 @@ impl Core for Meta {
     fn reduce_matcher(&mut self, e: Expr) -> R<crate::meta::whnf::Matcher> {
         Meta::reduce_matcher(self, e)
     }
+    fn reduce_rec_matcher(&mut self, e: Expr) -> R<Option<Expr>> {
+        Meta::reduce_rec_matcher(self, e)
+    }
     fn infer(&mut self, e: Expr) -> R<Expr> {
         Meta::infer(self, e)
     }
@@ -1840,6 +1861,17 @@ impl Core for Meta {
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader> {
         let modules = self.modules.as_ref()?;
         Some(modules.header(modules.index(module)?))
+    }
+    fn loads_module(&self, module: Name) -> bool {
+        match (&self.modules, &self.loaded) {
+            (Some(ms), Some(loaded)) => ms.index(module).is_some_and(|m| loaded.contains(m)),
+            _ => true,
+        }
+    }
+    fn set_server_level(&mut self, module: Name, server: bool) {
+        let modules = self.modules.as_mut().expect("the build's modules");
+        let m = modules.index(module).expect("a module of the build");
+        modules.set_server_level(m, server);
     }
     fn module_of(&self, n: Name) -> Option<Name> {
         let modules = self.modules.as_ref()?;

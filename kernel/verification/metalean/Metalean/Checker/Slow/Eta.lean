@@ -30,7 +30,7 @@ theorem structure_eta :
   intro hE hΓ hps he
   obtain rfl : is = h.indices := funext h.no_indices.elim
   exact (Defeq.etaStruct h hps he
-    (h.rebuildTerm_hasType (hE.entryWF η).block h.indices hΓ hps he)).symm
+    (h.rebuildTerm_hasType (hE.inductiveWF η) h.indices hΓ hps he)).symm
 
 theorem unit_like_eta (hf : IsEmpty (Fin (ι.ctors s c).nfields)) :
     EnvWF E →
@@ -41,7 +41,7 @@ theorem unit_like_eta (hf : IsEmpty (Fin (ι.ctors s c).nfields)) :
     E[Γ] ⊢ e₁ ≡ e₂ : .ind η s ls ps is := by
   intro hE hΓ hps he₁ he₂
   obtain rfl : is = h.indices := funext h.no_indices.elim
-  have hb := h.rebuildTerm_hasType (hE.entryWF η).block h.indices hΓ hps he₁
+  have hb := h.rebuildTerm_hasType (hE.inductiveWF η) h.indices hΓ hps he₁
   have hr : h.rebuildTerm η ls ps e₁ = h.rebuildTerm η ls ps e₂ := by
     unfold Inductive.IsStructure.rebuildTerm
     congr 1

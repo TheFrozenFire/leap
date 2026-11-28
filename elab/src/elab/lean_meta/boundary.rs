@@ -281,7 +281,7 @@ fn enter_in_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O
 
 fn enter_caller_view<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O, cs_ref: O, exported: bool, branch: crate::meta::BranchState) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
-    let pending = super::postponed::read_state(rt, ms_ref)?;
+    let pending = super::postponed::read_state(rt, unsafe { Ref::from_raw(ms_ref).cast() })?;
     let mut zeta_set = rustc_hash::FxHashSet::default();
     if !is_scalar(unsafe { ctor_get(meta_ctx, MCTX_ZETA_DELTA_SET) }) {
         inc(meta_ctx);
@@ -447,7 +447,7 @@ pub(super) struct EnteredMeta {
 /// Enter a `MetaM` operation that does not use the caller's Meta configuration.
 fn enter_independent<C: Core>(rt: &mut Rt<H<C>>, meta_ctx: O, ms_ref: O, core_ctx: O) -> R<EnteredMeta> {
     sync_context(rt, meta_ctx, ms_ref)?;
-    let pending = super::postponed::read_state(rt, ms_ref)?;
+    let pending = super::postponed::read_state(rt, unsafe { Ref::from_raw(ms_ref).cast() })?;
     let pending = rt.elab().m.replace_postponed_levels(pending);
     Ok(EnteredMeta { config: None, pending, core_ctx, meta_ctx, reduction: None,
         outer_diagnostics: rt.elab().m.opts().diagnostics, smart_unfolding: None, view: None, branch: None, records: None })
@@ -516,7 +516,8 @@ pub(super) fn abort<C: Core, T>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, 
 fn exit_meta<C: Core>(rt: &mut Rt<H<C>>, ms_ref: O, old: EnteredMeta, publish: bool) -> R<()> {
     if let Some(outer) = old.branch { super::leave_caller(rt, outer); }
     let pending = rt.elab().m.replace_postponed_levels(old.pending);
-    let written = if publish { super::postponed::write_state(rt, ms_ref, &pending, old.core_ctx, old.meta_ctx) } else { Ok(()) };
+    let written = if publish { super::postponed::write_state(rt, unsafe { Ref::from_raw(ms_ref).cast() }, &pending,
+        unsafe { Ref::from_raw(old.core_ctx).cast() }, unsafe { Ref::from_raw(old.meta_ctx).cast() }) } else { Ok(()) };
     let Some(config) = old.config else { return written };
     let engine = &mut rt.elab().m;
     engine.exit_smart_unfolding(old.smart_unfolding);
@@ -1719,8 +1720,11 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     } else { None };
     let recover = unsafe { *ctor_scalar(a[1] as O, 1, 0) != 0 };
     let outer_recover = std::mem::replace(&mut rt.elab().tactic_recover, recover);
-    let r = super::term_reader::with_caller(rt, a[3] as O, a[7] as O, |rt| with_error_recovery(rt, a[3] as O, |rt|
-        super::options::with_core(rt, a[7] as O, a[8] as O, |e| e.eval_tactic(&stx, &mut goals)))).and_then(|r| r);
+    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[3] as O).cast() }, unsafe { Ref::from_raw(a[7] as O).cast() }, |rt| with_error_recovery(rt, a[3] as O, |rt|
+        super::options::with_core(rt, a[7] as O, a[8] as O, |e| {
+            let lctx = e.m.lctx();
+            e.with_tactic_context(lctx, |e| e.eval_tactic(&stx, &mut goals))
+        }))).and_then(|r| r);
     if let Some(reference) = outer_ref { rt.elab().reference = reference; }
     let r = r.and_then(|r| commit_command_aux(rt, a[7] as O, a[8] as O).map(|c| r.and_then(|x| c.map(|()| x))));
     rt.elab().tactic_recover = outer_recover;
@@ -2041,7 +2045,7 @@ pub(super) fn native_msg<C: Core>(rt: &mut Rt<H<C>>, m: &crate::meta::msg_data::
         ], 0),
         MsgData::LevelList(ls) => Obj::ctor(23, [Obj::array(ls.iter().map(|&l| super::handles::level(&mut rt.host, l).erase()))], 0),
         MsgData::UniverseConstraint { entry, stuck, .. } => {
-            let message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?], 1);
+            let message = Obj::ctor(24, [super::postponed::encode_entry(rt, entry, None)?.erase()], 1);
             unsafe { *ctor_scalar(message.borrow().raw(), 1, 0) = u8::from(*stuck); }
             message
         }
@@ -2451,7 +2455,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let errors0 = rt.elab().mvar_errors.mark();
     let realized0 = realization_marks(rt);
     let let_recs0 = rt.elab().let_recs_to_lift.len();
-    let r = super::term_reader::with_caller(rt, a[4] as O, a[8] as O, |rt|
+    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[4] as O).cast() }, unsafe { Ref::from_raw(a[8] as O).cast() }, |rt|
         with_error_recovery(rt, a[4] as O, |rt| with_term_levels(rt, a[5] as O, |rt|
             super::options::with_core(rt, a[8] as O, a[9] as O, |e| e.elab_term(&stx, expected, a[2] != 0, a[3] != 0))))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
@@ -2530,13 +2534,12 @@ fn hand_let_recs<C: Core>(rt: &mut Rt<H<C>>, blocks: Vec<Vec<crate::elab::let_re
             let (fvar, mvar) = { let st = rt.elab().m.st(); (st.fvar(l.fvar), st.mvar(l.mvar)) };
             let lctx = state::lean_lctx(rt, l.lctx)?;
             let insts = state::lean_insts(rt, l.lctx)?;
-            inc(insts);
             let attrs = Obj::array(l.attrs.iter().map(|s| stx(rt, s)).collect::<Vec<_>>().into_iter());
             let parent = if l.parent_name.is_anon() { unsafe { Obj::from_raw(bx(0)) } } else { Obj::ctor(1, [name(rt, l.parent_name)], 0) };
             let doc = match &l.doc { None => unsafe { Obj::from_raw(bx(0)) }, Some(d) => Obj::ctor(1, [stx(rt, d)], 0) };
             let fields = [
                 stx(rt, &l.ref_), expr(&mut rt.host, fvar), attrs, name(rt, l.short), name(rt, l.decl_name), parent,
-                lctx, unsafe { Obj::from_raw(insts) }, expr(&mut rt.host, l.ty),
+                lctx, insts.erase(), expr(&mut rt.host, l.ty),
                 expr(&mut rt.host, l.val), expr(&mut rt.host, mvar), stx(rt, &l.termination.ref_),
                 unsafe { Obj::from_raw(bx(l.termination.extra_params)) }, stx(rt, &l.binders), doc,
             ];
@@ -2586,7 +2589,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     let trees0 = rt.elab().info.trees.len();
     let errors0 = rt.elab().mvar_errors.mark();
     let realized0 = realization_marks(rt);
-    let r = super::term_reader::with_caller(rt, a[2] as O, a[6] as O, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
+    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[2] as O).cast() }, unsafe { Ref::from_raw(a[6] as O).cast() }, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
         super::options::with_core_rt(rt, a[6] as O, a[7] as O, |rt| call(rt, expected))))).and_then(|r| r);
     std::rc::Rc::make_mut(&mut rt.elab().aux_rec_decls).truncate(aux0);
     let r = r.and_then(|r| commit_command_aux(rt, a[6] as O, a[7] as O).map(|c| r.and_then(|x| c.map(|()| x))));
@@ -2622,7 +2625,7 @@ fn synthesize_in<C: Core>(
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
     let trees0 = rt.elab().info.trees.len();
-    let r = r.and_then(|()| super::term_reader::with_caller(rt, c[0] as O, c[4] as O, |rt| with_error_recovery(rt, c[0] as O, |rt|
+    let r = r.and_then(|()| super::term_reader::with_caller(rt, unsafe { Ref::from_raw(c[0] as O).cast() }, unsafe { Ref::from_raw(c[4] as O).cast() }, |rt| with_error_recovery(rt, c[0] as O, |rt|
         super::options::with_core(rt, c[4] as O, c[5] as O, run)))).and_then(|r| r);
     let r = r.and_then(|r| commit_command_aux(rt, c[4] as O, c[5] as O).map(|k| r.and_then(|x| k.map(|()| x))));
     rt.elab().ignore_tc_failures = outer_ignore;
@@ -2642,7 +2645,7 @@ fn term_registry_in<C: Core, T>(
 ) -> R<crate::meta::R<T>> {
     let (meta_ctx, ms_ref, core_ctx, cs_ref) = (a[ctx + 2] as O, a[ctx + 3] as O, a[ctx + 4] as O, a[ctx + 5] as O);
     let old = enter_elaborator(rt, meta_ctx, ms_ref, core_ctx, cs_ref)?;
-    let r = super::term_reader::with_caller(rt, a[ctx] as O, core_ctx, |rt|
+    let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[ctx] as O).cast() }, unsafe { Ref::from_raw(core_ctx).cast() }, |rt|
         super::options::with_core_rt(rt, core_ctx, cs_ref, f)).and_then(|r| r);
     let r = entered_try!(rt, ms_ref, old, r);
     leave(rt, ms_ref, old, &[])?;

@@ -239,8 +239,8 @@ theorem Sem.proj {G : FCtx} {E : Env ζ} {n : Nat} {Γ : Ctx ζ ℓ 0 n}
   cases hη.symm.trans hη₀
   have ⟨_, hindTy⟩ := hety.regular
   have ⟨_, _, hpsw, _, _⟩ := hindTy.ind_inv
-  have hB := (hS.wf.entryWF η₀).block
-  have hpsT := fun p => Inductive.paramType_conv hB p hpsw
+  have hB := hS.wf.inductiveWF η₀
+  have hpsT := fun p => hB.paramType_conv p hpsw
   have hind : E[Γ] ⊢ .ind η₀ s' (⟦ls' ·⟧) ps' is' ≡
       .ind η₀ s' (⟦ls' ·⟧) ps' hstruct.indices typ :=
     .ofDefEq (Defeq.indDF hpsT hstruct.no_indices.elim)

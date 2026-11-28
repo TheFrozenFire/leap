@@ -460,6 +460,8 @@ pub struct Elab<C: Core> {
     /// at the first syntax step after the module begins and after each `deprecated_syntax` command.
     pub(super) deprecated_syntax: Option<rustc_hash::FxHashMap<Name, Option<std::rc::Rc<str>>>>,
     pub(super) tactic_recover: bool,
+    /// The ambient Meta context of the tactic runner. Individual tactics can enter a goal's context.
+    tactic_lctx: Option<crate::meta::Ctx>,
     /// Elaborate recursor applications using the expected motive (Lean's `heedElabAsElim`).
     pub heed_elab_as_elim: bool,
     /// Global simp lemmas, with the arguments left out, whose left side did not unify with a metavariable-free
@@ -625,6 +627,10 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// What each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, Realization>,
+    /// The realizations running (`realizeConst`'s action), native and Lean code's: their `extraModUses` and
+    /// `indirectModUseExt` entries stay in the realization's environment, which `realizeConst` replays into its caller
+    /// without them (`extraModUses`' `replay?` keeps only the entries the caller has, `indirectModUseExt` has none).
+    pub(in crate::elab) realization_depth: usize,
     /// Where the module's published constants stood when the proof of each theorem being elaborated on a branch of its
     /// own (`elabAsync`) began.
     pub(in crate::elab) proof_branch_starts: rustc_hash::FxHashMap<Name, usize>,
@@ -846,6 +852,7 @@ impl<C: Core> Elab<C> {
             check_deprecated: true,
             deprecated_syntax: None,
             tactic_recover: true,
+            tactic_lctx: None,
             heed_elab_as_elim: true,
             run_tactics: false,
             realizing_async: false,
@@ -910,6 +917,7 @@ impl<C: Core> Elab<C> {
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
+            realization_depth: 0,
             proof_branch_starts: Default::default(),
             proof_branches: Default::default(),
             realized_consts: Default::default(),

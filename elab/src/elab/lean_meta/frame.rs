@@ -64,7 +64,6 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
     let lctx = state::lean_lctx(rt, input.lctx)?;
     // `Meta.Context.localInstances`: the context's instances, as Lean elaborates in it.
     let insts = state::lean_insts(rt, input.lctx)?;
-    inc(insts);
     let opts = super::options::caller(rt)?;
     let module_n = rt.elab().module;
     // Lean code's `mainModule` is its quotation context.
@@ -130,10 +129,10 @@ fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C
         e.ignore_tc_failures, e.holes_as_synthetic_opaque];
     let env = super::env::environment(rt, module_n)?;
     let mut args = vec![env.argument(rt, f, 0), opts, super::trace_classes() as u64, main_module as u64, ns as u64,
-        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx.into_raw() as u64, insts as u64, mctx.into_raw() as u64,
+        opens as u64, bx(curr) as u64, bx(next) as u64, prefix as u64, bx(first_name) as u64, input.ref_stx as u64, lctx.into_raw() as u64, insts.into_raw() as u64, mctx.into_raw() as u64,
         config_key, decl_name as u64, levels as u64, autos as u64, section as u64];
     args.extend(var_arrays);
-    args.push(super::term_reader::macro_stack(rt) as u64);
+    args.push(super::term_reader::macro_stack(rt).into_raw() as u64);
     let fixed = rt.elab().term_reader.fixed.clone();
     args.push(fixed_array(rt, &fixed)? as u64);
     // `Scope.header`, `includedVars`, `omittedVars`, and for a command the scopes around this one.
@@ -298,24 +297,9 @@ pub(super) fn finish<C: Core, T>(
     drop(r);
     let out_ref = out.borrow();
     super::advance_macro_scope(out_ref.next_macro_scope().raw())?;
-    super::env::frame_ended(rt, out_ref.env().raw());
-    // What the frame added and dropped with its environment (`withoutModifyingEnv`, as `nativeEqTrue` does with
-    // its auxiliary definition) leaves now, before a later kernel request makes it part of the module.
-    if rt.host.exts.epoch() != epoch0 {
-        super::forget_unseen(rt, epoch0, out_ref.env().raw()).map_err(lean_rt::interp::Trap)?;
-        let out_env = out_ref.env().raw();
-        let env = rt.host.core_state.get().map_or(out_env, |state| unsafe { ctor_get(*cell_val(state), 0) });
-        if super::env::engine_environment(env) {
-            let view = super::env::hidden_constants(rt, env);
-            rt.elab().m.engine().refresh_branch_view(view);
-        }
-    }
-    if super::file_build() && rt.host.realizing.is_empty() {
-        let recs = super::take_up_environment(rt, env0, out_ref.env().raw()).map_err(lean_rt::interp::Trap)?;
-        rt.elab().take_records(recs).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
-    }
+    finish_environment(rt, env0, out_ref.env().raw(), epoch0)?;
     state::sync(rt, out_ref.mctx().raw())?;
-    let levels = super::postponed::decode(rt, out_ref.postponed().erase())?;
+    let levels = super::postponed::decode(rt, out_ref.postponed())?;
     rt.elab().m.replace_postponed_levels(levels);
     super::diagnostics::collect(rt, out_ref.diagnostics().raw())?;
     // The info trees the run recorded, the native elaborator's where it ran the code.
@@ -328,6 +312,25 @@ pub(super) fn finish<C: Core, T>(
         ExceptView::Error(v) => Some(exception(rt, v.field0().raw())?),
     };
     Ok(Ran { out, exception })
+}
+
+/// Publish the constants and extension entries a Lean frame's final environment retains.
+pub(super) fn finish_environment<C: Core>(rt: &mut Rt<H<C>>, env0: &super::env::State, env: O, epoch0: usize) -> R<()> {
+    super::env::frame_ended(rt, env);
+    // Drop constants removed by `withoutModifyingEnv` before a later kernel request can publish them.
+    if rt.host.exts.epoch() != epoch0 {
+        super::forget_unseen(rt, epoch0, env).map_err(lean_rt::interp::Trap)?;
+        let caller = rt.host.core_state.get().map_or(env, |state| unsafe { ctor_get(*cell_val(state), 0) });
+        if super::env::engine_environment(caller) {
+            let view = super::env::hidden_constants(rt, caller);
+            rt.elab().m.engine().refresh_branch_view(view);
+        }
+    }
+    if super::file_build() && rt.host.realizing.is_empty() && env0.0 != env {
+        let recs = super::take_up_environment(rt, env0, env).map_err(lean_rt::interp::Trap)?;
+        rt.elab().take_records(recs).map_err(|x| lean_rt::interp::Trap(format!("{x:?}")))?;
+    }
+    Ok(())
 }
 
 /// The Lean exception `ex` (borrowed) as the native elaborator's, as `Leap.exceptionInfo` classifies it: an error

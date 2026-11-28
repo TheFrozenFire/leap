@@ -700,12 +700,13 @@ impl<C: Core> Elab<C> {
         let saved_pending = std::mem::take(&mut self.pending);
         let saved_run = std::mem::replace(&mut self.run_tactics, false);
         let mut goals = goals;
-        let r = (|| {
+        let lctx = goals.first().map_or(saved_lctx, |&g| self.m.mdecl(g).lctx);
+        let r = self.with_tactic_context(lctx, |me| {
             for t in tacs {
-                self.eval_tactic(t, &mut goals)?;
+                me.eval_tactic(t, &mut goals)?;
             }
-            self.synthesize(super::super::Postpone::No)
-        })();
+            me.synthesize(super::super::Postpone::No)
+        });
         self.run_tactics = saved_run;
         let new = std::mem::replace(&mut self.pending, saved_pending);
         self.pending.extend(new);
@@ -913,7 +914,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
         let ty = self.m.let_to_have(ty)?;
-        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None)?;
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, kernel_replacement: None, all: crate::env::Block::Alone }, None, None)?;
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
     }
@@ -974,7 +975,7 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(saved);
         let Some((ty, prf)) = r? else { return Ok(false) };
         let ty = self.m.let_to_have(ty)?;
-        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, all: crate::env::Block::Alone }, None, None)?;
+        self.add_aux_decl(super::super::decl::AuxDecl { name, lparams: pre.lparams.clone(), ty, value: prf, kind: super::super::decl::AuxKind::Thm, exported: self.aux_export(name, super::super::decl::AuxKind::Thm), unsafe_: false, partial: false, kernel_replacement: None, all: crate::env::Block::Alone }, None, None)?;
         self.fork_on_add(super::super::decl::AuxKind::Thm, false);
         Ok(true)
     }

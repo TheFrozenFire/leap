@@ -68,6 +68,14 @@ public import Metalean.Checker.Slow.Infer
 public import Metalean.Checker.Slow.Loader
 public import Metalean.Checker.Slow.Projection
 public import Metalean.Checker.Slow.Whnf
+public import Metalean.Checker.Value.BuilderDenotes
+public import Metalean.Checker.Value.CaseFnDenotes
+public import Metalean.Checker.Value.Eval
+public import Metalean.Checker.Value.Helpers
+public import Metalean.Checker.Value.Soundness
+public import Metalean.Checker.Value.SubstCongr
+public import Metalean.Checker.Value.Syntax
+public import Metalean.Checker.Value.Val
 public import Metalean.Control
 public import Metalean.Data.Fin
 public import Metalean.Data.List
@@ -100,6 +108,7 @@ public import Metalean.Meta.Judgement
 public import Metalean.Meta.ZF
 public import Metalean.Metatheory.Conversion
 public import Metalean.Metatheory.Injectivity
+public import Metalean.Metatheory.NestedExamples
 public import Metalean.Metatheory.SubjectReduction
 public import Metalean.Metatheory.Unique
 public import Metalean.Order.Category.CondSemilatSup.Basic
