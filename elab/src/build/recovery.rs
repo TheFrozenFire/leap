@@ -391,7 +391,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         }
         if std::time::Instant::now() >= next_sample {
             next_sample += super::memory::SAMPLE_INTERVAL;
-            recorder.sample(main as u32);
+            recorder.sample(main as u32, false);
             // A lane that computes past the limit between two module boundaries is stopped and replays without the
             // module it was in.
             for (&pid, &(i, _)) in &running {
