@@ -115,7 +115,6 @@ impl ReductionCheckpoint {
             heads,
             vars,
             insts: _,
-            scratch_frame: _,
             sorts,
             prop_val: _,
             extended,
@@ -314,6 +313,10 @@ impl Engine<'_> {
             assert!(env(n.parent) && env(n.base) && env(n.pruned) && subst(n.subst));
             if n.frame_start == NONE {
                 assert!(value(n.value));
+            } else if is_dense_frame(n.frame_start) {
+                let start = (n.frame_start & !DENSE_FRAME) as usize;
+                assert!(start <= s.frame_values.len());
+                assert!((n.len as usize) <= s.frame_values.len() - start);
             } else {
                 assert!((n.frame_start as usize) <= s.frame_values.len());
                 assert!(
