@@ -328,9 +328,12 @@ impl Handles {
         self.rename_to(&task.history);
         task.history = history;
         std::mem::swap(&mut self.named_levels, &mut task.levels);
-        // These caches are keyed by versions within one synchronized context.
+        // Scoped aliases depend on the task's synchronized context, and converted terms can contain
+        // handles already resolved through them.
         self.level_seen = None;
-        self.scoped_aliases = None;
+        if self.scoped_aliases.take().is_some() {
+            self.release_conversions();
+        }
     }
 
     /// Undo bindings outside the shared history, then replay the target's bindings oldest first.
