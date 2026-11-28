@@ -154,7 +154,19 @@ pub type DefEqKey = (Expr, Expr, u64);
 #[derive(Default)]
 pub struct LocalDefEqCache {
     revision: (u64, usize),
-    pub(super) values: FxHashMap<(DefEqKey, super::Ctx, u32), bool>,
+    values: FxHashMap<(DefEqKey, super::Ctx, u32), bool>,
+}
+
+impl super::inst::Caches {
+    pub(super) fn clear_defeq_per_call(&mut self) {
+        crate::shared::clear_map(&mut self.defeq_local.values);
+        let c = &mut self.defeq;
+        if c.is_empty() {
+            return;
+        }
+        // A large table emptied would be cleared again at its full capacity on every later call.
+        if c.capacity() > 4096 { *c = FxHashMap::default() } else { c.clear() }
+    }
 }
 
 #[derive(Default)]
@@ -208,20 +220,11 @@ impl Meta {
         }
         // Lean's `isExprDefEq` resets the permanent cache on every call: a result without metavariables in `t` and
         // `s` can still depend on metavariables in their free variables' types. Closed problems keep theirs.
-        self.reset_defeq_perm_cache();
+        self.caches.clear_defeq_per_call();
         let context = self.defeq_context.replace(super::DefEqContext { lhs: t, rhs: s, local: self.lctx });
         let result = self.checkpoint_defeq(true, |m| m.defeq(t, s));
         self.defeq_context = context;
         result
-    }
-    fn reset_defeq_perm_cache(&mut self) {
-        crate::shared::clear_map(&mut self.caches.defeq_local.values);
-        let c = &mut self.caches.defeq;
-        if c.is_empty() {
-            return;
-        }
-        // A large table emptied would be cleared again at its full capacity on every later call.
-        if c.capacity() > 4096 { *c = FxHashMap::default() } else { c.clear() }
     }
     /// Lean's `configKey`: what defeq results depend on beyond the terms, namely the configuration flags,
     /// transparency, `zetaDelta` and structure eta.
@@ -2882,6 +2885,10 @@ mod tests {
         m.whnf_let_mvar = false;
         assert!(m.defeq(lhs, rhs).unwrap());
         assert!(m.whnf_let_mvar);
+
+        m.unification_hints_changed();
+        assert!(m.caches.defeq_local.values.is_empty());
+        assert!(m.defeq(lhs, rhs).unwrap());
 
         m.restore(saved);
         m.assign(id, one);

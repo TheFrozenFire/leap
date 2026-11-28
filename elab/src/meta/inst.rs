@@ -69,8 +69,7 @@ impl Caches {
         self.matcher.clear();
         crate::shared::clear_map(&mut self.is_class);
         crate::shared::clear_map(&mut self.sunfold);
-        crate::shared::clear_map(&mut self.defeq);
-        crate::shared::clear_map(&mut self.defeq_local.values);
+        self.clear_defeq_per_call();
         crate::shared::clear_map(&mut self.defeq_closed);
         crate::shared::clear_map(&mut self.binding);
         crate::shared::clear_map(&mut self.inst_pos);
