@@ -693,6 +693,10 @@ def kMotiveTypeExpr (pos s nlevels nparams : Nat) (idxTele : Array KExpr) : KExp
     (kBlockVars nidx nparams) (kBlockVars 0 nidx)
   kPiTele idxTele (.forallE majTy (.sort (.param nlevels)))
 
+/-- Lift a telescope of `KExpr`s by `d` free variables (entry `j` uses cutoff `j`). -/
+def kTeleLift (ts : Array KExpr) (d : Nat) : Array KExpr :=
+  Array.ofFn fun j : Fin ts.size => ts[j].lift j.val d
+
 /-- Pure `KExpr` for `Env.allCaseFnType` on a primary constructor `(s₀, c)`.
 Evaluated in `VEnv.mk ls (psRev ++ msRev)` (scope `nmotives + nparams`, level scope `nlevels`). -/
 def kPrimaryCaseFnTypeExpr (pos s₀ c : Nat) (kI : KInductive) : KExpr :=
@@ -712,7 +716,7 @@ def kPrimaryCaseFnTypeExpr (pos s₀ c : Nat) (kI : KInductive) : KExpr :=
         let shift := nrec + r.val
         let mIdx := arity + r.val + nrec + nfields + nparams + (nmotives - 1 - kI.motiveIdx krf.target)
         let rIdx := arity + r.val + (nrec - 1 - r.val)
-        let tele := krf.tele.map (·.lift 0 shift)
+        let tele := kTeleLift krf.tele shift
         let idxs := krf.indices.map (·.lift arity shift)
         kPiTele tele (.app (kApps (.bvar mIdx) idxs) (kApplyBound (.bvar rIdx) arity))
       let retMotive := nrec + nrec + nfields + nparams + (nmotives - 1 - s₀)
@@ -751,7 +755,7 @@ def kAuxCaseFnTypeExpr (kE : KEnv) (_pos a c : Nat) (kI : KInductive) : KExpr :=
             let arity := (kac.ihTele[r]?.map Array.size).getD 0
             let target := kac.ihTarget[r]?.getD (.inl 0)
             let fieldPos := kac.ihFieldPos[r]
-            let tele := (kac.ihTele[r]?.getD #[]).map (·.lift 0 r.val)
+            let tele := kTeleLift (kac.ihTele[r]?.getD #[]) r.val
             let idxs := (kac.ihIndices[r]?.getD #[]).map (·.lift arity r.val)
             let mIdx := arity + r.val + nrec + nfields + nparams + (nmotives - 1 - kI.motiveIdx target)
             let fIdx := arity + r.val + (nfields + nrec - 1 - fieldPos)
