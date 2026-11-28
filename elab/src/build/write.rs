@@ -94,7 +94,7 @@ impl<'a> Writer<'a> {
     /// first type is.
     pub fn module(st: &'a Store, cs: &[&Const], structural: &FxHashMap<Name, crate::env::StructuralEqnInfo>) -> Vec<u8> {
         let mut w = Writer::new(st);
-        w.constants(cs);
+        w.constants(cs, |_| {});
         for c in cs {
             if let Some(info) = structural.get(&c.name) { w.structural_eqn(c.name, info); }
         }
@@ -105,7 +105,7 @@ impl<'a> Writer<'a> {
     pub(crate) fn checkpoint(st: &'a Store, cs: &[&Const], env: &crate::env::Env) -> Vec<u8> {
         let mut w = Writer::new(st);
         w.metadata = true;
-        w.constants(cs);
+        w.constants(cs, |_| {});
         for c in cs {
             if let Some(info) = env.structural.get(&c.name) { w.structural_eqn(c.name, info); }
             if let Some(info) = env.wf.get(&c.name) { w.wf_eqn(c.name, info); }
@@ -135,8 +135,17 @@ impl<'a> Writer<'a> {
     pub fn transport(st: &'a Store, cs: &[&Const]) -> Vec<u8> {
         let mut w = Writer::new(st);
         w.metadata = true;
-        w.constants(cs);
+        w.constants(cs, |_| {});
         w.out
+    }
+
+    /// The transport and the declarations in the order its reader reconstructs them.
+    pub fn transport_ordered<'b>(st: &'a Store, cs: &[&'b Const]) -> (Vec<u8>, Vec<&'b Const>) {
+        let mut w = Writer::new(st);
+        w.metadata = true;
+        let mut ordered = Vec::new();
+        w.constants(cs, |c| ordered.push(c));
+        (w.out, ordered)
     }
 
     fn structural_eqn(&mut self, name: Name, info: &crate::env::StructuralEqnInfo) {
@@ -172,7 +181,7 @@ impl<'a> Writer<'a> {
         }
     }
 
-    fn constants(&mut self, cs: &[&Const]) {
+    fn constants<'b>(&mut self, cs: &[&'b Const], mut written: impl FnMut(&'b Const)) {
         let w = self;
         let by_name: FxHashMap<Name, &Const> = cs.iter().map(|c| (c.name, *c)).collect();
         let mut done = rustc_hash::FxHashSet::default();
@@ -193,7 +202,9 @@ impl<'a> Writer<'a> {
                         .filter(|r| matches!(&r.kind, Kind::Rec { all: a, .. } if a == all))
                         .collect();
                     for x in block.iter().chain(&ctors).chain(&recs) {
-                        done.insert(x.name);
+                        if done.insert(x.name) {
+                            written(*x);
+                        }
                     }
                     w.inductive(&block, &ctors, &recs);
                 }
@@ -201,6 +212,7 @@ impl<'a> Writer<'a> {
                 _ => {
                     done.insert(c.name);
                     w.constant(c);
+                    written(c);
                 }
             }
         }

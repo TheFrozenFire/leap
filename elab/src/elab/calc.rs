@@ -40,9 +40,8 @@ impl<C: Core> Elab<C> {
         let first = match proof.args() {
             [] => {
                 let info = first.synth_info();
-                let eq = self.quoted_global("Eq");
                 let hole = Syntax::node(self.k.hole, vec![Syntax::atom("_")]);
-                let term = Syntax::with_info(Node::Node(self.k.binrel, vec![Syntax::atom("binrel%"), eq, term, hole]), info);
+                let term = Syntax::with_info(Node::Node(self.n("term_=_"), vec![term, Syntax::atom("="), hole]), info);
                 let mut proof = self.quoted_global("rfl");
                 proof.1 = info;
                 Step { term, proof }

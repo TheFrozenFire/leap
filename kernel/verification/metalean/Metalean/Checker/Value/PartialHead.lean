@@ -1624,3 +1624,30 @@ theorem KHead.Denotes.map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ
             Quot.minorType, Quot.minorQuotMk, Expr.map, Expr.wk, Expr.wkFrom, Expr.rename]
 
 end Metalean.Checker.Value
+
+namespace Metalean
+
+theorem Expr.wkClosed_eq_rename {ζ : Sigs} {ℓ n : Nat} (e : Expr ζ ℓ 0) :
+    e.wkClosed (n := n) = e.rename Fin.elim0 := by
+  induction n with
+  | zero =>
+    have h : (Fin.elim0 : Ren 0 0) = Ren.id := funext fun v => v.elim0
+    rw [Expr.wkClosed, h, Expr.rename_id]
+  | succ n ih =>
+    simp only [Expr.wkClosed, Expr.wk, Expr.wkFrom, ih, Expr.rename_rename]
+    congr 1; funext v; exact v.elim0
+
+theorem Expr.wkClosed_rename {ζ : Sigs} {ℓ n m : Nat} (ρ : Ren n m) (e : Expr ζ ℓ 0) :
+    (e.wkClosed (n := n)).rename ρ = e.wkClosed (n := m) := by
+  simp only [Expr.wkClosed_eq_rename, Expr.rename_rename]
+  congr 1; funext v; exact v.elim0
+
+theorem Expr.wkClosed_instL {ζ : Sigs} {ℓ₁ ℓ₂ n : Nat} (ls : Param ℓ₁ → Level ℓ₂) (e : Expr ζ ℓ₁ 0) :
+    (e.wkClosed (n := n)){ls} = (e{ls}).wkClosed (n := n) := by
+  simp only [Expr.wkClosed_eq_rename, Expr.instL_rename]
+
+theorem Expr.wkClosed_map {ζ₁ ζ₂ : Sigs} {ℓ n : Nat} (pre : ζ₁ ⟶ ζ₂) (e : Expr ζ₁ ℓ 0) :
+    (e.wkClosed (n := n)).map pre = (e.map pre).wkClosed (n := n) := by
+  simp only [Expr.wkClosed_eq_rename, Expr.map_rename]
+
+end Metalean
