@@ -50,6 +50,8 @@ pub use options::ScopeOptions;
 mod overlay;
 pub mod parser;
 mod phm;
+mod proof_runtime;
+pub(super) use proof_runtime::ProofRuntime;
 mod postponed;
 pub mod precompiled;
 mod records;
