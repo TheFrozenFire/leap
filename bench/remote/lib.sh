@@ -557,7 +557,8 @@ busy_sample() {
   wait
 }
 
-# vm_resume ID: resume VM ID, stopped while idle, and wait (20 minutes at most) until it runs with its disk local. When
+# vm_resume ID: resume VM ID, stopped while idle, and wait (20 minutes at most) until it runs with its disk local and
+# restored (no lazily restored mount still live, which vm_up's seed check would refuse). When
 # the restored disk lost hard links (/home/agent/.link-probe has one link), it drops the VM's Lake artifact cache
 # (rk-lake), whose hard links into the builds a restore without them would turn into stale copies. Its resume line in
 # leases.log gives the VM 30 minutes before stop_idle may stop it again.
@@ -567,7 +568,8 @@ vm_resume() {
   bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true
   for i in $(seq 60); do
     case $(vm_state "$id") in ready|idle|running)
-      if vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" 'stat -f -c %T /home/agent' 2>/dev/null)" = ext2/ext3 ]; then
+      if vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" "stat -f -c %T /home/agent
+          findmnt -rn -o TARGET,SOURCE | awk '\$2 ~ /^ascii-lazyfs/ && \$1 !~ /^\\/var\\/lib\\/ascii-lazy\\/retired\\// {print \"restoring\"; exit}'" 2>/dev/null)" = ext2/ext3 ]; then
         status=0
         vm_ssh_for 600 "$id" 'p=/home/agent/.link-probe; [ ! -e $p ] || [ "$(stat -c %h $p)" = 2 ] && exit 0
           rm -rf /home/agent/rk-lake/artifacts /home/agent/rk-lake/outputs; exit 3' || status=$?
