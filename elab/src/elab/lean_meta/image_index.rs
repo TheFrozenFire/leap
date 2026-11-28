@@ -5,7 +5,7 @@ use lean_rt::obj::O;
 use lean_rt::region::Region;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use std::sync::Arc;
 
 /// An array may belong to an earlier part of the same compaction.
@@ -42,7 +42,7 @@ type Directory = FxHashMap<Arc<str>, Vec<Location>>;
 
 fn key(images: &Images, regions: &[[Region; 3]]) -> blake3::Hash {
     let mut h = blake3::Hasher::new();
-    h.update(env!("LEAP_BUILD_ID").as_bytes());
+    h.update(env!("LEAP_IMAGE_CACHE_ID").as_bytes());
     for (m, parts) in images.modules().iter().zip(regions) {
         let name = name_string(m.name);
         h.update(&(name.len() as u64).to_le_bytes());
@@ -83,13 +83,12 @@ unsafe fn release_scan_pages(parts: &[Region; 3]) {
     }
 }
 
-/// Index the images' extension arrays from the cache in `dir` (this machine's cache, `startup/` by the images' key) or
-/// build the index there, and name the runtime's function directory cache next to it.
-fn populate(images: &mut Images, dir: &Path) -> Result<(), lean_rt::region::Error> {
+/// Index the images' extension arrays from their startup cache (`super::startup_cache`, by the images and the code
+/// that reads them) or build the index there, and name the runtime's function directory cache next to it.
+fn populate(images: &mut Images) -> Result<(), lean_rt::region::Error> {
     let regions: Vec<_> = (0..images.modules().len()).map(|i| images.olean(i)).collect::<Result<_, _>>()?;
     let key = key(images, &regions);
-    let dir = dir.join(lean_rt::native::hex(&key.as_bytes()[..16]));
-    std::fs::create_dir_all(&dir).map_err(|e| lean_rt::region::Error::Format(format!("{}: {e}", dir.display())))?;
+    let dir = super::startup_cache(&key);
     let path = dir.join("olean-entries.bin");
     let path = path.as_path();
     images.registration_cache = Some((dir.join("ir-functions.bin"), key));
@@ -126,7 +125,7 @@ fn populate(images: &mut Images, dir: &Path) -> Result<(), lean_rt::region::Erro
 /// content in this machine's cache (`startup/`), so that every process loading the same images reads them.
 pub(super) fn imported(search: Vec<PathBuf>, roots: &[O], provided: &mut dyn FnMut(&str) -> Option<lean_rt::images::Provided>) -> Images {
     let mut images = Images::imported(search, roots, provided).unwrap_or_else(|e| panic!("loading imported Lean images: {e}"));
-    populate(&mut images, &super::cache_dir().join("startup")).expect("index imported Lean extension entries");
+    populate(&mut images).expect("index imported Lean extension entries");
     images
 }
 
