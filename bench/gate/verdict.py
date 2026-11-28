@@ -71,7 +71,8 @@ def tests(out, failures):
     """The CI's Lean tests (tests.txt): each one's row (run.py's OUT/tests/ours-K.jsonl), all of them present."""
     import run
     deviations = dict(line.split('\t', 1) for line in (REPO / 'bench/lean-tests/deviations.tsv').read_text().splitlines())
-    files = (HERE / 'tests.txt').read_text().split()
+    # The tests the run was asked to run: the nightly's (OUT/tests.txt), or the CI's selection.
+    files = ((out / 'tests.txt') if (out / 'tests.txt').is_file() else HERE / 'tests.txt').read_text().split()
     for k in (0, 1):
         ours = rows(out / 'tests' / f'ours-{k}.jsonl')
         expected = len(run.shard_targets(run.PREP, k, 2, files))
