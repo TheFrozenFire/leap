@@ -6,6 +6,8 @@ Authors: Jeremy Chen
 module
 
 public import Metalean.Checker.Value.Check
+public import Metalean.Checker.Value.Soundness
+public import Metalean.Checker.Value.NoRecSound
 import Metalean.Typing.Env
 import Metalean.Typing.Inductive
 import Metalean.Typing.Telescope
@@ -32,23 +34,20 @@ private theorem envRep_params_nil {ζ : Sigs} {E : Env ζ} {ℓ : Nat} :
 
 private theorem envRep_snoc_fresh {ζ : Sigs} {E : Env ζ} {ℓ n : Nat}
     {Γ : Ctx ζ ℓ 0 n} {fls : Array FLevel} {vs : List Val}
-    {rls : Fin ℓ → RawLevel ℓ} {vty : Val} {t : Expr ζ ℓ n}
-    (hρ : EnvRep E Γ (VEnv.mk fls vs) rls Subst.id)
-    (ht : Val.Rep E Γ vty t) (htTy : E[Γ] ⊢ t typ) :
-    EnvRep E (Γ.snoc t) (VEnv.mk fls (Val.neutral (.var n vty) List.nil :: vs)) rls Subst.id := by
+    {rls : Fin ℓ → RawLevel ℓ} (t : Expr ζ ℓ n)
+    (hρ : EnvRep E Γ (VEnv.mk fls vs) rls Subst.id) :
+    EnvRep E (Γ.snoc t) (VEnv.mk fls (Val.neutral (.var n) List.nil :: vs)) rls Subst.id := by
   cases hρ with | mk hls hdls hvs hdvs =>
-  refine .mk hls hdls (by simp [hvs]) fun idx hidx => ?_
+  simp only [VEnv.levels_mk, VEnv.values_mk] at hls hdls hvs hdvs
+  refine .mk (by simpa [VEnv.levels_mk] using hls) (by simpa [VEnv.levels_mk] using hdls)
+    (by simp [VEnv.values_mk, hvs]) fun idx hidx => ?_
+  simp only [VEnv.values_mk]
   cases idx with
   | zero =>
     simp only [List.getElem_cons_zero]
     have hfin : (⟨n + 1 - 1 - 0, by omega⟩ : Var (n + 1)) = Fin.last n := Fin.ext (by simp)
     rw [hfin]
-    obtain ⟨u, htu⟩ := htTy
-    have htwk : E[Γ.snoc t] ⊢ t.wk : .sort u := by
-      simpa [Expr.wk, Expr.wkFrom, Expr.rename] using htu.wk t
-    exact .neutral (sp' := List.nil)
-      (.var (Nat.lt_succ_self n) (ht.wk t) (.ofDefEq (by simpa [Ctx.get] using htwk)))
-      rfl (fun _ hi => absurd hi (by simp))
+    exact .neutral (sp' := List.nil) (.var (Nat.lt_succ_self n)) rfl (fun _ hi => absurd hi (by simp))
   | succ k =>
     simp only [List.getElem_cons_succ]
     have hk : k < n := by omega
@@ -224,34 +223,34 @@ private theorem CtxConv.toLeft {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ�
   h.transport_and_symm.2.1 hd
 
 private theorem checkKTeleTypesM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
-    {ℓ fuel n : Nat} {levelBound? : Option FLevel}
-    {vs outVs : List Val} {tele : Array KExpr} {st st' : Store}
+    {ℓ fuel : Nat} {levelBound? : Option FLevel}
+    {vs outVs : List Val} {vctx outCtx : VCtx} {tele : Array KExpr} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
-    (h : checkKTeleTypesM kE ka ℓ fuel n levelBound? vs tele st = some (outVs, st')) :
+    (h : checkKTeleTypesM kE ka ℓ fuel levelBound? vs vctx tele st = some ((outVs, outCtx), st')) :
     StoreInv E ℓ st' := by
   unfold checkKTeleTypesM at h
-  have hgo : ∀ i curVs st₁, StoreInv E ℓ st₁ →
-      checkKTeleTypesM.go kE ka ℓ fuel n levelBound? tele i curVs st₁ = some (outVs, st') →
+  have hgo : ∀ i curVs curCtx st₁, StoreInv E ℓ st₁ →
+      checkKTeleTypesM.go kE ka ℓ fuel levelBound? tele i curVs curCtx st₁ = some ((outVs, outCtx), st') →
       StoreInv E ℓ st' := by
     intro i
     induction hrem : tele.size - i generalizing i with
     | zero =>
-      intro curVs st₁ hs hcall
+      intro curVs curCtx st₁ hs hcall
       unfold checkKTeleTypesM.go at hcall
       have hge : ¬(i < tele.size) := by omega
       simp only [hge, ↓reduceDIte, Option.some.injEq, Prod.mk.injEq] at hcall
       exact hcall.2 ▸ hs
     | succ d ih =>
-      intro curVs st₁ hs hcall
+      intro curVs curCtx st₁ hs hcall
       unfold checkKTeleTypesM.go at hcall
       have hilt : i < tele.size := by omega
       simp only [hilt, ↓reduceDIte] at hcall
-      cases hinf : inferM kE ka ℓ fuel (n + i) tele[i] (VEnv.mk (FLevel.params ℓ) curVs) st₁ with
+      cases hinf : inferM kE ka ℓ fuel curCtx tele[i] (VEnv.mk (FLevel.params ℓ) curVs) st₁ with
       | none => rw [hinf] at hcall; cases hcall
       | some p1 =>
         obtain ⟨ty, s1⟩ := p1; rw [hinf] at hcall; dsimp only at hcall
         have hs1 := inferM_inv hE hkE hka hs hinf
-        cases hwty : whnfM kE ka ℓ fuel true (n + i) ty s1 with
+        cases hwty : whnfM kE ka ℓ fuel true curCtx ty s1 with
         | none => rw [hwty] at hcall; cases hcall
         | some p2 =>
           obtain ⟨wty, s2⟩ := p2; rw [hwty] at hcall; dsimp only at hcall
@@ -266,7 +265,7 @@ private theorem checkKTeleTypesM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : 
               | none => rw [hev] at hcall; cases hcall
               | some p3 =>
                 obtain ⟨vty, s3⟩ := p3; rw [hev] at hcall; dsimp only at hcall
-                exact ih (i + 1) (by omega) _ s3 (evalM_inv hE hkE hka hs2 hev) (hlb.symm ▸ hcall)
+                exact ih (i + 1) (by omega) _ _ s3 (evalM_inv hE hkE hka hs2 hev) (hlb.symm ▸ hcall)
             | some lv =>
               rw [hlb] at hcall; dsimp only at hcall
               by_cases hok : kLevelLe ℓ (.imax u lv) lv = true
@@ -275,19 +274,20 @@ private theorem checkKTeleTypesM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : 
                 | none => rw [hev] at hcall; cases hcall
                 | some p3 =>
                   obtain ⟨vty, s3⟩ := p3; rw [hev] at hcall; dsimp only at hcall
-                  exact ih (i + 1) (by omega) _ s3 (evalM_inv hE hkE hka hs2 hev) (hlb.symm ▸ hcall)
+                  exact ih (i + 1) (by omega) _ _ s3 (evalM_inv hE hkE hka hs2 hev) (hlb.symm ▸ hcall)
               · simp only [hok] at hcall; cases hcall
           | _ => cases hcall
-  exact hgo 0 vs st hst h
+  exact hgo 0 vs vctx st hst h
 
 private theorem checkKTeleTypesM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
     {ℓ fuel n : Nat} {Γ_syn Γ_val : Ctx ζ ℓ 0 n} {levelBound? : Option FLevel}
-    {vs outVs : List Val} {tele : Array KExpr} {st st' : Store}
+    {vs outVs : List Val} {vctx outCtx : VCtx} {tele : Array KExpr} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
     (hΓ_syn : E[Γ_syn] ⊢ ok) (hΓ_val : E[Γ_val] ⊢ ok)
+    (hctx : VCtxRep E Γ_val vctx)
     (hconv0 : CtxConv E Γ_syn Γ_val)
     (hρ : EnvRep E Γ_val (VEnv.mk (FLevel.params ℓ) vs) RawLevel.param Subst.id)
-    (h : checkKTeleTypesM kE ka ℓ fuel n levelBound? vs tele st = some (outVs, st')) :
+    (h : checkKTeleTypesM kE ka ℓ fuel levelBound? vs vctx tele st = some ((outVs, outCtx), st')) :
     StoreInv E ℓ st' ∧
     ∃ (Δ_syn Δ_val : Ctx ζ ℓ n (n + tele.size)),
       KTele.Denotes E ℓ n (n + tele.size) tele Δ_syn ∧
@@ -295,11 +295,12 @@ private theorem checkKTeleTypesM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
         Level.imax u ⟦rlv⟧ ≤ ⟦rlv⟧) Γ_syn Δ_syn ∧
       E[Γ_syn ++ Δ_syn] ⊢ ok ∧
       E[Γ_val ++ Δ_val] ⊢ ok ∧
+      VCtxRep E (Γ_val ++ Δ_val) outCtx ∧
       CtxConv E (Γ_syn ++ Δ_syn) (Γ_val ++ Δ_val) ∧
       EnvRep E (Γ_val ++ Δ_val) (VEnv.mk (FLevel.params ℓ) outVs) RawLevel.param Subst.id := by
   refine ⟨checkKTeleTypesM_inv hE hkE hka hst h, ?_⟩
   unfold checkKTeleTypesM at h
-  have hgo : ∀ (i : Nat) (hi : i ≤ tele.size) (curVs : List Val) (st₁ : Store)
+  have hgo : ∀ (i : Nat) (hi : i ≤ tele.size) (curVs : List Val) (curCtx : VCtx) (st₁ : Store)
       (Δs Δv : Ctx ζ ℓ n (n + i)),
       StoreInv E ℓ st₁ →
       KTele.Denotes E ℓ n (n + i) (tele.extract 0 i) Δs →
@@ -307,52 +308,54 @@ private theorem checkKTeleTypesM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
         Level.imax u ⟦rlv⟧ ≤ ⟦rlv⟧) Γ_syn Δs →
       E[Γ_syn ++ Δs] ⊢ ok →
       E[Γ_val ++ Δv] ⊢ ok →
+      VCtxRep E (Γ_val ++ Δv) curCtx →
       CtxConv E (Γ_syn ++ Δs) (Γ_val ++ Δv) →
       EnvRep E (Γ_val ++ Δv) (VEnv.mk (FLevel.params ℓ) curVs) RawLevel.param Subst.id →
-      checkKTeleTypesM.go kE ka ℓ fuel n levelBound? tele i curVs st₁ = some (outVs, st') →
+      checkKTeleTypesM.go kE ka ℓ fuel levelBound? tele i curVs curCtx st₁ = some ((outVs, outCtx), st') →
       ∃ (Δ_syn Δ_val : Ctx ζ ℓ n (n + tele.size)),
         KTele.Denotes E ℓ n (n + tele.size) tele Δ_syn ∧
         TeleWF E (fun u => ∀ lv (rlv : RawLevel ℓ), levelBound? = some lv → FLevel.Denotes lv rlv →
           Level.imax u ⟦rlv⟧ ≤ ⟦rlv⟧) Γ_syn Δ_syn ∧
         E[Γ_syn ++ Δ_syn] ⊢ ok ∧
         E[Γ_val ++ Δ_val] ⊢ ok ∧
+        VCtxRep E (Γ_val ++ Δ_val) outCtx ∧
         CtxConv E (Γ_syn ++ Δ_syn) (Γ_val ++ Δ_val) ∧
         EnvRep E (Γ_val ++ Δ_val) (VEnv.mk (FLevel.params ℓ) outVs) RawLevel.param Subst.id := by
     intro i
     induction hrem : tele.size - i generalizing i with
     | zero =>
-      intro hi curVs st₁ Δs Δv _ hΔs hwfs hΓs hΓv hcv hρ₀ hcall
+      intro hi curVs curCtx st₁ Δs Δv _ hΔs hwfs hΓs hΓv hctx₀ hcv hρ₀ hcall
       have hieq : i = tele.size := by omega
       subst hieq
       unfold checkKTeleTypesM.go at hcall
       simp only [Nat.lt_irrefl, ↓reduceDIte, Option.some.injEq, Prod.mk.injEq] at hcall
-      obtain ⟨rfl, _⟩ := hcall
+      obtain ⟨⟨rfl, rfl⟩, _⟩ := hcall
       have hex : tele.extract 0 tele.size = tele := by
         apply Array.ext
         · simp
         · intro j _ _; simp
       rw [hex] at hΔs
-      exact ⟨Δs, Δv, hΔs, hwfs, hΓs, hΓv, hcv, hρ₀⟩
+      exact ⟨Δs, Δv, hΔs, hwfs, hΓs, hΓv, hctx₀, hcv, hρ₀⟩
     | succ d ih =>
-      intro hi curVs st₁ Δs Δv hs₁ hΔs hwfs hΓs hΓv hcv hρ₀ hcall
+      intro hi curVs curCtx st₁ Δs Δv hs₁ hΔs hwfs hΓs hΓv hctx₀ hcv hρ₀ hcall
       have hilt : i < tele.size := by omega
       unfold checkKTeleTypesM.go at hcall
       simp only [hilt, ↓reduceDIte] at hcall
-      cases hinf : inferM kE ka ℓ fuel (n + i) tele[i] (VEnv.mk (FLevel.params ℓ) curVs) st₁ with
+      cases hinf : inferM kE ka ℓ fuel curCtx tele[i] (VEnv.mk (FLevel.params ℓ) curVs) st₁ with
       | none => rw [hinf] at hcall; cases hcall
       | some p1 =>
         obtain ⟨ty, s1⟩ := p1; rw [hinf] at hcall; dsimp only at hcall
-        cases hwty : whnfM kE ka ℓ fuel true (n + i) ty s1 with
+        cases hwty : whnfM kE ka ℓ fuel true curCtx ty s1 with
         | none => rw [hwty] at hcall; cases hcall
         | some p2 =>
           obtain ⟨wty, s2⟩ := p2; rw [hwty] at hcall; dsimp only at hcall
           cases wty with
           | sort u =>
             obtain ⟨hs1', t', T', hdt', htyRep, ht'Ty⟩ :=
-              inferM_sound hE hkE hka hs₁ hΓv hρ₀ (envTyped_id hΓv) hinf rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩
+              inferM_sound hE hkE hka hs₁ hΓv hctx₀ hρ₀ (envTyped_id hΓv) hinf rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩
             rw [expr_instL_param_subst_id] at ht'Ty
             have ⟨_, hTsort⟩ := ht'Ty.regular
-            obtain ⟨hs2', rT, hrT, hdefT⟩ := whnfM_sound hE hkE hka hs1' hΓv htyRep ⟨_, hTsort⟩ hwty
+            obtain ⟨hs2', rT, hrT, hdefT⟩ := whnfM_sound hE hkE hka hs1' hΓv hctx₀ htyRep ⟨_, hTsort⟩ hwty
             cases hrT with | sort hru =>
             rename_i rlu
             have htSort_v : E[Γ_val ++ Δv] ⊢ t' : .sort ⟦rlu⟧ :=
@@ -365,8 +368,8 @@ private theorem checkKTeleTypesM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                 (match evalM kE ka ℓ fuel tele[i] (VEnv.mk (FLevel.params ℓ) curVs) s2 with
                   | none => none
                   | some (vty, st3) =>
-                    checkKTeleTypesM.go kE ka ℓ fuel n levelBound? tele (i + 1)
-                      (Val.neutral (.var (n + i) vty) List.nil :: curVs) st3) = some (outVs, st') := by
+                    checkKTeleTypesM.go kE ka ℓ fuel levelBound? tele (i + 1)
+                      (Val.neutral (.var curCtx.size) List.nil :: curVs) (curCtx.push vty) st3) = some ((outVs, outCtx), st') := by
               cases hlb : levelBound? with
               | none =>
                 rw [hlb] at hcall; simp only [↓reduceIte] at hcall
@@ -387,6 +390,8 @@ private theorem checkKTeleTypesM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
               rw [expr_instL_param_subst_id] at hdeft'
               have hrt'Eq_v : E[Γ_val ++ Δv] ⊢ t' ≡ rt' : .sort _ := hdeft' _ htSort_v
               have hrt'Eq_s : E[Γ_syn ++ Δs] ⊢ t' ≡ rt' : .sort _ := hcv.toLeft hrt'Eq_v
+              have hszCtx : curCtx.size = n + i := hctx₀.1
+              rw [hszCtx] at hcall'
               have hextr : tele.extract 0 (i + 1) = (tele.extract 0 i).push tele[i] := by
                 apply Array.ext
                 · simp [Array.size_extract]
@@ -401,17 +406,18 @@ private theorem checkKTeleTypesM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                     rw [hpush]
                     simp [Array.getElem_extract]
               exact ih (i + 1) (by omega) (by omega)
-                (Val.neutral (.var (n + i) vty) List.nil :: curVs) s3
+                (Val.neutral (.var (n + i)) List.nil :: curVs) (curCtx.push vty) s3
                 (Δs.snoc t') (Δv.snoc rt') hs3'
                 (by rw [hextr]; exact hΔs.snoc hdt')
                 (.snoc hwfs ⟨_, hbound, htSort_s⟩)
                 (.snoc hΓs ⟨_, htSort_s⟩)
                 (.snoc hΓv ⟨_, hrt'Eq_v.right⟩)
+                (hctx₀.push (.snoc hΓv ⟨_, hrt'Eq_v.right⟩) hrt'Rep)
                 (.snoc hcv (.ofDefEq hrt'Eq_s))
-                (envRep_snoc_fresh hρ₀ hrt'Rep ⟨_, hrt'Eq_v.right⟩)
+                (envRep_snoc_fresh rt' hρ₀)
                 hcall'
           | _ => cases hcall
-  exact hgo 0 (Nat.zero_le _) vs st .nil .nil hst ⟨by simp, fun _ hj => by omega⟩ .nil hΓ_syn hΓ_val hconv0 hρ h
+  exact hgo 0 (Nat.zero_le _) vs vctx st .nil .nil hst ⟨by simp, fun _ hj => by omega⟩ .nil hΓ_syn hΓ_val hctx hconv0 hρ h
 
 /-! ### Stage 2 Soundness for non-inductive declarations (`axiom`, `def`, `theorem`, `opaque`, `quot`) -/
 
@@ -425,11 +431,11 @@ theorem checkDecl_axiom_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : 
       KEnv.Denotes kE₁ (E₀.snoc (.«axiom» ty')) ∧
       kE₁ = kE₀.push (.«axiom» nlevels ty) := by
   dsimp only [checkDecl] at h
-  cases hinf : inferM kE₀ ka nlevels fuel 0 ty (VEnv.mk (FLevel.params nlevels) List.nil) Store.empty with
+  cases hinf : inferM kE₀ ka nlevels fuel VCtx.empty ty (VEnv.mk (FLevel.params nlevels) List.nil) Store.empty with
   | none => rw [hinf] at h; cases h
   | some p1 =>
     obtain ⟨tTy, st1⟩ := p1; rw [hinf] at h; dsimp only at h
-    cases hw : whnfM kE₀ ka nlevels fuel true 0 tTy st1 with
+    cases hw : whnfM kE₀ ka nlevels fuel true VCtx.empty tTy st1 with
     | none => rw [hw] at h; cases h
     | some p2 =>
       obtain ⟨wTy, st2⟩ := p2; rw [hw] at h
@@ -438,11 +444,11 @@ theorem checkDecl_axiom_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : 
         simp only [Option.some.injEq] at h
         subst h
         obtain ⟨hs1, ty', T', hdty', htTyRep, hty'Ty⟩ :=
-          inferM_sound hE₀ hkE₀ hka (StoreInv.empty E₀ nlevels) .nil envRep_params_nil (envTyped_id .nil) hinf
+          inferM_sound hE₀ hkE₀ hka (StoreInv.empty E₀ nlevels) .nil VCtxRep.empty envRep_params_nil (envTyped_id .nil) hinf
             rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩
         rw [expr_instL_param_subst_id] at hty'Ty
         have ⟨_, hTsort⟩ := hty'Ty.regular
-        obtain ⟨_, rT, hrT, hdefT⟩ := whnfM_sound hE₀ hkE₀ hka hs1 .nil htTyRep ⟨_, hTsort⟩ hw
+        obtain ⟨_, rT, hrT, hdefT⟩ := whnfM_sound hE₀ hkE₀ hka hs1 .nil VCtxRep.empty htTyRep ⟨_, hTsort⟩ hw
         cases hrT with | sort hru =>
         have htySort : E₀[.nil] ⊢ ty' : .sort _ := (TypeEq.ofDefEq (hdefT _ hTsort)).conv hty'Ty
         have hent : EntryWF E₀ (.«axiom» ty') := .«axiom» ⟨_, htySort⟩
@@ -463,11 +469,11 @@ private theorem checkConstDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nle
       (requireProp = true → u = .zero) ∧
       (E₀[.nil] ⊢ val' : ty') := by
   unfold checkConstDecl at h; dsimp only at h
-  cases hinfT : inferM kE₀ ka nlevels fuel 0 ty (VEnv.mk (FLevel.params nlevels) List.nil) Store.empty with
+  cases hinfT : inferM kE₀ ka nlevels fuel VCtx.empty ty (VEnv.mk (FLevel.params nlevels) List.nil) Store.empty with
   | none => rw [hinfT] at h; cases h
   | some p1 =>
     obtain ⟨tTy, st1⟩ := p1; rw [hinfT] at h; dsimp only at h
-    cases hw : whnfM kE₀ ka nlevels fuel true 0 tTy st1 with
+    cases hw : whnfM kE₀ ka nlevels fuel true VCtx.empty tTy st1 with
     | none => rw [hw] at h; cases h
     | some p2 =>
       obtain ⟨wTy, st2⟩ := p2; rw [hw] at h
@@ -480,30 +486,30 @@ private theorem checkConstDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nle
         | none => rw [hev] at h; cases h
         | some p3 =>
           obtain ⟨vTy, st3⟩ := p3; rw [hev] at h; dsimp only at h
-          cases hinfV : inferM kE₀ ka nlevels fuel 0 val (VEnv.mk (FLevel.params nlevels) List.nil) st3 with
+          cases hinfV : inferM kE₀ ka nlevels fuel VCtx.empty val (VEnv.mk (FLevel.params nlevels) List.nil) st3 with
           | none => rw [hinfV] at h; cases h
           | some p4 =>
             obtain ⟨tVal, st4⟩ := p4; rw [hinfV] at h; dsimp only at h
-            cases hc : convM kE₀ ka nlevels fuel 0 tVal vTy st4 with
+            cases hc : convM kE₀ ka nlevels fuel VCtx.empty tVal vTy st4 with
             | mk b st5 =>
               rw [hc] at h; dsimp only at h; subst h
               obtain ⟨hs1, ty', T', hdty', htTyRep, hty'Ty⟩ :=
-                inferM_sound hE₀ hkE₀ hka (StoreInv.empty E₀ nlevels) .nil envRep_params_nil (envTyped_id .nil) hinfT
+                inferM_sound hE₀ hkE₀ hka (StoreInv.empty E₀ nlevels) .nil VCtxRep.empty envRep_params_nil (envTyped_id .nil) hinfT
                   rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩
               rw [expr_instL_param_subst_id] at hty'Ty
               have ⟨_, hTsort⟩ := hty'Ty.regular
-              obtain ⟨hs2, rT, hrT, hdefT⟩ := whnfM_sound hE₀ hkE₀ hka hs1 .nil htTyRep ⟨_, hTsort⟩ hw
+              obtain ⟨hs2, rT, hrT, hdefT⟩ := whnfM_sound hE₀ hkE₀ hka hs1 .nil VCtxRep.empty htTyRep ⟨_, hTsort⟩ hw
               cases hrT with | sort hru =>
               have htySort : E₀[.nil] ⊢ ty' : .sort ⟦_⟧ := (TypeEq.ofDefEq (hdefT _ hTsort)).conv hty'Ty
               obtain ⟨hs3, rTy, hrTyRep, hdefTy⟩ := evalM_sound hE₀ hkE₀ hka hs2 .nil hdty' envRep_params_nil hev
               rw [expr_instL_param_subst_id] at hdefTy
               have htyEq := hdefTy _ htySort
               obtain ⟨hs4, val', TVal, hdval', htValRep, hval'Ty⟩ :=
-                inferM_sound hE₀ hkE₀ hka hs3 .nil envRep_params_nil (envTyped_id .nil) hinfV
+                inferM_sound hE₀ hkE₀ hka hs3 .nil VCtxRep.empty envRep_params_nil (envTyped_id .nil) hinfV
                   rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩
               rw [expr_instL_param_subst_id] at hval'Ty
               have ⟨_, hTValSort⟩ := hval'Ty.regular
-              have hconv := (convM_sound hE₀ hkE₀ hka hs4 hc).2 rfl .nil htValRep hrTyRep hTValSort htyEq.right
+              have hconv := (convM_sound hE₀ hkE₀ hka hs4 hc).2 rfl .nil VCtxRep.empty htValRep hrTyRep hTValSort htyEq.right
               have hvalTy : E₀[.nil] ⊢ val' : ty' :=
                 ((TypeEq.ofDefEq hconv).trans (TypeEq.ofDefEq htyEq.symm)).conv hval'Ty
               refine ⟨ty', val', _, hdty', hdval', htySort, fun hrp => ?_, hvalTy⟩
@@ -620,34 +626,34 @@ theorem checkDecl_quot_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel eqPos : Nat
 
 private theorem checkKOrdFieldsM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
     {kI : KInductive} {fuel : Nat} {requireSmall : Bool}
-    {psVs outVs : List Val} {ords : Array KField} {st st' : Store}
+    {psVs outVs : List Val} {psCtx outCtx : VCtx} {ords : Array KField} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E kI.nlevels st)
-    (h : checkKOrdFieldsM kE ka kI fuel requireSmall psVs ords st = some (outVs, st')) :
+    (h : checkKOrdFieldsM kE ka kI fuel requireSmall psVs psCtx ords st = some ((outVs, outCtx), st')) :
     StoreInv E kI.nlevels st' := by
   unfold checkKOrdFieldsM at h
-  have hgo : ∀ k curVs st₁, StoreInv E kI.nlevels st₁ →
-      checkKOrdFieldsM.go kE ka kI fuel requireSmall ords kI.params.size k curVs st₁ = some (outVs, st') →
+  have hgo : ∀ k curVs curCtx st₁, StoreInv E kI.nlevels st₁ →
+      checkKOrdFieldsM.go kE ka kI fuel requireSmall ords k curVs curCtx st₁ = some ((outVs, outCtx), st') →
       StoreInv E kI.nlevels st' := by
     intro k
     induction hrem : ords.size - k generalizing k with
     | zero =>
-      intro curVs st₁ hs call
+      intro curVs curCtx st₁ hs call
       unfold checkKOrdFieldsM.go at call
       have hge : ¬(k < ords.size) := by omega
       simp only [hge, ↓reduceDIte, Option.some.injEq, Prod.mk.injEq] at call
       exact call.2 ▸ hs
     | succ d ih =>
-      intro curVs st₁ hs call
+      intro curVs curCtx st₁ hs call
       unfold checkKOrdFieldsM.go at call
       have hklt : k < ords.size := by omega
       simp only [hklt, ↓reduceDIte] at call
       split at call; swap; cases call
-      cases hinf : inferM kE ka kI.nlevels fuel (kI.params.size + k) ords[k].type (VEnv.mk (FLevel.params kI.nlevels) curVs) st₁ with
+      cases hinf : inferM kE ka kI.nlevels fuel curCtx ords[k].type (VEnv.mk (FLevel.params kI.nlevels) curVs) st₁ with
       | none => rw [hinf] at call; cases call
       | some p1 =>
         obtain ⟨t, s1⟩ := p1; rw [hinf] at call; dsimp only at call
         have hs1 := inferM_inv hE hkE hka hs hinf
-        cases hc : convM kE ka kI.nlevels fuel (kI.params.size + k) t (.sort ords[k].level) s1 with
+        cases hc : convM kE ka kI.nlevels fuel curCtx t (.sort ords[k].level) s1 with
         | mk b s2 =>
           rw [hc] at call; dsimp only at call
           have hs2 := convM_inv hE hkE hka hs1 hc
@@ -660,21 +666,22 @@ private theorem checkKOrdFieldsM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : 
             | none => rw [hev] at call; cases call
             | some p3 =>
               obtain ⟨vty, s3⟩ := p3; rw [hev] at call
-              exact ih (k + 1) (by omega) _ s3 (evalM_inv hE hkE hka hs2 hev) call
-  exact hgo 0 psVs st hst h
+              exact ih (k + 1) (by omega) _ _ s3 (evalM_inv hE hkE hka hs2 hev) call
+  exact hgo 0 psVs psCtx st hst h
 
 private theorem checkKOrdFieldsM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
     {ι : IndSig} {kI : KInductive} {fuel : Nat} {requireSmall : Bool}
     {Γp_syn Γp_val : Ctx ζ ι.nlevels 0 ι.nparams}
-    {psVs outVs : List Val} {ords : Array KField} {rlI : RawLevel ι.nlevels} {st st' : Store}
+    {psVs outVs : List Val} {psCtx outCtx : VCtx} {ords : Array KField} {rlI : RawLevel ι.nlevels} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
-    (hnl : kI.nlevels = ι.nlevels) (hnp : kI.params.size = ι.nparams)
+    (hnl : kI.nlevels = ι.nlevels) (_hnp : kI.params.size = ι.nparams)
     (hst : StoreInv E ι.nlevels st)
     (hrlI : FLevel.Denotes kI.level rlI)
     (hΓs : E[Γp_syn] ⊢ ok) (hΓv : E[Γp_val] ⊢ ok)
+    (hctx0 : VCtxRep E Γp_val psCtx)
     (hcv0 : CtxConv E Γp_syn Γp_val)
     (hρ0 : EnvRep E Γp_val (VEnv.mk (FLevel.params ι.nlevels) psVs) RawLevel.param Subst.id)
-    (h : checkKOrdFieldsM kE ka kI fuel requireSmall psVs ords st = some (outVs, st')) :
+    (h : checkKOrdFieldsM kE ka kI fuel requireSmall psVs psCtx ords st = some ((outVs, outCtx), st')) :
     StoreInv E ι.nlevels st' ∧
     ∃ (fds : (f : Fin ords.size) → Field ζ ι f.val)
       (Δ_syn Δ_val : Ctx ζ ι.nlevels ι.nparams (ι.nparams + ords.size)),
@@ -687,12 +694,12 @@ private theorem checkKOrdFieldsM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
       (requireSmall = true → ∀ f : Fin ords.size, Level.imax (fds f).level ⟦rlI⟧ ≤ ⟦rlI⟧) ∧
       E[Γp_syn ++ Δ_syn] ⊢ ok ∧
       E[Γp_val ++ Δ_val] ⊢ ok ∧
+      VCtxRep E (Γp_val ++ Δ_val) outCtx ∧
       CtxConv E (Γp_syn ++ Δ_syn) (Γp_val ++ Δ_val) ∧
       EnvRep E (Γp_val ++ Δ_val) (VEnv.mk (FLevel.params ι.nlevels) outVs) RawLevel.param Subst.id := by
   refine ⟨hnl ▸ checkKOrdFieldsM_inv hE hkE hka (hnl.symm ▸ hst) h, ?_⟩
   unfold checkKOrdFieldsM at h
-  rw [hnp] at h
-  have hgo : ∀ (k : Nat) (hk : k ≤ ords.size) (curVs : List Val) (st₁ : Store)
+  have hgo : ∀ (k : Nat) (hk : k ≤ ords.size) (curVs : List Val) (curCtx : VCtx) (st₁ : Store)
       (fds₀ : (f : Fin k) → Field ζ ι f.val)
       (Δs Δv : Ctx ζ ι.nlevels ι.nparams (ι.nparams + k)),
       StoreInv E ι.nlevels st₁ →
@@ -705,9 +712,10 @@ private theorem checkKOrdFieldsM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
       (requireSmall = true → ∀ f : Fin k, Level.imax (fds₀ f).level ⟦rlI⟧ ≤ ⟦rlI⟧) →
       E[Γp_syn ++ Δs] ⊢ ok →
       E[Γp_val ++ Δv] ⊢ ok →
+      VCtxRep E (Γp_val ++ Δv) curCtx →
       CtxConv E (Γp_syn ++ Δs) (Γp_val ++ Δv) →
       EnvRep E (Γp_val ++ Δv) (VEnv.mk (FLevel.params ι.nlevels) curVs) RawLevel.param Subst.id →
-      checkKOrdFieldsM.go kE ka kI fuel requireSmall ords ι.nparams k curVs st₁ = some (outVs, st') →
+      checkKOrdFieldsM.go kE ka kI fuel requireSmall ords k curVs curCtx st₁ = some ((outVs, outCtx), st') →
       ∃ (fds : (f : Fin ords.size) → Field ζ ι f.val)
         (Δ_syn Δ_val : Ctx ζ ι.nlevels ι.nparams (ι.nparams + ords.size)),
         (∀ f : Fin ords.size, KField.Denotes E ords[f.val] (fds f)) ∧
@@ -719,30 +727,31 @@ private theorem checkKOrdFieldsM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
         (requireSmall = true → ∀ f : Fin ords.size, Level.imax (fds f).level ⟦rlI⟧ ≤ ⟦rlI⟧) ∧
         E[Γp_syn ++ Δ_syn] ⊢ ok ∧
         E[Γp_val ++ Δ_val] ⊢ ok ∧
+        VCtxRep E (Γp_val ++ Δ_val) outCtx ∧
         CtxConv E (Γp_syn ++ Δ_syn) (Γp_val ++ Δ_val) ∧
         EnvRep E (Γp_val ++ Δ_val) (VEnv.mk (FLevel.params ι.nlevels) outVs) RawLevel.param Subst.id := by
     intro k
     induction hrem : ords.size - k generalizing k with
     | zero =>
-      intro hk curVs st₁ fds₀ Δs Δv _ hdf hent hwf hsm hΓs₀ hΓv₀ hcv hρ call
+      intro hk curVs curCtx st₁ fds₀ Δs Δv _ hdf hent hwf hsm hΓs₀ hΓv₀ hctx₀ hcv hρ call
       have hkeq : k = ords.size := by omega
       subst hkeq
       unfold checkKOrdFieldsM.go at call
       simp only [Nat.lt_irrefl, ↓reduceDIte, Option.some.injEq, Prod.mk.injEq] at call
-      obtain ⟨rfl, _⟩ := call
-      exact ⟨fds₀, Δs, Δv, hdf, hent, hwf, hsm, hΓs₀, hΓv₀, hcv, hρ⟩
+      obtain ⟨⟨rfl, rfl⟩, _⟩ := call
+      exact ⟨fds₀, Δs, Δv, hdf, hent, hwf, hsm, hΓs₀, hΓv₀, hctx₀, hcv, hρ⟩
     | succ d ih =>
-      intro hk curVs st₁ fds₀ Δs Δv hs₁ hdf hent hwf hsm hΓs₀ hΓv₀ hcv hρ call
+      intro hk curVs curCtx st₁ fds₀ Δs Δv hs₁ hdf hent hwf hsm hΓs₀ hΓv₀ hctx₀ hcv hρ call
       have hklt : k < ords.size := by omega
       unfold checkKOrdFieldsM.go at call
       simp only [hklt, ↓reduceDIte, hnl] at call
       by_cases hlv : checkLevelValid ι.nlevels ords[k].level = true
       · simp only [hlv, ↓reduceIte] at call
-        cases hinf : inferM kE ka ι.nlevels fuel (ι.nparams + k) ords[k].type (VEnv.mk (FLevel.params ι.nlevels) curVs) st₁ with
+        cases hinf : inferM kE ka ι.nlevels fuel curCtx ords[k].type (VEnv.mk (FLevel.params ι.nlevels) curVs) st₁ with
         | none => rw [hinf] at call; cases call
         | some p1 =>
           obtain ⟨t, s1⟩ := p1; rw [hinf] at call; dsimp only at call
-          cases hc : convM kE ka ι.nlevels fuel (ι.nparams + k) t (.sort ords[k].level) s1 with
+          cases hc : convM kE ka ι.nlevels fuel curCtx t (.sort ords[k].level) s1 with
           | mk b s2 =>
             rw [hc] at call; dsimp only at call
             cases b with
@@ -751,11 +760,11 @@ private theorem checkKOrdFieldsM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
               simp only [↓reduceIte] at call
               obtain ⟨rlf, hrlf⟩ := checkLevelValid_sound hlv
               obtain ⟨hs1', ft', T', hdft', htRep, hft'Ty⟩ :=
-                inferM_sound hE hkE hka hs₁ hΓv₀ hρ (envTyped_id hΓv₀) hinf rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩
+                inferM_sound hE hkE hka hs₁ hΓv₀ hctx₀ hρ (envTyped_id hΓv₀) hinf rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩
               rw [expr_instL_param_subst_id] at hft'Ty
               have ⟨_, hTsort⟩ := hft'Ty.regular
               obtain ⟨hs2', hconvPost⟩ := convM_sound hE hkE hka hs1' hc
-              have hconv := hconvPost rfl hΓv₀ htRep (.sort hrlf) hTsort .sortDF
+              have hconv := hconvPost rfl hΓv₀ hctx₀ htRep (.sort hrlf) hTsort .sortDF
               have hftSort_v : E[Γp_val ++ Δv] ⊢ ft' : .sort ⟦rlf⟧ := (TypeEq.ofDefEq hconv).conv hft'Ty
               have hftSort_s : E[Γp_syn ++ Δs] ⊢ ft' : .sort ⟦rlf⟧ := hcv.toLeft hftSort_v
               split at call; swap; cases call
@@ -772,13 +781,16 @@ private theorem checkKOrdFieldsM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                 rw [expr_instL_param_subst_id] at hdefft'
                 have hrftEq_v : E[Γp_val ++ Δv] ⊢ ft' ≡ rft' : .sort ⟦rlf⟧ := hdefft' _ hftSort_v
                 have hrftEq_s : E[Γp_syn ++ Δs] ⊢ ft' ≡ rft' : .sort ⟦rlf⟧ := hcv.toLeft hrftEq_v
+                have hszCtx : curCtx.size = ι.nparams + k := hctx₀.1
+                rw [hszCtx] at call
                 let fd_k : Field ζ ι k := ⟨ft', ⟦rlf⟧⟩
                 let fds₁ : (f : Fin (k + 1)) → Field ζ ι f.val :=
                   Fin.lastCases (motive := fun f : Fin (k + 1) => Field ζ ι f.val) fd_k fds₀
                 refine ih (k + 1) (by omega) (by omega)
-                  (Val.neutral (.var (ι.nparams + k) vty) List.nil :: curVs) s3 fds₁ (Δs.snoc ft') (Δv.snoc rft')
+                  (Val.neutral (.var (ι.nparams + k)) List.nil :: curVs) (curCtx.push vty) s3 fds₁ (Δs.snoc ft') (Δv.snoc rft')
                   hs3' ?_ ?_ ?_ ?_ (.snoc hΓs₀ ⟨_, hftSort_s⟩) (.snoc hΓv₀ ⟨_, hrftEq_v.right⟩)
-                  (.snoc hcv (.ofDefEq hrftEq_s)) (envRep_snoc_fresh hρ hrft'Rep ⟨_, hrftEq_v.right⟩) call
+                  (hctx₀.push (.snoc hΓv₀ ⟨_, hrftEq_v.right⟩) hrft'Rep)
+                  (.snoc hcv (.ofDefEq hrftEq_s)) (envRep_snoc_fresh rft' hρ) call
                 · intro f
                   cases f using Fin.lastCases with
                   | last => simpa [fds₁, fd_k] using KField.Denotes.mk hdft' ⟨rlf, hrlf, rfl⟩
@@ -807,17 +819,17 @@ private theorem checkKOrdFieldsM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                   | last => simpa [fds₁, fd_k] using hsm_k hrs
                   | cast g => simpa [fds₁] using hsm hrs g
       · simp only [Bool.not_eq_true] at hlv; simp [hlv] at call
-  exact hgo 0 (Nat.zero_le _) psVs st (fun f => f.elim0) .nil .nil hst
+  exact hgo 0 (Nat.zero_le _) psVs psCtx st (fun f => f.elim0) .nil .nil hst
     (fun f => f.elim0) (fun f => f.elim0) (fun f => f.elim0) (fun _ f => f.elim0)
-    hΓs hΓv hcv0 hρ0 h
+    hΓs hΓv hctx0 hcv0 hρ0 h
 
 private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
     {ℓ n a m : Nat} {fuel : Nat}
     {Γ_syn Γ_val : Ctx ζ ℓ 0 n} {Γ_p : Ctx ζ ℓ 0 a}
     {Δ_idx : Ctx ζ ℓ a (a + m)}
-    {curVs psVs : List Val} {idxTele args : Array KExpr} {vis : Array Val} {st st' : Store}
+    {curVs psVs : List Val} {curCtx : VCtx} {idxTele args : Array KExpr} {vis : Array Val} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
-    (hΓv : E[Γ_val] ⊢ ok) (hcv : CtxConv E Γ_syn Γ_val)
+    (hΓv : E[Γ_val] ⊢ ok) (hctx : VCtxRep E Γ_val curCtx) (hcv : CtxConv E Γ_syn Γ_val)
     (hρ : EnvRep E Γ_val (VEnv.mk (FLevel.params ℓ) curVs) RawLevel.param Subst.id)
     (hpa : a ≤ n)
     (hρp : EnvRep E Γ_val (VEnv.mk (FLevel.params ℓ) psVs) RawLevel.param
@@ -826,10 +838,10 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
     (hidxWF : TeleWF E (fun _ => True) Γ_p Δ_idx)
     (hidxDen : KTele.Denotes E ℓ a (a + m) idxTele Δ_idx)
     (h : checkTeleStore
-      (inferM kE ka ℓ fuel n · (VEnv.mk (FLevel.params ℓ) curVs))
+      (inferM kE ka ℓ fuel curCtx · (VEnv.mk (FLevel.params ℓ) curVs))
       (evalM kE ka ℓ fuel · (VEnv.mk (FLevel.params ℓ) curVs))
       (evalM kE ka ℓ fuel)
-      (convM kE ka ℓ fuel n)
+      (convM kE ka ℓ fuel curCtx)
       (FLevel.params ℓ) psVs idxTele args st = some (vis, st')) :
     StoreInv E ℓ st' ∧
     ∃ (hsz : args.size = m) (is' : Fin m → Expr ζ ℓ n),
@@ -860,9 +872,9 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
                 fun prev : Fin j.val => is₀ ⟨prev.val, by omega⟩)) →
         EnvRep E Γ_val (VEnv.mk (FLevel.params ℓ) curVals) RawLevel.param
           (Fin.append (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n)) ris₀) →
-        checkTeleStore.go (inferM kE ka ℓ fuel n · (VEnv.mk (FLevel.params ℓ) curVs))
+        checkTeleStore.go (inferM kE ka ℓ fuel curCtx · (VEnv.mk (FLevel.params ℓ) curVs))
           (evalM kE ka ℓ fuel · (VEnv.mk (FLevel.params ℓ) curVs))
-          (evalM kE ka ℓ fuel) (convM kE ka ℓ fuel n)
+          (evalM kE ka ℓ fuel) (convM kE ka ℓ fuel curCtx)
           (FLevel.params ℓ) idxTele args hsz i curVals acc st₁ = some (vis, st') →
         ∃ (is' : Fin m → Expr ζ ℓ n),
           (∀ j : Fin m, KExpr.Denotes E ℓ n (args[j.val]'(hargsSz.symm ▸ j.isLt)) (is' j)) ∧
@@ -883,7 +895,7 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
         have hilt : i < idxTele.size := by omega
         unfold checkTeleStore.go at hcall
         simp only [hilt, ↓reduceDIte] at hcall
-        cases hinf : inferM kE ka ℓ fuel n (args[i]'(by omega)) (VEnv.mk (FLevel.params ℓ) curVs) st₁ with
+        cases hinf : inferM kE ka ℓ fuel curCtx (args[i]'(by omega)) (VEnv.mk (FLevel.params ℓ) curVs) st₁ with
         | none => rw [hinf] at hcall; cases hcall
         | some p1 =>
           obtain ⟨tArg, s1⟩ := p1; rw [hinf] at hcall; dsimp only at hcall
@@ -891,7 +903,7 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
           | none => rw [hexp] at hcall; cases hcall
           | some p2 =>
             obtain ⟨tExp, s2⟩ := p2; rw [hexp] at hcall; dsimp only at hcall
-            cases hc : convM kE ka ℓ fuel n tArg tExp s2 with
+            cases hc : convM kE ka ℓ fuel curCtx tArg tExp s2 with
             | mk b s3 =>
               rw [hc] at hcall; dsimp only at hcall
               cases b with
@@ -903,7 +915,7 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
                 | some p4 =>
                   obtain ⟨vArg, s4⟩ := p4; rw [hev] at hcall
                   obtain ⟨hs1', ei', Ti', hdei', htArgRep, hei'Ty⟩ :=
-                    inferM_sound hE hkE hka hs₁ hΓv hρ (envTyped_id hΓv) hinf rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩
+                    inferM_sound hE hkE hka hs₁ hΓv hctx hρ (envTyped_id hΓv) hinf rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩
                   rw [expr_instL_param_subst_id] at hei'Ty
                   have hentDen : KExpr.Denotes E ℓ (a + i) idxTele[i] (Δ_idx.proj ⟨i, by omega⟩) := by
                     rw [← ctx_entry_eq_proj' Δ_idx ⟨i, by omega⟩]
@@ -945,7 +957,7 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
                   have hExpEq := hdefExp (.sort u) hExpCongr.right
                   have ⟨_, hTiSort⟩ := hei'Ty.regular
                   obtain ⟨hs3', hconvPost⟩ := convM_sound hE hkE hka hs2' hc
-                  have hconv := hconvPost rfl hΓv htArgRep hrExpRep hTiSort hExpEq.right
+                  have hconv := hconvPost rfl hΓv hctx htArgRep hrExpRep hTiSort hExpEq.right
                   have hei'Ty' : E[Γ_val] ⊢ ei' :
                       (Δ_idx.proj ⟨i, by omega⟩).subst
                         (Fin.append (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n)) is₀) :=
@@ -961,10 +973,13 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
                   have hρ_next : EnvRep E Γ_val (VEnv.mk (FLevel.params ℓ) (vArg :: curVals)) RawLevel.param
                       (Fin.append (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n)) ris₁) := by
                     cases hρ_i with | mk h1 h2 h3 h4 =>
-                    refine .mk h1 h2 (by simp [h3]; omega) fun idx hidx => ?_
+                    refine .mk (by simp [VEnv.levels_mk])
+                      (fun j => by simp only [VEnv.levels_mk]; exact FLevel.denotes_params j)
+                      (by simp only [VEnv.values_mk, List.length_cons]; rw [VEnv.values_mk] at h3; omega)
+                      fun idx hidx => ?_
                     cases idx with
                     | zero =>
-                      simp only [List.getElem_cons_zero]
+                      simp only [VEnv.values_mk, List.getElem_cons_zero]
                       have hfin : (⟨a + (i + 1) - 1 - 0, by omega⟩ : Var (a + (i + 1))) =
                           Fin.natAdd a (Fin.last i) := Fin.ext (by simp)
                       rw [hfin, Fin.append_right]
@@ -972,9 +987,10 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
                       rw [hdif]
                       exact hrei'Rep
                     | succ k =>
-                      simp only [List.getElem_cons_succ]
+                      simp only [VEnv.values_mk, List.getElem_cons_succ]
                       have hk : k < a + i := by omega
                       have hprev := h4 k hk
+                      simp only [VEnv.values_mk] at hprev
                       by_cases hka : a + i - 1 - k < a
                       · have hfin1 : (⟨a + (i + 1) - 1 - (k + 1), by omega⟩ : Var (a + (i + 1))) =
                             Fin.castAdd (i + 1) ⟨a + i - 1 - k, hka⟩ := Fin.ext (by simp; omega)
@@ -1069,9 +1085,9 @@ private theorem ctx_eq_of_entries_add {ζ : Sigs} {ℓ a m : Nat} {Δ₁ Δ₂ :
 
 private theorem checkKTeleTypesM_zero_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
     {ℓ fuel : Nat} {levelBound? : Option FLevel}
-    {outVs : List Val} {tele : Array KExpr} {st st' : Store}
+    {outVs : List Val} {outCtx : VCtx} {tele : Array KExpr} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
-    (h : checkKTeleTypesM kE ka ℓ fuel 0 levelBound? List.nil tele st = some (outVs, st')) :
+    (h : checkKTeleTypesM kE ka ℓ fuel levelBound? List.nil VCtx.empty tele st = some ((outVs, outCtx), st')) :
     StoreInv E ℓ st' ∧
     ∃ (Γ_syn Γ_val : Ctx ζ ℓ 0 tele.size),
       KTele.Denotes E ℓ 0 tele.size tele Γ_syn ∧
@@ -1079,16 +1095,17 @@ private theorem checkKTeleTypesM_zero_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel
         Level.imax u ⟦rlv⟧ ≤ ⟦rlv⟧) .nil Γ_syn ∧
       E[Γ_syn] ⊢ ok ∧
       E[Γ_val] ⊢ ok ∧
+      VCtxRep E Γ_val outCtx ∧
       CtxConv E Γ_syn Γ_val ∧
       EnvRep E Γ_val (VEnv.mk (FLevel.params ℓ) outVs) RawLevel.param Subst.id := by
-  obtain ⟨hst', Δ_syn, Δ_val, hden, hwf, hokS, hokV, hcv, hρ⟩ :=
-    checkKTeleTypesM_sound hE hkE hka hst .nil .nil .nil envRep_params_nil h
+  obtain ⟨hst', Δ_syn, Δ_val, hden, hwf, hokS, hokV, hctx, hcv, hρ⟩ :=
+    checkKTeleTypesM_sound hE hkE hka hst .nil .nil VCtxRep.empty .nil envRep_params_nil h
   refine ⟨hst', ?_⟩
   have h0 : 0 + tele.size = tele.size := Nat.zero_add tele.size
-  revert Δ_syn Δ_val hden hwf hokS hokV hcv hρ
+  revert Δ_syn Δ_val hden hwf hokS hokV hctx hcv hρ
   rw [h0]
-  intro Δ_syn Δ_val hden hwf hokS hokV hcv hρ
-  exact ⟨Δ_syn, Δ_val, hden, hwf, by simpa using hokS, by simpa using hokV, by simpa using hcv, by simpa using hρ⟩
+  intro Δ_syn Δ_val hden hwf hokS hokV hctx hcv hρ
+  exact ⟨Δ_syn, Δ_val, hden, hwf, by simpa using hokS, by simpa using hokV, by simpa using hctx, by simpa using hcv, by simpa using hρ⟩
 
 private theorem ctx_get_append_left {ζ : Sigs} {ℓ a b : Nat}
     (Γ : Ctx ζ ℓ 0 a) (Δ : Ctx ζ ℓ a b) (p : Fin a) :
@@ -1172,23 +1189,24 @@ private theorem checkOrdinaryRecField_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {�
     {kE₀ : KEnv} {ka : KAccel} {kI : KInductive} {rlI : RawLevel ι.nlevels}
     {Γp_syn Γp_val : Ctx ζ₀ ι.nlevels 0 ι.nparams}
     {nfields : Nat} {Δord_syn Δord_val : Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + nfields)}
-    {psVs ordVs rfVs : List Val} {visRf : Array Val} {st₁ st₂ st₃ : Store}
+    {psVs ordVs rfVs : List Val} {ordCtx rfCtx : VCtx} {visRf : Array Val} {st₁ st₂ st₃ : Store}
     {s₁ : Fin ι.nsorts} {Δidx₁ : Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + ι.nindices s₁)}
     {idxTele₁ : Array KExpr} {krf : KRecField}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀) (hrlI : FLevel.Denotes kI.level rlI)
     (hst₁ : StoreInv E₀ ι.nlevels st₁)
     (hΓordOk_s : E₀[Γp_syn ++ Δord_syn] ⊢ ok) (hΓordOk_v : E₀[Γp_val ++ Δord_val] ⊢ ok)
+    (hctx_ord : VCtxRep E₀ (Γp_val ++ Δord_val) ordCtx)
     (hcv_p : CtxConv E₀ Γp_syn Γp_val) (hcv_ord : CtxConv E₀ (Γp_syn ++ Δord_syn) (Γp_val ++ Δord_val))
     (hρ_p : EnvRep E₀ Γp_val (VEnv.mk (FLevel.params ι.nlevels) psVs) RawLevel.param Subst.id)
     (hρ_ord : EnvRep E₀ (Γp_val ++ Δord_val) (VEnv.mk (FLevel.params ι.nlevels) ordVs) RawLevel.param Subst.id)
     (hΔidx₁Den : KTele.Denotes E₀ ι.nlevels ι.nparams (ι.nparams + ι.nindices s₁) idxTele₁ Δidx₁)
     (hΔidx₁WF : TeleWF E₀ (fun _ => True) Γp_syn Δidx₁)
-    (hrfT : checkKTeleTypesM kE₀ ka ι.nlevels fuel (ι.nparams + nfields) (some kI.level) ordVs krf.tele st₁ = some (rfVs, st₂))
+    (hrfT : checkKTeleTypesM kE₀ ka ι.nlevels fuel (some kI.level) ordVs ordCtx krf.tele st₁ = some ((rfVs, rfCtx), st₂))
     (hrfI : checkTeleStore
-      (inferM kE₀ ka ι.nlevels fuel (ι.nparams + nfields + krf.tele.size) · (VEnv.mk (FLevel.params ι.nlevels) rfVs))
+      (inferM kE₀ ka ι.nlevels fuel rfCtx · (VEnv.mk (FLevel.params ι.nlevels) rfVs))
       (evalM kE₀ ka ι.nlevels fuel · (VEnv.mk (FLevel.params ι.nlevels) rfVs))
       (evalM kE₀ ka ι.nlevels fuel)
-      (convM kE₀ ka ι.nlevels fuel (ι.nparams + nfields + krf.tele.size))
+      (convM kE₀ ka ι.nlevels fuel rfCtx)
       (FLevel.params ι.nlevels) psVs idxTele₁ krf.indices st₂ = some (visRf, st₃)) :
     ∃ (rf : RecField ζ₀ ι nfields krf.tele.size (.inl s₁)),
       KTele.Denotes E₀ ι.nlevels (ι.nparams + nfields) (ι.nparams + nfields + krf.tele.size) krf.tele rf.tele ∧
@@ -1204,8 +1222,8 @@ private theorem checkOrdinaryRecField_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {�
             (Δidx₁.proj i).subst
               (Fin.append (fun p : Fin ι.nparams => (.var ⟨p.val, by omega⟩ : Expr ζ₀ ι.nlevels _))
                 fun prev : Fin i.val => idx₀ (prev.castLE i.isLt.le))) := by
-  obtain ⟨hst₂, Δrf_syn, Δrf_val, hrfTeleDen, hrfTeleWF0, _, hΓrfOk_v, hcv_rf, hρ_rf⟩ :=
-    checkKTeleTypesM_sound hE₀ hkE₀ hka hst₁ hΓordOk_s hΓordOk_v hcv_ord hρ_ord hrfT
+  obtain ⟨hst₂, Δrf_syn, Δrf_val, hrfTeleDen, hrfTeleWF0, _, hΓrfOk_v, hctx_rf, hcv_rf, hρ_rf⟩ :=
+    checkKTeleTypesM_sound hE₀ hkE₀ hka hst₁ hΓordOk_s hΓordOk_v hctx_ord hcv_ord hρ_ord hrfT
   have hrfTeleWF : TeleWF E₀ (fun u => Level.imax u ⟦rlI⟧ ≤ ⟦rlI⟧)
       (Γp_syn ++ Δord_syn) Δrf_syn :=
     hrfTeleWF0.mono fun h => h kI.level rlI rfl hrlI
@@ -1224,7 +1242,7 @@ private theorem checkOrdinaryRecField_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {�
     exact h
   have hidx1WF_v := (teleWF_transport_ctxConv hcv_p hΔidx₁WF).2
   obtain ⟨_, hrfIdxSz, idx₀, hrfIdxDen, hrfIdxTy⟩ :=
-    checkKIdxArgs_sound hE₀ hkE₀ hka hst₂ hΓrfOk_v hcv_rf hρ_rf (by omega)
+    checkKIdxArgs_sound hE₀ hkE₀ hka hst₂ hΓrfOk_v hctx_rf hcv_rf hρ_rf (by omega)
       hρp_rf hσp_rf hidx1WF_v hΔidx₁Den hrfI
   exact ⟨{ tele := Δrf_syn
            indices := fun i => (idx₀ i).map (.step .refl)
@@ -1233,38 +1251,39 @@ private theorem checkOrdinaryRecField_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {�
 
 private theorem checkOrdinaryCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {fuel : Nat}
     {kE₀ : KEnv} {ka : KAccel} {kI : KInductive} {rlI : RawLevel ι.nlevels}
-    {Γp_syn Γp_val : Ctx ζ₀ ι.nlevels 0 ι.nparams} {psVs : List Val}
+    {Γp_syn Γp_val : Ctx ζ₀ ι.nlevels 0 ι.nparams} {psVs : List Val} {psCtx : VCtx}
     {Δidx : (s : Fin ι.nsorts) → Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + ι.nindices s)}
     {s : Fin ι.nsorts} {kc : KCtor} {targetOf : Fin kc.recursive.size → Fin ι.nsorts}
-    {ordVs : List Val} {visTgt : Array Val} {st₀ st₁ st₂ : Store}
+    {ordVs : List Val} {ordCtx : VCtx} {visTgt : Array Val} {st₀ st₁ st₂ : Store}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀)
     (hnl : kI.nlevels = ι.nlevels) (hnp : kI.params.size = ι.nparams)
     (hns : kI.indices.size = ι.nsorts) (hrlI : FLevel.Denotes kI.level rlI)
     (hst₀ : StoreInv E₀ ι.nlevels st₀)
     (hΓpOk_s : E₀[Γp_syn] ⊢ ok) (hΓpOk_v : E₀[Γp_val] ⊢ ok)
+    (hctx_p : VCtxRep E₀ Γp_val psCtx)
     (hcv_p : CtxConv E₀ Γp_syn Γp_val)
     (hρ_p : EnvRep E₀ Γp_val (VEnv.mk (FLevel.params ι.nlevels) psVs) RawLevel.param Subst.id)
     (hΔidxDen : ∀ s' : Fin ι.nsorts,
       KTele.Denotes E₀ ι.nlevels ι.nparams (ι.nparams + ι.nindices s') (kI.indices[s'.val]'(hns.symm ▸ s'.isLt)) (Δidx s'))
     (hΔidxWF : ∀ s' : Fin ι.nsorts, TeleWF E₀ (fun _ => True) Γp_syn (Δidx s'))
-    (hord : checkKOrdFieldsM kE₀ ka kI fuel true psVs kc.ordinary st₀ = some (ordVs, st₁))
+    (hord : checkKOrdFieldsM kE₀ ka kI fuel true psVs psCtx kc.ordinary st₀ = some ((ordVs, ordCtx), st₁))
     (htgt : checkTeleStore
-      (inferM kE₀ ka ι.nlevels fuel (ι.nparams + kc.ordinary.size) · (VEnv.mk (FLevel.params ι.nlevels) ordVs))
+      (inferM kE₀ ka ι.nlevels fuel ordCtx · (VEnv.mk (FLevel.params ι.nlevels) ordVs))
       (evalM kE₀ ka ι.nlevels fuel · (VEnv.mk (FLevel.params ι.nlevels) ordVs))
       (evalM kE₀ ka ι.nlevels fuel)
-      (convM kE₀ ka ι.nlevels fuel (ι.nparams + kc.ordinary.size))
+      (convM kE₀ ka ι.nlevels fuel ordCtx)
       (FLevel.params ι.nlevels) psVs (kI.indices[s.val]'(hns.symm ▸ s.isLt)) kc.targetIndices st₁ = some (visTgt, st₂))
     (hrecs : ∀ r : Fin kc.recursive.size,
       let krf := kc.recursive[r.val]
-      ∃ (rfVs : List Val) (visRf : Array Val) (sr₁ sr₂ sr₃ : Store),
+      ∃ (rfVs : List Val) (rfCtx : VCtx) (visRf : Array Val) (sr₁ sr₂ sr₃ : Store),
         StoreInv E₀ ι.nlevels sr₁ ∧
         krf.target = .inl (targetOf r).val ∧
-        checkKTeleTypesM kE₀ ka ι.nlevels fuel (ι.nparams + kc.ordinary.size) (some kI.level) ordVs krf.tele sr₁ = some (rfVs, sr₂) ∧
+        checkKTeleTypesM kE₀ ka ι.nlevels fuel (some kI.level) ordVs ordCtx krf.tele sr₁ = some ((rfVs, rfCtx), sr₂) ∧
         checkTeleStore
-          (inferM kE₀ ka ι.nlevels fuel (ι.nparams + kc.ordinary.size + krf.tele.size) · (VEnv.mk (FLevel.params ι.nlevels) rfVs))
+          (inferM kE₀ ka ι.nlevels fuel rfCtx · (VEnv.mk (FLevel.params ι.nlevels) rfVs))
           (evalM kE₀ ka ι.nlevels fuel · (VEnv.mk (FLevel.params ι.nlevels) rfVs))
           (evalM kE₀ ka ι.nlevels fuel)
-          (convM kE₀ ka ι.nlevels fuel (ι.nparams + kc.ordinary.size + krf.tele.size))
+          (convM kE₀ ka ι.nlevels fuel rfCtx)
           (FLevel.params ι.nlevels) psVs (kI.indices[(targetOf r).val]'(hns.symm ▸ (targetOf r).isLt)) krf.indices sr₂ = some (visRf, sr₃)) :
     let csig : CtorSig ι.nsorts ι.nnested := {
       nfields := kc.ordinary.size
@@ -1307,13 +1326,13 @@ private theorem checkOrdinaryCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : 
                   fun prev : Fin i.val => idx₀ (prev.castLE i.isLt.le)))) := by
   intro csig
   obtain ⟨hst₁, fds0, Δord_syn0, Δord_val0, hfdDen0, hfdEnt0, hfdWF0, hfdSmall0,
-    hΓordOk_s0, hΓordOk_v0, hcv_ord0, hρ_ord0⟩ :=
-    checkKOrdFieldsM_sound (ι := ι) hE₀ hkE₀ hka hnl hnp hst₀ hrlI hΓpOk_s hΓpOk_v hcv_p hρ_p hord
+    hΓordOk_s0, hΓordOk_v0, hctx_ord0, hcv_ord0, hρ_ord0⟩ :=
+    checkKOrdFieldsM_sound (ι := ι) hE₀ hkE₀ hka hnl hnp hst₀ hrlI hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hord
   have hρp_ord := envRep_wkN_params (Δ := Δord_val0) hρ_p
   have hσp_ord := subst_params_wf (Γ := Γp_val) (Δ := Δord_val0) hΓordOk_v0
   have hidxWF_v := (teleWF_transport_ctxConv hcv_p (hΔidxWF s)).2
   obtain ⟨_, htgtSz, tgtIdx, htgtDen, htgtTy⟩ :=
-    checkKIdxArgs_sound hE₀ hkE₀ hka hst₁ hΓordOk_v0 hcv_ord0 hρ_ord0 (Nat.le_add_right _ _)
+    checkKIdxArgs_sound hE₀ hkE₀ hka hst₁ hΓordOk_v0 hctx_ord0 hcv_ord0 hρ_ord0 (Nat.le_add_right _ _)
       hρp_ord hσp_ord hidxWF_v (hΔidxDen s) htgt
   have hrfBuild : ∀ r : Fin csig.nrecFields,
       let krf := kc.recursive[r.val]
@@ -1337,9 +1356,9 @@ private theorem checkOrdinaryCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : 
                 (Fin.append (fun p : Fin ι.nparams => (.var ⟨p.val, by omega⟩ : Expr ζ₀ ι.nlevels _))
                   fun prev : Fin i.val => idx₀ (prev.castLE i.isLt.le))) := by
     intro r
-    obtain ⟨rfVs, visRf, sr₁, sr₂, sr₃, hsr₁, hkrfTgt, hrfT, hrfI⟩ := hrecs r
+    obtain ⟨rfVs, rfCtx, visRf, sr₁, sr₂, sr₃, hsr₁, hkrfTgt, hrfT, hrfI⟩ := hrecs r
     obtain ⟨rf0, hrfTeleDen, hrfTeleWF, hrfIdxSz, idx₀, hrfIdxEq, hrfIdxDen, hrfIdxTy⟩ :=
-      checkOrdinaryRecField_sound hE₀ hkE₀ hka hrlI hsr₁ hΓordOk_s0 hΓordOk_v0 hcv_p hcv_ord0
+      checkOrdinaryRecField_sound hE₀ hkE₀ hka hrlI hsr₁ hΓordOk_s0 hΓordOk_v0 hctx_ord0 hcv_p hcv_ord0
         hρ_p hρ_ord0 (hΔidxDen (targetOf r)) (hΔidxWF (targetOf r)) hrfT hrfI
     exact ⟨rf0, hkrfTgt, hrfTeleDen, hrfTeleWF, hrfIdxSz, idx₀, hrfIdxEq, hrfIdxDen, hrfIdxTy⟩
   obtain ⟨recFds, hrecFds⟩ := Classical.axiomOfChoice hrfBuild
@@ -1378,21 +1397,21 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
   obtain ⟨rlI, hrlI⟩ := checkLevelValid_sound hlv
   obtain ⟨hszIC, h⟩ := storeM_guard_bind_eq_some h
   have hszIC_eq : kI.indices.size = kI.ctors.size := beq_iff_eq.mp hszIC
-  obtain ⟨psVs, st1, hps, h⟩ := storeM_bind_eq_some h
+  obtain ⟨⟨psVs, psCtx⟩, st1, hps, h⟩ := storeM_bind_eq_some h
   obtain ⟨⟨⟩, st2, hidxAll, h⟩ := storeM_bind_eq_some h
-  obtain ⟨hst1, Γp_syn, Γp_val, hΓpDen, hΓpWF0, hΓpOk_s, hΓpOk_v, hcv_p, hρ_p⟩ :=
+  obtain ⟨hst1, Γp_syn, Γp_val, hΓpDen, hΓpWF0, hΓpOk_s, hΓpOk_v, hctx_p, hcv_p, hρ_p⟩ :=
     checkKTeleTypesM_zero_sound hE₀ hkE₀ hka (StoreInv.empty (E := E₀) (ℓ := kI.nlevels)) hps
   have hΓpWF : TeleWF E₀ (fun _ => True) .nil Γp_syn := hΓpWF0.mono fun _ => trivial
   have hidxAllInv : ∀ i sA sB, i < kI.indices.size →
       StoreInv E₀ kI.nlevels sA →
       (do
         let idxTele ← StoreM.ofOption kI.indices[i]?
-        let _ ← checkKTeleTypesM kE₀ ka kI.nlevels fuel kI.params.size none psVs idxTele
+        let _ ← checkKTeleTypesM kE₀ ka kI.nlevels fuel none psVs psCtx idxTele
         pure ()) sA = some ((), sB) →
       StoreInv E₀ kI.nlevels sB := by
     intro i sA sB _ hsA hstep
     obtain ⟨idxTele, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-    obtain ⟨_, sC, hkt, hstep⟩ := storeM_bind_eq_some hstep
+    obtain ⟨⟨_, _⟩, sC, hkt, hstep⟩ := storeM_bind_eq_some hstep
     obtain ⟨_, rfl⟩ := storeM_pure_eq_some hstep
     exact checkKTeleTypesM_inv hE₀ hkE₀ hka hsA hkt
   obtain ⟨hst2, hidxEach⟩ := allMStore_eq_some hst1 hidxAllInv hidxAll
@@ -1406,11 +1425,11 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
     obtain ⟨idxTele, hidxEq, hs⟩ := storeM_ofOption_bind_eq_some hs
     rw [Array.getElem?_eq_getElem s.isLt] at hidxEq
     obtain rfl := Option.some.inj hidxEq
-    obtain ⟨outVs, sC, hkt, _⟩ := storeM_bind_eq_some hs
-    obtain ⟨_, Δs, _, hΔsDen, hΔsWF, _, _, _, _⟩ :=
-      checkKTeleTypesM_sound hE₀ hkE₀ hka hsA hΓpOk_s hΓpOk_v hcv_p hρ_p hkt
+    obtain ⟨⟨outVs, outCtx⟩, sC, hkt, _⟩ := storeM_bind_eq_some hs
+    obtain ⟨_, Δs, _, hΔsDen, hΔsWF, _, _, _, _, _⟩ :=
+      checkKTeleTypesM_sound hE₀ hkE₀ hka hsA hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hkt
     exact ⟨Δs, hΔsDen, hΔsWF.mono fun _ => trivial⟩
-  have hrecStepInv : ∀ (ordDepth : Nat) (ordVs : List Val) (krfArr : Array KRecField)
+  have hrecStepInv : ∀ (ordVs : List Val) (ordCtx : VCtx) (krfArr : Array KRecField)
       (r : Nat) (sA sB : Store),
       r < krfArr.size → StoreInv E₀ kI.nlevels sA →
       (do
@@ -1418,25 +1437,24 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
         match krf.target with
         | Sum.inl s₁ => do
           let idxTele1 ← StoreM.ofOption kI.indices[s₁]?
-          let rfVs ← checkKTeleTypesM kE₀ ka kI.nlevels fuel ordDepth (some kI.level) ordVs krf.tele
-          let rfDepth := ordDepth + krf.tele.size
+          let (rfVs, rfCtx) ← checkKTeleTypesM kE₀ ka kI.nlevels fuel (some kI.level) ordVs ordCtx krf.tele
           let _ ← checkTeleStore
-            (inferM kE₀ ka kI.nlevels fuel rfDepth · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
+            (inferM kE₀ ka kI.nlevels fuel rfCtx · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
             (evalM kE₀ ka kI.nlevels fuel · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
             (evalM kE₀ ka kI.nlevels fuel)
-            (convM kE₀ ka kI.nlevels fuel rfDepth)
+            (convM kE₀ ka kI.nlevels fuel rfCtx)
             (FLevel.params kI.nlevels) psVs idxTele1 krf.indices
           pure ()
         | Sum.inr _ => StoreM.fail) sA = some ((), sB) →
       StoreInv E₀ kI.nlevels sB := by
-    intro ordDepth ordVs krfArr r sA sB _ hsA hr
+    intro ordVs ordCtx krfArr r sA sB _ hsA hr
     obtain ⟨krf, _, hr⟩ := storeM_ofOption_bind_eq_some hr
     cases ht : krf.target with
     | inr _ => rw [ht] at hr; exact (storeM_fail_ne_some hr).elim
     | inl s₁ =>
       rw [ht] at hr
       obtain ⟨idxTele1, _, hr⟩ := storeM_ofOption_bind_eq_some hr
-      obtain ⟨rfVs, sC, hrfT, hr⟩ := storeM_bind_eq_some hr
+      obtain ⟨⟨rfVs, rfCtx⟩, sC, hrfT, hr⟩ := storeM_bind_eq_some hr
       have hsC := checkKTeleTypesM_inv hE₀ hkE₀ hka hsA hrfT
       obtain ⟨_, sD, hrfI, hr⟩ := storeM_bind_eq_some hr
       obtain ⟨_, rfl⟩ := storeM_pure_eq_some hr
@@ -1450,34 +1468,31 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
       c < cs.size → StoreInv E₀ kI.nlevels sA →
       (do
         let kc ← StoreM.ofOption cs[c]?
-        let ordVs ← checkKOrdFieldsM kE₀ ka kI fuel true psVs kc.ordinary
-        let nfields := kc.ordinary.size
-        let ordDepth := kI.params.size + nfields
+        let (ordVs, ordCtx) ← checkKOrdFieldsM kE₀ ka kI fuel true psVs psCtx kc.ordinary
         let _ ← checkTeleStore
-          (inferM kE₀ ka kI.nlevels fuel ordDepth · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
+          (inferM kE₀ ka kI.nlevels fuel ordCtx · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
           (evalM kE₀ ka kI.nlevels fuel · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
           (evalM kE₀ ka kI.nlevels fuel)
-          (convM kE₀ ka kI.nlevels fuel ordDepth)
+          (convM kE₀ ka kI.nlevels fuel ordCtx)
           (FLevel.params kI.nlevels) psVs idxTeleS kc.targetIndices
         allMStore kc.recursive.size fun r => do
           let krf ← StoreM.ofOption kc.recursive[r]?
           match krf.target with
           | Sum.inl s₁ => do
             let idxTele1 ← StoreM.ofOption kI.indices[s₁]?
-            let rfVs ← checkKTeleTypesM kE₀ ka kI.nlevels fuel ordDepth (some kI.level) ordVs krf.tele
-            let rfDepth := ordDepth + krf.tele.size
+            let (rfVs, rfCtx) ← checkKTeleTypesM kE₀ ka kI.nlevels fuel (some kI.level) ordVs ordCtx krf.tele
             let _ ← checkTeleStore
-              (inferM kE₀ ka kI.nlevels fuel rfDepth · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
+              (inferM kE₀ ka kI.nlevels fuel rfCtx · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
               (evalM kE₀ ka kI.nlevels fuel · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
               (evalM kE₀ ka kI.nlevels fuel)
-              (convM kE₀ ka kI.nlevels fuel rfDepth)
+              (convM kE₀ ka kI.nlevels fuel rfCtx)
               (FLevel.params kI.nlevels) psVs idxTele1 krf.indices
             pure ()
           | Sum.inr _ => StoreM.fail) sA = some ((), sB) →
       StoreInv E₀ kI.nlevels sB := by
     intro cs idxTeleS c sA sB _ hsA hc
     obtain ⟨kc, _, hc⟩ := storeM_ofOption_bind_eq_some hc
-    obtain ⟨ordVs, sC, hord, hc⟩ := storeM_bind_eq_some hc
+    obtain ⟨⟨ordVs, ordCtx⟩, sC, hord, hc⟩ := storeM_bind_eq_some hc
     have hsC := checkKOrdFieldsM_inv hE₀ hkE₀ hka hsA hord
     obtain ⟨_, sD, htgt, hc⟩ := storeM_bind_eq_some hc
     have hsD := (checkTeleStore_eq_some hsC
@@ -1485,34 +1500,31 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
       (fun _ _ _ _ h1 h2 => evalM_inv hE₀ hkE₀ hka h1 h2)
       (fun _ _ _ _ _ h1 h2 => evalM_inv hE₀ hkE₀ hka h1 h2)
       (fun _ _ _ _ _ h1 h2 => convM_inv hE₀ hkE₀ hka h1 h2) htgt).1
-    exact allMStore_inv hsD (hrecStepInv (kI.params.size + kc.ordinary.size) ordVs kc.recursive) hc
+    exact allMStore_inv hsD (hrecStepInv ordVs ordCtx kc.recursive) hc
   have hsortStepInv : ∀ s sA sB, s < kI.ctors.size → StoreInv E₀ kI.nlevels sA →
       (do
         let cs ← StoreM.ofOption kI.ctors[s]?
         let idxTeleS ← StoreM.ofOption kI.indices[s]?
         allMStore cs.size fun c => do
           let kc ← StoreM.ofOption cs[c]?
-          let ordVs ← checkKOrdFieldsM kE₀ ka kI fuel true psVs kc.ordinary
-          let nfields := kc.ordinary.size
-          let ordDepth := kI.params.size + nfields
+          let (ordVs, ordCtx) ← checkKOrdFieldsM kE₀ ka kI fuel true psVs psCtx kc.ordinary
           let _ ← checkTeleStore
-            (inferM kE₀ ka kI.nlevels fuel ordDepth · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
+            (inferM kE₀ ka kI.nlevels fuel ordCtx · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
             (evalM kE₀ ka kI.nlevels fuel · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
             (evalM kE₀ ka kI.nlevels fuel)
-            (convM kE₀ ka kI.nlevels fuel ordDepth)
+            (convM kE₀ ka kI.nlevels fuel ordCtx)
             (FLevel.params kI.nlevels) psVs idxTeleS kc.targetIndices
           allMStore kc.recursive.size fun r => do
             let krf ← StoreM.ofOption kc.recursive[r]?
             match krf.target with
             | Sum.inl s₁ => do
               let idxTele1 ← StoreM.ofOption kI.indices[s₁]?
-              let rfVs ← checkKTeleTypesM kE₀ ka kI.nlevels fuel ordDepth (some kI.level) ordVs krf.tele
-              let rfDepth := ordDepth + krf.tele.size
+              let (rfVs, rfCtx) ← checkKTeleTypesM kE₀ ka kI.nlevels fuel (some kI.level) ordVs ordCtx krf.tele
               let _ ← checkTeleStore
-                (inferM kE₀ ka kI.nlevels fuel rfDepth · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
+                (inferM kE₀ ka kI.nlevels fuel rfCtx · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
                 (evalM kE₀ ka kI.nlevels fuel · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
                 (evalM kE₀ ka kI.nlevels fuel)
-                (convM kE₀ ka kI.nlevels fuel rfDepth)
+                (convM kE₀ ka kI.nlevels fuel rfCtx)
                 (FLevel.params kI.nlevels) psVs idxTele1 krf.indices
               pure ()
             | Sum.inr _ => StoreM.fail) sA = some ((), sB) →
@@ -1524,26 +1536,26 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
   obtain ⟨_, hctorAll⟩ := allMStore_eq_some hst2 hsortStepInv h
   have hctorSpec : ∀ (s : Fin kI.indices.size) (c : Fin (kI.ctors[s.val]'(hszIC_eq ▸ s.isLt)).size),
       let kc := (kI.ctors[s.val]'(hszIC_eq ▸ s.isLt))[c.val]
-      ∃ (ordVs : List Val) (visTgt : Array Val) (st₀ st₁ st₂ : Store),
+      ∃ (ordVs : List Val) (ordCtx : VCtx) (visTgt : Array Val) (st₀ st₁ st₂ : Store),
         StoreInv E₀ kI.nlevels st₀ ∧
-        checkKOrdFieldsM kE₀ ka kI fuel true psVs kc.ordinary st₀ = some (ordVs, st₁) ∧
+        checkKOrdFieldsM kE₀ ka kI fuel true psVs psCtx kc.ordinary st₀ = some ((ordVs, ordCtx), st₁) ∧
         checkTeleStore
-          (inferM kE₀ ka kI.nlevels fuel (kI.params.size + kc.ordinary.size) · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
+          (inferM kE₀ ka kI.nlevels fuel ordCtx · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
           (evalM kE₀ ka kI.nlevels fuel · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
           (evalM kE₀ ka kI.nlevels fuel)
-          (convM kE₀ ka kI.nlevels fuel (kI.params.size + kc.ordinary.size))
+          (convM kE₀ ka kI.nlevels fuel ordCtx)
           (FLevel.params kI.nlevels) psVs kI.indices[s.val] kc.targetIndices st₁ = some (visTgt, st₂) ∧
         ∀ r : Fin kc.recursive.size,
           let krf := kc.recursive[r.val]
-          ∃ (s₁ : Fin kI.indices.size) (rfVs : List Val) (visRf : Array Val) (sr₁ sr₂ sr₃ : Store),
+          ∃ (s₁ : Fin kI.indices.size) (rfVs : List Val) (rfCtx : VCtx) (visRf : Array Val) (sr₁ sr₂ sr₃ : Store),
             StoreInv E₀ kI.nlevels sr₁ ∧
             krf.target = .inl s₁.val ∧
-            checkKTeleTypesM kE₀ ka kI.nlevels fuel (kI.params.size + kc.ordinary.size) (some kI.level) ordVs krf.tele sr₁ = some (rfVs, sr₂) ∧
+            checkKTeleTypesM kE₀ ka kI.nlevels fuel (some kI.level) ordVs ordCtx krf.tele sr₁ = some ((rfVs, rfCtx), sr₂) ∧
             checkTeleStore
-              (inferM kE₀ ka kI.nlevels fuel (kI.params.size + kc.ordinary.size + krf.tele.size) · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
+              (inferM kE₀ ka kI.nlevels fuel rfCtx · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
               (evalM kE₀ ka kI.nlevels fuel · (VEnv.mk (FLevel.params kI.nlevels) rfVs))
               (evalM kE₀ ka kI.nlevels fuel)
-              (convM kE₀ ka kI.nlevels fuel (kI.params.size + kc.ordinary.size + krf.tele.size))
+              (convM kE₀ ka kI.nlevels fuel rfCtx)
               (FLevel.params kI.nlevels) psVs kI.indices[s₁.val] krf.indices sr₂ = some (visRf, sr₃) := by
     intro s c
     have hs_ct : s.val < kI.ctors.size := hszIC_eq ▸ s.isLt
@@ -1559,7 +1571,7 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
     obtain ⟨kc, hkcEq, hc⟩ := storeM_ofOption_bind_eq_some hc
     rw [Array.getElem?_eq_getElem c.isLt] at hkcEq
     obtain rfl := Option.some.inj hkcEq
-    obtain ⟨ordVs, st₁, hord, hc⟩ := storeM_bind_eq_some hc
+    obtain ⟨⟨ordVs, ordCtx⟩, st₁, hord, hc⟩ := storeM_bind_eq_some hc
     have hst₁ := checkKOrdFieldsM_inv hE₀ hkE₀ hka hst₀ hord
     obtain ⟨visTgt, st₂, htgt, hc⟩ := storeM_bind_eq_some hc
     have hst₂ := (checkTeleStore_eq_some hst₁
@@ -1568,9 +1580,8 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
       (fun _ _ _ _ _ h1 h2 => evalM_inv hE₀ hkE₀ hka h1 h2)
       (fun _ _ _ _ _ h1 h2 => convM_inv hE₀ hkE₀ hka h1 h2) htgt).1
     obtain ⟨_, hrAll⟩ := allMStore_eq_some hst₂
-      (hrecStepInv (kI.params.size + ((kI.ctors[s.val]'hs_ct)[c.val]).ordinary.size) ordVs
-        ((kI.ctors[s.val]'hs_ct)[c.val]).recursive) hc
-    refine ⟨ordVs, visTgt, st₀, st₁, st₂, hst₀, hord, htgt, fun r => ?_⟩
+      (hrecStepInv ordVs ordCtx ((kI.ctors[s.val]'hs_ct)[c.val]).recursive) hc
+    refine ⟨ordVs, ordCtx, visTgt, st₀, st₁, st₂, hst₀, hord, htgt, fun r => ?_⟩
     obtain ⟨sr₁, _, hsr₁, _, hr⟩ := hrAll r.val r.isLt
     obtain ⟨krf, hkrfEq, hr⟩ := storeM_ofOption_bind_eq_some hr
     rw [Array.getElem?_eq_getElem r.isLt] at hkrfEq
@@ -1586,18 +1597,19 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
         rw [hnone] at hidx1; cases hidx1
       rw [Array.getElem?_eq_getElem hs₁lt] at hidx1
       obtain rfl := Option.some.inj hidx1
-      obtain ⟨rfVs, sr₂, hrfT, hr⟩ := storeM_bind_eq_some hr
+      obtain ⟨⟨rfVs, rfCtx⟩, sr₂, hrfT, hr⟩ := storeM_bind_eq_some hr
       obtain ⟨visRf, sr₃, hrfI, _⟩ := storeM_bind_eq_some hr
-      exact ⟨⟨s₁, hs₁lt⟩, rfVs, visRf, sr₁, sr₂, sr₃, hsr₁, ht, hrfT, hrfI⟩
+      exact ⟨⟨s₁, hs₁lt⟩, rfVs, rfCtx, visRf, sr₁, sr₂, sr₃, hsr₁, ht, hrfT, hrfI⟩
   obtain ⟨ordVsOf, hc1⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hctorSpec s)
-  obtain ⟨visTgtOf, hc2⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hc1 s)
+  obtain ⟨ordCtxOf, hc1b⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hc1 s)
+  obtain ⟨visTgtOf, hc2⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hc1b s)
   obtain ⟨st0Of, hc3⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hc2 s)
   obtain ⟨st1Of, hc4⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hc3 s)
   obtain ⟨st2Of, hctorSpec'⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hc4 s)
   obtain ⟨targetOf, hrecSpec⟩ := Classical.axiomOfChoice fun s =>
     Classical.axiomOfChoice fun c =>
       Classical.axiomOfChoice fun r => (hctorSpec' s c).2.2.2 r
-  clear hctorSpec hc1 hc2 hc3 hc4
+  clear hctorSpec hc1 hc1b hc2 hc3 hc4
   let ι : IndSig := {
     nlevels := kI.nlevels
     nparams := kI.params.size
@@ -1626,7 +1638,7 @@ theorem checkOrdinaryInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel : N
     checkOrdinaryCtor_sound (ι := ι) (s := s)
       (kc := (kI.ctors[s.val]'(by have := s.isLt; dsimp [ι] at this; omega))[c.val])
       (targetOf := targetOf s c) hE₀ hkE₀ hka rfl rfl rfl hrlI (hctorSpec' s c).1
-      hΓpOk_s hΓpOk_v hcv_p hρ_p hΔidxDen hΔidxWF (hctorSpec' s c).2.1 (hctorSpec' s c).2.2.1 (hrecSpec s c)
+      hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hΔidxDen hΔidxWF (hctorSpec' s c).2.1 (hctorSpec' s c).2.2.1 (hrecSpec s c)
   obtain ⟨ctors, hctors⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hctorBuild s)
   clear h hidxAll hctorAll hctorSpec' hrecSpec hctorBuild hidxSpec hps hΓpWF0 hrecStepInv hctorStepInv hsortStepInv
   let I : Inductive ζ₀ ι := {
@@ -2824,7 +2836,9 @@ private theorem checkGeneralCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : I
           ∀ q : Fin aux.containerSig.nparams,
             KExpr.Denotes (E₀.snoc (.«inductive» I_hdr1)) ι.nlevels ι.nparams
               (kaux.params[q.val]'(hps.symm ▸ q.isLt)) (aux.params q)))
+    {psCtx ordCtx : VCtx}
     (hΓpOk_s : E₀[I_hdr1.params] ⊢ ok) (hΓpOk_v : E₀[Γp_v] ⊢ ok)
+    (hctx_p : VCtxRep E₀ Γp_v psCtx)
     (hcv_p : CtxConv E₀ I_hdr1.params Γp_v)
     (hρ_p : EnvRep E₀ Γp_v (VEnv.mk (FLevel.params ι.nlevels) psVs) RawLevel.param Subst.id)
     (hΔidxDen : ∀ s' : Fin ι.nsorts,
@@ -2834,19 +2848,19 @@ private theorem checkGeneralCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : I
     (hnf : kc.ordinary.size = (ι.ctors s c).nfields)
     (hnr : kc.recursive.size = (ι.ctors s c).nrecFields)
     {st₀ st₁ st₂ : Store} (hst₀ : StoreInv E₀ ι.nlevels st₀)
-    (hord : checkKOrdFieldsM kE₀ ka kI fuel true psVs kc.ordinary st₀ = some (ordVs, st₁))
+    (hord : checkKOrdFieldsM kE₀ ka kI fuel true psVs psCtx kc.ordinary st₀ = some ((ordVs, ordCtx), st₁))
     (htgt : checkTeleStore
-      (inferM kE₀ ka ι.nlevels fuel (ι.nparams + (ι.ctors s c).nfields) · (VEnv.mk (FLevel.params ι.nlevels) ordVs))
+      (inferM kE₀ ka ι.nlevels fuel ordCtx · (VEnv.mk (FLevel.params ι.nlevels) ordVs))
       (evalM kE₀ ka ι.nlevels fuel · (VEnv.mk (FLevel.params ι.nlevels) ordVs))
       (evalM kE₀ ka ι.nlevels fuel)
-      (convM kE₀ ka ι.nlevels fuel (ι.nparams + (ι.ctors s c).nfields))
+      (convM kE₀ ka ι.nlevels fuel ordCtx)
       (FLevel.params ι.nlevels) psVs (kI.indices[s.val]'(hHdr.indicesSize.symm ▸ s.isLt)) kc.targetIndices st₁ = some (visTgt, st₂))
     (hrecs : ∀ r : Fin (ι.ctors s c).nrecFields,
       let krf := kc.recursive[r.val]'(hnr.symm ▸ r.isLt)
       krf.tele.size = (ι.ctors s c).recursiveArity r ∧
       krf.target = IndSig.sortIdxToSum ((ι.ctors s c).recursiveTarget r) ∧
-      (∃ rfVs sr₁ sr₂, StoreInv E₀ ι.nlevels sr₁ ∧
-        checkKTeleTypesM kE₀ ka ι.nlevels fuel (ι.nparams + (ι.ctors s c).nfields) (some kI.level) ordVs krf.tele sr₁ = some (rfVs, sr₂)) ∧
+      (∃ rfVs rfCtx sr₁ sr₂, StoreInv E₀ ι.nlevels sr₁ ∧
+        checkKTeleTypesM kE₀ ka ι.nlevels fuel (some kI.level) ordVs ordCtx krf.tele sr₁ = some ((rfVs, rfCtx), sr₂)) ∧
       krf.indices.all (·.noSelfCtorRecr kE₀.size) = true ∧
       ∃ (tLs : Array FLevel) (tPs tIdxTele : Array KExpr),
         getTargetIndexSpec kE₀ kI (IndSig.sortIdxToSum ((ι.ctors s c).recursiveTarget r))
@@ -2888,8 +2902,8 @@ private theorem checkGeneralCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : I
   intro E'
   have hnp : kI.params.size = ι.nparams := by have := hHdr.params.size; omega
   obtain ⟨rlI, hrlI, hrlIEq⟩ := hHdr.level
-  obtain ⟨hst₁, fds0, Δord_s0, Δord_v0, hfdsDen0, hordEq0, hfdsWF0, _, hΔordOk_s0, hΔordOk_v0, hcv_ord0, hρ_ord0⟩ :=
-    checkKOrdFieldsM_sound (ι := ι) hE₀ hkE₀ hka hHdr.nlevelsEq hnp hst₀ hrlI hΓpOk_s hΓpOk_v hcv_p hρ_p hord
+  obtain ⟨hst₁, fds0, Δord_s0, Δord_v0, hfdsDen0, hordEq0, hfdsWF0, _, hΔordOk_s0, hΔordOk_v0, hctx_ord0, hcv_ord0, hρ_ord0⟩ :=
+    checkKOrdFieldsM_sound (ι := ι) hE₀ hkE₀ hka hHdr.nlevelsEq hnp hst₀ hrlI hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hord
   let fds : (f : Fin (ι.ctors s c).nfields) → Field ζ₀ ι f.val := fun f => fds0 (f.cast hnf.symm)
   let Δord_s : Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + (ι.ctors s c).nfields) := Δord_s0.castEnd (by rw [hnf])
   have hordEq : ∀ f : Fin (ι.ctors s c).nfields,
@@ -2911,6 +2925,12 @@ private theorem checkGeneralCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : I
         E₀[Γp_v ++ Δord_v0] ⊢ ok → E₀[Γp_v ++ Δord_v0.castEnd hm] ⊢ ok := by
       intro m hm h0; subst hm; exact h0
     exact hcast (by rw [hnf]) hΔordOk_v0
+  have hctx_ord : VCtxRep E₀ (Γp_v ++ Δord_v0.castEnd (by rw [hnf])) ordCtx := by
+    have hcast : ∀ {m : Nat} (hm : ι.nparams + kc.ordinary.size = m),
+        VCtxRep E₀ (Γp_v ++ Δord_v0) ordCtx →
+        VCtxRep E₀ (Γp_v ++ Δord_v0.castEnd hm) ordCtx := by
+      intro m hm h0; subst hm; exact h0
+    exact hcast (by rw [hnf]) hctx_ord0
   have hcv_ord : CtxConv E₀ (I_hdr1.params ++ Δord_s) (Γp_v ++ Δord_v0.castEnd (by rw [hnf])) := by
     have hcast : ∀ {m : Nat} (hm : ι.nparams + kc.ordinary.size = m),
         CtxConv E₀ (I_hdr1.params ++ Δord_s0) (Γp_v ++ Δord_v0) →
@@ -2928,7 +2948,7 @@ private theorem checkGeneralCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : I
   have hσp_ord := subst_params_wf (Γ := Γp_v) (Δ := Δord_v0.castEnd (by rw [hnf])) hΔordOk_v
   have hidxWF_v := (teleWF_transport_ctxConv hcv_p (hΔidxWF s)).2
   obtain ⟨_, htgtSz, tgtIs, htgtDen, htgtTy⟩ :=
-    checkKIdxArgs_sound hE₀ hkE₀ hka hst₁ hΔordOk_v hcv_ord hρ_ord (Nat.le_add_right _ _)
+    checkKIdxArgs_sound hE₀ hkE₀ hka hst₁ hΔordOk_v hctx_ord hcv_ord hρ_ord (Nat.le_add_right _ _)
       hρp_ord hσp_ord hidxWF_v (hΔidxDen s) htgt
   have hfdsDen : ∀ f : Fin (ι.ctors s c).nfields,
       KField.Denotes E₀ (kc.ordinary[f.val]'(hnf.symm ▸ f.isLt)) (fds f) :=
@@ -2960,9 +2980,9 @@ private theorem checkGeneralCtor_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : I
               (E'.allIndexType .here Level.param ((ι.ctors s c).recursiveTarget r)
                 (fun p => .var ⟨p.val, by omega⟩) rf.indices i)) := by
     intro r
-    obtain ⟨har, htgtEq, ⟨rfVs, sr₁, sr₂, hsr₁, hrfT⟩, hnsI, tLs, tPs, tIdxTele, hspecI, hchkI⟩ := hrecs r
-    obtain ⟨_, Δrf_s0, _, hΔrfDen0, hΔrfWF0, hΔrfOk_s0, _, _, _⟩ :=
-      checkKTeleTypesM_sound hE₀ hkE₀ hka hsr₁ hΔordOk_s hΔordOk_v hcv_ord hρ_ord hrfT
+    obtain ⟨har, htgtEq, ⟨rfVs, rfCtx, sr₁, sr₂, hsr₁, hrfT⟩, hnsI, tLs, tPs, tIdxTele, hspecI, hchkI⟩ := hrecs r
+    obtain ⟨_, Δrf_s0, _, hΔrfDen0, hΔrfWF0, hΔrfOk_s0, _, _, _, _⟩ :=
+      checkKTeleTypesM_sound hE₀ hkE₀ hka hsr₁ hΔordOk_s hΔordOk_v hctx_ord hcv_ord hρ_ord hrfT
     let Δrf_s : Ctx ζ₀ ι.nlevels (ι.nparams + (ι.ctors s c).nfields)
         (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity r) :=
       Δrf_s0.castEnd (by rw [har])
@@ -3286,48 +3306,47 @@ private theorem unpackAuxSort_check {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
 
 /-- Unpack one primary constructor entry from `checkGeneralInductive`. -/
 private theorem unpackGeneralCtor_check {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : KEnv} {ka : KAccel} {fuel : Nat} {kI : KInductive}
-    {psVs : List Val} {idxTeleS : Array KExpr} {kc : KCtor} {st₀ st_end : Store}
+    {psVs : List Val} {psCtx : VCtx} {idxTeleS : Array KExpr} {kc : KCtor} {st₀ st_end : Store}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀) (hst₀ : StoreInv E₀ kI.nlevels st₀)
     (hc : (do
-        let ordVs ← checkKOrdFieldsM kE₀ ka kI fuel true psVs kc.ordinary
+        let (ordVs, ordCtx) ← checkKOrdFieldsM kE₀ ka kI fuel true psVs psCtx kc.ordinary
         let nfields := kc.ordinary.size
-        let ordDepth := kI.params.size + nfields
         let ordTele := kc.ordinary.map KField.type
         let _ ← checkTeleStore
-          (inferM kE₀ ka kI.nlevels fuel ordDepth · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
+          (inferM kE₀ ka kI.nlevels fuel ordCtx · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
           (evalM kE₀ ka kI.nlevels fuel · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
           (evalM kE₀ ka kI.nlevels fuel)
-          (convM kE₀ ka kI.nlevels fuel ordDepth)
+          (convM kE₀ ka kI.nlevels fuel ordCtx)
           (FLevel.params kI.nlevels) psVs idxTeleS kc.targetIndices
         allMStore kc.recursive.size fun r => do
           let krf ← StoreM.ofOption kc.recursive[r]?
-          let _ ← checkKTeleTypesM kE₀ ka kI.nlevels fuel ordDepth (some kI.level) ordVs krf.tele
+          let _ ← checkKTeleTypesM kE₀ ka kI.nlevels fuel (some kI.level) ordVs ordCtx krf.tele
           StoreM.guard (krf.indices.all (·.noSelfCtorRecr kE₀.size))
           let (tLs, tPs, tIdxTele) ← StoreM.ofOption (getTargetIndexSpec kE₀ kI krf.target (nfields + krf.tele.size))
           StoreM.guard (noRecCheckTeleArgs kE₀ kI kI.nlevels fuel (kI.params ++ ordTele ++ krf.tele) tLs tPs tIdxTele krf.indices)
           pure ()) st₀ = some ((), st_end)) :
     StoreInv E₀ kI.nlevels st_end ∧
-    ∃ (ordVs : List Val) (visTgt : Array Val) (st₁ st₂ : Store),
+    ∃ (ordVs : List Val) (ordCtx : VCtx) (visTgt : Array Val) (st₁ st₂ : Store),
       StoreInv E₀ kI.nlevels st₁ ∧
-      checkKOrdFieldsM kE₀ ka kI fuel true psVs kc.ordinary st₀ = some (ordVs, st₁) ∧
+      checkKOrdFieldsM kE₀ ka kI fuel true psVs psCtx kc.ordinary st₀ = some ((ordVs, ordCtx), st₁) ∧
       checkTeleStore
-        (inferM kE₀ ka kI.nlevels fuel (kI.params.size + kc.ordinary.size) · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
+        (inferM kE₀ ka kI.nlevels fuel ordCtx · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
         (evalM kE₀ ka kI.nlevels fuel · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
         (evalM kE₀ ka kI.nlevels fuel)
-        (convM kE₀ ka kI.nlevels fuel (kI.params.size + kc.ordinary.size))
+        (convM kE₀ ka kI.nlevels fuel ordCtx)
         (FLevel.params kI.nlevels) psVs idxTeleS kc.targetIndices st₁ = some (visTgt, st₂) ∧
       ∀ r : Fin kc.recursive.size,
         let krf := kc.recursive[r.val]
         ∃ (tgtFin : Sum (Fin kI.indices.size) (Fin kI.auxSorts.size)),
-          (∃ rfVs sr₁ sr₂, StoreInv E₀ kI.nlevels sr₁ ∧
-            checkKTeleTypesM kE₀ ka kI.nlevels fuel (kI.params.size + kc.ordinary.size) (some kI.level) ordVs krf.tele sr₁ = some (rfVs, sr₂)) ∧
+          (∃ rfVs rfCtx sr₁ sr₂, StoreInv E₀ kI.nlevels sr₁ ∧
+            checkKTeleTypesM kE₀ ka kI.nlevels fuel (some kI.level) ordVs ordCtx krf.tele sr₁ = some ((rfVs, rfCtx), sr₂)) ∧
           krf.indices.all (·.noSelfCtorRecr kE₀.size) = true ∧
           (match tgtFin with | .inl s => krf.target = .inl s.val | .inr a => krf.target = .inr a.val) ∧
           ∃ (tLs : Array FLevel) (tPs tIdxTele : Array KExpr),
             getTargetIndexSpec kE₀ kI krf.target (kc.ordinary.size + krf.tele.size) = some (tLs, tPs, tIdxTele) ∧
             noRecCheckTeleArgs kE₀ kI kI.nlevels fuel
               (kI.params ++ kc.ordinary.map KField.type ++ krf.tele) tLs tPs tIdxTele krf.indices = true := by
-  obtain ⟨ordVs, st₁, hord, hc⟩ := storeM_bind_eq_some hc
+  obtain ⟨⟨ordVs, ordCtx⟩, st₁, hord, hc⟩ := storeM_bind_eq_some hc
   have hst₁ := checkKOrdFieldsM_inv hE₀ hkE₀ hka hst₀ hord
   dsimp only at hc
   obtain ⟨visTgt, st₂, htgt, hc⟩ := storeM_bind_eq_some hc
@@ -3338,83 +3357,166 @@ private theorem unpackGeneralCtor_check {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀
     (fun _ _ _ _ _ hs h1 => convM_inv hE₀ hkE₀ hka hs h1) htgt).1
   obtain ⟨hst_end, hrecAll⟩ := allMStore_eq_some hst₂ (fun r sA sB _ hsA hr => by
     obtain ⟨krf, _, hr⟩ := storeM_ofOption_bind_eq_some hr
-    obtain ⟨_, sC, hrfT, hr⟩ := storeM_bind_eq_some hr
+    obtain ⟨⟨_, _⟩, sC, hrfT, hr⟩ := storeM_bind_eq_some hr
     obtain ⟨_, hr⟩ := storeM_guard_bind_eq_some hr
     obtain ⟨_, _, hr⟩ := storeM_ofOption_bind_eq_some hr
     obtain ⟨_, hr⟩ := storeM_guard_bind_eq_some hr
     obtain ⟨_, rfl⟩ := storeM_pure_eq_some hr
     exact checkKTeleTypesM_inv hE₀ hkE₀ hka hsA hrfT) hc
-  refine ⟨hst_end, ordVs, visTgt, st₁, st₂, hst₁, hord, htgt, fun r => ?_⟩
+  refine ⟨hst_end, ordVs, ordCtx, visTgt, st₁, st₂, hst₁, hord, htgt, fun r => ?_⟩
   obtain ⟨sr₁, _, hsr₁, _, hr⟩ := hrecAll r.val r.isLt
   obtain ⟨krf, hkrf, hr⟩ := storeM_ofOption_bind_eq_some hr
   rw [Array.getElem?_eq_getElem r.isLt, Option.some.injEq] at hkrf; subst hkrf
-  obtain ⟨rfVs, sr₂, hrfT, hr⟩ := storeM_bind_eq_some hr
+  obtain ⟨⟨rfVs, rfCtx⟩, sr₂, hrfT, hr⟩ := storeM_bind_eq_some hr
   obtain ⟨hnsI, hr⟩ := storeM_guard_bind_eq_some hr
   obtain ⟨⟨tLs, tPs, tIdxTele⟩, hspecI, hr⟩ := storeM_ofOption_bind_eq_some hr
   obtain ⟨tgtFin, htgtFin⟩ := getTargetIndexSpec_valid hspecI
   obtain ⟨hchkI, _⟩ := storeM_guard_bind_eq_some hr
-  exact ⟨tgtFin, ⟨rfVs, sr₁, sr₂, hsr₁, hrfT⟩, hnsI, htgtFin, tLs, tPs, tIdxTele, hspecI, hchkI⟩
+  exact ⟨tgtFin, ⟨rfVs, rfCtx, sr₁, sr₂, hsr₁, hrfT⟩, hnsI, htgtFin, tLs, tPs, tIdxTele, hspecI, hchkI⟩
 
-private theorem attach_all_noProj (xs : Array KExpr)
-    (h : xs.attach.all (fun ⟨e, _⟩ => e.noProj) = true) (i : Nat) (hi : i < xs.size) :
-    (xs[i]'hi).noProj = true := by
-  have hall := Array.all_eq_true.mp h i (by simp [hi])
-  simpa using hall
+private theorem noSelfCtorRecrArr_get' {selfPos : Nat} {xs : Array KExpr}
+    (h : KExpr.noSelfCtorRecrArr selfPos xs = true) (i : Nat) (hi : i < xs.size) :
+    xs[i].noSelfCtorRecr selfPos = true := by
+  unfold KExpr.noSelfCtorRecrArr at h
+  have hmem : xs[i] ∈ xs.toList := Array.mem_toList_iff.mpr (Array.getElem_mem hi)
+  generalize xs.toList = l at h hmem
+  induction l with
+  | nil => cases hmem
+  | cons y ys ih =>
+    simp only [KExpr.noSelfCtorRecrList, Bool.and_eq_true] at h
+    rcases List.mem_cons.mp hmem with rfl | hmem'
+    · exact h.1
+    · exact ih h.2 hmem'
 
-private theorem kexpr_denotes_changeEnv {ζ : Sigs} {E₁ E₂ : Env ζ} {ℓ k : Nat} {ke : KExpr} {e : Expr ζ ℓ k}
-    (hnp : ke.noProj = true) (h : KExpr.Denotes E₁ ℓ k ke e) : KExpr.Denotes E₂ ℓ k ke e := by
+private theorem lookup_snoc_ne_self {ζ₀ : Sigs} {ι : IndSig} {pos : Nat} {sig : Sig}
+    {η : Head (ζ₀.snoc (.inductive ι)) sig}
+    (hlu : (ζ₀.snoc (.inductive ι)).lookup pos = some ⟨sig, η⟩) (hne : pos ≠ ζ₀.length) :
+    ∃ η₀ : Head ζ₀ sig, η = .there η₀ ∧ ζ₀.lookup pos = some ⟨sig, η₀⟩ := by
+  unfold Sigs.lookup at hlu
+  split at hlu
+  · rename_i heq; exact absurd heq hne
+  · cases hlu' : ζ₀.lookup pos with
+    | none => rw [hlu'] at hlu; cases hlu
+    | some p =>
+      rcases p with ⟨sig', η₀⟩
+      rw [hlu'] at hlu
+      simp only [Option.map_some, Option.some.injEq, Sigma.mk.injEq] at hlu
+      obtain ⟨rfl, hη⟩ := hlu
+      cases eq_of_heq hη
+      exact ⟨η₀, rfl, rfl⟩
+
+private theorem khead_denotes_changeSnoc {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig}
+    {I₁ I₂ : Inductive ζ₀ ι} {ℓ : Nat} {kh : KHead} {H : HeadSpec (ζ₀.snoc (.inductive ι)) ℓ}
+    (hne : kh.pos ≠ ζ₀.length)
+    (h : KHead.Denotes (E₀.snoc (.inductive I₁)) ℓ kh H) :
+    KHead.Denotes (E₀.snoc (.inductive I₂)) ℓ kh H := by
+  cases h with
+  | @ind pos s ι' η fls rls hs hlu hls hdls =>
+    obtain ⟨η₀, rfl, hlu₀⟩ := lookup_snoc_ne_self hlu hne
+    have hd₀ : KHead.Denotes E₀ ℓ (.ind pos s fls) (indHeadSpec E₀ η₀ ⟨s, hs⟩ fun j => ⟦rls j⟧) :=
+      .ind hs hlu₀ hls hdls
+    have h1 := hd₀.map (E₂ := E₀.snoc (.inductive I₁)) (.step .refl)
+    have heq := (KHead.Denotes.ind hs hlu hls hdls).unique h1
+    rw [heq]
+    exact hd₀.map (E₂ := E₀.snoc (.inductive I₂)) (.step .refl)
+  | @ctor pos s c ι' η fls rls hs hc hlu hls hdls =>
+    obtain ⟨η₀, rfl, hlu₀⟩ := lookup_snoc_ne_self hlu hne
+    have hd₀ : KHead.Denotes E₀ ℓ (.ctor pos s c fls)
+        (canonCtorHeadSpec E₀ η₀ ⟨s, hs⟩ ⟨c, hc⟩ fun j => ⟦rls j⟧) :=
+      .ctor hs hc hlu₀ hls hdls
+    have h1 := hd₀.map (E₂ := E₀.snoc (.inductive I₁)) (.step .refl)
+    have heq := (KHead.Denotes.ctor hs hc hlu hls hdls).unique h1
+    rw [heq]
+    exact hd₀.map (E₂ := E₀.snoc (.inductive I₂)) (.step .refl)
+  | @recr pos sNat ι' η s fls fl rls rl hlu hs hls hdls hdl =>
+    obtain ⟨η₀, rfl, hlu₀⟩ := lookup_snoc_ne_self hlu hne
+    have hd₀ : KHead.Denotes E₀ ℓ (.recr pos sNat fls fl)
+        (recrHeadSpec E₀ η₀ s (fun j => ⟦rls j⟧) ⟦rl⟧) :=
+      .recr hlu₀ hs hls hdls hdl
+    have h1 := hd₀.map (E₂ := E₀.snoc (.inductive I₁)) (.step .refl)
+    have heq := (KHead.Denotes.recr hlu hs hls hdls hdl).unique h1
+    rw [heq]
+    exact hd₀.map (E₂ := E₀.snoc (.inductive I₂)) (.step .refl)
+  | @quot pos η kind fls rls H hlu hls hdls hH =>
+    obtain ⟨η₀, rfl, hlu₀⟩ := lookup_snoc_ne_self hlu hne
+    cases hq₀ : quotHeadSpec E₀ η₀ kind (rls.map Quotient.mk') with
+    | none =>
+      cases kind <;> cases rls with
+      | nil => simp [quotHeadSpec] at hH
+      | cons _ r1 => cases r1 with
+        | nil => simp [quotHeadSpec] at hq₀ hH
+        | cons _ r2 => cases r2 <;> simp [quotHeadSpec] at hq₀ hH
+    | some H₀ =>
+      have hd₀ : KHead.Denotes E₀ ℓ (.quot pos kind fls) H₀ :=
+        .quot hlu₀ hls hdls hq₀
+      have h1 := hd₀.map (E₂ := E₀.snoc (.inductive I₁)) (.step .refl)
+      have heq := (KHead.Denotes.quot hlu hls hdls hH).unique h1
+      rw [heq]
+      exact hd₀.map (E₂ := E₀.snoc (.inductive I₂)) (.step .refl)
+
+private theorem kexpr_denotes_changeEnv {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig}
+    {I₁ I₂ : Inductive ζ₀ ι} {ℓ k : Nat} {ke : KExpr} {e : Expr (ζ₀.snoc (.inductive ι)) ℓ k}
+    (hns : ke.noSelfCtorRecr ζ₀.length = true)
+    (h : KExpr.Denotes (E₀.snoc (.inductive I₁)) ℓ k ke e) :
+    KExpr.Denotes (E₀.snoc (.inductive I₂)) ℓ k ke e := by
   induction h with
   | bvar h => exact .bvar h
   | sort hl => exact .sort hl
   | const hlu hsz hls => exact .const hlu hsz hls
+  | head hkh =>
+    simp only [KExpr.noSelfCtorRecr, bne_iff_ne] at hns
+    exact .head (khead_denotes_changeSnoc hns hkh)
   | ind hs hlu hls hdls hps _ his _ ihp ihi =>
-    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
-    exact .ind hs hlu hls hdls hps (fun p => ihp p (attach_all_noProj _ hnp.1 p.val (hps.symm ▸ p.isLt)))
-      his (fun i => ihi i (attach_all_noProj _ hnp.2 i.val (his.symm ▸ i.isLt)))
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
+    exact .ind hs hlu hls hdls hps (fun p => ihp p (noSelfCtorRecrArr_get' hns.1 p.val (hps.symm ▸ p.isLt)))
+      his (fun i => ihi i (noSelfCtorRecrArr_get' hns.2 i.val (his.symm ▸ i.isLt)))
   | ctor hs hc hlu hls hdls hps _ hfds _ hrec _ ihp ihf ihr =>
-    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
-    exact .ctor hs hc hlu hls hdls hps (fun p => ihp p (attach_all_noProj _ hnp.1.1 p.val (hps.symm ▸ p.isLt)))
-      hfds (fun f => ihf f (attach_all_noProj _ hnp.1.2 f.val (hfds.symm ▸ f.isLt)))
-      hrec (fun r => ihr r (attach_all_noProj _ hnp.2 r.val (hrec.symm ▸ r.isLt)))
-  | @recr _ _ _ ι _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hlu hs hls hdls hdl hps _ hms _ hmins _ his _ _ ihp ihm ihmin ihi ihj =>
-    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
-    exact .recr hlu hs hls hdls hdl hps (fun p => ihp p (attach_all_noProj _ hnp.1.1.1.1 p.val (hps.symm ▸ p.isLt)))
-      hms (fun m => ihm m (attach_all_noProj _ hnp.1.1.1.2 (ι.motiveIdx m) (hms.symm ▸ ι.motiveIdx_lt m)))
-      hmins (fun t c => ihmin t c (attach_all_noProj _ hnp.1.1.2 (ι.minorIdx t c) (hmins.symm ▸ ι.minorIdx_lt t c)))
-      his (fun i => ihi i (attach_all_noProj _ hnp.1.2 i.val (his.symm ▸ i.isLt)))
-      (ihj hnp.2)
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
+    exact .ctor hs hc hlu hls hdls hps (fun p => ihp p (noSelfCtorRecrArr_get' hns.1.1.2 p.val (hps.symm ▸ p.isLt)))
+      hfds (fun f => ihf f (noSelfCtorRecrArr_get' hns.1.2 f.val (hfds.symm ▸ f.isLt)))
+      hrec (fun r => ihr r (noSelfCtorRecrArr_get' hns.2 r.val (hrec.symm ▸ r.isLt)))
+  | @recr _ _ _ ι' _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hlu hs hls hdls hdl hps _ hms _ hmins _ his _ _ ihp ihm ihmin ihi ihj =>
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
+    exact .recr hlu hs hls hdls hdl hps (fun p => ihp p (noSelfCtorRecrArr_get' hns.1.1.1.1.2 p.val (hps.symm ▸ p.isLt)))
+      hms (fun m => ihm m (noSelfCtorRecrArr_get' hns.1.1.1.2 (ι'.motiveIdx m) (hms.symm ▸ ι'.motiveIdx_lt m)))
+      hmins (fun t c => ihmin t c (noSelfCtorRecrArr_get' hns.1.1.2 (ι'.minorIdx t c) (hmins.symm ▸ ι'.minorIdx_lt t c)))
+      his (fun i => ihi i (noSelfCtorRecrArr_get' hns.1.2 i.val (his.symm ▸ i.isLt)))
+      (ihj hns.2)
   | quot hlu hdl _ _ ihα ihr =>
-    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
-    exact .quot hlu hdl (ihα hnp.1) (ihr hnp.2)
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
+    exact .quot hlu hdl (ihα hns.1) (ihr hns.2)
   | quotMk hlu hdl _ _ _ ihα ihr iha =>
-    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
-    exact .quotMk hlu hdl (ihα hnp.1.1) (ihr hnp.1.2) (iha hnp.2)
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
+    exact .quotMk hlu hdl (ihα hns.1.1) (ihr hns.1.2) (iha hns.2)
   | quotLift hlu hdl₁ hdl₂ _ _ _ _ _ _ ihα ihr ihβ ihf ihh iha =>
-    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
-    exact .quotLift hlu hdl₁ hdl₂ (ihα hnp.1.1.1.1.1) (ihr hnp.1.1.1.1.2)
-      (ihβ hnp.1.1.1.2) (ihf hnp.1.1.2) (ihh hnp.1.2) (iha hnp.2)
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
+    exact .quotLift hlu hdl₁ hdl₂ (ihα hns.1.1.1.1.1) (ihr hns.1.1.1.1.2)
+      (ihβ hns.1.1.1.2) (ihf hns.1.1.2) (ihh hns.1.2) (iha hns.2)
   | quotInd hlu hdl _ _ _ _ _ ihα ihr ihβ ihf iha =>
-    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
-    exact .quotInd hlu hdl (ihα hnp.1.1.1.1) (ihr hnp.1.1.1.2) (ihβ hnp.1.1.2) (ihf hnp.1.2) (iha hnp.2)
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
+    exact .quotInd hlu hdl (ihα hns.1.1.1.1) (ihr hns.1.1.1.2) (ihβ hns.1.1.2) (ihf hns.1.2) (iha hns.2)
   | natLit hlu => exact .natLit hlu
   | strLit hN hL hC hON hOL => exact .strLit hN hL hC hON hOL
-  | proj => simp [KExpr.noProj] at hnp
+  | proj => simp [KExpr.noSelfCtorRecr] at hns
   | app _ _ ihf iha =>
-    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
-    exact .app (ihf hnp.1) (iha hnp.2)
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
+    exact .app (ihf hns.1) (iha hns.2)
   | lam _ _ iht ihb =>
-    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
-    exact .lam (iht hnp.1) (ihb hnp.2)
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
+    exact .lam (iht hns.1) (ihb hns.2)
   | forallE _ _ iht ihb =>
-    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
-    exact .forallE (iht hnp.1) (ihb hnp.2)
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
+    exact .forallE (iht hns.1) (ihb hns.2)
   | letE _ _ _ iht ihv ihb =>
-    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
-    exact .letE (iht hnp.1.1) (ihv hnp.1.2) (ihb hnp.2)
+    simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
+    exact .letE (iht hns.1.1) (ihv hns.1.2) (ihb hns.2)
 
-private theorem ktele_denotes_changeEnv {ζ : Sigs} {E₁ E₂ : Env ζ} {ℓ a b : Nat} {ks : Array KExpr} {Δ : Ctx ζ ℓ a b}
-    (hnp : ks.all KExpr.noProj = true) (h : KTele.Denotes E₁ ℓ a b ks Δ) : KTele.Denotes E₂ ℓ a b ks Δ :=
-  ⟨h.size, fun j hj => kexpr_denotes_changeEnv (Array.all_eq_true.mp hnp j (h.size.symm ▸ hj)) (h.entries j hj)⟩
+private theorem ktele_denotes_changeEnv {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig}
+    {I₁ I₂ : Inductive ζ₀ ι} {ℓ a b : Nat} {ks : Array KExpr} {Δ : Ctx (ζ₀.snoc (.inductive ι)) ℓ a b}
+    (hns : ks.all (KExpr.noSelfCtorRecr ζ₀.length) = true)
+    (h : KTele.Denotes (E₀.snoc (.inductive I₁)) ℓ a b ks Δ) :
+    KTele.Denotes (E₀.snoc (.inductive I₂)) ℓ a b ks Δ :=
+  ⟨h.size, fun j hj => kexpr_denotes_changeEnv (Array.all_eq_true.mp hns j (h.size.symm ▸ hj)) (h.entries j hj)⟩
 
 private theorem ctx_entry_castEnd_heq {ζ : Sigs} {ℓ a b b' p q : Nat}
     (hb : b = b') (hp : p = q) (Γ : Ctx ζ ℓ a b)
@@ -3450,14 +3552,14 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
   obtain ⟨hszIC, h⟩ := storeM_guard_bind_eq_some h
   have hszIC_eq : kI.indices.size = kI.ctors.size := beq_iff_eq.mp hszIC
   dsimp only at h
-  obtain ⟨psVs, st1, hps, h⟩ := storeM_bind_eq_some h
-  obtain ⟨hst1, Γp_syn, Γp_v, hΓpDen, hΓpWF0, hΓpOk_s, hΓpOk_v, hcv_p, hρ_p⟩ :=
+  obtain ⟨⟨psVs, psCtx⟩, st1, hps, h⟩ := storeM_bind_eq_some h
+  obtain ⟨hst1, Γp_syn, Γp_v, hΓpDen, hΓpWF0, hΓpOk_s, hΓpOk_v, hctx_p, hcv_p, hρ_p⟩ :=
     checkKTeleTypesM_zero_sound hE₀ hkE₀ hka (StoreInv.empty E₀ kI.nlevels) hps
   have hΓpWF : TeleWF E₀ (fun _ => True) .nil Γp_syn := hΓpWF0.mono fun _ => trivial
   obtain ⟨_, st2, hidxAllM, h⟩ := storeM_bind_eq_some h
   obtain ⟨hst2, hidxAll⟩ := allMStore_eq_some hst1 (fun s sA sB _ hsA hs => by
     obtain ⟨idxTele, _, hs⟩ := storeM_ofOption_bind_eq_some hs
-    obtain ⟨_, sC, hkt, hs⟩ := storeM_bind_eq_some hs
+    obtain ⟨⟨_, _⟩, sC, hkt, hs⟩ := storeM_bind_eq_some hs
     obtain ⟨_, rfl⟩ := storeM_pure_eq_some hs
     exact checkKTeleTypesM_inv hE₀ hkE₀ hka hsA hkt) hidxAllM
   have hidxSpec : ∀ s : Fin kI.indices.size,
@@ -3469,9 +3571,9 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
     obtain ⟨sA, _, hsA, _, hs⟩ := hidxAll s.val s.isLt
     obtain ⟨idxTele, hidxEq, hs⟩ := storeM_ofOption_bind_eq_some hs
     rw [Array.getElem?_eq_getElem s.isLt, Option.some.injEq] at hidxEq; subst hidxEq
-    obtain ⟨_, _, hi, _⟩ := storeM_bind_eq_some hs
-    obtain ⟨_, Δ, _, hΔden, hΔwf, _, _, _, _⟩ :=
-      checkKTeleTypesM_sound hE₀ hkE₀ hka hsA hΓpOk_s hΓpOk_v hcv_p hρ_p hi
+    obtain ⟨⟨_, _⟩, _, hi, _⟩ := storeM_bind_eq_some hs
+    obtain ⟨_, Δ, _, hΔden, hΔwf, _, _, _, _, _⟩ :=
+      checkKTeleTypesM_sound hE₀ hkE₀ hka hsA hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hi
     exact ⟨Δ, hΔden, hΔwf.mono fun _ => trivial⟩
   obtain ⟨Δidx, hΔidxSpec⟩ := Classical.axiomOfChoice hidxSpec
   have hΔidxDen := fun s => (hΔidxSpec s).1
@@ -3484,19 +3586,18 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
         let idxTeleS ← StoreM.ofOption kI.indices[s]?
         allMStore cs.size fun c => do
           let kc ← StoreM.ofOption cs[c]?
-          let ordVs ← checkKOrdFieldsM kE₀ ka kI fuel true psVs kc.ordinary
+          let (ordVs, ordCtx) ← checkKOrdFieldsM kE₀ ka kI fuel true psVs psCtx kc.ordinary
           let nfields := kc.ordinary.size
-          let ordDepth := kI.params.size + nfields
           let ordTele := kc.ordinary.map KField.type
           let _ ← checkTeleStore
-            (inferM kE₀ ka kI.nlevels fuel ordDepth · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
+            (inferM kE₀ ka kI.nlevels fuel ordCtx · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
             (evalM kE₀ ka kI.nlevels fuel · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
             (evalM kE₀ ka kI.nlevels fuel)
-            (convM kE₀ ka kI.nlevels fuel ordDepth)
+            (convM kE₀ ka kI.nlevels fuel ordCtx)
             (FLevel.params kI.nlevels) psVs idxTeleS kc.targetIndices
           allMStore kc.recursive.size fun r => do
             let krf ← StoreM.ofOption kc.recursive[r]?
-            let _ ← checkKTeleTypesM kE₀ ka kI.nlevels fuel ordDepth (some kI.level) ordVs krf.tele
+            let _ ← checkKTeleTypesM kE₀ ka kI.nlevels fuel (some kI.level) ordVs ordCtx krf.tele
             StoreM.guard (krf.indices.all (·.noSelfCtorRecr kE₀.size))
             let (tLs, tPs, tIdxTele) ← StoreM.ofOption (getTargetIndexSpec kE₀ kI krf.target (nfields + krf.tele.size))
             StoreM.guard (noRecCheckTeleArgs kE₀ kI kI.nlevels fuel (kI.params ++ ordTele ++ krf.tele) tLs tPs tIdxTele krf.indices)
@@ -3573,20 +3674,20 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
   have hctor1 : ∀ (s : Fin kI.indices.size) (c : Fin (kI.ctors[s.val]'(hszIC_eq ▸ s.isLt)).size),
       let kc := (kI.ctors[s.val]'(hszIC_eq ▸ s.isLt))[c.val]
       ∃ (sc₀ : Store), StoreInv E₀ kI.nlevels sc₀ ∧
-      ∃ (ordVs : List Val) (visTgt : Array Val) (sc₁ sc₂ : Store),
+      ∃ (ordVs : List Val) (ordCtx : VCtx) (visTgt : Array Val) (sc₁ sc₂ : Store),
         StoreInv E₀ kI.nlevels sc₁ ∧
-        checkKOrdFieldsM kE₀ ka kI fuel true psVs kc.ordinary sc₀ = some (ordVs, sc₁) ∧
+        checkKOrdFieldsM kE₀ ka kI fuel true psVs psCtx kc.ordinary sc₀ = some ((ordVs, ordCtx), sc₁) ∧
         checkTeleStore
-          (inferM kE₀ ka kI.nlevels fuel (kI.params.size + kc.ordinary.size) · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
+          (inferM kE₀ ka kI.nlevels fuel ordCtx · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
           (evalM kE₀ ka kI.nlevels fuel · (VEnv.mk (FLevel.params kI.nlevels) ordVs))
           (evalM kE₀ ka kI.nlevels fuel)
-          (convM kE₀ ka kI.nlevels fuel (kI.params.size + kc.ordinary.size))
+          (convM kE₀ ka kI.nlevels fuel ordCtx)
           (FLevel.params kI.nlevels) psVs kI.indices[s.val] kc.targetIndices sc₁ = some (visTgt, sc₂) ∧
         ∀ r : Fin kc.recursive.size,
           let krf := kc.recursive[r.val]
           ∃ (tgtFin : Sum (Fin kI.indices.size) (Fin kI.auxSorts.size)),
-            (∃ rfVs sr₁ sr₂, StoreInv E₀ kI.nlevels sr₁ ∧
-              checkKTeleTypesM kE₀ ka kI.nlevels fuel (kI.params.size + kc.ordinary.size) (some kI.level) ordVs krf.tele sr₁ = some (rfVs, sr₂)) ∧
+            (∃ rfVs rfCtx sr₁ sr₂, StoreInv E₀ kI.nlevels sr₁ ∧
+              checkKTeleTypesM kE₀ ka kI.nlevels fuel (some kI.level) ordVs ordCtx krf.tele sr₁ = some ((rfVs, rfCtx), sr₂)) ∧
             krf.indices.all (·.noSelfCtorRecr kE₀.size) = true ∧
             (match tgtFin with | .inl s => krf.target = .inl s.val | .inr a => krf.target = .inr a.val) ∧
             ∃ (tLs : Array FLevel) (tPs tIdxTele : Array KExpr),
@@ -3610,14 +3711,15 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
   clear hctorAll
   obtain ⟨sc0Of, hc1⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hctor1 s)
   obtain ⟨ordVsOf, hc2⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice fun c => (hc1 s c).2
-  obtain ⟨visTgtOf, hc3⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hc2 s)
+  obtain ⟨ordCtxOf, hc2b⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hc2 s)
+  obtain ⟨visTgtOf, hc3⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hc2b s)
   obtain ⟨sc1Of, hc4⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hc3 s)
   obtain ⟨sc2Of, hctorSpec⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hc4 s)
   have hsc0Inv : ∀ s c, StoreInv E₀ kI.nlevels (sc0Of s c) := fun s c => (hc1 s c).1
   obtain ⟨recTargetOf, hrecSpec⟩ := Classical.axiomOfChoice fun s =>
     Classical.axiomOfChoice fun c =>
       Classical.axiomOfChoice fun r => (hctorSpec s c).2.2.2 r
-  clear hctor1 hc1 hc2 hc3 hc4
+  clear hctor1 hc1 hc2 hc2b hc3 hc4
   -- Assemble `ι : IndSig`
   let ι : IndSig := {
     nlevels := kI.nlevels
@@ -3782,7 +3884,7 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
     obtain ⟨_, _, hpos, hlu, hden, hsort, _, hdls, hps, _, hnsP, _, _⟩ := haux6 a'
     exact ⟨auxKIa a', hpos, hlu, hden, hsort, ⟨auxHls a', fun k => ⟨auxRls a' k, hdls k, rfl⟩⟩,
       ⟨hps, fun q => kexpr_denotes_changeEnv
-        (KExpr.noSelfCtorRecr_implies_noProj (Array.all_eq_true.mp hnsP q.val (hps.symm ▸ q.isLt)))
+        (hkE₀.size ▸ Array.all_eq_true.mp hnsP q.val (hps.symm ▸ q.isLt))
         ((hauxParams a').2.1 q)⟩⟩
   -- Step B (M8): check all auxiliary constructors in `I_hdr1`
   have hauxCtorsBuild : ∀ (a : Fin ι.nnested) (c : Fin (ι.auxNctors a)),
@@ -3870,7 +3972,7 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
                   (fun p => .var ⟨p.val, by omega⟩) rf.indices i))) := by
     intro s c
     exact checkGeneralCtor_sound (I_hdr1 := I_hdr1) (s := s) (c := c)
-      hE₀ hkE₀ hka hHdr1 rfl hauxMeta1 hΓpOk_s hΓpOk_v hcv_p hρ_p hΔidxDen hΔidxWF rfl rfl
+      hE₀ hkE₀ hka hHdr1 rfl hauxMeta1 hΓpOk_s hΓpOk_v hctx_p hcv_p hρ_p hΔidxDen hΔidxWF rfl rfl
       (hsc0Inv s c) (hctorSpec s c).2.1 (hctorSpec s c).2.2.1
       (fun r => by
         obtain ⟨hrfT, hnsI, htgtFin, tLs, tPs, tIdxTele, hspecI, hchkI⟩ := hrecSpec s c r
@@ -3882,18 +3984,15 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
   obtain ⟨ctors, hctors⟩ := Classical.axiomOfChoice fun s => Classical.axiomOfChoice (hctorBuild s)
   -- Save lightweight `noProj` and aux metadata needed for `I` and `KInductive.Denotes`, then clear heavy terms
   have hrecNoProj : ∀ (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (r : Fin (ι.ctors s c).nrecFields),
-      (((kI.ctors[s.val]'(hszIC_eq ▸ s.isLt))[c.val]'c.isLt).recursive[r.val]'r.isLt).indices.all KExpr.noProj = true :=
-    fun s c r => by
-      rw [Array.all_eq_true]
-      intro i hi
-      exact KExpr.noSelfCtorRecr_implies_noProj (Array.all_eq_true.mp (hrecSpec s c r).2.1 i hi)
+      (((kI.ctors[s.val]'(hszIC_eq ▸ s.isLt))[c.val]'c.isLt).recursive[r.val]'r.isLt).indices.all (KExpr.noSelfCtorRecr ζ₀.length) = true :=
+    fun s c r => hkE₀.size ▸ (hrecSpec s c r).2.1
   have hauxLight : ∀ a : Fin ι.nnested,
       ζ₀.lookup (kI.auxSorts[a.val]'a.isLt).containerPos = some ⟨.inductive (auxSig a), auxHead a⟩ ∧
       (kI.auxSorts[a.val]'a.isLt).sort = (auxSort a).val ∧
       (kI.auxSorts[a.val]'a.isLt).nindices = (auxSig a).nindices (auxSort a) ∧
       (∀ k : Fin (auxSig a).nlevels, FLevel.Denotes ((kI.auxSorts[a.val]'a.isLt).levels[k.val]'((auxHls a).symm ▸ k.isLt)) (auxRls a k)) ∧
       (kI.auxSorts[a.val]'a.isLt).params.size = (auxSig a).nparams ∧
-      (kI.auxSorts[a.val]'a.isLt).params.all KExpr.noProj = true ∧
+      (kI.auxSorts[a.val]'a.isLt).params.all (KExpr.noSelfCtorRecr ζ₀.length) = true ∧
       (0 < (kI.auxSorts[a.val]'a.isLt).ctors.size →
         (⟦rlI⟧ : Level ι.nlevels) ≤ Level.imax (⟦rlI⟧ : Level ι.nlevels) ((E₀.get (auxHead a)).block.level{fun k => ⟦auxRls a k⟧})) ∧
       ∀ c : Fin (ι.auxNctors a),
@@ -3905,24 +4004,20 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
           kac.ihTarget[f.val]'(by have := auxSzTgt a c; have := f.isLt; dsimp only [kac, ι] at *; omega) =
           IndSig.sortIdxToSum ((ι.auxCtors a c).ihTarget f)) ∧
         (∀ f : Fin (ι.auxCtors a c).nIhs,
-          (kac.ihTele[f.val]'((auxSzTele a c).symm ▸ f.isLt)).all KExpr.noProj = true) ∧
+          (kac.ihTele[f.val]'((auxSzTele a c).symm ▸ f.isLt)).all (KExpr.noSelfCtorRecr ζ₀.length) = true) ∧
         (∀ f : Fin (ι.auxCtors a c).nIhs,
-          (kac.ihIndices[f.val]'((auxSzIdx a c).symm ▸ f.isLt)).all KExpr.noProj = true) := fun a => by
+          (kac.ihIndices[f.val]'((auxSzIdx a c).symm ▸ f.isLt)).all (KExpr.noSelfCtorRecr ζ₀.length) = true) := fun a => by
     obtain ⟨_, _, _, hlu, _, hsort, hni, hdls, hps, hrel, hnsP, _, _⟩ := haux6 a
-    refine ⟨hlu, hsort, hni, hdls, hps, ?_, hrel, fun c =>
+    refine ⟨hlu, hsort, hni, hdls, hps, hkE₀.size ▸ hnsP, hrel, fun c =>
       ⟨auxCtorNf a c, auxCtorNr a c, fun f => by
         obtain ⟨_, _, _, _, _, _, h1, _⟩ := hauxIh0 a c f
         cases htf : auxIhTargetOf a c f <;> simpa [htf, ι, IndSig.sortIdxToSum] using h1,
        fun f => by
         obtain ⟨_, _, _, _, _, _, _, hnsT, _⟩ := hauxIh0 a c f
-        rw [Array.all_eq_true]; intro i hi
-        exact KExpr.noSelfCtorRecr_implies_noProj (Array.all_eq_true.mp hnsT i hi),
+        exact hkE₀.size ▸ hnsT,
        fun f => by
         obtain ⟨_, _, _, _, _, _, _, _, _, hnsI, _⟩ := hauxIh0 a c f
-        rw [Array.all_eq_true]; intro i hi
-        exact KExpr.noSelfCtorRecr_implies_noProj (Array.all_eq_true.mp hnsI i hi)⟩⟩
-    · rw [Array.all_eq_true]; intro i hi
-      exact KExpr.noSelfCtorRecr_implies_noProj (Array.all_eq_true.mp hnsP i hi)
+        exact hkE₀.size ▸ hnsI⟩⟩
   clear haux6 hauxCtor0 hauxIh0
     hctorSpec hrecSpec hauxMeta1 hctorBuild
   -- Final inductive block `I`

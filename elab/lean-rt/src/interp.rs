@@ -1375,6 +1375,7 @@ impl<H: Host> Rt<H> {
             if matches!(fun.kind, Kind::Ir) && c.np > 0 && fun.native.is_none() {
                 self.entry[f as usize] = Entry::Ir(c);
             }
+            self.learn_code(f);
             return c;
         }
         struct Res<'a, H: Host>(&'a mut Rt<H>, Vec<u32>);
@@ -1415,6 +1416,7 @@ impl<H: Host> Rt<H> {
         if self.prepared.is_some() {
             self.record_prepared(f, c, &decoded, &inlined, &lits);
         }
+        self.learn_code(f);
         c
     }
 
@@ -1882,6 +1884,7 @@ impl<H: Host> Rt<H> {
         } else {
             Entry::Const(v)
         };
+        self.learn_constant(f);
         Ok(Ok(v))
     }
 

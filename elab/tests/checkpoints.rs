@@ -1776,6 +1776,13 @@ fn dsimp_visits_assigned_metavariable_lambdas() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_binder_domain_backward_rfl.lean"))]);
 }
 
+/// `dsimp` reduces the root until nothing changes before visiting it again, so a projection of a reducible structure
+/// that an unfolding exposes is reduced without visiting the structure.
+#[test]
+fn dsimp_reduces_to_a_fixpoint_before_visiting() {
+    check_project(&[("CompPoly", include_str!("fixtures/dsimp_reduce_to_fixpoint.lean"))]);
+}
+
 /// A function's parameter dependencies take its result type unreduced: simp realizes no `congr_simp` theorem for an
 /// abbreviation whose result type mentions its instance argument.
 #[test]

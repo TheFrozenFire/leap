@@ -97,6 +97,33 @@ impl<'de, T: Clone + serde::Deserialize<'de>> serde::Deserialize<'de> for Append
     }
 }
 
+/// A map that a lane forked from the zygote holds in two layers: the entries the zygote had at the fork, read and never
+/// written, so the lane does not copy their pages, and its own, which it inserts into. Outside a lane, one layer.
+pub struct LaneMap<K, V> {
+    zygote: rustc_hash::FxHashMap<K, V>,
+    own: rustc_hash::FxHashMap<K, V>,
+}
+
+impl<K, V> Default for LaneMap<K, V> {
+    fn default() -> Self { Self { zygote: Default::default(), own: Default::default() } }
+}
+
+impl<K: Eq + std::hash::Hash, V> LaneMap<K, V> {
+    #[inline]
+    pub fn get(&self, key: &K) -> Option<&V> {
+        self.zygote.get(key).or_else(|| self.own.get(key))
+    }
+    pub fn insert(&mut self, key: K, value: V) {
+        self.own.insert(key, value);
+    }
+    pub fn len(&self) -> usize { self.zygote.len() + self.own.len() }
+    /// In a lane just forked from the zygote: the entries so far become the zygote's layer.
+    pub fn layer_for_lane(&mut self) {
+        assert!(self.zygote.is_empty(), "a lane forked from a lane");
+        self.zygote = std::mem::take(&mut self.own);
+    }
+}
+
 /// Immutable imported metadata with persistent overrides for saved declaration environments.
 #[derive(Clone)]
 pub struct LayeredMap<K, V> {

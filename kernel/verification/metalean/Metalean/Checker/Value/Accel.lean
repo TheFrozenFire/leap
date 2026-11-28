@@ -129,6 +129,8 @@ private theorem kExpr_denotes_map {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ 
   | bvar hlt => exact .bvar hlt
   | sort hl => exact .sort hl
   | const hlu hsz hls => exact .const (Env.lookup_map pre hlu) hsz hls
+  | head hd =>
+    simpa only [Expr.wkClosed_map, HeadSpec.term_map] using KExpr.Denotes.head (hd.map pre)
   | ind hs hlu hls hdls hps _ his _ ihps ihis =>
     exact .ind hs (Env.lookup_map pre hlu) hls hdls hps ihps his ihis
   | ctor hs hc hlu hls hdls hps _ hfds _ hrec _ ihps ihfds ihrec =>

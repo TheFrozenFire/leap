@@ -22,39 +22,49 @@ open Metalean.Checker.Fast (FLevel)
 
 mutual
 
-/-- Pure evaluation environment: universe instantiation + snoc-list of bound values (`values[0]` = `bvar 0`). -/
+/-- Pure evaluation environment: universe instantiation + cons-list of bound values (`head` = `bvar 0`),
+with O(1) incremental `cachedHash` and O(1) `push`. -/
 inductive VEnv where
-  | mk (levels : Array FLevel) (values : List Val)
+  | empty (levels : Array FLevel)
+  | cons (levels : Array FLevel) (v : Val) (rest : VEnv)
+with
+  @[computed_field] cachedHash : VEnv → UInt64
+    | .empty ls => mixHash 21 (Hashable.hash ls)
+    | .cons ls v rest => mixHash 22 (mixHash (Hashable.hash ls) (mixHash v.cachedHash rest.cachedHash))
 
-/-- Pure neutral head in the value domain. -/
+/-- Pure neutral head in the value domain.
+Named heads (`ind`, `ctor`, `recr`, `quot`/`quotMk`/`quotLift`/`quotInd`) at any arity
+are unified under `.head (h : KHead)`, with arguments carried in the enclosing `Val.neutral` spine. -/
 inductive VHead where
-  /-- Rigid local variable at de Bruijn level `lvl`, carrying its type value `ty`. -/
-  | var (lvl : Nat) (ty : Val)
+  /-- Rigid local variable at de Bruijn level `lvl` (its type lives in `VCtx`). -/
+  | var (lvl : Nat)
   /-- Constant (axiom, opaque, or definition). -/
   | const (pos : Nat) (ls : Array FLevel)
-  /-- Inductive type former. -/
-  | ind (pos s : Nat) (ls : Array FLevel) (ps is : Array Val)
-  /-- Inductive constructor. -/
-  | ctor (pos s c : Nat) (ls : Array FLevel) (ps fds recFds : Array Val)
-  /-- Inductive recursor (primary or auxiliary sort). -/
-  | recr (pos : Nat) (s : Sum Nat Nat) (ls : Array FLevel) (l : FLevel)
-      (ps ms mins is : Array Val) (maj : Val)
+  /-- Unified named head (inductive, constructor, recursor, quotient) at arbitrary arity. -/
+  | head (h : KHead)
   /-- Structure projection (`IsStructure.projTerm`). -/
   | structProj (pos s f : Nat) (ls : Array FLevel) (ps : Array Val) (maj : Val)
-  /-- Quotient type former. -/
-  | quot (pos : Nat) (l : FLevel) (α r : Val)
-  /-- Quotient constructor. -/
-  | quotMk (pos : Nat) (l : FLevel) (α r a : Val)
-  /-- Quotient lift. -/
-  | quotLift (pos : Nat) (l₁ l₂ : FLevel) (α r β f h a : Val)
-  /-- Quotient induction. -/
-  | quotInd (pos : Nat) (l : FLevel) (α r β f a : Val)
   /-- Natural number literal. -/
   | natLit (natPos num : Nat)
   /-- String literal. -/
   | strLit (pos : KStrPos) (str : String)
   /-- Generalized derived projection (`canonicalProjTerm`). -/
   | proj (punitPos pos s : Nat) (fieldIdx : Sum Nat Nat) (maj : Val)
+with
+  @[computed_field] cachedHash : VHead → UInt64
+    | .var l => mixHash 31 (Hashable.hash l)
+    | .const p ls => mixHash 32 (mixHash (Hashable.hash p) (Hashable.hash ls))
+    | .head h => mixHash 33 (Hashable.hash h)
+    | .structProj p s f ls ps maj =>
+      let h := mixHash 36 (mixHash (Hashable.hash p) (mixHash (Hashable.hash s)
+        (mixHash (Hashable.hash f) (Hashable.hash ls))))
+      let h := ps.foldl (fun acc x => mixHash acc x.cachedHash) h
+      mixHash h maj.cachedHash
+    | .natLit np n => mixHash 46 (mixHash (Hashable.hash np) (Hashable.hash n))
+    | .strLit sp s => mixHash 47 (mixHash (Hashable.hash sp) (Hashable.hash s))
+    | .proj pu p s fi m =>
+      mixHash 48 (mixHash (Hashable.hash pu) (mixHash (Hashable.hash p)
+        (mixHash (Hashable.hash s) (mixHash (hashSumNat fi) m.cachedHash))))
 
 /-- Pure runtime value of the value-based Lean kernel (zero `Prop` fields). -/
 inductive Val where
@@ -63,81 +73,119 @@ inductive Val where
   | pi (dom : KExpr) (ρ : VEnv) (body : KExpr)
   | lamType (dom : Val) (ρ : VEnv) (body : KExpr)
   | neutral (head : VHead) (spine : List Val)
+with
+  @[computed_field] cachedHash : Val → UInt64
+    | .sort l => mixHash 41 (Hashable.hash l)
+    | .lam d ρ b => mixHash 42 (mixHash d.cachedHash (mixHash ρ.cachedHash b.cachedHash))
+    | .pi d ρ b => mixHash 43 (mixHash d.cachedHash (mixHash ρ.cachedHash b.cachedHash))
+    | .lamType d ρ b => mixHash 44 (mixHash d.cachedHash (mixHash ρ.cachedHash b.cachedHash))
+    | .neutral h sp =>
+      sp.foldl (fun acc x => mixHash acc x.cachedHash) (mixHash 45 h.cachedHash)
 
 end
 
 instance : Inhabited Val := ⟨.sort .zero⟩
-instance : Inhabited VEnv := ⟨.mk #[] []⟩
+instance : Inhabited VEnv := ⟨.empty #[]⟩
 
 def VEnv.levels : VEnv → Array FLevel
-  | .mk ls _ => ls
+  | .empty ls => ls
+  | .cons ls _ _ => ls
 
 def VEnv.values : VEnv → List Val
-  | .mk _ vs => vs
+  | .empty _ => []
+  | .cons _ v rest => v :: rest.values
 
-def VEnv.push (ρ : VEnv) (v : Val) : VEnv :=
-  match ρ with
-  | .mk ls vs => .mk ls (v :: vs)
+def VEnv.push (ρ : VEnv) (v : Val) : VEnv := .cons ρ.levels v ρ
 
-def VEnv.empty (ls : Array FLevel) : VEnv := .mk ls []
+def VEnv.mk (ls : Array FLevel) : List Val → VEnv
+  | [] => .empty ls
+  | v :: vs => .cons ls v (VEnv.mk ls vs)
 
--- Structural boolean equality on `Val`, `VHead`, `VEnv` (total, sound for `=`).
+def VEnv.get? : VEnv → Nat → Option Val
+  | .empty _, _ => none
+  | .cons _ v _, 0 => some v
+  | .cons _ _ rest, i + 1 => rest.get? i
+
+@[simp] theorem VEnv.levels_empty (ls : Array FLevel) : (VEnv.empty ls).levels = ls := rfl
+@[simp] theorem VEnv.levels_push (ρ : VEnv) (v : Val) : (ρ.push v).levels = ρ.levels := rfl
+@[simp] theorem VEnv.values_empty (ls : Array FLevel) : (VEnv.empty ls).values = [] := rfl
+@[simp] theorem VEnv.values_push (ρ : VEnv) (v : Val) : (ρ.push v).values = v :: ρ.values := rfl
+
+@[simp] theorem VEnv.levels_mk (ls : Array FLevel) (vs : List Val) : (VEnv.mk ls vs).levels = ls := by
+  cases vs <;> rfl
+
+@[simp] theorem VEnv.values_mk (ls : Array FLevel) (vs : List Val) : (VEnv.mk ls vs).values = vs := by
+  induction vs with
+  | nil => rfl
+  | cons v vs ih => simp [VEnv.mk, VEnv.values, ih]
+
+theorem VEnv.get?_eq : ∀ (ρ : VEnv) (i : Nat), ρ.get? i = ρ.values[i]?
+  | .empty _, _ => by simp [VEnv.get?, VEnv.values]
+  | .cons _ _ _, 0 => by simp [VEnv.get?, VEnv.values]
+  | .cons _ _ rest, i + 1 => by simp [VEnv.get?, VEnv.values, VEnv.get?_eq rest i]
+
+theorem VEnv.sizeOf_mem_values : ∀ {ρ : VEnv} {v : Val}, v ∈ ρ.values → sizeOf v < sizeOf ρ
+  | .empty _, _, h => nomatch h
+  | .cons _ w rest, v, h => by
+    simp only [VEnv.values, List.mem_cons] at h
+    rcases h with rfl | hmem
+    · simp_wf; omega
+    · have := VEnv.sizeOf_mem_values hmem
+      simp_wf; omega
+
+-- Structural boolean equality on `Val`, `VHead`, `VEnv` with O(1) hash fast-reject (total, no `unsafe`).
 mutual
 
-def VEnv.beq : VEnv → VEnv → Bool
-  | .mk ls₁ vs₁, .mk ls₂ vs₂ => ls₁ == ls₂ && Val.beqList vs₁ vs₂
-termination_by e₁ _ => sizeOf e₁
+def VEnv.beqRaw : VEnv → VEnv → Bool
+  | .empty ls₁, .empty ls₂ => ls₁ == ls₂
+  | .cons ls₁ v₁ r₁, .cons ls₂ v₂ r₂ => ls₁ == ls₂ && Val.beq v₁ v₂ && VEnv.beq r₁ r₂
+  | _, _ => false
+termination_by e₁ _ => (sizeOf e₁, 0)
 
-def VHead.beq : VHead → VHead → Bool
-  | .var l₁ t₁, .var l₂ t₂ => l₁ == l₂ && Val.beq t₁ t₂
+def VEnv.beq (e₁ e₂ : VEnv) : Bool :=
+  e₁.cachedHash == e₂.cachedHash && VEnv.beqRaw e₁ e₂
+termination_by (sizeOf e₁, 1)
+
+def VHead.beqRaw : VHead → VHead → Bool
+  | .var l₁, .var l₂ => l₁ == l₂
   | .const p₁ ls₁, .const p₂ ls₂ => p₁ == p₂ && ls₁ == ls₂
-  | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂ =>
-    p₁ == p₂ && s₁ == s₂ && ls₁ == ls₂ && Val.beqArr ps₁ ps₂ && Val.beqArr is₁ is₂
-  | .ctor p₁ s₁ c₁ ls₁ ps₁ fds₁ rs₁, .ctor p₂ s₂ c₂ ls₂ ps₂ fds₂ rs₂ =>
-    p₁ == p₂ && s₁ == s₂ && c₁ == c₂ && ls₁ == ls₂ &&
-      Val.beqArr ps₁ ps₂ && Val.beqArr fds₁ fds₂ && Val.beqArr rs₁ rs₂
-  | .recr p₁ s₁ ls₁ l₁ ps₁ ms₁ mins₁ is₁ maj₁, .recr p₂ s₂ ls₂ l₂ ps₂ ms₂ mins₂ is₂ maj₂ =>
-    p₁ == p₂ && s₁ == s₂ && ls₁ == ls₂ && l₁ == l₂ &&
-      Val.beqArr ps₁ ps₂ && Val.beqArr ms₁ ms₂ &&
-      Val.beqArr mins₁ mins₂ && Val.beqArr is₁ is₂ && Val.beq maj₁ maj₂
+  | .head h₁, .head h₂ => h₁ == h₂
   | .structProj p₁ s₁ f₁ ls₁ ps₁ maj₁, .structProj p₂ s₂ f₂ ls₂ ps₂ maj₂ =>
     p₁ == p₂ && s₁ == s₂ && f₁ == f₂ && ls₁ == ls₂ &&
       Val.beqArr ps₁ ps₂ && Val.beq maj₁ maj₂
-  | .quot p₁ l₁ α₁ r₁, .quot p₂ l₂ α₂ r₂ =>
-    p₁ == p₂ && l₁ == l₂ && Val.beq α₁ α₂ && Val.beq r₁ r₂
-  | .quotMk p₁ l₁ α₁ r₁ a₁, .quotMk p₂ l₂ α₂ r₂ a₂ =>
-    p₁ == p₂ && l₁ == l₂ && Val.beq α₁ α₂ && Val.beq r₁ r₂ && Val.beq a₁ a₂
-  | .quotLift p₁ u₁ v₁ α₁ r₁ β₁ f₁ h₁ a₁, .quotLift p₂ u₂ v₂ α₂ r₂ β₂ f₂ h₂ a₂ =>
-    p₁ == p₂ && u₁ == u₂ && v₁ == v₂ && Val.beq α₁ α₂ && Val.beq r₁ r₂ &&
-      Val.beq β₁ β₂ && Val.beq f₁ f₂ && Val.beq h₁ h₂ && Val.beq a₁ a₂
-  | .quotInd p₁ l₁ α₁ r₁ β₁ f₁ a₁, .quotInd p₂ l₂ α₂ r₂ β₂ f₂ a₂ =>
-    p₁ == p₂ && l₁ == l₂ && Val.beq α₁ α₂ && Val.beq r₁ r₂ &&
-      Val.beq β₁ β₂ && Val.beq f₁ f₂ && Val.beq a₁ a₂
   | .natLit np₁ n₁, .natLit np₂ n₂ => np₁ == np₂ && n₁ == n₂
   | .strLit sp₁ s₁, .strLit sp₂ s₂ => sp₁ == sp₂ && s₁ == s₂
   | .proj pu₁ p₁ s₁ fi₁ m₁, .proj pu₂ p₂ s₂ fi₂ m₂ =>
     pu₁ == pu₂ && p₁ == p₂ && s₁ == s₂ && fi₁ == fi₂ && Val.beq m₁ m₂
   | _, _ => false
-termination_by h₁ _ => sizeOf h₁
+termination_by h₁ _ => (sizeOf h₁, 0)
 
-def Val.beq : Val → Val → Bool
+def VHead.beq (h₁ h₂ : VHead) : Bool :=
+  h₁.cachedHash == h₂.cachedHash && VHead.beqRaw h₁ h₂
+termination_by (sizeOf h₁, 1)
+
+def Val.beqRaw : Val → Val → Bool
   | .sort l₁, .sort l₂ => l₁ == l₂
   | .lam d₁ ρ₁ b₁, .lam d₂ ρ₂ b₂ => KExpr.beq d₁ d₂ && VEnv.beq ρ₁ ρ₂ && KExpr.beq b₁ b₂
   | .pi d₁ ρ₁ b₁, .pi d₂ ρ₂ b₂ => KExpr.beq d₁ d₂ && VEnv.beq ρ₁ ρ₂ && KExpr.beq b₁ b₂
   | .lamType d₁ ρ₁ b₁, .lamType d₂ ρ₂ b₂ => Val.beq d₁ d₂ && VEnv.beq ρ₁ ρ₂ && KExpr.beq b₁ b₂
   | .neutral h₁ sp₁, .neutral h₂ sp₂ => VHead.beq h₁ h₂ && Val.beqList sp₁ sp₂
   | _, _ => false
-termination_by v₁ _ => sizeOf v₁
+termination_by v₁ _ => (sizeOf v₁, 0)
+
+def Val.beq (v₁ v₂ : Val) : Bool :=
+  v₁.cachedHash == v₂.cachedHash && Val.beqRaw v₁ v₂
+termination_by (sizeOf v₁, 1)
 
 def Val.beqList : List Val → List Val → Bool
   | [], [] => true
   | x :: xs, y :: ys => Val.beq x y && Val.beqList xs ys
   | _, _ => false
-termination_by xs _ => sizeOf xs
+termination_by xs _ => (sizeOf xs, 2)
 
 def Val.beqArr : Array Val → Array Val → Bool
   | ⟨xs⟩, ⟨ys⟩ => Val.beqList xs ys
-termination_by xs _ => sizeOf xs
+termination_by xs _ => (sizeOf xs, 3)
 
 end
 
@@ -146,68 +194,57 @@ instance : BEq VHead := ⟨VHead.beq⟩
 instance : BEq VEnv := ⟨VEnv.beq⟩
 
 mutual
+theorem Val.eq_of_beqRaw : ∀ {v₁ v₂ : Val}, Val.beqRaw v₁ v₂ = true → v₁ = v₂
+  | v₁, v₂, h => by
+    cases v₁ <;> cases v₂ <;> simp only [Val.beqRaw, Bool.and_eq_true, beq_iff_eq] at h <;>
+      try exact absurd h (by decide)
+    · rw [h]
+    · rw [KExpr.eq_of_beq h.1.1, VEnv.eq_of_beq h.1.2, KExpr.eq_of_beq h.2]
+    · rw [KExpr.eq_of_beq h.1.1, VEnv.eq_of_beq h.1.2, KExpr.eq_of_beq h.2]
+    · rw [Val.eq_of_beq h.1.1, VEnv.eq_of_beq h.1.2, KExpr.eq_of_beq h.2]
+    · rw [VHead.eq_of_beq h.1, Val.eq_of_beqList h.2]
+termination_by v₁ _ _ => (sizeOf v₁, 0)
+
 theorem Val.eq_of_beq : ∀ {v₁ v₂ : Val}, Val.beq v₁ v₂ = true → v₁ = v₂
-  | .sort l₁, .sort l₂, h => by simp [Val.beq] at h; rw [h]
-  | .lam d₁ ρ₁ b₁, .lam d₂ ρ₂ b₂, h => by
+  | v₁, v₂, h => by
     simp only [Val.beq, Bool.and_eq_true] at h
-    rw [KExpr.eq_of_beq h.1.1, VEnv.eq_of_beq h.1.2, KExpr.eq_of_beq h.2]
-  | .pi d₁ ρ₁ b₁, .pi d₂ ρ₂ b₂, h => by
-    simp only [Val.beq, Bool.and_eq_true] at h
-    rw [KExpr.eq_of_beq h.1.1, VEnv.eq_of_beq h.1.2, KExpr.eq_of_beq h.2]
-  | .lamType d₁ ρ₁ b₁, .lamType d₂ ρ₂ b₂, h => by
-    simp only [Val.beq, Bool.and_eq_true] at h
-    rw [Val.eq_of_beq h.1.1, VEnv.eq_of_beq h.1.2, KExpr.eq_of_beq h.2]
-  | .neutral h₁ sp₁, .neutral h₂ sp₂, h => by
-    simp only [Val.beq, Bool.and_eq_true] at h
-    rw [VHead.eq_of_beq h.1, Val.eq_of_beqList h.2]
-  | .sort _, .lam _ _ _, h | .sort _, .pi _ _ _, h | .sort _, .lamType _ _ _, h
-  | .sort _, .neutral _ _, h
-  | .lam _ _ _, .sort _, h | .lam _ _ _, .pi _ _ _, h | .lam _ _ _, .lamType _ _ _, h
-  | .lam _ _ _, .neutral _ _, h
-  | .pi _ _ _, .sort _, h | .pi _ _ _, .lam _ _ _, h | .pi _ _ _, .lamType _ _ _, h
-  | .pi _ _ _, .neutral _ _, h
-  | .lamType _ _ _, .sort _, h | .lamType _ _ _, .lam _ _ _, h | .lamType _ _ _, .pi _ _ _, h
-  | .lamType _ _ _, .neutral _ _, h
-  | .neutral _ _, .sort _, h | .neutral _ _, .lam _ _ _, h | .neutral _ _, .pi _ _ _, h
-  | .neutral _ _, .lamType _ _ _, h => by simp [Val.beq] at h
-termination_by v₁ _ _ => sizeOf v₁
+    exact Val.eq_of_beqRaw h.2
+termination_by v₁ _ _ => (sizeOf v₁, 1)
+
+theorem VEnv.eq_of_beqRaw : ∀ {ρ₁ ρ₂ : VEnv}, VEnv.beqRaw ρ₁ ρ₂ = true → ρ₁ = ρ₂
+  | ρ₁, ρ₂, h => by
+    cases ρ₁ <;> cases ρ₂ <;> simp only [VEnv.beqRaw, Bool.and_eq_true, beq_iff_eq] at h <;>
+      try exact absurd h (by decide)
+    · rw [h]
+    · rw [h.1.1, Val.eq_of_beq h.1.2, VEnv.eq_of_beq h.2]
+termination_by ρ₁ _ _ => (sizeOf ρ₁, 0)
 
 theorem VEnv.eq_of_beq : ∀ {ρ₁ ρ₂ : VEnv}, VEnv.beq ρ₁ ρ₂ = true → ρ₁ = ρ₂
-  | .mk ls₁ vs₁, .mk ls₂ vs₂, h => by
-    simp only [VEnv.beq, Bool.and_eq_true, beq_iff_eq] at h
-    rw [h.1, Val.eq_of_beqList h.2]
-termination_by ρ₁ _ _ => sizeOf ρ₁
+  | ρ₁, ρ₂, h => by
+    simp only [VEnv.beq, Bool.and_eq_true] at h
+    exact VEnv.eq_of_beqRaw h.2
+termination_by ρ₁ _ _ => (sizeOf ρ₁, 1)
 
-theorem VHead.eq_of_beq : ∀ {h₁ h₂ : VHead}, VHead.beq h₁ h₂ = true → h₁ = h₂
+theorem VHead.eq_of_beqRaw : ∀ {h₁ h₂ : VHead}, VHead.beqRaw h₁ h₂ = true → h₁ = h₂
   | h₁, h₂, h => by
-    cases h₁ <;> cases h₂ <;> simp only [VHead.beq, Bool.and_eq_true, beq_iff_eq] at h <;>
+    cases h₁ <;> cases h₂ <;> simp only [VHead.beqRaw, Bool.and_eq_true, beq_iff_eq] at h <;>
       try exact absurd h (by decide)
-    · rw [h.1, Val.eq_of_beq h.2]
+    · rw [h]
     · rw [h.1, h.2]
-    · obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hps⟩, his⟩ := h
-      rw [Val.eq_of_beqArr hps, Val.eq_of_beqArr his]
-    · obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hps⟩, hfds⟩, hrs⟩ := h
-      rw [Val.eq_of_beqArr hps, Val.eq_of_beqArr hfds, Val.eq_of_beqArr hrs]
-    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hps⟩, hms⟩, hmins⟩, his⟩, hmaj⟩ := h
-      rw [Val.eq_of_beqArr hps, Val.eq_of_beqArr hms,
-        Val.eq_of_beqArr hmins, Val.eq_of_beqArr his, Val.eq_of_beq hmaj]
+    · rw [h]
     · obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hps⟩, hmaj⟩ := h
       rw [Val.eq_of_beqArr hps, Val.eq_of_beq hmaj]
-    · obtain ⟨⟨⟨rfl, rfl⟩, hα⟩, hr⟩ := h
-      rw [Val.eq_of_beq hα, Val.eq_of_beq hr]
-    · obtain ⟨⟨⟨⟨rfl, rfl⟩, hα⟩, hr⟩, ha⟩ := h
-      rw [Val.eq_of_beq hα, Val.eq_of_beq hr, Val.eq_of_beq ha]
-    · obtain ⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hα⟩, hr⟩, hβ⟩, hf⟩, hh⟩, ha⟩ := h
-      rw [Val.eq_of_beq hα, Val.eq_of_beq hr, Val.eq_of_beq hβ,
-        Val.eq_of_beq hf, Val.eq_of_beq hh, Val.eq_of_beq ha]
-    · obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hα⟩, hr⟩, hβ⟩, hf⟩, ha⟩ := h
-      rw [Val.eq_of_beq hα, Val.eq_of_beq hr, Val.eq_of_beq hβ,
-        Val.eq_of_beq hf, Val.eq_of_beq ha]
     · rw [h.1, h.2]
     · rw [h.1, h.2]
     · obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hm⟩ := h
       rw [Val.eq_of_beq hm]
-termination_by h₁ _ _ => sizeOf h₁
+termination_by h₁ _ _ => (sizeOf h₁, 0)
+
+theorem VHead.eq_of_beq : ∀ {h₁ h₂ : VHead}, VHead.beq h₁ h₂ = true → h₁ = h₂
+  | h₁, h₂, h => by
+    simp only [VHead.beq, Bool.and_eq_true] at h
+    exact VHead.eq_of_beqRaw h.2
+termination_by h₁ _ _ => (sizeOf h₁, 1)
 
 theorem Val.eq_of_beqList : ∀ {xs ys : List Val}, Val.beqList xs ys = true → xs = ys
   | [], [], _ => rfl
@@ -215,11 +252,11 @@ theorem Val.eq_of_beqList : ∀ {xs ys : List Val}, Val.beqList xs ys = true →
     simp only [Val.beqList, Bool.and_eq_true] at h
     rw [Val.eq_of_beq h.1, Val.eq_of_beqList h.2]
   | [], _ :: _, h | _ :: _, [], h => by simp [Val.beqList] at h
-termination_by xs _ _ => sizeOf xs
+termination_by xs _ _ => (sizeOf xs, 2)
 
 theorem Val.eq_of_beqArr : ∀ {xs ys : Array Val}, Val.beqArr xs ys = true → xs = ys
   | ⟨_⟩, ⟨_⟩, h => congrArg Array.mk (Val.eq_of_beqList (by simpa [Val.beqArr] using h))
-termination_by xs _ _ => sizeOf xs
+termination_by xs _ _ => (sizeOf xs, 3)
 end
 
 /-! ### Representation judgment (`Val.Rep`, `VHead.Rep`, `EnvRep`, `EnvTyped`) -/
@@ -229,89 +266,29 @@ mutual
 /-- Representation of an evaluation environment `ρ` by `(ls, σ)` in `E[Γ]`. -/
 inductive EnvRep {ζ : Sigs} (E : Env ζ) {ℓ n : Nat} (Γ : Ctx ζ ℓ 0 n) :
     VEnv → {ℓ₀ k : Nat} → (Fin ℓ₀ → RawLevel ℓ) → Subst ζ ℓ k n → Prop where
-  | mk {fls : Array FLevel} {vs : List Val} {ℓ₀ k : Nat}
+  | mk {ρ : VEnv} {ℓ₀ k : Nat}
       {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k n} :
-      (hls : fls.size = ℓ₀) →
-      (∀ j : Fin ℓ₀, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (ls j)) →
-      (hvs : vs.length = k) →
+      (hls : ρ.levels.size = ℓ₀) →
+      (∀ j : Fin ℓ₀, FLevel.Denotes (ρ.levels[j.val]'(hls.symm ▸ j.isLt)) (ls j)) →
+      (hvs : ρ.values.length = k) →
       (∀ (idx : Nat) (h : idx < k),
-        Val.Rep E Γ (vs[idx]'(hvs.symm ▸ h)) (σ ⟨k - 1 - idx, by omega⟩)) →
-      EnvRep E Γ (.mk fls vs) ls σ
+        Val.Rep E Γ (ρ.values[idx]'(hvs.symm ▸ h)) (σ ⟨k - 1 - idx, by omega⟩)) →
+      EnvRep E Γ ρ ls σ
 
 /-- Representation of a neutral head `vh` by a core expression `h'` in `E[Γ]`. -/
 inductive VHead.Rep {ζ : Sigs} (E : Env ζ) {ℓ n : Nat} (Γ : Ctx ζ ℓ 0 n) :
     VHead → Expr ζ ℓ n → Prop where
-  | var {lvl : Nat} (hlt : lvl < n) {vty : Val} {T : Expr ζ ℓ n} :
-      Val.Rep E Γ vty T →
-      E[Γ] ⊢ Γ.get ⟨lvl, hlt⟩ ≡ T typ →
-      VHead.Rep E Γ (.var lvl vty) (.var ⟨lvl, hlt⟩)
+  | var {lvl : Nat} (hlt : lvl < n) :
+      VHead.Rep E Γ (.var lvl) (.var ⟨lvl, hlt⟩)
   | const {pos nlevels : Nat} {kind : ConstKind} {η : Head ζ (.const kind nlevels)}
       {fls : Array FLevel} {rls : Fin nlevels → RawLevel ℓ} :
       ζ.lookup pos = some ⟨.const kind nlevels, η⟩ →
       (hls : fls.size = nlevels) →
       (∀ j : Fin nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j)) →
       VHead.Rep E Γ (.const pos fls) (.const η fun j => ⟦rls j⟧)
-  | ind {pos s : Nat} {ι : IndSig} {η : Head ζ (.inductive ι)}
-      {fls : Array FLevel} {vps vis : Array Val}
-      {rls : Fin ι.nlevels → RawLevel ℓ}
-      {ps' : Fin ι.nparams → Expr ζ ℓ n}
-      (hs : s < ι.nsorts)
-      {is' : Fin (ι.nindices ⟨s, hs⟩) → Expr ζ ℓ n} :
-      ζ.lookup pos = some ⟨.inductive ι, η⟩ →
-      (hls : fls.size = ι.nlevels) →
-      (∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j)) →
-      (hps : vps.size = ι.nparams) →
-      (∀ p : Fin ι.nparams, Val.Rep E Γ (vps[p.val]'(hps.symm ▸ p.isLt)) (ps' p)) →
-      (his : vis.size = ι.nindices ⟨s, hs⟩) →
-      (∀ i : Fin (ι.nindices ⟨s, hs⟩), Val.Rep E Γ (vis[i.val]'(his.symm ▸ i.isLt)) (is' i)) →
-      VHead.Rep E Γ (.ind pos s fls vps vis) (.ind η ⟨s, hs⟩ (fun j => ⟦rls j⟧) ps' is')
-  | ctor {pos s c : Nat} {ι : IndSig} {η : Head ζ (.inductive ι)}
-      {fls : Array FLevel} {vps vfds vrecFds : Array Val}
-      {rls : Fin ι.nlevels → RawLevel ℓ}
-      {ps' : Fin ι.nparams → Expr ζ ℓ n}
-      (hs : s < ι.nsorts) (hc : c < ι.nctors ⟨s, hs⟩)
-      {fds' : Fin (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields → Expr ζ ℓ n}
-      {recFds' : Fin (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nrecFields → Expr ζ ℓ n} :
-      ζ.lookup pos = some ⟨.inductive ι, η⟩ →
-      (hls : fls.size = ι.nlevels) →
-      (∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j)) →
-      (hps : vps.size = ι.nparams) →
-      (∀ p : Fin ι.nparams, Val.Rep E Γ (vps[p.val]'(hps.symm ▸ p.isLt)) (ps' p)) →
-      (hfds : vfds.size = (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields) →
-      (∀ f : Fin (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields,
-        Val.Rep E Γ (vfds[f.val]'(hfds.symm ▸ f.isLt)) (fds' f)) →
-      (hrec : vrecFds.size = (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nrecFields) →
-      (∀ f : Fin (ι.ctors ⟨s, hs⟩ ⟨c, hc⟩).nrecFields,
-        Val.Rep E Γ (vrecFds[f.val]'(hrec.symm ▸ f.isLt)) (recFds' f)) →
-      VHead.Rep E Γ (.ctor pos s c fls vps vfds vrecFds)
-        (.ctor η ⟨s, hs⟩ ⟨c, hc⟩ (fun j => ⟦rls j⟧) ps' fds' recFds')
-  | recr {pos : Nat} {sNat : Sum Nat Nat} {ι : IndSig} {η : Head ζ (.inductive ι)}
-      {s : ι.SortIdx} {fls : Array FLevel} {fl : FLevel}
-      {vps vms vmins vis : Array Val} {vmaj : Val}
-      {rls : Fin ι.nlevels → RawLevel ℓ} {rl : RawLevel ℓ}
-      {ps' : Fin ι.nparams → Expr ζ ℓ n}
-      {ms' : ι.SortIdx → Expr ζ ℓ n}
-      {mins' : (t : ι.SortIdx) → Fin (ι.allNctors t) → Expr ζ ℓ n}
-      {is' : Fin (ι.allNindices s) → Expr ζ ℓ n}
-      {maj' : Expr ζ ℓ n} :
-      ζ.lookup pos = some ⟨.inductive ι, η⟩ →
-      sNat = IndSig.sortIdxToSum s →
-      (hls : fls.size = ι.nlevels) →
-      (∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j)) →
-      FLevel.Denotes fl rl →
-      (hps : vps.size = ι.nparams) →
-      (∀ p : Fin ι.nparams, Val.Rep E Γ (vps[p.val]'(hps.symm ▸ p.isLt)) (ps' p)) →
-      (hms : vms.size = ι.motiveCount) →
-      (∀ t : ι.SortIdx,
-        Val.Rep E Γ (vms[ι.motiveIdx t]'(hms.symm ▸ ι.motiveIdx_lt t)) (ms' t)) →
-      (hmins : vmins.size = ι.minorCount) →
-      (∀ (t : ι.SortIdx) (c : Fin (ι.allNctors t)),
-        Val.Rep E Γ (vmins[ι.minorIdx t c]'(hmins.symm ▸ ι.minorIdx_lt t c)) (mins' t c)) →
-      (his : vis.size = ι.allNindices s) →
-      (∀ i : Fin (ι.allNindices s), Val.Rep E Γ (vis[i.val]'(his.symm ▸ i.isLt)) (is' i)) →
-      Val.Rep E Γ vmaj maj' →
-      VHead.Rep E Γ (.recr pos sNat fls fl vps vms vmins vis vmaj)
-        (.recr η s (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj')
+  | head {h : KHead} {H : HeadSpec ζ ℓ} :
+      KHead.Denotes E ℓ h H →
+      VHead.Rep E Γ (.head h) H.term.wkClosed
   | structProj {pos s f : Nat} {ι : IndSig} {η : Head ζ (.inductive ι)}
       (hs : s < ι.nsorts) {c : Fin (ι.nctors ⟨s, hs⟩)}
       (hst : (E.get η).block.IsStructure ⟨s, hs⟩ c)
@@ -327,45 +304,6 @@ inductive VHead.Rep {ζ : Sigs} (E : Env ζ) {ℓ n : Nat} (Γ : Ctx ζ ℓ 0 n)
       Val.Rep E Γ vmaj maj' →
       VHead.Rep E Γ (.structProj pos s f fls vps vmaj)
         (hst.projTerm η (fun j => ⟦rls j⟧) ps' ⟨f, hf⟩ maj')
-  | quot {pos : Nat} {η : Head ζ .quot} {fl : FLevel} {rl : RawLevel ℓ}
-      {vα vr : Val} {α' r' : Expr ζ ℓ n} :
-      ζ.lookup pos = some ⟨.quot, η⟩ →
-      FLevel.Denotes fl rl →
-      Val.Rep E Γ vα α' →
-      Val.Rep E Γ vr r' →
-      VHead.Rep E Γ (.quot pos fl vα vr) (.quot η ⟦rl⟧ α' r')
-  | quotMk {pos : Nat} {η : Head ζ .quot} {fl : FLevel} {rl : RawLevel ℓ}
-      {vα vr va : Val} {α' r' a' : Expr ζ ℓ n} :
-      ζ.lookup pos = some ⟨.quot, η⟩ →
-      FLevel.Denotes fl rl →
-      Val.Rep E Γ vα α' →
-      Val.Rep E Γ vr r' →
-      Val.Rep E Γ va a' →
-      VHead.Rep E Γ (.quotMk pos fl vα vr va) (.quotMk η ⟦rl⟧ α' r' a')
-  | quotLift {pos : Nat} {η : Head ζ .quot} {fl₁ fl₂ : FLevel} {rl₁ rl₂ : RawLevel ℓ}
-      {vα vr vβ vf vh va : Val} {α' r' β' f' h' a' : Expr ζ ℓ n} :
-      ζ.lookup pos = some ⟨.quot, η⟩ →
-      FLevel.Denotes fl₁ rl₁ →
-      FLevel.Denotes fl₂ rl₂ →
-      Val.Rep E Γ vα α' →
-      Val.Rep E Γ vr r' →
-      Val.Rep E Γ vβ β' →
-      Val.Rep E Γ vf f' →
-      Val.Rep E Γ vh h' →
-      Val.Rep E Γ va a' →
-      VHead.Rep E Γ (.quotLift pos fl₁ fl₂ vα vr vβ vf vh va)
-        (.quotLift η ⟦rl₁⟧ ⟦rl₂⟧ α' r' β' f' h' a')
-  | quotInd {pos : Nat} {η : Head ζ .quot} {fl : FLevel} {rl : RawLevel ℓ}
-      {vα vr vβ vf va : Val} {α' r' β' f' a' : Expr ζ ℓ n} :
-      ζ.lookup pos = some ⟨.quot, η⟩ →
-      FLevel.Denotes fl rl →
-      Val.Rep E Γ vα α' →
-      Val.Rep E Γ vr r' →
-      Val.Rep E Γ vβ β' →
-      Val.Rep E Γ vf f' →
-      Val.Rep E Γ va a' →
-      VHead.Rep E Γ (.quotInd pos fl vα vr vβ vf va)
-        (.quotInd η ⟦rl⟧ α' r' β' f' a')
   | natLit {natPos num : Nat} {ηNat : Head ζ (.inductive Nat.sig)} :
       ζ.lookup natPos = some ⟨.inductive Nat.sig, ηNat⟩ →
       VHead.Rep E Γ (.natLit natPos num) (Expr.natLit ηNat num)
@@ -521,37 +459,15 @@ theorem EnvRep.wkLE {ζ : Sigs} {E : Env ζ} {ℓ n p : Nat} {Γ : Ctx ζ ℓ 0 
 theorem VHead.Rep.wkLE {ζ : Sigs} {E : Env ζ} {ℓ n p : Nat} {Γ : Ctx ζ ℓ 0 n}
     (hnp : n ≤ p) (Δ : Ctx ζ ℓ n p) {vh : VHead} {h' : Expr ζ ℓ n} :
     VHead.Rep E Γ vh h' → VHead.Rep E (Γ ++ Δ) vh (Expr.wkLE hnp h')
-  | .var hlt hty hteq =>
-    have hlt' : _ < p := Nat.lt_of_lt_of_le hlt hnp
-    .var hlt' (Val.Rep.wkLE hnp Δ hty) (by
-      have hget : (Γ ++ Δ).get ⟨_, hlt'⟩ = Expr.wkLE hnp (Γ.get ⟨_, hlt⟩) :=
-        Ctx.get_append_wkLE (Γ := Γ) hnp Δ ⟨_, hlt⟩
-      rw [hget]
-      exact TypeEq.wkLE hnp Δ hteq)
+  | .var hlt => .var (Nat.lt_of_lt_of_le hlt hnp)
   | .const hlu hls hdls => .const hlu hls hdls
-  | .ind hs hlu hls hdls hps hdps his hdis =>
-    .ind hs hlu hls hdls hps (fun i => Val.Rep.wkLE hnp Δ (hdps i))
-      his (fun i => Val.Rep.wkLE hnp Δ (hdis i))
-  | .ctor hs hc hlu hls hdls hps hdps hfds hdfds hrec hdrec =>
-    .ctor hs hc hlu hls hdls hps (fun i => Val.Rep.wkLE hnp Δ (hdps i))
-      hfds (fun i => Val.Rep.wkLE hnp Δ (hdfds i)) hrec (fun i => Val.Rep.wkLE hnp Δ (hdrec i))
-  | .recr hlu hs hls hdls hdl hps hdps hms hdms hmins hdmins his hdis hdmaj =>
-    .recr hlu hs hls hdls hdl hps (fun i => Val.Rep.wkLE hnp Δ (hdps i))
-      hms (fun t => Val.Rep.wkLE hnp Δ (hdms t)) hmins (fun t c => Val.Rep.wkLE hnp Δ (hdmins t c))
-      his (fun i => Val.Rep.wkLE hnp Δ (hdis i)) (Val.Rep.wkLE hnp Δ hdmaj)
+  | .head hd => by
+    rw [Expr.wkClosed_wkLE]
+    exact .head hd
   | .structProj hs hst hf hlu hls hdls hps hdps hdmaj => by
     rw [Expr.wkLE_projTerm]
     exact .structProj hs hst hf hlu hls hdls hps
       (fun i => Val.Rep.wkLE hnp Δ (hdps i)) (Val.Rep.wkLE hnp Δ hdmaj)
-  | .quot hlu hl hα hr => .quot hlu hl (Val.Rep.wkLE hnp Δ hα) (Val.Rep.wkLE hnp Δ hr)
-  | .quotMk hlu hl hα hr ha =>
-    .quotMk hlu hl (Val.Rep.wkLE hnp Δ hα) (Val.Rep.wkLE hnp Δ hr) (Val.Rep.wkLE hnp Δ ha)
-  | .quotLift hlu hl₁ hl₂ hα hr hβ hf hh ha =>
-    .quotLift hlu hl₁ hl₂ (Val.Rep.wkLE hnp Δ hα) (Val.Rep.wkLE hnp Δ hr) (Val.Rep.wkLE hnp Δ hβ)
-      (Val.Rep.wkLE hnp Δ hf) (Val.Rep.wkLE hnp Δ hh) (Val.Rep.wkLE hnp Δ ha)
-  | .quotInd hlu hl hα hr hβ hf ha =>
-    .quotInd hlu hl (Val.Rep.wkLE hnp Δ hα) (Val.Rep.wkLE hnp Δ hβ |> fun _ => Val.Rep.wkLE hnp Δ hr)
-      (Val.Rep.wkLE hnp Δ hβ) (Val.Rep.wkLE hnp Δ hf) (Val.Rep.wkLE hnp Δ ha)
   | .natLit hlu => by
     simpa only [Expr.wkLE, Expr.natLit_rename] using VHead.Rep.natLit hlu
   | .strLit hN hL hC hON hOL => by
@@ -680,6 +596,12 @@ theorem KExpr.Denotes.subst_coherent {ζ : Sigs} {E : Env ζ} {ℓ ℓ₀ k : Na
     have hleq : rls₁ = rls₂ := funext fun j => (hls₁ j).unique (hls₂ j)
     subst hleq
     intro n Γ ls σ₁ σ₂ T₁ T₂ _ _ ht₁ _
+    exact ht₁
+  | head hd₁ =>
+    cases h₂ with | head hd₂ =>
+    rw [hd₁.unique hd₂]
+    intro n Γ ls σ₁ σ₂ T₁ T₂ _ _ ht₁ _
+    simp only [Expr.wkClosed_instL, Expr.wkClosed_subst] at ht₁ ⊢
     exact ht₁
   | ind hs₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ his₁ hdis₁ ihps ihis =>
     cases h₂ with | ind hs₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ his₂ hdis₂ =>
@@ -1007,7 +929,7 @@ theorem EnvRep.coherent {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : EnvWF E) :
             E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₁ v) : U₁ →
             E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₂ (v.cast hk)) : U₂ →
             E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₁ v) ≡ Expr.wkLE hnp (σ₂ (v.cast hk)) : U₁)
-  | .mk fls vs, n, ℓ₁, ℓ₂, k₁, k₂, Γ, ls₁, ls₂, σ₁, σ₂, h₁, h₂ => by
+  | ρ, n, ℓ₁, ℓ₂, k₁, k₂, Γ, ls₁, ls₂, σ₁, σ₂, h₁, h₂ => by
     cases h₁ with | mk hls₁ hdls₁ hvs₁ hdvs₁ =>
     cases h₂ with | mk hls₂ hdls₂ hvs₂ hdvs₂ =>
     have hℓ : ℓ₁ = ℓ₂ := hls₁.symm.trans hls₂
@@ -1021,15 +943,13 @@ theorem EnvRep.coherent {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : EnvWF E) :
     exact Val.Rep.coherent hE hΓΔ hr₁ hr₂ hu₁ hu₂
 termination_by ρ _ _ _ _ _ _ _ _ _ _ _ _ => sizeOf ρ
 decreasing_by
-  all_goals simp_wf
-  have := List.sizeOf_lt_of_mem (List.getElem_mem (show k₁ - 1 - v.val < vs.length by omega))
-  omega
+  exact VEnv.sizeOf_mem_values (List.getElem_mem (show k₁ - 1 - v.val < ρ.values.length by omega))
 
 theorem VHead.Rep.coherent {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : EnvWF E) :
     ∀ {vh : VHead} {n : Nat} {Γ : Ctx ζ ℓ 0 n} {h₁ h₂ T₁ T₂ : Expr ζ ℓ n},
       E[Γ] ⊢ ok → VHead.Rep E Γ vh h₁ → VHead.Rep E Γ vh h₂ →
       E[Γ] ⊢ h₁ : T₁ → E[Γ] ⊢ h₂ : T₂ → E[Γ] ⊢ h₁ ≡ h₂ : T₁
-  | .var lvl vty, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
+  | .var lvl, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
     cases hr₁; cases hr₂; exact ht₁
   | .const pos fls, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
     cases hr₁ with | const hlu₁ hls₁ hdls₁ =>
@@ -1038,92 +958,11 @@ theorem VHead.Rep.coherent {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : EnvWF E) :
     cases hpair
     have heq := funext fun j => (hdls₁ j).unique (hdls₂ j)
     subst heq; exact ht₁
-  | .ind pos s fls vps vis, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
-    cases hr₁ with | ind hs₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ his₁ hdis₁ =>
-    cases hr₂ with | ind hs₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ his₂ hdis₂ =>
-    have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
-    cases hpair
-    have hleq := funext fun j => (hdls₁ j).unique (hdls₂ j)
-    subst hleq
-    have ⟨ps₁', is₁', hps₁', his₁', hT₁⟩ := Defeq.ind_inv ht₁
-    have ⟨_, _, hps₂', his₂', _⟩ := Defeq.ind_inv ht₂
-    have hps' : ∀ p, E[Γ] ⊢ ps₁' p ≡ _ : _ := fun p =>
-      have _ : sizeOf (vps[p.val]'(hps₁.symm ▸ p.isLt)) < sizeOf vps :=
-        Array.sizeOf_lt_of_mem (Array.getElem_mem _)
-      (hps₁' p).trans (Val.Rep.coherent hE hΓ (hdps₁ p) (hdps₂ p) (hps₁' p).right (hps₂' p).right)
-    have his' : ∀ i, E[Γ] ⊢ is₁' i ≡ _ : _ := fun i =>
-      have _ : sizeOf (vis[i.val]'(his₁.symm ▸ i.isLt)) < sizeOf vis :=
-        Array.sizeOf_lt_of_mem (Array.getElem_mem _)
-      (his₁' i).trans (Val.Rep.coherent hE hΓ (hdis₁ i) (hdis₂ i) (his₁' i).right (his₂' i).right)
-    exact hT₁.symm.conv ((Defeq.indDF hps₁' his₁').symm.trans (Defeq.indDF hps' his'))
-  | .ctor pos s c fls vps vfds vrecFds, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
-    have .ctor (ι := ι) (η := η) hs₁ hc₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ hfds₁ hdfds₁ hrec₁ hdrec₁ := hr₁
-    have .ctor hs₂ hc₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ hfds₂ hdfds₂ hrec₂ hdrec₂ := hr₂
-    have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
-    cases hpair
-    have hleq := funext fun j => (hdls₁ j).unique (hdls₂ j)
-    subst hleq
-    have hB := hE.inductiveWF η
-    have ⟨ps₁', fds₁', recFds₁', hps₁', hfds₁', hrec₁', _, hT₁⟩ := Defeq.ctor_inv ht₁
-    have ⟨_, _, _, hps₂', hfds₂', hrec₂', _, _⟩ := Defeq.ctor_inv ht₂
-    have hps' : ∀ p, E[Γ] ⊢ ps₁' p ≡ _ : _ := fun p =>
-      have _ : sizeOf (vps[p.val]'(hps₁.symm ▸ p.isLt)) < sizeOf vps :=
-        Array.sizeOf_lt_of_mem (Array.getElem_mem _)
-      (hps₁' p).trans (Val.Rep.coherent hE hΓ (hdps₁ p) (hdps₂ p) (hps₁' p).right (hps₂' p).right)
-    have hfds' : ∀ f, E[Γ] ⊢ fds₁' f ≡ _ : _ := fun f =>
-      have _ : sizeOf (vfds[f.val]'(hfds₁.symm ▸ f.isLt)) < sizeOf vfds :=
-        Array.sizeOf_lt_of_mem (Array.getElem_mem _)
-      (hfds₁' f).trans (Val.Rep.coherent hE hΓ (hdfds₁ f) (hdfds₂ f) (hfds₁' f).right (hfds₂' f).right)
-    have hrec' : ∀ f, E[Γ] ⊢ recFds₁' f ≡ _ : _ := fun f =>
-      have _ : sizeOf (vrecFds[f.val]'(hrec₁.symm ▸ f.isLt)) < sizeOf vrecFds :=
-        Array.sizeOf_lt_of_mem (Array.getElem_mem _)
-      (hrec₁' f).trans (Val.Rep.coherent hE hΓ (hdrec₁ f) (hdrec₂ f) (hrec₁' f).right (hrec₂' f).right)
-    have hleft := Defeq.ctorDF hps₁' hfds₁' hrec₁'
-      (fun f => hB.ordinaryFieldExpr_congr _ _ f hps₁' (fun g _ => hfds₁' g))
-      (fun f => (hB.recursiveFieldExpr_congr _ _ f hps₁' hfds₁').choose_spec)
-      (Defeq.indDF hps₁' fun i => hB.targetIndex_congr _ _ i hps₁' hfds₁')
-    have hright := Defeq.ctorDF hps' hfds' hrec'
-      (fun f => hB.ordinaryFieldExpr_congr _ _ f hps' (fun g _ => hfds' g))
-      (fun f => (hB.recursiveFieldExpr_congr _ _ f hps' hfds').choose_spec)
-      (Defeq.indDF hps' fun i => hB.targetIndex_congr _ _ i hps' hfds')
-    exact hT₁.symm.conv (hleft.symm.trans hright)
-  | .recr pos sNat fls fl vps vms vmins vis vmaj, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
-    have .recr (ι := ι) (η := η) (s := s) hlu₁ hs₁ hls₁ hdls₁ hdl₁ hps₁ hdps₁ hms₁ hdms₁ hmins₁ hdmins₁ his₁ hdis₁ hdmaj₁ := hr₁
-    have .recr hlu₂ hs₂ hls₂ hdls₂ hdl₂ hps₂ hdps₂ hms₂ hdms₂ hmins₂ hdmins₂ his₂ hdis₂ hdmaj₂ := hr₂
-    have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
-    cases hpair
-    have hseq := IndSig.sortIdxToSum_inj (hs₁.symm.trans hs₂)
-    subst hseq
-    have hleq := funext fun j => (hdls₁ j).unique (hdls₂ j)
-    have hlu_eq := hdl₁.unique hdl₂
-    subst hleq hlu_eq
-    have hB := hE.inductiveWF η
-    have ⟨ps₁', ms₁', mins₁', is₁', maj₁', hallowed, hps₁', hms₁', hmins₁', his₁', hmaj₁', hres₁', hT₁⟩ :=
-      Defeq.recr_inv ht₁
-    have ⟨_, _, _, _, _, _, hps₂', hms₂', hmins₂', his₂', hmaj₂', _, _⟩ :=
-      Defeq.recr_inv ht₂
-    have hps' : ∀ p, E[Γ] ⊢ ps₁' p ≡ _ : _ := fun p =>
-      have _ : sizeOf (vps[p.val]'(hps₁.symm ▸ p.isLt)) < sizeOf vps :=
-        Array.sizeOf_lt_of_mem (Array.getElem_mem _)
-      (hps₁' p).trans (Val.Rep.coherent hE hΓ (hdps₁ p) (hdps₂ p) (hps₁' p).right (hps₂' p).right)
-    have hms' : ∀ t, E[Γ] ⊢ ms₁' t ≡ _ : _ := fun t =>
-      have _ : sizeOf (vms[ι.motiveIdx t]'(hms₁.symm ▸ ι.motiveIdx_lt t)) < sizeOf vms :=
-        Array.sizeOf_lt_of_mem (Array.getElem_mem _)
-      (hms₁' t).trans (Val.Rep.coherent hE hΓ (hdms₁ t) (hdms₂ t) (hms₁' t).right (hms₂' t).right)
-    have hmins' : ∀ t c, E[Γ] ⊢ mins₁' t c ≡ _ : _ := fun t c =>
-      have _ : sizeOf (vmins[ι.minorIdx t c]'(hmins₁.symm ▸ ι.minorIdx_lt t c)) < sizeOf vmins :=
-        Array.sizeOf_lt_of_mem (Array.getElem_mem _)
-      (hmins₁' t c).trans
-        (Val.Rep.coherent hE hΓ (hdmins₁ t c) (hdmins₂ t c) (hmins₁' t c).right (hmins₂' t c).right)
-    have his' : ∀ i, E[Γ] ⊢ is₁' i ≡ _ : _ := fun i =>
-      have _ : sizeOf (vis[i.val]'(his₁.symm ▸ i.isLt)) < sizeOf vis :=
-        Array.sizeOf_lt_of_mem (Array.getElem_mem _)
-      (his₁' i).trans (Val.Rep.coherent hE hΓ (hdis₁ i) (hdis₂ i) (his₁' i).right (his₂' i).right)
-    have hmaj' := hmaj₁'.trans (Val.Rep.coherent hE hΓ hdmaj₁ hdmaj₂ hmaj₁'.right hmaj₂'.right)
-    have hres' := hB.motiveResult_congr s hΓ hps' (hms' s) his' hmaj'
-    exact hT₁.symm.conv
-      ((Defeq.recrDF hallowed hps₁' hms₁' hmins₁' his₁' hmaj₁' hres₁').symm.trans
-        (Defeq.recrDF hallowed hps' hms' hmins' his' hmaj' hres'))
+  | .head h, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, _ => by
+    cases hr₁ with | head hd₁ =>
+    cases hr₂ with | head hd₂ =>
+    rw [hd₁.unique hd₂] at ht₁ ⊢
+    exact ht₁
   | .structProj pos s f fls vps vmaj, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
     cases hr₁ with | structProj hs₁ hst₁ hf₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ hdmaj₁ =>
     cases hr₂ with | structProj hs₂ hst₂ hf₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ hdmaj₂ =>
@@ -1147,75 +986,6 @@ theorem VHead.Rep.coherent {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : EnvWF E) :
     have hright := hst₁.projTerm_congr (hE.inductiveWF _) ⟨f, hf₁⟩ hps' hmaj'
     rw [← hst₁.projTerm_eq_recr] at ht₁
     exact Defeq.retype hE hΓ (hleft.symm.trans hright) ht₁
-  | .quot pos fl vα vr, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
-    cases hr₁ with | quot hlu₁ hl₁ hα₁ hr₁' =>
-    cases hr₂ with | quot hlu₂ hl₂ hα₂ hr₂' =>
-    have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
-    cases hpair
-    have hleq := hl₁.unique hl₂
-    subst hleq
-    have ⟨hαt₁, hrt₁⟩ := Defeq.quot_formation_inv ht₁
-    have ⟨hαt₂, hrt₂⟩ := Defeq.quot_formation_inv ht₂
-    exact ht₁.quot_inv.symm.conv
-      (.quotDF (Val.Rep.coherent hE hΓ hα₁ hα₂ hαt₁ hαt₂)
-        (Val.Rep.coherent hE hΓ hr₁' hr₂' hrt₁ hrt₂))
-  | .quotMk pos fl vα vr va, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
-    cases hr₁ with | quotMk hlu₁ hl₁ hα₁ hr₁' ha₁ =>
-    cases hr₂ with | quotMk hlu₂ hl₂ hα₂ hr₂' ha₂ =>
-    have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
-    cases hpair
-    have hleq := hl₁.unique hl₂
-    subst hleq
-    have ⟨α₁', r₁', a₁', hα₁', hr₁'', ha₁', hT₁⟩ := Defeq.quotMk_prem ht₁
-    have ⟨_, _, _, hα₂', hr₂'', ha₂', _⟩ := Defeq.quotMk_prem ht₂
-    have hα' := hα₁'.trans (Val.Rep.coherent hE hΓ hα₁ hα₂ hα₁'.right hα₂'.right)
-    have hr' := hr₁''.trans (Val.Rep.coherent hE hΓ hr₁' hr₂' hr₁''.right hr₂''.right)
-    have ha' := ha₁'.trans (Val.Rep.coherent hE hΓ ha₁ ha₂ ha₁'.right ha₂'.right)
-    exact hT₁.symm.conv ((Defeq.quotMkDF hα₁' hr₁'' ha₁').symm.trans (Defeq.quotMkDF hα' hr' ha'))
-  | .quotLift pos fl₁ fl₂ vα vr vβ vf vh va, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
-    cases hr₁ with | quotLift hlu₁ hl₁ hl₂ hα₁ hr₁' hβ₁ hf₁ hh₁ ha₁ =>
-    cases hr₂ with | quotLift hlu₂ hl₁' hl₂' hα₂ hr₂' hβ₂ hf₂ hh₂ ha₂ =>
-    have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
-    cases hpair
-    have hleq₁ := hl₁.unique hl₁'
-    have hleq₂ := hl₂.unique hl₂'
-    subst hleq₁ hleq₂
-    have ⟨α₁', r₁', β₁', f₁', h₁', a₁', hα₁', hr₁'', hβ₁', hf₁', hh₁', ha₁', hT₁⟩ :=
-      Defeq.quotLift_prem ht₁
-    have ⟨_, _, _, _, _, _, hα₂', hr₂'', hβ₂', hf₂', hh₂', ha₂', _⟩ :=
-      Defeq.quotLift_prem ht₂
-    have hα' := hα₁'.trans (Val.Rep.coherent hE hΓ hα₁ hα₂ hα₁'.right hα₂'.right)
-    have hr' := hr₁''.trans (Val.Rep.coherent hE hΓ hr₁' hr₂' hr₁''.right hr₂''.right)
-    have hβ' := hβ₁'.trans (Val.Rep.coherent hE hΓ hβ₁ hβ₂ hβ₁'.right hβ₂'.right)
-    have hf' := hf₁'.trans (Val.Rep.coherent hE hΓ hf₁ hf₂ hf₁'.right hf₂'.right)
-    have hh' := hh₁'.trans (Val.Rep.coherent hE hΓ hh₁ hh₂ hh₁'.right hh₂'.right)
-    have ha' := ha₁'.trans (Val.Rep.coherent hE hΓ ha₁ ha₂ ha₁'.right ha₂'.right)
-    exact hT₁.symm.conv
-      ((Defeq.quotLiftDF hα₁' hr₁'' hβ₁' hf₁' hh₁' ha₁').symm.trans
-        (Defeq.quotLiftDF hα' hr' hβ' hf' hh' ha'))
-  | .quotInd pos fl vα vr vβ vf va, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
-    cases hr₁ with | quotInd hlu₁ hl₁ hα₁ hr₁' hβ₁ hf₁ ha₁ =>
-    cases hr₂ with | quotInd hlu₂ hl₂ hα₂ hr₂' hβ₂ hf₂ ha₂ =>
-    have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
-    cases hpair
-    have hleq := hl₁.unique hl₂
-    subst hleq
-    have ⟨α₁', r₁', β₁', f₁', a₁', hα₁', hr₁'', hβ₁', hf₁', ha₁', hres₁', hT₁⟩ :=
-      Defeq.quotInd_prem ht₁
-    have ⟨_, _, _, _, _, hα₂', hr₂'', hβ₂', hf₂', ha₂', _, _⟩ :=
-      Defeq.quotInd_prem ht₂
-    have hα' := hα₁'.trans (Val.Rep.coherent hE hΓ hα₁ hα₂ hα₁'.right hα₂'.right)
-    have hr' := hr₁''.trans (Val.Rep.coherent hE hΓ hr₁' hr₂' hr₁''.right hr₂''.right)
-    have hβ' := hβ₁'.trans (Val.Rep.coherent hE hΓ hβ₁ hβ₂ hβ₁'.right hβ₂'.right)
-    have hf' := hf₁'.trans (Val.Rep.coherent hE hΓ hf₁ hf₂ hf₁'.right hf₂'.right)
-    have ha' := ha₁'.trans (Val.Rep.coherent hE hΓ ha₁ ha₂ ha₁'.right ha₂'.right)
-    have ⟨_, hm⟩ := hβ₁'.regular
-    have ⟨⟨_, hq⟩, ⟨_, hp⟩⟩ := hm.forallE_inv
-    have hres' : E[Γ] ⊢ .app β₁' a₁' ≡ .app _ _ : .prop :=
-      .appDF hq hp hβ' ha' (hp.inst_congr ha')
-    exact hT₁.symm.conv
-      ((Defeq.quotIndDF hα₁' hr₁'' hβ₁' hf₁' ha₁' hres₁').symm.trans
-        (Defeq.quotIndDF hα' hr' hβ' hf' ha' hres'))
   | .natLit natPos num, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, _ => by
     cases hr₁ with | natLit hlu₁ =>
     cases hr₂ with | natLit hlu₂ =>

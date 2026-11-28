@@ -8,6 +8,7 @@
 //!   packages, their set over the base set is built over instead ([`Workspace::dependency_set`]). The built modules
 //!   and the set built over make the workspace's set, `.lake/leap/set`. An executable target also gets its file, a
 //!   program executable (`crate::launch`) that runs its root's `main` from the workspace's set with its arguments.
+//!   The plan is cached while what the resolver observed holds (`build::plan_cache`).
 //! - `leap exe NAME [ARG…]`: executable NAME built, its file written and run with ARG…: the program's output, then its
 //!   exit status.
 //! - `leap lean FILE`: the workspace module whose source is FILE built, its messages printed.
@@ -18,6 +19,7 @@
 //! toolchain's directory name under elan's: every build and program runs on it ([`use_toolchain`]), and the runtime
 //! refuses a set whose LeapMeta is not the binary's.
 use crate::build::plan::Plan;
+use crate::build::plan_cache;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 
@@ -143,12 +145,11 @@ impl Workspace {
     }
 
     /// The build plan of `targets` (`LakeOptions`' `plan`, run in the workspace's directory from the [`resolver`]),
-    /// written to `.lake/leap/plan.json`.
+    /// written to `.lake/leap/plan.json`: the cached plan of the same inputs while what its run observed holds
+    /// (`build::plan_cache`), `.lake/leap/plans`.
     fn plan(&self, targets: &[String]) -> Plan {
         let path = self.state.join("plan.json");
         let _ = std::fs::remove_file(&path);
-        let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string()];
-        args.extend(targets.iter().cloned());
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
         let leap = std::env::current_exe().expect("this executable");
         let resolver = resolver(&self.base);
@@ -158,8 +159,18 @@ impl Workspace {
         let key = resolver.parent().and_then(Path::file_name).expect("the resolver's key").to_string_lossy();
         // SAFETY: the command line's process has one thread; what it starts inherits the environment.
         unsafe { std::env::set_var("LEAN_GITHASH", format!("leap-{key}")); }
-        if run_main(&resolver, "LakeOptions", &args, &leap, &self.dir) != 0 { std::process::exit(1); }
-        Plan::load(&path)
+        let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
+        if let Some(plan) = plan_cache::lookup(&entry, &path) { return plan; }
+        let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string()];
+        args.extend(targets.iter().cloned());
+        let (code, observed) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir);
+        if code != 0 { std::process::exit(1); }
+        let plan = Plan::load(&path);
+        if let Some(observed) = observed {
+            std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
+            plan_cache::store(&entry, &path, &plan, &observed);
+        }
+        plan
     }
 
     /// The build of `modules` in `.lake/leap/build`, made afresh, its log in `.lake/leap/build.log`, and the workspace's
@@ -436,9 +447,9 @@ fn built_modules(out: &Path) -> Vec<(String, crate::artifact::Hash)> {
 
 /// Module `module`'s `main` run from the dependency set `set` with the arguments `args` in the directory `cwd`, as its
 /// executable `app` runs (`IO.appPath`): the build of a module that imports `module` alone over `set` runs it
-/// (`--run-main`), `module` from its artifact. The program's output, then its exit status; standard input is the
-/// program's.
-pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path) -> i32 {
+/// (`--run-main`), `module` from its artifact. The program's output, then its exit status and what it observed outside
+/// its process, when its `main` returned; standard input is the program's.
+pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path) -> (i32, Option<lean_rt::prims::io::Observed>) {
     let dir = std::env::temp_dir().join(format!("leap-run-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create the run's directory");
     // The program's module, named apart from every workspace's (`Leap` names leap's own).
@@ -460,8 +471,10 @@ pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Pat
         fail(&format!("{module}: {}; see {}", row["reason"].as_str().unwrap_or("the program's module did not load"), dir.join("build.log").display()));
     }
     let code = program_exit(&out, "Leap.RunMain");
+    let observed = std::fs::read(out.join("Leap.RunMain.observed")).ok()
+        .map(|o| serde_json::from_slice(&o).expect("the program's observations"));
     std::fs::remove_dir_all(&dir).expect("remove the run's directory");
-    code
+    (code, observed)
 }
 
 /// The program's output printed and its exit status (`--run-main`'s OUT/ROOT.run and OUT/ROOT.run-exit).
