@@ -131,7 +131,7 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     }
     let t0 = crate::instr::count_with_workers();
     super::driver::enter_module(cx, module);
-    crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact, false).expect("read module entries");
+    crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact).expect("read module entries");
     let meta = &mut cx.e.m;
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());

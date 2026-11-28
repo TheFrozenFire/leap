@@ -245,11 +245,18 @@ fi
 if [ "$role" != kernel ]; then
   # The shared data: the generation this job pins (a regeneration's own jobs: the working copy).
   if [ -n "${REMOTE_SHARED_WRITER:-}" ]; then SHARED_PINNED=live; else shared_pin; fi
+  # A shared VM's slots adopt and sync one at a time (two rsyncs of one file collide on its temporary copy), so that no
+  # slot changes the VM's copy between another's sync and its mark as a reader.
+  exec {setup}>> "$R/lock/$id.setup"
+  flock "$setup"
   shared_adopt "$id" "$sha"
   generation=$SHARED_PINNED
-  # A shared VM's slots sync one at a time: two rsyncs of one file collide on its temporary copy.
-  (flock 9 && sync_shared "$id" "$generation" && native_objects_get "$id") 9>> "$R/lock/$id.setup" ||
+  sync_shared "$id" "$generation" && native_objects_get "$id" ||
     { say "syncing the shared data or native objects to $id failed"; false; }
+  # This slot's job reads the VM's copy from now on (vm_readers), until vm_release.
+  mkdir -p "$R/reading"
+  echo "$generation" > "$R/reading/$id.${LEASE_SLOT:-0}"
+  exec {setup}>&-
   say "shared data generation $generation"
   # The incremental build of the elaborator and the meta layer's image, as the host's tree has them: detached on the
   # VM like the job below (its own session, its log and exit status in the build directory B), and followed through

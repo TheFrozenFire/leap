@@ -266,7 +266,7 @@ impl BuildKernel {
                 }
                 w.request(&Request::Tentative(Writer::transport(st, &batch), mutual));
                 w.done()?;
-                for c in &pending { w.kept.parked.remove(&c.name); }
+                w.kept.remove_replayed(env, &pending);
                 w.kept.add_layer(env, &batch);
                 Ok(())
             }
@@ -311,18 +311,17 @@ impl BuildKernel {
         }
     }
 
-    /// Take back the first layer holding any of `names`, and every later one: the names of their declarations, which
-    /// the caller can queue for a request in a branch that sees them.
-    pub fn retract(&mut self, names: &[Name]) -> Vec<Name> {
+    /// Take back the first layer holding any of `names`, and every later one. The caller can park the
+    /// retracted installations for a request in a branch that sees them.
+    pub(crate) fn retract(&mut self, env: &Env, names: &[Name]) -> Vec<Installation> {
         match self {
-            Self::Background(w) => w.retract(names),
+            Self::Background(w) => w.retract(env, names),
             #[cfg(test)]
             Self::Local(_) => Vec::new(),
         }
     }
 
-    /// Select the next request's native installations. Names popped with a changed layer wait for a
-    /// request in an environment that sees them.
+    /// Select the next request's native installations, parking layers the new branch no longer sees.
     pub fn select_branch(&mut self, env: &Env, branch: Option<&crate::meta::BranchView>) {
         if let Self::Background(w) = self {
             w.select_branch(env, branch);
@@ -340,9 +339,9 @@ impl BuildKernel {
         }
     }
 
-    pub fn park(&mut self, retracted: impl IntoIterator<Item = Name>) {
+    pub(crate) fn park(&mut self, installations: impl IntoIterator<Item = Installation>) {
         if let Self::Background(w) = self {
-            w.kept.parked.extend(retracted);
+            w.kept.parked.extend(installations);
         }
     }
 
@@ -356,7 +355,7 @@ impl BuildKernel {
 
     pub fn discard_parked(&mut self, names: &[Name]) {
         if let Self::Background(w) = self {
-            for n in names { w.kept.parked.remove(n); }
+            w.kept.parked.retain(|installation| !names.contains(&installation.name));
         }
     }
 
@@ -686,14 +685,21 @@ impl<'a> Declarations<'a> {
     }
 }
 
+/// One declaration as installed in the append-only native environment.
+#[derive(Clone, Copy, PartialEq, Eq, Hash)]
+pub(crate) struct Installation {
+    pub(crate) name: Name,
+    pub(crate) index: usize,
+}
+
 impl Worker {
-    fn retract(&mut self, names: &[Name]) -> Vec<Name> {
+    fn retract(&mut self, env: &Env, names: &[Name]) -> Vec<Installation> {
         // A failed batch is the module's failure; its layer is not installed.
         let _ = self.finish();
         let Some(depth) = self.kept.layer_holding(names) else { return Vec::new() };
         self.request(&Request::Retract(depth as u32));
         self.done().expect("retract kernel layers");
-        self.kept.retract(depth)
+        self.kept.retract(env, depth)
     }
 
     fn select_branch(&mut self, env: &Env, branch: Option<&crate::meta::BranchView>) {
@@ -715,7 +721,7 @@ impl Worker {
                 !self.kept.confirmed.contains(&Confirmed::At(i)) && !self.kept.confirmed.contains(&Confirmed::Held(i))
             }))
             .collect();
-        let retracted = self.retract(&changed);
+        let retracted = self.retract(env, &changed);
         self.kept.parked.extend(retracted);
         self.branch = branch.cloned();
     }
@@ -731,10 +737,13 @@ impl Worker {
         let env = Declarations::branch(env, self.branch.as_ref());
         self.kept.resolve(env);
         if let Some(branch) = env.branch {
-            self.kept.parked.extend(cs.iter().filter(|c| branch.contains_key(&c.name)).map(|c| c.name));
+            self.kept.parked.extend(cs.iter().filter(|c| branch.contains_key(&c.name)).filter_map(|&c| {
+                let (index, installed) = env.env.get_indexed(c.name)?;
+                std::ptr::eq(c, installed).then_some(Installation { name: c.name, index })
+            }));
         }
         let cs = self.kept.with_parked(env, cs);
-        for c in cs.iter() { self.kept.parked.remove(&c.name); }
+        self.kept.remove_replayed(env, &cs);
         let mut forms = self.kernel_forms(env, &cs);
         for (&c, form) in cs.iter().zip(&mut forms) {
             if let Some((message, fallback, replacement)) = self.refused_before.remove(&c.name) {
@@ -839,8 +848,8 @@ struct Kept {
     module: Option<Vec<Confirmed>>,
     /// The open tentative layers, oldest first.
     tentative: Vec<Layer>,
-    /// Declared names popped with a tentative layer, waiting for a view that sees their installation.
-    parked: FxHashSet<Name>,
+    /// Retracted or deferred declarations, waiting for a view that selects their installation.
+    parked: FxHashSet<Installation>,
 }
 
 /// A tentative layer: its declarations' names, and what it confirmed (by position as they reach the environment).
@@ -902,15 +911,26 @@ impl Kept {
         }
         let mut pending: Vec<_> = cs.iter().filter_map(|&c| {
             if env.branch.is_some_and(|v| v.contains_key(&c.name)) {
-                env.get_indexed(c.name).map(|(_, c)| c)
+                env.get_indexed(c.name).filter(|&(_, installed)| std::ptr::eq(c, installed)).map(|(_, c)| c)
             } else {
                 Some(c)
             }
         }).collect();
-        pending.extend(self.parked.iter().filter_map(|&n| env.get_indexed(n).map(|(_, c)| c)));
+        pending.extend(self.parked.iter().filter_map(|&Installation { name, index }| {
+            (env.index_of(name) == Some(index)).then(|| env.env.at(index))
+        }));
         pending.sort_by_key(|c| env.index_of(c.name).unwrap_or(usize::MAX));
         pending.dedup_by_key(|c| c.name);
         std::borrow::Cow::Owned(pending)
+    }
+    fn remove_replayed(&mut self, env: Declarations<'_>, cs: &[&Const]) {
+        if !self.parked.is_empty() {
+            for c in cs {
+                if let Some(index) = env.index_of(c.name) {
+                    self.parked.remove(&Installation { name: c.name, index });
+                }
+            }
+        }
     }
     fn in_module(&self) -> bool {
         self.module.is_some()
@@ -946,19 +966,26 @@ impl Kept {
     fn layer_holding(&self, names: &[Name]) -> Option<usize> {
         self.tentative.iter().position(|layer| layer.names.iter().any(|n| names.contains(n)))
     }
-    /// The layers from `depth` on are rolled back: nothing of theirs is confirmed or awaited any more. Their
-    /// declarations' names, in order.
-    fn retract(&mut self, depth: usize) -> Vec<Name> {
-        let layers: Vec<Layer> = self.tentative.drain(depth..).collect();
-        let keys: FxHashSet<Confirmed> = layers.iter().flat_map(|l| l.keys.iter().copied()).collect();
-        let names: Vec<Name> = layers.into_iter().flat_map(|l| l.names).collect();
-        for k in &keys {
-            self.confirmed.remove(k);
-            if let Confirmed::At(i) | Confirmed::Held(i) = k { self.fallbacks.remove(i); }
+    /// Roll back the layers from `depth` on and return their published installations.
+    fn retract(&mut self, env: &Env, depth: usize) -> Vec<Installation> {
+        let mut keys = FxHashSet::default();
+        let mut installations = Vec::new();
+        let layers = self.tentative.drain(depth..);
+        let mut names = FxHashSet::default();
+        for layer in layers {
+            names.extend(layer.names);
+            keys.extend(layer.keys);
+        }
+        self.unresolved.retain(|(n, _)| !names.contains(n));
+        for key in &keys {
+            self.confirmed.remove(key);
+            if let Confirmed::At(index) | Confirmed::Held(index) = *key {
+                self.fallbacks.remove(&index);
+                installations.push(Installation { name: env.name_at(index), index });
+            }
         }
         if let Some(module) = &mut self.module { module.retain(|k| !keys.contains(k)); }
-        self.unresolved.retain(|(n, _)| !names.contains(n));
-        names
+        installations
     }
     /// The open layers are part of the module now.
     fn settle(&mut self) {
@@ -1682,7 +1709,7 @@ mod tests {
         // Dropping `b` retracts its layer only; dropping `a` would retract both.
         assert_eq!(kept.layer_holding(&[b.name]), Some(1));
         assert_eq!(kept.layer_holding(&[c.name]), None);
-        kept.retract(1);
+        kept.retract(&env, 1);
         assert_eq!(names(kept.unchecked(&[&a, &b], &env)), [b.name]);
         kept.settle();
         assert_eq!(kept.layer_holding(&[a.name]), None);
@@ -1691,7 +1718,7 @@ mod tests {
         let published = Env::new(vec![a.clone(), b.clone(), c.clone()]);
         kept.resolve(&published);
         assert!(kept.unchecked(&[&c], &published).is_empty());
-        kept.retract(0);
+        kept.retract(&published, 0);
         assert_eq!(names(kept.unchecked(&[&a, &c], &published)), [c.name]);
         kept.add_layer(&published, &[&c]);
         kept.rollback_module();
@@ -1717,12 +1744,25 @@ mod tests {
         kept.add_layer(&env, &[&second]);
         kept.resolve(&env);
         assert_eq!(names(kept.unchecked(&[&first], &env)), [n]);
-        kept.retract(0);
+        kept.retract(&env, 0);
         // `first` is refused and the kernel holds `second` for it.
         kept.held.insert(0, second.clone());
         kept.add_layer(&env, &[&second]);
         assert_eq!(names(kept.unchecked(&[&first], &env)), [n]);
         assert!(kept.unchecked(&[&second], &env).is_empty());
+
+        // A retracted installation waits for its own branch even if another branch defines its name.
+        let mut env = env;
+        env.push_repeated(second);
+        let retracted = kept.retract(&env, 0);
+        kept.parked.extend(retracted);
+        assert!(kept.with_parked((&env).into(), &[]).is_empty());
+        env.point(0);
+        let earlier = kept.with_parked((&env).into(), &[]);
+        assert_eq!(earlier.len(), 1);
+        assert!(std::ptr::eq(earlier[0], env.at(0)));
+        kept.remove_replayed((&env).into(), &earlier);
+        assert!(kept.parked.is_empty());
     }
 
     #[test]
