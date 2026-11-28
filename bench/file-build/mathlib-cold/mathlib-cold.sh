@@ -137,9 +137,8 @@ fi
 for name in build.log plan.json; do
   if [ -f "$state/$name" ]; then cp "$state/$name" "$out/"; fi
 done
-if [ -f "$state/build/status.jsonl" ]; then
-  cp "$state/build/status.jsonl" "$out/"
-  python3 - "$project" "$state/build" "$out" "$base/modules.txt" "${modules:+closure}" <<'PY'
+if [ -f "$state/build/status.jsonl" ] || [ -f "$state/dependencies/status.jsonl" ]; then
+  python3 - "$project" "$state" "$out" "$base/modules.txt" "${modules:+closure}" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
@@ -147,7 +146,7 @@ import shutil
 import subprocess
 import sys
 
-project, build, out, base_manifest = map(Path, sys.argv[1:5])
+project, state, out, base_manifest = map(Path, sys.argv[1:5])
 scope = sys.argv[5] or "all"
 plan = json.loads((out / "plan.json").read_text())
 graph = {row["name"]: row for row in plan["modules"]}
@@ -184,8 +183,22 @@ tracked = subprocess.check_output(
 tracked_files = {name for name in tracked if name.endswith(".lean")}
 planned_files = sources(graph)
 expected_files = sources(closure) if scope == "closure" else tracked_files
-status = list(map(json.loads, (out / "status.jsonl").open()))
-rows = {r["module"]: r for r in status}
+rows = {}
+message_files = {}
+duplicate_rows = 0
+for part in ("dependencies", "build"):
+    directory = state / part
+    status = directory / "status.jsonl"
+    if not status.is_file():
+        continue
+    part_rows = [json.loads(line) for line in status.read_text().splitlines()]
+    by_module = {row["module"]: row for row in part_rows}
+    duplicate_rows += len(part_rows) - len(by_module)
+    rows.update(by_module)
+    message_files.update({name: directory / f"{name}.messages" for name in by_module})
+with (out / "status.jsonl").open("w") as status:
+    for row in rows.values():
+        print(json.dumps(row), file=status)
 planned = set(graph)
 coverage = dict(
     scope=scope,
@@ -206,7 +219,7 @@ coverage = dict(
     recorded=len(rows),
     missing_rows=sorted(planned - rows.keys()),
     extra_rows=sorted(rows.keys() - planned),
-    duplicate_rows=len(status) - len(rows),
+    duplicate_rows=duplicate_rows,
 )
 counts = Counter(row["status"] for row in rows.values())
 cached = sum(bool(row.get("cached")) for row in rows.values())
@@ -231,8 +244,8 @@ for module in sorted(names, key=lambda m: (-roots[m], m)):
     row = rows.get(module, {})
     report.append(dict(module=module, blocks=roots[module], stage=row.get("stage"),
                        line=row.get("line"), reason=row.get("reason")))
-    messages = build / (module + ".messages")
-    if messages.is_file():
+    messages = message_files.get(module)
+    if messages is not None and messages.is_file():
         (out / "failures").mkdir(exist_ok=True)
         shutil.copyfile(messages, out / "failures" / messages.name)
 summary = dict(coverage=coverage, counts=counts, cached=cached, standIns=stand_ins, roots=report)
