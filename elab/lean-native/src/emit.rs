@@ -433,6 +433,22 @@ impl Fun<'_> {
             }
         }
     }
+    /// The constructor tag of a value of a type the host never represents (any but `Lean.Expr` and `Lean.Level`,
+    /// [`HOST_CASED`]): the object's own, or the boxed scalar's.
+    fn plain_tag(&mut self, v: &str) -> String {
+        self.live(v);
+        let s = self.is_scalar(v);
+        let (sc, ob, done) = (self.l(), self.l(), self.l());
+        self.line(&format!("br i1 {s}, label %{sc}, label %{ob}"));
+        self.begin(&sc);
+        let ts = self.unbx(v);
+        self.line(&format!("br label %{done}"));
+        self.begin(&ob);
+        let tg = self.load("i8", v, layout::TAG);
+        self.line(&format!("br label %{done}"));
+        self.begin(&done);
+        self.phi((&ts, &sc), (&tg, &ob))
+    }
     /// The constructor tag of a value of an object type, the host's for an external object.
     fn obj_tag(&mut self, v: &str) -> String {
         self.live(v);
@@ -1545,9 +1561,11 @@ impl Fun<'_> {
                 let msg = format!("unreachable code in {}", self.name);
                 self.trap(&msg);
             }
-            Term::Case(_, x, ty, alts) => {
+            Term::Case(tid, x, ty, alts) => {
                 let v = self.rd(*x);
-                let tg = if ty.is_obj() { self.obj_tag(&v) } else { v.clone() };
+                let tg = if !ty.is_obj() { v.clone() }
+                    else if HOST_CASED.contains(&name_string(*tid).as_str()) { self.obj_tag(&v) }
+                    else { self.plain_tag(&v) };
                 // The first alternative in order that covers a tag, as the interpreter picks it.
                 let mut assigned: Vec<(u32, usize)> = Vec::new();
                 let mut default = None;
@@ -1580,6 +1598,10 @@ impl Fun<'_> {
         }
     }
 }
+
+/// The types whose values Lean code can `case` on as host objects (`Expr` and `Level` handles): a `case` on any other
+/// type reads its object's tag.
+const HOST_CASED: [&str; 2] = ["Lean.Expr", "Lean.Level"];
 
 thread_local! {
     /// The trap messages of the function being emitted: global name and bytes.
