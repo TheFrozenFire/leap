@@ -268,6 +268,7 @@ impl<'a> Zygote<'a> {
     pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,
                       held: &'a mut Held) -> Self {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
+        withdraw_stale(&stripe, cx, layout, selected);
         let (_, lane) = stripe.plan(layout, selected, &held.present);
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
         Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace, kernels: 0, learned: Default::default() }
@@ -367,6 +368,44 @@ impl<'a> Zygote<'a> {
     pub(super) fn watch(&self) -> std::os::fd::RawFd { std::os::fd::AsRawFd::as_raw_fd(&self.lane.watch.0) }
 
     pub(super) fn drain(&self) { self.lane.watch.drain() }
+}
+
+/// Withdraw the checkpoints of the store that are not this build's, before any lane starts, so that the lanes build those
+/// modules again, each once, and the build reports no result of other inputs: a checkpoint whose artifact is missing, or
+/// whose header or manifest is not the one this build makes of the module given the artifacts of its imports' checkpoints,
+/// or that imports a module withdrawn. A checkpoint without an artifact (a module that failed) stays; so does one whose
+/// closure holds one, which nothing here can judge.
+fn withdraw_stale(stripe: &Stripe, cx: &Cx, layout: &Layout, selected: &[bool]) {
+    let n = layout.names.len();
+    let mut valid: Vec<Option<(crate::artifact::Hash, bool)>> = vec![None; n];
+    let mut withdrawn = vec![false; n];
+    let mut count = 0;
+    for k in layout.deps..n {
+        if !selected[k] || !stripe.published(k) { continue; }
+        let row = stripe.load(k, false).expect("a published module's checkpoint");
+        let Some(hex) = row["artifact"].as_str() else { continue };
+        let hash = crate::artifact::of_hex(hex).expect("an artifact hash");
+        let manifest = cx.artifacts.manifest_of(k, |j| valid[j]);
+        let current = match (&manifest, Artifact::open(&cx.artifacts.dir, &hash)) {
+            (Err(j), _) if withdrawn[*j] => None,
+            (_, Err(_)) => None,
+            (manifest, Ok(artifact)) => {
+                let origin = artifact.header.origin;
+                let ours = artifact.verify().is_ok() && artifact.header == cx.artifacts.header(k, origin)
+                    && manifest.as_ref().map_or(true, |m| artifact.manifest().is_ok_and(|a| a == *m));
+                ours.then_some((hash, origin == crate::artifact::Origin::StandIn))
+            }
+        };
+        match current {
+            Some(artifact) => valid[k] = Some(artifact),
+            None => {
+                stripe.unpublish(k);
+                withdrawn[k] = true;
+                count += 1;
+            }
+        }
+    }
+    if count > 0 { eprintln!("withdrew {count} checkpoints of another build's modules"); }
 }
 
 /// Whether the build starts another module with `running` modules in flight: with [`ADMISSION_MARGIN`] of memory
