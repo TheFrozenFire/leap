@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
-# deps-part.sh OUT PART [DEPS [BOOTSTRAP]]: one part of the dependency validation (deps-lane.sh), run by remote-run in a checkout
+# deps-part.sh OUT PART [DEPS [BOOTSTRAP [TOOLCHAIN]]]: one part of the dependency validation (deps-lane.sh), run by remote-run in a checkout
 # (its working directory): bench/file-build/dependencies.py's build of PART (toolchain: Lean core, stock's, stood in;
 # core: Lean's Init and Std; lean: Lean core's Lean and Lake on them; small: the eight packages below Mathlib; mathlib:
 # the Mathlib modules the three projects import; mathlib-all: all of Mathlib; compstark-deps: CompStark's own packages)
 # over the dependency set DEPS (every part but toolchain and core), in a directory of its own on the slot, of which OUT/PART gets the log, summary.json, the build's status.jsonl, each package's
 # packages/P/status.jsonl, the plan's expected-modules.txt and owners.json, and, when the part is complete, its
-# dependency set (set: DEPS with the part's modules). Exits with dependencies.py's status.
+# dependency set (set: DEPS with the part's modules). Over a set made from our own Lean core, the build runs on that
+# core's toolchain set TOOLCHAIN (LEAP_TOOLCHAIN, with the native library built from it), and the part's set names it in
+# its `toolchain` file for the parts over it. Exits with dependencies.py's status.
 set -uo pipefail
-out=$1 part=$2 deps=${3:-} bootstrap=${4:-}
+out=$1 part=$2 deps=${3:-} bootstrap=${4:-} toolchain=${5:-}
 case $part in
   toolchain) args=(toolchain) ;;
   core) args=(core) ;;
@@ -24,9 +26,19 @@ mkdir -p "$out/$part"
 status=0
 [ -z "$deps" ] || args+=(--deps "$deps")
 [ -z "$bootstrap" ] || args+=(--parser-bootstrap "$bootstrap")
+if [ -n "$toolchain" ]; then
+  export LEAP_TOOLCHAIN=$toolchain
+  if ! (cd elab && ./native.sh) > "$out/$part/native.log" 2>&1; then
+    echo "deps-part.sh: the native library did not build from $toolchain ($out/$part/native.log)" >&2
+    exit 1
+  fi
+fi
 python3 -B bench/file-build/dependencies.py "$w" "${args[@]}" 2>&1 | tee "$out/$part/log" || status=$?
 # Only a whole set: one has its module list and its format.
-[ ! -s "$w/set/modules.txt" ] || [ ! -s "$w/set/format" ] || cp -a "$w/set" "$out/$part/set"
+if [ -s "$w/set/modules.txt" ] && [ -s "$w/set/format" ]; then
+  [ -z "$toolchain" ] || printf '%s\n' "$toolchain" > "$w/set/toolchain"
+  cp -a "$w/set" "$out/$part/set"
+fi
 for f in summary.json inputs/expected-modules.txt inputs/owners.json; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/$part/"; done
 for f in status.jsonl memory.json memory-samples.jsonl; do [ ! -e "$w/build/$f" ] || cp "$w/build/$f" "$out/$part/"; done
 for f in "$w"/packages/*/status.jsonl; do
