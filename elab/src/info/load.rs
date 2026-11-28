@@ -133,6 +133,7 @@ impl Info {
     /// (`SimpSetView::erase_origins`). Lean's `modifyState` changes the state of the current scope alone, which is
     /// not exported: the erasure is in force until the scope at `depth` ends.
     pub(crate) fn erase_simp(&mut self, set: Name, depth: usize, module: u32, origins: Vec<(Name, bool)>) {
+        self.forget_entered_simp();
         let flat = self.simp_sets.get(&set).copied();
         self.update_simp_set(set, Some(depth), origins, |s, os| {
             for o in os {
@@ -144,6 +145,7 @@ impl Info {
     /// entry reaches the states down to its delimiting scope. Save a set only when a local entry
     /// first changes it at that depth; imported flat sets remain mapped throughout.
     fn update_simp_set<T: Clone>(&mut self, name: Name, depth: Option<usize>, entry: T, mut apply: impl FnMut(&mut SimpSet, T)) {
+        self.forget_entered_simp();
         if let Some(d) = depth {
             let start = self.saved_simp.partition_point(|s| s.depth < d);
             let end = self.saved_simp.partition_point(|s| s.depth <= d);
@@ -173,7 +175,7 @@ impl Info {
         if !self.saved_simp.is_empty() {
             return false;
         }
-        let made = self.simp_entries.borrow().iter()
+        let made = self.simp_entries.borrow().kept.iter()
             .find(|e| e.from.0.is(&self.simp_data) && e.from.1.is(&self.big_lits) && e.from.2.is(&self.simp_sets)
                 && e.records == records)
             .map(|e| e.to.clone());
@@ -194,9 +196,22 @@ impl Info {
         if !self.saved_simp.is_empty() {
             return;
         }
+        let kept = &mut self.simp_entries.borrow_mut().kept;
+        if kept.len() == SIMP_ENTRIES { kept.remove(0); }
+        kept.push(SimpEntry { from: from.0, records, to: (self.simp_data.clone(), self.big_lits.clone()) });
+    }
+
+    /// While `entering`, the simp set changes are an entry's ([`Info::simp_entries`]).
+    pub(crate) fn enter_simp(&self, entering: bool) {
+        self.simp_entries.borrow_mut().entering = entering;
+    }
+
+    /// The module's own change to its simp sets ends the kept entries.
+    fn forget_entered_simp(&self) {
         let mut entries = self.simp_entries.borrow_mut();
-        if entries.len() == SIMP_ENTRIES { entries.remove(0); }
-        entries.push(SimpEntry { from: from.0, records, to: (self.simp_data.clone(), self.big_lits.clone()) });
+        if !entries.entering {
+            entries.kept.clear();
+        }
     }
 
     pub fn leave_local_simp_scope(&mut self, depth: usize) {
@@ -701,12 +716,14 @@ mod tests {
         let records = vec![Record::SimpUnfold { set, unfold: Name(8), scope: None }];
         let saved = info.clone();
         let from = info.simp_identity();
+        info.enter_simp(true);
         let mut second = thm(keys.clone(), true, 20);
         second.proof = Name(6);
         let mut fresh = saved.clone();
         fresh.update_simp_set(set, None, second.clone(), add);
         info.update_simp_set(set, None, second, add);
         info.keep_entered_simp(from, records.clone());
+        info.enter_simp(false);
         let made = info.simp_data.clone();
         info.restore(saved.clone());
         assert!(info.entered_simp(&records));
@@ -718,6 +735,7 @@ mod tests {
         assert!(!info.entered_simp(&[Record::SimpUnfold { set, unfold: Name(9), scope: None }]));
         drop(saved);
         info.update_simp_set(set, None, thm(keys.clone(), true, 30), add);
+        assert!(info.simp_entries.borrow().kept.is_empty(), "the module's own addition drops the kept entries");
         assert!(!info.entered_simp(&records));
     }
 

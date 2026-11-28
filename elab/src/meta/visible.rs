@@ -350,6 +350,7 @@ impl Meta {
         let simp: Vec<crate::record::Record> = records.iter().filter(is_simp).cloned().collect();
         let from = self.info.simp_identity();
         let entered = !simp.is_empty() && self.info.entered_simp(&simp);
+        self.info.enter_simp(true);
         for r in records {
             if entered && is_simp(&r) {
                 self.environment_generation += 1;
@@ -360,6 +361,7 @@ impl Meta {
         if !entered && !simp.is_empty() {
             self.info.keep_entered_simp(from, simp);
         }
+        self.info.enter_simp(false);
     }
 
     pub(crate) fn reducibility_view_changed(&mut self) {

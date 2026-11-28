@@ -649,6 +649,13 @@ struct SimpEntry {
         crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>),
 }
 
+/// The entries [`Info::simp_entries`] keeps, and whether an entry is applying its records.
+#[derive(Default)]
+struct SimpEntries {
+    entering: bool,
+    kept: Vec<SimpEntry>,
+}
+
 /// The entries [`Info::simp_entries`] keeps.
 const SIMP_ENTRIES: usize = 4;
 
@@ -1177,9 +1184,10 @@ pub struct Info {
     /// shared by the clones of this state. Native runs enter the same environment again and again (`overlay::enter`),
     /// each time adding the same theorems to sets the saved entries share, which copies each set the entry adds to;
     /// an entry adding the same theorems to the same sets takes the sets the first one made. The kept entries keep
-    /// the sets they made alive.
+    /// the sets they made alive, and the module's own change to its sets drops them: they share the sets the entry
+    /// left alone, which the change would copy.
     #[serde(skip)]
-    simp_entries: std::rc::Rc<std::cell::RefCell<Vec<SimpEntry>>>,
+    simp_entries: std::rc::Rc<std::cell::RefCell<SimpEntries>>,
     pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
     pub instances: crate::shared::AppendVec<InstEntry>,
