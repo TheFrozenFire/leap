@@ -192,8 +192,15 @@ pub struct Input {
     pub(crate) count: usize,
     threads: NonZeroUsize,
     jobs: Vec<Job>,
+    /// When reading a whole export stream, defer checking until `flush()` so
+    /// the environment maps are never CoW-cloned mid-stream and all jobs can
+    /// be scheduled together in dependency order.
+    defer_submit: bool,
     /// The outcomes of the workers of the batch being checked.
     pending: Vec<checkers::Handle<Outcome>>,
+    /// Metadata for the in-flight batch, used only on the cold error path to
+    /// guarantee submission-order error reporting under reordered schedules.
+    pending_batch: Option<PendingBatch>,
     large_checking_release: bool,
     /// Value stores kept from batch to batch, one per worker.
     stores: Vec<Store>,
@@ -261,7 +268,9 @@ impl Input {
             count: 0,
             threads,
             jobs: Vec::new(),
+            defer_submit: false,
             pending: Vec::new(),
+            pending_batch: None,
             large_checking_release: false,
             stores: Vec::new(),
             checks: Store::default(),
@@ -400,7 +409,8 @@ impl Input {
         }
         let mut lines = 0;
         let mut doc = crate::json::Document::default();
-        crate::ingest::lines(input, |line_no, rest| {
+        self.defer_submit = true;
+        let read_result = crate::ingest::lines(input, |line_no, rest| {
             lines = line_no;
             if line_no > 1 {
                 if let Some(len) = self.fast_line(rest) {
@@ -420,7 +430,9 @@ impl Input {
             self.general_line(&mut doc, line_no == 1, &rest[..len])
                 .map(|()| len)
                 .map_err(|e| e.context(&format!("line {line_no}")))
-        })?;
+        });
+        self.defer_submit = false;
+        read_result?;
         if lines == 0 {
             return Err("missing metadata".into());
         }
@@ -940,7 +952,7 @@ impl Input {
             theorem,
         });
         self.env.insert(d)?;
-        if self.jobs.len() >= BATCH {
+        if !self.defer_submit && self.jobs.len() >= BATCH {
             self.submit(STORE_BYTES)?;
         }
         self.count += 1;
@@ -1267,21 +1279,82 @@ impl Input {
         Ok(())
     }
     fn finish(&mut self) -> Result<()> {
-        let mut result = crate::verified_driver::Results::default();
+        let mut earliest: Option<(usize, crate::error::Error, bool)> = None;
         for handle in std::mem::take(&mut self.pending) {
             match handle.wait() {
                 Ok((r, store, large_release)) => {
                     self.large_checking_release |= large_release;
-                    result.add(r);
+                    if let Err((idx, err)) = r {
+                        let replace = match &earliest {
+                            None => true,
+                            Some((best, _, _)) => idx < *best,
+                        };
+                        if replace {
+                            earliest = Some((idx, err, false));
+                        }
+                    }
                     self.stores.push(store);
                 }
                 // A worker catches the panics of its runs, so one that died
                 // did so before it claimed any.
-                Err(_) => result.add(Err((0, "worker panic".into()))),
+                Err(_) => {
+                    let replace = match &earliest {
+                        None => true,
+                        Some((best, _, _)) => 0 < *best,
+                    };
+                    if replace {
+                        earliest = Some((0, "worker panic".into(), true));
+                    }
+                }
             }
         }
-        let result = crate::verified_driver::Results::finish(result);
-        result.map_err(|mut error| { error.import(&mut self.t); error })
+        let batch = self.pending_batch.take();
+        let Some((err_idx, mut err, panicked)) = earliest else {
+            return Ok(());
+        };
+        if !panicked
+            && let Some(batch) = batch
+            && batch.reordered
+            && err_idx > 0
+            && !err.to_string().contains("worker panic")
+        {
+            // Cold path: re-check any unverified job preceding `err_idx` in
+            // original submission order so the reported error is independent
+            // of the reordered schedule and thread count.
+            let mut terms = self.t.fork();
+            let base = terms.checkpoint();
+            let mut store = self.stores.pop().unwrap_or_default();
+            let mut budget = CheckingBudget {
+                bytes: batch.store_budget,
+                large_release: false,
+            };
+            for orig_idx in 0..err_idx {
+                if batch.verified[orig_idx].load(std::sync::atomic::Ordering::Relaxed) != 0 {
+                    continue;
+                }
+                let slice = [orig_idx];
+                match check_run_ordered(
+                    &mut terms,
+                    &batch.env,
+                    &mut store,
+                    &batch.jobs,
+                    &slice,
+                    &batch.verified,
+                    base,
+                    &mut budget,
+                ) {
+                    Ok(()) => {}
+                    Err((_, earlier_err)) => {
+                        err = earlier_err;
+                        break;
+                    }
+                }
+            }
+            self.large_checking_release |= budget.large_release;
+            self.stores.push(store);
+        }
+        err.import(&mut self.t);
+        Err(err)
     }
     /// Return and clear the oversized-store release flag from joined checking
     /// threads, including those that reported an error. Pending threads are
@@ -1324,57 +1397,111 @@ impl Input {
             return Ok(());
         }
         self.t.freeze();
-        // Workers take runs of consecutive declarations: neighbours in an
-        // export share most of their subterms, and so the worker's caches.
+        // Schedule declarations in LIFO topological dependency order so each
+        // declaration runs close to the declarations and subterms it uses,
+        // maximizing worker Store cache locality.
         let jobs = std::sync::Arc::new(std::mem::take(&mut self.jobs));
+        let reordered = jobs.len() >= REORDER_MIN_JOBS;
+        let order = std::sync::Arc::new(if reordered {
+            reorder_jobs(&jobs, &self.t, self.env.names.len())
+        } else {
+            (0..jobs.len()).collect()
+        });
+        let verified = std::sync::Arc::new(
+            (0..jobs.len())
+                .map(|_| std::sync::atomic::AtomicU8::new(0))
+                .collect::<Vec<_>>(),
+        );
         let env = std::sync::Arc::new(self.env.snapshot_for_checking());
+        self.pending_batch = Some(PendingBatch {
+            jobs: jobs.clone(),
+            env: env.clone(),
+            verified: verified.clone(),
+            reordered,
+            store_budget,
+        });
         let workers = crate::verified_driver::workers(self.threads.get(), jobs.len());
-        let next = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
-        for _ in 0..workers {
+        // Partition the reordered schedule into contiguous ranges, one per
+        // worker, so each worker walks a single coherent dependency cluster
+        // without jumping across other workers' ranges. Idle workers steal
+        // from the back of the largest remaining range for load balance.
+        let total = order.len();
+        let queues: std::sync::Arc<Vec<std::sync::Mutex<(usize, usize)>>> = std::sync::Arc::new(
+            (0..workers)
+                .map(|w| {
+                    let s = w * total / workers;
+                    let e = (w + 1) * total / workers;
+                    std::sync::Mutex::new((s, e))
+                })
+                .collect(),
+        );
+        for worker_id in 0..workers {
             let mut terms = self.t.fork();
             let env = env.clone();
             let jobs = jobs.clone();
-            let next = next.clone();
+            let order = order.clone();
+            let verified = verified.clone();
+            let queues = queues.clone();
             // A store refers only to frozen terms and its own universe levels,
             // so it keeps its values and caches from one batch to the next.
             let mut store = self.stores.pop().unwrap_or_default();
             let handle = checkers::run(move || {
                 let base = terms.checkpoint();
-                // The first job of the run being checked.
+                // The original index of the run's start, used only if a check panics.
                 let mut at = 0;
                 let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
                 let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                     loop {
-                        // Long runs while much of the batch is left, short
-                        // ones towards its end, so that workers finish together.
-                        let claim = next.fetch_update(
-                            std::sync::atomic::Ordering::Relaxed,
-                            std::sync::atomic::Ordering::Relaxed,
-                            |start| {
-                                let left = jobs.len().saturating_sub(start);
-                                (left > 0).then(|| {
-                                    start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN)
+                        let range = {
+                            let mut own = queues[worker_id].lock().unwrap();
+                            if own.0 < own.1 {
+                                let take = (own.1 - own.0).min(LOCAL_CHUNK);
+                                let s = own.0;
+                                own.0 += take;
+                                Some((s, s + take))
+                            } else {
+                                drop(own);
+                                let mut best: Option<(usize, usize)> = None;
+                                for (idx, q) in queues.iter().enumerate() {
+                                    if idx == worker_id {
+                                        continue;
+                                    }
+                                    let guard = q.lock().unwrap();
+                                    let rem = guard.1 - guard.0;
+                                    if rem > best.map_or(0, |(_, r)| r) {
+                                        best = Some((idx, rem));
+                                    }
+                                }
+                                best.and_then(|(victim, _)| {
+                                    let mut q = queues[victim].lock().unwrap();
+                                    let rem = q.1 - q.0;
+                                    if rem == 0 {
+                                        return None;
+                                    }
+                                    let steal = (rem / 2).clamp(1, STEAL_MAX).min(rem);
+                                    let e = q.1;
+                                    q.1 -= steal;
+                                    Some((e - steal, e))
                                 })
-                            },
-                        );
-                        let Ok(start) = claim else { break };
-                        at = start;
-                        let left = jobs.len() - start;
-                        let end =
-                            start + (left / (4 * workers)).clamp(MIN_RUN, MAX_RUN).min(left);
-                        check_run(&mut terms, &env, &mut store, &jobs[start..end], base, &mut budget)?;
+                            }
+                        };
+                        let Some((start, end)) = range else { break };
+                        at = order[start];
+                        check_run_ordered(
+                            &mut terms,
+                            &env,
+                            &mut store,
+                            &jobs,
+                            &order[start..end],
+                            &verified,
+                            base,
+                            &mut budget,
+                        )?;
                     }
                     Ok(())
                 }));
-                // Runs are claimed in increasing order, and each worker
-                // checks its runs in order and stops at its first error,
-                // which it reports keyed by the first job of its run. So
-                // every run before the earliest of the reported errors was
-                // claimed and checked without error, and that error is the
-                // one of the first failing job, as one worker would find.
-                // A store left by a panic is not kept, nor its thread.
                 match r {
-                    Ok(r) => ((r.map_err(|e| (at, e)), store, budget.large_release), true),
+                    Ok(r) => ((r, store, budget.large_release), true),
                     Err(_) => ((Err((at, "worker panic".into())), Store::default(), budget.large_release), false),
                 }
             })
@@ -1391,14 +1518,163 @@ pub const STACK_BYTES: usize = 1 << 30;
 /// enough that little is recomputed, small enough to bound each worker's memory.
 const STORE_BYTES: usize = 216 << 20;
 
-/// Declarations checked between two snapshots of the environment.
+/// Declarations checked between two snapshots of the environment when using
+/// the incremental `declare()` API.
 const BATCH: usize = 32768;
-/// Bounds on the consecutive declarations a worker takes at a time.
-const MIN_RUN: usize = 16;
-const MAX_RUN: usize = 4096;
+/// Minimum batch size to reorder by dependencies.
+const REORDER_MIN_JOBS: usize = 256;
+/// Chunk sizes for contiguous per-worker ranges and tail work-stealing.
+const LOCAL_CHUNK: usize = 64;
+const STEAL_MAX: usize = 512;
 
-/// What a worker yields: its first error, keyed by the first job of the run
-/// it occurred in, its value store, and whether it released an oversized store.
+struct PendingBatch {
+    jobs: std::sync::Arc<Vec<Job>>,
+    env: std::sync::Arc<Environment>,
+    verified: std::sync::Arc<Vec<std::sync::atomic::AtomicU8>>,
+    reordered: bool,
+    store_budget: usize,
+}
+
+/// Schedule `jobs` in LIFO topological dependency order so each declaration
+/// immediately follows the definitions and shared subterms it depends on.
+/// Every edge goes from an earlier job index `j < i` to `i`, so the graph is
+/// acyclic and every job is visited exactly once in O(|nodes| + |edges|).
+fn reorder_jobs(jobs: &[Job], t: &Terms, name_count: usize) -> Vec<usize> {
+    let n = jobs.len();
+    let mut name_to_job = vec![u32::MAX; name_count];
+    for (i, job) in jobs.iter().enumerate() {
+        name_to_job[job.decl.name as usize] = i as u32;
+    }
+    let mut owner = vec![u32::MAX; t.nodes.len()];
+    let mut dep_stamp = vec![u32::MAX; n];
+    let mut in_deg = vec![0u32; n];
+    let mut out_deg = vec![0u32; n];
+    let mut edges: Vec<(u32, u32)> = Vec::with_capacity(n * 3);
+    let mut todo: Vec<Expr> = Vec::with_capacity(256);
+
+    for (i, job) in jobs.iter().enumerate() {
+        let iu = i as u32;
+        todo.clear();
+        todo.push(job.decl.ty);
+        if let Some(v) = job.value {
+            todo.push(v);
+        }
+        while let Some(e) = todo.pop() {
+            let idx = e as usize;
+            let prev = owner[idx];
+            if prev == iu {
+                continue;
+            }
+            match &t.nodes[idx] {
+                Node::Const(name, _) => {
+                    owner[idx] = iu;
+                    let dep = name_to_job[*name as usize];
+                    if dep < iu && dep_stamp[dep as usize] != iu {
+                        dep_stamp[dep as usize] = iu;
+                        edges.push((dep, iu));
+                        in_deg[i] += 1;
+                        out_deg[dep as usize] += 1;
+                    }
+                }
+                Node::Proj(name, _, s) => {
+                    if prev != u32::MAX {
+                        if prev < iu && dep_stamp[prev as usize] != iu {
+                            dep_stamp[prev as usize] = iu;
+                            edges.push((prev, iu));
+                            in_deg[i] += 1;
+                            out_deg[prev as usize] += 1;
+                        }
+                        continue;
+                    }
+                    owner[idx] = iu;
+                    let dep = name_to_job[*name as usize];
+                    if dep < iu && dep_stamp[dep as usize] != iu {
+                        dep_stamp[dep as usize] = iu;
+                        edges.push((dep, iu));
+                        in_deg[i] += 1;
+                        out_deg[dep as usize] += 1;
+                    }
+                    todo.push(*s);
+                }
+                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                    if prev != u32::MAX {
+                        if prev < iu && dep_stamp[prev as usize] != iu {
+                            dep_stamp[prev as usize] = iu;
+                            edges.push((prev, iu));
+                            in_deg[i] += 1;
+                            out_deg[prev as usize] += 1;
+                        }
+                        continue;
+                    }
+                    owner[idx] = iu;
+                    todo.push(*a);
+                    todo.push(*b);
+                }
+                Node::Let(a, v, b) => {
+                    if prev != u32::MAX {
+                        if prev < iu && dep_stamp[prev as usize] != iu {
+                            dep_stamp[prev as usize] = iu;
+                            edges.push((prev, iu));
+                            in_deg[i] += 1;
+                            out_deg[prev as usize] += 1;
+                        }
+                        continue;
+                    }
+                    owner[idx] = iu;
+                    todo.push(*a);
+                    todo.push(*v);
+                    todo.push(*b);
+                }
+                _ => {}
+            }
+        }
+    }
+    drop(owner);
+    drop(name_to_job);
+    drop(dep_stamp);
+    drop(todo);
+
+    // Build CSR adjacency list of dependents.
+    let mut offsets = vec![0usize; n + 1];
+    for i in 0..n {
+        offsets[i + 1] = offsets[i] + out_deg[i] as usize;
+    }
+    let mut cursor = offsets[..n].to_vec();
+    let mut targets = vec![0u32; edges.len()];
+    for (dep, user) in edges {
+        let pos = cursor[dep as usize];
+        cursor[dep as usize] = pos + 1;
+        targets[pos] = user;
+    }
+    drop(cursor);
+    drop(out_deg);
+
+    // LIFO Kahn's topological sort: push in reverse order so earlier jobs pop first.
+    let mut stack = Vec::with_capacity(n);
+    for i in (0..n).rev() {
+        if in_deg[i] == 0 {
+            stack.push(i as u32);
+        }
+    }
+    let mut order = Vec::with_capacity(n);
+    while let Some(u) = stack.pop() {
+        order.push(u as usize);
+        let start = offsets[u as usize];
+        let end = offsets[u as usize + 1];
+        for &v in targets[start..end].iter().rev() {
+            let d = &mut in_deg[v as usize];
+            *d -= 1;
+            if *d == 0 {
+                stack.push(v);
+            }
+        }
+    }
+    debug_assert_eq!(order.len(), n);
+    order
+}
+
+/// What a worker yields: its first error, keyed by the failing job's original
+/// submission index, its value store, and whether it released an oversized store.
 type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store, bool);
 
 struct CheckingBudget {
@@ -1413,32 +1689,46 @@ struct Job {
 }
 /// Check a run of jobs on one worker, clearing the store (and the terms
 /// added since `base`) when it outgrows its budget.
-fn check_run(
+fn check_run_ordered(
     t: &mut Terms,
     env: &Environment,
     store: &mut Store,
     jobs: &[Job],
+    order: &[usize],
+    verified: &[std::sync::atomic::AtomicU8],
     base: (usize, usize),
     budget: &mut CheckingBudget,
-) -> Result<()> {
-    let (checked, kept, r) = check_jobs(std::mem::take(t), env, std::mem::take(store), jobs, base, budget);
+) -> std::result::Result<(), (usize, crate::error::Error)> {
+    let (checked, kept, r) = check_jobs_ordered(
+        std::mem::take(t),
+        env,
+        std::mem::take(store),
+        jobs,
+        order,
+        verified,
+        base,
+        budget,
+    );
     *t = checked;
     *store = kept;
     r
 }
 
-/// `check_run` on the term storage and store it owns, which it hands back
-/// with its verdict.
-fn check_jobs(
+/// `check_run_ordered` on the term storage and store it owns, which it hands
+/// back with its verdict.
+fn check_jobs_ordered(
     mut t: Terms,
     env: &Environment,
     mut store: Store,
     jobs: &[Job],
+    order: &[usize],
+    verified: &[std::sync::atomic::AtomicU8],
     base: (usize, usize),
     budget: &mut CheckingBudget,
-) -> (Terms, Store, Result<()>) {
+) -> (Terms, Store, std::result::Result<(), (usize, crate::error::Error)>) {
     let progress = std::env::var_os("KERNEL_PROGRESS").is_some();
-    for job in jobs {
+    for &orig_idx in order {
+        let job = &jobs[orig_idx];
         if progress {
             eprintln!("checking {}", env.names[job.decl.name as usize]);
         }
@@ -1452,8 +1742,13 @@ fn check_jobs(
         budget.large_release |= oversized;
         if let Err(e) = r {
             // The diagnostic owns its syntax. A failed run has no more jobs.
-            return (t, Store::default(), Err(e.context(&env.names[job.decl.name as usize])));
+            return (
+                t,
+                Store::default(),
+                Err((orig_idx, e.context(&env.names[job.decl.name as usize]))),
+            );
         }
+        verified[orig_idx].store(1, std::sync::atomic::Ordering::Relaxed);
         if size > budget.bytes {
             if oversized {
                 store.release_values();
