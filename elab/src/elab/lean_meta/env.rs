@@ -6703,7 +6703,13 @@ lean_rt::prim! {
 // theorems, axioms, unsafe definitions and (from a command elaborator) inductive types are supported; quotients and
 // partial definitions are not.
 lean_rt::prim! {
-    fn add_decl[C: Core](rt: H<C>, decl: Obj, force_expose: u8, core_context: Ref, core_state: Ref, _w: Erased) -> Obj {
+    fn add_decl[C: Core](rt: H<C>, decl: Obj, force_expose: u8, core_context: Ref, core_state: Ref, w: Erased) -> Obj {
+        let env = unsafe { ctor_get(*cell_val(core_state.raw()), 0) };
+        if engine_environment(env) && !elaborates_natively(rt, env) {
+            // Imported environments run Lean's frontend, including its declaration publication and
+            // recovery. `Environment.addDeclCore` still checks declarations with the native kernel.
+            return rt.fallback_fn((decl, force_expose, core_context, core_state, w));
+        }
         let a = [decl.borrow().raw() as u64, force_expose as u64, core_context.raw() as u64, core_state.raw() as u64, bx(0) as u64];
         owned(add_decl_in(rt, &a))
     }
