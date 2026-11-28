@@ -374,30 +374,6 @@ function render() {
     });
   }
 
-  // The milestone: cold builds from nothing but the toolchain set, per project (leap build) and of all of Mathlib (the
-  // Init/Std worker's cold parity run against stock).
-  c = card(cov, 'Milestone: cold builds', 'Cold leap build of each project, and the cold build of all of Mathlib compared with stock module by module.', true);
-  const table = (parent, heads, rows) => {
-    const t = el('table', {}, el('div', { class: 'scroll' }, parent)), h = el('tr', {}, el('thead', {}, t)), b = el('tbody', {}, t);
-    for (const [name, num] of heads) el('th', num ? { class: 'n' } : {}, h, name);
-    for (const row of rows) { const tr = el('tr', {}, b); row.forEach((v, i) => el('td', heads[i][1] ? { class: 'n' } : {}, tr, v)); }
-  };
-  const P = DATA.coldProjects || [];
-  if (P.length) table(c, [['project', 0], ['built', 1], ['failed', 1], ['blocked', 1], ['cached', 1], ['time', 1], ['revision', 0], ['finished', 0]],
-    P.map(r => [r.project, `${fmt(r.built)}/${fmt(r.total)}`, fmt(r.failed), fmt(r.blocked), fmt(r.cached), `${fmt(r.seconds / 60, 1)} min`,
-      r.revision.slice(0, 9), fmtTime(Date.parse(r.finished))]));
-  else el('p', { class: 'sub' }, c, 'No cold leap build of CompPoly, CompStark or Aeneas on record yet.');
-  const M = DATA.coldMathlib;
-  if (M) {
-    el('p', { class: 'sub' }, c, `All of Mathlib, cold, at ${M.revision.slice(0, 9)} (generation ${M.generation}, ${fmtTime(Date.parse(M.time))}): ` +
-      `${fmt(M.counts.built)}/${fmt(M.planned)} built, ${fmt(M.counts.failed)} failed, ${fmt(M.counts.blocked)} blocked, ${fmt(M.cached)} cached, ` +
-      `${fmt(M.wall / 60)} min. Parity with stock: ${fmt(M.compatible)}/${fmt(M.compared)} compatible; ${fmt(M.declarationDifferences)} with a ` +
-      `declaration difference, ${fmt(M.interfaceDifferences)} with an interface record difference.`);
-    if (M.roots.length) table(c, [['remaining root', 0], ['stage', 0], ['modules blocked', 1]], M.roots.map(r => [r.module, r.stage || '', fmt(r.blocks)]));
-    if (M.differences.length) table(c, [['incompatible module', 0], ['first difference', 0], ['downstream', 1]],
-      M.differences.map(r => [r.module, r.first, fmt(r.downstream)]));
-  }
-
   c = card(cov, 'Projects', 'Share of each project\'s modules built on own imports and compatible with stock.');
   lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => { const f = r.files[s.key]; return [s.key, f && f.all ? 100 * f.compatible / f.all : null]; })),
     note: Object.fromEntries(PS.map(s => { const f = r.files[s.key]; return [s.key, f ? `${f.compatible}/${f.all}` : '']; })) })),
@@ -534,11 +510,12 @@ function render() {
       rows.push({ ...at({ ...r, time: r.commitTime || r.time }), values: { single: v },
         note: { single: pssNote(f.peakMemory, f.stockPeakMemory) } });
     }
-    lineChart(panel, rows, pssSeries, { ...ratio, label: `${name} peak memory` });
+    lineChart(panel, rows, pssSeries, { ...ratio, label: `${name} peak memory`, steps: stepsOf('memory', [key]) });
   }
   c = card(mem, 'Landing guard closures, leap ÷ stock', 'Peak memory (the build cgroup\'s anonymous memory and its processes\' file-backed and shared PSS at the instant their sum peaked) of the build of each project\'s guard modules with their imports, leap\'s over stock\'s; lower is leaner.');
   const gm = (r, k) => r.guards[k] && r.guards[k].peakMemory && r.guards[k].stockPeakMemory ? r.guards[k].peakMemory / r.guards[k].stockPeakMemory : null;
-  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key)])) })), PS, ratio);
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key)])) })), PS,
+    { ...ratio, steps: stepsOf('guardMemory', PS.map(s => s.key)) });
 
   // Kernel: the proof of leap-kernel (the kernel-proof branch, one point per commit it pointed at) and its speed.
   const kg = document.getElementById('kernel-grid'); kg.replaceChildren();

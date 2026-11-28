@@ -76,7 +76,7 @@ machine() {
 # there the parts of the lanes' shared queue as they come (or PARTS, a rerun's); lane 0 builds first. The VM is
 # released when the lane ends, however it ends.
 lane() {
-  local i=$1 parts id group part t vtype rerun tree=/home/agent/validate/tree partsh=/home/agent/validate/validate-part.sh
+  local i=$1 parts id group part t vtype rerun status why tree=/home/agent/validate/tree partsh=/home/agent/validate/validate-part.sh
   # The lanes' shared queue, or a rerun's own.
   local queue=$products/queue
   if [ $# -gt 1 ]; then queue=$products/queue-$i; printf '%s\n' $2 > "$queue"; fi
@@ -126,7 +126,12 @@ lane() {
     echo "performance-suite $perf_suite" >> "$out/cpus.txt"
     # One build, the measured one (the measure profile, without profile-guided passes), for every part: the binary the
     # performance parts measure is the one the others run.
-    if vm_ssh_for 2400 "$id" ". /home/agent/.remote-env && cd $tree/elab && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --profile measure -q --target-dir target/performance && (cd lean-meta && lake build -q) && ./native.sh target/performance/measure/leap-elab" > "$out/build.log" 2>&1; then
+    status=0
+    vm_ssh_for 2400 "$id" "bash -s -- $tree" < "$repo/bench/remote/validate-build.sh" > "$out/build.log" 2>&1 || status=$?
+    # The build's own end, which its steps' lines do not show when the connection or the time limit ended it.
+    case $status in 124) why=" (timed out)" ;; 255) why=" (the connection to $id was lost)" ;; *) why= ;; esac
+    echo "build: exit $status$why" >> "$out/build.log"
+    if [ "$status" = 0 ]; then
       vm_rsync "$id" -a "$id:$tree/elab/target/performance/measure/leap-elab" "$id:$tree/elab/target/performance/measure/leap-launch" "$id:$tree/elab/target/performance/measure/native" "$products/"
       # The parts run the elaborator at target/release (validate-part.sh), as the other lane's VM gets it, with the
       # launcher its leap build writes program executables from (the leap-build part).
