@@ -24,6 +24,7 @@ pub mod congr_simp;
 pub mod conv;
 pub mod decl;
 mod branch_result;
+mod branch_scope;
 mod proof_worker;
 pub mod deriving;
 mod deprecated_syntax;
