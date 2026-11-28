@@ -776,6 +776,9 @@ pub(in crate::elab) fn restore_environment<C: Core>(saved: &EnvironmentCheckpoin
     RECORDS.with(|r| r.replace(saved.records.clone()));
     let Some(m) = &mut entered else { return };
     env::restore_checkpoint(&mut m.rt.host.exts, saved.runtime.as_ref().map(|(view, _)| view));
+    if let Some(first) = removed.iter().map(|l| l.id as usize).min() {
+        env::rewind_versions(&mut m.rt.host.exts, first);
+    }
     env::retire_rolled_back(&mut m.rt.host.exts, removed);
     if let Some((_, Some((cell, env)))) = &saved.runtime
         && m.rt.host.core_state.get() == Some(*cell)
