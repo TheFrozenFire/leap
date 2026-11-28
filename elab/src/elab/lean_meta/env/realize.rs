@@ -660,8 +660,8 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
 }
 
 /// The imports of a program's `importModules` that name its import root: each import (module, public, all, meta),
-/// whether at the private level, the trust level and whether with the extensions.
-pub(super) type ImportKey = (Vec<(Name, bool, bool, bool)>, bool, u32, bool);
+/// the import level, the trust level and whether with the extensions.
+pub(super) type ImportKey = (Vec<(Name, bool, bool, bool)>, super::OLeanLevel, u32, bool);
 
 /// The environment of the import root of `key` a program's `importModules` made before, if any, with the realization
 /// options `opts` (borrowed): the import of the same modules again, at the same level and trust, with or without the
@@ -672,7 +672,8 @@ pub(super) fn reused_import_root<C: Core>(rt: &mut Rt<H<C>>, key: &ImportKey, op
 }
 
 /// A new environment of import root context `context`, as `finalizeImport` makes one: of its own realization context,
-/// of its frozen self, the options `opts` (borrowed) and an empty realization map.
+/// of its frozen self, the options `opts` (borrowed) and an empty realization map, with the header extension states of
+/// the root's import level.
 fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: O) -> R<O> {
     let id = context._slot.id;
     let f = rt.host.fns.realization_helpers[1];
@@ -680,15 +681,18 @@ fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: O) 
     let saved = frozen_environment(rt, id, context.template.0, context.epoch);
     inc(opts);
     inc(map);
+    let is_module = unsafe { *ctor_scalar(super::header(rt, context.module)?.0, 7, 4) != 0 };
+    let saved = super::at_import_level(rt, context.module, is_module, State(saved))?.into_object();
     let realization = mk(0, &[saved, opts, unsafe { alloc_cell(REF, map, bx(0)) }], 0);
-    Ok(unsafe {
+    let env = unsafe {
         let env = frozen_environment(rt, id, context.template.0, context.epoch);
         dec(ctor_get(env, 5));
         ctor_set(env, 5, some(realization));
         dec(ctor_get(env, 6));
         ctor_set(env, 6, map);
         env
-    })
+    };
+    super::at_import_level(rt, context.module, is_module, State(env)).map(State::into_object)
 }
 
 /// The environment fields not supplied by the saved native view. The template stays internal until
