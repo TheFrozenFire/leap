@@ -1722,12 +1722,16 @@ impl<C: Core> Elab<C> {
             }
             let mut proof = self.get_proof(r)?;
             if is_iff {
-                // `mkIffOfEq`: `h` of `propext h`, else `Iff.of_eq`.
+                // `mkIffOfEq`: `h` of `propext h`, else `Iff.of_eq` at the sides of `h`'s type (`mkAppM`), which
+                // for a proof-free step are both `r.expr`, not `lhs`.
                 let (f, pargs) = self.m.st_ref().app_args(proof);
                 proof = if self.m.st_ref().const_name(f) == Some(self.m.n("propext")) && pargs.len() == 3 {
                     pargs[2]
                 } else {
-                    self.mk_const_app("Iff.of_eq", &[], &[lhs, r.expr, proof])
+                    let pt = self.m.infer(proof)?;
+                    let pt = self.m.instantiate_mvars(pt);
+                    let Some((_, a, b, _)) = self.eq_parts(pt)? else { return err("congr: hypothesis failed") };
+                    self.mk_const_app("Iff.of_eq", &[], &[a, b, proof])
                 };
             }
             let pl = self.m.mk_lambda(&locals, proof)?;
