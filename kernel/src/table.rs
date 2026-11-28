@@ -151,11 +151,15 @@ impl<T: Copy + Default> Table<T> {
 
     pub fn clear(&mut self) {
         if self.len > 0 {
-            let filler = self.filler;
-            self.slots.fill(Slot {
-                key: EMPTY,
-                value: filler,
-            });
+            if self.slots.len() > (1 << 16) && self.len * 4 < self.slots.len() {
+                self.slots = Vec::new();
+                self.limit = 0;
+                self.shift = 64;
+            } else {
+                for slot in &mut self.slots {
+                    slot.key = EMPTY;
+                }
+            }
             self.len = 0;
         }
     }

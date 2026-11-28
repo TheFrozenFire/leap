@@ -115,6 +115,7 @@ impl ReductionCheckpoint {
             heads,
             vars,
             insts: _,
+            scratch_frame: _,
             sorts,
             prop_val: _,
             extended,
@@ -310,7 +311,7 @@ impl Engine<'_> {
             });
         }
         for n in &s.envs {
-            assert!(env(n.parent) && env(n.pruned) && subst(n.subst));
+            assert!(env(n.parent) && env(n.base) && env(n.pruned) && subst(n.subst));
             if n.frame_start == NONE {
                 assert!(value(n.value));
             } else {

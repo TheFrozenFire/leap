@@ -262,6 +262,9 @@ struct EnvNode {
     /// For a pruned environment, the start of its values in `Store::frame_values`;
     /// `NONE` for a root or a single binding.
     frame_start: u32,
+    /// Nearest ancestor frame (or root) under a run of single bindings, or
+    /// `self` for a frame or root. Fits in the 4-byte padding before `presence`.
+    base: EnvId,
     /// The variables below 64 that have values here.
     presence: u64,
     /// The last pruning of this environment; its presence is the cached mask.
@@ -269,6 +272,8 @@ struct EnvNode {
     /// The pruning before the last.
     pruned_before: EnvId,
 }
+
+const _: () = assert!(std::mem::size_of::<EnvNode>() == 40);
 
 #[inline]
 fn binding_hash(parent: EnvId, value: V) -> u32 {
@@ -366,6 +371,8 @@ pub struct Store {
     vars: Table<V>,
     /// Direct-mapped Pi instantiation cache `(pi_v, arg_v) -> codomain_v`.
     insts: Lossy<V, 16>,
+    /// Reusable scratch buffer for `prune` (>=3 vars) so cache hits never touch `frame_values`.
+    scratch_frame: Vec<V>,
     sorts: Table<V>,
     /// Cached `Val::Sort(0)` (`Prop`) value ID, or `UNUSED` until created.
     prop_val: V,
@@ -444,6 +451,7 @@ impl Default for Store {
             heads: Default::default(),
             vars: Default::default(),
             insts: Default::default(),
+            scratch_frame: Vec::new(),
             sorts: Default::default(),
             prop_val: UNUSED,
             extended: Default::default(),
@@ -512,6 +520,7 @@ impl Store {
             heads,
             vars,
             insts,
+            scratch_frame: _,
             sorts,
             prop_val,
             extended,
@@ -625,6 +634,7 @@ impl Store {
             len: 0,
             subst: NONE,
             frame_start: NONE,
+            base: ROOT,
             presence: 0,
             pruned: ROOT,
             pruned_before: ROOT,
@@ -1575,6 +1585,7 @@ impl<'a> Engine<'a> {
             Probe::Vacant(slot) => slot,
         };
         let p = self.s.envs[parent.0 as usize];
+        let base = if p.frame_start != NONE { parent } else { p.base };
         let e = EnvId(id(self.s.envs.len()));
         self.s.envs.push(EnvNode {
             parent,
@@ -1582,6 +1593,7 @@ impl<'a> Engine<'a> {
             len: p.len + 1,
             subst: p.subst,
             frame_start: NONE,
+            base,
             presence: (p.presence << 1) | 1,
             pruned: ROOT,
             pruned_before: ROOT,
@@ -1812,6 +1824,7 @@ impl<'a> Engine<'a> {
             len,
             subst,
             frame_start: start,
+            base: env,
             presence: mask,
             pruned: ROOT,
             pruned_before: ROOT,
@@ -1850,28 +1863,18 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
-    /// The environment of just the variables of `m` in `env`, shared by
-    /// every environment that gives them the same values.
-    #[inline(never)]
-    fn prune(&mut self, env: EnvId, m: u64) -> Result<EnvId> {
-        let node = self.s.envs[env.0 as usize];
-        // The values go to the end of the frame table, where a new frame
-        // keeps them; they are dropped again if an equal frame exists.
-        let start = self.s.frame_values.len();
-        if let Err(e) = self.push_values(env, m) {
-            self.s.frame_values.truncate(start);
-            return Err(e);
-        }
-        let values = &self.s.frame_values;
-        let captured = &values[start..];
-        let hash = frame_hash(node.subst, m, captured);
+    /// Intern a pruned frame holding `captured` values for `(subst, m)`.
+    #[inline]
+    fn intern_frame(&mut self, subst: u32, m: u64, captured: &[V]) -> EnvId {
+        let hash = frame_hash(subst, m, captured);
         let envs = &self.s.envs;
-        let probe = self.s.frame_ids.probe(
+        let values = &self.s.frame_values;
+        match self.s.frame_ids.probe(
             hash,
             |id| {
                 let f = &envs[id.0 as usize];
                 let old = f.frame_start as usize;
-                f.subst == node.subst
+                f.subst == subst
                     && f.presence == m
                     && values[old..old + captured.len()] == *captured
             },
@@ -1881,25 +1884,58 @@ impl<'a> Engine<'a> {
                 let end = old + f.presence.count_ones() as usize;
                 frame_hash(f.subst, f.presence, &values[old..end])
             },
-        );
-        let f = match probe {
-            Probe::Found(f) => {
-                self.s.frame_values.truncate(start);
-                f
-            }
+        ) {
+            Probe::Found(f) => f,
             Probe::Vacant(slot) => {
+                let start = id(self.s.frame_values.len());
+                self.s.frame_values.extend_from_slice(captured);
                 let f = EnvId(id(self.s.envs.len()));
                 self.s.envs.push(EnvNode {
                     parent: ROOT,
                     value: V(0),
                     len: 64 - m.leading_zeros(),
-                    subst: node.subst,
-                    frame_start: id(start),
+                    subst,
+                    frame_start: start,
+                    base: f,
                     presence: m,
                     pruned: ROOT,
                     pruned_before: ROOT,
                 });
                 self.s.frame_ids.insert_at(slot, hash, f);
+                f
+            }
+        }
+    }
+
+    /// The environment of just the variables of `m` in `env`, shared by
+    /// every environment that gives them the same values.
+    #[inline(never)]
+    fn prune(&mut self, env: EnvId, m: u64) -> Result<EnvId> {
+        let node = self.s.envs[env.0 as usize];
+        if 64 - m.leading_zeros() > node.len {
+            return Err("loose bound variable".into());
+        }
+        let f = if m == 0 {
+            self.intern_frame(node.subst, 0, &[])
+        } else {
+            let m1 = m & (m - 1);
+            if m1 == 0 {
+                let v = self.view().lookup(env, m.trailing_zeros())?;
+                self.intern_frame(node.subst, m, &[v])
+            } else if m1 & (m1 - 1) == 0 {
+                let v0 = self.view().lookup(env, m.trailing_zeros())?;
+                let v1 = self.view().lookup(env, m1.trailing_zeros())?;
+                self.intern_frame(node.subst, m, &[v0, v1])
+            } else {
+                let mut buf = std::mem::take(&mut self.s.scratch_frame);
+                buf.clear();
+                let res = self.collect_values(env, m, &mut buf);
+                if let Err(e) = res {
+                    self.s.scratch_frame = buf;
+                    return Err(e);
+                }
+                let f = self.intern_frame(node.subst, m, &buf);
+                self.s.scratch_frame = buf;
                 f
             }
         };
@@ -1909,38 +1945,43 @@ impl<'a> Engine<'a> {
         Ok(f)
     }
 
-    /// Pushes the frame values at the positions in `bits`.
-    #[inline]
-    fn push_frame_values(&mut self, start: u32, mask: u64, mut bits: u64) {
-        while bits != 0 {
-            let below = mask & ((1u64 << bits.trailing_zeros()) - 1);
-            let v = self.s.frame_values[(start + below.count_ones()) as usize];
-            self.s.frame_values.push(v);
-            bits &= bits - 1;
-        }
-    }
-    /// Append the values of the variables of `m` in `env` to the frame table,
-    /// in increasing order, from one walk down the environment.
-    fn push_values(&mut self, env: EnvId, m: u64) -> Result<()> {
-        if 64 - m.leading_zeros() > self.s.envs[env.0 as usize].len {
-            return Err("loose bound variable".into());
-        }
-        let (mut bits, mut node, mut base) = (m, self.s.envs[env.0 as usize], 0);
+    /// Collect the values of the variables of `m` in `env` into `out`,
+    /// in increasing order, skipping cons-runs directly to their base frame.
+    fn collect_values(&self, env: EnvId, m: u64, out: &mut Vec<V>) -> Result<()> {
+        let envs = &self.s.envs;
+        let frame_values = &self.s.frame_values;
+        let mut bits = m;
+        let mut node = envs[env.0 as usize];
         while bits != 0 {
             if node.frame_start != NONE {
-                let rest = bits >> base;
-                if rest & !node.presence != 0 {
+                if bits & !node.presence != 0 {
                     return Err("variable outside its pruned environment".into());
                 }
-                self.push_frame_values(node.frame_start, node.presence, rest);
+                let start = node.frame_start as usize;
+                if bits == node.presence {
+                    let n = node.presence.count_ones() as usize;
+                    out.extend_from_slice(&frame_values[start..start + n]);
+                } else {
+                    let mask = node.presence;
+                    while bits != 0 {
+                        let below = mask & ((1u64 << bits.trailing_zeros()) - 1);
+                        out.push(frame_values[start + below.count_ones() as usize]);
+                        bits &= bits - 1;
+                    }
+                }
                 break;
             }
-            if bits & 1 << base != 0 {
-                self.s.frame_values.push(node.value);
-                bits &= !(1 << base);
+            let run = node.len - envs[node.base.0 as usize].len;
+            if bits.trailing_zeros() >= run {
+                bits >>= run;
+                node = envs[node.base.0 as usize];
+                continue;
             }
-            base += 1;
-            node = self.s.envs[node.parent.0 as usize];
+            if bits & 1 != 0 {
+                out.push(node.value);
+            }
+            bits >>= 1;
+            node = envs[node.parent.0 as usize];
         }
         Ok(())
     }
@@ -1963,6 +2004,7 @@ impl<'a> Engine<'a> {
             len: 0,
             subst: s,
             frame_start: NONE,
+            base: root,
             presence: 0,
             pruned: ROOT,
             pruned_before: ROOT,

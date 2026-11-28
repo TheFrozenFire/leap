@@ -183,6 +183,34 @@ pub struct DeclarationIdentity<'a> {
     pub row: u32,
 }
 
+const NON_JOB_OWNER: u32 = u32::MAX - 1;
+/// Marker in `DepGraph::owner` for an expression whose dependencies were
+/// checked by a non-job declaration (inductive/quotient) but not yet claimed
+/// by any queued checking job.
+const CHECKED_UNOWNED: u32 = u32::MAX - 2;
+
+#[derive(Default)]
+struct DepGraph {
+    owner: Vec<u32>,
+    name_to_job: Vec<u32>,
+    stamp: Vec<u32>,
+    in_deg: Vec<u32>,
+    out_deg: Vec<u32>,
+    edges: Vec<(u32, u32)>,
+}
+
+impl DepGraph {
+    #[inline]
+    fn record_edge(&mut self, dep: u32, user: u32) {
+        if dep < user && self.stamp[dep as usize] != user {
+            self.stamp[dep as usize] = user;
+            self.edges.push((dep, user));
+            self.in_deg[user as usize] += 1;
+            self.out_deg[dep as usize] += 1;
+        }
+    }
+}
+
 pub struct Input {
     pub(crate) t: Terms,
     pub(crate) env: Environment,
@@ -196,6 +224,10 @@ pub struct Input {
     /// the environment maps are never CoW-cloned mid-stream and all jobs can
     /// be scheduled together in dependency order.
     defer_submit: bool,
+    /// Record job dependency edges during `check_dependencies` while reading a
+    /// whole non-transactional export stream, avoiding a second 120M-node walk.
+    recording_deps: bool,
+    dep_graph: DepGraph,
     /// The outcomes of the workers of the batch being checked.
     pending: Vec<checkers::Handle<Outcome>>,
     /// Metadata for the in-flight batch, used only on the cold error path to
@@ -278,6 +310,8 @@ impl Input {
             threads,
             jobs: Vec::new(),
             defer_submit: false,
+            recording_deps: false,
+            dep_graph: DepGraph::default(),
             pending: Vec::new(),
             pending_batch: None,
             large_checking_release: false,
@@ -429,6 +463,7 @@ impl Input {
         let mut lines = 0;
         let mut doc = crate::json::Document::default();
         self.defer_submit = true;
+        self.recording_deps = self.transaction.is_none() && self.jobs.is_empty() && self.dependencies.is_empty();
         let read_result = crate::ingest::lines(input, |line_no, rest| {
             lines = line_no;
             if line_no > 1 {
@@ -451,6 +486,10 @@ impl Input {
                 .map_err(|e| e.context(&format!("line {line_no}")))
         });
         self.defer_submit = false;
+        self.recording_deps = false;
+        if read_result.is_err() {
+            self.dep_graph = DepGraph::default();
+        }
         read_result?;
         if lines == 0 {
             return Err("missing metadata".into());
@@ -486,6 +525,9 @@ impl Input {
         self.param_todo = Vec::new();
         self.param_marked = Vec::new();
         self.dep_todo = Vec::new();
+        self.dep_graph.owner = Vec::new();
+        self.dep_graph.name_to_job = Vec::new();
+        self.dep_graph.stamp = Vec::new();
         self.flush()
     }
     /// Read a line with the general reader and commit it; the first line is
@@ -946,6 +988,21 @@ impl Input {
                 };
                 self.check_uninterpreted_expr(value, &d.params, scope, rejects_unsafe).map_err(|error| self.declaration_scope_error(error, d.name, value))?;
             }
+        } else if self.recording_deps {
+            let job_idx = self.jobs.len() as u32;
+            if self.dep_graph.in_deg.len() <= job_idx as usize {
+                self.dep_graph.in_deg.resize(job_idx as usize + 1, 0);
+                self.dep_graph.out_deg.resize(job_idx as usize + 1, 0);
+                self.dep_graph.stamp.resize(job_idx as usize + 1, u32::MAX);
+            }
+            self.check_dependencies_for(d.ty, job_idx)?;
+            self.check_universe_scope(d.ty, &d.params, d.name)?;
+            if let Some(value) = value {
+                self.check_dependencies_for(value, job_idx)?;
+                if matches!(d.kind, Kind::Definition { .. }) {
+                    self.check_universe_scope(value, &d.params, d.name)?;
+                }
+            }
         } else {
             self.check_dependencies(d.ty)?;
             self.check_universe_scope(d.ty, &d.params, d.name)?;
@@ -969,6 +1026,14 @@ impl Input {
             self.env.insert(d)?;
             self.count += 1;
             return Ok(());
+        }
+        let job_idx = self.jobs.len() as u32;
+        if self.recording_deps {
+            let name_idx = d.name as usize;
+            if self.dep_graph.name_to_job.len() <= name_idx {
+                self.dep_graph.name_to_job.resize(name_idx + 1, u32::MAX);
+            }
+            self.dep_graph.name_to_job[name_idx] = job_idx;
         }
         self.jobs.push(Job {
             decl: d.clone(),
@@ -1330,6 +1395,9 @@ impl Input {
     }
     /// Check that every constant `e` mentions is declared in the current view.
     pub(crate) fn check_dependencies(&mut self, e: Expr) -> Result<()> {
+        if self.recording_deps {
+            return self.check_dependencies_for(e, NON_JOB_OWNER);
+        }
         let nodes = self.t.nodes.len();
         if self.dependencies.len() < nodes {
             self.dependencies.resize(nodes, false);
@@ -1378,6 +1446,135 @@ impl Input {
         self.dep_todo = todo;
         result
     }
+    /// Check dependencies while recording job ownership and dependency edges
+    /// in a single pass during whole-stream import.
+    fn check_dependencies_for(&mut self, root: Expr, owner_id: u32) -> Result<()> {
+        let nodes = self.t.nodes.len();
+        if self.dep_graph.owner.len() < nodes {
+            self.dep_graph.owner.resize(nodes, u32::MAX);
+        }
+        let is_job = owner_id != NON_JOB_OWNER;
+        let root_prev = self.dep_graph.owner[root as usize];
+        if !is_job {
+            if root_prev != u32::MAX {
+                return Ok(());
+            }
+        } else if root_prev == owner_id {
+            return Ok(());
+        } else if root_prev < CHECKED_UNOWNED && !matches!(self.t.nodes[root as usize], Node::Const(..)) {
+            self.dep_graph.record_edge(root_prev, owner_id);
+            return Ok(());
+        }
+        let mut todo = std::mem::take(&mut self.dep_todo);
+        todo.clear();
+        todo.push(root);
+        let result = (|| -> Result<()> {
+            while let Some(e) = todo.pop() {
+                let idx = e as usize;
+                let prev = self.dep_graph.owner[idx];
+                if !is_job {
+                    if prev != u32::MAX {
+                        continue;
+                    }
+                    match self.t.nodes[idx] {
+                        Node::Const(n, _) => {
+                            self.get_dependency(n)?;
+                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                        }
+                        Node::Proj(n, _, a) => {
+                            self.get_dependency(n)?;
+                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
+                            todo.push(a);
+                        }
+                        Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
+                            todo.push(a);
+                            todo.push(b);
+                        }
+                        Node::Let(a, b, c) => {
+                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
+                            todo.push(a);
+                            todo.push(b);
+                            todo.push(c);
+                        }
+                        Node::Nat(_) => {
+                            self.literal_dependencies(&NAT_LITERAL_NAMES)?;
+                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                        }
+                        Node::Str(_) => {
+                            self.string_literal_support()?;
+                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                if prev == owner_id {
+                    continue;
+                }
+                match self.t.nodes[idx] {
+                    Node::Const(n, _) => {
+                        if prev == u32::MAX {
+                            self.get_dependency(n)?;
+                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                        }
+                        if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
+                            self.dep_graph.record_edge(dep, owner_id);
+                        }
+                    }
+                    Node::Proj(n, _, a) => {
+                        if prev < CHECKED_UNOWNED {
+                            self.dep_graph.record_edge(prev, owner_id);
+                            continue;
+                        }
+                        if prev == u32::MAX {
+                            self.get_dependency(n)?;
+                        }
+                        self.dep_graph.owner[idx] = owner_id;
+                        if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
+                            self.dep_graph.record_edge(dep, owner_id);
+                        }
+                        todo.push(a);
+                    }
+                    Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                        if prev < CHECKED_UNOWNED {
+                            self.dep_graph.record_edge(prev, owner_id);
+                            continue;
+                        }
+                        self.dep_graph.owner[idx] = owner_id;
+                        todo.push(a);
+                        todo.push(b);
+                    }
+                    Node::Let(a, b, c) => {
+                        if prev < CHECKED_UNOWNED {
+                            self.dep_graph.record_edge(prev, owner_id);
+                            continue;
+                        }
+                        self.dep_graph.owner[idx] = owner_id;
+                        todo.push(a);
+                        todo.push(b);
+                        todo.push(c);
+                    }
+                    Node::Nat(_) => {
+                        if prev == u32::MAX {
+                            self.literal_dependencies(&NAT_LITERAL_NAMES)?;
+                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                        }
+                    }
+                    Node::Str(_) => {
+                        if prev == u32::MAX {
+                            self.string_literal_support()?;
+                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            Ok(())
+        })();
+        self.dep_todo = todo;
+        result
+    }
     fn mark_dependency(&mut self, e: Expr) -> bool {
         let old = std::mem::replace(&mut self.dependencies[e as usize], true);
         if !old && self.transaction.is_some() { self.dependency_undo.push(e as usize); }
@@ -1386,6 +1583,7 @@ impl Input {
     /// Forget memoized dependency walks after the set of visible names changes.
     fn clear_dependencies(&mut self) {
         self.dependencies.clear();
+        self.dep_graph.owner.clear();
         self.string_package = false;
     }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
@@ -1564,10 +1762,20 @@ impl Input {
         // declaration runs close to the declarations and subterms it uses,
         // maximizing worker Store cache locality.
         let jobs = std::sync::Arc::new(std::mem::take(&mut self.jobs));
+        let graph = std::mem::take(&mut self.dep_graph);
         let reordered = jobs.len() >= REORDER_MIN_JOBS;
         let order = std::sync::Arc::new(if reordered {
-            reorder_jobs(&jobs, &self.t, self.env.names.len())
+            if graph.in_deg.len() == jobs.len() {
+                drop(graph.owner);
+                drop(graph.name_to_job);
+                drop(graph.stamp);
+                kahn_lifo_order(jobs.len(), graph.edges, graph.in_deg, graph.out_deg)
+            } else {
+                drop(graph);
+                reorder_jobs(&jobs, &self.t, self.env.names.len())
+            }
         } else {
+            drop(graph);
             (0..jobs.len()).collect()
         });
         let verified = std::sync::Arc::new(
@@ -1803,6 +2011,15 @@ fn reorder_jobs(jobs: &[Job], t: &Terms, name_count: usize) -> Vec<usize> {
     drop(dep_stamp);
     drop(todo);
 
+    kahn_lifo_order(n, edges, in_deg, out_deg)
+}
+
+fn kahn_lifo_order(
+    n: usize,
+    edges: Vec<(u32, u32)>,
+    mut in_deg: Vec<u32>,
+    out_deg: Vec<u32>,
+) -> Vec<usize> {
     // Build CSR adjacency list of dependents.
     let mut offsets = vec![0usize; n + 1];
     for i in 0..n {
