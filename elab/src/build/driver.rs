@@ -1356,7 +1356,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     let modules = meta.modules.as_ref().expect("the build's modules");
     let ours = modules.index(name).expect("a project module");
     let visible = modules.visible(ours);
-    let renamed = imported_renames(cx, |owner| visible.contains(owner));
+    let renamed = imported_renames(&cx.set_renamed, &cx.renamed, |owner| visible.contains(owner));
     let meta = &mut cx.e.m;
     let modules = meta.modules.as_mut().expect("the build's modules");
     let pairs: Vec<_> = renamed.iter().map(|(&a, &b)| (a, b)).collect();
@@ -1640,9 +1640,10 @@ fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> 
 
 /// The imported renames of a module that sees the project modules `visible` accepts: the dependency set's, agreed once,
 /// and those of the visible project modules, an imported name renamed only when they agree.
-fn imported_renames(cx: &Cx, visible: impl Fn(u32) -> bool) -> FxHashMap<Name, Name> {
-    let mut renamed = cx.set_renamed.clone();
-    for (stock, own) in visible_renames(&cx.renamed, visible) {
+pub(super) fn imported_renames(base: &FxHashMap<Name, Name>, project: &FxHashMap<u32, Vec<(Name, Name)>>,
+    visible: impl Fn(u32) -> bool) -> FxHashMap<Name, Name> {
+    let mut renamed = base.clone();
+    for (stock, own) in visible_renames(project, visible) {
         if renamed.insert(stock, own).is_some_and(|set| set != own) {
             renamed.remove(&stock);
         }
@@ -1650,21 +1651,9 @@ fn imported_renames(cx: &Cx, visible: impl Fn(u32) -> bool) -> FxHashMap<Name, N
     renamed
 }
 
-/// The name of `names` that is `n` of `from`, when `names` has it.
-fn find_name(names: &crate::name::Names, from: &crate::name::Names, n: Name) -> Option<Name> {
-    if n == Name::ANON {
-        return Some(Name::ANON);
-    }
-    let pre = find_name(names, from, from.prefix(n))?;
-    match from.part(n) {
-        crate::name::Part::Str(s) => names.find_str(pre, from.sym_str(s)),
-        part @ crate::name::Part::Num(_) => names.find(pre, part),
-    }
-}
-
 /// Stock's auxiliary declarations of the modules `visible` accepts as their own (`Cx::renamed`). A declaration realized
 /// in independent imports can have several owners: an imported name is renamed only when its owners agree.
-fn visible_renames(renamed: &FxHashMap<u32, Vec<(Name, Name)>>, visible: impl Fn(u32) -> bool) -> FxHashMap<Name, Name> {
+pub(super) fn visible_renames(renamed: &FxHashMap<u32, Vec<(Name, Name)>>, visible: impl Fn(u32) -> bool) -> FxHashMap<Name, Name> {
     let mut agreed = FxHashMap::default();
     for (&owner, pairs) in renamed {
         if visible(owner) {
@@ -1701,33 +1690,25 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     stages.write += crate::instr::raw() - i0;
     let i0 = crate::instr::raw();
     let read = |p: std::path::PathBuf| std::fs::read(&p).unwrap_or_else(|e| panic!("{}: {e}", p.display()));
-    let (st, stock_consts) = crate::ingest::read_module(crate::env::Store::empty(), &read(reference.export.join(format!("{stock}.bin"))));
+    let stock_bin = read(reference.export.join(format!("{stock}.bin")));
     let stock_jsonl = String::from_utf8(read(reference.meta.join(format!("{stock}.jsonl")))).expect("UTF-8");
     let stock_visibility: serde_json::Value = serde_json::from_str(&reference.visibility[&stock]).expect("visibility.jsonl");
     let stock_parser = reference.parse.get(m).map_or(json!([]), |p| super::equiv::parser_entries(&cx.e.m.st.names, p));
     let header_references = reference.header_references;
-    let (mut st, our_consts) = crate::ingest::read_module(st, &bin);
     // Stock's terms name stock's auxiliary declarations of the imports: compare them as the imports' own.
     let modules = cx.e.m.modules.as_ref().expect("the build's modules");
     let visible = modules.visible(modules.current.expect("the built module"));
-    let mut known: Vec<_> = imported_renames(cx, |owner| visible.contains(owner)).into_iter().collect();
-    let imported: Vec<(Name, Name)> = {
-        let live = &cx.e.m.st.names;
-        // Only the stock names the two modules' outputs hold can be met: looked up, not interned.
-        let pairs: Vec<(Name, Name)> = known.iter().copied()
-            .filter_map(|(a, b)| Some((find_name(&st.names, live, a)?, b))).collect();
-        pairs.into_iter().map(|(a, b)| (a, crate::info::name(&mut st.names, &crate::record::name_json(live, b)))).collect()
-    };
-    let mut env = super::equiv::BuiltModule::new(&mut cx.e.m, consts, &st.names);
-    let mut r = super::equiv::declarations(&st, &stock_consts, &our_consts, &imported, Some(&mut env));
-    super::equiv::records(&st.names, &stock_jsonl, &jsonl, &mut r);
-    let incompatibility = super::equiv::incompatibility(&st, &stock_consts, &our_consts, &r, [&stock_visibility, &our_visibility], [&stock_parser, &our_parser], Some(&mut env));
+    let mut known: Vec<_> = imported_renames(&cx.set_renamed, &cx.renamed, |owner| visible.contains(owner)).into_iter().collect();
+    use super::equiv::ModuleOutput;
+    let (names, r, incompatibility) = super::equiv::module(&mut cx.e.m, consts,
+        ModuleOutput { constants: &stock_bin, records: &stock_jsonl, visibility: &stock_visibility, parser: &stock_parser },
+        ModuleOutput { constants: &bin, records: &jsonl, visibility: &our_visibility, parser: &our_parser }, &known);
     stages.compare += crate::instr::raw() - i0;
-    let display = |ns: &[crate::name::Name]| ns.iter().map(|n| st.names.display(*n)).collect::<Vec<_>>();
+    let display = |ns: &[crate::name::Name]| ns.iter().map(|n| names.display(*n)).collect::<Vec<_>>();
     let diff = |ir: serde_json::Value| json!({"missing": display(&r.missing), "extra": display(&r.extra), "ir": ir,
-        "differ": r.differ.iter().map(|(n, f)| json!({"name": st.names.display(*n), "field": f})).collect::<Vec<_>>(),
+        "differ": r.differ.iter().map(|(n, f)| json!({"name": names.display(*n), "field": f})).collect::<Vec<_>>(),
         "missingRecords": r.missing_records, "extraRecords": r.extra_records,
-        "renamed": r.renamed.iter().map(|(a, b)| [st.names.display(*a), st.names.display(*b)]).collect::<Vec<_>>(),
+        "renamed": r.renamed.iter().map(|(a, b)| [names.display(*a), names.display(*b)]).collect::<Vec<_>>(),
         "stockVisibility": stock_visibility, "visibility": our_visibility, "stockParser": stock_parser, "parser": our_parser});
     if let Some(first_difference) = &incompatibility && !header_references {
         // The module's kernel transaction stays open: the stand-in rolls it back.
@@ -1737,7 +1718,7 @@ fn finish(cx: &mut Cx, m: &str, k: usize, stock: usize, start: usize, consts: &[
     // The module stays ours: its auxiliary declarations are what importers see in place of stock's.
     if !r.matched_renames.is_empty() {
         let live = &mut cx.e.m.st.names;
-        let mut intern = |n| crate::info::name(live, &crate::record::name_json(&st.names, n));
+        let mut intern = |n| crate::info::name(live, &crate::record::name_json(&names, n));
         let pairs: Vec<_> = r.matched_renames.iter().map(|&(a, b)| (intern(a), intern(b))).collect();
         known.extend_from_slice(&pairs);
         let owner = cx.e.m.modules.as_ref().expect("the build's modules").current.expect("the built module");
