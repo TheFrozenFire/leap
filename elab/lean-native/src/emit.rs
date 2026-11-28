@@ -41,7 +41,6 @@ const EXT_PROJ: u32 = std::mem::offset_of!(NativeCtx, ext_proj) as u32;
 const EXT_SPROJ: u32 = std::mem::offset_of!(NativeCtx, ext_sproj) as u32;
 const TRAP: u32 = std::mem::offset_of!(NativeCtx, trap) as u32;
 const FIRST: u32 = std::mem::offset_of!(NativeCtx, first) as u32;
-const TABLE: u32 = std::mem::offset_of!(NativeCtx, table) as u32;
 const NAME_NODE: u32 = std::mem::offset_of!(NativeCtx, name_node) as u32;
 const NAME_CMP: u32 = std::mem::offset_of!(NativeCtx, name_cmp) as u32;
 const NAME_EQ: u32 = std::mem::offset_of!(NativeCtx, name_eq) as u32;
@@ -236,6 +235,9 @@ struct Fun<'a> {
     buf: usize,
     /// Where the module's IR image is mapped, and its size.
     image: (usize, usize),
+    /// The variables an enclosing `case` read the tag of as objects of a type the host never represents: their
+    /// projections read their fields.
+    plain: Vec<u32>,
 }
 
 impl Fun<'_> {
@@ -337,9 +339,22 @@ impl Fun<'_> {
     }
     /// The word `i` of the module's table.
     fn table(&mut self, i: usize) -> String {
+        let tab = self.t();
+        self.line(&format!("{tab} = call ptr @lean_table(ptr %ctx)"));
         let p = self.t();
-        self.line(&format!("{p} = getelementptr i64, ptr %tab, i64 {i}"));
+        self.line(&format!("{p} = getelementptr i64, ptr {tab}, i64 {i}"));
         p
+    }
+    /// A call of the runtime's function `name` (one of [`COLD`]) on `args`, through its thunk.
+    fn cold(&mut self, name: &str, ret: &str, args: &str) -> Option<String> {
+        let sep = if args.is_empty() { "" } else { ", " };
+        if ret == "void" {
+            self.line(&format!("call preserve_mostcc void @cold.{name}(ptr %ctx{sep}{args})"));
+            return None;
+        }
+        let r = self.t();
+        self.line(&format!("{r} = call preserve_mostcc {ret} @cold.{name}(ptr %ctx{sep}{args})"));
+        Some(r)
     }
     /// Store `vs` in the argument buffer.
     fn fill_buf(&mut self, vs: &[String]) {
@@ -424,9 +439,7 @@ impl Fun<'_> {
         } else {
             None
         };
-        let f = self.rt_fn(EXT_PROJ);
-        let ve = self.t();
-        self.line(&format!("{ve} = call i64 {f}(ptr %ctx, i64 {o}, i64 {i})"));
+        let ve = self.cold("ext_proj", "i64", &format!("i64 {o}, i64 {i}")).unwrap();
         self.check();
         let ext_end = self.cur();
         self.line(&format!("br label %{done}"));
@@ -491,9 +504,7 @@ impl Fun<'_> {
         self.line(&format!("{tc} = sub i64 {w}, 1"));
         self.line(&format!("br label %{done}"));
         self.begin(&ask);
-        let f = self.rt_fn(EXT_TAG);
-        let te = self.t();
-        self.line(&format!("{te} = call i64 {f}(ptr %ctx, i64 {v})"));
+        let te = self.cold("ext_tag", "i64", &format!("i64 {v}")).unwrap();
         self.check();
         let ext_end = self.cur();
         self.line(&format!("br label %{done}"));
@@ -508,8 +519,7 @@ impl Fun<'_> {
     fn trap(&mut self, msg: &str) {
         self.tmp += 1;
         let g = format!("@msg.{}.{}", self.fi, self.tmp);
-        let f = self.rt_fn(TRAP);
-        self.line(&format!("call void {f}(ptr %ctx, ptr {g}, i64 {})", msg.len()));
+        self.cold("trap", "void", &format!("ptr {g}, i64 {}", msg.len()));
         self.line("ret i64 0");
         MSGS.with(|m| m.borrow_mut().push((g, msg.as_bytes().to_vec())));
     }
@@ -517,14 +527,11 @@ impl Fun<'_> {
     /// the thread's free list when it has a cell (`obj::small_lists`), else from the runtime.
     fn alloc_ctor(&mut self, tag: u32, objs: u32, scalars: u32) -> String {
         let sz = (8 + 8 * objs as u64 + scalars as u64 + 7) & !7;
-        let slow_call = |me: &mut Self| {
-            let f = me.rt_fn(ALLOC_CTOR);
-            let o = me.t();
-            me.line(&format!("{o} = call i64 {f}(i64 {tag}, i64 {objs}, i64 {scalars})"));
-            o
-        };
         if sz > lean_rt::obj::SMALL_BYTES as u64 {
-            return slow_call(self);
+            let f = self.rt_fn(ALLOC_CTOR);
+            let o = self.t();
+            self.line(&format!("{o} = call i64 {f}(i64 {tag}, i64 {objs}, i64 {scalars})"));
+            return o;
         }
         let hp = self.t();
         self.line(&format!("{hp} = getelementptr i8, ptr %ctx, i64 {HEADS}"));
@@ -569,7 +576,7 @@ impl Fun<'_> {
         self.line(&format!("{o_fast} = ptrtoint ptr {cell} to i64"));
         self.line(&format!("br label %{done}"));
         self.begin(&slow);
-        let o_slow = slow_call(self);
+        let o_slow = self.cold("alloc_ctor", "i64", &format!("i64 {tag}, i64 {objs}, i64 {scalars}")).unwrap();
         self.line(&format!("br label %{done}"));
         self.begin(&done);
         self.phi((&o_fast, &fast), (&o_slow, &slow))
@@ -654,9 +661,7 @@ impl Fun<'_> {
         self.line(&format!("{vh} = load i64, ptr {vp}"));
         self.line(&format!("br label %{done}"));
         self.begin(&miss);
-        let f = self.rt_fn(CONSTANT);
-        let vm = self.t();
-        self.line(&format!("{vm} = call i64 {f}(ptr %ctx, ptr {slot}, ptr @slot.name.{k})"));
+        let vm = self.cold("constant", "i64", &format!("ptr {slot}, ptr @slot.name.{k}")).unwrap();
         self.check();
         let miss_end = self.cur();
         self.line(&format!("br label %{done}"));
@@ -1414,6 +1419,10 @@ impl Fun<'_> {
             }
             Expr::Proj(i, y) => {
                 let o = self.rd(*y);
+                if self.plain.contains(y) {
+                    self.live(&o);
+                    return self.load("i64", &o, layout::ctor_word(*i as u64));
+                }
                 self.proj(&o, *i)
             }
             Expr::UProj(i, y) => {
@@ -1424,15 +1433,16 @@ impl Fun<'_> {
             Expr::SProj(n, off, y) => {
                 let o = self.rd(*y);
                 self.live(&o);
+                if self.plain.contains(y) {
+                    return self.load(scalar_ty(ty), &o, layout::ctor_scalar(*n as u64, *off as u64));
+                }
                 let tg = self.load("i8", &o, layout::TAG);
                 let c = self.t();
                 self.line(&format!("{c} = icmp eq i64 {tg}, {EXTERNAL}"));
                 let (ext, own, done) = (self.l(), self.l(), self.l());
                 self.line(&format!("br i1 {c}, label %{ext}, label %{own}, !prof !0"));
                 self.begin(&ext);
-                let f = self.rt_fn(EXT_SPROJ);
-                let ve = self.t();
-                self.line(&format!("{ve} = call i64 {f}(ptr %ctx, i64 {o}, i64 {n}, i64 {off})"));
+                let ve = self.cold("ext_sproj", "i64", &format!("i64 {o}, i64 {n}, i64 {off}")).unwrap();
                 self.check();
                 let ext_end = self.cur();
                 self.line(&format!("br label %{done}"));
@@ -1578,9 +1588,8 @@ impl Fun<'_> {
             }
             Term::Case(tid, x, ty, alts) => {
                 let v = self.rd(*x);
-                let tg = if !ty.is_obj() { v.clone() }
-                    else if HOST_CASED.contains(&name_string(*tid).as_str()) { self.obj_tag(&v) }
-                    else { self.plain_tag(&v) };
+                let plain = ty.is_obj() && !HOST_CASED.contains(&name_string(*tid).as_str());
+                let tg = if !ty.is_obj() { v.clone() } else if plain { self.plain_tag(&v) } else { self.obj_tag(&v) };
                 // The first alternative in order that covers a tag, as the interpreter picks it.
                 let mut assigned: Vec<(u32, usize)> = Vec::new();
                 let mut default = None;
@@ -1604,11 +1613,13 @@ impl Fun<'_> {
                     self.trap(&msg);
                 }
                 let used: Vec<usize> = assigned.iter().map(|(_, i)| *i).chain(default).collect();
+                if plain { self.plain.push(*x); }
                 for (i, (_, _, b)) in alts.iter().enumerate() {
                     if !used.contains(&i) { continue; }
                     self.begin(&labels[i]);
                     self.block(b);
                 }
+                if plain { self.plain.pop(); }
             }
         }
     }
@@ -1648,6 +1659,17 @@ fn scalar_ty(t: &Ty) -> &'static str {
     }
 }
 
+/// The runtime's functions called through thunks ([`Fun::cold`]): name, offset in the context, result and parameters
+/// after the context (`alloc_ctor` takes none).
+const COLD: [(&str, u32, &str, &[&str]); 6] = [
+    ("ext_tag", EXT_TAG, "i64", &["i64"]),
+    ("ext_proj", EXT_PROJ, "i64", &["i64", "i64"]),
+    ("ext_sproj", EXT_SPROJ, "i64", &["i64", "i64", "i64"]),
+    ("trap", TRAP, "void", &["ptr", "i64"]),
+    ("constant", CONSTANT, "i64", &["ptr", "ptr"]),
+    ("alloc_ctor", ALLOC_CTOR, "i64", &["i64", "i64", "i64"]),
+];
+
 const PRELUDE: &str = r#"target triple = "x86_64-unknown-linux-gnu"
 
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
@@ -1657,6 +1679,7 @@ declare i32 @memcmp(ptr, ptr, i64)
 !0 = !{!"branch_weights", i32 1, i32 4000}
 !1 = !{!"branch_weights", i32 1, i32 4}
 !2 = !{!"branch_weights", i32 4000, i32 1}
+!3 = !{}
 
 define internal void @lean_inc(i64 %o, i32 %n) alwaysinline {
   %s = and i64 %o, 1
@@ -1828,7 +1851,19 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
     for (sym, arity) in &externs {
         let _ = writeln!(out, "declare hidden tailcc i64 {sym}(ptr{})", ", i64".repeat(*arity));
     }
-    let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline {{\nentry:\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p\n  %mi = load i64, ptr @modidx\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p\n  %none = icmp eq ptr %tab, null\n  br i1 %none, label %make, label %done, !prof !0\nmake:\n  %fp = getelementptr i8, ptr %ctx, i64 {TABLE}\n  %f = load ptr, ptr %fp\n  %made = call ptr %f(ptr %ctx, i64 %mi)\n  br label %done\ndone:\n  %r = phi ptr [ %tab, %entry ], [ %made, %make ]\n  ret ptr %r\n}}\n");
+    // The module's table: made before its code runs and never moved, so its loads are invariant.
+    let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load i64, ptr @modidx, !invariant.load !3\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p, !invariant.load !3\n  ret ptr %tab\n}}\n");
+    // The runtime's functions native code calls only off its fast paths, through thunks that keep every register but
+    // the result: the fast path around such a call keeps its values in registers it need not save.
+    for (name, off, ret, params) in COLD {
+        let ps: Vec<String> = params.iter().enumerate().map(|(i, t)| format!("{t} %p{i}")).collect();
+        // `alloc_ctor` is the one that takes no context.
+        let mut args = ps.clone();
+        if name != "alloc_ctor" { args.insert(0, "ptr %ctx".into()); }
+        let (bind, value) = if ret == "void" { ("", String::new()) } else { ("%r = ", " %r".to_string()) };
+        let _ = writeln!(out, "define internal preserve_mostcc {ret} @cold.{name}(ptr %ctx{}{}) cold noinline {{\n  %fp = getelementptr i8, ptr %ctx, i64 {off}\n  %f = load ptr, ptr %fp\n  {bind}call {ret} %f({})\n  ret {ret}{value}\n}}\n",
+            if ps.is_empty() { "" } else { ", " }, ps.join(", "), args.join(", "));
+    }
     let mut funs = Vec::new();
     let mut seen = FxHashSet::default();
     for (head, code, me, decl) in &codes {
@@ -1841,7 +1876,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         let fi = funs.len();
         let fname = name_string(head.name);
         let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else { "" };
-        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image };
+        let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, plain: Vec::new() };
         f.block(&code.body);
         for (j, jp) in code.jps.iter().enumerate() {
             f.begin(&format!("jp{j}"));
@@ -1878,10 +1913,6 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
                     let _ = writeln!(out, "  %live.p{i} = getelementptr i8, ptr %ctx, i64 {LIVE}\n  %live.f{i} = load ptr, ptr %live.p{i}\n  call void %live.f{i}(i64 %a{i})");
                 }
             }
-        }
-        // A function that reaches no slot, constant or literal needs no table, nor the call that makes it.
-        if body.contains("%tab") {
-            let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)");
         }
         let _ = writeln!(out, "  br label %start");
         out.push_str(&body);

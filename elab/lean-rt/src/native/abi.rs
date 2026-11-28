@@ -16,7 +16,7 @@ pub const CHECKED: bool = cfg!(feature = "rc-check");
 pub const HEAP_CHECK: bool = cfg!(feature = "heap-check");
 
 /// The version of the descriptor layout and of the native calling convention; a library of another is refused.
-pub const VERSION: u64 = 12;
+pub const VERSION: u64 = 13;
 
 /// The symbol of a library's index of module descriptors.
 pub const INDEX_SYMBOL: &str = "leap_native_index";
@@ -67,8 +67,6 @@ pub struct NativeCtx {
     /// `first(ctx, slot, name)`: the stub of a slot runs for the first time: resolve the slot, record its callee among
     /// the externs reached, and give its function id.
     pub first: unsafe extern "C" fn(*mut NativeCtx, *mut u64, *const u8) -> u64,
-    /// `table(ctx, index)`: the table of the module of that index, made on the first entry into the module's code.
-    pub table: unsafe extern "C" fn(*mut NativeCtx, u64) -> *mut u64,
     /// The runtime's name and expression helpers of the host forms (`Bi::for_host`): `name_node(parent, component,
     /// kind)`, `name_cmp(a, b)` (`Name.quickCmp` as 0, 1, 2), `app_data(f, a)` (`Expr.mkAppData`).
     pub name_node: unsafe extern "C" fn(Obj, Obj, u64) -> Obj,
