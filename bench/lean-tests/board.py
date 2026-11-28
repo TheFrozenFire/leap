@@ -95,7 +95,7 @@ for r in fails:
     if r['status'] == 'failed':
         kind = f'{r["stage"]}: {r["kind"]}'
         msg = normal(r['reason'])
-    elif r['status'] in ('not built', 'no header', 'resource exhausted'):
+    elif r['status'] in ('not built', 'timed out', 'no header', 'resource exhausted'):
         kind, msg = r['status'], r['reason'] or ''
     else:
         kind, msg = 'output differs', first_difference(r['output'], want)
