@@ -709,6 +709,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     drop(status);
     if recovery::in_lane() && let (Some(stripe), Some(m)) = (&stripe, &built_module) {
         crate::elab::lean_meta::save_learned(&stripe.learned_dir(), m);
+        super::checkpoint::save_parser_report(&stripe.learned_dir(), m, &cx.ps.report(&cx.e.m.st.names));
     }
     crate::elab::lean_meta::finish_run::<crate::meta::Meta>();
     // A compiled program's report: the unverified externs the build's interpreted code reached.
@@ -937,8 +938,8 @@ impl Reference {
 /// built so far.
 pub(super) struct Cx {
     pub(super) e: crate::elab::Elab<crate::meta::Meta>,
-    ps: crate::parse::parsers::Parsers,
-    parser_boot: Option<(crate::expr::Exprs, crate::env::Env)>,
+    pub(super) ps: crate::parse::parsers::Parsers,
+    pub(super) parser_boot: Option<(crate::expr::Exprs, crate::env::Env)>,
     pub(super) export: crate::parse::state::Export,
     /// Why the kernel did not load, if it did not.
     unloaded: Option<String>,

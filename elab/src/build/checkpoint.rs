@@ -273,6 +273,8 @@ pub(super) struct Zygote<'a> {
     kernels: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
+    /// The modules whose processes' parser reports it read.
+    parser_reports: rustc_hash::FxHashSet<String>,
     /// The user's cache, which a plan's build takes modules from ([`Zygote::publish_cached`]), the modules it looked up
     /// there and the cache lacks, and the published modules' artifacts it read from their checkpoints.
     cache: Option<CacheInputs<'a>>,
@@ -289,7 +291,7 @@ impl<'a> Zygote<'a> {
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
         let n = layout.names.len();
         Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, learned: Default::default(), cache,
-            uncached: vec![false; n], published: vec![None; n] }
+            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default() }
     }
 
     /// The artifact of published module `j`, from its checkpoint: none for one without (a module that failed).
@@ -378,6 +380,25 @@ impl<'a> Zygote<'a> {
         if installed { self.cx.e.m.st.ex.release_file_pages(); }
         self.cx.e.m.info.index_namespaces();
         self.absorb_learned();
+        self.absorb_parser_reports();
+    }
+
+    /// Read the parser declarations the processes that finished since read ([`save_parser_report`]), so that the
+    /// processes forked next inherit them instead of each reading them again.
+    fn absorb_parser_reports(&mut self) {
+        let dir = self.stripe.learned_dir();
+        let Ok(files) = fs::read_dir(&dir) else { return };
+        let mut read = 0;
+        for file in files {
+            let path = file.expect("a parser report").path();
+            let Some(m) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "parsers")) else { continue };
+            if !self.parser_reports.insert(m.to_string()) { continue; }
+            let report = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let boot = self.cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
+            let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
+            read += self.cx.ps.read_reported(&mut src, &report);
+        }
+        if read > 0 { eprintln!("[learned] {read} parser declarations read"); }
     }
 
     /// Take what the processes that finished since learned about the runtime's functions, so that the processes forked
@@ -447,33 +468,42 @@ fn withdraw_stale(stripe: &Stripe, cx: &Cx, layout: &Layout, selected: &[bool]) 
     let n = layout.names.len();
     let mut valid: Vec<Option<(crate::artifact::Hash, bool)>> = vec![None; n];
     let mut withdrawn = vec![false; n];
-    let mut count = 0;
+    // Why each withdrawn checkpoint is not this build's, by reason, and the first module of each reason.
+    let mut reasons: std::collections::BTreeMap<&'static str, (usize, String)> = Default::default();
     for k in layout.deps..n {
         if !selected[k] || !stripe.published(k) { continue; }
         let row = stripe.load(k, false).expect("a published module's checkpoint");
         let Some(hex) = row["artifact"].as_str() else { continue };
         let hash = crate::artifact::of_hex(hex).expect("an artifact hash");
         let manifest = cx.artifacts.manifest_of(k, |j| valid[j]);
-        let current = match (&manifest, Artifact::open(&cx.artifacts.dir, &hash)) {
-            (Err(j), _) if withdrawn[*j] => None,
-            (_, Err(_)) => None,
+        let stale: Result<bool, &'static str> = match (&manifest, Artifact::open(&cx.artifacts.dir, &hash)) {
+            (Err(j), _) if withdrawn[*j] => Err("imports a module withdrawn"),
+            (_, Err(_)) => Err("no artifact in the store"),
             (manifest, Ok(artifact)) => {
-                let origin = artifact.header.origin;
-                let ours = artifact.verify().is_ok() && artifact.header == cx.artifacts.header(k, origin)
-                    && manifest.as_ref().map_or(true, |m| artifact.manifest().is_ok_and(|a| a == *m));
-                ours.then_some((hash, origin == crate::artifact::Origin::StandIn))
+                let expected = cx.artifacts.header(k, artifact.header.origin);
+                if artifact.verify().is_err() { Err("artifact does not verify") }
+                else if artifact.header.module != expected.module { Err("header: another module") }
+                else if artifact.header.base != expected.base { Err("header: another dependency set (base)") }
+                else if artifact.header.direct != expected.direct { Err("header: other direct imports") }
+                else if manifest.as_ref().is_ok_and(|m| artifact.manifest().map_or(true, |a| a != *m)) { Err("manifest: other import artifacts") }
+                else { Ok(artifact.header.origin == crate::artifact::Origin::StandIn) }
             }
         };
-        match current {
-            Some(artifact) => valid[k] = Some(artifact),
-            None => {
+        match stale {
+            Ok(stand_in) => valid[k] = Some((hash, stand_in)),
+            Err(reason) => {
                 stripe.unpublish(k);
                 withdrawn[k] = true;
-                count += 1;
+                let entry = reasons.entry(reason).or_insert_with(|| (0, layout.names[k].clone()));
+                entry.0 += 1;
             }
         }
     }
-    if count > 0 { eprintln!("withdrew {count} checkpoints of another build's modules"); }
+    let count: usize = reasons.values().map(|(c, _)| c).sum();
+    if count > 0 {
+        let why: Vec<String> = reasons.iter().map(|(r, (c, first))| format!("{c} {r} (first {first})")).collect();
+        eprintln!("withdrew {count} checkpoints of another build's modules: {}", why.join(", "));
+    }
 }
 
 /// Whether the build starts another module with `running` modules in flight: with [`ADMISSION_MARGIN`] of memory
@@ -749,4 +779,11 @@ mod tests {
         assert!(!admits(1, low, &[true, false, false], &[2].into()));
         assert!(admits(2, ADMISSION_MARGIN, &[false, false, false], &[0, 1].into()));
     }
+}
+
+/// Leave the parser report of the process that built `module` (`Parsers::report`) in `dir` for its zygote.
+pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
+    fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    let (path, tmp) = (dir.join(format!("{module}.parsers")), dir.join(format!("{module}.parsers.tmp")));
+    fs::write(&tmp, report).and_then(|_| fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }

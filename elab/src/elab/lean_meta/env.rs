@@ -1009,6 +1009,14 @@ fn checked_constants_count(exts: &Exts, kernel: O) -> Result<usize, String> {
     Ok(data.bindings.values().filter(|binding| binding.seen_by(&exts.epochs, seen).is_some()).count())
 }
 
+pub(super) fn with_proof_objects<C: Core, T>(rt: &mut Rt<H<C>>,
+    f: impl FnOnce(&mut Rt<H<C>>, &mut super::handles::Objects) -> T) -> T {
+    let mut objects = std::mem::take(rt.host.exts.realizations.objects_mut());
+    let result = f(rt, &mut objects);
+    *rt.host.exts.realizations.objects_mut() = objects;
+    result
+}
+
 impl BranchExtensionStates {
     pub(super) fn capture<C: Core>(rt: &mut Rt<H<C>>) -> Result<Self, String> {
         let tr = |Trap(message)| message;
