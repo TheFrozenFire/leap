@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # From the Leap checkout, build Mathlib at PIN into OUT with an empty Leap cache.
-# Usage: mathlib-cold.sh OUT PIN
+# MODULES lists workspace targets, one per line. The default target is Mathlib.
+# Usage: mathlib-cold.sh OUT PIN [MODULES]
 set -euo pipefail
 out=$(realpath -m "$1")
 mathlib=$2
+modules=${3:-}
 repo=$(pwd)
 shared=$HOME/code/leap-scratch
 toolchain=leanprover--lean4---v4.35.0
@@ -23,6 +25,23 @@ fi
 mkdir -p "$out" "$HOME/scratch"
 work=$(mktemp -d "$HOME/scratch/mathlib-cold.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
+if [ -n "$modules" ]; then
+  python3 - "$modules" "$work/targets.txt" <<'TARGETS'
+from pathlib import Path
+import sys
+
+source, out = map(Path, sys.argv[1:])
+targets = [line.strip() for line in source.read_text().splitlines() if line.strip()]
+if not targets or any(len(target.split()) != 1 for target in targets):
+    raise SystemExit(f"{source}: expected one workspace target per line")
+if len(set(targets)) != len(targets):
+    raise SystemExit(f"{source}: duplicate workspace targets")
+out.write_text("\n".join(targets) + "\n")
+TARGETS
+else
+  printf 'Mathlib\n' > "$work/targets.txt"
+fi
+cp "$work/targets.txt" "$out/targets.txt"
 printf 'Leap %s\nMathlib %s\nGeneration %s\nToolchain %s\n' \
   "$(git rev-parse HEAD)" "$mathlib" "$REMOTE_SHARED_GENERATION" "$key" | tee "$out/inputs.txt"
 
@@ -62,13 +81,14 @@ status=0
     if [ -d "$root" ]; then mount --bind "$work/empty" "$root"; fi
   done
   cd "$work/Mathlib"
+  mapfile -t targets < "$work/targets.txt"
   exec setpriv --reuid "$uid" --regid "$gid" --init-groups --no-new-privs \
     env -u LEAN_PATH -u LEAP_LEAN_PATH -u LEAN_SRC_PATH -u LEAN_SYSROOT \
       -u LEAP_TOOLCHAIN -u LEAP_BUILD_CACHE -u LEAP_BUILD_LANES -u LAKE_OVERRIDE_LEAN \
       ELAN_HOME="$work/elan" ELAN= LAKE_NO_CACHE=1 LAKE_ARTIFACT_CACHE=false LAKE_CACHE_DIR= \
       LEAP_BUILD_CACHE="$work/build-cache" TMPDIR="$work/tmp" \
       PATH="/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin" \
-      "$work/bin/leap" build Mathlib
+      "$work/bin/leap" build "${targets[@]}"
   ' _ "$work" "$cache" "$stock_elan" "$shared" "$uid" "$gid" > "$out/build.out" 2>&1 || status=$?
 
 printf '%s\n' "$status" > "$out/build.exit"
@@ -86,7 +106,7 @@ for name in build.log plan.json; do
 done
 if [ -f "$state/build/status.jsonl" ]; then
   cp "$state/build/status.jsonl" "$out/"
-  python3 - "$project" "$state/build" "$out" <<'PY'
+  python3 - "$project" "$state/build" "$out" "$base/modules.txt" "${modules:+closure}" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
@@ -94,23 +114,60 @@ import shutil
 import subprocess
 import sys
 
-project, build, out = map(Path, sys.argv[1:])
+project, build, out, base_manifest = map(Path, sys.argv[1:5])
+scope = sys.argv[5] or "all"
 plan = json.loads((out / "plan.json").read_text())
+graph = {row["name"]: row for row in plan["modules"]}
+base = {line.split()[0] for line in base_manifest.read_text().splitlines() if line.strip()}
+requested = set((out / "targets.txt").read_text().splitlines())
+resolved = {row["target"] for row in plan["targets"]}
+
+def sources(names):
+    files = (Path(graph[name]["file"]) for name in names)
+    return {
+        str(file.relative_to(project)) for file in files
+        if file == project / "Mathlib.lean" or file.is_relative_to(project / "Mathlib")
+    }
+
+closure = set()
+missing = set()
+todo = [name for target in plan["targets"] for name in target["modules"]]
+while todo:
+    name = todo.pop()
+    if name in closure:
+        continue
+    if name not in graph:
+        missing.add(name)
+        continue
+    closure.add(name)
+    todo.extend(
+        imp["module"] for imp in graph[name]["imports"]
+        if imp["module"] not in base or imp["module"] in graph
+    )
+
 tracked = subprocess.check_output(
     ["git", "-C", project, "ls-files", "-z", "--", "Mathlib.lean", "Mathlib"]
 ).decode().split("\0")
-expected_files = {name for name in tracked if name.endswith(".lean")}
-planned_files = {
-    str(path.relative_to(project))
-    for m in plan["modules"] if (path := Path(m["file"])).is_relative_to(project)
-}
+tracked_files = {name for name in tracked if name.endswith(".lean")}
+planned_files = sources(graph)
+expected_files = sources(closure) if scope == "closure" else tracked_files
 status = list(map(json.loads, (out / "status.jsonl").open()))
 rows = {r["module"]: r for r in status}
-planned = {m["name"] for m in plan["modules"]}
+planned = set(graph)
 coverage = dict(
-    tracked_mathlib=len(expected_files),
+    scope=scope,
+    targets=len(requested),
+    tracked_mathlib=len(tracked_files),
+    expected_mathlib=len(expected_files),
     planned_mathlib=len(expected_files & planned_files),
     missing_mathlib=sorted(expected_files - planned_files),
+    untracked_mathlib=sorted(planned_files - tracked_files),
+    missing_targets=sorted(requested - resolved),
+    extra_targets=sorted(resolved - requested),
+    duplicate_targets=len(plan["targets"]) - len(resolved),
+    empty_targets=sorted(target["target"] for target in plan["targets"] if not target["modules"]),
+    missing_imports=sorted(missing),
+    extra_plan_modules=sorted(planned - closure),
     planned=len(planned),
     duplicate_plan_rows=len(plan["modules"]) - len(planned),
     recorded=len(rows),
@@ -148,12 +205,16 @@ for module in sorted(names, key=lambda m: (-roots[m], m)):
 summary = dict(coverage=coverage, counts=counts, cached=cached, standIns=stand_ins, roots=report)
 (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 print(dict(counts), "cached", cached)
-print(f"plan covers {coverage['planned_mathlib']}/{coverage['tracked_mathlib']} tracked Mathlib sources,"
+print(f"plan covers {coverage['planned_mathlib']}/{coverage['expected_mathlib']} expected Mathlib sources,"
       f" {coverage['recorded']}/{coverage['planned']} unique status rows")
 for row in report:
     print(row["blocks"], row["module"], row["stage"], (row["reason"] or "").splitlines()[:2])
-if any(coverage[key] for key in ("missing_mathlib", "missing_rows", "extra_rows", "duplicate_rows", "duplicate_plan_rows")):
-    raise SystemExit("Mathlib sources, plan and build status cover different modules")
+errors = (
+    "missing_mathlib", "untracked_mathlib", "missing_targets", "extra_targets", "duplicate_targets", "empty_targets",
+    "missing_imports", "extra_plan_modules", "duplicate_plan_rows", "missing_rows", "extra_rows", "duplicate_rows",
+)
+if any(coverage[key] for key in errors):
+    raise SystemExit("Mathlib targets, sources, plan and build status cover different modules")
 if cached or stand_ins:
     raise SystemExit(f"Cold Mathlib used {cached} cached modules and {stand_ins} stand-ins")
 PY

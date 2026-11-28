@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # From the Leap checkout, run the cold build and compare every built artifact to stock.
-# Usage: mathlib-build-and-compare.sh BUILD COMPARISON PIN
+# Usage: mathlib-build-and-compare.sh BUILD COMPARISON PIN [MODULES]
 set -euo pipefail
 build=$1
 comparison=$2
@@ -11,7 +11,7 @@ if [ -e "$build/artifact-set.txt" ]; then
   exit 1
 fi
 status=0
-bash "$jobs/mathlib-cold.sh" "$build" "$pin" || status=$?
+bash "$jobs/mathlib-cold.sh" "$build" "$pin" "${@:4}" || status=$?
 if [ -s "$build/artifact-set.txt" ]; then
   bash "$jobs/mathlib-compare.sh" "$build" "$comparison"
 elif [ "$status" -eq 0 ]; then
