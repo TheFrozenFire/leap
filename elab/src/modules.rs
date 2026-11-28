@@ -147,7 +147,8 @@ mod tests {
     #[test]
     fn unread_dependency_axiom_views_are_shared_by_saved_branches() {
         let original = Const { name: Name(7), lparams: vec![Name(8)], ty: crate::expr::Expr(9),
-            kind: Kind::Thm { value: crate::expr::Expr(10), all: crate::env::Block::Alone }, unsafe_: true };
+            kind: Kind::Def { value: crate::expr::Expr(10), hints: crate::env::Hints::Opaque,
+                all: crate::env::Block::Alone, partial: true }, unsafe_: false };
         let mut current = Axioms::from_indices([0]);
         let saved = current.clone();
         assert!(current.contains_key(&0));
@@ -156,11 +157,12 @@ mod tests {
         current.insert(1, Const { name: Name(11), ..original.clone() });
         let view = current.get(&0, &original).unwrap();
         assert!(matches!(view.kind, Kind::Axiom));
-        assert_eq!((view.name, view.ty, &view.lparams, view.unsafe_),
-            (original.name, original.ty, &original.lparams, original.unsafe_));
+        assert_eq!((view.name, view.ty, &view.lparams), (original.name, original.ty, &original.lparams));
+        assert!(view.unsafe_);
         assert!(std::ptr::eq(view, saved.get(&0, &original).unwrap()));
         assert!(!saved.contains_key(&1));
-        assert!(matches!(original.kind, Kind::Thm { .. }));
+        assert!(matches!(original.kind, Kind::Def { partial: true, .. }));
+        assert!(!original.unsafe_);
     }
 
     #[test]
@@ -895,8 +897,7 @@ impl Axioms {
     #[cold]
     #[inline(never)]
     fn materialize<'a>(cell: &'a std::cell::OnceCell<Box<Const>>, c: &Const) -> &'a Const {
-        cell.get_or_init(|| Box::new(Const { name: c.name, lparams: c.lparams.clone(), ty: c.ty,
-            kind: Kind::Axiom, unsafe_: c.unsafe_ })).as_ref()
+        cell.get_or_init(|| Box::new(c.exported_axiom())).as_ref()
     }
     fn contains_key(&self, i: &u32) -> bool {
         self.base.contains_key(i) || self.deferred.as_ref().is_some_and(|views| views.contains_key(i)) || self.added.contains_key(i)
@@ -1111,7 +1112,7 @@ impl Modules {
         self.by_module.entry(m).or_default().push(i as u32);
         self.form.push(export);
         if export == Exported::Axiom {
-            self.axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
+            self.axioms.insert(i as u32, c.exported_axiom());
         }
     }
     /// The environment's `i`-th constant, `c`, just added, is the `old`-th constant's module's in its place, exported
@@ -1141,7 +1142,7 @@ impl Modules {
     /// owner's view; independently realizing modules retain their own views, which import merges.
     pub fn adopt(&mut self, m: u32, i: usize, c: &Const, export: Exported) {
         if export == Exported::Axiom && !self.axioms.contains_key(&(i as u32)) {
-            self.axioms.insert(i as u32, Const { kind: Kind::Axiom, ..c.clone() });
+            self.axioms.insert(i as u32, c.exported_axiom());
         }
         if self.of_const[i] == m {
             self.form[i] = export;
