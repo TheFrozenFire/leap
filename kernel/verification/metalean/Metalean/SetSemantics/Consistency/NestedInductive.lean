@@ -50,8 +50,9 @@ theorem Expr.instSelf_liftSelf_step {ζ₀ : Sigs} {sig₀ : Sig} {ℓ n : Nat}
     (e : Expr (ζ₀.snoc sig₀) ℓ n) :
     (e.mapHead ((Sigs.Prefix.step (sig := sig₀) .refl).toHeadRen.liftSelf sig₀)).instSelf .here = e := by
   have h := Expr.instSelf_prefix_liftSelf (sig₀ := sig₀) (pre₀ := .refl) e
-  have h1 : Head.map (Sigs.Prefix.refl (ζ := ζ₀.snoc sig₀)) (Head.here (sig := sig₀)) = .here :=
-    (Head.functor _).map_id_apply _ .here
+  have h1 : Head.map (Sigs.Prefix.refl (ζ := ζ₀.snoc sig₀)) (Head.here (sig := sig₀)) = .here := by
+    change (Head.functor sig₀).map (𝟙 (ζ₀.snoc sig₀)) Head.here = Head.here
+    exact (Head.functor sig₀).map_id_apply (ζ₀.snoc sig₀) Head.here
   have h2 : Expr.map Sigs.Prefix.refl e = e := (Expr.functor ℓ n).map_id_apply _ e
   simpa only [Sigs.Prefix.trans, h1, h2] using h
 
@@ -1456,9 +1457,9 @@ theorem primaryStep_mono
 /-! ## Section 3: Closed universe set `W ∈ U_ level` via `WType` -/
 
 /-- Guard every domain of a semantic telescope into `U_ level`. -/
-noncomputable def guardTele (level : Nat) : {a b : Nat} → SemTele.{u} a b → SemTele.{u} a b
-  | _, _, .nil => .nil
-  | _, _, .snoc Δ d => (guardTele level Δ).snoc (fun γ => guardU level (d γ))
+noncomputable def guardTele (level : Nat) {a : Nat} : {b : Nat} → SemTele.{u} a b → SemTele.{u} a b
+  | _, .nil => .nil
+  | _, .snoc Δ d => (guardTele level Δ).snoc (fun γ => guardU level (d γ))
 
 theorem guardTele_domsIn (level : Nat) {a b : Nat} (Δ : SemTele.{u} a b) :
     (guardTele level Δ).DomsIn level := by
@@ -1501,7 +1502,7 @@ theorem guardTele_lam_eq {level a b : Nat} {Δ : SemTele.{u} a b}
     obtain ⟨hmemΔ, hd⟩ := hmem
     change (guardTele level Δ).lam
         (fun γ => Aczel.lam (guardU level (d γ)) fun x => f (γ.snoc x)) base =
-      SemTele.lam (fun γ => Aczel.lam (d γ) fun x => f (γ.snoc x)) Δ base
+      Δ.lam (fun γ => Aczel.lam (d γ) fun x => f (γ.snoc x)) base
     rw [ih hmemΔ]
     exact SemTele.fold_congr Δ Aczel.lam (fun _ _ _ h => Aczel.lam_congr h) base fun γ hγ => by
       rw [guardU_eq_of_mem (hd γ hγ)]
@@ -1665,23 +1666,34 @@ theorem nodeShape_small_and_card (I : Inductive ζ₀ ι) :
         | .inr ⟨k, c, ord⟩ => .state k c ord
       left_inv := fun | .prim _ _ _ => rfl | .state _ _ _ => rfl
       right_inv := fun | .inl ⟨_, _, _⟩ => rfl | .inr ⟨_, _, _⟩ => rfl }
+  have hsmallReach {a b : Nat} (Δ : SemTele.{u} a b) (δ : Slots.{u} a) :
+      Small.{u} { γ // Reachable (· = δ) Δ γ } :=
+    @Reachable.small a b (· = δ) Δ (hsmallBase δ)
   have hcard : Cardinal.mk (NodeShape m S hvalid ls vps level I) <
       Cardinal.lift.{u + 1} (Cardinal.inaccessible.{u} level) := by
     rw [Cardinal.mk_congr e, Cardinal.mk_sum]
     apply Cardinal.add_lt_of_lt hreg.aleph0_le
     · simp only [Cardinal.mk_sigma]
-      refine Cardinal.sum_lt_lift_of_isRegular hreg
+      refine Cardinal.sum_lt_lift_of_isRegular.{u + 1, 0} hreg
         (lt_of_lt_of_le (by simp) hreg.aleph0_le) fun s => ?_
-      refine Cardinal.sum_lt_lift_of_isRegular hreg
+      refine Cardinal.sum_lt_lift_of_isRegular.{u + 1, 0} hreg
         (lt_of_lt_of_le (by simp) hreg.aleph0_le) fun c => ?_
       exact Reachable.card_lt hκ (guardTele_domsIn level _) (hbase vps)
     · simp only [Cardinal.mk_sigma]
-      refine Cardinal.sum_lt_lift_of_isRegular hreg
+      refine Cardinal.sum_lt_lift_of_isRegular.{u + 1, 0} hreg
         (lt_of_lt_of_le (by simp) hreg.aleph0_le) fun k => ?_
-      refine Cardinal.sum_lt_lift_of_isRegular hreg
+      refine Cardinal.sum_lt_lift_of_isRegular.{u + 1, 0} hreg
         (lt_of_lt_of_le (by simp) hreg.aleph0_le) fun c => ?_
       exact Reachable.card_lt hκ (stateOrdGuardAux_domsIn m S hvalid ls level k c _ le_rfl) (hbase vps)
-  exact ⟨small_of_injective e.injective, hcard⟩
+  have hsmall : Small.{u} (NodeShape m S hvalid ls vps level I) := by
+    have h1 : Small.{u} ((s : Fin ι.nsorts) × (c : Fin (ι.nctors s)) ×
+        { γ // Reachable (· = vps) (primOrdGuard m ls level I s c) γ }) :=
+      @small_sigma _ _ _ (fun s => @small_sigma _ _ _ (fun c => hsmallReach _ vps))
+    have h2 : Small.{u} ((k : Fin nStates) × (c : Fin ((S k).sig.nctors (S k).sort)) ×
+        { γ // Reachable (· = vps) (stateOrdGuard m S hvalid ls level k c) γ }) :=
+      @small_sigma _ _ _ (fun k => @small_sigma _ _ _ (fun c => hsmallReach _ vps))
+    exact @small_of_injective _ _ e e.injective (@small_sum _ _ h1 h2)
+  exact ⟨hsmall, hcard⟩
 
 theorem nodeBranch_small_and_card (I : Inductive ζ₀ ι) (sh : NodeShape m S hvalid ls vps level I) :
     Small.{u} (NodeBranch m S hvalid ls vps level I sh) ∧
@@ -1691,6 +1703,9 @@ theorem nodeBranch_small_and_card (I : Inductive ζ₀ ι) (sh : NodeShape m S h
   have hreg : (Cardinal.lift.{u + 1} (Cardinal.inaccessible.{u} level)).IsRegular := hκ.isRegular.lift
   have hsmallBase {a : Nat} (δ : Slots.{u} a) : Small.{u} { x : Slots.{u} a // x = δ } :=
     small_of_injective (f := fun _ => PUnit.unit) fun x y _ => Subtype.ext (x.2.trans y.2.symm)
+  have hsmallReach {a b : Nat} (Δ : SemTele.{u} a b) (δ : Slots.{u} a) :
+      Small.{u} { γ // Reachable (· = δ) Δ γ } :=
+    @Reachable.small a b (· = δ) Δ (hsmallBase δ)
   have hbase {a : Nat} (δ : Slots.{u} a) :
       Cardinal.mk { x : Slots.{u} a // x = δ } < Cardinal.lift.{u + 1} (Cardinal.inaccessible.{u} level) := by
     rw [Cardinal.mk_eq_one]
@@ -1698,14 +1713,23 @@ theorem nodeBranch_small_and_card (I : Inductive ζ₀ ι) (sh : NodeShape m S h
   cases sh with
   | prim s c ord =>
     dsimp only [NodeBranch]
-    refine ⟨inferInstance, ?_⟩
+    refine ⟨@small_sigma _ _ _ (fun r => hsmallReach _ ord.1), ?_⟩
     simp only [Cardinal.mk_sigma]
-    refine Cardinal.sum_lt_lift_of_isRegular hreg
+    refine Cardinal.sum_lt_lift_of_isRegular.{u + 1, 0} hreg
       (lt_of_lt_of_le (by simp) hreg.aleph0_le) fun r => ?_
     exact Reachable.card_lt hκ (guardTele_domsIn level _) (hbase ord.1)
   | state k c ord =>
     dsimp only [NodeBranch]
-    refine ⟨inferInstance, ?_⟩
+    have h1 : Small.{u} ((f : { f : Fin ((S k).sig.ctors (S k).sort c).nfields //
+        ∃ hch : ((hvalid k).ctors c).isChild f = true,
+          NestedTarget.isLive S (((hvalid k).ctors c).ordChild f hch).target }) ×
+        { d // Reachable (· = fun v => ord.1 (v.castLE (by omega)))
+          (childGuard m S hvalid ls level k c f.1 f.2.1) d }) :=
+      @small_sigma _ _ _ (fun _ => hsmallReach _ _)
+    have h2 : Small.{u} ((r : Fin ((S k).sig.ctors (S k).sort c).nrecFields) ×
+        { d // Reachable (· = ord.1) (stateRecGuard m S hvalid ls level k c r) d }) :=
+      @small_sigma _ _ _ (fun _ => hsmallReach _ ord.1)
+    refine ⟨@small_sum _ _ h1 h2, ?_⟩
     simp only [Cardinal.mk_sum]
     apply Cardinal.add_lt_of_lt hreg.aleph0_le
     · simp only [Cardinal.mk_sigma]
@@ -1713,11 +1737,11 @@ theorem nodeBranch_small_and_card (I : Inductive ζ₀ ι) (sh : NodeShape m S h
           ∃ hch : ((hvalid k).ctors c).isChild f = true,
             NestedTarget.isLive S (((hvalid k).ctors c).ordChild f hch).target } < Cardinal.aleph0 :=
         Cardinal.lt_aleph0_of_finite _
-      refine Cardinal.sum_lt_lift_of_isRegular hreg
+      refine Cardinal.sum_lt_lift_of_isRegular.{u + 1, 0} hreg
         (lt_of_lt_of_le (by simpa using (Cardinal.lift_lt.{u + 1, 0}).mpr hfin) hreg.aleph0_le) fun f => ?_
       exact Reachable.card_lt hκ (guardTele_domsIn level _) (hbase _)
     · simp only [Cardinal.mk_sigma]
-      refine Cardinal.sum_lt_lift_of_isRegular hreg
+      refine Cardinal.sum_lt_lift_of_isRegular.{u + 1, 0} hreg
         (lt_of_lt_of_le (by simp) hreg.aleph0_le) fun r => ?_
       exact Reachable.card_lt hκ (stateRecGuardAux_domsIn m S hvalid ls level k c r _ le_rfl) (hbase ord.1)
 
@@ -1799,7 +1823,8 @@ theorem evalNode_mem_type (I : Inductive ζ₀ ι) (sh : NodeShape m S hvalid ls
       (packFin_mem_type (fun f => hord_mem (guardTele_domsIn level _) ord.2 f)
         (tuple_mem_vonNeumann Cardinal.ord_inaccessible_isSuccLimit fun r => ?_))
     refine SemTele.lam_mem_type (guardTele_domsIn level _) fun d hd => ?_
-    rw [dif_pos hd]
+    have hd' : Reachable (· = ord.1) (primRecGuard m ls level I s c r) d := hd
+    rw [dite_eq_left hd']
     exact hch _
   | state k c ord =>
     unfold evalNode
@@ -1809,12 +1834,15 @@ theorem evalNode_mem_type (I : Inductive ζ₀ ι) (sh : NodeShape m S hvalid ls
     · split
       · split
         · refine SemTele.lam_mem_type (guardTele_domsIn level _) fun d hd => ?_
-          rw [dif_pos hd]
+          have hd' : Reachable (· = fun v => ord.1 (v.castLE (by omega)))
+              (childGuard m S hvalid ls level k c f _) d := hd
+          rw [dite_eq_left hd']
           exact hch _
         · exact empty_mem_type
       · exact hord_mem (stateOrdGuardAux_domsIn m S hvalid ls level k c _ le_rfl) ord.2 f
     · refine SemTele.lam_mem_type (stateRecGuardAux_domsIn m S hvalid ls level k c r _ le_rfl) fun d hd => ?_
-      rw [dif_pos hd]
+      have hd' : Reachable (· = ord.1) (stateRecGuard m S hvalid ls level k c r) d := hd
+      rw [dite_eq_left hd']
       exact hch _
 
 theorem evalTree_mem_type (I : Inductive ζ₀ ι) (t : WType (WBeta m S hvalid ls vps level I)) :
