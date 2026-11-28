@@ -18,6 +18,7 @@ pub fn check_declaration(
     d: &Decl,
     value: Option<Expr>,
     theorem: bool,
+    limits: crate::limits::Limits,
 ) -> (Terms, Store, Result<()>) {
     let frozen = t.frozen();
     let mut en = Engine::new(
@@ -30,7 +31,7 @@ pub fn check_declaration(
         d.unsafe_,
         d.partial,
     );
-    let r = check_typed(&mut en, d, value, theorem);
+    let r = limits.check(|| check_typed(&mut en, d, value, theorem));
     let (mut t, store) = en.into_parts();
     let r = match r {
         Ok(()) => Ok(()),

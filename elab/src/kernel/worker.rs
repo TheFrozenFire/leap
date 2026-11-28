@@ -107,7 +107,8 @@ enum Request {
     Check(#[serde(with = "bytes")] Vec<u8>),
     Inductive(#[serde(with = "bytes")] Vec<u8>),
     /// Check a batch and keep it installed as a tentative layer: the elaborator publishes it next, or retracts it.
-    Tentative(#[serde(with = "bytes")] Vec<u8>, Option<usize>),
+    /// Its last declarations, the candidates, are checked within the heartbeat budget (`Limits`), the others without.
+    Tentative(#[serde(with = "bytes")] Vec<u8>, Option<usize>, Budget),
     /// Validate a staged declaration after a recoverable prefix, then discard the entire check.
     Probe(#[serde(with = "bytes")] Vec<u8>, usize, bool),
     /// Roll back the tentative layers from this depth on.
@@ -120,6 +121,28 @@ enum Request {
     /// any module. Answers the forked worker's pid.
     Fork(String),
     Quit,
+}
+
+/// The heartbeat budget of a tentative check's last `candidates` declarations, none with 0.
+#[derive(Serialize, Deserialize, Clone, Copy, PartialEq, Debug)]
+pub(crate) struct Budget { candidates: usize, heartbeats: u64 }
+
+impl Budget {
+    #[cfg(test)]
+    const NONE: Self = Budget { candidates: 0, heartbeats: 0 };
+}
+
+/// Lean's limits on an `addDecl` check (`Environment.addDecl`'s `maxHeartbeat` and `cancelTk?`): the kernel's heartbeat
+/// budget (`Core.getMaxHeartbeats`, none with 0), and whether the check is cancelled, which the wait for its answer
+/// polls. A cancelled check is interrupted in the worker ([`CANCEL`], set by `SIGUSR1`).
+pub struct Limits<'a> {
+    pub heartbeats: u64,
+    pub cancelled: &'a dyn Fn() -> bool,
+}
+
+impl Limits<'static> {
+    /// No budget, never cancelled: checks Lean makes without limits (the pending declarations of a kernel query).
+    pub const NONE: Self = Limits { heartbeats: 0, cancelled: &|| false };
 }
 
 #[derive(Serialize, Deserialize)]
@@ -220,7 +243,8 @@ impl BuildKernel {
         }); }
         let mut child = command.spawn().map_err(|e| format!("start kernel worker: {e}"))?;
         let (input, output) = (child.stdin.take().expect("piped stdin"), child.stdout.take().expect("piped stdout"));
-        Worker::ready(Some(child), Box::new(input), Box::new(output))
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&output);
+        Worker::ready(Some(child), Box::new(input), Box::new(output), fd)
     }
 
     /// Have this kernel's worker fork one for another process, which takes it with [`BuildKernel::connect`] at the
@@ -244,7 +268,8 @@ impl BuildKernel {
         let addr = std::os::unix::net::SocketAddr::from_abstract_name(name).map_err(|e| e.to_string())?;
         let stream = std::os::unix::net::UnixStream::connect_addr(&addr).map_err(|e| format!("connect to kernel worker {name}: {e}"))?;
         let reader = stream.try_clone().map_err(|e| e.to_string())?;
-        Worker::ready(None, Box::new(stream), Box::new(reader))
+        let fd = std::os::fd::AsRawFd::as_raw_fd(&reader);
+        Worker::ready(None, Box::new(stream), Box::new(reader), fd)
     }
 
     pub fn check(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
@@ -262,7 +287,7 @@ impl BuildKernel {
     /// with the pending declarations it depends on, and keeps it installed as a layer, which `retract` takes back
     /// until the module ends, for an environment restored to before the batch (Lean code may retry with other
     /// declarations of the same names). A refused batch leaves nothing installed.
-    pub fn check_tentative(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const], mutual: bool) -> Result<(), String> {
+    pub fn check_tentative(&mut self, st: &Store, env: &Env, pending: &[&Const], candidates: &[&Const], mutual: bool, limits: &Limits) -> Result<(), String> {
         let mutual = mutual.then_some(candidates.len());
         match self {
             Self::Background(w) => {
@@ -278,8 +303,9 @@ impl BuildKernel {
                 if batch.is_empty() {
                     return Ok(());
                 }
-                w.request(&Request::Tentative(Writer::transport(st, &batch), mutual));
-                w.done()?;
+                let budget = Budget { candidates: candidates.len(), heartbeats: limits.heartbeats };
+                w.request(&Request::Tentative(Writer::transport(st, &batch), mutual, budget));
+                w.done_unless(limits.cancelled)?;
                 w.kept.remove_replayed(env, &pending);
                 w.kept.add_layer(env, &batch);
                 Ok(())
@@ -288,7 +314,8 @@ impl BuildKernel {
             Self::Local(k) => {
                 let mut batch = pending.to_vec();
                 batch.extend_from_slice(candidates);
-                validate(k, st, &batch, mutual)
+                static UNCANCELLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+                leap_kernel::limits::with_limits(limits.heartbeats, &UNCANCELLED, || validate(k, st, &batch, mutual))
             }
         }
     }
@@ -643,6 +670,10 @@ pub struct Worker {
     child: Option<Child>,
     input: BufWriter<Box<dyn Write + Send>>,
     output: BufReader<Box<dyn Read + Send>>,
+    /// `output`'s descriptor, which the wait for a cancellable answer polls.
+    fd: std::os::fd::RawFd,
+    /// The worker's process, which a cancelled check signals.
+    pid: libc::pid_t,
     /// The submitted batch awaiting its reply: each declaration's name, key and wire name.
     pending: Option<Vec<(Name, Option<Confirmed>, WireName)>>,
     deferred_failure: Option<String>,
@@ -790,12 +821,13 @@ impl Worker {
     // A transport failure loses the kernel environment. Panic in the active module or stand-in
     // so the build supervisor replays the checked prefix with a fresh kernel worker.
     /// The worker on these pipes, once it reports that it is ready.
-    fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>) -> Result<BuildKernel, String> {
+    fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
-            output: BufReader::new(output), input: BufWriter::new(input), child, pending: None, deferred_failure: None,
+            output: BufReader::new(output), input: BufWriter::new(input), fd, pid: 0, child, pending: None, deferred_failure: None,
             kept: Kept::default(), branch: None, revision: None, report: None, refused: Vec::new(), refused_before: Default::default(),
         };
-        worker.read_done()??;
+        let pid = worker.read_done()??;
+        worker.pid = u32::from_le_bytes(pid.try_into().map_err(|_| "a kernel worker's pid".to_string())?) as libc::pid_t;
         Ok(BuildKernel::Background(worker))
     }
 
@@ -807,6 +839,21 @@ impl Worker {
 
     fn done(&mut self) -> Result<Vec<u8>, String> {
         self.read_done().expect("receive reply from kernel worker")
+    }
+
+    /// [`Self::done`], interrupting the worker's check once `cancelled` while it waits.
+    fn done_unless(&mut self, cancelled: &dyn Fn() -> bool) -> Result<Vec<u8>, String> {
+        if self.output.buffer().is_empty() {
+            let mut poll = libc::pollfd { fd: self.fd, events: libc::POLLIN, revents: 0 };
+            // Until the answer arrives (or the connection ends, which the read reports), polling every 10 ms.
+            while unsafe { libc::poll(&mut poll, 1, 10) } <= 0 {
+                if cancelled() {
+                    unsafe { libc::kill(self.pid, libc::SIGUSR1) };
+                    break;
+                }
+            }
+        }
+        self.done()
     }
 
     /// The outer result covers the protocol. The inner result is the kernel's check.
@@ -1075,7 +1122,17 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     kernel.input.flush().map_err(|e| e.to_string())?;
     release_checking_memory(&mut kernel)?;
     let done = |start: u64, result: Result<Vec<u8>, String>| Response { result, report: None, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times(), cycles: crate::instr::cycles_with_threads() };
-    send(&mut output, &done(start, Ok(Vec::new())))?;
+    // A client interrupts a cancelled check with `SIGUSR1` (`Limits`); the forked workers keep the handler.
+    unsafe {
+        extern "C" fn cancel(_: libc::c_int) { CANCEL.store(true, std::sync::atomic::Ordering::Relaxed); }
+        let mut action: libc::sigaction = std::mem::zeroed();
+        action.sa_sigaction = cancel as usize;
+        action.sa_flags = libc::SA_RESTART;
+        libc::sigemptyset(&mut action.sa_mask);
+        if libc::sigaction(libc::SIGUSR1, &action, std::ptr::null_mut()) != 0 { return Err(std::io::Error::last_os_error().to_string()); }
+    }
+    let pid = || Ok(std::process::id().to_le_bytes().to_vec());
+    send(&mut output, &done(start, pid()))?;
     while let Some(name) = requests(&mut kernel, &mut input, &mut output, start)? {
         match fork_worker(&name)? {
             // The forked worker serves its client from the kernel as it was, its counters from zero.
@@ -1085,7 +1142,7 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
                 start = crate::instr::count_with_threads();
                 input = Box::new(BufReader::new(stream.try_clone().map_err(|e| e.to_string())?));
                 output = Box::new(BufWriter::new(stream));
-                send(&mut output, &done(start, Ok(Vec::new())))?;
+                send(&mut output, &done(start, pid()))?;
             }
             Forked::Parent(pid) => send(&mut output, &done(start, Ok(pid.to_le_bytes().to_vec())))?,
         }
@@ -1097,6 +1154,9 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
 /// with it, so freeing its checking memory at a module's end only copies the pages it shares with the worker it was
 /// forked from.
 static FORKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// In the worker: whether its client cancelled the running check (`Limits`), which `SIGUSR1` sets.
+static CANCEL: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 enum Forked {
     /// In the forked worker: its client's connection.
@@ -1150,6 +1210,8 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
     let mut tentative = Tentative(Vec::new());
     loop {
         let request = receive(input)?;
+        // A cancellation is its check's: one signalled after the check ended is the next request's to forget.
+        CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
         if settles(&request) { tentative.settle(kernel)?; }
         let result = match request {
             Request::RegisterModule { index, name } => kernel.input.name_native_module(index, &name).map(|()| Vec::new()).map_err(|e| e.to_string()),
@@ -1171,12 +1233,12 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 tentative.layer(kernel, |kernel| check_recovering(kernel, st, &cs.iter().collect::<Vec<_>>()))
                     .map(|refused| if refused.is_empty() { Vec::new() } else { bincode::serialize(&refused).expect("serialize refusals") })
             }
-            Request::Tentative(bytes, mutual) => {
+            Request::Tentative(bytes, mutual, budget) => {
                 let cs = decode(&mut store, &bytes);
                 drop(bytes);
                 let st = store.as_ref().unwrap();
                 let cs: Vec<_> = cs.iter().collect();
-                tentative.layer(kernel, |kernel| kernel.check_finished_batch(st, &cs, mutual)).map(|()| Vec::new())
+                tentative.layer(kernel, |kernel| check_within(kernel, st, &cs, mutual, budget)).map(|()| Vec::new())
             }
             Request::Probe(bytes, prefix, mutual) => {
                 let cs = decode(&mut store, &bytes);
@@ -1256,6 +1318,16 @@ fn probe_declarations(
     let rollback = kernel.input.rollback(checkpoint.input).map_err(|e| e.to_string());
     kernel.to.rollback(checkpoint.memo);
     rollback.and(result)
+}
+
+/// Check the batch `cs`, its last `budget.candidates` declarations (`mutual`'s) within `budget.heartbeats`.
+fn check_within(kernel: &mut Kernel, st: &Store, cs: &[&Const], mutual: Option<usize>, budget: Budget) -> Result<(), String> {
+    let (unlimited, candidates) = cs.split_at(cs.len() - budget.candidates);
+    if !unlimited.is_empty() {
+        kernel.check_finished_batch(st, unlimited, None)?;
+    }
+    if candidates.is_empty() { return Ok(()) }
+    leap_kernel::limits::with_limits(budget.heartbeats, &CANCEL, || kernel.check_finished_batch(st, candidates, mutual))
 }
 
 #[cfg(test)]
@@ -1805,8 +1877,8 @@ mod tests {
         let packet = |c: &Const| Writer::transport(&st, &[c]);
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
-        for request in [register(1), Request::BeginModule(native(1)), Request::Tentative(packet(&bad), None), Request::Tentative(packet(&good), None),
-            Request::Retract(0), declared(&good), Request::Tentative(packet(&good), None), Request::Tentative(packet(&other), None),
+        for request in [register(1), Request::BeginModule(native(1)), Request::Tentative(packet(&bad), None, Budget::NONE), Request::Tentative(packet(&good), None, Budget::NONE),
+            Request::Retract(0), declared(&good), Request::Tentative(packet(&good), None, Budget::NONE), Request::Tentative(packet(&other), None, Budget::NONE),
             // A checked batch is a layer too: retracting it keeps the earlier ones.
             Request::Retract(1), declared(&other), declared(&good), Request::Check(packet(&after)), Request::Retract(1),
             Request::CommitModule(Provenance::Source), declared(&good), declared(&other), declared(&after), Request::Quit] {
@@ -1844,7 +1916,7 @@ mod tests {
         let mut input = Vec::new();
         for request in [register(0), register(1),
             Request::BeginModule(native(0)), Request::Check(packet(&x)), Request::CommitModule(Provenance::Source),
-            Request::BeginModule(native(1)), Request::Tentative(packet(&x), None), Request::Tentative(packet(&other), None), Request::Retract(1),
+            Request::BeginModule(native(1)), Request::Tentative(packet(&x), None, Budget::NONE), Request::Tentative(packet(&other), None, Budget::NONE), Request::Retract(1),
             Request::Check(packet(&x)), Request::CommitModule(Provenance::Source), Request::Quit] {
             send(&mut input, &request).unwrap();
         }

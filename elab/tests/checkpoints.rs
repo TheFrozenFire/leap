@@ -2236,6 +2236,24 @@ fn extra_mod_uses_of_unfold_equations() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_unfold_eq_def.lean"))]);
 }
 
+/// A declaration that two imports realized independently is a use of the first of them in the importer's import order,
+/// whichever the build installed first.
+#[test]
+fn extra_mod_uses_of_a_twice_realized_declaration() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_realized_twice_a.lean"))]);
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_realized_twice_b.lean"))]);
+}
+
+/// A simp theorem that matched and whose rewrite simp then rejected for unassigned metavariables counts as used: its
+/// module is a dependency (`tryTheoremCore` records it before the rejection).
+#[test]
+fn extra_mod_uses_of_a_rejected_simp_rewrite() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/simp_rejected_rewrite_box.lean")),
+        ("CompPoly", include_str!("fixtures/simp_rejected_rewrite_use.lean")),
+    ]);
+}
+
 /// A tactic elaborator over a quotation pattern records the `Init.Coe` use stock's expansion of its coercions does.
 #[test]
 fn extra_mod_uses_of_coercions_in_a_tactic() {
