@@ -166,35 +166,37 @@ impl Info {
         apply(self.simp_data.entry(name).or_default(), entry);
     }
 
-    /// While `entering`, the records added are an entry of Lean code's environment, whose theorem additions are kept
-    /// ([`Info::simp_adds`]). The module's own additions are not: a kept state is shared, and adding to it copies it.
-    pub(crate) fn enter_simp_additions(&self, entering: bool) {
-        self.simp_adds.borrow_mut().entering = entering;
+    /// The simp sets an earlier entry of Lean code's environment made by applying the simp set records `records`
+    /// (theorems, declarations to unfold, their equation lemmas) to the module's current ones, taken as the module's:
+    /// what applying them makes ([`Info::simp_entries`]). An entry is kept only where no local simp scope is open.
+    pub(crate) fn entered_simp(&mut self, records: &[Record]) -> bool {
+        if !self.saved_simp.is_empty() {
+            return false;
+        }
+        let made = self.simp_entries.borrow().iter()
+            .find(|e| e.from.0.is(&self.simp_data) && e.from.1.is(&self.big_lits) && e.from.2.is(&self.simp_sets)
+                && e.records == records)
+            .map(|e| e.to.clone());
+        let Some((sets, big_lits)) = made else { return false };
+        self.simp_data = sets;
+        self.big_lits = big_lits;
+        true
     }
 
-    /// Add `thm` to simp set `name` (mapped as `flat`). An entry's addition at module level to a state of the set that
-    /// an earlier one made the same addition to takes the state that one made ([`Info::simp_adds`]).
-    fn add_simp_thm(&mut self, name: Name, depth: Option<usize>, flat: Option<FlatSet>, thm: SimpThm) {
-        let kept = self.simp_adds.borrow().entering && depth.is_none() && !self.saved_simp.iter().any(|s| s.name == name);
-        let flat_id = flat.map(|f| f.thms.as_ptr() as usize);
-        let from = self.simp_data.get(&name).filter(|_| kept).cloned();
-        if let Some(from) = &from {
-            let made = self.simp_adds.borrow().adds.iter()
-                .find(|a| a.from.is(from) && a.flat == flat_id && a.thm == thm)
-                .map(|a| a.to.clone());
-            if let Some(to) = made {
-                self.simp_data.insert(name, to);
-                return;
-            }
+    /// The identity of the module's simp sets, for [`Info::keep_entered_simp`].
+    pub(crate) fn simp_identity(&self) -> SimpIdentity {
+        use crate::shared::Shared;
+        SimpIdentity((Shared::identity(&self.simp_data), Shared::identity(&self.big_lits), Shared::identity(&self.simp_sets)))
+    }
+
+    /// The module's simp sets are what an entry applying the simp set records `records` made of the sets `from`.
+    pub(crate) fn keep_entered_simp(&self, from: SimpIdentity, records: Vec<Record>) {
+        if !self.saved_simp.is_empty() {
+            return;
         }
-        let added = from.as_ref().map(|_| thm.clone());
-        self.update_simp_set(name, depth, thm, |s, thm| s.add_thm(flat, thm));
-        if let (Some(from), Some(thm)) = (from, added) {
-            let to = self.simp_data[&name].clone();
-            let adds = &mut self.simp_adds.borrow_mut().adds;
-            if adds.len() == SIMP_ADDS { adds.remove(0); }
-            adds.push(SimpAdd { from: crate::shared::Shared::identity(&from), flat: flat_id, thm, to });
-        }
+        let mut entries = self.simp_entries.borrow_mut();
+        if entries.len() == SIMP_ENTRIES { entries.remove(0); }
+        entries.push(SimpEntry { from: from.0, records, to: (self.simp_data.clone(), self.big_lits.clone()) });
     }
 
     pub fn leave_local_simp_scope(&mut self, depth: usize) {
@@ -267,7 +269,7 @@ impl Info {
                     keys: keys(names, &mut self.big_lits, ks), module,
                 };
                 let flat = self.simp_sets.get(set).copied();
-                self.add_simp_thm(*set, local_depth, flat, thm);
+                self.update_simp_set(*set, local_depth, thm, |s, thm| s.add_thm(flat, thm));
             }
             Record::SimpUnfold { set, unfold, scope } => {
                 // Lean's `addDeclToUnfoldCore`, resolved by `SimpSetView::unfold`.
@@ -687,44 +689,36 @@ mod tests {
         assert_eq!(leaf(&info, set, &keys, &sees), vec![20, 40]);
     }
 
-    /// An environment entered again (a saved state, an addition, back to the saved state) adds the same theorem to the
-    /// same state of the set: the second time takes the state the first made, which has what a fresh addition has.
+    /// An environment entered again (the module's entries saved, its records applied, back to the saved entries)
+    /// applies the same simp set records to the same sets: the second entry takes the sets the first made.
     #[test]
-    fn repeated_addition_to_a_saved_state_takes_the_state_it_made() {
+    fn an_entry_applying_the_same_simp_records_takes_the_sets_the_first_made() {
         let mut info = Info::default();
         let set = Name(5);
         let keys = vec![Key::Star];
-        info.add_simp_thm(set, None, None, thm(keys.clone(), true, 10));
-        // The module's own addition keeps nothing, so its state stays its own.
-        assert!(info.simp_adds.borrow().adds.is_empty());
-        info.enter_simp_additions(true);
+        let add = |s: &mut SimpSet, t| s.add_thm(None, t);
+        info.update_simp_set(set, None, thm(keys.clone(), true, 10), add);
+        let records = vec![Record::SimpUnfold { set, unfold: Name(8), scope: None }];
         let saved = info.clone();
+        let from = info.simp_identity();
         let mut second = thm(keys.clone(), true, 20);
         second.proof = Name(6);
-        info.add_simp_thm(set, None, None, second.clone());
-        let made = info.simp_data[&set].clone();
-        info.restore(saved.clone());
-        info.add_simp_thm(set, None, None, second.clone());
-        assert!(crate::shared::Shared::ptr_eq(&info.simp_data[&set], &made));
-        let sees = Sees(vec![0]);
         let mut fresh = saved.clone();
-        fresh.simp_adds = Default::default();
-        fresh.enter_simp_additions(true);
-        fresh.add_simp_thm(set, None, None, second.clone());
-        assert_eq!(leaf(&info, set, &keys, &sees), leaf(&fresh, set, &keys, &sees));
-        // Another theorem, or an addition in a local scope, is made anew.
+        fresh.update_simp_set(set, None, second.clone(), add);
+        info.update_simp_set(set, None, second, add);
+        info.keep_entered_simp(from, records.clone());
+        let made = info.simp_data.clone();
         info.restore(saved.clone());
-        info.add_simp_thm(set, None, None, thm(keys.clone(), true, 30));
-        assert!(!crate::shared::Shared::ptr_eq(&info.simp_data[&set], &made));
-        info.restore(saved);
-        info.add_simp_thm(set, Some(1), None, second);
-        assert!(!crate::shared::Shared::ptr_eq(&info.simp_data[&set], &made));
-        info.leave_local_simp_scope(1);
-        assert_eq!(leaf(&info, set, &keys, &sees), vec![10]);
-        info.enter_simp_additions(false);
-        let adds = info.simp_adds.borrow().adds.len();
-        info.add_simp_thm(set, None, None, thm(keys.clone(), true, 40));
-        assert_eq!(info.simp_adds.borrow().adds.len(), adds);
+        assert!(info.entered_simp(&records));
+        assert!(crate::shared::Shared::ptr_eq(&info.simp_data, &made));
+        assert_eq!(leaf(&info, set, &keys, &Sees(vec![0])), leaf(&fresh, set, &keys, &Sees(vec![0])));
+        drop(fresh);
+        // Other records, or sets the module changed since, are entered anew.
+        info.restore(saved.clone());
+        assert!(!info.entered_simp(&[Record::SimpUnfold { set, unfold: Name(9), scope: None }]));
+        drop(saved);
+        info.update_simp_set(set, None, thm(keys.clone(), true, 30), add);
+        assert!(!info.entered_simp(&records));
     }
 
     #[test]
@@ -759,7 +753,7 @@ impl Clone for Info {
             simp_sets: self.simp_sets.clone(),
             simp_data: self.simp_data.clone(),
             saved_simp: self.saved_simp.clone(),
-            simp_adds: self.simp_adds.clone(),
+            simp_entries: self.simp_entries.clone(),
             simprocs: self.simprocs.clone(),
             red: self.red.clone(),
             instances: self.instances.clone(),
