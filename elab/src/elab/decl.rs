@@ -102,6 +102,18 @@ struct DeclBodyInputs {
     fork: bool,
 }
 
+/// The command branch's data for checking and recording an asynchronous proof result.
+struct AsyncProofCommit {
+    lparams: Vec<Name>,
+    ty: Expr,
+    decl_name: Name,
+    decl: Syntax,
+    decl_id: Syntax,
+    fun_local: Option<u32>,
+    fun_lctx: crate::meta::Ctx,
+    info_enabled: bool,
+}
+
 #[derive(Default)]
 pub struct PreDefGroup {
     pub members: Vec<(Name, Vec<Syntax>)>,
@@ -1699,34 +1711,10 @@ impl<C: Core> Elab<C> {
             fun_local, termination, user_univs, modifiers, fork,
         };
         let result = if let Some((lparams, ty)) = signature {
-            self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|mut proof| {
-                // `commitConst` requires the proof declaration to agree with the main branch's signature.
-                if proof.lparams != lparams {
-                    let names = |ps: &[Name]| ps.iter().map(|&p| me.m.st_ref().names.display(p)).collect::<Vec<_>>().join(", ");
-                    return err(format!("AddConstAsyncResult.commitConst: constant has level params [{}] but expected [{}]",
-                        names(&proof.lparams), names(&lparams)));
-                }
-                if !crate::meta::alpha_eq(me.m.st_ref(), proof.ty, ty, &mut rustc_hash::FxHashSet::default()) {
-                    return me.throw_msg(crate::md!["AddConstAsyncResult.commitConst: constant has type ", proof.ty, " but expected ", ty]);
-                }
-                proof.ty = ty;
-                proof.lparams = lparams;
-                if proof_info.is_some() {
-                    use super::info_tree::{Context, Elaborator, Made, Tree};
-                    // `addPreDefInfo`: the constant's binder is part of the proof branch.
-                    let levels: Vec<_> = proof.lparams.iter().map(|&n| me.m.st().lv.param(n)).collect();
-                    let term = me.m.st().cnst(decl_name, &levels);
-                    let selection = me.pre_def_ref(decl);
-                    let Made::Node(binder) = me.mk_term_info(Elaborator::Anonymous, &selection, term, None, None, true)
-                        else { unreachable!("a constant binder is not postponed") };
-                    me.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(binder, Vec::new()))));
-                    // `finishElab` also records the auxiliary local used for recursive references.
-                    if let Some(local) = fun_local {
-                        let term = me.m.st().fvar(local);
-                        me.add_term_info(decl_id, term, None, Some(fun_lctx), Elaborator::Anonymous, true);
-                    }
-                }
-                Ok(proof)
+            let commit = AsyncProofCommit { lparams, ty, decl_name, decl: decl.clone(), decl_id: decl_id.clone(),
+                fun_local, fun_lctx, info_enabled: proof_info.is_some() };
+            self.in_task_log(|me| me.elaborate_decl_body(inputs).and_then(|proof| {
+                me.commit_async_decl_body(proof, commit)
             }).or_else(|ex| {
                 me.log_exception(&ex)?;
                 Err(Ex::Abort)
@@ -1741,6 +1729,38 @@ impl<C: Core> Elab<C> {
             self.info.trees.push(Tree::Context(Context::Command, Box::new(body)));
         }
         result
+    }
+
+    /// Check a proof against its committed signature and add the branch's binder info.
+    fn commit_async_decl_body(&mut self, mut proof: Elaborated, commit: AsyncProofCommit) -> R<Elaborated> {
+        let AsyncProofCommit { lparams, ty, decl_name, decl, decl_id, fun_local, fun_lctx, info_enabled } = commit;
+        // `commitConst` requires the proof declaration to agree with the main branch's signature.
+        if proof.lparams != lparams {
+            let names = |ps: &[Name]| ps.iter().map(|&p| self.m.st_ref().names.display(p)).collect::<Vec<_>>().join(", ");
+            return err(format!("AddConstAsyncResult.commitConst: constant has level params [{}] but expected [{}]",
+                names(&proof.lparams), names(&lparams)));
+        }
+        if !crate::meta::alpha_eq(self.m.st_ref(), proof.ty, ty, &mut rustc_hash::FxHashSet::default()) {
+            return self.throw_msg(crate::md!["AddConstAsyncResult.commitConst: constant has type ", proof.ty, " but expected ", ty]);
+        }
+        proof.ty = ty;
+        proof.lparams = lparams;
+        if info_enabled {
+            use super::info_tree::{Context, Elaborator, Made, Tree};
+            // `addPreDefInfo`: the constant's binder is part of the proof branch.
+            let levels: Vec<_> = proof.lparams.iter().map(|&n| self.m.st().lv.param(n)).collect();
+            let term = self.m.st().cnst(decl_name, &levels);
+            let selection = self.pre_def_ref(&decl);
+            let Made::Node(binder) = self.mk_term_info(Elaborator::Anonymous, &selection, term, None, None, true)
+                else { unreachable!("a constant binder is not postponed") };
+            self.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(binder, Vec::new()))));
+            // `finishElab` also records the auxiliary local used for recursive references.
+            if let Some(local) = fun_local {
+                let term = self.m.st().fvar(local);
+                self.add_term_info(&decl_id, term, None, Some(fun_lctx), Elaborator::Anonymous, true);
+            }
+        }
+        Ok(proof)
     }
 
     /// Elaborate a declaration body from the state captured after its header.
