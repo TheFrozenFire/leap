@@ -423,6 +423,25 @@ struct ImportedFunctions<H: Host> {
 /// An imported function directory whose reachable Lean objects have shared reference counts.
 pub struct SharedFunctions<H: Host>(std::sync::Arc<ImportedFunctions<H>>);
 
+/// A runtime's own functions for another runtime of this process ([`Rt::local_decls`]).
+#[derive(Default)]
+pub struct LocalDecls {
+    /// ID, name and declaration (shared between threads).
+    decls: Vec<(u32, O, O)>,
+    /// ID and name of each registered function.
+    registered: Vec<(u32, O)>,
+    /// ID and name of each function with nothing to install.
+    refused: Vec<(u32, O)>,
+}
+
+// SAFETY: the declarations are marked shared between threads and the names are persistent.
+unsafe impl Send for LocalDecls {}
+
+impl LocalDecls {
+    /// The functions with nothing to install, by their ID and name in the runtime they come from.
+    pub fn refused(&self) -> &[(u32, O)] { &self.refused }
+}
+
 /// A runtime's immutable import directory and function numbering. A runtime over it runs no startup initializers.
 pub struct SharedImports<H: Host> {
     functions: SharedFunctions<H>,
@@ -850,6 +869,49 @@ impl<H: Host> Rt<H> {
 
     /// Share the immutable import directory with a runtime loaded from the same images.
     pub fn shared_functions(&self) -> SharedFunctions<H> { self.fns.share_imported() }
+
+    /// The functions this runtime has beyond its imports, and its replacements of imported ones, for another runtime
+    /// of this process ([`Rt::install_local_decls`]): each one's ID here, name and current declaration, the
+    /// declarations marked shared between threads. A function this runtime registers (a host primitive known by name)
+    /// is installed by name. One with neither a declaration nor a registration (a name referenced only, or a head given
+    /// decoded) has nothing to install: [`LocalDecls::refused`] lists them.
+    pub fn local_decls(&self) -> LocalDecls {
+        let imported = self.fns.imported_len();
+        let mut local = LocalDecls::default();
+        for id in 0..self.fns.len() {
+            let f = &self.fns[id];
+            if id < imported {
+                let Some(changed) = self.fns.changed[id].as_deref() else { continue };
+                let source = |f: &Fun<H>| f.head.as_ref().map(|h| h.source() as usize);
+                if source(changed) == source(&self.fns.imported.fns[id]) { continue; }
+            }
+            match f.head.as_ref().map(|h| h.source()) {
+                Some(decl) if !is_scalar(decl) => {
+                    crate::obj::mark_mt(decl);
+                    local.decls.push((id as u32, f.name, decl));
+                }
+                _ if matches!(f.kind, Kind::Prim(..)) => local.registered.push((id as u32, f.name)),
+                _ => local.refused.push((id as u32, f.name)),
+            }
+        }
+        local
+    }
+
+    /// Install another runtime's [`Rt::local_decls`] here, over the same imports: each declaration under its name,
+    /// replacing what the name had, and each registered function by its name. The ID here of each function installed,
+    /// by its ID there; a refused one has none. IDs differ between runtimes beyond the imports, since a function gets
+    /// the next ID when a runtime first refers to its name.
+    pub fn install_local_decls(&mut self, local: &LocalDecls) -> FxHashMap<u32, u32> {
+        let mut ids = FxHashMap::default();
+        for &(id, name, decl) in &local.decls {
+            self.replace_decl(decl);
+            ids.insert(id, self.fun_id(name));
+        }
+        for &(id, name) in &local.registered {
+            ids.insert(id, self.fun_id(name));
+        }
+        ids
+    }
 
     /// Share the already linked import directory with another runtime in this process.
     pub fn shared_imports(&self) -> SharedImports<H> {
@@ -3339,6 +3401,48 @@ mod tests {
         assert_eq!(imported, copied);
         assert!(matches!(owner.fns[0].kind, Kind::Ir));
         dec(name);
+    }
+
+    /// Another runtime over the same imports installs a runtime's own declarations and its replacement of an imported
+    /// one by name, under its own IDs; a name only referenced is refused.
+    #[test]
+    fn local_decls_install_by_name_in_another_runtime() {
+        use crate::images::mk_name;
+        // `Decl.extern name params type entries`, no parameters, an object result, no extern entries.
+        fn extern_decl(name: &str) -> O {
+            unsafe {
+                let d = alloc_ctor(1, 4, 0);
+                ctor_set(d, 0, mk_name(name));
+                ctor_set(d, 1, crate::prims::array::mk_array(&[]));
+                ctor_set(d, 2, bx(7));
+                ctor_set(d, 3, bx(0));
+                d
+            }
+        }
+        let source = |rt: &Rt<TestHost>, f: u32| rt.fns[f as usize].head.as_ref().unwrap().source();
+        let mut owner = Rt::new(TestHost);
+        owner.add_decl(extern_decl("Local.imported"));
+        owner.fns.finish_imports();
+        let replacement = extern_decl("Local.imported");
+        owner.replace_decl(replacement);
+        let local = extern_decl("Local.f");
+        owner.add_decl(local);
+        let referenced = owner.fun_id(mk_name("Local.referenced"));
+        let decls = owner.local_decls();
+        let (imported, f) = (owner.find(mk_name("Local.imported")).unwrap(), owner.find(mk_name("Local.f")).unwrap());
+
+        let mut worker = Rt::new(TestHost);
+        worker.add_decl(extern_decl("Local.imported"));
+        worker.fns.finish_imports();
+        worker.fun_id(mk_name("Worker.first"));
+        let ids = worker.install_local_decls(&decls);
+        assert_eq!(ids[&imported], imported);
+        assert_eq!(source(&worker, imported), replacement);
+        assert_eq!(ids[&f], worker.find(mk_name("Local.f")).unwrap());
+        assert_ne!(ids[&f], f, "the worker's own name took the next ID first");
+        assert_eq!(source(&worker, ids[&f]), local);
+        assert_eq!(decls.refused().iter().map(|&(id, _)| id).collect::<Vec<_>>(), [referenced]);
+        assert!(!ids.contains_key(&referenced));
     }
 
     #[test]
