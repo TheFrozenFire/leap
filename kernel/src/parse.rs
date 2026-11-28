@@ -1437,8 +1437,9 @@ fn check_jobs(
     base: (usize, usize),
     budget: &mut CheckingBudget,
 ) -> (Terms, Store, Result<()>) {
+    let progress = std::env::var_os("KERNEL_PROGRESS").is_some();
     for job in jobs {
-        if std::env::var_os("KERNEL_PROGRESS").is_some() {
+        if progress {
             eprintln!("checking {}", env.names[job.decl.name as usize]);
         }
         let (checked, kept, r) = check_job(t, env, store, job);

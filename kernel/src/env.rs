@@ -103,6 +103,7 @@ pub struct Environment {
     pub name_map: Arc<Map<Arc<str>, Name>>,
     pub(crate) name_keys: crate::arena::Arena<NameKey>,
     pub(crate) name_intern: Map<NameKey, Name>,
+    pub(crate) cached_known: Option<crate::nbe::Known>,
 }
 impl Environment {
     pub(crate) fn begin_transaction(&mut self) -> crate::check::Result<usize> {
@@ -157,12 +158,14 @@ impl Environment {
     pub fn snapshot_for_checking(&mut self) -> Self {
         assert!(self.names.freeze(), "cannot freeze displayed names");
         assert!(self.name_keys.freeze(), "cannot freeze structural names");
+        let known = crate::nbe::Known::new(self);
         Self {
             decls: Arc::clone(&self.decls),
             names: self.names.fork(),
             name_map: Arc::clone(&self.name_map),
             name_keys: self.name_keys.fork(),
             name_intern: Map::default(),
+            cached_known: Some(known),
         }
     }
     pub fn name(&mut self, s: &str) -> Name {

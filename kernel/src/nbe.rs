@@ -393,6 +393,7 @@ pub struct Store {
     /// Pairs found structurally different by `congruent`.
     incongruent: [Table<()>; 2],
     scopes: FxHashMap<(Vec<Name>, bool, bool), u32>,
+    last_scope: (Vec<Name>, bool, bool, u32),
     native: FxHashMap<Name, bool>,
     signatures: FxHashMap<Name, Signature>,
 }
@@ -448,6 +449,7 @@ impl Default for Store {
             unequal: Default::default(),
             incongruent: Default::default(),
             scopes: Default::default(),
+            last_scope: (Vec::new(), false, false, 0),
             native: Default::default(),
             signatures: Default::default(),
         };
@@ -510,6 +512,7 @@ impl Store {
             unequal,
             incongruent,
             scopes,
+            last_scope,
             native: _,
             signatures: _,
         } = self;
@@ -564,6 +567,7 @@ impl Store {
         incongruent[0].clear();
         incongruent[1].clear();
         scopes.clear();
+        last_scope.3 = 0;
         self.init();
     }
 
@@ -671,9 +675,9 @@ pub(crate) fn canonical_string_package(t: &Terms, env: &Environment) -> bool {
 
 const EAGER_REDUCE_NAME: &str = "eagerReduce";
 
-/// Names the engine treats specially, resolved once per engine.
+/// Names the engine treats specially, resolved once per engine or snapshot.
 #[derive(Clone, Copy)]
-struct Known {
+pub(crate) struct Known {
     nat: Option<Name>,
     nat_zero: Option<Name>,
     nat_succ: Option<Name>,
@@ -687,10 +691,11 @@ struct Known {
     bool_true: Option<Name>,
     bool_false: Option<Name>,
     eager_reduce: Option<Name>,
+    and: Option<Name>,
 }
 
 impl Known {
-    fn new(env: &Environment) -> Self {
+    pub(crate) fn new(env: &Environment) -> Self {
         let name = |s: &str| env.name_map.get(s).copied();
         Self {
             nat: name("Nat"),
@@ -706,6 +711,7 @@ impl Known {
             bool_true: name("Bool.true"),
             bool_false: name("Bool.false"),
             eager_reduce: name(EAGER_REDUCE_NAME),
+            and: name("And"),
         }
     }
 }
@@ -1248,11 +1254,26 @@ impl<'a> Engine<'a> {
         unsafe_: bool,
         partial: bool,
     ) -> Self {
-        let next = id(s.scopes.len()) + 1;
-        let scope = *s
-            .scopes
-            .entry((params.clone(), unsafe_, partial))
-            .or_insert(next);
+        let scope = if s.last_scope.3 != 0
+            && s.last_scope.1 == unsafe_
+            && s.last_scope.2 == partial
+            && s.last_scope.0 == params
+        {
+            s.last_scope.3
+        } else {
+            let next = id(s.scopes.len()) + 1;
+            let scope = *s
+                .scopes
+                .entry((params.clone(), unsafe_, partial))
+                .or_insert(next);
+            s.last_scope.0.clear();
+            s.last_scope.0.extend_from_slice(&params);
+            s.last_scope.1 = unsafe_;
+            s.last_scope.2 = partial;
+            s.last_scope.3 = scope;
+            scope
+        };
+        let known = env.cached_known.unwrap_or_else(|| Known::new(env));
         Self {
             #[cfg(debug_assertions)]
             frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
@@ -1270,7 +1291,7 @@ impl<'a> Engine<'a> {
             local_values: Vec::new(),
             scope,
             unsafe_,
-            known: Known::new(env),
+            known,
             string_expansion_supported: None,
             eager: false,
             d: 0,
@@ -2587,21 +2608,31 @@ impl<'a> Engine<'a> {
 
     fn whnf_walk(&mut self, v: V) -> Result<V> {
         let mut cur = v;
+        let mut trail = SmallVec::<[V; 8]>::new();
         loop {
             if self.s.vals[cur.0 as usize].whnf_or_domain != NONE {
                 cur = V(self.s.vals[cur.0 as usize].whnf_or_domain);
                 break;
             }
             match self.step(cur, true)? {
-                Some(r) if matches!(self.view().val(r), Val::Neutral(..)) => cur = r,
+                Some(r) if matches!(self.view().val(r), Val::Neutral(..)) => {
+                    trail.push(cur);
+                    cur = r;
+                }
                 Some(r) => {
+                    trail.push(cur);
                     cur = r;
                     break;
                 }
-                None => break,
+                None => {
+                    trail.push(cur);
+                    break;
+                }
             }
         }
-        self.s.vals[v.0 as usize].whnf_or_domain = cur.0;
+        for node in trail {
+            self.s.vals[node.0 as usize].whnf_or_domain = cur.0;
+        }
         Ok(cur)
     }
 
@@ -3162,7 +3193,7 @@ impl<'a> Engine<'a> {
         }
         if is_prop
             && (!single_rule
-                || self.env.name_map.get("And") != Some(&induct)
+                || self.known.and != Some(induct)
                 || !self.t.level_eq(result, 0)
                 || parent != induct
                 || fields != 2
@@ -3761,6 +3792,9 @@ impl<'a> Engine<'a> {
             Node::Bound(i) => {
                 let v = self.view().lookup(env, i)?;
                 if check {
+                    if let Val::Neutral(Head::Var(_, ty), 0) = self.view().val(v) {
+                        return Ok(ty);
+                    }
                     self.checked_type(v)
                 } else {
                     self.value_type(v)
@@ -4486,17 +4520,25 @@ impl<'a> Engine<'a> {
         self.conv_types(tx, ty).map(Some)
     }
 
-    /// Whether a constant application is a proof, when its type decides it.
+    /// Whether a constant application or variable is a proof, when its type decides it.
     fn static_proof(&mut self, v: V) -> Result<Option<bool>> {
-        let Val::Neutral(Head::Const(n, _, _), sp) = self.view().val(v) else {
-            return Ok(None);
-        };
-        let k = self.view().spine_len(sp);
-        if k >= 64 || self.view().has_projections(sp) {
-            return Ok(None);
+        match self.view().val(v) {
+            Val::Neutral(Head::Const(n, _, _), sp) => {
+                let k = self.view().spine_len(sp);
+                if k >= 64 || self.view().has_projections(sp) {
+                    return Ok(None);
+                }
+                let sig = self.signature(n)?;
+                Ok((sig.known & (1 << k) != 0).then_some(sig.proofs & (1 << k) != 0))
+            }
+            Val::Neutral(Head::Var(_, ty), 0) => {
+                if matches!(self.view().val(ty), Val::Sort(_)) {
+                    return Ok(Some(false));
+                }
+                Ok(None)
+            }
+            _ => Ok(None),
         }
-        let sig = self.signature(n)?;
-        Ok((sig.known & (1 << k) != 0).then_some(sig.proofs & (1 << k) != 0))
     }
 
     /// The signature of constant `n`, computed at its own universe
@@ -4611,17 +4653,41 @@ impl<'a> Engine<'a> {
         }
     }
 
-    fn conv_pis(&mut self, x: V, y: V) -> Result<bool> {
-        let dx = self.lam_domain(x)?;
-        let dy = self.lam_domain(y)?;
-        if !self.conv(dx, dy)? || (dx != dy && !self.conv_exposed_pis(dx, dy)?) {
-            return Ok(false);
-        }
-        self.under(dx, |en, v| {
-            let bx = en.instantiate(x, v)?;
-            let by = en.instantiate(y, v)?;
-            en.conv(bx, by)
-        })
+    fn conv_pis(&mut self, mut x: V, mut y: V) -> Result<bool> {
+        let saved_d = self.d;
+        let res = (|| -> Result<bool> {
+            loop {
+                if x == y || self.same_closure(x, y)? {
+                    return Ok(true);
+                }
+                if self.depth + (self.d - saved_d) >= DEPTH_LIMIT {
+                    return Err(Error::Unsupported(crate::error::Diagnostic::resource(
+                        KernelException::DeepRecursion,
+                        "recursion depth limit exceeded",
+                    ))
+                    .into());
+                }
+                let dx = self.lam_domain(x)?;
+                let dy = self.lam_domain(y)?;
+                if dx != dy && (!self.conv(dx, dy)? || !self.conv_exposed_pis(dx, dy)?) {
+                    return Ok(false);
+                }
+                let v = if self.binds_unused(x) && self.binds_unused(y) {
+                    UNUSED
+                } else {
+                    let v = self.fresh(self.d, dx);
+                    self.d += 1;
+                    v
+                };
+                x = self.instantiate(x, v)?;
+                y = self.instantiate(y, v)?;
+                if !self.view().is_pi(x) || !self.view().is_pi(y) {
+                    return self.conv(x, y);
+                }
+            }
+        })();
+        self.d = saved_d;
+        res
     }
 
     /// The type of a lambda's body at variable `v`, by full inference.
@@ -4636,24 +4702,46 @@ impl<'a> Engine<'a> {
     /// Lambda denotations collapse to the proof element over empty domains, so
     /// at the innermost level of two lambda telescopes the bodies must have a
     /// common, fully checked type before they are compared.
-    fn conv_lambdas(&mut self, x: V, y: V) -> Result<bool> {
-        let dx = self.lam_domain(x)?;
-        let dy = self.lam_domain(y)?;
-        if !self.conv(dx, dy)? || (dx != dy && !self.conv_exposed_pis(dx, dy)?) {
-            return Ok(false);
-        }
-        self.under(dx, |en, v| {
-            let bx = en.apply(x, v)?;
-            let by = en.apply(y, v)?;
-            if !matches!((en.view().val(bx), en.view().val(by)), (Val::Lam(..), Val::Lam(..))) {
-                let tx = en.body_type(x, v)?;
-                let ty = en.body_type(y, v)?;
-                if !en.conv_types(tx, ty)? {
+    fn conv_lambdas(&mut self, mut x: V, mut y: V) -> Result<bool> {
+        let saved_d = self.d;
+        let res = (|| -> Result<bool> {
+            loop {
+                if x == y || self.same_closure(x, y)? {
+                    return Ok(true);
+                }
+                if self.depth + (self.d - saved_d) >= DEPTH_LIMIT {
+                    return Err(Error::Unsupported(crate::error::Diagnostic::resource(
+                        KernelException::DeepRecursion,
+                        "recursion depth limit exceeded",
+                    ))
+                    .into());
+                }
+                let dx = self.lam_domain(x)?;
+                let dy = self.lam_domain(y)?;
+                if dx != dy && (!self.conv(dx, dy)? || !self.conv_exposed_pis(dx, dy)?) {
                     return Ok(false);
                 }
+                let v = self.fresh(self.d, dx);
+                self.d += 1;
+                let bx = self.apply(x, v)?;
+                let by = self.apply(y, v)?;
+                if !matches!(
+                    (self.view().val(bx), self.view().val(by)),
+                    (Val::Lam(..), Val::Lam(..))
+                ) {
+                    let tx = self.body_type(x, v)?;
+                    let ty = self.body_type(y, v)?;
+                    if !self.conv_types(tx, ty)? {
+                        return Ok(false);
+                    }
+                    return self.conv(bx, by);
+                }
+                x = bx;
+                y = by;
             }
-            en.conv(bx, by)
-        })
+        })();
+        self.d = saved_d;
+        res
     }
 
     /// Eta: a lambda against a neutral `other`, whose function type must have
@@ -4821,6 +4909,142 @@ impl<'a> Engine<'a> {
     }
 
     // ------------------------------------------------------------ entry points
+
+    /// Check a declaration's type telescope iteratively and return its sort level.
+    pub fn check_decl_type(&mut self, ty: Expr) -> crate::check::Result<Level> {
+        let r = self.check_telescope(ty);
+        diagnostic::verdict(self, r)
+    }
+
+    fn check_telescope(&mut self, ty: Expr) -> Result<Level> {
+        if !matches!(*self.view().node(ty), Node::Pi(..)) || self.view().has_free(ty) {
+            let tt = self.infer(true, ROOT, ty)?;
+            return self.sort_level(tt);
+        }
+        let scope = if !self.unsafe_
+            && self.view().meta(ty).short_bound() == 0
+            && !self.view().polymorphic(ty)
+        {
+            ANY_SCOPE
+        } else {
+            self.scope
+        };
+        if let Some((t, s)) = self.s.infer.get(pack(ROOT.0, ty))
+            && s == scope
+        {
+            return self.sort_level(t);
+        }
+        let saved_d = self.d;
+        let mut env = ROOT;
+        let mut e = ty;
+        let mut sorts = SmallVec::<[Level; 8]>::new();
+        let res = (|| -> Result<Level> {
+            while let Node::Pi(dom, body) = *self.view().node(e) {
+                if self.depth + (self.d - saved_d) >= DEPTH_LIMIT {
+                    return Err(Error::Unsupported(crate::error::Diagnostic::resource(
+                        KernelException::DeepRecursion,
+                        "recursion depth limit exceeded",
+                    ))
+                    .into());
+                }
+                let dt = self.infer(true, env, dom)?;
+                let l1 = self.source_sort_level(dt, env, dom)?;
+                sorts.push(l1);
+                let dv = self.eval(env, dom)?;
+                let x = self.fresh(self.d, dv);
+                self.d += 1;
+                env = self.extend(env, x);
+                e = body;
+            }
+            let bt = self.infer(true, env, e)?;
+            let mut l = self.source_sort_level(bt, env, e)?;
+            for &l1 in sorts.iter().rev() {
+                l = self.s.u.imax(l1, l);
+            }
+            Ok(l)
+        })();
+        self.d = saved_d;
+        match res {
+            Ok(l) => {
+                let sort = self.sort(l);
+                self.s.infer.insert(pack(ROOT.0, ty), (sort, scope));
+                Ok(l)
+            }
+            Err(err @ Failure::Error(Error::Unsupported(_))) => Err(err),
+            Err(err) => {
+                // Re-run recursively on error for exact structured diagnostic binders.
+                let tt = self.infer(true, ROOT, ty)?;
+                self.sort_level(tt).or(Err(err))
+            }
+        }
+    }
+
+    /// Check a declaration's value against its already-checked type by peeling
+    /// matching `(Lam, Pi)` binders in lockstep.
+    pub fn check_decl_value(&mut self, value: Expr, ty: Expr) -> crate::check::Result<bool> {
+        let r = self.check_value(value, ty);
+        diagnostic::verdict(self, r)
+    }
+
+    fn check_value(&mut self, value: Expr, ty: Expr) -> Result<bool> {
+        if !matches!(
+            (self.view().node(value), self.view().node(ty)),
+            (Node::Lam(..), Node::Pi(..))
+        ) {
+            let vt = self.infer(true, ROOT, value)?;
+            let tv = self.eval(ROOT, ty)?;
+            return self.conv_types(vt, tv);
+        }
+        let saved_d = self.d;
+        let mut env = ROOT;
+        let mut v = value;
+        let mut t = ty;
+        let mut all_same = true;
+        let mut doms = SmallVec::<[(V, EnvId, Expr); 8]>::new();
+        let res = (|| -> Result<bool> {
+            while let (&Node::Lam(a, body), &Node::Pi(b, tb)) =
+                (self.view().node(v), self.view().node(t))
+            {
+                if self.depth + (self.d - saved_d) >= DEPTH_LIMIT {
+                    return Err(Error::Unsupported(crate::error::Diagnostic::resource(
+                        KernelException::DeepRecursion,
+                        "recursion depth limit exceeded",
+                    ))
+                    .into());
+                }
+                let dv = self.eval(env, a)?;
+                if !all_same || a != b {
+                    let dt = self.infer(true, env, a)?;
+                    self.source_sort_level(dt, env, a)?;
+                    if a != b {
+                        all_same = false;
+                        doms.push((dv, env, b));
+                    }
+                }
+                let x = self.fresh(self.d, dv);
+                self.d += 1;
+                env = self.extend(env, x);
+                v = body;
+                t = tb;
+            }
+            let vt = self.infer(true, env, v)?;
+            for &(dv, denv, b) in &doms {
+                let bv = self.eval(denv, b)?;
+                if !self.conv_types(dv, bv)? {
+                    return Ok(false);
+                }
+            }
+            let tv = self.eval(env, t)?;
+            self.conv_types(vt, tv)
+        })();
+        self.d = saved_d;
+        res
+    }
+
+    /// Whether a store level is definitionally zero.
+    pub fn is_level_zero(&mut self, l: Level) -> bool {
+        self.level_eq(l, 0)
+    }
 
     /// The value of a term without loose bound variables.
     pub fn eval_term(&mut self, e: Expr) -> crate::check::Result<V> {

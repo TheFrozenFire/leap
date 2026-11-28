@@ -136,6 +136,7 @@ impl ReductionCheckpoint {
             unequal,
             incongruent,
             scopes: _,
+            last_scope: _,
             native: _,
             signatures: _,
         } = &en.s;
