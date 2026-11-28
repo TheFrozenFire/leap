@@ -52,6 +52,16 @@ pub fn main(args: &[String]) -> i32 {
             let out = ws.build(&plan, &[exe.root.clone()]);
             if report(&ws, &plan, &out, Log::Other) { return 1; }
             ws.launcher(exe);
+            // As `lake exe` runs it: in the workspace's augmented environment.
+            for (name, value) in &plan.env {
+                // SAFETY: the command line's process has one thread; what it starts inherits the environment.
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(name, value),
+                        None => std::env::remove_var(name),
+                    }
+                }
+            }
             crate::launch::run_program(&ws.dir.join(&exe.file), rest)
         }
         [cmd, file] if cmd == "lean" => {
@@ -187,7 +197,9 @@ impl Workspace {
         -> Vec<(String, crate::artifact::Hash)>
     {
         let set = self.set();
-        if !set.join("modules.txt").is_file() { return built; }
+        // A set a leap of another artifact format wrote has nothing this one imports.
+        let format = std::fs::read_to_string(set.join("format")).unwrap_or_default();
+        if !set.join("modules.txt").is_file() || format.trim() != crate::artifact::hex(&crate::artifact::toolchain()) { return built; }
         let earlier = crate::build::deps::DependencySet::load(&set);
         let n = base.modules.len();
         if earlier.modules.len() < n || earlier.modules[..n].iter().zip(&base.modules).any(|(a, b)| a.hash != b.hash) {
@@ -383,7 +395,7 @@ fn resolver(base: &Path) -> PathBuf {
         .unwrap_or_else(|(_, e)| fail(&format!("LakeOptions.lean's header: {e}")));
     let imports: Vec<serde_json::Value> = imports.iter().map(|i| serde_json::json!({"module": i.module, "importAll": i.import_all,
         "isExported": i.is_exported, "isMeta": i.is_meta})).collect();
-    let plan = serde_json::json!({"targets": [], "modules": [{"name": "LakeOptions", "file": file, "package": null, "module": module,
+    let plan = serde_json::json!({"targets": [], "env": [], "modules": [{"name": "LakeOptions", "file": file, "package": null, "module": module,
         "imports": imports, "settings": [], "precompile": false}]});
     std::fs::write(work.join("plan.json"), plan.to_string()).expect("write the resolver's plan");
     let out = work.join("build");
@@ -434,7 +446,7 @@ pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Pat
     std::fs::write(&file, format!("import {module}\n")).expect("write the run's module");
     // Lean's header of `import MODULE` (`HeaderSyntax.imports`): Init, Init for `meta`, then MODULE.
     let import = |m: &str, meta: bool| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": meta});
-    let plan = serde_json::json!({"targets": [], "modules": [{"name": "Leap.RunMain", "file": file, "package": null, "module": false,
+    let plan = serde_json::json!({"targets": [], "env": [], "modules": [{"name": "Leap.RunMain", "file": file, "package": null, "module": false,
         "imports": [import("Init", false), import("Init", true), import(module, false)], "settings": [], "precompile": false}]});
     std::fs::write(dir.join("plan.json"), plan.to_string()).expect("write the run's plan");
     let out = dir.join("build");
