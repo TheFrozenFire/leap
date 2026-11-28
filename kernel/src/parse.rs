@@ -1930,6 +1930,7 @@ impl Input {
     /// Release pooled workers' stores and trim decoded snapshot pages at a
     /// quiescent module boundary. Declarations and handles survive.
     pub fn release_checking_memory(&mut self) -> Result<()> {
+        self.transaction_ready()?;
         if !self.jobs.is_empty() || !self.pending.is_empty() {
             return Err("flush before releasing checking memory".into());
         }

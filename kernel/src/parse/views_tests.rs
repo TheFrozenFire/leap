@@ -587,3 +587,22 @@ fn a_copied_native_package_reduces_to_its_own_constructors() {
     assert!(!crate::native::authorized(&input.t, &input.env, beq));
 }
 
+
+/// After a failed check, the module registry and the checking stores change only through a rollback.
+#[test]
+fn a_failed_transaction_refuses_module_registration_and_memory_release() {
+    let mut b = base();
+    let n = b.input.env.name("refused");
+    let (p, hq) = (b.p, b.hq);
+    assert!(theorem(&mut b.input, n, p, hq).is_err());
+    let hp = b.input.env.name("hp");
+    for result in [
+        b.input.name_native_module(7, "Native"),
+        b.input.base_modules(&[("Base0".into(), vec![])]),
+        b.input.base_owner(hp, 0),
+        b.input.release_checking_memory(),
+    ] {
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("rollback required"), "{error}");
+    }
+}
