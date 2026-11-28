@@ -455,6 +455,7 @@ vm_rsync() {
 # lease minimum leaves it trimmed (vm-setup.sh removes what can be made again).
 vm_release() {
   ! is_host "$1" || return 0
+  rm -f "$R/reading/$1.${LEASE_SLOT:-0}"
   lease_log release "$1" "${LEASE_SLOT:-0}"
   vm_ssh "$1" "rm -f /home/agent/.remote-jobs/slot-${LEASE_SLOT:-0}/lease" 2> /dev/null || true
   # A worker's own VM (REMOTE_VM), and a VM taken out of the pool while leased (given to a worker), keep their disk.
@@ -880,14 +881,30 @@ shared_format_check() {
   [ "$want" = "$have" ] || { say "${1:0:12}'s exporter writes $want; generation $SHARED_PINNED of the shared data has $have"; return 1; }
 }
 
-# shared_adopt ID SHA: keep VM ID's copy of the shared data unchanged while another slot's job reads it. When that job
-# reads another generation than this process pinned, this process takes that generation instead, when SHA reads it
-# (shared_validation_check) and its pin was not handed down (REMOTE_SHARED_GENERATION: a validation's or a bisection's
-# jobs read the one generation; a regeneration's, the live working copy); otherwise it waits for the VM's other jobs
-# to end before its copy is synced.
+# shared_adopt ID SHA: keep VM ID's copy of the shared data unchanged while another slot's job reads it (vm_readers:
+# one that synced and has not ended; a job still waiting to sync reads nothing). When that job reads another generation
+# than this process pinned, this process takes that generation instead, when SHA reads it (shared_read_check) and its
+# pin was not handed down (REMOTE_SHARED_GENERATION: a validation's or a bisection's jobs read the one generation; a
+# regeneration's, the live working copy); otherwise it waits for the VM's readers to end before its copy is synced.
+# vm_readers ID: whether another slot's job on VM ID reads its copy of the shared data: it synced (remote-run's
+# $R/reading/ID.SLOT) and still holds its slot's lock.
+vm_readers() {
+  local f slot lock own=${LEASE_SLOT:-0}
+  for f in "$R"/reading/"$1".*; do
+    [ -e "$f" ] || continue
+    slot=${f##*.}
+    [ "$slot" != "$own" ] || continue
+    lock=$R/lock/$1
+    [ "$slot" = 0 ] || lock+=.$slot
+    flock -n "$lock" true 2> /dev/null && { rm -f "$f"; continue; }
+    return 0
+  done
+  return 1
+}
+
 shared_adopt() {
   local id=$1 sha=$2 onvm was fd said=
-  while vm_busy "$id"; do
+  while vm_readers "$id"; do
     onvm=$(awk '{print $1}' "$R/shared/$id" 2> /dev/null)
     [ -n "$onvm" ] && [ "$onvm" != "$SHARED_PINNED" ] || return 0
     if [ -z "${REMOTE_SHARED_GENERATION:-}" ] && [[ $onvm =~ ^[0-9]+$ ]] && [[ $SHARED_PINNED =~ ^[0-9]+$ ]]; then
@@ -896,7 +913,7 @@ shared_adopt() {
       flock "$fd"
       if [ -d "$GENERATIONS/$onvm" ]; then echo "$onvm" > "$R/pins/$$"; SHARED_PINNED=$onvm; fi
       exec {fd}>&-
-      if [ "$SHARED_PINNED" = "$onvm" ] && shared_validation_check "$sha" 2> /dev/null; then
+      if [ "$SHARED_PINNED" = "$onvm" ] && shared_read_check "$sha" 2> /dev/null; then
         say "reading generation $onvm of the shared data, which another job on $id reads"
         return 0
       fi
@@ -947,6 +964,18 @@ shared_generation_for() {
   [ -n "$later" ] && { echo "$later"; return 0; }
   say "no kept generation is one ${1:0:12} reads"
   return 1
+}
+
+# shared_read_check SHA: whether SHA's jobs can read the pinned generation: its exports' format, its snapshot schema
+# and its dependency sets' artifact format are SHA's (what validation and the closure check need besides is in
+# shared_validation_check and shared_build_check).
+shared_read_check() {
+  shared_format_check "$1" || return 1
+  local want have
+  [ "$(python3 -B "$REMOTE_DIR/snap-schema.py" rev "$1")" = "$(python3 -B "$REMOTE_DIR/snap-schema.py" published "$GENERATIONS/$SHARED_PINNED")" ] || return 1
+  want=$(python3 -B "$REMOTE_DIR/artifact-format.py" key "$1") || return 1
+  have=$(cat "$GENERATIONS/$SHARED_PINNED/deps/lean/format" 2> /dev/null) || return 1
+  [[ $have == "$want"* ]]
 }
 
 # shared_build_check SHA: whether the pinned generation's module exports have the format SHA's exporter writes, its
