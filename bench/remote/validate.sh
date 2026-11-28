@@ -166,6 +166,12 @@ lane() {
       echo "$part $cpu, $vtype" >> "$out/cpus.txt"
       [ "$(vm_ssh "$id" "awk '\$1 == \"oom_kill\" {print \$2}' /proc/vmstat")" = "$oom" ] || why="ran out of memory${why:+, $why}"
       [ "$part" = "${part#perf-}" ] || [ -s "$products/leap-elab-perf" ] || why="release build failed"
+      # A project's file build reaches the host as it completes (its statuses; the rest with the lane's results below),
+      # before complete.txt names it, so that the end-to-end board (closure-board.py) takes it whatever the other parts do.
+      if [ -z "$why" ] && [[ $part = files-* ]]; then
+        mkdir -p "$out/files/${part#files-}"
+        vm_rsync "$id" -a "$id:$out/files/${part#files-}/status.jsonl" "$out/files/${part#files-}/" || why="its statuses did not copy back"
+      fi
       [ -n "$why" ] || echo "$part" >> "$out/complete.txt"
       if [ -n "$why" ]; then
         # Its partial results never reach the board; on its first try it runs again on a VM of its own.
