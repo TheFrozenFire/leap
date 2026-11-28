@@ -627,6 +627,10 @@ pub struct Elab<C: Core> {
     pub(in crate::elab) realized_undo: Vec<(Name, bool, bool)>,
     /// What each realization key made: `realizeConst`'s memoized result.
     pub(in crate::elab) realized_by: rustc_hash::FxHashMap<Name, Realization>,
+    /// The realizations running (`realizeConst`'s action), native and Lean code's: their `extraModUses` and
+    /// `indirectModUseExt` entries stay in the realization's environment, which `realizeConst` replays into its caller
+    /// without them (`extraModUses`' `replay?` keeps only the entries the caller has, `indirectModUseExt` has none).
+    pub(in crate::elab) realization_depth: usize,
     /// Where the module's published constants stood when the proof of each theorem being elaborated on a branch of its
     /// own (`elabAsync`) began.
     pub(in crate::elab) proof_branch_starts: rustc_hash::FxHashMap<Name, usize>,
@@ -913,6 +917,7 @@ impl<C: Core> Elab<C> {
             refused_consts: Vec::new(),
             realized_undo: Vec::new(),
             realized_by: Default::default(),
+            realization_depth: 0,
             proof_branch_starts: Default::default(),
             proof_branches: Default::default(),
             realized_consts: Default::default(),

@@ -262,11 +262,15 @@ def setMessage (log : MessageLog) (i : Nat) (m : Message) : MessageLog :=
   if i < log.reported.size then { log with reported := log.reported.set i m }
   else { log with unreported := log.unreported.set (i - log.reported.size) m }
 
+/-- Record that the image initializers of `modules` have run. -/
+def markModInitsRun (modules : Array Name) : IO Unit :=
+  interpretedModInits.modify fun s => modules.foldl (·.insert ·) s
+
 /-- Start runtime imports with the toolchain search path and the modules whose image initializers have run. -/
 def initRuntime (initializedModules : Array Name) : IO Unit := do
   -- The host points IO.appPath at the installed toolchain, including during a stage-0 build.
   searchPathRef.set (← addSearchPathFromEnv [(← getBuildDir) / "lib" / "lean"])
-  interpretedModInits.modify fun s => initializedModules.foldl (·.insert ·) s
+  markModInitsRun initializedModules
 
 /-- A logged message's severity (0 information, 1 warning, 2 error), line, column, end position, error name
 (`errorNameOfKind?`) and text with its caption, as `SerialMessage.toString` prints them. -/
