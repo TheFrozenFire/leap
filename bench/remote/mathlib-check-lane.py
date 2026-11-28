@@ -13,7 +13,7 @@ SHA's bench/remote and bench/file-build over the probed commit's tree, up to SPL
 slots (OUT/bisect/SHORT). OUT/culprits.txt names each culprit, its branch, the landing it came in through and its
 regressed modules; OUT/finished marks the end, and the dashboard is collected again. watch-main.sh runs it for the
 newest main head when the previous check has finished."""
-import json, os, signal, subprocess, sys, tempfile, time
+import json, os, re, signal, subprocess, sys, tempfile, time
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -179,13 +179,8 @@ def previous(sha, out):
     return max(runs)[1] if runs else None
 
 
-def main():
-    signal.signal(signal.SIGTERM, stop)
-    sha = git('rev-parse', '--verify', sys.argv[1] + '^{commit}')
-    out = BASE / f"{time.strftime('%m%d-%H%M')}-{sha[:9]}"
-    out.mkdir(parents=True)
-    (out / 'revision').write_text(sha + '\n')
-    (out / 'base').write_text(BASE_CORE + '\n')
+def compare(sha, out):
+    """The check of SHA into OUT, its comparison with the previous check and the bisection of what regressed."""
     now = check(sha, sha, targets(sha), out, True)
     for part in ('core', 'mathlib'):
         if (out / part / 'status.jsonl').is_file():
@@ -198,28 +193,91 @@ def main():
     elif prev is None:
         lines.append('no earlier check to compare with')
     else:
-        before = {r['module']: r for r in map(json.loads, (prev / 'status.jsonl').read_text().splitlines())}
-        base = (prev / 'revision').read_text().strip()
-        regressed = sorted(m for m, r in now.items() if not ours(r) and ours(before.get(m)))
-        lines.append(f'against {prev.name}: {sum(map(ours, now.values()))}/{len(now)} ours, {len(regressed)} regressed')
-        found, unresolved, broken = bisect(base, sha, regressed, out)
-        landings = git('rev-list', '--first-parent', f'{base}..{sha}').split()
-        for c, ms in found.items():
-            via = next(m for m in reversed(landings) if git_ok('merge-base', '--is-ancestor', c, m))
-            lines.append(f"{c[:12]} {git('log', '-1', '--format=%s', c)[:100]} (branch {branch(c, sha)}"
-                         + (f', came in through {via[:12]}' if via != c else '')
-                         + (', a merge: its parents have them ours' if len(git('log', '-1', '--format=%P', c).split()) > 1 else '')
-                         + (', does not build' if c in broken else '') + ')')
-            for m in ms:
-                r = now[m]
-                lines.append(f"  {m}: {r['status']}, {str(r.get('reason') or r.get('firstDifference') or '')[:200]}")
-        for cands, ms in unresolved:
-            lines.append(f"unresolved (the commits left do not build, or the probes disagree): {', '.join(ms)}: one of {', '.join(c[:12] for c in cands)}")
+        lines += regressions(prev.name, prev / 'status.jsonl', sha, now, out)
     (out / 'culprits.txt').write_text('\n'.join(lines) + '\n')
     (out / 'finished').touch()
     print('\n'.join(lines))
-    subprocess.run([sys.executable, '-B', str(REPO / 'bench/dashboard/collect.py')])
+
+
+def statuses(path):
+    return {r['module']: r for r in map(json.loads, path.read_text().splitlines())}
+
+
+def regressions(name, before_path, sha, now, out):
+    """The report lines of NOW's statuses at SHA against the earlier run NAME's (BEFORE_PATH, its revision beside it):
+    the count, then each culprit commit of what regressed (bisect, its probes under OUT/bisect) with its modules."""
+    before = statuses(before_path)
+    base = (before_path.parent / 'revision').read_text().strip()
+    regressed = sorted(m for m, r in now.items() if not ours(r) and ours(before.get(m)))
+    lines = [f'against {name}: {sum(map(ours, now.values()))}/{len(now)} ours, {len(regressed)} regressed']
+    found, unresolved, broken = bisect(base, sha, regressed, out)
+    landings = git('rev-list', '--first-parent', f'{base}..{sha}').split()
+    for c, ms in found.items():
+        via = next(m for m in reversed(landings) if git_ok('merge-base', '--is-ancestor', c, m))
+        lines.append(f"{c[:12]} {git('log', '-1', '--format=%s', c)[:100]} (branch {branch(c, sha)}"
+                     + (f', came in through {via[:12]}' if via != c else '')
+                     + (', a merge: its parents have them ours' if len(git('log', '-1', '--format=%P', c).split()) > 1 else '')
+                     + (', does not build' if c in broken else '') + ')')
+        for m in ms:
+            r = now[m]
+            lines.append(f"  {m}: {r['status']}, {str(r.get('reason') or r.get('firstDifference') or '')[:200]}")
+    for cands, ms in unresolved:
+        lines.append(f"unresolved (the commits left do not build, or the probes disagree): {', '.join(ms)}: one of {', '.join(c[:12] for c in cands)}")
+    return lines
+
+
+DEPS = Path.home() / 'code/leap-scratch/validate-deps'
+DEPS_RUN = re.compile(r'^\d{4}-\d{4}-[0-9a-f]{9}$')
+# The first revision whose dependency lane builds its mathlib part over our own Lean core, as the check does: earlier
+# runs' statuses are over stock's core, another base.
+DEPS_OVER_LEAP = '58107ce1f9'
+
+
+def deps(run):
+    """mathlib-check-lane.py deps RUN: the dependency lane's mathlib part of RUN (validate-deps/RUN; the union of the
+    three projects' Mathlib closures) against the latest one that completed at an ancestor of RUN's revision; what
+    regressed is bisected as the check's regressions are, into RUN/culprits.txt."""
+    sha = (run / 'revision').read_text().strip()
+    now = statuses(run / 'mathlib/status.jsonl')
+    runs = []
+    for d in DEPS.iterdir():
+        rev = d / 'revision'
+        if d == run or not DEPS_RUN.match(d.name) or not (d / 'mathlib.done').exists() or not rev.is_file():
+            continue
+        rev = rev.read_text().strip()
+        if git_ok('merge-base', '--is-ancestor', DEPS_OVER_LEAP, rev) and git_ok('merge-base', '--is-ancestor', rev, sha):
+            runs.append((int(git('rev-list', '--count', rev)), d))
+    if runs:
+        prev = max(runs)[1]
+        lines = regressions(prev.name, prev / 'mathlib/status.jsonl', sha, now, run)
+    else:
+        lines = ['no earlier mathlib part to compare with']
+    (run / 'culprits.txt').write_text('\n'.join(lines) + '\n')
+    print('\n'.join(lines))
+
+
+def main():
+    signal.signal(signal.SIGTERM, stop)
+    sha = git('rev-parse', '--verify', sys.argv[1] + '^{commit}')
+    out = BASE / f"{time.strftime('%m%d-%H%M')}-{sha[:9]}"
+    out.mkdir(parents=True)
+    (out / 'revision').write_text(sha + '\n')
+    (out / 'base').write_text(BASE_CORE + '\n')
+    try:
+        compare(sha, out)
+    except Exception as e:
+        # A run that fails says so where the dashboard reads a check's outcome (culprits.txt), as one that did not build
+        # does, and is marked failed.
+        (out / 'culprits.txt').write_text(f'the check failed: {type(e).__name__}: {e}\n')
+        (out / 'failed').touch()
+        (out / 'finished').touch()
+        raise
+    finally:
+        subprocess.run([sys.executable, '-B', str(REPO / 'bench/dashboard/collect.py')])
 
 
 if __name__ == '__main__':
-    main()
+    if sys.argv[1] == 'deps':
+        deps(Path(sys.argv[2]))
+    else:
+        main()
