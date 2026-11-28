@@ -2769,6 +2769,68 @@ pub(crate) fn cache_dir() -> std::path::PathBuf {
     std::path::PathBuf::from(std::env::var("HOME").expect("HOME")).join(".cache/leap")
 }
 
+/// The startup cache directory of `key` (`startup/` in [`cache_dir`], named by the key's first 16 bytes), created and
+/// marked used now. A process reads and writes its startup caches while it starts, so [`prune_startup`] removes the
+/// directories that are not among the most recently used and that no process has used for a day.
+pub(crate) fn startup_cache(key: &blake3::Hash) -> std::path::PathBuf {
+    let root = cache_dir().join("startup");
+    let dir = root.join(lean_rt::native::hex(&key.as_bytes()[..16]));
+    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    let now = std::time::SystemTime::now();
+    std::fs::File::open(&dir).and_then(|d| d.set_modified(now)).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    prune_startup(&root, now).unwrap_or_else(|e| panic!("{}: {e}", root.display()));
+    dir
+}
+
+/// Remove the directories in `root` beyond the 8 most recently used that were last used a day or more before `now`.
+fn prune_startup(root: &std::path::Path, now: std::time::SystemTime) -> std::io::Result<()> {
+    let mut dirs = Vec::new();
+    for entry in std::fs::read_dir(root)? {
+        let entry = entry?;
+        if entry.file_type()?.is_dir() {
+            dirs.push((entry.metadata()?.modified()?, entry.path()));
+        }
+    }
+    dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    for (used, dir) in dirs.into_iter().skip(8) {
+        if now.duration_since(used).unwrap_or_default() >= std::time::Duration::from_secs(24 * 3600) {
+            match std::fs::remove_dir_all(&dir) {
+                // Another process pruning at the same time removed it first.
+                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+                r => r?,
+            }
+        }
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod startup_cache_tests {
+    use std::time::{Duration, SystemTime};
+
+    /// Of directories idle for two days, the 8 most recently used stay; a directory used within the day stays
+    /// whatever its rank.
+    #[test]
+    fn prune_keeps_the_recent_and_the_eight_most_recently_used() {
+        let root = std::env::temp_dir().join(format!("leap-startup-prune-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let now = SystemTime::now();
+        let day = Duration::from_secs(24 * 3600);
+        for k in 0..12u64 {
+            let dir = root.join(format!("{k:02}"));
+            std::fs::create_dir_all(&dir).unwrap();
+            // 00 was used an hour ago, the others two days ago and more, 01 the most recently of those.
+            let used = if k == 0 { now - Duration::from_secs(3600) } else { now - 2 * day - Duration::from_secs(k * 60) };
+            std::fs::File::open(&dir).unwrap().set_modified(used).unwrap();
+        }
+        super::prune_startup(&root, now).unwrap();
+        let mut left: Vec<String> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
+        left.sort();
+        assert_eq!(left, ["00", "01", "02", "03", "04", "05", "06", "07"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+}
+
 /// The toolchain's modules on the Lean path `path`: every module of Lean's own (`core_module`) in the directory that has
 /// `Init`, and the meta layer's in the directory that has `LeapMeta`, by name, with their paths without extension.
 fn toolchain_images(path: &str) -> Vec<(String, std::path::PathBuf)> {
