@@ -6287,26 +6287,30 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
     };
     Ok(mk(1, &[v], 0) as u64)
 }
-/// The regular `[init]` initializers, in import order, of the images among `srcs` that a running program did not
-/// import at its start (`MetaHost::pending_inits`): an import at run time runs them, once, as `runInitAttrs` does.
-fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, srcs: &[(Src, Option<OLeanLevel>)]) -> R<()> {
-    let images: Vec<usize> = srcs.iter().filter_map(|(src, _)| match src { Src::Image(i) => Some(*i as usize), Src::Build(_) => None })
-        .filter(|i| rt.host.pending_inits.contains_key(i)).collect();
-    if images.is_empty() { return Ok(()); }
-    for i in &images {
-        let inits = rt.host.pending_inits.remove(i).expect("an image's pending initializers");
-        rt.init_order.extend(inits);
+/// The regular `[init]` initializers, in import order, of `images`, the images a running program did not import at its
+/// start (`MetaHost::pending_inits`): an import at run time runs them, once, as `runInitAttrs` does, which counts a
+/// module as run (`Leap.markModInitsRun`) when it reaches it. `Err`: the `IO.Error` the first failing one threw, which
+/// ends the import and leaves the images after it pending.
+fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, images: &[usize]) -> R<Result<(), O>> {
+    let mut reached = Vec::new();
+    let mut result = Ok(());
+    'images: for &i in images {
+        let inits = rt.host.pending_inits.remove(&i).expect("an image's pending initializers");
+        let name = rt.host.im.modules()[i].name;
+        inc(name);
+        reached.push(name);
+        for f in inits {
+            if let Err(e) = rt.run_init(f)? {
+                result = Err(e);
+                break 'images;
+            }
+        }
     }
-    let failed = rt.run_inits();
-    if !failed.is_empty() {
-        return trap(format!("importModules: initializers failed: {}", failed.join(", ")));
-    }
-    let names: Vec<O> = images.iter().map(|&i| { let n = rt.host.im.modules()[i].name; inc(n); n }).collect();
-    let names = State(lean_rt::prims::array::mk_array(&names));
+    let names = State(lean_rt::prims::array::mk_array(&reached));
     let f = super::fun(rt, "Leap.markModInitsRun");
     let out = rt.call_borrowing(f, &[names.0 as u64, bx(0) as u64])? as O;
     dec(est_value(rt, out, "the imported modules' initializers")?);
-    Ok(())
+    Ok(result)
 }
 
 /// Whether `n` has a regular `[init]` initializer in `env` (borrowed): `getRegularInitFnNameFor?`.
@@ -6318,18 +6322,22 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<bool> {
     dec(init);
     Ok(some)
 }
-/// Lean's `runInitAttrs` on module `module`'s environment for the build's modules it imports (`Leap.runModuleInits`,
-/// each `[init]` declaration at most once in the process): the images, stock's modules and those of our dependency set,
-/// ran theirs when the runtime started, as their native code does. What the initializers register (extensions, attributes) is in the states computed afterwards.
-pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
+/// Lean's `runInitAttrs` on module `module`'s environment: the regular initializers of the images among its imports that
+/// a running program did not import at its start ([`run_image_initializers`]), then those of the build's modules it
+/// imports (`Leap.runModuleInits`, each `[init]` declaration at most once in the process); the other images ran theirs
+/// when the runtime started, as their native code does. What the initializers register (extensions, attributes) is in
+/// the states computed afterwards. `Err`: the `IO.Error` an initializer threw, owned, as `importModules`' error.
+pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<(), O>> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
         let i = imported(rt, module)?;
         (i.header.0, i.srcs.clone())
     };
-    run_image_initializers(rt, &srcs)?;
-    if !srcs.iter().any(|(s, _)| matches!(s, Src::Build(_))) {
-        return Ok(());
+    let images: Vec<usize> = srcs.iter().filter_map(|(src, _)| match src { Src::Image(i) => Some(*i as usize), Src::Build(_) => None })
+        .filter(|i| rt.host.pending_inits.contains_key(i)).collect();
+    let builds = srcs.iter().any(|(s, _)| matches!(s, Src::Build(_)));
+    if images.is_empty() && !builds {
+        return Ok(Ok(()));
     }
     let f = rt.host.fns.run_module_inits;
     let opts = super::options::header(rt)?;
@@ -6337,6 +6345,9 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
     let r = (|| {
+        if let Err(e) = run_image_initializers(rt, &images)? {
+            return Ok(Err(e));
+        }
         for (k, (src, _)) in srcs.iter().enumerate() {
             if !matches!(src, Src::Build(_)) {
                 continue;
@@ -6344,10 +6355,19 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<()> {
             let m = unsafe { array_get(modules, k) };
             inc(opts);
             let out = rt.call(f, &[env_root.argument(rt, f, 0), opts as u64, m as u64, bx(k) as u64, bx(0) as u64])? as O;
-            let v = est_value(rt, out, "the module's initializers")?;
-            dec(v);
+            // `EST.Out.ok ()` or `EST.Out.error e`.
+            unsafe {
+                let failed = tag(out) != 0;
+                let e = ctor_get(out, 0);
+                inc(e);
+                dec(out);
+                if failed {
+                    return Ok(Err(e));
+                }
+                dec(e);
+            }
         }
-        Ok(())
+        Ok(Ok(()))
     })();
     rt.initializing -= 1;
     dec(opts);
@@ -7287,11 +7307,7 @@ lean_rt::prim! {
 #[allow(clippy::too_many_arguments)]
 fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_level: u32, plugins: O, load_exts: bool, level: u8,
     arts: O) -> R<Obj<lean_rt::view::IoResult<Any>>> {
-    let fail = |message: String| Ok(Obj::<lean_rt::view::IoResult<Any>>::error(unsafe {
-        let e = alloc_ctor(18, 1, 0);
-        ctor_set(e, 0, mk_string(&message));
-        Obj::from_raw(e)
-    }));
+    let fail = |message: String| Ok(Obj::<lean_rt::view::IoResult<Any>>::error(unsafe { Obj::from_raw(user_error(&message)) }));
     if unsafe { array_size(plugins) } != 0 {
         return fail("importModules: leap loads no plugins".into());
     }
@@ -7340,13 +7356,22 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_leve
     set(rt, &run_initializers, false)?;
     match result? {
         Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(unsafe { Obj::from_raw(env) })),
-        Err(message) => fail(message),
+        Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(unsafe { Obj::from_raw(e) })),
+    }
+}
+
+/// `IO.userError message`, owned.
+fn user_error(message: &str) -> O {
+    unsafe {
+        let e = alloc_ctor(18, 1, 0);
+        ctor_set(e, 0, mk_string(message));
+        e
     }
 }
 
 /// The environment of import root `key` (`import_modules`): its context's again, or a new root's; an import Lean
-/// reports as an error, as its message.
-fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) -> R<Result<O, String>> {
+/// reports as an error, as its `IO.Error`, owned.
+fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) -> R<Result<O, O>> {
     let env = match realize::reused_import_root(rt, &key, opts)? {
         Some(env) => env,
         None => {
@@ -7358,11 +7383,11 @@ fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) 
                 Ok(r) => r,
                 Err(crate::core::ImportRootError::Unknown(m)) => {
                     let m = rt.elab().m.st_ref().names.display(m);
-                    return Ok(Err(format!("unknown module '{m}': not among the build's modules")));
+                    return Ok(Err(user_error(&format!("unknown module '{m}': not among the build's modules"))));
                 }
                 Err(crate::core::ImportRootError::Current(m)) => {
                     let m = rt.elab().m.st_ref().names.display(m);
-                    return Ok(Err(format!("importModules: the imports reach {m}, the module the program is")));
+                    return Ok(Err(user_error(&format!("importModules: the imports reach {m}, the module the program is"))));
                 }
             };
             let names = |rt: &mut Rt<H<C>>, v: &[(Name, bool)]| -> Vec<(String, bool)> {
@@ -7374,9 +7399,12 @@ fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) 
             module_indices(rt);
             let root_text = rt.elab().m.st_ref().names.display(root);
             if let Some((m, _)) = view.iter().find(|(m, _)| *m != root_text && !rt.host.exts.module_indices.contains_key(m) && !super::is_build_module(m)) {
-                return Ok(Err(format!("importModules: {m} is not loaded in this process, which imports only its own modules' dependencies")));
+                return Ok(Err(user_error(&format!("importModules: {m} is not loaded in this process, which imports only its own modules' dependencies"))));
             }
-            realize::import_root_environment(rt, root, import_root.environment, &view, &order, key, opts)?
+            match realize::import_root_environment(rt, root, import_root.environment, &view, &order, key, opts)? {
+                Ok(env) => env,
+                Err(e) => return Ok(Err(e)),
+            }
         }
     };
     Ok(Ok(env))
