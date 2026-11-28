@@ -27,11 +27,13 @@ enum Exceeded { Heartbeats, Cancelled }
 /// cancelled once `cancel` is set (an async-signal-safe store, so a signal handler can set it): the checks of the
 /// definitions, theorems, opaque constants and axioms `f` declares, on whichever thread checks them.
 pub fn with_limits<T>(heartbeats: u64, cancel: &'static AtomicBool, f: impl FnOnce() -> T) -> T {
+    struct Restore(Limits);
+    impl Drop for Restore {
+        fn drop(&mut self) { DECLARING.set(self.0) }
+    }
     let limits = Limits { heartbeats: if heartbeats == 0 { u64::MAX } else { heartbeats }, cancel };
-    let saved = DECLARING.replace(limits);
-    let r = f();
-    DECLARING.set(saved);
-    r
+    let _restore = Restore(DECLARING.replace(limits));
+    f()
 }
 
 /// The limits of a declaration's check.
@@ -49,19 +51,28 @@ impl Limits {
         DECLARING.get()
     }
 
+    /// None left, for tests of a check that reaches its limit.
+    #[cfg(test)]
+    pub(crate) const SPENT: Self = Limits { heartbeats: 0, cancel: &NEVER };
+
     /// Check a declaration with `check` within these limits: its verdict, or the limit it reached.
     pub(crate) fn check<T>(self, check: impl FnOnce() -> crate::check::Result<T>) -> crate::check::Result<T> {
-        let left = LEFT.replace(self.heartbeats);
-        let flag = CANCEL.replace(self.cancel);
-        let reached = REACHED.replace(None);
+        struct Restore(u64, &'static AtomicBool, Option<Exceeded>);
+        impl Drop for Restore {
+            fn drop(&mut self) {
+                LEFT.set(self.0);
+                CANCEL.set(self.1);
+                REACHED.set(self.2);
+            }
+        }
+        let restore = Restore(LEFT.replace(self.heartbeats), CANCEL.replace(self.cancel), REACHED.replace(None));
         let r = check();
-        let r = match REACHED.replace(reached) {
+        let reached = REACHED.get();
+        drop(restore);
+        match reached {
             None => r,
             Some(limit) => Err(exceeded(limit)),
-        };
-        LEFT.set(left);
-        CANCEL.set(flag);
-        r
+        }
     }
 }
 
@@ -130,6 +141,17 @@ mod tests {
             signature: signature(q, qt), value, hints: Hints::Abbrev, safety: Safety::Safe,
         }))?;
         input.flush()
+    }
+
+    /// The limit decides a check's verdict even when the check continues past the failed heartbeat.
+    #[test]
+    fn a_reached_limit_overrides_the_verdict() {
+        let ignored = Limits::SPENT.check(|| {
+            assert!(beat().is_err());
+            Ok(())
+        });
+        assert!(matches!(ignored.unwrap_err().exception(), KernelException::DeterministicTimeout));
+        assert!(Limits::NONE.check(|| beat()).is_ok());
     }
 
     #[test]

@@ -1320,7 +1320,6 @@ fn probe_declarations(
     rollback.and(result)
 }
 
-#[cfg(test)]
 /// Check the batch `cs`, its last `budget.candidates` declarations (`mutual`'s) within `budget.heartbeats`.
 fn check_within(kernel: &mut Kernel, st: &Store, cs: &[&Const], mutual: Option<usize>, budget: Budget) -> Result<(), String> {
     let (unlimited, candidates) = cs.split_at(cs.len() - budget.candidates);
@@ -1331,6 +1330,7 @@ fn check_within(kernel: &mut Kernel, st: &Store, cs: &[&Const], mutual: Option<u
     leap_kernel::limits::with_limits(budget.heartbeats, &CANCEL, || kernel.check_finished_batch(st, candidates, mutual))
 }
 
+#[cfg(test)]
 fn validate(kernel: &mut Kernel, st: &Store, cs: &[&Const], mutual: Option<usize>) -> Result<(), String> {
     let checkpoint = ModuleCheckpoint::new(kernel)?;
     let result = kernel.to.declare_batch(st, &mut kernel.input, cs, mutual)

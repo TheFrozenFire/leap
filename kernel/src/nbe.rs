@@ -5386,6 +5386,40 @@ impl<'a> Engine<'a> {
 mod tests {
     use super::*;
 
+    /// A spent heartbeat budget fails conversion at its first unfolding
+    /// (`charge_probe`), and rejects the check even when the check goes on
+    /// as if the comparison had not failed.
+    #[test]
+    fn a_limit_reached_in_conversion_rejects_the_check() {
+        use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature};
+        let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let [nat, zero, succ, two] = ["Nat", "Nat.zero", "Nat.succ", "two"].map(|n| input.env.name(n));
+        let nt = input.t.constant(nat, &[]);
+        let st = input.t.node(Node::Pi(nt, nt));
+        let signature = |name, ty| Signature { name, params: vec![], ty };
+        input.declare(Declaration::Inductive(InductiveBlock { params: 0, types: vec![Inductive {
+            signature: signature(nat, ty), indices: 0, unsafe_: false,
+            constructors: vec![Constructor { signature: signature(zero, nt), fields: 0, unsafe_: false },
+                Constructor { signature: signature(succ, st), fields: 1, unsafe_: false }],
+        }] })).unwrap();
+        let (z, s) = (input.t.constant(zero, &[]), input.t.constant(succ, &[]));
+        let literal = input.t.app(s, z);
+        let literal = input.t.app(s, literal);
+        input.declare(Declaration::Definition { signature: signature(two, nt), value: literal, hints: crate::env::Hints::Regular(1), safety: Safety::Safe }).unwrap();
+        input.flush().unwrap();
+        let mut en = Engine::new(std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false);
+        let unfolded = en.named(two, &[]);
+        let value = en.eval(ROOT, literal).ok().unwrap();
+        let caught = crate::limits::Limits::SPENT.check(|| {
+            assert!(en.conv(unfolded, value).is_err());
+            Ok(())
+        });
+        assert!(matches!(caught.unwrap_err().exception(), KernelException::DeterministicTimeout));
+        assert!(en.conv(unfolded, value).ok().unwrap());
+    }
+
     #[test]
     fn native_gcd_and_pow_on_two_zeros() {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
