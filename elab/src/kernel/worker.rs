@@ -1421,9 +1421,9 @@ impl Fallback {
 }
 
 /// Lean's `addDeclCore` checking a batch of asynchronously added declarations: the batch at once, and when the kernel
-/// refuses it, one declaration (or inductive block) at a time, a refused single declaration replaced as `addAsAxiom`
-/// does while the rest of the batch is checked against the environment with the replacement. A refused inductive
-/// block refuses the request.
+/// refuses it, one declaration or mutual block at a time, a refused single declaration replaced as `addAsAxiom`
+/// does while the rest of the batch is checked against the environment with the replacement. A refused block
+/// refuses the request.
 fn check_recovering(kernel: &mut Kernel, st: &mut Store, cs: &[&Const], budgets: &[u64]) -> Result<Vec<Refusal>, String> {
     assert!(budgets.is_empty() || budgets.len() == cs.len());
     if budgets.is_empty() || budgets.iter().all(|&budget| budget == budgets[0]) {
@@ -1433,10 +1433,9 @@ fn check_recovering(kernel: &mut Kernel, st: &mut Store, cs: &[&Const], budgets:
         }
     }
     let mut refused = Vec::new();
-    let mut at = 0;
-    for unit in units(cs) {
-        let budget = budgets.get(at..at + unit.len()).unwrap_or(&[]).iter().copied().filter(|&limit| limit != 0).min().unwrap_or(0);
-        at += unit.len();
+    for unit in units(st, cs) {
+        let budget = unit.iter().filter_map(|(i, _)| budgets.get(*i)).copied().filter(|&limit| limit != 0).min().unwrap_or(0);
+        let unit: Vec<&Const> = unit.into_iter().map(|(_, c)| c).collect();
         let Err((message, report)) = leap_kernel::limits::with_limits(budget, &CANCEL, || attempt(kernel, st, &unit))? else { continue };
         let [c] = unit[..] else { return Err(message) };
         if matches!(c.kind, Kind::Induct { .. } | Kind::Ctor { .. } | Kind::Rec { .. } | Kind::Quot(..)) {
@@ -1455,25 +1454,43 @@ fn check_recovering(kernel: &mut Kernel, st: &mut Store, cs: &[&Const], budgets:
     Ok(refused)
 }
 
-/// The declarations of `cs` in order, an inductive block's together.
-fn units<'a>(cs: &[&'a Const]) -> Vec<Vec<&'a Const>> {
-    let block = |c: &Const| match &c.kind {
-        Kind::Induct { all, .. } | Kind::Rec { all, .. } => all.first().copied(),
-        Kind::Ctor { induct, .. } => cs.iter().find(|d| d.name == *induct).and_then(|d| match &d.kind {
-            Kind::Induct { all, .. } => all.first().copied(),
-            _ => None,
-        }).or(Some(*induct)),
-        _ => None,
-    };
-    let mut out: Vec<Vec<&Const>> = Vec::new();
-    let mut last = None;
+/// The declaration transactions `Kernel::declare` makes from a batch, with the original indices for their limits.
+fn units<'a>(st: &Store, cs: &[&'a Const]) -> Vec<Vec<(usize, &'a Const)>> {
+    let by_name: FxHashMap<Name, &Const> = cs.iter().map(|&c| (c.name, c)).collect();
+    let indices: FxHashMap<Name, usize> = cs.iter().enumerate().map(|(i, c)| (c.name, i)).collect();
+    let mut done = FxHashSet::default();
+    let mut out = Vec::new();
     for &c in cs {
-        let b = block(c);
-        match out.last_mut() {
-            Some(unit) if b.is_some() && b == last => unit.push(c),
-            _ => out.push(vec![c]),
+        if !done.insert(c.name) { continue }
+        let mut members = vec![c.name];
+        match &c.kind {
+            Kind::Induct { all, .. } | Kind::Rec { all, .. } => {
+                members = all.clone();
+                for n in all {
+                    if let Some(t) = by_name.get(n) && let Kind::Induct { ctors, .. } = &t.kind {
+                        members.extend(ctors.iter().copied());
+                    }
+                }
+                members.extend(cs.iter().filter_map(|r| match &r.kind {
+                    Kind::Rec { all: a, .. } if a == all => Some(r.name),
+                    _ => None,
+                }));
+            }
+            Kind::Def { partial: true, .. } if !c.unsafe_ => {
+                members.extend(c.all().iter().copied().filter(|&n| n != c.name));
+            }
+            Kind::Def { .. } if c.unsafe_ => {
+                members.extend(super::unsafe_clique(st, c, &by_name, &done).iter().map(|d| d.name));
+            }
+            _ => {}
         }
-        last = b;
+        let mut unit = Vec::new();
+        for n in members {
+            if let Some(&i) = indices.get(&n) && (n == c.name || done.insert(n)) {
+                unit.push((i, cs[i]));
+            }
+        }
+        out.push(unit);
     }
     out
 }
@@ -1669,6 +1686,30 @@ mod tests {
         let (_, decoded) = crate::ingest::read_module(st, &packet);
         assert_eq!(written.iter().map(|c| c.name).collect::<Vec<_>>(),
             decoded.iter().map(|c| c.name).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn differing_budgets_keep_mutual_definitions_together() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let names = ["Budget.unsafeA", "Budget.unsafeB", "Budget.partialA", "Budget.partialB"]
+            .map(|n| st.names.of(n));
+        let values = names.map(|n| st.cnst(n, &[]));
+        let cs: Vec<Const> = (0..4).map(|i| Const {
+            name: names[i], lparams: vec![], ty: prop,
+            kind: Kind::Def { value: values[i ^ 1], hints: Hints::Opaque,
+                all: Block::Mutual(names[(i / 2) * 2..(i / 2) * 2 + 2].to_vec()), partial: i >= 2 },
+            unsafe_: i < 2,
+        }).collect();
+        let refs: Vec<&Const> = cs.iter().collect();
+        assert_eq!(units(&st, &refs).iter().map(Vec::len).collect::<Vec<_>>(), [2, 2]);
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN),
+            to: super::super::ToKernel::new() };
+        kernel.input.name_native_module(0, "Module0").unwrap();
+        let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32],
+            imports: &[], partial_axioms: &[] };
+        kernel.input.begin_module_artifact(&module).unwrap();
+        assert!(check_recovering(&mut kernel, &mut st, &refs, &[1_000_000, 2_000_000, 3_000_000, 4_000_000]).unwrap().is_empty());
     }
 
     #[test]
