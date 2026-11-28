@@ -498,11 +498,14 @@ impl Input {
     pub fn commit_checkpoint(&mut self, checkpoint: &Checkpoint) -> Result<()> {
         self.owns_checkpoint(checkpoint)?;
         self.flush()?;
+        let closes_module = checkpoint.views.current.is_none() && self.in_module();
+        if closes_module {
+            self.restore_partial_definitions();
+        }
         self.env.commit_transaction();
         self.names.commit();
         self.levels.commit();
         self.exprs.commit();
-        let closes_module = checkpoint.views.current.is_none() && self.in_module();
         self.views.commit(&checkpoint.views);
         if closes_module {
             self.clear_dependencies();
@@ -525,8 +528,7 @@ impl Input {
         self.owns_checkpoint(&checkpoint)?;
         let _ = self.finish();
         self.jobs.clear();
-        self.stores.clear();
-        self.checks = Store::default();
+        self.clear_checking_stores();
         // Batch submission can freeze terms beyond the checkpoint. Consolidate
         // the remaining suffix before rewinding the exclusive owner.
         self.t.freeze();
@@ -552,5 +554,11 @@ impl Input {
         self.transaction = checkpoint.parent;
         self.transaction_failed = false;
         Ok(())
+    }
+
+    /// Drop values and declaration caches tied to the current checking environment.
+    pub(super) fn clear_checking_stores(&mut self) {
+        self.stores.clear();
+        self.checks = Store::default();
     }
 }

@@ -448,6 +448,9 @@ impl Environment {
         copy_on_write(&mut self.decls).insert(d.name, Arc::new(d));
         Ok(())
     }
+    pub(crate) fn replace_view_declaration(&mut self, d: Arc<Decl>) {
+        Arc::get_mut(&mut self.decls).expect("shared module environment").insert(d.name, d);
+    }
 }
 
 /// Append the canonical decimal digits of a 64-bit unsigned integer.
