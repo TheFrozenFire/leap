@@ -88,9 +88,17 @@ def tests(out, failures):
 def main():
     out = Path(sys.argv[1])
     failures = []
+    # The shards the run started (gate.sh's or nightly.sh's OUT/shards.txt: name, exit status, seconds), each judged
+    # whatever it left: one that ended with no results, or not at all, fails.
+    shards = [line.split() for line in (out / 'shards.txt').read_text().splitlines()] if (out / 'shards.txt').is_file() else []
+    if not shards:
+        failures.append(('gate', '', 'no shard ended (shards.txt)'))
+    for name, status, _ in shards:
+        if status != '0':
+            failures.append((name, '', f'the shard exited {status} (see {name}.log)'))
+        if name.startswith('mathlib'):
+            cold(out, name, failures)
     core(out, failures)
-    for name in sorted(p.name for p in out.iterdir() if (p / 'build').is_dir()):
-        cold(out, name, failures)
     tests(out, failures)
     verdict = {'pass': not failures, 'revision': (out / 'revision').read_text().strip(),
                'failures': [{'part': p, 'item': i, 'first': f} for p, i, f in failures]}
