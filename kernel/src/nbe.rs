@@ -2897,10 +2897,9 @@ impl<'a> Engine<'a> {
         Ok(r)
     }
 
-    /// Comparisons and head reductions take a heartbeat (`limits`), and share
-    /// the enclosing argument probe's budget. Exhaustion unwinds to that probe
-    /// before a result is cached; a spent heartbeat budget or a cancellation
-    /// unwinds as it does, and fails every later heartbeat.
+    /// Comparisons and head reductions take a heartbeat, and share the
+    /// enclosing argument probe's budget. Exhaustion unwinds to that probe
+    /// before a result is cached.
     fn charge_probe(&mut self) -> Result<()> {
         self.heartbeat()?;
         if let Some(left) = self.probe {
@@ -2913,15 +2912,11 @@ impl<'a> Engine<'a> {
         Ok(())
     }
 
+    /// A heartbeat (`limits`): once the check's budget is spent or it is
+    /// cancelled, every heartbeat fails, and so does the check.
     #[inline]
     fn heartbeat(&mut self) -> Result<()> {
-        match crate::limits::beat() {
-            None => Ok(()),
-            Some(exception) => {
-                self.aborted = true;
-                Err(Error::Unsupported(crate::error::Diagnostic::resource(exception, "check stopped by its limits")).into())
-            }
-        }
+        crate::limits::beat().map_err(Into::into)
     }
 
     /// One lazy delta step of a definition application `v` in conversion.
@@ -3989,7 +3984,6 @@ impl<'a> Engine<'a> {
             let a = self.s.spine_args[start + idx];
             let pi = match self.ty_pi(ty) {
                 Ok(pi) => pi,
-                Err(error) if self.aborted => return Err(error),
                 Err(_) => {
                     return Err(self.projection_error(s, n, i, "invalid structure projection"));
                 }
@@ -3999,7 +3993,6 @@ impl<'a> Engine<'a> {
         for f in 0..i {
             let pi = match self.ty_pi(ty) {
                 Ok(pi) => pi,
-                Err(error) if self.aborted => return Err(error),
                 Err(_) => {
                     return Err(self.projection_error(s, n, i, "invalid structure projection"));
                 }
@@ -4024,7 +4017,6 @@ impl<'a> Engine<'a> {
         }
         let pi = match self.ty_pi(ty) {
             Ok(pi) => pi,
-            Err(error) if self.aborted => return Err(error),
             Err(_) => {
                 return Err(self.projection_error(s, n, i, "invalid structure projection"));
             }
@@ -6395,7 +6387,7 @@ mod tests {
             identity: None,
         };
         let (_, _, result) =
-            crate::check::check_declaration(t, &env, Store::default(), &decl, Some(val), false);
+            crate::check::check_declaration(t, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::NONE);
         let err = result.unwrap_err();
         assert!(
             !matches!(err, Error::Unsupported(_)),

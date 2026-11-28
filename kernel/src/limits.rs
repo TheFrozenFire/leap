@@ -1,27 +1,40 @@
 //! Lean's limits on a declaration check: the heartbeat budget `addDecl` passes (`Core.getMaxHeartbeats`) and its
 //! cancellation token. As stock's kernel calls `check_system` when it infers a type, takes a weak head step or compares
-//! two terms, the engine takes a heartbeat at each type inference, head reduction step and conversion step, and stops
-//! the check with `deterministicTimeout` once the budget is spent, or `interrupted` once the check is cancelled.
-use crate::error::KernelException;
+//! two terms, the engine takes a heartbeat at each type inference, head reduction step and conversion step. Once the
+//! budget is spent or the check is cancelled, every heartbeat fails, and the check of the declaration fails with
+//! `deterministicTimeout` or `interrupted` whatever the engine made of the failures: a limit only rejects.
+use crate::error::{Diagnostic, Error, KernelException};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 static NEVER: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
-    /// The heartbeats left to the running check on this thread.
+    /// The limits of the declarations this thread declares.
+    static DECLARING: Cell<Limits> = const { Cell::new(Limits::NONE) };
+    /// The heartbeats left to the declaration this thread checks.
     static LEFT: Cell<u64> = const { Cell::new(u64::MAX) };
-    /// The running check's cancellation flag.
-    static CANCEL: Cell<&'static AtomicBool> = Cell::new(&NEVER);
+    /// Its cancellation flag.
+    static CANCEL: Cell<&'static AtomicBool> = const { Cell::new(&NEVER) };
+    /// The limit its check reached.
+    static REACHED: Cell<Option<Exceeded>> = const { Cell::new(None) };
 }
 
-/// Run `f` with a budget of `heartbeats`, none with 0 (as Lean's `maxHeartbeats 0`), cancelled once `cancel` is set
-/// (an async-signal-safe store, so a signal handler can set it). The budget applies to each declaration `f` declares.
+#[derive(Clone, Copy)]
+enum Exceeded { Heartbeats, Cancelled }
+
+/// Declare with a budget of `heartbeats` for each declaration's check, none with 0 (as Lean's `maxHeartbeats 0`),
+/// cancelled once `cancel` is set (an async-signal-safe store, so a signal handler can set it): the checks of the
+/// definitions, theorems, opaque constants and axioms `f` declares, on whichever thread checks them.
 pub fn with_limits<T>(heartbeats: u64, cancel: &'static AtomicBool, f: impl FnOnce() -> T) -> T {
-    Limits { heartbeats: if heartbeats == 0 { u64::MAX } else { heartbeats }, cancel }.apply(f)
+    let limits = Limits { heartbeats: if heartbeats == 0 { u64::MAX } else { heartbeats }, cancel };
+    let saved = DECLARING.replace(limits);
+    let r = f();
+    DECLARING.set(saved);
+    r
 }
 
-/// The limits of a check, for the declarations it hands to other threads.
+/// The limits of a declaration's check.
 #[derive(Clone, Copy)]
 pub(crate) struct Limits {
     heartbeats: u64,
@@ -29,35 +42,54 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
-    /// The running check's on this thread.
-    pub(crate) fn current() -> Self {
-        Limits { heartbeats: LEFT.get(), cancel: CANCEL.get() }
+    pub(crate) const NONE: Self = Limits { heartbeats: u64::MAX, cancel: &NEVER };
+
+    /// Those of the declarations this thread declares now.
+    pub(crate) fn declaring() -> Self {
+        DECLARING.get()
     }
 
-    pub(crate) fn apply<T>(self, f: impl FnOnce() -> T) -> T {
+    /// Check a declaration with `check` within these limits: its verdict, or the limit it reached.
+    pub(crate) fn check<T>(self, check: impl FnOnce() -> crate::check::Result<T>) -> crate::check::Result<T> {
         let left = LEFT.replace(self.heartbeats);
         let flag = CANCEL.replace(self.cancel);
-        let r = f();
+        let reached = REACHED.replace(None);
+        let r = check();
+        let r = match REACHED.replace(reached) {
+            None => r,
+            Some(limit) => Err(exceeded(limit)),
+        };
         LEFT.set(left);
         CANCEL.set(flag);
         r
     }
 }
 
-/// Take a heartbeat: the exception that stops the check, if it is cancelled or its budget is spent.
+fn exceeded(limit: Exceeded) -> Error {
+    let (exception, message) = match limit {
+        Exceeded::Heartbeats => (KernelException::DeterministicTimeout, "deterministic timeout"),
+        Exceeded::Cancelled => (KernelException::Interrupted, "interrupted"),
+    };
+    Error::Unsupported(Diagnostic::resource(exception, message))
+}
+
+/// Take a heartbeat: the error that stops the check, if it is cancelled or its budget is spent.
 #[inline]
-pub(crate) fn beat() -> Option<KernelException> {
-    if CANCEL.get().load(Ordering::Relaxed) {
-        return Some(KernelException::Interrupted);
-    }
-    let left = LEFT.get();
-    if left == 0 {
-        return Some(KernelException::DeterministicTimeout);
-    }
-    if left != u64::MAX {
-        LEFT.set(left - 1);
-    }
-    None
+pub(crate) fn beat() -> Result<(), Error> {
+    let limit = if CANCEL.get().load(Ordering::Relaxed) {
+        Exceeded::Cancelled
+    } else {
+        match LEFT.get() {
+            0 => Exceeded::Heartbeats,
+            u64::MAX => return Ok(()),
+            left => {
+                LEFT.set(left - 1);
+                return Ok(());
+            }
+        }
+    };
+    REACHED.set(Some(limit));
+    Err(exceeded(limit))
 }
 
 #[cfg(test)]
@@ -66,19 +98,6 @@ mod tests {
     use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature};
     use crate::env::Hints;
     use crate::term::Node;
-
-    #[test]
-    fn budget_is_spent_and_restored() {
-        static FLAG: AtomicBool = AtomicBool::new(false);
-        with_limits(2, &FLAG, || {
-            assert!(beat().is_none());
-            assert!(beat().is_none());
-            assert!(matches!(beat(), Some(KernelException::DeterministicTimeout)));
-            with_limits(0, &NEVER, || assert!(beat().is_none()));
-            assert!(matches!(beat(), Some(KernelException::DeterministicTimeout)));
-        });
-        assert!(beat().is_none());
-    }
 
     /// `q : P (Nat.succ (Nat.succ Nat.zero)) := p` for `p : P two`, `two := Nat.succ (Nat.succ Nat.zero)`: a check that
     /// unfolds `two`, within `heartbeats`, cancelled with `cancel` set.

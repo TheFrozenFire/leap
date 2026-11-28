@@ -1043,7 +1043,7 @@ impl Input {
             decl: d.clone(),
             value,
             theorem,
-            limits: crate::limits::Limits::current(),
+            limits: crate::limits::Limits::declaring(),
         });
         self.env.insert(d)?;
         if !self.defer_submit && self.jobs.len() >= BATCH {
@@ -2174,7 +2174,7 @@ fn check_job(
     if let Err(e) = crate::builtins::validate(&mut t, env, &job.decl) {
         return (t, store, Err(e));
     }
-    job.limits.apply(|| crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem))
+    crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem, job.limits)
 }
 
 #[cfg(test)]
