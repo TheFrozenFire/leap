@@ -2454,6 +2454,8 @@ pub fn absorb_learned<C: Core>(e: &mut Elab<C>, learned: &[lean_rt::learned::Lea
 pub fn freeze_import_layers() {
     if let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() {
         env::freeze_import_layers(&mut meta.rt);
+        // The lanes forked next read the primitives' entries rather than writing them into pages they share.
+        meta.rt.resolve_primitives();
     }
 }
 
