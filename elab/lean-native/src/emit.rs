@@ -1931,7 +1931,8 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         // A function the library's other modules call directly is visible to them.
         let exported = sym_name == fname && layout.exported.contains_key(&fname);
         let sym = if exported { direct_symbol(&fname, layout) } else { symbol_of(&sym_name, "") };
-        let linkage = if exported { "hidden" } else { "internal" };
+        // A function only its module calls has no symbol, but in a profiling library, whose symbols name it for perf.
+        let linkage = if exported { "hidden" } else if layout.profile { "internal" } else { "private" };
         let _ = writeln!(out, "define {linkage} tailcc i64 {sym}(ptr %ctx{}{}) nounwind{section} {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
         if layout.profile {
             let _ = writeln!(out, "  %hit = getelementptr i8, ptr @hits, i64 {fi}\n  store i8 1, ptr %hit");
