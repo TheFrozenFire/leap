@@ -120,7 +120,7 @@ pub(super) struct Closure {
 #[derive(Clone, Copy)]
 pub struct ModuleMatcher {
     pub name: Name,
-    key: Option<(Expr, bool)>,
+    pub(in crate::elab) key: Option<(Expr, bool)>,
 }
 
 impl From<Name> for ModuleMatcher {
