@@ -3244,7 +3244,7 @@ unsafe def recordsExportUnsafe (env : Environment)
 
 
 /-- The names of the extensions `newRecords` takes records from. -/
-def recordExtensions : IO (Array Name) := do
+def recordExtensions (isFileBuild : Bool) : IO (Array Name) := do
   let procs := (← Simp.simprocExtensionMapRef.get).toArray
   return (← simpSets).map (·.2.ext.name) ++ procs.map (·.2.ext.name) ++
     #[classExtension.name, instanceExtension.ext.name, customEliminatorExt.ext.name, Ext.extExtension.ext.name,
@@ -3255,8 +3255,9 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, declRangeExt.name, indirectModUseExt.name, extraModUses.name] ++
-      (← grindExtensions).map (·.2.ext.name)
+      Structural.eqnInfoExt.name, declRangeExt.name, indirectModUseExt.name] ++
+      (← grindExtensions).map (·.2.ext.name) ++
+      (if isFileBuild then #[] else #[extraModUses.name])
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
 unsafe def tagStateUnsafe (ext : Name) (env : Environment) : IO NameSet := do
