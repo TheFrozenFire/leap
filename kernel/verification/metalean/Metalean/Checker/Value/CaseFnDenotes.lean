@@ -577,14 +577,18 @@ theorem EnvRep.of_ihEnv {ζ : Sigs} {E : Env ζ} {ℓ n nfieldVars : Nat} {Γ : 
   have h_ms_mins := EnvRep.of_reverse_append (by simp [hls]) (denotes_push_level hls hdls hdl)
     hms hdmsFlat hmins hdminsFlat
   obtain ⟨_, _, hvs_mm, hval_mm⟩ := h_ms_mins
+  simp only [VEnv.values_mk] at hvs_mm hval_mm
   have h_pf := EnvRep.of_reverse_append (by simp [hls]) (denotes_push_level hls hdls hdl)
     hps hdps hfields hdfields
   obtain ⟨_, _, hvs_pf, hval_pf⟩ := h_pf
+  simp only [VEnv.values_mk] at hvs_pf hval_pf
   have hlenTot : (vfields.toList.reverse ++ vps.toList.reverse ++ [vr] ++
       vmins.toList.reverse ++ vms.toList.reverse).length =
       ι.motiveCount + ι.minorCount + 1 + (ι.nparams + nfieldVars) := by
     simp [hms, hmins, hps, hfields]; omega
-  refine .mk (by simp [hls]) (denotes_push_level hls hdls hdl) hlenTot fun idx hidx => ?_
+  refine .mk (by simp [hls]) (fun j => by simpa using denotes_push_level hls hdls hdl j)
+    (by simpa using hlenTot) fun idx hidx => ?_
+  simp only [VEnv.values_mk]
   have hlistEq : vfields.toList.reverse ++ vps.toList.reverse ++ [vr] ++
       vmins.toList.reverse ++ vms.toList.reverse =
       (vfields.toList.reverse ++ vps.toList.reverse) ++
