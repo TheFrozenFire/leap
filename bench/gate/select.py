@@ -177,7 +177,16 @@ def tests_part():
             if not r.get('pass') and test in cost:
                 causes.setdefault(signature(r), set()).add(test)
     roots, chosen, left, built, total = pick(causes, cost, lambda t: frozenset([t]), TESTS_BUDGET)
-    (HERE / 'tests.txt').write_text(''.join(t + '\n' for t in sorted(roots)))
+    # The two shards (run.py build K/2 takes every second test of the list) balanced by cost: the costliest first, each
+    # to the lighter shard, then interleaved.
+    shards, loads = [[], []], [0.0, 0.0]
+    for t in sorted(roots, key=lambda t: -cost.get(t, 0)):
+        k = loads.index(min(loads))
+        shards[k].append(t)
+        loads[k] += cost.get(t, 0)
+    order = [t for pair in zip(*shards) for t in pair] + shards[0][len(shards[1]):] + shards[1][len(shards[0]):]
+    (HERE / 'tests.txt').write_text(''.join(t + '\n' for t in order))
+    print(f'tests: shards {loads[0]:.0f} G and {loads[1]:.0f} G', file=sys.stderr)
     print(f'tests: {len(chosen)}/{len(causes)} causes, {len(roots)} tests, {total:.0f} G', file=sys.stderr)
     return {'causes': len(causes), 'covered': len(chosen), 'chosen': dict(sorted(chosen.items())), 'missed': sorted(left)}
 
