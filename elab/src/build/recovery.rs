@@ -68,8 +68,9 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
     if std::env::var_os("LEAP_BUILD_STRIPE").is_some() {
         return supervise_worker(args, out);
     }
+    // A dependency run's checkpoint store (`LEAP_BUILD_CHECKPOINTS`) is the lanes', however many there are.
     let lanes = lanes::count(args);
-    if lanes > 1 { lanes::run(args, out, lanes) } else { supervise_worker(args, out) }
+    if lanes > 1 || std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_some() { lanes::run(args, out, lanes) } else { supervise_worker(args, out) }
 }
 
 /// Build in a worker process the supervisor restarts after a crash.
@@ -519,10 +520,33 @@ mod lanes {
     pub(super) fn run(args: &[String], out: &Path, lanes: usize) -> i32 {
         let root = out.join("lanes");
         if root.exists() { fs::remove_dir_all(&root).expect("discard earlier lanes"); }
-        let checkpoints = root.join("checkpoints");
-        fs::create_dir_all(&checkpoints).expect("create lane checkpoints");
-        fs::create_dir_all(out.join("artifacts")).expect("create the build's artifact store");
-        std::os::unix::fs::symlink("../../artifacts", checkpoints.join("artifacts")).expect("link the lanes' artifact store");
+        fs::create_dir_all(&root).expect("create the lanes' directory");
+        let checkpoints = match std::env::var_os("LEAP_BUILD_CHECKPOINTS") {
+            // A dependency run's store, which it resumes from: its published modules and their artifacts stay, the
+            // claims and retirements of the lanes that left it go.
+            Some(dir) => {
+                let dir = std::path::PathBuf::from(dir);
+                fs::create_dir_all(dir.join("artifacts")).expect("create the checkpoints' artifact store");
+                for e in fs::read_dir(&dir).expect("the checkpoint store").flatten() {
+                    let name = e.file_name();
+                    let name = name.to_string_lossy();
+                    if name.starts_with("claim-") || name.starts_with("gone-") {
+                        fs::remove_file(e.path()).expect("remove an earlier lane's claim");
+                    }
+                }
+                if !out.join("artifacts").exists() {
+                    std::os::unix::fs::symlink(dir.join("artifacts"), out.join("artifacts")).expect("link the build's artifact store");
+                }
+                dir
+            }
+            None => {
+                let checkpoints = root.join("checkpoints");
+                fs::create_dir_all(&checkpoints).expect("create lane checkpoints");
+                fs::create_dir_all(out.join("artifacts")).expect("create the build's artifact store");
+                std::os::unix::fs::symlink("../../artifacts", checkpoints.join("artifacts")).expect("link the lanes' artifact store");
+                checkpoints
+            }
+        };
         // The lanes elaborate in this process's file-build allocator, set up before any Lean object.
         lean_rt::obj::prepare_file_build_allocator();
         let (inputs, rest) = super::super::Inputs::parse(args);

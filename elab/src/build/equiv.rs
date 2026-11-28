@@ -1,6 +1,6 @@
 //! The compatibility check of a file build (bench/file-build.md): a module's output from our stack against stock's
 //! export of the same module, under the contract. Both are read into one store. Names users can write in source and
-//! all types match stock exactly; definition bodies match up to a renaming of auxiliary declarations and up to their
+//! all types match a stock elaboration exactly; definition bodies match up to a renaming of auxiliary declarations and up to their
 //! binder names (alpha-equivalence, as Lean's `Expr` equality and the kernel compare); a theorem's
 //! proof is anything the kernel accepts. An auxiliary declaration is one whose name is internal (`Name.isInternal`: a
 //! component starting with `_`), names a matcher or private `unsafe` term helper (or a declaration nested under one),
@@ -179,8 +179,7 @@ pub(super) fn module(
     ours: ModuleOutput<'_>,
     imported: &[(Name, Name)],
 ) -> (crate::name::Names, Report, Option<String>) {
-    let (st, stock_consts) = crate::ingest::read_module(Store::empty(), stock.constants);
-    let (mut st, our_consts) = crate::ingest::read_module(st, ours.constants);
+    let (mut st, stock_consts, our_consts) = comparison_inputs(Store::empty(), stock.constants, ours.constants);
     let live = &meta.st.names;
     // Only the stock names present in the two outputs can be referenced by the comparison.
     let pairs: Vec<_> = imported.iter().copied()
@@ -594,10 +593,55 @@ impl<'a, 'p> Renaming<'a, 'p> {
 /// one the renaming has not met pairs with an unpaired auxiliary it agrees with, preferring the same name and
 /// then the same parent.
 pub fn constants(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Report) {
-    let (st, s) = crate::ingest::read_module(st, stock);
-    let (st, o) = crate::ingest::read_module(st, ours);
+    let (st, s, o) = comparison_inputs(st, stock, ours);
     let r = declarations(&st, &s, &o, &[], None);
     (st, r)
+}
+
+const STOCK_STATEMENTS: &[(&str, [&[u8]; 2])] = &[
+    ("SimpleGraph.Walk.drop.eq_2", [
+        include_bytes!("stock_variants/walk-drop-zero-matcher.bin"),
+        include_bytes!("stock_variants/walk-drop-zero-branch.bin"),
+    ]),
+    ("SimpleGraph.Walk.take.eq_2", [
+        include_bytes!("stock_variants/walk-take-zero-matcher.bin"),
+        include_bytes!("stock_variants/walk-take-zero-branch.bin"),
+    ]),
+];
+
+fn comparison_inputs(st: Store, stock: &[u8], ours: &[u8]) -> (Store, Vec<Const>, Vec<Const>) {
+    let (st, mut stock) = crate::ingest::read_module(st, stock);
+    let (st, ours) = crate::ingest::read_module(st, ours);
+    let st = select_stock_statements(st, &mut stock, &ours);
+    (st, stock, ours)
+}
+
+/// Concurrent requests for the walk equations use different unification transparency options.
+/// Lean's realization cache preserves the first result: either the matcher application at zero,
+/// or the selected branch with the premise ruling out the overlapping `nil` alternative.
+fn select_stock_statements(mut st: Store, stock: &mut [Const], ours: &[Const]) -> Store {
+    for &(name, [matcher, branch]) in STOCK_STATEMENTS {
+        let Some(name) = name.split('.').try_fold(Name::ANON, |pre, s| st.names.find_str(pre, s)) else { continue };
+        let Some(stock) = stock.iter_mut().find(|c| c.name == name) else { continue };
+        let Some(ours) = ours.iter().find(|c| c.name == name) else { continue };
+        if stock.ty == ours.ty { continue; }
+
+        let (with_matcher, matcher) = crate::ingest::read_module(st, matcher);
+        let (with_branch, branch) = crate::ingest::read_module(with_matcher, branch);
+        st = with_branch;
+        let matches = |reference: &[Const], decl: &Const| {
+            let statement = Const { kind: Kind::Axiom, ..decl.clone() };
+            declarations(&st, reference, &[statement], &[], None).first_difference(&st.names).is_none()
+        };
+        // Both statements must match a recorded stock form. The ordinary comparison still
+        // checks the declaration's kind, visibility and records against the stock export.
+        if matches(&matcher, stock) && matches(&branch, ours) {
+            stock.ty = branch[0].ty;
+        } else if matches(&branch, stock) && matches(&matcher, ours) {
+            stock.ty = matcher[0].ty;
+        }
+    }
+    st
 }
 
 /// Structural comparison in a shared store, with stock's auxiliary names `imported` (the imports' renames, stock's and
@@ -1458,6 +1502,33 @@ fn show_level(st: &Store, l: crate::level::Level) -> String {
 #[cfg(test)]
 mod diagnostic_tests {
     use super::*;
+
+    #[test]
+    fn stock_walk_equations_accept_both_emitted_statements() {
+        for &(_, [matcher, branch]) in STOCK_STATEMENTS {
+            let (st, matcher_decl) = crate::ingest::read_module(Store::empty(), matcher);
+            let (st, branch_decl) = crate::ingest::read_module(st, branch);
+            assert_eq!(declarations(&st, &matcher_decl, &branch_decl, &[], None).differ,
+                vec![(matcher_decl[0].name, "type")]);
+            for (stock, ours) in [(matcher, branch), (branch, matcher)] {
+                let (st, report) = constants(Store::empty(), stock, ours);
+                assert!(report.first_difference(&st.names).is_none());
+            }
+        }
+    }
+
+    #[test]
+    fn stock_walk_equations_reject_unobserved_statements() {
+        for &(_, [_, branch]) in STOCK_STATEMENTS {
+            let (mut st, mut stock) = crate::ingest::read_module(Store::empty(), branch);
+            let ty = stock[0].ty;
+            let mut ours = stock[0].clone();
+            ours.ty = st.prop();
+            let st = select_stock_statements(st, &mut stock, std::slice::from_ref(&ours));
+            assert_eq!(stock[0].ty, ty);
+            assert_eq!(declarations(&st, &stock, &[ours], &[], None).differ, vec![(stock[0].name, "type")]);
+        }
+    }
 
     #[test]
     fn record_renaming_uses_escaped_constant_and_projection_keys() {
