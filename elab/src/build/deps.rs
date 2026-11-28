@@ -211,6 +211,15 @@ impl DependencySet {
 /// `deps-set OUT BASE SET`: the dependency set SET of the build in OUT and its own dependency set BASE: BASE's modules,
 /// then each module the build made (built or stood in) in build order, with BASE's `head.jsonl`. Every module of the
 /// build has an artifact; one without (a blocked module) fails, naming it.
+/// Whether `dir`, a complete toolchain set, has the programs it ships beside its artifacts (its bin/, the layout
+/// bench/remote/cadical.sh makes and `leapmeta-key.py dir` keys): bin/cadical, which bv_decide runs beside the
+/// runtime's `IO.appPath` (bin/lean). `Err`: what to do about a set without them.
+pub fn toolchain_programs(dir: &Path) -> Result<(), String> {
+    if dir.join("bin/cadical").is_file() { return Ok(()); }
+    Err(format!("{}: the toolchain set has no bin/cadical: refresh it (bench/remote/leap-refresh.sh), or add its programs \
+        with bench/remote/cadical.sh SET PREVIOUS", dir.display()))
+}
+
 pub fn from_build(out: &Path, base: &Path, set: &Path) {
     let base = DependencySet::load(base);
     let rows = std::fs::read_to_string(out.join("status.jsonl")).unwrap_or_else(|e| panic!("{}: {e}", out.join("status.jsonl").display()));
