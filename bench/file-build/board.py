@@ -124,10 +124,12 @@ for p in projects:
         count(('Lean core elaborators on the meta layer (inclusive)', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
     memory_path = f'{out}/{p}/memory.json'
     leap_memory = json.load(open(memory_path)) if os.path.exists(memory_path) else {}
+    # The build's peak memory: its cgroup's anonymous memory and its processes' file-backed and shared PSS at the
+    # instant their sum peaked (memory.json's peakMemory, stock's measured the same way).
+    for name, memory in [('leap', leap_memory), ('stock lake build', stock_memory.get(p, {}))]:
+        if memory.get('peakMemory') is not None:
+            count(('memory (GiB)', f'{name} peak memory'), p, memory['peakMemory'])
     for metric, key in [('PSS', 'peakPss'), ('RSS', 'peakResident')]:
-        for name, memory in [('leap', leap_memory), ('stock lake build', stock_memory.get(p, {}))]:
-            if memory.get(key) is not None:
-                count(('memory (GiB)', f'{name} peak {metric}'), p, memory[key])
         parent, children = ('pss', 'workersPss') if metric == 'PSS' else ('resident', 'workersResident')
         measured = [s['memory'] for s in statuses if s.get('memory', {}).get('growth') is not None
                     and parent in s['memory']['before']]

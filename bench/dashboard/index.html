@@ -323,7 +323,7 @@ function series() {
   const wallOf = (r, k) => { const w = r.source === 'validate' ? r.files[k] && r.files[k].wall && { ours: r.files[k].wall.ours, stock: r.files[k].wall.stock }
     : r.projects[k] && { ours: r.projects[k].oursWall, stock: r.projects[k].stockWall }; return w && w.ours && w.stock ? w.stock / w.ours : null; };
   const wallNote = (r, k) => r.source === 'validate' ? (r.files[k] && r.files[k].wall && r.files[k].wall.machine) || '' : 'daily run';
-  const memOf = (r, k) => r.files[k] && r.files[k].peakPss && r.files[k].stockPeakPss && r.files[k].peakPss / r.files[k].stockPeakPss;
+  const memOf = (r, k) => r.files[k] && r.files[k].peakMemory && r.files[k].stockPeakMemory && r.files[k].peakMemory / r.files[k].stockPeakMemory;
   return { e2e, projects, core, mathlib, span: ratio(DATA.validate, spanOf), wall: ratio(wallRows, wallOf), memory: ratio(DATA.validate, memOf),
     spanOf, wallOf, wallNote, memOf, wallRows };
 }
@@ -483,10 +483,9 @@ function render() {
 
   // Memory.
   const mem = document.getElementById('memory-grid'); mem.replaceChildren();
-  c = card(mem, 'Full-project peak PSS, leap ÷ stock', 'By commit time. Lines show single-round validations. Diamonds show three-round medians.', true);
+  c = card(mem, 'Full-project peak memory, leap ÷ stock', 'By commit time, per validation: the build cgroup\'s anonymous memory and its processes\' file-backed and shared PSS at the instant their sum peaked.', true);
   const memoryGrid = el('div', { class: 'grid' }, c);
-  const pssSeries = [{ key: 'single', name: 'Single-round', color: '--s1' },
-    { key: 'median', name: 'Three-round median', color: '--s2', points: true }];
+  const pssSeries = [{ key: 'single', name: 'Single-round', color: '--s1' }];
   const pssNote = (ours, stock) => `leap ${fmt(ours, 2)} GiB, stock lake build ${fmt(stock, 2)} GiB`;
   for (const { key, name } of PS) {
     const panel = card(memoryGrid, name);
@@ -496,29 +495,13 @@ function render() {
       if (!v) continue;
       const f = r.files[key];
       rows.push({ ...at({ ...r, time: r.commitTime || r.time }), values: { single: v },
-        note: { single: pssNote(f.peakPss, f.stockPeakPss) } });
+        note: { single: pssNote(f.peakMemory, f.stockPeakMemory) } });
     }
-    for (const r of DATA['memory-three-round'] || []) {
-      if (r.project !== key) continue;
-      const point = at(r);
-      let row = rows.find(p => p.t === point.t && p.label === point.label);
-      if (!row) {
-        row = { ...point, values: {}, note: {} };
-        rows.push(row);
-      }
-      row.values.median = r.ours / r.stock;
-      row.note.median = pssNote(r.ours, r.stock);
-      row.detail = `${r.note}\nMeasured ${r.measured}\n${r.machine}`;
-    }
-    lineChart(panel, rows, pssSeries, { ...ratio, label: `${name} single-round and three-round peak PSS` });
+    lineChart(panel, rows, pssSeries, { ...ratio, label: `${name} peak memory` });
   }
-  c = card(mem, 'Landing guard closures, leap ÷ stock', 'Peak PSS of the build of each project\'s guard modules with their imports, leap\'s over stock\'s; lower is leaner.');
-  const gm = (r, k, f) => r.guards[k] && r.guards[k][`peak${f}`] && r.guards[k][`stockPeak${f}`] ? r.guards[k][`peak${f}`] / r.guards[k][`stockPeak${f}`] : null;
-  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key, 'Pss')])) })), PS, ratio);
-  more(mem, 'Anonymous memory', anon => {
-  const c = card(anon, 'Peak anonymous memory, leap ÷ stock', 'The build cgroup\'s anonymous memory (file-backed pages such as mapped .olean files excluded), for the landing guard closures.');
-  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key, 'Cgroup')])) })), PS, ratio);
-  });
+  c = card(mem, 'Landing guard closures, leap ÷ stock', 'Peak memory (the build cgroup\'s anonymous memory and its processes\' file-backed and shared PSS at the instant their sum peaked) of the build of each project\'s guard modules with their imports, leap\'s over stock\'s; lower is leaner.');
+  const gm = (r, k) => r.guards[k] && r.guards[k].peakMemory && r.guards[k].stockPeakMemory ? r.guards[k].peakMemory / r.guards[k].stockPeakMemory : null;
+  lineChart(c, DATA.validate.map(r => ({ ...at(r), values: Object.fromEntries(PS.map(s => [s.key, gm(r, s.key)])) })), PS, ratio);
 
   // Kernel: the proof of leap-kernel (the kernel-proof branch, one point per commit it pointed at) and its speed.
   const kg = document.getElementById('kernel-grid'); kg.replaceChildren();
