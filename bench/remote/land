@@ -1,9 +1,9 @@
 #!/usr/bin/env bash
 # REMOTE_VM=VM land: land this checkout's HEAD on origin/main, building and testing on VM, the caller's own Boat VM.
-# Merges origin/main into it, runs the compatibility guard on VM (guards.sh: the merged tree's build, then at once the
-# projects' guard modules' builds and the Lean-test sample), and pushes HEAD to main. What needs building once per main
-# head (the full suites: Lean core's modules, the elaborator's unit tests, the sample's results on main) comes from the
-# central lanes, validation of each main head above all, not from a landing: validation runs the fixture suite
+# Merges origin/main into it, runs the CI on the merge (bench/gate/gate.sh, on the gate VMs: the Mathlib shards, Lean
+# core slice and Lean tests chosen from the failure history, nothing of which may fail), and pushes HEAD to main. What
+# needs building once per main head (the full suites: all of Mathlib and Lean core, every Lean test, the elaborator's
+# unit tests) comes from the central lanes, the nightly and validation of each main head, not from a landing: validation runs the fixture suite
 # (elab/tests/checkpoints.rs) and the unit tests on each validated head. If main moves, merges again and repeats the
 # compile check when the new commits change source or build files. Speed and memory are not landing checks: validation
 # measures each batch of landings, and its bisector names the commit behind a regression.
