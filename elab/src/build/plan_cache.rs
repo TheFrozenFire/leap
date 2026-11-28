@@ -75,10 +75,15 @@ fn kind(m: std::io::Result<std::fs::Metadata>) -> Kind {
 }
 
 /// Whether the process `s` is a query of Git's that reads a repository and changes nothing: what the resolver runs
-/// to compare a dependency's checkout with the manifest.
+/// to compare a dependency's checkout with the manifest (Lake's `GitRepo`: its revision, its remote and whether its
+/// working tree differs from it).
 fn is_query(s: &Spawn) -> bool {
     let args: Vec<&str> = s.args.iter().map(String::as_str).collect();
-    s.cmd == "git" && matches!(args.as_slice(), ["rev-parse", ..] | ["remote", "get-url", ..])
+    s.cmd == "git" && match args.as_slice() {
+        ["rev-parse", ..] | ["remote", "get-url", ..] => true,
+        ["diff", "--exit-code", rest @ ..] => !rest.iter().any(|a| a.starts_with("--output")),
+        _ => false,
+    }
 }
 
 /// Query `s` run again as the resolver ran it: its exit status and the hash of its output.
@@ -246,6 +251,19 @@ mod tests {
         }
         o.spawned.push(Spawn { cmd: "git".into(), args: vec!["fetch".into()], cwd: d.to_owned(), env: Vec::new(), inherit_env: true });
         assert!(snapshot(&o, &p).is_none(), "a run that starts a process other than a query");
+    }
+
+    /// The processes Lake starts to compare a dependency's checkout with the manifest are queries; others are not.
+    #[test]
+    fn lakes_git_queries() {
+        let git = |args: &[&str]| Spawn { cmd: "git".into(), args: args.iter().map(|a| a.to_string()).collect(), cwd: "/".into(),
+            env: Vec::new(), inherit_env: true };
+        for args in [&["rev-parse", "--verify", "--end-of-options", "HEAD"][..], &["remote", "get-url", "origin"], &["diff", "--exit-code", "HEAD"]] {
+            assert!(is_query(&git(args)), "{args:?}");
+        }
+        for args in [&["diff", "--exit-code", "--output=x", "HEAD"][..], &["fetch"], &["checkout", "--detach", "HEAD"], &["clone", "a", "b"]] {
+            assert!(!is_query(&git(args)), "{args:?}");
+        }
     }
 
     #[test]
