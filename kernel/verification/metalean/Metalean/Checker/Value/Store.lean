@@ -826,45 +826,45 @@ def EvalPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (e : KExpr) (ρ : VEnv) (v : V
 /-- Postcondition of `whnfM`: every represented, typable input reduces to a representative
 equal to it at every supplied typing. -/
 def WhnfPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (vctx : VCtx) (v w : Val) : Prop :=
-  ∀ {Γ : Ctx ζ ℓ 0 vctx.size} {e : Expr ζ ℓ vctx.size},
+  ∀ {n : Nat} {Γ : Ctx ζ ℓ 0 n} {e : Expr ζ ℓ n},
     E[Γ] ⊢ ok → VCtxRep E Γ vctx → Val.Rep E Γ v e → (∃ T, E[Γ] ⊢ e : T) →
-    ∃ r : Expr ζ ℓ vctx.size, Val.Rep E Γ w r ∧
+    ∃ r : Expr ζ ℓ n, Val.Rep E Γ w r ∧
       ∀ T, E[Γ] ⊢ e : T → E[Γ] ⊢ e ≡ r : T
 
 /-- Postcondition of `inferValM`: conditional infer-only on a represented typed value. -/
 def InferValPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (vctx : VCtx) (v vt : Val) : Prop :=
-  ∀ {Γ : Ctx ζ ℓ 0 vctx.size} {e T : Expr ζ ℓ vctx.size},
+  ∀ {n : Nat} {Γ : Ctx ζ ℓ 0 n} {e T : Expr ζ ℓ n},
     E[Γ] ⊢ ok → VCtxRep E Γ vctx → Val.Rep E Γ v e → E[Γ] ⊢ e : T →
-    ∃ T' : Expr ζ ℓ vctx.size, Val.Rep E Γ vt T' ∧ E[Γ] ⊢ e : T'
+    ∃ T' : Expr ζ ℓ n, Val.Rep E Γ vt T' ∧ E[Γ] ⊢ e : T'
 
 /-- Postcondition of `inferOnlyM`: conditional infer-only on a denoted typed expression. -/
 def InferOnlyPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (vctx : VCtx) (e : KExpr) (ρ : VEnv) (vt : Val) : Prop :=
-  ∀ {ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 vctx.size} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k vctx.size}
-    {e' : Expr ζ ℓ₀ k} {T : Expr ζ ℓ vctx.size},
+  ∀ {n ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 n} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k n}
+    {e' : Expr ζ ℓ₀ k} {T : Expr ζ ℓ n},
     E[Γ] ⊢ ok → VCtxRep E Γ vctx → KExpr.Denotes E ℓ₀ k e e' → EnvRep E Γ ρ ls σ →
     E[Γ] ⊢ (e'{fun j => (⟦ls j⟧ : Level ℓ)}).subst σ : T →
-    ∃ T' : Expr ζ ℓ vctx.size, Val.Rep E Γ vt T' ∧ E[Γ] ⊢ (e'{fun j => (⟦ls j⟧ : Level ℓ)}).subst σ : T'
+    ∃ T' : Expr ζ ℓ n, Val.Rep E Γ vt T' ∧ E[Γ] ⊢ (e'{fun j => (⟦ls j⟧ : Level ℓ)}).subst σ : T'
 
 /-- Postcondition of `inferM`: full inference certifying denotation and typing of raw `KExpr`
 at the current universe scope (`ℓ₀ = ℓ`, `ls = param`) with a variable-surjective substitution. -/
 def InferPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (vctx : VCtx) (e : KExpr) (ρ : VEnv) (vt : Val) : Prop :=
-  ∀ {ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 vctx.size} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k vctx.size},
+  ∀ {n ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 n} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k n},
     E[Γ] ⊢ ok → VCtxRep E Γ vctx → EnvRep E Γ ρ ls σ → EnvTyped E Γ σ →
     (hℓ : ℓ₀ = ℓ) → (∀ j : Fin ℓ₀, (⟦ls j⟧ : Level ℓ) = Level.param (j.cast hℓ)) →
-    (∃ τ : Ren vctx.size k, ∀ j : Var vctx.size, σ (τ j) = .var j) →
-    ∃ (e' : Expr ζ ℓ₀ k) (T' : Expr ζ ℓ vctx.size),
+    (∃ τ : Ren n k, ∀ j : Var n, σ (τ j) = .var j) →
+    ∃ (e' : Expr ζ ℓ₀ k) (T' : Expr ζ ℓ n),
       KExpr.Denotes E ℓ₀ k e e' ∧ Val.Rep E Γ vt T' ∧
       E[Γ] ⊢ (e'{fun j => (⟦ls j⟧ : Level ℓ)}).subst σ : T'
 
 /-- Postcondition of `convM` (strong `DefEqSpec`): separately typed representatives are equal at `T₁`. -/
 def ConvPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (vctx : VCtx) (v₁ v₂ : Val) : Prop :=
-  ∀ {Γ : Ctx ζ ℓ 0 vctx.size} {e₁ e₂ T₁ T₂ : Expr ζ ℓ vctx.size},
+  ∀ {n : Nat} {Γ : Ctx ζ ℓ 0 n} {e₁ e₂ T₁ T₂ : Expr ζ ℓ n},
     E[Γ] ⊢ ok → VCtxRep E Γ vctx → Val.Rep E Γ v₁ e₁ → Val.Rep E Γ v₂ e₂ →
     E[Γ] ⊢ e₁ : T₁ → E[Γ] ⊢ e₂ : T₂ → E[Γ] ⊢ e₁ ≡ e₂ : T₁
 
 theorem ConvPost.symm {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx} {v₁ v₂ : Val}
     (hE : EnvWF E) (h : ConvPost E ℓ vctx v₁ v₂) : ConvPost E ℓ vctx v₂ v₁ := by
-  intro Γ e₂ e₁ T₂ T₁ hΓ hctx hr₂ hr₁ ht₂ ht₁
+  intro n Γ e₂ e₁ T₂ T₁ hΓ hctx hr₂ hr₁ ht₂ ht₁
   exact Defeq.retype hE hΓ (h hΓ hctx hr₁ hr₂ ht₁ ht₂).symm ht₂
 
 /-- Semantic store invariant: every cached entry in all six maps satisfies its operation postcondition. -/

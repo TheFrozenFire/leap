@@ -127,10 +127,25 @@ private theorem auxMinorOffset_eq_prefixSum (ι : IndSig) :
   | k + 1 => by
     simp [IndSig.auxMinorOffset, finPrefixSum, auxMinorOffset_eq_prefixSum ι k]; omega
 
-private theorem minorCount_eq_finSum (ι : IndSig) :
+theorem minorCount_eq_finSum (ι : IndSig) :
     ι.minorCount = Fin.sum ι.nctors + Fin.sum ι.auxNctors := by
   change ι.auxMinorOffset ι.nnested = _
   rw [auxMinorOffset_eq_prefixSum, finPrefixSum_eq_sum]
+
+theorem recrBinder_case_resolve_val (ι : IndSig) (s t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
+    (IndSig.RecrBinder.case (s := s) t c).resolve.val =
+      ι.nparams + ι.motiveCount + ι.minorIdx t c := by
+  cases t with
+  | inl t =>
+    simp only [IndSig.RecrBinder.resolve, IndSig.motivesEnd, IndSig.motiveCount,
+      IndSig.minorIdx, Fin.val_castSucc, Fin.val_castAdd, Fin.val_natAdd,
+      encodeSigma_val, primaryMinorOffset_eq_prefixSum]
+    omega
+  | inr a =>
+    simp only [IndSig.RecrBinder.resolve, IndSig.motivesEnd, IndSig.motiveCount,
+      IndSig.minorIdx, Fin.val_castSucc, Fin.val_castAdd, Fin.val_natAdd,
+      encodeSigma_val, auxMinorOffset_eq_prefixSum]
+    omega
 
 private theorem pi_wkClosed_apps_aux {ζ : Sigs} {E : Env ζ} {ℓ n k : Nat} {Γ : Ctx ζ ℓ 0 n}
     (Δ : Ctx ζ ℓ 0 (0 + k)) (ret : Expr ζ ℓ (0 + k))
