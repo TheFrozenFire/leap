@@ -58,7 +58,7 @@ def of_missing(item):
     return (kind == 'term' and 'term' in missing) or (kind == 'verification' and f'verification-{project}' in missing) or \
         (kind in ('built', 'compatible') and f'files-{project}' in missing) or \
         (kind in ('rc-check', 'rc-check-interp', 'heap-check', 'interp', 'leap-build') and kind in missing) or \
-        (kind == 'fixture' and 'fixtures' in missing)
+        (kind == 'fixture' and 'fixtures' in missing) or (kind == 'selfhost' and 'selfhost' in missing)
 sys.dont_write_bytecode = True
 sys.path.insert(0, f'{repo}/bench')
 from passes import passes
