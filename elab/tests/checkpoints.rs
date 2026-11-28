@@ -366,6 +366,12 @@ fn frozen_info_trees_keep_their_contexts_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
 }
 
+/// A postponed term keeps its info hole for the tactics and variable uses recorded when it resumes.
+#[test]
+fn postponed_term_keeps_its_info_hole() {
+    check_project(&[("CompPoly", include_str!("fixtures/postponed_term_info_hole.lean"))]);
+}
+
 /// AutoTry runs with the metavariable context kept by a native unsolved-goals message.
 #[test]
 fn auto_try_message_goal() {
