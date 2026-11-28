@@ -192,18 +192,23 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
 
 impl Stripe {
     /// Install published module `k` from its checkpoint `row` into `held`, restoring it from its artifact when it is built
-    /// or stood in and `held` has every module of the build it imports: false when it is not installed, which leaves it
-    /// to its importers' lanes to build again.
-    pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> bool {
+    /// or stood in and `held` has every module of the build it imports.
+    pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> Install {
         let m = &layout.names[k];
         assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
         let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
-        if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) || !self.restore(cx, k, m, row) { return false; }
+        if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) { return Install::Left; }
+        if !self.restore(cx, k, m, row) { return Install::Stale; }
         held.present[k] = true;
         held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true;
         if let Some(reference) = &mut cx.reference { reference.drop_module(m, layout.stock[k]); }
         cx.e.reset();
-        true
+        Install::Installed
+    }
+
+    /// Withdraw module `k`'s checkpoint, which is not this build's, so that a lane builds and publishes it again.
+    fn unpublish(&self, k: usize) {
+        fs::remove_dir_all(self.dir.join(k.to_string())).expect("withdraw a stale checkpoint");
     }
 
     pub(super) fn report_restores(&self) {
@@ -216,6 +221,17 @@ impl Stripe {
     pub(super) fn publish(&self, k: usize, row: &Value) { publish(&self.dir, k, row) }
 
     pub(super) fn index(&self) -> usize { self.index }
+}
+
+/// What [`Stripe::install`] made of a published module.
+#[derive(PartialEq)]
+pub(super) enum Install {
+    Installed,
+    /// Not installed: it has no artifact (it failed), or an import of the build is not held; its importers build it again.
+    Left,
+    /// Its artifact is not the one this build makes of it (its header or manifest is another build's): its checkpoint is
+    /// a stale one, left by a build of other inputs.
+    Stale,
 }
 
 /// The modules of a build a process holds, by build index: whether each is in its environment (ours or its stand-in), and
@@ -238,7 +254,9 @@ pub(super) struct Zygote<'a> {
     stripe: Stripe,
     lane: Lane,
     held: &'a mut Held,
-    /// The published modules it installed or found it cannot install, which a lane then builds again.
+    /// The published modules it installed or found it cannot install, which a lane then builds again. A published
+    /// module whose imports are all held but whose artifact is another build's is withdrawn instead (unpublished, not
+    /// settled), so that one lane builds it again for all; one with an import still unsettled waits for it.
     settled: Vec<bool>,
     /// Its restores, units of the build's trace (`zygote.jsonl` of the lanes' root).
     trace: fs::File,
@@ -252,6 +270,7 @@ impl<'a> Zygote<'a> {
     pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,
                       held: &'a mut Held) -> Self {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
+        withdraw_stale(&stripe, cx, layout, selected);
         let (_, lane) = stripe.plan(layout, selected, &held.present);
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
         Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace, kernels: 0, learned: Default::default() }
@@ -269,9 +288,17 @@ impl<'a> Zygote<'a> {
         let mut installed = false;
         for k in self.layout.deps..n {
             if !needed[k] || self.settled[k] || !self.lane.is_published(&self.stripe, k) { continue; }
+            // An import still to be built decides whether this module's checkpoint is this build's once it is.
+            if self.lane.imports[k].iter().any(|&j| !self.settled[j]) { continue; }
             let row = self.stripe.load(k, false).expect("a published module's checkpoint");
             let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-            if self.stripe.install(self.cx, self.layout, k, &row, self.held) {
+            let install = self.stripe.install(self.cx, self.layout, k, &row, self.held);
+            if install == Install::Stale {
+                self.stripe.unpublish(k);
+                self.lane.withdraw(k);
+                continue;
+            }
+            if install == Install::Installed {
                 let m = &self.layout.names[k];
                 let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
                     "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
@@ -343,6 +370,44 @@ impl<'a> Zygote<'a> {
     pub(super) fn watch(&self) -> std::os::fd::RawFd { std::os::fd::AsRawFd::as_raw_fd(&self.lane.watch.0) }
 
     pub(super) fn drain(&self) { self.lane.watch.drain() }
+}
+
+/// Withdraw the checkpoints of the store that are not this build's, before any lane starts, so that the lanes build those
+/// modules again, each once, and the build reports no result of other inputs: a checkpoint whose artifact is missing, or
+/// whose header or manifest is not the one this build makes of the module given the artifacts of its imports' checkpoints,
+/// or that imports a module withdrawn. A checkpoint without an artifact (a module that failed) stays; so does one whose
+/// closure holds one, which nothing here can judge.
+fn withdraw_stale(stripe: &Stripe, cx: &Cx, layout: &Layout, selected: &[bool]) {
+    let n = layout.names.len();
+    let mut valid: Vec<Option<(crate::artifact::Hash, bool)>> = vec![None; n];
+    let mut withdrawn = vec![false; n];
+    let mut count = 0;
+    for k in layout.deps..n {
+        if !selected[k] || !stripe.published(k) { continue; }
+        let row = stripe.load(k, false).expect("a published module's checkpoint");
+        let Some(hex) = row["artifact"].as_str() else { continue };
+        let hash = crate::artifact::of_hex(hex).expect("an artifact hash");
+        let manifest = cx.artifacts.manifest_of(k, |j| valid[j]);
+        let current = match (&manifest, Artifact::open(&cx.artifacts.dir, &hash)) {
+            (Err(j), _) if withdrawn[*j] => None,
+            (_, Err(_)) => None,
+            (manifest, Ok(artifact)) => {
+                let origin = artifact.header.origin;
+                let ours = artifact.verify().is_ok() && artifact.header == cx.artifacts.header(k, origin)
+                    && manifest.as_ref().map_or(true, |m| artifact.manifest().is_ok_and(|a| a == *m));
+                ours.then_some((hash, origin == crate::artifact::Origin::StandIn))
+            }
+        };
+        match current {
+            Some(artifact) => valid[k] = Some(artifact),
+            None => {
+                stripe.unpublish(k);
+                withdrawn[k] = true;
+                count += 1;
+            }
+        }
+    }
+    if count > 0 { eprintln!("withdrew {count} checkpoints of another build's modules"); }
 }
 
 /// Whether the build starts another module with `running` modules in flight: with [`ADMISSION_MARGIN`] of memory
@@ -583,6 +648,12 @@ impl Lane {
         let since = *self.starved.get_or_insert_with(std::time::Instant::now);
         let first = (0..stripe.count).find(|&i| !self.gone[i]);
         if first != Some(stripe.index) && since.elapsed() >= RETIRE_AFTER { Admission::Retire } else { Admission::Wait }
+    }
+
+    /// Module `k`'s checkpoint was withdrawn: it is unpublished and unclaimed again.
+    fn withdraw(&mut self, k: usize) {
+        self.published[k] = false;
+        self.claimed[k] = false;
     }
 
     fn is_published(&mut self, stripe: &Stripe, k: usize) -> bool {
