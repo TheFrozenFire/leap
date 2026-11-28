@@ -9,6 +9,7 @@ public import Metalean.Checker.Value.CaseFnDenotes
 import Metalean.Syntax.Structure.Projection
 import Metalean.Typing.Inversion
 import Metalean.Typing.Env
+import Metalean.Typing.Quot
 import Metalean.Typing.Structure
 import Metalean.Typing.Substitution
 import Metalean.Typing.Telescope
@@ -4752,6 +4753,7 @@ private theorem envRep_init_params {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ m : Na
   exact hrps ⟨m - 1 - idx, by omega⟩
 
 set_option maxHeartbeats 800000 in
+-- Large case split across all KExpr term formers (ind, ctor, recr, quot*) in infer_step.
 private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (ih : FuelSound kE E ℓ fuel) :
     ∀ {n ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 n} {e : KExpr}
@@ -5815,6 +5817,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                 have hrelSub : ((Quot.relType (ℓ := 1) (.var ⟨0, Nat.zero_lt_one⟩)).instL fun j => ⟦(fun _ => rl.inst ls) j⟧).subst (fun _ => rα) =
                     Quot.relType rα := by
                   simp [Quot.relType, Expr.instL, Expr.subst]
+                  exact ⟨Subst.lift_castSucc (fun _ => rα) ⟨0, Nat.zero_lt_one⟩, rfl⟩
                 have hRelEq := hdefRel _ (hrelSub.symm ▸ hrelCongr.right)
                 have ⟨_, hTrSort⟩ := hrTy.regular
                 have hrConv := ih.conv hΓ htrRep hrRel hTrSort hRelEq.right hcr
@@ -5881,6 +5884,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                   have hrelSub : ((Quot.relType (ℓ := 1) (.var ⟨0, Nat.zero_lt_one⟩)).instL fun j => ⟦(fun _ => rl.inst ls) j⟧).subst (fun _ => rα) =
                       Quot.relType rα := by
                     simp [Quot.relType, Expr.instL, Expr.subst]
+                    exact ⟨Subst.lift_castSucc (fun _ => rα) ⟨0, Nat.zero_lt_one⟩, rfl⟩
                   have hRelEq := hdefRel _ (hrelSub.symm ▸ hrelCongr.right)
                   have ⟨_, hTrSort⟩ := hrTy.regular
                   have hrTy' : E[Γ] ⊢ (r'.instL fun j => ⟦ls j⟧).subst σ : Quot.relType ((α'.instL fun j => ⟦ls j⟧).subst σ) :=
@@ -5981,7 +5985,9 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                         .forallEDF hαEq (.forallEDF (hαEq.wk _) .sortDF (.snocConv (hαEq.wk _) .sortDF))
                           (.snocConv hαEq (.forallEDF (hαEq.wk _) .sortDF (.snocConv (hαEq.wk _) .sortDF)))
                       have hrelSub : ((Quot.relType (ℓ := 1) (.var ⟨0, Nat.zero_lt_one⟩)).instL fun j => ⟦(fun _ => rl₁.inst ls) j⟧).subst (fun _ => rα) =
-                          Quot.relType rα := by simp [Quot.relType, Expr.instL, Expr.subst]
+                          Quot.relType rα := by
+                        simp [Quot.relType, Expr.instL, Expr.subst]
+                        exact ⟨Subst.lift_castSucc (fun _ => rα) ⟨0, Nat.zero_lt_one⟩, rfl⟩
                       have hRelEq := hdefRel _ (hrelSub.symm ▸ hrelCongr.right)
                       have hrTy' : E[Γ] ⊢ (r'.instL fun j => ⟦ls j⟧).subst σ : Quot.relType ((α'.instL fun j => ⟦ls j⟧).subst σ) :=
                         ((TypeEq.ofDefEq (ih.conv hΓ htrRep hrRel hrTy.regular.choose_spec hRelEq.right hcr)).trans
@@ -6004,7 +6010,9 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                           .forallE rα rβ.wk : .sort (Level.imax ⟦rl₁.inst ls⟧ ⟦rl₂.inst ls⟧) :=
                         .forallEDF hαEq (hβEq.wk _) (.snocConv hαEq (hβEq.wk _))
                       have harrSub : ((.forallE (.var ⟨0, by omega⟩) (.var ⟨1, by omega⟩) : Expr ζ 0 2).instL fun j => ⟦Fin.elim0 j⟧).subst ![rα, rβ] =
-                          .forallE rα rβ.wk := by simp [Expr.instL, Expr.subst]
+                          .forallE rα rβ.wk := by
+                        simp [Expr.instL, Expr.subst]
+                        exact Subst.lift_castSucc ![rα, rβ] ⟨1, by omega⟩
                       have hArrEq := hdefArr _ (harrSub.symm ▸ harrCongr.right)
                       have hfTy' : E[Γ] ⊢ (f'.instL fun j => ⟦ls j⟧).subst σ :
                           .forallE ((α'.instL fun j => ⟦ls j⟧).subst σ) (((β'.instL fun j => ⟦ls j⟧).subst σ).wk) :=
@@ -6027,71 +6035,21 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                             fun j => ⟦(![rl₁.inst ls, rl₂.inst ls] : Fin 2 → RawLevel ℓ) j⟧).subst ![αx, rx, βx, fx] =
                           Quot.compatType (E.get η).eqHead ⟦rl₂.inst ls⟧ αx rx βx fx := by
                         intro αx rx βx fx
-                        unfold Quot.compatType Quot.eqApp
-                        simp only [Expr.instL, Expr.subst, Level.inst_param, InstLevel.inst_tuple,
-                          Expr.wk_wk, Expr.wk, Expr.wkFrom, Matrix.cons_val_zero, Matrix.cons_val_one]
-                        congr 1; · rfl
-                        congr 1; · rfl
-                        congr 1
-                        · simp [Subst.lift, Expr.wk]
-                        · congr 1
-                          · funext j; match j with | ⟨0, _⟩ => rfl
-                          · funext p; match p with
-                            | ⟨0, _⟩ => simp [Subst.lift, Expr.wk]
-                            | ⟨1, _⟩ => simp [Subst.lift, Expr.wk]
-                          · funext i; match i with | ⟨0, _⟩ => simp [Subst.lift, Expr.wk]
+                        simp [Quot.compatType, Quot.eqApp, Expr.appList, Expr.instL, Expr.subst, Subst.lift, Expr.wk]
+                        refine ⟨?_, ?_, ?_⟩
+                        · funext a; match a with | ⟨0, _⟩ => rfl
+                        · funext p; match p with
+                          | ⟨0, _⟩ => simp [Subst.lift, Expr.wk]
+                          | ⟨1, _⟩ => simp [Subst.lift, Expr.wk]; omega
+                        · funext i; match i with | ⟨0, _⟩ => rfl
                       -- Well-typedness of `Quot.compatType` at `(α', r', β', f')` and transport to `(rα, rr, rβ, rf)`
-                      have hcompatTy : E[Γ] ⊢ Quot.compatType (E.get η).eqHead ⟦rl₂.inst ls⟧
-                          ((α'.instL fun j => ⟦ls j⟧).subst σ) ((r'.instL fun j => ⟦ls j⟧).subst σ)
-                          ((β'.instL fun j => ⟦ls j⟧).subst σ) ((f'.instL fun j => ⟦ls j⟧).subst σ) : .prop := by
-                        have hEqB := hE.eqBlock η
-                        have hΓ1 : E[Γ.snoc _] ⊢ ok := hΓ.snoc ⟨_, hαSort⟩
-                        have hΓ2 : E[(Γ.snoc _).snoc (Expr.wk _)] ⊢ ok := hΓ1.snoc ⟨_, hαSort.wk _⟩
-                        have ha1 : E[(Γ.snoc _).snoc (Expr.wk _)] ⊢ .var ⟨n, by omega⟩ : (Expr.wk _).wk := by
-                          simpa [Ctx.get_snoc] using hΓ2.var ⟨n, by omega⟩
-                        have ha2 : E[(Γ.snoc _).snoc (Expr.wk _)] ⊢ .var (Fin.last (n + 1)) : (Expr.wk _).wk := by
-                          simpa [Ctx.get_last] using hΓ2.var (Fin.last (n + 1))
-                        have hr2 := (hrTy'.wk _).wk _
-                        have hrap1 := Defeq.appDF ((hαSort.wk _).wk _) (.forallEDF (((hαSort.wk _).wk _).wk _) .sortDF (.snocConv (((hαSort.wk _).wk _).wk _) .sortDF))
-                          hr2 ha1 (by simp; exact .forallEDF ((hαSort.wk _).wk _) .sortDF (.snocConv ((hαSort.wk _).wk _) .sortDF))
-                        have hrap2 : E[(Γ.snoc _).snoc (Expr.wk _)] ⊢ .app (.app (((r'.instL fun j => ⟦ls j⟧).subst σ).wk.wk) (.var ⟨n, by omega⟩)) (.var (Fin.last (n + 1))) : .prop :=
-                          Defeq.appDF ((hαSort.wk _).wk _) .sortDF (by simpa using hrap1) ha2 .sortDF
-                        have hΓ3 : E[((Γ.snoc _).snoc (Expr.wk _)).snoc _] ⊢ ok := hΓ2.snoc ⟨_, hrap2⟩
-                        have hβ3 := ((hβSort.wk _).wk _).wk _
-                        have hf3 := ((hfTy'.wk _).wk _).wk _
-                        have hfa1 : E[_] ⊢ .app (((f'.instL fun j => ⟦ls j⟧).subst σ).wk.wk.wk) (.var ⟨n, by omega⟩) : ((β'.instL fun j => ⟦ls j⟧).subst σ).wk.wk.wk := by
-                          have hv1 : E[_] ⊢ .var ⟨n, by omega⟩ : (((α'.instL fun j => ⟦ls j⟧).subst σ).wk.wk).wk := by
-                            simpa [Ctx.get_snoc] using hΓ3.var ⟨n, by omega⟩
-                          simpa [Expr.wk_inst] using Defeq.appDF (((hαSort.wk _).wk _).wk _) (hβ3.wk _) hf3 hv1 (by simpa [Expr.wk_inst] using hβ3)
-                        have hfa2 : E[_] ⊢ .app (((f'.instL fun j => ⟦ls j⟧).subst σ).wk.wk.wk) (.var ⟨n + 1, by omega⟩) : ((β'.instL fun j => ⟦ls j⟧).subst σ).wk.wk.wk := by
-                          have hv2 : E[_] ⊢ .var ⟨n + 1, by omega⟩ : (((α'.instL fun j => ⟦ls j⟧).subst σ).wk.wk).wk := by
-                            simpa [Ctx.get_snoc] using hΓ3.var ⟨n + 1, by omega⟩
-                          simpa [Expr.wk_inst] using Defeq.appDF (((hαSort.wk _).wk _).wk _) (hβ3.wk _) hf3 hv2 (by simpa [Expr.wk_inst] using hβ3)
-                        have heqTy : E[_] ⊢ Quot.eqApp (E.get η).eqHead ⟦rl₂.inst ls⟧
-                            (((β'.instL fun j => ⟦ls j⟧).subst σ).wk.wk.wk)
-                            (.app (((f'.instL fun j => ⟦ls j⟧).subst σ).wk.wk.wk) (.var ⟨n, by omega⟩))
-                            (.app (((f'.instL fun j => ⟦ls j⟧).subst σ).wk.wk.wk) (.var ⟨n + 1, by omega⟩)) : .prop := by
-                          have h1 := Defeq.indDF (η := (E.get η).eqHead) (s := ⟨0, by decide⟩) (ls := ![⟦rl₂.inst ls⟧])
-                            (ps₁ := ![((β'.instL fun j => ⟦ls j⟧).subst σ).wk.wk.wk, .app (((f'.instL fun j => ⟦ls j⟧).subst σ).wk.wk.wk) (.var ⟨n, by omega⟩)])
-                            (is₁ := ![.app (((f'.instL fun j => ⟦ls j⟧).subst σ).wk.wk.wk) (.var ⟨n + 1, by omega⟩)])
-                            (fun p => by
-                              rw [Inductive.paramType, hEqB]
-                              match p with
-                              | ⟨0, _⟩ => simpa [Eq.block, Eq.params] using hβ3
-                              | ⟨1, _⟩ => simpa [Eq.block, Eq.params] using hfa1)
-                            (fun i => by
-                              rw [Inductive.indexType, hEqB]
-                              match i with
-                              | ⟨0, _⟩ => simpa [Eq.block, Eq.indices] using hfa2)
-                          simpa [Quot.eqApp, hEqB, Eq.block] using h1
-                        have h3 := Defeq.forallEDF hrap2 heqTy heqTy
-                        have h2 := Defeq.forallEDF (hαSort.wk _) h3 h3
-                        simpa [Quot.compatType] using Defeq.forallEDF hαSort h2 h2
+                      obtain ⟨uCompat, hcompatTy⟩ :=
+                        Quot.compatType_isType (hE.eqBlock η) hαSort hrTy' hβSort hfTy'
                       have hcompatCongr : E[Γ] ⊢
                           Quot.compatType (E.get η).eqHead ⟦rl₂.inst ls⟧
                             ((α'.instL fun j => ⟦ls j⟧).subst σ) ((r'.instL fun j => ⟦ls j⟧).subst σ)
                             ((β'.instL fun j => ⟦ls j⟧).subst σ) ((f'.instL fun j => ⟦ls j⟧).subst σ) ≡
-                          Quot.compatType (E.get η).eqHead ⟦rl₂.inst ls⟧ rα rr rβ rf : .prop := by
+                          Quot.compatType (E.get η).eqHead ⟦rl₂.inst ls⟧ rα rr rβ rf : .sort uCompat := by
                         rw [← hcompatSub, ← hcompatSub]
                         refine Defeq.subst_congr_or_eq hE hΓ ?_ (hcompatSub _ _ _ _ ▸ hcompatTy)
                         intro v
@@ -6197,7 +6155,9 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                       .forallEDF hαEq (.forallEDF (hαEq.wk _) .sortDF (.snocConv (hαEq.wk _) .sortDF))
                         (.snocConv hαEq (.forallEDF (hαEq.wk _) .sortDF (.snocConv (hαEq.wk _) .sortDF)))
                     have hrelSub : ((Quot.relType (ℓ := 1) (.var ⟨0, Nat.zero_lt_one⟩)).instL fun j => ⟦(fun _ => rl.inst ls) j⟧).subst (fun _ => rα) =
-                        Quot.relType rα := by simp [Quot.relType, Expr.instL, Expr.subst]
+                        Quot.relType rα := by
+                      simp [Quot.relType, Expr.instL, Expr.subst]
+                      exact ⟨Subst.lift_castSucc (fun _ => rα) ⟨0, Nat.zero_lt_one⟩, rfl⟩
                     have hRelEq := hdefRel _ (hrelSub.symm ▸ hrelCongr.right)
                     have hrTy' : E[Γ] ⊢ (r'.instL fun j => ⟦ls j⟧).subst σ : Quot.relType ((α'.instL fun j => ⟦ls j⟧).subst σ) :=
                       ((TypeEq.ofDefEq (ih.conv hΓ htrRep hrRel hrTy.regular.choose_spec hRelEq.right hcr)).trans
@@ -6217,7 +6177,8 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                     have hmotSub : ((Quot.motiveType (ℓ := 1) η (.param ⟨0, by omega⟩) (.var ⟨0, by omega⟩) (.var ⟨1, by omega⟩)).instL
                         fun j => ⟦(fun _ => rl.inst ls) j⟧).subst ![rα, rr] =
                         Quot.motiveType η ⟦rl.inst ls⟧ rα rr := by
-                      simp [Quot.motiveType, Expr.instL, Expr.subst, Level.inst_param]
+                      simp [Quot.motiveType, Expr.instL, Expr.subst]
+                      exact ⟨rfl, rfl⟩
                     have hMotEq := hdefMot _ (hmotSub.symm ▸ hmotCongr.right)
                     have hβTy' : E[Γ] ⊢ (β'.instL fun j => ⟦ls j⟧).subst σ :
                         Quot.motiveType η ⟦rl.inst ls⟧ ((α'.instL fun j => ⟦ls j⟧).subst σ) ((r'.instL fun j => ⟦ls j⟧).subst σ) :=
@@ -6236,21 +6197,12 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
                           fun j => ⟦(fun _ => rl.inst ls) j⟧).subst ![αx, rx, βx] =
                         Quot.minorType η ⟦rl.inst ls⟧ αx rx βx := by
                       intro αx rx βx
-                      simp [Quot.minorType, Expr.instL, Expr.subst, Level.inst_param, Subst.lift, Expr.wk]
-                    have hminTy : E[Γ] ⊢ Quot.minorType η ⟦rl.inst ls⟧
-                        ((α'.instL fun j => ⟦ls j⟧).subst σ) ((r'.instL fun j => ⟦ls j⟧).subst σ) ((β'.instL fun j => ⟦ls j⟧).subst σ) :
-                        .sort (Level.imax ⟦rl.inst ls⟧ .zero) := by
-                      have hΓ1 : E[Γ.snoc _] ⊢ ok := hΓ.snoc ⟨_, hαSort⟩
-                      have hv0 : E[Γ.snoc _] ⊢ .var (Fin.last n) : ((α'.instL fun j => ⟦ls j⟧).subst σ).wk := by
-                        simpa [Ctx.get_last] using hΓ1.var (Fin.last n)
-                      have hmk : E[Γ.snoc _] ⊢ .quotMk η ⟦rl.inst ls⟧ _ _ (.var (Fin.last n)) : .quot η ⟦rl.inst ls⟧ _ _ :=
-                        Defeq.quotMkDF (hαSort.wk _) (hrTy'.wk _) hv0
-                      have happ : E[Γ.snoc _] ⊢ .app (((β'.instL fun j => ⟦ls j⟧).subst σ).wk) (.quotMk η ⟦rl.inst ls⟧ _ _ (.var (Fin.last n))) : .prop :=
-                        Defeq.appDF (hqEq.left.wk _) .sortDF (hβTy'.wk _) hmk .sortDF
-                      simpa [Quot.minorType] using Defeq.forallEDF hαSort happ happ
+                      simp [Quot.minorType, Expr.instL, Expr.subst, Subst.lift, Expr.wk]
+                      rfl
+                    obtain ⟨uMin, hminTy⟩ := Quot.minorType_isType hαSort hrTy' hβTy'
                     have hminCongr : E[Γ] ⊢
                         Quot.minorType η ⟦rl.inst ls⟧ ((α'.instL fun j => ⟦ls j⟧).subst σ) ((r'.instL fun j => ⟦ls j⟧).subst σ) ((β'.instL fun j => ⟦ls j⟧).subst σ) ≡
-                        Quot.minorType η ⟦rl.inst ls⟧ rα rr rβ : .sort (Level.imax ⟦rl.inst ls⟧ .zero) := by
+                        Quot.minorType η ⟦rl.inst ls⟧ rα rr rβ : .sort uMin := by
                       rw [← hminSub, ← hminSub]
                       refine Defeq.subst_congr_or_eq hE hΓ ?_ (hminSub _ _ _ ▸ hminTy)
                       intro v; match v with
@@ -6299,8 +6251,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
     obtain ⟨f', Tf, hfDen, htfRep, hfTy⟩ := ih.infer hΓ hρ' hσ htf
     obtain ⟨a', Ta, haDen, htaRep, haTy⟩ := ih.infer hΓ hρ' hσ hta
     -- Handle both fast `lamType` path and general `whnf` → `.pi`/`.lamType` path
-    have hlamTypeCase : ∀ {vd : Val} {ρc : VEnv} {bodyc : KExpr} {D : Expr ζ ℓ n} {B : Expr ζ ℓ (n + 1)}
-        {T' : Expr ζ ℓ n},
+    have hlamTypeCase : ∀ {vd : Val} {ρc : VEnv} {bodyc : KExpr} {D : Expr ζ ℓ n} {B : Expr ζ ℓ (n + 1)},
         Val.Rep E Γ (.lamType vd ρc bodyc) (.forallE D B) →
         E[Γ] ⊢ (f'.instL fun j => ⟦ls j⟧).subst σ : .forallE D B →
         (do
@@ -6311,7 +6262,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
           KExpr.Denotes E ℓ₀ k (.app f a) e' ∧
           Val.Rep E Γ vt T ∧
           E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T := by
-      intro vd ρc bodyc D B T' hltRep hfPi hstep
+      intro vd ρc bodyc D B hltRep hfPi hstep
       cases hltRep with | @lamType _ _ _ _ _ _ _ ls_c σ_c bodyc' hdom hρc hbodyc htyc =>
       simp only [Bind.bind] at hstep
       by_cases hca : conv kE ℓ fuel n ta vd = true
@@ -6341,7 +6292,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
     match (generalizing := false) tf, htfRep, hinf with
     | .lamType vd ρc bodyc, htfRep, hinf =>
       cases htfRep with | lamType hdom hρc hbodyc htyc =>
-      exact hlamTypeCase (.lamType hdom hρc hbodyc htyc) hfTy hinf (T' := _)
+      exact hlamTypeCase (.lamType hdom hρc hbodyc htyc) hfTy hinf
     | .sort _, htfRep, hinf | .lam _ _ _, htfRep, hinf | .pi _ _ _, htfRep, hinf | .neutral _ _, htfRep, hinf =>
       cases hwtf : whnf kE ℓ fuel true n _ with
       | none => rw [hwtf] at hinf; cases hinf
@@ -6354,7 +6305,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ℓ fuel : Nat}
         cases wtf with
         | lamType vd ρc bodyc =>
           cases hrTf with | lamType hdom hρc hbodyc htyc =>
-          exact hlamTypeCase (.lamType hdom hρc hbodyc htyc) hfTy' hinf (T' := _)
+          exact hlamTypeCase (.lamType hdom hρc hbodyc htyc) hfTy' hinf
         | pi domc ρc bodyc =>
           cases hrTf with | @pi _ _ _ _ _ ls_c σ_c _ bodyc' hρc hdomc hbodyc =>
           rw [Option.bind_eq_some_iff] at hinf
