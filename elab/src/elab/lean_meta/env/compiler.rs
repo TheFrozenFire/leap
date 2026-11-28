@@ -50,7 +50,7 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
     let env_ext = unsafe { ctor_get(ext, 0) };
     // Imported entries belong to the base of the environment and are ready even when its checked
     // branch has work pending.
-    let imported = kept_query(rt, env, kind, ext, name, 0, 0, true, |rt| {
+    let imported_entry = |rt: &mut Rt<H<C>>| -> R<u64> {
         if let Some(module) = lean_module_idx(rt, name)? {
             let ir = { let module = rt.elab().module; ir_state(rt, module, env_ext)? };
             if let Some(entry) = module_entry(rt, ir, module, name, sig) {
@@ -63,14 +63,15 @@ fn lookup<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], sig: bool) -> R<u64> {
             }
         }
         Ok(bx(0) as u64)
-    })?;
+    };
+    let imported = kept_query(rt, env, kind, ext, name, 0, 0, true, |rt| imported_entry(rt).map(Some), imported_entry)?;
     if !is_scalar(imported as O) { return Ok(imported); }
 
     let mode = unsafe { ctor_get(env_ext, 2) };
     if !is_scalar(mode) { return realize::with_environment(rt, env, |rt| rt.fallback(original)); }
     let sync = unbx(mode) == 0;
     let checked = if sync { exts_version(State(checked_exts(rt, env)?).0)? } else { 0 };
-    kept_query(rt, env, kind, ext, name, 1, checked, true, |rt| {
+    kept_query(rt, env, kind, ext, name, 1, checked, true, |_| Ok(None), |rt| {
         let version = if sync { checked } else { exts_version(env_exts(env)?)? };
         let state = state(rt, env_ext, version)?;
         let local = unsafe { ctor_get(state.0, 1) };

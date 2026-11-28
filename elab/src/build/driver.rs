@@ -435,7 +435,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         crate::elab::lean_meta::freeze_import_layers();
         crate::elab::lean_meta::build_image_caches(&mut cx.e);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
-        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held);
+        let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings });
+        let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
             recovery::Fork::Parent(code) => return Some(code),
             recovery::Fork::Lane(index) => index,
@@ -538,11 +539,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         } else {
             let settings = settings.remove(m);
             // The module's key in the user's cache, and the cache's artifact of it.
-            let key = cache.as_ref().map(|_| {
-                let source = std::fs::read(&layout.files[k]).unwrap_or_default();
-                let imports: Vec<crate::artifact::Hash> = layout.imports[k].iter()
-                    .map(|&(j, _)| if j < layout.deps { set_hashes[j] } else { cx.artifacts.hash(j) }).collect();
-                super::user_cache::UserCache::key(&base, m, &source, settings.as_deref().map_or("", |raw| raw.get()), &imports)
+            let key = cache.as_ref().and_then(|_| {
+                cache_key(&layout, &cx.artifacts, &base, &set_hashes, k, settings.as_deref().map_or("", |raw| raw.get()))
             });
             let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
                 let entry = cache.lookup(key)?;
@@ -954,6 +952,17 @@ pub(super) struct Cx {
     pub(super) out: std::path::PathBuf,
     /// The build's module artifacts.
     pub(super) artifacts: super::artifacts::Artifacts,
+}
+
+/// Module `k`'s key in the user's cache over the set of key `base`: its source, its Lake settings `settings` and its
+/// imports' artifacts, the set's (`set_hashes`) or the build's (`artifacts`); none while an import of the build's has none.
+pub(super) fn cache_key(layout: &Layout, artifacts: &super::artifacts::Artifacts, base: &crate::artifact::Hash,
+    set_hashes: &[crate::artifact::Hash], k: usize, settings: &str) -> Option<crate::artifact::Hash>
+{
+    let source = std::fs::read(&layout.files[k]).unwrap_or_default();
+    let imports: Vec<crate::artifact::Hash> = layout.imports[k].iter()
+        .map(|&(j, _)| if j < layout.deps { Some(set_hashes[j]) } else { artifacts.artifact(j) }).collect::<Option<_>>()?;
+    Some(super::user_cache::UserCache::key(base, &layout.names[k], &source, settings, &imports))
 }
 
 pub(super) fn enter_module(cx: &mut Cx, m: &str) -> crate::name::Name {
