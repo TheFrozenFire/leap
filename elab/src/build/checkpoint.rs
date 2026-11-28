@@ -248,6 +248,15 @@ impl Held {
 /// The lanes' parent, between the processes it forks for the lanes' modules: it installs each published module that a
 /// module still unpublished imports, once, so that the processes forked after inherit it, and claims for each process
 /// it forks the ready module of highest priority among those whose imports it installed.
+/// What the zygote takes modules from the user's cache with: the cache, the key and artifacts of the set the build is
+/// over, and the plan's Lake settings by module.
+pub(super) struct CacheInputs<'a> {
+    pub(super) cache: &'a super::user_cache::UserCache,
+    pub(super) base: crate::artifact::Hash,
+    pub(super) set_hashes: &'a [crate::artifact::Hash],
+    pub(super) settings: &'a std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
+}
+
 pub(super) struct Zygote<'a> {
     cx: &'a mut Cx,
     layout: &'a Layout,
@@ -264,16 +273,54 @@ pub(super) struct Zygote<'a> {
     kernels: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
+    /// The user's cache, which a plan's build takes modules from ([`Zygote::publish_cached`]), and the modules it
+    /// looked up there and the cache lacks.
+    cache: Option<CacheInputs<'a>>,
+    uncached: Vec<bool>,
 }
 
 impl<'a> Zygote<'a> {
     pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,
-                      held: &'a mut Held) -> Self {
+                      held: &'a mut Held, cache: Option<CacheInputs<'a>>) -> Self {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
         withdraw_stale(&stripe, cx, layout, selected);
         let (_, lane) = stripe.plan(layout, selected, &held.present);
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
-        Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace, kernels: 0, learned: Default::default() }
+        let n = layout.names.len();
+        Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, learned: Default::default(), cache,
+            uncached: vec![false; n] }
+    }
+
+    /// Publish the modules the user's cache has among those ready (unpublished, unclaimed, their imports settled), as a
+    /// lane that took one from the cache would: its artifact in the store, its messages and its row. Only the modules
+    /// to build then fork a lane. Whether it published any.
+    pub(super) fn publish_cached(&mut self) -> bool {
+        let Some(c) = &self.cache else { return false };
+        let mut published = false;
+        for k in self.layout.deps..self.layout.names.len() {
+            if !self.lane.selected[k] || self.uncached[k] || self.lane.is_published(&self.stripe, k) || self.lane.is_claimed(&self.stripe, k)
+                || !self.lane.imports[k].iter().all(|&j| self.settled[j]) {
+                continue;
+            }
+            let m = &self.layout.names[k];
+            let settings = c.settings.get(m).map_or("", |raw| raw.get());
+            let entry = super::driver::cache_key(self.layout, &self.cx.artifacts, &c.base, c.set_hashes, k, settings)
+                .and_then(|key| c.cache.lookup(&key));
+            let Some(entry) = entry else {
+                self.uncached[k] = true;
+                continue;
+            };
+            c.cache.fetch(&entry.artifact, &self.stripe.artifacts());
+            if !entry.messages.is_empty() {
+                let file = self.cx.out.join(format!("{m}.messages"));
+                fs::write(&file, &entry.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+            }
+            let upstream = self.layout.imports[k].iter().any(|&(j, _)| self.held.on_stand_ins[j]);
+            self.stripe.publish(k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
+                "cached": true, "onStandIns": upstream}));
+            published = true;
+        }
+        published
     }
 
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.

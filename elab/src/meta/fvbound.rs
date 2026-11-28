@@ -8,7 +8,8 @@ use crate::env::TCache;
 use crate::expr::{E, Expr};
 
 /// One more than the largest free variable of terms with free variables, by term in a direct-mapped table:
-/// a term missing from it is walked again.
+/// a term missing from it is walked again. The table is allocated when first written: most engines, the forks that
+/// answer an environment query among them, abstract nothing.
 pub struct FvBound {
     slots: Box<[(u32, u32, u32)]>,
     generation: u32,
@@ -18,12 +19,13 @@ const BITS: u32 = 16;
 
 impl Default for FvBound {
     fn default() -> FvBound {
-        FvBound { slots: vec![(0, 0, 0); 1 << BITS].into_boxed_slice(), generation: 1 }
+        FvBound { slots: Box::default(), generation: 1 }
     }
 }
 
 impl FvBound {
     pub fn clear(&mut self) {
+        if self.slots.is_empty() { return; }
         self.generation = self.generation.wrapping_add(1);
         if self.generation == 0 {
             self.slots.fill((0, 0, 0));
@@ -34,10 +36,13 @@ impl FvBound {
         (e.0.wrapping_mul(0x9E37_79B9) >> (32 - BITS)) as usize
     }
     fn get(&self, e: Expr) -> Option<u32> {
-        let (x, g, b) = self.slots[Self::slot(e)];
+        let &(x, g, b) = self.slots.get(Self::slot(e))?;
         (x == e.0 && g == self.generation).then_some(b)
     }
     fn put(&mut self, e: Expr, b: u32) {
+        if self.slots.is_empty() {
+            self.slots = vec![(0, 0, 0); 1 << BITS].into_boxed_slice();
+        }
         self.slots[Self::slot(e)] = (e.0, self.generation, b);
     }
 }
