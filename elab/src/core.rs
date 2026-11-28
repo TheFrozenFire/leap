@@ -969,7 +969,7 @@ impl Core for Meta {
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
-        kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual).map_err(crate::meta::Ex::error)
+        kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual, &crate::kernel::worker::Limits::NONE).map_err(crate::meta::Ex::error)
     }
     fn check_staged_declaration_batch(&mut self, prefix: &[&Const], cs: &[&Const], mutual: bool) -> R<()> {
         self.select_kernel_branch();

@@ -2897,9 +2897,12 @@ impl<'a> Engine<'a> {
         Ok(r)
     }
 
-    /// Comparisons and head reductions share the enclosing argument probe's
-    /// budget. Exhaustion unwinds to that probe before a result is cached.
+    /// Comparisons and head reductions take a heartbeat (`limits`), and share
+    /// the enclosing argument probe's budget. Exhaustion unwinds to that probe
+    /// before a result is cached; a spent heartbeat budget or a cancellation
+    /// unwinds as it does, and fails every later heartbeat.
     fn charge_probe(&mut self) -> Result<()> {
+        self.heartbeat()?;
         if let Some(left) = self.probe {
             if left == 0 {
                 self.aborted = true;
@@ -2908,6 +2911,17 @@ impl<'a> Engine<'a> {
             self.probe = Some(left - 1);
         }
         Ok(())
+    }
+
+    #[inline]
+    fn heartbeat(&mut self) -> Result<()> {
+        match crate::limits::beat() {
+            None => Ok(()),
+            Some(exception) => {
+                self.aborted = true;
+                Err(Error::Unsupported(crate::error::Diagnostic::resource(exception, "check stopped by its limits")).into())
+            }
+        }
     }
 
     /// One lazy delta step of a definition application `v` in conversion.
@@ -3975,6 +3989,7 @@ impl<'a> Engine<'a> {
             let a = self.s.spine_args[start + idx];
             let pi = match self.ty_pi(ty) {
                 Ok(pi) => pi,
+                Err(error) if self.aborted => return Err(error),
                 Err(_) => {
                     return Err(self.projection_error(s, n, i, "invalid structure projection"));
                 }
@@ -3984,6 +3999,7 @@ impl<'a> Engine<'a> {
         for f in 0..i {
             let pi = match self.ty_pi(ty) {
                 Ok(pi) => pi,
+                Err(error) if self.aborted => return Err(error),
                 Err(_) => {
                     return Err(self.projection_error(s, n, i, "invalid structure projection"));
                 }
@@ -4008,6 +4024,7 @@ impl<'a> Engine<'a> {
         }
         let pi = match self.ty_pi(ty) {
             Ok(pi) => pi,
+            Err(error) if self.aborted => return Err(error),
             Err(_) => {
                 return Err(self.projection_error(s, n, i, "invalid structure projection"));
             }
@@ -4095,6 +4112,7 @@ impl<'a> Engine<'a> {
                 self.string_type(s, check)
             }
             _ => {
+                self.heartbeat()?;
                 let cacheable = !self.view().has_free(e);
                 if !cacheable && check && self.view().meta(e).short_bound() == 0 {
                     let root = self.view().root_of(env);
