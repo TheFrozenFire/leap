@@ -371,7 +371,9 @@ impl<C: Core> Elab<C> {
         // A private constant's auxiliary declarations are named under the realizing module, as Lean re-privatizes the
         // prefix: two modules that realize it independently declare distinct auxiliaries, which an importer of both takes.
         let base = if self.m.st_ref().names.is_private(key) { self.mk_private_name(key) } else { key };
+        self.realization_depth += 1;
         let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(base, realize)));
+        self.realization_depth -= 1;
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();

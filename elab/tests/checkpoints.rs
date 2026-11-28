@@ -251,6 +251,13 @@ fn restored_attribute_scripts_leave_their_mod_uses() {
     check_project(&[("CompPoly", include_str!("fixtures/additive_ext_restored_mod_use.lean"))]);
 }
 
+/// The extra module uses a realization records (a matcher's splitter and equations, which `split` realizes) stay out
+/// of the module, as `realizeConst` replays none of them.
+#[test]
+fn realized_match_equations_leave_no_mod_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/realized_match_equations_mod_uses.lean"))]);
+}
+
 /// A file that sets `Elab.async` itself runs Lean code outside the native elaborator's frames (its linters' tasks).
 #[test]
 fn file_setting_elab_async_builds() {
