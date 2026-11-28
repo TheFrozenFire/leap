@@ -639,7 +639,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       | «def» nlevels cty cval height =>
         simp only [Bind.bind] at h
         by_cases hv : (fls.size == nlevels && checkLevelsValid ℓ fls) = true
-        · simp only [hv, guard, ↓reduceIte, Option.bind_some] at h
+        · simp only [hv, guard, ↓reduceIte] at h
           simp only [Bool.and_eq_true, beq_iff_eq] at hv
           obtain ⟨hflsSz, hflsVal⟩ := hv
           obtain ⟨rls, hdrls⟩ := checkLevelsValid_sound hflsSz hflsVal
@@ -673,13 +673,13 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           cases hwa : noRecWhnfAt kE₀ kI ℓ fuel ctx ((cval.instSubst fls #[] 0).lift 0 ctx.size) ((cty.instSubst fls #[] 0).lift 0 ctx.size) with
           | none =>
             rw [hwa] at h
-            simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
+            simp only [pure] at h
             obtain ⟨rfl, rfl⟩ := h
             exact ⟨.const (.there η) (fun j => ⟦rls j⟧), _, _, u,
               .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls, hvalDen', htyDen', hdelta, hct1⟩
           | some w₀ =>
             rw [hwa] at h
-            simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
+            simp only [pure] at h
             obtain ⟨rfl, rfl⟩ := h
             obtain ⟨v'₂, w', hdv₂, hdw, hdefW⟩ := ih.whnfAt hΓ hctx htyDen' hwa
             obtain rfl := hvalDen'.unique hdv₂
@@ -693,7 +693,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
     · subst hself
       simp only [beq_self_eq_true, ↓reduceIte, Bind.bind] at h
       by_cases hv : (fls.size == kI.nlevels && checkLevelsValid ℓ fls) = true
-      · simp only [hv, guard, ↓reduceIte, Option.bind_some] at h
+      · simp only [hv, guard, ↓reduceIte] at h
         simp only [Bool.and_eq_true, beq_iff_eq] at hv
         obtain ⟨hflsSz, hflsVal⟩ := hv
         have hflsSz' : fls.size = ι.nlevels := hflsSz.trans hHdr.nlevelsEq
@@ -709,9 +709,9 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           rw [Array.getElem?_eq_getElem (by rw [hHdr.indicesSize]; exact hs), Option.some.injEq] at hidx
           subst hidx
           by_cases hchkP : noRecCheckTeleArgs kE₀ kI ℓ fuel ctx fls #[] kI.params ps = true
-          · simp only [hchkP, guard, ↓reduceIte, Option.bind_some] at h
+          · simp only [hchkP, ↓reduceIte] at h
             by_cases hchkI : noRecCheckTeleArgs kE₀ kI ℓ fuel ctx fls ps (kI.indices[s]'(by rw [hHdr.indicesSize]; exact hs)) is = true
-            · simp only [hchkI, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
+            · simp only [hchkI, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
               obtain ⟨rfl, rfl⟩ := h
               have hlu : (ζ₀.snoc (.inductive ι)).lookup kE₀.size = some ⟨.inductive ι, .here⟩ := by
                 rw [hkE₀.size]; exact sigs_lookup_snoc_self ζ₀ (.inductive ι)
@@ -740,8 +740,8 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                 .sort (hrlI.inst hflsSz' hdrls), ?_, .sortDF⟩
               rw [← hlvEq]
               exact .indDF hpsTy' hisTy' rfl
-            · simp only [Bool.not_eq_true] at hchkI; simp [hchkI, guard] at h
-          · simp only [Bool.not_eq_true] at hchkP; simp [hchkP, guard] at h
+            · simp only [Bool.not_eq_true] at hchkI; simp [hchkI] at h
+          · simp only [Bool.not_eq_true] at hchkP; simp [hchkP] at h
       · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
     · simp only [beq_iff_eq.not.mpr hself, Bool.false_eq_true, ↓reduceIte] at h
       cases hke : kE₀[pos]? with
@@ -752,7 +752,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
         | «inductive» kIa =>
           simp only [Bind.bind] at h
           by_cases hv : (fls.size == kIa.nlevels && checkLevelsValid ℓ fls) = true
-          · simp only [hv, guard, ↓reduceIte, Option.bind_some] at h
+          · simp only [hv, guard, ↓reduceIte] at h
             simp only [Bool.and_eq_true, beq_iff_eq] at hv
             obtain ⟨hflsSz, hflsVal⟩ := hv
             obtain ⟨ιa, ηa, hlu, hdena⟩ := hkE₀.getInd hke
@@ -769,9 +769,9 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
               rw [Array.getElem?_eq_getElem (by rw [hdena.indicesSize]; exact hs), Option.some.injEq] at hidx
               subst hidx
               by_cases hchkP : noRecCheckTeleArgs kE₀ kI ℓ fuel ctx fls #[] kIa.params ps = true
-              · simp only [hchkP, guard, ↓reduceIte, Option.bind_some] at h
+              · simp only [hchkP, ↓reduceIte] at h
                 by_cases hchkI : noRecCheckTeleArgs kE₀ kI ℓ fuel ctx fls ps (kIa.indices[s]'(by rw [hdena.indicesSize]; exact hs)) is = true
-                · simp only [hchkI, guard, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
+                · simp only [hchkI, pure, ↓reduceIte, Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
                   obtain ⟨rfl, rfl⟩ := h
                   have hlu' := Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu
                   obtain ⟨hpsSz, ps', hdps, hpsTy⟩ := ih.checkTeleArgs (a := 0) (prefixArgs := #[])
@@ -801,8 +801,8 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                     .sort (hrlIa.inst hflsSz' hdrls), ?_, .sortDF⟩
                   rw [← hlvEq]
                   exact .indDF hpsTy' hisTy' trivial
-                · simp only [Bool.not_eq_true] at hchkI; simp [hchkI, guard] at h
-              · simp only [Bool.not_eq_true] at hchkP; simp [hchkP, guard] at h
+                · simp only [Bool.not_eq_true] at hchkI; simp [hchkI] at h
+              · simp only [Bool.not_eq_true] at hchkP; simp [hchkP] at h
           · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
         | _ => cases h
   | ctor pos s c fls ps fds recFds =>
@@ -815,7 +815,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       | «inductive» kIa =>
         simp only [Bind.bind] at h
         by_cases hv : (fls.size == kIa.nlevels && checkLevelsValid ℓ fls) = true
-        · simp only [hv, guard, ↓reduceIte, Option.bind_some] at h
+        · simp only [hv, guard, ↓reduceIte] at h
           simp only [Bool.and_eq_true, beq_iff_eq] at hv
           obtain ⟨hflsSz, hflsVal⟩ := hv
           obtain ⟨ιa, ηa, hlu, hdena⟩ := hkE₀.getInd hke
@@ -846,25 +846,23 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
               have hblk : (E'.get (.there ηa)).block = (E₀.get ηa).block.map (.step .refl) := by
                 dsimp only [E']; rw [snoc_get_there_step ηa, Entry.block_map]
               by_cases hchkP : noRecCheckTeleArgs kE₀ kI ℓ fuel ctx fls #[] kIa.params ps = true
-              · simp only [hchkP, guard, ↓reduceIte, Option.bind_some] at h
+              · simp only [hchkP, ↓reduceIte] at h
                 by_cases hfdsSz : (fds.size == kc.ordinary.size) = true
-                · simp only [hfdsSz, guard, ↓reduceIte, Option.bind_some] at h
+                · simp only [hfdsSz, ↓reduceIte] at h
                   by_cases hrecSz : (recFds.size == kc.recursive.size) = true
-                  · simp only [hrecSz, guard, ↓reduceIte, Option.bind_some] at h
+                  · simp only [hrecSz, ↓reduceIte] at h
                     simp only [beq_iff_eq] at hfdsSz hrecSz
                     have hfdsSz' : fds.size = (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nfields := hfdsSz.trans hcden.ordinarySize
                     have hrecSz' : recFds.size = (ιa.ctors ⟨s, hs⟩ ⟨c, hc⟩).nrecFields := hrecSz.trans hcden.recursiveSize
                     have hsI : s < kIa.indices.size := by rw [hdena.indicesSize]; exact hs
-                    simp only [Array.getElem?_eq_getElem hsI, guard, pure, Option.bind_eq_bind, Option.bind_some] at h
+                    simp only [Array.getElem?_eq_getElem hsI, Option.bind_some] at h
                     split at h; swap; cases h
                     rename_i hordAll
-                    simp only [Option.bind_some] at h
                     split at h; swap; cases h
                     rename_i hrecAll
-                    simp only [Option.bind_some] at h
                     split at h; swap; cases h
                     rename_i htgtChk
-                    simp only [Option.bind_some, Option.some.injEq, Prod.mk.injEq] at h
+                    simp only [pure] at h
                     obtain ⟨rfl, rfl⟩ := h
                     have hlu' := Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu
                     obtain ⟨hpsSz, ps', hdps, hpsTy⟩ := ih.checkTeleArgs (a := 0) (prefixArgs := #[])
@@ -1056,9 +1054,9 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                       hretDen,
                       .ctorDF hpsTy' hfdsTy hrecTy hfdsSort hrecSort hretSort trivial,
                       hretSort⟩
-                  · simp only [Bool.not_eq_true] at hrecSz; simp [hrecSz, guard] at h
-                · simp only [Bool.not_eq_true] at hfdsSz; simp [hfdsSz, guard] at h
-              · simp only [Bool.not_eq_true] at hchkP; simp [hchkP, guard] at h
+                  · simp only [Bool.not_eq_true] at hrecSz; simp [hrecSz] at h
+                · simp only [Bool.not_eq_true] at hfdsSz; simp [hfdsSz] at h
+              · simp only [Bool.not_eq_true] at hchkP; simp [hchkP] at h
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | _ => cases h
   | forallE t b =>
@@ -1110,7 +1108,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       rcases pt with ⟨_, u⟩
       rw [ht, Option.bind_some] at h
       by_cases hcv : noRecCheck kE₀ kI ℓ fuel ctx v t = true
-      · simp only [hcv, guard, ↓reduceIte, Option.bind_some] at h
+      · simp only [hcv, guard, ↓reduceIte] at h
         cases hb0 : noRecInferWhnf kE₀ kI ℓ fuel (ctx.push t) b with
         | none => rw [hb0] at h; cases h
         | some _ =>
@@ -1141,7 +1139,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
         rw [hwtf, Option.bind_some] at h
         cases wtf with
         | forallE d cod =>
-          simp only [Bind.bind] at h
+          dsimp only at h
           cases hd : noRecWhnfType kE₀ kI ℓ fuel ctx d with
           | none => rw [hd] at h; cases h
           | some pd =>
@@ -1151,7 +1149,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             | some pcod =>
               rw [hcod, Option.bind_some] at h
               by_cases hca : noRecCheck kE₀ kI ℓ fuel ctx a d = true
-              · simp only [hca, guard, ↓reduceIte, Option.bind_some] at h
+              · simp only [hca, guard, ↓reduceIte] at h
                 cases hres : noRecWhnfType kE₀ kI ℓ fuel ctx (KExpr.subst1At ℓ ctx.size a cod) with
                 | none => rw [hres] at h; cases h
                 | some _ =>
@@ -1179,7 +1177,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                     · simp only [hctd, ↓reduceIte] at h
                       cases hbody : noRecInferWhnf kE₀ kI ℓ fuel (ctx.push td) body with
                       | none =>
-                        rw [hbody] at h; simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
+                        rw [hbody] at h; simp only [pure] at h
                         obtain ⟨rfl, rfl⟩ := h
                         exact ⟨.app f' a', .app wf' a', cod'₂.inst a', ⟦rlcod⟧, .app hdf hda, .app hdwf hda, hresDen, happ, hcodInst⟩
                       | some pb =>
@@ -1213,23 +1211,23 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                             exact KExpr.subst1At_denotes hda hdbody
                           cases hwa : noRecWhnfAt kE₀ kI ℓ fuel ctx (KExpr.subst1At ℓ ctx.size a body) (KExpr.subst1At ℓ ctx.size a cod) with
                           | none =>
-                            rw [hwa] at h; simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
+                            rw [hwa] at h; simp only [pure] at h
                             obtain ⟨rfl, rfl⟩ := h
                             exact ⟨.app f' a', body'₂.inst a', cod'₂.inst a', ⟦rlcod⟧, .app hdf hda, hredDen, hresDen, hstep, hcodInst⟩
                           | some w₀ =>
-                            rw [hwa] at h; simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
+                            rw [hwa] at h; simp only [pure] at h
                             obtain ⟨rfl, rfl⟩ := h
                             obtain ⟨red'₂, w', hdred₂, hdw', hdefW⟩ := ih.whnfAt hΓ hctx hresDen hwa
                             obtain rfl := hredDen.unique hdred₂
                             exact ⟨.app f' a', w', cod'₂.inst a', ⟦rlcod⟧, .app hdf hda, hdw', hresDen, hstep.trans hdefW, hcodInst⟩
-                        · simp only [hctb, Bool.false_eq_true, ↓reduceIte, pure, Option.some.injEq, Prod.mk.injEq] at h
+                        · simp only [hctb, Bool.false_eq_true, ↓reduceIte, pure] at h
                           obtain ⟨rfl, rfl⟩ := h
                           exact ⟨.app f' a', .app wf' a', cod'₂.inst a', ⟦rlcod⟧, .app hdf hda, .app hdwf hda, hresDen, happ, hcodInst⟩
-                    · simp only [hctd, Bool.false_eq_true, ↓reduceIte, pure, Option.some.injEq, Prod.mk.injEq] at h
+                    · simp only [hctd, Bool.false_eq_true, ↓reduceIte, pure] at h
                       obtain ⟨rfl, rfl⟩ := h
                       exact ⟨.app f' a', .app wf' a', cod'₂.inst a', ⟦rlcod⟧, .app hdf hda, .app hdwf hda, hresDen, happ, hcodInst⟩
                   | _ =>
-                    simp only [pure, Option.some.injEq, Prod.mk.injEq] at h
+                    simp only [pure] at h
                     obtain ⟨rfl, rfl⟩ := h
                     exact ⟨.app f' a', .app wf' a', cod'₂.inst a', ⟦rlcod⟧, .app hdf hda, .app hdwf hda, hresDen, happ, hcodInst⟩
               · simp only [Bool.not_eq_true] at hca; simp [hca, guard] at h
@@ -1358,7 +1356,7 @@ theorem noRecCheckTele_sound {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI : K
             subst i
             have hsz : (tele.extract 0 k).size = k := by simp [Array.size_extract]; omega
             have hpush : ((tele.extract 0 k).push (tele[k]'(by omega)))[k]'hi₂ = tele[k]'(by omega) := by
-              simp [hsz]
+              simp
             rw [hpush]
             simp [Array.getElem_extract]
       refine ⟨Δ.snoc tk', ?_, .snoc hΔwf ⟨⟦rlk⟧, trivial, hdeftk.left⟩,
