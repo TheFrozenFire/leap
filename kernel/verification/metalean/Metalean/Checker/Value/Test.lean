@@ -575,16 +575,28 @@ def testPolyTypeNested : Bool :=
 #guard testPolyTypeNested
 
 /-! ### Rejected inconsistent / excluded counterexamples
-Every negative test verifies that the precursor stream is ACCEPTED (`isSome`)
-and adding the single offending declaration is REJECTED (`isNone`). -/
+Every negative test verifies:
+1. the precursor stream is ACCEPTED (`isSome`),
+2. adding the single offending declaration is REJECTED by `checkDecl` (`isNone`),
+3. the EXACT rejecting clause fires (e.g. `checkGeneralInductive` passes while
+   `checkNestedConsistency` fails, or `checkOrdinaryInductive` / `checkGeneralInductive` fails),
+4. a minimal accepted control differing only in the offending feature is ACCEPTED. -/
 
-/-- Helper: verify precursor stream `pre` is accepted on `baseEnv`, and adding `bad` is rejected. -/
-def rejectsAfter (fuel : Nat) (pre : List KDecl) (bad : KDecl) : Bool :=
+/-- Helper: verify precursor `pre` is accepted, `bad` is rejected by `checkDecl`, and
+`pin kE` holds (isolating the exact rejecting clause). -/
+def rejectsPinned (fuel : Nat) (pre : List KDecl) (bad : KDecl) (pin : KEnv → Bool) : Bool :=
   match baseEnv?.bind (checkDecls fuel · pre) with
   | none => false
-  | some kE => (checkDecl fuel kE bad).isNone
+  | some kE => (checkDecl fuel kE bad).isNone && pin kE
 
-/-- Counterexample 1: `Neg (A : Type) | mk : (A → False) → Neg A`, then `B | node : Neg B → B`. -/
+/-- Helper: verify precursor `pre` followed by control `good` is accepted by `checkDecl`. -/
+def acceptsAfter (fuel : Nat) (pre : List KDecl) (good : KDecl) : Bool :=
+  match baseEnv?.bind (checkDecls fuel · pre) with
+  | none => false
+  | some kE => (checkDecl fuel kE good).isSome
+
+/-- Counterexample 1: `Neg (A : Type) | mk : (A → False) → Neg A`, then `B | node : Neg B → B`.
+Pinned: passes `checkGeneralInductive`, rejected by `checkNestedConsistency` (negative field). -/
 def kNeg : KInductive := {
   nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
   ctors := #[#[{ ordinary := #[{ type := .forallE (.bvar 0) (.ind 0 0 #[] #[] #[]), level := lZero }],
@@ -601,10 +613,22 @@ def kBNeg : KInductive := {
   }]
 }
 
-def testNegRejected : Bool := rejectsAfter 200 (KDecl.«inductive» kNeg :: List.nil) (KDecl.«inductive» kBNeg)
+/-- Control 1: flip arrow to positive `Pos (A : Type) | mk : (False → A) → Pos A`. -/
+def kPosCtrl : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
+  ctors := #[#[{ ordinary := #[{ type := .forallE (.ind 0 0 #[] #[] #[]) (.bvar 1), level := lOne }],
+                 recursive := #[], targetIndices := #[] }]],
+  auxSorts := #[]
+}
+
+def testNegRejected : Bool :=
+  rejectsPinned 200 (KDecl.«inductive» kNeg :: List.nil) (KDecl.«inductive» kBNeg)
+    (fun kE => checkGeneralInductive 200 kE kBNeg && !checkNestedConsistency 200 kE kBNeg) &&
+  acceptsAfter 200 (KDecl.«inductive» kPosCtrl :: List.nil) (KDecl.«inductive» kBNeg)
 #guard testNegRejected
 
-/-- Counterexample 2: `Cont (X : Type) | mk : ((X → Prop) → Prop) → Cont X`, then `C | node : Cont C → C`. -/
+/-- Counterexample 2: `Cont (X : Type) | mk : ((X → Prop) → Prop) → Cont X`, then `C | node : Cont C → C`.
+Pinned: passes `checkGeneralInductive`, rejected by `checkNestedConsistency` (double-negation field). -/
 def kCont : KInductive := {
   nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
   ctors := #[#[{ ordinary := #[{ type := .forallE (.forallE (.bvar 0) (.sort lZero)) (.sort lZero), level := lOne }],
@@ -621,10 +645,22 @@ def kCCont : KInductive := {
   }]
 }
 
-def testContRejected : Bool := rejectsAfter 200 (KDecl.«inductive» kCont :: List.nil) (KDecl.«inductive» kCCont)
+/-- Control 2: positive field `(Prop → X)` instead of `((X → Prop) → Prop)`. -/
+def kContCtrl : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
+  ctors := #[#[{ ordinary := #[{ type := .forallE (.sort lZero) (.bvar 1), level := lOne }],
+                 recursive := #[], targetIndices := #[] }]],
+  auxSorts := #[]
+}
+
+def testContRejected : Bool :=
+  rejectsPinned 200 (KDecl.«inductive» kCont :: List.nil) (KDecl.«inductive» kCCont)
+    (fun kE => checkGeneralInductive 200 kE kCCont && !checkNestedConsistency 200 kE kCCont) &&
+  acceptsAfter 200 (KDecl.«inductive» kContCtrl :: List.nil) (KDecl.«inductive» kCCont)
 #guard testContRejected
 
-/-- Counterexample 3: `D (A : Type) | lo | hi | branch : (A → D A) → D A`, then `BD | node : D BD → BD`. -/
+/-- Counterexample 3: `D (A : Type) | lo | hi | branch : (A → D A) → D A`, then `BD | node : D BD → BD`.
+Pinned: passes `checkGeneralInductive`, rejected by `checkNestedConsistency` (recursive binder mentions `BD`). -/
 def kD : KInductive := {
   nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
   ctors := #[#[
@@ -648,10 +684,25 @@ def kBD : KInductive := {
   }]
 }
 
-def testDRejected : Bool := rejectsAfter 200 (KDecl.«inductive» kD :: List.nil) (KDecl.«inductive» kBD)
+/-- Control 3: recursive binder is `Nat` instead of `A`. -/
+def kDCtrl : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
+  ctors := #[#[
+    { ordinary := #[], recursive := #[], targetIndices := #[] },
+    { ordinary := #[], recursive := #[], targetIndices := #[] },
+    { ordinary := #[], recursive := #[{ target := .inl 0, tele := #[natTy], indices := #[] }], targetIndices := #[] }
+  ]],
+  auxSorts := #[]
+}
+
+def testDRejected : Bool :=
+  rejectsPinned 200 (KDecl.«inductive» kD :: List.nil) (KDecl.«inductive» kBD)
+    (fun kE => checkGeneralInductive 200 kE kBD && !checkNestedConsistency 200 kE kBD) &&
+  acceptsAfter 200 (KDecl.«inductive» kDCtrl :: List.nil) (KDecl.«inductive» kBD)
 #guard testDRejected
 
-/-- Counterexample 4: `Stamp (A : Type) : Type → Type | mk : Stamp A A`, then `BStamp | node : Stamp BStamp BStamp → BStamp`. -/
+/-- Counterexample 4: `Stamp (A : Type) : Type → Type | mk : Stamp A A`, then `BStamp | node : Stamp BStamp BStamp → BStamp`.
+Pinned: passes `checkGeneralInductive`, rejected by `checkNestedConsistency` (self-mentioning index). -/
 def kStamp : KInductive := {
   nlevels := 0, params := #[.sort lOne], indices := #[#[.sort lOne]], level := lOne,
   ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[.bvar 0] }]],
@@ -667,10 +718,30 @@ def kBStamp : KInductive := {
   }]
 }
 
-def testStampRejected : Bool := rejectsAfter 200 (KDecl.«inductive» kStamp :: List.nil) (KDecl.«inductive» kBStamp)
+/-- Control 4: target index is `Nat` instead of `A`/`BStamp`. -/
+def kStampCtrl : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[.sort lOne]], level := lOne,
+  ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[natTy] }]],
+  auxSorts := #[]
+}
+
+def kBStampCtrl : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[{ ordinary := #[], recursive := #[{ target := .inr 0, tele := #[], indices := #[natTy] }], targetIndices := #[] }]],
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 1, levels := #[], params := #[.ind 10 0 #[] #[] #[]],
+    ctors := #[{ ctorNfields := 0, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] }]
+  }]
+}
+
+def testStampRejected : Bool :=
+  rejectsPinned 200 (KDecl.«inductive» kStamp :: List.nil) (KDecl.«inductive» kBStamp)
+    (fun kE => checkGeneralInductive 200 kE kBStamp && !checkNestedConsistency 200 kE kBStamp) &&
+  acceptsAfter 200 (KDecl.«inductive» kStampCtrl :: List.nil) (KDecl.«inductive» kBStampCtrl)
 #guard testStampRejected
 
-/-- Counterexample 5: `PBox (A : Type) : Prop | mk : A → PBox A`, then `BPBox : Type | leaf : Nat → BPBox | node : PBox BPBox → BPBox`. -/
+/-- Counterexample 5: `PBox (A : Type) : Prop | mk : A → PBox A`, then `BPBox : Type | leaf : Nat → BPBox | node : PBox BPBox → BPBox`.
+Pinned: rejected by both `checkGeneralInductive` (M7: `1 ≤ imax 1 0`) and `checkNestedConsistency` (container level 0). -/
 def kPBox : KInductive := {
   nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lZero,
   ctors := #[#[{ ordinary := #[{ type := .bvar 0, level := lOne }], recursive := #[], targetIndices := #[] }]],
@@ -689,11 +760,22 @@ def kBPBox : KInductive := {
   }]
 }
 
-def testPBoxRejected : Bool := rejectsAfter 200 (KDecl.«inductive» kPBox :: List.nil) (KDecl.«inductive» kBPBox)
+/-- Control 5: `TBox (A : Type) : Type | mk : A → TBox A` (container level `Type` instead of `Prop`). -/
+def kTBoxCtrl : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
+  ctors := #[#[{ ordinary := #[{ type := .bvar 0, level := lOne }], recursive := #[], targetIndices := #[] }]],
+  auxSorts := #[]
+}
+
+def testPBoxRejected : Bool :=
+  rejectsPinned 200 (KDecl.«inductive» kPBox :: List.nil) (KDecl.«inductive» kBPBox)
+    (fun kE => !checkGeneralInductive 200 kE kBPBox && !checkNestedConsistency 200 kE kBPBox) &&
+  acceptsAfter 200 (KDecl.«inductive» kTBoxCtrl :: List.nil) (KDecl.«inductive» kBPBox)
 #guard testPBoxRejected
 
 /-- Counterexample 6: `Big (X : Type) : Type 1 | mk : Type → X → Big X`,
-then `Small : Type | base : Small | node : Big Small → Small`. -/
+then `Small : Type | base : Small | node : Big Small → Small`.
+Pinned: passes `checkGeneralInductive`, rejected by `checkNestedConsistency` (container level `2 ≤ 1` fails). -/
 def kBig : KInductive := {
   nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lTwo,
   ctors := #[#[{
@@ -715,10 +797,24 @@ def kSmall : KInductive := {
   }]
 }
 
-def testSmallBigRejected : Bool := rejectsAfter 200 (KDecl.«inductive» kBig :: List.nil) (KDecl.«inductive» kSmall)
+/-- Control 6: `SmallBox (X : Type) : Type | mk : Nat → X → SmallBox X` (container at level `Type`). -/
+def kSmallBoxCtrl : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[{ type := natTy, level := lOne }, { type := .bvar 1, level := lOne }],
+    recursive := #[], targetIndices := #[]
+  }]],
+  auxSorts := #[]
+}
+
+def testSmallBigRejected : Bool :=
+  rejectsPinned 200 (KDecl.«inductive» kBig :: List.nil) (KDecl.«inductive» kSmall)
+    (fun kE => checkGeneralInductive 200 kE kSmall && !checkNestedConsistency 200 kE kSmall) &&
+  acceptsAfter 200 (KDecl.«inductive» kSmallBoxCtrl :: List.nil) (KDecl.«inductive» kSmall)
 #guard testSmallBigRejected
 
-/-- Counterexample 7: `Bad : Prop → Prop | base : Bad False | flip : Bad (Bad True) → Bad True`. -/
+/-- Counterexample 7: `Bad : Prop → Prop | base : Bad False | flip : Bad (Bad True) → Bad True`.
+Pinned: ordinary path (`checkOrdinaryInductive`) rejects self-occurrence in recursive index. -/
 def kBad : KInductive := {
   nlevels := 0, params := #[], indices := #[#[.sort lZero]], level := lZero,
   ctors := #[#[
@@ -730,11 +826,27 @@ def kBad : KInductive := {
   auxSorts := #[]
 }
 
-def testBadRejected : Bool := rejectsAfter 200 List.nil (KDecl.«inductive» kBad)
+/-- Control 7: `Good : Prop → Prop | base : Good False | step : Good True → Good True`. -/
+def kGoodIdxCtrl : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[.sort lZero]], level := lZero,
+  ctors := #[#[
+    { ordinary := #[], recursive := #[], targetIndices := #[.ind 0 0 #[] #[] #[]] },
+    { ordinary := #[],
+      recursive := #[{ target := .inl 0, tele := #[], indices := #[.ind 1 0 #[] #[] #[]] }],
+      targetIndices := #[.ind 1 0 #[] #[] #[]] }
+  ]],
+  auxSorts := #[]
+}
+
+def testBadRejected : Bool :=
+  rejectsPinned 200 List.nil (KDecl.«inductive» kBad)
+    (fun kE => !checkOrdinaryInductive 200 kE kBad) &&
+  acceptsAfter 200 List.nil (KDecl.«inductive» kGoodIdxCtrl)
 #guard testBadRejected
 
 /-- Counterexample 8: `Evil (X : Type) : (X → Prop) → Type | mk : Evil X (fun _ => True)`,
-then `TEvil | node : Evil TEvil (fun _ => True) → TEvil`. -/
+then `TEvil | node : Evil TEvil (fun _ => True) → TEvil`.
+Pinned: passes `checkGeneralInductive`, rejected by `checkNestedConsistency` (index telescope mentions `TEvil`). -/
 def kEvil : KInductive := {
   nlevels := 0, params := #[.sort lOne], indices := #[#[.forallE (.bvar 0) (.sort lZero)]], level := lOne,
   ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[.lam (.bvar 0) (.ind 1 0 #[] #[] #[])] }]],
@@ -754,11 +866,34 @@ def kTEvil : KInductive := {
   }]
 }
 
-def testEvilRejected : Bool := rejectsAfter 200 (KDecl.«inductive» kEvil :: List.nil) (KDecl.«inductive» kTEvil)
+/-- Control 8: index type `(Nat → Prop)` independent of `X`. -/
+def kEvilCtrl : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[.forallE natTy (.sort lZero)]], level := lOne,
+  ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[.lam natTy (.ind 1 0 #[] #[] #[])] }]],
+  auxSorts := #[]
+}
+
+def kTEvilCtrl : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[],
+    recursive := #[{ target := .inr 0, tele := #[], indices := #[.lam natTy (.ind 1 0 #[] #[] #[])] }],
+    targetIndices := #[]
+  }]],
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 1, levels := #[], params := #[.ind 10 0 #[] #[] #[]],
+    ctors := #[{ ctorNfields := 0, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] }]
+  }]
+}
+
+def testEvilRejected : Bool :=
+  rejectsPinned 200 (KDecl.«inductive» kEvil :: List.nil) (KDecl.«inductive» kTEvil)
+    (fun kE => checkGeneralInductive 200 kE kTEvil && !checkNestedConsistency 200 kE kTEvil) &&
+  acceptsAfter 200 (KDecl.«inductive» kEvilCtrl :: List.nil) (KDecl.«inductive» kTEvilCtrl)
 #guard testEvilRejected
 
 /-- Counterexample 9 (a): `BigBranch : Type | leaf | sup : (Type → BigBranch) → BigBranch`.
-Oversized recursive binder (`Type : Type 1` > `Type 0`) must be rejected by `checkDecl`. -/
+Pinned: ordinary path (`checkOrdinaryInductive`) rejects oversized recursive binder (`Type : Type 1`). -/
 def kBigBranch : KInductive := {
   nlevels := 0, params := #[], indices := #[#[]], level := lOne,
   ctors := #[#[
@@ -768,13 +903,65 @@ def kBigBranch : KInductive := {
   auxSorts := #[]
 }
 
-def testBigBranchRejected : Bool := rejectsAfter 200 List.nil (KDecl.«inductive» kBigBranch)
+/-- Control 9 (a): binder `Nat : Type 0` fits `imax 1 1 ≤ 1`. -/
+def kSmallBranchCtrl : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[
+    { ordinary := #[], recursive := #[], targetIndices := #[] },
+    { ordinary := #[], recursive := #[{ target := .inl 0, tele := #[natTy], indices := #[] }], targetIndices := #[] }
+  ]],
+  auxSorts := #[]
+}
+
+def testBigBranchRejected : Bool :=
+  rejectsPinned 200 List.nil (KDecl.«inductive» kBigBranch)
+    (fun kE => !checkOrdinaryInductive 200 kE kBigBranch) &&
+  acceptsAfter 200 List.nil (KDecl.«inductive» kSmallBranchCtrl)
 #guard testBigBranchRejected
 
-/-- Counterexample 10 (b): `Bool` (pos 9), `Sum (A B : Type) : Type` (pos 10),
+/-- Counterexample 9 (b): Nested oversized recursive binder exercising `checkGeneralInductive`'s
+`checkKTeleTypesM (some kI.level)` guard (`RecBindersSmall`):
+`NestedBigBranch : Type | leaf | sup : (Type → NestedBigBranch) → NestedBigBranch | wrap : List NestedBigBranch → NestedBigBranch`.
+Pinned: rejected specifically by `checkGeneralInductive`, while `checkNestedConsistency` alone passes. -/
+def kNestedBigBranch : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[
+    { ordinary := #[], recursive := #[], targetIndices := #[] },
+    { ordinary := #[], recursive := #[{ target := .inl 0, tele := #[.sort lOne], indices := #[] }], targetIndices := #[] },
+    { ordinary := #[], recursive := #[{ target := .inr 0, tele := #[], indices := #[] }], targetIndices := #[] }
+  ]],
+  auxSorts := #[{
+    containerPos := 3, sort := 0, nindices := 0, levels := #[], params := #[.ind 9 0 #[] #[] #[]],
+    ctors := #[
+      { ctorNfields := 0, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] },
+      { ctorNfields := 1, ctorNrecFields := 1,
+        ihFieldPos := #[0, 1], ihTarget := #[.inl 0, .inr 0], ihTele := #[#[], #[]], ihIndices := #[#[], #[]] }
+    ]
+  }]
+}
+
+/-- Control 9 (b): replace binder `Type` with `Nat : Type 0`. -/
+def kNestedSmallBranchCtrl : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[
+    { ordinary := #[], recursive := #[], targetIndices := #[] },
+    { ordinary := #[], recursive := #[{ target := .inl 0, tele := #[natTy], indices := #[] }], targetIndices := #[] },
+    { ordinary := #[], recursive := #[{ target := .inr 0, tele := #[], indices := #[] }], targetIndices := #[] }
+  ]],
+  auxSorts := kNestedBigBranch.auxSorts
+}
+
+def testNestedBigBranchRejected : Bool :=
+  rejectsPinned 200 List.nil (KDecl.«inductive» kNestedBigBranch)
+    (fun kE => !checkGeneralInductive 200 kE kNestedBigBranch && checkNestedConsistency 200 kE kNestedBigBranch) &&
+  acceptsAfter 200 List.nil (KDecl.«inductive» kNestedSmallBranchCtrl)
+#guard testNestedBigBranchRejected
+
+/-- Counterexample 10 (a): `Bool` (pos 9), `Sum (A B : Type) : Type` (pos 10),
 `W (A : Type) : Type | roll : Sum (A → Bool) (W A) → W A` (pos 11, ACCEPTED!),
 followed by `BW : Type | node : W BW → BW` (pos 12, 1 `W` view, 0 IHs — REJECTED because
-following `W.roll`'s recursive target `Sum (BW → Bool) (W BW)` exposes negative `BW → Bool`!). -/
+following `W.roll`'s recursive target `Sum (BW → Bool) (W BW)` exposes negative `BW → Bool`!).
+Pinned: passes `checkGeneralInductive`, fails `checkNestedConsistency`. -/
 def kBool : KInductive := {
   nlevels := 0, params := #[], indices := #[#[]], level := lOne,
   ctors := #[#[
@@ -813,6 +1000,27 @@ def kW : KInductive := {
   }]
 }
 
+/-- Control 10 (a): `WPos (A : Type) : Type | roll : Sum (Bool → A) (WPos A) → WPos A` (positive arrow). -/
+def kWPos : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[]
+    recursive := #[{ target := .inr 0, tele := #[], indices := #[] }]
+    targetIndices := #[]
+  }]]
+  auxSorts := #[{
+    containerPos := 10
+    sort := 0
+    nindices := 0
+    levels := #[]
+    params := #[.forallE (.ind 9 0 #[] #[] #[]) (.bvar 1), .ind 11 0 #[] #[.bvar 0] #[]]
+    ctors := #[
+      { ctorNfields := 1, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] },
+      { ctorNfields := 1, ctorNrecFields := 0, ihFieldPos := #[0], ihTarget := #[.inl 0], ihTele := #[#[]], ihIndices := #[#[]] }
+    ]
+  }]
+}
+
 def kBW : KInductive := {
   nlevels := 0, params := #[], indices := #[#[]], level := lOne,
   ctors := #[#[{
@@ -831,14 +1039,68 @@ def kBW : KInductive := {
 }
 
 def testWTransitiveNegRejected : Bool :=
-  rejectsAfter 300
+  rejectsPinned 300
     (KDecl.«inductive» kBool :: KDecl.«inductive» kSum :: KDecl.«inductive» kW :: List.nil)
+    (KDecl.«inductive» kBW)
+    (fun kE => checkGeneralInductive 300 kE kBW && !checkNestedConsistency 300 kE kBW) &&
+  acceptsAfter 300
+    (KDecl.«inductive» kBool :: KDecl.«inductive» kSum :: KDecl.«inductive» kWPos :: List.nil)
     (KDecl.«inductive» kBW)
 #guard testWTransitiveNegRejected
 
+/-- Counterexample 10 (b): Depth-2 nested container rejection.
+`W2 (A : Type) : Type | box : W A → W2 A` (pos 12, ACCEPTED; its own auxiliary view points to `W` at pos 11),
+then `BW2 : Type | node : W2 BW2 → BW2` (pos 13, REJECTED at depth 2: `W2 BW2` → `W BW2` → `Sum (BW2 → Bool) (W BW2)`).
+Control: replacing `W` with `WPos` accepts `BW2` at depth 2. -/
+def kW2 : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[]
+    recursive := #[{ target := .inr 0, tele := #[], indices := #[] }]
+    targetIndices := #[]
+  }]]
+  auxSorts := #[{
+    containerPos := 11
+    sort := 0
+    nindices := 0
+    levels := #[]
+    params := #[.bvar 0]
+    ctors := #[{ ctorNfields := 0, ctorNrecFields := 1, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] }]
+  }]
+}
+
+def kBW2 : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[]
+    recursive := #[{ target := .inr 0, tele := #[], indices := #[] }]
+    targetIndices := #[]
+  }]]
+  auxSorts := #[{
+    containerPos := 12
+    sort := 0
+    nindices := 0
+    levels := #[]
+    params := #[.ind 13 0 #[] #[] #[]]
+    ctors := #[{ ctorNfields := 0, ctorNrecFields := 1, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] }]
+  }]
+}
+
+def testW2Depth2NegRejected : Bool :=
+  rejectsPinned 400
+    (KDecl.«inductive» kBool :: KDecl.«inductive» kSum :: KDecl.«inductive» kW :: KDecl.«inductive» kW2 :: List.nil)
+    (KDecl.«inductive» kBW2)
+    (fun kE => checkGeneralInductive 400 kE kBW2 && !checkNestedConsistency 400 kE kBW2) &&
+  acceptsAfter 400
+    (KDecl.«inductive» kBool :: KDecl.«inductive» kSum :: KDecl.«inductive» kWPos :: KDecl.«inductive» kW2 :: List.nil)
+    (KDecl.«inductive» kBW2)
+#guard testW2Depth2NegRejected
+
 /-- Counterexample 11 (c1): Nested block at level zero (`Prop`), rejected until the zero-level
 set model is proved (`PropBox (P : Prop) : Type | mk : P → PropBox P` accepted,
-then `TProp : Prop | seed : TProp | node : PropBox TProp → TProp` rejected). -/
+then `TProp : Prop | seed : TProp | node : PropBox TProp → TProp` rejected).
+Pinned: passes `checkGeneralInductive`, fails `checkNestedConsistency` (`1 ≤ 0`).
+Control: `TType : Type` using `TBoxCtrl` at level 1 is accepted. -/
 def kPropBox : KInductive := {
   nlevels := 0, params := #[.sort lZero], indices := #[#[]], level := lOne,
   ctors := #[#[{ ordinary := #[{ type := .bvar 0, level := lZero }], recursive := #[], targetIndices := #[] }]],
@@ -857,13 +1119,19 @@ def kTProp : KInductive := {
   }]
 }
 
+def kTTypeCtrl : KInductive := { kTProp with level := lOne }
+
 def testLevelZeroNestedRejected : Bool :=
-  rejectsAfter 200 (KDecl.«inductive» kPropBox :: List.nil) (KDecl.«inductive» kTProp)
+  rejectsPinned 200 (KDecl.«inductive» kPropBox :: List.nil) (KDecl.«inductive» kTProp)
+    (fun kE => checkGeneralInductive 200 kE kTProp && !checkNestedConsistency 200 kE kTProp) &&
+  acceptsAfter 200 (KDecl.«inductive» kTBoxCtrl :: List.nil) (KDecl.«inductive» kTTypeCtrl)
 #guard testLevelZeroNestedRejected
 
 /-- Counterexample 12 (c2): Universe-polymorphic nested block at `Sort u` (admits zero valuation `u := 0`),
 rejected (`Box.{u} (A : Sort u) : Sort u | mk : A → Box A` accepted,
-then `PolySortT.{u} : Sort u | node : Box.{u} PolySortT.{u} → PolySortT.{u}` rejected). -/
+then `PolySortT.{u} : Sort u | node : Box.{u} PolySortT.{u} → PolySortT.{u}` rejected).
+Pinned: passes `checkGeneralInductive`, fails `checkNestedConsistency` (`1 ≤ u`).
+Control: `testPolyTypeNested` (at `Type u = Sort (u + 1)`). -/
 def kSortBox : KInductive := {
   nlevels := 1, params := #[.sort (.param 0)], indices := #[#[]], level := .param 0,
   ctors := #[#[{ ordinary := #[{ type := .bvar 0, level := .param 0 }], recursive := #[], targetIndices := #[] }]],
@@ -884,7 +1152,9 @@ def kPolySortT : KInductive := {
 }
 
 def testPolySortZeroNestedRejected : Bool :=
-  rejectsAfter 200 (KDecl.«inductive» kSortBox :: List.nil) (KDecl.«inductive» kPolySortT)
+  rejectsPinned 200 (KDecl.«inductive» kSortBox :: List.nil) (KDecl.«inductive» kPolySortT)
+    (fun kE => checkGeneralInductive 200 kE kPolySortT && !checkNestedConsistency 200 kE kPolySortT) &&
+  testPolyTypeNested
 #guard testPolySortZeroNestedRejected
 
 /-! ### Stage 3 Memoisation Cache Test -/
@@ -899,24 +1169,24 @@ def testMemoCache : Bool :=
     let lam1 := KExpr.lam natTy (.app (.const 7 #[]) (.bvar 0))
     let lam2 := KExpr.lam natTy (.bvar 0)
     let ρ0 := VEnv.mk #[] List.nil
-    match evalM kE 0 100 idApp ρ0 Store.empty with
+    match evalM kE {} 0 100 idApp ρ0 Store.empty with
     | none => false
     | some (v1, st1) =>
-      match evalM kE 0 100 natZero ρ0 st1 with
+      match evalM kE {} 0 100 natZero ρ0 st1 with
       | none => false
       | some (v2, st2) =>
-        let (ok1, st3) := convM kE 0 100 0 v1 v2 st2
+        let (ok1, st3) := convM kE {} 0 100 0 v1 v2 st2
         -- Symmetric cache hit with fuel = 1 (insufficient to unfold `idNat` from scratch!)
-        let (okSymHit, _) := convM kE 0 1 0 v2 v1 st3
-        match evalM kE 0 100 lam1 ρ0 st3 with
+        let (okSymHit, _) := convM kE {} 0 1 0 v2 v1 st3
+        match evalM kE {} 0 100 lam1 ρ0 st3 with
         | none => false
         | some (vl1, st4) =>
-          match evalM kE 0 100 lam2 ρ0 st4 with
+          match evalM kE {} 0 100 lam2 ρ0 st4 with
           | none => false
           | some (vl2, st5) =>
-            let (okLam, st6) := convM kE 0 100 0 vl1 vl2 st5
+            let (okLam, st6) := convM kE {} 0 100 0 vl1 vl2 st5
             -- Opened lambda body pair must be cached at depth 1 and hit with fuel = 1
-            let (okLamHit, _) := convM kE 0 1 0 vl2 vl1 st6
+            let (okLamHit, _) := convM kE {} 0 1 0 vl2 vl1 st6
             ok1 && okSymHit && okLam && okLamHit &&
               (st6.equalCache.size > 0) && (st6.evalCache.size > 0)
 #guard testMemoCache

@@ -10,7 +10,7 @@ The goal is a machine-checked proof that leap-kernel is sound: every declaration
 | --- | --- | --- |
 | Rules | Lean's idealised typing rules, as formalised by metalean, with nested inductive blocks | [`metalean/Metalean/{Syntax,Typing}`](metalean/Metalean) |
 | Metatheory | definitional inversion, unique typing and subject reduction for the rules, proved for all of them; consistency through a set model, proved for environments without nested blocks | [`metalean/Metalean/{Metatheory,Semantics,SetSemantics}`](metalean/Metalean) |
-| Lean kernel | a kernel written in Lean against the contract the metatheory gives, each check carrying its obligation; it uses the Rust kernel's algorithms (evaluation by values, closures, reuse of results) without its memory representation | not started |
+| Lean kernel | a value-based kernel written in Lean against the contract the metatheory gives, each check carrying its obligation; it uses the Rust kernel's algorithms (evaluation by values, closures, reuse of results) without its memory representation | [`metalean/Metalean/Checker/Value`](metalean/Metalean/Checker/Value) |
 | Refinement | the Aeneas extraction of the Rust kernel computes what the Lean kernel computes | not started |
 
 The Lean kernel and the Rust kernel share one evaluation strategy, so that refinement relates two runs of the same computation.
