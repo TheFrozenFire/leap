@@ -25,7 +25,7 @@ use crate::level::{LNode, Level, Levels};
 use lean_rt::interp::{R, Rt, trap};
 use lean_rt::name::{NameKey, mk_cached_name_num, mk_cached_name_str};
 use lean_rt::obj::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 
 pub const K_EXPR: usize = 1;
 pub const K_LEVEL: usize = 2;
@@ -194,8 +194,7 @@ pub struct Handles {
     /// another context resolve their native IDs against the current name binding on entry.
     rebound_names: bool,
     aliases: Option<std::rc::Rc<Aliases>>,
-    remapped_exprs: FxHashMap<Expr, Expr>,
-    remapped_levels: FxHashMap<Level, Level>,
+    scoped_aliases: Option<ScopedAliases>,
     /// Whether the declaration's synchronizations took up a value Lean code assigned to a metavariable: until one
     /// has, no term Lean code instantiates can hold a value of its own whose identity Lean's `instantiateMVars` keeps.
     pub lean_assigned_values: bool,
@@ -231,6 +230,14 @@ struct Aliases {
     levels: FxHashMap<u32, u32>,
 }
 
+/// Name aliases and conversions of external handles for one synchronized context and native metavariable state.
+struct ScopedAliases {
+    key: (Option<u64>, usize, usize, u64),
+    names: std::rc::Rc<Aliases>,
+    exprs: FxHashMap<Expr, Expr>,
+    levels: FxHashMap<Level, Level>,
+}
+
 impl Handles {
     pub(super) fn register_export(&mut self, region: lean_rt::region::Region) {
         self.images.insert_export(region.begin, region.size);
@@ -264,7 +271,7 @@ impl Handles {
         other.applications = None;
         macro_rules! fields { ($($f:ident),* $(,)?) => { $(std::mem::swap(&mut self.$f, &mut other.$f);)* } }
         fields!(conv, conv_held, conv_collected, mvar_name, mvar_of, lmvar_name, lmvar_of, lmvar_log, lmvar_logged,
-            renamed, retired, rebound_names, aliases, remapped_exprs, remapped_levels);
+            renamed, retired, rebound_names, aliases, scoped_aliases);
     }
     pub(super) fn retain_variable_name(&mut self, name: Ref) { self.variable_names.retain(name); }
     /// Name metavariables as the list `to` has them: undo the entries of the current list that `to` lacks, newest
@@ -320,8 +327,7 @@ impl Handles {
 
     fn invalidate_aliases(&mut self) {
         self.aliases = None;
-        self.remapped_exprs.clear();
-        self.remapped_levels.clear();
+        self.scoped_aliases = None;
     }
 
     fn aliases(&mut self) -> std::rc::Rc<Aliases> {
@@ -1301,20 +1307,41 @@ fn remap_level(lv: &mut crate::level::LevelStore, l: Level, aliases: &FxHashMap<
     }
 }
 
+/// Native metavariables declared in the current Lean context, or made after its synchronization, keep their own
+/// identities when a nested context reuses their names. The filtered aliases and their conversions live together:
+/// a result computed for another context must not be reused here.
+fn scoped_aliases<C: Core>(h: &mut MetaHost<C>) -> std::rc::Rc<Aliases> {
+    let (mvars, lmvars, revision) = {
+        let m = &h.elab_held().m;
+        (m.num_mvars(), m.num_lmvars(), m.assignment_revision())
+    };
+    let key = (h.sync.versions.last().map(|v| v.seq), mvars, lmvars, revision);
+    if h.hs.scoped_aliases.as_ref().is_none_or(|scope| scope.key != key) {
+        let mut aliases = (*h.hs.aliases()).clone();
+        let version = h.sync.versions.last().map(|v| (v.mvars, v.declared.clone(), v.lmvars.clone(),
+            h.hs.lmvar_log.iter().take(v.llog).copied().collect::<FxHashSet<_>>()));
+        aliases.exprs.retain(|&old, _| {
+            !h.elab_held().m.mdecl(old).declared() || version.as_ref().is_some_and(|(mvars, declared, _, _)| {
+                (old as usize) < *mvars && !declared.contains(&old)
+            })
+        });
+        aliases.levels.retain(|&old, _| {
+            h.elab_held().m.lmvar_depth(old) == u32::MAX || version.as_ref().is_some_and(|(_, _, lmvars, named)| {
+                named.contains(&old) && !lmvars.contains(&old)
+            })
+        });
+        h.hs.scoped_aliases = Some(ScopedAliases { key, names: std::rc::Rc::new(aliases),
+            exprs: FxHashMap::default(), levels: FxHashMap::default() });
+    }
+    h.hs.scoped_aliases.as_ref().expect("scoped aliases initialized").names.clone()
+}
+
 /// Resolve an external handle's metavariables against the current Lean context. Pure Lean constructors resolve names
 /// during conversion; a handle can have been constructed before Lean rebound a name.
 fn remap_external_expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Expr {
     if !h.hs.rebound_names || !h.elab_held().m.st_ref().ex.has_any_mvar(e) { return e; }
-    if let Some(&r) = h.hs.remapped_exprs.get(&e) { return r; }
-    let mut aliases = (*h.hs.aliases()).clone();
-    // Native metavariables that the current Lean context declares, or that native code made since its last
-    // synchronization, keep their own identities when a nested context reuses their names.
-    let version = h.sync.versions.last().map(|v| (v.mvars, v.declared.clone()));
-    aliases.exprs.retain(|&old, _| {
-        !h.elab_held().m.mdecl(old).declared() || version.as_ref().is_some_and(|(mvars, declared)| {
-            (old as usize) < *mvars && !declared.contains(&old)
-        })
-    });
+    let aliases = scoped_aliases(h);
+    if let Some(&r) = h.hs.scoped_aliases.as_ref().expect("scoped aliases initialized").exprs.get(&e) { return r; }
     if aliases.exprs.is_empty() && aliases.levels.is_empty() { return e; }
     let r = h.elab_held().m.st().replace(e, &mut |st, sub, _| match st.get(sub) {
         E::MVar(i) => aliases.exprs.get(&i).map(|&j| st.mvar(j)),
@@ -1329,16 +1356,16 @@ fn remap_external_expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Expr {
         }
         _ => None,
     });
-    h.hs.remapped_exprs.insert(e, r);
+    h.hs.scoped_aliases.as_mut().expect("scoped aliases initialized").exprs.insert(e, r);
     r
 }
 
 fn remap_external_level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Level {
     if !h.hs.rebound_names || !h.elab_held().m.st_ref().lv.has_mvar(l) { return l; }
-    if let Some(&r) = h.hs.remapped_levels.get(&l) { return r; }
-    let aliases = h.hs.aliases();
+    let aliases = scoped_aliases(h);
+    if let Some(&r) = h.hs.scoped_aliases.as_ref().expect("scoped aliases initialized").levels.get(&l) { return r; }
     let r = remap_level(&mut h.elab_held().m.st().lv, l, &aliases.levels);
-    h.hs.remapped_levels.insert(l, r);
+    h.hs.scoped_aliases.as_mut().expect("scoped aliases initialized").levels.insert(l, r);
     r
 }
 
