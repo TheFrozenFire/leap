@@ -165,8 +165,10 @@ vm_up() {
   # job; the shared data's sync record on the host would not notice.
   local missing
   # A resumed VM downloads its disk in the background and swaps directories in place when done, under any job working
-  # in them: until then (the home directory is not yet on the local disk) it takes no job.
+  # in them: until then (the home directory is not yet on the local disk, or a lazily restored mount is still live, not
+  # yet retired under /var/lib/ascii-lazy/retired) it takes no job.
   missing=$(vm_ssh "$id" "[ \$(stat -f -c %T /home/agent) = ext2/ext3 ] || echo 'its disk (still downloading)'
+    findmnt -rn -o TARGET,SOURCE | awk '\$2 ~ /^ascii-lazyfs/ && \$1 !~ /^\\/var\\/lib\\/ascii-lazy\\/retired\\// {f = 1} END {if (f) print \"its disk (still restoring)\"}'
     for f in $(seed_paths "$role" | of_roots "$id" | seeded_paths | tr '\n' ' '); do [ -e \$f ] || echo \$f; done") ||
     { say "$id: no ssh for the seed check"; return 1; }
   [ -z "$missing" ] || { say "$id is not seeded: missing $(echo $missing)"; return 1; }
