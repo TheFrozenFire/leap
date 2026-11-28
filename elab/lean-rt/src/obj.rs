@@ -762,7 +762,8 @@ pub unsafe fn closure_args(o: O) -> *mut O {
     unsafe { (o as *mut u8).add(layout::CLOSURE_ARGS as usize) as *mut O }
 }
 
-const CELL_CONTEXT: u8 = 0xc7;
+/// The `other` byte of a cell with a context word (`cell_context`).
+pub const CELL_CONTEXT_MARK: u8 = 0xc7;
 /// A cell whose contents may be read outside the native context that created it.
 pub const ESCAPED_CONTEXT: usize = usize::MAX;
 
@@ -771,7 +772,7 @@ pub const ESCAPED_CONTEXT: usize = usize::MAX;
 pub unsafe fn alloc_cell(tag: u8, v: O, f: O) -> O {
     unsafe {
         let o = raw_alloc(32);
-        init(o, tag, CELL_CONTEXT, 32);
+        init(o, tag, CELL_CONTEXT_MARK, 32);
         *((o as *mut u8).add(layout::CELL_VALUE as usize) as *mut O) = v;
         *((o as *mut u8).add(layout::CELL_FUN as usize) as *mut O) = f;
         *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) = 0;
@@ -781,14 +782,14 @@ pub unsafe fn alloc_cell(tag: u8, v: O, f: O) -> O {
 #[inline(always)]
 pub unsafe fn cell_context(o: O) -> usize {
     unsafe {
-        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *const usize) }
+        if (*o).other == CELL_CONTEXT_MARK { *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *const usize) }
         else { ESCAPED_CONTEXT }
     }
 }
 #[inline(always)]
 pub unsafe fn set_cell_context(o: O, context: usize) {
     unsafe {
-        if (*o).other == CELL_CONTEXT { *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) = context; }
+        if (*o).other == CELL_CONTEXT_MARK { *((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) = context; }
     }
 }
 #[inline(always)]
@@ -878,7 +879,7 @@ const CONVERTED_TASK_RESULT: usize = 1;
 const STABLE_TASK_RESULT: usize = 2;
 
 unsafe fn task_context<'a>(o: O) -> Option<&'a AtomicUsize> {
-    if unsafe { (*o).other } != CELL_CONTEXT { return None; }
+    if unsafe { (*o).other } != CELL_CONTEXT_MARK { return None; }
     Some(unsafe { AtomicUsize::from_ptr((o as *mut u8).add(layout::CELL_CONTEXT as usize) as *mut usize) })
 }
 
@@ -1740,7 +1741,7 @@ unsafe fn byte_size(o: O) -> usize {
             SCALAR_ARRAY => 24 + sarray_elem(o) * array_cap(o),
             STRING => 32 + str_cap(o),
             CLOSURE => 24 + 8 * closure_fixed(o),
-            PROMISE | REF | THUNK | TASK => if (*o).other == CELL_CONTEXT { 32 } else { 24 },
+            PROMISE | REF | THUNK | TASK => if (*o).other == CELL_CONTEXT_MARK { 32 } else { 24 },
             EXTERNAL => (*o).cs_sz as usize,
             MPZ => 8 + std::mem::size_of::<BigInt>(),
             _ => unreachable!("byte size of an object with tag {t}"),
