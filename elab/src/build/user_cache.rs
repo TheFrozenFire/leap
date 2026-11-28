@@ -75,7 +75,7 @@ impl UserCache {
     }
 
     /// The store's artifact `artifact` in the build's store `build` as well.
-    pub(super) fn fetch(&self, artifact: &Hash, build: &Path) {
+    pub(crate) fn fetch(&self, artifact: &Hash, build: &Path) {
         link(&crate::artifact::path(&self.store, artifact), &crate::artifact::path(build, artifact));
     }
 
