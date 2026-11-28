@@ -446,6 +446,45 @@ theorem KExpr.Denotes.wkLevel {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e : KExpr}
   | const hlu hsz hls =>
     simp only [Expr.instL, level_wkLevel_mk]
     exact .const hlu hsz (fun j => flevel_denotes_wkLevel (hls j))
+  | @head _ kh H hd =>
+    have hwk : KHead.Denotes E (ℓ + 1) kh (H.instL fun j : Param ℓ => (Level.param j.castSucc : Level (ℓ + 1))) := by
+      have hinst := hd.instL (fls := FLevel.params ℓ) (rls := fun j : Param ℓ => RawLevel.param j.castSucc)
+        (by simp [FLevel.params]) (fun j => by
+          simpa [FLevel.params, Fin.castSucc, Fin.castAdd, Fin.castLE] using
+            (FLevel.Denotes.param (ℓ := ℓ + 1) (p := j.val) (by omega)))
+      have hfl_id : ∀ {fl : FLevel} {rl : RawLevel ℓ}, FLevel.Denotes fl rl →
+          fl.inst (FLevel.params ℓ) = fl := by
+        intro fl rl hfl
+        induction hfl with
+        | zero => rfl
+        | succ _ ih => simp [FLevel.inst, ih]
+        | max _ _ ih₁ ih₂ => simp [FLevel.inst, ih₁, ih₂]
+        | imax _ _ ih₁ ih₂ => simp [FLevel.inst, ih₁, ih₂]
+        | param hlt => simp [FLevel.inst, FLevel.params, hlt]
+      have hkh : kh.instLevels (FLevel.params ℓ) = kh := by
+        cases hd with
+        | ind _ _ hls hdls =>
+          simp only [KHead.instLevels]; congr 1
+          apply Array.ext (by simp) fun i hi₁ hi₂ => by
+            simpa using hfl_id (hdls ⟨i, by omega⟩)
+        | ctor _ _ _ hls hdls =>
+          simp only [KHead.instLevels]; congr 1
+          apply Array.ext (by simp) fun i hi₁ hi₂ => by
+            simpa using hfl_id (hdls ⟨i, by omega⟩)
+        | recr _ _ hls hdls hdl =>
+          simp only [KHead.instLevels]; congr 1
+          · apply Array.ext (by simp) fun i hi₁ hi₂ => by
+              simpa using hfl_id (hdls ⟨i, by omega⟩)
+          · exact hfl_id hdl
+        | quot _ hls hdls _ =>
+          simp only [KHead.instLevels]; congr 1
+          apply Array.ext (by simp) fun i hi₁ hi₂ => by
+            simpa using hfl_id (hdls i (by omega))
+      rw [hkh] at hinst
+      exact hinst
+    change KExpr.Denotes E (ℓ + 1) _ _ ((_ : Expr ζ ℓ _){fun j : Param ℓ => (Level.param j.castSucc : Level (ℓ + 1))})
+    rw [Expr.wkClosed_instL, ← HeadSpec.term_instL]
+    exact .head hwk
   | ind hs hlu hls hdls hps _ his _ ihps ihis =>
     simp only [Expr.instL, level_wkLevel_mk]
     exact .ind hs hlu hls (fun j => flevel_denotes_wkLevel (hdls j)) hps ihps his ihis
@@ -514,6 +553,9 @@ theorem KExpr.Denotes.wkLeft {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} (m : Nat)
     exact .bvar (by omega)
   | sort hl => exact .sort hl
   | const hlu hsz hls => exact .const hlu hsz hls
+  | head hd =>
+    rw [Expr.wkClosed_rename]
+    exact .head hd
   | ind hs hlu hls hdls hps _ his _ ihps ihis =>
     exact .ind hs hlu hls hdls hps ihps his ihis
   | ctor hs hc hlu hls hdls hps _ hfds _ hrec _ ihps ihfds ihrec =>

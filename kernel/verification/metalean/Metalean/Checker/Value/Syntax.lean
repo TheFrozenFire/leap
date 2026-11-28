@@ -8,6 +8,7 @@ module
 public import Metalean.Checker.Fast.Level
 public import Metalean.Checker.Acceleration.Literal
 public import Metalean.Checker.Value.Projection
+public import Metalean.Checker.Value.PartialHead
 public import Metalean.Syntax.Env
 public import Metalean.Syntax.Structure
 public import Metalean.Level.Raw.Normalize
@@ -200,6 +201,8 @@ inductive KExpr where
   | bvar (idx : Nat)
   | sort (l : FLevel)
   | const (pos : Nat) (ls : Array FLevel)
+  /-- Unified named head (inductive, constructor, recursor, quotient) at arbitrary arity. -/
+  | head (h : KHead)
   | ind (pos s : Nat) (ls : Array FLevel) (ps is : Array KExpr)
   | ctor (pos s c : Nat) (ls : Array FLevel) (ps fds recFds : Array KExpr)
   | recr (pos : Nat) (s : Sum Nat Nat) (ls : Array FLevel) (l : FLevel)
@@ -223,6 +226,7 @@ def KExpr.beq : KExpr → KExpr → Bool
   | .bvar i₁, .bvar i₂ => i₁ == i₂
   | .sort l₁, .sort l₂ => l₁ == l₂
   | .const p₁ ls₁, .const p₂ ls₂ => p₁ == p₂ && ls₁ == ls₂
+  | .head h₁, .head h₂ => h₁ == h₂
   | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂ =>
     p₁ == p₂ && s₁ == s₂ && ls₁ == ls₂ &&
       KExpr.beqArr ps₁ ps₂ && KExpr.beqArr is₁ is₂
@@ -270,6 +274,7 @@ theorem KExpr.eq_of_beq : ∀ {e₁ e₂ : KExpr}, KExpr.beq e₁ e₂ = true �
   | .bvar i₁, .bvar i₂, h => by simp [KExpr.beq] at h; rw [h]
   | .sort l₁, .sort l₂, h => by simp [KExpr.beq] at h; rw [h]
   | .const p₁ ls₁, .const p₂ ls₂, h => by simp [KExpr.beq] at h; rw [h.1, h.2]
+  | .head h₁, .head h₂, h => by simp [KExpr.beq] at h; rw [h]
   | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂, h => by
     simp only [KExpr.beq, Bool.and_eq_true, beq_iff_eq] at h
     obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hps⟩, his⟩ := h
@@ -337,7 +342,7 @@ end
 
 /-- Pure check that a `KExpr` contains no generalized `.proj` subterm. -/
 def KExpr.noProj : KExpr → Bool
-  | .bvar _ | .sort _ | .const _ _ | .natLit _ _ | .strLit _ _ => true
+  | .bvar _ | .sort _ | .const _ _ | .head _ | .natLit _ _ | .strLit _ _ => true
   | .proj .. => false
   | .ind _ _ _ ps is =>
     (ps.attach.all fun ⟨e, _⟩ => e.noProj) && (is.attach.all fun ⟨e, _⟩ => e.noProj)
@@ -371,7 +376,7 @@ decreasing_by
 /-- Pure check whether free de Bruijn index `idx` occurs in `e : KExpr`. -/
 def KExpr.mentions (idx : Nat) : KExpr → Bool
   | .bvar i => i == idx
-  | .sort _ | .const _ _ | .natLit _ _ | .strLit _ _ => false
+  | .sort _ | .const _ _ | .head _ | .natLit _ _ | .strLit _ _ => false
   | .proj _ _ _ _ e => e.mentions idx
   | .ind _ _ _ ps is =>
     (ps.attach.any fun ⟨e, _⟩ => e.mentions idx) || (is.attach.any fun ⟨e, _⟩ => e.mentions idx)
@@ -572,6 +577,9 @@ inductive KExpr.Denotes {ζ : Sigs} (E : Env ζ) (ℓ : Nat) :
       (hsz : fls.size = nlevels) →
       (∀ j : Fin nlevels, FLevel.Denotes (fls[j.val]'(hsz.symm ▸ j.isLt)) (rls j)) →
       KExpr.Denotes E ℓ k (.const pos fls) (.const η fun j => ⟦rls j⟧)
+  | head {k : Nat} {h : KHead} {H : HeadSpec ζ ℓ} :
+      KHead.Denotes E ℓ h H →
+      KExpr.Denotes E ℓ k (.head h) H.term.wkClosed
   | ind {k pos s : Nat} {ι : IndSig} {η : Head ζ (.inductive ι)}
       {fls : Array FLevel} {fps fis : Array KExpr}
       {rls : Fin ι.nlevels → RawLevel ℓ}
@@ -745,6 +753,8 @@ theorem KExpr.Denotes.unique_of_noProj {ζ : Sigs} {E : Env ζ} {ℓ k : Nat} {e
       congr 1
       funext j
       rw [(hls₁ j).unique (hls₂ j)]
+  | head hd₁ =>
+    cases h₂ with | head hd₂ => rw [hd₁.unique hd₂]
   | ind hs₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ his₁ hdis₁ ihps ihis =>
     simp only [KExpr.noProj, Bool.and_eq_true] at hnp
     cases h₂ with | ind hs₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ his₂ hdis₂ =>

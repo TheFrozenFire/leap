@@ -33,6 +33,7 @@ theorem KExpr.beq_refl : ∀ (e : KExpr), KExpr.beq e e = true
   | .bvar _ => by simp [KExpr.beq]
   | .sort _ => by simp [KExpr.beq]
   | .const _ _ => by simp [KExpr.beq]
+  | .head _ => by simp [KExpr.beq]
   | .ind _ _ _ ps is => by
     simp [KExpr.beq, KExpr.beqArr_refl ps, KExpr.beqArr_refl is]
   | .ctor _ _ _ _ ps fds rs => by
@@ -77,6 +78,7 @@ def KExpr.hash : KExpr → UInt64
   | .bvar i => mixHash 1 (Hashable.hash i)
   | .sort l => mixHash 2 (Hashable.hash l)
   | .const p ls => mixHash 3 (mixHash (Hashable.hash p) (Hashable.hash ls))
+  | .head h => mixHash 18 (Hashable.hash h)
   | .ind p s ls ps is =>
     mixHash 4 (mixHash (Hashable.hash p) (mixHash (Hashable.hash s)
       (mixHash (Hashable.hash ls) (mixHash (KExpr.hashArr ps) (KExpr.hashArr is)))))
@@ -132,23 +134,9 @@ theorem VEnv.beq_refl : ∀ (ρ : VEnv), VEnv.beq ρ ρ = true
 theorem VHead.beq_refl : ∀ (vh : VHead), VHead.beq vh vh = true
   | .var _ t => by simp [VHead.beq, Val.beq_refl t]
   | .const _ _ => by simp [VHead.beq]
-  | .ind _ _ _ ps is => by
-    simp [VHead.beq, Val.beqArr_refl ps, Val.beqArr_refl is]
-  | .ctor _ _ _ _ ps fds rs => by
-    simp [VHead.beq, Val.beqArr_refl ps, Val.beqArr_refl fds, Val.beqArr_refl rs]
-  | .recr _ _ _ _ ps ms mins is maj => by
-    simp [VHead.beq, Val.beqArr_refl ps, Val.beqArr_refl ms,
-      Val.beqArr_refl mins, Val.beqArr_refl is, Val.beq_refl maj]
+  | .head _ => by simp [VHead.beq]
   | .structProj _ _ _ _ ps maj => by
     simp [VHead.beq, Val.beqArr_refl ps, Val.beq_refl maj]
-  | .quot _ _ α r => by simp [VHead.beq, Val.beq_refl α, Val.beq_refl r]
-  | .quotMk _ _ α r a => by simp [VHead.beq, Val.beq_refl α, Val.beq_refl r, Val.beq_refl a]
-  | .quotLift _ _ _ α r β f h a => by
-    simp [VHead.beq, Val.beq_refl α, Val.beq_refl r, Val.beq_refl β,
-      Val.beq_refl f, Val.beq_refl h, Val.beq_refl a]
-  | .quotInd _ _ α r β f a => by
-    simp [VHead.beq, Val.beq_refl α, Val.beq_refl r, Val.beq_refl β,
-      Val.beq_refl f, Val.beq_refl a]
   | .natLit _ _ => by simp [VHead.beq]
   | .strLit _ _ => by simp [VHead.beq]
   | .proj _ _ _ _ m => by simp [VHead.beq, Val.beq_refl m]
@@ -188,34 +176,10 @@ termination_by ρ => sizeOf ρ
 def VHead.hash : VHead → UInt64
   | .var l t => mixHash 31 (mixHash (Hashable.hash l) (Val.hash t))
   | .const p ls => mixHash 32 (mixHash (Hashable.hash p) (Hashable.hash ls))
-  | .ind p s ls ps is =>
-    mixHash 33 (mixHash (Hashable.hash p) (mixHash (Hashable.hash s)
-      (mixHash (Hashable.hash ls) (mixHash (Val.hashArr ps) (Val.hashArr is)))))
-  | .ctor p s c ls ps fds rs =>
-    mixHash 34 (mixHash (Hashable.hash p) (mixHash (Hashable.hash s) (mixHash (Hashable.hash c)
-      (mixHash (Hashable.hash ls) (mixHash (Val.hashArr ps)
-        (mixHash (Val.hashArr fds) (Val.hashArr rs)))))))
-  | .recr p s ls l ps ms mins is maj =>
-    mixHash 35 (mixHash (Hashable.hash p) (mixHash (hashSumNat s) (mixHash (Hashable.hash ls)
-      (mixHash (Hashable.hash l) (mixHash (Val.hashArr ps) (mixHash (Val.hashArr ms)
-        (mixHash (Val.hashArr mins) (mixHash (Val.hashArr is) (Val.hash maj)))))))))
+  | .head h => mixHash 33 (Hashable.hash h)
   | .structProj p s f ls ps maj =>
     mixHash 36 (mixHash (Hashable.hash p) (mixHash (Hashable.hash s) (mixHash (Hashable.hash f)
       (mixHash (Hashable.hash ls) (mixHash (Val.hashArr ps) (Val.hash maj))))))
-  | .quot p l α r =>
-    mixHash 37 (mixHash (Hashable.hash p) (mixHash (Hashable.hash l)
-      (mixHash (Val.hash α) (Val.hash r))))
-  | .quotMk p l α r a =>
-    mixHash 38 (mixHash (Hashable.hash p) (mixHash (Hashable.hash l)
-      (mixHash (Val.hash α) (mixHash (Val.hash r) (Val.hash a)))))
-  | .quotLift p l₁ l₂ α r β f h a =>
-    mixHash 39 (mixHash (Hashable.hash p) (mixHash (Hashable.hash l₁) (mixHash (Hashable.hash l₂)
-      (mixHash (Val.hash α) (mixHash (Val.hash r) (mixHash (Val.hash β)
-        (mixHash (Val.hash f) (mixHash (Val.hash h) (Val.hash a)))))))))
-  | .quotInd p l α r β f a =>
-    mixHash 40 (mixHash (Hashable.hash p) (mixHash (Hashable.hash l)
-      (mixHash (Val.hash α) (mixHash (Val.hash r) (mixHash (Val.hash β)
-        (mixHash (Val.hash f) (Val.hash a)))))))
   | .natLit np n => mixHash 46 (mixHash (Hashable.hash np) (Hashable.hash n))
   | .strLit sp s => mixHash 47 (mixHash (Hashable.hash sp) (Hashable.hash s))
   | .proj pu p s fi m =>

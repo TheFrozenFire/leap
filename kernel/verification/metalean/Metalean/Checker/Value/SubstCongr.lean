@@ -166,6 +166,47 @@ def applySpine (h : Expr ζ ℓ n) : List (Expr ζ ℓ n) → Expr ζ ℓ n
   | nil => rfl
   | cons a sp ih => simp [applySpine, ih]
 
+theorem Expr.wkClosed_wkLE (hnp : n ≤ p) (e : Expr ζ ℓ 0) :
+    Expr.wkLE hnp (e.wkClosed (n := n)) = e.wkClosed (n := p) := by
+  induction p with
+  | zero => cases Nat.le_zero.mp hnp; exact Expr.wkLE_refl _
+  | succ p ih =>
+    rcases Nat.eq_or_lt_of_le hnp with rfl | hlt
+    · exact Expr.wkLE_refl _
+    · rw [← Expr.wk_wkLE (Nat.le_of_lt_succ hlt), ih (Nat.le_of_lt_succ hlt)]; rfl
+
+theorem applySpine_append (h : Expr ζ ℓ n) (sp₁ sp₂ : List (Expr ζ ℓ n)) :
+    applySpine h (sp₁ ++ sp₂) = applySpine (applySpine h sp₂) sp₁ := by
+  induction sp₁ with
+  | nil => rfl
+  | cons a sp₁ ih => simp [applySpine, ih]
+
+theorem applySpine_ofFn_reverse (h : Expr ζ ℓ n) {m : Nat} (xs : Fin m → Expr ζ ℓ n) :
+    applySpine h (List.ofFn xs).reverse = h.apps xs := by
+  induction m with
+  | zero => simp [Expr.apps]
+  | succ m ih =>
+    rw [List.ofFn_succ', List.concat_eq_append, List.reverse_concat, applySpine_cons,
+      Expr.apps_last, ih]
+
+theorem applySpine_split (h : Expr ζ ℓ n) (sp : List (Expr ζ ℓ n)) {m : Nat} (hm : m ≤ sp.length) :
+    applySpine h sp =
+      applySpine (h.apps fun i : Fin m => sp[sp.length - 1 - i.val]'(by omega))
+        (sp.take (sp.length - m)) := by
+  have hsp : sp = sp.take (sp.length - m) ++ sp.drop (sp.length - m) :=
+    (List.take_append_drop _ sp).symm
+  conv_lhs => rw [hsp]
+  rw [applySpine_append]
+  congr 1
+  have hdrop : sp.drop (sp.length - m) =
+      (List.ofFn fun i : Fin m => sp[sp.length - 1 - i.val]'(by omega)).reverse := by
+    apply List.ext_getElem (by simp; omega)
+    intro j hj₁ hj₂
+    simp only [List.length_drop, List.length_reverse, List.length_ofFn] at hj₁ hj₂
+    simp only [List.getElem_drop, List.getElem_reverse, List.length_ofFn, List.getElem_ofFn]
+    congr 1; omega
+  rw [hdrop, applySpine_ofFn_reverse]
+
 theorem applySpine_head_defeq {Γ : Ctx ζ ℓ 0 n} {h₁ h₂ t : Expr ζ ℓ n}
     {sp : List (Expr ζ ℓ n)} (hE : EnvWF E) (hΓ : E[Γ] ⊢ ok)
     (hh : ∀ {T}, E[Γ] ⊢ h₁ : T → E[Γ] ⊢ h₁ ≡ h₂ : T)
