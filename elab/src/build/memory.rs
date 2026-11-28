@@ -1,10 +1,15 @@
 //! Simultaneous memory of a build and its descendants, in bytes: each process's resident anonymous memory, read at
-//! every sample, and its share of file-backed and shared memory, from `smaps_rollup`, a walk of its page tables that
-//! slows the process it reads and costs more the more memory it maps, so each process's is reread at most every
-//! [`FILE_PSS_INTERVAL`], and no sooner than [`FILE_PSS_COST`] times as long as its last walk took. A forked process is
-//! charged in full the anonymous pages it still shares with the process it was forked from: a process's growth is
-//! exact, while the tree's total counts a shared page once per process that has it. The build's memory counting each
-//! page once is its cgroup's (`bench/cgroup-anon-peak.py`, validation's `peakMemory`).
+//! every sample, and from `smaps_rollup` its share of file-backed and shared memory and its private memory, a walk of
+//! its page tables that slows the process it reads and costs more the more memory it maps, so each process's is reread
+//! at most every [`FILE_PSS_INTERVAL`], and no sooner than [`FILE_PSS_COST`] times as long as its last walk took. A
+//! forked process is charged in full the anonymous pages it still shares with the process it was forked from, so the
+//! tree's total counts a shared page once per process that has it. The build's memory counting each page once is its
+//! cgroup's (`bench/cgroup-anon-peak.py`, validation's `peakMemory`).
+//!
+//! A module's memory is its process's private memory, USS (`Private_Clean` and `Private_Dirty`): what the module's
+//! process has that no other process shares, which neither the pages a lane shares with the zygote and its siblings
+//! nor how many of them still share each page changes. A module's boundaries read it exactly; between walks it is the
+//! last walk's private memory and the anonymous memory resident since, which is the process's own.
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -23,19 +28,28 @@ const FILE_PSS_INTERVAL: Duration = Duration::from_secs(2);
 /// while it walks. File-backed memory changes slowly; the anonymous part is read at every sample.
 const FILE_PSS_COST: u32 = 400;
 
-/// Each process's file-backed and shared PSS in bytes, when it was read, and how long until it is read again.
-type FilePss = FxHashMap<u32, (u64, Instant, Duration)>;
+/// What a walk of a process's `smaps_rollup` read, in bytes: its file-backed and shared PSS, its private memory and its
+/// resident anonymous memory at that walk.
+#[derive(Clone, Copy)]
+struct Rollup { file_pss: u64, private: u64, anon: u64 }
 
+/// Each process's last `smaps_rollup` walk, when it was read, and how long until it is read again.
+type FilePss = FxHashMap<u32, (Rollup, Instant, Duration)>;
+
+/// A module's memory: the private memory (USS) of the build's process and of its workers.
 #[derive(Default, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct Memory {
-    pub pss: Option<u64>,
-    pub workers_pss: Option<u64>,
+    pub uss: Option<u64>,
+    pub workers_uss: Option<u64>,
 }
 
 impl Memory {
-    pub fn total(&self) -> Option<u64> { Some(self.pss? + self.workers_pss?) }
+    pub fn total(&self) -> Option<u64> { Some(self.uss? + self.workers_uss?) }
 }
+
+/// The tree's PSS: the build's process's and its workers'.
+struct TreePss { pss: Option<u64>, workers_pss: Option<u64> }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -43,11 +57,13 @@ struct Process {
     pid: u32,
     name: String,
     pss: Option<u64>,
+    uss: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     shared_vm_with: Option<u32>,
 }
 
-fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss) -> io::Result<Process> {
+/// Process `pid`'s memory, its `smaps_rollup` walked again when `exact` or when its interval is up.
+fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss, exact: bool) -> io::Result<Process> {
     let path = PathBuf::from(format!("/proc/{pid}"));
     let stat = fs::read_to_string(path.join("stat"))?;
     let (pid_comm, fields) = stat.rsplit_once(") ").expect("proc stat command");
@@ -59,7 +75,7 @@ fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss) -> io::Result<
             name = String::from_utf8_lossy(role).into_owned();
         }
     }
-    let mut row = Process { pid, name, pss: None, shared_vm_with: None };
+    let mut row = Process { pid, name, pss: None, uss: None, shared_vm_with: None };
     // A vfork child uses the parent's actual mm until exec. Its smaps_rollup describes the very
     // same mappings, even for PSS. A normal fork has a distinct mm and apportions shared pages.
     const PF_FORKNOEXEC: u64 = 0x40;
@@ -70,27 +86,37 @@ fn process(pid: u32, parent: Option<u32>, file_pss: &mut FilePss) -> io::Result<
         if cmp == 0 {
             row.shared_vm_with = Some(parent);
             row.pss = Some(0);
+            row.uss = Some(0);
             return Ok(row);
         }
     }
     let kib = |text: &str, key: &str| text.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok()).map(|kib| kib * 1024);
-    let anon = kib(&fs::read_to_string(path.join("status"))?, "RssAnon:");
-    let file = match file_pss.get(&pid) {
-        Some(&(bytes, at, interval)) if at.elapsed() < interval => Some(bytes),
+    let Some(anon) = kib(&fs::read_to_string(path.join("status"))?, "RssAnon:") else { return Ok(row) };
+    let rollup = match file_pss.get(&pid) {
+        Some(&(rollup, at, interval)) if !exact && at.elapsed() < interval => Some(rollup),
         _ => {
             let start = Instant::now();
-            let rollup = fs::read_to_string(path.join("smaps_rollup"))?;
-            let bytes = kib(&rollup, "Pss_File:").zip(kib(&rollup, "Pss_Shmem:")).map(|(f, s)| f + s);
+            let text = fs::read_to_string(path.join("smaps_rollup"))?;
+            let field = |key| kib(&text, key);
+            let rollup = (|| Some(Rollup {
+                file_pss: field("Pss_File:")? + field("Pss_Shmem:")?,
+                private: field("Private_Clean:")? + field("Private_Dirty:")?,
+                anon,
+            }))();
             let interval = FILE_PSS_INTERVAL.max(start.elapsed() * FILE_PSS_COST);
-            if let Some(bytes) = bytes { file_pss.insert(pid, (bytes, start, interval)); }
-            bytes
+            if let Some(rollup) = rollup { file_pss.insert(pid, (rollup, start, interval)); }
+            rollup
         }
     };
-    row.pss = anon.zip(file).map(|(a, f)| a + f);
+    if let Some(r) = rollup {
+        row.pss = Some(anon + r.file_pss);
+        // Anonymous memory that became resident since the walk is the process's own.
+        row.uss = Some((r.private + anon).saturating_sub(r.anon));
+    }
     Ok(row)
 }
 
-fn capture(root: u32, file_pss: &mut FilePss) -> (Memory, Vec<Process>) {
+fn capture(root: u32, file_pss: &mut FilePss, exact: bool) -> (Memory, TreePss, Vec<Process>) {
     let mut seen = BTreeSet::from([root]);
     let mut todo = vec![(root, None)];
     let mut processes = Vec::new();
@@ -104,16 +130,18 @@ fn capture(root: u32, file_pss: &mut FilePss) -> (Memory, Vec<Process>) {
                 }
             }
         }
-        match process(pid, parent, file_pss) {
+        match process(pid, parent, file_pss, exact) {
             Ok(row) => processes.push(row),
             Err(e) if matches!(e.raw_os_error(), Some(libc::ENOENT | libc::ESRCH)) => (),
-            Err(e) => processes.push(Process { pid, name: e.to_string(), pss: None, shared_vm_with: None }),
+            Err(e) => processes.push(Process { pid, name: e.to_string(), pss: None, uss: None, shared_vm_with: None }),
         }
     }
     file_pss.retain(|pid, _| seen.contains(pid));
-    let pss = processes.iter().find(|p| p.pid == root).and_then(|p| p.pss);
-    let workers_pss = processes.iter().filter(|p| p.pid != root).map(|p| p.pss).sum();
-    (Memory { pss, workers_pss }, processes)
+    let of_root = |f: fn(&Process) -> Option<u64>| processes.iter().find(|p| p.pid == root).and_then(f);
+    let of_workers = |f: fn(&Process) -> Option<u64>| processes.iter().filter(|p| p.pid != root).map(f).sum();
+    let memory = Memory { uss: of_root(|p| p.uss), workers_uss: of_workers(|p| p.uss) };
+    let tree = TreePss { pss: of_root(|p| p.pss), workers_pss: of_workers(|p| p.pss) };
+    (memory, tree, processes)
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -166,18 +194,24 @@ impl Recorder {
         recorder
     }
 
-    pub(super) fn sample(&mut self, pid: u32) -> Memory {
-        let (memory, processes) = capture(pid, &mut self.file_pss);
+    /// A sample of `pid`'s tree, each process's `smaps_rollup` walked again when `exact`.
+    pub(super) fn sample(&mut self, pid: u32, exact: bool) -> Memory {
+        let (memory, tree, processes) = capture(pid, &mut self.file_pss, exact);
         self.sequence += 1;
         let sample = self.sequence;
+        let pss = tree.pss.zip(tree.workers_pss).map(|(p, w)| p + w);
         let row = serde_json::json!({"sample":sample,"elapsedMillis":self.start.elapsed().as_millis(),"module":self.module,
-            "rootPid":pid,"pss":memory.total(),"processes":processes});
+            "rootPid":pid,"pss":pss,"uss":memory.total(),"processes":processes});
         let mut line = row.to_string();
         line.push('\n');
         self.trace.write_all(line.as_bytes()).expect("write memory sample");
-        if let (Some(parent), Some(workers)) = (memory.pss, memory.workers_pss) {
-            self.module_peak = Some(self.module_peak.unwrap_or(0).max(parent + workers));
-            if self.peaks.observe(parent, workers, &self.module, pid, sample) { self.save(None); }
+        if let Some(uss) = memory.total() {
+            self.module_peak = Some(self.module_peak.unwrap_or(0).max(uss));
+        }
+        if let (Some(parent), Some(workers)) = (tree.pss, tree.workers_pss)
+            && self.peaks.observe(parent, workers, &self.module, pid, sample)
+        {
+            self.save(None);
         }
         memory
     }
@@ -208,7 +242,7 @@ pub(super) struct Tracker {
 impl Tracker {
     pub fn start(out: &Path, replay: bool) -> Self {
         let mut recorder = Recorder::new(out, replay);
-        recorder.sample(std::process::id());
+        recorder.sample(std::process::id(), false);
         let state = Arc::new((Mutex::new(Sampling { recorder, stopping: false }), Condvar::new()));
         let worker = state.clone();
         let thread = std::thread::Builder::new().name("build-memory".into()).spawn(move || {
@@ -216,23 +250,25 @@ impl Tracker {
             let mut s = lock.lock().expect("memory sampler");
             while !s.stopping {
                 s = wake.wait_timeout(s, SAMPLE_INTERVAL).expect("memory sampler wait").0;
-                s.recorder.sample(std::process::id());
+                s.recorder.sample(std::process::id(), false);
             }
             s.recorder.save(None);
         }).expect("start memory sampler");
         Self { state, thread: Some(thread) }
     }
 
+    /// The module's memory as it begins, read exactly.
     pub fn begin_module(&self, module: &str) -> Memory {
         let mut s = self.state.0.lock().expect("memory sampler");
         s.recorder.module = Some(module.into());
         s.recorder.module_peak = None;
-        s.recorder.sample(std::process::id())
+        s.recorder.sample(std::process::id(), true)
     }
 
+    /// The module's memory as it ends, read exactly, and its peak USS.
     pub fn end_module(&self) -> (Memory, Option<u64>) {
         let mut s = self.state.0.lock().expect("memory sampler");
-        let memory = s.recorder.sample(std::process::id());
+        let memory = s.recorder.sample(std::process::id(), true);
         (memory, s.recorder.module_peak)
     }
 }
@@ -256,7 +292,7 @@ pub(crate) fn measure_command(out: &Path, args: &[String]) -> io::Result<i32> {
     let mut recorder = Recorder::new(out, false);
     let mut child = Command::new(&args[0]).args(&args[1..]).spawn()?;
     loop {
-        recorder.sample(child.id());
+        recorder.sample(child.id(), false);
         if let Some(status) = child.try_wait()? {
             recorder.save(Some((args, status)));
             return Ok(code(status));
@@ -297,7 +333,7 @@ mod tests {
             let top = unsafe { stack.as_mut_ptr().add(stack.len()) };
             let pid = unsafe { libc::clone(wait_for_parent, top.cast(), flags | libc::SIGCHLD, pipe[0] as *mut c_void) };
             assert!(pid > 0);
-            let row = process(pid as u32, Some(parent), &mut FilePss::default());
+            let row = process(pid as u32, Some(parent), &mut FilePss::default(), true);
             unsafe {
                 libc::write(pipe[1], b"x".as_ptr().cast(), 1);
                 libc::waitpid(pid, std::ptr::null_mut(), 0);
@@ -306,7 +342,24 @@ mod tests {
             let row = row.unwrap();
             assert_eq!(row.shared_vm_with, shared.then_some(parent));
             assert_eq!(row.pss.unwrap() == 0, shared);
+            assert_eq!(row.uss.unwrap() == 0, shared);
         }
+    }
+
+    #[test]
+    fn private_memory_grows_by_what_the_process_writes_and_not_by_what_it_shares() {
+        const SIZE: usize = 64 << 20;
+        let me = std::process::id();
+        let mut file_pss = FilePss::default();
+        let before = process(me, None, &mut file_pss, true).unwrap().uss.unwrap();
+        let mut block = vec![0u8; SIZE];
+        for page in block.chunks_mut(4096) { page[0] = 1; }
+        // Between walks, the anonymous memory resident since the last one is counted as private.
+        let between = process(me, None, &mut file_pss, false).unwrap().uss.unwrap();
+        let after = process(me, None, &mut file_pss, true).unwrap().uss.unwrap();
+        std::hint::black_box(&block);
+        assert!(between >= before + SIZE as u64 * 9 / 10, "{before} {between}");
+        assert!(after >= before + SIZE as u64 * 9 / 10, "{before} {after}");
     }
 }
 

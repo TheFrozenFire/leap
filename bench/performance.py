@@ -60,7 +60,7 @@ def files(out):
 
 
 def measurement(row, metric):
-    record, key = ('instructions', 'total') if metric == 'instructions' else ('memory', 'peakPss')
+    record, key = ('instructions', 'total') if metric == 'instructions' else ('memory', 'peakUss')
     value = row.get(record, {}).get(key)
     return value if type(value) is int and value > 0 else None
 
