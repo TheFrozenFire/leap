@@ -140,6 +140,9 @@ pub struct Parsers {
     pub command: Pid,
     /// Declarations that could not be read as parsers, with the reason.
     pub failures: Vec<(Name, String)>,
+    /// The categories in scope where this process read parser declarations ([`Parsers::report`]).
+    #[serde(skip)]
+    read_cats: FxHashSet<Name>,
 }
 
 /// What parsers are read from and run in: an environment's names, expressions and constants, the namespace scope
@@ -346,7 +349,39 @@ impl Parsers {
             header_tokens: TokenTable::default(),
             command: 0,
             failures: Vec::new(),
+            read_cats: FxHashSet::default(),
         }
+    }
+
+    /// The parser declarations read so far and the categories in scope where they were read, for a lanes build's
+    /// zygote to read them too ([`Parsers::read_reported`]) so that the processes it forks next inherit them.
+    pub fn report(&self, names: &Names) -> String {
+        let parts = |n: Name| serde_json::Value::Array(names.parts(n).into_iter().map(|p| match p {
+            crate::name::Part::Str(x) => names.sym_str(x).into(),
+            crate::name::Part::Num(k) => k.into(),
+        }).collect());
+        serde_json::json!({"cats": self.read_cats.iter().map(|&n| parts(n)).collect::<Vec<_>>(),
+            "decls": self.decls.keys().map(|&n| parts(n)).collect::<Vec<_>>()}).to_string()
+    }
+
+    /// Read the parser declarations of a forked process's [`Parsers::report`] that are not read yet: those `src`'s
+    /// environment holds, in the scope of the categories the process had. A declaration this process cannot read
+    /// stays unread, as a forked process reads it in its own scope; the failures of reading it are not this
+    /// process's to keep. The declarations read.
+    pub fn read_reported(&mut self, src: &mut Src, report: &str) -> usize {
+        let report: serde_json::Value = serde_json::from_str(report).expect("a parser report");
+        let name = |names: &mut Names, parts: &serde_json::Value| parts.as_array().expect("a name's parts").iter()
+            .fold(Name::ANON, |n, p| match p.as_u64() { Some(k) => names.num(n, k), None => names.str(n, p.as_str().expect("a name part")) });
+        let cats: FxHashSet<Name> = report["cats"].as_array().expect("a report's categories").iter().map(|c| name(src.names_mut(), c)).collect();
+        let decls: Vec<Name> = report["decls"].as_array().expect("a report's declarations").iter().map(|d| name(src.names_mut(), d)).collect();
+        let failures = self.failures.len();
+        let before = self.decls.len();
+        for decl in decls {
+            if self.decls.contains_key(&decl) { continue; }
+            let _ = self.parser_of_decl(src, &cats, decl);
+        }
+        self.failures.truncate(failures);
+        self.decls.len() - before
     }
 
     /// Replay the builtin initializers `export` lists, in their order.
@@ -527,6 +562,7 @@ impl Parsers {
         if let Some(&r) = self.decls.get(&decl) {
             return Ok(r);
         }
+        self.read_cats.extend(cats.iter().copied());
         let (in_boot, cty, val) = match src.env().get(decl) {
             Some(c) => (false, c.ty, c.value()),
             None => match src.boot().and_then(|(_, benv)| benv.get(decl)) {

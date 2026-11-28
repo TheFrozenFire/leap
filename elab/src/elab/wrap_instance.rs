@@ -59,6 +59,8 @@ impl<C: Core> Elab<C> {
             if self.marked_meta.contains(&self.decl_name) {
                 self.mark_meta(name);
             }
+            // `wrapInstance`'s `enableRealizationsForConst`.
+            self.enable_realizations(name);
             return Ok(Some(wrapped));
         };
         let Some(Kind::Ctor { nparams, .. }) = self.m.const_kind(ctor).cloned() else { unreachable!() };
@@ -167,6 +169,8 @@ impl<C: Core> Elab<C> {
                 if self.marked_meta.contains(&self.decl_name) {
                     self.mark_meta(name);
                 }
+                // `wrapInstance`'s `enableRealizationsForConst`.
+                self.enable_realizations(name);
                 v
             };
             self.m.assign(m, v);

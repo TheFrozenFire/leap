@@ -48,8 +48,8 @@ pub trait Core: 'static {
     /// A module `root` of no constants whose imports are `imports` (each a module, public, all and meta), for a running
     /// program's `importModules`: the native environment of its view, the view (as `Meta::module_view` gives it) and
     /// its import order (`Meta::module_import_order`). An import not among the modules, or imports that reach the
-    /// build's current module, are refused.
-    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool) -> Result<ImportRoot, ImportRootError>;
+    /// build's current module, are refused. A `module` root imports at the server level when `server` holds.
+    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool, server: bool) -> Result<ImportRoot, ImportRootError>;
     /// The engine itself.
     fn engine(&mut self) -> &mut Meta;
     /// An engine of `of`'s names and known constants holding nothing else, to hold another engine's data while that
@@ -623,12 +623,18 @@ pub trait Core: 'static {
     /// The module that declared the constant `n` when an import did (Lean's `findModuleOf?`); `None` for one of the
     /// current module, or with no modules.
     fn module_of(&self, n: Name) -> Option<Name>;
+    /// The imported modules that hold the constant `n`: the module that declared it and those that realized it
+    /// independently (an auxiliary declaration such as `Ne.eq_def` that several imports made); none for one of the
+    /// current module.
+    fn module_holders(&self, n: Name) -> Vec<Name>;
     /// Module `module`'s direct imports in source order, when the modules are known.
     fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)>;
     /// The header Lean's import gives module `module`, when the modules are known.
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader>;
     /// Module `module` imports at the server level when `server` holds (`Modules::set_server_level`).
     fn set_server_level(&mut self, module: Name, server: bool);
+    /// Whether module `module` imports at the server level (`Modules::server_level`): none without modules.
+    fn server_level(&self, module: Name) -> bool;
     /// Whether module `module` is in the current module's environment (`Modules::loaded`): every module, without
     /// modules.
     fn loads_module(&self, module: Name) -> bool;
@@ -680,7 +686,7 @@ impl Core for Meta {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment { Meta::realization_environment(self, imported) }
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
-    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool) -> Result<ImportRoot, ImportRootError> {
+    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool, server: bool) -> Result<ImportRoot, ImportRootError> {
         let modules = self.modules.as_mut().expect("an import root without the build's modules");
         let imports = imports.iter()
             .map(|&(m, public, all, meta)| modules.index(m).map(|i| (i, public, all, meta)).ok_or(ImportRootError::Unknown(m)))
@@ -689,6 +695,7 @@ impl Core for Meta {
             return Err(ImportRootError::Current(modules.name(current)));
         }
         let r = modules.add_module(root, &imports, is_module);
+        modules.set_server_level(r, server);
         let visible = modules.visible(r);
         let (view, order) = (modules.view(&visible), modules.import_order(r, &visible));
         Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
@@ -966,7 +973,7 @@ impl Core for Meta {
         let pending = self.kernel_pending.iter().map(|&n| {
             self.env.get(n).ok_or_else(|| crate::meta::Ex::error("kernel check: pending declaration is absent"))
         }).collect::<R<Vec<_>>>()?;
-        kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual).map_err(crate::meta::Ex::error)
+        kernel.check_tentative(&self.st, &self.env, &pending, cs, mutual, &crate::kernel::worker::Limits::NONE).map_err(crate::meta::Ex::error)
     }
     fn check_staged_declaration_batch(&mut self, prefix: &[&Const], cs: &[&Const], mutual: bool) -> R<()> {
         self.select_kernel_branch();
@@ -1877,11 +1884,19 @@ impl Core for Meta {
         let m = modules.index(module).expect("a module of the build");
         modules.set_server_level(m, server);
     }
+    fn server_level(&self, module: Name) -> bool {
+        self.modules.as_ref().is_some_and(|modules| modules.index(module).is_some_and(|m| modules.server_level(m)))
+    }
     fn module_of(&self, n: Name) -> Option<Name> {
         let modules = self.modules.as_ref()?;
         let i = self.env.index_of(n)?;
         let m = modules.of_const(i);
         (Some(m) != modules.current).then(|| modules.name(m))
+    }
+    fn module_holders(&self, n: Name) -> Vec<Name> {
+        let Some(modules) = self.modules.as_ref() else { return Vec::new() };
+        let Some(i) = self.env.index_of(n) else { return Vec::new() };
+        modules.holders(i).filter(|&m| Some(m) != modules.current).map(|m| modules.name(m)).collect()
     }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
         Meta::dt_path(self, e)

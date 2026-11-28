@@ -96,6 +96,30 @@ pub enum NameKey {
     Str(Name, Arc<str>),
     Num(Name, BigUint),
 }
+/// Compact per-name metadata cached on checking snapshots for O(1) class,
+/// delta-rank, and structure queries without hashing or dereferencing `Arc<Decl>`.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct DeclMeta {
+    /// 0=Opaque, 1=Definition, 2=Recursor, 3=Constructor, 4=Inductive,
+    /// 5=QuotLift, 6=QuotInd, 7=QuotMk.
+    pub(crate) class: u8,
+    /// bit 0: declared; bit 1: nonrec_structure; bits 2..4: hints kind (0=opaque, 1=regular, 2=abbrev).
+    pub(crate) flags: u8,
+    pub(crate) height: u32,
+}
+
+/// Snapshot-bound dense declaration and metadata tables.
+/// Holds `Arc` clones of the snapshotted `decls` and `name_map` so neither map
+/// can be mutated in place while the cache is live; any mutation replaces the
+/// `Arc` and invalidates `checking_cache()` via `Arc::ptr_eq`.
+pub(crate) struct CheckingCache {
+    decls: Arc<Map<Name, Arc<Decl>>>,
+    name_map: Arc<Map<Arc<str>, Name>>,
+    pub(crate) known: crate::nbe::Known,
+    pub(crate) dense_decls: Option<Vec<Option<Arc<Decl>>>>,
+    pub(crate) decl_meta: Option<Vec<DeclMeta>>,
+}
+
 #[derive(Default)]
 pub struct Environment {
     pub decls: Arc<Map<Name, Arc<Decl>>>,
@@ -103,9 +127,20 @@ pub struct Environment {
     pub name_map: Arc<Map<Arc<str>, Name>>,
     pub(crate) name_keys: crate::arena::Arena<NameKey>,
     pub(crate) name_intern: Map<NameKey, Name>,
+    pub(crate) checking_cache: Option<Arc<CheckingCache>>,
 }
 impl Environment {
+    #[inline(always)]
+    pub(crate) fn checking_cache(&self) -> Option<&CheckingCache> {
+        let cache = self.checking_cache.as_deref()?;
+        if Arc::ptr_eq(&self.decls, &cache.decls) && Arc::ptr_eq(&self.name_map, &cache.name_map) {
+            Some(cache)
+        } else {
+            None
+        }
+    }
     pub(crate) fn begin_transaction(&mut self) -> crate::check::Result<usize> {
+        self.checking_cache = None;
         if Arc::strong_count(&self.decls) != 1 || Arc::strong_count(&self.name_map) != 1 {
             return Err("checkpoint requires exclusive environment maps".into());
         }
@@ -128,6 +163,7 @@ impl Environment {
         self.name_intern.commit();
     }
     pub(crate) fn rollback_transaction(&mut self, names: usize) {
+        self.checking_cache = None;
         Arc::get_mut(&mut self.decls)
             .expect("shared transaction environment")
             .rollback();
@@ -152,17 +188,84 @@ impl Environment {
         copy_on_write(&mut e.name_map).insert(Arc::from(""), 0);
         e
     }
+    /// Pre-size name and declaration tables for a fresh export of `nodes` expressions.
+    pub(crate) fn reserve_for_export(&mut self, nodes: usize) {
+        if self.names.len() > 1 || self.decls.len() > 0 {
+            return;
+        }
+        let names_est = (nodes / 64).max(64);
+        let decls_est = (nodes / 128).max(64);
+        self.names.reserve(names_est);
+        self.name_keys.reserve(names_est);
+        self.name_intern.reserve(names_est);
+        copy_on_write(&mut self.name_map).reserve(names_est);
+        copy_on_write(&mut self.decls).reserve(decls_est);
+    }
+
     /// Immutable checker view. Structural name records are shared through
     /// the same append-only arena as expressions. Only the parser interns names.
     pub fn snapshot_for_checking(&mut self) -> Self {
         assert!(self.names.freeze(), "cannot freeze displayed names");
         assert!(self.name_keys.freeze(), "cannot freeze structural names");
+        let known = crate::nbe::Known::new(self);
+        let (dense_decls, decl_meta) = if self.decls.is_local_only() {
+            let n_names = self.names.len();
+            let mut dense = vec![None; n_names];
+            let mut meta = vec![DeclMeta::default(); n_names];
+            for (&name, decl) in self.decls.iter() {
+                let idx = name as usize;
+                if idx < n_names {
+                    let (class, flags, height) = match &decl.kind {
+                        Kind::Definition { hints, .. } => match *hints {
+                            Hints::Abbrev => (1, 1 | (2 << 2), 0),
+                            Hints::Opaque => (1, 1, 0),
+                            Hints::Regular(h) => (1, 1 | (1 << 2), h),
+                        },
+                        Kind::Recursor { .. } => (2, 1, 0),
+                        Kind::Constructor { .. } => (3, 1, 0),
+                        Kind::Inductive {
+                            indices: 0,
+                            ctors,
+                            recursive: false,
+                            ..
+                        } if ctors.len() == 1 => (4, 1 | 2, 0),
+                        Kind::Inductive { .. } => (4, 1, 0),
+                        Kind::Quot(kind) => match kind.as_str() {
+                            "lift" => (5, 1, 0),
+                            "ind" => (6, 1, 0),
+                            "ctor" => (7, 1, 0),
+                            _ => (0, 1, 0),
+                        },
+                        _ => (0, 1, 0),
+                    };
+                    meta[idx] = DeclMeta {
+                        class,
+                        flags,
+                        height,
+                    };
+                    dense[idx] = Some(Arc::clone(decl));
+                }
+            }
+            (Some(dense), Some(meta))
+        } else {
+            (None, None)
+        };
+        let decls = Arc::clone(&self.decls);
+        let name_map = Arc::clone(&self.name_map);
+        let checking_cache = Some(Arc::new(CheckingCache {
+            decls: Arc::clone(&decls),
+            name_map: Arc::clone(&name_map),
+            known,
+            dense_decls,
+            decl_meta,
+        }));
         Self {
-            decls: Arc::clone(&self.decls),
+            decls,
             names: self.names.fork(),
-            name_map: Arc::clone(&self.name_map),
+            name_map,
             name_keys: self.name_keys.fork(),
             name_intern: Map::default(),
+            checking_cache,
         }
     }
     pub fn name(&mut self, s: &str) -> Name {
@@ -234,6 +337,7 @@ impl Environment {
         entry.insert(n);
         self.name_keys.push(key);
         self.names.push(display.clone());
+        self.checking_cache = None;
         copy_on_write(&mut self.name_map).insert(display, n);
         n
     }
@@ -306,11 +410,25 @@ impl Environment {
             _ => false,
         }
     }
+    #[inline(always)]
     pub fn get(&self, n: Name) -> crate::check::Result<&Decl> {
+        if let Some(dense) = self.checking_cache().and_then(|c| c.dense_decls.as_deref()) {
+            return dense
+                .get(n as usize)
+                .and_then(|d| d.as_deref())
+                .ok_or_else(|| self.unknown_constant(n));
+        }
         self.decls
             .get(&n)
             .map(Arc::as_ref)
             .ok_or_else(|| self.unknown_constant(n))
+    }
+    #[inline(always)]
+    pub(crate) fn contains_decl(&self, n: Name) -> bool {
+        if let Some(meta) = self.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
+            return meta.get(n as usize).is_some_and(|m| m.flags & 1 != 0);
+        }
+        self.decls.contains_key(&n)
     }
     pub(crate) fn unknown_constant(&self, n: Name) -> crate::error::Error {
         let message = match self.names.try_get(n as usize) {
@@ -320,14 +438,27 @@ impl Environment {
         crate::error::Error::structured(crate::error::KernelException::UnknownConstant { name: n }, message)
     }
     pub fn insert(&mut self, d: Decl) -> crate::check::Result<()> {
+        self.insert_arc(Arc::new(d))
+    }
+    pub(crate) fn insert_arc(&mut self, d: Arc<Decl>) -> crate::check::Result<()> {
         if d.name == 0 {
             return Err("a declaration cannot have the anonymous name".into());
         }
         if self.decls.contains_key(&d.name) {
             return Err(crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.names[d.name as usize])));
         }
-        copy_on_write(&mut self.decls).insert(d.name, Arc::new(d));
+        self.checking_cache = None;
+        copy_on_write(&mut self.decls).insert(d.name, d);
         Ok(())
+    }
+    /// Release the ingest-only name interning table once no more names will be
+    /// interned into this environment (used by one-shot CLI checking before workers start).
+    pub(crate) fn drop_intern_for_checking(&mut self) {
+        self.name_intern = Map::default();
+    }
+    pub(crate) fn replace_view_declaration(&mut self, d: Arc<Decl>) {
+        self.checking_cache = None;
+        Arc::get_mut(&mut self.decls).expect("shared module environment").insert(d.name, d);
     }
 }
 
@@ -551,6 +682,66 @@ mod tests {
         let text = e.str_name(a, "#0");
         assert_ne!(number, text);
         assert_eq!(path, e.str_name(a, "b"));
+    }
+    #[test]
+    fn snapshot_cache_invalidates_when_decls_are_mutated() {
+        let mut env = Environment::new();
+        let a = env.name("A");
+        let b = env.name("B");
+        env.insert(Decl {
+            name: a,
+            params: vec![],
+            ty: 0,
+            kind: Kind::Axiom,
+            unsafe_: false,
+            partial: false,
+            identity: None,
+        })
+        .unwrap();
+        let mut snap = env.snapshot_for_checking();
+        assert!(snap.checking_cache().is_some());
+        assert!(snap.contains_decl(a) && !snap.contains_decl(b));
+        // Direct mutation through `pub decls` invalidates the snapshot cache.
+        snap.decls = Arc::new(Map::default());
+        assert!(snap.checking_cache().is_none());
+        assert!(!snap.contains_decl(a) && snap.get(a).is_err());
+        // `insert` on a snapshot invalidates the snapshot cache too.
+        let mut snap2 = env.snapshot_for_checking();
+        snap2
+            .insert(Decl {
+                name: b,
+                params: vec![],
+                ty: 0,
+                kind: Kind::Axiom,
+                unsafe_: false,
+                partial: false,
+                identity: None,
+            })
+            .unwrap();
+        assert!(snap2.checking_cache().is_none());
+        assert!(snap2.contains_decl(a) && snap2.contains_decl(b));
+        drop((snap, snap2));
+
+        // `replace_view_declaration` inside a transaction and rollback keep snapshots consistent.
+        let cp = env.begin_transaction().unwrap();
+        let replaced = Arc::new(Decl {
+            name: a,
+            params: vec![],
+            ty: 0,
+            kind: Kind::Opaque,
+            unsafe_: true,
+            partial: false,
+            identity: None,
+        });
+        env.replace_view_declaration(replaced);
+        let snap_tx = env.snapshot_for_checking();
+        assert!(snap_tx.get(a).unwrap().unsafe_);
+        assert!(matches!(snap_tx.get(a).unwrap().kind, Kind::Opaque));
+        drop(snap_tx);
+        env.rollback_transaction(cp);
+        let snap_rb = env.snapshot_for_checking();
+        assert!(!snap_rb.get(a).unwrap().unsafe_);
+        assert!(matches!(snap_rb.get(a).unwrap().kind, Kind::Axiom));
     }
 }
 

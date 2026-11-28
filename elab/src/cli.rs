@@ -52,6 +52,16 @@ pub fn main(args: &[String]) -> i32 {
             let out = ws.build(&plan, &[exe.root.clone()]);
             if report(&ws, &plan, &out, Log::Other) { return 1; }
             ws.launcher(exe);
+            // As `lake exe` runs it: in the workspace's augmented environment.
+            for (name, value) in &plan.env {
+                // SAFETY: the command line's process has one thread; what it starts inherits the environment.
+                unsafe {
+                    match value {
+                        Some(value) => std::env::set_var(name, value),
+                        None => std::env::remove_var(name),
+                    }
+                }
+            }
             crate::launch::run_program(&ws.dir.join(&exe.file), rest)
         }
         [cmd, file] if cmd == "lean" => {
@@ -75,7 +85,9 @@ fn toolchain_name() -> String {
 pub(crate) fn toolchain_set() -> PathBuf {
     let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(toolchain_name());
     if !base.join("modules.txt").is_file() { fail(&format!("no base dependency set for {TOOLCHAIN} at {}", base.display())); }
-    std::fs::canonicalize(&base).unwrap_or_else(|e| fail(&format!("{}: {e}", base.display())))
+    let set = std::fs::canonicalize(&base).unwrap_or_else(|e| fail(&format!("{}: {e}", base.display())));
+    crate::build::deps::toolchain_programs(&set).unwrap_or_else(|e| fail(&e));
+    set
 }
 
 /// Make the toolchain set `set` the one every build and program this process starts runs on (`LEAP_TOOLCHAIN`): its
@@ -157,10 +169,21 @@ impl Workspace {
         // A build's directory holds that build's outputs alone: what carries over between builds is the user's cache.
         if out.exists() { std::fs::remove_dir_all(&out).expect("remove the earlier build"); }
         let base = self.dependency_set(plan).unwrap_or_else(|| self.base.clone());
-        let mut build = Command::new(std::env::current_exe().expect("this executable"));
-        build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(&base).arg(&out).args(modules);
-        quiet_build(build.current_dir(&self.dir).stdin(Stdio::null()), &out, &self.state.join("build.log"));
         let base_set = crate::build::deps::DependencySet::load(&base);
+        // The plan's modules the set lacks, in the plan's order: when the user's cache has each, the build is theirs
+        // (`cached_build`), with no build process; otherwise the build of `modules` builds them.
+        let unbuilt: Vec<&crate::build::plan::Module> = {
+            let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
+            plan.modules.iter().filter(|m| !present.contains(m.name.as_str())).collect()
+        };
+        let cache = crate::build::user_cache::UserCache::open();
+        if let Some(hits) = cached_artifacts(&cache, &base_set, &unbuilt, &plan.settings()) {
+            cached_build(&cache, &out, &hits);
+        } else {
+            let mut build = Command::new(std::env::current_exe().expect("this executable"));
+            build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(&base).arg(&out).args(modules);
+            quiet_build(build.current_dir(&self.dir).stdin(Stdio::null()), &out, &self.state.join("build.log"));
+        }
         let modules = self.with_earlier(&base_set, &out, built_modules(&out));
         if self.set().exists() { std::fs::remove_dir_all(self.set()).expect("remove the workspace's earlier set"); }
         crate::build::deps::DependencySet::write(&self.set(), &base_set, &out.join("artifacts"), &modules, &base.join("head.jsonl"));
@@ -174,7 +197,9 @@ impl Workspace {
         -> Vec<(String, crate::artifact::Hash)>
     {
         let set = self.set();
-        if !set.join("modules.txt").is_file() { return built; }
+        // A set a leap of another artifact format wrote has nothing this one imports.
+        let format = std::fs::read_to_string(set.join("format")).unwrap_or_default();
+        if !set.join("modules.txt").is_file() || format.trim() != crate::artifact::hex(&crate::artifact::toolchain()) { return built; }
         let earlier = crate::build::deps::DependencySet::load(&set);
         let n = base.modules.len();
         if earlier.modules.len() < n || earlier.modules[..n].iter().zip(&base.modules).any(|(a, b)| a.hash != b.hash) {
@@ -205,24 +230,12 @@ impl Workspace {
     /// the user's cache has each of them: in `~/.cache/leap/sets/KEY`, KEY its identity (`DependencySet::key`), which
     /// workspaces that share the same dependencies share. None while the cache lacks one of them, or when there are none.
     fn dependency_set(&self, plan: &Plan) -> Option<PathBuf> {
-        use crate::build::user_cache::UserCache;
         let dependencies: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
         if dependencies.is_empty() { return None; }
         let base = crate::build::deps::DependencySet::load(&self.base);
-        let mut hashes: rustc_hash::FxHashMap<String, crate::artifact::Hash> =
-            base.modules.iter().map(|m| (m.header.module.clone(), m.hash)).collect();
-        let cache = UserCache::open();
-        let settings = plan.settings();
-        let mut modules = Vec::with_capacity(dependencies.len());
-        // In the plan's order, an import order: each module's imports are keyed before it.
-        for m in dependencies {
-            let source = std::fs::read(&m.file).ok()?;
-            let imports: Option<Vec<crate::artifact::Hash>> = m.imports.iter().map(|i| hashes.get(&i.module).copied()).collect();
-            let key = UserCache::key(&base.key(), &m.name, &source, settings[&m.name].get(), &imports?);
-            let entry = cache.lookup(&key)?;
-            hashes.insert(m.name.clone(), entry.artifact);
-            modules.push((m.name.clone(), entry.artifact));
-        }
+        let cache = crate::build::user_cache::UserCache::open();
+        let modules: Vec<(String, crate::artifact::Hash)> = cached_artifacts(&cache, &base, &dependencies, &plan.settings())?
+            .into_iter().map(|(m, entry)| (m, entry.artifact)).collect();
         let mut key = blake3::Hasher::new();
         for hash in base.modules.iter().map(|m| &m.hash).chain(modules.iter().map(|(_, h)| h)) { key.update(hash); }
         let dir = crate::elab::lean_meta::cache_dir().join("sets").join(key.finalize().to_hex().as_str());
@@ -319,6 +332,47 @@ fn lake_messages(messages: &str, file: &str) -> Vec<(&'static str, String)> {
     })).collect()
 }
 
+/// The user cache's entries of `modules` (an import order of modules over the set `base`), each keyed by its source,
+/// settings (`settings`) and its imports' artifacts, the set's or the entries' before it: none unless the cache has
+/// every one.
+fn cached_artifacts(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
+    modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>)
+    -> Option<Vec<(String, crate::build::user_cache::Entry)>>
+{
+    let key = base.key();
+    let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
+        base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
+    let mut entries = Vec::with_capacity(modules.len());
+    for m in modules {
+        let source = std::fs::read(&m.file).ok()?;
+        let imports: Vec<crate::artifact::Hash> = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<_>>()?;
+        let entry = cache.lookup(&crate::build::user_cache::UserCache::key(&key, &m.name, &source, settings[&m.name].get(), &imports))?;
+        hashes.insert(&m.name, entry.artifact);
+        entries.push((m.name.clone(), entry));
+    }
+    Some(entries)
+}
+
+/// The build in `out` of modules the user's cache has (`cached_artifacts`): each one's artifact in its store, its
+/// messages and its status row, as the build of a plan writes them for a module it takes from the cache.
+fn cached_build(cache: &crate::build::user_cache::UserCache, out: &Path, hits: &[(String, crate::build::user_cache::Entry)]) {
+    let store = out.join("artifacts");
+    std::fs::create_dir_all(&store).unwrap_or_else(|e| fail(&format!("{}: {e}", store.display())));
+    let mut status = String::new();
+    for (m, entry) in hits {
+        cache.fetch(&entry.artifact, &store);
+        if !entry.messages.is_empty() {
+            let file = out.join(format!("{m}.messages"));
+            std::fs::write(&file, &entry.messages).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
+        }
+        let row = serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
+            "cached": true, "onStandIns": false});
+        status.push_str(&format!("{row}\n"));
+    }
+    let file = out.join("status.jsonl");
+    std::fs::write(&file, status).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display())));
+}
+
 /// The source of `LakeOptions`, the resolver of Lake workspaces (elab/lean-meta/LakeOptions.lean).
 const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 
@@ -341,7 +395,7 @@ fn resolver(base: &Path) -> PathBuf {
         .unwrap_or_else(|(_, e)| fail(&format!("LakeOptions.lean's header: {e}")));
     let imports: Vec<serde_json::Value> = imports.iter().map(|i| serde_json::json!({"module": i.module, "importAll": i.import_all,
         "isExported": i.is_exported, "isMeta": i.is_meta})).collect();
-    let plan = serde_json::json!({"targets": [], "modules": [{"name": "LakeOptions", "file": file, "package": null, "module": module,
+    let plan = serde_json::json!({"targets": [], "env": [], "modules": [{"name": "LakeOptions", "file": file, "package": null, "module": module,
         "imports": imports, "settings": [], "precompile": false}]});
     std::fs::write(work.join("plan.json"), plan.to_string()).expect("write the resolver's plan");
     let out = work.join("build");
@@ -392,7 +446,7 @@ pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Pat
     std::fs::write(&file, format!("import {module}\n")).expect("write the run's module");
     // Lean's header of `import MODULE` (`HeaderSyntax.imports`): Init, Init for `meta`, then MODULE.
     let import = |m: &str, meta: bool| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": meta});
-    let plan = serde_json::json!({"targets": [], "modules": [{"name": "Leap.RunMain", "file": file, "package": null, "module": false,
+    let plan = serde_json::json!({"targets": [], "env": [], "modules": [{"name": "Leap.RunMain", "file": file, "package": null, "module": false,
         "imports": [import("Init", false), import("Init", true), import(module, false)], "settings": [], "precompile": false}]});
     std::fs::write(dir.join("plan.json"), plan.to_string()).expect("write the run's plan");
     let out = dir.join("build");

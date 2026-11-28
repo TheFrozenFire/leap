@@ -51,6 +51,7 @@ mod overlay;
 pub mod parser;
 mod phm;
 mod proof_runtime;
+mod proof_graph;
 pub(super) use proof_runtime::ProofRuntime;
 mod postponed;
 pub mod precompiled;
@@ -344,6 +345,9 @@ pub struct MetaHost<C: Core> {
     scope_frame: Option<scopes::CommandFrame>,
     /// Function ids of the closures making up `Macro.Methods`.
     macro_methods: [u32; 5],
+    /// `Macro.State.expandedMacroDecls` of the running expansion: the macros the macro code expanded through
+    /// `expandMacro?` (non-builtin ones), which `liftMacroM` records once the expansion succeeds.
+    expanded_macro_decls: Vec<crate::name::Name>,
 }
 
 
@@ -1400,6 +1404,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         outer_scopes: None,
         scope_frame: None,
         macro_methods: [0; 5],
+        expanded_macro_decls: Vec::new(),
         parsing: parser::Parsing::default(),
         parsing_fns: parser::Fns::default(),
         lean_parsers: Vec::new(),
@@ -2794,34 +2799,47 @@ pub(crate) fn cache_dir() -> std::path::PathBuf {
 
 /// The startup cache directory of `key` (`startup/` in [`cache_dir`], named by the key's first 16 bytes), created and
 /// marked used now. A process reads and writes its startup caches while it starts, so [`prune_startup`] removes the
-/// directories that are not among the most recently used and that no process has used for a day.
+/// directories that are not among the most recently used and that no process has used for a day. Processes prune
+/// concurrently: a directory or file another process removes in between is gone, a cache miss for whoever reads it,
+/// and the cache files are each written beside their place and renamed into it.
 pub(crate) fn startup_cache(key: &blake3::Hash) -> std::path::PathBuf {
     let root = cache_dir().join("startup");
     let dir = root.join(lean_rt::native::hex(&key.as_bytes()[..16]));
-    std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let now = std::time::SystemTime::now();
-    std::fs::File::open(&dir).and_then(|d| d.set_modified(now)).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    // A pruning process may remove an idle directory between its creation and its use mark: then it is made again.
+    loop {
+        std::fs::create_dir_all(&dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+        match std::fs::File::open(&dir).and_then(|d| d.set_modified(now)) {
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
+            r => r.unwrap_or_else(|e| panic!("{}: {e}", dir.display())),
+        }
+        break;
+    }
     prune_startup(&root, now).unwrap_or_else(|e| panic!("{}: {e}", root.display()));
     dir
 }
 
 /// Remove the directories in `root` beyond the 8 most recently used that were last used a day or more before `now`.
+/// An entry another process removes meanwhile is skipped; `root` itself is never removed.
 fn prune_startup(root: &std::path::Path, now: std::time::SystemTime) -> std::io::Result<()> {
+    let gone = |e: &std::io::Error| e.kind() == std::io::ErrorKind::NotFound;
     let mut dirs = Vec::new();
     for entry in std::fs::read_dir(root)? {
-        let entry = entry?;
-        if entry.file_type()?.is_dir() {
-            dirs.push((entry.metadata()?.modified()?, entry.path()));
-        }
+        let entry = match entry { Err(e) if gone(&e) => continue, r => r? };
+        let used = match entry.metadata().and_then(|m| if m.is_dir() { m.modified().map(Some) } else { Ok(None) }) {
+            Err(e) if gone(&e) => continue,
+            r => r?,
+        };
+        if let Some(used) = used { dirs.push((used, entry.path())); }
     }
     dirs.sort_by(|a, b| b.0.cmp(&a.0));
+    let idle = |used: std::time::SystemTime| now.duration_since(used).unwrap_or_default() >= std::time::Duration::from_secs(24 * 3600);
     for (used, dir) in dirs.into_iter().skip(8) {
-        if now.duration_since(used).unwrap_or_default() >= std::time::Duration::from_secs(24 * 3600) {
-            match std::fs::remove_dir_all(&dir) {
-                // Another process pruning at the same time removed it first.
-                Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-                r => r?,
-            }
+        // Its use mark again, as late as possible: a process may have taken the directory since it was listed.
+        if !idle(used) || !std::fs::metadata(&dir).and_then(|m| m.modified()).is_ok_and(idle) { continue; }
+        match std::fs::remove_dir_all(&dir) {
+            Err(e) if gone(&e) => {}
+            r => r?,
         }
     }
     Ok(())
@@ -2850,6 +2868,19 @@ mod startup_cache_tests {
         let mut left: Vec<String> = std::fs::read_dir(&root).unwrap().map(|e| e.unwrap().file_name().into_string().unwrap()).collect();
         left.sort();
         assert_eq!(left, ["00", "01", "02", "03", "04", "05", "06", "07"]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// An entry that is gone by the time it is examined (here a link to nothing, as a directory another process removed
+    /// after the listing) is skipped, not an error.
+    #[test]
+    fn prune_skips_entries_removed_meanwhile() {
+        let root = std::env::temp_dir().join(format!("leap-startup-gone-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("kept")).unwrap();
+        std::os::unix::fs::symlink(root.join("removed"), root.join("gone")).unwrap();
+        super::prune_startup(&root, SystemTime::now()).unwrap();
+        assert!(root.join("kept").is_dir());
         std::fs::remove_dir_all(&root).unwrap();
     }
 }
@@ -3071,6 +3102,10 @@ fn toolchain_set() -> Option<std::rc::Rc<FxHashMap<String, DependencyImage>>> {
             assert_eq!(key.trim(), env!("LEAP_META_KEY"), "{}: LeapMeta source key differs from this binary's", path.display());
             for module in &set.modules {
                 assert_eq!(module.header.origin, crate::artifact::Origin::Built, "{}: stand-in in the artifact toolchain", module.header.module);
+            }
+            if let Err(e) = crate::build::deps::toolchain_programs(dir) {
+                eprintln!("error: {e}");
+                std::process::exit(1);
             }
         }
         let data = set.module_data();
@@ -5367,7 +5402,7 @@ impl<C: Core> Elab<C> {
         }
         Some(match self.core_macro(stx)? {
             Ok(Some(x)) => match self.record_term_macro(stx) {
-                Ok(()) => Some(Ok(x.with_quotation_info(stx.synth_info()))),
+                Ok(()) => Some(Ok(x.with_quotation_info(stx.synth_info(), stx))),
                 Err(e) => Some(Err(e)),
             },
             Ok(None) => None,
@@ -5477,21 +5512,25 @@ impl<C: Core> Elab<C> {
             return None;
         }
         let lstx = syntax::to_lean(&mut meta.rt.host, stx);
-        let (out, decl) = match meta.expand(lstx) {
+        let outer = std::mem::take(&mut meta.rt.host.expanded_macro_decls);
+        let expanded = meta.expand(lstx);
+        let nested = std::mem::replace(&mut meta.rt.host.expanded_macro_decls, outer);
+        let (out, decls) = match expanded {
             Ok(Some((e, decl))) => {
                 let s = syntax::of_lean(&mut meta.rt.host, unsafe { Ref::from_raw(e) });
                 dec(e);
-                (Some(s.map_err(|Trap(message)| crate::meta::Ex::error(message))), decl)
+                (Some(s.map_err(|Trap(message)| crate::meta::Ex::error(message))), decl.into_iter().chain(nested).collect())
             }
-            Ok(None) => (None, None),
-            Err(e) => (Some(Err(e.into_ex())), None),
+            Ok(None) => (None, Vec::new()),
+            Err(e) => (Some(Err(e.into_ex())), Vec::new()),
         };
         drop(meta);
-        // `liftMacroM` records the macro it expanded with.
-        if let Some(decl) = decl
-            && let Err(e) = self.record_extra_mod_use_from_decl(decl, true)
-        {
-            return Some(Err(e));
+        // `liftMacroM` records the macros of `expandedMacroDecls`: the one it expanded with and those the macro's code
+        // expanded through `expandMacro?`.
+        for decl in decls {
+            if let Err(e) = self.record_extra_mod_use_from_decl(decl, true) {
+                return Some(Err(e));
+            }
         }
         out
     }
@@ -5759,7 +5798,9 @@ fn m_expand_macro<C: Core>(rt: &mut Rt<MetaHost<C>>, a: &[u64]) -> lean_rt::inte
     dec(a[1] as O);
     let r = meta.expand(a[0] as O).map_err(|e| Trap(e.message))?;
     let opt = match r {
-        Some((e, _)) => unsafe {
+        Some((e, decl)) => unsafe {
+            // `expandMacroImpl?` adds the macro to the running expansion's `expandedMacroDecls`.
+            meta.rt.host.expanded_macro_decls.extend(decl);
             let o = alloc_ctor(1, 1, 0);
             ctor_set(o, 0, e);
             o

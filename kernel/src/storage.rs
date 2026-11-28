@@ -401,6 +401,12 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
     pub fn len(&self) -> usize {
         if self.flat.is_none() { self.local.len() } else { self.len }
     }
+    pub fn reserve(&mut self, additional: usize) {
+        self.local.reserve(additional);
+    }
+    pub fn is_local_only(&self) -> bool {
+        self.flat.is_none()
+    }
     pub fn capacity(&self) -> usize {
         self.local.capacity()
             + self.flat.as_ref().map_or(0, |f| match &f.lookup {

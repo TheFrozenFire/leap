@@ -109,10 +109,10 @@ mod tests {
             .stack_size(crate::stack::STACK_BYTES)
             .spawn(|| {
                 use crate::branch_terms::{BranchTerms, TermRoots};
-            use crate::core::Core;
+                use crate::core::Core;
                 use crate::elab::{Elab, proof_worker::ProofWorker};
                 use crate::expr::{BI, E};
-                use crate::meta::{MKind, branch::BranchContext};
+                use crate::meta::{MKind, Meta as NativeMeta, branch::BranchContext};
 
                 let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
                 super::super::set_imports(&["Lean".into()]);
@@ -137,6 +137,29 @@ mod tests {
                         exprs: vec![goal],
                     },
                 );
+                let graph = {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
+                    let handle = super::super::handles::expr(&mut layer.rt.host, goal);
+                    let pure = lean_rt::obj::Obj::ctor(0, [lean_rt::obj::Obj::scalar(12)], 0);
+                    lean_rt::obj::mark_persistent(pure.borrow().raw());
+                    let root = lean_rt::obj::Obj::ctor(0, [handle, pure.clone()], 0);
+                    let address = root.borrow().field(0).raw() as usize;
+                    let packet = super::super::proof_graph::BranchLeanGraph::capture(
+                        &mut layer.rt, &[root.borrow().raw()], &rustc_hash::FxHashSet::default(),
+                    ).unwrap();
+                    let repeated = super::super::proof_graph::BranchLeanGraph::capture(
+                        &mut layer.rt, &[root.borrow().raw()], &rustc_hash::FxHashSet::default(),
+                    ).unwrap();
+                    assert!(repeated.reuses(pure.borrow().raw()));
+                    let lasting_handle = super::super::handles::expr(&mut layer.rt.host, ty);
+                    let lasting = lean_rt::obj::Obj::ctor(0, [lasting_handle], 0);
+                    lean_rt::obj::mark_persistent(lasting.borrow().raw());
+                    let lasting_address = lasting.borrow().field(0).raw() as usize;
+                    let lasting_packet = super::super::proof_graph::BranchLeanGraph::capture(
+                        &mut layer.rt, &[lasting.borrow().raw()], &rustc_hash::FxHashSet::default(),
+                    ).unwrap();
+                    (packet, repeated, address, pure.borrow().raw() as usize, lasting_packet, lasting_address)
+                };
                 let runtime = ProofRuntime::capture(&mut main).unwrap();
                 let worker =
                     ProofWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot)))
@@ -147,6 +170,22 @@ mod tests {
                         let roots = packet.replay(&mut e.m);
                         assert_eq!(e.m.st.names.display(roots.names[0]), "proof.worker.local");
                         assert_eq!(e.m.massign[goal_id as usize], Some(e.m.st.fvar(fvar_id)));
+                        let (graph, repeated_graph, source_handle, pure, lasting_graph, lasting_handle) = graph;
+                        let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
+                        let copied = graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        let child = copied[0].borrow().field(0);
+                        assert_ne!(child.raw() as usize, source_handle);
+                        let repeated = repeated_graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        assert_eq!(repeated[0].borrow().field(1).raw() as usize, pure);
+                        assert_ne!(repeated[0].borrow().field(0).raw() as usize, source_handle);
+                        let (_, copied_id) = super::super::handles::handle_id(child).unwrap();
+                        let lasting = lasting_graph.replay(&mut layer.rt, &rustc_hash::FxHashMap::default());
+                        let lasting_child = lasting[0].borrow().field(0);
+                        assert_ne!(lasting_child.raw() as usize, lasting_handle);
+                        let (_, lasting_id) = super::super::handles::handle_id(lasting_child).unwrap();
+                        drop(layer);
+                        assert_eq!(e.m.st.get(crate::expr::Expr(copied_id)), E::MVar(goal_id));
+                        assert!(matches!(e.m.st.get(crate::expr::Expr(lasting_id)), E::Const(_, _)));
                         BranchTerms::capture(&e.m.st, &roots)
                     })
                     .unwrap()
@@ -158,6 +197,39 @@ mod tests {
                     "proof.worker.local"
                 );
                 assert_eq!(main.m.st.get(roots.exprs[0]), E::MVar(goal_id));
+            })
+            .unwrap()
+            .join()
+            .unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_PROOF_SNAPSHOT and a matching LeapMeta toolchain image"]
+    fn extension_states_install_with_a_checked_environment() {
+        std::thread::Builder::new()
+            .stack_size(crate::stack::STACK_BYTES)
+            .spawn(|| {
+                use crate::elab::{Elab, proof_worker::ProofWorker};
+                use crate::meta::Meta as NativeMeta;
+                use crate::name::Name;
+                use lean_rt::obj::{ctor_get, task_result};
+
+                let snapshot = std::env::var("LEAP_PROOF_SNAPSHOT").unwrap();
+                super::super::set_imports(&["Lean".into()]);
+                let mut main = Elab::new(crate::load(&snapshot));
+                let states = {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
+                    super::env::BranchExtensionStates::capture(&mut layer.rt).unwrap()
+                };
+                let runtime = ProofRuntime::capture(&mut main).unwrap();
+                let worker = ProofWorker::start_native(runtime, move || Elab::new(crate::load(&snapshot))).unwrap();
+                worker.submit(move |e| {
+                    let mut layer = super::super::Meta::<NativeMeta>::enter(e).unwrap();
+                    states.install(&mut layer.rt).unwrap();
+                    let environment = super::env::environment(&mut layer.rt, Name::ANON).unwrap();
+                    let checked = unsafe { task_result(ctor_get(environment.0, 2)) };
+                    assert!(!checked.is_null());
+                }).unwrap().recv().unwrap();
             })
             .unwrap()
             .join()

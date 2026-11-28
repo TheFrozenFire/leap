@@ -11,6 +11,9 @@ pub struct Plan {
     pub root: Option<String>,
     pub targets: Vec<Target>,
     pub modules: Vec<Module>,
+    /// The environment Lake runs the workspace's programs in (`Workspace.augmentedEnvVars`): each variable with its
+    /// value, or none to unset it.
+    pub env: Vec<(String, Option<String>)>,
 }
 
 /// A target as Lake's command line resolves its name.

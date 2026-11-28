@@ -334,6 +334,8 @@ impl<C: Core> Elab<C> {
         let rec = self.matcher_record(decl, &mi);
         self.m.info_mut().matchers.insert(decl, mi);
         self.pend_entry(rec);
+        // `mkCasesOnSameCtor`'s `enableRealizationsForConst` (not the heterogeneous one's).
+        self.enable_realizations(decl);
         Ok(())
     }
 }

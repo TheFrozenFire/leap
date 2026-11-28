@@ -11,6 +11,8 @@ HERE = Path(__file__).resolve().parent
 sys.path.insert(0, str(HERE.parent))
 import span
 closure_board = __import__('closure-board')
+sys.path.insert(0, str(HERE))
+import velocity
 
 HOME = Path.home()
 SCRATCH = HOME / 'code/leap-scratch'
@@ -282,7 +284,7 @@ def mathlib_check(out):
     ours = sum(r['status'] == 'built' and r.get('compatible') is True for r in rows.values())
     return {'source': 'mathlib-check', 'run': out.name, 'time': iso(out / 'finished'),
             'revision': text(out / 'revision').strip(), 'ours': ours, 'total': len(rows),
-            'culprits': text(out / 'culprits.txt').strip()}
+            'culprits': text(out / 'culprits.txt').strip(), 'failed': (out / 'failed').exists()}
 
 
 def daily_spend():
@@ -305,6 +307,16 @@ def lean_tests(out):
             dirs[d] = {'pass': ours, 'run': number(cells.get('run', '')), 'stock': stock}
     return {'source': 'tests', 'run': out.name, 'time': iso(out / 'board.md'), 'revision': sha,
             'commitTime': commit_time(sha), 'dirs': dirs}
+
+
+def lean_tests_lane():
+    """The Lean test suite lane's latest run (bench/lean-tests/daily.sh), finished or not, so that the page says when its
+    numbers are not the latest run's."""
+    runs = [d for d in sorted((SCRATCH / 'lean-tests/runs').iterdir()) if RUN.match(d.name) and (d / 'revision').is_file()]
+    if not runs:
+        return None
+    d = runs[-1]
+    return {'run': d.name, 'time': iso(d / 'revision'), 'finished': (d / 'finished').is_file()}
 
 
 KERNEL_PROOF = 'origin/kernel-proof'
@@ -450,9 +462,9 @@ def finished_runs():
         if RUN.match(d.name) and board.is_file() and \
                 ((d / 'finished').exists() or (str(d) not in pending and now - board.stat().st_mtime > DAILY_DONE)):
             yield 'deps', d, deps
+    # Every finished check, a failed one or one that did not build (no statuses) included, which the page marks.
     for d in sorted((SCRATCH / 'mathlib-check').glob('*')):
-        status = d / 'status.jsonl'
-        if RUN.match(d.name) and (d / 'finished').is_file() and status.is_file() and status.stat().st_size:
+        if RUN.match(d.name) and (d / 'finished').is_file():
             yield 'mathlib-check', d, mathlib_check
     for d in sorted((SCRATCH / 'kernel-arena/runs').glob('*')):
         if RUN.match(d.name) and (d / 'finished').exists():
@@ -540,6 +552,8 @@ def main():
         # Steps in a series that a change of what is measured made, not a change of speed (steps.json).
         data['steps'] = json.loads((HERE / 'steps.json').read_text())
         data['spend'] = list(daily_spend())
+        data['leanTestsLane'] = lean_tests_lane()
+        data['velocity'] = velocity.velocity()
         atomic_write(WEBROOT / 'data.json', json.dumps(data, sort_keys=True, separators=(',', ':')))
         atomic_write(WEBROOT / 'index.html', (HERE / 'index.html').read_text())
 

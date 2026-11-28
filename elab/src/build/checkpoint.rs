@@ -154,6 +154,7 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
         }
     }
     let first = meta.env.len();
+    cx.artifacts.record_partial_axioms(k, &meta.st, &consts, &output.visibility);
     for c in consts {
         let form = forms.get(&c.name).copied().unwrap_or(Exported::AsIs);
         if !meta.adopt_const(&c, form) {
@@ -164,7 +165,8 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     // The kernel installs the module from its section, as the lane that built it committed it.
     let (offset, len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
     let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
-    meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(cx.artifacts.native(k), at)
+    let modules = meta.modules.as_ref().expect("the build's modules");
+    meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(cx.artifacts.native(k, modules), at)
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
     cx.artifacts.set_kernel(k, kernel_hash);
     let meta = &mut cx.e.m;
@@ -190,18 +192,23 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
 
 impl Stripe {
     /// Install published module `k` from its checkpoint `row` into `held`, restoring it from its artifact when it is built
-    /// or stood in and `held` has every module of the build it imports: false when it is not installed, which leaves it
-    /// to its importers' lanes to build again.
-    pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> bool {
+    /// or stood in and `held` has every module of the build it imports.
+    pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> Install {
         let m = &layout.names[k];
         assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
         let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
-        if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) || !self.restore(cx, k, m, row) { return false; }
+        if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) { return Install::Left; }
+        if !self.restore(cx, k, m, row) { return Install::Stale; }
         held.present[k] = true;
         held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true;
         if let Some(reference) = &mut cx.reference { reference.drop_module(m, layout.stock[k]); }
         cx.e.reset();
-        true
+        Install::Installed
+    }
+
+    /// Withdraw module `k`'s checkpoint, which is not this build's, so that a lane builds and publishes it again.
+    fn unpublish(&self, k: usize) {
+        fs::remove_dir_all(self.dir.join(k.to_string())).expect("withdraw a stale checkpoint");
     }
 
     pub(super) fn report_restores(&self) {
@@ -214,6 +221,17 @@ impl Stripe {
     pub(super) fn publish(&self, k: usize, row: &Value) { publish(&self.dir, k, row) }
 
     pub(super) fn index(&self) -> usize { self.index }
+}
+
+/// What [`Stripe::install`] made of a published module.
+#[derive(PartialEq)]
+pub(super) enum Install {
+    Installed,
+    /// Not installed: it has no artifact (it failed), or an import of the build is not held; its importers build it again.
+    Left,
+    /// Its artifact is not the one this build makes of it (its header or manifest is another build's): its checkpoint is
+    /// a stale one, left by a build of other inputs.
+    Stale,
 }
 
 /// The modules of a build a process holds, by build index: whether each is in its environment (ours or its stand-in), and
@@ -230,13 +248,24 @@ impl Held {
 /// The lanes' parent, between the processes it forks for the lanes' modules: it installs each published module that a
 /// module still unpublished imports, once, so that the processes forked after inherit it, and claims for each process
 /// it forks the ready module of highest priority among those whose imports it installed.
+/// What the zygote takes modules from the user's cache with: the cache, the key and artifacts of the set the build is
+/// over, and the plan's Lake settings by module.
+pub(super) struct CacheInputs<'a> {
+    pub(super) cache: &'a super::user_cache::UserCache,
+    pub(super) base: crate::artifact::Hash,
+    pub(super) set_hashes: &'a [crate::artifact::Hash],
+    pub(super) settings: &'a std::collections::HashMap<String, Box<serde_json::value::RawValue>>,
+}
+
 pub(super) struct Zygote<'a> {
     cx: &'a mut Cx,
     layout: &'a Layout,
     stripe: Stripe,
     lane: Lane,
     held: &'a mut Held,
-    /// The published modules it installed or found it cannot install, which a lane then builds again.
+    /// The published modules it installed or found it cannot install, which a lane then builds again. A published
+    /// module whose imports are all held but whose artifact is another build's is withdrawn instead (unpublished, not
+    /// settled), so that one lane builds it again for all; one with an import still unsettled waits for it.
     settled: Vec<bool>,
     /// Its restores, units of the build's trace (`zygote.jsonl` of the lanes' root).
     trace: fs::File,
@@ -244,32 +273,100 @@ pub(super) struct Zygote<'a> {
     kernels: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
+    /// The modules whose processes' parser reports it read.
+    parser_reports: rustc_hash::FxHashSet<String>,
+    /// The user's cache, which a plan's build takes modules from ([`Zygote::publish_cached`]), the modules it looked up
+    /// there and the cache lacks, and the published modules' artifacts it read from their checkpoints.
+    cache: Option<CacheInputs<'a>>,
+    uncached: Vec<bool>,
+    published: Vec<Option<Option<crate::artifact::Hash>>>,
 }
 
 impl<'a> Zygote<'a> {
     pub(super) fn new(cx: &'a mut Cx, layout: &'a Layout, selected: &[bool], lanes: &super::recovery::Lanes,
-                      held: &'a mut Held) -> Self {
+                      held: &'a mut Held, cache: Option<CacheInputs<'a>>) -> Self {
         let stripe = Stripe::lane(lanes.checkpoints.clone(), 0, lanes.count);
+        withdraw_stale(&stripe, cx, layout, selected);
         let (_, lane) = stripe.plan(layout, selected, &held.present);
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
-        Zygote { cx, layout, stripe, lane, held, settled: vec![false; layout.names.len()], trace, kernels: 0, learned: Default::default() }
+        let n = layout.names.len();
+        Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, learned: Default::default(), cache,
+            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default() }
+    }
+
+    /// The artifact of published module `j`, from its checkpoint: none for one without (a module that failed).
+    fn published_artifact(&mut self, j: usize) -> Option<crate::artifact::Hash> {
+        if let Some(hash) = self.published[j] { return hash; }
+        let row = self.stripe.load(j, false).expect("a published module's checkpoint");
+        let hash = row["artifact"].as_str().map(|hex| crate::artifact::of_hex(hex).expect("an artifact hash"));
+        self.published[j] = Some(hash);
+        hash
+    }
+
+    /// Publish the modules the user's cache has among those ready (unpublished, unclaimed, their imports published), as
+    /// a lane that took one from the cache would: its artifact in the store, its messages and its row, keyed by its
+    /// imports' published artifacts, none of them installed. Only the modules to build then fork a lane; those the
+    /// cache lacks it marks, so that [`Zygote::install`] installs their imports. Whether it published or marked any.
+    pub(super) fn publish_cached(&mut self) -> bool {
+        if self.cache.is_none() { return false; }
+        let mut changed = false;
+        for k in self.layout.deps..self.layout.names.len() {
+            if !self.lane.selected[k] || self.uncached[k] || self.lane.is_published(&self.stripe, k) || self.lane.is_claimed(&self.stripe, k) {
+                continue;
+            }
+            let imports = self.lane.imports[k].clone();
+            if !imports.iter().all(|&j| self.lane.is_published(&self.stripe, j)) { continue; }
+            let c = self.cache.as_ref().expect("the user's cache");
+            let (base, set_hashes, settings) = (c.base, c.set_hashes, c.settings.get(&self.layout.names[k]).map_or("", |raw| raw.get()));
+            let mut artifacts: rustc_hash::FxHashMap<usize, Option<crate::artifact::Hash>> = Default::default();
+            for &j in &imports { artifacts.insert(j, self.published_artifact(j)); }
+            let c = self.cache.as_ref().expect("the user's cache");
+            let entry = super::driver::cache_key(self.layout, &base, set_hashes, k, settings, |j| artifacts[&j])
+                .and_then(|key| c.cache.lookup(&key));
+            changed = true;
+            let Some(entry) = entry else {
+                self.uncached[k] = true;
+                continue;
+            };
+            let m = &self.layout.names[k];
+            c.cache.fetch(&entry.artifact, &self.stripe.artifacts());
+            if !entry.messages.is_empty() {
+                let file = self.cx.out.join(format!("{m}.messages"));
+                fs::write(&file, &entry.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+            }
+            // A plan's build, the one the user's cache serves, stands nothing in.
+            self.stripe.publish(k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
+                "cached": true, "onStandIns": false}));
+        }
+        changed
     }
 
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.
     pub(super) fn install(&mut self) {
         let n = self.layout.names.len();
         let mut needed = vec![false; n];
+        // A module to build needs its imports, and so does each import it needs: with the user's cache, a module is one
+        // to build once the cache lacks it (`publish_cached`), and one not keyed yet waits.
         for d in (self.layout.deps..n).rev() {
-            if self.lane.selected[d] && (needed[d] || !self.lane.is_published(&self.stripe, d)) {
+            let to_build = !self.lane.is_published(&self.stripe, d) && (self.cache.is_none() || self.uncached[d]);
+            if self.lane.selected[d] && (needed[d] || to_build) {
                 for &j in &self.lane.imports[d] { needed[j] = true; }
             }
         }
         let mut installed = false;
         for k in self.layout.deps..n {
             if !needed[k] || self.settled[k] || !self.lane.is_published(&self.stripe, k) { continue; }
+            // An import still to be built decides whether this module's checkpoint is this build's once it is.
+            if self.lane.imports[k].iter().any(|&j| !self.settled[j]) { continue; }
             let row = self.stripe.load(k, false).expect("a published module's checkpoint");
             let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-            if self.stripe.install(self.cx, self.layout, k, &row, self.held) {
+            let install = self.stripe.install(self.cx, self.layout, k, &row, self.held);
+            if install == Install::Stale {
+                self.stripe.unpublish(k);
+                self.lane.withdraw(k);
+                continue;
+            }
+            if install == Install::Installed {
                 let m = &self.layout.names[k];
                 let unit = serde_json::json!({"unit": format!("{m}/restore"), "module": m, "stage": "restore",
                     "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
@@ -283,6 +380,25 @@ impl<'a> Zygote<'a> {
         if installed { self.cx.e.m.st.ex.release_file_pages(); }
         self.cx.e.m.info.index_namespaces();
         self.absorb_learned();
+        self.absorb_parser_reports();
+    }
+
+    /// Read the parser declarations the processes that finished since read ([`save_parser_report`]), so that the
+    /// processes forked next inherit them instead of each reading them again.
+    fn absorb_parser_reports(&mut self) {
+        let dir = self.stripe.learned_dir();
+        let Ok(files) = fs::read_dir(&dir) else { return };
+        let mut read = 0;
+        for file in files {
+            let path = file.expect("a parser report").path();
+            let Some(m) = path.file_stem().and_then(|s| s.to_str()).filter(|_| path.extension().is_some_and(|x| x == "parsers")) else { continue };
+            if !self.parser_reports.insert(m.to_string()) { continue; }
+            let report = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+            let boot = self.cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
+            let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
+            read += self.cx.ps.read_reported(&mut src, &report);
+        }
+        if read > 0 { eprintln!("[learned] {read} parser declarations read"); }
     }
 
     /// Take what the processes that finished since learned about the runtime's functions, so that the processes forked
@@ -341,6 +457,53 @@ impl<'a> Zygote<'a> {
     pub(super) fn watch(&self) -> std::os::fd::RawFd { std::os::fd::AsRawFd::as_raw_fd(&self.lane.watch.0) }
 
     pub(super) fn drain(&self) { self.lane.watch.drain() }
+}
+
+/// Withdraw the checkpoints of the store that are not this build's, before any lane starts, so that the lanes build those
+/// modules again, each once, and the build reports no result of other inputs: a checkpoint whose artifact is missing, or
+/// whose header or manifest is not the one this build makes of the module given the artifacts of its imports' checkpoints,
+/// or that imports a module withdrawn. A checkpoint without an artifact (a module that failed) stays; so does one whose
+/// closure holds one, which nothing here can judge.
+fn withdraw_stale(stripe: &Stripe, cx: &Cx, layout: &Layout, selected: &[bool]) {
+    let n = layout.names.len();
+    let mut valid: Vec<Option<(crate::artifact::Hash, bool)>> = vec![None; n];
+    let mut withdrawn = vec![false; n];
+    // Why each withdrawn checkpoint is not this build's, by reason, and the first module of each reason.
+    let mut reasons: std::collections::BTreeMap<&'static str, (usize, String)> = Default::default();
+    for k in layout.deps..n {
+        if !selected[k] || !stripe.published(k) { continue; }
+        let row = stripe.load(k, false).expect("a published module's checkpoint");
+        let Some(hex) = row["artifact"].as_str() else { continue };
+        let hash = crate::artifact::of_hex(hex).expect("an artifact hash");
+        let manifest = cx.artifacts.manifest_of(k, |j| valid[j]);
+        let stale: Result<bool, &'static str> = match (&manifest, Artifact::open(&cx.artifacts.dir, &hash)) {
+            (Err(j), _) if withdrawn[*j] => Err("imports a module withdrawn"),
+            (_, Err(_)) => Err("no artifact in the store"),
+            (manifest, Ok(artifact)) => {
+                let expected = cx.artifacts.header(k, artifact.header.origin);
+                if artifact.verify().is_err() { Err("artifact does not verify") }
+                else if artifact.header.module != expected.module { Err("header: another module") }
+                else if artifact.header.base != expected.base { Err("header: another dependency set (base)") }
+                else if artifact.header.direct != expected.direct { Err("header: other direct imports") }
+                else if manifest.as_ref().is_ok_and(|m| artifact.manifest().map_or(true, |a| a != *m)) { Err("manifest: other import artifacts") }
+                else { Ok(artifact.header.origin == crate::artifact::Origin::StandIn) }
+            }
+        };
+        match stale {
+            Ok(stand_in) => valid[k] = Some((hash, stand_in)),
+            Err(reason) => {
+                stripe.unpublish(k);
+                withdrawn[k] = true;
+                let entry = reasons.entry(reason).or_insert_with(|| (0, layout.names[k].clone()));
+                entry.0 += 1;
+            }
+        }
+    }
+    let count: usize = reasons.values().map(|(c, _)| c).sum();
+    if count > 0 {
+        let why: Vec<String> = reasons.iter().map(|(r, (c, first))| format!("{c} {r} (first {first})")).collect();
+        eprintln!("withdrew {count} checkpoints of another build's modules: {}", why.join(", "));
+    }
 }
 
 /// Whether the build starts another module with `running` modules in flight: with [`ADMISSION_MARGIN`] of memory
@@ -583,6 +746,12 @@ impl Lane {
         if first != Some(stripe.index) && since.elapsed() >= RETIRE_AFTER { Admission::Retire } else { Admission::Wait }
     }
 
+    /// Module `k`'s checkpoint was withdrawn: it is unpublished and unclaimed again.
+    fn withdraw(&mut self, k: usize) {
+        self.published[k] = false;
+        self.claimed[k] = false;
+    }
+
     fn is_published(&mut self, stripe: &Stripe, k: usize) -> bool {
         self.published[k] = self.published[k] || stripe.published(k);
         self.published[k]
@@ -610,4 +779,11 @@ mod tests {
         assert!(!admits(1, low, &[true, false, false], &[2].into()));
         assert!(admits(2, ADMISSION_MARGIN, &[false, false, false], &[0, 1].into()));
     }
+}
+
+/// Leave the parser report of the process that built `module` (`Parsers::report`) in `dir` for its zygote.
+pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
+    fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    let (path, tmp) = (dir.join(format!("{module}.parsers")), dir.join(format!("{module}.parsers.tmp")));
+    fs::write(&tmp, report).and_then(|_| fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
 }

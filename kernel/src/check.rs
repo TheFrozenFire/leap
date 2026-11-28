@@ -18,6 +18,7 @@ pub fn check_declaration(
     d: &Decl,
     value: Option<Expr>,
     theorem: bool,
+    limits: crate::limits::Limits,
 ) -> (Terms, Store, Result<()>) {
     let frozen = t.frozen();
     let mut en = Engine::new(
@@ -30,7 +31,7 @@ pub fn check_declaration(
         d.unsafe_,
         d.partial,
     );
-    let r = check_typed(&mut en, d, value, theorem);
+    let r = limits.check(|| check_typed(&mut en, d, value, theorem));
     let (mut t, store) = en.into_parts();
     let r = match r {
         Ok(()) => Ok(()),
@@ -61,10 +62,10 @@ fn declaration_error(error: Error, terms: &Terms, d: &Decl, value: Option<Expr>)
 
 /// `check_declaration` on an engine under the declaration's parameters.
 fn check_typed(en: &mut Engine<'_>, d: &Decl, value: Option<Expr>, theorem: bool) -> Result<()> {
-    let tt = en.infer_term(true, d.ty)?;
-    en.level_of_sort(tt)
+    let level = en
+        .check_decl_type(d.ty)
         .map_err(|error| en.type_expected(error, d.ty, "type expected"))?;
-    if theorem && !en.is_sort_zero(tt)? {
+    if theorem && !en.is_level_zero(level) {
         return Err(Error::structured(
             KernelException::ThmTypeIsNotProp {
                 name: d.name,
@@ -74,9 +75,19 @@ fn check_typed(en: &mut Engine<'_>, d: &Decl, value: Option<Expr>, theorem: bool
         ));
     }
     if let Some(value) = value {
-        let vt = en.infer_term(true, value)?;
-        let ty = en.eval_term(d.ty)?;
-        if !en.types_agree(vt, ty)? {
+        let ok = match en.check_decl_value(value, d.ty) {
+            Ok(true) => return Ok(()),
+            Ok(false) => false,
+            Err(error @ Error::Unsupported(_)) => return Err(error),
+            Err(_) => {
+                // Re-run via standard path for exact structured diagnostic with source binders.
+                let vt = en.infer_term(true, value)?;
+                let ty = en.eval_term(d.ty)?;
+                en.types_agree(vt, ty)?
+            }
+        };
+        if !ok {
+            let vt = en.infer_term(true, value)?;
             let given_type = en.read_back(vt)?;
             let signature = Signature {
                 name: d.name,
