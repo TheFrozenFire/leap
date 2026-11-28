@@ -180,7 +180,8 @@ theorem EnvRep.of_reverse_append {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ m₁ m�
     (hd₂ : ∀ i : Fin m₂, Val.Rep E Γ (v₂[i.val]'(h₂.symm ▸ i.isLt)) (σ₂ i)) :
     EnvRep E Γ (VEnv.mk fls (v₂.toList.reverse ++ v₁.toList.reverse)) rls
       (Fin.append σ₁ σ₂) := by
-  refine .mk hls hdls (by simp [h₁, h₂]; omega) fun idx hidx => ?_
+  refine .mk (by simpa using hls) (fun j => by simpa using hdls j) (by simp [h₁, h₂]; omega) fun idx hidx => ?_
+  simp only [VEnv.values_mk]
   have hlen₂ : v₂.toList.reverse.length = m₂ := by simp [h₂]
   by_cases hlt : idx < m₂
   · have hlt' : idx < v₂.toList.reverse.length := by omega
@@ -204,7 +205,8 @@ theorem EnvRep.of_array {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ m : Nat}
     (hvs : vs.size = m)
     (hdvs : ∀ i : Fin m, Val.Rep E Γ (vs[i.val]'(hvs.symm ▸ i.isLt)) (σ i)) :
     EnvRep E Γ (VEnv.mk fls vs.toList.reverse) rls σ := by
-  refine .mk hls hdls (by simp [hvs]) fun idx hidx => ?_
+  refine .mk (by simpa using hls) (fun j => by simpa using hdls j) (by simp [hvs]) fun idx hidx => ?_
+  simp only [VEnv.values_mk]
   rw [List.getElem_reverse]
   simpa [hvs] using hdvs ⟨m - 1 - idx, by omega⟩
 
@@ -213,7 +215,7 @@ theorem EnvRep.of_nil {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ : Nat}
     (hls : fls.size = ℓ₀)
     (hdls : ∀ j : Fin ℓ₀, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j)) :
     EnvRep E Γ (VEnv.mk fls []) rls Fin.elim0 :=
-  .mk hls hdls rfl (fun _ hi => absurd hi (by omega))
+  .mk (by simpa using hls) (fun j => by simpa using hdls j) rfl (fun _ hi => absurd hi (by omega))
 
 theorem EnvRep.push_fresh {ζ : Sigs} {E : Env ζ} {ℓ n ℓ₀ k : Nat} {Γ : Ctx ζ ℓ 0 n}
     {ρ : VEnv} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k n}

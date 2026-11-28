@@ -29,131 +29,105 @@ open Metalean.Checker.Fast (FLevel)
 /-! ### `LawfulBEq`, `Hashable`, and `LawfulHashable` for `KExpr`, `VEnv`, `VHead`, `Val` -/
 
 mutual
-theorem KExpr.beq_refl : ∀ (e : KExpr), KExpr.beq e e = true
-  | .bvar _ => by simp [KExpr.beq]
-  | .sort _ => by simp [KExpr.beq]
-  | .const _ _ => by simp [KExpr.beq]
-  | .head _ => by simp [KExpr.beq]
+theorem KExpr.beqRaw_refl : ∀ (e : KExpr), KExpr.beqRaw e e = true
+  | .bvar _ => by simp [KExpr.beqRaw]
+  | .sort _ => by simp [KExpr.beqRaw]
+  | .const _ _ => by simp [KExpr.beqRaw]
+  | .head _ => by simp [KExpr.beqRaw]
   | .ind _ _ _ ps is => by
-    simp [KExpr.beq, KExpr.beqArr_refl ps, KExpr.beqArr_refl is]
+    simp [KExpr.beqRaw, KExpr.beqArr_refl ps, KExpr.beqArr_refl is]
   | .ctor _ _ _ _ ps fds rs => by
-    simp [KExpr.beq, KExpr.beqArr_refl ps, KExpr.beqArr_refl fds, KExpr.beqArr_refl rs]
+    simp [KExpr.beqRaw, KExpr.beqArr_refl ps, KExpr.beqArr_refl fds, KExpr.beqArr_refl rs]
   | .recr _ _ _ _ ps ms mins is maj => by
-    simp [KExpr.beq, KExpr.beqArr_refl ps, KExpr.beqArr_refl ms,
+    simp [KExpr.beqRaw, KExpr.beqArr_refl ps, KExpr.beqArr_refl ms,
       KExpr.beqArr_refl mins, KExpr.beqArr_refl is, KExpr.beq_refl maj]
-  | .quot _ _ α r => by simp [KExpr.beq, KExpr.beq_refl α, KExpr.beq_refl r]
-  | .quotMk _ _ α r a => by simp [KExpr.beq, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl a]
+  | .quot _ _ α r => by simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r]
+  | .quotMk _ _ α r a => by simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl a]
   | .quotLift _ _ _ α r β f h a => by
-    simp [KExpr.beq, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl β,
+    simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl β,
       KExpr.beq_refl f, KExpr.beq_refl h, KExpr.beq_refl a]
   | .quotInd _ _ α r β f a => by
-    simp [KExpr.beq, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl β,
+    simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl β,
       KExpr.beq_refl f, KExpr.beq_refl a]
-  | .natLit _ _ => by simp [KExpr.beq]
-  | .strLit _ _ => by simp [KExpr.beq]
-  | .proj _ _ _ _ e => by simp [KExpr.beq, KExpr.beq_refl e]
-  | .app f a => by simp [KExpr.beq, KExpr.beq_refl f, KExpr.beq_refl a]
-  | .lam t b => by simp [KExpr.beq, KExpr.beq_refl t, KExpr.beq_refl b]
-  | .forallE t b => by simp [KExpr.beq, KExpr.beq_refl t, KExpr.beq_refl b]
-  | .letE t v b => by simp [KExpr.beq, KExpr.beq_refl t, KExpr.beq_refl v, KExpr.beq_refl b]
+  | .natLit _ _ => by simp [KExpr.beqRaw]
+  | .strLit _ _ => by simp [KExpr.beqRaw]
+  | .proj _ _ _ _ e => by simp [KExpr.beqRaw, KExpr.beq_refl e]
+  | .app f a => by simp [KExpr.beqRaw, KExpr.beq_refl f, KExpr.beq_refl a]
+  | .lam t b => by simp [KExpr.beqRaw, KExpr.beq_refl t, KExpr.beq_refl b]
+  | .forallE t b => by simp [KExpr.beqRaw, KExpr.beq_refl t, KExpr.beq_refl b]
+  | .letE t v b => by simp [KExpr.beqRaw, KExpr.beq_refl t, KExpr.beq_refl v, KExpr.beq_refl b]
+termination_by e => (sizeOf e, 0)
+
+theorem KExpr.beq_refl (e : KExpr) : KExpr.beq e e = true := by
+  simp [KExpr.beq, KExpr.beqRaw_refl e]
+termination_by (sizeOf e, 1)
 
 theorem KExpr.beqList_refl : ∀ (xs : List KExpr), KExpr.beqList xs xs = true
-  | [] => rfl
+  | [] => by simp [KExpr.beqList]
   | x :: xs => by simp [KExpr.beqList, KExpr.beq_refl x, KExpr.beqList_refl xs]
+termination_by xs => (sizeOf xs, 2)
 
 theorem KExpr.beqArr_refl : ∀ (xs : Array KExpr), KExpr.beqArr xs xs = true
-  | ⟨xs⟩ => KExpr.beqList_refl xs
+  | ⟨xs⟩ => by simpa [KExpr.beqArr] using KExpr.beqList_refl xs
+termination_by xs => (sizeOf xs, 3)
 end
 
 instance : LawfulBEq KExpr where
   eq_of_beq h := KExpr.eq_of_beq h
   rfl {a} := KExpr.beq_refl a
 
-def hashSumNat : Sum Nat Nat → UInt64
-  | .inl n => mixHash 101 (Hashable.hash n)
-  | .inr n => mixHash 102 (Hashable.hash n)
+def KExpr.hash (e : KExpr) : UInt64 := e.cachedHash
 
-mutual
-def KExpr.hash : KExpr → UInt64
-  | .bvar i => mixHash 1 (Hashable.hash i)
-  | .sort l => mixHash 2 (Hashable.hash l)
-  | .const p ls => mixHash 3 (mixHash (Hashable.hash p) (Hashable.hash ls))
-  | .head h => mixHash 18 (Hashable.hash h)
-  | .ind p s ls ps is =>
-    mixHash 4 (mixHash (Hashable.hash p) (mixHash (Hashable.hash s)
-      (mixHash (Hashable.hash ls) (mixHash (KExpr.hashArr ps) (KExpr.hashArr is)))))
-  | .ctor p s c ls ps fds rs =>
-    mixHash 5 (mixHash (Hashable.hash p) (mixHash (Hashable.hash s) (mixHash (Hashable.hash c)
-      (mixHash (Hashable.hash ls) (mixHash (KExpr.hashArr ps)
-        (mixHash (KExpr.hashArr fds) (KExpr.hashArr rs)))))))
-  | .recr p s ls l ps ms mins is maj =>
-    mixHash 6 (mixHash (Hashable.hash p) (mixHash (hashSumNat s) (mixHash (Hashable.hash ls)
-      (mixHash (Hashable.hash l) (mixHash (KExpr.hashArr ps) (mixHash (KExpr.hashArr ms)
-        (mixHash (KExpr.hashArr mins) (mixHash (KExpr.hashArr is) (KExpr.hash maj)))))))))
-  | .quot p l α r =>
-    mixHash 7 (mixHash (Hashable.hash p) (mixHash (Hashable.hash l)
-      (mixHash (KExpr.hash α) (KExpr.hash r))))
-  | .quotMk p l α r a =>
-    mixHash 8 (mixHash (Hashable.hash p) (mixHash (Hashable.hash l)
-      (mixHash (KExpr.hash α) (mixHash (KExpr.hash r) (KExpr.hash a)))))
-  | .quotLift p l₁ l₂ α r β f h a =>
-    mixHash 9 (mixHash (Hashable.hash p) (mixHash (Hashable.hash l₁) (mixHash (Hashable.hash l₂)
-      (mixHash (KExpr.hash α) (mixHash (KExpr.hash r) (mixHash (KExpr.hash β)
-        (mixHash (KExpr.hash f) (mixHash (KExpr.hash h) (KExpr.hash a)))))))))
-  | .quotInd p l α r β f a =>
-    mixHash 10 (mixHash (Hashable.hash p) (mixHash (Hashable.hash l)
-      (mixHash (KExpr.hash α) (mixHash (KExpr.hash r) (mixHash (KExpr.hash β)
-        (mixHash (KExpr.hash f) (KExpr.hash a)))))))
-  | .natLit np n => mixHash 15 (mixHash (Hashable.hash np) (Hashable.hash n))
-  | .strLit sp s => mixHash 16 (mixHash (Hashable.hash sp) (Hashable.hash s))
-  | .proj pu p s fi e =>
-    mixHash 17 (mixHash (Hashable.hash pu) (mixHash (Hashable.hash p)
-      (mixHash (Hashable.hash s) (mixHash (hashSumNat fi) (KExpr.hash e)))))
-  | .app f a => mixHash 11 (mixHash (KExpr.hash f) (KExpr.hash a))
-  | .lam t b => mixHash 12 (mixHash (KExpr.hash t) (KExpr.hash b))
-  | .forallE t b => mixHash 13 (mixHash (KExpr.hash t) (KExpr.hash b))
-  | .letE t v b => mixHash 14 (mixHash (KExpr.hash t) (mixHash (KExpr.hash v) (KExpr.hash b)))
-
-def KExpr.hashList : List KExpr → UInt64
-  | [] => 17
-  | x :: xs => mixHash (KExpr.hash x) (KExpr.hashList xs)
-
-def KExpr.hashArr : Array KExpr → UInt64
-  | ⟨xs⟩ => KExpr.hashList xs
-end
-
-instance : Hashable KExpr := ⟨KExpr.hash⟩
+instance : Hashable KExpr := ⟨KExpr.cachedHash⟩
 
 instance : LawfulHashable KExpr where
   hash_eq a b h := by rw [eq_of_beq h]
 
 mutual
-theorem VEnv.beq_refl : ∀ (ρ : VEnv), VEnv.beq ρ ρ = true
-  | .mk ls vs => by simp [VEnv.beq, Val.beqList_refl vs]
+theorem VEnv.beqRaw_refl : ∀ (ρ : VEnv), VEnv.beqRaw ρ ρ = true
+  | .empty _ => by simp [VEnv.beqRaw]
+  | .cons _ v rest => by simp [VEnv.beqRaw, Val.beq_refl v, VEnv.beq_refl rest]
+termination_by ρ => (sizeOf ρ, 0)
 
-theorem VHead.beq_refl : ∀ (vh : VHead), VHead.beq vh vh = true
-  | .var _ => by simp [VHead.beq]
-  | .const _ _ => by simp [VHead.beq]
-  | .head _ => by simp [VHead.beq]
+theorem VEnv.beq_refl (ρ : VEnv) : VEnv.beq ρ ρ = true := by
+  simp [VEnv.beq, VEnv.beqRaw_refl ρ]
+termination_by (sizeOf ρ, 1)
+
+theorem VHead.beqRaw_refl : ∀ (vh : VHead), VHead.beqRaw vh vh = true
+  | .var _ => by simp [VHead.beqRaw]
+  | .const _ _ => by simp [VHead.beqRaw]
+  | .head _ => by simp [VHead.beqRaw]
   | .structProj _ _ _ _ ps maj => by
-    simp [VHead.beq, Val.beqArr_refl ps, Val.beq_refl maj]
-  | .natLit _ _ => by simp [VHead.beq]
-  | .strLit _ _ => by simp [VHead.beq]
-  | .proj _ _ _ _ m => by simp [VHead.beq, Val.beq_refl m]
+    simp [VHead.beqRaw, Val.beqArr_refl ps, Val.beq_refl maj]
+  | .natLit _ _ => by simp [VHead.beqRaw]
+  | .strLit _ _ => by simp [VHead.beqRaw]
+  | .proj _ _ _ _ m => by simp [VHead.beqRaw, Val.beq_refl m]
+termination_by vh => (sizeOf vh, 0)
 
-theorem Val.beq_refl : ∀ (v : Val), Val.beq v v = true
-  | .sort _ => by simp [Val.beq]
-  | .lam d ρ b => by simp [Val.beq, KExpr.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
-  | .pi d ρ b => by simp [Val.beq, KExpr.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
-  | .lamType d ρ b => by simp [Val.beq, Val.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
-  | .neutral h sp => by simp [Val.beq, VHead.beq_refl h, Val.beqList_refl sp]
+theorem VHead.beq_refl (vh : VHead) : VHead.beq vh vh = true := by
+  simp [VHead.beq, VHead.beqRaw_refl vh]
+termination_by (sizeOf vh, 1)
+
+theorem Val.beqRaw_refl : ∀ (v : Val), Val.beqRaw v v = true
+  | .sort _ => by simp [Val.beqRaw]
+  | .lam d ρ b => by simp [Val.beqRaw, KExpr.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
+  | .pi d ρ b => by simp [Val.beqRaw, KExpr.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
+  | .lamType d ρ b => by simp [Val.beqRaw, Val.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
+  | .neutral h sp => by simp [Val.beqRaw, VHead.beq_refl h, Val.beqList_refl sp]
+termination_by v => (sizeOf v, 0)
+
+theorem Val.beq_refl (v : Val) : Val.beq v v = true := by
+  simp [Val.beq, Val.beqRaw_refl v]
+termination_by (sizeOf v, 1)
 
 theorem Val.beqList_refl : ∀ (xs : List Val), Val.beqList xs xs = true
   | [] => by simp [Val.beqList]
   | x :: xs => by simp [Val.beqList, Val.beq_refl x, Val.beqList_refl xs]
+termination_by xs => (sizeOf xs, 2)
 
 theorem Val.beqArr_refl : ∀ (xs : Array Val), Val.beqArr xs xs = true
   | ⟨xs⟩ => by simpa [Val.beqArr] using Val.beqList_refl xs
+termination_by xs => (sizeOf xs, 3)
 end
 
 instance : LawfulBEq VEnv where
@@ -168,46 +142,15 @@ instance : LawfulBEq Val where
   eq_of_beq h := Val.eq_of_beq h
   rfl {a} := Val.beq_refl a
 
-mutual
-def VEnv.hash : VEnv → UInt64
-  | .mk ls vs => mixHash 21 (mixHash (Hashable.hash ls) (Val.hashList vs))
-termination_by ρ => sizeOf ρ
+def VEnv.hash (ρ : VEnv) : UInt64 := ρ.cachedHash
 
-def VHead.hash : VHead → UInt64
-  | .var l => mixHash 31 (Hashable.hash l)
-  | .const p ls => mixHash 32 (mixHash (Hashable.hash p) (Hashable.hash ls))
-  | .head h => mixHash 33 (Hashable.hash h)
-  | .structProj p s f ls ps maj =>
-    mixHash 36 (mixHash (Hashable.hash p) (mixHash (Hashable.hash s) (mixHash (Hashable.hash f)
-      (mixHash (Hashable.hash ls) (mixHash (Val.hashArr ps) (Val.hash maj))))))
-  | .natLit np n => mixHash 46 (mixHash (Hashable.hash np) (Hashable.hash n))
-  | .strLit sp s => mixHash 47 (mixHash (Hashable.hash sp) (Hashable.hash s))
-  | .proj pu p s fi m =>
-    mixHash 48 (mixHash (Hashable.hash pu) (mixHash (Hashable.hash p)
-      (mixHash (Hashable.hash s) (mixHash (hashSumNat fi) (Val.hash m)))))
-termination_by vh => sizeOf vh
+def VHead.hash (vh : VHead) : UInt64 := vh.cachedHash
 
-def Val.hash : Val → UInt64
-  | .sort l => mixHash 41 (Hashable.hash l)
-  | .lam d ρ b => mixHash 42 (mixHash (KExpr.hash d) (mixHash (VEnv.hash ρ) (KExpr.hash b)))
-  | .pi d ρ b => mixHash 43 (mixHash (KExpr.hash d) (mixHash (VEnv.hash ρ) (KExpr.hash b)))
-  | .lamType d ρ b => mixHash 44 (mixHash (Val.hash d) (mixHash (VEnv.hash ρ) (KExpr.hash b)))
-  | .neutral h sp => mixHash 45 (mixHash (VHead.hash h) (Val.hashList sp))
-termination_by v => sizeOf v
+def Val.hash (v : Val) : UInt64 := v.cachedHash
 
-def Val.hashList : List Val → UInt64
-  | [] => 47
-  | x :: xs => mixHash (Val.hash x) (Val.hashList xs)
-termination_by xs => sizeOf xs
-
-def Val.hashArr : Array Val → UInt64
-  | ⟨xs⟩ => Val.hashList xs
-termination_by xs => sizeOf xs
-end
-
-instance : Hashable VEnv := ⟨VEnv.hash⟩
-instance : Hashable VHead := ⟨VHead.hash⟩
-instance : Hashable Val := ⟨Val.hash⟩
+instance : Hashable VEnv := ⟨VEnv.cachedHash⟩
+instance : Hashable VHead := ⟨VHead.cachedHash⟩
+instance : Hashable Val := ⟨Val.cachedHash⟩
 
 instance : LawfulHashable VEnv where
   hash_eq a b h := by rw [eq_of_beq h]

@@ -297,7 +297,7 @@ def evalM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → KExpr → VEnv → Sto
   | fuel + 1, e, ρ, st =>
     withCache (shouldCacheEval e) (·.evalCache) (fun s m => { s with evalCache := m }) (e, ρ)
       (match e with
-      | .bvar idx => StoreM.ofOption ρ.values[idx]?
+      | .bvar idx => StoreM.ofOption (ρ.get? idx)
       | .sort fl => pure (.sort (fl.inst ρ.levels))
       | .const pos fls => pure (.neutral (.const pos (fls.map (·.inst ρ.levels))) [])
       | .head h => pure (.neutral (.head (h.instLevels ρ.levels)) [])
