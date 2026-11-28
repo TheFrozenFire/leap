@@ -1,6 +1,14 @@
-# Rules for kernel-proof workers
+# Agents
 
-The goal and the layers are in [README.md](README.md).
+## Changing the kernel
+
+Every change under `kernel/` is decided by the kernel-proof coordinator (T3 thread `150cff60-70e5-4c5a-bc88-7107551809b4`) before it lands. Send that thread the branch and its commits, what the change does, which kernel operations and caches it touches (inference, evaluation, conversion, readback, declaration admission, native arithmetic, snapshots), and why soundness is unaffected. The coordinator answers in your thread and arranges any review itself. A later change to an accepted branch goes back to the coordinator.
+
+The decision is whether the change is compatible with the soundness argument in [`ideas/kernel-contract.md`](../ideas/kernel-contract.md) (with [`calculus-boundary.md`](../ideas/calculus-boundary.md) and the two nested-inductive pages), or the argument and the Lean kernel can be adapted to cover it. Shortcuts that reuse results across scopes, prune captured environments or publish equality results speculatively are the expensive kind. A change that cannot affect what the kernel accepts (diagnostics, error messages, benchmarks, tests) says so and is confirmed quickly.
+
+## Working on the proof
+
+The goal and the layers are in [`verification/README.md`](verification/README.md). Paths below are relative to `verification/`.
 
 - The metalean copy here is the development: change it in place. Its `README.md` and licence stay.
 - All builds run on the worker's Boat VM, never on the host.
