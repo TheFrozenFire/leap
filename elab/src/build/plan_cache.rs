@@ -3,7 +3,8 @@
 //! it listed, the paths whose metadata it read or resolved, the environment variables it read and the processes it
 //! started. An entry serves a later run of the same [`key`] while each of those observations gives what it gave right
 //! after the run that made the entry ([`Snapshot`]); the key covers what the resolver is given: its build, the
-//! executable it runs as, the workspace's directory, the toolchain's installation and the targets.
+//! binary that runs it (its build identity and path), the workspace's directory, the toolchain's installation and the
+//! targets.
 //!
 //! The resolver reads a workspace module's source for its header alone (`LakeOptions`' `visit`, `Lean.parseImports'`),
 //! which the plan records: the snapshot holds that header, so that an edit below a module's header keeps the plan. A
@@ -18,11 +19,11 @@ use std::path::{Path, PathBuf};
 /// How many entries a workspace keeps: the most recently used.
 const KEEP: usize = 8;
 
-/// The key of the plan of `targets` the resolver `resolver` (its set's directory, named by its key) makes run as
-/// `app` in the workspace `dir` with the toolchain installed at `prefix`.
+/// The key of the plan of `targets` the resolver `resolver` (its set's directory, named by its key) makes run by this
+/// binary as `app` in the workspace `dir` with the toolchain installed at `prefix`.
 pub fn key(resolver: &Path, app: &Path, dir: &Path, prefix: &Path, targets: &[String]) -> String {
     let mut h = blake3::Hasher::new();
-    h.update(&crate::artifact::toolchain());
+    h.update(env!("LEAP_BUILD_ID").as_bytes());
     for part in [resolver.as_os_str(), app.as_os_str(), dir.as_os_str(), prefix.as_os_str()] {
         h.update(part.as_encoded_bytes()).update(b"\0");
     }
