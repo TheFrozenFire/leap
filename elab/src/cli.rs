@@ -75,7 +75,9 @@ fn toolchain_name() -> String {
 pub(crate) fn toolchain_set() -> PathBuf {
     let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(toolchain_name());
     if !base.join("modules.txt").is_file() { fail(&format!("no base dependency set for {TOOLCHAIN} at {}", base.display())); }
-    std::fs::canonicalize(&base).unwrap_or_else(|e| fail(&format!("{}: {e}", base.display())))
+    let set = std::fs::canonicalize(&base).unwrap_or_else(|e| fail(&format!("{}: {e}", base.display())));
+    crate::build::deps::toolchain_programs(&set).unwrap_or_else(|e| fail(&e));
+    set
 }
 
 /// Make the toolchain set `set` the one every build and program this process starts runs on (`LEAP_TOOLCHAIN`): its

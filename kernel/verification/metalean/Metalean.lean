@@ -77,6 +77,7 @@ public import Metalean.Checker.Value.Helpers
 public import Metalean.Checker.Value.NoRec
 public import Metalean.Checker.Value.NoRecSound
 public import Metalean.Checker.Value.Soundness
+public import Metalean.Checker.Value.Store
 public import Metalean.Checker.Value.SubstCongr
 public import Metalean.Checker.Value.Syntax
 public import Metalean.Checker.Value.Test
