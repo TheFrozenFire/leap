@@ -1,7 +1,7 @@
 //! An interpreter for an import closure: every IR declaration, externs resolved to primitives or to their
 //! `@[export]` implementations, and `[init]` declarations bound to their initializers.
 use crate::images::Images;
-use crate::interp::{Host, Rt};
+use crate::interp::{Host, Rt, SharedImports};
 use crate::name::name_string;
 mod directory;
 pub(crate) use directory::FunctionIndex;
@@ -23,7 +23,8 @@ fn parametric(im: &Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::Erro
 }
 
 /// Build the interpreter for these imported images. `setup` registers the host's overrides. The initializers
-/// (`[builtin_init]`, then `[init]`, each in import order) are listed in `init_order`, for [`Rt::run_inits`].
+/// (`[builtin_init]`, then `[init]`, each in import order) are listed in `init_order`, for [`Rt::run_inits`], with their
+/// images in `init_origins`.
 pub fn load<H: Host>(host: H, im: Images, setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
     let mut rt = Rt::new(host);
     crate::prims::register(&mut rt);
@@ -64,16 +65,26 @@ pub fn load<H: Host>(host: H, im: Images, setup: impl FnOnce(&mut Rt<H>)) -> Res
     // without is a broken image, on which stock's import fails too.
     let missing = |what: &str, ext: &str, d: O| region::Error::Format(format!("{ext}: {what} {} has no IR declaration", name_string(d)));
     for ext in ["Lean.builtinInitAttr", "Lean.regularInitAttr"] {
-        for (_, decl, init) in parametric(&im, ext)? {
+        for (image, decl, init) in parametric(&im, ext)? {
             let d = rt.find(decl).ok_or_else(|| missing("the declaration", ext, decl))?;
             if !is_scalar(init) {
                 let i = rt.find(init).ok_or_else(|| missing("the initializer", ext, init))?;
                 rt.inits.insert(d, i);
             }
             rt.init_order.push(d);
+            rt.init_origins.push((image, ext == "Lean.regularInitAttr"));
         }
     }
     if let Some(cache) = cache { cache.save(&rt, &im)?; }
     rt.fns.finish_imports();
     Ok((rt, im))
+}
+
+/// Build a runtime over an already linked import directory from another runtime in this process.
+pub fn load_shared<H: Host>(host: H, im: Images, shared: SharedImports<H>, setup: impl FnOnce(&mut Rt<H>)) -> (Rt<H>, Images) {
+    let mut rt = Rt::new(host);
+    crate::prims::register(&mut rt);
+    setup(&mut rt);
+    rt.install_shared_imports(shared);
+    (rt, im)
 }

@@ -137,7 +137,14 @@ impl Workspace {
         args.extend(targets.iter().cloned());
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
         let leap = std::env::current_exe().expect("this executable");
-        if run_main(&resolver(&self.base), "LakeOptions", &args, &leap, &self.dir) != 0 { std::process::exit(1); }
+        let resolver = resolver(&self.base);
+        // Lake's configuration caches (`.lake/config/N/lakefile.olean`) carry the toolchain's githash in their trace:
+        // with the resolver's key there (Lake's `LEAN_GITHASH`), the resolver imports only the caches it wrote and
+        // elaborates a lakefile whose cache another toolchain wrote, stock's included.
+        let key = resolver.parent().and_then(Path::file_name).expect("the resolver's key").to_string_lossy();
+        // SAFETY: the command line's process has one thread; what it starts inherits the environment.
+        unsafe { std::env::set_var("LEAN_GITHASH", format!("leap-{key}")); }
+        if run_main(&resolver, "LakeOptions", &args, &leap, &self.dir) != 0 { std::process::exit(1); }
         Plan::load(&path)
     }
 

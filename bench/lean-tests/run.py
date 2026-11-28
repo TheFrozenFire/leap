@@ -673,7 +673,9 @@ def build_shard(work, targets, checkpoints, results):
         link.rename(base)
 
     def package_row(d, name):
-        package_env = dict(env, PATH=f'{shim}:{TOOLCHAIN / "bin"}:{os.environ["PATH"]}')
+        # No search path of stock's or ours: leap finds its toolchain's set itself.
+        package_env = {k: v for k, v in env.items() if k not in ('LEAN_PATH', 'LEAP_LEAN_PATH')}
+        package_env['PATH'] = f'{shim}:{TOOLCHAIN / "bin"}:{os.environ["PATH"]}'
         r = run_package(d, name, package_env)
         last = next((l for l in reversed(r['output'].splitlines()) if l.strip()), '')
         return {'dir': d, 'name': name, 'status': 'built' if r['pass'] else 'failed', 'stage': None, 'kind': None,
