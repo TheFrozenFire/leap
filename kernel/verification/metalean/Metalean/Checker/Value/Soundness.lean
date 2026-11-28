@@ -803,10 +803,67 @@ private theorem natLitExpand1_rep {ζ : Sigs} {E : Env ζ} {ℓ n natPos : Nat}
           rfl (fun p => p.elim0) rfl (fun f => f.elim0) rfl
           (fun r => match r with | ⟨0, _⟩ => hrec))
         rfl (fun _ hi => absurd hi (by simp))
-    have heq : (fun r : Fin 1 => (match r with | ⟨0, _⟩ => (Expr.natLit ηNat num : Expr ζ ℓ n))) =
-        ![(Expr.natLit ηNat num : Expr ζ ℓ n)] := by
+    have hexprEq :
+        (Expr.ctor ηNat ⟨0, by decide⟩ ⟨1, by decide⟩ (fun j => ⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧)
+          (fun p => p.elim0) (fun f => f.elim0) (fun r => match r with | ⟨0, _⟩ => Expr.natLit ηNat num) : Expr ζ ℓ n) =
+        (Expr.natLit ηNat (num + 1) : Expr ζ ℓ n) := by
+      change Expr.ctor ηNat ⟨0, by decide⟩ ⟨1, by decide⟩ _ _ _ _ =
+        Expr.ctor ηNat ⟨0, by decide⟩ ⟨1, by decide⟩ ![] ![] ![] ![Expr.natLit ηNat num]
+      congr 1
       funext ⟨i, hi⟩; match i, hi with | 0, _ => rfl
-    simpa [natLitExpand1, Expr.natLit, Expr.succ, hlv, h0, heq] using h
+    rwa [hexprEq] at h
+
+private theorem strLit_typed_of_valid {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
+    {sa : KStrAccel} (hsa : sa.Valid E) (str : String) :
+    ∃ (ηNat : Head ζ (.inductive Nat.sig)) (ηList : Head ζ (.inductive List.sig))
+      (ηChar : Head ζ (.inductive Char.sig))
+      (ηOfNat : Head ζ (.const .def 0)) (ηOfList : Head ζ (.const .def 0))
+      (strTy : Expr ζ 0 0) (strLv : Level 0),
+      ζ.lookup sa.pos.natPos = some ⟨.inductive Nat.sig, ηNat⟩ ∧
+      ζ.lookup sa.pos.listPos = some ⟨.inductive List.sig, ηList⟩ ∧
+      ζ.lookup sa.pos.charPos = some ⟨.inductive Char.sig, ηChar⟩ ∧
+      ζ.lookup sa.pos.charOfNatPos = some ⟨.const .def 0, ηOfNat⟩ ∧
+      ζ.lookup sa.pos.stringOfListPos = some ⟨.const .def 0, ηOfList⟩ ∧
+      KExpr.Denotes E 0 0 sa.stringType strTy ∧
+      E[Γ] ⊢ (strTy.instL fun j => (⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧ : Level ℓ)).subst
+        (Fin.elim0 : Subst ζ ℓ 0 n) : .sort (strLv{(Fin.elim0 : Param 0 → Level ℓ)}) ∧
+      E[Γ] ⊢ Expr.strLit ηNat ηList ηChar ηOfNat ηOfList str :
+        (strTy.instL fun j => (⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧ : Level ℓ)).subst
+          (Fin.elim0 : Subst ζ ℓ 0 n) := by
+  cases hsa with
+  | mk ηNat hN ηList hL hListBlk ηChar hC hCharLv ηOfNat hON hOfNatTy
+      ηOfList hOL strTy hStrTyDen strLv hStrTySort hOfListTy =>
+    have hfn : (fun j : Fin 0 => (⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧ : Level ℓ)) =
+        (Fin.elim0 : Param 0 → Level ℓ) := funext fun j => j.elim0
+    have hσ0 : E[Γ] ⊢ (Fin.elim0 : Subst ζ ℓ 0 n) ⊣ .nil := fun v => v.elim0
+    have hstrTy' : E[Γ] ⊢ (strTy.instL (Fin.elim0 : Param 0 → Level ℓ)).subst (Fin.elim0 : Subst ζ ℓ 0 n) :
+        .sort (strLv{(Fin.elim0 : Param 0 → Level ℓ)}) :=
+      (hStrTySort.instLevel (Fin.elim0 : Param 0 → Level ℓ)).substitution hσ0
+    have hOfNatTy' : E[Γ] ⊢ (.const ηOfNat ![] : Expr ζ ℓ n) : .forallE (.nat ηNat) (.char ηChar) := by
+      simpa [Expr.nat, Expr.char, Fin.fun_vecEmpty] using
+        (hOfNatTy.instLevel (Fin.elim0 : Param 0 → Level ℓ)).substitution hσ0
+    have hOfListTy' : E[Γ] ⊢ (.const ηOfList ![] : Expr ζ ℓ n) :
+        .forallE (.list ηList .zero (.char ηChar))
+          (((strTy.instL (Fin.elim0 : Param 0 → Level ℓ)).subst (Fin.elim0 : Subst ζ ℓ 0 n)).wk) := by
+      have h := (hOfListTy.instLevel (Fin.elim0 : Param 0 → Level ℓ)).substitution hσ0
+      have hbody : Expr.subst (Subst.lift (Fin.elim0 : Subst ζ ℓ 0 n))
+          (Expr.instL (Fin.elim0 : Param 0 → Level ℓ) strTy.wk) =
+          (Expr.subst (Fin.elim0 : Subst ζ ℓ 0 n) (Expr.instL (Fin.elim0 : Param 0 → Level ℓ) strTy)).wk := by
+        have hinst : Expr.instL (Fin.elim0 : Param 0 → Level ℓ) (strTy.rename (Ren.wkFrom 0)) =
+            (Expr.instL (Fin.elim0 : Param 0 → Level ℓ) strTy).rename (Ren.wkFrom 0) :=
+          Expr.instL_rename (Fin.elim0 : Param 0 → Level ℓ) (Ren.wkFrom 0) strTy
+        rw [Expr.wk, Expr.wkFrom, hinst, Expr.rename_subst, Expr.wk, Expr.wkFrom, Expr.subst_rename]
+        congr 1; funext v; exact v.elim0
+      have h0 : Level.inst (Fin.elim0 : Param 0 → Level ℓ) Level.zero = Level.zero := Level.inst_zero _
+      simpa [Expr.list, Expr.char, Fin.fun_vecEmpty, Fin.const_fin_one, InstLevel.inst, h0, hbody] using h
+    have hcod : E[Γ.snoc (.list ηList .zero (.char ηChar))] ⊢
+        ((strTy.instL (Fin.elim0 : Param 0 → Level ℓ)).subst (Fin.elim0 : Subst ζ ℓ 0 n)).wk :
+        .sort (strLv{(Fin.elim0 : Param 0 → Level ℓ)}) :=
+      hstrTy'.wk _
+    have htyStr := Expr.strLit_typed hListBlk hCharLv hOfNatTy' hOfListTy' hcod str
+    rw [Expr.inst_wk] at htyStr
+    exact ⟨ηNat, ηList, ηChar, ηOfNat, ηOfList, strTy, strLv,
+      hN, hL, hC, hON, hOL, hStrTyDen, hfn.symm ▸ hstrTy', hfn.symm ▸ htyStr⟩
 
 private theorem valToNat_sound {ζ : Sigs} {E : Env ζ} {ℓ n natPos : Nat}
     {Γ : Ctx ζ ℓ 0 n} {ηNat : Head ζ (.inductive Nat.sig)}
@@ -920,10 +977,14 @@ private theorem evalAccelBinOpVal_rep {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ
     rcases p with ⟨natP', r⟩
     obtain ⟨ηNat', hluNat', heq⟩ := hsound
     have hnatEq : natP' = natP := by
-      clear hE hΓ hka hluNat hluOp hsound
+      clear hE hΓ hka hluNat hluOp
+      have hstep : ∀ (b : Bool) (t e : Option (Nat × Nat ⊕ Nat × Bool)),
+          (if b = true then t else e) = some (.inl (natP', r)) →
+          t = some (.inl (natP', r)) ∨ e = some (.inl (natP', r)) := by
+        intro b t e h'; cases b <;> simp at h' ⊢ <;> [exact Or.inr h'; exact Or.inl h']
       unfold KAccel.evalBinOp at h
       rw [hnatP] at h
-      repeat (split at h; · simp only [Option.map, Option.some.injEq, Sum.inl.injEq, Prod.mk.injEq, reduceCtorEq] at h; first | exact h.1.symm | cases h)
+      repeat (rcases hstep _ _ _ h with h | h; · (cases hb : ka.boolPos? <;> simp [Option.map, hb] at h <;> exact h.1.symm))
       cases h
     refine ⟨Expr.natLit ηNat' r,
       .neutral (vsp := []) (sp' := []) (.natLit hluNat') rfl (fun _ hi => absurd hi (by simp)),
@@ -3186,7 +3247,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         subst pos'; subst s'; subst hceq
         cases hrmaj with | @neutral _ _ _ spM hhd' hlen_m _ =>
         cases spM with | cons _ _ => simp at hlen_m | nil =>
-        cases hhd' with | @ctor _ _ _ _ _ _ _ _ _ _ _ hs' hc' fds' rec' hlu' hls₂ hdls₂ hps₂ hdps₂ hfds₂ hdfds₂ hrec₂ hdrec₂ =>
+        cases hhd' with | @ctor _ _ _ _ _ _ _ _ _ rls₂ ps₂' hs' hc' fds' rec' hlu' hls₂ hdls₂ hps₂ hdps₂ hfds₂ hdfds₂ hrec₂ hdrec₂ =>
         have hpair := Option.some.inj (hlu'.symm.trans hlu)
         cases hpair
         obtain rfl := hOK.ctorUnique ⟨0, hc'⟩
@@ -3197,21 +3258,21 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           cases fieldIdx with
           | inl f =>
             have hf_lt : f.val < vfds.size := by rw [hfds₂]; exact f.isLt
-            dsimp only [Sum.map] at hw
+            dsimp only [Sum.map, Sum.elim, Function.comp] at hw
             rw [Array.getElem?_eq_getElem hf_lt] at hw
             exact ⟨vfds[f.val], hdfds₂ f, hw⟩
           | inr r =>
             have hr_lt : r.val < vrec.size := by rw [hrec₂]; exact r.isLt
-            dsimp only [Sum.map] at hw
+            dsimp only [Sum.map, Sum.elim, Function.comp] at hw
             rw [Array.getElem?_eq_getElem hr_lt] at hw
             exact ⟨vrec[r.val], hdrec₂ r, hw⟩
         obtain ⟨vf, hvfRep, hw⟩ := hfieldStep
         obtain ⟨v', s₂, hfold, hw⟩ := storeM_bind_eq_some hw
         obtain ⟨hs₂, r', hr', hdefr'⟩ := foldrSpineM_apply_sound hE ih hs₁ hΓ hvfRep hlen hsp hfold
-        have hstep1 : ∀ T, E[Γ] ⊢ applySpine (canonicalProjTerm E η ηU ⟨s, hs⟩ c hi lsP vP psP fieldIdx maj') sp' : T →
-            E[Γ] ⊢ applySpine (canonicalProjTerm E η ηU ⟨s, hs⟩ c hi lsP vP psP fieldIdx maj') sp' ≡ r' : T := fun T hT => by
-          have hhead : ∀ {Th'}, E[Γ] ⊢ canonicalProjTerm E η ηU ⟨s, hs⟩ c hi lsP vP psP fieldIdx maj' : Th' →
-              E[Γ] ⊢ canonicalProjTerm E η ηU ⟨s, hs⟩ c hi lsP vP psP fieldIdx maj' ≡ fieldIdx.elim fds' rec' : Th' := fun h => by
+        have hstep1 : ∀ T, E[Γ] ⊢ applySpine (canonicalProjTerm E η ηU ⟨s, hs⟩ ⟨0, hc'⟩ hi lsP vP psP fieldIdx maj') sp' : T →
+            E[Γ] ⊢ applySpine (canonicalProjTerm E η ηU ⟨s, hs⟩ ⟨0, hc'⟩ hi lsP vP psP fieldIdx maj') sp' ≡ r' : T := fun T hT => by
+          have hhead : ∀ {Th'}, E[Γ] ⊢ canonicalProjTerm E η ηU ⟨s, hs⟩ ⟨0, hc'⟩ hi lsP vP psP fieldIdx maj' : Th' →
+              E[Γ] ⊢ canonicalProjTerm E η ηU ⟨s, hs⟩ ⟨0, hc'⟩ hi lsP vP psP fieldIdx maj' ≡ fieldIdx.elim fds' rec' : Th' := fun h => by
             have hB := hE.inductiveWF η
             have ⟨ps₁, _, _, is₁, _, _, hps₁, _, _, _, hmaj₁, _, _⟩ := Defeq.recr_inv h
             have hpsu : ∀ q, E[Γ] ⊢ psP q : (E.get η).block.paramType lsP psP q := fun q => hB.paramType_conv q hps₁
@@ -3219,9 +3280,32 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             rw [Inductive.sortType_inl, his₁] at hmaj₁
             have hmajTy : E[Γ] ⊢ maj' : .ind η ⟨s, hs⟩ lsP psP hi.elim :=
               (TypeEq.ofDefEq (Defeq.indDF hps₁ hi.elim)).conv hmaj₁.right
-            have hmeq := hdefmaj _ hmajTy
-            have hcongr := hOK.congr hE hpsu hmeq
-            have hiota := hOK.iota hE hΓ hpsu hmeq.right
+            have hmeq : E[Γ] ⊢ maj' ≡ .ctor η ⟨s, hs⟩ ⟨0, hc'⟩ (fun j => ⟦rls₂ j⟧) ps₂' fds' rec' :
+                .ind η ⟨s, hs⟩ lsP psP hi.elim := hdefmaj _ hmajTy
+            have ⟨psC, fdsC, recC, hpsC, hfdsC, hrecC, _, htyC⟩ := Defeq.ctor_inv hmeq.right
+            have htyDef := typeEq_sort_left hE hΓ htyC (.indDF hpsu hi.elim)
+            have ⟨hlevEq, hpsEq, _⟩ := Defeq.ind_inj hE hΓ htyDef
+            have hpsC_to_P : ∀ q, E[Γ] ⊢ psC q ≡ psP q : (E.get η).block.paramType (fun j => ⟦rls₂ j⟧) psC q := fun q =>
+              Defeq.retype hE hΓ (hpsEq q).choose_spec.symm (hpsC q).left
+            have hctorEq : E[Γ] ⊢ .ctor η ⟨s, hs⟩ ⟨0, hc'⟩ lsP ps₂' fds' rec' ≡
+                .ctor η ⟨s, hs⟩ ⟨0, hc'⟩ lsP psP fds' rec' : .ind η ⟨s, hs⟩ lsP psP hi.elim := by
+              subst hlevEq
+              have hleft := Defeq.ctorDF hpsC hfdsC hrecC
+                (fun f => hB.ordinaryFieldExpr_congr _ _ f hpsC (fun g _ => hfdsC g))
+                (fun f => (hB.recursiveFieldExpr_congr _ _ f hpsC hfdsC).choose_spec)
+                (Defeq.indDF hpsC fun i => hB.targetIndex_congr _ _ i hpsC hfdsC)
+              have hright := Defeq.ctorDF hpsC_to_P hfdsC hrecC
+                (fun f => hB.ordinaryFieldExpr_congr _ _ f hpsC_to_P (fun g _ => hfdsC g))
+                (fun f => (hB.recursiveFieldExpr_congr _ _ f hpsC_to_P hfdsC).choose_spec)
+                (Defeq.indDF hpsC_to_P fun i => hB.targetIndex_congr _ _ i hpsC_to_P hfdsC)
+              exact Defeq.retype hE hΓ (hleft.symm.trans hright) hmeq.right
+            have hmeq' : E[Γ] ⊢ maj' ≡ .ctor η ⟨s, hs⟩ ⟨0, hc'⟩ lsP psP fds' rec' :
+                .ind η ⟨s, hs⟩ lsP psP hi.elim := by
+              have hmeq1 : E[Γ] ⊢ maj' ≡ .ctor η ⟨s, hs⟩ ⟨0, hc'⟩ lsP ps₂' fds' rec' :
+                  .ind η ⟨s, hs⟩ lsP psP hi.elim := hlevEq ▸ hmeq
+              exact hmeq1.trans hctorEq
+            have hcongr := hOK.congr hE hpsu hmeq'
+            have hiota := hOK.iota hE hΓ hpsu hmeq'.right
             exact Defeq.retype hE hΓ (hcongr.trans (Defeq.retype hE hΓ hiota hcongr.right)) h
           have h1 := applySpine_head_defeq hE hΓ hhead hT
           exact h1.trans (hdefr' T h1.right)
@@ -3919,42 +4003,18 @@ private theorem inferVal_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
           split at hth; swap; · exact absurd hth storeM_fail_ne_some
           rename_i hposEq
           simp only [beq_iff_eq] at hposEq
-          have hsaValid := hka.str sa hsp
-          cases hsaValid with
-          | mk ηNat' hN' ηList' hL' hListBlk ηChar' hC' hCharLv ηOfNat' hON' hOfNatTy
-              ηOfList' hOL' strTy hStrTyDen strLv hStrTySort hOfListTy =>
-            rw [hposEq] at hN' hL' hC' hON' hOL'
-            cases Option.some.inj (hN.symm.trans hN')
-            cases Option.some.inj (hL.symm.trans hL')
-            cases Option.some.inj (hC.symm.trans hC')
-            cases Option.some.inj (hON.symm.trans hON')
-            cases Option.some.inj (hOL.symm.trans hOL')
-            have hs₁ := ih.eval_inv hst hth
-            obtain ⟨rT, hrT, hdefT⟩ := ih.eval hst hΓ hStrTyDen (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hth
-            have hstrTy' : E[Γ] ⊢ (strTy.instL (Fin.elim0 : Param 0 → Level ℓ)).wkClosed : .sort (strLv{(Fin.elim0 : Param 0 → Level ℓ)}) := by
-              simpa using (hStrTySort.instLevel (Fin.elim0 : Param 0 → Level ℓ)).wkClosed (Γ := Γ)
-            have hOfNatTy' : E[Γ] ⊢ (.const ηOfNat ![] : Expr ζ ℓ d) : .forallE (.nat ηNat) (.char ηChar) := by
-              simpa [Expr.nat, Expr.char, Fin.fun_vecEmpty] using (hOfNatTy.instLevel Fin.elim0).wkClosed (Γ := Γ)
-            have hOfListTy' : E[Γ] ⊢ (.const ηOfList ![] : Expr ζ ℓ d) :
-                .forallE (.list ηList .zero (.char ηChar)) ((strTy.instL Fin.elim0).wkClosed.wk) := by
-              have h := (hOfListTy.instLevel Fin.elim0).wkClosed (Γ := Γ)
-              have hwk : ((strTy.wk).instL (Fin.elim0 : Param 0 → Level ℓ)).wkClosed (n := d + 1) =
-                  ((strTy.instL Fin.elim0).wkClosed (n := d)).wk := by
-                rw [Expr.wk_instL, Expr.wkClosed_wk]
-              simpa [Expr.list, Expr.char, Fin.fun_vecEmpty, Fin.const_fin_one, hwk] using h
-            have hcod : E[Γ.snoc (.list ηList .zero (.char ηChar))] ⊢
-                ((strTy.instL Fin.elim0).wkClosed).wk : .sort (strLv{Fin.elim0}) :=
-              hstrTy'.wk _
-            have htyStr := Expr.strLit_typed hListBlk hCharLv hOfNatTy' hOfListTy' hcod str
-            rw [Expr.inst_wk] at htyStr
-            have hsubEq : (strTy.instL fun j => (⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧ : Level ℓ)).subst (Fin.elim0 : Subst ζ ℓ 0 d) =
-                (strTy.instL Fin.elim0).wkClosed := by
-              have hfn : (fun j : Fin 0 => (⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧ : Level ℓ)) = Fin.elim0 :=
-                funext fun j => j.elim0
-              rw [hfn, Expr.wkClosed_eq_subst]; congr 1; exact funext fun v => v.elim0
-            have hdefT' := hdefT _ (by rw [hsubEq]; exact hstrTy')
-            rw [hsubEq] at hdefT'
-            exact hfoldSpine hs₁ hrT ((TypeEq.ofDefEq hdefT').conv htyStr) hfold
+          obtain ⟨ηNat', ηList', ηChar', ηOfNat', ηOfList', strTy, strLv,
+              hN', hL', hC', hON', hOL', hStrTyDen, hstrTy', htyStr⟩ :=
+            strLit_typed_of_valid (Γ := Γ) (hka.str sa hsp) str
+          rw [hposEq] at hN' hL' hC' hON' hOL'
+          cases Option.some.inj (hN.symm.trans hN')
+          cases Option.some.inj (hL.symm.trans hL')
+          cases Option.some.inj (hC.symm.trans hC')
+          cases Option.some.inj (hON.symm.trans hON')
+          cases Option.some.inj (hOL.symm.trans hOL')
+          have hs₁ := ih.eval_inv hst hth
+          obtain ⟨rT, hrT, hdefT⟩ := ih.eval hst hΓ hStrTyDen (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hth
+          exact hfoldSpine hs₁ hrT ((TypeEq.ofDefEq (hdefT _ hstrTy')).conv htyStr) hfold
       | @proj pu p s ι η ηU hs c hi lsP vP psP fieldIdxNat fieldIdx vmaj maj' hluU hlu hfi hOK hdmaj =>
         obtain ⟨tmaj, s₁, htmaj, hth⟩ := storeM_bind_eq_some hth
         obtain ⟨wtmaj, s₂, hwtmaj, hth⟩ := storeM_bind_eq_some hth
@@ -3994,7 +4054,9 @@ private theorem inferVal_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
                   rw [Array.getElem?_eq_getElem hs_lt] at hth'; dsimp only at hth'
                   obtain ⟨hcs1, hth'⟩ := storeM_guard_bind_eq_some hth'
                   simp only [beq_iff_eq] at hcs1
-                  have hc0 : c.val = 0 := by have := hden.ctorsRow ⟨s, hs⟩; have := c.isLt; omega
+                  have hc0 : c.val = 0 := by
+                    have hsz : ι.nctors ⟨s, hs⟩ = 1 := by rw [← hden.ctorsRow ⟨s, hs⟩]; exact hcs1
+                    have := c.isLt; omega
                   cases hmb : kProjMotiveBody pu p s kI (kI.ctors[s]'hs_lt)[0]! flsM fieldIdxNat with
                   | none => rw [hmb] at hth'; exact absurd hth' storeM_fail_ne_some
                   | some mb =>
@@ -4007,33 +4069,37 @@ private theorem inferVal_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
                         .ind η ⟨s, hs⟩ (fun j => ⟦rlsI j⟧) psI isI typ :=
                       (Defeq.uniqTy hE hΓ hmajTy hmajTm).trans
                         (.ofDefEq (hdefTm _ hmajTm.regular.choose_spec))
-                    have ⟨hlevEq, hpsEq, _⟩ := Defeq.ind_inj hE hΓ hT_eq
+                    have ⟨hlevEq, hpsEq, _⟩ := Defeq.ind_inj hE hΓ (typeEq_sort_left hE hΓ hT_eq (.indDF hpsu hi.elim))
                     subst hlevEq
                     have hkcEq : (kI.ctors[s]'hs_lt)[0]! = (kI.ctors[s]'hs_lt)[c.val]'((hden.ctorsRow ⟨s, hs⟩).symm ▸ c.isLt) := by
                       have h0lt : 0 < (kI.ctors[s]'hs_lt).size := by omega
-                      simp only [Array.getElem!_eq_getD, Array.getElem?_eq_getElem h0lt, Option.getD_some]
-                      congr 1; exact hc0.symm
-                    have hmbDen := kProjMotiveBody_denotes hluU hlu hden hkcEq hlsI hdlsI
-                      (hfi ▸ hmb) hOK.earlier
+                      simp [h0lt, hc0]
+                    have hmbDen := kProjMotiveBody_denotes (hi := hi) hluU hlu hden hkcEq hlsI hdlsI
+                      (hfi ▸ hmb) (by cases fieldIdx <;> exact hOK.earlier)
                     have hρmb : EnvRep E Γ (VEnv.mk (FLevel.params ℓ) (vmaj :: vpsM.toList.reverse))
                         (fun j => .param j) (Subst.extend psI maj') :=
                       (EnvRep.of_array (by simp [FLevel.params]) (fun j => FLevel.denotes_params j)
                         hpsI hdpsI).push hdmaj
                     have hs₃ := ih.eval_inv hs₂ hth'
                     obtain ⟨R, hRrep, hdefR⟩ := ih.eval hs₂ hΓ hmbDen hρmb hth'
+                    have hpsP_I : ∀ q, E[Γ] ⊢ psP q ≡ psI q : (E.get η).block.paramType (fun j => ⟦rlsI j⟧) psP q :=
+                      fun q => Defeq.retype hE hΓ (hpsEq q).choose_spec (hpsu q)
                     have hpsI_ty : ∀ q, E[Γ] ⊢ psI q : (E.get η).block.paramType (fun j => ⟦rlsI j⟧) psI q :=
-                      fun q => (hB.paramType_conv q (fun r => (hpsEq r).symm)).right
+                      fun q => hB.paramType_conv q hpsP_I
                     have hmajTyI : E[Γ] ⊢ maj' : .ind η ⟨s, hs⟩ (fun j => ⟦rlsI j⟧) psI hi.elim := by
                       have hisI : isI = hi.elim := funext hi.elim
                       exact (hisI ▸ hT_eq).conv hmajTy
                     have hprojTyI := hOK.hasType hE hpsI_ty hmajTyI
-                    have hprojCongr := hOK.congr hE hpsEq hmajTy
-                    have hprojTyP := Defeq.retype hE hΓ hprojCongr.symm hprojTyI
+                    have hprojCongr := hOK.congr hE hpsP_I hmajTy
+                    have hprojTyP := (Defeq.retype hE hΓ hprojCongr.symm hprojTyI).right
                     have hmbInst : ((canonicalProjMotive E η ηU ⟨s, hs⟩ c hi (fun j => ⟦rlsI j⟧) Subst.id fieldIdx).instL
                         fun j => (⟦RawLevel.param j⟧ : Level ℓ)).subst (Subst.extend psI maj') =
                         (canonicalProjMotive E η ηU ⟨s, hs⟩ c hi (fun j => ⟦rlsI j⟧) psI fieldIdx).inst maj' := by
-                      have hlp : (fun j : Param ℓ => (⟦RawLevel.param j⟧ : Level ℓ)) = Level.param := rfl
-                      rw [hlp, Expr.instL_param, ← Expr.inst_subst_lift, canonicalProjMotive_subst]; rfl
+                      have hlp : (fun j : Param ℓ => (⟦RawLevel.param j⟧ : Level ℓ)) = (Level.param : Param ℓ → Level ℓ) := rfl
+                      rw [hlp]
+                      change Expr.subst (Subst.extend psI maj')
+                        ((canonicalProjMotive E η ηU ⟨s, hs⟩ c hi (fun j => ⟦rlsI j⟧) Subst.id fieldIdx){(Level.param : Param ℓ → Level ℓ)}) = _
+                      rw [Expr.instL_param, ← Expr.inst_subst_lift, canonicalProjMotive_subst]; rfl
                     have ⟨_, hRsort⟩ := hprojTyP.regular
                     have hdefR' := hdefR _ (by rw [hmbInst]; exact hRsort)
                     rw [hmbInst] at hdefR'
@@ -4320,42 +4386,18 @@ private theorem inferOnly_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
         split at hinf; swap; · exact absurd hinf storeM_fail_ne_some
         rename_i hposEq
         simp only [beq_iff_eq] at hposEq
-        have hsaValid := hka.str sa hsp
-        cases hsaValid with
-        | mk ηNat' hN' ηList' hL' hListBlk ηChar' hC' hCharLv ηOfNat' hON' hOfNatTy
-            ηOfList' hOL' strTy hStrTyDen strLv hStrTySort hOfListTy =>
-          rw [hposEq] at hN' hL' hC' hON' hOL'
-          cases Option.some.inj (hN.symm.trans hN')
-          cases Option.some.inj (hL.symm.trans hL')
-          cases Option.some.inj (hC.symm.trans hC')
-          cases Option.some.inj (hON.symm.trans hON')
-          cases Option.some.inj (hOL.symm.trans hOL')
-          rw [strLit_instL_subst_eq]
-          obtain ⟨rT, hrT, hdefT⟩ := ih.eval hst hΓ hStrTyDen (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hinf
-          have hstrTy' : E[Γ] ⊢ (strTy.instL (Fin.elim0 : Param 0 → Level ℓ)).wkClosed : .sort (strLv{(Fin.elim0 : Param 0 → Level ℓ)}) := by
-            simpa using (hStrTySort.instLevel (Fin.elim0 : Param 0 → Level ℓ)).wkClosed (Γ := Γ)
-          have hOfNatTy' : E[Γ] ⊢ (.const ηOfNat ![] : Expr ζ ℓ d) : .forallE (.nat ηNat) (.char ηChar) := by
-            simpa [Expr.nat, Expr.char, Fin.fun_vecEmpty] using (hOfNatTy.instLevel Fin.elim0).wkClosed (Γ := Γ)
-          have hOfListTy' : E[Γ] ⊢ (.const ηOfList ![] : Expr ζ ℓ d) :
-              .forallE (.list ηList .zero (.char ηChar)) ((strTy.instL Fin.elim0).wkClosed.wk) := by
-            have h := (hOfListTy.instLevel Fin.elim0).wkClosed (Γ := Γ)
-            have hwk : ((strTy.wk).instL (Fin.elim0 : Param 0 → Level ℓ)).wkClosed (n := d + 1) =
-                ((strTy.instL Fin.elim0).wkClosed (n := d)).wk := by
-              rw [Expr.wk_instL, Expr.wkClosed_wk]
-            simpa [Expr.list, Expr.char, Fin.fun_vecEmpty, Fin.const_fin_one, hwk] using h
-          have hcod : E[Γ.snoc (.list ηList .zero (.char ηChar))] ⊢
-              ((strTy.instL Fin.elim0).wkClosed).wk : .sort (strLv{Fin.elim0}) :=
-            hstrTy'.wk _
-          have htyStr := Expr.strLit_typed hListBlk hCharLv hOfNatTy' hOfListTy' hcod str
-          rw [Expr.inst_wk] at htyStr
-          have hsubEq : (strTy.instL fun j => (⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧ : Level ℓ)).subst (Fin.elim0 : Subst ζ ℓ 0 d) =
-              (strTy.instL Fin.elim0).wkClosed := by
-            have hfn : (fun j : Fin 0 => (⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧ : Level ℓ)) = Fin.elim0 :=
-              funext fun j => j.elim0
-            rw [hfn, Expr.wkClosed_eq_subst]; congr 1; exact funext fun v => v.elim0
-          have hdefT' := hdefT _ (by rw [hsubEq]; exact hstrTy')
-          rw [hsubEq] at hdefT'
-          exact ⟨rT, hrT, (TypeEq.ofDefEq hdefT').conv htyStr⟩
+        obtain ⟨ηNat', ηList', ηChar', ηOfNat', ηOfList', strTy, strLv,
+            hN', hL', hC', hON', hOL', hStrTyDen, hstrTy', htyStr⟩ :=
+          strLit_typed_of_valid (Γ := Γ) (hka.str sa hsp) str
+        rw [hposEq] at hN' hL' hC' hON' hOL'
+        cases Option.some.inj (hN.symm.trans hN')
+        cases Option.some.inj (hL.symm.trans hL')
+        cases Option.some.inj (hC.symm.trans hC')
+        cases Option.some.inj (hON.symm.trans hON')
+        cases Option.some.inj (hOL.symm.trans hOL')
+        rw [strLit_instL_subst_eq]
+        obtain ⟨rT, hrT, hdefT⟩ := ih.eval hst hΓ hStrTyDen (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hinf
+        exact ⟨rT, hrT, (TypeEq.ofDefEq (hdefT _ hstrTy')).conv htyStr⟩
     | @proj _ pu p s ι η ηU hs c hi lsP vP psP fieldIdxNat fieldIdx fe e' hluU hlu hfi hOK hde =>
       obtain ⟨tmaj, s₁, htmaj, hinf⟩ := storeM_bind_eq_some hinf
       obtain ⟨wtmaj, s₂, hwtmaj, hinf⟩ := storeM_bind_eq_some hinf
@@ -4403,7 +4445,9 @@ private theorem inferOnly_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
                 rw [Array.getElem?_eq_getElem hs_lt] at hinf'; dsimp only at hinf'
                 obtain ⟨hcs1, hinf'⟩ := storeM_guard_bind_eq_some hinf'
                 simp only [beq_iff_eq] at hcs1
-                have hc0 : c.val = 0 := by have := hden.ctorsRow ⟨s, hs⟩; have := c.isLt; omega
+                have hc0 : c.val = 0 := by
+                  have hsz : ι.nctors ⟨s, hs⟩ = 1 := by rw [← hden.ctorsRow ⟨s, hs⟩]; exact hcs1
+                  have := c.isLt; omega
                 cases hmb : kProjMotiveBody pu p s kI (kI.ctors[s]'hs_lt)[0]! flsM fieldIdxNat with
                 | none => rw [hmb] at hinf'; exact absurd hinf' storeM_fail_ne_some
                 | some mb =>
@@ -4419,33 +4463,38 @@ private theorem inferOnly_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
                       .ind η ⟨s, hs⟩ (fun j => ⟦rlsI j⟧) psI isI typ :=
                     (Defeq.uniqTy hE hΓ hmajTy hmajTm).trans
                       (.ofDefEq (hdefTm _ hmajTm.regular.choose_spec))
-                  have ⟨hlevEq, hpsEq, _⟩ := Defeq.ind_inj hE hΓ hT_eq
+                  have ⟨hlevEq, hpsEq, _⟩ := Defeq.ind_inj hE hΓ (typeEq_sort_left hE hΓ hT_eq (.indDF hpsu hi.elim))
+                  clear_value ls'
                   subst hlevEq
                   have hkcEq : (kI.ctors[s]'hs_lt)[0]! = (kI.ctors[s]'hs_lt)[c.val]'((hden.ctorsRow ⟨s, hs⟩).symm ▸ c.isLt) := by
                     have h0lt : 0 < (kI.ctors[s]'hs_lt).size := by omega
-                    simp only [Array.getElem!_eq_getD, Array.getElem?_eq_getElem h0lt, Option.getD_some]
-                    congr 1; exact hc0.symm
-                  have hmbDen := kProjMotiveBody_denotes hluU hlu hden hkcEq hlsI hdlsI
-                    (hfi ▸ hmb) hOK'.earlier
+                    simp [h0lt, hc0]
+                  have hmbDen := kProjMotiveBody_denotes (hi := hi) hluU hlu hden hkcEq hlsI hdlsI
+                    (hfi ▸ hmb) (by cases fieldIdx <;> exact hOK'.earlier)
                   have hρmb : EnvRep E Γ (VEnv.mk (FLevel.params ℓ) (vmaj :: vpsM.toList.reverse))
                       (fun j => .param j) (Subst.extend psI rmaj) :=
                     (EnvRep.of_array (by simp [FLevel.params]) (fun j => FLevel.denotes_params j)
                       hpsI hdpsI).push hrmaj
                   obtain ⟨R, hRrep, hdefR⟩ := ih.eval hs₃ hΓ hmbDen hρmb hinf'
+                  have hpsP_I : ∀ q, E[Γ] ⊢ ps' q ≡ psI q : (E.get η).block.paramType (fun j => ⟦rlsI j⟧) ps' q :=
+                    fun q => Defeq.retype hE hΓ (hpsEq q).choose_spec (hpsu q)
                   have hpsI_ty : ∀ q, E[Γ] ⊢ psI q : (E.get η).block.paramType (fun j => ⟦rlsI j⟧) psI q :=
-                    fun q => (hB.paramType_conv q (fun r => (hpsEq r).symm)).right
+                    fun q => hB.paramType_conv q hpsP_I
                   have hmajEq := hdefMaj _ hmajTy
                   have hmajTyI : E[Γ] ⊢ rmaj : .ind η ⟨s, hs⟩ (fun j => ⟦rlsI j⟧) psI hi.elim := by
                     have hisI : isI = hi.elim := funext hi.elim
                     exact (hisI ▸ hT_eq).conv hmajEq.right
                   have hprojTyI := hOK'.hasType hE hpsI_ty hmajTyI
-                  have hprojCongr := hOK'.congr hE hpsEq hmajEq
-                  have hprojTyP := Defeq.retype hE hΓ hprojCongr.symm hprojTyI
+                  have hprojCongr := hOK'.congr hE hpsP_I hmajEq
+                  have hprojTyP := (Defeq.retype hE hΓ hprojCongr.symm hprojTyI).right
                   have hmbInst : ((canonicalProjMotive E η ηU ⟨s, hs⟩ c hi (fun j => ⟦rlsI j⟧) Subst.id fieldIdx).instL
                       fun j => (⟦RawLevel.param j⟧ : Level ℓ)).subst (Subst.extend psI rmaj) =
                       (canonicalProjMotive E η ηU ⟨s, hs⟩ c hi (fun j => ⟦rlsI j⟧) psI fieldIdx).inst rmaj := by
-                    have hlp : (fun j : Param ℓ => (⟦RawLevel.param j⟧ : Level ℓ)) = Level.param := rfl
-                    rw [hlp, Expr.instL_param, ← Expr.inst_subst_lift, canonicalProjMotive_subst]; rfl
+                    have hlp : (fun j : Param ℓ => (⟦RawLevel.param j⟧ : Level ℓ)) = (Level.param : Param ℓ → Level ℓ) := rfl
+                    rw [hlp]
+                    change Expr.subst (Subst.extend psI rmaj)
+                      ((canonicalProjMotive E η ηU ⟨s, hs⟩ c hi (fun j => ⟦rlsI j⟧) Subst.id fieldIdx){(Level.param : Param ℓ → Level ℓ)}) = _
+                    rw [Expr.instL_param, ← Expr.inst_subst_lift, canonicalProjMotive_subst]; rfl
                   have ⟨_, hRsort⟩ := hprojTyP.regular
                   have hdefR' := hdefR _ (by rw [hmbInst]; exact hRsort)
                   rw [hmbInst] at hdefR'
@@ -5548,7 +5597,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                             (Defeq.recrDF hallowed hps' hms' hmins' his' hmaj' hres'))
                               · simp at hmatchDef
                             | _ => simp at hmatchDef
-                          | structProj hs₁ hst₁ hf₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ hdmaj₁ =>
+                          | @structProj _ _ _ _ η₁ hs₁ _ hst₁ hf₁ _ _ _ _ _ _ hlu₁ hls₁ hdls₁ hps₁ hdps₁ hdmaj₁ =>
                             cases hhd₂ with
                             | structProj hs₂ hst₂ hf₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ hdmaj₂ =>
                               dsimp only at hmatchDef
@@ -5598,7 +5647,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                   obtain rfl := hst₁.ctor_unique c₂
                                   have hfEq' : (⟨_, hf₁⟩ : Fin _) = f₂ := Fin.ext hfeq
                                   subst hfEq'
-                                  have hB := hE.inductiveWF η₂
+                                  have hB := hE.inductiveWF η₁
                                   rw [hst₁.projTerm_eq_recr] at hht₁
                                   have ⟨ps₁', _, _, is₁', maj₁', _, hps₁', _, _, _, hmaj₁', _, _⟩ := Defeq.recr_inv hht₁
                                   have ⟨ps₂', _, _, is₂', maj₂', _, hps₂', _, _, _, hmaj₂', _, _⟩ := Defeq.recr_inv hht₂
@@ -5607,27 +5656,24 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                   rw [Inductive.sortType_inl, hind₁] at hmaj₁'
                                   rw [Inductive.sortType_inl, hind₂] at hmaj₂'
                                   have hmajConv := ih.conv hs3 hΓ hdmaj₁ hdmaj₂ hmaj₁'.right hmaj₂'.right hmatchDef
-                                  have htyEq : E[Γ] ⊢ .ind η₂ _ (fun j => ⟦_⟧) ps₁' hst₁.indices ≡
-                                      .ind η₂ _ ls₂ ps₂' hi₂.elim typ :=
+                                  have htyEq : E[Γ] ⊢ .ind η₁ _ (fun j => ⟦_⟧) ps₁' hst₁.indices ≡
+                                      .ind η₁ _ ls₂ ps₂' hi₂.elim typ :=
                                     Defeq.uniqTy hE hΓ hmajConv.right hmaj₂'.right
-                                  have htyDef : E[Γ] ⊢ .ind η₂ _ (fun j => ⟦_⟧) ps₁' hst₁.indices ≡
-                                      .ind η₂ _ ls₂ ps₂' hi₂.elim : .sort (E.get η₂).block.level{fun j => ⟦_⟧} :=
+                                  have htyDef : E[Γ] ⊢ .ind η₁ _ (fun j => ⟦_⟧) ps₁' hst₁.indices ≡
+                                      .ind η₁ _ ls₂ ps₂' hi₂.elim : .sort (E.get η₁).block.level{fun j => ⟦_⟧} :=
                                     typeEq_sort_left hE hΓ htyEq (Defeq.indDF (fun p => (hps₁' p).left) hst₁.no_indices.elim)
                                   have ⟨hlevEq, hpsEq, _⟩ := Defeq.ind_inj hE hΓ htyDef
                                   subst hlevEq
-                                  have hps12 : ∀ p, E[Γ] ⊢ _ ≡ ps₂ p : _ := fun p =>
+                                  have hps12 : ∀ p, E[Γ] ⊢ ps₁' p ≡ ps₂ p : (E.get η₁).block.paramType (fun j => ⟦_⟧) ps₁' p := fun p =>
                                     have hmid := Defeq.retype hE hΓ (hpsEq p).choose_spec (hps₁' p).left
-                                    ((hps₁' p).symm.trans hmid).trans (Defeq.retype hE hΓ (hps₂' p) hmid.right)
+                                    hmid.trans (Defeq.retype hE hΓ (hps₂' p) hmid.right)
                                   have hps2u : ∀ p, E[Γ] ⊢ ps₂ p : _ := fun p => hB.paramType_conv p hps₂'
-                                  have hmaj₂Ty : E[Γ] ⊢ _ : .ind η₂ _ _ ps₂ hst₁.no_indices.elim := by
-                                    have hsub : E[Γ] ⊢ .ind η₂ _ _ ps₂' hi₂.elim ≡ .ind η₂ _ _ ps₂ hst₁.no_indices.elim typ :=
-                                      .ofDefEq (Defeq.indDF hps₂' fun i => hi₂.elim i)
-                                    exact hsub.conv hmaj₂'.right
-                                  have hmaj₁Ty : E[Γ] ⊢ _ : .ind η₂ _ _ _ hst₁.indices :=
-                                    (TypeEq.ofDefEq (Defeq.indDF hps₁' fun i => hst₁.no_indices.elim i)).conv hmaj₁'.right
-                                  have hmaj12 : E[Γ] ⊢ _ ≡ _ : .ind η₂ _ _ _ hst₁.indices :=
-                                    (TypeEq.ofDefEq (Defeq.indDF hps₁' fun i => hst₁.no_indices.elim i)).conv hmajConv
-                                  have hstCongr := hst₁.projTerm_congr hB ⟨_, hf₁⟩ hps12 hmaj12
+                                  have hmaj₂Ty := (TypeEq.ofDefEq (Defeq.indDF (is₁ := hi₂.elim) (is₂ := hi₂.elim) hps₂' fun i => hi₂.elim i)).conv hmaj₂'.right
+                                  have hisEq : (hi₂.elim : Fin _ → Expr ζ ℓ n) = hst₁.no_indices.elim := funext hi₂.elim
+                                  rw [hisEq] at hmaj₂Ty
+                                  have hleft := hst₁.projTerm_congr hB ⟨_, hf₁⟩ hps₁' hmaj₁'
+                                  have hright := hst₁.projTerm_congr hB ⟨_, hf₁⟩ hps12 (hmaj₁'.trans hmajConv)
+                                  have hstCongr := hleft.symm.trans hright
                                   have hbridge := (hOK₂.defeq_structProj hst₁ ⟨_, hf₁⟩ hE hΓ hps2u hmaj₂Ty).symm
                                   rw [← hst₁.projTerm_eq_recr] at hht₁
                                   exact Defeq.retype hE hΓ (hstCongr.trans (Defeq.retype hE hΓ hbridge hstCongr.right)) hht₁
@@ -6080,21 +6126,18 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                           | some q1 =>
                             rw [hev] at hconv; dsimp only at hconv
                             have hs5 := ih.eval_inv hs4 hev
-                            have hdenExp := KStrPos.expand_denotes (E := E) (ℓ := 0) (k := 0) hN hL hC hON hOL _
-                            obtain ⟨re, hre, hdefe⟩ := ih.eval hs4 hΓ hdenExp (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hev
-                            cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 spA₁ q1.2 with
+                            obtain ⟨re, hre, hdefe⟩ := ih.eval hs4 hΓ
+                              (KStrPos.expand_denotes (E := E) (ℓ := 0) (k := 0) hN hL hC hON hOL _)
+                              (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hev
+                            cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 _ q1.2 with
                             | none => rw [hfold] at hconv; cases hconv
                             | some q2 =>
                               rw [hfold] at hconv; dsimp only at hconv
                               obtain ⟨hs6, r₁', hr₁', hdefr₁'⟩ :=
                                 foldrSpineM_apply_sound hE ih hs5 hΓ hre hlen1 hsp1 hfold
-                              have hhead : ∀ {Th'}, E[Γ] ⊢ Expr.strLit _ _ _ _ _ _ : Th' →
-                                  E[Γ] ⊢ Expr.strLit _ _ _ _ _ _ ≡ re : Th' := fun h => by
-                                have hcl := strLit_instL_subst_eq (fun j : Fin 0 => (⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧ : Level ℓ))
-                                  (Fin.elim0 : Subst ζ ℓ 0 n) _ _ _ _ _ _
-                                have h1 := hdefe _ (by rw [hcl]; exact h)
-                                rwa [hcl] at h1
-                              have h1 := applySpine_head_defeq hE hΓ hhead ht₁'
+                              have h1 := applySpine_head_defeq hE hΓ (fun {Th'} h => by
+                                have h1 := hdefe _ (by rw [strLit_instL_subst_eq]; exact h)
+                                rwa [strLit_instL_subst_eq] at h1) ht₁'
                               have he₁' := h1.trans (hdefr₁' T₁ h1.right)
                               exact he₁'.trans (ih.conv hs6 hΓ hr₁' hr₂ he₁'.right ht₂' hconv)
                         · cases hr₂ with | @neutral _ spA₂ _ sp2' hhd2 hlen2 hsp2 =>
@@ -6104,21 +6147,18 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                           | some q1 =>
                             rw [hev] at hconv; dsimp only at hconv
                             have hs5 := ih.eval_inv hs4 hev
-                            have hdenExp := KStrPos.expand_denotes (E := E) (ℓ := 0) (k := 0) hN hL hC hON hOL _
-                            obtain ⟨re, hre, hdefe⟩ := ih.eval hs4 hΓ hdenExp (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hev
-                            cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 spA₂ q1.2 with
+                            obtain ⟨re, hre, hdefe⟩ := ih.eval hs4 hΓ
+                              (KStrPos.expand_denotes (E := E) (ℓ := 0) (k := 0) hN hL hC hON hOL _)
+                              (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hev
+                            cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 _ q1.2 with
                             | none => rw [hfold] at hconv; cases hconv
                             | some q2 =>
                               rw [hfold] at hconv; dsimp only at hconv
                               obtain ⟨hs6, r₂', hr₂', hdefr₂'⟩ :=
                                 foldrSpineM_apply_sound hE ih hs5 hΓ hre hlen2 hsp2 hfold
-                              have hhead : ∀ {Th'}, E[Γ] ⊢ Expr.strLit _ _ _ _ _ _ : Th' →
-                                  E[Γ] ⊢ Expr.strLit _ _ _ _ _ _ ≡ re : Th' := fun h => by
-                                have hcl := strLit_instL_subst_eq (fun j : Fin 0 => (⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧ : Level ℓ))
-                                  (Fin.elim0 : Subst ζ ℓ 0 n) _ _ _ _ _ _
-                                have h1 := hdefe _ (by rw [hcl]; exact h)
-                                rwa [hcl] at h1
-                              have h1 := applySpine_head_defeq hE hΓ hhead ht₂'
+                              have h1 := applySpine_head_defeq hE hΓ (fun {Th'} h => by
+                                have h1 := hdefe _ (by rw [strLit_instL_subst_eq]; exact h)
+                                rwa [strLit_instL_subst_eq] at h1) ht₂'
                               have he₂' := h1.trans (hdefr₂' T₂ h1.right)
                               have hc := ih.conv hs6 hΓ hr₁ hr₂' ht₁' he₂'.right hconv
                               exact hc.trans (Defeq.retype hE hΓ he₂'.symm hc.right)
@@ -7250,6 +7290,8 @@ private theorem instSubst_noProj_lift_hρ {ζ : Sigs} {E : Env ζ} {ℓ k n : Na
     rw [hΔ' Δ] at hΓΔ hu₁ ⊢
     exact hρ p (Nat.le_of_succ_le hnp) (Ctx.snoc .nil A ++ Δ) hΓΔ u U hu₁
 
+set_option maxHeartbeats 800000 in
+-- 17-case well-founded recursion over `KExpr.instSubst`
 private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ₀ m k : Nat}
     {fls : Array FLevel} {rls : Fin ℓ₀ → RawLevel ℓ}
     {subs : Array KExpr} {σ₀ : Subst ζ ℓ m k}
@@ -7323,26 +7365,25 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
         (by rw [Expr.instL_param]; exact ht₁)
         (by rw [Expr.instL_param]; exact ht₂)
       simpa [Expr.instL_param] using hcoh
-  | .sort fl, .sort hrl =>
+  | .sort fl, @KExpr.Denotes.sort _ _ _ _ _ rl hrl =>
     unfold KExpr.instSubst at he₁
     cases he₁ with | sort hrl₁ =>
     have heq := hrl₁.unique (hrl.inst hfls hdfls)
     subst heq
-    have hlv : (⟦InstLevel.inst rls _⟧ : Level ℓ) = (⟦_⟧ : Level ℓ){fun j => ⟦rls j⟧} :=
-      Level.mk_inst rls _
     simp only [Expr.instL, Expr.subst] at ht₁ ⊢
-    rwa [← hlv]
+    rw [level_inst_mk rls rl]
+    exact ht₁
   | .const pos fls', .const hlu hsz hdrls =>
     unfold KExpr.instSubst at he₁
     cases he₁ with | const hlu₁ hsz₁ hdrls₁ =>
     cases Option.some.inj (hlu.symm.trans hlu₁)
-    have heq : ∀ j, _ = _ := fun j =>
+    have hleq : ∀ j, _ = _ := fun j =>
       (hdrls₁ j).unique (by
         have h : FLevel.Denotes (fls'[j.val].inst fls) _ := (hdrls j).inst hfls hdfls
         simpa only [Array.getElem_map] using h)
+    have hfn := funext fun j =>
+      (congrArg (Quotient.mk (RawLevel.setoid ℓ)) (hleq j)).trans (level_inst_mk _ _).symm
     simp only [Expr.instL, Expr.subst] at ht₁ ⊢
-    have hfn : (fun j => (⟦_⟧ : Level ℓ)) = fun j => (⟦_⟧ : Level ℓ){fun i => ⟦rls i⟧} := by
-      funext j; rw [heq j]; exact (level_inst_mk _ _).symm
     rwa [← hfn]
   | .ind pos s fls' fps fis, .ind hs hlu hls hdls hps hdps his hdis =>
     unfold KExpr.instSubst at he₁
@@ -7353,8 +7394,8 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
       (hdls₁ j).unique (by
         have h : FLevel.Denotes (fls'[j.val].inst fls) _ := (hdls j).inst hfls hdfls
         simpa only [Array.getElem_map] using h)
-    have hfn : (fun j => (⟦_⟧ : Level ℓ)) = fun j => (⟦_⟧ : Level ℓ){fun i => ⟦rls i⟧} := by
-      funext j; rw [hleq j]; exact (level_inst_mk _ _).symm
+    have hfn := funext fun j =>
+      (congrArg (Quotient.mk (RawLevel.setoid ℓ)) (hleq j)).trans (level_inst_mk _ _).symm
     simp only [Expr.instL, Expr.subst] at ht₁ ⊢
     rw [← hfn]
     have ⟨ps₁', is₁', hps₁', his₁', hT₁⟩ := Defeq.ind_inv ht₁
@@ -7392,15 +7433,16 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
       (hdls₁ j).unique (by
         have h : FLevel.Denotes (fls'[j.val].inst fls) _ := (hdls j).inst hfls hdfls
         simpa only [Array.getElem_map] using h)
-    have hfn : (fun j => (⟦_⟧ : Level ℓ)) = fun j => (⟦_⟧ : Level ℓ){fun i => ⟦rls i⟧} := by
-      funext j; rw [hleq j]; exact (level_inst_mk _ _).symm
+    have hfn := funext fun j =>
+      (congrArg (Quotient.mk (RawLevel.setoid ℓ)) (hleq j)).trans (level_inst_mk _ _).symm
     simp only [Expr.instL, Expr.subst] at ht₁ ⊢
     rw [← hfn]
     have hB := hE.inductiveWF ‹Head ζ (.inductive ι)›
-    have ⟨ps₁', fds₁', rec₁', hps₁', hfds₁', hrec₁', hT₁⟩ := Defeq.ctor_inv ht₁
+    have ⟨ps₁', fds₁', rec₁', hps₁', hfds₁', hrec₁', _, hT₁⟩ := Defeq.ctor_inv ht₁
     have hps' : ∀ p, E[Γ] ⊢ ps₁' p ≡ _ : _ := fun p => by
       have hp_np : (fps[p.val]'(hps.symm ▸ p.isLt)).noProj = true := by
-        simpa using Array.all_eq_true.mp hnoProj.1.1 p.val (by simp [hps])
+        have h := Array.all_eq_true.mp hnoProj.1.1 p.val (by simp [hps])
+        simpa using h
       have hment : ∀ i : Fin m, _ → ∃ U, E[Γ₀] ⊢ σ₀ i : U := fun i hm =>
         hσ₀Ty i (by simp [Expr.mentions, List.any_eq_true]; exact Or.inl (Or.inl ⟨p, hm⟩))
       have _ : sizeOf (fps[p.val]'(hps.symm ▸ p.isLt)) < sizeOf fps :=
@@ -7410,7 +7452,8 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
         hp_np (hdps p) hment hΓ hd1 hρ hbase (hps₁' p).right)
     have hfds' : ∀ f, E[Γ] ⊢ fds₁' f ≡ _ : _ := fun f => by
       have hf_np : (ffds[f.val]'(hfds.symm ▸ f.isLt)).noProj = true := by
-        simpa using Array.all_eq_true.mp hnoProj.1.2 f.val (by simp [hfds])
+        have h := Array.all_eq_true.mp hnoProj.1.2 f.val (by simp [hfds])
+        simpa using h
       have hment : ∀ i : Fin m, _ → ∃ U, E[Γ₀] ⊢ σ₀ i : U := fun i hm =>
         hσ₀Ty i (by simp [Expr.mentions, List.any_eq_true]; exact Or.inl (Or.inr ⟨f, hm⟩))
       have _ : sizeOf (ffds[f.val]'(hfds.symm ▸ f.isLt)) < sizeOf ffds :=
@@ -7420,7 +7463,8 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
         hf_np (hdfds f) hment hΓ hd1 hρ hbase (hfds₁' f).right)
     have hrec' : ∀ r, E[Γ] ⊢ rec₁' r ≡ _ : _ := fun r => by
       have hr_np : (frec[r.val]'(hrec.symm ▸ r.isLt)).noProj = true := by
-        simpa using Array.all_eq_true.mp hnoProj.2 r.val (by simp [hrec])
+        have h := Array.all_eq_true.mp hnoProj.2 r.val (by simp [hrec])
+        simpa using h
       have hment : ∀ i : Fin m, _ → ∃ U, E[Γ₀] ⊢ σ₀ i : U := fun i hm =>
         hσ₀Ty i (by simp [Expr.mentions, List.any_eq_true]; exact Or.inr ⟨r, hm⟩)
       have _ : sizeOf (frec[r.val]'(hrec.symm ▸ r.isLt)) < sizeOf frec :=
@@ -7429,16 +7473,16 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
       exact (hrec₁' r).trans (instSubst_defeq_of_left_typed hE hfls hdfls hsubs hdsubs
         hr_np (hdrec r) hment hΓ hd1 hρ hbase (hrec₁' r).right)
     have hleft := Defeq.ctorDF hps₁' hfds₁' hrec₁'
-      (fun f => hB.ordinaryFieldExpr _ _ f hps₁' hfds₁')
+      (fun f => hB.ordinaryFieldExpr_congr _ _ f hps₁' (fun g _ => hfds₁' g))
       (fun f => (hB.recursiveFieldExpr_congr _ _ f hps₁' hfds₁').choose_spec)
       (Defeq.indDF hps₁' fun i => hB.targetIndex_congr _ _ i hps₁' hfds₁')
     have hright := Defeq.ctorDF hps' hfds' hrec'
-      (fun f => hB.ordinaryFieldExpr _ _ f hps' hfds')
+      (fun f => hB.ordinaryFieldExpr_congr _ _ f hps' (fun g _ => hfds' g))
       (fun f => (hB.recursiveFieldExpr_congr _ _ f hps' hfds').choose_spec)
       (Defeq.indDF hps' fun i => hB.targetIndex_congr _ _ i hps' hfds')
     exact hT₁.symm.conv (hleft.symm.trans hright)
   | .recr pos sNat fls' fl' fps fms fmins fis fmaj,
-      .recr (ι := ι) hlu hs hls hdls hdl hps hdps hms hdms hmins hdmins his hdis hdmaj =>
+      .recr (ι := ι) (s := s) hlu hs hls hdls hdl hps hdps hms hdms hmins hdmins his hdis hdmaj =>
     unfold KExpr.instSubst at he₁
     cases he₁ with | recr hlu₁ hs₁ hls₁ hdls₁ hdl₁ hps₁ hdps₁ hms₁ hdms₁ hmins₁ hdmins₁ his₁ hdis₁ hdmaj₁ =>
     cases Option.some.inj (hlu.symm.trans hlu₁)
@@ -7449,10 +7493,10 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
       (hdls₁ j).unique (by
         have h : FLevel.Denotes (fls'[j.val].inst fls) _ := (hdls j).inst hfls hdfls
         simpa only [Array.getElem_map] using h)
-    have hfn : (fun j => (⟦_⟧ : Level ℓ)) = fun j => (⟦_⟧ : Level ℓ){fun i => ⟦rls i⟧} := by
-      funext j; rw [hleq j]; exact (level_inst_mk _ _).symm
-    have hlEq : (⟦_⟧ : Level ℓ) = (⟦_⟧ : Level ℓ){fun i => ⟦rls i⟧} := by
-      rw [hdl₁.unique (hdl.inst hfls hdfls)]; exact (level_inst_mk _ _).symm
+    have hfn := funext fun j =>
+      (congrArg (Quotient.mk (RawLevel.setoid ℓ)) (hleq j)).trans (level_inst_mk _ _).symm
+    have hlEq :=
+      (congrArg (Quotient.mk (RawLevel.setoid ℓ)) (hdl₁.unique (hdl.inst hfls hdfls))).trans (level_inst_mk _ _).symm
     simp only [Expr.instL, Expr.subst] at ht₁ ⊢
     rw [← hfn, ← hlEq]
     have hB := hE.inductiveWF ‹Head ζ (.inductive ι)›
@@ -7460,7 +7504,8 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
       Defeq.recr_inv ht₁
     have hps' : ∀ p, E[Γ] ⊢ ps₁' p ≡ _ : _ := fun p => by
       have hp_np : (fps[p.val]'(hps.symm ▸ p.isLt)).noProj = true := by
-        simpa using Array.all_eq_true.mp hnoProj.1.1.1.1 p.val (by simp [hps])
+        have h := Array.all_eq_true.mp hnoProj.1.1.1.1 p.val (by simp [hps])
+        simpa using h
       have hment : ∀ i : Fin m, _ → ∃ U, E[Γ₀] ⊢ σ₀ i : U := fun i hm =>
         hσ₀Ty i (by simp [Expr.mentions, List.any_eq_true]; exact Or.inl (Or.inl (Or.inl (Or.inl (Or.inl (Or.inl ⟨p, hm⟩))))))
       have _ : sizeOf (fps[p.val]'(hps.symm ▸ p.isLt)) < sizeOf fps :=
@@ -7470,35 +7515,36 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
         hp_np (hdps p) hment hΓ hd1 hρ hbase (hps₁' p).right)
     have hms' : ∀ t, E[Γ] ⊢ ms₁' t ≡ _ : _ := fun t => by
       have ht_np : (fms[ι.motiveIdx t]'(hms.symm ▸ ι.motiveIdx_lt t)).noProj = true := by
-        simpa using Array.all_eq_true.mp hnoProj.1.1.1.2 (ι.motiveIdx t) (by simp [hms, ι.motiveIdx_lt t])
-      have hment : ∀ i : Fin m, _ → ∃ U, E[Γ₀] ⊢ σ₀ i : U := fun i hm =>
-        hσ₀Ty i (by
-          simp only [Expr.mentions, Bool.or_eq_true, List.any_eq_true, List.mem_finRange, true_and]
-          cases t with
-          | inl s₀ => exact Or.inl (Or.inl (Or.inl (Or.inl (Or.inl (Or.inr ⟨s₀, hm⟩)))))
-          | inr a₀ => exact Or.inl (Or.inl (Or.inl (Or.inl (Or.inr ⟨a₀, hm⟩)))))
+        have h := Array.all_eq_true.mp hnoProj.1.1.1.2 (ι.motiveIdx t) (by simp [hms, ι.motiveIdx_lt t])
+        simpa using h
       have _ : sizeOf (fms[ι.motiveIdx t]'(hms.symm ▸ ι.motiveIdx_lt t)) < sizeOf fms :=
         Array.sizeOf_lt_of_mem (Array.getElem_mem _)
       have hd1 := hdms₁ t; simp only [Array.getElem_map, Array.getElem_attach] at hd1
       exact (hms₁' t).trans (instSubst_defeq_of_left_typed hE hfls hdfls hsubs hdsubs
-        ht_np (hdms t) hment hΓ hd1 hρ hbase (hms₁' t).right)
+        ht_np (hdms t) (fun i hm => hσ₀Ty i (by
+          simp [Expr.mentions, List.any_eq_true]
+          cases t with
+          | inl s₀ => exact Or.inl (Or.inl (Or.inl (Or.inl (Or.inl (Or.inr ⟨s₀, hm⟩)))))
+          | inr a₀ => exact Or.inl (Or.inl (Or.inl (Or.inl (Or.inr ⟨a₀, hm⟩))))))
+        hΓ hd1 hρ hbase (hms₁' t).right)
     have hmins' : ∀ t ci, E[Γ] ⊢ mins₁' t ci ≡ _ : _ := fun t ci => by
       have ht_np : (fmins[ι.minorIdx t ci]'(hmins.symm ▸ ι.minorIdx_lt t ci)).noProj = true := by
-        simpa using Array.all_eq_true.mp hnoProj.1.1.2 (ι.minorIdx t ci) (by simp [hmins, ι.minorIdx_lt t ci])
-      have hment : ∀ i : Fin m, _ → ∃ U, E[Γ₀] ⊢ σ₀ i : U := fun i hm =>
-        hσ₀Ty i (by
-          simp only [Expr.mentions, Bool.or_eq_true, List.any_eq_true, List.mem_finRange, true_and]
-          cases t with
-          | inl s₀ => exact Or.inl (Or.inl (Or.inl (Or.inr ⟨s₀, ci, hm⟩)))
-          | inr a₀ => exact Or.inl (Or.inl (Or.inr ⟨a₀, ci, hm⟩)))
+        have h := Array.all_eq_true.mp hnoProj.1.1.2 (ι.minorIdx t ci) (by simp [hmins, ι.minorIdx_lt t ci])
+        simpa using h
       have _ : sizeOf (fmins[ι.minorIdx t ci]'(hmins.symm ▸ ι.minorIdx_lt t ci)) < sizeOf fmins :=
         Array.sizeOf_lt_of_mem (Array.getElem_mem _)
       have hd1 := hdmins₁ t ci; simp only [Array.getElem_map, Array.getElem_attach] at hd1
       exact (hmins₁' t ci).trans (instSubst_defeq_of_left_typed hE hfls hdfls hsubs hdsubs
-        ht_np (hdmins t ci) hment hΓ hd1 hρ hbase (hmins₁' t ci).right)
+        ht_np (hdmins t ci) (fun i hm => hσ₀Ty i (by
+          simp [Expr.mentions, List.any_eq_true]
+          cases t with
+          | inl s₀ => exact Or.inl (Or.inl (Or.inl (Or.inr ⟨s₀, ci, hm⟩)))
+          | inr a₀ => exact Or.inl (Or.inl (Or.inr ⟨a₀, ci, hm⟩))))
+        hΓ hd1 hρ hbase (hmins₁' t ci).right)
     have his' : ∀ i, E[Γ] ⊢ is₁' i ≡ _ : _ := fun i => by
       have hi_np : (fis[i.val]'(his.symm ▸ i.isLt)).noProj = true := by
-        simpa using Array.all_eq_true.mp hnoProj.1.2 i.val (by simp [his])
+        have h := Array.all_eq_true.mp hnoProj.1.2 i.val (by simp [his])
+        simpa using h
       have hment : ∀ j : Fin m, _ → ∃ U, E[Γ₀] ⊢ σ₀ j : U := fun j hm =>
         hσ₀Ty j (by simp [Expr.mentions, List.any_eq_true]; exact Or.inl (Or.inr ⟨i, hm⟩))
       have _ : sizeOf (fis[i.val]'(his.symm ▸ i.isLt)) < sizeOf fis :=
@@ -7506,22 +7552,21 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
       have hd1 := hdis₁ i; simp only [Array.getElem_map, Array.getElem_attach] at hd1
       exact (his₁' i).trans (instSubst_defeq_of_left_typed hE hfls hdfls hsubs hdsubs
         hi_np (hdis i) hment hΓ hd1 hρ hbase (his₁' i).right)
-    have hmaj' : E[Γ] ⊢ maj₁' ≡ _ : _ := by
-      have hment : ∀ j : Fin m, _ → ∃ U, E[Γ₀] ⊢ σ₀ j : U := fun j hm =>
-        hσ₀Ty j (by simp [Expr.mentions, hm])
-      exact hmaj₁'.trans (instSubst_defeq_of_left_typed hE hfls hdfls hsubs hdsubs
-        hnoProj.2 hdmaj hment hΓ hdmaj₁ hρ hbase hmaj₁'.right)
-    have hres' := hB.motiveResult_congr _ hΓ hps' (hms' _) his' hmaj'
+    have hmaj' :=
+      hmaj₁'.trans (instSubst_defeq_of_left_typed hE hfls hdfls hsubs hdsubs
+        hnoProj.2 hdmaj (fun j hm => hσ₀Ty j (by simp [Expr.mentions, hm]))
+        hΓ hdmaj₁ hρ hbase hmaj₁'.right)
+    have hres' := hB.motiveResult_congr s hΓ hps' (hms' s) his' hmaj'
     exact hT₁.symm.conv
       ((Defeq.recrDF hallowed hps₁' hms₁' hmins₁' his₁' hmaj₁' hres₁').symm.trans
         (Defeq.recrDF hallowed hps' hms' hmins' his' hmaj' hres'))
-  | .quot pos fl' fα fr, .quot hlu hl hα hr =>
+  | .quot pos fl' fα fr, @KExpr.Denotes.quot _ _ _ _ _ _ _ rl _ _ _ _ hlu hl hα hr =>
     unfold KExpr.instSubst at he₁
-    cases he₁ with | quot hlu₁ hl₁ hα₁ hr₁ =>
+    cases he₁ with | @quot _ _ _ _ rl₁ _ _ _ _ hlu₁ hl₁ hα₁ hr₁ =>
     cases Option.some.inj (hlu.symm.trans hlu₁)
     simp only [KExpr.noProj, Bool.and_eq_true] at hnoProj
-    have hlEq : (⟦_⟧ : Level ℓ) = (⟦_⟧ : Level ℓ){fun i => ⟦rls i⟧} := by
-      rw [hl₁.unique (hl.inst hfls hdfls)]; exact (level_inst_mk _ _).symm
+    have hlEq : (⟦rl₁⟧ : Level ℓ) = Level.inst (fun i => (⟦rls i⟧ : Level ℓ)) ⟦rl⟧ := by
+      rw [hl₁.unique (hl.inst hfls hdfls)]; exact (level_inst_mk rls rl).symm
     simp only [Expr.instL, Expr.subst] at ht₁ ⊢
     rw [← hlEq]
     have ⟨hαt₁, hrt₁⟩ := Defeq.quot_formation_inv ht₁
@@ -7530,13 +7575,13 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
     have hr' := instSubst_defeq_of_left_typed hE hfls hdfls hsubs hdsubs hnoProj.2 hr
       (fun i hm => hσ₀Ty i (by simp [Expr.mentions, hm])) hΓ hr₁ hρ hbase hrt₁
     exact ht₁.quot_inv.symm.conv (.quotDF hα' hr')
-  | .quotMk pos fl' fα fr fa, .quotMk hlu hl hα hr ha =>
+  | .quotMk pos fl' fα fr fa, @KExpr.Denotes.quotMk _ _ _ _ _ _ _ rl _ _ _ _ _ _ hlu hl hα hr ha =>
     unfold KExpr.instSubst at he₁
-    cases he₁ with | quotMk hlu₁ hl₁ hα₁ hr₁ ha₁ =>
+    cases he₁ with | @quotMk _ _ _ _ rl₁ _ _ _ _ _ _ hlu₁ hl₁ hα₁ hr₁ ha₁ =>
     cases Option.some.inj (hlu.symm.trans hlu₁)
     simp only [KExpr.noProj, Bool.and_eq_true] at hnoProj
-    have hlEq : (⟦_⟧ : Level ℓ) = (⟦_⟧ : Level ℓ){fun i => ⟦rls i⟧} := by
-      rw [hl₁.unique (hl.inst hfls hdfls)]; exact (level_inst_mk _ _).symm
+    have hlEq : (⟦rl₁⟧ : Level ℓ) = Level.inst (fun i => (⟦rls i⟧ : Level ℓ)) ⟦rl⟧ := by
+      rw [hl₁.unique (hl.inst hfls hdfls)]; exact (level_inst_mk rls rl).symm
     simp only [Expr.instL, Expr.subst] at ht₁ ⊢
     rw [← hlEq]
     have ⟨α₁', r₁', a₁', hα₁', hr₁'', ha₁', hT₁⟩ := Defeq.quotMk_prem ht₁
@@ -7547,15 +7592,16 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
     have ha' := ha₁'.trans (instSubst_defeq_of_left_typed hE hfls hdfls hsubs hdsubs hnoProj.2 ha
       (fun i hm => hσ₀Ty i (by simp [Expr.mentions, hm])) hΓ ha₁ hρ hbase ha₁'.right)
     exact hT₁.symm.conv ((Defeq.quotMkDF hα₁' hr₁'' ha₁').symm.trans (Defeq.quotMkDF hα' hr' ha'))
-  | .quotLift pos fl₁' fl₂' fα fr fβ ff fh fa, .quotLift hlu hl₁ hl₂ hα hr hβ hf hh ha =>
+  | .quotLift pos fl₁' fl₂' fα fr fβ ff fh fa,
+      @KExpr.Denotes.quotLift _ _ _ _ _ _ _ _ rl₁ rl₂ _ _ _ _ _ _ _ _ _ _ _ _ hlu hl₁ hl₂ hα hr hβ hf hh ha =>
     unfold KExpr.instSubst at he₁
-    cases he₁ with | quotLift hlu₁ hl₁' hl₂' hα₁ hr₁ hβ₁ hf₁ hh₁ ha₁ =>
+    cases he₁ with | @quotLift _ _ _ _ _ rl₁' rl₂' _ _ _ _ _ _ _ _ _ _ _ _ hlu₁ hl₁' hl₂' hα₁ hr₁ hβ₁ hf₁ hh₁ ha₁ =>
     cases Option.some.inj (hlu.symm.trans hlu₁)
     simp only [KExpr.noProj, Bool.and_eq_true] at hnoProj
-    have hlEq₁ : (⟦_⟧ : Level ℓ) = (⟦_⟧ : Level ℓ){fun i => ⟦rls i⟧} := by
-      rw [hl₁'.unique (hl₁.inst hfls hdfls)]; exact (level_inst_mk _ _).symm
-    have hlEq₂ : (⟦_⟧ : Level ℓ) = (⟦_⟧ : Level ℓ){fun i => ⟦rls i⟧} := by
-      rw [hl₂'.unique (hl₂.inst hfls hdfls)]; exact (level_inst_mk _ _).symm
+    have hlEq₁ : (⟦rl₁'⟧ : Level ℓ) = Level.inst (fun i => (⟦rls i⟧ : Level ℓ)) ⟦rl₁⟧ := by
+      rw [hl₁'.unique (hl₁.inst hfls hdfls)]; exact (level_inst_mk rls rl₁).symm
+    have hlEq₂ : (⟦rl₂'⟧ : Level ℓ) = Level.inst (fun i => (⟦rls i⟧ : Level ℓ)) ⟦rl₂⟧ := by
+      rw [hl₂'.unique (hl₂.inst hfls hdfls)]; exact (level_inst_mk rls rl₂).symm
     simp only [Expr.instL, Expr.subst] at ht₁ ⊢
     rw [← hlEq₁, ← hlEq₂]
     have ⟨α₁', r₁', β₁', f₁', h₁', a₁', hα₁', hr₁'', hβ₁', hf₁', hh₁', ha₁', hT₁⟩ := Defeq.quotLift_prem ht₁
@@ -7574,13 +7620,14 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
     exact hT₁.symm.conv
       ((Defeq.quotLiftDF hα₁' hr₁'' hβ₁' hf₁' hh₁' ha₁').symm.trans
         (Defeq.quotLiftDF hα' hr' hβ' hf' hh' ha'))
-  | .quotInd pos fl' fα fr fβ ff fa, .quotInd hlu hl hα hr hβ hf ha =>
+  | .quotInd pos fl' fα fr fβ ff fa,
+      @KExpr.Denotes.quotInd _ _ _ _ _ _ _ rl _ _ _ _ _ _ _ _ _ _ hlu hl hα hr hβ hf ha =>
     unfold KExpr.instSubst at he₁
-    cases he₁ with | quotInd hlu₁ hl₁ hα₁ hr₁ hβ₁ hf₁ ha₁ =>
+    cases he₁ with | @quotInd _ _ _ _ rl₁ _ _ _ _ _ _ _ _ _ _ hlu₁ hl₁ hα₁ hr₁ hβ₁ hf₁ ha₁ =>
     cases Option.some.inj (hlu.symm.trans hlu₁)
     simp only [KExpr.noProj, Bool.and_eq_true] at hnoProj
-    have hlEq : (⟦_⟧ : Level ℓ) = (⟦_⟧ : Level ℓ){fun i => ⟦rls i⟧} := by
-      rw [hl₁.unique (hl.inst hfls hdfls)]; exact (level_inst_mk _ _).symm
+    have hlEq : (⟦rl₁⟧ : Level ℓ) = Level.inst (fun i => (⟦rls i⟧ : Level ℓ)) ⟦rl⟧ := by
+      rw [hl₁.unique (hl.inst hfls hdfls)]; exact (level_inst_mk rls rl).symm
     simp only [Expr.instL, Expr.subst] at ht₁ ⊢
     rw [← hlEq]
     have ⟨α₁', r₁', β₁', f₁', a₁', hα₁', hr₁'', hβ₁', hf₁', ha₁', hres₁', hT₁⟩ := Defeq.quotInd_prem ht₁
@@ -7662,7 +7709,7 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
       ⟨Nat.le_succ_of_le hkn, Δ₀.snoc (t₁'.subst ρ₁), by rw [hΓeq]; rfl, fun v => by
         change ρ₂.lift ((Ren.wkN c v).castSucc) = _
         rw [Subst.lift_castSucc, hρ₂base v]
-        simp [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom]⟩
+        simp [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, Nat.lt_of_lt_of_le v.isLt hkn]⟩
     have hB := instSubst_defeq_of_left_typed (c := c + 1) hE hfls hdfls hsubs hdsubs hnoProj.2 hb
       (fun i hm => hσ₀Ty i (by
         have h : (Ren.wkN c i).castSucc = Ren.wkN (c + 1) i := rfl
@@ -7685,7 +7732,7 @@ private theorem instSubst_defeq_of_left_typed {ζ : Sigs} {E : Env ζ} {ℓ ℓ�
       ⟨Nat.le_succ_of_le hkn, Δ₀.snoc (t₁'.subst ρ₁), by rw [hΓeq]; rfl, fun v => by
         change ρ₂.lift ((Ren.wkN c v).castSucc) = _
         rw [Subst.lift_castSucc, hρ₂base v]
-        simp [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom]⟩
+        simp [Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, Nat.lt_of_lt_of_le v.isLt hkn]⟩
     have hB := instSubst_defeq_of_left_typed (c := c + 1) hE hfls hdfls hsubs hdsubs hnoProj.2 hb
       (fun i hm => hσ₀Ty i (by
         have h : (Ren.wkN c i).castSucc = Ren.wkN (c + 1) i := rfl
@@ -7795,9 +7842,10 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
     have ihPrev : ∀ m < fuel, FuelSound kE ka E ℓ m := fun m hm => ihAll m (Nat.lt_succ_of_lt hm)
     unfold checkGenericProj at hchk
     dsimp only at hchk
-    split at hchk
-    · rename_i hfast
-      cases fieldIdx with
+    have hsplitIte : ∀ (b r : Bool), (if b = true then true else r) = true → b = true ∨ r = true := by
+      intro b r h; cases b <;> simp at h ⊢; exact h
+    rcases hsplitIte _ _ hchk with hfast | hchk
+    · cases fieldIdx with
       | inr r => simp at hfast
       | inl f =>
         have hf_lt : f.val < kc.ordinary.size := by rw [hcden.ordinarySize]; exact f.isLt
@@ -7867,28 +7915,16 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
               else true
             by_cases hearlB : earlierOk = true
             · simp only [hearlB, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hstep
-              generalize hbuild : buildGenericParamsM (evalM kE ka ℓ fuel) fls kI.params Store.empty = bRes at hstep
-              cases bRes with
-              | none => cases hstep
-              | some p1 =>
-                cases p1 with | mk pAcc st1 =>
-                dsimp only at hstep
+              split at hstep
+              · cases hstep
+              · rename_i pAcc st1 hbuild
                 split at hstep
                 · rename_i hlenP
-                  generalize hinf : inferM kE ka ℓ fuel (kI.params.size + 1) mb _ st1 = infRes at hstep
-                  cases infRes with
-                  | none => cases hstep
-                  | some p2 =>
-                    cases p2 with | mk tmb st2 =>
-                    dsimp only at hstep
-                    generalize hwh : whnfM kE ka ℓ fuel true (kI.params.size + 1) tmb st2 = whRes at hstep
-                    cases whRes with
-                    | none => cases hstep
-                    | some p3 =>
-                      cases p3 with | mk wtmb st3 =>
-                      dsimp only at hstep
-                      cases wtmb with
-                      | sort flV =>
+                  split at hstep
+                  · cases hstep
+                  · rename_i tmb st2 hinf
+                    split at hstep
+                    ·   rename_i flV st3 hwh
                         simp only [Bool.and_eq_true] at hstep
                         obtain ⟨hrecB, hflExpB⟩ := hstep
                         -- 1. Build `Γ₁` env rep from `buildGenericParamsM_sound`
@@ -7910,7 +7946,7 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                             (.ind η s (fun j => (⟦rls j⟧ : Level ℓ)) Subst.id hi.elim)
                           have hfin : (⟨ι.nparams - 1 - (kI.params.size - 1 - q.val), by omega⟩ : Var ι.nparams) = q :=
                             Fin.ext (by simp; omega)
-                          simpa [hfin, Subst.id] using h1
+                          simpa [Γ₁, hfin, Subst.id] using h1
                         have hindTyRep : Val.Rep E Γ₁ (.neutral (.ind p s.val fls vpsGen #[]) [])
                             ((Expr.ind η s (fun j => (⟦rls j⟧ : Level ℓ)) Subst.id hi.elim).wk) := by
                           have hwkInd : (Expr.ind η s (fun j => (⟦rls j⟧ : Level ℓ)) Subst.id hi.elim).wk =
@@ -7921,50 +7957,59 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                           rw [hwkInd]
                           exact .neutral (sp' := [])
                             (.ind s.isLt hlu hls hdls (by simp [vpsGen, hnp]) hvpsRep
-                              rfl (fun i => hi.elim i))
+                              (by
+                                cases h : ι.nindices ⟨s.val, s.isLt⟩ with
+                                | zero => rfl
+                                | succ k => exact False.elim (hi.elim ⟨0, by simp [h]⟩))
+                              (fun i => hi.elim i))
                             rfl (fun _ hi' => absurd hi' (by simp))
                         have hvmajRep : Val.Rep E Γ₁ vmajGen (.var (Fin.last ι.nparams)) := by
                           have hlast : Γ₁.get (Fin.last ι.nparams) =
                               (Expr.ind η s (fun j => (⟦rls j⟧ : Level ℓ)) Subst.id hi.elim).wk :=
                             Ctx.get_last _ _
                           have hty : E[Γ₁] ⊢ Γ₁.get (Fin.last ι.nparams) ≡
-                              (Expr.ind η s (fun j => (⟦rls j⟧ : Level ℓ)) Subst.id hi.elim).wk typ :=
-                            .ofDefEq (hlast ▸ (hind₀.wk _))
+                              (Expr.ind η s (fun j => (⟦rls j⟧ : Level ℓ)) Subst.id hi.elim).wk typ := by
+                            rw [hlast]; exact .ofDefEq (hind₀.wk _)
                           have hv : Val.Rep E Γ₁ (.neutral (.var ι.nparams (.neutral (.ind p s.val fls vpsGen #[]) [])) [])
                               (.var ⟨ι.nparams, Nat.lt_succ_self _⟩) :=
-                            .neutral (sp' := []) (.var (Nat.lt_succ_self _) hindTyRep hty.symm)
+                            .neutral (sp' := []) (.var (Nat.lt_succ_self _) hindTyRep hty)
                               rfl (fun _ hi' => absurd hi' (by simp))
                           simpa [vmajGen, hnp, Fin.last] using hv
                         have hρGen : EnvRep E Γ₁ ρGen RawLevel.param Subst.id := by
-                          refine .mk (by simp [ρGen, FLevel.params]) (fun j => FLevel.denotes_params j)
-                            (by simp [ρGen, hpAccLen]) fun idx hidx => ?_
+                          refine .mk (by simp [FLevel.params]) (fun j => FLevel.denotes_params j)
+                            (by simp [hpAccLen]) fun idx hidx => ?_
                           cases idx with
                           | zero =>
                             have hfin : (⟨ι.nparams + 1 - 1 - 0, by omega⟩ : Var (ι.nparams + 1)) = Fin.last ι.nparams :=
                               Fin.ext (by simp)
-                            simpa [ρGen, Subst.id, hfin] using hvmajRep
+                            simpa [ρGen, Subst.id, hfin, Fin.last] using hvmajRep
                           | succ j =>
                             have hj : j < ι.nparams := by omega
                             have h1 := (hρ0_acc j hj).wk (.ind η s (fun k => (⟦rls k⟧ : Level ℓ)) Subst.id hi.elim)
-                            have hfin : (⟨ι.nparams + 1 - 1 - (j + 1), by omega⟩ : Var (ι.nparams + 1)) =
-                                (⟨ι.nparams - 1 - j, by omega⟩ : Var ι.nparams).castSucc :=
-                              Fin.ext (by simp; omega)
-                            simpa [ρGen, Subst.id, hfin, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom] using h1
+                            have hlt : ι.nparams - 1 - j < ι.nparams := by omega
+                            have hfin : (⟨ι.nparams - 1 - j, by omega⟩ : Var (ι.nparams + 1)) =
+                                ⟨ι.nparams - (j + 1), by omega⟩ := Fin.ext (by simp; omega)
+                            simpa [Γ₁, ρGen, Subst.id, Expr.wk, Expr.wkFrom, Expr.rename, Ren.wkFrom, hlt, hfin] using h1
                         -- 2. Apply `ih.infer` and `ih.whnf` to `mb`
                         have hinf' : inferM kE ka ℓ fuel (ι.nparams + 1) mb ρGen st1 = some (tmb, st2) := by
-                          simpa only [hnp] using hinf
+                          simpa only [ρGen, vmajGen, vpsGen, hnp] using hinf
                         have hwh' : whnfM kE ka ℓ fuel true (ι.nparams + 1) tmb st2 = some (.sort flV, st3) := by
                           simpa only [hnp] using hwh
                         have hst2 := ih.infer_inv hst1 hinf'
                         obtain ⟨mb', Tmb, hmbDen', htmbRep, hmbTy⟩ :=
-                          ih.infer hst1 hΓ₁ hρGen (envTyped_id hΓ₁) rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩ hinf'
+                          ih.infer hst1 hΓ₁ hρGen (fun v => ⟨_, hΓ₁.var v⟩) rfl (fun _ => rfl) ⟨id, fun _ => rfl⟩ hinf'
                         obtain ⟨rTmb, hrTmb, hdefTmb⟩ :=
                           ih.whnf hst2 hΓ₁ htmbRep ⟨_, hmbTy.regular.choose_spec⟩ hwh'
                         cases hrTmb with | sort hflV =>
                         rename_i rlV
                         have hmbSort : E[Γ₁] ⊢ mb' : .sort ⟦rlV⟧ := by
-                          have h1 := (TypeEq.ofDefEq (hdefTmb _ hmbTy.regular.choose_spec)).conv hmbTy
-                          simpa [Expr.instL_param, Expr.subst_id] using h1
+                          have h0 := (TypeEq.ofDefEq (hdefTmb _ hmbTy.regular.choose_spec)).conv hmbTy
+                          rw [Expr.subst_id] at h0
+                          have hpar : (fun j : Param ℓ => (⟦RawLevel.param j⟧ : Level ℓ)) =
+                              (Level.param : Param ℓ → Level ℓ) := funext fun _ => rfl
+                          rw [hpar] at h0
+                          have hid : Expr.instL (Level.param : Param ℓ → Level ℓ) mb' = mb' := Expr.instL_param mb'
+                          rwa [hid] at h0
                         have hrecAllow : (E.get η).block.RecAllowed (fun j => (⟦rls j⟧ : Level ℓ)) ⟦rlV⟧ :=
                           KInductive.recAllowed_sound hden hls hdls hflV hrecB
                         -- 3. Establish `hearlier` and upgrade `hmbSort` to `canonicalProjMotive` via `instSubst_defeq_of_left_typed`
@@ -8073,11 +8118,12 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                             hE hls hdls hsubsSz hdsubs hnpB hfdDen hσ₀Ty hΓ₁ (hmbEq ▸ hmbDen')
                             (fun _ _ _ _ _ _ hu => hu)
                             ⟨Nat.le_refl _, .nil, rfl, fun _ => rfl⟩
-                            (by simpa [Expr.subst_id] using hmbSort)
+                            (by change E[Γ₁] ⊢ mb'.subst Subst.id : _; rw [Expr.subst_id]; exact hmbSort)
                           have hmotive : E[Γ₁] ⊢
                               canonicalProjMotive E η ηU s c hi (fun k => (⟦rls k⟧ : Level ℓ)) Subst.id (.inl f) : .sort ⟦rlV⟧ := by
                             rw [canonicalProjMotive, canonicalOrdProjMotive]
-                            simpa [σ₀, Subst.liftN, InstLevel.inst, Expr.subst_id] using hcoh.right
+                            have hsid : ∀ (e : Expr ζ ℓ (ι.nparams + 1)), Expr.subst Expr.var e = e := Expr.subst_id
+                            simpa [σ₀, Subst.liftN, InstLevel.inst, canonicalProjTerm, canonicalProjMotive, hsid] using hcoh.right
                           obtain ⟨rlF, hrlF, hlfEq⟩ := (hcden.ordinary f).level
                           have hvlEq : (⟦rlV⟧ : Level ℓ) =
                               (((E.get η).block.ctors s c).ordinary f).level{fun k => (⟦rls k⟧ : Level ℓ)} := by
@@ -8182,25 +8228,30 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                             hE hls hdls hsubsSz hdsubs hnpB hbaseDen hσ₀Ty hΓ₁ (hmbEq ▸ hmbDen')
                             (fun _ _ _ _ _ _ hu => hu)
                             ⟨Nat.le_refl _, .nil, rfl, fun _ => rfl⟩
-                            (by simpa [Expr.subst_id] using hmbSort)
+                            (by change E[Γ₁] ⊢ mb'.subst Subst.id : _; rw [Expr.subst_id]; exact hmbSort)
                           have hmotive : E[Γ₁] ⊢
                               canonicalProjMotive E η ηU s c hi (fun k => (⟦rls k⟧ : Level ℓ)) Subst.id (.inr r) : .sort ⟦rlV⟧ := by
                             rw [canonicalProjMotive, canonicalRecProjMotive]
-                            simpa [σ₀, Subst.liftN, InstLevel.inst, Expr.subst_id] using hcoh.right
+                            have hsid : ∀ (e : Expr ζ ℓ (ι.nparams + 1)), Expr.subst Expr.var e = e := Expr.subst_id
+                            simpa [σ₀, Subst.liftN, InstLevel.inst, canonicalProjTerm, canonicalProjMotive, hsid] using hcoh.right
                           exact ⟨⟦rlV⟧, GenericProjOK.mk_of_earlier hE hpuBlk hcUnique hrecAllow hmotive hearlier, trivial⟩
-                      | _ => cases hstep
+                    · cases hstep
                 · cases hstep
             · simp only [hearlB, Bool.not_false, ↓reduceIte] at hstep; cases hstep
         · simp only [hnpB, Bool.not_false, ↓reduceIte] at hstep; cases hstep
-      cases hbi : (match Sum.map Fin.val Fin.val fieldIdx with
-        | .inl f => kc.ordinary[f]?.map fun (fd : KField) => (fd.type, f, some (fd.level.inst fls))
-        | .inr r => kc.recursive[r]?.map fun (krf : KRecField) =>
-            (kRecFieldTypeExpr p kI kc.ordinary.size krf, kc.ordinary.size, none)) with
-      | none => rw [hbi] at hchk; cases hchk
-      | some triple =>
-        rcases triple with ⟨baseTy, nf, flExp?⟩
-        rw [hbi] at hchk
-        exact hbaseInfo baseTy nf flExp? hbi hchk
+      cases fieldIdx with
+      | inl f =>
+        simp only [Sum.map_inl] at hchk
+        split at hchk
+        · cases hchk
+        · rename_i baseTy nf flExp? hbi
+          exact hbaseInfo baseTy nf flExp? (by simpa [Sum.map_inl] using hbi) hchk
+      | inr r =>
+        simp only [Sum.map_inr] at hchk
+        split at hchk
+        · cases hchk
+        · rename_i baseTy nf flExp? hbi
+          exact hbaseInfo baseTy nf flExp? (by simpa [Sum.map_inr] using hbi) hchk
 
 set_option maxHeartbeats 1600000 in
 -- Large case split across all KExpr term formers (ind, ctor, recr, quot*) in infer_step.
@@ -9604,39 +9655,15 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         rw [hsp] at hinf; dsimp only at hinf
         obtain ⟨hposEq, hinf⟩ := storeM_guard_bind_eq_some hinf
         simp only [beq_iff_eq] at hposEq
-        have hsaValid := hka.str sa hsp
-        cases hsaValid with
-        | mk ηNat hN ηList hL hListBlk ηChar hC hCharLv ηOfNat hON hOfNatTy
-            ηOfList hOL strTy hStrTyDen strLv hStrTySort hOfListTy =>
-          rw [hposEq] at hN hL hC hON hOL
-          obtain ⟨rT, hrT, hdefT⟩ := ih.eval hst hΓ hStrTyDen (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hinf
-          have hstrTy' : E[Γ] ⊢ (strTy.instL (Fin.elim0 : Param 0 → Level ℓ)).wkClosed : .sort (strLv{(Fin.elim0 : Param 0 → Level ℓ)}) := by
-            simpa using (hStrTySort.instLevel (Fin.elim0 : Param 0 → Level ℓ)).wkClosed (Γ := Γ)
-          have hOfNatTy' : E[Γ] ⊢ (.const ηOfNat ![] : Expr ζ ℓ n) : .forallE (.nat ηNat) (.char ηChar) := by
-            simpa [Expr.nat, Expr.char, Fin.fun_vecEmpty] using (hOfNatTy.instLevel Fin.elim0).wkClosed (Γ := Γ)
-          have hOfListTy' : E[Γ] ⊢ (.const ηOfList ![] : Expr ζ ℓ n) :
-              .forallE (.list ηList .zero (.char ηChar)) ((strTy.instL Fin.elim0).wkClosed.wk) := by
-            have h := (hOfListTy.instLevel Fin.elim0).wkClosed (Γ := Γ)
-            have hwk : ((strTy.wk).instL (Fin.elim0 : Param 0 → Level ℓ)).wkClosed (n := n + 1) =
-                ((strTy.instL Fin.elim0).wkClosed (n := n)).wk := by
-              rw [Expr.wk_instL, Expr.wkClosed_wk]
-            simpa [Expr.list, Expr.char, Fin.fun_vecEmpty, Fin.const_fin_one, hwk] using h
-          have hcod : E[Γ.snoc (.list ηList .zero (.char ηChar))] ⊢
-              ((strTy.instL Fin.elim0).wkClosed).wk : .sort (strLv{Fin.elim0}) :=
-            hstrTy'.wk _
-          have htyStr := Expr.strLit_typed hListBlk hCharLv hOfNatTy' hOfListTy' hcod str
-          rw [Expr.inst_wk] at htyStr
-          have hsubEq : (strTy.instL fun j => (⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧ : Level ℓ)).subst (Fin.elim0 : Subst ζ ℓ 0 n) =
-              (strTy.instL Fin.elim0).wkClosed := by
-            have hfn : (fun j : Fin 0 => (⟦(Fin.elim0 : Fin 0 → RawLevel ℓ) j⟧ : Level ℓ)) = Fin.elim0 :=
-              funext fun j => j.elim0
-            rw [hfn, Expr.wkClosed_eq_subst]; congr 1; exact funext fun v => v.elim0
-          have hdefT' := hdefT _ (by rw [hsubEq]; exact hstrTy')
-          rw [hsubEq] at hdefT'
-          refine ⟨Expr.strLit ηNat ηList ηChar ηOfNat ηOfList str, rT,
-            .strLit hN hL hC hON hOL, hrT, ?_⟩
-          rw [strLit_instL_subst_eq]
-          exact (TypeEq.ofDefEq hdefT').conv htyStr
+        obtain ⟨ηNat, ηList, ηChar, ηOfNat, ηOfList, strTy, strLv,
+            hN, hL, hC, hON, hOL, hStrTyDen, hstrTy', htyStr⟩ :=
+          strLit_typed_of_valid (Γ := Γ) (hka.str sa hsp) str
+        rw [hposEq] at hN hL hC hON hOL
+        obtain ⟨rT, hrT, hdefT⟩ := ih.eval hst hΓ hStrTyDen (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hinf
+        refine ⟨Expr.strLit ηNat ηList ηChar ηOfNat ηOfList str, rT,
+          .strLit hN hL hC hON hOL, hrT, ?_⟩
+        rw [strLit_instL_subst_eq]
+        exact (TypeEq.ofDefEq (hdefT _ hstrTy')).conv htyStr
     | proj pu p s fi fe =>
       obtain ⟨hpuPos, hinf⟩ := storeM_guard_bind_eq_some hinf
       simp only [beq_iff_eq] at hpuPos
@@ -9689,14 +9716,13 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                 have hkcEq : (kI.ctors[s]'hs_lt)[0]! =
                     (kI.ctors[s]'hs_lt)[c0.val]'((hden.ctorsRow ⟨s, hsI⟩).symm ▸ c0.isLt) := by
                   have h0lt : 0 < (kI.ctors[s]'hs_lt).size := by omega
-                  simp only [Array.getElem!_eq_getD, Array.getElem?_eq_getElem h0lt, Option.getD_some]
-                  rfl
+                  simp [h0lt, c0]
                 cases hmb : kProjMotiveBody pu p s kI (kI.ctors[s]'hs_lt)[0]! flsM fi with
                 | none => rw [hmb] at hinf'; exact absurd hinf' storeM_fail_ne_some
                 | some mb =>
                   rw [hmb] at hinf'; dsimp only at hinf'
-                  obtain ⟨hchk, hinf'⟩ := storeM_guard_bind_eq_some hinf'
-                  obtain ⟨vmaj, s3, hevMaj, hinf'⟩ := storeM_bind_eq_some hinf'
+                  obtain ⟨hchk, hinf1⟩ := storeM_guard_bind_eq_some hinf'
+                  obtain ⟨vmaj, s3, hevMaj, hinf2⟩ := storeM_bind_eq_some hinf1
                   have hs3 := ih.eval_inv hs2 hevMaj
                   obtain ⟨rmaj, hrmaj, hdefMaj⟩ := ih.eval hs2 hΓ heDen hρ' hevMaj
                   have hfiValid : ∃ fieldIdx : Fin (ι.ctors ⟨s, hsI⟩ c0).nfields ⊕ Fin (ι.ctors ⟨s, hsI⟩ c0).nrecFields,
@@ -9706,22 +9732,29 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                     | inl fv =>
                       have hlt : fv < ((kI.ctors[s]'hs_lt)[0]!).ordinary.size := by
                         by_contra hge
-                        simp [kProjMotiveBody, Array.getElem?_eq_none (by omega)] at hmb
+                        unfold kProjMotiveBody at hmb
+                        dsimp only at hmb
+                        rw [Array.getElem?_eq_none (Nat.le_of_not_lt hge)] at hmb
+                        simp at hmb
                       exact ⟨.inl ⟨fv, by rw [← hcden.ordinarySize, ← hkcEq]; exact hlt⟩, rfl⟩
                     | inr rv =>
                       have hlt : rv < ((kI.ctors[s]'hs_lt)[0]!).recursive.size := by
                         by_contra hge
-                        simp [kProjMotiveBody, Array.getElem?_eq_none (by omega)] at hmb
+                        unfold kProjMotiveBody at hmb
+                        dsimp only at hmb
+                        rw [Array.getElem?_eq_none (Nat.le_of_not_lt hge)] at hmb
+                        simp at hmb
                       exact ⟨.inr ⟨rv, by rw [← hcden.recursiveSize, ← hkcEq]; exact hlt⟩, rfl⟩
                   obtain ⟨fieldIdx, rfl⟩ := hfiValid
-                  obtain ⟨vP, hOK, _⟩ := checkGenericProj_sound hE hka hpuPos hluU hlu hden
+                  obtain ⟨vP, hOK, _⟩ := checkGenericProj_sound (hi := hi) hE hka hpuPos hluU hlu hden
                     hcUnique hkcEq hlsI hdlsI fuel (fun m hm => ihAll m (Nat.le_of_lt hm)) fieldIdx hchk
-                  have hmbDen := kProjMotiveBody_denotes hluU hlu hden hkcEq hlsI hdlsI hmb hOK.earlier
+                  have hmbDen := kProjMotiveBody_denotes (hi := hi) hluU hlu hden hkcEq hlsI hdlsI hmb
+                    (by cases fieldIdx <;> exact hOK.earlier)
                   have hρmb : EnvRep E Γ (VEnv.mk (FLevel.params ℓ) (vmaj :: vpsM.toList.reverse))
                       (fun j => .param j) (Subst.extend psI rmaj) :=
                     (EnvRep.of_array (by simp [FLevel.params]) (fun j => FLevel.denotes_params j)
                       hpsI hdpsI).push hrmaj
-                  obtain ⟨R, hRrep, hdefR⟩ := ih.eval hs3 hΓ hmbDen hρmb hinf'
+                  obtain ⟨R, hRrep, hdefR⟩ := ih.eval hs3 hΓ hmbDen hρmb hinf2
                   have heTyI : E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ :
                       .ind η ⟨s, hsI⟩ (fun j => ⟦rlsI j⟧) psI hi.elim := by
                     have hisEq : isI = hi.elim := funext hi.elim
@@ -9731,38 +9764,42 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                   have ⟨ps₁', _, hps₁', _, _⟩ := Defeq.ind_inv heTyI.regular.choose_spec
                   have hpsu : ∀ q, E[Γ] ⊢ psI q : (E.get η).block.paramType (fun j => ⟦rlsI j⟧) psI q :=
                     fun q => hB.paramType_conv q hps₁'
-                  have hprojTy := hOK.hasType hE hpsu heTyI
                   have hmajEq := hdefMaj _ heTyI
-                  have hmbCongr : E[Γ] ⊢
-                      (canonicalProjMotive E η ηU ⟨s, hsI⟩ c0 hi (fun j => ⟦rlsI j⟧) psI fieldIdx).inst
-                        ((e'.instL fun j => ⟦ls j⟧).subst σ) ≡
-                      (canonicalProjMotive E η ηU ⟨s, hsI⟩ c0 hi (fun j => ⟦rlsI j⟧) psI fieldIdx).inst rmaj :
-                      .sort vP :=
-                    (hOK.subst_motiveTyped hΓ hpsu).inst_congr hmajEq
+                  have hprojTyR := hOK.hasType hE hpsu hmajEq.right
+                  have hprojCongr := hOK.congr hE hpsu hmajEq
+                  have hprojTy := (Defeq.retype hE hΓ hprojCongr.symm hprojTyR).right
                   have hsubEq : ((canonicalProjMotive E η ηU ⟨s, hsI⟩ c0 hi (fun j => ⟦rlsI j⟧) Subst.id fieldIdx).instL
                         fun j => ⟦(RawLevel.param : Fin ℓ → RawLevel ℓ) j⟧).subst (Subst.extend psI rmaj) =
                       (canonicalProjMotive E η ηU ⟨s, hsI⟩ c0 hi (fun j => ⟦rlsI j⟧) psI fieldIdx).inst rmaj := by
-                    have hlp : (fun j : Fin ℓ => (⟦(RawLevel.param j : RawLevel ℓ)⟧ : Level ℓ)) = Level.param := rfl
-                    rw [hlp, Expr.instL_param, ← Expr.inst_subst_lift, canonicalProjMotive_subst]
+                    have hlp : (fun j : Fin ℓ => (⟦(RawLevel.param j : RawLevel ℓ)⟧ : Level ℓ)) = (Level.param : Param ℓ → Level ℓ) := rfl
+                    rw [hlp]
+                    change Expr.subst (Subst.extend psI rmaj)
+                      ((canonicalProjMotive E η ηU ⟨s, hsI⟩ c0 hi (fun j => ⟦rlsI j⟧) Subst.id fieldIdx){(Level.param : Param ℓ → Level ℓ)}) = _
+                    rw [Expr.instL_param, ← Expr.inst_subst_lift, canonicalProjMotive_subst]
                     rfl
-                  have hREq := hdefR (.sort vP) (by rw [hsubEq]; exact hmbCongr.right)
+                  have ⟨_, hRsort⟩ := hprojTy.regular
+                  have hREq := hdefR _ (by rw [hsubEq]; exact hRsort)
                   rw [hsubEq] at hREq
                   subst hℓ
-                  have hlsFn : (fun j : Fin ℓ => (⟦ls j⟧ : Level ℓ)) = Level.param :=
+                  have hlsFn : (fun j : Fin ℓ₀ => (⟦ls j⟧ : Level ℓ₀)) = Level.param :=
                     funext fun j => hlsParam j
                   obtain ⟨τ, hτ⟩ := hsurj
-                  let ps₀ : Fin ι.nparams → Expr ζ ℓ k := fun q => (psI q).rename τ
+                  let ps₀ : Fin ι.nparams → Expr ζ ℓ₀ k := fun q => (psI q).rename τ
                   have hps₀Eq : (fun q => (ps₀ q).subst σ) = psI := by
                     funext q
                     simp only [ps₀, Expr.rename_subst]
-                    rw [show σ ∘ τ = Subst.id from funext hτ, Expr.subst_id]
+                    rw [show σ.precomp τ = Subst.id from funext hτ, Expr.subst_id]
                   refine ⟨canonicalProjTerm E η ηU ⟨s, hsI⟩ c0 hi (fun j => ⟦rlsI j⟧) vP ps₀ fieldIdx e', R,
                     .proj hsI hi hluU hlu rfl hOK heDen, hRrep, ?_⟩
-                  rw [hlsFn, Expr.instL_param, canonicalProjTerm_subst, hps₀Eq]
+                  have hinstTerm : (canonicalProjTerm E η ηU ⟨s, hsI⟩ c0 hi (fun j => ⟦rlsI j⟧) vP ps₀ fieldIdx e').instL
+                      (fun j => ⟦ls j⟧) =
+                      canonicalProjTerm E η ηU ⟨s, hsI⟩ c0 hi (fun j => ⟦rlsI j⟧) vP ps₀ fieldIdx e' := by
+                    rw [hlsFn]; exact Expr.instL_param _
                   have heEq : (e'.instL fun j => ⟦ls j⟧).subst σ = e'.subst σ := by
-                    rw [hlsFn, Expr.instL_param]
-                  rw [heEq] at hprojTy hmbCongr
-                  exact ((TypeEq.ofDefEq hmbCongr).trans (.ofDefEq hREq)).conv hprojTy
+                    rw [hlsFn]; exact congrArg (Expr.subst σ) (Expr.instL_param _)
+                  rw [hinstTerm, canonicalProjTerm_subst, hps₀Eq]
+                  rw [heEq] at hprojTy
+                  exact (TypeEq.ofDefEq hREq).conv hprojTy
               | _ => exact absurd hinf' storeM_fail_ne_some
         | _ => exact absurd hinf storeM_fail_ne_some
       | _ => exact absurd hinf storeM_fail_ne_some

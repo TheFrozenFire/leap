@@ -3355,6 +3355,12 @@ private theorem unpackGeneralCtor_check {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀
   obtain ⟨hchkI, _⟩ := storeM_guard_bind_eq_some hr
   exact ⟨tgtFin, ⟨rfVs, sr₁, sr₂, hsr₁, hrfT⟩, hnsI, htgtFin, tLs, tPs, tIdxTele, hspecI, hchkI⟩
 
+private theorem attach_all_noProj (xs : Array KExpr)
+    (h : xs.attach.all (fun ⟨e, _⟩ => e.noProj) = true) (i : Nat) (hi : i < xs.size) :
+    (xs[i]'hi).noProj = true := by
+  have hall := Array.all_eq_true.mp h i (by simp [hi])
+  simpa using hall
+
 private theorem kexpr_denotes_changeEnv {ζ : Sigs} {E₁ E₂ : Env ζ} {ℓ k : Nat} {ke : KExpr} {e : Expr ζ ℓ k}
     (hnp : ke.noProj = true) (h : KExpr.Denotes E₁ ℓ k ke e) : KExpr.Denotes E₂ ℓ k ke e := by
   induction h with
@@ -3362,20 +3368,20 @@ private theorem kexpr_denotes_changeEnv {ζ : Sigs} {E₁ E₂ : Env ζ} {ℓ k 
   | sort hl => exact .sort hl
   | const hlu hsz hls => exact .const hlu hsz hls
   | ind hs hlu hls hdls hps _ his _ ihp ihi =>
-    simp only [KExpr.noProj, Bool.and_eq_true, Array.all_eq_true] at hnp
-    exact .ind hs hlu hls hdls hps (fun p => ihp p (hnp.1 p.val (hps.symm ▸ p.isLt)))
-      his (fun i => ihi i (hnp.2 i.val (his.symm ▸ i.isLt)))
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    exact .ind hs hlu hls hdls hps (fun p => ihp p (attach_all_noProj _ hnp.1 p.val (hps.symm ▸ p.isLt)))
+      his (fun i => ihi i (attach_all_noProj _ hnp.2 i.val (his.symm ▸ i.isLt)))
   | ctor hs hc hlu hls hdls hps _ hfds _ hrec _ ihp ihf ihr =>
-    simp only [KExpr.noProj, Bool.and_eq_true, Array.all_eq_true] at hnp
-    exact .ctor hs hc hlu hls hdls hps (fun p => ihp p (hnp.1.1 p.val (hps.symm ▸ p.isLt)))
-      hfds (fun f => ihf f (hnp.1.2 f.val (hfds.symm ▸ f.isLt)))
-      hrec (fun r => ihr r (hnp.2 r.val (hrec.symm ▸ r.isLt)))
-  | recr hlu hs hls hdls hdl hps _ hms _ hmins _ his _ _ ihp ihm ihmin ihi ihj =>
-    simp only [KExpr.noProj, Bool.and_eq_true, Array.all_eq_true] at hnp
-    exact .recr hlu hs hls hdls hdl hps (fun p => ihp p (hnp.1.1.1.1 p.val (hps.symm ▸ p.isLt)))
-      hms (fun m => ihm m (hnp.1.1.1.2 m.val (hms.symm ▸ m.isLt)))
-      hmins (fun mn => ihmin mn (hnp.1.1.2 mn.val (hmins.symm ▸ mn.isLt)))
-      his (fun i => ihi i (hnp.1.2 i.val (his.symm ▸ i.isLt)))
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    exact .ctor hs hc hlu hls hdls hps (fun p => ihp p (attach_all_noProj _ hnp.1.1 p.val (hps.symm ▸ p.isLt)))
+      hfds (fun f => ihf f (attach_all_noProj _ hnp.1.2 f.val (hfds.symm ▸ f.isLt)))
+      hrec (fun r => ihr r (attach_all_noProj _ hnp.2 r.val (hrec.symm ▸ r.isLt)))
+  | @recr _ _ _ ι _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hlu hs hls hdls hdl hps _ hms _ hmins _ his _ _ ihp ihm ihmin ihi ihj =>
+    simp only [KExpr.noProj, Bool.and_eq_true] at hnp
+    exact .recr hlu hs hls hdls hdl hps (fun p => ihp p (attach_all_noProj _ hnp.1.1.1.1 p.val (hps.symm ▸ p.isLt)))
+      hms (fun m => ihm m (attach_all_noProj _ hnp.1.1.1.2 (ι.motiveIdx m) (hms.symm ▸ ι.motiveIdx_lt m)))
+      hmins (fun t c => ihmin t c (attach_all_noProj _ hnp.1.1.2 (ι.minorIdx t c) (hmins.symm ▸ ι.minorIdx_lt t c)))
+      his (fun i => ihi i (attach_all_noProj _ hnp.1.2 i.val (his.symm ▸ i.isLt)))
       (ihj hnp.2)
   | quot hlu hdl _ _ ihα ihr =>
     simp only [KExpr.noProj, Bool.and_eq_true] at hnp
@@ -3392,7 +3398,7 @@ private theorem kexpr_denotes_changeEnv {ζ : Sigs} {E₁ E₂ : Env ζ} {ℓ k 
     exact .quotInd hlu hdl (ihα hnp.1.1.1.1) (ihr hnp.1.1.1.2) (ihβ hnp.1.1.2) (ihf hnp.1.2) (iha hnp.2)
   | natLit hlu => exact .natLit hlu
   | strLit hN hL hC hON hOL => exact .strLit hN hL hC hON hOL
-  | proj .. => simp [KExpr.noProj] at hnp
+  | proj => simp [KExpr.noProj] at hnp
   | app _ _ ihf iha =>
     simp only [KExpr.noProj, Bool.and_eq_true] at hnp
     exact .app (ihf hnp.1) (iha hnp.2)
@@ -3408,7 +3414,7 @@ private theorem kexpr_denotes_changeEnv {ζ : Sigs} {E₁ E₂ : Env ζ} {ℓ k 
 
 private theorem ktele_denotes_changeEnv {ζ : Sigs} {E₁ E₂ : Env ζ} {ℓ a b : Nat} {ks : Array KExpr} {Δ : Ctx ζ ℓ a b}
     (hnp : ks.all KExpr.noProj = true) (h : KTele.Denotes E₁ ℓ a b ks Δ) : KTele.Denotes E₂ ℓ a b ks Δ :=
-  ⟨h.size, fun j hj => kexpr_denotes_changeEnv (Array.all_eq_true.mp hnp j hj) (h.entries j hj)⟩
+  ⟨h.size, fun j hj => kexpr_denotes_changeEnv (Array.all_eq_true.mp hnp j (h.size.symm ▸ hj)) (h.entries j hj)⟩
 
 private theorem ctx_entry_castEnd_heq {ζ : Sigs} {ℓ a b b' p q : Nat}
     (hb : b = b') (hp : p = q) (Γ : Ctx ζ ℓ a b)
@@ -4358,7 +4364,7 @@ theorem checkDeclSmall_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KE
     obtain ⟨t', hent, hwf, hden, _⟩ := checkDecl_opaque_sound hE₀ hkE₀ hka h
     exact ⟨_, _, hent, nofun, trivial, hwf, hden⟩
   | quot eqPos =>
-    obtain ⟨ηeq, hent, hwf, hden, _⟩ := checkDecl_quot_sound (fuel := fuel) hE₀ hkE₀ h
+    obtain ⟨ηeq, hent, hwf, hden, _⟩ := checkDecl_quot_sound (fuel := fuel) (ka := ka) hE₀ hkE₀ h
     exact ⟨_, _, hent, nofun, trivial, hwf, hden⟩
   | «inductive» kI =>
     dsimp only [checkDeclSmall] at h

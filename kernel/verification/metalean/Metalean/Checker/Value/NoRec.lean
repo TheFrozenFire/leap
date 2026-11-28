@@ -379,17 +379,24 @@ theorem KExpr.noSelfCtorRecr_sound {ζ : Sigs} {ι : IndSig} {E : Env (ζ.snoc (
   | quotInd _ _ _ _ _ _ _ ihα ihr ihβ ihf iha =>
     simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true] at hns
     exact ⟨ihα hns.1.1.1.1, ihr hns.1.1.1.2, ihβ hns.1.1.2, ihf hns.1.2, iha hns.2⟩
-  | @natLit _ np num ηNat hlu =>
+  | @natLit k' np num ηNat hlu =>
     simp only [KExpr.noSelfCtorRecr, bne_iff_ne] at hns
     cases ηNat with
     | here => exact absurd rfl (lookup_ne_here hlu hns rfl)
     | there η' =>
-      have : ∀ m : Nat, (Expr.natLit (.there η') m : Expr _ _ _).NoSelfCtorRecr := fun m => by
+      have : ∀ m : Nat, (Expr.natLit (.there η') m : Expr (ζ.snoc (.inductive ι)) ℓ k').NoSelfCtorRecr := fun m => by
         induction m with
-        | zero => exact ⟨fun p => p.elim0, fun f => f.elim0, fun r => r.elim0⟩
-        | succ m ih => exact ⟨fun p => p.elim0, fun f => f.elim0, fun r => match r with | ⟨0, _⟩ => ih⟩
+        | zero =>
+          simp only [Expr.natLit, Expr.NoSelfCtorRecr]
+          exact ⟨fun p => p.elim0, fun f => f.elim0, fun r => r.elim0⟩
+        | succ m ih =>
+          simp only [Expr.natLit, Expr.NoSelfCtorRecr]
+          refine ⟨fun p => p.elim0, fun f => f.elim0, fun r => ?_⟩
+          cases r using Fin.cases with
+          | zero => exact ih
+          | succ i => exact i.elim0
       exact this num
-  | @strLit _ sp str ηNat ηList ηChar ηOfNat ηOfList hN hL hC _ _ =>
+  | @strLit k' sp str ηNat ηList ηChar ηOfNat ηOfList hN hL hC _ _ =>
     simp only [KExpr.noSelfCtorRecr, Bool.and_eq_true, bne_iff_ne] at hns
     cases ηNat with
     | here => exact absurd rfl (lookup_ne_here hN hns.1.1.1.1 rfl)
@@ -397,20 +404,45 @@ theorem KExpr.noSelfCtorRecr_sound {ζ : Sigs} {ι : IndSig} {E : Env (ζ.snoc (
       cases ηList with
       | here => exact absurd rfl (lookup_ne_here hL hns.1.1.1.2 rfl)
       | there ηList' =>
-        have hnat : ∀ m : Nat, (Expr.natLit (.there ηNat') m : Expr _ _ _).NoSelfCtorRecr := fun m => by
+        have hnat : ∀ m : Nat, (Expr.natLit (.there ηNat') m : Expr (ζ.snoc (.inductive ι)) ℓ k').NoSelfCtorRecr := fun m => by
           induction m with
-          | zero => exact ⟨fun p => p.elim0, fun f => f.elim0, fun r => r.elim0⟩
-          | succ m ih => exact ⟨fun p => p.elim0, fun f => f.elim0, fun r => match r with | ⟨0, _⟩ => ih⟩
+          | zero =>
+            simp only [Expr.natLit, Expr.NoSelfCtorRecr]
+            exact ⟨fun p => p.elim0, fun f => f.elim0, fun r => r.elim0⟩
+          | succ m ih =>
+            simp only [Expr.natLit, Expr.NoSelfCtorRecr]
+            refine ⟨fun p => p.elim0, fun f => f.elim0, fun r => ?_⟩
+            cases r using Fin.cases with
+            | zero => exact ih
+            | succ i => exact i.elim0
         have hcl : ∀ cs : List Char,
-            (Expr.charList (.there ηNat') (.there ηList') ηChar ηOfNat cs : Expr _ _ _).NoSelfCtorRecr := fun cs => by
+            (Expr.charList (.there ηNat') (.there ηList') ηChar ηOfNat cs : Expr (ζ.snoc (.inductive ι)) ℓ k').NoSelfCtorRecr := fun cs => by
           induction cs with
           | nil =>
-            exact ⟨fun p => match p with | ⟨0, _⟩ => ⟨fun q => q.elim0, fun i => i.elim0⟩,
-                   fun f => f.elim0, fun r => r.elim0⟩
+            simp only [Expr.charList, Expr.NoSelfCtorRecr]
+            refine ⟨fun p => ?_, fun f => f.elim0, fun r => r.elim0⟩
+            cases p using Fin.cases with
+            | zero =>
+              simp only [Matrix.cons_val_zero, Expr.char, Expr.NoSelfCtorRecr]
+              exact ⟨fun q => q.elim0, fun i => i.elim0⟩
+            | succ i => exact i.elim0
           | cons c cs ih =>
-            exact ⟨fun p => match p with | ⟨0, _⟩ => ⟨fun q => q.elim0, fun i => i.elim0⟩,
-                   fun f => match f with | ⟨0, _⟩ => ⟨trivial, hnat c.toNat⟩,
-                   fun r => match r with | ⟨0, _⟩ => ih⟩
+            simp only [Expr.charList, Expr.NoSelfCtorRecr]
+            refine ⟨fun p => ?_, fun f => ?_, fun r => ?_⟩
+            · cases p using Fin.cases with
+              | zero =>
+                simp only [Matrix.cons_val_zero, Expr.char, Expr.NoSelfCtorRecr]
+                exact ⟨fun q => q.elim0, fun i => i.elim0⟩
+              | succ i => exact i.elim0
+            · cases f using Fin.cases with
+              | zero =>
+                simp only [Matrix.cons_val_zero, Expr.charOfNat, Expr.NoSelfCtorRecr]
+                exact ⟨trivial, hnat c.toNat⟩
+              | succ i => exact i.elim0
+            · cases r using Fin.cases with
+              | zero => exact ih
+              | succ i => exact i.elim0
+        simp only [Expr.NoSelfCtorRecr]
         exact ⟨trivial, hcl str.toList⟩
   | proj => simp [KExpr.noSelfCtorRecr] at hns
   | app _ _ ihf iha =>
@@ -428,52 +460,61 @@ theorem KExpr.noSelfCtorRecr_sound {ζ : Sigs} {ι : IndSig} {E : Env (ζ.snoc (
 
 theorem KExpr.noSelfCtorRecr_implies_noProj {selfPos : Nat} :
     ∀ {e : KExpr}, KExpr.noSelfCtorRecr selfPos e = true → e.noProj = true
-  | .bvar _, _ | .sort _, _ | .const _ _, _ | .natLit _ _, _ | .strLit _ _, _ => rfl
+  | .bvar _, _ | .sort _, _ | .const _ _, _ | .natLit _ _, _ | .strLit _ _, _ => by simp [KExpr.noProj]
   | .proj .., h => by simp [KExpr.noSelfCtorRecr] at h
   | .ind _ _ _ ps is, h => by
     simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true, Array.all_eq_true] at h ⊢
     refine ⟨fun i hi => ?_, fun i hi => ?_⟩
     · simp only [Array.getElem_attach]
-      have hsub := noSelfCtorRecrArr_get h.1 i (by simpa using hi)
-      have _ : sizeOf ps[i] < sizeOf ps := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      have hi' : i < ps.size := by simpa using hi
+      have hsub := noSelfCtorRecrArr_get h.1 i hi'
+      have _ : sizeOf (ps[i]'hi') < sizeOf ps := Array.sizeOf_lt_of_mem (Array.getElem_mem hi')
       exact KExpr.noSelfCtorRecr_implies_noProj hsub
     · simp only [Array.getElem_attach]
-      have hsub := noSelfCtorRecrArr_get h.2 i (by simpa using hi)
-      have _ : sizeOf is[i] < sizeOf is := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      have hi' : i < is.size := by simpa using hi
+      have hsub := noSelfCtorRecrArr_get h.2 i hi'
+      have _ : sizeOf (is[i]'hi') < sizeOf is := Array.sizeOf_lt_of_mem (Array.getElem_mem hi')
       exact KExpr.noSelfCtorRecr_implies_noProj hsub
   | .ctor _ _ _ _ ps fds rs, h => by
     simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true, Array.all_eq_true] at h ⊢
     refine ⟨⟨fun i hi => ?_, fun i hi => ?_⟩, fun i hi => ?_⟩
     · simp only [Array.getElem_attach]
-      have hsub := noSelfCtorRecrArr_get h.1.1.2 i (by simpa using hi)
-      have _ : sizeOf ps[i] < sizeOf ps := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      have hi' : i < ps.size := by simpa using hi
+      have hsub := noSelfCtorRecrArr_get h.1.1.2 i hi'
+      have _ : sizeOf (ps[i]'hi') < sizeOf ps := Array.sizeOf_lt_of_mem (Array.getElem_mem hi')
       exact KExpr.noSelfCtorRecr_implies_noProj hsub
     · simp only [Array.getElem_attach]
-      have hsub := noSelfCtorRecrArr_get h.1.2 i (by simpa using hi)
-      have _ : sizeOf fds[i] < sizeOf fds := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      have hi' : i < fds.size := by simpa using hi
+      have hsub := noSelfCtorRecrArr_get h.1.2 i hi'
+      have _ : sizeOf (fds[i]'hi') < sizeOf fds := Array.sizeOf_lt_of_mem (Array.getElem_mem hi')
       exact KExpr.noSelfCtorRecr_implies_noProj hsub
     · simp only [Array.getElem_attach]
-      have hsub := noSelfCtorRecrArr_get h.2 i (by simpa using hi)
-      have _ : sizeOf rs[i] < sizeOf rs := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      have hi' : i < rs.size := by simpa using hi
+      have hsub := noSelfCtorRecrArr_get h.2 i hi'
+      have _ : sizeOf (rs[i]'hi') < sizeOf rs := Array.sizeOf_lt_of_mem (Array.getElem_mem hi')
       exact KExpr.noSelfCtorRecr_implies_noProj hsub
   | .recr _ _ _ _ ps ms mins is maj, h => by
     simp only [KExpr.noSelfCtorRecr, KExpr.noProj, Bool.and_eq_true, Array.all_eq_true] at h ⊢
     refine ⟨⟨⟨⟨fun i hi => ?_, fun i hi => ?_⟩, fun i hi => ?_⟩, fun i hi => ?_⟩, ?_⟩
     · simp only [Array.getElem_attach]
-      have hsub := noSelfCtorRecrArr_get h.1.1.1.1.2 i (by simpa using hi)
-      have _ : sizeOf ps[i] < sizeOf ps := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      have hi' : i < ps.size := by simpa using hi
+      have hsub := noSelfCtorRecrArr_get h.1.1.1.1.2 i hi'
+      have _ : sizeOf (ps[i]'hi') < sizeOf ps := Array.sizeOf_lt_of_mem (Array.getElem_mem hi')
       exact KExpr.noSelfCtorRecr_implies_noProj hsub
     · simp only [Array.getElem_attach]
-      have hsub := noSelfCtorRecrArr_get h.1.1.1.2 i (by simpa using hi)
-      have _ : sizeOf ms[i] < sizeOf ms := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      have hi' : i < ms.size := by simpa using hi
+      have hsub := noSelfCtorRecrArr_get h.1.1.1.2 i hi'
+      have _ : sizeOf (ms[i]'hi') < sizeOf ms := Array.sizeOf_lt_of_mem (Array.getElem_mem hi')
       exact KExpr.noSelfCtorRecr_implies_noProj hsub
     · simp only [Array.getElem_attach]
-      have hsub := noSelfCtorRecrArr_get h.1.1.2 i (by simpa using hi)
-      have _ : sizeOf mins[i] < sizeOf mins := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      have hi' : i < mins.size := by simpa using hi
+      have hsub := noSelfCtorRecrArr_get h.1.1.2 i hi'
+      have _ : sizeOf (mins[i]'hi') < sizeOf mins := Array.sizeOf_lt_of_mem (Array.getElem_mem hi')
       exact KExpr.noSelfCtorRecr_implies_noProj hsub
     · simp only [Array.getElem_attach]
-      have hsub := noSelfCtorRecrArr_get h.1.2 i (by simpa using hi)
-      have _ : sizeOf is[i] < sizeOf is := Array.sizeOf_lt_of_mem (Array.getElem_mem _)
+      have hi' : i < is.size := by simpa using hi
+      have hsub := noSelfCtorRecrArr_get h.1.2 i hi'
+      have _ : sizeOf (is[i]'hi') < sizeOf is := Array.sizeOf_lt_of_mem (Array.getElem_mem hi')
       exact KExpr.noSelfCtorRecr_implies_noProj hsub
     · exact KExpr.noSelfCtorRecr_implies_noProj h.2
   | .quot _ _ α r, h => by

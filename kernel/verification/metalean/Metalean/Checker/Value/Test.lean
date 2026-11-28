@@ -1169,24 +1169,24 @@ def testMemoCache : Bool :=
     let lam1 := KExpr.lam natTy (.app (.const 7 #[]) (.bvar 0))
     let lam2 := KExpr.lam natTy (.bvar 0)
     let ρ0 := VEnv.mk #[] List.nil
-    match evalM kE 0 100 idApp ρ0 Store.empty with
+    match evalM kE {} 0 100 idApp ρ0 Store.empty with
     | none => false
     | some (v1, st1) =>
-      match evalM kE 0 100 natZero ρ0 st1 with
+      match evalM kE {} 0 100 natZero ρ0 st1 with
       | none => false
       | some (v2, st2) =>
-        let (ok1, st3) := convM kE 0 100 0 v1 v2 st2
+        let (ok1, st3) := convM kE {} 0 100 0 v1 v2 st2
         -- Symmetric cache hit with fuel = 1 (insufficient to unfold `idNat` from scratch!)
-        let (okSymHit, _) := convM kE 0 1 0 v2 v1 st3
-        match evalM kE 0 100 lam1 ρ0 st3 with
+        let (okSymHit, _) := convM kE {} 0 1 0 v2 v1 st3
+        match evalM kE {} 0 100 lam1 ρ0 st3 with
         | none => false
         | some (vl1, st4) =>
-          match evalM kE 0 100 lam2 ρ0 st4 with
+          match evalM kE {} 0 100 lam2 ρ0 st4 with
           | none => false
           | some (vl2, st5) =>
-            let (okLam, st6) := convM kE 0 100 0 vl1 vl2 st5
+            let (okLam, st6) := convM kE {} 0 100 0 vl1 vl2 st5
             -- Opened lambda body pair must be cached at depth 1 and hit with fuel = 1
-            let (okLamHit, _) := convM kE 0 1 0 vl2 vl1 st6
+            let (okLamHit, _) := convM kE {} 0 1 0 vl2 vl1 st6
             ok1 && okSymHit && okLam && okLamHit &&
               (st6.equalCache.size > 0) && (st6.evalCache.size > 0)
 #guard testMemoCache
