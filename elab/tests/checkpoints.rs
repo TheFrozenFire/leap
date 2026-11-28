@@ -1499,6 +1499,13 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// The equation lemma of an alternative an earlier one overlaps keeps `simpH`'s local-context order of the overlap
+/// hypothesis: the equation `injection` splits off the first discriminant comes after the second discriminant's.
+#[test]
+fn overlap_hypotheses_in_context_order() {
+    check_project(&[("CompPoly", include_str!("fixtures/overlap_hypotheses_order.lean"))]);
+}
+
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {
