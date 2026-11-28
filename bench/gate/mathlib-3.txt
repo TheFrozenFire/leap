@@ -22,3 +22,10 @@ Mathlib.RingTheory.Ideal.Operations
 Mathlib.RingTheory.PowerSeries.Basic
 Mathlib.Tactic.Algebra.Basic
 Mathlib.Tactic.ModuleNF
+Clean.Gadgets.BLAKE3.FinalStateUpdate
+Clean.Halo2.Compiler.CompiledCopies
+Clean.Halo2.Keygen.Pdqsort
+Clean.Halo2.Tactics.CircuitProofStart
+Clean.Utils.FieldDomainParams
+Clean.Utils.Tactics.ComputableWitnesses
+Clean.Utils.Vector

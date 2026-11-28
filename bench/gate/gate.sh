@@ -6,7 +6,8 @@
 # Each run is a line of $R/gates.jsonl (the dashboard's velocity data): when it was asked for, when it got its slot and
 # when it ended, the revision, the verdict and its number of failures, the shards' VM time and cost, and the causes
 # the CI covers (causes.json).
-#   mathlib-1..3  cold leap builds of select.py's Mathlib shards, compared with stock (shard-mathlib.sh)
+#   mathlib-1..3  cold leap builds of select.py's Mathlib shards, each in its project's workspace with that project's
+#                 representatives, compared with stock (shard-mathlib.sh)
 #   core-tests    select.py's Lean core slice with IR, then its Lean tests (shard-core-tests.sh): OUT/core, OUT/tests
 set -euo pipefail
 sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
@@ -38,7 +39,7 @@ shard() {
 : > "$out/shards.txt"
 pids=()
 for k in 1 2 3; do
-  shard "mathlib-$k" bench/gate/shard-mathlib.sh "$out/mathlib-$k" "bench/gate/mathlib-$k.txt" &
+  shard "mathlib-$k" bench/gate/shard-mathlib.sh "$out/mathlib-$k" "bench/gate/mathlib-$k.txt" "$(cat "bench/gate/workspace-$k.txt")" &
   pids+=($!)
 done
 shard core-tests bench/gate/shard-core-tests.sh "$out" &
