@@ -171,25 +171,64 @@ pub struct LitDesc {
     pub len: u64,
 }
 
-/// A name as bytes: the number of components, then each from the root: `1`, a 4-byte length and the UTF-8 text, or
-/// `2` and an 8-byte number (little endian).
+/// A name as bytes: the number of components, then each from the root, as LEB128 numbers: a string's length times two
+/// plus one and its UTF-8 text, or 0 and the number.
 pub fn encode_name(n: O) -> Vec<u8> {
     let cs = unsafe { crate::name::components(n) };
-    let mut v = (cs.len() as u32).to_le_bytes().to_vec();
+    let mut v = Vec::new();
+    put_uleb(&mut v, cs.len() as u64);
     for c in cs {
         match c {
             crate::name::Comp::Str(s) => {
-                v.push(1);
-                v.extend((s.len() as u32).to_le_bytes());
+                put_uleb(&mut v, 2 * s.len() as u64 + 1);
                 v.extend(s.as_bytes());
             }
             crate::name::Comp::Num(k) => {
-                v.push(2);
-                v.extend(k.to_le_bytes());
+                v.push(0);
+                put_uleb(&mut v, k);
             }
         }
     }
     v
+}
+
+fn put_uleb(v: &mut Vec<u8>, mut x: u64) {
+    loop {
+        let b = (x & 0x7f) as u8;
+        x >>= 7;
+        if x == 0 { v.push(b); return; }
+        v.push(b | 0x80);
+    }
+}
+
+unsafe fn get_uleb(p: &mut *const u8) -> u64 {
+    let (mut x, mut shift) = (0u64, 0);
+    loop {
+        let b = unsafe { **p };
+        *p = unsafe { p.add(1) };
+        x |= ((b & 0x7f) as u64) << shift;
+        if b & 0x80 == 0 { return x; }
+        shift += 7;
+    }
+}
+
+/// The components of [`encode_name`]'s bytes at `p`, from the root, and the bytes' end.
+pub unsafe fn encoded_components<'a>(mut p: *const u8) -> (smallvec::SmallVec<[crate::name::Comp<'a>; 8]>, *const u8) {
+    unsafe {
+        let count = get_uleb(&mut p);
+        let mut cs = smallvec::SmallVec::new();
+        for _ in 0..count {
+            let h = get_uleb(&mut p);
+            if h & 1 == 1 {
+                let len = (h >> 1) as usize;
+                cs.push(crate::name::Comp::Str(std::str::from_utf8_unchecked(std::slice::from_raw_parts(p, len))));
+                p = p.add(len);
+            } else {
+                cs.push(crate::name::Comp::Num(get_uleb(&mut p)));
+            }
+        }
+        (cs, p)
+    }
 }
 
 /// A call slot's callee name, as native code passes it on the slot's first use: the name's Lean hash (little-endian),
@@ -202,21 +241,12 @@ pub fn encode_slot_name(n: O) -> Vec<u8> {
 
 /// The persistent name of [`encode_name`]'s bytes at `p`.
 pub unsafe fn decode_name(p: *const u8) -> O {
-    unsafe {
-        let rd = |at: usize, n: usize| std::slice::from_raw_parts(p.add(at), n);
-        let k = u32::from_le_bytes(rd(0, 4).try_into().unwrap());
-        let mut at = 4;
-        let mut n = bx(0);
-        for _ in 0..k {
-            if *p.add(at) == 1 {
-                let len = u32::from_le_bytes(rd(at + 1, 4).try_into().unwrap()) as usize;
-                n = mk_cached_name_str(n, std::str::from_utf8(rd(at + 5, len)).expect("UTF-8 name"));
-                at += 5 + len;
-            } else {
-                n = mk_cached_name_num(n, u64::from_le_bytes(rd(at + 1, 8).try_into().unwrap()) as usize);
-                at += 9;
-            }
-        }
-        n
+    let mut n = bx(0);
+    for c in unsafe { encoded_components(p) }.0 {
+        n = match c {
+            crate::name::Comp::Str(s) => mk_cached_name_str(n, s),
+            crate::name::Comp::Num(k) => mk_cached_name_num(n, k as usize),
+        };
     }
+    n
 }

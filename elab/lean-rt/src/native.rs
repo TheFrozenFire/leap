@@ -31,59 +31,28 @@ const MAX_MODULES: usize = 1 << 14;
 /// The bytes of a descriptor's name, in the format of [`encode_name`].
 unsafe fn encoded_name_bytes<'a>(p: *const u8) -> &'a [u8] {
     unsafe {
-        let components = u32::from_le(p.cast::<u32>().read_unaligned());
-        let mut len = 4;
-        for _ in 0..components {
-            let field = p.add(len);
-            len += if *field == 1 {
-                5 + u32::from_le(field.add(1).cast::<u32>().read_unaligned()) as usize
-            } else {
-                9
-            };
-        }
-        std::slice::from_raw_parts(p, len)
+        let end = encoded_components(p).1;
+        std::slice::from_raw_parts(p, end.offset_from(p) as usize)
     }
 }
 
 /// [`decode_name`] as an ordinary (owned, releasable) object, for lookups.
 pub(crate) unsafe fn decode_name_temp(p: *const u8) -> O {
-    unsafe {
-        let rd = |at: usize, n: usize| std::slice::from_raw_parts(p.add(at), n);
-        let k = u32::from_le_bytes(rd(0, 4).try_into().unwrap());
-        let mut at = 4;
-        let mut n = bx(0);
-        for _ in 0..k {
-            if *p.add(at) == 1 {
-                let len = u32::from_le_bytes(rd(at + 1, 4).try_into().unwrap()) as usize;
-                n = crate::name::mk_name_str(n, std::str::from_utf8_unchecked(rd(at + 5, len)));
-                at += 5 + len;
-            } else {
-                n = crate::name::mk_name_num(n, u64::from_le_bytes(rd(at + 1, 8).try_into().unwrap()) as usize);
-                at += 9;
-            }
-        }
-        n
+    let mut n = bx(0);
+    for c in unsafe { encoded_components(p) }.0 {
+        n = match c {
+            Comp::Str(s) => crate::name::mk_name_str(n, s),
+            Comp::Num(k) => crate::name::mk_name_num(n, k as usize),
+        };
     }
+    n
 }
 
 /// Whether [`encode_name`]'s bytes at `p` are `name`. Components arrive in root-first order, while Lean names link
-/// toward the root: short names are read inline, then compared in Lean's order.
+/// toward the root: they are compared in Lean's order.
 pub(crate) unsafe fn encoded_is(p: *const u8, mut name: O) -> bool {
     unsafe {
-        let count = u32::from_le(p.cast::<u32>().read_unaligned());
-        let mut p = p.add(4);
-        let mut components: smallvec::SmallVec<[Comp<'_>; 8]> = smallvec::SmallVec::new();
-        for _ in 0..count {
-            if *p == 1 {
-                let len = u32::from_le(p.add(1).cast::<u32>().read_unaligned()) as usize;
-                components.push(Comp::Str(std::str::from_utf8_unchecked(std::slice::from_raw_parts(p.add(5), len))));
-                p = p.add(5 + len);
-            } else {
-                components.push(Comp::Num(u64::from_le(p.add(1).cast::<u64>().read_unaligned())));
-                p = p.add(9);
-            }
-        }
-        for component in components.iter().rev() {
+        for component in encoded_components(p).0.iter().rev() {
             if is_scalar(name) {
                 return false;
             }
