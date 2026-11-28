@@ -12,3 +12,4 @@ elab/ack.lean	The kernel caches delta unfold results differently, so diagnostic 
 elab/due_to_metavariables.lean	The stuck typeclass and application mismatch diagnostics expose numeric metavariable IDs in `#guard_msgs`.
 elab/match1.lean	The unresolved pattern-variable diagnostic and recovered term expose numeric metavariable IDs in `#guard_msgs`.
 elab/isDefEqProjIssue.lean	A free variable outside a kernel query's local context is refused; stock answers when its conversion never reads the variable's type, which depends on the order our kernel compares terms in.
+pkg/frontend	Its program locates its module's source through `findOLean`, which needs the module's `.olean` or its directory on `LEAN_PATH`; `leap build` writes no `.olean` files, by design, so no search path entry has `Frontend`.
