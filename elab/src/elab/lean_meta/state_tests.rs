@@ -452,7 +452,7 @@ fn lazy_native_terms_declare_reachable_universes_before_returning_to_lean() {
         let empty = initial(rt, &[]).unwrap().into_raw();
         let u = rt.elab().m.new_lmvar();
         let sort = rt.elab().m.st.sort(u);
-        assert!(rt.host.hs.lmvar_log.is_empty());
+        assert!(rt.host.hs.named_levels.log.is_empty());
         let ctx = hand_over(rt, unsafe { Obj::from_raw(empty).cast() }, &[sort]).unwrap().into_raw();
         assert_eq!(rt.host.sync.versions.last().unwrap().lmvars.len(), 1);
         let returned = expr(&mut rt.host, sort).into_raw();
