@@ -738,6 +738,26 @@ mod tests {
             fs::remove_dir_all(self.0.parent().unwrap()).unwrap();
         }
     }
+    /// A flush that rejects a declaration outside a checkpoint leaves it in the reader: no trusted base is written from
+    /// that reader.
+    #[test]
+    fn a_failed_flush_refuses_the_snapshot() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        let fixture = Fixture::new();
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let name = input.env.name("bad");
+        // `bad : Prop := Prop` is ill-typed: `Prop : Type`.
+        let prop = input.t.node(Node::Sort(0));
+        let declared = input.declare(Declaration::Definition {
+            signature: Signature { name, params: vec![], ty: prop },
+            value: prop,
+            hints: Hints::Abbrev,
+            safety: Safety::Safe,
+        });
+        let flushed = input.flush();
+        assert!(declared.is_err() || flushed.is_err(), "the ill-typed definition is rejected");
+        assert!(write(&input, &fixture.0).is_err());
+    }
     fn fixture() -> Input {
         let mut input = Input::new(NonZeroUsize::MIN);
         let prefix = input.env.name("test");
