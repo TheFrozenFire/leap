@@ -179,13 +179,8 @@ def previous(sha, out):
     return max(runs)[1] if runs else None
 
 
-def main():
-    signal.signal(signal.SIGTERM, stop)
-    sha = git('rev-parse', '--verify', sys.argv[1] + '^{commit}')
-    out = BASE / f"{time.strftime('%m%d-%H%M')}-{sha[:9]}"
-    out.mkdir(parents=True)
-    (out / 'revision').write_text(sha + '\n')
-    (out / 'base').write_text(BASE_CORE + '\n')
+def compare(sha, out):
+    """The check of SHA into OUT, its comparison with the previous check and the bisection of what regressed."""
     now = check(sha, sha, targets(sha), out, True)
     for part in ('core', 'mathlib'):
         if (out / part / 'status.jsonl').is_file():
@@ -218,7 +213,26 @@ def main():
     (out / 'culprits.txt').write_text('\n'.join(lines) + '\n')
     (out / 'finished').touch()
     print('\n'.join(lines))
-    subprocess.run([sys.executable, '-B', str(REPO / 'bench/dashboard/collect.py')])
+
+
+def main():
+    signal.signal(signal.SIGTERM, stop)
+    sha = git('rev-parse', '--verify', sys.argv[1] + '^{commit}')
+    out = BASE / f"{time.strftime('%m%d-%H%M')}-{sha[:9]}"
+    out.mkdir(parents=True)
+    (out / 'revision').write_text(sha + '\n')
+    (out / 'base').write_text(BASE_CORE + '\n')
+    try:
+        compare(sha, out)
+    except Exception as e:
+        # A run that fails says so where the dashboard reads a check's outcome (culprits.txt), as one that did not build
+        # does, and is marked failed.
+        (out / 'culprits.txt').write_text(f'the check failed: {type(e).__name__}: {e}\n')
+        (out / 'failed').touch()
+        (out / 'finished').touch()
+        raise
+    finally:
+        subprocess.run([sys.executable, '-B', str(REPO / 'bench/dashboard/collect.py')])
 
 
 if __name__ == '__main__':
