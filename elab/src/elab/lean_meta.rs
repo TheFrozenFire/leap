@@ -371,9 +371,8 @@ struct FiberContext<C: Core> {
 /// it runs, its synchronized contexts extend a base (`state::record_base`) like a native frame's, also when its
 /// creator ran outside any. A switch between tasks exchanges all of it (`Host::switch_task`), so that a task suspended
 /// in a native call, as a tactic sleeping in Lean code the native elaborator called, resumes to the state it left. The
-/// Lean names of the engine's variables are shared: tasks draw them from name generators of their own, and a task's
-/// results name the engine's variables its caller takes up. What a task undoes of them and which universe
-/// metavariables its contexts take up are its own.
+/// Lean names of the engine's variables are shared, while the bindings from Lean names to engine metavariables
+/// follow the task's synchronized contexts.
 struct TaskContext<C: Core> {
     generation: u64,
     world: Option<C::Snap>,
@@ -385,9 +384,7 @@ struct TaskContext<C: Core> {
 struct TaskElaboration<C: Core> {
     term: crate::elab::app::TaskTerm,
     registers: crate::meta::TaskRegisters,
-    renamed: handles::Renames,
-    lmvar_log: Vec<u32>,
-    lmvar_logged: rustc_hash::FxHashSet<u32>,
+    bindings: handles::TaskBindings,
     sync: state::Sync<C>,
 }
 
@@ -396,8 +393,8 @@ impl<C: Core> TaskElaboration<C> {
     fn fork(rt: &Rt<MetaHost<C>>) -> Self {
         let h = &rt.host;
         let el = h.elab_ref();
-        TaskElaboration { term: el.new_task_term(), registers: el.m.new_task_registers(), renamed: Default::default(),
-            lmvar_log: Vec::new(), lmvar_logged: Default::default(), sync: h.sync.fork() }
+        TaskElaboration { term: el.new_task_term(), registers: el.m.new_task_registers(), bindings: h.hs.fork_task_bindings(),
+            sync: h.sync.fork() }
     }
 }
 
@@ -528,9 +525,7 @@ impl<C: Core> TaskContext<C> {
         // The engine's view of the module's constants is the running native call's.
         h.elab_held().m.swap_branch_view(&mut c.branch_view);
         let e = &mut self.elaboration;
-        swap(&mut h.hs.renamed, &mut e.renamed);
-        swap(&mut h.hs.lmvar_log, &mut e.lmvar_log);
-        swap(&mut h.hs.lmvar_logged, &mut e.lmvar_logged);
+        h.hs.exchange_task_bindings(&mut e.bindings);
         swap(&mut h.sync, &mut e.sync);
         let el = h.elab_held();
         el.swap_task_term(&mut e.term);
@@ -2338,7 +2333,7 @@ pub fn goals_of<C: Core>(h: &mut MetaHost<C>, mut l: O) -> lean_rt::interp::R<Go
     let mut v = Vec::new();
     while !is_scalar(l) {
         let n = unsafe { ctor_get(l, 0) };
-        match h.hs.mvar_of.get(&NameKey(n)) {
+        match h.hs.mvar_bindings().get(&NameKey(n)) {
             Some(&m) => v.push(m),
             None => return lean_rt::interp::trap(format!("unknown goal {}", name_string(n))),
         }

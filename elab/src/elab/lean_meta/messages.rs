@@ -347,7 +347,7 @@ impl StructuredMessage {
         // (`addMessageContext`): the context has every metavariable Lean code has a name for.
         let named = deferred.action.shows_lean_data().then(|| {
             let hs = &rt.host.hs;
-            (hs.mvar_of.values().copied().collect::<Vec<_>>(), hs.lmvar_of.values().copied().collect::<Vec<_>>())
+            (hs.mvar_bindings().values().copied().collect::<Vec<_>>(), hs.lmvar_bindings().values().copied().collect::<Vec<_>>())
         });
         let m = &mut rt.elab().m;
         let mut roots = deferred.action.roots(m.st()).into_owned();
