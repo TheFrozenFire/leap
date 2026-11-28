@@ -299,12 +299,10 @@ fn level_maps(m: Ref<lean::MetavarContext>) -> (usize, usize) {
 
 /// Lean gives a metavariable the index its context's counter has when it declares it
 /// (`MetavarContext.addExprMVarDecl`), and the counter goes back with the context; Lean code tells the metavariables
-/// a step made by their indices against the counter before it (`filterOldMVars`). Write-back numbers native
-/// metavariables in the order the engine made them, past indices already reserved in nested projections, and
-/// advances the context's counter. One a restore undid takes the index before the counter
-/// without moving it, as Lean's restored counter forgets it: older than what Lean code makes later. Those that exist when
-/// a frame's base context is made take theirs then, after every index given before (`next`), and the base's counter
-/// follows them. Declarations arriving from Lean keep their index.
+/// a step made by their indices against the counter before it (`filterOldMVars`). Both a frame's base and its
+/// write-back number native metavariables in creation order, past indices reserved by nested projections. A
+/// declaration that a restore undid takes the index before the counter without moving it. Declarations already
+/// numbered by a projection or imported from Lean keep their indices without advancing the counter again.
 #[derive(Clone, Default)]
 struct DeclarationIndices {
     /// The index of each native ID, `NO_INDEX` for one that has none. Tasks share these indices with the
@@ -323,28 +321,10 @@ impl DeclarationIndices {
         self.by_id.borrow().get(id as usize).copied().filter(|&index| index != NO_INDEX)
     }
 
-    /// Number the native IDs below `count` that have no index together, after every index given before: the counter
-    /// after them.
-    fn reserve_base(&mut self, count: usize) -> usize {
-        if count > self.reserved {
-            let (from, next) = (self.reserved, self.next);
-            let mut by_id = self.by_id.borrow_mut();
-            let known = by_id.len().min(count);
-            for (id, slot) in by_id[from.min(known)..known].iter_mut().enumerate() {
-                if *slot == NO_INDEX { *slot = next + id; }
-            }
-            let start = next + (known.max(from) - from);
-            by_id.extend(start..start + (count - known.max(from)));
-            self.next += count - from;
-            self.reserved = count;
-        }
-        self.next
-    }
-
     /// Number new native declarations in creation order and return the context's updated counter. Live declarations
     /// follow indices already reserved by nested projections, whose counters may be ahead of the caller's. An undone
     /// declaration takes the index before the context's counter and leaves it unchanged.
-    fn reserve_step(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
+    fn reserve(&mut self, count: usize, mut counter: usize, undone: impl Fn(u32) -> bool) -> usize {
         let mut by_id = self.by_id.borrow_mut();
         if by_id.len() < count { by_id.resize(count, NO_INDEX); }
         for id in self.reserved.min(count)..count {
@@ -1060,12 +1040,11 @@ pub(super) fn captured_context<C: Core>(rt: &mut Rt<MetaHost<C>>, ctx: &crate::m
 
 /// The counters of a frame's base context: every native metavariable made so far has its index.
 fn projection_counters<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, usize) {
-    let (exprs, levels) = {
-        let m = &rt.elab().m;
-        (m.num_mvars(), m.num_lmvars())
-    };
-    let sync = &mut rt.host.sync;
-    (sync.expr_indices.reserve_base(exprs), sync.level_indices.reserve_base(levels))
+    let (el, sync) = rt.host.elab_and_sync();
+    (
+        sync.expr_indices.reserve(el.m.num_mvars(), sync.expr_indices.next, |i| el.m.undone_mvar(i)),
+        sync.level_indices.reserve(el.m.num_lmvars(), sync.level_indices.next, |i| el.m.undone_lmvar(i)),
+    )
 }
 
 /// Finish numbering the retained declarations, then switch the counters without changing their indices.
@@ -2114,8 +2093,8 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext
         let counter = super::nat::<usize>(m.borrow().mvar_counter().raw(), "metavariable index out of range")?.max(super::nat(last.mvar_counter().raw(), "metavariable index out of range")?);
         let lcounter = super::nat::<usize>(m.borrow().lmvar_counter().raw(), "metavariable index out of range")?.max(super::nat(last.lmvar_counter().raw(), "metavariable index out of range")?);
         let (el, sync) = rt.host.elab_and_sync();
-        with_counters(m, sync.expr_indices.reserve_step(exprs, counter, |i| el.m.undone_mvar(i)),
-            sync.level_indices.reserve_step(levels, lcounter, |i| el.m.undone_lmvar(i)))
+        with_counters(m, sync.expr_indices.reserve(exprs, counter, |i| el.m.undone_mvar(i)),
+            sync.level_indices.reserve(levels, lcounter, |i| el.m.undone_lmvar(i)))
     };
     let r = write_back_go(rt, m, roots)?;
     // A version stands for the engine's term state as well (restoring a context Lean saved brings back the pending

@@ -94,17 +94,17 @@ def build_span(directory):
 
 
 def peak(directory):
-    """A build's peak memory: the peak anonymous memory of its cgroup (validate-part.sh's file_build), sampled every
-    10 ms."""
+    """A build's peak memory (memory.json's peakMemory, validate-part.sh's file_build): its cgroup's anonymous memory
+    and its processes' file-backed and shared PSS at the instant their sum peaked (cgroup-anon-peak.py)."""
     path = directory / 'memory.json'
-    value = json.loads(path.read_text()).get('peakCgroup') if path.is_file() else None
+    value = json.loads(path.read_text()).get('peakMemory') if path.is_file() else None
     return value if type(value) is int and value > 0 else None
 
 
 def peak_module(directory):
-    """The module the build was at when its cgroup's peak was reached (memory-samples.jsonl's row at that time)."""
+    """The module the build was at when its peak memory was reached (memory-samples.jsonl's row at that time)."""
     memory, samples = directory / 'memory.json', directory / 'memory-samples.jsonl'
-    when = json.loads(memory.read_text()).get('peakCgroupMillis') if memory.is_file() else None
+    when = json.loads(memory.read_text()).get('peakMemoryMillis') if memory.is_file() else None
     if when is None or not samples.is_file():
         return None
     module = None

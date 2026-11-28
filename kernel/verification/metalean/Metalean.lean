@@ -70,11 +70,17 @@ public import Metalean.Checker.Slow.Projection
 public import Metalean.Checker.Slow.Whnf
 public import Metalean.Checker.Value.BuilderDenotes
 public import Metalean.Checker.Value.CaseFnDenotes
+public import Metalean.Checker.Value.Check
+public import Metalean.Checker.Value.CheckSound
 public import Metalean.Checker.Value.Eval
 public import Metalean.Checker.Value.Helpers
+public import Metalean.Checker.Value.NoRec
+public import Metalean.Checker.Value.NoRecSound
 public import Metalean.Checker.Value.Soundness
+public import Metalean.Checker.Value.Store
 public import Metalean.Checker.Value.SubstCongr
 public import Metalean.Checker.Value.Syntax
+public import Metalean.Checker.Value.Test
 public import Metalean.Checker.Value.Val
 public import Metalean.Control
 public import Metalean.Data.Fin

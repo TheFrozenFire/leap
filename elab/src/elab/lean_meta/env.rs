@@ -977,22 +977,28 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     let header = header(rt, module)?.into_object();
     let env = State(new_environment(rt, consts, exts, header)?);
     let is_module = unsafe { *ctor_scalar(header, 7, 4) != 0 };
-    let level = import_level(rt, is_module);
-    let differs = level != OLeanLevel::Exported && imported(rt, module)?.srcs.iter().any(|(_, main)| *main == Some(OLeanLevel::Exported));
-    let initial = if differs {
-        let data = ((module.0 as usize) << 1) | usize::from(level == OLeanLevel::Private);
-        unsafe {
-            let copy = copy_ctor(env.0);
-            dec(ctor_get(copy, 1));
-            ctor_set(copy, 1, alloc_external(K_SERVER_EXTS, data));
-            State(copy)
-        }
-    } else { env };
+    let initial = at_import_level(rt, module, is_module, env)?;
     rt.host.exts.envs.insert(module.0, initial.clone());
     let env = realize::initialize(rt, module, initial.0)?;
     let env = State(env);
     rt.host.exts.envs.insert(module.0, env.clone());
     Ok(env)
+}
+
+/// Environment `env` of module `module` with the header extension states (`Environment.serverBaseExts`) of the
+/// module's import level (`ImportedModule.serverData?`), when that level reads other parts of its imports than their
+/// exported ones.
+fn at_import_level<C: Core>(rt: &mut Rt<H<C>>, module: Name, is_module: bool, env: State) -> R<State> {
+    let level = import_level(rt, module, is_module);
+    let differs = level != OLeanLevel::Exported && imported(rt, module)?.srcs.iter().any(|(_, main)| *main == Some(OLeanLevel::Exported));
+    if !differs { return Ok(env); }
+    let data = ((module.0 as usize) << 1) | usize::from(level == OLeanLevel::Private);
+    Ok(unsafe {
+        let copy = copy_ctor(env.0);
+        dec(ctor_get(copy, 1));
+        ctor_set(copy, 1, alloc_external(K_SERVER_EXTS, data));
+        State(copy)
+    })
 }
 
 /// A fresh `Environment` (`Environment.ofKernelEnv`) of the constants `consts`, extension states `exts` and header
@@ -3586,7 +3592,25 @@ pub(super) fn imported_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
     if let Some((m, map)) = &rt.host.exts.imported_const2modidx && *m == module.0 {
         return Ok(map.0);
     }
-    let map = import_work(rt, |rt| -> R<State> {
+    let map = module_const2modidx(rt)?;
+    let o = map.0;
+    rt.host.exts.imported_const2modidx = Some((module.0, map));
+    Ok(o)
+}
+
+/// `Kernel.Environment.const2ModIdx` of the environment whose module handle is `modules` (borrowed, `K_MODULES`): an
+/// import root's from its context, which keeps it, wherever Lean code projects it; the build module's otherwise.
+pub(super) fn handle_const2modidx<C: Core>(rt: &mut Rt<H<C>>, modules: O) -> R<O> {
+    match realize::modules_scope(modules) {
+        0 => imported_const2modidx(rt),
+        id => realize::context_const2modidx(rt, id),
+    }
+}
+
+/// `Environment.const2ModIdx` of the current module's imports, as Lean's `finalizeImport` builds it.
+pub(super) fn module_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
+    let module = rt.elab().module;
+    import_work(rt, |rt| -> R<State> {
         let header = header(rt, module)?;
         // `EnvironmentHeader.moduleData`, its seventh field.
         let data = unsafe { ctor_get(header.0, 6) };
@@ -3609,10 +3633,7 @@ pub(super) fn imported_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<O> {
         let extra = State(lean_rt::prims::array::mk_array(&extra));
         let f = rt.find_str("Leap.importedConst2ModIdx").expect("Leap.importedConst2ModIdx");
         Ok(State(rt.call_borrowing(f, &[data as u64, extra.0 as u64])? as O))
-    })?;
-    let o = map.0;
-    rt.host.exts.imported_const2modidx = Some((module.0, map));
-    Ok(o)
+    })
 }
 
 /// Build the indexed public/private views of an extension from its immutable sparse directory.
@@ -5634,12 +5655,13 @@ pub(super) struct IrSources {
     ir_images: Option<FxHashSet<usize>>,
 }
 
-/// `processHeaderCore`'s `globalLevel`: a file that is not a `module` imports at the private level, a `module` at the
-/// server level when `Elab.inServer` is set in its header-time options, else at the exported level.
-fn import_level<C: Core>(rt: &Rt<H<C>>, is_module: bool) -> OLeanLevel {
+/// The level module `module` imports at (`processHeaderCore`'s and `importModules`' `globalLevel`): the private level
+/// for a file that is not a `module` or an import root at that level, else the server level when the module imports at
+/// it (`Core::server_level`), else the exported level.
+fn import_level<C: Core>(rt: &mut Rt<H<C>>, module: Name, is_module: bool) -> OLeanLevel {
     if !is_module {
         OLeanLevel::Private
-    } else if super::options::in_server(rt) {
+    } else if rt.elab().m.server_level(module) {
         OLeanLevel::Server
     } else {
         OLeanLevel::Exported
@@ -5657,7 +5679,8 @@ fn ir_sources<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<std::rc::Rc<IrSourc
     // server level), else its exported data; a file that is not a `module` has no `.ir` and gives its data. Lean's
     // `mkIRData` makes the `.ir` of the IR declarations, initializers and package names (`exportIREntries`) alone, so
     // other extensions have no entries in it. Without a header every module's IR is imported.
-    let level = rt.elab().m.module_header(module).map(|h| h.is_module).map(|is_module| import_level(rt, is_module));
+    let is_module = rt.elab().m.module_header(module).map(|h| h.is_module);
+    let level = is_module.map(|is_module| import_level(rt, module, is_module));
     let ir_modules: Option<FxHashSet<String>> = rt.elab().m.module_header(module).filter(|_| level == Some(OLeanLevel::Exported)).map(|h| {
         let names = &rt.elab().m.st_ref().names;
         h.modules.iter().filter(|(_, e)| e.needs_ir_trans || e.import_all).map(|(n, _)| names.display(*n).to_string()).collect()
@@ -6635,8 +6658,8 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool) -> R<u64
     }
 }
 
-fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
-    if !(rt.host.command && rt.host.realizing.is_empty()) {
+fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], nested_frontend: bool) -> R<u64> {
+    if !(rt.host.command && rt.host.realizing.is_empty() || nested_frontend) {
         return super::boundary::meta_error(rt, "addDecl from Lean code: an inductive type outside a command elaborator");
     }
     let Some((lparams, nparams, types, unsafe_)) = decode_inductive(rt, a[0] as O)? else {
@@ -6664,8 +6687,8 @@ fn add_inductive_decl<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
 lean_rt::prim! {
     /// `mkCasesOnImp (env) (declName)`: the native `casesOn` of the inductive type `declName` of the environment in
     /// force, as a `Declaration.defnDecl`, or `Kernel.Exception.other` with the native error.
-    pub(super) fn mk_cases_on_imp[C: Core](rt: H<C>, _env: Obj, decl_name: Ref) -> Obj {
-        owned(mk_cases_on(rt, decl_name.raw()))
+    pub(super) fn mk_cases_on_imp[C: Core](rt: H<C>, env: Obj, decl_name: Ref) -> Obj {
+        owned(realize::with_environment(rt, env.borrow().raw(), |rt| mk_cases_on(rt, decl_name.raw())))
     }
 }
 
@@ -6698,10 +6721,8 @@ lean_rt::prim! {
     }
 }
 
-// `addDecl (decl) (forceExpose)` and the Core context and state: the declaration becomes an auxiliary
-// declaration of the one being elaborated, which later elaboration sees and the gate checks. Definitions,
-// theorems, axioms, unsafe definitions and (from a command elaborator) inductive types are supported; quotients and
-// partial definitions are not.
+// `addDecl (decl) (forceExpose)` in the caller's Core context and state. Commands publish directly into their
+// environment. Native term elaboration stages auxiliary declarations until its command publishes them.
 lean_rt::prim! {
     fn add_decl[C: Core](rt: H<C>, decl: Obj, force_expose: u8, core_context: Ref, core_state: Ref, _w: Erased) -> Obj {
         let a = [decl.borrow().raw() as u64, force_expose as u64, core_context.raw() as u64, core_state.raw() as u64, bx(0) as u64];
@@ -6738,10 +6759,14 @@ fn add_decl_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         }
     };
     let key = State(lean_rt::images::mk_name("Elab.async"));
-    let default = u64::from(rt.elab().m.opts().elab_async);
+    let env = unsafe { ctor_get(*cell_val(a[3] as O), 0) };
+    let nested_frontend = realize::in_import_root(rt, realize::scope(env));
+    let default = u64::from(!nested_frontend && rt.elab().m.opts().elab_async);
     let async_check = can_fork && super::options::bool_value(opts.0, key.0, default) != 0;
     let view = super::enter_caller(rt, a[3] as O);
-    let r = realize::with_core_environment(rt, a[3] as O, |rt| add_decl_active(rt, a, opts.0, async_check));
+    let r = realize::with_core_environment(rt, a[3] as O, |rt| {
+        add_decl_active(rt, a, opts.0, async_check, nested_frontend)
+    });
     super::leave_caller(rt, view);
     let r = r?;
     if async_check {
@@ -6936,7 +6961,7 @@ fn check_staged_add_decl<C: Core>(
     Ok(Some(error))
 }
 
-fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: bool) -> R<u64> {
+fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: bool, nested_frontend: bool) -> R<u64> {
     let d = a[0] as O;
     match if is_scalar(d) { 4 } else { unsafe { tag(d) } } {
         0..=3 | 5 => {}
@@ -6944,7 +6969,7 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
             if let Some(error) = warn_if_uses_sorry(rt, a)? {
                 return Ok(error);
             }
-            return add_inductive_decl(rt, a);
+            return add_inductive_decl(rt, a, nested_frontend);
         }
         _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
     }
@@ -6970,9 +6995,10 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
         let msg = format!("attribute {attr}: Lean's code adds {}, which must be the native elaborator's", names.join(", "));
         return super::boundary::meta_error(rt, &msg);
     }
-    // From a command elaborator: the module's constants, exported as the environment's `isExporting` and the
-    // call's `forceExpose` say (`addDecl (decl) (forceExpose)` and the Core context and state).
-    if rt.host.command && rt.host.realizing.is_empty() {
+    // Command elaboration publishes constants in its environment. A nested frontend publishes and checks them
+    // before saving its environment, so later commands can use them in kernel queries and inductive declarations.
+    if rt.host.command && rt.host.realizing.is_empty() || nested_frontend {
+        let async_check = async_check && !nested_frontend;
         let state = a[3] as O;
         let env = unsafe { ctor_get(*cell_val(state), 0) };
         // The constants it adds are in that environment's epochs. A command can restore its Lean environment and retry
@@ -7378,8 +7404,9 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_leve
     }
     let level = match level {
         0 => OLeanLevel::Exported,
+        1 => OLeanLevel::Server,
         2 => OLeanLevel::Private,
-        _ => return fail("importModules: leap imports at the exported and private levels".into()),
+        _ => return trap("importModules: an import level that is not an `OLeanLevel`"),
     };
     let mut list = Vec::new();
     for i in 0..unsafe { array_size(imports) } {
@@ -7413,7 +7440,7 @@ fn import_modules_in<C: Core>(rt: &mut Rt<H<C>>, imports: O, opts: O, trust_leve
         lean_rt::prims::sys::ref_set(rt, r.borrow().raw(), bx(v as usize))
     };
     set(rt, &importing, true)?;
-    let result = import_root_of(rt, (list, level == OLeanLevel::Private, trust_level, load_exts), opts);
+    let result = import_root_of(rt, (list, level, trust_level, load_exts), opts);
     set(rt, &importing, false)?;
     set(rt, &run_initializers, false)?;
     match result? {
@@ -7441,7 +7468,7 @@ fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) 
             let root_name = lean_rt::images::mk_name(&format!("_leap_import_root_{}", rt.host.exts.import_roots));
             let root = native_name(&mut rt.host, root_name);
             dec(root_name);
-            let import_root = match rt.elab().m.import_root(root, &key.0, !key.1) {
+            let import_root = match rt.elab().m.import_root(root, &key.0, key.1 != OLeanLevel::Private, key.1 == OLeanLevel::Server) {
                 Ok(r) => r,
                 Err(crate::core::ImportRootError::Unknown(m)) => {
                     let m = rt.elab().m.st_ref().names.display(m);

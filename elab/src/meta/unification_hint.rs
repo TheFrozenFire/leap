@@ -125,7 +125,7 @@ impl Meta {
         self.caches.whnf.clear();
         self.caches.matcher.clear();
         self.caches.dt_key.clear();
-        self.caches.defeq.clear();
+        self.caches.clear_defeq_per_call();
         self.caches.binding.clear();
         self.whnf_memo = super::empty_whnf_memo();
         self.zeta_stash = [None, None];

@@ -899,6 +899,10 @@ lean_rt::prim! {
 
 // `mainCore`'s arguments, which it borrows.
 fn main_core_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
+    let env = unsafe { ctor_get(*cell_val(a[7] as O), 0) };
+    if !env::elaborates_natively(rt, env) {
+        return main_ir(rt, a, "Lean frontend environment".into());
+    }
     // Configuration checks need no native state. Unsupported runs enter their original IR directly.
     let context = a[1] as O;
     if unsafe { *ctor_scalar(context, 10, 8) } != 0 {

@@ -163,6 +163,50 @@ pub trait Environment {
 /// Our module's environment. `None` compares values exactly, as a comparison without it does.
 pub type ModuleEnv<'a> = Option<&'a mut dyn Environment>;
 
+/// The declarations and exported interface of one module.
+pub(super) struct ModuleOutput<'a> {
+    pub(super) constants: &'a [u8],
+    pub(super) records: &'a str,
+    pub(super) visibility: &'a serde_json::Value,
+    pub(super) parser: &'a serde_json::Value,
+}
+
+/// Compare a module's exports using the environment and auxiliary names of its own imports.
+pub(super) fn module(
+    meta: &mut crate::meta::Meta,
+    consts: &[&Const],
+    stock: ModuleOutput<'_>,
+    ours: ModuleOutput<'_>,
+    imported: &[(Name, Name)],
+) -> (crate::name::Names, Report, Option<String>) {
+    let (st, stock_consts) = crate::ingest::read_module(Store::empty(), stock.constants);
+    let (mut st, our_consts) = crate::ingest::read_module(st, ours.constants);
+    let live = &meta.st.names;
+    // Only the stock names present in the two outputs can be referenced by the comparison.
+    let pairs: Vec<_> = imported.iter().copied()
+        .filter_map(|(a, b)| Some((find_name(&st.names, live, a)?, b))).collect();
+    let imported: Vec<_> = pairs.into_iter()
+        .map(|(a, b)| (a, crate::info::name(&mut st.names, &crate::record::name_json(live, b)))).collect();
+    let mut env = BuiltModule::new(meta, consts, &st.names);
+    let mut report = declarations(&st, &stock_consts, &our_consts, &imported, Some(&mut env));
+    records(&st.names, stock.records, ours.records, &mut report);
+    let difference = incompatibility(&st, &stock_consts, &our_consts, &report,
+        [stock.visibility, ours.visibility], [stock.parser, ours.parser], Some(&mut env));
+    (st.names, report, difference)
+}
+
+/// The name of `names` that is `n` of `from`, when `names` has it.
+fn find_name(names: &crate::name::Names, from: &crate::name::Names, n: Name) -> Option<Name> {
+    if n == Name::ANON {
+        return Some(Name::ANON);
+    }
+    let pre = find_name(names, from, from.prefix(n))?;
+    match from.part(n) {
+        crate::name::Part::Str(s) => names.find_str(pre, from.sym_str(s)),
+        part @ crate::name::Part::Num(_) => names.find(pre, part),
+    }
+}
+
 /// A subterm pair the value comparison visits: its parent's index, our side's step into it (none for a step into
 /// stock's metadata), and the trail and pending-pair lengths when it was taken, which freeing it as a proof undoes
 /// back to.
@@ -897,8 +941,7 @@ pub fn ordered_records(names: &crate::name::Names, stock: &serde_json::Value, ou
 
 /// The check of the elaboration-data records, JSON lines compared as values, stock's names renamed as the constants'
 /// check renamed them; a record that mentions an auxiliary constant of its side the renaming pairs with none of the
-/// other's does not count, nor the namespace record of a namespace only auxiliary constants are in, nor an additional
-/// import dependency (`extraModUses`, and `indirectModUseExt`'s attributes on other modules' declarations).
+/// other's does not count, nor the namespace record of a namespace only auxiliary constants are in.
 pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Report) {
     let to = RecordRenaming::new(names, &r.renamed);
     let set = |s: &str, side: usize| -> FxHashMap<String, usize> {
@@ -908,9 +951,7 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
         let mut m = FxHashMap::default();
         for l in s.lines().filter(|l| !l.is_empty()) {
             let v: serde_json::Value = crate::json::J::parse(l).to_value();
-            if mentions(&v, &one_sided) || v.get("namespace").is_some_and(|n| namespaces.contains(&canonical(n)))
-                || v.get("extraModUse").is_some() || v.get("indirectModUse").is_some()
-            {
+            if mentions(&v, &one_sided) || v.get("namespace").is_some_and(|n| namespaces.contains(&canonical(n))) {
                 continue;
             }
             let v = if side == 0 { to.apply(v) } else { v };

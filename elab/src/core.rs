@@ -48,8 +48,8 @@ pub trait Core: 'static {
     /// A module `root` of no constants whose imports are `imports` (each a module, public, all and meta), for a running
     /// program's `importModules`: the native environment of its view, the view (as `Meta::module_view` gives it) and
     /// its import order (`Meta::module_import_order`). An import not among the modules, or imports that reach the
-    /// build's current module, are refused.
-    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool) -> Result<ImportRoot, ImportRootError>;
+    /// build's current module, are refused. A `module` root imports at the server level when `server` holds.
+    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool, server: bool) -> Result<ImportRoot, ImportRootError>;
     /// The engine itself.
     fn engine(&mut self) -> &mut Meta;
     /// An engine of `of`'s names and known constants holding nothing else, to hold another engine's data while that
@@ -629,6 +629,8 @@ pub trait Core: 'static {
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader>;
     /// Module `module` imports at the server level when `server` holds (`Modules::set_server_level`).
     fn set_server_level(&mut self, module: Name, server: bool);
+    /// Whether module `module` imports at the server level (`Modules::server_level`): none without modules.
+    fn server_level(&self, module: Name) -> bool;
     /// Whether module `module` is in the current module's environment (`Modules::loaded`): every module, without
     /// modules.
     fn loads_module(&self, module: Name) -> bool;
@@ -680,7 +682,7 @@ impl Core for Meta {
     fn realization_environment(&mut self, imported: bool) -> crate::meta::realize::Environment { Meta::realization_environment(self, imported) }
     fn fork_realization(&mut self, env: &crate::meta::realize::Environment) -> Self { Meta::fork_realization(self, env) }
     fn restore_realization(&mut self, inner: Self) { Meta::restore_realization(self, inner) }
-    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool) -> Result<ImportRoot, ImportRootError> {
+    fn import_root(&mut self, root: Name, imports: &[(Name, bool, bool, bool)], is_module: bool, server: bool) -> Result<ImportRoot, ImportRootError> {
         let modules = self.modules.as_mut().expect("an import root without the build's modules");
         let imports = imports.iter()
             .map(|&(m, public, all, meta)| modules.index(m).map(|i| (i, public, all, meta)).ok_or(ImportRootError::Unknown(m)))
@@ -689,6 +691,7 @@ impl Core for Meta {
             return Err(ImportRootError::Current(modules.name(current)));
         }
         let r = modules.add_module(root, &imports, is_module);
+        modules.set_server_level(r, server);
         let visible = modules.visible(r);
         let (view, order) = (modules.view(&visible), modules.import_order(r, &visible));
         Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
@@ -865,7 +868,7 @@ impl Core for Meta {
         Meta::add_const(self, c, export)
     }
     fn repoint_const(&mut self, n: Name, kept: Option<u32>) -> Result<(), String> {
-        let retracted = self.kernel.as_mut().map(|k| k.retract(&[n])).unwrap_or_default();
+        let retracted = self.kernel.as_mut().map(|k| k.retract(&self.env, &[n])).unwrap_or_default();
         if let Some(later) = self.env.index_of(n) {
             self.env.unlist(n, |i| i != later);
         }
@@ -887,7 +890,7 @@ impl Core for Meta {
         if names.is_empty() {
             return Ok(());
         }
-        let mut retracted = self.kernel.as_mut().map(|k| k.retract(&names)).unwrap_or_default();
+        let mut retracted = self.kernel.as_mut().map(|k| k.retract(&self.env, &names)).unwrap_or_default();
         for &n in &names {
             let index = self.env.index_of(n).expect("a live declaration");
             if let Some(modules) = &mut self.modules
@@ -906,7 +909,7 @@ impl Core for Meta {
             let imported = self.env.imported_len();
             self.env.unlist(n, |i| i < imported);
         }
-        retracted.retain(|n| !names.contains(n));
+        retracted.retain(|installation| !names.contains(&installation.name));
         // The caches keyed by the names or by terms naming them answer for the constants that left.
         self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
@@ -933,19 +936,23 @@ impl Core for Meta {
     }
     fn retract_declarations(&mut self, names: &[Name]) -> R<()> {
         if let Some(kernel) = self.kernel.as_mut() {
-            let retracted = kernel.retract(names);
+            let retracted = kernel.retract(&self.env, names);
             kernel.discard_parked(names);
-            kernel.park(retracted.into_iter().filter(|n| !names.contains(n)));
+            kernel.park(retracted.into_iter().filter(|installation| !names.contains(&installation.name)));
         }
         Ok(())
     }
     fn supersede_consts(&mut self, names: &[Name]) -> R<()> {
+        let pending = names.iter().filter(|&name| self.kernel_pending.contains(name)).filter_map(|&name| {
+            let index = self.env.index_of(name)?;
+            Some(crate::kernel::worker::Installation { name, index })
+        }).collect::<Vec<_>>();
         self.kernel_pending.retain(|n| !names.contains(n));
         // The caches keyed by the names or by terms naming them answer for the constants declared again.
         self.caches.clear();
         if let Some(kernel) = self.kernel.as_mut() {
-            let retracted = kernel.retract(names);
-            kernel.park(retracted.into_iter().chain(names.iter().copied()));
+            let retracted = kernel.retract(&self.env, names);
+            kernel.park(retracted.into_iter().chain(pending));
         }
         Ok(())
     }
@@ -1872,6 +1879,9 @@ impl Core for Meta {
         let modules = self.modules.as_mut().expect("the build's modules");
         let m = modules.index(module).expect("a module of the build");
         modules.set_server_level(m, server);
+    }
+    fn server_level(&self, module: Name) -> bool {
+        self.modules.as_ref().is_some_and(|modules| modules.index(module).is_some_and(|m| modules.server_level(m)))
     }
     fn module_of(&self, n: Name) -> Option<Name> {
         let modules = self.modules.as_ref()?;

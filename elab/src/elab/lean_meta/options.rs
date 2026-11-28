@@ -3,7 +3,7 @@ use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env};
 use crate::core::Core;
 use crate::elab::Elab;
-use lean_rt::interp::{R, Rt};
+use lean_rt::interp::{Host, R, Rt};
 use lean_rt::obj::*;
 use lean_rt::typed::Erased;
 use std::{cell::Cell, rc::Rc};
@@ -52,6 +52,53 @@ pub struct ScopeOptions {
     entries: Rc<Vec<(String, String)>>,
     /// The Lean options the scope's first entries project, with how many, and their place among the snapshots.
     snapshot: Option<(env::State, usize, u64)>,
+}
+
+/// A command scope's options with its Lean snapshot published for a proof runtime.
+pub(in crate::elab) struct BranchScopeOptions {
+    entries: Vec<(String, String)>,
+    snapshot: Option<(PublishedObj<lean_rt::views::Options>, usize, u64)>,
+    inherited: Option<(PublishedObj<lean_rt::views::Options>, usize, u64)>,
+}
+
+impl BranchScopeOptions {
+    /// Capture the same command scope and inherited reader that `caller_scope` observes on this thread.
+    pub(in crate::elab) fn capture<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Self> {
+        let scope = rt.elab().scope.options.clone();
+        let mut publish = |value: O| -> R<PublishedObj<lean_rt::views::Options>> {
+            let lasting = <MetaHost<C> as Host>::retain_cell_value(rt, value, bx(0))?;
+            // Options contain DataValues, with no local handles or runtime-specific payloads. Conversion certifies
+            // the object before shared reference counting is enabled.
+            let shared = unsafe { PublishedObj::new(Obj::from_raw(lasting).cast()) };
+            Ok(shared)
+        };
+        let snapshot = scope.snapshot.as_ref().map(|(value, prefix, seq)| {
+            publish(value.0).map(|shared| (shared, *prefix, *seq))
+        }).transpose()?;
+        let inherited = INHERITED.get().map(|(value, from, seq)| {
+            publish(value).map(|shared| (shared, from, seq))
+        }).transpose()?;
+        Ok(Self { entries: scope.entries.as_ref().clone(), snapshot, inherited })
+    }
+
+    pub(in crate::elab) fn install(self) -> (ScopeOptions, SavedOptions) {
+        let scope_seq = self.snapshot.as_ref().map(|(_, _, seq)| *seq);
+        let inherited_seq = self.inherited.as_ref().map(|(_, _, seq)| *seq);
+        let first = SNAPSHOTS.get() + 1;
+        // `with_snapshot` ties with the last forwarded scope and wins that tie in `caller_scope`.
+        let scope_next = first + u64::from(matches!((scope_seq, inherited_seq), (Some(s), Some(i)) if s > i));
+        let inherited_next = first + u64::from(matches!((scope_seq, inherited_seq), (Some(s), Some(i)) if i > s));
+        if scope_seq.is_some() || inherited_seq.is_some() {
+            SNAPSHOTS.set(scope_next.max(inherited_next));
+        }
+        let snapshot = self.snapshot.map(|(value, prefix, _)| {
+            (env::State(value.into_obj().into_raw()), prefix, scope_next)
+        });
+        let inherited = self.inherited.map(|(value, from, _)| {
+            (env::State(value.into_obj().into_raw()), from, inherited_next)
+        });
+        (ScopeOptions { entries: Rc::new(self.entries), snapshot }, SavedOptions(inherited))
+    }
 }
 
 impl std::fmt::Debug for ScopeOptions {
@@ -273,6 +320,60 @@ fn memoized<C: Core>(rt: &mut Rt<MetaHost<C>>, scope: Vec<(String, String)>) -> 
     inc(o);
     rt.host.options_memo.insert(key, o);
     Ok(o)
+}
+
+#[cfg(test)]
+mod branch_tests {
+    use super::*;
+
+    #[test]
+    #[ignore = "requires a matching LeapMeta toolchain image"]
+    fn options_snapshot_reaches_proof_runtime() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use crate::elab::{Elab, proof_worker::ProofWorker};
+            use crate::env::{Env, Store};
+            use crate::info::Info;
+            use crate::meta::Meta as NativeMeta;
+
+            super::super::set_imports(&["Lean".into()]);
+            let fresh = || Elab::new(NativeMeta::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+            let mut main = fresh();
+            main.scope.options.push(("Elab.async".into(), "false".into()));
+            let (plain, inherited) = {
+                let mut meta = super::super::Meta::<NativeMeta>::enter(&mut main).unwrap();
+                let rt = &mut meta.rt;
+                let scope = rt.elab().scope.options.clone();
+                let value = of_scope(rt, &scope).unwrap();
+                let scope = ScopeOptions::forwarded(value.borrow(), vec![("Elab.async".into(), "false".into())]);
+                rt.elab().scope.options = scope;
+                let plain = BranchScopeOptions::capture(rt).unwrap();
+                let mut override_scope = ScopeOptions::default();
+                override_scope.push(("Elab.async".into(), "true".into()));
+                let override_value = of_scope(rt, &override_scope).unwrap();
+                let inherited = with_snapshot(override_value.into_raw(), 0, || {
+                    BranchScopeOptions::capture(rt)
+                }).unwrap();
+                (plain, inherited)
+            };
+            let runtime = super::super::ProofRuntime::capture(&mut main).unwrap();
+            let worker = ProofWorker::start_native(runtime, fresh).unwrap();
+            for (packet, expected) in [(plain, 0), (inherited, 1)] {
+                worker.submit(move |e| {
+                    let (scope, saved) = packet.install();
+                    e.scope.options = scope;
+                    let mut meta = super::super::Meta::<NativeMeta>::enter(e).unwrap();
+                    saved.with(|| {
+                        let rt = &mut meta.rt;
+                        let scope = rt.elab().scope.options.clone();
+                        let value = env::State(caller_scope(rt, &scope).unwrap() as O);
+                        let key = env::State(lean_rt::images::mk_name("Elab.async"));
+                        assert_eq!(bool_value(value.0, key.0, 1), expected);
+                        assert_eq!(scope.iter().count(), 1);
+                    });
+                }).unwrap().recv().unwrap();
+            }
+        }).unwrap().join().unwrap();
+    }
 }
 
 fn extend<C: Core>(rt: &mut Rt<MetaHost<C>>, base: O, entries: &[(String, String)]) -> R<O> {

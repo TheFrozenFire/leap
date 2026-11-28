@@ -49,6 +49,25 @@ thread_local! {
     static LAST_FORK: Cell<u64> = const { Cell::new(0) };
 }
 
+/// Owns a worker thread's preinitialized meta layer until its elaborator has been dropped.
+pub(in crate::elab) struct WorkerRuntimeLifetime {
+    layer: Box<Meta<crate::meta::Meta>>,
+}
+
+impl Drop for WorkerRuntimeLifetime {
+    fn drop(&mut self) {
+        let p = META.replace(std::ptr::null_mut());
+        assert_eq!(p, (&mut *self.layer as *mut Meta<crate::meta::Meta>).cast(),
+            "a proof worker ends while its meta layer is held");
+    }
+}
+
+pub(super) fn install_worker_runtime(mut layer: Box<Meta<crate::meta::Meta>>) -> WorkerRuntimeLifetime {
+    assert!(META.get().is_null() && !META_OFF.get(), "a proof worker installs one meta layer");
+    META.set((&mut *layer as *mut Meta<crate::meta::Meta>).cast());
+    WorkerRuntimeLifetime { layer }
+}
+
 /// The native elaborator the runtime's primitives call back, published by the entry that runs them (`Meta::enter`),
 /// with the identity of the realization whose elaborator it is (0 outside realizations).
 pub(super) struct ElabSlot<C: Core> {

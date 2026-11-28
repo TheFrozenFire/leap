@@ -23,6 +23,8 @@ pub mod congr;
 pub mod congr_simp;
 pub mod conv;
 pub mod decl;
+mod branch_result;
+mod proof_worker;
 pub mod deriving;
 mod deprecated_syntax;
 mod deriving_stx;
@@ -411,6 +413,8 @@ pub struct Elab<C: Core> {
     pub parser_scopes: usize,
     /// The effects of the commands since `take_effects`.
     pub effects: command::CommandEffects,
+    /// Records committed by earlier commands of this module, in publication order.
+    pub(crate) module_records: Vec<crate::record::Record>,
     /// The realizations a restore of the environment took back and no request realized again since: the restored
     /// environment lacks them, so the next request realizes them again (Lean's realization context hands back their
     /// constants and the environment takes them anew).
@@ -825,6 +829,7 @@ impl<C: Core> Elab<C> {
             suppress_tactic_hygiene: false,
             command_aux_name_idx: 1,
             effects: command::CommandEffects::default(),
+            module_records: Vec::new(),
             dropped_realized: Default::default(),
             command_scope: hygiene::FRONTEND_SCOPE,
             deriving_quot_scope: None,

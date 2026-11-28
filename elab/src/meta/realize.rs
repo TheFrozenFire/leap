@@ -124,7 +124,7 @@ impl Meta {
             if let Some(kernel) = self.kernel.as_mut() {
                 let common = self.kernel_pending.iter().zip(saved.pending.iter()).take_while(|(a, b)| a == b).count();
                 dropped = self.kernel_pending[common..].to_vec();
-                retracted = kernel.retract(&dropped);
+                retracted = kernel.retract(&self.env, &dropped);
             }
             self.kernel_pending = saved.pending.clone();
         }
@@ -133,7 +133,7 @@ impl Meta {
         // The next request checks what it sees of the retracted layers in the restored environment.
         if let Some(kernel) = self.kernel.as_mut() && !retracted.is_empty() {
             kernel.discard_parked(&dropped);
-            kernel.park(retracted.into_iter().filter(|n| !dropped.contains(n)));
+            kernel.park(retracted.into_iter().filter(|installation| !dropped.contains(&installation.name)));
         }
         changed
     }

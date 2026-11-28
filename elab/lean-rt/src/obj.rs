@@ -144,7 +144,10 @@ pub unsafe fn carry_linear_mark(src: O, copy: O) {
 /// `LEAN_ABORT_ON_NONLINEAR` asks for the check.
 pub unsafe fn check_linear(src: O, what: &str) {
     if unsafe { is_marked_linear(src) } && std::env::var_os("LEAN_ABORT_ON_NONLINEAR").is_some() {
-        eprintln!("INTERNAL PANIC: {what} was used non-linearly");
+        // Written to the stream itself, as `lean_internal_panic` does: `eprintln!` goes to a test harness's capture,
+        // which the exit discards.
+        use std::io::Write;
+        let _ = writeln!(std::io::stderr().lock(), "INTERNAL PANIC: {what} was used non-linearly");
         std::process::exit(1);
     }
 }

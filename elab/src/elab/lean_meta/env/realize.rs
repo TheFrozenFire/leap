@@ -62,6 +62,9 @@ struct Context {
     /// The extension states built in the context because its view lacks them, by extension index: its view and
     /// records are frozen, so each is built once.
     built: std::cell::RefCell<FxHashMap<usize, State>>,
+    /// The `const2ModIdx` of the context's module, materialized once (`context_const2modidx`): Lean code borrows its
+    /// fields as long as the context lives.
+    const2modidx: std::cell::OnceCell<State>,
     _slot: ContextSlot,
 }
 
@@ -572,7 +575,7 @@ fn freeze_context<C: Core>(rt: &mut Rt<H<C>>, env: O, imported: bool, template: 
     let epoch = env_epoch(env);
     let realization_barriers = if imported { Vec::new() } else { rt.elab().realization_barriers.clone() };
     Ok(register_context(rt, |_slot| Context { module, module_file, native, records, view, realization_barriers,
-        epoch, template, extensions_loaded: true, built: Default::default(), _slot }))
+        epoch, template, extensions_loaded: true, built: Default::default(), const2modidx: Default::default(), _slot }))
 }
 
 /// A new context in a free slot of the registry, which holds it weakly.
@@ -646,7 +649,7 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
     let epoch = rt.host.exts.current_epoch;
     let module_file = rt.elab().module_file;
     let context = register_context(rt, |_slot| Context { module: root, module_file, native, records, view: root_view,
-        realization_barriers: Vec::new(), epoch, template, extensions_loaded: load_exts, built: Default::default(), _slot });
+        realization_barriers: Vec::new(), epoch, template, extensions_loaded: load_exts, built: Default::default(), const2modidx: Default::default(), _slot });
     let env = State(root_environment(rt, &context, opts)?);
     rt.host.exts.realizations.import_roots.insert(key.clone(), context.clone());
     if load_exts && let Err(e) = with_scope(rt, context._slot.id, |rt| run_initializers(rt, root))? {
@@ -657,8 +660,8 @@ pub(super) fn import_root_environment<C: Core>(rt: &mut Rt<H<C>>, root: Name, na
 }
 
 /// The imports of a program's `importModules` that name its import root: each import (module, public, all, meta),
-/// whether at the private level, the trust level and whether with the extensions.
-pub(super) type ImportKey = (Vec<(Name, bool, bool, bool)>, bool, u32, bool);
+/// the import level, the trust level and whether with the extensions.
+pub(super) type ImportKey = (Vec<(Name, bool, bool, bool)>, super::OLeanLevel, u32, bool);
 
 /// The environment of the import root of `key` a program's `importModules` made before, if any, with the realization
 /// options `opts` (borrowed): the import of the same modules again, at the same level and trust, with or without the
@@ -669,7 +672,8 @@ pub(super) fn reused_import_root<C: Core>(rt: &mut Rt<H<C>>, key: &ImportKey, op
 }
 
 /// A new environment of import root context `context`, as `finalizeImport` makes one: of its own realization context,
-/// of its frozen self, the options `opts` (borrowed) and an empty realization map.
+/// of its frozen self, the options `opts` (borrowed) and an empty realization map, with the header extension states of
+/// the root's import level.
 fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: O) -> R<O> {
     let id = context._slot.id;
     let f = rt.host.fns.realization_helpers[1];
@@ -677,15 +681,18 @@ fn root_environment<C: Core>(rt: &mut Rt<H<C>>, context: &Rc<Context>, opts: O) 
     let saved = frozen_environment(rt, id, context.template.0, context.epoch);
     inc(opts);
     inc(map);
+    let is_module = unsafe { *ctor_scalar(super::header(rt, context.module)?.0, 7, 4) != 0 };
+    let saved = super::at_import_level(rt, context.module, is_module, State(saved))?.into_object();
     let realization = mk(0, &[saved, opts, unsafe { alloc_cell(REF, map, bx(0)) }], 0);
-    Ok(unsafe {
+    let env = unsafe {
         let env = frozen_environment(rt, id, context.template.0, context.epoch);
         dec(ctor_get(env, 5));
         ctor_set(env, 5, some(realization));
         dec(ctor_get(env, 6));
         ctor_set(env, 6, map);
         env
-    })
+    };
+    super::at_import_level(rt, context.module, is_module, State(env)).map(State::into_object)
 }
 
 /// The environment fields not supplied by the saved native view. The template stays internal until
@@ -959,9 +966,23 @@ pub(super) fn modules_contains<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> 
     if is_scalar(map) || unsafe { tag(map) != EXTERNAL || external_kind(map) != K_MODULES } {
         return rt.fallback(a);
     }
+    with_scope(rt, modules_scope(map), |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
+}
+
+/// The `const2ModIdx` of context `id`'s module (borrowed from the context), materialized in that context.
+pub(super) fn context_const2modidx<C: Core>(rt: &mut Rt<H<C>>, id: usize) -> R<O> {
+    let context = rt.host.exts.realizations.context(id);
+    if let Some(map) = context.const2modidx.get() { return Ok(map.0); }
+    let map = with_scope(rt, id, super::module_const2modidx)?;
+    let o = map.0;
+    if context.const2modidx.set(map).is_err() { unreachable!("a context's const2ModIdx materialized twice"); }
+    Ok(o)
+}
+
+/// The context of module handle `map` (borrowed, `K_MODULES`): its root's, or 0 for the build module's own.
+pub(super) fn modules_scope(map: O) -> usize {
     let data = unsafe { external_data(map) };
-    let id = if data == 0 { 0 } else { unsafe { (*(data as *const Root)).id } };
-    with_scope(rt, id, |rt| Ok(lean_module_idx(rt, name)?.is_some() as u64))
+    if data == 0 { 0 } else { unsafe { (*(data as *const Root)).id } }
 }
 
 /// Whether `enableRealizationsForConst` made a realization context for the module's constant `name` (borrowed).
