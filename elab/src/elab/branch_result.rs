@@ -10,6 +10,97 @@ use crate::record::{Record, RecordLayer};
 use crate::syntax::Syntax;
 use std::rc::Rc;
 
+/// The native realization memo a proof reads at its signature. Names and records are rebuilt in the worker store;
+/// no command-thread name index or `Rc` allocation crosses the thread boundary. Held realizations and owner-indexed
+/// entries require a separate packet, so a signature containing either cannot use this packet.
+pub(super) struct BranchRealizationMemo {
+    names: BranchTerms,
+    entries: Vec<(u32, Vec<u32>, Vec<(bool, serde_json::Value)>)>,
+    realized: Vec<u32>,
+    async_realized: Vec<u32>,
+    branch_realized: Vec<u32>,
+    dropped: Vec<u32>,
+    branch_only: Vec<u32>,
+    private: Vec<u32>,
+    branch_decls: Vec<u32>,
+    superseded: Vec<u32>,
+    unsafe_cliques: Vec<u32>,
+    replayed: Vec<u32>,
+    proof_branches: Vec<(u32, Vec<u32>)>,
+}
+
+impl BranchRealizationMemo {
+    pub(super) fn capture(e: &Elab<crate::meta::Meta>) -> Result<Self, String> {
+        if !e.held_realizations.is_empty() || !e.realized_for.is_empty() || !e.realizations_of.is_empty()
+            || !e.realized_undo.is_empty() || e.realization_depth != 0 {
+            return Err("proof signature has native realization state outside the memo packet".into());
+        }
+        let mut roots = TermRoots { names: Vec::new(), levels: Vec::new(), exprs: Vec::new() };
+        let mut name = |n: Name| {
+            let index = roots.names.len() as u32;
+            roots.names.push(n);
+            index
+        };
+        let entries = e.realized_by.iter().map(|(&key, realization)| {
+            let records = realization.records.iter().map(|entry| {
+                let (installed, record) = match entry {
+                    super::RealizationRecord::Installed(record) => (true, record),
+                    super::RealizationRecord::Pending(record) => (false, record),
+                };
+                (installed, record.to_json(&e.m.st.names))
+            }).collect();
+            (name(key), realization.consts.iter().copied().map(&mut name).collect(), records)
+        }).collect();
+        let realized = e.realized_consts.iter().copied().map(&mut name).collect();
+        let async_realized = e.async_realized.iter().copied().map(&mut name).collect();
+        let branch_realized = e.branch_realized.iter().copied().map(&mut name).collect();
+        let dropped = e.dropped_realized.iter().copied().map(&mut name).collect();
+        let branch_only = e.branch_only_realized.iter().copied().map(&mut name).collect();
+        let private = e.private_realizations.iter().copied().map(&mut name).collect();
+        let branch_decls = e.branch_decls.iter().copied().map(&mut name).collect();
+        let superseded = e.superseded.iter().copied().map(&mut name).collect();
+        let unsafe_cliques = e.unsafe_cliques.iter().copied().map(&mut name).collect();
+        let replayed = e.replayed.iter().copied().map(&mut name).collect();
+        let proof_branches = e.proof_branches.iter().map(|(&key, made)|
+            (name(key), made.iter().copied().map(&mut name).collect())).collect();
+        Ok(Self {
+            names: BranchTerms::capture(&e.m.st, &roots), entries, realized,
+            async_realized, branch_realized, dropped, branch_only, private,
+            branch_decls, superseded, unsafe_cliques, replayed, proof_branches,
+        })
+    }
+
+    pub(super) fn install(self, e: &mut Elab<crate::meta::Meta>) -> Result<(), String> {
+        assert!(e.realized_by.is_empty() && e.realized_consts.is_empty(), "proof worker needs a fresh realization memo");
+        let names = self.names.replay(&mut e.m.st).names;
+        let at = |i: u32| names[i as usize];
+        for (key, consts, records) in self.entries {
+            let records = records.into_iter().map(|(installed, value)| {
+                Record::from_value(&mut e.m.st.names, &value).map(|record| {
+                    if installed { super::RealizationRecord::Installed(record) }
+                    else { super::RealizationRecord::Pending(record) }
+                })
+            }).collect::<Result<Vec<_>, _>>()?;
+            e.realized_by.insert(at(key), super::Realization {
+                consts: consts.into_iter().map(at).collect(), records: records.into(),
+            });
+        }
+        e.realized_consts.extend(self.realized.into_iter().map(at));
+        e.async_realized.extend(self.async_realized.into_iter().map(at));
+        e.branch_realized.extend(self.branch_realized.into_iter().map(at));
+        e.dropped_realized.extend(self.dropped.into_iter().map(at));
+        e.branch_only_realized.extend(self.branch_only.into_iter().map(at));
+        e.private_realizations.extend(self.private.into_iter().map(at));
+        e.branch_decls.extend(self.branch_decls.into_iter().map(at));
+        e.superseded.extend(self.superseded.into_iter().map(at));
+        e.unsafe_cliques.extend(self.unsafe_cliques.into_iter().map(at));
+        e.replayed.extend(self.replayed.into_iter().map(at));
+        e.proof_branches.extend(self.proof_branches.into_iter().map(|(key, made)|
+            (at(key), made.into_iter().map(at).collect())));
+        Ok(())
+    }
+}
+
 enum BranchBlock {
     Alone,
     Mutual(Vec<u32>),
@@ -49,6 +140,7 @@ pub(super) struct BranchModuleDelta {
     exports: Vec<Exported>,
     records: Vec<(RecordLayer, serde_json::Value)>,
     native_lists: BranchNativeLists,
+    recursion: serde_json::Value,
 }
 
 /// Module-local entries that Lean extension records do not reconstruct in the native elaborator.
@@ -56,13 +148,16 @@ pub(super) struct BranchNativeLists {
     terms: BranchTerms,
     matcher_keys: Vec<Option<bool>>,
     aux_flags: Vec<(bool, bool)>,
+    eqn_owners: usize,
 }
 
 impl BranchNativeLists {
-    fn capture(st: &Store, matchers: &[super::matcher::ModuleMatcher], aux: &[super::AuxLemma]) -> Self {
+    fn capture(st: &Store, matchers: &[super::matcher::ModuleMatcher], aux: &[super::AuxLemma],
+        eqn_thm_owner: &im::HashMap<Name, Name>) -> Self {
         let roots = TermRoots {
             names: matchers.iter().map(|entry| entry.name)
-                .chain(aux.iter().map(|entry| entry.name)).collect(),
+                .chain(aux.iter().map(|entry| entry.name))
+                .chain(eqn_thm_owner.iter().flat_map(|(&theorem, &owner)| [theorem, owner])).collect(),
             levels: Vec::new(),
             exprs: matchers.iter().filter_map(|entry| entry.key.map(|(key, _)| key)).collect(),
         };
@@ -70,6 +165,7 @@ impl BranchNativeLists {
             terms: BranchTerms::capture(st, &roots),
             matcher_keys: matchers.iter().map(|entry| entry.key.map(|(_, compile)| compile)).collect(),
             aux_flags: aux.iter().map(|entry| (entry.private, entry.defeq)).collect(),
+            eqn_owners: eqn_thm_owner.len(),
         }
     }
 
@@ -88,6 +184,12 @@ impl BranchNativeLists {
             e.module_aux_lemmas.push(super::AuxLemma {
                 name: names.next().expect("auxiliary lemma name"), private, defeq,
             });
+        }
+        assert!(e.eqn_thm_owner.is_empty(), "proof worker needs fresh equation owners");
+        for _ in 0..self.eqn_owners {
+            let theorem = names.next().expect("equation theorem name");
+            let owner = names.next().expect("equation owner name");
+            e.eqn_thm_owner.insert(theorem, owner);
         }
         assert!(names.next().is_none() && keys.next().is_none(), "module list packet has no unused roots");
     }
@@ -112,8 +214,10 @@ impl BranchModuleDelta {
             .chain(e.effects.entries.visible_tagged().map(|(layer, record)| (layer, record.clone())))
             .collect::<Vec<_>>();
         let aux = m.aux.entries().map(|(c, export)| (c.clone(), export)).collect::<Vec<_>>();
-        Self::capture_with_aux(&m.st, &constants, &aux, &records,
-            &e.module_matchers, &e.module_aux_lemmas)
+        let mut delta = Self::capture_with_aux(&m.st, &constants, &aux, &records,
+            &e.module_matchers, &e.module_aux_lemmas, &e.eqn_thm_owner);
+        delta.recursion = e.recursion_json(m.env().imported_len());
+        delta
     }
 
     /// Install the selected module additions in a worker opened on the same imported snapshot.
@@ -121,7 +225,7 @@ impl BranchModuleDelta {
         assert_eq!(e.m.env.len(), e.m.env.imported_len(), "proof worker needs a fresh module view");
         assert!(e.m.aux.is_empty() && e.module_records.is_empty(), "proof worker needs a fresh declaration view");
         let module_count = self.module_count;
-        let (constants, records, native_lists) = self.replay(&mut e.m.st)?;
+        let (constants, records, native_lists, recursion) = self.replay(&mut e.m.st)?;
         for (i, (constant, export)) in constants.into_iter().enumerate() {
             if i < module_count {
                 e.m.add_const(constant, export);
@@ -136,6 +240,7 @@ impl BranchModuleDelta {
             e.module_records.push(record);
         }
         native_lists.install(e);
+        e.restore_recursion(&recursion);
         Ok(())
     }
 
@@ -144,7 +249,7 @@ impl BranchModuleDelta {
         constants: &[(crate::env::Const, Exported)],
         records: &[(RecordLayer, Record)],
     ) -> Self {
-        Self::capture_with_aux(st, constants, &[], records, &[], &[])
+        Self::capture_with_aux(st, constants, &[], records, &[], &[], &im::HashMap::new())
     }
 
     fn capture_with_aux(
@@ -154,6 +259,7 @@ impl BranchModuleDelta {
         records: &[(RecordLayer, Record)],
         matchers: &[super::matcher::ModuleMatcher],
         aux_lemmas: &[super::AuxLemma],
+        eqn_thm_owner: &im::HashMap<Name, Name>,
     ) -> Self {
         let wire = crate::build::write::Writer::transport(
             st,
@@ -167,7 +273,8 @@ impl BranchModuleDelta {
                 .iter()
                 .map(|(layer, record)| (*layer, record.to_json(&st.names)))
                 .collect(),
-            native_lists: BranchNativeLists::capture(st, matchers, aux_lemmas),
+            native_lists: BranchNativeLists::capture(st, matchers, aux_lemmas, eqn_thm_owner),
+            recursion: serde_json::Value::Array(Vec::new()),
         }
     }
 
@@ -179,6 +286,7 @@ impl BranchModuleDelta {
             Vec<(crate::env::Const, Exported)>,
             Vec<(RecordLayer, Record)>,
             BranchNativeLists,
+            serde_json::Value,
         ),
         String,
     > {
@@ -198,7 +306,7 @@ impl BranchModuleDelta {
                 Record::from_value(&mut st.names, &value).map(|record| (layer, record))
             })
             .collect::<Result<_, _>>()?;
-        Ok((constants, records, self.native_lists))
+        Ok((constants, records, self.native_lists, self.recursion))
     }
 }
 
@@ -343,9 +451,41 @@ impl BranchElaborated {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::env::{Const, Kind};
+    use crate::env::{Const, Env, Kind};
     use crate::expr::E;
+    use crate::info::Info;
     use crate::record::Tag;
+
+    #[test]
+    fn realization_memo_crosses_a_worker_store() {
+        use crate::elab::proof_worker::ProofWorker;
+        fn assert_send<T: Send>() {}
+        assert_send::<BranchRealizationMemo>();
+        let mut main = Elab::new(crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Info::default()));
+        let key = main.m.st.names.of("Proof.memo");
+        let made = main.m.st.names.of("Proof.memo.eq_1");
+        main.realized_by.insert(key, super::super::Realization {
+            consts: vec![made].into(),
+            records: vec![super::super::RealizationRecord::Installed(Record::Tag(Tag::Protected, made)),
+                super::super::RealizationRecord::Pending(Record::Tag(Tag::Defeq, made))].into(),
+        });
+        main.realized_consts.insert(made);
+        main.async_realized.insert(made);
+        let packet = BranchRealizationMemo::capture(&main).unwrap();
+        let worker = ProofWorker::start(|| Ok((Elab::new(crate::meta::Meta::new(
+            Store::empty(), Env::new(Vec::new()), Info::default())), ()))).unwrap();
+        worker.submit(move |e| {
+            packet.install(e).unwrap();
+            let key = e.m.st.names.of("Proof.memo");
+            let made = e.m.st.names.of("Proof.memo.eq_1");
+            let memo = &e.realized_by[&key];
+            assert_eq!(&*memo.consts, &[made]);
+            assert_eq!(memo.records.len(), 2);
+            assert!(matches!(&memo.records[0], super::super::RealizationRecord::Installed(Record::Tag(Tag::Protected, n)) if *n == made));
+            assert!(matches!(&memo.records[1], super::super::RealizationRecord::Pending(Record::Tag(Tag::Defeq, n)) if *n == made));
+            assert!(e.realized_consts.contains(&made) && e.async_realized.contains(&made));
+        }).unwrap().recv().unwrap();
+    }
 
     #[test]
     fn proof_result_round_trip_between_stores() {
@@ -418,7 +558,7 @@ mod tests {
         );
         let mut target = Store::empty();
         target.names.of("unrelated.name");
-        let (constants, records, _) = delta.replay(&mut target).unwrap();
+        let (constants, records, _, _) = delta.replay(&mut target).unwrap();
         assert_eq!(constants.len(), 1);
         assert_eq!(constants[0].1, Exported::Axiom);
         assert_eq!(target.names.display(constants[0].0.name), "Proof.helper");
@@ -469,6 +609,7 @@ mod tests {
         main.module_aux_lemmas.push(super::super::AuxLemma {
             name: aux_name, private: true, defeq: false,
         });
+        main.eqn_thm_owner.insert(aux_name, name);
         let committed = Record::Tag(Tag::Protected, name);
         main.m.add_entry(&committed);
         main.module_records.push(committed);
@@ -500,6 +641,7 @@ mod tests {
             assert_eq!(e.module_aux_lemmas[0].name, aux);
             assert!(e.module_aux_lemmas[0].private);
             assert!(!e.module_aux_lemmas[0].defeq);
+            assert_eq!(e.eqn_thm_owner.get(&aux), Some(&n));
             assert!(!e.m.info.defeq.contains(&n));
             (e.m.info.protected.contains(&n), e.module_records.len(), e.effects.entries.len(), e.m.aux.len())
         }).unwrap().recv().unwrap();
