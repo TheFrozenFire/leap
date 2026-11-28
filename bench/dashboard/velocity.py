@@ -4,8 +4,9 @@ each regression a bisection pinned on a commit, the time from that commit's push
 Push times are the shared checkout's: its reflog of origin/main records each push from this host (every checkout here is
 a worktree of it) and each fetch, so a commit's push is the first reflog entry whose commit contains it. Landings are land's
 records (~/code/leap-scratch/remote/lands.jsonl), a landing's wall time from land's start to its end. Regressions are the
-culprit commits of the closure check's runs (mathlib-check/RUN/culprits.txt, its modules ours again in RUN/status.jsonl)
-and of the validations' bisections (validate/RUN/culprits.txt, its items in passes.txt again): a regression is fixed at
+culprit commits of the closure check's runs (mathlib-check/RUN/culprits.txt, its modules ours again in RUN/status.jsonl),
+of the dependency lane's mathlib part (validate-deps/RUN/culprits.txt, in RUN/mathlib/status.jsonl) and of the
+validations' bisections (validate/RUN/culprits.txt, its items in passes.txt again): a regression is fixed at
 the push of the first later run's revision that has the culprit and finds every item of it passing again; a fix is
 later than its push by at most the time between two runs."""
 import json, re, statistics, subprocess
@@ -80,7 +81,7 @@ def culprits(path):
             found.append((m.group(1), m.group(2), []))
         elif found and line.startswith('  ') and not line.startswith('   '):
             item = line[2:]
-            found[-1][2].append(item.split(':', 1)[0] if path.parent.parent.name == 'mathlib-check' else item)
+            found[-1][2].append(item.split(':', 1)[0] if path.parent.parent.name in ('mathlib-check', 'validate-deps') else item)
     return [c for c in found if c[2]]
 
 
@@ -89,7 +90,7 @@ def ours(row):
 
 
 def closure_passes(run):
-    path = run / 'status.jsonl'
+    path = run / 'status.jsonl' if run.parent.name == 'mathlib-check' else run / 'mathlib/status.jsonl'
     rows = {r['module']: r for r in map(json.loads, path.read_text().splitlines())} if path.is_file() else {}
     return {m for m, r in rows.items() if ours(r)}
 
@@ -102,6 +103,7 @@ def regressions():
     """One record per culprit commit (its first report): lane, commit, subject, items, pushed, fixed (None while open)."""
     heads = pushes()
     lanes = (('closure check', SCRATCH / 'mathlib-check', 'finished', closure_passes),
+             ('dependency lane', SCRATCH / 'validate-deps', 'mathlib.done', closure_passes),
              ('validation', SCRATCH / 'validate', 'passes.txt', validation_passes))
     records, seen = [], set()
     for lane, base, done, passes in lanes:
