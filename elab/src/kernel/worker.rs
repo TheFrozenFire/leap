@@ -826,9 +826,9 @@ impl Worker {
         let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
         let cs = self.kept.unchecked(&cs, env);
         if cs.is_empty() { return Ok(()) }
-        let batch = cs.iter().map(|c| (c.name, self.kept.key(env, c), name(st, c.name))).collect();
-        let packet = Writer::transport(st, &cs);
-        let budgets = cs.iter().map(|c| match self.kept.key(env, c) {
+        let (packet, written) = Writer::transport_ordered(st, &cs);
+        let batch = written.iter().map(|c| (c.name, self.kept.key(env, c), name(st, c.name))).collect();
+        let budgets = written.iter().map(|c| match self.kept.key(env, c) {
             Some(Confirmed::At(index) | Confirmed::Held(index)) => self.limits.get(&index).copied().unwrap_or(0),
             _ => 0,
         }).collect::<Vec<u64>>();
@@ -1631,6 +1631,36 @@ mod tests {
 
     fn check(packet: Vec<u8>) -> Request {
         Request::Check(packet, Vec::new())
+    }
+
+    #[test]
+    fn transport_budgets_follow_deduplicated_inductive_order() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let axiom = Const { name: st.names.of("Budget.axiom"), lparams: vec![], ty: prop,
+            kind: Kind::Axiom, unsafe_: false };
+        let root = st.names.of("Budget.Unit");
+        let ctor = st.names.str(root, "mk");
+        let one = st.lv.succ(crate::level::LevelStore::ZERO);
+        let type0 = st.sort(one);
+        let unit = st.cnst(root, &[]);
+        let block = Const { name: root, lparams: vec![], ty: type0,
+            kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![root], ctors: vec![ctor],
+                is_rec: false, reflexive: false, nnested: 0 }, unsafe_: false };
+        let constructor = Const { name: ctor, lparams: vec![], ty: unit,
+            kind: Kind::Ctor { induct: root, cidx: 0, nparams: 0, nfields: 0 }, unsafe_: false };
+        let (packet, written) = Writer::transport_ordered(&st, &[&axiom, &axiom, &constructor, &block, &constructor]);
+        let budgets: Vec<u64> = written.iter().map(|c| if c.name == axiom.name { 1_000_000 } else { 2_000_000 }).collect();
+        assert_eq!(written.iter().map(|c| c.name).collect::<Vec<_>>(), [axiom.name, root, ctor]);
+        let (mut st, decoded) = crate::ingest::read_module(st, &packet);
+        assert_eq!(decoded.iter().map(|c| c.name).collect::<Vec<_>>(), [axiom.name, root, ctor]);
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN),
+            to: super::super::ToKernel::new() };
+        kernel.input.name_native_module(0, "Module0").unwrap();
+        let module = leap_kernel::parse::artifact::Module { index: 0, name: "Module0", toolchain: [0; 32],
+            imports: &[], partial_axioms: &[] };
+        kernel.input.begin_module_artifact(&module).unwrap();
+        assert!(check_recovering(&mut kernel, &mut st, &decoded.iter().collect::<Vec<_>>(), &budgets).unwrap().is_empty());
     }
 
     #[test]
