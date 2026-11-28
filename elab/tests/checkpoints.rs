@@ -1497,7 +1497,7 @@ fn fun_info_of_a_constant_is_made_in_a_fresh_context() {
 fn inline_proofs_compare_free() {
     let source = include_str!("fixtures/inline_proof_free.lean");
     let project = fixture(&[("CompPoly", source)]);
-    let variant = source.replace("by have := (inlineProofDown n).2; omega", "by have := Nat.le_succ_of_le (inlineProofDown n).2; omega");
+    let variant = source.replace("by have := (inlineProofDown n).2; omega", "by have := (inlineProofDown n).2; have := Nat.zero_le n; omega");
     assert_ne!(variant, source);
     std::fs::write(project.0.join("CompPoly.lean"), variant).unwrap();
     let out = project.0.join("out");
