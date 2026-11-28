@@ -1652,6 +1652,12 @@ fn instance_name_private_matcher() {
     check_project(&[("CompPoly", include_str!("fixtures/instance_name_private_matcher.lean"))]);
 }
 
+/// Lean code in an `induction` alternative elaborates in the alternative's goal context.
+#[test]
+fn induction_alts_tactic_context() {
+    check_project(&[("CompPoly", include_str!("fixtures/induction_alts_tactic_context.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
