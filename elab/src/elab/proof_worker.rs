@@ -87,9 +87,10 @@ impl Drop for ProofWorker {
 mod tests {
     use super::*;
     use crate::branch_terms::{BranchTerms, TermRoots};
-    use crate::env::{Env, Store};
+    use crate::env::{Const, Env, Kind, Store};
     use crate::expr::E;
     use crate::info::Info;
+    use crate::modules::Exported;
 
     #[test]
     fn worker_owns_its_store_and_returns_terms() {
@@ -123,5 +124,28 @@ mod tests {
         let roots = result.recv().unwrap().replay(&mut main);
         assert_eq!(main.names.display(roots.names[0]), "worker.term");
         assert_eq!(main.get(roots.exprs[0]), E::Nat(39));
+    }
+
+    #[test]
+    fn discarded_job_leaves_the_next_job_at_its_module_baseline() {
+        let worker = ProofWorker::start(|| {
+            Ok((Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Info::default())), ()))
+        }).unwrap();
+        worker.submit(|e| {
+            e.with_discarded_environment(|e| {
+                let name = e.m.st.names.of("Proof.worker.temporary");
+                let ty = e.m.st.prop();
+                let constant = Const { name, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false };
+                e.m.add_const(constant.clone(), Exported::AsIs);
+                e.effects.consts.push(constant);
+                assert!(e.m.find(name).is_some());
+                Ok(())
+            }).unwrap();
+        }).unwrap().recv().unwrap();
+        worker.submit(|e| {
+            let name = e.m.st.names.of("Proof.worker.temporary");
+            assert!(e.m.find(name).is_none());
+            assert!(e.effects.consts.is_empty());
+        }).unwrap().recv().unwrap();
     }
 }

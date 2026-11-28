@@ -1783,6 +1783,13 @@ fn dsimp_reduces_to_a_fixpoint_before_visiting() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_reduce_to_fixpoint.lean"))]);
 }
 
+/// A notation whose right-hand side has a choice node mentioning a variable in each alternative (`{x}`) gets its
+/// unexpander: the duplicate-antiquotation check visits a choice's first alternative only.
+#[test]
+fn notation_unexpander_counts_a_choice_once() {
+    check_project(&[("CompPoly", include_str!("fixtures/notation_unexpander_choice_antiquot.lean"))]);
+}
+
 /// A function's parameter dependencies take its result type unreduced: simp realizes no `congr_simp` theorem for an
 /// abbreviation whose result type mentions its instance argument.
 #[test]

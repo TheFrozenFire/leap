@@ -107,7 +107,7 @@ private theorem TypeEq.map_ctx {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ�
 /-! ### Entrywise convertible contexts (`CtxConv`) -/
 
 /-- Two well-formed contexts of the same length whose corresponding types are definitionally equal. -/
-private inductive CtxConv {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
+inductive CtxConv {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
     {n : Nat} → Ctx ζ ℓ 0 n → Ctx ζ ℓ 0 n → Prop where
   | nil : CtxConv E .nil .nil
   | snoc {n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n} {t₁ t₂ : Expr ζ ℓ n} :
@@ -115,7 +115,7 @@ private inductive CtxConv {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
       E[Γ₁] ⊢ t₁ ≡ t₂ typ →
       CtxConv E (Γ₁.snoc t₁) (Γ₂.snoc t₂)
 
-private theorem CtxConv.refl {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
+theorem CtxConv.refl {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n}
     (hΓ : E[Γ] ⊢ ok) : CtxConv E Γ Γ := by
   induction hΓ with
   | nil => exact .nil
@@ -214,11 +214,11 @@ private theorem CtxConv.transport_and_symm {ζ : Sigs} {E : Env ζ} {ℓ n : Nat
       simpa [Expr.subst_id] using h1.substitution hsub
     exact ⟨h12_snoc, h21_snoc, hwf_snoc12, hwf_snoc21⟩
 
-private theorem CtxConv.toRight {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}
+theorem CtxConv.toRight {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}
     (h : CtxConv E Γ₁ Γ₂) {e₁ e₂ t} (hd : E[Γ₁] ⊢ e₁ ≡ e₂ : t) : E[Γ₂] ⊢ e₁ ≡ e₂ : t :=
   h.transport_and_symm.1 hd
 
-private theorem CtxConv.toLeft {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}
+theorem CtxConv.toLeft {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ₁ Γ₂ : Ctx ζ ℓ 0 n}
     (h : CtxConv E Γ₁ Γ₂) {e₁ e₂ t} (hd : E[Γ₂] ⊢ e₁ ≡ e₂ : t) : E[Γ₁] ⊢ e₁ ≡ e₂ : t :=
   h.transport_and_symm.2.1 hd
 
@@ -279,7 +279,7 @@ private theorem checkKTeleTypesM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : 
           | _ => cases hcall
   exact hgo 0 vs vctx st hst h
 
-private theorem checkKTeleTypesM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
+theorem checkKTeleTypesM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
     {ℓ fuel n : Nat} {Γ_syn Γ_val : Ctx ζ ℓ 0 n} {levelBound? : Option FLevel}
     {vs outVs : List Val} {vctx outCtx : VCtx} {tele : Array KExpr} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
