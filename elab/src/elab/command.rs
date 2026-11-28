@@ -103,6 +103,10 @@ impl Entries {
     pub fn visible_since(&self, n: usize) -> impl Iterator<Item = &crate::record::Record> {
         self.records.get(n..).unwrap_or_default().iter().filter(|r| self.hidden.sees(r.layer)).map(|r| &r.record)
     }
+    /// Records in the selected environment, with the layer that owns each one.
+    pub(super) fn visible_tagged(&self) -> impl Iterator<Item = (RecordLayer, &crate::record::Record)> {
+        self.records.iter().filter(|r| self.hidden.sees(r.layer)).map(|r| (r.layer, &r.record))
+    }
     pub fn retain(&mut self, mut keep: impl FnMut(&crate::record::Record) -> bool) {
         self.records.retain(|r| self.hidden.sees(r.layer) && keep(&r.record));
     }
@@ -745,6 +749,7 @@ impl<C: Core> Elab<C> {
         self.macro_candidates_of.clear();
         self.native_tactic_unhandled = false;
         self.effects = CommandEffects::default();
+        self.module_records = Vec::new();
     }
 
     /// The end of the file: Lean leaves the namespaces and sections still open as they are.
