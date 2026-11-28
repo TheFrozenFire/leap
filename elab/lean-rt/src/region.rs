@@ -307,9 +307,9 @@ impl Compactor {
         let mut replaced: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
         let mut ref_values: rustc_hash::FxHashMap<usize, Replacement> = rustc_hash::FxHashMap::default();
         // The offset and length of the first object written with each hash of its bytes, and of the others with that
-        // hash and other bytes.
-        let mut shared: rustc_hash::FxHashMap<u64, (usize, usize)> = rustc_hash::FxHashMap::default();
-        let mut colliding: rustc_hash::FxHashMap<u64, Vec<(usize, usize)>> = rustc_hash::FxHashMap::default();
+        // hash and other bytes (a part is below 4 GiB).
+        let mut shared: rustc_hash::FxHashMap<u64, (u32, u32)> = rustc_hash::FxHashMap::default();
+        let mut colliding: rustc_hash::FxHashMap<u64, Vec<(u32, u32)>> = rustc_hash::FxHashMap::default();
         let mut b: Vec<u8> = Vec::new();
         let mut out = vec![0u8; HEADER + 8];
         let mut has_closures = false;
@@ -501,17 +501,18 @@ impl Compactor {
                     h.write(&b);
                     h.finish()
                 };
-                let equal = |&(c, len): &(usize, usize)| len == b.len() && out[c..c + len] == b[..];
+                let entry = (u32::try_from(off).map_err(|_| fail("a part of 4 GiB or more".into()))?, b.len() as u32);
+                let equal = |&(c, len): &(u32, u32)| len == entry.1 && out[c as usize..(c + len) as usize] == b[..];
                 let same = match shared.get(&key) {
                     None => {
-                        shared.insert(key, (off, b.len()));
+                        shared.insert(key, entry);
                         None
                     }
-                    Some(first) if equal(first) => Some(first.0),
+                    Some(first) if equal(first) => Some(first.0 as usize),
                     Some(_) => {
                         let others = colliding.entry(key).or_default();
-                        let same = others.iter().find(|c| equal(c)).map(|c| c.0);
-                        if same.is_none() { others.push((off, b.len())); }
+                        let same = others.iter().find(|c| equal(c)).map(|c| c.0 as usize);
+                        if same.is_none() { others.push(entry); }
                         same
                     }
                 };
