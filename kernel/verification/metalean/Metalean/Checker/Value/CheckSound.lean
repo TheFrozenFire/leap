@@ -11,6 +11,7 @@ import Metalean.Typing.Inductive
 import Metalean.Typing.Telescope
 import Metalean.Typing.Substitution
 import Metalean.Typing.Map
+import Metalean.SetSemantics.Consistency.Main
 
 @[expose] public section
 
@@ -782,11 +783,110 @@ private theorem checkKIdxArgs_sound {ζ : Sigs} {kE : KEnv} {E : Env ζ}
                   exact hidxDen.entries i (by omega)
                 obtain ⟨rExp, hrExpRep, hdefExp⟩ := eval_sound hE hkE hΓv hentDen hρ_i hexp
                 rw [level_param_inst_eq, Expr.instL_param] at hdefExp
-                -- Get sort typing of `(Δ_idx.proj i)` under both `ris₀` and `is₀`
-                have hprojWF : ∃ u, E[Γ_p ++ Δ_idx.take i (by omega)] ⊢ Δ_idx.proj ⟨i, by omega⟩ : .sort u := by
-                  -- `hidxWF` gives `∃ u, E[Γ_p ++ ...] ⊢ entry i : .sort u`
-                  sorry
-                sorry
+                -- Get sort typing of `(Δ_idx.proj i)` under `is₀`, then congruence to `ris₀`
+                let xs : Fin m → Expr ζ ℓ n := fun q => if hq : q.val < i then is₀ ⟨q.val, hq⟩ else .sort .zero
+                have hExpIsType : E[Γ_val] ⊢ (Δ_idx.proj ⟨i, by omega⟩).subst
+                    (Fin.append (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n)) is₀) typ := by
+                  have h1 := hidxWF.entry_isType (p := ⟨i, by omega⟩) (xs := xs) hσp (fun q hq => by
+                    have hqlt : q.val < i := hq
+                    have hxq : xs q = is₀ ⟨q.val, hqlt⟩ := dif_pos hqlt
+                    have hprev : (fun prev : Fin q.val => xs (prev.castLE q.isLt.le)) =
+                        (fun prev : Fin q.val => is₀ ⟨prev.val, by omega⟩) := by
+                      funext prev; exact dif_pos (by omega)
+                    rw [hxq, hprev, ctx_entry_eq_proj' Δ_idx q]
+                    exact (hisEq ⟨q.val, hqlt⟩).left)
+                  have hprev : (fun prev : Fin i => xs (prev.castLE (by omega))) = is₀ := by
+                    funext prev; exact dif_pos prev.isLt
+                  rw [hprev, ctx_entry_eq_proj' Δ_idx ⟨i, by omega⟩] at h1
+                  exact h1
+                obtain ⟨u, hExpTy_is⟩ := hExpIsType
+                have hExpCongr : E[Γ_val] ⊢
+                    (Δ_idx.proj ⟨i, by omega⟩).subst
+                      (Fin.append (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n)) is₀) ≡
+                    (Δ_idx.proj ⟨i, by omega⟩).subst
+                      (Fin.append (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n)) ris₀) : .sort u := by
+                  refine Defeq.subst_congr_or_eq hE hΓv ?_ hExpTy_is
+                  intro v
+                  cases v using Fin.addCases with
+                  | left p =>
+                    simp only [Fin.append_left]
+                    exact .inl rfl
+                  | right j =>
+                    simp only [Fin.append_right]
+                    exact .inr ⟨_, hisEq j⟩
+                have hExpEq := hdefExp u hExpCongr.right
+                have ⟨_, hTiSort⟩ := hei'Ty.regular
+                have hconv := conv_sound hE hkE hΓv htArgRep hrExpRep hTiSort hExpEq.right hc
+                have hei'Ty' : E[Γ_val] ⊢ ei' :
+                    (Δ_idx.proj ⟨i, by omega⟩).subst
+                      (Fin.append (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n)) is₀) :=
+                  ((TypeEq.ofDefEq hconv).trans
+                    ((TypeEq.ofDefEq hExpEq.symm).trans (.ofDefEq hExpCongr.symm))).conv hei'Ty
+                obtain ⟨rei', hrei'Rep, hdefei'⟩ := eval_sound hE hkE hΓv hdei' hρ hev
+                rw [expr_instL_param_subst_id] at hdefei'
+                have hei'Eq := hdefei' _ hei'Ty'
+                let is₁ : Fin (i + 1) → Expr ζ ℓ n := fun j =>
+                  if hlt : j.val < i then is₀ ⟨j.val, hlt⟩ else ei'
+                let ris₁ : Fin (i + 1) → Expr ζ ℓ n := fun j =>
+                  if hlt : j.val < i then ris₀ ⟨j.val, hlt⟩ else rei'
+                have hρ_next : EnvRep E Γ_val (VEnv.mk (FLevel.params ℓ) (vArg :: curVals)) RawLevel.param
+                    (Fin.append (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n)) ris₁) := by
+                  cases hρ_i with | mk h1 h2 h3 h4 =>
+                  refine .mk h1 h2 (by simp [h3]; omega) fun idx hidx => ?_
+                  cases idx with
+                  | zero =>
+                    simp only [List.getElem_cons_zero]
+                    have hfin : (⟨a + (i + 1) - 1 - 0, by omega⟩ : Var (a + (i + 1))) =
+                        Fin.natAdd a (Fin.last i) := Fin.ext (by simp; omega)
+                    rw [hfin, Fin.append_right]
+                    have hdif : ris₁ (Fin.last i) = rei' := dif_neg (Nat.lt_irrefl i)
+                    rw [hdif]
+                    exact hrei'Rep
+                  | succ k =>
+                    simp only [List.getElem_cons_succ]
+                    have hk : k < a + i := by omega
+                    have hprev := h4 k hk
+                    by_cases hka : a + i - 1 - k < a
+                    · have hfin1 : (⟨a + (i + 1) - 1 - (k + 1), by omega⟩ : Var (a + (i + 1))) =
+                          Fin.castAdd (i + 1) ⟨a + i - 1 - k, hka⟩ := Fin.ext (by simp; omega)
+                      have hfin2 : (⟨a + i - 1 - k, by omega⟩ : Var (a + i)) =
+                          Fin.castAdd i ⟨a + i - 1 - k, hka⟩ := Fin.ext (by simp)
+                      rw [hfin1, Fin.append_left]
+                      rw [hfin2, Fin.append_left] at hprev
+                      exact hprev
+                    · have hfin1 : (⟨a + (i + 1) - 1 - (k + 1), by omega⟩ : Var (a + (i + 1))) =
+                          Fin.natAdd a ⟨i - 1 - k, by omega⟩ := Fin.ext (by simp; omega)
+                      have hfin2 : (⟨a + i - 1 - k, by omega⟩ : Var (a + i)) =
+                          Fin.natAdd a ⟨i - 1 - k, by omega⟩ := Fin.ext (by simp; omega)
+                      rw [hfin1, Fin.append_right]
+                      rw [hfin2, Fin.append_right] at hprev
+                      have hdif : ris₁ ⟨i - 1 - k, by omega⟩ = ris₀ ⟨i - 1 - k, by omega⟩ :=
+                        dif_pos (by omega)
+                      rw [hdif]
+                      exact hprev
+                refine ih (i + 1) (by omega) (by omega) (vArg :: curVals) (acc.push vArg) is₁ ris₁
+                  ?_ ?_ hρ_next hcall
+                · intro j; dsimp only [is₁]; split
+                  · exact hdis _
+                  · rename_i hge
+                    have hjeq : j.val = i := by omega
+                    simpa [hjeq] using hdei'
+                · intro j; dsimp only [is₁, ris₁]; split
+                  · rename_i hlt
+                    have hprev : (fun prev : Fin j.val => if h : prev.val < i then is₀ ⟨prev.val, h⟩ else ei') =
+                        (fun prev : Fin j.val => is₀ ⟨prev.val, by omega⟩) := by
+                      funext prev; exact dif_pos (by omega)
+                    rw [hprev]
+                    exact hisEq ⟨j.val, hlt⟩
+                  · rename_i hge
+                    have hjeq : j.val = i := by omega
+                    have hprev : (fun prev : Fin j.val => if h : prev.val < i then is₀ ⟨prev.val, h⟩ else ei') =
+                        (fun prev : Fin j.val => is₀ ⟨prev.val, by omega⟩) := by
+                      funext prev; exact dif_pos (by omega)
+                    rw [hprev]
+                    cases j with | mk jv hjlt =>
+                    dsimp only at hjeq; subst hjeq
+                    exact hei'Eq
             · simp only [Bool.not_eq_true] at hc; simp [hc, guard] at hcall
     have hρ_0 : EnvRep E Γ_val (VEnv.mk (FLevel.params ℓ) psVs) RawLevel.param
         (Fin.append (fun p : Fin a => (.var ⟨p.val, by omega⟩ : Expr ζ ℓ n)) (Fin.elim0 : Fin 0 → Expr ζ ℓ n)) := by
