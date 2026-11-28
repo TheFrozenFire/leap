@@ -105,24 +105,39 @@ def shouldCacheInfer : KExpr → Bool
 
 /-! ### Stateful conversion helpers (`convProofIrrelM`, `convHeadEqM`, `convWildcardM`) -/
 
+/-- Fast O(1) syntactic filter: `true` only when `v` is provably not a proof of a `Prop`
+(a sort, type former, literal, or constructor of a `Type`-level inductive). -/
+def Val.isKnownNonProp (kE : KEnv) : Val → Bool
+  | .sort _ | .pi .. | .lamType .. => true
+  | .neutral (.natLit ..) _ | .neutral (.strLit ..) _ => true
+  | .neutral (.head (.ind ..)) _ => true
+  | .neutral (.head (.quot _ .type _)) _ => true
+  | .neutral (.head (.ctor pos _ _ _)) _ =>
+    match kE[pos]? with
+    | some (.inductive kI) => kI.level.isAlwaysNonZero
+    | _ => false
+  | _ => false
+
 /-- Proof-irrelevance check threading `Store` (retains all valid cache entries on failure). -/
-def convProofIrrelM (ℓ : Nat) (inferValFn : Val → StoreM Val) (whnfFn : Val → StoreM Val)
+def convProofIrrelM (kE : KEnv) (ℓ : Nat) (inferValFn : Val → StoreM Val) (whnfFn : Val → StoreM Val)
     (convFn : Val → Val → Store → Bool × Store) (w₁ w₂ : Val) (st : Store) : Bool × Store :=
-  match inferValFn w₁ st with
-  | some (t₁, st₁) =>
-    match inferValFn t₁ st₁ with
-    | some (s₁, st₂) =>
-      match whnfFn s₁ st₂ with
-      | some (.sort u₁, st₃) =>
-        if kLevelEq ℓ u₁ .zero then
-          match inferValFn w₂ st₃ with
-          | some (t₂, st₄) => convFn t₁ t₂ st₄
-          | none => (false, st₃)
-        else (false, st₃)
-      | some (_, st₃) => (false, st₃)
-      | none => (false, st₂)
-    | none => (false, st₁)
-  | none => (false, st)
+  if w₁.isKnownNonProp kE || w₂.isKnownNonProp kE then (false, st)
+  else
+    match inferValFn w₁ st with
+    | some (t₁, st₁) =>
+      match inferValFn t₁ st₁ with
+      | some (s₁, st₂) =>
+        match whnfFn s₁ st₂ with
+        | some (.sort u₁, st₃) =>
+          if kLevelEq ℓ u₁ .zero then
+            match inferValFn w₂ st₃ with
+            | some (t₂, st₄) => convFn t₁ t₂ st₄
+            | none => (false, st₃)
+          else (false, st₃)
+        | some (_, st₃) => (false, st₃)
+        | none => (false, st₂)
+      | none => (false, st₁)
+    | none => (false, st)
 
 /-- Rigid neutral head comparison threading `Store` (without spines). -/
 def convHeadOnlyM (ℓ : Nat) (convFn : Val → Val → Store → Bool × Store)
@@ -960,7 +975,7 @@ def convM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → Val → Val �
                     | some (vb₂, st5) => convM kE ka ℓ fuel vctx' vb₁ vb₂ st5
                 else (false, st3)
               | .lam d₁ ρ₁ b₁, .lam d₂ ρ₂ b₂ =>
-                let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+                let (piOk, st3) := convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                   (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2
                 if piOk then (true, st3)
                 else
@@ -982,7 +997,7 @@ def convM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → Val → Val �
                           | some (vb₂, st8) => convM kE ka ℓ fuel vctx' vb₁ vb₂ st8
                       else (false, st6)
               | .lam d₁ ρ₁ b₁, w₂ =>
-                let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+                let (piOk, st3) := convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                   (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2
                 if piOk then (true, st3)
                 else
@@ -1032,7 +1047,7 @@ def convM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → Val → Val �
                         | some (_, st6) => (false, st6)
                         | none => (false, st5)
               | w₁, .lam _ _ _ =>
-                let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+                let (piOk, st3) := convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                   (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2
                 if piOk then (true, st3)
                 else
@@ -1046,7 +1061,7 @@ def convM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → Val → Val �
                       | some (w₁', st5) => convM kE ka ℓ fuel vctx w₁' w₂ st5
                   | none => convM kE ka ℓ fuel vctx w₂ w₁ st3
               | _, _ =>
-                let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+                let (piOk, st3) := convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                   (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2
                 if piOk then (true, st3)
                 else

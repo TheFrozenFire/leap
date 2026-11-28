@@ -498,3 +498,111 @@ fn without_a_view_a_repeated_name_stays_a_duplicate() {
     let error = theorem(&mut b.input, n, p, hp).unwrap_err().to_string();
     assert!(error.contains("duplicate declaration"), "{error}");
 }
+
+/// `Bool : Type` with constructors `Bool.false` and `Bool.true`, named as the module's view names them.
+fn bool_type(input: &mut Input) -> Result<()> {
+    let b = input.env.name("Bool");
+    let names = ["false", "true"].map(|c| input.env.str_name(b, c));
+    let b = input.declaration_name(b);
+    let ctors = names.map(|n| input.declaration_name(n));
+    let one = input.t.succ(0);
+    let ty = input.t.node(Node::Sort(one));
+    let former = input.t.constant(b, &[]);
+    let constructors = ctors.into_iter()
+        .map(|name| Constructor { signature: Signature { name, params: vec![], ty: former }, fields: 0, unsafe_: false })
+        .collect();
+    input.declare(Declaration::Inductive(InductiveBlock {
+        params: 0,
+        types: vec![Inductive { signature: Signature { name: b, params: vec![], ty }, indices: 0, constructors, unsafe_: false }],
+    }))?;
+    input.flush()
+}
+
+/// `n` with the copy components of module views dropped.
+fn uncopied(env: &mut crate::env::Environment, n: Name) -> Name {
+    match env.name_key(n).clone() {
+        NameKey::Root => n,
+        NameKey::Num(p, i) => match env.name_key(p).clone() {
+            NameKey::Str(q, s) if s.as_ref() == COPY => uncopied(env, q),
+            _ => { let p = uncopied(env, p); env.num_name(p, i) }
+        },
+        NameKey::Str(p, s) => { let p = uncopied(env, p); env.str_name(p, &s) }
+    }
+}
+
+/// Module 0 declares `Bool`; module 1, not importing it, declares the natural number package with its own `Bool`,
+/// which its view installs under the copy name `Bool._leap_copy.#1`. Module 1's `Nat.beq 0 1` is its own
+/// `Bool.false`: a type that reduces by its recursor on it is `Nat`.
+#[test]
+fn a_copied_native_package_reduces_to_its_own_constructors() {
+    use crate::declaration::Safety;
+    let mut input = Input::new(NonZeroUsize::MIN);
+    module(&mut input, 0, &[], bool_type).unwrap();
+    let reference = include_str!("../nat_reference/v4.35.0.ndjson");
+    let renamed = reference.replace(r#"{"in":493,"str":{"pre":0,"str":"Bool"}}"#, concat!(
+        r#"{"in":900001,"str":{"pre":0,"str":"Bool"}}"#, "\n",
+        r#"{"in":900002,"str":{"pre":900001,"str":"_leap_copy"}}"#, "\n",
+        r#"{"in":493,"num":{"i":1,"pre":900002}}"#));
+    assert_ne!(renamed, reference);
+    let (names, rest): (Vec<&str>, Vec<&str>) = renamed.lines().skip(1).partition(|l| l.starts_with(r#"{"in":"#));
+    let header = renamed.lines().next().unwrap();
+    let [names, rest] = [names, rest].map(|ls| std::iter::once(header).chain(ls).map(|l| format!("{l}\n")).collect::<String>());
+    let result = module(&mut input, 1, &[], |input| {
+        // The names the view mints for the package's `Bool` declarations, as `declaration_name` mints them.
+        input.read(names.as_bytes(), None)?;
+        let all = input.env.name_keys.len() as Name;
+        for n in 0..all {
+            if has_copy_component(&input.env, n) {
+                let original = uncopied(&mut input.env, n);
+                input.views.minted.insert(n, original);
+            }
+        }
+        input.read(rest.as_bytes(), None)?;
+        let b = input.env.name("Bool");
+        let marker = input.env.str_name(b, COPY);
+        let own = input.env.num_name(marker, 1u8.into());
+        let rec = input.env.str_name(own, "rec");
+        let (nat, beq) = (input.env.name_map["Nat"], input.env.name_map["Nat.beq"]);
+        let one = input.t.succ(0);
+        let two = input.t.succ(one);
+        let own_ty = input.t.constant(own, &[]);
+        let type_ = input.t.node(Node::Sort(one));
+        let motive = input.t.node(Node::Lam(own_ty, type_));
+        let nat_ty = input.t.constant(nat, &[]);
+        let [zero, one_] = [0u32, 1].map(|k| input.t.node(Node::Nat(std::sync::Arc::new(k.into()))));
+        let beq = input.t.constant(beq, &[]);
+        let test = input.t.apps(beq, &[zero, one_]);
+        let rec = input.t.constant(rec, &[two]);
+        let ty = input.t.apps(rec, &[motive, nat_ty, own_ty, test]);
+        let x = input.env.name("x");
+        input.declare(Declaration::Definition {
+            signature: Signature { name: x, params: vec![], ty }, value: zero,
+            hints: crate::env::Hints::Regular(1), safety: Safety::Safe,
+        })?;
+        input.flush()
+    });
+    assert!(result.is_ok(), "{result:?}");
+    // The package's `Nat.beq` is not native: its results would be module 0's constructors.
+    let beq = input.env.name_map["Nat.beq"];
+    assert!(!crate::native::authorized(&input.t, &input.env, beq));
+}
+
+
+/// After a failed check, the module registry and the checking stores change only through a rollback.
+#[test]
+fn a_failed_transaction_refuses_module_registration_and_memory_release() {
+    let mut b = base();
+    let n = b.input.env.name("refused");
+    let (p, hq) = (b.p, b.hq);
+    assert!(theorem(&mut b.input, n, p, hq).is_err());
+    let hp = b.input.env.name("hp");
+    for result in [
+        b.input.name_native_module(7, "Native"),
+        b.input.base_modules(&[("Base0".into(), vec![])]),
+        b.input.base_owner(hp, 0),
+        b.input.release_checking_memory(),
+    ] {
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("rollback required"), "{error}");
+    }
+}

@@ -133,131 +133,294 @@ theorem VEnv.sizeOf_mem_values : ∀ {ρ : VEnv} {v : Val}, v ∈ ρ.values → 
     · have := VEnv.sizeOf_mem_values hmem
       simp_wf; omega
 
--- Structural boolean equality on `Val`, `VHead`, `VEnv` with O(1) hash fast-reject (total, no `unsafe`).
+-- Pointer-equality fast-path wrappers (same trusted `withPtrEqUnsafe` primitive as `Fast/FExpr.lean`).
+@[inline]
+unsafe def VEnv.withPtrEqImpl (a b : VEnv) (k : Unit → Bool) (h : a = b → k () = true) : Bool :=
+  withPtrEqUnsafe a b k h
+
+@[implemented_by VEnv.withPtrEqImpl]
+def VEnv.withPtrEq (a b : VEnv) (k : Unit → Bool) (_h : a = b → k () = true) : Bool :=
+  k ()
+
+@[inline]
+unsafe def VHead.withPtrEqImpl (a b : VHead) (k : Unit → Bool) (h : a = b → k () = true) : Bool :=
+  withPtrEqUnsafe a b k h
+
+@[implemented_by VHead.withPtrEqImpl]
+def VHead.withPtrEq (a b : VHead) (k : Unit → Bool) (_h : a = b → k () = true) : Bool :=
+  k ()
+
+@[inline]
+unsafe def Val.withPtrEqImpl (a b : Val) (k : Unit → Bool) (h : a = b → k () = true) : Bool :=
+  withPtrEqUnsafe a b k h
+
+@[implemented_by Val.withPtrEqImpl]
+def Val.withPtrEq (a b : Val) (k : Unit → Bool) (_h : a = b → k () = true) : Bool :=
+  k ()
+
+@[inline]
+unsafe def Val.listWithPtrEqImpl (a b : List Val) (k : Unit → Bool)
+    (h : a = b → k () = true) : Bool :=
+  withPtrEqUnsafe a b k h
+
+@[implemented_by Val.listWithPtrEqImpl]
+def Val.listWithPtrEq (a b : List Val) (k : Unit → Bool)
+    (_h : a = b → k () = true) : Bool :=
+  k ()
+
+-- Structural boolean equality on `Val`, `VHead`, `VEnv` with O(1) pointer-equality short-circuit and hash fast-reject.
 mutual
 
-def VEnv.beqRaw : VEnv → VEnv → Bool
-  | .empty ls₁, .empty ls₂ => ls₁ == ls₂
-  | .cons ls₁ v₁ r₁, .cons ls₂ v₂ r₂ => ls₁ == ls₂ && Val.beq v₁ v₂ && VEnv.beq r₁ r₂
-  | _, _ => false
+def VEnv.beqRawSpec : (e₁ e₂ : VEnv) → { b : Bool // e₁ = e₂ → b = true }
+  | .empty ls₁, e₂ =>
+    if h : e₂.ctorIdx = 0 then match e₂, h with
+      | .empty ls₂, _ => ⟨ls₁ == ls₂, fun h => by cases h; exact beq_self_eq_true _⟩
+    else ⟨false, fun hEq => absurd (congrArg VEnv.ctorIdx hEq).symm h⟩
+  | .cons ls₁ v₁ r₁, e₂ =>
+    if h : e₂.ctorIdx = 1 then match e₂, h with
+      | .cons ls₂ v₂ r₂, _ =>
+        ⟨ls₁ == ls₂ && (Val.beqSpec v₁ v₂).1 && (VEnv.beqSpec r₁ r₂).1,
+         fun h => by
+           cases h
+           simp only [beq_self_eq_true, (Val.beqSpec v₁ v₁).2 rfl,
+             (VEnv.beqSpec r₁ r₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg VEnv.ctorIdx hEq).symm h⟩
 termination_by e₁ _ => (sizeOf e₁, 0)
 
-def VEnv.beq (e₁ e₂ : VEnv) : Bool :=
-  e₁.cachedHash == e₂.cachedHash && VEnv.beqRaw e₁ e₂
+def VEnv.beqSpec (e₁ e₂ : VEnv) : { b : Bool // e₁ = e₂ → b = true } :=
+  ⟨VEnv.withPtrEq e₁ e₂ (fun () => e₁.cachedHash == e₂.cachedHash && (VEnv.beqRawSpec e₁ e₂).1)
+    (fun h => by cases h; rw [beq_self_eq_true, (VEnv.beqRawSpec e₁ e₁).2 rfl]; rfl),
+   fun h => by
+     cases h
+     change (e₁.cachedHash == e₁.cachedHash && (VEnv.beqRawSpec e₁ e₁).1) = true
+     rw [beq_self_eq_true, (VEnv.beqRawSpec e₁ e₁).2 rfl]; rfl⟩
 termination_by (sizeOf e₁, 1)
 
-def VHead.beqRaw : VHead → VHead → Bool
-  | .var l₁, .var l₂ => l₁ == l₂
-  | .const p₁ ls₁, .const p₂ ls₂ => p₁ == p₂ && ls₁ == ls₂
-  | .head h₁, .head h₂ => h₁ == h₂
-  | .structProj p₁ s₁ f₁ ls₁ ps₁ maj₁, .structProj p₂ s₂ f₂ ls₂ ps₂ maj₂ =>
-    p₁ == p₂ && s₁ == s₂ && f₁ == f₂ && ls₁ == ls₂ &&
-      Val.beqArr ps₁ ps₂ && Val.beq maj₁ maj₂
-  | .natLit np₁ n₁, .natLit np₂ n₂ => np₁ == np₂ && n₁ == n₂
-  | .strLit sp₁ s₁, .strLit sp₂ s₂ => sp₁ == sp₂ && s₁ == s₂
-  | .proj pu₁ p₁ s₁ fi₁ m₁, .proj pu₂ p₂ s₂ fi₂ m₂ =>
-    pu₁ == pu₂ && p₁ == p₂ && s₁ == s₂ && fi₁ == fi₂ && Val.beq m₁ m₂
-  | _, _ => false
+def VHead.beqRawSpec : (h₁ h₂ : VHead) → { b : Bool // h₁ = h₂ → b = true }
+  | .var l₁, h₂ =>
+    if h : h₂.ctorIdx = 0 then match h₂, h with
+      | .var l₂, _ => ⟨l₁ == l₂, fun h => by cases h; exact beq_self_eq_true _⟩
+    else ⟨false, fun hEq => absurd (congrArg VHead.ctorIdx hEq).symm h⟩
+  | .const p₁ ls₁, h₂ =>
+    if h : h₂.ctorIdx = 1 then match h₂, h with
+      | .const p₂ ls₂, _ =>
+        ⟨p₁ == p₂ && ls₁ == ls₂, fun h => by cases h; simp only [beq_self_eq_true, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg VHead.ctorIdx hEq).symm h⟩
+  | .head kh₁, h₂ =>
+    if h : h₂.ctorIdx = 2 then match h₂, h with
+      | .head kh₂, _ => ⟨kh₁ == kh₂, fun h => by cases h; exact beq_self_eq_true _⟩
+    else ⟨false, fun hEq => absurd (congrArg VHead.ctorIdx hEq).symm h⟩
+  | .structProj p₁ s₁ f₁ ls₁ ps₁ maj₁, h₂ =>
+    if h : h₂.ctorIdx = 3 then match h₂, h with
+      | .structProj p₂ s₂ f₂ ls₂ ps₂ maj₂, _ =>
+        ⟨p₁ == p₂ && s₁ == s₂ && f₁ == f₂ && ls₁ == ls₂ &&
+          (Val.beqArrSpec ps₁ ps₂).1 && (Val.beqSpec maj₁ maj₂).1,
+         fun h => by
+           cases h
+           simp only [beq_self_eq_true, (Val.beqArrSpec ps₁ ps₁).2 rfl,
+             (Val.beqSpec maj₁ maj₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg VHead.ctorIdx hEq).symm h⟩
+  | .natLit np₁ n₁, h₂ =>
+    if h : h₂.ctorIdx = 4 then match h₂, h with
+      | .natLit np₂ n₂, _ =>
+        ⟨np₁ == np₂ && n₁ == n₂, fun h => by cases h; simp only [beq_self_eq_true, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg VHead.ctorIdx hEq).symm h⟩
+  | .strLit sp₁ s₁, h₂ =>
+    if h : h₂.ctorIdx = 5 then match h₂, h with
+      | .strLit sp₂ s₂, _ =>
+        ⟨sp₁ == sp₂ && s₁ == s₂, fun h => by cases h; simp only [beq_self_eq_true, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg VHead.ctorIdx hEq).symm h⟩
+  | .proj pu₁ p₁ s₁ fi₁ m₁, h₂ =>
+    if h : h₂.ctorIdx = 6 then match h₂, h with
+      | .proj pu₂ p₂ s₂ fi₂ m₂, _ =>
+        ⟨pu₁ == pu₂ && p₁ == p₂ && s₁ == s₂ && fi₁ == fi₂ && (Val.beqSpec m₁ m₂).1,
+         fun h => by
+           cases h
+           simp only [beq_self_eq_true, (Val.beqSpec m₁ m₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg VHead.ctorIdx hEq).symm h⟩
 termination_by h₁ _ => (sizeOf h₁, 0)
 
-def VHead.beq (h₁ h₂ : VHead) : Bool :=
-  h₁.cachedHash == h₂.cachedHash && VHead.beqRaw h₁ h₂
+def VHead.beqSpec (h₁ h₂ : VHead) : { b : Bool // h₁ = h₂ → b = true } :=
+  ⟨VHead.withPtrEq h₁ h₂ (fun () => h₁.cachedHash == h₂.cachedHash && (VHead.beqRawSpec h₁ h₂).1)
+    (fun h => by cases h; rw [beq_self_eq_true, (VHead.beqRawSpec h₁ h₁).2 rfl]; rfl),
+   fun h => by
+     cases h
+     change (h₁.cachedHash == h₁.cachedHash && (VHead.beqRawSpec h₁ h₁).1) = true
+     rw [beq_self_eq_true, (VHead.beqRawSpec h₁ h₁).2 rfl]; rfl⟩
 termination_by (sizeOf h₁, 1)
 
-def Val.beqRaw : Val → Val → Bool
-  | .sort l₁, .sort l₂ => l₁ == l₂
-  | .lam d₁ ρ₁ b₁, .lam d₂ ρ₂ b₂ => KExpr.beq d₁ d₂ && VEnv.beq ρ₁ ρ₂ && KExpr.beq b₁ b₂
-  | .pi d₁ ρ₁ b₁, .pi d₂ ρ₂ b₂ => KExpr.beq d₁ d₂ && VEnv.beq ρ₁ ρ₂ && KExpr.beq b₁ b₂
-  | .lamType d₁ ρ₁ b₁, .lamType d₂ ρ₂ b₂ => Val.beq d₁ d₂ && VEnv.beq ρ₁ ρ₂ && KExpr.beq b₁ b₂
-  | .neutral h₁ sp₁, .neutral h₂ sp₂ => VHead.beq h₁ h₂ && Val.beqList sp₁ sp₂
-  | _, _ => false
+def Val.beqRawSpec : (v₁ v₂ : Val) → { b : Bool // v₁ = v₂ → b = true }
+  | .sort l₁, v₂ =>
+    if h : v₂.ctorIdx = 0 then match v₂, h with
+      | .sort l₂, _ => ⟨l₁ == l₂, fun h => by cases h; exact beq_self_eq_true _⟩
+    else ⟨false, fun hEq => absurd (congrArg Val.ctorIdx hEq).symm h⟩
+  | .lam d₁ ρ₁ b₁, v₂ =>
+    if h : v₂.ctorIdx = 1 then match v₂, h with
+      | .lam d₂ ρ₂ b₂, _ =>
+        ⟨KExpr.beq d₁ d₂ && (VEnv.beqSpec ρ₁ ρ₂).1 && KExpr.beq b₁ b₂,
+         fun h => by
+           cases h
+           simp only [KExpr.beq_refl, (VEnv.beqSpec ρ₁ ρ₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg Val.ctorIdx hEq).symm h⟩
+  | .pi d₁ ρ₁ b₁, v₂ =>
+    if h : v₂.ctorIdx = 2 then match v₂, h with
+      | .pi d₂ ρ₂ b₂, _ =>
+        ⟨KExpr.beq d₁ d₂ && (VEnv.beqSpec ρ₁ ρ₂).1 && KExpr.beq b₁ b₂,
+         fun h => by
+           cases h
+           simp only [KExpr.beq_refl, (VEnv.beqSpec ρ₁ ρ₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg Val.ctorIdx hEq).symm h⟩
+  | .lamType d₁ ρ₁ b₁, v₂ =>
+    if h : v₂.ctorIdx = 3 then match v₂, h with
+      | .lamType d₂ ρ₂ b₂, _ =>
+        ⟨(Val.beqSpec d₁ d₂).1 && (VEnv.beqSpec ρ₁ ρ₂).1 && KExpr.beq b₁ b₂,
+         fun h => by
+           cases h
+           simp only [(Val.beqSpec d₁ d₁).2 rfl, (VEnv.beqSpec ρ₁ ρ₁).2 rfl,
+             KExpr.beq_refl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg Val.ctorIdx hEq).symm h⟩
+  | .neutral h₁ sp₁, v₂ =>
+    if h : v₂.ctorIdx = 4 then match v₂, h with
+      | .neutral h₂ sp₂, _ =>
+        ⟨(VHead.beqSpec h₁ h₂).1 && (Val.beqListSpec sp₁ sp₂).1,
+         fun h => by
+           cases h
+           simp only [(VHead.beqSpec h₁ h₁).2 rfl, (Val.beqListSpec sp₁ sp₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg Val.ctorIdx hEq).symm h⟩
 termination_by v₁ _ => (sizeOf v₁, 0)
 
-def Val.beq (v₁ v₂ : Val) : Bool :=
-  v₁.cachedHash == v₂.cachedHash && Val.beqRaw v₁ v₂
+def Val.beqSpec (v₁ v₂ : Val) : { b : Bool // v₁ = v₂ → b = true } :=
+  ⟨Val.withPtrEq v₁ v₂ (fun () => v₁.cachedHash == v₂.cachedHash && (Val.beqRawSpec v₁ v₂).1)
+    (fun h => by cases h; rw [beq_self_eq_true, (Val.beqRawSpec v₁ v₁).2 rfl]; rfl),
+   fun h => by
+     cases h
+     change (v₁.cachedHash == v₁.cachedHash && (Val.beqRawSpec v₁ v₁).1) = true
+     rw [beq_self_eq_true, (Val.beqRawSpec v₁ v₁).2 rfl]; rfl⟩
 termination_by (sizeOf v₁, 1)
 
-def Val.beqList : List Val → List Val → Bool
-  | [], [] => true
-  | x :: xs, y :: ys => Val.beq x y && Val.beqList xs ys
-  | _, _ => false
+def Val.beqListSpec : (xs ys : List Val) → { b : Bool // xs = ys → b = true }
+  | [], [] => ⟨true, fun _ => rfl⟩
+  | [], _ :: _ => ⟨false, fun h => by cases h⟩
+  | _ :: _, [] => ⟨false, fun h => by cases h⟩
+  | x :: xs, y :: ys =>
+    ⟨Val.listWithPtrEq (x :: xs) (y :: ys)
+      (fun () => (Val.beqSpec x y).1 && (Val.beqListSpec xs ys).1)
+      (fun h => by cases h; rw [(Val.beqSpec x x).2 rfl, (Val.beqListSpec xs xs).2 rfl]; rfl),
+     fun h => by
+       cases h
+       change ((Val.beqSpec x x).1 && (Val.beqListSpec xs xs).1) = true
+       rw [(Val.beqSpec x x).2 rfl, (Val.beqListSpec xs xs).2 rfl]; rfl⟩
 termination_by xs _ => (sizeOf xs, 2)
 
-def Val.beqArr : Array Val → Array Val → Bool
-  | ⟨xs⟩, ⟨ys⟩ => Val.beqList xs ys
+def Val.beqArrSpec : (xs ys : Array Val) → { b : Bool // xs = ys → b = true }
+  | ⟨xs⟩, ⟨ys⟩ =>
+    ⟨(Val.beqListSpec xs ys).1, fun h => by cases h; exact (Val.beqListSpec xs xs).2 rfl⟩
 termination_by xs _ => (sizeOf xs, 3)
 
 end
+
+@[inline] def VEnv.beq (e₁ e₂ : VEnv) : Bool := (VEnv.beqSpec e₁ e₂).1
+@[inline] def VHead.beq (h₁ h₂ : VHead) : Bool := (VHead.beqSpec h₁ h₂).1
+@[inline] def Val.beq (v₁ v₂ : Val) : Bool := (Val.beqSpec v₁ v₂).1
+@[inline] def Val.beqList (xs ys : List Val) : Bool := (Val.beqListSpec xs ys).1
+@[inline] def Val.beqArr (xs ys : Array Val) : Bool := (Val.beqArrSpec xs ys).1
+
+theorem VEnv.beq_refl (ρ : VEnv) : VEnv.beq ρ ρ = true := (VEnv.beqSpec ρ ρ).2 rfl
+theorem VHead.beq_refl (vh : VHead) : VHead.beq vh vh = true := (VHead.beqSpec vh vh).2 rfl
+theorem Val.beq_refl (v : Val) : Val.beq v v = true := (Val.beqSpec v v).2 rfl
+theorem Val.beqList_refl (xs : List Val) : Val.beqList xs xs = true := (Val.beqListSpec xs xs).2 rfl
+theorem Val.beqArr_refl (xs : Array Val) : Val.beqArr xs xs = true := (Val.beqArrSpec xs xs).2 rfl
 
 instance : BEq Val := ⟨Val.beq⟩
 instance : BEq VHead := ⟨VHead.beq⟩
 instance : BEq VEnv := ⟨VEnv.beq⟩
 
 mutual
-theorem Val.eq_of_beqRaw : ∀ {v₁ v₂ : Val}, Val.beqRaw v₁ v₂ = true → v₁ = v₂
+theorem Val.eq_of_beqRawSpec : ∀ {v₁ v₂ : Val}, (Val.beqRawSpec v₁ v₂).1 = true → v₁ = v₂
   | v₁, v₂, h => by
-    cases v₁ <;> cases v₂ <;> simp only [Val.beqRaw, Bool.and_eq_true, beq_iff_eq] at h <;>
+    cases v₁ <;> cases v₂ <;>
+      simp only [Val.beqRawSpec, Val.ctorIdx, Nat.reduceEqDiff, ↓reduceDIte,
+        Bool.and_eq_true, beq_iff_eq] at h <;>
       try exact absurd h (by decide)
     · rw [h]
-    · rw [KExpr.eq_of_beq h.1.1, VEnv.eq_of_beq h.1.2, KExpr.eq_of_beq h.2]
-    · rw [KExpr.eq_of_beq h.1.1, VEnv.eq_of_beq h.1.2, KExpr.eq_of_beq h.2]
-    · rw [Val.eq_of_beq h.1.1, VEnv.eq_of_beq h.1.2, KExpr.eq_of_beq h.2]
-    · rw [VHead.eq_of_beq h.1, Val.eq_of_beqList h.2]
+    · rw [KExpr.eq_of_beq h.1.1, VEnv.eq_of_beqSpec h.1.2, KExpr.eq_of_beq h.2]
+    · rw [KExpr.eq_of_beq h.1.1, VEnv.eq_of_beqSpec h.1.2, KExpr.eq_of_beq h.2]
+    · rw [Val.eq_of_beqSpec h.1.1, VEnv.eq_of_beqSpec h.1.2, KExpr.eq_of_beq h.2]
+    · rw [VHead.eq_of_beqSpec h.1, Val.eq_of_beqListSpec h.2]
 termination_by v₁ _ _ => (sizeOf v₁, 0)
 
-theorem Val.eq_of_beq : ∀ {v₁ v₂ : Val}, Val.beq v₁ v₂ = true → v₁ = v₂
+theorem Val.eq_of_beqSpec : ∀ {v₁ v₂ : Val}, (Val.beqSpec v₁ v₂).1 = true → v₁ = v₂
   | v₁, v₂, h => by
-    simp only [Val.beq, Bool.and_eq_true] at h
-    exact Val.eq_of_beqRaw h.2
+    simp only [Val.beqSpec, Val.withPtrEq, Bool.and_eq_true] at h
+    exact Val.eq_of_beqRawSpec h.2
 termination_by v₁ _ _ => (sizeOf v₁, 1)
 
-theorem VEnv.eq_of_beqRaw : ∀ {ρ₁ ρ₂ : VEnv}, VEnv.beqRaw ρ₁ ρ₂ = true → ρ₁ = ρ₂
+theorem VEnv.eq_of_beqRawSpec : ∀ {ρ₁ ρ₂ : VEnv}, (VEnv.beqRawSpec ρ₁ ρ₂).1 = true → ρ₁ = ρ₂
   | ρ₁, ρ₂, h => by
-    cases ρ₁ <;> cases ρ₂ <;> simp only [VEnv.beqRaw, Bool.and_eq_true, beq_iff_eq] at h <;>
+    cases ρ₁ <;> cases ρ₂ <;>
+      simp only [VEnv.beqRawSpec, VEnv.ctorIdx, Nat.reduceEqDiff, ↓reduceDIte,
+        Bool.and_eq_true, beq_iff_eq] at h <;>
       try exact absurd h (by decide)
     · rw [h]
-    · rw [h.1.1, Val.eq_of_beq h.1.2, VEnv.eq_of_beq h.2]
+    · rw [h.1.1, Val.eq_of_beqSpec h.1.2, VEnv.eq_of_beqSpec h.2]
 termination_by ρ₁ _ _ => (sizeOf ρ₁, 0)
 
-theorem VEnv.eq_of_beq : ∀ {ρ₁ ρ₂ : VEnv}, VEnv.beq ρ₁ ρ₂ = true → ρ₁ = ρ₂
+theorem VEnv.eq_of_beqSpec : ∀ {ρ₁ ρ₂ : VEnv}, (VEnv.beqSpec ρ₁ ρ₂).1 = true → ρ₁ = ρ₂
   | ρ₁, ρ₂, h => by
-    simp only [VEnv.beq, Bool.and_eq_true] at h
-    exact VEnv.eq_of_beqRaw h.2
+    simp only [VEnv.beqSpec, VEnv.withPtrEq, Bool.and_eq_true] at h
+    exact VEnv.eq_of_beqRawSpec h.2
 termination_by ρ₁ _ _ => (sizeOf ρ₁, 1)
 
-theorem VHead.eq_of_beqRaw : ∀ {h₁ h₂ : VHead}, VHead.beqRaw h₁ h₂ = true → h₁ = h₂
+theorem VHead.eq_of_beqRawSpec : ∀ {h₁ h₂ : VHead}, (VHead.beqRawSpec h₁ h₂).1 = true → h₁ = h₂
   | h₁, h₂, h => by
-    cases h₁ <;> cases h₂ <;> simp only [VHead.beqRaw, Bool.and_eq_true, beq_iff_eq] at h <;>
+    cases h₁ <;> cases h₂ <;>
+      simp only [VHead.beqRawSpec, VHead.ctorIdx, Nat.reduceEqDiff, ↓reduceDIte,
+        Bool.and_eq_true, beq_iff_eq] at h <;>
       try exact absurd h (by decide)
     · rw [h]
     · rw [h.1, h.2]
     · rw [h]
     · obtain ⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hps⟩, hmaj⟩ := h
-      rw [Val.eq_of_beqArr hps, Val.eq_of_beq hmaj]
+      rw [Val.eq_of_beqArrSpec hps, Val.eq_of_beqSpec hmaj]
     · rw [h.1, h.2]
     · rw [h.1, h.2]
     · obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hm⟩ := h
-      rw [Val.eq_of_beq hm]
+      rw [Val.eq_of_beqSpec hm]
 termination_by h₁ _ _ => (sizeOf h₁, 0)
 
-theorem VHead.eq_of_beq : ∀ {h₁ h₂ : VHead}, VHead.beq h₁ h₂ = true → h₁ = h₂
+theorem VHead.eq_of_beqSpec : ∀ {h₁ h₂ : VHead}, (VHead.beqSpec h₁ h₂).1 = true → h₁ = h₂
   | h₁, h₂, h => by
-    simp only [VHead.beq, Bool.and_eq_true] at h
-    exact VHead.eq_of_beqRaw h.2
+    simp only [VHead.beqSpec, VHead.withPtrEq, Bool.and_eq_true] at h
+    exact VHead.eq_of_beqRawSpec h.2
 termination_by h₁ _ _ => (sizeOf h₁, 1)
 
-theorem Val.eq_of_beqList : ∀ {xs ys : List Val}, Val.beqList xs ys = true → xs = ys
+theorem Val.eq_of_beqListSpec : ∀ {xs ys : List Val}, (Val.beqListSpec xs ys).1 = true → xs = ys
   | [], [], _ => rfl
   | x :: xs, y :: ys, h => by
-    simp only [Val.beqList, Bool.and_eq_true] at h
-    rw [Val.eq_of_beq h.1, Val.eq_of_beqList h.2]
-  | [], _ :: _, h | _ :: _, [], h => by simp [Val.beqList] at h
+    simp only [Val.beqListSpec, Val.listWithPtrEq, Bool.and_eq_true] at h
+    rw [Val.eq_of_beqSpec h.1, Val.eq_of_beqListSpec h.2]
+  | [], _ :: _, h | _ :: _, [], h => by simp [Val.beqListSpec] at h
 termination_by xs _ _ => (sizeOf xs, 2)
 
-theorem Val.eq_of_beqArr : ∀ {xs ys : Array Val}, Val.beqArr xs ys = true → xs = ys
-  | ⟨_⟩, ⟨_⟩, h => congrArg Array.mk (Val.eq_of_beqList (by simpa [Val.beqArr] using h))
+theorem Val.eq_of_beqArrSpec : ∀ {xs ys : Array Val}, (Val.beqArrSpec xs ys).1 = true → xs = ys
+  | ⟨_⟩, ⟨_⟩, h => congrArg Array.mk (Val.eq_of_beqListSpec (by simpa [Val.beqArrSpec] using h))
 termination_by xs _ _ => (sizeOf xs, 3)
 end
+
+theorem Val.eq_of_beq {v₁ v₂ : Val} (h : Val.beq v₁ v₂ = true) : v₁ = v₂ :=
+  Val.eq_of_beqSpec h
+
+theorem VEnv.eq_of_beq {ρ₁ ρ₂ : VEnv} (h : VEnv.beq ρ₁ ρ₂ = true) : ρ₁ = ρ₂ :=
+  VEnv.eq_of_beqSpec h
+
+theorem VHead.eq_of_beq {h₁ h₂ : VHead} (h : VHead.beq h₁ h₂ = true) : h₁ = h₂ :=
+  VHead.eq_of_beqSpec h
+
+theorem Val.eq_of_beqList {xs ys : List Val} (h : Val.beqList xs ys = true) : xs = ys :=
+  Val.eq_of_beqListSpec h
+
+theorem Val.eq_of_beqArr {xs ys : Array Val} (h : Val.beqArr xs ys = true) : xs = ys :=
+  Val.eq_of_beqArrSpec h
 
 /-! ### Representation judgment (`Val.Rep`, `VHead.Rep`, `EnvRep`, `EnvTyped`) -/
 

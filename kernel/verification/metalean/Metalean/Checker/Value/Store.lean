@@ -28,50 +28,6 @@ open Metalean.Checker.Fast (FLevel)
 
 /-! ### `LawfulBEq`, `Hashable`, and `LawfulHashable` for `KExpr`, `VEnv`, `VHead`, `Val` -/
 
-mutual
-theorem KExpr.beqRaw_refl : ∀ (e : KExpr), KExpr.beqRaw e e = true
-  | .bvar _ => by simp [KExpr.beqRaw]
-  | .sort _ => by simp [KExpr.beqRaw]
-  | .const _ _ => by simp [KExpr.beqRaw]
-  | .head _ => by simp [KExpr.beqRaw]
-  | .ind _ _ _ ps is => by
-    simp [KExpr.beqRaw, KExpr.beqArr_refl ps, KExpr.beqArr_refl is]
-  | .ctor _ _ _ _ ps fds rs => by
-    simp [KExpr.beqRaw, KExpr.beqArr_refl ps, KExpr.beqArr_refl fds, KExpr.beqArr_refl rs]
-  | .recr _ _ _ _ ps ms mins is maj => by
-    simp [KExpr.beqRaw, KExpr.beqArr_refl ps, KExpr.beqArr_refl ms,
-      KExpr.beqArr_refl mins, KExpr.beqArr_refl is, KExpr.beq_refl maj]
-  | .quot _ _ α r => by simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r]
-  | .quotMk _ _ α r a => by simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl a]
-  | .quotLift _ _ _ α r β f h a => by
-    simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl β,
-      KExpr.beq_refl f, KExpr.beq_refl h, KExpr.beq_refl a]
-  | .quotInd _ _ α r β f a => by
-    simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl β,
-      KExpr.beq_refl f, KExpr.beq_refl a]
-  | .natLit _ _ => by simp [KExpr.beqRaw]
-  | .strLit _ _ => by simp [KExpr.beqRaw]
-  | .proj _ _ _ _ e => by simp [KExpr.beqRaw, KExpr.beq_refl e]
-  | .app f a => by simp [KExpr.beqRaw, KExpr.beq_refl f, KExpr.beq_refl a]
-  | .lam t b => by simp [KExpr.beqRaw, KExpr.beq_refl t, KExpr.beq_refl b]
-  | .forallE t b => by simp [KExpr.beqRaw, KExpr.beq_refl t, KExpr.beq_refl b]
-  | .letE t v b => by simp [KExpr.beqRaw, KExpr.beq_refl t, KExpr.beq_refl v, KExpr.beq_refl b]
-termination_by e => (sizeOf e, 0)
-
-theorem KExpr.beq_refl (e : KExpr) : KExpr.beq e e = true := by
-  simp [KExpr.beq, KExpr.beqRaw_refl e]
-termination_by (sizeOf e, 1)
-
-theorem KExpr.beqList_refl : ∀ (xs : List KExpr), KExpr.beqList xs xs = true
-  | [] => by simp [KExpr.beqList]
-  | x :: xs => by simp [KExpr.beqList, KExpr.beq_refl x, KExpr.beqList_refl xs]
-termination_by xs => (sizeOf xs, 2)
-
-theorem KExpr.beqArr_refl : ∀ (xs : Array KExpr), KExpr.beqArr xs xs = true
-  | ⟨xs⟩ => by simpa [KExpr.beqArr] using KExpr.beqList_refl xs
-termination_by xs => (sizeOf xs, 3)
-end
-
 instance : LawfulBEq KExpr where
   eq_of_beq h := KExpr.eq_of_beq h
   rfl {a} := KExpr.beq_refl a
@@ -82,53 +38,6 @@ instance : Hashable KExpr := ⟨KExpr.cachedHash⟩
 
 instance : LawfulHashable KExpr where
   hash_eq a b h := by rw [eq_of_beq h]
-
-mutual
-theorem VEnv.beqRaw_refl : ∀ (ρ : VEnv), VEnv.beqRaw ρ ρ = true
-  | .empty _ => by simp [VEnv.beqRaw]
-  | .cons _ v rest => by simp [VEnv.beqRaw, Val.beq_refl v, VEnv.beq_refl rest]
-termination_by ρ => (sizeOf ρ, 0)
-
-theorem VEnv.beq_refl (ρ : VEnv) : VEnv.beq ρ ρ = true := by
-  simp [VEnv.beq, VEnv.beqRaw_refl ρ]
-termination_by (sizeOf ρ, 1)
-
-theorem VHead.beqRaw_refl : ∀ (vh : VHead), VHead.beqRaw vh vh = true
-  | .var _ => by simp [VHead.beqRaw]
-  | .const _ _ => by simp [VHead.beqRaw]
-  | .head _ => by simp [VHead.beqRaw]
-  | .structProj _ _ _ _ ps maj => by
-    simp [VHead.beqRaw, Val.beqArr_refl ps, Val.beq_refl maj]
-  | .natLit _ _ => by simp [VHead.beqRaw]
-  | .strLit _ _ => by simp [VHead.beqRaw]
-  | .proj _ _ _ _ m => by simp [VHead.beqRaw, Val.beq_refl m]
-termination_by vh => (sizeOf vh, 0)
-
-theorem VHead.beq_refl (vh : VHead) : VHead.beq vh vh = true := by
-  simp [VHead.beq, VHead.beqRaw_refl vh]
-termination_by (sizeOf vh, 1)
-
-theorem Val.beqRaw_refl : ∀ (v : Val), Val.beqRaw v v = true
-  | .sort _ => by simp [Val.beqRaw]
-  | .lam d ρ b => by simp [Val.beqRaw, KExpr.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
-  | .pi d ρ b => by simp [Val.beqRaw, KExpr.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
-  | .lamType d ρ b => by simp [Val.beqRaw, Val.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
-  | .neutral h sp => by simp [Val.beqRaw, VHead.beq_refl h, Val.beqList_refl sp]
-termination_by v => (sizeOf v, 0)
-
-theorem Val.beq_refl (v : Val) : Val.beq v v = true := by
-  simp [Val.beq, Val.beqRaw_refl v]
-termination_by (sizeOf v, 1)
-
-theorem Val.beqList_refl : ∀ (xs : List Val), Val.beqList xs xs = true
-  | [] => by simp [Val.beqList]
-  | x :: xs => by simp [Val.beqList, Val.beq_refl x, Val.beqList_refl xs]
-termination_by xs => (sizeOf xs, 2)
-
-theorem Val.beqArr_refl : ∀ (xs : Array Val), Val.beqArr xs xs = true
-  | ⟨xs⟩ => by simpa [Val.beqArr] using Val.beqList_refl xs
-termination_by xs => (sizeOf xs, 3)
-end
 
 instance : LawfulBEq VEnv where
   eq_of_beq h := VEnv.eq_of_beq h
@@ -184,19 +93,28 @@ def VCtx.push (ctx : VCtx) (ty : Val) : VCtx :=
 @[simp] theorem VCtx.size_push (ctx : VCtx) (ty : Val) : (ctx.push ty).size = ctx.size + 1 :=
   Array.size_push ty
 
+@[inline]
+unsafe def VCtx.withPtrEqImpl (a b : VCtx) (k : Unit → Bool) (h : a = b → k () = true) : Bool :=
+  withPtrEqUnsafe a b k h
+
+@[implemented_by VCtx.withPtrEqImpl]
+def VCtx.withPtrEq (a b : VCtx) (k : Unit → Bool) (_h : a = b → k () = true) : Bool :=
+  k ()
+
 def VCtx.beq (a b : VCtx) : Bool :=
-  a.cachedHash == b.cachedHash && Val.beqArr a.tys b.tys
+  VCtx.withPtrEq a b (fun () => a.cachedHash == b.cachedHash && Val.beqArr a.tys b.tys)
+    (fun h => by cases h; simp [Val.beqArr_refl])
 
 instance : BEq VCtx := ⟨VCtx.beq⟩
 
 instance : LawfulBEq VCtx where
   eq_of_beq {a b} h := by
     cases a; cases b
-    simp only [BEq.beq, VCtx.beq, Bool.and_eq_true, decide_eq_true_eq] at h
+    simp only [BEq.beq, VCtx.beq, VCtx.withPtrEq, Bool.and_eq_true, decide_eq_true_eq] at h
     rw [h.1, Val.eq_of_beqArr h.2]
   rfl {a} := by
     cases a
-    simp [BEq.beq, VCtx.beq, Val.beqArr_refl]
+    simp [BEq.beq, VCtx.beq, VCtx.withPtrEq, Val.beqArr_refl]
 
 instance : Hashable VCtx := ⟨VCtx.cachedHash⟩
 
