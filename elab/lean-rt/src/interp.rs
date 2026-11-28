@@ -893,6 +893,9 @@ impl<H: Host> Rt<H> {
     /// Share the immutable import directory with a runtime loaded from the same images.
     pub fn shared_functions(&self) -> SharedFunctions<H> { self.fns.share_imported() }
 
+    /// The imported functions have the same IDs in every runtime using this directory.
+    pub fn imported_function_count(&self) -> usize { self.fns.imported_len() }
+
     /// The functions this runtime has beyond its imports, and its replacements of imported ones, for another runtime
     /// of this process ([`Rt::install_local_decls`]): each one's ID here, name and current declaration, the
     /// declarations marked shared between threads. A function this runtime registers (a host primitive known by name)
@@ -1255,6 +1258,12 @@ impl<H: Host> Rt<H> {
     /// Whether `f`'s value is computed and cached (a constant).
     pub(crate) fn is_constant(&self, f: u32) -> bool {
         matches!(self.entry[f as usize], Entry::Const(_) | Entry::ConstShared(_))
+    }
+
+    /// A locally added or replaced constant whose value this runtime has already computed.
+    pub fn has_local_constant_value(&self, f: u32) -> bool {
+        let id = f as usize;
+        self.is_constant(f) && (id >= self.fns.imported_len() || self.fns.changed[id].is_some())
     }
 
     /// A closure of `g` with the owned arguments `args` (the IR's `pap`).

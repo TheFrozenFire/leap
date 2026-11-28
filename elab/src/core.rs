@@ -623,6 +623,10 @@ pub trait Core: 'static {
     /// The module that declared the constant `n` when an import did (Lean's `findModuleOf?`); `None` for one of the
     /// current module, or with no modules.
     fn module_of(&self, n: Name) -> Option<Name>;
+    /// The imported modules that hold the constant `n`: the module that declared it and those that realized it
+    /// independently (an auxiliary declaration such as `Ne.eq_def` that several imports made); none for one of the
+    /// current module.
+    fn module_holders(&self, n: Name) -> Vec<Name>;
     /// Module `module`'s direct imports in source order, when the modules are known.
     fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)>;
     /// The header Lean's import gives module `module`, when the modules are known.
@@ -1888,6 +1892,11 @@ impl Core for Meta {
         let i = self.env.index_of(n)?;
         let m = modules.of_const(i);
         (Some(m) != modules.current).then(|| modules.name(m))
+    }
+    fn module_holders(&self, n: Name) -> Vec<Name> {
+        let Some(modules) = self.modules.as_ref() else { return Vec::new() };
+        let Some(i) = self.env.index_of(n) else { return Vec::new() };
+        modules.holders(i).filter(|&m| Some(m) != modules.current).map(|m| modules.name(m)).collect()
     }
     fn dt_path(&mut self, e: Expr) -> R<Vec<crate::meta::discr::Key>> {
         Meta::dt_path(self, e)

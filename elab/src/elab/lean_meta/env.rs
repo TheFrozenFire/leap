@@ -985,6 +985,136 @@ pub fn environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
     Ok(env)
 }
 
+/// The module's changed extension roots and the two version overlays visible at a proof signature.
+/// Records and scope operations are installed before this packet, so a carried state replaces their replayed value.
+pub(super) struct BranchExtensionStates {
+    local_decls: lean_rt::interp::LocalDecls,
+    graph: super::proof_graph::BranchLeanGraph,
+    base: Vec<(usize, usize)>,
+    current: Vec<(usize, usize)>,
+    checked: Vec<(usize, usize)>,
+    checked_is_current: bool,
+    checked_constants: usize,
+    scope_len: usize,
+}
+
+/// Number of module bindings visible to a checked kernel environment. Imported constants are shared by both runtimes.
+fn checked_constants_count(exts: &Exts, kernel: O) -> Result<usize, String> {
+    let consts = unsafe { ctor_get(kernel, 0) };
+    if is_scalar(consts) || unsafe { tag(consts) != EXTERNAL || external_kind(consts) != K_CONSTS } {
+        return Err("a proof's checked constants are not an engine environment".into());
+    }
+    let data = unsafe { &*(external_data(consts) as *const Constants) };
+    let seen = realize::epoch(data.epoch_scope);
+    Ok(data.bindings.values().filter(|binding| binding.seen_by(&exts.epochs, seen).is_some()).count())
+}
+
+impl BranchExtensionStates {
+    pub(super) fn capture<C: Core>(rt: &mut Rt<H<C>>) -> Result<Self, String> {
+        let tr = |Trap(message)| message;
+        let module = rt.elab().module;
+        let env = environment(rt, module).map_err(tr)?;
+        let current = exts_version(env_exts(env.0).map_err(tr)?).map_err(tr)?;
+        if current & realize::FROZEN != 0 || rt.host.exts.realizations.active() != 0 {
+            return Err("a proof signature is in a realization context".into());
+        }
+        let checked_task = unsafe { ctor_get(env.0, 2) };
+        let checked_kernel = unsafe { task_result(checked_task) };
+        if checked_kernel.is_null() {
+            return Err("a proof signature has a pending checked environment".into());
+        }
+        let checked_constants = checked_constants_count(&rt.host.exts, checked_kernel)?;
+        let checked_version = exts_version(unsafe { ctor_get(checked_kernel, 3) }).map_err(tr)?;
+        if checked_version & realize::FROZEN != 0 {
+            return Err("a proof's checked environment is in a realization context".into());
+        }
+        if rt.host.exts.checked_views.contains_key(&checked_version) {
+            return Err("a proof's checked environment is a diagnostic view".into());
+        }
+        sync_version(rt, current).map_err(tr)?;
+        sync_version(rt, checked_version).map_err(tr)?;
+        let carried: Vec<usize> = rt.host.exts.carried.iter().copied().collect();
+        for &i in &carried {
+            let Some(s) = rt.host.exts.base.get(&i).map(|s| s.0) else { continue };
+            let s = if pending_records(rt, i) { catch_up(rt, i, s).map_err(tr)? } else { s };
+            scope_catch_up(rt, i, s).map_err(tr)?;
+        }
+        let mut roots = Vec::new();
+        let mut indices = FxHashMap::default();
+        let mut add = |o: O| *indices.entry(o as usize).or_insert_with(|| {
+            let index = roots.len();
+            roots.push(o);
+            index
+        });
+        let mut base = Vec::new();
+        for i in carried {
+            if let Some(s) = rt.host.exts.base.get(&i) { base.push((i, add(s.0))); }
+        }
+        let mut current_states = Vec::new();
+        for (i, s) in realize::version_states(rt, current) { current_states.push((i, add(s.0))); }
+        let checked_is_current = checked_version == current;
+        let mut checked_states = Vec::new();
+        if !checked_is_current {
+            for (i, s) in realize::version_states(rt, checked_version) { checked_states.push((i, add(s.0))); }
+        }
+        let local_decls = rt.local_decls();
+        let refused = local_decls.refused().iter().map(|&(id, _)| id).collect();
+        let graph = super::proof_graph::BranchLeanGraph::capture(rt, &roots, &refused)?;
+        Ok(Self { local_decls, graph, base, current: current_states, checked: checked_states,
+            checked_is_current, checked_constants,
+            scope_len: rt.host.exts.scope_log.len() })
+    }
+
+    /// Install after the record and scope packets, including the checked environment the proof sees.
+    pub(super) fn install<C: Core>(self, rt: &mut Rt<H<C>>) -> Result<(), String> {
+        if !rt.host.exts.carried.is_empty() || rt.host.exts.forwarded_exts.is_some() {
+            return Err("proof runtime has a preceding module extension view".into());
+        }
+        if rt.host.exts.scope_log.len() != self.scope_len {
+            return Err("proof scope operations differ at extension install".into());
+        }
+        let function_ids = rt.install_local_decls(&self.local_decls);
+        let values = self.graph.replay(rt, &function_ids);
+        let state = |index: usize| State::retain(values[index].borrow().raw());
+        let revision = super::record_revision();
+        for (i, index) in self.base {
+            rt.host.exts.base.insert(i, state(index));
+            rt.host.exts.carried.insert(i);
+            rt.host.exts.scope_seen.insert(i, self.scope_len);
+            if let Some((p, _)) = record_taker(rt, i).map_err(|Trap(message)| message)? {
+                inc(p);
+                if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, revision)) { dec(old); }
+            }
+        }
+        rt.host.exts.forwarded_exts = None;
+        if !self.current.is_empty() {
+            let states = self.current.into_iter().map(|(i, index)| (i, state(index))).collect();
+            rt.host.exts.forwarded_exts = Some(State(rt.host.exts.push_version(states, 0)));
+        }
+        let checked = if self.checked_is_current { None } else {
+            let states = self.checked.into_iter().map(|(i, index)| (i, state(index))).collect();
+            Some(State(rt.host.exts.push_version(states, 0)))
+        };
+        rt.host.exts.envs.clear();
+        let module = rt.elab().module;
+        let env = environment(rt, module).map_err(|Trap(message)| message)?;
+        let task = unsafe { ctor_get(env.0, 2) };
+        let kernel = unsafe { task_result(task) };
+        if kernel.is_null() { return Err("proof runtime has a pending checked environment".into()); }
+        let count = checked_constants_count(&rt.host.exts, kernel)?;
+        if count != self.checked_constants {
+            return Err(format!("proof checked constants differ: source {}, worker {count}", self.checked_constants));
+        }
+        if let Some(checked) = checked {
+            let checked_kernel = replace_field(kernel, 3, checked.into_object());
+            let checked_task = unsafe { completed_task(checked_kernel, rt.tasks.owner_id()) };
+            let bound = State(replace_field(env.0, 2, checked_task));
+            rt.host.exts.envs.insert(module.0, bound);
+        }
+        Ok(())
+    }
+}
+
 /// Environment `env` of module `module` with the header extension states (`Environment.serverBaseExts`) of the
 /// module's import level (`ImportedModule.serverData?`), when that level reads other parts of its imports than their
 /// exported ones.
@@ -3484,9 +3614,13 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
 fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O, c: Name) -> R<Option<usize>> {
     imported(rt, module)?;
     let i = match rt.elab().m.module_of(c) {
-        // A constant: its module's position (`const2ModIdx` from the modules' constants).
-        Some(m) => {
-            return Ok(rt.host.exts.headers[&module.0].by_native_module.get(&m).copied());
+        // A constant: the position of the first of the module's imports, in its import order, that holds it
+        // (`finalizeImport`'s `const2ModIdx.insertIfNew` over the imports' constants), which for a constant several
+        // imports realized independently need not be the module that declared it first in the build.
+        Some(_) => {
+            let holders = rt.elab().m.module_holders(c);
+            let positions = &rt.host.exts.headers[&module.0].by_native_module;
+            return Ok(holders.iter().filter_map(|m| positions.get(m).copied()).min());
         }
         // An auxiliary declaration of the compiler: the module whose IR has it (`extraConstNames`).
         None => match extra_owner(rt, n) {

@@ -438,6 +438,9 @@ impl Environment {
         crate::error::Error::structured(crate::error::KernelException::UnknownConstant { name: n }, message)
     }
     pub fn insert(&mut self, d: Decl) -> crate::check::Result<()> {
+        self.insert_arc(Arc::new(d))
+    }
+    pub(crate) fn insert_arc(&mut self, d: Arc<Decl>) -> crate::check::Result<()> {
         if d.name == 0 {
             return Err("a declaration cannot have the anonymous name".into());
         }
@@ -445,8 +448,13 @@ impl Environment {
             return Err(crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.names[d.name as usize])));
         }
         self.checking_cache = None;
-        copy_on_write(&mut self.decls).insert(d.name, Arc::new(d));
+        copy_on_write(&mut self.decls).insert(d.name, d);
         Ok(())
+    }
+    /// Release the ingest-only name interning table once no more names will be
+    /// interned into this environment (used by one-shot CLI checking before workers start).
+    pub(crate) fn drop_intern_for_checking(&mut self) {
+        self.name_intern = Map::default();
     }
     pub(crate) fn replace_view_declaration(&mut self, d: Arc<Decl>) {
         self.checking_cache = None;

@@ -166,6 +166,10 @@ impl Terms {
         self.scope.nodes.reserve(n);
         self.scope.meta.reserve(n);
     }
+    /// Release mutable interning hint tables (lossless; hints have no semantic invariant).
+    pub(crate) fn clear_hints(&mut self) {
+        self.scope.hints = crate::scope_backend::TermHints::default();
+    }
     pub fn same_structure(&self, a: Expr, b: Expr) -> bool {
         crate::verified_structural::same(&self.nodes, a, b)
     }
