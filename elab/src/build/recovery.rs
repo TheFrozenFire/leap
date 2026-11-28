@@ -369,6 +369,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         // Between processes: install what the lanes published, then fork a lane for each ready module the memory admits.
         zygote.drain();
         zygote.install();
+        // The modules the user's cache has, the zygote publishes itself: only the modules to build fork a lane.
+        while zygote.publish_cached() { zygote.install(); }
         while let Some(&i) = idle.first() {
             if !super::checkpoint::admits_another(running.len()) {
                 if !held_back { eprintln!("the build holds lanes back: memory is short"); }

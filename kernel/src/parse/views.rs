@@ -81,6 +81,9 @@ pub(crate) struct ViewsMark {
 }
 
 impl ModuleViews {
+    pub(super) fn is_empty(&self) -> bool {
+        self.current.is_none() && self.local.len() == 0
+    }
     pub(crate) fn begin(&mut self) -> ViewsMark {
         self.modules.begin();
         self.ordinals_by_name.begin();
