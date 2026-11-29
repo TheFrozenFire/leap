@@ -163,7 +163,7 @@ pub(super) fn build_lanes(inputs: &super::Inputs, out: &Path, targets: &super::T
         Ok(None) => std::process::exit(0),
         // A lane must end here: its thread is the process's only one, and a panic ending it would exit with success.
         // The panic hook recorded the panic for the parent.
-        Err(_) if recovery::in_lane() => std::process::exit(101),
+        Err(_) if recovery::in_lane() => recovery::end_lane(101),
         Err(panic) => std::panic::resume_unwind(panic),
     }
 }
@@ -753,7 +753,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");
     }
     // A lane's process builds the one module its zygote claimed for it: the lane's next runs in a process forked afresh.
-    if recovery::in_lane() { std::process::exit(recovery::NEXT_MODULE); }
+    if recovery::in_lane() { recovery::end_lane(recovery::NEXT_MODULE); }
     None
 }
 

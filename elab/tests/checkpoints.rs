@@ -2557,3 +2557,11 @@ fn frontend_lakefiles_check_in_separate_environments() {
 fn grind_set_config_records() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_set_config_records.lean"))]);
 }
+
+/// Lean's `cbv` under `conv` shares each step's terms with `shareCommonAlphaInc`. The terms it gets back from native
+/// operations are handles, rebuilt from their children on every visit; with each handle's shared form remembered,
+/// a step shares only its new nodes.
+#[test]
+fn conv_cbv_shares_handles_once() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/cbv_conv_dedup.lean"))]);
+}
