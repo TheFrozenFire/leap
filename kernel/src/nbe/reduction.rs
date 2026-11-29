@@ -145,6 +145,7 @@ impl ReductionCheckpoint {
             last_scope: _,
             native: _,
             signatures: _,
+            needs: _,
         } = &en.s;
         Self {
             #[cfg(any(debug_assertions, test))]

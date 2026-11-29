@@ -1284,6 +1284,7 @@ impl Input {
             self.env.insert(d)?;
             self.count += 1;
         }
+        self.env.share_position(&names);
         Ok(())
     }
     /// A safe declaration's type or definition body uses only the
@@ -2377,13 +2378,26 @@ fn check_jobs_ordered(
 }
 
 fn check_job(
-    mut t: Terms,
+    t: Terms,
     env: &Environment,
     store: Store,
     job: &Job,
 ) -> (Terms, Store, Result<()>) {
     #[cfg(test)]
     tests::panic_probe(env, job);
+    // A job sees the declarations up to its own. A pooled store's values may rely on later ones (a native
+    // computation, the builtins), so a job positioned before those checks with a store of its own.
+    let position = env.position(job.decl.name);
+    crate::env::with_cutoff(position, || {
+        if position < env.known_position() {
+            let (t, _, r) = check_validated(t, env, Store::default(), job);
+            return (t, store, r);
+        }
+        check_validated(t, env, store.for_position(position), job)
+    })
+}
+
+fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
     if let Err(e) = crate::builtins::validate(&mut t, env, &job.decl) {
         return (t, store, Err(e));
     }
@@ -2396,6 +2410,111 @@ mod tests {
 
     fn input_with(threads: usize) -> Input {
         Input::new(NonZeroUsize::new(threads).unwrap())
+    }
+
+    /// The axiom `name : ty`.
+    fn axiom_named(input: &mut Input, name: &str, ty: Expr) -> Name {
+        use crate::declaration::{Declaration, Signature};
+        let n = input.env.name(name);
+        input.declare(Declaration::Axiom { signature: Signature { name: n, params: vec![], ty }, unsafe_: false }).unwrap();
+        n
+    }
+
+    /// Within a check job, a declaration installed after the job's own is an unknown constant, with the same error
+    /// as one never declared; outside a job every declaration is seen.
+    #[test]
+    fn a_job_sees_only_the_declarations_up_to_its_own() {
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let a = axiom_named(&mut input, "A", prop);
+        let b = axiom_named(&mut input, "B", prop);
+        input.flush().unwrap();
+        let env = &input.env;
+        assert!(env.position(a) < env.position(b));
+        crate::env::with_cutoff(env.position(a), || {
+            assert!(env.get(a).is_ok() && env.contains_decl(a));
+            let refused = env.get(b).unwrap_err().to_string();
+            assert_eq!(refused, env.unknown_constant(b).to_string());
+            assert!(!env.contains_decl(b));
+        });
+        assert!(env.get(b).is_ok());
+    }
+
+    /// The members of a mutual block share one position, so a check of any member sees all of them.
+    #[test]
+    fn mutual_members_share_a_position() {
+        use crate::declaration::{Declaration, MutualDefinition, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let p = axiom_named(&mut input, "P", prop);
+        let pt = input.t.constant(p, &[]);
+        let (f, g) = (input.env.name("f"), input.env.name("g"));
+        let (fv, gv) = (input.t.constant(g, &[]), input.t.constant(f, &[]));
+        let defs = [(f, fv), (g, gv)].map(|(name, value)| MutualDefinition {
+            signature: Signature { name, params: vec![], ty: pt }, value, hints: Hints::Opaque,
+        }).to_vec();
+        input.declare(Declaration::MutualDefinitions { defs, safety: Safety::Partial }).unwrap();
+        input.flush().unwrap();
+        assert_eq!(input.env.position(f), input.env.position(g));
+        crate::env::with_cutoff(input.env.position(f), || assert!(input.env.get(g).is_ok()));
+    }
+
+    /// A rolled-back installation's position is not given again.
+    #[test]
+    fn positions_are_not_reused_after_a_rollback() {
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let checkpoint = input.checkpoint().unwrap();
+        let b = axiom_named(&mut input, "B", prop);
+        input.flush().unwrap();
+        let rolled_back = input.env.position(b);
+        input.rollback(checkpoint).unwrap();
+        let c = axiom_named(&mut input, "C", prop);
+        input.flush().unwrap();
+        assert!(input.env.position(c) > rolled_back);
+    }
+
+    /// A pooled store whose values rely on a declaration (a native computation recorded its package's latest
+    /// position) serves only jobs positioned at or after it; an earlier job starts from a fresh store, also without
+    /// the store's arithmetic authorisations.
+    #[test]
+    fn a_store_serves_only_jobs_that_see_what_its_values_rely_on() {
+        let mut store = Store::default();
+        store.native.insert(7, Some(5));
+        store.needs = 5;
+        let kept = store.for_position(5);
+        assert_eq!(kept.native.get(&7), Some(&Some(5)));
+        let mut store = kept;
+        store.needs = 5;
+        assert!(store.for_position(4).native.is_empty());
+    }
+
+    /// A theorem whose proof is a definition declared after it, in the same batch, is rejected at the theorem's
+    /// check, whichever thread checks it.
+    #[test]
+    fn a_job_does_not_see_a_later_declaration_of_its_batch() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        for threads in [1, 4] {
+            let mut input = input_with(threads);
+            let prop = input.t.node(Node::Sort(0));
+            let p = input.env.name("P");
+            input.declare(Declaration::Axiom { signature: Signature { name: p, params: vec![], ty: prop }, unsafe_: false }).unwrap();
+            let pt = input.t.constant(p, &[]);
+            let hp = input.env.name("hp");
+            input.declare(Declaration::Axiom { signature: Signature { name: hp, params: vec![], ty: pt }, unsafe_: false }).unwrap();
+            input.flush().unwrap();
+            let later = input.env.name("later");
+            let value = input.t.constant(later, &[]);
+            let t = input.env.name("t");
+            let early = input.declare(Declaration::Theorem { signature: Signature { name: t, params: vec![], ty: pt }, value });
+            let hpv = input.t.constant(hp, &[]);
+            let def = input.declare(Declaration::Definition { signature: Signature { name: later, params: vec![], ty: pt }, value: hpv, hints: Hints::Abbrev, safety: Safety::Safe });
+            let r = early.and(def).and_then(|()| input.flush());
+            eprintln!("threads {threads}: {:?}", r.as_ref().err().map(|e| e.to_string()));
+            assert!(r.is_err_and(|e| e.to_string().contains("unknown constant later")), "threads {threads}");
+        }
     }
 
     /// An export's `max u 0` and `imax u 0` stay as written, equivalent to `u` and `0` but not merged with them.

@@ -346,33 +346,54 @@ impl Match<'_> {
     }
 }
 
+static LOADED: [OnceLock<Reference>; REFERENCES.len()] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+
+/// The display names of the pinned packages' declarations, which authorisation looks up by name.
+pub(crate) fn reference_texts() -> &'static [std::sync::Arc<str>] {
+    static TEXTS: OnceLock<Vec<std::sync::Arc<str>>> = OnceLock::new();
+    TEXTS.get_or_init(|| {
+        let mut texts: Vec<std::sync::Arc<str>> = (0..REFERENCES.len()).flat_map(|i| {
+            let reference = LOADED[i].get_or_init(|| Reference::load(REFERENCES[i]));
+            reference.declarations.keys().map(|&n| reference.input.env.names[n as usize].clone()).collect::<Vec<_>>()
+        }).collect();
+        texts.sort_unstable();
+        texts.dedup();
+        texts
+    })
+}
+
 /// Whether operation `name`'s whole defining package is one of the pinned
 /// references.
 pub fn authorized(t: &Terms, env: &Environment, name: Name) -> bool {
-    static LOADED: [OnceLock<Reference>; REFERENCES.len()] =
-        [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    threshold(t, env, name).is_some()
+}
+
+/// The position from which a check job may compute `name` natively: its whole defining package is one of the pinned
+/// references, and the package's members are installed at or before that position. A job positioned earlier does not
+/// see all of them (`Environment::visible`).
+pub(crate) fn threshold(t: &Terms, env: &Environment, name: Name) -> Option<u32> {
     // Try v4.35.0 first (current Lean stack & CompPoly/CompStark), then v4.34.1, then v4.29.1.
-    for i in [1, 0, 2] {
-        let reference = LOADED[i].get_or_init(|| Reference::load(REFERENCES[i]));
-        if matches(reference, t, env, name) {
-            return true;
-        }
-    }
-    false
+    crate::env::with_cutoff(u32::MAX, || {
+        [1, 0, 2].into_iter().find_map(|i| {
+            let reference = LOADED[i].get_or_init(|| Reference::load(REFERENCES[i]));
+            matches(reference, t, env, name)
+        })
+    })
 }
 
 /// The declarations native results stand for: `Nat.beq` and `Nat.ble` give `Bool.true` or `Bool.false`, the others a
 /// literal of `Nat`, which unfolds to `Nat.zero` and `Nat.succ`.
 const RESULT_NAMES: [&str; 5] = ["Nat", "Nat.zero", "Nat.succ", "Bool.true", "Bool.false"];
 
-fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> bool {
+/// The latest position of the package's members when `name`'s package is `reference`'s.
+fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> Option<u32> {
     let Some(&root) = reference.input.env.name_map.get(&env.names[name as usize]) else {
-        return false;
+        return None;
     };
     // Display text need not determine a name, so the queried name itself must
     // be the reference root.
     if !env.same_name(name, &reference.input.env, root) {
-        return false;
+        return None;
     }
     // Each reference declaration is visited with the actual declaration in its
     // place: the constant the actual term has where the reference has it, so
@@ -381,13 +402,14 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
     let mut todo = vec![(root, Some(name))];
     let mut visited = FxHashSet::default();
     let mut members = FxHashSet::default();
+    let mut latest = 0;
     while let Some((n, paired)) = todo.pop() {
         let actual_name = match paired {
             Some(a) => a,
             None if members.contains(&n) => continue,
             None => match env.name_map.get(&reference.input.env.names[n as usize]) {
                 Some(&a) => a,
-                None => return false,
+                None => return None,
             },
         };
         if !visited.insert((n, actual_name)) {
@@ -397,17 +419,18 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
         // or its results would be another package's values.
         let text = &reference.input.env.names[n as usize];
         if RESULT_NAMES.contains(&text.as_ref()) && env.name_map.get(text) != Some(&actual_name) {
-            return false;
+            return None;
         }
         members.insert(n);
+        latest = latest.max(env.position(actual_name));
         let Some(expected) = reference.declarations.get(&n) else {
-            return false;
+            return None;
         };
         let Some(actual) = env.decls.get(&actual_name) else {
-            return false;
+            return None;
         };
         if actual.params.len() != expected.params.len() || actual.unsafe_ || actual.partial {
-            return false;
+            return None;
         }
         let mut matcher = Match {
             actual: t,
@@ -423,14 +446,14 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
             || !matcher.expr(actual.ty, expected.ty)
             || !matcher.kind(&actual.kind, &expected.kind)
         {
-            return false;
+            return None;
         }
         todo.extend(matcher.dependencies.into_iter().map(|(b, a)| (b, Some(a))));
         if let Some(group) = reference.group.get(&n) {
             todo.extend(group.iter().filter(|&&g| g != n).map(|&g| (g, None)));
         }
     }
-    true
+    Some(latest)
 }
 
 /// Whether name `n` of `env` is name `m` of `other` once the copy components
