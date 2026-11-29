@@ -1646,9 +1646,16 @@ fn reset_request_terms(kernel: &mut Kernel, store: &mut Store) {
 
 pub fn serve() {
     let result = run(Box::new(BufReader::new(std::io::stdin().lock())), Box::new(BufWriter::new(std::io::stdout().lock())));
-    // A forked worker has no main thread to return to.
-    if let Err(e) = result { eprintln!("{e}"); std::process::exit(1); }
-    std::process::exit(0);
+    // A forked worker has no main thread to return to. A worker ends without the thread-local destructors and exit
+    // handlers `std::process::exit` runs, which would free what it shares with the worker it was forked from and so copy
+    // those pages.
+    let code = match result {
+        Ok(()) => 0,
+        Err(e) => { eprintln!("{e}"); 1 }
+    };
+    use std::io::Write;
+    let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    unsafe { libc::_exit(code) }
 }
 
 #[cfg(test)]
