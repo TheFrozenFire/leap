@@ -3726,8 +3726,8 @@ fn artifact_module_data<C: Core>(rt: &mut Rt<H<C>>, i: usize, private: bool, roo
 
 /// Field `i` of the `ModuleData` external `o` (borrowed; [`artifact_module_data`]), made on first projection, as Lean's
 /// `.olean` part has it: its imports and entries, the names of the module's constants at the part's level (those the
-/// part exports, every one at the private level) with their `ConstantInfo`s, and its IR's auxiliary declarations
-/// (`extraConstNames`).
+/// part exports, every one at the private level) in `mkModuleData`'s order (`Leap.moduleDataOrder`) with their
+/// `ConstantInfo`s, and its IR's auxiliary declarations (`extraConstNames`).
 pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R<O> {
     let k = unsafe { external_data(o) };
     let field = rt.host.exts.module_data_views[k].fields.get(i).copied().ok_or_else(|| Trap(format!("ModuleData field {i}")))?;
@@ -3736,7 +3736,7 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R
     let arr = lean_rt::prims::array::mk_array;
     let field = match i {
         lean_rt::region::module_data::IMPORTS | lean_rt::region::module_data::ENTRIES => unsafe { ctor_get(root, i) },
-        lean_rt::region::module_data::CONST_NAMES | lean_rt::region::module_data::CONSTANTS => {
+        lean_rt::region::module_data::CONST_NAMES => {
             let text = lean_rt::name::name_string(rt.host.im.modules()[image].name);
             let module = crate::meta::discr::parse_name(&mut rt.elab().m.st().names, &text);
             let find: fn(&C, Name) -> Option<&crate::env::Const> = if private { C::find_kernel } else { C::find };
@@ -3744,16 +3744,19 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R
             let names: Vec<Name> = rt.elab().m.module_constants(module, private).into_iter()
                 .filter(|&n| find(&rt.elab().m, n).is_some()).collect();
             rt.elab().m.resume_branch_view(viewing);
-            let objects: Vec<O> = if i == lean_rt::region::module_data::CONST_NAMES {
-                names.into_iter().map(|n| lean_name(&mut rt.host, n)).collect()
-            } else {
-                names.into_iter().map(|n| {
-                    let info = if private { constant_info_in::<C, true>(&mut rt.host, n) } else { constant_info(&mut rt.host, n) };
-                    let c = info.expect("a constant the engine finds");
-                    inc(c);
-                    c
-                }).collect()
-            };
+            let names: Vec<O> = names.into_iter().map(|n| lean_name(&mut rt.host, n)).collect();
+            let f = rt.find_str("Leap.moduleDataOrder").expect("Leap.moduleDataOrder");
+            rt.call(f, &[arr(&names) as u64, private as u64])? as O
+        }
+        lean_rt::region::module_data::CONSTANTS => {
+            let names = module_data_field(rt, o, lean_rt::region::module_data::CONST_NAMES)?;
+            let objects: Vec<O> = (0..unsafe { array_size(names) }).map(|k| {
+                let n = native_name(&mut rt.host, unsafe { array_get(names, k) });
+                let info = if private { constant_info_in::<C, true>(&mut rt.host, n) } else { constant_info(&mut rt.host, n) };
+                let c = info.expect("a constant the engine finds");
+                inc(c);
+                c
+            }).collect();
             arr(&objects)
         }
         lean_rt::region::module_data::EXTRA_CONST_NAMES => {
