@@ -81,6 +81,9 @@ def tests(out, failures):
     deviations = dict(line.split('\t', 1) for line in (REPO / 'bench/lean-tests/deviations.tsv').read_text().splitlines())
     # The tests the run was asked to run: the nightly's (OUT/tests.txt), or the CI's selection.
     files = ((out / 'tests.txt') if (out / 'tests.txt').is_file() else HERE / 'tests.txt').read_text().split()
+    targets = {run.target_rel(t) for k in (0, 1) for t in run.shard_targets(run.PREP, k, 2, files)}
+    if len(targets) != len(set(files)):
+        failures.append(('tests', '', f"{len(set(files)) - len(targets)} of the {len(set(files))} listed tests are no test stock passes"))
     for k in (0, 1):
         ours = rows(out / 'tests' / f'ours-{k}.jsonl')
         expected = len(run.shard_targets(run.PREP, k, 2, files))
