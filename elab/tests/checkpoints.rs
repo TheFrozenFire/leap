@@ -2636,3 +2636,15 @@ fn imported_wf_eqn_info() {
     assert!(messages.contains("half: #[wfHalf] wfHalf #[#[n]] 0 []"), "{messages}");
     assert!(messages.contains("down: #[_private.CompPoly.Data.Bytes.Bias.0.wfDown] _private.CompPoly.Data.Bytes.Bias.0.wfDown #[#[n]] 1 []"), "{messages}");
 }
+
+/// An importer's Lean code finds a build module's `partial_fixpoint` definition in `PartialFixpoint.eqnInfoExt`, with
+/// its clique, packed non-recursive definition and fixed parameters.
+#[test]
+fn imported_partial_fixpoint_eqn_info() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/pf_eqn_info_a.lean")),
+        ("CompPoly", include_str!("fixtures/pf_eqn_info_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("pf: [pfLoop] pfLoop 1 1 []"), "{messages}");
+}
