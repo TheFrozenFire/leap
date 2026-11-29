@@ -200,45 +200,137 @@ def canonicalPrimaryRoleKeys : Kernel.declaration.Declaration → List U32
   | .MutualDefinitions defs _ =>
     defs.val.map fun d => d.signature.«name»
 
+/-- Total number of entries in a `verified_arena.Arena` (frozen base plus private tail). -/
+def arenaLen {α : Type} (a : Kernel.verified_arena.Arena α) : Nat :=
+  a.base.len.val + a.tail.val.length
+
+/-- Physical cell reading of a `verified_arena.Arena` at index `i`, routed directly through the
+extracted `Kernel.verified_arena.Arena.try_get` function (covering both in-memory bases and
+packed bases without bypassing the extracted lookup). -/
+noncomputable def arenaCell {α : Type} (a : Kernel.verified_arena.Arena α) (i : Nat) : Option α :=
+  if hi : i ≤ Usize.max then
+    let idx := Usize.ofNatCore i (by
+      have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+        simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
+        have : 0 < 2 ^ System.Platform.numBits := by positivity
+        omega
+      omega)
+    letI := Classical.propDecidable
+    if h : ∃ o : Option α, Kernel.verified_arena.Arena.try_get a idx = Result.ok o then
+      Classical.choose h
+    else
+      none
+  else
+    none
+
+/-- Exact lossless UTF-8 decoding of an Aeneas `Str` (`Slice U8`): returns `none` on invalid
+UTF-8 byte sequences rather than lossily substituting U+FFFD. -/
+def strToUTF8? (s : Str) : Option String :=
+  String.fromUTF8? (ByteArray.mk (s.val.toArray.map fun b => b.val.toUInt8))
+
+/-- Structural decoding of a Rust `NameKey` arena slot into `Lean.Name` (§2.1):
+requires valid UTF-8 (`strToUTF8? s = some str`) and exact nonnegative `BigUint` value. -/
+inductive NameKeyDenotes (keys : Nat → Option Kernel.env.NameKey) : U32 → Lean.Name → Prop where
+  | root {n} :
+      keys n.val = some .Root → NameKeyDenotes keys n .anonymous
+  | str {n p s str m} :
+      keys n.val = some (.Str p s) → strToUTF8? s = some str → NameKeyDenotes keys p m →
+      NameKeyDenotes keys n (.str m str)
+  | num {n p k m} :
+      keys n.val = some (.Num p k) → NameKeyDenotes keys p m →
+      NameKeyDenotes keys n (.num m k.val)
+
 /-- Strictly increasing by raw `U32.val` (canonical order for diagnostic/unmatched keys, §1.3). -/
 def StrictlySortedU32 : List U32 → Prop
   | [] => True
   | [_] => True
   | a :: b :: rest => a.val < b.val ∧ StrictlySortedU32 (b :: rest)
 
-/-- Canonical delta enumeration order (§1.3 & §3.2):
+/-- Strictly increasing lexicographic order on `(ordinal, rawKey)` pairs. -/
+def StrictlySortedOrdKey : List (Nat × Nat) → Prop
+  | [] => True
+  | [_] => True
+  | (o₁, k₁) :: (o₂, k₂) :: rest =>
+    (o₁ < o₂ ∨ (o₁ = o₂ ∧ k₁ < k₂)) ∧ StrictlySortedOrdKey ((o₂, k₂) :: rest)
+
+/-- Predicate identifying a `.Recursor` row `r` whose key denotes `T_s.rec` for primary family `s`. -/
+def isPrimRecRow (preKeys postKeys : Nat → Option Kernel.env.NameKey)
+    (blk : Kernel.declaration.InductiveBlock) (s : Nat) (r : U32 × Kernel.env.Decl) : Prop :=
+  (match r.2.kind with | .Recursor _ _ _ _ _ _ _ => True | _ => False) ∧
+  ∃ ind famName,
+    blk.types.val[s]? = some ind ∧
+    NameKeyDenotes preKeys ind.signature.«name» famName ∧
+    NameKeyDenotes postKeys r.1 (.str famName "rec")
+
+/-- Predicate identifying a `.Recursor` row `r` whose key denotes `T_0.rec_(a+1)`. -/
+def isAuxRecRow (preKeys postKeys : Nat → Option Kernel.env.NameKey)
+    (blk : Kernel.declaration.InductiveBlock) (a : Nat) (r : U32 × Kernel.env.Decl) : Prop :=
+  (match r.2.kind with | .Recursor _ _ _ _ _ _ _ => True | _ => False) ∧
+  ∃ ind0 fam0Name,
+    blk.types.val[0]? = some ind0 ∧
+    NameKeyDenotes preKeys ind0.signature.«name» fam0Name ∧
+    NameKeyDenotes postKeys r.1 (.str fam0Name s!"rec_{a + 1}")
+
+/-- Unique canonical delta enumeration order (§1.3 & §3.2):
 never filters executions (any finite set of changed rows admits a unique canonical enumeration),
-while rejecting permuted host witnesses (`[(T.rec, _), (T.mk, _), (T, _)]`):
-1. Every present key from `canonicalPrimaryRoleKeys d` appears first, in the exact relative order
-   of `canonicalPrimaryRoleKeys d`.
-2. Next (for `.Inductive`), any present `Kind.Recursor` rows (ordered canonically by `recName` /
-   role ordinal in `exactFreshRows` and `GeneratedRecCorresp`).
-3. Finally, any remaining unmatched diagnostic keys appear in strictly increasing `U32.val` order. -/
-def CanonicalDeltaOrder (d : Kernel.declaration.Declaration)
+while rejecting any permuted host witness (including swapping two primary recursors `A.rec`/`B.rec`
+or two auxiliary recursors `T.rec_1`/`T.rec_2`):
+1. Every present key from `(canonicalPrimaryRoleKeys d).eraseDups` appears first, in the exact
+   relative order of `canonicalPrimaryRoleKeys d`.
+2. Next (for `.Inductive blk`), every present primary recursor row `T_s.rec` (not in bucket 1),
+   ordered strictly by `(s, r.1.val)`.
+3. Next (for `.Inductive blk`), every present auxiliary recursor row `T_0.rec_(a+1)` (not in
+   buckets 1–2), ordered strictly by `(a, r.1.val)`.
+4. Finally, all remaining unmatched rows (none matching buckets 1–3) appear in strictly increasing
+   `U32.val` order. -/
+def CanonicalDeltaOrder (preKeys postKeys : Nat → Option Kernel.env.NameKey)
+    (d : Kernel.declaration.Declaration)
     (installed : List (U32 × Kernel.env.Decl)) : Prop :=
-  let primaryKeys := canonicalPrimaryRoleKeys d
+  let primaryKeys := (canonicalPrimaryRoleKeys d).eraseDups
   let presentPrimary := primaryKeys.filter fun k => installed.any fun r => r.1 == k
-  ∃ (primaryRows recRows extraRows : List (U32 × Kernel.env.Decl)),
-    installed = primaryRows ++ recRows ++ extraRows ∧
+  ∃ (primaryRows primRecRows auxRecRows extraRows : List (U32 × Kernel.env.Decl)),
+    installed = primaryRows ++ primRecRows ++ auxRecRows ++ extraRows ∧
     primaryRows.map Prod.fst = presentPrimary ∧
-    (∀ r ∈ recRows,
-      r.1 ∉ primaryKeys ∧
-      match d, r.2.kind with
-      | .Inductive _, .Recursor _ _ _ _ _ _ _ => True
-      | _, _ => False) ∧
-    (∀ r ∈ extraRows, r.1 ∉ primaryKeys) ∧
+    (match d with
+     | .Inductive blk =>
+       (∃ (primOrds : List Nat) (hpl : primOrds.length = primRecRows.length),
+         (∀ (i : Fin primRecRows.length),
+           let r := primRecRows[i]
+           let s := primOrds[i.val]'(by omega)
+           r.1 ∉ primaryKeys ∧
+           isPrimRecRow preKeys postKeys blk s r ∧
+           (∀ s' < s, ¬ isPrimRecRow preKeys postKeys blk s' r)) ∧
+         StrictlySortedOrdKey (primOrds.zip (primRecRows.map fun r => r.1.val))) ∧
+       (∃ (auxOrds : List Nat) (hal : auxOrds.length = auxRecRows.length),
+         (∀ (i : Fin auxRecRows.length),
+           let r := auxRecRows[i]
+           let a := auxOrds[i.val]'(by omega)
+           r.1 ∉ primaryKeys ∧
+           (∀ s, ¬ isPrimRecRow preKeys postKeys blk s r) ∧
+           isAuxRecRow preKeys postKeys blk a r ∧
+           (∀ a' < a, ¬ isAuxRecRow preKeys postKeys blk a' r)) ∧
+         StrictlySortedOrdKey (auxOrds.zip (auxRecRows.map fun r => r.1.val))) ∧
+       (∀ r ∈ extraRows,
+         r.1 ∉ primaryKeys ∧
+         (∀ s, ¬ isPrimRecRow preKeys postKeys blk s r) ∧
+         (∀ a, ¬ isAuxRecRow preKeys postKeys blk a r))
+     | _ =>
+       primRecRows = [] ∧
+       auxRecRows = [] ∧
+       (∀ r ∈ extraRows, r.1 ∉ primaryKeys)) ∧
     StrictlySortedU32 (extraRows.map Prod.fst)
 
 /-- Physical declaration-map delta between `preMap` and `postMap`:
 every installed key is present with its exact new row in `postMap` and differed in `preMap`,
-every removed key is absent in `postMap` and was present in `preMap`, and every key where
-`lookupDeclInMap postMap k ≠ lookupDeclInMap preMap k` is accounted for in `installed` or
-`removed` (no silent failing-lookup escape). -/
+every removed key is absent in `postMap` and was present in `preMap` (canonically sorted),
+and every key where `lookupDeclInMap postMap k ≠ lookupDeclInMap preMap k` is accounted for in
+`installed` or `removed` (no silent failing-lookup escape). -/
 def MapDeltaMatches
     (preMap postMap : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl))
     (installed : List (U32 × Kernel.env.Decl)) (removed : List U32) : Prop :=
   (installed.map Prod.fst).Nodup ∧
   removed.Nodup ∧
+  StrictlySortedU32 removed ∧
   (∀ p ∈ installed,
     lookupDeclInMap postMap p.1 = Result.ok (some p.2) ∧
     lookupDeclInMap preMap p.1 ≠ Result.ok (some p.2)) ∧
@@ -322,7 +414,7 @@ def StepPinnedSlice (st : HostState) (ev : CallEvent) : Prop :=
       pre.inputs iid = some inp ∧
       Kernel.declaration.Input.declare inp d = Result.ok (ret, inp') ∧
       MapDeltaMatches inp.env.decls inp'.env.decls obs.installedDelta obs.removedKeys ∧
-      CanonicalDeltaOrder d obs.installedDelta ∧
+      CanonicalDeltaOrder (arenaCell inp.env.name_keys) (arenaCell inp'.env.name_keys) d obs.installedDelta ∧
       FrameUpdateInput pre post iid inp'
   | ⟨.flush iid, pre, ret, post, _⟩ =>
     ∃ inp inp',
@@ -473,29 +565,6 @@ structure ArenaSizes where
   nameCount : Nat
   levelCount : Nat
   nodeCount : Nat
-
-/-- Total number of entries in a `verified_arena.Arena` (frozen base plus private tail). -/
-def arenaLen {α : Type} (a : Kernel.verified_arena.Arena α) : Nat :=
-  a.base.len.val + a.tail.val.length
-
-/-- Physical cell reading of a `verified_arena.Arena` at index `i`, routed directly through the
-extracted `Kernel.verified_arena.Arena.try_get` function (covering both in-memory bases and
-packed bases without bypassing the extracted lookup). -/
-noncomputable def arenaCell {α : Type} (a : Kernel.verified_arena.Arena α) (i : Nat) : Option α :=
-  if hi : i ≤ Usize.max then
-    let idx := Usize.ofNatCore i (by
-      have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
-        simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
-        have : 0 < 2 ^ System.Platform.numBits := by positivity
-        omega
-      omega)
-    letI := Classical.propDecidable
-    if h : ∃ o : Option α, Kernel.verified_arena.Arena.try_get a idx = Result.ok o then
-      Classical.choose h
-    else
-      none
-  else
-    none
 
 /-- Extract the three arena lengths of a live `Input`. -/
 def inputArenaSizes (inp : Kernel.parse.Input) : ArenaSizes where

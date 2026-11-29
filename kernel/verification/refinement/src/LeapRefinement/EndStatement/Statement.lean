@@ -285,12 +285,172 @@ def PhysicalCatalogueSub (inp : Kernel.parse.Input) (entries : List InstalledEnt
 def cutInstalledEntries (h : HistoryCut) : List InstalledEntry :=
   (cutNamedRows h).map fun (k, o, d, _) => { key := k, occ := o, settled := true, decl := d }
 
-/-- Extracted 128-bit structural fingerprint relation `fingerprint(preInp, v) = some f`
-(`ideas/kernel-end-statement.md` line 361 & `declaration/identical.rs:283-331`). -/
+/-! ### Independent 128-bit structural fingerprint specification (`ideas/kernel-end-statement.md` §3.1) -/
+
+def specFpSeed : Nat := 0x243f6a8885a308d313198a2e03707344
+
+def specFpMix (h word : UInt64) : UInt64 :=
+  let h := h ^^^ word
+  let h := h * 0x9e3779b97f4a7c15
+  let h := h ^^^ (h >>> 31)
+  let h := h * 0xbf58476d1ce4e5b9
+  let h := h ^^^ (h >>> 29)
+  h * 0x94d049bb133111eb
+
+def specFpRotL29 (w : UInt64) : UInt64 :=
+  (w <<< 29) ||| (w >>> 35)
+
+def specFpAbsorb (h : Nat) (word : UInt64) : Nat :=
+  let hi64 : UInt64 := UInt64.ofNat (h >>> 64)
+  let lo64 : UInt64 := UInt64.ofNat (h % (2 ^ 64))
+  let hi := specFpMix hi64 word
+  let lo := specFpMix lo64 (specFpRotL29 word ^^^ 0xa4093822299f31d0)
+  (hi.toNat <<< 64) ||| lo.toNat
+
+def specFpAbsorbWide (h word : Nat) : Nat :=
+  specFpAbsorb (specFpAbsorb h (UInt64.ofNat (word >>> 64))) (UInt64.ofNat (word % (2 ^ 64)))
+
+def specFpPackLe (shift : Nat) : List UInt8 → UInt64
+  | [] => 0
+  | b :: rest => (b.toUInt64 <<< UInt64.ofNat shift) ||| specFpPackLe (shift + 8) rest
+
+def specFpBytesLoop (h : Nat) : List UInt8 → Nat
+  | [] => h
+  | b :: rest =>
+    let bs := b :: rest
+    let word := specFpPackLe 0 (bs.take 8)
+    specFpBytesLoop (specFpAbsorb h word) (bs.drop 8)
+termination_by bs => bs.length
+decreasing_by
+  simp_wf
+
+def specFpAbsorbBytes (h : Nat) (bs : List UInt8) : Nat :=
+  specFpBytesLoop (specFpAbsorb h (UInt64.ofNat bs.length)) bs
+
+def specFpNatToWords (n : Nat) : List UInt64 :=
+  if h : n = 0 then []
+  else UInt64.ofNat (n % (2 ^ 64)) :: specFpNatToWords (n / (2 ^ 64))
+termination_by n
+decreasing_by
+  simp_wf
+  exact Nat.div_lt_self (Nat.pos_of_ne_zero h) (by decide)
+
+def specFpAbsorbNat (h n : Nat) : Nat :=
+  let ws := specFpNatToWords n
+  ws.foldl specFpAbsorb (specFpAbsorb h (UInt64.ofNat ws.length))
+
+/-- Independent 128-bit structural fingerprint of a `NameKey` in `keys` (`identical.rs:217-240`). -/
+inductive SpecFpName (keys : Nat → Option Kernel.env.NameKey) : U32 → Nat → Prop where
+  | root {n} :
+      keys n.val = some .Root →
+      SpecFpName keys n (specFpAbsorb specFpSeed 30)
+  | str {n p s hp} :
+      keys n.val = some (.Str p s) →
+      SpecFpName keys p hp →
+      SpecFpName keys n
+        (specFpAbsorbBytes (specFpAbsorbWide (specFpAbsorb specFpSeed 31) hp)
+          (s.val.map fun b => b.val.toUInt8))
+  | num {n p k hp} :
+      keys n.val = some (.Num p k) →
+      SpecFpName keys p hp →
+      SpecFpName keys n
+        (specFpAbsorbNat (specFpAbsorbWide (specFpAbsorb specFpSeed 32) hp) k.val)
+
+/-- Independent 128-bit structural fingerprint of a `Univ` in `(keys, levels)` (`identical.rs:241-271`). -/
+inductive SpecFpLevel (keys : Nat → Option Kernel.env.NameKey)
+    (levels : Nat → Option Kernel.level_ast.Univ) : U32 → Nat → Prop where
+  | zero {l} :
+      levels l.val = some .Zero →
+      SpecFpLevel keys levels l (specFpAbsorb specFpSeed 0)
+  | param {l p hp} :
+      levels l.val = some (.Param p) →
+      SpecFpName keys p hp →
+      SpecFpLevel keys levels l (specFpAbsorbWide (specFpAbsorb specFpSeed 1) hp)
+  | succ {l a ha} :
+      levels l.val = some (.Succ a) →
+      SpecFpLevel keys levels a ha →
+      SpecFpLevel keys levels l (specFpAbsorbWide (specFpAbsorb specFpSeed 2) ha)
+  | max {l a b ha hb} :
+      levels l.val = some (.Max a b) →
+      SpecFpLevel keys levels a ha →
+      SpecFpLevel keys levels b hb →
+      SpecFpLevel keys levels l (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorb specFpSeed 3) ha) hb)
+  | imax {l a b ha hb} :
+      levels l.val = some (.IMax a b) →
+      SpecFpLevel keys levels a ha →
+      SpecFpLevel keys levels b hb →
+      SpecFpLevel keys levels l (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorb specFpSeed 4) ha) hb)
+
+/-- Independent declaration-identity fingerprint of constant `n` in `preInp` (M1–M3 local identity:
+present in `preInp.env.decls` → `ModuleIdentity::Local(0), row = n`; `identical.rs:201-215`). -/
+def SpecFpConstId (preInp : Kernel.parse.Input) (n : U32) (h : Nat) : Prop :=
+  (∃ d, lookupDeclInMap preInp.env.decls n = Result.ok (some d)) ∧
+  h = specFpAbsorb (specFpAbsorb (specFpAbsorb specFpSeed 41) 0) (UInt64.ofNat n.val)
+
+/-- Independent 128-bit structural fingerprint of an expression `e` in `preInp`
+(`ideas/kernel-end-statement.md` line 373 & `declaration/identical.rs:273-331`).
+Stated directly as the specified structural fold rather than re-invoking the extracted
+`Fingerprints.expr` implementation. -/
+inductive SpecFpExpr (preInp : Kernel.parse.Input) : U32 → Nat → Prop where
+  | bound {e i} :
+      arenaCell preInp.t.scope.nodes e.val = some (.Bound i) →
+      SpecFpExpr preInp e (specFpAbsorb (specFpAbsorb specFpSeed 10) (UInt64.ofNat i.val))
+  | free {e i} :
+      arenaCell preInp.t.scope.nodes e.val = some (.Free i) →
+      SpecFpExpr preInp e (specFpAbsorb (specFpAbsorb specFpSeed 11) (UInt64.ofNat i.val))
+  | sort {e l hl} :
+      arenaCell preInp.t.scope.nodes e.val = some (.«Sort» l) →
+      SpecFpLevel (arenaCell preInp.env.name_keys) (arenaCell preInp.t.u.levels) l hl →
+      SpecFpExpr preInp e (specFpAbsorbWide (specFpAbsorb specFpSeed 12) hl)
+  | const {e n us hid hls} :
+      arenaCell preInp.t.scope.nodes e.val = some (.Const n us) →
+      SpecFpConstId preInp n hid →
+      List.Forall₂ (SpecFpLevel (arenaCell preInp.env.name_keys) (arenaCell preInp.t.u.levels))
+        (UniverseArgs.toList us) hls →
+      SpecFpExpr preInp e
+        (hls.foldl specFpAbsorbWide
+          (specFpAbsorb (specFpAbsorbWide (specFpAbsorb specFpSeed 13) hid)
+            (UInt64.ofNat (UniverseArgs.toList us).length)))
+  | app {e a b ha hb} :
+      arenaCell preInp.t.scope.nodes e.val = some (.App a b) →
+      SpecFpExpr preInp a ha →
+      SpecFpExpr preInp b hb →
+      SpecFpExpr preInp e (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorb specFpSeed 14) ha) hb)
+  | lam {e a b ha hb} :
+      arenaCell preInp.t.scope.nodes e.val = some (.Lam a b) →
+      SpecFpExpr preInp a ha →
+      SpecFpExpr preInp b hb →
+      SpecFpExpr preInp e (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorb specFpSeed 15) ha) hb)
+  | pi {e a b ha hb} :
+      arenaCell preInp.t.scope.nodes e.val = some (.Pi a b) →
+      SpecFpExpr preInp a ha →
+      SpecFpExpr preInp b hb →
+      SpecFpExpr preInp e (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorb specFpSeed 16) ha) hb)
+  | letE {e a b c ha hb hc} :
+      arenaCell preInp.t.scope.nodes e.val = some (.Let a b c) →
+      SpecFpExpr preInp a ha →
+      SpecFpExpr preInp b hb →
+      SpecFpExpr preInp c hc →
+      SpecFpExpr preInp e
+        (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorbWide (specFpAbsorb specFpSeed 17) ha) hb) hc)
+  | proj {e n i a hid ha} :
+      arenaCell preInp.t.scope.nodes e.val = some (.Proj n i a) →
+      SpecFpConstId preInp n hid →
+      SpecFpExpr preInp a ha →
+      SpecFpExpr preInp e
+        (specFpAbsorbWide (specFpAbsorb (specFpAbsorbWide (specFpAbsorb specFpSeed 18) hid)
+          (UInt64.ofNat i.val)) ha)
+  | natLit {e n} :
+      arenaCell preInp.t.scope.nodes e.val = some (.Nat n) →
+      SpecFpExpr preInp e (specFpAbsorbNat (specFpAbsorb specFpSeed 19) n.val)
+  | strLit {e s} :
+      arenaCell preInp.t.scope.nodes e.val = some (.Str s) →
+      SpecFpExpr preInp e (specFpAbsorbBytes (specFpAbsorb specFpSeed 20) s.toUTF8.toList)
+
+/-- Independent 128-bit structural fingerprint relation `fingerprint(preInp, v) = some f`
+(`ideas/kernel-end-statement.md` line 361 & 373). -/
 def preInputFingerprint (preInp : Kernel.parse.Input) (v : U32) (f : U128) : Prop :=
-  ∃ f0 f1,
-    Kernel.declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = Result.ok f0 ∧
-    Kernel.declaration.identical.Fingerprints.expr f0 preInp v = Result.ok (.Ok f, f1)
+  SpecFpExpr preInp v f.val
 
 /-- Unconditional physical/structural accounting `PhysicalAt p o`
 (`ideas/kernel-end-statement.md` §4.1):
@@ -370,9 +530,12 @@ def PhysicalAt (p : RustPrefix) : Obs → Prop
     ∃ ev inp saveEv saveInp,
       p[idx]? = some ev ∧
       ev.post.inputs iid = some inp ∧
+      fr.ownerId ∈ ev.post.activeOwnerIds iid ∧
       fr.eventIdx ≤ idx ∧
       p[fr.eventIdx]? = some saveEv ∧
       saveEv.post.inputs iid = some saveInp ∧
+      (saveEv.post.activeOwnerIds iid).head? = some fr.ownerId ∧
+      saveEv.post.tokenOwnerIds fr.tokenId = some fr.ownerId ∧
       drained saveInp ∧
       fr.capturedArenas = captureArenas saveInp ∧
       PhysicalCatalogueEq saveInp fr.capturedEntries
@@ -398,7 +561,7 @@ def PhysicalAt (p : RustPrefix) : Obs → Prop
       ev.post.inputs iid = some inp ∧
       (∀ nm ∈ submittedPrimaryNames sub.captured.decl,
         lookupDeclInMap preInp.env.decls nm = Result.ok none) ∧
-      ExactFreshRows sub.captured.preArenas sub.captured.decl sub.rows ∧
+      ExactFreshRows sub.captured.preArenas (preInputFingerprint preInp) sub.captured.decl sub.rows ∧
       (∀ r ∈ sub.rows.rows, lookupDeclInMap inp.env.decls r.1 = Result.ok (some r.2))
   | .duplicateReceipt idx iid H Q decl preArenas existing delta =>
     ∃ ev preInp inp,
@@ -439,7 +602,7 @@ def ExactAtCore (fullInd : Bool) {p : RustPrefix} {J : Selection p}
     ∃ hh : D.diagram.inDom H, CutOKCore fullInd D.diagram H hh
   | .freshReceipt _ _ settledBase _ sub =>
     (∃ hh : D.diagram.inDom settledBase, CutOKCore fullInd D.diagram settledBase hh) ∧
-    ExactFreshRows sub.captured.preArenas sub.captured.decl sub.rows
+    ExactFreshRows sub.captured.preArenas (fun _ _ => True) sub.captured.decl sub.rows
   | .duplicateReceipt _ _ H Q decl preArenas existing delta =>
     (∃ hh : D.diagram.inDom H, CutOKCore fullInd D.diagram H hh) ∧
     DuplicateMatches H Q preArenas (fun _ _ => True) decl existing ∧
@@ -527,6 +690,12 @@ def BadTranscript (p : RustPrefix) : Prop :=
     diag.exception = .DeclTypeMismatch rejected given ∧
     e6.post.inputs iid = some postInp6 ∧
     let a6 := captureArenas postInp6
+    a6.levels 0 = some .Zero ∧
+    a6.levels one.val = some (.Succ 0#u32) ∧
+    a6.nodes pNode.val = some (.«Sort» 0#u32) ∧
+    a6.nodes tNode.val = some (.«Sort» one) ∧
+    (∃ dRow, lookupDeclInMap postInp6.env.decls dName = Result.ok (some dRow) ∧
+      dRow.kind = .Definition pNode .Abbrev ∧ SafeDecl dRow) ∧
     rejected = .Definition rejSig rejVal .Abbrev .Safe ∧
     NameKeyDenotes a6.keys rejSig.«name» (.str .anonymous "D") ∧
     rejSig.params.val = [] ∧
@@ -565,12 +734,19 @@ def LawfulRustPartialEq {K : Type} [DecidableEq K] (peq : core.cmp.PartialEq K K
 def LawfulRustEq {K : Type} [DecidableEq K] (eqI : core.cmp.Eq K) : Prop :=
   LawfulRustPartialEq eqI.partialEqInst
 
+/-- Totality of a `(Hash, BuildHasher)` dictionary pair, scoping `hashMapLaws` and `hashSetLaws`
+to non-panicking hasher instances. -/
+def LawfulTotalHasher {K S H : Type} (hashI : core.hash.Hash K)
+    (bhI : Kernel.core.hash.BuildHasher S H) : Prop :=
+  (∀ s : S, ∃ h : H, bhI.build_hasher s = Result.ok h) ∧
+  (∀ (k : K) (h : H), ∃ h' : H, hashI.hash bhI.HasherInst k h = Result.ok h')
+
 /-- Closed set of operational laws for the fixed Aeneas translation and Rust/host primitive
 implementations (`ideas/kernel-end-statement.md` §5).
 
 Every field is lawful against real Rust and contains **no** typing, `EnvWF`, or batch-validity
-premise. Pure deterministic stdlib externals will additionally be moved into concrete model
-definitions (ported from `Kernel/Model/`) so `M1Witnesses` is directly executable. -/
+premise. Pure deterministic stdlib externals are additionally linked as concrete Lean definitions
+in `KernelModel.*`. -/
 structure ExtractionAndHostPremises : Prop where
   /-- Assumes `NonZeroUsize::MIN` evaluates to a `NonZeroUsize` whose `get` returns `1#usize`
   and `NonZeroUsize::get` returns a nonzero `Usize` for every `NonZeroUsize`. -/
@@ -582,13 +758,15 @@ structure ExtractionAndHostPremises : Prop where
       v.val > 0)
   /-- Assumes `HashMap` (`default`, `insert`, `remove`, `clear`, `get`, `contains_key`) obeys
   exact finite partial-map laws for every **lawful** Rust `Eq` comparator (`LawfulRustEq eqI`),
-  including exact `old` return values and empty fresh maps. -/
+  total hasher (`LawfulTotalHasher hashI bhI`), and successful `Default::default` for `S`. -/
   hashMapLaws :
     ∀ {K V S A H : Type} [DecidableEq K]
       (eqI : core.cmp.Eq K) (hashI : core.hash.Hash K)
       (bhI : Kernel.core.hash.BuildHasher S H),
       LawfulRustEq eqI →
-      (∀ (dS : core.default.Default S),
+      LawfulTotalHasher hashI bhI →
+      (∀ (dS : core.default.Default S) (s0 : S),
+        dS.default = Result.ok s0 →
         ∃ empty,
           _root_.std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default K V dS =
             Result.ok empty ∧
@@ -612,13 +790,16 @@ structure ExtractionAndHostPremises : Prop where
         (∀ b, _root_.std.collections.hash.map.HashMap.contains_key eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok b →
           ∃ r, _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok r ∧ r.isSome = b)
   /-- Assumes `HashSet` (`default`, `insert`, `remove`, `contains`) obeys exact finite set laws
-  for every **lawful** Rust `Eq` comparator (`LawfulRustEq eqI`), including exact changed flags `ch`. -/
+  for every **lawful** Rust `Eq` comparator (`LawfulRustEq eqI`), total hasher, and successful
+  `Default::default` for `S`. -/
   hashSetLaws :
     ∀ {T S A H : Type} [DecidableEq T]
       (eqI : core.cmp.Eq T) (hashI : core.hash.Hash T)
       (bhI : Kernel.core.hash.BuildHasher S H),
       LawfulRustEq eqI →
-      (∀ (dS : core.default.Default S),
+      LawfulTotalHasher hashI bhI →
+      (∀ (dS : core.default.Default S) (s0 : S),
+        dS.default = Result.ok s0 →
         ∃ empty,
           _root_.std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default T dS =
             Result.ok empty ∧
@@ -886,7 +1067,7 @@ structure InHouseShellOps (A : Call → Prop) : Prop where
     (∀ inp inp' res,
       Kernel.parse.transaction.Input.checkpoint inp = Result.ok (res, inp') →
       match res with
-      | .Ok _ => drained inp' ∧ inp'.env.decls = inp.env.decls
+      | .Ok _ => drained inp' ∧ ∀ k, lookupDeclInMap inp'.env.decls k = lookupDeclInMap inp.env.decls k
       | .Err _ => drained inp' ∨ inp'.transaction_failed = true) ∧
     (∀ inp cp inp' res,
       Kernel.parse.transaction.Input.commit_checkpoint inp cp = Result.ok (res, inp') →

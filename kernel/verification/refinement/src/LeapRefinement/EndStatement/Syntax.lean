@@ -26,11 +26,6 @@ open Aeneas Aeneas.Std Metalean Metalean.Checker.Value CategoryTheory
 
 /-! ### UTF-8 / BigUint / UniverseArgs surface adapters -/
 
-/-- Exact lossless UTF-8 decoding of an Aeneas `Str` (`Slice U8`): returns `none` on invalid
-UTF-8 byte sequences rather than lossily substituting U+FFFD. -/
-def strToUTF8? (s : Str) : Option String :=
-  String.fromUTF8? (ByteArray.mk (s.val.toArray.map fun b => b.val.toUInt8))
-
 /-- Exact nonnegative natural value of a `num_bigint::BigUint` (`BigUint.val` in `TypesExternal`). -/
 def BigUint.toNat (k : BigUint) : Nat := k.val
 
@@ -41,18 +36,6 @@ def UniverseArgs.toList (us : Kernel.expr_ast.universe_args.UniverseArgs) : List
   | some v => v.val
 
 /-! ### §2.1 Names, occurrences, and role-coordinate bindings -/
-
-/-- Structural decoding of a Rust `NameKey` arena slot into `Lean.Name` (§2.1):
-requires valid UTF-8 (`strToUTF8? s = some str`) and exact nonnegative `BigUint` value. -/
-inductive NameKeyDenotes (keys : Nat → Option Kernel.env.NameKey) : U32 → Lean.Name → Prop where
-  | root {n} :
-      keys n.val = some .Root → NameKeyDenotes keys n .anonymous
-  | str {n p s str m} :
-      keys n.val = some (.Str p s) → strToUTF8? s = some str → NameKeyDenotes keys p m →
-      NameKeyDenotes keys n (.str m str)
-  | num {n p k m} :
-      keys n.val = some (.Num p k) → NameKeyDenotes keys p m →
-      NameKeyDenotes keys n (.num m k.val)
 
 /-- Undecorated public logical coordinate in `E : Env ζ`: identifies the exact entry head and
 component ordinal, without decorations (`onlyProp`, `Perm`) that could bypass injectivity. -/
