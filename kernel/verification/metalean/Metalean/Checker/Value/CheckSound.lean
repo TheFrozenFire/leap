@@ -8,6 +8,7 @@ module
 public import Metalean.Checker.Value.Check
 public import Metalean.Checker.Value.Soundness
 public import Metalean.Checker.Value.NoRecSound
+public import Metalean.Checker.Value.NestedSound
 import Metalean.Typing.Env
 import Metalean.Typing.Inductive
 import Metalean.Typing.Telescope
@@ -3579,6 +3580,9 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
     ∃ (ι : IndSig) (I : Inductive ζ₀ ι),
       InductiveBlockWF E₀ I ∧
       RecBindersSmall E₀ I ∧
+      KIndHeader.Denotes E₀ kI I ∧
+      CtxWFR (E₀.snoc (.«inductive» I)) .noRec (I.params.map (.step .refl)) ∧
+      KInductive.Denotes (E₀.snoc (.«inductive» I)) .here kI (I.map (.step .refl)) ∧
       EnvWF (E₀.snoc (.«inductive» I)) ∧
       KEnv.Denotes (kE₀.push (.«inductive» kI)) (E₀.snoc (.«inductive» I)) := by
   unfold checkGeneralInductive checkGeneralInductiveRes at h
@@ -4096,284 +4100,52 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
         fun f => TypeEqNoRec.of_header_eq (I₁ := I_hdr1) (I₂ := I) rfl rfl rfl (hac.2.2.2.2 f)⟩
   have hRecSmall : RecBindersSmall E₀ I := fun s c r =>
     ((hctors s c).2.2.2.2 r).2.2.1
+  have hHdrI : KIndHeader.Denotes E₀ kI I :=
+    ⟨rfl, hΓpDen, rfl, hΔidxDen, ⟨rlI, hrlI, rfl⟩⟩
+  have hIParamsWF : CtxWFR (E₀.snoc (.«inductive» I)) .noRec (I.params.map (.step .refl)) :=
+    CtxWF.toNoRec (I := I) hΓpOk_s
   have hent : EntryWF E₀ (.«inductive» I) := .«inductive» hIWF
-  refine ⟨ι, I, hIWF, hRecSmall, .snoc hE₀ hent, hkE₀.snoc ?_⟩
   have hlu : (ζ₀.snoc (.inductive ι)).lookup kE₀.size = some ⟨.inductive ι, .here⟩ := by
     rw [hkE₀.size]; exact sigs_lookup_snoc_self ζ₀ _
-  refine .«inductive» hlu ?_
-  have hblk : ((E₀.snoc (.«inductive» I)).get .here).block = I.map (.step .refl) := rfl
-  rw [hblk]
-  refine ⟨rfl, hΓpDen.map (E₂ := E₀.snoc (.«inductive» I)) (.step .refl), rfl,
-    fun s => (hΔidxDen s).map (E₂ := E₀.snoc (.«inductive» I)) (.step .refl),
-    ⟨rlI, hrlI, rfl⟩, hszIC_eq.symm, fun _ => rfl, fun s c => ?_, rfl, fun a => ?_⟩
-  · have hcb := hctors s c
-    refine ⟨rfl, fun f => (hcb.1 f).map (E₂ := E₀.snoc (.«inductive» I)) (.step .refl), rfl,
-      fun r => ?_, hcb.2.2.1.1, fun i => (hcb.2.2.1.2 i).map (E₂ := E₀.snoc (.«inductive» I)) (.step .refl)⟩
-    obtain ⟨hkrfTgt, hrfTeleDen, _, hsz, hidxDen, _⟩ := hcb.2.2.2.2 r
-    refine ⟨hkrfTgt, hrfTeleDen.map (E₂ := E₀.snoc (.«inductive» I)) (.step .refl), hsz, fun i => ?_⟩
-    change KExpr.Denotes _ _ _ _
-      ((((I.ctors s c).recursive r).indices i).mapHead
-        ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι)) |>.instSelf .here)
-    rw [expr_instSelf_here_mapHead_step]
-    exact kexpr_denotes_changeEnv (Array.all_eq_true.mp (hrecNoProj s c r) i.val (hsz.symm ▸ i.isLt)) (hidxDen i)
-  · obtain ⟨hlu_a, hsort_a, _, hdls, hps_sz, hps_np, _, hcs_a⟩ := hauxLight a
-    refine ⟨Env.lookup_map (E₁ := E₀.as) (E₂ := (E₀.snoc (.«inductive» I)).as) (.step .refl) hlu_a,
-      hsort_a, rfl, auxHls a, fun k => ⟨auxRls a k, hdls k, rfl⟩, hps_sz, fun q => ?_, rfl, fun c => ?_⟩
-    · change KExpr.Denotes _ _ _ _
-        ((((I.auxSorts a).params q).mapHead
-          ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf .here)
+  have hdenI : KInductive.Denotes (E₀.snoc (.«inductive» I)) .here kI (I.map (.step .refl)) := by
+    refine ⟨rfl, hΓpDen.map (E₂ := E₀.snoc (.«inductive» I)) (.step .refl), rfl,
+      fun s => (hΔidxDen s).map (E₂ := E₀.snoc (.«inductive» I)) (.step .refl),
+      ⟨rlI, hrlI, rfl⟩, hszIC_eq.symm, fun _ => rfl, fun s c => ?_, rfl, fun a => ?_⟩
+    · have hcb := hctors s c
+      refine ⟨rfl, fun f => (hcb.1 f).map (E₂ := E₀.snoc (.«inductive» I)) (.step .refl), rfl,
+        fun r => ?_, hcb.2.2.1.1, fun i => (hcb.2.2.1.2 i).map (E₂ := E₀.snoc (.«inductive» I)) (.step .refl)⟩
+      obtain ⟨hkrfTgt, hrfTeleDen, _, hsz, hidxDen, _⟩ := hcb.2.2.2.2 r
+      refine ⟨hkrfTgt, hrfTeleDen.map (E₂ := E₀.snoc (.«inductive» I)) (.step .refl), hsz, fun i => ?_⟩
+      change KExpr.Denotes _ _ _ _
+        ((((I.ctors s c).recursive r).indices i).mapHead
+          ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι)) |>.instSelf .here)
       rw [expr_instSelf_here_mapHead_step]
-      exact kexpr_denotes_changeEnv (Array.all_eq_true.mp hps_np q.val (hps_sz.symm ▸ q.isLt)) ((hauxParams a).2.1 q)
-    · obtain ⟨_, _, htgtEq, htele_np, hidx_np⟩ := hcs_a c
-      obtain ⟨hteleDen, hidxDen, _, _, _⟩ := hauxCtors a c
-      refine ⟨rfl, rfl, rfl, fun _ => rfl, auxSzTgt a c, htgtEq, auxSzTele a c, fun f => ?_, auxSzIdx a c,
-        fun f => (hidxDen f).1, fun f i => ?_⟩
-      · change KTele.Denotes _ _ _ _ _
-          (((((I.auxSorts a).ctors c).ihTele f).mapHead
-            ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf .here)
-        rw [ctx_instSelf_here_mapHead_step]
-        exact ktele_denotes_changeEnv (htele_np f) (hteleDen f)
+      exact kexpr_denotes_changeEnv (Array.all_eq_true.mp (hrecNoProj s c r) i.val (hsz.symm ▸ i.isLt)) (hidxDen i)
+    · obtain ⟨hlu_a, hsort_a, _, hdls, hps_sz, hps_np, _, hcs_a⟩ := hauxLight a
+      refine ⟨Env.lookup_map (E₁ := E₀.as) (E₂ := (E₀.snoc (.«inductive» I)).as) (.step .refl) hlu_a,
+        hsort_a, rfl, auxHls a, fun k => ⟨auxRls a k, hdls k, rfl⟩, hps_sz, fun q => ?_, rfl, fun c => ?_⟩
       · change KExpr.Denotes _ _ _ _
-          (((((I.auxSorts a).ctors c).ihIndices f i).mapHead
+          ((((I.auxSorts a).params q).mapHead
             ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf .here)
         rw [expr_instSelf_here_mapHead_step]
-        exact kexpr_denotes_changeEnv (Array.all_eq_true.mp (hidx_np f) i.val ((hidxDen f).1.symm ▸ i.isLt))
-          ((hidxDen f).2 i)
-
-/-! ### Soundness of nested consistency admission (`checkNestedConsistency_sound`) and admitted axioms -/
-
-private theorem checkPosFieldType_sound {fuel : Nat} {kE : KEnv} {kI : KInductive} {ka : KAccel} {S : List PosState}
-    {f : Nat} {childFields : List Nat} {dDepth : Nat} {ty : KExpr}
-    (h : checkPosFieldType fuel kE kI ka S f childFields dDepth ty = true) :
-    PosFieldType kE kI ka S f childFields dDepth ty := by
-  induction fuel generalizing dDepth ty with
-  | zero => simp [checkPosFieldType] at h
-  | succ fuel' ih =>
-    unfold checkPosFieldType at h; dsimp only at h
-    have hred := kExprWhnf_sound (kE := kE) (kI := kI) (ka := ka) (ℓ := kI.nlevels)
-      (depth := kI.params.size + f + dDepth) (fuel := fuel' + 1) (e := ty)
-    cases hw : kExprWhnf kE kI ka kI.nlevels (kI.params.size + f + dDepth) (fuel' + 1) ty with
-    | forallE dom body =>
-      rw [hw] at h hred
-      simp only [Bool.and_eq_true] at h
-      obtain ⟨⟨hno, hav⟩, hbody⟩ := h
-      exact .forallE hred kExprWhnf_sound hno hav (ih hbody)
-    | ind p s' ls' ps' is' =>
-      rw [hw] at h hred
-      dsimp only at h
-      by_cases hpEq : (p == kE.size) = true
-      · simp only [hpEq, ↓reduceIte, Bool.and_eq_true, decide_eq_true_eq, beq_iff_eq] at h
-        obtain rfl := beq_iff_eq.mp hpEq
-        obtain ⟨⟨⟨⟨hs', hls⟩, hps⟩, hno⟩, hav⟩ := h
-        exact .selfInd hred hs' hls hps hno hav
-      · simp only [hpEq, Bool.false_eq_true, ↓reduceIte] at h
-        by_cases hpLt : p < kE.size
-        · simp only [hpLt, ↓reduceIte, Bool.and_eq_true] at h
-          obtain ⟨⟨hno, hav⟩, hlow⟩ := h
-          cases hl : kExprArrLower (f + dDepth) 0 ps' with
-          | none => rw [hl] at hlow; cases hlow
-          | some psBase =>
-            rw [hl] at hlow
-            exact .containerInd hred hpLt hno hav hl (List.contains_iff_mem.mp hlow)
-        · simp only [hpLt, ↓reduceIte] at h; cases h
-    | _ => rw [hw] at h; cases h
-
-private theorem checkPosOrdFields_sound {fuel : Nat} {kE : KEnv} {kI : KInductive} {ka : KAccel} {S : List PosState}
-    {st : PosState} {ords : Array KField} {childFields : List Nat}
-    (h : checkPosOrdFields fuel kE kI ka S st ords = some childFields) :
-    ∀ f (hf : f < ords.size),
-      let ty := (ords[f].type).instSubst st.levels
-        (st.params.map (·.lift 0 f) ++ Array.ofFn (fun q : Fin f => KExpr.bvar (f - 1 - q.val))) 0
-      let prevChildren := childFields.filter (· < f)
-      if f ∈ childFields then
-        PosFieldType kE kI ka S f prevChildren 0 ty
-      else
-        ∃ ty', KExprWhnfRed kE kI ka kI.nlevels (kI.params.size + f) ty ty' ∧
-          kExprNoOcc kE.size ty' = true ∧
-          kExprAvoidsFields prevChildren f 0 ty' = true := by
-  unfold checkPosOrdFields at h
-  have hgo : ∀ (k : Nat) (cur : List Nat),
-      (∀ q ∈ cur, q < k) →
-      (∀ f (hf : f < k) (hfSz : f < ords.size),
-        let ty := (ords[f].type).instSubst st.levels
-          (st.params.map (·.lift 0 f) ++ Array.ofFn (fun q : Fin f => KExpr.bvar (f - 1 - q.val))) 0
-        let prevChildren := cur.filter (· < f)
-        if f ∈ cur then
-          PosFieldType kE kI ka S f prevChildren 0 ty
-        else
-          ∃ ty', KExprWhnfRed kE kI ka kI.nlevels (kI.params.size + f) ty ty' ∧
-            kExprNoOcc kE.size ty' = true ∧
-            kExprAvoidsFields prevChildren f 0 ty' = true) →
-      checkPosOrdFields.go fuel kE kI ka S st ords k cur = some childFields →
-      ∀ f (hf : f < ords.size),
-        let ty := (ords[f].type).instSubst st.levels
-          (st.params.map (·.lift 0 f) ++ Array.ofFn (fun q : Fin f => KExpr.bvar (f - 1 - q.val))) 0
-        let prevChildren := childFields.filter (· < f)
-        if f ∈ childFields then
-          PosFieldType kE kI ka S f prevChildren 0 ty
-        else
-          ∃ ty', KExprWhnfRed kE kI ka kI.nlevels (kI.params.size + f) ty ty' ∧
-            kExprNoOcc kE.size ty' = true ∧
-            kExprAvoidsFields prevChildren f 0 ty' = true := by
-    intro k
-    induction hrem : ords.size - k generalizing k with
-    | zero =>
-      intro cur _ hprev hcall f hf
-      unfold checkPosOrdFields.go at hcall
-      have hge : ¬ (k < ords.size) := by omega
-      simp only [hge, ↓reduceDIte, Option.some.injEq] at hcall
-      subst hcall
-      exact hprev f (by omega) hf
-    | succ d ih =>
-      intro cur hltCur hprev hcall
-      unfold checkPosOrdFields.go at hcall
-      have hk : k < ords.size := by omega
-      simp only [hk, ↓reduceDIte] at hcall
-      have hfiltEq : cur.filter (· < k) = cur :=
-        List.filter_eq_self.mpr fun q hq => decide_eq_true (hltCur q hq)
-      have hnotMem : k ∉ cur := fun hm => Nat.lt_irrefl k (hltCur k hm)
-      by_cases hno : kExprNoOcc kE.size (kExprWhnf kE kI ka kI.nlevels (kI.params.size + k) fuel
-          (ords[k].type.instSubst st.levels
-            (st.params.map (·.lift 0 k) ++ Array.ofFn (fun q : Fin k => KExpr.bvar (k - 1 - q.val))) 0)) = true
-      · simp only [hno, ↓reduceIte] at hcall
-        by_cases hav : kExprAvoidsFields cur k 0 (kExprWhnf kE kI ka kI.nlevels (kI.params.size + k) fuel
-            (ords[k].type.instSubst st.levels
-              (st.params.map (·.lift 0 k) ++ Array.ofFn (fun q : Fin k => KExpr.bvar (k - 1 - q.val))) 0)) = true
-        · simp only [hav, ↓reduceIte] at hcall
-          refine ih (k + 1) (by omega) cur (fun q hq => Nat.lt_trans (hltCur q hq) (Nat.lt_succ_self k)) ?_ hcall
-          intro f hf hfSz
-          by_cases hfk : f < k
-          · exact hprev f hfk hfSz
-          · have hfeq : f = k := by omega
-            subst hfeq
-            simp only [hnotMem, ↓reduceIte, hfiltEq]
-            exact ⟨_, kExprWhnf_sound, hno, hav⟩
-        · simp only [hav, Bool.false_eq_true, ↓reduceIte] at hcall; cases hcall
-      · simp only [hno, Bool.false_eq_true, ↓reduceIte] at hcall
-        by_cases hpos : checkPosFieldType fuel kE kI ka S k cur 0
-            (ords[k].type.instSubst st.levels
-              (st.params.map (·.lift 0 k) ++ Array.ofFn (fun q : Fin k => KExpr.bvar (k - 1 - q.val))) 0) = true
-        · simp only [hpos, ↓reduceIte] at hcall
-          refine ih (k + 1) (by omega) (k :: cur) (fun q hq => by
-            cases List.mem_cons.mp hq with
-            | inl hqk => omega
-            | inr hqc => exact Nat.lt_trans (hltCur q hqc) (Nat.lt_succ_self k)) ?_ hcall
-          intro f hf hfSz
-          by_cases hfk : f < k
-          · have hfc : (k :: cur).filter (· < f) = cur.filter (· < f) := by
-              simp [Nat.not_lt.mpr (Nat.le_of_lt hfk)]
-            have hmem : (f ∈ k :: cur) ↔ (f ∈ cur) := by
-              simp [List.mem_cons, Nat.ne_of_lt hfk]
-            have hp := hprev f hfk hfSz
-            simp only [hfc, hmem]
-            exact hp
-          · have hfeq : f = k := by omega
-            subst hfeq
-            have hfc : (f :: cur).filter (· < f) = cur := by
-              simpa [List.filter_cons, Nat.lt_irrefl] using hfiltEq
-            simp only [List.mem_cons, true_or, ↓reduceIte, hfc]
-            exact checkPosFieldType_sound hpos
-        · simp only [hpos, Bool.false_eq_true, ↓reduceIte] at hcall; cases hcall
-  exact hgo 0 List.nil (fun _ h => nomatch h) (fun _ hf => nomatch hf) h
-
-private theorem checkPosStateIn_sound {fuel : Nat} {kE : KEnv} {kI : KInductive} {ka : KAccel} {S : List PosState}
-    {st : PosState} (h : checkPosStateIn fuel kE kI ka S st = true) :
-    PosStateValid kE kI ka S st := by
-  unfold checkPosStateIn at h
-  split at h; swap; cases h
-  rename_i hlt
-  cases hget : kE[st.cPos] with
-  | «inductive» kIa =>
-    rw [hget] at h; dsimp only at h
-    split at h; swap; cases h
-    rename_i hsz
-    simp only [Bool.and_eq_true, beq_iff_eq] at hsz
-    split at h; swap; cases h
-    rename_i hs
-    split at h; swap; cases h
-    rename_i hc
-    simp only [Bool.and_eq_true] at h
-    obtain ⟨⟨hlv, hidx⟩, hctors⟩ := h
-    refine ⟨kIa, hlt, hget, hsz.1, hsz.2, hs, hc, ?_, ?_, ?_⟩
-    · intro hpos
-      simp only [hpos, ↓reduceIte, Bool.and_eq_true] at hlv
-      exact hlv
-    · intro i hi
-      simp only [List.all_eq_true, List.mem_range] at hidx
-      have hi' := hidx i hi
-      simp only [hi, ↓reduceDIte] at hi'
-      exact ⟨_, kExprWhnf_sound, hi'⟩
-    · intro c hcLt
-      simp only [List.all_eq_true, List.mem_range] at hctors
-      have hc' := hctors c hcLt
-      simp only [hcLt, ↓reduceDIte] at hc'
-      cases hord : checkPosOrdFields fuel kE kI ka S st kIa.ctors[st.sort][c].ordinary with
-      | none => rw [hord] at hc'; cases hc'
-      | some childFields =>
-        rw [hord] at hc'
-        simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at hc'
-        obtain ⟨htgt, hrec⟩ := hc'
-        refine ⟨childFields, checkPosOrdFields_sound hord, ?_, ?_⟩
-        · intro i hi
-          have hi' := htgt i hi
-          simp only [hi, ↓reduceDIte, Bool.and_eq_true] at hi'
-          exact hi'
-        · intro r hr
-          have hr' := hrec r hr
-          simp only [hr, ↓reduceDIte, Bool.and_eq_true, List.all_eq_true, List.mem_range] at hr'
-          obtain ⟨⟨htele, hidxR⟩, htgtS⟩ := hr'
-          refine ⟨fun j hj => ?_, fun i hi => ?_, ?_⟩
-          · have hj' := htele j hj
-            simp only [hj, ↓reduceDIte, Bool.and_eq_true] at hj'
-            exact hj'
-          · have hi' := hidxR i hi
-            simp only [hi, ↓reduceDIte, Bool.and_eq_true] at hi'
-            exact hi'
-          · cases hrt : kIa.ctors[st.sort][c].recursive[r].target with
-            | inl s₁ =>
-              rw [hrt] at htgtS
-              exact List.contains_iff_mem.mp htgtS
-            | inr a₁ =>
-              rw [hrt] at htgtS
-              dsimp only at htgtS
-              split at htgtS; swap; cases htgtS
-              rename_i ha₁
-              exact ⟨ha₁, List.contains_iff_mem.mp htgtS⟩
-  | _ => rw [hget] at h; cases h
-
-theorem checkNestedConsistency_sound {fuel : Nat} {kE : KEnv} {kI : KInductive} {ka : KAccel}
-    (h : checkNestedConsistency fuel kE kI ka = true) :
-    NestedAdmissible kE kI ka := by
-  unfold checkNestedConsistency at h
-  simp only [Bool.and_eq_true] at h
-  obtain ⟨⟨⟨hpos, hprim⟩, haux⟩, hgraph⟩ := h
-  refine ⟨hpos, ?_, ?_, ?_⟩
-  · intro s hs c hc
-    simp only [List.all_eq_true, List.mem_range] at hprim
-    have hs' := hprim s hs
-    simp only [hs, ↓reduceDIte, List.all_eq_true, List.mem_range] at hs'
-    have hc' := hs' c hc
-    simp only [hc, ↓reduceDIte, Bool.and_eq_true, List.all_eq_true, List.mem_range] at hc'
-    refine ⟨fun f hf => ?_, fun r hr => ?_⟩
-    · have hf' := hc'.1 f hf; simp only [hf, ↓reduceDIte] at hf'; exact hf'
-    · have hr' := hc'.2 r hr; simp only [hr, ↓reduceDIte, Bool.and_eq_true] at hr'; exact hr'
-  · intro a ha c hc
-    simp only [List.all_eq_true, List.mem_range] at haux
-    have ha' := haux a ha
-    simp only [ha, ↓reduceDIte, List.all_eq_true, List.mem_range] at ha'
-    have hc' := ha' c hc
-    simp only [hc, ↓reduceDIte, Bool.and_eq_true] at hc'
-    exact hc'
-  · cases hdisc : discoverPosStates fuel kE kI ka with
-    | none => rw [hdisc] at hgraph; cases hgraph
-    | some S =>
-      rw [hdisc] at hgraph
-      unfold checkPosGraph at hgraph
-      simp only [Bool.and_eq_true, List.all_eq_true, List.mem_range] at hgraph
-      refine ⟨S, fun a ha => ?_, fun st hst => checkPosStateIn_sound (hgraph.2 st hst)⟩
-      have ha' := hgraph.1 a ha
-      simp only [ha, ↓reduceDIte] at ha'
-      exact List.contains_iff_mem.mp ha'
+        exact kexpr_denotes_changeEnv (Array.all_eq_true.mp hps_np q.val (hps_sz.symm ▸ q.isLt)) ((hauxParams a).2.1 q)
+      · obtain ⟨_, _, htgtEq, htele_np, hidx_np⟩ := hcs_a c
+        obtain ⟨hteleDen, hidxDen, _, _, _⟩ := hauxCtors a c
+        refine ⟨rfl, rfl, rfl, fun _ => rfl, auxSzTgt a c, htgtEq, auxSzTele a c, fun f => ?_, auxSzIdx a c,
+          fun f => (hidxDen f).1, fun f i => ?_⟩
+        · change KTele.Denotes _ _ _ _ _
+            (((((I.auxSorts a).ctors c).ihTele f).mapHead
+              ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf .here)
+          rw [ctx_instSelf_here_mapHead_step]
+          exact ktele_denotes_changeEnv (htele_np f) (hteleDen f)
+        · change KExpr.Denotes _ _ _ _
+            (((((I.auxSorts a).ctors c).ihIndices f i).mapHead
+              ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf .here)
+          rw [expr_instSelf_here_mapHead_step]
+          exact kexpr_denotes_changeEnv (Array.all_eq_true.mp (hidx_np f) i.val ((hidxDen f).1.symm ▸ i.isLt))
+            ((hidxDen f).2 i)
+  exact ⟨ι, I, hIWF, hRecSmall, hHdrI, hIParamsWF, hdenI, .snoc hE₀ hent,
+    hkE₀.snoc (.«inductive» hlu hdenI)⟩
 
 private theorem sigs_lookup_some_lt {ζ : Sigs} {pos : Nat} {x : (sig : Sig) × Head ζ sig}
     (h : ζ.lookup pos = some x) : pos < ζ.length := by
@@ -4411,11 +4183,9 @@ inductive KEnvAdmissible : KEnv → {ζ : Sigs} → Env ζ → Prop where
       (hsmall : entry.SetSupported E) :
       KEnvAdmissible (kE.push ke) (E.snoc entry)
   | snoc_nested {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ι : IndSig}
-      {I : Inductive ζ ι} {kI : KInductive} {ka : KAccel}
+      {I : Inductive ζ ι} {kI : KInductive}
       (hprev : KEnvAdmissible kE E)
-      (hka : ka.Valid E)
-      (hadm : NestedAdmissible kE kI ka)
-      (hrecSmall : RecBindersSmall E I) :
+      (hsupp : I.NestedSupported E) :
       KEnvAdmissible (kE.push (.«inductive» kI)) (E.snoc (.«inductive» I))
 
 /-! ### Stage 2/3 Headline Soundness and Consistency Theorems -/
@@ -4473,11 +4243,12 @@ theorem checkDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {
         · simp only [hnest, ↓reduceIte, Except.ok.injEq] at h; subst h
           have hgenB : checkGeneralInductive fuel kE₀ kI ka = true := by
             simp [checkGeneralInductive, hgen, Except.isOk, Except.toBool]
-          obtain ⟨ι, I, hIWF, hRecSmall, hwf, hden⟩ := checkGeneralInductive_sound hE₀ hkE₀ hka hgenB
-          have hadm := checkNestedConsistency_sound hnest
+          obtain ⟨ι, I, hIWF, hRecSmall, hHdrI, hIParamsWF, hdenI, hwf, hden⟩ :=
+            checkGeneralInductive_sound hE₀ hkE₀ hka hgenB
+          have hsupp := checkNestedConsistency_sound hE₀ hkE₀ hIParamsWF hHdrI hdenI hRecSmall hnest
           exact ⟨_, _, _, rfl, rfl, .«inductive» hIWF, hwf, hden,
-            fun ha => .snoc_nested ha hka hadm hRecSmall⟩
-        · simp only [hnest, ↓reduceIte] at h; cases h
+            fun ha => .snoc_nested ha hsupp⟩
+        · simp only [hnest] at h; cases h
 
 /-- Single-declaration soundness for axiom-free `SetSupported` (`checkDeclSmall`) admissions. -/
 theorem checkDeclSmall_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {ka : KAccel} {fuel : Nat} {d : KDecl}
