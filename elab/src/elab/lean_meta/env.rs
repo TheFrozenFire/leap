@@ -3723,9 +3723,10 @@ fn artifact_module_data<C: Core>(rt: &mut Rt<H<C>>, i: usize, private: bool, roo
 }
 
 /// Field `i` of the `ModuleData` external `o` (borrowed; [`artifact_module_data`]), made on first projection, as Lean's
-/// `.olean` part has it: its imports and entries, the names of the module's constants at the part's level (those the
-/// part exports, every one at the private level) in `mkModuleData`'s order (`Leap.moduleDataOrder`) with their
-/// `ConstantInfo`s, and its IR's auxiliary declarations (`extraConstNames`).
+/// `.olean` part has it, whichever module's Lean code reads it: its imports and entries, the names of the module's
+/// constants at the part's level (those the part exports, in their exported form, every one at the private level) in
+/// `mkModuleData`'s order (`Leap.moduleDataOrder`) with their `ConstantInfo`s, and its IR's auxiliary declarations
+/// (`extraConstNames`).
 pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R<O> {
     let k = unsafe { external_data(o) };
     let field = rt.host.exts.module_data_views[k].fields.get(i).copied().ok_or_else(|| Trap(format!("ModuleData field {i}")))?;
@@ -3735,25 +3736,16 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R
     let field = match i {
         lean_rt::region::module_data::IMPORTS | lean_rt::region::module_data::ENTRIES => unsafe { ctor_get(root, i) },
         lean_rt::region::module_data::CONST_NAMES => {
-            let text = lean_rt::name::name_string(rt.host.im.modules()[image].name);
-            let module = crate::meta::discr::parse_name(&mut rt.elab().m.st().names, &text);
-            let find: fn(&C, Name) -> Option<&crate::env::Const> = if private { C::find_kernel } else { C::find };
-            let viewing = rt.elab().m.suspend_branch_view();
-            let names: Vec<Name> = rt.elab().m.module_constants(module, private).into_iter()
-                .filter(|&n| find(&rt.elab().m, n).is_some()).collect();
-            rt.elab().m.resume_branch_view(viewing);
-            let names: Vec<O> = names.into_iter().map(|n| lean_name(&mut rt.host, n)).collect();
+            let names: Vec<O> = module_data_constants(rt, image, private).iter().map(|c| lean_name(&mut rt.host, c.name)).collect();
             let f = rt.find_str("Leap.moduleDataOrder").expect("Leap.moduleDataOrder");
             rt.call(f, &[arr(&names) as u64, private as u64])? as O
         }
         lean_rt::region::module_data::CONSTANTS => {
             let names = module_data_field(rt, o, lean_rt::region::module_data::CONST_NAMES)?;
+            let constants: FxHashMap<Name, Const> = module_data_constants(rt, image, private).into_iter().map(|c| (c.name, c)).collect();
             let objects: Vec<O> = (0..unsafe { array_size(names) }).map(|k| {
                 let n = native_name(&mut rt.host, unsafe { array_get(names, k) });
-                let info = if private { constant_info_in::<C, true>(&mut rt.host, n) } else { constant_info(&mut rt.host, n) };
-                let c = info.expect("a constant the engine finds");
-                inc(c);
-                c
+                encode_constant_info(&mut rt.host, &constants[&n])
             }).collect();
             arr(&objects)
         }
@@ -3768,6 +3760,13 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R
     rt.host.exts.module_data_views[k].fields[i] = field;
     unsafe { set_external_field(o, i, field) };
     Ok(field)
+}
+
+/// Artifact image `image`'s module's constants as its part of level `private` holds them.
+fn module_data_constants<C: Core>(rt: &mut Rt<H<C>>, image: usize, private: bool) -> Vec<Const> {
+    let text = lean_rt::name::name_string(rt.host.im.modules()[image].name);
+    let module = crate::meta::discr::parse_name(&mut rt.elab().m.st().names, &text);
+    rt.elab().m.module_part_constants(module, private)
 }
 
 /// `ModuleData.isModule` of the `ModuleData` external `o` (borrowed; [`artifact_module_data`]): its part's.

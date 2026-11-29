@@ -1535,6 +1535,18 @@ fn library_search_finds_imported_lemmas() {
     assert!(messages.contains("Equiv.symm_apply_apply"), "{messages}");
 }
 
+/// Lean code that imports a module the current module does not see (`importModules`) reads that module's constants
+/// off its `ModuleData`, the module one of the dependency set's artifacts: they are the module's whoever reads them.
+#[test]
+fn imported_module_data_is_the_modules_own() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/import_root_unseen_middle.lean")),
+        ("CompPoly", include_str!("fixtures/import_root_unseen_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("toPerm listed: true true"), "{messages}");
+}
+
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {

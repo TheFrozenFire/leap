@@ -108,10 +108,15 @@ fn run_query(s: &Spawn) -> (Option<i32>, String) {
 /// What the observations `o` of a run that made `plan` give now; none when the run started a process other than a
 /// query ([`is_query`]).
 pub fn snapshot(o: &Observed, plan: &Plan) -> Option<Snapshot> {
+    snapshot_with(o, &plan.modules.iter().map(|m| m.file.as_path()).collect())
+}
+
+/// What the observations `o` give now, the files of `sources` by their headers; none when the run started a process
+/// other than a query.
+fn snapshot_with(o: &Observed, sources: &HashSet<&Path>) -> Option<Snapshot> {
     if !o.spawned.iter().all(is_query) {
         return None;
     }
-    let sources: HashSet<&Path> = plan.modules.iter().map(|m| m.file.as_path()).collect();
     let read = super::par::map(&o.read.iter().collect::<Vec<_>>(), |path| match std::fs::read(path) {
         Ok(bytes) if std::fs::canonicalize(path).is_ok_and(|c| sources.contains(c.as_path())) =>
             Content::Header(format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::parse_imports))),
@@ -173,6 +178,46 @@ pub fn store(entry: &Path, file: &Path, plan: &Plan, observed: &Observed) {
     entries.sort_by(|a, b| b.0.cmp(&a.0));
     for (_, old) in entries.into_iter().skip(KEEP) {
         let _ = std::fs::remove_dir_all(old);
+    }
+}
+
+/// The rows (a JSON object by module) of an entry `entry` of the resolver's `options` (`cli::lake_options`), and what
+/// the runs that made them observed, when each observation still gives what it gave.
+pub fn lookup_rows(entry: &Path) -> Option<(serde_json::Map<String, serde_json::Value>, Observed)> {
+    let read = |name: &str| std::fs::read(entry.join(name)).ok();
+    let observed: Observed = serde_json::from_slice(&read("observed.json")?).ok()?;
+    let recorded: Snapshot = serde_json::from_slice(&read("snapshot.json")?).ok()?;
+    if snapshot_with(&observed, &HashSet::new())? != recorded {
+        return None;
+    }
+    Some((serde_json::from_slice(&read("rows.json")?).ok()?, observed))
+}
+
+/// Keep `rows`, made by runs that observed `observed`, as the entry `entry`, unless a run started a process other than
+/// a query.
+pub fn store_rows(entry: &Path, rows: &serde_json::Map<String, serde_json::Value>, observed: &Observed) {
+    let Some(snapshot) = snapshot_with(observed, &HashSet::new()) else { return };
+    // Written beside its place and renamed into it, so that an entry exists only complete.
+    let work = entry.with_extension(format!("tmp{}", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    std::fs::create_dir_all(&work).expect("create an options entry");
+    std::fs::write(work.join("rows.json"), serde_json::to_vec(rows).expect("rows as JSON")).expect("write an options entry");
+    std::fs::write(work.join("observed.json"), serde_json::to_vec(observed).expect("observations as JSON")).expect("write an options entry");
+    std::fs::write(work.join("snapshot.json"), serde_json::to_vec(&snapshot).expect("a snapshot as JSON")).expect("write an options entry");
+    let _ = std::fs::remove_dir_all(entry);
+    std::fs::rename(&work, entry).expect("place an options entry");
+}
+
+/// Add what `more` observed to `o`: its observations, and the processes it started that `o` has not.
+pub fn merge(o: &mut Observed, more: Observed) {
+    o.read.extend(more.read);
+    o.listed.extend(more.listed);
+    o.stat.extend(more.stat);
+    o.lstat.extend(more.lstat);
+    o.real.extend(more.real);
+    o.env.extend(more.env);
+    for s in more.spawned {
+        if !o.spawned.contains(&s) { o.spawned.push(s); }
     }
 }
 
