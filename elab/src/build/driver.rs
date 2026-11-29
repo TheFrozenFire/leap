@@ -513,6 +513,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
+        let parts_start = InstructionParts::now();
         let kernel_start = crate::instr::background();
         let cpu_start = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
         let cycles_start = [crate::instr::cycles_with_threads(), crate::instr::background_cycles()];
@@ -668,6 +669,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         line["onStandIns"] = json!(upstream);
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "compile": stages.compile, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
             "total": crate::instr::count_with_workers() - module_start});
+        line["instructionParts"] = InstructionParts::now().since(&parts_start);
         // The outermost runs of Lean's own elaborators, tactics and commands on the meta layer in the module, each with
         // every instruction of its run, nested work included: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
@@ -791,6 +793,22 @@ fn profile_module(module: &str, entering: bool) {
     let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
     eprintln!("module profile: {}.{:09} {} {module} pid {}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" }, std::process::id());
+}
+
+/// Two parts of a module's instructions: the import work the meta layer does on first use (`instr::excluding`), which
+/// its `elaborate` stage includes, and the work of the threads the build thread started that ended, which no stage
+/// counts but its `total` does.
+struct InstructionParts { raw: u64, count: u64, threads: u64 }
+
+impl InstructionParts {
+    fn now() -> Self {
+        Self { raw: crate::instr::raw(), count: crate::instr::count(), threads: crate::instr::count_with_threads() }
+    }
+
+    fn since(&self, start: &Self) -> serde_json::Value {
+        json!({"importWork": (self.raw - self.count) - (start.raw - start.count),
+            "otherThreads": (self.threads - self.raw).saturating_sub(start.threads - start.raw)})
+    }
 }
 
 /// Command boundaries on perf's monotonic clock, with the build thread's instruction counters there: without the
