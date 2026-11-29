@@ -4,9 +4,11 @@
 # OUT/NAME.log; then the verdict (verdict.py: nothing in the CI's scope fails), OUT/verdict.txt, the exit status 0 when it
 # passes. Two CIs run at a time, each taking a gate slot ($R/gate-slot.K) for its whole run; a third waits for one.
 # Each run is a line of $R/gates.jsonl (the dashboard's velocity data): when it was asked for, when it got its slot and
-# when it ended, the revision, the verdict and its number of failures, the shards' VM time and cost, and the causes
-# the CI covers (causes.json).
-#   mathlib-1..3  cold leap builds of select.py's Mathlib shards, compared with stock (shard-mathlib.sh)
+# when it ended, the revision, the verdict and its number of failures, the shards' VM time and cost, how many shards
+# started cold (on a VM stopped while idle, which a resume of minutes brings back) and the causes the CI covers
+# (causes.json). OUT/shards.txt has a line per shard: its name, exit status, seconds, and cold or warm.
+#   mathlib-1..3  cold leap builds of select.py's Mathlib shards, each in its project's workspace with that project's
+#                 representatives, compared with stock (shard-mathlib.sh)
 #   core-tests    select.py's Lean core slice with IR, then its Lean tests (shard-core-tests.sh): OUT/core, OUT/tests
 set -euo pipefail
 sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
@@ -33,12 +35,12 @@ shard() {
   local name=$1 t=$SECONDS status=0
   shift
   REMOTE_TYPE=xlarge bench/remote/remote-run "$@" > "$out/$name.log" 2>&1 || status=$?
-  echo "$name $status $((SECONDS - t))" >> "$out/shards.txt"
+  echo "$name $status $((SECONDS - t)) $(grep -q '^remote: resuming .*, stopped while idle$' "$out/$name.log" && echo cold || echo warm)" >> "$out/shards.txt"
 }
 : > "$out/shards.txt"
 pids=()
 for k in 1 2 3; do
-  shard "mathlib-$k" bench/gate/shard-mathlib.sh "$out/mathlib-$k" "bench/gate/mathlib-$k.txt" &
+  shard "mathlib-$k" bench/gate/shard-mathlib.sh "$out/mathlib-$k" "bench/gate/mathlib-$k.txt" "$(cat "bench/gate/workspace-$k.txt")" &
   pids+=($!)
 done
 shard core-tests bench/gate/shard-core-tests.sh "$out" &
@@ -50,8 +52,8 @@ ended=$(date +%s)
 seconds=$(awk '{s += $3} END {print s + 0}' "$out/shards.txt")
 jq -nc --argjson asked "$asked" --argjson started "$started" --argjson ended "$ended" --arg revision "$sha" \
   --argjson pass "$([ "$status" = 0 ] && echo true || echo false)" --argjson failures "$(jq '.failures | length' "$out/verdict.json")" \
-  --argjson vmSeconds "$seconds" --argjson covered "$(jq .covered bench/gate/causes.json)" --argjson causes "$(jq .causes bench/gate/causes.json)" \
+  --argjson vmSeconds "$seconds" --argjson cold "$(grep -c ' cold$' "$out/shards.txt")" --argjson covered "$(jq .covered bench/gate/causes.json)" --argjson causes "$(jq .causes bench/gate/causes.json)" \
   '{asked: $asked, started: $started, ended: $ended, revision: $revision, pass: $pass, failures: $failures,
-    vmSeconds: $vmSeconds, dollars: ($vmSeconds / 3600 * 0.20), covered: $covered, causes: $causes}' >> "$R/gates.jsonl"
+    vmSeconds: $vmSeconds, dollars: ($vmSeconds / 3600 * 0.20), cold: $cold, covered: $covered, causes: $causes}' >> "$R/gates.jsonl"
 cat "$out/verdict.txt"
 exit "$status"

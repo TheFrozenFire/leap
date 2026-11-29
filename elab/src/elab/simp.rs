@@ -298,6 +298,9 @@ pub struct SimpCtx {
     /// The call's first theorem set's simp set (Lean's `thmsArray[0]`, which also holds the arguments): `@[simp]`
     /// unless `only`.
     pub base: Option<Name>,
+    /// Whether `thmsArray[0]` holds the arguments alone (a `simp only` call's, `{}` with its arguments added): then
+    /// every set in `sets` is a theorem set of its own after it, tried later. Otherwise the arguments share `sets[0]`.
+    pub only_base: bool,
     /// The origins the call's first theorem set erased (Lean's `SimpTheorems.erased`): a declaration in one direction,
     /// a hypothesis, a term argument.
     pub erased: FxHashSet<super::simp_stats::OriginId>,
@@ -421,6 +424,7 @@ impl SimpCtx {
         SimpCtx {
             sets,
             base: None,
+            only_base: false,
             erased: FxHashSet::default(),
             lemma_names: FxHashSet::default(),
             unfold: FxHashSet::default(),
@@ -2623,11 +2627,17 @@ impl<C: Core> Elab<C> {
     /// `rewrite?` with the pre or post theorems of every set, then the local ones: the first that
     /// applies, by priority.
     pub(super) fn rewrite(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, rfl_only: bool) -> R<Option<SRes>> {
-        // Lean's `simpTheorems` array: the first set and the arguments share one tree, the other
-        // sets follow.
-        let sets = ctx.sets.clone();
-        for gi in 0..sets.len().max(1) {
-            let set = sets.get(gi).copied();
+        // Lean's `simpTheorems` array, tried in order: the first set and the arguments share one tree (under `only`
+        // the arguments alone), the other sets follow.
+        let sets: Vec<Option<Name>> = if ctx.only_base {
+            std::iter::once(None).chain(ctx.sets.iter().copied().map(Some)).collect()
+        } else if ctx.sets.is_empty() {
+            vec![None]
+        } else {
+            ctx.sets.iter().copied().map(Some).collect()
+        };
+        for gi in 0..sets.len() {
+            let set = sets[gi];
             let (mapped, added, added_from) = set.and_then(|set| self.m.simp_set(set))
                 .map_or((None, None, 0), |s| (s.trie(post), s.added_trie(post).map(std::ptr::from_ref), s.added_from()));
             // The set is not modified while computing query keys.
@@ -3919,15 +3929,20 @@ impl<C: Core> Elab<C> {
         Ok(e1)
     }
 
-    /// `dpostDefault`: reflexive rewrites and post dsimprocs.
+    /// `dpostDefault`: reflexive rewrites and post dsimprocs, the native one that applies recorded as used as
+    /// `simp`'s are (`native_simproc`).
     fn dsimp_post(&mut self, ctx: &mut SimpCtx, e: Expr) -> R<Step> {
         if let Some(r) = self.rewrite(ctx, e, true, true)? {
             return Ok(Step::Visit(r));
         }
-        if let Some(v) = self.lit_dsimproc(ctx, e) {
-            return Ok(Step::Done(SRes::same(v)));
-        }
-        if let Some(v) = self.reduce_ctor_idx(ctx, e) {
+        let outer = self.simproc_fired.take();
+        let v = self.lit_dsimproc(ctx, e).or_else(|| self.reduce_ctor_idx(ctx, e));
+        let fired = self.simproc_fired.replace(outer);
+        if let Some(v) = v {
+            if let Some(n) = fired {
+                let name = self.m.n(&n);
+                self.record_simp_theorem(ctx, super::simp_stats::Origin::Decl { name, post: true, inv: false });
+            }
             return Ok(Step::Done(SRes::same(v)));
         }
         if ctx.wf_param
@@ -4268,6 +4283,7 @@ impl<C: Core> Elab<C> {
         let base = (!only).then(|| self.m.n("simp"));
         let mut ctx = SimpCtx::new(base.into_iter().collect(), cfg);
         ctx.base = base;
+        ctx.only_base = only;
         ctx.user_config = user_config;
         // `mkSimpContext`: the default simprocs unless `only`; the `simprocs` option decides when they run.
         ctx.simprocs = !only;

@@ -1110,7 +1110,7 @@ pub(super) fn take_up_before_native<C: Core>(rt: &mut Rt<MetaHost<C>>, state_ref
 /// Whether the engine takes up extension `name`'s entries as records (`LeapMeta.recordExtensions`).
 fn record_extension<C: Core>(rt: &mut Rt<MetaHost<C>>, name: &str) -> lean_rt::interp::R<bool> {
     if rt.host.record_exts.is_none() {
-        let arr = env::call_io(rt, rt.host.fns.record_extensions, &[file_build() as u64, bx(0) as u64], "the recorded extensions")?;
+        let arr = env::call_io(rt, rt.host.fns.record_extensions, &[bx(0) as u64], "the recorded extensions")?;
         let names = (0..unsafe { array_size(arr) }).map(|i| lean_rt::name::name_string(unsafe { array_get(arr, i) })).collect();
         dec(arr);
         rt.host.record_exts = Some(names);
@@ -1756,8 +1756,8 @@ impl<C: Core> Meta<C> {
     }
 
     /// The entries of `which`'s attribute for syntax kind `kind` that the build's modules and the current one add, as
-    /// Lean's environment of the current module has them (`Leap.keyedDecls`), the latest first: those naming a build
-    /// module's declaration, and those the dependencies' (`imported`) do not hold, whichever module declares the
+    /// Lean's environment of the current module has them (`Leap.keyedDecls`), the latest first: those naming a
+    /// declaration of a build module the module sees, and those the dependencies' (`imported`) do not hold, whichever module declares the
     /// elaborator (a `local` attribute of the module's naming a dependency's, as `suppress_compilation` adds). They come
     /// after every dependency's.
     fn build_entries(&mut self, which: Table, kind: NameKey, imported: &[Entry]) -> Vec<u32> {
@@ -1774,7 +1774,12 @@ impl<C: Core> Meta<C> {
         let mut fs = Vec::new();
         for i in 0..unsafe { array_size(decls) } {
             let d = unsafe { array_get(decls, i) };
-            let build = env::is_build_constant(rt, d);
+            // A build module's declaration the module does not see is not its: whether the build's process holds it
+            // depends on which modules it restored before (the zygote's, for the module it forks).
+            let build = env::is_build_constant(rt, d) && {
+                let c = syntax::native_name(&mut rt.host, d);
+                rt.elab().m.sees_name_in_view(c)
+            };
             let f = rt.fun_id(d);
             if build || !imported.iter().any(|e| e.0 == f) {
                 fs.push(f);

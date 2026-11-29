@@ -493,8 +493,8 @@ IDLE_STOP=$R/idle-stop.txt
 # stop_idle: stop each pool VM, each VM of $IDLE_STOP and each worker's own VM (worker_vms) that is idle, and record it
 # in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
 # its own with vm-wake ID before working on it over ssh). Idle means no lease held for 10 minutes on a pool VM, which a
-# lease resumes within minutes, and 30 on the validation's VMs, whose resume would delay the next main head's results,
-# and on the others, whose workers also work on them over ssh (no slot locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
+# lease resumes within minutes, 30 on the validation's VMs, whose resume would delay the next main head's results, 45 on
+# the CI's (role gate), whose resume of 7 to 12 minutes would take a third of its 30 (landings come in bursts), and on the others, whose workers also work on them over ssh (no slot locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
 # session, job, systemd-run unit or build process running, a 5-minute load of at most 1), checked over ssh (at most
 # every 10 minutes per VM, $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
 # file with two hard links, /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
@@ -504,8 +504,11 @@ stop_idle() {
   for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; cat "$IDLE_STOP"; worker_vms; } | awk '!seen[$0]++'); do
     [ ! -e "$R/stopped/$id" ] || continue
     last=$(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1} END {print t + 0}')
-    quiet=1800
-    ! awk -v id="$id" '$1 == id && $2 != "validate" {f = 1} END {exit !f}' "$R/pool.tsv" || quiet=600
+    case $(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv") in
+      '' | validate) quiet=1800 ;;
+      gate) quiet=2700 ;;
+      *) quiet=600 ;;
+    esac
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
     [ -z "$(find "$R/idle-check/$id" -mmin -10 2>/dev/null)" ] || continue
     fds=()
@@ -557,7 +560,8 @@ busy_sample() {
   wait
 }
 
-# vm_resume ID: resume VM ID, stopped while idle, and wait (20 minutes at most) until it runs with its disk local. When
+# vm_resume ID: resume VM ID, stopped while idle, and wait (20 minutes at most) until it runs with its disk local and
+# restored (no lazily restored mount still live, which vm_up's seed check would refuse). When
 # the restored disk lost hard links (/home/agent/.link-probe has one link), it drops the VM's Lake artifact cache
 # (rk-lake), whose hard links into the builds a restore without them would turn into stale copies. Its resume line in
 # leases.log gives the VM 30 minutes before stop_idle may stop it again.
@@ -567,7 +571,8 @@ vm_resume() {
   bo resume "$id" --ttl 2592000 > /dev/null 2>&1 || true
   for i in $(seq 60); do
     case $(vm_state "$id") in ready|idle|running)
-      if vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" 'stat -f -c %T /home/agent' 2>/dev/null)" = ext2/ext3 ]; then
+      if vm_ssh_config "$id" > /dev/null 2>&1 && [ "$(vm_ssh_for 30 "$id" "stat -f -c %T /home/agent
+          findmnt -rn -o TARGET,SOURCE | awk '\$2 ~ /^ascii-lazyfs/ && \$1 !~ /^\\/var\\/lib\\/ascii-lazy\\/retired\\// {print \"restoring\"; exit}'" 2>/dev/null)" = ext2/ext3 ]; then
         status=0
         vm_ssh_for 600 "$id" 'p=/home/agent/.link-probe; [ ! -e $p ] || [ "$(stat -c %h $p)" = 2 ] && exit 0
           rm -rf /home/agent/rk-lake/artifacts /home/agent/rk-lake/outputs; exit 3' || status=$?

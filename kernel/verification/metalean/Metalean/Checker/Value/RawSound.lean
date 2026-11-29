@@ -925,13 +925,17 @@ theorem checkIndCtorsPost_sound {ζ : Sigs} {E : Env ζ} {stTypes st' : RawState
         | _ => rw [hget] at h; simp at h
 
 theorem checkIndRecRulesPost_sound {ζ : Sigs} {E : Env ζ} {st' : RawState}
-    {pos : Nat} {kI : KInductive} {expectedNl : Nat} {sNat : Sum Nat Nat}
+    {pos : Nat} {kI : KInductive} {expectedNl : Nat} {outerTys : Array KExpr}
+    {outerRes : Array KExpr} {sNat : Sum Nat Nat}
     {fls : Array FLevel} {fl : FLevel} {metaOrders : Array (Array (Array Nat))}
     {krTerm : KExpr} {recLps : List Name} {expectedCtors : Array (Name × Nat)}
-    {c₀ : Nat} {rules : List Export.RecursorRule}
+    {c₀ : Nat} {stStore : Store} {rules : List Export.RecursorRule}
     (hE : EnvWF E) (hkE : KEnv.Denotes st'.kE E) (hka : st'.ka.Valid E)
-    (h : checkIndRecRulesPost st' pos kI expectedNl sNat fls fl metaOrders krTerm
-      recLps expectedCtors c₀ rules = .ok ()) :
+    (houter : buildPermRecrOuterTys st'.kE st'.ctorOrders kI expectedNl pos sNat fls fl metaOrders =
+      .ok (outerTys, outerRes))
+    (hsStore : StoreInv E expectedNl stStore)
+    (h : checkIndRecRulesPost st' kI expectedNl outerTys sNat fls metaOrders krTerm
+      recLps expectedCtors c₀ stStore rules = .ok ()) :
     c₀ + rules.length = expectedCtors.size ∧
     ∀ (i : Nat) (rule : Export.RecursorRule), rules[i]? = some rule →
       ∃ expCtor expNfields,
@@ -947,7 +951,7 @@ theorem checkIndRecRulesPost_sound {ζ : Sigs} {E : Env ζ} {st' : RawState}
           E[.nil] ⊢ e₁' : ty' ∧
           E[.nil] ⊢ e₂' : ty' ∧
           E[.nil] ⊢ e₁' ≡ e₂' : ty' := by
-  induction rules generalizing c₀ with
+  induction rules generalizing c₀ stStore with
   | nil =>
     unfold checkIndRecRulesPost at h
     simp only [Pure.pure, Except.pure, throw_eq_error] at h
@@ -970,27 +974,35 @@ theorem checkIndRecRulesPost_sound {ζ : Sigs} {E : Env ζ} {st' : RawState}
       | error _ => rw [htr] at h; cases h
       | «ok» krhs =>
         rw [htr] at h; dsimp only at h
-        cases hbd : buildExpectedRecRuleRhs st' pos kI expectedNl sNat c₀ fls fl metaOrders
+        cases hbd : buildExpectedRecRuleRhsWithOuter st' kI outerTys sNat c₀ fls metaOrders
             krTerm recLps expCtor with
         | error _ => rw [hbd] at h; cases h
         | «ok» expRhs =>
           rw [hbd] at h; dsimp only at h
-          cases hck : checkKTermEq st'.fuel st'.kE st'.ka expectedNl krhs expRhs with
-          | false => simp [hck] at h
-          | true =>
-            simp only [hck, ↓reduceIte] at h
-            obtain ⟨hlen, hrest⟩ := ih h
-            refine ⟨by simp only [List.length_cons]; omega, fun i r0 hi => ?_⟩
-            cases i with
-            | zero =>
-              simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
-              subst hi
-              obtain ⟨e₁', e₂', ty', hd1, hd2, ht1, ht2, heq⟩ := checkKTermEq_sound hE hkE hka hck
-              exact ⟨expCtor, expNfields, by simpa using hexp, beq_iff_eq.mp hcn, beq_iff_eq.mp hnf,
-                krhs, expRhs, e₁', e₂', ty', htr, by simpa using hbd, hd1, hd2, ht1, ht2, heq⟩
-            | succ i =>
-              simp only [List.getElem?_cons_succ] at hi
-              simpa [Nat.add_assoc, Nat.add_comm 1 i] using hrest i r0 hi
+          cases hck : checkKTermEqStore st'.fuel st'.kE st'.ka expectedNl krhs expRhs stStore with
+          | mk eqOk stStore' =>
+            rw [hck] at h; dsimp only at h
+            cases eqOk with
+            | false => simp at h
+            | true =>
+              simp only [↓reduceIte] at h
+              obtain ⟨hsStore', e₁', e₂', ty', hd1, hd2, ht1, ht2, heq⟩ :=
+                checkKTermEqStore_sound hE hkE hka hsStore hck
+              obtain ⟨hlen, hrest⟩ := ih hsStore' h
+              refine ⟨by simp only [List.length_cons]; omega, fun i r0 hi => ?_⟩
+              cases i with
+              | zero =>
+                simp only [List.getElem?_cons_zero, Option.some.injEq] at hi
+                subst hi
+                have hbdFull : buildExpectedRecRuleRhs st' pos kI expectedNl sNat c₀ fls fl metaOrders
+                    krTerm recLps expCtor = .ok expRhs := by
+                  unfold buildExpectedRecRuleRhs
+                  simp only [Bind.bind, Except.bind, houter, hbd]
+                exact ⟨expCtor, expNfields, by simpa using hexp, beq_iff_eq.mp hcn, beq_iff_eq.mp hnf,
+                  krhs, expRhs, e₁', e₂', ty', htr, by simpa using hbdFull, hd1, hd2, ht1, ht2, heq⟩
+              | succ i =>
+                simp only [List.getElem?_cons_succ] at hi
+                simpa [Nat.add_assoc, Nat.add_comm 1 i] using hrest i r0 hi
 
 theorem checkIndRecsPost_sound {ζ : Sigs} {E : Env ζ} {stTypesCtors st' : RawState}
     {pos : Nat} {kI : KInductive} {types : List Export.InductiveType} {recs : List Export.Recursor}
@@ -1088,28 +1100,34 @@ theorem checkIndRecsPost_sound {ζ : Sigs} {E : Env ζ} {stTypesCtors st' : RawS
                           simp only [hck, ↓reduceIte] at h
                           split at h
                           · cases h
-                          · rename_i _ hrules
-                            intro r0 hmem
-                            cases hmem with
-                            | head =>
-                              obtain ⟨e', ty', u, hde, hdt, hts, het⟩ := checkKTermType_sound hE hkE hka hck
-                              have ⟨_, hrulesSound⟩ := checkIndRecRulesPost_sound hE hkE hka hrules
-                              refine ⟨hu, beq_iff_eq.mp hnl, beq_iff_eq.mp hall, hnp, hnm, hnmin, hk,
-                                sNat, metaOrders, hget, krty, krTerm, e', ty', u, htr1, htr2, hde, hdt, hts, het, ?_⟩
-                              intro i rule hri
-                              obtain ⟨expCtor, _, _, hctorEq, _, krhs, expRhs, e₁', e₂', rty', htrR, hbdR, hd1, hd2, ht1, ht2, heq⟩ :=
-                                hrulesSound i rule hri
-                              rw [← hctorEq] at hbdR
-                              have hflsEq : (if kI.largeElim = true then (FLevel.param 0, Array.ofFn fun i : Fin kI.nlevels => FLevel.param (i.val + 1))
-                                  else (FLevel.zero, FLevel.params kI.nlevels)).2 =
-                                  (if kI.largeElim = true then Array.ofFn fun j : Fin kI.nlevels => FLevel.param (j.val + 1)
-                                   else FLevel.params kI.nlevels) := by cases kI.largeElim <;> rfl
-                              have hflEq : (if kI.largeElim = true then (FLevel.param 0, Array.ofFn fun i : Fin kI.nlevels => FLevel.param (i.val + 1))
-                                  else (FLevel.zero, FLevel.params kI.nlevels)).1 =
-                                  (if kI.largeElim = true then FLevel.param 0 else FLevel.zero) := by cases kI.largeElim <;> rfl
-                              rw [hflsEq, hflEq] at hbdR
-                              exact ⟨krhs, expRhs, e₁', e₂', rty', htrR, by simpa using hbdR, hd1, hd2, ht1, ht2, heq⟩
-                            | tail _ hmem' => exact ih h r0 hmem'
+                          · rename_i outerPair houter
+                            rcases outerPair with ⟨outerTys, outerRes⟩
+                            dsimp only at h
+                            split at h
+                            · cases h
+                            · rename_i _ hrules
+                              intro r0 hmem
+                              cases hmem with
+                              | head =>
+                                obtain ⟨e', ty', u, hde, hdt, hts, het⟩ := checkKTermType_sound hE hkE hka hck
+                                have ⟨_, hrulesSound⟩ := checkIndRecRulesPost_sound hE hkE hka houter
+                                  (StoreInv.empty E _) hrules
+                                refine ⟨hu, beq_iff_eq.mp hnl, beq_iff_eq.mp hall, hnp, hnm, hnmin, hk,
+                                  sNat, metaOrders, hget, krty, krTerm, e', ty', u, htr1, htr2, hde, hdt, hts, het, ?_⟩
+                                intro i rule hri
+                                obtain ⟨expCtor, _, _, hctorEq, _, krhs, expRhs, e₁', e₂', rty', htrR, hbdR, hd1, hd2, ht1, ht2, heq⟩ :=
+                                  hrulesSound i rule hri
+                                rw [← hctorEq] at hbdR
+                                have hflsEq : (if kI.largeElim = true then (FLevel.param 0, Array.ofFn fun i : Fin kI.nlevels => FLevel.param (i.val + 1))
+                                    else (FLevel.zero, FLevel.params kI.nlevels)).2 =
+                                    (if kI.largeElim = true then Array.ofFn fun j : Fin kI.nlevels => FLevel.param (j.val + 1)
+                                     else FLevel.params kI.nlevels) := by cases kI.largeElim <;> rfl
+                                have hflEq : (if kI.largeElim = true then (FLevel.param 0, Array.ofFn fun i : Fin kI.nlevels => FLevel.param (i.val + 1))
+                                    else (FLevel.zero, FLevel.params kI.nlevels)).1 =
+                                    (if kI.largeElim = true then FLevel.param 0 else FLevel.zero) := by cases kI.largeElim <;> rfl
+                                rw [hflsEq, hflEq] at hbdR
+                                exact ⟨krhs, expRhs, e₁', e₂', rty', htrR, by simpa using hbdR, hd1, hd2, ht1, ht2, heq⟩
+                              | tail _ hmem' => exact ih h r0 hmem'
               | _ => rw [hget] at h; simp at h
 
 /-! ### Part 5: Declaration Certification, Monotonicity, and End-to-End Stream Soundness -/
