@@ -2757,10 +2757,11 @@ fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, root: O) -> 
         .map_err(|e| format!("meta layer: compacting the module's entries: {e}"))
 }
 
-/// Map the entries region of `artifact`, the artifact of `module`: the region and its content hash.
-fn map_entries(module: &str, artifact: &crate::artifact::Artifact) -> Result<(lean_rt::region::Region, [u8; 32]), String> {
-    let (offset, len, hash) = artifact.place(crate::artifact::Section::Entries)?;
-    let region = lean_rt::region::map_section(&artifact.path, &artifact.file, offset, len, &hash)
+/// Map the entries region of the artifact of `module` at `path`, open as `file`, with the directory `directory`: the
+/// region and its content hash.
+fn map_entries(module: &str, path: &std::path::Path, file: &std::fs::File, directory: &crate::artifact::Directory) -> Result<(lean_rt::region::Region, [u8; 32]), String> {
+    let (offset, len, hash) = directory.place(crate::artifact::Section::Entries).map_err(|e| format!("{module}: {e}"))?;
+    let region = lean_rt::region::map_section(path, file, offset, len, &hash)
         .map_err(|e| format!("{module}: mapping its entries: {e}"))?;
     Ok((region, hash))
 }
@@ -2770,7 +2771,7 @@ fn map_entries(module: &str, artifact: &crate::artifact::Artifact) -> Result<(le
 /// region holds no mutable cells.
 pub(crate) fn install_module_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()); };
-    let (region, content) = map_entries(module, artifact)?;
+    let (region, content) = map_entries(module, &artifact.path, &artifact.file, artifact.directory())?;
     let immutable = !lean_rt::region::holds_mutable_cells(&region);
     env::install_module_entries(&mut meta.rt, module, region, content, immutable);
     Ok(())
@@ -3026,7 +3027,7 @@ pub(crate) fn run_main<C: Core>(e: &mut Elab<C>, args: &[String], app_path: &str
 /// Install the entries of a stand-in this process just installed, from its artifact.
 pub(crate) fn install_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str, artifact: &crate::artifact::Artifact) -> Result<(), String> {
     let mut meta = Meta::enter(e).ok_or("a file build without the meta layer")?;
-    let (region, _) = map_entries(module, artifact)?;
+    let (region, _) = map_entries(module, &artifact.path, &artifact.file, artifact.directory())?;
     env::add_stand_in_entries(&mut meta.rt, module, region.root);
     Ok(())
 }
@@ -3096,8 +3097,8 @@ fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
         (None, None) if complete => panic!("{module}: no artifact in the toolchain or the dependency set"),
         (None, None) => return None,
     };
-    let artifact = crate::artifact::Artifact::remap(&d.path, &d.hash, &d.header, &d.directory).unwrap_or_else(|e| panic!("{module}: {e}"));
-    let (region, _) = map_entries(module, &artifact).unwrap_or_else(|e| panic!("{e}"));
+    let file = std::fs::File::open(&d.path).unwrap_or_else(|e| panic!("{module}: {}: {e}", d.path.display()));
+    let (region, _) = map_entries(module, &d.path, &file, &d.directory).unwrap_or_else(|e| panic!("{e}"));
     let arr = lean_rt::prims::array::mk_array;
     let imports: Vec<O> = d.header.direct.iter().map(|i| env::import_obj(lean_rt::images::mk_name(&i.module), i.all, i.public, i.meta)).collect();
     let imports = arr(&imports);
