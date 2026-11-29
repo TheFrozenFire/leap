@@ -200,10 +200,9 @@ impl Workspace {
         let base = base.unwrap_or_else(|| self.base.clone());
         let out = self.state.join("build");
         self.run(plan, &base, &out, modules, &plan.modules.iter().collect::<Vec<_>>());
-        let base_set = crate::build::deps::DependencySet::load(&base);
+        let base_set = load_set(&base);
         let made = self.with_earlier(&base_set, &out, built_modules(&out));
-        if self.set().exists() { std::fs::remove_dir_all(self.set()).expect("remove the workspace's earlier set"); }
-        crate::build::deps::DependencySet::write(&self.set(), &base_set, &out.join("artifacts"), &made, &base.join("head.jsonl"));
+        crate::build::deps::DependencySet::update(&self.set(), &base_set, &out.join("artifacts"), &made, &base.join("head.jsonl"));
         builds.push(out);
         builds
     }
@@ -214,7 +213,7 @@ impl Workspace {
     /// build process; otherwise the build takes the requested `modules` still missing from the set.
     fn run(&self, plan: &Plan, base: &Path, out: &Path, modules: &[String], wanted: &[&crate::build::plan::Module]) {
         if out.exists() { std::fs::remove_dir_all(out).expect("remove the earlier build"); }
-        let base_set = crate::build::deps::DependencySet::load(base);
+        let base_set = load_set(base);
         let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
         let unbuilt: Vec<_> = wanted.iter().copied().filter(|m| !present.contains(m.name.as_str())).collect();
         let cache = crate::build::user_cache::UserCache::open();
@@ -270,7 +269,7 @@ impl Workspace {
     fn dependency_set(&self, plan: &Plan) -> Option<PathBuf> {
         let dependencies: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
         if dependencies.is_empty() { return None; }
-        let base = crate::build::deps::DependencySet::load(&self.base);
+        let base = load_set(&self.base);
         let cache = crate::build::user_cache::UserCache::open();
         let modules: Vec<(String, crate::artifact::Hash)> = cached_artifacts(&cache, &base, &dependencies, &plan.settings())?
             .into_iter().map(|(m, entry)| (m, entry.artifact)).collect();
@@ -294,7 +293,7 @@ impl Workspace {
     fn launcher(&self, exe: &crate::build::plan::Exe) {
         let modules = std::fs::read_to_string(self.set().join("modules.txt"))
             .unwrap_or_else(|e| fail(&format!("{}: {e}", self.set().join("modules.txt").display())));
-        let toolchain = crate::build::deps::DependencySet::load(&self.base);
+        let toolchain = load_set(&self.base);
         let runtime = std::env::current_exe().expect("this executable").display().to_string();
         crate::launch::write_executable(&self.dir.join(&exe.file), &crate::launch::Payload {
             runtime, toolchain: crate::artifact::hex(&toolchain.key()), root: exe.root.clone(), modules });
@@ -427,6 +426,17 @@ fn cached_build(cache: &crate::build::user_cache::UserCache, out: &Path, hits: &
 /// The source of `LakeOptions`, the resolver of Lake workspaces (elab/lean-meta/LakeOptions.lean).
 const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 
+/// The dependency set in `dir`, loaded once by this command: the sets a command reads other than the workspace's own
+/// (`.lake/leap/set`, which its build replaces), the toolchain's and those of `~/.cache/leap/sets`, are written once
+/// and never rewritten.
+fn load_set(dir: &Path) -> std::rc::Rc<crate::build::deps::DependencySet> {
+    thread_local! {
+        static LOADED: std::cell::RefCell<rustc_hash::FxHashMap<PathBuf, std::rc::Rc<crate::build::deps::DependencySet>>> = Default::default();
+    }
+    LOADED.with_borrow_mut(|loaded| loaded.entry(dir.to_path_buf())
+        .or_insert_with(|| std::rc::Rc::new(crate::build::deps::DependencySet::load(dir))).clone())
+}
+
 /// The set of the resolver: the base set `base` and leap's build of `LakeOptions` over it ([`program_set`], the build with
 /// the environment variables `env`).
 fn resolver(base: &Path, env: &[(&str, String)]) -> PathBuf {
@@ -482,7 +492,7 @@ pub fn meta_export(args: &[String]) -> i32 {
 /// environment variables `env` and no stock file (`LEAP_LEAN_PATH`): made once per base set and source, in
 /// `~/.cache/leap/KIND/KEY`.
 fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str, String)]) -> PathBuf {
-    let base_set = crate::build::deps::DependencySet::load(base);
+    let base_set = load_set(base);
     let mut key = blake3::Hasher::new();
     key.update(&base_set.key());
     key.update(source.as_bytes());
