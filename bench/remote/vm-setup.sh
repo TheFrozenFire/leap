@@ -65,13 +65,16 @@ mkdir -p $H/.local/remote-bin $H/code/leap-scratch
 # ~/.cache, so it lives in $H/rk-lake.
 mkdir -p $H/.cache $H/rk-lake
 ln -sfn $H/rk-lake $H/.cache/rk-lake
-# leap-elab's own cache (native libraries and objects, the interpreter's prepared code: ~/.cache/leap) lives in
-# $H/leap-cache for the same reason; a directory a run made in its place moves over.
-mkdir -p $H/leap-cache
-if [ -d $H/.cache/leap ] && [ ! -L $H/.cache/leap ]; then
-  cp -a $H/.cache/leap/. $H/leap-cache/ && rm -rf $H/.cache/leap
+# leap-elab's own cache (~/.cache/leap: native objects, the interpreter's prepared code, the startup caches, the
+# projects' dependency snapshots and kernel images) is the VM's and is made again when missing. It stays in ~/.cache,
+# which the VM's snapshots leave out, so that their capture, which reads the files written since the last one, never
+# reads what one build wrote while another is measured: the pages it read would be charged to it, not to the build.
+# Nothing of it lives outside ~/.cache: a link to a directory elsewhere, with the projects' caches of the binaries that
+# kept them in ~/code/leap-scratch/build-cache, goes while no other job runs (one may be reading them).
+if [ -L $H/.cache/leap ] && [ "${BUSY:-0}" != 1 ]; then
+  rm -rf "$(readlink -f $H/.cache/leap)" $H/.cache/leap $H/code/leap-scratch/build-cache
 fi
-ln -sfn $H/leap-cache $H/.cache/leap
+mkdir -p $H/.cache/leap
 cat > $H/.local/remote-bin/systemd-run <<'SH'
 #!/usr/bin/env bash
 # The host's leap.slice wrapper (systemd-run [OPTIONS] CMD...): on a VM, run CMD directly.
@@ -145,14 +148,14 @@ PY
   find $s -name '*.kernelbase' -type f -delete 2>/dev/null || true
   find $s -name '*.kernelbase-*' -type f -printf '%T@ %p\n' 2>/dev/null | sort -rn |
     awk -v old=$(( $(date +%s) - 86400 )) '{p = $2; sub(/\.kernelbase-[^\/]*$/, "", p); if (seen[p]++ && $1 < old) print $2}' | xargs -r rm -f
-  find $s/build-cache -mindepth 2 -maxdepth 2 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null || true
+  find $H/.cache/leap/projects -mindepth 2 -maxdepth 2 -type d -mtime +2 -exec rm -rf {} + 2>/dev/null || true
 ) || true
 # Disk: a job needs room (FLOOR, lib.sh's lease_min_gb: a validation lane's builds and parts take about 25 GB, a
 # shared VM's slot less). Below 45 GB free, what is made again when missing goes, least recently used first, until
 # 45 GB are free (a large VM's shared data, toolchains and system leave about 50); what was used in the last six hours
 # goes only while below FLOOR. On a kernel VM first Lake's cache artifacts outside the host's
 # working set (rk-lake/.keep, from rk-keep.py, and the kernel worktrees' builds). The candidates: kernel base files (the
-# gate rebuilds a missing one), leap-elab's cache files (leap-cache; its native objects last, since everything else in
+# gate rebuilds a missing one), leap-elab's cache files (~/.cache/leap; its native objects last, since everything else in
 # it is made from them in seconds, and their compilation takes minutes), the build directories of the clone's
 # worktrees (cargo's target directories and Lake's builds outside .lake/packages; the checkouts stay),
 # ~/code/leap-scratch's entries outside the shared data (job outputs, which remote-run copied back to the host, and
@@ -163,7 +166,7 @@ free_gb() { df -BG --output=avail $H | tail -1 | tr -dc 0-9; }
 # keeps its mapping, a miss makes it again). Later formats' publishers remove their own stale indexes.
 magic=$(mktemp)
 printf LEXIDX02 > $magic
-find $H/leap-cache/term-index -maxdepth 1 -type f -mmin +20 -exec cmp -s -n 8 {} $magic \; -delete 2> /dev/null || true
+find $H/.cache/leap/term-index -maxdepth 1 -type f -mmin +20 -exec cmp -s -n 8 {} $magic \; -delete 2> /dev/null || true
 rm -f $magic
 # Not while another slot's job runs: its build reads cache artifacts nothing pins yet.
 if [ "$(free_gb)" -lt 45 ] && [ -d $H/rk-lake/artifacts ] && [ "${BUSY:-0}" != 1 ]; then
@@ -214,7 +217,9 @@ def add(p):
     cands.append((max(st.st_atime, st.st_mtime), p))
 
 
-for root, dirs, files in os.walk(f'{H}/leap-cache'):
+PROJECTS = f'{H}/.cache/leap/projects'  # dependency snapshots and kernel images, one entry per project and inputs
+for root, dirs, files in os.walk(f'{H}/.cache/leap'):
+    dirs[:] = [d for d in dirs if os.path.join(root, d) != PROJECTS]
     for f in files:
         add(os.path.join(root, f))
 for root, dirs, files in os.walk(S):
@@ -245,7 +250,9 @@ for wt in [l[len('worktree '):] for l in out.splitlines() if l.startswith('workt
             dirs[:] = [d for d in dirs if d != '.git']
 # The kernel data (KERNEL_DATA and the kernel gate's exports, a kernel VM's seed) is not shared data and stays too.
 protect = set(os.environ['SHARED_ROOTS'].split()) | {'heavy-run', 'kernel-data'}
-CACHES = ('build-cache', 'env-cache')  # dependency snapshots, one entry per project and inputs
+CACHES = ('env-cache',)  # the verification board's environment snapshots, one entry per key
+if os.path.isdir(PROJECTS):
+    cands.extend((newest(f'{PROJECTS}/{e}'), f'{PROJECTS}/{e}') for e in os.listdir(PROJECTS))
 for n in os.listdir(S):
     p = f'{S}/{n}'
     if n in CACHES and os.path.isdir(p):
@@ -302,13 +309,13 @@ for pid in filter(str.isdigit, os.listdir('/proc')):
         open_files.update(l.split(None, 5)[5].strip() for l in open(f'/proc/{pid}/maps') if len(l.split(None, 5)) == 6)
     except OSError:
         pass
-OBJECTS, WORK = f'{H}/leap-cache/native/objects/', f'{H}/leap-cache/native/work/'
+OBJECTS, WORK = f'{H}/.cache/leap/native/objects/', f'{H}/.cache/leap/native/work/'
 
 
 def tier(p):
-    if '.kernelbase' in p or p.startswith(OBJECTS) or any(p.startswith(f'{S}/{c}/') for c in CACHES):
+    if '.kernelbase' in p or p.startswith(OBJECTS) or p.startswith(PROJECTS + '/') or any(p.startswith(f'{S}/{c}/') for c in CACHES):
         return 2
-    if p.startswith(f'{H}/leap-cache/') and not p.startswith(WORK):
+    if p.startswith(f'{H}/.cache/leap/') and not p.startswith(WORK):
         return 1
     return 0
 
