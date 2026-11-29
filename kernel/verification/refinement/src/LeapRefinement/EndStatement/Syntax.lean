@@ -352,6 +352,167 @@ def recrHeadSpecWithPerm {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.
       (.var (IndSig.RecrBinder.major (s := s)).resolve)
     ret := ι.recrBody s }
 
+/-- Fixed domain of reserved structural spellings consulted by `BindingTable.support`
+(`ideas/kernel-end-statement.md` §2.1 line 199): the 14 `Known` slots, the remaining
+reserved-signature/quotient prerequisites, the 4 binder gadgets, and the pinned native reference
+operations. Independent of which names are installed. -/
+def fixedSpellings : List Lean.Name :=
+  -- 14 Known slots (`nbe.rs:754-769`):
+  [ `Nat, `Nat.zero, `Nat.succ,
+    `String, `String.ofList,
+    `Char, `Char.ofNat,
+    `List, `List.nil, `List.cons,
+    `Bool.true, `Bool.false,
+    `eagerReduce, `And,
+  -- Remaining reserved-signature / quotient prerequisites (`builtins.rs:296-298`):
+    `False, `True, `True.intro,
+    `Eq, `Eq.refl, `Bool,
+    `Nonempty, `Nonempty.intro,
+    `Iff, `Iff.intro,
+    `propext, `Classical.choice,
+    `Quot, `Quot.mk, `Quot.lift, `Quot.ind, `Quot.sound,
+    `Lean.trustCompiler,
+  -- 4 binder annotation gadgets (`ideas/inductive-admission.md` §2):
+    `outParam, `semiOutParam, `optParam, `autoParam,
+  -- Pinned native Nat reference operations (`native.rs`):
+    `Nat.add, `Nat.sub, `Nat.mul, `Nat.pow,
+    `Nat.div, `Nat.mod, `Nat.gcd,
+    `Nat.beq, `Nat.ble,
+    `Nat.land, `Nat.lor, `Nat.xor,
+    `Nat.shiftLeft, `Nat.shiftRight,
+    `Nat.pred, `Nat.bitwise ]
+
+/-- Public-order symbolic redex context `P, M, m, f` for recursor rule `(t, c)` (§3.2). -/
+def publicRuleRedexCtx {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
+    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
+    Ctx ζ ℓ 0 (ι.casesEnd + ι.allCtorArity t c) :=
+  let ps : Fin ι.nparams → Expr ζ ℓ ι.casesEnd :=
+    fun p => .var (p.castLE (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega))
+  let pubFields : Ctx ζ ℓ ι.casesEnd (ι.casesEnd + ι.allCtorArity t c) :=
+    Ctx.substN ps (ι.allCtorArity t c) ((d.srcFields t c){ls})
+  (E.get η).block.params{ls} ++
+    E.primaryMotiveBinders η ls l ++
+    E.auxMotiveBinders η ls l ++
+    publicPrimaryCaseBinders E η ls d ++
+    publicAuxCaseBinders E η ls d ++
+    pubFields
+
+/-- Return type `M_t resultIndices (ctor P f)` of the symbolic redex for rule `(t, c)` in
+`publicRuleRedexCtx` (§3.2). -/
+def publicRuleRedexRet {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
+    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
+    Expr ζ ℓ (ι.casesEnd + ι.allCtorArity t c) :=
+  let arity := ι.allCtorArity t c
+  let p := d.ctorPerm t c
+  let ps' : Fin ι.nparams → Expr ζ ℓ (ι.casesEnd + arity) :=
+    fun q => .var ⟨q.val, by have := q.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
+  let mVar : Expr ζ ℓ (ι.casesEnd + arity) :=
+    match t with
+    | .inl s => .var ⟨ι.nparams + s.val, by have := s.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
+    | .inr a => .var ⟨ι.nparams + ι.nsorts + a.val, by have := a.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
+  let fds : Fin (ι.allCtorNfields t c) → Expr ζ ℓ (ι.casesEnd + arity) := fun f =>
+    .var ⟨ι.casesEnd + (p.toLean ⟨f.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).val,
+      by have := (p.toLean ⟨f.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).isLt; omega⟩
+  let recFds : Fin (ι.allCtorNrecFields t c) → Expr ζ ℓ (ι.casesEnd + arity) := fun r =>
+    .var ⟨ι.casesEnd + (p.toLean ⟨ι.allCtorNfields t c + r.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).val,
+      by have := (p.toLean ⟨ι.allCtorNfields t c + r.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).isLt; omega⟩
+  let is := fun i => E.allTargetIndex η ls ps' t c fds i
+  let ctorApp :=
+    match t, c, fds, recFds with
+    | .inl s₀, c, fds, recFds => .ctor η s₀ c ls ps' fds recFds
+    | .inr a, c, fds, recFds =>
+      let I := (E.get η).block
+      let aux := I.auxSorts a
+      let h := aux.ctorArity_eq c
+      .ctor aux.head aux.sort (c.cast aux.nctors_eq.symm)
+        (I.auxLevels a ls) (I.auxParams η a ls ps')
+        (fun f => fds (f.cast h.1)) (fun r => recFds (r.cast h.2))
+  (mVar.apps is).app ctorApp
+
+/-- Closed symbolic redex Π-type `Π P M m f, M_t resultIndices (ctor P f)` of recursor rule
+`(t, c)` in public order (§3.2). -/
+def publicRuleRedexPiType {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
+    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) : Expr ζ ℓ 0 :=
+  (publicRuleRedexCtx E η ls l d t c).pi (publicRuleRedexRet E η ls d t c)
+
+/-- Saturated recursor redex `r_t P M m resultIndices (ctor P f)` in `publicRuleRedexCtx` (§3.2). -/
+def publicRuleSaturatedRedex {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
+    (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
+    Expr ζ ℓ (ι.casesEnd + ι.allCtorArity t c) :=
+  let arity := ι.allCtorArity t c
+  let p := d.ctorPerm t c
+  let ps' : Fin ι.nparams → Expr ζ ℓ (ι.casesEnd + arity) :=
+    fun q => .var ⟨q.val, by have := q.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
+  let fds : Fin (ι.allCtorNfields t c) → Expr ζ ℓ (ι.casesEnd + arity) := fun f =>
+    .var ⟨ι.casesEnd + (p.toLean ⟨f.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).val,
+      by have := (p.toLean ⟨f.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).isLt; omega⟩
+  let recFds : Fin (ι.allCtorNrecFields t c) → Expr ζ ℓ (ι.casesEnd + arity) := fun r =>
+    .var ⟨ι.casesEnd + (p.toLean ⟨ι.allCtorNfields t c + r.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).val,
+      by have := (p.toLean ⟨ι.allCtorNfields t c + r.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).isLt; omega⟩
+  let is := fun i => E.allTargetIndex η ls ps' t c fds i
+  let ctorApp :=
+    match t, c, fds, recFds with
+    | .inl s₀, c, fds, recFds => .ctor η s₀ c ls ps' fds recFds
+    | .inr a, c, fds, recFds =>
+      let I := (E.get η).block
+      let aux := I.auxSorts a
+      let h := aux.ctorArity_eq c
+      .ctor aux.head aux.sort (c.cast aux.nctors_eq.symm)
+        (I.auxLevels a ls) (I.auxParams η a ls ps')
+        (fun f => fds (f.cast h.1)) (fun r => recFds (r.cast h.2))
+  let prefixVars : Fin ι.casesEnd → Expr ζ ℓ (ι.casesEnd + arity) :=
+    fun v => .var ⟨v.val, by omega⟩
+  (((recrHeadSpecWithPerm E η t ls l d).term.wkClosed.apps prefixVars).apps is).app ctorApp
+
+/-- Positional symbolic redex context `P, M, m, f_ord, f_rec` for `PositionalIndCorresp` (§3.2). -/
+def posRuleRedexCtx {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
+    (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
+    Ctx ζ ℓ 0 (ι.casesEnd + ι.allCtorArity t c) :=
+  let ps : Fin ι.nparams → Expr ζ ℓ ι.casesEnd :=
+    fun p => .var (p.castLE (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega))
+  let posFields : Ctx ζ ℓ ι.casesEnd (ι.casesEnd + ι.allCtorArity t c) :=
+    (E.allFieldTele η ls ps t c).castEnd (by dsimp [IndSig.allCtorArity]; omega)
+  (E.get η).block.params{ls} ++
+    E.primaryMotiveBinders η ls l ++
+    E.auxMotiveBinders η ls l ++
+    E.primaryCaseBinders η ls ++
+    E.auxCaseBinders η ls ++
+    posFields
+
+/-- Positional symbolic redex Π-type for `PositionalIndCorresp` (§3.2): always a `Pi`
+(`∀ P M m f, M_t resultIndices (ctor P f)`), excluding `Sort 0` and any non-function RHS. -/
+def posRuleRedexPiType {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
+    (t : ι.SortIdx) (c : Fin (ι.allNctors t)) : Expr ζ ℓ 0 :=
+  let arity := ι.allCtorArity t c
+  let ps' : Fin ι.nparams → Expr ζ ℓ (ι.casesEnd + arity) :=
+    fun q => .var ⟨q.val, by have := q.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
+  let mVar : Expr ζ ℓ (ι.casesEnd + arity) :=
+    match t with
+    | .inl s => .var ⟨ι.nparams + s.val, by have := s.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
+    | .inr a => .var ⟨ι.nparams + ι.nsorts + a.val, by have := a.isLt; dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
+  let fds : Fin (ι.allCtorNfields t c) → Expr ζ ℓ (ι.casesEnd + arity) := fun f =>
+    .var ⟨ι.casesEnd + f.val, by have := f.isLt; dsimp [arity, IndSig.allCtorArity]; omega⟩
+  let recFds : Fin (ι.allCtorNrecFields t c) → Expr ζ ℓ (ι.casesEnd + arity) := fun r =>
+    .var ⟨ι.casesEnd + ι.allCtorNfields t c + r.val, by have := r.isLt; dsimp [arity, IndSig.allCtorArity]; omega⟩
+  let is := fun i => E.allTargetIndex η ls ps' t c fds i
+  let ctorApp :=
+    match t, c, fds, recFds with
+    | .inl s₀, c, fds, recFds => .ctor η s₀ c ls ps' fds recFds
+    | .inr a, c, fds, recFds =>
+      let I := (E.get η).block
+      let aux := I.auxSorts a
+      let h := aux.ctorArity_eq c
+      .ctor aux.head aux.sort (c.cast aux.nctors_eq.symm)
+        (I.auxLevels a ls) (I.auxParams η a ls ps')
+        (fun f => fds (f.cast h.1)) (fun r => recFds (r.cast h.2))
+  (posRuleRedexCtx E η ls l t c).pi ((mVar.apps is).app ctorApp)
+
 /-- Denotation of a `RoleCoord` at universe arguments `us` (`ideas/kernel-end-statement.md` §2.3).
 Returns `none` on missing decoration or incorrect level arity. -/
 noncomputable def denoteCoord {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}

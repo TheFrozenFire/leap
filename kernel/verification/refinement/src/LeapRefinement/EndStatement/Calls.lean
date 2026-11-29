@@ -164,6 +164,73 @@ noncomputable def lookupDeclInMap (m : Kernel.storage.Map U32 (alloc.sync.Arc Ke
     (Kernel.core.borrow.Borrow.Blanket U32)
     m n
 
+/-- Total number of constructors across all primary families of an `InductiveBlock` (`C = Σ_s c_s`). -/
+def indTotalCtors (blk : Kernel.declaration.InductiveBlock) : Nat :=
+  blk.types.val.foldl (fun acc ty => acc + ty.constructors.val.length) 0
+
+/-- §3.2 public role ordinal of primary family `s` (`0 ≤ s < m`): `s`. -/
+def indFormerOrd (s : Nat) : Nat := s
+
+/-- §3.2 public role ordinal of constructor `c` of primary family `s`:
+`m + Σ_{j < s} c_j + c`. -/
+def indCtorOrd (blk : Kernel.declaration.InductiveBlock) (s c : Nat) : Nat :=
+  blk.types.val.length +
+    ((blk.types.val.take s).foldl (fun acc ty => acc + ty.constructors.val.length) 0) + c
+
+/-- §3.2 public role ordinal of primary recursor `T_s.rec`: `m + C + s`. -/
+def indRecrOrd (blk : Kernel.declaration.InductiveBlock) (s : Nat) : Nat :=
+  blk.types.val.length + indTotalCtors blk + s
+
+/-- §3.2 public role ordinal of auxiliary recursor `T_0.rec_(a+1)`: `m + C + m + a`. -/
+def indAuxRecrOrd (blk : Kernel.declaration.InductiveBlock) (a : Nat) : Nat :=
+  blk.types.val.length + indTotalCtors blk + blk.types.val.length + a
+
+/-- §3.2 canonical primary role key order for a submitted declaration:
+- for `.Inductive blk`: all primary formers `T_0, ..., T_{m-1}` followed by all constructors
+  `T_0.c_0, ..., T_{m-1}.c_{k-1}` (matching §3.2 ordinals `0..m-1` and `m..m+C-1`, distinct from
+  `Declaration::names` used for duplicate checks);
+- for all other declarations: the submitted member names in declaration order. -/
+def canonicalPrimaryRoleKeys : Kernel.declaration.Declaration → List U32
+  | .Axiom sig _ => [sig.«name»]
+  | .Definition sig _ _ _ => [sig.«name»]
+  | .Theorem sig _ => [sig.«name»]
+  | .Opaque sig _ _ => [sig.«name»]
+  | .Quotient sig _ => [sig.«name»]
+  | .Inductive blk =>
+    (blk.types.val.map fun ty => ty.signature.«name») ++
+    (blk.types.val.flatMap fun ty => ty.constructors.val.map fun ct => ct.signature.«name»)
+  | .MutualDefinitions defs _ =>
+    defs.val.map fun d => d.signature.«name»
+
+/-- Strictly increasing by raw `U32.val` (canonical order for diagnostic/unmatched keys, §1.3). -/
+def StrictlySortedU32 : List U32 → Prop
+  | [] => True
+  | [_] => True
+  | a :: b :: rest => a.val < b.val ∧ StrictlySortedU32 (b :: rest)
+
+/-- Canonical delta enumeration order (§1.3 & §3.2):
+never filters executions (any finite set of changed rows admits a unique canonical enumeration),
+while rejecting permuted host witnesses (`[(T.rec, _), (T.mk, _), (T, _)]`):
+1. Every present key from `canonicalPrimaryRoleKeys d` appears first, in the exact relative order
+   of `canonicalPrimaryRoleKeys d`.
+2. Next (for `.Inductive`), any present `Kind.Recursor` rows (ordered canonically by `recName` /
+   role ordinal in `exactFreshRows` and `GeneratedRecCorresp`).
+3. Finally, any remaining unmatched diagnostic keys appear in strictly increasing `U32.val` order. -/
+def CanonicalDeltaOrder (d : Kernel.declaration.Declaration)
+    (installed : List (U32 × Kernel.env.Decl)) : Prop :=
+  let primaryKeys := canonicalPrimaryRoleKeys d
+  let presentPrimary := primaryKeys.filter fun k => installed.any fun r => r.1 == k
+  ∃ (primaryRows recRows extraRows : List (U32 × Kernel.env.Decl)),
+    installed = primaryRows ++ recRows ++ extraRows ∧
+    primaryRows.map Prod.fst = presentPrimary ∧
+    (∀ r ∈ recRows,
+      r.1 ∉ primaryKeys ∧
+      match d, r.2.kind with
+      | .Inductive _, .Recursor _ _ _ _ _ _ _ => True
+      | _, _ => False) ∧
+    (∀ r ∈ extraRows, r.1 ∉ primaryKeys) ∧
+    StrictlySortedU32 (extraRows.map Prod.fst)
+
 /-- Physical declaration-map delta between `preMap` and `postMap`:
 every installed key is present with its exact new row in `postMap` and differed in `preMap`,
 every removed key is absent in `postMap` and was present in `preMap`, and every key where
@@ -257,6 +324,7 @@ def StepPinnedSlice (st : HostState) (ev : CallEvent) : Prop :=
       pre.inputs iid = some inp ∧
       Kernel.declaration.Input.declare inp d = Result.ok (ret, inp') ∧
       MapDeltaMatches inp.env.decls inp'.env.decls obs.installedDelta obs.removedKeys ∧
+      CanonicalDeltaOrder d obs.installedDelta ∧
       FrameUpdateInput pre post iid inp'
   | ⟨.flush iid, pre, ret, post, _⟩ =>
     ∃ inp inp',

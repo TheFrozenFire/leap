@@ -128,23 +128,28 @@ inductive QueryResultVal where
   | flag (value : Bool)
   deriving DecidableEq, Repr
 
+/-- Journalled entry for an installed key: `(key, occ, settled, decl)` where `settled = true`
+iff the occurrence belongs to settled history `H` and `false` iff it is still pending in `Q`,
+and `decl` is the exact installed `Kernel.env.Decl` row recorded at its creation delta (§1.3 & §4.1). -/
+structure InstalledEntry where
+  key : U32
+  occ : Occurrence
+  settled : Bool
+  decl : Kernel.env.Decl
+
 /-- Saved checkpoint frame recorded on a live input's transaction stack (§1.3).
 Carries the exact event index of the `checkpoint` call, the saved cut `H`, the value owner ID,
-the captured arenas, and the exact saved `(nameKey, Occurrence)` catalogue of `H`. -/
+the captured arenas, and the exact saved `InstalledEntry` catalogue of `H`. -/
 structure FrameState where
   eventIdx : Nat
   cut : HistoryCut
   tokenId : TokenId
   ownerId : Nat
   capturedArenas : CapturedArenas
-  capturedKeys : List (U32 × Occurrence)
-
-/-- Journalled entry for an installed key: `(nameKey, occurrence, settled)` where `settled = true`
-iff the occurrence belongs to settled history `H` and `false` iff it is still pending in `Q`. -/
-abbrev InstalledEntry := U32 × Occurrence × Bool
+  capturedEntries : List InstalledEntry
 
 /-- Per-input journal state tracking settled history `H`, pending queue `Q`, saved checkpoint
-frames, poison bit, captured arenas, and installed `(key, occurrence, settled)` entries (§1.3). -/
+frames, poison bit, captured arenas, and installed `InstalledEntry` rows (§1.3). -/
 structure InputJournal where
   iid : InputId
   H : HistoryCut
@@ -156,11 +161,7 @@ structure InputJournal where
 
 /-- Mark all currently pending entries in `installedKeys` as settled (used when `Q` promotes into `H`). -/
 def settleInstalledKeys (ks : List InstalledEntry) : List InstalledEntry :=
-  ks.map fun (k, o, _) => (k, o, true)
-
-/-- Strip settlement status to obtain `(nameKey, Occurrence)` pairs. -/
-def stripSettled (ks : List InstalledEntry) : List (U32 × Occurrence) :=
-  ks.map fun (k, o, _) => (k, o)
+  ks.map fun e => { e with settled := true }
 
 /-- Global M1–M3 journal state across all live inputs (§1.3). -/
 structure Journal where
@@ -217,16 +218,17 @@ def Journal.setInput (s : Journal) (iid : InputId) (ij : InputJournal) : Journal
   inputs := fun j => if j = iid then some ij else s.inputs j
   liveIds := if s.liveIds.contains iid then s.liveIds else s.liveIds ++ [iid]
 
-/-- Compute installed-key entries `(key, occ, false)` introduced by a fresh submission from its
-installed rows `rows` (so generated recursors and all multi-row members enter `installedKeys`
-with the exact same `rowInBlock` ordinal as `safeOccurrences`). -/
+/-- Compute installed-key entries `{ key, occ, settled := false, decl }` introduced by a fresh
+submission from its canonically ordered installed rows `rows` (so generated recursors and all
+multi-row members enter `installedKeys` with the exact §3.2 `rowInBlock` ordinal). -/
 def freshRowEntries (epoch eventIdx : Nat) (rows : List (U32 × Kernel.env.Decl)) :
     List InstalledEntry :=
-  (rows.zipIdx).map fun ((k, _), pos) => (k, { epoch, eventIdx, rowInBlock := pos }, false)
+  (rows.zipIdx).map fun ((k, d), pos) =>
+    { key := k, occ := { epoch, eventIdx, rowInBlock := pos }, settled := false, decl := d }
 
 /-- Look up pre-existing `InstalledEntry` records for a list of names in an `InputJournal`. -/
 def lookupEntries (ij : InputJournal) (names : List U32) : List InstalledEntry :=
-  names.filterMap fun n => ij.installedKeys.find? fun e => e.1 == n
+  names.filterMap fun n => ij.installedKeys.find? fun e => e.key == n
 
 /-- Whether an `Input` is physically drained (computable `Bool` companion to `drained`). -/
 def drainedBool (r : Kernel.parse.Input) : Bool :=
@@ -351,7 +353,7 @@ noncomputable def advance (s0 : Journal) (ev : CallEvent) : Journal × List Obs 
             tokenId := tid
             ownerId := oid
             capturedArenas := postArenas
-            capturedKeys := stripSettled settledKeys
+            capturedEntries := settledKeys
           }
           let ij' : InputJournal := {
             ij with
@@ -432,7 +434,7 @@ noncomputable def advance (s0 : Journal) (ev : CallEvent) : Journal × List Obs 
               frames := rest
               failed := postInp.transaction_failed
               arenas := postArenas
-              installedKeys := fr.capturedKeys.map fun (k, o) => (k, o, true)
+              installedKeys := fr.capturedEntries
             }
             (s.setInput iid ij', [.settledState idx iid fr.cut postArenas])
           else

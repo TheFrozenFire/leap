@@ -199,9 +199,37 @@ inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
       E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : A.subst Ξ.letSubst →
       LocalTeleWF E (Ξ.snocLet A v)
 
-/-- Query semantic postcondition `QueryPost` (`ideas/kernel-end-statement.md` §4.1 lines 378–382;
-reads input handles in `preArenas` and returned result in `postArenas`; full domain-matching
-predicate and `TypedRead` on WHNF follow in Batch C Item 9). -/
+/-- Exact domain-by-domain comparison of the `n` returned Π/λ binder domains `doms` (in
+`postArenas`) against the `n` peeled source binders of `Ξ` (`ideas/kernel-end-statement.md` §4.1
+lines 462–463, Item 9, Astra M3·H10 / Neon #17). Each returned domain `d` is read in `postArenas`
+under its preceding source prefix telescope `Ξ'` and required to be `TypedRead`-coherent and
+definitionally equal (after prior let substitutions `Ξ'.letSubst`) to that binder's source domain
+`A` — for BOTH `snocVar` AND `snocLet` binders. -/
+inductive ReturnedDomainsMatch {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
+    (BPost : BindingTable E pre) (postArenas : CapturedArenas)
+    (ps : List U32) (hnodup : ps.Nodup) :
+    {n m : Nat} → LocalTele ζ ps.length n m → List U32 → Prop where
+  | nil :
+      ReturnedDomainsMatch E BPost postArenas ps hnodup .nil List.nil
+  | snocVar {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {A : Expr ζ ps.length n}
+      {doms : List U32} {d : U32} {D : Expr ζ ps.length n} {u : Level ps.length} :
+      ReturnedDomainsMatch E BPost postArenas ps hnodup Ξ doms →
+      TypedRead E .all BPost postArenas.nodes postArenas.levels ps hnodup Ξ (fun _ => none)
+        d D (.sort u) →
+      E[Ξ.toCtx] ⊢ D.subst Ξ.letSubst ≡ A.subst Ξ.letSubst : .sort u →
+      ReturnedDomainsMatch E BPost postArenas ps hnodup (Ξ.snocVar A) (doms ++ [d])
+  | snocLet {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {A v : Expr ζ ps.length n}
+      {doms : List U32} {d : U32} {D : Expr ζ ps.length n} {u : Level ps.length} :
+      ReturnedDomainsMatch E BPost postArenas ps hnodup Ξ doms →
+      TypedRead E .all BPost postArenas.nodes postArenas.levels ps hnodup Ξ (fun _ => none)
+        d D (.sort u) →
+      E[Ξ.toCtx] ⊢ D.subst Ξ.letSubst ≡ A.subst Ξ.letSubst : .sort u →
+      ReturnedDomainsMatch E BPost postArenas ps hnodup (Ξ.snocLet A v) (doms ++ [d])
+
+/-- Query semantic postcondition `QueryPost` (`ideas/kernel-end-statement.md` §4.1 lines 460–464,
+Item 9): reads input handles in `preArenas` and returned result in `postArenas`, compares every
+returned Π/λ domain (including let-introduced locals) in its preceding source prefix telescope
+after `letSubst` via `ReturnedDomainsMatch`, and requires `TypedRead` on every returned body. -/
 def QueryPost (W : World) (epoch eventIdx : Nat)
     (kind : QueryKind) (params : List U32) (arg1 : U32) (arg2 : Option U32) (n : Usize)
     (result : QueryResultVal) (preArenas postArenas : CapturedArenas) : Prop :=
@@ -222,7 +250,7 @@ def QueryPost (W : World) (epoch eventIdx : Nat)
           ∃ (piDoms : List U32) (resBody : U32)
             (e T : Expr W.ζ params.length n.val) (uT : Level params.length),
             peelWrittenPis postArenas.nodes n.val res = some (piDoms, resBody) ∧
-            piDoms.length = n.val ∧
+            ReturnedDomainsMatch W.E BPost postArenas params hnodup Ξ piDoms ∧
             TypedRead W.E .all BPost postArenas.nodes postArenas.levels params hnodup Ξ (fun _ => none)
               resBody T (.sort uT) ∧
             TypedRead W.E .all BPre preArenas.nodes preArenas.levels params hnodup Ξ (fun _ => none)
@@ -235,7 +263,7 @@ def QueryPost (W : World) (epoch eventIdx : Nat)
             W.E[Ξ.toCtx] ⊢ e.subst Ξ.letSubst : T →
             ∃ (lamDoms : List U32) (resBody : U32) (w : Expr W.ζ params.length n.val),
               peelWrittenLams postArenas.nodes n.val res = some (lamDoms, resBody) ∧
-              lamDoms.length = n.val ∧
+              ReturnedDomainsMatch W.E BPost postArenas params hnodup Ξ lamDoms ∧
               TypedRead W.E .all BPost postArenas.nodes postArenas.levels params hnodup Ξ (fun _ => none)
                 resBody w T ∧
               W.E[Ξ.toCtx] ⊢ e.subst Ξ.letSubst ≡ w.subst Ξ.letSubst : T
@@ -252,14 +280,35 @@ def QueryPost (W : World) (epoch eventIdx : Nat)
         | .defEq, .flag false => True
         | _, _ => False
 
-/-! ### §4.1 Unconditional physical accounting `PhysicalAt` and semantic `ExactAt` (Item 4) -/
+/-! ### §4.1 Unconditional physical accounting `PhysicalAt` and semantic `ExactAt` (Block 6) -/
 
-/-- Exact bidirectional equality between a journalled key list and the physical `env.decls` map
-of `inp`. -/
-def PhysicalCatalogueEq (inp : Kernel.parse.Input) (keys : List U32) : Prop :=
-  (∀ k ∈ keys, ∃ d, lookupDeclInMap inp.env.decls k = Result.ok (some d)) ∧
+/-- Exact bidirectional row-level equality `map(inp) ≐ entries` (`ideas/kernel-end-statement.md`
+line 466): `entries` has duplicate-free keys, every `(key, decl)` in `entries` equals
+`lookupDeclInMap inp.env.decls key`, and every entry in `inp.env.decls` appears in `entries` with
+the exact same `Decl` (catching missing rows, extra rows, AND replaced rows at the same key!). -/
+def PhysicalCatalogueEq (inp : Kernel.parse.Input) (entries : List InstalledEntry) : Prop :=
+  (entries.map InstalledEntry.key).Nodup ∧
+  (∀ e ∈ entries, lookupDeclInMap inp.env.decls e.key = Result.ok (some e.decl)) ∧
   (∀ (k : U32) (d : Kernel.env.Decl),
-    lookupDeclInMap inp.env.decls k = Result.ok (some d) → k ∈ keys)
+    lookupDeclInMap inp.env.decls k = Result.ok (some d) →
+    ∃ e ∈ entries, e.key = k ∧ e.decl = d)
+
+/-- Retained-prefix inclusion `entries ⊑ map(inp)` (`ideas/kernel-end-statement.md` line 466):
+used on poisoned/failed inputs and `retainedPrefix`, where working debris may remain in `inp`. -/
+def PhysicalCatalogueSub (inp : Kernel.parse.Input) (entries : List InstalledEntry) : Prop :=
+  (entries.map InstalledEntry.key).Nodup ∧
+  ∀ e ∈ entries, lookupDeclInMap inp.env.decls e.key = Result.ok (some e.decl)
+
+/-- Exact settled `InstalledEntry` list reconstructed from a completed M1–M3 `HistoryCut`. -/
+def cutInstalledEntries (h : HistoryCut) : List InstalledEntry :=
+  (cutNamedRows h).map fun (k, o, d, _) => { key := k, occ := o, settled := true, decl := d }
+
+/-- Extracted 128-bit structural fingerprint relation `fingerprint(preInp, v) = some f`
+(`ideas/kernel-end-statement.md` line 361 & `declaration/identical.rs:283-331`). -/
+def preInputFingerprint (preInp : Kernel.parse.Input) (v : U32) (f : U128) : Prop :=
+  ∃ f0 f1,
+    Kernel.declaration.identical.Fingerprints.Insts.CoreDefaultDefault.default = Result.ok f0 ∧
+    Kernel.declaration.identical.Fingerprints.expr f0 preInp v = Result.ok (.Ok f, f1)
 
 /-- Unconditional physical/structural accounting `PhysicalAt p o`
 (`ideas/kernel-end-statement.md` §4.1 line 384, Item 4):
@@ -327,13 +376,14 @@ def PhysicalAt (p : RustPrefix) : Obs → Prop
       ∃ inp, post.inputs iid = some inp ∧ drained inp
     | ⟨.defEqUnder iid _ _ _ _, _, .Err _, post, _⟩ =>
       ∃ inp, post.inputs iid = some inp
-  | .currentState idx iid _ _ failed arenas installedKeys =>
+  | .currentState idx iid H _ failed arenas installedKeys =>
     ∃ ev inp,
       p[idx]? = some ev ∧
       ev.post.inputs iid = some inp ∧
       inp.transaction_failed = failed ∧
       arenas = captureArenas inp ∧
-      (failed = false → PhysicalCatalogueEq inp (installedKeys.map Prod.fst))
+      (if failed then PhysicalCatalogueSub inp (cutInstalledEntries H)
+       else PhysicalCatalogueEq inp installedKeys)
   | .savedFrame idx iid fr =>
     ∃ ev inp saveEv saveInp,
       p[idx]? = some ev ∧
@@ -343,38 +393,49 @@ def PhysicalAt (p : RustPrefix) : Obs → Prop
       saveEv.post.inputs iid = some saveInp ∧
       drained saveInp ∧
       fr.capturedArenas = captureArenas saveInp ∧
-      PhysicalCatalogueEq saveInp (fr.capturedKeys.map Prod.fst)
-  | .settledState idx iid _ arenas =>
+      PhysicalCatalogueEq saveInp fr.capturedEntries
+  | .settledState idx iid H arenas =>
     ∃ ev inp,
       p[idx]? = some ev ∧
       ev.post.inputs iid = some inp ∧
       drained inp ∧
-      arenas = captureArenas inp
-  | .retainedPrefix idx iid _ arenas =>
+      arenas = captureArenas inp ∧
+      PhysicalCatalogueEq inp (cutInstalledEntries H)
+  | .retainedPrefix idx iid H arenas =>
     ∃ ev inp,
       p[idx]? = some ev ∧
       ev.post.inputs iid = some inp ∧
-      arenas = captureArenas inp
+      arenas = captureArenas inp ∧
+      PhysicalCatalogueSub inp (cutInstalledEntries H)
   | .freshReceipt idx iid _ _ sub =>
-    ∃ ev inp,
+    ∃ ev preInp inp,
       p[idx]? = some ev ∧
+      ev.call = .declare iid sub.captured.decl ∧
+      HEq ev.ret (core.result.Result.Ok () : core.result.Result Unit KernelError) ∧
+      ev.pre.inputs iid = some preInp ∧
       ev.post.inputs iid = some inp ∧
-      sub.rows.removed = [] ∧
-      (∀ nm ∈ sub.captured.expectedNames, ∃ d, (nm, d) ∈ sub.rows.rows) ∧
+      (∀ nm ∈ submittedPrimaryNames sub.captured.decl,
+        lookupDeclInMap preInp.env.decls nm = Result.ok none) ∧
+      ExactFreshRows sub.captured.preArenas sub.captured.decl sub.rows ∧
       (∀ r ∈ sub.rows.rows, lookupDeclInMap inp.env.decls r.1 = Result.ok (some r.2))
-  | .duplicateReceipt idx iid _ _ decl _ existing delta =>
-    ∃ ev inp,
+  | .duplicateReceipt idx iid H Q decl preArenas existing delta =>
+    ∃ ev preInp inp,
       p[idx]? = some ev ∧
+      ev.call = .declare iid decl ∧
+      HEq ev.ret (core.result.Result.Ok () : core.result.Result Unit KernelError) ∧
+      ev.pre.inputs iid = some preInp ∧
       ev.post.inputs iid = some inp ∧
-      existing.length = (submittedPrimaryNames decl).length ∧
+      preArenas = captureArenas preInp ∧
+      DuplicateMatches H Q preArenas (preInputFingerprint preInp) decl existing ∧
       delta.rows = [] ∧
       delta.removed = []
-  | .queryObs idx iid _ _ _ _ _ _ _ preArenas postArenas =>
+  | .queryObs idx iid H _ _ _ _ _ _ preArenas postArenas =>
     ∃ ev preInp postInp,
       p[idx]? = some ev ∧
       ev.pre.inputs iid = some preInp ∧
       ev.post.inputs iid = some postInp ∧
       drained postInp ∧
+      PhysicalCatalogueEq postInp (cutInstalledEntries H) ∧
       preArenas = captureArenas preInp ∧
       postArenas = captureArenas postInp ∧
       -- Existing entry arena cells are preserved across queries (no overwriting input handles):
@@ -396,11 +457,10 @@ def ExactAtCore (fullInd : Bool) {p : RustPrefix} {J : Selection p}
     ∃ hh : D.diagram.inDom H, CutOKCore fullInd D.diagram H hh
   | .freshReceipt _ _ settledBase _ sub =>
     (∃ hh : D.diagram.inDom settledBase, CutOKCore fullInd D.diagram settledBase hh) ∧
-    sub.rows.removed = [] ∧
-    ∀ nm ∈ sub.captured.expectedNames, ∃ d, (nm, d) ∈ sub.rows.rows
-  | .duplicateReceipt _ _ H _ decl _ existing delta =>
+    ExactFreshRows sub.captured.preArenas sub.captured.decl sub.rows
+  | .duplicateReceipt _ _ H Q decl preArenas existing delta =>
     (∃ hh : D.diagram.inDom H, CutOKCore fullInd D.diagram H hh) ∧
-    existing.length = (submittedPrimaryNames decl).length ∧
+    DuplicateMatches H Q preArenas (fun _ _ => True) decl existing ∧
     delta.rows = [] ∧ delta.removed = []
   | .queryObs eventIdx iid H kind params arg1 arg2 n result preArenas postArenas =>
     ∃ hh : D.diagram.inDom H,
@@ -452,13 +512,19 @@ def GoodTranscript (p : RustPrefix) : Prop :=
     (∃ sub, Obs.freshReceipt 5 iid (.fresh iid) (.fresh iid) sub ∈ observations p) ∧
     (∃ sub arenas, Obs.settledState 6 iid (.snoc (.fresh iid) sub) arenas ∈ observations p)
 
-/-- Exact 7-call negative M1 transcript (`ideas/kernel-end-statement.md` §6 line 438):
-same builders, `declare(Definition ⟨D, [], p⟩ p Abbrev Safe) = Ok ()`, `flush = Err err`,
-with uncancelled host limits and retained empty seed cut at `e6`. -/
+/-- Exact 7-call negative M1 transcript (`ideas/kernel-end-statement.md` §6 line 551):
+same builders, `declare(Definition ⟨D, [], p⟩ p Abbrev Safe) = Ok ()`, `flush = Err (.Invalid diag)`,
+with uncancelled host limits, retained empty seed cut at `e6`, and exact diagnostic
+`diag.exception = .DeclTypeMismatch rejected given` where `rejected` decodes in `e6.post`'s arenas
+to the submitted safe definition `D` (`params = []`, `ty = Sort 0`, `val = Sort 0`, `Abbrev`, `Safe`)
+and `given` decodes to `Sort 1` (excluding resource limits, cancellation, worker panics, and
+unrelated diagnostics). -/
 def BadTranscript (p : RustPrefix) : Prop :=
   ∃ (e0 e1 e2 e3 e4 e5 e6 : CallEvent)
     (threads : NonZeroUsize) (iid : InputId)
-    (dName one pNode tNode : U32) (err : KernelError),
+    (dName one pNode tNode : U32)
+    (diag : Kernel.error.Diagnostic) (rejected : Kernel.declaration.Declaration) (given : U32)
+    (postInp6 : Kernel.parse.Input) (rejSig : Kernel.declaration.Signature) (rejVal : U32),
     p = [e0, e1, e2, e3, e4, e5, e6] ∧
     (∀ ev ∈ p, ev.hostObs.limitsBefore.cancel = false ∧ ev.hostObs.limitsBefore.maxRecDepth = none) ∧
     _root_.core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN = Result.ok threads ∧
@@ -475,7 +541,16 @@ def BadTranscript (p : RustPrefix) : Prop :=
     e5.call = .declare iid (.Definition ⟨dName, alloc.vec.Vec.new U32, pNode⟩ pNode .Abbrev .Safe) ∧
     HEq e5.ret (core.result.Result.Ok () : core.result.Result Unit KernelError) ∧
     e6.call = .flush iid ∧
-    HEq e6.ret (core.result.Result.Err err : core.result.Result Unit KernelError) ∧
+    HEq e6.ret (core.result.Result.Err (.Invalid diag) : core.result.Result Unit KernelError) ∧
+    diag.exception = .DeclTypeMismatch rejected given ∧
+    e6.post.inputs iid = some postInp6 ∧
+    let a6 := captureArenas postInp6
+    rejected = .Definition rejSig rejVal .Abbrev .Safe ∧
+    NameKeyDenotes a6.keys rejSig.«name» (.str .anonymous "D") ∧
+    rejSig.params.val = [] ∧
+    ExprTreeEq a6 a6 rejSig.ty pNode ∧
+    ExprTreeEq a6 a6 rejVal pNode ∧
+    ExprTreeEq a6 a6 given tNode ∧
     (∃ arenas, Obs.retainedPrefix 6 iid (.fresh iid) arenas ∈ observations p)
 
 /-- Closed non-vacuity conjunct included in every milestone (`ideas/kernel-end-statement.md` §6). -/
@@ -582,8 +657,10 @@ structure ExtractionAndHostPremises : Prop where
             if y = x then Result.ok false
             else _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s y)
   /-- Assumes `core.mem.take`, `Result.is_err`, `Option.eq` (under `LawfulRustPartialEq`),
-  `Str.eq`, and `std.panic.catch_unwind` (for `worker_entry.closure`) obey exact Rust stdlib
-  semantics (Item 3). -/
+  and `Str.eq` obey exact kernel-independent Rust stdlib semantics (Item 3, §C of
+  `host-model-astra.md`). Kernel-specialized `catch_unwind`, `native.authorized.LOADED`, and
+  in-house `limits.Limits.enter`/`Scope.exit` live in `InHouseShellOps` until the Rust worker's
+  `catch_worker`/`Budget` factoring and `Kernel.Model.*` linking replace them. -/
   coreStdLaws :
     (∀ {T : Type} (dI : core.default.Default T) (x d : T),
       dI.default = Result.ok d → _root_.core.mem.take dI x = Result.ok (x, d)) ∧
@@ -595,25 +672,7 @@ structure ExtractionAndHostPremises : Prop where
         _root_.core.option.Option.Insts.CoreCmpPartialEqOption.eq peq a b =
           Result.ok (decide (a = b))) ∧
     (∀ a b : Str,
-      _root_.Str.Insts.CoreCmpPartialEqStr.eq a b = Result.ok (decide (a.val = b.val))) ∧
-    -- Panic boundary for `parse::worker_entry`: returning `.Ok r1` attributes directly to a
-    -- normal returning execution of `parse::worker_loop` with the exact updated store/budget/terms.
-    (∀ (inst : Kernel.core.panic.unwind_safe.UnwindSafeAssertUnwindSafeworker_entryclosure)
-       (t : Kernel.term.Terms) (e : Kernel.env.Environment) (s : Kernel.nbe.Store)
-       (jobs : Slice Kernel.parse.Job) (order : Slice Usize)
-       (verified : Slice (_root_.core.sync.atomic.Atomic U8 (_root_.core.sync.atomic.private.Align1 U8)))
-       (queues : Slice (_root_.std.sync.poison.mutex.Mutex (Usize × Usize)))
-       (wid : Usize) (base : Usize × Usize) (cb : Kernel.parse.CheckingBudget) (at0 : Usize)
-       (r1 : core.result.Result Unit (Usize × KernelError))
-       (aus0 aus1 aus2 aus3 : Kernel.core.panic.unwind_safe.AssertUnwindSafe Kernel.parse.worker_entry.closure),
-      _root_.std.panic.catch_unwindAssertUnwindSafeworker_entryclosureResultTuplePairUsizeErrorDiagnostic
-        inst (t, e, s, jobs, order, verified, queues, wid, base, cb, at0) =
-        Result.ok (core.result.Result.Ok r1, aus0, aus1, aus2, aus3) →
-      ∃ t1 s1 cb1 at1,
-        Kernel.parse.worker_loop t e s jobs order verified queues wid base cb at0 =
-          Result.ok (r1, t1, s1, cb1, at1) ∧
-        aus1 = (t1, e, s1, jobs, order, verified, queues, wid, base, cb1, at1) ∧
-        aus2 = (t1, e, s1, jobs, order, verified, queues, wid, base, cb1, at1))
+      _root_.Str.Insts.CoreCmpPartialEqStr.eq a b = Result.ok (decide (a.val = b.val)))
   /-- Assumes `Vec` external operations (`is_empty`, `clear`, `truncate`, `pop`) obey exact
   sequence laws on the underlying Lean list `v.val`. -/
   vecLaws :
@@ -643,7 +702,8 @@ structure ExtractionAndHostPremises : Prop where
       _root_.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.is_one a = Result.ok (a.val == 1)
   /-- Assumes `Arc::ptr_eq` returning `true` implies equal immutable target contents (allowing
   false negatives; content-level only, NOT used for M2 checkpoint ownership) and `Arc::get_mut`
-  preserves content-equivalent copy-on-write writeback. -/
+  preserves content-equivalent copy-on-write writeback (non-pruning: both `some` and `none`
+  branches remain possible). -/
   arcIdentityAndCowLaws :
     ∀ {T : Type} (a b : alloc.sync.Arc T),
       (_root_.alloc.sync.Arc.ptr_eq alloc.alloc.Global a b = Result.ok true → a = b) ∧
@@ -651,30 +711,6 @@ structure ExtractionAndHostPremises : Prop where
         match o with
         | some x => x = a ∧ ∀ y, back (some y) = y
         | none => back none = a)
-  /-- Assumes `OnceLock::get_or_init` at the three fixed static slots `native::authorized::LOADED[i]`
-  returns the deterministic value of slot `i`'s fixed initializer `Reference::load(REFERENCES[i])`.
-  Scoped to those fixed immutable slots (not a false universal law over arbitrary `OnceLock`s). -/
-  nativeOnceLockLaw :
-    ∀ (a : Array (_root_.std.sync.once_lock.OnceLock Kernel.native.Reference) 3#usize)
-      (i : Usize) (ol : _root_.std.sync.once_lock.OnceLock Kernel.native.Reference)
-      (r : Kernel.native.Reference),
-      Kernel.native.authorized.LOADED = Result.ok a →
-      Array.index_usize a i = Result.ok ol →
-      _root_.std.sync.once_lock.OnceLock.get_or_init
-        { call_once := Kernel.native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once }
-        ol i = Result.ok r →
-      Kernel.native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once i () =
-        Result.ok r
-  /-- Assumes `Limits::enter` saves the thread-local limit scope and installs the captured
-  limits, and `Scope::exit` restores the saved thread-local scope while either returning the
-  checker's own result `r` unchanged or overriding it with a resource `Unsupported` error
-  (never turning an `Err` into `Ok`). -/
-  limitsScopeLaws :
-    ∀ {T : Type} (lim : _root_.limits.Limits) (sc : _root_.limits.Scope)
-      (r r' : core.result.Result T KernelError),
-      _root_.limits.Limits.enter lim = Result.ok sc →
-      _root_.limits.Scope.exit sc r = Result.ok r' →
-      r' = r ∨ ∃ diag, r' = .Err (.Unsupported diag)
 
 /-! ### Interim concurrent shell operational contract (`InHouseShellOps`, Item 1) -/
 
@@ -812,6 +848,47 @@ structure InHouseShellOps (A : Call → Prop) : Prop where
       _root_.parse.checkers.run inst f = Result.ok (.Ok h) →
       _root_.parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b)
+  /-- Temporary in-house `worker_entry` panic-boundary adapter (lives in `InHouseShellOps`, NOT
+  `ExtractionAndHostPremises`, until the Rust worker's polymorphic `catch_worker` lands). -/
+  workerCatchUnwindBridge :
+    ∀ (inst : Kernel.core.panic.unwind_safe.UnwindSafeAssertUnwindSafeworker_entryclosure)
+       (t : Kernel.term.Terms) (e : Kernel.env.Environment) (s : Kernel.nbe.Store)
+       (jobs : Slice Kernel.parse.Job) (order : Slice Usize)
+       (verified : Slice (_root_.core.sync.atomic.Atomic U8 (_root_.core.sync.atomic.private.Align1 U8)))
+       (queues : Slice (_root_.std.sync.poison.mutex.Mutex (Usize × Usize)))
+       (wid : Usize) (base : Usize × Usize) (cb : Kernel.parse.CheckingBudget) (at0 : Usize)
+       (r1 : core.result.Result Unit (Usize × KernelError))
+       (aus0 aus1 aus2 aus3 : Kernel.core.panic.unwind_safe.AssertUnwindSafe Kernel.parse.worker_entry.closure),
+      _root_.std.panic.catch_unwindAssertUnwindSafeworker_entryclosureResultTuplePairUsizeErrorDiagnostic
+        inst (t, e, s, jobs, order, verified, queues, wid, base, cb, at0) =
+        Result.ok (core.result.Result.Ok r1, aus0, aus1, aus2, aus3) →
+      ∃ t1 s1 cb1 at1,
+        Kernel.parse.worker_loop t e s jobs order verified queues wid base cb at0 =
+          Result.ok (r1, t1, s1, cb1, at1) ∧
+        aus1 = (t1, e, s1, jobs, order, verified, queues, wid, base, cb1, at1) ∧
+        aus2 = (t1, e, s1, jobs, order, verified, queues, wid, base, cb1, at1)
+  /-- Temporary in-house fixed-slot `OnceLock` bridge for `native::authorized::LOADED` (lives in
+  `InHouseShellOps` rather than `ExtractionAndHostPremises` per `host-model-astra.md` §C). -/
+  nativeOnceLockBridge :
+    ∀ (a : Array (_root_.std.sync.once_lock.OnceLock Kernel.native.Reference) 3#usize)
+      (i : Usize) (ol : _root_.std.sync.once_lock.OnceLock Kernel.native.Reference)
+      (r : Kernel.native.Reference),
+      Kernel.native.authorized.LOADED = Result.ok a →
+      Array.index_usize a i = Result.ok ol →
+      _root_.std.sync.once_lock.OnceLock.get_or_init
+        { call_once := Kernel.native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once }
+        ol i = Result.ok r →
+      Kernel.native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once i () =
+        Result.ok r
+  /-- Temporary in-house `Limits::enter`/`Scope::exit` bridge (polymorphic in `T`, non-pruning,
+  lives in `InHouseShellOps` until the Rust worker's Route (a) `Budget` struct extracts `exit`
+  transparently). -/
+  limitsScopeBridge :
+    ∀ {T : Type} (lim : _root_.limits.Limits) (sc : _root_.limits.Scope)
+      (r r' : core.result.Result T KernelError),
+      _root_.limits.Limits.enter lim = Result.ok sc →
+      _root_.limits.Scope.exit sc r = Result.ok r' →
+      r' = r ∨ ∃ diag, r' = .Err (.Unsupported diag)
   /-- Exact operational batch attribution and framing for `Input::finish` (`parse.rs:1859-1945`). -/
   finishBatchLaws :
     ∀ (inp inp' : Kernel.parse.Input) (res : core.result.Result Unit KernelError),
