@@ -37,10 +37,14 @@ class Reference:
 
 
 def main(build, shared, mathlib_parser, expected_format, out):
+    """`mathlib_parser` is the pinned Mathlib's stock parser export, or `none` for a workspace without Mathlib, whose
+    own reference is all of it."""
     inputs = dict(line.split(" ", 1) for line in (build / "inputs.txt").read_text().splitlines())
-    mathlib_modules = shared / "term-elab/mathlib-modules"
-    mathlib = Reference(mathlib_modules, shared / "term-elab/meta", mathlib_parser,
-                        mathlib_modules / "messages.jsonl", expected_format)
+    mathlib = None
+    if mathlib_parser != "none":
+        mathlib_modules = shared / "term-elab/mathlib-modules"
+        mathlib = Reference(mathlib_modules, shared / "term-elab/meta", Path(mathlib_parser),
+                            mathlib_modules / "messages.jsonl", expected_format)
     project = None
     workspace = inputs["Workspace"]
     if workspace != "mathlib":
@@ -57,15 +61,15 @@ def main(build, shared, mathlib_parser, expected_format, out):
           (out / "parser.jsonl").open("w") as parser,
           (out / "messages.jsonl").open("w") as messages,
           (build / "status.jsonl").open() as rows):
-        parser.writelines(mathlib.parser_header)
+        parser.writelines((mathlib or project).parser_header)
         for line in rows:
             row = json.loads(line)
             if row["status"] != "built":
                 continue
             name = row["module"]
             ref = mathlib
-            if (project is not None and name in project.index
-                    and name != "Mathlib" and not name.startswith("Mathlib.")):
+            if mathlib is None or (project is not None and name in project.index
+                                   and name != "Mathlib" and not name.startswith("Mathlib.")):
                 ref = project
             if name not in ref.index or name not in ref.parser:
                 raise SystemExit(f"{name}: missing stock declarations or parser entries in {ref.modules}")
@@ -86,4 +90,4 @@ def main(build, shared, mathlib_parser, expected_format, out):
 
 if __name__ == "__main__":
     build, shared, parser, expected_format, out = sys.argv[1:]
-    main(Path(build), Path(shared), Path(parser), expected_format, Path(out))
+    main(Path(build), Path(shared), parser, expected_format, Path(out))

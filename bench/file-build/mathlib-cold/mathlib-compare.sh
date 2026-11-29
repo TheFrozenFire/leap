@@ -14,7 +14,6 @@ pin=$(awk '$1 == "Mathlib" { print $2 }' "$build/inputs.txt")
 revision=$(awk '$1 == "Leap" { print $2 }' "$build/inputs.txt")
 set=$(cat "$build/artifact-set.txt")
 test -s "$set/modules.txt"
-test "$(git -C "$sources/mathlib" rev-parse HEAD)" = "$pin"
 format=$(python3 -B bench/remote/export-format.py rev "$revision")
 # The comparison's meta-export runs on leap's installed toolchain (~/.cache/leap/toolchains/NAME, a VM's cache, which may
 # be empty): installed as the build's own set, the one its artifacts were made on (mathlib-cold.sh's base).
@@ -22,6 +21,9 @@ key=$(awk '$1 == "Toolchain" { print $2 }' "$build/inputs.txt")
 test -s "$shared/deps/leap/$key/modules.txt"
 mkdir -p "$HOME/.cache/leap/toolchains"
 ln -sfn "$shared/deps/leap/$key" "$HOME/.cache/leap/toolchains/$toolchain"
+# A workspace with Mathlib (PIN not none) has the pinned Mathlib and its packages, whose stock reference it takes.
+if [ "$pin" != none ]; then
+test "$(git -C "$sources/mathlib" rev-parse HEAD)" = "$pin"
 python3 - "$sources" <<'PINS'
 import json
 from pathlib import Path
@@ -36,15 +38,20 @@ for package in manifest["packages"]:
     ).strip()
     assert actual == package["rev"], (package["name"], actual, package["rev"])
 PINS
+fi
 
 mkdir -p "$out"
 work=$(mktemp -d "$HOME/scratch/mathlib-compare.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
-ref_path=$(cat "$shared/verif-elab/comppoly-env/lean-path.txt")
-LEAN_PATH="$ref_path" LEAN_NUM_THREADS=2 "$lean" --run "$repo/bench/file-build/ParseExport.lean" \
-  "$work/stock-parser.jsonl" Mathlib > "$out/stock-parser.log" 2>&1
+mathlib_parser=none
+if [ "$pin" != none ]; then
+  ref_path=$(cat "$shared/verif-elab/comppoly-env/lean-path.txt")
+  mathlib_parser=$work/stock-parser.jsonl
+  LEAN_PATH="$ref_path" LEAN_NUM_THREADS=2 "$lean" --run "$repo/bench/file-build/ParseExport.lean" \
+    "$mathlib_parser" Mathlib > "$out/stock-parser.log" 2>&1
+fi
 reference=$work/reference
-python3 -B "$here/stock-reference.py" "$build" "$shared" "$work/stock-parser.jsonl" "$format" "$reference"
+python3 -B "$here/stock-reference.py" "$build" "$shared" "$mathlib_parser" "$format" "$reference"
 LEAP_BUILD_CACHE="$work/cache" /usr/bin/time -f 'wall=%e user=%U sys=%S maxrss_kib=%M' -o "$out/time.txt" \
   "$repo/elab/target/release/leap-elab" compare-artifacts "$set" "$build/status.jsonl" \
     "$reference/modules" "$reference/meta" "$reference/parser.jsonl" "$work/comparison" \
