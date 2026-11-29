@@ -160,7 +160,7 @@ impl Workspace {
         let _ = std::fs::remove_file(&path);
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
         let leap = std::env::current_exe().expect("this executable");
-        let resolver = resolver(&self.base);
+        let resolver = resolver(&self.base, &[]);
         // The resolver's githash ([`resolver_githash`]) is this process's: the plan cache observes it as the run does.
         // SAFETY: the command line's process has one thread; what it starts inherits the environment.
         unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
@@ -427,9 +427,10 @@ fn cached_build(cache: &crate::build::user_cache::UserCache, out: &Path, hits: &
 /// The source of `LakeOptions`, the resolver of Lake workspaces (elab/lean-meta/LakeOptions.lean).
 const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 
-/// The set of the resolver: the base set `base` and leap's build of `LakeOptions` over it ([`program_set`]).
-fn resolver(base: &Path) -> PathBuf {
-    program_set(base, "resolver", "LakeOptions", LAKE_OPTIONS)
+/// The set of the resolver: the base set `base` and leap's build of `LakeOptions` over it ([`program_set`], the build with
+/// the environment variables `env`).
+fn resolver(base: &Path, env: &[(&str, String)]) -> PathBuf {
+    program_set(base, "resolver", "LakeOptions", LAKE_OPTIONS, env)
 }
 
 /// The githash the resolver of the set `resolver` runs with (`LEAN_GITHASH`): `leap-KEY`, KEY the resolver's key. Lake's
@@ -440,14 +441,17 @@ fn resolver_githash(resolver: &Path) -> String {
 }
 
 /// The Lake options (`LakeOptions`' `options`, a JSON object by module) of the modules the file `targets` lists, in the
-/// workspace `dir`: run from leap's build of the resolver over the toolchain set this process runs on
-/// (`LEAP_TOOLCHAIN`), as a file build resolves its project's (`build::options`).
+/// workspace `dir`, as a file build resolves its project's (`build::options`): run from leap's build of the resolver
+/// over the toolchain set this process runs on (`LEAP_TOOLCHAIN`), or else the installed one ([`toolchain_set`]), on
+/// that set (the builds' `LEAP_TOOLCHAIN`; a file build's process has threads, and starts them in no other
+/// environment).
 pub(crate) fn lake_options(dir: &Path, targets: &Path) -> Vec<u8> {
-    let base = PathBuf::from(std::env::var_os("LEAP_TOOLCHAIN").unwrap_or_else(|| fail("LEAP_TOOLCHAIN: the toolchain set the resolver is built over")));
-    let resolver = resolver(&base);
+    let toolchain = std::env::var_os("LEAP_TOOLCHAIN").map_or_else(toolchain_set, PathBuf::from);
+    let on = ("LEAP_TOOLCHAIN", toolchain.display().to_string());
+    let resolver = resolver(&toolchain, std::slice::from_ref(&on));
     let args = [String::from("options"), targets.display().to_string(), toolchain_prefix().display().to_string()];
     let leap = std::env::current_exe().expect("this executable");
-    let (code, _, output) = run_main(&resolver, "LakeOptions", &args, &leap, dir, &[("LEAN_GITHASH", resolver_githash(&resolver))]);
+    let (code, _, output) = run_main(&resolver, "LakeOptions", &args, &leap, dir, &[on, ("LEAN_GITHASH", resolver_githash(&resolver))]);
     if code != 0 { fail(&format!("Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&output))); }
     output
 }
@@ -465,7 +469,7 @@ pub fn meta_export(args: &[String]) -> i32 {
     let set = std::fs::canonicalize(set).unwrap_or_else(|e| fail(&format!("{set}: {e}")));
     let out = std::path::absolute(out).expect("the export's directory");
     use_toolchain(&toolchain_set());
-    let program = program_set(&set, "term-elab", "Leap.TermElab", TERM_ELAB);
+    let program = program_set(&set, "term-elab", "Leap.TermElab", TERM_ELAB, &[]);
     let mut run = vec![String::from("meta"), out.display().to_string()];
     run.extend(rest.iter().cloned());
     let leap = std::env::current_exe().expect("this executable");
@@ -474,9 +478,10 @@ pub fn meta_export(args: &[String]) -> i32 {
     code
 }
 
-/// The set of the base set `base` and leap's build of the program module `module`, of source `source`, over it: made
-/// once per base set and source, in `~/.cache/leap/KIND/KEY`.
-fn program_set(base: &Path, kind: &str, module: &str, source: &str) -> PathBuf {
+/// The set of the base set `base` and leap's build of the program module `module`, of source `source`, over it, with the
+/// environment variables `env` and no stock file (`LEAP_LEAN_PATH`): made once per base set and source, in
+/// `~/.cache/leap/KIND/KEY`.
+fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str, String)]) -> PathBuf {
     let base_set = crate::build::deps::DependencySet::load(base);
     let mut key = blake3::Hasher::new();
     key.update(&base_set.key());
@@ -498,7 +503,7 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str) -> PathBuf {
     std::fs::write(work.join("plan.json"), plan.to_string()).expect("write the program's plan");
     let out = work.join("build");
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
-    build.arg("build").arg("--plan").arg(work.join("plan.json")).arg(base).arg(&out).arg(module).env_remove("LEAP_LEAN_PATH");
+    build.arg("build").arg("--plan").arg(work.join("plan.json")).arg(base).arg(&out).arg(module).envs(env.iter().map(|(k, v)| (k, v))).env_remove("LEAP_LEAN_PATH");
     quiet_build(build.stdin(Stdio::null()), &out, &work.join("build.log"));
     let built = built_modules(&out);
     if built.is_empty() {
