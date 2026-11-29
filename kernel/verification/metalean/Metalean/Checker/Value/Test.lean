@@ -4229,4 +4229,115 @@ def testAdmissionExhaustionAndStep10d12 : Bool :=
   s3ExhaustionOk && s10dNestedRecsOk && s12QuotOk
 #guard testAdmissionExhaustionAndStep10d12
 
+/-- Nested auxiliary whose container parameter telescope mentions a definition whose body
+contains a generalized `.proj` (exact `Lean.Json` / `Std.TreeMap.Raw` / `Ord.compare` shape):
+`noRecInferWhnf` must keep `.const` rather than returning the `.proj`-containing body and
+tripping `guard w.noProj`. -/
+def testNestedAuxProjDefParam : Bool :=
+  let eType : Export.Expr := .sort (.succ .zero)
+  let eNat : Export.Expr := .const `Nat List.nil
+  let eOrd : Export.Expr := .const `MyOrd List.nil
+  let eCmp : Export.Expr := .const `MyOrd.cmp List.nil
+  let eInst : Export.Expr := .const `instMyOrdNat List.nil
+  let eMap : Export.Expr := .const `MyMap List.nil
+  let eJ : Export.Expr := .const `MyJson List.nil
+  let ordDecl : Export.Decl :=
+    .inductive
+      ({ name := `MyOrd, levelParams := List.nil, type := .forallE eType eType,
+         numParams := 1, numIndices := 0, all := `MyOrd :: List.nil, ctors := `MyOrd.mk :: List.nil,
+         numNested := 0, isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `MyOrd.mk, levelParams := List.nil,
+         type := .forallE eType (.forallE (.forallE (.bvar 0) (.forallE (.bvar 1) eNat))
+           (.app eOrd (.bvar 1))),
+         induct := `MyOrd, cidx := 0, numParams := 1, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
+  let cmpDef : Export.Decl :=
+    .def
+      { name := `MyOrd.cmp, levelParams := List.nil,
+        type := .forallE eType (.forallE (.app eOrd (.bvar 0))
+          (.forallE (.bvar 1) (.forallE (.bvar 2) eNat))) }
+      (.lam eType (.lam (.app eOrd (.bvar 0)) (.proj `MyOrd 0 (.bvar 0))))
+      .safe .abbrev
+  let instAx : Export.Decl :=
+    .axiom { name := `instMyOrdNat, levelParams := List.nil, type := .app eOrd eNat } false
+  let mapDecl : Export.Decl :=
+    .inductive
+      ({ name := `MyMap, levelParams := List.nil,
+         type := .forallE eType (.forallE eType
+           (.forallE (.forallE (.bvar 1) (.forallE (.bvar 2) eNat)) eType)),
+         numParams := 3, numIndices := 0, all := `MyMap :: List.nil,
+         ctors := `MyMap.empty :: `MyMap.entry :: List.nil,
+         numNested := 0, isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `MyMap.empty, levelParams := List.nil,
+         type := .forallE eType (.forallE eType
+           (.forallE (.forallE (.bvar 1) (.forallE (.bvar 2) eNat))
+             (.app (.app (.app eMap (.bvar 2)) (.bvar 1)) (.bvar 0)))),
+         induct := `MyMap, cidx := 0, numParams := 3, numFields := 0, isUnsafe := false } ::
+       { name := `MyMap.entry, levelParams := List.nil,
+         type := .forallE eType (.forallE eType
+           (.forallE (.forallE (.bvar 1) (.forallE (.bvar 2) eNat))
+             (.forallE (.bvar 2) (.forallE (.bvar 2)
+               (.app (.app (.app eMap (.bvar 4)) (.bvar 3)) (.bvar 2)))))),
+         induct := `MyMap, cidx := 1, numParams := 3, numFields := 2, isUnsafe := false } :: List.nil)
+      List.nil
+  let eMapJson : Export.Expr :=
+    .app (.app (.app eMap eNat) eJ) (.app (.app eCmp eNat) eInst)
+  let jsonDecl : Export.Decl :=
+    .inductive
+      ({ name := `MyJson, levelParams := List.nil, type := eType,
+         numParams := 0, numIndices := 0, all := `MyJson :: List.nil,
+         ctors := `MyJson.null :: `MyJson.obj :: List.nil,
+         numNested := 1, isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `MyJson.null, levelParams := List.nil, type := eJ,
+         induct := `MyJson, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := `MyJson.obj, levelParams := List.nil, type := .forallE eMapJson eJ,
+         induct := `MyJson, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
+  (checkRawDecls 400 (rawNatDecl :: ordDecl :: cmpDef :: instAx :: mapDecl :: jsonDecl :: List.nil)).isOk
+#guard testNestedAuxProjDefParam
+
+/-- Astra A1 / Fable D3: a supplied recursor rule whose body mentions an unbound universe
+parameter (spelling matching the generator's `u`, while the supplied recursor binds `v`)
+must be rejected by `levelEqPositional` (`.reject .shape`). -/
+def testUnboundLevelInSuppliedRule : Bool :=
+  let eType : Export.Expr := .sort (.succ .zero)
+  let eN : Export.Expr := .const `UNat List.nil
+  let eZ : Export.Expr := .const `UNat.z List.nil
+  let eS : Export.Expr := .const `UNat.s List.nil
+  let mkRecTy (lv : Lean.Name) : Export.Expr :=
+    .forallE (.forallE eN (.sort (.param lv)))
+      (.forallE (.app (.bvar 0) eZ)
+        (.forallE (.forallE eN (.forallE (.app (.bvar 2) (.bvar 0)) (.app (.bvar 3) (.app eS (.bvar 1)))))
+          (.forallE eN (.app (.bvar 3) (.bvar 0)))))
+  let mkZRhs (lv : Lean.Name) : Export.Expr :=
+    .lam (.forallE eN (.sort (.param lv)))
+      (.lam (.app (.bvar 0) eZ)
+        (.lam (.forallE eN (.forallE (.app (.bvar 2) (.bvar 0)) (.app (.bvar 3) (.app eS (.bvar 1)))))
+          (.bvar 1)))
+  let mkSRhs (binderLv recUseLv : Lean.Name) : Export.Expr :=
+    .lam (.forallE eN (.sort (.param binderLv)))
+      (.lam (.app (.bvar 0) eZ)
+        (.lam (.forallE eN (.forallE (.app (.bvar 2) (.bvar 0)) (.app (.bvar 3) (.app eS (.bvar 1)))))
+          (.lam eN
+            (.app (.app (.bvar 1) (.bvar 0))
+              (.app (.app (.app (.app (.const `UNat.rec (.param recUseLv :: List.nil)) (.bvar 3)) (.bvar 2)) (.bvar 1)) (.bvar 0))))))
+  let mkDecl (recUseLv : Lean.Name) : Export.Decl :=
+    .inductive
+      ({ name := `UNat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := `UNat :: List.nil, ctors := `UNat.z :: `UNat.s :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `UNat.z, levelParams := List.nil, type := eN,
+         induct := `UNat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := `UNat.s, levelParams := List.nil, type := .forallE eN eN,
+         induct := `UNat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      ({ name := `UNat.rec, levelParams := `v :: List.nil, type := mkRecTy `v,
+         all := `UNat :: List.nil, numParams := 0, numIndices := 0, numMotives := 1, numMinors := 2,
+         rules :=
+           { ctor := `UNat.z, nfields := 0, rhs := mkZRhs `v } ::
+           { ctor := `UNat.s, nfields := 1, rhs := mkSRhs `v recUseLv } :: List.nil,
+         k := false, isUnsafe := false } :: List.nil)
+  (checkRawDecls 200 (mkDecl `v :: List.nil)).isOk &&
+  failsWith (checkRawDecls 200 (mkDecl `u :: List.nil)) (.reject .shape)
+#guard testUnboundLevelInSuppliedRule
+
 end Metalean.Checker.Value.Test

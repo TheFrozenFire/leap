@@ -107,7 +107,7 @@ def AdmitStep1Decl (table : Std.HashMap Name KBinding) : Export.Decl → Prop
     c.name = expectedQuotName kind ∧
     c.levelParams.Nodup ∧
     table.get? c.name = none
-  | .«inductive» _ _ _ => TableNoNested table
+  | .«inductive» _ _ _ => False
 
 /-- Step 1 specification for an inductive block (`ideas/inductive-admission.md` §1):
 - `TableNoNested table` and `TableNoNested table'`;

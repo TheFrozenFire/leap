@@ -95,9 +95,9 @@ private theorem guard_bind_some {α : Type _} {p : Prop} [Decidable p] {f : Unit
   · simp [hp, guard] at h; exact ⟨hp, h⟩
   · simp [hp, guard] at h
 
-theorem noRecInferWhnf_noProj {kE₀ : KEnv} {kI : KInductive} {ℓ fuel : Nat}
+theorem noRecInferWhnf_noProj {kE₀ : KEnv} {kI : KInductive} {ℓ fuel : Nat} {reduce : Bool}
     {ctx : Array KExpr} {e w ty : KExpr}
-    (h : noRecInferWhnf kE₀ kI ℓ fuel ctx e = some (w, ty)) :
+    (h : noRecInferWhnf kE₀ kI ℓ fuel reduce ctx e = some (w, ty)) :
     e.noProj = true ∧ w.noProj = true ∧ ty.noProj = true := by
   cases fuel with
   | zero => simp [noRecInferWhnf] at h
@@ -238,11 +238,11 @@ private theorem noProj_ctor_param {p s c : Nat} {ls : Array FLevel} {ps fds rs :
 private structure NoRecSound {ζ₀ : Sigs} {ι : IndSig} (kE₀ : KEnv) (kI : KInductive)
     (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (ℓ fuel : Nat) : Prop where
   inferWhnf :
-    ∀ {n : Nat} {ctx : Array KExpr} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    ∀ {n : Nat} {reduce : Bool} {ctx : Array KExpr} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
       {e w ty : KExpr},
       CtxWFR (E₀.snoc (.inductive I)) .noRec Γ →
       KTele.Denotes (E₀.snoc (.inductive I)) ℓ 0 n ctx Γ →
-      noRecInferWhnf kE₀ kI ℓ fuel ctx e = some (w, ty) →
+      noRecInferWhnf kE₀ kI ℓ fuel reduce ctx e = some (w, ty) →
       ∃ (e' w' T' : Expr (ζ₀.snoc (.inductive ι)) ℓ n) (u : Level ℓ),
         KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n e e' ∧
         KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n w w' ∧
@@ -551,7 +551,7 @@ private theorem noRecWhnfAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
   intro n ctx Γ e ty w T' hΓ hctx hT h
   simp only [noRecWhnfAt, Bind.bind] at h
   obtain ⟨_, h⟩ := guard_bind_some h
-  cases hi : noRecInferWhnf kE₀ kI ℓ fuel ctx e with
+  cases hi : noRecInferWhnf kE₀ kI ℓ fuel true ctx e with
   | none => rw [hi] at h; cases h
   | some p =>
     rcases p with ⟨w', ty'⟩
@@ -582,7 +582,7 @@ private theorem noRecWhnfType_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {
   intro n ctx Γ t w fl hΓ hctx h
   simp only [noRecWhnfType, Bind.bind] at h
   obtain ⟨_, h⟩ := guard_bind_some h
-  cases hi : noRecInferWhnf kE₀ kI ℓ fuel ctx t with
+  cases hi : noRecInferWhnf kE₀ kI ℓ fuel true ctx t with
   | none => rw [hi] at h; cases h
   | some p =>
     rcases p with ⟨w₀, ty⟩
@@ -624,7 +624,7 @@ private theorem noRecCheck_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI 
   intro n ctx Γ e ty T' hΓ hctx hT h
   simp only [noRecCheck, Bool.and_eq_true] at h
   obtain ⟨⟨_, _⟩, h⟩ := h
-  cases hi : noRecInferWhnf kE₀ kI ℓ fuel ctx e with
+  cases hi : noRecInferWhnf kE₀ kI ℓ fuel false ctx e with
   | none => rw [hi] at h; cases h
   | some p =>
     rcases p with ⟨_, ty'⟩
@@ -1369,7 +1369,7 @@ private theorem noRecConvAt_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI
               | _ => cases h
           · -- app / app
             rename_i f₁ a₁ f₂ a₂
-            cases hf₁ : noRecInferWhnf kE₀ kI ℓ fuel ctx f₁ with
+            cases hf₁ : noRecInferWhnf kE₀ kI ℓ fuel false ctx f₁ with
             | none => rw [hf₁] at h; cases h
             | some pf =>
               rcases pf with ⟨_, tf₁⟩
@@ -1628,18 +1628,18 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
     {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {ℓ fuel : Nat}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hHdr : KIndHeader.Denotes E₀ kI I)
     (ih : NoRecSound kE₀ kI E₀ I ℓ fuel) :
-    ∀ {n : Nat} {ctx : Array KExpr} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    ∀ {n : Nat} {reduce : Bool} {ctx : Array KExpr} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
       {e w ty : KExpr},
       CtxWFR (E₀.snoc (.inductive I)) .noRec Γ →
       KTele.Denotes (E₀.snoc (.inductive I)) ℓ 0 n ctx Γ →
-      noRecInferWhnf kE₀ kI ℓ (fuel + 1) ctx e = some (w, ty) →
+      noRecInferWhnf kE₀ kI ℓ (fuel + 1) reduce ctx e = some (w, ty) →
       ∃ (e' w' T' : Expr (ζ₀.snoc (.inductive ι)) ℓ n) (u : Level ℓ),
         KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n e e' ∧
         KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n w w' ∧
         KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n ty T' ∧
         DefeqNoRec E₀ I Γ e' w' T' ∧
         DefeqNoRec E₀ I Γ T' T' (.sort u) := by
-  intro n ctx Γ e w ty hΓ hctx h
+  intro n reduce ctx Γ e w ty hΓ hctx h
   let E' := E₀.snoc (.inductive I)
   simp only [noRecInferWhnf, Bind.bind] at h
   obtain ⟨_, h⟩ := guard_bind_some h
@@ -1843,21 +1843,39 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             rw [hctx.size]
             have h1 := KExpr.lift0_closed_denotes (n := n) (KExpr.instLevels0_denotes hflsSz hdrls (hvalDen.map (E₂ := E') (.step .refl)))
             simpa [E', snoc_defValue_there, Env.Prefix.sigs] using h1
-          cases hwa : noRecWhnfAt kE₀ kI ℓ fuel ctx ((cval.instSubst fls #[] 0).lift 0 ctx.size) ((cty.instSubst fls #[] 0).lift 0 ctx.size) with
-          | none =>
-            rw [hwa] at h
-            simp only [pure] at h
+          cases reduce with
+          | false =>
+            simp only [Bool.not_false, ↓reduceIte, pure, Option.some.injEq, Prod.mk.injEq] at h
             obtain ⟨rfl, rfl⟩ := h
-            exact ⟨.const (.there η) (fun j => ⟦rls j⟧), _, _, u,
-              .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls, hvalDen', htyDen', hdelta, hct1⟩
-          | some w₀ =>
-            rw [hwa] at h
-            simp only [pure] at h
-            obtain ⟨rfl, rfl⟩ := h
-            obtain ⟨v'₂, w', hdv₂, hdw, hdefW⟩ := ih.whnfAt hΓ hctx htyDen' hwa
-            obtain rfl := hvalDen'.unique_of_noProj (noRecWhnfAt_noProj hwa).1 hdv₂
-            exact ⟨.const (.there η) (fun j => ⟦rls j⟧), w', _, u,
-              .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls, hdw, htyDen', hdelta.trans hdefW, hct1⟩
+            exact ⟨.const (.there η) (fun j => ⟦rls j⟧), .const (.there η) (fun j => ⟦rls j⟧), _, u,
+              .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
+              .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
+              htyDen', .constDF hct1 trivial, hct1⟩
+          | true =>
+            simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+            cases hwa : noRecWhnfAt kE₀ kI ℓ fuel ctx ((cval.instSubst fls #[] 0).lift 0 ctx.size) ((cty.instSubst fls #[] 0).lift 0 ctx.size) with
+            | none =>
+              rw [hwa] at h
+              simp only [pure] at h
+              by_cases hnpV : ((cval.instSubst fls #[] 0).lift 0 ctx.size).noProj = true
+              · simp only [hnpV, ↓reduceIte] at h
+                obtain ⟨rfl, rfl⟩ := h
+                exact ⟨.const (.there η) (fun j => ⟦rls j⟧), _, _, u,
+                  .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls, hvalDen', htyDen', hdelta, hct1⟩
+              · simp only [hnpV, ↓reduceIte] at h
+                obtain ⟨rfl, rfl⟩ := h
+                exact ⟨.const (.there η) (fun j => ⟦rls j⟧), .const (.there η) (fun j => ⟦rls j⟧), _, u,
+                  .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
+                  .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls,
+                  htyDen', .constDF hct1 trivial, hct1⟩
+            | some w₀ =>
+              rw [hwa] at h
+              simp only [pure] at h
+              obtain ⟨rfl, rfl⟩ := h
+              obtain ⟨v'₂, w', hdv₂, hdw, hdefW⟩ := ih.whnfAt hΓ hctx htyDen' hwa
+              obtain rfl := hvalDen'.unique_of_noProj (noRecWhnfAt_noProj hwa).1 hdv₂
+              exact ⟨.const (.there η) (fun j => ⟦rls j⟧), w', _, u,
+                .const (Env.lookup_map (E₁ := E₀.as) (E₂ := E'.as) (.step .refl) hlu) hflsSz hdrls, hdw, htyDen', hdelta.trans hdefW, hct1⟩
         · simp only [Bool.not_eq_true] at hv; simp [hv, guard] at h
       | _ => cases h
   | ind pos s fls ps is =>
@@ -2259,7 +2277,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
     | some pt =>
       rcases pt with ⟨_, u⟩
       rw [ht, Option.bind_some] at h
-      cases hb : noRecInferWhnf kE₀ kI ℓ fuel (ctx.push t) b with
+      cases hb : noRecInferWhnf kE₀ kI ℓ fuel false (ctx.push t) b with
       | none => rw [hb] at h; cases h
       | some pb =>
         rcases pb with ⟨_, tb⟩
@@ -2282,7 +2300,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       rw [ht, Option.bind_some] at h
       by_cases hcv : noRecCheck kE₀ kI ℓ fuel ctx v t = true
       · simp only [hcv, guard, ↓reduceIte] at h
-        cases hb0 : noRecInferWhnf kE₀ kI ℓ fuel (ctx.push t) b with
+        cases hb0 : noRecInferWhnf kE₀ kI ℓ fuel false (ctx.push t) b with
         | none => rw [hb0] at h; cases h
         | some _ =>
           rw [hb0, Option.bind_some] at h
@@ -2300,7 +2318,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       · simp only [Bool.not_eq_true] at hcv; simp [hcv, guard] at h
   | app f a =>
     simp only [Bind.bind] at h
-    cases hf : noRecInferWhnf kE₀ kI ℓ fuel ctx f with
+    cases hf : noRecInferWhnf kE₀ kI ℓ fuel reduce ctx f with
     | none => rw [hf] at h; cases h
     | some pf =>
       rcases pf with ⟨wf, tf⟩
@@ -2348,7 +2366,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
                   | lam td body =>
                     by_cases hctd : noRecConvType kE₀ kI ℓ fuel ctx td d = true
                     · simp only [hctd, ↓reduceIte] at h
-                      cases hbody : noRecInferWhnf kE₀ kI ℓ fuel (ctx.push td) body with
+                      cases hbody : noRecInferWhnf kE₀ kI ℓ fuel false (ctx.push td) body with
                       | none =>
                         rw [hbody] at h; simp only [pure] at h
                         obtain ⟨rfl, rfl⟩ := h
@@ -2753,7 +2771,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             simp only [Array.getElem?_eq_getElem (show s₀ < kIa.indices.size by rw [hdena'.indicesSize]; exact hs₀),
               Bool.true_and] at h
             obtain ⟨hchkI, h⟩ := guard_bind_some h
-            cases hmaj : noRecInferWhnf kE₀ kI ℓ fuel ctx maj with
+            cases hmaj : noRecInferWhnf kE₀ kI ℓ fuel true ctx maj with
             | none => rw [hmaj] at h; cases h
             | some pmaj =>
               rcases pmaj with ⟨wmaj, tmaj⟩
@@ -3041,7 +3059,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
             simp only [Array.getElem?_eq_getElem (show a < kIa.auxSorts.size by rw [hdena'.auxSize]; exact ha),
               hkIc_eq, Array.getElem?_eq_getElem hsIc, Bool.true_and] at h
             obtain ⟨hchkI, h⟩ := guard_bind_some h
-            cases hmaj : noRecInferWhnf kE₀ kI ℓ fuel ctx maj with
+            cases hmaj : noRecInferWhnf kE₀ kI ℓ fuel true ctx maj with
             | none => rw [hmaj] at h; cases h
             | some pmaj =>
               rcases pmaj with ⟨wmaj, tmaj⟩
@@ -3636,7 +3654,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
         obtain ⟨hcβ, h⟩ := guard_bind_some h
         obtain ⟨hcf, h⟩ := guard_bind_some h
         obtain ⟨hch, h⟩ := guard_bind_some h
-        cases ha : noRecInferWhnf kE₀ kI ℓ fuel ctx a with
+        cases ha : noRecInferWhnf kE₀ kI ℓ fuel true ctx a with
         | none => rw [ha] at h; cases h
         | some pa =>
           rcases pa with ⟨wa, ta⟩
