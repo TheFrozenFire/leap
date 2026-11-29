@@ -393,6 +393,33 @@ impl Environment {
         }
         self.replace_prefix(n, base, out).expect("macro scope prefix")
     }
+    /// The installed family whose block generates a recursor named `n`: `I` for `I.rec`, and for `I.rec_k` the
+    /// block's first family `I` when `k` is at most its number of nested auxiliaries. The name belongs to that
+    /// block's package also when an export omits the recursor, so [`Environment::taken`] counts it.
+    pub(crate) fn recursor_family(&self, n: Name) -> Option<Name> {
+        let NameKey::Str(family, part) = &self.name_keys[n as usize] else {
+            return None;
+        };
+        let slot = match part.strip_prefix("rec")? {
+            "" => 0,
+            k => {
+                let k = k.strip_prefix('_')?;
+                if k.starts_with('0') || !k.bytes().all(|b| b.is_ascii_digit()) {
+                    return None;
+                }
+                k.parse::<usize>().ok()?
+            }
+        };
+        let Kind::Inductive { all, nested, .. } = &self.decls.get(family)?.kind else {
+            return None;
+        };
+        (slot == 0 || (all.first() == Some(family) && slot <= *nested)).then_some(*family)
+    }
+    /// Whether a fresh declaration cannot have name `n`: a declaration has it, or it is a generated recursor name
+    /// of an installed block ([`Environment::recursor_family`]).
+    pub(crate) fn taken(&self, n: Name) -> bool {
+        self.decls.contains_key(&n) || self.recursor_family(n).is_some()
+    }
     pub fn has_root(&self, mut n: Name, root: &str) -> bool {
         loop {
             match &self.name_keys[n as usize] {
