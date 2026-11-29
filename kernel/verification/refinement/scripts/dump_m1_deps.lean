@@ -3,7 +3,8 @@ import Kernel
 
 open Lean
 
-def m1PublicRoots : List Name :=
+/-- Statement entry points and observers for M1 (public API + EndStatement observers). -/
+def m1EntryPoints : List Name :=
   [ `Kernel.parse.Input.new
   , `Kernel.parse.Input.str_name
   , `Kernel.parse.Input.num_name
@@ -12,17 +13,15 @@ def m1PublicRoots : List Name :=
   , `Kernel.declaration.Input.declare
   , `Kernel.parse.Input.flush
   , `Kernel.storage.Map.get
+  , `Kernel.verified_arena.Arena.try_get
+  , `Kernel.nbe.Store.Insts.CoreDefaultDefault.default
+  , `Kernel.check.check_declaration
+  , `Kernel.check.check_typed
+  , `Kernel.native.authorized
   ]
 
-def m1CallbackRoots : List Name :=
-  m1PublicRoots ++
-  [ `Kernel.check.check_typed
-  , `Kernel.parse.worker_entry
-  , `Kernel.parse.worker_loop
-  ]
-
-def m1m3Roots : List Name :=
-  m1CallbackRoots ++
+/-- Additional M2–M3 statement entry points (transactions + queries). -/
+def m2m3EntryPoints : List Name :=
   [ `Kernel.parse.transaction.Input.checkpoint
   , `Kernel.parse.transaction.Input.commit_checkpoint
   , `Kernel.parse.transaction.Input.rollback
@@ -32,13 +31,35 @@ def m1m3Roots : List Name :=
   , `Kernel.parse.query.Input.is_def_eq_under
   ]
 
-def walkEnv (env : Environment) (roots : List Name) :
-    Std.HashMap Name (Option Name) := Id.run do
+/-- Index all `Kernel.*` closure invocation methods (`*.call_once`, `*.call_mut`, `*.call`)
+by their enclosing closure type prefix, so callbacks passed to higher-order externals
+(`catch_unwind`, `catch_worker`, `checkers.run`, `OnceLock.get_or_init`) are discovered
+mechanically from the environment rather than hand-listed. -/
+def buildClosureMethodIndex (env : Environment) : Std.HashMap String (Array Name) := Id.run do
+  let mut idx : Std.HashMap String (Array Name) := {}
+  for (n, _) in env.constants.map₁.toList do
+    let s := n.toString
+    if s.startsWith "Kernel." &&
+        (s.endsWith ".call_once" || s.endsWith ".call_mut" || s.endsWith ".call") then
+      match s.splitOn ".Insts." with
+      | prefixStr :: _ :: _ =>
+        let cur := idx.getD prefixStr #[]
+        idx := idx.insert prefixStr (cur.push n)
+      | _ => pure ()
+  return idx
+
+/-- Walk the elaborated Lean environment from `roots`, recording:
+  - BFS parent map (`node -> Option parent`)
+  - All direct dependency edges `(caller, callee)` for reachable constants.
+When `followCallbacks = true`, reaching any closure type `T` also enqueues every
+`T.Insts.*.call_{once,mut}` method present in the environment. -/
+def walkEnv (env : Environment) (closureIdx : Std.HashMap String (Array Name))
+    (roots : List Name) (followCallbacks : Bool) :
+    Std.HashMap Name (Option Name) × Array (Name × Name) := Id.run do
   let mut parent : Std.HashMap Name (Option Name) := {}
+  let mut edges : Array (Name × Name) := #[]
   let mut queue : Array Name := #[]
   for r in roots do
-    if !env.contains r then
-      dbg_trace s!"WARNING: missing root {r}"
     if env.contains r && !parent.contains r then
       parent := parent.insert r none
       queue := queue.push r
@@ -56,43 +77,76 @@ def walkEnv (env : Environment) (roots : List Name) :
         for ctor in ii.ctors do
           deps := deps.insert ctor
       | _ => pure ()
+      if followCallbacks then
+        if let some methods := closureIdx[u.toString]? then
+          for m in methods do
+            deps := deps.insert m
       for d in deps do
+        edges := edges.push (u, d)
         if !parent.contains d then
           parent := parent.insert d (some u)
           queue := queue.push d
-  return parent
+  return (parent, edges)
 
-def dumpClosure (env : Environment) (label : String) (roots : List Name) : IO Unit := do
-  let parent := walkEnv env roots
+def modNameOf (env : Environment) (n : Name) : Name :=
+  match env.getModuleIdxFor? n with
+  | some idx => env.allImportedModuleNames[idx.toNat]!
+  | none => .anonymous
+
+def isTrackedExternal (env : Environment) (n : Name) : Bool :=
+  match env.find? n with
+  | some (.axiomInfo _) =>
+    n != `propext && n != `Classical.choice && n != `Quot.sound
+  | some (.opaqueInfo _) => true
+  | _ => (modNameOf env n).toString.startsWith "KernelModel."
+
+def dumpClosure (env : Environment) (closureIdx : Std.HashMap String (Array Name))
+    (label : String) (roots : List Name) (followCallbacks : Bool)
+    (emitUses : Bool) : IO Unit := do
+  let (parent, edges) := walkEnv env closureIdx roots followCallbacks
   let mut axioms : Array (Name × Name × String) := #[]
+  let mut opaques : Array (Name × Name × String) := #[]
   let mut modelDefs : Array (Name × Name × String) := #[]
   for (n, pOpt) in parent.toList do
     if let some ci := env.find? n then
-      let modName :=
-        match env.getModuleIdxFor? n with
-        | some idx => env.allImportedModuleNames[idx.toNat]!
-        | none => .anonymous
+      let modName := modNameOf env n
       let modStr := modName.toString
       let via := match pOpt with | some p => p.toString | none => "<ROOT>"
       match ci with
       | .axiomInfo _ =>
         if n != `propext && n != `Classical.choice && n != `Quot.sound then
           axioms := axioms.push (n, modName, via)
+      | .opaqueInfo _ =>
+        opaques := opaques.push (n, modName, via)
       | _ =>
         if modStr.startsWith "KernelModel." then
           modelDefs := modelDefs.push (n, modName, via)
   let axiomsSorted := axioms.qsort (fun a b => a.1.toString < b.1.toString)
+  let opaquesSorted := opaques.qsort (fun a b => a.1.toString < b.1.toString)
   let modelDefsSorted := modelDefs.qsort (fun a b => a.1.toString < b.1.toString)
-  IO.println s!"=== {label}: total_consts={parent.size}, non_logical_axioms={axiomsSorted.size}, kernelmodel_consts={modelDefsSorted.size} ==="
+  IO.println s!"=== {label}: total_consts={parent.size}, non_logical_axioms={axiomsSorted.size}, opaques={opaquesSorted.size}, kernelmodel_consts={modelDefsSorted.size} ==="
   IO.println "--- AXIOMS ---"
   for (n, m, via) in axiomsSorted do
     IO.println s!"AX\t{n}\t{m}\t{via}"
+  IO.println "--- OPAQUES ---"
+  for (n, m, via) in opaquesSorted do
+    IO.println s!"OP\t{n}\t{m}\t{via}"
   IO.println "--- KERNELMODEL_CONSTS ---"
   for (n, m, via) in modelDefsSorted do
     IO.println s!"KM\t{n}\t{m}\t{via}"
+  if emitUses then
+    let mut uses : Array (String × String) := #[]
+    for (u, d) in edges do
+      if isTrackedExternal env d then
+        uses := uses.push (d.toString, u.toString)
+    let usesSorted := uses.qsort (fun a b => if a.1 == b.1 then a.2 < b.2 else a.1 < b.1)
+    IO.println "--- USES ---"
+    for (target, caller) in usesSorted do
+      IO.println s!"USE\t{target}\t{caller}"
 
 #eval show MetaM Unit from do
   let env ← getEnv
-  dumpClosure env "M1_PUBLIC" m1PublicRoots
-  dumpClosure env "M1_CALLBACKS" m1CallbackRoots
-  dumpClosure env "M1_M3_CALLBACKS" m1m3Roots
+  let closureIdx := buildClosureMethodIndex env
+  dumpClosure env closureIdx "M1_PUBLIC" m1EntryPoints false false
+  dumpClosure env closureIdx "M1_CALLBACKS" m1EntryPoints true false
+  dumpClosure env closureIdx "M1_M3_CALLBACKS" (m1EntryPoints ++ m2m3EntryPoints) true true

@@ -115,17 +115,16 @@ def alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne
     ok (!eq)
 
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T, @A>}::reserve"]
-def alloc.vec.Vec.reserve
+noncomputable def alloc.vec.Vec.reserve
   {T : Type _} (A : Type _) : alloc.vec.Vec T → Std.Usize → Result (alloc.vec.Vec T) :=
-  fun v additional =>
-    if v.val.length + additional.val ≤ Usize.max then ok v else fail maximumSizeExceeded
-
-def cloneListElems {T : Type _} (cl : core.clone.Clone T) : List T → Result (List T)
-  | [] => ok []
-  | x :: xs => do
-    let y ← cl.clone x
-    let ys ← cloneListElems cl xs
-    ok (y :: ys)
+  fun v additional => do
+    let sz ← core.mem.size_of T
+    let needed := v.val.length + additional.val
+    let isizeMax := Usize.max / 2
+    if needed ≤ Usize.max ∧ (sz.val = 0 ∨ needed * sz.val ≤ isizeMax) then
+      ok v
+    else
+      fail maximumSizeExceeded
 
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T, @A>}::extend_from_within"]
 def alloc.vec.Vec.extend_from_within
@@ -146,7 +145,7 @@ def alloc.vec.Vec.extend_from_within
       | .Included x => if x.val < Usize.max then ok (x.val + 1) else fail panic
     if lo ≤ hi ∧ hi ≤ v.val.length then
       let sub := (v.val.drop lo).take (hi - lo)
-      let cloned ← cloneListElems corecloneCloneInst sub
+      let cloned ← StdModel.cloneList corecloneCloneInst sub
       let combined := v.val ++ cloned
       if h : combined.length ≤ Usize.max then
         ok (.from combined h)

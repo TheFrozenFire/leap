@@ -77,12 +77,8 @@ axiom core.io.error.Error.Insts.CoreFmtDisplay.fmt
   core.io.error.Error → core.fmt.Formatter → Result ((core.result.Result Unit
     core.fmt.Error) × core.fmt.Formatter)
 
-/-- [core::mem::size_of]:
-    Source: '/rustc/library/core/src/mem/mod.rs', lines 375:0-375:34
-    Name pattern: [core::mem::size_of]
-    Visibility: public -/
-@[rust_fun "core::mem::size_of"]
-axiom core.mem.size_of (T : Type _) : Result Std.Usize
+-- `core.mem.size_of` is declared in `KernelModel.Std` so `Vec.reserve`, `SmallVec.with_capacity`,
+-- and `HashMap.reserve` can check byte-size capacity overflow against `isize::MAX`.
 
 /-- [core::num::error::{impl core::fmt::Debug for core::num::error::TryFromIntError}::fmt]:
     Source: '/rustc/library/core/src/num/error.rs', lines 8:9-8:14
@@ -211,12 +207,12 @@ axiom flat.Image.u32s : flat.Image → Std.Usize → Result (Slice Std.U32)
 /-- [leap_kernel::flat::HINT_TABLE]
     Source: 'src/flat.rs', lines 17:0-17:32
     Visibility: public -/
-axiom flat.HINT_TABLE : Result Std.Usize
+def flat.HINT_TABLE : Result Std.Usize := ok 9#usize
 
 /-- [leap_kernel::flat::HINTS]
     Source: 'src/flat.rs', lines 16:0-16:27
     Visibility: public -/
-axiom flat.HINTS : Result Std.Usize
+def flat.HINTS : Result Std.Usize := ok 8#usize
 
 /-- [core::sync::atomic::{core::sync::atomic::Atomic<u8, core::sync::atomic::private::Align1<u8>>}::load]:
     Source: '/rustc/library/core/src/sync/atomic.rs', lines 3141:12-3141:66; this code is generated from a macro invocation at: '/rustc/library/core/src/sync/atomic.rs', lines 4040:0-4057:1
@@ -254,9 +250,18 @@ axiom
     Name pattern: [num_traits::cast::ToPrimitive::to_u32]
     Visibility: public -/
 @[trait_default, rust_fun "num_traits::cast::ToPrimitive::to_u32"]
-axiom num_traits.cast.ToPrimitive.to_u32.default
+def num_traits.cast.ToPrimitive.to_u32.default
   {Self : Type _} (ToPrimitiveInst : num_traits.cast.ToPrimitive Self) :
-  Self → Result (Option Std.U32)
+  Self → Result (Option Std.U32) :=
+  fun x => do
+    let o ← ToPrimitiveInst.to_u64 x
+    match o with
+    | none => ok none
+    | some v =>
+      if h : v.val ≤ U32.max then
+        ok (some (U32.ofNatCore v.val (by simp [U32.max, U32.numBits, UScalarTy.numBits] at h ⊢; omega)))
+      else
+        ok none
 
 /-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Handle<T>}::wait]:
     Source: 'src/parse/checkers.rs', lines 14:4-16:5 -/
@@ -280,7 +285,19 @@ axiom limits.beat
 
 /-- [leap_kernel::limits::recursion_limit]:
     Source: 'src/limits.rs', lines 96:0-98:1 -/
-axiom limits.recursion_limit : Std.U32 → Std.U32 → Result Std.U32
+def limits.recursion_limit : Std.U32 → Std.U32 → Result Std.U32 :=
+  fun configured physical =>
+    if configured = 0#u32 then
+      ok physical
+    else
+      let scaled := min (configured.val * 16) U32.max
+      if physical.val ≤ scaled then
+        ok physical
+      else
+        ok (U32.ofNatCore scaled (by
+          have hle : scaled ≤ U32.max := Nat.min_le_right _ _
+          simp only [U32.max, U32.numBits, UScalarTy.numBits] at hle ⊢
+          omega))
 
 /-- [core::str::traits::{impl core::slice::index::SliceIndex<str, str> for core::ops::range::RangeFrom<usize>}::get_unchecked_mut]:
     Source: '/rustc/library/core/src/str/traits.rs', lines 518:4-518:75
@@ -369,7 +386,8 @@ axiom limits.Limits.enter : limits.Limits → Result limits.Scope
 
 /-- [leap_kernel::limits::{leap_kernel::limits::Limits}::max_rec_depth]:
     Source: 'src/limits.rs', lines 55:4-57:5 -/
-axiom limits.Limits.max_rec_depth : limits.Limits → Result Std.U32
+def limits.Limits.max_rec_depth : limits.Limits → Result Std.U32 :=
+  fun l => ok l.max_rec_depth_val
 
 /-- [std::sync::once_lock::{std::sync::once_lock::OnceLock<T>}::get_or_init]:
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 346:4-348:25

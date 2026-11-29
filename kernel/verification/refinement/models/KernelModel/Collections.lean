@@ -1,5 +1,6 @@
 module
 public import KernelModel.FxHash
+public import KernelModel.Std
 @[expose] public section
 open Aeneas Aeneas.Std Result ControlFlow Error
 open Kernel
@@ -69,19 +70,28 @@ def search {K V Q : Type} (borrow : core.borrow.Borrow K Q) (eq : core.cmp.Eq Q)
 
 end FiniteMap
 
-/-- An arbitrary Rust capacity choice. Only capacity bounds, not a growth policy, may be used by proofs. This abstraction ranges over every allocation/growth policy. -/
-axiom mapCapacity (context : std.collections.hash.map.HashMap K V S A) (old : Std.Usize) (n : Nat) (h : n ≤ Usize.max) : Std.Usize
-
-/-- Every successful reserve provides at least the requested capacity and preserves existing capacity. -/
-axiom mapCapacity_bound (context : std.collections.hash.map.HashMap K V S A) (old : Std.Usize) (n : Nat) (h : n ≤ Usize.max) :
-  n ≤ (mapCapacity context old n h).val ∧ old.val ≤ (mapCapacity context old n h).val
-
 theorem map_size_bound (m : std.collections.hash.map.HashMap K V S A) :
-    m.contents.entries.length ≤ Usize.max := by
-  have hb := m.capacityBound
-  have hm := m.capacityValue.hBounds
-  simp [Usize.max, Usize.numBits, UScalarTy.numBits] at *
+    m.contents.entries.length ≤ Usize.max :=
+  m.sizeBound
+
+theorem usize_lt_pow_of_le_max {n : Nat} (h : n ≤ Usize.max) :
+    n < 2 ^ System.Platform.numBits := by
+  simp only [Usize.max, Usize.numBits, UScalarTy.numBits] at h
+  have hpos : 0 < 2 ^ System.Platform.numBits := Nat.two_pow_pos _
   omega
+
+/-- An unconstrained Rust capacity choice `≥ len`, realised as an `opaque` subtype constant
+so consistency is typechecked and no proof can depend on hashbrown's growth or tombstone policy. -/
+opaque mapCapacityVal {K V S A : Type} (m : std.collections.hash.map.HashMap K V S A) :
+    { c : Std.Usize // m.contents.entries.length ≤ c.val } :=
+  ⟨Usize.ofNatCore m.contents.entries.length (usize_lt_pow_of_le_max m.sizeBound), le_rfl⟩
+
+def mapCapacity (m : std.collections.hash.map.HashMap K V S A) : Std.Usize :=
+  (mapCapacityVal m).1
+
+theorem mapCapacity_bound (m : std.collections.hash.map.HashMap K V S A) :
+    m.contents.entries.length ≤ (mapCapacity m).val :=
+  (mapCapacityVal m).2
 
 def updateValue (m : FiniteMap K V) (k : K) (v : V) : FiniteMap K V :=
   ⟨m.entries.map (fun p => (p.1, if p.1 = k then v else p.2)), by
@@ -102,24 +112,36 @@ def cloneEntries (ck : core.clone.Clone K) (cv : core.clone.Clone V) :
 
 def withContents (m : std.collections.hash.map.HashMap K V S A) (c : FiniteMap K V) :
     Result (std.collections.hash.map.HashMap K V S A) :=
-  if h : c.entries.length ≤ m.capacityValue.val then ok ⟨c, m.capacityValue, h⟩
-  else if hn : c.entries.length ≤ Usize.max then
-    ok ⟨c, mapCapacity m m.capacityValue c.entries.length hn, (mapCapacity_bound _ _ _ _).1⟩
+  if h : c.entries.length ≤ Usize.max then ok ⟨c, h⟩
   else fail maximumSizeExceeded
 
-/-- Iteration order is deliberately opaque. Every successful iterator yields a permutation of the contents, including each entry exactly once. The abstraction admits every Rust iteration order. -/
-axiom mapOrder (m : std.collections.hash.map.HashMap K V S A) : List (K × V)
+/-- Iteration order is deliberately opaque (an `opaque` subtype constant with a witness
+permutation). Every successful iterator yields a permutation of the contents, including each
+entry exactly once. -/
+opaque mapOrderVal {K V S A : Type} (m : std.collections.hash.map.HashMap K V S A) :
+    { xs : List (K × V) // xs.Perm m.contents.entries } :=
+  ⟨m.contents.entries, List.Perm.refl _⟩
+
+def mapOrder (m : std.collections.hash.map.HashMap K V S A) : List (K × V) :=
+  (mapOrderVal m).1
 
 /-- The only constraint on the unspecified order is permutation of the map entries. -/
-axiom mapOrder_perm (m : std.collections.hash.map.HashMap K V S A) :
-  (mapOrder m).Perm m.contents.entries
+theorem mapOrder_perm (m : std.collections.hash.map.HashMap K V S A) :
+    (mapOrder m).Perm m.contents.entries :=
+  (mapOrderVal m).2
 
 /-- Set traversal has the same unspecified-order contract as map traversal. -/
-axiom setOrder (m : std.collections.hash.set.HashSet T S A) : List T
+opaque setOrderVal {T S A : Type} (m : std.collections.hash.set.HashSet T S A) :
+    { xs : List T // xs.Perm (m.map.contents.entries.map Prod.fst) } :=
+  ⟨m.map.contents.entries.map Prod.fst, List.Perm.refl _⟩
+
+def setOrder (m : std.collections.hash.set.HashSet T S A) : List T :=
+  (setOrderVal m).1
 
 /-- Every Rust set traversal yields each member exactly once, in an unspecified order. -/
-axiom setOrder_perm (m : std.collections.hash.set.HashSet T S A) :
-  (setOrder m).Perm (m.map.contents.entries.map Prod.fst)
+theorem setOrder_perm (m : std.collections.hash.set.HashSet T S A) :
+    (setOrder m).Perm (m.map.contents.entries.map Prod.fst) :=
+  (setOrderVal m).2
 
 /-- Short-circuiting traversal consumes the failing/succeeding element before returning the remaining iterator. Closure state is threaded through every call. -/
 def iterAll (f : core.ops.function.FnMut F T Bool) : F → List T → Result (Bool × List T)
@@ -163,7 +185,7 @@ end KernelModel
 def std.collections.hash.map.HashMap.capacity
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
   std.collections.hash.map.HashMap K V S A → Result Std.Usize :=
-  fun m => ok m.capacityValue
+  fun m => ok (KernelModel.mapCapacity m)
 
 /-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::iter]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 675:4-675:40
@@ -186,7 +208,7 @@ def std.collections.hash.map.HashMap.iter
 def std.collections.hash.map.HashMap.len
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
   std.collections.hash.map.HashMap K V S A → Result Std.Usize :=
-  fun m => ok (Usize.ofNatCore m.contents.entries.length (Nat.lt_of_le_of_lt m.capacityBound m.capacityValue.hmax))
+  fun m => ok (Usize.ofNatCore m.contents.entries.length (KernelModel.usize_lt_pow_of_le_max m.sizeBound))
 
 /-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::is_empty]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 745:4-745:34
@@ -209,7 +231,7 @@ def std.collections.hash.map.HashMap.clear
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
   std.collections.hash.map.HashMap K V S A → Result
     (std.collections.hash.map.HashMap K V S A) :=
-  fun m => ok ⟨KernelModel.FiniteMap.empty, m.capacityValue, by simp [KernelModel.FiniteMap.empty]⟩
+  fun _ => ok ⟨KernelModel.FiniteMap.empty, by simp [KernelModel.FiniteMap.empty]⟩
 
 /-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::entry]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1012:4-1012:57
@@ -230,21 +252,15 @@ def std.collections.hash.map.HashMap.entry
     | some (stored, v) =>
       ok (.Occupied ⟨stored, v⟩, fun e => match e with
         | .Occupied e => ⟨KernelModel.updateValue m.contents stored e.value,
-            KernelModel.mapCapacity m m.capacityValue m.contents.entries.length
-              (KernelModel.map_size_bound m), by
-              simpa [KernelModel.updateValue] using (KernelModel.mapCapacity_bound m m.capacityValue
-                m.contents.entries.length (KernelModel.map_size_bound m)).1⟩
+            by simpa [KernelModel.updateValue] using m.sizeBound⟩
         | .Vacant _ => m)
     | none =>
       if h : m.contents.entries.length + 1 ≤ Usize.max then
-        let cap := KernelModel.mapCapacity m m.capacityValue (m.contents.entries.length + 1) h
         ok (.Vacant ⟨k, none⟩, fun e => match e with
           | .Vacant e => match e.value with
-            | none => ⟨m.contents,
-                KernelModel.mapCapacity m m.capacityValue m.contents.entries.length (by omega),
-                (KernelModel.mapCapacity_bound _ _ _ _).1⟩
-            | some v => ⟨m.contents.put k v, cap,
-                Nat.le_trans (KernelModel.FiniteMap.put_length_le _ _ _) (KernelModel.mapCapacity_bound _ _ _ _).1⟩
+            | none => m
+            | some v => ⟨m.contents.put k v,
+                Nat.le_trans (KernelModel.FiniteMap.put_length_le _ _ _) h⟩
           | .Occupied _ => m)
       else fail maximumSizeExceeded
 
@@ -319,8 +335,8 @@ def std.collections.hash.map.HashMap.remove
     match found with
     | none => ok (none, m)
     | some (k, v) =>
-      ok (some v, ⟨m.contents.erase k, m.capacityValue,
-        Nat.le_trans (List.length_filter_le _ _) m.capacityBound⟩)
+      ok (some v, ⟨m.contents.erase k,
+        Nat.le_trans (List.length_filter_le _ _) m.sizeBound⟩)
 
 /-- [std::collections::hash::map::{impl core::clone::Clone for std::collections::hash::map::HashMap<K, V, S, A>}::clone]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1437:4-1437:27
@@ -339,8 +355,7 @@ def std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
     let entries ← KernelModel.cloneEntries corecloneCloneInst corecloneCloneInst1 m.contents.entries
     let contents ← KernelModel.clonedContents entries
     if h : contents.entries.length ≤ Usize.max then
-      ok ⟨contents, KernelModel.mapCapacity m 0#usize contents.entries.length h,
-        (KernelModel.mapCapacity_bound _ _ _ _).1⟩
+      ok ⟨contents, h⟩
     else fail maximumSizeExceeded
 
 /-- [std::collections::hash::map::{impl core::default::Default for std::collections::hash::map::HashMap<K, V, S, alloc::alloc::Global>}::default]:
@@ -355,7 +370,7 @@ def std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
   Result (std.collections.hash.map.HashMap K V S alloc.alloc.Global) :=
   do
     let _ ← coredefaultDefaultInst.default
-    ok ⟨KernelModel.FiniteMap.empty, 0#usize, by simp [KernelModel.FiniteMap.empty]⟩
+    ok ⟨KernelModel.FiniteMap.empty, by simp [KernelModel.FiniteMap.empty]⟩
 
 /-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::next]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2105:4-2105:48
@@ -569,7 +584,13 @@ def smallvec.SmallVec.with_capacity
   {A : Type _} {Clause0_Item : Type _} (ArrayInst : smallvec.Array A
   Clause0_Item) :
   Std.Usize → Result (smallvec.SmallVec A Clause0_Item) :=
-  fun _ => ok ⟨alloc.vec.Vec.new _⟩
+  fun n => do
+    let sz ← core.mem.size_of Clause0_Item
+    let isizeMax := Usize.max / 2
+    if sz.val = 0 ∨ n.val * sz.val ≤ isizeMax then
+      ok ⟨alloc.vec.Vec.new _⟩
+    else
+      fail maximumSizeExceeded
 
 @[rust_fun "smallvec::{smallvec::SmallVec<@A, @Clause0_Item>}::is_empty"]
 def smallvec.SmallVec.is_empty
@@ -585,13 +606,16 @@ def std.collections.hash.map.HashMap.reserve
   (corehashBuildHasherInst : core.hash.BuildHasher S Clause2_Hasher) :
   std.collections.hash.map.HashMap K V S A → Std.Usize → Result
     (std.collections.hash.map.HashMap K V S A) :=
-  fun m additional =>
+  fun m additional => do
+    let sz ← core.mem.size_of (K × V)
     let needed := m.contents.entries.length + additional.val
-    if h : needed ≤ Usize.max then
-      let cap := KernelModel.mapCapacity m m.capacityValue needed h
-      ok ⟨m.contents, cap,
-        Nat.le_trans (Nat.le_add_right _ _) (KernelModel.mapCapacity_bound m m.capacityValue needed h).1⟩
-    else fail maximumSizeExceeded
+    let isizeMax := Usize.max / 2
+    -- hashbrown 0.17.1 panics with capacity overflow if `len + additional` overflows `usize`,
+    -- or if the backing table layout (`buckets * (size_of::<(K, V)>() + 1) + 16`) exceeds `isize::MAX`.
+    if needed ≤ isizeMax ∧ needed * (sz.val + 1) ≤ isizeMax then
+      ok m
+    else
+      fail maximumSizeExceeded
 
 @[rust_fun
   "std::collections::hash::map::{core::ops::index::Index<std::collections::hash::map::HashMap<@K, @V, @S, @A>, &'0 @Q, @V>}::index"]
@@ -886,12 +910,8 @@ theorem search_spec (borrow : core.borrow.Borrow K Q) (eq : core.cmp.Eq Q) (view
 
 theorem withContents_spec (m : std.collections.hash.map.HashMap K V S A) (c : FiniteMap K V)
     (h : c.entries.length ≤ Usize.max) :
-    ∃ m', withContents m c = ok m' ∧ m'.contents = c ∧
-      m.capacityValue.val ≤ m'.capacityValue.val := by
-  unfold withContents
-  split
-  · exact ⟨_, rfl, rfl, Nat.le_refl _⟩
-  · exact ⟨_, rfl, rfl, (mapCapacity_bound _ _ _ _).2⟩
+    ∃ m', withContents m c = ok m' ∧ m'.contents = c := by
+  exact ⟨⟨c, h⟩, by simp [withContents, h], rfl⟩
 
 /-- Borrowed lookup uses the actual Rust borrowing dictionary and mathematical equality only under its explicit lawfulness hypothesis. -/
 @[step] theorem map_get_spec (eqK : core.cmp.Eq K) (hashK : core.hash.Hash K)
@@ -930,7 +950,7 @@ theorem find_key (entries : List (K × V)) (k : K) (p : K × V)
         ∀ q, q ≠ k → m'.contents.lookup q = m.contents.lookup q ⦄ := by
   have hp := withContents_spec m (m.contents.put k v)
     (Nat.le_trans (FiniteMap.put_length_le _ _ _) hSize)
-  obtain ⟨m', hret, hc, _⟩ := hp
+  obtain ⟨m', hret, hc⟩ := hp
   simp only [std.collections.hash.map.HashMap.insert, search_identity eqK hEq, bind_ok]
   generalize hf : m.contents.entries.find? (fun p => decide (p.1 = k)) = found
   cases found with
@@ -1025,34 +1045,6 @@ theorem fx_finish_deterministic (a b : rustc_hash.FxHasher) (h : a.writes = b.wr
     rustc_hash.FxHasher.Insts.CoreHashHasher.finish a =
       rustc_hash.FxHasher.Insts.CoreHashHasher.finish b := by
   simp [rustc_hash.FxHasher.Insts.CoreHashHasher.finish, h]
-
-end KernelModel
-
-namespace KernelModel
-
-/-- The sequential state of a OnceLock. Initializing an empty cell stores one successful value; reading a full cell never calls another initializer. This state must be threaded through the native-reference static to model its interior mutation. -/
-abbrev OnceState (T : Type) := Option T
-
-def onceInit (f : core.ops.function.FnOnce F Unit T) (state : OnceState T) (closure : F) :
-    Result (T × OnceState T) :=
-  match state with
-  | some value => ok (value, some value)
-  | none => do let value ← f.call_once closure (); ok (value, some value)
-
-@[simp] theorem onceInit_ready (f : core.ops.function.FnOnce F Unit T) (value : T) (closure : F) :
-    onceInit f (some value) closure = ok (value, some value) := rfl
-
-@[step] theorem onceInit_empty_spec (f : core.ops.function.FnOnce F Unit T) (closure : F) (value : T)
-    (h : f.call_once closure () = ok value) :
-    onceInit f none closure ⦃ r state => r = value ∧ state = some value ⦄ := by
-  simp [onceInit, h]
-
-/-- Once a value has been successfully stored, any subsequent initializer is ignored and the cell's value remains fixed. -/
-theorem onceInit_at_most_once (f : core.ops.function.FnOnce F Unit T)
-    (g : core.ops.function.FnOnce G Unit T) (c : F) (d : G) (value : T)
-    (h : f.call_once c () = ok value) :
-    (do let (_, state) ← onceInit f none c; onceInit g state d) = ok (value, some value) := by
-  simp [onceInit, h]
 
 end KernelModel
 
@@ -1163,11 +1155,11 @@ namespace KernelModel
 
 @[step] theorem map_capacity_spec (m : std.collections.hash.map.HashMap K V S A) :
     std.collections.hash.map.HashMap.capacity m ⦃ n => m.contents.entries.length ≤ n.val ⦄ := by
-  simpa [std.collections.hash.map.HashMap.capacity] using m.capacityBound
+  simpa [std.collections.hash.map.HashMap.capacity] using mapCapacity_bound m
 
 @[step] theorem map_clear_spec (m : std.collections.hash.map.HashMap K V S A) :
     std.collections.hash.map.HashMap.clear m
-      ⦃ m' => m'.contents.entries = [] ∧ m'.capacityValue = m.capacityValue ⦄ := by
+      ⦃ m' => m'.contents.entries = [] ⦄ := by
   simp [std.collections.hash.map.HashMap.clear, FiniteMap.empty]
 
 @[step] theorem fx_write_spec (h : rustc_hash.FxHasher) (s : Slice Std.U8) :

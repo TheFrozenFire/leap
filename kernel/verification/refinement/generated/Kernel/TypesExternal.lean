@@ -41,8 +41,11 @@ axiom std.sync.poison.mutex.Mutex (T : Type _) : Type
 @[rust_type "std::sync::once_lock::OnceLock"]
 axiom std.sync.once_lock.OnceLock (T : Type _) : Type
 
-/-- [leap_kernel::limits::Limits] (in-house resource/cancellation limits). -/
-axiom limits.Limits : Type
+/-- [leap_kernel::limits::Limits] (in-house resource/cancellation limits; `max_rec_depth` field
+exposed for pure `Limits.max_rec_depth`). -/
+structure limits.Limits where
+  heartbeats : Std.U64
+  max_rec_depth_val : Std.U32
 
 /-- [leap_kernel::limits::Scope] (in-house limits scope guard). -/
 axiom limits.Scope : Type

@@ -184,6 +184,11 @@ def jsonNext (self : json.Elements) : Result (Option json.Value × json.Elements
 
 def jsonIterator : Iterator json.Elements json.Value := {next := jsonNext}
 end StdModel
+/-- [core::mem::size_of]: ABI type size in bytes (host constant; used by allocation-overflow checks
+and store accounting). -/
+@[rust_fun "core::mem::size_of"]
+axiom core.mem.size_of (T : Type _) : Result Std.Usize
+
 namespace StdModel
 
 /-- Bytewise UTF-8 validation, with the same error prefix and sequence lengths as Rust. -/

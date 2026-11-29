@@ -21,9 +21,9 @@ end KernelModel
 @[rust_type "std::collections::hash::map::HashMap"]
 structure std.collections.hash.map.HashMap (K V S A : Type) where
   contents : KernelModel.FiniteMap K V
-  /-- Capacity is part of the state: clearing a map preserves it. -/
-  capacityValue : Std.Usize
-  capacityBound : contents.entries.length ≤ capacityValue.val
+  /-- Length fits in `usize`; table capacity is intentionally outside the state so no false
+  hashbrown capacity equation can be derived. -/
+  sizeBound : contents.entries.length ≤ Usize.max
 
 @[rust_type "std::collections::hash::set::HashSet"]
 structure std.collections.hash.set.HashSet (T S A : Type) where
