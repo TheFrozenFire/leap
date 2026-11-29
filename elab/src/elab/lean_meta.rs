@@ -3178,7 +3178,7 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
         let Some(decls) = Images::entries(m.ir.root, "Lean.IR.declMapExt") else { continue };
         for k in 0..unsafe { array_size(decls) } {
             let h = unsafe { lean_rt::ir::decode_head(array_get(decls, k)) };
-            heads.insert(name_string(h.name), (h.params.iter().map(|p| (p.ty, p.borrow)).collect(), h.ret));
+            heads.insert(name_string(h.name()), (h.params.iter().map(|p| (p.ty, p.borrow)).collect(), h.ret));
         }
     }
     let mut differing = Vec::new();
@@ -3884,6 +3884,14 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
         let mut meta = Meta::enter(self)?;
         let r = info::convert(&mut meta.rt, ts, holes).map_err(|Trap(t)| format!("info trees: {t}"));
+        drop(meta);
+        Some(r)
+    }
+
+    /// Capture a scoped command's environment, options, namespace and opens for its info tree.
+    pub(crate) fn lean_meta_command_info_context(&mut self) -> Option<Result<crate::elab::info_tree::LeanContext, String>> {
+        let mut meta = Meta::enter(self)?;
+        let r = info::snapshot_command_context(&mut meta.rt).map_err(|Trap(t)| format!("command info context: {t}"));
         drop(meta);
         Some(r)
     }

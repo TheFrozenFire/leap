@@ -1161,7 +1161,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 r.and(uses)
             } else { r };
             stages.elaborated(i0, meta0, workers0);
-            if profiling { profile_command(m, cmd_line, false); }
+            // The last handler's command ends after its linters and the snapshot tasks its messages wait for.
+            if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(m, cmd_line, false); }
             // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
             // elaborates.
             if let Err(x) = r.or_else(|x| if matches!(&x, crate::meta::Ex::Internal(i) if i.is_interrupt()) { Ok(()) } else { Err(x) }) {
@@ -1185,6 +1186,7 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 let linted = e.lean_meta_frontend_linters(&top_ref);
                 if linted.is_ok() { errors = e.command_logged_errors(); }
                 stages.elaborated(i0, meta0, workers0);
+                if profiling { profile_command(m, cmd_line, false); }
                 if let Err(x) = linted {
                     let reason = message(e, x);
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
