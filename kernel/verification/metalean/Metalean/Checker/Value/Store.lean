@@ -171,15 +171,15 @@ All keys are exact structural values (`LawfulBEq` + `LawfulHashable`).
 opened lambda body roots (removable check #4). -/
 structure Store where
   evalCache : Std.HashMap (KExpr × VEnv) Val := {}
-  whnfCache : Std.HashMap (Option Nat × Bool × VCtx × Val) Val := {}
-  inferValCache : Std.HashMap (Option Nat × VCtx × Val) Val := {}
-  inferOnlyCache : Std.HashMap (Option Nat × VCtx × KExpr × VEnv) Val := {}
-  inferCache : Std.HashMap (Option Nat × VCtx × KExpr × VEnv) Val := {}
-  equalCache : Std.HashMap (Option Nat × VCtx × Val × Val) Unit := {}
+  whnfCache : Std.HashMap (Bool × VCtx × Val) Val := {}
+  inferValCache : Std.HashMap (VCtx × Val) Val := {}
+  inferOnlyCache : Std.HashMap (VCtx × KExpr × VEnv) Val := {}
+  inferCache : Std.HashMap (VCtx × KExpr × VEnv) Val := {}
+  equalCache : Std.HashMap (VCtx × Val × Val) Unit := {}
   /-- Negative conversion cache for pairs already shown non-convertible without hitting fuel
   exhaustion (unreferenced by `StoreInv`, since returning `false` from `convM` carries no `DefEq`
   obligation). -/
-  unequalCache : Std.HashMap (Option Nat × VCtx × Val × Val) Unit := {}
+  unequalCache : Std.HashMap (VCtx × Val × Val) Unit := {}
   /-- Sticky per-call flag set whenever conversion hits fuel exhaustion, probe budget exhaustion,
   or an internal `none`, preventing `withConvCache` from recording an inconclusive `false` in
   `unequalCache`. -/
@@ -188,24 +188,10 @@ structure Store where
   `none` in normal conversion, matching `kernel/src/nbe.rs::PROBE_BUDGET`). Unreferenced by
   `StoreInv`. -/
   probeLeft : Option Nat := none
-  /-- Optional lower bound on inductive block positions whose ι, K, projection, `natLit`-vs-`ctor`,
-  and structure-η reductions are disabled during staged signature checks. Keyed into all
-  reduction-dependent caches so entries cannot cross cutoff modes. -/
-  noIotaFrom : Option Nat := none
 
 instance : Inhabited Store := ⟨{}⟩
 
 def Store.empty : Store := {}
-
-/-- Fresh staged store disabling ι, K, projection, and structure-η reductions for blocks at
-position `≥ p0` (`ideas/inductive-admission.md`). -/
-def Store.staged (p0 : Nat) : Store := { noIotaFrom := some p0 }
-
-/-- Whether ι, K, projection, and structure-η reductions for block `pos` are permitted in `st`. -/
-@[inline] def Store.iotaAllowed (st : Store) (pos : Nat) : Bool :=
-  match st.noIotaFrom with
-  | none => true
-  | some p0 => pos < p0
 
 /-- State-plus-failure monad over `Store` (plain function type for crisp proof unfolding). -/
 abbrev StoreM (α : Type) := Store → Option (α × Store)
@@ -827,39 +813,20 @@ theorem ConvPost.symm {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx} {v₁ v
 /-- Semantic store invariant: every cached entry in all six maps satisfies its operation postcondition. -/
 def StoreInv {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (st : Store) : Prop :=
   (∀ (e : KExpr) (ρ : VEnv) (v : Val), st.evalCache[(e, ρ)]? = some v → EvalPost E ℓ e ρ v) ∧
-  (∀ (ni : Option Nat) (ud : Bool) (c : VCtx) (v w : Val), st.whnfCache[(ni, ud, c, v)]? = some w → WhnfPost E ℓ c v w) ∧
-  (∀ (ni : Option Nat) (c : VCtx) (v vt : Val), st.inferValCache[(ni, c, v)]? = some vt → InferValPost E ℓ c v vt) ∧
-  (∀ (ni : Option Nat) (c : VCtx) (e : KExpr) (ρ : VEnv) (vt : Val), st.inferOnlyCache[(ni, c, e, ρ)]? = some vt → InferOnlyPost E ℓ c e ρ vt) ∧
-  (∀ (ni : Option Nat) (c : VCtx) (e : KExpr) (ρ : VEnv) (vt : Val), st.inferCache[(ni, c, e, ρ)]? = some vt → InferPost E ℓ c e ρ vt) ∧
-  (∀ (ni : Option Nat) (c : VCtx) (v₁ v₂ : Val), st.equalCache[(ni, c, v₁, v₂)]? = some () → ConvPost E ℓ c v₁ v₂)
+  (∀ (ud : Bool) (c : VCtx) (v w : Val), st.whnfCache[(ud, c, v)]? = some w → WhnfPost E ℓ c v w) ∧
+  (∀ (c : VCtx) (v vt : Val), st.inferValCache[(c, v)]? = some vt → InferValPost E ℓ c v vt) ∧
+  (∀ (c : VCtx) (e : KExpr) (ρ : VEnv) (vt : Val), st.inferOnlyCache[(c, e, ρ)]? = some vt → InferOnlyPost E ℓ c e ρ vt) ∧
+  (∀ (c : VCtx) (e : KExpr) (ρ : VEnv) (vt : Val), st.inferCache[(c, e, ρ)]? = some vt → InferPost E ℓ c e ρ vt) ∧
+  (∀ (c : VCtx) (v₁ v₂ : Val), st.equalCache[(c, v₁, v₂)]? = some () → ConvPost E ℓ c v₁ v₂)
 
 theorem StoreInv.empty {ζ : Sigs} (E : Env ζ) (ℓ : Nat) : StoreInv E ℓ Store.empty := by
   refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
   · intro _ _ _ h; simp [Store.empty] at h
-  · intro _ _ _ _ _ h; simp [Store.empty] at h
   · intro _ _ _ _ h; simp [Store.empty] at h
-  · intro _ _ _ _ _ h; simp [Store.empty] at h
-  · intro _ _ _ _ _ h; simp [Store.empty] at h
+  · intro _ _ _ h; simp [Store.empty] at h
   · intro _ _ _ _ h; simp [Store.empty] at h
-
-theorem StoreInv.staged {ζ : Sigs} (E : Env ζ) (ℓ p0 : Nat) : StoreInv E ℓ (Store.staged p0) := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro _ _ _ h; simp [Store.staged] at h
-  · intro _ _ _ _ _ h; simp [Store.staged] at h
-  · intro _ _ _ _ h; simp [Store.staged] at h
-  · intro _ _ _ _ _ h; simp [Store.staged] at h
-  · intro _ _ _ _ _ h; simp [Store.staged] at h
-  · intro _ _ _ _ h; simp [Store.staged] at h
-
-theorem StoreInv.ofNoIotaFrom {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (ni : Option Nat) :
-    StoreInv E ℓ { noIotaFrom := ni } := by
-  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro _ _ _ h; simp at h
-  · intro _ _ _ _ _ h; simp at h
-  · intro _ _ _ _ h; simp at h
-  · intro _ _ _ _ _ h; simp at h
-  · intro _ _ _ _ _ h; simp at h
-  · intro _ _ _ _ h; simp at h
+  · intro _ _ _ _ h; simp [Store.empty] at h
+  · intro _ _ _ h; simp [Store.empty] at h
 
 private theorem hashMap_insert_inv {K V : Type} [BEq K] [Hashable K] [LawfulBEq K]
     {P : K → V → Prop} {m : Std.HashMap K V} {k : K} {v : V}
@@ -880,41 +847,41 @@ theorem StoreInv.insertEval {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
     hst.2.1, hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertWhnf {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
-    {ni : Option Nat} {ud : Bool} {c : VCtx} {v w : Val}
+    {ud : Bool} {c : VCtx} {v w : Val}
     (hst : StoreInv E ℓ st) (hpost : WhnfPost E ℓ c v w) :
-    StoreInv E ℓ { st with whnfCache := st.whnfCache.insert (ni, ud, c, v) w } :=
-  ⟨hst.1, fun ni' ud' c' v' w' => hashMap_insert_inv (P := fun k w => WhnfPost E ℓ k.2.2.1 k.2.2.2 w) (fun k => hst.2.1 k.1 k.2.1 k.2.2.1 k.2.2.2) hpost (ni', ud', c', v') w',
+    StoreInv E ℓ { st with whnfCache := st.whnfCache.insert (ud, c, v) w } :=
+  ⟨hst.1, fun ud' c' v' w' => hashMap_insert_inv (P := fun k w => WhnfPost E ℓ k.2.1 k.2.2 w) (fun k => hst.2.1 k.1 k.2.1 k.2.2) hpost (ud', c', v') w',
     hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertInferVal {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
-    {ni : Option Nat} {c : VCtx} {v vt : Val}
+    {c : VCtx} {v vt : Val}
     (hst : StoreInv E ℓ st) (hpost : InferValPost E ℓ c v vt) :
-    StoreInv E ℓ { st with inferValCache := st.inferValCache.insert (ni, c, v) vt } :=
-  ⟨hst.1, hst.2.1, fun ni' c' v' vt' => hashMap_insert_inv (P := fun k vt => InferValPost E ℓ k.2.1 k.2.2 vt) (fun k => hst.2.2.1 k.1 k.2.1 k.2.2) hpost (ni', c', v') vt',
+    StoreInv E ℓ { st with inferValCache := st.inferValCache.insert (c, v) vt } :=
+  ⟨hst.1, hst.2.1, fun c' v' vt' => hashMap_insert_inv (P := fun k vt => InferValPost E ℓ k.1 k.2 vt) (fun k => hst.2.2.1 k.1 k.2) hpost (c', v') vt',
     hst.2.2.2.1, hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertInferOnly {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
-    {ni : Option Nat} {c : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val}
+    {c : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val}
     (hst : StoreInv E ℓ st) (hpost : InferOnlyPost E ℓ c e ρ vt) :
-    StoreInv E ℓ { st with inferOnlyCache := st.inferOnlyCache.insert (ni, c, e, ρ) vt } :=
+    StoreInv E ℓ { st with inferOnlyCache := st.inferOnlyCache.insert (c, e, ρ) vt } :=
   ⟨hst.1, hst.2.1, hst.2.2.1,
-    fun ni' c' e' ρ' vt' => hashMap_insert_inv (P := fun k vt => InferOnlyPost E ℓ k.2.1 k.2.2.1 k.2.2.2 vt) (fun k => hst.2.2.2.1 k.1 k.2.1 k.2.2.1 k.2.2.2) hpost (ni', c', e', ρ') vt',
+    fun c' e' ρ' vt' => hashMap_insert_inv (P := fun k vt => InferOnlyPost E ℓ k.1 k.2.1 k.2.2 vt) (fun k => hst.2.2.2.1 k.1 k.2.1 k.2.2) hpost (c', e', ρ') vt',
     hst.2.2.2.2.1, hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertInfer {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
-    {ni : Option Nat} {c : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val}
+    {c : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val}
     (hst : StoreInv E ℓ st) (hpost : InferPost E ℓ c e ρ vt) :
-    StoreInv E ℓ { st with inferCache := st.inferCache.insert (ni, c, e, ρ) vt } :=
+    StoreInv E ℓ { st with inferCache := st.inferCache.insert (c, e, ρ) vt } :=
   ⟨hst.1, hst.2.1, hst.2.2.1, hst.2.2.2.1,
-    fun ni' c' e' ρ' vt' => hashMap_insert_inv (P := fun k vt => InferPost E ℓ k.2.1 k.2.2.1 k.2.2.2 vt) (fun k => hst.2.2.2.2.1 k.1 k.2.1 k.2.2.1 k.2.2.2) hpost (ni', c', e', ρ') vt',
+    fun c' e' ρ' vt' => hashMap_insert_inv (P := fun k vt => InferPost E ℓ k.1 k.2.1 k.2.2 vt) (fun k => hst.2.2.2.2.1 k.1 k.2.1 k.2.2) hpost (c', e', ρ') vt',
     hst.2.2.2.2.2⟩
 
 theorem StoreInv.insertEqual {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {st : Store}
-    {ni : Option Nat} {c : VCtx} {v₁ v₂ : Val}
+    {c : VCtx} {v₁ v₂ : Val}
     (hst : StoreInv E ℓ st) (hpost : ConvPost E ℓ c v₁ v₂) :
-    StoreInv E ℓ { st with equalCache := st.equalCache.insert (ni, c, v₁, v₂) () } :=
+    StoreInv E ℓ { st with equalCache := st.equalCache.insert (c, v₁, v₂) () } :=
   ⟨hst.1, hst.2.1, hst.2.2.1, hst.2.2.2.1, hst.2.2.2.2.1,
-    fun ni' c' v₁' v₂' => hashMap_insert_inv (P := fun k _ => ConvPost E ℓ k.2.1 k.2.2.1 k.2.2.2) (fun k _ => hst.2.2.2.2.2 k.1 k.2.1 k.2.2.1 k.2.2.2) hpost (ni', c', v₁', v₂') ()⟩
+    fun c' v₁' v₂' => hashMap_insert_inv (P := fun k _ => ConvPost E ℓ k.1 k.2.1 k.2.2) (fun k _ => hst.2.2.2.2.2 k.1 k.2.1 k.2.2) hpost (c', v₁', v₂') ()⟩
 
 /-! ### Generic cache wrappers for `StoreM` and `convM` -/
 
@@ -983,12 +950,11 @@ check, positive caching on `true`, and negative caching on `false` only when no 
 fuel/budget exhaustion (`!st'.hitFuel`). -/
 def withConvCache (vctx : VCtx) (v₁ v₂ : Val) (run : Store → Bool × Store) (st : Store) :
     Bool × Store :=
-  let ni := st.noIotaFrom
   if v₁ == v₂ then (true, st)
-  else if (st.equalCache[(ni, vctx, v₁, v₂)]?).isSome then (true, st)
-  else if (st.equalCache[(ni, vctx, v₂, v₁)]?).isSome then (true, st)
-  else if (st.unequalCache[(ni, vctx, v₁, v₂)]?).isSome then (false, st)
-  else if (st.unequalCache[(ni, vctx, v₂, v₁)]?).isSome then (false, st)
+  else if (st.equalCache[(vctx, v₁, v₂)]?).isSome then (true, st)
+  else if (st.equalCache[(vctx, v₂, v₁)]?).isSome then (true, st)
+  else if (st.unequalCache[(vctx, v₁, v₂)]?).isSome then (false, st)
+  else if (st.unequalCache[(vctx, v₂, v₁)]?).isSome then (false, st)
   else
     match st.probeLeft with
     | some 0 => (false, { st with hitFuel := true })
@@ -997,9 +963,9 @@ def withConvCache (vctx : VCtx) (v₁ v₂ : Val) (run : Store → Bool × Store
       let (res, st') := run { st with hitFuel := false, probeLeft := nextProbeBudget p }
       let st'' := { st' with hitFuel := prevHit || st'.hitFuel }
       if res then
-        (true, { st'' with equalCache := st''.equalCache.insert (ni, vctx, v₁, v₂) () })
+        (true, { st'' with equalCache := st''.equalCache.insert (vctx, v₁, v₂) () })
       else if !st'.hitFuel then
-        (false, { st'' with unequalCache := st''.unequalCache.insert (ni, vctx, v₁, v₂) () })
+        (false, { st'' with unequalCache := st''.unequalCache.insert (vctx, v₁, v₂) () })
       else (false, st'')
 
 theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx}
@@ -1017,30 +983,30 @@ theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx}
     obtain ⟨rfl, rfl⟩ := h
     exact ⟨hInv, fun _ => hrefl (eq_of_beq hbeq)⟩
   · simp only [hbeq] at h
-    by_cases hhit1 : (st.equalCache[(st.noIotaFrom, vctx, v₁, v₂)]?).isSome = true
+    by_cases hhit1 : (st.equalCache[(vctx, v₁, v₂)]?).isSome = true
     · simp only [hhit1, ↓reduceIte] at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
-      cases hget : st.equalCache[(st.noIotaFrom, vctx, v₁, v₂)]? with
+      cases hget : st.equalCache[(vctx, v₁, v₂)]? with
       | none => rw [hget] at hhit1; simp at hhit1
       | some u =>
         cases u
-        exact ⟨hInv, fun _ => hInv.2.2.2.2.2 st.noIotaFrom vctx v₁ v₂ hget⟩
+        exact ⟨hInv, fun _ => hInv.2.2.2.2.2 vctx v₁ v₂ hget⟩
     · simp only [hhit1] at h
-      by_cases hhit2 : (st.equalCache[(st.noIotaFrom, vctx, v₂, v₁)]?).isSome = true
+      by_cases hhit2 : (st.equalCache[(vctx, v₂, v₁)]?).isSome = true
       · simp only [hhit2, ↓reduceIte] at h
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
-        cases hget : st.equalCache[(st.noIotaFrom, vctx, v₂, v₁)]? with
+        cases hget : st.equalCache[(vctx, v₂, v₁)]? with
         | none => rw [hget] at hhit2; simp at hhit2
         | some u =>
           cases u
-          exact ⟨hInv, fun _ => ConvPost.symm hE (hInv.2.2.2.2.2 st.noIotaFrom vctx v₂ v₁ hget)⟩
+          exact ⟨hInv, fun _ => ConvPost.symm hE (hInv.2.2.2.2.2 vctx v₂ v₁ hget)⟩
       · simp only [hhit2] at h
-        by_cases hneg1 : (st.unequalCache[(st.noIotaFrom, vctx, v₁, v₂)]?).isSome = true
+        by_cases hneg1 : (st.unequalCache[(vctx, v₁, v₂)]?).isSome = true
         · simp only [hneg1, ↓reduceIte] at h
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
           exact ⟨hInv, fun hf => by cases hf⟩
         · simp only [hneg1] at h
-          by_cases hneg2 : (st.unequalCache[(st.noIotaFrom, vctx, v₂, v₁)]?).isSome = true
+          by_cases hneg2 : (st.unequalCache[(vctx, v₂, v₁)]?).isSome = true
           · simp only [hneg2, ↓reduceIte] at h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
             exact ⟨hInv, fun hf => by cases hf⟩
@@ -1050,9 +1016,9 @@ theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx}
                  let (res0, s') := run { st with hitFuel := false, probeLeft := nextProbeBudget p }
                  let st'' := { s' with hitFuel := prevHit || s'.hitFuel }
                  if res0 = true then
-                   (true, { st'' with equalCache := st''.equalCache.insert (st.noIotaFrom, vctx, v₁, v₂) () })
+                   (true, { st'' with equalCache := st''.equalCache.insert (vctx, v₁, v₂) () })
                  else if !s'.hitFuel = true then
-                   (false, { st'' with unequalCache := st''.unequalCache.insert (st.noIotaFrom, vctx, v₁, v₂) () })
+                   (false, { st'' with unequalCache := st''.unequalCache.insert (vctx, v₁, v₂) () })
                  else (false, st'')) = (res, st') →
                 StoreInv E ℓ st' ∧ (res = true → ConvPost E ℓ vctx v₁ v₂) := by
               intro p hrun

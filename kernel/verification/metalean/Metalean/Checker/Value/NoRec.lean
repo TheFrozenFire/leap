@@ -1209,7 +1209,10 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
       guard (kh.pos < kE₀.size)
       let (lsEnv, tyKExpr) ← headTypeKExpr kE₀ kh
       guard (checkHeadValid kE₀ ℓ (FLevel.params ℓ) kh)
-      pure (.head kh, (tyKExpr.instSubst lsEnv #[] 0).lift 0 ctx.size)
+      let w := match headTermKExpr kE₀ kh with
+        | some (lsTerm, tmKExpr) => (tmKExpr.instSubst lsTerm #[] 0).lift 0 ctx.size
+        | none => .head kh
+      pure (w, (tyKExpr.instSubst lsEnv #[] 0).lift 0 ctx.size)
     | .ind pos s fls ps is =>
       match getNoRecIndHeader kE₀ kI pos with
       | some (nlevels, params, indices, level) => do

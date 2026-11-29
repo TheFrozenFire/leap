@@ -1518,6 +1518,23 @@ fn overlap_hypotheses_in_context_order() {
     check_project(&[("CompPoly", include_str!("fixtures/overlap_hypotheses_order.lean"))]);
 }
 
+/// Lean code reads an imported module's constants off its `ModuleData` (`constNames`), the module one of the
+/// dependency set's artifacts.
+#[test]
+fn imported_module_data_lists_its_constants() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/imported_const_names.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("toPerm listed: true"), "{messages}");
+}
+
+/// `exact?` finds a lemma of an imported module of the dependency set, whose `ModuleData.constants` it walks.
+#[test]
+fn library_search_finds_imported_lemmas() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/imported_library_search.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("Equiv.symm_apply_apply"), "{messages}");
+}
+
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {
@@ -2556,4 +2573,12 @@ fn frontend_lakefiles_check_in_separate_environments() {
 #[test]
 fn grind_set_config_records() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_set_config_records.lean"))]);
+}
+
+/// Lean's `cbv` under `conv` shares each step's terms with `shareCommonAlphaInc`. The terms it gets back from native
+/// operations are handles, rebuilt from their children on every visit; with each handle's shared form remembered,
+/// a step shares only its new nodes.
+#[test]
+fn conv_cbv_shares_handles_once() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/cbv_conv_dedup.lean"))]);
 }

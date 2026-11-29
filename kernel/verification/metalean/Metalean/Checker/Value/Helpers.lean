@@ -1657,4 +1657,88 @@ def headTypeKExpr (kE : KEnv) : KHead → Option (Array FLevel × KExpr)
               (.forallE (.quot pos (.param 0) (.bvar 3) (.bvar 2)) (.app (.bvar 2) (.bvar 0)))))))
     | _ => none
 
+/-- Build the closed λ-expanded head term `(lsEnv, tmKExpr)` denoting `H.term` for inductive
+`KHead`s (`.ind`, `.ctor`, `.recr`), enabling `NoRec` to β/ι-reduce unsaturated `.head` nodes. -/
+def headTermKExpr (kE : KEnv) : KHead → Option (Array FLevel × KExpr)
+  | .ind pos s fls =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      match kI.indices[s]? with
+      | some idxTele =>
+        let body := KExpr.ind pos s (FLevel.params kI.nlevels)
+          (kBlockVars idxTele.size kI.params.size) (kBlockVars 0 idxTele.size)
+        some (fls, kLamTele kI.params (kLamTele idxTele body))
+      | none => none
+    | _ => none
+  | .ctor pos s c fls =>
+    match kE[pos]? with
+    | some (.inductive kI) =>
+      match kI.ctors[s]?.bind (·[c]?) with
+      | some kc =>
+        let nparams := kI.params.size
+        let nfields := kc.ordinary.size
+        let nrec := kc.recursive.size
+        let ordTys := kc.ordinary.map (·.type)
+        let recTys := Array.ofFn fun r : Fin nrec =>
+          (kRecFieldTypeExpr pos kI nfields kc.recursive[r]).lift 0 r.val
+        let body := KExpr.ctor pos s c (FLevel.params kI.nlevels)
+          (kBlockVars (nfields + nrec) nparams)
+          (kBlockVars nrec nfields)
+          (kBlockVars 0 nrec)
+        some (fls, kLamTele kI.params (kLamTele ordTys (kLamTele recTys body)))
+      | none => none
+    | _ => none
+  | .recr pos sNat fls fl =>
+    match kE[pos]? with
+    | some (.inductive kI) => do
+      let nparams := kI.params.size
+      let nsorts := kI.nsorts
+      let nmotives := kI.motiveCount
+      let nmins := kI.minorCount
+      let primMotiveTys := Array.ofFn fun s₀ : Fin nsorts =>
+        let idxTele := kI.indices[s₀.val]?.getD #[]
+        (kMotiveTypeExpr pos s₀.val kI.nlevels nparams idxTele).lift 0 s₀.val
+      let auxMotiveTys ← (Array.ofFn fun a : Fin kI.nnested => a).mapM fun a =>
+        let kaux : KAuxSort := kI.auxSorts[a]
+        match kE[kaux.containerPos]? with
+        | some (KEntry.inductive kIa) =>
+          (kIa.indices[kaux.sort]?).map fun idxTele =>
+            ((kMotiveTypeExpr kaux.containerPos kaux.sort kIa.nlevels kIa.params.size idxTele).instSubst
+              (kaux.levels.push (.param kI.nlevels)) kaux.params 0).lift 0 (nsorts + a.val)
+        | _ => none
+      let primCaseTys := kRecrPrimaryCaseTys pos kI
+      let auxCaseTys := kRecrAuxCaseTys kE pos kI
+      let idxTys ← match sNat with
+        | .inl s₀ =>
+          (kI.indices[s₀]?).map fun idxTele => kTeleLift idxTele (nmotives + nmins)
+        | .inr a =>
+          match kI.auxSorts[a]? with
+          | some kaux =>
+            match kE[kaux.containerPos]? with
+            | some (KEntry.inductive kIa) =>
+              (kIa.indices[kaux.sort]?).map fun idxTele =>
+                let shiftedPs := kaux.params.map (·.lift 0 (nmotives + nmins))
+                Array.ofFn fun j : Fin idxTele.size =>
+                  idxTele[j].instSubst kaux.levels shiftedPs j.val
+            | _ => none
+          | none => none
+      let nidx := idxTys.size
+      let majTy := kSortTypeExpr pos kI sNat (FLevel.params kI.nlevels)
+        (kBlockVars (nmotives + nmins + nidx) nparams) (kBlockVars 0 nidx)
+      let body := KExpr.recr pos sNat (FLevel.params kI.nlevels) (.param kI.nlevels)
+        (kBlockVars (1 + nidx + nmins + nmotives) nparams)
+        (kBlockVars (1 + nidx + nmins) nmotives)
+        (kBlockVars (1 + nidx) nmins)
+        (kBlockVars 1 nidx)
+        (.bvar 0)
+      some (fls.push fl,
+        kLamTele kI.params
+          (kLamTele primMotiveTys
+            (kLamTele auxMotiveTys
+              (kLamTele primCaseTys
+                (kLamTele auxCaseTys
+                  (kLamTele idxTys (.lam majTy body)))))))
+    | _ => none
+  | .quot .. => none
+
 end Metalean.Checker.Value

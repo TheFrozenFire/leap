@@ -271,6 +271,14 @@ struct Watch {
 /// A lane process's exit status after the module it built: the zygote forks the lane again for its next one.
 pub(super) const NEXT_MODULE: i32 = 75;
 
+/// End a lane's process with `code`, its output flushed: without the thread-local destructors and exit handlers that
+/// `std::process::exit` runs, which would free the state the process shares with its zygote and so copy its pages.
+pub(super) fn end_lane(code: i32) -> ! {
+    use std::io::Write;
+    let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    unsafe { libc::_exit(code) }
+}
+
 pub(super) enum Fork {
     /// The lanes' parent, once every lane ended: the build's exit code.
     Parent(i32),

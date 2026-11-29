@@ -2535,6 +2535,16 @@ def importedConstantMap (moduleData : Array ModuleData) : Std.HashMap Name Const
             map := map.insert cname cinfo
   return map
 
+/-- `mkModuleData`'s order of a module's constants `names` (in the order the module added them): at the private level,
+`foldStage2` of the kernel environment's constants (the `PersistentHashMap` stage the module added them to); at an
+exported one, sorted by `Name.quickCmp`. -/
+def moduleDataOrder (names : Array Name) («private» : Bool) : Array Name :=
+  if «private» then
+    let m : PersistentHashMap Name Unit := names.foldl (init := {}) fun m n => m.insert n ()
+    m.foldl (fun ns n _ => ns.push n) #[]
+  else
+    names.qsort (lt := fun n₁ n₂ => n₁.quickCmp n₂ == .lt)
+
 /-- `finalizeImport`'s `const2ModIdx`: each module's constants of `moduleData` in turn, then the auxiliary declarations
 its IR has (`extraConstNames`, `extra` at the module's position), the first module of a name keeping it, into a map
 made with room for all of them. -/
@@ -3149,9 +3159,10 @@ unsafe def sparseCasesOnEntries (n indName : Name) (majorPos arity : Nat) (ctors
   let info : Meta.SparseCasesOnInfo := { indName, majorPos, arity, insterestingCtors := ctors }
   return #[recordEntry sparseCasesOnExtName n, recordEntry sparseCasesOnInfoExtName (n, info)]
 
-/-- A generated congruence theorem's argument kinds. None for a theorem `env` lacks. -/
+/-- A generated congruence theorem's argument kinds. None for a theorem `env` lacks, one another branch realized (an
+earlier declaration's asynchronous proof) included, as `mkMapDeclarationExtension`'s export keeps it. -/
 unsafe def congrKindsEntries (env : Environment) (n : Name) (kinds : Array String) : IO (Array RecordEntry) := do
-  unless env.contains n do return #[]
+  unless env.contains (skipRealize := false) n do return #[]
   let kinds ← IO.ofExcept (kinds.mapM congrKindOfString)
   return #[recordEntry congrKindsExt.name (n, kinds)]
 
@@ -3160,10 +3171,11 @@ action's `modifyEnv` does. -/
 def publishCongrKinds (env : Environment) (n : Name) (kinds : Array String) : IO Environment := do
   return congrKindsExt.insert env n (← IO.ofExcept (kinds.mapM congrKindOfString))
 
-/-- A functional induction principle's correspondence with its function. None for a principle `env` lacks. -/
+/-- A functional induction principle's correspondence with its function. None for a principle `env` lacks, one
+another branch realized included, as `mkMapDeclarationExtension`'s export keeps it. -/
 unsafe def funIndInfoEntries (env : Environment) (n funName : Name) (levelMask : Array Bool) (params : Array String) :
     IO (Array RecordEntry) := do
-  unless env.contains n do return #[]
+  unless env.contains (skipRealize := false) n do return #[]
   let info : FunIndInfo := ⟨funName, n, levelMask, ← IO.ofExcept (params.mapM funIndParamOfString)⟩
   return #[recordEntry funIndInfoExt.name (n, info)]
 
@@ -4031,22 +4043,32 @@ def recordClosedTermsBefore (names : Array Name) : CoreM (NameMap ClosedTermCach
   closedTermsBefore.set (module, cache)
   return cache
 
-/-- The name generator Lean's compiler names the free variables of `decls`' code from. Its prefix includes the
-declarations and the source position of their compilation, since separate `example` commands compile the same
-`_example` name. It is in a range above the native elaborator's (`frame::RUN_NAMES`, the info trees' conversions).
-The compiler orders variables added to a join point by their name hashes (`extendJoinPointContext`), so its code
-does not depend on how many Lean runs and names came before it in the module. -/
-def compileNGen (module : Name) (decls : Array Name) (ref : Syntax) : NameGenerator :=
-  let group := ((1 <<< 62) ||| (3 <<< 60) ||| (hash (module, decls)).toNat % (1 <<< 60))
-  let pos := ref.getPos?.map (·.byteIdx) |>.getD 0
-  { namePrefix := .num (.num `_uniq group) pos }
+/-- The declaration groups compiled in the current module, for giving repeated groups distinct compiler variables. -/
+initialize compileNGenCounts : IO.Ref (Name × Std.HashMap (Array Name) Nat) ← IO.mkRef (.anonymous, {})
+
+/-- The name generator Lean's compiler names the free variables of `decls`' code from. The first compilation uses
+`_uniq.N`, `N` a hash of the names in a range above the native elaborator's (`frame::RUN_NAMES`, the info trees'
+conversions). Later compilations of the same group also include the source position and occurrence, since separate
+`example` commands compile the same `_example` name. The compiler orders variables added to a join point by their
+name hashes (`extendJoinPointContext`), so its code does not depend on how many Lean runs came before it. -/
+def compileNGen (decls : Array Name) : CoreM NameGenerator := do
+  let module := (← getEnv).mainModule
+  let occurrence ← compileNGenCounts.modifyGet fun (owner, counts) =>
+    let counts := if owner == module then counts else {}
+    let occurrence := counts.getD decls 0
+    (occurrence, (module, counts.insert decls (occurrence + 1)))
+  let root : Name := .num `_uniq ((1 <<< 62) ||| (3 <<< 60) ||| (hash decls).toNat % (1 <<< 60))
+  let namePrefix ← if occurrence == 0 then pure root else do
+    let pos := (← getRef).getPos?.map (·.byteIdx) |>.getD 0
+    pure <| .num root (hash (module, pos, occurrence)).toNat
+  return { namePrefix := namePrefix }
 
 /-- Run `Lean.compileDecls` in the caller's runtime, its compiler naming from `compileNGen`. An asynchronous call
 forks the declaration name generator and diagnostic state and publishes its compiler environment and snapshot to the
 calling command. -/
 def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := do
   let _ ← recordClosedTermsBefore decls
-  let compilerNGen := compileNGen (← getEnv).mainModule decls (← getRef)
+  let compilerNGen ← compileNGen decls
   if !Elab.async.get (← getOptions) then
     let _ ← traceBlock "compiler env" (← getEnv).checked
     let ngen ← getNGen

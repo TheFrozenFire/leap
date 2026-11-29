@@ -3082,7 +3082,7 @@ pub fn set_build_imports(names: &[String], build_modules: &[String], dependencie
 
 /// The image of `module`, a module the build's dependency set built, made from its artifact: each `.olean` part a
 /// `ModuleData` of the module's imports and the entries its artifact holds for that part, its constants the native
-/// environment's. Its IR is the artifact's, but for the modules of stock's toolchain, whose IR is the runtime's own
+/// environment's, which the `ModuleData` Lean code gets for it makes on first access (`env::artifact_module_data`). Its IR is the artifact's, but for the modules of stock's toolchain, whose IR is the runtime's own
 /// program (stock's `.ir` on the search path), as Lean's executable links them. Our stack's toolchain ([`toolchain_set`])
 /// is its artifacts' images, IR included.
 fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
@@ -3203,6 +3203,11 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
 }
 
 /// Whether `module`'s image takes its IR from its artifact ([`artifact_image`]).
+/// Whether `module`'s image is made from an artifact of our own build ([`artifact_image`]).
+pub(self) fn artifact_module(module: &str) -> bool {
+    toolchain_set().is_some_and(|t| t.contains_key(module)) || DEPENDENCY_IMAGES.with(|d| d.borrow().contains_key(module))
+}
+
 pub(self) fn artifact_ir(module: &str) -> bool {
     artifact_ir_hash(module).is_some()
 }
