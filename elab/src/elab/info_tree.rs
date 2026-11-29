@@ -383,6 +383,18 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// `withInfoHole` of a metavariable no tree has a hole of (`tacticToDischarge`'s goal, which `Term.runTactic` runs
+    /// the discharger on): the trees `f` records belong to no tree, and are dropped.
+    pub(crate) fn with_unreferenced_info_hole<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if !self.info.enabled {
+            return f(self);
+        }
+        self.push_info_frame();
+        let r = f(self);
+        drop(self.pop_info_frame());
+        r
+    }
+
     /// `withMacroExpansionInfo`.
     pub(crate) fn with_macro_expansion_info<T>(&mut self, stx: &Syntax, output: &Syntax, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
         let (stx, output) = (stx.clone(), output.clone());
