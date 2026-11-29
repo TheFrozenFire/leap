@@ -655,7 +655,7 @@ impl<C: Core> Elab<C> {
         let mut body = self.cdot_go(e, info, scope, &mut binders)?;
         if binders.len() == 1 {
             let x1 = binders[0].ident_name();
-            let x = Syntax::ident(self.cdot_var("x", scope));
+            let x = self.cdot_ident(&binders[0], "x", scope);
             body = replace_ident(&body, x1, &x);
             binders[0] = x;
         }
@@ -669,13 +669,21 @@ impl<C: Core> Elab<C> {
         self.add_scope(n, scope)
     }
 
+    fn cdot_ident(&mut self, source: &Syntax, s: &str, scope: u64) -> Syntax {
+        let info = match (source.head_pos(), source.tail_end()) {
+            (Some(pos), Some(end)) => crate::syntax::Info::Synth { pos, end, canonical: true },
+            _ => crate::syntax::Info::None,
+        };
+        Syntax::with_info(crate::syntax::Node::Ident(self.cdot_var(s, scope), vec![]), info)
+    }
+
     /// `expandCDot?.go`: the `·`s replaced by fresh variables, collected in `binders`.
     fn cdot_go(&mut self, stx: &Syntax, info: Option<Name>, scope: u64, binders: &mut Vec<Syntax>) -> R<Syntax> {
         if stx.ident_name().is_some() || stx.atom_val().is_some() || stx.args().is_empty() && !self.is_cdot_for_info(stx, info) {
             return Ok(stx.clone());
         }
         if self.is_cdot_for_info(stx, info) {
-            let id = Syntax::ident(self.cdot_var(&format!("x{}", binders.len() + 1), scope));
+            let id = self.cdot_ident(stx, &format!("x{}", binders.len() + 1), scope);
             binders.push(id.clone());
             return Ok(id);
         }
@@ -704,7 +712,7 @@ impl<C: Core> Elab<C> {
         } else {
             stx.args().iter().map(|a| self.cdot_go(a, info, scope, binders)).collect::<R<Vec<_>>>()?
         };
-        Ok(Syntax::node(k, args))
+        Ok(Syntax::with_info(crate::syntax::Node::Node(k, args), stx.1))
     }
 
     /// `h ▸ e`: rewrite with the equation `h` (Lean's `elabSubst`).
@@ -1652,7 +1660,7 @@ fn replace_ident(stx: &Syntax, from: Option<Name>, to: &Syntax) -> Syntax {
     if stx.atom_val().is_some() || stx.args().is_empty() {
         return stx.clone();
     }
-    Syntax::node(stx.kind(), stx.args().iter().map(|a| replace_ident(a, from, to)).collect())
+    Syntax::with_info(crate::syntax::Node::Node(stx.kind(), stx.args().iter().map(|a| replace_ident(a, from, to)).collect()), stx.1)
 }
 
 /// `Syntax.decodeScientificLitVal?`, for source literals and macro-constructed scientific syntax.
