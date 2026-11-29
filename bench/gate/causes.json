@@ -1,7 +1,7 @@
 {
  "mathlib": {
-  "causes": 454,
-  "covered": 372,
+  "causes": 460,
+  "covered": 385,
   "chosen": {
    "None|X differs: type": {
     "module": "Mathlib.Combinatorics.SimpleGraph.Walk.Operations",
@@ -9,7 +9,7 @@
    },
    "None|extra X": {
     "module": "Mathlib.CategoryTheory.Limits.Bicones",
-    "shard": 1
+    "shard": 3
    },
    "None|missing record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\"],\"_\":false}": {
     "module": "Mathlib.GroupTheory.CoprodI",
@@ -44,7 +44,7 @@
     "shard": 1
    },
    "built|X differs: type": {
-    "module": "Mathlib.Order.Monotone.Defs",
+    "module": "Mathlib.Data.Finset.Preimage",
     "shard": 1
    },
    "built|X differs: value": {
@@ -124,7 +124,7 @@
     "shard": 1
    },
    "built|missing record {\"_\":[\"_\",\"_\",\"_\"]}": {
-    "module": "Mathlib.Tactic.Linter.DocString",
+    "module": "Mathlib.Data.List.Induction",
     "shard": 1
    },
    "built|missing record {\"_\":[\"_\",\"_\"],\"_\":[N,N,N,N,N,N],\"_\":[N,N,N,N,N,N]}": {
@@ -132,7 +132,7 @@
     "shard": 1
    },
    "built|missing record {\"_\":[{\"_\":false,\"_\":N,\"_\":N}],\"_\":[N],\"_\":[{\"_\":null}]": {
-    "module": "Mathlib.Algebra.Notation.Defs",
+    "module": "Mathlib.Algebra.Group.Monoid",
     "shard": 1
    },
    "built|missing record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\"],\"_\":[],\"_\"": {
@@ -159,16 +159,20 @@
     "module": "Mathlib.Tactic.Inclusion.ExtensionAPI.Basic",
     "shard": 1
    },
+   "failed|'calc' expression has type": {
+    "module": "Mathlib.MeasureTheory.Measure.Regular",
+    "shard": 1
+   },
    "failed|'change' tactic failed, pattern": {
     "module": "Mathlib.Analysis.Convex.Caratheodory",
     "shard": 1
    },
    "failed|(deterministic) timeout at `_`, maximum number of heartbeats (N) has b": {
-    "module": "Mathlib.Logic.Function.Basic",
+    "module": "Mathlib.Algebra.Group.Pi.Lemmas",
     "shard": 1
    },
    "failed|@[gcongr] attribute only applies to lemmas proving f x\u2081 ... x\u2099 \u223c f x\u2081'": {
-    "module": "Mathlib.Basic.SetLike.Basic",
+    "module": "Mathlib.Basic.NNReal.Defs",
     "shard": 1
    },
    "failed|@[to_dual] failed to insert a cast to make `_` applied to `_` well typ": {
@@ -176,7 +180,7 @@
     "shard": 1
    },
    "failed|Application type mismatch: The argument": {
-    "module": "Mathlib.Algebra.CharP.Basic",
+    "module": "Mathlib.LinearAlgebra.Finsupp.LinearCombination",
     "shard": 1
    },
    "failed|Application type mismatch: The last": {
@@ -188,7 +192,7 @@
     "shard": 1
    },
    "failed|Failed to find LCNF signature for X": {
-    "module": "Mathlib.Algebra.Group.Semigroup",
+    "module": "Mathlib.Algebra.Field.Defs",
     "shard": 1
    },
    "failed|Failed to realize constant X:": {
@@ -200,7 +204,7 @@
     "shard": 1
    },
    "failed|Fields missing: `_`": {
-    "module": "Mathlib.Algebra.Order.Ring.Canonical",
+    "module": "Mathlib.Algebra.Algebra.Operations",
     "shard": 1
    },
    "failed|Invalid `_` definition `_`, `_` not marked `_`": {
@@ -213,7 +217,7 @@
    },
    "failed|Invalid `_` notation: The expected type of this term could not be dete": {
     "module": "Mathlib.CategoryTheory.Limits.Types.Limits",
-    "shard": 1
+    "shard": 3
    },
    "failed|Invalid dotted identifier notation: The expected type of `_` could not": {
     "module": "Mathlib.Tactic.NormNum.Basic",
@@ -224,7 +228,7 @@
     "shard": 1
    },
    "failed|Invalid pattern": {
-    "module": "Mathlib.Tactic.Tauto",
+    "module": "Mathlib.Tactic.Bound.Attribute",
     "shard": 1
    },
    "failed|Invalid target:": {
@@ -235,16 +239,12 @@
     "module": "Mathlib.RingTheory.SimpleModule.Basic",
     "shard": 1
    },
-   "failed|Provided instance": {
-    "module": "Mathlib.RingTheory.Bialgebra.Convolution",
-    "shard": 1
-   },
    "failed|Scoped attributes must be used inside namespaces": {
     "module": "Mathlib.Algebra.Order.CompleteField",
     "shard": 1
    },
    "failed|Tactic `_` failed": {
-    "module": "Mathlib.Order.Comparable",
+    "module": "Mathlib.Algebra.GroupWithZero.Indicator",
     "shard": 1
    },
    "failed|Tactic `_` failed with a nested error:": {
@@ -264,31 +264,31 @@
     "shard": 1
    },
    "failed|Tactic `_` failed: Did not find an occurrence of the pattern": {
-    "module": "Mathlib.Data.PNat.Defs",
-    "shard": 1
-   },
-   "failed|Tactic `_` failed: The left-hand side": {
-    "module": "Mathlib.RingTheory.HopfAlgebra.Convolution",
+    "module": "Mathlib.Algebra.Group.Center",
     "shard": 1
    },
    "failed|Tactic `_` failed: could not unify the conclusion of `@congr_fun ?X (f": {
     "module": "Mathlib.CategoryTheory.Bicategory.Coherence",
-    "shard": 1
+    "shard": 3
    },
    "failed|Tactic `_` failed: internal error in congruence pass hcongr lemma, fai": {
     "module": "Mathlib.CategoryTheory.Sites.IsSheafFor",
     "shard": 3
+   },
+   "failed|Tactic `_` failed: motive is not type correct:": {
+    "module": "Mathlib.MeasureTheory.Measure.Content",
+    "shard": 1
    },
    "failed|Theorem X has a `_`-proof but could not be validated as a definitional": {
     "module": "Mathlib.Order.Interval.Set.Defs",
     "shard": 1
    },
    "failed|Type mismatch": {
-    "module": "Mathlib.Order.Sum.Order",
+    "module": "Mathlib.Algebra.Algebra.Defs",
     "shard": 1
    },
    "failed|Type mismatch: After simplification, term": {
-    "module": "Mathlib.Order.Zorn",
+    "module": "Mathlib.Algebra.BigOperators.Finprod",
     "shard": 1
    },
    "failed|Unknown constant `_`": {
@@ -296,7 +296,7 @@
     "shard": 1
    },
    "failed|Unknown identifier `_`": {
-    "module": "Mathlib.CategoryTheory.Functor.Functorial",
+    "module": "Mathlib.Tactic.FieldSimp",
     "shard": 1
    },
    "failed|X and X do not generate the same number of simps lemmas.": {
@@ -336,19 +336,19 @@
     "shard": 1
    },
    "failed|X: (kernel) X: unknown constant X": {
-    "module": "Mathlib.Combinatorics.SimpleGraph.Walk.Operations",
+    "module": "Mathlib.Topology.EMetricSpace.Lipschitz",
     "shard": 1
    },
    "failed|X: (kernel) X: unknown constant X'.congr_simp": {
     "module": "Mathlib.CategoryTheory.Localization.Predicate",
-    "shard": 1
+    "shard": 3
    },
    "failed|X: (kernel) X: unknown constant X.#X": {
     "module": "Mathlib.Combinatorics.Matroid.Map",
     "shard": 1
    },
    "failed|X: (kernel) X: unknown constant X.\u00ab\u00bb": {
-    "module": "Mathlib.Algebra.Ring.Associator",
+    "module": "Mathlib.Algebra.Order.Floor.Ring",
     "shard": 1
    },
    "failed|X: (kernel) X: unknown constant X@.X.#X.#N": {
@@ -389,22 +389,22 @@
    },
    "failed|`_` failed to add declaration `_`. Nested error message:": {
     "module": "Mathlib.CategoryTheory.LiftingProperties.Adjunction",
-    "shard": 1
+    "shard": 3
    },
    "failed|`_` made no progress": {
     "module": "Mathlib.Algebra.Order.Group.Defs",
     "shard": 1
    },
    "failed|`_` was not compiled; `_` must run on inductive types first": {
-    "module": "Mathlib.Tactic.Linter.DirectoryDependency",
+    "module": "Mathlib.Algebra.Algebra.Basic",
     "shard": 1
    },
    "failed|`_` was not compiled; `_` must run on inductive types first (in a deri": {
-    "module": "Mathlib.Tactic.Linter.UnusedInstancesInType",
+    "module": "Mathlib.Algebra.Algebra.NonUnitalHom",
     "shard": 1
    },
    "failed|a realization's compilation for the module's `_`, which the module has": {
-    "module": "Mathlib.Algebra.Group.DivInvMonoid",
+    "module": "Mathlib.Algebra.FreeMonoid.Basic",
     "shard": 1
    },
    "failed|ac_rfl: the sides are not equal up to associativity and commutativity": {
@@ -416,7 +416,7 @@
     "shard": 1
    },
    "failed|antiquotation splice with a term other than an identifier": {
-    "module": "Mathlib.Tactic.NthRewrite",
+    "module": "Mathlib.Tactic.ClickSuggestions.Util",
     "shard": 1
    },
    "failed|application type mismatch": {
@@ -435,6 +435,10 @@
     "module": "Mathlib.Tactic.FieldSimp",
     "shard": 1
    },
+   "failed|congr(...) failed with left-hand side": {
+    "module": "Mathlib.MeasureTheory.OuterMeasure.OfFunction",
+    "shard": 1
+   },
    "failed|contradiction: failed": {
     "module": "Mathlib.RingTheory.Ideal.Nonunits",
     "shard": 1
@@ -445,19 +449,19 @@
    },
    "failed|could not synthesize default value for field 'fac' of 'X' using tactic": {
     "module": "Mathlib.CategoryTheory.Limits.Shapes.Products",
-    "shard": 1
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'fac_left' of 'X' using t": {
     "module": "Mathlib.CategoryTheory.LiftingProperties.Basic",
-    "shard": 1
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'forget_comp' of 'X' usin": {
-    "module": "Mathlib.Order.Category.Frm",
-    "shard": 1
+    "module": "Mathlib.Order.Category.LinOrd",
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'hom_inv_id' of 'X' using": {
-    "module": "Mathlib.CategoryTheory.ComposableArrows.Basic",
-    "shard": 1
+    "module": "Mathlib.CategoryTheory.Limits.Shapes.Images",
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'h\u2080' of 'X' using tactics": {
     "module": "Mathlib.AlgebraicTopology.ModelCategory.LeftHomotopy",
@@ -477,7 +481,7 @@
    },
    "failed|could not synthesize default value for field 'map_preimage' of 'X' usi": {
     "module": "Mathlib.CategoryTheory.Adjunction.FullyFaithful",
-    "shard": 1
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'naturality' of 'X' using": {
     "module": "Mathlib.CategoryTheory.Monad.Products",
@@ -485,7 +489,7 @@
    },
    "failed|could not synthesize default value for field 'tensorHom_def' of 'X' us": {
     "module": "Mathlib.CategoryTheory.Monoidal.Discrete",
-    "shard": 1
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'w' of 'X' using tactics": {
     "module": "Mathlib.CategoryTheory.Limits.Final",
@@ -555,16 +559,12 @@
     "module": "Mathlib.CategoryTheory.Limits.Weighted.PreservesLimit",
     "shard": 3
    },
-   "failed|fail to show termination for": {
-    "module": "Mathlib.RingTheory.Coalgebra.Convolution",
-    "shard": 1
-   },
    "failed|fail to show termination: structural recursion: Error(\"_\"); well-found": {
     "module": "Mathlib.Algebra.Group.Units.Defs",
     "shard": 1
    },
    "failed|failed to compile definition, consider marking it as 'noncomputable' b": {
-    "module": "Mathlib.Data.PNat.Notation",
+    "module": "Mathlib.Data.ENat.Basic",
     "shard": 1
    },
    "failed|failed to generate `_` instance for `_`": {
@@ -628,11 +628,11 @@
     "shard": 1
    },
    "failed|failed to synthesize (LE \u03b1)": {
-    "module": "Mathlib.Order.RelClasses",
+    "module": "Mathlib.Algebra.Order.GroupWithZero.Defs",
     "shard": 1
    },
    "failed|failed to synthesize (LT \u03b1)": {
-    "module": "Mathlib.Order.Std",
+    "module": "Mathlib.Algebra.Order.GroupWithZero.Basic",
     "shard": 1
    },
    "failed|failed to synthesize (OfNat (Set \u03b1) N)": {
@@ -656,11 +656,11 @@
     "shard": 1
    },
    "failed|failed to synthesize instance of type class": {
-    "module": "Mathlib.GroupTheory.Perm.Basic",
+    "module": "Mathlib.Algebra.Module.LinearMap.End",
     "shard": 1
    },
    "failed|field `_` has already been specified": {
-    "module": "Mathlib.Algebra.GroupWithZero.Nat",
+    "module": "Mathlib.Algebra.Group.Action.Defs",
     "shard": 1
    },
    "failed|fields missing: div_eq_mul_inv, zpow_zero', zpow_succ', zpow_neg', nnr": {
@@ -696,11 +696,11 @@
     "shard": 1
    },
    "failed|internal `_` error, term has not been internalized": {
-    "module": "Mathlib.Data.List.TakeDrop",
+    "module": "Mathlib.Data.List.Lattice",
     "shard": 1
    },
    "failed|internal exception: isDefEqStuck": {
-    "module": "Mathlib.Algebra.Order.Monoid.Basic",
+    "module": "Mathlib.Algebra.Order.CauSeq.Basic",
     "shard": 1
    },
    "failed|invalid 'end', name is missing": {
@@ -724,7 +724,7 @@
     "shard": 1
    },
    "failed|invalid `_`, `_` is not a class": {
-    "module": "Mathlib.Logic.Small.Defs",
+    "module": "Mathlib.Basic.UnivLE",
     "shard": 1
    },
    "failed|invalid dotted identifier": {
@@ -744,7 +744,7 @@
     "shard": 1
    },
    "failed|local ext attribute not supported yet": {
-    "module": "Mathlib.LinearAlgebra.Matrix.Defs",
+    "module": "Mathlib.LinearAlgebra.TensorProduct.Basic",
     "shard": 1
    },
    "failed|local grind attribute not supported yet": {
@@ -752,7 +752,7 @@
     "shard": 1
    },
    "failed|local simp attribute on a definition not supported yet": {
-    "module": "Mathlib.Data.Ordering.Lemmas",
+    "module": "Mathlib.Logic.Equiv.Basic",
     "shard": 1
    },
    "failed|match (syntax) : a pattern with a splice among other arguments": {
@@ -767,12 +767,36 @@
     "module": "Mathlib.Data.List.PeriodicityLemma",
     "shard": 1
    },
+   "failed|messages: info: None:None: PANIC at X X:N:N: cannot insert `_` into `_": {
+    "module": "Mathlib.CategoryTheory.Monoidal.Free.Coherence",
+    "shard": 3
+   },
+   "failed|messages: info: None:None: PANIC at X? X:N:N: unreachable code has bee": {
+    "module": "Mathlib.NumberTheory.Padics.PadicNumbers",
+    "shard": 1
+   },
+   "failed|messages: warning: N:N: The namespace `_` is duplicated in the declara": {
+    "module": "Mathlib.GroupTheory.FreeGroup.IsFreeGroup",
+    "shard": 1
+   },
+   "failed|messages: warning: N:N: This simp argument is unused:": {
+    "module": "Mathlib.SetTheory.Cardinal.NatCard",
+    "shard": 1
+   },
+   "failed|messages: warning: N:N: Unused tactic linter: `_` does nothing.": {
+    "module": "Mathlib.Algebra.GroupWithZero.WithZero",
+    "shard": 1
+   },
+   "failed|messages: warning: N:N: Variable name `_` is not explicitly referenced": {
+    "module": "Mathlib.Algebra.BigOperators.Group.Multiset.Basic",
+    "shard": 1
+   },
    "failed|meta layer: X failed in Lean code's command state (in X < X < X)": {
-    "module": "Mathlib.LinearAlgebra.AffineSpace.Defs",
+    "module": "Mathlib.Algebra.BigOperators.Finprod",
     "shard": 1
    },
    "failed|meta layer: a carried extension state holds a term of the declaration'": {
-    "module": "Mathlib.Topology.ContinuousMap.Defs",
+    "module": "Mathlib.Data.Finsupp.Defs",
     "shard": 1
    },
    "failed|meta layer: building X failed: a record's proof Stream'.X is not in th": {
@@ -792,7 +816,7 @@
     "shard": 1
    },
    "failed|meta layer: missing function X (in X < X < X < X < X < X < X < X)": {
-    "module": "Mathlib.Data.Set.Operations",
+    "module": "Mathlib.Algebra.Group.Basic",
     "shard": 1
    },
    "failed|meta layer: missing function X@.X (in X < X < X < X < X < X < X < X)": {
@@ -808,7 +832,7 @@
     "shard": 1
    },
    "failed|meta layer: use of an engine term from an earlier declaration (in X < ": {
-    "module": "Mathlib.Data.Quot",
+    "module": "Mathlib.Algebra.Order.GroupWithZero.Defs",
     "shard": 1
    },
    "failed|missing function X": {
@@ -824,7 +848,7 @@
     "shard": 1
    },
    "failed|module exceeded N CPU seconds": {
-    "module": "Mathlib.CategoryTheory.Monoidal.Action.Basic",
+    "module": "Mathlib.Data.Set.Card",
     "shard": 1
    },
    "failed|numDerangements_succ: (kernel) numDerangements_succ: unknown constant ": {
@@ -832,7 +856,7 @@
     "shard": 1
    },
    "failed|panicked at src/X:N:N:": {
-    "module": "Mathlib.Tactic.Matrix.ListMatrix",
+    "module": "Mathlib.Logic.Embedding.Set",
     "shard": 1
    },
    "failed|panicked at src/build/X:N:N:": {
@@ -860,11 +884,11 @@
     "shard": 1
    },
    "failed|parse error before line N": {
-    "module": "Mathlib.Order.Hom.BoundedLattice",
+    "module": "Mathlib.Algebra.Group.Indicator",
     "shard": 1
    },
    "failed|parser X is not supported: parser with its own function (a function); ": {
-    "module": "Mathlib.Algebra.Group.DivInvMonoid",
+    "module": "Mathlib.Algebra.Algebra.Equiv",
     "shard": 1
    },
    "failed|rcases: not an inductive datatype": {
@@ -896,7 +920,7 @@
     "shard": 1
    },
    "failed|simp: `_` is not supported": {
-    "module": "Mathlib.Data.List.SplitLengths",
+    "module": "Mathlib.Data.List.Rotate",
     "shard": 1
    },
    "failed|simp: invalid `_` modifier, the lemma is not an equation": {
@@ -904,7 +928,7 @@
     "shard": 1
    },
    "failed|simp: unknown configuration field `_`": {
-    "module": "Mathlib.Algebra.Order.Ring.Idempotent",
+    "module": "Mathlib.Algebra.Order.Ring.Unbundled.Rat",
     "shard": 1
    },
    "failed|simpa: type mismatch: (Eq M (X M M M (instHAdd M (X M (X M (X M (X M (": {
@@ -920,7 +944,7 @@
     "shard": 1
    },
    "failed|snapshot tasks: missing function X@.X": {
-    "module": "Mathlib.Lean.GoalsLocation",
+    "module": "Mathlib.Algebra.Notation.Defs",
     "shard": 1
    },
    "failed|structure constructor modifiers not supported yet": {
@@ -936,7 +960,7 @@
     "shard": 1
    },
    "failed|subst: invalid equality proof, it is not of the form (x = t) or (t = x": {
-    "module": "Mathlib.Data.Bundle",
+    "module": "Mathlib.Basic.Rel",
     "shard": 1
    },
    "failed|synthesized type class instance is not definitionally equal to express": {
@@ -975,8 +999,12 @@
     "module": "Mathlib.Data.List.Triplewise",
     "shard": 1
    },
+   "failed|typeclass instance problem is stuck": {
+    "module": "Mathlib.Topology.Algebra.Module.Spaces.ContinuousLinearMap",
+    "shard": 1
+   },
    "failed|typeclass instance problem is stuck, it is often due to metavariables": {
-    "module": "Mathlib.Algebra.Order.Monoid.Unbundled.Defs",
+    "module": "Mathlib.Algebra.BigOperators.Group.Finset.Basic",
     "shard": 1
    },
    "failed|typeclass instance problem is stuck: (AddMonoidWithOne ?mN)": {
@@ -1016,7 +1044,7 @@
     "shard": 1
    },
    "failed|universe level constraints could not be solved": {
-    "module": "Mathlib.Control.Monad.Cont",
+    "module": "Mathlib.Util.AtomM",
     "shard": 1
    },
    "failed|unknown constant X": {
@@ -1028,7 +1056,7 @@
     "shard": 1
    },
    "failed|unknown declaration 'X!' (no IR)": {
-    "module": "Mathlib.Tactic.ClearExclamation",
+    "module": "Mathlib.Tactic.ByCases",
     "shard": 1
    },
    "failed|unknown declaration 'X#_' (no IR)": {
@@ -1040,11 +1068,11 @@
     "shard": 1
    },
    "failed|unknown declaration 'X' (no IR)": {
-    "module": "Mathlib.Tactic.Lift",
+    "module": "Mathlib.Algebra.Order.BigOperators.Ring.Finset",
     "shard": 1
    },
    "failed|unknown declaration 'X*_' (no IR)": {
-    "module": "Mathlib.Data.Multiset.Fold",
+    "module": "Mathlib.Data.Finset.Fold",
     "shard": 1
    },
    "failed|unknown declaration 'X,,' (no IR)": {
@@ -1075,12 +1103,24 @@
     "module": "Mathlib.Analysis.Asymptotics.Defs",
     "shard": 1
    },
+   "failed|unknown declaration 'X=o[_;_]_' (no IR)": {
+    "module": "Mathlib.Analysis.Asymptotics.TVS",
+    "shard": 1
+   },
    "failed|unknown declaration 'X[_,_]' (no IR)": {
     "module": "Mathlib.Algebra.Ring.Ext",
     "shard": 1
    },
+   "failed|unknown declaration 'X[_]_' (no IR)": {
+    "module": "Mathlib.MeasureTheory.Measure.MeasureSpaceDef",
+    "shard": 1
+   },
    "failed|unknown declaration 'X[i]' (no IR)": {
     "module": "Mathlib.NumberTheory.Zsqrtd.GaussianInt",
+    "shard": 1
+   },
+   "failed|unknown declaration 'X[|_]' (no IR)": {
+    "module": "Mathlib.Probability.ConditionalProbability",
     "shard": 1
    },
    "failed|unknown declaration 'X^^_' (no IR)": {
@@ -1123,6 +1163,10 @@
     "module": "Mathlib.Algebra.Algebra.Spectrum.Basic",
     "shard": 1
    },
+   "failed|unknown declaration 'X\u2192\u209b_' (no IR)": {
+    "module": "Mathlib.MeasureTheory.Function.SimpleFunc",
+    "shard": 1
+   },
    "failed|unknown declaration 'X\u21aa_' (no IR)": {
     "module": "Mathlib.Logic.Embedding.Basic",
     "shard": 1
@@ -1136,7 +1180,11 @@
     "shard": 1
    },
    "failed|unknown declaration 'X\u2218r_' (no IR)": {
-    "module": "Mathlib.Logic.Relation",
+    "module": "Mathlib.Data.List.Perm.Basic",
+    "shard": 1
+   },
+   "failed|unknown declaration 'X\u221a_' (no IR)": {
+    "module": "Mathlib.Analysis.Real.Sqrt",
     "shard": 1
    },
    "failed|unknown declaration 'X\u2261_[PMOD_]' (no IR)": {
@@ -1148,11 +1196,11 @@
     "shard": 1
    },
    "failed|unknown declaration 'X\u227a_' (no IR)": {
-    "module": "Mathlib.Order.Defs.Unbundled",
+    "module": "Mathlib.Order.Antichain",
     "shard": 1
    },
    "failed|unknown declaration 'X\u227c_' (no IR)": {
-    "module": "Mathlib.Order.Directed",
+    "module": "Mathlib.Data.List.Sort",
     "shard": 1
    },
    "failed|unknown declaration 'X\u2297_' (no IR)": {
@@ -1164,7 +1212,7 @@
     "shard": 1
    },
    "failed|unknown declaration 'X\u25c1_' (no IR)": {
-    "module": "Mathlib.Tactic.CategoryTheory.Monoidal.PureCoherence",
+    "module": "Mathlib.LinearAlgebra.TensorProduct.DirectLimit",
     "shard": 1
    },
    "failed|unknown declaration 'X\u27e6X\u27e7' (no IR)": {
@@ -1327,6 +1375,10 @@
     "module": "Mathlib.Algebra.Group.Hom.Defs",
     "shard": 1
    },
+   "failed|unknown declaration 'term_\u2192\u209b\u2097\u1d62[_]_' (no IR)": {
+    "module": "Mathlib.Analysis.Normed.Operator.LinearIsometry",
+    "shard": 1
+   },
    "failed|unknown declaration 'term_\u2192\u22c6*_' (no IR)": {
     "module": "Mathlib.Algebra.Star.MonoidHom",
     "shard": 1
@@ -1428,7 +1480,7 @@
     "shard": 1
    },
    "failed|unknown namespace symmDiff": {
-    "module": "Mathlib.Data.Set.SymmDiff",
+    "module": "Mathlib.Data.Finset.BooleanAlgebra",
     "shard": 1
    },
    "failed|unknown parser declaration/category/alias `_`": {
@@ -1444,7 +1496,7 @@
     "shard": 1
    },
    "failed|unknown universe level u": {
-    "module": "Mathlib.Tactic.Simproc.ExistsAndEq",
+    "module": "Mathlib.Algebra.Field.Subfield.Defs",
     "shard": 1
    },
    "failed|unknown universe level v": {
@@ -1452,7 +1504,7 @@
     "shard": 1
    },
    "failed|unsolved goals": {
-    "module": "Mathlib.Data.List.Lookmap",
+    "module": "Mathlib.Algebra.Group.Fin.Basic",
     "shard": 1
    },
    "failed|unsolved goals: ((X@.X) : (Eq (List \u03b2) (X \u03b1 \u03b2 f (X \u03b1 a l)) (X \u03b2 (g a) ": {
@@ -1476,11 +1528,11 @@
     "shard": 1
    },
    "failed|unsupported let declaration": {
-    "module": "Mathlib.Combinatorics.Schnirelmann",
+    "module": "Mathlib.Topology.Order.LeftRightNhds",
     "shard": 1
    },
    "failed|unsupported syntax X": {
-    "module": "Mathlib.Tactic.WithoutCDot",
+    "module": "Mathlib.Algebra.BigOperators.Group.Finset.Defs",
     "shard": 1
    },
    "failed|while compiling [X@.X]: addDecl from Lean code: a partial definition": {
@@ -1488,7 +1540,7 @@
     "shard": 1
    },
    "failed|wrapInstance: `_` does not unify with the conclusion of `_`": {
-    "module": "Mathlib.Data.PNat.Factors",
+    "module": "Mathlib.Basic.NNReal.Defs",
     "shard": 1
    }
   },
@@ -1501,7 +1553,6 @@
    "built|extra record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\"],\"_\":false}",
    "built|extra record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\"],\"_\":false}",
    "built|missing record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\"],\"_\":true}",
-   "failed|'calc' expression has type",
    "failed|Ambiguous term",
    "failed|Compilation failed, locally inferred compilation type",
    "failed|Could not find a model with corners for `_`.",
@@ -1511,10 +1562,11 @@
    "failed|Invalid field `_`: The environment does not contain `_`, so it is not ",
    "failed|Invalid rewrite argument: Expected an equality or iff proof or definit",
    "failed|No applicable extensionality theorem found for type",
+   "failed|Provided instance",
+   "failed|Tactic `_` failed: The left-hand side",
    "failed|Tactic `_` failed: There are no additional binders or `_` bindings in ",
    "failed|Tactic `_` failed: attempting to close the goal using",
    "failed|Tactic `_` failed: could not unify the conclusion of `_`",
-   "failed|Tactic `_` failed: motive is not type correct:",
    "failed|Term `_` is a dependent function, of type `_`",
    "failed|The domain `_` of `_` is not definitionally equal to the carrier type ",
    "failed|X': (kernel) X': unknown constant X@.X.#X.#N",
@@ -1525,7 +1577,6 @@
    "failed|aesop: error in norm unfold: unknown free variable `_`",
    "failed|aesop: internal error: root goal is proven but its metavariable is not",
    "failed|build worker ran out of memory",
-   "failed|congr(...) failed with left-hand side",
    "failed|could not synthesize default value for field 'comm' of 'X' using tacti",
    "failed|could not synthesize default value for field 'comm\u2081\u2082' of 'X' using tac",
    "failed|could not synthesize default value for field 'comm\u2082\u2083' of 'X' using tac",
@@ -1545,6 +1596,7 @@
    "failed|don't know how to synthesize placeholder in value: pi_lower_bound_star",
    "failed|expected token",
    "failed|ext_iff: a hypothesis that is no reflexive equation",
+   "failed|fail to show termination for",
    "failed|invalid projection",
    "failed|match: the matcher mentions a variable outside its context: X",
    "failed|module exceeded N seconds",
@@ -1555,31 +1607,24 @@
    "failed|parser `_` was not found",
    "failed|stuck at solving universe constraint",
    "failed|trying to realize `_` value but `_` must be called for 'X' first",
-   "failed|typeclass instance problem is stuck",
    "failed|unknown declaration 'X(_)' (no IR)",
    "failed|unknown declaration 'X(_,_)\u2080' (no IR)",
-   "failed|unknown declaration 'X=o[_;_]_' (no IR)",
    "failed|unknown declaration 'X[X]__' (no IR)",
    "failed|unknown declaration 'X[_,_;_]' (no IR)",
    "failed|unknown declaration 'X[_;_]' (no IR)",
-   "failed|unknown declaration 'X[_]_' (no IR)",
    "failed|unknown declaration 'X[_]__' (no IR)",
    "failed|unknown declaration 'X[_|_]' (no IR)",
-   "failed|unknown declaration 'X[|_]' (no IR)",
    "failed|unknown declaration 'X\u2192\u2098[_]_' (no IR)",
-   "failed|unknown declaration 'X\u2192\u209b_' (no IR)",
-   "failed|unknown declaration 'X\u221a_' (no IR)",
    "failed|unknown declaration 'X\u222b\u22ef\u222b\u207b__,_\u2202_' (no IR)",
    "failed|unknown declaration 'X\u27ea_,_\u27eb' (no IR)",
-   "failed|unknown declaration 'term_\u2192\u209b\u2097\u1d62[_]_' (no IR)",
    "failed|unknown hypothesis _",
    "failed|unknown namespace Limits",
    "failed|unknown namespace SpecialLinearGroup"
   ]
  },
  "aeneas": {
-  "causes": 216,
-  "covered": 216,
+  "causes": 218,
+  "covered": 218,
   "chosen": {
    "built|": "Aeneas.Tactic.Solver.Grind.Attribute",
    "built|X differs: kind": "Aeneas.Std.Primitives",
@@ -1599,7 +1644,7 @@
    "built|missing record {\"_\":[\"_\"],\"_\":[\"_\"],\"_\":null}": "Aeneas.Tactic.Solver.Grind",
    "built|missing record {\"_\":[\"_\"]}": "Aeneas.Tactic.Simp.RingEqNF.Tests",
    "built|missing record {\"_\":[{\"_\":false,\"_\":N,\"_\":N}],\"_\":[N],\"_\":[{\"_\":null}]": "Aeneas.Tactic.Step.Init",
-   "built|missing record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\"],\"_\":[],\"_\":false,\"_\":t": "Aeneas.Tactic.Solver.ScalarTac.Lemmas",
+   "built|missing record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\"],\"_\":[],\"_\":false,\"_\":t": "Aeneas.Tactic.Conv.Zify",
    "built|missing record {\"_\":false,\"_\":[\"_\",\"_\"],\"_\":false}": "Aeneas.Tactic.Misc.FCongr.FCongr",
    "built|missing record {\"_\":false,\"_\":[[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_": "Aeneas.Std.Scalar.Ops.Mul",
    "built|missing record {\"_\":false,\"_\":[[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\"]],\"_\":[\"_\"": "Aeneas.Std.Scalar.Casts",
@@ -1709,6 +1754,8 @@
    "failed|match: the matcher mentions a variable outside its context: hN": "Aeneas.Tactic.Solver.ScalarTac.Tests",
    "failed|match: the matcher mentions a variable outside its context: hi": "Aeneas.Tactic.Step.StepArraySpec",
    "failed|maximum recursion depth has been reached": "Aeneas.Command.Decompose.TestsBig",
+   "failed|messages: warning: N:N: This simp argument is unused:": "Aeneas.Std.String",
+   "failed|messages: warning: N:N: Variable name `_` is not explicitly referenced": "Aeneas.Data.Coinductive.ITreeWP.Tests",
    "failed|meta layer: building environment options failed: Unknown option `_`": "AeneasMeta.Saturate.Tactic",
    "failed|meta layer: building the entries of a module's records failed: propert": "Aeneas.Tactic.Solver.Grind.Tests",
    "failed|meta layer: missing function X (in X < X < X < X < X < X < X < X)": "Aeneas.Data.Discriminant",
@@ -1931,8 +1978,8 @@
   ]
  },
  "comppoly": {
-  "causes": 92,
-  "covered": 92,
+  "causes": 94,
+  "covered": 94,
   "chosen": {
    "built|": "CompPoly.Univariate.Basic",
    "built|X differs: type": "CompPoly.Data.ByteArray.Packed",
@@ -1969,6 +2016,8 @@
    "failed|intro: insufficient number of binders": "CompPoly.Data.Nat.Bitwise",
    "failed|invalid field 'natDegree' of Finsupp": "CompPoly.ToMathlib.Polynomial.BivariateWeightedDegree",
    "failed|invalid field on a function": "CompPoly.Data.Nat.Bitwise",
+   "failed|messages: warning: N:N: This simp argument is unused:": "CompPoly.Data.Vector.Basic",
+   "failed|messages: warning: N:N: Variable name `_` is not explicitly referenced": "CompPoly.Univariate.ToPoly.Core",
    "failed|meta layer: a dependency's command changed extensions whose entries th": "CompPoly.Data.Polynomial.RabinCertificate",
    "failed|meta layer: compiling a declaration Lean code added (in X < X < X < X ": "CompPoly.Univariate.ToPoly.Core",
    "failed|mutual: only blocks of definitions and theorems are supported": "CompPoly.Fields.PrattCertificate",
@@ -2980,6 +3029,6 @@
   },
   "missed": []
  },
- "covered": 1604,
- "causes": 1820
+ "covered": 1621,
+ "causes": 1830
 }
