@@ -15,6 +15,10 @@ set -euo pipefail
 out=$1 previous=$2
 producer=$(cat "$previous/producer-revision")
 tree=$(git rev-parse --show-toplevel) p=/tmp/leap-producer
+# OUT is made afresh: a VM keeps an earlier attempt's (remote-run copies a job's outputs back, and land removes the
+# host's copy only), whose part directories dependencies.py would refuse.
+case $out in /home/agent/code/leap-scratch/?*) ;; *) echo "leap-refresh.sh: OUT must be under ~/code/leap-scratch" >&2; exit 2 ;; esac
+rm -rf "$out"
 mkdir -p "$out"
 # PREVIOUS's Lean core: the set without its LeapMeta modules, over PREVIOUS's store.
 core=/tmp/leap-refresh-core

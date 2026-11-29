@@ -4033,22 +4033,32 @@ def recordClosedTermsBefore (names : Array Name) : CoreM (NameMap ClosedTermCach
   closedTermsBefore.set (module, cache)
   return cache
 
-/-- The name generator Lean's compiler names the free variables of `decls`' code from. Its prefix includes the
-declarations and the source position of their compilation, since separate `example` commands compile the same
-`_example` name. It is in a range above the native elaborator's (`frame::RUN_NAMES`, the info trees' conversions).
-The compiler orders variables added to a join point by their name hashes (`extendJoinPointContext`), so its code
-does not depend on how many Lean runs and names came before it in the module. -/
-def compileNGen (module : Name) (decls : Array Name) (ref : Syntax) : NameGenerator :=
-  let group := ((1 <<< 62) ||| (3 <<< 60) ||| (hash (module, decls)).toNat % (1 <<< 60))
-  let pos := ref.getPos?.map (·.byteIdx) |>.getD 0
-  { namePrefix := .num (.num `_uniq group) pos }
+/-- The declaration groups compiled in the current module, for giving repeated groups distinct compiler variables. -/
+initialize compileNGenCounts : IO.Ref (Name × Std.HashMap (Array Name) Nat) ← IO.mkRef (.anonymous, {})
+
+/-- The name generator Lean's compiler names the free variables of `decls`' code from. The first compilation uses
+`_uniq.N`, `N` a hash of the names in a range above the native elaborator's (`frame::RUN_NAMES`, the info trees'
+conversions). Later compilations of the same group also include the source position and occurrence, since separate
+`example` commands compile the same `_example` name. The compiler orders variables added to a join point by their
+name hashes (`extendJoinPointContext`), so its code does not depend on how many Lean runs came before it. -/
+def compileNGen (decls : Array Name) : CoreM NameGenerator := do
+  let module := (← getEnv).mainModule
+  let occurrence ← compileNGenCounts.modifyGet fun (owner, counts) =>
+    let counts := if owner == module then counts else {}
+    let occurrence := counts.getD decls 0
+    (occurrence, (module, counts.insert decls (occurrence + 1)))
+  let root : Name := .num `_uniq ((1 <<< 62) ||| (3 <<< 60) ||| (hash decls).toNat % (1 <<< 60))
+  let namePrefix ← if occurrence == 0 then pure root else do
+    let pos := (← getRef).getPos?.map (·.byteIdx) |>.getD 0
+    pure <| .num root (hash (module, pos, occurrence)).toNat
+  return { namePrefix := namePrefix }
 
 /-- Run `Lean.compileDecls` in the caller's runtime, its compiler naming from `compileNGen`. An asynchronous call
 forks the declaration name generator and diagnostic state and publishes its compiler environment and snapshot to the
 calling command. -/
 def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := do
   let _ ← recordClosedTermsBefore decls
-  let compilerNGen := compileNGen (← getEnv).mainModule decls (← getRef)
+  let compilerNGen ← compileNGen decls
   if !Elab.async.get (← getOptions) then
     let _ ← traceBlock "compiler env" (← getEnv).checked
     let ngen ← getNGen

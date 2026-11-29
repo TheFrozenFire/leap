@@ -409,7 +409,7 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
     let table = match prefix {
         Some(p) if expr::table_cap(b.st.ex.len()) == b.st.ex.base_table_len() => {
             let mut t = crate::env::prefix_table(snap, p);
-            for (j, &hash) in b.st.ex.local_hashes().iter().enumerate() {
+            for (j, hash) in b.st.ex.local_hashes().enumerate() {
                 expr::table_insert(&mut t, (p + j) as u32, hash);
             }
             t
