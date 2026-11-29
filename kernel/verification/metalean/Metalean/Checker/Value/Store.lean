@@ -188,10 +188,24 @@ structure Store where
   `none` in normal conversion, matching `kernel/src/nbe.rs::PROBE_BUDGET`). Unreferenced by
   `StoreInv`. -/
   probeLeft : Option Nat := none
+  /-- Optional lower bound on inductive block positions whose ι, K, projection, and structure-η
+  reductions are disabled during staged admission (`F`, `C`, `R₀` worlds in
+  `ideas/inductive-admission.md`). Unreferenced by `StoreInv`. -/
+  noIotaFrom : Option Nat := none
 
 instance : Inhabited Store := ⟨{}⟩
 
 def Store.empty : Store := {}
+
+/-- Fresh staged store disabling ι, K, projection, and structure-η reductions for blocks at
+position `≥ p0` (`ideas/inductive-admission.md`). -/
+def Store.staged (p0 : Nat) : Store := { noIotaFrom := some p0 }
+
+/-- Whether ι, K, projection, and structure-η reductions for block `pos` are permitted in `st`. -/
+@[inline] def Store.iotaAllowed (st : Store) (pos : Nat) : Bool :=
+  match st.noIotaFrom with
+  | none => true
+  | some p0 => pos < p0
 
 /-- State-plus-failure monad over `Store` (plain function type for crisp proof unfolding). -/
 abbrev StoreM (α : Type) := Store → Option (α × Store)
@@ -827,6 +841,15 @@ theorem StoreInv.empty {ζ : Sigs} (E : Env ζ) (ℓ : Nat) : StoreInv E ℓ Sto
   · intro _ _ _ _ h; simp [Store.empty] at h
   · intro _ _ _ _ h; simp [Store.empty] at h
   · intro _ _ _ h; simp [Store.empty] at h
+
+theorem StoreInv.staged {ζ : Sigs} (E : Env ζ) (ℓ p0 : Nat) : StoreInv E ℓ (Store.staged p0) := by
+  refine ⟨?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro _ _ _ h; simp [Store.staged] at h
+  · intro _ _ _ _ h; simp [Store.staged] at h
+  · intro _ _ _ h; simp [Store.staged] at h
+  · intro _ _ _ _ h; simp [Store.staged] at h
+  · intro _ _ _ _ h; simp [Store.staged] at h
+  · intro _ _ _ h; simp [Store.staged] at h
 
 private theorem hashMap_insert_inv {K V : Type} [BEq K] [Hashable K] [LawfulBEq K]
     {P : K → V → Prop} {m : Std.HashMap K V} {k : K} {v : V}

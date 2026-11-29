@@ -932,7 +932,8 @@ fn generate_inner(
         unsafe_,
     );
     let mut params = Vec::new();
-    let result = check_type_formers(&mut ck, inds, np, &mut params);
+    let result = check_type_formers(&mut ck, inds, np, &mut params)
+        .and_then(|formed| check_ctor_param_domains(&mut ck, ctors, &params, np).map(|()| formed));
     let saved_locals = ck.en.locals().to_vec();
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
@@ -1045,6 +1046,29 @@ fn recursor_declarations(
 }
 /// Check the block's type formers, introducing its parameters into `params`.
 /// Returns their common result universe.
+/// Type each constructor's parameter domains and compare them with the formers' shared parameters in the
+/// predecessor environment, before the block's families exist: a domain that mentions one, even where no reduction
+/// needs it, is not a type there. The constructor's own check (`check_ctor`) types it as a whole later.
+fn check_ctor_param_domains(ck: &mut Checker<'_>, ctors: &[Ctor], params: &[Expr], np: usize) -> Result<()> {
+    for c in ctors {
+        ck.telescope(c.d.ty, |ck, count, a, _| {
+            if count == np {
+                return Ok(None);
+            }
+            let p = params[count];
+            let pt = ck.annotation(p);
+            if a != pt {
+                ck.infer_sort(a, true)?;
+            }
+            if !ck.defeq(a, pt)? {
+                return Err(format!("arg #{} of '{}' does not match inductive datatypes parameters'",
+                    count + 1, ck.en.env.names[c.d.name as usize]).into());
+            }
+            Ok(Some(p))
+        })?;
+    }
+    Ok(())
+}
 fn check_type_formers(
     ck: &mut Checker<'_>,
     inds: &[Ind],
@@ -1253,9 +1277,15 @@ fn check_ctor(
         Ok(Some(x))
     })?;
     let count = values.len();
-    let Some((idx, _)) = ind_app(ck, ty, inds, params, levels) else {
+    let Some((idx, indices)) = ind_app(ck, ty, inds, params, levels) else {
         return Err(format!("invalid return type for '{}'", ck.en.env.names[c.d.name as usize]).into());
     };
+    // The result indices are the constructor's ordinary data: they may not mention its recursive fields.
+    for &index in &indices {
+        independent(&ck.en.t, index, &recursive_fields).map_err(|_| {
+            format!("invalid return type for '{}': an index depends on a recursive field", ck.en.env.names[c.d.name as usize])
+        })?;
+    }
     if inds[idx].d.name != c.induct
         || count < np
         || count - np != c.fields
@@ -1886,75 +1916,40 @@ fn verify_rec(input: &mut Input, actual: &Rec, generated: &[Decl], names: &[Name
     for a in ar {
         rhss.push(input.t.instantiate_levels(a.rhs, &actual.d.params, &us));
     }
-    // A supplied term that is the generated one is as well typed; any
-    // other is checked and compared with it.
+    // A supplied type that is not the generated one is checked and compared
+    // with it. The evaluator computes with the installed rules, so each must
+    // be the generated one: a rule only definitionally equal to it, by the
+    // generated rules, need not reduce (it can return its own redex).
     let mut seen = FxHashSet::default();
-    let ty_same = same_term(&input.t, actual_ty, expected.ty, &mut seen);
-    let mut rules_same = Vec::with_capacity(rhss.len());
-    for i in 0..rhss.len() {
-        rules_same.push(same_term(&input.t, rhss[i], er[i].rhs, &mut seen));
+    if !same_term(&input.t, actual_ty, expected.ty, &mut seen) {
+        let mut ck = Checker::with_safety(
+            std::mem::take(&mut input.t),
+            &input.env,
+            std::mem::take(&mut input.checks),
+            expected.params.clone(),
+            expected.unsafe_,
+        );
+        let r = check_supplied_type(&mut ck, actual_ty, expected);
+        (input.t, input.checks) = ck.into_parts();
+        r?;
     }
-    if ty_same && rules_same.iter().all(|&same| same) {
-        return Ok(());
-    }
-    let mut ck = Checker::with_safety(
-        std::mem::take(&mut input.t),
-        &input.env,
-        std::mem::take(&mut input.checks),
-        expected.params.clone(),
-        expected.unsafe_,
-    );
-    let r = check_supplied_recursor(
-        &mut ck,
-        ty_same,
-        actual_ty,
-        expected,
-        &rhss,
-        er,
-        &rules_same,
-    );
-    (input.t, input.checks) = ck.into_parts();
-    r
-}
-/// Check a supplied recursor's type, unless it is `ty_same` as the generated
-/// `expected`'s, and its rules.
-fn check_supplied_recursor(
-    ck: &mut Checker<'_>,
-    ty_same: bool,
-    actual_ty: Expr,
-    expected: &Decl,
-    rhss: &[Expr],
-    generated: &[Rule],
-    same: &[bool],
-) -> Result<()> {
-    if !ty_same {
-        ck.infer_sort(actual_ty, true)?;
-        if !ck.defeq(actual_ty, expected.ty)? {
+    for (rhs, e) in rhss.iter().zip(er) {
+        if !same_term(&input.t, *rhs, e.rhs, &mut seen) {
             return Err(format!(
-                "recursor type mismatch for {}",
-                ck.en.env.names[expected.name as usize]
+                "recursor reduction rule mismatch for '{}'",
+                input.env.names[e.ctor as usize]
             )
             .into());
         }
     }
-    check_supplied_rules(ck, rhss, generated, same)
+    Ok(())
 }
-/// Check the supplied rule right-hand sides that are not the generated ones
-/// against them.
-fn check_supplied_rules(
-    ck: &mut Checker<'_>,
-    rhss: &[Expr],
-    generated: &[Rule],
-    same: &[bool],
-) -> Result<()> {
-    for ((&rhs, e), &same) in rhss.iter().zip(generated).zip(same) {
-        if same {
-            continue;
-        }
-        ck.infer(rhs, true)?;
-        if !ck.defeq(rhs, e.rhs)? {
-            return Err("recursor reduction rule mismatch".into());
-        }
+/// Check a supplied recursor's type, which is not the generated
+/// `expected`'s, against it.
+fn check_supplied_type(ck: &mut Checker<'_>, actual_ty: Expr, expected: &Decl) -> Result<()> {
+    ck.infer_sort(actual_ty, true)?;
+    if !ck.defeq(actual_ty, expected.ty)? {
+        return Err(format!("recursor type mismatch for {}", ck.en.env.names[expected.name as usize]).into());
     }
     Ok(())
 }
@@ -2256,8 +2251,13 @@ impl Nested {
             let mut suffix = String::from("rec_");
             push_decimal(&mut suffix, (idx + 1) as u64);
             let new = input.env.str_name(inds[0].d.name, &suffix);
-            if input.env.decls.contains_key(&new) {
-                return Err("nested recursor name collision".into());
+            // Fresh in the environment and among the block's own declarations, as the
+            // primary recursor names are (`check_recursor_names`).
+            if input.env.decls.contains_key(&new)
+                || inds.iter().any(|i| i.d.name == new)
+                || self.ctors.iter().any(|c| c.d.name == new)
+            {
+                return Err(Error::structured(crate::error::KernelException::AlreadyDeclared { name: new }, "nested recursor name collision"));
             }
             auxrecnames.push(old);
             recmap.push((old, new));
@@ -3188,6 +3188,26 @@ mod tests {
         assert!(error.to_string().contains("it uses unsafe declaration 'Negative'"), "{error}");
     }
 
+    /// A constructor named as the block's first auxiliary recursor (`T.rec_1`) is refused before the block's
+    /// recursors are generated.
+    #[test]
+    fn auxiliary_recursor_names_are_fresh_among_the_blocks_declarations() {
+        let renamed = include_str!("../tests/nested/nested-phantom-identity.ndjson")
+            .replace(r#"{"in":11,"str":{"pre":10,"str":"z"}}"#, r#"{"in":11,"str":{"pre":10,"str":"rec_1"}}"#);
+        rejected(&renamed, "nested recursor name collision");
+    }
+
+    #[test]
+    fn ordinary_declarations_cannot_use_the_reserved_nested_root() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let nested = input.env.name("_nested");
+        let name = input.env.str_name(nested, "C_1");
+        let ty = input.t.node(Node::Sort(0));
+        let error = input.declare(Declaration::Axiom { signature: Signature { name, params: vec![], ty }, unsafe_: false })
+            .unwrap_err().to_string();
+        assert!(error.contains("it uses the reserved prefix '_nested'"), "{error}");
+    }
+
     #[test]
     fn block_members_cannot_use_the_reserved_nested_root() {
         rejected(
@@ -3360,21 +3380,32 @@ mod tests {
     const SUPPLIED_EXCLUDED_RHS: &str =
         include_str!("../verification/counterexamples/supplied-recursor-excluded-rhs.ndjson");
 
+    /// `N.rec` with the supplied rule for `N.zero` `fun motive zero succ => N.rec motive zero succ N.zero`, its own
+    /// redex: definitionally the generated rule, by the generated rule, but evaluation by it does not end.
     #[test]
-    fn supplied_recursors_are_installed_with_their_own_terms() {
-        let mut input = Input::new(NonZeroUsize::MIN);
-        input.read(SUPPLIED_EXCLUDED_RHS.as_bytes(), None).unwrap();
-        let k = input.env.name_map["k"];
-        let former = input.env.get(input.env.name_map["T"]).unwrap().clone();
-        let ctor = input.env.get(input.env.name_map["T.mk"]).unwrap().clone();
-        let rec = input.env.get(input.env.name_map["T.rec"]).unwrap().clone();
-        // The block's former and constructor do not mention `k`; its recursor's installed rule does.
-        assert!(!has_occ(&input.t, &input.env, former.ty, &[k]));
-        assert!(!has_occ(&input.t, &input.env, ctor.ty, &[k]));
-        let Kind::Recursor { rules, .. } = &rec.kind else {
-            panic!("T.rec is a recursor")
-        };
-        assert!(has_occ(&input.t, &input.env, rules[0].rhs, &[k]));
+    fn a_supplied_rule_returning_its_own_redex_is_rejected() {
+        let source = include_str!("../tests/reserved/unsafe-nat.ndjson")
+            .replace(r#""isUnsafe":true"#, r#""isUnsafe":false"#)
+            .replace(r#"{"in":71,"str":{"pre":0,"str":"Nat"}}"#, r#"{"in":71,"str":{"pre":0,"str":"N"}}"#)
+            .replace(r#"{"ctor":72,"nfields":0,"rhs":352}"#, r#"{"ctor":72,"nfields":0,"rhs":906}"#)
+            .replace(r#"{"inductive":"#, concat!(
+                r#"{"app":{"arg":12,"fn":353},"ie":900}"#, "\n",
+                r#"{"app":{"arg":7,"fn":900},"ie":901}"#, "\n",
+                r#"{"app":{"arg":1,"fn":901},"ie":902}"#, "\n",
+                r#"{"app":{"arg":339,"fn":902},"ie":903}"#, "\n",
+                r#"{"ie":904,"lam":{"binderInfo":"default","body":903,"name":77,"type":345}}"#, "\n",
+                r#"{"ie":905,"lam":{"binderInfo":"default","body":904,"name":76,"type":340}}"#, "\n",
+                r#"{"ie":906,"lam":{"binderInfo":"default","body":905,"name":15,"type":338}}"#, "\n",
+                r#"{"inductive":"#));
+        rejected(&source, "recursor reduction rule mismatch for 'N.zero'");
+        // The block with the generated rule is accepted.
+        let generated = source.replace(r#"{"ctor":72,"nfields":0,"rhs":906}"#, r#"{"ctor":72,"nfields":0,"rhs":352}"#);
+        check(&generated).unwrap();
+    }
+
+    #[test]
+    fn a_supplied_rule_other_than_the_generated_one_is_rejected() {
+        rejected(SUPPLIED_EXCLUDED_RHS, "recursor reduction rule mismatch for 'T.mk'");
     }
 
     #[test]

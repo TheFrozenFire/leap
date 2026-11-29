@@ -259,22 +259,72 @@ abbrev abbrevDeltaHeight : Nat := 4294967297
 /-- Step budget for speculative same-head spine probes, matching `kernel/src/nbe.rs::PROBE_BUDGET`. -/
 abbrev sameHeadProbeBudget : Nat := 2048
 
+/-- Whether an active speculative probe has exhausted its budget (or fuel) and must unwind immediately. -/
+@[inline] def probeAborted (st : Store) : Bool :=
+  st.probeLeft.isSome && (st.hitFuel || st.probeLeft == some 0)
+
+/-- Charge one step against an active speculative probe budget in `whnfM`, returning `none`
+when exhausted (matching `nbe.rs::step` calling `charge_probe()?`). -/
+@[inline] def chargeWhnfProbe (st : Store) : Option Store :=
+  match st.probeLeft with
+  | none => some st
+  | some 0 => none
+  | some (n + 1) => some { st with probeLeft := some n }
+
+/-- Top-level per-argument probe loop (left-to-right on reversed spines), matching
+`nbe.rs::probe_spines`: each non-identical outer argument pair gets a fresh
+`sameHeadProbeBudget` (2,048 steps); exhaustion marks `decided := false` and continues
+checking remaining arguments for a definite mismatch. -/
+def runSameHeadProbeOuter (convFn : Val → Val → Store → Bool × Store) :
+    List Val → List Val → Bool → Store → Bool × Store
+  | [], [], decided, st => (decided, st)
+  | a :: as, b :: bs, decided, st =>
+    if a == b then runSameHeadProbeOuter convFn as bs decided st
+    else
+      let (argOk, st1) := convFn a b { st with hitFuel := false, probeLeft := some sameHeadProbeBudget }
+      if argOk then runSameHeadProbeOuter convFn as bs decided st1
+      else if st1.hitFuel || st1.probeLeft == some 0 then
+        runSameHeadProbeOuter convFn as bs false st1
+      else (false, st1)
+  | _, _, _, st => (false, st)
+
 /-- Run a speculative same-head spine comparison under a bounded `probeLeft` step budget
-(2,048 steps at top level, sharing the outer budget when nested), restoring `hitFuel` at top level
-so probe budget exhaustion never poisons the caller's negative cache while preserving `hitFuel`
-inside nested probes. -/
+(2,048 steps per non-identical outer argument at top level, sharing the remaining budget when
+nested), restoring `hitFuel` at top level so probe exhaustion never poisons the caller's
+negative cache while preserving `hitFuel` inside nested probes. -/
 def runSameHeadProbe (convFn : Val → Val → Store → Bool × Store)
     (sp₁ sp₂ : List Val) (st : Store) : Bool × Store :=
   let prevHit := st.hitFuel
-  let prevProbe := st.probeLeft
-  let stInit :=
-    match prevProbe with
-    | none => { st with hitFuel := false, probeLeft := some sameHeadProbeBudget }
-    | some _ => { st with hitFuel := false }
-  let (probeOk, stP) := all2ListStore convFn sp₁ sp₂ stInit
-  (probeOk, { stP with
-    hitFuel := if prevProbe.isNone then prevHit else prevHit || stP.hitFuel,
-    probeLeft := if prevProbe.isNone then none else stP.probeLeft })
+  match st.probeLeft with
+  | some _ =>
+    let (probeOk, stP) := all2ListStore convFn sp₁ sp₂ { st with hitFuel := false }
+    (probeOk, { stP with hitFuel := prevHit || stP.hitFuel })
+  | none =>
+    let (probeOk, stP) := runSameHeadProbeOuter convFn sp₁.reverse sp₂.reverse true st
+    (probeOk, { stP with hitFuel := prevHit, probeLeft := none })
+
+/-- Zero-reduction spine check using structural equality and symmetric `equalCache` hits
+(matching `nbe.rs::congruent`'s base check without unfolding). -/
+def spEqualCached (vctx : VCtx) : List Val → List Val → Store → Bool
+  | [], [], _ => true
+  | a :: as, b :: bs, st =>
+    (a == b || (st.equalCache[(vctx, a, b)]?).isSome || (st.equalCache[(vctx, b, a)]?).isSome) &&
+      spEqualCached vctx as bs st
+  | _, _, _ => false
+
+/-- Speculative same-head definition spine probe, matching `nbe.rs:4944–4955`: runs before
+`convProofIrrelM` when both sides are definitions with the same head and equal levels.
+Checks zero-reduction structural/`equalCache` spine congruence first, then falls back to the
+budgeted `runSameHeadProbe`. -/
+def convSameHeadDefM (kE : KEnv) (ℓ : Nat) (vctx : VCtx)
+    (convFn : Val → Val → Store → Bool × Store) (w₁ w₂ : Val) (st : Store) : Bool × Store :=
+  match getDefInfo kE w₁, getDefInfo kE w₂ with
+  | some (pos₁, fls₁, _, _, sp₁), some (pos₂, fls₂, _, _, sp₂) =>
+    if pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂ then
+      if spEqualCached vctx sp₁ sp₂ st then (true, st)
+      else runSameHeadProbe convFn sp₁ sp₂ st
+    else (false, st)
+  | _, _ => (false, st)
 
 /-- Wildcard (lazy delta, neutral congruence, structure η) conversion branch threading `Store`. -/
 def convWildcardM (kE : KEnv) (ℓ : Nat)
@@ -285,28 +335,23 @@ def convWildcardM (kE : KEnv) (ℓ : Nat)
     (convFn : Val → Val → Store → Bool × Store)
     (w₁ w₂ : Val) (st : Store) : Bool × Store :=
   match getDefInfo kE w₁, getDefInfo kE w₂ with
-  | some (pos₁, fls₁, val₁, h₁, sp₁), some (pos₂, fls₂, val₂, h₂, sp₂) =>
-    let (sameHead, st0) : Bool × Store :=
-      if pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂ then
-        runSameHeadProbe convFn sp₁ sp₂ st
-      else (false, st)
-    if sameHead then (true, st0)
-    else if h₁ > h₂ then
-      match evalFn val₁ (VEnv.mk fls₁ []) st0 with
+  | some (_, fls₁, val₁, h₁, sp₁), some (_, fls₂, val₂, h₂, sp₂) =>
+    if h₁ > h₂ then
+      match evalFn val₁ (VEnv.mk fls₁ []) st with
       | some (vb, st1) =>
         match foldrSpineMStore applyFn vb sp₁ st1 with
         | some (w₁', st2) => convFn w₁' w₂ st2
         | none => (false, { st1 with hitFuel := true })
-      | none => (false, { st0 with hitFuel := true })
+      | none => (false, { st with hitFuel := true })
     else if h₂ > h₁ then
-      match evalFn val₂ (VEnv.mk fls₂ []) st0 with
+      match evalFn val₂ (VEnv.mk fls₂ []) st with
       | some (vb, st1) =>
         match foldrSpineMStore applyFn vb sp₂ st1 with
         | some (w₂', st2) => convFn w₁ w₂' st2
         | none => (false, { st1 with hitFuel := true })
-      | none => (false, { st0 with hitFuel := true })
+      | none => (false, { st with hitFuel := true })
     else
-      match evalFn val₁ (VEnv.mk fls₁ []) st0 with
+      match evalFn val₁ (VEnv.mk fls₁ []) st with
       | some (vb₁, st1) =>
         match foldrSpineMStore applyFn vb₁ sp₁ st1 with
         | some (w₁', st2) =>
@@ -317,7 +362,7 @@ def convWildcardM (kE : KEnv) (ℓ : Nat)
             | none => (false, { st3 with hitFuel := true })
           | none => (false, { st2 with hitFuel := true })
         | none => (false, { st1 with hitFuel := true })
-      | none => (false, { st0 with hitFuel := true })
+      | none => (false, { st with hitFuel := true })
   | some (_, fls₁, val₁, _, sp₁), none =>
     match evalFn val₁ (VEnv.mk fls₁ []) st with
     | some (vb, st1) =>
@@ -335,6 +380,7 @@ def convWildcardM (kE : KEnv) (ℓ : Nat)
   | none, none =>
     let (hEq, st1) := convHeadEqM ℓ convFn w₁ w₂ st
     if hEq then (true, st1)
+    else if probeAborted st1 then (false, { st1 with hitFuel := true })
     else
       match w₁, w₂ with
       | .neutral (.natLit np num) [], .neutral (.head (.ctor p 0 _ _)) _ =>
@@ -369,7 +415,7 @@ def convWildcardM (kE : KEnv) (ℓ : Nat)
               if s == 0 then
                 match kE[pos]? with
                 | some (.inductive kI) =>
-                  if kI.isStructure && spT.length == kI.params.size then
+                  if st4.iotaAllowed pos && kI.isStructure && spT.length == kI.params.size then
                     let vps := Array.mk spT.reverse
                     let (tyEq, st5) := convFn (.neutral (.head (.ind pos 0 fls)) spT) t₂ st4
                     if tyEq then
@@ -445,7 +491,9 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
   | fuel + 1, unfoldDelta, vctx, v, st =>
     withCache (shouldCacheWhnf ka unfoldDelta v) (·.whnfCache) (fun s m => { s with whnfCache := m })
       (unfoldDelta, vctx, v)
-      (match v with
+      (fun stIn =>
+        let body : StoreM Val :=
+      match v with
       | .neutral h sp =>
         match h with
         | .const pos fls => fun st0 =>
@@ -486,7 +534,9 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
             let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) ve sp
             whnfM kE ka ℓ fuel unfoldDelta vctx v'
           else pure v
-        | .proj _ pos s fi vmaj => do
+        | .proj _ pos s fi vmaj => fun st0 =>
+          if !st0.iotaAllowed pos then some (v, st0)
+          else (do
           let maj' ← whnfM kE ka ℓ fuel true vctx vmaj
           match maj' with
           | .neutral (.head (.ctor pos' s' c' _)) spC =>
@@ -512,8 +562,10 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                 | none => pure v
               | _ => pure v
             else pure v
-          | _ => pure v
-        | .structProj pos s f _ _ vmaj => do
+          | _ => pure v) st0
+        | .structProj pos s f _ _ vmaj => fun st0 =>
+          if !st0.iotaAllowed pos then some (v, st0)
+          else (do
           let maj' ← whnfM kE ka ℓ fuel true vctx vmaj
           match maj' with
           | .neutral (.head (.ctor pos' s' c' _)) spC =>
@@ -535,7 +587,7 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                 | none => pure v
               | _ => pure v
             else pure v
-          | _ => pure v
+          | _ => pure v) st0
         | .head (.quot pos .lift _) =>
           match splitHeadArgs sp 6 with
           | some (qargs, rest) => do
@@ -572,8 +624,9 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
               else pure v
             | _ => pure v
           | none => pure v
-        | .head (.recr pos sNat fls fl) =>
-          match kE[pos]? with
+        | .head (.recr pos sNat fls fl) => fun stR =>
+          if !stR.iotaAllowed pos then some (v, stR)
+          else ((match kE[pos]? with
           | some (.inductive kI) =>
             let nidx? := match sNat with
               | .inl s₀ => (kI.indices[s₀]?).map Array.size
@@ -794,9 +847,12 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                             | _ => pure v) st1
                     | _ => pure v
                   | none => pure v
-          | _ => pure v
+          | _ => pure v) : StoreM Val) stR
         | _ => pure v
-      | _ => pure v) st
+      | _ => pure v
+        match (if shouldCacheWhnf ka unfoldDelta v then chargeWhnfProbe stIn else some stIn) with
+        | none => none
+        | some stCh => body stCh) st
 
 /-- Reduce a value to a concrete `Nat` through WHNF and nested `Nat.succ`/`Nat.zero`/`.natLit`. -/
 def whnfToNatM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → Nat → Val → StoreM (Option Nat)
@@ -1013,6 +1069,7 @@ def convM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → Val → Val �
     withConvCache vctx v₁ v₂ (fun st =>
       let (recrPreOk, st0) := convRecrPreM ℓ (convM kE ka ℓ fuel vctx) v₁ v₂ st
       if recrPreOk then (true, st0)
+      else if probeAborted st0 then (false, { st0 with hitFuel := true })
       else
       let st0 := { st0 with hitFuel := false }
       match whnfM kE ka ℓ fuel false vctx v₁ st0 with
@@ -1112,6 +1169,8 @@ def convM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → Val → Val �
                   (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
                 | (some b, st3) => (b, st3)
                 | (none, st3) =>
+                  if probeAborted st3 then (false, { st3 with hitFuel := true })
+                  else
                   match getDefInfo kE w₂ with
                   | some (_, fls₂, val₂, _, sp₂) =>
                     match evalM kE ka ℓ fuel val₂ (VEnv.mk fls₂ []) st3 with
@@ -1162,6 +1221,8 @@ def convM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → Val → Val �
                   (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
                 | (some b, st3) => (b, st3)
                 | (none, st3) =>
+                  if probeAborted st3 then (false, { st3 with hitFuel := true })
+                  else
                   match getDefInfo kE w₁ with
                   | some (_, fls₁, val₁, _, sp₁) =>
                     match evalM kE ka ℓ fuel val₁ (VEnv.mk fls₁ []) st3 with
@@ -1172,13 +1233,19 @@ def convM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → Val → Val �
                       | some (w₁', st5) => convM kE ka ℓ fuel vctx w₁' w₂ st5
                   | none => convM kE ka ℓ fuel vctx w₂ w₁ st3
               | _, _ =>
-                match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
-                  (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
-                | (some b, st3) => (b, st3)
-                | (none, st3) =>
-                  convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel)
-                    (whnfM kE ka ℓ fuel true vctx) (inferValM kE ka ℓ fuel vctx)
-                    (convM kE ka ℓ fuel vctx) w₁ w₂ st3) st
+                let (sameDef, st2b) := convSameHeadDefM kE ℓ vctx (convM kE ka ℓ fuel vctx) w₁ w₂ st2
+                if sameDef then (true, st2b)
+                else if probeAborted st2b then (false, { st2b with hitFuel := true })
+                else
+                  match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                    (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2b with
+                  | (some b, st3) => (b, st3)
+                  | (none, st3) =>
+                    if probeAborted st3 then (false, { st3 with hitFuel := true })
+                    else
+                      convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel)
+                        (whnfM kE ka ℓ fuel true vctx) (inferValM kE ka ℓ fuel vctx)
+                        (convM kE ka ℓ fuel vctx) w₁ w₂ st3) st
 
 /-- Read back a runtime value `v` to a `KExpr` under local context `vctx`, threading `Store`. -/
 def quoteM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → Val → StoreM KExpr
