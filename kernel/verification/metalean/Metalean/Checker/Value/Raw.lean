@@ -25,7 +25,8 @@ value kernel (`KEnv`, `KAccel`, `KDecl`, `KExpr`), including:
   auxiliary views & IH slots, ordinary-field level inference, `rec` / `rec_1`
   naming).
 - `Nat`/`Bool`/`String` literal package detection.
-- `Export.Driver` runner (`checkRawStream`) for `metalean value <input>`.
+- Pure list-based stream checker (`checkRawDecls`); the verified `Export.Driver`
+  streaming wrapper (`VerifiedRawState` / `checkRawStream`) lives in `RawSound.lean`.
 -/
 
 @[expose] public section
@@ -1207,6 +1208,7 @@ def checkIndShapeRowsPost (st' : RawState) (pos : Nat) (kI : KInductive)
     unless kI.params.size == ty.numParams do throw (.reject .shape)
     unless (kI.indices[s]?).map Array.size == some ty.numIndices do throw (.reject .shape)
     unless (kI.ctors[s]?).map Array.size == some ty.ctors.length do throw (.reject .shape)
+    unless kI.auxSorts.size == ty.numNested do throw (.reject .shape)
     match st'.table.get? ty.name with
     | some (.ind pos' s') =>
       unless pos' == pos && s' == s do throw (.reject .shape)
@@ -1568,7 +1570,7 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
     checkIndRecsPost stTypesCtors st' pos kI types recs
     pure st'
 
-/-- Pure list-based raw declaration stream checker (the verified specification of `checkRawStream`). -/
+/-- Pure list-based raw declaration stream checker (specified and wrapped for streaming in `RawSound.lean`). -/
 def checkRawDeclsFrom (st : RawState) : List Export.Decl → Except Failure RawState
   | List.nil => pure st
   | d :: ds => do
