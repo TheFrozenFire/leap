@@ -63,3 +63,25 @@ fn unsafe_packages_do_not_support_structural_projection_or_eta() {
     let projection = ck.en.t.node(Node::Proj(name, 0, a));
     assert!(ck.infer(projection, true).is_err());
 }
+
+/// A trusted definition whose body names a constant declared after it is refused, as a checked one is: else a check
+/// could reach `Later` through `Alias` before `Later` is installed.
+#[test]
+fn a_trusted_body_names_only_earlier_declarations() {
+    let forward = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"Later"}}
+{"in":2,"str":{"pre":0,"str":"Alias"}}
+{"il":1,"succ":0}
+{"ie":0,"sort":1}
+{"ie":1,"const":{"name":1,"us":[]}}
+{"def":{"all":[2],"hints":"abbrev","levelParams":[],"name":2,"safety":"safe","type":0,"value":1}}
+{"ie":2,"sort":0}
+{"def":{"all":[1],"hints":"abbrev","levelParams":[],"name":1,"safety":"safe","type":0,"value":2}}
+"#;
+    let error = Input::new(NonZeroUsize::MIN).read_trusted(forward.as_bytes(), None).unwrap_err();
+    assert!(error.to_string().contains("unknown constant Later"), "{error}");
+    let ordered = forward.replace(r#"{"def":{"all":[2],"hints":"abbrev","levelParams":[],"name":2,"safety":"safe","type":0,"value":1}}
+"#, "") + r#"{"def":{"all":[2],"hints":"abbrev","levelParams":[],"name":2,"safety":"safe","type":0,"value":1}}
+"#;
+    Input::new(NonZeroUsize::MIN).read_trusted(ordered.as_bytes(), None).unwrap();
+}
