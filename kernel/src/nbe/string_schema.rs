@@ -131,14 +131,14 @@ fn matches_schema(t: &Terms, bindings: [Option<&Decl>; BINDINGS]) -> bool {
     let Some(nat) = nat else {
         return false;
     };
-    let Some(_) = zero else {
+    let Some(zero) = zero else {
         return false;
     };
-    let Some(_) = succ else {
+    let Some(succ) = succ else {
         return false;
     };
     // A safe declaration's literal depends on these through its expansion.
-    let safe = [string, of_list, char_, of_nat, list, nil, cons]
+    let safe = [string, of_list, char_, of_nat, list, nil, cons, nat, zero, succ]
         .into_iter()
         .all(|d| !d.unsafe_ && !d.partial);
     if !safe {
@@ -382,6 +382,9 @@ mod tests {
             "List.cons",
             "Char.ofNat",
             "String.ofList",
+            "Nat",
+            "Nat.zero",
+            "Nat.succ",
         ] {
             for partial in [false, true] {
                 let mut i = input();

@@ -32,7 +32,7 @@ pub fn load<H: Host>(host: H, im: Images, setup: impl FnOnce(&mut Rt<H>)) -> Res
     let cache = directory::Cache::new(&rt, &im);
     rt.directory_key = cache.as_ref().map(|c| c.key);
     if let Some(cache) = &cache && cache.restore(&mut rt, &im)? {
-        rt.fns.finish_imports();
+        rt.fns.finish_image_imports();
         return Ok((rt, im));
     }
     for m in im.modules() {

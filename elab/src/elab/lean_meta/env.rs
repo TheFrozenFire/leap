@@ -580,8 +580,10 @@ pub struct Exts {
     imported_modules: FxHashMap<(Name, u8), O>,
     /// The `ModuleData` of build modules, at the private level or the exported one.
     build_data: FxHashMap<(u32, bool), State>,
-    /// The image of each auxiliary declaration of the compiler (images' IR `extraConstNames`).
+    /// The images found so far to declare an auxiliary declaration of the compiler (`extra_owner`), by the image's name.
     extra_owners: FxHashMap<NameKey, usize>,
+    /// The images' IR regions by address (begin, end, image), for the image that holds a declaration (`extra_owner`).
+    ir_regions: Vec<(usize, usize, usize)>,
     /// The build modules whose IR (`declMapExt` entries) declares each name, in the order they were added.
     build_ir_owners: FxHashMap<NameKey, Vec<ModuleId>>,
     /// The IR declarations the build's finished modules export, by name.
@@ -3674,11 +3676,10 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usiz
     owners.iter().filter_map(|m| header.by_native_module.get(m).copied()).min()
 }
 
-/// Build the import caches that depend only on the images: their auxiliary IR names (`extra_owner`), each image's IR
-/// entries and each persistent extension's image entry table. The build's zygote builds them before it forks, so that
-/// the processes it forks for the modules inherit them instead of each building its own.
+/// Build the import caches that depend only on the images: each image's IR entries and each persistent extension's
+/// image entry table. The build's zygote builds them before it forks, so that the processes it forks for the modules
+/// inherit them instead of each building its own.
 pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
-    extra_owner(rt, bx(0));
     for m in 0..rt.host.im.modules().len() {
         ir_entries(rt, m, "");
     }
@@ -3692,21 +3693,27 @@ pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     Ok(())
 }
 
-/// The image whose IR lists `n` (a Lean name, borrowed) among its `extraConstNames`, the first in the images' order.
+/// The image whose IR declares `n` (a Lean name, borrowed), an auxiliary declaration of the compiler, when it is not
+/// a build module: the first in the images' order, as the runtime's directory of imported functions keeps a name's
+/// first declaration. The directory and the declaration's address answer it, so that no image's IR is read for it.
 fn extra_owner<C: Core>(rt: &mut Rt<H<C>>, n: O) -> Option<usize> {
-    if rt.host.exts.extra_owners.is_empty() {
-        import_work(rt, |rt| {
-            for i in (0..rt.host.im.modules().len()).rev() {
-                if super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules()[i].name)) {
-                    continue;
-                }
-                for n in image_extra_names(rt, i) {
-                    rt.host.exts.extra_owners.insert(NameKey(n), i);
-                }
-            }
-        });
+    if let Some(&i) = rt.host.exts.extra_owners.get(&NameKey(n)) { return Some(i); }
+    let id = rt.find(n)? as usize;
+    let fun = &rt.fns[id];
+    let (name, declaration) = (fun.name, fun.head.as_ref()?.source() as usize);
+    if rt.host.exts.ir_regions.is_empty() {
+        let mut regions: Vec<_> = rt.host.im.modules().iter().enumerate()
+            .flat_map(|(i, m)| [Some(m.ir), m.ir_sig].into_iter().flatten().map(move |r| (r.begin, r.begin + r.size, i)))
+            .collect();
+        regions.sort_unstable();
+        rt.host.exts.ir_regions = regions;
     }
-    rt.host.exts.extra_owners.get(&NameKey(n)).copied()
+    let regions = &rt.host.exts.ir_regions;
+    let &(_, end, i) = regions.get(regions.partition_point(|r| r.0 <= declaration).checked_sub(1)?)?;
+    if declaration >= end || super::is_build_module(&lean_rt::name::name_string(rt.host.im.modules()[i].name)) { return None; }
+    // The function's name is the image's, persistent: the record outlives the borrowed `n`.
+    rt.host.exts.extra_owners.insert(NameKey(name), i);
+    Some(i)
 }
 
 /// The auxiliary declarations of the compiler image `i`'s IR has (`ModuleData.extraConstNames`), in order, borrowed. An

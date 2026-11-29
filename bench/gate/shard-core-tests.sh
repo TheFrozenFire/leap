@@ -17,11 +17,11 @@ part() {
   mkdir -p "$out/core/$name"
   python3 -B bench/file-build/dependencies.py "$w" "$@" > "$out/core/$name/log" 2>&1 || status=1
   for f in summary.json build/status.jsonl; do [ ! -e "$w/$f" ] || cp "$w/$f" "$out/core/$name/"; done
-  [ ! -d "$w/set" ] || cp -a "$w/set" "$out/core/$name/set"
 }
+# The Init and Std set stays on the VM (/tmp/gate-core/set): copying it back would cost the CI minutes.
 part core core $(cat "$here/core-roots.txt")
-if [ -s "$out/core/core/set/modules.txt" ]; then
-  part lean lean --deps "$out/core/core/set" $(cat "$here/lean-roots.txt")
+if [ -s /tmp/gate-core/set/modules.txt ]; then
+  part lean lean --deps /tmp/gate-core/set $(cat "$here/lean-roots.txt")
 fi
 mkdir -p "$out/tests"
 pids=()
@@ -30,4 +30,5 @@ for k in 0 1; do
   pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || status=1; done
+rm -rf /tmp/gate-core /tmp/gate-lean
 exit "$status"

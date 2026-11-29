@@ -20,7 +20,7 @@ inductive Level where
   | max (l₁ l₂ : Level)
   | imax (l₁ l₂ : Level)
   | param (name : Name)
-deriving DecidableEq, Repr
+deriving DecidableEq, Repr, Hashable
 
 def maskUnder (m : UInt64) : UInt64 := (m >>> 1) ||| (m &&& ((1 : UInt64) <<< 63))
 
@@ -43,7 +43,87 @@ with
     | .lam t b | .forallE t b => t.looseMask ||| maskUnder b.looseMask
     | .letE t v b => t.looseMask ||| v.looseMask ||| maskUnder b.looseMask
     | .proj _ _ s => s.looseMask
+  @[computed_field] cachedHash : Expr → UInt64
+    | .bvar i => mixHash 1 (Hashable.hash i)
+    | .sort l => mixHash 2 (Hashable.hash l)
+    | .const nm ls => mixHash 3 (mixHash (Hashable.hash nm) (Hashable.hash ls))
+    | .app f a => mixHash 4 (mixHash f.cachedHash a.cachedHash)
+    | .lam t b => mixHash 5 (mixHash t.cachedHash b.cachedHash)
+    | .forallE t b => mixHash 6 (mixHash t.cachedHash b.cachedHash)
+    | .letE t v b => mixHash 7 (mixHash t.cachedHash (mixHash v.cachedHash b.cachedHash))
+    | .proj nm idx s => mixHash 8 (mixHash (Hashable.hash nm) (mixHash (Hashable.hash idx) s.cachedHash))
+    | .natLit n => mixHash 9 (Hashable.hash n)
+    | .stringLit s => mixHash 10 (Hashable.hash s)
 deriving DecidableEq, Repr
+
+mutual
+def Expr.beqRawSpec : (e₁ e₂ : Expr) → { b : Bool // e₁ = e₂ → b = true }
+  | .bvar i₁, e₂ =>
+    if h : e₂.ctorIdx = 0 then match e₂, h with
+      | .bvar i₂, _ => ⟨i₁ == i₂, fun h => by cases h; simp⟩
+    else ⟨false, fun hEq => absurd (congrArg Expr.ctorIdx hEq).symm h⟩
+  | .sort l₁, e₂ =>
+    if h : e₂.ctorIdx = 1 then match e₂, h with
+      | .sort l₂, _ => ⟨l₁ == l₂, fun h => by cases h; simp⟩
+    else ⟨false, fun hEq => absurd (congrArg Expr.ctorIdx hEq).symm h⟩
+  | .const n₁ ls₁, e₂ =>
+    if h : e₂.ctorIdx = 2 then match e₂, h with
+      | .const n₂ ls₂, _ => ⟨n₁ == n₂ && ls₁ == ls₂, fun h => by cases h; simp⟩
+    else ⟨false, fun hEq => absurd (congrArg Expr.ctorIdx hEq).symm h⟩
+  | .app f₁ a₁, e₂ =>
+    if h : e₂.ctorIdx = 3 then match e₂, h with
+      | .app f₂ a₂, _ =>
+        ⟨(Expr.beqSpec f₁ f₂).1 && (Expr.beqSpec a₁ a₂).1,
+         fun h => by cases h; simp [(Expr.beqSpec f₁ f₁).2 rfl, (Expr.beqSpec a₁ a₁).2 rfl]⟩
+    else ⟨false, fun hEq => absurd (congrArg Expr.ctorIdx hEq).symm h⟩
+  | .lam t₁ b₁, e₂ =>
+    if h : e₂.ctorIdx = 4 then match e₂, h with
+      | .lam t₂ b₂, _ =>
+        ⟨(Expr.beqSpec t₁ t₂).1 && (Expr.beqSpec b₁ b₂).1,
+         fun h => by cases h; simp [(Expr.beqSpec t₁ t₁).2 rfl, (Expr.beqSpec b₁ b₁).2 rfl]⟩
+    else ⟨false, fun hEq => absurd (congrArg Expr.ctorIdx hEq).symm h⟩
+  | .forallE t₁ b₁, e₂ =>
+    if h : e₂.ctorIdx = 5 then match e₂, h with
+      | .forallE t₂ b₂, _ =>
+        ⟨(Expr.beqSpec t₁ t₂).1 && (Expr.beqSpec b₁ b₂).1,
+         fun h => by cases h; simp [(Expr.beqSpec t₁ t₁).2 rfl, (Expr.beqSpec b₁ b₁).2 rfl]⟩
+    else ⟨false, fun hEq => absurd (congrArg Expr.ctorIdx hEq).symm h⟩
+  | .letE t₁ v₁ b₁, e₂ =>
+    if h : e₂.ctorIdx = 6 then match e₂, h with
+      | .letE t₂ v₂ b₂, _ =>
+        ⟨(Expr.beqSpec t₁ t₂).1 && (Expr.beqSpec v₁ v₂).1 && (Expr.beqSpec b₁ b₂).1,
+         fun h => by
+           cases h
+           simp [(Expr.beqSpec t₁ t₁).2 rfl, (Expr.beqSpec v₁ v₁).2 rfl, (Expr.beqSpec b₁ b₁).2 rfl]⟩
+    else ⟨false, fun hEq => absurd (congrArg Expr.ctorIdx hEq).symm h⟩
+  | .proj n₁ i₁ s₁, e₂ =>
+    if h : e₂.ctorIdx = 7 then match e₂, h with
+      | .proj n₂ i₂ s₂, _ =>
+        ⟨n₁ == n₂ && i₁ == i₂ && (Expr.beqSpec s₁ s₂).1,
+         fun h => by cases h; simp [(Expr.beqSpec s₁ s₁).2 rfl]⟩
+    else ⟨false, fun hEq => absurd (congrArg Expr.ctorIdx hEq).symm h⟩
+  | .natLit n₁, e₂ =>
+    if h : e₂.ctorIdx = 8 then match e₂, h with
+      | .natLit n₂, _ => ⟨n₁ == n₂, fun h => by cases h; simp⟩
+    else ⟨false, fun hEq => absurd (congrArg Expr.ctorIdx hEq).symm h⟩
+  | .stringLit s₁, e₂ =>
+    if h : e₂.ctorIdx = 9 then match e₂, h with
+      | .stringLit s₂, _ => ⟨s₁ == s₂, fun h => by cases h; simp⟩
+    else ⟨false, fun hEq => absurd (congrArg Expr.ctorIdx hEq).symm h⟩
+termination_by e₁ _ => (sizeOf e₁, 0)
+
+def Expr.beqSpec (e₁ e₂ : Expr) : { b : Bool // e₁ = e₂ → b = true } :=
+  ⟨e₁.cachedHash == e₂.cachedHash && (Expr.beqRawSpec e₁ e₂).1,
+   fun h => by cases h; simp [(Expr.beqRawSpec e₁ e₁).2 rfl]⟩
+termination_by (sizeOf e₁, 1)
+end
+
+/-- Wrapper giving `Export.Expr` O(1) hash + pointer-short-circuited `BEq` for DAG memoisation. -/
+structure HashExpr where
+  expr : Expr
+
+instance : Hashable HashExpr := ⟨fun x => x.expr.cachedHash⟩
+instance : BEq HashExpr := ⟨fun a b => (Expr.beqSpec a.expr b.expr).1⟩
 
 inductive Safety where
   | safe
@@ -87,13 +167,33 @@ structure Constructor where
   type : Expr
 deriving DecidableEq, Repr
 
+structure RecursorRule where
+  ctor : Name
+  nfields : Nat
+  rhs : Expr
+deriving DecidableEq, Repr
+
+structure Recursor where
+  name : Name
+  levelParams : List Name
+  type : Expr
+  all : List Name
+  numParams : Nat
+  numIndices : Nat
+  numMotives : Nat
+  numMinors : Nat
+  rules : List RecursorRule
+  k : Bool
+  isUnsafe : Bool
+deriving DecidableEq, Repr
+
 inductive Decl where
   | «axiom» (c : ConstantDecl) (isUnsafe : Bool)
   | «def» (c : ConstantDecl) (value : Expr) (safety : Safety) (hints : Hints)
   | «theorem» (c : ConstantDecl) (value : Expr)
   | «opaque» (c : ConstantDecl) (value : Expr) (isUnsafe : Bool)
   | quot (c : ConstantDecl) (kind : QuotKind)
-  | «inductive» (types : List InductiveType) (ctors : List Constructor) (recs : List ConstantDecl)
+  | «inductive» (types : List InductiveType) (ctors : List Constructor) (recs : List Recursor)
 deriving DecidableEq, Repr
 
 def Decl.name : Decl → Name
@@ -387,6 +487,26 @@ def parseConstructor (t : Tables) (o : Json) : Except String Constructor := do
     levelParams := ← t.namesAt o "levelParams"
     type := ← t.exprAt o "type" }
 
+def parseRecursorRule (t : Tables) (o : Json) : Except String RecursorRule := do
+  pure {
+    ctor := ← t.nameAt o "ctor"
+    nfields := ← natAt o "nfields"
+    rhs := ← t.exprAt o "rhs" }
+
+def parseRecursor (t : Tables) (o : Json) : Except String Recursor := do
+  pure {
+    name := ← t.nameAt o "name"
+    levelParams := ← t.namesAt o "levelParams"
+    type := ← t.exprAt o "type"
+    all := ← t.namesAt o "all"
+    numParams := ← natAt o "numParams"
+    numIndices := ← natAt o "numIndices"
+    numMotives := ← natAt o "numMotives"
+    numMinors := ← natAt o "numMinors"
+    rules := ← (← (← o.getObjVal? "rules").getArr?).toList.mapM (parseRecursorRule t)
+    k := ← boolAt o "k"
+    isUnsafe := ← boolAt o "isUnsafe" }
+
 def arrayAt (o : Json) (key : String) : Except String (List Json) := do
   pure (← (← o.getObjVal? key).getArr?).toList
 
@@ -404,7 +524,7 @@ def parseDecl (t : Tables) (j : Json) : Except String (Option Decl) := do
   | "inductive" => do
     let types ← (← arrayAt o "types").mapM (parseInductiveType t)
     let ctors ← (← arrayAt o "ctors").mapM (parseConstructor t)
-    let recs ← (← arrayAt o "recs").mapM (parseConstant t)
+    let recs ← (← arrayAt o "recs").mapM (parseRecursor t)
     pure (some (.inductive types ctors recs))
   | "meta" => pure none
   | _ => throw "declaration"

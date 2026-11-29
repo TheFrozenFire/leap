@@ -449,38 +449,59 @@ impl<C: Core> Elab<C> {
 
     fn simp_h_core(&mut self, h: Expr, num_eqs: usize) -> R<Option<Expr>> {
         let (all, _) = self.m.forall_telescope(h);
-        let (xs, eqs0) = all.split_at(all.len() - num_eqs);
-        let mut xs: Vec<Expr> = xs.to_vec();
-        let mut eqs: std::collections::VecDeque<Expr> = eqs0.iter().map(|&e| self.m.fdecl(self.m.fvar_id(e)).ty).collect();
-        let mut eqs_new: Vec<Expr> = Vec::new();
+        let (xs0, eqs0) = all.split_at(all.len() - num_eqs);
+        // Each variable and equation with its place in `simpH`'s local context: `simpH` reverts what is left in that
+        // order (`MVarId.revert`), the hypotheses `injection` and `heqToEq` add and those `substCore` reintroduces
+        // after the others, so the statement's binders follow it, not the order the equations are processed in.
+        let mut next = 0u64;
+        let mut stamp = || { next += 1; next };
+        let mut xs: Vec<(Expr, u64)> = xs0.iter().map(|&x| (x, stamp())).collect();
+        let mut eqs: std::collections::VecDeque<(Expr, u64)> =
+            eqs0.iter().map(|&e| (self.m.fdecl(self.m.fvar_id(e)).ty, stamp())).collect();
+        let mut eqs_new: Vec<(Expr, u64)> = Vec::new();
         let heq = self.m.n("HEq");
-        while let Some(t) = eqs.pop_front() {
+        while let Some((t, at)) = eqs.pop_front() {
             if let Some((_, lhs, rhs)) = self.match_eq(t)? {
                 if self.m.with_transparency(crate::meta::Transparency::Default, |m| m.is_def_eq(lhs, rhs))? {
                     continue;
                 }
-                if matches!(self.m.st_ref().get(rhs), E::FVar(_)) && xs.contains(&rhs) {
+                if matches!(self.m.st_ref().get(rhs), E::FVar(_)) && xs.iter().any(|&(x, _)| x == rhs) {
+                    // `substCore`: the hypotheses that depend on `rhs` are reverted and reintroduced with `lhs` for
+                    // it, in their order, after the others.
                     let ri = self.m.fvar_id(rhs);
-                    for e in eqs.iter_mut().chain(eqs_new.iter_mut()) {
-                        *e = self.replace_fvar(*e, ri, lhs);
+                    xs.retain(|&(x, _)| x != rhs);
+                    let mut moved: Vec<(u64, usize, usize)> = Vec::new();
+                    for (i, (e, s)) in eqs.iter_mut().enumerate() {
+                        if self.has_local(*e, rhs) {
+                            *e = self.replace_fvar(*e, ri, lhs);
+                            moved.push((*s, 0, i));
+                        }
                     }
-                    xs.retain(|&x| x != rhs);
-                    let mut ys = Vec::new();
-                    for &x in &xs {
+                    for (i, (e, s)) in eqs_new.iter_mut().enumerate() {
+                        if self.has_local(*e, rhs) {
+                            *e = self.replace_fvar(*e, ri, lhs);
+                            moved.push((*s, 1, i));
+                        }
+                    }
+                    for i in 0..xs.len() {
+                        let (x, s) = xs[i];
                         let d = self.m.fdecl(self.m.fvar_id(x)).clone();
                         if self.has_local(d.ty, rhs) {
                             let t = self.replace_fvar(d.ty, ri, lhs);
                             let y = self.m.push_local(d.name, t, None, d.bi, false);
                             let xi = self.m.fvar_id(x);
-                            for e in eqs.iter_mut().chain(eqs_new.iter_mut()) {
+                            for (e, _) in eqs.iter_mut().chain(eqs_new.iter_mut()) {
                                 *e = self.replace_fvar(*e, xi, y);
                             }
-                            ys.push(y);
-                        } else {
-                            ys.push(x);
+                            xs[i] = (y, s);
+                            moved.push((s, 2, i));
                         }
                     }
-                    xs = ys;
+                    moved.sort();
+                    for (_, list, i) in moved {
+                        let s = match list { 0 => &mut eqs[i].1, 1 => &mut eqs_new[i].1, _ => &mut xs[i].1 };
+                        *s = stamp();
+                    }
                     continue;
                 }
             }
@@ -488,10 +509,10 @@ impl<C: Core> Elab<C> {
             if self.m.st_ref().const_name(f) == Some(heq) && args.len() == 4 {
                 if self.m.is_def_eq(args[0], args[2])? {
                     let e = self.mk_eq(args[1], args[3])?;
-                    eqs.push_front(e);
+                    eqs.push_front((e, stamp()));
                     continue;
                 }
-                eqs_new.push(t);
+                eqs_new.push((t, at));
                 continue;
             }
             // `injection`: an equation between constructor applications.
@@ -509,21 +530,23 @@ impl<C: Core> Elab<C> {
                     if self.m.is_prop(xt)? {
                         continue;
                     }
-                    new.push(self.mk_eq_heq(x, y)?);
+                    new.push((self.mk_eq_heq(x, y)?, stamp()));
                 }
                 for e in new.into_iter().rev() {
                     eqs.push_front(e);
                 }
                 continue;
             }
-            eqs_new.push(t);
+            eqs_new.push((t, at));
         }
+        eqs_new.sort_by_key(|&(_, s)| s);
+        xs.sort_by_key(|&(_, s)| s);
         let fls = self.m.n("False");
         let mut r = self.cnst(fls, &[]);
-        for &e in eqs_new.iter().rev() {
+        for &(e, _) in eqs_new.iter().rev() {
             r = self.mk_arrow(e, r)?;
         }
-        let used: Vec<Expr> = xs.iter().copied().filter(|&x| self.has_local(r, x)).collect();
+        let used: Vec<Expr> = xs.iter().map(|&(x, _)| x).filter(|&x| self.has_local(r, x)).collect();
         let r = self.m.mk_forall(&used, r)?;
         // `simpH` introduces the variables and equations with `introN` (hygienic) and reverts them: each binder takes
         // a fresh macro scope.

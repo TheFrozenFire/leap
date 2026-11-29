@@ -72,7 +72,7 @@ enum Entry<H: Host> {
     /// A constant's shared value, kept alive by a permanent reference and retained for each caller.
     ConstShared(u64),
     /// Native code, through its adapter.
-    Native(crate::native::Adapter),
+    Native(crate::native::NativeFn),
 }
 
 /// Imported constant values after their initializers have run in the owner runtime.
@@ -481,12 +481,25 @@ impl<H: Host> Functions<H> {
         changed: Vec::new(), added: Vec::new() } }
 
     pub(crate) fn finish_imports(&mut self) {
+        self.finish(|name| !is_scalar(name) && unsafe { !is_persistent(name) });
+    }
+
+    /// [`Functions::finish_imports`] for a directory restored from its cache, every name of which lies in a mapped
+    /// image (the cache resolves each into one), a persistent object: none is held, and no name is read, so that the
+    /// images' pages stay unread until their functions are used.
+    pub(crate) fn finish_image_imports(&mut self) {
+        self.finish(|_| false);
+    }
+
+    /// End the imports: the functions added so far become the imported directory, holding the names `heap` says are
+    /// heap objects.
+    fn finish(&mut self, heap: impl Fn(O) -> bool) {
         debug_assert!(self.imported.fns.is_empty());
         let fns = std::mem::take(&mut self.added).into_boxed_slice();
         let mut held_names = Vec::new();
         let mut shared_heads = Vec::new();
         for (id, fun) in fns.iter().enumerate() {
-            if !is_scalar(fun.name) && unsafe { !is_persistent(fun.name) } {
+            if heap(fun.name) {
                 held_names.push(unsafe { Ref::from_raw(fun.name) }.to_owned());
             }
             if fun.head.as_ref().is_some_and(Head::needs_sharing) {
@@ -1218,7 +1231,7 @@ impl<H: Host> Rt<H> {
         assert!(matches!(fun.kind, Kind::Ir) && !fun.host, "native code for {}, which the host replaces", name_string(fun.name));
         self.fns.set_native(f as usize, n);
         if params {
-            self.entry[f as usize] = Entry::Native(n.adapter);
+            self.entry[f as usize] = Entry::Native(n);
         }
     }
 
@@ -1717,7 +1730,7 @@ impl<H: Host> Rt<H> {
                     return self.constant(f);
                 }
                 if let Some(n) = fun.native && !self.trace {
-                    return self.call_native(n.adapter, args);
+                    return self.call_native(n, args);
                 }
                 if self.trace {
                     eprintln!("[ir] {} {:x?}", name_string(fun.name), args);
@@ -1864,7 +1877,7 @@ impl<H: Host> Rt<H> {
                 }
             }
         } else if let Some(n) = self.fns[f as usize].native && !self.trace {
-            self.call_native(n.adapter, &[])?
+            self.call_native(n, &[])?
         } else {
             let code = self.code(f);
             self.enter(f, code, &[])?
@@ -1937,8 +1950,8 @@ impl<H: Host> Rt<H> {
                     })
                 };
             }
-            Entry::Native(adapter) if !self.trace => {
-                return unsafe { with_vals(fp, a, |vs| self.call_native(adapter, vs)) };
+            Entry::Native(n) if !self.trace => {
+                return unsafe { with_vals(fp, a, |vs| self.call_native(n, vs)) };
             }
             _ => {}
         }
@@ -2555,7 +2568,7 @@ impl<H: Host> Rt<H> {
                     }
                     return result;
                 }
-                Entry::Native(adapter) => return self.call_native(adapter, args),
+                Entry::Native(n) => return self.call_native(n, args),
                 _ => {}
             }
         }

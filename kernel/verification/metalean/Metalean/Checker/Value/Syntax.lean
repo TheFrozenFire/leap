@@ -271,116 +271,248 @@ with
     | .letE t v b => mixHash 14 (mixHash t.cachedHash (mixHash v.cachedHash b.cachedHash))
   deriving Inhabited
 
--- Structural equality on `KExpr` with O(1) hash fast-reject (total, no `unsafe`).
+set_option maxHeartbeats 800000 in
+-- 18-constructor mutual equality block with ctorIdx-guarded reflexivity sub-proofs
 mutual
-def KExpr.beqRaw : KExpr → KExpr → Bool
-  | .bvar i₁, .bvar i₂ => i₁ == i₂
-  | .sort l₁, .sort l₂ => l₁ == l₂
-  | .const p₁ ls₁, .const p₂ ls₂ => p₁ == p₂ && ls₁ == ls₂
-  | .head h₁, .head h₂ => h₁ == h₂
-  | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂ =>
-    p₁ == p₂ && s₁ == s₂ && ls₁ == ls₂ &&
-      KExpr.beqArr ps₁ ps₂ && KExpr.beqArr is₁ is₂
-  | .ctor p₁ s₁ c₁ ls₁ ps₁ fds₁ rs₁, .ctor p₂ s₂ c₂ ls₂ ps₂ fds₂ rs₂ =>
-    p₁ == p₂ && s₁ == s₂ && c₁ == c₂ && ls₁ == ls₂ &&
-      KExpr.beqArr ps₁ ps₂ && KExpr.beqArr fds₁ fds₂ && KExpr.beqArr rs₁ rs₂
-  | .recr p₁ s₁ ls₁ l₁ ps₁ ms₁ mins₁ is₁ maj₁, .recr p₂ s₂ ls₂ l₂ ps₂ ms₂ mins₂ is₂ maj₂ =>
-    p₁ == p₂ && s₁ == s₂ && ls₁ == ls₂ && l₁ == l₂ &&
-      KExpr.beqArr ps₁ ps₂ && KExpr.beqArr ms₁ ms₂ &&
-      KExpr.beqArr mins₁ mins₂ && KExpr.beqArr is₁ is₂ && KExpr.beq maj₁ maj₂
-  | .quot p₁ l₁ α₁ r₁, .quot p₂ l₂ α₂ r₂ =>
-    p₁ == p₂ && l₁ == l₂ && KExpr.beq α₁ α₂ && KExpr.beq r₁ r₂
-  | .quotMk p₁ l₁ α₁ r₁ a₁, .quotMk p₂ l₂ α₂ r₂ a₂ =>
-    p₁ == p₂ && l₁ == l₂ && KExpr.beq α₁ α₂ && KExpr.beq r₁ r₂ && KExpr.beq a₁ a₂
-  | .quotLift p₁ l₁ l₂ α₁ r₁ β₁ f₁ h₁ a₁, .quotLift p₂ l₁' l₂' α₂ r₂ β₂ f₂ h₂ a₂ =>
-    p₁ == p₂ && l₁ == l₁' && l₂ == l₂' && KExpr.beq α₁ α₂ && KExpr.beq r₁ r₂ &&
-      KExpr.beq β₁ β₂ && KExpr.beq f₁ f₂ && KExpr.beq h₁ h₂ && KExpr.beq a₁ a₂
-  | .quotInd p₁ l₁ α₁ r₁ β₁ f₁ a₁, .quotInd p₂ l₂ α₂ r₂ β₂ f₂ a₂ =>
-    p₁ == p₂ && l₁ == l₂ && KExpr.beq α₁ α₂ && KExpr.beq r₁ r₂ &&
-      KExpr.beq β₁ β₂ && KExpr.beq f₁ f₂ && KExpr.beq a₁ a₂
-  | .natLit np₁ n₁, .natLit np₂ n₂ => np₁ == np₂ && n₁ == n₂
-  | .strLit sp₁ s₁, .strLit sp₂ s₂ => sp₁ == sp₂ && s₁ == s₂
-  | .proj pu₁ p₁ s₁ fi₁ e₁, .proj pu₂ p₂ s₂ fi₂ e₂ =>
-    pu₁ == pu₂ && p₁ == p₂ && s₁ == s₂ && fi₁ == fi₂ && KExpr.beq e₁ e₂
-  | .app f₁ a₁, .app f₂ a₂ => KExpr.beq f₁ f₂ && KExpr.beq a₁ a₂
-  | .lam t₁ b₁, .lam t₂ b₂ => KExpr.beq t₁ t₂ && KExpr.beq b₁ b₂
-  | .forallE t₁ b₁, .forallE t₂ b₂ => KExpr.beq t₁ t₂ && KExpr.beq b₁ b₂
-  | .letE t₁ v₁ b₁, .letE t₂ v₂ b₂ =>
-    KExpr.beq t₁ t₂ && KExpr.beq v₁ v₂ && KExpr.beq b₁ b₂
-  | _, _ => false
+def KExpr.beqRawSpec : (e₁ e₂ : KExpr) → { b : Bool // e₁ = e₂ → b = true }
+  | .bvar i₁, e₂ =>
+    if h : e₂.ctorIdx = 0 then match e₂, h with
+      | .bvar i₂, _ => ⟨i₁ == i₂, fun h => by cases h; exact beq_self_eq_true _⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .sort l₁, e₂ =>
+    if h : e₂.ctorIdx = 1 then match e₂, h with
+      | .sort l₂, _ => ⟨l₁ == l₂, fun h => by cases h; exact beq_self_eq_true _⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .const p₁ ls₁, e₂ =>
+    if h : e₂.ctorIdx = 2 then match e₂, h with
+      | .const p₂ ls₂, _ =>
+        ⟨p₁ == p₂ && ls₁ == ls₂, fun h => by cases h; simp only [beq_self_eq_true, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .head h₁, e₂ =>
+    if h : e₂.ctorIdx = 3 then match e₂, h with
+      | .head h₂, _ => ⟨h₁ == h₂, fun h => by cases h; exact beq_self_eq_true _⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .ind p₁ s₁ ls₁ ps₁ is₁, e₂ =>
+    if h : e₂.ctorIdx = 4 then match e₂, h with
+      | .ind p₂ s₂ ls₂ ps₂ is₂, _ =>
+        ⟨p₁ == p₂ && s₁ == s₂ && ls₁ == ls₂ &&
+          (KExpr.beqArrSpec ps₁ ps₂).1 && (KExpr.beqArrSpec is₁ is₂).1,
+         fun h => by
+           cases h
+           simp only [beq_self_eq_true, (KExpr.beqArrSpec ps₁ ps₁).2 rfl,
+             (KExpr.beqArrSpec is₁ is₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .ctor p₁ s₁ c₁ ls₁ ps₁ fds₁ rs₁, e₂ =>
+    if h : e₂.ctorIdx = 5 then match e₂, h with
+      | .ctor p₂ s₂ c₂ ls₂ ps₂ fds₂ rs₂, _ =>
+        ⟨p₁ == p₂ && s₁ == s₂ && c₁ == c₂ && ls₁ == ls₂ &&
+          (KExpr.beqArrSpec ps₁ ps₂).1 && (KExpr.beqArrSpec fds₁ fds₂).1 && (KExpr.beqArrSpec rs₁ rs₂).1,
+         fun h => by
+           cases h
+           simp only [beq_self_eq_true, (KExpr.beqArrSpec ps₁ ps₁).2 rfl,
+             (KExpr.beqArrSpec fds₁ fds₁).2 rfl, (KExpr.beqArrSpec rs₁ rs₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .recr p₁ s₁ ls₁ l₁ ps₁ ms₁ mins₁ is₁ maj₁, e₂ =>
+    if h : e₂.ctorIdx = 6 then match e₂, h with
+      | .recr p₂ s₂ ls₂ l₂ ps₂ ms₂ mins₂ is₂ maj₂, _ =>
+        ⟨p₁ == p₂ && s₁ == s₂ && ls₁ == ls₂ && l₁ == l₂ &&
+          (KExpr.beqArrSpec ps₁ ps₂).1 && (KExpr.beqArrSpec ms₁ ms₂).1 &&
+          (KExpr.beqArrSpec mins₁ mins₂).1 && (KExpr.beqArrSpec is₁ is₂).1 && (KExpr.beqSpec maj₁ maj₂).1,
+         fun h => by
+           cases h
+           simp only [beq_self_eq_true, (KExpr.beqArrSpec ps₁ ps₁).2 rfl,
+             (KExpr.beqArrSpec ms₁ ms₁).2 rfl, (KExpr.beqArrSpec mins₁ mins₁).2 rfl,
+             (KExpr.beqArrSpec is₁ is₁).2 rfl, (KExpr.beqSpec maj₁ maj₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .quot p₁ l₁ α₁ r₁, e₂ =>
+    if h : e₂.ctorIdx = 7 then match e₂, h with
+      | .quot p₂ l₂ α₂ r₂, _ =>
+        ⟨p₁ == p₂ && l₁ == l₂ && (KExpr.beqSpec α₁ α₂).1 && (KExpr.beqSpec r₁ r₂).1,
+         fun h => by
+           cases h
+           simp only [beq_self_eq_true, (KExpr.beqSpec α₁ α₁).2 rfl,
+             (KExpr.beqSpec r₁ r₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .quotMk p₁ l₁ α₁ r₁ a₁, e₂ =>
+    if h : e₂.ctorIdx = 8 then match e₂, h with
+      | .quotMk p₂ l₂ α₂ r₂ a₂, _ =>
+        ⟨p₁ == p₂ && l₁ == l₂ && (KExpr.beqSpec α₁ α₂).1 && (KExpr.beqSpec r₁ r₂).1 && (KExpr.beqSpec a₁ a₂).1,
+         fun h => by
+           cases h
+           simp only [beq_self_eq_true, (KExpr.beqSpec α₁ α₁).2 rfl,
+             (KExpr.beqSpec r₁ r₁).2 rfl, (KExpr.beqSpec a₁ a₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .quotLift p₁ l₁ l₂ α₁ r₁ β₁ f₁ h₁ a₁, e₂ =>
+    if h : e₂.ctorIdx = 9 then match e₂, h with
+      | .quotLift p₂ l₁' l₂' α₂ r₂ β₂ f₂ h₂ a₂, _ =>
+        ⟨p₁ == p₂ && l₁ == l₁' && l₂ == l₂' && (KExpr.beqSpec α₁ α₂).1 && (KExpr.beqSpec r₁ r₂).1 &&
+          (KExpr.beqSpec β₁ β₂).1 && (KExpr.beqSpec f₁ f₂).1 && (KExpr.beqSpec h₁ h₂).1 && (KExpr.beqSpec a₁ a₂).1,
+         fun h => by
+           cases h
+           simp only [beq_self_eq_true, (KExpr.beqSpec α₁ α₁).2 rfl,
+             (KExpr.beqSpec r₁ r₁).2 rfl, (KExpr.beqSpec β₁ β₁).2 rfl,
+             (KExpr.beqSpec f₁ f₁).2 rfl, (KExpr.beqSpec h₁ h₁).2 rfl,
+             (KExpr.beqSpec a₁ a₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .quotInd p₁ l₁ α₁ r₁ β₁ f₁ a₁, e₂ =>
+    if h : e₂.ctorIdx = 10 then match e₂, h with
+      | .quotInd p₂ l₂ α₂ r₂ β₂ f₂ a₂, _ =>
+        ⟨p₁ == p₂ && l₁ == l₂ && (KExpr.beqSpec α₁ α₂).1 && (KExpr.beqSpec r₁ r₂).1 &&
+          (KExpr.beqSpec β₁ β₂).1 && (KExpr.beqSpec f₁ f₂).1 && (KExpr.beqSpec a₁ a₂).1,
+         fun h => by
+           cases h
+           simp only [beq_self_eq_true, (KExpr.beqSpec α₁ α₁).2 rfl,
+             (KExpr.beqSpec r₁ r₁).2 rfl, (KExpr.beqSpec β₁ β₁).2 rfl,
+             (KExpr.beqSpec f₁ f₁).2 rfl, (KExpr.beqSpec a₁ a₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .natLit np₁ n₁, e₂ =>
+    if h : e₂.ctorIdx = 11 then match e₂, h with
+      | .natLit np₂ n₂, _ =>
+        ⟨np₁ == np₂ && n₁ == n₂, fun h => by cases h; simp only [beq_self_eq_true, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .strLit sp₁ s₁, e₂ =>
+    if h : e₂.ctorIdx = 12 then match e₂, h with
+      | .strLit sp₂ s₂, _ =>
+        ⟨sp₁ == sp₂ && s₁ == s₂, fun h => by cases h; simp only [beq_self_eq_true, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .proj pu₁ p₁ s₁ fi₁ e₁, e₂ =>
+    if h : e₂.ctorIdx = 13 then match e₂, h with
+      | .proj pu₂ p₂ s₂ fi₂ e₂, _ =>
+        ⟨pu₁ == pu₂ && p₁ == p₂ && s₁ == s₂ && fi₁ == fi₂ && (KExpr.beqSpec e₁ e₂).1,
+         fun h => by
+           cases h
+           simp only [beq_self_eq_true, (KExpr.beqSpec e₁ e₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .app f₁ a₁, e₂ =>
+    if h : e₂.ctorIdx = 14 then match e₂, h with
+      | .app f₂ a₂, _ =>
+        ⟨(KExpr.beqSpec f₁ f₂).1 && (KExpr.beqSpec a₁ a₂).1,
+         fun h => by
+           cases h
+           simp only [(KExpr.beqSpec f₁ f₁).2 rfl, (KExpr.beqSpec a₁ a₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .lam t₁ b₁, e₂ =>
+    if h : e₂.ctorIdx = 15 then match e₂, h with
+      | .lam t₂ b₂, _ =>
+        ⟨(KExpr.beqSpec t₁ t₂).1 && (KExpr.beqSpec b₁ b₂).1,
+         fun h => by
+           cases h
+           simp only [(KExpr.beqSpec t₁ t₁).2 rfl, (KExpr.beqSpec b₁ b₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .forallE t₁ b₁, e₂ =>
+    if h : e₂.ctorIdx = 16 then match e₂, h with
+      | .forallE t₂ b₂, _ =>
+        ⟨(KExpr.beqSpec t₁ t₂).1 && (KExpr.beqSpec b₁ b₂).1,
+         fun h => by
+           cases h
+           simp only [(KExpr.beqSpec t₁ t₁).2 rfl, (KExpr.beqSpec b₁ b₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
+  | .letE t₁ v₁ b₁, e₂ =>
+    if h : e₂.ctorIdx = 17 then match e₂, h with
+      | .letE t₂ v₂ b₂, _ =>
+        ⟨(KExpr.beqSpec t₁ t₂).1 && (KExpr.beqSpec v₁ v₂).1 && (KExpr.beqSpec b₁ b₂).1,
+         fun h => by
+           cases h
+           simp only [(KExpr.beqSpec t₁ t₁).2 rfl, (KExpr.beqSpec v₁ v₁).2 rfl,
+             (KExpr.beqSpec b₁ b₁).2 rfl, Bool.and_true]⟩
+    else ⟨false, fun hEq => absurd (congrArg KExpr.ctorIdx hEq).symm h⟩
 termination_by e₁ _ => (sizeOf e₁, 0)
 
-def KExpr.beq (e₁ e₂ : KExpr) : Bool :=
-  e₁.cachedHash == e₂.cachedHash && KExpr.beqRaw e₁ e₂
+def KExpr.beqSpec (e₁ e₂ : KExpr) : { b : Bool // e₁ = e₂ → b = true } :=
+  ⟨e₁.cachedHash == e₂.cachedHash && (KExpr.beqRawSpec e₁ e₂).1,
+   fun h => by cases h; rw [beq_self_eq_true, (KExpr.beqRawSpec e₁ e₁).2 rfl]; rfl⟩
 termination_by (sizeOf e₁, 1)
 
-def KExpr.beqList : List KExpr → List KExpr → Bool
-  | [], [] => true
-  | x :: xs, y :: ys => KExpr.beq x y && KExpr.beqList xs ys
-  | _, _ => false
+def KExpr.beqListSpec : (xs ys : List KExpr) → { b : Bool // xs = ys → b = true }
+  | [], [] => ⟨true, fun _ => rfl⟩
+  | [], _ :: _ => ⟨false, fun h => by cases h⟩
+  | _ :: _, [] => ⟨false, fun h => by cases h⟩
+  | x :: xs, y :: ys =>
+    ⟨(KExpr.beqSpec x y).1 && (KExpr.beqListSpec xs ys).1,
+     fun h => by cases h; rw [(KExpr.beqSpec x x).2 rfl, (KExpr.beqListSpec xs xs).2 rfl]; rfl⟩
 termination_by xs _ => (sizeOf xs, 2)
 
-def KExpr.beqArr : Array KExpr → Array KExpr → Bool
-  | ⟨xs⟩, ⟨ys⟩ => KExpr.beqList xs ys
+def KExpr.beqArrSpec : (xs ys : Array KExpr) → { b : Bool // xs = ys → b = true }
+  | ⟨xs⟩, ⟨ys⟩ =>
+    ⟨(KExpr.beqListSpec xs ys).1, fun h => by cases h; exact (KExpr.beqListSpec xs xs).2 rfl⟩
 termination_by xs _ => (sizeOf xs, 3)
 end
+
+@[inline] def KExpr.beq (e₁ e₂ : KExpr) : Bool := (KExpr.beqSpec e₁ e₂).1
+@[inline] def KExpr.beqList (xs ys : List KExpr) : Bool := (KExpr.beqListSpec xs ys).1
+@[inline] def KExpr.beqArr (xs ys : Array KExpr) : Bool := (KExpr.beqArrSpec xs ys).1
+
+theorem KExpr.beq_refl (e : KExpr) : KExpr.beq e e = true := (KExpr.beqSpec e e).2 rfl
+theorem KExpr.beqList_refl (xs : List KExpr) : KExpr.beqList xs xs = true := (KExpr.beqListSpec xs xs).2 rfl
+theorem KExpr.beqArr_refl (xs : Array KExpr) : KExpr.beqArr xs xs = true := (KExpr.beqArrSpec xs xs).2 rfl
 
 instance : BEq KExpr := ⟨KExpr.beq⟩
 
 mutual
-theorem KExpr.eq_of_beqRaw : ∀ {e₁ e₂ : KExpr}, KExpr.beqRaw e₁ e₂ = true → e₁ = e₂
+theorem KExpr.eq_of_beqRawSpec : ∀ {e₁ e₂ : KExpr}, (KExpr.beqRawSpec e₁ e₂).1 = true → e₁ = e₂
   | e₁, e₂, h => by
-    cases e₁ <;> cases e₂ <;> simp only [KExpr.beqRaw, Bool.and_eq_true, beq_iff_eq] at h <;>
+    cases e₁ <;> cases e₂ <;>
+      simp only [KExpr.beqRawSpec, KExpr.ctorIdx, Nat.reduceEqDiff, ↓reduceDIte,
+        Bool.and_eq_true, beq_iff_eq] at h <;>
       try exact absurd h (by decide)
     · rw [h]
     · rw [h]
     · rw [h.1, h.2]
     · rw [h]
     · obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hps⟩, his⟩ := h
-      rw [KExpr.eq_of_beqArr hps, KExpr.eq_of_beqArr his]
+      rw [KExpr.eq_of_beqArrSpec hps, KExpr.eq_of_beqArrSpec his]
     · obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hps⟩, hfds⟩, hrs⟩ := h
-      rw [KExpr.eq_of_beqArr hps, KExpr.eq_of_beqArr hfds, KExpr.eq_of_beqArr hrs]
+      rw [KExpr.eq_of_beqArrSpec hps, KExpr.eq_of_beqArrSpec hfds, KExpr.eq_of_beqArrSpec hrs]
     · obtain ⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, hps⟩, hms⟩, hmins⟩, his⟩, hmaj⟩ := h
-      rw [KExpr.eq_of_beqArr hps, KExpr.eq_of_beqArr hms,
-        KExpr.eq_of_beqArr hmins, KExpr.eq_of_beqArr his, KExpr.eq_of_beq hmaj]
+      rw [KExpr.eq_of_beqArrSpec hps, KExpr.eq_of_beqArrSpec hms,
+        KExpr.eq_of_beqArrSpec hmins, KExpr.eq_of_beqArrSpec his, KExpr.eq_of_beqSpec hmaj]
     · obtain ⟨⟨⟨rfl, rfl⟩, hα⟩, hr⟩ := h
-      rw [KExpr.eq_of_beq hα, KExpr.eq_of_beq hr]
+      rw [KExpr.eq_of_beqSpec hα, KExpr.eq_of_beqSpec hr]
     · obtain ⟨⟨⟨⟨rfl, rfl⟩, hα⟩, hr⟩, ha⟩ := h
-      rw [KExpr.eq_of_beq hα, KExpr.eq_of_beq hr, KExpr.eq_of_beq ha]
+      rw [KExpr.eq_of_beqSpec hα, KExpr.eq_of_beqSpec hr, KExpr.eq_of_beqSpec ha]
     · obtain ⟨⟨⟨⟨⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, hα⟩, hr⟩, hβ⟩, hf⟩, hh⟩, ha⟩ := h
-      rw [KExpr.eq_of_beq hα, KExpr.eq_of_beq hr, KExpr.eq_of_beq hβ,
-        KExpr.eq_of_beq hf, KExpr.eq_of_beq hh, KExpr.eq_of_beq ha]
+      rw [KExpr.eq_of_beqSpec hα, KExpr.eq_of_beqSpec hr, KExpr.eq_of_beqSpec hβ,
+        KExpr.eq_of_beqSpec hf, KExpr.eq_of_beqSpec hh, KExpr.eq_of_beqSpec ha]
     · obtain ⟨⟨⟨⟨⟨⟨rfl, rfl⟩, hα⟩, hr⟩, hβ⟩, hf⟩, ha⟩ := h
-      rw [KExpr.eq_of_beq hα, KExpr.eq_of_beq hr, KExpr.eq_of_beq hβ,
-        KExpr.eq_of_beq hf, KExpr.eq_of_beq ha]
+      rw [KExpr.eq_of_beqSpec hα, KExpr.eq_of_beqSpec hr, KExpr.eq_of_beqSpec hβ,
+        KExpr.eq_of_beqSpec hf, KExpr.eq_of_beqSpec ha]
     · rw [h.1, h.2]
     · rw [h.1, h.2]
     · obtain ⟨⟨⟨⟨rfl, rfl⟩, rfl⟩, rfl⟩, he⟩ := h
-      rw [KExpr.eq_of_beq he]
-    · rw [KExpr.eq_of_beq h.1, KExpr.eq_of_beq h.2]
-    · rw [KExpr.eq_of_beq h.1, KExpr.eq_of_beq h.2]
-    · rw [KExpr.eq_of_beq h.1, KExpr.eq_of_beq h.2]
-    · rw [KExpr.eq_of_beq h.1.1, KExpr.eq_of_beq h.1.2, KExpr.eq_of_beq h.2]
+      rw [KExpr.eq_of_beqSpec he]
+    · rw [KExpr.eq_of_beqSpec h.1, KExpr.eq_of_beqSpec h.2]
+    · rw [KExpr.eq_of_beqSpec h.1, KExpr.eq_of_beqSpec h.2]
+    · rw [KExpr.eq_of_beqSpec h.1, KExpr.eq_of_beqSpec h.2]
+    · rw [KExpr.eq_of_beqSpec h.1.1, KExpr.eq_of_beqSpec h.1.2, KExpr.eq_of_beqSpec h.2]
 termination_by e₁ _ _ => (sizeOf e₁, 0)
 
-theorem KExpr.eq_of_beq : ∀ {e₁ e₂ : KExpr}, KExpr.beq e₁ e₂ = true → e₁ = e₂
+theorem KExpr.eq_of_beqSpec : ∀ {e₁ e₂ : KExpr}, (KExpr.beqSpec e₁ e₂).1 = true → e₁ = e₂
   | e₁, e₂, h => by
-    simp only [KExpr.beq, Bool.and_eq_true] at h
-    exact KExpr.eq_of_beqRaw h.2
+    simp only [KExpr.beqSpec, Bool.and_eq_true] at h
+    exact KExpr.eq_of_beqRawSpec h.2
 termination_by e₁ _ _ => (sizeOf e₁, 1)
 
-theorem KExpr.eq_of_beqList : ∀ {xs ys : List KExpr}, KExpr.beqList xs ys = true → xs = ys
+theorem KExpr.eq_of_beqListSpec : ∀ {xs ys : List KExpr}, (KExpr.beqListSpec xs ys).1 = true → xs = ys
   | [], [], _ => rfl
   | x :: xs, y :: ys, h => by
-    simp only [KExpr.beqList, Bool.and_eq_true] at h
-    rw [KExpr.eq_of_beq h.1, KExpr.eq_of_beqList h.2]
-  | [], _ :: _, h | _ :: _, [], h => by simp [KExpr.beqList] at h
+    simp only [KExpr.beqListSpec, Bool.and_eq_true] at h
+    rw [KExpr.eq_of_beqSpec h.1, KExpr.eq_of_beqListSpec h.2]
+  | [], _ :: _, h | _ :: _, [], h => by simp [KExpr.beqListSpec] at h
 termination_by xs _ _ => (sizeOf xs, 2)
 
-theorem KExpr.eq_of_beqArr : ∀ {xs ys : Array KExpr}, KExpr.beqArr xs ys = true → xs = ys
-  | ⟨_⟩, ⟨_⟩, h => congrArg Array.mk (KExpr.eq_of_beqList (by simpa [KExpr.beqArr] using h))
+theorem KExpr.eq_of_beqArrSpec : ∀ {xs ys : Array KExpr}, (KExpr.beqArrSpec xs ys).1 = true → xs = ys
+  | ⟨_⟩, ⟨_⟩, h => congrArg Array.mk (KExpr.eq_of_beqListSpec (by simpa [KExpr.beqArrSpec] using h))
 termination_by xs _ _ => (sizeOf xs, 3)
 end
+
+theorem KExpr.eq_of_beq {e₁ e₂ : KExpr} (h : KExpr.beq e₁ e₂ = true) : e₁ = e₂ :=
+  KExpr.eq_of_beqSpec h
+
+theorem KExpr.eq_of_beqList {xs ys : List KExpr} (h : KExpr.beqList xs ys = true) : xs = ys :=
+  KExpr.eq_of_beqListSpec h
+
+theorem KExpr.eq_of_beqArr {xs ys : Array KExpr} (h : KExpr.beqArr xs ys = true) : xs = ys :=
+  KExpr.eq_of_beqArrSpec h
 
 /-- Pure check that a `KExpr` contains no generalized `.proj` subterm. -/
 def KExpr.noProj : KExpr → Bool

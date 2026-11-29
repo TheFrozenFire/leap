@@ -28,50 +28,6 @@ open Metalean.Checker.Fast (FLevel)
 
 /-! ### `LawfulBEq`, `Hashable`, and `LawfulHashable` for `KExpr`, `VEnv`, `VHead`, `Val` -/
 
-mutual
-theorem KExpr.beqRaw_refl : ∀ (e : KExpr), KExpr.beqRaw e e = true
-  | .bvar _ => by simp [KExpr.beqRaw]
-  | .sort _ => by simp [KExpr.beqRaw]
-  | .const _ _ => by simp [KExpr.beqRaw]
-  | .head _ => by simp [KExpr.beqRaw]
-  | .ind _ _ _ ps is => by
-    simp [KExpr.beqRaw, KExpr.beqArr_refl ps, KExpr.beqArr_refl is]
-  | .ctor _ _ _ _ ps fds rs => by
-    simp [KExpr.beqRaw, KExpr.beqArr_refl ps, KExpr.beqArr_refl fds, KExpr.beqArr_refl rs]
-  | .recr _ _ _ _ ps ms mins is maj => by
-    simp [KExpr.beqRaw, KExpr.beqArr_refl ps, KExpr.beqArr_refl ms,
-      KExpr.beqArr_refl mins, KExpr.beqArr_refl is, KExpr.beq_refl maj]
-  | .quot _ _ α r => by simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r]
-  | .quotMk _ _ α r a => by simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl a]
-  | .quotLift _ _ _ α r β f h a => by
-    simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl β,
-      KExpr.beq_refl f, KExpr.beq_refl h, KExpr.beq_refl a]
-  | .quotInd _ _ α r β f a => by
-    simp [KExpr.beqRaw, KExpr.beq_refl α, KExpr.beq_refl r, KExpr.beq_refl β,
-      KExpr.beq_refl f, KExpr.beq_refl a]
-  | .natLit _ _ => by simp [KExpr.beqRaw]
-  | .strLit _ _ => by simp [KExpr.beqRaw]
-  | .proj _ _ _ _ e => by simp [KExpr.beqRaw, KExpr.beq_refl e]
-  | .app f a => by simp [KExpr.beqRaw, KExpr.beq_refl f, KExpr.beq_refl a]
-  | .lam t b => by simp [KExpr.beqRaw, KExpr.beq_refl t, KExpr.beq_refl b]
-  | .forallE t b => by simp [KExpr.beqRaw, KExpr.beq_refl t, KExpr.beq_refl b]
-  | .letE t v b => by simp [KExpr.beqRaw, KExpr.beq_refl t, KExpr.beq_refl v, KExpr.beq_refl b]
-termination_by e => (sizeOf e, 0)
-
-theorem KExpr.beq_refl (e : KExpr) : KExpr.beq e e = true := by
-  simp [KExpr.beq, KExpr.beqRaw_refl e]
-termination_by (sizeOf e, 1)
-
-theorem KExpr.beqList_refl : ∀ (xs : List KExpr), KExpr.beqList xs xs = true
-  | [] => by simp [KExpr.beqList]
-  | x :: xs => by simp [KExpr.beqList, KExpr.beq_refl x, KExpr.beqList_refl xs]
-termination_by xs => (sizeOf xs, 2)
-
-theorem KExpr.beqArr_refl : ∀ (xs : Array KExpr), KExpr.beqArr xs xs = true
-  | ⟨xs⟩ => by simpa [KExpr.beqArr] using KExpr.beqList_refl xs
-termination_by xs => (sizeOf xs, 3)
-end
-
 instance : LawfulBEq KExpr where
   eq_of_beq h := KExpr.eq_of_beq h
   rfl {a} := KExpr.beq_refl a
@@ -82,53 +38,6 @@ instance : Hashable KExpr := ⟨KExpr.cachedHash⟩
 
 instance : LawfulHashable KExpr where
   hash_eq a b h := by rw [eq_of_beq h]
-
-mutual
-theorem VEnv.beqRaw_refl : ∀ (ρ : VEnv), VEnv.beqRaw ρ ρ = true
-  | .empty _ => by simp [VEnv.beqRaw]
-  | .cons _ v rest => by simp [VEnv.beqRaw, Val.beq_refl v, VEnv.beq_refl rest]
-termination_by ρ => (sizeOf ρ, 0)
-
-theorem VEnv.beq_refl (ρ : VEnv) : VEnv.beq ρ ρ = true := by
-  simp [VEnv.beq, VEnv.beqRaw_refl ρ]
-termination_by (sizeOf ρ, 1)
-
-theorem VHead.beqRaw_refl : ∀ (vh : VHead), VHead.beqRaw vh vh = true
-  | .var _ => by simp [VHead.beqRaw]
-  | .const _ _ => by simp [VHead.beqRaw]
-  | .head _ => by simp [VHead.beqRaw]
-  | .structProj _ _ _ _ ps maj => by
-    simp [VHead.beqRaw, Val.beqArr_refl ps, Val.beq_refl maj]
-  | .natLit _ _ => by simp [VHead.beqRaw]
-  | .strLit _ _ => by simp [VHead.beqRaw]
-  | .proj _ _ _ _ m => by simp [VHead.beqRaw, Val.beq_refl m]
-termination_by vh => (sizeOf vh, 0)
-
-theorem VHead.beq_refl (vh : VHead) : VHead.beq vh vh = true := by
-  simp [VHead.beq, VHead.beqRaw_refl vh]
-termination_by (sizeOf vh, 1)
-
-theorem Val.beqRaw_refl : ∀ (v : Val), Val.beqRaw v v = true
-  | .sort _ => by simp [Val.beqRaw]
-  | .lam d ρ b => by simp [Val.beqRaw, KExpr.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
-  | .pi d ρ b => by simp [Val.beqRaw, KExpr.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
-  | .lamType d ρ b => by simp [Val.beqRaw, Val.beq_refl d, VEnv.beq_refl ρ, KExpr.beq_refl b]
-  | .neutral h sp => by simp [Val.beqRaw, VHead.beq_refl h, Val.beqList_refl sp]
-termination_by v => (sizeOf v, 0)
-
-theorem Val.beq_refl (v : Val) : Val.beq v v = true := by
-  simp [Val.beq, Val.beqRaw_refl v]
-termination_by (sizeOf v, 1)
-
-theorem Val.beqList_refl : ∀ (xs : List Val), Val.beqList xs xs = true
-  | [] => by simp [Val.beqList]
-  | x :: xs => by simp [Val.beqList, Val.beq_refl x, Val.beqList_refl xs]
-termination_by xs => (sizeOf xs, 2)
-
-theorem Val.beqArr_refl : ∀ (xs : Array Val), Val.beqArr xs xs = true
-  | ⟨xs⟩ => by simpa [Val.beqArr] using Val.beqList_refl xs
-termination_by xs => (sizeOf xs, 3)
-end
 
 instance : LawfulBEq VEnv where
   eq_of_beq h := VEnv.eq_of_beq h
@@ -267,6 +176,9 @@ structure Store where
   inferOnlyCache : Std.HashMap (VCtx × KExpr × VEnv) Val := {}
   inferCache : Std.HashMap (VCtx × KExpr × VEnv) Val := {}
   equalCache : Std.HashMap (VCtx × Val × Val) Unit := {}
+  /-- Negative conversion cache for pairs already shown non-convertible (unreferenced by `StoreInv`,
+  since returning `false` from `convM` carries no `DefEq` obligation). -/
+  unequalCache : Std.HashMap (VCtx × Val × Val) Unit := {}
 
 instance : Inhabited Store := ⟨{}⟩
 
@@ -618,28 +530,28 @@ theorem all2ArrStore_eq_true {α : Type} {Inv : Store → Prop}
   obtain ⟨hsz, hget⟩ := hall rfl
   exact ⟨hInv', hsz, fun i hi₁ _ => hget i hi₁⟩
 
-/-- Pairwise stateful boolean predicate on two lists of equal length, always preserving `Store`. -/
-def all2ListStore {α : Type} (p : α → α → Store → Bool × Store) :
+/-- Core pairwise stateful boolean predicate on two lists, head-to-tail. -/
+def all2ListStoreCore {α : Type} (p : α → α → Store → Bool × Store) :
     List α → List α → Store → Bool × Store
   | [], [], st => (true, st)
   | x :: xs, y :: ys, st =>
     let (res, st₁) := p x y st
-    if res then all2ListStore p xs ys st₁ else (false, st₁)
+    if res then all2ListStoreCore p xs ys st₁ else (false, st₁)
   | _, _, st => (false, st)
 
-theorem all2ListStore_sound {α : Type} {Inv : Store → Prop} {P : α → α → Prop}
+theorem all2ListStoreCore_sound {α : Type} {Inv : Store → Prop} {P : α → α → Prop}
     {p : α → α → Store → Bool × Store} :
     ∀ {xs ys : List α} {st st' : Store} {res : Bool},
       Inv st →
       (∀ x y st₁ b st₂, Inv st₁ → p x y st₁ = (b, st₂) → Inv st₂ ∧ (b = true → P x y)) →
-      all2ListStore p xs ys st = (res, st') →
+      all2ListStoreCore p xs ys st = (res, st') →
       Inv st' ∧ (res = true → List.Forall₂ P xs ys)
   | [], [], st, st', res, hInv, _, hrun => by
-    simp only [all2ListStore, Prod.mk.injEq] at hrun
+    simp only [all2ListStoreCore, Prod.mk.injEq] at hrun
     obtain ⟨rfl, rfl⟩ := hrun
     exact ⟨hInv, fun _ => .nil⟩
   | x :: xs, y :: ys, st, st', res, hInv, hp, hrun => by
-    unfold all2ListStore at hrun
+    unfold all2ListStoreCore at hrun
     cases hxy : p x y st with
     | mk b st₁ =>
       rw [hxy] at hrun; dsimp only at hrun
@@ -651,11 +563,33 @@ theorem all2ListStore_sound {α : Type} {Inv : Store → Prop} {P : α → α �
         exact ⟨hInv₁, fun h => by cases h⟩
       | true =>
         simp only [↓reduceIte] at hrun
-        obtain ⟨hInv', hRest⟩ := all2ListStore_sound hInv₁ hp hrun
+        obtain ⟨hInv', hRest⟩ := all2ListStoreCore_sound hInv₁ hp hrun
         exact ⟨hInv', fun hres => .cons (hPxy rfl) (hRest hres)⟩
   | [], _ :: _, st, st', res, hInv, _, hrun
   | _ :: _, [], st, st', res, hInv, _, hrun => by
-    simp only [all2ListStore, Prod.mk.injEq] at hrun
+    simp only [all2ListStoreCore, Prod.mk.injEq] at hrun
+    obtain ⟨rfl, rfl⟩ := hrun
+    exact ⟨hInv, fun h => by cases h⟩
+
+/-- Pairwise stateful boolean predicate on two snoc-ordered spines: checks length equality first
+and compares from oldest argument (head of reversed list) to newest, preserving `Store`. -/
+def all2ListStore {α : Type} (p : α → α → Store → Bool × Store)
+    (xs ys : List α) (st : Store) : Bool × Store :=
+  if xs.length == ys.length then all2ListStoreCore p xs.reverse ys.reverse st
+  else (false, st)
+
+theorem all2ListStore_sound {α : Type} {Inv : Store → Prop} {P : α → α → Prop}
+    {p : α → α → Store → Bool × Store} {xs ys : List α} {st st' : Store} {res : Bool}
+    (hInv : Inv st)
+    (hp : ∀ x y st₁ b st₂, Inv st₁ → p x y st₁ = (b, st₂) → Inv st₂ ∧ (b = true → P x y))
+    (hrun : all2ListStore p xs ys st = (res, st')) :
+    Inv st' ∧ (res = true → List.Forall₂ P xs ys) := by
+  unfold all2ListStore at hrun
+  by_cases hlen : (xs.length == ys.length) = true
+  · simp only [hlen, ↓reduceIte] at hrun
+    obtain ⟨hInv', hRev⟩ := all2ListStoreCore_sound hInv hp hrun
+    exact ⟨hInv', fun hres => List.forall₂_reverse_iff.mp (hRev hres)⟩
+  · simp only [hlen] at hrun
     obtain ⟨rfl, rfl⟩ := hrun
     exact ⟨hInv, fun h => by cases h⟩
 
@@ -991,25 +925,31 @@ theorem withCache_sound {K V : Type} [BEq K] [Hashable K]
         exact ⟨hrunPost p.1 p.2 hr, hins p.2 p.1 (hrunInv p.1 st p.2 hInv hr) (hrunPost p.1 p.2 hr)⟩
 
 /-- Equality-cache wrapper for `convM`: structural reflexivity, symmetric `equalCache` hit
-(including at opened lambda body roots), and positive caching on `true`. -/
-def withConvCache (vctx : VCtx) (v₁ v₂ : Val) (run : Store → Bool × Store) (st : Store) :
-    Bool × Store :=
+(including at opened lambda body roots), symmetric `unequalCache` hit, positive caching on
+`true`, and (when `cacheNeg = true`) negative caching on `false`. -/
+def withConvCache (vctx : VCtx) (v₁ v₂ : Val) (run : Store → Bool × Store) (st : Store)
+    (cacheNeg : Bool := true) : Bool × Store :=
   if v₁ == v₂ then (true, st)
   else if (st.equalCache[(vctx, v₁, v₂)]?).isSome then (true, st)
   else if (st.equalCache[(vctx, v₂, v₁)]?).isSome then (true, st)
+  else if (st.unequalCache[(vctx, v₁, v₂)]?).isSome then (false, st)
+  else if (st.unequalCache[(vctx, v₂, v₁)]?).isSome then (false, st)
   else
     let (res, st') := run st
     if res then
       (true, { st' with equalCache := st'.equalCache.insert (vctx, v₁, v₂) () })
+    else if cacheNeg then
+      (false, { st' with unequalCache := st'.unequalCache.insert (vctx, v₁, v₂) () })
     else (false, st')
 
 theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx}
     {v₁ v₂ : Val} {run : Store → Bool × Store} {res : Bool} {st st' : Store}
+    {cacheNeg : Bool}
     (hE : EnvWF E) (hInv : StoreInv E ℓ st)
     (hrefl : v₁ = v₂ → ConvPost E ℓ vctx v₁ v₂)
     (hrunInv : ∀ b s s', StoreInv E ℓ s → run s = (b, s') → StoreInv E ℓ s')
     (hrunPost : ∀ s', run st = (true, s') → ConvPost E ℓ vctx v₁ v₂)
-    (h : withConvCache vctx v₁ v₂ run st = (res, st')) :
+    (h : withConvCache vctx v₁ v₂ run st cacheNeg = (res, st')) :
     StoreInv E ℓ st' ∧ (res = true → ConvPost E ℓ vctx v₁ v₂) := by
   unfold withConvCache at h
   by_cases hbeq : (v₁ == v₂) = true
@@ -1035,20 +975,37 @@ theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx}
           cases u
           exact ⟨hInv, fun _ => ConvPost.symm hE (hInv.2.2.2.2.2 vctx v₂ v₁ hget)⟩
       · simp only [hhit2] at h
-        cases hr : run st with
-        | mk b s' =>
-          rw [hr] at h; dsimp only at h
-          have hs' := hrunInv b st s' hInv hr
-          cases b with
-          | false =>
-            simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at h
-            obtain ⟨rfl, rfl⟩ := h
-            exact ⟨hs', fun hf => by cases hf⟩
-          | true =>
-            simp only [↓reduceIte] at h
+        by_cases hneg1 : (st.unequalCache[(vctx, v₁, v₂)]?).isSome = true
+        · simp only [hneg1, ↓reduceIte] at h
+          obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
+          exact ⟨hInv, fun hf => by cases hf⟩
+        · simp only [hneg1] at h
+          by_cases hneg2 : (st.unequalCache[(vctx, v₂, v₁)]?).isSome = true
+          · simp only [hneg2, ↓reduceIte] at h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
-            have hpost : ConvPost E ℓ vctx v₁ v₂ := hrunPost s' hr
-            exact ⟨hs'.insertEqual hpost, fun _ => hpost⟩
+            exact ⟨hInv, fun hf => by cases hf⟩
+          · simp only [hneg2] at h
+            cases hr : run st with
+            | mk b s' =>
+              rw [hr] at h; dsimp only at h
+              have hs' := hrunInv b st s' hInv hr
+              cases b with
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte] at h
+                cases cacheNeg with
+                | true =>
+                  simp only [↓reduceIte, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  exact ⟨hs', fun hf => by cases hf⟩
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at h
+                  obtain ⟨rfl, rfl⟩ := h
+                  exact ⟨hs', fun hf => by cases hf⟩
+              | true =>
+                simp only [↓reduceIte] at h
+                obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
+                have hpost : ConvPost E ℓ vctx v₁ v₂ := hrunPost s' hr
+                exact ⟨hs'.insertEqual hpost, fun _ => hpost⟩
 
 /-! ### Compositional store-invariant preservation (`StorePres`, `ConvPres`) -/
 

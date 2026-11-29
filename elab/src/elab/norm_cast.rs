@@ -34,7 +34,10 @@ impl<C: Core> Elab<C> {
         let r = self.trans(r, r2)?;
         let squash = self.norm_cast_set("squash");
         let mut ctx = SimpCtx::new(vec![squash], cfg);
+        // `({} : SimprocsArray).add `reduceCtorEq false`: the one simproc, as a `pre` one.
         ctx.simproc_only = Some("reduceCtorEq");
+        let reduce_ctor_eq = self.m.n("reduceCtorEq");
+        ctx.native_phases.insert((reduce_ctor_eq, false));
         let r3 = self.simp_main(&mut ctx, r.expr)?;
         self.trans(r, r3)
     }

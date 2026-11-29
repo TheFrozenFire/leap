@@ -17,7 +17,7 @@
 //! writes of a positive count stay plain, the owning thread's alone.
 use lean_rt::ir::*;
 use lean_rt::name::{NameKey, name_string};
-use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
+use lean_rt::native::{NativeCtx, SLOT_WORDS, encode_image_slot_name, encode_name, encode_slot_name, EXTERNAL_FIELDS, EXTERNAL_FIELD_COUNT};
 use lean_rt::layout;
 use lean_rt::obj::*;
 use lean_rt::prog::{Bi, builtin};
@@ -1657,8 +1657,7 @@ thread_local! {
     static MSGS: std::cell::RefCell<Vec<(String, Vec<u8>)>> = const { std::cell::RefCell::new(Vec::new()) };
 }
 
-/// The LLVM symbol of a function's code (named by its Lean name, for profiles), its interpreter entry (`#entry`) or a
-/// slot's stub (`#stub`).
+/// The LLVM symbol of a function's code (named by its Lean name, for profiles) or a slot's stub (`#stub`).
 /// The symbol of a function called directly: of a function the library's modules share ([`Layout::exported`]), its
 /// name with `%` and `@` escaped (a linker reads `@` in a global symbol's name as its version), else its own.
 fn direct_symbol(name: &str, layout: &Layout) -> String {
@@ -1693,6 +1692,8 @@ const COLD: [(&str, u32, &str, &[&str]); 6] = [
     ("alloc_ctor", ALLOC_CTOR, "i64", &["i64", "i64", "i64"]),
 ];
 
+/// Native code never unwinds: the runtime's functions it calls are `extern "C"`, which abort on a panic, so every
+/// function is `nounwind` and has no unwind table.
 const PRELUDE: &str = r#"target triple = "x86_64-unknown-linux-gnu"
 
 declare { i64, i1 } @llvm.uadd.with.overflow.i64(i64, i64)
@@ -1704,7 +1705,7 @@ declare i32 @memcmp(ptr, ptr, i64)
 !2 = !{!"branch_weights", i32 4000, i32 1}
 !3 = !{}
 
-define internal void @lean_inc(i64 %o, i32 %n) alwaysinline {
+define internal void @lean_inc(i64 %o, i32 %n) alwaysinline nounwind {
   %s = and i64 %o, 1
   %c = icmp ne i64 %s, 0
   br i1 %c, label %done, label %obj
@@ -1727,7 +1728,7 @@ done:
   ret void
 }
 
-define internal void @lean_dec(ptr %ctx, i64 %o) alwaysinline {
+define internal void @lean_dec(ptr %ctx, i64 %o) alwaysinline nounwind {
   %s = and i64 %o, 1
   %c = icmp ne i64 %s, 0
   br i1 %c, label %done, label %obj
@@ -1875,7 +1876,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         let _ = writeln!(out, "declare hidden tailcc i64 {sym}(ptr{})", ", i64".repeat(*arity));
     }
     // The module's table: made before its code runs and never moved, so its loads are invariant.
-    let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load i64, ptr @modidx, !invariant.load !3\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p, !invariant.load !3\n  ret ptr %tab\n}}\n");
+    let _ = writeln!(out, "define internal ptr @lean_table(ptr %ctx) alwaysinline nounwind {{\n  %tabs.p = getelementptr i8, ptr %ctx, i64 {TABLES}\n  %tabs = load ptr, ptr %tabs.p, !invariant.load !3\n  %mi = load i64, ptr @modidx, !invariant.load !3\n  %tab.p = getelementptr ptr, ptr %tabs, i64 %mi\n  %tab = load ptr, ptr %tab.p, !invariant.load !3\n  ret ptr %tab\n}}\n");
     // The runtime's functions native code calls only off its fast paths, through thunks that keep every register but
     // the result: the fast path around such a call keeps its values in registers it need not save.
     for (name, off, ret, params) in COLD {
@@ -1884,7 +1885,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         let mut args = ps.clone();
         if name != "alloc_ctor" { args.insert(0, "ptr %ctx".into()); }
         let (bind, value) = if ret == "void" { ("", String::new()) } else { ("%r = ", " %r".to_string()) };
-        let _ = writeln!(out, "define internal preserve_mostcc {ret} @cold.{name}(ptr %ctx{}{}) cold noinline {{\n  %fp = getelementptr i8, ptr %ctx, i64 {off}\n  %f = load ptr, ptr %fp\n  {bind}call {ret} %f({})\n  ret {ret}{value}\n}}\n",
+        let _ = writeln!(out, "define internal preserve_mostcc {ret} @cold.{name}(ptr %ctx{}{}) cold noinline nounwind {{\n  %fp = getelementptr i8, ptr %ctx, i64 {off}\n  %f = load ptr, ptr %fp\n  {bind}call {ret} %f({})\n  ret {ret}{value}\n}}\n",
             if ps.is_empty() { "" } else { ", " }, ps.join(", "), args.join(", "));
     }
     let mut funs = Vec::new();
@@ -1898,7 +1899,9 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         };
         let fi = funs.len();
         let fname = name_string(head.name);
-        let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else { "" };
+        // In a library with a hot list, the functions that ran in the measured workloads are laid out together, and the
+        // rest are compiled for size.
+        let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else if layout.hot.is_empty() { "" } else { " optsize" };
         let mut f = Fun { out: String::from("start:\n"), tmp: 0, label: 0, code, fi, direct: &direct, me: *me, name: fname.clone(), nparams: head.params.len(), nslots, slots: &slots.slots, lits: &mut lits, prims: &mut prims, buf: 0, image, plain: Vec::new(), null: false };
         f.block(&code.body);
         for (j, jp) in code.jps.iter().enumerate() {
@@ -1915,8 +1918,8 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
             let none = f.l();
             f.line(&format!("br i1 {raised}, label %trap, label %{none}"));
             f.begin(&none);
-            let msg = format!("a null object result in {}", f.name);
-            f.trap(&msg);
+            // One message for the library: the block runs only for a value Lean code cannot make.
+            f.trap("a null object result in native code");
         }
         let body = std::mem::take(&mut f.out);
         let buf = f.buf;
@@ -1928,8 +1931,9 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         // A function the library's other modules call directly is visible to them.
         let exported = sym_name == fname && layout.exported.contains_key(&fname);
         let sym = if exported { direct_symbol(&fname, layout) } else { symbol_of(&sym_name, "") };
-        let linkage = if exported { "hidden" } else { "internal" };
-        let _ = writeln!(out, "define {linkage} tailcc i64 {sym}(ptr %ctx{}{}){section} {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
+        // A function only its module calls has no symbol, but in a profiling library, whose symbols name it for perf.
+        let linkage = if exported { "hidden" } else if layout.profile { "internal" } else { "private" };
+        let _ = writeln!(out, "define {linkage} tailcc i64 {sym}(ptr %ctx{}{}) nounwind{section} {{\nentry:", if params.is_empty() { "" } else { ", " }, params.join(", "));
         if layout.profile {
             let _ = writeln!(out, "  %hit = getelementptr i8, ptr @hits, i64 {fi}\n  store i8 1, ptr %hit");
         }
@@ -1956,33 +1960,47 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         for (g, bytes) in MSGS.with(|m| std::mem::take(&mut *m.borrow_mut())) {
             let _ = writeln!(out, "{g} = private unnamed_addr constant [{} x i8] c\"{}\"", bytes.len(), bytes_lit(&bytes));
         }
-        // The interpreter's entry.
-        let loads: Vec<String> = (0..nparams).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
-        let _ = writeln!(out, "define internal i64 {}(ptr %ctx, ptr %args){section} {{\n{}\n  %r = call tailcc i64 {sym}(ptr %ctx{}{})\n  ret i64 %r\n}}\n", symbol_of(&sym_name, "#entry"),
-            loads.join("\n"), if params.is_empty() { "" } else { ", " }, params.join(", "));
         funs.push((sym_name, sym, off, head.params.len(), head.name));
     }
-    // Stubs: a slot's callee through the runtime.
+    // The interpreter's entries, one for each arity: the context, the function's code and a pointer to the arguments.
+    let arities: std::collections::BTreeSet<usize> = funs.iter().map(|f| f.3).collect();
+    for n in arities {
+        let loads: Vec<String> = (0..n).map(|i| format!("  %p{i} = getelementptr i64, ptr %args, i64 {i}\n  %a{i} = load i64, ptr %p{i}")).collect();
+        let args: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
+        let _ = writeln!(out, "define private i64 @entry.{n}(ptr %ctx, ptr %f, ptr %args) nounwind {{\n{}\n  %r = call tailcc i64 %f(ptr %ctx{args})\n  ret i64 %r\n}}\n", loads.join("\n"));
+    }
+    // Stubs: a slot's callee through the runtime. Each slot's stub passes its slot and callee name to the module's
+    // stub of its arity.
+    let mut arities = std::collections::BTreeSet::new();
     for (k, s) in slots.slots.iter().enumerate() {
         let Some(n) = s.arity else { continue };
-        let params: Vec<String> = (0..n).map(|i| format!("i64 %a{i}")).collect();
-        let _ = writeln!(out, "define internal tailcc i64 {}(ptr %ctx, {}) {{\n  %buf = alloca [{n} x i64]", symbol_of(&name_string(s.name), "#stub"), params.join(", "));
+        arities.insert(n);
+        let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
+        let _ = writeln!(out, "define private tailcc i64 {}(ptr %ctx{params}) nounwind {{\n  %r = tail call tailcc i64 @stub.{n}(ptr %ctx{params}, i64 {}, ptr @slot.name.{k})\n  ret i64 %r\n}}\n",
+            symbol_of(&name_string(s.name), "#stub"), SLOT_WORDS * k);
+    }
+    for n in arities {
+        let params: String = (0..n).map(|i| format!(", i64 %a{i}")).collect();
+        let _ = writeln!(out, "define private tailcc i64 @stub.{n}(ptr %ctx{params}, i64 %k, ptr %name) nounwind {{\n  %buf = alloca [{} x i64]", n.max(1));
         for i in 0..n {
             let _ = writeln!(out, "  %p{i} = getelementptr i64, ptr %buf, i64 {i}\n  store i64 %a{i}, ptr %p{i}");
         }
-        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 {}\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr @slot.name.{k})\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid.m = and i64 %fid.w, {}\n  %fid1 = sub i64 %fid.m, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n", SLOT_WORDS * k, !lean_rt::native::PRIM_BIT as i64);
+        let _ = writeln!(out, "  %tab = call ptr @lean_table(ptr %ctx)\n  %slot = getelementptr i64, ptr %tab, i64 %k\n  %ran.p = getelementptr i64, ptr %slot, i64 3\n  %ran = load i64, ptr %ran.p\n  %first = icmp eq i64 %ran, 0\n  br i1 %first, label %mark, label %known\nmark:\n  store i64 1, ptr %ran.p\n  %rp = getelementptr i8, ptr %ctx, i64 {FIRST}\n  %rf = load ptr, ptr %rp\n  %fid0 = call i64 %rf(ptr %ctx, ptr %slot, ptr %name)\n  br label %call\nknown:\n  %fid.p = getelementptr i64, ptr %slot, i64 1\n  %fid.w = load i64, ptr %fid.p\n  %fid.m = and i64 %fid.w, {}\n  %fid1 = sub i64 %fid.m, 1\n  br label %call\ncall:\n  %fid = phi i64 [ %fid0, %mark ], [ %fid1, %known ]\n  %fp = getelementptr i8, ptr %ctx, i64 {CALL}\n  %f = load ptr, ptr %fp\n  %r = call i64 %f(ptr %ctx, i64 %fid, ptr %buf, i64 {n})\n  ret i64 %r\n}}\n", !lean_rt::native::PRIM_BIT as i64);
     }
     // The descriptor.
     // The descriptor's data is grouped by when the runtime reads it, so that each group fills its own pages across
     // the library's modules: at load (`lean_load`), when a module's code first runs (`lean_lazy`), and the
     // descriptors themselves, the only data the dynamic linker relocates (`lean_desc`).
     let cstr = |out: &mut String, id: &str, bytes: &[u8], section: &str| {
-        let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"{section}\"", bytes.len(), bytes_lit(bytes));
+        let _ = writeln!(out, "@{id} = private unnamed_addr constant [{} x i8] c\"{}\", section \"{section}\", align 1", bytes.len(), bytes_lit(bytes));
     };
     cstr(&mut out, "mod.name", &encode_name(name), "lean_load");
     cstr(&mut out, "mod.hash", image_hash, "lean_load");
     for (k, s) in slots.slots.iter().enumerate() {
-        cstr(&mut out, &format!("slot.name.{k}"), &encode_slot_name(s.name), "lean_lazy");
+        // A name in the module's image is read there.
+        let at = (s.name as usize).wrapping_sub(image.0);
+        let bytes = if at < image.1 { encode_image_slot_name(at as u64) } else { encode_slot_name(s.name) };
+        cstr(&mut out, &format!("slot.name.{k}"), &bytes, "lean_lazy");
     }
     for (j, (kind, s)) in lits.items.iter().enumerate() {
         if *kind != 2 { cstr(&mut out, &format!("lit.{j}"), s.as_bytes(), "lean_lazy"); }
@@ -2000,11 +2018,13 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
             cstr(&mut out, &format!("fun.name.{i}"), &encode_name(f.4), "lean_load");
         }
     }
-    let fty = "{ i64, i64, i64, i64, i64 }";
-    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (n, sym, decl, nparams, _))| {
+    let rel32 = |target: &str, at: String| format!("i32 trunc (i64 sub (i64 ptrtoint (ptr {target} to i64), i64 ptrtoint (ptr {at} to i64)) to i32)");
+    let fty = "{ i32, i32, i32, i32, i32 }";
+    let fun_entries: Vec<String> = funs.iter().enumerate().map(|(i, (_, sym, decl, nparams, _))| {
         let at = |f: u32| format!("getelementptr ([{nf} x {fty}], ptr @funs, i64 0, i64 {i}, i32 {f})");
-        let fname = match source { Source::Image(..) => "i64 0".to_string(), Source::Declarations => rel(&format!("@fun.name.{i}"), at(4)) };
-        format!("{fty} {{ i64 {decl}, {}, {}, i64 {nparams}, {fname} }}", rel(sym, at(1)), rel(&symbol_of(n, "#entry"), at(2)))
+        let fname = match source { Source::Image(..) => "i32 0".to_string(), Source::Declarations => rel32(&format!("@fun.name.{i}"), at(4)) };
+        let decl = u32::try_from(*decl).expect("a declaration within 4 GiB of its image's start");
+        format!("{fty} {{ i32 {decl}, i32 {nparams}, {}, {}, {fname} }}", rel32(sym, at(2)), rel32(&format!("@entry.{nparams}"), at(3)))
     }).collect();
     let _ = writeln!(out, "@funs = private constant [{nf} x {fty}] [{}], section \"lean_load\"", fun_entries.join(", "));
     let stubs: Vec<String> = slots.slots.iter().enumerate().map(|(k, s)| if s.arity.is_some() {

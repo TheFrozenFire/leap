@@ -501,14 +501,18 @@ private theorem array_foldlM_apply_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {
       (Frame.app (es ⟨k, by omega⟩)).plug_defeq hE hΓ (fun h => hdefmid _ h) ht
     exact h1.trans (hdefr T h1.right)
 
-private theorem convProofIrrelM_pres {Inv : Store → Prop} {ℓ : Nat}
+private theorem convProofIrrelM_pres {Inv : Store → Prop} {kE : KEnv} {ℓ : Nat}
     {inferValFn whnfFn : Val → StoreM Val} {convFn : Val → Val → Store → Bool × Store}
     (hinf : ∀ v, StorePres Inv (inferValFn v))
     (hwhnf : ∀ v, StorePres Inv (whnfFn v))
     (hconv : ∀ v₁ v₂, ConvPres Inv (convFn v₁ v₂))
-    (w₁ w₂ : Val) : ConvPres Inv (convProofIrrelM ℓ inferValFn whnfFn convFn w₁ w₂) := by
-  refine ⟨fun b st st' hst h => ?_⟩
+    (w₁ w₂ : Val) :
+    ∀ (r : Option Bool) (st st' : Store), Inv st →
+      convProofIrrelM kE ℓ inferValFn whnfFn convFn w₁ w₂ st = (r, st') → Inv st' := by
+  intro r st st' hst h
   unfold convProofIrrelM at h
+  split at h
+  · cases h; exact hst
   cases h1 : inferValFn w₁ st with
   | none => rw [h1] at h; cases h; exact hst
   | some p1 =>
@@ -533,8 +537,11 @@ private theorem convProofIrrelM_pres {Inv : Store → Prop} {ℓ : Nat}
             cases h4 : inferValFn w₂ s3 with
             | none => rw [h4] at h; cases h; exact hs3
             | some p4 =>
-              rw [h4] at h
-              exact (hconv p1.1 p4.1).pres b p4.2 st' ((hinf w₂).pres p4.1 s3 p4.2 hs3 h4) h
+              rw [h4] at h; dsimp only at h
+              cases hc : convFn p1.1 p4.1 p4.2 with
+              | mk eqOk st5 =>
+                rw [hc] at h; cases h
+                exact (hconv p1.1 p4.1).pres eqOk p4.2 st5 ((hinf w₂).pres p4.1 s3 p4.2 hs3 h4) hc
           · simp only [hu] at h; cases h; exact hs3
         | _ => cases h; exact hs3
 
@@ -673,7 +680,9 @@ private theorem convWildcardM_pres {Inv : Store → Prop} {kE : KEnv} {ℓ : Nat
         · cases h; exact hs1
         · exact hunfold _ #[] _ (fun w₁' => convFn w₁' w₂) (fun w₁' => hconv w₁' w₂) b s1 st' hs1 h
         · exact hunfold _ #[] _ (fun w₂' => convFn w₁ w₂') (fun w₂' => hconv w₁ w₂') b s1 st' hs1 h
-        · exact hstruct h
+        · split at h
+          · cases h; exact hs1
+          · exact hstruct h
     | some info₂ =>
       rcases info₂ with ⟨_, fls₂, val₂, _, sp₂⟩
       rw [hdef₁, hdef₂] at h; dsimp only at h
@@ -1625,6 +1634,15 @@ private abbrev whnfRecrPrimaryRun (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (un
         else some (vOrig, stB)
       | none => some (vOrig, st0)
     | none => some (vOrig, st0)
+  else if kI.isStructure && s₀ == 0 && !kLevelEq ℓ (kI.level.inst fls) .zero && !vmaj.isCtorHead then
+    (match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
+    | some kc, some vmin => do
+      let projs := Array.ofFn fun f : Fin kc.ordinary.size =>
+        Val.neutral (.structProj pos 0 f.val fls vps vmaj) []
+      let r1 ← foldlMStore (applyM kE ka ℓ fuel) vmin projs
+      let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) r1 rest
+      whnfM kE ka ℓ fuel unfoldDelta vctx v'
+    | _, _ => pure vOrig) st0
   else
     (do
       let majRaw ← whnfM kE ka ℓ fuel true vctx vmaj
@@ -1670,17 +1688,7 @@ private abbrev whnfRecrPrimaryRun (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (un
             else pure vOrig
           | _, _ => pure vOrig
         else pure vOrig
-      | _ =>
-        if kI.isStructure && s₀ == 0 && !kLevelEq ℓ (kI.level.inst fls) .zero then
-          match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
-          | some kc, some vmin => do
-            let projs := Array.ofFn fun f : Fin kc.ordinary.size =>
-              Val.neutral (.structProj pos 0 f.val fls vps maj') []
-            let r1 ← foldlMStore (applyM kE ka ℓ fuel) vmin projs
-            let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) r1 rest
-            whnfM kE ka ℓ fuel unfoldDelta vctx v'
-          | _, _ => pure vOrig
-        else pure vOrig) st0
+      | _ => pure vOrig) st0
 
 private theorem whnfRecrPrimary_pres {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
     {ℓ fuel pos s₀ : Nat} {unfoldDelta : Bool} {vctx : VCtx} {vOrig : Val}
@@ -1875,7 +1883,64 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
           exact ⟨r, hr, fun T hT =>
             (hOrigDef T hT).trans ((hstep1 T (hOrigDef T hT).right).trans
               (hdefr T (hstep1 T (hOrigDef T hT).right).right))⟩
-  · -- Non-K-like: WHNF the major premise
+  · -- Non-K-like: structure η on unreduced non-constructor major, otherwise WHNF major premise
+    split at hw
+    · -- Primary structure η reduction before WHNF (removable check #10, matching `nbe.rs:3446`)
+      rename_i hstCond
+      simp only [Bool.and_eq_true, beq_iff_eq] at hstCond
+      obtain ⟨⟨⟨hist, hs0eq⟩, _⟩, _⟩ := hstCond
+      obtain ⟨hs0, hc0, hstS⟩ := KInductive.isStructure_sound hden hist
+      have hs_eq : s₀ = ⟨0, hs0⟩ := Fin.ext hs0eq
+      subst hs_eq
+      have hct0 : 0 < kI.ctors.size := by rw [hden.ctorsSize]; exact hs0
+      have hc0' : 0 < (kI.ctors[0]'hct0).size := by rw [hden.ctorsRow ⟨0, hs0⟩]; exact hc0
+      have hmi0 : 0 < vmins.size := by
+        have := ι.minorIdx_lt (.inl ⟨0, hs0⟩) ⟨0, hc0⟩
+        simp only [IndSig.minorIdx, IndSig.primaryMinorOffset] at this; omega
+      simp only [Array.getElem?_eq_getElem hct0, Option.bind_some,
+        Array.getElem?_eq_getElem hc0', Array.getElem?_eq_getElem hmi0] at hw
+      obtain ⟨r1, s₃, hr1, hw⟩ := storeM_bind_eq_some hw
+      obtain ⟨v', s₄, hfold, hw⟩ := storeM_bind_eq_some hw
+      have hcden := hden.ctors ⟨0, hs0⟩ ⟨0, hc0⟩
+      have hminRep : Val.Rep E Γ (vmins[0]'hmi0) (mins' (.inl ⟨0, hs0⟩) ⟨0, hc0⟩) := by
+        have := hdmins (.inl ⟨0, hs0⟩) ⟨0, hc0⟩
+        simpa [IndSig.minorIdx, IndSig.primaryMinorOffset] using this
+      let projs := Array.ofFn fun f : Fin (kI.ctors[0][0]).ordinary.size =>
+        Val.neutral (.structProj pos 0 f.val fls vps vmaj) []
+      have hprojsSz : projs.size = (ι.ctors ⟨0, hs0⟩ ⟨0, hc0⟩).nfields := by
+        simp [projs, hcden.ordinarySize]
+      have hprojsRep : ∀ f : Fin (ι.ctors ⟨0, hs0⟩ ⟨0, hc0⟩).nfields,
+          Val.Rep E Γ (projs[f.val]'(hprojsSz.symm ▸ f.isLt))
+            (hstS.projTerm η (fun j => ⟦rls j⟧) ps' f maj') := by
+        intro f
+        simp only [projs, Array.getElem_ofFn]
+        exact .neutral (sp' := []) (.structProj hs0 hstS f.isLt hlu hls hdls hps hdps hdmaj) rfl
+          (fun _ hi => absurd hi (by simp))
+      obtain ⟨hs₃, e1, he1, hdef1⟩ := array_foldlM_apply_sound hE ih hst hΓ hminRep hprojsSz hprojsRep hr1
+      obtain ⟨hs₄, r', hr', hdefr'⟩ := foldrSpineM_apply_sound hE ih hs₃ hΓ he1 hlen hsp hfold
+      have hheadRed : ∀ {T}, E[Γ] ⊢ .recr η (.inl ⟨0, hs0⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' : T →
+          E[Γ] ⊢ .recr η (.inl ⟨0, hs0⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' ≡ e1 : T := by
+        intro T hT
+        have h2 := WHRed.structIota_defeq hstS hE hΓ hT
+        have hnr0 : (ι.ctors ⟨0, hs0⟩ ⟨0, hc0⟩).nrecFields = 0 :=
+          Fin.eq_zero_of_isEmpty hstS.no_recursive
+        have hiota_eq : (E.get η).block.iotaRhs η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' ⟨0, hs0⟩ ⟨0, hc0⟩
+            (fun f => hstS.projTerm η (fun j => ⟦rls j⟧) ps' f maj') hstS.recursive =
+            (mins' (.inl ⟨0, hs0⟩) ⟨0, hc0⟩).apps
+              (fun f => hstS.projTerm η (fun j => ⟦rls j⟧) ps' f maj') := by
+          unfold Inductive.iotaRhs
+          rw [expr_apps_zero_eq hnr0, expr_apps_zero_eq hnr0]
+        rw [hiota_eq] at h2
+        exact h2.trans (hdef1 T h2.right)
+      have hstep1 : ∀ T, E[Γ] ⊢ applySpine (.recr η (.inl ⟨0, hs0⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' : T →
+          E[Γ] ⊢ applySpine (.recr η (.inl ⟨0, hs0⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' ≡ r' : T := fun T hT =>
+        have h1 := applySpine_head_defeq hE hΓ (fun h => hheadRed h) hT
+        h1.trans (hdefr' T h1.right)
+      obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₄ hΓ hctx hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw
+      exact ⟨r, hr, fun T hT =>
+        (hOrigDef T hT).trans ((hstep1 T (hOrigDef T hT).right).trans
+          (hdefr T (hstep1 T (hOrigDef T hT).right).right))⟩
+    · -- WHNF the major premise
       obtain ⟨majV, s₂, hmajW, hw1⟩ := storeM_bind_eq_some hw
       clear hw
       have hw := hw1; clear hw1
@@ -2069,66 +2134,7 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
         exact ⟨r, hr, fun T hT =>
           (hOrigDef T hT).trans ((hstep1 T (hOrigDef T hT).right).trans
             (hdefr T (hstep1 T (hOrigDef T hT).right).right))⟩
-      · -- Primary structure η reduction (removable check #10)
-        split at hw; swap
-        · obtain ⟨rfl, _⟩ := storeM_pure_eq_some hw; exact ⟨_, hvOrigRep, fun _ h => h⟩
-        rename_i hstCond
-        simp only [Bool.and_eq_true, beq_iff_eq] at hstCond
-        obtain ⟨⟨hist, hs0eq⟩, _⟩ := hstCond
-        obtain ⟨hs0, hc0, hstS⟩ := KInductive.isStructure_sound hden hist
-        have hs_eq : s₀ = ⟨0, hs0⟩ := Fin.ext hs0eq
-        subst hs_eq
-        have hct0 : 0 < kI.ctors.size := by rw [hden.ctorsSize]; exact hs0
-        have hc0' : 0 < (kI.ctors[0]'hct0).size := by rw [hden.ctorsRow ⟨0, hs0⟩]; exact hc0
-        have hmi_eq : kI.minorIdx (.inl 0) 0 = ι.minorIdx (.inl ⟨0, hs0⟩) ⟨0, hc0⟩ :=
-          hden.minorIdx_eq (.inl ⟨0, hs0⟩) ⟨0, hc0⟩
-        have hmi0 : 0 < vmins.size := by
-          have := ι.minorIdx_lt (.inl ⟨0, hs0⟩) ⟨0, hc0⟩
-          simp only [IndSig.minorIdx, IndSig.primaryMinorOffset] at this; omega
-        simp only [Array.getElem?_eq_getElem hct0, Option.bind_some,
-          Array.getElem?_eq_getElem hc0', Array.getElem?_eq_getElem hmi0] at hw
-        obtain ⟨r1, s₃, hr1, hw⟩ := storeM_bind_eq_some hw
-        obtain ⟨v', s₄, hfold, hw⟩ := storeM_bind_eq_some hw
-        have hcden := hden.ctors ⟨0, hs0⟩ ⟨0, hc0⟩
-        have hminRep : Val.Rep E Γ (vmins[0]'hmi0) (mins' (.inl ⟨0, hs0⟩) ⟨0, hc0⟩) := by
-          have := hdmins (.inl ⟨0, hs0⟩) ⟨0, hc0⟩
-          simpa [IndSig.minorIdx, IndSig.primaryMinorOffset] using this
-        let projs := Array.ofFn fun f : Fin (kI.ctors[0][0]).ordinary.size =>
-          Val.neutral (.structProj pos 0 f.val fls vps mV) []
-        have hprojsSz : projs.size = (ι.ctors ⟨0, hs0⟩ ⟨0, hc0⟩).nfields := by
-          simp [projs, hcden.ordinarySize]
-        have hprojsRep : ∀ f : Fin (ι.ctors ⟨0, hs0⟩ ⟨0, hc0⟩).nfields,
-            Val.Rep E Γ (projs[f.val]'(hprojsSz.symm ▸ f.isLt))
-              (hstS.projTerm η (fun j => ⟦rls j⟧) ps' f rmaj) := by
-          intro f
-          simp only [projs, Array.getElem_ofFn]
-          exact .neutral (sp' := []) (.structProj hs0 hstS f.isLt hlu hls hdls hps hdps hrmaj) rfl
-            (fun _ hi => absurd hi (by simp))
-        obtain ⟨hs₃, e1, he1, hdef1⟩ := array_foldlM_apply_sound hE ih hst2 hΓ hminRep hprojsSz hprojsRep hr1
-        obtain ⟨hs₄, r', hr', hdefr'⟩ := foldrSpineM_apply_sound hE ih hs₃ hΓ he1 hlen hsp hfold
-        have hheadRed : ∀ {T}, E[Γ] ⊢ .recr η (.inl ⟨0, hs0⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' : T →
-            E[Γ] ⊢ .recr η (.inl ⟨0, hs0⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' ≡ e1 : T := by
-          intro T hT
-          have h1 := hrecMaj hT
-          have h2 := WHRed.structIota_defeq hstS hE hΓ h1.right
-          have hnr0 : (ι.ctors ⟨0, hs0⟩ ⟨0, hc0⟩).nrecFields = 0 :=
-            Fin.eq_zero_of_isEmpty hstS.no_recursive
-          have hiota_eq : (E.get η).block.iotaRhs η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' ⟨0, hs0⟩ ⟨0, hc0⟩
-              (fun f => hstS.projTerm η (fun j => ⟦rls j⟧) ps' f rmaj) hstS.recursive =
-              (mins' (.inl ⟨0, hs0⟩) ⟨0, hc0⟩).apps
-                (fun f => hstS.projTerm η (fun j => ⟦rls j⟧) ps' f rmaj) := by
-            unfold Inductive.iotaRhs
-            rw [expr_apps_zero_eq hnr0, expr_apps_zero_eq hnr0]
-          rw [hiota_eq] at h2
-          exact h1.trans (h2.trans (hdef1 T h2.right))
-        have hstep1 : ∀ T, E[Γ] ⊢ applySpine (.recr η (.inl ⟨0, hs0⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' : T →
-            E[Γ] ⊢ applySpine (.recr η (.inl ⟨0, hs0⟩) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' ≡ r' : T := fun T hT =>
-          have h1 := applySpine_head_defeq hE hΓ (fun h => hheadRed h) hT
-          h1.trans (hdefr' T h1.right)
-        obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₄ hΓ hctx hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw
-        exact ⟨r, hr, fun T hT =>
-          (hOrigDef T hT).trans ((hstep1 T (hOrigDef T hT).right).trans
-            (hdefr T (hstep1 T (hOrigDef T hT).right).right))⟩
+      · obtain ⟨rfl, _⟩ := storeM_pure_eq_some hw; exact ⟨_, hvOrigRep, fun _ h => h⟩
 
 private abbrev whnfRecrAuxRun (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (unfoldDelta : Bool) (vctx : VCtx)
     (vOrig : Val) (pos a : Nat) (fls : Array FLevel) (fl : FLevel)
@@ -2166,93 +2172,94 @@ private abbrev whnfRecrAuxRun (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (unfold
       let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) vmin rest
       whnfM kE ka ℓ fuel unfoldDelta vctx v') st1
   | none =>
-    (do
-      let maj' ← whnfM kE ka ℓ fuel true vctx vmaj
-      match maj' with
-      | .neutral (.head (.ctor cPos cSort c _)) spC =>
-        if cPos == kaux.containerPos && cSort == kaux.sort then
-          match kaux.ctors[c]?, vmins[kI.minorIdx (.inr a) c]? with
-          | some kac, some vmin =>
-            let npA := kIa.params.size
-            let nfA := kac.ctorNfields
-            let nrA := kac.ctorNrecFields
-            if spC.length == npA + nfA + nrA then do
-              let cargs := Array.mk spC.reverse
-              let vfds := cargs.extract npA (npA + nfA)
-              let vrec := cargs.extract (npA + nfA) (npA + nfA + nrA)
-              let psRev := vps.toList.reverse
-              let fdsRev := vfds.toList.reverse
-              let recRev := vrec.toList.reverse
-              let msRev := vms.toList.reverse
-              let minsRev := vmins.toList.reverse
-              let ihs ← mapMStore (fun idx : Fin kac.ihFieldPos.size => do
-                let fp := kac.ihFieldPos[idx]
-                let target ← StoreM.ofOption kac.ihTarget[idx.val]?
-                let tele ← StoreM.ofOption kac.ihTele[idx.val]?
-                let idxs ← StoreM.ofOption kac.ihIndices[idx.val]?
-                let r ← StoreM.ofOption (if fp < vfds.size then vfds[fp]? else vrec[fp - vfds.size]?)
-                if tele.isEmpty then
-                  let ihIs ← mapMStore
-                    (evalM kE ka ℓ fuel · (VEnv.mk fls (recRev ++ fdsRev ++ psRev))) idxs
-                  pure (Val.neutral (.head (.recr pos target fls fl))
-                    ((vps ++ vms ++ vmins ++ ihIs ++ #[r]).toList.reverse))
-                else
-                  let ihExpr := mkRecIHExpr pos kI.nlevels kI.params.size
-                    vms.size vmins.size (vfds.size + vrec.size) target tele idxs
-                  let ihEnv := VEnv.mk (fls.push fl)
-                    (recRev ++ fdsRev ++ psRev ++ [r] ++ minsRev ++ msRev)
-                  evalM kE ka ℓ fuel ihExpr ihEnv)
-                (Array.ofFn fun idx : Fin kac.ihFieldPos.size => idx)
-              let r1 ← foldlMStore (applyM kE ka ℓ fuel) vmin vfds
-              let r2 ← foldlMStore (applyM kE ka ℓ fuel) r1 vrec
-              let r3 ← foldlMStore (applyM kE ka ℓ fuel) r2 ihs
-              let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) r3 rest
-              whnfM kE ka ℓ fuel unfoldDelta vctx v'
-            else pure vOrig
-          | _, _ => pure vOrig
+    if kIa.isStructure && kaux.sort == 0 &&
+        !kLevelEq ℓ (kIa.level.inst (kaux.levels.map (fun l : FLevel => l.inst fls))) .zero &&
+        !vmaj.isCtorHead then
+      (match (kIa.ctors[0]?.bind (·[0]?) : Option KCtor),
+             (kaux.ctors[0]? : Option KAuxCtor),
+             (vmins[kI.minorIdx (.inr a) 0]? : Option Val) with
+      | some kcA, some kac, some vmin =>
+        if kcA.ordinary.size == kac.ctorNfields && kac.ctorNrecFields == 0 then do
+          let auxLs := kaux.levels.map (fun l : FLevel => l.inst fls)
+          let vauxPs ← mapMStore
+            (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse)) kaux.params
+          let projs := Array.ofFn fun f : Fin kcA.ordinary.size =>
+            Val.neutral (.structProj kaux.containerPos 0 f.val auxLs vauxPs vmaj) []
+          let psRev := vps.toList.reverse
+          let fdsRev := projs.toList.reverse
+          let msRev := vms.toList.reverse
+          let minsRev := vmins.toList.reverse
+          let ihs ← mapMStore (fun idx : Fin kac.ihFieldPos.size => do
+            let fp := kac.ihFieldPos[idx]
+            let target ← StoreM.ofOption kac.ihTarget[idx.val]?
+            let tele ← StoreM.ofOption kac.ihTele[idx.val]?
+            let idxs ← StoreM.ofOption kac.ihIndices[idx.val]?
+            let r ← StoreM.ofOption projs[fp]?
+            if tele.isEmpty then
+              let ihIs ← mapMStore
+                (evalM kE ka ℓ fuel · (VEnv.mk fls (fdsRev ++ psRev))) idxs
+              pure (Val.neutral (.head (.recr pos target fls fl))
+                ((vps ++ vms ++ vmins ++ ihIs ++ #[r]).toList.reverse))
+            else
+              let ihExpr := mkRecIHExpr pos kI.nlevels kI.params.size
+                vms.size vmins.size projs.size target tele idxs
+              let ihEnv := VEnv.mk (fls.push fl)
+                (fdsRev ++ psRev ++ [r] ++ minsRev ++ msRev)
+              evalM kE ka ℓ fuel ihExpr ihEnv)
+            (Array.ofFn fun idx : Fin kac.ihFieldPos.size => idx)
+          let r1 ← foldlMStore (applyM kE ka ℓ fuel) vmin projs
+          let r2 ← foldlMStore (applyM kE ka ℓ fuel) r1 ihs
+          let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) r2 rest
+          whnfM kE ka ℓ fuel unfoldDelta vctx v'
         else pure vOrig
-      | _ =>
-        if kIa.isStructure && kaux.sort == 0 &&
-            !kLevelEq ℓ (kIa.level.inst (kaux.levels.map (fun l : FLevel => l.inst fls))) .zero then
-          match (kIa.ctors[0]?.bind (·[0]?) : Option KCtor),
-                (kaux.ctors[0]? : Option KAuxCtor),
-                (vmins[kI.minorIdx (.inr a) 0]? : Option Val) with
-          | some kcA, some kac, some vmin =>
-            if kcA.ordinary.size == kac.ctorNfields && kac.ctorNrecFields == 0 then do
-              let auxLs := kaux.levels.map (fun l : FLevel => l.inst fls)
-              let vauxPs ← mapMStore
-                (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse)) kaux.params
-              let projs := Array.ofFn fun f : Fin kcA.ordinary.size =>
-                Val.neutral (.structProj kaux.containerPos 0 f.val auxLs vauxPs maj') []
-              let psRev := vps.toList.reverse
-              let fdsRev := projs.toList.reverse
-              let msRev := vms.toList.reverse
-              let minsRev := vmins.toList.reverse
-              let ihs ← mapMStore (fun idx : Fin kac.ihFieldPos.size => do
-                let fp := kac.ihFieldPos[idx]
-                let target ← StoreM.ofOption kac.ihTarget[idx.val]?
-                let tele ← StoreM.ofOption kac.ihTele[idx.val]?
-                let idxs ← StoreM.ofOption kac.ihIndices[idx.val]?
-                let r ← StoreM.ofOption projs[fp]?
-                if tele.isEmpty then
-                  let ihIs ← mapMStore
-                    (evalM kE ka ℓ fuel · (VEnv.mk fls (fdsRev ++ psRev))) idxs
-                  pure (Val.neutral (.head (.recr pos target fls fl))
-                    ((vps ++ vms ++ vmins ++ ihIs ++ #[r]).toList.reverse))
-                else
-                  let ihExpr := mkRecIHExpr pos kI.nlevels kI.params.size
-                    vms.size vmins.size projs.size target tele idxs
-                  let ihEnv := VEnv.mk (fls.push fl)
-                    (fdsRev ++ psRev ++ [r] ++ minsRev ++ msRev)
-                  evalM kE ka ℓ fuel ihExpr ihEnv)
-                (Array.ofFn fun idx : Fin kac.ihFieldPos.size => idx)
-              let r1 ← foldlMStore (applyM kE ka ℓ fuel) vmin projs
-              let r2 ← foldlMStore (applyM kE ka ℓ fuel) r1 ihs
-              let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) r2 rest
-              whnfM kE ka ℓ fuel unfoldDelta vctx v'
-            else pure vOrig
-          | _, _, _ => pure vOrig
-        else pure vOrig) st1
+      | _, _, _ => pure vOrig) st1
+    else
+      (do
+        let maj' ← whnfM kE ka ℓ fuel true vctx vmaj
+        match maj' with
+        | .neutral (.head (.ctor cPos cSort c _)) spC =>
+          if cPos == kaux.containerPos && cSort == kaux.sort then
+            match kaux.ctors[c]?, vmins[kI.minorIdx (.inr a) c]? with
+            | some kac, some vmin =>
+              let npA := kIa.params.size
+              let nfA := kac.ctorNfields
+              let nrA := kac.ctorNrecFields
+              if spC.length == npA + nfA + nrA then do
+                let cargs := Array.mk spC.reverse
+                let vfds := cargs.extract npA (npA + nfA)
+                let vrec := cargs.extract (npA + nfA) (npA + nfA + nrA)
+                let psRev := vps.toList.reverse
+                let fdsRev := vfds.toList.reverse
+                let recRev := vrec.toList.reverse
+                let msRev := vms.toList.reverse
+                let minsRev := vmins.toList.reverse
+                let ihs ← mapMStore (fun idx : Fin kac.ihFieldPos.size => do
+                  let fp := kac.ihFieldPos[idx]
+                  let target ← StoreM.ofOption kac.ihTarget[idx.val]?
+                  let tele ← StoreM.ofOption kac.ihTele[idx.val]?
+                  let idxs ← StoreM.ofOption kac.ihIndices[idx.val]?
+                  let r ← StoreM.ofOption (if fp < vfds.size then vfds[fp]? else vrec[fp - vfds.size]?)
+                  if tele.isEmpty then
+                    let ihIs ← mapMStore
+                      (evalM kE ka ℓ fuel · (VEnv.mk fls (recRev ++ fdsRev ++ psRev))) idxs
+                    pure (Val.neutral (.head (.recr pos target fls fl))
+                      ((vps ++ vms ++ vmins ++ ihIs ++ #[r]).toList.reverse))
+                  else
+                    let ihExpr := mkRecIHExpr pos kI.nlevels kI.params.size
+                      vms.size vmins.size (vfds.size + vrec.size) target tele idxs
+                    let ihEnv := VEnv.mk (fls.push fl)
+                      (recRev ++ fdsRev ++ psRev ++ [r] ++ minsRev ++ msRev)
+                    evalM kE ka ℓ fuel ihExpr ihEnv)
+                  (Array.ofFn fun idx : Fin kac.ihFieldPos.size => idx)
+                let r1 ← foldlMStore (applyM kE ka ℓ fuel) vmin vfds
+                let r2 ← foldlMStore (applyM kE ka ℓ fuel) r1 vrec
+                let r3 ← foldlMStore (applyM kE ka ℓ fuel) r2 ihs
+                let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) r3 rest
+                whnfM kE ka ℓ fuel unfoldDelta vctx v'
+              else pure vOrig
+            | _, _ => pure vOrig
+          else pure vOrig
+        | _ => pure vOrig) st1
 
 private theorem whnfRecrAux_kHit_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
     {ℓ fuel a : Nat} {vctx : VCtx} {fls : Array FLevel} {vps vmins vis : Array Val}
@@ -2354,7 +2361,7 @@ private theorem whnfRecrAux_pres {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env 
       exact (by store_pres ih : StorePres (StoreInv E ℓ) _).pres w st1 st' hst1 hw
     | none =>
       dsimp only at hw
-      exact (by store_pres ih : StorePres (StoreInv E ℓ) _).pres w st1 st' hst1 hw
+      split at hw <;> exact (by store_pres ih : StorePres (StoreInv E ℓ) _).pres w st1 st' hst1 hw
 
 private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel pos : Nat}
     {unfoldDelta : Bool} {vctx : VCtx} {Γ : Ctx ζ ℓ 0 vctx.size} {ι : IndSig} {η : Head ζ (.inductive ι)}
@@ -2623,360 +2630,15 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
                 (hOrigDef T hT).trans ((hstep1 T (hOrigDef T hT).right).trans
                   (hdefr T (hstep1 T (hOrigDef T hT).right).right))⟩
     | none =>
-      -- Auxiliary K-like did not fire: WHNF major premise
-      obtain ⟨majV, s₂, hmajW, hw⟩ := storeM_bind_eq_some hw
-      have hst2 := ih.whnf_inv hst1 hmajW
-      have hmajTy0 : ∃ Tm, E[Γ] ⊢ maj' : Tm := by
-        have ⟨_, _, _, _, _, _, _, _, _, _, hm, _, _⟩ := Defeq.recr_inv hrecTy
-        exact ⟨_, hm.right⟩
-      obtain ⟨rmaj, hrmaj, hdefmaj⟩ := ih.whnf hst1 hΓ hctx hdmaj hmajTy0 hmajW
-      have hrecMaj : ∀ {T}, E[Γ] ⊢ .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' : T →
-          E[Γ] ⊢ .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' ≡
-            .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' rmaj : T := fun hT =>
-        (Frame.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is').plug_defeq hE hΓ
-          (fun hm => hdefmaj _ hm) hT
-      split at hw
-      · -- Auxiliary ι reduction on container constructor
-        rename_i cPos cSort c' fls₂ spC
-        by_cases hmatch : (cPos == (kI.auxSorts[a.val]'ha_lt).containerPos && cSort == (kI.auxSorts[a.val]'ha_lt).sort) = true; swap
-        · simp only [Bool.not_eq_true] at hmatch; simp only [hmatch, Bool.false_eq_true, ↓reduceIte] at hw; obtain ⟨rfl, _⟩ := storeM_pure_eq_some hw; exact ⟨_, hvOrigRep, fun _ h => h⟩
-        simp only [hmatch, ↓reduceIte] at hw
-        simp only [Bool.and_eq_true, beq_iff_eq] at hmatch
-        obtain ⟨hpeq, hseq⟩ := hmatch
-        subst cPos; subst cSort
-        obtain ⟨hs', hc', hctorSat⟩ := ctorHead_sat_inv hE hΓ hauxden.containerLookup hrmaj
-        have hsortEq : (⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ : Fin aux.containerSig.nsorts) = aux.sort :=
-          Fin.ext hauxden.sortEq
-        have hc_aux : c' < ι.auxNctors a := by
-          rw [← aux.nctors_eq, ← hsortEq]; exact hc'
-        let c₀ : Fin (ι.auxNctors a) := ⟨c', hc_aux⟩
-        have hac_lt : c' < (kI.auxSorts[a.val]'ha_lt).ctors.size := by rw [hauxden.ctorsSize]; exact hc_aux
-        have hmi_eq : kI.minorIdx (.inr a.val) c' = ι.minorIdx (.inr a) c₀ :=
-          hden.minorIdx_eq (.inr a) c₀
-        have hmi_lt : kI.minorIdx (.inr a.val) c' < vmins.size := by
-          rw [hmi_eq, hmins]; exact ι.minorIdx_lt (.inr a) c₀
-        simp only [Array.getElem?_eq_getElem hac_lt, Array.getElem?_eq_getElem hmi_lt] at hw
-        by_cases hszCond : (spC.length == kIa'.params.size +
-            ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields +
-            ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNrecFields) = true; swap
-        · simp only [Bool.not_eq_true] at hszCond; simp only [hszCond, Bool.false_eq_true, ↓reduceIte] at hw; obtain ⟨rfl, _⟩ := storeM_pure_eq_some hw; exact ⟨_, hvOrigRep, fun _ h => h⟩
-        simp only [hszCond, ↓reduceIte] at hw
-        simp only [beq_iff_eq] at hszCond
-        have hacden := hauxden.ctors c₀
-        have harity_eq := aux.ctorArity_eq c₀
-        have hnpA : kIa'.params.size = aux.containerSig.nparams := by have := hkIa_den.params.size; omega
-        have hcsig_eq : aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩ =
-            aux.containerSig.ctors aux.sort (c₀.cast aux.nctors_eq.symm) :=
-          ctors_congr_sort hsortEq rfl
-        have hnfA_eq : ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields =
-            (aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩).nfields := by
-          rw [hacden.ctorNfieldsEq, ← harity_eq.1, hcsig_eq]
-        have hnrA_eq : ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNrecFields =
-            (aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩).nrecFields := by
-          rw [hacden.ctorNrecFieldsEq, ← harity_eq.2, hcsig_eq]
-        have hspCLen' : spC.length = aux.containerSig.nparams +
-            (aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩).nfields +
-            (aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩).nrecFields := by
-          rw [hszCond, hnpA, hnfA_eq, hnrA_eq]
-        obtain ⟨rlsC, psC, fdsC0, recC0, hls₂, hdls₂, _, hdfdsC0, hdrecC0, hrmajCtor0⟩ := hctorSat hspCLen'
-        let cargs := Array.mk spC.reverse
-        let vfds := cargs.extract kIa'.params.size (kIa'.params.size + ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields)
-        let vrec := cargs.extract (kIa'.params.size + ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields)
-          (kIa'.params.size + ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields +
-            ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNrecFields)
-        have hcargsSz : cargs.size = spC.length := by simp [cargs]
-        have hfds_sz : vfds.size = (ι.auxCtors a c₀).ctorNfields := by
-          simp only [vfds, Array.size_extract]; rw [hcargsSz, hszCond, hacden.ctorNfieldsEq]; omega
-        have hrec_sz : vrec.size = (ι.auxCtors a c₀).ctorNrecFields := by
-          simp only [vrec, Array.size_extract]; rw [hcargsSz, hszCond, hacden.ctorNrecFieldsEq]; omega
-        let fdsA : Fin (ι.auxCtors a c₀).ctorNfields → Expr ζ ℓ vctx.size :=
-          fun f => fdsC0 (f.cast (by rw [hcsig_eq, harity_eq.1]))
-        let recA : Fin (ι.auxCtors a c₀).ctorNrecFields → Expr ζ ℓ vctx.size :=
-          fun f => recC0 (f.cast (by rw [hcsig_eq, harity_eq.2]))
-        have hdfds_aux : ∀ f : Fin (ι.auxCtors a c₀).ctorNfields,
-            Val.Rep E Γ (vfds[f.val]'(hfds_sz.symm ▸ f.isLt)) (fdsA f) := fun f => by
-          have h0 := hdfdsC0 (f.cast (by rw [hcsig_eq, harity_eq.1]))
-          simp only [Fin.val_cast] at h0
-          have hidx : kIa'.params.size + f.val = aux.containerSig.nparams + f.val := by rw [hnpA]
-          simpa only [vfds, Array.getElem_extract, fdsA, cargs, aux, hidx] using h0
-        have hdrec_aux : ∀ f : Fin (ι.auxCtors a c₀).ctorNrecFields,
-            Val.Rep E Γ (vrec[f.val]'(hrec_sz.symm ▸ f.isLt)) (recA f) := fun f => by
-          have h0 := hdrecC0 (f.cast (by rw [hcsig_eq, harity_eq.2]))
-          simp only [Fin.val_cast] at h0
-          have hidx : kIa'.params.size + ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields + f.val =
-              aux.containerSig.nparams + (aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩).nfields + f.val := by
-            rw [hnpA, hnfA_eq]
-          simpa only [vrec, Array.getElem_extract, recA, cargs, aux, hidx] using h0
-        obtain ⟨ihs, s₃, hihs, hw⟩ := storeM_bind_eq_some hw
-        obtain ⟨r1, s₄, hr1, hw⟩ := storeM_bind_eq_some hw
-        obtain ⟨r2, s₅, hr2, hw⟩ := storeM_bind_eq_some hw
-        obtain ⟨r3, s₆, hr3, hw⟩ := storeM_bind_eq_some hw
-        obtain ⟨v', s₇, hfold, hw⟩ := storeM_bind_eq_some hw
-        obtain ⟨hs₃, hihsSz, hihsGet⟩ := mapMStore_eq_some hst2 (fun idx _ sa sb hsa hstep => by
-          obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-          obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-          obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-          obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
-          split at hstep
-          · obtain ⟨_, sc, h1, h2⟩ := storeM_bind_eq_some hstep
-            obtain ⟨_, rfl⟩ := storeM_pure_eq_some h2
-            exact (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres _ _ _ hsa h1
-          · exact ih.eval_inv hsa hstep) hihs
-        have hihsSz' : ihs.size = (ι.auxCtors a c₀).nIhs := by
-          rw [hihsSz, Array.size_ofFn]; exact hacden.ihFieldPosSize
-        have hallIhs : ∀ r : Fin (ι.auxCtors a c₀).nIhs,
-            ∃ ri : Expr ζ ℓ vctx.size,
-              Val.Rep E Γ (ihs[r.val]'(hihsSz'.symm ▸ r.isLt)) ri ∧
-              ∀ T, E[Γ] ⊢ (aux.ctors c₀).iotaIH η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' fdsA recA r : T →
-                E[Γ] ⊢ (aux.ctors c₀).iotaIH η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' fdsA recA r ≡ ri : T := by
-          intro r
-          have hr_lt : r.val < ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihFieldPos.size := by
-            rw [hacden.ihFieldPosSize]; exact r.isLt
-          have htg_lt : r.val < ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihTarget.size := by
-            rw [hacden.ihTargetSize]; exact r.isLt
-          have ht_lt : r.val < ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihTele.size := by
-            rw [hacden.ihTeleSize]; exact r.isLt
-          have hi_lt : r.val < ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihIndices.size := by
-            rw [hacden.ihIndicesSize]; exact r.isLt
-          obtain ⟨sa, sb, hsa, _, hstep_r⟩ := hihsGet r.val (by simpa using hr_lt) (hihsSz'.symm ▸ r.isLt)
-          simp only [Array.getElem_ofFn, Fin.getElem_fin] at hstep_r
-          obtain ⟨target, htg, hstep_r⟩ := storeM_ofOption_bind_eq_some hstep_r
-          obtain ⟨tele, htl, hstep_r⟩ := storeM_ofOption_bind_eq_some hstep_r
-          obtain ⟨idxs, hid, hstep_r⟩ := storeM_ofOption_bind_eq_some hstep_r
-          obtain ⟨vr, hvr_opt, hstep_r⟩ := storeM_ofOption_bind_eq_some hstep_r
-          rw [Array.getElem?_eq_getElem htg_lt, Option.some.injEq] at htg; subst htg
-          rw [Array.getElem?_eq_getElem ht_lt, Option.some.injEq] at htl; subst htl
-          rw [Array.getElem?_eq_getElem hi_lt, Option.some.injEq] at hid; subst hid
-          have hfpEq : ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihFieldPos[r.val]'hr_lt =
-              ((ι.auxCtors a c₀).ihFieldPos r).val := hacden.ihFieldPos r
-          rw [hfpEq] at hvr_opt
-          have hfpLt := ((ι.auxCtors a c₀).ihFieldPos r).isLt
-          have hvr_rep : Val.Rep E Γ vr (Fin.append fdsA recA ((ι.auxCtors a c₀).ihFieldPos r)) := by
-            change (if ((ι.auxCtors a c₀).ihFieldPos r).val < vfds.size
-              then vfds[((ι.auxCtors a c₀).ihFieldPos r).val]?
-              else vrec[((ι.auxCtors a c₀).ihFieldPos r).val - vfds.size]?) = some vr at hvr_opt
-            by_cases hlt : ((ι.auxCtors a c₀).ihFieldPos r).val < vfds.size
-            · simp only [hlt, ↓reduceIte, Array.getElem?_eq_getElem hlt, Option.some.injEq] at hvr_opt
-              subst hvr_opt
-              have hcast : (ι.auxCtors a c₀).ihFieldPos r =
-                  Fin.castAdd _ ⟨((ι.auxCtors a c₀).ihFieldPos r).val, by omega⟩ := Fin.ext rfl
-              conv_rhs => rw [hcast, Fin.append_left]
-              exact hdfds_aux ⟨((ι.auxCtors a c₀).ihFieldPos r).val, by omega⟩
-            · simp only [hlt, ↓reduceIte, Array.getElem?_eq_getElem (by omega : ((ι.auxCtors a c₀).ihFieldPos r).val - vfds.size < vrec.size),
-                Option.some.injEq] at hvr_opt
-              subst hvr_opt
-              have hcast : (ι.auxCtors a c₀).ihFieldPos r =
-                  Fin.natAdd _ ⟨((ι.auxCtors a c₀).ihFieldPos r).val - (ι.auxCtors a c₀).ctorNfields, by omega⟩ :=
-                Fin.ext (by simp; omega)
-              conv_rhs => rw [hcast, Fin.append_right]
-              simpa [hfds_sz] using hdrec_aux ⟨((ι.auxCtors a c₀).ihFieldPos r).val - (ι.auxCtors a c₀).ctorNfields, by omega⟩
-          have hfieldsSz : (vfds ++ vrec).size = (ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields := by
-            simp [hfds_sz, hrec_sz]
-          have hfieldsRev : (vfds ++ vrec).toList.reverse = vrec.toList.reverse ++ vfds.toList.reverse := by
-            simp
-          have hfieldsRep : ∀ i : Fin ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields),
-              Val.Rep E Γ ((vfds ++ vrec)[i.val]'(hfieldsSz.symm ▸ i.isLt)) (Fin.append fdsA recA i) := by
-            intro i
-            cases i using Fin.addCases with
-            | left f =>
-              rw [Array.getElem_append_left (by rw [hfds_sz]; exact f.isLt), Fin.append_left]
-              exact hdfds_aux f
-            | right rf =>
-              rw [Array.getElem_append_right (by rw [hfds_sz]; exact Nat.le_add_right _ _), Fin.append_right]
-              simpa [hfds_sz] using hdrec_aux rf
-          split at hstep_r
-          · -- arity = 0
-            rename_i hempty
-            simp only [Array.isEmpty_iff_size_eq_zero] at hempty
-            have har0 : (ι.auxCtors a c₀).ihArity r = 0 := by
-              have hsz := (hacden.ihTele r).size
-              rw [hempty] at hsz; omega
-            obtain ⟨ihIs, _, hmapIs, hpure⟩ := storeM_bind_eq_some hstep_r
-            obtain ⟨hihEq, _⟩ := storeM_pure_eq_some hpure
-            have hρall : EnvRep E Γ
-                (VEnv.mk fls (vrec.toList.reverse ++ vfds.toList.reverse ++ vps.toList.reverse)) rls
-                (Fin.append ps' (Fin.append fdsA recA)) := by
-              rw [← hfieldsRev]
-              exact EnvRep.of_reverse_append hls hdls hps hdps hfieldsSz hfieldsRep
-            have hidxEqK : ι.nparams + (ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields + (ι.auxCtors a c₀).ihArity r =
-                ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields) := by omega
-            have hidxDen : ∀ i : Fin (ι.allNindices ((ι.auxCtors a c₀).ihTarget r)),
-                KExpr.Denotes E ι.nlevels (ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields))
-                  ((((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihIndices[r.val]'hi_lt)[i.val]'(
-                    (hacden.ihIndicesRow r).symm ▸ i.isLt))
-                  (exprCast hidxEqK (((aux.ctors c₀).ihIndices r i).instSelf η)) := fun i =>
-              (hacden.ihIndices r i).heqCast hidxEqK (exprCast_heq hidxEqK _).symm
-            obtain ⟨hihIsSz, _, rihIs, hrihIs, hdefIhIs⟩ :=
-              eval_array_sound ih hsa hΓ (hacden.ihIndicesRow r) hidxDen hρall hmapIs
-            obtain ⟨ri, hri, hdefri⟩ := recrHead_zero_ih_rep hE hΓ hlu (hacden.ihTarget r)
-              hls hdls hdl hps hdps hms hdms hmins hdmins hihIsSz hrihIs hvr_rep
-            refine ⟨ri, hihEq ▸ hri, fun T hT => ?_⟩
-            have hsub : Fin.append (Fin.append ps' fdsA) recA ≍ Fin.append ps' (Fin.append fdsA recA) :=
-              Function.hfunext (congrArg Fin (Nat.add_assoc _ _ _)) fun v₁ v₂ hv => by
-                have hveq := fin_val_eq_of_heq (Nat.add_assoc _ _ _) hv
-                cases v₁ using Fin.addCases with
-                | left u =>
-                  cases u using Fin.addCases with
-                  | left p =>
-                    have h2 : v₂ = Fin.castAdd _ p := Fin.ext (by simp only [Fin.val_castAdd] at hveq ⊢; exact hveq.symm)
-                    subst h2; simp
-                  | right f =>
-                    have h2 : v₂ = Fin.natAdd _ (Fin.castAdd _ f) := Fin.ext (by simp only [Fin.val_castAdd, Fin.val_natAdd] at hveq ⊢; exact hveq.symm)
-                    subst h2; simp
-                | right rf =>
-                  have h2 : v₂ = Fin.natAdd _ (Fin.natAdd _ rf) := Fin.ext (by simp only [Fin.val_natAdd] at hveq ⊢; omega)
-                  subst h2; simp
-            have hih_eq := auxCtor_iotaIH_zero
-              (η := η) (ls := fun j => ⟦rls j⟧) (l := ⟦rl⟧)
-              (ps := ps') (ms := ms') (mins := mins')
-              (aux.ctors c₀) r har0 hidxEqK hsub
-            rw [hih_eq] at hT ⊢
-            have hB := hE.inductiveWF η
-            have ⟨ps₁, ms₁, mins₁, is₁, maj₁, hallowed, hps₁, hms₁, hmins₁, his₁, hmaj₁, hres₁, hT₁⟩ :=
-              Defeq.recr_inv hT
-            have his₂ := fun i => (his₁ i).trans (hdefIhIs i _ (his₁ i).right)
-            have hres₂ := hB.motiveResult_congr _ hΓ hps₁ (hms₁ _) his₂ hmaj₁
-            have hstepIdx : E[Γ] ⊢ .recr η ((ι.auxCtors a c₀).ihTarget r) (fun j => ⟦rls j⟧) ⟦rl⟧
-                ps' ms' mins' _ (Fin.append fdsA recA ((ι.auxCtors a c₀).ihFieldPos r)) ≡
-                .recr η ((ι.auxCtors a c₀).ihTarget r) (fun j => ⟦rls j⟧) ⟦rl⟧
-                ps' ms' mins' rihIs (Fin.append fdsA recA ((ι.auxCtors a c₀).ihFieldPos r)) : T :=
-              hT₁.symm.conv
-                ((Defeq.recrDF hallowed hps₁ hms₁ hmins₁ his₁ hmaj₁ hres₁).symm.trans
-                  (Defeq.recrDF hallowed hps₁ hms₁ hmins₁ his₂ hmaj₁ hres₂))
-            exact hstepIdx.trans (hdefri T hstepIdx.right)
-          · -- arity > 0: use `mkRecIHExpr_spec` + `EnvRep.of_ihEnv`!
-            have hihEnv := EnvRep.of_ihEnv hls hdls hdl hms hdms hmins hdmins hvr_rep
-              hps hdps hfieldsSz hfieldsRep
-            rw [hfieldsRev] at hihEnv
-            have hnp : kI.params.size = ι.nparams := by have := hden.params.size; omega
-            have haEq : ι.nparams + (ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields =
-                ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields) := by omega
-            have hbEq : ι.nparams + (ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields + (ι.auxCtors a c₀).ihArity r =
-                ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields) + (ι.auxCtors a c₀).ihArity r := by omega
-            have hteleCast : KTele.Denotes E ι.nlevels
-                (ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields))
-                (ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields) + (ι.auxCtors a c₀).ihArity r)
-                (((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihTele[r.val]'ht_lt)
-                (ctxCast haEq hbEq (((aux.ctors c₀).ihTele r).instSelf η)) :=
-              (hacden.ihTele r).heqCast haEq hbEq (ctxCast_heq haEq hbEq _).symm
-            have hidxCast : ∀ i : Fin (ι.allNindices ((ι.auxCtors a c₀).ihTarget r)),
-                KExpr.Denotes E ι.nlevels
-                  (ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields) + (ι.auxCtors a c₀).ihArity r)
-                  ((((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihIndices[r.val]'hi_lt)[i.val]'(
-                    (hacden.ihIndicesRow r).symm ▸ i.isLt))
-                  (exprCast hbEq (((aux.ctors c₀).ihIndices r i).instSelf η)) := fun i =>
-              (hacden.ihIndices r i).heqCast hbEq (exprCast_heq hbEq _).symm
-            obtain ⟨ihE', hihDen, hihEq⟩ := mkRecIHExpr_spec hlu
-              hteleCast (hacden.ihIndicesRow r) hidxCast
-              (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' (Fin.append fdsA recA)
-              (Fin.append fdsA recA ((ι.auxCtors a c₀).ihFieldPos r))
-            have hihDen' : KExpr.Denotes E (ι.nlevels + 1) _
-                (mkRecIHExpr pos kI.nlevels kI.params.size vms.size vmins.size (vfds.size + vrec.size)
-                  (((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihTarget[r.val]'htg_lt)
-                  (((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihTele[r.val]'ht_lt)
-                  (((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihIndices[r.val]'hi_lt)) ihE' := by
-              simpa [c₀, hden.nlevelsEq, hnp, hms, hmins, hfds_sz, hrec_sz, hacden.ihTarget r] using hihDen
-            obtain ⟨ri, hri, hdefri⟩ := ih.eval hsa hΓ hihDen' hihEnv hstep_r
-            refine ⟨ri, hri, fun T hT => ?_⟩
-            have hs1 : (fun j => (⟦snocFn rls rl j⟧ : Level ℓ)) =
-                snocFn (fun j => ⟦rls j⟧) ⟦rl⟧ := by
-              funext j; cases j using Fin.lastCases <;> simp [snocFn]
-            rw [hs1, hihEq] at hdefri
-            have hsub_eq : Ctx.lam
-                  (Expr.recr η ((ι.auxCtors a c₀).ihTarget r) (fun j => ⟦rls j⟧) ⟦rl⟧
-                    (fun i => (ps' i).wkN ((ι.auxCtors a c₀).ihArity r))
-                    (fun t => (ms' t).wkN ((ι.auxCtors a c₀).ihArity r))
-                    (fun t c => (mins' t c).wkN ((ι.auxCtors a c₀).ihArity r))
-                    (fun i => Expr.subst (Subst.liftN (Fin.append ps' (Fin.append fdsA recA)) ((ι.auxCtors a c₀).ihArity r))
-                      (InstLevel.inst (fun j => (⟦rls j⟧ : Level ℓ)) (exprCast hbEq (Expr.instSelf η ((aux.ctors c₀).ihIndices r i)))))
-                    ((Fin.append fdsA recA ((ι.auxCtors a c₀).ihFieldPos r)).applyBound ((ι.auxCtors a c₀).ihArity r)))
-                  (Ctx.substN (Fin.append ps' (Fin.append fdsA recA)) ((ι.auxCtors a c₀).ihArity r)
-                    (InstLevel.inst (fun j => (⟦rls j⟧ : Level ℓ)) (ctxCast haEq hbEq (Ctx.instSelf η ((aux.ctors c₀).ihTele r))))) =
-                (aux.ctors c₀).iotaIH η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' fdsA recA r := by
-              unfold AuxCtor.iotaIH AuxCtor.instantiatedIhTele AuxCtor.instantiatedIhIndices
-              have hsub : Fin.append ps' (Fin.append fdsA recA) ≍ Fin.append (Fin.append ps' fdsA) recA :=
-                Function.hfunext (congrArg Fin (by omega)) fun v₁ v₂ hv => by
-                  cases v₂ using Fin.addCases with
-                  | left u =>
-                    cases u using Fin.addCases with
-                    | left p =>
-                      have h1 : v₁ = Fin.castAdd _ p := Fin.ext (by
-                        have := fin_val_eq_of_heq (by omega) hv; simp [this])
-                      subst h1; simp
-                    | right f =>
-                      have h1 : v₁ = Fin.natAdd _ (Fin.castAdd _ f) := Fin.ext (by
-                        have := fin_val_eq_of_heq (by omega) hv; simp [this])
-                      subst h1; simp
-                  | right rf =>
-                    have h1 : v₁ = Fin.natAdd _ (Fin.natAdd _ rf) := Fin.ext (by
-                      have := fin_val_eq_of_heq (by omega) hv; simp [this]; omega)
-                    subst h1; simp
-              have hsubLift : Subst.liftN (Fin.append ps' (Fin.append fdsA recA)) ((ι.auxCtors a c₀).ihArity r) ≍
-                  Subst.liftN (Fin.append (Fin.append ps' fdsA) recA) ((ι.auxCtors a c₀).ihArity r) :=
-                congr(Subst.liftN (m := $(by omega)) $hsub _)
-              have h1 : Ctx.substN (Fin.append ps' (Fin.append fdsA recA)) ((ι.auxCtors a c₀).ihArity r)
-                    ((ctxCast haEq hbEq (((aux.ctors c₀).ihTele r).instSelf η)){fun j => (⟦rls j⟧ : Level ℓ)}) =
-                  Ctx.substN (Fin.append (Fin.append ps' fdsA) recA) ((ι.auxCtors a c₀).ihArity r)
-                    ((((aux.ctors c₀).ihTele r).instSelf η){fun j => (⟦rls j⟧ : Level ℓ)}) :=
-                eq_of_heq (congr(Ctx.substN (m := $(by omega)) $hsub _
-                  $(ctxCast_instL_heq haEq hbEq (fun j => (⟦rls j⟧ : Level ℓ)) (((aux.ctors c₀).ihTele r).instSelf η))))
-              have h2 : (fun i => Expr.subst
-                    (Subst.liftN (Fin.append ps' (Fin.append fdsA recA)) ((ι.auxCtors a c₀).ihArity r))
-                    (InstLevel.inst (fun j => (⟦rls j⟧ : Level ℓ)) (exprCast hbEq (((aux.ctors c₀).ihIndices r i).instSelf η)))) =
-                  (fun i => Expr.subst
-                    (Subst.liftN (Fin.append (Fin.append ps' fdsA) recA) ((ι.auxCtors a c₀).ihArity r))
-                    (InstLevel.inst (fun j => (⟦rls j⟧ : Level ℓ)) (((aux.ctors c₀).ihIndices r i).instSelf η))) := by
-                funext i
-                exact eq_of_heq (congr(Expr.subst (m := $(by omega)) $hsubLift
-                  $(exprCast_instL_heq hbEq (fun j => (⟦rls j⟧ : Level ℓ)) (((aux.ctors c₀).ihIndices r i).instSelf η))))
-              rw [h1, h2]
-            rw [← hsub_eq] at hT ⊢
-            exact hdefri T hT
-        choose rihs hrihs hdefihs using hallIhs
-        have hminRep : Val.Rep E Γ (vmins[kI.minorIdx (.inr a.val) c']'hmi_lt)
-            (mins' (.inr a) c₀) := by
-          simpa [hmi_eq] using hdmins (.inr a) c₀
-        obtain ⟨hs₄, e1, he1, hdef1⟩ := array_foldlM_apply_sound hE ih hs₃ hΓ hminRep hfds_sz hdfds_aux hr1
-        obtain ⟨hs₅, e2, he2, hdef2⟩ := array_foldlM_apply_sound hE ih hs₄ hΓ he1 hrec_sz hdrec_aux hr2
-        obtain ⟨hs₆, e3, he3, hdef3⟩ := array_foldlM_apply_sound hE ih hs₅ hΓ he2 hihsSz' hrihs hr3
-        obtain ⟨hs₇, r', hr', hdefr'⟩ := foldrSpineM_apply_sound hE ih hs₆ hΓ he3 hlen hsp hfold
-        have hheadRed : ∀ {T}, E[Γ] ⊢ .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' : T →
-            E[Γ] ⊢ .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' ≡ e3 : T := by
-          intro T hT
-          have h1 := (Frame.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is').plug_defeq hE hΓ
-            (fun hm => (hdefmaj _ hm).trans (hrmajCtor0 _ (hdefmaj _ hm).right)) hT
-          have hctor_eq : ∀ (sA : Fin aux.containerSig.nsorts) (hsEq : sA = aux.sort)
-              (hcA : c' < aux.containerSig.nctors sA)
-              (fds0 : Fin (aux.containerSig.ctors sA ⟨c', hcA⟩).nfields → Expr ζ ℓ vctx.size)
-              (rec0 : Fin (aux.containerSig.ctors sA ⟨c', hcA⟩).nrecFields → Expr ζ ℓ vctx.size)
-              (hcs : aux.containerSig.ctors sA ⟨c', hcA⟩ = aux.containerSig.ctors aux.sort (c₀.cast aux.nctors_eq.symm)),
-              Expr.ctor aux.head sA ⟨c', hcA⟩ (fun j => ⟦rlsC j⟧) psC fds0 rec0 =
-              Expr.ctor aux.head aux.sort (c₀.cast aux.nctors_eq.symm) (fun j => ⟦rlsC j⟧) psC
-                (fun f => fds0 ((f.cast harity_eq.1).cast (by rw [hcs, harity_eq.1])))
-                (fun f => rec0 ((f.cast harity_eq.2).cast (by rw [hcs, harity_eq.2]))) := by
-            intro sA hsEq; subst hsEq; intro hcA fds0 rec0 hcs; rfl
-          rw [hctor_eq ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ hsortEq hc' fdsC0 recC0 hcsig_eq] at h1
-          have h2 := WHRed.auxIota_defeq (c := c₀) hE hΓ h1.right
-          have h3 := apps_congr_defeq hE hΓ
-            (fun h => apps_congr_defeq hE hΓ (fun h' => hdef1 _ h') (fun _ {_} h' => h') h)
-            (fun i {_} h => hdefihs i _ h) h2.right
-          have h4 := apps_congr_defeq hE hΓ (fun h => hdef2 _ h) (fun _ {_} h => h) h3.right
-          exact h1.trans (h2.trans (h3.trans (h4.trans (hdef3 T h4.right))))
-        have hstep1 : ∀ T, E[Γ] ⊢ applySpine (.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' : T →
-            E[Γ] ⊢ applySpine (.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' ≡ r' : T := fun T hT =>
-          have h1 := applySpine_head_defeq hE hΓ (fun h => hheadRed h) hT
-          h1.trans (hdefr' T h1.right)
-        obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₇ hΓ hctx hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw
-        exact ⟨r, hr, fun T hT =>
-          (hOrigDef T hT).trans ((hstep1 T (hOrigDef T hT).right).trans
-            (hdefr T (hstep1 T (hOrigDef T hT).right).right))⟩
-      · -- Auxiliary structure η reduction (Corollary 2.10, `WHRed.structAuxIota_defeq`)
-        by_cases hstCond : (kIa'.isStructure && (kI.auxSorts[a.val]'ha_lt).sort == 0 &&
-            !kLevelEq ℓ (kIa'.level.inst ((kI.auxSorts[a.val]'ha_lt).levels.map (fun l : FLevel => l.inst fls))) .zero) = true; swap
-        · simp only [Bool.not_eq_true] at hstCond; simp only [hstCond, Bool.false_eq_true, ↓reduceIte] at hw; obtain ⟨rfl, _⟩ := storeM_pure_eq_some hw; exact ⟨_, hvOrigRep, fun _ h => h⟩
+      -- Auxiliary K-like did not fire: structure η on unreduced non-constructor major, else WHNF major
+      dsimp only at hw
+      by_cases hstCond : (kIa'.isStructure && (kI.auxSorts[a.val]'ha_lt).sort == 0 &&
+          !kLevelEq ℓ (kIa'.level.inst ((kI.auxSorts[a.val]'ha_lt).levels.map (fun l : FLevel => l.inst fls))) .zero &&
+          !vmaj.isCtorHead) = true
+      · -- Auxiliary structure η reduction before WHNF (Corollary 2.10, `WHRed.structAuxIota_defeq`)
         simp only [hstCond, ↓reduceIte] at hw
         simp only [Bool.and_eq_true, beq_iff_eq] at hstCond
-        obtain ⟨⟨hist, hsort0⟩, _⟩ := hstCond
+        obtain ⟨⟨⟨hist, hsort0⟩, _⟩, _⟩ := hstCond
         obtain ⟨hs0, hc0, hstS⟩ := KInductive.isStructure_sound hkIa_den hist
         have hauxSortEq : aux.sort = ⟨0, hs0⟩ := Fin.ext (by rw [← hauxden.sortEq, hsort0])
         have hc0_aux : 0 < ι.auxNctors a := by rw [← aux.nctors_eq, hauxSortEq]; exact hc0
@@ -3017,13 +2679,13 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
             fun q => (⟦(rlsAux q).inst rls⟧ : Level ℓ) := by
           funext q; unfold Inductive.auxLevels; rw [← hrlAuxEq q, ← Level.mk_inst]; rfl
         obtain ⟨hvauxPsSz, hs₃, rauxPs, hrauxPs, hdefAuxPs⟩ :=
-          eval_array_sound ih hst2 hΓ hauxden.paramsSize hauxden.params (EnvRep.of_array hls hdls hps hdps) hvp
+          eval_array_sound ih hst1 hΓ hauxden.paramsSize hauxden.params (EnvRep.of_array hls hdls hps hdps) hvp
         let projs := Array.ofFn fun f : Fin (kIa'.ctors[0][0]).ordinary.size =>
           Val.neutral (.structProj (kI.auxSorts[a.val]'ha_lt).containerPos 0 f.val
-            ((kI.auxSorts[a.val]'ha_lt).levels.map (fun l : FLevel => l.inst fls)) vauxPs majV) []
+            ((kI.auxSorts[a.val]'ha_lt).levels.map (fun l : FLevel => l.inst fls)) vauxPs vmaj) []
         let projExprs : Fin (ι.auxCtors a c₀).ctorNfields → Expr ζ ℓ vctx.size := fun f =>
           hstS.projTerm aux.head (fun q => ⟦(rlsAux q).inst rls⟧) rauxPs
-            (f.cast (by rw [← hnfEq, hkcAden.ordinarySize])) rmaj
+            (f.cast (by rw [← hnfEq, hkcAden.ordinarySize])) maj'
         have hprojsSz : projs.size = (ι.auxCtors a c₀).ctorNfields := by simp [projs, hnfEq]
         have hprojsRep : ∀ f : Fin (ι.auxCtors a c₀).ctorNfields,
             Val.Rep E Γ (projs[f.val]'(hprojsSz.symm ▸ f.isLt)) (projExprs f) := by
@@ -3032,7 +2694,7 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
           exact .neutral (sp' := []) (.structProj hs0 hstS (by rw [← hkcAden.ordinarySize, hnfEq]; exact f.isLt)
             hauxden.containerLookup (by simp [hauxden.levelsSize])
             (envRep_inst_levels hauxden.levelsSize hrlsAux hls hdls)
-            hvauxPsSz hrauxPs hrmaj) rfl (fun _ hi => absurd hi (by simp))
+            hvauxPsSz hrauxPs hdmaj) rfl (fun _ hi => absurd hi (by simp))
         have hB := hE.inductiveWF η
         have hB_a := hB.auxInductiveWF a
         have hst_a : (E.get aux.head).block.IsStructure aux.sort (c₀.cast aux.nctors_eq.symm) :=
@@ -3040,7 +2702,7 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
         let trueProjs : Fin (ι.auxCtors a c₀).ctorNfields → Expr ζ ℓ vctx.size := fun f =>
           hst_a.projTerm aux.head ((E.get η).block.auxLevels a (fun j => ⟦rls j⟧))
             ((E.get η).block.auxParams η a (fun j => ⟦rls j⟧) ps')
-            (f.cast harity_eq.1.symm) rmaj
+            (f.cast harity_eq.1.symm) maj'
         have hprojCongr : ∀ (f : Fin (ι.auxCtors a c₀).ctorNfields) {T},
             E[Γ] ⊢ trueProjs f : T → E[Γ] ⊢ trueProjs f ≡ projExprs f : T := by
           intro f T hT
@@ -3050,10 +2712,10 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
           have hpsDef q := hdefAuxPs q _ (hauxPs q)
           have hpeq : projExprs f =
               hst_a.projTerm aux.head ((E.get η).block.auxLevels a (fun j => ⟦rls j⟧))
-                rauxPs (f.cast harity_eq.1.symm) rmaj := by
+                rauxPs (f.cast harity_eq.1.symm) maj' := by
             dsimp only [projExprs, hst_a]
             rw [hauxLs_eq]
-            exact projTerm_congr_sort hauxSortEq.symm rfl hstS rfl rmaj
+            exact projTerm_congr_sort hauxSortEq.symm rfl hstS rfl maj'
           rw [hpeq]
           have h1 := hst_a.projTerm_congr hB_a (f.cast harity_eq.1.symm) hpsDef
             (by
@@ -3121,7 +2783,10 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
               rw [hempty] at hsz; omega
             obtain ⟨ihIs, _, hmapIs, hpure⟩ := storeM_bind_eq_some hstep_r
             obtain ⟨hihEq, _⟩ := storeM_pure_eq_some hpure
-            have hρall := EnvRep.of_reverse_append hls hdls hps hdps hprojsSz hprojsRep
+            have hρall : EnvRep E Γ
+                (VEnv.mk fls (projs.toList.reverse ++ vps.toList.reverse)) rls
+                (Fin.append ps' projExprs) :=
+              EnvRep.of_reverse_append hls hdls hps hdps hprojsSz hprojsRep
             have hidxEqK : ι.nparams + (ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields + (ι.auxCtors a c₀).ihArity r =
                 ι.nparams + (ι.auxCtors a c₀).ctorNfields := by omega
             have hidxDen : ∀ i : Fin (ι.allNindices ((ι.auxCtors a c₀).ihTarget r)),
@@ -3251,11 +2916,10 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
           have hpsu p := hB.paramType_conv p hps₁
           have hauxPs q := hB.auxParams_typed a q hpsu
           have hpsDef q := hdefAuxPs q _ (hauxPs q)
-          have hmaj_ty : E[Γ] ⊢ rmaj : .ind aux.head aux.sort
+          have hmaj_ty : E[Γ] ⊢ maj' : .ind aux.head aux.sort
               ((E.get η).block.auxLevels a (fun j => ⟦rls j⟧))
               ((E.get η).block.auxParams η a (fun j => ⟦rls j⟧) ps') hst_a.indices := by
-            have h1 := hrecMaj hrecTy
-            have ⟨ps₂, _, _, is₂, _, _, hps₂, _, _, _, hmaj₂, _, _⟩ := Defeq.recr_inv h1.right
+            have ⟨ps₂, _, _, is₂, _, _, hps₂, _, _, _, hmaj₂, _, _⟩ := Defeq.recr_inv hrecTy
             have his₂ : (fun i => is₂ (i.cast aux.nindices_eq)) = hst_a.indices :=
               funext hst_a.no_indices.elim
             have h2 : E[Γ] ⊢ (E.get η).block.sortType η (.inr a) (fun j => ⟦rls j⟧) ps₂ is₂ ≡
@@ -3291,19 +2955,17 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
           have hihEq₁ := hihEqAll trueProjs (Fin.append trueProjs rec0 ((ι.auxCtors a c₀).ihFieldPos r))
           have hihEq₂ := hihEqAll projExprs (Fin.append projExprs rec0 ((ι.auxCtors a c₀).ihFieldPos r))
           have hrewrite : ∀ (fds : Fin (ι.auxCtors a c₀).ctorNfields → Expr ζ ℓ vctx.size),
-              (Ctx.lam
-                (.recr η ((ι.auxCtors a c₀).ihTarget r) (fun j => ⟦rls j⟧) ⟦rl⟧
-                  (fun p => (ps' p).wkN ((ι.auxCtors a c₀).ihArity r))
+              Ctx.lam
+                (Expr.recr η ((ι.auxCtors a c₀).ihTarget r) (fun j => ⟦rls j⟧) ⟦rl⟧
+                  (fun i => (ps' i).wkN ((ι.auxCtors a c₀).ihArity r))
                   (fun t => (ms' t).wkN ((ι.auxCtors a c₀).ihArity r))
                   (fun t c => (mins' t c).wkN ((ι.auxCtors a c₀).ihArity r))
-                  (fun i => Expr.subst
-                    (Subst.liftN (Fin.append ps' fds) ((ι.auxCtors a c₀).ihArity r))
-                    (InstLevel.inst (fun j => (⟦rls j⟧ : Level ℓ)) (exprCast hbEq (((aux.ctors c₀).ihIndices r i).instSelf η))))
+                  (fun i => Expr.subst (Subst.liftN (Fin.append ps' fds) ((ι.auxCtors a c₀).ihArity r))
+                    (InstLevel.inst (fun j => (⟦rls j⟧ : Level ℓ)) (exprCast hbEq (Expr.instSelf η ((aux.ctors c₀).ihIndices r i)))))
                   ((Fin.append fds rec0 ((ι.auxCtors a c₀).ihFieldPos r)).applyBound ((ι.auxCtors a c₀).ihArity r)))
                 (Ctx.substN (Fin.append ps' fds) ((ι.auxCtors a c₀).ihArity r)
-                  ((ctxCast haEq hbEq (((aux.ctors c₀).ihTele r).instSelf η)){fun j => (⟦rls j⟧ : Level ℓ)}))) =
-              (aux.ctors c₀).iotaIH η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' fds rec0 r := by
-            intro fds
+                  (InstLevel.inst (fun j => (⟦rls j⟧ : Level ℓ)) (ctxCast haEq hbEq (Ctx.instSelf η ((aux.ctors c₀).ihTele r))))) =
+              (aux.ctors c₀).iotaIH η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' fds rec0 r := fun fds => by
             unfold AuxCtor.iotaIH AuxCtor.instantiatedIhTele AuxCtor.instantiatedIhIndices
             have hsub : Fin.append ps' fds ≍ Fin.append (Fin.append ps' fds) rec0 :=
               Function.hfunext (by rw [hnr0, Nat.add_zero]) fun v₁ v₂ hv => by
@@ -3361,8 +3023,7 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
         have hheadRed : ∀ {T}, E[Γ] ⊢ .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' : T →
             E[Γ] ⊢ .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' ≡ e2 : T := by
           intro T hT
-          have h1 := hrecMaj hT
-          have h2 := WHRed.structAuxIota_defeq (c := c₀) hst_a hE hΓ h1.right
+          have h2 := WHRed.structAuxIota_defeq (c := c₀) hst_a hE hΓ hT
           have hrecEq : (fun f => hst_a.no_recursive.elim (f.cast harity_eq.2.symm)) = rec0 :=
             funext fun f => absurd f.isLt (by omega)
           rw [hrecEq] at h2
@@ -3379,7 +3040,7 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
             (fun r {_} hr =>
               have h' := hihCongr r hr
               h'.trans (hdefihs r _ h'.right)) h2.right
-          exact h1.trans (h2.trans (h3.trans (hdef2 T h3.right)))
+          exact h2.trans (h3.trans (hdef2 T h3.right))
         have hstep1 : ∀ T, E[Γ] ⊢ applySpine (.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' : T →
             E[Γ] ⊢ applySpine (.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' ≡ r' : T := fun T hT =>
           have h1 := applySpine_head_defeq hE hΓ (fun h => hheadRed h) hT
@@ -3388,6 +3049,356 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
         exact ⟨r, hr, fun T hT =>
           (hOrigDef T hT).trans ((hstep1 T (hOrigDef T hT).right).trans
             (hdefr T (hstep1 T (hOrigDef T hT).right).right))⟩
+      · -- WHNF major premise
+        simp only [Bool.not_eq_true] at hstCond
+        simp only [hstCond, Bool.false_eq_true, ↓reduceIte] at hw
+        obtain ⟨majV, s₂, hmajW, hw⟩ := storeM_bind_eq_some hw
+        have hst2 := ih.whnf_inv hst1 hmajW
+        have hmajTy0 : ∃ Tm, E[Γ] ⊢ maj' : Tm := by
+          have ⟨_, _, _, _, _, _, _, _, _, _, hm, _, _⟩ := Defeq.recr_inv hrecTy
+          exact ⟨_, hm.right⟩
+        obtain ⟨rmaj, hrmaj, hdefmaj⟩ := ih.whnf hst1 hΓ hctx hdmaj hmajTy0 hmajW
+        have hrecMaj : ∀ {T}, E[Γ] ⊢ .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' : T →
+            E[Γ] ⊢ .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' ≡
+              .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' rmaj : T := fun hT =>
+          (Frame.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is').plug_defeq hE hΓ
+            (fun hm => hdefmaj _ hm) hT
+        split at hw
+        · -- Auxiliary ι reduction on container constructor
+          rename_i cPos cSort c' fls₂ spC
+          by_cases hmatch : (cPos == (kI.auxSorts[a.val]'ha_lt).containerPos && cSort == (kI.auxSorts[a.val]'ha_lt).sort) = true; swap
+          · simp only [Bool.not_eq_true] at hmatch; simp only [hmatch, Bool.false_eq_true, ↓reduceIte] at hw; obtain ⟨rfl, _⟩ := storeM_pure_eq_some hw; exact ⟨_, hvOrigRep, fun _ h => h⟩
+          simp only [hmatch, ↓reduceIte] at hw
+          simp only [Bool.and_eq_true, beq_iff_eq] at hmatch
+          obtain ⟨hpeq, hseq⟩ := hmatch
+          subst cPos; subst cSort
+          obtain ⟨hs', hc', hctorSat⟩ := ctorHead_sat_inv hE hΓ hauxden.containerLookup hrmaj
+          have hsortEq : (⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ : Fin aux.containerSig.nsorts) = aux.sort :=
+            Fin.ext hauxden.sortEq
+          have hc_aux : c' < ι.auxNctors a := by
+            rw [← aux.nctors_eq, ← hsortEq]; exact hc'
+          let c₀ : Fin (ι.auxNctors a) := ⟨c', hc_aux⟩
+          have hac_lt : c' < (kI.auxSorts[a.val]'ha_lt).ctors.size := by rw [hauxden.ctorsSize]; exact hc_aux
+          have hmi_eq : kI.minorIdx (.inr a.val) c' = ι.minorIdx (.inr a) c₀ :=
+            hden.minorIdx_eq (.inr a) c₀
+          have hmi_lt : kI.minorIdx (.inr a.val) c' < vmins.size := by
+            rw [hmi_eq, hmins]; exact ι.minorIdx_lt (.inr a) c₀
+          simp only [Array.getElem?_eq_getElem hac_lt, Array.getElem?_eq_getElem hmi_lt] at hw
+          by_cases hszCond : (spC.length == kIa'.params.size +
+              ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields +
+              ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNrecFields) = true; swap
+          · simp only [Bool.not_eq_true] at hszCond; simp only [hszCond, Bool.false_eq_true, ↓reduceIte] at hw; obtain ⟨rfl, _⟩ := storeM_pure_eq_some hw; exact ⟨_, hvOrigRep, fun _ h => h⟩
+          simp only [hszCond, ↓reduceIte] at hw
+          simp only [beq_iff_eq] at hszCond
+          have hacden := hauxden.ctors c₀
+          have harity_eq := aux.ctorArity_eq c₀
+          have hnpA : kIa'.params.size = aux.containerSig.nparams := by have := hkIa_den.params.size; omega
+          have hcsig_eq : aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩ =
+              aux.containerSig.ctors aux.sort (c₀.cast aux.nctors_eq.symm) :=
+            ctors_congr_sort hsortEq rfl
+          have hnfA_eq : ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields =
+              (aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩).nfields := by
+            rw [hacden.ctorNfieldsEq, ← harity_eq.1, hcsig_eq]
+          have hnrA_eq : ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNrecFields =
+              (aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩).nrecFields := by
+            rw [hacden.ctorNrecFieldsEq, ← harity_eq.2, hcsig_eq]
+          have hspCLen' : spC.length = aux.containerSig.nparams +
+              (aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩).nfields +
+              (aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩).nrecFields := by
+            rw [hszCond, hnpA, hnfA_eq, hnrA_eq]
+          obtain ⟨rlsC, psC, fdsC0, recC0, hls₂, hdls₂, _, hdfdsC0, hdrecC0, hrmajCtor0⟩ := hctorSat hspCLen'
+          let cargs := Array.mk spC.reverse
+          let vfds := cargs.extract kIa'.params.size (kIa'.params.size + ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields)
+          let vrec := cargs.extract (kIa'.params.size + ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields)
+            (kIa'.params.size + ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields +
+              ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNrecFields)
+          have hcargsSz : cargs.size = spC.length := by simp [cargs]
+          have hfds_sz : vfds.size = (ι.auxCtors a c₀).ctorNfields := by
+            simp only [vfds, Array.size_extract]; rw [hcargsSz, hszCond, hacden.ctorNfieldsEq]; omega
+          have hrec_sz : vrec.size = (ι.auxCtors a c₀).ctorNrecFields := by
+            simp only [vrec, Array.size_extract]; rw [hcargsSz, hszCond, hacden.ctorNrecFieldsEq]; omega
+          let fdsA : Fin (ι.auxCtors a c₀).ctorNfields → Expr ζ ℓ vctx.size :=
+            fun f => fdsC0 (f.cast (by rw [hcsig_eq, harity_eq.1]))
+          let recA : Fin (ι.auxCtors a c₀).ctorNrecFields → Expr ζ ℓ vctx.size :=
+            fun f => recC0 (f.cast (by rw [hcsig_eq, harity_eq.2]))
+          have hdfds_aux : ∀ f : Fin (ι.auxCtors a c₀).ctorNfields,
+              Val.Rep E Γ (vfds[f.val]'(hfds_sz.symm ▸ f.isLt)) (fdsA f) := fun f => by
+            have h0 := hdfdsC0 (f.cast (by rw [hcsig_eq, harity_eq.1]))
+            simp only [Fin.val_cast] at h0
+            have hidx : kIa'.params.size + f.val = aux.containerSig.nparams + f.val := by rw [hnpA]
+            simpa only [vfds, Array.getElem_extract, fdsA, cargs, aux, hidx] using h0
+          have hdrec_aux : ∀ f : Fin (ι.auxCtors a c₀).ctorNrecFields,
+              Val.Rep E Γ (vrec[f.val]'(hrec_sz.symm ▸ f.isLt)) (recA f) := fun f => by
+            have h0 := hdrecC0 (f.cast (by rw [hcsig_eq, harity_eq.2]))
+            simp only [Fin.val_cast] at h0
+            have hidx : kIa'.params.size + ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ctorNfields + f.val =
+                aux.containerSig.nparams + (aux.containerSig.ctors ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ ⟨c', hc'⟩).nfields + f.val := by
+              rw [hnpA, hnfA_eq]
+            simpa only [vrec, Array.getElem_extract, recA, cargs, aux, hidx] using h0
+          obtain ⟨ihs, s₃, hihs, hw⟩ := storeM_bind_eq_some hw
+          obtain ⟨r1, s₄, hr1, hw⟩ := storeM_bind_eq_some hw
+          obtain ⟨r2, s₅, hr2, hw⟩ := storeM_bind_eq_some hw
+          obtain ⟨r3, s₆, hr3, hw⟩ := storeM_bind_eq_some hw
+          obtain ⟨v', s₇, hfold, hw⟩ := storeM_bind_eq_some hw
+          obtain ⟨hs₃, hihsSz, hihsGet⟩ := mapMStore_eq_some hst2 (fun idx _ sa sb hsa hstep => by
+            obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
+            obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
+            obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
+            obtain ⟨_, _, hstep⟩ := storeM_ofOption_bind_eq_some hstep
+            split at hstep
+            · obtain ⟨_, sc, h1, h2⟩ := storeM_bind_eq_some hstep
+              obtain ⟨_, rfl⟩ := storeM_pure_eq_some h2
+              exact (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres _ _ _ hsa h1
+            · exact ih.eval_inv hsa hstep) hihs
+          have hihsSz' : ihs.size = (ι.auxCtors a c₀).nIhs := by
+            rw [hihsSz, Array.size_ofFn]; exact hacden.ihFieldPosSize
+          have hallIhs : ∀ r : Fin (ι.auxCtors a c₀).nIhs,
+              ∃ ri : Expr ζ ℓ vctx.size,
+                Val.Rep E Γ (ihs[r.val]'(hihsSz'.symm ▸ r.isLt)) ri ∧
+                ∀ T, E[Γ] ⊢ (aux.ctors c₀).iotaIH η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' fdsA recA r : T →
+                  E[Γ] ⊢ (aux.ctors c₀).iotaIH η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' fdsA recA r ≡ ri : T := by
+            intro r
+            have hr_lt : r.val < ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihFieldPos.size := by
+              rw [hacden.ihFieldPosSize]; exact r.isLt
+            have htg_lt : r.val < ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihTarget.size := by
+              rw [hacden.ihTargetSize]; exact r.isLt
+            have ht_lt : r.val < ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihTele.size := by
+              rw [hacden.ihTeleSize]; exact r.isLt
+            have hi_lt : r.val < ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihIndices.size := by
+              rw [hacden.ihIndicesSize]; exact r.isLt
+            obtain ⟨sa, sb, hsa, _, hstep_r⟩ := hihsGet r.val (by simpa using hr_lt) (hihsSz'.symm ▸ r.isLt)
+            simp only [Array.getElem_ofFn, Fin.getElem_fin] at hstep_r
+            obtain ⟨target, htg, hstep_r⟩ := storeM_ofOption_bind_eq_some hstep_r
+            obtain ⟨tele, htl, hstep_r⟩ := storeM_ofOption_bind_eq_some hstep_r
+            obtain ⟨idxs, hid, hstep_r⟩ := storeM_ofOption_bind_eq_some hstep_r
+            obtain ⟨vr, hvr_opt, hstep_r⟩ := storeM_ofOption_bind_eq_some hstep_r
+            rw [Array.getElem?_eq_getElem htg_lt, Option.some.injEq] at htg; subst htg
+            rw [Array.getElem?_eq_getElem ht_lt, Option.some.injEq] at htl; subst htl
+            rw [Array.getElem?_eq_getElem hi_lt, Option.some.injEq] at hid; subst hid
+            have hfpEq : ((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihFieldPos[r.val]'hr_lt =
+                ((ι.auxCtors a c₀).ihFieldPos r).val := hacden.ihFieldPos r
+            rw [hfpEq] at hvr_opt
+            have hfpLt := ((ι.auxCtors a c₀).ihFieldPos r).isLt
+            have hvr_rep : Val.Rep E Γ vr (Fin.append fdsA recA ((ι.auxCtors a c₀).ihFieldPos r)) := by
+              change (if ((ι.auxCtors a c₀).ihFieldPos r).val < vfds.size
+                then vfds[((ι.auxCtors a c₀).ihFieldPos r).val]?
+                else vrec[((ι.auxCtors a c₀).ihFieldPos r).val - vfds.size]?) = some vr at hvr_opt
+              by_cases hlt : ((ι.auxCtors a c₀).ihFieldPos r).val < vfds.size
+              · simp only [hlt, ↓reduceIte, Array.getElem?_eq_getElem hlt, Option.some.injEq] at hvr_opt
+                subst hvr_opt
+                have hcast : (ι.auxCtors a c₀).ihFieldPos r =
+                    Fin.castAdd _ ⟨((ι.auxCtors a c₀).ihFieldPos r).val, by omega⟩ := Fin.ext rfl
+                conv_rhs => rw [hcast, Fin.append_left]
+                exact hdfds_aux ⟨((ι.auxCtors a c₀).ihFieldPos r).val, by omega⟩
+              · simp only [hlt, ↓reduceIte, Array.getElem?_eq_getElem (by omega : ((ι.auxCtors a c₀).ihFieldPos r).val - vfds.size < vrec.size),
+                  Option.some.injEq] at hvr_opt
+                subst hvr_opt
+                have hcast : (ι.auxCtors a c₀).ihFieldPos r =
+                    Fin.natAdd _ ⟨((ι.auxCtors a c₀).ihFieldPos r).val - (ι.auxCtors a c₀).ctorNfields, by omega⟩ :=
+                  Fin.ext (by simp; omega)
+                conv_rhs => rw [hcast, Fin.append_right]
+                simpa [hfds_sz] using hdrec_aux ⟨((ι.auxCtors a c₀).ihFieldPos r).val - (ι.auxCtors a c₀).ctorNfields, by omega⟩
+            have hfieldsSz : (vfds ++ vrec).size = (ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields := by
+              simp [hfds_sz, hrec_sz]
+            have hfieldsRev : (vfds ++ vrec).toList.reverse = vrec.toList.reverse ++ vfds.toList.reverse := by
+              simp
+            have hfieldsRep : ∀ i : Fin ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields),
+                Val.Rep E Γ ((vfds ++ vrec)[i.val]'(hfieldsSz.symm ▸ i.isLt)) (Fin.append fdsA recA i) := by
+              intro i
+              cases i using Fin.addCases with
+              | left f =>
+                rw [Array.getElem_append_left (by rw [hfds_sz]; exact f.isLt), Fin.append_left]
+                exact hdfds_aux f
+              | right rf =>
+                rw [Array.getElem_append_right (by rw [hfds_sz]; exact Nat.le_add_right _ _), Fin.append_right]
+                simpa [hfds_sz] using hdrec_aux rf
+            split at hstep_r
+            · -- arity = 0
+              rename_i hempty
+              simp only [Array.isEmpty_iff_size_eq_zero] at hempty
+              have har0 : (ι.auxCtors a c₀).ihArity r = 0 := by
+                have hsz := (hacden.ihTele r).size
+                rw [hempty] at hsz; omega
+              obtain ⟨ihIs, _, hmapIs, hpure⟩ := storeM_bind_eq_some hstep_r
+              obtain ⟨hihEq, _⟩ := storeM_pure_eq_some hpure
+              have hρall : EnvRep E Γ
+                  (VEnv.mk fls (vrec.toList.reverse ++ vfds.toList.reverse ++ vps.toList.reverse)) rls
+                  (Fin.append ps' (Fin.append fdsA recA)) := by
+                rw [← hfieldsRev]
+                exact EnvRep.of_reverse_append hls hdls hps hdps hfieldsSz hfieldsRep
+              have hidxEqK : ι.nparams + (ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields + (ι.auxCtors a c₀).ihArity r =
+                  ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields) := by omega
+              have hidxDen : ∀ i : Fin (ι.allNindices ((ι.auxCtors a c₀).ihTarget r)),
+                  KExpr.Denotes E ι.nlevels (ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields))
+                    ((((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihIndices[r.val]'hi_lt)[i.val]'(
+                      (hacden.ihIndicesRow r).symm ▸ i.isLt))
+                    (exprCast hidxEqK (((aux.ctors c₀).ihIndices r i).instSelf η)) := fun i =>
+                (hacden.ihIndices r i).heqCast hidxEqK (exprCast_heq hidxEqK _).symm
+              obtain ⟨hihIsSz, _, rihIs, hrihIs, hdefIhIs⟩ :=
+                eval_array_sound ih hsa hΓ (hacden.ihIndicesRow r) hidxDen hρall hmapIs
+              obtain ⟨ri, hri, hdefri⟩ := recrHead_zero_ih_rep hE hΓ hlu (hacden.ihTarget r)
+                hls hdls hdl hps hdps hms hdms hmins hdmins hihIsSz hrihIs hvr_rep
+              refine ⟨ri, hihEq ▸ hri, fun T hT => ?_⟩
+              have hsub : Fin.append (Fin.append ps' fdsA) recA ≍ Fin.append ps' (Fin.append fdsA recA) :=
+                Function.hfunext (congrArg Fin (Nat.add_assoc _ _ _)) fun v₁ v₂ hv => by
+                  have hveq := fin_val_eq_of_heq (Nat.add_assoc _ _ _) hv
+                  cases v₁ using Fin.addCases with
+                  | left u =>
+                    cases u using Fin.addCases with
+                    | left p =>
+                      have h2 : v₂ = Fin.castAdd _ p := Fin.ext (by simp only [Fin.val_castAdd] at hveq ⊢; exact hveq.symm)
+                      subst h2; simp
+                    | right f =>
+                      have h2 : v₂ = Fin.natAdd _ (Fin.castAdd _ f) := Fin.ext (by simp only [Fin.val_castAdd, Fin.val_natAdd] at hveq ⊢; exact hveq.symm)
+                      subst h2; simp
+                  | right rf =>
+                    have h2 : v₂ = Fin.natAdd _ (Fin.natAdd _ rf) := Fin.ext (by simp only [Fin.val_natAdd] at hveq ⊢; omega)
+                    subst h2; simp
+              have hih_eq := auxCtor_iotaIH_zero
+                (η := η) (ls := fun j => ⟦rls j⟧) (l := ⟦rl⟧)
+                (ps := ps') (ms := ms') (mins := mins')
+                (aux.ctors c₀) r har0 hidxEqK hsub
+              rw [hih_eq] at hT ⊢
+              have hB := hE.inductiveWF η
+              have ⟨ps₁, ms₁, mins₁, is₁, maj₁, hallowed, hps₁, hms₁, hmins₁, his₁, hmaj₁, hres₁, hT₁⟩ :=
+                Defeq.recr_inv hT
+              have his₂ := fun i => (his₁ i).trans (hdefIhIs i _ (his₁ i).right)
+              have hres₂ := hB.motiveResult_congr _ hΓ hps₁ (hms₁ _) his₂ hmaj₁
+              have hstepIdx : E[Γ] ⊢ .recr η ((ι.auxCtors a c₀).ihTarget r) (fun j => ⟦rls j⟧) ⟦rl⟧
+                  ps' ms' mins' _ (Fin.append fdsA recA ((ι.auxCtors a c₀).ihFieldPos r)) ≡
+                  .recr η ((ι.auxCtors a c₀).ihTarget r) (fun j => ⟦rls j⟧) ⟦rl⟧
+                  ps' ms' mins' rihIs (Fin.append fdsA recA ((ι.auxCtors a c₀).ihFieldPos r)) : T :=
+                hT₁.symm.conv
+                  ((Defeq.recrDF hallowed hps₁ hms₁ hmins₁ his₁ hmaj₁ hres₁).symm.trans
+                    (Defeq.recrDF hallowed hps₁ hms₁ hmins₁ his₂ hmaj₁ hres₂))
+              exact hstepIdx.trans (hdefri T hstepIdx.right)
+            · -- arity > 0: use `mkRecIHExpr_spec` + `EnvRep.of_ihEnv`!
+              have hihEnv := EnvRep.of_ihEnv hls hdls hdl hms hdms hmins hdmins hvr_rep
+                hps hdps hfieldsSz hfieldsRep
+              rw [hfieldsRev] at hihEnv
+              have hnp : kI.params.size = ι.nparams := by have := hden.params.size; omega
+              have haEq : ι.nparams + (ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields =
+                  ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields) := by omega
+              have hbEq : ι.nparams + (ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields + (ι.auxCtors a c₀).ihArity r =
+                  ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields) + (ι.auxCtors a c₀).ihArity r := by omega
+              have hteleCast : KTele.Denotes E ι.nlevels
+                  (ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields))
+                  (ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields) + (ι.auxCtors a c₀).ihArity r)
+                  (((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihTele[r.val]'ht_lt)
+                  (ctxCast haEq hbEq (((aux.ctors c₀).ihTele r).instSelf η)) :=
+                (hacden.ihTele r).heqCast haEq hbEq (ctxCast_heq haEq hbEq _).symm
+              have hidxCast : ∀ i : Fin (ι.allNindices ((ι.auxCtors a c₀).ihTarget r)),
+                  KExpr.Denotes E ι.nlevels
+                    (ι.nparams + ((ι.auxCtors a c₀).ctorNfields + (ι.auxCtors a c₀).ctorNrecFields) + (ι.auxCtors a c₀).ihArity r)
+                    ((((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihIndices[r.val]'hi_lt)[i.val]'(
+                      (hacden.ihIndicesRow r).symm ▸ i.isLt))
+                    (exprCast hbEq (((aux.ctors c₀).ihIndices r i).instSelf η)) := fun i =>
+                (hacden.ihIndices r i).heqCast hbEq (exprCast_heq hbEq _).symm
+              obtain ⟨ihE', hihDen, hihEq⟩ := mkRecIHExpr_spec hlu
+                hteleCast (hacden.ihIndicesRow r) hidxCast
+                (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' (Fin.append fdsA recA)
+                (Fin.append fdsA recA ((ι.auxCtors a c₀).ihFieldPos r))
+              have hihDen' : KExpr.Denotes E (ι.nlevels + 1) _
+                  (mkRecIHExpr pos kI.nlevels kI.params.size vms.size vmins.size (vfds.size + vrec.size)
+                    (((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihTarget[r.val]'htg_lt)
+                    (((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihTele[r.val]'ht_lt)
+                    (((kI.auxSorts[a.val]'ha_lt).ctors[c']'hac_lt).ihIndices[r.val]'hi_lt)) ihE' := by
+                simpa [c₀, hden.nlevelsEq, hnp, hms, hmins, hfds_sz, hrec_sz, hacden.ihTarget r] using hihDen
+              obtain ⟨ri, hri, hdefri⟩ := ih.eval hsa hΓ hihDen' hihEnv hstep_r
+              refine ⟨ri, hri, fun T hT => ?_⟩
+              have hs1 : (fun j => (⟦snocFn rls rl j⟧ : Level ℓ)) =
+                  snocFn (fun j => ⟦rls j⟧) ⟦rl⟧ := by
+                funext j; cases j using Fin.lastCases <;> simp [snocFn]
+              rw [hs1, hihEq] at hdefri
+              have hsub_eq : Ctx.lam
+                    (Expr.recr η ((ι.auxCtors a c₀).ihTarget r) (fun j => ⟦rls j⟧) ⟦rl⟧
+                      (fun i => (ps' i).wkN ((ι.auxCtors a c₀).ihArity r))
+                      (fun t => (ms' t).wkN ((ι.auxCtors a c₀).ihArity r))
+                      (fun t c => (mins' t c).wkN ((ι.auxCtors a c₀).ihArity r))
+                      (fun i => Expr.subst (Subst.liftN (Fin.append ps' (Fin.append fdsA recA)) ((ι.auxCtors a c₀).ihArity r))
+                        (InstLevel.inst (fun j => (⟦rls j⟧ : Level ℓ)) (exprCast hbEq (Expr.instSelf η ((aux.ctors c₀).ihIndices r i)))))
+                      ((Fin.append fdsA recA ((ι.auxCtors a c₀).ihFieldPos r)).applyBound ((ι.auxCtors a c₀).ihArity r)))
+                    (Ctx.substN (Fin.append ps' (Fin.append fdsA recA)) ((ι.auxCtors a c₀).ihArity r)
+                      (InstLevel.inst (fun j => (⟦rls j⟧ : Level ℓ)) (ctxCast haEq hbEq (Ctx.instSelf η ((aux.ctors c₀).ihTele r))))) =
+                  (aux.ctors c₀).iotaIH η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' fdsA recA r := by
+                unfold AuxCtor.iotaIH AuxCtor.instantiatedIhTele AuxCtor.instantiatedIhIndices
+                have hsub : Fin.append ps' (Fin.append fdsA recA) ≍ Fin.append (Fin.append ps' fdsA) recA :=
+                  Function.hfunext (congrArg Fin (by omega)) fun v₁ v₂ hv => by
+                    cases v₂ using Fin.addCases with
+                    | left u =>
+                      cases u using Fin.addCases with
+                      | left p =>
+                        have h1 : v₁ = Fin.castAdd _ p := Fin.ext (by
+                          have := fin_val_eq_of_heq (by omega) hv; simp [this])
+                        subst h1; simp
+                      | right f =>
+                        have h1 : v₁ = Fin.natAdd _ (Fin.castAdd _ f) := Fin.ext (by
+                          have := fin_val_eq_of_heq (by omega) hv; simp [this])
+                        subst h1; simp
+                    | right rf =>
+                      have h1 : v₁ = Fin.natAdd _ (Fin.natAdd _ rf) := Fin.ext (by
+                        have := fin_val_eq_of_heq (by omega) hv; simp [this]; omega)
+                      subst h1; simp
+                have hsubLift : Subst.liftN (Fin.append ps' (Fin.append fdsA recA)) ((ι.auxCtors a c₀).ihArity r) ≍
+                    Subst.liftN (Fin.append (Fin.append ps' fdsA) recA) ((ι.auxCtors a c₀).ihArity r) :=
+                  congr(Subst.liftN (m := $(by omega)) $hsub _)
+                have h1 : Ctx.substN (Fin.append ps' (Fin.append fdsA recA)) ((ι.auxCtors a c₀).ihArity r)
+                      ((ctxCast haEq hbEq (((aux.ctors c₀).ihTele r).instSelf η)){fun j => (⟦rls j⟧ : Level ℓ)}) =
+                    Ctx.substN (Fin.append (Fin.append ps' fdsA) recA) ((ι.auxCtors a c₀).ihArity r)
+                      ((((aux.ctors c₀).ihTele r).instSelf η){fun j => (⟦rls j⟧ : Level ℓ)}) :=
+                  eq_of_heq (congr(Ctx.substN (m := $(by omega)) $hsub _
+                    $(ctxCast_instL_heq haEq hbEq (fun j => (⟦rls j⟧ : Level ℓ)) (((aux.ctors c₀).ihTele r).instSelf η))))
+                have h2 : (fun i => Expr.subst
+                      (Subst.liftN (Fin.append ps' (Fin.append fdsA recA)) ((ι.auxCtors a c₀).ihArity r))
+                      (InstLevel.inst (fun j => (⟦rls j⟧ : Level ℓ)) (exprCast hbEq (((aux.ctors c₀).ihIndices r i).instSelf η)))) =
+                    (fun i => Expr.subst
+                      (Subst.liftN (Fin.append (Fin.append ps' fdsA) recA) ((ι.auxCtors a c₀).ihArity r))
+                      (InstLevel.inst (fun j => (⟦rls j⟧ : Level ℓ)) (((aux.ctors c₀).ihIndices r i).instSelf η))) := by
+                  funext i
+                  exact eq_of_heq (congr(Expr.subst (m := $(by omega)) $hsubLift
+                    $(exprCast_instL_heq hbEq (fun j => (⟦rls j⟧ : Level ℓ)) (((aux.ctors c₀).ihIndices r i).instSelf η))))
+                rw [h1, h2]
+              rw [← hsub_eq] at hT ⊢
+              exact hdefri T hT
+          choose rihs hrihs hdefihs using hallIhs
+          have hminRep : Val.Rep E Γ (vmins[kI.minorIdx (.inr a.val) c']'hmi_lt)
+              (mins' (.inr a) c₀) := by
+            simpa [hmi_eq] using hdmins (.inr a) c₀
+          obtain ⟨hs₄, e1, he1, hdef1⟩ := array_foldlM_apply_sound hE ih hs₃ hΓ hminRep hfds_sz hdfds_aux hr1
+          obtain ⟨hs₅, e2, he2, hdef2⟩ := array_foldlM_apply_sound hE ih hs₄ hΓ he1 hrec_sz hdrec_aux hr2
+          obtain ⟨hs₆, e3, he3, hdef3⟩ := array_foldlM_apply_sound hE ih hs₅ hΓ he2 hihsSz' hrihs hr3
+          obtain ⟨hs₇, r', hr', hdefr'⟩ := foldrSpineM_apply_sound hE ih hs₆ hΓ he3 hlen hsp hfold
+          have hheadRed : ∀ {T}, E[Γ] ⊢ .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' : T →
+              E[Γ] ⊢ .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' ≡ e3 : T := by
+            intro T hT
+            have h1 := (Frame.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is').plug_defeq hE hΓ
+              (fun hm => (hdefmaj _ hm).trans (hrmajCtor0 _ (hdefmaj _ hm).right)) hT
+            have hctor_eq : ∀ (sA : Fin aux.containerSig.nsorts) (hsEq : sA = aux.sort)
+                (hcA : c' < aux.containerSig.nctors sA)
+                (fds0 : Fin (aux.containerSig.ctors sA ⟨c', hcA⟩).nfields → Expr ζ ℓ vctx.size)
+                (rec0 : Fin (aux.containerSig.ctors sA ⟨c', hcA⟩).nrecFields → Expr ζ ℓ vctx.size)
+                (hcs : aux.containerSig.ctors sA ⟨c', hcA⟩ = aux.containerSig.ctors aux.sort (c₀.cast aux.nctors_eq.symm)),
+                Expr.ctor aux.head sA ⟨c', hcA⟩ (fun j => ⟦rlsC j⟧) psC fds0 rec0 =
+                Expr.ctor aux.head aux.sort (c₀.cast aux.nctors_eq.symm) (fun j => ⟦rlsC j⟧) psC
+                  (fun f => fds0 ((f.cast harity_eq.1).cast (by rw [hcs, harity_eq.1])))
+                  (fun f => rec0 ((f.cast harity_eq.2).cast (by rw [hcs, harity_eq.2]))) := by
+              intro sA hsEq; subst hsEq; intro hcA fds0 rec0 hcs; rfl
+            rw [hctor_eq ⟨(kI.auxSorts[a.val]'ha_lt).sort, hs'⟩ hsortEq hc' fdsC0 recC0 hcsig_eq] at h1
+            have h2 := WHRed.auxIota_defeq (c := c₀) hE hΓ h1.right
+            have h3 := apps_congr_defeq hE hΓ
+              (fun h => apps_congr_defeq hE hΓ (fun h' => hdef1 _ h') (fun _ {_} h' => h') h)
+              (fun i {_} h => hdefihs i _ h) h2.right
+            have h4 := apps_congr_defeq hE hΓ (fun h => hdef2 _ h) (fun _ {_} h => h) h3.right
+            exact h1.trans (h2.trans (h3.trans (h4.trans (hdef3 T h4.right))))
+          have hstep1 : ∀ T, E[Γ] ⊢ applySpine (.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' : T →
+              E[Γ] ⊢ applySpine (.recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj') sp' ≡ r' : T := fun T hT =>
+            have h1 := applySpine_head_defeq hE hΓ (fun h => hheadRed h) hT
+            h1.trans (hdefr' T h1.right)
+          obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₇ hΓ hctx hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw
+          exact ⟨r, hr, fun T hT =>
+            (hOrigDef T hT).trans ((hstep1 T (hOrigDef T hT).right).trans
+              (hdefr T (hstep1 T (hOrigDef T hT).right).right))⟩
+        · obtain ⟨rfl, _⟩ := storeM_pure_eq_some hw; exact ⟨_, hvOrigRep, fun _ h => h⟩
 
 private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (ih : FuelSound kE ka E ℓ fuel) :
@@ -3467,6 +3478,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           | some p2 =>
             rcases p2 with ⟨va, vb, rest⟩
             rw [hnp, hsp2] at hw₀; dsimp only at hw₀
+            split at hw₀; swap; · exact hfb s₀ hs₀ hw₀
             cases hwa : whnfToNatM kE ka ℓ fuel vctx natPos va s₀ with
             | none => rw [hwa] at hw₀; exact hfb s₀ hs₀ hw₀
             | some qa =>
@@ -3696,6 +3708,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             rcases p2 with ⟨va, vb, rest⟩
             rw [hnp, hsp2] at hw; dsimp only at hw
             have hvspEq : vsp = rest ++ [vb, va] := splitFirstTwoArgs_eq hsp2
+            split at hw; swap; · exact hfallback st hst hw
             cases hwa : whnfToNatM kE ka ℓ fuel vctx natPos va st with
             | none => rw [hwa] at hw; exact hfallback st hst hw
             | some qa =>
@@ -5200,6 +5213,18 @@ private theorem getDefInfo_eq_some {kE : KEnv} {w : Val} {pos h : Nat} {fls : Ar
     | _ => simp [getDefInfo] at hinfo
   | _ => simp [getDefInfo] at hinfo
 
+private theorem convRecrPreM_pres {P : Store → Prop} {ℓ : Nat}
+    {convFn : Val → Val → Store → Bool × Store}
+    (hc : ∀ v₁ v₂, ConvPres P (convFn v₁ v₂)) (v₁ v₂ : Val) :
+    ConvPres P (convRecrPreM ℓ convFn v₁ v₂) := by
+  refine ⟨fun b st st' hst h => ?_⟩
+  unfold convRecrPreM at h
+  split at h
+  · split at h
+    · exact (ConvPres.all2ListStore hc).pres b st st' hst h
+    · cases h; exact hst
+  · cases h; exact hst
+
 set_option maxHeartbeats 800000 in
 -- `conv_step` handles all Val×Val conversion branches (sort, pi, lam, eta, proof-irrel, structure-eta, delta, head congruence) in one mutual step
 private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
@@ -5218,8 +5243,9 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     ?_ ?_ hconv
   · -- Goal 1: `StoreInv` preservation on the core conversion body
     intro b s_in s' hs_in h
-    have hpi_pres : ∀ w₁ w₂, ConvPres (StoreInv E ℓ)
-        (convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx) (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂) :=
+    have hpi_pres : ∀ w₁ w₂ r st st', StoreInv E ℓ st →
+        convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx) (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st = (r, st') →
+        StoreInv E ℓ st' :=
       fun w₁ w₂ => convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) w₁ w₂
     have hwild_pres : ∀ w₁ w₂, ConvPres (StoreInv E ℓ)
         (convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel) (whnfM kE ka ℓ fuel true vctx)
@@ -5281,11 +5307,18 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         | some p2 =>
           rw [h2] at hm; dsimp only at hm
           exact (hf p2.1).pres b p2.2 s' ((StorePres.foldrSpineMStore ih.apply_pres).pres p2.1 p1.2 p2.2 hs1 h2) hm
-    cases hw₁ : whnfM kE ka ℓ fuel false vctx v₁ s_in with
-    | none => rw [hw₁] at h; cases h; exact hs_in
+    cases hpre : convRecrPreM ℓ (convM kE ka ℓ fuel vctx) v₁ v₂ s_in with | mk rPre s0 =>
+    rw [hpre] at h; dsimp only at h
+    have hs0 := (convRecrPreM_pres (ih.conv_pres vctx) v₁ v₂).pres rPre s_in s0 hs_in hpre
+    cases rPre with
+    | true => simp only [↓reduceIte] at h; cases h; exact hs0
+    | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    cases hw₁ : whnfM kE ka ℓ fuel false vctx v₁ s0 with
+    | none => rw [hw₁] at h; cases h; exact hs0
     | some p1 =>
       rw [hw₁] at h; dsimp only at h
-      have hs1 := ih.whnf_inv hs_in hw₁
+      have hs1 := ih.whnf_inv hs0 hw₁
       cases hw₂ : whnfM kE ka ℓ fuel false vctx v₂ p1.2 with
       | none => rw [hw₂] at h; cases h; exact hs1
       | some p2 =>
@@ -5296,25 +5329,25 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         | false =>
           rw [heq] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
           have hwild_step : ∀ {w₁ w₂ : Val},
-              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
-                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ p2.2
-               if piOk then (true, st3)
-               else convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel)
+              (match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ p2.2 with
+               | (some b, st3) => (b, st3)
+               | (none, st3) => convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel)
                  (whnfM kE ka ℓ fuel true vctx) (inferValM kE ka ℓ fuel vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st3) = (b, s') →
               StoreInv E ℓ s' := by
             intro w₁ w₂ hm
-            cases hpi : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
-                (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ p2.2 with | mk bOk s3 =>
-              rw [hpi] at hm; dsimp only at hm
-              have hs3 := (hpi_pres w₁ w₂).pres bOk p2.2 s3 hs2 hpi
-              cases bOk with
-              | true => cases hm; exact hs3
-              | false => simp only [Bool.false_eq_true, ↓reduceIte] at hm; exact (hwild_pres w₁ w₂).pres b s3 s' hs3 hm
+            cases hpi : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ p2.2 with | mk rOk s3 =>
+              rw [hpi] at hm
+              have hs3 := hpi_pres w₁ w₂ rOk p2.2 s3 hs2 hpi
+              cases rOk with
+              | some _ => cases hm; exact hs3
+              | none => exact (hwild_pres w₁ w₂).pres b s3 s' hs3 hm
           have heta_left_inv : ∀ (d₁ b₁ : KExpr) (ρ₁ : VEnv) (w₂ : Val),
-              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
-                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam d₁ ρ₁ b₁) w₂ p2.2
-               if piOk then (true, st3)
-               else match getDefInfo kE w₂ with
+              (match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam d₁ ρ₁ b₁) w₂ p2.2 with
+               | (some b, st3) => (b, st3)
+               | (none, st3) => match getDefInfo kE w₂ with
                  | some (_, fls₂, val₂, _, sp₂) =>
                    match evalM kE ka ℓ fuel val₂ (VEnv.mk fls₂ []) st3 with
                    | none => (false, st3)
@@ -5355,14 +5388,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                        | some (_, st6) => (false, st6)
                        | none => (false, st5)) = (b, s') → StoreInv E ℓ s' := by
             intro d₁ b₁ ρ₁ w₂ hm
-            cases hpi : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
-                (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam d₁ ρ₁ b₁) w₂ p2.2 with | mk bOk s3 =>
-              rw [hpi] at hm; dsimp only at hm
-              have hs3 := (hpi_pres (.lam d₁ ρ₁ b₁) w₂).pres bOk p2.2 s3 hs2 hpi
-              cases bOk with
-              | true => cases hm; exact hs3
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at hm
+            cases hpi : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam d₁ ρ₁ b₁) w₂ p2.2 with | mk rOk s3 =>
+              rw [hpi] at hm
+              have hs3 := hpi_pres (.lam d₁ ρ₁ b₁) w₂ rOk p2.2 s3 hs2 hpi
+              cases rOk with
+              | some _ => cases hm; exact hs3
+              | none =>
+                dsimp only at hm
                 cases hdef : getDefInfo kE w₂ with
                 | some info =>
                   rcases info with ⟨_, fls₂, val₂, _, sp₂⟩
@@ -5402,10 +5435,10 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                             (ih.eval_pres _ _) (ih.apply_pres _ _) hm
                         | _ => cases hm; exact hs6
           have heta_right_inv : ∀ (w₁ : Val) (d₂ b₂ : KExpr) (ρ₂ : VEnv),
-              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
-                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ (.lam d₂ ρ₂ b₂) p2.2
-               if piOk then (true, st3)
-               else match getDefInfo kE w₁ with
+              (match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ (.lam d₂ ρ₂ b₂) p2.2 with
+               | (some b, st3) => (b, st3)
+               | (none, st3) => match getDefInfo kE w₁ with
                  | some (_, fls₁, val₁, _, sp₁) =>
                    match evalM kE ka ℓ fuel val₁ (VEnv.mk fls₁ []) st3 with
                    | none => (false, st3)
@@ -5414,14 +5447,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                      | some (w₁', st5) => convM kE ka ℓ fuel vctx w₁' (.lam d₂ ρ₂ b₂) st5
                  | none => convM kE ka ℓ fuel vctx (.lam d₂ ρ₂ b₂) w₁ st3) = (b, s') → StoreInv E ℓ s' := by
             intro w₁ d₂ b₂ ρ₂ hm
-            cases hpi : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
-                (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ (.lam d₂ ρ₂ b₂) p2.2 with | mk bOk s3 =>
-              rw [hpi] at hm; dsimp only at hm
-              have hs3 := (hpi_pres w₁ (.lam d₂ ρ₂ b₂)).pres bOk p2.2 s3 hs2 hpi
-              cases bOk with
-              | true => cases hm; exact hs3
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at hm
+            cases hpi : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ (.lam d₂ ρ₂ b₂) p2.2 with | mk rOk s3 =>
+              rw [hpi] at hm
+              have hs3 := hpi_pres w₁ (.lam d₂ ρ₂ b₂) rOk p2.2 s3 hs2 hpi
+              cases rOk with
+              | some _ => cases hm; exact hs3
+              | none =>
+                dsimp only at hm
                 cases hdef : getDefInfo kE w₁ with
                 | some info =>
                   rcases info with ⟨_, fls₁, val₁, _, sp₁⟩
@@ -5432,28 +5465,10 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           cases hw₁_c : p1.1 <;> cases hw₂_c : p2.1 <;> rw [hw₁_c, hw₂_c] at h <;> dsimp only at h
           all_goals first
             | (cases h; exact hs2)
-            | exact hwild_step h
-            | exact heta_left_inv _ _ _ _ h
-            | exact heta_right_inv _ _ _ _ h
+            | (rw [← hw₁_c, ← hw₂_c] at h; exact hwild_step h)
+            | (rw [← hw₂_c] at h; exact heta_left_inv _ _ _ _ h)
+            | (rw [← hw₁_c] at h; exact heta_right_inv _ _ _ _ h)
             | exact hdom_body _ _ _ _ p2.2 hs2 (ih.inferOnly_pres _ _ _) (ih.inferOnly_pres _ _ _) h
-            | (cases hpi : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
-                  (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam _ _ _) (.lam _ _ _) p2.2 with | mk bOk s3 =>
-                rw [hpi] at h; dsimp only at h
-                have hs3 := (hpi_pres _ _).pres bOk p2.2 s3 hs2 hpi
-                cases bOk with
-                | true => cases h; exact hs3
-                | false =>
-                  simp only [Bool.false_eq_true, ↓reduceIte] at h
-                  cases h1 : evalM kE ka ℓ fuel _ _ s3 with
-                  | none => rw [h1] at h; cases h; exact hs3
-                  | some q1 =>
-                    rw [h1] at h; dsimp only at h
-                    have hs4 := ih.eval_inv hs3 h1
-                    cases h2 : evalM kE ka ℓ fuel _ _ q1.2 with
-                    | none => rw [h2] at h; cases h; exact hs4
-                    | some q2 =>
-                      rw [h2] at h; dsimp only at h
-                      exact hdom_body q1.1 q2.1 _ _ q2.2 (ih.eval_inv hs4 h2) (ih.eval_pres _ _) (ih.eval_pres _ _) h)
             | (cases h1 : evalM kE ka ℓ fuel _ _ p2.2 with
                 | none => rw [h1] at h; cases h; exact hs2
                 | some q1 =>
@@ -5471,19 +5486,46 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     intro s' hconv n Γ e₁ e₂ T₁ T₂ hΓ hctx hv₁ hv₂ ht₁ ht₂
     have hvctxSz : vctx.size = n := hctx.1
     subst hvctxSz
-    cases hw₁ : whnfM kE ka ℓ fuel false vctx v₁ st with
+    cases hpre : convRecrPreM ℓ (convM kE ka ℓ fuel vctx) v₁ v₂ st with | mk rPre s0 =>
+    rw [hpre] at hconv; dsimp only at hconv
+    have hs0 := (convRecrPreM_pres (ih.conv_pres vctx) v₁ v₂).pres rPre st s0 hst hpre
+    cases rPre with
+    | true =>
+      unfold convRecrPreM at hpre
+      split at hpre
+      · split at hpre; swap; · simp at hpre
+        rename_i hcond
+        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+        obtain ⟨_, hspLen, hspConv⟩ :=
+          all2ListStore_eq_true hst (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hpre
+        cases hv₁ with | neutral hhd₁ hlen₁ hsp₁ =>
+        cases hv₂ with | neutral hhd₂ hlen₂ hsp₂ =>
+        cases hhd₁ with | head hkh₁ =>
+        cases hhd₂ with | head hkh₂ =>
+        refine applySpine_congr hE hΓ (by omega) (fun {Th₁ Th₂} hht₁ hht₂ => ?_)
+          (fun i hi₁ hi₂ {_ _} h₁t h₂t => by
+            obtain ⟨sa, _, hsa, _, hci⟩ := hspConv i (by omega) (by omega)
+            exact ih.conv hsa hΓ hctx (hsp₁ i (by omega)) (hsp₂ i (by omega)) h₁t h₂t hci)
+          ht₁ ht₂
+        have hHeq := KHead.levelEq_sound (fun h hr₁ hr₂ => kLevelEq_sound h hr₁ hr₂)
+          hcond.1 hkh₁ hkh₂
+        rw [← hHeq]; exact hht₁
+      · cases hpre
+    | false =>
+    simp only [Bool.false_eq_true, ↓reduceIte] at hconv
+    cases hw₁ : whnfM kE ka ℓ fuel false vctx v₁ s0 with
     | none => rw [hw₁] at hconv; cases hconv
     | some p1 =>
       rw [hw₁] at hconv; dsimp only at hconv
       obtain ⟨w₁, st1⟩ := p1
-      have hs1 := ih.whnf_inv hst hw₁
+      have hs1 := ih.whnf_inv hs0 hw₁
       cases hw₂ : whnfM kE ka ℓ fuel false vctx v₂ st1 with
       | none => rw [hw₂] at hconv; cases hconv
       | some p2 =>
         rw [hw₂] at hconv; dsimp only at hconv
         obtain ⟨w₂, st2⟩ := p2
         have hs2 := ih.whnf_inv hs1 hw₂
-        obtain ⟨r₁, hr₁, hdef₁⟩ := ih.whnf hst hΓ hctx hv₁ ⟨T₁, ht₁⟩ hw₁
+        obtain ⟨r₁, hr₁, hdef₁⟩ := ih.whnf hs0 hΓ hctx hv₁ ⟨T₁, ht₁⟩ hw₁
         obtain ⟨r₂, hr₂, hdef₂⟩ := ih.whnf hs1 hΓ hctx hv₂ ⟨T₂, ht₂⟩ hw₂
         have he₁ : E[Γ] ⊢ e₁ ≡ r₁ : T₁ := hdef₁ T₁ ht₁
         have he₂ : E[Γ] ⊢ e₂ ≡ r₂ : T₂ := hdef₂ T₂ ht₂
@@ -5498,11 +5540,13 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           simp only [hbeq2, Bool.false_eq_true, ↓reduceIte] at hconv
           -- Proof irrelevance helper (used in `.lam`/`.lam`, `.lam`/w₂, w₁/`.lam`, and wildcard)
           have hpi : ∀ {s0 sA : Store}, StoreInv E ℓ s0 →
-              convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx) (whnfM kE ka ℓ fuel true vctx)
-                (convM kE ka ℓ fuel vctx) w₁ w₂ s0 = (true, sA) →
+              convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx) (whnfM kE ka ℓ fuel true vctx)
+                (convM kE ka ℓ fuel vctx) w₁ w₂ s0 = (some true, sA) →
               E[Γ] ⊢ r₁ ≡ r₂ : T₁ := by
             intro s0 sA hs0 h
             unfold convProofIrrelM at h
+            split at h
+            · cases h
             cases hi₁ : inferValM kE ka ℓ fuel vctx w₁ s0 with
             | none => rw [hi₁] at h; cases h
             | some q1 =>
@@ -5531,20 +5575,24 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                         rw [hi₂] at h; dsimp only at h
                         obtain ⟨t₂, stD⟩ := q4
                         have hsD := ih.inferVal_inv hsC hi₂
-                        obtain ⟨T₁', ht₁'_rep, hr₁_T₁'⟩ := ih.inferVal hs0 hΓ hctx hr₁ ⟨T₁, ht₁'⟩ hi₁
-                        obtain ⟨S₁, hs₁_rep, hT₁'_S₁⟩ := ih.inferVal hsA hΓ hctx ht₁'_rep ⟨_, hr₁_T₁'.regular.choose_spec⟩ hi₁s
-                        obtain ⟨rS₁, hrS₁, hdefS₁⟩ := ih.whnf hsB hΓ hctx hs₁_rep ⟨_, hT₁'_S₁.regular.choose_spec⟩ hws
-                        cases hrS₁ with | @sort _ ru₁ hu₁ =>
-                        have hu0 : (⟦ru₁⟧ : Level ℓ) = Level.zero := kLevelEq_sound huz hu₁ .zero
-                        have ⟨_, hS₁_sort⟩ := hT₁'_S₁.regular
-                        have hS₁_eq := hdefS₁ _ hS₁_sort
-                        rw [hu0] at hS₁_eq
-                        have hT₁'_prop : E[Γ] ⊢ T₁' : .prop := (TypeEq.ofDefEq hS₁_eq).conv hT₁'_S₁
-                        obtain ⟨T₂', ht₂'_rep, hr₂_T₂'⟩ := ih.inferVal hsC hΓ hctx hr₂ ⟨T₂, ht₂'⟩ hi₂
-                        have ⟨_, hT₂'_sort⟩ := hr₂_T₂'.regular
-                        have hT₁₂ := ih.conv hsD hΓ hctx ht₁'_rep ht₂'_rep hT₁'_prop hT₂'_sort h
-                        have hr₂_T₁' : E[Γ] ⊢ r₂ : T₁' := (TypeEq.ofDefEq hT₁₂.symm).conv hr₂_T₂'
-                        exact Defeq.retype hE hΓ (Defeq.proofIrrel hT₁'_prop hr₁_T₁' hr₂_T₁') ht₁'
+                        cases hc : convM kE ka ℓ fuel vctx t₁ t₂ stD with
+                        | mk eqOk st5 =>
+                          rw [hc] at h; simp only [Prod.mk.injEq, Option.some.injEq] at h
+                          obtain ⟨rfl, rfl⟩ := h
+                          obtain ⟨T₁', ht₁'_rep, hr₁_T₁'⟩ := ih.inferVal hs0 hΓ hctx hr₁ ⟨T₁, ht₁'⟩ hi₁
+                          obtain ⟨S₁, hs₁_rep, hT₁'_S₁⟩ := ih.inferVal hsA hΓ hctx ht₁'_rep ⟨_, hr₁_T₁'.regular.choose_spec⟩ hi₁s
+                          obtain ⟨rS₁, hrS₁, hdefS₁⟩ := ih.whnf hsB hΓ hctx hs₁_rep ⟨_, hT₁'_S₁.regular.choose_spec⟩ hws
+                          cases hrS₁ with | @sort _ ru₁ hu₁ =>
+                          have hu0 : (⟦ru₁⟧ : Level ℓ) = Level.zero := kLevelEq_sound huz hu₁ .zero
+                          have ⟨_, hS₁_sort⟩ := hT₁'_S₁.regular
+                          have hS₁_eq := hdefS₁ _ hS₁_sort
+                          rw [hu0] at hS₁_eq
+                          have hT₁'_prop : E[Γ] ⊢ T₁' : .prop := (TypeEq.ofDefEq hS₁_eq).conv hT₁'_S₁
+                          obtain ⟨T₂', ht₂'_rep, hr₂_T₂'⟩ := ih.inferVal hsC hΓ hctx hr₂ ⟨T₂, ht₂'⟩ hi₂
+                          have ⟨_, hT₂'_sort⟩ := hr₂_T₂'.regular
+                          have hT₁₂ := ih.conv hsD hΓ hctx ht₁'_rep ht₂'_rep hT₁'_prop hT₂'_sort hc
+                          have hr₂_T₁' : E[Γ] ⊢ r₂ : T₁' := (TypeEq.ofDefEq hT₁₂.symm).conv hr₂_T₂'
+                          exact Defeq.retype hE hΓ (Defeq.proofIrrel hT₁'_prop hr₁_T₁' hr₂_T₁') ht₁'
                     · simp only [Bool.not_eq_true] at huz; simp [huz] at h
                   | _ => simp at h
           -- Helper for Π / lamType combinations
@@ -5584,10 +5632,10 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           -- Helper for function η left (`.lam d₁ ρ₁ b₁` vs non-lam `w₂`)
           have heta_left : ∀ {d₁ b₁ : KExpr} {ρ₁ : VEnv}
               (hw₁_eq : w₁ = .lam d₁ ρ₁ b₁),
-              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
-                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2
-               if piOk then (true, st3)
-               else
+              (match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
+               | (some b, st3) => (b, st3)
+               | (none, st3) =>
                  match getDefInfo kE w₂ with
                  | some (_, fls₂, val₂, _, sp₂) =>
                    match evalM kE ka ℓ fuel val₂ (VEnv.mk fls₂ []) st3 with
@@ -5635,15 +5683,18 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                        | none => (false, st5)) = (true, s') →
               E[Γ] ⊢ r₁ ≡ r₂ : T₁ := by
             intro d₁ b₁ ρ₁ hw₁_eq h
-            cases hpi_c : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
-            | mk piOk st3 =>
-              rw [hpi_c] at h; dsimp only at h
-              have hs3 := (convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) _ _).pres _ _ _ hs2 hpi_c
-              cases piOk with
-              | true => exact hpi hs2 hpi_c
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at h
+            | mk rOk st3 =>
+              rw [hpi_c] at h
+              have hs3 := convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) _ _ rOk st2 st3 hs2 hpi_c
+              cases rOk with
+              | some bOk =>
+                cases bOk with
+                | true => exact hpi hs2 hpi_c
+                | false => cases h
+              | none =>
+                dsimp only at h
                 cases hdef₂_info : getDefInfo kE w₂ with
                 | some info₂ =>
                   rcases info₂ with ⟨pos₂, fls₂, val₂, h₂, sp₂⟩
@@ -5811,24 +5862,27 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                         exact hT₁.symm.conv (hlam.trans (Defeq.retype hE hΓ heta hlam.right))
           -- Helper for wildcard branch (`convProofIrrelM` then `convWildcardM`)
           have hwild :
-              (let (piOk, st3) := convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
-                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2
-               if piOk then (true, st3)
-               else
+              (match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
+               | (some b, st3) => (b, st3)
+               | (none, st3) =>
                  convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel)
                    (whnfM kE ka ℓ fuel true vctx) (inferValM kE ka ℓ fuel vctx)
                    (convM kE ka ℓ fuel vctx) w₁ w₂ st3) = (true, s') →
               E[Γ] ⊢ r₁ ≡ r₂ : T₁ := by
             intro hconv
-            cases hpi_c : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
-            | mk piOk st3 =>
-              rw [hpi_c] at hconv; dsimp only at hconv
-              have hs3 := (convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) _ _).pres _ _ _ hs2 hpi_c
-              cases piOk with
-              | true => exact hpi hs2 hpi_c
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at hconv
+            | mk rOk st3 =>
+              rw [hpi_c] at hconv
+              have hs3 := convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) _ _ rOk st2 st3 hs2 hpi_c
+              cases rOk with
+              | some bOk =>
+                cases bOk with
+                | true => exact hpi hs2 hpi_c
+                | false => cases hconv
+              | none =>
+                dsimp only at hconv
                 unfold convWildcardM at hconv
                 cases hdef₁_info : getDefInfo kE w₁ with
                 | some info₁ =>
@@ -6417,7 +6471,9 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                               have he₂' := h1.trans (hdefr₂' T₂ h1.right)
                               have hc := ih.conv hs6 hΓ hctx hr₁ hr₂' ht₁' he₂'.right hconv
                               exact hc.trans (Defeq.retype hE hΓ he₂'.symm hc.right)
-                        · exact hstructEta hconv
+                        · split at hconv
+                          · cases hconv
+                          · exact hstructEta hconv
 
           match hw₁_c : w₁, hw₂_c : w₂ with
           | .sort l₁, .sort l₂ =>
@@ -6595,100 +6651,98 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                       hs5 hconv
           | .lam d₁ ρ₁ b₁, .lam d₂ ρ₂ b₂ =>
             subst hw₁_c hw₂_c; dsimp only at hconv
-            cases hpi_c : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
-                (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam d₁ ρ₁ b₁) (.lam d₂ ρ₂ b₂) st2 with
-            | mk piOk st3 =>
-              rw [hpi_c] at hconv; dsimp only at hconv
-              have hs3 := (convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) _ _).pres _ _ _ hs2 hpi_c
-              cases piOk with
-              | true => exact hpi hs2 hpi_c
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at hconv
-                cases hr₁ with | lam hρ₁ hd₁ hb₁ =>
-                cases hr₂ with | lam hρ₂ hd₂ hb₂ =>
-                cases hevd₁ : evalM kE ka ℓ fuel d₁ ρ₁ st3 with
-                | none => rw [hevd₁] at hconv; cases hconv
-                | some q1 =>
-                  rw [hevd₁] at hconv; dsimp only at hconv
-                  obtain ⟨vd₁, st4⟩ := q1
-                  have hs4 := ih.eval_inv hs3 hevd₁
-                  cases hevd₂ : evalM kE ka ℓ fuel d₂ ρ₂ st4 with
-                  | none => rw [hevd₂] at hconv; cases hconv
-                  | some q2 =>
-                    rw [hevd₂] at hconv; dsimp only at hconv
-                    obtain ⟨vd₂, st5⟩ := q2
-                    have hs5 := ih.eval_inv hs4 hevd₂
-                    cases hcd : convM kE ka ℓ fuel vctx vd₁ vd₂ st5 with
-                    | mk domOk st6 =>
-                      rw [hcd] at hconv; dsimp only at hconv
-                      have hs6 := ih.conv_inv hs5 hcd
-                      cases domOk with
-                      | false => simp at hconv
-                      | true =>
-                        simp only [↓reduceIte] at hconv
-                        cases hevb₁ : evalM kE ka ℓ fuel b₁ (ρ₁.push (.neutral (.var vctx.size) [])) st6 with
-                        | none => rw [hevb₁] at hconv; cases hconv
-                        | some q3 =>
-                          rw [hevb₁] at hconv; dsimp only at hconv
-                          obtain ⟨vb₁, st7⟩ := q3
-                          have hs7 := ih.eval_inv hs6 hevb₁
-                          cases hevb₂ : evalM kE ka ℓ fuel b₂ (ρ₂.push (.neutral (.var vctx.size) [])) st7 with
-                          | none => rw [hevb₂] at hconv; cases hconv
-                          | some q4 =>
-                            rw [hevb₂] at hconv; dsimp only at hconv
-                            obtain ⟨vb₂, st8⟩ := q4
-                            have hs8 := ih.eval_inv hs7 hevb₂
-                            have ⟨B₁, hbody₁, hT₁⟩ := Defeq.lam_inv ht₁' hΓ
-                            have ⟨B₂, hbody₂, hT₂⟩ := Defeq.lam_inv ht₂' hΓ
-                            have ⟨_, hπ₁⟩ := hT₁.right
-                            have ⟨_, hπ₂⟩ := hT₂.right
-                            have ⟨⟨u₁, hD₁⟩, ⟨v₁, hB₁⟩⟩ := hπ₁.forallE_inv
-                            have ⟨⟨u₂, hD₂⟩, _⟩ := hπ₂.forallE_inv
-                            obtain ⟨rD₁, hrD₁, hdefD₁⟩ := ih.eval hs3 hΓ hd₁ hρ₁ hevd₁
-                            obtain ⟨rD₂, hrD₂, hdefD₂⟩ := ih.eval hs4 hΓ hd₂ hρ₂ hevd₂
-                            have heD₁ := hdefD₁ _ hD₁
-                            have heD₂ := hdefD₂ _ hD₂
-                            have hD12' := ih.conv hs5 hΓ hctx hrD₁ hrD₂ heD₁.right heD₂.right hcd
-                            have hD12 : E[Γ] ⊢ _ ≡ _ : .sort u₁ :=
-                              heD₁.trans (hD12'.trans (Defeq.retype hE hΓ heD₂.symm hD12'.right))
-                            have hΓ' : E[Γ.snoc _] ⊢ ok := hΓ.snoc ⟨u₁, hD₁⟩
-                            have hctx' : VCtxRep E (Γ.snoc _) (vctx.push vd₁) := hctx.push_conv hrD₁ (.ofDefEq heD₁)
-                            obtain ⟨rb₁, hrb₁, hdefb₁⟩ := ih.eval hs6 hΓ' hb₁ (EnvRep.push_fresh _ hρ₁) hevb₁
-                            obtain ⟨rb₂, hrb₂, hdefb₂⟩ := ih.eval hs7 hΓ' hb₂ (EnvRep.push_fresh _ hρ₂) hevb₂
-                            have heb₁ := hdefb₁ B₁ hbody₁
-                            have heb₂ := hdefb₂ B₂ (Defeq.snocConv hD12.symm hbody₂)
-                            have hcb' := ih.conv hs8 hΓ' hctx' hrb₁ hrb₂ heb₁.right heb₂.right hconv
-                            have hb12 : E[Γ.snoc _] ⊢ _ ≡ _ : B₁ :=
-                              heb₁.trans (hcb'.trans (Defeq.retype hE hΓ' heb₂.symm hcb'.right))
-                            exact hT₁.symm.conv (.lamDF hD12 hB₁ (Defeq.snocConv hD12 hB₁) hb12 (Defeq.snocConv hD12 hb12))
+            cases hr₁ with | lam hρ₁ hd₁ hb₁ =>
+            cases hr₂ with | lam hρ₂ hd₂ hb₂ =>
+            cases hevd₁ : evalM kE ka ℓ fuel d₁ ρ₁ st2 with
+            | none => rw [hevd₁] at hconv; cases hconv
+            | some q1 =>
+              rw [hevd₁] at hconv; dsimp only at hconv
+              obtain ⟨vd₁, st3⟩ := q1
+              have hs3 := ih.eval_inv hs2 hevd₁
+              cases hevd₂ : evalM kE ka ℓ fuel d₂ ρ₂ st3 with
+              | none => rw [hevd₂] at hconv; cases hconv
+              | some q2 =>
+                rw [hevd₂] at hconv; dsimp only at hconv
+                obtain ⟨vd₂, st4⟩ := q2
+                have hs4 := ih.eval_inv hs3 hevd₂
+                cases hcd : convM kE ka ℓ fuel vctx vd₁ vd₂ st4 with
+                | mk domOk st5 =>
+                  rw [hcd] at hconv; dsimp only at hconv
+                  have hs5 := ih.conv_inv hs4 hcd
+                  cases domOk with
+                  | false => simp at hconv
+                  | true =>
+                    simp only [↓reduceIte] at hconv
+                    cases hevb₁ : evalM kE ka ℓ fuel b₁ (ρ₁.push (.neutral (.var vctx.size) [])) st5 with
+                    | none => rw [hevb₁] at hconv; cases hconv
+                    | some q3 =>
+                      rw [hevb₁] at hconv; dsimp only at hconv
+                      obtain ⟨vb₁, st6⟩ := q3
+                      have hs6 := ih.eval_inv hs5 hevb₁
+                      cases hevb₂ : evalM kE ka ℓ fuel b₂ (ρ₂.push (.neutral (.var vctx.size) [])) st6 with
+                      | none => rw [hevb₂] at hconv; cases hconv
+                      | some q4 =>
+                        rw [hevb₂] at hconv; dsimp only at hconv
+                        obtain ⟨vb₂, st7⟩ := q4
+                        have hs7 := ih.eval_inv hs6 hevb₂
+                        have ⟨B₁, hbody₁, hT₁⟩ := Defeq.lam_inv ht₁' hΓ
+                        have ⟨B₂, hbody₂, hT₂⟩ := Defeq.lam_inv ht₂' hΓ
+                        have ⟨_, hπ₁⟩ := hT₁.right
+                        have ⟨_, hπ₂⟩ := hT₂.right
+                        have ⟨⟨u₁, hD₁⟩, ⟨v₁, hB₁⟩⟩ := hπ₁.forallE_inv
+                        have ⟨⟨u₂, hD₂⟩, _⟩ := hπ₂.forallE_inv
+                        obtain ⟨rD₁, hrD₁, hdefD₁⟩ := ih.eval hs2 hΓ hd₁ hρ₁ hevd₁
+                        obtain ⟨rD₂, hrD₂, hdefD₂⟩ := ih.eval hs3 hΓ hd₂ hρ₂ hevd₂
+                        have heD₁ := hdefD₁ _ hD₁
+                        have heD₂ := hdefD₂ _ hD₂
+                        have hD12' := ih.conv hs4 hΓ hctx hrD₁ hrD₂ heD₁.right heD₂.right hcd
+                        have hD12 : E[Γ] ⊢ _ ≡ _ : .sort u₁ :=
+                          heD₁.trans (hD12'.trans (Defeq.retype hE hΓ heD₂.symm hD12'.right))
+                        have hΓ' : E[Γ.snoc _] ⊢ ok := hΓ.snoc ⟨u₁, hD₁⟩
+                        have hctx' : VCtxRep E (Γ.snoc _) (vctx.push vd₁) := hctx.push_conv hrD₁ (.ofDefEq heD₁)
+                        obtain ⟨rb₁, hrb₁, hdefb₁⟩ := ih.eval hs5 hΓ' hb₁ (EnvRep.push_fresh _ hρ₁) hevb₁
+                        obtain ⟨rb₂, hrb₂, hdefb₂⟩ := ih.eval hs6 hΓ' hb₂ (EnvRep.push_fresh _ hρ₂) hevb₂
+                        have heb₁ := hdefb₁ B₁ hbody₁
+                        have heb₂ := hdefb₂ B₂ (Defeq.snocConv hD12.symm hbody₂)
+                        have hcb' := ih.conv hs7 hΓ' hctx' hrb₁ hrb₂ heb₁.right heb₂.right hconv
+                        have hb12 : E[Γ.snoc _] ⊢ _ ≡ _ : B₁ :=
+                          heb₁.trans (hcb'.trans (Defeq.retype hE hΓ' heb₂.symm hcb'.right))
+                        exact hT₁.symm.conv (.lamDF hD12 hB₁ (Defeq.snocConv hD12 hB₁) hb12 (Defeq.snocConv hD12 hb12))
           | .lam d₁ ρ₁ b₁, .sort _ | .lam d₁ ρ₁ b₁, .pi _ _ _
           | .lam d₁ ρ₁ b₁, .lamType _ _ _ | .lam d₁ ρ₁ b₁, .neutral _ _ =>
             subst hw₁_c hw₂_c
             exact heta_left rfl hconv
           | .sort _, .lam _ _ _ | .pi _ _ _, .lam _ _ _ | .lamType _ _ _, .lam _ _ _ =>
             subst hw₁_c hw₂_c; dsimp only at hconv
-            cases hpi_c : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) _ _ st2 with
-            | mk piOk st3 =>
-              rw [hpi_c] at hconv; dsimp only at hconv
-              have hs3 := (convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) _ _).pres _ _ _ hs2 hpi_c
-              cases piOk with
-              | true => exact hpi hs2 hpi_c
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte, getDefInfo] at hconv
+            | mk rOk st3 =>
+              rw [hpi_c] at hconv
+              have hs3 := convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) _ _ rOk st2 st3 hs2 hpi_c
+              cases rOk with
+              | some bOk =>
+                cases bOk with
+                | true => exact hpi hs2 hpi_c
+                | false => cases hconv
+              | none =>
+                dsimp only at hconv
+                simp only [getDefInfo] at hconv
                 have h21 := ih.conv hs3 hΓ hctx hr₂ hr₁ ht₂' ht₁' hconv
                 exact Defeq.retype hE hΓ h21.symm ht₁'
           | .neutral h₁ sp₁, .lam d₂ ρ₂ b₂ =>
             subst hw₁_c hw₂_c; dsimp only at hconv
-            cases hpi_c : convProofIrrelM ℓ (inferValM kE ka ℓ fuel vctx)
+            cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.neutral h₁ sp₁) (.lam d₂ ρ₂ b₂) st2 with
-            | mk piOk st3 =>
-              rw [hpi_c] at hconv; dsimp only at hconv
-              have hs3 := (convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) _ _).pres _ _ _ hs2 hpi_c
-              cases piOk with
-              | true => exact hpi hs2 hpi_c
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at hconv
+            | mk rOk st3 =>
+              rw [hpi_c] at hconv
+              have hs3 := convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) _ _ rOk st2 st3 hs2 hpi_c
+              cases rOk with
+              | some bOk =>
+                cases bOk with
+                | true => exact hpi hs2 hpi_c
+                | false => cases hconv
+              | none =>
+                dsimp only at hconv
                 cases hdef₁_info : getDefInfo kE (.neutral h₁ sp₁) with
                 | some info₁ =>
                   rcases info₁ with ⟨pos₁, fls₁, val₁, ht₁_h, sp₁'⟩

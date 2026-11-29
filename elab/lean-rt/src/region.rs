@@ -92,6 +92,13 @@ fn map_file(path: &std::path::Path, f: &File, offset: usize, size: usize, finger
             return Err(std::io::Error::last_os_error().into());
         }
     }
+    // Importers read a region's objects scattered over it: readahead around each fault would read the rest of the
+    // file into the page cache with them.
+    if unsafe { libc::madvise(begin, size, libc::MADV_RANDOM) } != 0 {
+        let e = std::io::Error::last_os_error();
+        unsafe { libc::munmap(begin, size) };
+        return Err(e.into());
+    }
     let begin = begin as usize;
     let mut r = Region { base, begin, size, root: std::ptr::null_mut(), fingerprint };
     if begin == base && deps.iter().all(|d| d.begin == d.base) {

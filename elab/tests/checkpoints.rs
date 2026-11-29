@@ -366,6 +366,12 @@ fn frozen_info_trees_keep_their_contexts_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
 }
 
+/// A postponed term keeps its info hole for the tactics and variable uses recorded when it resumes.
+#[test]
+fn postponed_term_keeps_its_info_hole() {
+    check_project(&[("CompPoly", include_str!("fixtures/postponed_term_info_hole.lean"))]);
+}
+
 /// AutoTry runs with the metavariable context kept by a native unsolved-goals message.
 #[test]
 fn auto_try_message_goal() {
@@ -1493,6 +1499,13 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// The equation lemma of an alternative an earlier one overlaps keeps `simpH`'s local-context order of the overlap
+/// hypothesis: the equation `injection` splits off the first discriminant comes after the second discriminant's.
+#[test]
+fn overlap_hypotheses_in_context_order() {
+    check_project(&[("CompPoly", include_str!("fixtures/overlap_hypotheses_order.lean"))]);
+}
+
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {
@@ -1783,6 +1796,12 @@ fn dsimp_reduces_to_a_fixpoint_before_visiting() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_reduce_to_fixpoint.lean"))]);
 }
 
+/// `mod_cast` on an integer numeral's disequality records the extra module uses stock's does.
+#[test]
+fn norm_cast_int_numeral_ne_records_stock_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/norm_cast_int_numeral_ne.lean"))]);
+}
+
 /// A notation whose right-hand side has a choice node mentioning a variable in each alternative (`{x}`) gets its
 /// unexpander: the duplicate-antiquotation check visits a choice's first alternative only.
 #[test]
@@ -2058,6 +2077,12 @@ fn info_tree_variables_take_uniq_names() {
     check_project(&[("CompPoly", include_str!("fixtures/info_tree_uniq_names.lean"))]);
 }
 
+/// Match branch variables retain their link to generalized binders for info-tree linters.
+#[test]
+fn match_generalized_binder_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_generalized_binder_info.lean"))]);
+}
+
 /// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
 #[test]
 fn mk_iff_of_inductive_prop_traces() {
@@ -2082,6 +2107,12 @@ fn eval_let_rec() {
 #[test]
 fn let_rec_parameter_info() {
     check_project(&[("CompPoly", include_str!("fixtures/let_rec_parameter_info.lean"))]);
+}
+
+/// A delayed let value records the uses of its binders when it is elaborated after the body.
+#[test]
+fn let_delayed_binder_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/let_delayed_binder_info.lean"))]);
 }
 
 /// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only
@@ -2329,6 +2360,13 @@ fn extra_mod_uses_of_dsimp_on_a_recursor_at_a_literal() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dsimp_nat_rec.lean"))]);
 }
 
+/// A `public instance`'s named priority outside a `public section` is expanded under the declaration's own visibility
+/// (`mkDefView` under `isInferredPublic`), so the priority's macro is an exported use.
+#[test]
+fn extra_mod_uses_of_a_public_instance_priority() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_public_instance_priority.lean"))]);
+}
+
 /// A tactic elaborator over a quotation pattern records the `Init.Coe` use stock's expansion of its coercions does.
 #[test]
 fn extra_mod_uses_of_coercions_in_a_tactic() {
@@ -2483,4 +2521,9 @@ fn frontend_lakefiles_check_in_separate_environments() {
         assert!(output.status.success(), "{name}:\n{}\n{}", String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr));
     }
+}
+
+#[test]
+fn grind_set_config_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_set_config_records.lean"))]);
 }

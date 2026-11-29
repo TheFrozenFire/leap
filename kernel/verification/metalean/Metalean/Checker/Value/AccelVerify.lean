@@ -80,6 +80,32 @@ def checkKTypeEq (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat) (t₁ t₂ :
         | _ => false
     | _ => false
 
+/-- Check that two closed terms `e₁` and `e₂` are well-typed at universe arity `ℓ` with
+convertible types and convertible values, threading a shared `Store`. -/
+def checkKTermEqStore (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat)
+    (e₁ e₂ : KExpr) (st : Store) : Bool × Store :=
+  let ρ := VEnv.mk (FLevel.params ℓ) List.nil
+  match inferM kE ka ℓ fuel VCtx.empty e₁ ρ st with
+  | none => (false, st)
+  | some (t₁, st1) =>
+    match inferM kE ka ℓ fuel VCtx.empty e₂ ρ st1 with
+    | none => (false, st1)
+    | some (t₂, st2) =>
+      let (tyOk, st3) := convM kE ka ℓ fuel VCtx.empty t₁ t₂ st2
+      if !tyOk then (false, st3)
+      else
+        match evalM kE ka ℓ fuel e₁ ρ st3 with
+        | none => (false, st3)
+        | some (v₁, st4) =>
+          match evalM kE ka ℓ fuel e₂ ρ st4 with
+          | none => (false, st4)
+          | some (v₂, st5) => convM kE ka ℓ fuel VCtx.empty v₁ v₂ st5
+
+/-- Check that two closed terms `e₁` and `e₂` are well-typed at universe arity `ℓ` with
+convertible types and convertible values. -/
+def checkKTermEq (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat) (e₁ e₂ : KExpr) : Bool :=
+  (checkKTermEqStore fuel kE ka ℓ e₁ e₂ Store.empty).1
+
 /-- A closed equation schema `ctx ⊢ lhs ≡ rhs : ty` at universe arity `0`. -/
 structure KSchema where
   ctx : Array KExpr
@@ -295,6 +321,69 @@ theorem checkKTypeEq_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                     (TypeEq.ofDefEq h1Eq).trans ((TypeEq.ofDefEq hconv).trans (.ofDefEq h2Eq.symm))⟩
             | _ => cases h
       | _ => cases h
+
+theorem checkKTermEqStore_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
+    {e₁ e₂ : KExpr} {st st' : Store}
+    (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hs : StoreInv E ℓ st)
+    (h : checkKTermEqStore fuel kE ka ℓ e₁ e₂ st = (true, st')) :
+    StoreInv E ℓ st' ∧
+    ∃ (e₁' e₂' ty' : Expr ζ ℓ 0),
+      KExpr.Denotes E ℓ 0 e₁ e₁' ∧ KExpr.Denotes E ℓ 0 e₂ e₂' ∧
+      E[.nil] ⊢ e₁' : ty' ∧ E[.nil] ⊢ e₂' : ty' ∧ E[.nil] ⊢ e₁' ≡ e₂' : ty' := by
+  unfold checkKTermEqStore at h; dsimp +zetaHave only at h
+  cases hinf1 : inferM kE ka ℓ fuel VCtx.empty e₁ (VEnv.mk (FLevel.params ℓ) List.nil) st with
+  | none => rw [hinf1] at h; cases h
+  | some p1 =>
+    rcases p1 with ⟨t1V, st1⟩; rw [hinf1] at h; dsimp only at h
+    cases hinf2 : inferM kE ka ℓ fuel VCtx.empty e₂ (VEnv.mk (FLevel.params ℓ) List.nil) st1 with
+    | none => rw [hinf2] at h; cases h
+    | some p2 =>
+      rcases p2 with ⟨t2V, st2⟩; rw [hinf2] at h; dsimp only at h
+      cases htc : convM kE ka ℓ fuel VCtx.empty t1V t2V st2 with
+      | mk tyOk st3 =>
+        rw [htc] at h; dsimp only at h
+        cases tyOk with
+        | false => simp at h
+        | true =>
+          simp only [Bool.not_true, Bool.false_eq_true, ↓reduceIte] at h
+          cases hev1 : evalM kE ka ℓ fuel e₁ (VEnv.mk (FLevel.params ℓ) List.nil) st3 with
+          | none => rw [hev1] at h; cases h
+          | some p3 =>
+            rcases p3 with ⟨v1, st4⟩; rw [hev1] at h; dsimp only at h
+            cases hev2 : evalM kE ka ℓ fuel e₂ (VEnv.mk (FLevel.params ℓ) List.nil) st4 with
+            | none => rw [hev2] at h; cases h
+            | some p4 =>
+              rcases p4 with ⟨v2, st5⟩; rw [hev2] at h; dsimp only at h
+              obtain ⟨hs1, e₁', T₁, hde₁, ht1Rep, he₁Ty⟩ :=
+                inferM_closed_sound hE hkE hka hs hinf1
+              obtain ⟨hs2, e₂', T₂, hde₂, ht2Rep, he₂Ty⟩ :=
+                inferM_closed_sound hE hkE hka hs1 hinf2
+              obtain ⟨u₁, hT1Sort⟩ := he₁Ty.regular
+              obtain ⟨u₂, hT2Sort⟩ := he₂Ty.regular
+              have ⟨hs3, htyConv⟩ := convM_sound hE hkE hka hs2 htc
+              have hT12 : E[.nil] ⊢ T₁ ≡ T₂ typ :=
+                TypeEq.ofDefEq (htyConv rfl .nil vctxRep_empty_nil ht1Rep ht2Rep hT1Sort hT2Sort)
+              have he₂Ty' : E[.nil] ⊢ e₂' : T₁ := hT12.symm.conv he₂Ty
+              obtain ⟨hs4, r1, hr1Rep, hdef1⟩ :=
+                evalM_sound hE hkE hka hs3 .nil hde₁ envRep_empty_nil hev1
+              rw [expr_instL_param_subst_id'] at hdef1
+              have h1Eq := hdef1 _ he₁Ty
+              obtain ⟨hs5, r2, hr2Rep, hdef2⟩ :=
+                evalM_sound hE hkE hka hs4 .nil hde₂ envRep_empty_nil hev2
+              rw [expr_instL_param_subst_id'] at hdef2
+              have h2Eq := hdef2 _ he₂Ty'
+              have ⟨hs6, hvConvFn⟩ := convM_sound hE hkE hka hs5 h
+              have hvConv := hvConvFn rfl .nil vctxRep_empty_nil hr1Rep hr2Rep h1Eq.right h2Eq.right
+              exact ⟨hs6, e₁', e₂', T₁, hde₁, hde₂, he₁Ty, he₂Ty',
+                h1Eq.trans (hvConv.trans h2Eq.symm)⟩
+
+theorem checkKTermEq_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
+    {e₁ e₂ : KExpr} (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
+    (h : checkKTermEq fuel kE ka ℓ e₁ e₂ = true) :
+    ∃ (e₁' e₂' ty' : Expr ζ ℓ 0),
+      KExpr.Denotes E ℓ 0 e₁ e₁' ∧ KExpr.Denotes E ℓ 0 e₂ e₂' ∧
+      E[.nil] ⊢ e₁' : ty' ∧ E[.nil] ⊢ e₂' : ty' ∧ E[.nil] ⊢ e₁' ≡ e₂' : ty' :=
+  (checkKTermEqStore_sound hE hkE hka (StoreInv.empty E ℓ) (Prod.ext h rfl)).2
 
 theorem checkKSchema_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {fuel : Nat}
     {s : KSchema} (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)

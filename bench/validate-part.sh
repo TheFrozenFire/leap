@@ -61,11 +61,11 @@ declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/Com
 # build the span models, whatever the VM's size). The build runs in a
 # cgroup of its own (a scope of the user's systemd), from cold caches (dropped just before: the part is its VM's only
 # job), and DIR/memory.json gets the peak of the anonymous memory charged to it, the build's processes together, as
-# peakCgroup, and the peak of that anonymous memory plus the page cache charged to it (every file page the build read or
-# wrote) as peakMemory, with its two parts then (peakMemoryAnon, peakMemoryFile), each with when the build reached it
-# (peakCgroupMillis, peakMemoryMillis; bench/cgroup-anon-peak.py): unlike the build's own samples of its process tree,
-# which charge each forked process the anonymous pages it shares with the zygote, these count each page once and miss no
-# short peak of a child.
+# peakCgroup, and the peak of that anonymous memory plus the page cache the build read (every file page it fetched,
+# readahead included, not the pages it wrote) as peakMemory, with its two parts then (peakMemoryAnon, peakMemoryFile),
+# each with when the build reached it (peakCgroupMillis, peakMemoryMillis; bench/cgroup-anon-peak.py): unlike the
+# build's own samples of its process tree, which charge each forked process the anonymous pages it shares with the
+# zygote, these count each page once and miss no short peak of a child.
 # The projects' dependency sets are built over our own Lean core: a file build runs on the complete artifact toolchain set
 # of this checkout's LeapMeta (deps/leap/DIR, LEAP_TOOLCHAIN), which carries that core, with BIN's native library for it.
 # The checkout is the source tree elab/lean-meta is in: the performance parts' tree holds only binaries and a link to it.

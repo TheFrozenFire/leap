@@ -456,7 +456,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         cx.out = lane_out.clone();
         cx.e.m.st.ex.back_persisted_terms(&lane_out).expect("back the lane's persisted terms");
         recovery = Recovery::start();
-        memory = Some(super::memory::Tracker::start(&lane_out, true));
+        memory = Some(super::memory::Tracker::start_after_fork(&lane_out));
         // The zygote's kernel worker stays the zygote's: the lane takes the one it forked for this process.
         if let Some(zygote_kernel) = cx.e.m.kernel.take() {
             std::mem::forget(zygote_kernel);
