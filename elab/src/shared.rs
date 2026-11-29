@@ -18,6 +18,17 @@ impl<T> Shared<T> {
     /// Whether `a` and `b` are the same value, not copies: no change made through either since one was cloned from
     /// the other.
     pub fn ptr_eq(a: &Self, b: &Self) -> bool { Rc::ptr_eq(&a.0, &b.0) }
+    /// The identity of this value, which does not keep it: a change made through the value's only owner makes it
+    /// another value, as a clone does.
+    pub fn identity(this: &Self) -> Identity<T> { Identity(Rc::downgrade(&this.0)) }
+}
+
+/// A value's identity ([`Shared::identity`]): its allocation stays reserved, so no other value takes its address.
+pub struct Identity<T>(std::rc::Weak<T>);
+
+impl<T> Identity<T> {
+    /// Whether `value` is the value this identifies.
+    pub fn is(&self, value: &Shared<T>) -> bool { std::ptr::eq(self.0.as_ptr(), Rc::as_ptr(&value.0)) }
 }
 impl<T> Deref for Shared<T> {
     type Target = T;
@@ -275,6 +286,23 @@ mod tests {
         assert_eq!(bincode::serialize(&current).unwrap(), bincode::serialize(&vec![1u32, 2, 3, 11]).unwrap());
         assert_eq!(saved.len(), 4098);
         assert_eq!(saved[4097], 4097);
+    }
+
+    /// An identity does not own its value: the owner changes it without a copy, and the changed value is another.
+    #[test]
+    fn identity_does_not_keep_the_value() {
+        let mut elements = Vec::with_capacity(4);
+        elements.extend([1, 2]);
+        let mut value: Shared<Vec<u32>> = elements.into();
+        let identity = Shared::identity(&value);
+        assert!(identity.is(&value));
+        let buffer = value.as_ptr();
+        value.push(3);
+        assert_eq!(value.as_ptr(), buffer, "no copy of the vector's elements");
+        assert!(!identity.is(&value));
+        let copy = value.clone();
+        let identity = Shared::identity(&copy);
+        assert!(identity.is(&value));
     }
 }
 
