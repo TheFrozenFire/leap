@@ -1877,6 +1877,9 @@ impl Input {
         }
         Ok(())
     }
+    /// Settle the pending batch: `Ok` only when its workers checked and accepted every job. The input stands failed
+    /// while the batch is settled, so that an unwind out of it leaves the input failed, and a returned verdict restores
+    /// the state from before; a returned `Err` does not itself fail the input, the caller's `transaction_result` does.
     fn finish(&mut self) -> Result<()> {
         // The batch is taken before anything can unwind out of here; until a verdict is returned the input stands
         // failed, so that an unwind leaves it failed.
@@ -2588,8 +2591,12 @@ fn check_job(
 ) -> (Terms, Store, Result<()>) {
     #[cfg(test)]
     tests::panic_probe(env, job);
+    #[cfg(test)]
+    let before = store.generation();
     // A store's values may depend on how spellings resolve, so it serves the jobs of one context generation.
     let store = store.for_context(job.context.generation);
+    #[cfg(test)]
+    tests::store_probe(env, job, before, &store);
     crate::synthetic::with_context(&job.context, || check_validated(t, env, store, job))
 }
 
@@ -2771,6 +2778,23 @@ mod tests {
 
     /// How often each declaration was checked, by name.
     static CHECKS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    /// The stores checks got, by declaration name: the generation of the store handed in, and the native
+    /// authorisations of the store the check ran with.
+    static STORES: std::sync::Mutex<Vec<(String, Option<u64>, usize)>> = std::sync::Mutex::new(Vec::new());
+
+    pub(super) fn store_probe(env: &Environment, job: &Job, before: Option<u64>, store: &Store) {
+        STORES.lock().unwrap().push((env.names[job.decl.name as usize].to_string(), before, store.authorizations()));
+    }
+
+    /// The generation of the store `name`'s one check was handed, and the authorisations it ran with.
+    fn store_of(name: &str) -> (Option<u64>, usize) {
+        let stores = STORES.lock().unwrap();
+        let mut of = stores.iter().filter(|(n, _, _)| n == name);
+        let &(_, before, authorizations) = of.next().unwrap();
+        assert!(of.next().is_none(), "{name} checked twice");
+        (before, authorizations)
+    }
 
     fn checks_of(name: &str) -> usize {
         CHECKS.lock().unwrap().iter().filter(|n| *n == name).count()
@@ -3104,6 +3128,86 @@ mod tests {
         input.t.node(Node::Pi(arrow, arrow));
         let error = input.flush().unwrap_err().to_string();
         assert!(error.contains("cov2_wrong"), "{error}");
+    }
+
+    /// A reordered batch over context generations serves each check a store of its job's generation, in the worker
+    /// and in the cold re-check. The worker walks `gens_x`, a theorem whose check records a native authorisation, to
+    /// `gens_a_last` in its generation, crosses into the next at `gens_b0` (after `eagerReduce`) and the one after at
+    /// `gens_y` (after `Char`), which records an authorisation too, and returns that store. The re-check of a later
+    /// batch, which `settle_batch` hands the last store a worker returned, checks `gens_d0` (after `String`) with it.
+    #[test]
+    fn a_batch_over_context_generations_serves_each_check_its_generations_store() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        let names = |s: &str| input.env.name_map[s];
+        let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
+        let one = input.t.succ(0);
+        let natt = input.t.constant(nat, &[]);
+        let [big, halved, two] = [num_bigint::BigUint::from(1u32) << 70usize, num_bigint::BigUint::from(1u32) << 69usize, 2u32.into()]
+            .map(|k| input.t.node(Node::Nat(std::sync::Arc::new(k))));
+        let divf = input.t.constant(div, &[]);
+        let quotient = input.t.apps(divf, &[big, two]);
+        let eqf = input.t.constant(eq, &[one]);
+        let division = input.t.apps(eqf, &[natt, quotient, halved]);
+        let reflf = input.t.constant(refl, &[one]);
+        let by_refl = input.t.apps(reflf, &[natt, halved]);
+        let theorem = |input: &mut Input, name: &str| {
+            let name = input.env.name(name);
+            input.declare(Declaration::Theorem { signature: Signature { name, params: vec![], ty: division }, value: by_refl }).unwrap();
+        };
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let identity = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let define = |input: &mut Input, name: &str, ty, value| {
+            let name = input.env.name(name);
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+            name
+        };
+        let generation = |input: &Input, name: &str| queued(input, input.env.name_map[name]).context.generation;
+        theorem(&mut input, "gens_x");
+        define(&mut input, "gens_a_last", arrow, identity);
+        axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
+        define(&mut input, "gens_b0", arrow, identity);
+        axiom_named(&mut input, "Char", prop);
+        theorem(&mut input, "gens_y");
+        for i in input.jobs.len()..REORDER_MIN_JOBS {
+            define(&mut input, &format!("gens_c{i}"), arrow, identity);
+        }
+        let (a, b, c) = (generation(&input, "gens_x"), generation(&input, "gens_b0"), generation(&input, "gens_y"));
+        assert!(a < b && b < c && generation(&input, "Char") == b);
+        input.flush().unwrap();
+        let (before, kept) = store_of("gens_a_last");
+        assert!(before == Some(a) && kept > 0, "{before:?} {kept}");
+        assert_eq!(store_of("gens_b0"), (Some(a), 0));
+        assert_eq!(store_of("gens_y").0, Some(b));
+        let returned = input.stores.last().unwrap();
+        assert!(returned.generation() == Some(c) && returned.authorizations() > 0);
+        // A later batch, failing at `gens_late`, whose re-check gets that store.
+        axiom_named(&mut input, "String", prop);
+        let d0 = define(&mut input, "gens_d0", arrow, identity);
+        let uses_d0 = input.t.constant(d0, &[]);
+        define(&mut input, "gens_late", prop, uses_d0);
+        let d = generation(&input, "gens_d0");
+        assert!(d > c);
+        input.t.freeze();
+        let jobs = std::mem::take(&mut input.jobs);
+        let batch = PendingBatch {
+            order: std::sync::Arc::new((0..jobs.len()).collect()),
+            jobs: std::sync::Arc::new(jobs),
+            env: std::sync::Arc::new(input.env.snapshot_for_checking()),
+            reordered: true,
+            progress: false,
+            store_budget: STORE_BYTES,
+        };
+        let seen = vec![false; batch.jobs.len()];
+        let error = input.recheck(&batch, &seen, batch.jobs.len()).unwrap().to_string();
+        assert!(error.contains("gens_late"), "{error}");
+        assert_eq!(store_of("gens_d0"), (Some(c), 0));
     }
 
     /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
