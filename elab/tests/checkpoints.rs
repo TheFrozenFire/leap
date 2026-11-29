@@ -1547,6 +1547,19 @@ fn imported_module_data_is_the_modules_own() {
     assert!(messages.contains("toPerm listed: true true"), "{messages}");
 }
 
+/// Lean code that imports a build module the current module does not see (`importModules`) reads that module's
+/// constants off its `ModuleData`: they are the module's whoever reads them, as for an artifact module.
+#[test]
+fn build_module_data_is_the_modules_own() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/build_module_data_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/build_module_data_middle.lean")),
+        ("CompPoly", include_str!("fixtures/build_module_data_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("listed: true true"), "{messages}");
+}
+
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {
