@@ -1504,11 +1504,7 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
         let i = lean_name(&mut rt.host, i);
         import_obj(i, all, public, meta)
     }).collect();
-    let mut names = Vec::new();
-    for n in rt.elab().m.module_constants(m, private) {
-        let has = if private { has_constant_info::<C, true>(&mut rt.host, n) } else { has_constant_info::<C, false>(&mut rt.host, n) };
-        if has { names.push(lean_name(&mut rt.host, n)); }
-    }
+    let names = part_constant_names(rt, m, private)?;
     let text = rt.elab().m.st_ref().names.display(m);
     let mut entries = Vec::new();
     if let Some(parts) = rt.host.exts.module_names.ids.get(text.as_str()).and_then(|id| rt.host.exts.module_entries.get(id)) {
@@ -1522,7 +1518,7 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     let arr = lean_rt::prims::array::mk_array;
     // `ModuleData`: imports, constNames, constants (made on first projection), extraConstNames, entries; isModule.
     // The view owns the root for the rest of the process, as the cache owns the external object.
-    let root = mk(0, &[arr(&imports), arr(&names), arr(&[]), arr(&[]), arr(&entries)], 1);
+    let root = mk(0, &[arr(&imports), names, arr(&[]), arr(&[]), arr(&entries)], 1);
     unsafe { *ctor_scalar(root, 5, 0) = is_module as u8 };
     let d = State(module_data_external(rt, ModuleDataSource::Build(m), private, root));
     rt.host.exts.build_data.insert((m.0, private), d.clone());
@@ -1716,15 +1712,6 @@ fn definition_safety(c: &crate::env::Const) -> u8 {
 /// module's constants is its own (its bindings), not the engine's for the native work running (`Meta::branch_view`).
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     constant_info_in::<C, false>(h, n)
-}
-
-/// Whether [`constant_info_in`] has a `ConstantInfo` for `n`, without making it.
-fn has_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> bool {
-    let viewing = h.elab_held().m.suspend_branch_view();
-    let m = &h.elab_held().m;
-    let has = if KERNEL { m.find_kernel(n) } else { m.find(n) }.is_some();
-    h.elab_held().m.resume_branch_view(viewing);
-    has
 }
 
 fn constant_info_in<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> Option<O> {
@@ -3761,15 +3748,9 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R
         ModuleDataSource::Build(_) => {
             let field = match i {
                 lean_rt::region::module_data::CONSTANTS => {
+                    let ModuleDataSource::Build(m) = source else { unreachable!("a build module's view") };
                     let names = unsafe { ctor_get(root, lean_rt::region::module_data::CONST_NAMES) };
-                    let objects: Vec<O> = (0..unsafe { array_size(names) }).map(|k| {
-                        let n = native_name(&mut rt.host, unsafe { array_get(names, k) });
-                        let info = if private { constant_info_in::<C, true>(&mut rt.host, n) } else { constant_info(&mut rt.host, n) };
-                        let c = info.expect("a build module's constant, found when its ModuleData was made");
-                        inc(c);
-                        c
-                    }).collect();
-                    arr(&objects)
+                    part_constant_infos(rt, m, private, names)
                 }
                 lean_rt::region::module_data::IMPORTS | lean_rt::region::module_data::CONST_NAMES
                 | lean_rt::region::module_data::EXTRA_CONST_NAMES | lean_rt::region::module_data::ENTRIES => unsafe { ctor_get(root, i) },
@@ -3784,18 +3765,13 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R
     let field = match i {
         lean_rt::region::module_data::IMPORTS | lean_rt::region::module_data::ENTRIES => unsafe { ctor_get(root, i) },
         lean_rt::region::module_data::CONST_NAMES => {
-            let names: Vec<O> = module_data_constants(rt, image, private).iter().map(|c| lean_name(&mut rt.host, c.name)).collect();
-            let f = rt.find_str("Leap.moduleDataOrder").expect("Leap.moduleDataOrder");
-            rt.call(f, &[arr(&names) as u64, private as u64])? as O
+            let module = image_module(rt, image);
+            part_constant_names(rt, module, private)?
         }
         lean_rt::region::module_data::CONSTANTS => {
             let names = module_data_field(rt, o, lean_rt::region::module_data::CONST_NAMES)?;
-            let constants: FxHashMap<Name, Const> = module_data_constants(rt, image, private).into_iter().map(|c| (c.name, c)).collect();
-            let objects: Vec<O> = (0..unsafe { array_size(names) }).map(|k| {
-                let n = native_name(&mut rt.host, unsafe { array_get(names, k) });
-                encode_constant_info(&mut rt.host, &constants[&n])
-            }).collect();
-            arr(&objects)
+            let module = image_module(rt, image);
+            part_constant_infos(rt, module, private, names)
         }
         lean_rt::region::module_data::EXTRA_CONST_NAMES => {
             let extra = image_extra_names(rt, image);
@@ -3811,10 +3787,27 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R
 }
 
 /// Artifact image `image`'s module's constants as its part of level `private` holds them.
-fn module_data_constants<C: Core>(rt: &mut Rt<H<C>>, image: usize, private: bool) -> Vec<Const> {
+fn image_module<C: Core>(rt: &mut Rt<H<C>>, image: usize) -> Name {
     let text = lean_rt::name::name_string(rt.host.im.modules()[image].name);
-    let module = crate::meta::discr::parse_name(&mut rt.elab().m.st().names, &text);
-    rt.elab().m.module_part_constants(module, private)
+    crate::meta::discr::parse_name(&mut rt.elab().m.st().names, &text)
+}
+
+/// `ModuleData.constNames` of module `m`'s part of level `private`: its constants as the part holds them, whoever
+/// reads it ([`Core::module_part_constants`]), in `mkModuleData`'s order (`Leap.moduleDataOrder`). Owned.
+fn part_constant_names<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<O> {
+    let names: Vec<O> = rt.elab().m.module_part_constants(m, private).iter().map(|c| lean_name(&mut rt.host, c.name)).collect();
+    let f = rt.find_str("Leap.moduleDataOrder").expect("Leap.moduleDataOrder");
+    Ok(rt.call(f, &[lean_rt::prims::array::mk_array(&names) as u64, private as u64])? as O)
+}
+
+/// `ModuleData.constants` of module `m`'s part of level `private`, in the order of its names `names` (borrowed). Owned.
+fn part_constant_infos<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool, names: O) -> O {
+    let constants: FxHashMap<Name, Const> = rt.elab().m.module_part_constants(m, private).into_iter().map(|c| (c.name, c)).collect();
+    let objects: Vec<O> = (0..unsafe { array_size(names) }).map(|k| {
+        let n = native_name(&mut rt.host, unsafe { array_get(names, k) });
+        encode_constant_info(&mut rt.host, &constants[&n])
+    }).collect();
+    lean_rt::prims::array::mk_array(&objects)
 }
 
 /// `ModuleData.isModule` of the `ModuleData` external `o` (borrowed; [`artifact_module_data`]): its part's.
