@@ -74,8 +74,13 @@ impl Info {
                 self.apply(a);
             }
         }
-        let visible: Vec<bool> = self.instances.iter().map(|e| sees(e.module, names.is_private(e.name))).collect();
-        self.build_instance_trie(&visible);
+        self.set_instance_view(names, &sees);
+        self.scoped_instances.clear();
+        for index in 0..self.instances.len() {
+            if self.instance_visible(index as u32) {
+                self.register_instance_in_view(index as u32);
+            }
+        }
     }
     /// Take up an entry a module added into the maps a declaration seeing it consults.
     pub(super) fn apply(&mut self, a: Added) {
@@ -116,16 +121,6 @@ impl Info {
             }
             Added::Eqns(n, thms) => {
                 self.eqns.insert(n, thms);
-            }
-        }
-    }
-    /// Index the global entries and keep the namespace registration lists for later activation.
-    fn build_instance_trie(&mut self, visible: &[bool]) {
-        self.inst_trie = crate::meta::discr::Trie::new();
-        self.scoped_instances.clear();
-        for (index, &visible) in visible.iter().enumerate() {
-            if visible {
-                self.register_instance_in_view(index as u32);
             }
         }
     }
@@ -307,6 +302,7 @@ impl Info {
                     synth_order: std::rc::Rc::new(synth_order.clone()), scope: *scope, module,
                 };
                 let keys = keys(names, &mut self.big_lits, ks);
+                if e.scope.is_none() { self.inst_trie.insert(&keys, self.instances.len() as u32); }
                 self.instances.push(e);
                 self.inst_keys.push(keys);
             }
@@ -781,6 +777,8 @@ impl Clone for Info {
             namespace_indexed: self.namespace_indexed,
             source_order: self.source_order.clone(),
             inst_trie: self.inst_trie.clone(),
+            inst_view: self.inst_view.clone(),
+            inst_private: self.inst_private.clone(),
             scoped_instances: self.scoped_instances.clone(),
             default_instances: self.default_instances.clone(),
             classes: self.classes.clone(),
