@@ -662,13 +662,9 @@ impl Input {
                     names.insert(Arc::clone(text), n);
                 }
             }
-            let (fixed, all) = self.context.resolves_as(&names);
-            if self.context_reset || !fixed {
+            if self.context_reset || !self.context.resolves_as(&names) {
                 self.generations += 1;
-                self.context = Arc::new(crate::synthetic::Context::new(self.generations, 0, names));
-            } else if !all {
-                let epoch = self.context.native_epoch + 1;
-                self.context = Arc::new(crate::synthetic::Context::new(self.generations, epoch, names));
+                self.context = Arc::new(crate::synthetic::Context::new(self.generations, names));
             }
             self.context_source = source;
             self.context_reset = false;

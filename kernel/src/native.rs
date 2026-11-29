@@ -364,12 +364,13 @@ fn reference(i: usize) -> &'static Reference {
     LOADED[i].get_or_init(|| Reference::load(REFERENCES[i]))
 }
 
-/// The display names of the pinned packages' declarations, which matching resolves by spelling
-/// (`synthetic::spellings`).
+/// The display names matching resolves by spelling (`synthetic::spellings`): the members of the pinned packages'
+/// declaration groups of several members, which `matches` looks up when a term reaches another member of their
+/// group. Every other declaration matching visits it reaches through a term.
 pub(crate) fn reference_spellings() -> impl Iterator<Item = std::sync::Arc<str>> {
     (0..REFERENCES.len()).flat_map(|i| {
         let reference = reference(i);
-        reference.declarations.keys().map(|&n| reference.input.env.names[n as usize].clone())
+        reference.group.iter().filter(|(_, group)| group.len() > 1).map(|(&n, _)| reference.input.env.names[n as usize].clone())
     })
 }
 
