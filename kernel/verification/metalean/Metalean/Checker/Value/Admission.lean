@@ -11,7 +11,7 @@ public import Metalean.Checker.Value.Raw
 # Declarative Specification of Declaration Admission (`ideas/inductive-admission.md`)
 
 States the source-level admission specification directly on submitted `Export.Decl` terms,
-one clause per step of `ideas/inductive-admission.md` §§1–9:
+one clause per step of `ideas/inductive-admission.md` §§1–13:
 
 - Step 1 (`AdmitStep1Decl`, `AdmitStep1Ind`): names, safety, `_nested` table invariant,
   generated-rule omission closure, and permanent reservation of omitted recursor names.
@@ -34,9 +34,20 @@ one clause per step of `ideas/inductive-admission.md` §§1–9:
   unsupported-fragment guards (`has_own_prefix` and `group_order` acyclicity).
 - Step 8 (`AdmitStep8Universes`): common semantic result level across primary formers and
   all auxiliary views, global field-sort disjunction `L ≡ 0 ∨ b ≤ L` in `E_Ftemp`, and
-  expanded-block elimination / `isK` flags.
+  supplied-recursor agreement with `kI.largeElim`/`kI.isK`.
 - Step 9 (`AdmitStep9Metadata`): `isRec`/`isReflexive` agreement before WHNF and every
   primary family, constructor, and supplied recursor metadata field and rule summary.
+- Step 10 (`AdmitStep10RecursorGen`): canonical recursor-package generation and capture-avoiding
+  restoration free of `_nested`, checking every restored recursor type in `E_C` and every
+  generated rule RHS against its symbolic redex in `E_R0` (opaque recursors, zero new ι rules),
+  and exact structural `eqProjExpr` agreement of supplied recursor types and ordered rule RHSs.
+- Step 11 (`instExportLevel_eval`): exact structural `Export.Level` tree equality and semantic
+  valuation soundness of simultaneous level specialization `instExportLevel`.
+- Step 12 (`AdmitStep12Quotient`): sequential quotient-package admission (`Eq` → `Quot` →
+  `Quot.mk` → `{Quot.lift, Quot.ind}`), structural `Eq`/`Eq.refl` source verification alongside
+  `KEq.isEq`, canonical `eqProjExpr` signatures, and sort/term typing in `E`.
+- Step 13 (`AdmitStep13ReservedBuiltins`): unconditional enforcement of the single-source
+  23-name `reservedBuiltinManifest` across all declaration kinds.
 
 The staged axiom worlds `E_F`, `E_Ftemp`, and `E_C` express agreement with the source-level
 proposing analysis (matching stock Lean and `leap-kernel`). Kernel soundness of the installed
@@ -96,7 +107,7 @@ def AdmitStep1Decl (table : Std.HashMap Name KBinding) : Export.Decl → Prop
     c.name = expectedQuotName kind ∧
     c.levelParams.Nodup ∧
     table.get? c.name = none
-  | .«inductive» _ _ _ => TableNoNested table
+  | .«inductive» _ _ _ => False
 
 /-- Step 1 specification for an inductive block (`ideas/inductive-admission.md` §1):
 - `TableNoNested table` and `TableNoNested table'`;
@@ -296,13 +307,67 @@ def AdmitStep4CtorShape (st st' : RawState) (kI : KInductive)
 
 /-! ### Step 5: Positivity & field exchange in `F_temp` (`ideas/inductive-admission.md` §5) -/
 
-/-- Per-field semantic classification witness in the family-only axiom world `E_Ftemp` (`§5`):
-- `.ordinaryFast`: syntactically active-free and independent of earlier recursive fields before WHNF;
-- `.ordinaryWhnf kClean`: active-free and independent `kClean` certified type-equal to the written
-  field domain in `E_Ftemp[Γ]`;
-- `.recursive xs target qIdxs`: strictly positive recursive field `Π xs, target.{ps} P qIdxs` with
-  active-free, rec-independent binder domains `xs` and target indices `qIdxs`, certified type-equal
-  to the written field domain in `E_Ftemp[Γ]`. -/
+/-- Pure source-level Step 5 positivity trace (`ideas/inductive-admission.md` §5):
+records every `exposeHead` (β/ζ/δ) contraction, every `clean(dom)` check on exposed `Π` domains
+BEFORE annotation stripping, and every `clean(i_j)` check on exposed active-head indices as they
+stand, with no evaluation/readback anywhere on the classification path. -/
+inductive Step5ClassifyTrace (defBodies : Std.HashMap Name (List Name × Export.Expr))
+    (table : Std.HashMap Name KBinding) (kg : KGadgets)
+    (lps sortNames : List Name) (nparams leanPos : Nat)
+    (primNindices auxNindices : Array Nat) (earlierRec : List Nat) :
+    Array Export.Expr → Export.Expr → SourceFieldClass → Prop where
+  /-- Rule 1: clean residual `e` → ordinary with domain `Π Δ, e`. -/
+  | clean {Δ : Array Export.Expr} {e : Export.Expr} :
+      hasOccActive sortNames e = false →
+      independentRec leanPos earlierRec Δ.size e = true →
+      Step5ClassifyTrace defBodies table kg lps sortNames nparams leanPos primNindices auxNindices earlierRec
+        Δ e (.ordinary (Δ.foldr .forallE e))
+  /-- Rule 2: unclean `e` contracts via source `exposeHead` (β, ζ, or δ) to `e'`. -/
+  | expose {Δ : Array Export.Expr} {e e' : Export.Expr} {res : SourceFieldClass} :
+      (hasOccActive sortNames e = true ∨ independentRec leanPos earlierRec Δ.size e = false) →
+      exposeHead defBodies lps e = some e' →
+      Step5ClassifyTrace defBodies table kg lps sortNames nparams leanPos primNindices auxNindices earlierRec
+        Δ e' res →
+      Step5ClassifyTrace defBodies table kg lps sortNames nparams leanPos primNindices auxNindices earlierRec
+        Δ e res
+  /-- Rule 3: unclean `e = Π x : dom, body` with `exposeHead = none` and `clean(dom)` BEFORE
+  annotation stripping; push `unannotated(dom)` to `Δ` and continue on `body`. -/
+  | pi {Δ : Array Export.Expr} {dom body : Export.Expr} {res : SourceFieldClass} :
+      (hasOccActive sortNames (.forallE dom body) = true ∨
+        independentRec leanPos earlierRec Δ.size (.forallE dom body) = false) →
+      exposeHead defBodies lps (.forallE dom body) = none →
+      hasOccActive sortNames dom = false →
+      independentRec leanPos earlierRec Δ.size dom = true →
+      Step5ClassifyTrace defBodies table kg lps sortNames nparams leanPos primNindices auxNindices earlierRec
+        (Δ.push (unannotatedExport { RawState.initial 0 with table } kg dom)) body res →
+      Step5ClassifyTrace defBodies table kg lps sortNames nparams leanPos primNindices auxNindices earlierRec
+        Δ (.forallE dom body) res
+  /-- Rule 4: unclean saturated active head `H.{ps} P_0..P_{np-1} i_1..i_r` with `exposeHead = none`,
+  positional block levels, literal shared locals in order, and `clean(i_j)` on each index as it stands. -/
+  | recHead {Δ : Array Export.Expr} {e : Export.Expr} {hd : Export.Expr} {args : List Export.Expr}
+      {nm : Name} {target : Sum Nat Nat} {expectedNi : Nat} :
+      (hasOccActive sortNames e = true ∨ independentRec leanPos earlierRec Δ.size e = false) →
+      exposeHead defBodies lps e = none →
+      spineOfExport e = (hd, args) →
+      hd = .const nm (lps.map Export.Level.param) →
+      (match target with
+       | .inl rel => sortNames.idxOf? nm = some rel ∧ primNindices[rel]? = some expectedNi
+       | .inr a => parseAuxPlaceholder? nm = some a ∧ auxNindices[a]? = some expectedNi) →
+      args.length = nparams + expectedNi →
+      paramArgsMatch nparams (leanPos + Δ.size) args = true →
+      (∀ ix ∈ args.drop nparams,
+        hasOccActive sortNames ix = false ∧ independentRec leanPos earlierRec Δ.size ix = true) →
+      Step5ClassifyTrace defBodies table kg lps sortNames nparams leanPos primNindices auxNindices earlierRec
+        Δ e (.recursive Δ target (args.drop nparams).toArray)
+
+/-- Per-field classification witness in the family-only axiom world `E_Ftemp` (`§5`):
+- `.ordinaryFast`: syntactically active-free and independent of earlier recursive fields before head exposure;
+- `.ordinaryWhnf kClean`: witnessed by a source `Step5ClassifyTrace` (β/ζ/δ only, no readback) to an
+  ordinary presentation `eClean`, whose translation `kClean` is active-free, rec-independent, and
+  certified type-equal to the written field domain in `E_Ftemp[Γ]`;
+- `.recursive xs target qIdxs`: witnessed by a source `Step5ClassifyTrace` (β/ζ/δ only, no readback)
+  to `Π xsExp, target.{ps} P idxsExp`, whose translations `(xs, qIdxs)` are active-free, rec-independent,
+  and certified type-equal to the written field domain in `E_Ftemp[Γ]`. -/
 def FieldClassifiedInFTemp {ζFt : Sigs} (stFtemp : RawState) (E_Ftemp : Env ζFt)
     (lps sortNames : List Name) (p0 numPrim nparams leanPos : Nat)
     (primNindices auxNindices : Array Nat) (earlierRec : List Nat)
@@ -312,6 +377,10 @@ def FieldClassifiedInFTemp {ζFt : Sigs} (stFtemp : RawState) (E_Ftemp : Env ζF
     hasOccActive sortNames fExprRepl = false ∧
     independentRec leanPos earlierRec 0 fExprRepl = true
   | .ordinaryWhnf kClean =>
+    (∃ (kg : KGadgets) (eClean : Export.Expr),
+      Step5ClassifyTrace stFtemp.defBodies stFtemp.table kg lps sortNames nparams leanPos
+        primNindices auxNindices earlierRec #[] fExprRepl (.ordinary eClean) ∧
+      translateExportExpr stFtemp lps List.nil false none (nparams + leanPos) eClean = .ok kClean) ∧
     kExprHasActiveFrom p0 kClean = false ∧
     kExprIndepOfRec leanPos earlierRec 0 kClean = true ∧
     ∃ (kFieldFtemp : KExpr) (orig' clean' : Expr ζFt lps.length (nparams + leanPos)),
@@ -320,6 +389,11 @@ def FieldClassifiedInFTemp {ζFt : Sigs} (stFtemp : RawState) (E_Ftemp : Env ζF
       KExpr.Denotes E_Ftemp lps.length (nparams + leanPos) kClean clean' ∧
       E_Ftemp[Γ] ⊢ orig' ≡ clean' typ
   | .recursive xs target qIdxs =>
+    (∃ (kg : KGadgets) (xsExp idxsExp : Array Export.Expr),
+      Step5ClassifyTrace stFtemp.defBodies stFtemp.table kg lps sortNames nparams leanPos
+        primNindices auxNindices earlierRec #[] fExprRepl (.recursive xsExp target idxsExp) ∧
+      translateRecTeleInFTemp stFtemp lps (nparams + leanPos) 0 xsExp.toList #[] = .ok xs ∧
+      translateRecIdxsInFTemp stFtemp lps (nparams + leanPos + xsExp.size) idxsExp.toList #[] = .ok qIdxs) ∧
     (∀ j (hj : j < xs.size),
       kExprHasActiveFrom p0 xs[j] = false ∧
       kExprIndepOfRec leanPos earlierRec j xs[j] = true) ∧
@@ -670,8 +744,10 @@ def FieldSortsBoundedInFTemp {ζFt : Sigs} (stFtemp : RawState) (E_Ftemp : Env �
    for every primary constructor body in `disc.primReplaced` and every copied auxiliary constructor
    body in `disc.auxReplaced`, every field domain translates, inhabits `Sort u` in `E_Ftemp`, and
    satisfies `(⟦rL⟧ : Level ℓ) = .zero ∨ u ≤ ⟦rL⟧`.
-3. Expanded-block elimination (`only_prop = !kI.largeElim`) and `isK = kI.isK`:
-   every supplied recursor agrees on `levelParams.length` and `k`. -/
+3. Supplied-recursor agreement with `kI.largeElim` (`only_prop = !kI.largeElim`) and `kI.isK`:
+   every supplied recursor agrees on `levelParams.length` and `k`. Note: this conjunct is relative
+   to the positional `kI.largeElim`/`kI.isK` decision and is vacuous when `recs = []`; independent
+   source-level correspondence on written fields remains open in `ideas/inductive-admission.md`. -/
 def AdmitStep8Universes (st : RawState) (kI : KInductive)
     (types : List Export.InductiveType) (ctors : List Export.Constructor)
     (recs : List Export.Recursor) : Prop :=
@@ -721,6 +797,7 @@ def AdmitStep9Metadata (st st' : RawState) (kI : KInductive)
   ∃ disc : DiscoveryResult,
     runNestedDiscovery st first.levelParams sortNames first.numParams types ctors = .ok disc ∧
     computeIndFlags sortNames disc.primReplaced disc.auxReplaced = (first.isRec, first.isReflexive) ∧
+    kI.isRec = first.isRec ∧
     (∀ (s : Nat) (ty : Export.InductiveType), types[s]? = some ty →
       ty.levelParams = first.levelParams ∧
       ty.all = sortNames ∧
@@ -749,5 +826,319 @@ def AdmitStep9Metadata (st st' : RawState) (kI : KInductive)
         r.rules.length = expectedCtors.size ∧
         ∀ (i : Nat) (rule : Export.RecursorRule), r.rules[i]? = some rule →
           expectedCtors[i]? = some (rule.ctor, rule.nfields))
+
+/-! ### Step 10: Canonical recursor generation, restoration, `C`/`R₀` typing & `eqProjExpr` (`ideas/inductive-admission.md` §10) -/
+
+/-- Step 10 specification (`ideas/inductive-admission.md` §10):
+- `generateBlockRecs` succeeds on the expanded block `(disc, auxKSpecs, kI, metaOrders)`, verifying
+  capture-avoiding restoration of every primary constructor body against its original submission
+  and producing `genPkg : GenRecPackage` free of `_nested` names;
+- In the constructor-only axiom world `E_C` (`stC`), every generated recursor type `gr.type`
+  translates and inhabits a sort (`E_C[.nil] ⊢ genTyC : .sort u`);
+- In the recursor-only axiom world `E_R0` (`stR0`), extending `E_C` by ONLY the `m + N` generated
+  recursors as opaque axioms (zero new ι/K/η/proj rules), every generated rule's symbolic redex
+  and oriented RHS translate and typecheck with `E_R0[.nil] ⊢ rhsTy ≡ redexTy typ` (hence
+  `E_R0[.nil] ⊢ rhs : redexTy` without reducing the redex by any new rule);
+- Every supplied recursor `r ∈ recs` (at its installed `st'.table` target `sNat`) matches its
+  generated `GenRecSpec` on `name`, `levelParams.length`, exact structural `eqProjExpr` of `r.type`,
+  rule count, and per-rule `(ctor, nfields)` and exact structural `eqProjExpr` of `rule.rhs`
+  (never conversion fallback). -/
+def AdmitStep10RecursorGen (st st' : RawState) (kI : KInductive)
+    (metaOrders : Array (Array (Array Nat)))
+    (types : List Export.InductiveType) (ctors : List Export.Constructor)
+    (recs : List Export.Recursor) : Prop :=
+  ∃ first, types.head? = some first ∧
+  let sortNames := types.map (·.name)
+  let lps := first.levelParams
+  let ℓ := lps.length
+  let np := first.numParams
+  ∃ (disc : DiscoveryResult) (stFPrimary stFtemp : RawState) (auxKSpecs : Array AuxKSpec)
+    (kEC : KEnv) (tabC : Std.HashMap Name KBinding) (ctorFlatPos : Std.HashMap (Nat × Nat) Nat)
+    (genPkg : GenRecPackage) (stR0 : RawState)
+    (ζC ζR0 : Sigs) (E_C : Env ζC) (E_R0 : Env ζR0),
+    let stC : RawState := { stFPrimary with kE := kEC, table := tabC }
+    runNestedDiscovery st lps sortNames np types ctors = .ok disc ∧
+    buildFTempEnv st first kI.params kI.indices kI.level types disc.auxQueue =
+      .ok (stFPrimary, stFtemp, auxKSpecs) ∧
+    pushAllCtorsInC stFPrimary ctors ℓ 0 types stFPrimary.kE stFPrimary.table ∅ =
+      .ok (kEC, tabC, ctorFlatPos) ∧
+    generateBlockRecs st first kI metaOrders types ctors disc auxKSpecs = .ok genPkg ∧
+    checkGenRecsInCR0 stC (if kI.largeElim then ℓ + 1 else ℓ) (types.length + disc.auxQueue.size) genPkg = .ok stR0 ∧
+    EnvWF E_C ∧ KEnv.Denotes stC.kE E_C ∧ st.ka.Valid E_C ∧
+    EnvWF E_R0 ∧ KEnv.Denotes stR0.kE E_R0 ∧ st.ka.Valid E_R0 ∧
+    stR0.kE.size = stC.kE.size + genPkg.recs.size ∧
+    genPkg.elimLvls.length = (if kI.largeElim then ℓ + 1 else ℓ) ∧
+    genPkg.recs.size = types.length + disc.auxQueue.size ∧
+    (∀ gr ∈ genPkg.recs.toList,
+      exportMentionsRoot "_nested" gr.type = false ∧
+      (∃ (kGenTy : KExpr) (genTyC : Expr ζC genPkg.elimLvls.length 0)
+         (u : Level genPkg.elimLvls.length),
+        translateExportExpr stC genPkg.elimLvls List.nil false none 0 gr.type = .ok kGenTy ∧
+        KExpr.Denotes E_C genPkg.elimLvls.length 0 kGenTy genTyC ∧
+        E_C[.nil] ⊢ genTyC : .sort u) ∧
+      ∀ rule ∈ gr.rules.toList,
+        exportMentionsRoot "_nested" rule.rhs = false ∧
+        exportMentionsRoot "_nested" rule.symRedex = false ∧
+        ∃ (kRedex kRhs : KExpr) (redex' rhs' redexTy' rhsTy' : Expr ζR0 genPkg.elimLvls.length 0),
+          translateExportExpr stR0 genPkg.elimLvls List.nil false none 0 rule.symRedex = .ok kRedex ∧
+          translateExportExpr stR0 genPkg.elimLvls List.nil false none 0 rule.rhs = .ok kRhs ∧
+          KExpr.Denotes E_R0 genPkg.elimLvls.length 0 kRedex redex' ∧
+          KExpr.Denotes E_R0 genPkg.elimLvls.length 0 kRhs rhs' ∧
+          E_R0[.nil] ⊢ redex' : redexTy' ∧
+          E_R0[.nil] ⊢ rhs' : rhsTy' ∧
+          E_R0[.nil] ⊢ rhsTy' ≡ redexTy' typ) ∧
+    (∀ r ∈ recs,
+      ∃ (sNat : Sum Nat Nat) (mo : Array (Array (Array Nat))) (genRec : GenRecSpec),
+        let j := match sNat with | .inl s => s | .inr a => types.length + a
+        st'.table.get? r.name = some (.recr st.kE.size sNat mo) ∧
+        genPkg.recs[j]? = some genRec ∧
+        r.name = genRec.name ∧
+        r.levelParams.length = genPkg.elimLvls.length ∧
+        eqProjExpr r.levelParams genPkg.elimLvls r.type genRec.type = true ∧
+        r.rules.length = genRec.rules.size ∧
+        ∀ (i : Nat) (rule : Export.RecursorRule), r.rules[i]? = some rule →
+          ∃ genRule, genRec.rules[i]? = some genRule ∧
+            rule.ctor = genRule.ctor ∧
+            rule.nfields = genRule.nfields ∧
+            eqProjExpr r.levelParams genPkg.elimLvls rule.rhs genRule.rhs = true)
+
+/-! ### Step 11: Level representation and semantic substitution soundness (`ideas/inductive-admission.md` §11) -/
+
+private theorem isNotZeroExportLevel_eval (ν : Name → Nat) :
+    ∀ l : Export.Level, isNotZeroExportLevel l = true → 0 < evalExportLevel ν l
+  | .zero, h => by simp [isNotZeroExportLevel] at h
+  | .param _, h => by simp [isNotZeroExportLevel] at h
+  | .succ l, _ => by simp [evalExportLevel]
+  | .max a b, h => by
+    simp only [isNotZeroExportLevel, Bool.or_eq_true] at h
+    simp only [evalExportLevel]
+    rcases h with ha | hb
+    · exact Nat.lt_of_lt_of_le (isNotZeroExportLevel_eval ν a ha) (Nat.le_max_left _ _)
+    · exact Nat.lt_of_lt_of_le (isNotZeroExportLevel_eval ν b hb) (Nat.le_max_right _ _)
+  | .imax _ b, h => by
+    simp only [isNotZeroExportLevel] at h
+    have hb := isNotZeroExportLevel_eval ν b h
+    simp only [evalExportLevel]
+    have hne : (evalExportLevel ν b == 0) = false := beq_false_of_ne (Nat.ne_of_gt hb)
+    rw [hne]
+    simp only [Bool.false_eq_true, ↓reduceIte]
+    exact Nat.lt_of_lt_of_le hb (Nat.le_max_right _ _)
+
+private theorem stripSuccExport_eval (ν : Name → Nat) :
+    ∀ l : Export.Level,
+      evalExportLevel ν (stripSuccExport l).1 + (stripSuccExport l).2 = evalExportLevel ν l
+  | .succ l => by
+    have ih := stripSuccExport_eval ν l
+    simp only [stripSuccExport, evalExportLevel] at ih ⊢
+    omega
+  | .zero | .param _ | .max _ _ | .imax _ _ => by simp [stripSuccExport]
+
+private theorem mkMaxExport_eval (ν : Name → Nat) (a b : Export.Level) :
+    evalExportLevel ν (mkMaxExport a b) = max (evalExportLevel ν a) (evalExportLevel ν b) := by
+  have hTail :
+      evalExportLevel ν
+        (let (ba, oa) := stripSuccExport a
+         let (bb, ob) := stripSuccExport b
+         if ba == bb then if oa ≥ ob then a else b else .max a b) =
+      max (evalExportLevel ν a) (evalExportLevel ν b) := by
+    dsimp only
+    split
+    · rename_i h
+      simp only [beq_iff_eq] at h
+      have ha := stripSuccExport_eval ν a
+      have hb := stripSuccExport_eval ν b
+      rw [h] at ha
+      split <;> omega
+    · rfl
+  unfold mkMaxExport
+  split
+  · rename_i h; simp only [beq_iff_eq] at h; subst h; simp
+  · split
+    · rename_i h; simp only [beq_iff_eq] at h; subst h; simp [evalExportLevel]
+    · split
+      · rename_i h; simp only [beq_iff_eq] at h; subst h; simp [evalExportLevel]
+      · cases b with
+        | max u v =>
+          dsimp only
+          split
+          · rename_i h
+            simp only [Bool.or_eq_true, beq_iff_eq] at h
+            simp only [evalExportLevel]
+            rcases h with rfl | rfl <;> omega
+          · cases a with
+            | max x y =>
+              dsimp only
+              split
+              · rename_i h
+                simp only [Bool.or_eq_true, beq_iff_eq] at h
+                rcases h with rfl | rfl <;> (simp only [evalExportLevel]; omega)
+              · exact hTail
+            | _ => exact hTail
+        | _ =>
+          cases a with
+          | max x y =>
+            dsimp only
+            split
+            · rename_i h
+              simp only [Bool.or_eq_true, beq_iff_eq] at h
+              rcases h with rfl | rfl <;> (simp only [evalExportLevel]; omega)
+            · exact hTail
+          | _ => exact hTail
+
+private theorem mkIMaxExport_eval (ν : Name → Nat) (a b : Export.Level) :
+    evalExportLevel ν (mkIMaxExport a b) =
+      if evalExportLevel ν b = 0 then 0 else max (evalExportLevel ν a) (evalExportLevel ν b) := by
+  unfold mkIMaxExport
+  split
+  · rename_i h
+    have hb := isNotZeroExportLevel_eval ν b h
+    rw [mkMaxExport_eval]
+    simp [Nat.ne_of_gt hb]
+  · split
+    · rename_i h; simp only [beq_iff_eq] at h; subst h; simp [evalExportLevel]
+    · split
+      · rename_i h
+        simp only [Bool.or_eq_true, beq_iff_eq] at h
+        rcases h with rfl | rfl <;> (simp only [evalExportLevel]; split <;> omega)
+      · split
+        · rename_i h; simp only [beq_iff_eq] at h; subst h
+          split <;> omega
+        · simp [evalExportLevel]
+
+/-- Step 11 semantic valuation soundness (`ideas/inductive-admission.md` §11):
+simultaneous level specialization `instExportLevel` (with positional unchanged-child preservation
+and smart-constructor normalization on changed nodes) preserves `evalExportLevel` identically for
+every valuation `ν : Name → Nat`. -/
+theorem instExportLevel_eval (srcLps dstLps : List Name) (σ : Name → Export.Level)
+    (ν : Name → Nat) :
+    ∀ l : Export.Level,
+      evalExportLevel ν (instExportLevel srcLps dstLps σ l) =
+        evalExportLevel (fun p => evalExportLevel ν (σ p)) l
+  | .zero => rfl
+  | .param p => rfl
+  | .succ a => by
+    simp only [instExportLevel, evalExportLevel, instExportLevel_eval srcLps dstLps σ ν a]
+  | .max a b => by
+    simp only [instExportLevel]
+    split
+    · simp only [evalExportLevel,
+        instExportLevel_eval srcLps dstLps σ ν a, instExportLevel_eval srcLps dstLps σ ν b]
+    · rw [mkMaxExport_eval,
+        instExportLevel_eval srcLps dstLps σ ν a, instExportLevel_eval srcLps dstLps σ ν b]
+      rfl
+  | .imax a b => by
+    simp only [instExportLevel]
+    split
+    · simp only [evalExportLevel,
+        instExportLevel_eval srcLps dstLps σ ν a, instExportLevel_eval srcLps dstLps σ ν b]
+    · rw [mkIMaxExport_eval,
+        instExportLevel_eval srcLps dstLps σ ν a, instExportLevel_eval srcLps dstLps σ ν b]
+      simp [evalExportLevel]
+
+/-! ### Step 12: The quotient package (`ideas/inductive-admission.md` §12) -/
+
+/-- Step 12 specification (`ideas/inductive-admission.md` §12): sequential admission of
+`Quot`, `Quot.mk`, `Quot.lift`, and `Quot.ind` with exact name, duplicate-free level parameters
+of arities `(1, 1, 2, 1)`, canonical `eqProjExpr` signature, prerequisite chain
+`Eq → Quot → Quot.mk → {Quot.lift, Quot.ind}`, and structural verification of the earlier `Eq`
+and `Eq.refl` stored source signatures alongside positional `KEq.isEq`. -/
+def AdmitStep12Quotient (st st' : RawState) (c : Export.ConstantDecl) (kind : Export.QuotKind) :
+    Prop :=
+  c.name = expectedQuotName kind ∧
+  c.levelParams.Nodup ∧
+  c.levelParams.length = (match kind with | .lift => 2 | _ => 1) ∧
+  st.table.get? c.name = none ∧
+  (∃ expTy, expectedQuotType kind c.levelParams = .ok expTy ∧
+    eqProjExpr c.levelParams c.levelParams c.type expTy = true) ∧
+  match kind with
+  | .type =>
+    ∃ (eqPos : Nat) (kIEq : KInductive) (eqSrc : StoredIndSource)
+      (eqTy reflTy : Export.Expr) (mkEqTy mkReflTy : List Name → Export.Expr),
+      st.table.get? `Eq = some (.ind eqPos 0) ∧
+      st.kE[eqPos]? = some (.inductive kIEq) ∧
+      KEq.isEq kIEq = true ∧
+      st.indSources.get? eqPos = some eqSrc ∧
+      eqSrc.all = (`Eq :: List.nil) ∧
+      eqSrc.levelParams.length = 1 ∧
+      eqSrc.numParams = 2 ∧
+      eqSrc.numNested = 0 ∧
+      kIEq.indices.size = 1 ∧
+      kIEq.indices[0]?.map Array.size = some 1 ∧
+      eqSrc.formerTypes[0]? = some eqTy ∧
+      eqSrc.ctors[0]?.bind (·[0]?) = some (`Eq.refl, reflTy) ∧
+      eqSrc.ctors[0]?.map Array.size = some 1 ∧
+      reservedBuiltinManifest.lookup `Eq = some (.ind 1 2 1 (`Eq.refl :: List.nil) mkEqTy) ∧
+      reservedBuiltinManifest.lookup `Eq.refl = some (.ctor `Eq 1 2 0 mkReflTy) ∧
+      eqProjExpr eqSrc.levelParams eqSrc.levelParams eqTy (mkEqTy eqSrc.levelParams) = true ∧
+      eqProjExpr eqSrc.levelParams eqSrc.levelParams reflTy (mkReflTy eqSrc.levelParams) = true ∧
+      st'.kE = st.kE.push (.quot eqPos) ∧
+      st'.table = st.table.insert c.name (.quot st.kE.size .type)
+  | .ctor =>
+    ∃ qpos,
+      st.table.get? `Quot = some (.quot qpos .type) ∧
+      st'.kE = st.kE ∧
+      st'.table = st.table.insert c.name (.quot qpos .mk)
+  | .lift =>
+    ∃ qpos,
+      st.table.get? `Quot = some (.quot qpos .type) ∧
+      st.table.get? `Quot.mk = some (.quot qpos .mk) ∧
+      st'.kE = st.kE ∧
+      st'.table = st.table.insert c.name (.quot qpos .lift)
+  | .ind =>
+    ∃ qpos,
+      st.table.get? `Quot = some (.quot qpos .type) ∧
+      st.table.get? `Quot.mk = some (.quot qpos .mk) ∧
+      st'.kE = st.kE ∧
+      st'.table = st.table.insert c.name (.quot qpos .ind)
+
+/-! ### Step 13: Reserved builtin packages (`ideas/inductive-admission.md` §13) -/
+
+/-- Step 13 specification (`ideas/inductive-admission.md` §13): unconditional enforcement of the
+single-source 23-name `reservedBuiltinManifest` across every candidate declaration kind, including
+all generated (supplied and omitted) inductive recursor names. -/
+def AdmitStep13ReservedBuiltins (numNested : Nat) : Export.Decl → Prop
+  | .«axiom» c isUnsafe =>
+    match reservedBuiltinManifest.lookup c.name with
+    | none => True
+    | some (.ax nl mkTy) =>
+      isUnsafe = false ∧
+      c.levelParams.length = nl ∧
+      eqProjExpr c.levelParams c.levelParams c.type (mkTy c.levelParams) = true
+    | some _ => False
+  | .«def» c _ _ _ | .«theorem» c _ | .«opaque» c _ _ =>
+    reservedBuiltinManifest.lookup c.name = none
+  | .quot c kind =>
+    ∃ nl, reservedBuiltinManifest.lookup c.name = some (.quot kind nl) ∧
+      c.levelParams.length = nl
+  | .«inductive» types ctors recs =>
+    (∀ r ∈ recs, reservedBuiltinManifest.lookup r.name = none) ∧
+    (∀ rn ∈ genRecNames types numNested, reservedBuiltinManifest.lookup rn = none) ∧
+    (∀ ty ∈ types,
+      match reservedBuiltinManifest.lookup ty.name with
+      | none => True
+      | some (.ind nl np ni expCtors mkTy) =>
+        ty.isUnsafe = false ∧
+        types.length = 1 ∧
+        ty.numNested = 0 ∧
+        ty.levelParams.length = nl ∧
+        ty.numParams = np ∧
+        ty.numIndices = ni ∧
+        ty.all = (ty.name :: List.nil) ∧
+        ty.ctors = expCtors ∧
+        eqProjExpr ty.levelParams ty.levelParams ty.type (mkTy ty.levelParams) = true
+      | some _ => False) ∧
+    (∀ ctor ∈ ctors,
+      match reservedBuiltinManifest.lookup ctor.name with
+      | none => True
+      | some (.ctor expInd nl np nf mkTy) =>
+        ctor.isUnsafe = false ∧
+        types.length = 1 ∧
+        types.head?.map (·.name) = some expInd ∧
+        ctor.induct = expInd ∧
+        ctor.levelParams.length = nl ∧
+        ctor.numParams = np ∧
+        ctor.numFields = nf ∧
+        eqProjExpr ctor.levelParams ctor.levelParams ctor.type (mkTy ctor.levelParams) = true
+      | some _ => False)
 
 end Metalean.Checker.Value

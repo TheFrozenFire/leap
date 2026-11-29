@@ -1174,9 +1174,9 @@ mutual
 /-- Infer a type AND weak-head-reduce `e` in the family-only fragment `DefeqNoRec`:
 returns `(w, ty)` with `E'[Γ] ⊢[.noRec] e ≡ w : ty` and `E'[Γ] ⊢[.noRec] ty : .sort u`. -/
 def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
-    Nat → Array KExpr → KExpr → Option (KExpr × KExpr)
-  | 0, _, _ => none
-  | fuel + 1, ctx, e => do
+    Nat → Bool → Array KExpr → KExpr → Option (KExpr × KExpr)
+  | 0, _, _, _ => none
+  | fuel + 1, reduce, ctx, e => do
     guard e.noProj
     let (w, ty) ← (match e with
     | .bvar idx => do
@@ -1199,11 +1199,16 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
       | some (.def nlevels ty val _) => do
         guard (fls.size == nlevels && checkLevelsValid ℓ fls)
         let ty' := (ty.instSubst fls #[] 0).lift 0 ctx.size
-        let val' := (val.instSubst fls #[] 0).lift 0 ctx.size
-        -- Unfold definition via `DefeqR.delta`, then optionally reduce `val'` at `ty'`
-        match noRecWhnfAt kE₀ kI ℓ fuel ctx val' ty' with
-        | some w => pure (w, ty')
-        | none => pure (val', ty')
+        -- Unfold definition via `DefeqR.delta` only when `reduce = true`.
+        -- If `val'` contains `.proj` (e.g. a structure field projector like `Ord.compare`),
+        -- keep `.const pos fls` so the `noProj` invariant holds without aborting inference.
+        if !reduce then
+          pure (.const pos fls, ty')
+        else
+          let val' := (val.instSubst fls #[] 0).lift 0 ctx.size
+          match noRecWhnfAt kE₀ kI ℓ fuel ctx val' ty' with
+          | some w => pure (w, ty')
+          | none => pure (if val'.noProj then val' else .const pos fls, ty')
       | _ => none
     | .head kh => do
       guard (kh.pos < kE₀.size)
@@ -1312,7 +1317,7 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
               | _ => (false, .sort .zero, false)
             | none => (false, .sort .zero, false)
         guard (validSort && okIdx)
-        let (wmaj, tmaj) ← noRecInferWhnf kE₀ kI ℓ fuel ctx maj
+        let (wmaj, tmaj) ← noRecInferWhnf kE₀ kI ℓ fuel true ctx maj
         guard (noRecConvType kE₀ kI ℓ fuel ctx tmaj majTy)
         let mHead ← ms[kIa.motiveIdx sNat]?
         let resTy := KExpr.app (kApps mHead is) maj
@@ -1416,7 +1421,7 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
         guard (noRecCheck kE₀ kI ℓ fuel ctx f (kArrowExpr.instSubst #[] #[α, β] 0))
         guard (noRecCheck kE₀ kI ℓ fuel ctx h
           ((kQuotCompatTypeExpr eqPos).instSubst #[fl₁, fl₂] #[α, r, β, f] 0))
-        let (wa, ta) ← noRecInferWhnf kE₀ kI ℓ fuel ctx a
+        let (wa, ta) ← noRecInferWhnf kE₀ kI ℓ fuel true ctx a
         guard (noRecConvType kE₀ kI ℓ fuel ctx ta (.quot pos fl₁ α r))
         match wa with
         | .quotMk pos' fl' α' r' a₀ =>
@@ -1449,15 +1454,15 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
       pure (.forallE t b, .sort (.imax u v))
     | .lam t b => do
       let _ ← noRecWhnfType kE₀ kI ℓ fuel ctx t
-      let (_, tb) ← noRecInferWhnf kE₀ kI ℓ fuel (ctx.push t) b
+      let (_, tb) ← noRecInferWhnf kE₀ kI ℓ fuel false (ctx.push t) b
       pure (.lam t b, .forallE t tb)
     | .letE t v b => do
       let _ ← noRecWhnfType kE₀ kI ℓ fuel ctx t
       guard (noRecCheck kE₀ kI ℓ fuel ctx v t)
-      let _ ← noRecInferWhnf kE₀ kI ℓ fuel (ctx.push t) b
-      noRecInferWhnf kE₀ kI ℓ fuel ctx (KExpr.subst1At ℓ ctx.size v b)
+      let _ ← noRecInferWhnf kE₀ kI ℓ fuel false (ctx.push t) b
+      noRecInferWhnf kE₀ kI ℓ fuel reduce ctx (KExpr.subst1At ℓ ctx.size v b)
     | .app f a => do
-      let (wf, tf) ← noRecInferWhnf kE₀ kI ℓ fuel ctx f
+      let (wf, tf) ← noRecInferWhnf kE₀ kI ℓ fuel reduce ctx f
       let (wtf, _) ← noRecWhnfType kE₀ kI ℓ fuel ctx tf
       match wtf with
       | .forallE d cod => do
@@ -1469,7 +1474,7 @@ def noRecInferWhnf (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
         match wf with
         | .lam td body =>
           if noRecConvType kE₀ kI ℓ fuel ctx td d then
-            match noRecInferWhnf kE₀ kI ℓ fuel (ctx.push td) body with
+            match noRecInferWhnf kE₀ kI ℓ fuel false (ctx.push td) body with
             | some (_, tb) =>
               if noRecConvType kE₀ kI ℓ fuel (ctx.push d) tb cod then
                 let reduced := KExpr.subst1At ℓ ctx.size a body
@@ -1490,7 +1495,7 @@ def noRecWhnfAt (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
   | 0, _, _, _ => none
   | fuel + 1, ctx, e, ty => do
     guard (e.noProj && ty.noProj)
-    let (w, ty') ← noRecInferWhnf kE₀ kI ℓ fuel ctx e
+    let (w, ty') ← noRecInferWhnf kE₀ kI ℓ fuel true ctx e
     guard (noRecConvType kE₀ kI ℓ fuel ctx ty' ty)
     pure w
 
@@ -1500,7 +1505,7 @@ def noRecWhnfType (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
   | 0, _, _ => none
   | fuel + 1, ctx, t => do
     guard t.noProj
-    let (w, ty) ← noRecInferWhnf kE₀ kI ℓ fuel ctx t
+    let (w, ty) ← noRecInferWhnf kE₀ kI ℓ fuel true ctx t
     match ty with
     | .sort u => pure (w, u)
     | _ => do
@@ -1515,7 +1520,7 @@ def noRecCheck (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
   | 0, _, _, _ => false
   | fuel + 1, ctx, e, expectedTy =>
     e.noProj && expectedTy.noProj &&
-      match noRecInferWhnf kE₀ kI ℓ fuel ctx e with
+      match noRecInferWhnf kE₀ kI ℓ fuel false ctx e with
       | some (_, ty) => noRecConvType kE₀ kI ℓ fuel ctx ty expectedTy
       | none => false
 
@@ -1582,7 +1587,7 @@ def noRecConvAt (kE₀ : KEnv) (kI : KInductive) (ℓ : Nat) :
             | _ => false
           else false
         | .app f₁ a₁, .app f₂ a₂ =>
-          match noRecInferWhnf kE₀ kI ℓ fuel ctx f₁ with
+          match noRecInferWhnf kE₀ kI ℓ fuel false ctx f₁ with
           | some (_, tf₁) =>
             match noRecWhnfType kE₀ kI ℓ fuel ctx tf₁ with
             | some (.forallE d cod, _) =>

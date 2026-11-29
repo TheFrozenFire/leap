@@ -34,6 +34,7 @@ deriving DecidableEq, Inhabited, Repr
 
 inductive Decline where
   | unreducedOccurrence
+  | unsupported
   | nested
   | nestedLimit
   | «unsafe»

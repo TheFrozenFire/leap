@@ -627,7 +627,10 @@ structure KAuxSort where
 
 instance : Inhabited KAuxSort := ⟨⟨0, 0, 0, #[], #[], #[]⟩⟩
 
-/-- Pure kernel inductive block supporting both primary and nested auxiliary sorts. -/
+/-- Pure kernel inductive block supporting both primary and nested auxiliary sorts.
+`isRec` carries the §9 derived syntactic recursiveness bit from the source front end
+(default `false` for direct positional blocks) and gates source-visible structure shortcuts
+(`isStructure`) without restricting primitive projections (`ideas/inductive-admission.md` §9). -/
 structure KInductive where
   nlevels : Nat
   params : Array KExpr
@@ -635,8 +638,9 @@ structure KInductive where
   level : FLevel
   ctors : Array (Array KCtor)
   auxSorts : Array KAuxSort
+  isRec : Bool := false
 
-instance : Inhabited KInductive := ⟨⟨0, #[], #[], .zero, #[], #[]⟩⟩
+instance : Inhabited KInductive := ⟨⟨0, #[], #[], .zero, #[], #[], false⟩⟩
 
 namespace KInductive
 
@@ -662,16 +666,19 @@ def minorIdx (I : KInductive) : Sum Nat Nat → Nat → Nat
   | .inl s, c => I.primaryMinorOffset s + c
   | .inr a, c => I.auxMinorOffset a + c
 
-/-- Pure decidable check of `Inductive.IsStructure` (including `no_nested` and `projectable`). -/
+/-- Pure decidable check of `Inductive.IsStructure` (including `no_nested`, `projectable`,
+and `!I.isRec` per `ideas/inductive-admission.md` §9). -/
 def isStructure (I : KInductive) : Bool :=
-  if h1 : I.ctors.size = 1 then
-    if h2 : I.indices.size = 1 then
-      if h3 : I.auxSorts.size = 0 then
-        if h4 : I.indices[0].size = 0 then
-          if h5 : I.ctors[0].size = 1 then
-            let c := I.ctors[0][0]
-            c.recursive.isEmpty &&
-              c.ordinary.all fun f => kLevelLe I.nlevels f.level (.imax f.level I.level)
+  if h0 : I.isRec = false then
+    if h1 : I.ctors.size = 1 then
+      if h2 : I.indices.size = 1 then
+        if h3 : I.auxSorts.size = 0 then
+          if h4 : I.indices[0].size = 0 then
+            if h5 : I.ctors[0].size = 1 then
+              let c := I.ctors[0][0]
+              c.recursive.isEmpty &&
+                c.ordinary.all fun f => kLevelLe I.nlevels f.level (.imax f.level I.level)
+            else false
           else false
         else false
       else false
@@ -1133,7 +1140,8 @@ theorem KInductive.isStructure_sound {ζ : Sigs} {E : Env ζ} {ι : IndSig}
   split at his; swap; exact absurd his (by decide)
   split at his; swap; exact absurd his (by decide)
   split at his; swap; exact absurd his (by decide)
-  rename_i h1 h2 h3 h4 h5
+  split at his; swap; exact absurd his (by decide)
+  rename_i _ h1 h2 h3 h4 h5
   simp only [Bool.and_eq_true, Array.isEmpty_iff_size_eq_zero, Array.all_eq_true] at his
   have hns : ι.nsorts = 1 := by rw [← hden.ctorsSize, h1]
   have hs : 0 < ι.nsorts := by omega
