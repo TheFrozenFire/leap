@@ -673,8 +673,8 @@ fn reserve_names(
         .chain(ctors.iter().map(|i| i.d.name))
         .chain(recs.iter().map(|i| i.d.name))
     {
-        if input.env.decls.contains_key(&n) || !used.insert(n) {
-            if !input.env.decls.contains_key(&n) && !inds.iter().any(|i| i.d.name == n)
+        if input.env.taken(n) || !used.insert(n) {
+            if !input.env.taken(n) && !inds.iter().any(|i| i.d.name == n)
                 && ctors.iter().filter(|c| c.d.name == n).count() > 1 {
                 return Err(format!("duplicate constructor name '{}'", input.env.names[n as usize]).into());
             }
@@ -744,7 +744,7 @@ fn check_recursor_names(
     ctors: &[Ctor],
 ) -> Result<()> {
     for &rn in recnames {
-        if input.env.decls.contains_key(&rn)
+        if input.env.taken(rn)
             || names.contains(&rn)
             || ctors.iter().any(|c| c.d.name == rn)
         {
@@ -1810,7 +1810,8 @@ fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Nam
     // The supplied terms have now been checked against the independently generated package.
     // Keep them so the scratch expressions produced by elaboration can be reclaimed.
     declare_supplied(input, recs, generated);
-    // An omitted recursor's terms are such scratch expressions: it is not declared.
+    // An omitted recursor's terms are such scratch expressions: it is not declared. Its name stays reserved for
+    // the block (`Environment::recursor_family`).
     let decls = crate::env::copy_on_write(&mut input.env.decls);
     for n in &omitted {
         decls.remove(n);
@@ -2253,7 +2254,7 @@ impl Nested {
             let new = input.env.str_name(inds[0].d.name, &suffix);
             // Fresh in the environment and among the block's own declarations, as the
             // primary recursor names are (`check_recursor_names`).
-            if input.env.decls.contains_key(&new)
+            if input.env.taken(new)
                 || inds.iter().any(|i| i.d.name == new)
                 || self.ctors.iter().any(|c| c.d.name == new)
             {
@@ -3367,6 +3368,38 @@ mod tests {
     #[test]
     fn an_omitted_recursor_is_not_declared() {
         rejected(OMITTED_RECURSOR, "unknown constant N.rec");
+    }
+
+    /// Declare the axiom `name : Prop`.
+    fn declare_axiom(input: &mut Input, name: Name) -> Result<()> {
+        let ty = input.t.node(Node::Sort(0));
+        input.declare(Declaration::Axiom { signature: Signature { name, params: vec![], ty }, unsafe_: false })
+    }
+
+    #[test]
+    fn an_omitted_recursor_name_stays_reserved_while_its_block_is_installed() {
+        let block = &OMITTED_RECURSOR[..OMITTED_RECURSOR.find(r#"{"in":4,"#).unwrap()];
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let n = input.env.name("N");
+        let rec = input.env.str_name(n, "rec");
+        let checkpoint = input.checkpoint().unwrap();
+        input.read(block.as_bytes(), None).unwrap();
+        let error = declare_axiom(&mut input, rec).unwrap_err().to_string();
+        assert!(error.contains("duplicate declaration N.rec"), "{error}");
+        input.rollback(checkpoint).unwrap();
+        declare_axiom(&mut input, rec).unwrap();
+    }
+
+    #[test]
+    fn an_omitted_auxiliary_recursor_name_stays_reserved() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(include_str!("../tests/nested/nested-phantom-identity.ndjson").as_bytes(), None).unwrap();
+        let t = input.env.name("T");
+        let (first, second) = (input.env.str_name(t, "rec_1"), input.env.str_name(t, "rec_2"));
+        // The block has one auxiliary.
+        declare_axiom(&mut input, second).unwrap();
+        let error = declare_axiom(&mut input, first).unwrap_err().to_string();
+        assert!(error.contains("duplicate declaration T.rec_1"), "{error}");
     }
 
     /// A supplied `Eq.rec` declaring universe parameters `rogue_rec_v` and
