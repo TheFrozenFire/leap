@@ -185,6 +185,21 @@ Aeneas's span is its critical path, a chain of modules elaborated and compiled o
    - **Old and new base workers coexist.** A section depends on content addresses only, never on a handle or a position in a worker's arenas, so a section a lane made under the old worker replays identically into the new one. An image file is written once under a fresh name, never reused, and removed only after the last worker mapping it ends.
    - **The zygote supplies the load's expectation.** `decode_bootstrap_registry` checks the image's registry against the sections the zygote sent, in order. A mismatch refuses the new worker, and the zygote keeps the old one.
 
+   **What a restaged worker holds.** A restaged worker loads its image as a build's startup loads its dependencies' image, and is then told the build's modules the image lacks, as the startup is. The fields of its `Input`:
+
+   | field | in the restaged worker |
+   |---|---|
+   | `t` (nodes, meta, levels, hint index, free-variable nodes), `env` (declarations, names, name maps), `count` | in the image |
+   | `views`: modules, their names, parents and closures, owners and declaration rows, copies and `repeated`, installed artifacts with their rows | rebuilt at load from the image's registry (`decode_bootstrap_registry`) |
+   | `views`: the build's other native module names | named again by the zygote after the load |
+   | `views`: the current view (`current`, `local`, `minted`, `partial_definitions`, `next_row`, `direct_imports`, `installed_blocks`) | empty: a restage is outside any module |
+   | `views.generation`, `string_package`, `fingerprints`, `dependencies`, `dep_graph`, the universe-scope memos, `stores`, `checks`, `env.checking_cache` | memos of a process, empty in a new one: nothing holds an older generation, and entering a module clears the dependency walk and `string_package` |
+   | `views.read_copy_component` | false: only the export reader sets it, and a file build's base worker reads no export |
+   | `jobs`, `pending`, `pending_batch`, `clique`, `transaction`, `transaction_failed`, `dependency_undo`, `defer_submit`, `recording_deps` | empty: the restage requires a settled input (`ensure_quiescent`) |
+   | `names`, `levels`, `exprs` (export indices) | empty: the base worker reads only sections |
+
+   An image's writer may name modules it has not installed: a build names all of its own at startup, before their sections come. The image records the installed ones, and its reader requires exactly those (`bootstrap_layout_writable` against `bootstrap_layout_matches`). Entering a module view requires an open checkpoint, which `ensure_quiescent` refuses, so a settled input has no view entered.
+
    **A metric decision for Leap main.** Memory that the build writes into files it maps shared (the persisted terms' `.leap-terms` slabs today, and an index appended as modules install) counts in neither part of peakMemory: it is not anonymous, and it is page cache never read from disk. Artifacts written once and then only read are stock's .olean files' analogue: clean, evictable, and resident only where touched. A mutable index kept in a build-written file is not, and should count as anonymous memory. The metric needs that rule before this step's numbers are compared.
 
    Measure: the whole cold Mathlib build's peak and its census, against the 15.7 GiB and the table above, per structure as it lands.
