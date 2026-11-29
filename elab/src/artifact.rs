@@ -305,9 +305,9 @@ impl<'a> R<'a> {
     }
 }
 
-/// An artifact's mapping reads only the pages its readers touch: a build opens every dependency's artifact for its
-/// header and directory and reads a few of its sections, so readahead around each fault would read most of the
-/// artifacts into the page cache. A section read whole is requested whole ([`Artifact::section`]).
+/// An artifact's mapping reads only the pages its readers touch: a build maps a dependency's artifact to read a few of
+/// its sections, so readahead around each fault would read most of the artifact into the page cache. A section read
+/// whole is requested whole ([`Artifact::section`]).
 fn advise(map: &memmap2::Mmap) -> io::Result<()> {
     map.advise(memmap2::Advice::Random)
 }
@@ -326,12 +326,42 @@ impl Artifact {
         // SAFETY: artifacts are replaced only by rename, never written in place.
         let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| fail(e.to_string()))?;
         advise(&map).map_err(|e| fail(e.to_string()))?;
-        let (header, manifest_at, entries, header_len) = Self::read_header(&map).map_err(fail)?;
+        let (header, manifest_at, entries, header_len) = Self::read_header(&map, &map, 0, map.len()).map_err(fail)?;
         Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header, directory: Directory { manifest_at, header_len, entries } })
     }
 
-    /// Map the artifact at `path`, named by `hash`, whose header and directory an earlier mapping read
-    /// ([`Artifact::directory`]).
+    /// The header and directory of the artifact at `path`, read without mapping it, for [`Artifact::remap`]: a build
+    /// reads every dependency's header and maps the few artifacts whose sections it reads.
+    pub fn header(path: &Path) -> Result<(Header, Directory), String> {
+        use std::os::unix::fs::FileExt;
+        use std::os::fd::AsRawFd;
+        let fail = |e: String| format!("{}: {e}", path.display());
+        let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
+        // Only the pages read: readahead around them would read the artifact's first sections into the page cache.
+        let advice = unsafe { libc::posix_fadvise(file.as_raw_fd(), 0, 0, libc::POSIX_FADV_RANDOM) };
+        if advice != 0 { return Err(fail(io::Error::from_raw_os_error(advice).to_string())); }
+        let len = file.metadata().map_err(|e| fail(e.to_string()))?.len() as usize;
+        let read = |at: usize, n: usize| -> Result<Vec<u8>, String> {
+            let mut b = vec![0; n];
+            file.read_exact_at(&mut b, at as u64).map_err(|e| fail(e.to_string()))?;
+            Ok(b)
+        };
+        // The header's first page and the directory at its end; the manifest between them, a module's import closure,
+        // is not read. The header's length follows the magic and the format version.
+        let mut head = read(0, len.min(PAGE))?;
+        let header_len = head.get(12..16).map_or(0, |l| u32::from_le_bytes(l.try_into().unwrap()) as usize).min(len);
+        if head.len() < header_len && Self::read_head(&head).is_err() {
+            // Direct imports past the first page.
+            head = read(0, header_len)?;
+        }
+        let tail_at = header_len.saturating_sub(8 + 56 * SECTIONS.len());
+        let tail = if header_len <= head.len() { head[tail_at..header_len].to_vec() } else { read(tail_at, header_len - tail_at)? };
+        let (header, manifest_at, entries, header_len) = Self::read_header(&head, &tail, tail_at, len).map_err(fail)?;
+        Ok((header, Directory { manifest_at, header_len, entries }))
+    }
+
+    /// Map the artifact at `path`, named by `hash`, whose header and directory an earlier read took ([`Artifact::header`],
+    /// [`Artifact::directory`]).
     pub fn remap(path: &Path, hash: &Hash, header: &Header, directory: &Directory) -> Result<Artifact, String> {
         let fail = |e: String| format!("{}: {e}", path.display());
         let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
@@ -377,16 +407,30 @@ impl Artifact {
         Ok(manifest)
     }
 
-    /// The header, where its manifest begins, the directory and the header's length. The directory ends the header, so
-    /// it is read from the header's end and the manifest between them is not touched: a module's import closure is
+    /// The header, where its manifest begins, the directory and the header's length, of the file of `len` bytes that
+    /// `head` begins, `tail` holding its bytes from `tail_at` to at least the header's end. The directory ends the header,
+    /// so it is read from the header's end and the manifest between them is not touched: a module's import closure is
     /// large, and a build reads its dependencies' headers alone ([`Artifact::manifest`] reads it).
-    fn read_header(b: &[u8]) -> Result<(Header, usize, Vec<Entry>, usize), String> {
+    fn read_header(head: &[u8], tail: &[u8], tail_at: usize, len: usize) -> Result<(Header, usize, Vec<Entry>, usize), String> {
+        let (header, manifest_at, header_len) = Self::read_head(head)?;
+        if header_len > len { return Err("artifact header length exceeds file".into()); }
+        // The directory: its section count and a reserved word, then 56 bytes per section, up to the header's end. Of the
+        // section counts the format allows, exactly one reads back as a directory that lays out the whole file.
+        let directories: Vec<Vec<Entry>> = (1..=SECTIONS.len())
+            .filter_map(|n| Self::read_directory(tail, tail_at, len, header_len, n, manifest_at).ok()).collect();
+        let [entries] = <[Vec<Entry>; 1]>::try_from(directories).map_err(|d| format!("{} readings of the section directory", d.len()))?;
+        Ok((header, manifest_at, entries, header_len))
+    }
+
+    /// The header up to its manifest, where the manifest begins and the header's length, from `b`, which begins the
+    /// file and holds at least that much of it.
+    fn read_head(b: &[u8]) -> Result<(Header, usize, usize), String> {
         let mut r = R { b, at: 0 };
         if r.take(8)? != MAGIC { return Err("not a module artifact".into()); }
         let version = r.u32()?;
         if version != VERSION { return Err(format!("artifact format {version}, not {VERSION}")); }
         let header_len = r.u32()? as usize;
-        r.b = b.get(..header_len).ok_or("artifact header length exceeds file")?;
+        r.b = &b[..header_len.min(b.len())];
         if r.take(8)? != LEAN { return Err("an artifact of another Lean version".into()); }
         let origin = match r.take(8)?[0] {
             0 => Origin::Built,
@@ -402,20 +446,15 @@ impl Artifact {
             if flags > 7 { return Err(format!("direct import flags {flags}")); }
             direct.push(DirectImport { module: r.str()?, public: flags & 1 != 0, all: flags & 2 != 0, meta: flags & 4 != 0 });
         }
-        let manifest_at = r.at;
-        // The directory: its section count and a reserved word, then 56 bytes per section, up to the header's end. Of the
-        // section counts the format allows, exactly one reads back as a directory that lays out the whole file.
-        let directories: Vec<Vec<Entry>> = (1..=SECTIONS.len())
-            .filter_map(|n| Self::read_directory(b, header_len, n, manifest_at).ok()).collect();
-        let [entries] = <[Vec<Entry>; 1]>::try_from(directories).map_err(|d| format!("{} readings of the section directory", d.len()))?;
-        Ok((Header { module, origin, base, direct }, manifest_at, entries, header_len))
+        Ok((Header { module, origin, base, direct }, r.at, header_len))
     }
 
-    /// The directory of `n` sections that ends the header of `header_len` bytes of the file `b`, after the manifest at
-    /// `manifest_at`: when it reads back as one, its sections lie in order from the header to the file's end.
-    fn read_directory(b: &[u8], header_len: usize, n: usize, manifest_at: usize) -> Result<Vec<Entry>, String> {
-        let at = header_len.checked_sub(8 + 56 * n).filter(|&at| at >= manifest_at + 4).ok_or("no room for the directory")?;
-        let mut r = R { b: &b[..header_len], at };
+    /// The directory of `n` sections that ends the header of `header_len` bytes of a file of `len` bytes, after the
+    /// manifest at `manifest_at`, from `tail`, the file's bytes from `tail_at`: when it reads back as one, its sections
+    /// lie in order from the header to the file's end.
+    fn read_directory(tail: &[u8], tail_at: usize, len: usize, header_len: usize, n: usize, manifest_at: usize) -> Result<Vec<Entry>, String> {
+        let at = header_len.checked_sub(8 + 56 * n).filter(|&at| at >= manifest_at + 4 && at >= tail_at).ok_or("no room for the directory")?;
+        let mut r = R { b: tail.get(..header_len - tail_at).ok_or("artifact header truncated")?, at: at - tail_at };
         if r.u32()? as usize != n || r.u32()? != 0 { return Err("not the directory's count".into()); }
         let mut entries: Vec<Entry> = Vec::new();
         let mut end = header_len;
@@ -424,21 +463,21 @@ impl Artifact {
             let section = Section::of(code).ok_or_else(|| format!("section kind {code}"))?;
             if r.u32()? != 0 { return Err("a directory entry's reserved word".into()); }
             let offset = usize::try_from(r.u64()?).map_err(|_| "section offset overflow")?;
-            let len = usize::try_from(r.u64()?).map_err(|_| "section length overflow")?;
+            let size = usize::try_from(r.u64()?).map_err(|_| "section length overflow")?;
             let hash = r.hash()?;
-            if Some(offset) != end.checked_next_multiple_of(section.align()) || offset.checked_add(len).is_none_or(|end| end > b.len()) {
-                return Err(format!("section {section:?} at {offset}+{len} outside the file"));
+            if Some(offset) != end.checked_next_multiple_of(section.align()) || offset.checked_add(size).is_none_or(|end| end > len) {
+                return Err(format!("section {section:?} at {offset}+{size} outside the file"));
             }
             if entries.iter().any(|e| e.section == section) { return Err(format!("section {section:?} twice")); }
-            end = offset + len;
-            entries.push(Entry { section, offset, len, hash });
+            end = offset + size;
+            entries.push(Entry { section, offset, len: size, hash });
         }
-        if end != b.len() { return Err("trailing module artifact bytes".into()); }
+        if end != len { return Err("trailing module artifact bytes".into()); }
         Ok(entries)
     }
 
     fn entry(&self, section: Section) -> Result<&Entry, String> {
-        self.directory.entries.iter().find(|e| e.section == section).ok_or_else(|| format!("{}: no {section:?} section", self.path.display()))
+        self.directory.entry(section).map_err(|e| format!("{}: {e}", self.path.display()))
     }
 
     /// The bytes of `section`.
@@ -453,6 +492,17 @@ impl Artifact {
     }
 
     /// Where `section` lies in the file, and its hash.
+    pub fn place(&self, section: Section) -> Result<(usize, usize, Hash), String> {
+        self.directory.place(section).map_err(|e| format!("{}: {e}", self.path.display()))
+    }
+}
+
+impl Directory {
+    fn entry(&self, section: Section) -> Result<&Entry, String> {
+        self.entries.iter().find(|e| e.section == section).ok_or_else(|| format!("no {section:?} section"))
+    }
+
+    /// Where `section` lies in the artifact's file, and its hash.
     pub fn place(&self, section: Section) -> Result<(usize, usize, Hash), String> {
         let e = self.entry(section)?;
         Ok((e.offset, e.len, e.hash))
@@ -541,11 +591,31 @@ mod tests {
     fn truncated_or_foreign_files_are_refused() {
         let (bytes, _) = encode(&header(), &manifest(), &[(Section::Constants, b"consts")]);
         for cut in [0, 7, 20, bytes.len() - 1] {
-            assert!(Artifact::read_header(&bytes[..cut]).is_err(), "cut at {cut}");
+            assert!(Artifact::read_header(&bytes[..cut], &bytes[..cut], 0, cut).is_err(), "cut at {cut}");
         }
         let mut other = bytes.clone();
         other[8] = 9;
-        assert!(Artifact::read_header(&other).is_err());
+        assert!(Artifact::read_header(&other, &other, 0, other.len()).is_err());
+    }
+
+    #[test]
+    fn a_header_read_without_mapping_is_the_mapping_s() {
+        let dir = std::env::temp_dir().join(format!("leap-artifact-header-{}", std::process::id()));
+        // A header within a page; a manifest longer than a page, which is not read; and direct imports past the first
+        // page, which a second read takes.
+        let long: Manifest = (0..200u8).map(|i| Import { module: format!("Some.Long.Module.Name.{i}"), hash: [i; 32], stand_in: false }).collect();
+        let mut wide = header();
+        wide.direct = (0..200u8).map(|i| DirectImport { module: format!("Some.Long.Module.Name.{i}"), public: i % 2 == 0, all: false, meta: i % 3 == 0 }).collect();
+        for (header, manifest) in [(header(), manifest()), (header(), long.clone()), (wide, long)] {
+            let sections: [(Section, &[u8]); 2] = [(Section::Constants, b"consts"), (Section::Entries, &[3; 5000])];
+            let hash = store(&dir, &header, &manifest, &sections).unwrap();
+            let a = Artifact::open(&dir, &hash).unwrap();
+            let (h, d) = Artifact::header(&path(&dir, &hash)).unwrap();
+            assert_eq!(h, a.header);
+            assert_eq!(format!("{d:?}"), format!("{:?}", a.directory()));
+            assert_eq!(Artifact::remap(&a.path, &hash, &h, &d).unwrap().manifest().unwrap(), manifest);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

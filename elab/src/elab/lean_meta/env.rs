@@ -3545,7 +3545,12 @@ fn environment_contains_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, skip_rea
     realize::with_environment(rt, env, |rt| {
         let _meter = super::meters::enter(super::meters::Kind::Environment);
         if !skip_realize {
-            return contains_any(rt, env, name);
+            if contains_any(rt, env, name)? == 1 { return Ok(1); }
+            // `findAsyncConst?`'s `allRealizations`: a reserved name the module realized, on whichever branch and
+            // whatever the environment exports.
+            let n = native_name(&mut rt.host, name);
+            let e = rt.elab();
+            return Ok((e.realized_by.contains_key(&n) && e.reserved_name(n).is_some()) as u64);
         }
         contains_in(rt, env, name)
     })
