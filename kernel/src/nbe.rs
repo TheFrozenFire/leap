@@ -435,7 +435,8 @@ pub struct Store {
     incongruent: [Table<()>; 2],
     scopes: FxHashMap<(Vec<Name>, bool, bool), u32>,
     last_scope: (Vec<Name>, bool, bool, u32),
-    native: FxHashMap<Name, bool>,
+    /// Each operation's native authorisation, with the native epoch it was decided in (`synthetic`).
+    native: FxHashMap<Name, (u64, bool)>,
     signatures: FxHashMap<Name, Signature>,
     /// The context generation of the jobs whose values it holds (`synthetic`).
     generation: Option<u64>,
@@ -3272,11 +3273,13 @@ impl<'a> Engine<'a> {
         let Some(op) = nat_op(self.view().name(n)) else {
             return Ok(None);
         };
+        // Authorisation depends on how the package's members resolve, which the native epoch tracks.
+        let epoch = crate::synthetic::native_epoch();
         let authorized = match self.s.native.get(&n) {
-            Some(&yes) => yes,
-            None => {
+            Some(&(at, yes)) if at == epoch => yes,
+            _ => {
                 let yes = crate::native::authorized(&self.t, self.env, n);
-                self.s.native.insert(n, yes);
+                self.s.native.insert(n, (epoch, yes));
                 yes
             }
         };
@@ -6121,12 +6124,12 @@ mod tests {
     fn releasing_values_drops_arenas_and_preserves_name_caches() {
         let mut store = Store::default();
         let name = Environment::new().name("f");
-        store.native.insert(name, true);
+        store.native.insert(name, (0, true));
         store.signatures.entry(name).or_default().argument_props = 3;
         store.envs.reserve(1024);
         store.release_values();
         assert_eq!(store.envs.capacity(), Store::default().envs.capacity());
-        assert_eq!(store.native.get(&name), Some(&true));
+        assert_eq!(store.native.get(&name), Some(&(0, true)));
         assert_eq!(store.signatures[&name].argument_props, 3);
     }
 

@@ -342,7 +342,7 @@ impl Input {
             large_checking_release: false,
             stores: Vec::new(),
             checks: Store::default(),
-            context: std::sync::Arc::new(crate::synthetic::Context::new(0, FxHashMap::default())),
+            context: std::sync::Arc::new(crate::synthetic::Context::new(0, 0, FxHashMap::default())),
             context_source: (0, None, 0),
             context_reset: true,
             generations: 0,
