@@ -4227,19 +4227,22 @@ theorem checkDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {
       | error _ => rw [hgen] at h; cases h
       | «ok» u =>
         cases u; rw [hgen] at h
-        by_cases hnest : checkNestedConsistency fuel kE₀ kI ka = true
-        · simp only [hnest, ↓reduceIte, Except.ok.injEq] at h; subst h
+        cases hnest : checkNestedConsistencyRes fuel kE₀ kI ka with
+        | error _ => rw [hnest] at h; cases h
+        | «ok» u₂ =>
+          cases u₂; rw [hnest] at h; simp only [Except.ok.injEq] at h; subst h
           have hgenB : checkGeneralInductive fuel kE₀ kI ka = true := by
             simp [checkGeneralInductive, hgen, Except.isOk, Except.toBool]
+          have hnestB : checkNestedConsistency fuel kE₀ kI ka = true := by
+            simp [checkNestedConsistency, hnest, Except.isOk, Except.toBool]
           obtain ⟨ι, I, hIWF, hRecSmall, hHdrI, hIParamsWF, hdenI, hwf, hden⟩ :=
             checkGeneralInductive_sound hE₀ hkE₀ hka hgenB
-          have hsupp := checkNestedConsistency_sound hE₀ hkE₀ hIParamsWF hHdrI hdenI hRecSmall hnest
+          have hsupp := checkNestedConsistency_sound hE₀ hkE₀ hIParamsWF hHdrI hdenI hRecSmall hnestB
           have hne : ι.nnested ≠ 0 := by
             intro h0
             have hsz0 : kI.auxSorts.size = 0 := hdenI.auxSize.trans h0
             simp [Array.isEmpty, hsz0] at hempty
           exact ⟨_, _, _, rfl, rfl, .«inductive» hIWF, Or.inr ⟨hne, hsupp⟩, fun _ => nofun, hwf, hden⟩
-        · simp only [hnest] at h; cases h
 
 private theorem forallEnv_trans {p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop}
     {ζ₁ ζ₂ ζ₃ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} {E₃ : Env ζ₃}
@@ -4382,14 +4385,16 @@ theorem checkDecls_empty_sound {kE₁ : KEnv} {fuel : Nat} {ds : List KDecl}
 
 /-- End-to-end consistency from the empty environment for the positional checker `checkDecls`:
 every axiom-free positional declaration stream `ds : List KDecl` (including both ordinary small
-inductive blocks and nested inductive blocks admitted by the rewritten `NoRec` nested consistency
-check) accepted by `checkDecls fuel #[] ds = some kE₁` denotes a well-formed, consistent
-environment `E.Con` (there is no closed proof of `False`).
+inductive blocks and genuinely nested inductive blocks admitted by `checkNestedConsistency`)
+accepted by `checkDecls fuel #[] ds = some kE₁` denotes a well-formed, consistent environment
+`E.Con` (there is no closed proof of `∀ P : Prop, P`).
 
-Scope: starts directly from `Env.Model.nil` (not `ClassicalEnv`), threads axiom-freedom from
-`ds.all (fun d => !d.isAxiom) = true`, and covers positional `KDecl` streams only (nothing is
-claimed here for raw source declarations, `Prop`/level-0 nested blocks, or the retired `kExprWhnf`
-Boolean check). -/
+Scope:
+- Starts directly from `Env.Model.nil` (not `ClassicalEnv`), fixes the empty accelerator `ka := {}`,
+  and requires the stream to be axiom-free (`ds.all (fun d => !d.isAxiom) = true`).
+- Nested inductive blocks require `1 ≤ L` under every level valuation; nothing is claimed for
+  nested blocks that can live at level zero (such as `Prop` or `Sort u`), nor for raw source
+  declarations or non-empty accelerators. -/
 theorem checkDecls_consistent {kE₁ : KEnv} {fuel : Nat} {ds : List KDecl}
     (hnoAx : ds.all (fun d => !d.isAxiom) = true)
     (h : checkDecls fuel #[] ds = some kE₁) :
@@ -4404,14 +4409,18 @@ theorem checkDecls_consistent {kE₁ : KEnv} {fuel : Nat} {ds : List KDecl}
 /-- End-to-end consistency extending Lean's classical environment (`ClassicalEnv.E` with
 `Quot.sound`, `propext`, `Classical.choice`) for the positional checker `checkDecls`:
 every axiom-free positional declaration stream `ds : List KDecl` (including both ordinary small
-inductive blocks and nested inductive blocks admitted by the rewritten `NoRec` nested consistency
-check) accepted by `checkDecls fuel kE₀ ds = some kE₁` from `kE₀` denoting `ClassicalEnv.E`
-denotes a well-formed, consistent environment `E.Con`.
+inductive blocks and genuinely nested inductive blocks admitted by `checkNestedConsistency`)
+accepted by `checkDecls fuel kE₀ ds = some kE₁` from `kE₀` denoting `ClassicalEnv.E` denotes a
+well-formed, consistent environment `E.Con`.
 
-Scope: extends `Env.Model.classical` via `Metalean.consistency`, threads axiom-freedom from
-`ds.all (fun d => !d.isAxiom) = true`, and covers positional `KDecl` streams only (nothing is
-claimed here for raw source declarations, `Prop`/level-0 nested blocks, or the retired `kExprWhnf`
-Boolean check). -/
+Scope:
+- Extends `Env.Model.classical` via `Metalean.consistency`, fixes the empty accelerator `ka := {}`,
+  and requires the added stream `ds` to be axiom-free (`ds.all (fun d => !d.isAxiom) = true`).
+- Conditional on a starting `kE₀` satisfying `KEnv.Denotes kE₀ ClassicalEnv.E`, which no theorem
+  yet constructs from a real environment or export.
+- Nested inductive blocks require `1 ≤ L` under every level valuation; nothing is claimed for
+  nested blocks that can live at level zero (such as `Prop` or `Sort u`), nor for raw source
+  declarations or non-empty accelerators. -/
 theorem checkDecls_classical_consistent {kE₀ kE₁ : KEnv} {fuel : Nat} {ds : List KDecl}
     (hkE₀ : KEnv.Denotes kE₀ ClassicalEnv.E)
     (hnoAx : ds.all (fun d => !d.isAxiom) = true)
