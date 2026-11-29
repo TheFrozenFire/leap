@@ -88,7 +88,7 @@ mod tests {
                 for k in 0..unsafe { array_size(ds) } {
                     let h = unsafe { lean_rt::ir::decode_head(array_get(ds, k)) };
                     if let Some(syms) = h.ext {
-                        externs.insert(name_string(h.name), syms);
+                        externs.insert(name_string(h.name()), syms);
                     }
                 }
             }

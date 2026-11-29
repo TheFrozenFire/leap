@@ -1458,7 +1458,7 @@ impl<H: Host> Rt<H> {
         if h.ext.is_some() || h.params.is_empty() {
             return None;
         }
-        if !unsafe { crate::inline::within_budget(h.body, crate::inline::MAX_OPS) } {
+        if !unsafe { crate::inline::within_budget(h.body(), crate::inline::MAX_OPS) } {
             return None;
         }
         struct Res<'a, H: Host>(&'a mut Rt<H>);
@@ -2834,11 +2834,7 @@ mod tests {
         let mut rt = Rt::new(TestHost);
         rt.prim("record_task_order", record, Own::Decl);
         let f = named(&mut rt, "record_task_order");
-        rt.fns[f as usize].head = Some(DeclHead {
-            name: rt.fns[f as usize].name,
-            params: (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(),
-            ret: Ty::TObject, ext: None, body: bx(0),
-        }.into());
+        rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(), Ty::TObject, None, bx(0)).into());
         let tasks = [1, 8, 3, 8, 9].into_iter().enumerate().map(|(id, priority)| {
             let closure = unsafe {
                 let closure = alloc_closure(f as usize, 2, 1);
@@ -3015,11 +3011,7 @@ mod tests {
         let mut rt = Rt::new(TestHost);
         rt.prim("delay_timer_result", delay, Own::Decl);
         let f = named(&mut rt, "delay_timer_result");
-        rt.fns[f as usize].head = Some(DeclHead {
-            name: rt.fns[f as usize].name,
-            params: (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(),
-            ret: Ty::TObject, ext: None, body: bx(0),
-        }.into());
+        rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..2).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(), Ty::TObject, None, bx(0)).into());
         let promise = new_promise(&mut rt);
         let source = (promise_result_opt().imp)(&mut rt, &[0, promise as u64]).unwrap();
         let closure = unsafe { alloc_closure(f as usize, 2, 0) };
@@ -3057,11 +3049,7 @@ mod tests {
     fn ir<H: Host>(rt: &mut Rt<H>, name: &str, np: u32, ops: Vec<Op>, args: Vec<u32>) -> u32 {
         let f = named(rt, name);
         let p = Box::leak(Box::new(Prog { ops, args, tables: Vec::new(), nvars: 2, np, erased: false }));
-        rt.fns[f as usize].head = Some(DeclHead {
-            name: rt.fns[f as usize].name,
-            params: (0..np).map(|x| Param { x, borrow: true, ty: Ty::U64 }).collect(),
-            ret: Ty::U64, ext: None, body: bx(0),
-        }.into());
+        rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..np).map(|x| Param { x, borrow: true, ty: Ty::U64 }).collect(), Ty::U64, None, bx(0)).into());
         rt.fns[f as usize].kind = Kind::Ir;
         rt.fns[f as usize].code = Some(p);
         if np > 0 { rt.entry[f as usize] = Entry::Ir(p); }
@@ -3117,11 +3105,7 @@ mod tests {
             let mut rt = Rt::new(TestHost);
             rt.prim("shared_thunk_fixture", evaluate, Own::Decl);
             let f = named(&mut rt, "shared_thunk_fixture");
-            rt.fns[f as usize].head = Some(DeclHead {
-                name: rt.fns[f as usize].name,
-                params: vec![Param { x: 0, borrow: false, ty: Ty::Object }],
-                ret: Ty::Object, ext: None, body: bx(0),
-            }.into());
+            rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, vec![Param { x: 0, borrow: false, ty: Ty::Object }], Ty::Object, None, bx(0)).into());
             (rt, f)
         }
         let (mut rt, f) = runtime();
@@ -3159,11 +3143,7 @@ mod tests {
                 let read = if take { crate::prims::sys::ref_take::<TestHost>() } else { crate::prims::sys::ref_get::<TestHost>() };
                 rt.prim(name, read.imp, Own::Typed(read.sig));
                 let g = named(&mut rt, name);
-                rt.fns[g as usize].head = Some(DeclHead {
-                    name: rt.fns[g as usize].name,
-                    params: (0..4).map(|x| Param { x, borrow: true, ty: if x == 2 { Ty::Object } else { Ty::Erased } }).collect(),
-                    ret: Ty::Object, ext: None, body: bx(0),
-                }.into());
+                rt.fns[g as usize].head = Some(DeclHead::new(rt.fns[g as usize].name, (0..4).map(|x| Param { x, borrow: true, ty: if x == 2 { Ty::Object } else { Ty::Erased } }).collect(), Ty::Object, None, bx(0)).into());
                 let f = ir(&mut rt, "read_reference", 1, vec![], vec![]);
                 let code = Code { params: vec![0], nvars: 2, jps: vec![], body: Block {
                     instrs: vec![Instr::VDecl(1, Ty::Object, Expr::Fap(g, vec![Arg::Erased, Arg::Erased, Arg::Var(0), Arg::Erased]))],
@@ -3227,12 +3207,8 @@ mod tests {
                     let put = crate::prims::sys::ref_put::<Retaining>();
                     rt.prim("ST.Prim.Ref.put", put.imp, Own::Typed(put.sig));
                     let put = named(&mut rt, "ST.Prim.Ref.put");
-                    rt.fns[put as usize].head = Some(DeclHead {
-                        name: rt.fns[put as usize].name,
-                        params: (0..5).map(|x| Param { x, borrow: x != 3,
-                            ty: if matches!(x, 2 | 3) { Ty::Object } else { Ty::Erased } }).collect(),
-                        ret: Ty::Object, ext: None, body: bx(0),
-                    }.into());
+                    rt.fns[put as usize].head = Some(DeclHead::new(rt.fns[put as usize].name, (0..5).map(|x| Param { x, borrow: x != 3,
+                            ty: if matches!(x, 2 | 3) { Ty::Object } else { Ty::Erased } }).collect(), Ty::Object, None, bx(0)).into());
                     let f = ir(&mut rt, "write_reference", 2, vec![], vec![]);
                     rt.fns[f as usize].head.as_mut().unwrap().params[1].borrow = false;
                     rt.fns[f as usize].head.as_mut().unwrap().params[1].ty = Ty::Object;
@@ -3584,7 +3560,7 @@ mod tests {
         for f in [red, full] {
             let name = rt.fns[f as usize].name;
             let h = rt.fns[f as usize].head.as_mut().unwrap();
-            h.name = name;
+            h.set_name(name);
             h.ret = Ty::Object;
             for p in &mut h.params { p.ty = Ty::Object; p.borrow = true; }
         }
@@ -3609,13 +3585,7 @@ mod tests {
         let mut rt = Rt::new(TestHost);
         rt.over("opaque", fallback, Own::Borrow);
         let f = named(&mut rt, "opaque");
-        rt.fns[f as usize].head = Some(DeclHead {
-            name: rt.fns[f as usize].name,
-            params: vec![Param { x: 0, borrow: true, ty: Ty::Object }],
-            ret: Ty::Object,
-            ext: Some(vec!["exported".into()]),
-            body: bx(0),
-        }.into());
+        rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, vec![Param { x: 0, borrow: true, ty: Ty::Object }], Ty::Object, Some(vec!["exported".into()]), bx(0)).into());
         let imp = ir(&mut rt, "implementation", 1, vec![Op::Ret { y: 0 }], vec![]);
         let head = rt.fns[imp as usize].head.as_mut().unwrap();
         head.params[0].ty = Ty::Object;
@@ -3783,11 +3753,7 @@ mod tests {
                     rt.prim("closure_failure", fail, Own::Borrow);
                     let f = named(&mut rt, "closure_fields");
                     let n = fixed + 2;
-                    rt.fns[f as usize].head = Some(DeclHead {
-                        name: rt.fns[f as usize].name,
-                        params: (0..n as u32).map(|x| Param { x, borrow: false, ty: [Ty::Object, Ty::Struct, Ty::Union][x as usize % 3] }).collect(),
-                        ret: Ty::Object, ext: None, body: bx(0),
-                    }.into());
+                    rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..n as u32).map(|x| Param { x, borrow: false, ty: [Ty::Object, Ty::Struct, Ty::Union][x as usize % 3] }).collect(), Ty::Object, None, bx(0)).into());
                     // Exercise both initial resolution and the cached primitive entry.
                     for _ in 0..2 {
                         let values: Vec<_> = (0..n).map(|i| mk_string(&format!("argument {i}"))).collect();
@@ -3806,11 +3772,7 @@ mod tests {
                         assert!(rt.frames.is_empty());
                     }
                     let fail = named(&mut rt, "closure_failure");
-                    rt.fns[fail as usize].head = Some(DeclHead {
-                        name: rt.fns[fail as usize].name,
-                        params: (0..n as u32).map(|x| Param { x, borrow: false, ty: [Ty::Object, Ty::Struct, Ty::Union][x as usize % 3] }).collect(),
-                        ret: Ty::Object, ext: None, body: bx(0),
-                    }.into());
+                    rt.fns[fail as usize].head = Some(DeclHead::new(rt.fns[fail as usize].name, (0..n as u32).map(|x| Param { x, borrow: false, ty: [Ty::Object, Ty::Struct, Ty::Union][x as usize % 3] }).collect(), Ty::Object, None, bx(0)).into());
                     for _ in 0..2 {
                         let values: Vec<_> = (0..n).map(|i| mk_string(&format!("failed argument {i}"))).collect();
                         let closure = unsafe { alloc_closure(fail as usize, n as u16, fixed as u16) };
@@ -3842,11 +3804,7 @@ mod tests {
         let mut rt = Rt::new(TestHost);
         rt.prim("capture", capture, Own::Decl);
         let f = named(&mut rt, "capture");
-        rt.fns[f as usize].head = Some(DeclHead {
-            name: rt.fns[f as usize].name,
-            params: (0..3).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(),
-            ret: Ty::TObject, ext: None, body: bx(0),
-        }.into());
+        rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..3).map(|x| Param { x, borrow: false, ty: Ty::TObject }).collect(), Ty::TObject, None, bx(0)).into());
         for fixed in 0..=1 {
             for shared in [false, true] {
                 for partial in [false, true] {
@@ -3907,9 +3865,7 @@ mod tests {
         assert_eq!(std::mem::size_of::<Op>(), 32);
         assert_eq!(p.ops.iter().filter(|op| matches!(op, Op::ValPair { .. })).count(), 4);
         let p = Box::leak(Box::new(p));
-        rt.fns[f as usize].head = Some(DeclHead { name: rt.fns[f as usize].name,
-            params: vec![Param { x: 0, borrow: false, ty: Ty::U8 }],
-            ret: Ty::U8, ext: None, body: bx(0) }.into());
+        rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, vec![Param { x: 0, borrow: false, ty: Ty::U8 }], Ty::U8, None, bx(0)).into());
         rt.fns[f as usize].kind = Kind::Ir;
         rt.fns[f as usize].code = Some(p);
         rt.entry[f as usize] = Entry::Ir(p);
@@ -3959,9 +3915,7 @@ mod tests {
                         }).collect();
                     }
                     let p = Box::leak(Box::new(p));
-                    rt.fns[f as usize].head = Some(DeclHead { name: rt.fns[f as usize].name,
-                        params: vec![Param { x: 0, borrow: true, ty: Ty::TObject }],
-                        ret: Ty::U32, ext: None, body: bx(0) }.into());
+                    rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, vec![Param { x: 0, borrow: true, ty: Ty::TObject }], Ty::U32, None, bx(0)).into());
                     rt.fns[f as usize].kind = Kind::Ir;
                     rt.fns[f as usize].code = Some(p);
                     rt.entry[f as usize] = Entry::Ir(p);
@@ -4016,20 +3970,12 @@ mod tests {
         let lt = crate::prims::num::nat_lt::<TestHost>();
         rt.prim("test_nat_lt", lt.imp, Own::Typed(lt.sig));
         let cmp = named(&mut rt, "test_nat_lt");
-        rt.fns[cmp as usize].head = Some(DeclHead {
-            name: rt.fns[cmp as usize].name,
-            params: (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(),
-            ret: Ty::U8, ext: None, body: bx(0),
-        }.into());
+        rt.fns[cmp as usize].head = Some(DeclHead::new(rt.fns[cmp as usize].name, (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(), Ty::U8, None, bx(0)).into());
         let big = crate::prims::num::mk_nat_u64(u64::MAX);
         for explicit in 0..=1 {
             let f = named(&mut rt, &format!("branch{explicit}"));
             rt.fns[f as usize].kind = Kind::Ir;
-            rt.fns[f as usize].head = Some(DeclHead {
-                name: rt.fns[f as usize].name,
-                params: (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(),
-                ret: Ty::U64, ext: None, body: bx(0),
-            }.into());
+            rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(), Ty::U64, None, bx(0)).into());
             let code = Code {
                 params: vec![0, 1], nvars: 3,
                 body: Block {
@@ -4504,9 +4450,7 @@ mod tests {
         let name = crate::name::mk_name_str(bx(0), "shared_import_constant");
         let declaration = |rt: &mut Rt<TestHost>| {
             let f = rt.fun_id(name);
-            rt.fns[f as usize].head = Some(DeclHead {
-                name, params: vec![], ret: Ty::Object, ext: None, body: bx(0),
-            }.into());
+            rt.fns[f as usize].head = Some(DeclHead::new(name, vec![], Ty::Object, None, bx(0)).into());
             rt.fns[f as usize].kind = Kind::Ir;
             rt.fns.finish_imports();
             f
@@ -4674,10 +4618,7 @@ mod tests {
         let mut rt = Rt::new(TestHost);
         let f = rt.fun_id(name);
         rt.fns[f as usize].kind = Kind::Ir;
-        rt.fns[f as usize].head = Some(DeclHead {
-            name, params: (0..3).map(|x| Param { x, borrow: x == 0, ty: Ty::TObject }).collect(),
-            ret: Ty::Object, ext: None, body: bx(0),
-        }.into());
+        rt.fns[f as usize].head = Some(DeclHead::new(name, (0..3).map(|x| Param { x, borrow: x == 0, ty: Ty::TObject }).collect(), Ty::Object, None, bx(0)).into());
         assert_eq!(rt.builtin(f), Some(Bi::ArrayInsert));
         rt.fns[f as usize].head.as_mut().unwrap().params[1].borrow = true;
         assert_eq!(rt.builtin(f), None);
@@ -4691,10 +4632,7 @@ mod tests {
             assert_eq!(core_builtin(name), Some(Bi::ExprHash));
             let f = rt.fun_id(name);
             rt.fns[f as usize].kind = Kind::Ir;
-            rt.fns[f as usize].head = Some(DeclHead {
-                name, params: vec![Param { x: 0, borrow: true, ty: Ty::TObject }],
-                ret: Ty::U64, ext: None, body: bx(0),
-            }.into());
+            rt.fns[f as usize].head = Some(DeclHead::new(name, vec![Param { x: 0, borrow: true, ty: Ty::TObject }], Ty::U64, None, bx(0)).into());
             assert_eq!(rt.builtin(f), Some(Bi::ExprHash));
             rt.fns[f as usize].head.as_mut().unwrap().params[0].borrow = false;
             assert_eq!(rt.builtin(f), None);
@@ -4738,9 +4676,7 @@ mod tests {
             assert_eq!(core_builtin(name), Some(bi));
             let f = rt.fun_id(name);
             rt.fns[f as usize].kind = Kind::Ir;
-            rt.fns[f as usize].head = Some(DeclHead {
-                name, params: vec![Param { x: 0, borrow: true, ty: Ty::TObject }], ret: Ty::Object, ext: None, body: bx(0),
-            }.into());
+            rt.fns[f as usize].head = Some(DeclHead::new(name, vec![Param { x: 0, borrow: true, ty: Ty::TObject }], Ty::Object, None, bx(0)).into());
             assert_eq!(rt.builtin(f), Some(bi));
             rt.fns[f as usize].head.as_mut().unwrap().params[0].borrow = false;
             assert_eq!(rt.builtin(f), None);
@@ -4749,9 +4685,7 @@ mod tests {
         assert_eq!(core_builtin(name), Some(Bi::ExprIsAppOf));
         let f = rt.fun_id(name);
         rt.fns[f as usize].kind = Kind::Ir;
-        rt.fns[f as usize].head = Some(DeclHead {
-            name, params: (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(), ret: Ty::U8, ext: None, body: bx(0),
-        }.into());
+        rt.fns[f as usize].head = Some(DeclHead::new(name, (0..2).map(|x| Param { x, borrow: true, ty: Ty::TObject }).collect(), Ty::U8, None, bx(0)).into());
         assert_eq!(rt.builtin(f), Some(Bi::ExprIsAppOf));
         rt.fns[f as usize].head.as_mut().unwrap().params[1].borrow = false;
         assert_eq!(rt.builtin(f), None);
@@ -4802,15 +4736,12 @@ mod tests {
                     };
                     rt.prim("read", prim, Own::Borrow);
                     let get = named(&mut rt, "read");
-                    rt.fns[get as usize].head = Some(DeclHead {
-                        name: rt.fns[get as usize].name,
-                        params: vec![
+                    rt.fns[get as usize].head = Some(DeclHead::new(rt.fns[get as usize].name, vec![
                             Param { x: 0, borrow: true, ty: Ty::Erased },
                             Param { x: 1, borrow: true, ty: Ty::Object },
                             Param { x: 2, borrow: true, ty: if usize { Ty::USize } else { Ty::Object } },
                             Param { x: 3, borrow: true, ty: Ty::Erased },
-                        ], ret: Ty::Object, ext: None, body: bx(0),
-                    }.into());
+                        ], Ty::Object, None, bx(0)).into());
                     let f = named(&mut rt, "reader");
                     let code = Code {
                         params: vec![0, 1], nvars: 3, jps: vec![],
@@ -4821,12 +4752,8 @@ mod tests {
                     };
                     let p = Box::leak(Box::new(flatten(f, code, &|_| Some(Bi::Get { owned, usize }))));
                     assert!(matches!(p.ops[0], Op::ArrayGet { .. }));
-                    rt.fns[f as usize].head = Some(DeclHead {
-                        name: rt.fns[f as usize].name,
-                        params: vec![Param { x: 0, borrow: true, ty: Ty::Object },
-                            Param { x: 1, borrow: true, ty: if usize { Ty::USize } else { Ty::Object } }],
-                        ret: Ty::Object, ext: None, body: bx(0),
-                    }.into());
+                    rt.fns[f as usize].head = Some(DeclHead::new(rt.fns[f as usize].name, vec![Param { x: 0, borrow: true, ty: Ty::Object },
+                            Param { x: 1, borrow: true, ty: if usize { Ty::USize } else { Ty::Object } }], Ty::Object, None, bx(0)).into());
                     rt.fns[f as usize].kind = Kind::Ir;
                     rt.fns[f as usize].code = Some(p);
                     let first = mk_string("first");
