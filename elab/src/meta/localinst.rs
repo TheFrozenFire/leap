@@ -230,7 +230,7 @@ impl Meta {
         let first = self.inst_trie.edit_leaf(keys, |values| {
             let mut first = None;
             values.retain(|&old| {
-                if info.instances[old as usize].name != name {
+                if info.instances[old as usize].name != name || !info.instance_visible(old) {
                     return true;
                 }
                 let position = order.get(&old).copied().unwrap_or_else(|| import_order(info, rank, old));

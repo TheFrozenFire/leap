@@ -366,6 +366,7 @@ mod tests {
             use crate::meta::discr::{Key, TrieRead};
             info.inst_trie.child(0, Key::Const(cls, 0)).into_iter()
                 .flat_map(|node| info.inst_trie.vals(node))
+                .filter(|&&index| info.instance_visible(index))
                 .map(|&index| {
                     let instance = &info.instances[index as usize];
                     (instance.name, instance.prio)
