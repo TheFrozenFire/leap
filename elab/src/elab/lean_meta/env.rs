@@ -553,6 +553,11 @@ fn constants_object(exts: &Exts, epoch_scope: usize, bindings: &Bindings) -> O {
 }
 
 fn constants_data(o: O) -> usize {
+    // A kernel environment Lean code made (`mkEmptyEnvironment`'s) holds Lean's own constant map, of no epoch or
+    // realization scope: the first declaration the meta layer adds to it gives it its constants.
+    if is_scalar(o) || unsafe { tag(o) != lean_rt::obj::EXTERNAL || lean_rt::obj::external_kind(o) != K_CONSTS } {
+        return 0;
+    }
     unsafe { (*(external_data(o) as *const Constants)).epoch_scope }
 }
 
@@ -8008,6 +8013,10 @@ mod import_tests {
         exts.module_constant_map = None;
         assert!(exts.retired_objects.borrow().is_empty());
         assert_eq!(constants_data(consts), 7);
+        // Lean's own constant map, of an environment Lean code made.
+        let lean_map = mk(0, &[bx(0), bx(0)], 0);
+        assert_eq!(constants_data(lean_map), 0);
+        dec(lean_map);
         assert_eq!(unsafe { ctor_get(saved.0, 0) }, consts);
         assert_eq!(unsafe { (*(external_data(consts) as *const Constants)).materialized.get().1 }, map);
         drop(saved);
