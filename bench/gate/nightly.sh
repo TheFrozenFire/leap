@@ -41,7 +41,7 @@ LISTS
 cat bench/gate/nightly-compstark.txt >> bench/gate/mathlib-all.txt
 cut -d' ' -f1 "$S/deps/ours/modules.txt" | grep -E '^(Init|Std)(\.|$)' > bench/gate/core-roots.txt
 cut -d' ' -f1 "$S/deps/ours/modules.txt" | grep -E '^(Lean|Lake)(\.|$)' > bench/gate/lean-roots.txt
-python3 -B -c 'import sys; sys.path.insert(0, "bench/lean-tests"); import run; print("\n".join(sorted(set(t for k in (0, 1) for t in run.shard_targets(run.PREP, k, 2)))))' > bench/gate/tests.txt
+python3 -B -c 'import sys; sys.path.insert(0, "bench/lean-tests"); import run; print("\n".join(sorted({run.target_rel(t) for k in (0, 1) for t in run.shard_targets(run.PREP, k, 2)})))' > bench/gate/tests.txt
 shard() {
   local name=$1 t=$SECONDS status=0
   shift
