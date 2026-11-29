@@ -2594,3 +2594,11 @@ fn grind_set_config_records() {
 fn conv_cbv_shares_handles_once() {
     check_project(&[("AeneasMeta", include_str!("fixtures/cbv_conv_dedup.lean"))]);
 }
+
+/// A `let rec` whose body elaboration postponed records its value as a metavariable delayed-assigned over the
+/// parameters; the unused variables linter instantiates it through the info trees' metavariable context, so the
+/// variables the body uses are used.
+#[test]
+fn postponed_let_rec_bodies_use_their_variables() {
+    check_project(&[("CompPoly", include_str!("fixtures/let_rec_postponed_uses.lean"))]);
+}
