@@ -485,6 +485,7 @@ impl<C: Core> Elab<C> {
         let mut nr = self.wf_non_rec(clique, measures)?;
         let names: Vec<Name> = clique.iter().map(|p| p.name).collect();
         let info = std::rc::Rc::new(fun_ind::RecEqnInfo::Wf { decl_names: names.clone(), non_rec: nr.unary.name, ap: nr.ap.clone(), perms: nr.perms.clone() });
+        let (info_non_rec, info_perms) = (nr.unary.name, nr.perms.clone());
         // `registerEqnsInfo` (`WF.eqnInfoExt`, which functional induction reads), unless the clique is all theorems
         // or all propositions.
         for &n in &names {
@@ -497,12 +498,10 @@ impl<C: Core> Elab<C> {
                 break;
             }
         }
-        if !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !all_props {
+        let registered = !clique.iter().all(|p| p.kind == DeclKind::Theorem) && !all_props;
+        if registered {
             for &n in &names {
                 self.rec_eqn_infos.insert(n, info.clone());
-            }
-            for &n in &names {
-                self.pend_entry(crate::record::Record::Tag(crate::record::Tag::WfRec, n));
             }
         }
         let mut out = None;
@@ -536,6 +535,20 @@ impl<C: Core> Elab<C> {
             let mut q = p.clone();
             self.clean_pre_def(&mut q, false)?;
             clean.push(q);
+        }
+        if registered {
+            // `registerEqnsInfo`'s entries, of the cleaned definitions.
+            let perms = &info_perms;
+            for p in &clean {
+                self.m.register_wf_eqn(p.name, crate::env::WfEqnInfo {
+                    lparams: p.lparams.clone(), ty: p.ty, value: p.value, decl_names: names.clone(), non_rec: info_non_rec,
+                    num_fixed: perms.num_fixed as u32,
+                    perms: perms.perms.iter().map(|p| p.iter().map(|x| x.map(|k| k as u32)).collect()).collect(),
+                    rev_deps: perms.rev_deps.iter().map(|ds| ds.iter().map(|d| d.iter().map(|&k| k as u32).collect()).collect()).collect(),
+                    module: u32::MAX,
+                });
+                self.pend_entry(crate::record::Record::Tag(crate::record::Tag::WfRec, p.name));
+            }
         }
         if !self.m.is_prop(unary_pre.ty)? {
             // `WF.mkUnfoldEq` and `mkBinaryUnfoldEq`, at the reference recursion runs at.

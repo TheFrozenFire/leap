@@ -90,7 +90,7 @@ def probe(out, commit, part, items):
             d.parent.mkdir(parents=True, exist_ok=True)
             with open(f'{d}.log', 'w') as log:
                 subprocess.run(['bench/remote/remote-run', 'bench/gate/shard-probe.sh', *args], cwd=tree, stdout=log,
-                               stderr=subprocess.STDOUT, env=dict(os.environ, REMOTE_TYPE='xlarge'))
+                               stderr=subprocess.STDOUT, env={**{k: v for k, v in os.environ.items() if k != 'REMOTE_VM'}, 'REMOTE_TYPE': 'xlarge'})
         finally:
             git('worktree', 'remove', '--force', tree)
     return {i: judge(part, i, d) for i in items}

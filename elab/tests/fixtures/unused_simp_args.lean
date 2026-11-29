@@ -30,3 +30,23 @@ public theorem untouched (n : Nat) : True := by
   let s : Nat → Nat := fun k => k + 1
   have : n = n := by simp [s]
   trivial
+
+/-- A permutation lemma is applied where `acLt` orders the term with the `let`'s value as the context holds it, with
+its universe metavariables assigned but not instantiated, below its rewritten form: `Nat.add_comm` is used. -/
+public theorem perm_over_let_value {F : Type u} [BEq F] (g : F → F) (data : List (F × F)) :
+    data.foldl (fun c x => if g x.1 == x.2 then c + 1 else c) 0 = (data.filter fun x => g x.1 == x.2).length := by
+  let pred : F × F → Bool := fun point ↦ g point.1 == point.2
+  let step : Nat → F × F → Nat := fun count point ↦ if pred point then count + 1 else count
+  have hfold : ∀ (xs : List (F × F)) acc, xs.foldl step acc = acc + (xs.filter pred).length := by
+    intro xs
+    induction xs with
+    | nil => intro acc; simp
+    | cons point tail ih =>
+      intro acc
+      simp only [List.foldl_cons]
+      rw [ih]
+      by_cases h : pred point = true
+      · simp [step, pred, h, Nat.add_assoc, Nat.add_comm]
+      · have hfalse : pred point = false := by cases hp : pred point <;> simp_all
+        simp [step, pred, hfalse, Nat.add_comm]
+  simpa [pred, step] using hfold data 0

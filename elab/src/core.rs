@@ -145,6 +145,8 @@ pub trait Core: 'static {
     fn add_const(&mut self, c: Const, export: crate::modules::Exported);
     /// Register the structural pre-definition from which unfolding equations are stated.
     fn register_structural_eqn(&mut self, name: Name, info: crate::env::StructuralEqnInfo);
+    /// Register `name`'s well-founded recursion information (`WF.eqnInfoExt`), its expressions made persistent.
+    fn register_wf_eqn(&mut self, name: Name, info: crate::env::WfEqnInfo);
     /// Roll back the current module's additions and adoptions that Lean dropped with its environment.
     /// The kernel retracts the layers containing these declarations and checks their retained members again.
     fn forget_consts(&mut self, names: &[Name]) -> Result<(), String>;
@@ -535,6 +537,8 @@ pub trait Core: 'static {
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
     fn instantiate_level(&mut self, l: Level) -> Level;
     fn normalize_level(&mut self, l: Level) -> Level;
+    /// `Level.normLt u v` on the levels as they are, assigned metavariables included.
+    fn level_norm_lt(&self, u: Level, v: Level) -> bool;
     fn dec_level(&mut self, l: Level) -> Option<Level>;
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
@@ -871,6 +875,15 @@ impl Core for Meta {
         info.value = self.st.persist(info.value).expect("persistent structural value");
         info.module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(u32::MAX);
         self.env.structural.insert(name, info);
+        self.environment_generation += 1;
+    }
+    fn register_wf_eqn(&mut self, name: Name, mut info: crate::env::WfEqnInfo) {
+        info.ty = self.instantiate_mvars(info.ty);
+        info.value = self.instantiate_mvars(info.value);
+        info.ty = self.st.persist(info.ty).expect("persistent well-founded recursion type");
+        info.value = self.st.persist(info.value).expect("persistent well-founded recursion value");
+        info.module = self.modules.as_ref().and_then(|modules| modules.current).unwrap_or(u32::MAX);
+        self.env.wf.insert(name, info);
         self.environment_generation += 1;
     }
     fn add_const(&mut self, c: Const, export: crate::modules::Exported) {
@@ -1717,6 +1730,9 @@ impl Core for Meta {
     }
     fn normalize_level(&mut self, l: Level) -> Level {
         Meta::normalize_level(self, l)
+    }
+    fn level_norm_lt(&self, u: Level, v: Level) -> bool {
+        Meta::level_norm_lt(self, u, v)
     }
     fn dec_level(&mut self, l: Level) -> Option<Level> {
         Meta::dec_level(self, l)
