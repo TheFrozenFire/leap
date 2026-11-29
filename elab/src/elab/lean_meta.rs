@@ -3888,6 +3888,14 @@ impl<C: Core> Elab<C> {
         Some(r)
     }
 
+    /// Capture a scoped command's environment, options, namespace and opens for its info tree.
+    pub(crate) fn lean_meta_command_info_context(&mut self) -> Option<Result<crate::elab::info_tree::LeanContext, String>> {
+        let mut meta = Meta::enter(self)?;
+        let r = info::snapshot_command_context(&mut meta.rt).map_err(|Trap(t)| format!("command info context: {t}"));
+        drop(meta);
+        Some(r)
+    }
+
     /// Lean's parser extension takes up the parser entries a command registered (each global, scoped or local), as
     /// Lean's syntax commands add them (`Leap.parserEntriesCommand`).
     pub(crate) fn lean_meta_parser_entries(&mut self, entries: &[(crate::parse::state::Entry, crate::parse::module::Kind)]) -> R<()> {
