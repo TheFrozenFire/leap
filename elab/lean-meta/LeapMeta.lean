@@ -3149,9 +3149,10 @@ unsafe def sparseCasesOnEntries (n indName : Name) (majorPos arity : Nat) (ctors
   let info : Meta.SparseCasesOnInfo := { indName, majorPos, arity, insterestingCtors := ctors }
   return #[recordEntry sparseCasesOnExtName n, recordEntry sparseCasesOnInfoExtName (n, info)]
 
-/-- A generated congruence theorem's argument kinds. None for a theorem `env` lacks. -/
+/-- A generated congruence theorem's argument kinds. None for a theorem `env` lacks, one another branch realized (an
+earlier declaration's asynchronous proof) included, as `mkMapDeclarationExtension`'s export keeps it. -/
 unsafe def congrKindsEntries (env : Environment) (n : Name) (kinds : Array String) : IO (Array RecordEntry) := do
-  unless env.contains n do return #[]
+  unless env.contains (skipRealize := false) n do return #[]
   let kinds ← IO.ofExcept (kinds.mapM congrKindOfString)
   return #[recordEntry congrKindsExt.name (n, kinds)]
 
@@ -3160,10 +3161,11 @@ action's `modifyEnv` does. -/
 def publishCongrKinds (env : Environment) (n : Name) (kinds : Array String) : IO Environment := do
   return congrKindsExt.insert env n (← IO.ofExcept (kinds.mapM congrKindOfString))
 
-/-- A functional induction principle's correspondence with its function. None for a principle `env` lacks. -/
+/-- A functional induction principle's correspondence with its function. None for a principle `env` lacks, one
+another branch realized included, as `mkMapDeclarationExtension`'s export keeps it. -/
 unsafe def funIndInfoEntries (env : Environment) (n funName : Name) (levelMask : Array Bool) (params : Array String) :
     IO (Array RecordEntry) := do
-  unless env.contains n do return #[]
+  unless env.contains (skipRealize := false) n do return #[]
   let info : FunIndInfo := ⟨funName, n, levelMask, ← IO.ofExcept (params.mapM funIndParamOfString)⟩
   return #[recordEntry funIndInfoExt.name (n, info)]
 
