@@ -1370,9 +1370,12 @@ def rawNatRec : Export.Recursor := {
 def rawNatDecl : Export.Decl :=
   .inductive
     ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-       ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-    ({ name := ``Nat.zero, levelParams := List.nil, type := eNat } ::
-     { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat } :: List.nil)
+       all := ``Nat :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0,
+       isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+    ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+       induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+     { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+       induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
     (rawNatRec :: List.nil)
 
 /-- Helper: valid single-nullary-constructor `Type` inductive with full recursor & rule. -/
@@ -1388,8 +1391,10 @@ def mkNullaryTypeDecl (tyName ctorName : Lean.Name) : Export.Decl :=
       (.lam (.app (.bvar 0) eMk) (.bvar 0))
   .inductive
     ({ name := tyName, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-       ctors := ctorName :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-    ({ name := ctorName, levelParams := List.nil, type := eT } :: List.nil)
+       all := tyName :: List.nil, ctors := ctorName :: List.nil, numNested := 0,
+       isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+    ({ name := ctorName, levelParams := List.nil, type := eT,
+       induct := tyName, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } :: List.nil)
     ({ name := Lean.Name.str tyName "rec", levelParams := `u :: List.nil, type := recTy,
        all := tyName :: List.nil, numParams := 0, numIndices := 0, numMotives := 1, numMinors := 1,
        rules := { ctor := ctorName, nfields := 0, rhs := recRhs } :: List.nil,
@@ -1414,8 +1419,10 @@ def testRawU1Scope : Bool :=
   let mkT (tTy mkTy recTy : Export.Expr) : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := tTy, numParams := 0, numIndices := 0,
-         ctors := `T.mk :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := `T.mk, levelParams := List.nil, type := mkTy } :: List.nil)
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil, type := mkTy,
+         induct := `T, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } :: List.nil)
       ({ name := `T.rec, levelParams := `u :: List.nil, type := recTy,
          all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 1, numMinors := 1,
          rules := { ctor := `T.mk, nfields := 0, rhs := validTRecRhs } :: List.nil,
@@ -1423,15 +1430,40 @@ def testRawU1Scope : Bool :=
   let okBase := (checkRawDecls 200 (mkT eType eT validTRecTy :: List.nil)).isOk
   let badFormer := failsWith (checkRawDecls 200 (mkT (.letE eT eTmk eType) eT validTRecTy :: List.nil))
     (.reject (.unknownName `T))
-  let badCtor := failsWith (checkRawDecls 200 (mkT eType (.letE eT eTmk eT) validTRecTy :: List.nil))
+  let badCtorLetRet := failsWith (checkRawDecls 200 (mkT eType (.letE eT eTmk eT) validTRecTy :: List.nil))
+    (.reject .shape)
+  let validTRec1Ty : Export.Expr :=
+    .forallE (.forallE eT (.sort (.param `u)))
+      (.forallE (.forallE (.const `U List.nil) (.app (.bvar 1) (.app eTmk (.bvar 0))))
+        (.forallE eT (.app (.bvar 2) (.bvar 0))))
+  let validTRec1Rhs : Export.Expr :=
+    .lam (.forallE eT (.sort (.param `u)))
+      (.lam (.forallE (.const `U List.nil) (.app (.bvar 1) (.app eTmk (.bvar 0))))
+        (.lam (.const `U List.nil) (.app (.bvar 1) (.bvar 0))))
+  let mkT1 (mkTy : Export.Expr) (isRecFlag : Bool) : Export.Decl :=
+    .inductive
+      ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
+         isRec := isRecFlag, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil, type := mkTy,
+         induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      ({ name := `T.rec, levelParams := `u :: List.nil, type := validTRec1Ty,
+         all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 1, numMinors := 1,
+         rules := { ctor := `T.mk, nfields := 1, rhs := validTRec1Rhs } :: List.nil,
+         k := false, isUnsafe := false } :: List.nil)
+  let uDecl := mkNullaryTypeDecl `U `U.u
+  let badCtorField := failsWith
+    (checkRawDecls 200 (uDecl :: mkT1 (.forallE (.letE (.const `U List.nil) eTmk (.const `U List.nil)) eT) false :: List.nil))
+    (.reject (.unknownName `T.mk))
+  let badCtorPost := failsWith
+    (checkRawDecls 200 (uDecl :: mkT1 (.forallE (.letE eT eTmk (.const `U List.nil)) eT) true :: List.nil))
     (.reject (.unknownName `T.mk))
   let badRec := failsWith (checkRawDecls 200 (mkT eType eT (.letE validTRecTy eTrec validTRecTy) :: List.nil))
     (.reject (.unknownName `T.rec))
-  let uDecl := mkNullaryTypeDecl `U `U.u
   let okEarlierLet :=
     (checkRawDecls 200
       (uDecl :: mkT (.letE (.const `U List.nil) (.const `U.u List.nil) eType) eT validTRecTy :: List.nil)).isOk
-  okBase && badFormer && badCtor && badRec && okEarlierLet
+  okBase && badFormer && badCtorLetRet && badCtorField && badCtorPost && badRec && okEarlierLet
 #guard testRawU1Scope
 
 /-- U2: `String` acceleration carries its exact sort index in a mutual block (exact failure constructors). -/
@@ -1484,14 +1516,17 @@ def testRawU2StringSort : Bool :=
     .inductive
       ({ name := ``List, levelParams := `u :: List.nil,
          type := .forallE (.sort (.succ (.param `u))) (.sort (.succ (.param `u))),
-         numParams := 1, numIndices := 0, ctors := ``List.nil :: ``List.cons :: List.nil,
-         numNested := 0, isUnsafe := false } :: List.nil)
+         numParams := 1, numIndices := 0, all := ``List :: List.nil,
+         ctors := ``List.nil :: ``List.cons :: List.nil,
+         numNested := 0, isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
       ({ name := ``List.nil, levelParams := `u :: List.nil,
-         type := .forallE (.sort (.succ (.param `u))) (eList (.param `u) (.bvar 0)) } ::
+         type := .forallE (.sort (.succ (.param `u))) (eList (.param `u) (.bvar 0)),
+         induct := ``List, cidx := 0, numParams := 1, numFields := 0, isUnsafe := false } ::
        { name := ``List.cons, levelParams := `u :: List.nil,
          type := .forallE (.sort (.succ (.param `u)))
            (.forallE (.bvar 0)
-             (.forallE (eList (.param `u) (.bvar 1)) (eList (.param `u) (.bvar 2)))) } :: List.nil)
+             (.forallE (eList (.param `u) (.bvar 1)) (eList (.param `u) (.bvar 2)))),
+         induct := ``List, cidx := 1, numParams := 1, numFields := 2, isUnsafe := false } :: List.nil)
       ({ name := `List.rec, levelParams := `v :: `u :: List.nil, type := listRecTy,
          all := ``List :: List.nil, numParams := 1, numIndices := 0, numMotives := 1, numMinors := 2,
          rules :=
@@ -1509,8 +1544,10 @@ def testRawU2StringSort : Bool :=
   let charDecl : Export.Decl :=
     .inductive
       ({ name := ``Char, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := ``Char.mk :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := ``Char.mk, levelParams := List.nil, type := .forallE eNat (.forallE eNat eChar) } :: List.nil)
+         all := ``Char :: List.nil, ctors := ``Char.mk :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := ``Char.mk, levelParams := List.nil, type := .forallE eNat (.forallE eNat eChar),
+         induct := ``Char, cidx := 0, numParams := 0, numFields := 2, isUnsafe := false } :: List.nil)
       ({ name := `Char.rec, levelParams := `u :: List.nil, type := charRecTy,
          all := ``Char :: List.nil, numParams := 0, numIndices := 0, numMotives := 1, numMinors := 1,
          rules := { ctor := ``Char.mk, nfields := 2, rhs := charRecRhs } :: List.nil,
@@ -1543,11 +1580,15 @@ def testRawU2StringSort : Bool :=
   let mutualDStr : Export.Decl :=
     .inductive
       ({ name := `D, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := `D.mk :: List.nil, numNested := 0, isUnsafe := false } ::
+         all := `D :: ``String :: List.nil, ctors := `D.mk :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } ::
        { name := ``String, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := `String.mk :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := `D.mk, levelParams := List.nil, type := eD } ::
-       { name := `String.mk, levelParams := List.nil, type := eStr } :: List.nil)
+         all := `D :: ``String :: List.nil, ctors := `String.mk :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `D.mk, levelParams := List.nil, type := eD,
+         induct := `D, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := `String.mk, levelParams := List.nil, type := eStr,
+         induct := ``String, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } :: List.nil)
       ({ name := `D.rec, levelParams := `u :: List.nil, type := mutualDRecTy,
          all := `D :: ``String :: List.nil, numParams := 0, numIndices := 0, numMotives := 2, numMinors := 2,
          rules := { ctor := `D.mk, nfields := 0, rhs := mutualDRhs } :: List.nil,
@@ -1616,12 +1657,14 @@ def testRawU3RecArity : Bool :=
   let orDecl : Export.Decl :=
     .inductive
       ({ name := `Or, levelParams := List.nil, type := .forallE eProp (.forallE eProp eProp),
-         numParams := 2, numIndices := 0, ctors := `Or.inl :: `Or.inr :: List.nil,
-         numNested := 0, isUnsafe := false } :: List.nil)
+         numParams := 2, numIndices := 0, all := `Or :: List.nil, ctors := `Or.inl :: `Or.inr :: List.nil,
+         numNested := 0, isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
       ({ name := `Or.inl, levelParams := List.nil,
-         type := .forallE eProp (.forallE eProp (.forallE (.bvar 1) (.app (.app eOr (.bvar 2)) (.bvar 1)))) } ::
+         type := .forallE eProp (.forallE eProp (.forallE (.bvar 1) (.app (.app eOr (.bvar 2)) (.bvar 1)))),
+         induct := `Or, cidx := 0, numParams := 2, numFields := 1, isUnsafe := false } ::
        { name := `Or.inr, levelParams := List.nil,
-         type := .forallE eProp (.forallE eProp (.forallE (.bvar 0) (.app (.app eOr (.bvar 2)) (.bvar 1)))) } :: List.nil)
+         type := .forallE eProp (.forallE eProp (.forallE (.bvar 0) (.app (.app eOr (.bvar 2)) (.bvar 1)))),
+         induct := `Or, cidx := 1, numParams := 2, numFields := 1, isUnsafe := false } :: List.nil)
       ({ name := `Or.rec, levelParams := List.nil, type := orRecTy,
          all := `Or :: List.nil, numParams := 2, numIndices := 0, numMotives := 1, numMinors := 2,
          rules :=
@@ -1664,9 +1707,12 @@ def testRawU4CtorNames : Bool :=
   let fakeNat : Export.Decl :=
     .inductive
       ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := `Nat.z :: `Nat.s :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := `Nat.z, levelParams := List.nil, type := eNat } ::
-       { name := `Nat.s, levelParams := List.nil, type := .forallE eNat eNat } :: List.nil)
+         all := ``Nat :: List.nil, ctors := `Nat.z :: `Nat.s :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `Nat.z, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := `Nat.s, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       ({ name := `Nat.rec, levelParams := `u :: List.nil, type := fakeNatRecTy,
          all := ``Nat :: List.nil, numParams := 0, numIndices := 0, numMotives := 1, numMinors := 2,
          rules :=
@@ -1695,9 +1741,12 @@ def testRawU4CtorNames : Bool :=
         (.lam (.app (.bvar 0) ec0) (.lam (.app (.bvar 1) ec1) (.bvar 0)))
     .inductive
       ({ name := ``Bool, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := c0 :: c1 :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := c0, levelParams := List.nil, type := eBool } ::
-       { name := c1, levelParams := List.nil, type := eBool } :: List.nil)
+         all := ``Bool :: List.nil, ctors := c0 :: c1 :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := c0, levelParams := List.nil, type := eBool,
+         induct := ``Bool, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := c1, levelParams := List.nil, type := eBool,
+         induct := ``Bool, cidx := 1, numParams := 0, numFields := 0, isUnsafe := false } :: List.nil)
       ({ name := `Bool.rec, levelParams := `u :: List.nil, type := bRecTy,
          all := ``Bool :: List.nil, numParams := 0, numIndices := 0, numMotives := 1, numMinors := 2,
          rules :=
@@ -1721,9 +1770,12 @@ def testRawW4RecursorType : Bool :=
   let forgedNat : Export.Decl :=
     .inductive
       ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat } ::
-       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat } :: List.nil)
+         all := ``Nat :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       ({ rawNatRec with type := .forallE eNat eNat } :: List.nil)
   let forgedNatRej := failsWith (checkRawDecls 200 (forgedNat :: List.nil)) (.reject .shape)
   let ePair : Export.Expr := .const `Pair List.nil
@@ -1755,10 +1807,11 @@ def testRawW4RecursorType : Bool :=
   let mkPair (recTy : Export.Expr) : Export.Decl :=
     .inductive
       ({ name := `Pair, levelParams := List.nil, type := .forallE eType eType,
-         numParams := 1, numIndices := 0, ctors := `Pair.mk :: List.nil,
-         numNested := 0, isUnsafe := false } :: List.nil)
+         numParams := 1, numIndices := 0, all := `Pair :: List.nil, ctors := `Pair.mk :: List.nil,
+         numNested := 0, isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
       ({ name := `Pair.mk, levelParams := List.nil,
-         type := .forallE eType (.forallE (.app ePair (.bvar 0)) (.forallE (.bvar 1) (.app ePair (.bvar 2)))) } :: List.nil)
+         type := .forallE eType (.forallE (.app ePair (.bvar 0)) (.forallE (.bvar 1) (.app ePair (.bvar 2)))),
+         induct := `Pair, cidx := 0, numParams := 1, numFields := 2, isUnsafe := false } :: List.nil)
       ({ name := `Pair.rec, levelParams := `u :: List.nil, type := recTy,
          all := `Pair :: List.nil, numParams := 1, numIndices := 0, numMotives := 1, numMinors := 1,
          rules := { ctor := `Pair.mk, nfields := 2, rhs := pairRuleRhs } :: List.nil,
@@ -1785,7 +1838,8 @@ fuelled raw WHNF termination witness (`Ω`). -/
 def testRawShapePinAndFuel : Bool :=
   let falseTy : Export.InductiveType :=
     { name := `False, levelParams := List.nil, type := eProp, numParams := 0, numIndices := 0,
-      ctors := List.nil, numNested := 0, isUnsafe := false }
+      all := `False :: List.nil, ctors := List.nil, numNested := 0,
+      isRec := false, isReflexive := false, isUnsafe := false }
   let falseRec : Export.Recursor := {
     name := `False.rec, levelParams := `u :: List.nil,
     type := .forallE (.forallE (.const `False List.nil) (.sort (.param `u)))
@@ -1820,7 +1874,8 @@ def testRawShapePinAndFuel : Bool :=
   let omegaDecl : Export.Decl :=
     .inductive
       ({ name := `Omega, levelParams := List.nil, type := omega, numParams := 0, numIndices := 0,
-         ctors := List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+         all := `Omega :: List.nil, ctors := List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
       List.nil List.nil
   let omegaRej := failsWith (checkRawDecls 20 (omegaDecl :: List.nil)) (.decline .unreducedOccurrence)
   shapeTrueOk && shapeFakeRej && omegaRej
@@ -1858,8 +1913,10 @@ def testRawStagedProjRejected : Bool :=
   let astraDecl : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := `T.mk :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := `T.mk, levelParams := List.nil, type := astraCtorTy } :: List.nil)
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil, type := astraCtorTy,
+         induct := `T, cidx := 0, numParams := 0, numFields := 2, isUnsafe := false } :: List.nil)
       ({ name := `T.rec, levelParams := `u :: List.nil, type := astraRecTy,
          all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 1, numMinors := 1,
          rules := { ctor := `T.mk, nfields := 2, rhs := astraRecRhs } :: List.nil,
@@ -1877,8 +1934,10 @@ def testRawStagedProjRejected : Bool :=
   let mkBoxT (ctorTy recTy : Export.Expr) : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := `T.mk :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := `T.mk, levelParams := List.nil, type := ctorTy } :: List.nil)
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil, type := ctorTy,
+         induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       ({ name := `T.rec, levelParams := `u :: List.nil, type := recTy,
          all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 1, numMinors := 1,
          rules := { ctor := `T.mk, nfields := 1, rhs := validRecRhs } :: List.nil,
@@ -1922,11 +1981,12 @@ def testRawQuotAdmission : Bool :=
     .inductive
       ({ name := `Eq, levelParams := `u_1 :: List.nil,
          type := .forallE (.sort (.param `u_1)) (.forallE (.bvar 0) (.forallE (.bvar 1) eProp)),
-         numParams := 2, numIndices := 1, ctors := `Eq.refl :: List.nil,
-         numNested := 0, isUnsafe := false } :: List.nil)
+         numParams := 2, numIndices := 1, all := `Eq :: List.nil, ctors := `Eq.refl :: List.nil,
+         numNested := 0, isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
       ({ name := `Eq.refl, levelParams := `u_1 :: List.nil,
          type := .forallE (.sort (.param `u_1)) (.forallE (.bvar 0)
-           (.app (.app (.app (eEq (.param `u_1)) (.bvar 1)) (.bvar 0)) (.bvar 0))) } :: List.nil)
+           (.app (.app (.app (eEq (.param `u_1)) (.bvar 1)) (.bvar 0)) (.bvar 0))),
+         induct := `Eq, cidx := 0, numParams := 2, numFields := 0, isUnsafe := false } :: List.nil)
       ({ name := `Eq.rec, levelParams := `u :: `u_1 :: List.nil, type := eqRecTy,
          all := `Eq :: List.nil, numParams := 2, numIndices := 1, numMotives := 1, numMinors := 1,
          rules := { ctor := `Eq.refl, nfields := 0, rhs := eqReflRhs } :: List.nil,
@@ -2023,20 +2083,28 @@ def testRawRecSetAndRules : Bool :=
   let mkAB (recs : List Export.Recursor) : Export.Decl :=
     .inductive
       ({ name := `A, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := `A.mk :: List.nil, numNested := 0, isUnsafe := false } ::
+         all := `A :: `B :: List.nil, ctors := `A.mk :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } ::
        { name := `B, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := `B.base :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := `A.mk, levelParams := List.nil, type := .forallE eB eA } ::
-       { name := `B.base, levelParams := List.nil, type := eB } :: List.nil)
+         all := `A :: `B :: List.nil, ctors := `B.base :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `A.mk, levelParams := List.nil, type := .forallE eB eA,
+         induct := `A, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } ::
+       { name := `B.base, levelParams := List.nil, type := eB,
+         induct := `B, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } :: List.nil)
       recs
   let omittedBRej := failsWith (checkRawDecls 300 (mkAB (recA :: List.nil) :: List.nil)) (.reject .shape)
   let fullABOk := (checkRawDecls 300 (mkAB (recA :: recB :: List.nil) :: List.nil)).isOk
-  -- Modified `Nat.zero` rule RHS (e.g. `fun motive hz hs => hs Nat.zero hz` instead of `hz`)
+  -- Same-type non-defeq `Nat.zero` rule RHS (`twist (motive Nat.zero) hz`, Astra C1):
+  -- passes typing and fails specifically on conversion against the kernel ι-rule.
+  let twistAx : Export.Decl :=
+    .axiom { name := `twist, levelParams := `u :: List.nil,
+             type := .forallE (.sort (.param `u)) (.forallE (.bvar 0) (.bvar 1)) } false
   let badNatZeroRhs : Export.Expr :=
     .lam (.forallE eNat (.sort (.param `u)))
       (.lam (.app (.bvar 0) eNatZero)
         (.lam (.forallE eNat (.forallE (.app (.bvar 2) (.bvar 0)) (.app (.bvar 3) (.app eNatSucc (.bvar 1)))))
-          (.app (.app (.bvar 0) eNatZero) (.bvar 1))))
+          (.app (.app (.const `twist (.param `u :: List.nil)) (.app (.bvar 2) eNatZero)) (.bvar 1))))
   let badNatRec : Export.Recursor := {
     rawNatRec with
     rules :=
@@ -2046,11 +2114,14 @@ def testRawRecSetAndRules : Bool :=
   let badNatDecl : Export.Decl :=
     .inductive
       ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat } ::
-       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat } :: List.nil)
+         all := ``Nat :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       (badNatRec :: List.nil)
-  let badNatRuleRej := failsWith (checkRawDecls 300 (badNatDecl :: List.nil)) (.reject .shape)
+  let badNatRuleRej := failsWith (checkRawDecls 300 (twistAx :: badNatDecl :: List.nil)) (.reject .shape)
   omittedBRej && fullABOk && badNatRuleRej
 #guard testRawRecSetAndRules
 
@@ -2073,10 +2144,11 @@ def testRawPeelKForallsFuel : Bool :=
   let optDecl : Export.Decl :=
     .inductive
       ({ name := `Opt, levelParams := List.nil, type := .forallE eType eType,
-         numParams := 1, numIndices := 0, ctors := `Opt.some :: List.nil,
-         numNested := 0, isUnsafe := false } :: List.nil)
+         numParams := 1, numIndices := 0, all := `Opt :: List.nil, ctors := `Opt.some :: List.nil,
+         numNested := 0, isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
       ({ name := `Opt.some, levelParams := List.nil,
-         type := .forallE eType (.forallE (.bvar 0) (.app eOpt (.bvar 1))) } :: List.nil)
+         type := .forallE eType (.forallE (.bvar 0) (.app eOpt (.bvar 1))),
+         induct := `Opt, cidx := 0, numParams := 1, numFields := 1, isUnsafe := false } :: List.nil)
       ({ name := `Opt.rec, levelParams := `u :: List.nil, type := optRecTy,
          all := `Opt :: List.nil, numParams := 1, numIndices := 0, numMotives := 1, numMinors := 1,
          rules := { ctor := `Opt.some, nfields := 1, rhs := optSomeRhs } :: List.nil,
@@ -2086,16 +2158,19 @@ def testRawPeelKForallsFuel : Bool :=
   let badNestedDecl : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := `T.mk :: List.nil, numNested := 1, isUnsafe := false } :: List.nil)
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 1,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
       ({ name := `T.mk, levelParams := List.nil,
-         type := .forallE (.app eOpt (.app wLam wLam)) eT } :: List.nil)
+         type := .forallE (.app eOpt (.app wLam wLam)) eT,
+         induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       List.nil
   failsWith (checkRawDecls 25 (optDecl :: badNestedDecl :: List.nil)) (.decline .unreducedOccurrence)
 #guard testRawPeelKForallsFuel
 
-/-- Astra #8 controls:
+/-- Astra #8 / Fable F1 #1 controls:
 1. `Nat.rec` spelling `motive (natLit 0)` in its exported base minor is accepted.
-2. Constructor return head `Nat → (let X : Type := T; X)` is accepted. -/
+2. Constructor return head `Nat → (let X : Type := T; X)` is REJECTED with `.reject .shape`
+   (matching Lean and `kernel/src/inductive.rs`, which peel constructor telescopes syntactically). -/
 def testRawAstra8Controls : Bool :=
   let natRecLitTy : Export.Expr :=
     .forallE (.forallE eNat (.sort (.param `u)))
@@ -2105,9 +2180,12 @@ def testRawAstra8Controls : Bool :=
   let natLitDecl : Export.Decl :=
     .inductive
       ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat } ::
-       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat } :: List.nil)
+         all := ``Nat :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       ({ rawNatRec with type := natRecLitTy } :: List.nil)
   let eT : Export.Expr := .const `T List.nil
   let eTmk : Export.Expr := .const `T.mk List.nil
@@ -2122,14 +2200,17 @@ def testRawAstra8Controls : Bool :=
   let letCodDecl : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := `T.mk :: List.nil, numNested := 0, isUnsafe := false } :: List.nil)
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
       ({ name := `T.mk, levelParams := List.nil,
-         type := .forallE eNat (.letE eType eT (.bvar 0)) } :: List.nil)
+         type := .forallE eNat (.letE eType eT (.bvar 0)),
+         induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       ({ name := `T.rec, levelParams := `u :: List.nil, type := letCodRecTy,
          all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 1, numMinors := 1,
          rules := { ctor := `T.mk, nfields := 1, rhs := letCodRhs } :: List.nil,
          k := false, isUnsafe := false } :: List.nil)
-  (checkRawDecls 300 (natLitDecl :: letCodDecl :: List.nil)).isOk
+  (checkRawDecls 300 (natLitDecl :: List.nil)).isOk &&
+  failsWith (checkRawDecls 300 (natLitDecl :: letCodDecl :: List.nil)) (.reject .shape)
 #guard testRawAstra8Controls
 
 /-- Stage 5 / Astra #9 / Fable O1: Interleaved container auxiliary minor permutation.
@@ -2181,12 +2262,14 @@ def testRawInterleavedAuxMinor : Bool :=
   let cDecl : Export.Decl :=
     .inductive
       ({ name := `C, levelParams := List.nil, type := .forallE eType eType,
-         numParams := 1, numIndices := 0, ctors := `C.nil :: `C.cons :: List.nil,
-         numNested := 0, isUnsafe := false } :: List.nil)
+         numParams := 1, numIndices := 0, all := `C :: List.nil, ctors := `C.nil :: `C.cons :: List.nil,
+         numNested := 0, isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
       ({ name := `C.nil, levelParams := List.nil,
-         type := .forallE eType (.app eC (.bvar 0)) } ::
+         type := .forallE eType (.app eC (.bvar 0)),
+         induct := `C, cidx := 0, numParams := 1, numFields := 0, isUnsafe := false } ::
        { name := `C.cons, levelParams := List.nil,
-         type := .forallE eType (.forallE (.app eC (.bvar 0)) (.forallE (.bvar 1) (.app eC (.bvar 2)))) } :: List.nil)
+         type := .forallE eType (.forallE (.app eC (.bvar 0)) (.forallE (.bvar 1) (.app eC (.bvar 2)))),
+         induct := `C, cidx := 1, numParams := 1, numFields := 2, isUnsafe := false } :: List.nil)
       ({ name := `C.rec, levelParams := `u :: List.nil, type := cRecTy,
          all := `C :: List.nil, numParams := 1, numIndices := 0, numMotives := 1, numMinors := 2,
          rules :=
@@ -2240,9 +2323,10 @@ def testRawInterleavedAuxMinor : Bool :=
   let mkTDecl (hconsTy : Export.Expr) : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := eType,
-         numParams := 0, numIndices := 0, ctors := `T.node :: List.nil,
-         numNested := 1, isUnsafe := false } :: List.nil)
-      ({ name := `T.node, levelParams := List.nil, type := .forallE eCT eT } :: List.nil)
+         numParams := 0, numIndices := 0, all := `T :: List.nil, ctors := `T.node :: List.nil,
+         numNested := 1, isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.node, levelParams := List.nil, type := .forallE eCT eT,
+         induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       ({ name := `T.rec, levelParams := `u :: List.nil, type := mkTRecTy hconsTy eT 5,
          all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 2, numMinors := 3,
          rules := { ctor := `T.node, nfields := 1, rhs := nodeRhs } :: List.nil,
@@ -2300,16 +2384,21 @@ def testRawMutualContainerAuxOrder : Bool :=
   let eoDecl : Export.Decl :=
     .inductive
       ({ name := `EvenC, levelParams := List.nil, type := .forallE eType eType,
-         numParams := 1, numIndices := 0, ctors := `EvenC.nil :: `EvenC.cons :: List.nil,
-         numNested := 0, isUnsafe := false } ::
+         numParams := 1, numIndices := 0, all := `EvenC :: `OddC :: List.nil,
+         ctors := `EvenC.nil :: `EvenC.cons :: List.nil,
+         numNested := 0, isRec := true, isReflexive := false, isUnsafe := false } ::
        { name := `OddC, levelParams := List.nil, type := .forallE eType eType,
-         numParams := 1, numIndices := 0, ctors := `OddC.cons :: List.nil,
-         numNested := 0, isUnsafe := false } :: List.nil)
-      ({ name := `EvenC.nil, levelParams := List.nil, type := .forallE eType (.app eEv (.bvar 0)) } ::
+         numParams := 1, numIndices := 0, all := `EvenC :: `OddC :: List.nil,
+         ctors := `OddC.cons :: List.nil,
+         numNested := 0, isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `EvenC.nil, levelParams := List.nil, type := .forallE eType (.app eEv (.bvar 0)),
+         induct := `EvenC, cidx := 0, numParams := 1, numFields := 0, isUnsafe := false } ::
        { name := `EvenC.cons, levelParams := List.nil,
-         type := .forallE eType (.forallE (.bvar 0) (.forallE (.app eOd (.bvar 1)) (.app eEv (.bvar 2)))) } ::
+         type := .forallE eType (.forallE (.bvar 0) (.forallE (.app eOd (.bvar 1)) (.app eEv (.bvar 2)))),
+         induct := `EvenC, cidx := 1, numParams := 1, numFields := 2, isUnsafe := false } ::
        { name := `OddC.cons, levelParams := List.nil,
-         type := .forallE eType (.forallE (.bvar 0) (.forallE (.app eEv (.bvar 1)) (.app eOd (.bvar 2)))) } :: List.nil)
+         type := .forallE eType (.forallE (.bvar 0) (.forallE (.app eEv (.bvar 1)) (.app eOd (.bvar 2)))),
+         induct := `OddC, cidx := 0, numParams := 1, numFields := 2, isUnsafe := false } :: List.nil)
       ({ name := `EvenC.rec, levelParams := `u :: List.nil, type := mkCRecTy (.app eEv (.bvar 5)) 5,
          all := `EvenC :: `OddC :: List.nil, numParams := 1, numIndices := 0, numMotives := 2, numMinors := 3,
          rules :=
@@ -2362,9 +2451,10 @@ def testRawMutualContainerAuxOrder : Bool :=
   let tDecl : Export.Decl :=
     .inductive
       ({ name := `T, levelParams := List.nil, type := eType,
-         numParams := 0, numIndices := 0, ctors := `T.mk :: List.nil,
-         numNested := 2, isUnsafe := false } :: List.nil)
-      ({ name := `T.mk, levelParams := List.nil, type := .forallE eOdT eT } :: List.nil)
+         numParams := 0, numIndices := 0, all := `T :: List.nil, ctors := `T.mk :: List.nil,
+         numNested := 2, isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil, type := .forallE eOdT eT,
+         induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       ({ name := `T.rec, levelParams := `u :: List.nil, type := mkTRecTy eT 7,
          all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 3, numMinors := 4,
          rules := { ctor := `T.mk, nfields := 1, rhs := tMkRhs } :: List.nil,
@@ -2388,9 +2478,12 @@ def testRawNumNestedAndConstants : Bool :=
   let badNumNestedNat : Export.Decl :=
     .inductive
       ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
-         ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 1, isUnsafe := false } :: List.nil)
-      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat } ::
-       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat } :: List.nil)
+         all := ``Nat :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 1,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       (rawNatRec :: List.nil)
   let numNestedRej := failsWith (checkRawDecls 200 (badNumNestedNat :: List.nil)) (.reject .shape)
   let safeAx : Export.Decl :=
@@ -2415,5 +2508,222 @@ def testRawNumNestedAndConstants : Bool :=
   let illTypedOpqRej := failsWith (checkRawDecls 200 (rawNatDecl :: illTypedOpq :: List.nil)) (.reject .shape)
   numNestedRej && constantsOk && unsafeAxRej && nonPropThmRej && unsafeOpqRej && illTypedOpqRej
 #guard testRawNumNestedAndConstants
+
+/-- Stage 5 review fixes (Fable F1 #2/#3, Astra A2/A3): syntactic constructor telescope peeling,
+syntactic nested replacement (including dead `let`), and syntactic parameter uniformity.
+1. F1 #2: `def Arrow A B := A → B; T.mk : Arrow Nat T` → `.reject .shape`.
+2. F1 #3: `def F α := Box α; T.mk : F T → T` → `.reject .positivity`.
+3. Control: `def Id α := α; T.mk : Id T → T` → `.ok` (field positivity still reduces).
+4. A2: `T.mk : let X : Type := Box T; T` (dead `let` in return head, `numNested = 0`) → `.reject .shape`,
+   and `T.mk : (let X : Type := Box T; Nat) → T` (dead `let` in field, `numNested = 0`) → `.reject .shape`.
+5. A3: `T : Type → Type | T.mk : (α : Type) → (let X : Type := T Prop; T α)` → `.reject .positivity`. -/
+def testRawStage5SyntacticAnalysis : Bool :=
+  let eT : Export.Expr := .const `T List.nil
+  let eTmk : Export.Expr := .const `T.mk List.nil
+  let eBox : Export.Expr := .const `Box List.nil
+  let eBoxMk : Export.Expr := .const `Box.mk List.nil
+  let boxRecTy : Export.Expr :=
+    .forallE eType
+      (.forallE (.forallE (.app eBox (.bvar 0)) (.sort (.param `u)))
+        (.forallE (.forallE (.bvar 1) (.app (.bvar 1) (.app (.app eBoxMk (.bvar 2)) (.bvar 0))))
+          (.forallE (.app eBox (.bvar 2)) (.app (.bvar 2) (.bvar 0)))))
+  let boxRhs : Export.Expr :=
+    .lam eType
+      (.lam (.forallE (.app eBox (.bvar 0)) (.sort (.param `u)))
+        (.lam (.forallE (.bvar 1) (.app (.bvar 1) (.app (.app eBoxMk (.bvar 2)) (.bvar 0))))
+          (.lam (.bvar 2) (.app (.bvar 1) (.bvar 0)))))
+  let boxDecl : Export.Decl :=
+    .inductive
+      ({ name := `Box, levelParams := List.nil, type := .forallE eType eType,
+         numParams := 1, numIndices := 0, all := `Box :: List.nil, ctors := `Box.mk :: List.nil,
+         numNested := 0, isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `Box.mk, levelParams := List.nil,
+         type := .forallE eType (.forallE (.bvar 0) (.app eBox (.bvar 1))),
+         induct := `Box, cidx := 0, numParams := 1, numFields := 1, isUnsafe := false } :: List.nil)
+      ({ name := `Box.rec, levelParams := `u :: List.nil, type := boxRecTy,
+         all := `Box :: List.nil, numParams := 1, numIndices := 0, numMotives := 1, numMinors := 1,
+         rules := { ctor := `Box.mk, nfields := 1, rhs := boxRhs } :: List.nil,
+         k := false, isUnsafe := false } :: List.nil)
+  -- 1. F1 #2: `Arrow Nat T`
+  let arrowDef : Export.Decl :=
+    .def { name := `Arrow, levelParams := List.nil, type := .forallE eType (.forallE eType eType) }
+      (.lam eType (.lam eType (.forallE (.bvar 1) (.bvar 1)))) .safe .abbrev
+  let arrowT : Export.Decl :=
+    .inductive
+      ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil,
+         type := .app (.app (.const `Arrow List.nil) eNat) eT,
+         induct := `T, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } :: List.nil)
+      List.nil
+  let f1ArrowRej := failsWith (checkRawDecls 300 (rawNatDecl :: arrowDef :: arrowT :: List.nil)) (.reject .shape)
+  -- 2. F1 #3: `F T → T` where `F α := Box α`
+  let fDef : Export.Decl :=
+    .def { name := `F, levelParams := List.nil, type := .forallE eType eType }
+      (.lam eType (.app eBox (.bvar 0))) .safe .abbrev
+  let fNestedT : Export.Decl :=
+    .inductive
+      ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil,
+         type := .forallE (.app (.const `F List.nil) eT) eT,
+         induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
+  let f1AliasNestedRej := failsWith (checkRawDecls 300 (boxDecl :: fDef :: fNestedT :: List.nil)) (.reject .positivity)
+  -- 3. Control: `Id T → T` where `Id α := α` is accepted
+  let idDef : Export.Decl :=
+    .def { name := `IdT, levelParams := List.nil, type := .forallE eType eType }
+      (.lam eType (.bvar 0)) .safe .abbrev
+  let idRecT : Export.Decl :=
+    .inductive
+      ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil,
+         type := .forallE (.app (.const `IdT List.nil) eT) eT,
+         induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
+  let idControlOk := (checkRawDecls 300 (idDef :: idRecT :: List.nil)).isOk
+  -- 4. A2: dead `let X : Type := Box T` in return head and in field with `numNested = 0`
+  let a2RetDecl : Export.Decl :=
+    .inductive
+      ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil,
+         type := .letE eType (.app eBox eT) eT,
+         induct := `T, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } :: List.nil)
+      List.nil
+  let a2FieldDecl : Export.Decl :=
+    .inductive
+      ({ name := `T, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil,
+         type := .forallE (.letE eType (.app eBox eT) eNat) eT,
+         induct := `T, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
+  let a2RetRej := failsWith (checkRawDecls 300 (boxDecl :: a2RetDecl :: List.nil)) (.reject .shape)
+  let a2FieldRej := failsWith (checkRawDecls 300 (rawNatDecl :: boxDecl :: a2FieldDecl :: List.nil)) (.reject .shape)
+  -- 5. A3: `T : Type → Type | T.mk : (α : Type) → (let X : Type := T Prop; T α)`
+  let a3Decl : Export.Decl :=
+    .inductive
+      ({ name := `T, levelParams := List.nil, type := .forallE eType eType, numParams := 1, numIndices := 0,
+         all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil,
+         type := .forallE eType (.letE eType (.app eT eProp) (.app eT (.bvar 1))),
+         induct := `T, cidx := 0, numParams := 1, numFields := 0, isUnsafe := false } :: List.nil)
+      List.nil
+  let a3UniformRej := failsWith (checkRawDecls 300 (a3Decl :: List.nil)) (.reject .positivity)
+  let _ := eTmk
+  f1ArrowRej && f1AliasNestedRej && idControlOk && a2RetRej && a2FieldRej && a3UniformRej
+#guard testRawStage5SyntacticAnalysis
+
+/-- Stage 5 review fixes (Astra A4, A5, A6):
+1. A4: Quotient structural signature rejects convertible non-canonical `Quot` type with `.reject .shape`.
+2. A5: Reserved names (`axiom Quot : Type`, `_nested` def/inductive) and bad constructor/inductive
+   metadata (`isUnsafe`, `cidx`, `numFields`, `isRec`, `all`) reject with exact failure constructors.
+3. A6: Partial/omitted recursors accepted when independent (`Nat` with `recs = []`, leaving `Nat.rec`
+   unbound in `st.table`). -/
+def testRawStage5MetadataQuotPartialRec : Bool :=
+  -- 1. A4: Convertible non-canonical `Quot` type
+  let eEq (u : Export.Level) : Export.Expr := .const `Eq (u :: List.nil)
+  let eqDecl : Export.Decl :=
+    .inductive
+      ({ name := `Eq, levelParams := `u_1 :: List.nil,
+         type := .forallE (.sort (.param `u_1)) (.forallE (.bvar 0) (.forallE (.bvar 1) eProp)),
+         numParams := 2, numIndices := 1, all := `Eq :: List.nil, ctors := `Eq.refl :: List.nil,
+         numNested := 0, isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `Eq.refl, levelParams := `u_1 :: List.nil,
+         type := .forallE (.sort (.param `u_1)) (.forallE (.bvar 0)
+           (.app (.app (.app (eEq (.param `u_1)) (.bvar 1)) (.bvar 0)) (.bvar 0))),
+         induct := `Eq, cidx := 0, numParams := 2, numFields := 0, isUnsafe := false } :: List.nil)
+      List.nil
+  let nonCanonQuotTy : Export.Expr :=
+    .forallE (.sort (.param `u))
+      (.forallE (.forallE (.bvar 0) (.forallE (.bvar 1) (.letE eType eProp (.bvar 0))))
+        (.sort (.param `u)))
+  let badQuotDecl : Export.Decl :=
+    .quot { name := `Quot, levelParams := `u :: List.nil, type := nonCanonQuotTy } .type
+  let a4QuotRej := failsWith (checkRawDecls 300 (eqDecl :: badQuotDecl :: List.nil)) (.reject .shape)
+  -- 2. A5: Reserved names & bad metadata
+  let axQuot : Export.Decl := .axiom { name := `Quot, levelParams := List.nil, type := eType } false
+  let defNested : Export.Decl :=
+    .def { name := Lean.Name.str (Lean.Name.str .anonymous "_nested") "foo",
+           levelParams := List.nil, type := eNat } eNatZero .safe .opaque
+  let indNested : Export.Decl :=
+    .inductive
+      ({ name := Lean.Name.str (Lean.Name.str .anonymous "_nested") "T",
+         levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := Lean.Name.str (Lean.Name.str .anonymous "_nested") "T" :: List.nil,
+         ctors := List.nil, numNested := 0, isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      List.nil List.nil
+  let unsafeCtorNat : Export.Decl :=
+    .inductive
+      ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := ``Nat :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := true } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
+  let badCidxNat : Export.Decl :=
+    .inductive
+      ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := ``Nat :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
+  let badNumFieldsNat : Export.Decl :=
+    .inductive
+      ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := ``Nat :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 2, isUnsafe := false } :: List.nil)
+      List.nil
+  let badIsRecNat : Export.Decl :=
+    .inductive
+      ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := ``Nat :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
+  let axQuotRej := failsWith (checkRawDecls 200 (axQuot :: List.nil)) (.reject .shape)
+  let defNestedRej := failsWith (checkRawDecls 200 (rawNatDecl :: defNested :: List.nil)) (.reject .shape)
+  let indNestedRej := failsWith (checkRawDecls 200 (indNested :: List.nil)) (.reject .shape)
+  let unsafeCtorRej := failsWith (checkRawDecls 200 (unsafeCtorNat :: List.nil)) (.decline .unsafe)
+  let badCidxRej := failsWith (checkRawDecls 200 (badCidxNat :: List.nil)) (.reject .shape)
+  let badNumFieldsRej := failsWith (checkRawDecls 200 (badNumFieldsNat :: List.nil)) (.reject .shape)
+  let badIsRecRej := failsWith (checkRawDecls 200 (badIsRecNat :: List.nil)) (.reject .shape)
+  -- 3. A6: Partial/omitted recursors accepted when independent (`Nat` with `recs = []`)
+  let natNoRecs : Export.Decl :=
+    .inductive
+      ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := ``Nat :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
+  let a6OmittedOk := match checkRawDecls 200 (natNoRecs :: List.nil) with
+    | .ok st => (st.table.get? `Nat.rec).isNone
+    | .error _ => false
+  a4QuotRej && axQuotRej && defNestedRej && indNestedRej && unsafeCtorRej &&
+  badCidxRej && badNumFieldsRej && badIsRecRej && a6OmittedOk
+#guard testRawStage5MetadataQuotPartialRec
 
 end Metalean.Checker.Value.Test
