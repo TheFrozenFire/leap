@@ -32,10 +32,8 @@ order=(selfhost fixtures rc-check perf-compstark rc-check-interp files-compstark
   perf-aeneas heap-check interp verification-compstark verification-comppoly term verification-aeneas leap-build)
 lanes=(0 1)
 perf_tree=/home/agent/validate/performance
-# Full-project file builds run in 8 lanes, the parallel build as it runs on 8 cores, and the other parts in one, as the
-# guards do: a lane count that followed the VM's free memory would make runs incomparable.
-full_lanes=8
-perf_suite=$( { cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py"; echo "lanes $full_lanes"; } | sha256sum | cut -d' ' -f1)
+# The parts' lane counts are lib.sh's part_lanes.
+perf_suite=$( { cat "$repo/bench/file-build/guards.txt" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py"; echo "lanes $FULL_LANES"; } | sha256sum | cut -d' ' -f1)
 start=$(date +%s)
 # The parts, and (complete.txt) those that completed: validate-board.sh leaves out the others.
 printf '%s\n' "${order[@]}" > "$out/parts.txt"
@@ -244,7 +242,7 @@ run_part() {
   # past 30 is stuck, and holding the run for it delays every result.
   [ "$part" != fixtures ] || limit=5400
   [ "$part" != selfhost ] || limit=1800
-  [[ $part = files-* ]] && lanes=$full_lanes
+  lanes=$(part_lanes "$part")
   if [[ $part = files-* ]] && m=$(machine "$id") &&
     [ "$(jq -r .key "$stock_store/$m/${part#files-}.json" 2>/dev/null)" != "$(stock_key "${part#files-}")" ]; then
     stock="STOCK_WALL=1"

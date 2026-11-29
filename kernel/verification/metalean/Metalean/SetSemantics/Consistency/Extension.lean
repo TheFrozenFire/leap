@@ -7,6 +7,7 @@ module
 
 public import Metalean.SetSemantics.Consistency.Builtin.Eq
 public import Metalean.SetSemantics.Consistency.Inductive
+public import Metalean.SetSemantics.Consistency.NestedModel
 
 public section
 
@@ -49,8 +50,17 @@ noncomputable def Env.Model.addQuotient {pre : Env ζ}
 inductive IsAxiom : {ζ : Sigs} → {sig : Sig} → Entry ζ sig → Prop
   | intro {ζ : Sigs} {ℓ : Nat} (t : Expr ζ ℓ 0) : IsAxiom (.axiom t)
 
+/-- Model-support predicate for a single environment entry at its declaring predecessor `E`.
+
+Scope:
+- Non-inductive entries (`.def`, `.opaque`, `.quot`, and `.axiom`) satisfy `True` here;
+  axiom-freedom (`¬ IsAxiom entry`) is required separately by `Env.Model.extend` and `Con`.
+- An ordinary inductive block (`ι.nnested = 0`) requires `I.SetSmall E`.
+- A genuinely nested inductive block (`ι.nnested ≠ 0`) requires `I.NestedSupported E`, which
+  demands `1 ≤ I.level` under every valuation; nothing is claimed for nested blocks that can
+  live at level zero (e.g. `Prop` or `Sort u`). -/
 @[expose] def Entry.SetSupported {ζ : Sigs} {sig : Sig} (E : Env ζ) : Entry ζ sig → Prop
-  | .inductive I => I.SetSmall E
+  | .inductive (ι := ι) I => I.SetSmall E ∨ (ι.nnested ≠ 0 ∧ I.NestedSupported E)
   | _ => True
 
 inductive Env.Prefix.ForallEnv (p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop) :
@@ -84,7 +94,13 @@ noncomputable def Env.Model.extend {E₁ : Env ζ₁} {E₂ : Env ζ₂}
     | «axiom» type => exact (hentry.1 (.intro type)).elim
     | «opaque» => exact m.addOpaque hpre hwf
     | «def» => exact m.addDef hpre hwf
-    | «inductive» => exact m.addInductive hpre hwf hentry.2
+    | «inductive» I =>
+      open Classical in
+      if hsmall : I.SetSmall E₂ then
+        exact m.addInductive hpre hwf hsmall
+      else
+        have hnest := hentry.2.resolve_left hsmall
+        exact m.addNestedInductive hpre hwf hnest.1 hnest.2
     | quot => exact m.addQuotient hwf
 
 end Metalean

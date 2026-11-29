@@ -148,7 +148,7 @@ def baseDecls : List KDecl :=
   KDecl.«def» 0 idNatTy idNatVal ::
   KDecl.«theorem» 0 eqZeroTy eqZeroVal :: List.nil
 
-def baseEnv? : Option KEnv := checkDeclsSmall 200 #[] baseDecls
+def baseEnv? : Option KEnv := checkDecls 200 #[] baseDecls
 
 def testBaseDecls : Bool := baseEnv?.isSome
 #guard testBaseDecls
@@ -422,7 +422,7 @@ def testMutualPrimary : Bool :=
   let nat2 := natSucc (natSucc natZero)
   let thmTy := eqTy lOne natTy (countExpr (esucc (osucc ezero))) nat2
   let thmVal := eqRefl lOne natTy nat2
-  (baseEnv?.bind (checkDeclsSmall 200 · (KDecl.«inductive» kEvenOdd :: KDecl.«theorem» 0 thmTy thmVal :: List.nil))).isSome
+  (baseEnv?.bind (checkDecls 200 · (KDecl.«inductive» kEvenOdd :: KDecl.«theorem» 0 thmTy thmVal :: List.nil))).isSome
 #guard testMutualPrimary
 
 /-- Nested-of-nested container:
@@ -500,7 +500,7 @@ def testStructureEta : Bool :=
   let unitStar := KExpr.ctor 9 0 0 #[] #[] #[] #[]
   let thmTy := KExpr.forallE unitTy (eqTy lOne unitTy (.bvar 0) unitStar)
   let thmVal := KExpr.lam unitTy (eqRefl lOne unitTy (.bvar 0))
-  (baseEnv?.bind (checkDeclsSmall 200 · (KDecl.«inductive» kUnit :: KDecl.«theorem» 0 thmTy thmVal :: List.nil))).isSome
+  (baseEnv?.bind (checkDecls 200 · (KDecl.«inductive» kUnit :: KDecl.«theorem» 0 thmTy thmVal :: List.nil))).isSome
 #guard testStructureEta
 
 /-- Quotient elimination (`Quot.lift` reducing via `quotIota` on `Quot.mk`, plus `Quot.ind`). -/
@@ -515,7 +515,7 @@ def testQuotientElim : Bool :=
   let thmLiftVal := eqRefl lOne natTy natZero
   let thmIndTy := KExpr.forallE qTy trueTy
   let thmIndVal := KExpr.lam qTy (KExpr.quotInd 6 lOne natTy r (.lam qTy trueTy) (.lam natTy trueIntro) (.bvar 0))
-  (baseEnv?.bind (checkDeclsSmall 200 · (KDecl.«theorem» 0 thmLiftTy thmLiftVal :: KDecl.«theorem» 0 thmIndTy thmIndVal :: List.nil))).isSome
+  (baseEnv?.bind (checkDecls 200 · (KDecl.«theorem» 0 thmLiftTy thmLiftVal :: KDecl.«theorem» 0 thmIndTy thmIndVal :: List.nil))).isSome
 #guard testQuotientElim
 
 /-- K-like reduction on a neutral proof `h : Eq Nat 0 0`:
@@ -528,7 +528,7 @@ def testKLikeReduction : Bool :=
   let recApp := KExpr.recr 5 (.inl 0) #[lOne] lOne #[natTy, natZero] #[mot] #[nat1] #[natZero] (.bvar 0)
   let thmTy := KExpr.forallE eq00 (eqTy lOne natTy recApp nat1)
   let thmVal := KExpr.lam eq00 (eqRefl lOne natTy nat1)
-  (baseEnv?.bind (checkDeclSmall 200 · (KDecl.«theorem» 0 thmTy thmVal))).isSome
+  (baseEnv?.bind (checkDecl 200 · (KDecl.«theorem» 0 thmTy thmVal))).isSome
 #guard testKLikeReduction
 
 /-- Universe-polymorphic `Type u` nested inductive (`PolyList.{u}` + `PolyTree.{u} : Type u`)
@@ -1160,6 +1160,92 @@ def testPolySortZeroNestedRejected : Bool :=
     (fun kE => checkGeneralInductive 200 kE kPolySortT && !checkNestedConsistency 200 kE kPolySortT) &&
   testPolyTypeNested
 #guard testPolySortZeroNestedRejected
+
+/-- Positive test (syntactic fast path with `Nat` literals): container `LitBox (A : Type) : Type`
+with constructor `mk (x : A) (h : Eq Nat 2 2) : LitBox A`, where `h` contains raw `KExpr.natLit`
+(outside `noRecInfer`) and mentions neither the new family nor the child field `x`; then
+`LitTree : Type | node : LitBox LitTree → LitTree` is accepted via the syntactic fast path. -/
+def kLitBox : KInductive :=
+  let natTy := KExpr.ind 2 0 #[] #[] #[]
+  let lit2 := KExpr.natLit 2 2
+  { nlevels := 0
+    params := #[.sort lOne]
+    indices := #[#[]]
+    level := lOne
+    ctors := #[#[{
+      ordinary := #[
+        { type := .bvar 0, level := lOne },
+        { type := .ind 5 0 #[lOne] #[natTy, lit2] #[lit2], level := lZero }
+      ]
+      recursive := #[]
+      targetIndices := #[]
+    }]]
+    auxSorts := #[] }
+
+def kLitTree : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[]
+    recursive := #[{ target := .inr 0, tele := #[], indices := #[] }]
+    targetIndices := #[]
+  }]],
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 0, levels := #[], params := #[.ind 10 0 #[] #[] #[]],
+    ctors := #[{ ctorNfields := 2, ctorNrecFields := 0, ihFieldPos := #[0], ihTarget := #[.inl 0], ihTele := #[#[]], ihIndices := #[#[]] }]
+  }]
+}
+
+def testNestedNatLitFastPath : Bool :=
+  let ka : KAccel := { natPos? := some 2 }
+  match baseEnv?.bind (checkDecls 200 · (KDecl.«inductive» kLitBox :: KDecl.«inductive» kLitTree :: List.nil) ka) with
+  | some _ => true
+  | none => false
+#guard testNestedNatLitFastPath
+
+/-- Exhaustion-bit witness at the declaration boundary: install constructor-free `V : Type`,
+then submit constructor-free `T : Type` with two identical auxiliary rows for `V`.
+At fuel 1 graph discovery spends its unit on the duplicate and returns `.error true`
+(exhaustion, not `.error false` definite rejection); fuel 2 accepts. -/
+def kEmptyV : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[]], auxSorts := #[]
+}
+
+def kDupAuxT : KInductive :=
+  let auxV : KAuxSort := {
+    containerPos := 0, sort := 0, nindices := 0, levels := #[], params := #[], ctors := #[]
+  }
+  { nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+    ctors := #[#[]], auxSorts := #[auxV, auxV] }
+
+def testNestedDiscoveryExhaustion : Bool :=
+  match checkDeclRes 10 #[] (KDecl.«inductive» kEmptyV) with
+  | .ok kE =>
+    (match checkDeclRes 1 kE (KDecl.«inductive» kDupAuxT) with
+     | .error true => true
+     | _ => false) &&
+    (match checkDeclRes 2 kE (KDecl.«inductive» kDupAuxT) with
+     | .ok _ => true
+     | _ => false)
+  | .error _ => false
+#guard testNestedDiscoveryExhaustion
+
+/-- Decline witness at the declaration boundary: nested blocks failing `1 ≤ L` (`Prop` or `Sort u`)
+are declined as an unsupported class (`.error true`), not definitely rejected (`.error false`). -/
+def testNestedLevelZeroDeclined : Bool :=
+  (match baseEnv?.bind (checkDecls 200 · (KDecl.«inductive» kPropBox :: List.nil)) with
+   | some kE =>
+     match checkDeclRes 200 kE (KDecl.«inductive» kTProp) with
+     | .error true => true
+     | _ => false
+   | none => false) &&
+  (match baseEnv?.bind (checkDecls 200 · (KDecl.«inductive» kSortBox :: List.nil)) with
+   | some kE =>
+     match checkDeclRes 200 kE (KDecl.«inductive» kPolySortT) with
+     | .error true => true
+     | _ => false
+   | none => false)
+#guard testNestedLevelZeroDeclined
 
 /-! ### Stage 3 Memoisation Cache Test -/
 

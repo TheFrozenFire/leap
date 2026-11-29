@@ -74,7 +74,7 @@ theorem ofSound (h : ∃ w : InductiveModel.{u} Iff.sig,
 theorem of_model (m : Env.Model.{u} E)
     (hblock : (E.get η).block = Iff.block) :
     Sem m.atoms η :=
-  ofSound (by simpa [hblock] using m.sound.inductiveModel η ![])
+  ofSound (by simpa [hblock] using m.sound.inductiveModel η ![] rfl)
 
 end Sem
 
