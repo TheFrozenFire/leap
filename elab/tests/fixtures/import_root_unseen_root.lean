@@ -1,6 +1,6 @@
 module
 public import CompPoly.Data.Bytes.Bias
-public meta import Lean.Environment
+public meta import Lean.Meta.Basic
 public section
 
 /-! Lean code that imports a module the current module does not see (`importModules`, as a program such as stock's
