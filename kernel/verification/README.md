@@ -9,7 +9,7 @@ The goal is a machine-checked theorem about the Rust code of leap-kernel as leap
 | Layer | What it is | Where |
 | --- | --- | --- |
 | Rules | Lean's idealised typing rules, as formalised by metalean, with nested inductive blocks | [`metalean/Metalean/{Syntax,Typing}`](metalean/Metalean) |
-| Metatheory | definitional inversion, unique typing and subject reduction for the rules, proved for all of them; consistency through a set model, proved for environments without nested blocks | [`metalean/Metalean/{Metatheory,Semantics,SetSemantics}`](metalean/Metalean) |
+| Metatheory | definitional inversion, unique typing and subject reduction for the rules, proved for all of them; consistency through a set model, proved for axiom-free environments whose inductive blocks are either not nested or nested at a universe level that is at least 1 under every assignment; nested blocks that can live in `Prop` are not covered, and no theorem yet identifies a real environment's classical axioms with the model's classical base | [`metalean/Metalean/{Metatheory,Semantics,SetSemantics}`](metalean/Metalean) |
 | Lean kernel | the intermediate specification: a value-based kernel written in Lean against the contract the metatheory gives, each check carrying its obligation; it uses the Rust kernel's algorithms (evaluation by values, closures, reuse of results) without its memory representation | [`metalean/Metalean/Checker/Value`](metalean/Metalean/Checker/Value) |
 | Refinement | the Aeneas extraction of the Rust kernel, at leap's entry points, is proved against the Lean kernel | not started |
 

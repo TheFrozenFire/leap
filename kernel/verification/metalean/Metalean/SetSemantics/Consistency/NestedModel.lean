@@ -329,8 +329,8 @@ theorem fixTableAt_eq (ls : Fin ι.nlevels → Level 0) (vps : Slots.{u} ι.npar
 
 attribute [irreducible] fixTableAt
 
-/-- Intermediate fresh atom interpretation: global carriers (empty off well-formed parameter tuples,
-per Correction 5) and canonical constructor packing, with dummy `.recr .here = ∅`. -/
+/-- Intermediate fresh atom interpretation: global carriers (empty off well-formed parameter
+tuples) and canonical constructor packing, with dummy `.recr .here = ∅`. -/
 noncomputable def midFresh : Atom (ζ₀.snoc (.inductive ι)) 0 → ZFSet.{u}
   | .ind .here s ls vps vis =>
       open Classical in
@@ -390,20 +390,6 @@ theorem midAtoms_ind_eq_candAtoms {ls : Fin ι.nlevels → Level 0} {vps : Slots
   rw [fixTableAt_eq]
   rw [candAtoms_here_of_mem m ls vps (levelOf I ls) s vis
     (fixTable_fibre_mem_type m hE₀ hB S hvalid ls vps (levelOf I ls) _)]
-
-/-- Correction 4: by `paramsUniform`, every graph state's specialized parameters denote identically
-under global `midAtoms` and under frozen `candAtoms (fixTableAt ls vps)`. -/
-theorem midAtoms_stateParams_eq {ls : Fin ι.nlevels → Level 0} {vps : Slots.{u} ι.nparams}
-    (hvps : m.atoms[![]] ⊨ vps : I.params{ls}) (k : Fin nStates)
-    (q : Fin (S k).sig.nparams) :
-    (midAtoms m hE₀ hB S hvalid)[vps]⟦((S k).params q){ls}⟧ =
-      stateParams m S ls vps (levelOf I ls) k (fixTableAt m hE₀ hB S hvalid ls vps) q :=
-  Expr.denote_eq_of_selfUniform
-    (midAtoms_map m hE₀ hB S hvalid)
-    (candAtoms_map m ls vps (levelOf I ls) (fixTableAt m hE₀ hB S hvalid ls vps))
-    (midAtoms_ind_eq_candAtoms m hE₀ hB S hvalid hvps)
-    ((hvalid k).paramsUniform q)
-    (fun _ => rfl)
 
 theorem midAtoms_auxParams_eq
     (auxIdx : Fin ι.nnested → Fin nStates) (haux : ∀ a, S (auxIdx a) = NestedState.ofAux I a)

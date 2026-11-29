@@ -1202,6 +1202,51 @@ def testNestedNatLitFastPath : Bool :=
   | none => false
 #guard testNestedNatLitFastPath
 
+/-- Exhaustion-bit witness at the declaration boundary: install constructor-free `V : Type`,
+then submit constructor-free `T : Type` with two identical auxiliary rows for `V`.
+At fuel 1 graph discovery spends its unit on the duplicate and returns `.error true`
+(exhaustion, not `.error false` definite rejection); fuel 2 accepts. -/
+def kEmptyV : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[]], auxSorts := #[]
+}
+
+def kDupAuxT : KInductive :=
+  let auxV : KAuxSort := {
+    containerPos := 0, sort := 0, nindices := 0, levels := #[], params := #[], ctors := #[]
+  }
+  { nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+    ctors := #[#[]], auxSorts := #[auxV, auxV] }
+
+def testNestedDiscoveryExhaustion : Bool :=
+  match checkDeclRes 10 #[] (KDecl.«inductive» kEmptyV) with
+  | .ok kE =>
+    (match checkDeclRes 1 kE (KDecl.«inductive» kDupAuxT) with
+     | .error true => true
+     | _ => false) &&
+    (match checkDeclRes 2 kE (KDecl.«inductive» kDupAuxT) with
+     | .ok _ => true
+     | _ => false)
+  | .error _ => false
+#guard testNestedDiscoveryExhaustion
+
+/-- Decline witness at the declaration boundary: nested blocks failing `1 ≤ L` (`Prop` or `Sort u`)
+are declined as an unsupported class (`.error true`), not definitely rejected (`.error false`). -/
+def testNestedLevelZeroDeclined : Bool :=
+  (match baseEnv?.bind (checkDecls 200 · (KDecl.«inductive» kPropBox :: List.nil)) with
+   | some kE =>
+     match checkDeclRes 200 kE (KDecl.«inductive» kTProp) with
+     | .error true => true
+     | _ => false
+   | none => false) &&
+  (match baseEnv?.bind (checkDecls 200 · (KDecl.«inductive» kSortBox :: List.nil)) with
+   | some kE =>
+     match checkDeclRes 200 kE (KDecl.«inductive» kPolySortT) with
+     | .error true => true
+     | _ => false
+   | none => false)
+#guard testNestedLevelZeroDeclined
+
 /-! ### Stage 3 Memoisation Cache Test -/
 
 /-- Verifies that `convM` populates and hits `equalCache` (including symmetrically and at

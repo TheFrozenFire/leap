@@ -39,11 +39,24 @@ noncomputable def Env.Model.classical : Model.{u} ClassicalEnv.E :=
     (classicalChoice_valid m₆ (by simp! [Env.get, Entry.block]))
   m₇
 
+/-- Consistency statement for well-formed extensions of `ClassicalEnv.E` (`Quot.sound`, `propext`,
+`Classical.choice`).
+
+Scope: covers axiom-free extensions (`¬ IsAxiom`) whose inductive entries satisfy
+`Entry.SetSupported` at their declaring predecessors — ordinary small blocks (`SetSmall`) and
+genuinely nested blocks (`NestedSupported`, which requires `1 ≤ L` under every valuation).
+Nothing is claimed for extensions adding fresh axioms or for nested blocks that can live at
+level zero (such as `Prop` or `Sort u`). -/
 @[expose] def Con : Prop :=
   ∀ ⦃ζ : Sigs⦄ ⦃E : Env ζ⦄ (pre : ClassicalEnv.E.as ⟶ E.as),
     Env.Prefix.ForallEnv (fun E entry => ¬ IsAxiom entry ∧ entry.SetSupported E) pre →
     EnvWF E → E.Con
 
+/-- Set-theoretic consistency (`Con`) of every well-formed, axiom-free, `SetSupported` extension
+of `ClassicalEnv.E` (using `Cardinal.exists_inaccessibles`).
+
+Scope: axiom-free extensions above `ClassicalEnv.E`; nested inductive blocks require `1 ≤ L`
+under every valuation, and nothing is claimed for nested blocks that can live at level zero. -/
 theorem consistency : Con := by
   intro ζ E pre hax hE
   have m := Env.Model.classical.{0}.extend pre hax hE
