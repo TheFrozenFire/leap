@@ -23,7 +23,7 @@ CORE_BUDGET, TESTS_BUDGET = 1800, 2400
 # causes' representatives, then its projects' (their failure causes in validation's file builds, chosen together) up to
 # PROJECT_BUDGETS[K] G more, and for Clean the Lean package worker's subset (no history yet). CompStark's causes mostly
 # need a ~10,800 G closure (CompPoly, ArkLib and their Mathlib), so shard 2 spends its time on the projects, the other
-# two on Mathlib, at the rates the CI measured (shard 1 ~18 G/s, 2 ~9.5, 3 ~12). A workspace's modules are those its stock export lists
+# two on Mathlib, sized by the builds the CI measured (shard 1 ~20 G/s; 2 ~15; 3 ~8, with Clean's subset). A workspace's modules are those its stock export lists
 # (verif-elab/REFERENCE-env, the comparison's reference); CompPoly's are its copy in CompStark's packages.
 WORKSPACES = {1: ('aeneas-lib/backends/lean', 'aeneas', ['aeneas']), 2: ('projects/CompStark', 'compstark', ['compstark', 'comppoly']),
               3: ('projects/Clean', 'clean', ['clean'])}
@@ -33,8 +33,8 @@ CLEAN_ROOTS = ['Clean.Utils.FieldDomainParams', 'Clean.Halo2.Compiler.CompiledCo
                'Clean.Halo2.Tactics.CircuitProofStart', 'Clean.Gadgets.BLAKE3.FinalStateUpdate', 'Clean.Halo2.Keygen.Pdqsort',
                'Clean.Utils.Vector']
 SHARDS = 3
-BUDGETS = {1: 12000, 2: 0, 3: 9000}
-PROJECT_BUDGETS = {1: 3000, 2: 11500, 3: 0}
+BUDGETS = {1: 13500, 2: 0, 3: 6500}
+PROJECT_BUDGETS = {1: 3000, 2: 13000, 3: 0}
 
 
 def mathlib_graph():
