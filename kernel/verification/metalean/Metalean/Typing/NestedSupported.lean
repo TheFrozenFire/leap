@@ -183,22 +183,6 @@ def NestedState.substParams₂ (st : NestedState E₀ I) {k₁ k₂ : Nat}
     Expr (ζ₀.snoc (.inductive ι)) ι.nlevels (ι.nparams + k₁ + k₂) :=
   (e.map (.step .refl)){st.levels}.subst (Subst.liftN (Subst.liftN st.params k₁) k₂)
 
-/-- Take the length-`k` prefix of a telescope `Δ : Ctx ζ ℓ a (a + n)`. -/
-def Ctx.takePrefix {ζ : Sigs} {ℓ a : Nat} : {b : Nat} → Ctx ζ ℓ a b → (k : Nat) → a + k ≤ b → Ctx ζ ℓ a (a + k)
-  | _, Δ, k, hk =>
-    if h : a + k = _ then h ▸ Δ
-    else match Δ with
-      | .nil => absurd hk (by omega)
-      | .snoc Δ' _ => Δ'.takePrefix k (by omega)
-
-/-- Index-telescope context of state `st` at prefix length `k`, in `E₀.snoc (.inductive I)`. -/
-def NestedState.idxCtx (st : NestedState E₀ I)
-    (k : Nat) (hk : k ≤ st.sig.nindices st.sort) :
-    Ctx (ζ₀.snoc (.inductive ι)) ι.nlevels 0 (ι.nparams + k) :=
-  let I_st := (E₀.get st.head).block
-  I.params.map (.step (sig := .inductive ι) .refl) ++
-    Ctx.substN st.params k ((((I_st.indices st.sort).takePrefix k (Nat.add_le_add_left hk _)).map (.step .refl)){st.levels})
-
 /-- Ordinary-field context of constructor `c` of state `st` at prefix length `k`,
 in `E₀.snoc (.inductive I)`. -/
 def NestedState.ctorOrdCtx (st : NestedState E₀ I) (c : Fin (st.sig.nctors st.sort))
@@ -260,7 +244,6 @@ structure NestedPosField {nStates : Nat} (S : Fin nStates → NestedState E₀ I
   teleAvoids : TeleAvoidsChild (ι := ι) isChild f.val (Nat.le_of_lt f.isLt) tele
   target : Sum (Fin ι.nsorts) (Fin nStates)
   indices : Fin (NestedTarget.nindices S target) → Expr ζ₀ ι.nlevels (ι.nparams + f.val + arity)
-  indicesAvoids : ∀ i, (indices i).avoidsVar (childAvoidMask (ι := ι) isChild f.val arity (Nat.le_of_lt f.isLt))
   conv : TypeEqNoRec E₀ I (st.ctorOrdCtx c f.val (Nat.le_of_lt f.isLt))
     (st.substParams (((E₀.get st.head).block.ctors st.sort c).ordinary f).type)
     (Ctx.pi (NestedTarget.sortExpr S f.val arity target indices)
@@ -295,8 +278,7 @@ structure NestedCtorValid {nStates : Nat} (S : Fin nStates → NestedState E₀ 
     NestedPosField (E₀ := E₀) (I := I) S st c isChild f
   targetNoHere : ∀ i : Fin (st.sig.nindices st.sort),
     ∃ ti₀ : Expr ζ₀ ι.nlevels (ι.nparams + (st.sig.ctors st.sort c).nfields),
-      st.substParams (((E₀.get st.head).block.ctors st.sort c).targetIndices i) = ti₀.map (.step .refl) ∧
-      ti₀.avoidsVar (childAvoidMask (ι := ι) isChild (st.sig.ctors st.sort c).nfields 0 le_rfl)
+      st.substParams (((E₀.get st.head).block.ctors st.sort c).targetIndices i) = ti₀.map (.step .refl)
   recTeleNoHere : ∀ (r : Fin (st.sig.ctors st.sort c).nrecFields)
       (j : Fin ((st.sig.ctors st.sort c).recursiveArity r)),
     ∃ b₀ : Expr ζ₀ ι.nlevels (ι.nparams + (st.sig.ctors st.sort c).nfields + j.val),
@@ -308,24 +290,16 @@ structure NestedCtorValid {nStates : Nat} (S : Fin nStates → NestedState E₀ 
     ∃ r₀ : Expr ζ₀ ι.nlevels
         (ι.nparams + (st.sig.ctors st.sort c).nfields + (st.sig.ctors st.sort c).recursiveArity r),
       st.substParams₂ (((((E₀.get st.head).block.ctors st.sort c).recursive r).indices i).instSelf st.head) =
-        r₀.map (.step .refl) ∧
-      r₀.avoidsVar (childAvoidMask (ι := ι) isChild (st.sig.ctors st.sort c).nfields
-        ((st.sig.ctors st.sort c).recursiveArity r) le_rfl)
+        r₀.map (.step .refl)
   recTarget : ∀ r : Fin (st.sig.ctors st.sort c).nrecFields,
     ∃ k' : Fin nStates, NestedRecTargetMatches S st c r k'
 
 /-- Positive-presentation certificate for one container state `st` in `S`. -/
 structure NestedStateValid {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
     (st : NestedState E₀ I) where
-  paramsUniform : ∀ q, (st.params q).SelfUniform le_rfl
   paramsTyping : ∀ q, DefeqNoRec E₀ I (I.params.map (.step .refl))
     (st.params q) (st.params q)
     (((E₀.snoc (.inductive I)).get (.there st.head)).block.paramType st.levels st.params q)
-  idxDomainsIndependent : ∀ i : Fin (st.sig.nindices st.sort),
-    ∃ dom₀ : Expr ζ₀ ι.nlevels (ι.nparams + i.val),
-      TypeEqNoRec E₀ I (st.idxCtx i.val (Nat.le_of_lt i.isLt))
-        (st.substParams (((E₀.get st.head).block.indices st.sort).proj i))
-        (dom₀.map (.step .refl))
   levelPos : 0 < st.sig.nctors st.sort →
     Level.succ .zero ≤ (E₀.get st.head).block.level{st.levels}
   levelLe : 0 < st.sig.nctors st.sort →
@@ -338,9 +312,11 @@ set-theoretic model via `Env.Model.addNestedInductive`.
 
 Scope: requires `1 ≤ I.level` under every level valuation (`levelPos`), bounded ordinary fields
 and primary recursive binder telescopes (`ordSmall`, `recSmall`), predecessor-scoped primary
-recursive indices (`recIdxNoHere`), and a finite closed positive presentation graph covering
-every advertised auxiliary view with `1 ≤ L_st ≤ I.level` on nonempty states. Nothing is claimed
-for nested blocks that can live at level zero (such as `Prop` or `Sort u`). -/
+recursive indices (`recIdxNoHere`), `SelfUniform` parameters on advertised auxiliary views
+targeted by a primary recursive field (`primAuxParamsUniform`), and a finite closed positive
+presentation graph covering every advertised auxiliary view with `1 ≤ L_st ≤ I.level` on
+nonempty states. Nothing is claimed for nested blocks that can live at level zero (such as
+`Prop` or `Sort u`). -/
 structure Inductive.NestedSupported (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) : Prop where
   levelPos : Level.succ .zero ≤ I.level
   ordSmall : ∀ s c f, I.LevelOK ((I.ctors s c).ordinary f).level
@@ -350,6 +326,9 @@ structure Inductive.NestedSupported (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) 
     ∃ e₀ : Expr ζ₀ ι.nlevels
         (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity r),
       ((I.ctors s c).recursive r).indices i = e₀.map (.step .refl)
+  primAuxParamsUniform : ∀ s c r (a : Fin ι.nnested),
+    (ι.ctors s c).recursiveTarget r = .inr a →
+    ∀ q, ((I.auxSorts a).params q).SelfUniform le_rfl
   graph : ∃ (nStates : Nat) (S : Fin nStates → NestedState E₀ I)
       (auxIdx : Fin ι.nnested → Fin nStates)
       (_ : ∀ k, NestedStateValid (E₀ := E₀) (I := I) S (S k)),

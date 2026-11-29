@@ -882,13 +882,11 @@ def checkPosFieldType (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosSt
              ls' == FLevel.params kI.nlevels &&
              ps' == Array.ofFn (fun q : Fin kI.params.size => KExpr.bvar (depth - 1 - q.val)) &&
              kExprArrNoOcc kE.size is' &&
-             is'.all (kExprAvoidsFields childFields f dDepth) &&
              binderLevels.all (fun u => kLevelLe kI.nlevels (.imax u kI.level) kI.level) then
             .ok ()
           else .error false
         else if hp : p < kE.size then
-          if kExprArrNoOcc kE.size is' &&
-             is'.all (kExprAvoidsFields childFields f dDepth) then
+          if kExprArrNoOcc kE.size is' then
             match kExprArrLower (f + dDepth) 0 ps' with
             | none => .error false
             | some psBase =>
@@ -930,30 +928,6 @@ def checkPosOrdFields (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosSt
   termination_by ords.size - f
   go 0 kI.params List.nil
 
-/-- Check that every specialized index domain of `st` converts in `NoRec` (under the real dependent
-index context `idxCtx`) to a `selfPos`-free predecessor representative.
-Returns `.error true` on fuel exhaustion or `NoRec` decline, and `.error false` on definite
-rejection. Soundness (`checkPosIdxDomains_sound`) requires `EnvWF E₀`, `KEnv.Denotes kE E₀`,
-and denotations of `kI`, `st` (with typed parameters), and `idxTele`. -/
-def checkPosIdxDomains (fuel : Nat) (kE : KEnv) (kI : KInductive)
-    (st : PosState) (idxTele : Array KExpr) : Except Bool Unit :=
-  let rec go (i : Nat) (idxCtx : Array KExpr) : Except Bool Unit :=
-    if hi : i < idxTele.size then
-      let args := st.params.map (·.lift 0 i) ++ Array.ofFn (fun q : Fin i => KExpr.bvar (i - 1 - q.val))
-      let idxTy := idxTele[i].instSubst st.levels args 0
-      if kExprNoOcc kE.size idxTy then
-        go (i + 1) (idxCtx.push idxTy)
-      else
-        match noRecWhnfType kE kI kI.nlevels fuel idxCtx idxTy with
-        | none => .error true
-        | some (dom', _) =>
-          if kExprNoOcc kE.size dom' then
-            go (i + 1) (idxCtx.push idxTy)
-          else .error false
-    else .ok ()
-  termination_by idxTele.size - i
-  go 0 kI.params
-
 /-- Executable `NoRec` 1-pass verification of `NestedStateValid S st`.
 Returns `.error true` on fuel exhaustion or `NoRec` decline, and `.error false` on definite
 rejection. -/
@@ -965,71 +939,65 @@ def checkPosStateIn (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosStat
           st.params.size == kIa.params.size then
         if hs : st.sort < kIa.indices.size then
           if hc : st.sort < kIa.ctors.size then
-            let idxTele := kIa.indices[st.sort]
             let csA := kIa.ctors[st.sort]
-            let paramsUniformOk :=
-              st.params.all (kExprSelfUniform kE.size kI.nlevels kI.params.size kI.params.size)
             let levelOk :=
               if csA.size > 0 then
                 kLevelLe kI.nlevels (.succ .zero) (kIa.level.inst st.levels) &&
                 kLevelLe kI.nlevels (kIa.level.inst st.levels) kI.level
               else true
-            if !paramsUniformOk || !levelOk then .error false
+            if !levelOk then .error false
             else if !noRecCheckTeleArgs kE kI kI.nlevels fuel kI.params st.levels #[] kIa.params st.params then
               .error true
             else
-              match checkPosIdxDomains fuel kE kI st idxTele with
-              | .error hf => .error hf
-              | .ok () =>
-                let rec goCtors (c : Nat) : Except Bool Unit :=
-                  if hcLt : c < csA.size then
-                    let kcA := csA[c]
-                    match checkPosOrdFields fuel kE kI S st kcA.ordinary with
-                    | .error hf => .error hf
-                    | .ok childFields =>
-                      let nOrd := kcA.ordinary.size
-                      let tgtOk := (List.range kcA.targetIndices.size).all fun i =>
-                        if hi : i < kcA.targetIndices.size then
-                          let args := st.params.map (·.lift 0 nOrd) ++
-                            Array.ofFn (fun q : Fin nOrd => KExpr.bvar (nOrd - 1 - q.val))
-                          let ti := kcA.targetIndices[i].instSubst st.levels args 0
-                          kExprNoOcc kE.size ti && kExprAvoidsFields childFields nOrd 0 ti
-                        else false
-                      let recOk := (List.range kcA.recursive.size).all fun r =>
-                        if hr : r < kcA.recursive.size then
-                          let krf := kcA.recursive[r]
-                          let teleOk := (List.range krf.tele.size).all fun j =>
-                            if hj : j < krf.tele.size then
-                              let shift := nOrd + j
-                              let args := st.params.map (·.lift 0 shift) ++
-                                Array.ofFn (fun q : Fin shift => KExpr.bvar (shift - 1 - q.val))
-                              let bTy := krf.tele[j].instSubst st.levels args 0
-                              kExprNoOcc kE.size bTy && kExprAvoidsFields childFields nOrd j bTy
+              let rec goCtors (c : Nat) : Except Bool Unit :=
+                if hcLt : c < csA.size then
+                  let kcA := csA[c]
+                  match checkPosOrdFields fuel kE kI S st kcA.ordinary with
+                  | .error hf => .error hf
+                  | .ok childFields =>
+                    let nOrd := kcA.ordinary.size
+                    let tgtOk := (List.range kcA.targetIndices.size).all fun i =>
+                      if hi : i < kcA.targetIndices.size then
+                        let args := st.params.map (·.lift 0 nOrd) ++
+                          Array.ofFn (fun q : Fin nOrd => KExpr.bvar (nOrd - 1 - q.val))
+                        let ti := kcA.targetIndices[i].instSubst st.levels args 0
+                        kExprNoOcc kE.size ti
+                      else false
+                    let recOk := (List.range kcA.recursive.size).all fun r =>
+                      if hr : r < kcA.recursive.size then
+                        let krf := kcA.recursive[r]
+                        let teleOk := (List.range krf.tele.size).all fun j =>
+                          if hj : j < krf.tele.size then
+                            let shift := nOrd + j
+                            let args := st.params.map (·.lift 0 shift) ++
+                              Array.ofFn (fun q : Fin shift => KExpr.bvar (shift - 1 - q.val))
+                            let bTy := krf.tele[j].instSubst st.levels args 0
+                            kExprNoOcc kE.size bTy && kExprAvoidsFields childFields nOrd j bTy
+                          else false
+                        let idxROk := (List.range krf.indices.size).all fun i =>
+                          if hi : i < krf.indices.size then
+                            let shift := nOrd + krf.tele.size
+                            let args := st.params.map (·.lift 0 shift) ++
+                              Array.ofFn (fun q : Fin shift => KExpr.bvar (shift - 1 - q.val))
+                            let rIdx := krf.indices[i].instSubst st.levels args 0
+                            kExprNoOcc kE.size rIdx
+                          else false
+                        let tgtStateOk :=
+                          match krf.target with
+                          | .inl s₁ => S.contains ⟨st.cPos, s₁, st.levels, st.params⟩
+                          | .inr a₁ =>
+                            if ha₁ : a₁ < kIa.auxSorts.size then
+                              let kaux₁ := kIa.auxSorts[a₁]
+                              S.contains ⟨kaux₁.containerPos, kaux₁.sort,
+                                kaux₁.levels.map (·.inst st.levels),
+                                kaux₁.params.map (·.instSubst st.levels st.params 0)⟩
                             else false
-                          let idxROk := (List.range krf.indices.size).all fun i =>
-                            if hi : i < krf.indices.size then
-                              let shift := nOrd + krf.tele.size
-                              let args := st.params.map (·.lift 0 shift) ++
-                                Array.ofFn (fun q : Fin shift => KExpr.bvar (shift - 1 - q.val))
-                              let rIdx := krf.indices[i].instSubst st.levels args 0
-                              kExprNoOcc kE.size rIdx && kExprAvoidsFields childFields nOrd krf.tele.size rIdx
-                            else false
-                          let tgtStateOk :=
-                            match krf.target with
-                            | .inl s₁ => S.contains ⟨st.cPos, s₁, st.levels, st.params⟩
-                            | .inr a₁ =>
-                              if ha₁ : a₁ < kIa.auxSorts.size then
-                                let kaux₁ := kIa.auxSorts[a₁]
-                                S.contains ⟨kaux₁.containerPos, kaux₁.sort,
-                                  kaux₁.levels.map (·.inst st.levels),
-                                  kaux₁.params.map (·.instSubst st.levels st.params 0)⟩
-                              else false
-                          teleOk && idxROk && tgtStateOk
-                        else false
-                      if tgtOk && recOk then goCtors (c + 1) else .error false
-                  else .ok ()
-                termination_by csA.size - c
-                goCtors 0
+                        teleOk && idxROk && tgtStateOk
+                      else false
+                    if tgtOk && recOk then goCtors (c + 1) else .error false
+                else .ok ()
+              termination_by csA.size - c
+              goCtors 0
           else .error false
         else .error false
       else .error false
@@ -1178,7 +1146,14 @@ def checkNestedConsistencyRes (fuel : Nat) (kE : KEnv) (kI : KInductive) (_ka : 
                 else false) &&
               (List.range kc.recursive.size).all (fun r =>
                 if hr : r < kc.recursive.size then
-                  kExprArrNoOcc selfPos kc.recursive[r].indices
+                  kExprArrNoOcc selfPos kc.recursive[r].indices &&
+                  (match kc.recursive[r].target with
+                   | .inl _ => true
+                   | .inr a =>
+                     if ha : a < kI.auxSorts.size then
+                       kI.auxSorts[a].params.all
+                         (kExprSelfUniform selfPos kI.nlevels kI.params.size kI.params.size)
+                     else false)
                 else false)
             else false
         else false

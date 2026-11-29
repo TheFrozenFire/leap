@@ -392,24 +392,17 @@ theorem midAtoms_ind_eq_candAtoms {ls : Fin ι.nlevels → Level 0} {vps : Slots
     (fixTable_fibre_mem_type m hE₀ hB S hvalid ls vps (levelOf I ls) _)]
 
 theorem midAtoms_auxParams_eq
-    (auxIdx : Fin ι.nnested → Fin nStates) (haux : ∀ a, S (auxIdx a) = NestedState.ofAux I a)
     {ls : Fin ι.nlevels → Level 0} {vps : Slots.{u} ι.nparams}
     (hvps : m.atoms[![]] ⊨ vps : I.params{ls}) (a : Fin ι.nnested)
+    (hunif : ∀ q', ((I.auxSorts a).params q').SelfUniform le_rfl)
     (q : Fin (I.auxSorts a).containerSig.nparams) :
     (midAtoms m hE₀ hB S hvalid)[vps]⟦((I.auxSorts a).params q){ls}⟧ =
-      (candAtoms m ls vps (levelOf I ls) (fixTableAt m hE₀ hB S hvalid ls vps))[vps]⟦((I.auxSorts a).params q){ls}⟧ := by
-  have hgen : ∀ (st : NestedState E₀ I) (hst : st = NestedState.ofAux I a)
-      (hunif : ∀ q', (st.params q').SelfUniform le_rfl),
-      (midAtoms m hE₀ hB S hvalid)[vps]⟦((I.auxSorts a).params q){ls}⟧ =
-      (candAtoms m ls vps (levelOf I ls) (fixTableAt m hE₀ hB S hvalid ls vps))[vps]⟦((I.auxSorts a).params q){ls}⟧ := by
-    intro st hst hunif
-    subst hst
-    exact Expr.denote_eq_of_selfUniform
-      (midAtoms_map m hE₀ hB S hvalid)
-      (candAtoms_map m ls vps (levelOf I ls) (fixTableAt m hE₀ hB S hvalid ls vps))
-      (midAtoms_ind_eq_candAtoms m hE₀ hB S hvalid hvps)
-      (hunif q) (fun _ => rfl)
-  exact hgen (S (auxIdx a)) (haux a) (hvalid (auxIdx a)).paramsUniform
+      (candAtoms m ls vps (levelOf I ls) (fixTableAt m hE₀ hB S hvalid ls vps))[vps]⟦((I.auxSorts a).params q){ls}⟧ :=
+  Expr.denote_eq_of_selfUniform
+    (midAtoms_map m hE₀ hB S hvalid)
+    (candAtoms_map m ls vps (levelOf I ls) (fixTableAt m hE₀ hB S hvalid ls vps))
+    (midAtoms_ind_eq_candAtoms m hE₀ hB S hvalid hvps)
+    (hunif q) (fun _ => rfl)
 
 theorem ctx_denote_map_step_eq {ζ₀ : Sigs} {ι : IndSig} {a b : Nat}
     {ε₀ : Atom ζ₀ 0 → ZFSet.{u}}
@@ -426,10 +419,11 @@ theorem ctx_denote_map_step_eq {ζ₀ : Sigs} {ι : IndSig} {a b : Nat}
       (Expr.denote_map (.step .refl) hm₁ γ t).trans (Expr.denote_map (.step .refl) hm₂ γ t).symm)
 
 theorem midAtoms_recField_eq_candAtoms
-    (auxIdx : Fin ι.nnested → Fin nStates) (haux : ∀ a, S (auxIdx a) = NestedState.ofAux I a)
     (hrecIdx : ∀ s c r i, ∃ e₀ : Expr ζ₀ ι.nlevels
       (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity r),
       ((I.ctors s c).recursive r).indices i = e₀.map (.step .refl))
+    (hauxUnif : ∀ s c r (a : Fin ι.nnested), (ι.ctors s c).recursiveTarget r = .inr a →
+      ∀ q, ((I.auxSorts a).params q).SelfUniform le_rfl)
     {ls : Fin ι.nlevels → Level 0} {vps : Slots.{u} ι.nparams}
     (hvps : m.atoms[![]] ⊨ vps : I.params{ls})
     (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) (r : Fin (ι.ctors s c).nrecFields)
@@ -470,7 +464,7 @@ theorem midAtoms_recField_eq_candAtoms
         ((Sigs.Prefix.step .refl).toHeadRen.liftSelf (.inductive ι))).instSelf .here = _
       rw [Expr.instSelf_liftSelf_step, he₀]
     rw [h1, ← Expr.map_instL, Expr.denote_map (.step .refl) hm₁, Expr.denote_map (.step .refl) hm₂]
-  have hsort : ∀ (t : ι.SortIdx)
+  have hsort : ∀ (t : ι.SortIdx) (ht : (ι.ctors s c).recursiveTarget r = t)
       (idxs : Fin (ι.allNindices t) →
         Expr (ζ₀.snoc (.inductive ι)) 0 (ι.nparams + (ι.ctors s c).nfields + (ι.ctors s c).recursiveArity r)),
       (∀ i, ε₁[d]⟦idxs i⟧ = ε₂[d]⟦idxs i⟧) →
@@ -478,7 +472,7 @@ theorem midAtoms_recField_eq_candAtoms
         (fun p => (Expr.var (p.castAdd (ι.ctors s c).nfields)).wkN ((ι.ctors s c).recursiveArity r)) idxs⟧ =
       ε₂[d]⟦(I.map (.step (sig := .inductive ι) .refl)).sortType .here t ls
         (fun p => (Expr.var (p.castAdd (ι.ctors s c).nfields)).wkN ((ι.ctors s c).recursiveArity r)) idxs⟧ := by
-    intro t idxs hidxs
+    intro t ht idxs hidxs
     cases t with
     | inl s' =>
       simp only [Inductive.sortType, Expr.denote, Expr.denote_wkN]
@@ -501,13 +495,13 @@ theorem midAtoms_recField_eq_candAtoms
         have hsub₂ : (fun p : Fin ι.nparams => ε₂[d]⟦(Expr.var (p.castAdd (ι.ctors s c).nfields)).wkN _⟧) = vps := by
           funext p; simp only [Expr.denote_wkN, Expr.denote]; exact (congrArg d (Fin.ext rfl)).trans (hd_left p)
         rw [hsub₁, hsub₂]
-        exact midAtoms_auxParams_eq m hE₀ hB S hvalid auxIdx haux hvps a q
+        exact midAtoms_auxParams_eq m hE₀ hB S hvalid hvps a (hauxUnif s c r a ht) q
       have his : (fun i : Fin (((I.map (.step (sig := .inductive ι) .refl)).auxSorts a).containerSig.nindices ((I.map (.step (sig := .inductive ι) .refl)).auxSorts a).sort) => ε₁[d]⟦idxs (i.cast ((I.map (.step (sig := .inductive ι) .refl)).auxSorts a).nindices_eq)⟧) =
           (fun i : Fin (((I.map (.step (sig := .inductive ι) .refl)).auxSorts a).containerSig.nindices ((I.map (.step (sig := .inductive ι) .refl)).auxSorts a).sort) => ε₂[d]⟦idxs (i.cast ((I.map (.step (sig := .inductive ι) .refl)).auxSorts a).nindices_eq)⟧) :=
         funext fun i => hidxs (i.cast _)
       rw [hps, his]
       exact (congrFun hm₁ (.ind (I.auxSorts a).head _ _ _ _)).trans (congrFun hm₂ (.ind (I.auxSorts a).head _ _ _ _)).symm
-  exact hsort ((ι.ctors s c).recursiveTarget r) _ hidxEq
+  exact hsort ((ι.ctors s c).recursiveTarget r) rfl _ hidxEq
 
 theorem midAtoms_emptySort
     (hsupp : I.NestedSupported E₀)
@@ -543,7 +537,7 @@ theorem midAtoms_ctor_mem
     (level_eq_succ hsupp ls) auxIdx haux hsupp.ordSmall hsupp.recSmall
     hsupp.recIdxNoHere hvps s c vfds vrecFds hctx
     (fun r => by
-      have heq := midAtoms_recField_eq_candAtoms m hE₀ hB S hvalid auxIdx haux hsupp.recIdxNoHere hvps s c r vfds
+      have heq := midAtoms_recField_eq_candAtoms m hE₀ hB S hvalid hsupp.recIdxNoHere hsupp.primAuxParamsUniform hvps s c r vfds
       rw [fixTableAt_eq] at heq
       rw [← heq]
       exact hrecs r)
@@ -570,7 +564,7 @@ theorem midAtoms_posDecode
       hsupp.recIdxNoHere hvps s vis v hv
   exact ⟨c, vfds, vrecFds, hctx,
     fun r => by
-      have heq := midAtoms_recField_eq_candAtoms m hE₀ hB S hvalid auxIdx haux hsupp.recIdxNoHere hvps s c r vfds
+      have heq := midAtoms_recField_eq_candAtoms m hE₀ hB S hvalid hsupp.recIdxNoHere hsupp.primAuxParamsUniform hvps s c r vfds
       rw [fixTableAt_eq] at heq
       rw [heq]
       exact hrecs r,
