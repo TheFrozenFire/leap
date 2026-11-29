@@ -11,8 +11,8 @@
 # (stock_baselines) and writes the day's Boat spend per VM and role (spend); every minute it keeps the pool's VMs'
 # lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled for 30 minutes (stop_idle;
 # a lease or vm-wake resumes one); every five minutes it records whether each worker and kernel VM is busy
-# (busy_sample, for the spend table's idle hours); and it keeps the Mathlib check of the newest main head running
-# (mathlib_check) and main's artifact toolchain set published (leap_set). Runs as the user service validate-watch.
+# (busy_sample, for the spend table's idle hours); and it keeps main's artifact toolchain set published (leap_set). Runs
+# as the user service validate-watch.
 # stock_baselines: stock's baselines whose stored measurement is stale (its key differs: the guards, the project's pins,
 # the measuring scripts changed) measured again, each kind in a user unit of its own: stock's peak memory on each
 # project's guard closure (stock-guard-memory.py, on a whole xlarge VM as validation's file builds run, into ~/code/leap-scratch/baseline-run/guard-memory),
@@ -50,25 +50,6 @@ spend() {
   [ "$(date -u +%H)" -ge 3 ] || python3 -B "$repo/bench/remote/spend.py" "$(date -ud yesterday +%F)" > /dev/null || true
 }
 
-# mathlib_check: the Mathlib check (mathlib-check-lane.py, as user unit mathlib-check; isolated, -I, so that
-# bench/remote's bisect.py does not stand in for the standard library's) of origin/main's head, when none
-# runs and the last one checked another head (heads that come meanwhile are skipped, not queued); while the day's Boat
-# spend runs above $62 a day (spend.py's table), only when the head is two landings or more past the last one checked.
-mathlib_check() {
-  local repo=$HOME/code/leap s=$HOME/code/leap-scratch head last rate
-  systemctl --user is-active -q mathlib-check && return 0
-  head=$(git -C "$repo" rev-parse origin/main)
-  last=$(cat "$(ls -d "$s"/mathlib-check/*/ 2> /dev/null | sort | tail -1)revision" 2> /dev/null || true)
-  [ "$head" != "$last" ] || return 0
-  rate=$(python3 -c 'import json, sys; d = json.load(open(sys.argv[1])); print(int(d["total"] / max(d["hours"], 1) * 24))' \
-    "$s/spend/$(date -u +%F).json" 2> /dev/null || echo 0)
-  if [ -n "$last" ] && [ "$rate" -gt 62 ] && [ "$(git -C "$repo" rev-list --first-parent --count "$last..$head")" -lt 2 ]; then
-    return 0
-  fi
-  systemd-run --user --unit=mathlib-check --collect -q -p RuntimeMaxSec=14400 -E PATH="$PATH" -E HOME="$HOME" \
-    python3 -I -B "$repo/bench/remote/mathlib-check-lane.py" "$head" || true
-}
-
 # leap_set: the complete artifact toolchain set origin/main's head reads (deps/leap/DIR, leapmeta-key.py), when no
 # published generation has it (a landing made before land's own check refreshed its set): refreshed from the newest
 # published set (leap-refresh.sh, as user unit leap-set-refresh, on a worker VM without the write lock) and published
@@ -100,7 +81,6 @@ main() {
     pool_keepalive
     stop_idle
     [ $((n % 5)) != 3 ] || busy_sample &
-    mathlib_check
     leap_set
     git -C "$repo" fetch -q origin || true
     # Workers run remote-run and land from this checkout: every five minutes it is fast-forwarded to origin/main when it
