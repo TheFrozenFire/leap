@@ -1884,7 +1884,6 @@ impl Input {
             && let Some(batch) = batch
             && batch.reordered
             && err_idx > 0
-            && !err.to_string().contains("worker panic")
         {
             // Cold path: re-check any unverified job preceding `err_idx` in
             // original submission order so the reported error is independent
@@ -2211,8 +2210,9 @@ fn kahn_lifo_order(
 }
 
 /// What a worker yields: its first error, keyed by the failing job's original
-/// submission index, its value store, and whether it released an oversized store.
-type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store, bool);
+/// submission index, its value store, whether it released an oversized store,
+/// and whether a check panicked (the error then stands for the panic).
+type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store, bool, bool);
 
 struct CheckingBudget {
     bytes: usize,
@@ -2227,20 +2227,21 @@ struct Job {
     limits: crate::limits::Limits,
 }
 /// Fold the outcome a worker handle `received` (`None` when the worker died) into the `earliest` failure, by original
-/// job index: the new earliest failure, the worker's store to keep, and whether it took a large release.
+/// job index, with whether it stands for a panic or a dead worker: the new earliest failure, the worker's store to
+/// keep, and whether it took a large release.
 fn settle_worker_outcome(
     mut earliest: Option<(usize, crate::error::Error, bool)>,
     received: Option<Outcome>,
 ) -> (Option<(usize, crate::error::Error, bool)>, Option<Store>, bool) {
     match received {
-        Some((r, store, large_release)) => {
+        Some((r, store, large_release, panicked)) => {
             if let Err((idx, err)) = r {
                 let replace = match &earliest {
                     None => true,
                     Some((best, _, _)) => idx < *best,
                 };
                 if replace {
-                    earliest = Some((idx, err, false));
+                    earliest = Some((idx, err, panicked));
                 }
             }
             (earliest, Some(store), large_release)
@@ -2352,8 +2353,8 @@ fn worker_entry(
         worker_loop(&mut terms, env, &mut store, jobs, order, verified, queues, worker_id, base, &mut budget, &mut at)
     }));
     match r {
-        Ok(r) => ((r, store, budget.large_release), true),
-        Err(_) => ((Err((at, "worker panic".into())), Store::default(), budget.large_release), false),
+        Ok(r) => ((r, store, budget.large_release, false), true),
+        Err(_) => ((Err((at, "worker panic".into())), Store::default(), budget.large_release, true), false),
     }
 }
 
@@ -2516,6 +2517,46 @@ mod tests {
             let id = checkers::run(|| (std::thread::current().id(), true)).unwrap().wait().unwrap();
             assert!(!panicked.contains(&id));
         }
+    }
+
+    /// A reordered batch reports its first failing declaration in submission order, also when the error of a later
+    /// one, checked first, mentions a worker panic: `worker panic` uses `a`, so it is scheduled right after `a`,
+    /// before the earlier `first_wrong`.
+    #[test]
+    fn a_diagnostic_mentioning_a_worker_panic_is_reported_in_submission_order() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let identity = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let a = input.env.name("a");
+        let uses_a = input.t.constant(a, &[]);
+        let mut batch = vec![("first", arrow, identity), ("a", arrow, identity), ("first_wrong", prop, identity), ("worker panic", prop, uses_a)];
+        let fillers: Vec<String> = (batch.len()..REORDER_MIN_JOBS).map(|i| format!("ok{i}")).collect();
+        batch.extend(fillers.iter().map(|n| (n.as_str(), arrow, identity)));
+        for (name, ty, value) in batch {
+            let name = input.env.name(name);
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+        }
+        let error = input.flush().unwrap_err().to_string();
+        assert!(error.contains("first_wrong"), "{error}");
+    }
+
+    /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
+    /// its text.
+    #[test]
+    fn worker_outcomes_carry_whether_they_stand_for_a_panic() {
+        let failure = |message: &str, panicked| Some((Err((3, message.into())), Store::default(), false, panicked));
+        let (earliest, _, _) = settle_worker_outcome(None, failure("worker panic", false));
+        assert!(earliest.is_some_and(|(at, _, panicked)| at == 3 && !panicked));
+        let (earliest, _, _) = settle_worker_outcome(None, failure("worker panic", true));
+        assert!(earliest.is_some_and(|(at, _, panicked)| at == 3 && panicked));
+        let (earliest, store, _) = settle_worker_outcome(None, None);
+        assert!(earliest.is_some_and(|(at, _, panicked)| at == 0 && panicked) && store.is_none());
     }
 
     #[test]
