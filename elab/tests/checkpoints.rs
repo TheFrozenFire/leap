@@ -1527,6 +1527,14 @@ fn imported_module_data_lists_its_constants() {
     assert!(messages.contains("toPerm listed: true"), "{messages}");
 }
 
+/// `exact?` finds a lemma of an imported module of the dependency set, whose `ModuleData.constants` it walks.
+#[test]
+fn library_search_finds_imported_lemmas() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/imported_library_search.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("Equiv.symm_apply_apply"), "{messages}");
+}
+
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {
