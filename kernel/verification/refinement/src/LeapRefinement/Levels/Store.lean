@@ -13,7 +13,7 @@ against `Leap.Refinement.Terms.{RawUnivDenotes, UnivDenotes}` and `Metalean.Leve
 
 @[expose] public section
 
-open Aeneas Aeneas.Std Result Metalean Leap.Refinement.Fixpoint Leap.Refinement.Terms
+open Aeneas Aeneas.Std Result Metalean Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms
 
 namespace Leap.Refinement.Levels
 

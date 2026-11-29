@@ -6,10 +6,10 @@
 #   2. Extract the stated `kernel/src` commit with Charon + Aeneas + `normalize-image.py`
 #      into `kernel/verification/refinement/generated/Kernel/` and write `Generated.stamp`.
 #
-# Run on a Boat VM (never on the host). Requires ~6 GB RAM (run one aeneas at a time).
+# Run on a Boat VM (never on the host). Requires ~7 GB RAM (run one aeneas at a time).
 #
 # Usage:
-#   extract-refinement.sh [--commit=<sha>] [--mode=slice|run3] [--apply-probe-patches] [--setup-only]
+#   extract-refinement.sh [--commit=<sha>] [--mode=whole|slice|run3] [--apply-probe-patches] [--setup-only]
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)

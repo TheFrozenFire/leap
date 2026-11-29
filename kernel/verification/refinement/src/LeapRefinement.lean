@@ -1,5 +1,6 @@
 module
 
+public import LeapRefinement.Decode
 public import LeapRefinement.EndStatement.Statement
 public import LeapRefinement.EndStatement.Separators
 public import LeapRefinement.Fixpoint

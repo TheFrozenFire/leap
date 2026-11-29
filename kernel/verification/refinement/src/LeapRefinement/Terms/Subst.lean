@@ -19,7 +19,7 @@ Pin-independent and `EndStatement`-independent proofs for:
 @[expose] public section
 
 open Aeneas Aeneas.Std Result ControlFlow Error
-open Kernel Leap.Refinement.Fixpoint
+open Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 
 namespace Leap.Refinement.Terms
 

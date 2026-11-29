@@ -2,78 +2,53 @@ module
 
 public import Kernel
 public import Metalean.Level.Quot.Order
+public import LeapRefinement.Decode
 public import LeapRefinement.Fixpoint
 public import LeapRefinement.Models.Host
 
 /-!
 # In-Memory Arenas, Freeze/Fork Preservation, and Name/Universe/Term Arena Decoding
 
-Pin-independent and `EndStatement`-independent foundational library for:
-- `verified_arena.Arena`: `arenaLen`, `arenaCell`, `InMemoryArenaWF`, `ArenaExtends`, and exact
-  specifications of `try_get`, `get`, `len`, `push`, `freeze` (under `Arc.get_mut` law), and `fork`.
-- `env.NameKey` arena decoding (`NameKeyDenotes`, functionality, monotonicity under `ArenaExtends`).
-- `level_ast.Univ` arena decoding (`RawUnivDenotes`, `UnivDenotes`, `SafeScopedUniv`, functionality,
-  monotonicity, valuation bridge directly to `Metalean.Level`).
-- `expr_ast.Node` arena decoding (`RawTerm`, `RawTermDenotes`, functionality, monotonicity, and
-  `verified_node_eq.same` soundness).
+Pin-independent foundational library over the shared decoding definitions in
+`LeapRefinement.Decode` (`Leap.EndStatement.{arenaLen, arenaCell, strToUTF8?, NameKeyDenotes,
+UniverseArgs.toList, RawUnivDenotes, UnivDenotes}`):
+- `verified_arena.Arena`: `InMemoryArenaWF`, `ArenaExtends`, bridge `arenaCell_eq_append`
+  connecting the reviewed `try_get`-routed `arenaCell` to in-memory list concatenation, and
+  exact specifications of `try_get`, `get`, `len`, `push`, `freeze` (under `Arc.get_mut` law),
+  and `fork`.
+- `NameKeyDenotes.{functional, mono}` for the shared `Leap.EndStatement.NameKeyDenotes`.
+- `SafeScopedUniv`, `RawUnivDenotes.{functional, mono}`, `UnivDenotes.{functional, mono}` for
+  the shared `Leap.EndStatement.{RawUnivDenotes, UnivDenotes}`.
+- `RawTerm` and `RawTermDenotes` (syntactic intermediate AST for de Bruijn shifting/substitution),
+  plus functionality and monotonicity under `ArenaExtends`.
 -/
 
 @[expose] public section
 
 open Aeneas Aeneas.Std Result ControlFlow Error Metalean
-open Kernel Leap.Refinement.Fixpoint Leap.Refinement.Models
+open Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 namespace Leap.Refinement.Terms
 
-/-! ### Core arena observers and well-formedness -/
-
-/-- Logical length of a `verified_arena.Arena`: `base.len + tail.length`. -/
-def arenaLen {α : Type _} (a : verified_arena.Arena α) : Nat :=
-  a.base.len.val + a.tail.val.length
-
-/-- Cell accessor for an in-memory `verified_arena.Arena` (`base.values` followed by `tail`). -/
-def arenaCell {α : Type _} (a : verified_arena.Arena α) (i : Nat) : Option α :=
-  if i < a.base.len.val then a.base.values.val[i]? else a.tail.val[i - a.base.len.val]?
+/-! ### Core arena well-formedness and extension -/
 
 /-- Well-formedness of an in-memory `verified_arena.Arena`: no packed flat base, stored base
 length equals `values.val.length`, and combined extent fits in `Usize.max + 1`. -/
-structure InMemoryArenaWF {α : Type _} (a : verified_arena.Arena α) : Prop where
+structure InMemoryArenaWF {α : Type} (a : verified_arena.Arena α) : Prop where
   unpacked : a.base.flat = none
   baseLen : a.base.len.val = a.base.values.val.length
   bounded : arenaLen a ≤ Usize.max + 1
 
 /-- `ArenaExtends a b` states that every occupied cell in `a` retains the exact same value in `b`. -/
-def ArenaExtends {α : Type _} (a b : verified_arena.Arena α) : Prop :=
+def ArenaExtends {α : Type} (a b : verified_arena.Arena α) : Prop :=
   ∀ i x, arenaCell a i = some x → arenaCell b i = some x
 
-theorem ArenaExtends.refl {α : Type _} (a : verified_arena.Arena α) : ArenaExtends a a :=
+theorem ArenaExtends.refl {α : Type} (a : verified_arena.Arena α) : ArenaExtends a a :=
   fun _ _ h => h
 
-theorem ArenaExtends.trans {α : Type _} {a b c : verified_arena.Arena α}
+theorem ArenaExtends.trans {α : Type} {a b c : verified_arena.Arena α}
     (h₁ : ArenaExtends a b) (h₂ : ArenaExtends b c) : ArenaExtends a c :=
   fun i x h => h₂ i x (h₁ i x h)
-
-/-- Cell access agrees with `(a.base.values.val ++ a.tail.val)[i]?` whenever `InMemoryArenaWF a`. -/
-theorem arenaCell_eq_append {α : Type _} {a : verified_arena.Arena α}
-    (hwf : InMemoryArenaWF a) (i : Nat) :
-    arenaCell a i = (a.base.values.val ++ a.tail.val)[i]? := by
-  simp only [arenaCell, hwf.baseLen, List.getElem?_append]
-
-theorem arenaCell_none_of_ge {α : Type _} {a : verified_arena.Arena α}
-    (hwf : InMemoryArenaWF a) {i : Nat} (hge : arenaLen a ≤ i) :
-    arenaCell a i = none := by
-  rw [arenaCell_eq_append hwf]
-  apply List.getElem?_eq_none
-  simp only [List.length_append, ← hwf.baseLen]
-  exact hge
-
-theorem arenaCell_some_lt {α : Type _} {a : verified_arena.Arena α}
-    (hwf : InMemoryArenaWF a) {i : Nat} {x : α} (h : arenaCell a i = some x) :
-    i < arenaLen a := by
-  rw [arenaCell_eq_append hwf] at h
-  have hlt := (List.getElem?_eq_some_iff.mp h).1
-  simp only [List.length_append, ← hwf.baseLen] at hlt
-  exact hlt
 
 private theorem tail_index_no_wrap (i n : Usize) (hi : n.val ≤ i.val) :
     (core.num.Usize.wrapping_sub i n).val = i.val - n.val := by
@@ -89,35 +64,77 @@ private theorem tail_index_no_wrap (i n : Usize) (hi : n.val ≤ i.val) :
   simp only [Nat.add_mod_right]
   exact Nat.mod_eq_of_lt (by omega)
 
-/-! ### Exact specifications of `verified_arena.Arena` operations -/
+/-! ### Exact specifications of `verified_arena.Arena` operations and `arenaCell` bridge -/
+
+private theorem arena_try_get_eq_append {α : Type} {a : verified_arena.Arena α} (i : Usize)
+    (hw : InMemoryArenaWF a) :
+    verified_arena.Arena.try_get a i = ok ((a.base.values.val ++ a.tail.val)[i.val]?) := by
+  unfold verified_arena.Arena.try_get storage.Base.get_with_tail
+  simp only [alloc.sync.Arc.deref, lift, bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref,
+    Slice.from_val]
+  by_cases hlt : i.val < a.base.values.val.length
+  · rw [List.getElem?_append_left hlt, List.getElem?_eq_getElem hlt]
+  · have hge : a.base.values.val.length ≤ i.val := Nat.le_of_not_lt hlt
+    rw [List.getElem?_append_right hge, List.getElem?_eq_none hge, ← hw.baseLen]
+    rw [tail_index_no_wrap i a.base.len (by rw [hw.baseLen]; exact hge)]
+    cases htail : a.tail.val[i.val - a.base.len.val]? with
+    | some v => rfl
+    | none =>
+      simp only [storage.Base.get_packed, hw.unpacked, core.option.Option.as_ref, bind_ok]
+
+/-- Cell access via the reviewed `try_get`-routed `arenaCell` agrees with
+`(a.base.values.val ++ a.tail.val)[i]?` whenever `InMemoryArenaWF a`. -/
+theorem arenaCell_eq_append {α : Type} {a : verified_arena.Arena α}
+    (hwf : InMemoryArenaWF a) (i : Nat) :
+    arenaCell a i = (a.base.values.val ++ a.tail.val)[i]? := by
+  unfold arenaCell
+  by_cases hi : i ≤ Usize.max
+  · simp only [hi, ↓reduceDIte]
+    have htry := arena_try_get_eq_append (Usize.ofNatCore i (by
+      have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+        simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
+        have : 0 < 2 ^ System.Platform.numBits := by positivity
+        omega
+      omega)) hwf
+    have hex : ∃ o : Option α, verified_arena.Arena.try_get a (Usize.ofNatCore i (by
+      have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
+        simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
+        have : 0 < 2 ^ System.Platform.numBits := by positivity
+        omega
+      omega)) = Result.ok o := ⟨_, htry⟩
+    simp only [hex, ↓reduceDIte]
+    exact Result.ok_injective ((Classical.choose_spec hex).symm.trans htry)
+  · simp only [hi, ↓reduceDIte]
+    have hge : (a.base.values.val ++ a.tail.val).length ≤ i := by
+      have hlen : (a.base.values.val ++ a.tail.val).length = arenaLen a := by
+        simp [arenaLen, hwf.baseLen]
+      have hb := hwf.bounded
+      omega
+    exact (List.getElem?_eq_none hge).symm
+
+theorem arenaCell_none_of_ge {α : Type} {a : verified_arena.Arena α}
+    (hwf : InMemoryArenaWF a) {i : Nat} (hge : arenaLen a ≤ i) :
+    arenaCell a i = none := by
+  rw [arenaCell_eq_append hwf]
+  apply List.getElem?_eq_none
+  simp only [List.length_append, ← hwf.baseLen]
+  exact hge
+
+theorem arenaCell_some_lt {α : Type} {a : verified_arena.Arena α}
+    (hwf : InMemoryArenaWF a) {i : Nat} {x : α} (h : arenaCell a i = some x) :
+    i < arenaLen a := by
+  rw [arenaCell_eq_append hwf] at h
+  have hlt := (List.getElem?_eq_some_iff.mp h).1
+  simp only [List.length_append, ← hwf.baseLen] at hlt
+  exact hlt
 
 /-- Exact specification of `verified_arena.Arena.try_get` on an in-memory arena. -/
-theorem arena_try_get {α : Type _} {a : verified_arena.Arena α} {i : Usize} {out : Option α}
+theorem arena_try_get {α : Type} {a : verified_arena.Arena α} {i : Usize} {out : Option α}
     (h : verified_arena.Arena.try_get a i = ok out) (hw : InMemoryArenaWF a) :
     out = arenaCell a i.val := by
-  unfold verified_arena.Arena.try_get storage.Base.get_with_tail at h
-  simp only [alloc.sync.Arc.deref, lift, bind_ok, slice_get_usize_spec, alloc.vec.Vec.deref,
-    Slice.from_val] at h
-  unfold arenaCell
-  by_cases hlt : i.val < a.base.len.val
-  · have hlt' : i.val < a.base.values.val.length := by rw [← hw.baseLen]; exact hlt
-    rw [List.getElem?_eq_getElem hlt'] at h
-    cases Result.ok_injective h
-    simp [hlt, List.getElem?_eq_getElem hlt']
-  · have hge : a.base.values.val.length ≤ i.val := by rw [← hw.baseLen]; omega
-    rw [List.getElem?_eq_none hge] at h
-    rw [tail_index_no_wrap i a.base.len (by omega)] at h
-    cases htail : a.tail.val[i.val - a.base.len.val]? with
-    | some v =>
-      rw [htail] at h
-      cases Result.ok_injective h
-      simp [hlt]
-    | none =>
-      rw [htail] at h
-      simp only [storage.Base.get_packed, hw.unpacked, core.option.Option.as_ref,
-        bind_ok] at h
-      cases Result.ok_injective h
-      simp [hlt]
+  rw [arena_try_get_eq_append i hw] at h
+  rw [arenaCell_eq_append hw]
+  exact (Result.ok_injective h).symm
 
 /-- Exact specification of `verified_arena.Arena.get` on an in-memory arena. -/
 theorem arena_get {α : Type} {a : verified_arena.Arena α} {i : Usize} {x : α}
@@ -139,7 +156,7 @@ theorem arena_get {α : Type} {a : verified_arena.Arena α} {i : Usize} {x : α}
     exact ho'.symm
 
 /-- Exact specification of `verified_arena.Arena.len` on an in-memory arena. -/
-theorem arena_len_spec {α : Type _} {a : verified_arena.Arena α} {n : Usize}
+theorem arena_len_spec {α : Type} {a : verified_arena.Arena α} {n : Usize}
     (h : verified_arena.Arena.len a = ok n) :
     n.val = arenaLen a := by
   unfold verified_arena.Arena.len at h
@@ -172,25 +189,25 @@ theorem arena_push_spec {α : Type} {a a' : verified_arena.Arena α} {value : α
   }
   have hcell_other : ∀ i, i ≠ arenaLen a → arenaCell { a with tail := v } i = arenaCell a i := by
     intro i hne
-    simp only [arenaCell]
-    split
-    · rfl
-    · next hge =>
-      simp only [hval, List.getElem?_append]
-      by_cases hlt : i - a.base.len.val < a.tail.val.length
-      · simp [hlt]
-      · simp only [hlt, ↓reduceIte]
-        have hgt : 0 < i - a.base.len.val - a.tail.val.length := by
-          simp only [arenaLen] at hne; omega
-        have hnone1 : [value][i - a.base.len.val - a.tail.val.length]? = none :=
-          List.getElem?_eq_none (by simp; omega)
-        have hnone2 : a.tail.val[i - a.base.len.val]? = none :=
-          List.getElem?_eq_none (by omega)
-        rw [hnone1, hnone2]
+    rw [arenaCell_eq_append hwf', arenaCell_eq_append hwf]
+    have hlenAll : (a.base.values.val ++ a.tail.val).length = arenaLen a := by
+      simp [arenaLen, hwf.baseLen]
+    by_cases hlt : i < (a.base.values.val ++ a.tail.val).length
+    · rw [show a.base.values.val ++ v.val = (a.base.values.val ++ a.tail.val) ++ [value] by
+        simp [hval, List.append_assoc]]
+      rw [List.getElem?_append_left hlt]
+    · have hgt : (a.base.values.val ++ a.tail.val).length < i := by omega
+      rw [show a.base.values.val ++ v.val = (a.base.values.val ++ a.tail.val) ++ [value] by
+        simp [hval, List.append_assoc]]
+      have hnone1 : [value][i - (a.base.values.val ++ a.tail.val).length]? = none :=
+        List.getElem?_eq_none (by simp only [List.length_singleton]; omega)
+      rw [List.getElem?_append_right (Nat.le_of_lt hgt), hnone1,
+        List.getElem?_eq_none (Nat.le_of_lt hgt)]
   have hcell_new : arenaCell { a with tail := v } (arenaLen a) = some value := by
-    simp only [arenaCell, arenaLen]
-    have hnotlt : ¬ a.base.len.val + a.tail.val.length < a.base.len.val := by omega
-    simp only [hnotlt, ↓reduceIte, Nat.add_sub_cancel_left, hval, List.getElem?_append_right (Nat.le_refl _),
+    rw [arenaCell_eq_append hwf']
+    have hlenAll : (a.base.values.val ++ a.tail.val).length = arenaLen a := by
+      simp [arenaLen, hwf.baseLen]
+    simp only [hval, ← List.append_assoc, ← hlenAll, List.getElem?_append_right (Nat.le_refl _),
       Nat.sub_self, List.getElem?_cons_zero]
   refine ⟨hwf', ?_, hlen, hcell_new, hcell_other⟩
   intro i x hx
@@ -228,15 +245,16 @@ theorem arena_fork_spec {α : Type} {a a' : verified_arena.Arena α}
     exact (Result.ok_injective harc).symm
   subst harcEq
   cases Result.ok_injective hret
-  refine ⟨hempty, rfl, ?_, ?_, ?_⟩
-  · exact {
-      unpacked := hwf.unpacked
-      baseLen := hwf.baseLen
-      bounded := by simpa [arenaLen, hempty] using hwf.bounded
-    }
+  have hwf' : InMemoryArenaWF { base := a.base, tail := alloc.vec.Vec.new α, «private» := true } := {
+    unpacked := hwf.unpacked
+    baseLen := hwf.baseLen
+    bounded := by simpa [arenaLen, hempty] using hwf.bounded
+  }
+  refine ⟨hempty, rfl, hwf', ?_, ?_⟩
   · simp [arenaLen, hempty]
   · intro i
-    simp [arenaCell, hempty]
+    rw [arenaCell_eq_append hwf', arenaCell_eq_append hwf]
+    simp [hempty]
 
 /-- Exact specification of `storage.Base.append` on an unpacked base: concatenates `tail` into
 `base.values`, empties `tail`, and preserves `base.flat = none` and `base.len = base.values.length`. -/
@@ -346,28 +364,9 @@ theorem arena_freeze_spec {α : Type} {a a' : verified_arena.Arena α} {froze : 
         rw [arenaCell_eq_append hwf', arenaCell_eq_append hwf]
         simp [hv1, ht1]
 
-/-! ### Name-key arena decoding (`env.NameKey` → `Lean.Name`) -/
+/-! ### Name-key arena decoding lemmas (`Leap.EndStatement.NameKeyDenotes`) -/
 
-/-- Exact UTF-8 byte decoding of a Rust `Str` (`List Std.U8`) to a Lean `String`. -/
-def strToUTF8? (s : Str) : Option String :=
-  String.fromUTF8? (ByteArray.mk (s.val.map fun b => b.val.toUInt8).toArray)
-
-/-- Inductive decoding of a physical `NameKey` handle in a name arena to a `Lean.Name`. -/
-inductive NameKeyDenotes (keys : Nat → Option env.NameKey) : U32 → Lean.Name → Prop where
-  | root {u : U32} :
-      keys u.val = some .Root →
-      NameKeyDenotes keys u .anonymous
-  | str {u p : U32} {raw : Str} {pn : Lean.Name} {s : String} :
-      keys u.val = some (.Str p raw) →
-      strToUTF8? raw = some s →
-      NameKeyDenotes keys p pn →
-      NameKeyDenotes keys u (.str pn s)
-  | num {u p : U32} {k : num_bigint.biguint.BigUint} {pn : Lean.Name} :
-      keys u.val = some (.Num p k) →
-      NameKeyDenotes keys p pn →
-      NameKeyDenotes keys u (.num pn k.val)
-
-theorem NameKeyDenotes.functional {keys : Nat → Option env.NameKey} {u : U32} {n₁ n₂ : Lean.Name}
+theorem _root_.Leap.EndStatement.NameKeyDenotes.functional {keys : Nat → Option env.NameKey} {u : U32} {n₁ n₂ : Lean.Name}
     (h₁ : NameKeyDenotes keys u n₁) (h₂ : NameKeyDenotes keys u n₂) : n₁ = n₂ := by
   induction h₁ generalizing n₂ with
   | root hk =>
@@ -391,7 +390,7 @@ theorem NameKeyDenotes.functional {keys : Nat → Option env.NameKey} {u : U32} 
       rw [hk] at hk'; cases Option.some.inj hk'
       rw [ih hp']
 
-theorem NameKeyDenotes.mono {a b : verified_arena.Arena env.NameKey} {u : U32} {nm : Lean.Name}
+theorem _root_.Leap.EndStatement.NameKeyDenotes.mono {a b : verified_arena.Arena env.NameKey} {u : U32} {nm : Lean.Name}
     (he : ArenaExtends a b) (h : NameKeyDenotes (arenaCell a) u nm) :
     NameKeyDenotes (arenaCell b) u nm := by
   induction h with
@@ -416,32 +415,7 @@ inductive SafeScopedUniv (levels : Nat → Option level_ast.Univ) (ps : List U32
       levels l.val = some (.IMax a b) →
       SafeScopedUniv levels ps a → SafeScopedUniv levels ps b → SafeScopedUniv levels ps l
 
-/-- Raw syntax-tree decoding of a universe handle into `Metalean.RawLevel ps.length`. -/
-inductive RawUnivDenotes (levels : Nat → Option level_ast.Univ)
-    (ps : List U32) (hnodup : ps.Nodup) : U32 → RawLevel ps.length → Prop where
-  | zero {l : U32} :
-      levels l.val = some .Zero → RawUnivDenotes levels ps hnodup l .zero
-  | param {l p : U32} {i : Fin ps.length} :
-      levels l.val = some (.Param p) → ps[i] = p →
-      RawUnivDenotes levels ps hnodup l (.param i)
-  | succ {l a : U32} {ra : RawLevel ps.length} :
-      levels l.val = some (.Succ a) → RawUnivDenotes levels ps hnodup a ra →
-      RawUnivDenotes levels ps hnodup l (.succ ra)
-  | max {l a b : U32} {ra rb : RawLevel ps.length} :
-      levels l.val = some (.Max a b) →
-      RawUnivDenotes levels ps hnodup a ra → RawUnivDenotes levels ps hnodup b rb →
-      RawUnivDenotes levels ps hnodup l (.max ra rb)
-  | imax {l a b : U32} {ra rb : RawLevel ps.length} :
-      levels l.val = some (.IMax a b) →
-      RawUnivDenotes levels ps hnodup a ra → RawUnivDenotes levels ps hnodup b rb →
-      RawUnivDenotes levels ps hnodup l (.imax ra rb)
-
-/-- Quotient decoding of a universe handle to `Metalean.Level ps.length`. -/
-def UnivDenotes (levels : Nat → Option level_ast.Univ)
-    (ps : List U32) (hnodup : ps.Nodup) (l : U32) (u : Level ps.length) : Prop :=
-  ∃ rl, RawUnivDenotes levels ps hnodup l rl ∧ u = Quotient.mk _ rl
-
-theorem RawUnivDenotes.functional {levels : Nat → Option level_ast.Univ}
+theorem _root_.Leap.EndStatement.RawUnivDenotes.functional {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {l : U32} {r₁ r₂ : RawLevel ps.length}
     (h₁ : RawUnivDenotes levels ps hnodup l r₁) (h₂ : RawUnivDenotes levels ps hnodup l r₂) :
     r₁ = r₂ := by
@@ -470,7 +444,7 @@ theorem RawUnivDenotes.functional {levels : Nat → Option level_ast.Univ}
     | imax hl' ha' hb' => rw [hl] at hl'; cases Option.some.inj hl'; rw [iha ha', ihb hb']
     | zero h | param h _ | succ h _ | max h _ _ => rw [hl] at h; cases h
 
-theorem UnivDenotes.functional {levels : Nat → Option level_ast.Univ}
+theorem _root_.Leap.EndStatement.UnivDenotes.functional {levels : Nat → Option level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {l : U32} {u₁ u₂ : Level ps.length}
     (h₁ : UnivDenotes levels ps hnodup l u₁) (h₂ : UnivDenotes levels ps hnodup l u₂) :
     u₁ = u₂ := by
@@ -478,7 +452,7 @@ theorem UnivDenotes.functional {levels : Nat → Option level_ast.Univ}
   obtain ⟨r₂, hr₂, rfl⟩ := h₂
   rw [RawUnivDenotes.functional hr₁ hr₂]
 
-theorem RawUnivDenotes.mono {a b : verified_arena.Arena level_ast.Univ}
+theorem _root_.Leap.EndStatement.RawUnivDenotes.mono {a b : verified_arena.Arena level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {l : U32} {r : RawLevel ps.length}
     (he : ArenaExtends a b) (h : RawUnivDenotes (arenaCell a) ps hnodup l r) :
     RawUnivDenotes (arenaCell b) ps hnodup l r := by
@@ -489,20 +463,14 @@ theorem RawUnivDenotes.mono {a b : verified_arena.Arena level_ast.Univ}
   | max hl _ _ iha ihb => exact .max (he _ _ hl) iha ihb
   | imax hl _ _ iha ihb => exact .imax (he _ _ hl) iha ihb
 
-theorem UnivDenotes.mono {a b : verified_arena.Arena level_ast.Univ}
+theorem _root_.Leap.EndStatement.UnivDenotes.mono {a b : verified_arena.Arena level_ast.Univ}
     {ps : List U32} {hnodup : ps.Nodup} {l : U32} {u : Level ps.length}
     (he : ArenaExtends a b) (h : UnivDenotes (arenaCell a) ps hnodup l u) :
     UnivDenotes (arenaCell b) ps hnodup l u := by
   obtain ⟨r, hr, rfl⟩ := h
-  exact ⟨r, hr.mono he, rfl⟩
+  exact ⟨r, RawUnivDenotes.mono he hr, rfl⟩
 
 /-! ### Raw term arena decoding (`expr_ast.Node` → `RawTerm`) -/
-
-/-- Extract the ordered list of level handles from a `UniverseArgs`. -/
-def universeArgsToList (us : expr_ast.universe_args.UniverseArgs) : List U32 :=
-  match us with
-  | none => []
-  | some v => v.val
 
 /-- Raw syntax tree decoded directly from an `expr_ast.Node` arena without name resolution.
 De Bruijn indices, free variable handles, level handles, and constant name handles are preserved
@@ -531,7 +499,7 @@ inductive RawTermDenotes (nodes : Nat → Option expr_ast.Node) : U32 → RawTer
       nodes e.val = some (.«Sort» l) → RawTermDenotes nodes e (.sort l)
   | const {e nm : U32} {us : expr_ast.universe_args.UniverseArgs} :
       nodes e.val = some (.Const nm us) →
-      RawTermDenotes nodes e (.const nm (universeArgsToList us))
+      RawTermDenotes nodes e (.const nm (UniverseArgs.toList us))
   | app {e f a : U32} {rf ra : RawTerm} :
       nodes e.val = some (.App f a) →
       RawTermDenotes nodes f rf → RawTermDenotes nodes a ra →

@@ -33,7 +33,8 @@ structure LeafDecoder (ζ : Sigs) (ℓ : Nat) where
   decodeStr : String → Option (Expr ζ ℓ 0)
 
 /-- Decode a `RawTerm` at context depth `n` into a Metalean `Expr ζ ℓ n` (translating de Bruijn
-index `i < n` to de Bruijn level `n - 1 - i`, and reducing `let` binders via `Expr.inst`). -/
+index `i < n` to de Bruijn level `n - 1 - i`, and preserving `let` binders as `Expr.letE` to
+match `Leap.EndStatement.ExprDenotes`). -/
 def RawTerm.toExpr {ζ : Sigs} {ℓ : Nat} (D : LeafDecoder ζ ℓ) :
     (n : Nat) → RawTerm → Option (Expr ζ ℓ n)
   | n, .bound i =>
@@ -53,10 +54,11 @@ def RawTerm.toExpr {ζ : Sigs} {ℓ : Nat} (D : LeafDecoder ζ ℓ) :
     let et ← t.toExpr D n
     let eb ← b.toExpr D (n + 1)
     some (.forallE et eb)
-  | n, .letE _ v b => do
+  | n, .letE t v b => do
+    let et ← t.toExpr D n
     let ev ← v.toExpr D n
     let eb ← b.toExpr D (n + 1)
-    some (eb.inst ev)
+    some (.letE et ev eb)
   | _, .proj _ _ _ => none
   | n, .natLit k => (D.decodeNat k).map (·.wkClosed (n := n))
   | n, .strLit s => (D.decodeStr s).map (·.wkClosed (n := n))
@@ -210,23 +212,16 @@ theorem toExpr_shift {ζ : Sigs} {ℓ : Nat} (D : LeafDecoder ζ ℓ)
         some (eb.rename (renShift n m cutoff amount hm).lift) by
       rw [renShift_lift hm hcut]; exact hb]
     rfl
-  | letE ty v b _ ihv ihb =>
+  | letE ty v b iht ihv ihb =>
     intro n m cutoff amount hm e hcut h
     simp only [RawTerm.toExpr, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at h
-    obtain ⟨ev, hev, eb, heb, rfl⟩ := h
+    obtain ⟨et, het, ev, hev, eb, heb, rfl⟩ := h
     have hb := ihb (n := n + 1) (m := m + 1) (cutoff := cutoff + 1) (amount := amount) (by omega) (by omega) heb
-    simp only [RawTerm.shift, RawTerm.toExpr, Bind.bind, ihv hm hcut hev, Option.bind_some]
+    simp only [RawTerm.shift, RawTerm.toExpr, Bind.bind, iht hm hcut het, ihv hm hcut hev, Option.bind_some]
     rw [show (b.shift (cutoff + 1) amount).toExpr D (m + 1) =
         some (eb.rename (renShift n m cutoff amount hm).lift) by
       rw [renShift_lift hm hcut]; exact hb]
-    simp only [Option.bind_some, Option.some.injEq]
-    unfold Expr.inst
-    rw [Expr.rename_subst, Expr.subst_rename]
-    congr 1; funext x
-    refine Fin.lastCases ?_ ?_ x
-    · simp [Subst.extend, Subst.rename, Subst.precomp, Ren.lift_last]
-    · intro j
-      simp [Subst.extend, Subst.rename, Subst.precomp, Subst.id, Ren.lift_castSucc, Expr.rename]
+    rfl
   | proj _ _ _ _ =>
     intro n m cutoff amount hm e _ h; cases h
   | natLit k =>
@@ -373,29 +368,18 @@ theorem toExpr_substOne {ζ : Sigs} {ℓ : Nat} (D : LeafDecoder ζ ℓ)
     rw [show RawTerm.toExpr D (n + depth + 1) (RawTerm.substBlock [val] (depth + 1) b) =
         some (eb.subst ((Subst.id.extend ev).liftN depth).lift) from hb]
     rfl
-  | letE ty v b _ ihv ihb =>
+  | letE ty v b iht ihv ihb =>
     intro n depth val e ev ht hv
     simp only [RawTerm.toExpr, Bind.bind, Option.bind_eq_some_iff, Option.some.injEq] at ht
-    obtain ⟨ev', hev', eb, heb, rfl⟩ := ht
+    obtain ⟨et, het, ev', hev', eb, heb, rfl⟩ := ht
+    have ht' := iht het hv; unfold RawTerm.substOne at ht'
     have hv' := ihv hev' hv; unfold RawTerm.substOne at hv'
     have hb := ihb (n := n) (depth := depth + 1) heb hv; unfold RawTerm.substOne at hb
     simp only [RawTerm.substOne, RawTerm.substBlock, RawTerm.toExpr, Bind.bind,
-      hv', Option.bind_some]
+      ht', hv', Option.bind_some, Expr.subst]
     rw [show RawTerm.toExpr D (n + depth + 1) (RawTerm.substBlock [val] (depth + 1) b) =
         some (eb.subst ((Subst.id.extend ev).liftN depth).lift) from hb]
-    simp only [Option.bind_some, Option.some.injEq]
-    unfold Expr.inst
-    rw [Expr.subst_subst, Expr.subst_subst]
-    congr 1; funext x
-    refine Fin.lastCases ?_ ?_ x
-    · simp [Subst.extend, Subst.comp, Subst.lift_last, Expr.subst]
-    · intro j
-      simp only [Subst.extend, Subst.comp, Subst.lift_castSucc, Subst.id]
-      rw [Expr.wk, Expr.wkFrom, Expr.rename_subst]
-      have hid : Subst.precomp (Fin.snoc Expr.var (Expr.subst (Subst.liftN (Fin.snoc Expr.var ev) depth) ev')) (Ren.wkFrom (n + depth)) = Subst.id := by
-        funext y; simp [Subst.precomp, Ren.wkFrom, Subst.id]
-      rw [hid, Expr.subst_id]
-      simp [Expr.subst]
+    rfl
   | proj _ _ _ _ =>
     intro n depth val e ev ht _; cases ht
   | natLit k =>

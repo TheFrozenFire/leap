@@ -29,12 +29,6 @@ open Aeneas Aeneas.Std Metalean Metalean.Checker.Value CategoryTheory
 /-- Exact nonnegative natural value of a `num_bigint::BigUint` (`BigUint.val` in `TypesExternal`). -/
 def BigUint.toNat (k : BigUint) : Nat := k.val
 
-/-- Ordered list of universe-argument handles stored in `expr_ast.Node.Const`. -/
-def UniverseArgs.toList (us : Kernel.expr_ast.universe_args.UniverseArgs) : List U32 :=
-  match us with
-  | none => []
-  | some v => v.val
-
 /-! ### §2.1 Names, occurrences, and role-coordinate bindings -/
 
 /-- Undecorated public logical coordinate in `E : Env ζ`: identifies the exact entry head and
@@ -105,35 +99,6 @@ structure World where
   seedFromPUnit : Env.Prefix punitEnv seedEnv
   aboveSeed : Env.Prefix seedEnv E
   atScope : ReadScope → BindingTable E (Env.Prefix.trans seedFromPUnit aboveSeed)
-
-/-! ### §2.2 Universes (`RawUnivDenotes` and `UnivDenotes`) -/
-
-/-- Raw ordered universe-tree reading under a duplicate-free parameter vector `ps` (`ps.Nodup`).
-Preserves exact tree syntax for source comparison and nested specialization keys. -/
-inductive RawUnivDenotes (levels : Nat → Option Kernel.level_ast.Univ) (ps : List U32)
-    (hnodup : ps.Nodup) : U32 → RawLevel ps.length → Prop where
-  | zero {l} :
-      levels l.val = some .Zero → RawUnivDenotes levels ps hnodup l .zero
-  | param {l p} {i : Fin ps.length} :
-      levels l.val = some (.Param p) → ps[i] = p →
-      RawUnivDenotes levels ps hnodup l (.param i)
-  | succ {l a u} :
-      levels l.val = some (.Succ a) → RawUnivDenotes levels ps hnodup a u →
-      RawUnivDenotes levels ps hnodup l (.succ u)
-  | max {l a b u v} :
-      levels l.val = some (.Max a b) →
-      RawUnivDenotes levels ps hnodup a u → RawUnivDenotes levels ps hnodup b v →
-      RawUnivDenotes levels ps hnodup l (.max u v)
-  | imax {l a b u v} :
-      levels l.val = some (.IMax a b) →
-      RawUnivDenotes levels ps hnodup a u → RawUnivDenotes levels ps hnodup b v →
-      RawUnivDenotes levels ps hnodup l (.imax u v)
-
-/-- Calculus universe reading: projects the raw tree into `Metalean.Level ps.length`
-(extensional equality at every natural valuation). -/
-def UnivDenotes (levels : Nat → Option Kernel.level_ast.Univ) (ps : List U32) (hnodup : ps.Nodup)
-    (l : U32) (u : Level ps.length) : Prop :=
-  ∃ r, RawUnivDenotes levels ps hnodup l r ∧ u = ⟦r⟧
 
 /-! ### §2.3 Let-bearing local telescopes (`LocalTele`), `denoteCoord`, literals, `ExprDenotes` -/
 

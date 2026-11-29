@@ -14,7 +14,7 @@ Pin-independent and `EndStatement`-independent proofs for `Kernel.verified_unive
 
 @[expose] public section
 
-open Aeneas Aeneas.Std Result Leap.Refinement.Fixpoint Leap.Refinement.Terms
+open Aeneas Aeneas.Std Result Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms
 
 namespace Leap.Refinement.Levels
 

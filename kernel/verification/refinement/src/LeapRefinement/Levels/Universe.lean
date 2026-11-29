@@ -14,7 +14,7 @@ UnivDenotes, SafeScopedUniv}` and `Metalean.Level` (`Level.eval`, `≤`, `=`).
 
 @[expose] public section
 
-open Aeneas Aeneas.Std Result Metalean Leap.Refinement.Fixpoint Leap.Refinement.Terms
+open Aeneas Aeneas.Std Result Metalean Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Terms
 
 namespace Leap.Refinement.Levels
 

@@ -7,7 +7,7 @@ public import LeapRefinement.Terms.Subst
 
 Pin-independent and `EndStatement`-independent proofs for:
 - `expr_ast.universe_args.UniverseArgs.same` (exact equality on canonical non-empty `UniverseArgs`,
-  and exact list equality of `universeArgsToList` whenever returning `true`).
+  and exact list equality of `UniverseArgs.toList` whenever returning `true`).
 - `verified_node_eq.same` (exact structural node equality on `expr_ast.Node`: returns `true` iff
   the two nodes have the exact same constructor and equal fields / `BigUint` / `String` values).
 - `verified_node_eq.children_before` (topological acyclicity: every child expression handle is
@@ -18,7 +18,7 @@ Pin-independent and `EndStatement`-independent proofs for:
 @[expose] public section
 
 open Aeneas Aeneas.Std Result ControlFlow Error
-open Kernel Leap.Refinement.Fixpoint Leap.Refinement.Models
+open Kernel Leap.EndStatement Leap.Refinement.Fixpoint Leap.Refinement.Models
 
 namespace Leap.Refinement.Terms
 
@@ -82,7 +82,7 @@ theorem universeArgs_same_loop_spec
 
 theorem universeArgs_same_true {a b : expr_ast.universe_args.UniverseArgs}
     (h : expr_ast.universe_args.UniverseArgs.same a b = ok true) :
-    universeArgsToList a = universeArgsToList b := by
+    UniverseArgs.toList a = UniverseArgs.toList b := by
   unfold expr_ast.universe_args.UniverseArgs.same at h
   cases a with
   | none =>
@@ -108,18 +108,18 @@ theorem universeArgs_same_true {a b : expr_ast.universe_args.UniverseArgs}
         | inr u =>
           cases u
           have hall := (universeArgs_same_loop_spec vb va hlen 0#usize (Sum.inr ()) (Nat.zero_le _) hs).mp rfl
-          simp only [universeArgsToList]
+          simp only [UniverseArgs.toList]
           exact List.ext_getElem hlen fun k hk1 hk2 => hall k hk1 (Nat.zero_le _)
 
 /-! ### `verified_node_eq.same` soundness -/
 
 /-- Exact structural equality relation on two `expr_ast.Node` values (observing `UniverseArgs`
-via `universeArgsToList`, `BigUint` via `.val`, and `String` via exact equality). -/
+via `UniverseArgs.toList`, `BigUint` via `.val`, and `String` via exact equality). -/
 def NodeSame : expr_ast.Node → expr_ast.Node → Prop
   | .Bound a, .Bound b => a = b
   | .Free a, .Free b => a = b
   | .«Sort» a, .«Sort» b => a = b
-  | .Const a x, .Const b y => a = b ∧ universeArgsToList x = universeArgsToList y
+  | .Const a x, .Const b y => a = b ∧ UniverseArgs.toList x = UniverseArgs.toList y
   | .App a b, .App c d => a = c ∧ b = d
   | .Lam a b, .Lam c d => a = c ∧ b = d
   | .Pi a b, .Pi c d => a = c ∧ b = d

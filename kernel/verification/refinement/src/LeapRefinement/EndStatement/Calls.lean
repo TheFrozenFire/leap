@@ -1,6 +1,7 @@
 module
 
 public import Kernel
+public import LeapRefinement.Decode
 
 /-!
 # End Statement §1: Concrete M1–M3 Call Alphabet, Host State, `StepPinnedSlice`, `ExecPinnedSlice`, and `Live`
@@ -199,46 +200,6 @@ def canonicalPrimaryRoleKeys : Kernel.declaration.Declaration → List U32
     (blk.types.val.flatMap fun ty => ty.constructors.val.map fun ct => ct.signature.«name»)
   | .MutualDefinitions defs _ =>
     defs.val.map fun d => d.signature.«name»
-
-/-- Total number of entries in a `verified_arena.Arena` (frozen base plus private tail). -/
-def arenaLen {α : Type} (a : Kernel.verified_arena.Arena α) : Nat :=
-  a.base.len.val + a.tail.val.length
-
-/-- Physical cell reading of a `verified_arena.Arena` at index `i`, routed directly through the
-extracted `Kernel.verified_arena.Arena.try_get` function (covering both in-memory bases and
-packed bases without bypassing the extracted lookup). -/
-noncomputable def arenaCell {α : Type} (a : Kernel.verified_arena.Arena α) (i : Nat) : Option α :=
-  if hi : i ≤ Usize.max then
-    let idx := Usize.ofNatCore i (by
-      have hlt : Usize.max < 2 ^ UScalarTy.Usize.numBits := by
-        simp only [Usize.max, UScalarTy.numBits, Usize.numBits]
-        have : 0 < 2 ^ System.Platform.numBits := by positivity
-        omega
-      omega)
-    letI := Classical.propDecidable
-    if h : ∃ o : Option α, Kernel.verified_arena.Arena.try_get a idx = Result.ok o then
-      Classical.choose h
-    else
-      none
-  else
-    none
-
-/-- Exact lossless UTF-8 decoding of an Aeneas `Str` (`Slice U8`): returns `none` on invalid
-UTF-8 byte sequences rather than lossily substituting U+FFFD. -/
-def strToUTF8? (s : Str) : Option String :=
-  String.fromUTF8? (ByteArray.mk (s.val.toArray.map fun b => b.val.toUInt8))
-
-/-- Structural decoding of a Rust `NameKey` arena slot into `Lean.Name` (§2.1):
-requires valid UTF-8 (`strToUTF8? s = some str`) and exact nonnegative `BigUint` value. -/
-inductive NameKeyDenotes (keys : Nat → Option Kernel.env.NameKey) : U32 → Lean.Name → Prop where
-  | root {n} :
-      keys n.val = some .Root → NameKeyDenotes keys n .anonymous
-  | str {n p s str m} :
-      keys n.val = some (.Str p s) → strToUTF8? s = some str → NameKeyDenotes keys p m →
-      NameKeyDenotes keys n (.str m str)
-  | num {n p k m} :
-      keys n.val = some (.Num p k) → NameKeyDenotes keys p m →
-      NameKeyDenotes keys n (.num m k.val)
 
 /-- Strictly increasing by raw `U32.val` (canonical order for diagnostic/unmatched keys, §1.3). -/
 def StrictlySortedU32 : List U32 → Prop

@@ -3,7 +3,9 @@
 # rev 6ada8662; zksecurity/charon-pp, branch leap-kernel, rev 90d3f8dc).
 #
 # Modes:
-#   --mode=run3   (default) Full-crate translation matching the probe's RUN3 flags:
+#   --mode=whole  Zero-sorry whole-crate translation of leap-kernel (no --start-from),
+#                 keeping parse shell, budget, admission routines, and checkpoint IDs transparent.
+#   --mode=run3   (default) Legacy full-crate translation matching the probe's RUN3 flags:
 #                 old origin/kernel-proof flags plus --opaque=leap_kernel::limits and
 #                 --opaque=leap_kernel::parse::PendingBatch.
 #   --mode=slice  Zero-sorry thin slice (Q3_SLICE_CLEAN) rooted at Input::{declare,flush,owns_checkpoint}
@@ -12,7 +14,7 @@
 #
 # Usage:
 #   CHARON=<charon> AENEAS=<aeneas> [DEST=<out-dir>] [LLBC=<file>] [KERNEL_DIR=<kernel-dir>] \
-#     translate.sh [--mode=run3|--mode=slice] [--fix-codegen] [--keep-templates] [-- aeneas options...]
+#     translate.sh [--mode=whole|--mode=run3|--mode=slice] [--fix-codegen] [--keep-templates] [-- aeneas options...]
 set -euo pipefail
 
 here=$(cd "$(dirname "$0")" && pwd)
@@ -25,6 +27,7 @@ extra_aeneas=()
 
 while [[ $# -gt 0 ]]; do
   case "$1" in
+    --mode=whole) mode=whole; shift ;;
     --mode=run3) mode=run3; shift ;;
     --mode=slice) mode=slice; shift ;;
     --fix-codegen) fix_codegen=1; shift ;;
@@ -45,7 +48,36 @@ if [[ -n "$pinned_rev" && "$pinned_rev" != "$aeneas_rev"* ]]; then
 fi
 
 start_from=()
-if [[ "$mode" == "run3" ]]; then
+if [[ "$mode" == "whole" ]]; then
+  opaque=(
+    leap_kernel::main
+    leap_kernel::ingest::lines
+    leap_kernel::parse::checkers
+    leap_kernel::parse::catch_worker
+    leap_kernel::parse::claim_range
+    leap_kernel::parse::_::ensure_quiescent
+    leap_kernel::limits::CancelToken
+    leap_kernel::limits::NEVER
+    leap_kernel::limits::DECLARING
+    leap_kernel::limits::with_limits
+    leap_kernel::limits::_::declaring
+    leap_kernel::limits::_::is_cancelled
+    leap_kernel::limits::_::NONE
+    leap_kernel::limits::_::UNLIMITED
+    "leap_kernel::limits::{core::clone::Clone<leap_kernel::limits::CancelToken>}::_"
+    leap_kernel::synthetic::CURRENT
+    leap_kernel::synthetic::with_context
+    leap_kernel::synthetic::resolve
+    leap_kernel::synthetic::known
+    leap_kernel::snapshot
+    leap_kernel::snapshot::create
+    leap_kernel::snapshot::write
+    leap_kernel::snapshot::load
+    leap_kernel::flat
+    leap_kernel::storage::producer
+    leap_kernel::storage::packed
+  )
+elif [[ "$mode" == "run3" ]]; then
   opaque=(
     leap_kernel::main
     leap_kernel::ingest::lines
