@@ -565,6 +565,8 @@ mod lanes {
         let selected = layout.closure(&targets.only);
         let lane_set = super::Lanes { count: lanes, root: root.clone(), checkpoints, names: layout.names };
         let code = super::super::driver::build_lanes(&inputs, out, &targets, &lane_set);
+        // A startup-only build forks no lane: there are no rows, outputs or traces to collect.
+        if targets.startup_only { return code; }
         let super::Lanes { checkpoints, names, .. } = lane_set;
         // Every lane ended: a module none published (every lane that could build it ended for good) still gets its row.
         super::super::checkpoint::publish_unbuilt(&checkpoints, &names, &selected,
