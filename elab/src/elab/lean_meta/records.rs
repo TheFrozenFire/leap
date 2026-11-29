@@ -201,6 +201,33 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
             let args = vec![nm(rt, *name), A::O(mk_string(status)), opt(rt, *scope)];
             call(rt, "Leap.reducibilityEntries", Some(env), args, true)?
         }
+        Record::Tag(Tag::WfRec, name) => {
+            // Native declarations register the cleaned definitions in the persistent store before publishing this
+            // record; their argument packer stays with the file's recursion information.
+            let (Some(info), Some(eqns)) = (rt.elab().m.env().wf.get(name).cloned(), rt.elab().rec_eqn_infos.get(name).cloned()) else {
+                return trap(format!("a well-founded recursion record without its definition: {}", rt.elab().m.st_ref().names.display(*name)));
+            };
+            let crate::elab::predef::fun_ind::RecEqnInfo::Wf { ap, .. } = &*eqns else {
+                return trap(format!("a well-founded recursion record of a structural definition: {}", rt.elab().m.st_ref().names.display(*name)));
+            };
+            let array = lean_rt::prims::array::mk_array;
+            let var_namess = ap.var_namess.iter().map(|ns| {
+                let xs: Vec<O> = ns.iter().map(|&n| super::syntax::lean_name(&mut rt.host, n)).collect();
+                array(&xs)
+            }).collect();
+            let perms = info.perms.iter().map(|perm| {
+                let xs: Vec<_> = perm.iter().map(|x| x.map_or(bx(0), |k| super::env::some(bx(k as usize)))).collect();
+                array(&xs)
+            }).collect();
+            let rev_deps = info.rev_deps.iter().map(|ds| {
+                let xs: Vec<_> = ds.iter().map(|d| nat_array(d.iter().copied())).collect();
+                array(&xs)
+            }).collect();
+            let args = vec![nm(rt, *name), names(rt, &info.lparams), A::O(super::handles::expr(&mut rt.host, info.ty).into_raw()),
+                A::O(super::handles::expr(&mut rt.host, info.value).into_raw()), names(rt, &info.decl_names), nm(rt, info.non_rec),
+                objs(var_namess), nat(info.num_fixed), objs(perms), objs(rev_deps)];
+            call(rt, "Leap.wfEqnEntries", None, args, true)?
+        }
         Record::Tag(tag, name) => match TAGS.iter().position(|t| t == tag) {
             Some(kind) => {
                 let args = vec![A::O(bx(kind)), nm(rt, *name)];
