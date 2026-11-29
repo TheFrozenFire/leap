@@ -69,10 +69,15 @@ ln -sfn $H/rk-lake $H/.cache/rk-lake
 # projects' dependency snapshots and kernel images) is the VM's and is made again when missing. It stays in ~/.cache,
 # which the VM's snapshots leave out, so that their capture, which reads the files written since the last one, never
 # reads what one build wrote while another is measured: the pages it read would be charged to it, not to the build.
-# Nothing of it lives outside ~/.cache: a link to a directory elsewhere, with the projects' caches of the binaries that
-# kept them in ~/code/leap-scratch/build-cache, goes while no other job runs (one may be reading them).
-if [ -L $H/.cache/leap ] && [ "${BUSY:-0}" != 1 ]; then
-  rm -rf "$(readlink -f $H/.cache/leap)" $H/.cache/leap $H/code/leap-scratch/build-cache
+# Nothing of it lives outside ~/.cache: the link to $H/leap-cache that held it, with the projects' caches of the
+# binaries that kept them in ~/code/leap-scratch/build-cache, goes while no other job runs and no leap-elab does (one
+# may be reading them; a worker's own VM runs its jobs outside the slots); until then it stays.
+if [ -L $H/.cache/leap ]; then
+  [ "$(readlink $H/.cache/leap)" = $H/leap-cache ] || { echo "vm-setup: $H/.cache/leap links to $(readlink $H/.cache/leap), not $H/leap-cache" >&2; exit 1; }
+  if [ "${BUSY:-0}" != 1 ] && ! pgrep -x leap-elab > /dev/null; then
+    rm -f $H/.cache/leap
+    rm -rf $H/leap-cache $H/code/leap-scratch/build-cache
+  fi
 fi
 mkdir -p $H/.cache/leap
 cat > $H/.local/remote-bin/systemd-run <<'SH'
