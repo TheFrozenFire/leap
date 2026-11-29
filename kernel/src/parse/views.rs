@@ -665,7 +665,6 @@ impl Input {
             if self.context_reset || !self.context.resolves_as(&names) {
                 self.generations += 1;
                 self.context = Arc::new(crate::synthetic::Context::new(self.generations, names));
-                self.checks = crate::nbe::Store::default();
             }
             self.context_source = source;
             self.context_reset = false;
