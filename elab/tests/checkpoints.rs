@@ -1518,6 +1518,12 @@ fn overlap_hypotheses_in_context_order() {
     check_project(&[("CompPoly", include_str!("fixtures/overlap_hypotheses_order.lean"))]);
 }
 
+/// `split` reduces a nested `if` whose condition a hypothesis about a let variable proves.
+#[test]
+fn split_discharges_by_let_hypothesis() {
+    check_project(&[("CompPoly", include_str!("fixtures/split_let_hypothesis.lean"))]);
+}
+
 /// Lean code reads an imported module's constants off its `ModuleData` (`constNames`), the module one of the
 /// dependency set's artifacts.
 #[test]
