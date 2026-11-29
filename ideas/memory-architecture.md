@@ -157,7 +157,15 @@ Aeneas's span is its critical path, a chain of modules elaborated and compiled o
 
    The profile does not attribute the other 1.7 GiB of the 4.4 GiB resident at the peak. The base kernel worker's 1.66 GiB is the built modules' kernel sections, decoded into its heap (`import_section`), while the dependencies' kernel image is mapped. No artifact page is copied. On a closure of 2,143 modules, every lane maps about 1,800 entries regions, each at the base its header records, none relocated, and no artifact mapping holds an anonymous page. What the zygote holds is therefore its heap.
 
-   **Lanes and forked kernel workers (5.8 GiB).** Their private memory alone exceeds stock's 3.8 GiB of anonymous memory in all its processes. This step therefore brings the peak toward 10 GiB, not to stock's. The lanes' share is the LLVM worker's: allocator retention and copied zygote pages.
+   **Lanes and forked kernel workers (5.8 GiB).** Their private memory alone exceeds stock's 3.8 GiB of anonymous memory in all its processes. This step therefore brings the peak toward 10 GiB, not to stock's. A lane's private pages are of three kinds: (a) old frames of pages the zygote rewrote while the lane was alive, (b) pages the lane copied itself, and (c) fresh pages where the zygote has none. On a closure of 2,143 modules (four roots, 53 heavy lanes sampled each second by pagemap, the lanes' copies traced from `wp_page_copy`):
+
+   | per lane | median | p90 | sum |
+   |---|---|---|---|
+   | (a) the zygote's rewrites | 78 MiB | 232 | 5.3 GiB |
+   | (b) the lane's own copies | 129 MiB | 171 | 6.4 GiB |
+   | (c) fresh pages | 192 MiB | 236 | 9.3 GiB |
+
+   In the heaviest lanes (a) dominates: Analytic.Basic 341 of its 797 MiB, CategoryTheory.Whiskering 352 of 613. (a) goes with the append-only zygote below. (b)'s largest writers run at a module's end, after its peak, and (c) is about a lane's live heap.
 
    **The design.** Within a build, a built module is installed as a dependency set's module is: its data is read in place from its artifact's mapped sections. The zygote and its kernel worker keep in their heaps only what merges modules, and that only appended to, never rewritten, so a lane alive while the zygote installs never holds old copies of pages the zygote rewrote. Meta's whole-build profile shows the worst per-module peaks are such copies and don't repeat between runs (Sites.Monoidal 339 MiB in one run, 2,518 in the other). By structure, largest first:
 
