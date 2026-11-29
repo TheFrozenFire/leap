@@ -5037,7 +5037,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
         | "Lean.auxRecExt" | "Lean.noConfusionExt" | "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt"
         | "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt"
         | "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt" | "Lean.noncomputableExt" | "Lean.Meta.matcherLikeExt"
-        | "Lean.classExtension" | "Lean.Elab.Structural.eqnInfoExt");
+        | "Lean.classExtension" | "Lean.Elab.Structural.eqnInfoExt" | "Lean.Elab.WF.eqnInfoExt");
     let key = (rt.host.exts.dependency_layer, i);
     let scoped = scoped_descr(rt, i)?;
     let image_table = image_entry_table(rt, i, &name)?;

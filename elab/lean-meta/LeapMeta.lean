@@ -2863,8 +2863,8 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, declRangeExt.name, extraModUses.name,
-      indirectModUseExt.name, Meta.coeDeclAttr.ext.name]
+      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, WF.eqnInfoExt.name, declRangeExt.name,
+      extraModUses.name, indirectModUseExt.name, Meta.coeDeclAttr.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -3060,6 +3060,20 @@ unsafe def structuralEqnEntries (n : Name) (levelParams : Array Name) (type valu
     fixedParamPerms := { numFixed, perms, revDeps }
   }
   return #[recordEntry Structural.eqnInfoExt.name (n, info)]
+
+/-- The well-founded recursion definition (`registerEqnsInfo`'s cleaned predefinition), its clique, non-recursive
+definition, argument packer and fixed parameters, used by equations and functional induction. -/
+unsafe def wfEqnEntries (n : Name) (levelParams : Array Name) (type value : Expr) (declNames : Array Name)
+    (declNameNonRec : Name) (varNamess : Array (Array Name)) (numFixed : Nat) (perms : Array FixedParamPerm)
+    (revDeps : Array (Array (Array Nat))) : IO (Array RecordEntry) := do
+  let info : WF.EqnInfo := {
+    declName := n
+    levelParams := levelParams.toList
+    type, value, declNames, declNameNonRec
+    argsPacker := { varNamess }
+    fixedParamPerms := { numFixed, perms, revDeps }
+  }
+  return #[recordEntry WF.eqnInfoExt.name (n, info)]
 
 /-- Custom eliminator `n` for `typeNames`, of `induction` or of `cases`, global when `scope` is anonymous. -/
 unsafe def customEliminatorEntries (n : Name) (induction : Bool) (typeNames : Array Name) (scope : Name) :
@@ -3267,7 +3281,7 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, declRangeExt.name, indirectModUseExt.name, extraModUses.name] ++
+      Structural.eqnInfoExt.name, WF.eqnInfoExt.name, declRangeExt.name, indirectModUseExt.name, extraModUses.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -3401,6 +3415,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
       unless old.contains n do
         out := out.push (record [("structuralRec", nameToJson n), ("recArgPos", info.recArgPos)],
           #[recordEntry Structural.eqnInfoExt.name (n, info)])
+  if changed.contains WF.eqnInfoExt.name then
+    let old := WF.eqnInfoExt.getState env₀
+    for (n, info) in (WF.eqnInfoExt.getState env).toList do
+      unless old.contains n do
+        out := out.push (record [("wfRec", nameToJson n)], #[recordEntry WF.eqnInfoExt.name (n, info)])
   if changed.contains declRangeExt.name then
     let rangeJson (r : DeclarationRange) : Json :=
       toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]
