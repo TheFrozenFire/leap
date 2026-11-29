@@ -1206,6 +1206,7 @@ fn fork_worker(name: &str) -> Result<Forked, String> {
     // No one waits for a forked worker: the kernel reaps it.
     unsafe { libc::signal(libc::SIGCHLD, libc::SIG_IGN) };
     crate::build::memory::release_file_pages();
+    crate::build::memory::collapse_heap();
     match unsafe { libc::fork() } {
         -1 => Err(format!("fork a kernel worker: {}", std::io::Error::last_os_error())),
         0 => {
