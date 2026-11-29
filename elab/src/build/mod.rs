@@ -74,7 +74,7 @@ impl Inputs {
 }
 
 /// What follows a build's OUT argument: `--parser-bootstrap SET`, `--lake-workspace DIR`, `--toolchain`,
-/// `--header-references`, the modules to build, `--app-path FILE`, and last `--run-main ARG…`.
+/// `--header-references`, `--startup-only`, the modules to build, `--app-path FILE`, and last `--run-main ARG…`.
 pub struct Targets<'a> {
     pub only: Vec<String>,
     /// The artifact set used to bootstrap the parser for a build of Lean core.
@@ -87,6 +87,9 @@ pub struct Targets<'a> {
     /// test's reference is the header stock builds), so a module that differs from its reference stays the build's
     /// own, for its importers to build on, rather than stock's standing in for it.
     pub header_references: bool,
+    /// `--startup-only`: the build runs its startup, as the build of the same modules does, so that the caches its
+    /// startup reads exist, and ends where it would fork its lanes or build its first module.
+    pub startup_only: bool,
     /// `--run-main ARG…`, the rest of the arguments: once the single module named builds, its `main` runs with the
     /// shell arguments ARG… as `lean --run` runs it, its output (standard output and error) in OUT/MODULE.run and its
     /// exit code in OUT/MODULE.run-exit.
@@ -97,7 +100,7 @@ pub struct Targets<'a> {
 }
 
 pub fn targets(rest: &[String]) -> Targets<'_> {
-    let mut t = Targets { only: Vec::new(), parser_bootstrap: None, lake_workspace: None, toolchain: false, header_references: false, run_main: None, app_path: None };
+    let mut t = Targets { only: Vec::new(), parser_bootstrap: None, lake_workspace: None, toolchain: false, header_references: false, startup_only: false, run_main: None, app_path: None };
     let mut i = 0;
     while i < rest.len() {
         match rest[i].as_str() {
@@ -105,6 +108,7 @@ pub fn targets(rest: &[String]) -> Targets<'_> {
             "--lake-workspace" => { t.lake_workspace = Some(std::path::Path::new(&rest[i + 1])); i += 2; }
             "--toolchain" => { t.toolchain = true; i += 1; }
             "--header-references" => { t.header_references = true; i += 1; }
+            "--startup-only" => { t.startup_only = true; i += 1; }
             "--app-path" => { t.app_path = Some(std::path::Path::new(&rest[i + 1])); i += 2; }
             "--run-main" => { t.run_main = Some(&rest[i + 1..]); break; }
             _ => { t.only.push(rest[i].clone()); i += 1; }
