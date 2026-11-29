@@ -382,9 +382,11 @@ pub(crate) const GROUP_SPELLINGS: [&str; 105] = [
     "WellFoundedRelation.mk", "WellFoundedRelation.rec",
 ];
 
-/// The declarations native results stand for: `Nat.beq` and `Nat.ble` give `Bool.true` or `Bool.false`, the others a
-/// literal of `Nat`, which unfolds to `Nat.zero` and `Nat.succ`.
-const RESULT_NAMES: [&str; 5] = ["Nat", "Nat.zero", "Nat.succ", "Bool.true", "Bool.false"];
+/// Whether `s` names a declaration native results stand for: `Nat.beq` and `Nat.ble` give `Bool.true` or
+/// `Bool.false`, the others a literal of `Nat`, which unfolds to `Nat.zero` and `Nat.succ`.
+fn is_result_name(s: &str) -> bool {
+    s == "Nat" || s == "Nat.zero" || s == "Nat.succ" || s == "Bool.true" || s == "Bool.false"
+}
 
 fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> bool {
     let Some(&root) = reference.input.env.name_map.get(&env.names[name as usize]) else {
@@ -417,7 +419,7 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
         // A result names these by display text (`nbe::Known`): the package's must be the declarations the text names,
         // or its results would be another package's values.
         let text = &reference.input.env.names[n as usize];
-        if RESULT_NAMES.contains(&text.as_ref()) && crate::synthetic::resolve(env, text) != Some(actual_name) {
+        if is_result_name(text.as_ref()) && crate::synthetic::resolve(env, text) != Some(actual_name) {
             return false;
         }
         members.insert(n);
@@ -446,9 +448,19 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> b
         {
             return false;
         }
-        todo.extend(matcher.dependencies.into_iter().map(|(b, a)| (b, Some(a))));
+        todo.reserve(matcher.dependencies.len());
+        for (b, a) in matcher.dependencies {
+            todo.push((b, Some(a)));
+        }
         if let Some(group) = reference.group.get(&n) {
-            todo.extend(group.iter().filter(|&&g| g != n).map(|&g| (g, None)));
+            let mut gi = 0;
+            while gi < group.len() {
+                let g = group[gi];
+                if g != n {
+                    todo.push((g, None));
+                }
+                gi += 1;
+            }
         }
     }
     true

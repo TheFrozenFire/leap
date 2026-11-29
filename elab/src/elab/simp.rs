@@ -3455,17 +3455,20 @@ impl<C: Core> Elab<C> {
                     TracePart::Text("discharge? "), TracePart::Expr(prop), TracePart::Text(", "), arg,
                 ])?;
             }
+            // Its unifications are not simp's (`withSimpMetaConfig`): they run in the caller's `zetaDelta`, so a
+            // hypothesis about a let variable proves the condition about its value.
+            let (on, set) = self.caller_zeta(ctx);
             for &x in hs.iter().rev() {
                 let decl = self.m.fdecl(x);
                 if matches!(decl.kind, crate::meta::LocalKind::AuxDecl(_)) {
                     continue;
                 }
                 let xt = decl.ty;
-                if self.m.is_def_eq(prop, xt)? {
+                if self.m.with_zeta_delta(on, set.clone(), |m| m.is_def_eq(prop, xt))? {
                     return Ok(Some(self.m.st().fvar(x)));
                 }
                 if let Some(a) = not_not
-                    && self.m.is_def_eq(a, xt)?
+                    && self.m.with_zeta_delta(on, set.clone(), |m| m.is_def_eq(a, xt))?
                 {
                     let xe = self.m.st().fvar(x);
                     return Ok(Some(self.mk_const_app("not_not_intro", &[], &[a, xe])));

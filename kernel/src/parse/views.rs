@@ -200,7 +200,17 @@ impl ModuleViews {
                 return Err("partial axiom owner is outside the module's imports".into());
             }
             let n = if let Some(copies) = self.copies.get(&display) {
-                copies.iter().copied().find(|n| self.owner.get(n) == Some(&owner))
+                let mut found = None;
+                let mut ci = 0;
+                while ci < copies.len() {
+                    let cand = copies[ci];
+                    if self.owner.get(&cand) == Some(&owner) {
+                        found = Some(cand);
+                        break;
+                    }
+                    ci += 1;
+                }
+                found
             } else {
                 (self.owner.get(&display) == Some(&owner)).then_some(display)
             };

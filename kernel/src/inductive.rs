@@ -964,6 +964,19 @@ fn generate(
         .map_err(|error| generation_error(input, inds, ctors, recnames, error))
 }
 
+/// `check_type_formers`, then `check_ctor_param_domains` over the parameters it binds.
+fn check_formers_and_domains(
+    ck: &mut Checker<'_>,
+    inds: &[Ind],
+    ctors: &[Ctor],
+    np: usize,
+    params: &mut Vec<Expr>,
+) -> Result<(Level, Vec<Level>)> {
+    let formed = check_type_formers(ck, inds, np, params)?;
+    check_ctor_param_domains(ck, ctors, params, np)?;
+    Ok(formed)
+}
+
 fn generate_inner(
     input: &mut Input,
     inds: &[Ind],
@@ -984,8 +997,7 @@ fn generate_inner(
         unsafe_,
     );
     let mut params = Vec::new();
-    let result = check_type_formers(&mut ck, inds, np, &mut params)
-        .and_then(|formed| check_ctor_param_domains(&mut ck, ctors, &params, np).map(|()| formed));
+    let result = check_formers_and_domains(&mut ck, inds, ctors, np, &mut params);
     let saved_locals = ck.en.locals().to_vec();
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
