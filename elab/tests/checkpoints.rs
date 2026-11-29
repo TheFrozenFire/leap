@@ -1518,6 +1518,15 @@ fn overlap_hypotheses_in_context_order() {
     check_project(&[("CompPoly", include_str!("fixtures/overlap_hypotheses_order.lean"))]);
 }
 
+/// Lean code reads an imported module's constants off its `ModuleData` (`constNames`), the module one of the
+/// dependency set's artifacts.
+#[test]
+fn imported_module_data_lists_its_constants() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/imported_const_names.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("toPerm listed: true"), "{messages}");
+}
+
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {
