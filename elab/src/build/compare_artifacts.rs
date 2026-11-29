@@ -12,10 +12,12 @@ use std::fs;
 use std::io::{BufWriter, Write};
 use std::path::Path;
 
-/// Compare each built module in `status` to stock, using the exact artifacts in `set` for both its output and imports.
-pub(crate) fn compare(set: &Path, status: &Path, export: &Path, records: &Path, parser: &Path, out: &Path) {
+/// Compare each built module in `status` to stock, using the exact artifacts in `set` for both its output and imports:
+/// its declarations, records and parser entries, and the elaboration data its importers read, which `meta-export`
+/// writes from its artifact ([`importer_records`]), against stock's records.
+pub(crate) fn compare(set_dir: &Path, status: &Path, export: &Path, records: &Path, parser: &Path, out: &Path) {
     let targets = built_artifacts(status);
-    let set = DependencySet::load(set);
+    let set = DependencySet::load(set_dir);
     assert!(set.modules.iter().all(|m| m.header.origin == Origin::Built), "the workspace set contains stock stand-ins");
     let mut seen = FxHashSet::default();
     let indices: Vec<_> = set.names().enumerate().filter_map(|(k, name)| {
@@ -34,6 +36,7 @@ pub(crate) fn compare(set: &Path, status: &Path, export: &Path, records: &Path, 
     assert_eq!(stock_visibility.len(), stock_index.len(), "stock visibility covers a different module list");
 
     fs::create_dir_all(out).expect("create comparison directory");
+    let importer = importer_records(set_dir, &indices.iter().map(|&k| set.modules[k].header.module.as_str()).collect::<Vec<_>>(), &out.join("importer-meta"));
     let snap = out.join("snap");
     let _lease = deps_snapshot(&set, &snap, &set.dir);
     let mut meta = crate::load(snap.to_str().expect("snapshot path"));
@@ -80,11 +83,39 @@ pub(crate) fn compare(set: &Path, status: &Path, export: &Path, records: &Path, 
             let mut intern = |n| crate::info::name(&mut meta.st.names, &crate::record::name_json(&names, n));
             renamed.insert(k as u32, report.matched_renames.iter().map(|&(a, b)| (intern(a), intern(b))).collect());
         }
+        let mut entries = equiv::Report { renamed: report.renamed.clone(), one_sided: report.one_sided.clone(),
+            aux_namespaces: report.aux_namespaces.clone(), ..Default::default() };
+        equiv::records(&names, &stock_records, importer.get(name).map_or("", String::as_str), &mut entries);
+        let by_kind = |records: &[String]| {
+            let mut counts: std::collections::BTreeMap<&str, usize> = Default::default();
+            for r in records { *counts.entry(entries.record_kinds.get(r).map_or("", String::as_str)).or_default() += 1; }
+            counts
+        };
         let row = json!({"module": name, "artifact": artifact::hex(&module.hash),
-            "compatible": difference.is_none(), "firstDifference": difference});
+            "compatible": difference.is_none(), "firstDifference": difference,
+            "entriesCompatible": entries.missing_records.is_empty() && entries.extra_records.is_empty(),
+            "entryDifference": entries.first_difference(&names),
+            "entryDifferences": {"missing": by_kind(&entries.missing_records), "extra": by_kind(&entries.extra_records)}});
         writeln!(rows, "{row}").expect("write comparison status");
     }
     rows.flush().expect("flush comparison status");
+}
+
+/// The elaboration data the importers of each of `modules` read, by module: `meta-export`'s records of the modules from
+/// their artifacts in the set `set` (stock's metadata format, as `TermElab.lean meta` writes stock's), written to `dir`.
+fn importer_records(set: &Path, modules: &[&str], dir: &Path) -> FxHashMap<String, String> {
+    let _ = fs::remove_dir_all(dir);
+    let status = std::process::Command::new(std::env::current_exe().expect("this executable"))
+        .arg("meta-export").arg(set).arg(dir).args(modules).arg("--").args(modules)
+        // Its builds' caches are the user's, apart from the comparison's own (`LEAP_BUILD_CACHE`), whose dependency
+        // snapshot of the set is the comparison's.
+        .env_remove("LEAP_BUILD_CACHE")
+        .stdin(std::process::Stdio::null()).status().expect("run meta-export");
+    assert!(status.success(), "meta-export of the compared modules ended with {status}");
+    read(&dir.join("modules.txt")).lines().enumerate().filter_map(|(i, name)| {
+        let file = dir.join(format!("{i}.jsonl"));
+        file.is_file().then(|| (name.to_owned(), read(&file)))
+    }).collect()
 }
 
 fn read(path: &Path) -> String {
