@@ -24,7 +24,7 @@ def newest(p):
             try: t = max(t, os.lstat(os.path.join(root, n)).st_mtime)
             except OSError: pass
     return t
-cands = [p for d in ('env-cache', 'build-cache') if (s/d).is_dir() for p in (s/d).iterdir() if p.is_dir()]
+cands = [p for d in (s/'env-cache', home/'.cache/leap/projects') if d.is_dir() for p in d.iterdir() if p.is_dir()]
 cands += [p for p in (s/'guards').glob('*') if p.is_dir()]
 cands += [p for p in Path('/tmp').glob('lane.*')] + [p for p in Path('/tmp').glob('bisect.*')]
 # Each check slot's targets, one per checkout (check-target/SLOT/KEY), each held while the slot is leased.
@@ -60,10 +60,13 @@ for run in (s/'validate-deps').glob('*'):
         locks[run] = (guard,)
 cands += locks.keys()
 # (Its lock files stay: removing one a process holds would let a second take the lock.)
-cands += [Path(r)/f for r, _, fs in os.walk(home/'.cache/leap') for f in fs if not f.endswith('.lock')]
+for r, ds, fs in os.walk(home/'.cache/leap'):
+    # Its projects' caches are candidates above, one entry at a time.
+    ds[:] = [d for d in ds if Path(r, d) != home/'.cache/leap/projects']
+    cands += [Path(r)/f for f in fs if not f.endswith('.lock')]
 # Kernel base files are rebuilt from their exports when a gate needs them.
 found = subprocess.run(['find', str(s), '-xdev', '(', '-path', str(s/'generations'), '-o', '-name', '.lake', '-o', '-name', '.git',
-                        '-o', '-name', 'target', '-o', '-name', '*heldout*', '-o', '-path', str(s/'env-cache'), '-o', '-path', str(s/'build-cache'), ')', '-prune',
+                        '-o', '-name', 'target', '-o', '-name', '*heldout*', '-o', '-path', str(s/'env-cache'), ')', '-prune',
                         '-o', '(', '-name', '*.kernelbase*', '-o', '-name', '*.gatesnap', ')', '-type', 'f', '-print0'], capture_output=True).stdout.split(b'\0')
 bases = {}
 for f in (Path(os.fsdecode(name)) for name in found if name):

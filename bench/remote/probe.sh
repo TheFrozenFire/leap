@@ -44,7 +44,7 @@ id=$LEASED
 trap 'vm_release "$id"; shared_unpin' EXIT
 tree=/home/agent/validate/probe vout=/home/agent/validate/probe-out snaps=/home/agent/validate/probe-snap
 partsh=/home/agent/validate/validate-part.sh
-vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/probe-target
+vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/.cache/cargo-target/probe
 sync_shared "$id" "$SHARED_PINNED" >> "$out/vm.log" 2>&1
 native_objects_get "$id" >> "$out/vm.log" 2>&1
 vm_ssh "$id" "touch /home/agent/validate/.native-marker-probe"

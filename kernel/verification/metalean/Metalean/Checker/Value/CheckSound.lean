@@ -4116,22 +4116,22 @@ theorem checkGeneralInductive_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ : K
 
 /-! ### Soundness of nested consistency admission (`checkNestedConsistency_sound`) and admitted axioms -/
 
-private theorem checkPosFieldType_sound {fuel : Nat} {kE : KEnv} {kI : KInductive} {S : List PosState}
+private theorem checkPosFieldType_sound {fuel : Nat} {kE : KEnv} {kI : KInductive} {ka : KAccel} {S : List PosState}
     {f : Nat} {childFields : List Nat} {dDepth : Nat} {ty : KExpr}
-    (h : checkPosFieldType fuel kE kI S f childFields dDepth ty = true) :
-    PosFieldType kE kI S f childFields dDepth ty := by
+    (h : checkPosFieldType fuel kE kI ka S f childFields dDepth ty = true) :
+    PosFieldType kE kI ka S f childFields dDepth ty := by
   induction fuel generalizing dDepth ty with
   | zero => simp [checkPosFieldType] at h
   | succ fuel' ih =>
     unfold checkPosFieldType at h; dsimp only at h
-    have hred := kExprHeadWhnf_sound (kE := kE) (ℓ := kI.nlevels)
+    have hred := kExprWhnf_sound (kE := kE) (kI := kI) (ka := ka) (ℓ := kI.nlevels)
       (depth := kI.params.size + f + dDepth) (fuel := fuel' + 1) (e := ty)
-    cases hw : kExprHeadWhnf kE kI.nlevels (kI.params.size + f + dDepth) (fuel' + 1) ty with
+    cases hw : kExprWhnf kE kI ka kI.nlevels (kI.params.size + f + dDepth) (fuel' + 1) ty with
     | forallE dom body =>
       rw [hw] at h hred
       simp only [Bool.and_eq_true] at h
       obtain ⟨⟨hno, hav⟩, hbody⟩ := h
-      exact .forallE hred kExprHeadWhnf_sound hno hav (ih hbody)
+      exact .forallE hred kExprWhnf_sound hno hav (ih hbody)
     | ind p s' ls' ps' is' =>
       rw [hw] at h hred
       dsimp only at h
@@ -4152,17 +4152,17 @@ private theorem checkPosFieldType_sound {fuel : Nat} {kE : KEnv} {kI : KInductiv
         · simp only [hpLt, ↓reduceIte] at h; cases h
     | _ => rw [hw] at h; cases h
 
-private theorem checkPosOrdFields_sound {fuel : Nat} {kE : KEnv} {kI : KInductive} {S : List PosState}
+private theorem checkPosOrdFields_sound {fuel : Nat} {kE : KEnv} {kI : KInductive} {ka : KAccel} {S : List PosState}
     {st : PosState} {ords : Array KField} {childFields : List Nat}
-    (h : checkPosOrdFields fuel kE kI S st ords = some childFields) :
+    (h : checkPosOrdFields fuel kE kI ka S st ords = some childFields) :
     ∀ f (hf : f < ords.size),
       let ty := (ords[f].type).instSubst st.levels
         (st.params.map (·.lift 0 f) ++ Array.ofFn (fun q : Fin f => KExpr.bvar (f - 1 - q.val))) 0
       let prevChildren := childFields.filter (· < f)
       if f ∈ childFields then
-        PosFieldType kE kI S f prevChildren 0 ty
+        PosFieldType kE kI ka S f prevChildren 0 ty
       else
-        ∃ ty', KExprHeadRed kE kI.nlevels (kI.params.size + f) ty ty' ∧
+        ∃ ty', KExprWhnfRed kE kI ka kI.nlevels (kI.params.size + f) ty ty' ∧
           kExprNoOcc kE.size ty' = true ∧
           kExprAvoidsFields prevChildren f 0 ty' = true := by
   unfold checkPosOrdFields at h
@@ -4173,20 +4173,20 @@ private theorem checkPosOrdFields_sound {fuel : Nat} {kE : KEnv} {kI : KInductiv
           (st.params.map (·.lift 0 f) ++ Array.ofFn (fun q : Fin f => KExpr.bvar (f - 1 - q.val))) 0
         let prevChildren := cur.filter (· < f)
         if f ∈ cur then
-          PosFieldType kE kI S f prevChildren 0 ty
+          PosFieldType kE kI ka S f prevChildren 0 ty
         else
-          ∃ ty', KExprHeadRed kE kI.nlevels (kI.params.size + f) ty ty' ∧
+          ∃ ty', KExprWhnfRed kE kI ka kI.nlevels (kI.params.size + f) ty ty' ∧
             kExprNoOcc kE.size ty' = true ∧
             kExprAvoidsFields prevChildren f 0 ty' = true) →
-      checkPosOrdFields.go fuel kE kI S st ords k cur = some childFields →
+      checkPosOrdFields.go fuel kE kI ka S st ords k cur = some childFields →
       ∀ f (hf : f < ords.size),
         let ty := (ords[f].type).instSubst st.levels
           (st.params.map (·.lift 0 f) ++ Array.ofFn (fun q : Fin f => KExpr.bvar (f - 1 - q.val))) 0
         let prevChildren := childFields.filter (· < f)
         if f ∈ childFields then
-          PosFieldType kE kI S f prevChildren 0 ty
+          PosFieldType kE kI ka S f prevChildren 0 ty
         else
-          ∃ ty', KExprHeadRed kE kI.nlevels (kI.params.size + f) ty ty' ∧
+          ∃ ty', KExprWhnfRed kE kI ka kI.nlevels (kI.params.size + f) ty ty' ∧
             kExprNoOcc kE.size ty' = true ∧
             kExprAvoidsFields prevChildren f 0 ty' = true := by
     intro k
@@ -4206,11 +4206,11 @@ private theorem checkPosOrdFields_sound {fuel : Nat} {kE : KEnv} {kI : KInductiv
       have hfiltEq : cur.filter (· < k) = cur :=
         List.filter_eq_self.mpr fun q hq => decide_eq_true (hltCur q hq)
       have hnotMem : k ∉ cur := fun hm => Nat.lt_irrefl k (hltCur k hm)
-      by_cases hno : kExprNoOcc kE.size (kExprHeadWhnf kE kI.nlevels (kI.params.size + k) fuel
+      by_cases hno : kExprNoOcc kE.size (kExprWhnf kE kI ka kI.nlevels (kI.params.size + k) fuel
           (ords[k].type.instSubst st.levels
             (st.params.map (·.lift 0 k) ++ Array.ofFn (fun q : Fin k => KExpr.bvar (k - 1 - q.val))) 0)) = true
       · simp only [hno, ↓reduceIte] at hcall
-        by_cases hav : kExprAvoidsFields cur k 0 (kExprHeadWhnf kE kI.nlevels (kI.params.size + k) fuel
+        by_cases hav : kExprAvoidsFields cur k 0 (kExprWhnf kE kI ka kI.nlevels (kI.params.size + k) fuel
             (ords[k].type.instSubst st.levels
               (st.params.map (·.lift 0 k) ++ Array.ofFn (fun q : Fin k => KExpr.bvar (k - 1 - q.val))) 0)) = true
         · simp only [hav, ↓reduceIte] at hcall
@@ -4221,10 +4221,10 @@ private theorem checkPosOrdFields_sound {fuel : Nat} {kE : KEnv} {kI : KInductiv
           · have hfeq : f = k := by omega
             subst hfeq
             simp only [hnotMem, ↓reduceIte, hfiltEq]
-            exact ⟨_, kExprHeadWhnf_sound, hno, hav⟩
+            exact ⟨_, kExprWhnf_sound, hno, hav⟩
         · simp only [hav, Bool.false_eq_true, ↓reduceIte] at hcall; cases hcall
       · simp only [hno, Bool.false_eq_true, ↓reduceIte] at hcall
-        by_cases hpos : checkPosFieldType fuel kE kI S k cur 0
+        by_cases hpos : checkPosFieldType fuel kE kI ka S k cur 0
             (ords[k].type.instSubst st.levels
               (st.params.map (·.lift 0 k) ++ Array.ofFn (fun q : Fin k => KExpr.bvar (k - 1 - q.val))) 0) = true
         · simp only [hpos, ↓reduceIte] at hcall
@@ -4250,9 +4250,9 @@ private theorem checkPosOrdFields_sound {fuel : Nat} {kE : KEnv} {kI : KInductiv
         · simp only [hpos, Bool.false_eq_true, ↓reduceIte] at hcall; cases hcall
   exact hgo 0 List.nil (fun _ h => nomatch h) (fun _ hf => nomatch hf) h
 
-private theorem checkPosStateIn_sound {fuel : Nat} {kE : KEnv} {kI : KInductive} {S : List PosState}
-    {st : PosState} (h : checkPosStateIn fuel kE kI S st = true) :
-    PosStateValid kE kI S st := by
+private theorem checkPosStateIn_sound {fuel : Nat} {kE : KEnv} {kI : KInductive} {ka : KAccel} {S : List PosState}
+    {st : PosState} (h : checkPosStateIn fuel kE kI ka S st = true) :
+    PosStateValid kE kI ka S st := by
   unfold checkPosStateIn at h
   split at h; swap; cases h
   rename_i hlt
@@ -4276,12 +4276,12 @@ private theorem checkPosStateIn_sound {fuel : Nat} {kE : KEnv} {kI : KInductive}
       simp only [List.all_eq_true, List.mem_range] at hidx
       have hi' := hidx i hi
       simp only [hi, ↓reduceDIte] at hi'
-      exact ⟨_, kExprHeadWhnf_sound, hi'⟩
+      exact ⟨_, kExprWhnf_sound, hi'⟩
     · intro c hcLt
       simp only [List.all_eq_true, List.mem_range] at hctors
       have hc' := hctors c hcLt
       simp only [hcLt, ↓reduceDIte] at hc'
-      cases hord : checkPosOrdFields fuel kE kI S st kIa.ctors[st.sort][c].ordinary with
+      cases hord : checkPosOrdFields fuel kE kI ka S st kIa.ctors[st.sort][c].ordinary with
       | none => rw [hord] at hc'; cases hc'
       | some childFields =>
         rw [hord] at hc'
@@ -4315,9 +4315,9 @@ private theorem checkPosStateIn_sound {fuel : Nat} {kE : KEnv} {kI : KInductive}
               exact ⟨ha₁, List.contains_iff_mem.mp htgtS⟩
   | _ => rw [hget] at h; cases h
 
-theorem checkNestedConsistency_sound {fuel : Nat} {kE : KEnv} {kI : KInductive}
-    (h : checkNestedConsistency fuel kE kI = true) :
-    NestedAdmissible kE kI := by
+theorem checkNestedConsistency_sound {fuel : Nat} {kE : KEnv} {kI : KInductive} {ka : KAccel}
+    (h : checkNestedConsistency fuel kE kI ka = true) :
+    NestedAdmissible kE kI ka := by
   unfold checkNestedConsistency at h
   simp only [Bool.and_eq_true] at h
   obtain ⟨⟨⟨hpos, hprim⟩, haux⟩, hgraph⟩ := h
@@ -4338,7 +4338,7 @@ theorem checkNestedConsistency_sound {fuel : Nat} {kE : KEnv} {kI : KInductive}
     have hc' := ha' c hc
     simp only [hc, ↓reduceDIte, Bool.and_eq_true] at hc'
     exact hc'
-  · cases hdisc : discoverPosStates fuel kE kI with
+  · cases hdisc : discoverPosStates fuel kE kI ka with
     | none => rw [hdisc] at hgraph; cases hgraph
     | some S =>
       rw [hdisc] at hgraph
@@ -4385,9 +4385,10 @@ inductive KEnvAdmissible : KEnv → {ζ : Sigs} → Env ζ → Prop where
       (hsmall : entry.SetSupported E) :
       KEnvAdmissible (kE.push ke) (E.snoc entry)
   | snoc_nested {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ι : IndSig}
-      {I : Inductive ζ ι} {kI : KInductive}
+      {I : Inductive ζ ι} {kI : KInductive} {ka : KAccel}
       (hprev : KEnvAdmissible kE E)
-      (hadm : NestedAdmissible kE kI)
+      (hka : ka.Valid E)
+      (hadm : NestedAdmissible kE kI ka)
       (hrecSmall : RecBindersSmall E I) :
       KEnvAdmissible (kE.push (.«inductive» kI)) (E.snoc (.«inductive» I))
 
@@ -4444,7 +4445,7 @@ theorem checkDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {
         obtain ⟨ι, I, hIWF, hRecSmall, hwf, hden⟩ := checkGeneralInductive_sound hE₀ hkE₀ hka hgen.1
         have hadm := checkNestedConsistency_sound hgen.2
         exact ⟨_, _, _, rfl, rfl, .«inductive» hIWF, hwf, hden,
-          fun ha => .snoc_nested ha hadm hRecSmall⟩
+          fun ha => .snoc_nested ha hka hadm hRecSmall⟩
       · cases h
 
 /-- Single-declaration soundness for axiom-free `SetSupported` (`checkDeclSmall`) admissions. -/
