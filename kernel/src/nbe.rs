@@ -435,8 +435,8 @@ pub struct Store {
     incongruent: [Table<()>; 2],
     scopes: FxHashMap<(Vec<Name>, bool, bool), u32>,
     last_scope: (Vec<Name>, bool, bool, u32),
-    /// Each operation's native authorisation, with the native epoch it was decided in (`synthetic`).
-    native: FxHashMap<Name, (u64, bool)>,
+    /// Each operation's native authorisation in each native epoch it was decided in (`synthetic`).
+    native: FxHashMap<(Name, u64), bool>,
     signatures: FxHashMap<Name, Signature>,
     /// The context generation of the jobs whose values it holds (`synthetic`).
     generation: Option<u64>,
@@ -3274,12 +3274,12 @@ impl<'a> Engine<'a> {
             return Ok(None);
         };
         // Authorisation depends on how the package's members resolve, which the native epoch tracks.
-        let epoch = crate::synthetic::native_epoch();
-        let authorized = match self.s.native.get(&n) {
-            Some(&(at, yes)) if at == epoch => yes,
-            _ => {
+        let key = (n, crate::synthetic::native_epoch());
+        let authorized = match self.s.native.get(&key) {
+            Some(&yes) => yes,
+            None => {
                 let yes = crate::native::authorized(&self.t, self.env, n);
-                self.s.native.insert(n, (epoch, yes));
+                self.s.native.insert(key, yes);
                 yes
             }
         };
@@ -6124,12 +6124,12 @@ mod tests {
     fn releasing_values_drops_arenas_and_preserves_name_caches() {
         let mut store = Store::default();
         let name = Environment::new().name("f");
-        store.native.insert(name, (0, true));
+        store.native.insert((name, 0), true);
         store.signatures.entry(name).or_default().argument_props = 3;
         store.envs.reserve(1024);
         store.release_values();
         assert_eq!(store.envs.capacity(), Store::default().envs.capacity());
-        assert_eq!(store.native.get(&name), Some(&(0, true)));
+        assert_eq!(store.native.get(&(name, 0)), Some(&true));
         assert_eq!(store.signatures[&name].argument_props, 3);
     }
 
