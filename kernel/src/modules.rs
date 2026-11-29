@@ -30,6 +30,7 @@ mod scope_store;
 mod small_args;
 pub mod snapshot;
 mod storage;
+mod synthetic;
 mod table;
 pub mod term;
 mod universe;
