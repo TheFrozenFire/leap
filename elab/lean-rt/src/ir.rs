@@ -140,12 +140,97 @@ pub struct Code {
 /// The parts of a `Decl` object every function needs before its body is decoded.
 #[derive(Clone)]
 pub struct DeclHead {
-    pub name: O,
     pub params: Vec<Param>,
     pub ret: Ty,
     /// For `extern` declarations, the C symbols of their `standard`/`adhoc` entries.
     pub ext: Option<Vec<String>>,
-    pub body: O,
+    parts: Parts,
+}
+
+/// A signature's name and body: given, or the fields of the image declaration it was read for, read when asked.
+#[derive(Clone, Copy)]
+enum Parts {
+    Given { name: O, body: O },
+    Of(O),
+}
+
+impl DeclHead {
+    pub fn new(name: O, params: Vec<Param>, ret: Ty, ext: Option<Vec<String>>, body: O) -> Self {
+        Self { params, ret, ext, parts: Parts::Given { name, body } }
+    }
+
+    pub fn name(&self) -> O {
+        match self.parts {
+            Parts::Given { name, .. } => name,
+            Parts::Of(d) => unsafe { ctor_get(d, 0) },
+        }
+    }
+
+    /// The body (the box of 0 for an `extern` declaration).
+    pub fn body(&self) -> O {
+        match self.parts {
+            Parts::Given { body, .. } => body,
+            Parts::Of(_) if self.ext.is_some() => bx(0),
+            Parts::Of(d) => unsafe { ctor_get(d, 3) },
+        }
+    }
+
+    pub fn set_name(&mut self, name: O) {
+        self.parts = Parts::Given { name, body: self.body() };
+    }
+
+    /// The signature as [`DeclHead::unpack`] reads it: the `extern` flag, the result type, the parameters (variable,
+    /// type, borrow) and the C symbols, little-endian.
+    pub fn pack(&self, out: &mut Vec<u8>) {
+        out.extend([self.ext.is_some() as u8, ty_code(self.ret)]);
+        out.extend(u16::try_from(self.params.len()).expect("IR parameter count").to_le_bytes());
+        for p in &self.params {
+            out.extend(p.x.to_le_bytes());
+            out.extend([ty_code(p.ty), p.borrow as u8]);
+        }
+        if let Some(syms) = &self.ext {
+            out.extend(u16::try_from(syms.len()).expect("extern symbol count").to_le_bytes());
+            for s in syms {
+                out.extend(u16::try_from(s.len()).expect("extern symbol length").to_le_bytes());
+                out.extend(s.as_bytes());
+            }
+        }
+    }
+
+    /// The signature [`DeclHead::pack`] wrote at `record`, of the image declaration `decl`, whose name and body are
+    /// read from it when asked.
+    ///
+    /// # Safety
+    /// `record` points to a whole packed signature in memory that lives for the process.
+    pub unsafe fn unpack(record: *const u8, decl: O) -> Self {
+        let mut at = record;
+        let mut take = |n: usize| unsafe { let s = std::slice::from_raw_parts(at, n); at = at.add(n); s };
+        let (ext, ret) = { let b = take(2); (b[0] != 0, ty_of_code(b[1])) };
+        let n = u16::from_le_bytes(take(2).try_into().unwrap());
+        let params = (0..n).map(|_| {
+            let b = take(6);
+            Param { x: u32::from_le_bytes(b[..4].try_into().unwrap()), ty: ty_of_code(b[4]), borrow: b[5] != 0 }
+        }).collect();
+        let ext = ext.then(|| {
+            let n = u16::from_le_bytes(take(2).try_into().unwrap());
+            (0..n).map(|_| {
+                let len = u16::from_le_bytes(take(2).try_into().unwrap()) as usize;
+                String::from_utf8(take(len).to_vec()).expect("a packed extern symbol")
+            }).collect()
+        });
+        Self { params, ret, ext, parts: Parts::Of(decl) }
+    }
+}
+
+const TYS: [Ty; 14] = [Ty::Float, Ty::U8, Ty::U16, Ty::U32, Ty::U64, Ty::USize, Ty::Erased, Ty::Object, Ty::TObject,
+    Ty::Float32, Ty::Struct, Ty::Union, Ty::Tagged, Ty::Void];
+
+fn ty_code(t: Ty) -> u8 {
+    TYS.iter().position(|&u| u == t).expect("an IR type") as u8
+}
+
+fn ty_of_code(c: u8) -> Ty {
+    TYS[c as usize]
 }
 
 /// A declaration signature decoded on first use. Imported declarations stay in their image;
@@ -153,23 +238,37 @@ pub struct DeclHead {
 pub struct Head {
     // Bit zero distinguishes immutable image sources and the already-decoded signature (the scalar zero).
     source: std::num::NonZeroUsize,
+    /// An image declaration's packed signature ([`DeclHead::pack`]), which decoding reads instead of the
+    /// declaration (0 for none).
+    packed: usize,
     decoded: std::sync::OnceLock<std::sync::Arc<DeclHead>>,
 }
 
 impl Head {
     pub unsafe fn new(source: O) -> Self {
         inc(source);
-        Self { source: std::num::NonZeroUsize::new(source as usize).unwrap(), decoded: Default::default() }
+        Self { source: std::num::NonZeroUsize::new(source as usize).unwrap(), packed: 0, decoded: Default::default() }
     }
 
     /// A validated address in a compacted image, which owns the declaration for the process lifetime.
     pub(crate) unsafe fn from_image(source: O) -> Self {
         debug_assert!(!source.is_null() && !is_scalar(source));
-        Self { source: std::num::NonZeroUsize::new(source as usize | 1).unwrap(), decoded: Default::default() }
+        Self { source: std::num::NonZeroUsize::new(source as usize | 1).unwrap(), packed: 0, decoded: Default::default() }
+    }
+
+    /// [`Head::from_image`] with the declaration's signature packed at `packed` ([`DeclHead::unpack`]'s record), so
+    /// that decoding it reads no page of the image.
+    pub(crate) unsafe fn from_image_packed(source: O, packed: *const u8) -> Self {
+        debug_assert!(!source.is_null() && !is_scalar(source));
+        Self { source: std::num::NonZeroUsize::new(source as usize | 1).unwrap(), packed: packed as usize, decoded: Default::default() }
     }
 
     pub fn is_extern(&self) -> bool {
-        self.decoded.get().map_or_else(|| unsafe { tag(self.source()) != 0 }, |h| h.ext.is_some())
+        match self.decoded.get() {
+            Some(h) => h.ext.is_some(),
+            None if self.packed != 0 => unsafe { *(self.packed as *const u8) != 0 },
+            None => unsafe { tag(self.source()) != 0 },
+        }
     }
 
     /// The declaration object the signature is decoded from (the box of 0 for one given decoded).
@@ -184,8 +283,8 @@ impl Head {
             mark_mt(self.source());
         } else if self.source.get() == 1 {
             let decoded = self.decoded.get().expect("a decoded signature");
-            mark_mt(decoded.name);
-            mark_mt(decoded.body);
+            mark_mt(decoded.name());
+            mark_mt(decoded.body());
         }
     }
 
@@ -200,14 +299,14 @@ impl Head {
 
 impl From<DeclHead> for Head {
     fn from(head: DeclHead) -> Self {
-        Self { source: std::num::NonZeroUsize::MIN, decoded: std::sync::OnceLock::from(std::sync::Arc::new(head)) }
+        Self { source: std::num::NonZeroUsize::MIN, packed: 0, decoded: std::sync::OnceLock::from(std::sync::Arc::new(head)) }
     }
 }
 
 impl Clone for Head {
     fn clone(&self) -> Self {
         if self.source.get() & 1 == 0 { inc(self.source()); }
-        Self { source: self.source, decoded: self.decoded.clone() }
+        Self { source: self.source, packed: self.packed, decoded: self.decoded.clone() }
     }
 }
 
@@ -216,7 +315,11 @@ impl std::ops::Deref for Head {
     fn deref(&self) -> &DeclHead {
         self.decoded.get_or_init(|| {
             crate::learned::note_decoded(self.source());
-            std::sync::Arc::new(unsafe { decode_head(self.source()) })
+            std::sync::Arc::new(if self.packed != 0 {
+                unsafe { DeclHead::unpack(self.packed as *const u8, self.source()) }
+            } else {
+                unsafe { decode_head(self.source()) }
+            })
         })
     }
 }
@@ -283,7 +386,7 @@ pub unsafe fn decode_head(d: O) -> DeclHead {
         let params = decode_params(ctor_get(d, 1));
         let ret = decode_ty(ctor_get(d, 2));
         if tag(d) == 0 {
-            DeclHead { name, params, ret, ext: None, body: ctor_get(d, 3) }
+            DeclHead::new(name, params, ret, None, ctor_get(d, 3))
         } else {
             // `ExternAttrData` is a structure with the single field `entries : List ExternEntry`.
             let mut syms = Vec::new();
@@ -295,7 +398,7 @@ pub unsafe fn decode_head(d: O) -> DeclHead {
                 }
                 l = ctor_get(l, 1);
             }
-            DeclHead { name, params, ret, ext: Some(syms), body: bx(0) }
+            DeclHead::new(name, params, ret, Some(syms), bx(0))
         }
     }
 }
@@ -476,7 +579,7 @@ pub unsafe fn decode_code<R: Resolve>(head: &DeclHead, r: &mut R) -> Code {
     for p in &head.params {
         d.nvars = d.nvars.max(p.x + 1);
     }
-    let body = unsafe { d.block(head.body) };
+    let body = unsafe { d.block(head.body()) };
     let nvars = d.nvars;
     Code { body, jps: d.jps.into_iter().map(|j| j.unwrap()).collect(), nvars, params: head.params.iter().map(|p| p.x).collect() }
 }
@@ -501,7 +604,7 @@ pub fn ty_string(t: &Ty) -> &'static str {
 }
 
 pub fn head_string(h: &DeclHead) -> String {
-    let mut s = format!("def {}", name_string(h.name));
+    let mut s = format!("def {}", name_string(h.name()));
     for p in &h.params {
         s += &format!(" (x_{} : {}{})", p.x, if p.borrow { "@& " } else { "" }, ty_string(&p.ty));
     }
@@ -511,6 +614,25 @@ pub fn head_string(h: &DeclHead) -> String {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn a_packed_signature_unpacks_to_the_one_packed() {
+        let params = vec![Param { x: 0, borrow: true, ty: Ty::Object }, Param { x: 7, borrow: false, ty: Ty::U64 },
+            Param { x: 70_000, borrow: false, ty: Ty::Struct }];
+        for (ret, ext) in [(Ty::Tagged, None), (Ty::Void, Some(vec!["lean_io_prim".to_string(), String::new()]))] {
+            let head = DeclHead::new(bx(0), params.clone(), ret, ext.clone(), bx(0));
+            let mut packed = Vec::new();
+            head.pack(&mut packed);
+            packed.push(0xff);
+            let back = unsafe { DeclHead::unpack(packed.as_ptr(), bx(0)) };
+            assert_eq!(back.ret, ret);
+            assert_eq!(back.ext, ext);
+            assert_eq!(back.params.iter().map(|p| (p.x, p.borrow, p.ty)).collect::<Vec<_>>(),
+                params.iter().map(|p| (p.x, p.borrow, p.ty)).collect::<Vec<_>>());
+            let head = unsafe { Head::from_image_packed(16 as O, packed.as_ptr()) };
+            assert_eq!(head.is_extern(), ext.is_some());
+        }
+    }
+
     use super::*;
 
     #[test]
@@ -529,7 +651,7 @@ mod tests {
             assert!(head.extern_symbols().is_none());
             assert!(head.decoded.get().is_none());
             assert!(head.params.is_empty());
-            assert_eq!(name_string(head.name), "Deferred.signature");
+            assert_eq!(name_string(head.name()), "Deferred.signature");
             assert!(head.ret.is_obj());
             let decoded = &**head.decoded.get().unwrap() as *const DeclHead;
             head.ret = Ty::Erased;

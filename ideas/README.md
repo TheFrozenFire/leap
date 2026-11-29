@@ -27,5 +27,6 @@ One page per idea, named `<short-name>.md`. Each page has:
 - [A derivation contract for the value-based kernel](kernel-contract.md)
 - [A set model for nested inductive blocks](nested-inductive-consistency.md)
 - [An entry-point contract for the incremental kernel](kernel-entry-points.md)
+- [Admission of inductive blocks and quotients](inductive-admission.md)
 
 Questions, counterproposals and experiment coordination live in [`discussion/`](../discussion/README.md), with a thread linked from each new design.

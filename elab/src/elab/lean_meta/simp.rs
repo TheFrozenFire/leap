@@ -696,7 +696,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
         for (n, _, _) in unfold {
             match rt.host.hs.fvar_of.get(&NameKey(n)) {
                 Some(&id) => {
-                    ctx.unfold_fvars.insert(id);
+                    ctx.add_unfold_fvar(id, rt.elab().m.st_ref().fvar_root(id));
                 }
                 None => {
                     let n = native_name(&mut rt.host, n);
@@ -711,7 +711,7 @@ fn map<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], senv: &Rc<SimpEnv>, cfg: SimpCfg) 
     for x in zd {
         match rt.host.hs.fvar_of.get(&NameKey(x)) {
             Some(&id) => {
-                ctx.unfold_fvars.insert(id);
+                ctx.add_unfold_fvar(id, rt.elab().m.st_ref().fvar_root(id));
                 ctx.index_zeta_set.insert(id);
                 ctx.zeta_delta_args.push(id);
             }
