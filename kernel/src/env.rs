@@ -129,6 +129,34 @@ pub struct Environment {
     pub(crate) name_intern: Map<NameKey, Name>,
     pub(crate) checking_cache: Option<Arc<CheckingCache>>,
 }
+/// The checking metadata `(class, flags, height)` of a declaration of kind `kind` (`DeclMeta`).
+fn classify_decl_meta(kind: &Kind) -> (u8, u8, u32) {
+    match kind {
+        Kind::Definition { hints, .. } => match *hints {
+            Hints::Abbrev => (1, 1 | (2 << 2), 0),
+            Hints::Opaque => (1, 1, 0),
+            Hints::Regular(h) => (1, 1 | (1 << 2), h),
+        },
+        Kind::Recursor { .. } => (2, 1, 0),
+        Kind::Constructor { .. } => (3, 1, 0),
+        Kind::Inductive { indices, ctors, recursive, .. } => {
+            if *indices == 0 && !*recursive && ctors.len() == 1 {
+                (4, 1 | 2, 0)
+            } else {
+                (4, 1, 0)
+            }
+        }
+        Kind::Quot(kind) => {
+            let s = kind.as_str();
+            if s == "lift" { (5, 1, 0) }
+            else if s == "ind" { (6, 1, 0) }
+            else if s == "ctor" { (7, 1, 0) }
+            else { (0, 1, 0) }
+        }
+        _ => (0, 1, 0),
+    }
+}
+
 impl Environment {
     #[inline(always)]
     pub(crate) fn checking_cache(&self) -> Option<&CheckingCache> {
@@ -212,32 +240,11 @@ impl Environment {
             let n_names = self.names.len();
             let mut dense = vec![None; n_names];
             let mut meta = vec![DeclMeta::default(); n_names];
-            for (&name, decl) in self.decls.iter() {
+            let mut rows = self.decls.local_entries();
+            while let Some((&name, decl)) = rows.next() {
                 let idx = name as usize;
                 if idx < n_names {
-                    let (class, flags, height) = match &decl.kind {
-                        Kind::Definition { hints, .. } => match *hints {
-                            Hints::Abbrev => (1, 1 | (2 << 2), 0),
-                            Hints::Opaque => (1, 1, 0),
-                            Hints::Regular(h) => (1, 1 | (1 << 2), h),
-                        },
-                        Kind::Recursor { .. } => (2, 1, 0),
-                        Kind::Constructor { .. } => (3, 1, 0),
-                        Kind::Inductive {
-                            indices: 0,
-                            ctors,
-                            recursive: false,
-                            ..
-                        } if ctors.len() == 1 => (4, 1 | 2, 0),
-                        Kind::Inductive { .. } => (4, 1, 0),
-                        Kind::Quot(kind) => match kind.as_str() {
-                            "lift" => (5, 1, 0),
-                            "ind" => (6, 1, 0),
-                            "ctor" => (7, 1, 0),
-                            _ => (0, 1, 0),
-                        },
-                        _ => (0, 1, 0),
-                    };
+                    let (class, flags, height) = classify_decl_meta(&decl.kind);
                     meta[idx] = DeclMeta {
                         class,
                         flags,
@@ -400,15 +407,27 @@ impl Environment {
         let NameKey::Str(family, part) = &self.name_keys[n as usize] else {
             return None;
         };
-        let slot = match part.strip_prefix("rec")? {
-            "" => 0,
-            k => {
-                let k = k.strip_prefix('_')?;
-                if k.starts_with('0') || !k.bytes().all(|b| b.is_ascii_digit()) {
+        let bytes = part.as_bytes();
+        if bytes.len() < 3 || bytes[0] != b'r' || bytes[1] != b'e' || bytes[2] != b'c' {
+            return None;
+        }
+        let slot = if bytes.len() == 3 {
+            0
+        } else {
+            if bytes[3] != b'_' || bytes.len() == 4 || bytes[4] == b'0' {
+                return None;
+            }
+            let mut val = 0usize;
+            let mut bi = 4;
+            while bi < bytes.len() {
+                let b = bytes[bi];
+                if !b.is_ascii_digit() {
                     return None;
                 }
-                k.parse::<usize>().ok()?
+                val = val.checked_mul(10)?.checked_add((b - b'0') as usize)?;
+                bi += 1;
             }
+            val
         };
         let Kind::Inductive { all, nested, .. } = &self.decls.get(family)?.kind else {
             return None;
