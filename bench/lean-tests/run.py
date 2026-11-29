@@ -536,14 +536,17 @@ def shard_targets(prep, shard, shards, files=()):
             targets += [f'{q}@{c}' for c in cases.get(d, [])] if PILES[d].cases else [q]
     targets += packages
     if files:
-        def rel(t):
-            q, _, case = t.replace('«', '').replace('»', '').partition('@')
-            d, name = q.split('.', 1)
-            return test_rel(d, case or name)
         # In the files' order, so that a caller's ordering decides the shards (the CI balances its tests by cost).
         order = {f: i for i, f in enumerate(files)}
-        targets = sorted((t for t in targets if rel(t) in order), key=lambda t: order[rel(t)])
+        targets = sorted((t for t in targets if target_rel(t) in order), key=lambda t: order[target_rel(t)])
     return targets[shard::shards]
+
+
+def target_rel(t):
+    """A shard target's test, PILE/FILE (test_rel)."""
+    q, _, case = t.replace('«', '').replace('»', '').partition('@')
+    d, name = q.split('.', 1)
+    return test_rel(d, case or name)
 
 
 def save_result(checkpoints, i, row):
