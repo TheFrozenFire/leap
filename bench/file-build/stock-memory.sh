@@ -5,20 +5,21 @@
 # jobs and each lean's threads, Lean's default on an 8-core machine, which a larger VM would otherwise raise to its own
 # core count). It is measured as leap's file builds are: its process tree's peak PSS (leap-elab measure-memory,
 # peakPss) and, in a cgroup of its own and from cold caches (dropped before each round: the build is its VM's only job),
-# the peak of its anonymous memory plus the page cache charged to it (bench/cgroup-anon-peak.py: peakMemory, with its two
+# the peak of its anonymous memory plus the page cache it read (bench/cgroup-anon-peak.py: peakMemory, with its two
 # parts). Stock's parallel peak varies with the jobs' schedule, so
 # the build runs ROUNDS times (2), each from a fresh copy of the project: memory.json and memory-samples.jsonl are the
 # round with the lower peakMemory, and memory.json's `rounds` has every round's peaks. A stored memory.json of this
-# measurement (its `jobs`, `rounds` and their charged page cache, peakMemoryFile) is kept.
+# measurement (its `jobs` and `rounds`, by the same sampler: `sampler`, the sampler script's SHA-256) is kept.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
 project=$(cd "$1" && pwd)
 rounds=2 jobs=8
+sampler=$(sha256sum "$here/../cgroup-anon-peak.py" | cut -d' ' -f1)
 mkdir -p "$3/$2"
 out=$(cd "$3/$2" && pwd)
 if [ -s "$out/memory.json" ] && [ -s "$out/memory-samples.jsonl" ] &&
-  jq -e --argjson j "$jobs" --argjson r "$rounds" \
-    '.exitCode == 0 and .peakPss > 0 and .peakMemory > 0 and .jobs == $j and (.rounds | length) >= $r and (.rounds | all(has("peakMemoryFile")))' "$out/memory.json" > /dev/null 2>&1
+  jq -e --argjson j "$jobs" --argjson r "$rounds" --arg s "$sampler" \
+    '.exitCode == 0 and .peakPss > 0 and .peakMemory > 0 and .jobs == $j and (.rounds | length) >= $r and .sampler == $s' "$out/memory.json" > /dev/null 2>&1
 then
   exit 0
 fi
@@ -46,8 +47,8 @@ for i in $(seq "$rounds"); do
   rm -rf "$build"
 done
 chosen=$(for i in $(seq "$rounds"); do echo "$(jq .peakMemory "$tmp/round-$i/measured.json") $i"; done | sort -n | head -1 | cut -d' ' -f2)
-jq -s --argjson j "$jobs" --argjson k "$((chosen - 1))" \
-  '.[$k] + {jobs: $j, rounds: [.[] | {exitCode, peakPss, peakCgroup, peakMemory, peakMemoryAnon, peakMemoryFile, peakMemoryMillis}]}' \
+jq -s --argjson j "$jobs" --argjson k "$((chosen - 1))" --arg s "$sampler" \
+  '.[$k] + {jobs: $j, sampler: $s, rounds: [.[] | {exitCode, peakPss, peakCgroup, peakMemory, peakMemoryAnon, peakMemoryFile, peakMemoryMillis}]}' \
   $(for i in $(seq "$rounds"); do echo "$tmp/round-$i/measured.json"; done) > "$tmp/memory.json"
 mv "$tmp/round-$chosen/memory-samples.jsonl" "$out/memory-samples.jsonl"
 mv "$tmp/round-$chosen/memory.log" "$out/memory.log"

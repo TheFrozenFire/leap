@@ -497,15 +497,21 @@ impl<C: Core> Elab<C> {
         let ty_stx = if d.arg(2).nargs() > 0 { d.arg(2).arg(0).arg(1) } else { self.hole_from(&id_stx) };
         let val_stx = d.arg(4);
         let saved = self.m.lctx();
-        let (ty, val) = {
-            let r = self.elab_binders_then(&binders, |me, xs| {
+        let (ty, val, binder_infos) = {
+            let r = self.elab_binders_ex_then(&binders, |me, xs| {
+                // A grouped binder has one syntax per variable after elaboration.
+                let (binder_infos, xs): (Vec<_>, Vec<_>) = if postpone_value {
+                    xs.into_iter().unzip()
+                } else {
+                    (Vec::new(), xs.into_iter().map(|(_, x)| x).collect())
+                };
                 let ty = me.with_synthesize_as(super::Postpone::Partial, |me| me.elab_type(&ty_stx))?;
                 me.register_level_error(ty, &ty_stx, if nondep { crate::meta::LevelErrorSite::Have } else { crate::meta::LevelErrorSite::Let });
                 me.register_let_type_error(ty, &ty_stx, nondep);
                 if postpone_value {
                     let ty = me.m.mk_forall(&xs, ty)?;
                     let val = me.m.new_mvar(ty, crate::meta::MKind::Natural);
-                    return Ok((ty, val));
+                    return Ok((ty, val, binder_infos));
                 }
                 let original = me.m.lctx();
                 let clean = me.m.cleanup_lctx_types(original, saved);
@@ -521,7 +527,7 @@ impl<C: Core> Elab<C> {
                 me.m.set_lctx(original);
                 let val = val?;
                 let ty = me.m.mk_forall(&xs, ty)?;
-                Ok((ty, val))
+                Ok((ty, val, binder_infos))
             });
             self.m.set_lctx(saved);
             r?
@@ -569,11 +575,12 @@ impl<C: Core> Elab<C> {
             let r2 = (|| {
                 let mut t = ty;
                 let mut xs = Vec::new();
-                for _ in 0..binders.len() {
+                for binder in &binder_infos {
                     let tw = self.m.whnf(t)?;
                     let E::Pi(n, bi, d, b) = self.m.st().get(tw) else { return err("let_delayed: binder expected") };
                     let d = self.cleanup_annotations(d);
                     let x = self.m.push_local(n, d, None, bi, false);
+                    self.add_local_var_info(binder, x);
                     t = self.m.st().instantiate1(b, x);
                     xs.push(x);
                 }

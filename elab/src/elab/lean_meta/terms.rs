@@ -16,7 +16,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 mod levels;
 pub(super) mod constructors;
 mod queries;
-mod trees;
 mod sharing;
 mod normalize;
 pub(super) mod transform;
@@ -29,7 +28,6 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
     levels::register(rt);
     constructors::register(rt);
     queries::register(rt);
-    trees::register(rt);
     sharing::register(rt);
     normalize::register(rt);
     transform::register(rt);

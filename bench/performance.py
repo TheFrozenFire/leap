@@ -95,7 +95,7 @@ def build_span(directory):
 
 def peak(directory):
     """A build's peak memory (memory.json's peakMemory, validate-part.sh's file_build): its cgroup's anonymous memory
-    and the page cache charged to it, from cold caches, at the instant their sum peaked (cgroup-anon-peak.py)."""
+    and the page cache it read, from cold caches, at the instant their sum peaked (cgroup-anon-peak.py)."""
     path = directory / 'memory.json'
     value = json.loads(path.read_text()).get('peakMemory') if path.is_file() else None
     return value if type(value) is int and value > 0 else None

@@ -305,6 +305,13 @@ impl<'a> R<'a> {
     }
 }
 
+/// An artifact's mapping reads only the pages its readers touch: a build opens every dependency's artifact for its
+/// header and directory and reads a few of its sections, so readahead around each fault would read most of the
+/// artifacts into the page cache. A section read whole is requested whole ([`Artifact::section`]).
+fn advise(map: &memmap2::Mmap) -> io::Result<()> {
+    map.advise(memmap2::Advice::Random)
+}
+
 impl Artifact {
     /// Map the artifact with hash `hash` in the store `dir`.
     pub fn open(dir: &Path, hash: &Hash) -> Result<Artifact, String> {
@@ -318,6 +325,7 @@ impl Artifact {
         let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
         // SAFETY: artifacts are replaced only by rename, never written in place.
         let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| fail(e.to_string()))?;
+        advise(&map).map_err(|e| fail(e.to_string()))?;
         let (header, manifest_at, entries, header_len) = Self::read_header(&map).map_err(fail)?;
         Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header, directory: Directory { manifest_at, header_len, entries } })
     }
@@ -329,6 +337,7 @@ impl Artifact {
         let file = std::fs::File::open(path).map_err(|e| fail(e.to_string()))?;
         // SAFETY: artifacts are replaced only by rename, never written in place.
         let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| fail(e.to_string()))?;
+        advise(&map).map_err(|e| fail(e.to_string()))?;
         let end = directory.entries.last().map_or(directory.header_len, |e| e.offset + e.len);
         if map.len() != end { return Err(fail(format!("{} bytes, not the {end} its directory names", map.len()))); }
         Ok(Artifact { path: path.to_path_buf(), file, map, hash: *hash, header: header.clone(), directory: directory.clone() })
@@ -435,6 +444,11 @@ impl Artifact {
     /// The bytes of `section`.
     pub fn section(&self, section: Section) -> Result<&[u8], String> {
         let e = self.entry(section)?;
+        // Its caller reads it whole: one request for its pages, as the mapping reads no further than a fault.
+        if e.len > 0 {
+            let start = e.offset - e.offset % PAGE;
+            self.map.advise_range(memmap2::Advice::WillNeed, start, e.offset + e.len - start).map_err(|err| err.to_string())?;
+        }
         Ok(&self.map[e.offset..e.offset + e.len])
     }
 

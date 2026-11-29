@@ -17,7 +17,6 @@ mod image_index;
 mod externs;
 mod fun_ind;
 mod reserved;
-mod fresh;
 mod lcnf;
 mod config;
 mod grind;
@@ -1419,7 +1418,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         lean_rt::prims::json::register(rt);
         fun_ind::register(rt);
         reserved::register(rt);
-        fresh::register(rt);
         lcnf::register(rt);
         config::register(rt);
         info::register(rt);
@@ -1756,8 +1754,8 @@ impl<C: Core> Meta<C> {
     }
 
     /// The entries of `which`'s attribute for syntax kind `kind` that the build's modules and the current one add, as
-    /// Lean's environment of the current module has them (`Leap.keyedDecls`), the latest first: those naming a build
-    /// module's declaration, and those the dependencies' (`imported`) do not hold, whichever module declares the
+    /// Lean's environment of the current module has them (`Leap.keyedDecls`), the latest first: those naming a
+    /// declaration of a build module the module sees, and those the dependencies' (`imported`) do not hold, whichever module declares the
     /// elaborator (a `local` attribute of the module's naming a dependency's, as `suppress_compilation` adds). They come
     /// after every dependency's.
     fn build_entries(&mut self, which: Table, kind: NameKey, imported: &[Entry]) -> Vec<u32> {
@@ -1774,7 +1772,12 @@ impl<C: Core> Meta<C> {
         let mut fs = Vec::new();
         for i in 0..unsafe { array_size(decls) } {
             let d = unsafe { array_get(decls, i) };
-            let build = env::is_build_constant(rt, d);
+            // A build module's declaration the module does not see is not its: whether the build's process holds it
+            // depends on which modules it restored before (the zygote's, for the module it forks).
+            let build = env::is_build_constant(rt, d) && {
+                let c = syntax::native_name(&mut rt.host, d);
+                rt.elab().m.sees_name_in_view(c)
+            };
             let f = rt.fun_id(d);
             if build || !imported.iter().any(|e| e.0 == f) {
                 fs.push(f);
@@ -2596,6 +2599,9 @@ pub fn finish_run<C: Core>() {
     // A profiling run's report: the functions that ran, added to those of earlier runs (`lean_native::HOT`).
     if native_mode() == NativeMode::Profile {
         let path = std::env::var("LEAP_NATIVE_HOT_OUT").unwrap();
+        // A build's processes add theirs one at a time.
+        let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(format!("{path}.lock")).unwrap_or_else(|e| panic!("{path}.lock: {e}"));
+        lock.lock().unwrap_or_else(|e| panic!("{path}.lock: {e}"));
         let mut all: std::collections::BTreeSet<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().map(String::from).collect();
         all.extend(meta.rt.native_ran());
         let text: String = all.into_iter().map(|n| n + "\n").collect();

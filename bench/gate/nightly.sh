@@ -3,7 +3,11 @@
 # module in scope, each shard a remote-run on a gate VM of its own, into OUT/NAME, then the same verdict (verdict.py:
 # nothing fails but the recorded deviations), OUT/verdict.txt, exit status 0 when it passes; a line of
 # $R/nightlies.jsonl. A failure the CI's selection would not have caught is a cause select.py adds when rerun.
-#   mathlib      all of Mathlib, cold, compared with stock (shard-mathlib.sh with every module)
+#   mathlib-compstark  all of Mathlib and CompStark, cold, in CompStark's workspace, compared with stock (shard-mathlib.sh
+#                      with every module)
+#   mathlib-comppoly   all of CompPoly in its workspace, with the Mathlib it imports
+#   mathlib-aeneas     all of Aeneas in its workspace, with the Mathlib it imports
+#   mathlib-clean      all of Clean in its workspace, with the Mathlib it imports
 #   core-tests   all of Init and Std from source and Lean and Lake over them with IR, then every Lean test
 #                (shard-core-tests.sh over full lists)
 set -euo pipefail
@@ -18,9 +22,23 @@ tree=$(mktemp -d /tmp/nightly.XXXXXX)
 git -C "$HOME/code/leap" worktree add -q --detach "$tree" "$sha"
 trap 'git -C "$HOME/code/leap" worktree remove --force "$tree"' EXIT
 cd "$tree"
-# The nightly's lists, every module and test, in place of select.py's: all of Mathlib's sources, Init, Std, Lean and
-# Lake, and every test stock passes.
+# The nightly's lists, every module and test, in place of select.py's: all of Mathlib's sources, each project's own
+# modules (those its stock export lists with a source in its checkout), Init, Std, Lean and Lake, and
+# every test stock passes.
 grep -E '^Mathlib(\.|$)' "$S/snap/mathlib/modules.txt" > bench/gate/mathlib-all.txt
+python3 -B - <<'LISTS'
+import importlib.util
+spec = importlib.util.spec_from_file_location('gate_select', 'bench/gate/select.py')
+sel = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(sel)
+checkouts = {'compstark': sel.S / 'projects/CompStark', 'comppoly': sel.S / 'projects/CompPoly',
+             'aeneas': sel.S / 'aeneas-lib/backends/lean', 'clean': sel.S / 'projects/Clean'}
+for name, checkout in checkouts.items():
+    graph = sel.env_graph(name)
+    own = sorted(m for m in graph if (checkout / (m.replace('.', '/') + '.lean')).is_file())
+    open(f'bench/gate/nightly-{name}.txt', 'w').write(''.join(m + '\n' for m in own))
+LISTS
+cat bench/gate/nightly-compstark.txt >> bench/gate/mathlib-all.txt
 cut -d' ' -f1 "$S/deps/ours/modules.txt" | grep -E '^(Init|Std)(\.|$)' > bench/gate/core-roots.txt
 cut -d' ' -f1 "$S/deps/ours/modules.txt" | grep -E '^(Lean|Lake)(\.|$)' > bench/gate/lean-roots.txt
 python3 -B -c 'import sys; sys.path.insert(0, "bench/lean-tests"); import run; print("\n".join(sorted(set(t for k in (0, 1) for t in run.shard_targets(run.PREP, k, 2)))))' > bench/gate/tests.txt
@@ -28,14 +46,21 @@ shard() {
   local name=$1 t=$SECONDS status=0
   shift
   REMOTE_TYPE=xlarge bench/remote/remote-run "$@" > "$out/$name.log" 2>&1 || status=$?
-  echo "$name $status $((SECONDS - t))" >> "$out/shards.txt"
+  echo "$name $status $((SECONDS - t)) $(grep -q '^remote: resuming .*, stopped while idle$' "$out/$name.log" && echo cold || echo warm)" >> "$out/shards.txt"
 }
 : > "$out/shards.txt"
-shard mathlib bench/gate/shard-mathlib.sh "$out/mathlib" bench/gate/mathlib-all.txt &
-a=$!
+pids=()
+shard mathlib-compstark bench/gate/shard-mathlib.sh "$out/mathlib-compstark" bench/gate/mathlib-all.txt projects/CompStark &
+pids+=($!)
+shard mathlib-comppoly bench/gate/shard-mathlib.sh "$out/mathlib-comppoly" bench/gate/nightly-comppoly.txt projects/CompPoly &
+pids+=($!)
+shard mathlib-aeneas bench/gate/shard-mathlib.sh "$out/mathlib-aeneas" bench/gate/nightly-aeneas.txt aeneas-lib/backends/lean &
+pids+=($!)
+shard mathlib-clean bench/gate/shard-mathlib.sh "$out/mathlib-clean" bench/gate/nightly-clean.txt projects/Clean &
+pids+=($!)
 shard core-tests bench/gate/shard-core-tests.sh "$out" &
-b=$!
-wait "$a" "$b"
+pids+=($!)
+wait "${pids[@]}"
 cp bench/gate/tests.txt "$out/tests.txt"
 status=0
 python3 -B bench/gate/verdict.py "$out" || status=$?

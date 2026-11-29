@@ -1739,6 +1739,12 @@ fn induction_alts_tactic_context() {
     check_project(&[("CompPoly", include_str!("fixtures/induction_alts_tactic_context.lean"))]);
 }
 
+/// Tactics beneath `·` retain the placeholder's source range for tactic linters.
+#[test]
+fn cdot_tactic_source_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/cdot_tactic_source_info.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -1794,6 +1800,12 @@ fn dsimp_visits_assigned_metavariable_lambdas() {
 #[test]
 fn dsimp_reduces_to_a_fixpoint_before_visiting() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_reduce_to_fixpoint.lean"))]);
+}
+
+/// `mod_cast` on an integer numeral's disequality records the extra module uses stock's does.
+#[test]
+fn norm_cast_int_numeral_ne_records_stock_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/norm_cast_int_numeral_ne.lean"))]);
 }
 
 /// A notation whose right-hand side has a choice node mentioning a variable in each alternative (`{x}`) gets its
@@ -2071,6 +2083,12 @@ fn info_tree_variables_take_uniq_names() {
     check_project(&[("CompPoly", include_str!("fixtures/info_tree_uniq_names.lean"))]);
 }
 
+/// Match branch variables retain their link to generalized binders for info-tree linters.
+#[test]
+fn match_generalized_binder_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_generalized_binder_info.lean"))]);
+}
+
 /// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
 #[test]
 fn mk_iff_of_inductive_prop_traces() {
@@ -2095,6 +2113,12 @@ fn eval_let_rec() {
 #[test]
 fn let_rec_parameter_info() {
     check_project(&[("CompPoly", include_str!("fixtures/let_rec_parameter_info.lean"))]);
+}
+
+/// A delayed let value records the uses of its binders when it is elaborated after the body.
+#[test]
+fn let_delayed_binder_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/let_delayed_binder_info.lean"))]);
 }
 
 /// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only

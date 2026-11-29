@@ -61,7 +61,7 @@ def of_missing(item):
         (kind == 'fixture' and 'fixtures' in missing) or (kind == 'selfhost' and 'selfhost' in missing)
 sys.dont_write_bytecode = True
 sys.path.insert(0, f'{repo}/bench')
-from passes import passes
+from passes import check_builds, passes
 from performance import comparable_projects, cpu_settings, full_changes, full_projects, project_changes, regression, stock_costs
 items, heads = passes(out)
 (out / 'passes.txt').write_text(''.join(f'{p}\n' for p in sorted(items)))
@@ -84,7 +84,7 @@ if runs:
     for kind in ('rc-check', 'rc-check-interp', 'heap-check'):
         if kind not in missing:
             reported = {r.stem for r in (prev / kind).glob('*.report')}
-            before |= {f'{kind} {p.stem}' for p in (out / kind).glob('*.log') if p.stem not in ('build', *reported)}
+            before |= {f'{kind} {p}' for p in check_builds(out / kind) if p not in reported}
     # A fixture test the previous run did not run (a new test, or the previous run had no fixtures part) and that fails
     # here is newly failing too.
     if 'fixtures' not in missing:
