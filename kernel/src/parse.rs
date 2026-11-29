@@ -2368,27 +2368,70 @@ fn worker_loop(
     Ok(())
 }
 
+/// What a worker's run keeps across a panic in it: the original index of the first job of the range it is in, the
+/// positions it checked, and its store budget with the large-release flag.
+struct Progress {
+    at: usize,
+    covered: Coverage,
+    budget: CheckingBudget,
+}
+
+/// What a worker's run owns: its term storage, store and range source, and what it checks.
+struct WorkerState<'a, R> {
+    terms: Terms,
+    store: Store,
+    ranges: R,
+    env: &'a Environment,
+    jobs: &'a [Job],
+    order: &'a [usize],
+    base: (usize, usize),
+}
+
+/// `f(state, out)`, or `Err(())` when it panics; `out` keeps what `f` wrote to it before.
+fn catch_worker<S, O, R, F: FnOnce(S, &mut O) -> R>(state: S, out: &mut O, f: F) -> std::result::Result<R, ()> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(move || f(state, out))).map_err(|_| ())
+}
+
+/// A worker's checking, run under [`catch_worker`]: its verdict and its store.
+fn worker_run<R: Ranges>(
+    mut state: WorkerState<'_, R>,
+    progress: &mut Progress,
+) -> (std::result::Result<(), (usize, crate::error::Error)>, Store) {
+    let r = worker_loop(
+        &mut state.terms,
+        state.env,
+        &mut state.store,
+        state.jobs,
+        state.order,
+        &mut state.ranges,
+        state.base,
+        &mut progress.budget,
+        &mut progress.at,
+        &mut progress.covered,
+    );
+    (r, state.store)
+}
+
 /// A checking worker's whole run over the ranges `ranges` gives: its outcome, and whether no check panicked (a panic is
 /// reported at the original index of the range it occurred in, with a fresh store and the positions checked before).
 fn worker_entry(
     mut terms: Terms,
     env: &Environment,
-    mut store: Store,
+    store: Store,
     jobs: &[Job],
     order: &[usize],
-    mut ranges: impl Ranges,
+    ranges: impl Ranges,
     store_budget: usize,
 ) -> (Outcome, bool) {
     let base = terms.checkpoint();
-    let mut at = 0;
-    let mut covered = Vec::new();
-    let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
-    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        worker_loop(&mut terms, env, &mut store, jobs, order, &mut ranges, base, &mut budget, &mut at, &mut covered)
-    }));
-    match r {
-        Ok(r) => ((r, store, budget.large_release, false, covered), true),
-        Err(_) => ((Err((at, "worker panic".into())), Store::default(), budget.large_release, true, covered), false),
+    let mut progress = Progress { at: 0, covered: Vec::new(), budget: CheckingBudget { bytes: store_budget, large_release: false } };
+    let state = WorkerState { terms, store, ranges, env, jobs, order, base };
+    match catch_worker(state, &mut progress, worker_run) {
+        Ok((r, store)) => ((r, store, progress.budget.large_release, false, progress.covered), true),
+        Err(()) => {
+            let failure = Err((progress.at, "worker panic".into()));
+            ((failure, Store::default(), progress.budget.large_release, true, progress.covered), false)
+        }
     }
 }
 
