@@ -2642,3 +2642,10 @@ fn imported_wf_eqn_info() {
     assert!(messages.contains("half: #[wfHalf] wfHalf #[#[n]] 0 []"), "{messages}");
     assert!(messages.contains("down: #[_private.CompPoly.Data.Bytes.Bias.0.wfDown] _private.CompPoly.Data.Bytes.Bias.0.wfDown #[#[n]] 1 []"), "{messages}");
 }
+
+/// One `attribute [grind =]` command for 600 theorems costs each application what a fresh command's does, not more
+/// the more the command has applied: it builds within stock's heartbeat budget.
+#[test]
+fn grind_attribute_applications_in_one_command() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_attr_one_command.lean"))]);
+}
