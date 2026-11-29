@@ -1360,18 +1360,13 @@ impl Modules {
     pub fn of_const(&self, i: usize) -> u32 {
         self.of_const[i]
     }
-    /// The modules that hold constant `i` in the data a declaration seeing `v` loads of them (every holder with no
-    /// view): its first owner, then the modules that realized it independently, each unless `v` sees only its
-    /// exported part and that part lacks it (a private realization).
+    /// The modules that hold constant `i` whose data a declaration seeing `v` loads (every holder with no view): its
+    /// first owner, then the modules that realized it independently, without those its import closure has only
+    /// behind a private import.
     pub fn holders<'a>(&'a self, v: Option<&'a ModuleSet>, i: usize) -> impl Iterator<Item = u32> + 'a {
-        std::iter::once((self.of_const[i], self.form[i]))
-            .chain(self.adopted.get(&(i as u32)).into_iter().flatten().copied())
-            .filter(move |&(m, form)| v.is_none_or(|v| match v.access(m) {
-                0 => false,
-                3 => true,
-                _ => !self.is_module[m as usize] || form != Exported::Absent,
-            }))
-            .map(|(m, _)| m)
+        std::iter::once(self.of_const[i])
+            .chain(self.adopted.get(&(i as u32)).into_iter().flatten().map(|&(a, _)| a))
+            .filter(move |&m| v.is_none_or(|v| v.contains(m)))
     }
     /// How module `m` exports constant `i`, including a constant it adopts from another module.
     pub fn exported_form(&self, m: u32, i: usize) -> Option<Exported> {
