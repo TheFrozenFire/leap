@@ -244,7 +244,7 @@ fn positive(
             return Ok(None);
         }
         if let Some(contractum) = expose_head(ck, e) {
-            crate::limits::beat()?;
+            ck.en.budget.beat()?;
             e = contractum;
             continue;
         }
