@@ -57,6 +57,14 @@ merge() {
     exit 1
   }
   python3 -B "$remote/reverts.py" "$checked" HEAD || exit 1
+  # A malformed Stock-Cost trailer would credit nothing and say so only in validation's log.
+  local bad
+  bad=$(cd "$remote/.." && python3 -B -c 'import sys
+from performance import stock_cost_trailers
+for c, line, fields in stock_cost_trailers(*sys.argv[1:]):
+    if fields is None:
+        print(f"  {c[:12]}: {line}")' "$PWD" "$checked" HEAD)
+  [ -z "$bad" ] || { echo "land: these Stock-Cost trailers are malformed (Stock-Cost: PROJECT MODULE METRIC MAX_EXTRA REASON, METRIC one of performance.py's MODULE_METRICS); reword the commits while unpushed:"; echo "$bad"; exit 1; } >&2
 }
 # check: the merged tree compiles, every target (cargo check --all-targets, the tests included) and lean-meta's lake
 # build (remote-run's REMOTE_BUILD=check, on a host slot); a failure stops the landing.
