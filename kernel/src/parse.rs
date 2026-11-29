@@ -2001,7 +2001,7 @@ impl Input {
         let graph = std::mem::take(&mut self.dep_graph);
         let reordered = jobs.len() >= REORDER_MIN_JOBS;
         let order = std::sync::Arc::new(if reordered {
-            if graph.in_deg.len() == jobs.len() {
+            let mut order = if graph.in_deg.len() == jobs.len() {
                 drop(graph.owner);
                 drop(graph.name_to_job);
                 drop(graph.stamp);
@@ -2009,7 +2009,11 @@ impl Input {
             } else {
                 drop(graph);
                 reorder_jobs(&jobs, &self.t, self.env.names.len())
-            }
+            };
+            // Jobs of one context generation run together, as a store serves one generation. Generations grow in
+            // submission order, so the order stays topological.
+            order.sort_by_key(|&i| jobs[i].context.generation);
+            order
         } else {
             drop(graph);
             (0..jobs.len()).collect()

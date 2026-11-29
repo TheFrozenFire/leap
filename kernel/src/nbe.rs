@@ -773,9 +773,12 @@ pub(crate) struct Known {
 }
 
 impl Known {
-    /// The builtins as the running check resolves them (`synthetic::resolve`).
+    /// The builtins as the running check resolves them (`synthetic::known`).
     pub(crate) fn new(env: &Environment) -> Self {
-        let name = |s: &str| crate::synthetic::resolve(env, s);
+        crate::synthetic::known(env)
+    }
+    /// The builtins as `name` resolves their spellings.
+    pub(crate) fn resolved(name: impl Fn(&str) -> Option<Name>) -> Self {
         Self {
             nat: name("Nat"),
             nat_zero: name("Nat.zero"),

@@ -57,11 +57,13 @@ pub(crate) fn is_spelling(env: &Environment, n: Name) -> bool {
 pub(crate) struct Context {
     pub(crate) generation: u64,
     names: FxHashMap<Arc<str>, Name>,
+    known: crate::nbe::Known,
 }
 
 impl Context {
     pub(crate) fn new(generation: u64, names: FxHashMap<Arc<str>, Name>) -> Self {
-        Self { generation, names }
+        let known = crate::nbe::Known::resolved(|text| names.get(text).copied());
+        Self { generation, names, known }
     }
     pub(crate) fn resolves_as(&self, names: &FxHashMap<Arc<str>, Name>) -> bool {
         self.names == *names
@@ -96,6 +98,14 @@ pub(crate) fn resolve(env: &Environment, text: &str) -> Option<Name> {
     CURRENT.with_borrow(|context| match context {
         Some(context) => context.names.get(text).copied(),
         None => env.name_map.get(text).copied(),
+    })
+}
+
+/// The builtins as the running check resolves them (`resolve`).
+pub(crate) fn known(env: &Environment) -> crate::nbe::Known {
+    CURRENT.with_borrow(|context| match context {
+        Some(context) => context.known,
+        None => crate::nbe::Known::resolved(|text| env.name_map.get(text).copied()),
     })
 }
 
