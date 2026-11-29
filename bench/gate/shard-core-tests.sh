@@ -30,4 +30,5 @@ for k in 0 1; do
   pids+=($!)
 done
 for p in "${pids[@]}"; do wait "$p" || status=1; done
+rm -rf /tmp/gate-core /tmp/gate-lean
 exit "$status"

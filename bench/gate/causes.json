@@ -1,7 +1,7 @@
 {
  "mathlib": {
   "causes": 453,
-  "covered": 362,
+  "covered": 375,
   "chosen": {
    "None|X differs: type": {
     "module": "Mathlib.Combinatorics.SimpleGraph.Walk.Operations",
@@ -9,7 +9,7 @@
    },
    "None|extra X": {
     "module": "Mathlib.CategoryTheory.Limits.Bicones",
-    "shard": 2
+    "shard": 3
    },
    "None|missing record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\"],\"_\":false}": {
     "module": "Mathlib.GroupTheory.CoprodI",
@@ -25,7 +25,7 @@
    },
    "None|missing record {\"_\":true,\"_\":[\"_\",\"_\",\"_\",\"_\"],\"_\":false}": {
     "module": "Mathlib.CategoryTheory.Limits.Types.Multicoequalizer",
-    "shard": 2
+    "shard": 3
    },
    "None|missing record {\"_\":true,\"_\":[\"_\",\"_\"],\"_\":false}": {
     "module": "Mathlib.Tactic.Inclusion.ExtensionAPI.Basic",
@@ -115,6 +115,10 @@
     "module": "Mathlib.Order.Filter.Bases.Basic",
     "shard": 1
    },
+   "built|missing record {\"_\":[\"_\",\"_\",\"_\"],\"_\":[\"_\",\"_\",\"_\",\"_\"]}": {
+    "module": "Mathlib.Topology.Spectral.Prespectral",
+    "shard": 1
+   },
    "built|missing record {\"_\":[\"_\",\"_\",\"_\"],\"_\":null,\"_\":\"_\"}": {
     "module": "Mathlib.GroupTheory.GroupAction.Hom",
     "shard": 1
@@ -125,7 +129,7 @@
    },
    "built|missing record {\"_\":[\"_\",\"_\"],\"_\":[N,N,N,N,N,N],\"_\":[N,N,N,N,N,N]}": {
     "module": "Mathlib.Algebra.Algebra.Subalgebra.Lattice",
-    "shard": 3
+    "shard": 1
    },
    "built|missing record {\"_\":[{\"_\":false,\"_\":N,\"_\":N}],\"_\":[N],\"_\":[{\"_\":null}]": {
     "module": "Mathlib.Algebra.Notation.Defs",
@@ -145,7 +149,7 @@
    },
    "built|missing record {\"_\":false,\"_\":[\"_\",\"_\"],\"_\":false}": {
     "module": "Mathlib.CategoryTheory.Limits.Preserves.Grothendieck",
-    "shard": 2
+    "shard": 3
    },
    "built|missing record {\"_\":true,\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",": {
     "module": "Mathlib.Data.ENat.Basic",
@@ -157,7 +161,7 @@
    },
    "failed|'change' tactic failed, pattern": {
     "module": "Mathlib.Analysis.Convex.Caratheodory",
-    "shard": 3
+    "shard": 1
    },
    "failed|(deterministic) timeout at `_`, maximum number of heartbeats (N) has b": {
     "module": "Mathlib.Logic.Function.Basic",
@@ -177,7 +181,7 @@
    },
    "failed|Application type mismatch: The last": {
     "module": "Mathlib.Geometry.Convex.ConvexSpace.AffineSpace",
-    "shard": 3
+    "shard": 1
    },
    "failed|Case tag `_` not found.": {
     "module": "Mathlib.Data.List.Lex",
@@ -209,7 +213,7 @@
    },
    "failed|Invalid `_` notation: The expected type of this term could not be dete": {
     "module": "Mathlib.CategoryTheory.Limits.Types.Limits",
-    "shard": 2
+    "shard": 3
    },
    "failed|Invalid dotted identifier notation: The expected type of `_` could not": {
     "module": "Mathlib.Tactic.NormNum.Basic",
@@ -225,6 +229,14 @@
    },
    "failed|Invalid target:": {
     "module": "Mathlib.CategoryTheory.Join.Sum",
+    "shard": 1
+   },
+   "failed|No goals to be solved": {
+    "module": "Mathlib.RingTheory.SimpleModule.Basic",
+    "shard": 1
+   },
+   "failed|Provided instance": {
+    "module": "Mathlib.RingTheory.Bialgebra.Convolution",
     "shard": 1
    },
    "failed|Scoped attributes must be used inside namespaces": {
@@ -247,17 +259,25 @@
     "module": "Mathlib.Data.Set.Finite.Range",
     "shard": 1
    },
+   "failed|Tactic `_` failed: Could not split an `_` or `_` expression in the goa": {
+    "module": "Mathlib.LinearAlgebra.TensorProduct.Vanishing",
+    "shard": 1
+   },
    "failed|Tactic `_` failed: Did not find an occurrence of the pattern": {
     "module": "Mathlib.Data.PNat.Defs",
     "shard": 1
    },
+   "failed|Tactic `_` failed: The left-hand side": {
+    "module": "Mathlib.RingTheory.HopfAlgebra.Convolution",
+    "shard": 1
+   },
    "failed|Tactic `_` failed: could not unify the conclusion of `@congr_fun ?X (f": {
     "module": "Mathlib.CategoryTheory.Bicategory.Coherence",
-    "shard": 2
+    "shard": 3
    },
    "failed|Tactic `_` failed: internal error in congruence pass hcongr lemma, fai": {
     "module": "Mathlib.CategoryTheory.Sites.IsSheafFor",
-    "shard": 2
+    "shard": 3
    },
    "failed|Theorem X has a `_`-proof but could not be validated as a definitional": {
     "module": "Mathlib.Order.Interval.Set.Defs",
@@ -321,7 +341,7 @@
    },
    "failed|X: (kernel) X: unknown constant X'.congr_simp": {
     "module": "Mathlib.CategoryTheory.Localization.Predicate",
-    "shard": 2
+    "shard": 3
    },
    "failed|X: (kernel) X: unknown constant X.#X": {
     "module": "Mathlib.Combinatorics.Matroid.Map",
@@ -333,7 +353,7 @@
    },
    "failed|X: (kernel) X: unknown constant X@.X.#X.#N": {
     "module": "Mathlib.LinearAlgebra.TensorProduct.Associator",
-    "shard": 3
+    "shard": 1
    },
    "failed|X: application type mismatch at ((((((#N #N) bN) bN) bN) bN) bN): argu": {
     "module": "Mathlib.CategoryTheory.Iso",
@@ -369,7 +389,7 @@
    },
    "failed|`_` failed to add declaration `_`. Nested error message:": {
     "module": "Mathlib.CategoryTheory.LiftingProperties.Adjunction",
-    "shard": 2
+    "shard": 3
    },
    "failed|`_` made no progress": {
     "module": "Mathlib.Algebra.Order.Group.Defs",
@@ -401,7 +421,7 @@
    },
    "failed|application type mismatch": {
     "module": "Mathlib.LinearAlgebra.TensorPower.Symmetric",
-    "shard": 3
+    "shard": 1
    },
    "failed|assumption: no hypothesis of the target type": {
     "module": "Mathlib.Algebra.Order.Module.Defs",
@@ -413,7 +433,7 @@
    },
    "failed|build worker ran out of memory": {
     "module": "Mathlib.CategoryTheory.Functor.KanExtension.Dense",
-    "shard": 2
+    "shard": 3
    },
    "failed|build worker terminated by signal: N (SIGSEGV)": {
     "module": "Mathlib.Tactic.FieldSimp",
@@ -421,7 +441,7 @@
    },
    "failed|contradiction: failed": {
     "module": "Mathlib.RingTheory.Ideal.Nonunits",
-    "shard": 3
+    "shard": 1
    },
    "failed|conv arg: application expected": {
     "module": "Mathlib.Order.Hom.Basic",
@@ -429,31 +449,35 @@
    },
    "failed|could not synthesize default value for field 'comm\u2081\u2082' of 'X' using tac": {
     "module": "Mathlib.Algebra.Homology.ShortComplex.ShortExact",
-    "shard": 2
+    "shard": 3
+   },
+   "failed|could not synthesize default value for field 'comm\u2082\u2083' of 'X' using tac": {
+    "module": "Mathlib.Algebra.Homology.HomologySequence",
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'fac' of 'X' using tactic": {
     "module": "Mathlib.CategoryTheory.Limits.Shapes.Products",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'fac_left' of 'X' using t": {
     "module": "Mathlib.CategoryTheory.LiftingProperties.Basic",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'forget_comp' of 'X' usin": {
     "module": "Mathlib.Order.Category.LinOrd",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'hom_inv_id' of 'X' using": {
     "module": "Mathlib.CategoryTheory.Limits.Shapes.Images",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'h\u2080' of 'X' using tactics": {
     "module": "Mathlib.AlgebraicTopology.ModelCategory.LeftHomotopy",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'id' of 'X' using tactics": {
     "module": "Mathlib.CategoryTheory.Distributive.Cartesian",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'id_comp' of 'X' using ta": {
     "module": "Mathlib.CategoryTheory.Thin",
@@ -469,19 +493,19 @@
    },
    "failed|could not synthesize default value for field 'map_preimage' of 'X' usi": {
     "module": "Mathlib.CategoryTheory.Adjunction.FullyFaithful",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'naturality' of 'X' using": {
     "module": "Mathlib.CategoryTheory.Monad.Products",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'tensorHom_def' of 'X' us": {
     "module": "Mathlib.CategoryTheory.Monoidal.Discrete",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'w' of 'X' using tactics": {
     "module": "Mathlib.CategoryTheory.Limits.Final",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for parameter 'h' using tactics": {
     "module": "Mathlib.Combinatorics.Matroid.Circuit",
@@ -497,7 +521,7 @@
    },
    "failed|could not synthesize default value for parameter 'he\u2081' using tactics": {
     "module": "Mathlib.CategoryTheory.Limits.VanKampen",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for parameter 'hne' using tactics": {
     "module": "Mathlib.Order.Filter.Ultrafilter.Defs",
@@ -509,11 +533,11 @@
    },
    "failed|could not synthesize default value for parameter 'w' using tactics": {
     "module": "Mathlib.CategoryTheory.Comma.Over.Pullback",
-    "shard": 2
+    "shard": 3
    },
    "failed|could not synthesize default value for parameter 'w\u2080' using tactics": {
     "module": "Mathlib.CategoryTheory.Sites.Hypercover.ZeroFamily",
-    "shard": 2
+    "shard": 3
    },
    "failed|decide: configuration not supported": {
     "module": "Mathlib.Data.Bool.Basic",
@@ -545,7 +569,11 @@
    },
    "failed|explicit universe levels for a local variable": {
     "module": "Mathlib.CategoryTheory.Limits.Weighted.PreservesLimit",
-    "shard": 2
+    "shard": 3
+   },
+   "failed|fail to show termination for": {
+    "module": "Mathlib.RingTheory.Coalgebra.Convolution",
+    "shard": 1
    },
    "failed|fail to show termination: structural recursion: Error(\"_\"); well-found": {
     "module": "Mathlib.Algebra.Group.Units.Defs",
@@ -785,11 +813,11 @@
    },
    "failed|meta layer: missing function X@.X (in X < X < X < X < X < X < X < X)": {
     "module": "Mathlib.LinearAlgebra.LinearIndependent.Lemmas",
-    "shard": 3
+    "shard": 1
    },
    "failed|meta layer: missing function X@.X (in X < X < X < X < X < X < X)": {
     "module": "Mathlib.LinearAlgebra.AffineSpace.Slope",
-    "shard": 3
+    "shard": 1
    },
    "failed|meta layer: unreachable code in X (in X < X < X < X@.X < X@.X < X < X ": {
     "module": "Mathlib.Tactic.TacticAnalysis.Declarations",
@@ -833,7 +861,7 @@
    },
    "failed|panicked at src/elab/syntax_cmds/X:N:N:": {
     "module": "Mathlib.Tactic.ModuleNF",
-    "shard": 3
+    "shard": 1
    },
    "failed|panicked at src/kernel/X:N:N:": {
     "module": "Mathlib.Data.Multiset.Functor",
@@ -857,7 +885,7 @@
    },
    "failed|rcases: not an inductive datatype": {
     "module": "Mathlib.RingTheory.Ideal.Operations",
-    "shard": 3
+    "shard": 1
    },
    "failed|rewrite: did not find an occurrence of (X (MinTropical R) (MinTropical": {
     "module": "Mathlib.Algebra.Tropical.Basic",
@@ -869,7 +897,7 @@
    },
    "failed|ring failed, ring expressions not equal": {
     "module": "Mathlib.LinearAlgebra.Ray",
-    "shard": 3
+    "shard": 1
    },
    "failed|rw!: equality or iff proof expected": {
     "module": "Mathlib.Data.Sym.Sym2",
@@ -929,7 +957,7 @@
    },
    "failed|synthesized type class instance is not definitionally equal to express": {
     "module": "Mathlib.Algebra.Colimit.DirectLimit",
-    "shard": 3
+    "shard": 1
    },
    "failed|tactic execution is stuck, goal contains metavariables ((a) : (Sigma \u03b9": {
     "module": "Mathlib.Order.Sigma",
@@ -1041,7 +1069,7 @@
    },
    "failed|unknown declaration 'X/\u1d50\u1d52\u207f\u1d52\u1d50\u2071\u1d43\u02e1_' (no IR)": {
     "module": "Mathlib.Algebra.MvPolynomial.Division",
-    "shard": 3
+    "shard": 1
    },
    "failed|unknown declaration 'X/\u1d52\u1da0_' (no IR)": {
     "module": "Mathlib.Algebra.MonoidAlgebra.Division",
@@ -1049,7 +1077,7 @@
    },
    "failed|unknown declaration 'X/\u2098_' (no IR)": {
     "module": "Mathlib.Algebra.Polynomial.Div",
-    "shard": 3
+    "shard": 1
    },
    "failed|unknown declaration 'X/\u211a_' (no IR)": {
     "module": "Mathlib.Algebra.BigOperators.Expect",
@@ -1059,8 +1087,20 @@
     "module": "Mathlib.Data.Vector.Basic",
     "shard": 1
    },
+   "failed|unknown declaration 'X=O[_]_' (no IR)": {
+    "module": "Mathlib.Analysis.Asymptotics.Defs",
+    "shard": 1
+   },
    "failed|unknown declaration 'X[_,_]' (no IR)": {
     "module": "Mathlib.Algebra.Ring.Ext",
+    "shard": 1
+   },
+   "failed|unknown declaration 'X[i]' (no IR)": {
+    "module": "Mathlib.NumberTheory.Zsqrtd.GaussianInt",
+    "shard": 1
+   },
+   "failed|unknown declaration 'X^^_' (no IR)": {
+    "module": "Mathlib.Algebra.MvPolynomial.SchwartzZippel",
     "shard": 1
    },
    "failed|unknown declaration 'X|_|' (no IR)": {
@@ -1097,7 +1137,7 @@
    },
    "failed|unknown declaration 'X\u2191\u2090' (no IR)": {
     "module": "Mathlib.Algebra.Algebra.Spectrum.Basic",
-    "shard": 3
+    "shard": 1
    },
    "failed|unknown declaration 'X\u21aa_' (no IR)": {
     "module": "Mathlib.Logic.Embedding.Basic",
@@ -1145,15 +1185,15 @@
    },
    "failed|unknown declaration 'X\u27e6X\u27e7' (no IR)": {
     "module": "Mathlib.RingTheory.PowerSeries.Basic",
-    "shard": 3
+    "shard": 1
    },
    "failed|unknown declaration 'X\u2964\u2097_' (no IR)": {
     "module": "Mathlib.CategoryTheory.Limits.ExactFunctor",
-    "shard": 2
+    "shard": 3
    },
    "failed|unknown declaration 'X\u2a2f_' (no IR)": {
     "module": "Mathlib.CategoryTheory.Limits.Shapes.BinaryProducts.BinaryProducts",
-    "shard": 2
+    "shard": 3
    },
    "failed|unknown declaration 'attrContinuity' (no IR)": {
     "module": "Mathlib.Tactic.Continuity",
@@ -1209,7 +1249,7 @@
    },
    "failed|unknown declaration 'termGal(_/_)' (no IR)": {
     "module": "Mathlib.FieldTheory.Galois.Notation",
-    "shard": 3
+    "shard": 1
    },
    "failed|unknown declaration 'termOfNat(_)' (no IR)": {
     "module": "Mathlib.Tactic.OfNat",
@@ -1221,7 +1261,7 @@
    },
    "failed|unknown declaration 'term_[\u22c0^_]\u2192\u2097[_]_' (no IR)": {
     "module": "Mathlib.LinearAlgebra.Alternating.Basic",
-    "shard": 3
+    "shard": 1
    },
    "failed|unknown declaration 'term_\u00d7\u02e2_' (no IR)": {
     "module": "Mathlib.Basic.SProd",
@@ -1277,7 +1317,11 @@
    },
    "failed|unknown declaration 'term_\u2192\u1d43[_]_' (no IR)": {
     "module": "Mathlib.LinearAlgebra.AffineSpace.AffineMap",
-    "shard": 3
+    "shard": 1
+   },
+   "failed|unknown declaration 'term_\u2192\u1d48_' (no IR)": {
+    "module": "Mathlib.Topology.MetricSpace.Dilation",
+    "shard": 1
    },
    "failed|unknown declaration 'term_\u2192\u2080_' (no IR)": {
     "module": "Mathlib.Data.Finsupp.Defs",
@@ -1285,7 +1329,7 @@
    },
    "failed|unknown declaration 'term_\u2192\u2090_' (no IR)": {
     "module": "Mathlib.Algebra.Algebra.Hom",
-    "shard": 3
+    "shard": 1
    },
    "failed|unknown declaration 'term_\u2192\u2097\u22c6[_]_' (no IR)": {
     "module": "Mathlib.Algebra.Module.LinearMap.Star",
@@ -1305,7 +1349,7 @@
    },
    "failed|unknown declaration 'term_\u2192\u22c6\u2099\u2090_' (no IR)": {
     "module": "Mathlib.Algebra.Star.StarAlgHom",
-    "shard": 3
+    "shard": 1
    },
    "failed|unknown declaration 'term_\u2261_[MOD_]' (no IR)": {
     "module": "Mathlib.Data.Nat.ModEq",
@@ -1313,10 +1357,14 @@
    },
    "failed|unknown declaration 'term_\u2261_[SMOD_]' (no IR)": {
     "module": "Mathlib.LinearAlgebra.SModEq.Basic",
-    "shard": 3
+    "shard": 1
    },
    "failed|unknown declaration 'term_\u2261_[ZMOD_]' (no IR)": {
     "module": "Mathlib.Data.Int.ModEq",
+    "shard": 1
+   },
+   "failed|unknown declaration 'term_\u2264\u1d65_' (no IR)": {
+    "module": "Mathlib.RingTheory.Valuation.ValuativeRel.Basic",
     "shard": 1
    },
    "failed|unknown declaration 'term_\u230a/\u230b_' (no IR)": {
@@ -1329,6 +1377,10 @@
    },
    "failed|unknown declaration 'term_\u29f8_' (no IR)": {
     "module": "Mathlib.Algebra.Quotient",
+    "shard": 1
+   },
+   "failed|unknown declaration 'term\u2016_\u2016' (no IR)": {
+    "module": "Mathlib.Analysis.Normed.Group.Defs",
     "shard": 1
    },
    "failed|unknown declaration 'term\u2045_,_\u2046' (no IR)": {
@@ -1365,7 +1417,7 @@
    },
    "failed|unknown namespace Affine": {
     "module": "Mathlib.LinearAlgebra.AffineSpace.AffineSubspace.Basic",
-    "shard": 3
+    "shard": 1
    },
    "failed|unknown namespace ComplexConjugate": {
     "module": "Mathlib.Algebra.Star.Pi",
@@ -1377,7 +1429,7 @@
    },
    "failed|unknown namespace Meta": {
     "module": "Mathlib.Tactic.Algebra.Basic",
-    "shard": 3
+    "shard": 1
    },
    "failed|unknown namespace MvFunctor": {
     "module": "Mathlib.Control.Functor.Multivariate",
@@ -1460,7 +1512,6 @@
    "None|missing record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\"],\"_\":true}",
    "built|extra record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\"],\"_\":false}",
    "built|extra record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\"],\"_\":false}",
-   "built|missing record {\"_\":[\"_\",\"_\",\"_\"],\"_\":[\"_\",\"_\",\"_\",\"_\"]}",
    "failed|'calc' expression has type",
    "failed|Ambiguous term",
    "failed|Compilation failed, locally inferred compilation type",
@@ -1471,10 +1522,6 @@
    "failed|Invalid field `_`: The environment does not contain `_`, so it is not ",
    "failed|Invalid rewrite argument: Expected an equality or iff proof or definit",
    "failed|No applicable extensionality theorem found for type",
-   "failed|No goals to be solved",
-   "failed|Provided instance",
-   "failed|Tactic `_` failed: Could not split an `_` or `_` expression in the goa",
-   "failed|Tactic `_` failed: The left-hand side",
    "failed|Tactic `_` failed: There are no additional binders or `_` bindings in ",
    "failed|Tactic `_` failed: attempting to close the goal using",
    "failed|Tactic `_` failed: could not unify the conclusion of `_`",
@@ -1490,7 +1537,6 @@
    "failed|aesop: internal error: root goal is proven but its metavariable is not",
    "failed|congr(...) failed with left-hand side",
    "failed|could not synthesize default value for field 'comm' of 'X' using tacti",
-   "failed|could not synthesize default value for field 'comm\u2082\u2083' of 'X' using tac",
    "failed|could not synthesize default value for field 'cont' of 'ContinuousLine",
    "failed|could not synthesize default value for field 'dist_eq' of 'SeminormedA",
    "failed|could not synthesize default value for field 'map_zero' of 'X' using t",
@@ -1506,7 +1552,6 @@
    "failed|don't know how to synthesize placeholder in value: pi_lower_bound_star",
    "failed|expected token",
    "failed|ext_iff: a hypothesis that is no reflexive equation",
-   "failed|fail to show termination for",
    "failed|invalid projection",
    "failed|match: the matcher mentions a variable outside its context: X",
    "failed|module exceeded N seconds",
@@ -1520,7 +1565,6 @@
    "failed|typeclass instance problem is stuck",
    "failed|unknown declaration 'X(_)' (no IR)",
    "failed|unknown declaration 'X(_,_)\u2080' (no IR)",
-   "failed|unknown declaration 'X=O[_]_' (no IR)",
    "failed|unknown declaration 'X=o[_;_]_' (no IR)",
    "failed|unknown declaration 'X[X]__' (no IR)",
    "failed|unknown declaration 'X[_,_;_]' (no IR)",
@@ -1528,19 +1572,14 @@
    "failed|unknown declaration 'X[_]_' (no IR)",
    "failed|unknown declaration 'X[_]__' (no IR)",
    "failed|unknown declaration 'X[_|_]' (no IR)",
-   "failed|unknown declaration 'X[i]' (no IR)",
    "failed|unknown declaration 'X[|_]' (no IR)",
-   "failed|unknown declaration 'X^^_' (no IR)",
    "failed|unknown declaration 'X\u2192\u2098[_]_' (no IR)",
    "failed|unknown declaration 'X\u2192\u209b_' (no IR)",
    "failed|unknown declaration 'X\u221a_' (no IR)",
    "failed|unknown declaration 'X\u222b\u22ef\u222b\u207b__,_\u2202_' (no IR)",
    "failed|unknown declaration 'X\u27ea_,_\u27eb' (no IR)",
    "failed|unknown declaration 'term_\u2192L\u22c6[_]_' (no IR)",
-   "failed|unknown declaration 'term_\u2192\u1d48_' (no IR)",
    "failed|unknown declaration 'term_\u2192\u209b\u2097\u1d62[_]_' (no IR)",
-   "failed|unknown declaration 'term_\u2264\u1d65_' (no IR)",
-   "failed|unknown declaration 'term\u2016_\u2016' (no IR)",
    "failed|unknown hypothesis _",
    "failed|unknown namespace Limits",
    "failed|unknown namespace SpecialLinearGroup"
@@ -1556,7 +1595,7 @@
    "built|X differs: value": "Aeneas.Extract.Extract",
    "built|X'.X differs: type": "Aeneas.Data.Range.DivRange.Lemmas",
    "built|extra X": "Aeneas.Data.Int",
-   "built|extra record {\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\"],\"_\":[\"_\",\"_\"]}": "Aeneas.Tactic.Solver.ScalarTac.Tests",
+   "built|extra record {\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\"],\"_\":[\"_\",\"_\"]}": "Aeneas.Std.Scalar.Casts",
    "built|extra record {\"_\":[],\"_\":[\"_\",\"_\",\"_\"],\"_\":[\"_\"],\"_\":\"_\",\"_\":[],\"_\":fa": "Aeneas.Data.BitVec",
    "built|missing X": "Aeneas.Data.ListN",
    "built|missing record {\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\"],\"_\":null": "Aeneas.Data.Coinductive.Effect",
@@ -1771,30 +1810,52 @@
  },
  "compstark": {
   "causes": 122,
-  "covered": 10,
+  "covered": 37,
   "chosen": {
+   "built|X differs: kind": "CompStark.Stark.Prog",
+   "built|X differs: type": "CompStark.Merkle.RootCorrectness",
    "built|X differs: universe parameters": "CompStark.Hash.Sponge",
    "built|X differs: value": "CompStark.Poseidon2.Unrolled",
+   "built|extra X": "CompStark.Stark.ProgWords",
    "built|missing X": "CompStark.Poseidon2.Basic",
-   "built|missing record {\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\"]}": "CompStark.Poseidon2.Map",
+   "built|missing record {\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\"]}": "CompStark.Merkle.PackedCorrectness",
+   "built|missing record {\"_\":[],\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\"],\"_\":[\"_\"],\"_\":\"_\"": "CompStark.Poseidon2.Packed",
    "built|missing record {\"_\":[],\"_\":[\"_\",\"_\",\"_\",\"_\",N,\"_\",\"_\",\"_\",\"_\",\"_\",\"_\"]": "CompStark.Poseidon2.Unrolled",
+   "built|missing record {\"_\":[{\"_\":false,\"_\":N,\"_\":N},{\"_\":false,\"_\":N,\"_\":N}],": "CompStark.Stark.ProgGroup",
+   "failed|Missing alternative name: Expected `_`": "CompStark.Stark.Challenge",
+   "failed|Missing alternative name: Expected `_` or `_`": "CompStark.Stark.ProgWords",
+   "failed|Missing alternative name: Expected `_`, `_`, `_`, or `_`": "CompStark.Stark.ProgCorrect",
    "failed|Unknown identifier `_`": "CompStark.Hash.Sponge",
-   "failed|X: unknown constant X.#X": "CompStark.Poseidon2.Map",
+   "failed|X: unknown constant X.#X": "CompStark.Poseidon2.PackedCorrectness24",
+   "failed|auto-param tactic `_` is not a definition": "CompStark.Stark.ProgGroup",
+   "failed|classes with out-parameters not supported yet": "CompStark.Stark.Challenge",
    "failed|deriving DecidableEq for a type of ten or more constructors (mkMatchNe": "CompStark.Stark.Air",
+   "failed|elaboration: type mismatch: ds : (X (X X X (X X)) \"_\") expected (Array": "CompStark.Poseidon2.PackedCorrectness",
+   "failed|invalid field 'degree' of X": "CompStark.Lookup.LogUp",
+   "failed|invalid field 'internAll' of X": "CompStark.Stark.Prog",
+   "failed|invalid field notation: type is not of the form C ...": "CompStark.Merkle.Packed",
    "failed|invalid field on a function": "CompStark.Merkle.Mmcs",
-   "failed|simp made no progress": "CompStark.Poseidon2.Map"
+   "failed|omega could not prove the goal": "CompStark.Stark.ProgWords",
+   "failed|rewrite: did not find an occurrence of (X ByteArray ByteArray (fun X@.": "CompStark.Merkle.RootCorrectness",
+   "failed|rewrite: did not find an occurrence of (dite ?mN ?mN ?mN ?mN ?mN) in (": "CompStark.Merkle.PackedCorrectness",
+   "failed|rfl: the two sides are not definitionally equal": "CompStark.Stark.ProgCorrect",
+   "failed|simp made no progress": "CompStark.Poseidon2.Map",
+   "failed|type mismatch: (And (X Nat instLTNat (X Nat Nat Nat (instHAdd Nat inst": "CompStark.Fri.FoldWords",
+   "failed|type mismatch: (Eq Nat (X (X ?mN ?mN ?mN ?mN ?mN ?mN ?mN ?mN ?mN ?mN ?": "CompStark.Stark.ProgWords",
+   "failed|type mismatch: (X g k) : (X Nat instLTNat (X g k) g) expected (X Nat i": "CompStark.Merkle.PackedColumnsCorrectness",
+   "failed|unsolved goals": "CompStark.Merkle.PackedCorrectness",
+   "failed|unsolved goals: (Eq (X F) (X F (fun X@.X : (Option (X F)) => (X F)) (X": "CompStark.Stark.ProgAlloc",
+   "failed|unsolved goals: (X Nat instLTNat k (X (X p X@.X) (X (X p X@.X) (X Nat ": "CompStark.Poseidon2.PackedInstances",
+   "failed|unsupported syntax X": "CompStark.Merkle.PackedColumnsCorrectness",
+   "failed|unsupported syntax termPN_loadColumns%_": "CompStark.Merkle.PackedColumns",
+   "failed|unsupported syntax termPN_loadN%_": "CompStark.Merkle.Packed"
   },
   "missed": [
-   "built|X differs: kind",
    "built|X differs: name",
-   "built|X differs: type",
-   "built|extra X",
    "built|extra record {\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\"]}",
    "built|extra record {\"_\":[\"_\",\"_\",\"_\",\"_\"]}",
    "built|missing record {\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\"]}",
    "built|missing record {\"_\":[\"_\",\"_\",\"_\",\"_\"]}",
-   "built|missing record {\"_\":[],\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\"],\"_\":[\"_\"],\"_\":\"_\"",
-   "built|missing record {\"_\":[{\"_\":false,\"_\":N,\"_\":N},{\"_\":false,\"_\":N,\"_\":N}],",
    "built|missing record {\"_\":[{\"_\":false,\"_\":N,\"_\":N}],\"_\":[N],\"_\":[{\"_\":null},",
    "built|missing record {\"_\":[{\"_\":true,\"_\":N,\"_\":N},{\"_\":false,\"_\":N,\"_\":N}],\"",
    "built|missing record {\"_\":false,\"_\":[[\"_\",\"_\",\"_\",\"_\",\"_\"]],\"_\":[\"_\",\"_\",\"_\"",
@@ -1805,20 +1866,14 @@
    "failed|Dependent elimination failed: Type mismatch when solving this alternat",
    "failed|Internal error calling `_` for `_`: Attribute has already been set",
    "failed|Invalid field `_`: The environment does not contain `_`, so it is not ",
-   "failed|Missing alternative name: Expected `_`",
-   "failed|Missing alternative name: Expected `_` or `_`",
-   "failed|Missing alternative name: Expected `_`, `_`, `_`, or `_`",
    "failed|No goals to be solved",
    "failed|X differs from the one another module realized",
    "failed|alternative none has not been provided",
    "failed|apply: failed to unify ({}(\u03b1) : Sort(?uN)) \u2192 ({}(\u03b2) : ((X@.X) : #N) \u2192 ",
-   "failed|auto-param tactic `_` is not a definition",
-   "failed|classes with out-parameters not supported yet",
    "failed|command not supported: X",
    "failed|congrFun: function expected",
    "failed|don't know how to synthesize placeholder in value: (fun p : Nat => (fu",
    "failed|dsimp made no progress",
-   "failed|elaboration: type mismatch: ds : (X (X X X (X X)) \"_\") expected (Array",
    "failed|fail to show termination: structural recursion: Error(\"_\"); well-found",
    "failed|fail to show termination: structural recursion: Error(\"_\"failed to eli",
    "failed|fail to show termination: structural recursion: Error(\"_\"insufficient ",
@@ -1826,17 +1881,13 @@
    "failed|failed to synthesize instance of type class",
    "failed|generalize: result is not type correct: ((fS) : (Array EF)) \u2192 (X F (Pr",
    "failed|invalid field 'countBound' of X",
-   "failed|invalid field 'degree' of X",
-   "failed|invalid field 'internAll' of X",
    "failed|invalid field notation: type is not known",
-   "failed|invalid field notation: type is not of the form C ...",
    "failed|invalid projection: structure mismatch",
    "failed|match: the matcher mentions a variable outside its context: X@.X",
    "failed|match: the matcher mentions a variable outside its context: h",
    "failed|meta layer: no alternative for tag N of x_N = NbbNbN in X",
    "failed|meta layer: use of an engine term from an earlier declaration (in X < ",
    "failed|no goals to be proved",
-   "failed|omega could not prove the goal",
    "failed|panicked at src/X:N:N:",
    "failed|rcases: type mismatch of the scrutinee",
    "failed|refine: the term has unassigned metavariables",
@@ -1849,24 +1900,18 @@
    "failed|rewrite: did not find an occurrence of (X ?mN ?mN ?mN ?mN (X ?mN ?mN ?",
    "failed|rewrite: did not find an occurrence of (X ?mN ?mN ?mN ?mN ?mN (X Nat N",
    "failed|rewrite: did not find an occurrence of (X ?mN ?mN ?mN) in (Eq ByteArra",
-   "failed|rewrite: did not find an occurrence of (X ByteArray ByteArray (fun X@.",
    "failed|rewrite: did not find an occurrence of (X Rat Rat Rat (instHDiv Rat (X",
    "failed|rewrite: did not find an occurrence of (X? (Prod Nat (Prod Nat (Prod (",
    "failed|rewrite: did not find an occurrence of (X? (X p X@.X) (fun k : (X p X@",
-   "failed|rewrite: did not find an occurrence of (dite ?mN ?mN ?mN ?mN ?mN) in (",
    "failed|rewrite: did not find an occurrence of (ite ?mN (Eq Bool X X) ?mN ?mN ",
    "failed|rewrite: equality or iff proof expected: ?mN",
    "failed|rewrite: motive is not type correct",
-   "failed|rfl: the two sides are not definitionally equal",
    "failed|simp failed: maximum number of steps exceeded",
    "failed|split: no `_` or `_` to split",
-   "failed|type mismatch: (And (X Nat instLTNat (X Nat Nat Nat (instHAdd Nat inst",
    "failed|type mismatch: (And (X \u03b9 spec (Prod (List (Prod Nat (Prod Nat (Vector ",
    "failed|type mismatch: (Eq (Id (Prod (List (Prod Nat (Prod Nat (Vector F d))))",
-   "failed|type mismatch: (Eq Nat (X (X ?mN ?mN ?mN ?mN ?mN ?mN ?mN ?mN ?mN ?mN ?",
    "failed|type mismatch: (Eq X@.X (X F Snap X@.X (X (X F Snap X@.X) (X (fun X@.X",
    "failed|type mismatch: (X F X@.X EF X@.X lookups S trace hdeg) : ((j) : Nat) \u2192",
-   "failed|type mismatch: (X g k) : (X Nat instLTNat (X g k) g) expected (X Nat i",
    "failed|type mismatch: (X m k) : (X Nat instLTNat (X m k) m) expected (X Nat i",
    "failed|type mismatch: (X p) : Sort(N) expected Nat",
    "failed|type mismatch: X : (Ne Bool X X) expected (Not (Eq Bool (X F (fun X@.X",
@@ -1882,88 +1927,96 @@
    "failed|unknown identifier 'key'",
    "failed|unknown identifier 'usize_numeral'",
    "failed|unknown namespace `_`",
-   "failed|unsolved goals",
    "failed|unsolved goals: (Eq (ExceptT String m (Prod \u03b2 (X F m H))) (X m (X m X@",
    "failed|unsolved goals: (Eq (Option (X (Sum (Prod (X F) (List F)) PEmpty) (X (",
-   "failed|unsolved goals: (Eq (X F) (X F (fun X@.X : (Option (X F)) => (X F)) (X",
    "failed|unsolved goals: (Eq (X p X@.X) (X p X@.X EF X@.X x (X (X (X p X@.X) (X",
    "failed|unsolved goals: (Eq Nat (X Nat N (instOfNatNat N)) (X Nat Nat Nat (ins",
    "failed|unsolved goals: (Eq Nat (X Nat Nat Nat (instHAdd Nat instAddNat) (X \u03b1 ",
    "failed|unsolved goals: (Eq X (X X X X (instHAdd X (X X (X X (X X (X X (X \u2026 \u2026)",
    "failed|unsolved goals: (X (X F) (X F K) F (X F (X F (instMulZeroClassOfSemiri",
-   "failed|unsolved goals: (X Nat instLTNat k (X (X p X@.X) (X (X p X@.X) (X Nat ",
-   "failed|unsupported syntax X",
    "failed|unsupported syntax char",
-   "failed|unsupported syntax termPN_loadColumns%_",
-   "failed|unsupported syntax termPN_loadN%_",
    "failed|unsupported syntax termPN_partial%___"
   ]
  },
  "comppoly": {
   "causes": 92,
-  "covered": 25,
+  "covered": 56,
   "chosen": {
-   "built|X differs: type": "CompPoly.Data.List.Lemmas",
-   "built|X differs: value": "CompPoly.Data.Array.Involution",
+   "built|": "CompPoly.Univariate.Basic",
+   "built|X differs: type": "CompPoly.Data.ByteArray.Packed",
+   "built|X differs: value": "CompPoly.Data.ByteArray.Pack",
    "built|X?.X differs: type": "CompPoly.Data.Array.Lemmas",
+   "built|X?._proof_N_N differs: type": "CompPoly.Univariate.Raw.Proofs",
    "built|extra X": "CompPoly.Data.ByteArray.Packed",
    "built|extra record {\"_\":[\"_\",\"_\"]}": "CompPoly.Data.Array.Lemmas",
-   "built|missing X": "CompPoly.Data.Array.Involution",
+   "built|missing X": "CompPoly.Data.ByteArray.Pack",
    "built|missing X?X": "CompPoly.Data.Array.Lemmas",
-   "built|missing record {\"_\":[\"_\",\"_\",\"_\"]}": "CompPoly.ToMathlib.Finsupp.Fin",
+   "built|missing record {\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\"]}": "CompPoly.Univariate.NTT.Kernel",
    "built|missing record {\"_\":[],\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",N,\"_\",\"_\",\"_\",\"_\",": "CompPoly.Univariate.NTTFast.Packed.Unrolled",
    "built|missing record {\"_\":false,\"_\":[[\"_\",\"_\",\"_\",\"_\",\"_\"]],\"_\":[\"_\",\"_\",\"_\"": "CompPoly.Data.Nat.Bitwise",
    "failed|Application type mismatch: The argument": "CompPoly.Univariate.NTTFast.Packed.Unrolled",
+   "failed|Failed to find LCNF signature for X": "CompPoly.Univariate.ToPoly.Core",
    "failed|Missing alternative name: Expected `_`": "CompPoly.Data.ByteArray.Packed",
+   "failed|X differs from the one another module realized": "CompPoly.Univariate.NTTFast.Packed.QuadCells",
    "failed|X: application type mismatch at ((((((#N #N) (#N #N)) bN) (((#N #N) (#": "CompPoly.Data.Classes.DCast",
+   "failed|X: application type mismatch at ((((((#N #N) bN) bN) bN) bN) bN): argu": "CompPoly.Univariate.NTTFast.Butterfly",
+   "failed|aesop: internal error: extracted proof has metavariables.": "CompPoly.Univariate.Raw.Proofs",
+   "failed|ambiguous, possible interpretations: N": "CompPoly.Univariate.Basic",
+   "failed|application type mismatch": "CompPoly.Bivariate.Basic",
    "failed|assumption: no hypothesis of the target type": "CompPoly.Data.Classes.CanonicalNat",
    "failed|attribute not supported: extern": "CompPoly.Data.ByteArray.Pack",
-   "failed|attribute not supported: inherit_doc": "CompPoly.Data.Vector.Basic",
+   "failed|change: (Eq (X R) (X (X R) (X R) (X R) (instHMul (X R) (X R X@.X X@.X)": "CompPoly.Univariate.Raw.Proofs",
    "failed|don't know how to synthesize placeholder in value: (fun \u03b1 : Sort(u_N) ": "CompPoly.Data.Classes.DCast",
    "failed|intro: insufficient number of binders": "CompPoly.Data.Nat.Bitwise",
    "failed|invalid field on a function": "CompPoly.Data.Nat.Bitwise",
+   "failed|meta layer: compiling a declaration Lean code added (in X < X < X < X ": "CompPoly.Univariate.ToPoly.Core",
+   "failed|omega could not prove the goal": "CompPoly.Univariate.NTTFast.Butterfly",
+   "failed|rewrite: did not find an occurrence of (X (Finsupp Nat ?mN (X ?mN (ins": "CompPoly.Univariate.ToPoly.Core",
+   "failed|rewrite: did not find an occurrence of (X (X ?mN) (X ?mN) (X ?mN) (ins": "CompPoly.Univariate.Raw.Proofs",
+   "failed|rewrite: did not find an occurrence of (X (X ?mN) (X ByteArray (fun x ": "CompPoly.Univariate.NTTFast.Packed.StorageLemmas",
    "failed|rewrite: did not find an occurrence of (X (ZMod ?mN) (X (ZMod ?mN) (X ": "CompPoly.Data.Classes.CanonicalNat",
+   "failed|rewrite: did not find an occurrence of (X ?mN ?mN ?mN ?mN ?mN ?mN ?mN)": "CompPoly.Univariate.ToPoly.RingHom",
+   "failed|rewrite: did not find an occurrence of (X R (X R (instDistribOfSemirin": "CompPoly.Univariate.NTTFast.Butterfly",
+   "failed|rfl: the two sides are not definitionally equal": "CompPoly.Univariate.NTTFast.Natural",
+   "failed|rw: configuration `_` not supported": "CompPoly.Univariate.NTTFast.Correctness.Pair",
    "failed|simp failed: maximum number of steps exceeded": "CompPoly.Data.List.Lemmas",
-   "failed|typeclass instance problem is stuck: (AddCommMonoid ?mN)": "CompPoly.ToMathlib.Finsupp.Fin",
+   "failed|type mismatch: (X (X R (X (X R) (fun p : (X R) => (X R X@.X #N)) p)) h": "CompPoly.Univariate.Basic",
+   "failed|type mismatch: (X (X R p) hp) : (X Nat instLTNat (X (X R p)) (X R p)) ": "CompPoly.Univariate.Raw.Core",
+   "failed|type mismatch: h : (And (X Nat instLTNat (X Nat Nat Nat (instHAdd Nat ": "CompPoly.Univariate.NTTFast.Packed.FieldStorage",
+   "failed|type mismatch: hs : (X Nat instLTNat (X (X (X p X@.X) (X p X@.X) a)) X": "CompPoly.Univariate.NTTFast.Packed.FieldStorage",
+   "failed|typeclass instance problem is stuck: (AddCommMonoid ?mN)": "CompPoly.Bivariate.Basic",
    "failed|typeclass instance problem is stuck: (Eq \u03b1 a a)": "CompPoly.Data.Classes.DCast",
-   "failed|unsolved goals: (Eq R (X R R R (instHMul R X@.X) (dite R (Eq Bool (X N": "CompPoly.Data.Vector.Basic",
-   "failed|unsupported syntax X*\u1d65_": "CompPoly.Data.Vector.Basic"
+   "failed|typeclass instance problem is stuck: (Semiring ?mN)": "CompPoly.Fields.Basic",
+   "failed|typeclass instance problem is stuck: F": "CompPoly.Fields.Basic",
+   "failed|unsolved goals: (Eq (Polynomial R X@.X) (X (Prod R Nat) (Polynomial R ": "CompPoly.Univariate.ToPoly.Equiv",
+   "failed|unsolved goals: (Eq ByteArray (X (X b) (X ByteArray (fun x : ByteArray": "CompPoly.Univariate.NTTFast.Packed.Native",
+   "failed|unsolved goals: (Eq R (X R R R (instHMul R (X R (instDistribOfSemiring": "CompPoly.Univariate.NTTFast.Packed.ButterflyLemmas",
+   "failed|unsolved goals: (Eq R (ite R (X Nat instLTNat k (X iN)) (X k (X iN)) (": "CompPoly.Univariate.NTTFast.Packed.BatchCorrectness",
+   "failed|unsupported syntax X": "CompPoly.Univariate.NTTFast.Packed.Radix2Refinement",
+   "failed|unsupported syntax X[_]": "CompPoly.Fields.Extension.Bridge",
+   "failed|unsupported syntax termLeafStageN_fields%": "CompPoly.Univariate.NTTFast.Packed.LeafStages",
+   "failed|unsupported syntax termLine_words%": "CompPoly.Univariate.NTTFast.Packed.NativeOrder",
+   "failed|unsupported syntax termStepN_fields%": "CompPoly.Univariate.NTTFast.Packed.Expressions",
+   "failed|unsupported syntax termStepN_words%": "CompPoly.Univariate.NTTFast.Packed.Native"
   },
   "missed": [
-   "built|",
-   "built|X?._proof_N_N differs: type",
    "built|missing X[X_]",
    "built|missing record {\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",\"_\"]}",
-   "built|missing record {\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\"]}",
-   "failed|Failed to find LCNF signature for X",
-   "failed|X differs from the one another module realized",
+   "built|missing record {\"_\":[\"_\",\"_\",\"_\"]}",
    "failed|X: application type mismatch at ((((((#N #N) bN) (fun (#N #N) (#N #N))",
-   "failed|X: application type mismatch at ((((((#N #N) bN) bN) bN) bN) bN): argu",
-   "failed|aesop: internal error: extracted proof has metavariables.",
-   "failed|ambiguous, possible interpretations: N",
-   "failed|application type mismatch",
-   "failed|change: (Eq (X R) (X (X R) (X R) (X R) (instHMul (X R) (X R X@.X X@.X)",
+   "failed|attribute not supported: inherit_doc",
    "failed|command not supported: X",
    "failed|failed to synthesize (Field R)",
    "failed|invalid field 'natDegree' of Finsupp",
    "failed|meta layer: a dependency's command changed extensions whose entries th",
-   "failed|meta layer: compiling a declaration Lean code added (in X < X < X < X ",
    "failed|mutual: only blocks of definitions and theorems are supported",
-   "failed|omega could not prove the goal",
    "failed|panicked at src/elab/X:N:N:",
    "failed|parse error before line N",
    "failed|rcases: type mismatch of the scrutinee",
-   "failed|rewrite: did not find an occurrence of (X (Finsupp Nat ?mN (X ?mN (ins",
    "failed|rewrite: did not find an occurrence of (X (X ?mN (X ?mN (instMulZeroCl",
-   "failed|rewrite: did not find an occurrence of (X (X ?mN) (X ?mN) (X ?mN) (ins",
-   "failed|rewrite: did not find an occurrence of (X (X ?mN) (X ByteArray (fun x ",
    "failed|rewrite: did not find an occurrence of (X ?mN ?mN ?mN ?mN (X (List ?mN",
    "failed|rewrite: did not find an occurrence of (X ?mN ?mN ?mN ?mN ?mN ?mN ?mN ",
-   "failed|rewrite: did not find an occurrence of (X ?mN ?mN ?mN ?mN ?mN ?mN ?mN)",
-   "failed|rewrite: did not find an occurrence of (X R (X R (instDistribOfSemirin",
    "failed|rewrite: did not find an occurrence of (dite ?mN ?mN ?mN ?mN ?mN) in (",
-   "failed|rfl: the two sides are not definitionally equal",
-   "failed|rw: configuration `_` not supported",
    "failed|simpa: type mismatch: (X (X Nat N (instOfNatNat N)) (X ?mN Nat Nat ?mN",
    "failed|simpa: type mismatch: (X (X Nat N (instOfNatNat N)) (X Nat Nat Nat (in",
    "failed|tactic not supported: X",
@@ -1971,32 +2024,18 @@
    "failed|type mismatch: (Iff ?mN ?mN) expected (Eq (X X X) (X (X X X) (X X X) (",
    "failed|type mismatch: (Iff ?mN ?mN) expected (Eq (X X X) (id ((X@.X) : (X X X",
    "failed|type mismatch: (Prod (Option Bool) Unit) : Sort(N) expected Sort(N)",
-   "failed|type mismatch: (X (X R (X (X R) (fun p : (X R) => (X R X@.X #N)) p)) h",
-   "failed|type mismatch: (X (X R p) hp) : (X Nat instLTNat (X (X R p)) (X R p)) ",
-   "failed|type mismatch: h : (And (X Nat instLTNat (X Nat Nat Nat (instHAdd Nat ",
-   "failed|type mismatch: hs : (X Nat instLTNat (X (X (X p X@.X) (X p X@.X) a)) X",
    "failed|typeclass instance problem is stuck: (CommMonoid ?mN)",
    "failed|typeclass instance problem is stuck: (CommSemiring ?mN)",
-   "failed|typeclass instance problem is stuck: (Semiring ?mN)",
    "failed|typeclass instance problem is stuck: (X ?mN)",
-   "failed|typeclass instance problem is stuck: F",
    "failed|unknown identifier 'this'",
-   "failed|unsolved goals: (Eq (Polynomial R X@.X) (X (Prod R Nat) (Polynomial R ",
-   "failed|unsolved goals: (Eq ByteArray (X (X b) (X ByteArray (fun x : ByteArray",
    "failed|unsolved goals: (Eq R (X R R (X R (Prod R R) (X R (Prod R (Prod R R)) ",
-   "failed|unsolved goals: (Eq R (X R R R (instHMul R (X R (instDistribOfSemiring",
-   "failed|unsolved goals: (Eq R (ite R (X Nat instLTNat k (X iN)) (X k (X iN)) (",
+   "failed|unsolved goals: (Eq R (X R R R (instHMul R X@.X) (dite R (Eq Bool (X N",
    "failed|unsupported structure instance field abbreviation, expecting identifie",
-   "failed|unsupported syntax X",
-   "failed|unsupported syntax X[_]",
+   "failed|unsupported syntax X*\u1d65_",
    "failed|unsupported syntax X\u2983<_\u2984[X]",
    "failed|unsupported syntax termLastHalf_words%",
    "failed|unsupported syntax termLeafN_line%",
-   "failed|unsupported syntax termLeafStageN_fields%",
-   "failed|unsupported syntax termLine_words%",
-   "failed|unsupported syntax termMulN_words%",
-   "failed|unsupported syntax termStepN_fields%",
-   "failed|unsupported syntax termStepN_words%"
+   "failed|unsupported syntax termMulN_words%"
   ]
  },
  "core": {
@@ -2944,6 +2983,6 @@
   },
   "missed": []
  },
- "covered": 1481,
+ "covered": 1552,
  "causes": 1813
 }
