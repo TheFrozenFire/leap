@@ -13,7 +13,7 @@ trap 'vm_release "$id"' EXIT
 vm_up "$id" kernel-seed
 # A kernel VM reads none of the shared data the other roles share (it starts from leap-vm, which has it), and needs
 # the room for the Lake cache.
-vm_ssh "$id" "cd /home/agent/code/leap-scratch && rm -rf projects aeneas-lib ml-check verif-elab term-elab kernel-deps snap parse pgo baseline-run env-cache validate-target"
+vm_ssh "$id" "cd /home/agent/code/leap-scratch && rm -rf projects aeneas-lib ml-check verif-elab term-elab kernel-deps snap parse pgo baseline-run env-cache"
 # Lake's cache entries are content-addressed: copy the ones the host finished writing (untouched for 10 minutes) and
 # never overwrite one the VM has.
 # Only the working set (the artifacts the host's kernel worktrees' builds name, rk-keep.py) and the output records.

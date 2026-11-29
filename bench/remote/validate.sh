@@ -49,7 +49,7 @@ elapsed() { echo "$(( $(date +%s) - $1 )) s"; }
 # step that fails (it runs as a condition, where set -e does not apply).
 up() {
   local id=$1
-  vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/code/leap-scratch/validate-target || return 1
+  vm_tree "$id" "$repo" "$sha" "$tree" /home/agent/.cache/cargo-target/validate || return 1
   vm_ssh "$id" "rm -rf $out && mkdir -p $out" || return 1
   sync_shared "$id" "$SHARED_PINNED" >> "$out/vm-$id.log" 2>&1 || return 1
   native_objects_get "$id" >> "$out/vm-$id.log" 2>&1 || return 1
