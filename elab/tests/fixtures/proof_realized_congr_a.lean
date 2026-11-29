@@ -1,5 +1,5 @@
 module
-public import Mathlib.Logic.Basic
+public import Mathlib.Logic.Equiv.Basic
 public section
 
 /-! A public definition whose congruence theorem a theorem's proof realizes (`simp` rewriting its argument): the
