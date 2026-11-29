@@ -26,7 +26,9 @@ aeneas_pp_rev=6ada8662aa87925b2ef5306aac1a862c5369f736
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --commit=*) commit="${1#--commit=}"; shift ;;
+    --commit) commit="$2"; shift 2 ;;
     --mode=*) mode="${1#--mode=}"; shift ;;
+    --mode) mode="$2"; shift 2 ;;
     --apply-probe-patches) apply_probe_patches=1; shift ;;
     --setup-only) setup_only=1; shift ;;
     *) echo "extract-refinement.sh: unknown option '$1'" >&2; exit 1 ;;
