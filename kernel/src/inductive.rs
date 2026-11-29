@@ -1277,9 +1277,15 @@ fn check_ctor(
         Ok(Some(x))
     })?;
     let count = values.len();
-    let Some((idx, _)) = ind_app(ck, ty, inds, params, levels) else {
+    let Some((idx, indices)) = ind_app(ck, ty, inds, params, levels) else {
         return Err(format!("invalid return type for '{}'", ck.en.env.names[c.d.name as usize]).into());
     };
+    // The result indices are the constructor's ordinary data: they may not mention its recursive fields.
+    for &index in &indices {
+        independent(&ck.en.t, index, &recursive_fields).map_err(|_| {
+            format!("invalid return type for '{}': an index depends on a recursive field", ck.en.env.names[c.d.name as usize])
+        })?;
+    }
     if inds[idx].d.name != c.induct
         || count < np
         || count - np != c.fields
