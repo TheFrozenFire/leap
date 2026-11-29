@@ -958,6 +958,7 @@ impl Conv {
         // earlier ones.
         let mut decls = Vec::new();
         let mut assigns = Vec::new();
+        let mut delays = Vec::new();
         let mut i = 0;
         while i < self.mvars.len() {
             let x = self.mvars[i];
@@ -983,6 +984,20 @@ impl Conv {
                 let v = rt.elab().m.instantiate_mvars(v);
                 let v = self.term(rt, v)?;
                 assigns.push((x, v));
+            }
+            // Its delayed assignment, through which Lean instantiates a recorded term that abstracts a metavariable
+            // over locals (the value of a `let rec` whose body elaboration postponed): the pending metavariable is
+            // declared too.
+            if let Some(d) = rt.elab().m.delayed(x).cloned() {
+                let mut fvars = Vec::with_capacity(d.fvars.len());
+                for &i in &d.fvars {
+                    let e = rt.elab().m.st().fvar(i);
+                    fvars.push(unsafe { Obj::<Any>::from_raw(self.term(rt, e)?) });
+                }
+                if self.mvars_seen.insert(d.pending) {
+                    self.mvars.push(d.pending);
+                }
+                delays.push((x, fvars, d.pending));
             }
         }
         // Each declaration after the metavariables its type and context mention, as declared (instantiated).
@@ -1042,6 +1057,12 @@ impl Conv {
         for (x, v) in assigns {
             let name = Self::var(self.mvar_prefix, self.var_bases[1], x);
             m = call(rt, f.assign, &[m as u64, name as u64, v as u64])?;
+        }
+        for (x, fvars, pending) in delays {
+            let name = unsafe { Obj::<Any>::from_raw(Self::var(self.mvar_prefix, self.var_bases[1], x)) };
+            let pending = unsafe { Obj::<Any>::from_raw(Self::var(self.mvar_prefix, self.var_bases[1], pending)) };
+            let value = Obj::ctor(0, [Obj::array(fvars.into_iter()), pending], 0).into_raw();
+            m = state::assign_field(unsafe { Obj::from_raw(m).cast() }, state::mctx::DASSIGNMENT, name.borrow().raw(), value).into_raw();
         }
         // The context every object of the conversion shares, which no one has read yet, takes the declarations; later
         // conversions keep it as it is (`frozen_mctx_in`).
