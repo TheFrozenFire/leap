@@ -200,7 +200,17 @@ impl ModuleViews {
                 return Err("partial axiom owner is outside the module's imports".into());
             }
             let n = if let Some(copies) = self.copies.get(&display) {
-                copies.iter().copied().find(|n| self.owner.get(n) == Some(&owner))
+                let mut found = None;
+                let mut ci = 0;
+                while ci < copies.len() {
+                    let cand = copies[ci];
+                    if self.owner.get(&cand) == Some(&owner) {
+                        found = Some(cand);
+                        break;
+                    }
+                    ci += 1;
+                }
+                found
             } else {
                 (self.owner.get(&display) == Some(&owner)).then_some(display)
             };
@@ -553,6 +563,7 @@ impl Input {
             None if self.env.decls.contains_key(&n) => {
                 self.views.owner.insert(n, o);
                 self.clear_dependencies();
+                self.context_reset = true;
                 Ok(())
             }
             _ => Err(format!("'{}' is not an unowned base declaration", self.env.names[n as usize]).into()),
@@ -573,6 +584,10 @@ impl Input {
         }
         if self.views.current.is_some() {
             return Err("a module is entered already".into());
+        }
+        // A mask replaces declarations, which the queued and running checks read as they were.
+        if !partial_axioms.is_empty() && (!self.jobs.is_empty() || !self.pending.is_empty()) {
+            return Err("masking partial axioms requires the earlier checks to be finished".into());
         }
         if self.native_module_name(module).is_some_and(|expected| expected != name) {
             return Err("module name differs from its registered artifact identity".into());
@@ -640,6 +655,33 @@ impl Input {
         self.views.local.insert(n, copy);
         self.views.generation += 1;
         copy
+    }
+    /// The installed declaration spelling `text` names in the current view (`synthetic`): the declaration spelled
+    /// exactly so, when the view sees it and routes the spelling to it. A copy is never a builtin, so a view routing
+    /// the spelling to a copy has none.
+    pub(crate) fn spelling(&self, text: &str) -> Option<Name> {
+        let &n = self.env.name_map.get(text)?;
+        (self.visible_constant(n) == n && self.env.decls.contains_key(&n) && self.views.visible(n)).then_some(n)
+    }
+    /// The spelling context of what is declared now. A context of a new generation replaces the previous one when a
+    /// spelling resolves differently, or after a mask, an ownership change or a rollback.
+    pub(crate) fn context(&mut self) -> Arc<crate::synthetic::Context> {
+        let source = (self.env.synthetic_installs, self.views.current, self.views.generation);
+        if source != self.context_source || self.context_reset {
+            let mut names = rustc_hash::FxHashMap::default();
+            for text in crate::synthetic::spellings() {
+                if let Some(n) = self.spelling(text) {
+                    names.insert(Arc::clone(text), n);
+                }
+            }
+            if self.context_reset || !self.context.resolves_as(&names) {
+                self.generations += 1;
+                self.context = Arc::new(crate::synthetic::Context::new(self.generations, names));
+            }
+            self.context_source = source;
+            self.context_reset = false;
+        }
+        Arc::clone(&self.context)
     }
     /// Whether the current view sees a declaration of display name `n`.
     pub fn declared(&self, n: Name) -> bool {
