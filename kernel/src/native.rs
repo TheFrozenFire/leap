@@ -364,15 +364,23 @@ fn reference(i: usize) -> &'static Reference {
     LOADED[i].get_or_init(|| Reference::load(REFERENCES[i]))
 }
 
-/// The display names matching resolves by spelling (`synthetic::spellings`): the members of the pinned packages'
-/// declaration groups of several members, which `matches` looks up when a term reaches another member of their
-/// group. Every other declaration matching visits it reaches through a term.
-pub(crate) fn reference_spellings() -> impl Iterator<Item = std::sync::Arc<str>> {
-    (0..REFERENCES.len()).flat_map(|i| {
-        let reference = reference(i);
-        reference.group.iter().filter(|(_, group)| group.len() > 1).map(|(&n, _)| reference.input.env.names[n as usize].clone())
-    })
-}
+/// The display names `matches` resolves by spelling (`synthetic::spellings`): the members of the pinned packages'
+/// declaration groups of several members, which it looks up when a term reaches another member of their group.
+/// Every other declaration it visits it reaches through a term.
+pub(crate) const GROUP_SPELLINGS: [&str; 105] = [
+    "Acc", "Acc.intro", "Acc.rec", "Add", "Add.mk", "Add.rec", "And", "And.intro", "And.rec", "BEq", "BEq.mk",
+    "BEq.rec", "Bool", "Bool.false", "Bool.rec", "Bool.true", "Decidable", "Decidable.intro", "Decidable.isFalse",
+    "Decidable.isTrue", "Decidable.rec", "Div", "Div.mk", "Div.rec", "Eq", "Eq.rec", "Eq.refl", "Exists",
+    "Exists.intro", "Exists.rec", "False", "False.rec", "HAdd", "HAdd.mk", "HAdd.rec", "HDiv", "HDiv.mk", "HDiv.rec",
+    "HEq", "HEq.rec", "HEq.refl", "HMod", "HMod.mk", "HMod.rec", "HMul", "HMul.mk", "HMul.rec", "HSub", "HSub.mk",
+    "HSub.rec", "Iff", "Iff.intro", "Iff.rec", "LE", "LE.mk", "LE.rec", "LT", "LT.mk", "LT.rec", "Mod", "Mod.mk",
+    "Mod.rec", "Mul", "Mul.mk", "Mul.rec", "Nat", "Nat.le", "Nat.le.below", "Nat.le.below.rec", "Nat.le.below.refl",
+    "Nat.le.below.step", "Nat.le.rec", "Nat.le.refl", "Nat.le.step", "Nat.rec", "Nat.succ", "Nat.zero", "OfNat",
+    "OfNat.mk", "OfNat.rec", "Or", "Or.inl", "Or.inr", "Or.rec", "PProd", "PProd.mk", "PProd.rec", "PSigma",
+    "PSigma.mk", "PSigma.rec", "PUnit", "PUnit.rec", "PUnit.unit", "Sub", "Sub.mk", "Sub.rec", "True", "True.intro",
+    "True.rec", "WellFounded", "WellFounded.intro", "WellFounded.rec", "WellFoundedRelation",
+    "WellFoundedRelation.mk", "WellFoundedRelation.rec",
+];
 
 /// The declarations native results stand for: `Nat.beq` and `Nat.ble` give `Bool.true` or `Bool.false`, the others a
 /// literal of `Nat`, which unfolds to `Nat.zero` and `Nat.succ`.
@@ -479,6 +487,19 @@ mod tests {
         }
         let huge = BigUint::from(1u32) << 128usize;
         assert_eq!(shift_right(value, &huge), BigUint::zero());
+    }
+    /// [`GROUP_SPELLINGS`] are the members of the pinned packages' groups of several declarations.
+    #[test]
+    fn group_spellings_are_the_members_of_the_packages_groups() {
+        let mut members: Vec<String> = (0..REFERENCES.len())
+            .flat_map(|i| {
+                let reference = reference(i);
+                reference.group.iter().filter(|(_, group)| group.len() > 1).map(|(&n, _)| reference.input.env.names[n as usize].to_string())
+            })
+            .collect();
+        members.sort();
+        members.dedup();
+        assert_eq!(members, GROUP_SPELLINGS);
     }
     #[test]
     fn pinned_arithmetic_packages_authorize_their_operations() {

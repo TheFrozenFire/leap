@@ -745,10 +745,10 @@ impl Store {
 
 mod string_schema;
 
-/// Whether `env` declares the string literal support names with the
+/// Whether the string literal support names, as `known` resolves them, are declared in `env` with the
 /// signatures string literal expansion requires.
-pub(crate) fn canonical_string_package(t: &Terms, env: &Environment) -> bool {
-    string_schema::supported(t, env, Known::new(env))
+pub(crate) fn canonical_string_package(t: &Terms, env: &Environment, known: Known) -> bool {
+    string_schema::supported(t, env, known)
 }
 
 pub(crate) const EAGER_REDUCE_NAME: &str = "eagerReduce";

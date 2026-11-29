@@ -1831,7 +1831,8 @@ impl Input {
             return Ok(());
         }
         self.literal_dependencies(&STRING_LITERAL_NAMES)?;
-        if !crate::nbe::canonical_string_package(&self.t, &self.env) {
+        let known = crate::nbe::Known::resolved(|text| self.spelling(text));
+        if !crate::nbe::canonical_string_package(&self.t, &self.env, known) {
             return Err("string literal requires the canonical String package".into());
         }
         self.string_package = true;

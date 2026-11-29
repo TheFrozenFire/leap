@@ -627,9 +627,10 @@ fn a_hidden_blocks_omitted_recursor_name_gets_a_copy() {
     assert_eq!(input.env.names[copy as usize].as_ref(), "T.rec._leap_copy.#1");
 }
 
-/// Two modules outside each other's imports each declare `And`, which recognition resolves by spelling. A job queued in
-/// a module importing one of them resolves `And` to that one's declaration, in a context generation of its own, and
-/// a store that checked a job of either view serves a job of the other only fresh, in both directions.
+/// Two modules outside each other's imports each declare `And`, which recognition resolves by spelling, the second
+/// under a copy. A job queued in a module importing the first resolves `And` to it; in one importing the second
+/// there is no builtin `And`, a copy being none. The two jobs are of different context generations, and a store
+/// that checked a job of either view serves a job of the other only fresh, in both directions.
 #[test]
 fn a_store_does_not_carry_one_views_recognitions_into_another() {
     let mut b = base();
@@ -662,7 +663,7 @@ fn a_store_does_not_carry_one_views_recognitions_into_another() {
         .unwrap();
     }
     assert_eq!(jobs[0].context.get("And"), Some(and));
-    assert_eq!(jobs[1].context.get("And"), Some(copy));
+    assert_eq!(jobs[1].context.get("And"), None);
     assert_ne!(jobs[0].context.generation, jobs[1].context.generation);
     b.input.t.freeze();
     let env = b.input.env.snapshot_for_checking();
@@ -673,5 +674,132 @@ fn a_store_does_not_carry_one_views_recognitions_into_another() {
         let (_, store, r) = crate::parse::check_job(b.input.t.fork(), &env, store, &jobs[second]);
         r.unwrap();
         assert_eq!(store.generation(), Some(jobs[second].context.generation));
+    }
+}
+
+/// The reserved prelude without `propext`, its `Nat`, `Nat.zero`, `Nat.succ`, `Iff` and `Eq` owned by base module 0
+/// of two; base module 1 holds nothing.
+fn prelude_owned_by_base_module_zero() -> Input {
+    const PROPEXT: &str = r#""name":2140,"#;
+    let prelude: String = include_str!("../../tests/reserved/prelude.ndjson")
+        .lines()
+        .filter(|line| !(line.starts_with(r#"{"axiom":"#) && line.contains(PROPEXT)))
+        .map(|line| format!("{line}\n"))
+        .collect();
+    let mut input = Input::new(NonZeroUsize::MIN);
+    input.read(prelude.as_bytes(), None).unwrap();
+    input.base_modules(&[("Base0".into(), vec![]), ("Base1".into(), vec![])]).unwrap();
+    for name in ["Nat", "Nat.zero", "Nat.succ", "Iff", "Eq"] {
+        let n = input.env.name_map[name];
+        input.base_owner(n, 0).unwrap();
+    }
+    input
+}
+
+/// A module that does not see `Nat` declares its own `Nat`, `Nat.zero` and `Nat.succ` as definitions of an empty
+/// proposition `E`. A numeral there is not typed at its `Nat`, which is no builtin, so `theorem bad : E := 5` is
+/// refused.
+#[test]
+fn a_numeral_is_not_typed_at_a_views_copy_of_nat() {
+    use crate::declaration::Safety;
+    use crate::env::Hints;
+    let mut input = prelude_owned_by_base_module_zero();
+    let result = module(&mut input, 2, &[1], |input| {
+        let prop = input.t.node(Node::Sort(0));
+        let e = input.env.name("E");
+        input.declare(Declaration::Inductive(InductiveBlock {
+            params: 0,
+            types: vec![Inductive { signature: Signature { name: e, params: vec![], ty: prop }, indices: 0, constructors: vec![], unsafe_: false }],
+        }))?;
+        let et = input.t.constant(e, &[]);
+        for name in ["Nat", "Nat.zero", "Nat.succ"] {
+            let display = input.env.name(name);
+            let name = input.declaration_name(display);
+            assert_ne!(name, display);
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty: prop }, value: et, hints: Hints::Abbrev, safety: Safety::Safe,
+            })?;
+        }
+        let bad = input.env.name("bad");
+        let five = input.t.node(Node::Nat(Arc::new(5u32.into())));
+        theorem(input, bad, et, five)
+    });
+    assert!(result.is_err(), "a numeral typed at a copy of Nat proves an empty proposition");
+}
+
+/// A module that does not see `Iff` and `Eq` declares its own and then the real name `propext` over them: its
+/// signature is not the reserved one, so it is refused.
+#[test]
+fn propext_is_not_validated_against_a_views_copies() {
+    let mut input = prelude_owned_by_base_module_zero();
+    let result = module(&mut input, 2, &[1], |input| {
+        let prop = input.t.node(Node::Sort(0));
+        let iff = input.env.name("Iff");
+        let iff = input.declaration_name(iff);
+        let binary = input.t.node(Node::Pi(prop, prop));
+        let binary = input.t.node(Node::Pi(prop, binary));
+        input.declare(Declaration::Axiom { signature: Signature { name: iff, params: vec![], ty: binary }, unsafe_: false })?;
+        let eq = input.env.name("Eq");
+        let eq = input.declaration_name(eq);
+        let u = input.env.name("u");
+        let ul = input.t.level(crate::level_ast::Univ::Param(u));
+        let sort_u = input.t.node(Node::Sort(ul));
+        let (b0, b1) = (input.t.node(Node::Bound(0)), input.t.node(Node::Bound(1)));
+        let relation = input.t.node(Node::Pi(b1, prop));
+        let relation = input.t.node(Node::Pi(b0, relation));
+        let eq_ty = input.t.node(Node::Pi(sort_u, relation));
+        input.declare(Declaration::Axiom { signature: Signature { name: eq, params: vec![u], ty: eq_ty }, unsafe_: false })?;
+        let one = input.t.succ(0);
+        let (iffc, eqc) = (input.t.constant(iff, &[]), input.t.constant(eq, &[one]));
+        let b2 = input.t.node(Node::Bound(2));
+        let hypothesis = input.t.apps(iffc, &[b1, b0]);
+        let conclusion = input.t.apps(eqc, &[prop, b2, b1]);
+        let ty = input.t.node(Node::Pi(hypothesis, conclusion));
+        let ty = input.t.node(Node::Pi(prop, ty));
+        let ty = input.t.node(Node::Pi(prop, ty));
+        let propext = input.env.name("propext");
+        assert_eq!(input.declaration_name(propext), propext);
+        input.declare(Declaration::Axiom { signature: Signature { name: propext, params: vec![], ty }, unsafe_: false })?;
+        input.flush()
+    });
+    assert!(result.is_err(), "propext over copies of Iff and Eq is the reserved axiom");
+}
+
+/// The pinned arithmetic package as a base, its `PProd.rec` owned by base module 0 of two. A module importing base
+/// module 0 proves `Nat.pow 2 2^20 = 2^2^20` by `Eq.refl` through the native shortcut. A module importing base module
+/// 1 does not see the whole package, so it unfolds the power and runs out of heartbeats, also when its check gets
+/// the store the first module's check left; in the other order the first module still succeeds.
+#[test]
+fn a_native_result_does_not_reach_a_view_without_its_package() {
+    use std::sync::atomic::AtomicBool;
+    static NEVER: AtomicBool = AtomicBool::new(false);
+    for order in [[2, 3], [3, 2]] {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(include_str!("../nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        input.base_modules(&[("Base0".into(), vec![]), ("Base1".into(), vec![])]).unwrap();
+        let rec = input.env.name_map["PProd.rec"];
+        input.base_owner(rec, 0).unwrap();
+        let mut results = Vec::new();
+        for m in order {
+            let user = input.env.name(&format!("power{m}"));
+            let result = module(&mut input, m, &[m - 2], |input| {
+                let names = |s: &str| input.env.name_map[s];
+                let (nat, pow, eq, refl) = (names("Nat"), names("Nat.pow"), names("Eq"), names("Eq.refl"));
+                let one = input.t.succ(0);
+                let natt = input.t.constant(nat, &[]);
+                let [two, exponent, power] = [2u32.into(), num_bigint::BigUint::from(1u32) << 20usize, num_bigint::BigUint::from(1u32) << (1usize << 20)]
+                    .map(|k| input.t.node(Node::Nat(Arc::new(k))));
+                let powf = input.t.constant(pow, &[]);
+                let lhs = input.t.apps(powf, &[two, exponent]);
+                let eqf = input.t.constant(eq, &[one]);
+                let ty = input.t.apps(eqf, &[natt, lhs, power]);
+                let reflf = input.t.constant(refl, &[one]);
+                let value = input.t.apps(reflf, &[natt, power]);
+                crate::limits::with_limits(100_000, 0, &NEVER, || theorem(input, user, ty, value))
+            });
+            results.push((m, result.is_ok()));
+        }
+        assert_eq!(results.iter().find(|r| r.0 == 2).unwrap().1, true, "{order:?}");
+        assert_eq!(results.iter().find(|r| r.0 == 3).unwrap().1, false, "{order:?}");
     }
 }

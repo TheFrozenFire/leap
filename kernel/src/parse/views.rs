@@ -575,9 +575,10 @@ impl Input {
         if self.views.current.is_some() {
             return Err("a module is entered already".into());
         }
-        // The queued checks read declarations as they are before the view masks any.
-        let submitted = self.submit(super::STORE_BYTES);
-        self.transaction_result(submitted)?;
+        // A mask replaces declarations, which the queued and running checks read as they were.
+        if !partial_axioms.is_empty() && (!self.jobs.is_empty() || !self.pending.is_empty()) {
+            return Err("masking partial axioms requires the earlier checks to be finished".into());
+        }
         if self.native_module_name(module).is_some_and(|expected| expected != name) {
             return Err("module name differs from its registered artifact identity".into());
         }
@@ -645,11 +646,12 @@ impl Input {
         self.views.generation += 1;
         copy
     }
-    /// The installed declaration spelling `text` names in the current view (`synthetic`).
+    /// The installed declaration spelling `text` names in the current view (`synthetic`): the declaration spelled
+    /// exactly so, when the view sees it and routes the spelling to it. A copy is never a builtin, so a view routing
+    /// the spelling to a copy has none.
     pub(crate) fn spelling(&self, text: &str) -> Option<Name> {
         let &n = self.env.name_map.get(text)?;
-        let c = self.visible_constant(n);
-        (self.env.decls.contains_key(&c) && self.views.visible(c)).then_some(c)
+        (self.visible_constant(n) == n && self.env.decls.contains_key(&n) && self.views.visible(n)).then_some(n)
     }
     /// The spelling context of what is declared now. A context of a new generation replaces the previous one when a
     /// spelling resolves differently, or after a mask, an ownership change or a rollback.
