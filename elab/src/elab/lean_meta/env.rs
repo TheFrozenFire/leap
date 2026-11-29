@@ -705,6 +705,8 @@ pub struct Exts {
     project_entry_keys: rustc_hash::FxHashSet<usize>,
     class_extension: Option<O>,
     image_entry_tables: FxHashMap<usize, ImageEntryTable>,
+    /// The artifact images whose data parts have their constants' names ([`artifact_names`]).
+    artifact_names: rustc_hash::FxHashSet<usize>,
     ir_entries: FxHashMap<usize, FxHashMap<String, O>>,
     /// The extensions in `base` that are not persistent (their state is their initial state).
     pub initial: Shared<rustc_hash::FxHashSet<usize>>,
@@ -1460,6 +1462,7 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
                 let i = i as usize;
                 image_pos.insert(i, k);
                 if has_data {
+                    artifact_names(rt, i)?;
                     let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
                     parts[if import_all { 2 } else { 0 }].root
                 } else {
@@ -3682,6 +3685,7 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usiz
 pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     for m in 0..rt.host.im.modules().len() {
         ir_entries(rt, m, "");
+        artifact_names(rt, m)?;
     }
     let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
     let pexts = State::reference_value(r);
@@ -3689,6 +3693,37 @@ pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
         let p = unsafe { array_get(pexts.0, k) };
         let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
         image_entry_table(rt, ext_idx(unsafe { ctor_get(p, 0) }), &name)?;
+    }
+    Ok(())
+}
+
+/// Give image `i`, when it is made from an artifact of our own build, its data parts' constant names as Lean's
+/// `.olean` parts have them (`ModuleData.constNames`: the module's constants the part exports, every one in its private
+/// part) and its IR's auxiliary declarations (`extraConstNames`), from the native environment, once. Its parts'
+/// `constants` stay empty: the native environment answers for them.
+fn artifact_names<C: Core>(rt: &mut Rt<H<C>>, i: usize) -> R<()> {
+    if !rt.host.exts.artifact_names.insert(i) { return Ok(()); }
+    let text = lean_rt::name::name_string(rt.host.im.modules()[i].name);
+    if !super::artifact_module(&text) { return Ok(()); }
+    let module = crate::meta::discr::parse_name(&mut rt.elab().m.st().names, &text);
+    let arr = lean_rt::prims::array::mk_array;
+    let names = |rt: &mut Rt<H<C>>, private: bool| {
+        let ns: Vec<O> = rt.elab().m.module_constants(module, private).into_iter().map(|n| lean_name(&mut rt.host, n)).collect();
+        let a = arr(&ns);
+        mark_persistent(a);
+        a
+    };
+    let (exported, private) = (names(rt, false), names(rt, true));
+    let extra = image_extra_names(rt, i);
+    for &n in &extra { inc(n); }
+    let extra = arr(&extra);
+    mark_persistent(extra);
+    let parts = rt.host.im.olean(i).map_err(|e| lean_rt::interp::Trap(format!("{e}")))?;
+    for (part, names) in parts.iter().zip([exported, exported, private]) {
+        unsafe {
+            ctor_set(part.root, lean_rt::region::module_data::CONST_NAMES, names);
+            ctor_set(part.root, lean_rt::region::module_data::EXTRA_CONST_NAMES, extra);
+        }
     }
     Ok(())
 }
