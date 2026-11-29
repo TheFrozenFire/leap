@@ -543,19 +543,6 @@ def spineOfExport : Export.Expr → Export.Expr × List Export.Expr
     (h, as ++ [a])
   | e => (e, [])
 
-theorem sizeOf_spineOfExport (e : Export.Expr) :
-    sizeOf (spineOfExport e).1 ≤ sizeOf e ∧
-    ∀ a ∈ (spineOfExport e).2, sizeOf a < sizeOf e := by
-  induction e with
-  | app f a ihf _ =>
-    simp only [spineOfExport]
-    refine ⟨Nat.le_trans ihf.1 (by simp; omega), fun x hx => ?_⟩
-    rw [List.mem_append, List.mem_singleton] at hx
-    rcases hx with hx | rfl
-    · exact Nat.lt_trans (ihf.2 x hx) (by simp; omega)
-    · simp
-  | _ => simp [spineOfExport]
-
 /-- Fuelled weak-head β-δ-ζ reduction on raw `Export.Expr` (total; cannot diverge on
 unchecked terms). -/
 def whnfExportFuel (defs : Export.Definitions) : Nat → Export.Expr → Except Failure Export.Expr
@@ -575,6 +562,14 @@ def whnfExportFuel (defs : Export.Definitions) : Nat → Export.Expr → Except 
   | fuel + 1, .letE _ v b => whnfExportFuel defs fuel (b.inst v)
   | _ + 1, e => pure e
 
+def takeForallsWhnf (defs : Export.Definitions) (fuel : Nat) :
+    Nat → Export.Expr → Except Failure (Array Export.Expr × Export.Expr)
+  | 0, e => do pure (#[], ← whnfExportFuel defs fuel e)
+  | k + 1, e => do
+    let .forallE t b ← whnfExportFuel defs fuel e | throw (.reject .arity)
+    let (rest, cod) ← takeForallsWhnf defs fuel k b
+    pure (#[t] ++ rest, cod)
+
 def peelForallsWhnf (defs : Export.Definitions) (whnfFuel : Nat) :
     Nat → Export.Expr → Except Failure (Array Export.Expr × Export.Expr)
   | 0, _ => throw (.decline .unreducedOccurrence)
@@ -585,17 +580,12 @@ def peelForallsWhnf (defs : Export.Definitions) (whnfFuel : Nat) :
       pure (#[t] ++ rest, cod)
     | e' => pure (#[], e')
 
-def takeForallsDirect? : Nat → Export.Expr → Option (Array Export.Expr × Export.Expr)
-  | 0, e => some (#[], e)
+def takeForallsDirect : Nat → Export.Expr → Except Failure (Array Export.Expr × Export.Expr)
+  | 0, e => pure (#[], e)
   | k + 1, .forallE t b => do
-    let (rest, cod) ← takeForallsDirect? k b
-    some (#[t] ++ rest, cod)
-  | _ + 1, _ => none
-
-def takeForallsDirect (k : Nat) (e : Export.Expr) : Except Failure (Array Export.Expr × Export.Expr) :=
-  match takeForallsDirect? k e with
-  | some res => pure res
-  | none => throw (.reject .arity)
+    let (rest, cod) ← takeForallsDirect k b
+    pure (#[t] ++ rest, cod)
+  | _ + 1, _ => throw (.reject .arity)
 
 def peelForallsDirect : Export.Expr → Array Export.Expr × Export.Expr
   | .forallE t b =>
@@ -610,77 +600,6 @@ def mentionsAnyName (names : List Name) : Export.Expr → Bool
   | .lam t b | .forallE t b => mentionsAnyName names t || mentionsAnyName names b
   | .letE t v b => mentionsAnyName names t || mentionsAnyName names v || mentionsAnyName names b
   | .proj _ _ s => mentionsAnyName names s
-
-/-- Literal dependency support names for `Nat` and `String` literals (`ideas/inductive-admission.md` §3). -/
-def natLitNames : List Name := [`Nat, `Nat.zero, `Nat.succ]
-
-def strLitNames : List Name :=
-  [`Nat, `Nat.zero, `Nat.succ, `String, `String.ofList, `Char, `Char.ofNat, `List, `List.nil, `List.cons]
-
-/-- Syntactic occurrence predicate (`ideas/inductive-admission.md` §5): checks constants,
-projection owners, and literal support names. -/
-def hasOcc (names : List Name) : Export.Expr → Bool
-  | .bvar _ | .sort _ => false
-  | .const n _ => names.contains n
-  | .proj n _ s => names.contains n || hasOcc names s
-  | .app f a | .lam f a | .forallE f a => hasOcc names f || hasOcc names a
-  | .letE t v b => hasOcc names t || hasOcc names v || hasOcc names b
-  | .natLit _ => names.any natLitNames.contains
-  | .stringLit _ => names.any strLitNames.contains
-
-/-- Generated recursor names for an inductive block (`T_0.rec, ..., T_{m-1}.rec, T_0.rec_1, ..., T_0.rec_N`). -/
-def genRecNames (types : List Export.InductiveType) (numNested : Nat) : List Name :=
-  match types with
-  | List.nil => List.nil
-  | first :: _ =>
-    (types.map fun ty => Name.str ty.name "rec") ++
-    ((List.range numNested).map fun a => Name.str first.name s!"rec_{a + 1}")
-
-/-- All public names reserved by an inductive block: families, constructors, and all generated
-recursor names including omitted ones (`ideas/inductive-admission.md` §1). -/
-def allIndBlockNames (types : List Export.InductiveType) (numNested : Nat) : List Name :=
-  (types.map (·.name)) ++ (types.flatMap (·.ctors)) ++ genRecNames types numNested
-
-/-- Verified canonical annotation gadgets in predecessor `E` (`ideas/inductive-admission.md` §2,
-`kernel/src/inductive.rs:299-362`): safe 1-level definitions with body `fun (α : Sort u) => α`
-(`outParam`, `semiOutParam`) or `fun (α : Sort u) (_ : _) => α` (`optParam`, `autoParam`). -/
-structure KGadgets where
-  outParamPos? : Option Nat
-  semiOutParamPos? : Option Nat
-  optParamPos? : Option Nat
-  autoParamPos? : Option Nat
-  deriving DecidableEq
-
-def KGadgets.detect (table : Std.HashMap Name KBinding) (kE : KEnv) : KGadgets :=
-  let findUnary (nm : Name) : Option Nat :=
-    match table.get? nm with
-    | some (.const pos 1) =>
-      match kE[pos]? with
-      | some (.«def» 1 _ (.lam (.sort (.param 0)) (.bvar 0)) _) => some pos
-      | _ => none
-    | _ => none
-  let findBinary (nm : Name) : Option Nat :=
-    match table.get? nm with
-    | some (.const pos 1) =>
-      match kE[pos]? with
-      | some (.«def» 1 _ (.lam (.sort (.param 0)) (.lam _ (.bvar 1))) _) => some pos
-      | _ => none
-    | _ => none
-  { outParamPos? := findUnary `outParam
-    semiOutParamPos? := findUnary `semiOutParam
-    optParamPos? := findBinary `optParam
-    autoParamPos? := findBinary `autoParam }
-
-/-- Iteratively strip saturated outer applications of verified canonical annotation gadgets. -/
-def unannotatedK (g : KGadgets) : KExpr → KExpr
-  | e@(.app f a) =>
-    match f with
-    | .const pos _ =>
-      if g.outParamPos? == some pos || g.semiOutParamPos? == some pos then unannotatedK g a else e
-    | .app (.const pos _) b =>
-      if g.optParamPos? == some pos || g.autoParamPos? == some pos then unannotatedK g b else e
-    | _ => e
-  | e => e
 
 /-- Synthetic placeholder name for a replaced nested container view `auxIdx` during constructor
 analysis. Safe from collision because `_nested` root names are rejected on input declarations. -/
@@ -717,84 +636,41 @@ def paramArgsMatch (nparams offset : Nat) (args : List Export.Expr) : Bool :=
 def levelArgsMatch (lps : List Name) (us : List Export.Level) : Bool :=
   us == lps.map Export.Level.param
 
-/-- Exact syntactic uniformity walk on raw constructor types BEFORE any reduction
-(`ideas/inductive-admission.md` §3, `kernel/src/inductive.rs:139-194`): visits parameter domains,
-dead `let`s, `.lam`, `.forallE`, `.app`, `.proj`, rejects own projections, and enforces `Nat`/
-`String` literal dependency checks. -/
-def checkUniform (blockNames lps : List Name) (np : Nat) : Nat → Export.Expr → Bool
-  | d, e =>
-    let sp := spineOfExport e
-    have hsp := sizeOf_spineOfExport e
-    match hhd : sp.1 with
+/-- Syntactic uniformity check on raw constructor types BEFORE any reduction, matching
+`kernel/src/inductive.rs::uniform` (lines 139–194): visits `.letE`, `.lam`, `.forallE`, `.app`,
+`.proj`, rejects projections on block sorts, and requires every occurrence of a block sort to be
+applied to the block's universe parameters and `nparams` parameter bound variables. -/
+def checkUniformParams (sortNames lps : List Name) (nparams : Nat) :
+    Nat → Export.Expr → Except Failure Unit
+  | depth, e => do
+    let (f, args) := spineOfExport e
+    match f with
     | .const nm us =>
-      if blockNames.contains nm then
-        decide (sp.2.length ≥ np) &&
-        us == lps.map Export.Level.param &&
-        decide (d ≥ np) &&
-        (List.range np).all (fun i => sp.2[i]? == some (.bvar (d - 1 - i))) &&
-        (sp.2.drop np).attach.all (fun ⟨a, ha⟩ =>
-          have : sizeOf a < sizeOf e := hsp.2 a (List.mem_of_mem_drop ha)
-          checkUniform blockNames lps np d a)
-      else
-        sp.2.attach.all (fun ⟨a, ha⟩ =>
-          have : sizeOf a < sizeOf e := hsp.2 a ha
-          checkUniform blockNames lps np d a)
-    | .lam t b =>
-      have ht : sizeOf t < sizeOf e := by
-        have h1 := hsp.1; rw [hhd] at h1; simp at h1; omega
-      have hb : sizeOf b < sizeOf e := by
-        have h1 := hsp.1; rw [hhd] at h1; simp at h1; omega
-      checkUniform blockNames lps np d t &&
-      checkUniform blockNames lps np (d + 1) b &&
-      sp.2.attach.all (fun ⟨a, ha⟩ =>
-        have : sizeOf a < sizeOf e := hsp.2 a ha
-        checkUniform blockNames lps np d a)
-    | .forallE t b =>
-      have ht : sizeOf t < sizeOf e := by
-        have h1 := hsp.1; rw [hhd] at h1; simp at h1; omega
-      have hb : sizeOf b < sizeOf e := by
-        have h1 := hsp.1; rw [hhd] at h1; simp at h1; omega
-      checkUniform blockNames lps np d t &&
-      checkUniform blockNames lps np (d + 1) b &&
-      sp.2.attach.all (fun ⟨a, ha⟩ =>
-        have : sizeOf a < sizeOf e := hsp.2 a ha
-        checkUniform blockNames lps np d a)
-    | .letE t v b =>
-      have ht : sizeOf t < sizeOf e := by
-        have h1 := hsp.1; rw [hhd] at h1; simp at h1; omega
-      have hv : sizeOf v < sizeOf e := by
-        have h1 := hsp.1; rw [hhd] at h1; simp at h1; omega
-      have hb : sizeOf b < sizeOf e := by
-        have h1 := hsp.1; rw [hhd] at h1; simp at h1; omega
-      checkUniform blockNames lps np d t &&
-      checkUniform blockNames lps np d v &&
-      checkUniform blockNames lps np (d + 1) b &&
-      sp.2.attach.all (fun ⟨a, ha⟩ =>
-        have : sizeOf a < sizeOf e := hsp.2 a ha
-        checkUniform blockNames lps np d a)
-    | .proj nm _ s =>
-      have hs : sizeOf s < sizeOf e := by
-        have h1 := hsp.1; rw [hhd] at h1; simp at h1; omega
-      !blockNames.contains nm &&
-      checkUniform blockNames lps np d s &&
-      sp.2.attach.all (fun ⟨a, ha⟩ =>
-        have : sizeOf a < sizeOf e := hsp.2 a ha
-        checkUniform blockNames lps np d a)
-    | .natLit _ =>
-      !blockNames.any natLitNames.contains &&
-      sp.2.attach.all (fun ⟨a, ha⟩ =>
-        have : sizeOf a < sizeOf e := hsp.2 a ha
-        checkUniform blockNames lps np d a)
-    | .stringLit _ =>
-      !blockNames.any strLitNames.contains &&
-      sp.2.attach.all (fun ⟨a, ha⟩ =>
-        have : sizeOf a < sizeOf e := hsp.2 a ha
-        checkUniform blockNames lps np d a)
-    | .bvar _ | .sort _ | .app _ _ =>
-      sp.2.attach.all (fun ⟨a, ha⟩ =>
-        have : sizeOf a < sizeOf e := hsp.2 a ha
-        checkUniform blockNames lps np d a)
-termination_by _ e => sizeOf e
+      if sortNames.contains nm && args.length ≤ nparams then
+        unless args.length == nparams && levelArgsMatch lps us && depth ≥ nparams do
+          throw (.reject .positivity)
+        for i in [:nparams] do
+          match args[i]? with
+          | some (.bvar b) =>
+            unless b == depth - 1 - i do throw (.reject .positivity)
+          | _ => throw (.reject .positivity)
+        return ()
+    | _ => pure ()
+    match e with
+    | .proj nm _ a =>
+      if sortNames.contains nm then throw (.reject .shape)
+      checkUniformParams sortNames lps nparams depth a
+    | .forallE a b | .lam a b =>
+      checkUniformParams sortNames lps nparams depth a
+      checkUniformParams sortNames lps nparams (depth + 1) b
+    | .app a b =>
+      checkUniformParams sortNames lps nparams depth a
+      checkUniformParams sortNames lps nparams depth b
+    | .letE a b c =>
+      checkUniformParams sortNames lps nparams depth a
+      checkUniformParams sortNames lps nparams depth b
+      checkUniformParams sortNames lps nparams (depth + 1) c
+    | _ => pure ()
 
 /-- Key for deduplicating discovered auxiliary container views in BFS order. -/
 structure AuxKey where
@@ -993,253 +869,81 @@ def replaceNestedExpr (st : RawState) (lps : List Name) (sortNames : List Name)
       return .proj nm idx (← replaceNestedExpr st lps sortNames selfSorts selfPos nparams nindicesArr depth a)
     | _ => pure e
 
-/-- Translate a sequence of parameter domain expressions in predecessor `E` (`st`), optionally
-stripping verified canonical annotation gadgets (`KGadgets`). -/
-def translateParamsInE (st : RawState) (lps : List Name) (strip? : Option KGadgets) :
-    Nat → List Export.Expr → Except Failure (List KExpr)
-  | _, List.nil => pure List.nil
-  | d, e :: rest => do
-    let ke ← translateExportExpr st lps List.nil false none d e
-    let ke' := match strip? with
-      | some kg => unannotatedK kg ke
-      | none => ke
-    let ks ← translateParamsInE st lps strip? (d + 1) rest
-    pure (ke' :: ks)
-
-/-- Step 1 pre-analysis checks (`ideas/inductive-admission.md` §1): nonempty block, uniform safety
-(rejecting mixed safety, declining uniformly unsafe blocks), duplicate-free shared universe
-parameters, no `_nested` root in any type or rule RHS, constructor list bijection, and
-duplicate-free supplied recursor names. Returns the first family `first`. -/
-def checkStep1IndPre (types : List Export.InductiveType) (ctors : List Export.Constructor)
-    (recs : List Export.Recursor) : Except Failure Export.InductiveType := do
-  let first :: _ := types | throw (.reject .shape)
-  let safetyBits :=
-    (types.map (·.isUnsafe)) ++ (ctors.map (·.isUnsafe)) ++ (recs.map (·.isUnsafe))
-  if safetyBits.any id then
-    if safetyBits.all id then throw (.decline .unsafe)
-    else throw (.reject .shape)
-  let lps := first.levelParams
-  checkLevelParamsUnique lps
-  let nparams := first.numParams
-  let sortNames := types.map (·.name)
-  unless types.all (fun ty =>
-      ty.levelParams == lps &&
-      ty.numParams == nparams &&
-      ty.all == sortNames &&
-      ty.isRec == first.isRec &&
-      ty.isReflexive == first.isReflexive &&
-      !exprHasRootName "_nested" ty.type) do
-    throw (.reject .shape)
-  unless ctors.all (fun c =>
-      c.levelParams == lps &&
-      c.numParams == nparams &&
-      !exprHasRootName "_nested" c.type) do
-    throw (.reject .shape)
-  unless recs.all (fun r =>
-      r.levelParams.eraseDups.length == r.levelParams.length &&
-      !exprHasRootName "_nested" r.type &&
-      r.rules.all (fun rule => !exprHasRootName "_nested" rule.rhs)) do
-    throw (.reject .shape)
-  unless ctors.length == (types.flatMap (·.ctors)).length do
-    throw (.reject .shape)
-  unless types.all (fun ty =>
-      ty.ctors.zipIdx.all fun (cn, c) =>
-        match ctors.find? (·.name == cn) with
-        | some ctor => ctor.induct == ty.name && ctor.cidx == c
-        | none => false) do
-    throw (.reject .shape)
-  unless (recs.map (·.name)).eraseDups.length == recs.length do
-    throw (.reject .duplicateName)
-  pure first
-
-/-- Step 1 post-discovery name checks (`ideas/inductive-admission.md` §1): pairwise distinctness,
-freshness in `E`, and `_nested`/quotient reservation for ALL primary families, constructors, and
-generated recursors (including omitted `I.rec` and `first.rec_1..N`), plus supplied-recursor
-closure against omitted recursor names. -/
-def checkStep1IndPost (table : Std.HashMap Name KBinding)
-    (types : List Export.InductiveType) (recs : List Export.Recursor)
-    (numNested : Nat) : Except Failure Unit := do
-  let allNames := allIndBlockNames types numNested
-  checkFreshNames table allNames
-  unless allNames.all (fun nm => !hasRootName "_nested" nm && !isReservedQuotName nm) do
-    throw (.reject .shape)
-  let genRecs := genRecNames types numNested
-  let suppliedRecNames := recs.map (·.name)
-  let omittedRecNames := genRecs.filter fun rn => !suppliedRecNames.contains rn
-  unless recs.all (fun r =>
-      genRecs.contains r.name &&
-      !mentionsAnyName omittedRecNames r.type &&
-      r.rules.all (fun rule => !mentionsAnyName omittedRecNames rule.rhs)) do
-    throw (.reject .shape)
-
-/-- Step 2.1 (`ideas/inductive-admission.md` §2): peel the first former's `np` shared parameter
-binders syntactically (no WHNF), translate in predecessor `E`, strip verified canonical annotation
-gadgets (`KGadgets`), and verify the resulting parameter telescope is well-formed in `E`. -/
-def extractFirstParams (st : RawState) (first : Export.InductiveType) :
-    Except Failure (Array KExpr) := do
-  let (paramExprs, _) ← takeForallsDirect first.numParams first.type
-  let kg := KGadgets.detect st.table st.kE
-  let kParamsList ← translateParamsInE st first.levelParams (some kg) 0 paramExprs.toList
-  let kParams := kParamsList.toArray
-  unless checkKClosedType st.fuel st.kE st.ka first.levelParams.length
-      (kPiTele kParams (.sort .zero)) do
-    throw (.reject .shape)
-  pure kParams
-
-/-- Step 2.4 (`ideas/inductive-admission.md` §2): every original constructor begins with `np`
-literal `Π`s whose written parameter domains resolve, inhabit sorts, and convert to the shared
-parameter telescope `P` in predecessor `E` (never `F`). -/
-def checkStep2CtorParams (st : RawState) (lps : List Name) (nparams : Nat) (kParams : Array KExpr) :
-    List Export.Constructor → Except Failure Unit
-  | List.nil => pure ()
-  | ctor :: rest => do
-    let (cParamExprs, _) ← takeForallsDirect nparams ctor.type
-    let cParamsList ← translateParamsInE st lps none 0 cParamExprs.toList
-    let cParams := cParamsList.toArray
-    if cParams != kParams then
-      unless checkKTypeEq st.fuel st.kE st.ka lps.length
-          (kPiTele cParams (.sort .zero)) (kPiTele kParams (.sort .zero)) do
-        throw (.reject .shape)
-    checkStep2CtorParams st lps nparams kParams rest
-
-/-- Step 3 (`ideas/inductive-admission.md` §3): run exact syntactic uniformity (`checkUniform`,
-including own-projection and `Nat`/`String` literal dependency checks) on every original
-constructor type before any reduction. -/
-def checkStep3Uniformity (sortNames lps : List Name) (nparams : Nat)
-    (ctors : List Export.Constructor) : Except Failure Unit := do
-  unless ctors.all (fun c => checkUniform sortNames lps nparams 0 c.type) do
-    throw (.reject .positivity)
-
-/-- Step 4 (`ideas/inductive-admission.md` §4): verify every original constructor's literal outer
-`Π` arity (`np + c.numFields`) and written codomain spine `owner.{ps} P indices` with target
-indices free of active primary families. -/
-def checkStep4CtorShape (sortNames lps : List Name) (nparams : Nat)
-    (ty : Export.InductiveType) (cIdx : Nat) (ctor : Export.Constructor) : Bool :=
-  ctor.induct == ty.name &&
-  ctor.cidx == cIdx &&
-  ctor.numParams == nparams &&
-  match takeForallsDirect? nparams ctor.type with
-  | none => false
-  | some (_, ctorRest) =>
-    let (cFields, ctorCod) := peelForallsDirect ctorRest
-    let (codHd, codArgs) := spineOfExport ctorCod
-    cFields.size == ctor.numFields &&
-    codHd == .const ty.name (lps.map Export.Level.param) &&
-    codArgs.length == nparams + ty.numIndices &&
-    paramArgsMatch nparams cFields.size codArgs &&
-    !(codArgs.drop nparams).any (hasOcc sortNames)
-
-def checkStep4CtorShapes (sortNames lps : List Name) (nparams : Nat)
-    (types : List Export.InductiveType) (ctors : List Export.Constructor) : Except Failure Unit := do
-  unless types.all (fun ty =>
-      ty.ctors.zipIdx.all fun (cn, cIdx) =>
-        match ctors.find? (·.name == cn) with
-        | some ctor => checkStep4CtorShape sortNames lps nparams ty cIdx ctor
-        | none => false) do
-    throw (.reject .shape)
-
-/-- Peel a former type's `nparams` shared parameters (literally for `isFirst`, by full kernel
-WHNF + conversion in `E` for later formers), index telescope, and final `Sort l` via the
-proved value kernel evaluator (`evalM`, `whnfM`, `convM`, `quoteM`) in predecessor `E`. -/
-def whnfPeelFormer (st : RawState) (kg : KGadgets) (ℓ nparams : Nat)
-    (vParams : Array Val) (isFirst : Bool) (kTy : KExpr) (eSt : Store) :
-    Except Failure (Array KExpr × FLevel × Store) := do
-  let some (v0, st0) := evalM st.kE st.ka ℓ st.fuel kTy (VEnv.mk (FLevel.params ℓ) List.nil) eSt
-    | throw (.reject .shape)
-  let mut vCur := v0
-  let mut curCtx : VCtx := VCtx.empty
-  let mut sCur := st0
-  for p in [:nparams] do
-    let some vp := vParams[p]? | throw .internal
-    let (dom, ρ, body) ←
-      if isFirst then
-        match vCur with
-        | .pi dom ρ body => pure (dom, ρ, body)
-        | _ => throw (.reject .arity)
-      else
-        match whnfM st.kE st.ka ℓ st.fuel true curCtx vCur sCur with
-        | some (.pi dom ρ body, s1) =>
-          sCur := s1
-          pure (dom, ρ, body)
-        | some (_, _) => throw (.reject .arity)
-        | none => throw (.decline .unreducedOccurrence)
-    if !isFirst then
-      let some (vDom, s2) := evalM st.kE st.ka ℓ st.fuel dom ρ sCur | throw (.reject .shape)
-      let (eqOk, s3) := convM st.kE st.ka ℓ st.fuel curCtx vDom vp s2
-      sCur := s3
-      unless eqOk do throw (.reject .shape)
-    let some (vNext, s4) := evalM st.kE st.ka ℓ st.fuel body (ρ.push (.neutral (.var p) List.nil)) sCur
-      | throw (.reject .shape)
-    sCur := s4
-    vCur := vNext
-    curCtx := curCtx.push vp
-  let rec peelIndices : Nat → VCtx → Val → Array KExpr → Store →
-      Except Failure (Array KExpr × FLevel × Store)
-    | 0, _, _, _, _ => throw (.decline .unreducedOccurrence)
-    | fuel + 1, cCtx, v, acc, s =>
-      match whnfM st.kE st.ka ℓ st.fuel true cCtx v s with
-      | none => throw (.decline .unreducedOccurrence)
-      | some (.pi dom ρ body, s1) =>
-        match evalM st.kE st.ka ℓ st.fuel dom ρ s1 with
-        | none => throw (.reject .shape)
-        | some (vDom, s2) =>
-          match quoteM st.kE st.ka ℓ st.fuel cCtx vDom s2 with
-          | none => throw (.reject .shape)
-          | some (kIdxRaw, s3) =>
-            match evalM st.kE st.ka ℓ st.fuel body (ρ.push (.neutral (.var cCtx.size) List.nil)) s3 with
-            | none => throw (.reject .shape)
-            | some (vNext, s4) =>
-              peelIndices fuel (cCtx.push vDom) vNext (acc.push (unannotatedK kg kIdxRaw)) s4
-      | some (.sort fl, s1) => pure (acc, fl, s1)
-      | some (_, _) => throw (.reject .shape)
-  peelIndices st.fuel curCtx vCur #[] sCur
-
 /-- Analyze a raw `Export.Decl.inductive` block (ordinary, mutual, interleaved, or nested)
-into a `KInductive` + per-constructor `metaOrders` + recursor-name mapping, after Steps 1–4
-pre-checks have already validated names, safety, first former params, ctor params in `E`,
-uniformity, and constructor shapes. -/
-def analyzeRawInductive (st : RawState) (first : Export.InductiveType) (kParams : Array KExpr)
+into a `KInductive` + per-constructor `metaOrders` + recursor-name mapping, following the
+step order of `kernel/src/inductive.rs` (syntactic metadata, uniformity, nested replacement,
+and constructor telescope peeling; WHNF only on former types and field positivity). -/
+def analyzeRawInductive (st : RawState)
     (types : List Export.InductiveType) (ctors : List Export.Constructor)
     (recs : List Export.Recursor) :
     Except Failure (KInductive × Array (Array (Array Nat)) × List (Name × Sum Nat Nat)) := do
+  let first :: _ := types | throw (.reject .shape)
+  if types.any (·.isUnsafe) || ctors.any (·.isUnsafe) then throw (.decline .unsafe)
   let lps := first.levelParams
-  let nparams := first.numParams
+  checkLevelParamsUnique lps
   let sortNames := types.map (·.name)
+  -- Reject reserved `_nested` prefix and reserved quotient names on all block names and types
+  -- (`kernel/src/inductive.rs:718-730`, `kernel/src/builtins.rs:78-83`).
+  for ty in types do
+    checkNonQuotDeclName ty.name
+    if exprHasRootName "_nested" ty.type then throw (.reject .shape)
+  for ctor in ctors do
+    checkNonQuotDeclName ctor.name
+    if exprHasRootName "_nested" ctor.type then throw (.reject .shape)
+  for r in recs do
+    checkNonQuotDeclName r.name
+  -- Inductive metadata consistency (`kernel/src/inductive.rs:686-696`).
+  let nparams := first.numParams
+  for ty in types do
+    if ty.levelParams != lps then throw (.reject .shape)
+    if ty.numParams != nparams then throw (.reject .arity)
+    if ty.all != sortNames then throw (.reject .shape)
+    if ty.isRec != first.isRec || ty.isReflexive != first.isReflexive then
+      throw (.reject .shape)
+  let allCtorNames := types.flatMap (·.ctors)
+  if ctors.length != allCtorNames.length then throw (.reject .shape)
+  for ty in types do
+    for (cn, c) in ty.ctors.zipIdx do
+      let some ctor := ctors.find? (·.name == cn) | throw (.reject .shape)
+      if ctor.levelParams != lps then throw (.reject .shape)
+      if ctor.numParams != nparams then throw (.reject .arity)
+      if ctor.induct != ty.name || ctor.cidx != c then throw (.reject .shape)
+  -- Validate former types in predecessor scope BEFORE any reduction (blocks U1 and early-rejects ill-scoped terms).
+  for ty in types do
+    let _ ← translateExportExpr st ty.levelParams List.nil false none 0 ty.type
+  -- Syntactic parameter uniformity check on all raw constructor types BEFORE any reduction
+  -- (`kernel/src/inductive.rs:139-194, 714`).
+  for ctor in ctors do
+    checkUniformParams sortNames lps nparams 0 ctor.type
   let selfPos := st.kE.size
   let selfSorts : List (Name × Nat × Nat) :=
     sortNames.zipIdx.map fun (nm, s) => (nm, selfPos, s)
-  let kg := KGadgets.detect st.table st.kE
-  -- Evaluate the checked shared parameter telescope once in predecessor `E`, reusing `(pVs, pCtx)`
-  -- for both former peeling and ordinary-field sort inference.
-  let mut pVs : List Val := []
-  let mut pCtx : VCtx := VCtx.empty
-  let mut vParams : Array Val := #[]
-  let mut inferSt : Store := Store.empty
+  -- Peel params and indices for each primary sort (WHNF allowed on formers, `inductive.rs:1010-1072`).
+  let (paramExprs, _) ← takeForallsWhnf st.defs st.fuel nparams first.type
+  let mut kParams : Array KExpr := #[]
   for p in [:nparams] do
-    let some pty := kParams[p]? | throw .internal
-    let some (vpty, st1) := evalM st.kE st.ka lps.length st.fuel pty (VEnv.mk (FLevel.params lps.length) pVs) inferSt
-      | throw (.reject .shape)
-    inferSt := st1
-    pCtx := pCtx.push vpty
-    vParams := vParams.push vpty
-    pVs := Val.neutral (.var p) List.nil :: pVs
-  -- Peel index telescopes and common result sort for each primary former using full kernel WHNF in `E`.
+    let some pe := paramExprs[p]? | throw .internal
+    let kp ← translateExportExpr st lps List.nil true none p pe
+    kParams := kParams.push kp
   let mut kIndices : Array (Array KExpr) := #[]
   let mut nindicesArr : Array Nat := #[]
   let mut blockLevel? : Option FLevel := none
-  for (ty, s) in types.zipIdx do
-    let kTy ← translateExportExpr st lps List.nil false none 0 ty.type
-    unless checkKClosedType st.fuel st.kE st.ka lps.length kTy do
-      throw (.reject .shape)
-    let (kIdxs, fl, stNext) ← whnfPeelFormer st kg lps.length nparams vParams (s == 0) kTy inferSt
-    inferSt := stNext
-    unless kIdxs.size == ty.numIndices do throw (.reject .arity)
+  for ty in types do
+    let (_, rest) ← takeForallsWhnf st.defs st.fuel nparams ty.type
+    let (idxExprs, cod) ← takeForallsWhnf st.defs st.fuel ty.numIndices rest
+    let .sort lvlExpr := cod | throw (.reject .shape)
+    let fl ← translateExportLevel lps lvlExpr
     match blockLevel? with
     | none => blockLevel? := some fl
     | some fl0 =>
       unless kLevelEq lps.length fl fl0 do throw (.reject .shape)
+    let mut kIdxs : Array KExpr := #[]
+    for j in [:idxExprs.size] do
+      let some ie := idxExprs[j]? | throw .internal
+      let ki ← translateExportExpr st lps List.nil true none (nparams + j) ie
+      kIdxs := kIdxs.push ki
     kIndices := kIndices.push kIdxs
-    nindicesArr := nindicesArr.push kIdxs.size
+    nindicesArr := nindicesArr.push idxExprs.size
   let some blockLevel := blockLevel? | throw .internal
   -- Syntactic nested replacement (`inductive.rs:2421-2480`), syntactic constructor telescope peeling
   -- (`inductive.rs:1206-1266`), and field positivity (`inductive.rs:226-265`).
@@ -1442,7 +1146,18 @@ def analyzeRawInductive (st : RawState) (first : Export.InductiveType) (kParams 
   -- Verify `isRec` / `isReflexive` metadata against the computed values (`inductive.rs:525`).
   unless first.isRec == computedIsRec && first.isReflexive == computedIsReflexive do
     throw (.reject .shape)
-  -- Build primary `KCtor`s and `metaOrders` (reusing `pVs`, `pCtx`, `inferSt` from above).
+  -- Build parameter values once so we can infer ordinary-field sort levels cleanly!
+  let mut pVs : List Val := []
+  let mut pCtx : VCtx := VCtx.empty
+  let mut inferSt : Store := Store.empty
+  for p in [:nparams] do
+    let some pty := kParams[p]? | throw .internal
+    let some (vpty, st1) := evalM st.kE st.ka lps.length st.fuel pty (VEnv.mk (FLevel.params lps.length) pVs) inferSt
+      | throw (.reject .shape)
+    inferSt := st1
+    pCtx := pCtx.push vpty
+    pVs := Val.neutral (.var p) List.nil :: pVs
+  -- Build primary `KCtor`s and `metaOrders`
   let mut kCtors : Array (Array KCtor) := #[]
   let mut metaOrders : Array (Array (Array Nat)) := #[]
   for s in [:rawShapes.size] do
@@ -1506,11 +1221,19 @@ def analyzeRawInductive (st : RawState) (first : Export.InductiveType) (kParams 
   let expectedRecs : List (Name × Sum Nat Nat) :=
     (sortNames.zipIdx.map fun (nm, s) => (Name.str nm "rec", Sum.inl s)) ++
     ((List.range auxSorts.size).map fun a => (Name.str first.name s!"rec_{a + 1}", Sum.inr a))
+  -- Allow any duplicate-free subset of expected recursors, as long as no supplied rule RHS
+  -- mentions an omitted recursor (`kernel/src/inductive.rs:1768-1799`).
+  if (recs.map (·.name)).eraseDups.length != recs.length then throw (.reject .duplicateName)
   let mut boundRecs : List (Name × Sum Nat Nat) := []
   for r in recs do
     match expectedRecs.find? (·.1 == r.name) with
     | some pair => boundRecs := boundRecs ++ [pair]
     | none => throw (.reject .shape)
+  let suppliedRecNames := recs.map (·.name)
+  let omittedRecNames := (expectedRecs.map (·.1)).filter fun rn => !suppliedRecNames.contains rn
+  for r in recs do
+    if r.rules.any (fun rule => mentionsAnyName omittedRecNames rule.rhs) then
+      throw (.reject .shape)
   pure (kI, metaOrders, boundRecs)
 
 /-! ### Verified literal and arithmetic acceleration tracking (`Nat`, `Bool`, `String`) -/
@@ -1722,43 +1445,37 @@ def checkBoundRecsValid (st' : RawState) (pos : Nat) (kI : KInductive) :
     checkBoundRecsValid st' pos kI rest
 
 def checkIndShapePost (st' : RawState) (pos : Nat) (kI : KInductive)
-    (first : Export.InductiveType) (kParams : Array KExpr)
     (types : List Export.InductiveType) (ctors : List Export.Constructor)
     (recs : List Export.Recursor) (boundRecs : List (Name × Sum Nat Nat)) : Except Failure Unit := do
-  unless kI.nlevels == first.levelParams.length && kI.params == kParams do
-    throw (.reject .shape)
   unless kI.indices.size == types.length && kI.ctors.size == types.length do
     throw (.reject .shape)
   unless ctors.length == (types.map (·.ctors.length)).sum do
     throw (.reject .shape)
-  unless boundRecs.map Prod.fst == recs.map (·.name) && recs.length ≤ kI.motiveCount do
+  unless boundRecs.length == recs.length && recs.length ≤ kI.motiveCount do
     throw (.reject .shape)
   checkIndShapeRowsPost st' pos kI ctors 0 types
   checkBoundRecsValid st' pos kI boundRecs
 
-/-- Certify that every submitted inductive type `ty.type` in `types` translates in predecessor `E`
-(`st`) to a well-formed closed type convertible in `E` to `Π P I_s, Sort L` (`kI`), and is
-inhabited by `.head (.ind pos s (FLevel.params nlevels))` in staged `st'` (`noIotaFrom = pos`). -/
-def checkIndTypesPost (st st' : RawState) (pos : Nat) (kI : KInductive) :
+/-- Certify that every submitted inductive type `ty.type` in `types` translates in the
+predecessor `st` (no self-type/constructor/recursor visibility!) to a closed type in `st`
+equal to the admitted inductive head `.head (.ind pos s (FLevel.params nlevels))` in `st'`. -/
+def checkIndTypesPost (st st' : RawState) (pos nlevels : Nat) :
     Nat → List Export.InductiveType → Except Failure Unit
   | _, List.nil => pure ()
   | s, ty :: rest => do
     if ty.isUnsafe then throw (.decline .unsafe)
-    unless ty.levelParams.length == kI.nlevels do throw (.reject .shape)
-    let some kIdxs := kI.indices[s]? | throw (.reject .shape)
+    unless ty.levelParams.length == nlevels do throw (.reject .shape)
     let kty ← translateExportExpr st ty.levelParams List.nil false none 0 ty.type
-    let expectedTy := kPiTele kI.params (kPiTele kIdxs (.sort kI.level))
-    unless checkKTypeEq st.fuel st.kE st.ka kI.nlevels kty expectedTy do
+    unless checkKClosedType st.fuel st.kE st.ka nlevels kty do
       throw (.reject .shape)
-    unless checkKTermTypeStore st'.fuel st'.kE st'.ka kI.nlevels
-        (.head (.ind pos s (FLevel.params kI.nlevels))) kty (Store.staged pos) do
+    unless checkKTermType st'.fuel st'.kE st'.ka nlevels
+        (.head (.ind pos s (FLevel.params nlevels))) kty do
       throw (.reject .shape)
-    checkIndTypesPost st st' pos kI (s + 1) rest
+    checkIndTypesPost st st' pos nlevels (s + 1) rest
 
 /-- Certify that every submitted constructor `ctor.type` in `ctors` translates in `stTypes`
 (predecessor + block inductive types only — no block constructors, recursors, or own projections!)
-to a closed type inhabited by the bound constructor term `ctor.name.{levelParams}` in staged `st'`
-(`noIotaFrom = pos`, disabling all new ι, K, projection, and structure-η reductions). -/
+to a closed type inhabited by the bound constructor term `ctor.name.{levelParams}` in `st'`. -/
 def checkIndCtorsPost (stTypes st' : RawState) (pos nlevels : Nat) :
     List Export.Constructor → Except Failure Unit
   | List.nil => pure ()
@@ -1771,7 +1488,7 @@ def checkIndCtorsPost (stTypes st' : RawState) (pos nlevels : Nat) :
     let kcty ← translateExportExpr stTypes ctor.levelParams List.nil false none 0 ctor.type
     let kcTerm ← translateExportExpr st' ctor.levelParams List.nil false none 0
       (.const ctor.name (ctor.levelParams.map .param))
-    unless checkKTermTypeStore st'.fuel st'.kE st'.ka nlevels kcTerm kcty (Store.staged pos) do
+    unless checkKTermType st'.fuel st'.kE st'.ka nlevels kcTerm kcty do
       throw (.reject .shape)
     checkIndCtorsPost stTypes st' pos nlevels rest
 
@@ -1925,7 +1642,7 @@ def checkIndRecsPost (stTypesCtors st' : RawState) (pos : Nat) (kI : KInductive)
       let krty ← translateExportExpr stTypesCtors recDecl.levelParams List.nil false none 0 recDecl.type
       let krTerm ← translateExportExpr st' recDecl.levelParams List.nil false none 0
         (.const recDecl.name (recDecl.levelParams.map .param))
-      unless checkKTermTypeStore st'.fuel st'.kE st'.ka expectedNl krTerm krty (Store.staged pos) do
+      unless checkKTermType st'.fuel st'.kE st'.ka expectedNl krTerm krty do
         throw (.reject .shape)
       let (fl, fls) : FLevel × Array FLevel :=
         if kI.largeElim then
@@ -2001,7 +1718,6 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
   | .«axiom» c isUnsafe =>
     if isUnsafe then throw (.decline .unsafe)
     checkNonQuotDeclName c.name
-    if exprHasRootName "_nested" c.type then throw (.reject .shape)
     checkLevelParamsUnique c.levelParams
     checkFreshNames st.table ([c.name])
     let kty ← translateExportExpr st c.levelParams List.nil false none 0 c.type
@@ -2012,8 +1728,6 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
   | .«def» c value safety hints =>
     if safety != .safe then throw (.decline .unsafe)
     checkNonQuotDeclName c.name
-    if exprHasRootName "_nested" c.type || exprHasRootName "_nested" value then
-      throw (.reject .shape)
     checkLevelParamsUnique c.levelParams
     checkFreshNames st.table ([c.name])
     let kty ← translateExportExpr st c.levelParams List.nil false none 0 c.type
@@ -2031,8 +1745,6 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
     pure (updateDefAccelMeta st' c.name pos)
   | .«theorem» c value =>
     checkNonQuotDeclName c.name
-    if exprHasRootName "_nested" c.type || exprHasRootName "_nested" value then
-      throw (.reject .shape)
     checkLevelParamsUnique c.levelParams
     checkFreshNames st.table ([c.name])
     let kty ← translateExportExpr st c.levelParams List.nil false none 0 c.type
@@ -2044,8 +1756,6 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
   | .«opaque» c value isUnsafe =>
     if isUnsafe then throw (.decline .unsafe)
     checkNonQuotDeclName c.name
-    if exprHasRootName "_nested" c.type || exprHasRootName "_nested" value then
-      throw (.reject .shape)
     checkLevelParamsUnique c.levelParams
     checkFreshNames st.table ([c.name])
     let kty ← translateExportExpr st c.levelParams List.nil false none 0 c.type
@@ -2056,7 +1766,6 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
     pure { st with kE := kE', table := st.table.insert c.name (.const pos c.levelParams.length) }
   | .quot c kind =>
     unless c.name == expectedQuotName kind do throw (.reject .shape)
-    if exprHasRootName "_nested" c.type then throw (.reject .shape)
     checkLevelParamsUnique c.levelParams
     let expectedNl := match kind with | .lift => 2 | _ => 1
     unless c.levelParams.length == expectedNl do throw (.reject .arity)
@@ -2097,15 +1806,9 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
         throw (.reject .shape)
       pure { st with table := st.table.insert c.name (.quot pos .ind) }
   | .«inductive» types ctors recs =>
-    let first ← checkStep1IndPre types ctors recs
-    let sortNames := types.map (·.name)
-    let kParams ← extractFirstParams st first
-    checkStep2CtorParams st first.levelParams first.numParams kParams ctors
-    checkStep3Uniformity sortNames first.levelParams first.numParams ctors
-    checkStep4CtorShapes sortNames first.levelParams first.numParams types ctors
-    let (kI, metaOrders, boundRecs) ← analyzeRawInductive st first kParams types ctors recs
-    checkStep1IndPost st.table types recs kI.auxSorts.size
+    let (kI, metaOrders, boundRecs) ← analyzeRawInductive st types ctors recs
     let pos := st.kE.size
+    checkFreshNames st.table (collectIndNames types boundRecs)
     let some kE' := checkDecl st.fuel st.kE (KDecl.inductive kI) st.ka
       | throw (.reject .shape)
     -- Neither `stTypes` nor `stTypesCtors` inserts `(pos, _)` into `ctorOrders`, so projections
@@ -2123,8 +1826,8 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
     let (table, ctorOrders, ctorNames) :=
       insertIndBindings st.table st.ctorOrders st.ctorNames pos types metaOrders boundRecs
     let stMid := { st with kE := kE', table, ctorOrders, ctorNames }
-    checkIndShapePost stMid pos kI first kParams types ctors recs boundRecs
-    checkIndTypesPost st stMid pos kI 0 types
+    checkIndShapePost stMid pos kI types ctors recs boundRecs
+    checkIndTypesPost st stMid pos kI.nlevels 0 types
     checkIndCtorsPost stTypes stMid pos kI.nlevels ctors
     let st' := updateIndAccelMetaList stMid pos 0 types
     let stTypesCtors : RawState := { stTypesCtors0 with ka := st'.ka }

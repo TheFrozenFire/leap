@@ -31,27 +31,21 @@ open Metalean.Checker.Acceleration (NatOpEq BoolOpEq Rule)
 
 /-! ### Part 1: Closed Type / Term / Schema Checks in the Value Kernel -/
 
-/-- Check that `t` is a well-formed closed type at universe arity `ℓ`, starting from `st0`. -/
-def checkKClosedTypeStore (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat)
-    (t : KExpr) (st0 : Store) : Bool :=
+/-- Check that `t` is a well-formed closed type at universe arity `ℓ`. -/
+def checkKClosedType (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat) (t : KExpr) : Bool :=
   let ρ := VEnv.mk (FLevel.params ℓ) List.nil
-  match inferM kE ka ℓ fuel VCtx.empty t ρ st0 with
+  match inferM kE ka ℓ fuel VCtx.empty t ρ Store.empty with
   | none => false
   | some (tyV, st1) =>
     match whnfM kE ka ℓ fuel true VCtx.empty tyV st1 with
     | some (.sort _, _) => true
     | _ => false
 
-/-- Check that `t` is a well-formed closed type at universe arity `ℓ`. -/
-def checkKClosedType (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat) (t : KExpr) : Bool :=
-  checkKClosedTypeStore fuel kE ka ℓ t Store.empty
-
-/-- Check that closed term `e` has type convertible to closed type `expectedTy` at arity `ℓ`,
-starting from `st0`. -/
-def checkKTermTypeStore (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat)
-    (e expectedTy : KExpr) (st0 : Store) : Bool :=
+/-- Check that closed term `e` has type convertible to closed type `expectedTy` at arity `ℓ`. -/
+def checkKTermType (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat)
+    (e expectedTy : KExpr) : Bool :=
   let ρ := VEnv.mk (FLevel.params ℓ) List.nil
-  match inferM kE ka ℓ fuel VCtx.empty expectedTy ρ st0 with
+  match inferM kE ka ℓ fuel VCtx.empty expectedTy ρ Store.empty with
   | none => false
   | some (expSortV, st1) =>
     match whnfM kE ka ℓ fuel true VCtx.empty expSortV st1 with
@@ -64,17 +58,10 @@ def checkKTermTypeStore (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat)
         | some (tyV, st4) => (convM kE ka ℓ fuel VCtx.empty tyV expV st4).1
     | _ => false
 
-/-- Check that closed term `e` has type convertible to closed type `expectedTy` at arity `ℓ`. -/
-def checkKTermType (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat)
-    (e expectedTy : KExpr) : Bool :=
-  checkKTermTypeStore fuel kE ka ℓ e expectedTy Store.empty
-
-/-- Check that two closed types `t₁` and `t₂` are well-formed and definitionally equal at arity `ℓ`,
-starting from `st0`. -/
-def checkKTypeEqStore (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat)
-    (t₁ t₂ : KExpr) (st0 : Store) : Bool :=
+/-- Check that two closed types `t₁` and `t₂` are well-formed and definitionally equal at arity `ℓ`. -/
+def checkKTypeEq (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat) (t₁ t₂ : KExpr) : Bool :=
   let ρ := VEnv.mk (FLevel.params ℓ) List.nil
-  match inferM kE ka ℓ fuel VCtx.empty t₁ ρ st0 with
+  match inferM kE ka ℓ fuel VCtx.empty t₁ ρ Store.empty with
   | none => false
   | some (s1V, st1) =>
     match whnfM kE ka ℓ fuel true VCtx.empty s1V st1 with
@@ -92,10 +79,6 @@ def checkKTypeEqStore (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat)
             | some (v2, st6) => (convM kE ka ℓ fuel VCtx.empty v1 v2 st6).1
         | _ => false
     | _ => false
-
-/-- Check that two closed types `t₁` and `t₂` are well-formed and definitionally equal at arity `ℓ`. -/
-def checkKTypeEq (fuel : Nat) (kE : KEnv) (ka : KAccel) (ℓ : Nat) (t₁ t₂ : KExpr) : Bool :=
-  checkKTypeEqStore fuel kE ka ℓ t₁ t₂ Store.empty
 
 /-- Check that two closed terms `e₁` and `e₂` are well-typed at universe arity `ℓ` with
 convertible types and convertible values, threading a shared `Store`. -/
@@ -196,13 +179,13 @@ private theorem inferM_closed_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
   rw [expr_instL_param_subst_id'] at hty
   exact ⟨hs', e', T, hde', hTrep, hty⟩
 
-theorem checkKClosedTypeStore_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
-    {t : KExpr} {st0 : Store} (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
-    (hs0 : StoreInv E ℓ st0) (h : checkKClosedTypeStore fuel kE ka ℓ t st0 = true) :
+theorem checkKClosedType_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
+    {t : KExpr} (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
+    (h : checkKClosedType fuel kE ka ℓ t = true) :
     ∃ (t' : Expr ζ ℓ 0) (u : Level ℓ),
       KExpr.Denotes E ℓ 0 t t' ∧ E[.nil] ⊢ t' : .sort u := by
-  unfold checkKClosedTypeStore at h; dsimp +zetaHave only at h
-  cases hinf : inferM kE ka ℓ fuel VCtx.empty t (VEnv.mk (FLevel.params ℓ) List.nil) st0 with
+  unfold checkKClosedType at h; dsimp +zetaHave only at h
+  cases hinf : inferM kE ka ℓ fuel VCtx.empty t (VEnv.mk (FLevel.params ℓ) List.nil) Store.empty with
   | none => rw [hinf] at h; cases h
   | some p1 =>
     rcases p1 with ⟨tyV, st1⟩
@@ -215,7 +198,7 @@ theorem checkKClosedTypeStore_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
       cases w with
       | sort fl =>
         obtain ⟨hs1, t', T', hdt', htyRep, ht'Ty⟩ :=
-          inferM_closed_sound hE hkE hka hs0 hinf
+          inferM_closed_sound hE hkE hka (StoreInv.empty E ℓ) hinf
         obtain ⟨u, hTu⟩ := ht'Ty.regular
         obtain ⟨_, rW, hrWRep, hdefW⟩ :=
           whnfM_sound hE hkE hka hs1 .nil vctxRep_empty_nil htyRep ⟨.sort u, hTu⟩ hw
@@ -224,21 +207,14 @@ theorem checkKClosedTypeStore_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
         exact ⟨t', _, hdt', Defeq.defeqDF hEq ht'Ty⟩
       | _ => cases h
 
-theorem checkKClosedType_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
-    {t : KExpr} (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
-    (h : checkKClosedType fuel kE ka ℓ t = true) :
-    ∃ (t' : Expr ζ ℓ 0) (u : Level ℓ),
-      KExpr.Denotes E ℓ 0 t t' ∧ E[.nil] ⊢ t' : .sort u :=
-  checkKClosedTypeStore_sound hE hkE hka (StoreInv.empty E ℓ) h
-
-theorem checkKTermTypeStore_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
-    {e expectedTy : KExpr} {st0 : Store} (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
-    (hs0 : StoreInv E ℓ st0) (h : checkKTermTypeStore fuel kE ka ℓ e expectedTy st0 = true) :
+theorem checkKTermType_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
+    {e expectedTy : KExpr} (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
+    (h : checkKTermType fuel kE ka ℓ e expectedTy = true) :
     ∃ (e' ty' : Expr ζ ℓ 0) (u : Level ℓ),
       KExpr.Denotes E ℓ 0 e e' ∧ KExpr.Denotes E ℓ 0 expectedTy ty' ∧
       E[.nil] ⊢ ty' : .sort u ∧ E[.nil] ⊢ e' : ty' := by
-  unfold checkKTermTypeStore at h; dsimp +zetaHave only at h
-  cases hinf1 : inferM kE ka ℓ fuel VCtx.empty expectedTy (VEnv.mk (FLevel.params ℓ) List.nil) st0 with
+  unfold checkKTermType at h; dsimp +zetaHave only at h
+  cases hinf1 : inferM kE ka ℓ fuel VCtx.empty expectedTy (VEnv.mk (FLevel.params ℓ) List.nil) Store.empty with
   | none => rw [hinf1] at h; cases h
   | some p1 =>
     rcases p1 with ⟨expSortV, st1⟩; rw [hinf1] at h; dsimp only at h
@@ -258,7 +234,7 @@ theorem checkKTermTypeStore_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env
           | some p4 =>
             rcases p4 with ⟨tyV, st4⟩; rw [hinf2] at h; dsimp only at h
             obtain ⟨hs1, ty', Tty, hdty', hexpSortRep, hty'Ty⟩ :=
-              inferM_closed_sound hE hkE hka hs0 hinf1
+              inferM_closed_sound hE hkE hka (StoreInv.empty E ℓ) hinf1
             obtain ⟨u₀, hTtyU⟩ := hty'Ty.regular
             obtain ⟨hs2, rW, hrWRep, hdefW⟩ :=
               whnfM_sound hE hkE hka hs1 .nil vctxRep_empty_nil hexpSortRep ⟨.sort u₀, hTtyU⟩ hw1
@@ -279,22 +255,14 @@ theorem checkKTermTypeStore_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env
             exact ⟨e', ty', _, hde', hdty', htySort, hTeEq.conv he'Ty⟩
       | _ => cases h
 
-theorem checkKTermType_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
-    {e expectedTy : KExpr} (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
-    (h : checkKTermType fuel kE ka ℓ e expectedTy = true) :
-    ∃ (e' ty' : Expr ζ ℓ 0) (u : Level ℓ),
-      KExpr.Denotes E ℓ 0 e e' ∧ KExpr.Denotes E ℓ 0 expectedTy ty' ∧
-      E[.nil] ⊢ ty' : .sort u ∧ E[.nil] ⊢ e' : ty' :=
-  checkKTermTypeStore_sound hE hkE hka (StoreInv.empty E ℓ) h
-
-theorem checkKTypeEqStore_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
-    {t₁ t₂ : KExpr} {st0 : Store} (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
-    (hs0 : StoreInv E ℓ st0) (h : checkKTypeEqStore fuel kE ka ℓ t₁ t₂ st0 = true) :
+theorem checkKTypeEq_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
+    {t₁ t₂ : KExpr} (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
+    (h : checkKTypeEq fuel kE ka ℓ t₁ t₂ = true) :
     ∃ (t₁' t₂' : Expr ζ ℓ 0),
       KExpr.Denotes E ℓ 0 t₁ t₁' ∧ KExpr.Denotes E ℓ 0 t₂ t₂' ∧
       E[.nil] ⊢ t₁' ≡ t₂' typ := by
-  unfold checkKTypeEqStore at h; dsimp +zetaHave only at h
-  cases hinf1 : inferM kE ka ℓ fuel VCtx.empty t₁ (VEnv.mk (FLevel.params ℓ) List.nil) st0 with
+  unfold checkKTypeEq at h; dsimp +zetaHave only at h
+  cases hinf1 : inferM kE ka ℓ fuel VCtx.empty t₁ (VEnv.mk (FLevel.params ℓ) List.nil) Store.empty with
   | none => rw [hinf1] at h; cases h
   | some p1 =>
     rcases p1 with ⟨s1V, st1⟩; rw [hinf1] at h; dsimp only at h
@@ -325,7 +293,7 @@ theorem checkKTypeEqStore_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env �
                 | some p6 =>
                   rcases p6 with ⟨v2, st6⟩; rw [hev2] at h; dsimp only at h
                   obtain ⟨hs1, t₁', Ts1, hdt₁, hs1Rep, ht₁Ty⟩ :=
-                    inferM_closed_sound hE hkE hka hs0 hinf1
+                    inferM_closed_sound hE hkE hka (StoreInv.empty E ℓ) hinf1
                   obtain ⟨u1, hTs1U⟩ := ht₁Ty.regular
                   obtain ⟨hs2, rW1, hrW1Rep, hdefW1⟩ :=
                     whnfM_sound hE hkE hka hs1 .nil vctxRep_empty_nil hs1Rep ⟨.sort u1, hTs1U⟩ hw1
@@ -353,14 +321,6 @@ theorem checkKTypeEqStore_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env �
                     (TypeEq.ofDefEq h1Eq).trans ((TypeEq.ofDefEq hconv).trans (.ofDefEq h2Eq.symm))⟩
             | _ => cases h
       | _ => cases h
-
-theorem checkKTypeEq_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
-    {t₁ t₂ : KExpr} (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E)
-    (h : checkKTypeEq fuel kE ka ℓ t₁ t₂ = true) :
-    ∃ (t₁' t₂' : Expr ζ ℓ 0),
-      KExpr.Denotes E ℓ 0 t₁ t₁' ∧ KExpr.Denotes E ℓ 0 t₂ t₂' ∧
-      E[.nil] ⊢ t₁' ≡ t₂' typ :=
-  checkKTypeEqStore_sound hE hkE hka (StoreInv.empty E ℓ) h
 
 theorem checkKTermEqStore_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     {e₁ e₂ : KExpr} {st st' : Store}
