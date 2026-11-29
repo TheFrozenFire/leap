@@ -1794,10 +1794,16 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         sync.expr_indices.next = sync.expr_indices.next.max(counter);
         sync.level_indices.next = sync.level_indices.next.max(lcounter);
     }
-    // Every context Lean code synchronizes extends a version: a native frame's base, or a task's (`switch_task`).
-    let Some(top) = rt.host.sync.versions.len().checked_sub(1) else {
-        return trap("Lean code synchronized a metavariable context outside any native frame or task");
-    };
+    // Every context Lean code synchronizes extends a version: a native frame's base, or a task's (`switch_task`). A
+    // program's own Lean code (its `main` running MetaM, as stock's metadata exporter does) runs outside every native
+    // frame: its contexts, made from nothing, extend a base recorded for it as a frame's is.
+    if rt.host.sync.versions.is_empty() {
+        if !super::running_program() {
+            return trap("Lean code synchronized a metavariable context outside any native frame or task");
+        }
+        drop(record_base(rt)?);
+    }
+    let top = rt.host.sync.versions.len() - 1;
     if rt.host.sync.versions[top].raw() == m {
         return Ok(());
     }

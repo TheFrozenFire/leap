@@ -1,8 +1,7 @@
 //! Simultaneous memory of a build and its descendants, in bytes: each process's resident anonymous memory, read at
 //! every sample, and from `smaps_rollup` its share of file-backed and shared memory and its private dirty memory, a walk of
 //! its page tables that slows the process it reads and costs more the more memory it maps. So a sample walks a process
-//! only where the figures need it ([`Walks`]): at a module's boundaries, when the tree's memory may be reaching a new
-//! peak, and when a module's process has grown since its last walk; and no process's sooner than [`FILE_PSS_INTERVAL`]
+//! only where the figures need it ([`walks`]): when the tree's memory may be reaching a new peak, and when a module's process has grown since its last walk; and no process's sooner than [`FILE_PSS_INTERVAL`]
 //! after its last walk, or [`FILE_PSS_COST`] times as long as that walk took. A
 //! forked process is charged in full the anonymous pages it still shares with the process it was forked from, so the
 //! tree's total counts a shared page once per process that has it. The build's memory counting each page once is its
@@ -11,10 +10,10 @@
 //! A module's memory is its process's private dirty memory (`Private_Dirty`): the anonymous pages it wrote, fresh or
 //! copied from the zygote, which neither the pages a lane shares with the zygote and its siblings nor how many of them
 //! still share each page changes. (A lane's private clean pages are file pages no sibling has mapped yet, which depend
-//! on what the siblings read.) A module's end reads it exactly; between walks it is the last walk's private dirty
-//! memory and the anonymous memory resident since, which is the process's own. A lane's process starts from none at its
-//! fork, so its module's start is an estimate: the anonymous memory resident since the fork, without the pages it
-//! copied from the zygote.
+//! on what the siblings read.) It is the last walk's private dirty memory and the anonymous memory resident since,
+//! which is the process's own: so it leaves out the pages the process copied from the zygote since that walk, which
+//! replace resident ones. A lane's process starts from none at its fork. A module's boundaries walk no process: a walk
+//! of a lane's process takes tens of milliseconds of its time.
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -74,14 +73,6 @@ struct Process {
     shared_vm_with: Option<u32>,
 }
 
-/// How a sample reads the processes' `smaps_rollup`: at a module's end every process's walked again. Otherwise a
-/// module's sampler (`module`), which needs each process's private memory, walks a process it never walked and one
-/// whose anonymous memory has grown by [`WALK_GROWTH`] (or a quarter of its private memory) since its last walk; a
-/// tree's sampler, which needs only each process's share of file-backed memory, walks a process every
-/// [`TREE_WALK_INTERVAL`], and estimates one it never walked by its resident file-backed memory. Neither walks a
-/// process sooner than its interval allows.
-#[derive(Clone, Copy)]
-enum Walks { Exact, Periodic { module: bool } }
 
 /// What a sample reads of a process without walking its page tables: its resident anonymous and file-backed (with
 /// shared) memory, the latter bounding its share of file-backed and shared memory from above.
@@ -125,9 +116,12 @@ fn kib(text: &str, key: &str) -> Option<u64> {
     text.lines().find_map(|l| l.strip_prefix(key)?.split_whitespace().next()?.parse::<u64>().ok()).map(|kib| kib * 1024)
 }
 
-/// Whether the sample walks process `c`'s `smaps_rollup`.
-fn walks(file_pss: &FilePss, c: &Cheap, how: Walks) -> bool {
-    let Walks::Periodic { module } = how else { return true };
+/// Whether the sample walks process `c`'s `smaps_rollup`. A module's sampler (`module`), which needs each process's
+/// private memory, walks a process it never walked and one whose anonymous memory has grown by [`WALK_GROWTH`] (or a
+/// quarter of its private memory) since its last walk; a tree's sampler, which needs only each process's share of
+/// file-backed memory, walks a process every [`TREE_WALK_INTERVAL`], and estimates one it never walked by its resident
+/// file-backed memory. Neither walks a process sooner than its interval allows.
+fn walks(file_pss: &FilePss, c: &Cheap, module: bool) -> bool {
     match file_pss.last.get(&c.row.pid) {
         None => module,
         Some(&(r, at, interval)) => at.elapsed() >= interval
@@ -168,7 +162,7 @@ fn process(mut c: Cheap, file_pss: &mut FilePss, walk: bool) -> io::Result<Proce
     Ok(c.row)
 }
 
-fn capture(root: u32, file_pss: &mut FilePss, exact: bool, module: bool) -> (Memory, TreePss, Vec<Process>) {
+fn capture(root: u32, file_pss: &mut FilePss, module: bool) -> (Memory, TreePss, Vec<Process>) {
     let mut seen = BTreeSet::from([root]);
     let mut todo = vec![(root, None)];
     let mut processes = Vec::new();
@@ -192,9 +186,8 @@ fn capture(root: u32, file_pss: &mut FilePss, exact: bool, module: bool) -> (Mem
         }
     }
     file_pss.last.retain(|pid, _| seen.contains(pid));
-    let how = if exact { Walks::Exact } else { Walks::Periodic { module } };
     for c in read {
-        let (pid, walk) = (c.row.pid, walks(file_pss, &c, how));
+        let (pid, walk) = (c.row.pid, walks(file_pss, &c, module));
         match process(c, file_pss, walk) {
             Ok(row) => processes.push(row),
             Err(e) => processes.extend(failed(pid, e)),
@@ -216,12 +209,9 @@ struct Peaks {
     peak_module: Option<String>,
     peak_sample: u64,
     peak_pid: u32,
-    /// The `smaps_rollup` walks the samplers writing this summary made, those at modules' ends, and the seconds
-    /// they all took.
+    /// The `smaps_rollup` walks the samplers writing this summary made, and the seconds they took.
     #[serde(default)]
     smaps_walks: u64,
-    #[serde(default)]
-    smaps_boundary_walks: u64,
     #[serde(default)]
     smaps_walk_seconds: f64,
 }
@@ -265,12 +255,11 @@ impl Recorder {
         recorder
     }
 
-    /// A sample of `pid`'s tree, each process's `smaps_rollup` walked again when `exact`.
-    pub(super) fn sample(&mut self, pid: u32, exact: bool) -> Memory {
+    /// A sample of `pid`'s tree.
+    pub(super) fn sample(&mut self, pid: u32) -> Memory {
         let walks = (self.file_pss.walks, self.file_pss.walk_time);
-        let (memory, tree, processes) = capture(pid, &mut self.file_pss, exact, self.module.is_some());
+        let (memory, tree, processes) = capture(pid, &mut self.file_pss, self.module.is_some());
         self.peaks.smaps_walks += self.file_pss.walks - walks.0;
-        if exact { self.peaks.smaps_boundary_walks += self.file_pss.walks - walks.0; }
         self.peaks.smaps_walk_seconds += (self.file_pss.walk_time - walks.1).as_secs_f64();
         self.sequence += 1;
         let sample = self.sequence;
@@ -332,7 +321,7 @@ impl Tracker {
     }
 
     fn spawn(mut recorder: Recorder) -> Self {
-        recorder.sample(std::process::id(), false);
+        recorder.sample(std::process::id());
         let state = Arc::new((Mutex::new(Sampling { recorder, stopping: false }), Condvar::new()));
         let worker = state.clone();
         let thread = std::thread::Builder::new().name("build-memory".into()).spawn(move || {
@@ -340,7 +329,7 @@ impl Tracker {
             let mut s = lock.lock().expect("memory sampler");
             while !s.stopping {
                 s = wake.wait_timeout(s, SAMPLE_INTERVAL).expect("memory sampler wait").0;
-                s.recorder.sample(std::process::id(), false);
+                s.recorder.sample(std::process::id());
             }
             s.recorder.save(None);
         }).expect("start memory sampler");
@@ -348,19 +337,18 @@ impl Tracker {
     }
 
     /// The module's memory as it begins: a module's sample, which walks only a process never walked or grown since its
-    /// last walk; otherwise the last walk's (a lane's fork, or the previous module's end) and the anonymous memory
-    /// resident since.
+    /// last walk; otherwise the last walk's (or a lane's fork) and the anonymous memory resident since.
     pub fn begin_module(&self, module: &str) -> Memory {
         let mut s = self.state.0.lock().expect("memory sampler");
         s.recorder.module = Some(module.into());
         s.recorder.module_peak = None;
-        s.recorder.sample(std::process::id(), false)
+        s.recorder.sample(std::process::id())
     }
 
-    /// The module's memory as it ends, read exactly, and its peak.
+    /// The module's memory as it ends, a module's sample as at its beginning, and its peak.
     pub fn end_module(&self) -> (Memory, Option<u64>) {
         let mut s = self.state.0.lock().expect("memory sampler");
-        let memory = s.recorder.sample(std::process::id(), true);
+        let memory = s.recorder.sample(std::process::id());
         (memory, s.recorder.module_peak)
     }
 }
@@ -384,7 +372,7 @@ pub(crate) fn measure_command(out: &Path, args: &[String]) -> io::Result<i32> {
     let mut recorder = Recorder::new(out, false);
     let mut child = Command::new(&args[0]).args(&args[1..]).spawn()?;
     loop {
-        recorder.sample(child.id(), false);
+        recorder.sample(child.id());
         if let Some(status) = child.try_wait()? {
             recorder.save(Some((args, status)));
             return Ok(code(status));
@@ -411,9 +399,8 @@ mod tests {
     #[test]
     fn periodic_samples_walk_a_module_after_growth_and_a_tree_now_and_then() {
         let c = |anon: u64| Cheap { row: Process { pid: 7, name: String::new(), pss: None, private: None, shared_vm_with: None }, anon, file_rss: 0 };
-        let (module, tree) = (Walks::Periodic { module: true }, Walks::Periodic { module: false });
+        let (module, tree) = (true, false);
         let mut file_pss = FilePss::default();
-        assert!(walks(&file_pss, &c(0), Walks::Exact));
         assert!(walks(&file_pss, &c(0), module));
         assert!(!walks(&file_pss, &c(0), tree));
         let rollup = Rollup { file_pss: 0, private: 400 << 20, anon: 1 << 30 };

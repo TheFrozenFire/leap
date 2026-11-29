@@ -5,7 +5,7 @@ import unittest
 from pathlib import Path
 
 from performance import (Change, build_span, comparable_projects, compare, full_changes, full_projects, project_changes,
-                         regression, stock_costs)
+                         regression, stock_cost_trailers, stock_costs)
 
 
 def measurements(total, peak):
@@ -165,3 +165,7 @@ class PerformanceTest(unittest.TestCase):
             # A trailer other than Stock-Cost is no cost.
             git('commit', '--allow-empty', '-qm', 'Build in lanes\n\nMemory-Trade: comppoly 2000 lanes by default')
             self.assertEqual(stock_costs(repo, base, 'HEAD'), {'memory aeneas M': (100, 'stock checks the new declaration')})
+            # A malformed one credits nothing, and the comparison goes on.
+            git('commit', '--allow-empty', '-qm', 'Retain\n\nStock-Cost: On M, retaining them adds 1.86 G instructions')
+            self.assertEqual(stock_costs(repo, base, 'HEAD'), {'memory aeneas M': (100, 'stock checks the new declaration')})
+            self.assertEqual([f for _, _, f in stock_cost_trailers(repo, base, 'HEAD')].count(None), 1)
