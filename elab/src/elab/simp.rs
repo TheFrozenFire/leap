@@ -2968,7 +2968,9 @@ impl<C: Core> Elab<C> {
             };
             let rhs = me.m.instantiate_mvars(rhs0);
             let e_i = me.m.instantiate_mvars(e);
-            if e_i == rhs {
+            // Lean's `==` (`Expr.eqv`): declarations for the same Lean free variable are equal, as the assignment is
+            // read in the metavariable's context and `e` in the one that made it.
+            if me.m.st_ref().expr_eqv(e_i, rhs) {
                 return Ok(None);
             }
             if perm && !me.ac_lt(rhs, e)? {
