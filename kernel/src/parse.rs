@@ -1392,18 +1392,13 @@ impl Input {
                     }
                 }
                 Node::Const(_, us) => {
-                    for &l in us.as_slice() {
-                        let lm = self.level_masks[l as usize];
-                        if lm & (1u64 << 63) != 0 {
-                            overflow = true;
-                            break;
-                        }
-                        if lm & !decl_mask != 0 {
-                            ok = false;
-                            break;
-                        }
+                    let (levels_ok, levels_overflow) = check_level_masks(us.as_slice(), &self.level_masks, decl_mask);
+                    if levels_overflow {
+                        overflow = true;
+                        break;
                     }
-                    if !ok || overflow {
+                    if !levels_ok {
+                        ok = false;
                         break;
                     }
                 }
@@ -1627,39 +1622,7 @@ impl Input {
         let mut todo = std::mem::take(&mut self.dep_todo);
         todo.clear();
         todo.push(e);
-        let result = (|| -> Result<()> {
-            while let Some(e) = todo.pop() {
-                let transactional = self.transaction.is_some();
-                let mut visit = |e: Expr| {
-                    if !std::mem::replace(&mut self.dependencies[e as usize], true) {
-                        if transactional { self.dependency_undo.push(e as usize); }
-                        todo.push(e);
-                    }
-                };
-                match self.t.nodes[e as usize] {
-                    Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
-                        visit(a);
-                        visit(b);
-                    }
-                    Node::Let(a, b, c) => {
-                        visit(a);
-                        visit(b);
-                        visit(c);
-                    }
-                    Node::Proj(n, _, a) => {
-                        visit(a);
-                        self.get_dependency(n)?;
-                    }
-                    Node::Const(n, _) => {
-                        self.get_dependency(n)?;
-                    }
-                    Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                    Node::Str(_) => self.string_literal_support()?,
-                    _ => {}
-                }
-            }
-            Ok(())
-        })();
+        let result = self.check_dependencies_loop(&mut todo);
         self.dep_todo = todo;
         result
     }
@@ -1685,112 +1648,160 @@ impl Input {
         let mut todo = std::mem::take(&mut self.dep_todo);
         todo.clear();
         todo.push(root);
-        let result = (|| -> Result<()> {
-            while let Some(e) = todo.pop() {
-                let idx = e as usize;
-                let prev = self.dep_graph.owner[idx];
-                if !is_job {
-                    if prev != u32::MAX {
-                        continue;
+        let result = self.check_dependencies_for_loop(&mut todo, owner_id, is_job);
+        self.dep_todo = todo;
+        result
+    }
+    /// `check_dependencies` on its worklist `todo`.
+    fn check_dependencies_loop(&mut self, todo: &mut Vec<Expr>) -> Result<()> {
+        while let Some(e) = todo.pop() {
+            let transactional = self.transaction.is_some();
+            match self.t.nodes[e as usize] {
+                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+                    if !std::mem::replace(&mut self.dependencies[a as usize], true) {
+                        if transactional { self.dependency_undo.push(a as usize); }
+                        todo.push(a);
                     }
-                    match self.t.nodes[idx] {
-                        Node::Const(n, _) => {
-                            self.get_dependency(n)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        Node::Proj(n, _, a) => {
-                            self.get_dependency(n)?;
-                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                            todo.push(a);
-                        }
-                        Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                            todo.push(a);
-                            todo.push(b);
-                        }
-                        Node::Let(a, b, c) => {
-                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                            todo.push(a);
-                            todo.push(b);
-                            todo.push(c);
-                        }
-                        Node::Nat(_) => {
-                            self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        Node::Str(_) => {
-                            self.string_literal_support()?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        _ => {}
+                    if !std::mem::replace(&mut self.dependencies[b as usize], true) {
+                        if transactional { self.dependency_undo.push(b as usize); }
+                        todo.push(b);
                     }
-                    continue;
                 }
-                if prev == owner_id {
+                Node::Let(a, b, c) => {
+                    if !std::mem::replace(&mut self.dependencies[a as usize], true) {
+                        if transactional { self.dependency_undo.push(a as usize); }
+                        todo.push(a);
+                    }
+                    if !std::mem::replace(&mut self.dependencies[b as usize], true) {
+                        if transactional { self.dependency_undo.push(b as usize); }
+                        todo.push(b);
+                    }
+                    if !std::mem::replace(&mut self.dependencies[c as usize], true) {
+                        if transactional { self.dependency_undo.push(c as usize); }
+                        todo.push(c);
+                    }
+                }
+                Node::Proj(n, _, a) => {
+                    if !std::mem::replace(&mut self.dependencies[a as usize], true) {
+                        if transactional { self.dependency_undo.push(a as usize); }
+                        todo.push(a);
+                    }
+                    self.get_dependency(n)?;
+                }
+                Node::Const(n, _) => {
+                    self.get_dependency(n)?;
+                }
+                Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                Node::Str(_) => self.string_literal_support()?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    /// `check_dependencies_for` on its worklist `todo`.
+    fn check_dependencies_for_loop(&mut self, todo: &mut Vec<Expr>, owner_id: u32, is_job: bool) -> Result<()> {
+        while let Some(e) = todo.pop() {
+            let idx = e as usize;
+            let prev = self.dep_graph.owner[idx];
+            if !is_job {
+                if prev != u32::MAX {
                     continue;
                 }
                 match self.t.nodes[idx] {
                     Node::Const(n, _) => {
-                        if prev == u32::MAX {
-                            self.get_dependency(n)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
-                            self.dep_graph.record_edge(dep, owner_id);
-                        }
+                        self.get_dependency(n)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
                     }
                     Node::Proj(n, _, a) => {
-                        if prev < CHECKED_UNOWNED {
-                            self.dep_graph.record_edge(prev, owner_id);
-                            continue;
-                        }
-                        if prev == u32::MAX {
-                            self.get_dependency(n)?;
-                        }
-                        self.dep_graph.owner[idx] = owner_id;
-                        if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
-                            self.dep_graph.record_edge(dep, owner_id);
-                        }
+                        self.get_dependency(n)?;
+                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                         todo.push(a);
                     }
                     Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                        if prev < CHECKED_UNOWNED {
-                            self.dep_graph.record_edge(prev, owner_id);
-                            continue;
-                        }
-                        self.dep_graph.owner[idx] = owner_id;
+                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                         todo.push(a);
                         todo.push(b);
                     }
                     Node::Let(a, b, c) => {
-                        if prev < CHECKED_UNOWNED {
-                            self.dep_graph.record_edge(prev, owner_id);
-                            continue;
-                        }
-                        self.dep_graph.owner[idx] = owner_id;
+                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                         todo.push(a);
                         todo.push(b);
                         todo.push(c);
                     }
                     Node::Nat(_) => {
-                        if prev == u32::MAX {
-                            self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
+                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
                     }
                     Node::Str(_) => {
-                        if prev == u32::MAX {
-                            self.string_literal_support()?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
+                        self.string_literal_support()?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
                     }
                     _ => {}
                 }
+                continue;
             }
-            Ok(())
-        })();
-        self.dep_todo = todo;
-        result
+            if prev == owner_id {
+                continue;
+            }
+            match self.t.nodes[idx] {
+                Node::Const(n, _) => {
+                    if prev == u32::MAX {
+                        self.get_dependency(n)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                    }
+                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
+                        self.dep_graph.record_edge(dep, owner_id);
+                    }
+                }
+                Node::Proj(n, _, a) => {
+                    if prev < CHECKED_UNOWNED {
+                        self.dep_graph.record_edge(prev, owner_id);
+                        continue;
+                    }
+                    if prev == u32::MAX {
+                        self.get_dependency(n)?;
+                    }
+                    self.dep_graph.owner[idx] = owner_id;
+                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
+                        self.dep_graph.record_edge(dep, owner_id);
+                    }
+                    todo.push(a);
+                }
+                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                    if prev < CHECKED_UNOWNED {
+                        self.dep_graph.record_edge(prev, owner_id);
+                        continue;
+                    }
+                    self.dep_graph.owner[idx] = owner_id;
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Node::Let(a, b, c) => {
+                    if prev < CHECKED_UNOWNED {
+                        self.dep_graph.record_edge(prev, owner_id);
+                        continue;
+                    }
+                    self.dep_graph.owner[idx] = owner_id;
+                    todo.push(a);
+                    todo.push(b);
+                    todo.push(c);
+                }
+                Node::Nat(_) => {
+                    if prev == u32::MAX {
+                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                    }
+                }
+                Node::Str(_) => {
+                    if prev == u32::MAX {
+                        self.string_literal_support()?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
     fn mark_dependency(&mut self, e: Expr) -> bool {
         let old = std::mem::replace(&mut self.dependencies[e as usize], true);
@@ -2133,6 +2144,23 @@ struct PendingBatch {
     store_budget: usize,
 }
 
+/// Whether the universe levels `us` use only the parameters in `decl_mask`, and whether one of their masks overflowed
+/// (then the first is `true`): the outcome of the first level that decides.
+fn check_level_masks(us: &[Level], level_masks: &[u64], decl_mask: u64) -> (bool, bool) {
+    let mut i = 0;
+    while i < us.len() {
+        let lm = level_masks[us[i] as usize];
+        if lm & (1u64 << 63) != 0 {
+            return (true, true);
+        }
+        if lm & !decl_mask != 0 {
+            return (false, false);
+        }
+        i += 1;
+    }
+    (true, false)
+}
+
 /// Schedule `jobs` in LIFO topological dependency order so each declaration
 /// immediately follows the definitions and shared subterms it depends on.
 /// Every edge goes from an earlier job index `j < i` to `i`, so the graph is
@@ -2165,10 +2193,7 @@ fn reorder_jobs(jobs: &[Job], t: &Terms, name_count: usize) -> Vec<usize> {
             if prev == iu {
                 continue;
             }
-            let node = match contiguous.get(idx) {
-                Some(n) => n,
-                None => &t.nodes[idx],
-            };
+            let node = if idx < contiguous.len() { &contiguous[idx] } else { &t.nodes[idx] };
             match node {
                 Node::Const(name, _) => {
                     owner[idx] = iu;
