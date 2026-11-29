@@ -1110,10 +1110,15 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         if Frontend::is_eoi(&cx.ps, &stx) {
             e.enter_top_level_command(&stx, &fe.file.src);
             let eoi = stx.to_syntax();
-            if let Err(x) = e.elab_eoi(&eoi).and_then(|()| e.lean_meta_frontend_linters(&eoi)) {
+            let meta0 = meta_instructions();
+            let workers0 = (crate::instr::background(), crate::instr::tools());
+            let i0 = crate::instr::raw();
+            let elaborated = e.elab_eoi(&eoi).and_then(|()| e.lean_meta_frontend_linters(&eoi));
+            let errors = if elaborated.is_ok() { e.command_logged_errors() } else { Vec::new() };
+            stages.elaborated(i0, meta0, workers0);
+            if let Err(x) = elaborated {
                 return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: None, kind: None, reason: message(e, x) });
             }
-            let errors = e.command_logged_errors();
             if first_error.is_none() && !errors.is_empty() {
                 first_error = Some(Status::Failed { stage: "elaborate", command: Some(k), line: None, kind: None, reason: errors.join("\n") });
             }
@@ -1169,14 +1174,22 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 }
             }
             let last_handler = todo.is_empty() && e.effects.commands.is_empty();
+            // The command's linters and the snapshot tasks its messages wait for (a theorem's proof elaborated
+            // asynchronously) are its elaboration's, as Lean's `elabCommandTopLevel` runs them.
+            let mut errors = Vec::new();
             if last_handler {
+                let meta0 = meta_instructions();
+                let workers0 = (crate::instr::background(), crate::instr::tools());
+                let i0 = crate::instr::raw();
                 e.complete_command_info(0, &top_ref);
-                if let Err(x) = e.lean_meta_frontend_linters(&top_ref) {
+                let linted = e.lean_meta_frontend_linters(&top_ref);
+                if linted.is_ok() { errors = e.command_logged_errors(); }
+                stages.elaborated(i0, meta0, workers0);
+                if let Err(x) = linted {
                     let reason = message(e, x);
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
                 }
             }
-            let errors = if last_handler { e.command_logged_errors() } else { Vec::new() };
             if first_error.is_none() && !errors.is_empty() {
                 let mut reason = errors.join("\n");
                 if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {
