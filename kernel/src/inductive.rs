@@ -932,7 +932,8 @@ fn generate_inner(
         unsafe_,
     );
     let mut params = Vec::new();
-    let result = check_type_formers(&mut ck, inds, np, &mut params);
+    let result = check_type_formers(&mut ck, inds, np, &mut params)
+        .and_then(|formed| check_ctor_param_domains(&mut ck, ctors, &params, np).map(|()| formed));
     let saved_locals = ck.en.locals().to_vec();
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
@@ -1045,6 +1046,29 @@ fn recursor_declarations(
 }
 /// Check the block's type formers, introducing its parameters into `params`.
 /// Returns their common result universe.
+/// Type each constructor's parameter domains and compare them with the formers' shared parameters in the
+/// predecessor environment, before the block's families exist: a domain that mentions one, even where no reduction
+/// needs it, is not a type there. The constructor's own check (`check_ctor`) types it as a whole later.
+fn check_ctor_param_domains(ck: &mut Checker<'_>, ctors: &[Ctor], params: &[Expr], np: usize) -> Result<()> {
+    for c in ctors {
+        ck.telescope(c.d.ty, |ck, count, a, _| {
+            if count == np {
+                return Ok(None);
+            }
+            let p = params[count];
+            let pt = ck.annotation(p);
+            if a != pt {
+                ck.infer_sort(a, true)?;
+            }
+            if !ck.defeq(a, pt)? {
+                return Err(format!("arg #{} of '{}' does not match inductive datatypes parameters'",
+                    count + 1, ck.en.env.names[c.d.name as usize]).into());
+            }
+            Ok(Some(p))
+        })?;
+    }
+    Ok(())
+}
 fn check_type_formers(
     ck: &mut Checker<'_>,
     inds: &[Ind],
