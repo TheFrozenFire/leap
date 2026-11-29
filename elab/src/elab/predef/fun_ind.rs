@@ -1026,15 +1026,15 @@ impl<C: Core> Elab<C> {
         Ok(mask)
     }
 
-    /// Register the correspondence of a realized principle, retaining it with the module's metadata when `exported`.
+    /// Register the correspondence of a realized principle: the module's `funIndInfoExt` entry when `exported`; a
+    /// principle realized inside another's realization has it in that realization's environment branch alone, which
+    /// keeps none of it (`MapDeclarationExtension`'s `replay?` takes the outer realization's constants' entries).
     fn set_fun_ind_info(&mut self, info: FunIndInfo, exported: bool) {
         let record = crate::record::Record::FunIndInfo { name: info.induct_name, fun_name: info.fun_name, level_mask: info.level_mask.clone(), params: info.params.iter().map(|p| p.to_string()).collect() };
         self.fun_ind_infos.insert(info.induct_name, info);
-        if self.in_file {
+        if self.in_file && exported {
             self.m.add_entry(&record);
-            if exported {
-                self.effects.entries.push(record);
-            }
+            self.effects.entries.push(record);
         }
     }
 
