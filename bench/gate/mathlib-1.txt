@@ -82,6 +82,9 @@ Mathlib.Basic.Rel
 Mathlib.Basic.SProd
 Mathlib.Basic.SetLike.Basic
 Mathlib.Basic.Sign.Defs
+Mathlib.CategoryTheory.Adjunction.FullyFaithful
+Mathlib.CategoryTheory.Bicategory.Coherence
+Mathlib.CategoryTheory.ComposableArrows.Basic
 Mathlib.CategoryTheory.EssentialImage
 Mathlib.CategoryTheory.Functor.Basic
 Mathlib.CategoryTheory.Functor.Const
@@ -89,8 +92,15 @@ Mathlib.CategoryTheory.Functor.Functorial
 Mathlib.CategoryTheory.Functor.Trifunctor
 Mathlib.CategoryTheory.Iso
 Mathlib.CategoryTheory.Join.Sum
+Mathlib.CategoryTheory.LiftingProperties.Adjunction
+Mathlib.CategoryTheory.LiftingProperties.Basic
+Mathlib.CategoryTheory.Limits.Bicones
+Mathlib.CategoryTheory.Limits.Shapes.Products
+Mathlib.CategoryTheory.Limits.Types.Limits
+Mathlib.CategoryTheory.Localization.Predicate
 Mathlib.CategoryTheory.Monoidal.Action.Basic
 Mathlib.CategoryTheory.Monoidal.Category
+Mathlib.CategoryTheory.Monoidal.Discrete
 Mathlib.CategoryTheory.ObjectProperty.Basic
 Mathlib.CategoryTheory.Pi.Basic
 Mathlib.CategoryTheory.Products.Basic
@@ -207,6 +217,7 @@ Mathlib.Logic.Small.Defs
 Mathlib.MeasureTheory.MeasurableSpace.Embedding
 Mathlib.NumberTheory.Zsqrtd.GaussianInt
 Mathlib.Order.Basic
+Mathlib.Order.Category.Frm
 Mathlib.Order.Comparable
 Mathlib.Order.ConditionallyCompleteLattice.Defs
 Mathlib.Order.Defs.PartialOrder
@@ -303,6 +314,7 @@ Mathlib.Tactic.Translate.Expr
 Mathlib.Tactic.Translate.Reorder
 Mathlib.Tactic.Widget.Calc
 Mathlib.Tactic.WithoutCDot
+Mathlib.Topology.Algebra.Module.Star
 Mathlib.Topology.Algebra.Support
 Mathlib.Topology.ContinuousMap.Defs
 Mathlib.Topology.Defs.Basic
