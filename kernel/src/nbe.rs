@@ -3404,7 +3404,8 @@ impl<'a> Engine<'a> {
         }
     }
 
-    /// Give each pending increment, innermost first, its literal above `number`; the outermost one's.
+    /// Give each pending increment, innermost first, the literal one above the one before it, the first one above
+    /// `number`, and return the outermost one's.
     fn finish_increment_pending(&mut self, mut number: BigUint, pending: &mut Vec<(V, V)>) -> BigUint {
         while let Some((operand, application)) = pending.pop() {
             number += 1u32;
