@@ -90,7 +90,8 @@ fn bootstrap_fragments_use_local_indices_and_exact_imports() {
     let error = commit_stock_fixture(&mut producer, &orphan, BOOTSTRAP_DEPENDENT.as_bytes())
         .err()
         .expect("bootstrap declaration references an unimported module");
-    assert!(error.to_string().contains("outside artifact imports"));
+    // The trusted rows' dependency walk refuses the unimported constant as any declaration's does.
+    assert!(error.to_string().contains("unknown constant Claim"), "{error}");
     assert_eq!(producer.env.decls.len(), 2);
 
     let imports = [Import { module: 1, hash: a.hash }];

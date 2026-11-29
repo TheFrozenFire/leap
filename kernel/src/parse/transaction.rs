@@ -588,5 +588,6 @@ impl Input {
     pub(super) fn clear_checking_stores(&mut self) {
         self.stores.clear();
         self.checks = Store::default();
+        self.context_reset = true;
     }
 }

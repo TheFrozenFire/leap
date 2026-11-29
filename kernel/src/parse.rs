@@ -248,6 +248,15 @@ pub struct Input {
     /// The value store of the term-level checks of one inductive or
     /// quotient declaration.
     pub(crate) checks: Store,
+    /// The spelling context of what is declared now (`synthetic`), and what it was resolved from: the number of
+    /// spelling installations, the current module and the module view's resolution generation.
+    context: std::sync::Arc<crate::synthetic::Context>,
+    context_source: (u64, Option<u32>, u64),
+    /// Whether the next context needs a new generation even if it resolves every spelling alike: a mask, an
+    /// ownership change or a rollback changed what an unchanged resolution names.
+    context_reset: bool,
+    /// The last context generation given.
+    generations: u64,
     dependencies: Vec<bool>,
     dep_todo: Vec<Expr>,
     /// Memoized universe-parameter bitmasks for `check_universe_scope`.
@@ -334,6 +343,10 @@ impl Input {
             large_checking_release: false,
             stores: Vec::new(),
             checks: Store::default(),
+            context: std::sync::Arc::new(crate::synthetic::Context::new(0, FxHashMap::default())),
+            context_source: (0, None, 0),
+            context_reset: true,
+            generations: 0,
             dependencies: Vec::new(),
             dep_todo: Vec::new(),
             level_param_ids: FxHashMap::default(),
@@ -1245,13 +1258,10 @@ impl Input {
             self.dep_graph.name_to_job[name_idx] = job_idx;
         }
         let d = std::sync::Arc::new(d);
-        self.jobs.push(Job {
-            decl: std::sync::Arc::clone(&d),
-            value,
-            theorem,
-            limits: crate::limits::Limits::declaring(),
-        });
-        self.env.insert_arc(d)?;
+        // The reference checks a safe declaration before adding it, so its check resolves spellings without it.
+        let context = self.context();
+        self.env.insert_arc(std::sync::Arc::clone(&d))?;
+        self.jobs.push(Job { decl: d, value, theorem, limits: crate::limits::Limits::declaring(), context });
         if !self.defer_submit && self.jobs.len() >= BATCH {
             self.submit(STORE_BYTES)?;
         }
@@ -1817,12 +1827,11 @@ impl Input {
     }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
-            let n = self
-                .env
-                .name_map
-                .get(*name)
-                .ok_or_else(|| format!("missing literal support: {name}"))?;
-            self.get_dependency(*n)?;
+            if self.spelling(name).is_none() {
+                let &n = self.env.name_map.get(*name).ok_or_else(|| format!("missing literal support: {name}"))?;
+                self.get_dependency(n)?;
+                return Err(self.env.unknown_constant(n));
+            }
         }
         Ok(())
     }
@@ -1834,7 +1843,8 @@ impl Input {
             return Ok(());
         }
         self.literal_dependencies(&STRING_LITERAL_NAMES)?;
-        if !crate::nbe::canonical_string_package(&self.t, &self.env) {
+        let known = crate::nbe::Known::resolved(|text| self.spelling(text));
+        if !crate::nbe::canonical_string_package(&self.t, &self.env, known) {
             return Err("string literal requires the canonical String package".into());
         }
         self.string_package = true;
@@ -1871,31 +1881,12 @@ impl Input {
     fn finish(&mut self) -> Result<()> {
         let mut earliest: Option<(usize, crate::error::Error, bool)> = None;
         for handle in std::mem::take(&mut self.pending) {
-            match handle.wait() {
-                Ok((r, store, large_release)) => {
-                    self.large_checking_release |= large_release;
-                    if let Err((idx, err)) = r {
-                        let replace = match &earliest {
-                            None => true,
-                            Some((best, _, _)) => idx < *best,
-                        };
-                        if replace {
-                            earliest = Some((idx, err, false));
-                        }
-                    }
-                    self.stores.push(store);
-                }
-                // A worker catches the panics of its runs, so one that died
-                // did so before it claimed any.
-                Err(_) => {
-                    let replace = match &earliest {
-                        None => true,
-                        Some((best, _, _)) => 0 < *best,
-                    };
-                    if replace {
-                        earliest = Some((0, "worker panic".into(), true));
-                    }
-                }
+            let received = handle.wait().ok();
+            let (next_earliest, maybe_store, large_release) = settle_worker_outcome(earliest, received);
+            earliest = next_earliest;
+            self.large_checking_release |= large_release;
+            if let Some(store) = maybe_store {
+                self.stores.push(store);
             }
         }
         let batch = self.pending_batch.take();
@@ -1915,7 +1906,6 @@ impl Input {
             && let Some(batch) = batch
             && batch.reordered
             && err_idx > 0
-            && !err.to_string().contains("worker panic")
         {
             // Cold path: re-check any unverified job preceding `err_idx` in
             // original submission order so the reported error is independent
@@ -2004,7 +1994,7 @@ impl Input {
         let graph = std::mem::take(&mut self.dep_graph);
         let reordered = jobs.len() >= REORDER_MIN_JOBS;
         let order = std::sync::Arc::new(if reordered {
-            if graph.in_deg.len() == jobs.len() {
+            let mut order = if graph.in_deg.len() == jobs.len() {
                 drop(graph.owner);
                 drop(graph.name_to_job);
                 drop(graph.stamp);
@@ -2012,7 +2002,11 @@ impl Input {
             } else {
                 drop(graph);
                 reorder_jobs(&jobs, &self.t, self.env.names.len())
-            }
+            };
+            // Jobs of one context generation run together, as a store serves one generation. Generations grow in
+            // submission order, so the order stays topological.
+            order.sort_by_key(|&i| jobs[i].context.generation);
+            order
         } else {
             drop(graph);
             (0..jobs.len()).collect()
@@ -2046,7 +2040,7 @@ impl Input {
                 .collect(),
         );
         for worker_id in 0..workers {
-            let mut terms = self.t.fork();
+            let terms = self.t.fork();
             let env = env.clone();
             let jobs = jobs.clone();
             let order = order.clone();
@@ -2054,66 +2048,9 @@ impl Input {
             let queues = queues.clone();
             // A store refers only to frozen terms and its own universe levels,
             // so it keeps its values and caches from one batch to the next.
-            let mut store = self.stores.pop().unwrap_or_default();
+            let store = self.stores.pop().unwrap_or_default();
             let handle = checkers::run(move || {
-                let base = terms.checkpoint();
-                // The original index of the run's start, used only if a check panics.
-                let mut at = 0;
-                let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    loop {
-                        let range = {
-                            let mut own = queues[worker_id].lock().unwrap();
-                            if own.0 < own.1 {
-                                let take = (own.1 - own.0).min(LOCAL_CHUNK);
-                                let s = own.0;
-                                own.0 += take;
-                                Some((s, s + take))
-                            } else {
-                                drop(own);
-                                let mut best: Option<(usize, usize)> = None;
-                                for (idx, q) in queues.iter().enumerate() {
-                                    if idx == worker_id {
-                                        continue;
-                                    }
-                                    let guard = q.lock().unwrap();
-                                    let rem = guard.1 - guard.0;
-                                    if rem > best.map_or(0, |(_, r)| r) {
-                                        best = Some((idx, rem));
-                                    }
-                                }
-                                best.and_then(|(victim, _)| {
-                                    let mut q = queues[victim].lock().unwrap();
-                                    let rem = q.1 - q.0;
-                                    if rem == 0 {
-                                        return None;
-                                    }
-                                    let steal = (rem / 2).clamp(1, STEAL_MAX).min(rem);
-                                    let e = q.1;
-                                    q.1 -= steal;
-                                    Some((e - steal, e))
-                                })
-                            }
-                        };
-                        let Some((start, end)) = range else { break };
-                        at = order[start];
-                        check_run_ordered(
-                            &mut terms,
-                            &env,
-                            &mut store,
-                            &jobs,
-                            &order[start..end],
-                            &verified,
-                            base,
-                            &mut budget,
-                        )?;
-                    }
-                    Ok(())
-                }));
-                match r {
-                    Ok(r) => ((r, store, budget.large_release), true),
-                    Err(_) => ((Err((at, "worker panic".into())), Store::default(), budget.large_release), false),
-                }
+                worker_entry(terms, &env, store, &jobs, &order, &verified, &queues, worker_id, store_budget)
             })
             .map_err(|e| e.to_string())?;
             self.pending.push(handle);
@@ -2313,8 +2250,9 @@ fn kahn_lifo_order(
 }
 
 /// What a worker yields: its first error, keyed by the failing job's original
-/// submission index, its value store, and whether it released an oversized store.
-type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store, bool);
+/// submission index, its value store, whether it released an oversized store,
+/// and whether a check panicked (the error then stands for the panic).
+type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store, bool, bool);
 
 struct CheckingBudget {
     bytes: usize,
@@ -2327,7 +2265,141 @@ struct Job {
     theorem: bool,
     /// The limits of the check that declared it, which apply on the thread that checks it.
     limits: crate::limits::Limits,
+    /// The spelling context of its check: the declarations installed before it, as the module view routed them.
+    context: std::sync::Arc<crate::synthetic::Context>,
 }
+/// Fold the outcome a worker handle `received` (`None` when the worker died) into the `earliest` failure, by original
+/// job index, with whether it stands for a panic or a dead worker: the new earliest failure, the worker's store to
+/// keep, and whether it took a large release.
+fn settle_worker_outcome(
+    mut earliest: Option<(usize, crate::error::Error, bool)>,
+    received: Option<Outcome>,
+) -> (Option<(usize, crate::error::Error, bool)>, Option<Store>, bool) {
+    match received {
+        Some((r, store, large_release, panicked)) => {
+            if let Err((idx, err)) = r {
+                let replace = match &earliest {
+                    None => true,
+                    Some((best, _, _)) => idx < *best,
+                };
+                if replace {
+                    earliest = Some((idx, err, panicked));
+                }
+            }
+            (earliest, Some(store), large_release)
+        }
+        None => {
+            let replace = match &earliest {
+                None => true,
+                Some((best, _, _)) => 0 < *best,
+            };
+            if replace {
+                earliest = Some((0, "worker panic".into(), true));
+            }
+            (earliest, None, false)
+        }
+    }
+}
+
+/// The next range of schedule positions worker `worker_id` checks: a chunk from the front of its own queue, else the
+/// back half (at most `STEAL_MAX`) of the fullest other queue, the first of equals; `None` once every queue is empty.
+fn claim_range(
+    queues: &[std::sync::Mutex<(usize, usize)>],
+    worker_id: usize,
+) -> Option<(usize, usize)> {
+    {
+        let mut own = queues[worker_id].lock().unwrap();
+        if own.0 < own.1 {
+            let take = (own.1 - own.0).min(LOCAL_CHUNK);
+            let s = own.0;
+            own.0 += take;
+            return Some((s, s + take));
+        }
+    }
+    let mut best_idx = 0usize;
+    let mut best_rem = 0usize;
+    let mut idx = 0usize;
+    while idx < queues.len() {
+        if idx != worker_id {
+            let guard = queues[idx].lock().unwrap();
+            let rem = guard.1 - guard.0;
+            if rem > best_rem {
+                best_idx = idx;
+                best_rem = rem;
+            }
+        }
+        idx += 1;
+    }
+    if best_rem == 0 {
+        return None;
+    }
+    let mut q = queues[best_idx].lock().unwrap();
+    let rem = q.1 - q.0;
+    if rem == 0 {
+        return None;
+    }
+    let steal = (rem / 2).clamp(1, STEAL_MAX).min(rem);
+    let e = q.1;
+    q.1 -= steal;
+    Some((e - steal, e))
+}
+
+/// Check the ranges worker `worker_id` claims until none is left, recording in `at` the original index of each
+/// range's first job.
+fn worker_loop(
+    terms: &mut Terms,
+    env: &Environment,
+    store: &mut Store,
+    jobs: &[Job],
+    order: &[usize],
+    verified: &[std::sync::atomic::AtomicU8],
+    queues: &[std::sync::Mutex<(usize, usize)>],
+    worker_id: usize,
+    base: (usize, usize),
+    budget: &mut CheckingBudget,
+    at: &mut usize,
+) -> std::result::Result<(), (usize, crate::error::Error)> {
+    while let Some((start, end)) = claim_range(queues, worker_id) {
+        *at = order[start];
+        check_run_ordered(
+            terms,
+            env,
+            store,
+            jobs,
+            &order[start..end],
+            verified,
+            base,
+            budget,
+        )?;
+    }
+    Ok(())
+}
+
+/// A checking worker's whole run: its outcome, and whether no check panicked (a panic is reported at the original index
+/// of the range it occurred in, with a fresh store).
+fn worker_entry(
+    mut terms: Terms,
+    env: &Environment,
+    mut store: Store,
+    jobs: &[Job],
+    order: &[usize],
+    verified: &[std::sync::atomic::AtomicU8],
+    queues: &[std::sync::Mutex<(usize, usize)>],
+    worker_id: usize,
+    store_budget: usize,
+) -> (Outcome, bool) {
+    let base = terms.checkpoint();
+    let mut at = 0;
+    let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        worker_loop(&mut terms, env, &mut store, jobs, order, verified, queues, worker_id, base, &mut budget, &mut at)
+    }));
+    match r {
+        Ok(r) => ((r, store, budget.large_release, false), true),
+        Err(_) => ((Err((at, "worker panic".into())), Store::default(), budget.large_release, true), false),
+    }
+}
+
 /// Check a run of jobs on one worker, clearing the store (and the terms
 /// added since `base`) when it outgrows its budget.
 fn check_run_ordered(
@@ -2403,13 +2475,19 @@ fn check_jobs_ordered(
 }
 
 fn check_job(
-    mut t: Terms,
+    t: Terms,
     env: &Environment,
     store: Store,
     job: &Job,
 ) -> (Terms, Store, Result<()>) {
     #[cfg(test)]
     tests::panic_probe(env, job);
+    // A store's values may depend on how spellings resolve, so it serves the jobs of one context generation.
+    let store = store.for_context(job.context.generation);
+    crate::synthetic::with_context(&job.context, || check_validated(t, env, store, job))
+}
+
+fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
     if let Err(e) = crate::builtins::validate(&mut t, env, &job.decl) {
         return (t, store, Err(e));
     }
@@ -2422,6 +2500,146 @@ mod tests {
 
     fn input_with(threads: usize) -> Input {
         Input::new(NonZeroUsize::new(threads).unwrap())
+    }
+
+    /// The axiom `name : ty`.
+    fn axiom_named(input: &mut Input, name: &str, ty: Expr) -> Name {
+        use crate::declaration::{Declaration, Signature};
+        let n = input.env.name(name);
+        input.declare(Declaration::Axiom { signature: Signature { name: n, params: vec![], ty }, unsafe_: false }).unwrap();
+        n
+    }
+
+    /// `job` with value `value`.
+    fn variant(job: &Job, value: Option<Expr>) -> Job {
+        Job { decl: std::sync::Arc::clone(&job.decl), value, theorem: job.theorem, limits: job.limits, context: std::sync::Arc::clone(&job.context) }
+    }
+
+    /// The queued job of declaration `name`.
+    fn queued(input: &Input, name: Name) -> &Job {
+        input.jobs.iter().find(|j| j.decl.name == name).unwrap()
+    }
+
+    /// A job resolves spellings among the declarations installed before its own: a fresh `axiom eagerReduce : Prop`
+    /// does not resolve its own name, the next declaration's job does, in a later context generation.
+    #[test]
+    fn a_job_resolves_spellings_without_its_own_declaration() {
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let eager = axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
+        let after = axiom_named(&mut input, "after", prop);
+        let (own, next) = (&queued(&input, eager).context, &queued(&input, after).context);
+        assert_eq!(own.get(crate::nbe::EAGER_REDUCE_NAME), None);
+        assert_eq!(next.get(crate::nbe::EAGER_REDUCE_NAME), Some(eager));
+        assert!(next.generation > own.generation);
+        input.flush().unwrap();
+    }
+
+    /// The pinned `v4.35.0` arithmetic package, after the axiom `A : Type` and the definition `d : Type := A`.
+    fn arithmetic_after_definition() -> (Input, Name, Name) {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let a = axiom_named(&mut input, "A", ty);
+        let at = input.t.constant(a, &[]);
+        let d = input.env.name("d");
+        input.declare(Declaration::Definition { signature: Signature { name: d, params: vec![], ty }, value: at, hints: Hints::Abbrev, safety: Safety::Safe }).unwrap();
+        (input, a, d)
+    }
+
+    /// A job queued before a builtin was declared does not see it, though its batch has it: checking the literal
+    /// `5` as its value, `Nat` is an unknown constant. A job queued after it gets past the literal.
+    #[test]
+    fn a_job_queued_before_a_builtin_does_not_see_it() {
+        let (mut input, a, d) = arithmetic_after_definition();
+        let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
+        let early = variant(queued(&input, d), Some(five));
+        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        let at = input.t.constant(a, &[]);
+        let later = axiom_named(&mut input, "later", at);
+        let late = variant(&early, Some(five));
+        let late = Job { context: std::sync::Arc::clone(&queued(&input, later).context), ..late };
+        input.flush().unwrap();
+        input.t.freeze();
+        let env = input.env.snapshot_for_checking();
+        let nat = env.name_map["Nat"];
+        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &early);
+        assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(nat).to_string()));
+        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &late);
+        assert!(!r.unwrap_err().to_string().contains("unknown constant"));
+    }
+
+    /// A store warmed by a job queued before `Nat` serves a job queued after it, which types a numeral at `Nat`, only
+    /// fresh, and that job is accepted.
+    #[test]
+    fn a_store_from_before_a_builtin_serves_a_job_after_it_fresh() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let (mut input, _, d) = arithmetic_after_definition();
+        let early = variant(queued(&input, d), queued(&input, d).value);
+        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        let nat = input.env.name_map["Nat"];
+        let natt = input.t.constant(nat, &[]);
+        let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
+        let n = input.env.name("five");
+        input.declare(Declaration::Definition { signature: Signature { name: n, params: vec![], ty: natt }, value: five, hints: Hints::Abbrev, safety: Safety::Safe }).unwrap();
+        let late = variant(queued(&input, n), Some(five));
+        assert_eq!(early.context.get("Nat"), None);
+        assert_eq!(late.context.get("Nat"), Some(nat));
+        input.flush().unwrap();
+        input.t.freeze();
+        let env = input.env.snapshot_for_checking();
+        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), &early);
+        r.unwrap();
+        let (_, store, r) = check_job(input.t.fork(), &env, warm, &late);
+        r.unwrap();
+        assert_eq!(store.generation(), Some(late.context.generation));
+    }
+
+    /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store,
+    /// without the native authorisations a job of an earlier one recorded, which a job of the same generation keeps.
+    #[test]
+    fn a_store_serves_one_context_generation() {
+        use crate::declaration::{Declaration, Signature};
+        let (mut input, a, _) = arithmetic_after_definition();
+        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        let names = |s: &str| input.env.name_map[s];
+        let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
+        let one = input.t.succ(0);
+        let natt = input.t.constant(nat, &[]);
+        let [big, half, two] = [num_bigint::BigUint::from(1u32) << 70usize, num_bigint::BigUint::from(1u32) << 69usize, 2u32.into()]
+            .map(|k| input.t.node(Node::Nat(std::sync::Arc::new(k))));
+        let divf = input.t.constant(div, &[]);
+        let quotient = input.t.apps(divf, &[big, two]);
+        let eqf = input.t.constant(eq, &[one]);
+        let ty = input.t.apps(eqf, &[natt, quotient, half]);
+        let reflf = input.t.constant(refl, &[one]);
+        let value = input.t.apps(reflf, &[natt, half]);
+        let x = input.env.name("x");
+        input.declare(Declaration::Theorem { signature: Signature { name: x, params: vec![], ty }, value }).unwrap();
+        let at = input.t.constant(a, &[]);
+        let same = axiom_named(&mut input, "same", at);
+        let prop = input.t.node(Node::Sort(0));
+        axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
+        let other = axiom_named(&mut input, "other", at);
+        input.t.freeze();
+        let env = input.env.snapshot_for_checking();
+        let (job, same, other) = (queued(&input, x), queued(&input, same), queued(&input, other));
+        assert_eq!(same.context.generation, job.context.generation);
+        assert!(other.context.generation > job.context.generation);
+        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), job);
+        r.unwrap();
+        assert_eq!(warm.authorizations(), 1);
+        let (_, kept, r) = check_job(input.t.fork(), &env, warm, same);
+        r.unwrap();
+        assert_eq!(kept.authorizations(), 1);
+        let (_, fresh, r) = check_job(input.t.fork(), &env, kept, other);
+        r.unwrap();
+        assert_eq!(fresh.authorizations(), 0);
+        assert_eq!(fresh.generation(), Some(other.context.generation));
+        input.flush().unwrap();
     }
 
     /// An export's `max u 0` and `imax u 0` stay as written, equivalent to `u` and `0` but not merged with them.
@@ -2487,6 +2705,81 @@ mod tests {
             let id = checkers::run(|| (std::thread::current().id(), true)).unwrap().wait().unwrap();
             assert!(!panicked.contains(&id));
         }
+    }
+
+    /// A reordered batch reports its first failing declaration in submission order, also when the error of a later
+    /// one, checked first, mentions a worker panic: `worker panic` uses `a`, so it is scheduled right after `a`,
+    /// before the earlier `first_wrong`.
+    #[test]
+    fn a_diagnostic_mentioning_a_worker_panic_is_reported_in_submission_order() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let identity = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let a = input.env.name("a");
+        let uses_a = input.t.constant(a, &[]);
+        let mut batch = vec![("first", arrow, identity), ("a", arrow, identity), ("first_wrong", prop, identity), ("worker panic", prop, uses_a)];
+        let fillers: Vec<String> = (batch.len()..REORDER_MIN_JOBS).map(|i| format!("ok{i}")).collect();
+        batch.extend(fillers.iter().map(|n| (n.as_str(), arrow, identity)));
+        for (name, ty, value) in batch {
+            let name = input.env.name(name);
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+        }
+        let error = input.flush().unwrap_err().to_string();
+        assert!(error.contains("first_wrong"), "{error}");
+    }
+
+    /// A reordered batch whose check panics reports the panic without checking earlier declarations again on the
+    /// calling thread: `panic` ends a chain of declarations longer than a chunk, so the range it panics in starts after
+    /// the earlier `first_wrong`, which the schedule has not reached.
+    #[test]
+    fn a_caught_panic_is_reported_without_a_retry() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let identity = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let mut declare = |input: &mut Input, name: &str, ty, value| {
+            let name = input.env.name(name);
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+            input.t.constant(name, &[])
+        };
+        declare(&mut input, "first", arrow, identity);
+        let mut link = declare(&mut input, "a", arrow, identity);
+        declare(&mut input, "first_wrong", prop, identity);
+        for i in 0..=LOCAL_CHUNK {
+            link = declare(&mut input, &format!("chain{i}"), arrow, link);
+        }
+        declare(&mut input, PANIC_PROBE, arrow, link);
+        let mut i = 0;
+        while input.jobs.len() < REORDER_MIN_JOBS {
+            declare(&mut input, &format!("ok{i}"), arrow, identity);
+            i += 1;
+        }
+        let error = input.flush().unwrap_err().to_string();
+        assert!(error.contains("worker panic"), "{error}");
+    }
+
+    /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
+    /// its text.
+    #[test]
+    fn worker_outcomes_carry_whether_they_stand_for_a_panic() {
+        let failure = |message: &str, panicked| Some((Err((3, message.into())), Store::default(), false, panicked));
+        let (earliest, _, _) = settle_worker_outcome(None, failure("worker panic", false));
+        assert!(earliest.is_some_and(|(at, _, panicked)| at == 3 && !panicked));
+        let (earliest, _, _) = settle_worker_outcome(None, failure("worker panic", true));
+        assert!(earliest.is_some_and(|(at, _, panicked)| at == 3 && panicked));
+        let (earliest, store, _) = settle_worker_outcome(None, None);
+        assert!(earliest.is_some_and(|(at, _, panicked)| at == 0 && panicked) && store.is_none());
     }
 
     #[test]
