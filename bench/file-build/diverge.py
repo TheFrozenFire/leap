@@ -409,7 +409,7 @@ def cleanup_prefix_cache(native):
     link = native / 'deps/snap'
     if link.is_symlink():
         project = link.resolve().parent
-        if project.parent == SCRATCH / 'build-cache' and project.name.startswith('environment-'):
+        if project.parent == Path.home() / '.cache/leap/projects' and project.name.startswith('environment-'):
             shutil.rmtree(project)
 
 

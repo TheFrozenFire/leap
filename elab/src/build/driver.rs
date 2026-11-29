@@ -163,7 +163,7 @@ pub(super) fn build_lanes(inputs: &super::Inputs, out: &Path, targets: &super::T
         Ok(None) => std::process::exit(0),
         // A lane must end here: its thread is the process's only one, and a panic ending it would exit with success.
         // The panic hook recorded the panic for the parent.
-        Err(_) if recovery::in_lane() => std::process::exit(101),
+        Err(_) if recovery::in_lane() => recovery::end_lane(101),
         Err(panic) => std::panic::resume_unwind(panic),
     }
 }
@@ -171,7 +171,7 @@ pub(super) fn build_lanes(inputs: &super::Inputs, out: &Path, targets: &super::T
 /// A build; with `lanes`, the shared dependency load of lanes forked from this process, whose exit code it returns,
 /// and in each lane, its share of the modules.
 fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lanes: Option<&recovery::Lanes>) -> Option<i32> {
-    let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, header_references, run_main, app_path } = targets;
+    let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, header_references, startup_only, run_main, app_path } = targets;
     let (only, parser_bootstrap, lake_workspace, toolchain, header_references, run_main, app_path) =
         (only.as_slice(), *parser_bootstrap, *lake_workspace, *toolchain, *header_references, *run_main, *app_path);
     // `--run-main`'s program's executable: `--app-path`'s, or one that runs this build again up to its OUT argument,
@@ -376,7 +376,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);
-    crate::elab::lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32));
+    // The import plan's readers are the modules a process builds: a sequential build's, in order; a lane's process
+    // builds one module, and plans it before it does (below).
+    if lanes.is_none() { crate::elab::lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32)); }
     let plan = bincode::serialize(&(&parser_prefixes, &boot_key)).expect("parser import plan");
     let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     drop(plan);
@@ -438,6 +440,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings });
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
+        if *startup_only { return Some(0); }
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
             recovery::Fork::Parent(code) => return Some(code),
             recovery::Fork::Lane(index) => index,
@@ -456,7 +459,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         cx.out = lane_out.clone();
         cx.e.m.st.ex.back_persisted_terms(&lane_out).expect("back the lane's persisted terms");
         recovery = Recovery::start();
-        memory = Some(super::memory::Tracker::start(&lane_out, true));
+        memory = Some(super::memory::Tracker::start_after_fork(&lane_out));
         // The zygote's kernel worker stays the zygote's: the lane takes the one it forked for this process.
         if let Some(zygote_kernel) = cx.e.m.kernel.take() {
             std::mem::forget(zygote_kernel);
@@ -471,6 +474,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         stripe = Stripe::from_env();
         lane = Some(stripe.as_ref().expect("a lane's stripe").plan(&layout, &selected, &held.present).1);
         &lane_out
+    } else if *startup_only {
+        return Some(0);
     } else { out };
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::options().create(true).write(true).append(stripe.is_some()).truncate(stripe.is_none())
@@ -509,10 +514,12 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             }
         }
         if profiling { profile_module(m, true); }
+        if stripe.is_some() && built_module.is_none() { crate::elab::lean_meta::plan_imports(&cx.e, [k as u32]); }
         built_module = Some(m.clone());
         let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
+        let parts_start = InstructionParts::now();
         let kernel_start = crate::instr::background();
         let cpu_start = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
         let cycles_start = [crate::instr::cycles_with_threads(), crate::instr::background_cycles()];
@@ -668,6 +675,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         line["onStandIns"] = json!(upstream);
         line["instructions"] = json!({"load": stages.load, "parse": stages.parse, "elaborate": stages.elaborate, "compile": stages.compile, "check": stages.check, "write": stages.write, "compare": stages.compare, "standIn": stages.stand_in, "standInCheck": stages.stand_in_check,
             "total": crate::instr::count_with_workers() - module_start});
+        line["instructionParts"] = InstructionParts::now().since(&parts_start);
         // The outermost runs of Lean's own elaborators, tactics and commands on the meta layer in the module, each with
         // every instruction of its run, nested work included: `{kind: [runs, instructions]}`.
         line["coreTactics"] = crate::elab::lean_meta::core_tactics_json(&crate::elab::lean_meta::take_core_tactics::<crate::meta::Meta>());
@@ -748,7 +756,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         eprintln!("runtime small objects: {reserved} bytes reserved, {live} bytes live");
     }
     // A lane's process builds the one module its zygote claimed for it: the lane's next runs in a process forked afresh.
-    if recovery::in_lane() { std::process::exit(recovery::NEXT_MODULE); }
+    if recovery::in_lane() { recovery::end_lane(recovery::NEXT_MODULE); }
     None
 }
 
@@ -793,10 +801,29 @@ fn profile_module(module: &str, entering: bool) {
     eprintln!("module profile: {}.{:09} {} {module} pid {}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" }, std::process::id());
 }
 
+/// Two parts of a module's instructions: the import work the meta layer does on first use (`instr::excluding`), which
+/// its `elaborate` stage includes, and the work of the threads the build thread started that ended, which no stage
+/// counts but its `total` does.
+struct InstructionParts { raw: u64, count: u64, threads: u64 }
+
+impl InstructionParts {
+    fn now() -> Self {
+        Self { raw: crate::instr::raw(), count: crate::instr::count(), threads: crate::instr::count_with_threads() }
+    }
+
+    fn since(&self, start: &Self) -> serde_json::Value {
+        json!({"importWork": (self.raw - self.count) - (start.raw - start.count),
+            "otherThreads": (self.threads - self.raw).saturating_sub(start.threads - start.raw)})
+    }
+}
+
+/// Command boundaries on perf's monotonic clock, with the build thread's instruction counters there: without the
+/// import work the meta layer does on first use (`instr::count`), and with it (`instr::raw`).
 fn profile_command(module: &str, line: usize, entering: bool) {
     let mut clock = libc::timespec { tv_sec: 0, tv_nsec: 0 };
     assert_eq!(unsafe { libc::clock_gettime(libc::CLOCK_MONOTONIC, &mut clock) }, 0);
-    eprintln!("command profile: {}.{:09} {} {module}:{line}", clock.tv_sec, clock.tv_nsec, if entering { "begin" } else { "end" });
+    eprintln!("command profile: {}.{:09} {} {module}:{line} instructions {} raw {}", clock.tv_sec, clock.tv_nsec,
+        if entering { "begin" } else { "end" }, crate::instr::count(), crate::instr::raw());
 }
 
 /// Hold the published dependency snapshot for the duration of the build.
@@ -1089,10 +1116,15 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
         if Frontend::is_eoi(&cx.ps, &stx) {
             e.enter_top_level_command(&stx, &fe.file.src);
             let eoi = stx.to_syntax();
-            if let Err(x) = e.elab_eoi(&eoi).and_then(|()| e.lean_meta_frontend_linters(&eoi)) {
+            let meta0 = meta_instructions();
+            let workers0 = (crate::instr::background(), crate::instr::tools());
+            let i0 = crate::instr::raw();
+            let elaborated = e.elab_eoi(&eoi).and_then(|()| e.lean_meta_frontend_linters(&eoi));
+            let errors = if elaborated.is_ok() { e.command_logged_errors() } else { Vec::new() };
+            stages.elaborated(i0, meta0, workers0);
+            if let Err(x) = elaborated {
                 return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: None, kind: None, reason: message(e, x) });
             }
-            let errors = e.command_logged_errors();
             if first_error.is_none() && !errors.is_empty() {
                 first_error = Some(Status::Failed { stage: "elaborate", command: Some(k), line: None, kind: None, reason: errors.join("\n") });
             }
@@ -1135,7 +1167,8 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 r.and(uses)
             } else { r };
             stages.elaborated(i0, meta0, workers0);
-            if profiling { profile_command(m, cmd_line, false); }
+            // The last handler's command ends after its linters and the snapshot tasks its messages wait for.
+            if profiling && !(todo.is_empty() && e.effects.commands.is_empty()) { profile_command(m, cmd_line, false); }
             // `withLoggingExceptions`: the command's exception is logged, an interrupt silently, and the next command
             // elaborates.
             if let Err(x) = r.or_else(|x| if matches!(&x, crate::meta::Ex::Internal(i) if i.is_interrupt()) { Ok(()) } else { Err(x) }) {
@@ -1148,14 +1181,23 @@ fn module(cx: &mut Cx, file: &Path, m: &str, k: usize, stock: usize, start: usiz
                 }
             }
             let last_handler = todo.is_empty() && e.effects.commands.is_empty();
+            // The command's linters and the snapshot tasks its messages wait for (a theorem's proof elaborated
+            // asynchronously) are its elaboration's, as Lean's `elabCommandTopLevel` runs them.
+            let mut errors = Vec::new();
             if last_handler {
+                let meta0 = meta_instructions();
+                let workers0 = (crate::instr::background(), crate::instr::tools());
+                let i0 = crate::instr::raw();
                 e.complete_command_info(0, &top_ref);
-                if let Err(x) = e.lean_meta_frontend_linters(&top_ref) {
+                let linted = e.lean_meta_frontend_linters(&top_ref);
+                if linted.is_ok() { errors = e.command_logged_errors(); }
+                stages.elaborated(i0, meta0, workers0);
+                if profiling { profile_command(m, cmd_line, false); }
+                if let Err(x) = linted {
                     let reason = message(e, x);
                     return first_error.unwrap_or(Status::Failed { stage: "elaborate", command: Some(k), line: Some(cmd_line), kind, reason });
                 }
             }
-            let errors = if last_handler { e.command_logged_errors() } else { Vec::new() };
             if first_error.is_none() && !errors.is_empty() {
                 let mut reason = errors.join("\n");
                 if !std::rc::Rc::ptr_eq(&text, &fe.file.src) {

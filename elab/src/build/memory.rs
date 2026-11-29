@@ -11,8 +11,10 @@
 //! A module's memory is its process's private dirty memory (`Private_Dirty`): the anonymous pages it wrote, fresh or
 //! copied from the zygote, which neither the pages a lane shares with the zygote and its siblings nor how many of them
 //! still share each page changes. (A lane's private clean pages are file pages no sibling has mapped yet, which depend
-//! on what the siblings read.) A module's boundaries read it exactly; between walks it is the last walk's private dirty
-//! memory and the anonymous memory resident since, which is the process's own.
+//! on what the siblings read.) A module's end reads it exactly; between walks it is the last walk's private dirty
+//! memory and the anonymous memory resident since, which is the process's own. A lane's process starts from none at its
+//! fork, so its module's start is an estimate: the anonymous memory resident since the fork, without the pages it
+//! copied from the zygote.
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeSet;
@@ -72,7 +74,7 @@ struct Process {
     shared_vm_with: Option<u32>,
 }
 
-/// How a sample reads the processes' `smaps_rollup`: at a module's boundary every process's walked again. Otherwise a
+/// How a sample reads the processes' `smaps_rollup`: at a module's end every process's walked again. Otherwise a
 /// module's sampler (`module`), which needs each process's private memory, walks a process it never walked and one
 /// whose anonymous memory has grown by [`WALK_GROWTH`] (or a quarter of its private memory) since its last walk; a
 /// tree's sampler, which needs only each process's share of file-backed memory, walks a process every
@@ -214,7 +216,7 @@ struct Peaks {
     peak_module: Option<String>,
     peak_sample: u64,
     peak_pid: u32,
-    /// The `smaps_rollup` walks the samplers writing this summary made, those at module boundaries, and the seconds
+    /// The `smaps_rollup` walks the samplers writing this summary made, those at modules' ends, and the seconds
     /// they all took.
     #[serde(default)]
     smaps_walks: u64,
@@ -314,7 +316,22 @@ pub(super) struct Tracker {
 
 impl Tracker {
     pub fn start(out: &Path, replay: bool) -> Self {
-        let mut recorder = Recorder::new(out, replay);
+        Self::spawn(Recorder::new(out, replay))
+    }
+
+    /// The sampler of a lane's process just forked from the zygote, into the lane's summary: the process's private memory
+    /// starts at none, with the anonymous memory resident now, so its module's start needs no walk.
+    pub fn start_after_fork(out: &Path) -> Self {
+        let mut recorder = Recorder::new(out, true);
+        let pid = std::process::id();
+        if let Ok(Ok(c)) = cheap(pid, None) {
+            let rollup = Rollup { file_pss: c.file_rss, private: 0, anon: c.anon };
+            recorder.file_pss.last.insert(pid, (rollup, Instant::now(), FILE_PSS_INTERVAL));
+        }
+        Self::spawn(recorder)
+    }
+
+    fn spawn(mut recorder: Recorder) -> Self {
         recorder.sample(std::process::id(), false);
         let state = Arc::new((Mutex::new(Sampling { recorder, stopping: false }), Condvar::new()));
         let worker = state.clone();
@@ -330,12 +347,14 @@ impl Tracker {
         Self { state, thread: Some(thread) }
     }
 
-    /// The module's memory as it begins, read exactly.
+    /// The module's memory as it begins: a module's sample, which walks only a process never walked or grown since its
+    /// last walk; otherwise the last walk's (a lane's fork, or the previous module's end) and the anonymous memory
+    /// resident since.
     pub fn begin_module(&self, module: &str) -> Memory {
         let mut s = self.state.0.lock().expect("memory sampler");
         s.recorder.module = Some(module.into());
         s.recorder.module_peak = None;
-        s.recorder.sample(std::process::id(), true)
+        s.recorder.sample(std::process::id(), false)
     }
 
     /// The module's memory as it ends, read exactly, and its peak.
@@ -468,46 +487,39 @@ mod tests {
     }
 }
 
-/// Drop this process's page-table entries of its mapped file pages, but for the private mappings' pages copied on
-/// write, before it forks: a forked process inherits the entries of every mapping that holds a copied page, and so has
-/// resident each page its parent ever read there, and the parent keeps those it read once, such as its images' at
-/// startup. The pages stay in the file and the page cache, and a later read faults them back.
-pub(crate) fn release_file_pages() {
+/// Back each 2 MiB range of this process's heap (mimalloc's arenas, `[anon:mimalloc]`) that is nearly all resident with a
+/// huge page, before it forks: the fork copies one entry for it where it copies 512 for small pages, and the forked
+/// process clears one when it exits. A forked process writing into a huge page it shares splits only its own mapping
+/// and copies the 4 KiB page it writes, so it holds no more memory; ranges with absent pages stay as they are, so that
+/// collapsing them does not make their holes resident.
+pub(crate) fn collapse_heap() {
     use std::os::unix::fs::FileExt;
+    // Once, before the first fork: a range collapsed later is copied while the children forked before map its old pages.
+    static ONCE: std::sync::Once = std::sync::Once::new();
+    if ONCE.is_completed() { return; }
+    ONCE.call_once(|| ());
     const PAGE: usize = 4096;
-    const CHUNK: usize = 1 << 16;
+    const HUGE: usize = 2 << 20;
+    const PAGES: usize = HUGE / PAGE;
+    /// The resident pages of a range it takes to collapse it.
+    const FULL: usize = PAGES - PAGES / 16;
+    /// `MADV_COLLAPSE` (Linux 6.1).
+    const MADV_COLLAPSE: libc::c_int = 25;
     let maps = std::fs::read_to_string("/proc/self/maps").expect("/proc/self/maps");
     let pagemap = std::fs::File::open("/proc/self/pagemap").expect("/proc/self/pagemap");
-    let release = |at: usize, len: usize| {
-        let released = unsafe { libc::madvise(at as *mut libc::c_void, len, libc::MADV_DONTNEED) };
-        assert_eq!(released, 0, "release mapped file pages: {}", std::io::Error::last_os_error());
-    };
-    let mut entries = Vec::new();
+    let mut entries = vec![0u8; PAGES * 8];
     for line in maps.lines() {
-        let mut words = line.split_whitespace();
-        let (Some(range), Some(perms), Some(_), Some(_), Some(inode)) = (words.next(), words.next(), words.next(), words.next(), words.next()) else { continue };
-        if inode == "0" { continue; }
+        if !line.ends_with("[anon:mimalloc]") { continue; }
+        let range = line.split_whitespace().next().expect("a mapping's range");
         let (a, b) = range.split_once('-').expect("a mapping's range");
         let (a, b) = (usize::from_str_radix(a, 16).expect("a mapping's start"), usize::from_str_radix(b, 16).expect("a mapping's end"));
-        // A shared mapping's pages are all the file's: its entries are not inherited, and the process keeps those it
-        // read once.
-        if perms.ends_with('s') {
-            release(a, b - a);
-            continue;
-        }
-        for chunk in (a..b).step_by(CHUNK * PAGE) {
-            let pages = ((b - chunk) / PAGE).min(CHUNK);
-            entries.resize(pages * 8, 0u8);
-            if pagemap.read_exact_at(&mut entries, (chunk / PAGE * 8) as u64).is_err() { break; }
-            // Present (bit 63) and a file page (bit 61), not a copied one.
-            let file = |k: usize| u64::from_le_bytes(entries[k * 8..k * 8 + 8].try_into().unwrap()) >> 61 & 0b101 == 0b101;
-            let mut k = 0;
-            while k < pages {
-                if !file(k) { k += 1; continue; }
-                let start = k;
-                while k < pages && file(k) { k += 1; }
-                release(chunk + start * PAGE, (k - start) * PAGE);
-            }
+        let mut at = a.next_multiple_of(HUGE);
+        while at + HUGE <= b {
+            if pagemap.read_exact_at(&mut entries, (at / PAGE * 8) as u64).is_err() { break; }
+            let resident = entries.chunks_exact(8).filter(|e| u64::from_le_bytes((*e).try_into().unwrap()) >> 63 == 1).count();
+            // A range the kernel cannot collapse now (its pages pinned, or no huge page free) stays as it is.
+            if resident >= FULL { unsafe { libc::madvise(at as *mut libc::c_void, HUGE, MADV_COLLAPSE) }; }
+            at += HUGE;
         }
     }
 }

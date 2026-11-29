@@ -236,6 +236,14 @@ impl StoredNode {
     fn unpack(self) -> Node {
         Node { tag: u32::from(self.tag), a: self.a, b: self.b, c: self.c, d: self.d }
     }
+
+    /// The hash of the node interned as this one: an application's without its cached spine.
+    #[inline]
+    fn hash(&self) -> u32 {
+        let mut n = self.unpack();
+        if n.tag == T_APP { (n.c, n.d) = (0, 0); }
+        hash_node(&n)
+    }
 }
 
 impl NodeFields for StoredNode {
@@ -289,22 +297,34 @@ pub fn hash_node(n: &Node) -> u32 {
 }
 
 /// Linear probing over local node indices and hash fingerprints. Empty slots are zero; occupied slots hold
-/// the one-based index below the hash bits outside the table mask. Full equality resolves collisions.
+/// the one-based index below the hash bits outside the mask, the smallest power of two minus one that covers the
+/// table. A hash's probe starts at its bits under the mask scaled to the table. Full equality resolves collisions.
 struct LocalTable {
     slots: Vec<u32>,
     len: usize,
+    mask: u32,
+    /// The number of bits under `mask`.
+    bits: u32,
 }
 
 impl LocalTable {
     fn new() -> LocalTable {
-        LocalTable { slots: vec![0; 1 << 12], len: 0 }
+        LocalTable::with_capacity(1 << 12)
+    }
+    fn with_capacity(cap: usize) -> LocalTable {
+        let bits = cap.next_power_of_two().trailing_zeros();
+        LocalTable { slots: vec![0; cap], len: 0, mask: ((1u64 << bits) - 1) as u32, bits }
+    }
+    /// The slot where the probe for hash `h` starts.
+    #[inline(always)]
+    fn home(&self, h: u32) -> usize {
+        ((u64::from(h & self.mask) * self.slots.len() as u64) >> self.bits) as usize
     }
     /// The local index of a node equal to `n`, or the slot where it would go.
     #[inline(always)]
     fn find(&self, h: u32, n: &Node, nodes: &[StoredNode]) -> Result<u32, usize> {
-        let mask = self.slots.len() - 1;
-        let fingerprint = h & !(mask as u32);
-        let mut i = h as usize & mask;
+        let fingerprint = h & !self.mask;
+        let mut i = self.home(h);
         loop {
             let s = self.slots[i];
             if s == 0 {
@@ -314,36 +334,41 @@ impl LocalTable {
             if id < nodes.len() && nodes[id].same_term(n) {
                 return Ok(id as u32);
             }
-            i = (i + 1) & mask;
+            i += 1;
+            if i == self.slots.len() { i = 0; }
         }
     }
     /// Record local index `idx` with hash `h` at the empty `slot` returned by `find`.
     #[inline]
     fn insert(&mut self, slot: usize, h: u32, idx: u32, hashes: impl Iterator<Item = u32>) {
-        let mask = self.slots.len() as u32 - 1;
-        self.slots[slot] = (idx + 1) | (h & !mask);
+        self.slots[slot] = (idx + 1) | (h & !self.mask);
         self.len += 1;
-        // Large declarations keep the index at most 75% full before committing another large array.
-        // The small tables retain spare buckets for their frequent unsuccessful probes.
-        if self.len * 2 > self.slots.len()
-            && (self.slots.len() < 1 << 26 || self.len * 4 > self.slots.len() * 3)
-        {
-            self.rebuild(self.slots.len() * 2, hashes);
+        // Large declarations keep the index at most 75% full, and grow it in steps of half its size or a third, so
+        // that a declaration of tens of millions of terms commits at most half again the array it needs. The small
+        // tables double and retain spare buckets for their frequent unsuccessful probes.
+        let cap = self.slots.len();
+        if cap < 1 << 25 {
+            if self.len * 2 > cap { self.rebuild(if cap < 1 << 24 { cap * 2 } else { Self::step(cap) }, hashes); }
+        } else if self.len * 4 > cap * 3 {
+            self.rebuild(Self::step(cap), hashes);
         }
+    }
+    /// The capacity after `cap` past the doubling sizes: alternately half again a power of two and the next power.
+    fn step(cap: usize) -> usize {
+        if cap.is_power_of_two() { cap / 2 * 3 } else { cap / 3 * 4 }
     }
     /// Re-insert the nodes in ID order into a table of `cap` slots.
     fn rebuild(&mut self, cap: usize, hashes: impl Iterator<Item = u32>) {
         // Release the old index before allocating its replacement.
         drop(std::mem::take(&mut self.slots));
-        self.slots = vec![0; cap];
-        self.len = 0;
-        let mask = cap - 1;
+        *self = LocalTable::with_capacity(cap);
         for (idx, hash) in hashes.enumerate() {
-            let mut i = hash as usize & mask;
+            let mut i = self.home(hash);
             while self.slots[i] != 0 {
-                i = (i + 1) & mask;
+                i += 1;
+                if i == cap { i = 0; }
             }
-            self.slots[i] = (idx as u32 + 1) | (hash & !(mask as u32));
+            self.slots[i] = (idx as u32 + 1) | (hash & !self.mask);
             self.len += 1;
         }
     }
@@ -694,8 +719,6 @@ pub struct Exprs {
     base_id_mask: u32,
     nodes: Slab<StoredNode>,
     properties: Slab<u32>,
-    /// Hashes for rebuilding the local index after a rewind; the persisted index rehashes only on growth.
-    local_hashes: Slab<u32>,
     persistent_page_size: Option<usize>,
     local: LocalTable,
     /// The index of the persisted terms: all of them, or in a lane those it persisted itself (`zygote_index`).
@@ -737,7 +760,6 @@ impl Exprs {
             base_id_mask: index_mask(base_len),
             nodes: Slab::new(persistent_capacity),
             properties: Slab::new(persistent_capacity),
-            local_hashes: Slab::new(0),
             persistent_page_size: None,
             local: LocalTable::new(),
             pindex: PersistedIndex::new(0, PBITS),
@@ -885,18 +907,19 @@ impl Exprs {
     pub fn write_info(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
         out.write_all(bytemuck::cast_slice(self.base_info))?;
         let mut buffer = Vec::with_capacity(4096);
-        for (hashes, properties) in self.local_hashes().chunks(4096).zip(self.properties.local().chunks(4096)) {
+        for (nodes, properties) in self.nodes.local().chunks(4096).zip(self.properties.local().chunks(4096)) {
             buffer.clear();
-            buffer.extend(hashes.iter().zip(properties).map(|(&hash, &data)| Info { hash, data }));
+            buffer.extend(nodes.iter().zip(properties).map(|(node, &data)| Info { hash: node.hash(), data }));
             out.write_all(bytemuck::cast_slice(&buffer))?;
         }
         Ok(())
     }
-    pub fn local_hashes(&self) -> &[u32] {
-        self.local_hashes.local()
+    /// The hashes of the local terms, in ID order.
+    pub fn local_hashes(&self) -> impl Iterator<Item = u32> + '_ {
+        self.nodes.local().iter().map(StoredNode::hash)
     }
     pub fn snapshot_table(&self) -> Vec<u32> {
-        let hashes = self.base_info.iter().map(|info| info.hash).chain(self.local_hashes().iter().copied());
+        let hashes = self.base_info.iter().map(|info| info.hash).chain(self.local_hashes());
         build_table(self.len(), hashes)
     }
     pub fn local_len(&self) -> usize {
@@ -1046,8 +1069,8 @@ impl Exprs {
         let idx = self.nodes.len() as u32;
         self.nodes.push(StoredNode::pack(self.cache_spine(n)));
         self.properties.push(properties);
-        self.local_hashes.push(h);
-        self.local.insert(slot, h, idx, self.local_hashes.local().iter().copied());
+        debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
+        self.local.insert(slot, h, idx, self.nodes.local().iter().map(StoredNode::hash));
         Expr(self.base_len + idx)
     }
 
@@ -1198,11 +1221,10 @@ impl Exprs {
         let (n, b, s, k) = self.checkpoint;
         self.nodes.truncate(n);
         self.properties.truncate(n);
-        self.local_hashes.truncate(n);
         // Keep the table's size unless it is far larger than what remains needs.
         let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
-        self.local.rebuild(cap, self.local_hashes.local().iter().copied());
+        self.local.rebuild(cap, self.nodes.local().iter().map(StoredNode::hash));
         self.front.fill(0);
         self.inst1_gen = self.inst1_gen.wrapping_add(1);
         if self.inst1_gen == 0 {
@@ -1250,7 +1272,6 @@ impl Exprs {
     pub fn release_unused_pages(&mut self) {
         self.nodes.release_unused();
         self.properties.release_unused();
-        self.local_hashes.release_unused();
     }
 }
 
@@ -1562,7 +1583,8 @@ mod tests {
                 assert_eq!(table.find(info.hash, &n.unpack(), &nodes), Ok(i as u32));
             }
             assert!(table.find(0, &Node::of(E::Nat(u64::MAX)), &nodes).is_err());
-            table.rebuild(table.slots.len() * 2, infos.iter().map(|info| info.hash));
+            // Through half again a power of two and back.
+            table.rebuild(LocalTable::step(table.slots.len()), infos.iter().map(|info| info.hash));
         }
     }
 

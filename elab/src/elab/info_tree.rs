@@ -87,6 +87,8 @@ impl TacticState {
 pub enum Context {
     /// `commandCtx`: the command's context, its metavariables as they are when its trees are read.
     Command,
+    /// A command context captured before a scoped term leaves its environment, namespace and options.
+    SavedCommand(LeanContext),
     ParentDecl(Name),
     AutoImplicit(Vec<Expr>),
 }
@@ -94,6 +96,32 @@ pub enum Context {
 /// A Lean `InfoTree` object Lean code recorded, owned.
 #[derive(Debug)]
 pub struct LeanTree(pub O);
+
+/// The owned Lean values of a scoped command context. Its metavariable context is made with the tree it encloses.
+#[derive(Debug)]
+pub struct LeanContext {
+    pub(crate) env: O,
+    pub(crate) options: O,
+    pub(crate) namespace: O,
+    pub(crate) opens: O,
+}
+
+impl Clone for LeanContext {
+    fn clone(&self) -> Self {
+        for object in [self.env, self.options, self.namespace, self.opens] {
+            lean_rt::obj::inc(object);
+        }
+        Self { env: self.env, options: self.options, namespace: self.namespace, opens: self.opens }
+    }
+}
+
+impl Drop for LeanContext {
+    fn drop(&mut self) {
+        for object in [self.env, self.options, self.namespace, self.opens] {
+            dec(object);
+        }
+    }
+}
 
 impl Clone for LeanTree {
     fn clone(&self) -> Self {
@@ -296,7 +324,7 @@ impl<C: Core> Elab<C> {
             return;
         }
         let mut extra = self.info.trees.split_off(start + 1);
-        if let Tree::Context(Context::Command, tree) = &mut self.info.trees[start]
+        if let Tree::Context(Context::Command | Context::SavedCommand(_), tree) = &mut self.info.trees[start]
             && let Tree::Node(Info::Command { .. }, children) = &mut **tree
         {
             children.append(&mut extra);
@@ -325,17 +353,18 @@ impl<C: Core> Elab<C> {
         self.push_info_frame();
         let r = f(self);
         let trees = self.pop_info_frame();
-        let trees: Vec<Tree> = trees.into_iter().map(|t| Tree::Context(c.clone(), Box::new(t.substitute(&self.info.assignment)))).collect();
-        // The command's context is the declaration's: its trees are made Lean's while its terms are alive, when Lean
-        // code will read them.
-        let trees = match c {
-            Context::Command if self.info_readers > 0 => match self.lean_meta_info_trees(&trees, &self.info.assignment.clone()) {
-                Some(Ok(ts)) => ts.into_iter().map(Tree::Frozen).collect(),
+        // Preserve the command's scoped values while native trees and their pending holes stay in the same
+        // conversion as the enclosing declaration. This also gives free-variable uses one identity across scopes.
+        let c = if matches!(c, Context::Command) && self.info_readers > 0 {
+            match self.lean_meta_command_info_context() {
+                Some(Ok(context)) => Context::SavedCommand(context),
                 Some(Err(m)) => return Err(crate::meta::Ex::Error(m.into())),
-                None => trees,
-            },
-            _ => trees,
+                None => c,
+            }
+        } else {
+            c
         };
+        let trees: Vec<Tree> = trees.into_iter().map(|t| Tree::Context(c.clone(), Box::new(t.substitute(&self.info.assignment)))).collect();
         self.info.trees.extend(trees);
         r
     }
@@ -351,6 +380,18 @@ impl<C: Core> Elab<C> {
         if let Some(t) = trees.pop() {
             self.info.assignment.insert(m, std::rc::Rc::new(t));
         }
+        r
+    }
+
+    /// `withInfoHole` of a metavariable no tree has a hole of (`tacticToDischarge`'s goal, which `Term.runTactic` runs
+    /// the discharger on): the trees `f` records belong to no tree, and are dropped.
+    pub(crate) fn with_unreferenced_info_hole<T>(&mut self, f: impl FnOnce(&mut Self) -> R<T>) -> R<T> {
+        if !self.info.enabled {
+            return f(self);
+        }
+        self.push_info_frame();
+        let r = f(self);
+        drop(self.pop_info_frame());
         r
     }
 

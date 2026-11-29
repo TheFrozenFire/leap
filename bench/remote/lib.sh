@@ -311,8 +311,8 @@ native_objects_get() {
   [ "$(cat "$R/shared/$id-native" 2>/dev/null)" != "$sig" ] || return 0
   list=$(mktemp)
   (cd "$NATIVE_OBJECTS" && find . -maxdepth 1 -name '*.o' \( -atime -3 -o -mtime -3 \) -printf '%f\n') > "$list"
-  vm_ssh "$id" "mkdir -p /home/agent/leap-cache/native/objects" &&
-    vm_rsync "$id" -a --ignore-existing --files-from="$list" "$NATIVE_OBJECTS/" "$id:/home/agent/leap-cache/native/objects/" &&
+  vm_ssh "$id" "mkdir -p /home/agent/.cache/leap/native/objects" &&
+    vm_rsync "$id" -a --ignore-existing --files-from="$list" "$NATIVE_OBJECTS/" "$id:/home/agent/.cache/leap/native/objects/" &&
     echo "$sig" > "$R/shared/$id-native"
   rm -f "$list"
 }
@@ -321,8 +321,8 @@ native_objects_put() {
   local id=$1 marker=$2 list
   ! is_host "$id" || return 0
   list=$(mktemp)
-  vm_ssh "$id" "cd /home/agent/leap-cache/native/objects 2> /dev/null && find . -maxdepth 1 -name '*.o' -newer $marker -printf '%f\n' || true" > "$list" &&
-    { [ ! -s "$list" ] || vm_rsync "$id" -a --ignore-existing --files-from="$list" "$id:/home/agent/leap-cache/native/objects/" "$NATIVE_OBJECTS/"; } ||
+  vm_ssh "$id" "cd /home/agent/.cache/leap/native/objects 2> /dev/null && find . -maxdepth 1 -name '*.o' -newer $marker -printf '%f\n' || true" > "$list" &&
+    { [ ! -s "$list" ] || vm_rsync "$id" -a --ignore-existing --files-from="$list" "$id:/home/agent/.cache/leap/native/objects/" "$NATIVE_OBJECTS/"; } ||
     say "could not copy $id's new native objects to the host"
   rm -f "$list"
 }
@@ -761,6 +761,7 @@ lease() {
             LEASED=$id LEASE_SLOT=$slot
             rm -f ${mark:+"$mark"} ${writer:+"$writer"}
             is_host "$id" || lease_log lease "$id" "$slot" "$role" "$key"
+            [ -z "$waited" ] || say "waited $((SECONDS - since)) s for a $role VM"
             return 0
           fi
         fi

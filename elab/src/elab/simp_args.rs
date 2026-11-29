@@ -131,7 +131,7 @@ impl<C: Core> Elab<C> {
                     }
                 }
                 SimpArgResult::AddLetToUnfold(x) => {
-                    ctx.unfold_fvars.insert(*x);
+                    ctx.add_unfold_fvar(*x, self.m.st_ref().fvar_root(*x));
                     ctx.overlay_version += 1;
                 }
                 &SimpArgResult::AddSimproc { name, post } => {

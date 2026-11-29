@@ -6,12 +6,12 @@
 #   verification-P  project P's part of the verification board (elab/verif-run.sh on $s/verif-elab):
 #                   OUT/verification/{term,tac}/P, verification-P.log;
 #   files-P         the file build of project P (bench/file-build/board.sh's build): OUT/files/P, files/P.log; with
-#                   MODULEs, of those modules and the project modules they import; after a warm-up build of P's
-#                   first guard module, which makes the VM-local caches the measured build reads; OUT/files/P/wall.json
+#                   MODULEs, of those modules and the project modules they import; after the same build's startup
+#                   alone (`--startup-only`), which makes the VM-local caches the measured build reads; OUT/files/P/wall.json
 #                   has its wall time. With STOCK_WALL=1, also stock's wall time on this machine: files/P.stock-wall.json.
 #   guard-P MODULE... the landing guard's build of those modules of project P and the project modules they import,
 #                   unmeasured (no warm-up): OUT/files/P, files/P.log.
-#   full-pss-P      build all of P after a focused warm-up, for a paired probe of its peak memory and span.
+#   full-pss-P      build all of P after its startup alone, for a paired probe of its peak memory and span.
 #   perf-P          repeat the given guard closure for project P after a warm-up build of it:
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
@@ -61,11 +61,11 @@ declare -A checkout=([comppoly]=$s/projects/CompPoly [compstark]=$s/projects/Com
 # build the span models, whatever the VM's size). The build runs in a
 # cgroup of its own (a scope of the user's systemd), from cold caches (dropped just before: the part is its VM's only
 # job), and DIR/memory.json gets the peak of the anonymous memory charged to it, the build's processes together, as
-# peakCgroup, and the peak of that anonymous memory plus the page cache charged to it (every file page the build read or
-# wrote) as peakMemory, with its two parts then (peakMemoryAnon, peakMemoryFile), each with when the build reached it
-# (peakCgroupMillis, peakMemoryMillis; bench/cgroup-anon-peak.py): unlike the build's own samples of its process tree,
-# which charge each forked process the anonymous pages it shares with the zygote, these count each page once and miss no
-# short peak of a child.
+# peakCgroup, and the peak of that anonymous memory plus the page cache the build read (every file page it fetched,
+# readahead included, not the pages it wrote) as peakMemory, with its two parts then (peakMemoryAnon, peakMemoryFile),
+# each with when the build reached it (peakCgroupMillis, peakMemoryMillis; bench/cgroup-anon-peak.py): unlike the
+# build's own samples of its process tree, which charge each forked process the anonymous pages it shares with the
+# zygote, these count each page once and miss no short peak of a child.
 # The projects' dependency sets are built over our own Lean core: a file build runs on the complete artifact toolchain set
 # of this checkout's LeapMeta (deps/leap/DIR, LEAP_TOOLCHAIN), which carries that core, with BIN's native library for it.
 # The checkout is the source tree elab/lean-meta is in: the performance parts' tree holds only binaries and a link to it.
@@ -120,14 +120,12 @@ case $part in
   files-*)
     p=${part#files-}
     mkdir -p "$out/files"
-    # A throwaway build of the project's first guard module first makes the VM-local caches the measured build reads
-    # (the kernel base, the dependency snapshot): a VM whose disk trim removed one would otherwise build it inside the
+    # The measured build's startup alone first makes the VM-local caches the build reads (the kernel base, the
+    # dependency snapshot, the startup's indexes of the images): a VM without one would otherwise make it inside the
     # measurement, in memory (some 3 GB more peak anonymous memory on CompStark) and instructions.
     warm=$(mktemp -d)
     trap 'rm -rf "$warm"' EXIT
-    module=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
-    [ -n "$module" ]
-    file_build "$bin" "$p" "$warm/$p" "$module"
+    file_build "$bin" "$p" "$warm/$p" --startup-only "$@"
     dest=$out/files/$p
     start=$(date +%s%N)
     file_build "$bin" "$p" "$dest" "$@"
@@ -148,10 +146,8 @@ PY
     dest=$out/files/$p
     warm=$(mktemp -d)
     trap 'rm -rf "$warm"' EXIT
-    module=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
-    [ -n "$module" ]
-    file_build "$bin" "$p" "$warm/$p" "$module"
-    if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
+    file_build "$bin" "$p" "$warm/$p" --startup-only
+    if grep -q '^build failed: ' "$warm/$p.log"; then
       cp "$warm/$p.log" "$dest.log"
       exit 1
     fi
@@ -326,7 +322,7 @@ a, b = sys.argv[1:]
 lines = lambda p, drop: [json.dumps({k: v for k, v in json.loads(l).items() if k not in drop}, sort_keys=True) for l in open(p)]
 measured = {
     'elab.jsonl': ('instructions', 'cpu', 'coreTactics'), 'gate.jsonl': ('instructions', 'cpu'),
-    'status.jsonl': ('instructions', 'coreTactics', 'metaRuns', 'compileRuns', 'elaborationRuns', 'memory'),
+    'status.jsonl': ('instructions', 'instructionParts', 'coreTactics', 'metaRuns', 'compileRuns', 'elaborationRuns', 'memory'),
 }
 files = lambda d: {os.path.relpath(os.path.join(r, f), d) for r, _, fs in os.walk(d) if not os.path.relpath(r, d).startswith('deps')
                    for f in fs if f not in ('memory.json', 'memory-samples.jsonl', 'trace.jsonl', 'externs.json') and not f.endswith('.log')}

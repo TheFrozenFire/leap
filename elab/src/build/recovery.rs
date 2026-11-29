@@ -271,6 +271,14 @@ struct Watch {
 /// A lane process's exit status after the module it built: the zygote forks the lane again for its next one.
 pub(super) const NEXT_MODULE: i32 = 75;
 
+/// End a lane's process with `code`, its output flushed: without the thread-local destructors and exit handlers that
+/// `std::process::exit` runs, which would free the state the process shares with its zygote and so copy its pages.
+pub(super) fn end_lane(code: i32) -> ! {
+    use std::io::Write;
+    let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    unsafe { libc::_exit(code) }
+}
+
 pub(super) enum Fork {
     /// The lanes' parent, once every lane ended: the build's exit code.
     Parent(i32),
@@ -330,7 +338,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
         fs::write(work.join("skips.json"), serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
         *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
-        super::memory::release_file_pages();
+        super::memory::collapse_heap();
         match unsafe { libc::fork() } {
             -1 => panic!("fork a lane: {}", std::io::Error::last_os_error()),
             0 => {

@@ -17,7 +17,6 @@ mod image_index;
 mod externs;
 mod fun_ind;
 mod reserved;
-mod fresh;
 mod lcnf;
 mod config;
 mod grind;
@@ -1419,7 +1418,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         lean_rt::prims::json::register(rt);
         fun_ind::register(rt);
         reserved::register(rt);
-        fresh::register(rt);
         lcnf::register(rt);
         config::register(rt);
         info::register(rt);
@@ -2601,6 +2599,9 @@ pub fn finish_run<C: Core>() {
     // A profiling run's report: the functions that ran, added to those of earlier runs (`lean_native::HOT`).
     if native_mode() == NativeMode::Profile {
         let path = std::env::var("LEAP_NATIVE_HOT_OUT").unwrap();
+        // A build's processes add theirs one at a time.
+        let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(format!("{path}.lock")).unwrap_or_else(|e| panic!("{path}.lock: {e}"));
+        lock.lock().unwrap_or_else(|e| panic!("{path}.lock: {e}"));
         let mut all: std::collections::BTreeSet<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().map(String::from).collect();
         all.extend(meta.rt.native_ran());
         let text: String = all.into_iter().map(|n| n + "\n").collect();
@@ -3081,7 +3082,7 @@ pub fn set_build_imports(names: &[String], build_modules: &[String], dependencie
 
 /// The image of `module`, a module the build's dependency set built, made from its artifact: each `.olean` part a
 /// `ModuleData` of the module's imports and the entries its artifact holds for that part, its constants the native
-/// environment's. Its IR is the artifact's, but for the modules of stock's toolchain, whose IR is the runtime's own
+/// environment's, which the `ModuleData` Lean code gets for it makes on first access (`env::artifact_module_data`). Its IR is the artifact's, but for the modules of stock's toolchain, whose IR is the runtime's own
 /// program (stock's `.ir` on the search path), as Lean's executable links them. Our stack's toolchain ([`toolchain_set`])
 /// is its artifacts' images, IR included.
 fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
@@ -3177,7 +3178,7 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
         let Some(decls) = Images::entries(m.ir.root, "Lean.IR.declMapExt") else { continue };
         for k in 0..unsafe { array_size(decls) } {
             let h = unsafe { lean_rt::ir::decode_head(array_get(decls, k)) };
-            heads.insert(name_string(h.name), (h.params.iter().map(|p| (p.ty, p.borrow)).collect(), h.ret));
+            heads.insert(name_string(h.name()), (h.params.iter().map(|p| (p.ty, p.borrow)).collect(), h.ret));
         }
     }
     let mut differing = Vec::new();
@@ -3202,6 +3203,11 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
 }
 
 /// Whether `module`'s image takes its IR from its artifact ([`artifact_image`]).
+/// Whether `module`'s image is made from an artifact of our own build ([`artifact_image`]).
+pub(self) fn artifact_module(module: &str) -> bool {
+    toolchain_set().is_some_and(|t| t.contains_key(module)) || DEPENDENCY_IMAGES.with(|d| d.borrow().contains_key(module))
+}
+
 pub(self) fn artifact_ir(module: &str) -> bool {
     artifact_ir_hash(module).is_some()
 }
@@ -3883,6 +3889,14 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
         let mut meta = Meta::enter(self)?;
         let r = info::convert(&mut meta.rt, ts, holes).map_err(|Trap(t)| format!("info trees: {t}"));
+        drop(meta);
+        Some(r)
+    }
+
+    /// Capture a scoped command's environment, options, namespace and opens for its info tree.
+    pub(crate) fn lean_meta_command_info_context(&mut self) -> Option<Result<crate::elab::info_tree::LeanContext, String>> {
+        let mut meta = Meta::enter(self)?;
+        let r = info::snapshot_command_context(&mut meta.rt).map_err(|Trap(t)| format!("command info context: {t}"));
         drop(meta);
         Some(r)
     }

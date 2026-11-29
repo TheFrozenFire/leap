@@ -1499,11 +1499,40 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// `simp`'s unused arguments as stock's linter finds them: a `let` the simprocs' discrimination tree unfolds while it
+/// matches a term, in a branch `reduceIte` then drops, is used, and what a discharger's `simp` records is not the
+/// command's. Of the fixture's arguments, only the `let` of `untouched` is unused.
+#[test]
+fn unused_simp_args_as_stock() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/unused_simp_args.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    let unused: Vec<&str> = messages.lines().filter(|l| l.contains("This simp argument is unused")).collect();
+    assert_eq!(unused.len(), 1, "{messages}");
+    assert!(unused[0].starts_with("31:"), "{messages}");
+}
+
 /// The equation lemma of an alternative an earlier one overlaps keeps `simpH`'s local-context order of the overlap
 /// hypothesis: the equation `injection` splits off the first discriminant comes after the second discriminant's.
 #[test]
 fn overlap_hypotheses_in_context_order() {
     check_project(&[("CompPoly", include_str!("fixtures/overlap_hypotheses_order.lean"))]);
+}
+
+/// Lean code reads an imported module's constants off its `ModuleData` (`constNames`), the module one of the
+/// dependency set's artifacts.
+#[test]
+fn imported_module_data_lists_its_constants() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/imported_const_names.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("toPerm listed: true"), "{messages}");
+}
+
+/// `exact?` finds a lemma of an imported module of the dependency set, whose `ModuleData.constants` it walks.
+#[test]
+fn library_search_finds_imported_lemmas() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/imported_library_search.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("Equiv.symm_apply_apply"), "{messages}");
 }
 
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
@@ -1739,6 +1768,24 @@ fn induction_alts_tactic_context() {
     check_project(&[("CompPoly", include_str!("fixtures/induction_alts_tactic_context.lean"))]);
 }
 
+/// Tactics beneath `·` retain the placeholder's source range for tactic linters.
+#[test]
+fn cdot_tactic_source_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/cdot_tactic_source_info.lean"))]);
+}
+
+/// A scoped term keeps tactic info for branch proofs solved after the scope is captured.
+#[test]
+fn scoped_pending_tactic_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/scoped_pending_tactic_info.lean"))]);
+}
+
+/// A scoped command keeps free-variable uses in the same info-tree conversion as their binders.
+#[test]
+fn scoped_variable_use_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/scoped_variable_use.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {
@@ -1794,6 +1841,12 @@ fn dsimp_visits_assigned_metavariable_lambdas() {
 #[test]
 fn dsimp_reduces_to_a_fixpoint_before_visiting() {
     check_project(&[("CompPoly", include_str!("fixtures/dsimp_reduce_to_fixpoint.lean"))]);
+}
+
+/// `mod_cast` on an integer numeral's disequality records the extra module uses stock's does.
+#[test]
+fn norm_cast_int_numeral_ne_records_stock_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/norm_cast_int_numeral_ne.lean"))]);
 }
 
 /// A notation whose right-hand side has a choice node mentioning a variable in each alternative (`{x}`) gets its
@@ -2069,6 +2122,12 @@ fn guarded_checks_reuse_matcher_names() {
 #[test]
 fn info_tree_variables_take_uniq_names() {
     check_project(&[("CompPoly", include_str!("fixtures/info_tree_uniq_names.lean"))]);
+}
+
+/// Match branch variables retain their link to generalized binders for info-tree linters.
+#[test]
+fn match_generalized_binder_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_generalized_binder_info.lean"))]);
 }
 
 /// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
@@ -2514,4 +2573,12 @@ fn frontend_lakefiles_check_in_separate_environments() {
 #[test]
 fn grind_set_config_records() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_set_config_records.lean"))]);
+}
+
+/// Lean's `cbv` under `conv` shares each step's terms with `shareCommonAlphaInc`. The terms it gets back from native
+/// operations are handles, rebuilt from their children on every visit; with each handle's shared form remembered,
+/// a step shares only its new nodes.
+#[test]
+fn conv_cbv_shares_handles_once() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/cbv_conv_dedup.lean"))]);
 }

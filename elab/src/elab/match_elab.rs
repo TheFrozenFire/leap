@@ -1098,6 +1098,15 @@ impl<C: Core> Elab<C> {
         let (ps, mt) = self.with_ref(&alt.lhs, |me| me.with_synthesize(|me| me.elab_patterns(&patterns, discrs.len(), match_type)))?;
         let (decls, pats, mt) = self.to_dep_elim_patterns(&explicit, &ps, mt)?;
         let eqs = self.alt_eqs(discrs, &pats)?;
+        // The generalized pattern variables replace the locals cleared from the alternative's context.
+        // Link them so info-tree readers can find uses of the original binders in the branch.
+        for (&id, &base) in decls.iter().rev().zip(to_clear.iter().rev()) {
+            self.push_info_leaf(super::info_tree::Info::FVarAlias {
+                user_name: self.m.fdecl(id).name,
+                id,
+                base,
+            });
+        }
         let mt = self.m.instantiate_mvars(mt);
         let (h, _) = self.m.st_ref().app_args(mt);
         let mt2 = if matches!(self.m.st_ref().get(h), E::MVar(_)) { self.m.new_type_mvar() } else { mt };

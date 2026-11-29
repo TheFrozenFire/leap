@@ -41,7 +41,9 @@ pub fn run_program(exe: &Path, args: &[String]) -> i32 {
     let set = program_set(exe, &toolchain, &payload.modules);
     crate::cli::use_toolchain(&toolchain_dir);
     let exe = std::path::absolute(exe).expect("an absolute path");
-    crate::cli::run_main(&set, &payload.root, args, &exe, &std::env::current_dir().expect("the current directory")).0
+    let (code, _, output) = crate::cli::run_main(&set, &payload.root, args, &exe, &std::env::current_dir().expect("the current directory"), &[]);
+    std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the program's output");
+    code
 }
 
 /// The dependency set of `modules` (a `modules.txt`, the toolchain set's modules first), made from the user cache's

@@ -536,14 +536,17 @@ def shard_targets(prep, shard, shards, files=()):
             targets += [f'{q}@{c}' for c in cases.get(d, [])] if PILES[d].cases else [q]
     targets += packages
     if files:
-        def rel(t):
-            q, _, case = t.replace('«', '').replace('»', '').partition('@')
-            d, name = q.split('.', 1)
-            return test_rel(d, case or name)
         # In the files' order, so that a caller's ordering decides the shards (the CI balances its tests by cost).
         order = {f: i for i, f in enumerate(files)}
-        targets = sorted((t for t in targets if rel(t) in order), key=lambda t: order[rel(t)])
+        targets = sorted((t for t in targets if target_rel(t) in order), key=lambda t: order[target_rel(t)])
     return targets[shard::shards]
+
+
+def target_rel(t):
+    """A shard target's test, PILE/FILE (test_rel)."""
+    q, _, case = t.replace('«', '').replace('»', '').partition('@')
+    d, name = q.split('.', 1)
+    return test_rel(d, case or name)
 
 
 def save_result(checkpoints, i, row):
@@ -619,6 +622,9 @@ def build_shard(work, targets, checkpoints, results):
     (src / 'lakefile.toml').write_text(lakefile())
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
                LEAP_LEAN_PATH=f'{phb}:{LIB}:{ROOT / "elab/lean-meta/.lake/build/lib/lean"}')
+    # LEAP_BUILD_CHECKPOINTS is the shard's own result store (remote-run's), not a dependency run's: a build that sees
+    # it runs as one of a dependency run's lanes.
+    env.pop('LEAP_BUILD_CHECKPOINTS', None)
 
     stock = {(r['dir'], r['name']): r['instructions'] or 0 for r in map(json.loads, (PREP / 'stock.jsonl').read_text().splitlines())}
     active = set()
@@ -784,6 +790,17 @@ def build_shard(work, targets, checkpoints, results):
                 'instructions': row and (row.get('instructions') or {}).get('total')}
 
     pending = [i for i in range(len(targets)) if i not in results]
+    # A build's startup makes the VM-local caches the builds read (the startup caches of its image set); on a cold VM
+    # the first concurrent builds would each make them inside their time limit. One build's startup runs alone first
+    # (`--startup-only`), as validation's measured file builds warm up.
+    warm = [targets[i].partition('@')[0] for i in pending if not PILES[targets[i].split('.')[0]].packages]
+    if warm:
+        with (work / 'warm.log').open('w') as log:
+            warmed = run_build([str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'),
+                       str(inputs / 'modules'), str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(work / 'warm'),
+                       '--header-references', warm[0], '--startup-only'], log, pile_dir(warm[0].split('.')[0]), {}, 1800)
+        if warmed != 0:
+            print(f"the startup warm-up exited {warmed}: {(work / 'warm.log').read_text(errors='replace')[-500:]}", flush=True)
     # Three concurrent builds leave room for their native linkers and kernel checkers.
     # An OOM retry isolates tests so the VM's OOM counter identifies the affected test.
     workers = (1 if oom_retry else 3) if checkpoints else BUILDS

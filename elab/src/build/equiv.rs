@@ -48,6 +48,8 @@ pub struct Report {
     /// The namespaces (canonical name arrays) of stock's and of ours only auxiliary constants are in: `addDecl`
     /// registers them for auxiliary declarations, which compare free.
     pub aux_namespaces: [Vec<String>; 2],
+    /// The kind of each record [`records`] compared (its first field), by its canonical form.
+    pub record_kinds: FxHashMap<String, String>,
 }
 
 impl Report {
@@ -986,6 +988,7 @@ pub fn ordered_records(names: &crate::name::Names, stock: &serde_json::Value, ou
 /// other's does not count, nor the namespace record of a namespace only auxiliary constants are in.
 pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Report) {
     let to = RecordRenaming::new(names, &r.renamed);
+    let kinds = std::cell::RefCell::new(std::mem::take(&mut r.record_kinds));
     let set = |s: &str, side: usize| -> FxHashMap<String, usize> {
         let json = |ns: &[Name]| -> FxHashSet<String> { ns.iter().map(|&n| canonical(&crate::run::name_json(names, n))).collect() };
         let one_sided = json(&r.one_sided[side]);
@@ -997,12 +1000,16 @@ pub fn records(names: &crate::name::Names, stock: &str, ours: &str, r: &mut Repo
                 continue;
             }
             let v = if side == 0 { to.apply(v) } else { v };
+            let kind = l.trim_start().strip_prefix("{\"").and_then(|rest| rest.split_once('"')).map_or("", |(k, _)| k);
             // A set: stock's records of copies that map to one auxiliary declaration of ours become one.
-            m.insert(canonical(&v), 1);
+            let c = canonical(&v);
+            kinds.borrow_mut().insert(c.clone(), kind.to_owned());
+            m.insert(c, 1);
         }
         m
     };
     let (a, b) = (set(stock, 0), set(ours, 1));
+    r.record_kinds = kinds.into_inner();
     let mut missing = Vec::new();
     for (k, &n) in &a {
         for _ in b.get(k).copied().unwrap_or(0)..n {

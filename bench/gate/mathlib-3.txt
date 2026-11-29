@@ -1,11 +1,7 @@
-Mathlib.Algebra.Homology.HomologySequence
-Mathlib.Algebra.Homology.ShortComplex.ShortExact
 Mathlib.AlgebraicTopology.ModelCategory.LeftHomotopy
 Mathlib.CategoryTheory.Adjunction.FullyFaithful
 Mathlib.CategoryTheory.Bicategory.Coherence
 Mathlib.CategoryTheory.Comma.Over.Pullback
-Mathlib.CategoryTheory.Distributive.Cartesian
-Mathlib.CategoryTheory.Functor.KanExtension.Dense
 Mathlib.CategoryTheory.LiftingProperties.Adjunction
 Mathlib.CategoryTheory.LiftingProperties.Basic
 Mathlib.CategoryTheory.Limits.Bicones
@@ -22,6 +18,7 @@ Mathlib.CategoryTheory.Limits.Weighted.PreservesLimit
 Mathlib.CategoryTheory.Localization.Predicate
 Mathlib.CategoryTheory.Monad.Products
 Mathlib.CategoryTheory.Monoidal.Discrete
+Mathlib.CategoryTheory.Monoidal.Free.Coherence
 Mathlib.CategoryTheory.Sites.Hypercover.ZeroFamily
 Mathlib.CategoryTheory.Sites.IsSheafFor
 Mathlib.Order.Category.LinOrd

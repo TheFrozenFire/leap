@@ -77,6 +77,15 @@ pub fn main(args: &[String]) -> i32 {
     }
 }
 
+/// The installation of [`TOOLCHAIN`] in elan's directory (`ELAN_HOME`, `~/.elan`): the toolchain prefix Lake is
+/// given, of which leap runs and reads nothing.
+pub(crate) fn toolchain_prefix() -> PathBuf {
+    let elan = std::env::var_os("ELAN_HOME").map_or_else(|| PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".elan"), PathBuf::from);
+    let prefix = elan.join("toolchains").join(toolchain_name());
+    if !prefix.is_dir() { fail(&format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display())); }
+    prefix
+}
+
 /// elan's directory name of [`TOOLCHAIN`] (`leanprover/lean4:v4.35.0` is `leanprover--lean4---v4.35.0`).
 fn toolchain_name() -> String {
     TOOLCHAIN.replace(':', "---").replace('/', "--")
@@ -135,9 +144,7 @@ struct Workspace {
 
 impl Workspace {
     fn new(dir: PathBuf) -> Workspace {
-        let elan = std::env::var_os("ELAN_HOME").map_or_else(|| PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".elan"), PathBuf::from);
-        let prefix = elan.join("toolchains").join(toolchain_name());
-        if !prefix.is_dir() { fail(&format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display())); }
+        let prefix = toolchain_prefix();
         let base = toolchain_set();
         use_toolchain(&base);
         let state = dir.join(".lake/leap");
@@ -153,18 +160,16 @@ impl Workspace {
         let _ = std::fs::remove_file(&path);
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
         let leap = std::env::current_exe().expect("this executable");
-        let resolver = resolver(&self.base);
-        // Lake's configuration caches (`.lake/config/N/lakefile.olean`) carry the toolchain's githash in their trace:
-        // with the resolver's key there (Lake's `LEAN_GITHASH`), the resolver imports only the caches it wrote and
-        // elaborates a lakefile whose cache another toolchain wrote, stock's included.
-        let key = resolver.parent().and_then(Path::file_name).expect("the resolver's key").to_string_lossy();
+        let resolver = resolver(&self.base, &[]);
+        // The resolver's githash ([`resolver_githash`]) is this process's: the plan cache observes it as the run does.
         // SAFETY: the command line's process has one thread; what it starts inherits the environment.
-        unsafe { std::env::set_var("LEAN_GITHASH", format!("leap-{key}")); }
+        unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
         if let Some(plan) = plan_cache::lookup(&entry, &path) { return plan; }
         let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string()];
         args.extend(targets.iter().cloned());
-        let (code, observed) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir);
+        let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &[]);
+        std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output");
         if code != 0 { std::process::exit(1); }
         let plan = Plan::load(&path);
         if let Some(observed) = observed {
@@ -195,10 +200,9 @@ impl Workspace {
         let base = base.unwrap_or_else(|| self.base.clone());
         let out = self.state.join("build");
         self.run(plan, &base, &out, modules, &plan.modules.iter().collect::<Vec<_>>());
-        let base_set = crate::build::deps::DependencySet::load(&base);
+        let base_set = load_set(&base);
         let made = self.with_earlier(&base_set, &out, built_modules(&out));
-        if self.set().exists() { std::fs::remove_dir_all(self.set()).expect("remove the workspace's earlier set"); }
-        crate::build::deps::DependencySet::write(&self.set(), &base_set, &out.join("artifacts"), &made, &base.join("head.jsonl"));
+        crate::build::deps::DependencySet::update(&self.set(), &base_set, &out.join("artifacts"), &made, &base.join("head.jsonl"));
         builds.push(out);
         builds
     }
@@ -209,7 +213,7 @@ impl Workspace {
     /// build process; otherwise the build takes the requested `modules` still missing from the set.
     fn run(&self, plan: &Plan, base: &Path, out: &Path, modules: &[String], wanted: &[&crate::build::plan::Module]) {
         if out.exists() { std::fs::remove_dir_all(out).expect("remove the earlier build"); }
-        let base_set = crate::build::deps::DependencySet::load(base);
+        let base_set = load_set(base);
         let present: rustc_hash::FxHashSet<&str> = base_set.names().collect();
         let unbuilt: Vec<_> = wanted.iter().copied().filter(|m| !present.contains(m.name.as_str())).collect();
         let cache = crate::build::user_cache::UserCache::open();
@@ -265,7 +269,7 @@ impl Workspace {
     fn dependency_set(&self, plan: &Plan) -> Option<PathBuf> {
         let dependencies: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
         if dependencies.is_empty() { return None; }
-        let base = crate::build::deps::DependencySet::load(&self.base);
+        let base = load_set(&self.base);
         let cache = crate::build::user_cache::UserCache::open();
         let modules: Vec<(String, crate::artifact::Hash)> = cached_artifacts(&cache, &base, &dependencies, &plan.settings())?
             .into_iter().map(|(m, entry)| (m, entry.artifact)).collect();
@@ -289,7 +293,7 @@ impl Workspace {
     fn launcher(&self, exe: &crate::build::plan::Exe) {
         let modules = std::fs::read_to_string(self.set().join("modules.txt"))
             .unwrap_or_else(|e| fail(&format!("{}: {e}", self.set().join("modules.txt").display())));
-        let toolchain = crate::build::deps::DependencySet::load(&self.base);
+        let toolchain = load_set(&self.base);
         let runtime = std::env::current_exe().expect("this executable").display().to_string();
         crate::launch::write_executable(&self.dir.join(&exe.file), &crate::launch::Payload {
             runtime, toolchain: crate::artifact::hex(&toolchain.key()), root: exe.root.clone(), modules });
@@ -422,39 +426,102 @@ fn cached_build(cache: &crate::build::user_cache::UserCache, out: &Path, hits: &
 /// The source of `LakeOptions`, the resolver of Lake workspaces (elab/lean-meta/LakeOptions.lean).
 const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 
-/// The set of the resolver: the base set `base` and leap's build of `LakeOptions` over it, made once per base set and
-/// source, in `~/.cache/leap/resolver/KEY`.
-fn resolver(base: &Path) -> PathBuf {
-    let base_set = crate::build::deps::DependencySet::load(base);
+/// The dependency set in `dir`, loaded once by this command: the sets a command reads other than the workspace's own
+/// (`.lake/leap/set`, which its build replaces), the toolchain's and those of `~/.cache/leap/sets`, are written once
+/// and never rewritten.
+fn load_set(dir: &Path) -> std::rc::Rc<crate::build::deps::DependencySet> {
+    thread_local! {
+        static LOADED: std::cell::RefCell<rustc_hash::FxHashMap<PathBuf, std::rc::Rc<crate::build::deps::DependencySet>>> = Default::default();
+    }
+    LOADED.with_borrow_mut(|loaded| loaded.entry(dir.to_path_buf())
+        .or_insert_with(|| std::rc::Rc::new(crate::build::deps::DependencySet::load(dir))).clone())
+}
+
+/// The set of the resolver: the base set `base` and leap's build of `LakeOptions` over it ([`program_set`], the build with
+/// the environment variables `env`).
+fn resolver(base: &Path, env: &[(&str, String)]) -> PathBuf {
+    program_set(base, "resolver", "LakeOptions", LAKE_OPTIONS, env)
+}
+
+/// The githash the resolver of the set `resolver` runs with (`LEAN_GITHASH`): `leap-KEY`, KEY the resolver's key. Lake's
+/// configuration caches (`.lake/config/N/lakefile.olean`) carry it in their trace: the resolver imports only the caches
+/// it wrote, and elaborates a lakefile whose cache another toolchain wrote, stock's included.
+fn resolver_githash(resolver: &Path) -> String {
+    format!("leap-{}", resolver.parent().and_then(Path::file_name).expect("the resolver's key").to_string_lossy())
+}
+
+/// The Lake options (`LakeOptions`' `options`, a JSON object by module) of the modules the file `targets` lists, in the
+/// workspace `dir`, as a file build resolves its project's (`build::options`): run from leap's build of the resolver
+/// over the toolchain set this process runs on (`LEAP_TOOLCHAIN`), or else the installed one ([`toolchain_set`]), on
+/// that set (the builds' `LEAP_TOOLCHAIN`; a file build's process has threads, and starts them in no other
+/// environment).
+pub(crate) fn lake_options(dir: &Path, targets: &Path) -> Vec<u8> {
+    let toolchain = std::env::var_os("LEAP_TOOLCHAIN").map_or_else(toolchain_set, PathBuf::from);
+    let on = ("LEAP_TOOLCHAIN", toolchain.display().to_string());
+    let resolver = resolver(&toolchain, std::slice::from_ref(&on));
+    let args = [String::from("options"), targets.display().to_string(), toolchain_prefix().display().to_string()];
+    let leap = std::env::current_exe().expect("this executable");
+    let (code, _, output) = run_main(&resolver, "LakeOptions", &args, &leap, dir, &[on, ("LEAN_GITHASH", resolver_githash(&resolver))]);
+    if code != 0 { fail(&format!("Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&output))); }
+    output
+}
+
+/// The source of stock's elaboration-data exporter (bench/term-elab/TermElab.lean), whose `meta` mode writes what each
+/// module gives its importers.
+const TERM_ELAB: &str = include_str!("../../bench/term-elab/TermElab.lean");
+
+/// `meta-export SET OUT MODULE... [-- MODULE...]`: `TermElab.lean meta OUT MODULE... [-- MODULE...]` run by leap over the
+/// dependency set SET, from its artifacts: the elaboration data of the MODULEs' import closure (of the modules after
+/// `--` if given) as Lean's `importModules` reads it from the modules SET has, in stock's metadata format. The
+/// program's exit status.
+pub fn meta_export(args: &[String]) -> i32 {
+    let [set, out, rest @ ..] = args else { fail("expected `meta-export SET OUT MODULE... [-- MODULE...]`") };
+    let set = std::fs::canonicalize(set).unwrap_or_else(|e| fail(&format!("{set}: {e}")));
+    let out = std::path::absolute(out).expect("the export's directory");
+    use_toolchain(&toolchain_set());
+    let program = program_set(&set, "term-elab", "Leap.TermElab", TERM_ELAB, &[]);
+    let mut run = vec![String::from("meta"), out.display().to_string()];
+    run.extend(rest.iter().cloned());
+    let leap = std::env::current_exe().expect("this executable");
+    let (code, _, output) = run_main(&program, "Leap.TermElab", &run, &leap, &std::env::current_dir().expect("the current directory"), &[]);
+    std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the exporter's output");
+    code
+}
+
+/// The set of the base set `base` and leap's build of the program module `module`, of source `source`, over it, with the
+/// environment variables `env` and no stock file (`LEAP_LEAN_PATH`): made once per base set and source, in
+/// `~/.cache/leap/KIND/KEY`.
+fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str, String)]) -> PathBuf {
+    let base_set = load_set(base);
     let mut key = blake3::Hasher::new();
     key.update(&base_set.key());
-    key.update(LAKE_OPTIONS.as_bytes());
-    let dir = crate::elab::lean_meta::cache_dir().join("resolver").join(&key.finalize().to_hex()[..32]);
+    key.update(source.as_bytes());
+    let dir = crate::elab::lean_meta::cache_dir().join(kind).join(&key.finalize().to_hex()[..32]);
     if dir.join("set/modules.txt").is_file() { return dir.join("set"); }
-    // Built beside its place and renamed into it, so that a resolver exists only complete.
+    // Built beside its place and renamed into it, so that a program's set exists only complete.
     let work = dir.with_extension(format!("{}.tmp", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
-    std::fs::create_dir_all(&work).expect("create the resolver's build");
-    let file = work.join("LakeOptions.lean");
-    std::fs::write(&file, LAKE_OPTIONS).expect("write the resolver's source");
-    let (module, imports) = crate::build::plan::parse_imports(LAKE_OPTIONS)
-        .unwrap_or_else(|(_, e)| fail(&format!("LakeOptions.lean's header: {e}")));
+    std::fs::create_dir_all(&work).unwrap_or_else(|e| fail(&format!("{}: {e}", work.display())));
+    let file = work.join(format!("{module}.lean"));
+    std::fs::write(&file, source).expect("write the program's source");
+    let (is_module, imports) = crate::build::plan::parse_imports(source)
+        .unwrap_or_else(|(_, e)| fail(&format!("{module}'s header: {e}")));
     let imports: Vec<serde_json::Value> = imports.iter().map(|i| serde_json::json!({"module": i.module, "importAll": i.import_all,
         "isExported": i.is_exported, "isMeta": i.is_meta})).collect();
-    let plan = serde_json::json!({"targets": [], "env": [], "modules": [{"name": "LakeOptions", "file": file, "package": null, "module": module,
+    let plan = serde_json::json!({"targets": [], "env": [], "modules": [{"name": module, "file": file, "package": null, "module": is_module,
         "imports": imports, "settings": [], "precompile": false}]});
-    std::fs::write(work.join("plan.json"), plan.to_string()).expect("write the resolver's plan");
+    std::fs::write(work.join("plan.json"), plan.to_string()).expect("write the program's plan");
     let out = work.join("build");
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
-    build.arg("build").arg("--plan").arg(work.join("plan.json")).arg(base).arg(&out).arg("LakeOptions");
+    build.arg("build").arg("--plan").arg(work.join("plan.json")).arg(base).arg(&out).arg(module).envs(env.iter().map(|(k, v)| (k, v))).env_remove("LEAP_LEAN_PATH");
     quiet_build(build.stdin(Stdio::null()), &out, &work.join("build.log"));
     let built = built_modules(&out);
     if built.is_empty() {
-        let messages = std::fs::read_to_string(out.join("LakeOptions.messages")).unwrap_or_default();
-        fail(&format!("leap's build of LakeOptions failed (see {}):\n{messages}", work.join("build.log").display()));
+        let messages = std::fs::read_to_string(out.join(format!("{module}.messages"))).unwrap_or_default();
+        fail(&format!("leap's build of {module} failed (see {}):\n{messages}", work.join("build.log").display()));
     }
     crate::build::deps::DependencySet::write(&work.join("set"), &base_set, &out.join("artifacts"), &built, &base.join("head.jsonl"));
-    std::fs::create_dir_all(dir.parent().expect("the resolvers' directory")).expect("create the resolvers' directory");
+    std::fs::create_dir_all(dir.parent().expect("the programs' directory")).expect("create the programs' directory");
     // A concurrent `leap` that made it first leaves its own.
     if std::fs::rename(&work, &dir).is_err() { let _ = std::fs::remove_dir_all(&work); }
     dir.join("set")
@@ -482,9 +549,12 @@ fn built_modules(out: &Path) -> Vec<(String, crate::artifact::Hash)> {
 
 /// Module `module`'s `main` run from the dependency set `set` with the arguments `args` in the directory `cwd`, as its
 /// executable `app` runs (`IO.appPath`): the build of a module that imports `module` alone over `set` runs it
-/// (`--run-main`), `module` from its artifact. The program's output, then its exit status and what it observed outside
-/// its process, when its `main` returned; standard input is the program's.
-pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path) -> (i32, Option<lean_rt::prims::io::Observed>) {
+/// (`--run-main`), `module` from its artifact, with the environment variables `env` and no stock file
+/// (`LEAP_LEAN_PATH`). Its exit status, what it observed outside its process when its `main` returned, and its output;
+/// standard input is the program's.
+pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Path, env: &[(&str, String)])
+    -> (i32, Option<lean_rt::prims::io::Observed>, Vec<u8>)
+{
     let dir = std::env::temp_dir().join(format!("leap-run-{}", std::process::id()));
     std::fs::create_dir_all(&dir).expect("create the run's directory");
     // The program's module, named apart from every workspace's (`Leap` names leap's own).
@@ -498,32 +568,30 @@ pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Pat
     let out = dir.join("build");
     let mut build = Command::new(std::env::current_exe().expect("this executable"));
     build.arg("build").arg("--plan").arg(dir.join("plan.json")).arg(set).arg(&out).arg("Leap.RunMain").arg("--app-path").arg(app)
-        .arg("--run-main").args(args);
+        .arg("--run-main").args(args).envs(env.iter().map(|(k, v)| (k, v))).env_remove("LEAP_LEAN_PATH");
     quiet_build(build.current_dir(cwd).stdin(Stdio::inherit()), &out, &dir.join("build.log"));
     let row: serde_json::Value = serde_json::from_str(std::fs::read_to_string(out.join("status.jsonl")).expect("the run's status").trim())
         .expect("the run's status row");
     if row["status"] != "built" {
         fail(&format!("{module}: {}; see {}", row["reason"].as_str().unwrap_or("the program's module did not load"), dir.join("build.log").display()));
     }
-    let code = program_exit(&out, "Leap.RunMain");
+    let (code, output) = program_exit(&out, "Leap.RunMain");
     let observed = std::fs::read(out.join("Leap.RunMain.observed")).ok()
         .map(|o| serde_json::from_slice(&o).expect("the program's observations"));
     std::fs::remove_dir_all(&dir).expect("remove the run's directory");
-    (code, observed)
+    (code, observed, output)
 }
 
-/// The program's output printed and its exit status (`--run-main`'s OUT/ROOT.run and OUT/ROOT.run-exit).
-fn program_exit(out: &Path, root: &str) -> i32 {
-    use std::io::Write;
-    if let Ok(output) = std::fs::read(out.join(format!("{root}.run"))) {
-        std::io::stdout().write_all(&output).expect("print the program's output");
-    }
+/// The program's exit status and its output (`--run-main`'s OUT/ROOT.run-exit and OUT/ROOT.run).
+fn program_exit(out: &Path, root: &str) -> (i32, Vec<u8>) {
+    let output = std::fs::read(out.join(format!("{root}.run"))).unwrap_or_default();
     let code = std::fs::read_to_string(out.join(format!("{root}.run-exit"))).unwrap_or_default();
-    code.trim().parse().unwrap_or_else(|_| {
+    let code = code.trim().parse().unwrap_or_else(|_| {
         // The runtime trapped (`trap: MESSAGE`), or the program did not run.
         eprintln!("error: {root}: {}", if code.is_empty() { "the program did not run" } else { code.trim() });
         1
-    })
+    });
+    (code, output)
 }
 
 #[cfg(test)]

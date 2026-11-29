@@ -6,8 +6,8 @@ Lean and Lake's, over them) and its Lean tests (tests.txt), and bench/gate/cause
 failure cause, what represents it, and the coverage the CI records.
 
 A cause is a failure signature: a module's own failure (it failed, or built incompatible with stock on its own
-imports) in any run on record (the closure check and its bisections, the dependency lane's parts, the cold Mathlib
-parity runs), as its first line reads with names and numbers left out. Each shard, up to BUDGETS[K] G instructions of
+imports, or its messages differ from stock's) in any run on record (the closure check and its bisections, the dependency
+lane's parts, the cold Mathlib parity runs, the CI's and the nightly's runs), as its first line reads with names and numbers left out. Each shard, up to BUDGETS[K] G instructions of
 its modules' builds (the newest all-of-Mathlib part's counts), takes the causes the earlier shards left, the cheapest
 addition first, and then its projects' (pick: the better of two greedy choices); a cause one of its modules covers already costs nothing. Rerun it when the history grows
 (a failure the nightly found and the CI missed)."""
@@ -23,7 +23,7 @@ CORE_BUDGET, TESTS_BUDGET = 1800, 2400
 # causes' representatives, then its projects' (their failure causes in validation's file builds, chosen together) up to
 # PROJECT_BUDGETS[K] G more, and for Clean the Lean package worker's subset (no history yet). CompStark's causes mostly
 # need a ~10,800 G closure (CompPoly, ArkLib and their Mathlib), so shard 2 spends its time on the projects, the other
-# two on Mathlib, at the rates the CI measured (shard 1 ~18 G/s, 2 ~9.5, 3 ~12). A workspace's modules are those its stock export lists
+# two on Mathlib, sized by the builds the CI measured (shard 1 ~20 G/s; 2 ~15; 3 ~8, with Clean's subset). A workspace's modules are those its stock export lists
 # (verif-elab/REFERENCE-env, the comparison's reference); CompPoly's are its copy in CompStark's packages.
 WORKSPACES = {1: ('aeneas-lib/backends/lean', 'aeneas', ['aeneas']), 2: ('projects/CompStark', 'compstark', ['compstark', 'comppoly']),
               3: ('projects/Clean', 'clean', ['clean'])}
@@ -33,8 +33,11 @@ CLEAN_ROOTS = ['Clean.Utils.FieldDomainParams', 'Clean.Halo2.Compiler.CompiledCo
                'Clean.Halo2.Tactics.CircuitProofStart', 'Clean.Gadgets.BLAKE3.FinalStateUpdate', 'Clean.Halo2.Keygen.Pdqsort',
                'Clean.Utils.Vector']
 SHARDS = 3
-BUDGETS = {1: 12000, 2: 0, 3: 9000}
-PROJECT_BUDGETS = {1: 3000, 2: 11500, 3: 0}
+BUDGETS = {1: 13500, 2: 0, 3: 6500}
+PROJECT_BUDGETS = {1: 3000, 2: 13000, 3: 0}
+# The nightly's failures the CI missed (bench/gate/misses.tsv: the day, the nightly run, the shard, the representative
+# module, the cause): each representative is a root of its shard ahead of the greedy choice, inside its budget.
+MISSES = HERE / 'misses.tsv'
 
 
 def mathlib_graph():
@@ -63,19 +66,34 @@ def signature(r):
     return f"{r.get('status')}|{re.sub(r'[0-9]+', 'N', text)[:70]}"
 
 
+def checked_rows():
+    """The CI's and the nightly's cold builds' rows (gates/RUN/mathlib-K, nightly/RUN/mathlib-NAME): their build and
+    comparison statuses, and each module whose messages differ from stock's as a failure whose reason is its first
+    differing message."""
+    for d in [*glob.glob(f'{S}/gates/*/mathlib-*'), *glob.glob(f'{S}/nightly/*/mathlib-*')]:
+        for name in ('build/status.jsonl', 'comparison/status.jsonl'):
+            if Path(d, name).is_file():
+                yield from rows(Path(d, name))
+        if Path(d, 'comparison/messages.jsonl').is_file():
+            for r in rows(Path(d, 'comparison/messages.jsonl')):
+                if r.get('messagesCompatible') is False:
+                    diff = r.get('firstMessageDifference') or {}
+                    text = diff.get('leap') or diff.get('stock') or '' if isinstance(diff, dict) else str(diff)
+                    yield {'module': r['module'], 'status': 'failed', 'reason': f'messages: {text}'}
+
+
 def history(index):
     files = [*glob.glob(f'{S}/mathlib-check/*/mathlib/status.jsonl'), *glob.glob(f'{S}/mathlib-check/*/bisect/*/mathlib/status.jsonl'),
              *glob.glob(f'{S}/validate-deps/*/mathlib/status.jsonl'), *glob.glob(f'{S}/validate-deps/*/mathlib-all/status.jsonl'),
              *glob.glob(f'{S}/core-dev/mathlib-cold-parity-*/comparison/status.jsonl'),
              *glob.glob(f'{S}/core-dev/mathlib-cold-parity-*/build/status.jsonl')]
     causes = {}
-    for f in files:
-        for r in rows(f):
-            m = r.get('module') or ''
-            own = r.get('status') == 'failed' or (r.get('status') in ('built', None) and r.get('compatible') is False
-                                                  and not r.get('onStandIns'))
-            if m.startswith('Mathlib') and m in index and own:
-                causes.setdefault(signature(r), set()).add(m)
+    for r in [r for f in files for r in rows(f)] + list(checked_rows()):
+        m = r.get('module') or ''
+        own = r.get('status') == 'failed' or (r.get('status') in ('built', None) and r.get('compatible') is False
+                                              and not r.get('onStandIns'))
+        if m.startswith('Mathlib') and m in index and own:
+            causes.setdefault(signature(r), set()).add(m)
     return causes
 
 
@@ -270,16 +288,15 @@ def own(project, module):
 
 
 def project_causes(project, graph):
-    """A project's own modules' failure causes in validation's file builds (validate/RUN/files/P/status.jsonl), and
-    each module's instructions in the newest of them."""
+    """A project's own modules' failure causes in validation's file builds (validate/RUN/files/P/status.jsonl) and the
+    CI's and the nightly's cold builds (checked_rows), and each module's instructions in the newest file build."""
     files = sorted(glob.glob(f'{S}/validate/*/files/{project}/status.jsonl'), key=lambda p: Path(p).stat().st_mtime)
     causes, cost = {}, {}
-    for f in files:
-        for r in rows(f):
-            m = r.get('module') or ''
-            if m in graph and own(project, m) and (r.get('status') == 'failed' or (r.get('status') == 'built' and r.get('compatible') is False
-                                                                     and not r.get('onStandIns'))):
-                causes.setdefault(signature(r), set()).add(m)
+    for r in [r for f in files for r in rows(f)] + list(checked_rows()):
+        m = r.get('module') or ''
+        if m in graph and own(project, m) and (r.get('status') == 'failed' or (r.get('status') == 'built' and r.get('compatible') is False
+                                                                 and not r.get('onStandIns'))):
+            causes.setdefault(signature(r), set()).add(m)
     for r in rows(files[-1]) if files else []:
         i = r.get('instructions') or {}
         cost[r['module']] = sum(v for k, v in i.items() if k in ('load', 'parse', 'elaborate', 'compile', 'check', 'write')) / 1e9 if isinstance(i, dict) else 0
@@ -305,8 +322,17 @@ def main():
 
     left, chosen, shards = set(causes), {}, []
     for k in range(SHARDS):
+        missed = [line.split('\t')[3] for line in MISSES.read_text().splitlines() if line.split('\t')[2] == str(k + 1)]
+        pre = set().union(*(closure(m) for m in missed))
+        spent = sum(work.get(x, 0) for x in pre)
+        for c in list(left):
+            if causes[c] & pre:
+                chosen[c] = {'module': min(causes[c] & pre), 'shard': k + 1}
+                left.discard(c)
         # Cheapest first: over the shards in turn it covers more of Mathlib's causes than either choice per shard.
-        roots, picked, _, built, total = cheapest({c: causes[c] for c in left}, work, closure, BUDGETS[k + 1])
+        roots, picked, _, built, total = cheapest({c: causes[c] for c in left}, work, lambda m: closure(m) - pre,
+                                                  BUDGETS[k + 1] - spent)
+        roots, built, total = missed + roots, pre | built, spent + total
         for c, m in picked.items():
             chosen[c] = {'module': m, 'shard': k + 1}
             left.discard(c)

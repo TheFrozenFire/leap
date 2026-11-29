@@ -45,8 +45,6 @@ impl<K: Hash + Eq + StableHash, V> Interner<K, V> {
 }
 verified_items! {
     pub struct Interner<K,V=u32> {base:Arc<Map<K,V>>,tail:FxHashMap<K,V>,private:bool}
-    #[derive(Clone)]
-    pub struct HintBucket {pub id:u32,pub rest:Option<Arc<HintBucket>>}
 }
 #[cfg(verus)]
 verus! {

@@ -87,8 +87,9 @@ mod tests {
             if let Some(ds) = Images::entries(im.modules()[i].ir.root, "Lean.IR.declMapExt") {
                 for k in 0..unsafe { array_size(ds) } {
                     let h = unsafe { lean_rt::ir::decode_head(array_get(ds, k)) };
+                    let name = name_string(h.name());
                     if let Some(syms) = h.ext {
-                        externs.insert(name_string(h.name), syms);
+                        externs.insert(name, syms);
                     }
                 }
             }

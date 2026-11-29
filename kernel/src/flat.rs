@@ -22,9 +22,9 @@ pub const DECL_INDEX: usize = 13;
 pub const FREE_NAMES: usize = 14;
 pub const BOOTSTRAP: usize = 15;
 const SECTIONS: usize = 15;
-const WIDTHS: [u64; SECTIONS] = [20, 24, 12, 32, 32, 4, 1, 16, 8, 8, 8, 8, 4, 8, 1];
+const WIDTHS: [u64; SECTIONS] = [20, 24, 12, 32, 32, 4, 1, 8, 4, 8, 8, 8, 4, 8, 1];
 const MAGIC: &[u8; 8] = b"leapbase";
-const VERSION: u64 = 7;
+const VERSION: u64 = 8;
 const HASH: &[u8; 24] = b"leap-splitmix32-v1\0\0\0\0\0\0";
 const HEADER: u64 = 8 + 8 * 7 + 24 + SECTIONS as u64 * 32;
 
@@ -194,8 +194,14 @@ impl Image {
         {
             return Err(bad("inconsistent kernel base counts"));
         }
+        // The hint index's directory has a bucket offset per key and one past the last, which counts its records.
+        let directory = &ranges[HINT_TABLE - 1];
+        if counts[HINT_TABLE - 1] != crate::hint_index::keys(counts[NODES - 1] as u32, counts[NAMES - 1] as u32) + 1
+            || u32::from_le_bytes(all[directory.end - 4..directory.end].try_into().unwrap()) as usize != counts[HINTS - 1]
+        {
+            return Err(bad("inconsistent kernel base hint index"));
+        }
         for (table, entries) in [
-            (HINT_TABLE, HINTS),
             (LEVEL_TABLE, LEVELS),
             (NAME_TABLE, NAMES),
             (DISPLAY_TABLE, NAMES),

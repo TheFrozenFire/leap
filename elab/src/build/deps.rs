@@ -42,13 +42,14 @@ impl DependencySet {
         assert_eq!(format.trim(), ours, "{}: a dependency set of another artifact format than this binary's", dir.display());
         let manifest = std::fs::read_to_string(dir.join("modules.txt")).unwrap_or_else(|e| panic!("{}: {e}", dir.join("modules.txt").display()));
         let store = dir.join("artifacts");
-        let modules = manifest.lines().map(|line| {
+        let lines: Vec<&str> = manifest.lines().collect();
+        let modules = super::par::map(&lines, |line| {
             let (module, hash) = line.split_once(' ').unwrap_or_else(|| panic!("{}: a line is a module and its artifact hash", dir.display()));
             let hash = crate::artifact::of_hex(hash).unwrap_or_else(|e| panic!("{module}: an artifact hash: {e}"));
             let artifact = Artifact::open(&store, &hash).unwrap_or_else(|e| panic!("{module}: {e}"));
             assert_eq!(artifact.header.module, module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(&hash));
             Module { directory: artifact.directory().clone(), header: artifact.header, hash, path: artifact.path }
-        }).collect();
+        });
         DependencySet { dir: dir.to_path_buf(), modules }
     }
 
@@ -176,35 +177,87 @@ impl DependencySet {
         let artifacts = staging.join("artifacts");
         std::fs::create_dir_all(&artifacts).expect("create the dependency set");
         let mut manifest = String::new();
-        let link = |from: &Path, hash: &Hash| {
-            let to = crate::artifact::path(&artifacts, hash);
-            if to.exists() { return; }
-            match std::fs::hard_link(from, &to) {
-                Ok(()) => {}
-                Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
-                    std::fs::copy(from, &to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
-                }
-                Err(e) => panic!("{}: {e}", to.display()),
-            }
-        };
+        let mut links: Vec<(PathBuf, Hash)> = Vec::with_capacity(base.modules.len() + modules.len());
         for a in &base.modules {
-            link(&a.path, &a.hash);
+            links.push((a.path.clone(), a.hash));
             manifest.push_str(&format!("{} {}\n", a.header.module, crate::artifact::hex(&a.hash)));
         }
         for (module, hash) in modules {
-            link(&crate::artifact::path(store, hash), hash);
+            links.push((crate::artifact::path(store, hash), *hash));
             manifest.push_str(&format!("{module} {}\n", crate::artifact::hex(hash)));
         }
+        // A set names an artifact once: the store's entry of a hash that recurs is its first link.
+        let mut seen = rustc_hash::FxHashSet::default();
+        links.retain(|(_, hash)| seen.insert(*hash));
+        super::par::map(&links, |(from, hash)| link_artifact(from, &crate::artifact::path(&artifacts, hash)));
         std::fs::copy(head, staging.join("head.jsonl")).expect("copy head.jsonl");
         std::fs::copy(base.dir.join(BUILTIN_PARSER), staging.join(BUILTIN_PARSER)).expect("copy the builtin parser state");
         std::fs::write(staging.join("format"), format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()))).expect("write the dependency set's format");
         std::fs::write(staging.join("modules.txt"), manifest).expect("write the dependency set's modules.txt");
         DependencySet::load(&staging);
         // The artifacts enter the set's store here; the base's entered its own.
-        for (module, hash) in modules {
+        super::par::map(modules, |(module, hash)| {
             Artifact::open(&artifacts, hash).and_then(|a| a.verify()).unwrap_or_else(|e| panic!("{module}: {e}"));
-        }
+        });
         std::fs::rename(&staging, dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
+    }
+
+    /// Make the dependency set `dir` the one [`DependencySet::write`] would write, from the set already there: the
+    /// artifacts it has that the new set names stay, those it lacks are linked (and the new ones of `modules` verified,
+    /// as `write` verifies them), then its files are replaced, each written beside its place and renamed into it,
+    /// `modules.txt` last, and the artifacts it no longer names go. At each step, the artifacts its `modules.txt` names
+    /// are there. A set of another artifact format, or none, is written afresh.
+    pub fn update(dir: &Path, base: &DependencySet, store: &Path, modules: &[(String, Hash)], head: &Path) {
+        let format = format!("{}\n", crate::artifact::hex(&crate::artifact::toolchain()));
+        if !dir.join("modules.txt").is_file() || std::fs::read_to_string(dir.join("format")).ok().as_deref() != Some(format.as_str()) {
+            if dir.exists() { super::par::remove_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())); }
+            return DependencySet::write(dir, base, store, modules, head);
+        }
+        let artifacts = dir.join("artifacts");
+        let present: rustc_hash::FxHashSet<PathBuf> = std::fs::read_dir(&artifacts).unwrap_or_else(|e| panic!("{}: {e}", artifacts.display()))
+            .map(|e| e.expect("a set's artifact").path()).collect();
+        let (mut manifest, mut named, mut links, mut entering) = (String::new(), rustc_hash::FxHashSet::default(), Vec::new(), Vec::new());
+        for a in &base.modules {
+            manifest.push_str(&format!("{} {}\n", a.header.module, crate::artifact::hex(&a.hash)));
+            let to = crate::artifact::path(&artifacts, &a.hash);
+            if named.insert(to.clone()) && !present.contains(&to) { links.push((a.path.clone(), to)); }
+        }
+        for (module, hash) in modules {
+            manifest.push_str(&format!("{module} {}\n", crate::artifact::hex(hash)));
+            let to = crate::artifact::path(&artifacts, hash);
+            if named.insert(to.clone()) && !present.contains(&to) {
+                links.push((crate::artifact::path(store, hash), to));
+                entering.push((module, hash));
+            }
+        }
+        super::par::map(&links, |(from, to)| link_artifact(from, to));
+        // The artifacts enter the set's store here; those it had entered before.
+        super::par::map(&entering, |&(module, hash)| {
+            Artifact::open(&artifacts, hash).and_then(|a| a.verify()).unwrap_or_else(|e| panic!("{module}: {e}"));
+        });
+        let replace = |name: &str, bytes: &[u8]| {
+            let staging = dir.join(format!("{name}.tmp"));
+            std::fs::write(&staging, bytes).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
+            std::fs::rename(&staging, dir.join(name)).unwrap_or_else(|e| panic!("{}: {e}", dir.join(name).display()));
+        };
+        replace("head.jsonl", &std::fs::read(head).unwrap_or_else(|e| panic!("{}: {e}", head.display())));
+        replace(BUILTIN_PARSER, &std::fs::read(base.dir.join(BUILTIN_PARSER)).expect("the base's builtin parser state"));
+        replace("format", format.as_bytes());
+        replace("modules.txt", manifest.as_bytes());
+        let stale: Vec<&PathBuf> = present.iter().filter(|p| !named.contains(*p)).collect();
+        super::par::map(&stale, |p| std::fs::remove_file(p).unwrap_or_else(|e| panic!("{}: {e}", p.display())));
+    }
+}
+
+/// The artifact `from` at `to` in a set's store: a hard link on the same filesystem, a copy across filesystems (a set
+/// built in a job's scratch over one in the shared data).
+fn link_artifact(from: &Path, to: &Path) {
+    match std::fs::hard_link(from, to) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::CrossesDevices => {
+            std::fs::copy(from, to).unwrap_or_else(|e| panic!("{}: {e}", to.display()));
+        }
+        Err(e) => panic!("{}: {e}", to.display()),
     }
 }
 

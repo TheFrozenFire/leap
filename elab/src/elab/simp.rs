@@ -311,6 +311,8 @@ pub struct SimpCtx {
     pub unfold: FxHashSet<Name>,
     /// `let` variables to unfold (`addLetDeclToUnfold`).
     pub unfold_fvars: FxHashSet<u32>,
+    /// The same variables by Lean free-variable identity; a copied local declaration has another engine ID.
+    pub(crate) unfold_fvar_roots: FxHashMap<u32, u32>,
     /// The local let arguments, in the caller's `zetaDeltaSet` order, and those used to build its simp context.
     pub(crate) zeta_delta_args: Vec<u32>,
     pub(crate) init_used_zeta_delta: FxHashSet<u32>,
@@ -366,9 +368,9 @@ pub struct SimpCtx {
     /// Changes with every change of the overlay of local theorems, erasures and declarations to unfold (`local`,
     /// `erased`, `unfold`, `unfold_fvars`), which `lean_thms` was made at.
     pub overlay_version: u32,
-    /// The simprocs of Lean code that calls `Simp.main` that leap-elab does not implement, run from IR after
-    /// the native ones; `lean_simproc_pre`/`post` index them by their keys. A context shares the table of the simprocs
-    /// it took whole.
+    /// The simprocs of the run's tables, which `lean_simproc_pre`/`post` index by their keys: those leap-elab does not
+    /// implement run from IR after the native ones, and the native and erased ones only take part in the match. A
+    /// context shares the table of the simprocs it took first.
     pub lean_simprocs: std::rc::Rc<Vec<super::lean_meta::LeanSimproc>>,
     pub lean_simproc_pre: Trie,
     pub lean_simproc_post: Trie,
@@ -420,6 +422,11 @@ impl SimpCtx {
         std::rc::Rc::make_mut(&mut self.lean_simprocs).push(sp);
     }
 
+    pub(crate) fn add_unfold_fvar(&mut self, id: u32, root: u32) {
+        self.unfold_fvars.insert(id);
+        self.unfold_fvar_roots.insert(root, id);
+    }
+
     pub fn new(sets: Vec<Name>, cfg: SimpCfg) -> SimpCtx {
         SimpCtx {
             sets,
@@ -429,6 +436,7 @@ impl SimpCtx {
             lemma_names: FxHashSet::default(),
             unfold: FxHashSet::default(),
             unfold_fvars: FxHashSet::default(),
+            unfold_fvar_roots: FxHashMap::default(),
             zeta_delta_args: Vec::new(),
             init_used_zeta_delta: FxHashSet::default(),
             caller_zeta: None,
@@ -991,10 +999,11 @@ impl<C: Core> Elab<C> {
         {
             return Ok(Step::Continue(Some(SRes::same(x))));
         }
+        let found = self.simproc_candidates(ctx, e, false)?;
         if let Some(s) = self.native_simproc(ctx, e, false)? {
             return Ok(s);
         }
-        if let Some(s) = self.lean_simproc(ctx, e, false)? {
+        if let Some(s) = self.lean_simproc(ctx, e, false, found)? {
             return Ok(s);
         }
         if let Some(s) = self.simp_using_decide(ctx, e)? {
@@ -1145,10 +1154,11 @@ impl<C: Core> Elab<C> {
         {
             return Ok(if done { Step::Done(SRes::same(x)) } else { Step::Continue(Some(SRes::same(x))) });
         }
+        let found = self.simproc_candidates(ctx, e, true)?;
         if let Some(s) = self.native_simproc(ctx, e, true)? {
             return Ok(s);
         }
-        if let Some(s) = self.lean_simproc(ctx, e, true)? {
+        if let Some(s) = self.lean_simproc(ctx, e, true, found)? {
             return Ok(s);
         }
         if ctx.seval {
@@ -3357,17 +3367,22 @@ impl<C: Core> Elab<C> {
     /// Lean's `reduceFVar`: the value of the let variable `x` (`e`) under `zetaDelta`, when it is one to unfold, or
     /// when it is an implementation detail; one unfolded because it was given is recorded as used.
     fn reduce_fvar(&mut self, ctx: &mut SimpCtx, e: Expr, x: u32) -> Expr {
-        let given = ctx.unfold_fvars.contains(&x);
-        let d = self.m.fdecl(x);
-        if !(ctx.cfg.zeta_delta || given || d.is_implementation_detail()) {
+        let lctx = self.m.lctx();
+        let local = if self.m.st_ref().fvar_alias.is_empty() { x } else { self.m.local_fvar(lctx, x).unwrap_or(x) };
+        let root = self.m.st_ref().fvar_root(local);
+        let given = ctx.unfold_fvar_roots.get(&root).copied();
+        let d = self.m.fdecl(local);
+        if !(ctx.cfg.zeta_delta || given.is_some() || d.is_implementation_detail()) {
             return e;
         }
         // `getValue?`: not the value of a nondependent `let` (`have`).
         let v = d.val.filter(|_| !d.nondep);
-        if !ctx.cfg.zeta_delta && given {
-            self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(x));
+        if !ctx.cfg.zeta_delta {
+            if let Some(id) = given {
+                self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(id));
+            }
         }
-        v.unwrap_or(e)
+        v.map(|v| self.m.fvars_in_context(lctx, v)).unwrap_or(e)
     }
 
     /// The run's theorem traces (rewrite, unify, discharge), read once.
@@ -3467,11 +3482,14 @@ impl<C: Core> Elab<C> {
             let g = self.m.new_mvar_named(ty, crate::meta::MKind::SyntheticOpaque, tag);
             let mut gs = vec![self.mvar_id(g)];
             let lctx = self.m.lctx();
-            let ok = self.with_tactic_context(lctx, |me| me.backtracking(&mut gs, |me, gs| {
+            // `Term.runTactic`'s `withInfoHole`: the run's info trees are the goal's hole's, which no tree has, so that
+            // what the discharger's tactics record (their unused simp arguments, say) is not the command's; its
+            // messages are.
+            let ok = self.with_tactic_context(lctx, |me| me.with_unreferenced_info_hole(|me| me.backtracking(&mut gs, |me, gs| {
                 me.eval_tactic(&tac, gs)?;
                 me.prune(gs);
                 if gs.is_empty() { Ok(()) } else { err("discharger: unsolved goals") }
-            }));
+            })));
             self.m.set_lctx(lctx);
             // A proof that still has metavariables is no discharge.
             let proof = self.m.instantiate_mvars(g);
@@ -3822,7 +3840,8 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.rewrite(ctx, e, false, true)? {
             return self.dsimp_go(ctx, r.expr, depth + 1, cache);
         }
-        let e = match self.lean_dsimproc(ctx, e, false)? {
+        let found = self.simproc_candidates(ctx, e, false)?;
+        let e = match self.lean_dsimproc(ctx, e, false, found)? {
             Some(Step::Done(r)) => return Ok(r.expr),
             Some(Step::Visit(r)) => return self.dsimp_go(ctx, r.expr, depth + 1, cache),
             Some(Step::Continue(Some(r))) => r.expr,
@@ -3935,6 +3954,7 @@ impl<C: Core> Elab<C> {
         if let Some(r) = self.rewrite(ctx, e, true, true)? {
             return Ok(Step::Visit(r));
         }
+        let found = self.simproc_candidates(ctx, e, true)?;
         let outer = self.simproc_fired.take();
         let v = self.lit_dsimproc(ctx, e).or_else(|| self.reduce_ctor_idx(ctx, e));
         let fired = self.simproc_fired.replace(outer);
@@ -3951,9 +3971,10 @@ impl<C: Core> Elab<C> {
             if done {
                 return Ok(Step::Done(SRes::same(x)));
             }
-            return Ok(self.lean_dsimproc(ctx, x, true)?.unwrap_or_else(|| Step::Continue(Some(SRes::same(x)))));
+            let found = self.simproc_candidates(ctx, x, true)?;
+            return Ok(self.lean_dsimproc(ctx, x, true, found)?.unwrap_or_else(|| Step::Continue(Some(SRes::same(x)))));
         }
-        Ok(self.lean_dsimproc(ctx, e, true)?.unwrap_or(Step::Continue(None)))
+        Ok(self.lean_dsimproc(ctx, e, true, found)?.unwrap_or(Step::Continue(None)))
     }
 
     // Simprocs.
@@ -3999,18 +4020,27 @@ impl<C: Core> Elab<C> {
         Ok(r)
     }
 
-    /// The Lean simprocs of `ctx` whose keys match `e` or a prefix of it, in discrimination tree order, up to the
-    /// first that applies (Lean's `simprocCore`); one matching a prefix runs on it, and the result takes the
-    /// remaining arguments again (`SimprocEntry.try`, `Step.addExtraArgs`). Simprocs run in the caller's
-    /// `zetaDelta` (`caller_zeta`).
-    fn lean_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
-        // `userPreSimprocs`/`userPostSimprocs`: none run with `simprocs` off.
+    /// The simprocs of `ctx` (post or pre) whose keys match `e` or a prefix of it, in discrimination tree order, with
+    /// the number of arguments beyond the prefix (Lean's `simprocCore`'s `getMatchWithExtra`): matched before any
+    /// simproc runs, native ones included, as Lean matches its table's tree first. Matching reduces `e`'s arguments
+    /// along the keys, which unfolds the let variables of the run's `zetaDeltaSet` it meets: their use.
+    /// `userPreSimprocs`/`userPostSimprocs`: none with `simprocs` off.
+    fn simproc_candidates(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Vec<(u32, u32)>> {
         if ctx.lean_simprocs.is_empty() || !self.m.opts().simprocs {
-            return Ok(None);
+            return Ok(Vec::new());
         }
-        let found = self.with_simp_reductions(ctx.cfg, true, |me| me.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e))?;
+        self.with_simp_reductions(ctx.cfg, true, |me| me.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e))
+    }
+
+    /// The Lean simprocs among `found` ([`simproc_candidates`] of `e`), in order, up to the first that applies (Lean's
+    /// `simprocCore`); one matching a prefix runs on it, and the result takes the remaining arguments again
+    /// (`SimprocEntry.try`, `Step.addExtraArgs`). Simprocs run in the caller's `zetaDelta` (`caller_zeta`).
+    fn lean_simproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
         for (i, extra) in found {
             let h = ctx.lean_simprocs[i as usize].clone();
+            if h.native || ctx.erased_simprocs.contains(&h.name) {
+                continue;
+            }
             let (p, rest) = self.peel(e, extra);
             let (on, set) = self.caller_zeta(ctx);
             let zeta = self.m.enter_zeta_delta(on, set);
@@ -4039,16 +4069,12 @@ impl<C: Core> Elab<C> {
         (p, args[k..].to_vec())
     }
 
-    /// The Lean `dsimproc`s of `ctx` (post or pre) whose keys match `e` or a prefix of it, up to the first that applies
-    /// (Lean's `dsimprocCore`), the remaining arguments applied again.
-    fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool) -> R<Option<Step>> {
-        if ctx.lean_simprocs.is_empty() || !self.m.opts().simprocs {
-            return Ok(None);
-        }
-        let found = self.with_simp_reductions(ctx.cfg, true, |me| me.m.dt_get_match_with_extra(if post { &ctx.lean_simproc_post } else { &ctx.lean_simproc_pre }, e))?;
+    /// The Lean `dsimproc`s among `found` ([`simproc_candidates`] of `e`), up to the first that applies (Lean's
+    /// `dsimprocCore`), the remaining arguments applied again.
+    fn lean_dsimproc(&mut self, ctx: &mut SimpCtx, e: Expr, post: bool, found: Vec<(u32, u32)>) -> R<Option<Step>> {
         for (i, extra) in found {
             let h = ctx.lean_simprocs[i as usize].clone();
-            if !h.dsimp {
+            if !h.dsimp || h.native || ctx.erased_simprocs.contains(&h.name) {
                 continue;
             }
             let (p, rest) = self.peel(e, extra);

@@ -56,7 +56,7 @@ struct Retention {
     idle: Option<Duration>,
 }
 
-/// A project's (`build-cache`): two sets, idle ones lasting an hour.
+/// A project's (`~/.cache/leap/projects`): two sets, idle ones lasting an hour.
 const PROJECT: Retention = Retention { keep: 2, idle: Some(Duration::from_secs(3600)) };
 /// The user's (`leap build`'s sets, `~/.cache/leap/snapshots`): the eight most recently used entries, four sets'
 /// snapshots and kernel images, however long ago.
@@ -76,8 +76,7 @@ fn project_cache(source: &Path) -> (PathBuf, Retention) {
     let source = std::fs::canonicalize(source).expect("export path");
     let identity = blake3::hash(source.as_os_str().as_encoded_bytes());
     let name = source.parent().and_then(Path::file_name).expect("export directory").to_string_lossy();
-    (PathBuf::from(std::env::var_os("HOME").expect("home directory"))
-        .join("code/leap-scratch/build-cache").join(format!("{name}-{}", &identity.to_hex()[..16])), PROJECT)
+    (user.join("projects").join(format!("{name}-{}", &identity.to_hex()[..16])), PROJECT)
 }
 
 impl Lease {

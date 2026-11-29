@@ -37,49 +37,49 @@ private def WhnfToNatPost {ζ : Sigs} (E : Env ζ) (ℓ : Nat) (vctx : VCtx) (na
 
 private def FuelSound {ζ : Sigs} (kE : KEnv) (ka : KAccel) (E : Env ζ) (ℓ fuel : Nat) : Prop :=
   (∀ {e : KExpr} {ρ : VEnv} {v : Val} {st st' : Store},
-    StoreInv E ℓ st → evalM kE ka ℓ fuel e ρ st = some (v, st') →
+    StoreInv E ℓ st → evalM kE ka ℓ fuel e ρ st = .ok (v, st') →
     EvalPost E ℓ e ρ v ∧ StoreInv E ℓ st') ∧
   (∀ {vf va vr : Val} {st st' : Store},
-    StoreInv E ℓ st → applyM kE ka ℓ fuel vf va st = some (vr, st') →
+    StoreInv E ℓ st → applyM kE ka ℓ fuel vf va st = .ok (vr, st') →
     (∀ {n : Nat} {Γ : Ctx ζ ℓ 0 n} {f a : Expr ζ ℓ n},
       E[Γ] ⊢ ok → Val.Rep E Γ vf f → Val.Rep E Γ va a →
       ∃ r : Expr ζ ℓ n, Val.Rep E Γ vr r ∧
         ∀ T, E[Γ] ⊢ .app f a : T → E[Γ] ⊢ .app f a ≡ r : T) ∧ StoreInv E ℓ st') ∧
   (∀ {ud : Bool} {vctx : VCtx} {v w : Val} {st st' : Store},
-    StoreInv E ℓ st → whnfM kE ka ℓ fuel ud vctx v st = some (w, st') →
+    StoreInv E ℓ st → whnfM kE ka ℓ fuel ud vctx v st = .ok (w, st') →
     WhnfPost E ℓ vctx v w ∧ StoreInv E ℓ st') ∧
   (∀ {vctx : VCtx} {natPos : Nat} {v : Val} {res : Option Nat} {st st' : Store},
-    StoreInv E ℓ st → whnfToNatM kE ka ℓ fuel vctx natPos v st = some (res, st') →
+    StoreInv E ℓ st → whnfToNatM kE ka ℓ fuel vctx natPos v st = .ok (res, st') →
     WhnfToNatPost E ℓ vctx natPos v res ∧ StoreInv E ℓ st') ∧
   (∀ {vctx : VCtx} {v vt : Val} {st st' : Store},
-    StoreInv E ℓ st → inferValM kE ka ℓ fuel vctx v st = some (vt, st') →
+    StoreInv E ℓ st → inferValM kE ka ℓ fuel vctx v st = .ok (vt, st') →
     InferValPost E ℓ vctx v vt ∧ StoreInv E ℓ st') ∧
   (∀ {vctx : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val} {st st' : Store},
-    StoreInv E ℓ st → inferOnlyM kE ka ℓ fuel vctx e ρ st = some (vt, st') →
+    StoreInv E ℓ st → inferOnlyM kE ka ℓ fuel vctx e ρ st = .ok (vt, st') →
     InferOnlyPost E ℓ vctx e ρ vt ∧ StoreInv E ℓ st') ∧
   (∀ {vctx : VCtx} {v₁ v₂ : Val} {res : Bool} {st st' : Store},
     StoreInv E ℓ st → convM kE ka ℓ fuel vctx v₁ v₂ st = (res, st') →
     StoreInv E ℓ st' ∧ (res = true → ConvPost E ℓ vctx v₁ v₂)) ∧
   (∀ {vctx : VCtx} {v : Val} {ke : KExpr} {st st' : Store},
-    StoreInv E ℓ st → quoteM kE ka ℓ fuel vctx v st = some (ke, st') →
+    StoreInv E ℓ st → quoteM kE ka ℓ fuel vctx v st = .ok (ke, st') →
     (∀ {n : Nat} {Γ : Ctx ζ ℓ 0 n} {e : Expr ζ ℓ n},
       E[Γ] ⊢ ok → VCtxRep E Γ vctx → Val.Rep E Γ v e → (∃ T, E[Γ] ⊢ e : T) →
       ∃ r : Expr ζ ℓ n, KExpr.Denotes E ℓ n ke r ∧
         ∀ T, E[Γ] ⊢ e : T → E[Γ] ⊢ e ≡ r : T) ∧ StoreInv E ℓ st') ∧
   (∀ {vctx : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val} {st st' : Store},
-    StoreInv E ℓ st → inferM kE ka ℓ fuel vctx e ρ st = some (vt, st') →
+    StoreInv E ℓ st → inferM kE ka ℓ fuel vctx e ρ st = .ok (vt, st') →
     InferPost E ℓ vctx e ρ vt ∧ StoreInv E ℓ st')
 
 private theorem FuelSound.eval_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     (ih : FuelSound kE ka E ℓ fuel) {e : KExpr} {ρ : VEnv} {v : Val} {st st' : Store}
-    (hst : StoreInv E ℓ st) (h : evalM kE ka ℓ fuel e ρ st = some (v, st')) : StoreInv E ℓ st' :=
+    (hst : StoreInv E ℓ st) (h : evalM kE ka ℓ fuel e ρ st = .ok (v, st')) : StoreInv E ℓ st' :=
   (ih.1 hst h).2
 
 private theorem FuelSound.eval {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n ℓ₀ k : Nat}
     (ih : FuelSound kE ka E ℓ fuel) {Γ : Ctx ζ ℓ 0 n} {e : KExpr} {e' : Expr ζ ℓ₀ k}
     {ρ : VEnv} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k n} {v : Val} {st st' : Store}
     (hst : StoreInv E ℓ st) (hΓ : E[Γ] ⊢ ok) (he : KExpr.Denotes E ℓ₀ k e e')
-    (hρ : EnvRep E Γ ρ ls σ) (h : evalM kE ka ℓ fuel e ρ st = some (v, st')) :
+    (hρ : EnvRep E Γ ρ ls σ) (h : evalM kE ka ℓ fuel e ρ st = .ok (v, st')) :
     ∃ r : Expr ζ ℓ n, Val.Rep E Γ v r ∧
       ∀ T, E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T →
         E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ ≡ r : T :=
@@ -87,21 +87,21 @@ private theorem FuelSound.eval {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
 
 private theorem FuelSound.apply_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     (ih : FuelSound kE ka E ℓ fuel) {vf va vr : Val} {st st' : Store}
-    (hst : StoreInv E ℓ st) (h : applyM kE ka ℓ fuel vf va st = some (vr, st')) : StoreInv E ℓ st' :=
+    (hst : StoreInv E ℓ st) (h : applyM kE ka ℓ fuel vf va st = .ok (vr, st')) : StoreInv E ℓ st' :=
   (ih.2.1 hst h).2
 
 private theorem FuelSound.apply {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n : Nat}
     (ih : FuelSound kE ka E ℓ fuel) {Γ : Ctx ζ ℓ 0 n} {vf va vr : Val} {f a : Expr ζ ℓ n}
     {st st' : Store} (hst : StoreInv E ℓ st) (hΓ : E[Γ] ⊢ ok)
     (hf : Val.Rep E Γ vf f) (ha : Val.Rep E Γ va a)
-    (h : applyM kE ka ℓ fuel vf va st = some (vr, st')) :
+    (h : applyM kE ka ℓ fuel vf va st = .ok (vr, st')) :
     ∃ r : Expr ζ ℓ n, Val.Rep E Γ vr r ∧
       ∀ T, E[Γ] ⊢ .app f a : T → E[Γ] ⊢ .app f a ≡ r : T :=
   (ih.2.1 hst h).1 hΓ hf ha
 
 private theorem FuelSound.whnf_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     (ih : FuelSound kE ka E ℓ fuel) {ud : Bool} {vctx : VCtx} {v w : Val} {st st' : Store}
-    (hst : StoreInv E ℓ st) (h : whnfM kE ka ℓ fuel ud vctx v st = some (w, st')) : StoreInv E ℓ st' :=
+    (hst : StoreInv E ℓ st) (h : whnfM kE ka ℓ fuel ud vctx v st = .ok (w, st')) : StoreInv E ℓ st' :=
   (ih.2.2.1 hst h).2
 
 private theorem FuelSound.whnf {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n : Nat}
@@ -109,7 +109,7 @@ private theorem FuelSound.whnf {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
     {e : Expr ζ ℓ n} {st st' : Store}
     (hst : StoreInv E ℓ st) (hΓ : E[Γ] ⊢ ok) (hctx : VCtxRep E Γ vctx)
     (hv : Val.Rep E Γ v e) (ht : ∃ T, E[Γ] ⊢ e : T)
-    (h : whnfM kE ka ℓ fuel ud vctx v st = some (w, st')) :
+    (h : whnfM kE ka ℓ fuel ud vctx v st = .ok (w, st')) :
     ∃ r : Expr ζ ℓ n, Val.Rep E Γ w r ∧
       ∀ T, E[Γ] ⊢ e : T → E[Γ] ⊢ e ≡ r : T :=
   (ih.2.2.1 hst h).1 hΓ hctx hv ht
@@ -117,7 +117,7 @@ private theorem FuelSound.whnf {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
 private theorem FuelSound.whnfToNat_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     (ih : FuelSound kE ka E ℓ fuel) {vctx : VCtx} {natPos : Nat} {v : Val} {res : Option Nat}
     {st st' : Store} (hst : StoreInv E ℓ st)
-    (h : whnfToNatM kE ka ℓ fuel vctx natPos v st = some (res, st')) : StoreInv E ℓ st' :=
+    (h : whnfToNatM kE ka ℓ fuel vctx natPos v st = .ok (res, st')) : StoreInv E ℓ st' :=
   (ih.2.2.2.1 hst h).2
 
 private theorem FuelSound.whnfToNat {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n : Nat}
@@ -127,13 +127,13 @@ private theorem FuelSound.whnfToNat {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
     (hst : StoreInv E ℓ st) (hlu : ζ.lookup natPos = some ⟨.inductive Nat.sig, ηNat⟩)
     (hΓ : E[Γ] ⊢ ok) (hctx : VCtxRep E Γ vctx)
     (hv : Val.Rep E Γ v e) (ht : ∃ T, E[Γ] ⊢ e : T)
-    (h : whnfToNatM kE ka ℓ fuel vctx natPos v st = some (some num, st')) :
+    (h : whnfToNatM kE ka ℓ fuel vctx natPos v st = .ok (some num, st')) :
     ∀ T, E[Γ] ⊢ e : T → E[Γ] ⊢ e ≡ Expr.natLit ηNat num : T :=
   (ih.2.2.2.1 hst h).1 rfl hlu hΓ hctx hv ht
 
 private theorem FuelSound.inferVal_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     (ih : FuelSound kE ka E ℓ fuel) {vctx : VCtx} {v vt : Val} {st st' : Store}
-    (hst : StoreInv E ℓ st) (h : inferValM kE ka ℓ fuel vctx v st = some (vt, st')) : StoreInv E ℓ st' :=
+    (hst : StoreInv E ℓ st) (h : inferValM kE ka ℓ fuel vctx v st = .ok (vt, st')) : StoreInv E ℓ st' :=
   (ih.2.2.2.2.1 hst h).2
 
 private theorem FuelSound.inferVal {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n : Nat}
@@ -141,13 +141,13 @@ private theorem FuelSound.inferVal {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
     {e : Expr ζ ℓ n} {st st' : Store}
     (hst : StoreInv E ℓ st) (hΓ : E[Γ] ⊢ ok) (hctx : VCtxRep E Γ vctx)
     (hv : Val.Rep E Γ v e) (ht : ∃ T, E[Γ] ⊢ e : T)
-    (h : inferValM kE ka ℓ fuel vctx v st = some (vt, st')) :
+    (h : inferValM kE ka ℓ fuel vctx v st = .ok (vt, st')) :
     ∃ T : Expr ζ ℓ n, Val.Rep E Γ vt T ∧ E[Γ] ⊢ e : T :=
   let ⟨_, hT⟩ := ht; (ih.2.2.2.2.1 hst h).1 hΓ hctx hv hT
 
 private theorem FuelSound.inferOnly_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     (ih : FuelSound kE ka E ℓ fuel) {vctx : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val} {st st' : Store}
-    (hst : StoreInv E ℓ st) (h : inferOnlyM kE ka ℓ fuel vctx e ρ st = some (vt, st')) : StoreInv E ℓ st' :=
+    (hst : StoreInv E ℓ st) (h : inferOnlyM kE ka ℓ fuel vctx e ρ st = .ok (vt, st')) : StoreInv E ℓ st' :=
   (ih.2.2.2.2.2.1 hst h).2
 
 private theorem FuelSound.inferOnly {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n ℓ₀ k : Nat}
@@ -157,7 +157,7 @@ private theorem FuelSound.inferOnly {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
     (hst : StoreInv E ℓ st) (hΓ : E[Γ] ⊢ ok) (hctx : VCtxRep E Γ vctx)
     (he : KExpr.Denotes E ℓ₀ k e e') (hρ : EnvRep E Γ ρ ls σ)
     (ht : ∃ T, E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T)
-    (h : inferOnlyM kE ka ℓ fuel vctx e ρ st = some (vt, st')) :
+    (h : inferOnlyM kE ka ℓ fuel vctx e ρ st = .ok (vt, st')) :
     ∃ T : Expr ζ ℓ n, Val.Rep E Γ vt T ∧ E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T :=
   let ⟨_, hT⟩ := ht; (ih.2.2.2.2.2.1 hst h).1 hΓ hctx he hρ hT
 
@@ -178,7 +178,7 @@ private theorem FuelSound.conv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
 
 private theorem FuelSound.quote_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     (ih : FuelSound kE ka E ℓ fuel) {vctx : VCtx} {v : Val} {ke : KExpr} {st st' : Store}
-    (hst : StoreInv E ℓ st) (h : quoteM kE ka ℓ fuel vctx v st = some (ke, st')) : StoreInv E ℓ st' :=
+    (hst : StoreInv E ℓ st) (h : quoteM kE ka ℓ fuel vctx v st = .ok (ke, st')) : StoreInv E ℓ st' :=
   (ih.2.2.2.2.2.2.2.1 hst h).2
 
 private theorem FuelSound.quote {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n : Nat}
@@ -186,14 +186,14 @@ private theorem FuelSound.quote {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env �
     {v : Val} {e : Expr ζ ℓ n} {ke : KExpr} {st st' : Store}
     (hst : StoreInv E ℓ st) (hΓ : E[Γ] ⊢ ok) (hctx : VCtxRep E Γ vctx)
     (hv : Val.Rep E Γ v e) (ht : ∃ T, E[Γ] ⊢ e : T)
-    (h : quoteM kE ka ℓ fuel vctx v st = some (ke, st')) :
+    (h : quoteM kE ka ℓ fuel vctx v st = .ok (ke, st')) :
     ∃ r : Expr ζ ℓ n, KExpr.Denotes E ℓ n ke r ∧
       ∀ T, E[Γ] ⊢ e : T → E[Γ] ⊢ e ≡ r : T :=
   (ih.2.2.2.2.2.2.2.1 hst h).1 hΓ hctx hv ht
 
 private theorem FuelSound.infer_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     (ih : FuelSound kE ka E ℓ fuel) {vctx : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val} {st st' : Store}
-    (hst : StoreInv E ℓ st) (h : inferM kE ka ℓ fuel vctx e ρ st = some (vt, st')) : StoreInv E ℓ st' :=
+    (hst : StoreInv E ℓ st) (h : inferM kE ka ℓ fuel vctx e ρ st = .ok (vt, st')) : StoreInv E ℓ st' :=
   (ih.2.2.2.2.2.2.2.2 hst h).2
 
 private theorem FuelSound.infer {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n ℓ₀ k : Nat}
@@ -203,7 +203,7 @@ private theorem FuelSound.infer {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env �
     (hρ : EnvRep E Γ ρ ls σ) (hσ : EnvTyped E Γ σ)
     (hℓ : ℓ₀ = ℓ) (hls : ∀ j : Fin ℓ₀, (⟦ls j⟧ : Level ℓ) = Level.param (j.cast hℓ))
     (hsurj : ∃ τ : Ren n k, ∀ j : Var n, σ (τ j) = .var j)
-    (h : inferM kE ka ℓ fuel vctx e ρ st = some (vt, st')) :
+    (h : inferM kE ka ℓ fuel vctx e ρ st = .ok (vt, st')) :
     ∃ (e' : Expr ζ ℓ₀ k) (T : Expr ζ ℓ n),
       KExpr.Denotes E ℓ₀ k e e' ∧ Val.Rep E Γ vt T ∧
       E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T :=
@@ -254,10 +254,13 @@ local macro "store_pres_core" extra:tactic : tactic => `(tactic| (
     | exact StorePres.pure _
     | exact StorePres.pure_val _
     | exact StorePres.fail
-    | exact StorePres.none
+    | exact StorePres.error _
     | exact StorePres.guard _
+    | exact StorePres.guardOpt _
     | exact StorePres.ofOption _
     | exact ConvPres.pure _
+    | exact ConvPres.pure_hitFuel _ _
+    | exact ConvPres.pure_hitFuel_true _
     | $extra:tactic
     | apply StorePres.bind
     | apply StorePres.guardConv
@@ -395,7 +398,7 @@ private theorem eval_array_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env 
     (hsz : ks.size = m)
     (hden : ∀ i : Fin m, KExpr.Denotes E ℓ₀ k (ks[i.val]'(hsz.symm ▸ i.isLt)) (es i))
     (hρ : EnvRep E Γ ρ ls σ)
-    (hmap : mapMStore (evalM kE ka ℓ fuel · ρ) ks st = some (vs, st')) :
+    (hmap : mapMStore (evalM kE ka ℓ fuel · ρ) ks st = .ok (vs, st')) :
     vs.size = m ∧ StoreInv E ℓ st' ∧
       ∃ rs : Fin m → Expr ζ ℓ n,
         (∀ i : Fin m, Val.Rep E Γ (vs[i.val]'(by have := (mapMStore_eq_some hst (fun _ _ _ _ h1 h => ih.eval_inv h1 h) hmap).2.1; omega)) (rs i)) ∧
@@ -421,7 +424,7 @@ private theorem foldrSpineM_apply_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E
     (hv₀ : Val.Rep E Γ v₀ e₀)
     (hlen : vsp.length = sp'.length)
     (hsp : ∀ (i : Nat) (h : i < vsp.length), Val.Rep E Γ vsp[i] (sp'[i]'(hlen ▸ h)))
-    (hfold : foldrSpineMStore (applyM kE ka ℓ fuel) v₀ vsp st = some (vr, st')) :
+    (hfold : foldrSpineMStore (applyM kE ka ℓ fuel) v₀ vsp st = .ok (vr, st')) :
     StoreInv E ℓ st' ∧
       ∃ r : Expr ζ ℓ n,
         Val.Rep E Γ vr r ∧
@@ -441,8 +444,8 @@ private theorem foldrSpineM_apply_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E
       simp only [List.length_cons, Nat.add_right_cancel_iff] at hlen
       unfold foldrSpineMStore at hfold
       cases hf : foldrSpineMStore (applyM kE ka ℓ fuel) v₀ vsp st with
-      | none => rw [hf] at hfold; cases hfold
-      | some p =>
+      | error _ => rw [hf] at hfold; cases hfold
+      | «ok» p =>
         rw [hf] at hfold
         obtain ⟨hst₁, rmid, hrmid, hdefmid⟩ := ihsp hlen
           (fun i hi => hsp (i + 1) (Nat.succ_lt_succ hi)) hf
@@ -462,7 +465,7 @@ private theorem array_foldlM_apply_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {
     (hv₀ : Val.Rep E Γ v₀ e₀)
     (hsz : xs.size = m)
     (hxs : ∀ i : Fin m, Val.Rep E Γ (xs[i.val]'(hsz.symm ▸ i.isLt)) (es i))
-    (hfold : foldlMStore (applyM kE ka ℓ fuel) v₀ xs st = some (vr, st')) :
+    (hfold : foldlMStore (applyM kE ka ℓ fuel) v₀ xs st = .ok (vr, st')) :
     StoreInv E ℓ st' ∧
       ∃ r : Expr ζ ℓ n,
         Val.Rep E Γ vr r ∧
@@ -501,31 +504,31 @@ private theorem array_foldlM_apply_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {
       (Frame.app (es ⟨k, by omega⟩)).plug_defeq hE hΓ (fun h => hdefmid _ h) ht
     exact h1.trans (hdefr T h1.right)
 
-private theorem convProofIrrelM_pres {Inv : Store → Prop} {kE : KEnv} {ℓ : Nat}
+private theorem convProofIrrelM_pres {ζ : Sigs} {E : Env ζ} {kE : KEnv} {ℓ : Nat}
     {inferValFn whnfFn : Val → StoreM Val} {convFn : Val → Val → Store → Bool × Store}
-    (hinf : ∀ v, StorePres Inv (inferValFn v))
-    (hwhnf : ∀ v, StorePres Inv (whnfFn v))
-    (hconv : ∀ v₁ v₂, ConvPres Inv (convFn v₁ v₂))
+    (hinf : ∀ v, StorePres (StoreInv E ℓ) (inferValFn v))
+    (hwhnf : ∀ v, StorePres (StoreInv E ℓ) (whnfFn v))
+    (hconv : ∀ v₁ v₂, ConvPres (StoreInv E ℓ) (convFn v₁ v₂))
     (w₁ w₂ : Val) :
-    ∀ (r : Option Bool) (st st' : Store), Inv st →
-      convProofIrrelM kE ℓ inferValFn whnfFn convFn w₁ w₂ st = (r, st') → Inv st' := by
+    ∀ (r : Option Bool) (st st' : Store), StoreInv E ℓ st →
+      convProofIrrelM kE ℓ inferValFn whnfFn convFn w₁ w₂ st = (r, st') → StoreInv E ℓ st' := by
   intro r st st' hst h
   unfold convProofIrrelM at h
   split at h
   · cases h; exact hst
   cases h1 : inferValFn w₁ st with
-  | none => rw [h1] at h; cases h; exact hst
-  | some p1 =>
+  | error _ => rw [h1] at h; cases h; exact hst
+  | «ok» p1 =>
     rw [h1] at h; dsimp only at h
     have hs1 := (hinf w₁).pres p1.1 st p1.2 hst h1
     cases h2 : inferValFn p1.1 p1.2 with
-    | none => rw [h2] at h; cases h; exact hs1
-    | some p2 =>
+    | error _ => rw [h2] at h; cases h; exact hs1
+    | «ok» p2 =>
       rw [h2] at h; dsimp only at h
       have hs2 := (hinf p1.1).pres p2.1 p1.2 p2.2 hs1 h2
       cases h3 : whnfFn p2.1 p2.2 with
-      | none => rw [h3] at h; cases h; exact hs2
-      | some p3 =>
+      | error _ => rw [h3] at h; cases h; exact hs2
+      | «ok» p3 =>
         rcases p3 with ⟨v3, s3⟩
         rw [h3] at h
         have hs3 := (hwhnf p2.1).pres v3 p2.2 s3 hs2 h3
@@ -535,8 +538,8 @@ private theorem convProofIrrelM_pres {Inv : Store → Prop} {kE : KEnv} {ℓ : N
           by_cases hu : kLevelEq ℓ u₁ .zero = true
           · simp only [hu, ↓reduceIte] at h
             cases h4 : inferValFn w₂ s3 with
-            | none => rw [h4] at h; cases h; exact hs3
-            | some p4 =>
+            | error _ => rw [h4] at h; cases h; exact hs3
+            | «ok» p4 =>
               rw [h4] at h; dsimp only at h
               cases hc : convFn p1.1 p4.1 p4.2 with
               | mk eqOk st5 =>
@@ -565,32 +568,250 @@ private theorem convHeadEqM_pres {Inv : Store → Prop} {ℓ : Nat}
     | (apply (hconv _ _).pres b _ st' _ h
        repeat' first | assumption | apply (hall _ _).pres _ _ _ _ rfl)
 
-private theorem convWildcardM_pres {Inv : Store → Prop} {kE : KEnv} {ℓ : Nat}
+private theorem chargeWhnfProbe_inv {ζ : Sigs} {E : Env ζ} {ℓ : Nat}
+    {st st' : Store} (hst : StoreInv E ℓ st)
+    (h : chargeWhnfProbe st = some st') : StoreInv E ℓ st' := by
+  unfold chargeWhnfProbe at h
+  cases hpl : st.probeLeft with
+  | none => rw [hpl] at h; cases h; exact hst
+  | some n =>
+    cases n with
+    | zero => rw [hpl] at h; cases h
+    | succ m => rw [hpl] at h; cases h; exact hst
+
+private theorem runSameHeadProbeOuter_pres {ζ : Sigs} {E : Env ζ} {ℓ : Nat}
+    {convFn : Val → Val → Store → Bool × Store}
+    (hconv : ∀ v₁ v₂, ConvPres (StoreInv E ℓ) (convFn v₁ v₂)) :
+    ∀ (as bs : List Val) (decided : Bool),
+      ConvPres (StoreInv E ℓ) (runSameHeadProbeOuter convFn as bs decided)
+  | [], [], decided => ⟨fun _ _ _ hst h => by unfold runSameHeadProbeOuter at h; cases h; exact hst⟩
+  | [], _ :: _, decided => ⟨fun _ _ _ hst h => by unfold runSameHeadProbeOuter at h; cases h; exact hst⟩
+  | _ :: _, [], decided => ⟨fun _ _ _ hst h => by unfold runSameHeadProbeOuter at h; cases h; exact hst⟩
+  | a :: as, b :: bs, decided => ⟨fun res st st' hst h => by
+      unfold runSameHeadProbeOuter at h
+      split at h
+      · exact (runSameHeadProbeOuter_pres hconv as bs decided).pres res st st' hst h
+      · cases hc : convFn a b { st with hitFuel := false, probeLeft := some sameHeadProbeBudget } with
+        | mk argOk st1 =>
+          rw [hc] at h; dsimp only at h
+          have hs1 := (hconv a b).pres argOk { st with hitFuel := false, probeLeft := some sameHeadProbeBudget } st1 hst hc
+          cases argOk with
+          | true =>
+            simp only [↓reduceIte] at h
+            exact (runSameHeadProbeOuter_pres hconv as bs decided).pres res st1 st' hs1 h
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            split at h
+            · exact (runSameHeadProbeOuter_pres hconv as bs false).pres res st1 st' hs1 h
+            · cases h; exact hs1⟩
+
+private theorem runSameHeadProbeOuter_false
+    {convFn : Val → Val → Store → Bool × Store} :
+    ∀ (as bs : List Val) {b : Bool} {st st' : Store},
+      runSameHeadProbeOuter convFn as bs false st = (b, st') → b = false
+  | [], [], _, _, _, h => by unfold runSameHeadProbeOuter at h; cases h; rfl
+  | [], _ :: _, _, _, _, h => by unfold runSameHeadProbeOuter at h; cases h; rfl
+  | _ :: _, [], _, _, _, h => by unfold runSameHeadProbeOuter at h; cases h; rfl
+  | a :: as, b :: bs, _, st, _, h => by
+      unfold runSameHeadProbeOuter at h
+      split at h
+      · exact runSameHeadProbeOuter_false as bs h
+      · cases hc : convFn a b { st with hitFuel := false, probeLeft := some sameHeadProbeBudget } with
+        | mk argOk st1 =>
+          rw [hc] at h; dsimp only at h
+          cases argOk with
+          | true =>
+            simp only [↓reduceIte] at h
+            exact runSameHeadProbeOuter_false as bs h
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            split at h
+            · exact runSameHeadProbeOuter_false as bs h
+            · cases h; rfl
+
+private theorem runSameHeadProbeOuter_eq_true {ζ : Sigs} {E : Env ζ} {ℓ : Nat}
+    {convFn : Val → Val → Store → Bool × Store}
+    (hconv : ∀ v₁ v₂, ConvPres (StoreInv E ℓ) (convFn v₁ v₂)) :
+    ∀ {as bs : List Val} {st st' : Store},
+      StoreInv E ℓ st →
+      runSameHeadProbeOuter convFn as bs true st = (true, st') →
+      as.length = bs.length ∧
+      ∀ i (ha : i < as.length) (hb : i < bs.length),
+        as[i] = bs[i] ∨ ∃ s0 s1, StoreInv E ℓ s0 ∧ convFn as[i] bs[i] s0 = (true, s1)
+  | [], [], _, _, _, _ => ⟨rfl, fun _ ha _ => absurd ha (by simp)⟩
+  | [], _ :: _, _, _, _, h => by unfold runSameHeadProbeOuter at h; cases h
+  | _ :: _, [], _, _, _, h => by unfold runSameHeadProbeOuter at h; cases h
+  | a :: as, b :: bs, st, st', hst, h => by
+      unfold runSameHeadProbeOuter at h
+      by_cases hab : (a == b) = true
+      · simp only [hab, ↓reduceIte] at h
+        have habEq : a = b := Val.eq_of_beq hab
+        obtain ⟨hlen, hrest⟩ := runSameHeadProbeOuter_eq_true hconv hst h
+        refine ⟨by simp [hlen], fun i ha hb => ?_⟩
+        cases i with
+        | zero => exact Or.inl habEq
+        | succ k => exact hrest k (Nat.lt_of_succ_lt_succ ha) (Nat.lt_of_succ_lt_succ hb)
+      · simp only [hab] at h
+        cases hc : convFn a b { st with hitFuel := false, probeLeft := some sameHeadProbeBudget } with
+        | mk argOk st1 =>
+          rw [hc] at h; dsimp only at h
+          have hs1 := (hconv a b).pres argOk { st with hitFuel := false, probeLeft := some sameHeadProbeBudget } st1 hst hc
+          cases argOk with
+          | true =>
+            simp only [↓reduceIte] at h
+            obtain ⟨hlen, hrest⟩ := runSameHeadProbeOuter_eq_true hconv hs1 h
+            refine ⟨by simp [hlen], fun i ha hb => ?_⟩
+            cases i with
+            | zero => exact Or.inr ⟨{ st with hitFuel := false, probeLeft := some sameHeadProbeBudget }, st1, hst, hc⟩
+            | succ k => exact hrest k (Nat.lt_of_succ_lt_succ ha) (Nat.lt_of_succ_lt_succ hb)
+          | false =>
+            simp only [Bool.false_eq_true, ↓reduceIte] at h
+            split at h
+            · exact absurd (runSameHeadProbeOuter_false as bs h) (by decide)
+            · cases h
+
+private theorem runSameHeadProbe_pres {ζ : Sigs} {E : Env ζ} {ℓ : Nat}
+    {convFn : Val → Val → Store → Bool × Store}
+    (hconv : ∀ v₁ v₂, ConvPres (StoreInv E ℓ) (convFn v₁ v₂))
+    (sp₁ sp₂ : List Val) :
+    ConvPres (StoreInv E ℓ) (runSameHeadProbe convFn sp₁ sp₂) := by
+  refine ⟨fun b st st' hst h => ?_⟩
+  unfold runSameHeadProbe at h
+  cases hpl : st.probeLeft with
+  | none =>
+    rw [hpl] at h; dsimp only at h
+    cases hp : runSameHeadProbeOuter convFn sp₁.reverse sp₂.reverse true st with
+    | mk probeOk stP =>
+      rw [hp] at h; dsimp only at h
+      cases h
+      exact (runSameHeadProbeOuter_pres hconv sp₁.reverse sp₂.reverse true).pres b st stP hst hp
+  | some n =>
+    rw [hpl] at h; dsimp only at h
+    cases hp : all2ListStore convFn sp₁ sp₂ { st with hitFuel := false, probeLeft := some n } with
+    | mk probeOk stP =>
+      rw [hp] at h; dsimp only at h
+      cases h
+      exact (ConvPres.all2ListStore hconv).pres b { st with hitFuel := false, probeLeft := some n } stP hst hp
+
+private theorem runSameHeadProbe_eq_true {ζ : Sigs} {E : Env ζ} {ℓ : Nat}
+    {convFn : Val → Val → Store → Bool × Store}
+    (hconv : ∀ v₁ v₂, ConvPres (StoreInv E ℓ) (convFn v₁ v₂))
+    {sp₁ sp₂ : List Val} {st st' : Store}
+    (hst : StoreInv E ℓ st)
+    (h : runSameHeadProbe convFn sp₁ sp₂ st = (true, st')) :
+    sp₁.length = sp₂.length ∧
+    ∀ i (h1 : i < sp₁.length) (h2 : i < sp₂.length),
+      sp₁[i] = sp₂[i] ∨ ∃ s0 s1, StoreInv E ℓ s0 ∧ convFn sp₁[i] sp₂[i] s0 = (true, s1) := by
+  unfold runSameHeadProbe at h
+  cases hpl : st.probeLeft with
+  | none =>
+    rw [hpl] at h; dsimp only at h
+    cases hp : runSameHeadProbeOuter convFn sp₁.reverse sp₂.reverse true st with
+    | mk probeOk stP =>
+      rw [hp] at h; dsimp only at h
+      obtain ⟨rfl, _⟩ := Prod.mk.inj h
+      obtain ⟨hlen, hrev⟩ := runSameHeadProbeOuter_eq_true hconv hst hp
+      have hlen' : sp₁.length = sp₂.length := by simpa using hlen
+      refine ⟨hlen', fun i h1 h2 => ?_⟩
+      have h1r : sp₁.length - 1 - i < sp₁.reverse.length := by simp; omega
+      have h2r : sp₁.length - 1 - i < sp₂.reverse.length := by simp; omega
+      have heq1 : sp₁.reverse[sp₁.length - 1 - i]'h1r = sp₁[i]'h1 := by
+        rw [List.getElem_reverse]; congr 1; omega
+      have heq2 : sp₂.reverse[sp₁.length - 1 - i]'h2r = sp₂[i]'h2 := by
+        rw [List.getElem_reverse]; congr 1; omega
+      simpa only [heq1, heq2] using hrev (sp₁.length - 1 - i) h1r h2r
+  | some n =>
+    rw [hpl] at h; dsimp only at h
+    cases hp : all2ListStore convFn sp₁ sp₂ { st with hitFuel := false, probeLeft := some n } with
+    | mk probeOk stP =>
+      rw [hp] at h; dsimp only at h
+      obtain ⟨rfl, _⟩ := Prod.mk.inj h
+      obtain ⟨_, hlen, hsp⟩ :=
+        all2ListStore_eq_true (st := { st with hitFuel := false, probeLeft := some n }) hst
+          (fun _ _ _ _ _ hi hf => (hconv _ _).pres _ _ _ hi hf) hp
+      exact ⟨hlen, fun i h1 h2 => by
+        obtain ⟨sa, sb, hsa, _, hci⟩ := hsp i h1 h2
+        exact Or.inr ⟨sa, sb, hsa, hci⟩⟩
+
+private theorem spEqualCached_sound {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx} {st : Store}
+    (hE : EnvWF E) (hst : StoreInv E ℓ st) :
+    ∀ {sp₁ sp₂ : List Val},
+      spEqualCached vctx sp₁ sp₂ st = true →
+      sp₁.length = sp₂.length ∧
+      ∀ i (h1 : i < sp₁.length) (h2 : i < sp₂.length),
+        ConvPost E ℓ vctx sp₁[i] sp₂[i]
+  | [], [], _ => ⟨rfl, fun _ h1 _ => absurd h1 (by simp)⟩
+  | [], _ :: _, h => by simp [spEqualCached] at h
+  | _ :: _, [], h => by simp [spEqualCached] at h
+  | a :: as, b :: bs, h => by
+    simp only [spEqualCached, Bool.and_eq_true, Bool.or_eq_true] at h
+    obtain ⟨hab, hrest⟩ := h
+    obtain ⟨hlen, hi⟩ := spEqualCached_sound hE hst hrest
+    refine ⟨by simp [hlen], fun i h1 h2 => ?_⟩
+    cases i with
+    | succ k => exact hi k (Nat.lt_of_succ_lt_succ h1) (Nat.lt_of_succ_lt_succ h2)
+    | zero =>
+      rcases hab with (hbeq | heq1) | heq2
+      · obtain rfl := Val.eq_of_beq hbeq
+        intro n Γ e₁ e₂ T₁ T₂ hΓ _ hr₁ hr₂ ht₁ ht₂
+        exact Val.Rep.coherent hE hΓ hr₁ hr₂ ht₁ ht₂
+      · obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp heq1
+        exact hst.2.2.2.2.2 vctx a b hu
+      · obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp heq2
+        intro n Γ e₁ e₂ T₁ T₂ hΓ hctx hr₁ hr₂ ht₁ ht₂
+        have hba := hst.2.2.2.2.2 vctx b a hu hΓ hctx hr₂ hr₁ ht₂ ht₁
+        exact Defeq.retype hE hΓ hba.symm ht₁
+
+private theorem convSameHeadDefM_pres {ζ : Sigs} {E : Env ζ} {kE : KEnv} {ℓ : Nat} {vctx : VCtx}
+    {convFn : Val → Val → Store → Bool × Store}
+    (hconv : ∀ v₁ v₂, ConvPres (StoreInv E ℓ) (convFn v₁ v₂))
+    (w₁ w₂ : Val) :
+    ConvPres (StoreInv E ℓ) (convSameHeadDefM kE ℓ vctx convFn w₁ w₂) := by
+  refine ⟨fun b st st' hst h => ?_⟩
+  unfold convSameHeadDefM at h
+  cases h1 : getDefInfo kE w₁ with
+  | none => rw [h1] at h; cases h; exact hst
+  | some info₁ =>
+    cases h2 : getDefInfo kE w₂ with
+    | none => rw [h1, h2] at h; cases h; exact hst
+    | some info₂ =>
+      rcases info₁ with ⟨pos₁, fls₁, _, h₁, sp₁⟩
+      rcases info₂ with ⟨pos₂, fls₂, _, _, sp₂⟩
+      rw [h1, h2] at h; dsimp only at h
+      split at h
+      · split at h
+        · cases h; exact hst
+        · exact (runSameHeadProbe_pres hconv sp₁ sp₂).pres b st st' hst h
+      · cases h; exact hst
+
+private theorem convWildcardM_pres {ζ : Sigs} {E : Env ζ} {kE : KEnv} {ℓ : Nat}
     {evalFn : KExpr → VEnv → StoreM Val} {applyFn : Val → Val → StoreM Val}
-    {whnfFn inferValFn : Val → StoreM Val} {convFn : Val → Val → Store → Bool × Store}
-    (heval : ∀ e ρ, StorePres Inv (evalFn e ρ))
-    (happly : ∀ f a, StorePres Inv (applyFn f a))
-    (hwhnf : ∀ v, StorePres Inv (whnfFn v))
-    (hinf : ∀ v, StorePres Inv (inferValFn v))
-    (hconv : ∀ v₁ v₂, ConvPres Inv (convFn v₁ v₂))
-    (w₁ w₂ : Val) : ConvPres Inv (convWildcardM kE ℓ evalFn applyFn whnfFn inferValFn convFn w₁ w₂) := by
+    {whnfFn inferValFn : Val → StoreM Val}
+    {convFn : Val → Val → Store → Bool × Store}
+    (heval : ∀ e ρ, StorePres (StoreInv E ℓ) (evalFn e ρ))
+    (happly : ∀ f a, StorePres (StoreInv E ℓ) (applyFn f a))
+    (hwhnf : ∀ v, StorePres (StoreInv E ℓ) (whnfFn v))
+    (hinf : ∀ v, StorePres (StoreInv E ℓ) (inferValFn v))
+    (hconv : ∀ v₁ v₂, ConvPres (StoreInv E ℓ) (convFn v₁ v₂))
+    (w₁ w₂ : Val) :
+    ConvPres (StoreInv E ℓ) (convWildcardM kE ℓ evalFn applyFn whnfFn inferValFn convFn w₁ w₂) := by
   have hunfold : ∀ (val : KExpr) (fls : Array FLevel) (sp : List Val) (f : Val → Store → Bool × Store),
-      (∀ w, ConvPres Inv (f w)) →
-      ∀ b st st', Inv st →
+      (∀ w, ConvPres (StoreInv E ℓ) (f w)) →
+      ∀ b st st', StoreInv E ℓ st →
       (match evalFn val (VEnv.mk fls []) st with
-        | some (vb, s₁) => match foldrSpineMStore applyFn vb sp s₁ with
-          | some (w', s₂) => f w' s₂
-          | none => (false, s₁)
-        | none => (false, st)) = (b, st') → Inv st' := by
+        | .ok (vb, s₁) => match foldrSpineMStore applyFn vb sp s₁ with
+          | .ok (w', s₂) => f w' s₂
+          | .error hf => (false, { s₁ with hitFuel := s₁.hitFuel || hf })
+        | .error hf => (false, { st with hitFuel := st.hitFuel || hf })) = (b, st') → StoreInv E ℓ st' := by
     intro val fls sp f hf b st st' hst h
     cases h1 : evalFn val (VEnv.mk fls []) st with
-    | none => rw [h1] at h; cases h; exact hst
-    | some p1 =>
+    | error _ => rw [h1] at h; cases h; exact hst
+    | «ok» p1 =>
       rw [h1] at h; dsimp only at h
       have hs1 := (heval _ _).pres p1.1 st p1.2 hst h1
       cases h2 : foldrSpineMStore applyFn p1.1 sp p1.2 with
-      | none => rw [h2] at h; cases h; exact hs1
-      | some p2 =>
+      | error _ => rw [h2] at h; cases h; exact hs1
+      | «ok» p2 =>
         rw [h2] at h; dsimp only at h
         have hs2 := (StorePres.foldrSpineMStore happly).pres p2.1 p1.2 p2.2 hs1 h2
         exact (hf p2.1).pres b p2.2 st' hs2 h
@@ -606,12 +827,14 @@ private theorem convWildcardM_pres {Inv : Store → Prop} {kE : KEnv} {ℓ : Nat
         have hs1 := (convHeadEqM_pres hconv w₁ w₂).pres hEq st s1 hst hhd
         cases hEq; swap; · cases h; exact hs1
         simp only [Bool.false_eq_true, ↓reduceIte] at h
+        split at h
+        · cases h; exact hs1
         have hstruct : (match inferValFn w₁ s1 with
-          | some (t₁, st2) =>
+          | .ok (t₁, st2) =>
             match inferValFn w₂ st2 with
-            | some (t₂, st3) =>
+            | .ok (t₂, st3) =>
               match whnfFn t₁ st3 with
-              | some (.neutral (.head (.ind pos s fls)) spT, st4) =>
+              | .ok (.neutral (.head (.ind pos s fls)) spT, st4) =>
                 if s == 0 then
                   match kE[pos]? with
                   | some (.inductive kI) =>
@@ -635,24 +858,24 @@ private theorem convWildcardM_pres {Inv : Store → Prop} {kE : KEnv} {ℓ : Nat
                     else (false, st4)
                   | _ => (false, st4)
                 else (false, st4)
-              | some (_, st4) => (false, st4)
-              | none => (false, st3)
-            | none => (false, st2)
-          | none => (false, s1)) = (b, st') → Inv st' := by
+              | .ok (_, st4) => (false, st4)
+              | .error hf => (false, { st3 with hitFuel := st3.hitFuel || hf })
+            | .error hf => (false, { st2 with hitFuel := st2.hitFuel || hf })
+          | .error hf => (false, { s1 with hitFuel := s1.hitFuel || hf })) = (b, st') → StoreInv E ℓ st' := by
           intro hs_eq
           cases h1 : inferValFn w₁ s1 with
-          | none => rw [h1] at hs_eq; cases hs_eq; exact hs1
-          | some p1 =>
+          | error _ => rw [h1] at hs_eq; cases hs_eq; exact hs1
+          | «ok» p1 =>
             rw [h1] at hs_eq; dsimp only at hs_eq
             have hs2 := (hinf w₁).pres p1.1 s1 p1.2 hs1 h1
             cases h2 : inferValFn w₂ p1.2 with
-            | none => rw [h2] at hs_eq; cases hs_eq; exact hs2
-            | some p2 =>
+            | error _ => rw [h2] at hs_eq; cases hs_eq; exact hs2
+            | «ok» p2 =>
               rw [h2] at hs_eq; dsimp only at hs_eq
               have hs3 := (hinf w₂).pres p2.1 p1.2 p2.2 hs2 h2
               cases hw : whnfFn p1.1 p2.2 with
-              | none => rw [hw] at hs_eq; cases hs_eq; exact hs3
-              | some p3 =>
+              | error _ => rw [hw] at hs_eq; cases hs_eq; exact hs3
+              | «ok» p3 =>
                 rcases p3 with ⟨v3, s3⟩
                 rw [hw] at hs_eq
                 have hs4 := (hwhnf p1.1).pres v3 p2.2 s3 hs3 hw
@@ -696,21 +919,12 @@ private theorem convWildcardM_pres {Inv : Store → Prop} {kE : KEnv} {ℓ : Nat
     | some info₂ =>
       rcases info₂ with ⟨pos₂, fls₂, val₂, h₂, sp₂⟩
       rw [hdef₁, hdef₂] at h; dsimp only at h
-      cases hsame : (if (pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂) = true then
-          all2ListStore convFn sp₁ sp₂ st else (false, st)) with | mk sameOk s0 =>
-        rw [hsame] at h; dsimp only at h
-        have hs0 : Inv s0 := by
-          split at hsame
-          · exact (ConvPres.all2ListStore hconv).pres sameOk st s0 hst hsame
-          · cases hsame; exact hst
-        cases sameOk; swap; · cases h; exact hs0
-        simp only [Bool.false_eq_true, ↓reduceIte] at h
-        split at h
-        · exact hunfold val₁ fls₁ sp₁ (fun w₁' => convFn w₁' w₂) (fun w₁' => hconv w₁' w₂) b s0 st' hs0 h
-        · split at h
-          · exact hunfold val₂ fls₂ sp₂ (fun w₂' => convFn w₁ w₂') (fun w₂' => hconv w₁ w₂') b s0 st' hs0 h
-          · exact hunfold val₁ fls₁ sp₁ _ (fun w₁' => ⟨fun b' sA sB hsA hB =>
-              hunfold val₂ fls₂ sp₂ (fun w₂' => convFn w₁' w₂') (fun w₂' => hconv w₁' w₂') b' sA sB hsA hB⟩) b s0 st' hs0 h
+      split at h
+      · exact hunfold val₁ fls₁ sp₁ (fun w₁' => convFn w₁' w₂) (fun w₁' => hconv w₁' w₂) b st st' hst h
+      · split at h
+        · exact hunfold val₂ fls₂ sp₂ (fun w₂' => convFn w₁ w₂') (fun w₂' => hconv w₁ w₂') b st st' hst h
+        · exact hunfold val₁ fls₁ sp₁ _ (fun w₁' => ⟨fun b' sA sB hsA hB =>
+            hunfold val₂ fls₂ sp₂ (fun w₂' => convFn w₁' w₂') (fun w₂' => hconv w₁' w₂') b' sA sB hsA hB⟩) b st st' hst h
 
 private theorem envRep_inst_levels {ℓ ℓ₀ m : Nat}
     {fls : Array FLevel} {rls : Fin m → RawLevel ℓ₀}
@@ -1399,7 +1613,7 @@ private theorem eval_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     (hE : EnvWF E) (ih : FuelSound kE ka E ℓ fuel) :
     ∀ {e : KExpr} {ρ : VEnv} {v : Val} {st st' : Store},
       StoreInv E ℓ st →
-      evalM kE ka ℓ (fuel + 1) e ρ st = some (v, st') →
+      evalM kE ka ℓ (fuel + 1) e ρ st = .ok (v, st') →
       EvalPost E ℓ e ρ v ∧ StoreInv E ℓ st' := by
   intro e ρ v st st' hst hev
   unfold evalM at hev
@@ -1416,7 +1630,7 @@ private theorem eval_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           | some (h, args) => do
             let vargs : Array Val ← mapMStore (evalM kE ka ℓ fuel · ρ) args
             pure (Val.neutral (.head (h.instLevels ρ.levels)) vargs.toList.reverse)
-          | none => StoreM.fail) st = some (v₀, s') →
+          | none => StoreM.fail) st = .ok (v₀, s') →
         ∃ r : Expr ζ ℓ n, Val.Rep E Γ v₀ r ∧
           ∀ T, E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T →
             E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ ≡ r : T := by
@@ -1444,7 +1658,7 @@ private theorem eval_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     cases hden with
     | @bvar _ idx hlt =>
       simp only [StoreM.ofOption] at hev
-      rw [VEnv.get?_eq, List.getElem?_eq_getElem (by omega), Option.some.injEq, Prod.mk.injEq] at hev
+      rw [VEnv.get?_eq, List.getElem?_eq_getElem (by omega), Except.ok.injEq, Prod.mk.injEq] at hev
       obtain ⟨rfl, _⟩ := hev
       refine ⟨σ ⟨k - 1 - idx, by omega⟩, hdρvs idx hlt, fun T ht => ?_⟩
       simpa [Expr.instL, Expr.subst] using ht
@@ -1578,7 +1792,7 @@ private theorem apply_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     (hE : EnvWF E) (ih : FuelSound kE ka E ℓ fuel) :
     ∀ {vf va vr : Val} {st st' : Store},
       StoreInv E ℓ st →
-      applyM kE ka ℓ (fuel + 1) vf va st = some (vr, st') →
+      applyM kE ka ℓ (fuel + 1) vf va st = .ok (vr, st') →
       (∀ {n : Nat} {Γ : Ctx ζ ℓ 0 n} {f a : Expr ζ ℓ n},
         E[Γ] ⊢ ok → Val.Rep E Γ vf f → Val.Rep E Γ va a →
         ∃ r : Expr ζ ℓ n, Val.Rep E Γ vr r ∧
@@ -1622,7 +1836,7 @@ private abbrev whnfRecrPrimaryRun (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (un
     | some kc =>
       match mapMStore (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse))
           kc.targetIndices st0 with
-      | some (ctorIs, stA) =>
+      | .ok (ctorIs, stA) =>
         let (eqOk, stB) := all2ArrStore (convM kE ka ℓ fuel vctx) vis ctorIs stA
         if eqOk then
           match vmins[kI.minorIdx (.inl 0) 0]? with
@@ -1630,10 +1844,10 @@ private abbrev whnfRecrPrimaryRun (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (un
             (do
               let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) vmin rest
               whnfM kE ka ℓ fuel unfoldDelta vctx v') stB
-          | none => some (vOrig, stB)
-        else some (vOrig, stB)
-      | none => some (vOrig, st0)
-    | none => some (vOrig, st0)
+          | none => .ok (vOrig, stB)
+        else if stB.hitFuel then .error true else .ok (vOrig, stB)
+      | .error hf => .error hf
+    | none => .ok (vOrig, st0)
   else if kI.isStructure && s₀ == 0 && !kLevelEq ℓ (kI.level.inst fls) .zero && !vmaj.isCtorHead then
     (match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
     | some kc, some vmin => do
@@ -1700,15 +1914,18 @@ private theorem whnfRecrPrimary_pres {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : 
   all_goals
     refine ⟨fun w st st' hst hw => ?_⟩
     cases hci : mapMStore (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse)) _ st with
-    | none => rw [hci] at hw; cases hw; exact hst
-    | some pA =>
+    | error _ => rw [hci] at hw; cases hw
+    | «ok» pA =>
       rw [hci] at hw; dsimp only at hw
       have hsA := (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres pA.1 st pA.2 hst hci
       cases hc : all2ArrStore (convM kE ka ℓ fuel vctx) vis pA.1 pA.2 with | mk bOk sB =>
         rw [hc] at hw; dsimp only at hw
         have hsB := (ConvPres.all2ArrStore fun _ _ => ih.conv_pres _ _ _).pres bOk pA.2 sB hsA hc
         cases bOk with
-        | false => simp only [Bool.false_eq_true, ↓reduceIte] at hw; cases hw; exact hsB
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hw
+          split at hw <;> cases hw
+          exact hsB
         | true =>
           simp only [↓reduceIte] at hw
           first
@@ -1748,7 +1965,7 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
     (hlen : vsp.length = sp'.length)
     (hsp : ∀ (i : Nat) (h : i < vsp.length), Val.Rep E Γ vsp[i] (sp'[i]'(hlen ▸ h)))
     (ht0 : ∃ T, E[Γ] ⊢ eOrig : T)
-    (hw : whnfRecrPrimaryRun kE ka ℓ fuel unfoldDelta vctx vOrig pos s₀.val fls fl vps vms vmins vis vmaj vsp kI st = some (w, st')) :
+    (hw : whnfRecrPrimaryRun kE ka ℓ fuel unfoldDelta vctx vOrig pos s₀.val fls fl vps vms vmins vis vmaj vsp kI st = .ok (w, st')) :
     ∃ r : Expr ζ ℓ vctx.size,
       Val.Rep E Γ w r ∧
       ∀ T, E[Γ] ⊢ eOrig : T → E[Γ] ⊢ eOrig ≡ r : T := by
@@ -1783,8 +2000,8 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
     simp only [Array.getElem?_eq_getElem hs0_lt, Option.bind_some, Array.getElem?_eq_getElem hc0_lt_k] at hw
     cases hci : mapMStore (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse))
         ((kI.ctors[0]'hs0_lt)[0]'hc0_lt_k).targetIndices st with
-    | none => rw [hci] at hw; cases hw; exact ⟨_, hvOrigRep, fun _ h => h⟩
-    | some pA =>
+    | error _ => rw [hci] at hw; cases hw
+    | «ok» pA =>
       rw [hci] at hw; dsimp only at hw
       have hstA := (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres _ _ _ hst hci
       cases hconvA : all2ArrStore (convM kE ka ℓ fuel vctx) vis pA.1 pA.2 with
@@ -1794,7 +2011,7 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
         cases eqOk with
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte] at hw
-          cases hw
+          split at hw <;> cases hw
           exact ⟨_, hvOrigRep, fun _ h => h⟩
         | true =>
           simp only [↓reduceIte] at hw
@@ -2153,15 +2370,15 @@ private abbrev whnfRecrAuxRun (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (unfold
               kLevelEq ℓ (kIa.level.inst auxLs) .zero then
             match mapMStore (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse))
                 kaux.params st0 with
-            | some (vauxPs, stA) =>
+            | .ok (vauxPs, stA) =>
               match mapMStore (evalM kE ka ℓ fuel · (VEnv.mk auxLs vauxPs.toList.reverse))
                   kcA.targetIndices stA with
-              | some (ctorIs, stB) =>
+              | .ok (ctorIs, stB) =>
                 let (eqOk, stC) := all2ArrStore (convM kE ka ℓ fuel vctx) vis ctorIs stB
                 if eqOk then (vmins[kI.minorIdx (.inr a) 0]?, stC)
                 else (none, stC)
-              | none => (none, stA)
-            | none => (none, st0)
+              | .error hf => (none, { stA with hitFuel := stA.hitFuel || hf })
+            | .error hf => (none, { st0 with hitFuel := st0.hitFuel || hf })
           else (none, st0)
         | none => (none, st0)
       else (none, st0)
@@ -2278,15 +2495,15 @@ private theorem whnfRecrAux_kHit_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : 
                 kLevelEq ℓ (kIa.level.inst auxLs) .zero then
               match mapMStore (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse))
                   kaux.params st0 with
-              | some (vauxPs, stA) =>
+              | .ok (vauxPs, stA) =>
                 match mapMStore (evalM kE ka ℓ fuel · (VEnv.mk auxLs vauxPs.toList.reverse))
                     kcA.targetIndices stA with
-                | some (ctorIs, stB) =>
+                | .ok (ctorIs, stB) =>
                   let (eqOk, stC) := all2ArrStore (convM kE ka ℓ fuel vctx) vis ctorIs stB
                   if eqOk then (vmins[kI.minorIdx (.inr a) 0]?, stC)
                   else (none, stC)
-                | none => (none, stA)
-              | none => (none, st0)
+                | .error hf => (none, { stA with hitFuel := stA.hitFuel || hf })
+              | .error hf => (none, { st0 with hitFuel := st0.hitFuel || hf })
             else (none, st0)
           | none => (none, st0)
         else (none, st0)
@@ -2302,14 +2519,14 @@ private theorem whnfRecrAux_kHit_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : 
       kLevelEq ℓ (kIa.level.inst (kaux.levels.map (FLevel.inst fls))) .zero) = true
   · simp only [hcond, ↓reduceIte] at h
     cases hvp : mapMStore (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse)) kaux.params st0 with
-    | none => rw [hvp] at h; cases h; exact hst0
-    | some pA =>
+    | error _ => rw [hvp] at h; cases h; exact hst0
+    | «ok» pA =>
       rw [hvp] at h; dsimp only at h
       have hstA := (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres pA.1 st0 pA.2 hst0 hvp
       cases hci : mapMStore (evalM kE ka ℓ fuel · (VEnv.mk (kaux.levels.map (FLevel.inst fls)) pA.1.toList.reverse))
           _ pA.2 with
-      | none => rw [hci] at h; cases h; exact hstA
-      | some pB =>
+      | error _ => rw [hci] at h; cases h; exact hstA
+      | «ok» pB =>
         rw [hci] at h; dsimp only at h
         have hstB := (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres pB.1 pA.2 pB.2 hstA hci
         cases hc : all2ArrStore (convM kE ka ℓ fuel vctx) vis pB.1 pB.2 with
@@ -2339,15 +2556,15 @@ private theorem whnfRecrAux_pres {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env 
               kLevelEq ℓ (kIa.level.inst auxLs) .zero then
             match mapMStore (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse))
                 kaux.params st with
-            | some (vauxPs, stA) =>
+            | .ok (vauxPs, stA) =>
               match mapMStore (evalM kE ka ℓ fuel · (VEnv.mk auxLs vauxPs.toList.reverse))
                   kcA.targetIndices stA with
-              | some (ctorIs, stB) =>
+              | .ok (ctorIs, stB) =>
                 let (eqOk, stC) := all2ArrStore (convM kE ka ℓ fuel vctx) vis ctorIs stB
                 if eqOk then (vmins[kI.minorIdx (.inr a) 0]?, stC)
                 else (none, stC)
-              | none => (none, stA)
-            | none => (none, st)
+              | .error hf => (none, { stA with hitFuel := stA.hitFuel || hf })
+            | .error hf => (none, { st with hitFuel := st.hitFuel || hf })
           else (none, st)
         | none => (none, st)
       else (none, st)
@@ -2399,7 +2616,7 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
     (hsp : ∀ (i : Nat) (h : i < vsp.length), Val.Rep E Γ vsp[i] (sp'[i]'(hlen ▸ h)))
     (ht0 : ∃ T, E[Γ] ⊢ eOrig : T)
     (hw : whnfRecrAuxRun kE ka ℓ fuel unfoldDelta vctx vOrig pos a.val fls fl vps vms vmins vis vmaj vsp kI
-      (kI.auxSorts[a.val]'ha_lt) kIa st = some (w, st')) :
+      (kI.auxSorts[a.val]'ha_lt) kIa st = .ok (w, st')) :
     ∃ r : Expr ζ ℓ vctx.size,
       Val.Rep E Γ w r ∧
       ∀ T, E[Γ] ⊢ eOrig : T → E[Γ] ⊢ eOrig ≡ r : T := by
@@ -2427,15 +2644,15 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
               kLevelEq ℓ (kIa'.level.inst auxLs) .zero then
             match mapMStore (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse))
                 (kI.auxSorts[a.val]'ha_lt).params st with
-            | some (vauxPs, stA) =>
+            | .ok (vauxPs, stA) =>
               match mapMStore (evalM kE ka ℓ fuel · (VEnv.mk auxLs vauxPs.toList.reverse))
                   kcA.targetIndices stA with
-              | some (ctorIs, stB) =>
+              | .ok (ctorIs, stB) =>
                 let (eqOk, stC) := all2ArrStore (convM kE ka ℓ fuel vctx) vis ctorIs stB
                 if eqOk then (vmins[kI.minorIdx (.inr a.val) 0]?, stC)
                 else (none, stC)
-              | none => (none, stA)
-            | none => (none, st)
+              | .error hf => (none, { stA with hitFuel := stA.hitFuel || hf })
+            | .error hf => (none, { st with hitFuel := st.hitFuel || hf })
           else (none, st)
         | none => (none, st)
       else (none, st)
@@ -2485,14 +2702,14 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
       have hnih0 : (ι.auxCtors a c₀).nIhs = 0 := by rw [← hacden.ihFieldPosSize]; exact hih0
       cases hvp : mapMStore (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse))
           (kI.auxSorts[a.val]'ha_lt).params st with
-      | none => rw [hvp] at hkl; cases hkl
-      | some pA =>
+      | error _ => rw [hvp] at hkl; cases hkl
+      | «ok» pA =>
         rw [hvp] at hkl; dsimp only at hkl
         cases hci : mapMStore
             (evalM kE ka ℓ fuel · (VEnv.mk ((kI.auxSorts[a.val]'ha_lt).levels.map (FLevel.inst fls)) pA.1.toList.reverse))
             ((kIa'.ctors[(kI.auxSorts[a.val]'ha_lt).sort]'hcs)[0]'(by omega)).targetIndices pA.2 with
-        | none => rw [hci] at hkl; cases hkl
-        | some pB =>
+        | error _ => rw [hci] at hkl; cases hkl
+        | «ok» pB =>
           rw [hci] at hkl; dsimp only at hkl
           cases hconvB : all2ArrStore (convM kE ka ℓ fuel vctx) vis pB.1 pB.2 with
           | mk eqOk stC =>
@@ -3404,13 +3621,26 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (ih : FuelSound kE ka E ℓ fuel) :
     ∀ {unfoldDelta : Bool} {vctx : VCtx} {v w : Val} {st st' : Store},
       StoreInv E ℓ st →
-      whnfM kE ka ℓ (fuel + 1) unfoldDelta vctx v st = some (w, st') →
+      whnfM kE ka ℓ (fuel + 1) unfoldDelta vctx v st = .ok (w, st') →
       WhnfPost E ℓ vctx v w ∧ StoreInv E ℓ st' := by
   intro unfoldDelta vctx v w st st' hst hw
   unfold whnfM at hw
   refine withCache_sound hst (fun s w₀ hs h => hs.2.1 unfoldDelta vctx v w₀ h)
     (fun s w₀ hs hp => hs.insertWhnf hp) ?_ ?_ hw
-  · refine (?_ : StorePres (StoreInv E ℓ) _).pres
+  · intro w₀ s_in s₁ hs_in hw_in
+    dsimp only at hw_in
+    have hch_ex : ∃ stCh, StoreInv E ℓ stCh ∧
+        (if shouldCacheWhnf ka unfoldDelta v then chargeWhnfProbe s_in else some s_in) = some stCh := by
+      cases hch : (if shouldCacheWhnf ka unfoldDelta v then chargeWhnfProbe s_in else some s_in) with
+      | none => rw [hch] at hw_in; cases hw_in
+      | some stCh =>
+        refine ⟨stCh, ?_, rfl⟩
+        split at hch
+        · exact chargeWhnfProbe_inv hs_in hch
+        · cases hch; exact hs_in
+    obtain ⟨stCh, hstCh, hch⟩ := hch_ex
+    rw [hch] at hw_in; dsimp only at hw_in
+    refine (?_ : StorePres (StoreInv E ℓ) _).pres w₀ stCh s₁ hstCh hw_in
     cases v with
     | sort _ | lam _ _ _ | pi _ _ _ | lamType _ _ _ => store_pres ih
     | neutral vh vsp =>
@@ -3456,8 +3686,8 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                   let vb ← evalM kE ka ℓ fuel val (VEnv.mk fls [])
                   let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) vb vsp
                   whnfM kE ka ℓ fuel unfoldDelta vctx v') sF
-              | _ => some (.neutral (.const pos fls) vsp, sF)
-            else some (.neutral (.const pos fls) vsp, sF)) = some (w₀, s₁) → StoreInv E ℓ s₁ := by
+              | _ => .ok (.neutral (.const pos fls) vsp, sF)
+            else .ok (.neutral (.const pos fls) vsp, sF)) = .ok (w₀, s₁) → StoreInv E ℓ s₁ := by
           intro sF hsF h
           exact (by store_pres ih : StorePres (StoreInv E ℓ) (fun s =>
             if unfoldDelta = true then
@@ -3467,8 +3697,8 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                   let vb ← evalM kE ka ℓ fuel val (VEnv.mk fls [])
                   let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) vb vsp
                   whnfM kE ka ℓ fuel unfoldDelta vctx v') s
-              | _ => some (.neutral (.const pos fls) vsp, s)
-            else some (.neutral (.const pos fls) vsp, s))).pres w₀ sF s₁ hsF h
+              | _ => .ok (.neutral (.const pos fls) vsp, s)
+            else .ok (.neutral (.const pos fls) vsp, s))).pres w₀ sF s₁ hsF h
         split at hw₀; swap; · exact hfb s₀ hs₀ hw₀
         cases hnp : ka.natPos? with
         | none => rw [hnp] at hw₀; exact hfb s₀ hs₀ hw₀
@@ -3480,8 +3710,8 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             rw [hnp, hsp2] at hw₀; dsimp only at hw₀
             split at hw₀; swap; · exact hfb s₀ hs₀ hw₀
             cases hwa : whnfToNatM kE ka ℓ fuel vctx natPos va s₀ with
-            | none => rw [hwa] at hw₀; exact hfb s₀ hs₀ hw₀
-            | some qa =>
+            | error hf => rw [hwa] at hw₀; exact hfb { s₀ with hitFuel := s₀.hitFuel || hf } hs₀ hw₀
+            | «ok» qa =>
               rcases qa with ⟨ma, sta⟩
               rw [hwa] at hw₀
               have hsa := ih.whnfToNat_inv hs₀ hwa
@@ -3490,8 +3720,8 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
               | some a =>
                 dsimp only at hw₀
                 cases hwb : whnfToNatM kE ka ℓ fuel vctx natPos vb sta with
-                | none => rw [hwb] at hw₀; exact hfb sta hsa hw₀
-                | some qb =>
+                | error hf => rw [hwb] at hw₀; exact hfb { sta with hitFuel := sta.hitFuel || hf } hsa hw₀
+                | «ok» qb =>
                   rcases qb with ⟨mb, stb⟩
                   rw [hwb] at hw₀
                   have hsb := ih.whnfToNat_inv hsa hwb
@@ -3504,9 +3734,25 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                     | some out =>
                       rw [hev] at hw₀; dsimp only at hw₀
                       exact (by store_pres ih : StorePres (StoreInv E ℓ) _).pres w₀ stb s₁ hsb hw₀
-      | structProj _ _ _ _ _ _ | strLit _ _ | proj _ _ _ _ _ =>
+      | strLit _ _ =>
+        dsimp only; store_pres ih
+      | structProj _ _ _ _ _ _ | proj _ _ _ _ _ =>
         dsimp only; store_pres ih
   · intro w₀ s' hw n Γ e hΓ hctx hv ht0
+    dsimp only at hw
+    have hch_ex : ∃ stCh, StoreInv E ℓ stCh ∧
+        (if shouldCacheWhnf ka unfoldDelta v then chargeWhnfProbe st else some st) = some stCh := by
+      cases hch : (if shouldCacheWhnf ka unfoldDelta v then chargeWhnfProbe st else some st) with
+      | none => rw [hch] at hw; cases hw
+      | some stCh =>
+        refine ⟨stCh, ?_, rfl⟩
+        split at hch
+        · exact chargeWhnfProbe_inv hst hch
+        · cases hch; exact hst
+    clear hst
+    obtain ⟨st, hst, hch⟩ := hch_ex
+    rw [hch] at hw; dsimp only at hw
+    clear hch
     have hvctxSz : vctx.size = n := hctx.1
     subst hvctxSz
     cases hv with
@@ -3547,6 +3793,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₂ hΓ hctx hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw
         exact ⟨r, hr, fun T hT => (hstep1 T hT).trans (hdefr T (hstep1 T hT).right)⟩
       | @proj pu pos s ι η ηU hs c hi lsP vP psP fieldIdxNat fieldIdx vmaj maj' hluU hlu hfi hOK hdmaj =>
+        dsimp only at hw
         obtain ⟨majV, s₁, hmajW, hw⟩ := storeM_bind_eq_some hw
         have hs₁ := ih.whnf_inv hst hmajW
         have hmajTy0 : ∃ Tm, E[Γ] ⊢ maj' : Tm := by
@@ -3581,7 +3828,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         subst hfi
         have hfieldStep : ∃ vf, Val.Rep E Γ vf (fieldIdx.elim fds' rec') ∧
             (do let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) vf vsp
-                whnfM kE ka ℓ fuel unfoldDelta vctx v') s₁ = some (w₀, s') := by
+                whnfM kE ka ℓ fuel unfoldDelta vctx v') s₁ = .ok (w₀, s') := by
           cases fieldIdx with
           | inl f =>
             have hf_lt : f.val < ((kI.ctors[s]'hs_lt)[0]'hc0_lt).ordinary.size := by
@@ -3656,8 +3903,8 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                   let vb ← evalM kE ka ℓ fuel val (VEnv.mk fls [])
                   let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) vb vsp
                   whnfM kE ka ℓ fuel unfoldDelta vctx v') sF
-              | _ => some (.neutral (.const pos fls) vsp, sF)
-            else some (.neutral (.const pos fls) vsp, sF)) = some (w₀, s') →
+              | _ => .ok (.neutral (.const pos fls) vsp, sF)
+            else .ok (.neutral (.const pos fls) vsp, sF)) = .ok (w₀, s') →
             ∃ r : Expr ζ ℓ vctx.size, Val.Rep E Γ w₀ r ∧
               ∀ T, E[Γ] ⊢ applySpine (.const η fun j => ⟦rls j⟧) sp' : T →
                 E[Γ] ⊢ applySpine (.const η fun j => ⟦rls j⟧) sp' ≡ r : T := by
@@ -3710,8 +3957,8 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             have hvspEq : vsp = rest ++ [vb, va] := splitFirstTwoArgs_eq hsp2
             split at hw; swap; · exact hfallback st hst hw
             cases hwa : whnfToNatM kE ka ℓ fuel vctx natPos va st with
-            | none => rw [hwa] at hw; exact hfallback st hst hw
-            | some qa =>
+            | error hf => rw [hwa] at hw; exact hfallback { st with hitFuel := st.hitFuel || hf } hst hw
+            | «ok» qa =>
               rcases qa with ⟨ma, sta⟩
               rw [hwa] at hw
               have hsa := ih.whnfToNat_inv hst hwa
@@ -3720,8 +3967,8 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
               | some a =>
                 dsimp only at hw
                 cases hwb : whnfToNatM kE ka ℓ fuel vctx natPos vb sta with
-                | none => rw [hwb] at hw; exact hfallback sta hsa hw
-                | some qb =>
+                | error hf => rw [hwb] at hw; exact hfallback { sta with hitFuel := sta.hitFuel || hf } hsa hw
+                | «ok» qb =>
                   rcases qb with ⟨mb, stb⟩
                   rw [hwb] at hw
                   have hsb := ih.whnfToNat_inv hsa hwb
@@ -3806,6 +4053,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                       obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₂ hΓ hctx hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw
                       exact ⟨r, hr, fun T hT => (hstep1 T hT).trans (hdefr T (hstep1 T hT).right)⟩
       | @structProj pos s f ι η hs c hstS hf fls vps vmaj rls ps' maj' hlu hls hdls hps hdps hdmaj =>
+        dsimp only at hw
         obtain ⟨majV, s₁, hmajW, hw⟩ := storeM_bind_eq_some hw
         have hs₁ := ih.whnf_inv hst hmajW
         have hmajTy0 : ∃ Tm, E[Γ] ⊢ maj' : Tm := by
@@ -4020,9 +4268,9 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                     (hsatBody T hT).trans ((hstep1 T (hsatBody T hT).right).trans
                       (hdefr T (hstep1 T (hsatBody T hT).right).right))⟩
         | @recr pos sNat ι η s fls fl rls rl hlu hs hls hdls hdl =>
+          dsimp only at hw
           obtain ⟨kI, hkI, hden⟩ := hkE.getInd_of_lookup hlu
           subst hs
-          dsimp only at hw
           rw [hkI] at hw; dsimp only at hw
           have hnp : kI.params.size = ι.nparams := by have := hden.params.size; omega
           have hnm : kI.motiveCount = ι.motiveCount := by
@@ -4050,7 +4298,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                         (Val.neutral (.head (.recr pos (Sum.map Fin.val Fin.val s) fls fl)) vsp)
                         pos a fls fl vps vms vmins vis vmaj rest kI kaux kIa
                     | _ => pure (Val.neutral (.head (.recr pos (Sum.map Fin.val Fin.val s) fls fl)) vsp)
-                  | none => pure (Val.neutral (.head (.recr pos (Sum.map Fin.val Fin.val s) fls fl)) vsp)) st = some (w₀, s') := by
+                  | none => pure (Val.neutral (.head (.recr pos (Sum.map Fin.val Fin.val s) fls fl)) vsp)) st = .ok (w₀, s') := by
             cases s with
             | inl s₀ =>
               have hs_lt : s₀.val < kI.indices.size := by rw [hden.indicesSize]; exact s₀.isLt
@@ -4167,13 +4415,13 @@ private theorem whnfToNat_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
     (hE : EnvWF E) (ih : FuelSound kE ka E ℓ fuel) :
     ∀ {vctx : VCtx} {natPos : Nat} {v : Val} {res : Option Nat} {st st' : Store},
       StoreInv E ℓ st →
-      whnfToNatM kE ka ℓ (fuel + 1) vctx natPos v st = some (res, st') →
+      whnfToNatM kE ka ℓ (fuel + 1) vctx natPos v st = .ok (res, st') →
       WhnfToNatPost E ℓ vctx natPos v res ∧ StoreInv E ℓ st' := by
   intro vctx natPos v res st st' hst h
   unfold whnfToNatM at h
   cases hw : whnfM kE ka ℓ fuel true vctx v st with
-  | none => rw [hw] at h; cases h
-  | some p =>
+  | error _ => rw [hw] at h; cases h
+  | «ok» p =>
     rcases p with ⟨w, st1⟩
     rw [hw] at h; dsimp only at h
     have hs1 := ih.whnf_inv hst hw
@@ -4247,8 +4495,8 @@ private theorem whnfToNat_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
                     simp only [Bool.and_eq_true, beq_iff_eq, Array.isEmpty_iff_size_eq_zero] at hcond
                     obtain ⟨rfl, _⟩ := hcond
                     cases hrec : whnfToNatM kE ka ℓ fuel vctx pos vr st1 with
-                    | none => rw [hrec] at h; cases h
-                    | some p2 =>
+                    | error _ => rw [hrec] at h; cases h
+                    | «ok» p2 =>
                       rcases p2 with ⟨m2, st2⟩
                       rw [hrec] at h
                       have hs2 := ih.whnfToNat_inv hs1 hrec
@@ -4331,7 +4579,7 @@ private theorem infer_app_type_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
         match wtf with
         | .pi _ ρ' body' => evalM kE ka ℓ fuel body' (ρ'.push va)
         | .lamType _ ρ' body' => inferOnlyM kE ka ℓ fuel vctx body' (ρ'.push va)
-        | _ => StoreM.fail) st = some (vr, st')) :
+        | _ => StoreM.fail) st = .ok (vr, st')) :
     StoreInv E ℓ st' :=
   (show StorePres (StoreInv E ℓ) _ by cases tf <;> store_pres ih).pres vr st st' hst hstep
 
@@ -4348,7 +4596,7 @@ private theorem infer_app_type {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
         match wtf with
         | .pi _ ρ' body' => evalM kE ka ℓ fuel body' (ρ'.push va)
         | .lamType _ ρ' body' => inferOnlyM kE ka ℓ fuel vctx body' (ρ'.push va)
-        | _ => StoreM.fail) st = some (vr, st')) :
+        | _ => StoreM.fail) st = .ok (vr, st')) :
     StoreInv E ℓ st' ∧ ∃ T : Expr ζ ℓ vctx.size, Val.Rep E Γ vr T ∧ E[Γ] ⊢ .app f a : T := by
   have hst' := infer_app_type_inv ih hst hstep
   refine ⟨hst', ?_⟩
@@ -4363,7 +4611,7 @@ private theorem infer_app_type {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
       Val.Rep E Γ vd D → EnvRep E Γ ρ' ls σ → KExpr.Denotes E ℓ₀ (k + 1) body' body'' →
       E[Γ.snoc D] ⊢ Expr.subst σ.lift (body''.instL fun j => ⟦ls j⟧) : C →
       E[Γ] ⊢ .forallE D C ≡ .forallE A B typ →
-      inferOnlyM kE ka ℓ fuel vctx body' (ρ'.push va) s₀ = some (vr, s₁) →
+      inferOnlyM kE ka ℓ fuel vctx body' (ρ'.push va) s₀ = .ok (vr, s₁) →
       ∃ T : Expr ζ ℓ vctx.size, Val.Rep E Γ vr T ∧ E[Γ] ⊢ .app f a : T := by
     intro vd ρ' body' D C ℓ₀ k ls σ body'' s₀ s₁ hs₀ _ hρ' hbd' hbodyTy hDC hinf
     have ⟨hDA, hCB⟩ := hDC.forallE_inj hE hΓ
@@ -4422,7 +4670,7 @@ private theorem inferVal_foldrSpine {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
         match wtf with
         | .pi _ ρ' body' => evalM kE ka ℓ fuel body' (ρ'.push va)
         | .lamType _ ρ' body' => inferOnlyM kE ka ℓ fuel vctx body' (ρ'.push va)
-        | _ => StoreM.fail) th vsp s₀ = some (vt₀, s₂)) :
+        | _ => StoreM.fail) th vsp s₀ = .ok (vt₀, s₂)) :
     ∃ T : Expr ζ ℓ vctx.size, Val.Rep E Γ vt₀ T ∧ E[Γ] ⊢ applySpine h' sp' : T := by
   induction vsp generalizing sp' vt₀ s₂ T0 with
   | nil =>
@@ -4439,8 +4687,8 @@ private theorem inferVal_foldrSpine {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : E
       simp only [List.length_cons, Nat.add_right_cancel_iff] at hlen
       unfold foldrSpineMStore at hfold'
       cases hf : foldrSpineMStore _ th vsp s₀ with
-      | none => rw [hf] at hfold'; cases hfold'
-      | some p =>
+      | error _ => rw [hf] at hfold'; cases hfold'
+      | «ok» p =>
         rw [hf] at hfold'
         have ⟨_, _, hft, _, _⟩ := Defeq.app_inv hT0
         have hsp₁ := foldrSpineMStore_inv hs₀ (fun tf va vr sa sb hsa hs => infer_app_type_inv ih hsa hs) hf
@@ -4451,7 +4699,7 @@ private theorem inferVal_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (ih : FuelSound kE ka E ℓ fuel) :
     ∀ {vctx : VCtx} {v vt : Val} {st st' : Store},
       StoreInv E ℓ st →
-      inferValM kE ka ℓ (fuel + 1) vctx v st = some (vt, st') →
+      inferValM kE ka ℓ (fuel + 1) vctx v st = .ok (vt, st') →
       InferValPost E ℓ vctx v vt ∧ StoreInv E ℓ st' := by
   intro vctx v vt st st' hst hinf
   unfold inferValM at hinf
@@ -4553,7 +4801,7 @@ private theorem inferVal_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
               match wtf with
               | .pi _ ρ' body' => evalM kE ka ℓ fuel body' (ρ'.push va)
               | .lamType _ ρ' body' => inferOnlyM kE ka ℓ fuel vctx body' (ρ'.push va)
-              | _ => StoreM.fail) th vsp s₀ = some (vt₀, s₂) →
+              | _ => StoreM.fail) th vsp s₀ = .ok (vt₀, s₂) →
           ∃ T : Expr ζ ℓ vctx.size, Val.Rep E Γ vt₀ T ∧ E[Γ] ⊢ applySpine h' sp' : T :=
         fun hs₀ hTh hheadTy hfold' =>
           inferVal_foldrSpine hE ih hs₀ hΓ hctx hlen hsp hTh hheadTy hT0 hfold'
@@ -4562,7 +4810,7 @@ private theorem inferVal_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
         obtain ⟨hsz, hget⟩ := hctx
         obtain ⟨T, hTrep, hTeq⟩ := hget _ hlt
         simp only [StoreM.ofOption] at hth
-        rw [Array.getElem?_eq_getElem (by omega), Option.some.injEq, Prod.mk.injEq] at hth
+        rw [Array.getElem?_eq_getElem (by omega), Except.ok.injEq, Prod.mk.injEq] at hth
         obtain ⟨rfl, rfl⟩ := hth
         exact hfoldSpine hst hTrep (hTeq.conv (hΓ.var ⟨_, hlt⟩)) hfold
       | @const pos nlevels kind η fls rls hlu hls hdls =>
@@ -4766,7 +5014,7 @@ private theorem inferOnly_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (ih : FuelSound kE ka E ℓ fuel) :
     ∀ {vctx : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val} {st st' : Store},
       StoreInv E ℓ st →
-      inferOnlyM kE ka ℓ (fuel + 1) vctx e ρ st = some (vt, st') →
+      inferOnlyM kE ka ℓ (fuel + 1) vctx e ρ st = .ok (vt, st') →
       InferOnlyPost E ℓ vctx e ρ vt ∧ StoreInv E ℓ st' := by
   intro vctx e ρ vt st st' hst hinf
   unfold inferOnlyM at hinf
@@ -4796,7 +5044,7 @@ private theorem inferOnly_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
                 | .pi _ ρ' body' => evalM kE ka ℓ fuel body' (ρ'.push va)
                 | .lamType _ ρ' body' => inferOnlyM kE ka ℓ fuel vctx body' (ρ'.push va)
                 | _ => StoreM.fail) th args
-          | none => StoreM.fail) st = some (vt₀, s') →
+          | none => StoreM.fail) st = .ok (vt₀, s') →
         ∃ T' : Expr ζ ℓ vctx.size, Val.Rep E Γ vt₀ T' ∧ E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T' := by
       intro hrun
       cases has : e.asHeadApp with
@@ -5144,8 +5392,8 @@ private theorem getDefInfo_unfold_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E
     (hst : StoreInv E ℓ st) (hΓ : E[Γ] ⊢ ok)
     (hr : Val.Rep E Γ w r) (ht : E[Γ] ⊢ r : T)
     (hinfo : getDefInfo kE w = some (pos, fls, val, height, sp))
-    (hev : evalM kE ka ℓ fuel val (VEnv.mk fls []) st = some (vb, s₁))
-    (hfold : foldrSpineMStore (applyM kE ka ℓ fuel) vb sp s₁ = some (w', s₂)) :
+    (hev : evalM kE ka ℓ fuel val (VEnv.mk fls []) st = .ok (vb, s₁))
+    (hfold : foldrSpineMStore (applyM kE ka ℓ fuel) vb sp s₁ = .ok (w', s₂)) :
     StoreInv E ℓ s₂ ∧ ∃ r' : Expr ζ ℓ n, Val.Rep E Γ w' r' ∧ E[Γ] ⊢ r ≡ r' : T := by
   cases w with
   | sort _ | lam _ _ _ | pi _ _ _ | lamType _ _ _ => simp [getDefInfo] at hinfo
@@ -5228,11 +5476,12 @@ private theorem convRecrPreM_pres {P : Store → Prop} {ℓ : Nat}
 set_option maxHeartbeats 800000 in
 -- `conv_step` handles all Val×Val conversion branches (sort, pi, lam, eta, proof-irrel, structure-eta, delta, head congruence) in one mutual step
 private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
-    (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (ih : FuelSound kE ka E ℓ fuel) :
+    (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (ihAll : ∀ m ≤ fuel, FuelSound kE ka E ℓ m) :
     ∀ {vctx : VCtx} {v₁ v₂ : Val} {res : Bool} {st st' : Store},
       StoreInv E ℓ st →
       convM kE ka ℓ (fuel + 1) vctx v₁ v₂ st = (res, st') →
       StoreInv E ℓ st' ∧ (res = true → ConvPost E ℓ vctx v₁ v₂) := by
+  have ih := ihAll fuel (Nat.le_refl fuel)
   intro vctx v₁ v₂ res st st' hst hconv
   unfold convM at hconv
   refine withConvCache_sound hE hst
@@ -5255,20 +5504,20 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     have hpair_body : ∀ (vctx' : VCtx) (f₁ f₂ : StoreM Val) (s0 : Store), StoreInv E ℓ s0 →
         StorePres (StoreInv E ℓ) f₁ → StorePres (StoreInv E ℓ) f₂ →
         (match f₁ s0 with
-          | none => (false, s0)
-          | some (vb₁, s1) => match f₂ s1 with
-            | none => (false, s1)
-            | some (vb₂, s2) => convM kE ka ℓ fuel vctx' vb₁ vb₂ s2) = (b, s') →
+          | .error hf => (false, { s0 with hitFuel := s0.hitFuel || hf })
+          | .ok (vb₁, s1) => match f₂ s1 with
+            | .error hf => (false, { s1 with hitFuel := s1.hitFuel || hf })
+            | .ok (vb₂, s2) => convM kE ka ℓ fuel vctx' vb₁ vb₂ s2) = (b, s') →
         StoreInv E ℓ s' := by
       intro vctx' f₁ f₂ s0 hs0 hf₁ hf₂ hm
       cases h1 : f₁ s0 with
-      | none => rw [h1] at hm; cases hm; exact hs0
-      | some p1 =>
+      | error _ => rw [h1] at hm; cases hm; exact hs0
+      | «ok» p1 =>
         rw [h1] at hm; dsimp only at hm
         have hs1 := hf₁.pres p1.1 s0 p1.2 hs0 h1
         cases h2 : f₂ p1.2 with
-        | none => rw [h2] at hm; cases hm; exact hs1
-        | some p2 =>
+        | error _ => rw [h2] at hm; cases hm; exact hs1
+        | «ok» p2 =>
           rw [h2] at hm; dsimp only at hm
           exact ih.conv_inv (hf₂.pres p2.1 p1.2 p2.2 hs1 h2) hm
     have hdom_body : ∀ (vd₁ vd₂ : Val) (f₁ f₂ : StoreM Val) (s0 : Store), StoreInv E ℓ s0 →
@@ -5276,10 +5525,10 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         (let (domOk, s1) := convM kE ka ℓ fuel vctx vd₁ vd₂ s0
          if domOk then
            match f₁ s1 with
-           | none => (false, s1)
-           | some (vb₁, s2) => match f₂ s2 with
-             | none => (false, s2)
-             | some (vb₂, s3) => convM kE ka ℓ fuel (vctx.push vd₁) vb₁ vb₂ s3
+           | .error hf => (false, { s1 with hitFuel := s1.hitFuel || hf })
+           | .ok (vb₁, s2) => match f₂ s2 with
+             | .error hf => (false, { s2 with hitFuel := s2.hitFuel || hf })
+             | .ok (vb₂, s3) => convM kE ka ℓ fuel (vctx.push vd₁) vb₁ vb₂ s3
          else (false, s1)) = (b, s') → StoreInv E ℓ s' := by
       intro vd₁ vd₂ f₁ f₂ s0 hs0 hf₁ hf₂ hm
       cases hc : convM kE ka ℓ fuel vctx vd₁ vd₂ s0 with | mk bOk s1 =>
@@ -5292,19 +5541,19 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         (f : Val → Store → Bool × Store) (s0 : Store), StoreInv E ℓ s0 →
         (∀ w, ConvPres (StoreInv E ℓ) (f w)) →
         (match evalM kE ka ℓ fuel val (VEnv.mk fls []) s0 with
-          | none => (false, s0)
-          | some (vb, s1) => match foldrSpineMStore (applyM kE ka ℓ fuel) vb sp s1 with
-            | none => (false, s1)
-            | some (w', s2) => f w' s2) = (b, s') → StoreInv E ℓ s' := by
+          | .error hf => (false, { s0 with hitFuel := s0.hitFuel || hf })
+          | .ok (vb, s1) => match foldrSpineMStore (applyM kE ka ℓ fuel) vb sp s1 with
+            | .error hf => (false, { s1 with hitFuel := s1.hitFuel || hf })
+            | .ok (w', s2) => f w' s2) = (b, s') → StoreInv E ℓ s' := by
       intro val fls sp f s0 hs0 hf hm
       cases h1 : evalM kE ka ℓ fuel val (VEnv.mk fls []) s0 with
-      | none => rw [h1] at hm; cases hm; exact hs0
-      | some p1 =>
+      | error _ => rw [h1] at hm; cases hm; exact hs0
+      | «ok» p1 =>
         rw [h1] at hm; dsimp only at hm
         have hs1 := ih.eval_inv hs0 h1
         cases h2 : foldrSpineMStore (applyM kE ka ℓ fuel) p1.1 sp p1.2 with
-        | none => rw [h2] at hm; cases hm; exact hs1
-        | some p2 =>
+        | error _ => rw [h2] at hm; cases hm; exact hs1
+        | «ok» p2 =>
           rw [h2] at hm; dsimp only at hm
           exact (hf p2.1).pres b p2.2 s' ((StorePres.foldrSpineMStore ih.apply_pres).pres p2.1 p1.2 p2.2 hs1 h2) hm
     cases hpre : convRecrPreM ℓ (convM kE ka ℓ fuel vctx) v₁ v₂ s_in with | mk rPre s0 =>
@@ -5314,14 +5563,16 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     | true => simp only [↓reduceIte] at h; cases h; exact hs0
     | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
-    cases hw₁ : whnfM kE ka ℓ fuel false vctx v₁ s0 with
-    | none => rw [hw₁] at h; cases h; exact hs0
-    | some p1 =>
+    split at h
+    · cases h; exact hs0
+    cases hw₁ : whnfM kE ka ℓ fuel false vctx v₁ { s0 with hitFuel := false } with
+    | error _ => rw [hw₁] at h; cases h; exact hs0
+    | «ok» p1 =>
       rw [hw₁] at h; dsimp only at h
-      have hs1 := ih.whnf_inv hs0 hw₁
+      have hs1 := ih.whnf_inv (st := { s0 with hitFuel := false }) hs0 hw₁
       cases hw₂ : whnfM kE ka ℓ fuel false vctx v₂ p1.2 with
-      | none => rw [hw₂] at h; cases h; exact hs1
-      | some p2 =>
+      | error _ => rw [hw₂] at h; cases h; exact hs1
+      | «ok» p2 =>
         rw [hw₂] at h; dsimp only at h
         have hs2 := ih.whnf_inv hs1 hw₂
         cases heq : (p1.1 == p2.1) with
@@ -5329,64 +5580,86 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         | false =>
           rw [heq] at h; simp only [Bool.false_eq_true, ↓reduceIte] at h
           have hwild_step : ∀ {w₁ w₂ : Val},
-              (match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
-                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ p2.2 with
-               | (some b, st3) => (b, st3)
-               | (none, st3) => convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel)
-                 (whnfM kE ka ℓ fuel true vctx) (inferValM kE ka ℓ fuel vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st3) = (b, s') →
+              (let (sameDef, st2b) := convSameHeadDefM kE ℓ vctx (convM kE ka ℓ fuel vctx) w₁ w₂ p2.2
+               if sameDef then (true, st2b)
+               else if probeAborted st2b then (false, { st2b with hitFuel := true })
+               else
+                 match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                   (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2b with
+                 | (some b, st3) => (b, st3)
+                 | (none, st3) =>
+                   if probeAborted st3 then (false, { st3 with hitFuel := true })
+                   else convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel)
+                     (whnfM kE ka ℓ fuel true vctx) (inferValM kE ka ℓ fuel vctx)
+                     (convM kE ka ℓ fuel vctx) w₁ w₂ st3) = (b, s') →
               StoreInv E ℓ s' := by
             intro w₁ w₂ hm
-            cases hpi : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
-                (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ p2.2 with | mk rOk s3 =>
-              rw [hpi] at hm
-              have hs3 := hpi_pres w₁ w₂ rOk p2.2 s3 hs2 hpi
-              cases rOk with
-              | some _ => cases hm; exact hs3
-              | none => exact (hwild_pres w₁ w₂).pres b s3 s' hs3 hm
+            cases hsd : convSameHeadDefM kE ℓ vctx (convM kE ka ℓ fuel vctx) w₁ w₂ p2.2 with | mk sameDef st2b =>
+              rw [hsd] at hm; dsimp only at hm
+              have hs2b := (convSameHeadDefM_pres (ih.conv_pres vctx) w₁ w₂).pres sameDef p2.2 st2b hs2 hsd
+              cases sameDef with
+              | true => simp only [↓reduceIte] at hm; cases hm; exact hs2b
+              | false =>
+                simp only [Bool.false_eq_true, ↓reduceIte] at hm
+                split at hm
+                · cases hm; exact hs2b
+                cases hpi : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                    (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2b with | mk rOk s3 =>
+                  rw [hpi] at hm
+                  have hs3 := hpi_pres w₁ w₂ rOk st2b s3 hs2b hpi
+                  cases rOk with
+                  | some _ => cases hm; exact hs3
+                  | none =>
+                    dsimp only at hm
+                    split at hm
+                    · cases hm; exact hs3
+                    exact (hwild_pres w₁ w₂).pres b s3 s' hs3 hm
           have heta_left_inv : ∀ (d₁ b₁ : KExpr) (ρ₁ : VEnv) (w₂ : Val),
               (match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                  (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam d₁ ρ₁ b₁) w₂ p2.2 with
                | (some b, st3) => (b, st3)
-               | (none, st3) => match getDefInfo kE w₂ with
+               | (none, st3) =>
+                 if probeAborted st3 then (false, { st3 with hitFuel := true })
+                 else match getDefInfo kE w₂ with
                  | some (_, fls₂, val₂, _, sp₂) =>
                    match evalM kE ka ℓ fuel val₂ (VEnv.mk fls₂ []) st3 with
-                   | none => (false, st3)
-                   | some (vb, st4) => match foldrSpineMStore (applyM kE ka ℓ fuel) vb sp₂ st4 with
-                     | none => (false, st4)
-                     | some (w₂', st5) => convM kE ka ℓ fuel vctx (.lam d₁ ρ₁ b₁) w₂' st5
+                   | .error hf => (false, { st3 with hitFuel := st3.hitFuel || hf })
+                   | .ok (vb, st4) => match foldrSpineMStore (applyM kE ka ℓ fuel) vb sp₂ st4 with
+                     | .error hf => (false, { st4 with hitFuel := st4.hitFuel || hf })
+                     | .ok (w₂', st5) => convM kE ka ℓ fuel vctx (.lam d₁ ρ₁ b₁) w₂' st5
                  | none =>
                    match evalM kE ka ℓ fuel d₁ ρ₁ st3 with
-                   | none => (false, st3)
-                   | some (vd₁, st4) => match inferValM kE ka ℓ fuel vctx w₂ st4 with
-                     | none => (false, st4)
-                     | some (t₂, st5) => match whnfM kE ka ℓ fuel true vctx t₂ st5 with
-                       | some (.pi d₂ ρ₂ _, st6) =>
+                   | .error hf => (false, { st3 with hitFuel := st3.hitFuel || hf })
+                   | .ok (vd₁, st4) => match inferValM kE ka ℓ fuel vctx w₂ st4 with
+                     | .error hf => (false, { st4 with hitFuel := st4.hitFuel || hf })
+                     | .ok (t₂, st5) => match whnfM kE ka ℓ fuel true vctx t₂ st5 with
+                       | .ok (.pi d₂ ρ₂ _, st6) =>
                          match evalM kE ka ℓ fuel d₂ ρ₂ st6 with
-                         | none => (false, st6)
-                         | some (vd₂, st7) =>
+                         | .error hf => (false, { st6 with hitFuel := st6.hitFuel || hf })
+                         | .ok (vd₂, st7) =>
                            let (domOk, st8) := convM kE ka ℓ fuel vctx vd₁ vd₂ st7
                            if domOk then
                              let x := Val.neutral (.var vctx.size) []
                              let vctx' := vctx.push vd₁
                              match evalM kE ka ℓ fuel b₁ (ρ₁.push x) st8 with
-                             | none => (false, st8)
-                             | some (vb₁, st9) => match applyM kE ka ℓ fuel w₂ x st9 with
-                               | none => (false, st9)
-                               | some (vb₂, st10) => convM kE ka ℓ fuel vctx' vb₁ vb₂ st10
+                             | .error hf => (false, { st8 with hitFuel := st8.hitFuel || hf })
+                             | .ok (vb₁, st9) => match applyM kE ka ℓ fuel w₂ x st9 with
+                               | .error hf => (false, { st9 with hitFuel := st9.hitFuel || hf })
+                               | .ok (vb₂, st10) => convM kE ka ℓ fuel vctx' vb₁ vb₂ st10
                            else (false, st8)
-                       | some (.lamType vd₂ _ _, st6) =>
+                       | .ok (.lamType vd₂ _ _, st6) =>
                          let (domOk, st7) := convM kE ka ℓ fuel vctx vd₁ vd₂ st6
                          if domOk then
                            let x := Val.neutral (.var vctx.size) []
                            let vctx' := vctx.push vd₁
                            match evalM kE ka ℓ fuel b₁ (ρ₁.push x) st7 with
-                           | none => (false, st7)
-                           | some (vb₁, st8) => match applyM kE ka ℓ fuel w₂ x st8 with
-                             | none => (false, st8)
-                             | some (vb₂, st9) => convM kE ka ℓ fuel vctx' vb₁ vb₂ st9
+                           | .error hf => (false, { st7 with hitFuel := st7.hitFuel || hf })
+                           | .ok (vb₁, st8) => match applyM kE ka ℓ fuel w₂ x st8 with
+                             | .error hf => (false, { st8 with hitFuel := st8.hitFuel || hf })
+                             | .ok (vb₂, st9) => convM kE ka ℓ fuel vctx' vb₁ vb₂ st9
                          else (false, st7)
-                       | some (_, st6) => (false, st6)
-                       | none => (false, st5)) = (b, s') → StoreInv E ℓ s' := by
+                       | .ok (_, st6) => (false, st6)
+                       | .error hf => (false, { st5 with hitFuel := st5.hitFuel || hf })) = (b, s') → StoreInv E ℓ s' := by
             intro d₁ b₁ ρ₁ w₂ hm
             cases hpi : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) (.lam d₁ ρ₁ b₁) w₂ p2.2 with | mk rOk s3 =>
@@ -5396,6 +5669,8 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
               | some _ => cases hm; exact hs3
               | none =>
                 dsimp only at hm
+                split at hm
+                · cases hm; exact hs3
                 cases hdef : getDefInfo kE w₂ with
                 | some info =>
                   rcases info with ⟨_, fls₂, val₂, _, sp₂⟩
@@ -5405,18 +5680,18 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                 | none =>
                   rw [hdef] at hm; dsimp only at hm
                   cases h1 : evalM kE ka ℓ fuel d₁ ρ₁ s3 with
-                  | none => rw [h1] at hm; cases hm; exact hs3
-                  | some q1 =>
+                  | error _ => rw [h1] at hm; cases hm; exact hs3
+                  | «ok» q1 =>
                     rw [h1] at hm; dsimp only at hm
                     have hs4 := ih.eval_inv hs3 h1
                     cases h2 : inferValM kE ka ℓ fuel vctx w₂ q1.2 with
-                    | none => rw [h2] at hm; cases hm; exact hs4
-                    | some q2 =>
+                    | error _ => rw [h2] at hm; cases hm; exact hs4
+                    | «ok» q2 =>
                       rw [h2] at hm; dsimp only at hm
                       have hs5 := ih.inferVal_inv hs4 h2
                       cases h3 : whnfM kE ka ℓ fuel true vctx q2.1 q2.2 with
-                      | none => rw [h3] at hm; cases hm; exact hs5
-                      | some q3 =>
+                      | error _ => rw [h3] at hm; cases hm; exact hs5
+                      | «ok» q3 =>
                         rcases q3 with ⟨vq3, sq3⟩
                         rw [h3] at hm
                         have hs6 := ih.whnf_inv hs5 h3
@@ -5424,8 +5699,8 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                         | pi d₂ ρ₂ _ =>
                           dsimp only at hm
                           cases h4 : evalM kE ka ℓ fuel d₂ ρ₂ sq3 with
-                          | none => rw [h4] at hm; cases hm; exact hs6
-                          | some q4 =>
+                          | error _ => rw [h4] at hm; cases hm; exact hs6
+                          | «ok» q4 =>
                             rw [h4] at hm; dsimp only at hm
                             exact hdom_body q1.1 q4.1 _ _ q4.2 (ih.eval_inv hs6 h4)
                               (ih.eval_pres _ _) (ih.apply_pres _ _) hm
@@ -5438,13 +5713,15 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
               (match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
                  (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ (.lam d₂ ρ₂ b₂) p2.2 with
                | (some b, st3) => (b, st3)
-               | (none, st3) => match getDefInfo kE w₁ with
+               | (none, st3) =>
+                 if probeAborted st3 then (false, { st3 with hitFuel := true })
+                 else match getDefInfo kE w₁ with
                  | some (_, fls₁, val₁, _, sp₁) =>
                    match evalM kE ka ℓ fuel val₁ (VEnv.mk fls₁ []) st3 with
-                   | none => (false, st3)
-                   | some (vb, st4) => match foldrSpineMStore (applyM kE ka ℓ fuel) vb sp₁ st4 with
-                     | none => (false, st4)
-                     | some (w₁', st5) => convM kE ka ℓ fuel vctx w₁' (.lam d₂ ρ₂ b₂) st5
+                   | .error hf => (false, { st3 with hitFuel := st3.hitFuel || hf })
+                   | .ok (vb, st4) => match foldrSpineMStore (applyM kE ka ℓ fuel) vb sp₁ st4 with
+                     | .error hf => (false, { st4 with hitFuel := st4.hitFuel || hf })
+                     | .ok (w₁', st5) => convM kE ka ℓ fuel vctx w₁' (.lam d₂ ρ₂ b₂) st5
                  | none => convM kE ka ℓ fuel vctx (.lam d₂ ρ₂ b₂) w₁ st3) = (b, s') → StoreInv E ℓ s' := by
             intro w₁ d₂ b₂ ρ₂ hm
             cases hpi : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
@@ -5455,6 +5732,8 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
               | some _ => cases hm; exact hs3
               | none =>
                 dsimp only at hm
+                split at hm
+                · cases hm; exact hs3
                 cases hdef : getDefInfo kE w₁ with
                 | some info =>
                   rcases info with ⟨_, fls₁, val₁, _, sp₁⟩
@@ -5470,25 +5749,25 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             | (rw [← hw₁_c] at h; exact heta_right_inv _ _ _ _ h)
             | exact hdom_body _ _ _ _ p2.2 hs2 (ih.inferOnly_pres _ _ _) (ih.inferOnly_pres _ _ _) h
             | (cases h1 : evalM kE ka ℓ fuel _ _ p2.2 with
-                | none => rw [h1] at h; cases h; exact hs2
-                | some q1 =>
+                | error _ => rw [h1] at h; cases h; exact hs2
+                | «ok» q1 =>
                   rw [h1] at h; dsimp only at h
                   first
                   | exact hdom_body q1.1 _ _ _ q1.2 (ih.eval_inv hs2 h1) (ih.eval_pres _ _) (ih.inferOnly_pres _ _ _) h
                   | exact hdom_body _ q1.1 _ _ q1.2 (ih.eval_inv hs2 h1) (ih.inferOnly_pres _ _ _) (ih.eval_pres _ _) h
                   | (have hs3 := ih.eval_inv hs2 h1
                      cases h2 : evalM kE ka ℓ fuel _ _ q1.2 with
-                     | none => rw [h2] at h; cases h; exact hs3
-                     | some q2 =>
+                     | error _ => rw [h2] at h; cases h; exact hs3
+                     | «ok» q2 =>
                        rw [h2] at h; dsimp only at h
                        exact hdom_body q1.1 q2.1 _ _ q2.2 (ih.eval_inv hs3 h2) (ih.eval_pres _ _) (ih.eval_pres _ _) h))
   · -- Goal 2: semantic `ConvPost` when the core conversion body returns `(true, s')`
-    intro s' hconv n Γ e₁ e₂ T₁ T₂ hΓ hctx hv₁ hv₂ ht₁ ht₂
+    intro s_in s' hs_in hconv n Γ e₁ e₂ T₁ T₂ hΓ hctx hv₁ hv₂ ht₁ ht₂
     have hvctxSz : vctx.size = n := hctx.1
     subst hvctxSz
-    cases hpre : convRecrPreM ℓ (convM kE ka ℓ fuel vctx) v₁ v₂ st with | mk rPre s0 =>
+    cases hpre : convRecrPreM ℓ (convM kE ka ℓ fuel vctx) v₁ v₂ s_in with | mk rPre s0 =>
     rw [hpre] at hconv; dsimp only at hconv
-    have hs0 := (convRecrPreM_pres (ih.conv_pres vctx) v₁ v₂).pres rPre st s0 hst hpre
+    have hs0 := (convRecrPreM_pres (ih.conv_pres vctx) v₁ v₂).pres rPre s_in s0 hs_in hpre
     cases rPre with
     | true =>
       unfold convRecrPreM at hpre
@@ -5497,7 +5776,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         rename_i hcond
         simp only [Bool.and_eq_true, beq_iff_eq] at hcond
         obtain ⟨_, hspLen, hspConv⟩ :=
-          all2ListStore_eq_true hst (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hpre
+          all2ListStore_eq_true hs_in (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hpre
         cases hv₁ with | neutral hhd₁ hlen₁ hsp₁ =>
         cases hv₂ with | neutral hhd₂ hlen₂ hsp₂ =>
         cases hhd₁ with | head hkh₁ =>
@@ -5513,19 +5792,21 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
       · cases hpre
     | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at hconv
-    cases hw₁ : whnfM kE ka ℓ fuel false vctx v₁ s0 with
-    | none => rw [hw₁] at hconv; cases hconv
-    | some p1 =>
+    split at hconv
+    · cases hconv
+    cases hw₁ : whnfM kE ka ℓ fuel false vctx v₁ { s0 with hitFuel := false } with
+    | error _ => rw [hw₁] at hconv; cases hconv
+    | «ok» p1 =>
       rw [hw₁] at hconv; dsimp only at hconv
       obtain ⟨w₁, st1⟩ := p1
-      have hs1 := ih.whnf_inv hs0 hw₁
+      have hs1 := ih.whnf_inv (st := { s0 with hitFuel := false }) hs0 hw₁
       cases hw₂ : whnfM kE ka ℓ fuel false vctx v₂ st1 with
-      | none => rw [hw₂] at hconv; cases hconv
-      | some p2 =>
+      | error _ => rw [hw₂] at hconv; cases hconv
+      | «ok» p2 =>
         rw [hw₂] at hconv; dsimp only at hconv
         obtain ⟨w₂, st2⟩ := p2
         have hs2 := ih.whnf_inv hs1 hw₂
-        obtain ⟨r₁, hr₁, hdef₁⟩ := ih.whnf hs0 hΓ hctx hv₁ ⟨T₁, ht₁⟩ hw₁
+        obtain ⟨r₁, hr₁, hdef₁⟩ := ih.whnf (st := { s0 with hitFuel := false }) hs0 hΓ hctx hv₁ ⟨T₁, ht₁⟩ hw₁
         obtain ⟨r₂, hr₂, hdef₂⟩ := ih.whnf hs1 hΓ hctx hv₂ ⟨T₂, ht₂⟩ hw₂
         have he₁ : E[Γ] ⊢ e₁ ≡ r₁ : T₁ := hdef₁ T₁ ht₁
         have he₂ : E[Γ] ⊢ e₂ ≡ r₂ : T₂ := hdef₂ T₂ ht₂
@@ -5548,20 +5829,20 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             split at h
             · cases h
             cases hi₁ : inferValM kE ka ℓ fuel vctx w₁ s0 with
-            | none => rw [hi₁] at h; cases h
-            | some q1 =>
+            | error _ => rw [hi₁] at h; cases h
+            | «ok» q1 =>
               rw [hi₁] at h; dsimp only at h
               obtain ⟨t₁, stA⟩ := q1
               have hsA := ih.inferVal_inv hs0 hi₁
               cases hi₁s : inferValM kE ka ℓ fuel vctx t₁ stA with
-              | none => rw [hi₁s] at h; cases h
-              | some q2 =>
+              | error _ => rw [hi₁s] at h; cases h
+              | «ok» q2 =>
                 rw [hi₁s] at h; dsimp only at h
                 obtain ⟨s₁, stB⟩ := q2
                 have hsB := ih.inferVal_inv hsA hi₁s
                 cases hws : whnfM kE ka ℓ fuel true vctx s₁ stB with
-                | none => rw [hws] at h; cases h
-                | some q3 =>
+                | error _ => rw [hws] at h; cases h
+                | «ok» q3 =>
                   rw [hws] at h; dsimp only at h
                   obtain ⟨ws, stC⟩ := q3
                   have hsC := ih.whnf_inv hsB hws
@@ -5570,8 +5851,8 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                     by_cases huz : kLevelEq ℓ u₁ .zero = true
                     · simp only [huz, ↓reduceIte] at h
                       cases hi₂ : inferValM kE ka ℓ fuel vctx w₂ stC with
-                      | none => rw [hi₂] at h; cases h
-                      | some q4 =>
+                      | error _ => rw [hi₂] at h; cases h
+                      | «ok» q4 =>
                         rw [hi₂] at h; dsimp only at h
                         obtain ⟨t₂, stD⟩ := q4
                         have hsD := ih.inferVal_inv hsC hi₂
@@ -5636,51 +5917,53 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                  (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
                | (some b, st3) => (b, st3)
                | (none, st3) =>
+                 if probeAborted st3 then (false, { st3 with hitFuel := true })
+                 else
                  match getDefInfo kE w₂ with
                  | some (_, fls₂, val₂, _, sp₂) =>
                    match evalM kE ka ℓ fuel val₂ (VEnv.mk fls₂ []) st3 with
-                   | none => (false, st3)
-                   | some (vb, st4) =>
+                   | .error hf => (false, { st3 with hitFuel := st3.hitFuel || hf })
+                   | .ok (vb, st4) =>
                      match foldrSpineMStore (applyM kE ka ℓ fuel) vb sp₂ st4 with
-                     | none => (false, st4)
-                     | some (w₂', st5) => convM kE ka ℓ fuel vctx w₁ w₂' st5
+                     | .error hf => (false, { st4 with hitFuel := st4.hitFuel || hf })
+                     | .ok (w₂', st5) => convM kE ka ℓ fuel vctx w₁ w₂' st5
                  | none =>
                    match evalM kE ka ℓ fuel d₁ ρ₁ st3 with
-                   | none => (false, st3)
-                   | some (vd₁, st4) =>
+                   | .error hf => (false, { st3 with hitFuel := st3.hitFuel || hf })
+                   | .ok (vd₁, st4) =>
                      match inferValM kE ka ℓ fuel vctx w₂ st4 with
-                     | none => (false, st4)
-                     | some (t₂, st5) =>
+                     | .error hf => (false, { st4 with hitFuel := st4.hitFuel || hf })
+                     | .ok (t₂, st5) =>
                        match whnfM kE ka ℓ fuel true vctx t₂ st5 with
-                       | some (.pi d₂ ρ₂ _, st6) =>
+                       | .ok (.pi d₂ ρ₂ _, st6) =>
                          match evalM kE ka ℓ fuel d₂ ρ₂ st6 with
-                         | none => (false, st6)
-                         | some (vd₂, st7) =>
+                         | .error hf => (false, { st6 with hitFuel := st6.hitFuel || hf })
+                         | .ok (vd₂, st7) =>
                            let (domOk, st8) := convM kE ka ℓ fuel vctx vd₁ vd₂ st7
                            if domOk then
                              let x := Val.neutral (.var vctx.size) []
                              let vctx' := vctx.push vd₁
                              match evalM kE ka ℓ fuel b₁ (ρ₁.push x) st8 with
-                             | none => (false, st8)
-                             | some (vb₁, st9) =>
+                             | .error hf => (false, { st8 with hitFuel := st8.hitFuel || hf })
+                             | .ok (vb₁, st9) =>
                                match applyM kE ka ℓ fuel w₂ x st9 with
-                               | none => (false, st9)
-                               | some (vb₂, st10) => convM kE ka ℓ fuel vctx' vb₁ vb₂ st10
+                               | .error hf => (false, { st9 with hitFuel := st9.hitFuel || hf })
+                               | .ok (vb₂, st10) => convM kE ka ℓ fuel vctx' vb₁ vb₂ st10
                            else (false, st8)
-                       | some (.lamType vd₂ _ _, st6) =>
+                       | .ok (.lamType vd₂ _ _, st6) =>
                          let (domOk, st7) := convM kE ka ℓ fuel vctx vd₁ vd₂ st6
                          if domOk then
                            let x := Val.neutral (.var vctx.size) []
                            let vctx' := vctx.push vd₁
                            match evalM kE ka ℓ fuel b₁ (ρ₁.push x) st7 with
-                           | none => (false, st7)
-                           | some (vb₁, st8) =>
+                           | .error hf => (false, { st7 with hitFuel := st7.hitFuel || hf })
+                           | .ok (vb₁, st8) =>
                              match applyM kE ka ℓ fuel w₂ x st8 with
-                             | none => (false, st8)
-                             | some (vb₂, st9) => convM kE ka ℓ fuel vctx' vb₁ vb₂ st9
+                             | .error hf => (false, { st8 with hitFuel := st8.hitFuel || hf })
+                             | .ok (vb₂, st9) => convM kE ka ℓ fuel vctx' vb₁ vb₂ st9
                          else (false, st7)
-                       | some (_, st6) => (false, st6)
-                       | none => (false, st5)) = (true, s') →
+                       | .ok (_, st6) => (false, st6)
+                       | .error hf => (false, { st5 with hitFuel := st5.hitFuel || hf })) = (true, s') →
               E[Γ] ⊢ r₁ ≡ r₂ : T₁ := by
             intro d₁ b₁ ρ₁ hw₁_eq h
             cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
@@ -5695,17 +5978,19 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                 | false => cases h
               | none =>
                 dsimp only at h
+                split at h
+                · cases h
                 cases hdef₂_info : getDefInfo kE w₂ with
                 | some info₂ =>
                   rcases info₂ with ⟨pos₂, fls₂, val₂, h₂, sp₂⟩
                   rw [hdef₂_info] at h; dsimp only at h
                   cases hev : evalM kE ka ℓ fuel val₂ (VEnv.mk fls₂ []) st3 with
-                  | none => rw [hev] at h; cases h
-                  | some q1 =>
+                  | error _ => rw [hev] at h; cases h
+                  | «ok» q1 =>
                     rw [hev] at h; dsimp only at h
                     cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 sp₂ q1.2 with
-                    | none => rw [hfold] at h; cases h
-                    | some q2 =>
+                    | error _ => rw [hfold] at h; cases h
+                    | «ok» q2 =>
                       rw [hfold] at h; dsimp only at h
                       obtain ⟨hs5, r₂', hr₂', he₂'⟩ :=
                         getDefInfo_unfold_sound hE hkE ih hs3 hΓ hr₂ ht₂' hdef₂_info hev hfold
@@ -5717,14 +6002,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                   cases hr₁ with | @lam _ _ _ _ _ ls₁ σ₁ d₁' _ hρ₁ hd₁ hb₁ =>
                   let D₁ : Expr ζ ℓ vctx.size := (d₁'.instL fun j => ⟦ls₁ j⟧).subst σ₁
                   cases hevd₁ : evalM kE ka ℓ fuel d₁ ρ₁ st3 with
-                  | none => rw [hevd₁] at h; cases h
-                  | some q1 =>
+                  | error _ => rw [hevd₁] at h; cases h
+                  | «ok» q1 =>
                     rw [hevd₁] at h; dsimp only at h
                     obtain ⟨vd₁, st4⟩ := q1
                     have hs4 := ih.eval_inv hs3 hevd₁
                     cases hit₂ : inferValM kE ka ℓ fuel vctx w₂ st4 with
-                    | none => rw [hit₂] at h; cases h
-                    | some q2 =>
+                    | error _ => rw [hit₂] at h; cases h
+                    | «ok» q2 =>
                       rw [hit₂] at h; dsimp only at h
                       obtain ⟨t₂, st5⟩ := q2
                       have hs5 := ih.inferVal_inv hs4 hit₂
@@ -5735,8 +6020,8 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                       have heD₁ := hdefD₁ _ hD₁
                       obtain ⟨T₂', ht₂'_rep, hr₂_T₂'⟩ := ih.inferVal hs4 hΓ hctx hr₂ ⟨T₂, ht₂'⟩ hit₂
                       cases hwt₂ : whnfM kE ka ℓ fuel true vctx t₂ st5 with
-                      | none => rw [hwt₂] at h; cases h
-                      | some q3 =>
+                      | error _ => rw [hwt₂] at h; cases h
+                      | «ok» q3 =>
                         rw [hwt₂] at h; dsimp only at h
                         obtain ⟨wt₂, st6⟩ := q3
                         have hs6 := ih.whnf_inv hs5 hwt₂
@@ -5751,16 +6036,16 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                             StoreInv E ℓ sA ∧ StoreInv E ℓ sB ∧ StoreInv E ℓ sC ∧ StoreInv E ℓ sD ∧
                             convM kE ka ℓ fuel vctx vd₁ vd₂ sA = (true, sB) ∧
                             ∃ vb₁ vb₂,
-                              evalM kE ka ℓ fuel b₁ (ρ₁.push (.neutral (.var vctx.size) [])) sB = some (vb₁, sC) ∧
-                              applyM kE ka ℓ fuel w₂ (.neutral (.var vctx.size) []) sC = some (vb₂, sD) ∧
+                              evalM kE ka ℓ fuel b₁ (ρ₁.push (.neutral (.var vctx.size) [])) sB = .ok (vb₁, sC) ∧
+                              applyM kE ka ℓ fuel w₂ (.neutral (.var vctx.size) []) sC = .ok (vb₂, sD) ∧
                               convM kE ka ℓ fuel (vctx.push vd₁) vb₁ vb₂ sD = (true, s') := by
                           cases wt₂ with
                           | pi d₂ ρ₂ b₂ =>
                             dsimp only at h
                             cases hrT₂ with | pi hρ₂ hd₂ hb₂ =>
                             cases hevd₂ : evalM kE ka ℓ fuel d₂ ρ₂ st6 with
-                            | none => rw [hevd₂] at h; cases h
-                            | some q4 =>
+                            | error _ => rw [hevd₂] at h; cases h
+                            | «ok» q4 =>
                               rw [hevd₂] at h; dsimp only at h
                               obtain ⟨vd₂, st7⟩ := q4
                               have hs7 := ih.eval_inv hs6 hevd₂
@@ -5773,14 +6058,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                 | true =>
                                   simp only [↓reduceIte] at h
                                   cases hevb₁ : evalM kE ka ℓ fuel b₁ (ρ₁.push (.neutral (.var vctx.size) [])) st8 with
-                                  | none => rw [hevb₁] at h; cases h
-                                  | some q5 =>
+                                  | error _ => rw [hevb₁] at h; cases h
+                                  | «ok» q5 =>
                                     rw [hevb₁] at h; dsimp only at h
                                     obtain ⟨vb₁, st9⟩ := q5
                                     have hs9 := ih.eval_inv hs8 hevb₁
                                     cases happ₂ : applyM kE ka ℓ fuel w₂ (.neutral (.var vctx.size) []) st9 with
-                                    | none => rw [happ₂] at h; cases h
-                                    | some q6 =>
+                                    | error _ => rw [happ₂] at h; cases h
+                                    | «ok» q6 =>
                                       rw [happ₂] at h; dsimp only at h
                                       obtain ⟨vb₂, st10⟩ := q6
                                       have hs10 := ih.apply_inv hs9 happ₂
@@ -5802,14 +6087,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                               | true =>
                                 simp only [↓reduceIte] at h
                                 cases hevb₁ : evalM kE ka ℓ fuel b₁ (ρ₁.push (.neutral (.var vctx.size) [])) st7 with
-                                | none => rw [hevb₁] at h; cases h
-                                | some q5 =>
+                                | error _ => rw [hevb₁] at h; cases h
+                                | «ok» q5 =>
                                   rw [hevb₁] at h; dsimp only at h
                                   obtain ⟨vb₁, st8⟩ := q5
                                   have hs8 := ih.eval_inv hs7 hevb₁
                                   cases happ₂ : applyM kE ka ℓ fuel w₂ (.neutral (.var vctx.size) []) st8 with
-                                  | none => rw [happ₂] at h; cases h
-                                  | some q6 =>
+                                  | error _ => rw [happ₂] at h; cases h
+                                  | «ok» q6 =>
                                     rw [happ₂] at h; dsimp only at h
                                     obtain ⟨vb₂, st9⟩ := q6
                                     have hs9 := ih.apply_inv hs8 happ₂
@@ -5860,31 +6145,99 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                           heb₁.trans (hcb'.trans (Defeq.retype hE hΓ' heb₂.symm hcb'.right))
                         have hlam := Defeq.lamDF hD₁ hB₁ hB₁ hb12 hb12
                         exact hT₁.symm.conv (hlam.trans (Defeq.retype hE hΓ heta hlam.right))
-          -- Helper for wildcard branch (`convProofIrrelM` then `convWildcardM`)
+          -- Helper for wildcard branch (`convSameHeadDefM`, `convProofIrrelM`, then `convWildcardM`)
           have hwild :
-              (match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
-                 (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
-               | (some b, st3) => (b, st3)
-               | (none, st3) =>
-                 convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel)
-                   (whnfM kE ka ℓ fuel true vctx) (inferValM kE ka ℓ fuel vctx)
-                   (convM kE ka ℓ fuel vctx) w₁ w₂ st3) = (true, s') →
+              (let (sameDef, st2b) := convSameHeadDefM kE ℓ vctx (convM kE ka ℓ fuel vctx) w₁ w₂ st2
+               if sameDef then (true, st2b)
+               else if probeAborted st2b then (false, { st2b with hitFuel := true })
+               else
+                 match convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                   (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2b with
+                 | (some b, st3) => (b, st3)
+                 | (none, st3) =>
+                   if probeAborted st3 then (false, { st3 with hitFuel := true })
+                   else
+                     convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel)
+                       (whnfM kE ka ℓ fuel true vctx) (inferValM kE ka ℓ fuel vctx)
+                       (convM kE ka ℓ fuel vctx) w₁ w₂ st3) = (true, s') →
               E[Γ] ⊢ r₁ ≡ r₂ : T₁ := by
             intro hconv
-            cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
-                (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
-            | mk rOk st3 =>
-              rw [hpi_c] at hconv
-              have hs3 := convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) _ _ rOk st2 st3 hs2 hpi_c
-              cases rOk with
-              | some bOk =>
-                cases bOk with
-                | true => exact hpi hs2 hpi_c
-                | false => cases hconv
-              | none =>
-                dsimp only at hconv
-                unfold convWildcardM at hconv
-                cases hdef₁_info : getDefInfo kE w₁ with
+            suffices hbody : ∀ {st3}, StoreInv E ℓ st3 →
+                convWildcardM kE ℓ (evalM kE ka ℓ fuel) (applyM kE ka ℓ fuel)
+                  (whnfM kE ka ℓ fuel true vctx) (inferValM kE ka ℓ fuel vctx)
+                  (convM kE ka ℓ fuel vctx) w₁ w₂ st3 = (true, s') →
+                E[Γ] ⊢ r₁ ≡ r₂ : T₁ by
+              cases hsd : convSameHeadDefM kE ℓ vctx (convM kE ka ℓ fuel vctx) w₁ w₂ st2 with
+              | mk sameDef st2b =>
+                rw [hsd] at hconv; dsimp only at hconv
+                have hs2b := (convSameHeadDefM_pres (ih.conv_pres vctx) w₁ w₂).pres sameDef st2 st2b hs2 hsd
+                cases sameDef with
+                | true =>
+                  unfold convSameHeadDefM at hsd
+                  cases hdef₁_info : getDefInfo kE w₁ with
+                  | none => rw [hdef₁_info] at hsd; cases hsd
+                  | some info₁ =>
+                    rcases info₁ with ⟨pos₁, fls₁, val₁, h₁, sp₁⟩
+                    cases hdef₂_info : getDefInfo kE w₂ with
+                    | none => rw [hdef₁_info, hdef₂_info] at hsd; cases hsd
+                    | some info₂ =>
+                      rcases info₂ with ⟨pos₂, fls₂, val₂, h₂, sp₂⟩
+                      rw [hdef₁_info, hdef₂_info] at hsd; dsimp only at hsd
+                      by_cases hcond : (pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂) = true
+                      · simp only [hcond, ↓reduceIte] at hsd
+                        simp only [Bool.and_eq_true, beq_iff_eq] at hcond
+                        obtain ⟨rfl, hlvEq⟩ := hcond
+                        obtain ⟨rfl, _, _, _⟩ := getDefInfo_eq_some hdef₁_info
+                        obtain ⟨rfl, _, _, _⟩ := getDefInfo_eq_some hdef₂_info
+                        cases hr₁ with | neutral hhd₁ hlen₁ hsp₁ =>
+                        cases hhd₁ with | const hlu₁ hls₁ hdls₁ =>
+                        cases hr₂ with | neutral hhd₂ hlen₂ hsp₂ =>
+                        cases hhd₂ with | const hlu₂ hls₂ hdls₂ =>
+                        have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
+                        cases hpair
+                        have hlv := kLevelsEq_sound hlvEq hls₁ hls₂ hdls₁ hdls₂
+                        by_cases hfast : spEqualCached vctx sp₁ sp₂ st2 = true
+                        · obtain ⟨hspLen, hspPost⟩ := spEqualCached_sound hE hs2 hfast
+                          exact applySpine_congr hE hΓ (by omega)
+                            (fun h₁t _ => by rw [hlv] at h₁t ⊢; exact h₁t)
+                            (fun i hi₁ hi₂ {_ _} h₁t h₂t =>
+                              hspPost i (by omega) (by omega) hΓ hctx
+                                (hsp₁ i (by omega)) (hsp₂ i (by omega)) h₁t h₂t)
+                            ht₁' ht₂'
+                        · simp only [hfast, Bool.false_eq_true, ↓reduceIte] at hsd
+                          obtain ⟨hspLen, hspConv⟩ := runSameHeadProbe_eq_true (ih.conv_pres vctx) hs2 hsd
+                          exact applySpine_congr hE hΓ (by omega)
+                            (fun h₁t _ => by rw [hlv] at h₁t ⊢; exact h₁t)
+                            (fun i hi₁ hi₂ {_ _} h₁t h₂t => by
+                              rcases hspConv i (by omega) (by omega) with heqi | ⟨sa, _, hsa, hci⟩
+                              · exact Val.Rep.coherent hE hΓ (hsp₁ i (by omega))
+                                  (heqi ▸ hsp₂ i (by omega)) h₁t h₂t
+                              · exact ih.conv hsa hΓ hctx (hsp₁ i (by omega)) (hsp₂ i (by omega)) h₁t h₂t hci)
+                            ht₁' ht₂'
+                      · simp only [Bool.not_eq_true] at hcond
+                        simp only [hcond, Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq, false_and] at hsd
+                | false =>
+                  simp only [Bool.false_eq_true, ↓reduceIte] at hconv
+                  split at hconv
+                  · cases hconv
+                  cases hpi_c : convProofIrrelM kE ℓ (inferValM kE ka ℓ fuel vctx)
+                      (whnfM kE ka ℓ fuel true vctx) (convM kE ka ℓ fuel vctx) w₁ w₂ st2b with
+                  | mk rOk st3 =>
+                    rw [hpi_c] at hconv
+                    have hs3 := convProofIrrelM_pres (ih.inferVal_pres vctx) (ih.whnf_pres true vctx) (ih.conv_pres vctx) _ _ rOk st2b st3 hs2b hpi_c
+                    cases rOk with
+                    | some bOk =>
+                      cases bOk with
+                      | true => exact hpi hs2b hpi_c
+                      | false => cases hconv
+                    | none =>
+                      dsimp only at hconv
+                      split at hconv
+                      · cases hconv
+                      exact hbody hs3 hconv
+            intro st3 hs3 hconv
+            unfold convWildcardM at hconv
+            cases hdef₁_info : getDefInfo kE w₁ with
                 | some info₁ =>
                   rcases info₁ with ⟨pos₁, fls₁, val₁, h₁, sp₁⟩
                   cases hdef₂_info : getDefInfo kE w₂ with
@@ -5892,109 +6245,66 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                     rcases info₂ with ⟨pos₂, fls₂, val₂, h₂, sp₂⟩
                     rw [hdef₁_info, hdef₂_info] at hconv
                     dsimp only at hconv
-                    have hsame_inv : ∀ b0 s0,
-                        (if (pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂) = true then
-                          all2ListStore (convM kE ka ℓ fuel vctx) sp₁ sp₂ st3
-                        else (false, st3)) = (b0, s0) → StoreInv E ℓ s0 := by
-                      intro b0 s0 hs
-                      by_cases hcond : (pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂) = true
-                      · simp only [hcond, ↓reduceIte] at hs
-                        exact (ConvPres.all2ListStore (ih.conv_pres vctx)).pres _ _ _ hs3 hs
-                      · simp only [Bool.not_eq_true] at hcond
-                        simp only [hcond, Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at hs
-                        exact hs.2 ▸ hs3
-                    cases hsame : (if (pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂) = true then
-                        all2ListStore (convM kE ka ℓ fuel vctx) sp₁ sp₂ st3 else (false, st3)) with
-                    | mk sameHead st0 =>
-                      rw [hsame] at hconv; dsimp only at hconv
-                      have hs0 := hsame_inv sameHead st0 hsame
-                      cases sameHead with
-                      | true =>
-                        by_cases hcond : (pos₁ == pos₂ && kLevelsEq ℓ fls₁ fls₂) = true
-                        · simp only [hcond, ↓reduceIte] at hsame
-                          simp only [Bool.and_eq_true, beq_iff_eq] at hcond
-                          obtain ⟨rfl, hlvEq⟩ := hcond
-                          obtain ⟨rfl, _, _, _⟩ := getDefInfo_eq_some hdef₁_info
-                          obtain ⟨rfl, _, _, _⟩ := getDefInfo_eq_some hdef₂_info
-                          cases hr₁ with | neutral hhd₁ hlen₁ hsp₁ =>
-                          cases hhd₁ with | const hlu₁ hls₁ hdls₁ =>
-                          cases hr₂ with | neutral hhd₂ hlen₂ hsp₂ =>
-                          cases hhd₂ with | const hlu₂ hls₂ hdls₂ =>
-                          have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
-                          cases hpair
-                          have hlv := kLevelsEq_sound hlvEq hls₁ hls₂ hdls₁ hdls₂
-                          obtain ⟨_, hspLen, hspConv⟩ :=
-                            all2ListStore_eq_true hs3 (fun _ _ _ _ _ hi hf => ih.conv_inv hi hf) hsame
-                          exact applySpine_congr hE hΓ (by omega)
-                            (fun h₁t _ => by rw [hlv] at h₁t ⊢; exact h₁t)
-                            (fun i hi₁ hi₂ {_ _} h₁t h₂t => by
-                              obtain ⟨sa, _, hsa, _, hci⟩ := hspConv i (by omega) (by omega)
-                              exact ih.conv hsa hΓ hctx (hsp₁ i (by omega)) (hsp₂ i (by omega)) h₁t h₂t hci)
-                            ht₁' ht₂'
-                        · simp only [Bool.not_eq_true] at hcond
-                          simp only [hcond, Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq, false_and] at hsame
-                      | false =>
-                        simp only [Bool.false_eq_true, ↓reduceIte] at hconv
-                        by_cases hgt1 : h₁ > h₂
-                        · simp only [hgt1, ↓reduceIte] at hconv
-                          cases hev : evalM kE ka ℓ fuel val₁ (VEnv.mk fls₁ []) st0 with
-                          | none => rw [hev] at hconv; cases hconv
-                          | some q1 =>
-                            rw [hev] at hconv; dsimp only at hconv
-                            cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 sp₁ q1.2 with
-                            | none => rw [hfold] at hconv; cases hconv
-                            | some q2 =>
-                              rw [hfold] at hconv; dsimp only at hconv
-                              obtain ⟨hs2', r₁', hr₁', he₁'⟩ :=
-                                getDefInfo_unfold_sound hE hkE ih hs0 hΓ hr₁ ht₁' hdef₁_info hev hfold
-                              exact he₁'.trans (ih.conv hs2' hΓ hctx hr₁' hr₂ he₁'.right ht₂' hconv)
-                        · simp only [hgt1, ↓reduceIte] at hconv
-                          by_cases hgt2 : h₂ > h₁
-                          · simp only [hgt2, ↓reduceIte] at hconv
-                            cases hev : evalM kE ka ℓ fuel val₂ (VEnv.mk fls₂ []) st0 with
-                            | none => rw [hev] at hconv; cases hconv
-                            | some q1 =>
-                              rw [hev] at hconv; dsimp only at hconv
-                              cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 sp₂ q1.2 with
-                              | none => rw [hfold] at hconv; cases hconv
-                              | some q2 =>
-                                rw [hfold] at hconv; dsimp only at hconv
-                                obtain ⟨hs2', r₂', hr₂', he₂'⟩ :=
-                                  getDefInfo_unfold_sound hE hkE ih hs0 hΓ hr₂ ht₂' hdef₂_info hev hfold
-                                have hc := ih.conv hs2' hΓ hctx hr₁ hr₂' ht₁' he₂'.right hconv
-                                exact hc.trans (Defeq.retype hE hΓ he₂'.symm hc.right)
-                          · simp only [hgt2, ↓reduceIte] at hconv
-                            cases hev1 : evalM kE ka ℓ fuel val₁ (VEnv.mk fls₁ []) st0 with
-                            | none => rw [hev1] at hconv; cases hconv
-                            | some q1 =>
-                              rw [hev1] at hconv; dsimp only at hconv
-                              cases hfold1 : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 sp₁ q1.2 with
-                              | none => rw [hfold1] at hconv; cases hconv
-                              | some q2 =>
-                                rw [hfold1] at hconv; dsimp only at hconv
-                                obtain ⟨hs2', r₁', hr₁', he₁'⟩ :=
-                                  getDefInfo_unfold_sound hE hkE ih hs0 hΓ hr₁ ht₁' hdef₁_info hev1 hfold1
-                                cases hev2 : evalM kE ka ℓ fuel val₂ (VEnv.mk fls₂ []) q2.2 with
-                                | none => rw [hev2] at hconv; cases hconv
-                                | some q3 =>
-                                  rw [hev2] at hconv; dsimp only at hconv
-                                  cases hfold2 : foldrSpineMStore (applyM kE ka ℓ fuel) q3.1 sp₂ q3.2 with
-                                  | none => rw [hfold2] at hconv; cases hconv
-                                  | some q4 =>
-                                    rw [hfold2] at hconv; dsimp only at hconv
-                                    obtain ⟨hs4', r₂', hr₂', he₂'⟩ :=
-                                      getDefInfo_unfold_sound hE hkE ih hs2' hΓ hr₂ ht₂' hdef₂_info hev2 hfold2
-                                    have hc := ih.conv hs4' hΓ hctx hr₁' hr₂' he₁'.right he₂'.right hconv
-                                    exact he₁'.trans (hc.trans (Defeq.retype hE hΓ he₂'.symm hc.right))
+                    by_cases hgt1 : h₁ > h₂
+                    · simp only [hgt1, ↓reduceIte] at hconv
+                      cases hev : evalM kE ka ℓ fuel val₁ (VEnv.mk fls₁ []) st3 with
+                      | error _ => rw [hev] at hconv; cases hconv
+                      | «ok» q1 =>
+                        rw [hev] at hconv; dsimp only at hconv
+                        cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 sp₁ q1.2 with
+                        | error _ => rw [hfold] at hconv; cases hconv
+                        | «ok» q2 =>
+                          rw [hfold] at hconv; dsimp only at hconv
+                          obtain ⟨hs2', r₁', hr₁', he₁'⟩ :=
+                            getDefInfo_unfold_sound hE hkE ih hs3 hΓ hr₁ ht₁' hdef₁_info hev hfold
+                          exact he₁'.trans (ih.conv hs2' hΓ hctx hr₁' hr₂ he₁'.right ht₂' hconv)
+                    · simp only [hgt1, ↓reduceIte] at hconv
+                      by_cases hgt2 : h₂ > h₁
+                      · simp only [hgt2, ↓reduceIte] at hconv
+                        cases hev : evalM kE ka ℓ fuel val₂ (VEnv.mk fls₂ []) st3 with
+                        | error _ => rw [hev] at hconv; cases hconv
+                        | «ok» q1 =>
+                          rw [hev] at hconv; dsimp only at hconv
+                          cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 sp₂ q1.2 with
+                          | error _ => rw [hfold] at hconv; cases hconv
+                          | «ok» q2 =>
+                            rw [hfold] at hconv; dsimp only at hconv
+                            obtain ⟨hs2', r₂', hr₂', he₂'⟩ :=
+                              getDefInfo_unfold_sound hE hkE ih hs3 hΓ hr₂ ht₂' hdef₂_info hev hfold
+                            have hc := ih.conv hs2' hΓ hctx hr₁ hr₂' ht₁' he₂'.right hconv
+                            exact hc.trans (Defeq.retype hE hΓ he₂'.symm hc.right)
+                      · simp only [hgt2, ↓reduceIte] at hconv
+                        cases hev1 : evalM kE ka ℓ fuel val₁ (VEnv.mk fls₁ []) st3 with
+                        | error _ => rw [hev1] at hconv; cases hconv
+                        | «ok» q1 =>
+                          rw [hev1] at hconv; dsimp only at hconv
+                          cases hfold1 : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 sp₁ q1.2 with
+                          | error _ => rw [hfold1] at hconv; cases hconv
+                          | «ok» q2 =>
+                            rw [hfold1] at hconv; dsimp only at hconv
+                            obtain ⟨hs2', r₁', hr₁', he₁'⟩ :=
+                              getDefInfo_unfold_sound hE hkE ih hs3 hΓ hr₁ ht₁' hdef₁_info hev1 hfold1
+                            cases hev2 : evalM kE ka ℓ fuel val₂ (VEnv.mk fls₂ []) q2.2 with
+                            | error _ => rw [hev2] at hconv; cases hconv
+                            | «ok» q3 =>
+                              rw [hev2] at hconv; dsimp only at hconv
+                              cases hfold2 : foldrSpineMStore (applyM kE ka ℓ fuel) q3.1 sp₂ q3.2 with
+                              | error _ => rw [hfold2] at hconv; cases hconv
+                              | «ok» q4 =>
+                                rw [hfold2] at hconv; dsimp only at hconv
+                                obtain ⟨hs4', r₂', hr₂', he₂'⟩ :=
+                                  getDefInfo_unfold_sound hE hkE ih hs2' hΓ hr₂ ht₂' hdef₂_info hev2 hfold2
+                                have hc := ih.conv hs4' hΓ hctx hr₁' hr₂' he₁'.right he₂'.right hconv
+                                exact he₁'.trans (hc.trans (Defeq.retype hE hΓ he₂'.symm hc.right))
                   | none =>
                     rw [hdef₁_info, hdef₂_info] at hconv; dsimp only at hconv
                     cases hev : evalM kE ka ℓ fuel val₁ (VEnv.mk fls₁ []) st3 with
-                    | none => rw [hev] at hconv; cases hconv
-                    | some q1 =>
+                    | error _ => rw [hev] at hconv; cases hconv
+                    | «ok» q1 =>
                       rw [hev] at hconv; dsimp only at hconv
                       cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 sp₁ q1.2 with
-                      | none => rw [hfold] at hconv; cases hconv
-                      | some q2 =>
+                      | error _ => rw [hfold] at hconv; cases hconv
+                      | «ok» q2 =>
                         rw [hfold] at hconv; dsimp only at hconv
                         obtain ⟨hs2', r₁', hr₁', he₁'⟩ :=
                           getDefInfo_unfold_sound hE hkE ih hs3 hΓ hr₁ ht₁' hdef₁_info hev hfold
@@ -6005,12 +6315,12 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                     rcases info₂ with ⟨pos₂, fls₂, val₂, h₂, sp₂⟩
                     rw [hdef₁_info, hdef₂_info] at hconv; dsimp only at hconv
                     cases hev : evalM kE ka ℓ fuel val₂ (VEnv.mk fls₂ []) st3 with
-                    | none => rw [hev] at hconv; cases hconv
-                    | some q1 =>
+                    | error _ => rw [hev] at hconv; cases hconv
+                    | «ok» q1 =>
                       rw [hev] at hconv; dsimp only at hconv
                       cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 sp₂ q1.2 with
-                      | none => rw [hfold] at hconv; cases hconv
-                      | some q2 =>
+                      | error _ => rw [hfold] at hconv; cases hconv
+                      | «ok» q2 =>
                         rw [hfold] at hconv; dsimp only at hconv
                         obtain ⟨hs2', r₂', hr₂', he₂'⟩ :=
                           getDefInfo_unfold_sound hE hkE ih hs3 hΓ hr₂ ht₂' hdef₂_info hev hfold
@@ -6247,13 +6557,15 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                       | false =>
                         -- NatLit/Ctor expansion, StrLit expansion, and Structure / unit η (removable check #10)
                         simp only [Bool.false_eq_true, ↓reduceIte] at hconv
+                        split at hconv
+                        · cases hconv
                         have hstructEta :
                             (match inferValM kE ka ℓ fuel vctx w₁ st4 with
-                            | some (t₁, st5) =>
+                            | .ok (t₁, st5) =>
                               match inferValM kE ka ℓ fuel vctx w₂ st5 with
-                              | some (t₂, st6) =>
+                              | .ok (t₂, st6) =>
                                 match whnfM kE ka ℓ fuel true vctx t₁ st6 with
-                                | some (.neutral (.head (.ind pos s fls)) spT, st7) =>
+                                | .ok (.neutral (.head (.ind pos s fls)) spT, st7) =>
                                   if s == 0 then
                                     match kE[pos]? with
                                     | some (.inductive kI) =>
@@ -6277,26 +6589,26 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                       else (false, st7)
                                     | _ => (false, st7)
                                   else (false, st7)
-                                | some (_, st7) => (false, st7)
-                                | none => (false, st6)
-                              | none => (false, st5)
-                            | none => (false, st4)) = (true, s') → E[Γ] ⊢ r₁ ≡ r₂ : T₁ := by
+                                | .ok (_, st7) => (false, st7)
+                                | .error hf => (false, { st6 with hitFuel := st6.hitFuel || hf })
+                              | .error hf => (false, { st5 with hitFuel := st5.hitFuel || hf })
+                            | .error hf => (false, { st4 with hitFuel := st4.hitFuel || hf })) = (true, s') → E[Γ] ⊢ r₁ ≡ r₂ : T₁ := by
                           intro hconv
                           cases hi₁ : inferValM kE ka ℓ fuel vctx w₁ st4 with
-                          | none => rw [hi₁] at hconv; cases hconv
-                          | some q1 =>
+                          | error _ => rw [hi₁] at hconv; cases hconv
+                          | «ok» q1 =>
                             rw [hi₁] at hconv; dsimp only at hconv
                             obtain ⟨t₁, st5⟩ := q1
                             have hs5 := ih.inferVal_inv hs4 hi₁
                             cases hi₂ : inferValM kE ka ℓ fuel vctx w₂ st5 with
-                            | none => rw [hi₂] at hconv; cases hconv
-                            | some q2 =>
+                            | error _ => rw [hi₂] at hconv; cases hconv
+                            | «ok» q2 =>
                               rw [hi₂] at hconv; dsimp only at hconv
                               obtain ⟨t₂, st6⟩ := q2
                               have hs6 := ih.inferVal_inv hs5 hi₂
                               cases hwt₁ : whnfM kE ka ℓ fuel true vctx t₁ st6 with
-                              | none => rw [hwt₁] at hconv; cases hconv
-                              | some q3 =>
+                              | error _ => rw [hwt₁] at hconv; cases hconv
+                              | «ok» q3 =>
                                 rw [hwt₁] at hconv; dsimp only at hconv
                                 obtain ⟨wt₁, st7⟩ := q3
                                 have hs7 := ih.whnf_inv hs6 hwt₁
@@ -6431,16 +6743,16 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                         · cases hr₁ with | @neutral _ spA₁ _ sp1' hhd1 hlen1 hsp1 =>
                           cases hhd1 with | strLit hN hL hC hON hOL =>
                           cases hev : evalM kE ka ℓ fuel (KStrPos.expand _ _) (VEnv.mk #[] []) st4 with
-                          | none => rw [hev] at hconv; cases hconv
-                          | some q1 =>
+                          | error _ => rw [hev] at hconv; cases hconv
+                          | «ok» q1 =>
                             rw [hev] at hconv; dsimp only at hconv
                             have hs5 := ih.eval_inv hs4 hev
                             obtain ⟨re, hre, hdefe⟩ := ih.eval hs4 hΓ
                               (KStrPos.expand_denotes (E := E) (ℓ := 0) (k := 0) hN hL hC hON hOL _)
                               (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hev
                             cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 _ q1.2 with
-                            | none => rw [hfold] at hconv; cases hconv
-                            | some q2 =>
+                            | error _ => rw [hfold] at hconv; cases hconv
+                            | «ok» q2 =>
                               rw [hfold] at hconv; dsimp only at hconv
                               obtain ⟨hs6, r₁', hr₁', hdefr₁'⟩ :=
                                 foldrSpineM_apply_sound hE ih hs5 hΓ hre hlen1 hsp1 hfold
@@ -6452,16 +6764,16 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                         · cases hr₂ with | @neutral _ spA₂ _ sp2' hhd2 hlen2 hsp2 =>
                           cases hhd2 with | strLit hN hL hC hON hOL =>
                           cases hev : evalM kE ka ℓ fuel (KStrPos.expand _ _) (VEnv.mk #[] []) st4 with
-                          | none => rw [hev] at hconv; cases hconv
-                          | some q1 =>
+                          | error _ => rw [hev] at hconv; cases hconv
+                          | «ok» q1 =>
                             rw [hev] at hconv; dsimp only at hconv
                             have hs5 := ih.eval_inv hs4 hev
                             obtain ⟨re, hre, hdefe⟩ := ih.eval hs4 hΓ
                               (KStrPos.expand_denotes (E := E) (ℓ := 0) (k := 0) hN hL hC hON hOL _)
                               (EnvRep.of_nil (rls := Fin.elim0) rfl (fun j => j.elim0)) hev
                             cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 _ q1.2 with
-                            | none => rw [hfold] at hconv; cases hconv
-                            | some q2 =>
+                            | error _ => rw [hfold] at hconv; cases hconv
+                            | «ok» q2 =>
                               rw [hfold] at hconv; dsimp only at hconv
                               obtain ⟨hs6, r₂', hr₂', hdefr₂'⟩ :=
                                 foldrSpineM_apply_sound hE ih hs5 hΓ hre hlen2 hsp2 hfold
@@ -6488,14 +6800,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             cases hr₁ with | pi hρ₁ hd₁ hb₁ =>
             cases hr₂ with | pi hρ₂ hd₂ hb₂ =>
             cases hevd₁ : evalM kE ka ℓ fuel d₁ ρ₁ st2 with
-            | none => rw [hevd₁] at hconv; cases hconv
-            | some q1 =>
+            | error _ => rw [hevd₁] at hconv; cases hconv
+            | «ok» q1 =>
               rw [hevd₁] at hconv; dsimp only at hconv
               obtain ⟨vd₁, st3⟩ := q1
               have hs3 := ih.eval_inv hs2 hevd₁
               cases hevd₂ : evalM kE ka ℓ fuel d₂ ρ₂ st3 with
-              | none => rw [hevd₂] at hconv; cases hconv
-              | some q2 =>
+              | error _ => rw [hevd₂] at hconv; cases hconv
+              | «ok» q2 =>
                 rw [hevd₂] at hconv; dsimp only at hconv
                 obtain ⟨vd₂, st4⟩ := q2
                 have hs4 := ih.eval_inv hs3 hevd₂
@@ -6508,14 +6820,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                   | true =>
                     simp only [↓reduceIte] at hconv
                     cases hevb₁ : evalM kE ka ℓ fuel b₁ (ρ₁.push (.neutral (.var vctx.size) [])) st5 with
-                    | none => rw [hevb₁] at hconv; cases hconv
-                    | some q3 =>
+                    | error _ => rw [hevb₁] at hconv; cases hconv
+                    | «ok» q3 =>
                       rw [hevb₁] at hconv; dsimp only at hconv
                       obtain ⟨vb₁, st6⟩ := q3
                       have hs6 := ih.eval_inv hs5 hevb₁
                       cases hevb₂ : evalM kE ka ℓ fuel b₂ (ρ₂.push (.neutral (.var vctx.size) [])) st6 with
-                      | none => rw [hevb₂] at hconv; cases hconv
-                      | some q4 =>
+                      | error _ => rw [hevb₂] at hconv; cases hconv
+                      | «ok» q4 =>
                         rw [hevb₂] at hconv; dsimp only at hconv
                         obtain ⟨vb₂, st7⟩ := q4
                         have hs7 := ih.eval_inv hs6 hevb₂
@@ -6536,8 +6848,8 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             cases hr₁ with | pi hρ₁ hd₁ hb₁ =>
             cases hr₂ with | lamType hdom₂ hρ₂ hb₂ hty₂ =>
             cases hevd₁ : evalM kE ka ℓ fuel d₁ ρ₁ st2 with
-            | none => rw [hevd₁] at hconv; cases hconv
-            | some q1 =>
+            | error _ => rw [hevd₁] at hconv; cases hconv
+            | «ok» q1 =>
               rw [hevd₁] at hconv; dsimp only at hconv
               obtain ⟨vd₁, st3⟩ := q1
               have hs3 := ih.eval_inv hs2 hevd₁
@@ -6550,14 +6862,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                 | true =>
                   simp only [↓reduceIte] at hconv
                   cases hevb₁ : evalM kE ka ℓ fuel b₁ (ρ₁.push (.neutral (.var vctx.size) [])) st4 with
-                  | none => rw [hevb₁] at hconv; cases hconv
-                  | some q2 =>
+                  | error _ => rw [hevb₁] at hconv; cases hconv
+                  | «ok» q2 =>
                     rw [hevb₁] at hconv; dsimp only at hconv
                     obtain ⟨vb₁, st5⟩ := q2
                     have hs5 := ih.eval_inv hs4 hevb₁
                     cases hinf₂ : inferOnlyM kE ka ℓ fuel (vctx.push vd₁) b₂ (ρ₂.push (.neutral (.var vctx.size) [])) st5 with
-                    | none => rw [hinf₂] at hconv; cases hconv
-                    | some q3 =>
+                    | error _ => rw [hinf₂] at hconv; cases hconv
+                    | «ok» q3 =>
                       rw [hinf₂] at hconv; dsimp only at hconv
                       obtain ⟨vb₂, st6⟩ := q3
                       have hs6 := ih.inferOnly_inv hs5 hinf₂
@@ -6578,8 +6890,8 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             cases hr₁ with | lamType hdom₁ hρ₁ hb₁ hty₁ =>
             cases hr₂ with | pi hρ₂ hd₂ hb₂ =>
             cases hevd₂ : evalM kE ka ℓ fuel d₂ ρ₂ st2 with
-            | none => rw [hevd₂] at hconv; cases hconv
-            | some q1 =>
+            | error _ => rw [hevd₂] at hconv; cases hconv
+            | «ok» q1 =>
               rw [hevd₂] at hconv; dsimp only at hconv
               obtain ⟨vd₂, st3⟩ := q1
               have hs3 := ih.eval_inv hs2 hevd₂
@@ -6592,14 +6904,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                 | true =>
                   simp only [↓reduceIte] at hconv
                   cases hinf₁ : inferOnlyM kE ka ℓ fuel (vctx.push vd₁) b₁ (ρ₁.push (.neutral (.var vctx.size) [])) st4 with
-                  | none => rw [hinf₁] at hconv; cases hconv
-                  | some q2 =>
+                  | error _ => rw [hinf₁] at hconv; cases hconv
+                  | «ok» q2 =>
                     rw [hinf₁] at hconv; dsimp only at hconv
                     obtain ⟨vb₁, st5⟩ := q2
                     have hs5 := ih.inferOnly_inv hs4 hinf₁
                     cases hevb₂ : evalM kE ka ℓ fuel b₂ (ρ₂.push (.neutral (.var vctx.size) [])) st5 with
-                    | none => rw [hevb₂] at hconv; cases hconv
-                    | some q3 =>
+                    | error _ => rw [hevb₂] at hconv; cases hconv
+                    | «ok» q3 =>
                       rw [hevb₂] at hconv; dsimp only at hconv
                       obtain ⟨vb₂, st6⟩ := q3
                       have hs6 := ih.eval_inv hs5 hevb₂
@@ -6627,14 +6939,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
               | true =>
                 simp only [↓reduceIte] at hconv
                 cases hinf₁ : inferOnlyM kE ka ℓ fuel (vctx.push vd₁) b₁ (ρ₁.push (.neutral (.var vctx.size) [])) st3 with
-                | none => rw [hinf₁] at hconv; cases hconv
-                | some q1 =>
+                | error _ => rw [hinf₁] at hconv; cases hconv
+                | «ok» q1 =>
                   rw [hinf₁] at hconv; dsimp only at hconv
                   obtain ⟨vb₁, st4⟩ := q1
                   have hs4 := ih.inferOnly_inv hs3 hinf₁
                   cases hinf₂ : inferOnlyM kE ka ℓ fuel (vctx.push vd₁) b₂ (ρ₂.push (.neutral (.var vctx.size) [])) st4 with
-                  | none => rw [hinf₂] at hconv; cases hconv
-                  | some q2 =>
+                  | error _ => rw [hinf₂] at hconv; cases hconv
+                  | «ok» q2 =>
                     rw [hinf₂] at hconv; dsimp only at hconv
                     obtain ⟨vb₂, st5⟩ := q2
                     have hs5 := ih.inferOnly_inv hs4 hinf₂
@@ -6654,14 +6966,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             cases hr₁ with | lam hρ₁ hd₁ hb₁ =>
             cases hr₂ with | lam hρ₂ hd₂ hb₂ =>
             cases hevd₁ : evalM kE ka ℓ fuel d₁ ρ₁ st2 with
-            | none => rw [hevd₁] at hconv; cases hconv
-            | some q1 =>
+            | error _ => rw [hevd₁] at hconv; cases hconv
+            | «ok» q1 =>
               rw [hevd₁] at hconv; dsimp only at hconv
               obtain ⟨vd₁, st3⟩ := q1
               have hs3 := ih.eval_inv hs2 hevd₁
               cases hevd₂ : evalM kE ka ℓ fuel d₂ ρ₂ st3 with
-              | none => rw [hevd₂] at hconv; cases hconv
-              | some q2 =>
+              | error _ => rw [hevd₂] at hconv; cases hconv
+              | «ok» q2 =>
                 rw [hevd₂] at hconv; dsimp only at hconv
                 obtain ⟨vd₂, st4⟩ := q2
                 have hs4 := ih.eval_inv hs3 hevd₂
@@ -6674,14 +6986,14 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                   | true =>
                     simp only [↓reduceIte] at hconv
                     cases hevb₁ : evalM kE ka ℓ fuel b₁ (ρ₁.push (.neutral (.var vctx.size) [])) st5 with
-                    | none => rw [hevb₁] at hconv; cases hconv
-                    | some q3 =>
+                    | error _ => rw [hevb₁] at hconv; cases hconv
+                    | «ok» q3 =>
                       rw [hevb₁] at hconv; dsimp only at hconv
                       obtain ⟨vb₁, st6⟩ := q3
                       have hs6 := ih.eval_inv hs5 hevb₁
                       cases hevb₂ : evalM kE ka ℓ fuel b₂ (ρ₂.push (.neutral (.var vctx.size) [])) st6 with
-                      | none => rw [hevb₂] at hconv; cases hconv
-                      | some q4 =>
+                      | error _ => rw [hevb₂] at hconv; cases hconv
+                      | «ok» q4 =>
                         rw [hevb₂] at hconv; dsimp only at hconv
                         obtain ⟨vb₂, st7⟩ := q4
                         have hs7 := ih.eval_inv hs6 hevb₂
@@ -6726,6 +7038,8 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                 | false => cases hconv
               | none =>
                 dsimp only at hconv
+                split at hconv
+                · cases hconv
                 simp only [getDefInfo] at hconv
                 have h21 := ih.conv hs3 hΓ hctx hr₂ hr₁ ht₂' ht₁' hconv
                 exact Defeq.retype hE hΓ h21.symm ht₁'
@@ -6743,17 +7057,19 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                 | false => cases hconv
               | none =>
                 dsimp only at hconv
+                split at hconv
+                · cases hconv
                 cases hdef₁_info : getDefInfo kE (.neutral h₁ sp₁) with
                 | some info₁ =>
                   rcases info₁ with ⟨pos₁, fls₁, val₁, ht₁_h, sp₁'⟩
                   rw [hdef₁_info] at hconv; dsimp only at hconv
                   cases hev : evalM kE ka ℓ fuel val₁ (VEnv.mk fls₁ []) st3 with
-                  | none => rw [hev] at hconv; cases hconv
-                  | some q1 =>
+                  | error _ => rw [hev] at hconv; cases hconv
+                  | «ok» q1 =>
                     rw [hev] at hconv; dsimp only at hconv
                     cases hfold : foldrSpineMStore (applyM kE ka ℓ fuel) q1.1 sp₁' q1.2 with
-                    | none => rw [hfold] at hconv; cases hconv
-                    | some q2 =>
+                    | error _ => rw [hfold] at hconv; cases hconv
+                    | «ok» q2 =>
                       rw [hfold] at hconv; dsimp only at hconv
                       obtain ⟨hs5, r₁', hr₁', he₁'⟩ :=
                         getDefInfo_unfold_sound hE hkE ih hs3 hΓ hr₁ ht₁' hdef₁_info hev hfold
@@ -6780,7 +7096,7 @@ private theorem quote_array_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env
     (hsz : vs.size = m)
     (hrep : ∀ i : Fin m, Val.Rep E Γ (vs[i.val]'(hsz.symm ▸ i.isLt)) (es i))
     (hty : ∀ i : Fin m, ∃ T, E[Γ] ⊢ es i : T)
-    (hmap : mapMStore (quoteM kE ka ℓ fuel vctx) vs st = some (ks, st')) :
+    (hmap : mapMStore (quoteM kE ka ℓ fuel vctx) vs st = .ok (ks, st')) :
     ks.size = m ∧ StoreInv E ℓ st' ∧
       ∃ rs : Fin m → Expr ζ ℓ vctx.size,
         (∀ i : Fin m, KExpr.Denotes E ℓ vctx.size (ks[i.val]'(by have := (mapMStore_eq_some hst (fun _ _ _ _ hs h => ih.quote_inv hs h) hmap).2.1; omega)) (rs i)) ∧
@@ -6808,7 +7124,7 @@ private theorem foldrSpineM_quote_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E
     (ht0 : E[Γ] ⊢ applySpine h' sp' : T0)
     (hfold : foldrSpineMStore (fun acc a => do
       let qa ← quoteM kE ka ℓ fuel vctx a
-      pure (.app acc qa)) qh vsp st = some (ke, st')) :
+      pure (.app acc qa)) qh vsp st = .ok (ke, st')) :
     StoreInv E ℓ st' ∧
       ∃ r : Expr ζ ℓ vctx.size,
         KExpr.Denotes E ℓ vctx.size ke r ∧
@@ -6830,8 +7146,8 @@ private theorem foldrSpineM_quote_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E
       have ⟨_, _, hft0, hat0, _⟩ := Defeq.app_inv ht0
       unfold foldrSpineMStore at hfold
       cases hf : foldrSpineMStore (fun acc a => do let qa ← quoteM kE ka ℓ fuel vctx a; pure (.app acc qa)) qh vsp st with
-      | none => rw [hf] at hfold; cases hfold
-      | some p =>
+      | error _ => rw [hf] at hfold; cases hfold
+      | «ok» p =>
         rw [hf] at hfold; dsimp only at hfold
         obtain ⟨qmid, smid⟩ := p
         obtain ⟨qa, s1, hqa, hpure⟩ := storeM_bind_eq_some hfold
@@ -6852,7 +7168,7 @@ private theorem quote_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (ih : FuelSound kE ka E ℓ fuel) :
     ∀ {vctx : VCtx} {v : Val} {ke : KExpr} {st st' : Store},
       StoreInv E ℓ st →
-      quoteM kE ka ℓ (fuel + 1) vctx v st = some (ke, st') →
+      quoteM kE ka ℓ (fuel + 1) vctx v st = .ok (ke, st') →
       (∀ {n : Nat} {Γ : Ctx ζ ℓ 0 n} {e : Expr ζ ℓ n},
         E[Γ] ⊢ ok → VCtxRep E Γ vctx → Val.Rep E Γ v e → (∃ T, E[Γ] ⊢ e : T) →
         ∃ r : Expr ζ ℓ n, KExpr.Denotes E ℓ n ke r ∧
@@ -7027,7 +7343,7 @@ private theorem buildGenericParamsM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} 
     (hden : KInductive.Denotes E η kI (E.get η).block)
     (hls : fls.size = ι.nlevels)
     (hdls : ∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j))
-    (hbuild : buildGenericParamsM (evalM kE ka ℓ fuel) fls kI.params st = some ((pAcc, pCtx), st')) :
+    (hbuild : buildGenericParamsM (evalM kE ka ℓ fuel) fls kI.params st = .ok ((pAcc, pCtx), st')) :
     StoreInv E ℓ st' ∧ pAcc.length = ι.nparams ∧
       VCtxRep E ((E.get η).block.params{fun j => (⟦rls j⟧ : Level ℓ)}) pCtx ∧
       EnvRep E ((E.get η).block.params{fun j => (⟦rls j⟧ : Level ℓ)})
@@ -7050,7 +7366,7 @@ private theorem buildGenericParamsM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} 
             (vctx.tys[lvl]'(by omega)) T ∧
           E[(E.get η).block.params{fun j => (⟦rls j⟧ : Level ℓ)}] ⊢
             ((E.get η).block.params{fun j => (⟦rls j⟧ : Level ℓ)}).get ⟨lvl, by omega⟩ ≡ T typ) →
-      buildGenericParamsM.go (evalM kE ka ℓ fuel) fls kI.params i acc vctx s0 = some ((pAcc, pCtx), st') →
+      buildGenericParamsM.go (evalM kE ka ℓ fuel) fls kI.params i acc vctx s0 = .ok ((pAcc, pCtx), st') →
       StoreInv E ℓ st' ∧ pAcc.length = ι.nparams ∧
         VCtxRep E ((E.get η).block.params{fun j => (⟦rls j⟧ : Level ℓ)}) pCtx ∧
         EnvRep E ((E.get η).block.params{fun j => (⟦rls j⟧ : Level ℓ)})
@@ -7676,7 +7992,7 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
     (hdls : ∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j)) :
     ∀ (fuel : Nat), (∀ m < fuel, FuelSound kE ka E ℓ m) →
       ∀ (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields),
-        checkGenericProj kE ka ℓ fuel pu p s.val kI kc fls (Sum.map Fin.val Fin.val fieldIdx) = true →
+        checkGenericProj kE ka ℓ fuel pu p s.val kI kc fls (Sum.map Fin.val Fin.val fieldIdx) = some true →
         ∃ v : Level ℓ,
           GenericProjOK E η ηU s c hi (fun j => (⟦rls j⟧ : Level ℓ)) v fieldIdx ∧
           match fieldIdx with
@@ -7716,7 +8032,7 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
     have ihPrev : ∀ m < fuel, FuelSound kE ka E ℓ m := fun m hm => ihAll m (Nat.lt_succ_of_lt hm)
     unfold checkGenericProj at hchk
     dsimp only at hchk
-    have hsplitIte : ∀ (b r : Bool), (if b = true then true else r) = true → b = true ∨ r = true := by
+    have hsplitIte : ∀ (b : Bool) (r : Option Bool), (if b = true then some true else r) = some true → b = true ∨ r = some true := by
       intro b r h; cases b <;> simp at h ⊢; exact h
     rcases hsplitIte _ _ hchk with hfast | hchk
     · cases fieldIdx with
@@ -7745,35 +8061,39 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
             | .inr r => kc.recursive[r]?.map fun krf =>
                 (kRecFieldTypeExpr p kI kc.ordinary.size krf, kc.ordinary.size, none)) =
           some (baseTy, nf, flExp?) →
-          (if !baseTy.noProj then false
+          (if !baseTy.noProj then some false
            else match kProjMotiveBody pu p s.val kI kc fls (Sum.map Fin.val Fin.val fieldIdx) with
-           | none => false
+           | none => some false
            | some mb =>
-             let earlierOk := (List.range nf).all fun j =>
-               if baseTy.mentions (nf - 1 - j) then
-                 checkGenericProj kE ka ℓ fuel pu p s.val kI kc fls (.inl j)
-               else true
-             if !earlierOk then false
-             else match buildGenericParamsM (evalM kE ka ℓ fuel) fls kI.params Store.empty with
-             | none => false
-             | some ((pAcc, pCtx), st1) =>
-               let np := kI.params.size
-               if pAcc.length == np && pCtx.size == np then
-                 let vmajGen := Val.neutral (.var np) []
-                 let vctxGen := pCtx.push (.neutral (.head (.ind p s.val fls)) pAcc)
-                 let ρGen := VEnv.mk (FLevel.params ℓ) (vmajGen :: pAcc)
-                 match inferM kE ka ℓ fuel vctxGen mb ρGen st1 with
-                 | none => false
-                 | some (tmb, st2) =>
-                   match whnfM kE ka ℓ fuel true vctxGen tmb st2 with
-                   | some (.sort v, _) =>
-                     kI.recAllowed ℓ fls v &&
-                       (match flExp? with | some flExp => kLevelEq ℓ v flExp | none => true)
-                   | _ => false
-               else false) = true →
+             let earlierRes : Option Bool :=
+               listAllOpt (fun j =>
+                 if baseTy.mentions (nf - 1 - j) then
+                   checkGenericProj kE ka ℓ fuel pu p s.val kI kc fls (.inl j)
+                 else some true) (List.range nf)
+             match earlierRes with
+             | some true =>
+               match buildGenericParamsM (evalM kE ka ℓ fuel) fls kI.params Store.empty with
+               | .error hf => if hf then none else some false
+               | .ok ((pAcc, pCtx), st1) =>
+                 let np := kI.params.size
+                 if pAcc.length == np && pCtx.size == np then
+                   let vmajGen := Val.neutral (.var np) []
+                   let vctxGen := pCtx.push (.neutral (.head (.ind p s.val fls)) pAcc)
+                   let ρGen := VEnv.mk (FLevel.params ℓ) (vmajGen :: pAcc)
+                   match inferM kE ka ℓ fuel vctxGen mb ρGen st1 with
+                   | .error hf => if hf then none else some false
+                   | .ok (tmb, st2) =>
+                     match whnfM kE ka ℓ fuel true vctxGen tmb st2 with
+                     | .ok (.sort v, _) =>
+                       some (kI.recAllowed ℓ fls v &&
+                         (match flExp? with | some flExp => kLevelEq ℓ v flExp | none => true))
+                     | .ok (_, _) => some false
+                     | .error hf => if hf then none else some false
+                 else some false
+             | other => other) = some true →
           ∃ v : Level ℓ,
             GenericProjOK E η ηU s c hi (fun j => (⟦rls j⟧ : Level ℓ)) v fieldIdx ∧
-            match fieldIdx with
+            match (generalizing := false) fieldIdx with
             | .inl f => v = (((E.get η).block.ctors s c).ordinary f).level{fun j => (⟦rls j⟧ : Level ℓ)}
             | .inr _ => True := by
         intro baseTy nf flExp? hbi hstep
@@ -7783,23 +8103,28 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
           | none => rw [hmb] at hstep; cases hstep
           | some mb =>
             rw [hmb] at hstep; dsimp only at hstep
-            set earlierOk := (List.range nf).all fun j =>
+            set earlierRes := listAllOpt (fun j =>
               if baseTy.mentions (nf - 1 - j) then
                 checkGenericProj kE ka ℓ fuel pu p s.val kI kc fls (.inl j)
-              else true
-            by_cases hearlB : earlierOk = true
-            · simp only [hearlB, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hstep
-              split at hstep
-              · cases hstep
-              · rename_i pAcc pCtx st1 hbuild
+              else some true) (List.range nf)
+            cases hearlB : earlierRes with
+            | none => rw [hearlB] at hstep; cases hstep
+            | some eb =>
+              cases eb with
+              | false => rw [hearlB] at hstep; cases hstep
+              | true =>
+                rw [hearlB] at hstep; dsimp only at hstep
                 split at hstep
-                · rename_i hlenP
+                · split at hstep <;> cases hstep
+                · rename_i pAcc pCtx st1 hbuild
                   split at hstep
-                  · cases hstep
-                  · rename_i tmb st2 hinf
+                  · rename_i hlenP
                     split at hstep
-                    ·   rename_i flV st3 hwh
-                        simp only [Bool.and_eq_true] at hstep
+                    · split at hstep <;> cases hstep
+                    · rename_i tmb st2 hinf
+                      split at hstep
+                      · rename_i flV st3 hwh
+                        simp only [Option.some.injEq, Bool.and_eq_true] at hstep
                         obtain ⟨hrecB, hflExpB⟩ := hstep
                         -- 1. Build `Γ₁` `VCtxRep` and `EnvRep` from `buildGenericParamsM_sound`
                         obtain ⟨hst1, hpAccLen, hpCtxRep, hρ0⟩ :=
@@ -7938,7 +8263,7 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                               have hfin : (⟨ι.nparams + f.val - 1 - (f.val - 1 - j.val), by omega⟩ : Var (ι.nparams + f.val)) =
                                   ⟨ι.nparams + j.val, by omega⟩ := Fin.ext (by simp; omega)
                               rw [hfin] at hm; exact hm.trans hment
-                            have hall := List.all_eq_true.mp hearlB j.val (List.mem_range.mpr hj)
+                            have hall := listAllOpt_eq_some_true hearlB j.val (List.mem_range.mpr hj)
                             simp only [hmentK, ↓reduceIte] at hall
                             obtain ⟨vj, hOKj, hvj⟩ := ihF ihPrev (.inl j) hall
                             rwa [hvj] at hOKj
@@ -8046,7 +8371,7 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                                   Var (ι.nparams + (ι.ctors s c).nfields)) = ⟨ι.nparams + j.val, by omega⟩ :=
                                 Fin.ext (by simp; omega)
                               rw [hfin] at hm; exact hm.trans hment
-                            have hall := List.all_eq_true.mp hearlB j.val (List.mem_range.mpr (by rw [hordSz]; exact j.isLt))
+                            have hall := listAllOpt_eq_some_true hearlB j.val (List.mem_range.mpr (by rw [hordSz]; exact j.isLt))
                             simp only [hmentK, ↓reduceIte] at hall
                             obtain ⟨vj, hOKj, hvj⟩ := ihF ihPrev (.inl j) hall
                             rwa [hvj] at hOKj
@@ -8127,9 +8452,9 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                             have hsid : ∀ (e : Expr ζ ℓ (ι.nparams + 1)), Expr.subst Expr.var e = e := Expr.subst_id
                             simpa [σ₀, Subst.liftN, InstLevel.inst, canonicalProjTerm, canonicalProjMotive, hsid] using hcoh.right
                           exact ⟨⟦rlV⟧, GenericProjOK.mk_of_earlier hE hpuBlk hcUnique hrecAllow hmotive hearlier, trivial⟩
-                    · cases hstep
-                · cases hstep
-            · simp only [hearlB, Bool.not_false, ↓reduceIte] at hstep; cases hstep
+                      · cases hstep
+                      · split at hstep <;> cases hstep
+                  · cases hstep
         · simp only [hnpB, Bool.not_false, ↓reduceIte] at hstep; cases hstep
       cases fieldIdx with
       | inl f =>
@@ -8152,7 +8477,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     (ihAll : ∀ m ≤ fuel, FuelSound kE ka E ℓ m) :
     ∀ {vctx : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val} {st st' : Store},
       StoreInv E ℓ st →
-      inferM kE ka ℓ (fuel + 1) vctx e ρ st = some (vt, st') →
+      inferM kE ka ℓ (fuel + 1) vctx e ρ st = .ok (vt, st') →
       InferPost E ℓ vctx e ρ vt ∧ StoreInv E ℓ st' := by
   have ih := ihAll fuel (Nat.le_refl fuel)
   intro vctx e ρ vt_out st st_out hst hinf
@@ -8196,7 +8521,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
               StoreM.guardConv (convM kE ka ℓ fuel vctx ta vd)
               let va ← evalM kE ka ℓ fuel arg ρ
               inferOnlyM kE ka ℓ fuel vctx body' (ρ'.push va)
-            | _ => StoreM.fail) sA = some (vtOut, sB) →
+            | _ => StoreM.fail) sA = .ok (vtOut, sB) →
         ∃ (a' : Expr ζ ℓ₀ k) (R : Expr ζ ℓ vctx.size),
           KExpr.Denotes E ℓ₀ k arg a' ∧
           Val.Rep E Γ vtOut R ∧
@@ -8213,7 +8538,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           (do
             StoreM.guardConv (convM kE ka ℓ fuel vctx ta vd)
             let va ← evalM kE ka ℓ fuel arg ρ
-            inferOnlyM kE ka ℓ fuel vctx bodyc (ρc.push va)) s0 = some (vtOut, sB) →
+            inferOnlyM kE ka ℓ fuel vctx bodyc (ρc.push va)) s0 = .ok (vtOut, sB) →
           ∃ (R : Expr ζ ℓ vctx.size),
             Val.Rep E Γ vtOut R ∧
             E[Γ] ⊢ .app fE ((a'.instL fun j => ⟦ls j⟧).subst σ) : R := by
@@ -8311,7 +8636,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                   let va ← evalM kE ka ℓ fuel arg ρ
                   inferOnlyM kE ka ℓ fuel vctx body' (ρ'.push va)
                 | _ => StoreM.fail) th args
-          | none => StoreM.fail) st = some (vt, st') →
+          | none => StoreM.fail) st = .ok (vt, st') →
         ∃ (e' : Expr ζ ℓ₀ k) (T' : Expr ζ ℓ vctx.size),
           KExpr.Denotes E ℓ₀ k e e' ∧ Val.Rep E Γ vt T' ∧
           E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T' := by
@@ -8522,7 +8847,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                 | none => rw [hmb] at hinf'; exact absurd hinf' storeM_fail_ne_some
                 | some mb =>
                   rw [hmb] at hinf'; dsimp only at hinf'
-                  obtain ⟨hchk, hinf1⟩ := storeM_guard_bind_eq_some hinf'
+                  obtain ⟨hchk, hinf1⟩ := storeM_guardOpt_bind_eq_some hinf'
                   obtain ⟨vmaj, s3, hevMaj, hinf2⟩ := storeM_bind_eq_some hinf1
                   have hs3 := ih.eval_inv hs2 hevMaj
                   obtain ⟨rmaj, hrmaj, hdefMaj⟩ := ih.eval hs2 hΓ heDen hρ' hevMaj
@@ -8786,7 +9111,7 @@ private theorem fuelSound_strong {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env 
          whnfToNat_step hE ih,
          inferVal_step hE hkE hka ih,
          inferOnly_step hE hkE hka ih,
-         conv_step hE hkE ih,
+         conv_step hE hkE ihAll,
          quote_step hE hkE ih,
          infer_step hE hkE hka ihAll⟩
 
@@ -8803,7 +9128,7 @@ theorem evalM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel
     {ρ : VEnv} {ls : Fin ℓ₀ → RawLevel ℓ} {σ : Subst ζ ℓ k n} {v : Val} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st) (hΓ : E[Γ] ⊢ ok)
     (he : KExpr.Denotes E ℓ₀ k e e') (hρ : EnvRep E Γ ρ ls σ)
-    (hev : evalM kE ka ℓ fuel e ρ st = some (v, st')) :
+    (hev : evalM kE ka ℓ fuel e ρ st = .ok (v, st')) :
     StoreInv E ℓ st' ∧
       ∃ r : Expr ζ ℓ n,
         Val.Rep E Γ v r ∧
@@ -8817,7 +9142,7 @@ theorem applyM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fue
     {Γ : Ctx ζ ℓ 0 n} {vf va vr : Val} {f a : Expr ζ ℓ n} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st) (hΓ : E[Γ] ⊢ ok)
     (hf : Val.Rep E Γ vf f) (ha : Val.Rep E Γ va a)
-    (happ : applyM kE ka ℓ fuel vf va st = some (vr, st')) :
+    (happ : applyM kE ka ℓ fuel vf va st = .ok (vr, st')) :
     StoreInv E ℓ st' ∧
       ∃ r : Expr ζ ℓ n,
         Val.Rep E Γ vr r ∧
@@ -8831,7 +9156,7 @@ theorem whnfM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
     (hΓ : E[Γ] ⊢ ok) (hctx : VCtxRep E Γ vctx)
     (hv : Val.Rep E Γ v e) (ht : ∃ T, E[Γ] ⊢ e : T)
-    (hw : whnfM kE ka ℓ fuel unfoldDelta vctx v st = some (w, st')) :
+    (hw : whnfM kE ka ℓ fuel unfoldDelta vctx v st = .ok (w, st')) :
     StoreInv E ℓ st' ∧
       ∃ r : Expr ζ ℓ n,
         Val.Rep E Γ w r ∧
@@ -8845,7 +9170,7 @@ theorem inferValM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ 
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
     (hΓ : E[Γ] ⊢ ok) (hctx : VCtxRep E Γ vctx)
     (hv : Val.Rep E Γ v e) (ht : ∃ T, E[Γ] ⊢ e : T)
-    (hinf : inferValM kE ka ℓ fuel vctx v st = some (vt, st')) :
+    (hinf : inferValM kE ka ℓ fuel vctx v st = .ok (vt, st')) :
     StoreInv E ℓ st' ∧
       ∃ T : Expr ζ ℓ n, Val.Rep E Γ vt T ∧ E[Γ] ⊢ e : T :=
   ⟨(fuelSound_ind hE hkE hka fuel).inferVal_inv hst hinf,
@@ -8859,7 +9184,7 @@ theorem inferOnlyM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ
     (hΓ : E[Γ] ⊢ ok) (hctx : VCtxRep E Γ vctx)
     (he : KExpr.Denotes E ℓ₀ k e e') (hρ : EnvRep E Γ ρ ls σ)
     (ht : ∃ T, E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T)
-    (hinf : inferOnlyM kE ka ℓ fuel vctx e ρ st = some (vt, st')) :
+    (hinf : inferOnlyM kE ka ℓ fuel vctx e ρ st = .ok (vt, st')) :
     StoreInv E ℓ st' ∧
       ∃ T : Expr ζ ℓ n, Val.Rep E Γ vt T ∧ E[Γ] ⊢ (e'.instL fun j => ⟦ls j⟧).subst σ : T :=
   ⟨(fuelSound_ind hE hkE hka fuel).inferOnly_inv hst hinf,
@@ -8893,7 +9218,7 @@ theorem quoteM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fue
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
     (hΓ : E[Γ] ⊢ ok) (hctx : VCtxRep E Γ vctx)
     (hv : Val.Rep E Γ v e) (ht : ∃ T, E[Γ] ⊢ e : T)
-    (hq : quoteM kE ka ℓ fuel vctx v st = some (ke, st')) :
+    (hq : quoteM kE ka ℓ fuel vctx v st = .ok (ke, st')) :
     StoreInv E ℓ st' ∧
       ∃ r : Expr ζ ℓ n,
         KExpr.Denotes E ℓ n ke r ∧
@@ -8908,7 +9233,7 @@ theorem inferM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fue
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
     (hΓ : E[Γ] ⊢ ok) (hctx : VCtxRep E Γ vctx)
     (hρ : EnvRep E Γ ρ ls σ) (hσ : EnvTyped E Γ σ)
-    (hinf : inferM kE ka ℓ fuel vctx e ρ st = some (vt, st'))
+    (hinf : inferM kE ka ℓ fuel vctx e ρ st = .ok (vt, st'))
     (hℓ : ℓ₀ = ℓ)
     (hls : ∀ j : Fin ℓ₀, (⟦ls j⟧ : Level ℓ) = Level.param (j.cast hℓ))
     (hsurj : ∃ τ : Ren n k, ∀ j : Var n, σ (τ j) = .var j) :
@@ -8925,31 +9250,31 @@ theorem inferM_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fue
 theorem evalM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     {e : KExpr} {ρ : VEnv} {v : Val} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
-    (h : evalM kE ka ℓ fuel e ρ st = some (v, st')) : StoreInv E ℓ st' :=
+    (h : evalM kE ka ℓ fuel e ρ st = .ok (v, st')) : StoreInv E ℓ st' :=
   (fuelSound_ind hE hkE hka fuel).eval_inv hst h
 
 theorem applyM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     {vf va vr : Val} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
-    (h : applyM kE ka ℓ fuel vf va st = some (vr, st')) : StoreInv E ℓ st' :=
+    (h : applyM kE ka ℓ fuel vf va st = .ok (vr, st')) : StoreInv E ℓ st' :=
   (fuelSound_ind hE hkE hka fuel).apply_inv hst h
 
 theorem whnfM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat} {unfoldDelta : Bool}
     {vctx : VCtx} {v w : Val} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
-    (h : whnfM kE ka ℓ fuel unfoldDelta vctx v st = some (w, st')) : StoreInv E ℓ st' :=
+    (h : whnfM kE ka ℓ fuel unfoldDelta vctx v st = .ok (w, st')) : StoreInv E ℓ st' :=
   (fuelSound_ind hE hkE hka fuel).whnf_inv hst h
 
 theorem inferValM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     {vctx : VCtx} {v vt : Val} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
-    (h : inferValM kE ka ℓ fuel vctx v st = some (vt, st')) : StoreInv E ℓ st' :=
+    (h : inferValM kE ka ℓ fuel vctx v st = .ok (vt, st')) : StoreInv E ℓ st' :=
   (fuelSound_ind hE hkE hka fuel).inferVal_inv hst h
 
 theorem inferOnlyM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     {vctx : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
-    (h : inferOnlyM kE ka ℓ fuel vctx e ρ st = some (vt, st')) : StoreInv E ℓ st' :=
+    (h : inferOnlyM kE ka ℓ fuel vctx e ρ st = .ok (vt, st')) : StoreInv E ℓ st' :=
   (fuelSound_ind hE hkE hka fuel).inferOnly_inv hst h
 
 theorem convM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
@@ -8961,16 +9286,22 @@ theorem convM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel :
 theorem quoteM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     {vctx : VCtx} {v : Val} {ke : KExpr} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
-    (h : quoteM kE ka ℓ fuel vctx v st = some (ke, st')) : StoreInv E ℓ st' :=
+    (h : quoteM kE ka ℓ fuel vctx v st = .ok (ke, st')) : StoreInv E ℓ st' :=
   (fuelSound_ind hE hkE hka fuel).quote_inv hst h
 
 theorem inferM_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel : Nat}
     {vctx : VCtx} {e : KExpr} {ρ : VEnv} {vt : Val} {st st' : Store}
     (hE : EnvWF E) (hkE : KEnv.Denotes kE E) (hka : ka.Valid E) (hst : StoreInv E ℓ st)
-    (h : inferM kE ka ℓ fuel vctx e ρ st = some (vt, st')) : StoreInv E ℓ st' :=
+    (h : inferM kE ka ℓ fuel vctx e ρ st = .ok (vt, st')) : StoreInv E ℓ st' :=
   (fuelSound_ind hE hkE hka fuel).infer_inv hst h
 
 /-! #### Pure entry-point soundness theorems (starting from `Store.empty`) -/
+
+private theorem except_toOption_eq_some {ε α : Type} {e : Except ε α} {a : α}
+    (h : e.toOption = some a) : e = .ok a := by
+  cases e with
+  | error _ => cases h
+  | «ok» x => cases h; rfl
 
 /-- Soundness of value evaluation (`eval`). -/
 theorem eval_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n ℓ₀ k : Nat}
@@ -8986,7 +9317,7 @@ theorem eval_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel 
   unfold eval at hev
   rw [Option.map_eq_some_iff] at hev
   obtain ⟨⟨v', st'⟩, hev', rfl⟩ := hev
-  exact (evalM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ he hρ hev').2
+  exact (evalM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ he hρ (except_toOption_eq_some hev')).2
 
 /-- Soundness of value application (`apply`). -/
 theorem apply_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n : Nat}
@@ -9000,7 +9331,7 @@ theorem apply_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel
   unfold apply at happ
   rw [Option.map_eq_some_iff] at happ
   obtain ⟨⟨vr', st'⟩, happ', rfl⟩ := happ
-  exact (applyM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hf ha happ').2
+  exact (applyM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hf ha (except_toOption_eq_some happ')).2
 
 /-- Soundness of weak-head normalization (`whnf`). -/
 theorem whnf_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n : Nat} {unfoldDelta : Bool}
@@ -9014,7 +9345,7 @@ theorem whnf_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel 
   unfold whnf at hw
   rw [Option.map_eq_some_iff] at hw
   obtain ⟨⟨w', st'⟩, hw', rfl⟩ := hw
-  exact (whnfM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hctx hv ht hw').2
+  exact (whnfM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hctx hv ht (except_toOption_eq_some hw')).2
 
 /-- Soundness of value type inference (`inferVal`). -/
 theorem inferVal_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n : Nat}
@@ -9027,7 +9358,7 @@ theorem inferVal_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ f
   unfold inferVal at hinf
   rw [Option.map_eq_some_iff] at hinf
   obtain ⟨⟨vt', st'⟩, hinf', rfl⟩ := hinf
-  exact (inferValM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hctx hv ht hinf').2
+  exact (inferValM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hctx hv ht (except_toOption_eq_some hinf')).2
 
 /-- Soundness of unchecked type inference on well-typed expressions (`inferOnly`). -/
 theorem inferOnly_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n ℓ₀ k : Nat}
@@ -9042,7 +9373,7 @@ theorem inferOnly_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ 
   unfold inferOnly at hinf
   rw [Option.map_eq_some_iff] at hinf
   obtain ⟨⟨vt', st'⟩, hinf', rfl⟩ := hinf
-  exact (inferOnlyM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hctx he hρ ht hinf').2
+  exact (inferOnlyM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hctx he hρ ht (except_toOption_eq_some hinf')).2
 
 /-- Soundness of strong definitional equality on values (`conv`). -/
 theorem conv_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n : Nat}
@@ -9081,7 +9412,7 @@ theorem quote_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel
   unfold quote at hq
   rw [Option.map_eq_some_iff] at hq
   obtain ⟨⟨ke', st'⟩, hq', rfl⟩ := hq
-  exact (quoteM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hctx hv ht hq').2
+  exact (quoteM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hctx hv ht (except_toOption_eq_some hq')).2
 
 /-- Soundness of full type inference (`infer`) under `EnvTyped`. -/
 theorem infer_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel n ℓ₀ k : Nat}
@@ -9100,6 +9431,6 @@ theorem infer_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {ℓ fuel
   unfold infer at hinf
   rw [Option.map_eq_some_iff] at hinf
   obtain ⟨⟨vt', st'⟩, hinf', rfl⟩ := hinf
-  exact (inferM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hctx hρ hσ hinf' hℓ hls hsurj).2
+  exact (inferM_sound hE hkE hka (StoreInv.empty E ℓ) hΓ hctx hρ hσ (except_toOption_eq_some hinf') hℓ hls hsurj).2
 
 end Metalean.Checker.Value

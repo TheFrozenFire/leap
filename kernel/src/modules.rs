@@ -12,6 +12,7 @@ pub mod error;
 mod error_ast;
 mod expr_ast;
 mod flat;
+mod hint_index;
 mod inductive;
 pub mod ingest;
 pub mod json;
