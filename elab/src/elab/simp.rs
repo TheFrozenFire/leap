@@ -311,6 +311,8 @@ pub struct SimpCtx {
     pub unfold: FxHashSet<Name>,
     /// `let` variables to unfold (`addLetDeclToUnfold`).
     pub unfold_fvars: FxHashSet<u32>,
+    /// The same variables by Lean free-variable identity; a copied local declaration has another engine ID.
+    pub(crate) unfold_fvar_roots: FxHashMap<u32, u32>,
     /// The local let arguments, in the caller's `zetaDeltaSet` order, and those used to build its simp context.
     pub(crate) zeta_delta_args: Vec<u32>,
     pub(crate) init_used_zeta_delta: FxHashSet<u32>,
@@ -420,6 +422,11 @@ impl SimpCtx {
         std::rc::Rc::make_mut(&mut self.lean_simprocs).push(sp);
     }
 
+    pub(crate) fn add_unfold_fvar(&mut self, id: u32, root: u32) {
+        self.unfold_fvars.insert(id);
+        self.unfold_fvar_roots.insert(root, id);
+    }
+
     pub fn new(sets: Vec<Name>, cfg: SimpCfg) -> SimpCtx {
         SimpCtx {
             sets,
@@ -429,6 +436,7 @@ impl SimpCtx {
             lemma_names: FxHashSet::default(),
             unfold: FxHashSet::default(),
             unfold_fvars: FxHashSet::default(),
+            unfold_fvar_roots: FxHashMap::default(),
             zeta_delta_args: Vec::new(),
             init_used_zeta_delta: FxHashSet::default(),
             caller_zeta: None,
@@ -3357,17 +3365,22 @@ impl<C: Core> Elab<C> {
     /// Lean's `reduceFVar`: the value of the let variable `x` (`e`) under `zetaDelta`, when it is one to unfold, or
     /// when it is an implementation detail; one unfolded because it was given is recorded as used.
     fn reduce_fvar(&mut self, ctx: &mut SimpCtx, e: Expr, x: u32) -> Expr {
-        let given = ctx.unfold_fvars.contains(&x);
-        let d = self.m.fdecl(x);
-        if !(ctx.cfg.zeta_delta || given || d.is_implementation_detail()) {
+        let lctx = self.m.lctx();
+        let local = if self.m.st_ref().fvar_alias.is_empty() { x } else { self.m.local_fvar(lctx, x).unwrap_or(x) };
+        let root = self.m.st_ref().fvar_root(local);
+        let given = ctx.unfold_fvar_roots.get(&root).copied();
+        let d = self.m.fdecl(local);
+        if !(ctx.cfg.zeta_delta || given.is_some() || d.is_implementation_detail()) {
             return e;
         }
         // `getValue?`: not the value of a nondependent `let` (`have`).
         let v = d.val.filter(|_| !d.nondep);
-        if !ctx.cfg.zeta_delta && given {
-            self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(x));
+        if !ctx.cfg.zeta_delta {
+            if let Some(id) = given {
+                self.record_simp_theorem(ctx, super::simp_stats::Origin::Fvar(id));
+            }
         }
-        v.unwrap_or(e)
+        v.map(|v| self.m.fvars_in_context(lctx, v)).unwrap_or(e)
     }
 
     /// The run's theorem traces (rewrite, unify, discharge), read once.
