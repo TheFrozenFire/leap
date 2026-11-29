@@ -66,9 +66,20 @@ if [[ "$mode" == "run3" ]]; then
   )
 elif [[ "$mode" == "slice" ]]; then
   start_from=(
+    --start-from=leap_kernel::parse::Input::new
+    --start-from=leap_kernel::parse::Input::str_name
+    --start-from=leap_kernel::parse::Input::num_name
+    --start-from=leap_kernel::parse::Input::level
+    --start-from=leap_kernel::parse::Input::node
     --start-from=leap_kernel::parse::Input::declare
     --start-from=leap_kernel::parse::Input::flush
+    --start-from=leap_kernel::parse::Input::checkpoint
+    --start-from=leap_kernel::parse::Input::commit_checkpoint
+    --start-from=leap_kernel::parse::Input::rollback
     --start-from=leap_kernel::parse::Input::owns_checkpoint
+    --start-from=leap_kernel::parse::Input::whnf_under
+    --start-from=leap_kernel::parse::Input::infer_under
+    --start-from=leap_kernel::parse::Input::is_def_eq_under
   )
   opaque=(
     leap_kernel::parse::checkers
@@ -81,7 +92,6 @@ elif [[ "$mode" == "slice" ]]; then
     leap_kernel::inductive::add_typed
     leap_kernel::quotient::declare
     leap_kernel::declaration::_::mutual_definition_block
-    leap_kernel::declaration::identical::_::identical_redeclaration
   )
 else
   echo "translate.sh: unknown mode '$mode'" >&2

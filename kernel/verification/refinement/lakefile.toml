@@ -1,0 +1,30 @@
+name = "leap_refinement"
+version = "0.1.0"
+defaultTargets = ["Kernel", "LeapRefinement"]
+packagesDir = "../metalean/.lake/packages"
+
+[leanOptions]
+autoImplicit = false
+weak.linter.mathlibStandardSet = true
+weak.linter.style.header = false
+weak.linter.flexible = false
+weak.linter.style.longLine = false
+weak.linter.style.multiGoal = false
+weak.linter.style.emptyLine = false
+
+[[require]]
+name = "metalean"
+path = "../metalean"
+
+[[require]]
+name = "aeneas"
+path = ".lake/aeneas"
+
+[[lean_lib]]
+name = "Kernel"
+srcDir = "generated"
+leanOptions = { autoImplicit = true, weak.linter.mathlibStandardSet = false }
+
+[[lean_lib]]
+name = "LeapRefinement"
+srcDir = "src"
