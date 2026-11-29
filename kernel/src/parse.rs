@@ -248,6 +248,15 @@ pub struct Input {
     /// The value store of the term-level checks of one inductive or
     /// quotient declaration.
     pub(crate) checks: Store,
+    /// The spelling context of what is declared now (`synthetic`), and what it was resolved from: the number of
+    /// spelling installations, the current module and the module view's resolution generation.
+    context: std::sync::Arc<crate::synthetic::Context>,
+    context_source: (u64, Option<u32>, u64),
+    /// Whether the next context needs a new generation even if it resolves every spelling alike: a mask, an
+    /// ownership change or a rollback changed what an unchanged resolution names.
+    context_reset: bool,
+    /// The last context generation given.
+    generations: u64,
     dependencies: Vec<bool>,
     dep_todo: Vec<Expr>,
     /// Memoized universe-parameter bitmasks for `check_universe_scope`.
@@ -333,6 +342,10 @@ impl Input {
             large_checking_release: false,
             stores: Vec::new(),
             checks: Store::default(),
+            context: std::sync::Arc::new(crate::synthetic::Context::new(0, FxHashMap::default())),
+            context_source: (0, None, 0),
+            context_reset: true,
+            generations: 0,
             dependencies: Vec::new(),
             dep_todo: Vec::new(),
             level_param_ids: FxHashMap::default(),
@@ -1244,13 +1257,10 @@ impl Input {
             self.dep_graph.name_to_job[name_idx] = job_idx;
         }
         let d = std::sync::Arc::new(d);
-        self.jobs.push(Job {
-            decl: std::sync::Arc::clone(&d),
-            value,
-            theorem,
-            limits: crate::limits::Limits::declaring(),
-        });
-        self.env.insert_arc(d)?;
+        // The reference checks a safe declaration before adding it, so its check resolves spellings without it.
+        let context = self.context();
+        self.env.insert_arc(std::sync::Arc::clone(&d))?;
+        self.jobs.push(Job { decl: d, value, theorem, limits: crate::limits::Limits::declaring(), context });
         if !self.defer_submit && self.jobs.len() >= BATCH {
             self.submit(STORE_BYTES)?;
         }
@@ -1392,18 +1402,13 @@ impl Input {
                     }
                 }
                 Node::Const(_, us) => {
-                    for &l in us.as_slice() {
-                        let lm = self.level_masks[l as usize];
-                        if lm & (1u64 << 63) != 0 {
-                            overflow = true;
-                            break;
-                        }
-                        if lm & !decl_mask != 0 {
-                            ok = false;
-                            break;
-                        }
+                    let (levels_ok, levels_overflow) = check_level_masks(us.as_slice(), &self.level_masks, decl_mask);
+                    if levels_overflow {
+                        overflow = true;
+                        break;
                     }
-                    if !ok || overflow {
+                    if !levels_ok {
+                        ok = false;
                         break;
                     }
                 }
@@ -1627,39 +1632,7 @@ impl Input {
         let mut todo = std::mem::take(&mut self.dep_todo);
         todo.clear();
         todo.push(e);
-        let result = (|| -> Result<()> {
-            while let Some(e) = todo.pop() {
-                let transactional = self.transaction.is_some();
-                let mut visit = |e: Expr| {
-                    if !std::mem::replace(&mut self.dependencies[e as usize], true) {
-                        if transactional { self.dependency_undo.push(e as usize); }
-                        todo.push(e);
-                    }
-                };
-                match self.t.nodes[e as usize] {
-                    Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
-                        visit(a);
-                        visit(b);
-                    }
-                    Node::Let(a, b, c) => {
-                        visit(a);
-                        visit(b);
-                        visit(c);
-                    }
-                    Node::Proj(n, _, a) => {
-                        visit(a);
-                        self.get_dependency(n)?;
-                    }
-                    Node::Const(n, _) => {
-                        self.get_dependency(n)?;
-                    }
-                    Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                    Node::Str(_) => self.string_literal_support()?,
-                    _ => {}
-                }
-            }
-            Ok(())
-        })();
+        let result = self.check_dependencies_loop(&mut todo);
         self.dep_todo = todo;
         result
     }
@@ -1685,112 +1658,160 @@ impl Input {
         let mut todo = std::mem::take(&mut self.dep_todo);
         todo.clear();
         todo.push(root);
-        let result = (|| -> Result<()> {
-            while let Some(e) = todo.pop() {
-                let idx = e as usize;
-                let prev = self.dep_graph.owner[idx];
-                if !is_job {
-                    if prev != u32::MAX {
-                        continue;
+        let result = self.check_dependencies_for_loop(&mut todo, owner_id, is_job);
+        self.dep_todo = todo;
+        result
+    }
+    /// `check_dependencies` on its worklist `todo`.
+    fn check_dependencies_loop(&mut self, todo: &mut Vec<Expr>) -> Result<()> {
+        while let Some(e) = todo.pop() {
+            let transactional = self.transaction.is_some();
+            match self.t.nodes[e as usize] {
+                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+                    if !std::mem::replace(&mut self.dependencies[a as usize], true) {
+                        if transactional { self.dependency_undo.push(a as usize); }
+                        todo.push(a);
                     }
-                    match self.t.nodes[idx] {
-                        Node::Const(n, _) => {
-                            self.get_dependency(n)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        Node::Proj(n, _, a) => {
-                            self.get_dependency(n)?;
-                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                            todo.push(a);
-                        }
-                        Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                            todo.push(a);
-                            todo.push(b);
-                        }
-                        Node::Let(a, b, c) => {
-                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                            todo.push(a);
-                            todo.push(b);
-                            todo.push(c);
-                        }
-                        Node::Nat(_) => {
-                            self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        Node::Str(_) => {
-                            self.string_literal_support()?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        _ => {}
+                    if !std::mem::replace(&mut self.dependencies[b as usize], true) {
+                        if transactional { self.dependency_undo.push(b as usize); }
+                        todo.push(b);
                     }
-                    continue;
                 }
-                if prev == owner_id {
+                Node::Let(a, b, c) => {
+                    if !std::mem::replace(&mut self.dependencies[a as usize], true) {
+                        if transactional { self.dependency_undo.push(a as usize); }
+                        todo.push(a);
+                    }
+                    if !std::mem::replace(&mut self.dependencies[b as usize], true) {
+                        if transactional { self.dependency_undo.push(b as usize); }
+                        todo.push(b);
+                    }
+                    if !std::mem::replace(&mut self.dependencies[c as usize], true) {
+                        if transactional { self.dependency_undo.push(c as usize); }
+                        todo.push(c);
+                    }
+                }
+                Node::Proj(n, _, a) => {
+                    if !std::mem::replace(&mut self.dependencies[a as usize], true) {
+                        if transactional { self.dependency_undo.push(a as usize); }
+                        todo.push(a);
+                    }
+                    self.get_dependency(n)?;
+                }
+                Node::Const(n, _) => {
+                    self.get_dependency(n)?;
+                }
+                Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                Node::Str(_) => self.string_literal_support()?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    /// `check_dependencies_for` on its worklist `todo`.
+    fn check_dependencies_for_loop(&mut self, todo: &mut Vec<Expr>, owner_id: u32, is_job: bool) -> Result<()> {
+        while let Some(e) = todo.pop() {
+            let idx = e as usize;
+            let prev = self.dep_graph.owner[idx];
+            if !is_job {
+                if prev != u32::MAX {
                     continue;
                 }
                 match self.t.nodes[idx] {
                     Node::Const(n, _) => {
-                        if prev == u32::MAX {
-                            self.get_dependency(n)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
-                            self.dep_graph.record_edge(dep, owner_id);
-                        }
+                        self.get_dependency(n)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
                     }
                     Node::Proj(n, _, a) => {
-                        if prev < CHECKED_UNOWNED {
-                            self.dep_graph.record_edge(prev, owner_id);
-                            continue;
-                        }
-                        if prev == u32::MAX {
-                            self.get_dependency(n)?;
-                        }
-                        self.dep_graph.owner[idx] = owner_id;
-                        if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
-                            self.dep_graph.record_edge(dep, owner_id);
-                        }
+                        self.get_dependency(n)?;
+                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                         todo.push(a);
                     }
                     Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                        if prev < CHECKED_UNOWNED {
-                            self.dep_graph.record_edge(prev, owner_id);
-                            continue;
-                        }
-                        self.dep_graph.owner[idx] = owner_id;
+                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                         todo.push(a);
                         todo.push(b);
                     }
                     Node::Let(a, b, c) => {
-                        if prev < CHECKED_UNOWNED {
-                            self.dep_graph.record_edge(prev, owner_id);
-                            continue;
-                        }
-                        self.dep_graph.owner[idx] = owner_id;
+                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                         todo.push(a);
                         todo.push(b);
                         todo.push(c);
                     }
                     Node::Nat(_) => {
-                        if prev == u32::MAX {
-                            self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
+                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
                     }
                     Node::Str(_) => {
-                        if prev == u32::MAX {
-                            self.string_literal_support()?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
+                        self.string_literal_support()?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
                     }
                     _ => {}
                 }
+                continue;
             }
-            Ok(())
-        })();
-        self.dep_todo = todo;
-        result
+            if prev == owner_id {
+                continue;
+            }
+            match self.t.nodes[idx] {
+                Node::Const(n, _) => {
+                    if prev == u32::MAX {
+                        self.get_dependency(n)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                    }
+                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
+                        self.dep_graph.record_edge(dep, owner_id);
+                    }
+                }
+                Node::Proj(n, _, a) => {
+                    if prev < CHECKED_UNOWNED {
+                        self.dep_graph.record_edge(prev, owner_id);
+                        continue;
+                    }
+                    if prev == u32::MAX {
+                        self.get_dependency(n)?;
+                    }
+                    self.dep_graph.owner[idx] = owner_id;
+                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
+                        self.dep_graph.record_edge(dep, owner_id);
+                    }
+                    todo.push(a);
+                }
+                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                    if prev < CHECKED_UNOWNED {
+                        self.dep_graph.record_edge(prev, owner_id);
+                        continue;
+                    }
+                    self.dep_graph.owner[idx] = owner_id;
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Node::Let(a, b, c) => {
+                    if prev < CHECKED_UNOWNED {
+                        self.dep_graph.record_edge(prev, owner_id);
+                        continue;
+                    }
+                    self.dep_graph.owner[idx] = owner_id;
+                    todo.push(a);
+                    todo.push(b);
+                    todo.push(c);
+                }
+                Node::Nat(_) => {
+                    if prev == u32::MAX {
+                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                    }
+                }
+                Node::Str(_) => {
+                    if prev == u32::MAX {
+                        self.string_literal_support()?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
     fn mark_dependency(&mut self, e: Expr) -> bool {
         let old = std::mem::replace(&mut self.dependencies[e as usize], true);
@@ -1805,12 +1826,11 @@ impl Input {
     }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
-            let n = self
-                .env
-                .name_map
-                .get(*name)
-                .ok_or_else(|| format!("missing literal support: {name}"))?;
-            self.get_dependency(*n)?;
+            if self.spelling(name).is_none() {
+                let &n = self.env.name_map.get(*name).ok_or_else(|| format!("missing literal support: {name}"))?;
+                self.get_dependency(n)?;
+                return Err(self.env.unknown_constant(n));
+            }
         }
         Ok(())
     }
@@ -1822,7 +1842,8 @@ impl Input {
             return Ok(());
         }
         self.literal_dependencies(&STRING_LITERAL_NAMES)?;
-        if !crate::nbe::canonical_string_package(&self.t, &self.env) {
+        let known = crate::nbe::Known::resolved(|text| self.spelling(text));
+        if !crate::nbe::canonical_string_package(&self.t, &self.env, known) {
             return Err("string literal requires the canonical String package".into());
         }
         self.string_package = true;
@@ -1970,7 +1991,7 @@ impl Input {
         let graph = std::mem::take(&mut self.dep_graph);
         let reordered = jobs.len() >= REORDER_MIN_JOBS;
         let order = std::sync::Arc::new(if reordered {
-            if graph.in_deg.len() == jobs.len() {
+            let mut order = if graph.in_deg.len() == jobs.len() {
                 drop(graph.owner);
                 drop(graph.name_to_job);
                 drop(graph.stamp);
@@ -1978,7 +1999,11 @@ impl Input {
             } else {
                 drop(graph);
                 reorder_jobs(&jobs, &self.t, self.env.names.len())
-            }
+            };
+            // Jobs of one context generation run together, as a store serves one generation. Generations grow in
+            // submission order, so the order stays topological.
+            order.sort_by_key(|&i| jobs[i].context.generation);
+            order
         } else {
             drop(graph);
             (0..jobs.len()).collect()
@@ -2064,6 +2089,23 @@ struct PendingBatch {
     store_budget: usize,
 }
 
+/// Whether the universe levels `us` use only the parameters in `decl_mask`, and whether one of their masks overflowed
+/// (then the first is `true`): the outcome of the first level that decides.
+fn check_level_masks(us: &[Level], level_masks: &[u64], decl_mask: u64) -> (bool, bool) {
+    let mut i = 0;
+    while i < us.len() {
+        let lm = level_masks[us[i] as usize];
+        if lm & (1u64 << 63) != 0 {
+            return (true, true);
+        }
+        if lm & !decl_mask != 0 {
+            return (false, false);
+        }
+        i += 1;
+    }
+    (true, false)
+}
+
 /// Schedule `jobs` in LIFO topological dependency order so each declaration
 /// immediately follows the definitions and shared subterms it depends on.
 /// Every edge goes from an earlier job index `j < i` to `i`, so the graph is
@@ -2096,10 +2138,7 @@ fn reorder_jobs(jobs: &[Job], t: &Terms, name_count: usize) -> Vec<usize> {
             if prev == iu {
                 continue;
             }
-            let node = match contiguous.get(idx) {
-                Some(n) => n,
-                None => &t.nodes[idx],
-            };
+            let node = if idx < contiguous.len() { &contiguous[idx] } else { &t.nodes[idx] };
             match node {
                 Node::Const(name, _) => {
                     owner[idx] = iu;
@@ -2245,6 +2284,8 @@ struct Job {
     theorem: bool,
     /// The limits of the check that declared it, which apply on the thread that checks it.
     limits: crate::limits::Limits,
+    /// The spelling context of its check: the declarations installed before it, as the module view routed them.
+    context: std::sync::Arc<crate::synthetic::Context>,
 }
 /// The outcome a worker handle `received` (`None` when the worker died): its failure, by original job index, the store
 /// to keep, whether it took a large release, whether it stands for a panic or a dead worker, and the schedule
@@ -2540,13 +2581,19 @@ fn recheck_run(mut state: RecheckState<'_>, progress: &mut Progress) -> (Option<
 }
 
 fn check_job(
-    mut t: Terms,
+    t: Terms,
     env: &Environment,
     store: Store,
     job: &Job,
 ) -> (Terms, Store, Result<()>) {
     #[cfg(test)]
     tests::panic_probe(env, job);
+    // A store's values may depend on how spellings resolve, so it serves the jobs of one context generation.
+    let store = store.for_context(job.context.generation);
+    crate::synthetic::with_context(&job.context, || check_validated(t, env, store, job))
+}
+
+fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
     if let Err(e) = crate::builtins::validate(&mut t, env, &job.decl) {
         return (t, store, Err(e));
     }
@@ -2559,6 +2606,146 @@ mod tests {
 
     fn input_with(threads: usize) -> Input {
         Input::new(NonZeroUsize::new(threads).unwrap())
+    }
+
+    /// The axiom `name : ty`.
+    fn axiom_named(input: &mut Input, name: &str, ty: Expr) -> Name {
+        use crate::declaration::{Declaration, Signature};
+        let n = input.env.name(name);
+        input.declare(Declaration::Axiom { signature: Signature { name: n, params: vec![], ty }, unsafe_: false }).unwrap();
+        n
+    }
+
+    /// `job` with value `value`.
+    fn variant(job: &Job, value: Option<Expr>) -> Job {
+        Job { decl: std::sync::Arc::clone(&job.decl), value, theorem: job.theorem, limits: job.limits, context: std::sync::Arc::clone(&job.context) }
+    }
+
+    /// The queued job of declaration `name`.
+    fn queued(input: &Input, name: Name) -> &Job {
+        input.jobs.iter().find(|j| j.decl.name == name).unwrap()
+    }
+
+    /// A job resolves spellings among the declarations installed before its own: a fresh `axiom eagerReduce : Prop`
+    /// does not resolve its own name, the next declaration's job does, in a later context generation.
+    #[test]
+    fn a_job_resolves_spellings_without_its_own_declaration() {
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let eager = axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
+        let after = axiom_named(&mut input, "after", prop);
+        let (own, next) = (&queued(&input, eager).context, &queued(&input, after).context);
+        assert_eq!(own.get(crate::nbe::EAGER_REDUCE_NAME), None);
+        assert_eq!(next.get(crate::nbe::EAGER_REDUCE_NAME), Some(eager));
+        assert!(next.generation > own.generation);
+        input.flush().unwrap();
+    }
+
+    /// The pinned `v4.35.0` arithmetic package, after the axiom `A : Type` and the definition `d : Type := A`.
+    fn arithmetic_after_definition() -> (Input, Name, Name) {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let a = axiom_named(&mut input, "A", ty);
+        let at = input.t.constant(a, &[]);
+        let d = input.env.name("d");
+        input.declare(Declaration::Definition { signature: Signature { name: d, params: vec![], ty }, value: at, hints: Hints::Abbrev, safety: Safety::Safe }).unwrap();
+        (input, a, d)
+    }
+
+    /// A job queued before a builtin was declared does not see it, though its batch has it: checking the literal
+    /// `5` as its value, `Nat` is an unknown constant. A job queued after it gets past the literal.
+    #[test]
+    fn a_job_queued_before_a_builtin_does_not_see_it() {
+        let (mut input, a, d) = arithmetic_after_definition();
+        let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
+        let early = variant(queued(&input, d), Some(five));
+        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        let at = input.t.constant(a, &[]);
+        let later = axiom_named(&mut input, "later", at);
+        let late = variant(&early, Some(five));
+        let late = Job { context: std::sync::Arc::clone(&queued(&input, later).context), ..late };
+        input.flush().unwrap();
+        input.t.freeze();
+        let env = input.env.snapshot_for_checking();
+        let nat = env.name_map["Nat"];
+        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &early);
+        assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(nat).to_string()));
+        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &late);
+        assert!(!r.unwrap_err().to_string().contains("unknown constant"));
+    }
+
+    /// A store warmed by a job queued before `Nat` serves a job queued after it, which types a numeral at `Nat`, only
+    /// fresh, and that job is accepted.
+    #[test]
+    fn a_store_from_before_a_builtin_serves_a_job_after_it_fresh() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let (mut input, _, d) = arithmetic_after_definition();
+        let early = variant(queued(&input, d), queued(&input, d).value);
+        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        let nat = input.env.name_map["Nat"];
+        let natt = input.t.constant(nat, &[]);
+        let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
+        let n = input.env.name("five");
+        input.declare(Declaration::Definition { signature: Signature { name: n, params: vec![], ty: natt }, value: five, hints: Hints::Abbrev, safety: Safety::Safe }).unwrap();
+        let late = variant(queued(&input, n), Some(five));
+        assert_eq!(early.context.get("Nat"), None);
+        assert_eq!(late.context.get("Nat"), Some(nat));
+        input.flush().unwrap();
+        input.t.freeze();
+        let env = input.env.snapshot_for_checking();
+        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), &early);
+        r.unwrap();
+        let (_, store, r) = check_job(input.t.fork(), &env, warm, &late);
+        r.unwrap();
+        assert_eq!(store.generation(), Some(late.context.generation));
+    }
+
+    /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store,
+    /// without the native authorisations a job of an earlier one recorded, which a job of the same generation keeps.
+    #[test]
+    fn a_store_serves_one_context_generation() {
+        use crate::declaration::{Declaration, Signature};
+        let (mut input, a, _) = arithmetic_after_definition();
+        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        let names = |s: &str| input.env.name_map[s];
+        let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
+        let one = input.t.succ(0);
+        let natt = input.t.constant(nat, &[]);
+        let [big, half, two] = [num_bigint::BigUint::from(1u32) << 70usize, num_bigint::BigUint::from(1u32) << 69usize, 2u32.into()]
+            .map(|k| input.t.node(Node::Nat(std::sync::Arc::new(k))));
+        let divf = input.t.constant(div, &[]);
+        let quotient = input.t.apps(divf, &[big, two]);
+        let eqf = input.t.constant(eq, &[one]);
+        let ty = input.t.apps(eqf, &[natt, quotient, half]);
+        let reflf = input.t.constant(refl, &[one]);
+        let value = input.t.apps(reflf, &[natt, half]);
+        let x = input.env.name("x");
+        input.declare(Declaration::Theorem { signature: Signature { name: x, params: vec![], ty }, value }).unwrap();
+        let at = input.t.constant(a, &[]);
+        let same = axiom_named(&mut input, "same", at);
+        let prop = input.t.node(Node::Sort(0));
+        axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
+        let other = axiom_named(&mut input, "other", at);
+        input.t.freeze();
+        let env = input.env.snapshot_for_checking();
+        let (job, same, other) = (queued(&input, x), queued(&input, same), queued(&input, other));
+        assert_eq!(same.context.generation, job.context.generation);
+        assert!(other.context.generation > job.context.generation);
+        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), job);
+        r.unwrap();
+        assert_eq!(warm.authorizations(), 1);
+        let (_, kept, r) = check_job(input.t.fork(), &env, warm, same);
+        r.unwrap();
+        assert_eq!(kept.authorizations(), 1);
+        let (_, fresh, r) = check_job(input.t.fork(), &env, kept, other);
+        r.unwrap();
+        assert_eq!(fresh.authorizations(), 0);
+        assert_eq!(fresh.generation(), Some(other.context.generation));
+        input.flush().unwrap();
     }
 
     /// An export's `max u 0` and `imax u 0` stay as written, equivalent to `u` and `0` but not merged with them.

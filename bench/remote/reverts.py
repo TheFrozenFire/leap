@@ -4,7 +4,8 @@
 in the last WINDOW_DAYS, where main has changed it since, undoes the commits that changed it since: a stale index or
 checkout pushed over newer work. A deleted file counts as the content "absent" (a file main added since). Prints each
 such path and the commits it reverts, and exits 1, unless a commit of CANDIDATE's own (not on MAIN) names every one of
-them in a `Reverts: COMMIT` trailer (an intended revert)."""
+them in a `Reverts: COMMIT` trailer (an intended revert): the main commit, or for a landing's merge one of the branch
+commits it brought in that changed the file."""
 import re, subprocess, sys
 
 WINDOW_DAYS = 14
@@ -18,6 +19,16 @@ def blob(rev, path):
     """The blob of path at rev, or None when rev has no such file."""
     out = git('ls-tree', '--full-tree', rev, '--', path).split()
     return out[2] if out else None
+
+
+def excused(commit, path, named):
+    """Whether a `Reverts:` trailer names commit (a first-parent commit of main) or one of the commits it brought in
+    (a landing's merge brings its branch's) that changed path."""
+    if any(commit.startswith(n) for n in named):
+        return True
+    parents = git('rev-list', '--parents', '-n1', commit).split()[1:]
+    brought = git('rev-list', f'{parents[0]}..{commit}', '--', path).split() if len(parents) > 1 else []
+    return any(b.startswith(n) for b in brought for n in named)
 
 
 def main():
@@ -43,7 +54,7 @@ def main():
         if earlier is None:
             continue
         reverted = history[:earlier + 1]
-        if all(any(c.startswith(n) for n in named) for c in reverted):
+        if all(excused(c, path, named) for c in reverted):
             continue
         found.append((path, reverted))
     if not found:

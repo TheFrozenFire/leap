@@ -238,6 +238,7 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     let mut input = Input::new(threads);
     input.t = terms;
     input.env = Environment {
+        synthetic_installs: 0,
         names,
         name_keys,
         name_map: Arc::new(name_map),
