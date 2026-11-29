@@ -121,8 +121,7 @@ private def stepTrustedCoverage (st : Checker.Value.RawState) (d : Export.Decl) 
         let pos := st.kE.size
         let st' := { st with
           kE := st.kE.push (KEntry.def c.levelParams.length kty kval (hintsToHeight hints))
-          table := st.table.insert c.name (.const pos c.levelParams.length)
-          defs := st.defs.insert c.name (c.levelParams, value) }
+          table := st.table.insert c.name (.const pos c.levelParams.length) }
         pure (updateDefAccelMeta st' c.name pos)
       | _ => throw (.reject .notSort)
   | _ => Checker.Value.stepRawDecl st d
