@@ -366,6 +366,12 @@ fn frozen_info_trees_keep_their_contexts_assignments() {
     check_project(&[("CompPoly", include_str!("fixtures/frozen_info_context.lean"))]);
 }
 
+/// A postponed term keeps its info hole for the tactics and variable uses recorded when it resumes.
+#[test]
+fn postponed_term_keeps_its_info_hole() {
+    check_project(&[("CompPoly", include_str!("fixtures/postponed_term_info_hole.lean"))]);
+}
+
 /// AutoTry runs with the metavariable context kept by a native unsolved-goals message.
 #[test]
 fn auto_try_message_goal() {
@@ -1493,6 +1499,13 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// The equation lemma of an alternative an earlier one overlaps keeps `simpH`'s local-context order of the overlap
+/// hypothesis: the equation `injection` splits off the first discriminant comes after the second discriminant's.
+#[test]
+fn overlap_hypotheses_in_context_order() {
+    check_project(&[("CompPoly", include_str!("fixtures/overlap_hypotheses_order.lean"))]);
+}
+
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {
@@ -2084,6 +2097,12 @@ fn let_rec_parameter_info() {
     check_project(&[("CompPoly", include_str!("fixtures/let_rec_parameter_info.lean"))]);
 }
 
+/// A delayed let value records the uses of its binders when it is elaborated after the body.
+#[test]
+fn let_delayed_binder_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/let_delayed_binder_info.lean"))]);
+}
+
 /// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only
 /// component included: its instances are found.
 #[test]
@@ -2329,6 +2348,13 @@ fn extra_mod_uses_of_dsimp_on_a_recursor_at_a_literal() {
     check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_dsimp_nat_rec.lean"))]);
 }
 
+/// A `public instance`'s named priority outside a `public section` is expanded under the declaration's own visibility
+/// (`mkDefView` under `isInferredPublic`), so the priority's macro is an exported use.
+#[test]
+fn extra_mod_uses_of_a_public_instance_priority() {
+    check_project(&[("CompPoly", include_str!("fixtures/extra_mod_uses_public_instance_priority.lean"))]);
+}
+
 /// A tactic elaborator over a quotation pattern records the `Init.Coe` use stock's expansion of its coercions does.
 #[test]
 fn extra_mod_uses_of_coercions_in_a_tactic() {
@@ -2483,4 +2509,9 @@ fn frontend_lakefiles_check_in_separate_environments() {
         assert!(output.status.success(), "{name}:\n{}\n{}", String::from_utf8_lossy(&output.stdout),
             String::from_utf8_lossy(&output.stderr));
     }
+}
+
+#[test]
+fn grind_set_config_records() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_set_config_records.lean"))]);
 }

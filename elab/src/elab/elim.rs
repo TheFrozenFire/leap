@@ -356,6 +356,6 @@ impl<C: Core> Elab<C> {
     }
 
     pub fn postpone_elab_pub(&mut self, stx: &Syntax, expected: Option<Expr>) -> R<Expr> {
-        self.postpone_elab(stx, expected)
+        self.with_term_info_context(super::info_tree::Elaborator::Anonymous, stx, expected, |me| me.postpone_elab(stx, expected))
     }
 }

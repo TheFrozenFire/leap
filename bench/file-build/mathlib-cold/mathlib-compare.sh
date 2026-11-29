@@ -8,7 +8,7 @@ repo=$PWD
 shared=$HOME/code/leap-scratch
 toolchain=leanprover--lean4---v4.35.0
 lean=${ELAN_HOME:-$HOME/.elan}/toolchains/$toolchain/bin/lean
-stock=$shared/term-elab
+here=$(cd "$(dirname "$0")" && pwd)
 sources=$shared/projects/CompPoly/.lake/packages
 pin=$(awk '$1 == "Mathlib" { print $2 }' "$build/inputs.txt")
 revision=$(awk '$1 == "Leap" { print $2 }' "$build/inputs.txt")
@@ -16,8 +16,6 @@ set=$(cat "$build/artifact-set.txt")
 test -s "$set/modules.txt"
 test "$(git -C "$sources/mathlib" rev-parse HEAD)" = "$pin"
 format=$(python3 -B bench/remote/export-format.py rev "$revision")
-cmp <(printf '%s\n' "${format%%/*}") "$stock/mathlib-modules/export-format"
-cmp <(printf '%s\n' "${format#*/}") "$stock/meta/export-format"
 python3 - "$sources" <<'PINS'
 import json
 from pathlib import Path
@@ -39,11 +37,14 @@ trap 'rm -rf -- "$work"' EXIT
 ref_path=$(cat "$shared/verif-elab/comppoly-env/lean-path.txt")
 LEAN_PATH="$ref_path" LEAN_NUM_THREADS=2 "$lean" --run "$repo/bench/file-build/ParseExport.lean" \
   "$work/stock-parser.jsonl" Mathlib > "$out/stock-parser.log" 2>&1
+reference=$work/reference
+python3 -B "$here/stock-reference.py" "$build" "$shared" "$work/stock-parser.jsonl" "$format" "$reference"
 LEAP_BUILD_CACHE="$work/cache" /usr/bin/time -f 'wall=%e user=%U sys=%S maxrss_kib=%M' -o "$out/time.txt" \
   "$repo/elab/target/release/leap-elab" compare-artifacts "$set" "$build/status.jsonl" \
-    "$stock/mathlib-modules" "$stock/meta" "$work/stock-parser.jsonl" "$work/comparison" \
+    "$reference/modules" "$reference/meta" "$reference/parser.jsonl" "$work/comparison" \
     > "$out/compare.log" 2>&1
 cp "$work/comparison/status.jsonl" "$out/status.jsonl"
+python3 -B "$repo/bench/leap-build/compare-messages.py" compare "$reference/messages.jsonl" "$build" "$out/messages.jsonl"
 python3 - "$build" "$out" <<'VERIFY'
 from collections import Counter
 import json
@@ -62,6 +63,10 @@ with (out / "status.jsonl").open() as f:
 keys = lambda rows: {(row["module"], row["artifact"]) for row in rows}
 assert len(compared) == len(built) == len(keys(built)) == len(keys(compared))
 assert keys(compared) == keys(built)
+with (out / "messages.jsonl").open() as f:
+    messages = list(map(json.loads, f))
+assert len(messages) == len(built)
+assert {row["module"] for row in messages} == {row["module"] for row in built}
 
 # The plan is in import order. Count each downstream module once per divergence.
 dependents = [0] * len(source)
@@ -85,10 +90,12 @@ for row in compared:
     counts["compatible"] += bool(row["compatible"])
 summary = dict(
     compared=len(compared), compatible=len(compared) - len(differences),
+    messagesCompatible=sum(row["messagesCompatible"] for row in messages),
     perPackage=per_package, differences=differences,
 )
 (out / "summary.json").write_text(json.dumps(summary, indent=2, ensure_ascii=False) + "\n")
 print(f"{summary['compatible']}/{summary['compared']} built artifacts compatible with stock")
+print(f"{summary['messagesCompatible']}/{summary['compared']} modules have matching messages")
 for row in differences:
     print(row["downstream"], row["module"], row["firstDifference"])
 VERIFY

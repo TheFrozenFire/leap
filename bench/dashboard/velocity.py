@@ -75,7 +75,8 @@ def landings():
 def gates():
     """Each day's (UTC) CI runs (bench/gate/gate.sh's records, ~/code/leap-scratch/remote/gates.jsonl): how many and how
     many passed, the median and 90th percentile of their wall times from slot to verdict, the median wait for a gate
-    slot, and the causes the CI covered (the newest run's)."""
+    slot, how many runs started warm (no shard's VM resumed; gate VMs stop after 45 idle minutes) and how many cold, and
+    the causes the CI covered (the newest run's)."""
     path = SCRATCH / 'remote/gates.jsonl'
     days = {}
     for line in path.read_text().splitlines() if path.is_file() else []:
@@ -87,6 +88,7 @@ def gates():
         out.append({'day': day, 'time': f'{day}T12:00:00+00:00', 'runs': len(runs), 'passed': sum(r['pass'] for r in runs),
                     'median': statistics.median(walls), 'p90': walls[min(len(walls) - 1, round(0.9 * (len(walls) - 1)))],
                     'wait': statistics.median(r['started'] - r['asked'] for r in runs),
+                    'warm': sum(r.get('cold') == 0 for r in runs), 'cold': sum(bool(r.get('cold')) for r in runs),
                     'covered': runs[-1]['covered'], 'causes': runs[-1]['causes']})
     return out
 
