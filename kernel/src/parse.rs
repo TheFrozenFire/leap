@@ -929,13 +929,15 @@ impl Input {
                 let a = self.name_index(&a)?;
                 self.t.level(Univ::Param(a))
             }
+            // As written: the generated terms compare with the supplied ones on positional level trees, and nested
+            // auxiliaries are keyed on the levels as written.
             LevelRecord::Max(a, b) => {
                 let (x, y) = (self.level_index(&a)?, self.level_index(&b)?);
-                self.t.max(x, y)
+                self.t.level(Univ::Max(x, y))
             }
             LevelRecord::IMax(a, b) => {
                 let (x, y) = (self.level_index(&a)?, self.level_index(&b)?);
-                self.t.imax(x, y)
+                self.t.level(Univ::IMax(x, y))
             }
         };
         self.levels.insert(id, l);
@@ -2394,6 +2396,22 @@ mod tests {
 
     fn input_with(threads: usize) -> Input {
         Input::new(NonZeroUsize::new(threads).unwrap())
+    }
+
+    /// An export's `max u 0` and `imax u 0` stay as written, equivalent to `u` and `0` but not merged with them.
+    #[test]
+    fn imported_levels_keep_their_written_form() {
+        use crate::ingest::LevelRecord;
+        let mut input = input_with(1);
+        let u = input.env.name("u");
+        input.names.insert(Index::Small(1), u);
+        input.level_record(Index::Small(1), LevelRecord::Param(Index::Small(1))).unwrap();
+        input.level_record(Index::Small(2), LevelRecord::Max(Index::Small(1), Index::Small(0))).unwrap();
+        input.level_record(Index::Small(3), LevelRecord::IMax(Index::Small(1), Index::Small(0))).unwrap();
+        let [p, m, i] = [1, 2, 3].map(|k| input.level_index(&Index::Small(k)).unwrap());
+        assert!(matches!(input.t.u.levels[m as usize], Univ::Max(a, 0) if a == p));
+        assert!(matches!(input.t.u.levels[i as usize], Univ::IMax(a, 0) if a == p));
+        assert!(input.t.level_eq(m, p) && input.t.level_eq(i, 0));
     }
 
     /// The name of a declaration whose check panics, and the checking threads
