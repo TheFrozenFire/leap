@@ -2256,8 +2256,13 @@ impl Nested {
             let mut suffix = String::from("rec_");
             push_decimal(&mut suffix, (idx + 1) as u64);
             let new = input.env.str_name(inds[0].d.name, &suffix);
-            if input.env.decls.contains_key(&new) {
-                return Err("nested recursor name collision".into());
+            // Fresh in the environment and among the block's own declarations, as the
+            // primary recursor names are (`check_recursor_names`).
+            if input.env.decls.contains_key(&new)
+                || inds.iter().any(|i| i.d.name == new)
+                || self.ctors.iter().any(|c| c.d.name == new)
+            {
+                return Err(Error::structured(crate::error::KernelException::AlreadyDeclared { name: new }, "nested recursor name collision"));
             }
             auxrecnames.push(old);
             recmap.push((old, new));
@@ -3186,6 +3191,26 @@ mod tests {
         let mut ck = Checker::new(terms, &input.env, store, vec![]);
         let error = ck.infer_sort(ty, true).unwrap_err();
         assert!(error.to_string().contains("it uses unsafe declaration 'Negative'"), "{error}");
+    }
+
+    /// A constructor named as the block's first auxiliary recursor (`T.rec_1`) is refused before the block's
+    /// recursors are generated.
+    #[test]
+    fn auxiliary_recursor_names_are_fresh_among_the_blocks_declarations() {
+        let renamed = include_str!("../tests/nested/nested-phantom-identity.ndjson")
+            .replace(r#"{"in":11,"str":{"pre":10,"str":"z"}}"#, r#"{"in":11,"str":{"pre":10,"str":"rec_1"}}"#);
+        rejected(&renamed, "nested recursor name collision");
+    }
+
+    #[test]
+    fn ordinary_declarations_cannot_use_the_reserved_nested_root() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let nested = input.env.name("_nested");
+        let name = input.env.str_name(nested, "C_1");
+        let ty = input.t.node(Node::Sort(0));
+        let error = input.declare(Declaration::Axiom { signature: Signature { name, params: vec![], ty }, unsafe_: false })
+            .unwrap_err().to_string();
+        assert!(error.contains("it uses the reserved prefix '_nested'"), "{error}");
     }
 
     #[test]
