@@ -1,12 +1,12 @@
-//! Native info trees (`elab::info_tree`) as Lean `InfoTree`s, made where Lean saves a tree's context
-//! (`withSaveInfoContext`) or the declaration whose terms they refer to ends. Their terms, metavariables instantiated,
+//! Native info trees (`elab::info_tree`) as Lean `InfoTree`s, made when the declaration whose terms they refer to ends.
+//! Scoped command contexts are captured where Lean saves them (`withSaveInfoContext`). Their terms, metavariables instantiated,
 //! and local contexts are materialized as Lean objects, so that the trees outlive the declaration; a tree Lean code
 //! recorded is made so too (`Leap.freezeInfoTree`, whose primitives this module implements). The engine's free
 //! variables and metavariables get names of the conversion's own, distinct from every other conversion's.
 use crate::elab::lean_meta::lend::Lend as _;
 use super::{MetaHost, env, handles, parser, state, syntax};
 use crate::core::Core;
-use crate::elab::info_tree::{Context, Elaborator, Info, InfoAssignment, LeanTree, TacticState, Tree};
+use crate::elab::info_tree::{Context, Elaborator, Info, InfoAssignment, LeanContext, LeanTree, TacticState, Tree};
 use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
 use crate::meta::Ctx;
@@ -733,8 +733,13 @@ impl Conv {
                 env::est_value(rt, out, "an info tree's command context")
             }
             Context::SavedCommand(context) => {
-                inc(context.0);
-                Ok(context.0)
+                for object in [context.env, context.options, context.namespace, context.opens, self.mctx, self.ngen_prefix] {
+                    inc(object);
+                }
+                let args = [context.env as u64, self.mctx as u64, context.options as u64,
+                    context.namespace as u64, context.opens as u64, self.ngen_prefix as u64, bx(0) as u64];
+                let out = call(rt, f.command_ctx, &args)?;
+                env::est_value(rt, out, "a saved command info context")
             }
             Context::ParentDecl(n) => {
                 let n = syntax::lean_name(&mut rt.host, *n);
@@ -1335,6 +1340,17 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
             Ok(t.0)
         }
     }
+}
+
+/// The command context's scoped values, kept until its native info tree is converted.
+pub(super) fn snapshot_command_context<C: Core>(rt: &mut Rt<H<C>>) -> R<LeanContext> {
+    let module = rt.elab().module;
+    let environment = env::environment(rt, module)?;
+    let options = super::options::caller(rt)? as O;
+    let namespace = rt.elab().scope.ns;
+    let namespace = syntax::lean_name(&mut rt.host, namespace);
+    let opens = super::open_decls(&mut rt.host);
+    Ok(LeanContext { env: environment.into_object(), options, namespace, opens })
 }
 
 /// The trees `ts` of the current declaration as Lean's, their holes, also those of the trees Lean code recorded,
