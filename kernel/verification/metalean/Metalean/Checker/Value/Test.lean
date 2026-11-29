@@ -1763,12 +1763,25 @@ def testRawW4RecursorType : Bool :=
          all := `Pair :: List.nil, numParams := 1, numIndices := 0, numMotives := 1, numMinors := 1,
          rules := { ctor := `Pair.mk, nfields := 2, rhs := pairRuleRhs } :: List.nil,
          k := false, isUnsafe := false } :: List.nil)
+  let pairCanonRecTy : Export.Expr :=
+    -- Near-miss canonical minor order: (a : α) → (p : Pair α) → motive p → motive (Pair.mk α p a)
+    .forallE eType
+      (.forallE (.forallE (.app ePair (.bvar 0)) (.sort (.param `u)))
+        (.forallE
+          (.forallE (.bvar 1)
+            (.forallE (.app ePair (.bvar 2))
+              (.forallE (.app (.bvar 2) (.bvar 0))
+                (.app (.bvar 3) (.app (.app (.app ePairMk (.bvar 4)) (.bvar 1)) (.bvar 2))))))
+          (.forallE (.app ePair (.bvar 2))
+            (.app (.bvar 2) (.bvar 0)))))
   let pairOk := (checkRawDecls 300 (mkPair pairRecTy :: List.nil)).isOk
   let pairBadRec := failsWith (checkRawDecls 300 (mkPair (.forallE eType eType) :: List.nil)) (.reject .shape)
-  forgedNatRej && pairOk && pairBadRec
+  let pairCanonMinorRej := failsWith (checkRawDecls 300 (mkPair pairCanonRecTy :: List.nil)) (.reject .shape)
+  forgedNatRej && pairOk && pairBadRec && pairCanonMinorRej
 #guard testRawW4RecursorType
 
-/-- Fable Finding 2 (extra-constructor witness) & fuelled raw WHNF termination witness (`Ω`). -/
+/-- Fable Finding 2 (extra-constructor witness pinned directly via `checkIndShapePost`) &
+fuelled raw WHNF termination witness (`Ω`). -/
 def testRawShapePinAndFuel : Bool :=
   let falseTy : Export.InductiveType :=
     { name := `False, levelParams := List.nil, type := eProp, numParams := 0, numIndices := 0,
@@ -2368,5 +2381,39 @@ def testRawMutualContainerAuxOrder : Bool :=
          k := false, isUnsafe := false } :: List.nil)
   (checkRawDecls 500 (eoDecl :: tDecl :: List.nil)).isOk
 #guard testRawMutualContainerAuxOrder
+
+/-- Astra #7 / Fable S5 (`numNested` mismatch) and raw `axiom` / `theorem` / `opaque` admission
+and rejection (asserting exact failure constructors). -/
+def testRawNumNestedAndConstants : Bool :=
+  let badNumNestedNat : Export.Decl :=
+    .inductive
+      ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 1, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat } :: List.nil)
+      (rawNatRec :: List.nil)
+  let numNestedRej := failsWith (checkRawDecls 200 (badNumNestedNat :: List.nil)) (.reject .shape)
+  let safeAx : Export.Decl :=
+    Export.Decl.«axiom» { name := `MyAx, levelParams := List.nil, type := eType } false
+  let unsafeAx : Export.Decl :=
+    Export.Decl.«axiom» { name := `BadAx, levelParams := List.nil, type := eType } true
+  let safeThm : Export.Decl :=
+    Export.Decl.«theorem» ({ name := `MyThm, levelParams := List.nil, type := .forallE eProp (.forallE (.bvar 0) (.bvar 1)) })
+      (.lam eProp (.lam (.bvar 0) (.bvar 0)))
+  let nonPropThm : Export.Decl :=
+    Export.Decl.«theorem» { name := `BadThm, levelParams := List.nil, type := eNat } eNatZero
+  let safeOpq : Export.Decl :=
+    Export.Decl.«opaque» { name := `MyOpq, levelParams := List.nil, type := eNat } eNatZero false
+  let unsafeOpq : Export.Decl :=
+    Export.Decl.«opaque» { name := `BadOpqU, levelParams := List.nil, type := eNat } eNatZero true
+  let illTypedOpq : Export.Decl :=
+    Export.Decl.«opaque» { name := `BadOpqT, levelParams := List.nil, type := eNat } eProp false
+  let constantsOk := (checkRawDecls 200 (rawNatDecl :: safeAx :: safeThm :: safeOpq :: List.nil)).isOk
+  let unsafeAxRej := failsWith (checkRawDecls 200 (unsafeAx :: List.nil)) (.decline .«unsafe»)
+  let nonPropThmRej := failsWith (checkRawDecls 200 (rawNatDecl :: nonPropThm :: List.nil)) (.reject .shape)
+  let unsafeOpqRej := failsWith (checkRawDecls 200 (rawNatDecl :: unsafeOpq :: List.nil)) (.decline .«unsafe»)
+  let illTypedOpqRej := failsWith (checkRawDecls 200 (rawNatDecl :: illTypedOpq :: List.nil)) (.reject .shape)
+  numNestedRej && constantsOk && unsafeAxRej && nonPropThmRej && unsafeOpqRej && illTypedOpqRej
+#guard testRawNumNestedAndConstants
 
 end Metalean.Checker.Value.Test
