@@ -1492,7 +1492,9 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
 }
 
 /// The `ModuleData` of build module `m` at the level imported (private or exported): its imports, constants and the
-/// entries it exports to extensions without records, owned by the cache and its importing headers.
+/// entries it exports to extensions without records, owned by the cache and its importing headers. Like an artifact
+/// image's ([`artifact_module_data`]), an external object whose `ConstantInfo`s are made on first projection
+/// ([`module_data_field`]); the names of its constants, and so which it has, are decided here.
 fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<State> {
     if let Some(d) = rt.host.exts.build_data.get(&(m.0, private)) {
         return Ok(d.clone());
@@ -1502,14 +1504,10 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
         let i = lean_name(&mut rt.host, i);
         import_obj(i, all, public, meta)
     }).collect();
-    let (mut names, mut consts) = (Vec::new(), Vec::new());
+    let mut names = Vec::new();
     for n in rt.elab().m.module_constants(m, private) {
-        let info = if private { constant_info_in::<C, true>(&mut rt.host, n) } else { constant_info(&mut rt.host, n) };
-        if let Some(c) = info {
-            inc(c);
-            consts.push(c);
-            names.push(lean_name(&mut rt.host, n));
-        }
+        let has = if private { has_constant_info::<C, true>(&mut rt.host, n) } else { has_constant_info::<C, false>(&mut rt.host, n) };
+        if has { names.push(lean_name(&mut rt.host, n)); }
     }
     let text = rt.elab().m.st_ref().names.display(m);
     let mut entries = Vec::new();
@@ -1522,10 +1520,11 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
         }
     }
     let arr = lean_rt::prims::array::mk_array;
-    // `ModuleData`: imports, constNames, constants, extraConstNames, entries; isModule.
-    let d = mk(0, &[arr(&imports), arr(&names), arr(&consts), arr(&[]), arr(&entries)], 1);
-    unsafe { *ctor_scalar(d, 5, 0) = is_module as u8 };
-    let d = State(d);
+    // `ModuleData`: imports, constNames, constants (made on first projection), extraConstNames, entries; isModule.
+    // The view owns the root for the rest of the process, as the cache owns the external object.
+    let root = mk(0, &[arr(&imports), arr(&names), arr(&[]), arr(&[]), arr(&entries)], 1);
+    unsafe { *ctor_scalar(root, 5, 0) = is_module as u8 };
+    let d = State(module_data_external(rt, ModuleDataSource::Build(m), private, root));
     rt.host.exts.build_data.insert((m.0, private), d.clone());
     // A module Lake precompiles runs from its native code in its importers.
     if let (Some(decls), Some(&content)) = (module_ir_entries(rt, &text, "Lean.IR.declMapExt"), rt.host.exts.module_entries_content.get(&text)) {
@@ -1717,6 +1716,15 @@ fn definition_safety(c: &crate::env::Const) -> u8 {
 /// module's constants is its own (its bindings), not the engine's for the native work running (`Meta::branch_view`).
 fn constant_info<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
     constant_info_in::<C, false>(h, n)
+}
+
+/// Whether [`constant_info_in`] has a `ConstantInfo` for `n`, without making it.
+fn has_constant_info<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> bool {
+    let viewing = h.elab_held().m.suspend_branch_view();
+    let m = &h.elab_held().m;
+    let has = if KERNEL { m.find_kernel(n) } else { m.find(n) }.is_some();
+    h.elab_held().m.resume_branch_view(viewing);
+    has
 }
 
 fn constant_info_in<C: Core, const KERNEL: bool>(h: &mut H<C>, n: Name) -> Option<O> {
@@ -3700,25 +3708,35 @@ pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
 /// External objects standing for an artifact image's `ModuleData` at a level ([`artifact_module_data`]).
 pub const K_MODULE_DATA: usize = 13;
 
-/// An artifact image's `ModuleData` at a level: its image, whether the level is the private one, the part's root
-/// (imports and entries) and the fields made so far (null until made).
+/// A `ModuleData` at a level: its module, whether the level is the private one, its root (an artifact image's part,
+/// or a build module's fields but its constants) and the fields made so far (null until made).
 struct ModuleDataView {
-    image: usize,
+    source: ModuleDataSource,
     private: bool,
     root: O,
     fields: [O; 5],
 }
+
+/// Where a `ModuleData`'s module comes from: an artifact image, by its index, or the build, by the module's name.
+#[derive(Clone, Copy)]
+enum ModuleDataSource { Image(usize), Build(Name) }
 
 /// The `ModuleData` Lean code gets for artifact image `i` at the level imported (private or exported), `root` its
 /// part: an external object whose fields are made on first projection ([`module_data_field`]), so that a module whose
 /// Lean code reads no import's constants pays nothing for them. One per image and level, persistent.
 fn artifact_module_data<C: Core>(rt: &mut Rt<H<C>>, i: usize, private: bool, root: O) -> O {
     if let Some(&o) = rt.host.exts.module_data_objects.get(&(i, private)) { return o; }
+    let o = module_data_external(rt, ModuleDataSource::Image(i), private, root);
+    rt.host.exts.module_data_objects.insert((i, private), o);
+    o
+}
+
+/// A persistent `ModuleData` external object of `source` at level `private`, `root` its part.
+fn module_data_external<C: Core>(rt: &mut Rt<H<C>>, source: ModuleDataSource, private: bool, root: O) -> O {
     let k = rt.host.exts.module_data_views.len();
-    rt.host.exts.module_data_views.push(ModuleDataView { image: i, private, root, fields: [std::ptr::null_mut(); 5] });
+    rt.host.exts.module_data_views.push(ModuleDataView { source, private, root, fields: [std::ptr::null_mut(); 5] });
     let o = unsafe { alloc_external_fields(K_MODULE_DATA, k, 0) };
     mark_persistent(o);
-    rt.host.exts.module_data_objects.insert((i, private), o);
     o
 }
 
@@ -3731,8 +3749,33 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R
     let k = unsafe { external_data(o) };
     let field = rt.host.exts.module_data_views[k].fields.get(i).copied().ok_or_else(|| Trap(format!("ModuleData field {i}")))?;
     if !field.is_null() { return Ok(field); }
-    let ModuleDataView { image, private, root, .. } = rt.host.exts.module_data_views[k];
+    let ModuleDataView { source, private, root, .. } = rt.host.exts.module_data_views[k];
     let arr = lean_rt::prims::array::mk_array;
+    let image = match source {
+        ModuleDataSource::Image(image) => image,
+        ModuleDataSource::Build(_) => {
+            let field = match i {
+                lean_rt::region::module_data::CONSTANTS => {
+                    let names = unsafe { ctor_get(root, lean_rt::region::module_data::CONST_NAMES) };
+                    let objects: Vec<O> = (0..unsafe { array_size(names) }).map(|k| {
+                        let n = native_name(&mut rt.host, unsafe { array_get(names, k) });
+                        let info = if private { constant_info_in::<C, true>(&mut rt.host, n) } else { constant_info(&mut rt.host, n) };
+                        let c = info.expect("a build module's constant, found when its ModuleData was made");
+                        inc(c);
+                        c
+                    }).collect();
+                    arr(&objects)
+                }
+                lean_rt::region::module_data::IMPORTS | lean_rt::region::module_data::CONST_NAMES
+                | lean_rt::region::module_data::EXTRA_CONST_NAMES | lean_rt::region::module_data::ENTRIES => unsafe { ctor_get(root, i) },
+                _ => return Err(Trap(format!("ModuleData field {i}"))),
+            };
+            mark_persistent(field);
+            rt.host.exts.module_data_views[k].fields[i] = field;
+            unsafe { set_external_field(o, i, field) };
+            return Ok(field);
+        }
+    };
     let field = match i {
         lean_rt::region::module_data::IMPORTS | lean_rt::region::module_data::ENTRIES => unsafe { ctor_get(root, i) },
         lean_rt::region::module_data::CONST_NAMES => {
