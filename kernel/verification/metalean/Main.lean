@@ -78,16 +78,18 @@ private def stepTrustedCoverage (st : Checker.Value.RawState) (d : Export.Decl) 
     let kty ← translateExportExpr st c.levelParams List.nil false none 0 c.type
     let ρ := VEnv.mk (Checker.Fast.FLevel.params c.levelParams.length) List.nil
     match inferM st.kE st.ka c.levelParams.length st.fuel VCtx.empty kty ρ Store.empty with
-    | none => throw (.reject .shape)
-    | some (tTy, st1) =>
+    | .error hf => throw (ofStoreErr (.reject .shape) hf)
+    | .ok (tTy, st1) =>
       match whnfM st.kE st.ka c.levelParams.length st.fuel true VCtx.empty tTy st1 with
-      | some (.sort u, _) =>
+      | .ok (.sort u, _) =>
         unless kLevelEq c.levelParams.length u .zero do throw (.reject .nonPropTheorem)
         let pos := st.kE.size
         pure { st with
           kE := st.kE.push (KEntry.theorem c.levelParams.length kty)
-          table := st.table.insert c.name (.const pos c.levelParams.length) }
-      | _ => throw (.reject .notSort)
+          table := st.table.insert c.name (.const pos c.levelParams.length)
+          posNames := st.posNames.push c.name }
+      | .ok (_, s2) => throw (ofStoreErr (.reject .notSort) s2.hitFuel)
+      | .error hf => throw (ofStoreErr (.reject .notSort) hf)
   | .«opaque» c _ isUnsafe => do
     if isUnsafe then throw (.decline .unsafe)
     checkNonQuotDeclName c.name
@@ -96,15 +98,17 @@ private def stepTrustedCoverage (st : Checker.Value.RawState) (d : Export.Decl) 
     let kty ← translateExportExpr st c.levelParams List.nil false none 0 c.type
     let ρ := VEnv.mk (Checker.Fast.FLevel.params c.levelParams.length) List.nil
     match inferM st.kE st.ka c.levelParams.length st.fuel VCtx.empty kty ρ Store.empty with
-    | none => throw (.reject .shape)
-    | some (tTy, st1) =>
+    | .error hf => throw (ofStoreErr (.reject .shape) hf)
+    | .ok (tTy, st1) =>
       match whnfM st.kE st.ka c.levelParams.length st.fuel true VCtx.empty tTy st1 with
-      | some (.sort _, _) =>
+      | .ok (.sort _, _) =>
         let pos := st.kE.size
         pure { st with
           kE := st.kE.push (KEntry.opaque c.levelParams.length kty)
-          table := st.table.insert c.name (.const pos c.levelParams.length) }
-      | _ => throw (.reject .notSort)
+          table := st.table.insert c.name (.const pos c.levelParams.length)
+          posNames := st.posNames.push c.name }
+      | .ok (_, s2) => throw (ofStoreErr (.reject .notSort) s2.hitFuel)
+      | .error hf => throw (ofStoreErr (.reject .notSort) hf)
   | .«def» c value safety hints => do
     if safety != .safe then throw (.decline .unsafe)
     checkNonQuotDeclName c.name
@@ -114,16 +118,19 @@ private def stepTrustedCoverage (st : Checker.Value.RawState) (d : Export.Decl) 
     let kval ← translateExportExpr st c.levelParams List.nil false none 0 value
     let ρ := VEnv.mk (Checker.Fast.FLevel.params c.levelParams.length) List.nil
     match inferM st.kE st.ka c.levelParams.length st.fuel VCtx.empty kty ρ Store.empty with
-    | none => throw (.reject .shape)
-    | some (tTy, st1) =>
+    | .error hf => throw (ofStoreErr (.reject .shape) hf)
+    | .ok (tTy, st1) =>
       match whnfM st.kE st.ka c.levelParams.length st.fuel true VCtx.empty tTy st1 with
-      | some (.sort _, _) =>
+      | .ok (.sort _, _) =>
         let pos := st.kE.size
         let st' := { st with
           kE := st.kE.push (KEntry.def c.levelParams.length kty kval (hintsToHeight hints))
-          table := st.table.insert c.name (.const pos c.levelParams.length) }
+          table := st.table.insert c.name (.const pos c.levelParams.length)
+          defBodies := st.defBodies.insert c.name (c.levelParams, value)
+          posNames := st.posNames.push c.name }
         pure (updateDefAccelMeta st' c.name pos)
-      | _ => throw (.reject .notSort)
+      | .ok (_, s2) => throw (ofStoreErr (.reject .notSort) s2.hitFuel)
+      | .error hf => throw (ofStoreErr (.reject .notSort) hf)
   | _ => Checker.Value.stepRawDecl st d
 
 private def loadTrustFile (path : String) : IO (Std.HashSet String) := do
