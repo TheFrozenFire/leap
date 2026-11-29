@@ -1917,8 +1917,7 @@ fn verify_rec(input: &mut Input, actual: &Rec, generated: &[Decl], names: &[Name
     }
     // The supplied terms are compared after renaming the record's own
     // universe parameters to the generated ones, so they may mention no other.
-    // Under the generated names the renaming is the identity, and a term that
-    // is not the generated one is checked under exactly those parameters.
+    // Under the generated names the renaming is the identity.
     let Kind::Recursor { rules, .. } = &actual.d.kind else {
         unreachable!()
     };
@@ -1969,22 +1968,13 @@ fn verify_rec(input: &mut Input, actual: &Rec, generated: &[Decl], names: &[Name
     for a in ar {
         rhss.push(input.t.instantiate_levels(a.rhs, &actual.d.params, &us));
     }
-    // A supplied type that is not the generated one is checked and compared
-    // with it. The evaluator computes with the installed rules, so each must
-    // be the generated one: a rule only definitionally equal to it, by the
-    // generated rules, need not reduce (it can return its own redex).
+    // The supplied type and rules must be the generated ones. The evaluator
+    // computes with the installed rules: a rule only definitionally equal to
+    // the generated one, by the generated rules, need not reduce (it can
+    // return its own redex).
     let mut seen = FxHashSet::default();
     if !same_term(&input.t, actual_ty, expected.ty, &mut seen) {
-        let mut ck = Checker::with_safety(
-            std::mem::take(&mut input.t),
-            &input.env,
-            std::mem::take(&mut input.checks),
-            expected.params.clone(),
-            expected.unsafe_,
-        );
-        let r = check_supplied_type(&mut ck, actual_ty, expected);
-        (input.t, input.checks) = ck.into_parts();
-        r?;
+        return Err(format!("recursor type mismatch for {}", input.env.names[expected.name as usize]).into());
     }
     for (rhs, e) in rhss.iter().zip(er) {
         if !same_term(&input.t, *rhs, e.rhs, &mut seen) {
@@ -1997,16 +1987,6 @@ fn verify_rec(input: &mut Input, actual: &Rec, generated: &[Decl], names: &[Name
     }
     Ok(())
 }
-/// Check a supplied recursor's type, which is not the generated
-/// `expected`'s, against it.
-fn check_supplied_type(ck: &mut Checker<'_>, actual_ty: Expr, expected: &Decl) -> Result<()> {
-    ck.infer_sort(actual_ty, true)?;
-    if !ck.defeq(actual_ty, expected.ty)? {
-        return Err(format!("recursor type mismatch for {}", ck.en.env.names[expected.name as usize]).into());
-    }
-    Ok(())
-}
-
 /// The number of leading Π binders of `e`.
 fn pi_arity(t: &Terms, mut e: Expr) -> usize {
     let mut arity = 0;
@@ -3488,6 +3468,21 @@ mod tests {
         check(&generated).unwrap();
     }
 
+    /// `N.rec` with the type `(fun _ : N => T) N.zero` for its generated type `T`: convertible to it by β, and not
+    /// the generated type.
+    #[test]
+    fn a_supplied_recursor_type_other_than_the_generated_one_is_rejected() {
+        let source = include_str!("../tests/reserved/unsafe-nat.ndjson")
+            .replace(r#""isUnsafe":true"#, r#""isUnsafe":false"#)
+            .replace(r#"{"in":71,"str":{"pre":0,"str":"Nat"}}"#, r#"{"in":71,"str":{"pre":0,"str":"N"}}"#);
+        check(&source).unwrap();
+        let expanded = source.replace(r#""type":349"#, r#""type":902"#).replace(r#"{"inductive":"#, concat!(
+            r#"{"ie":901,"lam":{"binderInfo":"default","body":349,"name":74,"type":336}}"#, "\n",
+            r#"{"app":{"arg":339,"fn":901},"ie":902}"#, "\n",
+            r#"{"inductive":"#));
+        rejected(&expanded, "recursor type mismatch for N.rec");
+    }
+
     #[test]
     fn a_supplied_rule_other_than_the_generated_one_is_rejected() {
         rejected(SUPPLIED_EXCLUDED_RHS, "recursor reduction rule mismatch for 'T.mk'");
@@ -3511,12 +3506,12 @@ mod tests {
             UNIVERSE_CAPTURE.replace(r#""levelParams": [900, 901]"#, r#""levelParams": [14, 2]"#);
         rejected(&swapped, "recursor type mismatch");
         // Under the generated names, a term mentioning another parameter is
-        // not the generated one and is checked under those names.
+        // not the generated one.
         let stray = own.replace(
             r#"{"il":1,"param":2}"#,
             concat!(r#"{"in":902,"str":{"pre":0,"str":"x"}}"#, "\n", r#"{"il":1,"param":902}"#),
         );
-        rejected(&stray, "undefined universe level parameter");
+        rejected(&stray, "recursor type mismatch");
     }
 
     fn positivity_inductive(input: &mut Input) -> Ind {
