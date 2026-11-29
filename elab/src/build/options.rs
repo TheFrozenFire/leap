@@ -1,15 +1,15 @@
 //! Resolve the build-type, package and library options for the selected Lake targets: leap's resolver
 //! (`LakeOptions`' `options`, run from leap's build of it over the toolchain set, [`crate::cli::lake_options`]) on the
-//! project's Lake workspace.
+//! project's Lake workspace, its rows kept while what it observed holds.
 use serde_json::value::RawValue;
 use std::collections::HashMap;
 use std::path::Path;
 
-pub(super) fn resolve(project: &Path, workspace: Option<&Path>, deps: &Path, modules: &[&str]) -> HashMap<String, Box<RawValue>> {
+pub(super) fn resolve(project: &Path, workspace: Option<&Path>, modules: &[&str]) -> HashMap<String, Box<RawValue>> {
     let Some(dir) = workspace.or_else(|| ["lakefile.lean", "lakefile.toml"].iter()
         .any(|name| project.join(name).is_file()).then_some(project)) else { return HashMap::new() };
-    let targets = deps.join("lake-modules.txt");
-    std::fs::write(&targets, modules.join("\n")).expect("write Lake target list");
-    let output = crate::cli::lake_options(dir, &targets.canonicalize().expect("absolute target list"));
-    serde_json::from_slice(&output).expect("resolved Lake module options")
+    let dir = dir.canonicalize().expect("the Lake workspace's directory");
+    crate::cli::lake_options(&dir, modules).into_iter()
+        .map(|(m, row)| (m, serde_json::value::to_raw_value(&row).expect("a module's options")))
+        .collect()
 }
