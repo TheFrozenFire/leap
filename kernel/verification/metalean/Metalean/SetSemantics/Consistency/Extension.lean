@@ -50,6 +50,15 @@ noncomputable def Env.Model.addQuotient {pre : Env ζ}
 inductive IsAxiom : {ζ : Sigs} → {sig : Sig} → Entry ζ sig → Prop
   | intro {ζ : Sigs} {ℓ : Nat} (t : Expr ζ ℓ 0) : IsAxiom (.axiom t)
 
+/-- Model-support predicate for a single environment entry at its declaring predecessor `E`.
+
+Scope:
+- Non-inductive entries (`.def`, `.opaque`, `.quot`, and `.axiom`) satisfy `True` here;
+  axiom-freedom (`¬ IsAxiom entry`) is required separately by `Env.Model.extend` and `Con`.
+- An ordinary inductive block (`ι.nnested = 0`) requires `I.SetSmall E`.
+- A genuinely nested inductive block (`ι.nnested ≠ 0`) requires `I.NestedSupported E`, which
+  demands `1 ≤ I.level` under every valuation; nothing is claimed for nested blocks that can
+  live at level zero (e.g. `Prop` or `Sort u`). -/
 @[expose] def Entry.SetSupported {ζ : Sigs} {sig : Sig} (E : Env ζ) : Entry ζ sig → Prop
   | .inductive (ι := ι) I => I.SetSmall E ∨ (ι.nnested ≠ 0 ∧ I.NestedSupported E)
   | _ => True

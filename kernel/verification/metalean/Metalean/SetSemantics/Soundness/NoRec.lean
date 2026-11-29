@@ -6,9 +6,10 @@ Authors: Jeremy Chen
 module
 
 public import Metalean.SetSemantics.Consistency.Environment
+public import Metalean.Typing.NestedSupported
 import Metalean.SetTheory.ZFC.Aczel.Universe
 
-/-! # Family-only soundness (`DefeqNoRec`) and syntactic independence helpers -/
+/-! # Family-only soundness (`DefeqNoRec`) and semantic independence lemmas -/
 
 @[expose] public section
 
@@ -20,43 +21,7 @@ open CategoryTheory ZFSet
 
 attribute [local instance 2000] Classical.allZFSetDefinable
 
-/-! ## Variable avoidance (`Expr.avoidsVar`) -/
-
-/-- Lift a variable mask under one binder (the new innermost variable is NOT avoided). -/
-@[reducible] def liftVarMask {n : Nat} (p : Var n → Bool) : Var (n + 1) → Bool :=
-  Fin.lastCases false p
-
-/-- `e.avoidsVar p = true` iff no free variable `v` occurring in `e` has `p v = true`. -/
-def Expr.avoidsVar {ζ : Sigs} {ℓ : Nat} : {n : Nat} → (Var n → Bool) → Expr ζ ℓ n → Bool
-  | _, p, .var v => !(p v)
-  | _, _, .sort _ => true
-  | _, _, .const _ _ => true
-  | _, p, .ind _ _ _ ps is =>
-      (List.finRange _).all (fun i => (ps i).avoidsVar p) &&
-      (List.finRange _).all (fun i => (is i).avoidsVar p)
-  | _, p, .ctor _ _ _ _ ps fds recFds =>
-      (List.finRange _).all (fun i => (ps i).avoidsVar p) &&
-      (List.finRange _).all (fun i => (fds i).avoidsVar p) &&
-      (List.finRange _).all (fun i => (recFds i).avoidsVar p)
-  | _, p, .recr _ _ _ _ ps ms mins is maj =>
-      (List.finRange _).all (fun i => (ps i).avoidsVar p) &&
-      (List.finRange _).all (fun s => (ms (.inl s)).avoidsVar p) &&
-      (List.finRange _).all (fun a => (ms (.inr a)).avoidsVar p) &&
-      (List.finRange _).all (fun s => (List.finRange _).all (fun c => (mins (.inl s) c).avoidsVar p)) &&
-      (List.finRange _).all (fun a => (List.finRange _).all (fun c => (mins (.inr a) c).avoidsVar p)) &&
-      (List.finRange _).all (fun i => (is i).avoidsVar p) &&
-      maj.avoidsVar p
-  | _, p, .quot _ _ α r => α.avoidsVar p && r.avoidsVar p
-  | _, p, .quotMk _ _ α r a => α.avoidsVar p && r.avoidsVar p && a.avoidsVar p
-  | _, p, .quotLift _ _ _ α r β f h a =>
-      α.avoidsVar p && r.avoidsVar p && β.avoidsVar p &&
-      f.avoidsVar p && h.avoidsVar p && a.avoidsVar p
-  | _, p, .quotInd _ _ α r β f a =>
-      α.avoidsVar p && r.avoidsVar p && β.avoidsVar p && f.avoidsVar p && a.avoidsVar p
-  | _, p, .app f a => f.avoidsVar p && a.avoidsVar p
-  | _, p, .lam t b => t.avoidsVar p && b.avoidsVar (liftVarMask p)
-  | _, p, .forallE t b => t.avoidsVar p && b.avoidsVar (liftVarMask p)
-  | _, p, .letE t v b => t.avoidsVar p && v.avoidsVar p && b.avoidsVar (liftVarMask p)
+/-! ## Semantic variable avoidance (`Expr.denote_eq_of_avoidsVar`) -/
 
 private theorem all_finRange_iff {k : Nat} {f : Fin k → Bool} :
     (List.finRange k).all f = true ↔ ∀ i : Fin k, f i = true := by
@@ -158,90 +123,7 @@ theorem Expr.denote_eq_of_avoidsVar {ζ : Sigs} {ℓ : Nat} {ε : Atom ζ ℓ �
         simp only [liftVarMask, Fin.lastCases_castSucc] at hw
         simpa [Slots.snoc] using hγ w hw
 
-theorem Expr.avoidsVar_instL {ζ : Sigs} {ℓ ℓ' : Nat} (ls : Param ℓ → Level ℓ') :
-    ∀ {n : Nat} {p : Var n → Bool} (e : Expr ζ ℓ n),
-      (e{ls}).avoidsVar p = e.avoidsVar p
-  | _, _, .var _ => rfl
-  | _, _, .sort _ => rfl
-  | _, _, .const _ _ => rfl
-  | _, p, .ind _ _ _ ps is => by
-      simp only [Expr.inst_ind, avoidsVar, InstLevel.inst_apply]
-      congr 1
-      · exact congrArg (List.finRange _).all (funext fun i => avoidsVar_instL ls (ps i))
-      · exact congrArg (List.finRange _).all (funext fun i => avoidsVar_instL ls (is i))
-  | _, p, .ctor _ _ _ _ ps fds recFds => by
-      simp only [Expr.inst_ctor, avoidsVar, InstLevel.inst_apply]
-      congr 1; congr 1
-      · exact congrArg (List.finRange _).all (funext fun i => avoidsVar_instL ls (ps i))
-      · exact congrArg (List.finRange _).all (funext fun i => avoidsVar_instL ls (fds i))
-      · exact congrArg (List.finRange _).all (funext fun i => avoidsVar_instL ls (recFds i))
-  | _, p, .recr _ _ _ _ ps ms mins is maj => by
-      simp only [Expr.inst_recr, avoidsVar, InstLevel.inst_apply]
-      congr 1
-      · congr 1
-        · congr 1
-          · congr 1
-            · congr 1
-              · congr 1
-                · exact congrArg (List.finRange _).all (funext fun i => avoidsVar_instL ls (ps i))
-                · exact congrArg (List.finRange _).all (funext fun s => avoidsVar_instL ls (ms (.inl s)))
-              · exact congrArg (List.finRange _).all (funext fun a => avoidsVar_instL ls (ms (.inr a)))
-            · exact congrArg (List.finRange _).all (funext fun s =>
-                congrArg (List.finRange _).all (funext fun c => avoidsVar_instL ls (mins (.inl s) c)))
-          · exact congrArg (List.finRange _).all (funext fun a =>
-              congrArg (List.finRange _).all (funext fun c => avoidsVar_instL ls (mins (.inr a) c)))
-        · exact congrArg (List.finRange _).all (funext fun i => avoidsVar_instL ls (is i))
-      · exact avoidsVar_instL ls maj
-  | _, p, .quot _ _ α r => by simp [avoidsVar, avoidsVar_instL ls]
-  | _, p, .quotMk _ _ α r a => by simp [avoidsVar, avoidsVar_instL ls]
-  | _, p, .quotLift _ _ _ α r β f h a => by simp [avoidsVar, avoidsVar_instL ls]
-  | _, p, .quotInd _ _ α r β f a => by simp [avoidsVar, avoidsVar_instL ls]
-  | _, p, .app f a => by simp [avoidsVar, avoidsVar_instL ls]
-  | _, p, .lam t b => by simp [avoidsVar, avoidsVar_instL ls]
-  | _, p, .forallE t b => by simp [avoidsVar, avoidsVar_instL ls]
-  | _, p, .letE t v b => by simp [avoidsVar, avoidsVar_instL ls]
-
-/-! ## Uniform self-occurrences (`Expr.SelfUniform`) -/
-
-/-- Every occurrence of `Head.here` in `e` is `.ind .here s Level.param (fun p => .var p) is`
-with uniformly self-uniform `is` (no `.ctor .here` or `.recr .here`). -/
-def Expr.SelfUniform {ζ₀ : Sigs} {ι : IndSig} :
-    {n : Nat} → (hn : ι.nparams ≤ n) → Expr (ζ₀.snoc (.inductive ι)) ι.nlevels n → Prop
-  | _, _, .var _ => True
-  | _, _, .sort _ => True
-  | _, _, .const _ _ => True
-  | _, hn, .ind η _ ls ps is =>
-      (match η with
-      | .here => ls = Level.param ∧ ∀ p : Fin ι.nparams, ps p = .var ⟨p.val, by omega⟩
-      | .there _ => ∀ p, (ps p).SelfUniform hn) ∧
-      (∀ i, (is i).SelfUniform hn)
-  | _, hn, .ctor η _ _ _ ps fds recFds =>
-      (match η with
-      | .here => False
-      | .there _ => True) ∧
-      (∀ p, (ps p).SelfUniform hn) ∧
-      (∀ f, (fds f).SelfUniform hn) ∧
-      (∀ r, (recFds r).SelfUniform hn)
-  | _, hn, .recr η _ _ _ ps ms mins is maj =>
-      (match η with
-      | .here => False
-      | .there _ => True) ∧
-      (∀ p, (ps p).SelfUniform hn) ∧
-      (∀ t, (ms t).SelfUniform hn) ∧
-      (∀ t c, (mins t c).SelfUniform hn) ∧
-      (∀ i, (is i).SelfUniform hn) ∧
-      maj.SelfUniform hn
-  | _, hn, .quot _ _ α r => α.SelfUniform hn ∧ r.SelfUniform hn
-  | _, hn, .quotMk _ _ α r a => α.SelfUniform hn ∧ r.SelfUniform hn ∧ a.SelfUniform hn
-  | _, hn, .quotLift _ _ _ α r β f h a =>
-      α.SelfUniform hn ∧ r.SelfUniform hn ∧ β.SelfUniform hn ∧
-      f.SelfUniform hn ∧ h.SelfUniform hn ∧ a.SelfUniform hn
-  | _, hn, .quotInd _ _ α r β f a =>
-      α.SelfUniform hn ∧ r.SelfUniform hn ∧ β.SelfUniform hn ∧ f.SelfUniform hn ∧ a.SelfUniform hn
-  | _, hn, .app f a => f.SelfUniform hn ∧ a.SelfUniform hn
-  | _, hn, .lam t b => t.SelfUniform hn ∧ b.SelfUniform (by omega)
-  | _, hn, .forallE t b => t.SelfUniform hn ∧ b.SelfUniform (by omega)
-  | _, hn, .letE t v b => t.SelfUniform hn ∧ v.SelfUniform hn ∧ b.SelfUniform (by omega)
+/-! ## Semantic uniform self-occurrences (`Expr.denote_eq_of_selfUniform`) -/
 
 theorem Expr.denote_eq_of_selfUniform {ζ₀ : Sigs} {ι : IndSig}
     {ε₁ ε₂ : Atom (ζ₀.snoc (.inductive ι)) 0 → ZFSet.{u}}

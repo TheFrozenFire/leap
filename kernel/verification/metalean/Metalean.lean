@@ -305,6 +305,7 @@ public import Metalean.Typing.Inductive
 public import Metalean.Typing.InstLevel
 public import Metalean.Typing.Inversion
 public import Metalean.Typing.Map
+public import Metalean.Typing.NestedSupported
 public import Metalean.Typing.ProofFields
 public import Metalean.Typing.Quot
 public import Metalean.Typing.Structure
