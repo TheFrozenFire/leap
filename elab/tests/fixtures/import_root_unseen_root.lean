@@ -12,4 +12,4 @@ run_meta do
   let env ← importModules #[{ module := `Mathlib.Logic.Equiv.Basic }] {}
   let some i := env.getModuleIdx? `Mathlib.Logic.Equiv.Basic | throwError "no module"
   let data := env.header.moduleData[i.toNat]!
-  logInfo m!"toPerm listed: {data.constNames.contains ``Function.Involutive.toPerm} {data.constNames.size == data.constants.size}"
+  logInfo m!"toPerm listed: {data.constNames.contains `Function.Involutive.toPerm} {data.constNames.size == data.constants.size}"
