@@ -70,6 +70,7 @@ public import Metalean.Checker.Slow.Projection
 public import Metalean.Checker.Slow.Whnf
 public import Metalean.Checker.Value.Accel
 public import Metalean.Checker.Value.AccelVerify
+public import Metalean.Checker.Value.Admission
 public import Metalean.Checker.Value.BuilderDenotes
 public import Metalean.Checker.Value.CaseFnDenotes
 public import Metalean.Checker.Value.Check
