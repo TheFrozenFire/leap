@@ -2489,6 +2489,33 @@ mod tests {
         assert!(!r.unwrap_err().to_string().contains("unknown constant"));
     }
 
+    /// A store warmed by a job queued before `Nat` serves a job queued after it, which types a numeral at `Nat`, only
+    /// fresh, and that job is accepted.
+    #[test]
+    fn a_store_from_before_a_builtin_serves_a_job_after_it_fresh() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let (mut input, _, d) = arithmetic_after_definition();
+        let early = variant(queued(&input, d), queued(&input, d).value);
+        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        let nat = input.env.name_map["Nat"];
+        let natt = input.t.constant(nat, &[]);
+        let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
+        let n = input.env.name("five");
+        input.declare(Declaration::Definition { signature: Signature { name: n, params: vec![], ty: natt }, value: five, hints: Hints::Abbrev, safety: Safety::Safe }).unwrap();
+        let late = variant(queued(&input, n), Some(five));
+        assert_eq!(early.context.get("Nat"), None);
+        assert_eq!(late.context.get("Nat"), Some(nat));
+        input.flush().unwrap();
+        input.t.freeze();
+        let env = input.env.snapshot_for_checking();
+        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), &early);
+        r.unwrap();
+        let (_, store, r) = check_job(input.t.fork(), &env, warm, &late);
+        r.unwrap();
+        assert_eq!(store.generation(), Some(late.context.generation));
+    }
+
     /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store,
     /// without the native authorisations a job of an earlier one recorded, which a job of the same generation keeps.
     #[test]

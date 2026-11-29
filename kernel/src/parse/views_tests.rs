@@ -744,8 +744,8 @@ fn a_module_without_nat_has_no_numerals() {
     assert_eq!(result.map_err(|e| e.to_string()), Err("unknown constant Nat".into()));
 }
 
-/// A module that does not see `Iff` and `Eq` declares its own and then the real name `propext` over them: its
-/// signature is not the reserved one, so it is refused.
+/// A module that does not see `Iff` and `Eq` declares its own and then the real name `propext` over them: its reserved
+/// signature is built from the `Iff` and `Eq` spelled so, which the module does not see, so it is refused.
 #[test]
 fn propext_is_not_validated_against_a_views_copies() {
     let mut input = prelude_owned_by_base_module_zero();
@@ -818,5 +818,133 @@ fn a_native_result_does_not_reach_a_view_without_its_package() {
         }
         assert_eq!(results.iter().find(|r| r.0 == 2).unwrap().1, true, "{order:?}");
         assert_eq!(results.iter().find(|r| r.0 == 3).unwrap().1, false, "{order:?}");
+    }
+}
+
+/// The job of `name`, queued in `input`, with value `value`.
+fn queued_job(input: &Input, name: Name, value: Option<Expr>) -> crate::parse::Job {
+    let job = input.jobs.iter().find(|j| j.decl.name == name).unwrap();
+    crate::parse::Job { decl: Arc::clone(&job.decl), value, theorem: job.theorem, limits: job.limits, context: Arc::clone(&job.context) }
+}
+
+/// Modules 0 and 1 declare `eagerReduce` as the same theorem, module 1 under a copy. Module 2 imports both: it sees
+/// the original, but its route for the name selects the copy, so it has no builtin `eagerReduce`. Module 3, importing
+/// module 0 alone, has the original.
+#[test]
+fn a_view_routing_a_builtin_to_a_copy_has_none() {
+    let mut b = base();
+    let n = b.input.env.name(crate::nbe::EAGER_REDUCE_NAME);
+    let (p, hp) = (b.p, b.hp);
+    module(&mut b.input, 0, &[], |input| theorem(input, n, p, hp)).unwrap();
+    let mut copy = 0;
+    module(&mut b.input, 1, &[], |input| {
+        copy = input.declaration_name(n);
+        theorem(input, copy, p, hp)
+    })
+    .unwrap();
+    let mut contexts = Vec::new();
+    for (m, imports) in [(2, &[0, 1][..]), (3, &[0][..])] {
+        let user = b.input.env.name(&format!("user{m}"));
+        module(&mut b.input, m, imports, |input| {
+            if m == 2 {
+                assert_eq!(input.visible_constant(n), copy);
+                assert!(input.views.visible(n));
+            }
+            input.declare(Declaration::Axiom { signature: Signature { name: user, params: vec![], ty: p }, unsafe_: false })?;
+            contexts.push(Arc::clone(&queued_job(input, user, None).context));
+            input.flush()
+        })
+        .unwrap();
+    }
+    assert_eq!(contexts[0].get(crate::nbe::EAGER_REDUCE_NAME), None);
+    assert_eq!(contexts[1].get(crate::nbe::EAGER_REDUCE_NAME), Some(n));
+}
+
+/// In a module whose route for `Nat` leads to its own copy, a check of a numeral refuses it as an unknown constant,
+/// whatever reached the check: the job here is built by hand, past the installation walk.
+#[test]
+fn a_check_refuses_a_numeral_under_a_route_to_a_copy() {
+    use crate::declaration::Safety;
+    use crate::env::Hints;
+    let mut input = prelude_owned_by_base_module_zero();
+    let five = input.t.node(Node::Nat(Arc::new(5u32.into())));
+    let mut job = None;
+    module(&mut input, 2, &[1], |input| {
+        let prop = input.t.node(Node::Sort(0));
+        let e = input.env.name("E");
+        input.declare(Declaration::Axiom { signature: Signature { name: e, params: vec![], ty: prop }, unsafe_: false })?;
+        let et = input.t.constant(e, &[]);
+        for name in ["Nat", "Nat.zero", "Nat.succ"] {
+            let display = input.env.name(name);
+            let name = input.declaration_name(display);
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty: prop }, value: et, hints: Hints::Abbrev, safety: Safety::Safe,
+            })?;
+        }
+        let d = input.env.name("d");
+        input.declare(Declaration::Definition {
+            signature: Signature { name: d, params: vec![], ty: prop }, value: et, hints: Hints::Abbrev, safety: Safety::Safe,
+        })?;
+        job = Some(queued_job(input, d, Some(five)));
+        input.flush()
+    })
+    .unwrap();
+    input.t.freeze();
+    let env = input.env.snapshot_for_checking();
+    let nat = env.name_map["Nat"];
+    let (_, _, r) = crate::parse::check_job(input.t.fork(), &env, crate::nbe::Store::default(), &job.unwrap());
+    assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(nat).to_string()));
+}
+
+/// Masking partial axioms is refused while checks are queued, which read the declarations unmasked.
+#[test]
+fn a_mask_waits_for_the_queued_checks() {
+    let mut b = base();
+    let checkpoint = b.input.checkpoint().unwrap();
+    let q = b.input.env.name("queued");
+    let p = b.p;
+    b.input.declare(Declaration::Axiom { signature: Signature { name: q, params: vec![], ty: p }, unsafe_: false }).unwrap();
+    let error = b.input.enter_module_view(0, "Module0000000000", &[], &[(0, q)]).unwrap_err().to_string();
+    assert_eq!(error, "masking partial axioms requires the earlier checks to be finished");
+    b.input.rollback(checkpoint).unwrap();
+}
+
+/// A rollback nested in a module, and a base ownership, start a new context generation even when every spelling
+/// resolves as before, and a store that checked a job of the earlier one serves a job of the later one fresh.
+#[test]
+fn a_rollback_or_an_ownership_starts_a_context_generation() {
+    let mut b = base();
+    let p = b.p;
+    let axiom = move |input: &mut Input, name: &str| -> crate::parse::Job {
+        let n = input.env.name(name);
+        input.declare(Declaration::Axiom { signature: Signature { name: n, params: vec![], ty: p }, unsafe_: false }).unwrap();
+        queued_job(input, n, None)
+    };
+    let mut jobs = Vec::new();
+    b.input.base_modules(&[("Base0".into(), vec![])]).unwrap();
+    jobs.push(axiom(&mut b.input, "unowned"));
+    let hp = b.input.env.name("hp");
+    b.input.base_owner(hp, 0).unwrap();
+    jobs.push(axiom(&mut b.input, "owned"));
+    module(&mut b.input, 1, &[0], |input| {
+        jobs.push(axiom(input, "before"));
+        let nested = input.checkpoint()?;
+        axiom(input, "rolled_back");
+        input.rollback(nested)?;
+        jobs.push(axiom(input, "after"));
+        input.flush()
+    })
+    .unwrap();
+    b.input.flush().unwrap();
+    b.input.t.freeze();
+    let env = b.input.env.snapshot_for_checking();
+    for pair in [[0, 1], [2, 3]] {
+        let [earlier, later] = pair.map(|i| &jobs[i]);
+        assert!(later.context.generation > earlier.context.generation);
+        let (_, warm, r) = crate::parse::check_job(b.input.t.fork(), &env, crate::nbe::Store::default(), earlier);
+        r.unwrap();
+        let (_, store, r) = crate::parse::check_job(b.input.t.fork(), &env, warm, later);
+        r.unwrap();
+        assert_eq!(store.generation(), Some(later.context.generation));
     }
 }
