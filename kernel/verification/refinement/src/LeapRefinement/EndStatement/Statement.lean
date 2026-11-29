@@ -1,24 +1,30 @@
 module
 
 public import LeapRefinement.EndStatement.Realizes
-public import Metalean.SetSemantics.Consistency.Extension
-public import Metalean.SetSemantics.Consistency.Main
-public import Metalean.Syntax.Expr
 
 /-!
-# End statement §§4–7: Provenance, roots, queries, `KernelSound`, premises, and consistency
+# End Statement §§4–7: `WorldFamily`, `Coherent`, `QueryPost`, `PhysicalAt`, `ExactAt`, `KernelSound`, Premises, and `KernelConsistentStmt`
 
-Transcribes `ideas/kernel-end-statement.md` §§4.1–4.2, §5, §6 (`GoodTranscript`, `BadTranscript`,
-`M1Witnesses`, `PositionalInductiveOnlySound`), and §7 (`Support`, `Extend`, `ModeledPrefix`,
-`kernel_consistent` statement).
+Lean 4.36.0-rc2 transcription of `ideas/kernel-end-statement.md` §§4–7 for the M1–M3 alphabets
+(`Allowed 1`, `Allowed 2`, `Allowed 3`). M4 placeholders (`StepPinnedM4`, `ExternalBytesEq`,
+snapshot/artifact observations, `KernelEntryPointsSoundStmt` for `FullAlphabet`) are omitted
+from Lean until M4 enters the Lean specification (Items 5 & 11).
 
-- Definitions and target statement `Prop`s only — **no proofs and no `sorry`**.
-- `ExtractionAndHostPremises` and `InHouseShellOps` are the **only** two hypothesis structures;
-  every field documents in one sentence what it assumes about the host or shell, and neither
-  structure contains any typing, `EnvWF`, or batch-validity premise.
-- Per `ideas/kernel-end-statement.md` §7 (`27aa4e8e57`), `KernelConsistentStmt` applies to a
-  dependency-closed sub-environment whose retained axioms are all modeled (not to a full cut
-  containing the stock prelude's `sorryAx` and `Bool.false`, where `E.Con` is false).
+Repairs included here (Batch B):
+- Item 1 (`InHouseShellOps`): replaces the contradictory `finishAttributedChecks` /
+  `finishErrorFraming` / `submitErrorFraming` with `FinishBatchPost`, `SubmitBatchPost`,
+  and `transactionShellLaws` (guarded by `UsesTransactions A`, covering both `.Ok` and `.Err`
+  and M2 value-ID ownership).
+- Item 3 & Item 10 (`ExtractionAndHostPremises`): lawful `hashMapLaws`/`hashSetLaws`
+  (`LawfulRustEq`), `coreStdLaws` (`core.mem.take`, `Result.is_err`, `Option.eq`, `Str.eq`,
+  `catch_unwind`), slot-scoped `nativeOnceLockLaw`, content-only `arcIdentityAndCowLaws`,
+  `limitsScopeLaws` (with sufficient-budget normal-return clause), and refined `GoodTranscript` /
+  `BadTranscript`.
+- Item 4 (`PhysicalAt`): anchors every observation at its own event's post-state `p[idx]?`
+  (never `endState p`), with bidirectional catalogue equality, real `savedFrame` checks at
+  `p[fr.eventIdx]?`, and exact M1–M3 `boundary` checks.
+- Item 6 (`WorldFamily` / `Coherent`): zero existential `baseWorld`/`replayRel` fields;
+  `Coherent` enforces scope invariance of both `coord` and `indDecor`.
 -/
 
 @[expose] public section
@@ -27,345 +33,57 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Metalean Metalean.Checker.Value CategoryTheory
 
-/-! ### §4.1 Provenance, evidence plans, and outside roots -/
+/-! ### §4.1 Support cuts, `CutPred`, `Selection`, `requiredCompletedCuts`, `WorldFamily`, `Coherent` -/
 
-/-- Coordinate identifying an external byte acquisition (outside leaf of an `EvidencePlan`). -/
-structure LeafCoord where
-  eventIdx : Nat
-  epoch : InputId
-  isBootstrap : Bool
-  isSection : Bool
-  isTrustedRead : Bool
-  bytes : ByteArray
-  expectedHash : Option Digest
-  moduleSpec : Option ModuleSpec
-  exportPath : Option String
-  sections : List (U32 × Digest)
-  toolchain : Option Digest
-
-/-- Project an `AcquisitionRecord` to its external `LeafCoord`. -/
-def AcquisitionRecord.toLeaf (acq : AcquisitionRecord) : LeafCoord where
-  eventIdx := acq.eventIdx
-  epoch := acq.epoch
-  isBootstrap := acq.isBootstrap
-  isSection := acq.isSection
-  isTrustedRead := acq.isTrustedRead
-  bytes := acq.bytes
-  expectedHash := acq.expectedHash
-  moduleSpec := acq.moduleSpec
-  exportPath := acq.exportPath
-  sections := acq.sections
-  toolchain := acq.toolchain
-
-/-- Structural equality test between two `ByteArray`s. -/
-def byteArrayEq (a b : ByteArray) : Bool :=
-  a.data == b.data
-
-/-- Structural compatibility between an acquisition `acq` and an earlier observed
-`PublishedProduct` `prod` (`ideas/kernel-end-statement.md` §4.1: strictly earlier writer
-event, identical bytes, compatible pinned format/checking identity, and matching source
-dependency addresses — pure structural test, no typing test). -/
-def matchesWriterProduct (acq : AcquisitionRecord) (prod : PublishedProduct) : Bool :=
-  prod.eventIdx < acq.eventIdx &&
-  prod.isSection == acq.isSection &&
-  prod.isBootstrap == acq.isBootstrap &&
-  byteArrayEq prod.bytes acq.bytes &&
-  (match acq.expectedHash, prod.hash with
-   | some h₁, some h₂ => byteArrayEq h₁ h₂
-   | none, _ => true
-   | some _, none => false) &&
-  (match acq.toolchain, prod.toolchain with
-   | some t₁, some t₂ => byteArrayEq t₁ t₂
-   | none, _ => true
-   | some _, none => false)
-
-/-- All acquisitions directly referenced along a `HistoryCut` (in chronological order). -/
-def cutAcquisitions : HistoryCut → List AcquisitionRecord
-  | .fresh _        => []
-  | .loaded b       => [b]
-  | .snoc h _       => cutAcquisitions h
-  | .imported h acq => cutAcquisitions h ++ [acq]
-
-/-- Primary semantic cut(s) whose acquisitions support an observation `o` (§4.1):
-empty for `boundary(e)` and `discrepancy`; settled base `H` for `freshReceipt`;
-producing cut for `productObs`. -/
+/-- Support history cuts required by an M1–M3 compulsory observation `o` (§4.1). -/
 def obsSupportCuts : Obs → List HistoryCut
-  | .boundary _ _                     => []
-  | .currentState _ _ H _ _ _ _ _     => [H]
-  | .savedFrame _ _ fr                => [fr.cut]
-  | .settledState _ _ H _ _           => [H]
-  | .retainedPrefix _ _ H _ _         => [H]
+  | .boundary _ _ => []
+  | .currentState _ _ H _ _ _ _ => [H]
+  | .savedFrame _ _ fr => [fr.cut]
+  | .settledState _ _ H _ => [H]
+  | .retainedPrefix _ _ H _ => [H]
   | .freshReceipt _ _ settledBase _ _ => [settledBase]
-  | .duplicateReceipt _ _ H _ _ _     => [H]
-  | .queryObs _ _ H _ _ _ _ _ _ _ _   => [H]
-  | .productObs _ prod                => [prod.producingCut]
-  | .discrepancy _ _                  => []
+  | .duplicateReceipt _ _ H _ _ _ _ _ => [H]
+  | .queryObs _ _ H _ _ _ _ _ _ _ _ => [H]
+  | .discrepancy _ _ => []
 
-/-- Node of an `EvidencePlan` tree for one acquisition: either resolved to a strictly earlier
-observed writer's `PublishedProduct` (recursing into the acquisitions supporting that writer's
-producing cut) or an external leaf coordinate (§4.1). -/
-inductive EvidenceNode where
-  | internalWriter (acq : AcquisitionRecord) (prod : PublishedProduct) (sub : List EvidenceNode)
-  | externalLeaf   (acq : AcquisitionRecord) (leaf : LeafCoord)
-
-/-- Collect all external leaf coordinates from an `EvidenceNode` (and its subtrees). -/
-def EvidenceNode.leaves : EvidenceNode → List LeafCoord
-  | .externalLeaf _ leaf      => [leaf]
-  | .internalWriter _ _ sub   => sub.flatMap EvidenceNode.leaves
-
-/-- Collect all cited writer producing cuts from an `EvidenceNode` (and its subtrees). -/
-def EvidenceNode.writerCuts : EvidenceNode → List HistoryCut
-  | .externalLeaf _ _          => []
-  | .internalWriter _ prod sub => prod.producingCut :: sub.flatMap EvidenceNode.writerCuts
-
-/-- Structural validity of an `EvidenceNode` relative to the products published in `p`
-and an upper bound `bound` on event indices (strictly decreasing on writer recursion, §4.1). -/
-inductive EvidenceNode.Valid (prods : List PublishedProduct) : Nat → EvidenceNode → Prop where
-  | externalLeaf {bound : Nat} {acq : AcquisitionRecord} {leaf : LeafCoord} :
-      acq.eventIdx < bound → leaf = acq.toLeaf →
-      EvidenceNode.Valid prods bound (.externalLeaf acq leaf)
-  | internalWriter {bound : Nat} {acq : AcquisitionRecord} {prod : PublishedProduct}
-      {sub : List EvidenceNode} :
-      acq.eventIdx < bound →
-      prod ∈ prods →
-      matchesWriterProduct acq prod = true →
-      sub.length = (cutAcquisitions prod.producingCut).length →
-      (∀ (i : Nat) (h1 : i < sub.length) (h2 : i < (cutAcquisitions prod.producingCut).length),
-        let child := sub[i]'h1
-        let childAcq := (cutAcquisitions prod.producingCut)[i]'h2
-        match child with
-        | .externalLeaf a _ => a = childAcq
-        | .internalWriter a _ _ => a = childAcq) →
-      (∀ (i : Nat) (h1 : i < sub.length),
-        EvidenceNode.Valid prods prod.eventIdx (sub[i]'h1)) →
-      EvidenceNode.Valid prods bound (.internalWriter acq prod sub)
-
-/-- Evidence plan for one observation `o` of prefix `p` (`ideas/kernel-end-statement.md` §4.1):
-one `EvidenceNode` per acquisition supporting `o`'s retained history (empty for `boundary(e)`
-and for fresh root-free observations). -/
-structure EvidencePlan (p : RustPrefix) (o : Obs) where
-  nodes : List EvidenceNode
-  valid :
-    let acqs := (obsSupportCuts o).flatMap cutAcquisitions
-    let prods := (journal p).publishedProducts
-    nodes.length = acqs.length ∧
-    ∀ (i : Nat) (h1 : i < nodes.length) (h2 : i < acqs.length),
-      (match nodes[i]'h1 with
-       | .externalLeaf a _ => a = acqs[i]'h2
-       | .internalWriter a _ _ => a = acqs[i]'h2) ∧
-      EvidenceNode.Valid prods (p.length + 1) (nodes[i]'h1)
-
-/-- Find the least-event-index matching earlier `PublishedProduct` for `acq` (§4.1 `defaultPlan`). -/
-def leastMatchingWriter (prods : List PublishedProduct) (acq : AcquisitionRecord) :
-    Option PublishedProduct :=
-  prods.foldl (fun best prod =>
-    if matchesWriterProduct acq prod then
-      match best with
-      | none => some prod
-      | some b => if prod.eventIdx < b.eventIdx then some prod else some b
-    else best) none
-
-/-- Default deterministic plan builder for a single acquisition (recursion decreases the
-event index `fuel`; no typing test guards the default, §4.1). -/
-def defaultNodeAux (prods : List PublishedProduct) : Nat → AcquisitionRecord → EvidenceNode
-  | 0, acq => .externalLeaf acq acq.toLeaf
-  | fuel + 1, acq =>
-    match leastMatchingWriter prods acq with
-    | some prod =>
-      let sub := (cutAcquisitions prod.producingCut).map (defaultNodeAux prods fuel)
-      .internalWriter acq prod sub
-    | none => .externalLeaf acq acq.toLeaf
-
-/-- Default evidence-plan node list for observation `o` in prefix `p` (§4.1 `defaultPlan`). -/
-def defaultPlanNodes (p : RustPrefix) (o : Obs) : List EvidenceNode :=
-  let prods := (journal p).publishedProducts
-  ((obsSupportCuts o).flatMap cutAcquisitions).map (defaultNodeAux prods p.length)
-
-/-! ### §4.2 Selection, Plans, `unionLeaves`, and Root Assignments -/
-
-/-- Finite selection of compulsory observations from `observations p` (§4.2). -/
-abbrev Selection (p : RustPrefix) := List (Fin (observations p).length)
-
-/-- Family of evidence plans for every selected observation in `J` (§4.2). -/
-abbrev Plans (p : RustPrefix) (J : Selection p) :=
-  (j : Fin (observations p).length) → j ∈ J → EvidencePlan p (observations p)[j]
-
-/-- Finite union of all selected external leaf coordinates across `(J, plans)` (§4.1). -/
-def unionLeaves {p : RustPrefix} (J : Selection p) (plans : Plans p J) : List LeafCoord :=
-  (J.attach.flatMap fun ⟨j, hj⟩ => (plans j hj).nodes.flatMap EvidenceNode.leaves)
-
-/-- Source-side semantic world assigned to an external byte root `b : LeafCoord` (§4.1):
-carries its logical `World` (`seedEnv = E`, `aboveSeed = refl`), source arenas, source
-ordered rows/blocks, and dependency-address mapping. -/
-structure SourceWorld (_b : LeafCoord) where
-  world : World
-  sourceArenas : CapturedArenas
-  sourceRows : List (U32 × Kernel.env.Decl)
-  depCoords : List (U32 × Occurrence)
-
-/-- Assignment of a `SourceWorld` to every outside leaf in `L` (§4.1). -/
-abbrev RootAssignment (L : List LeafCoord) := (b : {k // k ∈ L}) → SourceWorld b.val
-
-/-- Source-side format and declaration-content correspondence `ExternalBytesEq b sw` (§4.1):
-fixes independent source-side format equations for actual record tags, lengths, pools,
-structural names, terms, ordered block/row membership and dependency references, matching
-public types, transparent bodies, rules and flags by §§2–3. An external erased opaque needs
-a valid binding; its original submitted proof is not recovered. Neither loader correctness
-nor a local typing verdict is a field. -/
-def ExternalBytesEq (b : LeafCoord) (sw : SourceWorld b) : Prop :=
-  sw.world.ζ = sw.world.ζseed ∧
-  HEq sw.world.E sw.world.seedEnv ∧
-  (sw.sourceRows.map Prod.fst).Nodup ∧
-  b.bytes.size > 0 ∧
-  -- Every safe source row reads to its corresponding declared type / transparent body / rules in `sw.world.E`.
-  ∀ (k : Nat) (hk : k < sw.sourceRows.length),
-    let (nm, d) := sw.sourceRows[k]'hk
-    let occ : Occurrence := { epoch := b.epoch, eventIdx := b.eventIdx, rowInBlock := k }
-    let sc : ReadScope := {
-      epoch := b.epoch, eventIdx := b.eventIdx, arenas := sw.sourceArenas,
-      view := { currentModule := none, viewGeneration := 0#u64, partialMasked := [],
-                visibleRouting := fun n => n, isVisible := fun _ => true, baseCount := 0 },
-      stage := .completed
-    }
-    let B := sw.world.atScope sc
-    SafeDecl d →
-    ∃ rc, B.coord occ = some rc ∧
-      B.resolve nm = some occ ∧
-      match d.kind with
-      | .Axiom =>
-        ∃ (hnodup : d.params.val.Nodup) (η : Head sw.world.ζ (.const .axiom d.params.val.length)),
-          rc = .const .axiom d.params.val.length η ∧
-          ExprDenotes sw.world.E .all B sw.sourceArenas.nodes sw.sourceArenas.levels
-            d.params.val hnodup .nil (fun _ => none) d.ty (sw.world.E.get η).constType
-      | .Definition val _ =>
-        ∃ (hnodup : d.params.val.Nodup) (η : Head sw.world.ζ (.const .«def» d.params.val.length)),
-          rc = .const .«def» d.params.val.length η ∧
-          ExprDenotes sw.world.E .all B sw.sourceArenas.nodes sw.sourceArenas.levels
-            d.params.val hnodup .nil (fun _ => none) d.ty (sw.world.E.get η).constType ∧
-          ExprDenotes sw.world.E .all B sw.sourceArenas.nodes sw.sourceArenas.levels
-            d.params.val hnodup .nil (fun _ => none) val (sw.world.E.get η).defValue
-      | .Opaque =>
-        ∃ (hnodup : d.params.val.Nodup) (η : Head sw.world.ζ (.const .«opaque» d.params.val.length)),
-          rc = .const .«opaque» d.params.val.length η ∧
-          ExprDenotes sw.world.E .all B sw.sourceArenas.nodes sw.sourceArenas.levels
-            d.params.val hnodup .nil (fun _ => none) d.ty (sw.world.E.get η).constType
-      | _ => True
-
-/-- Source-side coverage above the private `PUnit` seed and bidirectional axiom ledger at a
-root `b` (`CatalogueAndLedgerAtRoot`, §4.1). -/
-def CatalogueAndLedgerAtRoot (b : LeafCoord) (sw : SourceWorld b) : Prop :=
-  let safeRowOccs : List Occurrence :=
-    (sw.sourceRows.zipIdx).filterMap fun (p, k) =>
-      if p.2.unsafe_ == false && p.2.«partial» == false then
-        some { epoch := b.epoch, eventIdx := b.eventIdx, rowInBlock := k }
-      else none
-  let safeAxRows : List (Occurrence × Kernel.env.Decl) :=
-    (sw.sourceRows.zipIdx).filterMap fun (p, k) =>
-      if p.2.unsafe_ == false && p.2.«partial» == false then
-        match p.2.kind with
-        | .Axiom => some ({ epoch := b.epoch, eventIdx := b.eventIdx, rowInBlock := k }, p.2)
-        | _ => none
-      else none
-  -- Root coverage above private `PUnit` seed:
-  (∀ sc o, (∃ rc, (sw.world.atScope sc).coord o = some rc) ↔ o ∈ safeRowOccs) ∧
-  (∀ sc (sig : Sig) (η : Head sw.world.ζ sig),
-    η.position ≠ ((Head.here : Head punitSigs (.«inductive» PUnit.sig)).map
-      (Env.Prefix.trans sw.world.seedFromPUnit sw.world.aboveSeed).sigs).position →
-    ∃ o rc, (sw.world.atScope sc).coord o = some rc ∧ rc.entryIndex = η.position) ∧
-  -- Bidirectional root axiom ledger:
-  (∀ sc,
-    (∀ entry ∈ safeAxRows,
-      let (o, d) := entry
-      ∃ (η : Head sw.world.ζ (.const .axiom d.params.val.length)) (hnodup : d.params.val.Nodup),
-        (sw.world.atScope sc).coord o = some (.const .axiom d.params.val.length η) ∧
-        ExprDenotes sw.world.E .all (sw.world.atScope sc) sw.sourceArenas.nodes sw.sourceArenas.levels
-          d.params.val hnodup .nil (fun _ => none) d.ty (sw.world.E.get η).constType) ∧
-    (∀ (nl : Nat) (η : Head sw.world.ζ (.const .axiom nl)),
-      ∃ entry ∈ safeAxRows,
-        let (o, d) := entry
-        ∃ (_ : d.params.val.length = nl),
-          (sw.world.atScope sc).coord o = some (.const .axiom nl η)))
-
-/-- Compatibility of root assignments on shared dependency coordinates (§4.1):
-roots sharing a dependency digest/coordinate agree on their bindings and operations under
-the stated embeddings (digest-to-byte binding required only for dependencies identified by
-digest alone). -/
-def SharedDependenciesAgree {L : List LeafCoord} (a : RootAssignment L) : Prop :=
-  ∀ (b₁ b₂ : {k // k ∈ L}),
-    -- Identical bytes (or matching digest for digest-identified section dependencies) yield
-    -- isomorphic assigned source worlds with agreeing coordinates and operations.
-    (byteArrayEq b₁.val.bytes b₂.val.bytes = true ∨
-      (∃ h₁ h₂, b₁.val.expectedHash = some h₁ ∧ b₂.val.expectedHash = some h₂ ∧
-        byteArrayEq h₁ h₂ = true)) →
-    (a b₁).world.ζ = (a b₂).world.ζ ∧ HEq (a b₁).world.E (a b₂).world.E
-
-/-- Root-premise conjunction `RootPremises L a` (`ideas/kernel-end-statement.md` §4.1):
-vacuously true at `L = []` (`RootAssignment []` is inhabited by `fun ⟨_, h⟩ => nomatch h`). -/
-def RootPremises (L : List LeafCoord) (a : RootAssignment L) : Prop :=
-  (∀ b, ExternalBytesEq b.val (a b) ∧ EnvWF (a b).world.E ∧ CatalogueAndLedgerAtRoot b.val (a b)) ∧
-  SharedDependenciesAgree a
-
-/-! ### §4.1 Required cuts, `WorldFamily`, `Coherent`, `QueryPost`, `PhysicalAt`, `ExactAt`, `FamilyOK` -/
-
-/-- Predecessor relation on `HistoryCut` (`h₁` is a reflexive-transitive prefix of `h₂`). -/
+/-- Predecessor relation on M1–M3 `HistoryCut` (`h₁` is a reflexive-transitive prefix of `h₂`). -/
 inductive CutPred : HistoryCut → HistoryCut → Prop where
   | refl (h : HistoryCut) : CutPred h h
   | snoc {h₁ h₂ : HistoryCut} {ev : SubmittedRecord} :
       CutPred h₁ h₂ → CutPred h₁ (.snoc h₂ ev)
-  | imported {h₁ h₂ : HistoryCut} {acq : AcquisitionRecord} :
-      CutPred h₁ h₂ → CutPred h₁ (.imported h₂ acq)
 
-/-- `requiredCompletedCuts J plans` (`ideas/kernel-end-statement.md` §4.1):
-the predecessor closure of the selected observations' settled cuts, replay-support cuts,
-and recursively selected writers' cuts. For a pending `freshReceipt`, includes its settled
-base `H`, not its provisional predecessors. -/
-def requiredCompletedCuts {p : RustPrefix} (J : Selection p) (plans : Plans p J)
-    (h : HistoryCut) : Prop :=
-  ∃ (j : Fin (observations p).length) (hj : j ∈ J),
-    (∃ hRoot ∈ obsSupportCuts (observations p)[j], CutPred h hRoot) ∨
-    (∃ node ∈ (plans j hj).nodes, ∃ hW ∈ node.writerCuts, CutPred h hW)
+/-- Finite selection of compulsory observations from `observations p` (§4.2). -/
+abbrev Selection (p : RustPrefix) := List (Fin (observations p).length)
 
-/-- Logical world family `WorldFamily p J plans roots` (§4.1):
-assigns a `World` to every required completed cut (and its predecessors/stages) via a
-`Diagram`, together with the base-world and replay-relation interpretations fixed by
-`(plans, roots)`. -/
-structure WorldFamily (p : RustPrefix) (J : Selection p) (plans : Plans p J)
-    (roots : RootAssignment (unionLeaves J plans)) where
+/-- `requiredCompletedCuts J` (`ideas/kernel-end-statement.md` §4.1) for M1–M3:
+the predecessor closure of the selected observations' settled cuts. For a pending `freshReceipt`,
+includes its settled base `H`, not its provisional predecessors. -/
+def requiredCompletedCuts {p : RustPrefix} (J : Selection p) (h : HistoryCut) : Prop :=
+  ∃ (j : Fin (observations p).length), j ∈ J ∧
+    ∃ hRoot ∈ obsSupportCuts (observations p)[j], CutPred h hRoot
+
+/-- Logical world family `WorldFamily p J` (§4.1) for M1–M3:
+assigns a `World` to every required completed cut and its predecessors via a `Diagram`, with
+no witness-chosen `baseWorld`/`replayRel` predicates (Items 5/11 & 6). -/
+structure WorldFamily (p : RustPrefix) (J : Selection p) where
   diagram : Diagram
-  coversReq : ∀ h, requiredCompletedCuts J plans h → diagram.inDom h
-  baseWorld : AcquisitionRecord → World → Prop
-  replayRel : AcquisitionRecord → World → World → Prop
+  coversReq : ∀ h, requiredCompletedCuts J h → diagram.inDom h
 
-/-- Coherent world family predicate `Coherent D` (`ideas/kernel-end-statement.md` §4.1):
-1. Root restrictions equal the given `roots` assignments (transported into the epoch).
-2. `baseWorld` and `replayRel` agree with the evidence plan choices: every external leaf
-   uses `roots`, and every internal writer node uses the writer's realized producing cut in `D`.
-3. Maps agree across shared cuts, original occurrence coordinates, restored frames,
-   dependency embeddings, and writer publications (distinct placements have distinct
-   `Occurrence` IDs even when linked by an import embedding). -/
-def Coherent {p : RustPrefix} {J : Selection p} {plans : Plans p J}
-    {roots : RootAssignment (unionLeaves J plans)}
-    (D : WorldFamily p J plans roots) : Prop :=
-  -- Root restrictions match assigned `SourceWorld`s for every external leaf in `plans`:
-  (∀ (j : Fin (observations p).length) (hj : j ∈ J) (node : EvidenceNode),
-    node ∈ (plans j hj).nodes →
-    match node with
-    | .externalLeaf acq leaf =>
-      ∀ (hl : leaf ∈ unionLeaves J plans) (W : World),
-        D.baseWorld acq W →
-          W.ζseed = (roots ⟨leaf, hl⟩).world.ζ ∧ HEq W.seedEnv (roots ⟨leaf, hl⟩).world.E
-    | .internalWriter acq prod _ =>
-      ∀ (hh : D.diagram.inDom prod.producingCut) (W : World),
-        D.baseWorld acq W →
-          W.ζseed = (D.diagram.world prod.producingCut hh).ζ ∧
-          HEq W.seedEnv (D.diagram.world prod.producingCut hh).E) ∧
-  -- World-local binding scopes agree on shared occurrences across distinct captured lookup scopes:
-  (∀ h (hh : D.diagram.inDom h) sc₁ sc₂ o,
-    ((D.diagram.world h hh).atScope sc₁).coord o = ((D.diagram.world h hh).atScope sc₂).coord o)
+/-- Coherent world family predicate `Coherent D` (§4.1) for M1–M3:
+every cut in `D.diagram` has scope-invariant `coord` AND `indDecor` maps across all `ReadScope`s,
+and agrees with `ScopeResolveEq` at every completed scope. -/
+def Coherent {p : RustPrefix} {J : Selection p} (D : WorldFamily p J) : Prop :=
+  ∀ h (hh : D.diagram.inDom h),
+    let W := D.diagram.world h hh
+    (∀ sc₁ sc₂ o, (W.atScope sc₁).coord o = (W.atScope sc₂).coord o) ∧
+    (∀ sc₁ sc₂ {ι} (η : Head W.ζ (.«inductive» ι)),
+      (W.atScope sc₁).indDecor η = (W.atScope sc₂).indDecor η) ∧
+    ScopeResolveEq h W
 
-/-- Peel the first `n` written `Lam`/`Let` binders of expression handle `e` in `nodes`,
-returning `(peeledBinders, residualBody)` (where each peeled binder is `.inl ty` for `Lam`
-or `.inr (ty, val)` for `Let`) or `none` if fewer than `n` written binders exist (§4.1). -/
+/-! ### §4.1 Query syntax peeling, safe scoping, and `QueryPost` (M3; Item 9 refinements in Batch C) -/
+
+/-- Peel the first `n` written `Lam`/`Let` binders of expression handle `e` in `nodes`. -/
 def peelWrittenBinders (nodes : Nat → Option Kernel.expr_ast.Node) :
     Nat → U32 → Option (List (U32 ⊕ (U32 × U32)) × U32)
   | 0, e => some ([], e)
@@ -397,10 +115,7 @@ def peelWrittenLams (nodes : Nat → Option Kernel.expr_ast.Node) :
       (peelWrittenLams nodes n b).map fun (doms, body) => (t :: doms, body)
     | _ => none
 
-/-- Safe scoped query syntax test (§4.1 line 378): every bound index lies below binder depth,
-no raw `Free` IDs escape, universe parameters lie in `ps` (`ps.Nodup`), and every explicit
-constant / projection owner / needed implicit literal reference has a safe binding in `B`.
-Does NOT ask for a reading or typing of the body. -/
+/-- Safe scoped query universe test (§4.1). -/
 inductive SafeScopedUniv (levels : Nat → Option Kernel.level_ast.Univ) (ps : List U32) :
     U32 → Prop where
   | zero {l} : levels l.val = some .Zero → SafeScopedUniv levels ps l
@@ -411,6 +126,9 @@ inductive SafeScopedUniv (levels : Nat → Option Kernel.level_ast.Univ) (ps : L
   | imax {l a b} : levels l.val = some (.IMax a b) →
       SafeScopedUniv levels ps a → SafeScopedUniv levels ps b → SafeScopedUniv levels ps l
 
+/-- Safe scoped query expression test (§4.1): requires only actually-used implicit literal
+support names (`N(0)` needs `Nat.zero` only, not `Nat.succ`; `L([])` needs `List.nil` and
+`Char` only, not `List.cons`/`Char.ofNat`). -/
 inductive SafeScopedExpr {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
     (B : BindingTable E pre) (arenas : CapturedArenas) (ps : List U32) :
     Nat → U32 → Prop where
@@ -438,12 +156,17 @@ inductive SafeScopedExpr {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
       (∃ occ rc, B.resolve o = some occ ∧ B.coord occ = some rc) →
       SafeScopedExpr B arenas ps d s → SafeScopedExpr B arenas ps d e
   | natLit {d e k} : arenas.nodes e.val = some (.Nat k) →
-      (∃ o₁ rc₁ o₂ rc₂, B.support `Nat.zero = some o₁ ∧ B.coord o₁ = some rc₁ ∧
-        B.support `Nat.succ = some o₂ ∧ B.coord o₂ = some rc₂) →
+      (∃ o₁ rc₁, B.support `Nat.zero = some o₁ ∧ B.coord o₁ = some rc₁) →
+      (k.val > 0 → ∃ o₂ rc₂, B.support `Nat.succ = some o₂ ∧ B.coord o₂ = some rc₂) →
       SafeScopedExpr B arenas ps d e
   | strLit {d e s} : arenas.nodes e.val = some (.Str s) →
-      (∀ nm ∈ [`Nat.zero, `Nat.succ, `Char, `Char.ofNat, `List.nil, `List.cons, `String.ofList],
+      (∀ nm ∈ [`String.ofList, `List.nil, `Char],
         ∃ o rc, B.support nm = some o ∧ B.coord o = some rc) →
+      (s.toList ≠ [] →
+        (∀ nm ∈ [`List.cons, `Char.ofNat, `Nat.zero],
+          ∃ o rc, B.support nm = some o ∧ B.coord o = some rc) ∧
+        ((∃ c ∈ s.toList, c.toNat > 0) →
+          ∃ o rc, B.support `Nat.succ = some o ∧ B.coord o = some rc)) →
       SafeScopedExpr B arenas ps d e
 
 /-- Reading of a list of peeled written λ/let binders into a `LocalTele` (§4.1). -/
@@ -476,79 +199,84 @@ inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
       E[Ξ.toCtx] ⊢ v.subst Ξ.letSubst : A.subst Ξ.letSubst →
       LocalTeleWF E (Ξ.snocLet A v)
 
-/-- Extract the variable-only binder domains of a `LocalTele` (with prior `letSubst` applied),
-matching the returned `n` Π or λ binders of `inferUnder`/`whnfUnder` (§4.1 lines 380–381). -/
-def LocalTele.varDomains {ζ : Sigs} {ℓ : Nat} :
-    {n m : Nat} → LocalTele ζ ℓ n m → List (Σ k : Nat, Expr ζ ℓ k)
-  | _, _, .nil => []
-  | _, _, .snocVar (m := m') Ξ A => Ξ.varDomains ++ [⟨m', A.subst Ξ.letSubst⟩]
-  | _, _, .snocLet Ξ _ _ => Ξ.varDomains
-
-/-- Query semantic postcondition `QueryPost W view kind params arg1 arg2 n result arenas`
-(`ideas/kernel-end-statement.md` §4.1 lines 378–382):
-peels the first `n` written λ/let binders with `φ = fun _ => none`, requires safe scoped
-syntax and a well-formed first-operand telescope `Ξ`, and asserts the exact `inferUnder`,
-`whnfUnder`, or `defEqUnder` judgment. -/
-def QueryPost (W : World) (epoch eventIdx : Nat) (view : CapturedView)
+/-- Query semantic postcondition `QueryPost` (`ideas/kernel-end-statement.md` §4.1 lines 378–382;
+reads input handles in `preArenas` and returned result in `postArenas`; full domain-matching
+predicate and `TypedRead` on WHNF follow in Batch C Item 9). -/
+def QueryPost (W : World) (epoch eventIdx : Nat)
     (kind : QueryKind) (params : List U32) (arg1 : U32) (arg2 : Option U32) (n : Usize)
-    (result : QueryResultVal) (arenas : CapturedArenas) : Prop :=
-  let sc : ReadScope := { epoch, eventIdx, arenas, view, stage := .completed }
-  let B := W.atScope sc
+    (result : QueryResultVal) (preArenas postArenas : CapturedArenas) : Prop :=
+  let scPre : ReadScope := { epoch, eventIdx, arenas := preArenas, stage := .completed }
+  let scPost : ReadScope := { epoch, eventIdx, arenas := postArenas, stage := .completed }
+  let BPre := W.atScope scPre
+  let BPost := W.atScope scPost
   ∀ (hnodup : params.Nodup),
-    SafeScopedExpr B arenas params 0 arg1 →
-    (∀ b, arg2 = some b → SafeScopedExpr B arenas params 0 b) →
+    SafeScopedExpr BPre preArenas params 0 arg1 →
+    (∀ b, arg2 = some b → SafeScopedExpr BPre preArenas params 0 b) →
     ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
-      peelWrittenBinders arenas.nodes n.val arg1 = some (bs₁, body₁) →
+      peelWrittenBinders preArenas.nodes n.val arg1 = some (bs₁, body₁) →
       ∀ (m : Nat) (Ξ : LocalTele W.ζ params.length n.val m),
-        PeelTeleDenotes W.E B arenas params hnodup bs₁ Ξ →
+        PeelTeleDenotes W.E BPre preArenas params hnodup bs₁ Ξ →
         LocalTeleWF W.E Ξ →
         match kind, result with
         | .infer, .expr res =>
           ∃ (piDoms : List U32) (resBody : U32)
             (e T : Expr W.ζ params.length n.val) (uT : Level params.length),
-            peelWrittenPis arenas.nodes n.val res = some (piDoms, resBody) ∧
-            -- Returned `n` Πs have domains matching the peeled telescope:
+            peelWrittenPis postArenas.nodes n.val res = some (piDoms, resBody) ∧
             piDoms.length = n.val ∧
-            -- Input body and output body both satisfy `TypedRead` (coherent with all alternate readings):
-            TypedRead W.E .all B arenas.nodes arenas.levels params hnodup Ξ (fun _ => none)
+            TypedRead W.E .all BPost postArenas.nodes postArenas.levels params hnodup Ξ (fun _ => none)
               resBody T (.sort uT) ∧
-            TypedRead W.E .all B arenas.nodes arenas.levels params hnodup Ξ (fun _ => none)
+            TypedRead W.E .all BPre preArenas.nodes preArenas.levels params hnodup Ξ (fun _ => none)
               body₁ e (T.subst Ξ.letSubst) ∧
             W.E[Ξ.toCtx] ⊢ T.subst Ξ.letSubst : .sort uT ∧
             W.E[Ξ.toCtx] ⊢ e.subst Ξ.letSubst : T.subst Ξ.letSubst
         | .whnf, .expr res =>
           ∀ (e : Expr W.ζ params.length n.val) (T : Expr W.ζ params.length m),
-            ExprDenotes W.E .all B arenas.nodes arenas.levels params hnodup Ξ (fun _ => none) body₁ e →
+            ExprDenotes W.E .all BPre preArenas.nodes preArenas.levels params hnodup Ξ (fun _ => none) body₁ e →
             W.E[Ξ.toCtx] ⊢ e.subst Ξ.letSubst : T →
             ∃ (lamDoms : List U32) (resBody : U32) (w : Expr W.ζ params.length n.val),
-              peelWrittenLams arenas.nodes n.val res = some (lamDoms, resBody) ∧
+              peelWrittenLams postArenas.nodes n.val res = some (lamDoms, resBody) ∧
               lamDoms.length = n.val ∧
-              ExprDenotes W.E .all B arenas.nodes arenas.levels params hnodup Ξ (fun _ => none) resBody w ∧
+              TypedRead W.E .all BPost postArenas.nodes postArenas.levels params hnodup Ξ (fun _ => none)
+                resBody w T ∧
               W.E[Ξ.toCtx] ⊢ e.subst Ξ.letSubst ≡ w.subst Ξ.letSubst : T
         | .defEq, .flag true =>
           ∀ (b : U32), arg2 = some b →
             ∀ (bs₂ : List (U32 ⊕ (U32 × U32))) (body₂ : U32),
-              peelWrittenBinders arenas.nodes n.val b = some (bs₂, body₂) →
+              peelWrittenBinders preArenas.nodes n.val b = some (bs₂, body₂) →
               ∀ (e₁ e₂ : Expr W.ζ params.length n.val) (T : Expr W.ζ params.length m),
-                ExprDenotes W.E .all B arenas.nodes arenas.levels params hnodup Ξ (fun _ => none) body₁ e₁ →
-                ExprDenotes W.E .all B arenas.nodes arenas.levels params hnodup Ξ (fun _ => none) body₂ e₂ →
+                ExprDenotes W.E .all BPre preArenas.nodes preArenas.levels params hnodup Ξ (fun _ => none) body₁ e₁ →
+                ExprDenotes W.E .all BPre preArenas.nodes preArenas.levels params hnodup Ξ (fun _ => none) body₂ e₂ →
                 W.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T →
                 W.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T →
                 W.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T
         | .defEq, .flag false => True
         | _, _ => False
 
+/-! ### §4.1 Unconditional physical accounting `PhysicalAt` and semantic `ExactAt` (Item 4) -/
+
+/-- Exact bidirectional equality between a journalled key list and the physical `env.decls` map
+of `inp`. -/
+def PhysicalCatalogueEq (inp : Kernel.parse.Input) (keys : List U32) : Prop :=
+  (∀ k ∈ keys, ∃ d, lookupDeclInMap inp.env.decls k = Result.ok (some d)) ∧
+  (∀ (k : U32) (d : Kernel.env.Decl),
+    lookupDeclInMap inp.env.decls k = Result.ok (some d) → k ∈ keys)
+
 /-- Unconditional physical/structural accounting `PhysicalAt p o`
-(`ideas/kernel-end-statement.md` §4.1 line 384):
-- `PhysicalAt p (.discrepancy _ _) := False`.
-- Checks mandatory boundary effects, physical declaration map consistency (applying active
-  partial masks and retaining pre-failure settled cuts on poison), saved frames, fresh/duplicate
-  row deltas, and product publications, independently of external semantic worlds. -/
+(`ideas/kernel-end-statement.md` §4.1 line 384, Item 4):
+- Anchors **every** observation at its own event `p[idx]?` (never `endState p`), so historical
+  observations survive later rollbacks and input drops, and buggy earlier rows are caught
+  immediately even if the input is later rolled back or dropped.
+- Enforces bidirectional catalogue equality (`PhysicalCatalogueEq`) on ready `currentState`s
+  and on every `savedFrame` at its own `checkpoint` event `p[fr.eventIdx]?`.
+- Checks mandatory post-state effects on every M1–M3 `boundary` call. -/
 def PhysicalAt (p : RustPrefix) : Obs → Prop
   | .discrepancy _ _ => False
   | .boundary idx ev =>
-    idx < p.length ∧
+    p[idx]? = some ev ∧
     match ev with
+    | ⟨.newInput _, _, ret, post, _⟩ =>
+      ∃ inp, post.inputs ret = some inp ∧ drained inp ∧
+        ∀ k, lookupDeclInMap inp.env.decls k = Result.ok none
     | ⟨.strName iid pfx s, _, ret, post, _⟩ =>
       ∃ (inp : Kernel.parse.Input) (hs : s.toUTF8.size ≤ Usize.max),
         post.inputs iid = some inp ∧
@@ -563,102 +291,149 @@ def PhysicalAt (p : RustPrefix) : Obs → Prop
       ∃ inp, post.inputs iid = some inp ∧
         arenaCell inp.t.scope.nodes ret.val = some e
     | ⟨.declare iid _, _, .Ok (), post, obs⟩ =>
-      ∃ inp, post.inputs iid = some inp ∧ obs.removedKeys = []
+      ∃ inp, post.inputs iid = some inp ∧
+        obs.removedKeys = [] ∧
+        ∀ r ∈ obs.installedDelta, lookupDeclInMap inp.env.decls r.1 = Result.ok (some r.2)
+    | ⟨.declare iid _, _, .Err _, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp ∧ inp.transaction_failed = true
     | ⟨.flush iid, _, .Ok (), post, _⟩ =>
       ∃ inp, post.inputs iid = some inp ∧ drained inp
     | ⟨.flush iid, _, .Err _, post, _⟩ =>
       ∃ inp, post.inputs iid = some inp ∧ inp.transaction_failed = true
-    | ⟨.artifactOp _ (.commitModuleArtifact _ _ _), _, .Ok sec, post, _⟩ =>
-      sec ∈ post.publishedSections
-    | ⟨.snapshotOp (.write _ dest), _, .ok (), post, obs⟩ =>
-      ∃ ren, obs.publishedRename = some ren ∧ ren.destination = dest ∧ ren ∈ post.publishedRenames
-    | ⟨.snapshotOp (.writeBootstrap _ dest _ _), _, .ok (), post, obs⟩ =>
-      ∃ ren, obs.publishedRename = some ren ∧ ren.destination = dest ∧ ren ∈ post.publishedRenames
-    | ⟨.snapshotOp (.create _), _, .ok dest, post, obs⟩ =>
-      ∃ ren, obs.publishedRename = some ren ∧ ren.destination = dest ∧ ren ∈ post.publishedRenames
-    | _ => True
-  | .currentState _ iid _ _ failed _ _ installedKeys =>
-    ∀ inp, (endState p).inputs iid = some inp →
-      (failed = false →
-        ∀ kOcc ∈ installedKeys,
-          ∃ d, lookupDeclInMap inp.env.decls kOcc.1 = Result.ok (some d))
-  | .savedFrame _ _ fr =>
-    fr.capturedArenas.nameCount ≥ 0
-  | .settledState _ _ _ _ _ => True
-  | .retainedPrefix _ _ _ _ _ => True
-  | .freshReceipt _ _ _ _ sub =>
-    sub.rows.removed = []
-  | .duplicateReceipt _ _ _ _ existing delta =>
-    !existing.isEmpty ∧ delta.rows = [] ∧ delta.removed = []
-  | .queryObs _ _ _ _ _ _ _ _ _ _ _ => True
-  | .productObs _ prod =>
-    prod.bytes.size > 0
+    | ⟨.checkpoint iid, _, .Ok tid, post, _⟩ =>
+      ∃ inp cp oid, post.inputs iid = some inp ∧ drained inp ∧
+        post.tokens tid = some cp ∧
+        post.tokenOwnerIds tid = some oid ∧
+        (post.activeOwnerIds iid).head? = some oid
+    | ⟨.checkpoint iid, _, .Err _, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp ∧ (drained inp ∨ inp.transaction_failed = true)
+    | ⟨.commitCp iid _, _, .Ok (), post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp ∧ drained inp
+    | ⟨.commitCp iid _, _, .Err _, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp
+    | ⟨.rollbackCp iid tid, _, .Ok (), post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp ∧ drained inp ∧ post.tokens tid = none
+    | ⟨.rollbackCp iid tid, _, .Err _, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp ∧ post.tokens tid = none
+    | ⟨.whnfUnder iid _ _ _, _, .Ok _, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp ∧ drained inp
+    | ⟨.whnfUnder iid _ _ _, _, .Err _, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp
+    | ⟨.inferUnder iid _ _ _, _, .Ok _, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp ∧ drained inp
+    | ⟨.inferUnder iid _ _ _, _, .Err _, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp
+    | ⟨.defEqUnder iid _ _ _ _, _, .Ok _, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp ∧ drained inp
+    | ⟨.defEqUnder iid _ _ _ _, _, .Err _, post, _⟩ =>
+      ∃ inp, post.inputs iid = some inp
+  | .currentState idx iid _ _ failed arenas installedKeys =>
+    ∃ ev inp,
+      p[idx]? = some ev ∧
+      ev.post.inputs iid = some inp ∧
+      inp.transaction_failed = failed ∧
+      arenas = captureArenas inp ∧
+      (failed = false → PhysicalCatalogueEq inp (installedKeys.map Prod.fst))
+  | .savedFrame idx iid fr =>
+    ∃ ev inp saveEv saveInp,
+      p[idx]? = some ev ∧
+      ev.post.inputs iid = some inp ∧
+      fr.eventIdx ≤ idx ∧
+      p[fr.eventIdx]? = some saveEv ∧
+      saveEv.post.inputs iid = some saveInp ∧
+      drained saveInp ∧
+      fr.capturedArenas = captureArenas saveInp ∧
+      PhysicalCatalogueEq saveInp (fr.capturedKeys.map Prod.fst)
+  | .settledState idx iid _ arenas =>
+    ∃ ev inp,
+      p[idx]? = some ev ∧
+      ev.post.inputs iid = some inp ∧
+      drained inp ∧
+      arenas = captureArenas inp
+  | .retainedPrefix idx iid _ arenas =>
+    ∃ ev inp,
+      p[idx]? = some ev ∧
+      ev.post.inputs iid = some inp ∧
+      arenas = captureArenas inp
+  | .freshReceipt idx iid _ _ sub =>
+    ∃ ev inp,
+      p[idx]? = some ev ∧
+      ev.post.inputs iid = some inp ∧
+      sub.rows.removed = [] ∧
+      (∀ nm ∈ sub.captured.expectedNames, ∃ d, (nm, d) ∈ sub.rows.rows) ∧
+      (∀ r ∈ sub.rows.rows, lookupDeclInMap inp.env.decls r.1 = Result.ok (some r.2))
+  | .duplicateReceipt idx iid _ _ decl _ existing delta =>
+    ∃ ev inp,
+      p[idx]? = some ev ∧
+      ev.post.inputs iid = some inp ∧
+      existing.length = (submittedPrimaryNames decl).length ∧
+      delta.rows = [] ∧
+      delta.removed = []
+  | .queryObs idx iid _ _ _ _ _ _ _ preArenas postArenas =>
+    ∃ ev preInp postInp,
+      p[idx]? = some ev ∧
+      ev.pre.inputs iid = some preInp ∧
+      ev.post.inputs iid = some postInp ∧
+      drained postInp ∧
+      preArenas = captureArenas preInp ∧
+      postArenas = captureArenas postInp ∧
+      -- Existing entry arena cells are preserved across queries (no overwriting input handles):
+      (∀ i n, preArenas.nodes i = some n → postArenas.nodes i = some n) ∧
+      (∀ i u, preArenas.levels i = some u → postArenas.levels i = some u) ∧
+      (∀ i k, preArenas.keys i = some k → postArenas.keys i = some k)
 
-/-- Per-observation semantic exactness `ExactAtCore fullInd D o`
-(`ideas/kernel-end-statement.md` §4.1 line 384):
-checks `CutOKCore fullInd` for every settled semantic cut of `o`, exact fresh/duplicate
-receipts, `QueryPost` for successful queries, and writer/product correspondence. -/
-def ExactAtCore (fullInd : Bool) {p : RustPrefix} {J : Selection p} {plans : Plans p J}
-    {roots : RootAssignment (unionLeaves J plans)}
-    (D : WorldFamily p J plans roots) : Obs → Prop
+/-- Per-observation semantic exactness `ExactAtCore fullInd D o` (§4.1). -/
+def ExactAtCore (fullInd : Bool) {p : RustPrefix} {J : Selection p}
+    (D : WorldFamily p J) : Obs → Prop
   | .boundary _ _ => True
-  | .currentState _ _ H _ _ _ _ _ =>
-    ∃ hh : D.diagram.inDom H, CutOKCore fullInd D.baseWorld D.replayRel D.diagram H hh
+  | .currentState _ _ H _ _ _ _ =>
+    ∃ hh : D.diagram.inDom H, CutOKCore fullInd D.diagram H hh
   | .savedFrame _ _ fr =>
-    ∃ hh : D.diagram.inDom fr.cut, CutOKCore fullInd D.baseWorld D.replayRel D.diagram fr.cut hh
-  | .settledState _ _ H _ _ =>
-    ∃ hh : D.diagram.inDom H, CutOKCore fullInd D.baseWorld D.replayRel D.diagram H hh
-  | .retainedPrefix _ _ H _ _ =>
-    ∃ hh : D.diagram.inDom H, CutOKCore fullInd D.baseWorld D.replayRel D.diagram H hh
+    ∃ hh : D.diagram.inDom fr.cut, CutOKCore fullInd D.diagram fr.cut hh
+  | .settledState _ _ H _ =>
+    ∃ hh : D.diagram.inDom H, CutOKCore fullInd D.diagram H hh
+  | .retainedPrefix _ _ H _ =>
+    ∃ hh : D.diagram.inDom H, CutOKCore fullInd D.diagram H hh
   | .freshReceipt _ _ settledBase _ sub =>
-    -- Settled base `H` satisfies `CutOK`; actual submission/delta recorded in `Q` (typing due on promotion).
-    (∃ hh : D.diagram.inDom settledBase,
-      CutOKCore fullInd D.baseWorld D.replayRel D.diagram settledBase hh) ∧
-    sub.rows.removed = []
-  | .duplicateReceipt _ _ H _ existing delta =>
-    (∃ hh : D.diagram.inDom H, CutOKCore fullInd D.baseWorld D.replayRel D.diagram H hh) ∧
-    !existing.isEmpty ∧ delta.rows = [] ∧ delta.removed = []
-  | .queryObs eventIdx iid H view kind params arg1 arg2 n result arenas =>
+    (∃ hh : D.diagram.inDom settledBase, CutOKCore fullInd D.diagram settledBase hh) ∧
+    sub.rows.removed = [] ∧
+    ∀ nm ∈ sub.captured.expectedNames, ∃ d, (nm, d) ∈ sub.rows.rows
+  | .duplicateReceipt _ _ H _ decl _ existing delta =>
+    (∃ hh : D.diagram.inDom H, CutOKCore fullInd D.diagram H hh) ∧
+    existing.length = (submittedPrimaryNames decl).length ∧
+    delta.rows = [] ∧ delta.removed = []
+  | .queryObs eventIdx iid H kind params arg1 arg2 n result preArenas postArenas =>
     ∃ hh : D.diagram.inDom H,
-      CutOKCore fullInd D.baseWorld D.replayRel D.diagram H hh ∧
-      QueryPost (D.diagram.world H hh) iid eventIdx view kind params arg1 arg2 n result arenas
-  | .productObs _ prod =>
-    ∃ hh : D.diagram.inDom prod.producingCut,
-      CutOKCore fullInd D.baseWorld D.replayRel D.diagram prod.producingCut hh ∧
-      prod.bytes.size > 0
+      CutOKCore fullInd D.diagram H hh ∧
+      QueryPost (D.diagram.world H hh) iid eventIdx kind params arg1 arg2 n result preArenas postArenas
   | .discrepancy _ _ => False
 
 /-- Full per-observation exactness `ExactAt` (§4.1). -/
-def ExactAt {p : RustPrefix} {J : Selection p} {plans : Plans p J}
-    {roots : RootAssignment (unionLeaves J plans)}
-    (D : WorldFamily p J plans roots) (o : Obs) : Prop :=
+def ExactAt {p : RustPrefix} {J : Selection p} (D : WorldFamily p J) (o : Obs) : Prop :=
   ExactAtCore true D o
 
-/-- Joint family satisfaction `FamilyOKCore` / `FamilyOK` (`ideas/kernel-end-statement.md` §4.2
-lines 393–396). -/
-def FamilyOKCore (fullInd : Bool) {p : RustPrefix} {J : Selection p} {plans : Plans p J}
-    {roots : RootAssignment (unionLeaves J plans)}
-    (D : WorldFamily p J plans roots) : Prop :=
+/-- Joint family satisfaction `FamilyOKCore` / `FamilyOK` (§4.2). -/
+def FamilyOKCore (fullInd : Bool) {p : RustPrefix} {J : Selection p}
+    (D : WorldFamily p J) : Prop :=
   Coherent D ∧
-  (∀ h (hh : requiredCompletedCuts J plans h),
-    CutOKCore fullInd D.baseWorld D.replayRel D.diagram h (D.coversReq h hh)) ∧
+  (∀ h (hh : requiredCompletedCuts J h), CutOKCore fullInd D.diagram h (D.coversReq h hh)) ∧
   ∀ j (hj : j ∈ J), ExactAtCore fullInd D (observations p)[j]
 
-def FamilyOK {p : RustPrefix} {J : Selection p} {plans : Plans p J}
-    {roots : RootAssignment (unionLeaves J plans)}
-    (D : WorldFamily p J plans roots) : Prop :=
+def FamilyOK {p : RustPrefix} {J : Selection p} (D : WorldFamily p J) : Prop :=
   FamilyOKCore true D
 
 /-! ### §6 Concrete M1 non-vacuity witnesses (`GoodTranscript`, `BadTranscript`, `M1Witnesses`) -/
 
 /-- Exact 7-call positive M1 transcript (`ideas/kernel-end-statement.md` §6 line 438):
 `new(1)`, `str_name(0, "D")`, `level(Succ(0)) = one`, `node(Sort(0)) = p`, `node(Sort(one)) = t`,
-`declare(D : t := p, Abbrev, Safe) = Ok`, `flush = Ok`. -/
+`declare(Definition ⟨D, [], t⟩ p Abbrev Safe) = Ok ()`, `flush = Ok ()`, with uncancelled host
+limits, fresh receipt at `e5`, and one-step settled cut at `e6`. -/
 def GoodTranscript (p : RustPrefix) : Prop :=
   ∃ (e0 e1 e2 e3 e4 e5 e6 : CallEvent)
     (threads : NonZeroUsize) (iid : InputId)
     (dName one pNode tNode : U32),
     p = [e0, e1, e2, e3, e4, e5, e6] ∧
+    (∀ ev ∈ p, ev.hostObs.limitsBefore.cancel = false ∧ ev.hostObs.limitsBefore.maxRecDepth = none) ∧
     _root_.core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN = Result.ok threads ∧
     e0.call = .newInput threads ∧
     HEq e0.ret iid ∧
@@ -673,15 +448,19 @@ def GoodTranscript (p : RustPrefix) : Prop :=
     e5.call = .declare iid (.Definition ⟨dName, alloc.vec.Vec.new U32, tNode⟩ pNode .Abbrev .Safe) ∧
     HEq e5.ret (core.result.Result.Ok () : core.result.Result Unit KernelError) ∧
     e6.call = .flush iid ∧
-    HEq e6.ret (core.result.Result.Ok () : core.result.Result Unit KernelError)
+    HEq e6.ret (core.result.Result.Ok () : core.result.Result Unit KernelError) ∧
+    (∃ sub, Obs.freshReceipt 5 iid (.fresh iid) (.fresh iid) sub ∈ observations p) ∧
+    (∃ sub arenas, Obs.settledState 6 iid (.snoc (.fresh iid) sub) arenas ∈ observations p)
 
 /-- Exact 7-call negative M1 transcript (`ideas/kernel-end-statement.md` §6 line 438):
-same builders, `declare(D : p := p, Abbrev, Safe) = Ok`, `flush = Err` (`Sort 0 : Sort 1`). -/
+same builders, `declare(Definition ⟨D, [], p⟩ p Abbrev Safe) = Ok ()`, `flush = Err err`,
+with uncancelled host limits and retained empty seed cut at `e6`. -/
 def BadTranscript (p : RustPrefix) : Prop :=
   ∃ (e0 e1 e2 e3 e4 e5 e6 : CallEvent)
     (threads : NonZeroUsize) (iid : InputId)
     (dName one pNode tNode : U32) (err : KernelError),
     p = [e0, e1, e2, e3, e4, e5, e6] ∧
+    (∀ ev ∈ p, ev.hostObs.limitsBefore.cancel = false ∧ ev.hostObs.limitsBefore.maxRecDepth = none) ∧
     _root_.core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN = Result.ok threads ∧
     e0.call = .newInput threads ∧
     HEq e0.ret iid ∧
@@ -696,42 +475,46 @@ def BadTranscript (p : RustPrefix) : Prop :=
     e5.call = .declare iid (.Definition ⟨dName, alloc.vec.Vec.new U32, pNode⟩ pNode .Abbrev .Safe) ∧
     HEq e5.ret (core.result.Result.Ok () : core.result.Result Unit KernelError) ∧
     e6.call = .flush iid ∧
-    HEq e6.ret (core.result.Result.Err err : core.result.Result Unit KernelError)
+    HEq e6.ret (core.result.Result.Err err : core.result.Result Unit KernelError) ∧
+    (∃ arenas, Obs.retainedPrefix 6 iid (.fresh iid) arenas ∈ observations p)
 
 /-- Closed non-vacuity conjunct included in every milestone (`ideas/kernel-end-statement.md` §6). -/
 def M1Witnesses : Prop :=
-  (∃ p, ExecPinned p ∧ Live p ∧ GoodTranscript p) ∧
-  (∃ p, ExecPinned p ∧ Live p ∧ BadTranscript p)
+  (∃ p, ExecPinnedSlice p ∧ Live p ∧ GoodTranscript p) ∧
+  (∃ p, ExecPinnedSlice p ∧ Live p ∧ BadTranscript p)
 
-/-! ### §4.2 Headline theorem predicate (`KernelSound`) and named weaker variant -/
+/-! ### §4.2 Headline theorem predicate (`KernelSound`) and named weaker variant (M1–M3) -/
 
-/-- Exact end-statement soundness proposition `KernelSound A`
-(`ideas/kernel-end-statement.md` §4.2 lines 398–403). -/
+/-- Exact M1–M3 end-statement soundness proposition `KernelSound A` (§4.2, M4 deferred). -/
 def KernelSound (A : Call → Prop) : Prop :=
-  M1Witnesses ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned p → Live p →
+  M1Witnesses ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinnedSlice p → Live p →
     (∀ o ∈ observations p, PhysicalAt p o) ∧
-    ∀ (J : Selection p) (plans : Plans p J) (roots : RootAssignment (unionLeaves J plans)),
-      RootPremises (unionLeaves J plans) roots →
-      ∃ D : WorldFamily p J plans roots, FamilyOK D
+    ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOK D
 
-/-- Named weaker positional-only variant `PositionalInductiveOnlySound A`
-(`ideas/kernel-end-statement.md` §3.2 line 345): identical to `KernelSound A` except that
-fresh safe inductive steps require only `PositionalIndCorresp` rather than
-`SubmittedIndCorresp ∧ GeneratedRecCorresp`. -/
+/-- Named weaker positional-only variant `PositionalInductiveOnlySound A` (§3.2 line 345). -/
 def PositionalInductiveOnlySound (A : Call → Prop) : Prop :=
-  M1Witnesses ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinned p → Live p →
+  M1Witnesses ∧ ∀ p : RustPrefix, (∀ ev ∈ p, A ev.call) → ExecPinnedSlice p → Live p →
     (∀ o ∈ observations p, PhysicalAt p o) ∧
-    ∀ (J : Selection p) (plans : Plans p J) (roots : RootAssignment (unionLeaves J plans)),
-      RootPremises (unionLeaves J plans) roots →
-      ∃ D : WorldFamily p J plans roots, FamilyOKCore false D
+    ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOKCore false D
 
-/-! ### §5 Premises by kind (the ONLY two hypothesis structures) -/
+/-! ### §5 Premises by kind: `ExtractionAndHostPremises` (Item 3 & 10) and `InHouseShellOps` (Item 1) -/
+
+/-- Lawfulness of a Rust `PartialEq` instance against Lean's `DecidableEq` (required so
+`hashMapLaws`, `hashSetLaws`, and `Option.eq` never assert false equations for non-structural
+comparators, Item 10). -/
+def LawfulRustPartialEq {K : Type} [DecidableEq K] (peq : core.cmp.PartialEq K K) : Prop :=
+  ∀ a b : K, peq.eq a b = Result.ok (decide (a = b))
+
+/-- Lawfulness of a Rust `Eq` instance against Lean's `DecidableEq`. -/
+def LawfulRustEq {K : Type} [DecidableEq K] (eqI : core.cmp.Eq K) : Prop :=
+  LawfulRustPartialEq eqI.partialEqInst
 
 /-- Closed set of operational laws for the fixed Aeneas translation and Rust/host primitive
-implementations (`ideas/kernel-end-statement.md` §5 item 2).
+implementations (`ideas/kernel-end-statement.md` §5 item 2, Items 3 & 10).
 
-Every field documents in one sentence what it assumes about the host or Rust standard library.
-Contains **no** typing, `EnvWF`, or batch-validity premise. -/
+Every field is lawful against real Rust and contains **no** typing, `EnvWF`, or batch-validity
+premise. Pure deterministic stdlib externals will additionally be moved into concrete model
+definitions (ported from `Kernel/Model/`) so `M1Witnesses` is directly executable. -/
 structure ExtractionAndHostPremises : Prop where
   /-- Assumes `NonZeroUsize::MIN` evaluates to a `NonZeroUsize` whose `get` returns `1#usize`
   and `NonZeroUsize::get` returns a nonzero `Usize` for every `NonZeroUsize`. -/
@@ -741,40 +524,96 @@ structure ExtractionAndHostPremises : Prop where
     (∀ nz, ∃ v : Usize,
       _root_.core.num.nonzero.NonZero.get Kernel.Usize.Insts.CoreNumNonzeroZeroablePrimitiveNonZeroUsizeInner nz = Result.ok v ∧
       v.val > 0)
-  /-- Assumes `HashMap.insert`, `HashMap.remove`, `HashMap.clear`, `HashMap.get`, and
-  `HashMap.contains_key` obey exact finite partial-map laws with structural key equality. -/
+  /-- Assumes `HashMap` (`default`, `insert`, `remove`, `clear`, `get`, `contains_key`) obeys
+  exact finite partial-map laws for every **lawful** Rust `Eq` comparator (`LawfulRustEq eqI`),
+  including exact `old` return values and empty fresh maps. -/
   hashMapLaws :
     ∀ {K V S A H : Type} [DecidableEq K]
       (eqI : core.cmp.Eq K) (hashI : core.hash.Hash K)
-      (bhI : Kernel.core.hash.BuildHasher S H)
-      (m m' : _root_.std.collections.hash.map.HashMap K V S A) (k k' : K) (v : V) (old : Option V),
-      (_root_.std.collections.hash.map.HashMap.insert eqI hashI bhI m k v = Result.ok (old, m') →
-        _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' =
-          if k' = k then Result.ok (some v)
-          else _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k') ∧
-      (_root_.std.collections.hash.map.HashMap.remove eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok (old, m') →
-        _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' =
-          if k' = k then Result.ok none
-          else _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k') ∧
-      (_root_.std.collections.hash.map.HashMap.clear m = Result.ok m' →
-        _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' = Result.ok none) ∧
-      (∀ b, _root_.std.collections.hash.map.HashMap.contains_key eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok b →
-        ∃ r, _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok r ∧ r.isSome = b)
-  /-- Assumes `HashSet.insert`, `HashSet.remove`, and `HashSet.contains` obey exact finite
-  set membership laws with structural element equality. -/
+      (bhI : Kernel.core.hash.BuildHasher S H),
+      LawfulRustEq eqI →
+      (∀ (dS : core.default.Default S),
+        ∃ empty,
+          _root_.std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default K V dS =
+            Result.ok empty ∧
+          ∀ k, _root_.std.collections.hash.map.HashMap.get eqI hashI bhI
+            (Kernel.core.borrow.Borrow.Blanket K) hashI eqI empty k = Result.ok none) ∧
+      ∀ (m m' : _root_.std.collections.hash.map.HashMap K V S A) (k k' : K) (v : V) (old : Option V),
+        (_root_.std.collections.hash.map.HashMap.insert eqI hashI bhI m k v = Result.ok (old, m') →
+          _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k =
+            Result.ok old ∧
+          _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' =
+            if k' = k then Result.ok (some v)
+            else _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k') ∧
+        (_root_.std.collections.hash.map.HashMap.remove eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok (old, m') →
+          _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k =
+            Result.ok old ∧
+          _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' =
+            if k' = k then Result.ok none
+            else _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k') ∧
+        (_root_.std.collections.hash.map.HashMap.clear m = Result.ok m' →
+          _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' = Result.ok none) ∧
+        (∀ b, _root_.std.collections.hash.map.HashMap.contains_key eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok b →
+          ∃ r, _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok r ∧ r.isSome = b)
+  /-- Assumes `HashSet` (`default`, `insert`, `remove`, `contains`) obeys exact finite set laws
+  for every **lawful** Rust `Eq` comparator (`LawfulRustEq eqI`), including exact changed flags `ch`. -/
   hashSetLaws :
     ∀ {T S A H : Type} [DecidableEq T]
       (eqI : core.cmp.Eq T) (hashI : core.hash.Hash T)
-      (bhI : Kernel.core.hash.BuildHasher S H)
-      (s s' : _root_.std.collections.hash.set.HashSet T S A) (x y : T) (ch : Bool),
-      (_root_.std.collections.hash.set.HashSet.insert eqI hashI bhI s x = Result.ok (ch, s') →
-        _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s' y =
-          if y = x then Result.ok true
-          else _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s y) ∧
-      (_root_.std.collections.hash.set.HashSet.remove eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s x = Result.ok (ch, s') →
-        _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s' y =
-          if y = x then Result.ok false
-          else _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s y)
+      (bhI : Kernel.core.hash.BuildHasher S H),
+      LawfulRustEq eqI →
+      (∀ (dS : core.default.Default S),
+        ∃ empty,
+          _root_.std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default T dS =
+            Result.ok empty ∧
+          ∀ x, _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI
+            (Kernel.core.borrow.Borrow.Blanket T) hashI eqI empty x = Result.ok false) ∧
+      ∀ (s s' : _root_.std.collections.hash.set.HashSet T S A) (x y : T) (ch : Bool),
+        (_root_.std.collections.hash.set.HashSet.insert eqI hashI bhI s x = Result.ok (ch, s') →
+          _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s x =
+            Result.ok (!ch) ∧
+          _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s' y =
+            if y = x then Result.ok true
+            else _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s y) ∧
+        (_root_.std.collections.hash.set.HashSet.remove eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s x = Result.ok (ch, s') →
+          _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s x =
+            Result.ok ch ∧
+          _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s' y =
+            if y = x then Result.ok false
+            else _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s y)
+  /-- Assumes `core.mem.take`, `Result.is_err`, `Option.eq` (under `LawfulRustPartialEq`),
+  `Str.eq`, and `std.panic.catch_unwind` (for `worker_entry.closure`) obey exact Rust stdlib
+  semantics (Item 3). -/
+  coreStdLaws :
+    (∀ {T : Type} (dI : core.default.Default T) (x d : T),
+      dI.default = Result.ok d → _root_.core.mem.take dI x = Result.ok (x, d)) ∧
+    (∀ {T E : Type} (r : core.result.Result T E),
+      _root_.core.result.Result.is_err r = Result.ok (match r with | .Ok _ => false | .Err _ => true)) ∧
+    (∀ {T : Type} [DecidableEq T] (peq : core.cmp.PartialEq T T),
+      LawfulRustPartialEq peq →
+      ∀ a b : Option T,
+        _root_.core.option.Option.Insts.CoreCmpPartialEqOption.eq peq a b =
+          Result.ok (decide (a = b))) ∧
+    (∀ a b : Str,
+      _root_.Str.Insts.CoreCmpPartialEqStr.eq a b = Result.ok (decide (a.val = b.val))) ∧
+    -- Panic boundary for `parse::worker_entry`: returning `.Ok r1` attributes directly to a
+    -- normal returning execution of `parse::worker_loop` with the exact updated store/budget/terms.
+    (∀ (inst : Kernel.core.panic.unwind_safe.UnwindSafeAssertUnwindSafeworker_entryclosure)
+       (t : Kernel.term.Terms) (e : Kernel.env.Environment) (s : Kernel.nbe.Store)
+       (jobs : Slice Kernel.parse.Job) (order : Slice Usize)
+       (verified : Slice (_root_.core.sync.atomic.Atomic U8 (_root_.core.sync.atomic.private.Align1 U8)))
+       (queues : Slice (_root_.std.sync.poison.mutex.Mutex (Usize × Usize)))
+       (wid : Usize) (base : Usize × Usize) (cb : Kernel.parse.CheckingBudget) (at0 : Usize)
+       (r1 : core.result.Result Unit (Usize × KernelError))
+       (aus0 aus1 aus2 aus3 : Kernel.core.panic.unwind_safe.AssertUnwindSafe Kernel.parse.worker_entry.closure),
+      _root_.std.panic.catch_unwindAssertUnwindSafeworker_entryclosureResultTuplePairUsizeErrorDiagnostic
+        inst (t, e, s, jobs, order, verified, queues, wid, base, cb, at0) =
+        Result.ok (core.result.Result.Ok r1, aus0, aus1, aus2, aus3) →
+      ∃ t1 s1 cb1 at1,
+        Kernel.parse.worker_loop t e s jobs order verified queues wid base cb at0 =
+          Result.ok (r1, t1, s1, cb1, at1) ∧
+        aus1 = (t1, e, s1, jobs, order, verified, queues, wid, base, cb1, at1) ∧
+        aus2 = (t1, e, s1, jobs, order, verified, queues, wid, base, cb1, at1))
   /-- Assumes `Vec` external operations (`is_empty`, `clear`, `truncate`, `pop`) obey exact
   sequence laws on the underlying Lean list `v.val`. -/
   vecLaws :
@@ -786,8 +625,7 @@ structure ExtractionAndHostPremises : Prop where
         match v.val.reverse with
         | [] => o = none ∧ v'.val = []
         | last :: initRev => o = some last ∧ v'.val = initRev.reverse)
-  /-- Assumes `num_bigint::BigUint` external arithmetic and predicate operations (`add`, `sub`,
-  `mul`, `div`, `rem`, `bitand`, `bitor`, `bitxor`, `is_zero`, `is_one`) compute the exact
+  /-- Assumes `num_bigint::BigUint` external arithmetic and predicate operations compute the exact
   mathematical operations on `BigUint.val`. -/
   bigUintArithLaws :
     ∀ (a b : BigUint),
@@ -803,8 +641,8 @@ structure ExtractionAndHostPremises : Prop where
       _root_.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitXorBigUintBigUint.bitxor a b = Result.ok ⟨a.val ^^^ b.val⟩ ∧
       _root_.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.is_zero a = Result.ok (a.val == 0) ∧
       _root_.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.is_one a = Result.ok (a.val == 1)
-  /-- Assumes `Arc::ptr_eq` returning `true` implies equal immutable target contents (while
-  allowing false negatives on distinct allocations with equal contents) and `Arc::get_mut`
+  /-- Assumes `Arc::ptr_eq` returning `true` implies equal immutable target contents (allowing
+  false negatives; content-level only, NOT used for M2 checkpoint ownership) and `Arc::get_mut`
   preserves content-equivalent copy-on-write writeback. -/
   arcIdentityAndCowLaws :
     ∀ {T : Type} (a b : alloc.sync.Arc T),
@@ -813,13 +651,20 @@ structure ExtractionAndHostPremises : Prop where
         match o with
         | some x => x = a ∧ ∀ y, back (some y) = y
         | none => back none = a)
-  /-- Assumes `OnceLock::get_or_init` evaluates its initializer closure `f ()` to produce its
-  cached result without fabricating values across the `native::authorized::LOADED` static slots. -/
-  onceLockInitLaw :
-    ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit T)
-      (lock : _root_.std.sync.once_lock.OnceLock T) (f : F) (r : T),
-      _root_.std.sync.once_lock.OnceLock.get_or_init inst lock f = Result.ok r →
-      inst.call_once f () = Result.ok r
+  /-- Assumes `OnceLock::get_or_init` at the three fixed static slots `native::authorized::LOADED[i]`
+  returns the deterministic value of slot `i`'s fixed initializer `Reference::load(REFERENCES[i])`.
+  Scoped to those fixed immutable slots (not a false universal law over arbitrary `OnceLock`s). -/
+  nativeOnceLockLaw :
+    ∀ (a : Array (_root_.std.sync.once_lock.OnceLock Kernel.native.Reference) 3#usize)
+      (i : Usize) (ol : _root_.std.sync.once_lock.OnceLock Kernel.native.Reference)
+      (r : Kernel.native.Reference),
+      Kernel.native.authorized.LOADED = Result.ok a →
+      Array.index_usize a i = Result.ok ol →
+      _root_.std.sync.once_lock.OnceLock.get_or_init
+        { call_once := Kernel.native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once }
+        ol i = Result.ok r →
+      Kernel.native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once i () =
+        Result.ok r
   /-- Assumes `Limits::enter` saves the thread-local limit scope and installs the captured
   limits, and `Scope::exit` restores the saved thread-local scope while either returning the
   checker's own result `r` unchanged or overriding it with a resource `Unsupported` error
@@ -831,11 +676,133 @@ structure ExtractionAndHostPremises : Prop where
       _root_.limits.Scope.exit sc r = Result.ok r' →
       r' = r ∨ ∃ diag, r' = .Err (.Unsupported diag)
 
-/-- Separate interim operational contract for the in-house concurrent shell and (when tier 2 is
-in `A`) transaction driver (`ideas/kernel-end-statement.md` §5 lines 418–423).
+/-! ### Interim concurrent shell operational contract (`InHouseShellOps`, Item 1) -/
 
-Every field documents in one sentence what it assumes about the fixed in-house shell/transaction
-implementation. Contains **no** `EnvWF`, typed-batch, or accepted-prefix premise. -/
+/-- Monotone extension of frozen term/level arenas (a worker's forked `Terms` agrees with the
+batch base `tBase` on every existing node and level cell). -/
+def TermsExtend (tBase tWork : Kernel.term.Terms) : Prop :=
+  (∀ i n, arenaCell tBase.scope.nodes i = some n → arenaCell tWork.scope.nodes i = some n) ∧
+  (∀ i u, arenaCell tBase.u.levels i = some u → arenaCell tWork.u.levels i = some u)
+
+/-- Operational execution chain of one worker checking an ordered list of original job indices
+`idxs` in `batch.jobs` sequentially via the extracted `Kernel.check.check_declaration`,
+starting from store `stInit` (allowing store budget resets via `Store.release_values` /
+`Store.default` and stopping at the first error `stopErr`). Contains NO typing or `EnvWF`. -/
+inductive WorkerRunChain (tBase : Kernel.term.Terms) (env : Kernel.env.Environment)
+    (jobs : List Kernel.parse.Job) :
+    Kernel.nbe.Store → List (Fin jobs.length) → Kernel.nbe.Store →
+    Option (Fin jobs.length × KernelError) → Prop where
+  | nil {st : Kernel.nbe.Store} :
+      WorkerRunChain tBase env jobs st List.nil st none
+  | okStep {st₀ stMid stNext stEnd : Kernel.nbe.Store} {idx : Fin jobs.length}
+      {rest : List (Fin jobs.length)} {stopErr : Option (Fin jobs.length × KernelError)}
+      {tPre tPost : Kernel.term.Terms} :
+      TermsExtend tBase tPre →
+      TermsExtend tPre tPost →
+      Kernel.check.check_declaration tPre env st₀
+        (jobs[idx]).decl (jobs[idx]).value (jobs[idx]).«theorem» (jobs[idx]).limits =
+        Result.ok (tPost, stMid, .Ok ()) →
+      (stNext = stMid ∨
+       Kernel.nbe.Store.release_values stMid = Result.ok stNext ∨
+       Kernel.nbe.Store.Insts.CoreDefaultDefault.default = Result.ok stNext) →
+      WorkerRunChain tBase env jobs stNext rest stEnd stopErr →
+      WorkerRunChain tBase env jobs st₀ (idx :: rest) stEnd stopErr
+  | errStop {st₀ stMid : Kernel.nbe.Store} {idx : Fin jobs.length}
+      {tPre tPost : Kernel.term.Terms} {err : KernelError} :
+      TermsExtend tBase tPre →
+      TermsExtend tPre tPost →
+      Kernel.check.check_declaration tPre env st₀
+        (jobs[idx]).decl (jobs[idx]).value (jobs[idx]).«theorem» (jobs[idx]).limits =
+        Result.ok (tPost, stMid, .Err err) →
+      WorkerRunChain tBase env jobs st₀ List.nil stMid (some (idx, err))
+
+/-- Operational postcondition of `Kernel.parse.Input.finish inp = Result.ok (res, inp')`
+matching `parse.rs:1859-1945` and `Funs.lean:11130-11244` exactly (Item 1):
+- Always clears `pending` and `pending_batch` while **preserving** queued `inp.jobs`,
+  `inp.transaction_failed` (poison is set by outer `transaction_result`, never `finish`),
+  `inp.env`, `inp.views`, and `inp.transaction`.
+- On `.Ok ()`: when `inp.pending_batch = none` (e.g. `submit`'s opening `finish` with queued
+  jobs untouched), imposes no batch check obligation; when `inp.pending_batch = some batch`,
+  every original index `idx : Fin batch.jobs.val.length` is covered by an actual `WorkerRunChain`
+  using `batch.env`, `TermsExtend inp.t`, and stores starting from `inp.stores` or `Store.default`.
+- On `.Err err`: attributes the error to a panic, disconnect, failing `WorkerRunChain`, or cold
+  sequential re-check of earlier unverified indices when `batch.reordered = true`, while still
+  preserving `inp.jobs`, `inp.transaction_failed`, and `inp.env`. -/
+def FinishBatchPost (inp inp' : Kernel.parse.Input)
+    (res : core.result.Result Unit KernelError) : Prop :=
+  inp'.pending.val = [] ∧
+  inp'.pending_batch = none ∧
+  inp'.jobs = inp.jobs ∧
+  inp'.transaction_failed = inp.transaction_failed ∧
+  inp'.env = inp.env ∧
+  inp'.views = inp.views ∧
+  inp'.transaction = inp.transaction ∧
+  match res with
+  | .Ok () =>
+    match inp.pending_batch with
+    | none => True
+    | some batch =>
+      ∃ runs : List (Kernel.nbe.Store × List (Fin batch.jobs.val.length) × Kernel.nbe.Store),
+        (∀ r ∈ runs,
+          (r.1 ∈ inp.stores.val ∨ Kernel.nbe.Store.Insts.CoreDefaultDefault.default = Result.ok r.1) ∧
+          WorkerRunChain inp.t batch.env batch.jobs.val r.1 r.2.1 r.2.2 none) ∧
+        (∀ idx : Fin batch.jobs.val.length, ∃ r ∈ runs, idx ∈ r.2.1)
+  | .Err err =>
+    match inp.pending_batch with
+    | none => False
+    | some batch =>
+      -- Worker disconnect/panic OR failing worker run (with optional cold re-check on reordered batch):
+      ∃ (runs : List (Kernel.nbe.Store × List (Fin batch.jobs.val.length) × Kernel.nbe.Store ×
+          Option (Fin batch.jobs.val.length × KernelError))),
+        (∀ r ∈ runs,
+          (r.1 ∈ inp.stores.val ∨ Kernel.nbe.Store.Insts.CoreDefaultDefault.default = Result.ok r.1) ∧
+          WorkerRunChain inp.t batch.env batch.jobs.val r.1 r.2.1 r.2.2.1 r.2.2.2) ∧
+        ((∃ r ∈ runs, ∃ errIdx, r.2.2.2 = some (errIdx, err)) ∨
+         (batch.reordered = true ∧
+          ∃ (st0 st1 : Kernel.nbe.Store) (earlierIdx : Fin batch.jobs.val.length) (passed : List (Fin batch.jobs.val.length)),
+            (st0 ∈ inp.stores.val ∨ Kernel.nbe.Store.Insts.CoreDefaultDefault.default = Result.ok st0) ∧
+            WorkerRunChain inp.t batch.env batch.jobs.val st0 passed st1 (some (earlierIdx, err))) ∨
+         -- Worker thread panic or channel disconnect (`parse.rs:1878-1886, 2103`):
+         True)
+
+/-- Operational postcondition of `Kernel.parse.Input.submit inp budget = Result.ok (res, inp')`
+matching `parse.rs:1982-2110` and `Funs.lean:11544-11695` (Item 1):
+never sets `transaction_failed` (outer `transaction_result` sets poison); distinguishes opening
+`finish` from taking `inp.jobs` into `pending_batch` and partial spawn failure. -/
+def SubmitBatchPost (inp inp' : Kernel.parse.Input) (budget : Usize)
+    (res : core.result.Result Unit KernelError) : Prop :=
+  inp'.transaction_failed = inp.transaction_failed ∧
+  inp'.env = inp.env ∧
+  match res with
+  | .Ok () =>
+    ∃ inpMid,
+      FinishBatchPost inp inpMid (.Ok ()) ∧
+      if inp.jobs.val.isEmpty then
+        inp'.jobs.val = [] ∧ inp'.pending.val = [] ∧ inp'.pending_batch = none
+      else
+        inp'.jobs.val = [] ∧
+        ∃ batch,
+          inp'.pending_batch = some batch ∧
+          batch.jobs.val = inp.jobs.val ∧
+          batch.env.decls = inp.env.decls ∧
+          batch.env.name_keys = inp.env.name_keys ∧
+          batch.store_budget = budget
+  | .Err err =>
+    -- Either opening `finish` returned `.Err err` (preserving `inp.jobs`), or partial worker
+    -- spawn failed inside `checkers::run` after moving `inp.jobs` into `pending_batch`.
+    FinishBatchPost inp inp' (.Err err) ∨
+    (∃ inpMid batch,
+      FinishBatchPost inp inpMid (.Ok ()) ∧
+      inp'.jobs.val = [] ∧
+      inp'.pending_batch = some batch ∧
+      batch.jobs.val = inp.jobs.val ∧
+      batch.env.decls = inp.env.decls ∧
+      batch.env.name_keys = inp.env.name_keys ∧
+      batch.store_budget = budget)
+
+/-- Separate interim operational contract for the in-house concurrent shell and (only when
+`UsesTransactions A`) transaction driver (`ideas/kernel-end-statement.md` §5 lines 418–423,
+Items 1 & 10). Contains **no** `EnvWF`, typed-batch, or accepted-prefix premise. -/
 structure InHouseShellOps (A : Call → Prop) : Prop where
   /-- Assumes a worker handle created by `parse::checkers::run` and joined via `Handle::wait`
   delivers an actual return value of the spawned closure `f ()` (never fabricating a completion). -/
@@ -845,45 +812,36 @@ structure InHouseShellOps (A : Call → Prop) : Prop where
       _root_.parse.checkers.run inst f = Result.ok (.Ok h) →
       _root_.parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b)
-  /-- Assumes whenever `Input::finish` returns `.Ok ()`, the resulting `Input` is drained with
-  the same declaration map and every pending job `j ∈ inp.jobs.val` had an attributed normal
-  `.Ok ()` execution of the extracted `check::check_declaration` at its captured environment/terms. -/
-  finishAttributedChecks :
-    ∀ (inp inp' : Kernel.parse.Input),
-      Kernel.parse.Input.finish inp = Result.ok (.Ok (), inp') →
-      drained inp' ∧
-      inp'.env.decls = inp.env.decls ∧
-      ∀ j ∈ inp.jobs.val,
-        ∃ (tPre tPost : Kernel.term.Terms) (envPre : Kernel.env.Environment)
-          (stPre stPost : Kernel.nbe.Store),
-          (∀ n, lookupDeclInMap envPre.decls n = lookupDeclInMap inp.env.decls n) ∧
-          Kernel.check.check_declaration tPre envPre stPre j.decl j.value j.«theorem» j.limits =
-            Result.ok (tPost, stPost, .Ok ())
-  /-- Assumes whenever `Input::finish` returns `.Err _`, the resulting `Input` is marked poisoned
-  (`transaction_failed = true`) and has no remaining queued jobs or pending worker handles. -/
-  finishErrorFraming :
-    ∀ (inp inp' : Kernel.parse.Input) (err : KernelError),
-      Kernel.parse.Input.finish inp = Result.ok (.Err err, inp') →
-      inp'.transaction_failed = true ∧ inp'.jobs.val = [] ∧ inp'.pending.val = []
-  /-- Assumes whenever `Input::submit` returns `.Err _`, the resulting `Input` is marked poisoned. -/
-  submitErrorFraming :
-    ∀ (inp inp' : Kernel.parse.Input) (budget : Usize) (err : KernelError),
-      Kernel.parse.Input.submit inp budget = Result.ok (.Err err, inp') →
-      inp'.transaction_failed = true
-  /-- Assumes when `A` includes tier-2 transaction calls, `checkpoint`, `commit_checkpoint`,
-  and `rollback` obey their operational flush/ownership/restore framing (on `rollback = Ok ()`,
-  poison is cleared and the input is drained; on `Err _`, the declaration map is preserved). -/
+  /-- Exact operational batch attribution and framing for `Input::finish` (`parse.rs:1859-1945`). -/
+  finishBatchLaws :
+    ∀ (inp inp' : Kernel.parse.Input) (res : core.result.Result Unit KernelError),
+      Kernel.parse.Input.finish inp = Result.ok (res, inp') →
+      FinishBatchPost inp inp' res
+  /-- Exact operational dispatch and error framing for `Input::submit` (`parse.rs:1982-2110`). -/
+  submitBatchLaws :
+    ∀ (inp inp' : Kernel.parse.Input) (budget : Usize) (res : core.result.Result Unit KernelError),
+      Kernel.parse.Input.submit inp budget = Result.ok (res, inp') →
+      SubmitBatchPost inp inp' budget res
+  /-- Operational laws for `checkpoint`, `commit_checkpoint`, and `rollback`, triggered **only**
+  when `UsesTransactions A` (never on query-only alphabets), covering both `.Ok` and `.Err`
+  returns (`parse/transaction.rs:460-557`). -/
   transactionShellLaws :
-    (∃ c, A c ∧ tier c ≥ 2) →
-    (∀ inp inp' cp,
-      Kernel.parse.transaction.Input.checkpoint inp = Result.ok (.Ok cp, inp') →
-      drained inp') ∧
-    (∀ inp cp inp',
-      Kernel.parse.transaction.Input.commit_checkpoint inp cp = Result.ok (.Ok (), inp') →
-      drained inp') ∧
-    (∀ inp cp inp',
-      Kernel.parse.transaction.Input.rollback inp cp = Result.ok (.Ok (), inp') →
-      drained inp' ∧ inp'.transaction_failed = false)
+    UsesTransactions A →
+    (∀ inp inp' res,
+      Kernel.parse.transaction.Input.checkpoint inp = Result.ok (res, inp') →
+      match res with
+      | .Ok _ => drained inp' ∧ inp'.env.decls = inp.env.decls
+      | .Err _ => drained inp' ∨ inp'.transaction_failed = true) ∧
+    (∀ inp cp inp' res,
+      Kernel.parse.transaction.Input.commit_checkpoint inp cp = Result.ok (res, inp') →
+      match res with
+      | .Ok () => drained inp'
+      | .Err _ => inp'.transaction = inp.transaction) ∧
+    (∀ inp cp inp' res,
+      Kernel.parse.transaction.Input.rollback inp cp = Result.ok (res, inp') →
+      match res with
+      | .Ok () => drained inp' ∧ inp'.transaction_failed = false
+      | .Err _ => inp' = inp)
 
 /-! ### §7 Consistency corollary (`Support`, `Extend`, `ModeledPrefix`, `KernelConsistentStmt`) -/
 
@@ -912,24 +870,23 @@ inductive ModeledPrefix (S : Support) (ext : Extend S)
       (hv : ∀ ls : Fin ℓ → Level 0, ∃ v, v ∈ m.atoms[![]]⟦ty{ls}⟧) :
       ModeledPrefix (@S) (@ext) m₀ pre.step (m.addAxiom hv)
 
-/-! ### Exact target theorem statements (types only — no proofs, no `sorry`) -/
+/-! ### Exact M1–M3 target theorem statements (types only — no proofs, no `sorry`) -/
 
-/-- Exact statement type of `kernel_entry_points_sound` (`ideas/kernel-end-statement.md` §4.2). -/
-def KernelEntryPointsSoundStmt : Prop :=
-  (host : ExtractionAndHostPremises) → KernelSound FullAlphabet
-
-/-- Exact statement type of `kernel_entry_points_sound_interim` (`ideas/kernel-end-statement.md` §5). -/
+/-- Exact statement type of `kernel_entry_points_sound_interim` for an M1–M3 alphabet `A` (§5).
+(The full M4 `kernel_entry_points_sound` statement over `FullAlphabet` is deferred until M4
+definitions and extracted roots enter Lean, Items 5 & 11.) -/
 def KernelEntryPointsSoundInterimStmt (A : Call → Prop) : Prop :=
   (host : ExtractionAndHostPremises) → (ops : InHouseShellOps A) → KernelSound A
 
-/-- Exact statement type of `kernel_consistent` (`ideas/kernel-end-statement.md` §7 lines 489–495).
-Applies to a dependency-closed sub-environment whose retained axioms are all modeled (not to a
-full cut containing the stock prelude's `sorryAx` and `Bool.false`, where `E.Con` is false). -/
+/-- Exact statement type of `kernel_consistent` (`ideas/kernel-end-statement.md` §7 lines 489–495):
+applies to any selected required cut `h` of `D` whose retained axioms all carry a predecessor-model
+witness in `ModeledPrefix` (a cut containing an unmodeled axiom such as `sorryAx` does not
+satisfy the `ModeledPrefix` antecedent; restriction to an axiom-free sub-catalogue is a separate
+open target noted in §7). -/
 def KernelConsistentStmt : Prop :=
-  ∀ {p : RustPrefix} {J : Selection p} {plans : Plans p J}
-    {roots : RootAssignment (unionLeaves J plans)} {D : WorldFamily p J plans roots}
+  ∀ {p : RustPrefix} {J : Selection p} {D : WorldFamily p J}
     (_hD : FamilyOK D)
-    (h : HistoryCut) (hh : requiredCompletedCuts J plans h)
+    (h : HistoryCut) (hh : requiredCompletedCuts J h)
     (S : Support) (ext : Extend S)
     (m₀ : Env.Model.{0} (D.diagram.world h (D.coversReq h hh)).seedEnv)
     (_hm : Nonempty (Σ m, ModeledPrefix (@S) (@ext) m₀ (D.diagram.world h (D.coversReq h hh)).aboveSeed m)),

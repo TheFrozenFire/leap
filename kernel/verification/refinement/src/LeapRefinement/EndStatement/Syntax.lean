@@ -11,8 +11,11 @@ public import Metalean.Checker.Value.RawSound
 Transcribes `ideas/kernel-end-statement.md` §§2.1–2.3 (`NameKeyDenotes`, `RoleCoord`,
 `IndBlockDecor`, `BindingTable`, `ReadScope`, `World`, `RawUnivDenotes`, `UnivDenotes`,
 `LocalTele`, `recrHeadSpecWithPerm`, `denoteCoord`, named literal expansions `C/N/L/S`,
-`liftFree`, `StageOwnerOK`, `splitFields`, `ExprDenotes`, `TypedRead`).
-All definitions only — no proofs and no `sorry`.
+`liftFree`, `StageOwnerOK`, `splitFields`, `ExprDenotes`, `TypedRead`) for M1–M3.
+
+Item 12: `publicCaseTele`, `publicRecrTele`, and `recrHeadSpecWithPerm` build IH types
+directly from `Ctor.ihType` / `AuxCtor.ihType` via `Ctx.ofTypes` and `Fin.decodeSigma`,
+with zero `.sort .zero` dummy terms and zero `Option`/`.getD` fallbacks.
 -/
 
 @[expose] public section
@@ -21,24 +24,14 @@ namespace Leap.EndStatement
 
 open Aeneas Aeneas.Std Metalean Metalean.Checker.Value CategoryTheory
 
-/-! ### String / BigUint / UniverseArgs surface adapters -/
+/-! ### UTF-8 / BigUint / UniverseArgs surface adapters -/
 
-/-- Uniform UTF-8 string content projection for both `Aeneas.Std.Str` (used by `env.NameKey.Str`)
-and `_root_.String` (used by `expr_ast.Node.Str`). -/
-class StringContents (α : Type) where
-  stringContents : α → String
+/-- Exact lossless UTF-8 decoding of an Aeneas `Str` (`Slice U8`): returns `none` on invalid
+UTF-8 byte sequences rather than lossily substituting U+FFFD. -/
+def strToUTF8? (s : Str) : Option String :=
+  String.fromUTF8? (ByteArray.mk (s.val.toArray.map fun b => b.val.toUInt8))
 
-export StringContents (stringContents)
-
-instance : StringContents String where
-  stringContents := id
-
-instance : StringContents Str where
-  stringContents s :=
-    String.fromUTF8! (ByteArray.mk (s.val.toArray.map fun b => b.val.toUInt8))
-
-/-- Exact nonnegative natural value of a `num_bigint::BigUint` (`BigUint.val` when modeled via
-`Model/BigUintTypes.lean`). -/
+/-- Exact nonnegative natural value of a `num_bigint::BigUint` (`BigUint.val` in `TypesExternal`). -/
 def BigUint.toNat (k : BigUint) : Nat := k.val
 
 /-- Ordered list of universe-argument handles stored in `expr_ast.Node.Const`. -/
@@ -49,14 +42,14 @@ def UniverseArgs.toList (us : Kernel.expr_ast.universe_args.UniverseArgs) : List
 
 /-! ### §2.1 Names, occurrences, and role-coordinate bindings -/
 
-/-- Cell values use the represented UTF-8 string and exact nonnegative BigUint value
-(`ideas/kernel-end-statement.md` §2.1). -/
+/-- Structural decoding of a Rust `NameKey` arena slot into `Lean.Name` (§2.1):
+requires valid UTF-8 (`strToUTF8? s = some str`) and exact nonnegative `BigUint` value. -/
 inductive NameKeyDenotes (keys : Nat → Option Kernel.env.NameKey) : U32 → Lean.Name → Prop where
   | root {n} :
       keys n.val = some .Root → NameKeyDenotes keys n .anonymous
-  | str {n p s m} :
-      keys n.val = some (.Str p s) → NameKeyDenotes keys p m →
-      NameKeyDenotes keys n (.str m (stringContents s))
+  | str {n p s str m} :
+      keys n.val = some (.Str p s) → strToUTF8? s = some str → NameKeyDenotes keys p m →
+      NameKeyDenotes keys n (.str m str)
   | num {n p k m} :
       keys n.val = some (.Num p k) → NameKeyDenotes keys p m →
       NameKeyDenotes keys n (.num m k.val)
@@ -92,7 +85,9 @@ structure IndBlockDecor {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.i
               Ctx ζ ι.nlevels ι.nparams (ι.nparams + ι.allCtorArity s c)
   onlyProp : Bool
 
-/-- `pre` includes the known private seed, including through a loaded base (§2.1). -/
+/-- `pre` includes the known private `PUnit` seed (§2.1).
+`resolve` and `support` are tied to the physical captured arena and cut placements by
+`ScopeResolveEq` in `Realizes.lean`. -/
 structure BindingTable {ζ : Sigs} (E : Env ζ) (pre : punitEnv.as ⟶ E.as) where
   resolve : U32 → Option Occurrence
   coord : Occurrence → Option (RoleCoord (ζ := ζ))
@@ -110,12 +105,11 @@ inductive FormationStage where
   | recRuleZeroStage
   deriving DecidableEq, Repr
 
-/-- Captured epoch/event, arena, routing, visibility mask, and package stage (§2.1). -/
+/-- Captured M1–M3 read scope: epoch, event index, captured physical arenas, and stage (§2.1). -/
 structure ReadScope where
   epoch : InputId
   eventIdx : Nat
   arenas : CapturedArenas
-  view : CapturedView
   stage : FormationStage
 
 /-- Logical world at a history cut: seed environment extending `punitEnv`, endpoint environment `E`
@@ -185,6 +179,18 @@ def listToFinFun {α : Type} (xs : List α) (n : Nat) : Option (Fin n → α) :=
   else
     none
 
+/-- Pre-IH type of core IH index `f` for primary or auxiliary constructor `(s, c)`, living at
+depth `n + allCtorNfields + allCtorNrecFields` (before any IH binders are introduced). -/
+def allIhType {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {ℓ n : Nat} (ls : Fin ι.nlevels → Level ℓ)
+    (ps : Fin ι.nparams → Expr ζ ℓ n) (ms : ι.SortIdx → Expr ζ ℓ n)
+    (s : ι.SortIdx) (c : Fin (ι.allNctors s)) (f : Fin (ι.allCtorNIhs s c)) :
+    Expr ζ ℓ (n + ι.allCtorNfields s c + ι.allCtorNrecFields s c) :=
+  let I := (E.get η).block
+  match s with
+  | .inl s₀ => (I.ctors s₀ c).ihType η ls ps ms f
+  | .inr a  => ((I.auxSorts a).ctors c).ihType η ls ps ms f
+
 /-- Canonical public IH permutation for constructor `(s, c)`: sorts core IH indices
 `f : Fin (ι.allCtorNIhs s c)` in increasing order of their public field positions
 `(d.ctorPerm s c).toLean (ι.allCtorIhFieldPos s c f)` (breaking ties stably by `f.val`). -/
@@ -196,19 +202,30 @@ def publicIhOrder {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.inducti
     let p₂ := ((d.ctorPerm s c).toLean (ι.allCtorIhFieldPos s c f₂)).val
     p₁ < p₂ || (p₁ == p₂ && f₁.val ≤ f₂.val)
 
-/-- Build a public minor telescope and core-minor adapter for constructor `(t, c)`
-at depth `n` (with parameters `ps` and motives `ms`), permuting fields via `d.ctorPerm t c`
-and IHs via `publicIhOrder d t c` (§2.3). -/
+/-- Exact length of `publicIhOrder`, eliminating all `Option` fallbacks when indexing IH slots. -/
+theorem publicIhOrder_length {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)}
+    (d : IndBlockDecor E η) (s : ι.SortIdx) (c : Fin (ι.allNctors s)) :
+    (publicIhOrder d s c).length = ι.allCtorNIhs s c := by
+  simp [publicIhOrder, List.length_mergeSort, List.length_finRange]
+
+/-- Exact total lookup of the `k`-th public IH's core index (no fallback). -/
+def publicIhCoreIdx {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.inductive ι)}
+    (d : IndBlockDecor E η) (s : ι.SortIdx) (c : Fin (ι.allNctors s))
+    (k : Fin (ι.allCtorNIhs s c)) : Fin (ι.allCtorNIhs s c) :=
+  (publicIhOrder d s c)[k.val]'(by rw [publicIhOrder_length]; exact k.isLt)
+
+/-- Build a public minor telescope for constructor `(t, c)` at depth `n` (with parameters `ps`
+and motives `ms`), permuting fields via `d.ctorPerm t c` and building IHs directly from the
+pre-IH types `allIhType` via `Ctx.ofTypes` (explicit weakening by `k`, zero `.sort .zero`
+dummy terms, zero `Option` fallbacks, Item 12). -/
 def publicCaseTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ n : Nat} (ls : Fin ι.nlevels → Level ℓ)
     (ps : Fin ι.nparams → Expr ζ ℓ n) (ms : ι.SortIdx → Expr ζ ℓ n)
     (d : IndBlockDecor E η) (t : ι.SortIdx) (c : Fin (ι.allNctors t)) :
     Ctx ζ ℓ n (n + ι.allCtorArity t c + ι.allCtorNIhs t c) :=
   let arity := ι.allCtorArity t c
-  let nIhs := ι.allCtorNIhs t c
   let pubFields : Ctx ζ ℓ n (n + arity) :=
     Ctx.substN ps arity ((d.srcFields t c){ls})
-  let coreIhs := E.allIhTele η ls ps ms t c
   let p := d.ctorPerm t c
   let fieldPermSubst : Subst ζ ℓ (n + ι.allCtorNfields t c + ι.allCtorNrecFields t c) (n + arity) :=
     fun v =>
@@ -217,25 +234,9 @@ def publicCaseTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
       else
         let pos : Fin arity := ⟨v.val - n, by dsimp [arity, IndSig.allCtorArity]; omega⟩
         .var ⟨n + (p.toLean pos).val, by have := (p.toLean pos).isLt; omega⟩
-  let ihOrder := publicIhOrder d t c
-  let pubIhType (k : Nat) (hk : k < nIhs) : Expr ζ ℓ (n + arity + k) :=
-    let coreIdx : Fin nIhs :=
-      match ihOrder[k]? with
-      | some f => f
-      | none => ⟨k, hk⟩
-    let rawCore : Expr ζ ℓ (n + ι.allCtorNfields t c + ι.allCtorNrecFields t c + coreIdx.val) :=
-      coreIhs.proj coreIdx
-    let σ : Subst ζ ℓ (n + ι.allCtorNfields t c + ι.allCtorNrecFields t c + coreIdx.val)
-        (n + arity + k) := fun v =>
-      if hv : v.val < n + ι.allCtorNfields t c + ι.allCtorNrecFields t c then
-        (fieldPermSubst ⟨v.val, hv⟩).wkN k
-      else
-        .sort .zero
-    rawCore.subst σ
-  let rec buildIhs : (k : Nat) → (hk : k ≤ nIhs) → Ctx ζ ℓ (n + arity) (n + arity + k)
-    | 0, _ => .nil
-    | k + 1, hk => (buildIhs k (by omega)).snoc (pubIhType k (by omega))
-  pubFields ++ buildIhs nIhs le_rfl
+  let pubBaseIh : Fin (ι.allCtorNIhs t c) → Expr ζ ℓ (n + arity) := fun k =>
+    (allIhType E η ls ps ms t c (publicIhCoreIdx d t c k)).subst fieldPermSubst
+  pubFields ++ Ctx.ofTypes pubBaseIh
 
 /-- Public minor type for constructor `(t, c)` using `publicCaseTele` (§2.3). -/
 def publicCaseType {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
@@ -268,67 +269,55 @@ def publicCaseType {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
     (ms' t).apps is |>.app ctorApp
   (publicCaseTele E η ls ps ms d t c).pi ret
 
-/-- Build the public recursor telescope with permuted minor types (`recrHeadSpecWithPerm`, §2.3). -/
-noncomputable def publicRecrTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+/-- Primary minor binders in public order, mirroring `Env.primaryCaseBinders` with `Fin.decodeSigma`
+(total, zero `.getD` fallback). -/
+def publicPrimaryCaseBinders {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (d : IndBlockDecor E η) :
+    Ctx ζ ℓ ι.motivesEnd (ι.motivesEnd + Fin.sum ι.nctors) :=
+  Ctx.ofTypes fun tag =>
+    let ⟨s₀, c⟩ := Fin.decodeSigma ι.nctors tag
+    publicCaseType E η ls
+      (fun p => .var ((p.castAdd ι.nsorts).castAdd ι.nnested))
+      (fun | .inl t => .var ((t.natAdd ι.nparams).castAdd ι.nnested)
+           | .inr a => .var (a.natAdd (ι.nparams + ι.nsorts)))
+      d (.inl s₀) c
+
+/-- Auxiliary minor binders in public order, mirroring `Env.auxCaseBinders` with `Fin.decodeSigma`
+(total, zero `.getD` fallback). -/
+def publicAuxCaseBinders {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (d : IndBlockDecor E η) :
+    Ctx ζ ℓ (ι.motivesEnd + Fin.sum ι.nctors) ι.casesEnd :=
+  Ctx.ofTypes fun tag =>
+    let ⟨a, c⟩ := Fin.decodeSigma ι.auxNctors tag
+    publicCaseType E η ls
+      (fun p => .var (((p.castAdd ι.nsorts).castAdd ι.nnested).castAdd (Fin.sum ι.nctors)))
+      (fun | .inl t => .var (((t.natAdd ι.nparams).castAdd ι.nnested).castAdd (Fin.sum ι.nctors))
+           | .inr b => .var ((b.natAdd (ι.nparams + ι.nsorts)).castAdd (Fin.sum ι.nctors)))
+      d (.inr a) c
+
+/-- Build the public recursor telescope with permuted minor types (`recrHeadSpecWithPerm`, §2.3),
+matching `Env.allRecrTele` component-for-component with zero fallbacks. -/
+def publicRecrTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ : Nat} (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (d : IndBlockDecor E η) : Ctx ζ ℓ 0 (ι.recrEnd s) :=
-  let coreTele := E.allRecrTele η s ls l
-  let rec rewriteCases : {k : Nat} → Ctx ζ ℓ 0 k → Ctx ζ ℓ 0 k
-    | _, .nil => .nil
-    | k + 1, .snoc Γ ty =>
-      let Γ' := rewriteCases Γ
-      if h1 : ι.motivesEnd ≤ k then
-        if h2 : k < ι.casesEnd then
-          -- Identify which `(t, c)` sits at slot `k` in `IndSig.RecrBinder.case` order.
-          let targetIdx := k - ι.motivesEnd
-          let ps : Fin ι.nparams → Expr ζ ℓ k := fun p => .var ⟨p.val, by
-            have := p.isLt; dsimp [IndSig.motivesEnd] at h1; omega⟩
-          let ms : ι.SortIdx → Expr ζ ℓ k := fun t =>
-            .var ⟨(IndSig.RecrBinder.motive (s := s) t).resolve.val, by
-              cases t with
-              | inl t₀ =>
-                have ht := t₀.isLt
-                simp only [IndSig.RecrBinder.resolve, Fin.val_castSucc, Fin.val_castAdd, Fin.val_natAdd]
-                dsimp [IndSig.motivesEnd] at h1
-                omega
-              | inr a₀ =>
-                have ha := a₀.isLt
-                simp only [IndSig.RecrBinder.resolve, Fin.val_castSucc, Fin.val_castAdd, Fin.val_natAdd]
-                dsimp [IndSig.motivesEnd] at h1
-                omega⟩
-          let rec findPrimary (s₀ : Nat) (rem : Nat) : Option (Expr ζ ℓ k) :=
-            if hs : s₀ < ι.nsorts then
-              let nc := ι.nctors ⟨s₀, hs⟩
-              if hc : rem < nc then
-                some (publicCaseType E η ls ps ms d (.inl ⟨s₀, hs⟩) ⟨rem, hc⟩)
-              else
-                findPrimary (s₀ + 1) (rem - nc)
-            else none
-          termination_by ι.nsorts - s₀
-          let rec findAux (a₀ : Nat) (rem : Nat) : Option (Expr ζ ℓ k) :=
-            if ha : a₀ < ι.nnested then
-              let nc := ι.auxNctors ⟨a₀, ha⟩
-              if hc : rem < nc then
-                some (publicCaseType E η ls ps ms d (.inr ⟨a₀, ha⟩) ⟨rem, hc⟩)
-              else
-                findAux (a₀ + 1) (rem - nc)
-            else none
-          termination_by ι.nnested - a₀
-          let pubTy :=
-            match findPrimary 0 targetIdx with
-            | some t => t
-            | none => (findAux 0 (targetIdx - Fin.sum ι.nctors)).getD ty
-          Γ'.snoc pubTy
-        else Γ'.snoc ty
-      else Γ'.snoc ty
-  rewriteCases coreTele
+  let ps : Fin ι.nparams → Expr ζ ℓ ι.casesEnd :=
+    fun param => .var (param.castLE (by dsimp [IndSig.casesEnd, IndSig.motivesEnd]; omega))
+  let maj := (E.get η).block.sortType η s ls
+    (fun param => (ps param).wkN (ι.allNindices s))
+    fun index : Fin (ι.allNindices s) => .var ⟨ι.casesEnd + index.val, by omega⟩
+  ((E.get η).block.params{ls} ++
+    E.primaryMotiveBinders η ls l ++
+    E.auxMotiveBinders η ls l ++
+    publicPrimaryCaseBinders E η ls d ++
+    publicAuxCaseBinders E η ls d ++
+    E.allIndexTele η ls s ps).snoc maj
 
 /-- Public-order recursor head specification (`ideas/kernel-end-statement.md` §2.3):
 λ over the public telescope (`publicRecrTele`), then the saturated `.recr η s ls l` at its
 parameters, motives, adapted minors, indices and major. Each core minor adapter is λ over
 positional fields and IHs followed by the public minor applied to those variables in public
-field and IH order, including each auxiliary specialization. -/
-noncomputable def recrHeadSpecWithPerm {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+field and IH order, including each auxiliary specialization. Zero fallbacks (Item 12). -/
+def recrHeadSpecWithPerm {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ : Nat} (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (d : IndBlockDecor E η) : HeadSpec ζ ℓ :=
   let base := ι.recrEnd s
@@ -345,17 +334,13 @@ noncomputable def recrHeadSpecWithPerm {ζ : Sigs} (E : Env ζ) {ι : IndSig} (�
       .var ⟨(IndSig.RecrBinder.case (s := s) t c).resolve.val, by
         have h := (IndSig.RecrBinder.case (s := s) t c).resolve.isLt; omega⟩
     let p := d.ctorPerm t c
-    let ihOrder := publicIhOrder d t c
     let pubFieldArgs : Fin arity → Expr ζ ℓ (base + ι.allCtorNfields t c + ι.allCtorNrecFields t c + nIhs) :=
       fun j =>
         let pos := p.toMeta j
         .var ⟨base + pos.val, by have := pos.isLt; dsimp [arity, IndSig.allCtorArity] at *; omega⟩
     let pubIhArgs : Fin nIhs → Expr ζ ℓ (base + ι.allCtorNfields t c + ι.allCtorNrecFields t c + nIhs) :=
       fun k =>
-        let coreIdx : Fin nIhs :=
-          match ihOrder[k.val]? with
-          | some f => f
-          | none => k
+        let coreIdx := publicIhCoreIdx d t c k
         .var ⟨base + ι.allCtorNfields t c + ι.allCtorNrecFields t c + coreIdx.val,
           by have := coreIdx.isLt; omega⟩
     let applied := (minorVar.apps pubFieldArgs).apps pubIhArgs
@@ -505,7 +490,7 @@ inductive ExprDenotes {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ) {pre : punit
       nodes e.val = some (.Nat k) → litN E B k.val = some t →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e t.wkClosed
   | strLit {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e s t} :
-      nodes e.val = some (.Str s) → litS E B (stringContents s) = some t →
+      nodes e.val = some (.Str s) → litS E B s = some t →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e t.wkClosed
   | proj {ι : IndSig} {η : Head ζ (.inductive ι)} {n m : Nat}
       {Ξ : LocalTele ζ ps.length n m} {φ e owner idx s s' occ sSort c hi ls v ps_raw fieldIdx d} :
