@@ -895,7 +895,9 @@ def withCache {K V : Type} [BEq K] [Hashable K]
     | some v => some (v, st)
     | none =>
       match run st with
-      | some (v, st') => some (v, put st' ((get st').insert key v))
+      | some (v, st') =>
+        if st'.hitFuel then some (v, st')
+        else some (v, put st' ((get st').insert key v))
       | none => none
   else run st
 
@@ -929,9 +931,13 @@ theorem withCache_sound {K V : Type} [BEq K] [Hashable K]
       | none => rw [hr] at h; cases h
       | some p =>
         rw [hr] at h
-        simp only [Option.some.injEq, Prod.mk.injEq] at h
-        obtain ⟨rfl, rfl⟩ := h
-        exact ⟨hrunPost p.1 p.2 hr, hins p.2 p.1 (hrunInv p.1 st p.2 hInv hr) (hrunPost p.1 p.2 hr)⟩
+        by_cases hhf : p.2.hitFuel = true
+        · simp only [hhf, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ⟨hrunPost p.1 p.2 hr, hrunInv p.1 st p.2 hInv hr⟩
+        · simp only [hhf, Bool.false_eq_true, ↓reduceIte, Option.some.injEq, Prod.mk.injEq] at h
+          obtain ⟨rfl, rfl⟩ := h
+          exact ⟨hrunPost p.1 p.2 hr, hins p.2 p.1 (hrunInv p.1 st p.2 hInv hr) (hrunPost p.1 p.2 hr)⟩
 
 /-- Decrement an active speculative probe budget by one conversion step. -/
 def nextProbeBudget : Option Nat → Option Nat
