@@ -254,7 +254,6 @@ local macro "store_pres_core" extra:tactic : tactic => `(tactic| (
     | exact StorePres.pure _
     | exact StorePres.pure_val _
     | exact StorePres.fail
-    | exact StorePres.exhausted
     | exact StorePres.error _
     | exact StorePres.guard _
     | exact StorePres.guardOpt _

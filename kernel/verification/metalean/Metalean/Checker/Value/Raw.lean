@@ -846,7 +846,7 @@ def levelEqPositional (srcLps dstLps : List Name) : Export.Level → Export.Leve
   | .param p1, .param p2 =>
     match srcLps.idxOf? p1, dstLps.idxOf? p2 with
     | some i1, some i2 => i1 == i2
-    | _, _ => p1 == p2
+    | _, _ => false
   | .succ a1, .succ a2 => levelEqPositional srcLps dstLps a1 a2
   | .max a1 b1, .max a2 b2 =>
     levelEqPositional srcLps dstLps a1 a2 && levelEqPositional srcLps dstLps b1 b2
@@ -3632,17 +3632,6 @@ def shiftFromFieldCtx (d hq extraFields extraOuter : Nat) : Export.Expr → Expo
   | .proj nm idx s => .proj nm idx (shiftFromFieldCtx d hq extraFields extraOuter s)
   | .natLit n => .natLit n
   | .stringLit s => .stringLit s
-
-/-- Peel `n` literal `Π`s from `e`, stripping outer canonical annotations on each domain. -/
-def takeForallsUnannotated (st : RawState) (kg : KGadgets) :
-    Nat → Export.Expr → Option (Array Export.Expr × Export.Expr)
-  | 0, e => some (#[], e)
-  | k + 1, e =>
-    match unannotatedExport st kg e with
-    | .forallE t b => do
-      let (rest, cod) ← takeForallsUnannotated st kg k b
-      some (#[unannotatedExport st kg t] ++ rest, cod)
-    | _ => none
 
 /-- Source-order specification of one recursive field of a temporary constructor. -/
 structure TempRecFieldSpec where
