@@ -1909,21 +1909,25 @@ impl Input {
             let order = &batch.as_ref().expect("a worker runs for a pending batch").order;
             assert!(covered_indices(order, &covered, &mut seen), "a worker covered positions outside its schedule");
         }
-        let mut err = match (panic, earliest) {
-            (Some((_, err)), _) => err,
+        let verdict = match (panic, earliest) {
+            (Some((_, err)), _) => Err(err),
             (None, None) => {
                 assert!(seen.iter().all(|&s| s), "accepted batch with unverified declaration");
-                return Ok(());
+                Ok(())
             }
-            (None, Some((err_idx, err))) => match batch {
+            (None, Some((err_idx, err))) => Err(match &batch {
                 // Cold path: re-check any unverified job preceding `err_idx` in original submission order so the
                 // reported error is independent of the reordered schedule and thread count.
-                Some(batch) if batch.reordered && err_idx > 0 => self.recheck(&batch, &seen, err_idx).unwrap_or(err),
+                Some(batch) if batch.reordered && err_idx > 0 => self.recheck(batch, &seen, err_idx).unwrap_or(err),
                 _ => err,
-            },
+            }),
         };
-        err.import(&mut self.t);
-        Err(err)
+        // The one exit: the batch, with its checking environment, is gone on every verdict.
+        drop(batch);
+        verdict.map_err(|mut err| {
+            err.import(&mut self.t);
+            err
+        })
     }
     /// The cold re-check of the jobs of `batch` before `before` that no worker covered, under [`catch_worker`]: the first
     /// failure it finds, a panic included.
@@ -1981,6 +1985,10 @@ impl Input {
             }
         }
     }
+    /// Settle the previous batch, then dispatch the queued jobs as the pending batch, one worker per checking thread.
+    /// The batch stands pending only once every worker was dispatched. When a checking thread cannot start, the
+    /// workers already dispatched are joined before the error returns, so their stores and large-release flag are
+    /// this input's from that return on, as a settled batch's are from its `finish`.
     fn submit(&mut self, store_budget: usize) -> Result<()> {
         self.finish()?;
         if self.jobs.is_empty() {
@@ -2013,27 +2021,9 @@ impl Input {
         });
         let env = std::sync::Arc::new(self.env.snapshot_for_checking());
         let progress = std::env::var_os("KERNEL_PROGRESS").is_some();
-        self.pending_batch = Some(PendingBatch {
-            jobs: jobs.clone(),
-            env: env.clone(),
-            order: order.clone(),
-            reordered,
-            store_budget,
-            progress,
-        });
+        let batch = PendingBatch { jobs: jobs.clone(), env: env.clone(), order: order.clone(), reordered, store_budget, progress };
         let workers = crate::verified_driver::workers(self.threads.get(), jobs.len());
         let total = order.len();
-        if workers == 1 {
-            // Nobody to share the schedule with: one pass over it.
-            let store = self.stores.pop().unwrap_or_default();
-            let terms = self.t.fork();
-            let handle = checkers::run(move || {
-                worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, store_budget, progress)
-            })
-            .map_err(|e| e.to_string())?;
-            self.pending.push(handle);
-            return Ok(());
-        }
         // Partition the reordered schedule into contiguous ranges, one per
         // worker, so each worker walks a single coherent dependency cluster
         // without jumping across other workers' ranges. Idle workers steal
@@ -2047,6 +2037,7 @@ impl Input {
                 })
                 .collect(),
         );
+        let mut dispatched = Vec::with_capacity(workers);
         for worker_id in 0..workers {
             let terms = self.t.fork();
             let env = env.clone();
@@ -2056,13 +2047,39 @@ impl Input {
             // A store refers only to frozen terms and its own universe levels,
             // so it keeps its values and caches from one batch to the next.
             let store = self.stores.pop().unwrap_or_default();
-            let handle = checkers::run(move || {
-                worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, store_budget, progress)
-            })
-            .map_err(|e| e.to_string())?;
-            self.pending.push(handle);
+            let spawned = checkers::run(move || {
+                if workers == 1 {
+                    // Nobody to share the schedule with: one pass over it.
+                    worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, store_budget, progress)
+                } else {
+                    worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, store_budget, progress)
+                }
+            });
+            match spawned {
+                Ok(handle) => dispatched.push(handle),
+                Err(e) => {
+                    // The pool disposed of the unstarted work. The batch never stands pending: its dispatched
+                    // workers are joined here, and their stores kept.
+                    self.join_abandoned(dispatched);
+                    drop(batch);
+                    return Err(e.to_string().into());
+                }
+            }
         }
+        self.pending = dispatched;
+        self.pending_batch = Some(batch);
         Ok(())
+    }
+    /// Join the workers of a batch whose dispatch failed, once each, keeping their stores and large-release flags; their
+    /// verdicts are moot, as the batch fails with the spawn error.
+    fn join_abandoned(&mut self, dispatched: Vec<checkers::Handle<Outcome>>) {
+        for handle in dispatched {
+            let (_, store, large_release, _, _) = settle_worker_outcome(handle.wait().ok());
+            self.large_checking_release |= large_release;
+            if let Some(store) = store {
+                self.stores.push(store);
+            }
+        }
     }
 }
 
@@ -3213,6 +3230,72 @@ mod tests {
         let error = input.recheck(&batch, &seen, batch.jobs.len()).unwrap().to_string();
         assert!(error.contains("gens_late"), "{error}");
         assert_eq!(store_of("gens_d0"), (Some(c), 0));
+    }
+
+    /// Declarations `fd_{tag}{i}` for `i < count`, each `Prop → Prop`.
+    fn declare_identities(input: &mut Input, tag: &str, count: usize) {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let identity = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        for i in 0..count {
+            let name = input.env.name(&format!("fd_{tag}{i}"));
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty: arrow }, value: identity, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+        }
+    }
+
+    /// A batch whose first or second checking thread cannot start fails with that error and leaves nothing pending:
+    /// a rollback to the checkpoint before it succeeds, and so does a checkpoint after the rollback.
+    #[test]
+    fn a_failed_dispatch_leaves_the_input_to_roll_back() {
+        for starts in [0, 1] {
+            let mut input = input_with(2);
+            let checkpoint = input.checkpoint().unwrap();
+            declare_identities(&mut input, &format!("rb{starts}_"), 8);
+            checkers::tests::plan_starts(starts);
+            let error = input.flush().unwrap_err().to_string();
+            checkers::tests::end_plan();
+            assert!(error.contains("refused by the test"), "{error}");
+            assert!(input.pending.is_empty() && input.pending_batch.is_none());
+            input.rollback(checkpoint).unwrap();
+            input.checkpoint().unwrap();
+        }
+    }
+
+    /// An input whose batch could not be dispatched drops without settling anything.
+    #[test]
+    fn a_failed_dispatch_leaves_the_input_to_drop() {
+        for starts in [0, 1] {
+            let mut input = input_with(2);
+            declare_identities(&mut input, &format!("dr{starts}_"), 8);
+            checkers::tests::plan_starts(starts);
+            assert!(input.flush().is_err());
+            checkers::tests::end_plan();
+            drop(input);
+        }
+    }
+
+    /// The large-release flag of the workers a failed dispatch joined is delivered once, at the spawn error's return,
+    /// as a settled batch's is once after its `finish`.
+    #[test]
+    fn the_large_release_flag_is_delivered_once() {
+        let mut input = input_with(2);
+        declare_identities(&mut input, "lr_", 8);
+        checkers::tests::plan_starts(1);
+        assert!(input.submit(1).is_err());
+        checkers::tests::end_plan();
+        assert!(input.take_large_checking_release());
+        assert!(!input.take_large_checking_release());
+        let mut settled = input_with(2);
+        declare_identities(&mut settled, "ls_", 8);
+        settled.submit(1).unwrap();
+        settled.finish().unwrap();
+        assert!(settled.take_large_checking_release());
+        assert!(!settled.take_large_checking_release());
     }
 
     /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
