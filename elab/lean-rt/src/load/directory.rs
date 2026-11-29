@@ -106,12 +106,16 @@ impl Regions {
 #[derive(Serialize, Deserialize)]
 enum Binding { Ir, Missing, Registered, Alias(u32), Expand(u32) }
 
+/// A function: its name, its declaration, how it is bound, and where its packed signature ([`DeclHead::pack`])
+/// begins in the directory's signatures file.
 #[derive(Serialize, Deserialize)]
-struct Row { name: Location, declaration: Location, binding: Binding }
+struct Row { name: Location, declaration: Location, binding: Binding, signature: u32 }
 
 #[derive(Serialize, Deserialize)]
 struct Directory {
     rows: Vec<Row>,
+    /// The signatures file beside the directory, named by its content hash, and its length.
+    signatures: ([u8; 32], u64),
     names: FunctionIndex,
     inits: FxHashMap<u32, u32>,
     init_order: Vec<u32>,
@@ -145,6 +149,7 @@ impl Cache {
             return Ok(false);
         }
         let Ok(dir) = bincode::deserialize::<Directory>(payload) else { return Ok(false) };
+        let Some(signatures) = map_signatures(&self.signatures_path(&dir.signatures.0), dir.signatures.1)? else { return Ok(false) };
         let regions = Regions::new(im);
         let n = dir.rows.len();
         let valid = |id: &u32| (*id as usize) < n;
@@ -153,10 +158,11 @@ impl Cache {
             || dir.init_order.iter().any(|id| !valid(id))
             || dir.inits.iter().chain(&dir.reduced).chain(&dir.exported).any(|(a, b)| !valid(a) || !valid(b))
             || dir.names.slots.iter().any(|&word| word != 0 && !(1..=n).contains(&((word & dir.names.id_mask) as usize)))
+            || dir.rows.iter().any(|r| r.signature as usize >= signatures.len())
         { return Ok(false); }
         // Keep the linked directory private until all its rows have been validated.
         let mut functions = Vec::with_capacity(n);
-        for Row { name, declaration, binding } in dir.rows {
+        for Row { name, declaration, binding, signature } in dir.rows {
             let (Some(name), Some(source)) = (regions.resolve(&name), regions.resolve(&declaration)) else { return Ok(false) };
             if is_scalar(source) { return Ok(false); }
             let (kind, host) = match binding {
@@ -168,7 +174,8 @@ impl Cache {
                 Binding::Alias(_) | Binding::Expand(_) => return Ok(false),
             };
             // These immutable mappings outlive the interpreter.
-            functions.push(Fun::new(name, Some(unsafe { Head::from_image(source) }), kind, host));
+            let packed = signatures[signature as usize..].as_ptr();
+            functions.push(Fun::new(name, Some(unsafe { Head::from_image_packed(source, packed) }), kind, host));
         }
         rt.install_imports(functions);
         rt.imported_names = dir.names;
@@ -182,17 +189,32 @@ impl Cache {
 
     pub(super) fn save<H: Host>(&self, rt: &Rt<H>, im: &Images) -> Result<(), Error> {
         let regions = Regions::new(im);
+        let mut packed = Vec::new();
         let row = |f: &Fun<H>| {
             let binding = match f.kind {
                 Kind::Ir => Binding::Ir, Kind::Missing => Binding::Missing, Kind::Prim(..) => Binding::Registered,
                 Kind::Alias(g) => Binding::Alias(g), Kind::Expand(g) => Binding::Expand(g),
             };
-            Some(Row { name: regions.locate(f.name)?, declaration: regions.locate(f.head.as_ref()?.source())?, binding })
+            let head = f.head.as_ref()?;
+            let signature = u32::try_from(packed.len()).expect("packed signatures below 4 GiB");
+            head.pack(&mut packed);
+            Some(Row { name: regions.locate(f.name)?, declaration: regions.locate(head.source())?, binding, signature })
         };
         let Some(rows) = rt.fns.iter().map(row).collect() else {
             return Err(Error::Format("imported IR function outside its compacted images".into()));
         };
-        let dir = Directory { rows, names: FunctionIndex::new(&rt.fns), inits: rt.inits.clone(),
+        let hash = *blake3::hash(&packed).as_bytes();
+        let signatures = self.signatures_path(&hash);
+        if !signatures.exists() {
+            let tmp = signatures.with_extension(format!("{}.tmp", std::process::id()));
+            match std::fs::write(&tmp, &packed).and_then(|()| std::fs::rename(&tmp, &signatures)) {
+                // A pruning process may have removed the directory meanwhile: the next process then links again.
+                Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+                Err(e) => { let _ = std::fs::remove_file(tmp); return Err(e.into()); }
+                Ok(()) => {}
+            }
+        }
+        let dir = Directory { rows, signatures: (hash, packed.len() as u64), names: FunctionIndex::new(&rt.fns), inits: rt.inits.clone(),
             init_order: rt.init_order.clone(), init_origins: rt.init_origins.clone(), reduced: rt.reduced_original.clone(),
             exported: rt.exported_original.clone() };
         let payload = bincode::serialize(&dir).expect("serialize imported IR directory");
@@ -217,4 +239,29 @@ impl Cache {
         }
         Ok(())
     }
+}
+
+impl Cache {
+    /// The signatures file of content hash `hash`, beside the directory.
+    fn signatures_path(&self, hash: &[u8; 32]) -> PathBuf {
+        let name = hash.iter().map(|b| format!("{b:02x}")).collect::<String>();
+        self.path.with_file_name(format!("ir-signatures-{name}.bin"))
+    }
+}
+
+/// The signatures file at `path`, of `len` bytes, mapped for the process without readahead: a build decodes the
+/// signatures of the functions it calls, scattered over the file. `None` when it is missing or of another length.
+fn map_signatures(path: &std::path::Path, len: u64) -> Result<Option<&'static [u8]>, Error> {
+    use std::os::fd::AsRawFd;
+    let file = match std::fs::File::open(path) {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+        other => other?,
+    };
+    if file.metadata()?.len() != len || len == 0 { return Ok(None); }
+    let size = usize::try_from(len).map_err(|_| Error::Format("signatures file too large".into()))?;
+    // SAFETY: the file is named by its content and replaced only by rename; the mapping lives for the process.
+    let at = unsafe { libc::mmap(std::ptr::null_mut(), size, libc::PROT_READ, libc::MAP_PRIVATE, file.as_raw_fd(), 0) };
+    if at == libc::MAP_FAILED { return Err(io::Error::last_os_error().into()); }
+    if unsafe { libc::madvise(at, size, libc::MADV_RANDOM) } != 0 { return Err(io::Error::last_os_error().into()); }
+    Ok(Some(unsafe { std::slice::from_raw_parts(at as *const u8, size) }))
 }

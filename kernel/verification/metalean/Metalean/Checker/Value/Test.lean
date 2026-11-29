@@ -2095,8 +2095,10 @@ def testRawRecSetAndRules : Bool :=
       recs
   let omittedBRej := failsWith (checkRawDecls 300 (mkAB (recA :: List.nil) :: List.nil)) (.reject .shape)
   let fullABOk := (checkRawDecls 300 (mkAB (recA :: recB :: List.nil) :: List.nil)).isOk
-  -- Same-type non-defeq `Nat.zero` rule RHS (`twist (motive Nat.zero) hz`, Astra C1):
-  -- passes typing and fails specifically on conversion against the kernel ι-rule.
+  -- Wrong rule test (`twist (motive Nat.zero) hz`, Astra C1): same type as the canonical zero rule
+  -- RHS, fails specifically on conversion against the kernel ι-rule. (This does not test the A1
+  -- self-redex `fun M hz hs => Nat.rec M hz hs Nat.zero`, which passes conversion by reflexivity
+  -- as documented in `Raw.lean`.)
   let twistAx : Export.Decl :=
     .axiom { name := `twist, levelParams := `u :: List.nil,
              type := .forallE (.sort (.param `u)) (.forallE (.bvar 0) (.bvar 1)) } false
@@ -2625,7 +2627,8 @@ def testRawStage5SyntacticAnalysis : Bool :=
 /-- Stage 5 review fixes (Astra A4, A5, A6):
 1. A4: Quotient structural signature rejects convertible non-canonical `Quot` type with `.reject .shape`.
 2. A5: Reserved names (`axiom Quot : Type`, `_nested` def/inductive) and bad constructor/inductive
-   metadata (`isUnsafe`, `cidx`, `numFields`, `isRec`, `all`) reject with exact failure constructors.
+   metadata (`isUnsafe`, `cidx`, `numFields`, `isRec`, `all`, `isReflexive`) reject with exact
+   failure constructors.
 3. A6: Partial/omitted recursors accepted when independent (`Nat` with `recs = []`, leaving `Nat.rec`
    unbound in `st.table`). -/
 def testRawStage5MetadataQuotPartialRec : Bool :=
@@ -2701,6 +2704,35 @@ def testRawStage5MetadataQuotPartialRec : Bool :=
        { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
          induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
       List.nil
+  let badAllNat : Export.Decl :=
+    .inductive
+      ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := `WrongAll :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0,
+         isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
+  let badIsReflexiveNat : Export.Decl :=
+    .inductive
+      ({ name := ``Nat, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := ``Nat :: List.nil, ctors := ``Nat.zero :: ``Nat.succ :: List.nil, numNested := 0,
+         isRec := true, isReflexive := true, isUnsafe := false } :: List.nil)
+      ({ name := ``Nat.zero, levelParams := List.nil, type := eNat,
+         induct := ``Nat, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } ::
+       { name := ``Nat.succ, levelParams := List.nil, type := .forallE eNat eNat,
+         induct := ``Nat, cidx := 1, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
+  let mkReflDecl (isRefl : Bool) : Export.Decl :=
+    .inductive
+      ({ name := `ReflT, levelParams := List.nil, type := eType, numParams := 0, numIndices := 0,
+         all := `ReflT :: List.nil, ctors := `ReflT.mk :: List.nil, numNested := 0,
+         isRec := true, isReflexive := isRefl, isUnsafe := false } :: List.nil)
+      ({ name := `ReflT.mk, levelParams := List.nil,
+         type := .forallE (.forallE eNat (.const `ReflT List.nil)) (.const `ReflT List.nil),
+         induct := `ReflT, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      List.nil
   let axQuotRej := failsWith (checkRawDecls 200 (axQuot :: List.nil)) (.reject .shape)
   let defNestedRej := failsWith (checkRawDecls 200 (rawNatDecl :: defNested :: List.nil)) (.reject .shape)
   let indNestedRej := failsWith (checkRawDecls 200 (indNested :: List.nil)) (.reject .shape)
@@ -2708,6 +2740,10 @@ def testRawStage5MetadataQuotPartialRec : Bool :=
   let badCidxRej := failsWith (checkRawDecls 200 (badCidxNat :: List.nil)) (.reject .shape)
   let badNumFieldsRej := failsWith (checkRawDecls 200 (badNumFieldsNat :: List.nil)) (.reject .shape)
   let badIsRecRej := failsWith (checkRawDecls 200 (badIsRecNat :: List.nil)) (.reject .shape)
+  let badAllRej := failsWith (checkRawDecls 200 (badAllNat :: List.nil)) (.reject .shape)
+  let badIsReflTrueRej := failsWith (checkRawDecls 200 (badIsReflexiveNat :: List.nil)) (.reject .shape)
+  let badIsReflFalseRej := failsWith (checkRawDecls 200 (rawNatDecl :: mkReflDecl false :: List.nil)) (.reject .shape)
+  let goodIsReflOk := (checkRawDecls 200 (rawNatDecl :: mkReflDecl true :: List.nil)).isOk
   -- 3. A6: Partial/omitted recursors accepted when independent (`Nat` with `recs = []`)
   let natNoRecs : Export.Decl :=
     .inductive
@@ -2723,7 +2759,53 @@ def testRawStage5MetadataQuotPartialRec : Bool :=
     | .ok st => (st.table.get? `Nat.rec).isNone
     | .error _ => false
   a4QuotRej && axQuotRej && defNestedRej && indNestedRej && unsafeCtorRej &&
-  badCidxRej && badNumFieldsRej && badIsRecRej && a6OmittedOk
+  badCidxRej && badNumFieldsRej && badIsRecRej && badAllRej &&
+  badIsReflTrueRej && badIsReflFalseRej && goodIsReflOk && a6OmittedOk
 #guard testRawStage5MetadataQuotPartialRec
+
+/-- Astra S6 & Fable R2: Fuel or probe-budget exhaustion inside the primary K-like handler
+must not record a stale negative entry in `unequalCache` or a stuck WHNF in `whnfCache`;
+retrying the same pair in the returned store at higher fuel / without probe cap must succeed. -/
+def testStaleNegativeKFuel2 : Bool :=
+  let eP : Export.Expr := .const `P List.nil
+  let pDecl : Export.Decl :=
+    .inductive
+      ({ name := `P, levelParams := List.nil, type := .forallE eNat eProp, numParams := 0, numIndices := 1,
+         all := `P :: List.nil, ctors := `P.mk :: List.nil, numNested := 0,
+         isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `P.mk, levelParams := List.nil, type := .app eP eNatZero,
+         induct := `P, cidx := 0, numParams := 0, numFields := 0, isUnsafe := false } :: List.nil)
+      List.nil
+  let zDecl : Export.Decl :=
+    .def { name := `myZero, levelParams := List.nil, type := eNat } eNatZero .safe (.regular 0)
+  match checkRawDecls 200 (rawNatDecl :: pDecl :: zDecl :: List.nil) with
+  | .error _ => false
+  | .ok stRaw =>
+    let kE := stRaw.kE
+    let ka := stRaw.ka
+    match stRaw.table.get? ``Nat, stRaw.table.get? `P, stRaw.table.get? `myZero with
+    | some (.ind natPos _), some (.ind pPos _), some (.const zPos _) =>
+      let vZero : Val := .neutral (.head (.ctor natPos 0 0 #[])) List.nil
+      let vMyZero : Val := .neutral (.const zPos #[]) List.nil
+      let vPmk : Val := .neutral (.head (.ctor pPos 0 0 #[])) List.nil
+      let vMotive : Val := .lam (.ind natPos 0 #[] #[] #[]) (VEnv.mk #[] List.nil)
+        (.lam (.ind pPos 0 #[] #[] #[.bvar 0]) (.sort (.succ .zero)))
+      let vMinor : Val := .sort .zero
+      -- Saturated primary K-redex `P.rec.{1} motive Prop Nat.zero P.mk` vs `Prop` (Astra S6)
+      let vRedex : Val := .neutral (.head (.recr pPos (.inl 0) #[] (.succ .zero)))
+        (vPmk :: vZero :: vMinor :: vMotive :: List.nil)
+      let (rLow, stLow) := convM kE ka 0 2 VCtx.empty vRedex (.sort .zero) Store.empty
+      let (rHigh, _) := convM kE ka 0 50 VCtx.empty vRedex (.sort .zero) stLow
+      -- Same K-redex with reducible index `myZero` under exhausted probe budget `probeLeft := some 0` (Fable R2)
+      let vRedexZ : Val := .neutral (.head (.recr pPos (.inl 0) #[] (.succ .zero)))
+        (vPmk :: vMyZero :: vMinor :: vMotive :: List.nil)
+      let stP0 : Store := { Store.empty with probeLeft := some 0 }
+      let (rP0, stAfterP0) := convM kE ka 0 50 VCtx.empty vRedexZ (.sort .zero) stP0
+      let stReset : Store := { stAfterP0 with probeLeft := none, hitFuel := false }
+      let (rRetry, _) := convM kE ka 0 50 VCtx.empty vRedexZ (.sort .zero) stReset
+      !rLow && stLow.hitFuel && stLow.unequalCache.isEmpty && rHigh &&
+      !rP0 && stAfterP0.hitFuel && stAfterP0.whnfCache.isEmpty && stAfterP0.unequalCache.isEmpty && rRetry
+    | _, _, _ => false
+#guard testStaleNegativeKFuel2
 
 end Metalean.Checker.Value.Test

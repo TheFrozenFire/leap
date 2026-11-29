@@ -1745,6 +1745,18 @@ fn cdot_tactic_source_info() {
     check_project(&[("CompPoly", include_str!("fixtures/cdot_tactic_source_info.lean"))]);
 }
 
+/// A scoped term keeps tactic info for branch proofs solved after the scope is captured.
+#[test]
+fn scoped_pending_tactic_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/scoped_pending_tactic_info.lean"))]);
+}
+
+/// A scoped command keeps free-variable uses in the same info-tree conversion as their binders.
+#[test]
+fn scoped_variable_use_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/scoped_variable_use.lean"))]);
+}
+
 /// `exact` elaborates against the goal's type with its metavariables uninstantiated.
 #[test]
 fn exact_elaborates_against_the_raw_goal_type() {

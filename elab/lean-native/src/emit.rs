@@ -1198,6 +1198,53 @@ impl Fun<'_> {
         v
     }
 
+    /// `Name.quickCmp` of the names `a` and `b` (borrowed) as 0, 1 or 2 (`Ordering`), as `name_quick_cmp_raw` gives
+    /// it: equal for the same object, else by their hashes (the anonymous name's 1723, another's after its fields), and
+    /// only names of equal hashes compared by the runtime.
+    fn name_cmp(&mut self, a: &str, b: &str) -> String {
+        let hash = |me: &mut Self, n: &str| {
+            let s = me.is_scalar(n);
+            let (sc, ob, done) = (me.l(), me.l(), me.l());
+            me.line(&format!("br i1 {s}, label %{sc}, label %{ob}"));
+            me.begin(&sc);
+            me.line(&format!("br label %{done}"));
+            me.begin(&ob);
+            let h = me.load("i64", n, layout::ctor_scalar(2, 0));
+            me.line(&format!("br label %{done}"));
+            me.begin(&done);
+            me.phi(("1723", &sc), (&h, &ob))
+        };
+        let same = self.t();
+        self.line(&format!("{same} = icmp eq i64 {a}, {b}"));
+        let (by_hash, same_l, slow, done) = (self.l(), self.l(), self.l(), self.l());
+        self.line(&format!("br i1 {same}, label %{same_l}, label %{by_hash}"));
+        self.begin(&by_hash);
+        let ha = hash(self, a);
+        let hb = hash(self, b);
+        let lt = self.t();
+        self.line(&format!("{lt} = icmp ult i64 {ha}, {hb}"));
+        let gt = self.t();
+        self.line(&format!("{gt} = icmp ugt i64 {ha}, {hb}"));
+        let ord = self.t();
+        self.line(&format!("{ord} = select i1 {gt}, i64 2, i64 0"));
+        let differ = self.t();
+        self.line(&format!("{differ} = or i1 {lt}, {gt}"));
+        let hashed = self.cur();
+        self.line(&format!("br i1 {differ}, label %{done}, label %{slow}"));
+        self.begin(&slow);
+        let f = self.rt_fn(NAME_CMP);
+        let r = self.t();
+        self.line(&format!("{r} = call i64 {f}(i64 {a}, i64 {b})"));
+        let slow_end = self.cur();
+        self.line(&format!("br label %{done}"));
+        self.begin(&same_l);
+        self.line(&format!("br label %{done}"));
+        self.begin(&done);
+        let v = self.t();
+        self.line(&format!("{v} = phi i64 [ 1, %{same_l} ], [ {ord}, %{hashed} ], [ {r}, %{slow_end} ]"));
+        v
+    }
+
     /// With [`CHECKED`], that the operand `a` of an inline array form is an array: never one of the host's externals
     /// of an array type (the environment's extension arrays), which only the host's functions read.
     fn checked_array(&mut self, a: &str) {
@@ -1241,9 +1288,9 @@ impl Fun<'_> {
             Bi::ExprMkAppData => return helper(self, APP_DATA, &[&vs[0], &vs[1]]),
             Bi::NameStr => return helper(self, NAME_NODE, &[&vs[0], &vs[1], "1"]),
             Bi::NameNum => return helper(self, NAME_NODE, &[&vs[0], &vs[1], "2"]),
-            Bi::NameCmp => return helper(self, NAME_CMP, &[&vs[0], &vs[1]]),
+            Bi::NameCmp => return self.name_cmp(&vs[0], &vs[1]),
             Bi::NameLt => {
-                let c = helper(self, NAME_CMP, &[&vs[0], &vs[1]]);
+                let c = self.name_cmp(&vs[0], &vs[1]);
                 let b = self.t();
                 self.line(&format!("{b} = icmp eq i64 {c}, 0"));
                 let r = self.t();
@@ -1793,7 +1840,7 @@ pub fn exported(modules: &[(Vec<O>, (usize, usize))], indirect: &FxHashSet<Strin
             if (d as usize).checked_sub(image.0).is_none_or(|o| o >= image.1) { continue; }
             let head = unsafe { decode_head(d) };
             if head.ext.is_some() { continue; }
-            declared.entry(name_string(head.name)).or_insert((0, head.params.len())).0 += 1;
+            declared.entry(name_string(head.name())).or_insert((0, head.params.len())).0 += 1;
         }
     }
     declared.into_iter().filter(|(n, (count, _))| *count == 1 && !indirect.contains(n)).map(|(n, (_, arity))| (n, arity)).collect()
@@ -1811,7 +1858,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
             continue;
         }
         let code = unsafe { decode_code(&head, &mut slots) };
-        let me = slots.fun(head.name);
+        let me = slots.fun(head.name());
         codes.push((head, code, me, i));
     }
     // Each slot's stub arity, from its full applications.
@@ -1845,13 +1892,13 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
     let mut declared: FxHashMap<String, usize> = FxHashMap::default();
     for (head, _, _, decl) in &codes {
         if in_image(decls[*decl]) {
-            *declared.entry(name_string(head.name)).or_default() += 1;
+            *declared.entry(name_string(head.name())).or_default() += 1;
         }
     }
     let mut direct: FxHashMap<u32, (String, usize)> = codes.iter()
         .filter(|(_, _, _, decl)| in_image(decls[*decl]))
         .filter_map(|(head, _, me, _)| {
-            let n = name_string(head.name);
+            let n = name_string(head.name());
             (declared[&n] == 1 && !layout.indirect.contains(&n)).then(|| (*me, (direct_symbol(&n, layout), head.params.len())))
         })
         .collect();
@@ -1898,7 +1945,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
             Source::Declarations => 0,
         };
         let fi = funs.len();
-        let fname = name_string(head.name);
+        let fname = name_string(head.name());
         // In a library with a hot list, the functions that ran in the measured workloads are laid out together, and the
         // rest are compiled for size.
         let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else if layout.hot.is_empty() { "" } else { " optsize" };
@@ -1960,7 +2007,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         for (g, bytes) in MSGS.with(|m| std::mem::take(&mut *m.borrow_mut())) {
             let _ = writeln!(out, "{g} = private unnamed_addr constant [{} x i8] c\"{}\"", bytes.len(), bytes_lit(&bytes));
         }
-        funs.push((sym_name, sym, off, head.params.len(), head.name));
+        funs.push((sym_name, sym, off, head.params.len(), head.name()));
     }
     // The interpreter's entries, one for each arity: the context, the function's code and a pointer to the arguments.
     let arities: std::collections::BTreeSet<usize> = funs.iter().map(|f| f.3).collect();

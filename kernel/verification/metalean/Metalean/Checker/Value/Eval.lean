@@ -252,16 +252,17 @@ def isMatchingStructCtor (pos nparams nfields : Nat) : Val → Bool
     p == pos && s == 0 && c == 0 && sp.length == nparams + nfields
   | _ => false
 
-/-- Delta height sentinel for `Export.Hints.abbrev` definitions (unfold before all `regular`
-definitions, matching `kernel/src/nbe.rs::delta_rank`). -/
-abbrev abbrevDeltaHeight : Nat := 1000000000
+/-- Delta height sentinel for `Export.Hints.abbrev` definitions (`2^32 + 1`, strictly above all
+`u32` `regular` heights `0..2^32-1` mapped to `1..2^32` and `opaque` mapped to `0`). -/
+abbrev abbrevDeltaHeight : Nat := 4294967297
 
 /-- Step budget for speculative same-head spine probes, matching `kernel/src/nbe.rs::PROBE_BUDGET`. -/
 abbrev sameHeadProbeBudget : Nat := 2048
 
 /-- Run a speculative same-head spine comparison under a bounded `probeLeft` step budget
-(2,048 steps at top level, sharing the outer budget when nested), restoring `hitFuel` so
-probe budget exhaustion never poisons the caller's negative cache. -/
+(2,048 steps at top level, sharing the outer budget when nested), restoring `hitFuel` at top level
+so probe budget exhaustion never poisons the caller's negative cache while preserving `hitFuel`
+inside nested probes. -/
 def runSameHeadProbe (convFn : Val → Val → Store → Bool × Store)
     (sp₁ sp₂ : List Val) (st : Store) : Bool × Store :=
   let prevHit := st.hitFuel
@@ -271,7 +272,9 @@ def runSameHeadProbe (convFn : Val → Val → Store → Bool × Store)
     | none => { st with hitFuel := false, probeLeft := some sameHeadProbeBudget }
     | some _ => { st with hitFuel := false }
   let (probeOk, stP) := all2ListStore convFn sp₁ sp₂ stInit
-  (probeOk, { stP with hitFuel := prevHit, probeLeft := if prevProbe.isNone then none else stP.probeLeft })
+  (probeOk, { stP with
+    hitFuel := if prevProbe.isNone then prevHit else prevHit || stP.hitFuel,
+    probeLeft := if prevProbe.isNone then none else stP.probeLeft })
 
 /-- Wildcard (lazy delta, neutral congruence, structure η) conversion branch threading `Store`. -/
 def convWildcardM (kE : KEnv) (ℓ : Nat)
@@ -471,9 +474,9 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                         whnfM kE ka ℓ fuel unfoldDelta vctx v') st2
                     | none => fallback st2
                   | some (none, st2) => fallback st2
-                  | none => fallback st1
+                  | none => fallback { st1 with hitFuel := true }
                 | some (none, st1) => fallback st1
-                | none => fallback st0
+                | none => fallback { st0 with hitFuel := true }
               else fallback st0
             | _, _ => fallback st0
           else fallback st0
@@ -606,8 +609,8 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                               let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) vmin rest
                               whnfM kE ka ℓ fuel unfoldDelta vctx v') stB
                           | none => some (v, stB)
-                        else some (v, stB)
-                      | none => some (v, st0)
+                        else if stB.hitFuel then none else some (v, stB)
+                      | none => none
                     | none => some (v, st0)
                   else if kI.isStructure && s₀ == 0 && !kLevelEq ℓ (kI.level.inst fls) .zero && !vmaj.isCtorHead then
                     (match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
@@ -689,8 +692,8 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                                     let (eqOk, stC) := all2ArrStore (convM kE ka ℓ fuel vctx) vis ctorIs stB
                                     if eqOk then (vmins[kI.minorIdx (.inr a) 0]?, stC)
                                     else (none, stC)
-                                  | none => (none, stA)
-                                | none => (none, st0)
+                                  | none => (none, { stA with hitFuel := true })
+                                | none => (none, { st0 with hitFuel := true })
                               else (none, st0)
                             | none => (none, st0)
                           else (none, st0)
