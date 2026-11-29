@@ -664,11 +664,28 @@ fn link_natives(objects: &[PathBuf], libraries: &[PathBuf]) -> PathBuf {
     std::fs::create_dir_all(lib.parent().expect("the libraries' directory")).unwrap_or_else(|e| fail(&format!("{}: {e}", lib.display())));
     // Linked beside its place and renamed into it, so that a library exists only complete.
     let tmp = lib.with_extension(format!("so.tmp{}", std::process::id()));
-    let status = Command::new("cc").arg("-shared").arg("-o").arg(&tmp).args(objects).args(libraries).status()
-        .unwrap_or_else(|e| fail(&format!("cc: {e}")));
+    let status = Command::new("cc").arg("-shared").arg("-o").arg(&tmp).args(objects).args(libraries)
+        .args(cxx_runtime(objects)).status().unwrap_or_else(|e| fail(&format!("cc: {e}")));
     if !status.success() { fail(&format!("linking the natives of {}: cc {status}", objects.iter().chain(libraries).map(|f| f.display().to_string()).collect::<Vec<_>>().join(" "))); }
     std::fs::rename(&tmp, &lib).unwrap_or_else(|e| fail(&format!("{}: {e}", lib.display())));
     lib
+}
+
+/// The C++ runtime that the C++ among `objects` needs, as the link's arguments, from their undefined symbols: libc++'s
+/// (`-lc++ -lc++abi`, which cvc5's `ffi.o` built with `-stdlib=libc++` takes) for names in its `std::__1`, libstdc++'s
+/// for other C++ runtime names, none for C. Stock's shared library has its libc++ from Lean's own; ours links the
+/// system's, which comes in as the library's dependency.
+fn cxx_runtime(objects: &[PathBuf]) -> Vec<&'static str> {
+    let out = Command::new("nm").args(["-u", "--format=just-symbols"]).args(objects).stderr(Stdio::null()).output()
+        .unwrap_or_else(|e| fail(&format!("nm: {e}")));
+    let symbols = String::from_utf8_lossy(&out.stdout);
+    if symbols.lines().any(|s| s.contains("St3__1")) {
+        vec!["-lc++", "-lc++abi"]
+    } else if symbols.lines().any(|s| s.starts_with("_ZNSt") || s.starts_with("_ZNKSt") || s.starts_with("__cxa_") || s.starts_with("__gxx_personality")) {
+        vec!["-lstdc++"]
+    } else {
+        Vec::new()
+    }
 }
 
 /// `lean --run FILE [ARG…]`, for the programs a workspace's Lake targets start (lean-cvc5's `cvc5Enums` runs one): the

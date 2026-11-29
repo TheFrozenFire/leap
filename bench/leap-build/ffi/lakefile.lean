@@ -17,11 +17,20 @@ target add.o pkg : FilePath := do
   let src ← add.c.fetch
   buildO (pkg.buildDir / "c" / "add.o") src #["-I", (← getLeanIncludeDir).toString, "-fPIC"] (compiler := "cc")
 
+input_file digits.cpp where
+  path := "c" / "digits.cpp"
+  text := true
+
+target digits.o pkg : FilePath := do
+  let src ← digits.cpp.fetch
+  buildO (pkg.buildDir / "c" / "digits.o") src
+    #["-std=c++17", "-stdlib=libc++", "-I", (← getLeanIncludeDir).toString, "-fPIC"] (compiler := "clang")
+
 @[default_target]
 lean_lib Ffi where
   precompileModules := true
   needs := #[gen]
-  moreLinkObjs := #[add.o]
+  moreLinkObjs := #[add.o, digits.o]
 
 @[default_target]
 lean_lib FfiUse
