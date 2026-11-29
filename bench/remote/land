@@ -17,8 +17,10 @@
 # right after the push. A landing that changes the artifact format needs its toolchain set made by the artifacts worker
 # first. When it changes the module artifacts' format (artifact-format.py), it makes the projects' dependency sets with
 # the candidate before the guard (deps-sets.sh, hours), which the guard's builds read, and publishes them with the
-# rest. Needs a clean checkout: the guard sees what the checkout has, the push only what is committed. Exits nonzero,
-# saying why, on a merge conflict, a failed check or a push rejected for another reason.
+# rest. Needs a clean checkout: the guard sees what the checkout has, the push only what is committed. Each merge is
+# checked for silent reverts (reverts.py): a file the push would set back to an earlier version of main, undoing main's
+# changes to it since, stops the landing unless a `Reverts: COMMIT` trailer names each commit it undoes. Exits nonzero,
+# saying why, on a merge conflict, a revert, a failed check or a push rejected for another reason.
 # The whole script is one compound command, which bash reads in full before running it: an update of this file
 # (a pull, a merge) then cannot change what a running copy executes next.
 # It runs on the caller's own VM (REMOTE_VM, remote-run's), and refuses to run without one.
@@ -47,6 +49,7 @@ merge() {
     echo "land: merging origin/main conflicts; the merge was aborted: merge origin/main yourself, resolve, commit and run land again" >&2
     exit 1
   }
+  python3 -B "$remote/reverts.py" "$checked" HEAD || exit 1
 }
 check() {
   echo "land: checking that $(git rev-parse --short HEAD) builds on $REMOTE_VM" >&2
