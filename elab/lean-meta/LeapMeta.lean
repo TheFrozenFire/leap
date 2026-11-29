@@ -2535,6 +2535,16 @@ def importedConstantMap (moduleData : Array ModuleData) : Std.HashMap Name Const
             map := map.insert cname cinfo
   return map
 
+/-- `mkModuleData`'s order of a module's constants `names` (in the order the module added them): at the private level,
+`foldStage2` of the kernel environment's constants (the `PersistentHashMap` stage the module added them to); at an
+exported one, sorted by `Name.quickCmp`. -/
+def moduleDataOrder (names : Array Name) («private» : Bool) : Array Name :=
+  if «private» then
+    let m : PersistentHashMap Name Unit := names.foldl (init := {}) fun m n => m.insert n ()
+    m.foldl (fun ns n _ => ns.push n) #[]
+  else
+    names.qsort (lt := fun n₁ n₂ => n₁.quickCmp n₂ == .lt)
+
 /-- `finalizeImport`'s `const2ModIdx`: each module's constants of `moduleData` in turn, then the auxiliary declarations
 its IR has (`extraConstNames`, `extra` at the module's position), the first module of a name keeping it, into a map
 made with room for all of them. -/
