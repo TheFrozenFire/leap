@@ -1392,18 +1392,13 @@ impl Input {
                     }
                 }
                 Node::Const(_, us) => {
-                    for &l in us.as_slice() {
-                        let lm = self.level_masks[l as usize];
-                        if lm & (1u64 << 63) != 0 {
-                            overflow = true;
-                            break;
-                        }
-                        if lm & !decl_mask != 0 {
-                            ok = false;
-                            break;
-                        }
+                    let (levels_ok, levels_overflow) = check_level_masks(us.as_slice(), &self.level_masks, decl_mask);
+                    if levels_overflow {
+                        overflow = true;
+                        break;
                     }
-                    if !ok || overflow {
+                    if !levels_ok {
+                        ok = false;
                         break;
                     }
                 }
@@ -1627,39 +1622,7 @@ impl Input {
         let mut todo = std::mem::take(&mut self.dep_todo);
         todo.clear();
         todo.push(e);
-        let result = (|| -> Result<()> {
-            while let Some(e) = todo.pop() {
-                let transactional = self.transaction.is_some();
-                let mut visit = |e: Expr| {
-                    if !std::mem::replace(&mut self.dependencies[e as usize], true) {
-                        if transactional { self.dependency_undo.push(e as usize); }
-                        todo.push(e);
-                    }
-                };
-                match self.t.nodes[e as usize] {
-                    Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
-                        visit(a);
-                        visit(b);
-                    }
-                    Node::Let(a, b, c) => {
-                        visit(a);
-                        visit(b);
-                        visit(c);
-                    }
-                    Node::Proj(n, _, a) => {
-                        visit(a);
-                        self.get_dependency(n)?;
-                    }
-                    Node::Const(n, _) => {
-                        self.get_dependency(n)?;
-                    }
-                    Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
-                    Node::Str(_) => self.string_literal_support()?,
-                    _ => {}
-                }
-            }
-            Ok(())
-        })();
+        let result = self.check_dependencies_loop(&mut todo);
         self.dep_todo = todo;
         result
     }
@@ -1685,112 +1648,160 @@ impl Input {
         let mut todo = std::mem::take(&mut self.dep_todo);
         todo.clear();
         todo.push(root);
-        let result = (|| -> Result<()> {
-            while let Some(e) = todo.pop() {
-                let idx = e as usize;
-                let prev = self.dep_graph.owner[idx];
-                if !is_job {
-                    if prev != u32::MAX {
-                        continue;
+        let result = self.check_dependencies_for_loop(&mut todo, owner_id, is_job);
+        self.dep_todo = todo;
+        result
+    }
+    /// `check_dependencies` on its worklist `todo`.
+    fn check_dependencies_loop(&mut self, todo: &mut Vec<Expr>) -> Result<()> {
+        while let Some(e) = todo.pop() {
+            let transactional = self.transaction.is_some();
+            match self.t.nodes[e as usize] {
+                Node::Pi(a, b) | Node::Lam(a, b) | Node::App(a, b) => {
+                    if !std::mem::replace(&mut self.dependencies[a as usize], true) {
+                        if transactional { self.dependency_undo.push(a as usize); }
+                        todo.push(a);
                     }
-                    match self.t.nodes[idx] {
-                        Node::Const(n, _) => {
-                            self.get_dependency(n)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        Node::Proj(n, _, a) => {
-                            self.get_dependency(n)?;
-                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                            todo.push(a);
-                        }
-                        Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                            todo.push(a);
-                            todo.push(b);
-                        }
-                        Node::Let(a, b, c) => {
-                            self.dep_graph.owner[idx] = CHECKED_UNOWNED;
-                            todo.push(a);
-                            todo.push(b);
-                            todo.push(c);
-                        }
-                        Node::Nat(_) => {
-                            self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        Node::Str(_) => {
-                            self.string_literal_support()?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        _ => {}
+                    if !std::mem::replace(&mut self.dependencies[b as usize], true) {
+                        if transactional { self.dependency_undo.push(b as usize); }
+                        todo.push(b);
                     }
-                    continue;
                 }
-                if prev == owner_id {
+                Node::Let(a, b, c) => {
+                    if !std::mem::replace(&mut self.dependencies[a as usize], true) {
+                        if transactional { self.dependency_undo.push(a as usize); }
+                        todo.push(a);
+                    }
+                    if !std::mem::replace(&mut self.dependencies[b as usize], true) {
+                        if transactional { self.dependency_undo.push(b as usize); }
+                        todo.push(b);
+                    }
+                    if !std::mem::replace(&mut self.dependencies[c as usize], true) {
+                        if transactional { self.dependency_undo.push(c as usize); }
+                        todo.push(c);
+                    }
+                }
+                Node::Proj(n, _, a) => {
+                    if !std::mem::replace(&mut self.dependencies[a as usize], true) {
+                        if transactional { self.dependency_undo.push(a as usize); }
+                        todo.push(a);
+                    }
+                    self.get_dependency(n)?;
+                }
+                Node::Const(n, _) => {
+                    self.get_dependency(n)?;
+                }
+                Node::Nat(_) => self.literal_dependencies(&NAT_LITERAL_NAMES)?,
+                Node::Str(_) => self.string_literal_support()?,
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+    /// `check_dependencies_for` on its worklist `todo`.
+    fn check_dependencies_for_loop(&mut self, todo: &mut Vec<Expr>, owner_id: u32, is_job: bool) -> Result<()> {
+        while let Some(e) = todo.pop() {
+            let idx = e as usize;
+            let prev = self.dep_graph.owner[idx];
+            if !is_job {
+                if prev != u32::MAX {
                     continue;
                 }
                 match self.t.nodes[idx] {
                     Node::Const(n, _) => {
-                        if prev == u32::MAX {
-                            self.get_dependency(n)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
-                        if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
-                            self.dep_graph.record_edge(dep, owner_id);
-                        }
+                        self.get_dependency(n)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
                     }
                     Node::Proj(n, _, a) => {
-                        if prev < CHECKED_UNOWNED {
-                            self.dep_graph.record_edge(prev, owner_id);
-                            continue;
-                        }
-                        if prev == u32::MAX {
-                            self.get_dependency(n)?;
-                        }
-                        self.dep_graph.owner[idx] = owner_id;
-                        if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
-                            self.dep_graph.record_edge(dep, owner_id);
-                        }
+                        self.get_dependency(n)?;
+                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                         todo.push(a);
                     }
                     Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
-                        if prev < CHECKED_UNOWNED {
-                            self.dep_graph.record_edge(prev, owner_id);
-                            continue;
-                        }
-                        self.dep_graph.owner[idx] = owner_id;
+                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                         todo.push(a);
                         todo.push(b);
                     }
                     Node::Let(a, b, c) => {
-                        if prev < CHECKED_UNOWNED {
-                            self.dep_graph.record_edge(prev, owner_id);
-                            continue;
-                        }
-                        self.dep_graph.owner[idx] = owner_id;
+                        self.dep_graph.owner[idx] = CHECKED_UNOWNED;
                         todo.push(a);
                         todo.push(b);
                         todo.push(c);
                     }
                     Node::Nat(_) => {
-                        if prev == u32::MAX {
-                            self.literal_dependencies(&NAT_LITERAL_NAMES)?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
+                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
                     }
                     Node::Str(_) => {
-                        if prev == u32::MAX {
-                            self.string_literal_support()?;
-                            self.dep_graph.owner[idx] = NON_JOB_OWNER;
-                        }
+                        self.string_literal_support()?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
                     }
                     _ => {}
                 }
+                continue;
             }
-            Ok(())
-        })();
-        self.dep_todo = todo;
-        result
+            if prev == owner_id {
+                continue;
+            }
+            match self.t.nodes[idx] {
+                Node::Const(n, _) => {
+                    if prev == u32::MAX {
+                        self.get_dependency(n)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                    }
+                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
+                        self.dep_graph.record_edge(dep, owner_id);
+                    }
+                }
+                Node::Proj(n, _, a) => {
+                    if prev < CHECKED_UNOWNED {
+                        self.dep_graph.record_edge(prev, owner_id);
+                        continue;
+                    }
+                    if prev == u32::MAX {
+                        self.get_dependency(n)?;
+                    }
+                    self.dep_graph.owner[idx] = owner_id;
+                    if let Some(&dep) = self.dep_graph.name_to_job.get(n as usize) {
+                        self.dep_graph.record_edge(dep, owner_id);
+                    }
+                    todo.push(a);
+                }
+                Node::App(a, b) | Node::Lam(a, b) | Node::Pi(a, b) => {
+                    if prev < CHECKED_UNOWNED {
+                        self.dep_graph.record_edge(prev, owner_id);
+                        continue;
+                    }
+                    self.dep_graph.owner[idx] = owner_id;
+                    todo.push(a);
+                    todo.push(b);
+                }
+                Node::Let(a, b, c) => {
+                    if prev < CHECKED_UNOWNED {
+                        self.dep_graph.record_edge(prev, owner_id);
+                        continue;
+                    }
+                    self.dep_graph.owner[idx] = owner_id;
+                    todo.push(a);
+                    todo.push(b);
+                    todo.push(c);
+                }
+                Node::Nat(_) => {
+                    if prev == u32::MAX {
+                        self.literal_dependencies(&NAT_LITERAL_NAMES)?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                    }
+                }
+                Node::Str(_) => {
+                    if prev == u32::MAX {
+                        self.string_literal_support()?;
+                        self.dep_graph.owner[idx] = NON_JOB_OWNER;
+                    }
+                }
+                _ => {}
+            }
+        }
+        Ok(())
     }
     fn mark_dependency(&mut self, e: Expr) -> bool {
         let old = std::mem::replace(&mut self.dependencies[e as usize], true);
@@ -1859,31 +1870,12 @@ impl Input {
     fn finish(&mut self) -> Result<()> {
         let mut earliest: Option<(usize, crate::error::Error, bool)> = None;
         for handle in std::mem::take(&mut self.pending) {
-            match handle.wait() {
-                Ok((r, store, large_release)) => {
-                    self.large_checking_release |= large_release;
-                    if let Err((idx, err)) = r {
-                        let replace = match &earliest {
-                            None => true,
-                            Some((best, _, _)) => idx < *best,
-                        };
-                        if replace {
-                            earliest = Some((idx, err, false));
-                        }
-                    }
-                    self.stores.push(store);
-                }
-                // A worker catches the panics of its runs, so one that died
-                // did so before it claimed any.
-                Err(_) => {
-                    let replace = match &earliest {
-                        None => true,
-                        Some((best, _, _)) => 0 < *best,
-                    };
-                    if replace {
-                        earliest = Some((0, "worker panic".into(), true));
-                    }
-                }
+            let received = handle.wait().ok();
+            let (next_earliest, maybe_store, large_release) = settle_worker_outcome(earliest, received);
+            earliest = next_earliest;
+            self.large_checking_release |= large_release;
+            if let Some(store) = maybe_store {
+                self.stores.push(store);
             }
         }
         let batch = self.pending_batch.take();
@@ -1903,7 +1895,6 @@ impl Input {
             && let Some(batch) = batch
             && batch.reordered
             && err_idx > 0
-            && !err.to_string().contains("worker panic")
         {
             // Cold path: re-check any unverified job preceding `err_idx` in
             // original submission order so the reported error is independent
@@ -2034,7 +2025,7 @@ impl Input {
                 .collect(),
         );
         for worker_id in 0..workers {
-            let mut terms = self.t.fork();
+            let terms = self.t.fork();
             let env = env.clone();
             let jobs = jobs.clone();
             let order = order.clone();
@@ -2042,66 +2033,9 @@ impl Input {
             let queues = queues.clone();
             // A store refers only to frozen terms and its own universe levels,
             // so it keeps its values and caches from one batch to the next.
-            let mut store = self.stores.pop().unwrap_or_default();
+            let store = self.stores.pop().unwrap_or_default();
             let handle = checkers::run(move || {
-                let base = terms.checkpoint();
-                // The original index of the run's start, used only if a check panics.
-                let mut at = 0;
-                let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
-                let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    loop {
-                        let range = {
-                            let mut own = queues[worker_id].lock().unwrap();
-                            if own.0 < own.1 {
-                                let take = (own.1 - own.0).min(LOCAL_CHUNK);
-                                let s = own.0;
-                                own.0 += take;
-                                Some((s, s + take))
-                            } else {
-                                drop(own);
-                                let mut best: Option<(usize, usize)> = None;
-                                for (idx, q) in queues.iter().enumerate() {
-                                    if idx == worker_id {
-                                        continue;
-                                    }
-                                    let guard = q.lock().unwrap();
-                                    let rem = guard.1 - guard.0;
-                                    if rem > best.map_or(0, |(_, r)| r) {
-                                        best = Some((idx, rem));
-                                    }
-                                }
-                                best.and_then(|(victim, _)| {
-                                    let mut q = queues[victim].lock().unwrap();
-                                    let rem = q.1 - q.0;
-                                    if rem == 0 {
-                                        return None;
-                                    }
-                                    let steal = (rem / 2).clamp(1, STEAL_MAX).min(rem);
-                                    let e = q.1;
-                                    q.1 -= steal;
-                                    Some((e - steal, e))
-                                })
-                            }
-                        };
-                        let Some((start, end)) = range else { break };
-                        at = order[start];
-                        check_run_ordered(
-                            &mut terms,
-                            &env,
-                            &mut store,
-                            &jobs,
-                            &order[start..end],
-                            &verified,
-                            base,
-                            &mut budget,
-                        )?;
-                    }
-                    Ok(())
-                }));
-                match r {
-                    Ok(r) => ((r, store, budget.large_release), true),
-                    Err(_) => ((Err((at, "worker panic".into())), Store::default(), budget.large_release), false),
-                }
+                worker_entry(terms, &env, store, &jobs, &order, &verified, &queues, worker_id, store_budget)
             })
             .map_err(|e| e.to_string())?;
             self.pending.push(handle);
@@ -2131,6 +2065,23 @@ struct PendingBatch {
     verified: std::sync::Arc<Vec<std::sync::atomic::AtomicU8>>,
     reordered: bool,
     store_budget: usize,
+}
+
+/// Whether the universe levels `us` use only the parameters in `decl_mask`, and whether one of their masks overflowed
+/// (then the first is `true`): the outcome of the first level that decides.
+fn check_level_masks(us: &[Level], level_masks: &[u64], decl_mask: u64) -> (bool, bool) {
+    let mut i = 0;
+    while i < us.len() {
+        let lm = level_masks[us[i] as usize];
+        if lm & (1u64 << 63) != 0 {
+            return (true, true);
+        }
+        if lm & !decl_mask != 0 {
+            return (false, false);
+        }
+        i += 1;
+    }
+    (true, false)
 }
 
 /// Schedule `jobs` in LIFO topological dependency order so each declaration
@@ -2165,10 +2116,7 @@ fn reorder_jobs(jobs: &[Job], t: &Terms, name_count: usize) -> Vec<usize> {
             if prev == iu {
                 continue;
             }
-            let node = match contiguous.get(idx) {
-                Some(n) => n,
-                None => &t.nodes[idx],
-            };
+            let node = if idx < contiguous.len() { &contiguous[idx] } else { &t.nodes[idx] };
             match node {
                 Node::Const(name, _) => {
                     owner[idx] = iu;
@@ -2287,8 +2235,9 @@ fn kahn_lifo_order(
 }
 
 /// What a worker yields: its first error, keyed by the failing job's original
-/// submission index, its value store, and whether it released an oversized store.
-type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store, bool);
+/// submission index, its value store, whether it released an oversized store,
+/// and whether a check panicked (the error then stands for the panic).
+type Outcome = (std::result::Result<(), (usize, crate::error::Error)>, Store, bool, bool);
 
 struct CheckingBudget {
     bytes: usize,
@@ -2302,6 +2251,138 @@ struct Job {
     /// The limits of the check that declared it, which apply on the thread that checks it.
     limits: crate::limits::Limits,
 }
+/// Fold the outcome a worker handle `received` (`None` when the worker died) into the `earliest` failure, by original
+/// job index, with whether it stands for a panic or a dead worker: the new earliest failure, the worker's store to
+/// keep, and whether it took a large release.
+fn settle_worker_outcome(
+    mut earliest: Option<(usize, crate::error::Error, bool)>,
+    received: Option<Outcome>,
+) -> (Option<(usize, crate::error::Error, bool)>, Option<Store>, bool) {
+    match received {
+        Some((r, store, large_release, panicked)) => {
+            if let Err((idx, err)) = r {
+                let replace = match &earliest {
+                    None => true,
+                    Some((best, _, _)) => idx < *best,
+                };
+                if replace {
+                    earliest = Some((idx, err, panicked));
+                }
+            }
+            (earliest, Some(store), large_release)
+        }
+        None => {
+            let replace = match &earliest {
+                None => true,
+                Some((best, _, _)) => 0 < *best,
+            };
+            if replace {
+                earliest = Some((0, "worker panic".into(), true));
+            }
+            (earliest, None, false)
+        }
+    }
+}
+
+/// The next range of schedule positions worker `worker_id` checks: a chunk from the front of its own queue, else the
+/// back half (at most `STEAL_MAX`) of the fullest other queue, the first of equals; `None` once every queue is empty.
+fn claim_range(
+    queues: &[std::sync::Mutex<(usize, usize)>],
+    worker_id: usize,
+) -> Option<(usize, usize)> {
+    {
+        let mut own = queues[worker_id].lock().unwrap();
+        if own.0 < own.1 {
+            let take = (own.1 - own.0).min(LOCAL_CHUNK);
+            let s = own.0;
+            own.0 += take;
+            return Some((s, s + take));
+        }
+    }
+    let mut best_idx = 0usize;
+    let mut best_rem = 0usize;
+    let mut idx = 0usize;
+    while idx < queues.len() {
+        if idx != worker_id {
+            let guard = queues[idx].lock().unwrap();
+            let rem = guard.1 - guard.0;
+            if rem > best_rem {
+                best_idx = idx;
+                best_rem = rem;
+            }
+        }
+        idx += 1;
+    }
+    if best_rem == 0 {
+        return None;
+    }
+    let mut q = queues[best_idx].lock().unwrap();
+    let rem = q.1 - q.0;
+    if rem == 0 {
+        return None;
+    }
+    let steal = (rem / 2).clamp(1, STEAL_MAX).min(rem);
+    let e = q.1;
+    q.1 -= steal;
+    Some((e - steal, e))
+}
+
+/// Check the ranges worker `worker_id` claims until none is left, recording in `at` the original index of each
+/// range's first job.
+fn worker_loop(
+    terms: &mut Terms,
+    env: &Environment,
+    store: &mut Store,
+    jobs: &[Job],
+    order: &[usize],
+    verified: &[std::sync::atomic::AtomicU8],
+    queues: &[std::sync::Mutex<(usize, usize)>],
+    worker_id: usize,
+    base: (usize, usize),
+    budget: &mut CheckingBudget,
+    at: &mut usize,
+) -> std::result::Result<(), (usize, crate::error::Error)> {
+    while let Some((start, end)) = claim_range(queues, worker_id) {
+        *at = order[start];
+        check_run_ordered(
+            terms,
+            env,
+            store,
+            jobs,
+            &order[start..end],
+            verified,
+            base,
+            budget,
+        )?;
+    }
+    Ok(())
+}
+
+/// A checking worker's whole run: its outcome, and whether no check panicked (a panic is reported at the original index
+/// of the range it occurred in, with a fresh store).
+fn worker_entry(
+    mut terms: Terms,
+    env: &Environment,
+    mut store: Store,
+    jobs: &[Job],
+    order: &[usize],
+    verified: &[std::sync::atomic::AtomicU8],
+    queues: &[std::sync::Mutex<(usize, usize)>],
+    worker_id: usize,
+    store_budget: usize,
+) -> (Outcome, bool) {
+    let base = terms.checkpoint();
+    let mut at = 0;
+    let mut budget = CheckingBudget { bytes: store_budget, large_release: false };
+    let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        worker_loop(&mut terms, env, &mut store, jobs, order, verified, queues, worker_id, base, &mut budget, &mut at)
+    }));
+    match r {
+        Ok(r) => ((r, store, budget.large_release, false), true),
+        Err(_) => ((Err((at, "worker panic".into())), Store::default(), budget.large_release, true), false),
+    }
+}
+
 /// Check a run of jobs on one worker, clearing the store (and the terms
 /// added since `base`) when it outgrows its budget.
 fn check_run_ordered(
@@ -2461,6 +2542,81 @@ mod tests {
             let id = checkers::run(|| (std::thread::current().id(), true)).unwrap().wait().unwrap();
             assert!(!panicked.contains(&id));
         }
+    }
+
+    /// A reordered batch reports its first failing declaration in submission order, also when the error of a later
+    /// one, checked first, mentions a worker panic: `worker panic` uses `a`, so it is scheduled right after `a`,
+    /// before the earlier `first_wrong`.
+    #[test]
+    fn a_diagnostic_mentioning_a_worker_panic_is_reported_in_submission_order() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let identity = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let a = input.env.name("a");
+        let uses_a = input.t.constant(a, &[]);
+        let mut batch = vec![("first", arrow, identity), ("a", arrow, identity), ("first_wrong", prop, identity), ("worker panic", prop, uses_a)];
+        let fillers: Vec<String> = (batch.len()..REORDER_MIN_JOBS).map(|i| format!("ok{i}")).collect();
+        batch.extend(fillers.iter().map(|n| (n.as_str(), arrow, identity)));
+        for (name, ty, value) in batch {
+            let name = input.env.name(name);
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+        }
+        let error = input.flush().unwrap_err().to_string();
+        assert!(error.contains("first_wrong"), "{error}");
+    }
+
+    /// A reordered batch whose check panics reports the panic without checking earlier declarations again on the
+    /// calling thread: `panic` ends a chain of declarations longer than a chunk, so the range it panics in starts after
+    /// the earlier `first_wrong`, which the schedule has not reached.
+    #[test]
+    fn a_caught_panic_is_reported_without_a_retry() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let identity = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let mut declare = |input: &mut Input, name: &str, ty, value| {
+            let name = input.env.name(name);
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+            input.t.constant(name, &[])
+        };
+        declare(&mut input, "first", arrow, identity);
+        let mut link = declare(&mut input, "a", arrow, identity);
+        declare(&mut input, "first_wrong", prop, identity);
+        for i in 0..=LOCAL_CHUNK {
+            link = declare(&mut input, &format!("chain{i}"), arrow, link);
+        }
+        declare(&mut input, PANIC_PROBE, arrow, link);
+        let mut i = 0;
+        while input.jobs.len() < REORDER_MIN_JOBS {
+            declare(&mut input, &format!("ok{i}"), arrow, identity);
+            i += 1;
+        }
+        let error = input.flush().unwrap_err().to_string();
+        assert!(error.contains("worker panic"), "{error}");
+    }
+
+    /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
+    /// its text.
+    #[test]
+    fn worker_outcomes_carry_whether_they_stand_for_a_panic() {
+        let failure = |message: &str, panicked| Some((Err((3, message.into())), Store::default(), false, panicked));
+        let (earliest, _, _) = settle_worker_outcome(None, failure("worker panic", false));
+        assert!(earliest.is_some_and(|(at, _, panicked)| at == 3 && !panicked));
+        let (earliest, _, _) = settle_worker_outcome(None, failure("worker panic", true));
+        assert!(earliest.is_some_and(|(at, _, panicked)| at == 3 && panicked));
+        let (earliest, store, _) = settle_worker_outcome(None, None);
+        assert!(earliest.is_some_and(|(at, _, panicked)| at == 0 && panicked) && store.is_none());
     }
 
     #[test]
