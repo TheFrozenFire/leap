@@ -255,18 +255,17 @@ fn sibling_modules_realize_on_their_own() {
     ]);
 }
 
-/// A module whose import realized a dependency's congruence theorem in a theorem's proof does not load that private
-/// realization: it realizes the theorem itself and records its argument kinds, from Lean code and from `simp`, with no
-/// panic of `congrKindsExt` (Lean's `getModuleIdxFor?` has no module for the theorem).
+/// A module whose import closure has a module that realized a dependency's congruence theorem only behind a private
+/// import does not load that module's data: it realizes the theorem itself and records its argument kinds, from Lean
+/// code and from `simp`, with no panic of `congrKindsExt` (Lean's `getModuleIdxFor?` has no module for the theorem).
 #[test]
-fn private_realizations_of_imports_are_not_loaded() {
-    let importer = "CompPoly.Data.Classes.LawfulBEq";
+fn constants_behind_private_imports_have_no_module() {
     let project = check_project(&[
         ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/sibling_congr_a.lean")),
-        (importer, include_str!("fixtures/private_congr_importer.lean")),
-        ("CompPoly", include_str!("fixtures/sibling_congr_root.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/private_import_congr_middle.lean")),
+        ("CompPoly", include_str!("fixtures/private_import_congr_root.lean")),
     ]);
-    let messages = std::fs::read_to_string(project.0.join("out").join(format!("{importer}.messages"))).unwrap();
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
     assert!(!messages.contains("PANIC"), "{messages}");
 }
 
