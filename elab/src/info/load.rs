@@ -289,7 +289,7 @@ impl Info {
             Record::SimpUnfold { set, unfold, scope } => {
                 // Lean's `addDeclToUnfoldCore`, resolved by `SimpSetView::unfold`.
                 let entry = UnfoldEntry { name: *unfold, scope: *scope, module, erase: false };
-                self.update_simp_set(*set, local_depth, entry, |s, u| s.unfold.push(u));
+                self.update_simp_set(*set, local_depth, entry, |s, u| s.unfold.push_back(u));
             }
             Record::SimpUnfoldThms { set, unfold, thms, .. } => {
                 // Lean's `registerDeclToUnfoldThms`, resolved by `SimpSetView::unfold_thms`.
@@ -455,7 +455,7 @@ impl SimpSet {
                     c
                 } else {
                     let c = self.chains.len() as u32;
-                    self.chains.push(vec![e, n + j]);
+                    self.chains.push_back(vec![e, n + j]);
                     self.thms[(e - n) as usize].chain = c;
                     c
                 }
@@ -473,7 +473,7 @@ impl SimpSet {
                         self.flat_chains.insert(m, c);
                     }
                     members.push(n + j);
-                    self.chains.push(members);
+                    self.chains.push_back(members);
                     c
                 }
             },
@@ -487,7 +487,7 @@ impl SimpSet {
         }
         self.last_of.insert(origin, (j, dirs | 1 << inv as u8));
         if thm.post { self.post.insert(&thm.keys, j) } else { self.pre.insert(&thm.keys, j) }
-        self.thms.push(SetSlot { thm, chain, prev });
+        self.thms.push_back(SetSlot { thm, chain, prev });
     }
     /// The events of declaration `origin`, made from its records so far when it has none yet.
     fn events_mut(&mut self, flat: Option<FlatSet>, origin: Name) -> &mut Vec<DirEvent> {
@@ -515,7 +515,7 @@ impl SimpSet {
     fn erase(&mut self, flat: Option<FlatSet>, o: (Name, bool), module: u32) {
         self.events_mut(flat, o.0).push(DirEvent { module, flags: ERASE | o.1 as u32 * INV });
         self.erase_events += 1;
-        self.unfold.push(UnfoldEntry { name: o.0, scope: None, module, erase: true });
+        self.unfold.push_back(UnfoldEntry { name: o.0, scope: None, module, erase: true });
     }
 }
 
@@ -744,7 +744,7 @@ mod tests {
         let mut info = Info::default();
         let set = Name(5);
         let d = Name(8);
-        let push = |s: &mut SimpSet, u| s.unfold.push(u);
+        let push = |s: &mut SimpSet, u| s.unfold.push_back(u);
         info.update_simp_set(set, None, UnfoldEntry { name: d, scope: None, module: 1, erase: false }, push);
         info.update_simp_set(set, None, (vec![Name(9)], 1), |s, e| s.unfold_thms.entry(d).or_default().push(e));
         info.update_simp_set(set, None, (vec![Name(10)], 2), |s, e| s.unfold_thms.entry(d).or_default().push(e));
