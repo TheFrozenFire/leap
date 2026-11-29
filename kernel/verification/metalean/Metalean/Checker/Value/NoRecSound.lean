@@ -1697,6 +1697,20 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
       obtain ⟨ℓ₀, rls, ty', hlsEnv, hdrls, hdty', htyInst⟩ := headTypeKExpr_denotes hkE₀ hhd₀ htyK
       have htermDen : KExpr.Denotes E' ℓ n (.head kh) ((H₀.term.map (.step .refl)).wkClosed) := by
         simpa only [HeadSpec.term_map, Env.Prefix.sigs] using KExpr.Denotes.head (k := n) (hhd₀.map (E₂ := E') (.step .refl))
+      have hwDen : KExpr.Denotes E' ℓ n
+          (match headTermKExpr kE₀ kh with
+           | some (lsTerm, tmKExpr) => (tmKExpr.instSubst lsTerm #[] 0).lift 0 ctx.size
+           | none => .head kh)
+          ((H₀.term.map (.step .refl)).wkClosed) := by
+        cases htm : headTermKExpr kE₀ kh with
+        | none => exact htermDen
+        | some ptm =>
+          rcases ptm with ⟨lsTerm, tmKExpr⟩
+          obtain ⟨ℓ₁, rls₁, tm', hlsTerm, hdrls₁, hdtm', htmInst⟩ := headTermKExpr_denotes hkE₀ hhd₀ htm
+          rw [hctx.size]
+          have h1 := KExpr.lift0_closed_denotes (n := n)
+            (KExpr.instLevels0_denotes hlsTerm hdrls₁ (hdtm'.map (E₂ := E') (.step .refl)))
+          simpa [Env.Prefix.sigs, ← Expr.map_instL, htmInst] using h1
       have htyDen' : KExpr.Denotes E' ℓ n ((tyKExpr.instSubst lsEnv #[] 0).lift 0 ctx.size)
           ((H₀.type.map (.step .refl)).wkClosed) := by
         rw [hctx.size]
@@ -1712,7 +1726,7 @@ private theorem noRecInferWhnf_step {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} 
           ((H₀.type.map (.step .refl)).wkClosed) (.sort u) := by
         have h := (Defeq.toNoRec (I := I) htypeSort).wkClosed (Γ := Γ)
         simpa only [Expr.map, hsortWk] using h
-      exact ⟨_, _, _, u, htermDen, htermDen, htyDen', hdef1, hdef2⟩
+      exact ⟨_, _, _, u, htermDen, hwDen, htyDen', hdef1, hdef2⟩
   | const pos fls =>
     dsimp only at h
     cases hke : kE₀[pos]? with

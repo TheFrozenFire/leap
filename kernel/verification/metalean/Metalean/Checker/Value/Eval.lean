@@ -308,8 +308,7 @@ def runSameHeadProbe (convFn : Val → Val → Store → Bool × Store)
 def spEqualCached (vctx : VCtx) : List Val → List Val → Store → Bool
   | [], [], _ => true
   | a :: as, b :: bs, st =>
-    let ni := st.noIotaFrom
-    (a == b || (st.equalCache[(ni, vctx, a, b)]?).isSome || (st.equalCache[(ni, vctx, b, a)]?).isSome) &&
+    (a == b || (st.equalCache[(vctx, a, b)]?).isSome || (st.equalCache[(vctx, b, a)]?).isSome) &&
       spEqualCached vctx as bs st
   | _, _, _ => false
 
@@ -385,9 +384,9 @@ def convWildcardM (kE : KEnv) (ℓ : Nat)
     else
       match w₁, w₂ with
       | .neutral (.natLit np num) [], .neutral (.head (.ctor p 0 _ _)) _ =>
-        if st1.iotaAllowed np && np == p then convFn (natLitExpand1 np num) w₂ st1 else (false, st1)
+        if np == p then convFn (natLitExpand1 np num) w₂ st1 else (false, st1)
       | .neutral (.head (.ctor p 0 _ _)) _, .neutral (.natLit np num) [] =>
-        if st1.iotaAllowed np && np == p then convFn w₁ (natLitExpand1 np num) st1 else (false, st1)
+        if np == p then convFn w₁ (natLitExpand1 np num) st1 else (false, st1)
       | .neutral (.strLit _ _) _, .neutral (.strLit _ _) _ =>
         (false, st1)
       | .neutral (.strLit sp₁ s₁) spA₁, _ =>
@@ -416,7 +415,7 @@ def convWildcardM (kE : KEnv) (ℓ : Nat)
               if s == 0 then
                 match kE[pos]? with
                 | some (.inductive kI) =>
-                  if st4.iotaAllowed pos && kI.isStructure && spT.length == kI.params.size then
+                  if kI.isStructure && spT.length == kI.params.size then
                     let vps := Array.mk spT.reverse
                     let (tyEq, st5) := convFn (.neutral (.head (.ind pos 0 fls)) spT) t₂ st4
                     if tyEq then
@@ -491,7 +490,7 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
   | 0, _, _, _, _ => none
   | fuel + 1, unfoldDelta, vctx, v, st =>
     withCache (shouldCacheWhnf ka unfoldDelta v) (·.whnfCache) (fun s m => { s with whnfCache := m })
-      (st.noIotaFrom, unfoldDelta, vctx, v)
+      (unfoldDelta, vctx, v)
       (fun stIn =>
         let body : StoreM Val :=
       match v with
@@ -535,9 +534,7 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
             let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) ve sp
             whnfM kE ka ℓ fuel unfoldDelta vctx v'
           else pure v
-        | .proj _ pos s fi vmaj => fun st0 =>
-          if !st0.iotaAllowed pos then some (v, st0)
-          else (do
+        | .proj _ pos s fi vmaj => do
           let maj' ← whnfM kE ka ℓ fuel true vctx vmaj
           match maj' with
           | .neutral (.head (.ctor pos' s' c' _)) spC =>
@@ -563,10 +560,8 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                 | none => pure v
               | _ => pure v
             else pure v
-          | _ => pure v) st0
-        | .structProj pos s f _ _ vmaj => fun st0 =>
-          if !st0.iotaAllowed pos then some (v, st0)
-          else (do
+          | _ => pure v
+        | .structProj pos s f _ _ vmaj => do
           let maj' ← whnfM kE ka ℓ fuel true vctx vmaj
           match maj' with
           | .neutral (.head (.ctor pos' s' c' _)) spC =>
@@ -588,7 +583,7 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                 | none => pure v
               | _ => pure v
             else pure v
-          | _ => pure v) st0
+          | _ => pure v
         | .head (.quot pos .lift _) =>
           match splitHeadArgs sp 6 with
           | some (qargs, rest) => do
@@ -625,9 +620,8 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
               else pure v
             | _ => pure v
           | none => pure v
-        | .head (.recr pos sNat fls fl) => fun stR =>
-          if !stR.iotaAllowed pos then some (v, stR)
-          else ((match kE[pos]? with
+        | .head (.recr pos sNat fls fl) =>
+          match kE[pos]? with
           | some (.inductive kI) =>
             let nidx? := match sNat with
               | .inl s₀ => (kI.indices[s₀]?).map Array.size
@@ -848,7 +842,7 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                             | _ => pure v) st1
                     | _ => pure v
                   | none => pure v
-          | _ => pure v) : StoreM Val) stR
+          | _ => pure v
         | _ => pure v
       | _ => pure v
         match (if shouldCacheWhnf ka unfoldDelta v then chargeWhnfProbe stIn else some stIn) with
@@ -880,7 +874,7 @@ def inferValM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → Val → S
   | 0, _, _, _ => none
   | fuel + 1, vctx, v, st =>
     withCache (shouldCacheInferVal v) (·.inferValCache) (fun s m => { s with inferValCache := m })
-      (st.noIotaFrom, vctx, v)
+      (vctx, v)
       (match v with
       | .sort fl => pure (.sort fl.succ)
       | .lam dom ρ body => do
@@ -969,7 +963,7 @@ def inferOnlyM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → KExpr �
   | 0, _, _, _, _ => none
   | fuel + 1, vctx, e, ρ, st =>
     withCache (shouldCacheInfer e) (·.inferOnlyCache) (fun s m => { s with inferOnlyCache := m })
-      (st.noIotaFrom, vctx, e, ρ)
+      (vctx, e, ρ)
       (match e with
       | .bvar idx => do
         let v ← StoreM.ofOption ρ.values[idx]?
@@ -1303,7 +1297,7 @@ def inferM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → KExpr → VE
   | 0, _, _, _, _ => none
   | fuel + 1, vctx, e, ρ, st =>
     withCache (shouldCacheInfer e) (·.inferCache) (fun s m => { s with inferCache := m })
-      (st.noIotaFrom, vctx, e, ρ)
+      (vctx, e, ρ)
       (match e with
       | .bvar idx => do
         let v ← StoreM.ofOption ρ.values[idx]?
@@ -1369,7 +1363,7 @@ def inferM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → KExpr → VE
           StoreM.guard idxTele.isEmpty
           let kc := cs[0]!
           let some mb := kProjMotiveBody pu p s kI kc fls fi | StoreM.fail
-          StoreM.guard (checkGenericProj kE ka ℓ st.noIotaFrom fuel pu p s kI kc fls fi)
+          StoreM.guard (checkGenericProj kE ka ℓ fuel pu p s kI kc fls fi)
           let vmaj ← evalM kE ka ℓ fuel e ρ
           evalM kE ka ℓ fuel mb (VEnv.mk (FLevel.params ℓ) (vmaj :: spI))
         | _ => StoreM.fail
@@ -1432,8 +1426,8 @@ def inferM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → VCtx → KExpr → VE
 /-- Verify `GenericProjOK` for field `fi` of unindexed single-constructor `(p, s, 0)` at `fls`.
 Uses the O(f) `of_allRecAllowed` fast path whenever all ordinary fields `0..f` satisfy `recAllowed`,
 and otherwise checks mentioned earlier fields recursively and checks `kProjMotiveBody` in the
-generic parameter context `Γ₁` with a fresh store preserving `noIotaFrom`. -/
-def checkGenericProj (kE : KEnv) (ka : KAccel) (ℓ : Nat) (noIotaFrom : Option Nat) :
+generic parameter context `Γ₁`. -/
+def checkGenericProj (kE : KEnv) (ka : KAccel) (ℓ : Nat) :
     Nat → Nat → Nat → Nat → KInductive → KCtor → Array FLevel → Sum Nat Nat → Bool
   | 0, _, _, _, _, _, _, _ => false
   | fuel + 1, pu, p, s, kI, kc, fls, fi =>
@@ -1464,11 +1458,11 @@ def checkGenericProj (kE : KEnv) (ka : KAccel) (ℓ : Nat) (noIotaFrom : Option 
           | some mb =>
             let earlierOk := (List.range nf).all fun j =>
               if baseTy.mentions (nf - 1 - j) then
-                checkGenericProj kE ka ℓ noIotaFrom fuel pu p s kI kc fls (.inl j)
+                checkGenericProj kE ka ℓ fuel pu p s kI kc fls (.inl j)
               else true
             if !earlierOk then false
             else
-              match buildGenericParamsM (evalM kE ka ℓ fuel) fls kI.params { noIotaFrom } with
+              match buildGenericParamsM (evalM kE ka ℓ fuel) fls kI.params Store.empty with
               | none => false
               | some ((pAcc, pCtx), st1) =>
                 let np := kI.params.size
