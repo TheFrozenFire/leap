@@ -2599,6 +2599,9 @@ pub fn finish_run<C: Core>() {
     // A profiling run's report: the functions that ran, added to those of earlier runs (`lean_native::HOT`).
     if native_mode() == NativeMode::Profile {
         let path = std::env::var("LEAP_NATIVE_HOT_OUT").unwrap();
+        // A build's processes add theirs one at a time.
+        let lock = std::fs::OpenOptions::new().create(true).truncate(false).write(true).open(format!("{path}.lock")).unwrap_or_else(|e| panic!("{path}.lock: {e}"));
+        lock.lock().unwrap_or_else(|e| panic!("{path}.lock: {e}"));
         let mut all: std::collections::BTreeSet<String> = std::fs::read_to_string(&path).unwrap_or_default().lines().map(String::from).collect();
         all.extend(meta.rt.native_ran());
         let text: String = all.into_iter().map(|n| n + "\n").collect();
@@ -3881,6 +3884,14 @@ impl<C: Core> Elab<C> {
     pub(crate) fn lean_meta_info_trees(&mut self, ts: &[crate::elab::info_tree::Tree], holes: &crate::elab::info_tree::InfoAssignment) -> Option<Result<Vec<crate::elab::info_tree::LeanTree>, String>> {
         let mut meta = Meta::enter(self)?;
         let r = info::convert(&mut meta.rt, ts, holes).map_err(|Trap(t)| format!("info trees: {t}"));
+        drop(meta);
+        Some(r)
+    }
+
+    /// Capture a scoped command's environment, options, namespace and opens for its info tree.
+    pub(crate) fn lean_meta_command_info_context(&mut self) -> Option<Result<crate::elab::info_tree::LeanContext, String>> {
+        let mut meta = Meta::enter(self)?;
+        let r = info::snapshot_command_context(&mut meta.rt).map_err(|Trap(t)| format!("command info context: {t}"));
         drop(meta);
         Some(r)
     }

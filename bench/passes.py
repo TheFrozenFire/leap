@@ -13,6 +13,12 @@ import json, os, sys
 from pathlib import Path
 
 
+def check_builds(d):
+    """The projects a check part's directory D has a build log of: its PROJECT.log files, not the part's build.log nor a
+    native library's PROJECT.native.log (file_build's)."""
+    return sorted(p.stem for p in d.glob('*.log') if p.stem != 'build' and not p.stem.endswith('.native'))
+
+
 def lines(p):
     return [json.loads(l) for l in p.read_text().splitlines()] if p.exists() else []
 
@@ -45,7 +51,7 @@ def passes(out):
                 items.add(f'compatible {d.name} {r["module"]}')
         heads.append(f'{d.name}: {len(rows)} built on own imports, {sum(r["compatible"] for r in rows)} compatible')
     for kind in ('rc-check', 'rc-check-interp', 'heap-check'):
-        rc = sorted(p.stem for p in (out / kind).glob('*.log') if p.stem != 'build')
+        rc = check_builds(out / kind)
         if rc:
             clean = [p for p in rc if not (out / kind / f'{p}.report').exists()
                      and any(l.startswith('file build: ') for l in (out / kind / f'{p}.log').read_text().splitlines())]

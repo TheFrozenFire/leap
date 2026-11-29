@@ -42,8 +42,15 @@ prev = (previous / 'revision').read_text().strip()
 prior_performance = previous / 'performance'
 head = (out / 'revision').read_text().strip()
 commits = git('rev-list', '--first-parent', '--reverse', f'{prev}..{head}').split()
-# No round starts after this; the ranges still open are reported unresolved.
+# No round starts after this; the ranges still open are reported unresolved. The time a round's probes wait for their
+# worker VMs does not count: each round moves the deadline by its longest wait (lease()'s "waited N s" in a probe's vm.log).
 deadline = time.time() + 90 * 60
+
+
+def waited(d):
+    """The seconds the probe into directory d has waited for VMs so far (its vm.log's lease waits)."""
+    log = d / 'vm.log'
+    return sum(int(s) for s in re.findall(r'^remote: waited (\d+) s for a ', log.read_text(errors='replace'), re.M)) if log.is_file() else 0
 
 
 def lines_of(p):
@@ -204,11 +211,14 @@ def run_round(jobs):
         merged.setdefault(c, set()).update(i for i in g if i not in known.get(c, ({}, True))[0])
     todo = [c for c in merged if merged[c]]
     if todo:
+        global deadline
+        before = {c: waited(out / 'bisect' / c[:12]) for c in todo}
         with ThreadPoolExecutor(max_workers=len(todo)) as ex:
             for c, (f, built, unknown) in zip(todo, ex.map(lambda k: probe(todo[k], merged[todo[k]], k), range(len(todo)))):
                 seen, _ = known.setdefault(c, ({}, built))
                 seen.update({i: None if i in unknown else i in f for i in merged[c]})
                 known[c] = (seen, known[c][1] and built)
+        deadline += max(waited(out / 'bisect' / c[:12]) - before[c] for c in todo)
     return {c: ({i for i, bad in known[c][0].items() if bad}, known[c][1],
                 {i for i, bad in known[c][0].items() if bad is None}) for c in merged}
 

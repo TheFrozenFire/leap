@@ -36,9 +36,6 @@ impl Budget {
     fn visit_input(&mut self, input: &mut Input) {
         self.visit(&mut input.t.scope.nodes);
         self.visit(&mut input.t.scope.meta);
-        if let Some(hints) = &mut input.t.hints.packed {
-            self.visit(hints);
-        }
         self.visit(&mut input.t.u.levels);
         self.visit(&mut input.t.u.map);
         self.visit(&mut input.env.names);

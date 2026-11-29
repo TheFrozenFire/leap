@@ -133,7 +133,7 @@ theorem VEnv.sizeOf_mem_values : ∀ {ρ : VEnv} {v : Val}, v ∈ ρ.values → 
     · have := VEnv.sizeOf_mem_values hmem
       simp_wf; omega
 
--- Structural boolean equality on `Val`, `VHead`, `VEnv` with O(1) pointer-equality short-circuit and hash fast-reject.
+-- Structural boolean equality on `Val`, `VHead`, `VEnv` with `cachedHash` fast-reject.
 mutual
 
 def VEnv.beqRawSpec : (e₁ e₂ : VEnv) → { b : Bool // e₁ = e₂ → b = true }

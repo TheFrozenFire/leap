@@ -761,6 +761,7 @@ lease() {
             LEASED=$id LEASE_SLOT=$slot
             rm -f ${mark:+"$mark"} ${writer:+"$writer"}
             is_host "$id" || lease_log lease "$id" "$slot" "$role" "$key"
+            [ -z "$waited" ] || say "waited $((SECONDS - since)) s for a $role VM"
             return 0
           fi
         fi
