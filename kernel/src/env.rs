@@ -240,7 +240,8 @@ impl Environment {
             let n_names = self.names.len();
             let mut dense = vec![None; n_names];
             let mut meta = vec![DeclMeta::default(); n_names];
-            for (&name, decl) in self.decls.iter() {
+            let mut rows = self.decls.local_entries();
+            while let Some((&name, decl)) = rows.next() {
                 let idx = name as usize;
                 if idx < n_names {
                     let (class, flags, height) = classify_decl_meta(&decl.kind);
