@@ -56,6 +56,10 @@ setup_aeneas_backend() {
   if grep -q 'enumToBitVecSuffix' "$aeneas_dst/AeneasMeta/BvEnumToBitVec.lean"; then
     (cd "$aeneas_dst" && git apply -p3 "$here/patches/03-aeneas-pp-lean436.patch")
   fi
+  # Align Aeneas's Mathlib/toolchain requirement with Metalean (v4.36.0-rc2).
+  sed -i 's|"https://github.com/leanprover-community/mathlib4.git" @ "v4.35.0"|"https://github.com/leanprover-community/mathlib4" @ "v4.36.0-rc2"|' "$aeneas_dst/lakefile.lean"
+  printf 'leanprover/lean4:v4.36.0-rc2\n' > "$aeneas_dst/lean-toolchain"
+  rm -f "$aeneas_dst/lake-manifest.json"
   # Reuse prebuilt Aeneas 4.36 build cache if present from the probe directory.
   if [[ -d "/home/agent/aeneas-probe/lean436-q3/.lake/packages/aeneas/.lake/build" ]]; then
     mkdir -p "$aeneas_dst/.lake"
@@ -118,6 +122,18 @@ cp "$out/Kernel/Funs.lean" "$gen_dir/Funs.lean"
 cp "$out/Kernel/TypesExternal_Template.lean" "$gen_dir/TypesExternal.lean"
 cp "$out/Kernel/FunsExternal_Template.lean" "$gen_dir/FunsExternal.lean"
 cp "$here/lean/Kernel/Monotonicity.lean" "$gen_dir/Monotonicity.lean"
+
+# Model num_bigint::biguint::BigUint by its exact nonnegative integer value (`Nat`)
+# rather than leaving it an opaque type axiom, matching `Kernel/Model/BigUintTypes.lean`.
+python3 - "$gen_dir/TypesExternal.lean" <<'PY'
+import pathlib, sys
+p = pathlib.Path(sys.argv[1])
+s = p.read_text()
+old = 'axiom num_bigint.biguint.BigUint : Type'
+new = 'structure num_bigint.biguint.BigUint where\n  val : Nat\n  deriving DecidableEq, Inhabited'
+assert old in s, f"Expected {old!r} in {p}"
+p.write_text(s.replace(old, new, 1))
+PY
 
 gen_digest=$("$here/generated-digest.sh" "$gen_dir")
 charon_ver=$("$CHARON" version)
