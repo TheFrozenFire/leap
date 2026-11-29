@@ -234,7 +234,11 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let mut settings = match inputs {
         super::Inputs::Stock { project, .. } => super::options::resolve(project, lake_workspace, &targets),
-        super::Inputs::Plan { plan, .. } => super::plan::Plan::load(plan).settings(),
+        super::Inputs::Plan { plan, .. } => {
+            let rows = super::plan::Plan::load(plan);
+            crate::elab::lean_meta::precompiled::set_natives(rows.native_files(plan));
+            rows.settings()
+        }
     };
     #[derive(serde::Deserialize)]
     struct Precompile { precompile: bool }
