@@ -625,9 +625,9 @@ pub trait Core: 'static {
     /// The module that declared the constant `n` when an import did (Lean's `findModuleOf?`); `None` for one of the
     /// current module, or with no modules.
     fn module_of(&self, n: Name) -> Option<Name>;
-    /// The imported modules that hold the constant `n`: the module that declared it and those that realized it
-    /// independently (an auxiliary declaration such as `Ne.eq_def` that several imports made), over every copy of
-    /// the name the module loads; none for one of the current module.
+    /// The imported modules whose data the module loads that hold the constant `n`: the module that declared it and
+    /// those that realized it independently (an auxiliary declaration such as `Ne.eq_def` that several imports made),
+    /// over every copy of the name the module loads; none for one of the current module.
     fn module_holders(&self, n: Name) -> Vec<Name>;
     /// Module `module`'s direct imports in source order, when the modules are known.
     fn module_imports(&self, module: Name) -> Option<(bool, Vec<(Name, bool, bool, bool)>)>;
@@ -1913,7 +1913,7 @@ impl Core for Meta {
             .filter(|&j| self.loads_const(j));
         let mut holders: Vec<Name> = Vec::new();
         for j in copies {
-            for m in modules.holders(j).filter(|&m| Some(m) != modules.current).map(|m| modules.name(m)) {
+            for m in modules.holders(self.visible_constants.as_ref(), j).filter(|&m| Some(m) != modules.current).map(|m| modules.name(m)) {
                 if !holders.contains(&m) { holders.push(m); }
             }
         }

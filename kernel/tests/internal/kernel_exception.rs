@@ -145,9 +145,6 @@ fn listn_nested_error(parameterized: bool, existing_constructor: bool) {
         inductive(&mut input, bad_slice, lt, 1, 0,
             vec![constructor(bad_slice_mk, ctor_type, 2)]).unwrap();
     }
-    // Lean's fresh-name search skips occupied suffixes.
-    let occupied = input.env.name("_nested.List_1");
-    axiom(&mut input, occupied, ty);
     input.flush().unwrap();
     let listn = input.env.name("ListN");
     let mk = input.env.name("ListN.mk");
@@ -206,7 +203,9 @@ fn listn_nested_error(parameterized: bool, existing_constructor: bool) {
     let Node::Const(aux, _) = input.t.nodes[arg_head as usize] else {
         panic!("auxiliary type")
     };
-    assert_eq!(&*input.env.names[aux as usize], "_nested.List_2");
+    // An earlier nested block's auxiliary took the first suffix.
+    let expected = if existing_constructor { "_nested.List_2" } else { "_nested.List_1" };
+    assert_eq!(&*input.env.names[aux as usize], expected);
     // Checker locals retain their actual free-variable identities.
     match input.t.nodes[arg as usize] {
         Node::Free(index) => {

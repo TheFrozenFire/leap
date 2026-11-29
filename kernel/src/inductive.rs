@@ -932,7 +932,8 @@ fn generate_inner(
         unsafe_,
     );
     let mut params = Vec::new();
-    let result = check_type_formers(&mut ck, inds, np, &mut params);
+    let result = check_type_formers(&mut ck, inds, np, &mut params)
+        .and_then(|formed| check_ctor_param_domains(&mut ck, ctors, &params, np).map(|()| formed));
     let saved_locals = ck.en.locals().to_vec();
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
@@ -1045,6 +1046,29 @@ fn recursor_declarations(
 }
 /// Check the block's type formers, introducing its parameters into `params`.
 /// Returns their common result universe.
+/// Type each constructor's parameter domains and compare them with the formers' shared parameters in the
+/// predecessor environment, before the block's families exist: a domain that mentions one, even where no reduction
+/// needs it, is not a type there. The constructor's own check (`check_ctor`) types it as a whole later.
+fn check_ctor_param_domains(ck: &mut Checker<'_>, ctors: &[Ctor], params: &[Expr], np: usize) -> Result<()> {
+    for c in ctors {
+        ck.telescope(c.d.ty, |ck, count, a, _| {
+            if count == np {
+                return Ok(None);
+            }
+            let p = params[count];
+            let pt = ck.annotation(p);
+            if a != pt {
+                ck.infer_sort(a, true)?;
+            }
+            if !ck.defeq(a, pt)? {
+                return Err(format!("arg #{} of '{}' does not match inductive datatypes parameters'",
+                    count + 1, ck.en.env.names[c.d.name as usize]).into());
+            }
+            Ok(Some(p))
+        })?;
+    }
+    Ok(())
+}
 fn check_type_formers(
     ck: &mut Checker<'_>,
     inds: &[Ind],
@@ -1253,9 +1277,15 @@ fn check_ctor(
         Ok(Some(x))
     })?;
     let count = values.len();
-    let Some((idx, _)) = ind_app(ck, ty, inds, params, levels) else {
+    let Some((idx, indices)) = ind_app(ck, ty, inds, params, levels) else {
         return Err(format!("invalid return type for '{}'", ck.en.env.names[c.d.name as usize]).into());
     };
+    // The result indices are the constructor's ordinary data: they may not mention its recursive fields.
+    for &index in &indices {
+        independent(&ck.en.t, index, &recursive_fields).map_err(|_| {
+            format!("invalid return type for '{}': an index depends on a recursive field", ck.en.env.names[c.d.name as usize])
+        })?;
+    }
     if inds[idx].d.name != c.induct
         || count < np
         || count - np != c.fields
@@ -2221,8 +2251,13 @@ impl Nested {
             let mut suffix = String::from("rec_");
             push_decimal(&mut suffix, (idx + 1) as u64);
             let new = input.env.str_name(inds[0].d.name, &suffix);
-            if input.env.decls.contains_key(&new) {
-                return Err("nested recursor name collision".into());
+            // Fresh in the environment and among the block's own declarations, as the
+            // primary recursor names are (`check_recursor_names`).
+            if input.env.decls.contains_key(&new)
+                || inds.iter().any(|i| i.d.name == new)
+                || self.ctors.iter().any(|c| c.d.name == new)
+            {
+                return Err(Error::structured(crate::error::KernelException::AlreadyDeclared { name: new }, "nested recursor name collision"));
             }
             auxrecnames.push(old);
             recmap.push((old, new));
@@ -3151,6 +3186,26 @@ mod tests {
         let mut ck = Checker::new(terms, &input.env, store, vec![]);
         let error = ck.infer_sort(ty, true).unwrap_err();
         assert!(error.to_string().contains("it uses unsafe declaration 'Negative'"), "{error}");
+    }
+
+    /// A constructor named as the block's first auxiliary recursor (`T.rec_1`) is refused before the block's
+    /// recursors are generated.
+    #[test]
+    fn auxiliary_recursor_names_are_fresh_among_the_blocks_declarations() {
+        let renamed = include_str!("../tests/nested/nested-phantom-identity.ndjson")
+            .replace(r#"{"in":11,"str":{"pre":10,"str":"z"}}"#, r#"{"in":11,"str":{"pre":10,"str":"rec_1"}}"#);
+        rejected(&renamed, "nested recursor name collision");
+    }
+
+    #[test]
+    fn ordinary_declarations_cannot_use_the_reserved_nested_root() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let nested = input.env.name("_nested");
+        let name = input.env.str_name(nested, "C_1");
+        let ty = input.t.node(Node::Sort(0));
+        let error = input.declare(Declaration::Axiom { signature: Signature { name, params: vec![], ty }, unsafe_: false })
+            .unwrap_err().to_string();
+        assert!(error.contains("it uses the reserved prefix '_nested'"), "{error}");
     }
 
     #[test]

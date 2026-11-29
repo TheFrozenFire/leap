@@ -666,6 +666,36 @@ mod tests {
         assert!(!meta.env.is_repeated(name));
     }
 
+    /// A realization the module's environment has only behind a private import of its import is in no module of
+    /// the module's `getModuleIdxFor?`: a constant's holders are the imports whose data the module loads.
+    #[test]
+    fn realizations_behind_private_imports_have_no_holders() {
+        use crate::core::Core;
+        let mut meta = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let first = meta.st.names.of("First");
+        let middle = meta.st.names.of("Middle");
+        let current = meta.st.names.of("Current");
+        let direct = meta.st.names.of("Direct");
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(),
+            by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(),
+            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        let f = modules.add_module(first, &[], true);
+        let m = modules.add_module(middle, &[(f, false, false, false)], true);
+        modules.add_module(current, &[(m, true, false, false)], true);
+        modules.add_module(direct, &[(f, true, false, false)], true);
+        meta.modules = Some(modules);
+        let name = meta.st.names.of("realized");
+        let declaration = Const { name, lparams: vec![], ty: meta.st.prop(), kind: Kind::Axiom, unsafe_: false };
+
+        meta.enter_module(first);
+        meta.add_const(declaration.clone(), Exported::AsIs);
+        meta.enter_module(current);
+        assert_eq!(meta.loaded_copy(name), meta.env.index_of(name));
+        assert!(meta.module_holders(name).is_empty());
+        meta.enter_module(direct);
+        assert_eq!(meta.module_holders(name), vec![first]);
+    }
+
     #[test]
     fn exposed_body_uses_public_paths_and_all_realizing_owners() {
         let mut st = Store::empty();
@@ -1360,9 +1390,13 @@ impl Modules {
     pub fn of_const(&self, i: usize) -> u32 {
         self.of_const[i]
     }
-    /// The modules that hold constant `i`: its first owner, then the modules that realized it independently.
-    pub fn holders(&self, i: usize) -> impl Iterator<Item = u32> + '_ {
-        std::iter::once(self.of_const[i]).chain(self.adopted.get(&(i as u32)).into_iter().flatten().map(|&(a, _)| a))
+    /// The modules that hold constant `i` whose data a declaration seeing `v` loads (every holder with no view): its
+    /// first owner, then the modules that realized it independently, without those its import closure has only
+    /// behind a private import.
+    pub fn holders<'a>(&'a self, v: Option<&'a ModuleSet>, i: usize) -> impl Iterator<Item = u32> + 'a {
+        std::iter::once(self.of_const[i])
+            .chain(self.adopted.get(&(i as u32)).into_iter().flatten().map(|&(a, _)| a))
+            .filter(move |&m| v.is_none_or(|v| v.contains(m)))
     }
     /// How module `m` exports constant `i`, including a constant it adopts from another module.
     pub fn exported_form(&self, m: u32, i: usize) -> Option<Exported> {

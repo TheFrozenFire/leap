@@ -1166,6 +1166,12 @@ impl Input {
         fingerprinted: bool,
     ) -> Result<()> {
         self.reject_copy_name(d.name)?;
+        // A nested block's auxiliaries are declared under the root `_nested` only
+        // while it is admitted, so no other declaration has it, and no term names
+        // one: its dependencies are declared constants.
+        if self.env.has_root(d.name, "_nested") {
+            return Err(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", self.env.names[d.name as usize]).into());
+        }
         if self.env.decls.contains_key(&d.name) {
             return Err(
                 crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
