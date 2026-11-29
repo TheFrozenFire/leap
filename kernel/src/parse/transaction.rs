@@ -398,7 +398,7 @@ mod tests {
         i.commit_checkpoint(&block).unwrap();
         let query = i.checkpoint().unwrap();
         let mut checker = crate::check::Checker::new(
-            std::mem::take(&mut i.t), &i.env, Store::default(), vec![],
+            std::mem::take(&mut i.t), &i.env, None, Store::default(), vec![],
         );
         checker.infer(nt, true).unwrap();
         (i.t, i.checks) = checker.into_parts();

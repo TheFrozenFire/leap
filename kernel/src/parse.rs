@@ -342,7 +342,7 @@ impl Input {
             large_checking_release: false,
             stores: Vec::new(),
             checks: Store::default(),
-            context: std::sync::Arc::new(crate::synthetic::Context::new(0, FxHashMap::default())),
+            context: std::sync::Arc::new(crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()])),
             context_source: (0, None, 0),
             context_reset: true,
             generations: 0,
@@ -1243,7 +1243,7 @@ impl Input {
             }));
         }
         if uninterpreted {
-            crate::builtins::validate(&mut self.t, &self.env, &d)?;
+            crate::builtins::validate(&mut self.t, &self.env, None, &d)?;
             self.env.insert(d)?;
             self.count += 1;
             return Ok(());
@@ -1288,7 +1288,7 @@ impl Input {
             self.check_closed(d.name, *value)?;
             self.check_uninterpreted_expr(d.ty, &d.params, &[], !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
             self.check_uninterpreted_expr(*value, &d.params, &scope, !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
-            crate::builtins::validate(&mut self.t, &self.env, d)?;
+            crate::builtins::validate(&mut self.t, &self.env, None, d)?;
         }
         for (d, _) in decls {
             self.env.insert(d)?;
@@ -2483,14 +2483,15 @@ fn check_job(
     tests::panic_probe(env, job);
     // A store's values may depend on how spellings resolve, so it serves the jobs of one context generation.
     let store = store.for_context(job.context.generation);
-    crate::synthetic::with_context(&job.context, || check_validated(t, env, store, job))
+    check_validated(t, env, store, job)
 }
 
+/// The job's check, its spellings resolved in its context.
 fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
-    if let Err(e) = crate::builtins::validate(&mut t, env, &job.decl) {
+    if let Err(e) = crate::builtins::validate(&mut t, env, Some(&job.context), &job.decl) {
         return (t, store, Err(e));
     }
-    crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem, job.limits)
+    crate::check::check_declaration(t, env, &job.context, store, &job.decl, job.value, job.theorem, job.limits)
 }
 
 #[cfg(test)]
@@ -2859,7 +2860,7 @@ mod tests {
         let store = input.stores.pop().unwrap();
         let mut worker = crate::nbe::Engine::new(
             input.t.fork(), Some(&frozen.nodes), Some(&frozen.meta),
-            &input.env, store, vec![], false, false,
+            &input.env, None, store, vec![], false, false,
         );
         // Diagnostic read-back creates scratch terms without caching their ids.
         let evaluated = worker.eval_term(value).unwrap();
@@ -3234,7 +3235,7 @@ mod tests {
             let expansion = input.t.app(of_list, list);
             let literal = input.t.node(Node::Str(std::sync::Arc::new(String::new())));
             let mut checker = crate::check::Checker::new(
-                std::mem::take(&mut input.t), &input.env, Store::default(), vec![],
+                std::mem::take(&mut input.t), &input.env, None, Store::default(), vec![],
             );
             assert!(!checker.defeq(literal, expansion).unwrap());
         }

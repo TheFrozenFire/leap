@@ -26,6 +26,7 @@ fn unsafe_packages_are_tainted_uninterpreted_signatures() {
     let mut ck = Checker::new(
         std::mem::take(&mut input.t),
         &input.env,
+        None,
         Store::default(),
         vec![],
     );
@@ -53,6 +54,7 @@ fn unsafe_packages_do_not_support_structural_projection_or_eta() {
     let mut ck = Checker::new(
         std::mem::take(&mut input.t),
         &input.env,
+        None,
         Store::default(),
         vec![],
     );

@@ -37,7 +37,7 @@ struct Rec {
 /// Literal expansions mention global constants even when their syntax is a leaf.
 fn literal_has_occ(env: &Environment, literals: &[&str], names: &[Name]) -> bool {
     for text in literals {
-        if let Some(n) = crate::synthetic::resolve(env, text) {
+        if let Some(n) = crate::synthetic::resolve(env, None, text) {
             if names.contains(&n) {
                 return true;
             }
@@ -351,7 +351,7 @@ pub(crate) struct Gadgets {
 impl Gadgets {
     fn find(t: &Terms, env: &Environment) -> Self {
         let canonical = |name: &str, binary: bool| {
-            let n = crate::synthetic::resolve(env, name)?;
+            let n = crate::synthetic::resolve(env, None, name)?;
             let d = env.decls.get(&n)?;
             let Kind::Definition { value, .. } = d.kind else {
                 return None;
@@ -819,7 +819,7 @@ fn validate_all(input: &mut Input, used: FxHashSet<Name>) -> Result<()> {
                 input.check_dependencies(rule.rhs)?;
             }
         }
-        crate::builtins::validate(&mut input.t, &input.env, &declaration)?;
+        crate::builtins::validate(&mut input.t, &input.env, None, &declaration)?;
     }
     Ok(())
 }
@@ -992,6 +992,7 @@ fn generate_inner(
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
+        None,
         std::mem::take(&mut input.checks),
         ps.clone(),
         unsafe_,
@@ -1007,6 +1008,7 @@ fn generate_inner(
     let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
+        None,
         std::mem::take(&mut input.checks),
         ps.clone(),
         unsafe_,
@@ -1022,6 +1024,7 @@ fn generate_inner(
     let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
+        None,
         std::mem::take(&mut input.checks),
         ps.clone(),
         unsafe_,
@@ -1044,6 +1047,7 @@ fn generate_inner(
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
+        None,
         std::mem::take(&mut input.checks),
         recps.clone(),
         unsafe_,
@@ -1732,6 +1736,7 @@ fn check_recursor_rules(input: &mut Input, d: &Decl) -> Result<()> {
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
+        None,
         std::mem::take(&mut input.checks),
         d.params.clone(),
         d.unsafe_,
@@ -2108,6 +2113,7 @@ impl Nested {
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
+            None,
             std::mem::take(&mut input.checks),
             ps.clone(),
             unsafe_,
@@ -2328,6 +2334,7 @@ impl Nested {
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
+            None,
             std::mem::take(&mut input.checks),
             self.ps.clone(),
             self.unsafe_,
@@ -2351,6 +2358,7 @@ impl Nested {
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
+            None,
             std::mem::take(&mut input.checks),
             self.ps.clone(),
             self.unsafe_,
@@ -2373,6 +2381,7 @@ impl Nested {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
+            None,
             std::mem::take(&mut input.checks),
             self.ps.clone(),
         );
@@ -2833,6 +2842,7 @@ fn check_restored(input: &mut Input, d: &Decl) -> Result<()> {
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
+        None,
         std::mem::take(&mut input.checks),
         d.params.clone(),
         d.unsafe_,
@@ -3224,11 +3234,11 @@ mod tests {
         let ty = block.types[0].constructors[0].signature.ty;
         input.declare(Declaration::Inductive(block)).unwrap();
         let terms = std::mem::take(&mut input.t);
-        let mut ck = Checker::with_safety(terms, &input.env, Store::default(), vec![], true);
+        let mut ck = Checker::with_safety(terms, &input.env, None, Store::default(), vec![], true);
         ck.infer_sort(ty, true).unwrap();
 
         let (terms, store) = ck.into_parts();
-        let mut ck = Checker::new(terms, &input.env, store, vec![]);
+        let mut ck = Checker::new(terms, &input.env, None, store, vec![]);
         let error = ck.infer_sort(ty, true).unwrap_err();
         assert!(error.to_string().contains("it uses unsafe declaration 'Negative'"), "{error}");
     }
@@ -3554,6 +3564,7 @@ mod tests {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
+            None,
             Store::default(),
             vec![],
         );
@@ -3736,6 +3747,7 @@ mod tests {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
+            None,
             Store::default(),
             vec![],
         );
@@ -3800,6 +3812,7 @@ mod tests {
                 let mut ck = Checker::new(
                     std::mem::take(&mut input.t),
                     &input.env,
+                    None,
                     Store::default(),
                     vec![],
                 );
@@ -3959,7 +3972,7 @@ mod tests {
             params: 0,
             fields: 1,
         };
-        let mut ck = Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+        let mut ck = Checker::new(std::mem::take(&mut input.t), &input.env, None, Store::default(), vec![]);
         let inds = [ind];
         let check = |ck: &mut Checker<'_>, ty, fields| {
             check_ctors(ck, &[original(ty)], &inds, &[], &[], one, &[tree], fields).map(|_| ())

@@ -65,7 +65,7 @@ pub(crate) fn fixed_artifact_name(name: &str) -> bool {
 /// or safety. The independent inductive validator additionally checks the
 /// complete package, including universes, positivity, elimination permissions
 /// and recursor rules.
-pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
+pub fn validate(t: &mut Terms, env: &Environment, context: Option<&crate::synthetic::Context>, d: &Decl) -> Result<()> {
     let name = env.names[d.name as usize].as_ref();
     let quotient = quotient_name(name);
     let shape = reserved_shape(name);
@@ -127,6 +127,7 @@ pub fn validate(t: &mut Terms, env: &Environment, d: &Decl) -> Result<()> {
     let mut ck = Checker::new(
         std::mem::take(t),
         env,
+        context,
         crate::nbe::Store::default(),
         d.params.clone(),
     );

@@ -14,6 +14,7 @@ pub type Result<T> = std::result::Result<T, crate::error::Error>;
 pub fn check_declaration(
     t: Terms,
     env: &Environment,
+    context: &crate::synthetic::Context,
     store: Store,
     d: &Decl,
     value: Option<Expr>,
@@ -26,6 +27,7 @@ pub fn check_declaration(
         Some(&frozen.nodes),
         Some(&frozen.meta),
         env,
+        Some(context),
         store,
         d.params.clone(),
         d.unsafe_,
@@ -147,20 +149,22 @@ impl<'a> Checker<'a> {
     /// A checker with no locals, owning the term storage `t` and keeping its
     /// values in `store`, which may hold values of earlier checkers over the
     /// same terms.
-    pub fn new(t: Terms, env: &'a Environment, store: Store, params: Vec<Name>) -> Self {
-        Self::with_safety(t, env, store, params, false)
+    /// A checker resolving spellings in `context` (in `env` without one).
+    pub fn new(t: Terms, env: &'a Environment, context: Option<&'a crate::synthetic::Context>, store: Store, params: Vec<Name>) -> Self {
+        Self::with_safety(t, env, context, store, params, false)
     }
 
     pub(crate) fn with_safety(
         t: Terms,
         env: &'a Environment,
+        context: Option<&'a crate::synthetic::Context>,
         mut store: Store,
         params: Vec<Name>,
         unsafe_: bool,
     ) -> Self {
         store.new_local_context();
         Self {
-            en: Engine::new(t, None, None, env, store, params, unsafe_, false),
+            en: Engine::new(t, None, None, env, context, store, params, unsafe_, false),
             gadgets: None,
             #[cfg(test)]
             reductions: 0,
@@ -175,6 +179,7 @@ impl<'a> Checker<'a> {
     pub(crate) fn continuing(
         t: Terms,
         env: &'a Environment,
+        context: Option<&'a crate::synthetic::Context>,
         store: Store,
         params: Vec<Name>,
         unsafe_: bool,
@@ -182,7 +187,7 @@ impl<'a> Checker<'a> {
         local_binders: Vec<(u32, Expr)>,
     ) -> Self {
         let mut ck = Self {
-            en: Engine::new(t, None, None, env, store, params, unsafe_, false),
+            en: Engine::new(t, None, None, env, context, store, params, unsafe_, false),
             gadgets: None,
             #[cfg(test)]
             reductions: 0,
@@ -445,7 +450,7 @@ impl<'a> Checker<'a> {
         en.types_agree(a, b)
     }
     pub fn named_const(&mut self, n: &str, us: &[Level]) -> Result<Expr> {
-        let n = crate::synthetic::require(self.en.env, n)?;
+        let n = crate::synthetic::require(self.en.env, self.en.context, n)?;
         self.en.env.get(n)?;
         Ok(self.en.t.constant(n, us))
     }
@@ -522,7 +527,7 @@ mod tests {
         let proposition = t.app(prop_family, z);
         let data_type = t.app(data_family, z);
         let overapplied = t.app(proposition, z);
-        let mut checker = Checker::new(t, &env, crate::nbe::Store::default(), vec![]);
+        let mut checker = Checker::new(t, &env, None, crate::nbe::Store::default(), vec![]);
         assert!(!checker.is_prop(prop_family).unwrap());
         assert!(checker.is_prop(proposition).unwrap());
         assert!(!checker.is_prop(data_type).unwrap());
@@ -583,7 +588,7 @@ mod tests {
         .unwrap();
         let h = axiom(&mut env, "h", both_expr);
         let h = t.constant(h, &[]);
-        let mut ck = Checker::new(t, &env, crate::nbe::Store::default(), vec![]);
+        let mut ck = Checker::new(t, &env, None, crate::nbe::Store::default(), vec![]);
         let motive_type = ck.en.t.node(Node::Pi(both_expr, type_));
         let motive = ck.local(motive_type, None, None);
         let x = ck.local(p, None, None);
@@ -627,7 +632,7 @@ mod tests {
         let minor = t.node(Node::Lam(p, tail));
         let rf = t.constant(rec, &[]);
         let call = t.apps(rf, &[motive, minor, h]);
-        let mut ck = Checker::new(t, &env, crate::nbe::Store::default(), vec![]);
+        let mut ck = Checker::new(t, &env, None, crate::nbe::Store::default(), vec![]);
         let ty = ck.infer(call, true).unwrap();
         assert!(ck.defeq(ty, nat).unwrap());
         assert!(ck.defeq(call, zero).unwrap());
@@ -648,7 +653,7 @@ mod tests {
         let g = axiom(&mut env, "g", function_type);
         let g = terms.constant(g, &[]);
         let lambda = terms.node(Node::Lam(p, h));
-        let mut checker = Checker::new(terms, &env, crate::nbe::Store::default(), vec![]);
+        let mut checker = Checker::new(terms, &env, None, crate::nbe::Store::default(), vec![]);
         checker.infer(lambda, true).unwrap();
         assert!(!checker.defeq(lambda, g).unwrap());
     }
@@ -657,7 +662,7 @@ mod tests {
     fn checker_context_distinguishes_source_openings_from_internal_locals() {
         use crate::{env::Environment, nbe::Store, term::Terms};
         let environment = Environment::new();
-        let mut ck = Checker::new(Terms::new(), &environment, Store::default(), vec![]);
+        let mut ck = Checker::new(Terms::new(), &environment, None, Store::default(), vec![]);
         let prop = ck.en.t.node(Node::Sort(0));
         let one = ck.en.t.succ(0);
         let ty = ck.en.t.node(Node::Sort(one));

@@ -584,7 +584,7 @@ fn a_copied_native_package_reduces_to_its_own_constructors() {
     assert!(result.is_ok(), "{result:?}");
     // The package's `Nat.beq` is not native: its results would be module 0's constructors.
     let beq = input.env.name_map["Nat.beq"];
-    assert!(!crate::native::authorized(&input.t, &input.env, beq));
+    assert!(!crate::native::authorized(&input.t, &input.env, None, beq));
 }
 
 

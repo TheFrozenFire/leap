@@ -102,11 +102,11 @@ impl DependencyWalk<'_> {
                 }
             }
             Kind::Quot(kind) => {
-                if let Some(name) = crate::synthetic::resolve(env, "Eq") {
+                if let Some(name) = crate::synthetic::resolve(env, None, "Eq") {
                     self.names.push(name);
                 }
                 if matches!(kind.as_str(), "lift" | "ind") {
-                    if let Some(name) = crate::synthetic::resolve(env, "Quot.mk") {
+                    if let Some(name) = crate::synthetic::resolve(env, None, "Quot.mk") {
                         self.names.push(name);
                     }
                 }

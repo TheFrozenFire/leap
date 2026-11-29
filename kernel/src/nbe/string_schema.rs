@@ -263,7 +263,7 @@ mod tests {
         let mut d = i.env.get(n).unwrap().clone();
         d.ty = wrapped;
         crate::env::copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
-        assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "{name}");
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env, None)), "{name}");
     }
 
     #[test]
@@ -315,7 +315,7 @@ mod tests {
     #[test]
     fn of_list_requires_a_constructor_headed_ground_body() {
         let i = input();
-        assert!(supported(&i.t, &i.env, Known::new(&i.env)));
+        assert!(supported(&i.t, &i.env, Known::new(&i.env, None)));
         let mut i = input();
         let zero = i.t.constant(i.env.name("Nat.zero"), &[]);
         let cons = i.t.constant(i.env.name("List.cons"), &[0]);
@@ -326,7 +326,7 @@ mod tests {
             let c = i.t.app(of_nat, zero);
             i.t.apps(cons, &[char_, c, data])
         });
-        assert!(supported(&i.t, &i.env, Known::new(&i.env)), "a ground constructor spine over the list");
+        assert!(supported(&i.t, &i.env, Known::new(&i.env, None)), "a ground constructor spine over the list");
         let shapeless: [fn(&mut Input) -> Expr; 6] = [
             // A literal, as before the shape check.
             |i| i.t.node(Node::Nat(Arc::new(num_bigint::BigUint::from(0u32)))),
@@ -362,14 +362,14 @@ mod tests {
         for (k, body) in shapeless.into_iter().enumerate() {
             let mut i = input();
             of_list_with(&mut i, body);
-            assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "shapeless body {k}");
+            assert!(!supported(&i.t, &i.env, Known::new(&i.env, None)), "shapeless body {k}");
         }
         let mut i = input();
         let n = i.env.name("String.ofList");
         let mut d = i.env.get(n).unwrap().clone();
         d.kind = Kind::Opaque;
         copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
-        assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "an opaque String.ofList");
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env, None)), "an opaque String.ofList");
     }
 
     #[test]
@@ -396,7 +396,7 @@ mod tests {
                     d.unsafe_ = true;
                 }
                 crate::env::copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
-                assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "{name}");
+                assert!(!supported(&i.t, &i.env, Known::new(&i.env, None)), "{name}");
             }
         }
     }
@@ -417,7 +417,7 @@ mod tests {
             let mut d = i.env.get(n).unwrap().clone();
             d.params.push(i.env.name("extra"));
             crate::env::copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
-            assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "{name}");
+            assert!(!supported(&i.t, &i.env, Known::new(&i.env, None)), "{name}");
         }
     }
 
@@ -474,7 +474,7 @@ mod tests {
             d.ty = i.t.node(Node::Pi(domain, body));
             crate::env::copy_on_write(&mut i.env.decls).insert(cons, Arc::new(d));
             assert!(
-                !supported(&i.t, &i.env, Known::new(&i.env)),
+                !supported(&i.t, &i.env, Known::new(&i.env, None)),
                 "variant {variant}"
             );
         }
@@ -484,18 +484,18 @@ mod tests {
     fn verdict_follows_bindings_across_snapshots() {
         let mut i = input();
         let snapshot = i.env.snapshot_for_checking();
-        assert!(supported(&i.t, &snapshot, Known::new(&snapshot)));
+        assert!(supported(&i.t, &snapshot, Known::new(&snapshot, None)));
         let list = i.env.name("List");
         let saved = Arc::clone(i.env.decls.get(&list).unwrap());
         assert!(crate::env::copy_on_write(&mut i.env.decls).remove(&list));
-        assert!(!supported(&i.t, &i.env, Known::new(&i.env)));
-        assert!(supported(&i.t, &snapshot, Known::new(&snapshot)));
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env, None)));
+        assert!(supported(&i.t, &snapshot, Known::new(&snapshot, None)));
 
         crate::env::copy_on_write(&mut i.env.decls).insert(list, saved);
-        assert!(supported(&i.t, &i.env, Known::new(&i.env)));
+        assert!(supported(&i.t, &i.env, Known::new(&i.env, None)));
         let char_ = i.env.name("Char");
         crate::env::copy_on_write(&mut i.env.name_map).insert(Arc::from("String"), char_);
-        assert!(!supported(&i.t, &i.env, Known::new(&i.env)));
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env, None)));
     }
 
     /// A literal checks in constant space under the supported schema, and
@@ -516,6 +516,7 @@ mod tests {
             let mut checker = crate::check::Checker::new(
                 std::mem::take(&mut i.t),
                 &i.env,
+                None,
                 super::super::Store::default(),
                 vec![],
             );
@@ -602,6 +603,7 @@ mod tests {
             let mut checker = crate::check::Checker::new(
                 std::mem::take(&mut i.t),
                 &i.env,
+                None,
                 super::super::Store::default(),
                 vec![],
             );

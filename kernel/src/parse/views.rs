@@ -668,11 +668,9 @@ impl Input {
     pub(crate) fn context(&mut self) -> Arc<crate::synthetic::Context> {
         let source = (self.env.synthetic_installs, self.views.current, self.views.generation);
         if source != self.context_source || self.context_reset {
-            let mut names = rustc_hash::FxHashMap::default();
-            for text in crate::synthetic::spellings() {
-                if let Some(n) = self.spelling(text) {
-                    names.insert(Arc::clone(text), n);
-                }
+            let mut names: crate::synthetic::Resolutions = [None; crate::synthetic::SPELLINGS.len()];
+            for (i, text) in crate::synthetic::SPELLINGS.iter().enumerate() {
+                names[i] = self.spelling(text);
             }
             if self.context_reset || !self.context.resolves_as(&names) {
                 self.generations += 1;

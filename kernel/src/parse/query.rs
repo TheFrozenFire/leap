@@ -13,7 +13,7 @@ impl Input {
     /// parameters `params`. Queued checks are finished first.
     pub fn whnf_under(&mut self, params: Vec<Name>, e: Expr, n: usize) -> Result<Expr> {
         self.flush()?;
-        let mut ck = Checker::new(std::mem::take(&mut self.t), &self.env, Store::default(), params);
+        let mut ck = Checker::new(std::mem::take(&mut self.t), &self.env, None, Store::default(), params);
         let r = (|| {
             let (locals, bodies) = open(&mut ck, &[e], n)?;
             let w = ck.reduce(bodies[0])?;
@@ -27,7 +27,7 @@ impl Input {
     /// structured exception.
     pub fn infer_under(&mut self, params: Vec<Name>, e: Expr, n: usize) -> Result<Expr> {
         self.flush()?;
-        let mut ck = Checker::new(std::mem::take(&mut self.t), &self.env, Store::default(), params);
+        let mut ck = Checker::new(std::mem::take(&mut self.t), &self.env, None, Store::default(), params);
         let r = (|| {
             let (locals, bodies) = open(&mut ck, &[e], n)?;
             let ty = ck.infer(bodies[0], true)?;
@@ -40,7 +40,7 @@ impl Input {
     /// context, with universe parameters `params`. Queued checks are finished first.
     pub fn is_def_eq_under(&mut self, params: Vec<Name>, a: Expr, b: Expr, n: usize) -> Result<bool> {
         self.flush()?;
-        let mut ck = Checker::new(std::mem::take(&mut self.t), &self.env, Store::default(), params);
+        let mut ck = Checker::new(std::mem::take(&mut self.t), &self.env, None, Store::default(), params);
         let r = (|| {
             let (_, bodies) = open(&mut ck, &[a, b], n)?;
             ck.defeq(bodies[0], bodies[1])
