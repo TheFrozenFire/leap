@@ -56,14 +56,6 @@ with
     | .stringLit s => mixHash 10 (Hashable.hash s)
 deriving DecidableEq, Repr
 
-@[inline]
-unsafe def Expr.withPtrEqImpl (a b : Expr) (k : Unit → Bool) (h : a = b → k () = true) : Bool :=
-  withPtrEqUnsafe a b k h
-
-@[implemented_by Expr.withPtrEqImpl]
-def Expr.withPtrEq (a b : Expr) (k : Unit → Bool) (_h : a = b → k () = true) : Bool :=
-  k ()
-
 mutual
 def Expr.beqRawSpec : (e₁ e₂ : Expr) → { b : Bool // e₁ = e₂ → b = true }
   | .bvar i₁, e₂ =>
@@ -121,9 +113,8 @@ def Expr.beqRawSpec : (e₁ e₂ : Expr) → { b : Bool // e₁ = e₂ → b = t
 termination_by e₁ _ => (sizeOf e₁, 0)
 
 def Expr.beqSpec (e₁ e₂ : Expr) : { b : Bool // e₁ = e₂ → b = true } :=
-  ⟨Expr.withPtrEq e₁ e₂ (fun () => e₁.cachedHash == e₂.cachedHash && (Expr.beqRawSpec e₁ e₂).1)
-    (fun h => by cases h; simp [(Expr.beqRawSpec e₁ e₁).2 rfl]),
-   fun h => by cases h; simp [Expr.withPtrEq, (Expr.beqRawSpec e₁ e₁).2 rfl]⟩
+  ⟨e₁.cachedHash == e₂.cachedHash && (Expr.beqRawSpec e₁ e₂).1,
+   fun h => by cases h; simp [(Expr.beqRawSpec e₁ e₁).2 rfl]⟩
 termination_by (sizeOf e₁, 1)
 end
 

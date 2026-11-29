@@ -2119,4 +2119,254 @@ def testRawAstra8Controls : Bool :=
   (checkRawDecls 300 (natLitDecl :: letCodDecl :: List.nil)).isOk
 #guard testRawAstra8Controls
 
+/-- Stage 5 / Astra #9 / Fable O1: Interleaved container auxiliary minor permutation.
+Container `C (α : Type) : Type | C.nil : C α | C.cons : C α → α → C α` (recursive field
+BEFORE ordinary field), and nested `T : Type | T.node : C T → T`.
+1. Lean-order `T.rec` and `T.rec_1` (where `C.cons` minor takes `xs : C T`, `x : T`,
+   `ih_xs : mCT xs`, `ih_x : mT x`) with full computation rules are ACCEPTED.
+2. Internal-order `C.cons` minor (`x : T`, `xs : C T`, `ih_x : mT x`, `ih_xs : mCT xs`)
+   is REJECTED with `.reject .shape`. -/
+def testRawInterleavedAuxMinor : Bool :=
+  let eC : Export.Expr := .const `C List.nil
+  let eCnil : Export.Expr := .const `C.nil List.nil
+  let eCcons : Export.Expr := .const `C.cons List.nil
+  let cRecTy : Export.Expr :=
+    -- (α : Type) (m : C α → Sort u) (hnil : m (C.nil α))
+    -- (hcons : (xs : C α) → (x : α) → m xs → m (C.cons α xs x)) (t : C α) → m t
+    .forallE eType
+      (.forallE (.forallE (.app eC (.bvar 0)) (.sort (.param `u)))
+        (.forallE (.app (.bvar 0) (.app eCnil (.bvar 1)))
+          (.forallE
+            (.forallE (.app eC (.bvar 2))
+              (.forallE (.bvar 3)
+                (.forallE (.app (.bvar 3) (.bvar 1))
+                  (.app (.bvar 4) (.app (.app (.app eCcons (.bvar 5)) (.bvar 2)) (.bvar 1))))))
+            (.forallE (.app eC (.bvar 3)) (.app (.bvar 3) (.bvar 0))))))
+  let cNilRhs : Export.Expr :=
+    .lam eType
+      (.lam (.forallE (.app eC (.bvar 0)) (.sort (.param `u)))
+        (.lam (.app (.bvar 0) (.app eCnil (.bvar 1)))
+          (.lam
+            (.forallE (.app eC (.bvar 2))
+              (.forallE (.bvar 3)
+                (.forallE (.app (.bvar 3) (.bvar 1))
+                  (.app (.bvar 4) (.app (.app (.app eCcons (.bvar 5)) (.bvar 2)) (.bvar 1))))))
+            (.bvar 1))))
+  let cConsRhs : Export.Expr :=
+    .lam eType
+      (.lam (.forallE (.app eC (.bvar 0)) (.sort (.param `u)))
+        (.lam (.app (.bvar 0) (.app eCnil (.bvar 1)))
+          (.lam
+            (.forallE (.app eC (.bvar 2))
+              (.forallE (.bvar 3)
+                (.forallE (.app (.bvar 3) (.bvar 1))
+                  (.app (.bvar 4) (.app (.app (.app eCcons (.bvar 5)) (.bvar 2)) (.bvar 1))))))
+            (.lam (.app eC (.bvar 3))
+              (.lam (.bvar 4)
+                (.app (.app (.app (.bvar 2) (.bvar 1)) (.bvar 0))
+                  (.app (.app (.app (.app (.app (.const `C.rec (.param `u :: List.nil)) (.bvar 5)) (.bvar 4)) (.bvar 3)) (.bvar 2)) (.bvar 1))))))))
+  let cDecl : Export.Decl :=
+    .inductive
+      ({ name := `C, levelParams := List.nil, type := .forallE eType eType,
+         numParams := 1, numIndices := 0, ctors := `C.nil :: `C.cons :: List.nil,
+         numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := `C.nil, levelParams := List.nil,
+         type := .forallE eType (.app eC (.bvar 0)) } ::
+       { name := `C.cons, levelParams := List.nil,
+         type := .forallE eType (.forallE (.app eC (.bvar 0)) (.forallE (.bvar 1) (.app eC (.bvar 2)))) } :: List.nil)
+      ({ name := `C.rec, levelParams := `u :: List.nil, type := cRecTy,
+         all := `C :: List.nil, numParams := 1, numIndices := 0, numMotives := 1, numMinors := 2,
+         rules :=
+           { ctor := `C.nil, nfields := 0, rhs := cNilRhs } ::
+           { ctor := `C.cons, nfields := 2, rhs := cConsRhs } :: List.nil,
+         k := false, isUnsafe := false } :: List.nil)
+  let eT : Export.Expr := .const `T List.nil
+  let eTnode : Export.Expr := .const `T.node List.nil
+  let eCT : Export.Expr := .app eC eT
+  -- Motives: (mT : T → Sort u) (mCT : C T → Sort u)
+  -- Minors:
+  --   hnode : (cs : C T) → mCT cs → mT (T.node cs)
+  --   hnil  : mCT (C.nil T)
+  --   hcons : (xs : C T) → (x : T) → mCT xs → mT x → mCT (C.cons T xs x)   [Lean order!]
+  let hnodeTy : Export.Expr :=
+    .forallE eCT (.forallE (.app (.bvar 1) (.bvar 0)) (.app (.bvar 3) (.app eTnode (.bvar 1))))
+  let hnilTy : Export.Expr := .app (.bvar 1) (.app eCnil eT)
+  let hconsLeanTy : Export.Expr :=
+    .forallE eCT
+      (.forallE eT
+        (.forallE (.app (.bvar 4) (.bvar 1))
+          (.forallE (.app (.bvar 6) (.bvar 1))
+            (.app (.bvar 6) (.app (.app (.app eCcons eT) (.bvar 3)) (.bvar 2))))))
+  let hconsCanonTy : Export.Expr :=
+    .forallE eT
+      (.forallE eCT
+        (.forallE (.app (.bvar 5) (.bvar 1))
+          (.forallE (.app (.bvar 5) (.bvar 1))
+            (.app (.bvar 6) (.app (.app (.app eCcons eT) (.bvar 2)) (.bvar 3))))))
+  let mkTRecTy (hconsTy target : Export.Expr) (mIdx : Nat) : Export.Expr :=
+    .forallE (.forallE eT (.sort (.param `u)))
+      (.forallE (.forallE eCT (.sort (.param `u)))
+        (.forallE hnodeTy
+          (.forallE hnilTy
+            (.forallE hconsTy
+              (.forallE target (.app (.bvar mIdx) (.bvar 0)))))))
+  let wrapPrefix (body : Export.Expr) : Export.Expr :=
+    .lam (.forallE eT (.sort (.param `u)))
+      (.lam (.forallE eCT (.sort (.param `u)))
+        (.lam hnodeTy (.lam hnilTy (.lam hconsLeanTy body))))
+  let nodeRhs : Export.Expr :=
+    wrapPrefix (.lam eCT
+      (.app (.app (.bvar 3) (.bvar 0))
+        (.app (.app (.app (.app (.app (.app (.const `T.rec_1 (.param `u :: List.nil)) (.bvar 5)) (.bvar 4)) (.bvar 3)) (.bvar 2)) (.bvar 1)) (.bvar 0))))
+  let nilRhs : Export.Expr := wrapPrefix (.bvar 1)
+  let consRhs : Export.Expr :=
+    wrapPrefix (.lam eCT (.lam eT
+      (.app (.app (.app (.app (.bvar 2) (.bvar 1)) (.bvar 0))
+        (.app (.app (.app (.app (.app (.app (.const `T.rec_1 (.param `u :: List.nil)) (.bvar 6)) (.bvar 5)) (.bvar 4)) (.bvar 3)) (.bvar 2)) (.bvar 1)))
+        (.app (.app (.app (.app (.app (.app (.const `T.rec (.param `u :: List.nil)) (.bvar 6)) (.bvar 5)) (.bvar 4)) (.bvar 3)) (.bvar 2)) (.bvar 0)))))
+  let mkTDecl (hconsTy : Export.Expr) : Export.Decl :=
+    .inductive
+      ({ name := `T, levelParams := List.nil, type := eType,
+         numParams := 0, numIndices := 0, ctors := `T.node :: List.nil,
+         numNested := 1, isUnsafe := false } :: List.nil)
+      ({ name := `T.node, levelParams := List.nil, type := .forallE eCT eT } :: List.nil)
+      ({ name := `T.rec, levelParams := `u :: List.nil, type := mkTRecTy hconsTy eT 5,
+         all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 2, numMinors := 3,
+         rules := { ctor := `T.node, nfields := 1, rhs := nodeRhs } :: List.nil,
+         k := false, isUnsafe := false } ::
+       { name := `T.rec_1, levelParams := `u :: List.nil, type := mkTRecTy hconsTy eCT 4,
+         all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 2, numMinors := 3,
+         rules :=
+           { ctor := `C.nil, nfields := 0, rhs := nilRhs } ::
+           { ctor := `C.cons, nfields := 2, rhs := consRhs } :: List.nil,
+         k := false, isUnsafe := false } :: List.nil)
+  let leanOrderOk := (checkRawDecls 500 (cDecl :: mkTDecl hconsLeanTy :: List.nil)).isOk
+  let canonOrderRej := failsWith (checkRawDecls 500 (cDecl :: mkTDecl hconsCanonTy :: List.nil)) (.reject .shape)
+  leanOrderOk && canonOrderRej
+#guard testRawInterleavedAuxMinor
+
+/-- Stage 5 / Fable O1: Mutual container auxiliary group ordering.
+Mutual container `EvenC (α : Type) | EvenC.nil | EvenC.cons : α → OddC α → EvenC α` and
+`OddC (α : Type) | OddC.cons : α → EvenC α → OddC α`.
+Nested `T : Type | T.mk : OddC T → T` mentions `OddC` (sort 1) first; Lean enqueues the whole
+mutual container group in block order: `T.rec_1` = `EvenC T`, `T.rec_2` = `OddC T`. -/
+def testRawMutualContainerAuxOrder : Bool :=
+  let eEv : Export.Expr := .const `EvenC List.nil
+  let eOd : Export.Expr := .const `OddC List.nil
+  let eEvNil : Export.Expr := .const `EvenC.nil List.nil
+  let eEvCons : Export.Expr := .const `EvenC.cons List.nil
+  let eOdCons : Export.Expr := .const `OddC.cons List.nil
+  -- EvenC/OddC recursors
+  let cEvNilTy : Export.Expr := .app (.bvar 1) (.app eEvNil (.bvar 2))
+  let cEvConsTy : Export.Expr :=
+    .forallE (.bvar 3) (.forallE (.app eOd (.bvar 4))
+      (.forallE (.app (.bvar 3) (.bvar 0))
+        (.app (.bvar 5) (.app (.app (.app eEvCons (.bvar 6)) (.bvar 2)) (.bvar 1)))))
+  let cOdConsTy : Export.Expr :=
+    .forallE (.bvar 4) (.forallE (.app eEv (.bvar 5))
+      (.forallE (.app (.bvar 5) (.bvar 0))
+        (.app (.bvar 5) (.app (.app (.app eOdCons (.bvar 7)) (.bvar 2)) (.bvar 1)))))
+  let mkCRecTy (target : Export.Expr) (mIdx : Nat) : Export.Expr :=
+    .forallE eType
+      (.forallE (.forallE (.app eEv (.bvar 0)) (.sort (.param `u)))
+        (.forallE (.forallE (.app eOd (.bvar 1)) (.sort (.param `u)))
+          (.forallE cEvNilTy (.forallE cEvConsTy (.forallE cOdConsTy
+            (.forallE target (.app (.bvar mIdx) (.bvar 0))))))))
+  let wrapC (b : Export.Expr) : Export.Expr :=
+    .lam eType
+      (.lam (.forallE (.app eEv (.bvar 0)) (.sort (.param `u)))
+        (.lam (.forallE (.app eOd (.bvar 1)) (.sort (.param `u)))
+          (.lam cEvNilTy (.lam cEvConsTy (.lam cOdConsTy b)))))
+  let evNilRhs := wrapC (.bvar 2)
+  let evConsRhs := wrapC (.lam (.bvar 5) (.lam (.app eOd (.bvar 6))
+    (.app (.app (.app (.bvar 3) (.bvar 1)) (.bvar 0))
+      (.app (.app (.app (.app (.app (.app (.app (.const `OddC.rec (.param `u :: List.nil)) (.bvar 7)) (.bvar 6)) (.bvar 5)) (.bvar 4)) (.bvar 3)) (.bvar 2)) (.bvar 0)))))
+  let odConsRhs := wrapC (.lam (.bvar 5) (.lam (.app eEv (.bvar 6))
+    (.app (.app (.app (.bvar 2) (.bvar 1)) (.bvar 0))
+      (.app (.app (.app (.app (.app (.app (.app (.const `EvenC.rec (.param `u :: List.nil)) (.bvar 7)) (.bvar 6)) (.bvar 5)) (.bvar 4)) (.bvar 3)) (.bvar 2)) (.bvar 0)))))
+  let eoDecl : Export.Decl :=
+    .inductive
+      ({ name := `EvenC, levelParams := List.nil, type := .forallE eType eType,
+         numParams := 1, numIndices := 0, ctors := `EvenC.nil :: `EvenC.cons :: List.nil,
+         numNested := 0, isUnsafe := false } ::
+       { name := `OddC, levelParams := List.nil, type := .forallE eType eType,
+         numParams := 1, numIndices := 0, ctors := `OddC.cons :: List.nil,
+         numNested := 0, isUnsafe := false } :: List.nil)
+      ({ name := `EvenC.nil, levelParams := List.nil, type := .forallE eType (.app eEv (.bvar 0)) } ::
+       { name := `EvenC.cons, levelParams := List.nil,
+         type := .forallE eType (.forallE (.bvar 0) (.forallE (.app eOd (.bvar 1)) (.app eEv (.bvar 2)))) } ::
+       { name := `OddC.cons, levelParams := List.nil,
+         type := .forallE eType (.forallE (.bvar 0) (.forallE (.app eEv (.bvar 1)) (.app eOd (.bvar 2)))) } :: List.nil)
+      ({ name := `EvenC.rec, levelParams := `u :: List.nil, type := mkCRecTy (.app eEv (.bvar 5)) 5,
+         all := `EvenC :: `OddC :: List.nil, numParams := 1, numIndices := 0, numMotives := 2, numMinors := 3,
+         rules :=
+           { ctor := `EvenC.nil, nfields := 0, rhs := evNilRhs } ::
+           { ctor := `EvenC.cons, nfields := 2, rhs := evConsRhs } :: List.nil,
+         k := false, isUnsafe := false } ::
+       { name := `OddC.rec, levelParams := `u :: List.nil, type := mkCRecTy (.app eOd (.bvar 5)) 4,
+         all := `EvenC :: `OddC :: List.nil, numParams := 1, numIndices := 0, numMotives := 2, numMinors := 3,
+         rules := { ctor := `OddC.cons, nfields := 2, rhs := odConsRhs } :: List.nil,
+         k := false, isUnsafe := false } :: List.nil)
+  -- Nested T | T.mk : OddC T → T; motives: mT (#2), mEv (#1), mOd (#0)
+  -- Minors: hmk (#3), hevNil (#2), hevCons (#1), hodCons (#0)
+  let eT : Export.Expr := .const `T List.nil
+  let eTmk : Export.Expr := .const `T.mk List.nil
+  let eEvT : Export.Expr := .app eEv eT
+  let eOdT : Export.Expr := .app eOd eT
+  let hmkTy : Export.Expr :=
+    .forallE eOdT (.forallE (.app (.bvar 1) (.bvar 0)) (.app (.bvar 4) (.app eTmk (.bvar 1))))
+  let hevNilTy : Export.Expr := .app (.bvar 2) (.app eEvNil eT)
+  let hevConsTy : Export.Expr :=
+    .forallE eT (.forallE eOdT
+      (.forallE (.app (.bvar 6) (.bvar 1))
+        (.forallE (.app (.bvar 5) (.bvar 1))
+          (.app (.bvar 7) (.app (.app (.app eEvCons eT) (.bvar 3)) (.bvar 2))))))
+  let hodConsTy : Export.Expr :=
+    .forallE eT (.forallE eEvT
+      (.forallE (.app (.bvar 7) (.bvar 1))
+        (.forallE (.app (.bvar 7) (.bvar 1))
+          (.app (.bvar 7) (.app (.app (.app eOdCons eT) (.bvar 3)) (.bvar 2))))))
+  let mkTRecTy (target : Export.Expr) (mIdx : Nat) : Export.Expr :=
+    .forallE (.forallE eT (.sort (.param `u)))
+      (.forallE (.forallE eEvT (.sort (.param `u)))
+        (.forallE (.forallE eOdT (.sort (.param `u)))
+          (.forallE hmkTy (.forallE hevNilTy (.forallE hevConsTy (.forallE hodConsTy
+            (.forallE target (.app (.bvar mIdx) (.bvar 0)))))))))
+  let wrapT (b : Export.Expr) : Export.Expr :=
+    .lam (.forallE eT (.sort (.param `u)))
+      (.lam (.forallE eEvT (.sort (.param `u)))
+        (.lam (.forallE eOdT (.sort (.param `u)))
+          (.lam hmkTy (.lam hevNilTy (.lam hevConsTy (.lam hodConsTy b))))))
+  let callRec (nm : Lean.Name) (k : Nat) (arg : Export.Expr) : Export.Expr :=
+    .app (.app (.app (.app (.app (.app (.app (.app (.const nm (.param `u :: List.nil))
+      (.bvar (k + 6))) (.bvar (k + 5))) (.bvar (k + 4))) (.bvar (k + 3))) (.bvar (k + 2))) (.bvar (k + 1))) (.bvar k)) arg
+  let tMkRhs := wrapT (.lam eOdT (.app (.app (.bvar 4) (.bvar 0)) (callRec `T.rec_2 1 (.bvar 0))))
+  let tEvNilRhs := wrapT (.bvar 2)
+  let tEvConsRhs := wrapT (.lam eT (.lam eOdT
+    (.app (.app (.app (.app (.bvar 3) (.bvar 1)) (.bvar 0)) (callRec `T.rec 2 (.bvar 1))) (callRec `T.rec_2 2 (.bvar 0)))))
+  let tOdConsRhs := wrapT (.lam eT (.lam eEvT
+    (.app (.app (.app (.app (.bvar 2) (.bvar 1)) (.bvar 0)) (callRec `T.rec 2 (.bvar 1))) (callRec `T.rec_1 2 (.bvar 0)))))
+  let tDecl : Export.Decl :=
+    .inductive
+      ({ name := `T, levelParams := List.nil, type := eType,
+         numParams := 0, numIndices := 0, ctors := `T.mk :: List.nil,
+         numNested := 2, isUnsafe := false } :: List.nil)
+      ({ name := `T.mk, levelParams := List.nil, type := .forallE eOdT eT } :: List.nil)
+      ({ name := `T.rec, levelParams := `u :: List.nil, type := mkTRecTy eT 7,
+         all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 3, numMinors := 4,
+         rules := { ctor := `T.mk, nfields := 1, rhs := tMkRhs } :: List.nil,
+         k := false, isUnsafe := false } ::
+       { name := `T.rec_1, levelParams := `u :: List.nil, type := mkTRecTy eEvT 6,
+         all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 3, numMinors := 4,
+         rules :=
+           { ctor := `EvenC.nil, nfields := 0, rhs := tEvNilRhs } ::
+           { ctor := `EvenC.cons, nfields := 2, rhs := tEvConsRhs } :: List.nil,
+         k := false, isUnsafe := false } ::
+       { name := `T.rec_2, levelParams := `u :: List.nil, type := mkTRecTy eOdT 5,
+         all := `T :: List.nil, numParams := 0, numIndices := 0, numMotives := 3, numMinors := 4,
+         rules := { ctor := `OddC.cons, nfields := 2, rhs := tOdConsRhs } :: List.nil,
+         k := false, isUnsafe := false } :: List.nil)
+  (checkRawDecls 500 (eoDecl :: tDecl :: List.nil)).isOk
+#guard testRawMutualContainerAuxOrder
+
 end Metalean.Checker.Value.Test
