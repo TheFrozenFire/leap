@@ -54,18 +54,6 @@ impl<T: Footprint> Footprint for (T, u32) {
     }
 }
 
-impl Footprint for (u64, HintBucket) {
-    fn indirect_bytes(&self) -> usize {
-        let mut bytes = 0;
-        let mut next = self.1.rest.as_deref();
-        while let Some(bucket) = next {
-            bytes += ARC_HEADER + size_of::<HintBucket>();
-            next = bucket.rest.as_deref();
-        }
-        bytes
-    }
-}
-
 impl Footprint for (u32, Arc<Decl>) {
     fn indirect_bytes(&self) -> usize {
         let d = &self.1;
