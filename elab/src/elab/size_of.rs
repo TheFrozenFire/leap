@@ -385,10 +385,13 @@ impl<C: Core> Elab<C> {
         let np = nparams as usize;
         let name = self.m.st().names.str(c, "sizeOf_spec");
         // Lean builds the theorem `withExporting (isExporting := !isPrivateName ctorName)`, its value `withoutExporting`:
-        // the field types are reduced (`ignoreField`) in the view importers get.
+        // the field types are reduced (`ignoreField`) in the module's exported view, where a definition whose body is
+        // not exposed does not unfold.
         let private_ctor = self.m.st_ref().names.display(self.m.st_ref().names.root(c)) == "_private";
         let saved = self.m.lctx();
-        let res = self.with_exporting(!private_ctor, |me| me.size_of_spec_const(t, c, &ci, np, inp as usize, name, fns));
+        let view = self.m.enter_view(!private_ctor);
+        let res = self.size_of_spec_const(t, c, &ci, np, inp as usize, name, fns);
+        self.m.leave_view(view);
         self.m.set_lctx(saved);
         let c = res?;
         let exported = if self.module_file { Exported::Axiom } else { Exported::AsIs };
@@ -439,22 +442,25 @@ impl<C: Core> Elab<C> {
         bs.extend(&insts);
         bs.extend(&fields);
         let ty = self.m.mk_forall(&bs, target)?;
-        let value = self.with_exporting(false, |me| {
+        let view = self.m.enter_view(false);
+        let value = (|| {
             let proof = if fns.nested {
                 let cx = NestedCx { ctor: c, fns, params: params.clone(), insts: insts.clone() };
-                me.size_of_nested_main(&cx, lhs, rhs)?
+                self.size_of_nested_main(&cx, lhs, rhs)?
             } else {
-                let nat = me.mk_const_app("Nat", &[], &[]);
-                let one = me.m.st().lv.succ(crate::level::LevelStore::ZERO);
-                me.mk_const_app("Eq.refl", &[one], &[nat, rhs])
+                let nat = self.mk_const_app("Nat", &[], &[]);
+                let one = self.m.st().lv.succ(crate::level::LevelStore::ZERO);
+                self.mk_const_app("Eq.refl", &[one], &[nat, rhs])
             };
-            let value = me.m.mk_lambda(&bs, proof)?;
-            let vt = me.m.infer(value)?;
-            if !me.m.is_def_eq(vt, ty)? {
+            let value = self.m.mk_lambda(&bs, proof)?;
+            let vt = self.m.infer(value)?;
+            if !self.m.is_def_eq(vt, ty)? {
                 return err("type mismatch");
             }
             Ok(value)
-        })?;
+        })();
+        self.m.leave_view(view);
+        let value = value?;
         Ok(Const { name, lparams: ci.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
     }
 
