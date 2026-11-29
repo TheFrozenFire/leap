@@ -2546,6 +2546,41 @@ mod tests {
         assert!(error.contains("first_wrong"), "{error}");
     }
 
+    /// A reordered batch whose check panics reports the panic without checking earlier declarations again on the
+    /// calling thread: `panic` ends a chain of declarations longer than a chunk, so the range it panics in starts after
+    /// the earlier `first_wrong`, which the schedule has not reached.
+    #[test]
+    fn a_caught_panic_is_reported_without_a_retry() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let identity = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let mut declare = |input: &mut Input, name: &str, ty, value| {
+            let name = input.env.name(name);
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+            input.t.constant(name, &[])
+        };
+        declare(&mut input, "first", arrow, identity);
+        let mut link = declare(&mut input, "a", arrow, identity);
+        declare(&mut input, "first_wrong", prop, identity);
+        for i in 0..=LOCAL_CHUNK {
+            link = declare(&mut input, &format!("chain{i}"), arrow, link);
+        }
+        declare(&mut input, PANIC_PROBE, arrow, link);
+        let mut i = 0;
+        while input.jobs.len() < REORDER_MIN_JOBS {
+            declare(&mut input, &format!("ok{i}"), arrow, identity);
+            i += 1;
+        }
+        let error = input.flush().unwrap_err().to_string();
+        assert!(error.contains("worker panic"), "{error}");
+    }
+
     /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
     /// its text.
     #[test]
