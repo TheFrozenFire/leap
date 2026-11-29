@@ -1849,6 +1849,12 @@ fn norm_cast_int_numeral_ne_records_stock_uses() {
     check_project(&[("CompPoly", include_str!("fixtures/norm_cast_int_numeral_ne.lean"))]);
 }
 
+/// `Expr.containsFVar` on a term that shares its subterms, directly and as `fun_prop` calls it, agrees with stock's.
+#[test]
+fn contains_fvar_on_shared_terms() {
+    check_project(&[("CompPoly", include_str!("fixtures/contains_fvar_shared.lean"))]);
+}
+
 /// A notation whose right-hand side has a choice node mentioning a variable in each alternative (`{x}`) gets its
 /// unexpander: the duplicate-antiquotation check visits a choice's first alternative only.
 #[test]
