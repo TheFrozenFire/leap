@@ -2387,11 +2387,11 @@ fn claim_range(
 }
 
 /// Check the ranges `ranges` gives until none is left, recording in `progress.at` the original index of each range's
-/// first job and in `covered` the positions checked.
+/// first job and in `covered` the positions checked; the term storage and store come back with the verdict.
 fn worker_loop(
-    terms: &mut Terms,
+    mut terms: Terms,
     env: &Environment,
-    store: &mut Store,
+    mut store: Store,
     jobs: &[Job],
     order: &[usize],
     ranges: &mut impl Ranges,
@@ -2399,12 +2399,16 @@ fn worker_loop(
     print: bool,
     progress: &mut Progress,
     covered: &mut Coverage,
-) -> std::result::Result<(), (usize, crate::error::Error)> {
+) -> (Terms, Store, std::result::Result<(), (usize, crate::error::Error)>) {
     while let Some(range) = ranges.next_range() {
         progress.at = order[range.0];
-        check_positions(terms, env, store, jobs, order, range, covered, base, &mut progress.budget, print)?;
+        let r;
+        (terms, store, r) = check_positions(terms, env, store, jobs, order, range, covered, base, &mut progress.budget, print);
+        if r.is_err() {
+            return (terms, store, r);
+        }
     }
-    Ok(())
+    (terms, store, Ok(()))
 }
 
 /// What a worker's run keeps across a panic in it: the original index of the first job of the range it is in, and
@@ -2438,10 +2442,10 @@ fn worker_run<R: Ranges>(
     progress: &mut Progress,
 ) -> (std::result::Result<(), (usize, crate::error::Error)>, Store, Coverage) {
     let mut covered = Vec::new();
-    let r = worker_loop(
-        &mut state.terms,
+    let (_, store, r) = worker_loop(
+        state.terms,
         state.env,
-        &mut state.store,
+        state.store,
         state.jobs,
         state.order,
         &mut state.ranges,
@@ -2450,7 +2454,7 @@ fn worker_run<R: Ranges>(
         progress,
         &mut covered,
     );
-    (r, state.store, covered)
+    (r, store, covered)
 }
 
 /// A checking worker's whole run over the ranges `ranges` gives: its outcome, and whether no check panicked (a panic is
@@ -2478,11 +2482,11 @@ fn worker_entry(
 }
 
 /// Check the jobs at schedule positions `start..end` of `order` on one worker, in order, adding each position checked to
-/// `covered`; the first failure ends the run.
+/// `covered`; the first failure ends the run. The term storage and store come back with the verdict.
 fn check_positions(
-    t: &mut Terms,
+    mut t: Terms,
     env: &Environment,
-    store: &mut Store,
+    mut store: Store,
     jobs: &[Job],
     order: &[usize],
     (start, end): (usize, usize),
@@ -2490,18 +2494,19 @@ fn check_positions(
     base: (usize, usize),
     budget: &mut CheckingBudget,
     print: bool,
-) -> std::result::Result<(), (usize, crate::error::Error)> {
+) -> (Terms, Store, std::result::Result<(), (usize, crate::error::Error)>) {
     let mut position = start;
     while position < end {
         let orig_idx = order[position];
-        let (checked, kept, r) = check_one(std::mem::take(t), env, std::mem::take(store), &jobs[orig_idx], base, budget, print);
-        *t = checked;
-        *store = kept;
-        r.map_err(|e| (orig_idx, e))?;
+        let r;
+        (t, store, r) = check_one(t, env, store, &jobs[orig_idx], base, budget, print);
+        if let Err(e) = r {
+            return (t, store, Err((orig_idx, e)));
+        }
         cover(covered, position);
         position += 1;
     }
-    Ok(())
+    (t, store, Ok(()))
 }
 
 /// Check `job` on the term storage and store a worker owns, which it hands back with the verdict, clearing the store
