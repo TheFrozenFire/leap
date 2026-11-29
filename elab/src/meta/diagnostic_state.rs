@@ -229,6 +229,16 @@ impl Indexed<'_> {
         (decl, assignment, delayed)
     }
 
+    pub(super) fn assignment(&self, m: &Meta, id: u32) -> Option<Expr> {
+        let mut assignment = m.assignment(id);
+        for change in self.changes(m, Variable::Expr(id)) {
+            if let Change::Assignment(_, value) = change {
+                assignment = value;
+            }
+        }
+        assignment
+    }
+
     pub(super) fn level(&self, m: &Meta, id: u32) -> (u32, Option<Level>) {
         let mut depth = m.lmvars[id as usize].depth;
         let mut assignment = m.lassignment(id);
