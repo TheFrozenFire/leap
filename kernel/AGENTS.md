@@ -14,6 +14,8 @@ The goal and the layers are in [`verification/README.md`](verification/README.md
 - All builds run on the worker's Boat VM, never on the host.
 - `main` always builds the whole library with no `sorry` and no axioms beyond metalean's own (Lean's three, the inaccessible-cardinal axiom for consistency, and the two `bv_decide` axioms of its checker). Where a later layer does not yet cover a new feature, restrict it with an explicit hypothesis, not a hole.
 - Push to `main` when the build is green: merge `origin/main`, never rebase. The landing script `bench/remote/land` is for the Rust and elaborator code and is not used for changes confined to this directory. Unfinished work is pushed to the branch `kernel-metatheory`.
+- A proof starts from a paper blueprint: an idea page with the statement and the proof's structure, reviewed by two reviewers of different model families. No large formalisation without one.
+- The Lean kernel is the intermediate specification for the Rust kernel, not a product: no work on its speed, on reading export files, or on running it over real libraries.
 - Progress is a headline theorem that holds for more of Lean, proved from fewer hypotheses. Lines of proof, lemma counts and intermediate interfaces are not progress. Do not introduce structures of proposition-valued hypotheses to hand obligations between parts of the proof.
 - When a statement turns out false or a paper proof is wrong, fix the mathematics first and update the idea page; do not work around it case by case.
 - Prefer short proofs with high automation. Delete what the headline theorems cannot reach.
