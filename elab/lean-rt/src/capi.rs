@@ -14,11 +14,23 @@ pub struct ExternalClass {
     pub foreach: unsafe extern "C" fn(*mut c_void, O),
 }
 
-/// The C class of external object `o`, made by `lean_alloc_external`: its kind is a class's address where a host's is
-/// an index below 256.
+/// The registered C classes, at most [`CLASS_SLOTS`]: a C external object's kind is a slot's address, which tells it
+/// from a host's kind word (an index below 256, or a handle's word of `lean_meta`, whose low byte is no multiple of 8).
+static CLASSES: [ClassSlot; CLASS_SLOTS] = [const { ClassSlot(std::cell::UnsafeCell::new(std::mem::MaybeUninit::uninit())) }; CLASS_SLOTS];
+static REGISTERED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+const CLASS_SLOTS: usize = 256;
+
+#[repr(transparent)]
+struct ClassSlot(std::cell::UnsafeCell<std::mem::MaybeUninit<ExternalClass>>);
+// A slot is written once, by the registration that claims it, before its address is handed out.
+unsafe impl Sync for ClassSlot {}
+
+/// The C class of external object `o`, made by `lean_alloc_external` with a registered class.
 pub fn c_class(o: O) -> Option<&'static ExternalClass> {
-    let kind = unsafe { external_kind(o) };
-    (kind >= 256).then(|| unsafe { &*(kind as *const ExternalClass) })
+    let offset = unsafe { external_kind(o) }.wrapping_sub(CLASSES.as_ptr() as usize);
+    let i = offset / size_of::<ClassSlot>();
+    (offset % size_of::<ClassSlot>() == 0 && i < REGISTERED.load(std::sync::atomic::Ordering::Acquire).min(CLASS_SLOTS))
+        .then(|| unsafe { (*CLASSES[i].0.get()).assume_init_ref() })
 }
 
 #[unsafe(no_mangle)]
@@ -26,7 +38,14 @@ pub extern "C" fn lean_register_external_class(
     finalize: unsafe extern "C" fn(*mut c_void),
     foreach: unsafe extern "C" fn(*mut c_void, O),
 ) -> *const ExternalClass {
-    Box::leak(Box::new(ExternalClass { finalize, foreach }))
+    static CLAIMED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let i = CLAIMED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    assert!(i < CLASS_SLOTS, "more than {CLASS_SLOTS} C external classes");
+    let class = unsafe { (*CLASSES[i].0.get()).write(ExternalClass { finalize, foreach }) as *const ExternalClass };
+    while REGISTERED.compare_exchange_weak(i, i + 1, std::sync::atomic::Ordering::Release, std::sync::atomic::Ordering::Relaxed).is_err() {
+        std::hint::spin_loop();
+    }
+    class
 }
 
 /// An object of `sz` bytes whose header the caller sets (`lean_set_st_header`), with its size in `m_cs_sz` as `lean.h`
@@ -229,5 +248,25 @@ pub unsafe fn call_c(p: usize, a: &[u64]) -> Option<u64> {
             [a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15] => t::<usize, extern "C" fn(W, W, W, W, W, W, W, W, W, W, W, W, W, W, W, W) -> W>(p)(a0, a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15),
             _ => return None,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    unsafe extern "C" fn finalize(_: *mut c_void) {}
+    unsafe extern "C" fn foreach(_: *mut c_void, _: O) {}
+
+    #[test]
+    fn only_registered_classes_are_c_classes() {
+        let class = lean_register_external_class(finalize, foreach);
+        let c = unsafe { alloc_external(class as usize, 0) };
+        assert!(c_class(c).is_some_and(|k| std::ptr::eq(k, class)));
+        // A handle's kind word: its kind, owner and store id.
+        let handle = unsafe { alloc_external(1 | 3 << 8 | 5 << 32, 0) };
+        assert!(c_class(handle).is_none());
+        let host = unsafe { alloc_external(73, 0) };
+        assert!(c_class(host).is_none());
     }
 }
