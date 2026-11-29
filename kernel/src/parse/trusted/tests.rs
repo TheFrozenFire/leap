@@ -85,3 +85,44 @@ fn a_trusted_body_names_only_earlier_declarations() {
 "#;
     Input::new(NonZeroUsize::MIN).read_trusted(ordered.as_bytes(), None).unwrap();
 }
+
+/// An unsafe trusted inductive block's rows name only earlier declarations and earlier rows of the block: a constructor
+/// whose type names a declaration after the block is refused, and accepted when the declaration comes first.
+#[test]
+fn a_trusted_unsafe_block_names_only_earlier_declarations() {
+    let later = r#"{"axiom":{"isUnsafe":false,"levelParams":[],"name":4,"type":0}}
+"#;
+    let forward = UNSAFE
+        .replace(r#"{"in":3,"str":{"pre":1,"str":"rec"}}"#, "{\"in\":3,\"str\":{\"pre\":1,\"str\":\"rec\"}}\n{\"in\":4,\"str\":{\"pre\":0,\"str\":\"Later\"}}")
+        .replace(r#"{"ie":5,"app":{"fn":4,"arg":2}}"#, "{\"ie\":5,\"app\":{\"fn\":4,\"arg\":2}}\n{\"ie\":6,\"const\":{\"name\":4,\"us\":[]}}")
+        .replace(r#"{"name":2,"levelParams":[],"type":1,"induct":1"#, r#"{"name":2,"levelParams":[],"type":6,"induct":1"#);
+    let refused = forward.clone() + later;
+    let error = Input::new(NonZeroUsize::MIN).read_trusted(refused.as_bytes(), None).unwrap_err();
+    assert!(error.to_string().contains("unknown constant Later"), "{error}");
+    let (head, block) = forward.split_at(forward.find(r#"{"inductive""#).unwrap());
+    let ordered = format!("{head}{later}{block}");
+    Input::new(NonZeroUsize::MIN).read_trusted(ordered.as_bytes(), None).unwrap();
+}
+
+/// A safe trusted inductive block names only earlier declarations, through its validator: a type naming a definition
+/// after the block is refused, and accepted when the definition comes first.
+#[test]
+fn a_trusted_safe_block_names_only_earlier_declarations() {
+    const PRELUDE: &str = include_str!("../../../tests/reserved/prelude.ndjson");
+    let end = PRELUDE.find(r#"{"forallE":{"binderInfo":"default","body":2,"name":9,"type":7},"ie":363}"#).unwrap();
+    let prefix = PRELUDE[..end].replace(r#""str":"Nat"}"#, r#""str":"Numbers"}"#);
+    let (head, block) = prefix.split_at(prefix.rfind(r#"{"inductive""#).unwrap());
+    let block = block.replace(r#""name":71,"numIndices":0,"numNested":0,"numParams":0,"type":138"#, r#""name":71,"numIndices":0,"numNested":0,"numParams":0,"type":901"#);
+    let later = r#"{"in":900,"str":{"pre":0,"str":"Later"}}
+{"il":50,"succ":2}
+{"ie":900,"sort":50}
+{"ie":901,"const":{"name":900,"us":[]}}
+{"def":{"all":[900],"hints":"abbrev","levelParams":[],"name":900,"safety":"safe","type":900,"value":138}}
+"#;
+    let (names, definition) = later.split_at(later.find(r#"{"def""#).unwrap());
+    let refused = format!("{head}{names}{block}{definition}");
+    let error = Input::new(NonZeroUsize::MIN).read_trusted(refused.as_bytes(), None).unwrap_err();
+    assert!(error.to_string().contains("unknown constant Later"), "{error}");
+    let ordered = format!("{head}{later}{block}");
+    Input::new(NonZeroUsize::MIN).read_trusted(ordered.as_bytes(), None).unwrap();
+}

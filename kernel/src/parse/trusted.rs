@@ -75,7 +75,11 @@ impl Input {
     /// A trusted declaration's type and body name only declarations installed before it, as `install` requires of a
     /// checked one: every declaration a check reaches is then installed before the declaration it is reached from. An
     /// unsafe or partial declaration gets the scan of an uninterpreted one, in which a definition's body may use itself and
-    /// the members of its block `block` not installed yet, as the members of a block installed whole may.
+    /// the members of its block `block` not installed yet, as the members of a block installed whole may. A safe
+    /// inductive or quotient block is admitted by its validator, which walks its members the same way; an unsafe inductive
+    /// block's rows get the uninterpreted scan of their types (`trusted_unsafe_inductive`). Declarations installed from
+    /// an artifact section or a loaded snapshot image are not walked here: that they are closed is a premise on the
+    /// artifact, whose rows were walked when the build that wrote it installed them.
     fn trusted_dependencies(&mut self, d: &Decl, block: &[Name]) -> Result<()> {
         let value = match (&d.kind, d.identity.as_deref()) {
             (Kind::Definition { value, .. }, _) | (_, Some(Identity::Body { value, .. })) => Some(*value),
@@ -172,7 +176,9 @@ impl Input {
                         "partial" => Safety::Partial,
                         _ => return Err("unknown definition safety".into()),
                     };
-                    block = self.constant_names(v.field("all")?)?;
+                    if !matches!(safety, Safety::Safe) {
+                        block = self.constant_names(v.field("all")?)?;
+                    }
                     if self.in_module() && !matches!(safety, Safety::Safe) && (self.clique.is_some() || block.len() > 1) {
                         return self.trusted_mutual_member(d, block, safety);
                     } else if self.clique.is_some() {
@@ -255,6 +261,9 @@ impl Input {
                     }));
                 }
                 let name = d.name;
+                // Its types, constructors and recursors in that order, each naming only earlier rows of the block.
+                self.check_uninterpreted_expr(d.ty, &d.params, &[], false)
+                    .map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
                 self.trusted_entry(d)?;
                 if module {
                     members.push(name);
