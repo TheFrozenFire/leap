@@ -405,7 +405,8 @@ impl<'a> Zygote<'a> {
     /// lanes forked after take their kernel workers from it. A restage that fails leaves the worker as it was.
     fn restage_kernel(&mut self) {
         let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
-        if kernel.replayed_since_image() < restage_threshold() { return; }
+        let replayed = kernel.replayed_since_image();
+        if replayed < restage_threshold() { return; }
         self.restages += 1;
         let image = self.root.join(format!("kernel-{}.image", self.restages));
         let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
@@ -415,6 +416,7 @@ impl<'a> Zygote<'a> {
                     "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
                     "after": [], "resource": "zygote"});
                 std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                eprintln!("kernel restage {}: {} MiB of sections replayed since the last image", self.restages, replayed >> 20);
             }
             Err(e) => eprintln!("kernel restage {} skipped: {e}", self.restages),
         }
