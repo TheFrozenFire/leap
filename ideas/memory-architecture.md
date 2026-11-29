@@ -135,6 +135,41 @@ Aeneas's span is its critical path, a chain of modules elaborated and compiled o
 
    The kernel's base hint index is a hash table of 16M slots (`HINT_TABLE`, 128 MiB) over the hint records (`HINTS`, 127 MiB). Interning a node whose children are all base nodes probes it: 5.4M probes on Aeneas, 62% of them misses, the hits on 52K distinct base nodes, half of the hits on 667 of them. Hash order spreads both over every page, so the build reads the whole table and half the records; a membership filter would take only the misses off the table, and the hits alone keep about 80% of its pages resident. Keyed instead by the probed node's first child (a constant node by its constant, the other leaves in one bucket), the index is a dense directory of bucket offsets by key (36 MiB) and per key a bucket of (hash, id) records sorted by hash (64 MiB), the records of equal hashes in today's chain order, so a lookup finds the same node: every base hint lies in its key's bucket and `matches_hint` decides as now. Replayed on the Aeneas build's probe log, the lookups read 14 MiB of directory and at most 31 MiB of buckets, against 195 MiB today. It replaces `HINT_TABLE` and the records' chains in the image (`kernel/src/hint_index.rs`): a load checks the directory's length against the node and name counts and its last offset against the records, a lookup bounds every offset and id, and the image's writer is tested to find every hinted node through the index as hash-consing finds it, through an image written twice, with fingerprints equal in their low word. A lookup returns a base node only when `matches_hint` accepts it, so the index decides sharing, never a term's identity: no kernel decision reads a miss as absence. A failed lookup appends a new node (`Storage::node`), and where the kernel compares handles (`nbe.rs`'s spine and domain comparisons, `inductive.rs`'s parameter and reduction checks) differing handles only make it check more, by conversion or by inference, never conclude that two terms differ.
 
+7. **Built modules mapped from their artifacts** (the artifacts worker; the kernel side the kernel coordinator; the info layer's tries meta). At Mathlib's scale the zygote's installs are the memory. A whole cold Mathlib build (9,031 modules, 8 lanes on CPUs 0-7 of an xlarge) peaks at 15.7 GiB, 13.4 of it anonymous and 2.3 file pages, in 51 min. Stock's 8-way cold `lake build Mathlib` peaks at 5.0 GiB (3.8 anonymous, 1.2 file pages) in 71 min. At our peak sample, the anonymous memory is held as follows:
+
+   | | GiB |
+   |---|---|
+   | zygote, shared by the lanes (0.16 of it its own) | 4.4 |
+   | base kernel worker, shared by the forked workers | 1.66 |
+   | the 8 lanes' private memory | 4.5 |
+   | the 8 forked kernel workers' private memory | 1.3 |
+
+   **The zygote and the base kernel worker (6.1 GiB).** Stock holds nothing like this in any process. A stock process maps the .olean files of its imports, which the build wrote, and builds the extension states for them in its own heap. The zygote instead holds every built module installed so far in its heap. At the end of the build (meta's heap profile) that heap is 2.75 GiB. Installs account for 2.18 GiB of it, 0.24 MiB a module:
+
+   | install's share | MiB |
+   |---|---|
+   | the info layer's discrimination tries | 780 |
+   | persisted terms, with the store's tables | 512 |
+   | the meta layer's import layers | 232 |
+   | other info-layer tables | 220 |
+   | environment and module tables | 200 |
+   | the meta layer's entry indexes | 90 |
+
+   The profile does not attribute the other 1.7 GiB of the 4.4 GiB resident at the peak. The base kernel worker's 1.66 GiB is the built modules' kernel sections, decoded into its heap (`import_section`), while the dependencies' kernel image is mapped. No artifact page is copied. On a closure of 2,143 modules, every lane maps about 1,800 entries regions, each at the base its header records, none relocated, and no artifact mapping holds an anonymous page. What the zygote holds is therefore its heap.
+
+   **Lanes and forked kernel workers (5.8 GiB).** Their private memory alone exceeds stock's 3.8 GiB of anonymous memory in all its processes. This step therefore brings the peak toward 10 GiB, not to stock's. The lanes' share is the LLVM worker's: allocator retention and copied zygote pages.
+
+   **The design.** Within a build, a built module is installed as a dependency set's module is: its data is read in place from its artifact's mapped sections. The zygote and its kernel worker keep in their heaps only what merges modules, and that only appended to, never rewritten, so a lane alive while the zygote installs never holds old copies of pages the zygote rewrote. Meta's whole-build profile shows the worst per-module peaks are such copies and don't repeat between runs (Sites.Monoidal 339 MiB in one run, 2,518 in the other). By structure, largest first:
+
+   - **Kernel sections (1.66 GiB, the coordinator).** A built module's kernel section is written in the kernel image's flat form, and the base kernel worker maps it as it maps the dependencies' image. A section's references to its imports' nodes resolve through a per-module table of their offsets, set at install, never by rewriting the section, since the base worker installs modules in another order than any one lane saw.
+   - **Discrimination tries (780 MiB, meta).** Today every view layer holds its own version of a trie. The instance trie becomes one append-only trie whose entries carry their module, with each view filtering by its modules; the other tries follow the same form.
+   - **Persisted terms (512 MiB, the artifacts worker).** The artifact carries its module's nodes in the mapped form of the dependency snapshot's nodes, with references to imported modules' nodes through the module's import table. The zygote keeps only the index that hash-consing needs to find an installed node, appended to as modules install.
+   - **Tables and indexes (about 0.5 GiB, the artifacts worker and meta).** These are the import layers, namespaces, records, views, the environment's and the module tables, and the entry indexes. Each becomes a per-module section of the artifact, mapped, and the zygote keeps a module's offset into it rather than its rows.
+
+   **A metric decision for Leap main.** Memory that the build writes into files it maps shared (the persisted terms' `.leap-terms` slabs today, and an index appended as modules install) counts in neither part of peakMemory: it is not anonymous, and it is page cache never read from disk. Artifacts written once and then only read are stock's .olean files' analogue: clean, evictable, and resident only where touched. A mutable index kept in a build-written file is not, and should count as anonymous memory. The metric needs that rule before this step's numbers are compared.
+
+   Measure: the whole cold Mathlib build's peak and its census, against the 15.7 GiB and the table above, per structure as it lands.
+
 Option (c) is not proposed: it reaches the same memory as (a)+(b) at the largest cost and loses per-module crash isolation.
 
 ## Open measurements
