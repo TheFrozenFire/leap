@@ -1160,6 +1160,21 @@ impl crate::meta::Meta {
         let rec_doms = domains(&self.st, recs[0].ty, start_minor + nminors as usize);
         let minor_doms = &rec_doms[start_minor..];
         let mut occurrences = nested_occurrences(&mut self.st, recs[0].ty, nparams, nmotives as usize, types.len(), &|n| self.env.get(n).cloned());
+        // The kernel builds minor premises in recursor order, one for each recursor rule. The rules retain
+        // their constructor names even when a nested occurrence cannot be recovered from the motive type.
+        let minor_names: Vec<Name> = recs.iter().flat_map(|rec| {
+            let Kind::Rec { rules, .. } = &rec.kind else { unreachable!() };
+            rules.iter().map(|rule| rule.ctor)
+        }).map(|ctor| {
+            let owner = by_name.get(&ctor).copied().or_else(|| self.env.get(ctor)).and_then(|c| {
+                let Kind::Ctor { induct, .. } = &c.kind else { return None };
+                Some(*induct)
+            }).unwrap_or_else(|| self.st.names.prefix(ctor));
+            self.st.names.strip_prefix(owner, ctor).unwrap_or(ctor)
+        }).collect();
+        if minor_names.len() != nminors as usize {
+            return Err("checked recursor rules do not match its minor premises".to_owned());
+        }
         // The minor premises in the motives' order: each type's constructors, then each auxiliary type's, which are its
         // container's with the occurrence's parameters.
         let mut minors: Vec<Minor> = Vec::new();
@@ -1204,7 +1219,7 @@ impl crate::meta::Meta {
             } else {
                 occurrences.get(i - headers.len()).and_then(Option::as_ref).map(|o| (o.ty, 0, o.params.as_slice()))
             };
-            rec.ty = name_recursor(&mut self.st, rec.ty, &headers, own, &minors, &occurrences, (np, nm, nmin, ni));
+            rec.ty = name_recursor(&mut self.st, rec.ty, &headers, own, &minors, &minor_names, &occurrences, (np, nm, nmin, ni));
             for (j, rule) in rules.iter_mut().enumerate() {
                 let minor = minor_ranges.get(i).and_then(|rg| rg.clone().nth(j));
                 rule.rhs = name_rule(&mut self.st, rule.rhs, &headers, &minors, minor, &occurrences, (np, nm, nmin));
@@ -1259,6 +1274,7 @@ fn name_recursor(
     types: &[Expr],
     own: Option<(Expr, usize, &[Expr])>,
     minors: &[Minor],
+    minor_names: &[Name],
     occurrences: &[Option<NestedOccurrence>],
     (np, nm, nmin, ni): (usize, usize, usize, usize),
 ) -> Expr {
@@ -1271,7 +1287,7 @@ fn name_recursor(
         names.push((st.names.str(Name::ANON, &m), BI::Default));
     }
     for i in 0..nmin {
-        names.push((minors.get(i).map_or(Name::ANON, |m| m.name), BI::Default));
+        names.push((minor_names[i], BI::Default));
     }
     let (idx_names, idx_doms) = match own {
         Some((t, tnp, _)) => (binders(st, t, tnp + ni).split_off(tnp), domains(st, t, tnp + ni).split_off(tnp)),
@@ -1659,6 +1675,8 @@ mod recursor_tests {
             for stem in ["rec", "rec_1"] {
                 let name = st.names.str(tree, stem);
                 let rec = out.iter().find(|c| c.name == name).unwrap();
+                let minor_names: Vec<_> = binders(&st, rec.ty, 5)[3..].iter().map(|&(name, _)| name).collect();
+                assert_eq!(minor_names, [st.names.of("mk"), st.names.of("mk")]);
                 let doms = domains(&st, rec.ty, 6);
                 let nested_motive = doms[2];
                 let E::Pi(_, _, major, _) = st.get(nested_motive) else { unreachable!() };
