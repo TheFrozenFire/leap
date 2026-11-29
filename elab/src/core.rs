@@ -645,6 +645,9 @@ pub trait Core: 'static {
     fn namespace_exported(&mut self, n: Name) -> bool;
     /// The constants of module `module` in its private part, or in its exported one, in the environment's order.
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name>;
+    /// Module `module`'s constants as its `.olean` part of level `private` holds them, whatever the current module sees
+    /// ([`crate::modules::Modules::part_constant`]).
+    fn module_part_constants(&self, module: Name, private: bool) -> Vec<Const>;
 }
 
 /// Why [`Core::import_root`] refused a program's imports.
@@ -1855,6 +1858,14 @@ impl Core for Meta {
     }
     fn visible_entry(&self, m: u32, n: Name) -> bool {
         Meta::visible_entry(self, m, n)
+    }
+    fn module_part_constants(&self, module: Name, private: bool) -> Vec<Const> {
+        let Some(modules) = self.modules.as_ref() else { return Vec::new() };
+        let Some(m) = modules.index(module) else { return Vec::new() };
+        modules.constants(m)
+            .take_while(|&i| i < self.env.len().min(self.environment_limit))
+            .filter_map(|i| modules.part_constant(m, i, self.env.at(i), private).cloned())
+            .collect()
     }
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };

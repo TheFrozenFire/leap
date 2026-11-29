@@ -1535,6 +1535,18 @@ fn library_search_finds_imported_lemmas() {
     assert!(messages.contains("Equiv.symm_apply_apply"), "{messages}");
 }
 
+/// Lean code that imports a module the current module does not see (`importModules`) reads that module's constants
+/// off its `ModuleData`, the module one of the dependency set's artifacts: they are the module's whoever reads them.
+#[test]
+fn imported_module_data_is_the_modules_own() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/import_root_unseen_middle.lean")),
+        ("CompPoly", include_str!("fixtures/import_root_unseen_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("toPerm listed: true true"), "{messages}");
+}
+
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {
@@ -2587,4 +2599,14 @@ fn grind_set_config_records() {
 #[test]
 fn conv_cbv_shares_handles_once() {
     check_project(&[("AeneasMeta", include_str!("fixtures/cbv_conv_dedup.lean"))]);
+}
+
+/// A `let rec` whose body elaboration postponed records its value as a metavariable delayed-assigned over the
+/// parameters; the unused variables linter instantiates it through the info trees' metavariable context, so the
+/// variables the body uses are used, as in stock. Its inferred type mentions no `let` of the enclosing body.
+#[test]
+fn postponed_let_rec_bodies_use_their_variables() {
+    let project = check_project(&[("AeneasMeta", include_str!("fixtures/let_rec_postponed_uses.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/AeneasMeta.messages")).unwrap_or_default();
+    assert!(!messages.contains("is not explicitly referenced"), "{messages}");
 }

@@ -491,28 +491,28 @@ fn fold_events(events: &[DirEvent], origin: Name, sees: &dyn SeesEntry) -> u8 {
 #[derive(Clone, Default)]
 pub struct SimpSet {
     /// Every theorem record, in load order, each in the tree of its phase.
-    thms: Vec<SetSlot>,
+    thms: im::Vector<SetSlot>,
     pre: crate::meta::discr::Trie,
     post: crate::meta::discr::Trie,
     /// The records with the same proof at the same keys of the same tree, by view index in load order: Lean's
     /// `insertVal` keeps the first one's place at the leaf and gives it the last one's content. Only chains of two or
     /// more records.
-    chains: Vec<Vec<u32>>,
+    chains: im::Vector<Vec<u32>>,
     /// The chains of `chains` that mapped theorems are in, by their index.
-    flat_chains: FxHashMap<u32, u32>,
+    flat_chains: im::HashMap<u32, u32, rustc_hash::FxBuildHasher>,
     /// The last record of each declaration in `thms`, which starts its list through `SetSlot::prev`, and the
     /// directions of its records (bit `inv`).
-    last_of: FxHashMap<Name, (u32, u8)>,
+    last_of: im::HashMap<Name, (u32, u8), rustc_hash::FxBuildHasher>,
     /// The adds and erasures, in load order and the mapped set's included, of the declarations added in both
     /// directions or erased: what their `lemmaNames` and `erased` are folded from (`fold_events`).
-    events: FxHashMap<Name, Vec<DirEvent>>,
+    events: im::HashMap<Name, Vec<DirEvent>, rustc_hash::FxBuildHasher>,
     /// How many of `events` are erasures.
     erase_events: u32,
     /// The declarations to unfold added and erased, in load order.
-    unfold: Vec<UnfoldEntry>,
+    unfold: im::Vector<UnfoldEntry>,
     /// The equation lemmas registered for definitions of the set (`toUnfoldThms`), in load order, with the module
     /// that registered them.
-    unfold_thms: FxHashMap<Name, Vec<(Vec<Name>, u32)>>,
+    unfold_thms: im::HashMap<Name, Vec<(Vec<Name>, u32)>, rustc_hash::FxBuildHasher>,
 }
 
 /// The first word of a snapshot's `consts.bin`: the layout of the constant records `env::write_const` writes, changed
@@ -891,15 +891,15 @@ impl<'a> SimpSetView<'a> {
     /// erasure erased left out. A declaration added more than once may come more than once.
     pub fn unfold(self) -> impl Iterator<Item = (Name, Option<Name>)> + 'a {
         let sees = self.sees;
-        let added = self.added.map_or(&[][..], |a| a.unfold.as_slice());
+        let added = self.added.map(|a| &a.unfold);
         // Erasures are the run's own and rare: the positions among the added entries of the visible ones.
         let erasures: Vec<(usize, Name)> = match self.added {
-            Some(a) if a.erase_events > 0 => added.iter().enumerate().filter(|(_, u)| u.erase && sees.sees_entry(u.module, u.name)).map(|(p, u)| (p, u.name)).collect(),
+            Some(a) if a.erase_events > 0 => a.unfold.iter().enumerate().filter(|(_, u)| u.erase && sees.sees_entry(u.module, u.name)).map(|(p, u)| (p, u.name)).collect(),
             _ => Vec::new(),
         };
         let erased_after = move |p: Option<usize>, n: Name| erasures.iter().any(|&(q, m)| m == n && p.is_none_or(|p| q > p));
         let flat = self.flat.into_iter().flat_map(|f| f.unfold.iter()).map(|u| (None, u.name, (u.scope != u32::MAX).then_some(Name(u.scope)), u.module));
-        let added = added.iter().enumerate().filter(|(_, u)| !u.erase).map(|(p, u)| (Some(p), u.name, u.scope, u.module));
+        let added = added.into_iter().flatten().enumerate().filter(|(_, u)| !u.erase).map(|(p, u)| (Some(p), u.name, u.scope, u.module));
         flat.chain(added).filter(move |&(p, n, _, m)| sees.sees_entry(m, n) && !erased_after(p, n)).map(|(_, n, s, _)| (n, s))
     }
     /// Lean's `isDeclToUnfold`, the namespaces that scope a declaration aside.

@@ -338,7 +338,6 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
         fs::write(work.join("skips.json"), serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
         *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
-        super::memory::release_file_pages();
         super::memory::collapse_heap();
         match unsafe { libc::fork() } {
             -1 => panic!("fork a lane: {}", std::io::Error::last_os_error()),
@@ -400,7 +399,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         }
         if std::time::Instant::now() >= next_sample {
             next_sample += super::memory::SAMPLE_INTERVAL;
-            recorder.sample(main as u32, false);
+            recorder.sample(main as u32);
             // A lane that computes past the limit between two module boundaries is stopped and replays without the
             // module it was in.
             for (&pid, &(i, _)) in &running {

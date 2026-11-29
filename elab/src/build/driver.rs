@@ -233,7 +233,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let mut settings = match inputs {
-        super::Inputs::Stock { project, .. } => super::options::resolve(project, lake_workspace, &deps, &targets),
+        super::Inputs::Stock { project, .. } => super::options::resolve(project, lake_workspace, &targets),
         super::Inputs::Plan { plan, .. } => super::plan::Plan::load(plan).settings(),
     };
     #[derive(serde::Deserialize)]
@@ -376,7 +376,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);
-    crate::elab::lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32));
+    // The import plan's readers are the modules a process builds: a sequential build's, in order; a lane's process
+    // builds one module, and plans it before it does (below).
+    if lanes.is_none() { crate::elab::lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32)); }
     let plan = bincode::serialize(&(&parser_prefixes, &boot_key)).expect("parser import plan");
     let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     drop(plan);
@@ -512,6 +514,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             }
         }
         if profiling { profile_module(m, true); }
+        if stripe.is_some() && built_module.is_none() { crate::elab::lean_meta::plan_imports(&cx.e, [k as u32]); }
         built_module = Some(m.clone());
         let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
         let meta_start = meta_instructions();
@@ -896,10 +899,9 @@ fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &
     let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
     let mut placed = Vec::with_capacity(set.modules.len());
     for (k, module) in set.modules.iter().enumerate() {
-        let a = module.open();
-        let (offset, len, hash) = a.place(Section::Kernel).unwrap_or_else(|e| panic!("{}: {e}", a.header.module));
+        let (offset, len, hash) = module.directory.place(Section::Kernel).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
         cx.artifacts.set_kernel(k, hash);
-        placed.push(crate::kernel::worker::SectionAt { path: a.path.clone(), offset: offset as u64, len: len as u64, hash });
+        placed.push(crate::kernel::worker::SectionAt { path: module.path.clone(), offset: offset as u64, len: len as u64, hash });
     }
     // The set's identities also bind the import flags and export forms used when checking each section.
     let key = format!("{}-image-{abi}", crate::artifact::hex(&set.key()));

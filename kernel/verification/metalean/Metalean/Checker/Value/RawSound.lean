@@ -3568,147 +3568,6 @@ private theorem takeForallsDirect_prefix_peel :
   | _ + 1, .natLit _, _, _, h | _ + 1, .stringLit _, _, _, h | _ + 1, .proj _ _ _, _, _, h => by
     simp [takeForallsDirect?] at h
 
-private theorem kExprAll_unannotatedK (P : Nat → KExpr → Bool) (g : KGadgets) (d : Nat) :
-    ∀ (e : KExpr), kExprAll P d e = true → kExprAll P d (unannotatedK g e) = true
-  | .app (.const pos ls) a, h => by
-    unfold unannotatedK; dsimp only
-    split
-    · simp only [kExprAll, Bool.and_eq_true] at h
-      exact kExprAll_unannotatedK P g d a h.2
-    · exact h
-  | .app (.app (.const pos ls) b) a, h => by
-    unfold unannotatedK; dsimp only
-    split
-    · simp only [kExprAll, Bool.and_eq_true] at h
-      exact kExprAll_unannotatedK P g d b h.1.2.2
-    · exact h
-  | .app (.bvar _) _, h | .app (.sort _) _, h | .app (.head _) _, h
-  | .app (.ind _ _ _ _ _) _, h | .app (.ctor _ _ _ _ _ _ _) _, h | .app (.recr _ _ _ _ _ _ _ _ _) _, h
-  | .app (.quot _ _ _ _) _, h | .app (.quotMk _ _ _ _ _) _, h | .app (.quotLift _ _ _ _ _ _ _ _ _) _, h
-  | .app (.quotInd _ _ _ _ _ _ _) _, h | .app (.natLit _ _) _, h | .app (.strLit _ _) _, h
-  | .app (.proj _ _ _ _ _) _, h | .app (.lam _ _) _, h | .app (.forallE _ _) _, h | .app (.letE _ _ _) _, h
-  | .app (.app (.bvar _) _) _, h | .app (.app (.sort _) _) _, h | .app (.app (.head _) _) _, h
-  | .app (.app (.ind _ _ _ _ _) _) _, h | .app (.app (.ctor _ _ _ _ _ _ _) _) _, h
-  | .app (.app (.recr _ _ _ _ _ _ _ _ _) _) _, h | .app (.app (.quot _ _ _ _) _) _, h
-  | .app (.app (.quotMk _ _ _ _ _) _) _, h | .app (.app (.quotLift _ _ _ _ _ _ _ _ _) _) _, h
-  | .app (.app (.quotInd _ _ _ _ _ _ _) _) _, h | .app (.app (.natLit _ _) _) _, h
-  | .app (.app (.strLit _ _) _) _, h | .app (.app (.proj _ _ _ _ _) _) _, h
-  | .app (.app (.app _ _) _) _, h | .app (.app (.lam _ _) _) _, h | .app (.app (.forallE _ _) _) _, h
-  | .app (.app (.letE _ _ _) _) _, h
-  | .bvar _, h | .sort _, h | .const _ _, h | .head _, h
-  | .ind _ _ _ _ _, h | .ctor _ _ _ _ _ _ _, h | .recr _ _ _ _ _ _ _ _ _, h
-  | .quot _ _ _ _, h | .quotMk _ _ _ _ _, h | .quotLift _ _ _ _ _ _ _ _ _, h
-  | .quotInd _ _ _ _ _ _ _, h | .natLit _ _, h | .strLit _ _, h
-  | .proj _ _ _ _ _, h | .lam _ _, h | .forallE _ _, h | .letE _ _ _, h => h
-
-private theorem kExprAll_kPiTele (P : Nat → KExpr → Bool)
-    (hForall : ∀ d' t b, P d' (.forallE t b) = true) :
-    ∀ (d : Nat) (xs : List KExpr) (body : KExpr),
-      (∀ (j : Nat) (hj : j < xs.length), kExprAll P (d + j) xs[j] = true) →
-      kExprAll P (d + xs.length) body = true →
-      kExprAll P d (xs.foldr KExpr.forallE body) = true
-  | _, List.nil, _, _, hb => by simpa using hb
-  | d, x :: rest, body, hxs, hb => by
-    simp only [List.foldr_cons, kExprAll, Bool.and_eq_true]
-    refine ⟨⟨hForall d x _, by have h0 := hxs 0 (by simp); simpa using h0⟩, ?_⟩
-    exact kExprAll_kPiTele P hForall (d + 1) rest body
-      (fun j hj => by have h1 := hxs (j + 1) (by simp; omega); simpa [Nat.add_assoc, Nat.add_comm 1 j] using h1)
-      (by simpa [Nat.add_assoc, Nat.add_comm 1 rest.length] using hb)
-
-private theorem kExprHasActiveFrom_unannotatedK {p0 : Nat} {g : KGadgets} {e : KExpr}
-    (h : kExprHasActiveFrom p0 e = false) :
-    kExprHasActiveFrom p0 (unannotatedK g e) = false := by
-  unfold kExprHasActiveFrom at h ⊢
-  simp only [Bool.not_eq_false'] at h ⊢
-  exact kExprAll_unannotatedK _ g 0 e h
-
-private theorem kExprIndepOfRec_unannotatedK {leanPos : Nat} {earlierRec : List Nat} {extra : Nat}
-    {g : KGadgets} {e : KExpr}
-    (h : kExprIndepOfRec leanPos earlierRec extra e = true) :
-    kExprIndepOfRec leanPos earlierRec extra (unannotatedK g e) = true :=
-  kExprAll_unannotatedK _ g extra e h
-
-mutual
-private theorem kExprAll_depth_indep (P : KExpr → Bool) :
-    ∀ (e : KExpr) (d₁ d₂ : Nat), kExprAll (fun _ => P) d₁ e = kExprAll (fun _ => P) d₂ e
-  | .bvar _, _, _ | .sort _, _, _ | .const _ _, _, _ | .head _, _, _
-  | .natLit _ _, _, _ | .strLit _ _, _, _ => rfl
-  | .ind _ _ _ ps is, d₁, d₂ => by
-    simp only [kExprAll, kExprArrAll_depth_indep P ps d₁ d₂, kExprArrAll_depth_indep P is d₁ d₂]
-  | .ctor _ _ _ _ ps fds recFds, d₁, d₂ => by
-    simp only [kExprAll, kExprArrAll_depth_indep P ps d₁ d₂, kExprArrAll_depth_indep P fds d₁ d₂,
-      kExprArrAll_depth_indep P recFds d₁ d₂]
-  | .recr _ _ _ _ ps ms mins is maj, d₁, d₂ => by
-    simp only [kExprAll, kExprArrAll_depth_indep P ps d₁ d₂, kExprArrAll_depth_indep P ms d₁ d₂,
-      kExprArrAll_depth_indep P mins d₁ d₂, kExprArrAll_depth_indep P is d₁ d₂,
-      kExprAll_depth_indep P maj d₁ d₂]
-  | .quot _ _ α r, d₁, d₂ => by
-    simp only [kExprAll, kExprAll_depth_indep P α d₁ d₂, kExprAll_depth_indep P r d₁ d₂]
-  | .quotMk _ _ α r a, d₁, d₂ => by
-    simp only [kExprAll, kExprAll_depth_indep P α d₁ d₂, kExprAll_depth_indep P r d₁ d₂,
-      kExprAll_depth_indep P a d₁ d₂]
-  | .quotLift _ _ _ α r β f h a, d₁, d₂ => by
-    simp only [kExprAll, kExprAll_depth_indep P α d₁ d₂, kExprAll_depth_indep P r d₁ d₂,
-      kExprAll_depth_indep P β d₁ d₂, kExprAll_depth_indep P f d₁ d₂,
-      kExprAll_depth_indep P h d₁ d₂, kExprAll_depth_indep P a d₁ d₂]
-  | .quotInd _ _ α r β f a, d₁, d₂ => by
-    simp only [kExprAll, kExprAll_depth_indep P α d₁ d₂, kExprAll_depth_indep P r d₁ d₂,
-      kExprAll_depth_indep P β d₁ d₂, kExprAll_depth_indep P f d₁ d₂,
-      kExprAll_depth_indep P a d₁ d₂]
-  | .proj _ _ _ _ x, d₁, d₂ => by
-    simp only [kExprAll, kExprAll_depth_indep P x d₁ d₂]
-  | .app f a, d₁, d₂ => by
-    simp only [kExprAll, kExprAll_depth_indep P f d₁ d₂, kExprAll_depth_indep P a d₁ d₂]
-  | .lam t b, d₁, d₂ => by
-    simp only [kExprAll, kExprAll_depth_indep P t d₁ d₂, kExprAll_depth_indep P b (d₁ + 1) (d₂ + 1)]
-  | .forallE t b, d₁, d₂ => by
-    simp only [kExprAll, kExprAll_depth_indep P t d₁ d₂, kExprAll_depth_indep P b (d₁ + 1) (d₂ + 1)]
-  | .letE t v b, d₁, d₂ => by
-    simp only [kExprAll, kExprAll_depth_indep P t d₁ d₂, kExprAll_depth_indep P v d₁ d₂,
-      kExprAll_depth_indep P b (d₁ + 1) (d₂ + 1)]
-
-private theorem kExprListAll_depth_indep (P : KExpr → Bool) :
-    ∀ (es : List KExpr) (d₁ d₂ : Nat), kExprListAll (fun _ => P) d₁ es = kExprListAll (fun _ => P) d₂ es
-  | List.nil, _, _ => rfl
-  | x :: xs, d₁, d₂ => by
-    simp only [kExprListAll, kExprAll_depth_indep P x d₁ d₂, kExprListAll_depth_indep P xs d₁ d₂]
-
-private theorem kExprArrAll_depth_indep (P : KExpr → Bool) (es : Array KExpr) (d₁ d₂ : Nat) :
-    kExprArrAll (fun _ => P) d₁ es = kExprArrAll (fun _ => P) d₂ es := by
-  unfold kExprArrAll
-  exact kExprListAll_depth_indep P es.toList d₁ d₂
-end
-
-private theorem kExprHasActiveFrom_kPiTele {p0 : Nat} {xs : Array KExpr} {body : KExpr}
-    (hxs : ∀ (j : Nat) (hj : j < xs.size), kExprHasActiveFrom p0 xs[j] = false)
-    (hb : kExprHasActiveFrom p0 body = false) :
-    kExprHasActiveFrom p0 (kPiTele xs body) = false := by
-  rw [kPiTele_eq_foldr]
-  unfold kExprHasActiveFrom at hxs hb ⊢
-  simp only [Bool.not_eq_false'] at hxs hb ⊢
-  have h1 := kExprAll_kPiTele (P := fun _ node =>
-    match node with
-    | .const pos _ | .ind pos _ _ _ _ | .ctor pos _ _ _ _ _ _ | .recr pos _ _ _ _ _ _ _ _
-    | .proj _ pos _ _ _ | .quot pos _ _ _ | .quotMk pos _ _ _ _
-    | .quotLift pos _ _ _ _ _ _ _ _ | .quotInd pos _ _ _ _ _ _ => decide (pos < p0)
-    | .head kh =>
-      match kh with
-      | .ind pos _ _ | .ctor pos _ _ _ | .recr pos _ _ _ | .quot pos _ _ => decide (pos < p0)
-    | _ => true) (fun _ _ _ => rfl) 0 xs.toList body
-  exact h1
-    (fun j hj => by rw [kExprAll_depth_indep _ _ (0 + j) 0]; exact hxs j hj)
-    (by rw [kExprAll_depth_indep _ _ (0 + xs.toList.length) 0]; exact hb)
-
-private theorem kExprIndepOfRec_kPiTele {leanPos : Nat} {earlierRec : List Nat}
-    {xs : Array KExpr} {body : KExpr}
-    (hxs : ∀ (j : Nat) (hj : j < xs.size), kExprIndepOfRec leanPos earlierRec j xs[j] = true)
-    (hb : kExprIndepOfRec leanPos earlierRec xs.size body = true) :
-    kExprIndepOfRec leanPos earlierRec 0 (kPiTele xs body) = true := by
-  rw [kPiTele_eq_foldr]
-  unfold kExprIndepOfRec at hxs hb ⊢
-  exact kExprAll_kPiTele _ (fun _ _ _ => rfl) 0 xs.toList body
-    (fun j hj => by simpa using hxs j hj) (by simpa using hb)
-
 private theorem classifySourceFieldLoop_sound
     {defBodies : Std.HashMap Name (List Name × Export.Expr)}
     {table : Std.HashMap Name KBinding} {kg : KGadgets}
@@ -5069,25 +4928,41 @@ theorem checkIndCtorsPost_sound {ζ : Sigs} {E : Env ζ} {stTypes st' : RawState
 
 /-! ### Steps 10, 12, 13 Soundness Lemmas -/
 
-private theorem levelEqPositional_refl (lps : List Name) :
-    ∀ l : Export.Level, levelEqPositional lps lps l l = true
-  | .zero => rfl
-  | .param p => by
-    unfold levelEqPositional
-    cases lps.idxOf? p <;> simp
-  | .succ a => levelEqPositional_refl lps a
-  | .max a b => by
-    simp only [levelEqPositional, Bool.and_eq_true]
-    exact ⟨levelEqPositional_refl lps a, levelEqPositional_refl lps b⟩
-  | .imax a b => by
-    simp only [levelEqPositional, Bool.and_eq_true]
-    exact ⟨levelEqPositional_refl lps a, levelEqPositional_refl lps b⟩
+private def levelParamsIn (lps : List Name) : Export.Level → Prop
+  | .zero => True
+  | .param p => (lps.idxOf? p).isSome = true
+  | .succ a => levelParamsIn lps a
+  | .max a b | .imax a b => levelParamsIn lps a ∧ levelParamsIn lps b
 
-private theorem eqProjExpr_refl (lps : List Name) :
-    ∀ e : Export.Expr, eqProjExpr lps lps e e = true
-  | .bvar _ | .natLit _ | .stringLit _ => by simp [eqProjExpr]
-  | .sort l => levelEqPositional_refl lps l
-  | .const nm us => by
+private theorem levelEqPositional_refl (lps : List Name) (l : Export.Level)
+    (hl : levelParamsIn lps l) : levelEqPositional lps lps l l = true := by
+  induction l with
+  | zero => rfl
+  | param p =>
+    obtain ⟨i, hi⟩ := Option.isSome_iff_exists.mp hl
+    simp [levelEqPositional, hi]
+  | succ a ih => exact ih hl
+  | max a b iha ihb =>
+    simp only [levelEqPositional, Bool.and_eq_true]
+    exact ⟨iha hl.1, ihb hl.2⟩
+  | imax a b iha ihb =>
+    simp only [levelEqPositional, Bool.and_eq_true]
+    exact ⟨iha hl.1, ihb hl.2⟩
+
+private def exprLevelParamsIn (lps : List Name) : Export.Expr → Prop
+  | .bvar _ | .natLit _ | .stringLit _ => True
+  | .sort l => levelParamsIn lps l
+  | .const _ us => ∀ u ∈ us, levelParamsIn lps u
+  | .app f a | .lam f a | .forallE f a => exprLevelParamsIn lps f ∧ exprLevelParamsIn lps a
+  | .letE t v b => exprLevelParamsIn lps t ∧ exprLevelParamsIn lps v ∧ exprLevelParamsIn lps b
+  | .proj _ _ s => exprLevelParamsIn lps s
+
+private theorem eqProjExpr_refl (lps : List Name) (e : Export.Expr)
+    (he : exprLevelParamsIn lps e) : eqProjExpr lps lps e e = true := by
+  induction e with
+  | bvar _ | natLit _ | stringLit _ => simp [eqProjExpr]
+  | sort l => exact levelEqPositional_refl lps l he
+  | const nm us =>
     simp only [eqProjExpr, beq_self_eq_true, Bool.true_and]
     rw [List.all_eq_true]
     intro p hp
@@ -5095,19 +4970,70 @@ private theorem eqProjExpr_refl (lps : List Name) :
     rw [List.length_zip, Nat.min_self] at hi
     rw [List.getElem_zip] at heq
     rw [← heq]
-    exact levelEqPositional_refl lps us[i]
-  | .app f a => by
+    exact levelEqPositional_refl lps us[i] (he us[i] (List.getElem_mem hi))
+  | app f a ihf iha =>
     simp only [eqProjExpr, Bool.and_eq_true]
-    exact ⟨eqProjExpr_refl lps f, eqProjExpr_refl lps a⟩
-  | .lam t b | .forallE t b => by
+    exact ⟨ihf he.1, iha he.2⟩
+  | lam t b iht ihb | forallE t b iht ihb =>
     simp only [eqProjExpr, Bool.and_eq_true]
-    exact ⟨eqProjExpr_refl lps t, eqProjExpr_refl lps b⟩
-  | .letE t v b => by
+    exact ⟨iht he.1, ihb he.2⟩
+  | letE t v b iht ihv ihb =>
     simp only [eqProjExpr, Bool.and_eq_true]
-    exact ⟨⟨eqProjExpr_refl lps t, eqProjExpr_refl lps v⟩, eqProjExpr_refl lps b⟩
-  | .proj nm idx s => by
+    exact ⟨⟨iht he.1, ihv he.2.1⟩, ihb he.2.2⟩
+  | proj nm idx s ihs =>
     simp only [eqProjExpr, beq_self_eq_true, Bool.true_and]
-    exact eqProjExpr_refl lps s
+    exact ihs he
+
+private theorem expectedQuotType_eqProjExpr_refl {kind : Export.QuotKind} {lps : List Name}
+    {expTy : Export.Expr} (h : expectedQuotType kind lps = .ok expTy) :
+    eqProjExpr lps lps expTy expTy = true := by
+  apply eqProjExpr_refl
+  cases kind with
+  | type =>
+    cases lps with
+    | cons u rest =>
+      cases rest with
+      | nil =>
+        simp only [expectedQuotType, Pure.pure, Except.pure] at h
+        injection h with heq; subst heq
+        simp [exprLevelParamsIn, levelParamsIn]
+      | cons _ _ => simp [expectedQuotType, throw_eq_error] at h
+    | nil => simp [expectedQuotType, throw_eq_error] at h
+  | ctor =>
+    cases lps with
+    | cons u rest =>
+      cases rest with
+      | nil =>
+        simp only [expectedQuotType, Pure.pure, Except.pure] at h
+        injection h with heq; subst heq
+        simp [exprLevelParamsIn, levelParamsIn]
+      | cons _ _ => simp [expectedQuotType, throw_eq_error] at h
+    | nil => simp [expectedQuotType, throw_eq_error] at h
+  | lift =>
+    cases lps with
+    | cons u rest =>
+      cases rest with
+      | cons v rest2 =>
+        cases rest2 with
+        | nil =>
+          simp only [expectedQuotType, Pure.pure, Except.pure] at h
+          injection h with heq; subst heq
+          have hv : ([u, v].idxOf? v).isSome = true := by
+            by_cases huv : u == v <;> simp [List.idxOf?, List.findIdx?, List.findIdx?.go, huv]
+          simp [exprLevelParamsIn, levelParamsIn, hv]
+        | cons _ _ => simp [expectedQuotType, throw_eq_error] at h
+      | nil => simp [expectedQuotType, throw_eq_error] at h
+    | nil => simp [expectedQuotType, throw_eq_error] at h
+  | ind =>
+    cases lps with
+    | cons u rest =>
+      cases rest with
+      | nil =>
+        simp only [expectedQuotType, Pure.pure, Except.pure] at h
+        injection h with heq; subst heq
+        simp [exprLevelParamsIn, levelParamsIn]
+      | cons _ _ => simp [expectedQuotType, throw_eq_error] at h
+    | nil => simp [expectedQuotType, throw_eq_error] at h
 
 theorem checkReservedRecNames_sound {names : List Name}
     (h : checkReservedRecNames names = .ok ()) :
@@ -6232,7 +6158,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                             { st with kE := kE', table := st.table.insert c.name (.quot st.kE.size .type), posNames := st.posNames.push c.name }
                             c .type :=
                           ⟨hnmEq', hlpNodup, hnlEq, hfresh,
-                            ⟨expTy, hexp, htyEq' ▸ eqProjExpr_refl c.levelParams expTy⟩,
+                            ⟨expTy, hexp, by rw [htyEq']; exact expectedQuotType_eqProjExpr_refl hexp⟩,
                             eqPos, kIEq, eqSrc, eqTy, reflTy, mkEqTy, mkReflTy,
                             hget, hkEq, hisEq, hsrcEq, hAllEq, hLpEq, hNpEq, hNnEq,
                             hIdxSzEq, hIdx0Eq, hFtEq, hCt0Eq, hCtSzEq, hLuEq, hLuRefl,
@@ -6288,7 +6214,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                       have hAdmit12 : AdmitStep12Quotient st
                           { st with table := st.table.insert c.name (.quot pos .mk) } c .ctor :=
                         ⟨hnmEq', hlpNodup, hnlEq, hfresh,
-                          ⟨expTy, hexp, htyEq' ▸ eqProjExpr_refl c.levelParams expTy⟩,
+                          ⟨expTy, hexp, by rw [htyEq']; exact expectedQuotType_eqProjExpr_refl hexp⟩,
                           pos, hget, rfl, rfl⟩
                       exact ⟨_, E, .refl, hE, hkE, hadm, hka,
                         htok.insert (by simpa [KBinding.Valid] using hqVal) hnoNestedQ,
@@ -6354,7 +6280,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                             have hAdmit12 : AdmitStep12Quotient st
                                 { st with table := st.table.insert c.name (.quot pos .lift) } c .lift :=
                               ⟨hnmEq', hlpNodup, hnlEq, hfresh,
-                                ⟨expTy, hexp, htyEq' ▸ eqProjExpr_refl c.levelParams expTy⟩,
+                                ⟨expTy, hexp, by rw [htyEq']; exact expectedQuotType_eqProjExpr_refl hexp⟩,
                                 pos, hget, hgetMk, rfl, rfl⟩
                             exact ⟨_, E, .refl, hE, hkE, hadm, hka,
                               htok.insert (by simpa [KBinding.Valid] using hqVal) hnoNestedQ,
@@ -6422,7 +6348,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                             have hAdmit12 : AdmitStep12Quotient st
                                 { st with table := st.table.insert c.name (.quot pos .ind) } c .ind :=
                               ⟨hnmEq', hlpNodup, hnlEq, hfresh,
-                                ⟨expTy, hexp, htyEq' ▸ eqProjExpr_refl c.levelParams expTy⟩,
+                                ⟨expTy, hexp, by rw [htyEq']; exact expectedQuotType_eqProjExpr_refl hexp⟩,
                                 pos, hget, hgetMk, rfl, rfl⟩
                             exact ⟨_, E, .refl, hE, hkE, hadm, hka,
                               htok.insert (by simpa [KBinding.Valid] using hqVal) hnoNestedQ,

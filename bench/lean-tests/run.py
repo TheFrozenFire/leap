@@ -622,6 +622,9 @@ def build_shard(work, targets, checkpoints, results):
     (src / 'lakefile.toml').write_text(lakefile())
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
                LEAP_LEAN_PATH=f'{phb}:{LIB}:{ROOT / "elab/lean-meta/.lake/build/lib/lean"}')
+    # LEAP_BUILD_CHECKPOINTS is the shard's own result store (remote-run's), not a dependency run's: a build that sees
+    # it runs as one of a dependency run's lanes.
+    env.pop('LEAP_BUILD_CHECKPOINTS', None)
 
     stock = {(r['dir'], r['name']): r['instructions'] or 0 for r in map(json.loads, (PREP / 'stock.jsonl').read_text().splitlines())}
     active = set()
@@ -689,6 +692,11 @@ def build_shard(work, targets, checkpoints, results):
         link = base.with_name(f'{base.name}.{os.getpid()}')
         link.symlink_to(toolchain_set)
         link.rename(base)
+    # The tests' Lake options, resolved at once: each test's file build resolves its module's, and finds them kept.
+    modules = list(dict.fromkeys(t.partition('@')[0] for t in targets if not PILES[t.split('.')[0]].packages))
+    if modules:
+        subprocess.run([str(ROOT / 'elab/target/release/leap-elab'), 'lake-options', str(src), *modules], env=env, cwd=src,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
 
     def package_row(d, name):
         # No search path of stock's or ours: leap finds its toolchain's set itself.
