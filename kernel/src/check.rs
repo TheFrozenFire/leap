@@ -34,9 +34,9 @@ pub fn check_declaration(
         d.partial,
     );
     en.limit_recursion(limits.max_rec_depth());
-    let scope = limits.enter();
+    en.budget = crate::limits::Budget::from(limits);
     let r = check_typed(&mut en, d, value, theorem);
-    let r = scope.exit(r);
+    let r = en.budget.finish(r);
     let (mut t, store) = en.into_parts();
     let r = match r {
         Ok(()) => Ok(()),
