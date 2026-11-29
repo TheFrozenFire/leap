@@ -2556,7 +2556,15 @@ mod tests {
     const PANIC_PROBE: &str = "checking_thread_panic_probe";
     static PANICKED: std::sync::Mutex<Vec<std::thread::ThreadId>> = std::sync::Mutex::new(Vec::new());
 
+    /// How often each declaration was checked, by name.
+    static CHECKS: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+    fn checks_of(name: &str) -> usize {
+        CHECKS.lock().unwrap().iter().filter(|n| *n == name).count()
+    }
+
     pub(super) fn panic_probe(env: &Environment, job: &Job) {
+        CHECKS.lock().unwrap().push(env.names[job.decl.name as usize].to_string());
         if *env.names[job.decl.name as usize] == *PANIC_PROBE {
             PANICKED.lock().unwrap().push(std::thread::current().id());
             panic!("checking thread panic probe");
@@ -2707,6 +2715,62 @@ mod tests {
             worker_entry(input.t.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, STORE_BYTES);
         assert!(r.is_err() && panicked && !reusable);
         assert_eq!(covered, [(0, 1)]);
+    }
+
+    /// A worker whose own queue is empty steals from the back of another's until it is empty too, and returns every
+    /// position it stole and checked.
+    #[test]
+    fn a_stealing_worker_returns_the_positions_it_stole() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let value = input.t.node(Node::Lam(prop, bound));
+        let ty = input.t.node(Node::Pi(prop, prop));
+        for i in 0..10 {
+            let name = input.env.name(&format!("stolen{i}"));
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+        }
+        input.t.freeze();
+        let env = input.env.snapshot_for_checking();
+        let order: Vec<usize> = (0..10).collect();
+        let queues = [std::sync::Mutex::new((0, 0)), std::sync::Mutex::new((0, 10))];
+        let ((r, _, _, panicked, covered), _) = worker_entry(
+            input.t.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, STORE_BYTES,
+        );
+        assert!(r.is_ok() && !panicked);
+        assert_eq!(covered, [(5, 10), (3, 5), (2, 3), (1, 2), (0, 1)]);
+    }
+
+    /// The cold re-check after a reordered batch fails checks again only the earlier declarations no worker covered:
+    /// the schedule checks `cov_first` and `cov_a`, fails on `cov_late`, which uses `cov_a`, and so never reaches
+    /// `cov_wrong`, which the re-check checks once and reports.
+    #[test]
+    fn the_cold_recheck_skips_what_the_workers_covered() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let identity = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let a = input.env.name("cov_a");
+        let uses_a = input.t.constant(a, &[]);
+        let mut batch = vec![("cov_first", arrow, identity), ("cov_a", arrow, identity), ("cov_wrong", prop, identity), ("cov_late", prop, uses_a)];
+        let fillers: Vec<String> = (batch.len()..REORDER_MIN_JOBS).map(|i| format!("cov_ok{i}")).collect();
+        batch.extend(fillers.iter().map(|n| (n.as_str(), arrow, identity)));
+        for (name, ty, value) in batch {
+            let name = input.env.name(name);
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+        }
+        let error = input.flush().unwrap_err().to_string();
+        assert!(error.contains("cov_wrong"), "{error}");
+        assert_eq!([checks_of("cov_first"), checks_of("cov_a"), checks_of("cov_late"), checks_of("cov_wrong")], [1, 1, 1, 1]);
     }
 
     /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
