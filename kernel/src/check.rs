@@ -410,7 +410,7 @@ impl<'a> Checker<'a> {
                 let (head, _) = self.en.t.head_arity(e);
                 match self.en.t.nodes[head as usize] {
                     Node::Const(n, _) => matches!(
-                        self.en.env.decls.get(&n).filter(|_| self.en.env.visible(n)).map(|d| &d.kind),
+                        self.en.env.decls.get(&n).map(|d| &d.kind),
                         Some(
                             Kind::Inductive { .. }
                                 | Kind::Constructor { .. }
@@ -443,12 +443,7 @@ impl<'a> Checker<'a> {
         en.types_agree(a, b)
     }
     pub fn named_const(&mut self, n: &str, us: &[Level]) -> Result<Expr> {
-        let n = *self
-            .en
-            .env
-            .name_map
-            .get(n)
-            .ok_or_else(|| format!("missing literal support: {n}"))?;
+        let n = crate::synthetic::require(self.en.env, n)?;
         self.en.env.get(n)?;
         Ok(self.en.t.constant(n, us))
     }

@@ -626,3 +626,52 @@ fn a_hidden_blocks_omitted_recursor_name_gets_a_copy() {
     let copy = resolved(&mut input, 3, &[2], rec);
     assert_eq!(input.env.names[copy as usize].as_ref(), "T.rec._leap_copy.#1");
 }
+
+/// Two modules outside each other's imports each declare `And`, which recognition resolves by spelling. A job queued in
+/// a module importing one of them resolves `And` to that one's declaration, in a context generation of its own, and
+/// a store that checked a job of either view serves a job of the other only fresh, in both directions.
+#[test]
+fn a_store_does_not_carry_one_views_recognitions_into_another() {
+    let mut b = base();
+    let and = b.input.env.name("And");
+    let prop = b.input.t.node(Node::Sort(0));
+    module(&mut b.input, 0, &[], |input| {
+        let name = input.declaration_name(and);
+        input.declare(Declaration::Axiom { signature: Signature { name, params: vec![], ty: prop }, unsafe_: false })?;
+        input.flush()
+    })
+    .unwrap();
+    let mut copy = 0;
+    module(&mut b.input, 1, &[], |input| {
+        copy = input.declaration_name(and);
+        input.declare(Declaration::Axiom { signature: Signature { name: copy, params: vec![], ty: prop }, unsafe_: false })?;
+        input.flush()
+    })
+    .unwrap();
+    assert_ne!(copy, and);
+    let p = b.p;
+    let mut jobs = Vec::new();
+    for (m, import) in [(2, 0), (3, 1)] {
+        let user = b.input.env.name(&format!("user{m}"));
+        module(&mut b.input, m, &[import], |input| {
+            input.declare(Declaration::Axiom { signature: Signature { name: user, params: vec![], ty: p }, unsafe_: false })?;
+            let job = input.jobs.iter().find(|j| j.decl.name == user).unwrap();
+            jobs.push(crate::parse::Job { decl: Arc::clone(&job.decl), value: job.value, theorem: job.theorem, limits: job.limits, context: Arc::clone(&job.context) });
+            input.flush()
+        })
+        .unwrap();
+    }
+    assert_eq!(jobs[0].context.get("And"), Some(and));
+    assert_eq!(jobs[1].context.get("And"), Some(copy));
+    assert_ne!(jobs[0].context.generation, jobs[1].context.generation);
+    b.input.t.freeze();
+    let env = b.input.env.snapshot_for_checking();
+    for (first, second) in [(0, 1), (1, 0)] {
+        let (_, store, r) = crate::parse::check_job(b.input.t.fork(), &env, crate::nbe::Store::default(), &jobs[first]);
+        r.unwrap();
+        assert_eq!(store.generation(), Some(jobs[first].context.generation));
+        let (_, store, r) = crate::parse::check_job(b.input.t.fork(), &env, store, &jobs[second]);
+        r.unwrap();
+        assert_eq!(store.generation(), Some(jobs[second].context.generation));
+    }
+}

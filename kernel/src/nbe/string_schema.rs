@@ -23,7 +23,7 @@ pub(super) fn supported(t: &Terms, env: &Environment, known: Known) -> bool {
         known.nat_zero,
         known.nat_succ,
     ]
-    .map(|name| name.and_then(|n| env.decls.get(&n).filter(|_| env.visible(n))));
+    .map(|name| name.and_then(|n| env.decls.get(&n)));
     let decls = bindings.map(|d| d.map(Arc::as_ref));
     if !matches_schema(t, decls) {
         return false;
@@ -52,7 +52,7 @@ fn of_list_shape(t: &Terms, env: &Environment, of_list: &Decl) -> bool {
     let Node::Const(c, _) = &t.nodes[head as usize] else {
         return false;
     };
-    let Some(constructor) = env.decls.get(c).filter(|_| env.visible(*c)) else {
+    let Some(constructor) = env.decls.get(c) else {
         return false;
     };
     if !matches!(constructor.kind, Kind::Constructor { .. }) {

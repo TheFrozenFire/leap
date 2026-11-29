@@ -248,6 +248,15 @@ pub struct Input {
     /// The value store of the term-level checks of one inductive or
     /// quotient declaration.
     pub(crate) checks: Store,
+    /// The spelling context of what is declared now (`synthetic`), and what it was resolved from: the number of
+    /// spelling installations, the current module and the module view's resolution generation.
+    context: std::sync::Arc<crate::synthetic::Context>,
+    context_source: (u64, Option<u32>, u64),
+    /// Whether the next context needs a new generation even if it resolves every spelling alike: a mask, an
+    /// ownership change or a rollback changed what an unchanged resolution names.
+    context_reset: bool,
+    /// The last context generation given.
+    generations: u64,
     dependencies: Vec<bool>,
     dep_todo: Vec<Expr>,
     /// Memoized universe-parameter bitmasks for `check_universe_scope`.
@@ -333,6 +342,10 @@ impl Input {
             large_checking_release: false,
             stores: Vec::new(),
             checks: Store::default(),
+            context: std::sync::Arc::new(crate::synthetic::Context::new(0, FxHashMap::default())),
+            context_source: (0, None, 0),
+            context_reset: true,
+            generations: 0,
             dependencies: Vec::new(),
             dep_todo: Vec::new(),
             level_param_ids: FxHashMap::default(),
@@ -1244,10 +1257,10 @@ impl Input {
             self.dep_graph.name_to_job[name_idx] = job_idx;
         }
         let d = std::sync::Arc::new(d);
+        // The reference checks a safe declaration before adding it, so its check resolves spellings without it.
+        let context = self.context();
         self.env.insert_arc(std::sync::Arc::clone(&d))?;
-        // The reference checks a safe declaration before adding it, so its own check does not see it.
-        let cutoff = self.env.position(d.name) - 1;
-        self.jobs.push(Job { decl: d, value, theorem, limits: crate::limits::Limits::declaring(), cutoff });
+        self.jobs.push(Job { decl: d, value, theorem, limits: crate::limits::Limits::declaring(), context });
         if !self.defer_submit && self.jobs.len() >= BATCH {
             self.submit(STORE_BYTES)?;
         }
@@ -1802,12 +1815,11 @@ impl Input {
     }
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
-            let n = self
-                .env
-                .name_map
-                .get(*name)
-                .ok_or_else(|| format!("missing literal support: {name}"))?;
-            self.get_dependency(*n)?;
+            if self.spelling(name).is_none() {
+                let &n = self.env.name_map.get(*name).ok_or_else(|| format!("missing literal support: {name}"))?;
+                self.get_dependency(n)?;
+                return Err(self.env.unknown_constant(n));
+            }
         }
         Ok(())
     }
@@ -2298,8 +2310,8 @@ struct Job {
     theorem: bool,
     /// The limits of the check that declared it, which apply on the thread that checks it.
     limits: crate::limits::Limits,
-    /// The latest declaration position its check sees: the one installed just before it.
-    cutoff: u32,
+    /// The spelling context of its check: the declarations installed before it, as the module view routed them.
+    context: std::sync::Arc<crate::synthetic::Context>,
 }
 /// Check a run of jobs on one worker, clearing the store (and the terms
 /// added since `base`) when it outgrows its budget.
@@ -2383,15 +2395,9 @@ fn check_job(
 ) -> (Terms, Store, Result<()>) {
     #[cfg(test)]
     tests::panic_probe(env, job);
-    // A job sees the declarations installed before its own. A pooled store's values may rely on later ones (a
-    // native computation, the builtins), so a job cut off before those checks with a store of its own.
-    crate::env::with_cutoff(job.cutoff, || {
-        if job.cutoff < env.known_position() {
-            let (t, _, r) = check_validated(t, env, Store::default(), job);
-            return (t, store, r);
-        }
-        check_validated(t, env, store.for_cutoff(job.cutoff), job)
-    })
+    // A store's values may depend on how spellings resolve, so it serves the jobs of one context generation.
+    let store = store.for_context(job.context.generation);
+    crate::synthetic::with_context(&job.context, || check_validated(t, env, store, job))
 }
 
 fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
@@ -2417,24 +2423,9 @@ mod tests {
         n
     }
 
-    /// A rolled-back installation's position is not given again.
-    #[test]
-    fn positions_are_not_reused_after_a_rollback() {
-        let mut input = input_with(1);
-        let prop = input.t.node(Node::Sort(0));
-        let checkpoint = input.checkpoint().unwrap();
-        let b = axiom_named(&mut input, "B", prop);
-        input.flush().unwrap();
-        let rolled_back = input.env.position(b);
-        input.rollback(checkpoint).unwrap();
-        let c = axiom_named(&mut input, "C", prop);
-        input.flush().unwrap();
-        assert!(input.env.position(c) > rolled_back);
-    }
-
-    /// `job` with cutoff `cutoff` and value `value`.
-    fn variant(job: &Job, cutoff: u32, value: Option<Expr>) -> Job {
-        Job { decl: std::sync::Arc::clone(&job.decl), value, theorem: job.theorem, limits: job.limits, cutoff }
+    /// `job` with value `value`.
+    fn variant(job: &Job, value: Option<Expr>) -> Job {
+        Job { decl: std::sync::Arc::clone(&job.decl), value, theorem: job.theorem, limits: job.limits, context: std::sync::Arc::clone(&job.context) }
     }
 
     /// The queued job of declaration `name`.
@@ -2442,87 +2433,66 @@ mod tests {
         input.jobs.iter().find(|j| j.decl.name == name).unwrap()
     }
 
-    /// A check job sees exactly the declarations installed before its own: a later one, and its own, are unknown
-    /// constants to it, with the error of a constant never declared. Its own stays unknown with a store warmed by a
-    /// job that sees it.
+    /// A job resolves spellings among the declarations installed before its own: a fresh `axiom eagerReduce : Prop`
+    /// does not resolve its own name, the next declaration's job does, in a later context generation.
     #[test]
-    fn a_job_sees_only_the_declarations_installed_before_its_own() {
-        use crate::declaration::{Declaration, Safety, Signature};
-        use crate::env::Hints;
+    fn a_job_resolves_spellings_without_its_own_declaration() {
         let mut input = input_with(1);
         let prop = input.t.node(Node::Sort(0));
-        let p = axiom_named(&mut input, "P", prop);
-        let pt = input.t.constant(p, &[]);
-        let hp = axiom_named(&mut input, "hp", pt);
-        let hpv = input.t.constant(hp, &[]);
-        let later = input.env.name("later");
-        input.declare(Declaration::Definition { signature: Signature { name: later, params: vec![], ty: pt }, value: hpv, hints: Hints::Abbrev, safety: Safety::Safe }).unwrap();
-        let laterv = input.t.constant(later, &[]);
-        let t = input.env.name("t");
-        input.declare(Declaration::Theorem { signature: Signature { name: t, params: vec![], ty: pt }, value: laterv }).unwrap();
-        let own = input.t.constant(t, &[]);
-        input.t.freeze();
-        let env = input.env.snapshot_for_checking();
-        let job = queued(&input, t);
-        assert_eq!(job.cutoff, env.position(t) - 1);
-        assert_eq!(job.cutoff, env.position(later));
-        let early = variant(job, env.position(hp), job.value);
-        let circular = variant(job, job.cutoff, Some(own));
-        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), job);
-        r.unwrap();
-        for store in [Store::default(), warm] {
-            let (_, _, r) = check_job(input.t.fork(), &env, store, &circular);
-            assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(t).to_string()));
-        }
-        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &early);
-        assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(later).to_string()));
+        let eager = axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
+        let after = axiom_named(&mut input, "after", prop);
+        let (own, next) = (&queued(&input, eager).context, &queued(&input, after).context);
+        assert_eq!(own.get(crate::nbe::EAGER_REDUCE_NAME), None);
+        assert_eq!(next.get(crate::nbe::EAGER_REDUCE_NAME), Some(eager));
+        assert!(next.generation > own.generation);
+        input.flush().unwrap();
     }
 
-    /// The pinned `v4.35.0` arithmetic package, after the axiom `A : Type`.
-    fn arithmetic_after_axiom() -> (Input, Name) {
+    /// The pinned `v4.35.0` arithmetic package, after the axiom `A : Type` and the definition `d : Type := A`.
+    fn arithmetic_after_definition() -> (Input, Name, Name) {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
         let mut input = input_with(1);
         let one = input.t.succ(0);
         let ty = input.t.node(Node::Sort(one));
         let a = axiom_named(&mut input, "A", ty);
-        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
-        (input, a)
+        let at = input.t.constant(a, &[]);
+        let d = input.env.name("d");
+        input.declare(Declaration::Definition { signature: Signature { name: d, params: vec![], ty }, value: at, hints: Hints::Abbrev, safety: Safety::Safe }).unwrap();
+        (input, a, d)
     }
 
-    /// A job cut off before a builtin does not see it: a literal's type `Nat`, declared after the cutoff, is an
-    /// unknown constant to it. Such a job checks with a store of its own and leaves the worker's store as it was.
+    /// A job queued before a builtin was declared does not see it, though its batch has it: checking the literal
+    /// `5` as its value, `Nat` is an unknown constant. A job queued after it gets past the literal.
     #[test]
-    fn a_job_cut_off_before_a_builtin_does_not_see_it() {
-        use crate::declaration::{Declaration, Safety, Signature};
-        use crate::env::Hints;
-        let (mut input, a) = arithmetic_after_axiom();
-        let at = input.t.constant(a, &[]);
+    fn a_job_queued_before_a_builtin_does_not_see_it() {
+        let (mut input, a, d) = arithmetic_after_definition();
         let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
-        let d = input.env.name("d");
-        input.declare(Declaration::Definition { signature: Signature { name: d, params: vec![], ty: at }, value: five, hints: Hints::Abbrev, safety: Safety::Safe }).unwrap();
+        let early = variant(queued(&input, d), Some(five));
+        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        let at = input.t.constant(a, &[]);
+        let later = axiom_named(&mut input, "later", at);
+        let late = variant(&early, Some(five));
+        let late = Job { context: std::sync::Arc::clone(&queued(&input, later).context), ..late };
+        input.flush().unwrap();
         input.t.freeze();
         let env = input.env.snapshot_for_checking();
-        let job = queued(&input, d);
-        let early = variant(job, env.position(a), job.value);
-        assert!(early.cutoff < env.known_position());
-        let mut store = Store::default();
-        store.needs = env.position(a) + 1;
-        let (_, store, r) = check_job(input.t.fork(), &env, store, &early);
-        assert_eq!(r.unwrap_err().to_string(), env.unknown_constant(env.name_map["Nat"]).to_string());
-        assert_eq!(store.needs, env.position(a) + 1);
-        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), job);
+        let nat = env.name_map["Nat"];
+        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &early);
+        assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(nat).to_string()));
+        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &late);
         assert!(!r.unwrap_err().to_string().contains("unknown constant"));
     }
 
-    /// A job takes an operation's native shortcut only when it sees the operation's whole package, and a store that
-    /// took it serves no job that does not: of two jobs on one worker, the second, cut off before the package's last
-    /// member, checks with a fresh store and without the shortcut, so it runs out of heartbeats.
+    /// A store serves the jobs of one context generation: a job of a later generation checks with a fresh store,
+    /// without the native authorisations a job of an earlier one recorded, which a job of the same generation keeps.
     #[test]
-    fn a_job_before_a_native_threshold_does_not_take_the_shortcut() {
+    fn a_store_serves_one_context_generation() {
         use crate::declaration::{Declaration, Signature};
-        let (mut input, _) = arithmetic_after_axiom();
+        let (mut input, a, _) = arithmetic_after_definition();
+        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
         let names = |s: &str| input.env.name_map[s];
         let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
-        let threshold = crate::native::threshold(&input.t, &input.env, div).unwrap();
         let one = input.t.succ(0);
         let natt = input.t.constant(nat, &[]);
         let [big, half, two] = [num_bigint::BigUint::from(1u32) << 70usize, num_bigint::BigUint::from(1u32) << 69usize, 2u32.into()]
@@ -2534,26 +2504,28 @@ mod tests {
         let reflf = input.t.constant(refl, &[one]);
         let value = input.t.apps(reflf, &[natt, half]);
         let x = input.env.name("x");
-        static NEVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-        crate::limits::with_limits(100_000, 0, &NEVER, || {
-            input.declare(Declaration::Theorem { signature: Signature { name: x, params: vec![], ty }, value })
-        }).unwrap();
+        input.declare(Declaration::Theorem { signature: Signature { name: x, params: vec![], ty }, value }).unwrap();
+        let at = input.t.constant(a, &[]);
+        let same = axiom_named(&mut input, "same", at);
+        let prop = input.t.node(Node::Sort(0));
+        axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
+        let other = axiom_named(&mut input, "other", at);
         input.t.freeze();
         let env = input.env.snapshot_for_checking();
-        let job = queued(&input, x);
-        let below = variant(job, threshold - 1, job.value);
-        assert!(below.cutoff >= env.known_position());
-        let (_, store, r) = check_job(input.t.fork(), &env, Store::default(), job);
+        let (job, same, other) = (queued(&input, x), queued(&input, same), queued(&input, other));
+        assert_eq!(same.context.generation, job.context.generation);
+        assert!(other.context.generation > job.context.generation);
+        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), job);
         r.unwrap();
-        assert_eq!(store.needs, threshold);
-        let mut t = input.t.fork();
-        let base = t.checkpoint();
-        let verified = [0, 0].map(std::sync::atomic::AtomicU8::new);
-        let mut budget = CheckingBudget { bytes: STORE_BYTES, large_release: false };
-        let jobs = [variant(job, job.cutoff, job.value), below];
-        let (_, _, r) = check_jobs_ordered(t, &env, Store::default(), &jobs, &[0, 1], &verified, base, &mut budget);
-        let (at, e) = r.unwrap_err();
-        assert_eq!(at, 1, "{e}");
+        assert_eq!(warm.authorizations(), 1);
+        let (_, kept, r) = check_job(input.t.fork(), &env, warm, same);
+        r.unwrap();
+        assert_eq!(kept.authorizations(), 1);
+        let (_, fresh, r) = check_job(input.t.fork(), &env, kept, other);
+        r.unwrap();
+        assert_eq!(fresh.authorizations(), 0);
+        assert_eq!(fresh.generation(), Some(other.context.generation));
+        input.flush().unwrap();
     }
 
     /// An export's `max u 0` and `imax u 0` stay as written, equivalent to `u` and `0` but not merged with them.

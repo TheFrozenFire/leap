@@ -435,11 +435,10 @@ pub struct Store {
     incongruent: [Table<()>; 2],
     scopes: FxHashMap<(Vec<Name>, bool, bool), u32>,
     last_scope: (Vec<Name>, bool, bool, u32),
-    /// Each operation's native threshold (`native::threshold`).
-    pub(crate) native: FxHashMap<Name, Option<u32>>,
+    native: FxHashMap<Name, bool>,
     signatures: FxHashMap<Name, Signature>,
-    /// The latest declaration position its values rely on: a job positioned earlier must not use them.
-    pub(crate) needs: u32,
+    /// The context generation of the jobs whose values it holds (`synthetic`).
+    generation: Option<u64>,
 }
 
 impl Default for Store {
@@ -501,7 +500,7 @@ impl Default for Store {
             last_scope: (Vec::new(), false, false, 0),
             native: Default::default(),
             signatures: Default::default(),
-            needs: 0,
+            generation: None,
         };
         store.init();
         store
@@ -570,7 +569,7 @@ impl Store {
             last_scope,
             native: _,
             signatures: _,
-            needs: _,
+            generation: _,
         } = self;
         *u = Universes::default();
         level_eqs.clear();
@@ -632,11 +631,6 @@ impl Store {
         self.init();
     }
 
-    /// This store for a job that sees the declarations up to position `cutoff`: itself unless its values rely on
-    /// later declarations, a fresh store otherwise (`Store::clear` keeps the arithmetic authorisations).
-    pub(crate) fn for_cutoff(self, cutoff: u32) -> Self {
-        if self.needs <= cutoff { self } else { Self::default() }
-    }
     /// After a successful declaration check, only the store holds NbE IDs.
     /// Release their arenas and dependent caches together before IDs are reused.
     /// Signatures and native authorizations refer only to declaration names.
@@ -644,9 +638,28 @@ impl Store {
         *self = Self {
             native: std::mem::take(&mut self.native),
             signatures: std::mem::take(&mut self.signatures),
-            needs: self.needs,
+            generation: self.generation,
             ..Self::default()
         };
+    }
+
+    /// The operations it holds a native authorisation decision for.
+    #[cfg(test)]
+    pub(crate) fn authorizations(&self) -> usize {
+        self.native.len()
+    }
+    #[cfg(test)]
+    pub(crate) fn generation(&self) -> Option<u64> {
+        self.generation
+    }
+    /// This store for a job of context generation `generation`: a fresh store unless its values are of that
+    /// generation's jobs.
+    pub(crate) fn for_context(mut self, generation: u64) -> Self {
+        if self.generation.is_some_and(|g| g != generation) {
+            self = Self::default();
+        }
+        self.generation = Some(generation);
+        self
     }
 
     /// The entries every store starts with: the unused value, the empty
@@ -760,27 +773,25 @@ pub(crate) struct Known {
 }
 
 impl Known {
-    /// The display names the builtins are looked up by, in field order.
-    pub(crate) const TEXTS: [&'static str; 14] = ["Nat", "Nat.zero", "Nat.succ", "String", "String.ofList", "Char",
-        "Char.ofNat", "List", "List.nil", "List.cons", "Bool.true", "Bool.false", EAGER_REDUCE_NAME, "And"];
-
+    /// The builtins as the running check resolves them (`synthetic::resolve`).
     pub(crate) fn new(env: &Environment) -> Self {
-        let [nat, nat_zero, nat_succ, string, string_of_list, char_, char_of_nat, list, list_nil, list_cons, bool_true,
-            bool_false, eager_reduce, and] = Self::TEXTS.map(|s| env.name_map.get(s).copied());
-        Self { nat, nat_zero, nat_succ, string, string_of_list, char_, char_of_nat, list, list_nil, list_cons, bool_true,
-            bool_false, eager_reduce, and }
-    }
-
-    /// The builtins the running check job sees.
-    fn visible_in(mut self, env: &Environment) -> Self {
-        for n in [&mut self.nat, &mut self.nat_zero, &mut self.nat_succ, &mut self.string, &mut self.string_of_list,
-            &mut self.char_, &mut self.char_of_nat, &mut self.list, &mut self.list_nil, &mut self.list_cons,
-            &mut self.bool_true, &mut self.bool_false, &mut self.eager_reduce, &mut self.and] {
-            if n.is_some_and(|x| !env.visible(x)) {
-                *n = None;
-            }
+        let name = |s: &str| crate::synthetic::resolve(env, s);
+        Self {
+            nat: name("Nat"),
+            nat_zero: name("Nat.zero"),
+            nat_succ: name("Nat.succ"),
+            string: name("String"),
+            string_of_list: name("String.ofList"),
+            char_: name("Char"),
+            char_of_nat: name("Char.ofNat"),
+            list: name("List"),
+            list_nil: name("List.nil"),
+            list_cons: name("List.cons"),
+            bool_true: name("Bool.true"),
+            bool_false: name("Bool.false"),
+            eager_reduce: name(EAGER_REDUCE_NAME),
+            and: name("And"),
         }
-        self
     }
 }
 
@@ -951,8 +962,10 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     fn known(self, n: Option<Name>, what: &str) -> Result<Name> {
-        // A builtin declared after the running job's cutoff is an unknown constant to it, as any later declaration.
-        let n = n.or_else(|| self.env.name_map.get(what).copied()).ok_or_else(|| format!("missing literal support: {what}"))?;
+        let n = match n {
+            Some(n) => n,
+            None => crate::synthetic::require(self.env, what)?,
+        };
         self.decl(n)?;
         Ok(n)
     }
@@ -966,9 +979,6 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline(always)]
     fn class(self, n: Name) -> Class {
-        if !self.env.visible(n) {
-            return Class::Opaque;
-        }
         if let Some(meta) = self.env.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
             return match meta.get(n as usize).map_or(0, |m| m.class) {
                 1 => Class::Definition,
@@ -1313,9 +1323,6 @@ impl<'v, 'a> View<'v, 'a> {
 
     #[inline(always)]
     fn nonrec_structure(self, n: Name) -> bool {
-        if !self.env.visible(n) {
-            return false;
-        }
         if let Some(meta) = self.env.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
             return meta.get(n as usize).is_some_and(|m| m.flags & 2 != 0);
         }
@@ -1408,10 +1415,7 @@ impl<'a> Engine<'a> {
             s.last_scope.3 = scope;
             scope
         };
-        let known = env
-            .checking_cache()
-            .map_or_else(|| Known::new(env), |c| c.known)
-            .visible_in(env);
+        let known = Known::new(env);
         Self {
             #[cfg(debug_assertions)]
             frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
@@ -3265,18 +3269,16 @@ impl<'a> Engine<'a> {
         let Some(op) = nat_op(self.view().name(n)) else {
             return Ok(None);
         };
-        let threshold = match self.s.native.get(&n) {
-            Some(&threshold) => threshold,
+        let authorized = match self.s.native.get(&n) {
+            Some(&yes) => yes,
             None => {
-                let threshold = crate::native::threshold(&self.t, self.env, n);
-                self.s.native.insert(n, threshold);
-                threshold
+                let yes = crate::native::authorized(&self.t, self.env, n);
+                self.s.native.insert(n, yes);
+                yes
             }
         };
-        // The running job sees the whole package, and the store's values now rely on that.
-        match threshold {
-            Some(p) if crate::env::cutoff() >= p => self.s.needs = self.s.needs.max(p),
-            _ => return Ok(None),
+        if !authorized {
+            return Ok(None);
         }
         let (arg0, arg1) = {
             let args = self.view().args(sp);
@@ -6117,12 +6119,12 @@ mod tests {
     fn releasing_values_drops_arenas_and_preserves_name_caches() {
         let mut store = Store::default();
         let name = Environment::new().name("f");
-        store.native.insert(name, Some(0));
+        store.native.insert(name, true);
         store.signatures.entry(name).or_default().argument_props = 3;
         store.envs.reserve(1024);
         store.release_values();
         assert_eq!(store.envs.capacity(), Store::default().envs.capacity());
-        assert_eq!(store.native.get(&name), Some(&Some(0)));
+        assert_eq!(store.native.get(&name), Some(&true));
         assert_eq!(store.signatures[&name].argument_props, 3);
     }
 

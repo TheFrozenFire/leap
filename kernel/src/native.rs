@@ -257,7 +257,7 @@ impl Match<'_> {
             }
             (Node::Nat(a), Node::Nat(b)) => {
                 if let Some(&n) = self.reference.input.env.name_map.get("Nat") {
-                    let Some(&actual) = self.env.name_map.get("Nat") else {
+                    let Some(actual) = crate::synthetic::resolve(self.env, "Nat") else {
                         return false;
                     };
                     self.dependencies.push((n, actual));
@@ -349,20 +349,27 @@ impl Match<'_> {
 /// Whether operation `name`'s whole defining package is one of the pinned
 /// references.
 pub fn authorized(t: &Terms, env: &Environment, name: Name) -> bool {
-    threshold(t, env, name).is_some()
+    // Try v4.35.0 first (current Lean stack & CompPoly/CompStark), then v4.34.1, then v4.29.1.
+    for i in [1, 0, 2] {
+        if matches(reference(i), t, env, name) {
+            return true;
+        }
+    }
+    false
 }
 
-/// The position from which a check job may compute `name` natively: its whole defining package is one of the pinned
-/// references, and the package's members are installed at or before that position. A job positioned earlier does not
-/// see all of them (`Environment::visible`).
-pub(crate) fn threshold(t: &Terms, env: &Environment, name: Name) -> Option<u32> {
+/// The pinned reference `REFERENCES[i]`, loaded on first use.
+fn reference(i: usize) -> &'static Reference {
     static LOADED: [OnceLock<Reference>; REFERENCES.len()] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
-    // Try v4.35.0 first (current Lean stack & CompPoly/CompStark), then v4.34.1, then v4.29.1.
-    crate::env::with_cutoff(u32::MAX, || {
-        [1, 0, 2].into_iter().find_map(|i| {
-            let reference = LOADED[i].get_or_init(|| Reference::load(REFERENCES[i]));
-            matches(reference, t, env, name)
-        })
+    LOADED[i].get_or_init(|| Reference::load(REFERENCES[i]))
+}
+
+/// The display names of the pinned packages' declarations, which matching resolves by spelling
+/// (`synthetic::spellings`).
+pub(crate) fn reference_spellings() -> impl Iterator<Item = std::sync::Arc<str>> {
+    (0..REFERENCES.len()).flat_map(|i| {
+        let reference = reference(i);
+        reference.declarations.keys().map(|&n| reference.input.env.names[n as usize].clone())
     })
 }
 
@@ -370,15 +377,14 @@ pub(crate) fn threshold(t: &Terms, env: &Environment, name: Name) -> Option<u32>
 /// literal of `Nat`, which unfolds to `Nat.zero` and `Nat.succ`.
 const RESULT_NAMES: [&str; 5] = ["Nat", "Nat.zero", "Nat.succ", "Bool.true", "Bool.false"];
 
-/// The latest position of the package's members when `name`'s package is `reference`'s.
-fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> Option<u32> {
+fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> bool {
     let Some(&root) = reference.input.env.name_map.get(&env.names[name as usize]) else {
-        return None;
+        return false;
     };
     // Display text need not determine a name, so the queried name itself must
     // be the reference root.
     if !env.same_name(name, &reference.input.env, root) {
-        return None;
+        return false;
     }
     // Each reference declaration is visited with the actual declaration in its
     // place: the constant the actual term has where the reference has it, so
@@ -387,14 +393,13 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> O
     let mut todo = vec![(root, Some(name))];
     let mut visited = FxHashSet::default();
     let mut members = FxHashSet::default();
-    let mut latest = 0;
     while let Some((n, paired)) = todo.pop() {
         let actual_name = match paired {
             Some(a) => a,
             None if members.contains(&n) => continue,
-            None => match env.name_map.get(&reference.input.env.names[n as usize]) {
-                Some(&a) => a,
-                None => return None,
+            None => match crate::synthetic::resolve(env, &reference.input.env.names[n as usize]) {
+                Some(a) => a,
+                None => return false,
             },
         };
         if !visited.insert((n, actual_name)) {
@@ -403,19 +408,18 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> O
         // A result names these by display text (`nbe::Known`): the package's must be the declarations the text names,
         // or its results would be another package's values.
         let text = &reference.input.env.names[n as usize];
-        if RESULT_NAMES.contains(&text.as_ref()) && env.name_map.get(text) != Some(&actual_name) {
-            return None;
+        if RESULT_NAMES.contains(&text.as_ref()) && crate::synthetic::resolve(env, text) != Some(actual_name) {
+            return false;
         }
         members.insert(n);
-        latest = latest.max(env.position(actual_name));
         let Some(expected) = reference.declarations.get(&n) else {
-            return None;
+            return false;
         };
         let Some(actual) = env.decls.get(&actual_name) else {
-            return None;
+            return false;
         };
         if actual.params.len() != expected.params.len() || actual.unsafe_ || actual.partial {
-            return None;
+            return false;
         }
         let mut matcher = Match {
             actual: t,
@@ -431,14 +435,14 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, name: Name) -> O
             || !matcher.expr(actual.ty, expected.ty)
             || !matcher.kind(&actual.kind, &expected.kind)
         {
-            return None;
+            return false;
         }
         todo.extend(matcher.dependencies.into_iter().map(|(b, a)| (b, Some(a))));
         if let Some(group) = reference.group.get(&n) {
             todo.extend(group.iter().filter(|&&g| g != n).map(|&g| (g, None)));
         }
     }
-    Some(latest)
+    true
 }
 
 /// Whether name `n` of `env` is name `m` of `other` once the copy components
