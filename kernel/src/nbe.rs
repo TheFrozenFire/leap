@@ -632,14 +632,14 @@ impl Store {
         self.init();
     }
 
+    /// This store for a job that sees the declarations up to position `cutoff`: itself unless its values rely on
+    /// later declarations, a fresh store otherwise (`Store::clear` keeps the arithmetic authorisations).
+    pub(crate) fn for_cutoff(self, cutoff: u32) -> Self {
+        if self.needs <= cutoff { self } else { Self::default() }
+    }
     /// After a successful declaration check, only the store holds NbE IDs.
     /// Release their arenas and dependent caches together before IDs are reused.
     /// Signatures and native authorizations refer only to declaration names.
-    /// This store for a job at position `position`: itself unless its values rely on later declarations, a fresh
-    /// store otherwise (`Store::clear` keeps the arithmetic authorisations).
-    pub(crate) fn for_position(self, position: u32) -> Self {
-        if self.needs <= position { self } else { Self::default() }
-    }
     pub(crate) fn release_values(&mut self) {
         *self = Self {
             native: std::mem::take(&mut self.native),
@@ -951,7 +951,8 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     fn known(self, n: Option<Name>, what: &str) -> Result<Name> {
-        let n = n.ok_or_else(|| format!("missing literal support: {what}"))?;
+        // A builtin declared after the running job's cutoff is an unknown constant to it, as any later declaration.
+        let n = n.or_else(|| self.env.name_map.get(what).copied()).ok_or_else(|| format!("missing literal support: {what}"))?;
         self.decl(n)?;
         Ok(n)
     }

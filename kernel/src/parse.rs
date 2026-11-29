@@ -1244,13 +1244,10 @@ impl Input {
             self.dep_graph.name_to_job[name_idx] = job_idx;
         }
         let d = std::sync::Arc::new(d);
-        self.jobs.push(Job {
-            decl: std::sync::Arc::clone(&d),
-            value,
-            theorem,
-            limits: crate::limits::Limits::declaring(),
-        });
-        self.env.insert_arc(d)?;
+        self.env.insert_arc(std::sync::Arc::clone(&d))?;
+        // The reference checks a safe declaration before adding it, so its own check does not see it.
+        let cutoff = self.env.position(d.name) - 1;
+        self.jobs.push(Job { decl: d, value, theorem, limits: crate::limits::Limits::declaring(), cutoff });
         if !self.defer_submit && self.jobs.len() >= BATCH {
             self.submit(STORE_BYTES)?;
         }
@@ -1284,7 +1281,6 @@ impl Input {
             self.env.insert(d)?;
             self.count += 1;
         }
-        self.env.share_position(&names);
         Ok(())
     }
     /// A safe declaration's type or definition body uses only the
@@ -2302,6 +2298,8 @@ struct Job {
     theorem: bool,
     /// The limits of the check that declared it, which apply on the thread that checks it.
     limits: crate::limits::Limits,
+    /// The latest declaration position its check sees: the one installed just before it.
+    cutoff: u32,
 }
 /// Check a run of jobs on one worker, clearing the store (and the terms
 /// added since `base`) when it outgrows its budget.
@@ -2385,15 +2383,14 @@ fn check_job(
 ) -> (Terms, Store, Result<()>) {
     #[cfg(test)]
     tests::panic_probe(env, job);
-    // A job sees the declarations up to its own. A pooled store's values may rely on later ones (a native
-    // computation, the builtins), so a job positioned before those checks with a store of its own.
-    let position = env.position(job.decl.name);
-    crate::env::with_cutoff(position, || {
-        if position < env.known_position() {
+    // A job sees the declarations installed before its own. A pooled store's values may rely on later ones (a
+    // native computation, the builtins), so a job cut off before those checks with a store of its own.
+    crate::env::with_cutoff(job.cutoff, || {
+        if job.cutoff < env.known_position() {
             let (t, _, r) = check_validated(t, env, Store::default(), job);
             return (t, store, r);
         }
-        check_validated(t, env, store.for_position(position), job)
+        check_validated(t, env, store.for_cutoff(job.cutoff), job)
     })
 }
 
@@ -2420,46 +2417,6 @@ mod tests {
         n
     }
 
-    /// Within a check job, a declaration installed after the job's own is an unknown constant, with the same error
-    /// as one never declared; outside a job every declaration is seen.
-    #[test]
-    fn a_job_sees_only_the_declarations_up_to_its_own() {
-        let mut input = input_with(1);
-        let prop = input.t.node(Node::Sort(0));
-        let a = axiom_named(&mut input, "A", prop);
-        let b = axiom_named(&mut input, "B", prop);
-        input.flush().unwrap();
-        let env = &input.env;
-        assert!(env.position(a) < env.position(b));
-        crate::env::with_cutoff(env.position(a), || {
-            assert!(env.get(a).is_ok() && env.contains_decl(a));
-            let refused = env.get(b).unwrap_err().to_string();
-            assert_eq!(refused, env.unknown_constant(b).to_string());
-            assert!(!env.contains_decl(b));
-        });
-        assert!(env.get(b).is_ok());
-    }
-
-    /// The members of a mutual block share one position, so a check of any member sees all of them.
-    #[test]
-    fn mutual_members_share_a_position() {
-        use crate::declaration::{Declaration, MutualDefinition, Safety, Signature};
-        use crate::env::Hints;
-        let mut input = input_with(1);
-        let prop = input.t.node(Node::Sort(0));
-        let p = axiom_named(&mut input, "P", prop);
-        let pt = input.t.constant(p, &[]);
-        let (f, g) = (input.env.name("f"), input.env.name("g"));
-        let (fv, gv) = (input.t.constant(g, &[]), input.t.constant(f, &[]));
-        let defs = [(f, fv), (g, gv)].map(|(name, value)| MutualDefinition {
-            signature: Signature { name, params: vec![], ty: pt }, value, hints: Hints::Opaque,
-        }).to_vec();
-        input.declare(Declaration::MutualDefinitions { defs, safety: Safety::Partial }).unwrap();
-        input.flush().unwrap();
-        assert_eq!(input.env.position(f), input.env.position(g));
-        crate::env::with_cutoff(input.env.position(f), || assert!(input.env.get(g).is_ok()));
-    }
-
     /// A rolled-back installation's position is not given again.
     #[test]
     fn positions_are_not_reused_after_a_rollback() {
@@ -2475,46 +2432,128 @@ mod tests {
         assert!(input.env.position(c) > rolled_back);
     }
 
-    /// A pooled store whose values rely on a declaration (a native computation recorded its package's latest
-    /// position) serves only jobs positioned at or after it; an earlier job starts from a fresh store, also without
-    /// the store's arithmetic authorisations.
-    #[test]
-    fn a_store_serves_only_jobs_that_see_what_its_values_rely_on() {
-        let mut store = Store::default();
-        store.native.insert(7, Some(5));
-        store.needs = 5;
-        let kept = store.for_position(5);
-        assert_eq!(kept.native.get(&7), Some(&Some(5)));
-        let mut store = kept;
-        store.needs = 5;
-        assert!(store.for_position(4).native.is_empty());
+    /// `job` with cutoff `cutoff` and value `value`.
+    fn variant(job: &Job, cutoff: u32, value: Option<Expr>) -> Job {
+        Job { decl: std::sync::Arc::clone(&job.decl), value, theorem: job.theorem, limits: job.limits, cutoff }
     }
 
-    /// A theorem whose proof is a definition declared after it, in the same batch, is rejected at the theorem's
-    /// check, whichever thread checks it.
+    /// The queued job of declaration `name`.
+    fn queued(input: &Input, name: Name) -> &Job {
+        input.jobs.iter().find(|j| j.decl.name == name).unwrap()
+    }
+
+    /// A check job sees exactly the declarations installed before its own: a later one, and its own, are unknown
+    /// constants to it, with the error of a constant never declared. Its own stays unknown with a store warmed by a
+    /// job that sees it.
     #[test]
-    fn a_job_does_not_see_a_later_declaration_of_its_batch() {
+    fn a_job_sees_only_the_declarations_installed_before_its_own() {
         use crate::declaration::{Declaration, Safety, Signature};
         use crate::env::Hints;
-        for threads in [1, 4] {
-            let mut input = input_with(threads);
-            let prop = input.t.node(Node::Sort(0));
-            let p = input.env.name("P");
-            input.declare(Declaration::Axiom { signature: Signature { name: p, params: vec![], ty: prop }, unsafe_: false }).unwrap();
-            let pt = input.t.constant(p, &[]);
-            let hp = input.env.name("hp");
-            input.declare(Declaration::Axiom { signature: Signature { name: hp, params: vec![], ty: pt }, unsafe_: false }).unwrap();
-            input.flush().unwrap();
-            let later = input.env.name("later");
-            let value = input.t.constant(later, &[]);
-            let t = input.env.name("t");
-            let early = input.declare(Declaration::Theorem { signature: Signature { name: t, params: vec![], ty: pt }, value });
-            let hpv = input.t.constant(hp, &[]);
-            let def = input.declare(Declaration::Definition { signature: Signature { name: later, params: vec![], ty: pt }, value: hpv, hints: Hints::Abbrev, safety: Safety::Safe });
-            let r = early.and(def).and_then(|()| input.flush());
-            eprintln!("threads {threads}: {:?}", r.as_ref().err().map(|e| e.to_string()));
-            assert!(r.is_err_and(|e| e.to_string().contains("unknown constant later")), "threads {threads}");
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let p = axiom_named(&mut input, "P", prop);
+        let pt = input.t.constant(p, &[]);
+        let hp = axiom_named(&mut input, "hp", pt);
+        let hpv = input.t.constant(hp, &[]);
+        let later = input.env.name("later");
+        input.declare(Declaration::Definition { signature: Signature { name: later, params: vec![], ty: pt }, value: hpv, hints: Hints::Abbrev, safety: Safety::Safe }).unwrap();
+        let laterv = input.t.constant(later, &[]);
+        let t = input.env.name("t");
+        input.declare(Declaration::Theorem { signature: Signature { name: t, params: vec![], ty: pt }, value: laterv }).unwrap();
+        let own = input.t.constant(t, &[]);
+        input.t.freeze();
+        let env = input.env.snapshot_for_checking();
+        let job = queued(&input, t);
+        assert_eq!(job.cutoff, env.position(t) - 1);
+        assert_eq!(job.cutoff, env.position(later));
+        let early = variant(job, env.position(hp), job.value);
+        let circular = variant(job, job.cutoff, Some(own));
+        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), job);
+        r.unwrap();
+        for store in [Store::default(), warm] {
+            let (_, _, r) = check_job(input.t.fork(), &env, store, &circular);
+            assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(t).to_string()));
         }
+        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &early);
+        assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(later).to_string()));
+    }
+
+    /// The pinned `v4.35.0` arithmetic package, after the axiom `A : Type`.
+    fn arithmetic_after_axiom() -> (Input, Name) {
+        let mut input = input_with(1);
+        let one = input.t.succ(0);
+        let ty = input.t.node(Node::Sort(one));
+        let a = axiom_named(&mut input, "A", ty);
+        input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
+        (input, a)
+    }
+
+    /// A job cut off before a builtin does not see it: a literal's type `Nat`, declared after the cutoff, is an
+    /// unknown constant to it. Such a job checks with a store of its own and leaves the worker's store as it was.
+    #[test]
+    fn a_job_cut_off_before_a_builtin_does_not_see_it() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let (mut input, a) = arithmetic_after_axiom();
+        let at = input.t.constant(a, &[]);
+        let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
+        let d = input.env.name("d");
+        input.declare(Declaration::Definition { signature: Signature { name: d, params: vec![], ty: at }, value: five, hints: Hints::Abbrev, safety: Safety::Safe }).unwrap();
+        input.t.freeze();
+        let env = input.env.snapshot_for_checking();
+        let job = queued(&input, d);
+        let early = variant(job, env.position(a), job.value);
+        assert!(early.cutoff < env.known_position());
+        let mut store = Store::default();
+        store.needs = env.position(a) + 1;
+        let (_, store, r) = check_job(input.t.fork(), &env, store, &early);
+        assert_eq!(r.unwrap_err().to_string(), env.unknown_constant(env.name_map["Nat"]).to_string());
+        assert_eq!(store.needs, env.position(a) + 1);
+        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), job);
+        assert!(!r.unwrap_err().to_string().contains("unknown constant"));
+    }
+
+    /// A job takes an operation's native shortcut only when it sees the operation's whole package, and a store that
+    /// took it serves no job that does not: of two jobs on one worker, the second, cut off before the package's last
+    /// member, checks with a fresh store and without the shortcut, so it runs out of heartbeats.
+    #[test]
+    fn a_job_before_a_native_threshold_does_not_take_the_shortcut() {
+        use crate::declaration::{Declaration, Signature};
+        let (mut input, _) = arithmetic_after_axiom();
+        let names = |s: &str| input.env.name_map[s];
+        let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
+        let threshold = crate::native::threshold(&input.t, &input.env, div).unwrap();
+        let one = input.t.succ(0);
+        let natt = input.t.constant(nat, &[]);
+        let [big, half, two] = [num_bigint::BigUint::from(1u32) << 70usize, num_bigint::BigUint::from(1u32) << 69usize, 2u32.into()]
+            .map(|k| input.t.node(Node::Nat(std::sync::Arc::new(k))));
+        let divf = input.t.constant(div, &[]);
+        let quotient = input.t.apps(divf, &[big, two]);
+        let eqf = input.t.constant(eq, &[one]);
+        let ty = input.t.apps(eqf, &[natt, quotient, half]);
+        let reflf = input.t.constant(refl, &[one]);
+        let value = input.t.apps(reflf, &[natt, half]);
+        let x = input.env.name("x");
+        static NEVER: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+        crate::limits::with_limits(100_000, 0, &NEVER, || {
+            input.declare(Declaration::Theorem { signature: Signature { name: x, params: vec![], ty }, value })
+        }).unwrap();
+        input.t.freeze();
+        let env = input.env.snapshot_for_checking();
+        let job = queued(&input, x);
+        let below = variant(job, threshold - 1, job.value);
+        assert!(below.cutoff >= env.known_position());
+        let (_, store, r) = check_job(input.t.fork(), &env, Store::default(), job);
+        r.unwrap();
+        assert_eq!(store.needs, threshold);
+        let mut t = input.t.fork();
+        let base = t.checkpoint();
+        let verified = [0, 0].map(std::sync::atomic::AtomicU8::new);
+        let mut budget = CheckingBudget { bytes: STORE_BYTES, large_release: false };
+        let jobs = [variant(job, job.cutoff, job.value), below];
+        let (_, _, r) = check_jobs_ordered(t, &env, Store::default(), &jobs, &[0, 1], &verified, base, &mut budget);
+        let (at, e) = r.unwrap_err();
+        assert_eq!(at, 1, "{e}");
     }
 
     /// An export's `max u 0` and `imax u 0` stay as written, equivalent to `u` and `0` but not merged with them.

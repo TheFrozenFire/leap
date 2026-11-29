@@ -123,17 +123,17 @@ pub(crate) struct CheckingCache {
 }
 
 thread_local! {
-    /// The position of the declaration this thread's check job checks (`u32::MAX` outside a job).
+    /// The latest declaration position the running check job sees (`u32::MAX` outside a job).
     static CUTOFF: std::cell::Cell<u32> = const { std::cell::Cell::new(u32::MAX) };
 }
 
-/// `f` with declaration lookups cut off after position `cutoff`, as a check job sees its environment
-/// (`ideas/kernel-entry-points.md`, change 7).
+/// The latest declaration position the running check job sees.
 pub(crate) fn cutoff() -> u32 {
     CUTOFF.get()
 }
 
-/// `f` with declaration lookups cut off after position `cutoff`.
+/// `f` with declaration lookups cut off after position `cutoff`, as a check job sees its environment
+/// (`ideas/kernel-entry-points.md`, change 7).
 pub(crate) fn with_cutoff<T>(cutoff: u32, f: impl FnOnce() -> T) -> T {
     struct Restore(u32);
     impl Drop for Restore {
@@ -148,14 +148,9 @@ const POSITION_CHUNK_BITS: u32 = 16;
 /// Each declaration's installation position, by name: 0 for a name no installation of this input gave one (a
 /// declaration of a loaded base), otherwise distinct, increasing, never reused (a rollback leaves the counter where it
 /// is). The checking snapshots of an input share the table while its parser installs more.
+#[derive(Default)]
 pub(crate) struct Positions {
-    chunks: Box<[std::sync::OnceLock<Box<[std::sync::atomic::AtomicU32]>>]>,
-}
-
-impl Default for Positions {
-    fn default() -> Self {
-        Self { chunks: (0..1usize << (32 - POSITION_CHUNK_BITS)).map(|_| std::sync::OnceLock::new()).collect() }
-    }
+    chunks: std::sync::OnceLock<Box<[std::sync::OnceLock<Box<[std::sync::atomic::AtomicU32]>>]>>,
 }
 
 impl Positions {
@@ -163,12 +158,13 @@ impl Positions {
     fn get(&self, n: Name) -> u32 {
         let chunk = (n >> POSITION_CHUNK_BITS) as usize;
         let slot = (n & ((1 << POSITION_CHUNK_BITS) - 1)) as usize;
-        self.chunks[chunk].get().map_or(0, |c| c[slot].load(std::sync::atomic::Ordering::Relaxed))
+        self.chunks.get().and_then(|t| t[chunk].get()).map_or(0, |c| c[slot].load(std::sync::atomic::Ordering::Relaxed))
     }
     fn set(&self, n: Name, p: u32) {
         let chunk = (n >> POSITION_CHUNK_BITS) as usize;
         let slot = (n & ((1 << POSITION_CHUNK_BITS) - 1)) as usize;
-        let c = self.chunks[chunk].get_or_init(|| (0..1usize << POSITION_CHUNK_BITS).map(|_| std::sync::atomic::AtomicU32::new(0)).collect());
+        let t = self.chunks.get_or_init(|| (0..1usize << (32 - POSITION_CHUNK_BITS)).map(|_| std::sync::OnceLock::new()).collect());
+        let c = t[chunk].get_or_init(|| (0..1usize << POSITION_CHUNK_BITS).map(|_| std::sync::atomic::AtomicU32::new(0)).collect());
         c[slot].store(p, std::sync::atomic::Ordering::Relaxed);
     }
 }
@@ -497,8 +493,8 @@ impl Environment {
             _ => false,
         }
     }
-    /// Whether the running check job may see declaration `n`: it was installed at or before the job's own
-    /// position. Outside a job every declaration is seen.
+    /// Whether the running check job may see declaration `n`: it was installed at or before the job's cutoff.
+    /// Outside a job every declaration is seen.
     #[inline(always)]
     pub(crate) fn visible(&self, n: Name) -> bool {
         let cutoff = CUTOFF.get();
@@ -507,15 +503,6 @@ impl Environment {
     /// The installation position of declaration `n`.
     pub(crate) fn position(&self, n: Name) -> u32 {
         self.positions.get(n)
-    }
-    /// Give the members `names` of one mutual block the first member's position, so that checking any member sees
-    /// the whole block.
-    pub(crate) fn share_position(&mut self, names: &[Name]) {
-        let Some(&first) = names.first() else { return };
-        let p = self.positions.get(first);
-        for &n in &names[1..] {
-            self.positions.set(n, p);
-        }
     }
     /// The latest position of the builtins' declarations (`nbe::Known`): a job positioned earlier does not see all
     /// of them.

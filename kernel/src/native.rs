@@ -346,22 +346,6 @@ impl Match<'_> {
     }
 }
 
-static LOADED: [OnceLock<Reference>; REFERENCES.len()] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
-
-/// The display names of the pinned packages' declarations, which authorisation looks up by name.
-pub(crate) fn reference_texts() -> &'static [std::sync::Arc<str>] {
-    static TEXTS: OnceLock<Vec<std::sync::Arc<str>>> = OnceLock::new();
-    TEXTS.get_or_init(|| {
-        let mut texts: Vec<std::sync::Arc<str>> = (0..REFERENCES.len()).flat_map(|i| {
-            let reference = LOADED[i].get_or_init(|| Reference::load(REFERENCES[i]));
-            reference.declarations.keys().map(|&n| reference.input.env.names[n as usize].clone()).collect::<Vec<_>>()
-        }).collect();
-        texts.sort_unstable();
-        texts.dedup();
-        texts
-    })
-}
-
 /// Whether operation `name`'s whole defining package is one of the pinned
 /// references.
 pub fn authorized(t: &Terms, env: &Environment, name: Name) -> bool {
@@ -372,6 +356,7 @@ pub fn authorized(t: &Terms, env: &Environment, name: Name) -> bool {
 /// references, and the package's members are installed at or before that position. A job positioned earlier does not
 /// see all of them (`Environment::visible`).
 pub(crate) fn threshold(t: &Terms, env: &Environment, name: Name) -> Option<u32> {
+    static LOADED: [OnceLock<Reference>; REFERENCES.len()] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
     // Try v4.35.0 first (current Lean stack & CompPoly/CompStark), then v4.34.1, then v4.29.1.
     crate::env::with_cutoff(u32::MAX, || {
         [1, 0, 2].into_iter().find_map(|i| {
