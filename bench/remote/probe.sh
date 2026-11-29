@@ -97,10 +97,11 @@ if [ -n "$performance_base" ] && [ "$performance_base" != "$sha" ]; then
     if [[ $part = perf-* ]]; then
       targets=$(awk -v p="${part#perf-}" '$1 == p {print $2}' "$repo/bench/file-build/guards.txt" | paste -sd , -)
     fi
-    run_on 2700 "$base_tree" "$cache" "$vout" "$partsh" "$part" "$dest" "$targets" <<'EOF' > "$out/reference-$part.log" 2>&1 || true
+    run_on 2700 "$base_tree" "$cache" "$vout" "$partsh" "$part" "$dest" "$targets" "$(part_lanes "$part")" <<'EOF' > "$out/reference-$part.log" 2>&1 || true
 set -euo pipefail
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
 tree=$1 cache=$2 out=$3 partsh=$4 part=$5 dest=$6 targets=$7
+export LEAP_BUILD_LANES=$8
 if [ ! -s "$cache/$dest/status.jsonl" ]; then
   tmp=$(mktemp -d /tmp/probe-reference.XXXXXXXX)
   trap 'rm -r "$tmp"' EXIT
@@ -126,10 +127,12 @@ for spec in "$@"; do
     modules=$(awk -v p="${part#perf-}" '$1 == p {print $2}' "$repo/bench/file-build/guards.txt" | paste -sd , -)
   fi
   # ssh joins the remote command's words with spaces, so the modules travel comma-separated.
-  run_on 2700 "$tree" "$vout" "$part" "${modules:-,}" "$partsh" "$snaps" <<'EOF' > "$out/part-$part.log" 2>&1 || true
+  run_on 2700 "$tree" "$vout" "$part" "${modules:-,}" "$partsh" "$snaps" "$(part_lanes "$part")" <<'EOF' > "$out/part-$part.log" 2>&1 || true
 set -uo pipefail
 [ ! -e /home/agent/.remote-env ] || . /home/agent/.remote-env
 tree=$1 out=$2 part=$3 modules=$4 partsh=$5 snaps=$6
+# The part's lanes, as validation runs it (lib.sh's part_lanes).
+export LEAP_BUILD_LANES=$7
 if ! "$partsh" "$tree" "$out" "$part" ${modules//,/ }; then
   case $part in
     perf-*) rm -rf "$out/performance/files/${part#perf-}" ;;
