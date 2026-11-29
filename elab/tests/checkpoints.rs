@@ -2594,3 +2594,13 @@ fn grind_set_config_records() {
 fn conv_cbv_shares_handles_once() {
     check_project(&[("AeneasMeta", include_str!("fixtures/cbv_conv_dedup.lean"))]);
 }
+
+/// A `let rec` whose body elaboration postponed records its value as a metavariable delayed-assigned over the
+/// parameters; the unused variables linter instantiates it through the info trees' metavariable context, so the
+/// variables the body uses are used, as in stock. Its inferred type mentions no `let` of the enclosing body.
+#[test]
+fn postponed_let_rec_bodies_use_their_variables() {
+    let project = check_project(&[("AeneasMeta", include_str!("fixtures/let_rec_postponed_uses.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/AeneasMeta.messages")).unwrap_or_default();
+    assert!(!messages.contains("is not explicitly referenced"), "{messages}");
+}

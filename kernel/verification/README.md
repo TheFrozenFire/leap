@@ -1,6 +1,6 @@
 # Kernel correctness proof
 
-The goal is a machine-checked proof that leap-kernel is sound: every declaration it accepts is derivable in Lean's typing rules, and those rules are consistent. The kernel is written to fit the proof, not the other way round: the proof says what a kernel must check, and checks it shows to be unnecessary are removed from the kernel.
+The goal is a machine-checked theorem about the Rust code of leap-kernel as leap calls it: every safe declaration it accepts through its entry points is derivable in Lean's typing rules, relative to explicitly stated premises for what the process did not check itself (imports, snapshots). Separately, those rules are consistent. The kernel is written to fit the proof, not the other way round: the proof says what a kernel must check, and checks it shows to be unnecessary are removed from the kernel.
 
 [PROOF-STATUS.md](PROOF-STATUS.md) describes an earlier attempt on the `kernel-proof` branch, which simulated the existing kernel against a set model and is paused. Nothing here builds on its Lean code.
 
@@ -10,10 +10,10 @@ The goal is a machine-checked proof that leap-kernel is sound: every declaration
 | --- | --- | --- |
 | Rules | Lean's idealised typing rules, as formalised by metalean, with nested inductive blocks | [`metalean/Metalean/{Syntax,Typing}`](metalean/Metalean) |
 | Metatheory | definitional inversion, unique typing and subject reduction for the rules, proved for all of them; consistency through a set model, proved for environments without nested blocks | [`metalean/Metalean/{Metatheory,Semantics,SetSemantics}`](metalean/Metalean) |
-| Lean kernel | a value-based kernel written in Lean against the contract the metatheory gives, each check carrying its obligation; it uses the Rust kernel's algorithms (evaluation by values, closures, reuse of results) without its memory representation | [`metalean/Metalean/Checker/Value`](metalean/Metalean/Checker/Value) |
-| Refinement | the Aeneas extraction of the Rust kernel computes what the Lean kernel computes | not started |
+| Lean kernel | the intermediate specification: a value-based kernel written in Lean against the contract the metatheory gives, each check carrying its obligation; it uses the Rust kernel's algorithms (evaluation by values, closures, reuse of results) without its memory representation | [`metalean/Metalean/Checker/Value`](metalean/Metalean/Checker/Value) |
+| Refinement | the Aeneas extraction of the Rust kernel, at leap's entry points, is proved against the Lean kernel | not started |
 
-The Lean kernel and the Rust kernel share one evaluation strategy, so that refinement relates two runs of the same computation.
+The Lean kernel is a proof device, not a checker to run: it needs no speed and no input format of its own. It follows the Rust kernel's evaluation strategy so that the refinement relates like with like. Its reader for lean4export files (`Raw.lean`, `RawSound.lean`, `Admission.lean`) served to test the admission rules against real declarations and is not part of the goal.
 
 ## Designs
 
