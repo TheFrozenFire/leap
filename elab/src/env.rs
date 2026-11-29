@@ -1115,6 +1115,8 @@ fn snapshot_mapping(path: &Path) -> Option<memmap2::Mmap> {
     }
     // SAFETY: snapshot files are only ever replaced (`replace`), never modified in place.
     let m = unsafe { memmap2::Mmap::map(&f) }.expect("mmap");
+    // Lookups read a snapshot's tables scattered over them: readahead around each fault would read most of each file.
+    m.advise(memmap2::Advice::Random).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     Some(m)
 }
 
