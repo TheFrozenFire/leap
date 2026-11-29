@@ -596,7 +596,7 @@ impl<C: Core> Elab<C> {
                 s.push_str(&format!("_{p}"));
             }
             s.push_str(&format!("_{}", self.aux_name_idx));
-            let n = self.m.st().names.str(base, &s);
+            let n = self.m.st().names.str_scoped(base, &s);
             let n = if self.module_file && !self.exporting() && !self.is_private_name(n) { self.mk_private_name(n) } else { n };
             if !self.aux_name_conflict(n) {
                 return n;
