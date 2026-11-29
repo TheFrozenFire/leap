@@ -123,6 +123,16 @@ mod tests {
         }
     }
 
+    /// Every builtin `nbe::Known` resolves is a spelling: one that were not would be absent in a job's context and
+    /// present on the parser.
+    #[test]
+    fn every_known_builtin_is_a_spelling() {
+        crate::nbe::Known::resolved(|text| {
+            assert!(super::SPELLINGS.binary_search(&text).is_ok(), "{text}");
+            None
+        });
+    }
+
     /// [`SPELLINGS`] is sorted and has no spelling twice, as its binary search needs.
     #[test]
     fn spellings_are_sorted_and_distinct() {
