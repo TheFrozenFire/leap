@@ -638,6 +638,31 @@ pub struct SetThm {
     pub module: u32,
 }
 
+/// What an entry of Lean code's environment made of the module's simp sets: the sets and the big literals of their
+/// keys before (by identity: the module's, which its own additions change in place) with the mapped sets, the entry's
+/// simp set records, and the sets and big literals after.
+struct SimpEntry {
+    from: (crate::shared::Identity<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
+        crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>),
+    records: Vec<crate::record::Record>,
+    to: (crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
+        crate::shared::Shared<FxHashMap<num_bigint::BigUint, u32>>),
+}
+
+/// The entries [`Info::simp_entries`] keeps, and whether an entry is applying its records.
+#[derive(Default)]
+struct SimpEntries {
+    entering: bool,
+    kept: Vec<SimpEntry>,
+}
+
+/// The entries [`Info::simp_entries`] keeps.
+const SIMP_ENTRIES: usize = 4;
+
+/// The module's simp sets as an entry of Lean code's environment found them ([`Info::simp_identity`]).
+pub(crate) struct SimpIdentity((crate::shared::Identity<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
+    crate::shared::Identity<FxHashMap<num_bigint::BigUint, u32>>, crate::shared::Identity<SimpSets>));
+
 /// A simp set read in place from `simp.bin`: the log a [`SimpSet`] keeps, written flat.
 #[derive(Clone, Copy)]
 pub struct FlatSet {
@@ -1155,6 +1180,14 @@ pub struct Info {
     simp_data: crate::shared::Shared<FxHashMap<Name, crate::shared::Shared<SimpSet>>>,
     #[serde(skip)]
     saved_simp: crate::shared::Shared<Vec<SavedSimpSet>>,
+    /// What the latest entries of Lean code's environment made of the module's simp sets ([`Info::entered_simp`]),
+    /// shared by the clones of this state. Native runs enter the same environment again and again (`overlay::enter`),
+    /// each time adding the same theorems to sets the saved entries share, which copies each set the entry adds to;
+    /// an entry adding the same theorems to the same sets takes the sets the first one made. The kept entries keep
+    /// the sets they made alive, and the module's own change to its sets drops them: they share the sets the entry
+    /// left alone, which the change would copy.
+    #[serde(skip)]
+    simp_entries: std::rc::Rc<std::cell::RefCell<SimpEntries>>,
     pub simprocs: crate::shared::Shared<Vec<SimprocEntry>>,
     pub red: Reducibility,
     pub instances: crate::shared::AppendVec<InstEntry>,

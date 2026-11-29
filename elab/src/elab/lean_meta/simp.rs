@@ -135,12 +135,14 @@ pub struct ActiveRun {
 #[derive(Clone)]
 pub struct LeanDisch(Rc<LeanFn>);
 
-/// A simproc (or `dsimproc`) written in Lean, with the keys it is indexed by.
+/// A simproc (or `dsimproc`) of a `Simprocs` table, with the keys it is indexed by; a native one (`native`) runs
+/// natively, not from its Lean code.
 #[derive(Clone)]
 pub struct LeanSimproc {
     pub name: Name,
     pub post: bool,
     pub dsimp: bool,
+    pub native: bool,
     pub keys: Vec<Key>,
     pub h: Rc<LeanFn>,
 }
@@ -773,14 +775,13 @@ fn cached_simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, sp_bases: &[(O, env::St
 }
 
 /// What one `Simprocs` of a `SimprocsArray` gives a native run: whether it is the default set (the native default
-/// simprocs run), the simprocs it erases, its simprocs the native simp runs itself, and the others.
+/// simprocs run), the simprocs it erases, its simprocs the native simp runs itself, and all of its simprocs.
 pub struct SimprocsOf {
     default: bool,
     erased: Vec<Name>,
     natives: Vec<(Name, bool)>,
     procs: Vec<LeanSimproc>,
-    /// The simprocs this table does not erase itself, with their native indexes, shared by the contexts that take
-    /// every one of them.
+    /// The table's simprocs with their discrimination trees, shared by the contexts that take them first.
     indexes: std::cell::OnceCell<(Rc<Vec<LeanSimproc>>, crate::meta::discr::Trie, crate::meta::discr::Trie)>,
 }
 
@@ -810,9 +811,9 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, default: bool) -> Result<Simpr
         let name = native_name(&mut rt.host, unsafe { ctor_get(ole, 0) });
         let display = rt.elab().m.st_ref().names.display(name);
         let post = unsafe { *ctor_scalar(ole, 2, 0) != 0 };
-        if native_simproc(&display) {
+        let native = native_simproc(&display);
+        if native {
             natives.push((name, post));
-            continue;
         }
         let ks = unsafe { ctor_get(ole, 1) };
         let mut keys = Vec::new();
@@ -822,13 +823,16 @@ fn simprocs_of<C: Core>(rt: &mut Rt<H<C>>, sp: O, default: bool) -> Result<Simpr
         let (dsimp, f) = unsafe { (tag(proc_) == 1, ctor_get(proc_, 0)) };
         inc(f);
         let h = Rc::new(LeanFn { f });
-        procs.push(LeanSimproc { name, post, dsimp, keys, h });
+        procs.push(LeanSimproc { name, post, dsimp, native, keys, h });
     }
     Ok(SimprocsOf { default, erased, natives, procs, indexes: Default::default() })
 }
 
-/// Add the simprocs `s` gives to `ctx`, those erased so far left out (`SimprocsArray.erase` erases from every set):
-/// the native ones run only as the simprocs array has them, all with the default set, else the ones listed.
+/// Add the simprocs `s` gives to `ctx` (`SimprocsArray.erase` erases from every set): the native ones run only as the
+/// simprocs array has them, all with the default set, else the ones listed. Each of its simprocs, native and erased
+/// ones included, enters the run's discrimination trees, as each stays in the table's tree that Lean's
+/// `simprocCore` matches before it skips the erased ones: matching reduces the term's arguments along the keys,
+/// which unfolds the let variables of the run's `zetaDeltaSet` it meets.
 fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
     ctx.simprocs |= s.default;
     ctx.erased_simprocs.extend(s.erased.iter().copied());
@@ -839,25 +843,20 @@ fn add_simprocs(ctx: &mut SimpCtx, s: &SimprocsOf) {
         }
     }
     if ctx.lean_simprocs.is_empty() {
-        let (kept, pre, post) = s.indexes.get_or_init(|| {
-            let kept: Vec<LeanSimproc> = s.procs.iter().filter(|sp| !s.erased.contains(&sp.name)).cloned().collect();
+        let (procs, pre, post) = s.indexes.get_or_init(|| {
             let (mut pre, mut post) = (crate::meta::discr::Trie::new(), crate::meta::discr::Trie::new());
-            for (i, sp) in kept.iter().enumerate() {
+            for (i, sp) in s.procs.iter().enumerate() {
                 if sp.post { post.insert(&sp.keys, i as u32); } else { pre.insert(&sp.keys, i as u32); }
             }
-            (Rc::new(kept), pre, post)
+            (Rc::new(s.procs.clone()), pre, post)
         });
-        if kept.iter().all(|sp| !ctx.erased_simprocs.contains(&sp.name)) {
-            ctx.lean_simproc_pre = pre.clone();
-            ctx.lean_simproc_post = post.clone();
-            ctx.lean_simprocs = kept.clone();
-            return;
-        }
+        ctx.lean_simproc_pre = pre.clone();
+        ctx.lean_simproc_post = post.clone();
+        ctx.lean_simprocs = procs.clone();
+        return;
     }
     for sp in &s.procs {
-        if !ctx.erased_simprocs.contains(&sp.name) {
-            ctx.add_lean_simproc(sp.clone());
-        }
+        ctx.add_lean_simproc(sp.clone());
     }
 }
 
@@ -1975,17 +1974,17 @@ mod tests {
     }
 
     #[test]
-    fn shared_simproc_indexes_preserve_erasures_order_and_context_additions() {
+    fn simproc_indexes_hold_every_entry_in_order_with_context_additions() {
         let make_proc = |i: u32| LeanSimproc {
-            name: Name(i + 10), post: i % 2 == 0, dsimp: false,
+            name: Name(i + 10), post: i % 2 == 0, dsimp: false, native: i % 7 == 0,
             keys: vec![Key::Const(Name(i % 5 + 100), 1), Key::Star],
             h: Rc::new(LeanFn { f: bx(0) }),
         };
         let s = SimprocsOf { default: true, erased: vec![Name(2), Name(12)], natives: vec![(Name(1), true), (Name(2), true)],
             procs: (0..40).map(make_proc).collect(), indexes: Default::default() };
         let compare = |a: &SimpCtx, b: &SimpCtx| {
-            assert_eq!(a.lean_simprocs.iter().map(|sp| sp.name).collect::<Vec<_>>(),
-                b.lean_simprocs.iter().map(|sp| sp.name).collect::<Vec<_>>());
+            assert_eq!(a.lean_simprocs.iter().map(|sp| (sp.name, sp.native)).collect::<Vec<_>>(),
+                b.lean_simprocs.iter().map(|sp| (sp.name, sp.native)).collect::<Vec<_>>());
             assert_eq!(serde_json::to_value(&a.lean_simproc_pre).unwrap(), serde_json::to_value(&b.lean_simproc_pre).unwrap());
             assert_eq!(serde_json::to_value(&a.lean_simproc_post).unwrap(), serde_json::to_value(&b.lean_simproc_post).unwrap());
         };
@@ -1994,19 +1993,16 @@ mod tests {
             let mut expected = SimpCtx::new(Vec::new(), SimpCfg::default());
             if let Some(n) = erased { actual.erased_simprocs.insert(n); }
             add_simprocs(&mut actual, &s);
-            for sp in &s.procs {
-                if Some(sp.name) != erased && sp.name != Name(12) { expected.add_lean_simproc(sp.clone()); }
-            }
+            for sp in &s.procs { expected.add_lean_simproc(sp.clone()); }
             compare(&actual, &expected);
+            assert!(actual.erased_simprocs.contains(&Name(12)));
             assert!(actual.listed_simprocs.contains(&Name(1)));
             assert!(!actual.listed_simprocs.contains(&Name(2)));
             actual.add_lean_simproc(make_proc(50));
             expected.add_lean_simproc(make_proc(50));
             // Appending a second set must keep its vector indices after those of the first set.
             add_simprocs(&mut actual, &s);
-            for sp in &s.procs {
-                if Some(sp.name) != erased && sp.name != Name(12) { expected.add_lean_simproc(sp.clone()); }
-            }
+            for sp in &s.procs { expected.add_lean_simproc(sp.clone()); }
             compare(&actual, &expected);
         }
         assert!(s.indexes.get().is_some());

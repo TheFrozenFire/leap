@@ -753,10 +753,10 @@ private theorem spEqualCached_sound {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx :
         intro n Γ e₁ e₂ T₁ T₂ hΓ _ hr₁ hr₂ ht₁ ht₂
         exact Val.Rep.coherent hE hΓ hr₁ hr₂ ht₁ ht₂
       · obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp heq1
-        exact hst.2.2.2.2.2 vctx a b hu
+        exact hst.2.2.2.2.2 st.noIotaFrom vctx a b hu
       · obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp heq2
         intro n Γ e₁ e₂ T₁ T₂ hΓ hctx hr₁ hr₂ ht₁ ht₂
-        have hba := hst.2.2.2.2.2 vctx b a hu hΓ hctx hr₂ hr₁ ht₂ ht₁
+        have hba := hst.2.2.2.2.2 st.noIotaFrom vctx b a hu hΓ hctx hr₂ hr₁ ht₂ ht₁
         exact Defeq.retype hE hΓ hba.symm ht₁
 
 private theorem convSameHeadDefM_pres {ζ : Sigs} {E : Env ζ} {kE : KEnv} {ℓ : Nat} {vctx : VCtx}
@@ -3622,7 +3622,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
       WhnfPost E ℓ vctx v w ∧ StoreInv E ℓ st' := by
   intro unfoldDelta vctx v w st st' hst hw
   unfold whnfM at hw
-  refine withCache_sound hst (fun s w₀ hs h => hs.2.1 unfoldDelta vctx v w₀ h)
+  refine withCache_sound hst (fun s w₀ hs h => hs.2.1 st.noIotaFrom unfoldDelta vctx v w₀ h)
     (fun s w₀ hs hp => hs.insertWhnf hp) ?_ ?_ hw
   · intro w₀ s_in s₁ hs_in hw_in
     dsimp only at hw_in
@@ -4714,7 +4714,7 @@ private theorem inferVal_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
       InferValPost E ℓ vctx v vt ∧ StoreInv E ℓ st' := by
   intro vctx v vt st st' hst hinf
   unfold inferValM at hinf
-  refine withCache_sound hst (fun s vt₀ hs h => hs.2.2.1 vctx v vt₀ h)
+  refine withCache_sound hst (fun s vt₀ hs h => hs.2.2.1 st.noIotaFrom vctx v vt₀ h)
     (fun s vt₀ hs hp => hs.insertInferVal hp) ?_ ?_ hinf
   · refine (?_ : StorePres (StoreInv E ℓ) _).pres; cases v <;> store_pres ih
   · intro vt₀ s' hinf n Γ e T0 hΓ hctx hv hT0
@@ -5029,7 +5029,7 @@ private theorem inferOnly_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ
       InferOnlyPost E ℓ vctx e ρ vt ∧ StoreInv E ℓ st' := by
   intro vctx e ρ vt st st' hst hinf
   unfold inferOnlyM at hinf
-  refine withCache_sound hst (fun s vt₀ hs h => hs.2.2.2.1 vctx e ρ vt₀ h)
+  refine withCache_sound hst (fun s vt₀ hs h => hs.2.2.2.1 st.noIotaFrom vctx e ρ vt₀ h)
     (fun s vt₀ hs hp => hs.insertInferOnly hp) ?_ ?_ hinf
   · refine (?_ : StorePres (StoreInv E ℓ) _).pres; cases e <;> store_pres ih
   · intro vt₀ s' hinf n ℓ₀ k Γ ls σ e' T0 hΓ hctx hden hρ hT0
@@ -8000,10 +8000,11 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
     (hcUnique : ∀ d : Fin (ι.nctors s), d = c)
     (hkc : kc = (kI.ctors[s.val]'(hden.ctorsSize.symm ▸ s.isLt))[c.val]'((hden.ctorsRow s).symm ▸ c.isLt))
     (hls : fls.size = ι.nlevels)
-    (hdls : ∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j)) :
+    (hdls : ∀ j : Fin ι.nlevels, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j))
+    (noIotaFrom : Option Nat) :
     ∀ (fuel : Nat), (∀ m < fuel, FuelSound kE ka E ℓ m) →
       ∀ (fieldIdx : Fin (ι.ctors s c).nfields ⊕ Fin (ι.ctors s c).nrecFields),
-        checkGenericProj kE ka ℓ fuel pu p s.val kI kc fls (Sum.map Fin.val Fin.val fieldIdx) = true →
+        checkGenericProj kE ka ℓ noIotaFrom fuel pu p s.val kI kc fls (Sum.map Fin.val Fin.val fieldIdx) = true →
         ∃ v : Level ℓ,
           GenericProjOK E η ηU s c hi (fun j => (⟦rls j⟧ : Level ℓ)) v fieldIdx ∧
           match fieldIdx with
@@ -8078,10 +8079,10 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
            | some mb =>
              let earlierOk := (List.range nf).all fun j =>
                if baseTy.mentions (nf - 1 - j) then
-                 checkGenericProj kE ka ℓ fuel pu p s.val kI kc fls (.inl j)
+                 checkGenericProj kE ka ℓ noIotaFrom fuel pu p s.val kI kc fls (.inl j)
                else true
              if !earlierOk then false
-             else match buildGenericParamsM (evalM kE ka ℓ fuel) fls kI.params Store.empty with
+             else match buildGenericParamsM (evalM kE ka ℓ fuel) fls kI.params { noIotaFrom } with
              | none => false
              | some ((pAcc, pCtx), st1) =>
                let np := kI.params.size
@@ -8112,7 +8113,7 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
             rw [hmb] at hstep; dsimp only at hstep
             set earlierOk := (List.range nf).all fun j =>
               if baseTy.mentions (nf - 1 - j) then
-                checkGenericProj kE ka ℓ fuel pu p s.val kI kc fls (.inl j)
+                checkGenericProj kE ka ℓ noIotaFrom fuel pu p s.val kI kc fls (.inl j)
               else true
             by_cases hearlB : earlierOk = true
             · simp only [hearlB, Bool.not_true, Bool.false_eq_true, ↓reduceIte] at hstep
@@ -8130,7 +8131,7 @@ private theorem checkGenericProj_sound {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
                         obtain ⟨hrecB, hflExpB⟩ := hstep
                         -- 1. Build `Γ₁` `VCtxRep` and `EnvRep` from `buildGenericParamsM_sound`
                         obtain ⟨hst1, hpAccLen, hpCtxRep, hρ0⟩ :=
-                          buildGenericParamsM_sound hE ih (StoreInv.empty E ℓ) hden hls hdls hbuild
+                          buildGenericParamsM_sound hE ih (StoreInv.ofNoIotaFrom E ℓ noIotaFrom) hden hls hdls hbuild
                         have hρ0_acc : ∀ (idx : Nat) (hidx : idx < ι.nparams),
                             Val.Rep E ((E.get η).block.params{fun j => (⟦rls j⟧ : Level ℓ)})
                               (pAcc[idx]'(by omega)) (.var ⟨ι.nparams - 1 - idx, by omega⟩) := by
@@ -8485,7 +8486,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
   intro vctx e ρ vt_out st st_out hst hinf
   unfold inferM at hinf
   refine withCache_sound (Inv := StoreInv E ℓ) (Post := InferPost E ℓ vctx e ρ) hst
-    (fun s v₀ hs hlu => hs.2.2.2.2.1 vctx e ρ v₀ hlu)
+    (fun s v₀ hs hlu => hs.2.2.2.2.1 st.noIotaFrom vctx e ρ v₀ hlu)
     (fun s v₀ hs hp => hs.insertInfer hp)
     ?_ ?_ hinf
   · -- Goal 1: `StoreInv` preservation on the core `inferM` body
@@ -8875,7 +8876,7 @@ private theorem infer_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                       exact ⟨.inr ⟨rv, by rw [← hcden.recursiveSize, ← hkcEq]; exact hlt⟩, rfl⟩
                   obtain ⟨fieldIdx, rfl⟩ := hfiValid
                   obtain ⟨vP, hOK, _⟩ := checkGenericProj_sound (hi := hi) hE hka hpuPos hluU hlu hden
-                    hcUnique hkcEq hlsI hdlsI fuel (fun m hm => ihAll m (Nat.le_of_lt hm)) fieldIdx hchk
+                    hcUnique hkcEq hlsI hdlsI st.noIotaFrom fuel (fun m hm => ihAll m (Nat.le_of_lt hm)) fieldIdx hchk
                   have hmbDen := kProjMotiveBody_denotes (hi := hi) hluU hlu hden hkcEq hlsI hdlsI hmb
                     (by cases fieldIdx <;> exact hOK.earlier)
                   have hρmb : EnvRep E Γ (VEnv.mk (FLevel.params ℓ) (vmaj :: spI))

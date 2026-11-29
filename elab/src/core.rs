@@ -1073,9 +1073,7 @@ impl Core for Meta {
         let saved = EntriesSaved { entries: self.save_entries(), hints: self.hint_overlay.clone() };
         self.overlay_entries.push(Vec::new());
         // The caller's records are its environment's, in force for the native run only.
-        for r in records {
-            self.apply_entry(r);
-        }
+        self.apply_entered_records(records);
         if let Some(instances) = instances {
             self.enter_instance_view_change(instances.clone());
         }
