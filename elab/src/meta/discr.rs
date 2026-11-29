@@ -846,11 +846,12 @@ impl Meta {
             Ok(out)
         })
     }
-    /// Apply the imported registrations in module order, with active scope entries at their insertion positions.
+    /// Apply the imported registrations the view sees in module order, with active scope entries at their insertion
+    /// positions.
     fn dt_push_leaf(&self, vals: &[u32], out: &mut Vec<u32>) {
         let start = out.len();
-        out.extend_from_slice(vals);
-        if vals.len() <= 1 {
+        out.extend(vals.iter().copied().filter(|&index| self.info.instance_visible(index)));
+        if out.len() - start <= 1 {
             return;
         }
         out[start..].sort_by_key(|&index| self.instance_order(index));
