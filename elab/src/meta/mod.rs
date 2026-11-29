@@ -2935,16 +2935,20 @@ impl Meta {
         self.go_to_trail(s);
     }
     pub(crate) fn restore_preserving_zeta(&mut self, s: Saved) {
-        let used: Vec<_> = self.zeta_tracked.as_ref().map(|tracked| {
-            self.trail[s.trail..].iter().filter_map(|undo| match undo {
-                Undo::Zeta(id, x) if *id == tracked.id && tracked.fvars.contains(x) => Some(*x),
-                _ => None,
-            }).collect()
-        }).unwrap_or_default();
+        let used = self.zeta_notes_since(s.trail);
         self.restore(s);
         for x in used {
             self.note_zeta(x);
         }
+    }
+    /// The let variables the running zeta-delta tracking noted since the trail had length `trail`.
+    fn zeta_notes_since(&self, trail: usize) -> Vec<u32> {
+        self.zeta_tracked.as_ref().map(|tracked| {
+            self.trail[trail..].iter().filter_map(|undo| match undo {
+                Undo::Zeta(id, x) if *id == tracked.id && tracked.fvars.contains(x) => Some(*x),
+                _ => None,
+            }).collect()
+        }).unwrap_or_default()
     }
     /// Return the assignments to `s` (a world switch: the metavariables made since stay).
     fn go_to_trail(&mut self, s: Saved) {
@@ -3633,12 +3637,18 @@ impl Meta {
         DepthScope { saved, allow_level_assign, id }
     }
 
-    /// Leave the scope: its assignments are undone, its metavariables stay made (`withNewMCtxDepth`).
+    /// Leave the scope: its assignments are undone, its metavariables stay made (`withNewMCtxDepth`), and the let
+    /// variables `whnf` unfolded in it stay noted: `withNewMCtxDepth` restores the metavariable context alone, not
+    /// `zetaDeltaFVarIds`.
     pub fn exit_depth_scope(&mut self, scope: DepthScope) {
         assert_eq!(self.native_mctx_scopes.pop(), Some(scope.id));
         self.depth -= 1;
         self.allow_level_assign = scope.allow_level_assign;
+        let used = self.zeta_notes_since(scope.saved.trail);
         self.go_to_trail(scope.saved);
+        for x in used {
+            self.note_zeta(x);
+        }
     }
 
     pub fn new_depth<T>(&mut self, f: impl FnOnce(&mut Self) -> T) -> T {
@@ -3759,6 +3769,25 @@ mod depth_scope_tests {
         m.restore(saved);
         let outer_used = m.exit_zeta_tracking(outer);
         assert_eq!(outer_used, [1].into_iter().collect());
+    }
+
+    /// A depth scope's exit undoes its assignments but keeps what it noted unfolded (`withNewMCtxDepth`), while a
+    /// checkpoint's restore undoes both.
+    #[test]
+    fn depth_scopes_keep_zeta_notes() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Info::default());
+        let tracking = m.enter_zeta_tracking();
+        let scope = m.enter_depth_scope();
+        m.note_zeta(1);
+        m.exit_depth_scope(scope);
+        assert!(m.zeta_tracked_contains(1));
+        let saved = m.save();
+        let scope = m.enter_depth_scope();
+        m.note_zeta(2);
+        m.exit_depth_scope(scope);
+        m.restore(saved);
+        assert!(!m.zeta_tracked_contains(2));
+        assert_eq!(m.exit_zeta_tracking(tracking), [1].into_iter().collect());
     }
 
     #[test]
