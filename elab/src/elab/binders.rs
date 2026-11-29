@@ -526,7 +526,7 @@ impl<C: Core> Elab<C> {
                 let val = me.elab_ensuring(&val_stx, Some(body_ty)).and_then(|val| me.m.mk_lambda(&body_binders, val));
                 me.m.set_lctx(original);
                 let val = val?;
-                let val = if clean == original { val } else { me.m.fvars_in_context(original, val) };
+                let val = me.m.fvars_in_context(original, val);
                 let ty = me.m.mk_forall(&xs, ty)?;
                 Ok((ty, val, binder_infos))
             });
