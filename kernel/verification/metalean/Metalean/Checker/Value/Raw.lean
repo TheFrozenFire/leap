@@ -182,9 +182,58 @@ def peelPiK : Nat → KExpr → Except Failure (Array KExpr × KExpr)
     pure (#[d] ++ ds, r)
   | _, _ => throw .internal
 
+/-- Permute one minor premise (primary or auxiliary) at `mi` with `k` fields, `nIhs` IHs,
+and field order `mo`, updating both `outerTys[np + nm + mi]` and `minorArgs[mi]`. -/
+def permuteMinorAt (ℓ np nm nmin nidx arity mi k nIhs : Nat) (mo : Array Nat)
+    (canonTys outerTys minorArgs : Array KExpr) :
+    Except Failure (Array KExpr × Array KExpr) := do
+  if isIdentityOrderArr mo k then
+    pure (outerTys, minorArgs)
+  else
+    let some (toMeta, toLean) := orderMapsArr? mo k | throw .internal
+    let binderPos := np + nm + mi
+    let some canonMinorTy := canonTys[binderPos]? | throw .internal
+    -- `canonMinorTy` has `k` canonical field binders followed by `nIhs` IH binders
+    let (mTys, mRet) ← peelPiK (k + nIhs) canonMinorTy
+    let outerMinorFieldTys ← (Array.ofFn fun o : Fin k => o).mapM fun o => do
+      let some m := toMeta[o.val]? | throw .internal
+      let some mt := mTys[m]? | throw .internal
+      let sub ← (Array.ofFn fun j : Fin m => j).mapM fun j => do
+        let some lp := toLean[j.val]? | throw .internal
+        pure (if lp < o.val then KExpr.bvar (o.val - 1 - lp) else KExpr.bvar 0)
+      let outerSub := kBlockVars o.val binderPos
+      pure (mt.instSubst (FLevel.params ℓ) (outerSub ++ sub) 0)
+    let fieldSubAt (extra : Nat) : Except Failure (Array KExpr) :=
+      (Array.ofFn fun j : Fin k => j).mapM fun j => do
+        let some lp := toLean[j.val]? | throw .internal
+        pure (KExpr.bvar (extra + (k - 1 - lp)))
+    let outerIhTys ← (Array.ofFn fun r : Fin nIhs => r).mapM fun r => do
+      let some it := mTys[k + r.val]? | throw .internal
+      let fsub ← fieldSubAt r.val
+      let outerSub := kBlockVars (k + r.val) binderPos
+      let ihSub := kBlockVars 0 r.val
+      pure (it.instSubst (FLevel.params ℓ) (outerSub ++ fsub ++ ihSub) 0)
+    let fsubRet ← fieldSubAt nIhs
+    let outerSubRet := kBlockVars (k + nIhs) binderPos
+    let ihSubRet := kBlockVars 0 nIhs
+    let outerRet := mRet.instSubst (FLevel.params ℓ) (outerSubRet ++ fsubRet ++ ihSubRet) 0
+    let outerTys' := outerTys.set! binderPos (kPiTele outerMinorFieldTys (kPiTele outerIhTys outerRet))
+    let shiftToBody := arity - binderPos
+    let bodyMTys := mTys.mapIdx fun j ty => ty.lift j shiftToBody
+    let minorVar := KExpr.bvar (k + nIhs + 1 + nidx + (nmin - 1 - mi))
+    let leanFieldArgs ← (Array.ofFn fun o : Fin k => o).mapM fun o => do
+      let some m := toMeta[o.val]? | throw .internal
+      pure (KExpr.bvar (nIhs + (k - 1 - m)))
+    let ihArgs := kBlockVars 0 nIhs
+    let wrappedMinor := kLamTele bodyMTys (kApps (kApps minorVar leanFieldArgs) ihArgs)
+    pure (outerTys', minorArgs.set! mi wrappedMinor)
+
 /-- Compute the Lean-order recursor binder telescope `outerTys` and canonical minor arguments
-`minorArgs` for recursor `(pos, sNat)` at levels `(fls, fl)`. -/
-def buildPermRecrOuterTys (kE : KEnv) (kI : KInductive) (ℓ pos : Nat) (sNat : Sum Nat Nat)
+`minorArgs` for recursor `(pos, sNat)` at levels `(fls, fl)`, permuting both primary and
+auxiliary minors whose constructors have non-identity field order. -/
+def buildPermRecrOuterTys (kE : KEnv)
+    (ctorOrders : Std.HashMap (Nat × Nat) (Array (Array Nat)))
+    (kI : KInductive) (ℓ pos : Nat) (sNat : Sum Nat Nat)
     (fls : Array FLevel) (fl : FLevel) (metaOrders : Array (Array (Array Nat))) :
     Except Failure (Array KExpr × Array KExpr) := do
   -- Extract the canonical recursor telescope types from `headTypeKExpr`!
@@ -198,66 +247,44 @@ def buildPermRecrOuterTys (kE : KEnv) (kI : KInductive) (ℓ pos : Nat) (sNat : 
   let nmin := kI.minorCount
   let arity := np + nm + nmin + nidx + 1
   let (canonTys, _) ← peelPiK arity (canonPiTy.instSubst lsEnv #[] 0)
-  -- For each primary minor at index `mi = kI.primaryMinorOffset s₀ + c`:
-  -- permute its field binders in the outer binder type AND wrap the minor argument inside the body.
   let mut outerTys := canonTys
   let mut minorArgs : Array KExpr := Array.ofFn fun i : Fin nmin =>
     KExpr.bvar (1 + nidx + (nmin - 1 - i.val))
+  -- 1. Primary minors
   for s₀ in [:kI.nsorts] do
     let some cs := kI.ctors[s₀]? | throw .internal
     for c in [:cs.size] do
       let some kc := cs[c]? | throw .internal
-      let mo := (metaOrders[s₀]?.bind (·[c]?)).getD (Array.ofFn fun i : Fin (kc.ordinary.size + kc.recursive.size) => i.val)
-      let nf := kc.ordinary.size
-      let nr := kc.recursive.size
-      let k := nf + nr
-      if !isIdentityOrderArr mo k then
-        let some (toMeta, toLean) := orderMapsArr? mo k | throw .internal
-        let mi := kI.primaryMinorOffset s₀ + c
-        let binderPos := np + nm + mi
-        let some canonMinorTy := canonTys[binderPos]? | throw .internal
-        -- `canonMinorTy` has `nf + nr + nr` binders: ord, rec, ih
-        let (mTys, mRet) ← peelPiK (k + nr) canonMinorTy
-        let outerMinorFieldTys ← (Array.ofFn fun o : Fin k => o).mapM fun o => do
-          let some m := toMeta[o.val]? | throw .internal
-          let some mt := mTys[m]? | throw .internal
-          let sub ← (Array.ofFn fun j : Fin m => j).mapM fun j => do
-            let some lp := toLean[j.val]? | throw .internal
-            pure (if lp < o.val then KExpr.bvar (o.val - 1 - lp) else KExpr.bvar 0)
-          let outerSub := kBlockVars o.val binderPos
-          pure (mt.instSubst (FLevel.params ℓ) (outerSub ++ sub) 0)
-        let fieldSubAt (extra : Nat) : Except Failure (Array KExpr) :=
-          (Array.ofFn fun j : Fin k => j).mapM fun j => do
-            let some lp := toLean[j.val]? | throw .internal
-            pure (KExpr.bvar (extra + (k - 1 - lp)))
-        let outerIhTys ← (Array.ofFn fun r : Fin nr => r).mapM fun r => do
-          let some it := mTys[k + r.val]? | throw .internal
-          let fsub ← fieldSubAt r.val
-          let outerSub := kBlockVars (k + r.val) binderPos
-          let ihSub := kBlockVars 0 r.val
-          pure (it.instSubst (FLevel.params ℓ) (outerSub ++ fsub ++ ihSub) 0)
-        let fsubRet ← fieldSubAt nr
-        let outerSubRet := kBlockVars (k + nr) binderPos
-        let ihSubRet := kBlockVars 0 nr
-        let outerRet := mRet.instSubst (FLevel.params ℓ) (outerSubRet ++ fsubRet ++ ihSubRet) 0
-        outerTys := outerTys.set! binderPos (kPiTele outerMinorFieldTys (kPiTele outerIhTys outerRet))
-        let shiftToBody := arity - binderPos
-        let bodyMTys := mTys.mapIdx fun j ty => ty.lift j shiftToBody
-        let minorVar := KExpr.bvar (k + nr + 1 + nidx + (nmin - 1 - mi))
-        let leanFieldArgs ← (Array.ofFn fun o : Fin k => o).mapM fun o => do
-          let some m := toMeta[o.val]? | throw .internal
-          pure (KExpr.bvar (nr + (k - 1 - m)))
-        let ihArgs := kBlockVars 0 nr
-        let wrappedMinor := kLamTele bodyMTys (kApps (kApps minorVar leanFieldArgs) ihArgs)
-        minorArgs := minorArgs.set! mi wrappedMinor
+      let k := kc.ordinary.size + kc.recursive.size
+      let some mo := metaOrders[s₀]?.bind (·[c]?) | throw (.reject .shape)
+      let mi := kI.primaryMinorOffset s₀ + c
+      let (o', m') ← permuteMinorAt ℓ np nm nmin nidx arity mi k kc.recursive.size mo
+        canonTys outerTys minorArgs
+      outerTys := o'
+      minorArgs := m'
+  -- 2. Auxiliary minors (permuting container constructors with non-identity field order!)
+  for a in [:kI.auxSorts.size] do
+    let some kaux := kI.auxSorts[a]? | throw .internal
+    let some sOrdersA := ctorOrders.get? (kaux.containerPos, kaux.sort) | throw (.reject .shape)
+    for c in [:kaux.ctors.size] do
+      let some kac := kaux.ctors[c]? | throw .internal
+      let k := kac.ctorNfields + kac.ctorNrecFields
+      let some moA := sOrdersA[c]? | throw (.reject .shape)
+      let mi := kI.auxMinorOffset a + c
+      let (o', m') ← permuteMinorAt ℓ np nm nmin nidx arity mi k kac.ihFieldPos.size moA
+        canonTys outerTys minorArgs
+      outerTys := o'
+      minorArgs := m'
   pure (outerTys, minorArgs)
 
-/-- Build a closed λ-wrapper for recursor `(pos, sNat)` when any primary constructor has
-a non-identity `metaOrder` (permuting each non-identity minor's field arguments). -/
-def buildPermRecrWrapper (kE : KEnv) (kI : KInductive) (ℓ pos : Nat) (sNat : Sum Nat Nat)
+/-- Build a closed λ-wrapper for recursor `(pos, sNat)` when any primary or auxiliary
+constructor has a non-identity `metaOrder`. -/
+def buildPermRecrWrapper (kE : KEnv)
+    (ctorOrders : Std.HashMap (Nat × Nat) (Array (Array Nat)))
+    (kI : KInductive) (ℓ pos : Nat) (sNat : Sum Nat Nat)
     (fls : Array FLevel) (fl : FLevel) (metaOrders : Array (Array (Array Nat))) :
     Except Failure KExpr := do
-  let (outerTys, minorArgs) ← buildPermRecrOuterTys kE kI ℓ pos sNat fls fl metaOrders
+  let (outerTys, minorArgs) ← buildPermRecrOuterTys kE ctorOrders kI ℓ pos sNat fls fl metaOrders
   let nidx ← match sNat with
     | .inl s₀ => match kI.indices[s₀]? with | some idx => pure idx.size | none => throw .internal
     | .inr a => match kI.auxSorts[a]? with | some ka => pure ka.nindices | none => throw .internal
@@ -348,20 +375,31 @@ where
           if us.length == kI.nlevels then
             pure (.zero, ← translateExportLevels lps us)
           else throw (.reject .arity)
-      let allId := (List.range kI.nsorts).all fun s₀ =>
+      let allPrimId := (List.range kI.nsorts).all fun s₀ =>
         match kI.ctors[s₀]? with
         | some cs => (List.range cs.size).all fun c =>
           match cs[c]? with
           | some kc =>
             let k := kc.ordinary.size + kc.recursive.size
-            let mo := (metaOrders[s₀]?.bind (·[c]?)).getD (Array.ofFn fun i : Fin k => i.val)
-            isIdentityOrderArr mo k
+            match metaOrders[s₀]?.bind (·[c]?) with
+            | some mo => isIdentityOrderArr mo k
+            | none => false
           | none => true
         | none => true
-      if allId then
+      let allAuxId := (List.range kI.auxSorts.size).all fun a =>
+        match kI.auxSorts[a]? with
+        | some kaux =>
+          match st.ctorOrders.get? (kaux.containerPos, kaux.sort) with
+          | some sOrdersA => (List.range kaux.ctors.size).all fun c =>
+            match kaux.ctors[c]?, sOrdersA[c]? with
+            | some kac, some moA => isIdentityOrderArr moA (kac.ctorNfields + kac.ctorNrecFields)
+            | _, _ => false
+          | none => false
+        | none => true
+      if allPrimId && allAuxId then
         pure (applyList (.head (.recr pos sNat fls fl)) args)
       else
-        let wrap ← buildPermRecrWrapper st.kE kI lps.length pos sNat fls fl metaOrders
+        let wrap ← buildPermRecrWrapper st.kE st.ctorOrders kI lps.length pos sNat fls fl metaOrders
         pure (applyList wrap args)
     | some (.quot pos kind) =>
       let fls ← translateExportLevels lps us
@@ -538,10 +576,21 @@ structure AuxKey where
   params : Array KExpr
   deriving BEq
 
-def findOrEnqueueAux (queue : Array AuxKey) (key : AuxKey) : Nat × Array AuxKey :=
+/-- Look up `key` in `queue`, or enqueue ALL mutual sorts `0..kIa.nsorts - 1` of `key.containerPos`
+together as one contiguous group in block order (matching Lean's `inductive.cpp` /
+`kernel/src/inductive.rs:2451-2464`). Returns the auxiliary index of `key`. -/
+def findOrEnqueueAuxGroup (kE : KEnv) (queue : Array AuxKey) (key : AuxKey) :
+    Except Failure (Nat × Array AuxKey) := do
   match queue.findIdx? (· == key) with
-  | some idx => (idx, queue)
-  | none => (queue.size, queue.push key)
+  | some idx => pure (idx, queue)
+  | none =>
+    let some (.inductive kIa) := kE[key.containerPos]? | throw .internal
+    unless key.sort < kIa.nsorts do throw .internal
+    let base := queue.size
+    let mut q := queue
+    for s' in [:kIa.nsorts] do
+      q := q.push { key with sort := s' }
+    pure (base + key.sort, q)
 
 /-- Peel a `KExpr` spine `(head, args)` after `kExprHeadWhnf`. -/
 def kSpineOf : KExpr → KExpr × Array KExpr
@@ -759,7 +808,7 @@ def analyzeRawInductive (st : RawState)
                   let kp0 ← translateExportExpr st lps selfSorts true (some paramOnlyMap) 0 cpe
                   let kp := normalizeSelfInds selfPos nparams nindicesArr kp0
                   cKParams := cKParams.push kp
-                let (auxIdx, q') := findOrEnqueueAux auxQueue
+                let (auxIdx, q') ← findOrEnqueueAuxGroup st.kE auxQueue
                   { containerPos := cPos, sort := cSort, levels := cFls, params := cKParams }
                 auxQueue := q'
                 recs := recs.push { leanPos, binders, target := .inr auxIdx, indices := cIdxExprs }
@@ -777,7 +826,8 @@ def analyzeRawInductive (st : RawState)
         sShapes := sShapes.push { ords, recs, resultIndices := (codArgs.drop nparams).toArray }
       | _ => throw (.reject .shape)
     rawShapes := rawShapes.push sShapes
-  -- BFS process `auxQueue` to build `KAuxSort`s (handles nested-of-nested like `Array`/`List`!)
+  -- BFS process `auxQueue` to build `KAuxSort`s (handles nested-of-nested, mutual containers,
+  -- and interleaved container fields in Lean source order!)
   let mut auxSorts : Array KAuxSort := #[]
   let mut auxCursor := 0
   let mut bfsFuel := 256
@@ -789,82 +839,87 @@ def analyzeRawInductive (st : RawState)
     let some (KEntry.inductive kIa) := st.kE[key.containerPos]? | throw .internal
     let some idxTeleA := kIa.indices[key.sort]? | throw .internal
     let some ctorsA := kIa.ctors[key.sort]? | throw .internal
+    let some sOrdersA := st.ctorOrders.get? (key.containerPos, key.sort) | throw (.reject .shape)
     let mut auxCtors : Array KAuxCtor := #[]
-    for kcA in ctorsA do
+    for (kcA, cA) in ctorsA.zipIdx do
       let nfA := kcA.ordinary.size
       let nrA := kcA.recursive.size
+      let nTot := nfA + nrA
+      let some moA := sOrdersA[cA]? | throw (.reject .shape)
+      let some (toMetaA, _) := orderMapsArr? moA nTot | throw .internal
       let mut ihFieldPos : Array Nat := #[]
       let mut ihTele : Array (Array KExpr) := #[]
       let mut ihTarget : Array (Sum Nat Nat) := #[]
       let mut ihIndices : Array (Array KExpr) := #[]
-      -- 1. Inspect ordinary fields of container constructor `kcA`
-      for f in [:nfA] do
-        let some fd := kcA.ordinary[f]? | throw .internal
-        -- Specialize `fd.type` at `key.levels` and `key.params` lifted by `f` (for `f` prior fields)
-        let psSub := key.params.map (·.lift 0 f)
-        let fdsSub := kBlockVars 0 f
-        let specTy := fd.type.instSubst key.levels (psSub ++ fdsSub) 0
-        let (fTele, ihCod) ← peelKForalls st.kE lps.length st.fuel st.fuel (nparams + f) specTy
-        if !kExprNoOcc selfPos ihCod then
-          -- Must be a positive occurrence: either primary `selfPos` or another container!
-          if fTele.any (fun t => !kExprNoOcc selfPos t) then
-            throw (.reject .positivity)
-          match asIndHeadApp st.kE ihCod with
-          | some (p', s', fls', ps', is') =>
-            if p' == selfPos then
-              -- Primary sort target `.inl s'`!
-              if fls' != FLevel.params lps.length then throw (.reject .positivity)
-              if ps' != kBlockVars (f + fTele.size) nparams then throw (.reject .positivity)
-              if is'.any (fun t => !kExprNoOcc selfPos t) then throw (.reject .positivity)
-              ihFieldPos := ihFieldPos.push f
-              ihTele := ihTele.push fTele
-              ihTarget := ihTarget.push (.inl s')
-              ihIndices := ihIndices.push is'
-            else
-              -- Nested-of-nested container! Lower `ps'` from depth `nparams + f + fTele.size` to `nparams`!
-              let some loweredPs := kExprArrLower (f + fTele.size) 0 ps'
-                | throw (.reject .positivity)
-              if is'.any (fun t => !kExprNoOcc selfPos t) then throw (.reject .positivity)
-              let (a', q') := findOrEnqueueAux auxQueue
-                { containerPos := p', sort := s', levels := fls', params := loweredPs }
-              auxQueue := q'
-              ihFieldPos := ihFieldPos.push f
-              ihTele := ihTele.push fTele
-              ihTarget := ihTarget.push (.inr a')
-              ihIndices := ihIndices.push is'
-          | none => throw (.reject .positivity)
-      -- 2. Inspect recursive fields of container constructor `kcA`
-      for r in [:nrA] do
-        let some krfA := kcA.recursive[r]? | throw .internal
-        let psSub := key.params.map (·.lift 0 nfA)
-        let fdsSub := kBlockVars 0 nfA
-        let mut specTele : Array KExpr := #[]
-        for j in [:krfA.tele.size] do
-          let some tj := krfA.tele[j]? | throw .internal
-          specTele := specTele.push (tj.instSubst key.levels (psSub ++ fdsSub) j)
-        let specIdxs := krfA.indices.map fun ix =>
-          ix.instSubst key.levels (psSub ++ fdsSub) krfA.tele.size
-        let targetKey ← match krfA.target with
-          | .inl s' =>
-            pure { containerPos := key.containerPos, sort := s',
-                   levels := key.levels, params := key.params : AuxKey }
-          | .inr aInner =>
-            match kIa.auxSorts[aInner]? with
-            | some kauxInner =>
-              pure {
-                containerPos := kauxInner.containerPos
-                sort := kauxInner.sort
-                levels := kauxInner.levels.map (FLevel.inst key.levels)
-                params := kauxInner.params.map (·.instSubst key.levels key.params 0)
-                : AuxKey
-              }
-            | none => throw .internal
-        let (a', q') := findOrEnqueueAux auxQueue targetKey
-        auxQueue := q'
-        ihFieldPos := ihFieldPos.push (nfA + r)
-        ihTele := ihTele.push specTele
-        ihTarget := ihTarget.push (.inr a')
-        ihIndices := ihIndices.push specIdxs
+      -- Inspect container constructor fields in Lean source order `o = 0 .. nTot - 1`,
+      -- working in `ctxF = kI.params ++ auxFieldTele` (length `nparams + nTot`).
+      let psSub := key.params.map (·.lift 0 nTot)
+      for o in [:nTot] do
+        let some m := toMetaA[o]? | throw .internal
+        if m < nfA then
+          let some fd := kcA.ordinary[m]? | throw .internal
+          let fdsSub := Array.ofFn fun j : Fin m => KExpr.bvar (nTot - 1 - j.val)
+          let specTy := fd.type.instSubst key.levels (psSub ++ fdsSub) 0
+          let (fTele, ihCod) ← peelKForalls st.kE lps.length st.fuel st.fuel (nparams + nTot) specTy
+          if !kExprNoOcc selfPos ihCod then
+            -- Must be a positive occurrence: either primary `selfPos` or another container!
+            if fTele.any (fun t => !kExprNoOcc selfPos t) then
+              throw (.reject .positivity)
+            match asIndHeadApp st.kE ihCod with
+            | some (p', s', fls', ps', is') =>
+              if p' == selfPos then
+                -- Primary sort target `.inl s'`!
+                if fls' != FLevel.params lps.length then throw (.reject .positivity)
+                if ps' != kBlockVars (nTot + fTele.size) nparams then throw (.reject .positivity)
+                if is'.any (fun t => !kExprNoOcc selfPos t) then throw (.reject .positivity)
+                ihFieldPos := ihFieldPos.push m
+                ihTele := ihTele.push fTele
+                ihTarget := ihTarget.push (.inl s')
+                ihIndices := ihIndices.push is'
+              else
+                -- Nested-of-nested container! Lower `ps'` from depth `nparams + nTot + fTele.size` to `nparams`!
+                let some loweredPs := kExprArrLower (nTot + fTele.size) 0 ps'
+                  | throw (.reject .positivity)
+                if is'.any (fun t => !kExprNoOcc selfPos t) then throw (.reject .positivity)
+                let (a', q') ← findOrEnqueueAuxGroup st.kE auxQueue
+                  { containerPos := p', sort := s', levels := fls', params := loweredPs }
+                auxQueue := q'
+                ihFieldPos := ihFieldPos.push m
+                ihTele := ihTele.push fTele
+                ihTarget := ihTarget.push (.inr a')
+                ihIndices := ihIndices.push is'
+            | none => throw (.reject .positivity)
+        else
+          let r := m - nfA
+          let some krfA := kcA.recursive[r]? | throw .internal
+          let fdsSub := kBlockVars nrA nfA
+          let mut specTele : Array KExpr := #[]
+          for j in [:krfA.tele.size] do
+            let some tj := krfA.tele[j]? | throw .internal
+            specTele := specTele.push (tj.instSubst key.levels (psSub ++ fdsSub) j)
+          let specIdxs := krfA.indices.map fun ix =>
+            ix.instSubst key.levels (psSub ++ fdsSub) krfA.tele.size
+          let targetKey ← match krfA.target with
+            | .inl s' =>
+              pure { containerPos := key.containerPos, sort := s',
+                     levels := key.levels, params := key.params : AuxKey }
+            | .inr aInner =>
+              match kIa.auxSorts[aInner]? with
+              | some kauxInner =>
+                pure {
+                  containerPos := kauxInner.containerPos
+                  sort := kauxInner.sort
+                  levels := kauxInner.levels.map (FLevel.inst key.levels)
+                  params := kauxInner.params.map (·.instSubst key.levels key.params 0)
+                  : AuxKey
+                }
+              | none => throw .internal
+          let (a', q') ← findOrEnqueueAuxGroup st.kE auxQueue targetKey
+          auxQueue := q'
+          ihFieldPos := ihFieldPos.push m
+          ihTele := ihTele.push specTele
+          ihTarget := ihTarget.push (.inr a')
+          ihIndices := ihIndices.push specIdxs
       auxCtors := auxCtors.push {
         ctorNfields := nfA
         ctorNrecFields := nrA
@@ -1221,14 +1276,14 @@ def checkIndCtorsPost (stTypes st' : RawState) (pos nlevels : Nat) :
       throw (.reject .shape)
     checkIndCtorsPost stTypes st' pos nlevels rest
 
-/-- Build the kernel's expected computation-rule RHS for recursor `(pos, sNat)` on constructor `c`:
+/-- Build the kernel's expected computation-rule RHS for recursor `(pos, sNat)` on constructor `c`,
+given precomputed `outerTys` from `buildPermRecrOuterTys`:
 `fun params motives minors fields => krTerm params motives minors targetIndices ctorApp`.
 Evaluates in `st'` by the kernel's own ι-reduction to the canonical/permuted minor application. -/
-def buildExpectedRecRuleRhs (st' : RawState) (pos : Nat) (kI : KInductive)
-    (expectedNl : Nat) (sNat : Sum Nat Nat) (c : Nat)
-    (fls : Array FLevel) (fl : FLevel) (metaOrders : Array (Array (Array Nat)))
+def buildExpectedRecRuleRhsWithOuter (st' : RawState) (kI : KInductive)
+    (outerTys : Array KExpr) (sNat : Sum Nat Nat) (c : Nat)
+    (fls : Array FLevel) (metaOrders : Array (Array (Array Nat)))
     (krTerm : KExpr) (recLps : List Name) (ctorName : Name) : Except Failure KExpr := do
-  let (outerTys, _) ← buildPermRecrOuterTys st'.kE kI expectedNl pos sNat fls fl metaOrders
   let np := kI.params.size
   let nm := kI.motiveCount
   let nmin := kI.minorCount
@@ -1281,30 +1336,44 @@ def buildExpectedRecRuleRhs (st' : RawState) (pos : Nat) (kI : KInductive)
   let psVars := kBlockVars (nm + nmin + k) np
   let msVars := kBlockVars (nmin + k) nm
   let minVars := kBlockVars k nmin
-  let recApp := kApps krTerm (psVars ++ msVars ++ minVars ++ targetIndices ++ #[ctorApp])
+  let recApp := match krTerm with
+    | .head (.recr p s ls l) =>
+      .recr p s ls l psVars msVars minVars targetIndices ctorApp
+    | _ =>
+      kApps krTerm (psVars ++ msVars ++ minVars ++ targetIndices ++ #[ctorApp])
   pure (kLamTele (prefixTys ++ fieldTys) recApp)
+
+/-- Build the kernel's expected computation-rule RHS for recursor `(pos, sNat)` on constructor `c`. -/
+def buildExpectedRecRuleRhs (st' : RawState) (pos : Nat) (kI : KInductive)
+    (expectedNl : Nat) (sNat : Sum Nat Nat) (c : Nat)
+    (fls : Array FLevel) (fl : FLevel) (metaOrders : Array (Array (Array Nat)))
+    (krTerm : KExpr) (recLps : List Name) (ctorName : Name) : Except Failure KExpr := do
+  let (outerTys, _) ← buildPermRecrOuterTys st'.kE st'.ctorOrders kI expectedNl pos sNat fls fl metaOrders
+  buildExpectedRecRuleRhsWithOuter st' kI outerTys sNat c fls metaOrders krTerm recLps ctorName
 
 /-- Certify every computation rule of an exported recursor against the kernel's generated rule:
 exact constructor name, exact field count, well-typed translated RHS in `st'`, and definitional
-equality with the kernel's ι-reduction RHS via `checkKTermEq`. -/
-def checkIndRecRulesPost (st' : RawState) (pos : Nat) (kI : KInductive)
-    (expectedNl : Nat) (sNat : Sum Nat Nat)
-    (fls : Array FLevel) (fl : FLevel) (metaOrders : Array (Array (Array Nat)))
+equality with the kernel's ι-reduction RHS via `checkKTermEqStore`, sharing one `Store` across
+all rules of the recursor so prefix binder inference/conversion is cached across constructors. -/
+def checkIndRecRulesPost (st' : RawState) (kI : KInductive)
+    (expectedNl : Nat) (outerTys : Array KExpr) (sNat : Sum Nat Nat)
+    (fls : Array FLevel) (metaOrders : Array (Array (Array Nat)))
     (krTerm : KExpr) (recLps : List Name) (expectedCtors : Array (Name × Nat)) :
-    Nat → List Export.RecursorRule → Except Failure Unit
-  | c, List.nil =>
+    Nat → Store → List Export.RecursorRule → Except Failure Unit
+  | c, _, List.nil =>
     if c == expectedCtors.size then pure () else throw (.reject .shape)
-  | c, rule :: rest => do
+  | c, stStore, rule :: rest => do
     let some (expCtor, expNfields) := expectedCtors[c]? | throw (.reject .shape)
     unless rule.ctor == expCtor do throw (.reject .shape)
     unless rule.nfields == expNfields do throw (.reject .arity)
     let krhs ← translateExportExpr st' recLps List.nil false none 0 rule.rhs
-    let expectedRhs ← buildExpectedRecRuleRhs st' pos kI expectedNl sNat c fls fl metaOrders
+    let expectedRhs ← buildExpectedRecRuleRhsWithOuter st' kI outerTys sNat c fls metaOrders
       krTerm recLps expCtor
-    unless checkKTermEq st'.fuel st'.kE st'.ka expectedNl krhs expectedRhs do
+    let (eqOk, stStore') := checkKTermEqStore st'.fuel st'.kE st'.ka expectedNl krhs expectedRhs stStore
+    unless eqOk do
       throw (.reject .shape)
-    checkIndRecRulesPost st' pos kI expectedNl sNat fls fl metaOrders krTerm recLps
-      expectedCtors (c + 1) rest
+    checkIndRecRulesPost st' kI expectedNl outerTys sNat fls metaOrders krTerm recLps
+      expectedCtors (c + 1) stStore' rest
 
 /-- Expected `(numIndices, #[(ctorName, nfields), ...])` for recursor sort `sNat` of block `kI`. -/
 def expectedRecSpec (st' : RawState) (kI : KInductive) (types : List Export.InductiveType) :
@@ -1360,8 +1429,9 @@ def checkIndRecsPost (stTypesCtors st' : RawState) (pos : Nat) (kI : KInductive)
           (.param 0, Array.ofFn fun i : Fin kI.nlevels => FLevel.param (i.val + 1))
         else
           (.zero, FLevel.params kI.nlevels)
-      checkIndRecRulesPost st' pos kI expectedNl sNat fls fl metaOrders krTerm
-        recDecl.levelParams expectedCtors 0 recDecl.rules
+      let (outerTys, _) ← buildPermRecrOuterTys st'.kE st'.ctorOrders kI expectedNl pos sNat fls fl metaOrders
+      checkIndRecRulesPost st' kI expectedNl outerTys sNat fls metaOrders krTerm
+        recDecl.levelParams expectedCtors 0 Store.empty recDecl.rules
     | _ => throw (.reject .shape)
     checkIndRecsPost stTypesCtors st' pos kI types rest
 
