@@ -1499,6 +1499,13 @@ fn check_project(files: &[(&str, &str)]) -> Project {
     project
 }
 
+/// The equation lemma of an alternative an earlier one overlaps keeps `simpH`'s local-context order of the overlap
+/// hypothesis: the equation `injection` splits off the first discriminant comes after the second discriminant's.
+#[test]
+fn overlap_hypotheses_in_context_order() {
+    check_project(&[("CompPoly", include_str!("fixtures/overlap_hypotheses_order.lean"))]);
+}
+
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {
@@ -2088,6 +2095,12 @@ fn eval_let_rec() {
 #[test]
 fn let_rec_parameter_info() {
     check_project(&[("CompPoly", include_str!("fixtures/let_rec_parameter_info.lean"))]);
+}
+
+/// A delayed let value records the uses of its binders when it is elaborated after the body.
+#[test]
+fn let_delayed_binder_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/let_delayed_binder_info.lean"))]);
 }
 
 /// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only

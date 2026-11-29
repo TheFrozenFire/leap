@@ -3,7 +3,7 @@
 OUT/verdict.txt, exit status 0 when the gate passes. The gate passes only when nothing in its scope fails: every module
 of Lean core (OUT/core: Init and Std, then Lean and Lake) built, compatible with stock and IR-compatible; every module
 of each Mathlib shard and project (OUT/NAME/build, OUT/NAME/comparison: the cold `leap build`'s status and the
-comparison's with stock) built and compatible; every test of the Lean test suite stock passes (OUT/tests) passing. A
+comparison's with stock) built, compatible and with stock's messages; every test of the Lean test suite stock passes (OUT/tests) passing. A
 shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
 deviations: bench/lean-tests/deviations.tsv for the Lean tests and bench/file-build/ir-deviations.tsv for Lean core's IR."""
 import json, sys
@@ -45,7 +45,8 @@ def core(out, failures):
 
 def cold(out, name, failures):
     """A cold `leap build` shard (Mathlib's or a project's): its build's audit (OUT/NAME/build/summary.json, its counts
-    and coverage) and its comparison with stock (OUT/NAME/comparison/status.jsonl)."""
+    and coverage) and its comparison with stock (OUT/NAME/comparison/status.jsonl, and messages.jsonl: each module's
+    errors, warnings and infos)."""
     d = out / name
     summary = json.loads((d / 'build/summary.json').read_text()) if (d / 'build/summary.json').is_file() else None
     if summary is None:
@@ -65,6 +66,13 @@ def cold(out, name, failures):
     for r in compared:
         if r.get('compatible') is not True:
             failures.append((name, r['module'], 'incompatible: ' + first_line(r.get('firstDifference'))))
+    messages = rows(d / 'comparison/messages.jsonl')
+    if messages is None:
+        failures.append((name, '', 'no comparison of messages with stock'))
+        return
+    for r in messages:
+        if r.get('messagesCompatible') is not True:
+            failures.append((name, r['module'], 'messages differ: ' + first_line(str(r.get('firstMessageDifference')))))
 
 
 def tests(out, failures):
@@ -88,12 +96,12 @@ def tests(out, failures):
 def main():
     out = Path(sys.argv[1])
     failures = []
-    # The shards the run started (gate.sh's or nightly.sh's OUT/shards.txt: name, exit status, seconds), each judged
+    # The shards the run started (gate.sh's or nightly.sh's OUT/shards.txt: name, exit status, seconds, cold or warm), each judged
     # whatever it left: one that ended with no results, or not at all, fails.
     shards = [line.split() for line in (out / 'shards.txt').read_text().splitlines()] if (out / 'shards.txt').is_file() else []
     if not shards:
         failures.append(('gate', '', 'no shard ended (shards.txt)'))
-    for name, status, _ in shards:
+    for name, status, *_ in shards:
         if status != '0':
             failures.append((name, '', f'the shard exited {status} (see {name}.log)'))
         if name.startswith('mathlib'):

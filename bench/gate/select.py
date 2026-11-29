@@ -1,24 +1,40 @@
 #!/usr/bin/env python3
 """select.py: the CI's contents, chosen from the failure history: its Mathlib shards (bench/gate/mathlib-K.txt, the
-modules each builds with their import closures), its Lean core slice (core-roots.txt, Init and Std's; lean-roots.txt,
+modules each builds with their import closures, and bench/gate/workspace-K.txt, the project workspace it builds in, whose
+representatives it adds), its Lean core slice (core-roots.txt, Init and Std's; lean-roots.txt,
 Lean and Lake's, over them) and its Lean tests (tests.txt), and bench/gate/causes.json: per part, each historical
 failure cause, what represents it, and the coverage the CI records.
 
 A cause is a failure signature: a module's own failure (it failed, or built incompatible with stock on its own
 imports) in any run on record (the closure check and its bisections, the dependency lane's parts, the cold Mathlib
-parity runs), as its first line reads with names and numbers left out. Each shard, up to BUDGET G instructions of its
-modules' builds (the newest all-of-Mathlib part's counts), takes the cause whose cheapest module adds the least to its
-closure, until none fits; a cause one of its modules covers already costs nothing. Rerun it when the history grows (a
-failure the nightly found and the CI missed)."""
+parity runs), as its first line reads with names and numbers left out. Each shard, up to BUDGETS[K] G instructions of
+its modules' builds (the newest all-of-Mathlib part's counts), takes the causes the earlier shards left, the cheapest
+addition first, and then its projects' (pick: the better of two greedy choices); a cause one of its modules covers already costs nothing. Rerun it when the history grows
+(a failure the nightly found and the CI missed)."""
 import glob, json, re, sys
 from pathlib import Path
 
 S = Path.home() / 'code/leap-scratch'
 HERE = Path(__file__).resolve().parent
-SHARDS, BUDGET = 3, 8000
 # The core and test parts share a gate VM's ~15 minutes: the core slice at Init and Std's ~2.8 G/s, the tests at the suite's ~2.9 G/s
 # per shard (of two).
 CORE_BUDGET, TESTS_BUDGET = 1800, 2400
+# Each Mathlib shard builds in one project's workspace (they pin the same Mathlib): up to BUDGETS[K] G of Mathlib's
+# causes' representatives, then its projects' (their failure causes in validation's file builds, chosen together) up to
+# PROJECT_BUDGETS[K] G more, and for Clean the Lean package worker's subset (no history yet). CompStark's causes mostly
+# need a ~10,800 G closure (CompPoly, ArkLib and their Mathlib), so shard 2 spends its time on the projects, the other
+# two on Mathlib, at the rates the CI measured (shard 1 ~18 G/s, 2 ~9.5, 3 ~12). A workspace's modules are those its stock export lists
+# (verif-elab/REFERENCE-env, the comparison's reference); CompPoly's are its copy in CompStark's packages.
+WORKSPACES = {1: ('aeneas-lib/backends/lean', 'aeneas', ['aeneas']), 2: ('projects/CompStark', 'compstark', ['compstark', 'comppoly']),
+              3: ('projects/Clean', 'clean', ['clean'])}
+CHECKOUTS = {'comppoly': S / 'projects/CompStark/.lake/packages/CompPoly', 'compstark': S / 'projects/CompStark',
+             'aeneas': S / 'aeneas-lib/backends/lean', 'clean': S / 'projects/Clean'}
+CLEAN_ROOTS = ['Clean.Utils.FieldDomainParams', 'Clean.Halo2.Compiler.CompiledCopies', 'Clean.Utils.Tactics.ComputableWitnesses',
+               'Clean.Halo2.Tactics.CircuitProofStart', 'Clean.Gadgets.BLAKE3.FinalStateUpdate', 'Clean.Halo2.Keygen.Pdqsort',
+               'Clean.Utils.Vector']
+SHARDS = 3
+BUDGETS = {1: 12000, 2: 0, 3: 9000}
+PROJECT_BUDGETS = {1: 3000, 2: 11500, 3: 0}
 
 
 def mathlib_graph():
@@ -99,7 +115,14 @@ def core_graph():
 
 
 def pick(causes, cost, closure, budget):
-    """Causes covered within BUDGET: the cheapest addition first, a cause one of its members covers already free."""
+    """Causes covered within BUDGET G: the better of two greedy choices. The cheapest addition first suits causes with
+    cheap modules of their own (most of Mathlib's); the most causes per G first suits causes behind one large shared
+    closure (CompStark's, behind CompPoly and ArkLib), which no cheap step leads into."""
+    return max(cheapest(causes, cost, closure, budget), densest(causes, cost, closure, budget), key=lambda r: len(r[1]))
+
+
+def cheapest(causes, cost, closure, budget):
+    """The cheapest addition first, a cause one of its members covers already free, until none fits."""
     left, chosen, built, total, roots = set(causes), {}, set(), 0.0, []
     while True:
         best = None
@@ -118,6 +141,47 @@ def pick(causes, cost, closure, budget):
             if causes[c2] & built:
                 chosen[c2] = min(causes[c2] & built)
                 left.discard(c2)
+
+
+def densest(causes, cost, closure, budget):
+    """The module that covers the most causes not yet covered per G it adds first (lazily: a module's ratio only falls
+    as others are built), until none fits."""
+    import heapq
+    of = {}
+    for c, ms in causes.items():
+        for m in ms:
+            of.setdefault(m, set()).add(c)
+    left, chosen, built, total, roots = set(causes), {}, set(), 0.0, []
+
+    def gain(m):
+        new = closure(m) - built
+        add = sum(cost.get(x, 0) for x in new)
+        covers = {c for x in new for c in of.get(x, ()) if c in left}
+        return add, covers
+
+    def key(add, covers):
+        return -len(covers) / max(add, 1e-3)
+    heap = []
+    for m in of:
+        add, covers = gain(m)
+        heap.append((key(add, covers), m))
+    heapq.heapify(heap)
+    while heap:
+        _, m = heapq.heappop(heap)
+        add, covers = gain(m)
+        if not covers or total + add > budget:
+            continue
+        k = key(add, covers)
+        if heap and k > heap[0][0]:
+            heapq.heappush(heap, (k, m))
+            continue
+        built |= closure(m)
+        total += add
+        roots.append(m)
+        for c in covers:
+            chosen[c] = min(causes[c] & built)
+            left.discard(c)
+    return roots, chosen, left, built, total
 
 
 def core_part():
@@ -191,6 +255,37 @@ def tests_part():
     return {'causes': len(causes), 'covered': len(chosen), 'chosen': dict(sorted(chosen.items())), 'missed': sorted(left)}
 
 
+def env_graph(reference):
+    """A workspace's modules and imports as its stock export lists them (verif-elab/REFERENCE-env/modules)."""
+    d = S / 'verif-elab' / f'{reference}-env/modules'
+    names = (d / 'modules.txt').read_text().split()
+    graph = {}
+    for m, line in zip(names, (d / 'imports.txt').read_text().splitlines()):
+        graph[m] = [names[int(re.match(r'\d+', t).group())] for t in line.split()]
+    return graph
+
+
+def own(project, module):
+    return (CHECKOUTS[project] / (module.replace('.', '/') + '.lean')).is_file()
+
+
+def project_causes(project, graph):
+    """A project's own modules' failure causes in validation's file builds (validate/RUN/files/P/status.jsonl), and
+    each module's instructions in the newest of them."""
+    files = sorted(glob.glob(f'{S}/validate/*/files/{project}/status.jsonl'), key=lambda p: Path(p).stat().st_mtime)
+    causes, cost = {}, {}
+    for f in files:
+        for r in rows(f):
+            m = r.get('module') or ''
+            if m in graph and own(project, m) and (r.get('status') == 'failed' or (r.get('status') == 'built' and r.get('compatible') is False
+                                                                     and not r.get('onStandIns'))):
+                causes.setdefault(signature(r), set()).add(m)
+    for r in rows(files[-1]) if files else []:
+        i = r.get('instructions') or {}
+        cost[r['module']] = sum(v for k, v in i.items() if k in ('load', 'parse', 'elaborate', 'compile', 'check', 'write')) / 1e9 if isinstance(i, dict) else 0
+    return causes, cost
+
+
 def main():
     names, index, imports = mathlib_graph()
     work = costs()
@@ -210,31 +305,52 @@ def main():
 
     left, chosen, shards = set(causes), {}, []
     for k in range(SHARDS):
-        built, roots, total = set(), [], 0.0
-        while True:
-            best = None
-            for c in left:
-                for m in causes[c]:
-                    add = sum(work.get(x, 0) for x in closure(m) - built)
-                    if total + add <= BUDGET and (best is None or (add, m) < best[:2]):
-                        best = (add, m, c)
-            if best is None:
-                break
-            add, m, c = best
-            built |= closure(m)
-            total += add
-            roots.append(m)
-            for c2 in list(left):
-                covering = causes[c2] & built
-                if covering:
-                    chosen[c2] = {'module': min(covering), 'shard': k + 1}
-                    left.discard(c2)
-        shards.append(roots)
-        (HERE / f'mathlib-{k + 1}.txt').write_text(''.join(m + '\n' for m in sorted(roots)))
-        print(f'shard {k + 1}: {len(roots)} roots, {len(built)} modules, {total:.0f} G', file=sys.stderr)
+        # Cheapest first: over the shards in turn it covers more of Mathlib's causes than either choice per shard.
+        roots, picked, _, built, total = cheapest({c: causes[c] for c in left}, work, closure, BUDGETS[k + 1])
+        for c, m in picked.items():
+            chosen[c] = {'module': m, 'shard': k + 1}
+            left.discard(c)
+        shards.append((roots, built))
+        print(f'shard {k + 1}: {len(roots)} Mathlib roots, {len(built)} modules, {total:.0f} G', file=sys.stderr)
     mathlib = {'causes': len(causes), 'covered': len(chosen), 'chosen': dict(sorted(chosen.items())), 'missed': sorted(left)}
     print(f'mathlib: {len(chosen)}/{len(causes)} causes covered', file=sys.stderr)
-    parts = {'mathlib': mathlib, 'core': core_part(), 'tests': tests_part()}
+    parts = {'mathlib': mathlib}
+    for k, (roots, built) in enumerate(shards, 1):
+        workspace, reference, projects = WORKSPACES[k]
+        graph = env_graph(reference)
+        extra = list(CLEAN_ROOTS) if 'clean' in projects else []
+        assert set(extra) <= set(graph), set(extra) - set(graph)
+        pmemo, pcauses, pcost = {}, {}, dict(work)
+
+        def pclosure(m):
+            if m not in pmemo:
+                seen, stack = set(), [m]
+                while stack:
+                    x = stack.pop()
+                    if x not in seen and x in graph:
+                        seen.add(x)
+                        stack.extend(graph[x])
+                pmemo[m] = frozenset(seen)
+            return pmemo[m]
+        for project in projects:
+            if project != 'clean':
+                causes_, cost_ = project_causes(project, graph)
+                pcauses.update({(project, c): ms for c, ms in causes_.items()})
+                pcost.update(cost_)
+        proots, pchosen, pleft, pbuilt, ptotal = pick(pcauses, pcost, lambda m: pclosure(m) - built, PROJECT_BUDGETS[k])
+        extra += proots
+        for project in projects:
+            if project != 'clean':
+                mine = {c: m for (q, c), m in pchosen.items() if q == project}
+                causes_ = [c for q, c in pcauses if q == project]
+                parts[project] = {'causes': len(causes_), 'covered': len(mine), 'chosen': dict(sorted(mine.items())),
+                                  'missed': sorted(c for q, c in pleft if q == project)}
+                print(f'{project} (shard {k}): {len(mine)}/{len(causes_)} causes', file=sys.stderr)
+        print(f'shard {k} projects: {len(proots)} roots, {ptotal:.0f} G', file=sys.stderr)
+        (HERE / f'mathlib-{k}.txt').write_text(''.join(m + '\n' for m in sorted(roots) + sorted(set(extra))))
+        (HERE / f'workspace-{k}.txt').write_text(workspace + '\n')
+    parts['core'] = core_part()
+    parts['tests'] = tests_part()
     (HERE / 'causes.json').write_text(json.dumps({**parts, 'covered': sum(p['covered'] for p in parts.values()),
                                                   'causes': sum(p['causes'] for p in parts.values())}, indent=1) + '\n')
 
