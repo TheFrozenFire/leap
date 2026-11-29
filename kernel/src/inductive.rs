@@ -221,11 +221,15 @@ fn ind_app(
 }
 /// Check that field type `e` mentions the block's types only strictly
 /// positively, and none of the `earlier` recursive fields. A recursive field
-/// gives the block application its reduced Π telescope ends in, and the
-/// locals of that telescope after the locals `xs` already opened.
+/// gives the block application its Π telescope ends in, and the locals of that
+/// telescope after the locals `xs` already opened. A field that is not clean
+/// has its head exposed by source β, ζ and δ steps alone (`expose_head`) and is
+/// tested again before every step, so no reduct read back from evaluation
+/// decides positivity. A head that only an earlier recursor, a projection or a
+/// quotient eliminator would expose is declined as unsupported.
 fn positive(
     ck: &mut Checker<'_>,
-    e: Expr,
+    mut e: Expr,
     inds: &[Ind],
     params: &[Expr],
     levels: &[Level],
@@ -234,38 +238,86 @@ fn positive(
     argument: (Name, usize),
 ) -> Result<Option<(Expr, Vec<Expr>)>> {
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
-    if !has_occ(&ck.en.t, ck.en.env, e, &names) && independent(&ck.en.t, e, earlier).is_ok() {
-        return Ok(None);
-    }
-    let w = ck.reduce(e)?;
-    if !has_occ(&ck.en.t, ck.en.env, w, &names) {
-        independent(&ck.en.t, w, earlier)?;
-        if w != e {
-            ck.certify(e, w)?;
+    loop {
+        let occurs = has_occ(&ck.en.t, ck.en.env, e, &names);
+        if !occurs && independent(&ck.en.t, e, earlier).is_ok() {
+            return Ok(None);
         }
-        return Ok(None);
-    }
-    // A reduct mentioning the block is read by positivity, so it is certified.
-    ck.certify(e, w)?;
-    let e = w;
-    if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
-        if has_occ(&ck.en.t, ck.en.env, a, &names) {
-            return Err(format!("arg #{} of '{}' has a non positive occurrence of the datatypes being declared",
-                argument.1 + 1, ck.en.env.names[argument.0 as usize]).into());
+        if let Some(contractum) = expose_head(ck, e) {
+            crate::limits::beat()?;
+            e = contractum;
+            continue;
         }
-        independent(&ck.en.t, a, earlier)?;
-        let a = unannotated(ck, a);
-        let x = ck.checked_local(a, Some(e))?;
-        xs.push(x);
-        let b = ck.en.t.subst(b, x);
-        return positive(ck, b, inds, params, levels, earlier, xs, argument);
+        if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
+            if has_occ(&ck.en.t, ck.en.env, a, &names) {
+                return Err(format!("arg #{} of '{}' has a non positive occurrence of the datatypes being declared",
+                    argument.1 + 1, ck.en.env.names[argument.0 as usize]).into());
+            }
+            independent(&ck.en.t, a, earlier)?;
+            let a = unannotated(ck, a);
+            let x = ck.checked_local(a, Some(e))?;
+            xs.push(x);
+            e = ck.en.t.subst(b, x);
+            continue;
+        }
+        if ind_app(ck, e, inds, params, levels).is_some() {
+            independent(&ck.en.t, e, earlier)?;
+            return Ok(Some((e, xs)));
+        }
+        if computed_head(ck, e) {
+            return Err(Error::Unsupported(format!(
+                "arg #{} of '{}' needs a recursor, projection or quotient step to expose its head",
+                argument.1 + 1, ck.en.env.names[argument.0 as usize]).as_str().into()));
+        }
+        if !occurs {
+            independent(&ck.en.t, e, earlier)?;
+        }
+        return Err(format!("arg #{} of '{}' contains a non valid occurrence of the datatypes being declared",
+            argument.1 + 1, ck.en.env.names[argument.0 as usize]).into());
     }
-    if ind_app(ck, e, inds, params, levels).is_some() {
-        independent(&ck.en.t, e, earlier)?;
-        Ok(Some((e, xs)))
-    } else {
-        Err(format!("arg #{} of '{}' contains a non valid occurrence of the datatypes being declared",
-            argument.1 + 1, ck.en.env.names[argument.0 as usize]).into())
+}
+/// One source contraction at the head of `e`, its trailing arguments
+/// reapplied: β of a head λ with its first argument, ζ of a head `let` with
+/// its value, or δ of a head constant naming a safe definition with a body, at
+/// the supplied levels. Nothing under a binder or inside an argument is
+/// contracted. `None` for any other head.
+fn expose_head(ck: &mut Checker<'_>, e: Expr) -> Option<Expr> {
+    let t = &mut ck.en.t;
+    let (f, args) = t.spine(e);
+    let (head, rest) = match t.nodes[f as usize].clone() {
+        Node::Lam(_, body) => {
+            let (&arg, rest) = args.split_first()?;
+            (t.subst(body, arg), rest)
+        }
+        Node::Let(_, value, body) => (t.subst(body, value), &args[..]),
+        Node::Const(n, us) => {
+            let d = ck.en.env.decls.get(&n)?;
+            let Kind::Definition { value, .. } = d.kind else {
+                return None;
+            };
+            if d.unsafe_ || d.partial || d.params.len() != us.len() {
+                return None;
+            }
+            let us = us.to_vec();
+            (t.instantiate_levels(value, &d.params, &us), &args[..])
+        }
+        _ => return None,
+    };
+    Some(t.apps(head, rest))
+}
+/// Whether the head of `e` is an earlier recursor, a projection or a quotient
+/// eliminator, which a field's head exposure does not compute.
+fn computed_head(ck: &Checker<'_>, e: Expr) -> bool {
+    let t = &ck.en.t;
+    let (f, _) = t.spine(e);
+    match &t.nodes[f as usize] {
+        Node::Proj(..) => true,
+        Node::Const(n, _) => ck.en.env.decls.get(n).is_some_and(|d| match &d.kind {
+            Kind::Recursor { .. } => true,
+            Kind::Quot(k) => matches!(k.as_str(), "lift" | "ind"),
+            _ => false,
+        }),
+        _ => false,
     }
 }
 /// Classify an unsafe constructor field by the result of its reduced telescope.
@@ -3483,7 +3535,7 @@ mod tests {
     }
 
     #[test]
-    fn nonrecursive_fields_reduce_only_when_needed_and_certify_changed_reducts() {
+    fn nonrecursive_fields_expose_their_head_by_source_steps_alone() {
         let mut input = Input::new(NonZeroUsize::MIN);
         let inds = [positivity_inductive(&mut input)];
         let one = input.t.succ(0);
@@ -3505,12 +3557,169 @@ mod tests {
         assert_eq!(ck.reductions, 0);
         assert_eq!(ck.certifications, 0);
 
-        // The only occurrence of N is the argument of `(fun _ : Type => Prop) N`.
+        // The only occurrence of N is the argument of `(fun _ : Type => Prop) N`, which head β erases.
         ck.infer_sort(erased, true).unwrap();
         let ordinary = positive(&mut ck, erased, &inds, &[], &[], &[], Vec::new(), (0, 0));
         assert!(ordinary.unwrap().is_none());
-        assert_eq!(ck.reductions, 1);
-        assert_eq!(ck.certifications, 1);
+        assert_eq!(ck.reductions, 0);
+        assert_eq!(ck.certifications, 0);
+    }
+
+    /// Declarations for the field exposure tests: the axiom `A : Type` and definitions by name.
+    struct Exposure {
+        input: Input,
+        type_: Expr,
+        a: Expr,
+    }
+    impl Exposure {
+        fn new() -> Self {
+            let mut input = Input::new(NonZeroUsize::MIN);
+            let one = input.t.succ(0);
+            let type_ = input.t.node(Node::Sort(one));
+            let name = input.env.name("A");
+            input.declare(Declaration::Axiom { signature: Signature { name, params: vec![], ty: type_ }, unsafe_: false }).unwrap();
+            let a = input.t.constant(name, &[]);
+            Self { input, type_, a }
+        }
+        fn def(&mut self, name: &str, params: &[Name], ty: Expr, value: Expr) -> Name {
+            let name = self.input.env.name(name);
+            let signature = Signature { name, params: params.to_vec(), ty };
+            self.input.declare(Declaration::Definition { signature, value, hints: Hints::Regular(1), safety: Safety::Safe }).unwrap();
+            self.input.flush().unwrap();
+            name
+        }
+        /// `Type → Type`.
+        fn family(&mut self) -> Expr {
+            self.input.t.node(Node::Pi(self.type_, self.type_))
+        }
+        /// `T : Type` with `T.mk : fields T → T`; the number of its recursive fields, the induction hypotheses of
+        /// `T.rec`'s minor premise.
+        fn block(&mut self, name: &str, fields: impl FnOnce(&mut Input, Expr) -> Vec<Expr>) -> Result<usize> {
+            let n = self.input.env.name(name);
+            let mk = self.input.env.str_name(n, "mk");
+            let t = self.input.t.constant(n, &[]);
+            let fields = fields(&mut self.input, t);
+            let ty = fields.iter().rev().fold(t, |b, &f| self.input.t.node(Node::Pi(f, b)));
+            let block = InductiveBlock {
+                params: 0,
+                types: vec![Inductive {
+                    signature: Signature { name: n, params: vec![], ty: self.type_ },
+                    indices: 0,
+                    constructors: vec![Constructor { signature: Signature { name: mk, params: vec![], ty }, fields: fields.len() as u32, unsafe_: false }],
+                    unsafe_: false,
+                }],
+            };
+            self.input.declare(Declaration::Inductive(block)).and_then(|()| self.input.flush())?;
+            let rec = self.input.env.str_name(n, "rec");
+            let Node::Pi(_, minors) = self.input.t.nodes[self.input.env.get(rec).unwrap().ty as usize] else { unreachable!() };
+            let Node::Pi(mut minor, _) = self.input.t.nodes[minors as usize] else { unreachable!() };
+            let mut binders = 0;
+            while let Node::Pi(_, b) = self.input.t.nodes[minor as usize] {
+                binders += 1;
+                minor = b;
+            }
+            Ok(binders - fields.len())
+        }
+    }
+
+    #[test]
+    fn fields_are_classified_after_source_beta_zeta_and_delta() {
+        let mut w = Exposure::new();
+        // `Ignore _ := A` and `Id X := X`: `Ignore (T p)` is ordinary and `Id T` recursive, by δβ.
+        let family = w.family();
+        let ignore_value = w.input.t.node(Node::Lam(w.type_, w.a));
+        let ignore = w.def("Ignore", &[], family, ignore_value);
+        let x = w.input.t.node(Node::Bound(0));
+        let id_value = w.input.t.node(Node::Lam(w.type_, x));
+        let id = w.def("Id", &[], family, id_value);
+        let ignored = w.block("I", |input, t| {
+            let ignore = input.t.constant(ignore, &[]);
+            vec![input.t.app(ignore, t)]
+        });
+        assert_eq!(ignored.unwrap(), 0);
+        let identity = w.block("J", |input, t| {
+            let id = input.t.constant(id, &[]);
+            vec![input.t.app(id, t)]
+        });
+        assert_eq!(identity.unwrap(), 1);
+        // A head λ, as specialization leaves in the copied `Std.DTreeMap.Internal.Impl.inner` fields.
+        let (type_, a) = (w.type_, w.a);
+        let beta = w.block("K", |input, t| {
+            let x = input.t.node(Node::Bound(0));
+            let lam = input.t.node(Node::Lam(type_, x));
+            vec![input.t.app(lam, t), a]
+        });
+        assert_eq!(beta.unwrap(), 1);
+        // `outParam.{u} α := α`, a gadget unfolded by δ and one β.
+        let u = w.input.env.name("u");
+        let sort_u = { let p = w.input.t.param_levels(&[u])[0]; w.input.t.node(Node::Sort(p)) };
+        let gadget_ty = w.input.t.node(Node::Pi(sort_u, sort_u));
+        let x = w.input.t.node(Node::Bound(0));
+        let gadget_value = w.input.t.node(Node::Lam(sort_u, x));
+        let out = w.def("outParam", &[u], gadget_ty, gadget_value);
+        let annotated = w.block("L", |input, t| {
+            let one = input.t.succ(0);
+            let out = input.t.constant(out, &[one]);
+            vec![input.t.app(out, t)]
+        });
+        assert_eq!(annotated.unwrap(), 1);
+    }
+
+    #[test]
+    fn an_occurrence_a_head_contraction_leaves_in_a_domain_is_rejected() {
+        // `Wrap X := (let _ : Type := X; A) → X`: the `let` in the exposed domain is not contracted.
+        let mut w = Exposure::new();
+        let family = w.family();
+        let (type_, a) = (w.type_, w.a);
+        let x = w.input.t.node(Node::Bound(0));
+        let domain = w.input.t.node(Node::Let(type_, x, a));
+        let x = w.input.t.node(Node::Bound(1));
+        let body = w.input.t.node(Node::Pi(domain, x));
+        let value = w.input.t.node(Node::Lam(type_, body));
+        let wrap = w.def("Wrap", &[], family, value);
+        let error = w.block("T", |input, t| {
+            let wrap = input.t.constant(wrap, &[]);
+            vec![input.t.app(wrap, t)]
+        }).unwrap_err();
+        assert!(matches!(error, Error::Invalid(_)), "{error}");
+        assert!(error.to_string().contains("non positive occurrence"), "{error}");
+    }
+
+    #[test]
+    fn a_field_whose_head_a_recursor_would_expose_is_declined() {
+        // `B` with `B.t`, `B.f`, and `R X := B.rec (motive := fun _ => Type) X A B.t`, which stock reduces to `X`.
+        let mut w = Exposure::new();
+        let b = w.input.env.name("B");
+        let (bt, bf) = (w.input.env.str_name(b, "t"), w.input.env.str_name(b, "f"));
+        let bty = w.input.t.constant(b, &[]);
+        let block = InductiveBlock {
+            params: 0,
+            types: vec![Inductive {
+                signature: Signature { name: b, params: vec![], ty: w.type_ },
+                indices: 0,
+                constructors: [bt, bf].map(|name| Constructor { signature: Signature { name, params: vec![], ty: bty }, fields: 0, unsafe_: false }).to_vec(),
+                unsafe_: false,
+            }],
+        };
+        w.input.declare(Declaration::Inductive(block)).unwrap();
+        w.input.flush().unwrap();
+        let family = w.family();
+        let (type_, a) = (w.type_, w.a);
+        let two = { let one = w.input.t.succ(0); w.input.t.succ(one) };
+        let rec = w.input.env.str_name(b, "rec");
+        let rec = w.input.t.constant(rec, &[two]);
+        let motive = w.input.t.node(Node::Lam(bty, type_));
+        let x = w.input.t.node(Node::Bound(0));
+        let major = w.input.t.constant(bt, &[]);
+        let body = w.input.t.apps(rec, &[motive, x, a, major]);
+        let value = w.input.t.node(Node::Lam(type_, body));
+        let r = w.def("R", &[], family, value);
+        let error = w.block("T", |input, t| {
+            let r = input.t.constant(r, &[]);
+            vec![input.t.app(r, t)]
+        }).unwrap_err();
+        assert!(matches!(error, Error::Unsupported(_)), "{error}");
+        assert!(error.to_string().contains("needs a recursor, projection or quotient step"), "{error}");
     }
 
     #[test]
@@ -3543,7 +3752,7 @@ mod tests {
         }
         let certifications = ck.certifications;
         assert!(positive(&mut ck, reduced, &inds, &[], &[], &earlier, Vec::new(), (0, 0)).unwrap().is_none());
-        assert_eq!(ck.certifications, certifications + 1);
+        assert_eq!(ck.certifications, certifications);
         // The recursive field `N` itself mentions no field.
         assert!(positive(&mut ck, ty, &inds, &[], &[], &earlier, Vec::new(), (0, 0)).unwrap().is_some());
     }
