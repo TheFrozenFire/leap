@@ -46,9 +46,10 @@ impl DependencySet {
         let modules = super::par::map(&lines, |line| {
             let (module, hash) = line.split_once(' ').unwrap_or_else(|| panic!("{}: a line is a module and its artifact hash", dir.display()));
             let hash = crate::artifact::of_hex(hash).unwrap_or_else(|e| panic!("{module}: an artifact hash: {e}"));
-            let artifact = Artifact::open(&store, &hash).unwrap_or_else(|e| panic!("{module}: {e}"));
-            assert_eq!(artifact.header.module, module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(&hash));
-            Module { directory: artifact.directory().clone(), header: artifact.header, hash, path: artifact.path }
+            let path = crate::artifact::path(&store, &hash);
+            let (header, directory) = Artifact::header(&path).unwrap_or_else(|e| panic!("{module}: {e}"));
+            assert_eq!(header.module, module, "{}: modules.txt names {module} for artifact {}", dir.display(), crate::artifact::hex(&hash));
+            Module { directory, header, hash, path }
         });
         DependencySet { dir: dir.to_path_buf(), modules }
     }
