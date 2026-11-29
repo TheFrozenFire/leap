@@ -258,7 +258,8 @@ pub struct Input {
     expr_param_ok: Vec<u8>,
     param_todo: Vec<Expr>,
     param_marked: Vec<(Expr, u8)>,
-    transaction: Option<std::sync::Arc<()>>,
+    /// The identity of the innermost open checkpoint.
+    transaction: Option<u64>,
     dependency_undo: Vec<usize>,
     transaction_failed: bool,
     /// Whether the environment holds the canonical String package. Accepted
