@@ -134,7 +134,8 @@ unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit 
     let some l := p.leanLibs.find? (·.name.toString == lib) | throw <| IO.userError s!"no library {lib} in package {pkg}"
     return l
   let rows ← ws.runBuild do
-    let jobs ← libs.mapM fun lib => do
+    -- Each in its package, as Lake's own build of the library: its targets' inputs are that package's.
+    let jobs ← libs.mapM fun lib => withCurrPackage lib.pkg do
       let dep ← lib.extraDep.fetch
       let objs ← lib.moreLinkObjs.mapM (·.fetchIn lib.pkg)
       let externs ← lib.pkg.externLibs.mapM (·.static.fetch)

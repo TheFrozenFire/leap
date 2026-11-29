@@ -3,6 +3,8 @@ open Lake DSL System
 
 package ffi
 
+require «ffi-dep» from ".." / "ffi-dep"
+
 /-- A generated source, as lean-cvc5's `cvc5Enums` makes its enumerations: `lean --run Gen.lean` writes it. -/
 target gen pkg : Unit := do
   let out := pkg.dir / "Ffi" / "Generated.lean"
