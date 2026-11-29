@@ -1681,8 +1681,8 @@ private abbrev whnfRecrPrimaryRun (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (un
               let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) vmin rest
               whnfM kE ka ℓ fuel unfoldDelta vctx v') stB
           | none => some (vOrig, stB)
-        else some (vOrig, stB)
-      | none => some (vOrig, st0)
+        else if stB.hitFuel then none else some (vOrig, stB)
+      | none => none
     | none => some (vOrig, st0)
   else if kI.isStructure && s₀ == 0 && !kLevelEq ℓ (kI.level.inst fls) .zero && !vmaj.isCtorHead then
     (match kI.ctors[0]?.bind (·[0]?), vmins[0]? with
@@ -1750,7 +1750,7 @@ private theorem whnfRecrPrimary_pres {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : 
   all_goals
     refine ⟨fun w st st' hst hw => ?_⟩
     cases hci : mapMStore (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse)) _ st with
-    | none => rw [hci] at hw; cases hw; exact hst
+    | none => rw [hci] at hw; cases hw
     | some pA =>
       rw [hci] at hw; dsimp only at hw
       have hsA := (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres pA.1 st pA.2 hst hci
@@ -1758,7 +1758,10 @@ private theorem whnfRecrPrimary_pres {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : 
         rw [hc] at hw; dsimp only at hw
         have hsB := (ConvPres.all2ArrStore fun _ _ => ih.conv_pres _ _ _).pres bOk pA.2 sB hsA hc
         cases bOk with
-        | false => simp only [Bool.false_eq_true, ↓reduceIte] at hw; cases hw; exact hsB
+        | false =>
+          simp only [Bool.false_eq_true, ↓reduceIte] at hw
+          split at hw <;> cases hw
+          exact hsB
         | true =>
           simp only [↓reduceIte] at hw
           first
@@ -1833,7 +1836,7 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
     simp only [Array.getElem?_eq_getElem hs0_lt, Option.bind_some, Array.getElem?_eq_getElem hc0_lt_k] at hw
     cases hci : mapMStore (evalM kE ka ℓ fuel · (VEnv.mk fls vps.toList.reverse))
         ((kI.ctors[0]'hs0_lt)[0]'hc0_lt_k).targetIndices st with
-    | none => rw [hci] at hw; cases hw; exact ⟨_, hvOrigRep, fun _ h => h⟩
+    | none => rw [hci] at hw; cases hw
     | some pA =>
       rw [hci] at hw; dsimp only at hw
       have hstA := (StorePres.mapMStore fun _ => ih.eval_pres _ _).pres _ _ _ hst hci
@@ -1844,7 +1847,7 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
         cases eqOk with
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte] at hw
-          cases hw
+          split at hw <;> cases hw
           exact ⟨_, hvOrigRep, fun _ h => h⟩
         | true =>
           simp only [↓reduceIte] at hw
@@ -2210,8 +2213,8 @@ private abbrev whnfRecrAuxRun (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (unfold
                 let (eqOk, stC) := all2ArrStore (convM kE ka ℓ fuel vctx) vis ctorIs stB
                 if eqOk then (vmins[kI.minorIdx (.inr a) 0]?, stC)
                 else (none, stC)
-              | none => (none, stA)
-            | none => (none, st0)
+              | none => (none, { stA with hitFuel := true })
+            | none => (none, { st0 with hitFuel := true })
           else (none, st0)
         | none => (none, st0)
       else (none, st0)
@@ -2335,8 +2338,8 @@ private theorem whnfRecrAux_kHit_inv {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : 
                   let (eqOk, stC) := all2ArrStore (convM kE ka ℓ fuel vctx) vis ctorIs stB
                   if eqOk then (vmins[kI.minorIdx (.inr a) 0]?, stC)
                   else (none, stC)
-                | none => (none, stA)
-              | none => (none, st0)
+                | none => (none, { stA with hitFuel := true })
+              | none => (none, { st0 with hitFuel := true })
             else (none, st0)
           | none => (none, st0)
         else (none, st0)
@@ -2396,8 +2399,8 @@ private theorem whnfRecrAux_pres {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env 
                 let (eqOk, stC) := all2ArrStore (convM kE ka ℓ fuel vctx) vis ctorIs stB
                 if eqOk then (vmins[kI.minorIdx (.inr a) 0]?, stC)
                 else (none, stC)
-              | none => (none, stA)
-            | none => (none, st)
+              | none => (none, { stA with hitFuel := true })
+            | none => (none, { st with hitFuel := true })
           else (none, st)
         | none => (none, st)
       else (none, st)
@@ -2484,8 +2487,8 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
                 let (eqOk, stC) := all2ArrStore (convM kE ka ℓ fuel vctx) vis ctorIs stB
                 if eqOk then (vmins[kI.minorIdx (.inr a.val) 0]?, stC)
                 else (none, stC)
-              | none => (none, stA)
-            | none => (none, st)
+              | none => (none, { stA with hitFuel := true })
+            | none => (none, { st with hitFuel := true })
           else (none, st)
         | none => (none, st)
       else (none, st)
@@ -3530,7 +3533,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             rw [hnp, hsp2] at hw₀; dsimp only at hw₀
             split at hw₀; swap; · exact hfb s₀ hs₀ hw₀
             cases hwa : whnfToNatM kE ka ℓ fuel vctx natPos va s₀ with
-            | none => rw [hwa] at hw₀; exact hfb s₀ hs₀ hw₀
+            | none => rw [hwa] at hw₀; exact hfb { s₀ with hitFuel := true } hs₀ hw₀
             | some qa =>
               rcases qa with ⟨ma, sta⟩
               rw [hwa] at hw₀
@@ -3540,7 +3543,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
               | some a =>
                 dsimp only at hw₀
                 cases hwb : whnfToNatM kE ka ℓ fuel vctx natPos vb sta with
-                | none => rw [hwb] at hw₀; exact hfb sta hsa hw₀
+                | none => rw [hwb] at hw₀; exact hfb { sta with hitFuel := true } hsa hw₀
                 | some qb =>
                   rcases qb with ⟨mb, stb⟩
                   rw [hwb] at hw₀
@@ -3760,7 +3763,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             have hvspEq : vsp = rest ++ [vb, va] := splitFirstTwoArgs_eq hsp2
             split at hw; swap; · exact hfallback st hst hw
             cases hwa : whnfToNatM kE ka ℓ fuel vctx natPos va st with
-            | none => rw [hwa] at hw; exact hfallback st hst hw
+            | none => rw [hwa] at hw; exact hfallback { st with hitFuel := true } hst hw
             | some qa =>
               rcases qa with ⟨ma, sta⟩
               rw [hwa] at hw
@@ -3770,7 +3773,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
               | some a =>
                 dsimp only at hw
                 cases hwb : whnfToNatM kE ka ℓ fuel vctx natPos vb sta with
-                | none => rw [hwb] at hw; exact hfallback sta hsa hw
+                | none => rw [hwb] at hw; exact hfallback { sta with hitFuel := true } hsa hw
                 | some qb =>
                   rcases qb with ⟨mb, stb⟩
                   rw [hwb] at hw
