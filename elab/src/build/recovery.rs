@@ -425,11 +425,16 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             let err = std::io::Error::last_os_error();
             assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "wait for the lanes: {err}");
         }
-        while !running.is_empty() {
+        // Each lane by its pid: the zygote's other children (kernel workers it replaced) are their owner's to reap.
+        let ended: Vec<(libc::pid_t, libc::c_int)> = running.keys().filter_map(|&pid| {
             let mut status = 0;
-            let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-            if pid < 0 { panic!("wait for the lanes: {}", std::io::Error::last_os_error()); }
-            if pid == 0 { break; }
+            match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } {
+                0 => None,
+                p if p < 0 => panic!("wait for lane {pid}: {}", std::io::Error::last_os_error()),
+                _ => Some((pid, status)),
+            }
+        }).collect();
+        for (pid, status) in ended {
             let (i, _) = running.remove(&pid).expect("a lane process");
             let result = <ExitStatus as ExitStatusExt>::from_raw(status);
             let replay = replay_after(result, watch[i].stopped, watch[i].oom_before, &works[i].join("panic.txt"), &works[i].join("active.json"),
