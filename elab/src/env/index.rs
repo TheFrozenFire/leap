@@ -16,7 +16,11 @@ const SOURCE: usize = 192;
 
 fn mapped(file: &File) -> std::io::Result<Mmap> {
     // SAFETY: snapshot and derived-index files are immutable and replaced by rename.
-    unsafe { Mmap::map(file) }
+    let map = unsafe { Mmap::map(file) }?;
+    // Lookups probe the table and read nodes' properties scattered over the file: readahead around each fault would
+    // read all of it.
+    map.advise(memmap2::Advice::Random)?;
+    Ok(map)
 }
 
 /// Read the exact index of this snapshot prefix. Its source-file identities and binary build identity

@@ -4033,28 +4033,32 @@ def recordClosedTermsBefore (names : Array Name) : CoreM (NameMap ClosedTermCach
   closedTermsBefore.set (module, cache)
   return cache
 
-/-- The name generator Lean's compiler names the free variables of `decls`' code from: `_uniq.N`, `N` a hash of the
-names in a range of its own, above the native elaborator's (`frame::RUN_NAMES`, the info trees' conversions). The
-compiler orders the variables it adds to a join point by their hashes (`extendJoinPointContext`), so its code then
+/-- The name generator Lean's compiler names the free variables of `decls`' code from. Its prefix includes the
+declarations and the source position of their compilation, since separate `example` commands compile the same
+`_example` name. It is in a range above the native elaborator's (`frame::RUN_NAMES`, the info trees' conversions).
+The compiler orders variables added to a join point by their name hashes (`extendJoinPointContext`), so its code
 does not depend on how many Lean runs and names came before it in the module. -/
-def compileNGen (decls : Array Name) : NameGenerator :=
-  { namePrefix := .num `_uniq ((1 <<< 62) ||| (3 <<< 60) ||| (hash decls).toNat % (1 <<< 60)) }
+def compileNGen (module : Name) (decls : Array Name) (ref : Syntax) : NameGenerator :=
+  let group := ((1 <<< 62) ||| (3 <<< 60) ||| (hash (module, decls)).toNat % (1 <<< 60))
+  let pos := ref.getPos?.map (·.byteIdx) |>.getD 0
+  { namePrefix := .num (.num `_uniq group) pos }
 
 /-- Run `Lean.compileDecls` in the caller's runtime, its compiler naming from `compileNGen`. An asynchronous call
 forks the declaration name generator and diagnostic state and publishes its compiler environment and snapshot to the
 calling command. -/
 def compileDeclsInPlace (decls : Array Name) (logErrors : Bool) : CoreM Unit := do
   let _ ← recordClosedTermsBefore decls
+  let compilerNGen := compileNGen (← getEnv).mainModule decls (← getRef)
   if !Elab.async.get (← getOptions) then
     let _ ← traceBlock "compiler env" (← getEnv).checked
     let ngen ← getNGen
-    setNGen (compileNGen decls)
+    setNGen compilerNGen
     try return (← compileDecls.doCompile decls logErrors) finally setNGen ngen
   let _ ← IO.wait (← getEnv).checked
   let (_, parentNGen) := (← getNGen).mkChild
   let (childDeclNGen, parentDeclNGen) := (← getDeclNGen).mkChild
   let outer ← get
-  set { outer with ngen := compileNGen decls, auxDeclNGen := childDeclNGen }
+  set { outer with ngen := compilerNGen, auxDeclNGen := childDeclNGen }
   let snapshot ← runCompileDeclsSnapshot decls logErrors
   let inner ← get
   set { inner with ngen := parentNGen, auxDeclNGen := parentDeclNGen, messages := outer.messages,
