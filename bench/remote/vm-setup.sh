@@ -80,6 +80,13 @@ if [ -L $H/.cache/leap ]; then
   fi
 fi
 mkdir -p $H/.cache/leap
+# The measured builds' cargo targets (validation's and the bisection probes' trees link elab/target to
+# ~/.cache/cargo-target/{validate,probe}, lib.sh's vm_tree) stay in ~/.cache for the same reason: a capture would
+# read a new binary or native library while a build is measured. Their directories in ~/code/leap-scratch go likewise.
+mkdir -p $H/.cache/cargo-target
+if [ "${BUSY:-0}" != 1 ] && ! pgrep -x leap-elab > /dev/null; then
+  rm -rf $H/code/leap-scratch/validate-target $H/code/leap-scratch/probe-target
+fi
 cat > $H/.local/remote-bin/systemd-run <<'SH'
 #!/usr/bin/env bash
 # The host's leap.slice wrapper (systemd-run [OPTIONS] CMD...): on a VM, run CMD directly.
@@ -233,6 +240,7 @@ for root, dirs, files in os.walk(S):
         if '.kernelbase' in f:
             add(os.path.join(root, f))
 worktrees, builds = [], {}  # a worktree's build directories: path -> its worktree
+TARGETS = f'{H}/.cache/cargo-target'  # the measured builds' cargo targets, one per kind of tree
 out = subprocess.run(['git', '-C', f'{H}/code/leap', 'worktree', 'list', '--porcelain'], capture_output=True, text=True).stdout
 for wt in [l[len('worktree '):] for l in out.splitlines() if l.startswith('worktree ')][1:]:
     worktrees.append(wt)
@@ -241,6 +249,11 @@ for wt in [l[len('worktree '):] for l in out.splitlines() if l.startswith('workt
         used = max(os.lstat(f'{gitdir}/{f}').st_mtime for f in ('HEAD', 'index') if os.path.exists(f'{gitdir}/{f}'))
     except (OSError, IndexError, ValueError):
         continue
+    # A tree whose elab/target links into ~/.cache/cargo-target (validation's, the probes') builds there.
+    link = f'{wt}/elab/target'
+    if os.path.islink(link) and os.path.realpath(link).startswith(TARGETS + '/'):
+        cands.append((used, os.path.realpath(link)))
+        builds[os.path.realpath(link)] = wt
     for root, dirs, files in os.walk(wt):
         if 'CACHEDIR.TAG' in files and os.path.basename(root) == 'target':
             cands.append((used, root))
@@ -308,6 +321,8 @@ for pid in filter(str.isdigit, os.listdir('/proc')):
         except OSError:
             continue
         running.update(w for w in worktrees if t == w or t.startswith(w + '/'))
+        # A binary of a linked target runs for the tree that links it.
+        running.update(w for b, w in builds.items() if b.startswith(TARGETS + '/') and (t == b or t.startswith(b + '/')))
     # The files processes have open or mapped (a job's leap-elab maps its caches).
     try:
         open_files.update(os.readlink(f'/proc/{pid}/fd/{fd}') for fd in os.listdir(f'/proc/{pid}/fd'))
