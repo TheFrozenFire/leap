@@ -32,7 +32,9 @@ pub fn check_declaration(
         d.partial,
     );
     en.limit_recursion(limits.max_rec_depth());
-    let r = limits.check(|| check_typed(&mut en, d, value, theorem));
+    let scope = limits.enter();
+    let r = check_typed(&mut en, d, value, theorem);
+    let r = scope.exit(r);
     let (mut t, store) = en.into_parts();
     let r = match r {
         Ok(()) => Ok(()),
