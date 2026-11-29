@@ -115,13 +115,14 @@ pub(crate) struct DeclMeta {
 pub(crate) struct CheckingCache {
     decls: Arc<Map<Name, Arc<Decl>>>,
     name_map: Arc<Map<Arc<str>, Name>>,
-    pub(crate) known: crate::nbe::Known,
     pub(crate) dense_decls: Option<Vec<Option<Arc<Decl>>>>,
     pub(crate) decl_meta: Option<Vec<DeclMeta>>,
 }
 
 #[derive(Default)]
 pub struct Environment {
+    /// The number of installations of a declaration a spelling can resolve to (`synthetic::is_spelling`).
+    pub(crate) synthetic_installs: u64,
     pub decls: Arc<Map<Name, Arc<Decl>>>,
     pub names: crate::arena::Arena<Arc<str>>,
     pub name_map: Arc<Map<Arc<str>, Name>>,
@@ -235,7 +236,6 @@ impl Environment {
     pub fn snapshot_for_checking(&mut self) -> Self {
         assert!(self.names.freeze(), "cannot freeze displayed names");
         assert!(self.name_keys.freeze(), "cannot freeze structural names");
-        let known = crate::nbe::Known::new(self);
         let (dense_decls, decl_meta) = if self.decls.is_local_only() {
             let n_names = self.names.len();
             let mut dense = vec![None; n_names];
@@ -262,11 +262,11 @@ impl Environment {
         let checking_cache = Some(Arc::new(CheckingCache {
             decls: Arc::clone(&decls),
             name_map: Arc::clone(&name_map),
-            known,
             dense_decls,
             decl_meta,
         }));
         Self {
+            synthetic_installs: self.synthetic_installs,
             decls,
             names: self.names.fork(),
             name_map,
@@ -494,6 +494,9 @@ impl Environment {
             return Err(crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.names[d.name as usize])));
         }
         self.checking_cache = None;
+        if crate::synthetic::is_spelling(self, d.name) {
+            self.synthetic_installs += 1;
+        }
         copy_on_write(&mut self.decls).insert(d.name, d);
         Ok(())
     }
