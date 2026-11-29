@@ -613,7 +613,7 @@ impl Input {
         self.views.local.get(&n).copied().unwrap_or(n)
     }
     /// The name to declare display name `n` under in the current view: its visible declaration, or `n` when no
-    /// declaration has it; when all of them are invisible, a fresh copy, which [`Input::visible_constant`] returns
+    /// declaration has or reserves it ([`Environment::taken`]); when all of them are invisible, a fresh copy, which [`Input::visible_constant`] returns
     /// for `n` from now on in this view. Without a view, `n`.
     pub fn declaration_name(&mut self, n: Name) -> Name {
         if self.views.current.is_none() {
@@ -622,7 +622,9 @@ impl Input {
         if let Some(&c) = self.views.local.get(&n) {
             return c;
         }
-        if !self.env.decls.contains_key(&n) || self.views.visible(n) {
+        // A package registers its generated recursor names also when it omits a recursor, so a hidden block's
+        // reserved name gets a copy like a hidden declaration's.
+        if !self.env.taken(n) || self.views.visible(n) {
             return n;
         }
         let marker = self.env.str_name(n, COPY);

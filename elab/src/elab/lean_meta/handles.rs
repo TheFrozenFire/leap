@@ -191,6 +191,9 @@ pub struct Handles {
     /// Live memo roots after the last sweep; doubling bounds the cost of scanning a live DAG.
     conv_collected: usize,
     conv_reclaimed: usize,
+    /// The alpha-shared form an alpha-sharing traversal gave each term handle it rebuilt, by the handle's address:
+    /// the handle and its form, one reference held each (`terms::sharing`).
+    alpha_shared: FxHashMap<usize, (Obj, Obj)>,
     /// The slots of lasting handles and of the declaration's (index with [`LOCAL`] set).
     slots: Vec<Slot>,
     /// Each lasting slot owns its handle; the id maps borrow it, including when two handles persist to one id.
@@ -498,12 +501,21 @@ impl Handles {
         self.alts_generation = next_alts_generation();
     }
 
-    /// Forget the converted objects, releasing them.
+    /// Forget the converted objects and the alpha-shared forms of handles, releasing them.
     pub fn release_conversions(&mut self) {
         let _meter = super::meters::enter(super::meters::Kind::Terms);
         self.conv_held.clear();
         self.conv.clear();
         self.conv_collected = 0;
+        self.alpha_shared.clear();
+    }
+    /// The alpha-shared form recorded for term handle `handle`.
+    pub(super) fn alpha_shared<T>(&self, handle: Ref<'_, T>) -> Option<Ref<'_>> {
+        self.alpha_shared.get(&handle.addr()).map(|(_, form)| form.borrow())
+    }
+    /// Record `form` as the alpha-shared form of term handle `handle`.
+    pub(super) fn set_alpha_shared(&mut self, handle: Obj, form: Obj) {
+        self.alpha_shared.insert(handle.borrow().addr(), (handle, form));
     }
     /// Children enter the memo before their parents. Walk backwards so releasing an unused parent also
     /// exposes children owned only by the memo, without traversing or rebuilding a live expression graph.

@@ -112,12 +112,12 @@ pub fn snapshot(o: &Observed, plan: &Plan) -> Option<Snapshot> {
         return None;
     }
     let sources: HashSet<&Path> = plan.modules.iter().map(|m| m.file.as_path()).collect();
-    let read = o.read.iter().map(|path| match std::fs::read(path) {
+    let read = super::par::map(&o.read.iter().collect::<Vec<_>>(), |path| match std::fs::read(path) {
         Ok(bytes) if std::fs::canonicalize(path).is_ok_and(|c| sources.contains(c.as_path())) =>
             Content::Header(format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::parse_imports))),
         Ok(bytes) => Content::Hash(blake3::hash(&bytes).to_hex().to_string()),
         Err(_) => Content::Kind(kind(std::fs::metadata(path))),
-    }).collect();
+    });
     let listed = o.listed.iter().map(|dir| {
         let mut names: Vec<_> = std::fs::read_dir(dir).ok()?.map(|e| e.map(|e| e.file_name())).collect::<Result<_, _>>().ok()?;
         names.sort();
@@ -130,11 +130,11 @@ pub fn snapshot(o: &Observed, plan: &Plan) -> Option<Snapshot> {
     Some(Snapshot {
         read,
         listed,
-        stat: o.stat.iter().map(|p| kind(std::fs::metadata(p))).collect(),
-        lstat: o.lstat.iter().map(|p| kind(std::fs::symlink_metadata(p))).collect(),
-        real: o.real.iter().map(|p| std::fs::canonicalize(p).ok()).collect(),
+        stat: super::par::map(&o.stat.iter().collect::<Vec<_>>(), |p| kind(std::fs::metadata(p))),
+        lstat: super::par::map(&o.lstat.iter().collect::<Vec<_>>(), |p| kind(std::fs::symlink_metadata(p))),
+        real: super::par::map(&o.real.iter().collect::<Vec<_>>(), |p| std::fs::canonicalize(p).ok()),
         env: o.env.iter().map(|n| std::env::var(n).ok()).collect(),
-        spawned: o.spawned.iter().map(run_query).collect(),
+        spawned: super::par::map(&o.spawned, run_query),
     })
 }
 

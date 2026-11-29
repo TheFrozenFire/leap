@@ -161,6 +161,8 @@ trait ShareState: Sized + 'static {
     fn insert<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, key: Obj<lean::Expr>) -> R<Obj<Self>>;
     fn go<C: Core>(rt: &Rt<H<C>>) -> Fun<ShareArgs<'static, Self>, Obj<ShareResult<Self>>>;
     fn save<C: Core>(rt: &mut Rt<H<C>>, state: Obj<Self>, e: Obj<lean::Expr>, r: Obj<lean::Expr>) -> R<(Obj<lean::Expr>, Obj<Self>)>;
+    /// The state after `e`'s traversal found the key `form`, as `save` leaves it for a key already in the set.
+    fn found(state: Obj<Self>, e: Obj<lean::Expr>, form: Obj<lean::Expr>) -> Obj<Self>;
 }
 
 impl ShareState for lean::AlphaShareState {
@@ -189,6 +191,12 @@ impl ShareState for lean::AlphaShareState {
         state.set_map(map);
         Ok((canonical, state.into_obj()))
     }
+    fn found(state: Obj<Self>, e: Obj<lean::Expr>, form: Obj<lean::Expr>) -> Obj<Self> {
+        let mut state = state.into_mut();
+        let map = pointer_insert(state.take_map(), e, form);
+        state.set_map(map);
+        state.into_obj()
+    }
 }
 
 impl ShareState for AlphaSet {
@@ -208,6 +216,7 @@ impl ShareState for AlphaSet {
             Ok((r, state))
         }
     }
+    fn found(state: Obj<Self>, _e: Obj<lean::Expr>, _form: Obj<lean::Expr>) -> Obj<Self> { state }
 }
 
 type VisitResult<S> = Result<(Obj<lean::Expr>, Obj<S>), Obj<ShareResult<S>>>;
@@ -222,6 +231,14 @@ fn visit<C: Core, S: ShareState>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: Ref
     let hash = alpha_hash_of(rt, term)?;
     if let Some(term) = shared_key(rt, S::set(state.borrow()), hash, term, !S::CACHED || composite)? {
         return Ok(Ok((term.to_owned(), state)));
+    }
+    // A term handle's children are handles, never the set's keys, so Lean's traversal rebuilds it on every visit.
+    // When the form it rebuilt to before is a key of this set, the traversal ends there again: each subterm finds the
+    // key it found then, which inserts nothing and, without projection checks, throws nothing.
+    let handle = composite && term.is_external() && !ctx.check_proj();
+    if handle && let Some(form) = rt.host.hs.alpha_shared(term).map(|form| unsafe { form.to_owned().cast::<lean::Expr>() }) && is_key(rt, S::set(state.borrow()), form.borrow())? {
+        let state = S::found(state, e, form.clone());
+        return Ok(Ok((form, state)));
     }
     macro_rules! child {
         ($old:expr) => {{
@@ -285,7 +302,17 @@ fn visit<C: Core, S: ShareState>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: Ref
         }
     };
     let rebuilt = rebuilt.unwrap_or_else(|| e.clone());
-    S::save(rt, state, e, rebuilt).map(Ok)
+    let (form, state) = S::save(rt, state, e.clone(), rebuilt)?;
+    if handle && !form.borrow().same(e.borrow()) {
+        rt.host.hs.set_alpha_shared(e.erase(), form.clone().erase());
+    }
+    Ok(Ok((form, state)))
+}
+
+/// Whether `e` is itself a key of `set`.
+fn is_key<C: Core>(rt: &mut Rt<H<C>>, set: Ref<AlphaSet>, e: E) -> R<bool> {
+    let hash = alpha_hash_of(rt, e)?;
+    Ok(super::queries::alpha_find(rt, set, hash, e)?.is_some_and(|(key, _)| key.same(e)))
 }
 
 fn run<C: Core, S: ShareState>(rt: &mut Rt<H<C>>, e: Obj<lean::Expr>, ctx: Ref<lean::AlphaShareContext>, state: Obj<S>) -> R<Obj<ShareResult<S>>> {

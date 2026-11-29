@@ -236,6 +236,14 @@ impl StoredNode {
     fn unpack(self) -> Node {
         Node { tag: u32::from(self.tag), a: self.a, b: self.b, c: self.c, d: self.d }
     }
+
+    /// The hash of the node interned as this one: an application's without its cached spine.
+    #[inline]
+    fn hash(&self) -> u32 {
+        let mut n = self.unpack();
+        if n.tag == T_APP { (n.c, n.d) = (0, 0); }
+        hash_node(&n)
+    }
 }
 
 impl NodeFields for StoredNode {
@@ -694,8 +702,6 @@ pub struct Exprs {
     base_id_mask: u32,
     nodes: Slab<StoredNode>,
     properties: Slab<u32>,
-    /// Hashes for rebuilding the local index after a rewind; the persisted index rehashes only on growth.
-    local_hashes: Slab<u32>,
     persistent_page_size: Option<usize>,
     local: LocalTable,
     /// The index of the persisted terms: all of them, or in a lane those it persisted itself (`zygote_index`).
@@ -737,7 +743,6 @@ impl Exprs {
             base_id_mask: index_mask(base_len),
             nodes: Slab::new(persistent_capacity),
             properties: Slab::new(persistent_capacity),
-            local_hashes: Slab::new(0),
             persistent_page_size: None,
             local: LocalTable::new(),
             pindex: PersistedIndex::new(0, PBITS),
@@ -885,18 +890,19 @@ impl Exprs {
     pub fn write_info(&self, out: &mut impl std::io::Write) -> std::io::Result<()> {
         out.write_all(bytemuck::cast_slice(self.base_info))?;
         let mut buffer = Vec::with_capacity(4096);
-        for (hashes, properties) in self.local_hashes().chunks(4096).zip(self.properties.local().chunks(4096)) {
+        for (nodes, properties) in self.nodes.local().chunks(4096).zip(self.properties.local().chunks(4096)) {
             buffer.clear();
-            buffer.extend(hashes.iter().zip(properties).map(|(&hash, &data)| Info { hash, data }));
+            buffer.extend(nodes.iter().zip(properties).map(|(node, &data)| Info { hash: node.hash(), data }));
             out.write_all(bytemuck::cast_slice(&buffer))?;
         }
         Ok(())
     }
-    pub fn local_hashes(&self) -> &[u32] {
-        self.local_hashes.local()
+    /// The hashes of the local terms, in ID order.
+    pub fn local_hashes(&self) -> impl Iterator<Item = u32> + '_ {
+        self.nodes.local().iter().map(StoredNode::hash)
     }
     pub fn snapshot_table(&self) -> Vec<u32> {
-        let hashes = self.base_info.iter().map(|info| info.hash).chain(self.local_hashes().iter().copied());
+        let hashes = self.base_info.iter().map(|info| info.hash).chain(self.local_hashes());
         build_table(self.len(), hashes)
     }
     pub fn local_len(&self) -> usize {
@@ -1046,8 +1052,8 @@ impl Exprs {
         let idx = self.nodes.len() as u32;
         self.nodes.push(StoredNode::pack(self.cache_spine(n)));
         self.properties.push(properties);
-        self.local_hashes.push(h);
-        self.local.insert(slot, h, idx, self.local_hashes.local().iter().copied());
+        debug_assert_eq!(self.nodes.local()[idx as usize].hash(), h, "a stored term's hash is its interned node's");
+        self.local.insert(slot, h, idx, self.nodes.local().iter().map(StoredNode::hash));
         Expr(self.base_len + idx)
     }
 
@@ -1198,11 +1204,10 @@ impl Exprs {
         let (n, b, s, k) = self.checkpoint;
         self.nodes.truncate(n);
         self.properties.truncate(n);
-        self.local_hashes.truncate(n);
         // Keep the table's size unless it is far larger than what remains needs.
         let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
-        self.local.rebuild(cap, self.local_hashes.local().iter().copied());
+        self.local.rebuild(cap, self.nodes.local().iter().map(StoredNode::hash));
         self.front.fill(0);
         self.inst1_gen = self.inst1_gen.wrapping_add(1);
         if self.inst1_gen == 0 {
@@ -1250,7 +1255,6 @@ impl Exprs {
     pub fn release_unused_pages(&mut self) {
         self.nodes.release_unused();
         self.properties.release_unused();
-        self.local_hashes.release_unused();
     }
 }
 
