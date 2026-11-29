@@ -608,6 +608,12 @@ gate_wake() {
   wait
 }
 
+# Full-project file builds run in FULL_LANES lanes, the parallel build as it runs on 8 cores, and the other parts in one,
+# as the guards do (validation's parts and the bisection's probes alike, part_lanes): a lane count that followed the VM's
+# free memory would make runs incomparable.
+FULL_LANES=8
+part_lanes() { case $1 in files-* | full-pss-*) echo "$FULL_LANES" ;; *) echo 1 ;; esac; }
+
 # pool ROLE: the VMs of ROLE, one per line.
 pool() { awk -v r="$1" '{for (i = 2; i <= NF; i++) if ($i == r) {print $1; next}}' "$R/pool.tsv"; }
 
