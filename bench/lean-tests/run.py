@@ -787,6 +787,17 @@ def build_shard(work, targets, checkpoints, results):
                 'instructions': row and (row.get('instructions') or {}).get('total')}
 
     pending = [i for i in range(len(targets)) if i not in results]
+    # A build's startup makes the VM-local caches the builds read (the startup caches of its image set); on a cold VM
+    # the first concurrent builds would each make them inside their time limit. One build's startup runs alone first
+    # (`--startup-only`), as validation's measured file builds warm up.
+    warm = [targets[i].partition('@')[0] for i in pending if not PILES[targets[i].split('.')[0]].packages]
+    if warm:
+        with (work / 'warm.log').open('w') as log:
+            warmed = run_build([str(ROOT / 'elab/target/release/leap-elab'), 'build', str(src), str(SCRATCH / 'deps/lean'),
+                       str(inputs / 'modules'), str(inputs / 'meta'), str(inputs / 'parse.jsonl'), str(work / 'warm'),
+                       '--header-references', warm[0], '--startup-only'], log, pile_dir(warm[0].split('.')[0]), {}, 1800)
+        if warmed != 0:
+            print(f"the startup warm-up exited {warmed}: {(work / 'warm.log').read_text(errors='replace')[-500:]}", flush=True)
     # Three concurrent builds leave room for their native linkers and kernel checkers.
     # An OOM retry isolates tests so the VM's OOM counter identifies the affected test.
     workers = (1 if oom_retry else 3) if checkpoints else BUILDS
