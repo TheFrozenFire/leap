@@ -925,7 +925,7 @@ theorem stateFibre_mono (hvps : m.atoms[![]] ⊨ vps : I.params{ls})
               rw [heqY, ← heqX]
               exact hmemX
             | true =>
-              rcases hc.ordChild f0 hch with ⟨arity, tele, _, tgt, indices, _, hconv, _⟩
+              rcases hc.ordChild f0 hch with ⟨arity, tele, _, tgt, indices, hconv, _⟩
               have heqX := typeEq_noRec_denote m (candAtoms_map m ls vps level X)
                 (candAtoms_hself m ls vps level hlevel X) (hconv.instLevel ls) _ hctx_candX
               have heqY := typeEq_noRec_denote m (candAtoms_map m ls vps level Y)
@@ -984,7 +984,7 @@ theorem stateFibre_mono (hvps : m.atoms[![]] ⊨ vps : I.params{ls})
               ((((I_st.ctors st.sort c).recursive r).indices i).instSelf st.head){st.levels{ls}}⟧ =
             m.atoms[Fin.append (Fin.append (stateParams m S ls vps level k Y) vfds) δ]⟦
               ((((I_st.ctors st.sort c).recursive r).indices i).instSelf st.head){st.levels{ls}}⟧ := by
-          obtain ⟨r₀, hr₀, _⟩ := hc.recIdxNoHere r i
+          obtain ⟨r₀, hr₀⟩ := hc.recIdxNoHere r i
           rw [← denote_substParams₂ m S ls vps level k X _ vfds δ,
             ← denote_substParams₂ m S ls vps level k Y _ vfds δ, hr₀,
             ← Expr.map_instL,
@@ -1011,7 +1011,7 @@ theorem stateFibre_mono (hvps : m.atoms[![]] ⊨ vps : I.params{ls})
       have htgtY : (fun i => m.atoms[Fin.append (stateParams m S ls vps level k Y) vfds]⟦
           ((I_st.ctors st.sort c).targetIndices i){st.levels{ls}}⟧) = vis := by
         funext i
-        obtain ⟨ti₀, hti₀, _⟩ := hc.targetNoHere i
+        obtain ⟨ti₀, hti₀⟩ := hc.targetNoHere i
         have heq := (denote_substParams m S ls vps level k Y ((I_st.ctors st.sort c).targetIndices i) vfds).symm
         rw [hti₀, ← Expr.map_instL, Expr.denote_map (.step .refl) (candAtoms_map m ls vps level Y)] at heq
         have heqX := (denote_substParams m S ls vps level k X ((I_st.ctors st.sort c).targetIndices i) vfds).symm

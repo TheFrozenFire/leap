@@ -5672,10 +5672,9 @@ mod tests {
         let mut en = Engine::new(std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false);
         let unfolded = en.named(two, &[]);
         let value = en.eval(ROOT, literal).ok().unwrap();
-        let caught = crate::limits::Limits::SPENT.check(|| {
-            assert!(en.conv(unfolded, value).is_err());
-            Ok(())
-        });
+        let scope = crate::limits::Limits::SPENT.enter();
+        assert!(en.conv(unfolded, value).is_err());
+        let caught = scope.exit(Ok(()));
         assert!(matches!(caught.unwrap_err().exception(), KernelException::DeterministicTimeout));
         assert!(en.conv(unfolded, value).ok().unwrap());
     }
