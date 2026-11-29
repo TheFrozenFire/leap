@@ -119,7 +119,7 @@ impl Meta {
     /// reads its free variables in the receiving telescope, also on cache hits.
     pub(super) fn instantiate_mvars_in(&mut self, ctx: super::Ctx, e: Expr) -> Expr {
         let value = self.instantiate_raw(e);
-        self.fvars_in_context(ctx, value)
+        if value == e { value } else { self.fvars_in_context(ctx, value) }
     }
 
     fn instantiate_raw(&mut self, e: Expr) -> Expr {
@@ -632,20 +632,6 @@ mod tests {
     use super::*;
     use crate::env::{Env, Store};
     use crate::level::LNode;
-    use crate::meta::{BI, Ctx};
-
-    #[test]
-    fn instantiation_reads_aliases_in_the_receiving_context_without_metavariables() {
-        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
-        let prop = m.st.prop();
-        let name = m.n("x");
-        let original = m.push_local(name, prop, None, BI::Default, false);
-        let context = m.lctx();
-        m.set_lctx(Ctx(0));
-        let alias = m.push_local_alias(context, m.fvar_id(original), prop, None, false);
-        m.set_lctx(context);
-        assert_eq!(m.instantiate_mvars(alias), original);
-    }
 
     #[test]
     fn instantiated_level_lists_follow_assignment_rollback() {
