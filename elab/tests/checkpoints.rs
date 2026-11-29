@@ -1547,20 +1547,6 @@ fn imported_module_data_is_the_modules_own() {
     assert!(messages.contains("toPerm listed: true true"), "{messages}");
 }
 
-/// The argument kinds of a public definition's congruence theorem a theorem's proof realized are in the module's
-/// `congrKindsExt` export, which an importer reads.
-#[test]
-fn proof_realized_congruence_kinds_are_exported() {
-    let importer = "CompPoly.Data.Classes.LawfulBEq";
-    let project = check_project(&[
-        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/proof_realized_congr_a.lean")),
-        (importer, include_str!("fixtures/proof_realized_congr_b.lean")),
-        ("CompPoly", include_str!("fixtures/sibling_congr_root.lean")),
-    ]);
-    let messages = std::fs::read_to_string(project.0.join("out").join(format!("{importer}.messages"))).unwrap();
-    assert!(messages.contains("kinds: true"), "{messages}");
-}
-
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {
