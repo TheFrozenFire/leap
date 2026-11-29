@@ -33,4 +33,5 @@ case $P in aeneas) src=$S/aeneas-lib/backends/lean;; comppoly) src=$S/projects/C
 if [ $# -gt 0 ]; then
   "$bin" build "$src" "$S/deps/$P" "$S/verif-elab/$P-env/modules" "$S/verif-elab/$P-env/meta" "$S/parse/stock/$P/export.jsonl" "$work/build" "$@" > "$work/build.log" 2>&1
 fi
+rm -f "$LEAP_NATIVE_HOT_OUT.lock"
 echo "$(wc -l < "$LEAP_NATIVE_HOT_OUT") functions ran"

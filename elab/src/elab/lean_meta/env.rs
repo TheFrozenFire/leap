@@ -4680,7 +4680,7 @@ fn import_built<C: Core>(rt: &mut Rt<H<C>>, ext: O, i: usize) -> R<State> {
         if let Some(p) = taker.clone() && let Some((old, _)) = rt.host.exts.applied.insert(i, (p.into_object(), 0)) { dec(old); }
         return Ok(state);
     }
-    let built = import_work(rt, |rt| build_state(rt, ext))?;
+    let built = super::meters::publication(i, "import", || import_work(rt, |rt| build_state(rt, ext)), |_| false)?;
     let state = super::meters::publication(i, "build", || built.publish(rt, i), |_| false)?;
     let Some(view) = view else { return Ok(state) };
     let Some(p) = persistent_ext(rt, i)? else { return Ok(state) };
@@ -4699,7 +4699,7 @@ fn import_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<State> {
     if let Some(s) = rt.host.exts.import_states.get(&i) {
         return Ok(s.clone());
     }
-    let built = import_work(rt, |rt| build_state(rt, ext))?;
+    let built = super::meters::publication(i, "import", || import_work(rt, |rt| build_state(rt, ext)), |_| false)?;
     let state = super::meters::publication(i, "build", || built.publish(rt, i), |_| false)?;
     rt.host.exts.import_states.insert(i, state.clone());
     Ok(state)

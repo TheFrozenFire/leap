@@ -14,7 +14,6 @@ use crate::{
     scope_backend::{Meta, Storage, TermHints},
     storage::{Base, Map, StableHash, table},
     term::{Node, Terms, Univ, Universes, level_record},
-    verified_interner::HintBucket,
 };
 use num_bigint::BigUint;
 use std::{
@@ -194,10 +193,7 @@ pub fn load_bootstrap_mapped(
 fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
     let meta = Arena::from_base(base(image.clone(), image.records(META), decode_meta));
-    let hints = Map::from_mapped_hash(
-        base(image.clone(), image.records(HINTS), decode_hint),
-        crate::storage::packed::HashSlots::new(&image, HINT_TABLE),
-    );
+    let hints = crate::hint_index::HintIndex::new(image.clone());
     let levels = Arena::from_base(base(
         image.clone(),
         image.records(LEVELS),
@@ -335,18 +331,6 @@ fn decode_display(image: &Image, i: usize) -> Arc<str> {
 }
 fn decode_display_entry(image: &Image, i: usize) -> (Arc<str>, u32) {
     (decode_display(image, i), i as u32)
-}
-fn decode_hint(image: &Image, i: usize) -> (u64, HintBucket) {
-    let r = record(image, HINTS, 4, i);
-    let ids = words(image, r[2], r[3]);
-    let mut rest = None;
-    for &id in ids[1..].iter().rev() {
-        rest = Some(Arc::new(HintBucket { id, rest }));
-    }
-    (
-        r[0] as u64 | (r[1] as u64) << 32,
-        HintBucket { id: ids[0], rest },
-    )
 }
 fn decode_decl_entry(image: &Image, i: usize) -> (u32, Arc<Decl>) {
     let r = record(image, DECLS, 8, i);
@@ -656,36 +640,22 @@ fn encode(input: &Input) -> Image {
             n,
         ]);
     }
-    let mut hints = Vec::new();
-    let mut hint_hashes = Vec::new();
-    // The snapshot uses full fingerprints, newest ID first within each bucket.
-    let mut entries = Vec::new();
-    if let Some(packed) = &input.t.hints.packed {
-        for (&hash, head) in packed.iter() {
-            let mut bucket = Some(head);
-            while let Some(found) = bucket {
-                entries.push((hash, found.id));
-                bucket = found.rest.as_deref();
-            }
-        }
-    }
+    // Every hinted node, the base's and the input's own, under its key in the image written here.
+    let (node_count, name_count) = (narrow(nodes.len() / 5), narrow(names.len() / 8));
+    let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
     for (_, &head) in input.t.hints.heads.entries() {
         let mut next = Some(head);
         while let Some(id) = next {
-            let hash = crate::verified_node_eq::fingerprint(&input.t.nodes[id as usize]);
-            entries.push((hash, id));
+            ids.push(id);
             next = input.t.hints.previous.get(&id).copied();
         }
     }
-    entries.sort_unstable_by_key(|&(hash, id)| (hash, std::cmp::Reverse(id)));
-    for bucket in entries.chunk_by(|a, b| a.0 == b.0) {
-        let hash = bucket[0].0;
-        let offset = narrow(pool.words.len());
-        let len = narrow(bucket.len());
-        pool.words.extend(bucket.iter().map(|&(_, id)| id));
-        hints.extend_from_slice(&[hash as u32, (hash >> 32) as u32, offset, len]);
-        hint_hashes.push(hash.stable_hash());
-    }
+    let entries = ids.into_iter().map(|id| {
+        let node = &input.t.nodes[id as usize];
+        let key = crate::hint_index::key(node, node_count, name_count).expect("a hinted node of the image");
+        (key, crate::verified_node_eq::fingerprint(node), id)
+    }).collect();
+    let (hint_directory, hints) = crate::hint_index::build(entries, crate::hint_index::keys(node_count, name_count));
     fn u32s(v: Vec<u32>) -> Data {
         Data::U32(Arc::new(v))
     }
@@ -703,7 +673,7 @@ fn encode(input: &Input) -> Image {
             u32s(pool.words),
             Data::Bytes(Arc::new(pool.bytes)),
             u32s(hints),
-            u64s(table(&hint_hashes)),
+            u32s(hint_directory),
             u64s(table(&level_hashes)),
             u64s(table(&name_hashes)),
             u64s(table(&display_hashes)),
@@ -888,6 +858,50 @@ mod tests {
         assert_eq!(input.t.node(Node::Bound(0)), second);
         assert_eq!(input.t.node(sort), first);
         assert_ne!(input.t.node(bound), second);
+    }
+    #[test]
+    fn the_hint_index_finds_the_nodes_hash_consing_found() {
+        use crate::verified_node_eq::fingerprint;
+
+        let mut input = fixture();
+        // Large buckets (applications of a few heads) and fingerprints equal in their low word.
+        let heads: Vec<u32> = (0..4).map(|i| input.t.node(Node::Bound(100_000 + i))).collect();
+        for i in 0..4000u32 {
+            let x = input.t.node(Node::Bound(i));
+            input.t.node(Node::App(heads[(i % 4) as usize], x));
+            input.t.node(Node::Lam(x, heads[(i % 4) as usize]));
+        }
+        let sort = Node::Sort(0);
+        input.t.node(sort.clone());
+        input.t.node(Node::Bound((fingerprint(&sort) as u32).wrapping_sub(fingerprint(&Node::Bound(0)) as u32)));
+        input.t.freeze();
+        let nodes: Vec<Node> = (0..input.t.nodes.len()).map(|i| input.t.nodes[i].clone()).collect();
+        let mut loaded = from_image(Arc::new(encode(&input)), NonZeroUsize::MIN).unwrap();
+        let mut reloaded = from_image(Arc::new(encode(&loaded)), NonZeroUsize::MIN).unwrap();
+        let mut checked = 0;
+        for n in nodes.into_iter().filter(|n| !matches!(n, Node::Free(_))) {
+            let expected = input.t.node(n.clone());
+            assert_eq!(loaded.t.node(n.clone()), expected, "{n:?}");
+            assert_eq!(reloaded.t.node(n), expected);
+            checked += 1;
+        }
+        assert!(checked > 12_000);
+    }
+    #[test]
+    fn a_malformed_hint_index_is_a_miss() {
+        let input = fixture();
+        let nodes: Vec<Node> = (0..input.t.nodes.len()).map(|i| input.t.nodes[i].clone()).collect();
+        let mut image = encode(&input);
+        let keys = image.u32s(HINT_TABLE).len();
+        let records = image.u32s(HINTS).len() / 2;
+        // Offsets running backwards and past the records, and ids past the nodes.
+        image.sections[HINT_TABLE - 1] = Data::U32(Arc::new((0..keys as u32).map(|k| (keys as u32 - k) * 7).collect()));
+        image.sections[HINTS - 1] = Data::U32(Arc::new((0..records as u32 * 2).map(|i| if i % 2 == 0 { i } else { u32::MAX - i }).collect()));
+        let mut loaded = from_image(Arc::new(image), NonZeroUsize::MIN).unwrap();
+        for n in nodes.into_iter().filter(|n| !matches!(n, Node::Free(_))) {
+            let id = loaded.t.node(n.clone());
+            assert_eq!(loaded.t.nodes[id as usize], n);
+        }
     }
     #[test]
     fn page_budget_preserves_pinned_views_and_committed_overlays() {

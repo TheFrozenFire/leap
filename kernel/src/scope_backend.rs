@@ -7,7 +7,7 @@ use crate::{
     scope_store::{Shape, Store, StoreView},
     storage::Map,
     verified_cache::Cache,
-    verified_interner::{HintBucket, Interner},
+    verified_interner::Interner,
     verified_metadata::max_free,
     verified_scope,
 };
@@ -147,17 +147,17 @@ pub struct Storage {
 }
 
 /// Mutable hints store a 32-bit fingerprint and the newest node ID. Only
-/// collisions need a link to an older candidate. Packed hints use the full
-/// on-disk fingerprint and remain shared by every fork.
+/// collisions need a link to an older candidate. The image's hints are its
+/// index, read in place and shared by every fork.
 #[derive(Default)]
 pub struct TermHints {
-    pub(crate) packed: Option<Arc<Map<u64, HintBucket>>>,
+    pub(crate) packed: Option<Arc<crate::hint_index::HintIndex>>,
     pub(crate) heads: Interner<u32>,
     pub(crate) previous: Interner<u32>,
 }
 
 impl TermHints {
-    pub(crate) fn from_packed(packed: Map<u64, HintBucket>) -> Self {
+    pub(crate) fn from_packed(packed: crate::hint_index::HintIndex) -> Self {
         Self { packed: Some(Arc::new(packed)), ..Self::default() }
     }
 
@@ -397,12 +397,13 @@ impl Storage {
         if !include_base {
             return None;
         }
-        let mut bucket = self.hints.packed.as_ref()?.get(&hash);
-        while let Some(found) = bucket {
-            if self.matches_hint(found.id, node, leaf) {
-                return Some(found.id);
+        // The index's candidates of another whole fingerprint cannot equal the node: keeping only those of
+        // `hash` tries the nodes a fingerprint-keyed table would, in its order.
+        for id in self.hints.packed.as_ref()?.candidates(node, hash) {
+            let Some(old) = self.nodes.try_get(id as usize) else { continue };
+            if crate::verified_node_eq::fingerprint(old) == hash && self.matches_hint(id, node, leaf) {
+                return Some(id);
             }
-            bucket = found.rest.as_deref();
         }
         None
     }
