@@ -49,7 +49,8 @@ sync_shared "$id" "$SHARED_PINNED" >> "$out/vm.log" 2>&1
 native_objects_get "$id" >> "$out/vm.log" 2>&1
 vm_ssh "$id" "touch /home/agent/validate/.native-marker-probe"
 echo "shared data generation $SHARED_PINNED" >> "$out/vm.log"
-vm_rsync "$id" "$repo/bench/validate-part.sh" "$id:/home/agent/validate/"
+# The part script with the files it runs beside it, as validation's (validate.sh): the memory sampler, the stock wall.
+vm_rsync "$id" "$repo/bench/validate-part.sh" "$repo/bench/cgroup-anon-peak.py" "$repo/bench/stock-wall.py" "$id:/home/agent/validate/"
 vm_ssh "$id" "rm -rf $vout && mkdir -p $vout"
 # run_on SECONDS ARG...: the script on stdin with ARGs on the VM, given at most SECONDS.
 run_on() {
