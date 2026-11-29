@@ -875,6 +875,7 @@ impl<C: Core> Elab<C> {
                 && decl.kind() == self.k.let_id_decl
                 && decl.arg(2).nargs() > 0
                 && decl.arg(4).kind() == self.k.by_tactic
+                && decl.arg(4).arg(1).arg(0).kind() == self.k.tactic_seq1
             {
                 // `have id bs* : type := by tacs` is `focus (refine no_implicit_lambda% (have id bs* : type := ?body; ?_);
                 // case body => tacs)`: the tactics run on the goal `?body` itself, not as a term-level `by` (which

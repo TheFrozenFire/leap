@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # From the Leap checkout, build Mathlib at PIN into OUT with an empty Leap cache.
 # MODULES lists workspace targets, one per line. The default target is Mathlib.
-# WORKSPACE is a project checkout relative to the shared data directory.
+# WORKSPACE is a project checkout relative to the shared data directory. PIN is `none` for a workspace without Mathlib,
+# whose MODULES it then takes; its coverage is that of its root package's tracked sources.
 # Usage: mathlib-cold.sh OUT PIN [MODULES [WORKSPACE]]
 set -euo pipefail
 out=$(realpath -m "$1")
@@ -44,6 +45,9 @@ if len(set(targets)) != len(targets):
     raise SystemExit(f"{source}: duplicate workspace targets")
 out.write_text("\n".join(targets) + "\n")
 TARGETS
+elif [ "$mathlib" = none ]; then
+  printf 'A workspace without Mathlib needs its MODULES.\n' >&2
+  exit 1
 else
   printf 'Mathlib\n' > "$work/targets.txt"
 fi
@@ -54,6 +58,9 @@ case "$workspace" in
   projects/CompStark) reference=compstark ;;
   aeneas-lib/backends/lean) reference=aeneas ;;
   projects/Clean) reference=clean ;;
+  projects/Duper) reference=duper ;;
+  projects/veil) reference=veil ;;
+  projects/Strata) reference=strata ;;
   *) printf 'Unknown cold build workspace %s.\n' "$workspace" >&2; exit 1 ;;
 esac
 
@@ -114,19 +121,31 @@ for package in manifest["packages"]:
     git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
     git(checkout, "remote", "add", "origin", package["url"])
 PACKAGES
-mathlib_source=$project
-if [ -n "$workspace" ]; then
-  mathlib_source=$project/.lake/packages/mathlib
-fi
-if [ "$(git -C "$mathlib_source" rev-parse HEAD)" != "$mathlib" ]; then
-  printf 'Expected Mathlib revision %s in %s.\n' "$mathlib" "$mathlib_source" >&2
-  exit 1
+# The sources whose coverage the build's audit checks: Mathlib's, or a workspace without Mathlib's root package's.
+if [ "$mathlib" = none ]; then
+  if [ -e "$project/.lake/packages/mathlib" ]; then
+    printf 'Workspace %s has Mathlib: give its PIN.\n' "$workspace" >&2
+    exit 1
+  fi
+  sources=$project
+  scope_sources=package
+else
+  sources=$project
+  if [ -n "$workspace" ]; then
+    sources=$project/.lake/packages/mathlib
+  fi
+  if [ "$(git -C "$sources" rev-parse HEAD)" != "$mathlib" ]; then
+    printf 'Expected Mathlib revision %s in %s.\n' "$mathlib" "$sources" >&2
+    exit 1
+  fi
+  scope_sources=mathlib
 fi
 printf '%s\n' "$project" > "$out/workspace.txt"
 
 mkdir -p "$work/cache/toolchains" "$work/empty" "$work/tmp" "$work/bin" "$work/elan/toolchains/$toolchain"
 ln -s "$base" "$work/cache/toolchains/$toolchain"
-cp --reflink=auto "$repo/elab/target/release/leap-elab" "$work/bin/"
+# leap, and the launcher it writes executables from (`launch::write_executable`: `leap-launch` beside it).
+cp --reflink=auto "$repo/elab/target/release/leap-elab" "$repo/elab/target/release/leap-launch" "$work/bin/"
 ln -s leap-elab "$work/bin/leap"
 # The toolchain's native library ships with leap, as stock's libleanshared ships with its toolchain: built for this
 # binary from the toolchain set before the build, next to the binary, where the build loads it.
@@ -187,7 +206,7 @@ for part in dependencies build; do
   fi
 done
 if [ -d "$out/.lake/leap" ]; then
-  python3 - "$mathlib_source" "$out" "$base/modules.txt" "${modules:+closure}" <<'PY'
+  python3 - "$sources" "$out" "$base/modules.txt" "${modules:+closure}" "$scope_sources" <<'PY'
 from collections import Counter
 import json
 from pathlib import Path
@@ -197,18 +216,22 @@ import sys
 
 project, out, base_manifest = map(Path, sys.argv[1:4])
 scope = sys.argv[4] or "all"
+# The sources: Mathlib's (`Mathlib.lean` and `Mathlib/`), or a root package's (its files outside `.lake`).
+kind = sys.argv[5]
 plan = json.loads((out / "plan.json").read_text())
 graph = {row["name"]: row for row in plan["modules"]}
 base = {line.split()[0] for line in base_manifest.read_text().splitlines() if line.strip()}
 requested = set((out / "targets.txt").read_text().splitlines())
 resolved = {row["target"] for row in plan["targets"]}
 
+def counted(file):
+    if kind == "mathlib":
+        return file == project / "Mathlib.lean" or file.is_relative_to(project / "Mathlib")
+    return file.is_relative_to(project) and not file.is_relative_to(project / ".lake")
+
 def sources(names):
     files = (Path(graph[name]["file"]) for name in names)
-    return {
-        str(file.relative_to(project)) for file in files
-        if file == project / "Mathlib.lean" or file.is_relative_to(project / "Mathlib")
-    }
+    return {str(file.relative_to(project)) for file in files if counted(file)}
 
 closure = set()
 missing = set()
@@ -226,9 +249,8 @@ while todo:
         if imp["module"] not in base or imp["module"] in graph
     )
 
-tracked = subprocess.check_output(
-    ["git", "-C", project, "ls-files", "-z", "--", "Mathlib.lean", "Mathlib"]
-).decode().split("\0")
+pathspecs = ["Mathlib.lean", "Mathlib"] if kind == "mathlib" else ["*.lean"]
+tracked = subprocess.check_output(["git", "-C", project, "ls-files", "-z", "--", *pathspecs]).decode().split("\0")
 tracked_files = {name for name in tracked if name.endswith(".lean")}
 planned_files = sources(graph)
 expected_files = sources(closure) if scope == "closure" else tracked_files
@@ -243,6 +265,10 @@ for part in ("dependencies", "build"):
     part_rows = [json.loads(line) for line in status.read_text().splitlines()]
     by_module = {row["module"]: row for row in part_rows}
     duplicate_rows += len(part_rows) - len(by_module)
+    # A module the dependencies' build made and the workspace's build then took from the user cache (when a dependency
+    # failed, that build is over the base set) was built by this run: its row is the dependencies' build's.
+    by_module = {name: row for name, row in by_module.items()
+                 if not (row.get("cached") and rows.get(name, {}).get("status") == "built" and not rows[name].get("cached"))}
     rows.update(by_module)
     message_files.update({name: directory / f"{name}.messages" for name in by_module})
 with (out / "status.jsonl").open("w") as status:
@@ -252,11 +278,11 @@ planned = set(graph)
 coverage = dict(
     scope=scope,
     targets=len(requested),
-    tracked_mathlib=len(tracked_files),
-    expected_mathlib=len(expected_files),
-    planned_mathlib=len(expected_files & planned_files),
-    missing_mathlib=sorted(expected_files - planned_files),
-    untracked_mathlib=sorted(planned_files - tracked_files),
+    tracked_sources=len(tracked_files),
+    expected_sources=len(expected_files),
+    planned_sources=len(expected_files & planned_files),
+    missing_sources=sorted(expected_files - planned_files),
+    untracked_sources=sorted(planned_files - tracked_files),
     missing_targets=sorted(requested - resolved),
     extra_targets=sorted(resolved - requested),
     duplicate_targets=len(plan["targets"]) - len(resolved),
@@ -300,16 +326,16 @@ for module in sorted(names, key=lambda m: (-roots[m], m)):
 summary = dict(coverage=coverage, counts=counts, cached=cached, standIns=stand_ins, roots=report)
 (out / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
 print(dict(counts), "cached", cached)
-print(f"plan covers {coverage['planned_mathlib']}/{coverage['expected_mathlib']} expected Mathlib sources,"
+print(f"plan covers {coverage['planned_sources']}/{coverage['expected_sources']} expected {kind} sources,"
       f" {coverage['recorded']}/{coverage['planned']} unique status rows")
 for row in report:
     print(row["blocks"], row["module"], row["stage"], (row["reason"] or "").splitlines()[:2])
 errors = (
-    "missing_mathlib", "untracked_mathlib", "missing_targets", "extra_targets", "duplicate_targets", "empty_targets",
+    "missing_sources", "untracked_sources", "missing_targets", "extra_targets", "duplicate_targets", "empty_targets",
     "missing_imports", "extra_plan_modules", "duplicate_plan_rows", "missing_rows", "extra_rows", "duplicate_rows",
 )
 if any(coverage[key] for key in errors):
-    raise SystemExit("Mathlib targets, sources, plan and build status cover different modules")
+    raise SystemExit("Targets, sources, plan and build status cover different modules")
 if cached or stand_ins:
     raise SystemExit(f"Cold Mathlib used {cached} cached modules and {stand_ins} stand-ins")
 PY
