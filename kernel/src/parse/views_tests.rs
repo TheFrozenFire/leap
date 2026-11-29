@@ -606,3 +606,23 @@ fn a_failed_transaction_refuses_module_registration_and_memory_release() {
         assert!(error.contains("rollback required"), "{error}");
     }
 }
+
+#[test]
+fn a_hidden_blocks_omitted_recursor_name_gets_a_copy() {
+    let mut input = Input::new(NonZeroUsize::MIN);
+    module(&mut input, 0, &[], |input| inductive(input, false)).unwrap();
+    // The export lane leaves an omitted recursor's row out of the installed package.
+    let rec = input.env.name("T.rec");
+    crate::env::copy_on_write(&mut input.env.decls).remove(&rec);
+    let ty = input.t.node(Node::Sort(0));
+    let declare = |input: &mut Input| {
+        let name = input.declaration_name(rec);
+        input.declare(Declaration::Axiom { signature: Signature { name, params: vec![], ty }, unsafe_: false })?;
+        input.flush()
+    };
+    let error = module(&mut input, 1, &[0], declare).unwrap_err().to_string();
+    assert!(error.contains("duplicate declaration T.rec"), "{error}");
+    module(&mut input, 2, &[], declare).unwrap();
+    let copy = resolved(&mut input, 3, &[2], rec);
+    assert_eq!(input.env.names[copy as usize].as_ref(), "T.rec._leap_copy.#1");
+}

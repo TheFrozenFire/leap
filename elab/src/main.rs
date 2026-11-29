@@ -96,6 +96,7 @@ fn command() {
             let p = |i: usize| std::path::Path::new(&args[i]);
             build::deps::from_build(p(2), p(3), p(4));
         }
+        Some("meta-export") => std::process::exit(cli::meta_export(&args[2..])),
         Some("compare-artifacts") => {
             assert_eq!(args.len(), 8, "compare-artifacts SET STATUS STOCK_EXPORT STOCK_META STOCK_PARSE OUT");
             let p = |i: usize| std::path::Path::new(&args[i]);

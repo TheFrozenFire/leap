@@ -16,10 +16,10 @@ G = 1 << 30
 def group(cls):
     if cls.startswith('anon'):
         return cls
-    for pattern, name in ((r'kernelbase', 'kernel image (mapped)'), (r'/build-cache/', 'dependency set snapshot (mapped)'),
+    for pattern, name in ((r'kernelbase', 'kernel image (mapped)'), (r'/\.cache/leap/projects/', 'dependency set snapshot (mapped)'),
                           (r'/native/.*\.so', 'native code (mapped)'), (r'leap-elab$', 'leap-elab binary'),
                           (r'\.leap$|/artifacts/', 'module artifacts (mapped)'), (r'\.olean', 'olean files (mapped)'), (r'lean-meta', 'meta-layer build (mapped)'),
-                          (r'leap-cache/prepared', 'prepared interpreter code (mapped)'), (r'leap-cache/startup', 'startup cache (mapped)'),
+                          (r'\.cache/leap/prepared', 'prepared interpreter code (mapped)'), (r'\.cache/leap/startup', 'startup cache (mapped)'),
                           (r'term-index', 'term index (mapped)'), (r'\.so', 'shared libraries'), (r'deps/', 'build deps (mapped)')):
         if re.search(pattern, cls):
             return name
