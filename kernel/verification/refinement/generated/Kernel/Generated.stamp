@@ -1,0 +1,8 @@
+commit 3bd9c90e1636cb22db458e49c81e45b7161b1013
+patches 01-rust-unblocking-rewrites.patch:a69681e0fabd1b4684d572c636d3542213e0f36165d86fd5450a43108d2e0d24 02-parse-worker-factoring.patch:093a5e99938d4c98fcba6f6631cbc1ac0c1385dbcd0b4ff7fa4d82d5e3c1977a
+mode slice
+sources 058d80694d8dc6f6f23f13701cd14b96e97e1521b89cf887ac4b50980948f5c0
+generated a6f26769ab88216e90ec2e62ef79eb707c240cbe01fa158342c941937e076c80
+charon 0.1.308 (90d3f8dc4cce1bfc0be93af508ead6afee833492)
+aeneas 6ada8662
+lean leanprover/lean4:v4.36.0-rc2

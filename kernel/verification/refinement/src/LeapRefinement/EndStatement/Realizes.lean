@@ -95,7 +95,7 @@ inductive ExprTreeEq (a₁ a₂ : CapturedArenas) : U32 → U32 → Prop where
       ExprTreeEq a₁ a₂ e₁ e₂
   | natLit {e₁ e₂ k₁ k₂} :
       a₁.nodes e₁.val = some (.Nat k₁) → a₂.nodes e₂.val = some (.Nat k₂) →
-      k₁.toNat = k₂.toNat → ExprTreeEq a₁ a₂ e₁ e₂
+      k₁.val = k₂.val → ExprTreeEq a₁ a₂ e₁ e₂
   | strLit {e₁ e₂ s₁ s₂} :
       a₁.nodes e₁.val = some (.Str s₁) → a₂.nodes e₂.val = some (.Str s₂) →
       stringContents s₁ = stringContents s₂ → ExprTreeEq a₁ a₂ e₁ e₂
@@ -217,33 +217,31 @@ structure SubmittedIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {pre₀ : punitE
     (block : Kernel.declaration.InductiveBlock) (preArenas : CapturedArenas) : Prop where
   nsortsEq : ι.nsorts = block.types.val.length
   nparamsEq : ι.nparams = block.params.val
-  levelsExist : ∃ (ps : List U32) (hnodup : ps.Nodup),
-    ι.nlevels = ps.length ∧
-    (∀ (s : Fin ι.nsorts),
+  levelsExist : ∃ (ps : List U32) (hnodup : ps.Nodup) (hnl : ι.nlevels = ps.length),
+    ∀ (s : Fin ι.nsorts),
       let ind := block.types.val[s.val]'(by omega)
       ind.signature.params.val = ps ∧
       ι.nindices s = ind.indices.val ∧
-      ι.nctors s = ind.constructors.val.length ∧
-      -- Family signature reading in predecessor `E₀`:
-      (∃ A u,
-        TypedRead E₀ .all B₀ preArenas.nodes preArenas.levels ps hnodup .nil (fun _ => none)
-          ind.signature.ty A (.sort u) ∧
-        E₀[.nil] ⊢ A ≡ (I.argTele s).pi (.sort I.level) typ) ∧
-      -- Whole constructor type reading in family-only scope `stageFRules`:
-      ∀ (c : Fin (ι.nctors s)),
-        let ctor := ind.constructors.val[c.val]'(by omega)
-        ctor.signature.params.val = ps ∧
-        ι.allCtorArity (.inl s) c = ctor.fields.val ∧
-        ∃ (B_F : BindingTable (E₀.snoc (.inductive I)) (pre₀ ≫ Env.Prefix.step .refl))
-          (C_ty : Expr (ζ₀.snoc (.inductive ι)) ι.nlevels 0) (uC : Level ι.nlevels),
-          B_F.indDecor .here = some decor ∧
-          TypedRead (E₀.snoc (.inductive I)) stageFRules B_F preArenas.nodes preArenas.levels
-            ps hnodup .nil (fun _ => none) ctor.signature.ty
-            (cast (by rw [← ‹ι.nlevels = ps.length›]) C_ty)
-            (.sort (cast (by rw [← ‹ι.nlevels = ps.length›]) uC)) ∧
-          TypeEqR (E₀.snoc (.inductive I)) stageFRules .nil C_ty
-            (ctorHeadSpec (E₀.snoc (.inductive I)) .here s c Level.param
-              (decor.ctorPerm (.inl s) c) (decor.srcFields (.inl s) c)).type)
+      ∃ (hnc : ι.nctors s = ind.constructors.val.length),
+        -- Family signature reading in predecessor `E₀`:
+        (∃ (A : Expr ζ₀ ps.length 0) (u : Level ps.length),
+          TypedRead E₀ .all B₀ preArenas.nodes preArenas.levels ps hnodup .nil (fun _ => none)
+            ind.signature.ty A (.sort u) ∧
+          E₀[.nil] ⊢ (hnl.symm ▸ A) ≡ (I.argTele s).pi (.sort I.level) typ) ∧
+        -- Whole constructor type reading in family-only scope `stageFRules`:
+        ∀ (c : Fin (ι.nctors s)),
+          let ctor := ind.constructors.val[c.val]'(by omega)
+          ctor.signature.params.val = ps ∧
+          ι.allCtorArity (.inl s) c = ctor.fields.val ∧
+          ∃ (B_F : BindingTable (E₀.snoc (.«inductive» I)) (Env.Prefix.trans pre₀ (Env.Prefix.step .refl)))
+            (C_ty : Expr (ζ₀.snoc (.«inductive» ι)) ι.nlevels 0) (uC : Level ι.nlevels),
+            B_F.indDecor .here = some decor ∧
+            TypedRead (E₀.snoc (.«inductive» I)) stageFRules B_F preArenas.nodes preArenas.levels
+              ps hnodup .nil (fun _ => none) ctor.signature.ty
+              (hnl ▸ C_ty) (.sort (hnl ▸ uC)) ∧
+            TypeEqR (E₀.snoc (.«inductive» I)) stageFRules .nil C_ty
+              (ctorHeadSpec (E₀.snoc (.«inductive» I)) .here s c Level.param
+                (decor.ctorPerm (.inl s) c) (decor.srcFields (.inl s) c)).type
   fieldExchanges : ∀ (s : ι.SortIdx) (c : Fin (ι.allNctors s)),
     TypedFieldExchange E₀ I decor s c
   auxClosureOrdered : ∀ (a : Fin ι.nnested),
@@ -261,9 +259,9 @@ structure SubmittedIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {pre₀ : punitE
    enabling the new ι rule), and in the completed world `E₁` reads to an expression typed-equal
    to the saturated redex under every well-typed instantiation. -/
 structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι)
-    {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as}
-    (B₁ : BindingTable (E₀.snoc (.inductive I)) pre₁)
-    (decor : IndBlockDecor (E₀.snoc (.inductive I)) .here)
+    {pre₁ : punitEnv.as ⟶ (E₀.snoc (.«inductive» I)).as}
+    (B₁ : BindingTable (E₀.snoc (.«inductive» I)) pre₁)
+    (decor : IndBlockDecor (E₀.snoc (.«inductive» I)) .here)
     (block : Kernel.declaration.InductiveBlock)
     (installed : RowDelta) : Prop where
   expectedRolesPresent :
@@ -276,7 +274,9 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
       ∃ (recName : U32) (recDecl : Kernel.env.Decl)
         (nParams nIndices nMotives nMinors : Usize) (rules : alloc.vec.Vec Kernel.env.Rule)
         (kFlag : Bool) (indName : U32)
-        (psRec : List U32) (hnodup : psRec.Nodup),
+        (psRec : List U32) (hnodup : psRec.Nodup)
+        (hpsLen : psRec.length = (if decor.onlyProp then ι.nlevels else ι.nlevels + 1))
+        (hrulesLen : rules.val.length = ι.allNctors idx),
         (recName, recDecl) ∈ installed.rows ∧
         SafeDecl recDecl ∧
         recDecl.params.val = psRec ∧
@@ -285,31 +285,32 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
         nIndices.val = ι.allNindices idx ∧
         nMotives.val = ι.nsorts + ι.nnested ∧
         nMinors.val = Fin.sum ι.nctors + Fin.sum ι.auxNctors ∧
-        psRec.length = (if decor.onlyProp then ι.nlevels else ι.nlevels + 1) ∧
         -- Recursor signature matches the adapted public wrapper type (`recrHeadSpecWithPerm`):
-        (∃ (R_ty : Expr (ζ₀.snoc (.inductive ι)) psRec.length 0) (uR : Level psRec.length),
-          TypedRead (E₀.snoc (.inductive I)) .all B₁ installed.postArenas.nodes
+        (∃ (R_ty : Expr (ζ₀.snoc (.«inductive» ι)) psRec.length 0) (uR : Level psRec.length),
+          TypedRead (E₀.snoc (.«inductive» I)) .all B₁ installed.postArenas.nodes
             installed.postArenas.levels psRec hnodup .nil (fun _ => none)
             recDecl.ty R_ty (.sort uR) ∧
           let ls : Fin ι.nlevels → Level psRec.length := fun j =>
-            if decor.onlyProp then .param ⟨j.val, by omega⟩
-            else .param ⟨j.val + 1, by omega⟩
+            if hop : decor.onlyProp then
+              .param ⟨j.val, by have := j.isLt; simp [hop] at hpsLen; omega⟩
+            else
+              .param ⟨j.val + 1, by have := j.isLt; simp [hop] at hpsLen; omega⟩
           let l : Level psRec.length :=
-            if decor.onlyProp then .zero else .param ⟨0, by omega⟩
-          (E₀.snoc (.inductive I))[.nil] ⊢ R_ty ≡
-            (recrHeadSpecWithPerm (E₀.snoc (.inductive I)) .here idx ls l decor).type typ) ∧
+            if hop : decor.onlyProp then .zero
+            else .param ⟨0, by simp [hop] at hpsLen; omega⟩
+          (E₀.snoc (.«inductive» I))[.nil] ⊢ R_ty ≡
+            (recrHeadSpecWithPerm (E₀.snoc (.«inductive» I)) .here idx ls l decor).type typ) ∧
         -- Positionwise rule vector indexed by all `Fin (ι.allNctors idx)`:
-        rules.val.length = ι.allNctors idx ∧
         ∀ (c : Fin (ι.allNctors idx)),
           let rule := rules.val[c.val]'(by omega)
           rule.nfields.val = ι.allCtorArity idx c ∧
           -- Oriented RHS typed in stage `R₀` (before enabling ι) and equal to the saturated redex in `E₁`:
-          ∃ (rhsExpr : Expr (ζ₀.snoc (.inductive ι)) psRec.length 0)
-            (rhsTy : Expr (ζ₀.snoc (.inductive ι)) psRec.length 0),
-            TypedRead (E₀.snoc (.inductive I)) stageR0Rules B₁ installed.postArenas.nodes
+          ∃ (rhsExpr : Expr (ζ₀.snoc (.«inductive» ι)) psRec.length 0)
+            (rhsTy : Expr (ζ₀.snoc (.«inductive» ι)) psRec.length 0),
+            TypedRead (E₀.snoc (.«inductive» I)) stageR0Rules B₁ installed.postArenas.nodes
               installed.postArenas.levels psRec hnodup .nil (fun _ => none)
               rule.rhs rhsExpr rhsTy ∧
-            TypedRead (E₀.snoc (.inductive I)) .all B₁ installed.postArenas.nodes
+            TypedRead (E₀.snoc (.«inductive» I)) .all B₁ installed.postArenas.nodes
               installed.postArenas.levels psRec hnodup .nil (fun _ => none)
               rule.rhs rhsExpr rhsTy
 
@@ -318,8 +319,8 @@ only requires existence of a positional `I` with `InductiveBlockWF E₀ I`, succ
 `E₀.snoc (.inductive I)`, matching arities, and type formation of each installed recursor
 signature and rule at its symbolic redex type (no `SubmittedIndCorresp` or `GeneratedRecCorresp`). -/
 structure PositionalIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι)
-    {pre₁ : punitEnv.as ⟶ (E₀.snoc (.inductive I)).as}
-    (B₁ : BindingTable (E₀.snoc (.inductive I)) pre₁)
+    {pre₁ : punitEnv.as ⟶ (E₀.snoc (.«inductive» I)).as}
+    (B₁ : BindingTable (E₀.snoc (.«inductive» I)) pre₁)
     (block : Kernel.declaration.InductiveBlock) (installed : RowDelta) : Prop where
   wf : InductiveBlockWF E₀ I
   nsortsEq : ι.nsorts = block.types.val.length
@@ -328,20 +329,20 @@ structure PositionalIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (
     ∀ (idx : ι.SortIdx),
       ∃ (recName : U32) (recDecl : Kernel.env.Decl)
         (nParams nIndices nMotives nMinors : Usize) (rules : alloc.vec.Vec Kernel.env.Rule)
-        (kFlag : Bool) (indName : U32) (psRec : List U32) (hnodup : psRec.Nodup),
+        (kFlag : Bool) (indName : U32) (psRec : List U32) (hnodup : psRec.Nodup)
+        (hrulesLen : rules.val.length = ι.allNctors idx),
         (recName, recDecl) ∈ installed.rows ∧
         SafeDecl recDecl ∧
         recDecl.params.val = psRec ∧
         recDecl.kind = .Recursor nParams nIndices nMotives nMinors rules kFlag indName ∧
-        rules.val.length = ι.allNctors idx ∧
         (∃ R_ty uR,
-          TypedRead (E₀.snoc (.inductive I)) .all B₁ installed.postArenas.nodes
+          TypedRead (E₀.snoc (.«inductive» I)) .all B₁ installed.postArenas.nodes
             installed.postArenas.levels psRec hnodup .nil (fun _ => none)
             recDecl.ty R_ty (.sort uR)) ∧
         ∀ (c : Fin (ι.allNctors idx)),
           let rule := rules.val[c.val]'(by omega)
           ∃ rhsExpr rhsTy,
-            TypedRead (E₀.snoc (.inductive I)) .all B₁ installed.postArenas.nodes
+            TypedRead (E₀.snoc (.«inductive» I)) .all B₁ installed.postArenas.nodes
               installed.postArenas.levels psRec hnodup .nil (fun _ => none)
               rule.rhs rhsExpr rhsTy
 
@@ -390,8 +391,8 @@ def StepDeclCore (fullInd : Bool) (epoch : InputId)
           HEq W₁.E (W₀.E.snoc (.axiom A)) ∧
           ∃ (ext : W₀.E.as ⟶ W₁.E.as),
             BindingsExtend W₀ W₁ ext scope₀ scope₁
-              [({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 },
-                .const .axiom sig.params.val.length (hζ ▸ Head.here))]
+              ([({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 },
+                .const .axiom sig.params.val.length (hζ ▸ Head.here))])
     | .Definition sig val hints .Safe =>
       ∃ (hnodup : sig.params.val.Nodup) (d : Kernel.env.Decl) (valInst : U32)
         (A : Expr W₀.ζ sig.params.val.length 0) (v : Expr W₀.ζ sig.params.val.length 0)
@@ -405,12 +406,12 @@ def StepDeclCore (fullInd : Bool) (epoch : InputId)
         TypedRead W₀.E .all B₀ captured.preArenas.nodes captured.preArenas.levels
           sig.params.val hnodup .nil (fun _ => none) val v A ∧
         W₀.E[.nil] ⊢ A : .sort u ∧ W₀.E[.nil] ⊢ v : A ∧
-        ∃ (hζ : W₁.ζ = W₀.ζ.snoc (.const .def sig.params.val.length)),
-          HEq W₁.E (W₀.E.snoc (.def A v)) ∧
+        ∃ (hζ : W₁.ζ = W₀.ζ.snoc (.const .«def» sig.params.val.length)),
+          HEq W₁.E (W₀.E.snoc (.«def» A v)) ∧
           ∃ (ext : W₀.E.as ⟶ W₁.E.as),
             BindingsExtend W₀ W₁ ext scope₀ scope₁
-              [({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 },
-                .const .def sig.params.val.length (hζ ▸ Head.here))]
+              ([({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 },
+                .const .«def» sig.params.val.length (hζ ▸ Head.here))])
     | .Theorem sig val =>
       ∃ (hnodup : sig.params.val.Nodup) (d : Kernel.env.Decl)
         (A : Expr W₀.ζ sig.params.val.length 0) (v : Expr W₀.ζ sig.params.val.length 0),
@@ -423,12 +424,12 @@ def StepDeclCore (fullInd : Bool) (epoch : InputId)
         TypedRead W₀.E .all B₀ captured.preArenas.nodes captured.preArenas.levels
           sig.params.val hnodup .nil (fun _ => none) val v A ∧
         W₀.E[.nil] ⊢ A : .sort .zero ∧ W₀.E[.nil] ⊢ v : A ∧
-        ∃ (hζ : W₁.ζ = W₀.ζ.snoc (.const .opaque sig.params.val.length)),
-          HEq W₁.E (W₀.E.snoc (.opaque A)) ∧
+        ∃ (hζ : W₁.ζ = W₀.ζ.snoc (.const .«opaque» sig.params.val.length)),
+          HEq W₁.E (W₀.E.snoc (.«opaque» A)) ∧
           ∃ (ext : W₀.E.as ⟶ W₁.E.as),
             BindingsExtend W₀ W₁ ext scope₀ scope₁
-              [({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 },
-                .const .opaque sig.params.val.length (hζ ▸ Head.here))]
+              ([({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 },
+                .const .«opaque» sig.params.val.length (hζ ▸ Head.here))])
     | .Opaque sig val false =>
       ∃ (hnodup : sig.params.val.Nodup) (d : Kernel.env.Decl)
         (A : Expr W₀.ζ sig.params.val.length 0) (v : Expr W₀.ζ sig.params.val.length 0)
@@ -441,12 +442,12 @@ def StepDeclCore (fullInd : Bool) (epoch : InputId)
         TypedRead W₀.E .all B₀ captured.preArenas.nodes captured.preArenas.levels
           sig.params.val hnodup .nil (fun _ => none) val v A ∧
         W₀.E[.nil] ⊢ A : .sort u ∧ W₀.E[.nil] ⊢ v : A ∧
-        ∃ (hζ : W₁.ζ = W₀.ζ.snoc (.const .opaque sig.params.val.length)),
-          HEq W₁.E (W₀.E.snoc (.opaque A)) ∧
+        ∃ (hζ : W₁.ζ = W₀.ζ.snoc (.const .«opaque» sig.params.val.length)),
+          HEq W₁.E (W₀.E.snoc (.«opaque» A)) ∧
           ∃ (ext : W₀.E.as ⟶ W₁.E.as),
             BindingsExtend W₀ W₁ ext scope₀ scope₁
-              [({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 },
-                .const .opaque sig.params.val.length (hζ ▸ Head.here))]
+              ([({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 },
+                .const .«opaque» sig.params.val.length (hζ ▸ Head.here))])
     | .Quotient sig qkind =>
       let (kq, qstr) := QuotKindMatches qkind
       ∃ (hnodup : sig.params.val.Nodup) (d : Kernel.env.Decl),
@@ -455,7 +456,7 @@ def StepDeclCore (fullInd : Bool) (epoch : InputId)
         InstalledSigMatches captured.preArenas rows.postArenas sig d ∧
         match qkind with
         | .«Type» =>
-          ∃ (ηEq : Head W₀.ζ (.inductive Eq.sig)) (occEq : Occurrence)
+          ∃ (ηEq : Head W₀.ζ (.«inductive» Eq.sig)) (occEq : Occurrence)
             (A : Expr (W₀.ζ.snoc .quot) sig.params.val.length 0) (u : Level sig.params.val.length)
             (Hspec : HeadSpec (W₀.ζ.snoc .quot) sig.params.val.length),
             B₀.coord occEq = some (.ind ηEq ⟨0, by decide⟩) ∧
@@ -468,8 +469,8 @@ def StepDeclCore (fullInd : Bool) (epoch : InputId)
               (W₀.E.snoc (.quot ηEq))[.nil] ⊢ A : .sort u ∧
               ∃ (ext : W₀.E.as ⟶ W₁.E.as),
                 BindingsExtend W₀ W₁ ext scope₀ scope₁
-                  [({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 },
-                    .quotTy (hζ ▸ Head.here))]
+                  ([({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 },
+                    .quotTy (hζ ▸ Head.here))])
         | .Constructor | .Lift | .Induction =>
           ∃ (ηQuot : Head W₀.ζ .quot) (occTy : Occurrence)
             (A : Expr W₀.ζ sig.params.val.length 0) (u : Level sig.params.val.length)
@@ -485,18 +486,19 @@ def StepDeclCore (fullInd : Bool) (epoch : InputId)
               let newRc : RoleCoord (ζ := W₁.ζ) :=
                 match qkind with
                 | .Constructor => .quotMk (ηQuot.map ext.sigs)
-                | .Lift        => .quotLift (ηQuot.map ext.sigs)
-                | .Induction   => .quotInd (ηQuot.map ext.sigs)
-                | .«Type»      => .quotTy (ηQuot.map ext.sigs)
+                | .Lift => .quotLift (ηQuot.map ext.sigs)
+                | .Induction => .quotInd (ηQuot.map ext.sigs)
+                | .«Type» => .quotTy (ηQuot.map ext.sigs)
               BindingsExtend W₀ W₁ ext scope₀ scope₁
-                [({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 }, newRc)]
+                ([({ epoch, eventIdx := captured.eventIdx, rowInBlock := 0 }, newRc)])
     | .Inductive block =>
       ∃ (ι : IndSig) (I : Inductive W₀.ζ ι)
-        (hζ : W₁.ζ = W₀.ζ.snoc (.inductive ι))
-        (hE : HEq W₁.E (W₀.E.snoc (.inductive I)))
-        (decor : IndBlockDecor (W₀.E.snoc (.inductive I)) .here),
+        (hζ : W₁.ζ = W₀.ζ.snoc (.«inductive» ι))
+        (hE : HEq W₁.E (W₀.E.snoc (.«inductive» I)))
+        (decor : IndBlockDecor (W₀.E.snoc (.«inductive» I)) .here),
         InductiveBlockWF W₀.E I ∧
-        ∃ (B₁' : BindingTable (W₀.E.snoc (.inductive I)) (W₀.seedFromPUnit ≫ W₀.aboveSeed ≫ Env.Prefix.step .refl)),
+        ∃ (B₁' : BindingTable (W₀.E.snoc (.«inductive» I))
+            (Env.Prefix.trans (Env.Prefix.trans W₀.seedFromPUnit W₀.aboveSeed) (Env.Prefix.step .refl))),
           HEq B₁ B₁' ∧
           B₁'.indDecor .here = some decor ∧
           (if fullInd then
@@ -515,14 +517,14 @@ def StepDecl (epoch : InputId) (captured : SubmittedBlock) (rows : RowDelta) (W�
 /-- A `Diagram` assigns a `World` to each required `HistoryCut` in a closed domain `inDom`
 (carrying the membership proof, inherited on every recursive predecessor, §3.3). -/
 structure Diagram where
-  inDom  : HistoryCut → Prop
+  inDom : HistoryCut → Prop
   closed : ∀ h, inDom h →
     match h with
-    | .fresh _      => True
-    | .loaded _     => True
-    | .snoc h' _    => inDom h'
+    | .fresh _ => True
+    | .loaded _ => True
+    | .snoc h' _ => inDom h'
     | .imported h' _ => inDom h'
-  world  : (h : HistoryCut) → inDom h → World
+  world : (h : HistoryCut) → inDom h → World
 
 /-- Bracket-like total lookup returning a world when `h` is in `D`'s domain. -/
 def Diagram.get (D : Diagram) (h : HistoryCut) (hh : D.inDom h) : World :=
@@ -552,7 +554,7 @@ def ReplayEq (replayRel : AcquisitionRecord → World → World → Prop)
     (W₀ : World) (acq : AcquisitionRecord) (W₁ : World) : Prop :=
   W₁.ζseed = W₀.ζseed ∧
   HEq W₁.seedEnv W₀.seedEnv ∧
-  (∃ ext : W₀.E.as ⟶ W₁.E.as, True) ∧
+  (∃ _ext : W₀.E.as ⟶ W₁.E.as, True) ∧
   replayRel acq W₀ W₁
 
 /-- `RealizesCore` (`ideas/kernel-end-statement.md` §3.3): structural recursion on `HistoryCut`
@@ -641,8 +643,8 @@ def CatalogueEq (D : Diagram) (h : HistoryCut) (hh : D.inDom h) : Prop :=
   (∀ sc₁ sc₂ o, (W.atScope sc₁).coord o = (W.atScope sc₂).coord o) ∧
   (∀ sc o, (∃ rc, (W.atScope sc).coord o = some rc) ↔ o ∈ safeOccurrences h) ∧
   (∀ sc (sig : Sig) (η : Head W.ζ sig),
-    η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map
-      (W.seedFromPUnit ≫ W.aboveSeed).sigs).position →
+    η.position ≠ ((Head.here : Head punitSigs (.«inductive» PUnit.sig)).map
+      (Env.Prefix.trans W.seedFromPUnit W.aboveSeed).sigs).position →
     ∃ o rc, (W.atScope sc).coord o = some rc ∧ rc.entryIndex = η.position)
 
 /-- Bidirectional axiom ledger `AxiomLedger h W` (`ideas/kernel-end-statement.md` §3.3):
@@ -662,8 +664,8 @@ def AxiomLedger (h : HistoryCut) (W : World) : Prop :=
     (∀ (nl : Nat) (η : Head W.ζ (.const .axiom nl)),
       ∃ entry ∈ axs,
         let (o, d, _) := entry
-        ∃ (hnl : d.params.val.length = nl),
-          (W.atScope sc).coord o = some (.const .axiom nl η)))
+        d.params.val.length = nl ∧
+        (W.atScope sc).coord o = some (.const .axiom nl η)))
 
 /-- `CutOK` (`ideas/kernel-end-statement.md` §3.3):
 a completed cut satisfies `Realizes`, `EnvWF`, `CatalogueEq`, and `AxiomLedger`. -/

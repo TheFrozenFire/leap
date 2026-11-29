@@ -59,48 +59,48 @@ inductive NameKeyDenotes (keys : Nat → Option Kernel.env.NameKey) : U32 → Le
       NameKeyDenotes keys n (.str m (stringContents s))
   | num {n p k m} :
       keys n.val = some (.Num p k) → NameKeyDenotes keys p m →
-      NameKeyDenotes keys n (.num m k.toNat)
+      NameKeyDenotes keys n (.num m k.val)
 
 /-- Undecorated public logical coordinate in `E : Env ζ`: identifies the exact entry head and
 component ordinal, without decorations (`onlyProp`, `Perm`) that could bypass injectivity. -/
 inductive RoleCoord {ζ : Sigs} : Type where
-  | const    (kind : ConstKind) (nlevels : Nat) (η : Head ζ (.const kind nlevels))
-  | ind      {ι : IndSig} (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts)
-  | ctor     {ι : IndSig} (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
-  | recr     {ι : IndSig} (η : Head ζ (.inductive ι)) (s : ι.SortIdx)
-  | quotTy   (η : Head ζ .quot)
-  | quotMk   (η : Head ζ .quot)
+  | const (kind : ConstKind) (nlevels : Nat) (η : Head ζ (.const kind nlevels))
+  | ind {ι : IndSig} (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts)
+  | ctor {ι : IndSig} (η : Head ζ (.inductive ι)) (s : Fin ι.nsorts) (c : Fin (ι.nctors s))
+  | recr {ι : IndSig} (η : Head ζ (.inductive ι)) (s : ι.SortIdx)
+  | quotTy (η : Head ζ .quot)
+  | quotMk (η : Head ζ .quot)
   | quotLift (η : Head ζ .quot)
-  | quotInd  (η : Head ζ .quot)
+  | quotInd (η : Head ζ .quot)
 
 /-- Entry position of the underlying logical head for every role constructor (§2.1). -/
 def RoleCoord.entryIndex {ζ : Sigs} : RoleCoord (ζ := ζ) → Nat
   | .const _ _ η => η.position
-  | .ind η _     => η.position
-  | .ctor η _ _  => η.position
-  | .recr η _    => η.position
-  | .quotTy η    => η.position
-  | .quotMk η    => η.position
-  | .quotLift η  => η.position
-  | .quotInd η   => η.position
+  | .ind η _ => η.position
+  | .ctor η _ _ => η.position
+  | .recr η _ => η.position
+  | .quotTy η => η.position
+  | .quotMk η => η.position
+  | .quotLift η => η.position
+  | .quotInd η => η.position
 
 /-- Per-inductive-block public decoration data (one fixed set per `η : Head ζ (.inductive ι)`,
 shared coherently across all constructors and recursors of that block). -/
 structure IndBlockDecor {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι)) where
-  ctorPerm  : (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) → Perm (ι.allCtorArity s c)
+  ctorPerm : (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) → Perm (ι.allCtorArity s c)
   srcFields : (s : ι.SortIdx) → (c : Fin (ι.allNctors s)) →
               Ctx ζ ι.nlevels ι.nparams (ι.nparams + ι.allCtorArity s c)
-  onlyProp  : Bool
+  onlyProp : Bool
 
 /-- `pre` includes the known private seed, including through a loaded base (§2.1). -/
 structure BindingTable {ζ : Sigs} (E : Env ζ) (pre : punitEnv.as ⟶ E.as) where
-  resolve  : U32 → Option Occurrence
-  coord    : Occurrence → Option (RoleCoord (ζ := ζ))
+  resolve : U32 → Option Occurrence
+  coord : Occurrence → Option (RoleCoord (ζ := ζ))
   indDecor : ∀ {ι} (η : Head ζ (.inductive ι)), Option (IndBlockDecor E η)
   coordInj : ∀ o₁ o₂ rc, coord o₁ = some rc → coord o₂ = some rc → o₁ = o₂
   seedPriv : ∀ o rc, coord o = some rc →
     rc.entryIndex ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map pre.sigs).position
-  support  : Lean.Name → Option Occurrence
+  support : Lean.Name → Option Occurrence
 
 /-- Private formation stage kind for a `ReadScope` (§2.1, §3.2). -/
 inductive FormationStage where
@@ -112,11 +112,11 @@ inductive FormationStage where
 
 /-- Captured epoch/event, arena, routing, visibility mask, and package stage (§2.1). -/
 structure ReadScope where
-  epoch    : InputId
+  epoch : InputId
   eventIdx : Nat
-  arenas   : CapturedArenas
-  view     : CapturedView
-  stage    : FormationStage
+  arenas : CapturedArenas
+  view : CapturedView
+  stage : FormationStage
 
 /-- Logical world at a history cut: seed environment extending `punitEnv`, endpoint environment `E`
 extending `seedEnv`, and scope-indexed `BindingTable`s (§2.1). -/
@@ -127,7 +127,7 @@ structure World where
   E : Env ζ
   seedFromPUnit : Env.Prefix punitEnv seedEnv
   aboveSeed : Env.Prefix seedEnv E
-  atScope : ReadScope → BindingTable E (seedFromPUnit ≫ aboveSeed)
+  atScope : ReadScope → BindingTable E (Env.Prefix.trans seedFromPUnit aboveSeed)
 
 /-! ### §2.2 Universes (`RawUnivDenotes` and `UnivDenotes`) -/
 
@@ -230,7 +230,7 @@ def publicCaseTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
       if hv : v.val < n + ι.allCtorNfields t c + ι.allCtorNrecFields t c then
         (fieldPermSubst ⟨v.val, hv⟩).wkN k
       else
-        .var ⟨0, by omega⟩
+        .sort .zero
     rawCore.subst σ
   let rec buildIhs : (k : Nat) → (hk : k ≤ nIhs) → Ctx ζ ℓ (n + arity) (n + arity + k)
     | 0, _ => .nil
@@ -245,22 +245,20 @@ def publicCaseType {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
   let arity := ι.allCtorArity t c
   let nIhs := ι.allCtorNIhs t c
   let p := d.ctorPerm t c
-  let nf := ι.allCtorNfields t c
-  let nr := ι.allCtorNrecFields t c
-  let ps' : Fin ι.nparams → Expr ζ ℓ (n + arity + nIhs) := fun q => (ps q).wkN (arity + nIhs)
-  let ms' : ι.SortIdx → Expr ζ ℓ (n + arity + nIhs) := fun s => (ms s).wkN (arity + nIhs)
-  let fds : Fin nf → Expr ζ ℓ (n + arity + nIhs) := fun f =>
+  let ps' : Fin ι.nparams → Expr ζ ℓ (n + arity + nIhs) := fun q => ((ps q).wkN arity).wkN nIhs
+  let ms' : ι.SortIdx → Expr ζ ℓ (n + arity + nIhs) := fun s => ((ms s).wkN arity).wkN nIhs
+  let fds : Fin (ι.allCtorNfields t c) → Expr ζ ℓ (n + arity + nIhs) := fun f =>
     .var ⟨n + (p.toLean ⟨f.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).val,
       by have := (p.toLean ⟨f.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).isLt; omega⟩
-  let recFds : Fin nr → Expr ζ ℓ (n + arity + nIhs) := fun r =>
-    .var ⟨n + (p.toLean ⟨nf + r.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).val,
-      by have := (p.toLean ⟨nf + r.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).isLt; omega⟩
+  let recFds : Fin (ι.allCtorNrecFields t c) → Expr ζ ℓ (n + arity + nIhs) := fun r =>
+    .var ⟨n + (p.toLean ⟨ι.allCtorNfields t c + r.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).val,
+      by have := (p.toLean ⟨ι.allCtorNfields t c + r.val, by dsimp [arity, IndSig.allCtorArity]; omega⟩).isLt; omega⟩
   let ret : Expr ζ ℓ (n + arity + nIhs) :=
     let is := fun i => E.allTargetIndex η ls ps' t c fds i
     let ctorApp :=
-      match t with
-      | .inl s₀ => .ctor η s₀ c ls ps' fds recFds
-      | .inr a =>
+      match t, c, fds, recFds with
+      | .inl s₀, c, fds, recFds => .ctor η s₀ c ls ps' fds recFds
+      | .inr a, c, fds, recFds =>
         let I := (E.get η).block
         let aux := I.auxSorts a
         let h := aux.ctorArity_eq c
@@ -271,7 +269,7 @@ def publicCaseType {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
   (publicCaseTele E η ls ps ms d t c).pi ret
 
 /-- Build the public recursor telescope with permuted minor types (`recrHeadSpecWithPerm`, §2.3). -/
-def publicRecrTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+noncomputable def publicRecrTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ : Nat} (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (d : IndBlockDecor E η) : Ctx ζ ℓ 0 (ι.recrEnd s) :=
   let coreTele := E.allRecrTele η s ls l
@@ -287,9 +285,17 @@ def publicRecrTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
             have := p.isLt; dsimp [IndSig.motivesEnd] at h1; omega⟩
           let ms : ι.SortIdx → Expr ζ ℓ k := fun t =>
             .var ⟨(IndSig.RecrBinder.motive (s := s) t).resolve.val, by
-              have hm := (IndSig.RecrBinder.motive (s := s) t).resolve.isLt
-              dsimp [IndSig.recrEnd, IndSig.casesEnd, IndSig.motivesEnd] at hm h1 ⊢
-              omega⟩
+              cases t with
+              | inl t₀ =>
+                have ht := t₀.isLt
+                simp only [IndSig.RecrBinder.resolve, Fin.val_castSucc, Fin.val_castAdd, Fin.val_natAdd]
+                dsimp [IndSig.motivesEnd] at h1
+                omega
+              | inr a₀ =>
+                have ha := a₀.isLt
+                simp only [IndSig.RecrBinder.resolve, Fin.val_castSucc, Fin.val_castAdd, Fin.val_natAdd]
+                dsimp [IndSig.motivesEnd] at h1
+                omega⟩
           let rec findPrimary (s₀ : Nat) (rem : Nat) : Option (Expr ζ ℓ k) :=
             if hs : s₀ < ι.nsorts then
               let nc := ι.nctors ⟨s₀, hs⟩
@@ -298,6 +304,7 @@ def publicRecrTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
               else
                 findPrimary (s₀ + 1) (rem - nc)
             else none
+          termination_by ι.nsorts - s₀
           let rec findAux (a₀ : Nat) (rem : Nat) : Option (Expr ζ ℓ k) :=
             if ha : a₀ < ι.nnested then
               let nc := ι.auxNctors ⟨a₀, ha⟩
@@ -306,6 +313,7 @@ def publicRecrTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
               else
                 findAux (a₀ + 1) (rem - nc)
             else none
+          termination_by ι.nnested - a₀
           let pubTy :=
             match findPrimary 0 targetIdx with
             | some t => t
@@ -320,7 +328,7 @@ def publicRecrTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
 parameters, motives, adapted minors, indices and major. Each core minor adapter is λ over
 positional fields and IHs followed by the public minor applied to those variables in public
 field and IH order, including each auxiliary specialization. -/
-def recrHeadSpecWithPerm {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
+noncomputable def recrHeadSpecWithPerm {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ : Nat} (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (d : IndBlockDecor E η) : HeadSpec ζ ℓ :=
   let base := ι.recrEnd s
@@ -331,7 +339,6 @@ def recrHeadSpecWithPerm {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.
   let adaptMinor (t : ι.SortIdx) (c : Fin (ι.allNctors t)) : Expr ζ ℓ base :=
     let arity := ι.allCtorArity t c
     let nIhs := ι.allCtorNIhs t c
-    let total := arity + nIhs
     let caseTele : Ctx ζ ℓ base (base + ι.allCtorNfields t c + ι.allCtorNrecFields t c + nIhs) :=
       E.allCaseTele η ls ps ms t c
     let minorVar : Expr ζ ℓ (base + ι.allCtorNfields t c + ι.allCtorNrecFields t c + nIhs) :=
@@ -362,7 +369,7 @@ def recrHeadSpecWithPerm {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.
 
 /-- Denotation of a `RoleCoord` at universe arguments `us` (`ideas/kernel-end-statement.md` §2.3).
 Returns `none` on missing decoration or incorrect level arity. -/
-def denoteCoord {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
+noncomputable def denoteCoord {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
     (B : BindingTable E pre) {ℓ : Nat}
     (rc : RoleCoord (ζ := ζ)) (us : List (Level ℓ)) : Option (Expr ζ ℓ 0) :=
   match rc with
@@ -385,47 +392,47 @@ def denoteCoord {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
         let ls ← listToFinFun rest ι.nlevels
         pure (recrHeadSpecWithPerm E η s ls l d).term
       | [] => none
-  | .quotTy η   => (quotHeadSpec E η .type us).map HeadSpec.term
-  | .quotMk η   => (quotHeadSpec E η .mk us).map HeadSpec.term
+  | .quotTy η => (quotHeadSpec E η .type us).map HeadSpec.term
+  | .quotMk η => (quotHeadSpec E η .mk us).map HeadSpec.term
   | .quotLift η => (quotHeadSpec E η .lift us).map HeadSpec.term
-  | .quotInd η  => (quotHeadSpec E η .ind us).map HeadSpec.term
+  | .quotInd η => (quotHeadSpec E η .ind us).map HeadSpec.term
 
 /-! ### Named literal expansions `C`, `N`, `L`, `S` (§2.3) -/
 
 /-- `C(k, us)`: designated support-name head expansion in `Option` (§2.3). -/
-def litC {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
+noncomputable def litC {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
     (B : BindingTable E pre) {ℓ : Nat} (k : Lean.Name) (us : List (Level ℓ)) :
     Option (Expr ζ ℓ 0) :=
   B.support k >>= B.coord >>= fun rc => denoteCoord E B rc us
 
 /-- `N(k)`: named Peano expansion of natural literal `k` (§2.3). -/
-def litN {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
+noncomputable def litN {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
     (B : BindingTable E pre) {ℓ : Nat} : Nat → Option (Expr ζ ℓ 0)
-  | 0 => litC E B (`Nat.zero) []
+  | 0 => litC E B `Nat.zero List.nil
   | k + 1 => do
-    let s ← litC E B (`Nat.succ) []
+    let s ← litC E B `Nat.succ List.nil
     let n ← litN E B k
     pure (.app s n)
 
 /-- `L(cs)`: named `List Char` expansion of Unicode scalar list `cs` (§2.3). -/
-def litL {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
+noncomputable def litL {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
     (B : BindingTable E pre) {ℓ : Nat} : List Char → Option (Expr ζ ℓ 0)
   | [] => do
-    let nil_ ← litC E B (`List.nil) [.zero]
-    let ch ← litC E B (`Char) []
+    let nil_ ← litC E B `List.nil ([Level.zero])
+    let ch ← litC E B `Char List.nil
     pure (.app nil_ ch)
   | c :: cs => do
-    let cons_ ← litC E B (`List.cons) [.zero]
-    let ch ← litC E B (`Char) []
-    let ofNat ← litC E B (`Char.ofNat) []
+    let cons_ ← litC E B `List.cons ([Level.zero])
+    let ch ← litC E B `Char List.nil
+    let ofNat ← litC E B `Char.ofNat List.nil
     let n ← litN E B c.toNat
     let tl ← litL E B cs
     pure (.app (.app (.app cons_ ch) (.app ofNat n)) tl)
 
 /-- `S(text)`: named `String.ofList (L(text.toList))` expansion of string literal `text` (§2.3). -/
-def litS {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
+noncomputable def litS {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
     (B : BindingTable E pre) {ℓ : Nat} (text : String) : Option (Expr ζ ℓ 0) := do
-  let ofL ← litC E B (`String.ofList) []
+  let ofL ← litC E B `String.ofList List.nil
   let l ← litL E B text.toList
   pure (.app ofL l)
 
@@ -495,7 +502,7 @@ inductive ExprDenotes {ζ : Sigs} (E : Env ζ) (K : HeadRuleSet ζ) {pre : punit
       ExprDenotes E K B nodes levels ps hnodup (Ξ.snocLet t' v') (liftFree φ) b b' →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e (.letE t' v' b')
   | natLit {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e k t} :
-      nodes e.val = some (.Nat k) → litN E B k.toNat = some t →
+      nodes e.val = some (.Nat k) → litN E B k.val = some t →
       ExprDenotes E K B nodes levels ps hnodup Ξ φ e t.wkClosed
   | strLit {n m : Nat} {Ξ : LocalTele ζ ps.length n m} {φ e s t} :
       nodes e.val = some (.Str s) → litS E B (stringContents s) = some t →

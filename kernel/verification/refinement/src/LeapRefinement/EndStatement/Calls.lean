@@ -23,10 +23,10 @@ abbrev TokenId := Nat × Nat
 
 /-- Pinned Rust `NonZeroUsize` type from the extracted `Kernel`. -/
 abbrev NonZeroUsize :=
-  Kernel.core.num.nonzero.NonZero Usize Kernel.core.num.niche_types.NonZeroUsizeInner
+  core.num.nonzero.NonZero Usize core.num.niche_types.NonZeroUsizeInner
 
 /-- Pinned Rust `num_bigint::BigUint` type from the extracted `Kernel`. -/
-abbrev BigUint := Kernel.num_bigint.biguint.BigUint
+abbrev BigUint := num_bigint.biguint.BigUint
 
 /-- Pinned Rust kernel diagnostic error type. -/
 abbrev KernelError := Kernel.error_ast.Error Kernel.error.Diagnostic
@@ -43,20 +43,20 @@ inductive ProvenanceSpec where
 /-- Rust `artifact::Module<'_>` call-argument payload. -/
 structure ModuleSpec where
   index : U32
-  name : String
+  «name» : String
   imports : List (U32 × Digest)
   partialAxioms : List (U32 × U32)
   toolchain : Digest
 
 /-- Rust `parse::views::ModuleIdentity<'_>` value returned by `declaration_identity`. -/
 inductive ModuleIdentityVal where
-  | native (name : String)
+  | native («name» : String)
   | local_ (ordinal : U32)
   deriving DecidableEq, Repr
 
 /-- Rust `parse::views::DeclarationIdentity<'_>` value. -/
 structure DeclarationIdentityVal where
-  module : ModuleIdentityVal
+  «module» : ModuleIdentityVal
   row : U32
   deriving DecidableEq, Repr
 
@@ -72,11 +72,11 @@ inductive IoResult (α : Type) where
 
 /-- Finite sum of the M4 module-view entry points (`parse/views.rs:483-677`). -/
 inductive ViewCallOp where
-  | nameNativeModule (module : U32) (name : String)
-  | declarationIdentity (name : U32)
+  | nameNativeModule («module» : U32) («name» : String)
+  | declarationIdentity («name» : U32)
   | baseModules (modules : List (String × List U32))
-  | baseOwner (n : U32) (module : U32)
-  | enterModule (module : U32) (name : String) (imports : List U32)
+  | baseOwner (n : U32) («module» : U32)
+  | enterModule («module» : U32) («name» : String) (imports : List U32)
   | visibleConstant (n : U32)
   | declarationName (n : U32)
   | declared (n : U32)
@@ -86,10 +86,10 @@ inductive ViewCallOp where
 
 /-- Finite sum of the M4 module-artifact entry points (`artifact/mod.rs:163-215`, `artifact/io.rs:17-40`). -/
 inductive ArtifactCallOp where
-  | beginModuleArtifact (module : ModuleSpec)
+  | beginModuleArtifact («module» : ModuleSpec)
   | rollbackModuleArtifact (tid : TokenId)
-  | commitModuleArtifact (tid : TokenId) (module : ModuleSpec) (provenance : ProvenanceSpec)
-  | importModuleArtifact (module : ModuleSpec) (bytes : ByteArray) (expectedHash : Digest)
+  | commitModuleArtifact (tid : TokenId) («module» : ModuleSpec) (provenance : ProvenanceSpec)
+  | importModuleArtifact («module» : ModuleSpec) (bytes : ByteArray) (expectedHash : Digest)
 
 /-- Finite sum of the M4 snapshot entry points (`snapshot.rs:34-41,75-103,139-191`). -/
 inductive SnapshotCallOp where
@@ -105,9 +105,9 @@ inductive SnapshotCallOp where
 
 /-- Finite sum of the M4 public row/syntax/count inspections (`parse.rs:355-387`). -/
 inductive InspectOp where
-  | getDecl (name : U32)
-  | nameKey (name : U32)
-  | nameText (name : U32)
+  | getDecl («name» : U32)
+  | nameKey («name» : U32)
+  | nameText («name» : U32)
   | nameCount
   | getLevel (level : U32)
   | getNode (expr : U32)
@@ -117,93 +117,93 @@ inductive InspectOp where
 /-- Concrete call alphabet; milestones `M1 ⊆ M2 ⊆ M3 ⊆ M4` are predicates `Allowed m`. -/
 inductive Call where
   -- M1: core incremental declaration checking
-  | newInput    (threads : NonZeroUsize)
-  | strName     (iid : InputId) («prefix» : U32) (s : String)
-  | numName     (iid : InputId) («prefix» : U32) (k : BigUint)
-  | level       (iid : InputId) (u : Kernel.level_ast.Univ)
-  | node        (iid : InputId) (e : Kernel.expr_ast.Node)
-  | declare     (iid : InputId) (d : Kernel.declaration.Declaration)
-  | flush       (iid : InputId)
+  | newInput (threads : NonZeroUsize)
+  | strName (iid : InputId) («prefix» : U32) (s : String)
+  | numName (iid : InputId) («prefix» : U32) (k : BigUint)
+  | level (iid : InputId) (u : Kernel.level_ast.Univ)
+  | node (iid : InputId) (e : Kernel.expr_ast.Node)
+  | declare (iid : InputId) (d : Kernel.declaration.Declaration)
+  | flush (iid : InputId)
   -- M2: transactions
-  | checkpoint  (iid : InputId)
-  | commitCp    (iid : InputId) (tid : TokenId)
-  | rollbackCp  (iid : InputId) (tid : TokenId)
+  | checkpoint (iid : InputId)
+  | commitCp (iid : InputId) (tid : TokenId)
+  | rollbackCp (iid : InputId) (tid : TokenId)
   -- M3: queries
-  | whnfUnder   (iid : InputId) (params : List U32) (e : U32) (n : Usize)
-  | inferUnder  (iid : InputId) (params : List U32) (e : U32) (n : Usize)
-  | defEqUnder  (iid : InputId) (params : List U32) (a b : U32) (n : Usize)
+  | whnfUnder (iid : InputId) (params : List U32) (e : U32) (n : Usize)
+  | inferUnder (iid : InputId) (params : List U32) (e : U32) (n : Usize)
+  | defEqUnder (iid : InputId) (params : List U32) (a b : U32) (n : Usize)
   -- M4: module views, artifacts, snapshots, resource controls
-  | viewOp      (iid : InputId) (op : ViewCallOp)
-  | artifactOp  (iid : InputId) (op : ArtifactCallOp)
-  | snapshotOp  (op : SnapshotCallOp)
-  | inspect     (iid : InputId) (op : InspectOp)
-  | releaseMem  (iid : InputId)
+  | viewOp (iid : InputId) (op : ViewCallOp)
+  | artifactOp (iid : InputId) (op : ArtifactCallOp)
+  | snapshotOp (op : SnapshotCallOp)
+  | inspect (iid : InputId) (op : InspectOp)
+  | releaseMem (iid : InputId)
   | takeRelease (iid : InputId)
 
 /-- ABI return type for each M4 view operation. -/
-def ViewCallReturn : ViewCallOp → Type
-  | .nameNativeModule _ _   => Kernel.core.result.Result Unit KernelError
-  | .declarationIdentity _  => Option DeclarationIdentityVal
-  | .baseModules _          => Kernel.core.result.Result Unit KernelError
-  | .baseOwner _ _          => Kernel.core.result.Result Unit KernelError
-  | .enterModule _ _ _      => Kernel.core.result.Result Unit KernelError
-  | .visibleConstant _      => U32
-  | .declarationName _      => U32
-  | .declared _             => Bool
-  | .displayName _          => U32
-  | .repeated _             => Bool
-  | .viewGeneration         => U64
+@[reducible] def ViewCallReturn : ViewCallOp → Type
+  | .nameNativeModule _ _ => core.result.Result Unit KernelError
+  | .declarationIdentity _ => Option DeclarationIdentityVal
+  | .baseModules _ => core.result.Result Unit KernelError
+  | .baseOwner _ _ => core.result.Result Unit KernelError
+  | .enterModule _ _ _ => core.result.Result Unit KernelError
+  | .visibleConstant _ => U32
+  | .declarationName _ => U32
+  | .declared _ => Bool
+  | .displayName _ => U32
+  | .repeated _ => Bool
+  | .viewGeneration => U64
 
 /-- ABI return type for each M4 artifact operation. -/
-def ArtifactCallReturn : ArtifactCallOp → Type
-  | .beginModuleArtifact _        => Kernel.core.result.Result TokenId KernelError
-  | .rollbackModuleArtifact _     => Kernel.core.result.Result Unit KernelError
-  | .commitModuleArtifact _ _ _   => Kernel.core.result.Result SectionVal KernelError
-  | .importModuleArtifact _ _ _   => Kernel.core.result.Result ProvenanceSpec KernelError
+@[reducible] def ArtifactCallReturn : ArtifactCallOp → Type
+  | .beginModuleArtifact _ => core.result.Result TokenId KernelError
+  | .rollbackModuleArtifact _ => core.result.Result Unit KernelError
+  | .commitModuleArtifact _ _ _ => core.result.Result SectionVal KernelError
+  | .importModuleArtifact _ _ _ => core.result.Result ProvenanceSpec KernelError
 
 /-- ABI return type for each M4 snapshot operation. -/
-def SnapshotCallReturn : SnapshotCallOp → Type
-  | .path _                     => String
-  | .create _                   => IoResult String
-  | .write _ _                  => IoResult Unit
-  | .load _ _                   => IoResult InputId
-  | .loadMapped _ _ _           => IoResult InputId
-  | .writeBootstrap _ _ _ _     => IoResult Unit
+@[reducible] def SnapshotCallReturn : SnapshotCallOp → Type
+  | .path _ => String
+  | .create _ => IoResult String
+  | .write _ _ => IoResult Unit
+  | .load _ _ => IoResult InputId
+  | .loadMapped _ _ _ => IoResult InputId
+  | .writeBootstrap _ _ _ _ => IoResult Unit
   | .loadBootstrapMapped _ _ _ _ => IoResult InputId
 
 /-- ABI return type for each M4 inspection operation. -/
-def InspectReturn : InspectOp → Type
-  | .getDecl _   => Kernel.core.result.Result Kernel.env.Decl KernelError
-  | .nameKey _   => Kernel.env.NameKey
-  | .nameText _  => String
-  | .nameCount   => Usize
-  | .getLevel _  => Kernel.level_ast.Univ
-  | .getNode _   => Kernel.expr_ast.Node
-  | .termCounts  => Usize × Usize
-  | .count       => Usize
+@[reducible] def InspectReturn : InspectOp → Type
+  | .getDecl _ => core.result.Result Kernel.env.Decl KernelError
+  | .nameKey _ => Kernel.env.NameKey
+  | .nameText _ => String
+  | .nameCount => Usize
+  | .getLevel _ => Kernel.level_ast.Univ
+  | .getNode _ => Kernel.expr_ast.Node
+  | .termCounts => Usize × Usize
+  | .count => Usize
 
 /-- Dependent ABI return type for every `Call` constructor, distinguishing `.Ok` from `.Err`
 for fallible entry points and returning fresh `InputId`/`TokenId` handles on creation. -/
-def CallReturn : Call → Type
-  | .newInput _       => InputId
-  | .strName _ _ _    => U32
-  | .numName _ _ _    => U32
-  | .level _ _        => U32
-  | .node _ _         => U32
-  | .declare _ _      => Kernel.core.result.Result Unit KernelError
-  | .flush _          => Kernel.core.result.Result Unit KernelError
-  | .checkpoint _     => Kernel.core.result.Result TokenId KernelError
-  | .commitCp _ _     => Kernel.core.result.Result Unit KernelError
-  | .rollbackCp _ _   => Kernel.core.result.Result Unit KernelError
-  | .whnfUnder _ _ _ _  => Kernel.core.result.Result U32 KernelError
-  | .inferUnder _ _ _ _ => Kernel.core.result.Result U32 KernelError
-  | .defEqUnder _ _ _ _ _ => Kernel.core.result.Result Bool KernelError
-  | .viewOp _ op      => ViewCallReturn op
-  | .artifactOp _ op  => ArtifactCallReturn op
-  | .snapshotOp op    => SnapshotCallReturn op
-  | .inspect _ op     => InspectReturn op
-  | .releaseMem _     => Kernel.core.result.Result Unit KernelError
-  | .takeRelease _    => Bool
+@[reducible] def CallReturn : Call → Type
+  | .newInput _ => InputId
+  | .strName _ _ _ => U32
+  | .numName _ _ _ => U32
+  | .level _ _ => U32
+  | .node _ _ => U32
+  | .declare _ _ => core.result.Result Unit KernelError
+  | .flush _ => core.result.Result Unit KernelError
+  | .checkpoint _ => core.result.Result TokenId KernelError
+  | .commitCp _ _ => core.result.Result Unit KernelError
+  | .rollbackCp _ _ => core.result.Result Unit KernelError
+  | .whnfUnder _ _ _ _ => core.result.Result U32 KernelError
+  | .inferUnder _ _ _ _ => core.result.Result U32 KernelError
+  | .defEqUnder _ _ _ _ _ => core.result.Result Bool KernelError
+  | .viewOp _ op => ViewCallReturn op
+  | .artifactOp _ op => ArtifactCallReturn op
+  | .snapshotOp op => SnapshotCallReturn op
+  | .inspect _ op => InspectReturn op
+  | .releaseMem _ => core.result.Result Unit KernelError
+  | .takeRelease _ => Bool
 
 /-- Per-thread declaring limits and cancellation state projected from `with_limits` (`limits.rs:23-45`). -/
 structure ThreadLimits where
@@ -276,10 +276,10 @@ structure HostObs (_c : Call) where
 observations (emitted/acquired immutable byte buffers, file renames, nondeterministic host
 choices resolving opaque library calls). No inner-bind instrumentation appears here. -/
 structure CallEvent where
-  call    : Call
-  pre     : HostState
-  ret     : CallReturn call
-  post    : HostState
+  call : Call
+  pre : HostState
+  ret : CallReturn call
+  post : HostState
   hostObs : HostObs call
 
 /-- A concrete finite prefix of normally returning calls. -/
@@ -299,22 +299,24 @@ def drained (r : Kernel.parse.Input) : Prop :=
 
 /-- Encode a Lean `String` as an Aeneas UTF-8 byte slice `Str` (when its byte length fits in `Usize`). -/
 def stringToStr (s : String) (h : s.toUTF8.size ≤ Usize.max) : Str :=
-  ⟨s.toUTF8.toList.map (fun b => U8.ofNat b.toNat), by simp; exact h⟩
+  Slice.from
+    (s.toUTF8.data.toList.map (fun b => UScalar.ofNatCore b.toNat (by have := b.toBitVec.isLt; exact this)))
+    (by rw [List.length_map, Array.length_toList]; exact h)
 
 /-- Convert a `List U32` into an Aeneas `alloc.vec.Vec U32` (when its length fits in `Usize`). -/
 def listToVec (xs : List U32) (h : xs.length ≤ Usize.max) : alloc.vec.Vec U32 :=
-  ⟨xs, h⟩
+  alloc.vec.Vec.from xs h
 
 /-- Physical lookup of a declaration row `n` in an `Input`'s `env.decls` map via the
 fixed extracted `Kernel.storage.Map.get` function. -/
-def lookupDeclInMap (m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)) (n : U32) :
+noncomputable def lookupDeclInMap (m : Kernel.storage.Map U32 (alloc.sync.Arc Kernel.env.Decl)) (n : U32) :
     Result (Option Kernel.env.Decl) :=
   Kernel.storage.Map.get
     Kernel.U32.Insts.CoreHashHash
-    Kernel.core.cmp.EqU32
+    core.cmp.EqU32
     Kernel.U32.Insts.Leap_kernelStorageStableHash
     Kernel.U32.Insts.CoreHashHash
-    Kernel.core.cmp.EqU32
+    core.cmp.EqU32
     Kernel.U32.Insts.Leap_kernelStorageStableHash
     (Kernel.core.borrow.Borrow.Blanket U32)
     m n
@@ -378,10 +380,10 @@ def FrameUpdateInput (pre post : HostState) (iid : InputId) (inp' : Kernel.parse
   post.publishedRenames = pre.publishedRenames
 
 /-- Validated manifest prefix for `import_module_artifact` (`artifact/manifest.rs:58-89`, §1.2). -/
-structure ValidImportManifest (module : ModuleSpec) (bytes : ByteArray) (expectedHash : Digest) : Prop where
+structure ValidImportManifest («module» : ModuleSpec) (bytes : ByteArray) (expectedHash : Digest) : Prop where
   digestMatches : expectedHash.size = 32
   manifestHeaderValid : bytes.size ≥ 4
-  toolchainMatches : module.toolchain.size = 32
+  toolchainMatches : «module».toolchain.size = 32
 
 /-- Preflight opening predicate `opens(ev)` for artifact begin/import calls
 (`ideas/kernel-end-statement.md` §1.2, `artifact/mod.rs:105-262`). -/
@@ -407,7 +409,7 @@ def StepPinnedM4 (ev : CallEvent) : Prop :=
   | .viewOp iid _ =>
     ∃ inp inp', ev.pre.inputs iid = some inp ∧ FrameUpdateInput ev.pre ev.post iid inp'
   | .artifactOp iid _ =>
-    ∃ inp inp', ev.pre.inputs iid = some inp ∧
+    ∃ (inp : Kernel.parse.Input), ev.pre.inputs iid = some inp ∧
       (∀ j, j ≠ iid → ev.post.inputs j = ev.pre.inputs j) ∧
       ev.post.immutableMappings = ev.pre.immutableMappings
   | .snapshotOp _ =>
@@ -435,7 +437,7 @@ def StepPinned (st : HostState) (ev : CallEvent) : Prop :=
   | ⟨.newInput threads, pre, ret, post, _⟩ =>
     ∃ inp', Kernel.parse.Input.new threads = Result.ok inp' ∧
       ret = pre.nextInputId ∧
-      (∀ j, post.inputs j = if j = ret then some inp' else pre.inputs j) ∧
+      (∀ j, post.inputs j = if j = pre.nextInputId then some inp' else pre.inputs j) ∧
       post.nextInputId = pre.nextInputId + 1 ∧
       post.tokens = pre.tokens ∧
       post.nextTokenEvent = pre.nextTokenEvent ∧
@@ -447,7 +449,7 @@ def StepPinned (st : HostState) (ev : CallEvent) : Prop :=
       post.publishedSections = pre.publishedSections ∧
       post.publishedRenames = pre.publishedRenames
   | ⟨.strName iid pfx s, pre, ret, post, _⟩ =>
-    ∃ inp inp' (hs : s.toUTF8.size ≤ Usize.max),
+    ∃ (inp inp' : Kernel.parse.Input) (hs : s.toUTF8.size ≤ Usize.max),
       pre.inputs iid = some inp ∧
       Kernel.parse.Input.str_name inp pfx (stringToStr s hs) = Result.ok (ret, inp') ∧
       FrameUpdateInput pre post iid inp'
@@ -541,17 +543,17 @@ def StepPinned (st : HostState) (ev : CallEvent) : Prop :=
       post.publishedSections = pre.publishedSections ∧
       post.publishedRenames = pre.publishedRenames
   | ⟨.whnfUnder iid params e n, pre, ret, post, _⟩ =>
-    ∃ inp inp' (hp : params.length ≤ Usize.max),
+    ∃ (inp inp' : Kernel.parse.Input) (hp : params.length ≤ Usize.max),
       pre.inputs iid = some inp ∧
       Kernel.parse.query.Input.whnf_under inp (listToVec params hp) e n = Result.ok (ret, inp') ∧
       FrameUpdateInput pre post iid inp'
   | ⟨.inferUnder iid params e n, pre, ret, post, _⟩ =>
-    ∃ inp inp' (hp : params.length ≤ Usize.max),
+    ∃ (inp inp' : Kernel.parse.Input) (hp : params.length ≤ Usize.max),
       pre.inputs iid = some inp ∧
       Kernel.parse.query.Input.infer_under inp (listToVec params hp) e n = Result.ok (ret, inp') ∧
       FrameUpdateInput pre post iid inp'
   | ⟨.defEqUnder iid params a b n, pre, ret, post, _⟩ =>
-    ∃ inp inp' (hp : params.length ≤ Usize.max),
+    ∃ (inp inp' : Kernel.parse.Input) (hp : params.length ≤ Usize.max),
       pre.inputs iid = some inp ∧
       Kernel.parse.query.Input.is_def_eq_under inp (listToVec params hp) a b n = Result.ok (ret, inp') ∧
       FrameUpdateInput pre post iid inp'

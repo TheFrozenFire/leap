@@ -31,31 +31,31 @@ open Aeneas Aeneas.Std Metalean Metalean.Checker.Value CategoryTheory
 
 /-- Coordinate identifying an external byte acquisition (outside leaf of an `EvidencePlan`). -/
 structure LeafCoord where
-  eventIdx      : Nat
-  epoch         : InputId
-  isBootstrap   : Bool
-  isSection     : Bool
+  eventIdx : Nat
+  epoch : InputId
+  isBootstrap : Bool
+  isSection : Bool
   isTrustedRead : Bool
-  bytes         : ByteArray
-  expectedHash  : Option Digest
-  moduleSpec    : Option ModuleSpec
-  exportPath    : Option String
-  sections      : List (U32 × Digest)
-  toolchain     : Option Digest
+  bytes : ByteArray
+  expectedHash : Option Digest
+  moduleSpec : Option ModuleSpec
+  exportPath : Option String
+  sections : List (U32 × Digest)
+  toolchain : Option Digest
 
 /-- Project an `AcquisitionRecord` to its external `LeafCoord`. -/
 def AcquisitionRecord.toLeaf (acq : AcquisitionRecord) : LeafCoord where
-  eventIdx      := acq.eventIdx
-  epoch         := acq.epoch
-  isBootstrap   := acq.isBootstrap
-  isSection     := acq.isSection
+  eventIdx := acq.eventIdx
+  epoch := acq.epoch
+  isBootstrap := acq.isBootstrap
+  isSection := acq.isSection
   isTrustedRead := acq.isTrustedRead
-  bytes         := acq.bytes
-  expectedHash  := acq.expectedHash
-  moduleSpec    := acq.moduleSpec
-  exportPath    := acq.exportPath
-  sections      := acq.sections
-  toolchain     := acq.toolchain
+  bytes := acq.bytes
+  expectedHash := acq.expectedHash
+  moduleSpec := acq.moduleSpec
+  exportPath := acq.exportPath
+  sections := acq.sections
+  toolchain := acq.toolchain
 
 /-- Structural equality test between two `ByteArray`s. -/
 def byteArrayEq (a b : ByteArray) : Bool :=
@@ -120,21 +120,25 @@ def EvidenceNode.writerCuts : EvidenceNode → List HistoryCut
 
 /-- Structural validity of an `EvidenceNode` relative to the products published in `p`
 and an upper bound `bound` on event indices (strictly decreasing on writer recursion, §4.1). -/
-def EvidenceNode.Valid (prods : List PublishedProduct) (bound : Nat) : EvidenceNode → Prop
-  | .externalLeaf acq leaf =>
-    acq.eventIdx < bound ∧ leaf = acq.toLeaf
-  | .internalWriter acq prod sub =>
-    acq.eventIdx < bound ∧
-    prod ∈ prods ∧
-    matchesWriterProduct acq prod = true ∧
-    sub.length = (cutAcquisitions prod.producingCut).length ∧
-    ∀ (i : Nat) (h1 : i < sub.length) (h2 : i < (cutAcquisitions prod.producingCut).length),
-      let child := sub[i]'h1
-      let childAcq := (cutAcquisitions prod.producingCut)[i]'h2
-      (match child with
-       | .externalLeaf a _ => a = childAcq
-       | .internalWriter a _ _ => a = childAcq) ∧
-      EvidenceNode.Valid prods prod.eventIdx child
+inductive EvidenceNode.Valid (prods : List PublishedProduct) : Nat → EvidenceNode → Prop where
+  | externalLeaf {bound : Nat} {acq : AcquisitionRecord} {leaf : LeafCoord} :
+      acq.eventIdx < bound → leaf = acq.toLeaf →
+      EvidenceNode.Valid prods bound (.externalLeaf acq leaf)
+  | internalWriter {bound : Nat} {acq : AcquisitionRecord} {prod : PublishedProduct}
+      {sub : List EvidenceNode} :
+      acq.eventIdx < bound →
+      prod ∈ prods →
+      matchesWriterProduct acq prod = true →
+      sub.length = (cutAcquisitions prod.producingCut).length →
+      (∀ (i : Nat) (h1 : i < sub.length) (h2 : i < (cutAcquisitions prod.producingCut).length),
+        let child := sub[i]'h1
+        let childAcq := (cutAcquisitions prod.producingCut)[i]'h2
+        match child with
+        | .externalLeaf a _ => a = childAcq
+        | .internalWriter a _ _ => a = childAcq) →
+      (∀ (i : Nat) (h1 : i < sub.length),
+        EvidenceNode.Valid prods prod.eventIdx (sub[i]'h1)) →
+      EvidenceNode.Valid prods bound (.internalWriter acq prod sub)
 
 /-- Evidence plan for one observation `o` of prefix `p` (`ideas/kernel-end-statement.md` §4.1):
 one `EvidenceNode` per acquisition supporting `o`'s retained history (empty for `boundary(e)`
@@ -194,10 +198,10 @@ def unionLeaves {p : RustPrefix} (J : Selection p) (plans : Plans p J) : List Le
 carries its logical `World` (`seedEnv = E`, `aboveSeed = refl`), source arenas, source
 ordered rows/blocks, and dependency-address mapping. -/
 structure SourceWorld (_b : LeafCoord) where
-  world        : World
+  world : World
   sourceArenas : CapturedArenas
-  sourceRows   : List (U32 × Kernel.env.Decl)
-  depCoords    : List (U32 × Occurrence)
+  sourceRows : List (U32 × Kernel.env.Decl)
+  depCoords : List (U32 × Occurrence)
 
 /-- Assignment of a `SourceWorld` to every outside leaf in `L` (§4.1). -/
 abbrev RootAssignment (L : List LeafCoord) := (b : {k // k ∈ L}) → SourceWorld b.val
@@ -234,15 +238,15 @@ def ExternalBytesEq (b : LeafCoord) (sw : SourceWorld b) : Prop :=
           ExprDenotes sw.world.E .all B sw.sourceArenas.nodes sw.sourceArenas.levels
             d.params.val hnodup .nil (fun _ => none) d.ty (sw.world.E.get η).constType
       | .Definition val _ =>
-        ∃ (hnodup : d.params.val.Nodup) (η : Head sw.world.ζ (.const .def d.params.val.length)),
-          rc = .const .def d.params.val.length η ∧
+        ∃ (hnodup : d.params.val.Nodup) (η : Head sw.world.ζ (.const .«def» d.params.val.length)),
+          rc = .const .«def» d.params.val.length η ∧
           ExprDenotes sw.world.E .all B sw.sourceArenas.nodes sw.sourceArenas.levels
             d.params.val hnodup .nil (fun _ => none) d.ty (sw.world.E.get η).constType ∧
           ExprDenotes sw.world.E .all B sw.sourceArenas.nodes sw.sourceArenas.levels
-            d.params.val hnodup .nil (fun _ => none) val (sw.world.E.get η).constVal
+            d.params.val hnodup .nil (fun _ => none) val (sw.world.E.get η).defValue
       | .Opaque =>
-        ∃ (hnodup : d.params.val.Nodup) (η : Head sw.world.ζ (.const .opaque d.params.val.length)),
-          rc = .const .opaque d.params.val.length η ∧
+        ∃ (hnodup : d.params.val.Nodup) (η : Head sw.world.ζ (.const .«opaque» d.params.val.length)),
+          rc = .const .«opaque» d.params.val.length η ∧
           ExprDenotes sw.world.E .all B sw.sourceArenas.nodes sw.sourceArenas.levels
             d.params.val hnodup .nil (fun _ => none) d.ty (sw.world.E.get η).constType
       | _ => True
@@ -265,8 +269,8 @@ def CatalogueAndLedgerAtRoot (b : LeafCoord) (sw : SourceWorld b) : Prop :=
   -- Root coverage above private `PUnit` seed:
   (∀ sc o, (∃ rc, (sw.world.atScope sc).coord o = some rc) ↔ o ∈ safeRowOccs) ∧
   (∀ sc (sig : Sig) (η : Head sw.world.ζ sig),
-    η.position ≠ ((Head.here : Head punitSigs (.inductive PUnit.sig)).map
-      (sw.world.seedFromPUnit ≫ sw.world.aboveSeed).sigs).position →
+    η.position ≠ ((Head.here : Head punitSigs (.«inductive» PUnit.sig)).map
+      (Env.Prefix.trans sw.world.seedFromPUnit sw.world.aboveSeed).sigs).position →
     ∃ o rc, (sw.world.atScope sc).coord o = some rc ∧ rc.entryIndex = η.position) ∧
   -- Bidirectional root axiom ledger:
   (∀ sc,
@@ -327,10 +331,10 @@ assigns a `World` to every required completed cut (and its predecessors/stages) 
 `(plans, roots)`. -/
 structure WorldFamily (p : RustPrefix) (J : Selection p) (plans : Plans p J)
     (roots : RootAssignment (unionLeaves J plans)) where
-  diagram    : Diagram
-  coversReq  : ∀ h, requiredCompletedCuts J plans h → diagram.inDom h
-  baseWorld  : AcquisitionRecord → World → Prop
-  replayRel  : AcquisitionRecord → World → World → Prop
+  diagram : Diagram
+  coversReq : ∀ h, requiredCompletedCuts J plans h → diagram.inDom h
+  baseWorld : AcquisitionRecord → World → Prop
+  replayRel : AcquisitionRecord → World → World → Prop
 
 /-- Coherent world family predicate `Coherent D` (`ideas/kernel-end-statement.md` §4.1):
 1. Root restrictions equal the given `roots` assignments (transported into the epoch).
@@ -343,7 +347,8 @@ def Coherent {p : RustPrefix} {J : Selection p} {plans : Plans p J}
     {roots : RootAssignment (unionLeaves J plans)}
     (D : WorldFamily p J plans roots) : Prop :=
   -- Root restrictions match assigned `SourceWorld`s for every external leaf in `plans`:
-  (∀ (j : Fin (observations p).length) (hj : j ∈ J) (node ∈ (plans j hj).nodes),
+  (∀ (j : Fin (observations p).length) (hj : j ∈ J) (node : EvidenceNode),
+    node ∈ (plans j hj).nodes →
     match node with
     | .externalLeaf acq leaf =>
       ∀ (hl : leaf ∈ unionLeaves J plans) (W : World),
@@ -445,7 +450,7 @@ inductive SafeScopedExpr {ζ : Sigs} {E : Env ζ} {pre : punitEnv.as ⟶ E.as}
 inductive PeelTeleDenotes {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E.as}
     (B : BindingTable E pre) (arenas : CapturedArenas) (ps : List U32) (hnodup : ps.Nodup) :
     List (U32 ⊕ (U32 × U32)) → {n m : Nat} → LocalTele ζ ps.length n m → Prop where
-  | nil : PeelTeleDenotes E B arenas ps hnodup [] .nil
+  | nil : PeelTeleDenotes E B arenas ps hnodup List.nil .nil
   | snocVar {bs n m} {Ξ : LocalTele ζ ps.length n m} {t A} :
       PeelTeleDenotes E B arenas ps hnodup bs Ξ →
       ExprDenotes E .all B arenas.nodes arenas.levels ps hnodup Ξ (fun _ => none) t A →
@@ -476,7 +481,7 @@ matching the returned `n` Π or λ binders of `inferUnder`/`whnfUnder` (§4.1 li
 def LocalTele.varDomains {ζ : Sigs} {ℓ : Nat} :
     {n m : Nat} → LocalTele ζ ℓ n m → List (Σ k : Nat, Expr ζ ℓ k)
   | _, _, .nil => []
-  | _, m, .snocVar Ξ A => Ξ.varDomains ++ [⟨m, A.subst Ξ.letSubst⟩]
+  | _, _, .snocVar (m := m') Ξ A => Ξ.varDomains ++ [⟨m', A.subst Ξ.letSubst⟩]
   | _, _, .snocLet Ξ _ _ => Ξ.varDomains
 
 /-- Query semantic postcondition `QueryPost W view kind params arg1 arg2 n result arenas`
@@ -545,7 +550,7 @@ def PhysicalAt (p : RustPrefix) : Obs → Prop
     idx < p.length ∧
     match ev with
     | ⟨.strName iid pfx s, _, ret, post, _⟩ =>
-      ∃ inp (hs : s.toUTF8.size ≤ Usize.max),
+      ∃ (inp : Kernel.parse.Input) (hs : s.toUTF8.size ≤ Usize.max),
         post.inputs iid = some inp ∧
         arenaCell inp.env.name_keys ret.val = some (.Str pfx (stringToStr s hs))
     | ⟨.numName iid pfx k, _, ret, post, _⟩ =>
@@ -654,7 +659,7 @@ def GoodTranscript (p : RustPrefix) : Prop :=
     (threads : NonZeroUsize) (iid : InputId)
     (dName one pNode tNode : U32),
     p = [e0, e1, e2, e3, e4, e5, e6] ∧
-    Kernel.core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN = Result.ok threads ∧
+    _root_.core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN = Result.ok threads ∧
     e0.call = .newInput threads ∧
     HEq e0.ret iid ∧
     e1.call = .strName iid 0#u32 "D" ∧
@@ -665,10 +670,10 @@ def GoodTranscript (p : RustPrefix) : Prop :=
     HEq e3.ret pNode ∧
     e4.call = .node iid (.«Sort» one) ∧
     HEq e4.ret tNode ∧
-    e5.call = .declare iid (.Definition ⟨dName, ⟨[], by simp⟩, tNode⟩ pNode .Abbrev .Safe) ∧
-    HEq e5.ret (Kernel.core.result.Result.Ok () : Kernel.core.result.Result Unit KernelError) ∧
+    e5.call = .declare iid (.Definition ⟨dName, alloc.vec.Vec.new U32, tNode⟩ pNode .Abbrev .Safe) ∧
+    HEq e5.ret (core.result.Result.Ok () : core.result.Result Unit KernelError) ∧
     e6.call = .flush iid ∧
-    HEq e6.ret (Kernel.core.result.Result.Ok () : Kernel.core.result.Result Unit KernelError)
+    HEq e6.ret (core.result.Result.Ok () : core.result.Result Unit KernelError)
 
 /-- Exact 7-call negative M1 transcript (`ideas/kernel-end-statement.md` §6 line 438):
 same builders, `declare(D : p := p, Abbrev, Safe) = Ok`, `flush = Err` (`Sort 0 : Sort 1`). -/
@@ -677,7 +682,7 @@ def BadTranscript (p : RustPrefix) : Prop :=
     (threads : NonZeroUsize) (iid : InputId)
     (dName one pNode tNode : U32) (err : KernelError),
     p = [e0, e1, e2, e3, e4, e5, e6] ∧
-    Kernel.core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN = Result.ok threads ∧
+    _root_.core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN = Result.ok threads ∧
     e0.call = .newInput threads ∧
     HEq e0.ret iid ∧
     e1.call = .strName iid 0#u32 "D" ∧
@@ -688,10 +693,10 @@ def BadTranscript (p : RustPrefix) : Prop :=
     HEq e3.ret pNode ∧
     e4.call = .node iid (.«Sort» one) ∧
     HEq e4.ret tNode ∧
-    e5.call = .declare iid (.Definition ⟨dName, ⟨[], by simp⟩, pNode⟩ pNode .Abbrev .Safe) ∧
-    HEq e5.ret (Kernel.core.result.Result.Ok () : Kernel.core.result.Result Unit KernelError) ∧
+    e5.call = .declare iid (.Definition ⟨dName, alloc.vec.Vec.new U32, pNode⟩ pNode .Abbrev .Safe) ∧
+    HEq e5.ret (core.result.Result.Ok () : core.result.Result Unit KernelError) ∧
     e6.call = .flush iid ∧
-    HEq e6.ret (Kernel.core.result.Result.Err err : Kernel.core.result.Result Unit KernelError)
+    HEq e6.ret (core.result.Result.Err err : core.result.Result Unit KernelError)
 
 /-- Closed non-vacuity conjunct included in every milestone (`ideas/kernel-end-statement.md` §6). -/
 def M1Witnesses : Prop :=
@@ -731,53 +736,53 @@ structure ExtractionAndHostPremises : Prop where
   /-- Assumes `NonZeroUsize::MIN` evaluates to a `NonZeroUsize` whose `get` returns `1#usize`
   and `NonZeroUsize::get` returns a nonzero `Usize` for every `NonZeroUsize`. -/
   nonZeroUsizeLaws :
-    (∃ nz, Kernel.core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN = Result.ok nz ∧
-      Kernel.core.num.nonzero.NonZero.get Kernel.Usize.Insts.CoreNumNonzeroZeroablePrimitiveNonZeroUsizeInner nz = Result.ok 1#usize) ∧
+    (∃ nz, _root_.core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN = Result.ok nz ∧
+      _root_.core.num.nonzero.NonZero.get Kernel.Usize.Insts.CoreNumNonzeroZeroablePrimitiveNonZeroUsizeInner nz = Result.ok 1#usize) ∧
     (∀ nz, ∃ v : Usize,
-      Kernel.core.num.nonzero.NonZero.get Kernel.Usize.Insts.CoreNumNonzeroZeroablePrimitiveNonZeroUsizeInner nz = Result.ok v ∧
+      _root_.core.num.nonzero.NonZero.get Kernel.Usize.Insts.CoreNumNonzeroZeroablePrimitiveNonZeroUsizeInner nz = Result.ok v ∧
       v.val > 0)
   /-- Assumes `HashMap.insert`, `HashMap.remove`, `HashMap.clear`, `HashMap.get`, and
   `HashMap.contains_key` obey exact finite partial-map laws with structural key equality. -/
   hashMapLaws :
     ∀ {K V S A H : Type} [DecidableEq K]
-      (eqI : Kernel.core.cmp.Eq K) (hashI : Kernel.core.hash.Hash K)
+      (eqI : core.cmp.Eq K) (hashI : core.hash.Hash K)
       (bhI : Kernel.core.hash.BuildHasher S H)
-      (m m' : Kernel.std.collections.hash.map.HashMap K V S A) (k k' : K) (v : V) (old : Option V),
-      (Kernel.std.collections.hash.map.HashMap.insert eqI hashI bhI m k v = Result.ok (old, m') →
-        Kernel.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' =
+      (m m' : _root_.std.collections.hash.map.HashMap K V S A) (k k' : K) (v : V) (old : Option V),
+      (_root_.std.collections.hash.map.HashMap.insert eqI hashI bhI m k v = Result.ok (old, m') →
+        _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' =
           if k' = k then Result.ok (some v)
-          else Kernel.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k') ∧
-      (Kernel.std.collections.hash.map.HashMap.remove eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok (old, m') →
-        Kernel.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' =
+          else _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k') ∧
+      (_root_.std.collections.hash.map.HashMap.remove eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok (old, m') →
+        _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' =
           if k' = k then Result.ok none
-          else Kernel.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k') ∧
-      (Kernel.std.collections.hash.map.HashMap.clear m = Result.ok m' →
-        Kernel.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' = Result.ok none) ∧
-      (∀ b, Kernel.std.collections.hash.map.HashMap.contains_key eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok b →
-        ∃ r, Kernel.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok r ∧ r.isSome = b)
+          else _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k') ∧
+      (_root_.std.collections.hash.map.HashMap.clear m = Result.ok m' →
+        _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m' k' = Result.ok none) ∧
+      (∀ b, _root_.std.collections.hash.map.HashMap.contains_key eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok b →
+        ∃ r, _root_.std.collections.hash.map.HashMap.get eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket K) hashI eqI m k = Result.ok r ∧ r.isSome = b)
   /-- Assumes `HashSet.insert`, `HashSet.remove`, and `HashSet.contains` obey exact finite
   set membership laws with structural element equality. -/
   hashSetLaws :
     ∀ {T S A H : Type} [DecidableEq T]
-      (eqI : Kernel.core.cmp.Eq T) (hashI : Kernel.core.hash.Hash T)
+      (eqI : core.cmp.Eq T) (hashI : core.hash.Hash T)
       (bhI : Kernel.core.hash.BuildHasher S H)
-      (s s' : Kernel.std.collections.hash.set.HashSet T S A) (x y : T) (ch : Bool),
-      (Kernel.std.collections.hash.set.HashSet.insert eqI hashI bhI s x = Result.ok (ch, s') →
-        Kernel.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s' y =
+      (s s' : _root_.std.collections.hash.set.HashSet T S A) (x y : T) (ch : Bool),
+      (_root_.std.collections.hash.set.HashSet.insert eqI hashI bhI s x = Result.ok (ch, s') →
+        _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s' y =
           if y = x then Result.ok true
-          else Kernel.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s y) ∧
-      (Kernel.std.collections.hash.set.HashSet.remove eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s x = Result.ok (ch, s') →
-        Kernel.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s' y =
+          else _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s y) ∧
+      (_root_.std.collections.hash.set.HashSet.remove eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s x = Result.ok (ch, s') →
+        _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s' y =
           if y = x then Result.ok false
-          else Kernel.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s y)
+          else _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s y)
   /-- Assumes `Vec` external operations (`is_empty`, `clear`, `truncate`, `pop`) obey exact
   sequence laws on the underlying Lean list `v.val`. -/
   vecLaws :
     ∀ {T : Type} (v : alloc.vec.Vec T) (n : Usize),
-      Kernel.alloc.vec.Vec.is_empty Kernel.alloc.alloc.Global v = Result.ok v.val.isEmpty ∧
-      (∀ v', Kernel.alloc.vec.Vec.clear Kernel.alloc.alloc.Global v = Result.ok v' → v'.val = []) ∧
-      (∀ v', Kernel.alloc.vec.Vec.truncate Kernel.alloc.alloc.Global v n = Result.ok v' → v'.val = v.val.take n.val) ∧
-      (∀ o v', Kernel.alloc.vec.Vec.pop Kernel.alloc.alloc.Global v = Result.ok (o, v') →
+      _root_.alloc.vec.Vec.is_empty alloc.alloc.Global v = Result.ok v.val.isEmpty ∧
+      (∀ v', _root_.alloc.vec.Vec.clear alloc.alloc.Global v = Result.ok v' → v'.val = []) ∧
+      (∀ v', _root_.alloc.vec.Vec.truncate alloc.alloc.Global v n = Result.ok v' → v'.val = v.val.take n.val) ∧
+      (∀ o v', _root_.alloc.vec.Vec.pop alloc.alloc.Global v = Result.ok (o, v') →
         match v.val.reverse with
         | [] => o = none ∧ v'.val = []
         | last :: initRev => o = some last ∧ v'.val = initRev.reverse)
@@ -786,42 +791,42 @@ structure ExtractionAndHostPremises : Prop where
   mathematical operations on `BigUint.val`. -/
   bigUintArithLaws :
     ∀ (a b : BigUint),
-      Kernel.num_bigint.biguint.BigUint.Insts.CoreOpsArithAddBigUintBigUint.add a b = Result.ok ⟨a.val + b.val⟩ ∧
+      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithAddBigUintBigUint.add a b = Result.ok ⟨a.val + b.val⟩ ∧
       (b.val ≤ a.val →
-        Kernel.num_bigint.biguint.BigUint.Insts.CoreOpsArithSubBigUintBigUint.sub a b = Result.ok ⟨a.val - b.val⟩) ∧
-      Kernel.num_bigint.biguint.BigUint.Insts.CoreOpsArithMulBigUintBigUint.mul a b = Result.ok ⟨a.val * b.val⟩ ∧
+        _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithSubBigUintBigUint.sub a b = Result.ok ⟨a.val - b.val⟩) ∧
+      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithMulBigUintBigUint.mul a b = Result.ok ⟨a.val * b.val⟩ ∧
       (b.val > 0 →
-        Kernel.num_bigint.biguint.BigUint.Insts.CoreOpsArithDivBigUintBigUint.div a b = Result.ok ⟨a.val / b.val⟩ ∧
-        Kernel.num_bigint.biguint.BigUint.Insts.CoreOpsArithRemBigUintBigUint.rem a b = Result.ok ⟨a.val % b.val⟩) ∧
-      Kernel.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitAndBigUintBigUint.bitand a b = Result.ok ⟨a.val &&& b.val⟩ ∧
-      Kernel.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitOrBigUintBigUint.bitor a b = Result.ok ⟨a.val ||| b.val⟩ ∧
-      Kernel.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitXorBigUintBigUint.bitxor a b = Result.ok ⟨a.val ^^^ b.val⟩ ∧
-      Kernel.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.is_zero a = Result.ok (a.val == 0) ∧
-      Kernel.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.is_one a = Result.ok (a.val == 1)
+        _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithDivBigUintBigUint.div a b = Result.ok ⟨a.val / b.val⟩ ∧
+        _root_.num_bigint.biguint.BigUint.Insts.CoreOpsArithRemBigUintBigUint.rem a b = Result.ok ⟨a.val % b.val⟩) ∧
+      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitAndBigUintBigUint.bitand a b = Result.ok ⟨a.val &&& b.val⟩ ∧
+      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitOrBigUintBigUint.bitor a b = Result.ok ⟨a.val ||| b.val⟩ ∧
+      _root_.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitXorBigUintBigUint.bitxor a b = Result.ok ⟨a.val ^^^ b.val⟩ ∧
+      _root_.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.is_zero a = Result.ok (a.val == 0) ∧
+      _root_.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.is_one a = Result.ok (a.val == 1)
   /-- Assumes `Arc::ptr_eq` returning `true` implies equal immutable target contents (while
   allowing false negatives on distinct allocations with equal contents) and `Arc::get_mut`
   preserves content-equivalent copy-on-write writeback. -/
   arcIdentityAndCowLaws :
     ∀ {T : Type} (a b : alloc.sync.Arc T),
-      (Kernel.alloc.sync.Arc.ptr_eq Kernel.alloc.alloc.Global a b = Result.ok true → a = b) ∧
-      (∀ o back, Kernel.alloc.sync.Arc.get_mut Kernel.alloc.alloc.Global a = Result.ok (o, back) →
+      (_root_.alloc.sync.Arc.ptr_eq alloc.alloc.Global a b = Result.ok true → a = b) ∧
+      (∀ o back, _root_.alloc.sync.Arc.get_mut alloc.alloc.Global a = Result.ok (o, back) →
         match o with
         | some x => x = a ∧ ∀ y, back (some y) = y
         | none => back none = a)
   /-- Assumes `OnceLock::get_or_init` evaluates its initializer closure `f ()` to produce its
   cached result without fabricating values across the `native::authorized::LOADED` static slots. -/
   onceLockInitLaw :
-    ∀ {T F : Type} (inst : Kernel.core.ops.function.FnOnce F Unit T)
-      (lock : Kernel.std.sync.once_lock.OnceLock T) (f : F) (r : T),
-      Kernel.std.sync.once_lock.OnceLock.get_or_init inst lock f = Result.ok r →
+    ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit T)
+      (lock : _root_.std.sync.once_lock.OnceLock T) (f : F) (r : T),
+      _root_.std.sync.once_lock.OnceLock.get_or_init inst lock f = Result.ok r →
       inst.call_once f () = Result.ok r
   /-- Assumes `Limits::check` executes the extracted `check_typed` validator under the captured
   resource limit scope and only returns `.Ok ()` when `check_typed` itself returned `.Ok ()`
   (bridging the opaque closure wrapper until `Limits::enter`/`exit` lands in Rust). -/
   limitsCheckWrapperLaw :
-    ∀ (lim : Kernel.limits.Limits) (en en' : Kernel.nbe.Engine) (d d' : Kernel.env.Decl)
+    ∀ (lim : _root_.limits.Limits) (en en' : Kernel.nbe.Engine) (d d' : Kernel.env.Decl)
       (val val' : Option U32) (thm thm' : Bool),
-      Kernel.limits.Limits.checkTuplecheck_declarationclosure lim (en, d, val, thm) =
+      _root_.limits.Limits.checkTuplecheck_declarationclosure lim (en, d, val, thm) =
         Result.ok (.Ok (), (en', d', val', thm')) →
       d' = d ∧ val' = val ∧ thm' = thm ∧
       Kernel.check.check_typed en d val thm = Result.ok (.Ok (), en')
@@ -835,10 +840,10 @@ structure InHouseShellOps (A : Call → Prop) : Prop where
   /-- Assumes a worker handle created by `parse::checkers::run` and joined via `Handle::wait`
   delivers an actual return value of the spawned closure `f ()` (never fabricating a completion). -/
   poolRunAndWaitLaw :
-    ∀ {T F : Type} (inst : Kernel.core.ops.function.FnOnce F Unit (T × Bool))
-      (f : F) (h : Kernel.parse.checkers.Handle T) (res : T),
-      Kernel.parse.checkers.run inst f = Result.ok (.Ok h) →
-      Kernel.parse.checkers.Handle.wait h = Result.ok (.Ok res) →
+    ∀ {T F : Type} (inst : core.ops.function.FnOnce F Unit (T × Bool))
+      (f : F) (h : _root_.parse.checkers.Handle T) (res : T),
+      _root_.parse.checkers.run inst f = Result.ok (.Ok h) →
+      _root_.parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b)
   /-- Assumes whenever `Input::finish` returns `.Ok ()`, the resulting `Input` is drained with
   the same declaration map and every pending job `j ∈ inp.jobs.val` had an attributed normal
@@ -896,16 +901,16 @@ abbrev Extend (S : Support) :=
 requiring a predecessor-model witness at every retained axiom (`ideas/kernel-end-statement.md` §7). -/
 inductive ModeledPrefix (S : Support) (ext : Extend S)
     {ζ₀ : Sigs} {E₀ : Env ζ₀} (m₀ : Env.Model.{0} E₀) :
-    {ζ : Sigs} → {E : Env ζ} → Env.Prefix E₀ E → Env.Model.{0} E → Type _ where
-  | refl : ModeledPrefix S ext m₀ .refl m₀
+    {ζ : Sigs} → {E : Env ζ} → Env.Prefix E₀ E → Env.Model.{0} E → Type 1 where
+  | refl : ModeledPrefix (@S) (@ext) m₀ .refl m₀
   | nonAx {ζ sig} {E : Env ζ} {e : Entry ζ sig} {pre : Env.Prefix E₀ E} {m}
-      (prev : ModeledPrefix S ext m₀ pre m) (hw : EnvWF E) (he : EntryWF E e)
+      (prev : ModeledPrefix (@S) (@ext) m₀ pre m) (hw : EnvWF E) (he : EntryWF E e)
       (hn : ¬ IsAxiom e) (hs : S E e) :
-      ModeledPrefix S ext m₀ pre.step (ext hw he hn hs m).1
+      ModeledPrefix (@S) (@ext) m₀ pre.step (ext hw he hn hs m).1
   | ax {ζ ℓ} {E : Env ζ} {ty : Expr ζ ℓ 0} {pre : Env.Prefix E₀ E} {m}
-      (prev : ModeledPrefix S ext m₀ pre m)
+      (prev : ModeledPrefix (@S) (@ext) m₀ pre m)
       (hv : ∀ ls : Fin ℓ → Level 0, ∃ v, v ∈ m.atoms[![]]⟦ty{ls}⟧) :
-      ModeledPrefix S ext m₀ pre.step (m.addAxiom hv)
+      ModeledPrefix (@S) (@ext) m₀ pre.step (m.addAxiom hv)
 
 /-! ### Exact target theorem statements (types only — no proofs, no `sorry`) -/
 
@@ -927,7 +932,7 @@ def KernelConsistentStmt : Prop :=
     (h : HistoryCut) (hh : requiredCompletedCuts J plans h)
     (S : Support) (ext : Extend S)
     (m₀ : Env.Model.{0} (D.diagram.world h (D.coversReq h hh)).seedEnv)
-    (_hm : Nonempty (Σ m, ModeledPrefix S ext m₀ (D.diagram.world h (D.coversReq h hh)).aboveSeed m)),
+    (_hm : Nonempty (Σ m, ModeledPrefix (@S) (@ext) m₀ (D.diagram.world h (D.coversReq h hh)).aboveSeed m)),
     (D.diagram.world h (D.coversReq h hh)).E.Con ∧
     ¬ ∃ e : Expr (D.diagram.world h (D.coversReq h hh)).ζ 0 0,
       (D.diagram.world h (D.coversReq h hh)).E[.nil] ⊢ e : Expr.falseTy
