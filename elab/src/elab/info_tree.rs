@@ -87,6 +87,8 @@ impl TacticState {
 pub enum Context {
     /// `commandCtx`: the command's context, its metavariables as they are when its trees are read.
     Command,
+    /// A command context captured before a scoped term leaves its namespace and options.
+    SavedCommand(LeanContext),
     ParentDecl(Name),
     AutoImplicit(Vec<Expr>),
 }
@@ -94,6 +96,32 @@ pub enum Context {
 /// A Lean `InfoTree` object Lean code recorded, owned.
 #[derive(Debug)]
 pub struct LeanTree(pub O);
+
+/// A Lean `PartialContextInfo` owned until its scoped native tree is converted.
+#[derive(Debug)]
+pub struct LeanContext(pub O);
+
+impl Clone for LeanContext {
+    fn clone(&self) -> Self {
+        lean_rt::obj::inc(self.0);
+        LeanContext(self.0)
+    }
+}
+
+impl Drop for LeanContext {
+    fn drop(&mut self) {
+        dec(self.0);
+    }
+}
+
+impl LeanContext {
+    fn from_tree(tree: &LeanTree) -> Self {
+        assert_eq!(unsafe { lean_rt::obj::tag(tree.0) }, 0, "a saved command info tree has a context root");
+        let context = unsafe { lean_rt::obj::ctor_get(tree.0, 0) };
+        lean_rt::obj::inc(context);
+        Self(context)
+    }
+}
 
 impl Clone for LeanTree {
     fn clone(&self) -> Self {
@@ -183,6 +211,15 @@ impl Tree {
             },
             Tree::Lean(t) => Tree::Lean(t),
             Tree::Frozen(t) => Tree::Frozen(t),
+        }
+    }
+
+    fn has_unassigned_hole(&self, assignments: &InfoAssignment) -> bool {
+        match self {
+            Tree::Context(_, tree) => tree.has_unassigned_hole(assignments),
+            Tree::Node(_, children) => children.iter().any(|tree| tree.has_unassigned_hole(assignments)),
+            Tree::Hole(m) => assignments.get(m).is_none_or(|tree| tree.has_unassigned_hole(assignments)),
+            Tree::Lean(_) | Tree::Frozen(_) => false,
         }
     }
 
@@ -296,7 +333,7 @@ impl<C: Core> Elab<C> {
             return;
         }
         let mut extra = self.info.trees.split_off(start + 1);
-        if let Tree::Context(Context::Command, tree) = &mut self.info.trees[start]
+        if let Tree::Context(Context::Command | Context::SavedCommand(_), tree) = &mut self.info.trees[start]
             && let Tree::Node(Info::Command { .. }, children) = &mut **tree
         {
             children.append(&mut extra);
@@ -325,11 +362,20 @@ impl<C: Core> Elab<C> {
         self.push_info_frame();
         let r = f(self);
         let trees = self.pop_info_frame();
+        let pending = self.info_readers > 0 && matches!(c, Context::Command)
+            && trees.iter().any(|t| t.has_unassigned_hole(&self.info.assignment));
         let trees: Vec<Tree> = trees.into_iter().map(|t| Tree::Context(c.clone(), Box::new(t.substitute(&self.info.assignment)))).collect();
-        // The command's context is the declaration's: its trees are made Lean's while its terms are alive, when Lean
-        // code will read them.
+        // A scoped command's options and namespace are captured before the scope leaves. Its pending tactic and
+        // postponed-term holes stay native until their assignments can be included at the declaration boundary.
         let trees = match c {
             Context::Command if self.info_readers > 0 => match self.lean_meta_info_trees(&trees, &self.info.assignment.clone()) {
+                Some(Ok(ts)) if pending => {
+                    let context = LeanContext::from_tree(ts.first().expect("a pending scoped tree"));
+                    trees.into_iter().map(|t| match t {
+                        Tree::Context(_, child) => Tree::Context(Context::SavedCommand(context.clone()), child),
+                        _ => unreachable!(),
+                    }).collect()
+                }
                 Some(Ok(ts)) => ts.into_iter().map(Tree::Frozen).collect(),
                 Some(Err(m)) => return Err(crate::meta::Ex::Error(m.into())),
                 None => trees,

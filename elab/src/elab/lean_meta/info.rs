@@ -732,6 +732,10 @@ impl Conv {
                 let out = call(rt, f.command_ctx, &args)?;
                 env::est_value(rt, out, "an info tree's command context")
             }
+            Context::SavedCommand(context) => {
+                inc(context.0);
+                Ok(context.0)
+            }
             Context::ParentDecl(n) => {
                 let n = syntax::lean_name(&mut rt.host, *n);
                 call(rt, f.parent_decl_ctx, &[n as u64])
@@ -1276,7 +1280,7 @@ fn tree<C: Core>(rt: &mut Rt<H<C>>, t: &Tree) -> R<O> {
     let f = rt.host.info_fns;
     match t {
         Tree::Context(c, t) => {
-            let outer = if matches!(c, Context::Command) {
+            let outer = if matches!(c, Context::Command | Context::SavedCommand(_)) {
                 with_conv(rt, |cv, _| Ok(cv.tactic_roots.take()))?
             } else { None };
             let c = with_conv(rt, |cv, rt| cv.context(rt, c))?;
