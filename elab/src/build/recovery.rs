@@ -338,7 +338,6 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
         fs::write(work.join("skips.json"), serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
         *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
-        super::memory::release_file_pages();
         super::memory::collapse_heap();
         match unsafe { libc::fork() } {
             -1 => panic!("fork a lane: {}", std::io::Error::last_os_error()),

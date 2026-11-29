@@ -33,6 +33,10 @@ Lean compiles each command's definitions at its end (`compileDecls`), so the mod
 3. A process that runs an import's code, or starts its own compile, before the import's second stage is installed waits for it and installs it. Owner: lean-rt (LLVM).
 4. The zygote forks importers at the first stage; the trace records both stages and the waits. Owner: build-speed.
 
+## Measured deferral
+
+Step 1 as a deferred compile queue with barriers (a compile flushes the queue when a command changes the attributes or options compiles read, when a compile cannot defer, when Lean code reads a compiler-owned extension, and before a realization) gives step 2 nothing to overlap. File builds run under `Elab.async`, as Lean's command line does. With deferral there, the barriers flush every deferred compile before its module ends, in every module of CompStark's `Poseidon2` chain (`PackedKoalaBear`'s compile does not defer at all) and in CompPoly's `NTTFast.Packed.Instances` (58.5 G of compile, 0.02 G deferred) and `NativeLast` (69.3 G, 1.2 G deferred). No module of those chains has compile left at its end. The spans above assume that a chain module's compile is its tail. A pipelined build needs a split that keeps the compile out of the module's own elaboration, or modules whose compiles reach no barrier.
+
 ## Correctness conditions
 
 - A deferred compile's messages are the command's, in stock's order.
