@@ -3,6 +3,8 @@
   "why": "6e194f9f5: validation measures one build without profile-guided passes"},
  {"run": "1126-2227-dd021b3ec", "series": ["span"], "projects": ["aeneas"], "label": "compile tools counted",
   "why": "f0d449242: the native compiler's tools' instructions are charged to compiling, where the span had lost them"},
+ {"run": "1128-2150-5eca3653d", "series": ["span", "wall"], "label": "perf parts complete",
+  "why": "7d9a0e1230 and 55b39b21d8: the performance parts find their toolchain set, and the board takes each project's file build when its part completes"},
  {"run": "1128-2326-1063563cb", "series": ["memory", "guardMemory", "wall"], "label": "cold caches",
   "why": "09b8b5c96: both sides build from cold caches, and peak memory adds the page cache to the anonymous memory"}
 ]
