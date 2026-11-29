@@ -1,9 +1,10 @@
 #!/usr/bin/env bash
 # REMOTE_VM=VM land: land this checkout's HEAD on origin/main, building and testing on VM, the caller's own Boat VM.
-# Merges origin/main into it, runs the compatibility guard on VM (guards.sh: the merged tree's build, then at once the
-# projects' guard modules' builds and the Lean-test sample), and pushes HEAD to main. What needs building once per main
-# head (the full suites: Lean core's modules, the elaborator's unit tests, the sample's results on main) comes from the
-# central lanes, validation of each main head above all, not from a landing: validation runs the fixture suite
+# Merges origin/main into it, runs the CI on the merge (bench/gate/gate.sh, on the gate VMs: the Mathlib shards, Lean
+# core slice and Lean tests chosen from the failure history, nothing of which may fail; a change of the module exports'
+# or artifacts' format runs the compatibility guard, guards.sh, instead), and pushes HEAD to main. What
+# needs building once per main head (the full suites: all of Mathlib and Lean core, every Lean test, the elaborator's
+# unit tests) comes from the central lanes, the nightly and validation of each main head, not from a landing: validation runs the fixture suite
 # (elab/tests/checkpoints.rs) and the unit tests on each validated head. If main moves, merges again and repeats the
 # compile check (every target, the tests included) when the new commits change source or build files; the first merge
 # gets it too. Speed and memory are not landing checks: validation
@@ -58,9 +59,22 @@ check() {
   echo "land: checking that $(git rev-parse --short HEAD) compiles, its tests included" >&2
   REMOTE_BUILD=check "$remote/remote-run" true || { echo "land: the merged tree does not compile (above); fix it and run land again" >&2; exit 1; }
 }
+# guard: the CI on the merged candidate (bench/gate/gate.sh, on the gate VMs): it lands only when nothing in the CI's
+# scope fails. A main that moves after it passed merges again without it, when the merge is clean (below).
+# A landing that changes the module exports' or the artifacts' format runs the compatibility guard (guards.sh) instead:
+# the CI reads the published stock exports and dependency sets, which it would not read, and the guard builds on the
+# candidate's own (the staged sets, $deps, and its exports).
 guard() {
-  "$PWD/bench/file-build/guards.sh" "$checked" "$deps" ||
-    { echo "land: the compatibility guard failed (above)" >&2; exit 1; }
+  local dir=$s/gates/$(basename "$PWD")-$(date +%m%d-%H%M%S) head
+  head=$(git rev-parse HEAD)
+  if [ "$deps" != "$HOME/code/leap-scratch/deps" ] ||
+      [ "$(python3 -B "$remote/export-format.py" rev "$head")" != "$(python3 -B "$remote/export-format.py" rev "$checked")" ]; then
+    "$PWD/bench/file-build/guards.sh" "$checked" "$deps" ||
+      { echo "land: the compatibility guard failed (above)" >&2; exit 1; }
+    return
+  fi
+  "$PWD/bench/gate/gate.sh" "$head" "$dir" ||
+    { echo "land: the CI failed (above; its verdict in $dir/verdict.txt)" >&2; exit 1; }
 }
 # sets SHA: the dependency sets made with SHA's elaborator (deps-sets.sh) into $staged, on the pool (the mathlib parts
 # need its xlarge VMs and the deps VM, not the caller's), resuming an earlier run for a revision of the same format.
