@@ -820,16 +820,16 @@ structure ExtractionAndHostPremises : Prop where
       (lock : _root_.std.sync.once_lock.OnceLock T) (f : F) (r : T),
       _root_.std.sync.once_lock.OnceLock.get_or_init inst lock f = Result.ok r →
       inst.call_once f () = Result.ok r
-  /-- Assumes `Limits::check` executes the extracted `check_typed` validator under the captured
-  resource limit scope and only returns `.Ok ()` when `check_typed` itself returned `.Ok ()`
-  (bridging the opaque closure wrapper until `Limits::enter`/`exit` lands in Rust). -/
-  limitsCheckWrapperLaw :
-    ∀ (lim : _root_.limits.Limits) (en en' : Kernel.nbe.Engine) (d d' : Kernel.env.Decl)
-      (val val' : Option U32) (thm thm' : Bool),
-      _root_.limits.Limits.checkTuplecheck_declarationclosure lim (en, d, val, thm) =
-        Result.ok (.Ok (), (en', d', val', thm')) →
-      d' = d ∧ val' = val ∧ thm' = thm ∧
-      Kernel.check.check_typed en d val thm = Result.ok (.Ok (), en')
+  /-- Assumes `Limits::enter` saves the thread-local limit scope and installs the captured
+  limits, and `Scope::exit` restores the saved thread-local scope while either returning the
+  checker's own result `r` unchanged or overriding it with a resource `Unsupported` error
+  (never turning an `Err` into `Ok`). -/
+  limitsScopeLaws :
+    ∀ {T : Type} (lim : _root_.limits.Limits) (sc : _root_.limits.Scope)
+      (r r' : core.result.Result T KernelError),
+      _root_.limits.Limits.enter lim = Result.ok sc →
+      _root_.limits.Scope.exit sc r = Result.ok r' →
+      r' = r ∨ ∃ diag, r' = .Err (.Unsupported diag)
 
 /-- Separate interim operational contract for the in-house concurrent shell and (when tier 2 is
 in `A`) transaction driver (`ideas/kernel-end-statement.md` §5 lines 418–423).

@@ -17,7 +17,7 @@ repo=$(cd "$here/../../.." && pwd)
 refinement="$here/../refinement"
 gen_dir="$refinement/generated/Kernel"
 
-commit=3bd9c90e1636cb22db458e49c81e45b7161b1013
+commit=501df1c82d0160f4f00dc4f35c64f7374b91fe28
 mode=slice
 apply_probe_patches=0
 setup_only=0
@@ -155,3 +155,10 @@ lean_tc=$(cat "$refinement/lean-toolchain")
 
 echo "Extraction complete:"
 cat "$gen_dir/Generated.stamp"
+python3 - "$gen_dir" <<'PY'
+import pathlib, re, sys
+g = pathlib.Path(sys.argv[1])
+for name in ("TypesExternal.lean", "FunsExternal.lean"):
+    n = len(re.findall(r"(?m)^axiom\b", (g / name).read_text()))
+    print(f"external_axioms {name} {n}")
+PY
