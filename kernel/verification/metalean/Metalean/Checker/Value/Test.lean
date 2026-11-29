@@ -1247,6 +1247,167 @@ def testNestedLevelZeroDeclined : Bool :=
    | none => false)
 #guard testNestedLevelZeroDeclined
 
+/-- Guard A (`idxDomainsIndependent` removed): constructor-free `EmptyIx (A : Type) : A → Type`
+advertised at `T` in `T : Type | leaf` is accepted. -/
+def kEmptyIx : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[.bvar 0]], level := lOne,
+  ctors := #[#[]], auxSorts := #[]
+}
+
+def kTMovingIdx : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[] }]],
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 1, levels := #[],
+    params := #[.ind 10 0 #[] #[] #[]], ctors := #[]
+  }]
+}
+
+def testNestedMovingIdxDomainAccepted : Bool :=
+  acceptsAfter 200 (KDecl.«inductive» kEmptyIx :: List.nil) (KDecl.«inductive» kTMovingIdx)
+#guard testNestedMovingIdxDomainAccepted
+
+/-- Guard B (`targetNoHere` avoidance mask removed): `Mark (A : Type) : A → Type | mk (x : A) : Mark A x`
+advertised at `T` in `T : Type | leaf` is accepted. -/
+def kMark : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[.bvar 0]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[{ type := .bvar 0, level := lOne }],
+    recursive := #[],
+    targetIndices := #[.bvar 0]
+  }]],
+  auxSorts := #[]
+}
+
+def kTMark : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[] }]],
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 1, levels := #[],
+    params := #[.ind 10 0 #[] #[] #[]],
+    ctors := #[{ ctorNfields := 1, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] }]
+  }]
+}
+
+def testNestedTargetKeyChildAccepted : Bool :=
+  acceptsAfter 200 (KDecl.«inductive» kMark :: List.nil) (KDecl.«inductive» kTMark)
+#guard testNestedTargetKeyChildAccepted
+
+/-- Guard C (native `recIdxNoHere` avoidance mask removed): mutual `U (A : Type) : Type` and
+constructor-free `D (A : Type) : A → Type` with `U.mk (x : A) (r : D A x)`, and
+`T : Type | node : U T → T` advertising `U T`, is accepted. -/
+def kUD : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[], #[.bvar 0]], level := lOne,
+  ctors := #[
+    #[{
+      ordinary := #[{ type := .bvar 0, level := lOne }],
+      recursive := #[{ target := .inl 1, tele := #[], indices := #[.bvar 0] }],
+      targetIndices := #[]
+    }],
+    #[]
+  ],
+  auxSorts := #[]
+}
+
+def kTUD : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[],
+    recursive := #[{ target := .inr 0, tele := #[], indices := #[] }],
+    targetIndices := #[]
+  }]],
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 0, levels := #[],
+    params := #[.ind 10 0 #[] #[] #[]],
+    ctors := #[{ ctorNfields := 1, ctorNrecFields := 1, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] }]
+  }]
+}
+
+def testNestedRecKeyChildAccepted : Bool :=
+  acceptsAfter 200 (KDecl.«inductive» kUD :: List.nil) (KDecl.«inductive» kTUD)
+#guard testNestedRecKeyChildAccepted
+
+/-- Guard D (`NestedPosField.indicesAvoids` removed): `Packet (A : Type) | mk (x : A) (y : EmptyIx A x)`
+and `T : Type | node : Packet T → T` advertising `Packet T` is accepted. -/
+def kPacket : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[
+      { type := .bvar 0, level := lOne },
+      { type := .ind 9 0 #[] #[.bvar 1] #[.bvar 0], level := lOne }
+    ],
+    recursive := #[],
+    targetIndices := #[]
+  }]],
+  auxSorts := #[]
+}
+
+def kTPacket : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[],
+    recursive := #[{ target := .inr 0, tele := #[], indices := #[] }],
+    targetIndices := #[]
+  }]],
+  auxSorts := #[{
+    containerPos := 10, sort := 0, nindices := 0, levels := #[],
+    params := #[.ind 11 0 #[] #[] #[]],
+    ctors := #[{ ctorNfields := 2, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] }]
+  }]
+}
+
+def testNestedPosFieldIdxChildAccepted : Bool :=
+  acceptsAfter 200 (KDecl.«inductive» kEmptyIx :: KDecl.«inductive» kPacket :: List.nil)
+    (KDecl.«inductive» kTPacket)
+#guard testNestedPosFieldIdxChildAccepted
+
+/-- Guard E (`paramsUniform` narrowed to primary-targeted advertised views):
+`Ph (A : Type) : Type | star` and `Wrap (A : Type) : Type | box : Ph A → Wrap A`;
+`T (n : Nat) : Type | leaf` advertising `Wrap (T (Nat.succ n))` with no primary recursive field
+targeting it is accepted, while targeting it from a primary recursive field is rejected. -/
+def kPh : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
+  ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[] }]],
+  auxSorts := #[]
+}
+
+def kPhWrap : KInductive := {
+  nlevels := 0, params := #[.sort lOne], indices := #[#[]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[{ type := .ind 9 0 #[] #[.bvar 0] #[], level := lOne }],
+    recursive := #[],
+    targetIndices := #[]
+  }]],
+  auxSorts := #[]
+}
+
+def kTUnusedNonUnif : KInductive :=
+  let natTy := KExpr.ind 2 0 #[] #[] #[]
+  let tSuccN := KExpr.ind 11 0 #[] #[.ctor 2 0 1 #[] #[] #[] #[.bvar 0]] #[]
+  { nlevels := 0, params := #[natTy], indices := #[#[]], level := lOne,
+    ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[] }]],
+    auxSorts := #[{
+      containerPos := 10, sort := 0, nindices := 0, levels := #[],
+      params := #[tSuccN],
+      ctors := #[{ ctorNfields := 1, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] }]
+    }] }
+
+def kTUsedNonUnifCtrl : KInductive :=
+  { kTUnusedNonUnif with
+    ctors := #[#[{
+      ordinary := #[],
+      recursive := #[{ target := .inr 0, tele := #[], indices := #[] }],
+      targetIndices := #[]
+    }]] }
+
+def testNestedUnusedAuxNonUniformAccepted : Bool :=
+  acceptsAfter 200 (KDecl.«inductive» kPh :: KDecl.«inductive» kPhWrap :: List.nil)
+    (KDecl.«inductive» kTUnusedNonUnif) &&
+  rejectsPinned 200 (KDecl.«inductive» kPh :: KDecl.«inductive» kPhWrap :: List.nil)
+    (KDecl.«inductive» kTUsedNonUnifCtrl)
+    (fun kE => checkGeneralInductive 200 kE kTUsedNonUnifCtrl && !checkNestedConsistency 200 kE kTUsedNonUnifCtrl)
+#guard testNestedUnusedAuxNonUniformAccepted
+
 /-! ### Stage 3 Memoisation Cache Test -/
 
 /-- Verifies that `convM` populates and hits `equalCache` (including symmetrically and at

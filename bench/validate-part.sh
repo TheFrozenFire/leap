@@ -146,8 +146,11 @@ PY
     dest=$out/files/$p
     warm=$(mktemp -d)
     trap 'rm -rf "$warm"' EXIT
-    # The warm-up as files-P's: its failure leaves the caches to the measured build, which validation measures alike.
     file_build "$bin" "$p" "$warm/$p" --startup-only
+    if grep -q '^build failed: ' "$warm/$p.log"; then
+      cp "$warm/$p.log" "$dest.log"
+      exit 1
+    fi
     rm -rf "$warm/$p"
     file_build "$bin" "$p" "$dest"
     grep -q '^file build: ' "$dest.log"
