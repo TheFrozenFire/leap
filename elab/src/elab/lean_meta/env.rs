@@ -3641,23 +3641,21 @@ fn lean_module_idx<C: Core>(rt: &mut Rt<H<C>>, n: O) -> R<Option<usize>> {
 
 fn module_idx_of<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O, c: Name) -> R<Option<usize>> {
     imported(rt, module)?;
-    let i = match rt.elab().m.module_of(c) {
-        // A constant: the position of the first of the module's imports, in its import order, that holds it
-        // (`finalizeImport`'s `const2ModIdx.insertIfNew` over the imports' constants), which for a constant several
-        // imports realized independently need not be the module that declared it first in the build.
-        Some(_) => {
-            let holders = rt.elab().m.module_holders(c);
-            let positions = &rt.host.exts.headers[&module.0].by_native_module;
-            return Ok(holders.iter().filter_map(|m| positions.get(m).copied()).min());
-        }
-        // An auxiliary declaration of the compiler: the module whose IR has it (`extraConstNames`).
-        None => match extra_owner(rt, n) {
-            Some(i) => Some(i),
-            None => return Ok(build_ir_owner(rt, module, n)),
-        },
-    };
-    let r = i.and_then(|i| rt.host.exts.headers[&module.0].image_pos.get(&i).copied());
-    Ok(r)
+    // A constant: the position of the first of the module's imports, in its import order, that holds it
+    // (`finalizeImport`'s `const2ModIdx.insertIfNew` over the imports' constants), which for a constant several
+    // imports realized independently need not be the module that declared it first in the build.
+    if rt.elab().m.module_of(c).is_some() {
+        let holders = rt.elab().m.module_holders(c);
+        let positions = &rt.host.exts.headers[&module.0].by_native_module;
+        if let Some(p) = holders.iter().filter_map(|m| positions.get(m).copied()).min() { return Ok(Some(p)); }
+    }
+    // A name no import whose data the module loads has: the module whose IR declares it (`extraConstNames`), an
+    // auxiliary declaration of the compiler, or a declaration of an import loaded for its IR only, whose IR data names
+    // every declaration it compiled.
+    match extra_owner(rt, n) {
+        Some(i) => Ok(rt.host.exts.headers[&module.0].image_pos.get(&i).copied()),
+        None => Ok(build_ir_owner(rt, module, n)),
+    }
 }
 
 /// Whether `n` (a Lean name, borrowed) is a constant of one of the build's modules: one the elaborator has that no
