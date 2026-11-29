@@ -205,8 +205,6 @@ def StoreM.bind {α β : Type} (x : StoreM α) (f : α → StoreM β) : StoreM �
 
 def StoreM.fail {α : Type} : StoreM α := fun _ => .error false
 
-def StoreM.exhausted {α : Type} : StoreM α := fun _ => .error true
-
 def StoreM.guard (b : Bool) : StoreM Unit :=
   fun st => if b then .ok ((), st) else .error false
 
@@ -305,10 +303,6 @@ theorem storeM_guardConv_bind_eq_some {β : Type} {c : Store → Bool × Store}
 
 theorem storeM_fail_ne_some {α : Type} {st st' : Store} {a : α}
     (h : (StoreM.fail : StoreM α) st = .ok (a, st')) : False := by
-  cases h
-
-theorem storeM_exhausted_ne_some {α : Type} {st st' : Store} {a : α}
-    (h : (StoreM.exhausted : StoreM α) st = .ok (a, st')) : False := by
   cases h
 
 /-- Map a stateful fallible operation over an array, threading `Store`. -/
@@ -1106,10 +1100,6 @@ theorem StorePres.pure {Inv : Store → Prop} {α : Type} (a : α) :
 
 theorem StorePres.fail {Inv : Store → Prop} {α : Type} :
     StorePres Inv (StoreM.fail : StoreM α) :=
-  ⟨fun _ _ _ _ h => by cases h⟩
-
-theorem StorePres.exhausted {Inv : Store → Prop} {α : Type} :
-    StorePres Inv (StoreM.exhausted : StoreM α) :=
   ⟨fun _ _ _ _ h => by cases h⟩
 
 theorem StorePres.error {Inv : Store → Prop} {α : Type} (hf : Bool) :
