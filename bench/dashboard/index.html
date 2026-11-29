@@ -598,7 +598,7 @@ function render() {
     { min: 0, value: minutes, tick: v => fmt(v) + ' min', label: 'Landing wall time per day' });
   c = card(ag, 'CI wall time', 'The landing gate (bench/gate/gate.sh) per UTC day, from its slot to its verdict, and the wait for a slot; the limit is 30 minutes.');
   lineChart(c, (V.gates || []).map(r => ({ t: Date.parse(r.time), title: r.day + ' UTC', values: { median: r.median / 60, p90: r.p90 / 60, wait: r.wait / 60 },
-    note: { median: `${r.passed}/${r.runs} passed, ${r.covered}/${r.causes} causes covered` } })),
+    note: { median: `${r.passed}/${r.runs} passed, ${r.warm} started warm, ${r.cold} cold, ${r.covered}/${r.causes} causes covered` } })),
     [{ key: 'median', name: 'Median', color: '--s1' }, { key: 'p90', name: '90th percentile', color: '--s2' }, { key: 'wait', name: 'Slot wait', color: '--s3' }],
     { min: 0, ref: { value: 30, label: '30 min' }, value: minutes, tick: v => fmt(v) + ' min', label: 'CI wall time per day' });
   const open = V.regressions.filter(r => !r.fixed);
