@@ -2610,3 +2610,16 @@ fn postponed_let_rec_bodies_use_their_variables() {
     let messages = std::fs::read_to_string(project.0.join("out/AeneasMeta.messages")).unwrap_or_default();
     assert!(!messages.contains("is not explicitly referenced"), "{messages}");
 }
+
+/// An importer's Lean code finds a build module's definitions by well-founded recursion in `WF.eqnInfoExt`, private
+/// ones included, with their clique, non-recursive definition, argument packer and fixed parameters.
+#[test]
+fn imported_wf_eqn_info() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/wf_eqn_info_a.lean")),
+        ("CompPoly", include_str!("fixtures/wf_eqn_info_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("half: #[wfHalf] wfHalf #[#[n]] 0 []"), "{messages}");
+    assert!(messages.contains("down: #[_private.CompPoly.Data.Bytes.Bias.0.wfDown] _private.CompPoly.Data.Bytes.Bias.0.wfDown #[#[n]] 1 []"), "{messages}");
+}
