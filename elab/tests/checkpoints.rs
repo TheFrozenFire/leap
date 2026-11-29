@@ -2649,3 +2649,10 @@ fn imported_wf_eqn_info() {
 fn grind_attribute_applications_in_one_command() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_attr_one_command.lean"))]);
 }
+
+/// Lean code's `mkEmptyEnvironment` (Duper's `main` builds its problem's environment from it) is the engine's
+/// environment of no imports: declarations added to it, and Lean code run over it, see them.
+#[test]
+fn empty_environment_is_the_engines() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/empty_environment.lean"))]);
+}
