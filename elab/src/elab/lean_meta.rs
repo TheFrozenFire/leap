@@ -3054,6 +3054,11 @@ pub fn set_program_roots(modules: Vec<String>) {
     PROGRAM_ROOTS.with(|c| *c.borrow_mut() = Some(modules));
 }
 
+/// Whether this process runs a program (`--run-main`): its Lean code runs outside any native frame.
+pub(super) fn running_program() -> bool {
+    PROGRAM_ROOTS.with(|c| c.borrow().is_some())
+}
+
 /// Whether each image's initializers run at start: those of `roots`' import closure, `LeapMeta`'s among them, or every
 /// image's without roots.
 fn initialized_at_start(im: &lean_rt::images::Images, roots: Option<&[String]>) -> Vec<bool> {

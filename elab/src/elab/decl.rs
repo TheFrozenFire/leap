@@ -1902,7 +1902,13 @@ impl<C: Core> Elab<C> {
             use super::info_tree::{Context, Info, Tree};
             let children = self.info.trees.split_off(start);
             let body = Tree::Node(Info::AsyncBody { stx: val.clone() }, children);
-            self.info.trees.push(Tree::Context(Context::Command, Box::new(body)));
+            // The proof's tree retains the options in force while its enclosing declaration elaborates.
+            let context = match self.lean_meta_command_info_context() {
+                Some(Ok(context)) => Context::SavedCommand(context),
+                Some(Err(message)) => return Err(Ex::Error(message.into())),
+                None => Context::Command,
+            };
+            self.info.trees.push(Tree::Context(context, Box::new(body)));
         }
         result
     }
@@ -1929,7 +1935,12 @@ impl<C: Core> Elab<C> {
             let selection = self.pre_def_ref(&decl);
             let Made::Node(binder) = self.mk_term_info(Elaborator::Anonymous, &selection, term, None, None, true)
                 else { unreachable!("a constant binder is not postponed") };
-            self.info.trees.push(Tree::Context(Context::Command, Box::new(Tree::Node(binder, Vec::new()))));
+            let context = match self.lean_meta_command_info_context() {
+                Some(Ok(context)) => Context::SavedCommand(context),
+                Some(Err(message)) => return Err(Ex::Error(message.into())),
+                None => Context::Command,
+            };
+            self.info.trees.push(Tree::Context(context, Box::new(Tree::Node(binder, Vec::new()))));
             // `finishElab` also records the auxiliary local used for recursive references.
             if let Some(local) = fun_local {
                 let term = self.m.st().fvar(local);

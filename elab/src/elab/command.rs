@@ -392,6 +392,7 @@ impl<C: Core> Elab<C> {
         let outer_floor = std::mem::replace(&mut self.trace_floor, 0);
         let tasks = self.task_logs.len();
         self.commands_running += 1;
+        let nested = self.commands_running > 1;
         let r = self.with_info_tree_context(
             |me| me.with_ref(&reference, |me| {
                 let result = me.elab_command_core(stx, &reference).and_then(|()| {
@@ -403,6 +404,21 @@ impl<C: Core> Elab<C> {
             }),
             |_, cs| super::info_tree::Tree::Context(super::info_tree::Context::Command, Box::new(super::info_tree::Tree::Node(super::info_tree::Info::Command { elaborator: el, stx: s }, cs))),
         );
+        // A nested command's tree keeps the scope it elaborated in when an enclosing `in` command closes it.
+        let context_result = if nested && self.info_readers > 0 && self.info.enabled {
+            match self.lean_meta_command_info_context() {
+                Some(Ok(context)) => {
+                    if let Some(super::info_tree::Tree::Context(slot, _)) = self.info.trees.last_mut() {
+                        *slot = super::info_tree::Context::SavedCommand(context);
+                    }
+                    Ok(())
+                }
+                Some(Err(message)) => Err(Ex::Error(message.into())),
+                None => Ok(()),
+            }
+        } else {
+            Ok(())
+        };
         self.commands_running -= 1;
         let traces = std::mem::replace(&mut self.traces, outer_traces);
         self.trace_floor = outer_floor;
@@ -413,6 +429,7 @@ impl<C: Core> Elab<C> {
             self.report_task_logs(tasks)?;
         }
         // A command that fails, also in compiling, leaves nothing for later commands to compile or apply.
+        let r = r.and(context_result);
         if r.is_err() {
             self.clear_command_work();
         }
