@@ -3300,6 +3300,12 @@ impl Meta {
             _ => l,
         }
     }
+    /// `Level.normLt u v` on the levels as they are, assigned metavariables included.
+    pub fn level_norm_lt(&self, u: Level, v: Level) -> bool {
+        let lmvars = &self.lmvars;
+        let names = &self.st.names;
+        self.st.lv.norm_lt(names, &|a, b| lmvar_lt(names, lmvars, a, b), u, v)
+    }
     pub fn normalize_level(&mut self, l: Level) -> Level {
         let l = self.instantiate_level(l);
         let lmvars = &self.lmvars;

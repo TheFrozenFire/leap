@@ -552,6 +552,10 @@ impl LevelStore {
             LNode::IMax(..) => 5,
         }
     }
+    /// Lean's `Level.normLt`: the total order on levels that normalization sorts by.
+    pub fn norm_lt(&self, names: &Names, mvar_lt: MVarLt, l1: Level, l2: Level) -> bool {
+        self.norm_lt_aux(names, mvar_lt, l1, 0, l2, 0)
+    }
     fn norm_lt_aux(&self, names: &Names, mvar_lt: MVarLt, l1: Level, k1: u64, l2: Level, k2: u64) -> bool {
         match (self.get(l1), self.get(l2)) {
             (LNode::Succ(a), _) => self.norm_lt_aux(names, mvar_lt, a, k1 + 1, l2, k2),

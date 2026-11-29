@@ -3757,7 +3757,9 @@ impl<C: Core> Elab<C> {
                 self.m.local_index(lctx, i).unwrap_or(0) < self.m.local_index(lctx, j).unwrap_or(0)
             }
             (E::MVar(i), E::MVar(j)) => i < j,
-            (E::Sort(_), E::Sort(_)) => false,
+            // An assigned universe metavariable is compared as it is, not as its assignment: a term with one and its
+            // instantiation are ordered apart.
+            (E::Sort(u), E::Sort(v)) => self.m.level_norm_lt(u, v),
             (E::Const(c, _), E::Const(d, _)) => crate::level::name_lt(&st.names, c, d),
             (E::Nat(x), E::Nat(y)) => x < y,
             (E::Nat(_) | E::BigNat(_), E::Str(_)) => true,

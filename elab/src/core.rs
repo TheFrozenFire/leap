@@ -535,6 +535,8 @@ pub trait Core: 'static {
     fn instantiate_mvars(&mut self, e: Expr) -> Expr;
     fn instantiate_level(&mut self, l: Level) -> Level;
     fn normalize_level(&mut self, l: Level) -> Level;
+    /// `Level.normLt u v` on the levels as they are, assigned metavariables included.
+    fn level_norm_lt(&self, u: Level, v: Level) -> bool;
     fn dec_level(&mut self, l: Level) -> Option<Level>;
     fn instantiate_value(&mut self, n: Name, us: Levels) -> Option<Expr>;
     fn synth_instance(&mut self, ty: Expr) -> R<Option<Expr>>;
@@ -1717,6 +1719,9 @@ impl Core for Meta {
     }
     fn normalize_level(&mut self, l: Level) -> Level {
         Meta::normalize_level(self, l)
+    }
+    fn level_norm_lt(&self, u: Level, v: Level) -> bool {
+        Meta::level_norm_lt(self, u, v)
     }
     fn dec_level(&mut self, l: Level) -> Option<Level> {
         Meta::dec_level(self, l)
