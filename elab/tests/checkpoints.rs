@@ -266,7 +266,7 @@ fn constants_behind_private_imports_have_no_module() {
         ("CompPoly", include_str!("fixtures/private_import_congr_root.lean")),
     ]);
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
-    assert!(!messages.contains("PANIC"), "{messages}");
+    assert!(!messages.contains("PANIC") && messages.contains("imported: false"), "{messages}");
 }
 
 /// The extra module uses an attribute's tactic scripts record, when Lean code applies the attribute and goes back from

@@ -16,3 +16,6 @@ run_meta do
 theorem privateImportCongrRoot {α : Type} (f g : α → α) (h : Function.Involutive f) (e : f = g) :
     Function.Involutive.toPerm f h = Function.Involutive.toPerm g (e ▸ h) := by
   simp only [e]
+
+open Lean in
+run_meta logInfo m!"imported: {((← getEnv).getModuleIdxFor? ``Function.Involutive.toPerm.congr_simp).isSome}"
