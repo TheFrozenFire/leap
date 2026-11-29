@@ -407,6 +407,11 @@ impl<K: Hash + Eq + StableHash, V> Map<K, V> {
     pub fn is_local_only(&self) -> bool {
         self.flat.is_none()
     }
+    /// The entries of a map without a flat base ([`Map::is_local_only`]).
+    pub(crate) fn local_entries(&self) -> std::collections::hash_map::Iter<'_, K, V> {
+        assert!(self.flat.is_none(), "the local entries of a map with a flat base are not all of it");
+        self.local.iter()
+    }
     pub fn capacity(&self) -> usize {
         self.local.capacity()
             + self.flat.as_ref().map_or(0, |f| match &f.lookup {
