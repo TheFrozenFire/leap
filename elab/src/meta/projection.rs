@@ -120,10 +120,18 @@ impl TacticVersion {
         for &c in locals {
             walk.local(dependencies, m, c);
         }
+        // The unused-variables linter reads every tactic context's assignments, including
+        // assignments from implicit arguments in the declaration header that no tactic goal reaches.
+        // Keep assignments containing local variables visible in those contexts.
+        let indexed = self.version.indexed(m, versions);
+        for i in 0..self.exprs {
+            if indexed.assignment(m, i).is_some_and(|value| m.st_ref().ex.has_fvar(value)) {
+                walk.push(Variable::Expr(i));
+            }
+        }
         let mut exprs = Vec::new();
         let mut levels = Vec::new();
         if !walk.pending.is_empty() {
-            let indexed = self.version.indexed(m, versions);
             while let Some(v) = walk.pending.pop() {
                 match v {
                     Variable::Expr(i) if i < self.exprs => {
