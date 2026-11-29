@@ -6,12 +6,12 @@
 #   verification-P  project P's part of the verification board (elab/verif-run.sh on $s/verif-elab):
 #                   OUT/verification/{term,tac}/P, verification-P.log;
 #   files-P         the file build of project P (bench/file-build/board.sh's build): OUT/files/P, files/P.log; with
-#                   MODULEs, of those modules and the project modules they import; after a warm-up build of P's
-#                   first guard module, which makes the VM-local caches the measured build reads; OUT/files/P/wall.json
+#                   MODULEs, of those modules and the project modules they import; after the same build's startup
+#                   alone (`--startup-only`), which makes the VM-local caches the measured build reads; OUT/files/P/wall.json
 #                   has its wall time. With STOCK_WALL=1, also stock's wall time on this machine: files/P.stock-wall.json.
 #   guard-P MODULE... the landing guard's build of those modules of project P and the project modules they import,
 #                   unmeasured (no warm-up): OUT/files/P, files/P.log.
-#   full-pss-P      build all of P after a focused warm-up, for a paired probe of its peak memory and span.
+#   full-pss-P      build all of P after its startup alone, for a paired probe of its peak memory and span.
 #   perf-P          repeat the given guard closure for project P after a warm-up build of it:
 #                   OUT/performance/files/P and its log. Uses the same release build as the landing guard.
 #   rc-check        the elaborator built with lean-rt's `rc-check` feature (elab/target/rc), file-building for each
@@ -120,14 +120,12 @@ case $part in
   files-*)
     p=${part#files-}
     mkdir -p "$out/files"
-    # A throwaway build of the project's first guard module first makes the VM-local caches the measured build reads
-    # (the kernel base, the dependency snapshot): a VM whose disk trim removed one would otherwise build it inside the
+    # The measured build's startup alone first makes the VM-local caches the build reads (the kernel base, the
+    # dependency snapshot, the startup's indexes of the images): a VM without one would otherwise make it inside the
     # measurement, in memory (some 3 GB more peak anonymous memory on CompStark) and instructions.
     warm=$(mktemp -d)
     trap 'rm -rf "$warm"' EXIT
-    module=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
-    [ -n "$module" ]
-    file_build "$bin" "$p" "$warm/$p" "$module"
+    file_build "$bin" "$p" "$warm/$p" --startup-only "$@"
     dest=$out/files/$p
     start=$(date +%s%N)
     file_build "$bin" "$p" "$dest" "$@"
@@ -148,10 +146,8 @@ PY
     dest=$out/files/$p
     warm=$(mktemp -d)
     trap 'rm -rf "$warm"' EXIT
-    module=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.txt")
-    [ -n "$module" ]
-    file_build "$bin" "$p" "$warm/$p" "$module"
-    if ! grep -q '^file build: ' "$warm/$p.log" || grep -q '^build failed: ' "$warm/$p.log"; then
+    file_build "$bin" "$p" "$warm/$p" --startup-only
+    if grep -q '^build failed: ' "$warm/$p.log"; then
       cp "$warm/$p.log" "$dest.log"
       exit 1
     fi

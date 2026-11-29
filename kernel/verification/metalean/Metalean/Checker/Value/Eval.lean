@@ -415,7 +415,7 @@ def convWildcardM (kE : KEnv) (ℓ : Nat)
               if s == 0 then
                 match kE[pos]? with
                 | some (.inductive kI) =>
-                  if kI.isStructure && spT.length == kI.params.size then
+                  if st4.iotaAllowed pos && kI.isStructure && spT.length == kI.params.size then
                     let vps := Array.mk spT.reverse
                     let (tyEq, st5) := convFn (.neutral (.head (.ind pos 0 fls)) spT) t₂ st4
                     if tyEq then
@@ -534,7 +534,9 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
             let v' ← foldrSpineMStore (applyM kE ka ℓ fuel) ve sp
             whnfM kE ka ℓ fuel unfoldDelta vctx v'
           else pure v
-        | .proj _ pos s fi vmaj => do
+        | .proj _ pos s fi vmaj => fun st0 =>
+          if !st0.iotaAllowed pos then some (v, st0)
+          else (do
           let maj' ← whnfM kE ka ℓ fuel true vctx vmaj
           match maj' with
           | .neutral (.head (.ctor pos' s' c' _)) spC =>
@@ -560,8 +562,10 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                 | none => pure v
               | _ => pure v
             else pure v
-          | _ => pure v
-        | .structProj pos s f _ _ vmaj => do
+          | _ => pure v) st0
+        | .structProj pos s f _ _ vmaj => fun st0 =>
+          if !st0.iotaAllowed pos then some (v, st0)
+          else (do
           let maj' ← whnfM kE ka ℓ fuel true vctx vmaj
           match maj' with
           | .neutral (.head (.ctor pos' s' c' _)) spC =>
@@ -583,7 +587,7 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                 | none => pure v
               | _ => pure v
             else pure v
-          | _ => pure v
+          | _ => pure v) st0
         | .head (.quot pos .lift _) =>
           match splitHeadArgs sp 6 with
           | some (qargs, rest) => do
@@ -620,8 +624,9 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
               else pure v
             | _ => pure v
           | none => pure v
-        | .head (.recr pos sNat fls fl) =>
-          match kE[pos]? with
+        | .head (.recr pos sNat fls fl) => fun stR =>
+          if !stR.iotaAllowed pos then some (v, stR)
+          else ((match kE[pos]? with
           | some (.inductive kI) =>
             let nidx? := match sNat with
               | .inl s₀ => (kI.indices[s₀]?).map Array.size
@@ -842,7 +847,7 @@ def whnfM (kE : KEnv) (ka : KAccel) (ℓ : Nat) : Nat → Bool → VCtx → Val 
                             | _ => pure v) st1
                     | _ => pure v
                   | none => pure v
-          | _ => pure v
+          | _ => pure v) : StoreM Val) stR
         | _ => pure v
       | _ => pure v
         match (if shouldCacheWhnf ka unfoldDelta v then chargeWhnfProbe stIn else some stIn) with
