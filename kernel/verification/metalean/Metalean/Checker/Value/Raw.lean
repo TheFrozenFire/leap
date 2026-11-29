@@ -1933,25 +1933,38 @@ def mkAuxFieldBVarMap (toMetaA : Array Nat) (nparams o nTot : Nat) : Nat → Opt
     let p := k - o
     if p < nparams then some (nTot + p) else none
 
-/-- Cold-path fuel-exhaustion discriminator: when a bounded evaluator or checker call fails,
-probing with larger fuel (`fuel * 4 + 256`) distinguishes resource exhaustion
-(`.decline .unreducedOccurrence`) from a genuinely malformed input (`rejectErr`).
-Never called on accepted declarations. -/
-@[inline] def failOrFuelExhausted (fuel : Nat) (rejectErr : Failure) (retry : Nat → Bool) : Failure :=
-  if retry (fuel * 4 + 256) then .decline .unreducedOccurrence else rejectErr
+/-- Map an exhaustion-aware `Except Bool` error flag to a `Failure`:
+`true` indicates bounded fuel exhaustion (`.decline .unreducedOccurrence`), while
+`false` indicates a genuine semantic or shape rejection (`rejectErr`). -/
+@[inline] def ofStoreErr (rejectErr : Failure) : Bool → Failure
+  | true => .decline .unreducedOccurrence
+  | false => rejectErr
+
+/-- Lift an exhaustion-aware `Except Bool α` result into `Except Failure α`. -/
+@[inline] def liftStore {α : Type} (rejectErr : Failure) : Except Bool α → Except Failure α
+  | .ok a => .ok a
+  | .error hf => .error (ofStoreErr rejectErr hf)
+
+/-- Lift an exhaustion-aware `whnfM` call that must produce a sort. -/
+@[inline] def liftWhnfSort (rejectErr : Failure) :
+    Except Bool (Val × Store) → Except Failure (FLevel × Store)
+  | .ok (.sort u, st') => .ok (u, st')
+  | .ok (_, st') => .error (ofStoreErr rejectErr st'.hitFuel)
+  | .error hf => .error (ofStoreErr rejectErr hf)
+
+/-- Run `convM` starting from a fresh `hitFuel := false` flag and classify failure via `s'.hitFuel`. -/
+@[inline] def checkConvM (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (vctx : VCtx)
+    (v1 v2 : Val) (rejectErr : Failure) (s : Store) : Except Failure Store :=
+  let (eqOk, s') := convM kE ka ℓ fuel vctx v1 v2 { s with hitFuel := false }
+  if eqOk then .ok s'
+  else .error (ofStoreErr rejectErr s'.hitFuel)
 
 /-- Infer the sort universe level `u` of `ty` in `kE` at `(ℓ, vctx)` under `vs`. -/
 def inferFieldSort (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) (vctx : VCtx)
     (vs : List Val) (ty : KExpr) (st : Store) : Except Failure (FLevel × Store) := do
   let ρ := VEnv.mk (FLevel.params ℓ) vs
-  let some (tTy, st1) := inferM kE ka ℓ fuel vctx ty ρ st
-    | throw (failOrFuelExhausted fuel (.reject .shape) fun f =>
-        (inferM kE ka ℓ f vctx ty ρ Store.empty).isSome)
-  let some (.sort u, st2) := whnfM kE ka ℓ fuel true vctx tTy st1
-    | throw (failOrFuelExhausted fuel (.reject .shape) fun f =>
-        match whnfM kE ka ℓ f true vctx tTy Store.empty with
-        | some (.sort _, _) => true | _ => false)
-  pure (u, st2)
+  let (tTy, st1) ← liftStore (.reject .shape) (inferM kE ka ℓ fuel vctx ty ρ st)
+  liftWhnfSort (.reject .shape) (whnfM kE ka ℓ fuel true vctx tTy st1)
 
 /-- Translated auxiliary view data for `buildFTempEnv` and `KAuxSort` assembly. -/
 structure AuxKSpec where
@@ -1974,9 +1987,7 @@ def pushPrimaryFormersF (fuel : Nat) (ka : KAccel) (ℓ : Nat)
   | s, ty :: rest, kECur, tabCur => do
     let some idxTele := kIndices[s]? | throw .internal
     let formerTy := kPiTele kParams (kPiTele idxTele (.sort blockLevel))
-    let some kENext := checkDecl fuel kECur (KDecl.axiom ℓ formerTy) ka
-      | throw (failOrFuelExhausted fuel (.reject .shape) fun f =>
-          (checkDecl f kECur (KDecl.axiom ℓ formerTy) ka).isSome)
+    let kENext ← liftStore (.reject .shape) (checkDeclRes fuel kECur (KDecl.axiom ℓ formerTy) ka)
     pushPrimaryFormersF fuel ka ℓ kParams kIndices blockLevel p0 (s + 1) rest kENext
       (tabCur.insert ty.name (.const (p0 + s) ℓ))
 
@@ -1985,9 +1996,7 @@ def evalParamTeleInEnv (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat) :
     Nat → List KExpr → VCtx → List Val → Store → Except Failure (VCtx × List Val × Store)
   | _, List.nil, ctx, vs, s => pure (ctx, vs, s)
   | p, pty :: rest, ctx, vs, s => do
-    let some (vpty, s1) := evalM kE ka ℓ fuel pty (VEnv.mk (FLevel.params ℓ) vs) s
-      | throw (failOrFuelExhausted fuel (.reject .shape) fun f =>
-          (evalM kE ka ℓ f pty (VEnv.mk (FLevel.params ℓ) vs) Store.empty).isSome)
+    let (vpty, s1) ← liftStore (.reject .shape) (evalM kE ka ℓ fuel pty (VEnv.mk (FLevel.params ℓ) vs) s)
     evalParamTeleInEnv kE ka ℓ fuel (p + 1) rest (ctx.push vpty)
       (Val.neutral (.var p) List.nil :: vs) s1
 
@@ -1998,27 +2007,12 @@ def checkDroppedArgsInF (kE : KEnv) (ka : KAccel) (ℓ fuel : Nat)
     List (KExpr × KExpr) → List Val → Store → Except Failure Store
   | List.nil, _, s => pure s
   | (expParamTy, kArg) :: rest, vDs, s => do
-    let some (vExpSort, s0) := inferM kE ka ℓ fuel pCtxF expParamTy (VEnv.mk auxFls vDs) s
-      | throw (failOrFuelExhausted fuel (.reject .shape) fun f =>
-          (inferM kE ka ℓ f pCtxF expParamTy (VEnv.mk auxFls vDs) Store.empty).isSome)
-    let some (.sort _, s0b) := whnfM kE ka ℓ fuel true pCtxF vExpSort s0
-      | throw (failOrFuelExhausted fuel (.reject .shape) fun f =>
-          match whnfM kE ka ℓ f true pCtxF vExpSort Store.empty with
-          | some (.sort _, _) => true | _ => false)
-    let some (vExpTy, s1) := evalM kE ka ℓ fuel expParamTy (VEnv.mk auxFls vDs) s0b
-      | throw (failOrFuelExhausted fuel (.reject .shape) fun f =>
-          (evalM kE ka ℓ f expParamTy (VEnv.mk auxFls vDs) Store.empty).isSome)
-    let some (vInfTy, s2) := inferM kE ka ℓ fuel pCtxF kArg (VEnv.mk (FLevel.params ℓ) pVsF) s1
-      | throw (failOrFuelExhausted fuel (.reject .shape) fun f =>
-          (inferM kE ka ℓ f pCtxF kArg (VEnv.mk (FLevel.params ℓ) pVsF) Store.empty).isSome)
-    let (eqOk, s3) := convM kE ka ℓ fuel pCtxF vInfTy vExpTy s2
-    unless eqOk do
-      if s3.hitFuel then throw (.decline .unreducedOccurrence)
-      else throw (failOrFuelExhausted fuel (.reject .shape) fun f =>
-        (convM kE ka ℓ f pCtxF vInfTy vExpTy Store.empty).1)
-    let some (vArg, s4) := evalM kE ka ℓ fuel kArg (VEnv.mk (FLevel.params ℓ) pVsF) s3
-      | throw (failOrFuelExhausted fuel (.reject .shape) fun f =>
-          (evalM kE ka ℓ f kArg (VEnv.mk (FLevel.params ℓ) pVsF) Store.empty).isSome)
+    let (vExpSort, s0) ← liftStore (.reject .shape) (inferM kE ka ℓ fuel pCtxF expParamTy (VEnv.mk auxFls vDs) s)
+    let (_, s0b) ← liftWhnfSort (.reject .shape) (whnfM kE ka ℓ fuel true pCtxF vExpSort s0)
+    let (vExpTy, s1) ← liftStore (.reject .shape) (evalM kE ka ℓ fuel expParamTy (VEnv.mk auxFls vDs) s0b)
+    let (vInfTy, s2) ← liftStore (.reject .shape) (inferM kE ka ℓ fuel pCtxF kArg (VEnv.mk (FLevel.params ℓ) pVsF) s1)
+    let s3 ← checkConvM kE ka ℓ fuel pCtxF vInfTy vExpTy (.reject .shape) s2
+    let (vArg, s4) ← liftStore (.reject .shape) (evalM kE ka ℓ fuel kArg (VEnv.mk (FLevel.params ℓ) pVsF) s3)
     checkDroppedArgsInF kE ka ℓ fuel pCtxF pVsF auxFls rest (vArg :: vDs) s4
 
 /-- Translate raw container parameters `ds` in both `stFPrimary` (for `F` typing) and `st` with
@@ -2057,9 +2051,7 @@ def pushAuxFormersFTemp (st stFPrimary : RawState) (lps : List Name) (selfSorts 
     let specIdxTele := idxTeleA.mapIdx fun j ix => ix.instSubst auxFls paramsInF j
     let auxLvl := kIa.level.inst auxFls
     let auxFormerTy := kPiTele kParams (kPiTele specIdxTele (.sort auxLvl))
-    let some kENext := checkDecl st.fuel kECur (KDecl.axiom ℓ auxFormerTy) st.ka
-      | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-          (checkDecl f kECur (KDecl.axiom ℓ auxFormerTy) st.ka).isSome)
+    let kENext ← liftStore (.reject .shape) (checkDeclRes st.fuel kECur (KDecl.axiom ℓ auxFormerTy) st.ka)
     let spec : AuxKSpec := {
       containerPos := key.containerPos
       sort := key.sort
@@ -2267,15 +2259,11 @@ def classifyFieldInFTemp (stFtemp : RawState) (kg : KGadgets)
   if !hasOccActive sortNames fExprRepl && independentRec leanPos earlierRec 0 fExprRepl then
     return (.ordinaryFast, s0)
   -- §5.2 Certify that the field domain inhabits a sort in `F_temp`.
-  let some (vSort, s1) := inferM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel fieldCtx kFieldFtemp
-      (VEnv.mk (FLevel.params ℓ) fieldVs) s0
-    | throw (failOrFuelExhausted stFtemp.fuel (.reject .shape) fun f =>
-        (inferM stFtemp.kE stFtemp.ka ℓ f fieldCtx kFieldFtemp
-          (VEnv.mk (FLevel.params ℓ) fieldVs) Store.empty).isSome)
-  let some (.sort _, s2) := whnfM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel true fieldCtx vSort s1
-    | throw (failOrFuelExhausted stFtemp.fuel (.reject .shape) fun f =>
-        match whnfM stFtemp.kE stFtemp.ka ℓ f true fieldCtx vSort Store.empty with
-        | some (.sort _, _) => true | _ => false)
+  let (vSort, s1) ← liftStore (.reject .shape)
+    (inferM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel fieldCtx kFieldFtemp
+      (VEnv.mk (FLevel.params ℓ) fieldVs) s0)
+  let (_, s2) ← liftWhnfSort (.reject .shape)
+    (whnfM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel true fieldCtx vSort s1)
   -- Run pure source β/ζ/δ classification (`classifySourceFieldLoop`).
   let srcClass ← classifySourceFieldLoop stFtemp.defBodies stFtemp.table kg lps sortNames
     nparams leanPos primNindices auxNindices earlierRec stFtemp.fuel #[] fExprRepl
@@ -2284,25 +2272,16 @@ def classifyFieldInFTemp (stFtemp : RawState) (kg : KGadgets)
     let kClean ← translateExportExpr stFtemp lps List.nil false none (nparams + leanPos) eClean
     unless !kExprHasActiveFrom p0 kClean && kExprIndepOfRec leanPos earlierRec 0 kClean do
       throw (.reject .positivity)
-    let some (vCleanSort, sC0) := inferM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel fieldCtx kClean
-        (VEnv.mk (FLevel.params ℓ) fieldVs) s2
-      | throw (failOrFuelExhausted stFtemp.fuel (.reject .positivity) fun f =>
-          (inferM stFtemp.kE stFtemp.ka ℓ f fieldCtx kClean
-            (VEnv.mk (FLevel.params ℓ) fieldVs) Store.empty).isSome)
-    let some (.sort _, sC1) := whnfM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel true fieldCtx vCleanSort sC0
-      | throw (failOrFuelExhausted stFtemp.fuel (.reject .positivity) fun f =>
-          match whnfM stFtemp.kE stFtemp.ka ℓ f true fieldCtx vCleanSort Store.empty with
-          | some (.sort _, _) => true | _ => false)
-    let some (vClean, sC) := evalM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel kClean
-        (VEnv.mk (FLevel.params ℓ) fieldVs) sC1
-      | throw (failOrFuelExhausted stFtemp.fuel (.reject .positivity) fun f =>
-          (evalM stFtemp.kE stFtemp.ka ℓ f kClean
-            (VEnv.mk (FLevel.params ℓ) fieldVs) Store.empty).isSome)
-    let (eqOk, sD) := convM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel fieldCtx vFieldFtemp vClean sC
-    unless eqOk do
-      if sD.hitFuel then throw (.decline .unreducedOccurrence)
-      else throw (failOrFuelExhausted stFtemp.fuel (.reject .positivity) fun f =>
-        (convM stFtemp.kE stFtemp.ka ℓ f fieldCtx vFieldFtemp vClean Store.empty).1)
+    let (vCleanSort, sC0) ← liftStore (.reject .positivity)
+      (inferM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel fieldCtx kClean
+        (VEnv.mk (FLevel.params ℓ) fieldVs) s2)
+    let (_, sC1) ← liftWhnfSort (.reject .positivity)
+      (whnfM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel true fieldCtx vCleanSort sC0)
+    let (vClean, sC) ← liftStore (.reject .positivity)
+      (evalM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel kClean
+        (VEnv.mk (FLevel.params ℓ) fieldVs) sC1)
+    let sD ← checkConvM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel fieldCtx vFieldFtemp vClean
+      (.reject .positivity) sC
     return (.ordinaryWhnf kClean, sD)
   | .recursive xsExp target idxsExp =>
     let xs ← translateRecTeleInFTemp stFtemp lps (nparams + leanPos) 0 xsExp.toList #[]
@@ -2318,25 +2297,16 @@ def classifyFieldInFTemp (stFtemp : RawState) (kg : KGadgets)
     let depth := nparams + leanPos + xs.size
     let pVars : Array KExpr := Array.ofFn fun i : Fin nparams => .bvar (depth - 1 - i.val)
     let kRec := kPiTele xs (kApps (.const targetPos (FLevel.params ℓ)) (pVars ++ qIdxs))
-    let some (vRecSort, sD0) := inferM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel fieldCtx kRec
-        (VEnv.mk (FLevel.params ℓ) fieldVs) s2
-      | throw (failOrFuelExhausted stFtemp.fuel (.reject .positivity) fun f =>
-          (inferM stFtemp.kE stFtemp.ka ℓ f fieldCtx kRec
-            (VEnv.mk (FLevel.params ℓ) fieldVs) Store.empty).isSome)
-    let some (.sort _, sD1) := whnfM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel true fieldCtx vRecSort sD0
-      | throw (failOrFuelExhausted stFtemp.fuel (.reject .positivity) fun f =>
-          match whnfM stFtemp.kE stFtemp.ka ℓ f true fieldCtx vRecSort Store.empty with
-          | some (.sort _, _) => true | _ => false)
-    let some (vRec, sD) := evalM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel kRec
-        (VEnv.mk (FLevel.params ℓ) fieldVs) sD1
-      | throw (failOrFuelExhausted stFtemp.fuel (.reject .positivity) fun f =>
-          (evalM stFtemp.kE stFtemp.ka ℓ f kRec
-            (VEnv.mk (FLevel.params ℓ) fieldVs) Store.empty).isSome)
-    let (eqOk, sE) := convM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel fieldCtx vFieldFtemp vRec sD
-    unless eqOk do
-      if sE.hitFuel then throw (.decline .unreducedOccurrence)
-      else throw (failOrFuelExhausted stFtemp.fuel (.reject .positivity) fun f =>
-        (convM stFtemp.kE stFtemp.ka ℓ f fieldCtx vFieldFtemp vRec Store.empty).1)
+    let (vRecSort, sD0) ← liftStore (.reject .positivity)
+      (inferM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel fieldCtx kRec
+        (VEnv.mk (FLevel.params ℓ) fieldVs) s2)
+    let (_, sD1) ← liftWhnfSort (.reject .positivity)
+      (whnfM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel true fieldCtx vRecSort sD0)
+    let (vRec, sD) ← liftStore (.reject .positivity)
+      (evalM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel kRec
+        (VEnv.mk (FLevel.params ℓ) fieldVs) sD1)
+    let sE ← checkConvM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel fieldCtx vFieldFtemp vRec
+      (.reject .positivity) sD
     return (.recursive xs target qIdxs, sE)
 
 /-- Translate a sequence of parameter domain expressions in predecessor `E` (`st`), optionally
@@ -2454,10 +2424,8 @@ def extractFirstParams (st : RawState) (sortNames : List Name) (first : Export.I
   let kg := KGadgets.detect st.table st.kE
   let kParamsList ← translateParamsInE st first.levelParams (some kg) 0 paramExprs.toList
   let kParams := kParamsList.toArray
-  unless checkKClosedType st.fuel st.kE st.ka first.levelParams.length
-      (kPiTele kParams (.sort .zero)) do
-    throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-      checkKClosedType f st.kE st.ka first.levelParams.length (kPiTele kParams (.sort .zero)))
+  let _ ← liftStore (.reject .shape)
+    (checkKClosedTypeRes st.fuel st.kE st.ka first.levelParams.length (kPiTele kParams (.sort .zero)))
   pure kParams
 
 /-- Step 2.4 (`ideas/inductive-admission.md` §2): every original constructor begins with `np`
@@ -2476,39 +2444,7 @@ def checkStep2CtorParams (st : RawState) (sortNames lps : List Name) (nparams : 
     if cParams != kParams then
       let kCTele := kPiTele cParams (.sort .zero)
       let kPTele := kPiTele kParams (.sort .zero)
-      let some (s1V, st1) := inferM st.kE st.ka lps.length st.fuel VCtx.empty kCTele
-          (VEnv.mk (FLevel.params lps.length) List.nil) Store.empty
-        | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-            (inferM st.kE st.ka lps.length f VCtx.empty kCTele
-              (VEnv.mk (FLevel.params lps.length) List.nil) Store.empty).isSome)
-      let some (.sort _, st2) := whnfM st.kE st.ka lps.length st.fuel true VCtx.empty s1V st1
-        | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-            match whnfM st.kE st.ka lps.length f true VCtx.empty s1V Store.empty with
-            | some (.sort _, _) => true | _ => false)
-      let some (s2V, st3) := inferM st.kE st.ka lps.length st.fuel VCtx.empty kPTele
-          (VEnv.mk (FLevel.params lps.length) List.nil) st2
-        | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-            (inferM st.kE st.ka lps.length f VCtx.empty kPTele
-              (VEnv.mk (FLevel.params lps.length) List.nil) Store.empty).isSome)
-      let some (.sort _, st4) := whnfM st.kE st.ka lps.length st.fuel true VCtx.empty s2V st3
-        | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-            match whnfM st.kE st.ka lps.length f true VCtx.empty s2V Store.empty with
-            | some (.sort _, _) => true | _ => false)
-      let some (v1, st5) := evalM st.kE st.ka lps.length st.fuel kCTele
-          (VEnv.mk (FLevel.params lps.length) List.nil) st4
-        | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-            (evalM st.kE st.ka lps.length f kCTele
-              (VEnv.mk (FLevel.params lps.length) List.nil) Store.empty).isSome)
-      let some (v2, st6) := evalM st.kE st.ka lps.length st.fuel kPTele
-          (VEnv.mk (FLevel.params lps.length) List.nil) st5
-        | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-            (evalM st.kE st.ka lps.length f kPTele
-              (VEnv.mk (FLevel.params lps.length) List.nil) Store.empty).isSome)
-      let (eqOk, st7) := convM st.kE st.ka lps.length st.fuel VCtx.empty v1 v2 st6
-      unless eqOk do
-        if st7.hitFuel then throw (.decline .unreducedOccurrence)
-        else throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-          (convM st.kE st.ka lps.length f VCtx.empty v1 v2 Store.empty).1)
+      let _ ← liftStore (.reject .shape) (checkKTypeEqRes st.fuel st.kE st.ka lps.length kCTele kPTele)
     checkStep2CtorParams st sortNames lps nparams kParams rest
 
 /-- Step 3 (`ideas/inductive-admission.md` §3): run exact syntactic uniformity (`checkUniform`,
@@ -2553,9 +2489,8 @@ proved value kernel evaluator (`evalM`, `whnfM`, `convM`, `quoteM`) in predecess
 def whnfPeelFormer (st : RawState) (kg : KGadgets) (ℓ nparams : Nat)
     (vParams : Array Val) (isFirst : Bool) (kTy : KExpr) (eSt : Store) :
     Except Failure (Array KExpr × FLevel × Store) := do
-  let some (v0, st0) := evalM st.kE st.ka ℓ st.fuel kTy (VEnv.mk (FLevel.params ℓ) List.nil) eSt
-    | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-        (evalM st.kE st.ka ℓ f kTy (VEnv.mk (FLevel.params ℓ) List.nil) Store.empty).isSome)
+  let (v0, st0) ← liftStore (.reject .shape)
+    (evalM st.kE st.ka ℓ st.fuel kTy (VEnv.mk (FLevel.params ℓ) List.nil) eSt)
   let mut vCur := v0
   let mut curCtx : VCtx := VCtx.empty
   let mut sCur := st0
@@ -2567,25 +2502,18 @@ def whnfPeelFormer (st : RawState) (kg : KGadgets) (ℓ nparams : Nat)
         | .pi dom ρ body => pure (dom, ρ, body)
         | _ => throw (.reject .arity)
       else
-        match whnfM st.kE st.ka ℓ st.fuel true curCtx vCur sCur with
-        | some (.pi dom ρ body, s1) =>
+        match whnfM st.kE st.ka ℓ st.fuel true curCtx vCur { sCur with hitFuel := false } with
+        | .ok (.pi dom ρ body, s1) =>
           sCur := s1
           pure (dom, ρ, body)
-        | some (_, _) => throw (.reject .arity)
-        | none => throw (.decline .unreducedOccurrence)
+        | .ok (_, s1) => throw (ofStoreErr (.reject .arity) s1.hitFuel)
+        | .error hf => throw (ofStoreErr (.reject .shape) hf)
     if !isFirst then
-      let some (vDom, s2) := evalM st.kE st.ka ℓ st.fuel dom ρ sCur
-        | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-            (evalM st.kE st.ka ℓ f dom ρ Store.empty).isSome)
-      let (eqOk, s3) := convM st.kE st.ka ℓ st.fuel curCtx vDom vp s2
+      let (vDom, s2) ← liftStore (.reject .shape) (evalM st.kE st.ka ℓ st.fuel dom ρ sCur)
+      let s3 ← checkConvM st.kE st.ka ℓ st.fuel curCtx vDom vp (.reject .shape) s2
       sCur := s3
-      unless eqOk do
-        if s3.hitFuel then throw (.decline .unreducedOccurrence)
-        else throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-          (convM st.kE st.ka ℓ f curCtx vDom vp Store.empty).1)
-    let some (vNext, s4) := evalM st.kE st.ka ℓ st.fuel body (ρ.push (.neutral (.var p) List.nil)) sCur
-      | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-          (evalM st.kE st.ka ℓ f body (ρ.push (.neutral (.var p) List.nil)) Store.empty).isSome)
+    let (vNext, s4) ← liftStore (.reject .shape)
+      (evalM st.kE st.ka ℓ st.fuel body (ρ.push (.neutral (.var p) List.nil)) sCur)
     sCur := s4
     vCur := vNext
     curCtx := curCtx.push vp
@@ -2593,24 +2521,16 @@ def whnfPeelFormer (st : RawState) (kg : KGadgets) (ℓ nparams : Nat)
       Except Failure (Array KExpr × FLevel × Store)
     | 0, _, _, _, _ => throw (.decline .unreducedOccurrence)
     | fuel + 1, cCtx, v, acc, s =>
-      match whnfM st.kE st.ka ℓ st.fuel true cCtx v s with
-      | none => throw (.decline .unreducedOccurrence)
-      | some (.pi dom ρ body, s1) =>
-        match evalM st.kE st.ka ℓ st.fuel dom ρ s1 with
-        | none => throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-            (evalM st.kE st.ka ℓ f dom ρ Store.empty).isSome)
-        | some (vDom, s2) =>
-          match quoteM st.kE st.ka ℓ st.fuel cCtx vDom s2 with
-          | none => throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-              (quoteM st.kE st.ka ℓ f cCtx vDom Store.empty).isSome)
-          | some (kIdxRaw, s3) =>
-            match evalM st.kE st.ka ℓ st.fuel body (ρ.push (.neutral (.var cCtx.size) List.nil)) s3 with
-            | none => throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-                (evalM st.kE st.ka ℓ f body (ρ.push (.neutral (.var cCtx.size) List.nil)) Store.empty).isSome)
-            | some (vNext, s4) =>
-              peelIndices fuel (cCtx.push vDom) vNext (acc.push (unannotatedK kg kIdxRaw)) s4
-      | some (.sort fl, s1) => pure (acc, fl, s1)
-      | some (_, _) => throw (.reject .shape)
+      match whnfM st.kE st.ka ℓ st.fuel true cCtx v { s with hitFuel := false } with
+      | .error hf => throw (ofStoreErr (.reject .shape) hf)
+      | .ok (.pi dom ρ body, s1) => do
+        let (vDom, s2) ← liftStore (.reject .shape) (evalM st.kE st.ka ℓ st.fuel dom ρ s1)
+        let (kIdxRaw, s3) ← liftStore (.reject .shape) (quoteM st.kE st.ka ℓ st.fuel cCtx vDom s2)
+        let (vNext, s4) ← liftStore (.reject .shape)
+          (evalM st.kE st.ka ℓ st.fuel body (ρ.push (.neutral (.var cCtx.size) List.nil)) s3)
+        peelIndices fuel (cCtx.push vDom) vNext (acc.push (unannotatedK kg kIdxRaw)) s4
+      | .ok (.sort fl, s1) => pure (acc, fl, s1)
+      | .ok (_, s1) => throw (ofStoreErr (.reject .shape) s1.hitFuel)
   peelIndices st.fuel curCtx vCur #[] sCur
 
 /-- Build the retained installed public source syntax (`StoredIndSource`) for an admitted
@@ -2645,10 +2565,8 @@ def peelAllFormersInE (st : RawState) (first : Export.InductiveType) (kParams : 
   let mut inferSt : Store := Store.empty
   for p in [:nparams] do
     let some pty := kParams[p]? | throw .internal
-    let some (vpty, st1) := evalM st.kE st.ka lps.length st.fuel pty
-        (VEnv.mk (FLevel.params lps.length) pVs) inferSt
-      | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-          (evalM st.kE st.ka lps.length f pty (VEnv.mk (FLevel.params lps.length) pVs) Store.empty).isSome)
+    let (vpty, st1) ← liftStore (.reject .shape)
+      (evalM st.kE st.ka lps.length st.fuel pty (VEnv.mk (FLevel.params lps.length) pVs) inferSt)
     inferSt := st1
     pCtx := pCtx.push vpty
     vParams := vParams.push vpty
@@ -2657,9 +2575,7 @@ def peelAllFormersInE (st : RawState) (first : Export.InductiveType) (kParams : 
   let mut blockLevel? : Option FLevel := none
   for (ty, s) in types.zipIdx do
     let kTy ← translateExportExpr st lps List.nil false none 0 ty.type
-    unless checkKClosedType st.fuel st.kE st.ka lps.length kTy do
-      throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-        checkKClosedType f st.kE st.ka lps.length kTy)
+    let _ ← liftStore (.reject .shape) (checkKClosedTypeRes st.fuel st.kE st.ka lps.length kTy)
     let (kIdxs, fl, stNext) ← whnfPeelFormer st kg lps.length nparams vParams (s == 0) kTy inferSt
     inferSt := stNext
     unless kIdxs.size == ty.numIndices do throw (.reject .arity)
@@ -2727,11 +2643,9 @@ def checkPrimCtorFieldsInFTemp (st stFtemp : RawState) (kg : KGadgets)
       ordLeanPos, ordFields, ordCtxE, ordVsE, rawRecs, fSt, inferSt => do
     let ℓ := lps.length
     let kFieldFtemp ← translateExportExpr stFtemp lps List.nil false none (nparams + leanPos) fExprRepl
-    let some (vFieldFtemp, fSt1) := evalM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel kFieldFtemp
-        (VEnv.mk (FLevel.params ℓ) fieldVs) fSt
-      | throw (failOrFuelExhausted stFtemp.fuel (.reject .shape) fun f =>
-          (evalM stFtemp.kE stFtemp.ka ℓ f kFieldFtemp
-            (VEnv.mk (FLevel.params ℓ) fieldVs) Store.empty).isSome)
+    let (vFieldFtemp, fSt1) ← liftStore (.reject .shape)
+      (evalM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel kFieldFtemp
+        (VEnv.mk (FLevel.params ℓ) fieldVs) fSt)
     let (fClass, fSt2) ← classifyFieldInFTemp stFtemp kg p0 numPrim ℓ nparams leanPos lps sortNames
       primNindices auxNindices earlierRec fieldCtx fieldVs fExprRepl kFieldFtemp vFieldFtemp fSt1
     let (ordLeanPos', ordFields', ordCtxE', ordVsE', rawRecs', earlierRec', inferSt') ←
@@ -2740,10 +2654,8 @@ def checkPrimCtorFieldsInFTemp (st stFtemp : RawState) (kg : KGadgets)
         let bmap := mkOrdPosBVarMap ordLeanPos nparams leanPos ordFields.size
         let kOrdTy ← translateExportExpr st lps List.nil true (some bmap) 0 fExprOrig
         let (u, st1) ← inferFieldSort st.kE st.ka ℓ st.fuel ordCtxE ordVsE kOrdTy inferSt
-        let some (vOrdTy, st2) := evalM st.kE st.ka ℓ st.fuel kOrdTy
-            (VEnv.mk (FLevel.params ℓ) ordVsE) st1
-          | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-              (evalM st.kE st.ka ℓ f kOrdTy (VEnv.mk (FLevel.params ℓ) ordVsE) Store.empty).isSome)
+        let (vOrdTy, st2) ← liftStore (.reject .shape)
+          (evalM st.kE st.ka ℓ st.fuel kOrdTy (VEnv.mk (FLevel.params ℓ) ordVsE) st1)
         pure (ordLeanPos.push leanPos, ordFields.push { type := kOrdTy, level := u },
           ordCtxE.push vOrdTy, Val.neutral (.var (nparams + ordFields.size)) List.nil :: ordVsE,
           rawRecs, earlierRec, st2)
@@ -2752,10 +2664,8 @@ def checkPrimCtorFieldsInFTemp (st stFtemp : RawState) (kg : KGadgets)
         let some kOrdRaw := kExprRemapBVars bmap 0 kClean | throw (.reject .positivity)
         let kOrdTy ← saturateAllInds st.kE p0 nparams primNindices kOrdRaw
         let (u, st1) ← inferFieldSort st.kE st.ka ℓ st.fuel ordCtxE ordVsE kOrdTy inferSt
-        let some (vOrdTy, st2) := evalM st.kE st.ka ℓ st.fuel kOrdTy
-            (VEnv.mk (FLevel.params ℓ) ordVsE) st1
-          | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-              (evalM st.kE st.ka ℓ f kOrdTy (VEnv.mk (FLevel.params ℓ) ordVsE) Store.empty).isSome)
+        let (vOrdTy, st2) ← liftStore (.reject .shape)
+          (evalM st.kE st.ka ℓ st.fuel kOrdTy (VEnv.mk (FLevel.params ℓ) ordVsE) st1)
         pure (ordLeanPos.push leanPos, ordFields.push { type := kOrdTy, level := u },
           ordCtxE.push vOrdTy, Val.neutral (.var (nparams + ordFields.size)) List.nil :: ordVsE,
           rawRecs, earlierRec, st2)
@@ -2842,11 +2752,9 @@ def checkAuxCtorFieldsInFTemp (st stFtemp : RawState) (kg : KGadgets)
       ihFieldPos, ihTele, ihTarget, ihIndices, fSt => do
     let ℓ := lps.length
     let kFieldFtemp ← translateExportExpr stFtemp lps List.nil false none (nparams + o) fExprRepl
-    let some (vFieldFtemp, fSt1) := evalM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel kFieldFtemp
-        (VEnv.mk (FLevel.params ℓ) fieldVs) fSt
-      | throw (failOrFuelExhausted stFtemp.fuel (.reject .shape) fun f =>
-          (evalM stFtemp.kE stFtemp.ka ℓ f kFieldFtemp
-            (VEnv.mk (FLevel.params ℓ) fieldVs) Store.empty).isSome)
+    let (vFieldFtemp, fSt1) ← liftStore (.reject .shape)
+      (evalM stFtemp.kE stFtemp.ka ℓ stFtemp.fuel kFieldFtemp
+        (VEnv.mk (FLevel.params ℓ) fieldVs) fSt)
     let (fClass, fSt2) ← classifyFieldInFTemp stFtemp kg p0 numPrim ℓ nparams o lps sortNames
       primNindices auxNindices earlierRec fieldCtx fieldVs fExprRepl kFieldFtemp vFieldFtemp fSt1
     let (ihFieldPos', ihTele', ihTarget', ihIndices', earlierRec') ←
@@ -3002,18 +2910,14 @@ def checkFieldSortsInFTemp (stFtemp : RawState) (lps : List Name) (blockLevel : 
   | idx, fExpr :: rest, curCtx, curVs, s => do
     let kField ← translateExportExpr stFtemp lps List.nil false none (nparams + idx) fExpr
     let ρ := VEnv.mk (FLevel.params lps.length) curVs
-    let some (vSort, s1) := inferM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel curCtx kField ρ s
-      | throw (failOrFuelExhausted stFtemp.fuel (.reject .shape) fun f =>
-          (inferM stFtemp.kE stFtemp.ka lps.length f curCtx kField ρ Store.empty).isSome)
-    let some (.sort b, s2) := whnfM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel true curCtx vSort s1
-      | throw (failOrFuelExhausted stFtemp.fuel (.reject .shape) fun f =>
-          match whnfM stFtemp.kE stFtemp.ka lps.length f true curCtx vSort Store.empty with
-          | some (.sort _, _) => true | _ => false)
+    let (vSort, s1) ← liftStore (.reject .shape)
+      (inferM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel curCtx kField ρ s)
+    let (b, s2) ← liftWhnfSort (.reject .shape)
+      (whnfM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel true curCtx vSort s1)
     unless kLevelEq lps.length blockLevel .zero || kLevelLe lps.length b blockLevel do
       throw (.reject .shape)
-    let some (vField, s3) := evalM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel kField ρ s2
-      | throw (failOrFuelExhausted stFtemp.fuel (.reject .shape) fun f =>
-          (evalM stFtemp.kE stFtemp.ka lps.length f kField ρ Store.empty).isSome)
+    let (vField, s3) ← liftStore (.reject .shape)
+      (evalM stFtemp.kE stFtemp.ka lps.length stFtemp.fuel kField ρ s2)
     checkFieldSortsInFTemp stFtemp lps blockLevel nparams (idx + 1) rest
       (curCtx.push vField) (Val.neutral (.var (nparams + idx)) List.nil :: curVs) s3
 
@@ -3059,9 +2963,8 @@ def checkStep8Universes (st stFtemp : RawState) (first : Export.InductiveType)
   unless checkLevelValid ℓ kI.level do
     throw (.reject .shape)
   checkStep8AuxLevels st.kE ℓ kI.level kI.auxSorts.toList
-  let some ((pVsF, pCtxF), s0) :=
-    checkKTeleTypesM stFtemp.kE stFtemp.ka ℓ st.fuel none List.nil VCtx.empty kI.params Store.empty
-    | throw (.reject .shape)
+  let ((pVsF, pCtxF), s0) ← liftStore (.reject .shape)
+    (checkKTeleTypesM stFtemp.kE stFtemp.ka ℓ st.fuel none List.nil VCtx.empty kI.params Store.empty)
   let s1 ← checkSortListFieldSortsInFTemp stFtemp lps kI.level kI.params.size pCtxF pVsF
     disc.primReplaced.toList s0
   let _ ← checkSortListFieldSortsInFTemp stFtemp lps kI.level kI.params.size pCtxF pVsF
@@ -3336,13 +3239,11 @@ def checkIndTypesPost (st st' : RawState) (pos : Nat) (kI : KInductive) :
     let some kIdxs := kI.indices[s]? | throw (.reject .shape)
     let kty ← translateExportExpr st ty.levelParams List.nil false none 0 ty.type
     let expectedTy := kPiTele kI.params (kPiTele kIdxs (.sort kI.level))
-    unless checkKTypeEq st.fuel st.kE st.ka kI.nlevels kty expectedTy do
-      throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-        checkKTypeEq f st.kE st.ka kI.nlevels kty expectedTy)
-    unless checkKTermType st'.fuel st'.kE st'.ka kI.nlevels
-        (.head (.ind pos s (FLevel.params kI.nlevels))) kty do
-      throw (failOrFuelExhausted st'.fuel (.reject .shape) fun f =>
-        checkKTermType f st'.kE st'.ka kI.nlevels (.head (.ind pos s (FLevel.params kI.nlevels))) kty)
+    let _ ← liftStore (.reject .shape)
+      (checkKTypeEqRes st.fuel st.kE st.ka kI.nlevels kty expectedTy)
+    let _ ← liftStore (.reject .shape)
+      (checkKTermTypeRes st'.fuel st'.kE st'.ka kI.nlevels
+        (.head (.ind pos s (FLevel.params kI.nlevels))) kty)
     checkIndTypesPost st st' pos kI (s + 1) rest
 
 /-- Certify that every submitted constructor `ctor.type` in `ctors` translates in `stTypes`
@@ -3360,9 +3261,8 @@ def checkIndCtorsPost (stTypes st' : RawState) (pos nlevels : Nat) :
     let kcty ← translateExportExpr stTypes ctor.levelParams List.nil false none 0 ctor.type
     let kcTerm ← translateExportExpr st' ctor.levelParams List.nil false none 0
       (.const ctor.name (ctor.levelParams.map .param))
-    unless checkKTermType st'.fuel st'.kE st'.ka nlevels kcTerm kcty do
-      throw (failOrFuelExhausted st'.fuel (.reject .shape) fun f =>
-        checkKTermType f st'.kE st'.ka nlevels kcTerm kcty)
+    let _ ← liftStore (.reject .shape)
+      (checkKTermTypeRes st'.fuel st'.kE st'.ka nlevels kcTerm kcty)
     checkIndCtorsPost stTypes st' pos nlevels rest
 
 /-- Expected `(numIndices, #[(ctorName, nfields), ...])` for recursor sort `sNat` of block `kI`. -/
@@ -3417,9 +3317,8 @@ def checkIndRecsPost (stTypesCtors st' : RawState) (pos : Nat) (kI : KInductive)
       let krty ← translateExportExpr stTypesCtors recDecl.levelParams List.nil false none 0 recDecl.type
       let krTerm ← translateExportExpr st' recDecl.levelParams List.nil false none 0
         (.const recDecl.name (recDecl.levelParams.map .param))
-      unless checkKTermType st'.fuel st'.kE st'.ka expectedNl krTerm krty do
-        throw (failOrFuelExhausted st'.fuel (.reject .shape) fun f =>
-          checkKTermType f st'.kE st'.ka expectedNl krTerm krty)
+      let _ ← liftStore (.reject .shape)
+        (checkKTermTypeRes st'.fuel st'.kE st'.ka expectedNl krTerm krty)
     | _ => throw (.reject .shape)
     checkIndRecsPost stTypesCtors st' pos kI types rest
 
@@ -3489,9 +3388,8 @@ def checkCtorsInF (stFPrimary : RawState) (ℓ : Nat) :
   | List.nil => pure ()
   | ctor :: rest => do
     let kctyF ← translateExportExpr stFPrimary ctor.levelParams List.nil false none 0 ctor.type
-    unless checkKClosedType stFPrimary.fuel stFPrimary.kE stFPrimary.ka ℓ kctyF do
-      throw (failOrFuelExhausted stFPrimary.fuel (.reject .shape) fun f =>
-        checkKClosedType f stFPrimary.kE stFPrimary.ka ℓ kctyF)
+    let _ ← liftStore (.reject .shape)
+      (checkKClosedTypeRes stFPrimary.fuel stFPrimary.kE stFPrimary.ka ℓ kctyF)
     checkCtorsInF stFPrimary ℓ rest
 
 /-- Push one sort's original constructors as opaque `.axiom` entries extending `kECur`, building
@@ -3504,9 +3402,8 @@ def pushSortCtorsInC (stFPrimary : RawState) (ctors : List Export.Constructor) (
     let some ctor := ctors.find? (·.name == cn) | throw (.reject .shape)
     let kctyF ← translateExportExpr stFPrimary ctor.levelParams List.nil false none 0 ctor.type
     let cPos := kECur.size
-    let some kENext := checkDecl stFPrimary.fuel kECur (KDecl.axiom ℓ kctyF) stFPrimary.ka
-      | throw (failOrFuelExhausted stFPrimary.fuel (.reject .shape) fun f =>
-          (checkDecl f kECur (KDecl.axiom ℓ kctyF) stFPrimary.ka).isSome)
+    let kENext ← liftStore (.reject .shape)
+      (checkDeclRes stFPrimary.fuel kECur (KDecl.axiom ℓ kctyF) stFPrimary.ka)
     pushSortCtorsInC stFPrimary ctors ℓ s (c + 1) rest kENext
       (tabC.insert cn (.const cPos ℓ)) (flatMap.insert (s, c) cPos)
 
@@ -3683,9 +3580,8 @@ def checkRecsInC (stC : RawState) (kE' : KEnv)
     let krtyC ← translateExportExpr stC recDecl.levelParams List.nil false none 0 recDecl.type
     let expRecTyC ← buildExpectedRecTyInC kE' ctorOrders pos numPrim ctorFlatPos kI
       expectedNl sNat fls fl metaOrders
-    unless checkKTypeEq stC.fuel stC.kE stC.ka expectedNl krtyC expRecTyC do
-      throw (failOrFuelExhausted stC.fuel (.reject .shape) fun f =>
-        checkKTypeEq f stC.kE stC.ka expectedNl krtyC expRecTyC)
+    let _ ← liftStore (.reject .shape)
+      (checkKTypeEqRes stC.fuel stC.kE stC.ka expectedNl krtyC expRecTyC)
     checkRecsInC stC kE' ctorOrders pos numPrim ctorFlatPos kI metaOrders rest
 
 /-! ### Step 10: Canonical recursor generator, restoration & `R₀` check (`ideas/inductive-admission.md` §10) -/
@@ -4140,13 +4036,11 @@ def pushGenRecsInR0 (stC : RawState) (elimLvls : List Name) :
   | List.nil, kECur, tabCur => pure (kECur, tabCur)
   | gr :: rest, kECur, tabCur => do
     let kGenTy ← translateExportExpr stC elimLvls List.nil false none 0 gr.type
-    unless checkKClosedType stC.fuel stC.kE stC.ka elimLvls.length kGenTy do
-      throw (failOrFuelExhausted stC.fuel (.reject .shape) fun f =>
-        checkKClosedType f stC.kE stC.ka elimLvls.length kGenTy)
+    let _ ← liftStore (.reject .shape)
+      (checkKClosedTypeRes stC.fuel stC.kE stC.ka elimLvls.length kGenTy)
     let rPos := kECur.size
-    let some kENext := checkDecl stC.fuel kECur (KDecl.axiom elimLvls.length kGenTy) stC.ka
-      | throw (failOrFuelExhausted stC.fuel (.reject .shape) fun f =>
-          (checkDecl f kECur (KDecl.axiom elimLvls.length kGenTy) stC.ka).isSome)
+    let kENext ← liftStore (.reject .shape)
+      (checkDeclRes stC.fuel kECur (KDecl.axiom elimLvls.length kGenTy) stC.ka)
     pushGenRecsInR0 stC elimLvls rest kENext (tabCur.insert gr.name (.const rPos elimLvls.length))
 
 /-- Check that every generated rule's RHS inhabits the inferred type of its symbolic redex in `R₀`
@@ -4158,21 +4052,13 @@ def checkGenRulesInR0 (stR0 : RawState) (elimLvls : List Name) :
     let ℓ := elimLvls.length
     let kRedex ← translateExportExpr stR0 elimLvls List.nil false none 0 gr.symRedex
     let kRhs ← translateExportExpr stR0 elimLvls List.nil false none 0 gr.rhs
-    let some (vRedexTy, s1) := inferM stR0.kE stR0.ka ℓ stR0.fuel VCtx.empty kRedex
-        (VEnv.mk (FLevel.params ℓ) List.nil) s
-      | throw (failOrFuelExhausted stR0.fuel (.reject .shape) fun f =>
-          (inferM stR0.kE stR0.ka ℓ f VCtx.empty kRedex
-            (VEnv.mk (FLevel.params ℓ) List.nil) Store.empty).isSome)
-    let some (vRhsTy, s2) := inferM stR0.kE stR0.ka ℓ stR0.fuel VCtx.empty kRhs
-        (VEnv.mk (FLevel.params ℓ) List.nil) s1
-      | throw (failOrFuelExhausted stR0.fuel (.reject .shape) fun f =>
-          (inferM stR0.kE stR0.ka ℓ f VCtx.empty kRhs
-            (VEnv.mk (FLevel.params ℓ) List.nil) Store.empty).isSome)
-    let (eqOk, s3) := convM stR0.kE stR0.ka ℓ stR0.fuel VCtx.empty vRhsTy vRedexTy s2
-    unless eqOk do
-      if s3.hitFuel then throw (.decline .unreducedOccurrence)
-      else throw (failOrFuelExhausted stR0.fuel (.reject .shape) fun f =>
-        (convM stR0.kE stR0.ka ℓ f VCtx.empty vRhsTy vRedexTy Store.empty).1)
+    let (vRedexTy, s1) ← liftStore (.reject .shape)
+      (inferM stR0.kE stR0.ka ℓ stR0.fuel VCtx.empty kRedex
+        (VEnv.mk (FLevel.params ℓ) List.nil) s)
+    let (vRhsTy, s2) ← liftStore (.reject .shape)
+      (inferM stR0.kE stR0.ka ℓ stR0.fuel VCtx.empty kRhs
+        (VEnv.mk (FLevel.params ℓ) List.nil) s1)
+    let s3 ← checkConvM stR0.kE stR0.ka ℓ stR0.fuel VCtx.empty vRhsTy vRedexTy (.reject .shape) s2
     checkGenRulesInR0 stR0 elimLvls rest s3
 
 /-- Check all generated recursors in `C` and all generated rule RHSs against their symbolic redexes
@@ -4218,9 +4104,8 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
     checkLevelParamsUnique c.levelParams
     checkFreshNames st.table ([c.name])
     let kty ← translateExportExpr st c.levelParams List.nil false none 0 c.type
-    let some kE' := checkDecl st.fuel st.kE (KDecl.axiom c.levelParams.length kty) st.ka
-      | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-          (checkDecl f st.kE (KDecl.axiom c.levelParams.length kty) st.ka).isSome)
+    let kE' ← liftStore (.reject .shape)
+      (checkDeclRes st.fuel st.kE (KDecl.axiom c.levelParams.length kty) st.ka)
     let pos := st.kE.size
     pure {
       st with
@@ -4236,11 +4121,9 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
     checkFreshNames st.table ([c.name])
     let kty ← translateExportExpr st c.levelParams List.nil false none 0 c.type
     let kval ← translateExportExpr st c.levelParams List.nil false none 0 value
-    let some kE' := checkDecl st.fuel st.kE
-        (KDecl.def c.levelParams.length kty kval (some (hintsToHeight hints))) st.ka
-      | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-          (checkDecl f st.kE
-            (KDecl.def c.levelParams.length kty kval (some (hintsToHeight hints))) st.ka).isSome)
+    let kE' ← liftStore (.reject .shape)
+      (checkDeclRes st.fuel st.kE
+        (KDecl.def c.levelParams.length kty kval (some (hintsToHeight hints))) st.ka)
     let pos := st.kE.size
     let st' := {
       st with
@@ -4257,9 +4140,8 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
     checkFreshNames st.table ([c.name])
     let kty ← translateExportExpr st c.levelParams List.nil false none 0 c.type
     let kval ← translateExportExpr st c.levelParams List.nil false none 0 value
-    let some kE' := checkDecl st.fuel st.kE (KDecl.theorem c.levelParams.length kty kval) st.ka
-      | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-          (checkDecl f st.kE (KDecl.theorem c.levelParams.length kty kval) st.ka).isSome)
+    let kE' ← liftStore (.reject .shape)
+      (checkDeclRes st.fuel st.kE (KDecl.theorem c.levelParams.length kty kval) st.ka)
     let pos := st.kE.size
     pure {
       st with
@@ -4275,9 +4157,8 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
     checkFreshNames st.table ([c.name])
     let kty ← translateExportExpr st c.levelParams List.nil false none 0 c.type
     let kval ← translateExportExpr st c.levelParams List.nil false none 0 value
-    let some kE' := checkDecl st.fuel st.kE (KDecl.opaque c.levelParams.length kty kval) st.ka
-      | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-          (checkDecl f st.kE (KDecl.opaque c.levelParams.length kty kval) st.ka).isSome)
+    let kE' ← liftStore (.reject .shape)
+      (checkDeclRes st.fuel st.kE (KDecl.opaque c.levelParams.length kty kval) st.ka)
     let pos := st.kE.size
     pure {
       st with
@@ -4301,13 +4182,11 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
     | .type =>
       let some (.ind eqPos 0) := st.table.get? `Eq | throw (.reject .eqShape)
       checkEqSourceForQuot st eqPos
-      let some kE' := checkDecl st.fuel st.kE (KDecl.quot eqPos) st.ka
-        | throw (.reject .eqShape)
+      let kE' ← liftStore (.reject .eqShape) (checkDeclRes st.fuel st.kE (KDecl.quot eqPos) st.ka)
       let pos := st.kE.size
-      unless checkKClosedType st.fuel st.kE st.ka 1 kty do
-        throw (.reject .shape)
-      unless checkKTermType st.fuel kE' st.ka 1 (.head (.quot pos .type (FLevel.params 1))) kty do
-        throw (.reject .shape)
+      let _ ← liftStore (.reject .shape) (checkKClosedTypeRes st.fuel st.kE st.ka 1 kty)
+      let _ ← liftStore (.reject .shape)
+        (checkKTermTypeRes st.fuel kE' st.ka 1 (.head (.quot pos .type (FLevel.params 1))) kty)
       pure {
         st with
         kE := kE'
@@ -4316,22 +4195,22 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
       }
     | .ctor =>
       let some (.quot pos .type) := st.table.get? `Quot | throw (.reject .shape)
-      unless checkKTermType st.fuel st.kE st.ka 1 (.head (.quot pos .mk (FLevel.params 1))) kty do
-        throw (.reject .shape)
+      let _ ← liftStore (.reject .shape)
+        (checkKTermTypeRes st.fuel st.kE st.ka 1 (.head (.quot pos .mk (FLevel.params 1))) kty)
       pure { st with table := st.table.insert c.name (.quot pos .mk) }
     | .lift =>
       let some (.quot pos .type) := st.table.get? `Quot | throw (.reject .shape)
       let some (.quot posMk .mk) := st.table.get? `Quot.mk | throw (.reject .shape)
       unless posMk == pos do throw (.reject .shape)
-      unless checkKTermType st.fuel st.kE st.ka 2 (.head (.quot pos .lift (FLevel.params 2))) kty do
-        throw (.reject .shape)
+      let _ ← liftStore (.reject .shape)
+        (checkKTermTypeRes st.fuel st.kE st.ka 2 (.head (.quot pos .lift (FLevel.params 2))) kty)
       pure { st with table := st.table.insert c.name (.quot pos .lift) }
     | .ind =>
       let some (.quot pos .type) := st.table.get? `Quot | throw (.reject .shape)
       let some (.quot posMk .mk) := st.table.get? `Quot.mk | throw (.reject .shape)
       unless posMk == pos do throw (.reject .shape)
-      unless checkKTermType st.fuel st.kE st.ka 1 (.head (.quot pos .ind (FLevel.params 1))) kty do
-        throw (.reject .shape)
+      let _ ← liftStore (.reject .shape)
+        (checkKTermTypeRes st.fuel st.kE st.ka 1 (.head (.quot pos .ind (FLevel.params 1))) kty)
       pure { st with table := st.table.insert c.name (.quot pos .ind) }
   | .«inductive» types ctors recs =>
     let first ← checkStep1IndPre types ctors recs
@@ -4374,9 +4253,7 @@ def stepRawDecl (st : RawState) (d : Export.Decl) : Except Failure RawState := d
     let _ ← checkGenRecsInCR0 stC (if kI.largeElim then first.levelParams.length + 1 else first.levelParams.length)
       (types.length + disc.auxQueue.size) genPkg
     let pos := st.kE.size
-    let some kE' := checkDecl st.fuel st.kE (KDecl.inductive kI) st.ka
-      | throw (failOrFuelExhausted st.fuel (.reject .shape) fun f =>
-          (checkDecl f st.kE (KDecl.inductive kI) st.ka).isSome)
+    let kE' ← liftStore (.reject .shape) (checkDeclRes st.fuel st.kE (KDecl.inductive kI) st.ka)
     -- Neither `stTypes` nor `stTypesCtors` inserts `(pos, _)` into `ctorOrders`, so projections
     -- targeting the block being declared are rejected during constructor and recursor signature translation.
     let stTypes : RawState := {

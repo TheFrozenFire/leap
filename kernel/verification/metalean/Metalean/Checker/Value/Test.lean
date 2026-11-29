@@ -1174,20 +1174,20 @@ def testMemoCache : Bool :=
     let lam2 := KExpr.lam natTy (.bvar 0)
     let ρ0 := VEnv.mk #[] List.nil
     match evalM kE {} 0 100 idApp ρ0 Store.empty with
-    | none => false
-    | some (v1, st1) =>
+    | .error _ => false
+    | .ok (v1, st1) =>
       match evalM kE {} 0 100 natZero ρ0 st1 with
-      | none => false
-      | some (v2, st2) =>
+      | .error _ => false
+      | .ok (v2, st2) =>
         let (ok1, st3) := convM kE {} 0 100 VCtx.empty v1 v2 st2
         -- Symmetric cache hit with fuel = 1 (insufficient to unfold `idNat` from scratch!)
         let (okSymHit, _) := convM kE {} 0 1 VCtx.empty v2 v1 st3
         match evalM kE {} 0 100 lam1 ρ0 st3 with
-        | none => false
-        | some (vl1, st4) =>
+        | .error _ => false
+        | .ok (vl1, st4) =>
           match evalM kE {} 0 100 lam2 ρ0 st4 with
-          | none => false
-          | some (vl2, st5) =>
+          | .error _ => false
+          | .ok (vl2, st5) =>
             let (okLam, st6) := convM kE {} 0 100 VCtx.empty vl1 vl2 st5
             -- Opened lambda body pair must be cached at depth 1 and hit with fuel = 1
             let (okLamHit, _) := convM kE {} 0 1 VCtx.empty vl2 vl1 st6
@@ -4027,7 +4027,7 @@ def testAdmissionStep5ExposeHeadAndStep9IsRec : Bool :=
          all := `T :: List.nil, ctors := `T.mk :: List.nil, numNested := 0,
          isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
       ({ name := `T.mk, levelParams := List.nil,
-         type := .forallE eT (.forallE (.app (.lam eT eNat) (.bvar 0)) eT),
+         type := .forallE eT (.forallE (.app (.app (.const `IgnoreVal List.nil) eT) (.bvar 0)) eT),
          induct := `T, cidx := 0, numParams := 0, numFields := 2, isUnsafe := false } :: List.nil)
       List.nil
   let s5RecLocalErasedOk :=
@@ -4078,5 +4078,155 @@ def testAdmissionStep5ExposeHeadAndStep9IsRec : Bool :=
   s5IgnoreOk && s5NatOfOk && s5RigidHRej && s5ProjDecline &&
   s5RecLocalErasedOk && s5DTreeMapBetaOk && s9IsRecGateOk
 #guard testAdmissionStep5ExposeHeadAndStep9IsRec
+
+/-- Exhaustion-flag (`Except Bool`, no rerun), §10d nested recursor package (`Tree.rec` + `Tree.rec_1`),
+and §12 quotient admission regression suite:
+1. Astra S3 exact witness: `fuel = 1` on `inductive T (z : D) : Type` with `D` = 300 nested arrows
+   declines `.decline .unreducedOccurrence` (NOT `.reject .shape`), and succeeds at `fuel = 400`.
+2. §10d nested `Tree` (`List Tree → Tree`) with BOTH `Tree.rec` and `Tree.rec_1` accepted, and
+   mutating a `Tree.rec_1` rule RHS rejected (`.reject .shape`).
+3. §12 canonical `Eq` + `Quot`/`Quot.mk`/`Quot.lift`/`Quot.ind` accepted; out-of-order `Quot.lift`
+   before `Quot.mk` rejected; non-canonical `Eq` rejected. -/
+def testAdmissionExhaustionAndStep10d12 : Bool :=
+  -- 1. Astra S3 witness: 300 nested arrows at fuel = 1 must decline `.unreducedOccurrence` (not reject).
+  let rec mkDeepArrows : Nat → Export.Expr
+    | 0 => eProp
+    | n + 1 => .forallE eProp (mkDeepArrows n)
+  let dDeep := mkDeepArrows 300
+  let tDeepDecl : Export.Decl :=
+    .inductive
+      ({ name := `TDeep, levelParams := List.nil, type := .forallE dDeep eType,
+         numParams := 1, numIndices := 0, all := `TDeep :: List.nil, ctors := List.nil,
+         numNested := 0, isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      List.nil List.nil
+  let s3ExhaustionOk :=
+    failsWith (checkRawDecls 1 (tDeepDecl :: List.nil)) (.decline .unreducedOccurrence) &&
+    (checkRawDecls 400 (tDeepDecl :: List.nil)).isOk
+  -- 2. §10d nested `Tree` with `List` recursors (`Tree.rec` + `Tree.rec_1`)
+  let eList : Export.Expr := .const `List List.nil
+  let eListNil : Export.Expr := .const `List.nil List.nil
+  let eListCons : Export.Expr := .const `List.cons List.nil
+  let listDecl : Export.Decl :=
+    .inductive
+      ({ name := `List, levelParams := List.nil, type := .forallE eType eType,
+         numParams := 1, numIndices := 0, all := `List :: List.nil,
+         ctors := `List.nil :: `List.cons :: List.nil,
+         numNested := 0, isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `List.nil, levelParams := List.nil,
+         type := .forallE eType (.app eList (.bvar 0)),
+         induct := `List, cidx := 0, numParams := 1, numFields := 0, isUnsafe := false } ::
+       { name := `List.cons, levelParams := List.nil,
+         type := .forallE eType (.forallE (.bvar 0) (.forallE (.app eList (.bvar 1)) (.app eList (.bvar 2)))),
+         induct := `List, cidx := 1, numParams := 1, numFields := 2, isUnsafe := false } :: List.nil)
+      List.nil
+  let eTree : Export.Expr := .const `Tree List.nil
+  let eTreeNode : Export.Expr := .const `Tree.node List.nil
+  let eListTree : Export.Expr := .app eList eTree
+  let eTreeRec : Export.Expr := .const `Tree.rec (.param `u :: List.nil)
+  let eTreeRec1 : Export.Expr := .const `Tree.rec_1 (.param `u :: List.nil)
+  let su : Export.Expr := .sort (.param `u)
+  let m1Ty : Export.Expr := .forallE eTree su
+  let m2Ty : Export.Expr := .forallE eListTree su
+  -- Under m1, m2:
+  let minorNodeTy : Export.Expr :=
+    .forallE eListTree (.forallE (.app (.bvar 1) (.bvar 0)) (.app (.bvar 3) (.app eTreeNode (.bvar 1))))
+  -- Under m1, m2, minorNode:
+  let minorNilTy : Export.Expr :=
+    .app (.bvar 1) (.app eListNil eTree)
+  -- Under m1, m2, minorNode, minorNil:
+  let minorConsTy : Export.Expr :=
+    .forallE eTree
+      (.forallE eListTree
+        (.forallE (.app (.bvar 5) (.bvar 1))
+          (.forallE (.app (.bvar 5) (.bvar 1))
+            (.app (.bvar 6) (.app (.app (.app eListCons eTree) (.bvar 3)) (.bvar 2))))))
+  let wrapPi (body : Export.Expr) : Export.Expr :=
+    .forallE m1Ty (.forallE m2Ty (.forallE minorNodeTy (.forallE minorNilTy (.forallE minorConsTy body))))
+  let wrapLam (body : Export.Expr) : Export.Expr :=
+    .lam m1Ty (.lam m2Ty (.lam minorNodeTy (.lam minorNilTy (.lam minorConsTy body))))
+  let treeRecTy : Export.Expr := wrapPi (.forallE eTree (.app (.bvar 5) (.bvar 0)))
+  let treeRec1Ty : Export.Expr := wrapPi (.forallE eListTree (.app (.bvar 4) (.bvar 0)))
+  let app5 (f : Export.Expr) (k : Nat) : Export.Expr :=
+    .app (.app (.app (.app (.app f (.bvar (k + 4))) (.bvar (k + 3))) (.bvar (k + 2))) (.bvar (k + 1))) (.bvar k)
+  let rhsNode : Export.Expr :=
+    wrapLam (.lam eListTree (.app (.app (.bvar 3) (.bvar 0)) (.app (app5 eTreeRec1 1) (.bvar 0))))
+  let rhsNil : Export.Expr := wrapLam (.bvar 1)
+  let rhsCons : Export.Expr :=
+    wrapLam (.lam eTree (.lam eListTree
+      (.app (.app (.app (.app (.bvar 2) (.bvar 1)) (.bvar 0))
+        (.app (app5 eTreeRec 2) (.bvar 1)))
+        (.app (app5 eTreeRec1 2) (.bvar 0)))))
+  -- Mutated `rhsCons` with a beta-redex wrapper (convertible, NOT structurally equal)
+  let rhsConsBad : Export.Expr :=
+    wrapLam (.lam eTree (.lam eListTree
+      (.app (.lam eTree
+        (.app (.app (.app (.app (.bvar 3) (.bvar 0)) (.bvar 1))
+          (.app (app5 eTreeRec 3) (.bvar 0)))
+          (.app (app5 eTreeRec1 3) (.bvar 1)))) (.bvar 1))))
+  let mkTreeDecl (consRhs : Export.Expr) : Export.Decl :=
+    .inductive
+      ({ name := `Tree, levelParams := List.nil, type := eType,
+         numParams := 0, numIndices := 0, all := `Tree :: List.nil, ctors := `Tree.node :: List.nil,
+         numNested := 1, isRec := true, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `Tree.node, levelParams := List.nil, type := .forallE eListTree eTree,
+         induct := `Tree, cidx := 0, numParams := 0, numFields := 1, isUnsafe := false } :: List.nil)
+      ({ name := `Tree.rec, levelParams := `u :: List.nil, type := treeRecTy,
+         all := `Tree :: List.nil, numParams := 0, numIndices := 0, numMotives := 2, numMinors := 3,
+         rules := { ctor := `Tree.node, nfields := 1, rhs := rhsNode } :: List.nil,
+         k := false, isUnsafe := false } ::
+       { name := `Tree.rec_1, levelParams := `u :: List.nil, type := treeRec1Ty,
+         all := `Tree :: List.nil, numParams := 0, numIndices := 0, numMotives := 2, numMinors := 3,
+         rules := { ctor := `List.nil, nfields := 0, rhs := rhsNil } ::
+                  { ctor := `List.cons, nfields := 2, rhs := consRhs } :: List.nil,
+         k := false, isUnsafe := false } :: List.nil)
+  let s10dNestedRecsOk :=
+    (checkRawDecls 400 (listDecl :: mkTreeDecl rhsCons :: List.nil)).isOk &&
+    failsWith (checkRawDecls 400 (listDecl :: mkTreeDecl rhsConsBad :: List.nil)) (.reject .shape)
+  -- 3. §12 Quotient declarations: canonical accept, out-of-order reject, non-canonical Eq reject
+  let canonEqDecl : Export.Decl :=
+    .inductive
+      ({ name := `Eq, levelParams := `u :: List.nil,
+         type := .forallE (.sort (.param `u)) (.forallE (.bvar 0) (.forallE (.bvar 1) eProp)),
+         numParams := 2, numIndices := 1, all := `Eq :: List.nil, ctors := `Eq.refl :: List.nil,
+         numNested := 0, isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `Eq.refl, levelParams := `u :: List.nil,
+         type := .forallE (.sort (.param `u)) (.forallE (.bvar 0)
+           (.app (.app (.app (.const `Eq (.param `u :: List.nil)) (.bvar 1)) (.bvar 0)) (.bvar 0))),
+         induct := `Eq, cidx := 0, numParams := 2, numFields := 0, isUnsafe := false } :: List.nil)
+      List.nil
+  let badEqDecl : Export.Decl :=
+    .inductive
+      ({ name := `Eq, levelParams := `u :: List.nil,
+         type := .forallE (.sort (.param `u)) (.forallE (.bvar 0) (.forallE (.bvar 1) eProp)),
+         numParams := 2, numIndices := 1, all := `Eq :: List.nil, ctors := `Eq.refl :: `Eq.extra :: List.nil,
+         numNested := 0, isRec := false, isReflexive := false, isUnsafe := false } :: List.nil)
+      ({ name := `Eq.refl, levelParams := `u :: List.nil,
+         type := .forallE (.sort (.param `u)) (.forallE (.bvar 0)
+           (.app (.app (.app (.const `Eq (.param `u :: List.nil)) (.bvar 1)) (.bvar 0)) (.bvar 0))),
+         induct := `Eq, cidx := 0, numParams := 2, numFields := 0, isUnsafe := false } ::
+       { name := `Eq.extra, levelParams := `u :: List.nil,
+         type := .forallE (.sort (.param `u)) (.forallE (.bvar 0)
+           (.app (.app (.app (.const `Eq (.param `u :: List.nil)) (.bvar 1)) (.bvar 0)) (.bvar 0))),
+         induct := `Eq, cidx := 1, numParams := 2, numFields := 0, isUnsafe := false } :: List.nil)
+      List.nil
+  let quotTy : Export.Expr :=
+    match expectedQuotType .type (`u :: List.nil) with | .ok e => e | .error _ => eProp
+  let quotMkTy : Export.Expr :=
+    match expectedQuotType .ctor (`u :: List.nil) with | .ok e => e | .error _ => eProp
+  let quotLiftTy : Export.Expr :=
+    match expectedQuotType .lift (`u :: `v :: List.nil) with | .ok e => e | .error _ => eProp
+  let quotIndTy : Export.Expr :=
+    match expectedQuotType .ind (`u :: List.nil) with | .ok e => e | .error _ => eProp
+  let dQuot : Export.Decl := .quot { name := `Quot, levelParams := `u :: List.nil, type := quotTy } .type
+  let dQuotMk : Export.Decl := .quot { name := `Quot.mk, levelParams := `u :: List.nil, type := quotMkTy } .ctor
+  let dQuotLift : Export.Decl := .quot { name := `Quot.lift, levelParams := `u :: `v :: List.nil, type := quotLiftTy } .lift
+  let dQuotInd : Export.Decl := .quot { name := `Quot.ind, levelParams := `u :: List.nil, type := quotIndTy } .ind
+  let s12QuotOk :=
+    (checkRawDecls 300 (canonEqDecl :: dQuot :: dQuotMk :: dQuotLift :: dQuotInd :: List.nil)).isOk &&
+    failsWith (checkRawDecls 300 (canonEqDecl :: dQuot :: dQuotLift :: List.nil)) (.reject .shape) &&
+    failsWith (checkRawDecls 300 (dQuot :: List.nil)) (.reject .eqShape) &&
+    failsWith (checkRawDecls 300 (badEqDecl :: dQuot :: List.nil)) (.reject .shape)
+  s3ExhaustionOk && s10dNestedRecsOk && s12QuotOk
+#guard testAdmissionExhaustionAndStep10d12
 
 end Metalean.Checker.Value.Test
