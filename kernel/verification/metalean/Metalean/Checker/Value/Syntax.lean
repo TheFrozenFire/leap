@@ -271,25 +271,6 @@ with
     | .letE t v b => mixHash 14 (mixHash t.cachedHash (mixHash v.cachedHash b.cachedHash))
   deriving Inhabited
 
--- Pointer-equality fast-path wrappers (same trusted `withPtrEqUnsafe` primitive as `Fast/FExpr.lean`).
-@[inline]
-unsafe def KExpr.withPtrEqImpl (a b : KExpr) (k : Unit → Bool) (h : a = b → k () = true) : Bool :=
-  withPtrEqUnsafe a b k h
-
-@[implemented_by KExpr.withPtrEqImpl]
-def KExpr.withPtrEq (a b : KExpr) (k : Unit → Bool) (_h : a = b → k () = true) : Bool :=
-  k ()
-
-@[inline]
-unsafe def KExpr.listWithPtrEqImpl (a b : List KExpr) (k : Unit → Bool)
-    (h : a = b → k () = true) : Bool :=
-  withPtrEqUnsafe a b k h
-
-@[implemented_by KExpr.listWithPtrEqImpl]
-def KExpr.listWithPtrEq (a b : List KExpr) (k : Unit → Bool)
-    (_h : a = b → k () = true) : Bool :=
-  k ()
-
 set_option maxHeartbeats 800000 in
 -- 18-constructor mutual equality block with ctorIdx-guarded reflexivity sub-proofs
 mutual
@@ -438,12 +419,8 @@ def KExpr.beqRawSpec : (e₁ e₂ : KExpr) → { b : Bool // e₁ = e₂ → b =
 termination_by e₁ _ => (sizeOf e₁, 0)
 
 def KExpr.beqSpec (e₁ e₂ : KExpr) : { b : Bool // e₁ = e₂ → b = true } :=
-  ⟨KExpr.withPtrEq e₁ e₂ (fun () => e₁.cachedHash == e₂.cachedHash && (KExpr.beqRawSpec e₁ e₂).1)
-    (fun h => by cases h; rw [beq_self_eq_true, (KExpr.beqRawSpec e₁ e₁).2 rfl]; rfl),
-   fun h => by
-     cases h
-     change (e₁.cachedHash == e₁.cachedHash && (KExpr.beqRawSpec e₁ e₁).1) = true
-     rw [beq_self_eq_true, (KExpr.beqRawSpec e₁ e₁).2 rfl]; rfl⟩
+  ⟨e₁.cachedHash == e₂.cachedHash && (KExpr.beqRawSpec e₁ e₂).1,
+   fun h => by cases h; rw [beq_self_eq_true, (KExpr.beqRawSpec e₁ e₁).2 rfl]; rfl⟩
 termination_by (sizeOf e₁, 1)
 
 def KExpr.beqListSpec : (xs ys : List KExpr) → { b : Bool // xs = ys → b = true }
@@ -451,13 +428,8 @@ def KExpr.beqListSpec : (xs ys : List KExpr) → { b : Bool // xs = ys → b = t
   | [], _ :: _ => ⟨false, fun h => by cases h⟩
   | _ :: _, [] => ⟨false, fun h => by cases h⟩
   | x :: xs, y :: ys =>
-    ⟨KExpr.listWithPtrEq (x :: xs) (y :: ys)
-      (fun () => (KExpr.beqSpec x y).1 && (KExpr.beqListSpec xs ys).1)
-      (fun h => by cases h; rw [(KExpr.beqSpec x x).2 rfl, (KExpr.beqListSpec xs xs).2 rfl]; rfl),
-     fun h => by
-       cases h
-       change ((KExpr.beqSpec x x).1 && (KExpr.beqListSpec xs xs).1) = true
-       rw [(KExpr.beqSpec x x).2 rfl, (KExpr.beqListSpec xs xs).2 rfl]; rfl⟩
+    ⟨(KExpr.beqSpec x y).1 && (KExpr.beqListSpec xs ys).1,
+     fun h => by cases h; rw [(KExpr.beqSpec x x).2 rfl, (KExpr.beqListSpec xs xs).2 rfl]; rfl⟩
 termination_by xs _ => (sizeOf xs, 2)
 
 def KExpr.beqArrSpec : (xs ys : Array KExpr) → { b : Bool // xs = ys → b = true }
@@ -516,14 +488,14 @@ termination_by e₁ _ _ => (sizeOf e₁, 0)
 
 theorem KExpr.eq_of_beqSpec : ∀ {e₁ e₂ : KExpr}, (KExpr.beqSpec e₁ e₂).1 = true → e₁ = e₂
   | e₁, e₂, h => by
-    simp only [KExpr.beqSpec, KExpr.withPtrEq, Bool.and_eq_true] at h
+    simp only [KExpr.beqSpec, Bool.and_eq_true] at h
     exact KExpr.eq_of_beqRawSpec h.2
 termination_by e₁ _ _ => (sizeOf e₁, 1)
 
 theorem KExpr.eq_of_beqListSpec : ∀ {xs ys : List KExpr}, (KExpr.beqListSpec xs ys).1 = true → xs = ys
   | [], [], _ => rfl
   | x :: xs, y :: ys, h => by
-    simp only [KExpr.beqListSpec, KExpr.listWithPtrEq, Bool.and_eq_true] at h
+    simp only [KExpr.beqListSpec, Bool.and_eq_true] at h
     rw [KExpr.eq_of_beqSpec h.1, KExpr.eq_of_beqListSpec h.2]
   | [], _ :: _, h | _ :: _, [], h => by simp [KExpr.beqListSpec] at h
 termination_by xs _ _ => (sizeOf xs, 2)
