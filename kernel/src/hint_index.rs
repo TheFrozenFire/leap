@@ -15,13 +15,13 @@ use crate::{
 use std::sync::Arc;
 
 /// The key of `node` in an index over `nodes` nodes and `names` names; `None` when no node of the image can equal it
-/// (a child or name beyond the image's).
+/// (a child or name beyond the image's) or the keys exceed `u32`.
 pub(crate) fn key(node: &Node, nodes: u32, names: u32) -> Option<u32> {
     let child = |c: u32| (c < nodes).then_some(c);
     match node {
         Node::App(f, _) | Node::Lam(f, _) | Node::Pi(f, _) | Node::Let(f, _, _) | Node::Proj(_, _, f) => child(*f),
-        Node::Const(c, _) => (*c < names).then(|| nodes + c),
-        _ => Some(nodes + names),
+        Node::Const(c, _) => if *c < names { nodes.checked_add(*c) } else { None },
+        _ => nodes.checked_add(names),
     }
 }
 
