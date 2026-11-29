@@ -1424,3 +1424,21 @@ fn a_restaged_replay_is_the_replay() {
         assert_eq!(replay.declaration_identity(a).unwrap(), restaged.declaration_identity(b).unwrap(), "{name}");
     }
 }
+
+#[test]
+fn a_restage_refuses_an_open_checkpoint_and_an_entered_module() {
+    use crate::snapshot::write_bootstrap;
+    let mut replay = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let mut producer = input();
+    let f = foundation(&mut producer, &foundation_module);
+    import(&mut replay, &foundation_module, &f);
+    let sections = [(foundation_module.index, f.hash)];
+    let file = BootstrapImageFile::new();
+    let checkpoint = replay.checkpoint().unwrap();
+    assert!(write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).is_err());
+    replay.enter_module(9, "Open", &[1]).unwrap();
+    assert!(write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).is_err());
+    replay.rollback(checkpoint).unwrap();
+    write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).unwrap();
+}
