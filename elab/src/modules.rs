@@ -1407,6 +1407,16 @@ impl Modules {
         };
         Some(if self.is_module[m as usize] { form } else { Exported::AsIs })
     }
+    /// Module `m`'s constant `i`, `c`, as its `.olean` part of level `private` holds it: itself at the private level;
+    /// at an exported one, as the module exports it (its axiom form, or nothing for a private declaration).
+    pub fn part_constant<'a>(&'a self, m: u32, i: usize, c: &'a Const, private: bool) -> Option<&'a Const> {
+        if private || !self.is_module[m as usize] { return Some(c); }
+        match self.exported_form(m, i)? {
+            Exported::AsIs => Some(c),
+            Exported::Axiom => Some(self.axioms.get(&(i as u32), c).expect("an axiom export's constant")),
+            Exported::Absent => None,
+        }
+    }
     /// The `i`-th constant `c` as a declaration seeing `v` sees it: itself, its axiom form, or nothing.
     #[inline]
     pub fn as_seen<'a>(&'a self, v: &ModuleSet, i: usize, c: &'a Const) -> Option<&'a Const> {

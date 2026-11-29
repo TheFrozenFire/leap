@@ -455,15 +455,43 @@ fn resolver_githash(resolver: &Path) -> String {
 /// over the toolchain set this process runs on (`LEAP_TOOLCHAIN`), or else the installed one ([`toolchain_set`]), on
 /// that set (the builds' `LEAP_TOOLCHAIN`; a file build's process has threads, and starts them in no other
 /// environment).
-pub(crate) fn lake_options(dir: &Path, targets: &Path) -> Vec<u8> {
+pub(crate) fn lake_options(dir: &Path, modules: &[&str]) -> serde_json::Map<String, serde_json::Value> {
     let toolchain = std::env::var_os("LEAP_TOOLCHAIN").map_or_else(toolchain_set, PathBuf::from);
     let on = ("LEAP_TOOLCHAIN", toolchain.display().to_string());
     let resolver = resolver(&toolchain, std::slice::from_ref(&on));
-    let args = [String::from("options"), targets.display().to_string(), toolchain_prefix().display().to_string()];
     let leap = std::env::current_exe().expect("this executable");
-    let (code, _, output) = run_main(&resolver, "LakeOptions", &args, &leap, dir, &[on, ("LEAN_GITHASH", resolver_githash(&resolver))]);
-    if code != 0 { fail(&format!("Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&output))); }
-    output
+    let prefix = toolchain_prefix();
+    let entry = crate::elab::lean_meta::cache_dir().join("options")
+        .join(plan_cache::key(&resolver, &leap, dir, &prefix, &[]));
+    let (mut rows, mut observed) = plan_cache::lookup_rows(&entry).unwrap_or_default();
+    let missing: Vec<&str> = modules.iter().copied().filter(|m| !rows.contains_key(*m)).collect();
+    if !missing.is_empty() {
+        let list = entry.with_extension(format!("modules{}", std::process::id()));
+        std::fs::create_dir_all(entry.parent().expect("the options' directory")).expect("create the options' directory");
+        std::fs::write(&list, missing.join("\n")).expect("write the modules to resolve");
+        let args = [String::from("options"), list.display().to_string(), prefix.display().to_string()];
+        let (code, run, output) = run_main(&resolver, "LakeOptions", &args, &leap, dir, &[on, ("LEAN_GITHASH", resolver_githash(&resolver))]);
+        let _ = std::fs::remove_file(&list);
+        if code != 0 { fail(&format!("Lake option resolution in {} failed: {}", dir.display(), String::from_utf8_lossy(&output))); }
+        let resolved: serde_json::Map<String, serde_json::Value> = serde_json::from_slice(&output).expect("resolved Lake module options");
+        rows.extend(resolved);
+        if let Some(run) = run {
+            plan_cache::merge(&mut observed, run);
+            plan_cache::store_rows(&entry, &rows, &observed);
+        }
+    }
+    modules.iter().map(|&m| (m.to_owned(), rows[m].clone())).collect()
+}
+
+/// `lake-options DIR MODULE...`: the Lake options of the MODULEs in the workspace DIR, as a file build resolves them
+/// ([`lake_options`]), printed as a JSON object by module: a run of many file builds in one workspace resolves their
+/// modules at once first.
+pub fn lake_options_command(args: &[String]) -> i32 {
+    let [dir, modules @ ..] = args else { fail("expected `lake-options DIR MODULE...`") };
+    let dir = std::fs::canonicalize(dir).unwrap_or_else(|e| fail(&format!("{dir}: {e}")));
+    let modules: Vec<&str> = modules.iter().map(String::as_str).collect();
+    println!("{}", serde_json::Value::Object(lake_options(&dir, &modules)));
+    0
 }
 
 /// The source of stock's elaboration-data exporter (bench/term-elab/TermElab.lean), whose `meta` mode writes what each

@@ -692,6 +692,11 @@ def build_shard(work, targets, checkpoints, results):
         link = base.with_name(f'{base.name}.{os.getpid()}')
         link.symlink_to(toolchain_set)
         link.rename(base)
+    # The tests' Lake options, resolved at once: each test's file build resolves its module's, and finds them kept.
+    modules = list(dict.fromkeys(t.partition('@')[0] for t in targets if not PILES[t.split('.')[0]].packages))
+    if modules:
+        subprocess.run([str(ROOT / 'elab/target/release/leap-elab'), 'lake-options', str(src), *modules], env=env, cwd=src,
+                       stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, check=True)
 
     def package_row(d, name):
         # No search path of stock's or ours: leap finds its toolchain's set itself.

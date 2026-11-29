@@ -233,7 +233,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let mut settings = match inputs {
-        super::Inputs::Stock { project, .. } => super::options::resolve(project, lake_workspace, &deps, &targets),
+        super::Inputs::Stock { project, .. } => super::options::resolve(project, lake_workspace, &targets),
         super::Inputs::Plan { plan, .. } => super::plan::Plan::load(plan).settings(),
     };
     #[derive(serde::Deserialize)]
