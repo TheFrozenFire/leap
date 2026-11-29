@@ -622,6 +622,9 @@ def build_shard(work, targets, checkpoints, results):
     (src / 'lakefile.toml').write_text(lakefile())
     env = dict(os.environ, LEAN_PATH=f'{phb}:{LIB}', PATH=f'{TOOLCHAIN / "bin"}:{os.environ["PATH"]}',
                LEAP_LEAN_PATH=f'{phb}:{LIB}:{ROOT / "elab/lean-meta/.lake/build/lib/lean"}')
+    # LEAP_BUILD_CHECKPOINTS is the shard's own result store (remote-run's), not a dependency run's: a build that sees
+    # it runs as one of a dependency run's lanes.
+    env.pop('LEAP_BUILD_CHECKPOINTS', None)
 
     stock = {(r['dir'], r['name']): r['instructions'] or 0 for r in map(json.loads, (PREP / 'stock.jsonl').read_text().splitlines())}
     active = set()

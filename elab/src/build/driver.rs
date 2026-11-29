@@ -376,7 +376,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     let first_parser_name = e.m.st.names.len();
     let runtime = crate::elab::lean_meta::cache_inputs::<crate::meta::Meta>();
     startup_phase("Lean runtime load", &mut phase);
-    crate::elab::lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32));
+    // The import plan's readers are the modules a process builds: a sequential build's, in order; a lane's process
+    // builds one module, and plans it before it does (below).
+    if lanes.is_none() { crate::elab::lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32)); }
     let plan = bincode::serialize(&(&parser_prefixes, &boot_key)).expect("parser import plan");
     let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
     drop(plan);
@@ -512,6 +514,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             }
         }
         if profiling { profile_module(m, true); }
+        if stripe.is_some() && built_module.is_none() { crate::elab::lean_meta::plan_imports(&cx.e, [k as u32]); }
         built_module = Some(m.clone());
         let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
         let meta_start = meta_instructions();
