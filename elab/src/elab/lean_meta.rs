@@ -3178,7 +3178,7 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
         let Some(decls) = Images::entries(m.ir.root, "Lean.IR.declMapExt") else { continue };
         for k in 0..unsafe { array_size(decls) } {
             let h = unsafe { lean_rt::ir::decode_head(array_get(decls, k)) };
-            heads.insert(name_string(h.name), (h.params.iter().map(|p| (p.ty, p.borrow)).collect(), h.ret));
+            heads.insert(name_string(h.name()), (h.params.iter().map(|p| (p.ty, p.borrow)).collect(), h.ret));
         }
     }
     let mut differing = Vec::new();

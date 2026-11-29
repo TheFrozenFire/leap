@@ -1793,7 +1793,7 @@ pub fn exported(modules: &[(Vec<O>, (usize, usize))], indirect: &FxHashSet<Strin
             if (d as usize).checked_sub(image.0).is_none_or(|o| o >= image.1) { continue; }
             let head = unsafe { decode_head(d) };
             if head.ext.is_some() { continue; }
-            declared.entry(name_string(head.name)).or_insert((0, head.params.len())).0 += 1;
+            declared.entry(name_string(head.name())).or_insert((0, head.params.len())).0 += 1;
         }
     }
     declared.into_iter().filter(|(n, (count, _))| *count == 1 && !indirect.contains(n)).map(|(n, (_, arity))| (n, arity)).collect()
@@ -1811,7 +1811,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
             continue;
         }
         let code = unsafe { decode_code(&head, &mut slots) };
-        let me = slots.fun(head.name);
+        let me = slots.fun(head.name());
         codes.push((head, code, me, i));
     }
     // Each slot's stub arity, from its full applications.
@@ -1845,13 +1845,13 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
     let mut declared: FxHashMap<String, usize> = FxHashMap::default();
     for (head, _, _, decl) in &codes {
         if in_image(decls[*decl]) {
-            *declared.entry(name_string(head.name)).or_default() += 1;
+            *declared.entry(name_string(head.name())).or_default() += 1;
         }
     }
     let mut direct: FxHashMap<u32, (String, usize)> = codes.iter()
         .filter(|(_, _, _, decl)| in_image(decls[*decl]))
         .filter_map(|(head, _, me, _)| {
-            let n = name_string(head.name);
+            let n = name_string(head.name());
             (declared[&n] == 1 && !layout.indirect.contains(&n)).then(|| (*me, (direct_symbol(&n, layout), head.params.len())))
         })
         .collect();
@@ -1898,7 +1898,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
             Source::Declarations => 0,
         };
         let fi = funs.len();
-        let fname = name_string(head.name);
+        let fname = name_string(head.name());
         // In a library with a hot list, the functions that ran in the measured workloads are laid out together, and the
         // rest are compiled for size.
         let section = if layout.hot.contains(&fname) { " section \"lean_hot\"" } else if layout.hot.is_empty() { "" } else { " optsize" };
@@ -1960,7 +1960,7 @@ pub fn emit_module(name: O, image_hash: &[u8; 32], source: Source, decls: &[O], 
         for (g, bytes) in MSGS.with(|m| std::mem::take(&mut *m.borrow_mut())) {
             let _ = writeln!(out, "{g} = private unnamed_addr constant [{} x i8] c\"{}\"", bytes.len(), bytes_lit(&bytes));
         }
-        funs.push((sym_name, sym, off, head.params.len(), head.name));
+        funs.push((sym_name, sym, off, head.params.len(), head.name()));
     }
     // The interpreter's entries, one for each arity: the context, the function's code and a pointer to the arguments.
     let arities: std::collections::BTreeSet<usize> = funs.iter().map(|f| f.3).collect();
