@@ -292,67 +292,17 @@ const TRUSTED_LITERAL_SIGNATURE: &str = r#"{"meta":{"format":{"version":"3.1.0"}
 {"opaque":{"name":4,"levelParams":[],"type":4,"value":6,"all":[4]}}
 "#;
 
+/// A trusted declaration whose signature has a string literal needs the String package installed before it, as a
+/// checked one does: without String it names an unknown constant, and over an alias of String its literal has no
+/// canonical package.
 #[test]
-fn string_order_through_trusted_opaque_signature() {
-    for (order, string_before, string_after) in [
-        ("String then B", true, false),
-        ("B then String", false, true),
-        ("B alone", false, false),
-    ] {
-        let StringAliasPrefix { mut input, unit, star, string, type_, .. } = string_alias_prefix(false);
-        let family = input.env.str_name(0, "Box");
-        let mk = input.env.str_name(family, "mk");
-        let fn_type = input.t.node(Node::Pi(unit, unit));
-        let family_type = input.t.node(Node::Pi(fn_type, type_));
-        let family_term = input.t.constant(family, &[]);
-        let index = input.t.node(Node::Bound(0));
-        let result = input.t.app(family_term, index);
-        let constructor_type = input.t.node(Node::Pi(fn_type, result));
-        input.declare(Declaration::Inductive(InductiveBlock {
-            params: 0,
-            types: vec![Inductive {
-                signature: Signature { name: family, params: vec![], ty: family_type },
-                indices: 1,
-                constructors: vec![Constructor {
-                    signature: Signature { name: mk, params: vec![], ty: constructor_type },
-                    fields: 1,
-                    unsafe_: false,
-                }],
-                unsafe_: false,
-            }],
-        })).unwrap();
-        input.read_trusted(TRUSTED_LITERAL_SIGNATURE.as_bytes(), None).unwrap();
-        assert!(input.env.get(string).is_err());
-        let witness = input.env.name("witness");
-        assert!(matches!(input.env.get(witness).unwrap().kind, crate::env::Kind::Opaque));
-        let body = input.t.constant(witness, &[]);
-        let star_lambda = input.t.node(Node::Lam(unit, star));
-        let ty = input.t.app(family_term, star_lambda);
-        let b = input.env.str_name(0, "B");
-        let declare_b = |input: &mut Input| input.declare(Declaration::Definition {
-            signature: Signature { name: b, params: vec![], ty },
-            value: body,
-            hints: Hints::Abbrev,
-            safety: Safety::Safe,
-        });
-
+fn a_trusted_literal_signature_needs_string_support_before_it() {
+    for (string_before, refusal) in [(false, "unknown constant String"), (true, "string literal requires the canonical String package")] {
+        let StringAliasPrefix { mut input, string, type_, unit, .. } = string_alias_prefix(false);
         if string_before {
             define(&mut input, string, vec![], type_, unit);
         }
-        declare_b(&mut input).unwrap_or_else(|error| panic!("{order}: B rejected at submission: {error}"));
-        if string_after {
-            define(&mut input, string, vec![], type_, unit);
-        }
-        let result = input.flush();
-        match &result {
-            Ok(()) => eprintln!("{order}: accepted at flush"),
-            Err(error) => eprintln!("{order}: rejected at flush: {error}"),
-        }
-        if string_before {
-            result.expect("ordered control must reach a successful comparison");
-        } else if !string_after {
-            let error = result.expect_err("comparison must require String");
-            assert!(error.to_string().contains("unknown constant String"), "{error}");
-        }
+        let error = input.read_trusted(TRUSTED_LITERAL_SIGNATURE.as_bytes(), None).unwrap_err().to_string();
+        assert!(error.contains(refusal), "{error}");
     }
 }

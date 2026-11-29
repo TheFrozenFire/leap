@@ -263,8 +263,10 @@ fn neu_hash_parts(head: Head, prefix: &[V], extra: &[V]) -> u32 {
 
 #[inline]
 fn neu_hash_of(vals: &[Slot], spines: &[Spine], spine_args: &[V], v: V) -> u32 {
-    let Val::Neutral(head, sp) = vals[v.0 as usize].val else {
-        unreachable!("neu_hash_of on non-neutral")
+    let val = vals[v.0 as usize].val;
+    let (head, sp) = match val {
+        Val::Neutral(head, sp) => (head, sp),
+        _ => unreachable!("neu_hash_of on non-neutral"),
     };
     let s = spines[sp as usize];
     let args = &spine_args[s.start as usize..(s.start + s.len) as usize];
@@ -437,6 +439,8 @@ pub struct Store {
     last_scope: (Vec<Name>, bool, bool, u32),
     native: FxHashMap<Name, bool>,
     signatures: FxHashMap<Name, Signature>,
+    /// The context generation of the jobs whose values it holds (`synthetic`).
+    generation: Option<u64>,
 }
 
 impl Default for Store {
@@ -498,6 +502,7 @@ impl Default for Store {
             last_scope: (Vec::new(), false, false, 0),
             native: Default::default(),
             signatures: Default::default(),
+            generation: None,
         };
         store.init();
         store
@@ -566,6 +571,7 @@ impl Store {
             last_scope,
             native: _,
             signatures: _,
+            generation: _,
         } = self;
         *u = Universes::default();
         level_eqs.clear();
@@ -634,8 +640,28 @@ impl Store {
         *self = Self {
             native: std::mem::take(&mut self.native),
             signatures: std::mem::take(&mut self.signatures),
+            generation: self.generation,
             ..Self::default()
         };
+    }
+
+    /// The operations it holds a native authorisation decision for.
+    #[cfg(test)]
+    pub(crate) fn authorizations(&self) -> usize {
+        self.native.len()
+    }
+    #[cfg(test)]
+    pub(crate) fn generation(&self) -> Option<u64> {
+        self.generation
+    }
+    /// This store for a job of context generation `generation`: a fresh store unless its values are of that
+    /// generation's jobs.
+    pub(crate) fn for_context(mut self, generation: u64) -> Self {
+        if self.generation.is_some_and(|g| g != generation) {
+            self = Self::default();
+        }
+        self.generation = Some(generation);
+        self
     }
 
     /// The entries every store starts with: the unused value, the empty
@@ -721,13 +747,13 @@ impl Store {
 
 mod string_schema;
 
-/// Whether `env` declares the string literal support names with the
+/// Whether the string literal support names, as `known` resolves them, are declared in `env` with the
 /// signatures string literal expansion requires.
-pub(crate) fn canonical_string_package(t: &Terms, env: &Environment) -> bool {
-    string_schema::supported(t, env, Known::new(env))
+pub(crate) fn canonical_string_package(t: &Terms, env: &Environment, known: Known) -> bool {
+    string_schema::supported(t, env, known)
 }
 
-const EAGER_REDUCE_NAME: &str = "eagerReduce";
+pub(crate) const EAGER_REDUCE_NAME: &str = "eagerReduce";
 
 /// Names the engine treats specially, resolved once per engine or snapshot.
 #[derive(Clone, Copy)]
@@ -749,8 +775,12 @@ pub(crate) struct Known {
 }
 
 impl Known {
+    /// The builtins as the running check resolves them (`synthetic::known`).
     pub(crate) fn new(env: &Environment) -> Self {
-        let name = |s: &str| env.name_map.get(s).copied();
+        crate::synthetic::known(env)
+    }
+    /// The builtins as `name` resolves their spellings.
+    pub(crate) fn resolved(name: impl Fn(&str) -> Option<Name>) -> Self {
         Self {
             nat: name("Nat"),
             nat_zero: name("Nat.zero"),
@@ -939,7 +969,10 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     fn known(self, n: Option<Name>, what: &str) -> Result<Name> {
-        let n = n.ok_or_else(|| format!("missing literal support: {what}"))?;
+        let n = match n {
+            Some(n) => n,
+            None => crate::synthetic::require(self.env, what)?,
+        };
         self.decl(n)?;
         Ok(n)
     }
@@ -1389,9 +1422,7 @@ impl<'a> Engine<'a> {
             s.last_scope.3 = scope;
             scope
         };
-        let known = env
-            .checking_cache()
-            .map_or_else(|| Known::new(env), |c| c.known);
+        let known = Known::new(env);
         Self {
             #[cfg(debug_assertions)]
             frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
@@ -1498,38 +1529,40 @@ impl<'a> Engine<'a> {
     }
 
     fn list(&mut self, levels: &[Level]) -> List {
-        match levels {
-            [] => List(0),
-            &[a] => {
-                let key = u64::from(a);
-                if let Some(l) = self.s.list1.get(key) {
-                    return l;
-                }
-                let l = List(id(self.s.lists.len()));
-                self.s.lists.push(levels.into());
-                self.s.list1.insert(key, l);
-                l
-            }
-            &[a, b] => {
-                let key = pack(a, b);
-                if let Some(l) = self.s.list2.get(key) {
-                    return l;
-                }
-                let l = List(id(self.s.lists.len()));
-                self.s.lists.push(levels.into());
-                self.s.list2.insert(key, l);
-                l
-            }
-            _ => {
-                if let Some(&l) = self.s.list_ids.get(levels) {
-                    return l;
-                }
-                let l = List(id(self.s.lists.len()));
-                self.s.lists.push(levels.into());
-                self.s.list_ids.insert(levels.into(), l);
-                l
-            }
+        let len = levels.len();
+        if len == 0 {
+            return List(0);
         }
+        if len == 1 {
+            let a = levels[0];
+            let key = u64::from(a);
+            if let Some(l) = self.s.list1.get(key) {
+                return l;
+            }
+            let l = List(id(self.s.lists.len()));
+            self.s.lists.push(levels.into());
+            self.s.list1.insert(key, l);
+            return l;
+        }
+        if len == 2 {
+            let a = levels[0];
+            let b = levels[1];
+            let key = pack(a, b);
+            if let Some(l) = self.s.list2.get(key) {
+                return l;
+            }
+            let l = List(id(self.s.lists.len()));
+            self.s.lists.push(levels.into());
+            self.s.list2.insert(key, l);
+            return l;
+        }
+        if let Some(&l) = self.s.list_ids.get(levels) {
+            return l;
+        }
+        let l = List(id(self.s.lists.len()));
+        self.s.lists.push(levels.into());
+        self.s.list_ids.insert(levels.into(), l);
+        l
     }
 
     // ------------------------------------------------------------ values
@@ -2524,8 +2557,9 @@ impl<'a> Engine<'a> {
             if class == Class::Constructor && Some(n) == self.known.nat_succ && i > 0 {
                 i -= 1;
                 let a = self.eval(env, args[i])?;
-                if let Some(num) = self.view().nat_value(a) {
-                    let mut f = self.nat(num + BigUint::one());
+                let next_num = self.view().nat_value(a).map(|num| num + BigUint::one());
+                if let Some(next_num) = next_num {
+                    let mut f = self.nat(next_num);
                     while i > 0 {
                         i -= 1;
                         let a = self.eval(env, args[i])?;
@@ -3384,14 +3418,8 @@ impl<'a> Engine<'a> {
             if stamp_root {
                 self.s.vals[root.0 as usize].whnf_or_domain = cur.0;
             }
-            if let Some(mut number) = self.nat_from_whnf(cur)? {
-                while let Some((operand, application)) = pending.pop() {
-                    number += 1u32;
-                    let result = self.nat(number.clone());
-                    self.s.vals[application.0 as usize].red = result.0;
-                    self.s.vals[operand.0 as usize].whnf_or_domain = result.0;
-                }
-                return Ok(Some(number));
+            if let Some(number) = self.nat_from_whnf(cur)? {
+                return Ok(Some(self.finish_increment_pending(number, &mut pending)));
             }
             let Some((operand, application)) = pending.pop() else { return Ok(None) };
             let Val::Neutral(Head::Const(_, levels, _), sp) = self.view().val(application) else {
@@ -3406,6 +3434,18 @@ impl<'a> Engine<'a> {
             stamp_root = true;
             cur = result.unwrap_or(application);
         }
+    }
+
+    /// Give each pending increment, innermost first, the literal one above the one before it, the first one above
+    /// `number`, and return the outermost one's.
+    fn finish_increment_pending(&mut self, mut number: BigUint, pending: &mut Vec<(V, V)>) -> BigUint {
+        while let Some((operand, application)) = pending.pop() {
+            number += 1u32;
+            let result = self.nat(number.clone());
+            self.s.vals[application.0 as usize].red = result.0;
+            self.s.vals[operand.0 as usize].whnf_or_domain = result.0;
+        }
+        number
     }
 
     fn iota(&mut self, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
@@ -4359,10 +4399,16 @@ impl<'a> Engine<'a> {
                     )).into());
                 }
                 let mut head_env = env;
+                let mut args_len = args.len();
                 if !check {
-                    while let (&Node::Lam(dom, body), Some((&arg, rest))) =
-                        (self.view().node(head), args.split_last())
-                    {
+                    loop {
+                        let Node::Lam(dom, body) = *self.view().node(head) else {
+                            break;
+                        };
+                        if args_len == 0 {
+                            break;
+                        }
+                        let arg = args[args_len - 1];
                         let _ = self.eval(head_env, dom)?;
                         let av = if self.view().mask(body) & 1 != 0 {
                             self.eval(env, arg)?
@@ -4371,8 +4417,9 @@ impl<'a> Engine<'a> {
                         };
                         head_env = self.extend(head_env, av);
                         head = body;
-                        args = rest;
+                        args_len -= 1;
                     }
+                    args = &args[..args_len];
                     if args.is_empty() {
                         return self.infer(false, head_env, head);
                     }
@@ -5457,6 +5504,35 @@ impl<'a> Engine<'a> {
         diagnostic::verdict(self, r)
     }
 
+    /// The sort level of the closed telescope `e`, checking each domain under fresh locals from depth `saved_d` on.
+    fn check_telescope_inner(&mut self, mut e: Expr, saved_d: u32) -> Result<Level> {
+        let mut env = ROOT;
+        let mut sorts = SmallVec::<[Level; 8]>::new();
+        while let Node::Pi(dom, body) = *self.view().node(e) {
+            if self.depth + (self.d - saved_d) >= self.depth_limit {
+                return Err(Error::Unsupported(crate::error::Diagnostic::resource(
+                    KernelException::DeepRecursion,
+                    "recursion depth limit exceeded",
+                ))
+                .into());
+            }
+            let dt = self.infer(true, env, dom)?;
+            let l1 = self.source_sort_level(dt, env, dom)?;
+            sorts.push(l1);
+            let dv = self.eval(env, dom)?;
+            let x = self.fresh(self.d, dv);
+            self.d += 1;
+            env = self.extend(env, x);
+            e = body;
+        }
+        let bt = self.infer(true, env, e)?;
+        let mut l = self.source_sort_level(bt, env, e)?;
+        for &l1 in sorts.iter().rev() {
+            l = self.s.u.imax(l1, l);
+        }
+        Ok(l)
+    }
+
     fn check_telescope(&mut self, ty: Expr) -> Result<Level> {
         if !matches!(*self.view().node(ty), Node::Pi(..)) || self.view().has_free(ty) {
             let tt = self.infer(true, ROOT, ty)?;
@@ -5476,34 +5552,7 @@ impl<'a> Engine<'a> {
             return self.sort_level(t);
         }
         let saved_d = self.d;
-        let mut env = ROOT;
-        let mut e = ty;
-        let mut sorts = SmallVec::<[Level; 8]>::new();
-        let res = (|| -> Result<Level> {
-            while let Node::Pi(dom, body) = *self.view().node(e) {
-                if self.depth + (self.d - saved_d) >= self.depth_limit {
-                    return Err(Error::Unsupported(crate::error::Diagnostic::resource(
-                        KernelException::DeepRecursion,
-                        "recursion depth limit exceeded",
-                    ))
-                    .into());
-                }
-                let dt = self.infer(true, env, dom)?;
-                let l1 = self.source_sort_level(dt, env, dom)?;
-                sorts.push(l1);
-                let dv = self.eval(env, dom)?;
-                let x = self.fresh(self.d, dv);
-                self.d += 1;
-                env = self.extend(env, x);
-                e = body;
-            }
-            let bt = self.infer(true, env, e)?;
-            let mut l = self.source_sort_level(bt, env, e)?;
-            for &l1 in sorts.iter().rev() {
-                l = self.s.u.imax(l1, l);
-            }
-            Ok(l)
-        })();
+        let res = self.check_telescope_inner(ty, saved_d);
         self.d = saved_d;
         match res {
             Ok(l) => {
@@ -5511,7 +5560,7 @@ impl<'a> Engine<'a> {
                 self.s.infer.insert(pack(ROOT.0, ty), (sort, scope));
                 Ok(l)
             }
-            Err(err @ Failure::Error(Error::Unsupported(_))) => Err(err),
+            Err(Failure::Error(Error::Unsupported(d))) => Err(Failure::Error(Error::Unsupported(d))),
             Err(err) => {
                 // Re-run recursively on error for exact structured diagnostic binders.
                 let tt = self.infer(true, ROOT, ty)?;
