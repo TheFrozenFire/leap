@@ -4170,30 +4170,17 @@ def KDecl.MatchesEntry : KDecl → KEntry → Prop
   | .quot eqPos, .quot ep => ep = eqPos
   | _, _ => False
 
-/-- Environment-wide admissibility invariant for the nested set model (Stage 6):
-every entry in `E` paired with `kE` is either `SetSupported` over its prefix (covering
-all non-inductive entries and ordinary small inductive blocks) or a nested inductive block
-satisfying both `NestedAdmissible` over its prefix `kE` and `RecBindersSmall` over `E`,
-with the prefix itself recursively satisfying `KEnvAdmissible`. -/
-inductive KEnvAdmissible : KEnv → {ζ : Sigs} → Env ζ → Prop where
-  | nil : KEnvAdmissible #[] Env.nil
-  | snoc_small {ζ : Sigs} {kE : KEnv} {E : Env ζ} {sig : Sig}
-      {entry : Entry ζ sig} {ke : KEntry}
-      (hprev : KEnvAdmissible kE E)
-      (hsmall : entry.SetSupported E) :
-      KEnvAdmissible (kE.push ke) (E.snoc entry)
-  | snoc_nested {ζ : Sigs} {kE : KEnv} {E : Env ζ} {ι : IndSig}
-      {I : Inductive ζ ι} {kI : KInductive}
-      (hprev : KEnvAdmissible kE E)
-      (hsupp : I.NestedSupported E) :
-      KEnvAdmissible (kE.push (.«inductive» kI)) (E.snoc (.«inductive» I))
+/-- Predicate recognizing an `.axiom` declaration in the positional checker's input stream. -/
+def KDecl.isAxiom : KDecl → Bool
+  | .«axiom» _ _ => true
+  | _ => false
 
-/-! ### Stage 2/3 Headline Soundness and Consistency Theorems -/
+/-! ### Stage 2/3/6 Headline Soundness and Consistency Theorems -/
 
 /-- Single-declaration soundness: every declaration admitted by `checkDecl` appends a matching
-`KEntry` denoting a well-formed extension `EntryWF E₀ entry`, preserves `EnvWF` and
-`KEnvAdmissible` (certifying ordinary blocks `SetSupported` and nested blocks
-`NestedAdmissible` + `RecBindersSmall`). -/
+`KEntry` denoting a well-formed, set-supported extension `EntryWF E₀ entry` / `entry.SetSupported E₀`
+(ordinary blocks via `SetSmall` and nested blocks via `ι.nnested ≠ 0 ∧ I.NestedSupported E₀`),
+preserving `EnvWF` and threading axiom-freedom from `d.isAxiom`. -/
 theorem checkDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {ka : KAccel} {fuel : Nat} {d : KDecl}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀)
     (h : checkDecl fuel kE₀ d ka = some kE₁) :
@@ -4201,25 +4188,26 @@ theorem checkDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {
       kE₁ = kE₀.push ke ∧
       d.MatchesEntry ke ∧
       EntryWF E₀ entry ∧
+      entry.SetSupported E₀ ∧
+      (d.isAxiom = false → ¬ IsAxiom entry) ∧
       EnvWF (E₀.snoc entry) ∧
-      KEnv.Denotes kE₁ (E₀.snoc entry) ∧
-      (KEnvAdmissible kE₀ E₀ → KEnvAdmissible kE₁ (E₀.snoc entry)) := by
+      KEnv.Denotes kE₁ (E₀.snoc entry) := by
   cases d with
   | «axiom» nlevels ty =>
     obtain ⟨t', _, _, _, hent, hwf, hden, hpush⟩ := checkDecl_axiom_sound hE₀ hkE₀ hka h
-    exact ⟨_, _, _, hpush, ⟨rfl, rfl⟩, hent, hwf, hden, fun ha => hpush ▸ .snoc_small ha trivial⟩
+    exact ⟨_, _, _, hpush, ⟨rfl, rfl⟩, hent, trivial, fun hf => by simp [KDecl.isAxiom] at hf, hwf, hden⟩
   | «def» nlevels ty val _ =>
     obtain ⟨t', v', _, _, _, _, _, hent, hwf, hden, hpush⟩ := checkDecl_def_sound hE₀ hkE₀ hka h
-    exact ⟨_, _, _, hpush, ⟨rfl, rfl, rfl⟩, hent, hwf, hden, fun ha => hpush ▸ .snoc_small ha trivial⟩
+    exact ⟨_, _, _, hpush, ⟨rfl, rfl, rfl⟩, hent, trivial, fun _ => nofun, hwf, hden⟩
   | «theorem» nlevels ty val =>
     obtain ⟨t', _, _, _, _, _, hent, hwf, hden, hpush⟩ := checkDecl_theorem_sound hE₀ hkE₀ hka h
-    exact ⟨_, _, _, hpush, ⟨rfl, rfl⟩, hent, hwf, hden, fun ha => hpush ▸ .snoc_small ha trivial⟩
+    exact ⟨_, _, _, hpush, ⟨rfl, rfl⟩, hent, trivial, fun _ => nofun, hwf, hden⟩
   | «opaque» nlevels ty val =>
     obtain ⟨t', _, _, _, _, _, _, hent, hwf, hden, hpush⟩ := checkDecl_opaque_sound hE₀ hkE₀ hka h
-    exact ⟨_, _, _, hpush, ⟨rfl, rfl⟩, hent, hwf, hden, fun ha => hpush ▸ .snoc_small ha trivial⟩
+    exact ⟨_, _, _, hpush, ⟨rfl, rfl⟩, hent, trivial, fun _ => nofun, hwf, hden⟩
   | quot eqPos =>
     obtain ⟨ηeq, hent, hwf, hden, hpush⟩ := checkDecl_quot_sound hE₀ hkE₀ h
-    exact ⟨_, _, _, hpush, rfl, hent, hwf, hden, fun ha => hpush ▸ .snoc_small ha trivial⟩
+    exact ⟨_, _, _, hpush, rfl, hent, trivial, fun _ => nofun, hwf, hden⟩
   | «inductive» kI =>
     rw [← checkDeclRes_ok_iff] at h
     dsimp only [checkDeclRes] at h
@@ -4232,7 +4220,7 @@ theorem checkDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {
         have hordB : checkOrdinaryInductive fuel kE₀ kI ka = true := by
           simp [checkOrdinaryInductive, hord, Except.isOk, Except.toBool]
         obtain ⟨ι, I, hIWF, hSmall, hwf, hden⟩ := checkOrdinaryInductive_sound hE₀ hkE₀ hka hordB
-        exact ⟨_, _, _, rfl, rfl, .«inductive» hIWF, hwf, hden, fun ha => .snoc_small ha hSmall⟩
+        exact ⟨_, _, _, rfl, rfl, .«inductive» hIWF, Or.inl hSmall, fun _ => nofun, hwf, hden⟩
     · simp only [Bool.not_eq_true] at hempty
       simp only [hempty, Bool.false_eq_true, ↓reduceIte] at h
       cases hgen : checkGeneralInductiveRes fuel kE₀ kI ka with
@@ -4246,55 +4234,43 @@ theorem checkDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {
           obtain ⟨ι, I, hIWF, hRecSmall, hHdrI, hIParamsWF, hdenI, hwf, hden⟩ :=
             checkGeneralInductive_sound hE₀ hkE₀ hka hgenB
           have hsupp := checkNestedConsistency_sound hE₀ hkE₀ hIParamsWF hHdrI hdenI hRecSmall hnest
-          exact ⟨_, _, _, rfl, rfl, .«inductive» hIWF, hwf, hden,
-            fun ha => .snoc_nested ha hsupp⟩
+          have hne : ι.nnested ≠ 0 := by
+            intro h0
+            have hsz0 : kI.auxSorts.size = 0 := hdenI.auxSize.trans h0
+            simp [Array.isEmpty, hsz0] at hempty
+          exact ⟨_, _, _, rfl, rfl, .«inductive» hIWF, Or.inr ⟨hne, hsupp⟩, fun _ => nofun, hwf, hden⟩
         · simp only [hnest] at h; cases h
 
-/-- Single-declaration soundness for axiom-free `SetSupported` (`checkDeclSmall`) admissions. -/
-theorem checkDeclSmall_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {ka : KAccel} {fuel : Nat} {d : KDecl}
-    (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀)
-    (h : checkDeclSmall fuel kE₀ d ka = some kE₁) :
-    ∃ (sig : Sig) (entry : Entry ζ₀ sig),
-      EntryWF E₀ entry ∧
-      ¬ IsAxiom entry ∧
-      entry.SetSupported E₀ ∧
-      EnvWF (E₀.snoc entry) ∧
-      KEnv.Denotes kE₁ (E₀.snoc entry) := by
-  cases d with
-  | «axiom» _ _ => simp [checkDeclSmall] at h
-  | «def» nlevels ty val _ =>
-    obtain ⟨t', v', _, _, _, _, _, hent, hwf, hden, _⟩ := checkDecl_def_sound hE₀ hkE₀ hka h
-    exact ⟨_, _, hent, nofun, trivial, hwf, hden⟩
-  | «theorem» nlevels ty val =>
-    obtain ⟨t', _, _, _, _, _, hent, hwf, hden, _⟩ := checkDecl_theorem_sound hE₀ hkE₀ hka h
-    exact ⟨_, _, hent, nofun, trivial, hwf, hden⟩
-  | «opaque» nlevels ty val =>
-    obtain ⟨t', _, _, _, _, _, _, hent, hwf, hden, _⟩ := checkDecl_opaque_sound hE₀ hkE₀ hka h
-    exact ⟨_, _, hent, nofun, trivial, hwf, hden⟩
-  | quot eqPos =>
-    obtain ⟨ηeq, hent, hwf, hden, _⟩ := checkDecl_quot_sound (fuel := fuel) (ka := ka) hE₀ hkE₀ h
-    exact ⟨_, _, hent, nofun, trivial, hwf, hden⟩
-  | «inductive» kI =>
-    dsimp only [checkDeclSmall] at h
-    split at h
-    · rename_i hord
-      simp only [Option.some.injEq] at h
-      subst h
-      obtain ⟨ι, I, hIWF, hSmall, hwf, hden⟩ := checkOrdinaryInductive_sound hE₀ hkE₀ hka hord
-      exact ⟨_, _, .«inductive» hIWF, nofun, hSmall, hwf, hden⟩
-    · cases h
+private theorem forallEnv_trans {p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop}
+    {ζ₁ ζ₂ ζ₃ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} {E₃ : Env ζ₃}
+    {p₁ : Env.Prefix E₁ E₂} {p₂ : Env.Prefix E₂ E₃}
+    (h₁ : Env.Prefix.ForallEnv p p₁) (h₂ : Env.Prefix.ForallEnv p p₂) :
+    Env.Prefix.ForallEnv p (p₁.trans p₂) := by
+  induction h₂ with
+  | refl => exact h₁
+  | step _ hx ih => exact .step (ih h₁) hx
 
-/-- Stream soundness: every declaration stream `ds` accepted by `checkDecls` from an admissible
-well-formed environment extends it to a well-formed, admissible environment `EnvWF E₁` /
-`KEnvAdmissible kE₁ E₁`, preserving the prefix `kE₀` and appending entries matching `ds`
-position by position. -/
+private theorem forallEnv_and {p q : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop}
+    {ζ₁ ζ₂ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} {pre : Env.Prefix E₁ E₂}
+    (hp : Env.Prefix.ForallEnv p pre) (hq : Env.Prefix.ForallEnv q pre) :
+    Env.Prefix.ForallEnv (fun E e => p E e ∧ q E e) pre := by
+  induction hp with
+  | refl => exact .refl
+  | step _ hx ih =>
+    cases hq with | step hq' hy => exact .step (ih hq') ⟨hx, hy⟩
+
+/-- Stream soundness: every declaration stream `ds` accepted by `checkDecls` from a well-formed
+environment extends it via a `SetSupported` prefix `pre : E₀.as ⟶ E₁.as` to a well-formed
+environment `EnvWF E₁`, threading axiom-freedom from `ds`, preserving `kE₀`, and appending
+entries matching `ds` position by position. -/
 theorem checkDecls_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {ka : KAccel}
     {fuel : Nat} {ds : List KDecl}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀)
-    (hadm₀ : KEnvAdmissible kE₀ E₀)
     (h : checkDecls fuel kE₀ ds ka = some kE₁) :
-    ∃ (ζ₁ : Sigs) (E₁ : Env ζ₁) (_ : E₀.as ⟶ E₁.as),
-      EnvWF E₁ ∧ KEnv.Denotes kE₁ E₁ ∧ KEnvAdmissible kE₁ E₁ ∧
+    ∃ (ζ₁ : Sigs) (E₁ : Env ζ₁) (pre : E₀.as ⟶ E₁.as),
+      EnvWF E₁ ∧ KEnv.Denotes kE₁ E₁ ∧
+      Env.Prefix.ForallEnv (fun E entry => entry.SetSupported E) pre ∧
+      (ds.all (fun d => !d.isAxiom) = true → Env.Prefix.ForallEnv (fun _ entry => ¬ IsAxiom entry) pre) ∧
       ∃ hsz : kE₁.size = kE₀.size + ds.length,
         (∀ (i : Nat) (hi : i < kE₀.size), kE₁[i]'(by omega) = kE₀[i]) ∧
         (∀ (i : Nat) (hi : i < ds.length), ds[i].MatchesEntry (kE₁[kE₀.size + i]'(by omega))) := by
@@ -4302,18 +4278,22 @@ theorem checkDecls_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} 
   | nil =>
     simp only [checkDecls, Option.some.injEq] at h
     subst h
-    exact ⟨ζ₀, E₀, Env.Prefix.refl, hE₀, hkE₀, hadm₀, by simp, fun _ _ => rfl, fun _ hi => by cases hi⟩
+    exact ⟨ζ₀, E₀, Env.Prefix.refl, hE₀, hkE₀, .refl, fun _ => .refl, by simp, fun _ _ => rfl, fun _ hi => by cases hi⟩
   | cons d ds ih =>
     simp only [checkDecls, Bind.bind] at h
     cases hd : checkDecl fuel kE₀ d ka with
     | none => rw [hd] at h; cases h
     | some kE' =>
       rw [hd, Option.bind_some] at h
-      obtain ⟨sig, entry, ke, hpush, hmatch, _, hwf', hden', hadm'⟩ := checkDecl_sound hE₀ hkE₀ hka hd
-      obtain ⟨ζ₁, E₁, pre, hwf₁, hden₁, hadm₁, hsz₁, hpref₁, hds₁⟩ :=
-        ih hwf' hden' (hka.map (.step .refl)) (hadm' hadm₀) h
+      obtain ⟨sig, entry, ke, hpush, hmatch, _, hsupp, hnoAx, hwf', hden'⟩ := checkDecl_sound hE₀ hkE₀ hka hd
+      obtain ⟨ζ₁, E₁, pre, hwf₁, hden₁, hsupp₁, hnoAx₁, hsz₁, hpref₁, hds₁⟩ :=
+        ih hwf' hden' (hka.map (.step .refl)) h
       have hszE' : kE'.size = kE₀.size + 1 := by rw [hpush, Array.size_push]
-      refine ⟨ζ₁, E₁, (Env.Prefix.step .refl).trans pre, hwf₁, hden₁, hadm₁,
+      refine ⟨ζ₁, E₁, (Env.Prefix.step .refl).trans pre, hwf₁, hden₁,
+        forallEnv_trans (.step .refl hsupp) hsupp₁,
+        fun hall => by
+          simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hall
+          exact forallEnv_trans (.step .refl (hnoAx hall.1)) (hnoAx₁ hall.2),
         by simp [hsz₁, hszE']; omega, ?_, ?_⟩
       · intro i hi
         have h1 := hpref₁ i (by omega)
@@ -4330,47 +4310,15 @@ theorem checkDecls_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} 
           have hidx : kE₀.size + (j + 1) = kE'.size + j := by omega
           simpa [hidx] using hds₁ j (by simpa using hi)
 
-/-- Stream soundness for axiom-free `SetSupported` extensions (`checkDeclsSmall`). -/
-theorem checkDeclsSmall_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {ka : KAccel}
-    {fuel : Nat} {ds : List KDecl}
-    (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀)
-    (h : checkDeclsSmall fuel kE₀ ds ka = some kE₁) :
-    ∃ (ζ₁ : Sigs) (E₁ : Env ζ₁) (pre : E₀.as ⟶ E₁.as),
-      Env.Prefix.ForallEnv (fun E entry => ¬ IsAxiom entry ∧ entry.SetSupported E) pre ∧
-      EnvWF E₁ ∧ KEnv.Denotes kE₁ E₁ := by
-  induction ds generalizing ζ₀ E₀ kE₀ with
-  | nil =>
-    simp only [checkDeclsSmall, Option.some.injEq] at h
-    subst h
-    exact ⟨ζ₀, E₀, Env.Prefix.refl, .refl, hE₀, hkE₀⟩
-  | cons d ds ih =>
-    simp only [checkDeclsSmall, Bind.bind] at h
-    cases hd : checkDeclSmall fuel kE₀ d ka with
-    | none => rw [hd] at h; cases h
-    | some kE' =>
-      rw [hd, Option.bind_some] at h
-      obtain ⟨sig, entry, _, hnoAx, hsupp, hwf', hden'⟩ := checkDeclSmall_sound hE₀ hkE₀ hka hd
-      obtain ⟨ζ₁, E₁, pre, hforall, hwf₁, hden₁⟩ := ih hwf' hden' (hka.map (.step .refl)) h
-      have hcomp : ∀ {ζ₁ ζ₂ ζ₃ : Sigs} {E₁ : Env ζ₁} {E₂ : Env ζ₂} {E₃ : Env ζ₃}
-          {p₁ : Env.Prefix E₁ E₂} {p₂ : Env.Prefix E₂ E₃},
-          Env.Prefix.ForallEnv (fun E entry => ¬ IsAxiom entry ∧ entry.SetSupported E) p₁ →
-          Env.Prefix.ForallEnv (fun E entry => ¬ IsAxiom entry ∧ entry.SetSupported E) p₂ →
-          Env.Prefix.ForallEnv (fun E entry => ¬ IsAxiom entry ∧ entry.SetSupported E) (p₁.trans p₂) := by
-        intro _ _ _ _ _ _ p₁ p₂ hp₁ hp₂
-        induction hp₂ with
-        | refl => exact hp₁
-        | step _ hent ihp => exact .step (ihp hp₁) hent
-      exact ⟨ζ₁, E₁, (Env.Prefix.step .refl).trans pre,
-        hcomp (.step .refl ⟨hnoAx, hsupp⟩) hforall, hwf₁, hden₁⟩
-
 /-- End-to-end soundness from the empty environment: every stream `ds` accepted by `checkDecls`
-from `#[]` denotes a well-formed, admissible environment `EnvWF E` / `KEnvAdmissible kE₁ E`
-whose entries match `ds` position by position and whose `.axiom` entries are in exact
-correspondence with the `.axiom` declarations in `ds`. -/
+from `#[]` denotes a well-formed, set-supported environment `EnvWF E` whose entries match `ds`
+position by position and whose `.axiom` entries are in exact correspondence with the `.axiom`
+declarations in `ds`. -/
 theorem checkDecls_empty_sound {kE₁ : KEnv} {fuel : Nat} {ds : List KDecl}
     (h : checkDecls fuel #[] ds = some kE₁) :
-    ∃ (ζ : Sigs) (E : Env ζ),
-      EnvWF E ∧ KEnv.Denotes kE₁ E ∧ KEnvAdmissible kE₁ E ∧
+    ∃ (ζ : Sigs) (E : Env ζ) (pre : Env.nil.as ⟶ E.as),
+      EnvWF E ∧ KEnv.Denotes kE₁ E ∧
+      Env.Prefix.ForallEnv (fun E entry => entry.SetSupported E) pre ∧
       ∃ hsz : kE₁.size = ds.length,
         (∀ (i : Nat) (hi : i < ds.length), ds[i].MatchesEntry (kE₁[i]'(hsz.symm ▸ hi))) ∧
         (∀ (pos : Nat) (hp : pos < ds.length) nlevels ty, ds[pos] = .«axiom» nlevels ty →
@@ -4383,12 +4331,12 @@ theorem checkDecls_empty_sound {kE₁ : KEnv} {fuel : Nat} {ds : List KDecl}
             ds[pos] = .«axiom» nlevels ty ∧
             KExpr.Denotes E nlevels 0 ty (E.get η).constType) := by
   have hkNil : KEnv.Denotes #[] Env.nil := ⟨rfl, fun _ h => absurd h (Nat.not_lt_zero _)⟩
-  obtain ⟨ζ, E, _, hwf, hden, hadm, hsz, _, hmatch⟩ :=
-    checkDecls_sound .nil hkNil (KAccel.Valid.empty Env.nil) .nil h
+  obtain ⟨ζ, E, pre, hwf, hden, hsupp, _, hsz, _, hmatch⟩ :=
+    checkDecls_sound .nil hkNil (KAccel.Valid.empty Env.nil) h
   have hsz' : kE₁.size = ds.length := by simpa using hsz
   have hmatch' : ∀ (i : Nat) (hi : i < ds.length), ds[i].MatchesEntry (kE₁[i]'(hsz'.symm ▸ hi)) :=
     fun i hi => by simpa using hmatch i hi
-  refine ⟨ζ, E, hwf, hden, hadm, hsz', hmatch', ?_, ?_⟩
+  refine ⟨ζ, E, pre, hwf, hden, hsupp, hsz', hmatch', ?_, ?_⟩
   · intro pos hp nlevels ty hds
     have hm := hmatch' pos hp
     rw [hds] at hm
@@ -4432,28 +4380,46 @@ theorem checkDecls_empty_sound {kE₁ : KEnv} {fuel : Nat} {ds : List KDecl}
       rw [hget] at hent; cases hent with | quot hlu' _ =>
       have hpair := Option.some.inj (hlu'.symm.trans hlu); cases hpair
 
-/-- End-to-end consistency from the empty environment: every axiom-free `SetSupported`
-declaration stream accepted by `checkDeclsSmall` from `#[]` denotes a well-formed,
-consistent environment `E.Con` (there is no closed proof of `False`). -/
-theorem checkDeclsSmall_consistent {kE₁ : KEnv} {fuel : Nat} {ds : List KDecl}
-    (h : checkDeclsSmall fuel #[] ds = some kE₁) :
+/-- End-to-end consistency from the empty environment for the positional checker `checkDecls`:
+every axiom-free positional declaration stream `ds : List KDecl` (including both ordinary small
+inductive blocks and nested inductive blocks admitted by the rewritten `NoRec` nested consistency
+check) accepted by `checkDecls fuel #[] ds = some kE₁` denotes a well-formed, consistent
+environment `E.Con` (there is no closed proof of `False`).
+
+Scope: starts directly from `Env.Model.nil` (not `ClassicalEnv`), threads axiom-freedom from
+`ds.all (fun d => !d.isAxiom) = true`, and covers positional `KDecl` streams only (nothing is
+claimed here for raw source declarations, `Prop`/level-0 nested blocks, or the retired `kExprWhnf`
+Boolean check). -/
+theorem checkDecls_consistent {kE₁ : KEnv} {fuel : Nat} {ds : List KDecl}
+    (hnoAx : ds.all (fun d => !d.isAxiom) = true)
+    (h : checkDecls fuel #[] ds = some kE₁) :
     ∃ (ζ : Sigs) (E : Env ζ), EnvWF E ∧ KEnv.Denotes kE₁ E ∧ E.Con := by
   have hkNil : KEnv.Denotes #[] Env.nil := ⟨rfl, fun _ h => absurd h (Nat.not_lt_zero _)⟩
-  obtain ⟨ζ, E, pre, hforall, hwf, hden⟩ := checkDeclsSmall_sound .nil hkNil (KAccel.Valid.empty Env.nil) h
+  obtain ⟨ζ, E, pre, hwf, hden, hsupp, hnoAxPre, _⟩ :=
+    checkDecls_sound .nil hkNil (KAccel.Valid.empty Env.nil) h
+  have hforall := forallEnv_and (hnoAxPre hnoAx) hsupp
   have m := Env.Model.nil.{0}.extend pre hforall hwf
   exact ⟨ζ, E, hwf, hden, con_wf ![] m.semDecls m.semDeclRules hwf⟩
 
 /-- End-to-end consistency extending Lean's classical environment (`ClassicalEnv.E` with
-`Quot.sound`, `propext`, `Classical.choice`): every axiom-free `SetSupported` declaration
-stream accepted by `checkDeclsSmall` from `kE₀` denoting `ClassicalEnv.E` denotes a
-well-formed, consistent environment `E.Con`. -/
-theorem checkDeclsSmall_classical_consistent {kE₀ kE₁ : KEnv} {fuel : Nat} {ds : List KDecl}
+`Quot.sound`, `propext`, `Classical.choice`) for the positional checker `checkDecls`:
+every axiom-free positional declaration stream `ds : List KDecl` (including both ordinary small
+inductive blocks and nested inductive blocks admitted by the rewritten `NoRec` nested consistency
+check) accepted by `checkDecls fuel kE₀ ds = some kE₁` from `kE₀` denoting `ClassicalEnv.E`
+denotes a well-formed, consistent environment `E.Con`.
+
+Scope: extends `Env.Model.classical` via `Metalean.consistency`, threads axiom-freedom from
+`ds.all (fun d => !d.isAxiom) = true`, and covers positional `KDecl` streams only (nothing is
+claimed here for raw source declarations, `Prop`/level-0 nested blocks, or the retired `kExprWhnf`
+Boolean check). -/
+theorem checkDecls_classical_consistent {kE₀ kE₁ : KEnv} {fuel : Nat} {ds : List KDecl}
     (hkE₀ : KEnv.Denotes kE₀ ClassicalEnv.E)
-    (h : checkDeclsSmall fuel kE₀ ds = some kE₁) :
+    (hnoAx : ds.all (fun d => !d.isAxiom) = true)
+    (h : checkDecls fuel kE₀ ds = some kE₁) :
     ∃ (ζ : Sigs) (E : Env ζ), EnvWF E ∧ KEnv.Denotes kE₁ E ∧ E.Con := by
-  obtain ⟨ζ, E, pre, hforall, hwf, hden⟩ :=
-    checkDeclsSmall_sound ClassicalEnv.wf₇ hkE₀ (KAccel.Valid.empty ClassicalEnv.E) h
-  have m := Env.Model.classical.{0}.extend pre hforall hwf
-  exact ⟨ζ, E, hwf, hden, con_wf ![] m.semDecls m.semDeclRules hwf⟩
+  obtain ⟨ζ, E, pre, hwf, hden, hsupp, hnoAxPre, _⟩ :=
+    checkDecls_sound ClassicalEnv.wf₇ hkE₀ (KAccel.Valid.empty ClassicalEnv.E) h
+  have hforall := forallEnv_and (hnoAxPre hnoAx) hsupp
+  exact ⟨ζ, E, hwf, hden, consistency pre hforall hwf⟩
 
 end Metalean.Checker.Value

@@ -18,8 +18,8 @@ streaming runner `checkRawStreamRun` used directly by `checkRawStream` on raw `E
 (lean4export NDJSON) streams:
 
 1. `RawState.initial` / `punitEnv`: the internal `PUnit` seed environment at position `0`
-   is well-formed (`EnvWF punitEnv`), denoted by `(RawState.initial fuel).kE`, admissible
-   (`KEnvAdmissible`), validates `(RawState.initial fuel).ka`, and satisfies `TableOK` and
+   is well-formed (`EnvWF punitEnv`), denoted by `(RawState.initial fuel).kE`, set-supported
+   (`Entry.SetSupported`), validates `(RawState.initial fuel).ka`, and satisfies `TableOK` and
    `AccelTableOK`.
 2. `TableOK` & `AccelTableOK`: every binding in `st.table` resolves to an entry of `st.kE`
    of the matching kind, universe arity, sort/constructor index, and bijective field
@@ -124,9 +124,10 @@ theorem punitEnv_kEnv_denotes (fuel : Nat) :
     exact .inductive (η := Head.here) (by simp [Sigs.lookup, punitSigs, Sigs.length])
       (punitEnv_get_here_block.symm ▸ kPUnitBlock_denotes)
 
-theorem punitEnv_admissible (fuel : Nat) :
-    KEnvAdmissible (RawState.initial fuel).kE punitEnv :=
-  .snoc_small .nil punit_setSmall
+theorem punitEnv_setSupported :
+    Env.Prefix.ForallEnv (fun E e => e.SetSupported E)
+      (Env.Prefix.step .refl : Env.nil.as ⟶ punitEnv.as) :=
+  .step .refl (Or.inl punit_setSmall)
 
 theorem punitEnv_ka_valid (fuel : Nat) :
     (RawState.initial fuel).ka.Valid punitEnv where
@@ -2591,7 +2592,7 @@ private theorem pushPrimaryFormersF_sound {ζ : Sigs} {E : Env ζ} {ka : KAccel}
       | «ok» kENext =>
         simp only [liftStore, hck] at h
         have hck' := checkDeclRes_ok_iff.mp hck
-        obtain ⟨_, entry, ke, hpush, _, _, hwf1, hden1, _⟩ := checkDecl_sound hE hkE hka hck'
+        obtain ⟨_, entry, ke, hpush, _, _, _, _, hwf1, hden1⟩ := checkDecl_sound hE hkE hka hck'
         have hka1 : ka.Valid (E.snoc entry) := hka.map (.step .refl)
         have hsz1 : kENext.size = p0 + (s + 1) := by rw [hpush, Array.size_push]; omega
         rw [List.map_cons, List.nodup_cons] at hnd
@@ -2764,7 +2765,7 @@ private theorem pushAuxFormersFTemp_sound {ζ₀ ζF : Sigs} {E₀ : Env ζ₀} 
                 | «ok» kENext =>
                   simp only [liftStore, hck] at h
                   have hck' := checkDeclRes_ok_iff.mp hck
-                  obtain ⟨_, entry, ke, hpush, _, _, hwf1, hden1, _⟩ := checkDecl_sound hE hkE hka hck'
+                  obtain ⟨_, entry, ke, hpush, _, _, _, _, hwf1, hden1⟩ := checkDecl_sound hE hkE hka hck'
                   have hka1 : st.ka.Valid (E.snoc entry) := hka.map (.step .refl)
                   obtain ⟨hpfSz, hpfTr⟩ := translateAuxParams_sound htr
                   -- Extract `rlsAux` from `translateExportLevels` and `DroppedArgsTypedInF` from `checkDroppedArgsInF_sound`
@@ -3045,7 +3046,7 @@ private theorem pushSortCtorsInC_sound {ζ : Sigs} {E : Env ζ} {stFPrimary : Ra
         | «ok» kENext =>
           simp only [liftStore, hck] at h
           have hck' := checkDeclRes_ok_iff.mp hck
-          obtain ⟨_, entry, _, _, _, _, hwf1, hden1, _⟩ := checkDecl_sound hE hkE hka hck'
+          obtain ⟨_, entry, _, _, _, _, _, _, hwf1, hden1⟩ := checkDecl_sound hE hkE hka hck'
           have hka1 : stFPrimary.ka.Valid (E.snoc entry) := hka.map (.step .refl)
           rw [List.nodup_cons] at hnd
           obtain ⟨hnotInRest, hrestNd⟩ := hnd
@@ -5837,13 +5838,13 @@ theorem RawDeclCertified.mono {ζ₀ ζ' : Sigs} {st st' : RawState} {d : Export
 /-- Single-declaration soundness for raw `Export.Decl` admission via `stepRawDecl`. -/
 theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Export.Decl}
     (hE : EnvWF E) (hkE : KEnv.Denotes st.kE E)
-    (hadm : KEnvAdmissible st.kE E) (hka : st.ka.Valid E)
+    (hka : st.ka.Valid E)
     (htok : TableOK st.table st.kE) (hacc : AccelTableOK st.table st.ka)
     (h : stepRawDecl st d = .ok st') :
     ∃ (ζ' : Sigs) (E' : Env ζ') (pre : E.as ⟶ E'.as),
       EnvWF E' ∧
       KEnv.Denotes st'.kE E' ∧
-      KEnvAdmissible st'.kE E' ∧
+      Env.Prefix.ForallEnv (fun E e => e.SetSupported E) pre ∧
       st'.ka.Valid E' ∧
       TableOK st'.table st'.kE ∧
       AccelTableOK st'.table st'.ka ∧
@@ -5907,7 +5908,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                   have htok' : TableOK (st.table.insert c.name (.const st.kE.size c.levelParams.length)) kE' :=
                     hpush ▸ htok.push.insert (hconstValid rfl) hnoN
                   exact ⟨_, E.snoc (.axiom t'), .step .refl, hwf', hden',
-                    hpush ▸ .snoc_small hadm trivial, hka.map (.step .refl), htok',
+                    .step .refl trivial, hka.map (.step .refl), htok',
                     hacc.mono (hinsMono hfresh),
                     ⟨⟨htok.noNested, rfl, hnoN, hnoQ, checkLevelParamsUnique_sound hlp, hfresh⟩,
                       checkReservedDecl_sound (numNested := 0) hres trivial,
@@ -5974,7 +5975,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                       rw [hkEq, htEq]; exact htokMid
                     exact ⟨_, E.snoc (.def t' v'), .step .refl, hwf',
                       hkEq.symm ▸ hden',
-                      hpush' ▸ .snoc_small hadm trivial,
+                      .step .refl trivial,
                       hka', htok', hacc',
                       ⟨⟨htok.noNested, rfl, hnoN, hnoQ, checkLevelParamsUnique_sound hlp, hfresh⟩,
                         checkReservedDecl_sound (numNested := 0) hres trivial,
@@ -6020,7 +6021,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                   have htok' : TableOK (st.table.insert c.name (.const st.kE.size c.levelParams.length)) kE' :=
                     hpush ▸ htok.push.insert (hconstValid rfl) hnoN
                   exact ⟨_, E.snoc (.opaque t'), .step .refl, hwf', hden',
-                    hpush ▸ .snoc_small hadm trivial, hka.map (.step .refl), htok',
+                    .step .refl trivial, hka.map (.step .refl), htok',
                     hacc.mono (hinsMono hfresh),
                     ⟨⟨htok.noNested, hnoN, hnoQ, checkLevelParamsUnique_sound hlp, hfresh⟩,
                       checkReservedDecl_sound (numNested := 0) hres trivial,
@@ -6069,7 +6070,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                     have htok' : TableOK (st.table.insert c.name (.const st.kE.size c.levelParams.length)) kE' :=
                       hpush ▸ htok.push.insert (hconstValid rfl) hnoN
                     exact ⟨_, E.snoc (.opaque t'), .step .refl, hwf', hden',
-                      hpush ▸ .snoc_small hadm trivial, hka.map (.step .refl), htok',
+                      .step .refl trivial, hka.map (.step .refl), htok',
                       hacc.mono (hinsMono hfresh),
                       ⟨⟨htok.noNested, rfl, hnoN, hnoQ, checkLevelParamsUnique_sound hlp, hfresh⟩,
                         checkReservedDecl_sound (numNested := 0) hres trivial,
@@ -6164,7 +6165,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                             hIdxSzEq, hIdx0Eq, hFtEq, hCt0Eq, hCtSzEq, hLuEq, hLuRefl,
                             hEqProj, hReflProj, hpush, rfl⟩
                         exact ⟨_, E.snoc (.quot ηeq), .step .refl, hwf', hden',
-                          hpush ▸ .snoc_small hadm trivial, hka', htok',
+                          .step .refl trivial, hka', htok',
                           hacc.mono (hinsMono hfresh),
                           ⟨⟨htok.noNested, hnmEq', hlpNodup, hfresh⟩,
                             hAdmit12,
@@ -6216,7 +6217,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                         ⟨hnmEq', hlpNodup, hnlEq, hfresh,
                           ⟨expTy, hexp, by rw [htyEq']; exact expectedQuotType_eqProjExpr_refl hexp⟩,
                           pos, hget, rfl, rfl⟩
-                      exact ⟨_, E, .refl, hE, hkE, hadm, hka,
+                      exact ⟨_, E, .refl, hE, hkE, .refl, hka,
                         htok.insert (by simpa [KBinding.Valid] using hqVal) hnoNestedQ,
                         hacc.mono (hinsMono hfresh),
                         ⟨⟨htok.noNested, hnmEq', hlpNodup, hfresh⟩,
@@ -6282,7 +6283,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                               ⟨hnmEq', hlpNodup, hnlEq, hfresh,
                                 ⟨expTy, hexp, by rw [htyEq']; exact expectedQuotType_eqProjExpr_refl hexp⟩,
                                 pos, hget, hgetMk, rfl, rfl⟩
-                            exact ⟨_, E, .refl, hE, hkE, hadm, hka,
+                            exact ⟨_, E, .refl, hE, hkE, .refl, hka,
                               htok.insert (by simpa [KBinding.Valid] using hqVal) hnoNestedQ,
                               hacc.mono (hinsMono hfresh),
                               ⟨⟨htok.noNested, hnmEq', hlpNodup, hfresh⟩,
@@ -6350,7 +6351,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                               ⟨hnmEq', hlpNodup, hnlEq, hfresh,
                                 ⟨expTy, hexp, by rw [htyEq']; exact expectedQuotType_eqProjExpr_refl hexp⟩,
                                 pos, hget, hgetMk, rfl, rfl⟩
-                            exact ⟨_, E, .refl, hE, hkE, hadm, hka,
+                            exact ⟨_, E, .refl, hE, hkE, .refl, hka,
                               htok.insert (by simpa [KBinding.Valid] using hqVal) hnoNestedQ,
                               hacc.mono (hinsMono hfresh),
                               ⟨⟨htok.noNested, hnmEq', hlpNodup, hfresh⟩,
@@ -6519,7 +6520,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                                               | «ok» _ =>
                                               rw [hmatchGen] at h; dsimp only at h
                                               injection h with hst'; subst hst'
-                                              obtain ⟨sig, entry, ke, hpush, hmatch, _, hwf', hden', hadm'⟩ :=
+                                              obtain ⟨sig, entry, ke, hpush, hmatch, _, hsupp, _, hwf', hden'⟩ :=
                                                 checkDecl_sound hE hkE hka hck
                                               have hnoAx : ¬ IsAxiom entry := by
                                                 cases entry with
@@ -7035,7 +7036,7 @@ theorem stepRawDecl_sound {ζ : Sigs} {E : Env ζ} {st st' : RawState} {d : Expo
                                                   updateIndAccelMetaList_indSources_ctorNames stMid st.kE.size 0 types
                                                 refine ⟨_, E.snoc entry, .step .refl, hwf',
                                                   hdenAcc,
-                                                  hkEq.symm ▸ hadm' hadm,
+                                                  .step .refl hsupp,
                                                   hka', htok', hacc',
                                                   ⟨kI, metaOrders, boundRecs,
                                                     hAdmit1, hAdmit2, hAdmit3, hAdmit4, hAdmit5, hAdmit6, hAdmit7,
@@ -7115,19 +7116,19 @@ private theorem forallEnv_trans {p : ∀ {ζ sig}, Env ζ → Entry ζ sig → P
   | step _ hx ih => exact .step (ih h₁) hx
 
 /-- Stream soundness from any valid `RawState`: extends `E₀` to a well-formed,
-`KEnvAdmissible` logical environment `E₁`, preserves `KAccel.Valid`, `TableOK`, and
+set-supported logical environment `E₁`, preserves `KAccel.Valid`, `TableOK`, and
 `AccelTableOK`, produces the linked `RawStreamCertified` trace, and characterizes exact
 axiom provenance. -/
 theorem checkRawDeclsFrom_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {st₀ st₁ : RawState}
     {ds : List Export.Decl}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes st₀.kE E₀)
-    (hadm₀ : KEnvAdmissible st₀.kE E₀) (hka₀ : st₀.ka.Valid E₀)
+    (hka₀ : st₀.ka.Valid E₀)
     (htok₀ : TableOK st₀.table st₀.kE) (hacc₀ : AccelTableOK st₀.table st₀.ka)
     (h : checkRawDeclsFrom st₀ ds = .ok st₁) :
     ∃ (ζ₁ : Sigs) (E₁ : Env ζ₁) (pre : E₀.as ⟶ E₁.as),
       EnvWF E₁ ∧
       KEnv.Denotes st₁.kE E₁ ∧
-      KEnvAdmissible st₁.kE E₁ ∧
+      Env.Prefix.ForallEnv (fun E e => e.SetSupported E) pre ∧
       st₁.ka.Valid E₁ ∧
       TableOK st₁.table st₁.kE ∧
       AccelTableOK st₁.table st₁.ka ∧
@@ -7153,7 +7154,7 @@ theorem checkRawDeclsFrom_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {st₀ st₁ :
   | nil =>
     simp only [checkRawDeclsFrom, Pure.pure, Except.pure, Except.ok.injEq] at h
     subst h
-    refine ⟨ζ₀, E₀, .refl, hE₀, hkE₀, hadm₀, hka₀, htok₀, hacc₀, fun _ => .refl,
+    refine ⟨ζ₀, E₀, .refl, hE₀, hkE₀, .refl, hka₀, htok₀, hacc₀, fun _ => .refl,
       (fun _ _ hm => by cases hm), ?_, RawStreamCertified.nil hE₀ hkE₀ htok₀ hacc₀⟩
     intro pos nlevels η hge hlu
     have hlt := sigs_lookup_lt hlu
@@ -7165,12 +7166,12 @@ theorem checkRawDeclsFrom_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {st₀ st₁ :
     | error _ => rw [hd] at h; cases h
     | «ok» stMid =>
       rw [hd] at h; dsimp only at h
-      obtain ⟨ζMid, EMid, pre₁, hEMid, hkMid, hadmMid, hkaMid, htokMid, haccMid, hcert, hnoAx₁⟩ :=
-        stepRawDecl_sound hE₀ hkE₀ hadm₀ hka₀ htok₀ hacc₀ hd
-      obtain ⟨ζ₁, E₁, pre₂, hE₁, hk₁, hadm₁, hka₁, htok₁, hacc₁, hnoAx₂, hAxFwd, hAxBwd, hrest⟩ :=
-        ih hEMid hkMid hadmMid hkaMid htokMid haccMid h
+      obtain ⟨ζMid, EMid, pre₁, hEMid, hkMid, hsupp₁, hkaMid, htokMid, haccMid, hcert, hnoAx₁⟩ :=
+        stepRawDecl_sound hE₀ hkE₀ hka₀ htok₀ hacc₀ hd
+      obtain ⟨ζ₁, E₁, pre₂, hE₁, hk₁, hsupp₂, hka₁, htok₁, hacc₁, hnoAx₂, hAxFwd, hAxBwd, hrest⟩ :=
+        ih hEMid hkMid hkaMid htokMid haccMid h
       have ⟨hkMono, htMono⟩ := hrest.mono
-      refine ⟨ζ₁, E₁, pre₁.trans pre₂, hE₁, hk₁, hadm₁, hka₁, htok₁, hacc₁, ?_, ?_, ?_,
+      refine ⟨ζ₁, E₁, pre₁.trans pre₂, hE₁, hk₁, forallEnv_trans hsupp₁ hsupp₂, hka₁, htok₁, hacc₁, ?_, ?_, ?_,
         .cons hd pre₁ pre₂ hEMid hkMid htokMid haccMid hcert hrest⟩
       · intro hall
         simp only [List.all_cons, Bool.and_eq_true, Bool.not_eq_true'] at hall
@@ -7278,7 +7279,7 @@ theorem checkRawDeclsFrom_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {st₀ st₁ :
 
 /-- Headline raw-stream soundness from the initial internal-`PUnit` state: every raw
 `Export.Decl` stream accepted by `checkRawDecls fuel ds = .ok st` produces a well-formed,
-`KEnvAdmissible` logical environment `E` extending `punitEnv`, with valid acceleration table
+set-supported logical environment `E` extending `punitEnv`, with valid acceleration table
 `st.ka.Valid E`, `TableOK st.table st.kE`, `AccelTableOK st.table st.ka`, exact bidirectional
 axiom correspondence between `ds` and `E`, and a linked step-by-step `RawStreamCertified` trace. -/
 theorem checkRawDecls_sound {fuel : Nat} {ds : List Export.Decl} {st : RawState}
@@ -7286,7 +7287,7 @@ theorem checkRawDecls_sound {fuel : Nat} {ds : List Export.Decl} {st : RawState}
     ∃ (ζ : Sigs) (E : Env ζ) (pre : punitEnv.as ⟶ E.as),
       EnvWF E ∧
       KEnv.Denotes st.kE E ∧
-      KEnvAdmissible st.kE E ∧
+      Env.Prefix.ForallEnv (fun E e => e.SetSupported E) pre ∧
       st.ka.Valid E ∧
       TableOK st.table st.kE ∧
       AccelTableOK st.table st.ka ∧
@@ -7307,11 +7308,11 @@ theorem checkRawDecls_sound {fuel : Nat} {ds : List Export.Decl} {st : RawState}
           st.kE[pos]? = some (.axiom nlevels kty) ∧
           KExpr.Denotes E nlevels 0 kty (E.get η).constType) ∧
       RawStreamCertified (RawState.initial fuel) st ds punitEnv E := by
-  obtain ⟨ζ, E, pre, hE, hkE, hadm, hka, htok, hacc, hnoAx, hFwd, hBwd, hcert⟩ :=
+  obtain ⟨ζ, E, pre, hE, hkE, hsupp, hka, htok, hacc, hnoAx, hFwd, hBwd, hcert⟩ :=
     checkRawDeclsFrom_sound punitEnv_wf (punitEnv_kEnv_denotes fuel)
-      (punitEnv_admissible fuel) (punitEnv_ka_valid fuel) (punitEnv_tableOK fuel)
+      (punitEnv_ka_valid fuel) (punitEnv_tableOK fuel)
       (punitEnv_accelTableOK fuel) h
-  refine ⟨ζ, E, pre, hE, hkE, hadm, hka, htok, hacc, hnoAx, hFwd, ?_, hcert⟩
+  refine ⟨ζ, E, pre, hE, hkE, hsupp, hka, htok, hacc, hnoAx, hFwd, ?_, hcert⟩
   intro pos nlevels η hlu
   have hpos1 : (RawState.initial fuel).kE.size ≤ pos := by
     by_contra hlt
@@ -7372,7 +7373,7 @@ theorem checkRawStreamRun_sound {fuel : Nat} {ds : List Export.Declaration} {st 
     ∃ (ζ : Sigs) (E : Env ζ) (pre : punitEnv.as ⟶ E.as),
       EnvWF E ∧
       KEnv.Denotes st.kE E ∧
-      KEnvAdmissible st.kE E ∧
+      Env.Prefix.ForallEnv (fun E e => e.SetSupported E) pre ∧
       st.ka.Valid E ∧
       TableOK st.table st.kE ∧
       AccelTableOK st.table st.ka ∧

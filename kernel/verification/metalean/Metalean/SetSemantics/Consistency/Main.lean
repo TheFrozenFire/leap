@@ -25,10 +25,10 @@ noncomputable def Env.Model.classical : Model.{u} ClassicalEnv.E :=
   let pre : Env.nil.as ⟶ env₄.as := Prefix.refl.step.step.step.step
   have hfree : Env.Prefix.ForallEnv (fun E entry => ¬ IsAxiom entry ∧ entry.SetSupported E) pre :=
     .step (.step (.step (.step .refl
-      ⟨nofun, rfl, fun _ _ f => Fin.elim0 f, fun _ _ f => Fin.elim0 f⟩)
+      ⟨nofun, Or.inl ⟨rfl, fun _ _ f => Fin.elim0 f, fun _ _ f => Fin.elim0 f⟩⟩)
       ⟨nofun, trivial⟩)
-      ⟨nofun, rfl, fun _ _ _ => Inductive.levelOK_of_zero _ rfl, fun _ _ f => Fin.elim0 f⟩)
-      ⟨nofun, rfl, fun _ _ _ => Inductive.levelOK_of_zero _ rfl, fun _ _ f => Fin.elim0 f⟩
+      ⟨nofun, Or.inl ⟨rfl, fun _ _ _ => Inductive.levelOK_of_zero _ rfl, fun _ _ f => Fin.elim0 f⟩⟩)
+      ⟨nofun, Or.inl ⟨rfl, fun _ _ _ => Inductive.levelOK_of_zero _ rfl, fun _ _ f => Fin.elim0 f⟩⟩
   let m := Model.nil
   let m₄ := m.extend pre hfree wf₄
   let m₅ := m₄.addAxiom
@@ -39,7 +39,7 @@ noncomputable def Env.Model.classical : Model.{u} ClassicalEnv.E :=
     (classicalChoice_valid m₆ (by simp! [Env.get, Entry.block]))
   m₇
 
-def Con : Prop :=
+@[expose] def Con : Prop :=
   ∀ ⦃ζ : Sigs⦄ ⦃E : Env ζ⦄ (pre : ClassicalEnv.E.as ⟶ E.as),
     Env.Prefix.ForallEnv (fun E entry => ¬ IsAxiom entry ∧ entry.SetSupported E) pre →
     EnvWF E → E.Con

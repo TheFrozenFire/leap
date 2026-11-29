@@ -904,15 +904,17 @@ def checkPosOrdFields (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosSt
     if h : f < ords.size then
       let args := st.params.map (·.lift 0 f) ++ Array.ofFn (fun q : Fin f => KExpr.bvar (f - 1 - q.val))
       let ty := ords[f].type.instSubst st.levels args 0
-      match noRecWhnfType kE kI kI.nlevels fuel ordCtx ty with
-      | none => none
-      | some (ty', _) =>
-        if (kExprNoOcc kE.size ty && kExprAvoidsFields childFields f 0 ty) ||
-            (kExprNoOcc kE.size ty' && kExprAvoidsFields childFields f 0 ty') then
-          go (f + 1) (ordCtx.push ty) childFields
-        else if checkPosFieldType fuel kE kI S f childFields 0 ordCtx List.nil ty then
-          go (f + 1) (ordCtx.push ty) (f :: childFields)
-        else none
+      if kExprNoOcc kE.size ty && kExprAvoidsFields childFields f 0 ty then
+        go (f + 1) (ordCtx.push ty) childFields
+      else
+        match noRecWhnfType kE kI kI.nlevels fuel ordCtx ty with
+        | none => none
+        | some (ty', _) =>
+          if kExprNoOcc kE.size ty' && kExprAvoidsFields childFields f 0 ty' then
+            go (f + 1) (ordCtx.push ty) childFields
+          else if checkPosFieldType fuel kE kI S f childFields 0 ordCtx List.nil ty then
+            go (f + 1) (ordCtx.push ty) (f :: childFields)
+          else none
     else some childFields
   termination_by ords.size - f
   go 0 kI.params List.nil
@@ -925,12 +927,15 @@ def checkPosIdxDomains (fuel : Nat) (kE : KEnv) (kI : KInductive)
     if hi : i < idxTele.size then
       let args := st.params.map (·.lift 0 i) ++ Array.ofFn (fun q : Fin i => KExpr.bvar (i - 1 - q.val))
       let idxTy := idxTele[i].instSubst st.levels args 0
-      match noRecWhnfType kE kI kI.nlevels fuel idxCtx idxTy with
-      | none => false
-      | some (dom', _) =>
-        if kExprNoOcc kE.size idxTy || kExprNoOcc kE.size dom' then
-          go (i + 1) (idxCtx.push idxTy)
-        else false
+      if kExprNoOcc kE.size idxTy then
+        go (i + 1) (idxCtx.push idxTy)
+      else
+        match noRecWhnfType kE kI kI.nlevels fuel idxCtx idxTy with
+        | none => false
+        | some (dom', _) =>
+          if kExprNoOcc kE.size dom' then
+            go (i + 1) (idxCtx.push idxTy)
+          else false
     else true
   termination_by idxTele.size - i
   go 0 kI.params
@@ -1051,15 +1056,18 @@ def stepPosState (fuel : Nat) (kE : KEnv) (kI : KInductive) (st : PosState) : Op
               if hf : f < kcA.ordinary.size then
                 let args := st.params.map (·.lift 0 f) ++ Array.ofFn (fun q : Fin f => KExpr.bvar (f - 1 - q.val))
                 let ty := kcA.ordinary[f].type.instSubst st.levels args 0
-                match noRecWhnfType kE kI kI.nlevels fuel ordCtx ty with
-                | none => none
-                | some (ty', _) =>
-                  if kExprNoOcc kE.size ty || kExprNoOcc kE.size ty' then
-                    goOrds (f + 1) (ordCtx.push ty) accO
-                  else
-                    match collectPosFieldStates fuel kE kI f 0 ordCtx ty with
-                    | some nexts => goOrds (f + 1) (ordCtx.push ty) (nexts ++ accO)
-                    | none => none
+                if kExprNoOcc kE.size ty then
+                  goOrds (f + 1) (ordCtx.push ty) accO
+                else
+                  match noRecWhnfType kE kI kI.nlevels fuel ordCtx ty with
+                  | none => none
+                  | some (ty', _) =>
+                    if kExprNoOcc kE.size ty' then
+                      goOrds (f + 1) (ordCtx.push ty) accO
+                    else
+                      match collectPosFieldStates fuel kE kI f 0 ordCtx ty with
+                      | some nexts => goOrds (f + 1) (ordCtx.push ty) (nexts ++ accO)
+                      | none => none
               else some accO
             termination_by kcA.ordinary.size - f
             let rec goRecs (r : Nat) (accR : List PosState) : Option (List PosState) :=
@@ -1217,20 +1225,5 @@ def checkDecls (fuel : Nat) (kE : KEnv) (ds : List KDecl) (ka : KAccel := {}) : 
   | d :: ds => do
     let kE' ← checkDecl fuel kE d ka
     checkDecls fuel kE' ds ka
-
-/-- Check a stream of axiom-free ordinary (`SetSmall`) declarations, guaranteeing `Metalean.consistency`. -/
-def checkDeclSmall (fuel : Nat) (kE : KEnv) (d : KDecl) (ka : KAccel := {}) : Option KEnv :=
-  match d with
-  | .«axiom» _ _ => none
-  | .«inductive» kI =>
-    if checkOrdinaryInductive fuel kE kI ka then some (kE.push (.«inductive» kI)) else none
-  | d => checkDecl fuel kE d ka
-
-def checkDeclsSmall (fuel : Nat) (kE : KEnv) (ds : List KDecl) (ka : KAccel := {}) : Option KEnv :=
-  match ds with
-  | List.nil => some kE
-  | d :: ds => do
-    let kE' ← checkDeclSmall fuel kE d ka
-    checkDeclsSmall fuel kE' ds ka
 
 end Metalean.Checker.Value

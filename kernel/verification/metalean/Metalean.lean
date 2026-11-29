@@ -78,6 +78,7 @@ public import Metalean.Checker.Value.CheckSound
 public import Metalean.Checker.Value.Eval
 public import Metalean.Checker.Value.HeadType
 public import Metalean.Checker.Value.Helpers
+public import Metalean.Checker.Value.NestedSound
 public import Metalean.Checker.Value.NoRec
 public import Metalean.Checker.Value.NoRecSound
 public import Metalean.Checker.Value.PartialHead
@@ -218,6 +219,8 @@ public import Metalean.SetSemantics.Consistency.Environment
 public import Metalean.SetSemantics.Consistency.Extension
 public import Metalean.SetSemantics.Consistency.Inductive
 public import Metalean.SetSemantics.Consistency.Main
+public import Metalean.SetSemantics.Consistency.NestedInductive
+public import Metalean.SetSemantics.Consistency.NestedModel
 public import Metalean.SetSemantics.Denotation
 public import Metalean.SetSemantics.Environment.Inductive.Constructor
 public import Metalean.SetSemantics.Environment.Inductive.Model
@@ -232,12 +235,14 @@ public import Metalean.SetSemantics.Environment.Quotient
 public import Metalean.SetSemantics.Environment.Telescope
 public import Metalean.SetSemantics.Inductive.Constructor
 public import Metalean.SetSemantics.Inductive.Motive
+public import Metalean.SetSemantics.Inductive.Nested
 public import Metalean.SetSemantics.Inductive.Recursion
 public import Metalean.SetSemantics.Inductive.Universe
 public import Metalean.SetSemantics.Quotient
 public import Metalean.SetSemantics.Realization
 public import Metalean.SetSemantics.Soundness
 public import Metalean.SetSemantics.Soundness.Core
+public import Metalean.SetSemantics.Soundness.NoRec
 public import Metalean.SetSemantics.Telescope
 public import Metalean.SetTheory.Cardinal.Inaccessible
 public import Metalean.SetTheory.Cardinal.Nth
