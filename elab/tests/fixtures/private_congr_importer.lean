@@ -9,8 +9,8 @@ and records its argument kinds (`congrKindsExt`), from Lean code and from `simp`
 
 open Lean Meta in
 run_meta do
-  let some thm ← mkCongrSimpForConst? ``Function.Involutive.toPerm [levelOne] | throwError "no congruence theorem"
-  logInfo m!"{thm.argKinds}"
+  let some thm ← mkCongrSimpForConst? ``Function.Involutive.toPerm [Level.one] | throwError "no congruence theorem"
+  logInfo m!"{thm.type}"
 
 theorem privateCongrImporter {α : Type} (f g : α → α) (h : Function.Involutive f) (e : f = g) :
     Function.Involutive.toPerm f h = Function.Involutive.toPerm g (e ▸ h) := by
