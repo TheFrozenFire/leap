@@ -18,7 +18,8 @@ impl Counts {
     }
 }
 
-/// Publication of one extension's state across the declaration-lifetime boundary, by the path that published it.
+/// Publication of one extension's state across the declaration-lifetime boundary, by the path that published it, or
+/// the build of its imported state (path `import`).
 #[derive(Clone, Copy, Default)]
 pub(super) struct Publication { pub calls: u64, pub instructions: u64, pub certified: u64 }
 
