@@ -310,35 +310,44 @@ impl<'a> Zygote<'a> {
     pub(super) fn publish_cached(&mut self) -> bool {
         if self.cache.is_none() { return false; }
         let mut changed = false;
-        for k in self.layout.deps..self.layout.names.len() {
-            if !self.lane.selected[k] || self.uncached[k] || self.lane.is_published(&self.stripe, k) || self.lane.is_claimed(&self.stripe, k) {
-                continue;
+        // In waves: the modules ready now, their cache entries looked up at once (each a source and the files its
+        // elaboration read, hashed), then published, which readies their importers.
+        loop {
+            let mut ready = Vec::new();
+            for k in self.layout.deps..self.layout.names.len() {
+                if !self.lane.selected[k] || self.uncached[k] || self.lane.is_published(&self.stripe, k) || self.lane.is_claimed(&self.stripe, k) {
+                    continue;
+                }
+                let imports = self.lane.imports[k].clone();
+                if imports.iter().all(|&j| self.lane.is_published(&self.stripe, j)) { ready.push(k); }
             }
-            let imports = self.lane.imports[k].clone();
-            if !imports.iter().all(|&j| self.lane.is_published(&self.stripe, j)) { continue; }
-            let c = self.cache.as_ref().expect("the user's cache");
-            let (base, set_hashes, settings) = (c.base, c.set_hashes, c.settings.get(&self.layout.names[k]).map_or("", |raw| raw.get()));
-            let mut artifacts: rustc_hash::FxHashMap<usize, Option<crate::artifact::Hash>> = Default::default();
-            for &j in &imports { artifacts.insert(j, self.published_artifact(j)); }
-            let c = self.cache.as_ref().expect("the user's cache");
-            let entry = super::driver::cache_key(self.layout, &base, set_hashes, k, settings, |j| artifacts[&j])
-                .and_then(|key| c.cache.lookup(&key));
+            if ready.is_empty() { return changed; }
             changed = true;
-            let Some(entry) = entry else {
-                self.uncached[k] = true;
-                continue;
-            };
-            let m = &self.layout.names[k];
-            c.cache.fetch(&entry.artifact, &self.stripe.artifacts());
-            if !entry.messages.is_empty() {
-                let file = self.cx.out.join(format!("{m}.messages"));
-                fs::write(&file, &entry.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+            let imports: Vec<Vec<(usize, Option<crate::artifact::Hash>)>> = ready.iter()
+                .map(|&k| self.lane.imports[k].clone().into_iter().map(|j| (j, self.published_artifact(j))).collect()).collect();
+            let (c, layout) = (self.cache.as_ref().expect("the user's cache"), self.layout);
+            let entries = super::par::map(&ready.iter().zip(&imports).collect::<Vec<_>>(), |&(&k, imports)| {
+                let settings = c.settings.get(&layout.names[k]).map_or("", |raw| raw.get());
+                let artifact = |j| imports.iter().find(|&&(i, _)| i == j).and_then(|&(_, hash)| hash);
+                super::driver::cache_key(layout, &c.base, c.set_hashes, k, settings, artifact).and_then(|key| c.cache.lookup(&key))
+            });
+            for (k, entry) in ready.into_iter().zip(entries) {
+                let Some(entry) = entry else {
+                    self.uncached[k] = true;
+                    continue;
+                };
+                let m = &self.layout.names[k];
+                let c = self.cache.as_ref().expect("the user's cache");
+                c.cache.fetch(&entry.artifact, &self.stripe.artifacts());
+                if !entry.messages.is_empty() {
+                    let file = self.cx.out.join(format!("{m}.messages"));
+                    fs::write(&file, &entry.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+                }
+                // A plan's build, the one the user's cache serves, stands nothing in.
+                self.stripe.publish(k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
+                    "cached": true, "onStandIns": false}));
             }
-            // A plan's build, the one the user's cache serves, stands nothing in.
-            self.stripe.publish(k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
-                "cached": true, "onStandIns": false}));
         }
-        changed
     }
 
     /// Install the modules published since, in build order, that a module still unpublished imports, directly or not.

@@ -1,0 +1,182 @@
+#!/usr/bin/env python3
+"""nightly-bisect.py OUT: the commits behind the nightly's new failures. OUT is a nightly.sh output; its failures
+(verdict.json) that the previous full nightly's (the newest earlier one whose Lean tests ran) did not have are the
+items: a module of a cold-build shard (mathlib-NAME: it failed, built incompatible with stock, or its messages differ
+from stock's) or a Lean test. Items of one shard with the same first line (select.py's signature) share one
+representative, at most REPS per shard. Each probe (shard-probe.sh, on a gate VM, in a checkout of the probed commit
+with main's shard-probe.sh beside) builds a shard's representatives with their closures in the shard's workspace, or
+runs its tests, and judges them as verdict.py does. Both endpoints first: a representative that passes at OUT's
+revision is not reproduced, one that fails at the previous nightly's revision too fails through the data. The others
+are bisected on main's first-parent line between the two revisions, SPLIT probes per round at once, until one commit
+is left: the first one the item fails at (a landing's merge, named by its branch). No round starts after HOURS.
+Writes OUT/culprits.txt (each culprit with its branch and items, then the items not bisected and why) and
+OUT/culprits.json; the infra agent routes the culprits to their owners. Probe outputs go to OUT/bisect/."""
+import json, os, re, subprocess, sys, tempfile, time
+from concurrent.futures import ThreadPoolExecutor
+from pathlib import Path
+
+HERE = Path(__file__).resolve().parent
+REPO = HERE.parent.parent
+sys.path.insert(0, str(REPO / 'bench/lean-tests'))
+SPLIT, REPS, HOURS = 3, 4, 3
+# Each cold-build shard's workspace (nightly.sh's).
+WORKSPACES = {'mathlib-compstark': 'projects/CompStark', 'mathlib-comppoly': 'projects/CompPoly',
+              'mathlib-aeneas': 'aeneas-lib/backends/lean', 'mathlib-clean': 'projects/Clean'}
+
+
+def git(*args):
+    return subprocess.run(['git', '-C', str(REPO), *args], check=True, capture_output=True, text=True).stdout.strip()
+
+
+def rows(path):
+    return [json.loads(l) for l in path.read_text().splitlines() if l.strip()] if path.is_file() else []
+
+
+def failures(out):
+    return {(f['part'], f['item']): f['first'] for f in json.loads((out / 'verdict.json').read_text())['failures']
+            if f['item'] and (f['part'] in WORKSPACES or f['part'] == 'tests')}
+
+
+def full(d):
+    return (d / 'verdict.json').is_file() and any((d / 'tests').glob('ours-*.jsonl')) and \
+        any(p.stat().st_size for p in (d / 'tests').glob('ours-*.jsonl'))
+
+
+def signature(text):
+    text = re.sub(r'`[^`]*`', '`_`', text.splitlines()[0] if text else '')
+    return re.sub(r'[0-9]+', 'N', re.sub(r'\b[\w.]*\.[\w.]+\b', 'X', text))[:80]
+
+
+def judge(part, item, d):
+    """Whether item fails in probe directory d: True, False, or None (no result: the probe did not get to it)."""
+    if part == 'tests':
+        import run
+        deviations = dict(l.split('\t', 1) for l in (REPO / 'bench/lean-tests/deviations.tsv').read_text().splitlines())
+        for r in (r for f in sorted((d / 'tests').glob('ours-*.jsonl')) for r in rows(f)):
+            if run.test_rel(r['dir'], r['name']) == item:
+                return not r['pass'] and item not in deviations
+        return None
+    built = {r['module']: r for r in rows(d / 'build/status.jsonl')}
+    if item not in built:
+        return None
+    if built[item].get('status') != 'built':
+        return True
+    compared = {r['module']: r for r in rows(d / 'comparison/status.jsonl')}
+    messages = {r['module']: r for r in rows(d / 'comparison/messages.jsonl')}
+    if item not in compared or item not in messages:
+        return None
+    return compared[item].get('compatible') is not True or messages[item].get('messagesCompatible') is not True
+
+
+def probe(out, commit, part, items):
+    """{item: fails} at commit for part's items (one remote-run on a gate VM)."""
+    d = out / 'bisect' / commit[:12] / part
+    if not d.exists():
+        tree = tempfile.mkdtemp(prefix='nightly-probe.')
+        git('worktree', 'add', '-q', '--detach', tree, commit)
+        try:
+            (Path(tree) / 'bench/gate').mkdir(exist_ok=True)
+            (Path(tree) / 'bench/gate/shard-probe.sh').write_text((HERE / 'shard-probe.sh').read_text())
+            (Path(tree) / 'bench/gate/shard-probe.sh').chmod(0o755)
+            args = ([str(d), 'mathlib', WORKSPACES[part]] if part in WORKSPACES else [str(d), 'tests']) + sorted(items)
+            d.parent.mkdir(parents=True, exist_ok=True)
+            with open(f'{d}.log', 'w') as log:
+                subprocess.run(['bench/remote/remote-run', 'bench/gate/shard-probe.sh', *args], cwd=tree, stdout=log,
+                               stderr=subprocess.STDOUT, env=dict(os.environ, REMOTE_TYPE='xlarge'))
+        finally:
+            git('worktree', 'remove', '--force', tree)
+    return {i: judge(part, i, d) for i in items}
+
+
+def main():
+    out = Path(sys.argv[1]).resolve()
+    head = (out / 'revision').read_text().strip()
+    earlier = sorted(d for d in out.parent.iterdir() if d.name < out.name and full(d))
+    if not earlier:
+        (out / 'culprits.txt').write_text('no earlier full nightly to compare with: nothing bisected\n')
+        return
+    previous = earlier[-1]
+    prev = (previous / 'revision').read_text().strip()
+    new = {k: v for k, v in failures(out).items() if k not in failures(previous)}
+    # One representative per shard and signature, at most REPS per shard.
+    groups, reps = {}, {}
+    for (part, item), first in sorted(new.items()):
+        groups.setdefault((part, signature(first)), []).append(item)
+    for (part, sig), items in groups.items():
+        if sum(1 for p, _ in reps if p == part) < REPS:
+            reps[(part, items[0])] = sig
+    commits = git('rev-list', '--first-parent', '--reverse', f'{prev}..{head}').split()
+    deadline = time.time() + HOURS * 3600
+    by_part = {}
+    for part, item in reps:
+        by_part.setdefault(part, set()).add(item)
+
+    def round_(points):
+        """points: [(commit, part, items)] -> {(commit, part, item): fails}, all probed at once."""
+        with ThreadPoolExecutor(max_workers=len(points) or 1) as ex:
+            results = list(ex.map(lambda p: probe(out, *p), points))
+        return {(c, part, i): f for (c, part, _), r in zip(points, results) for i, f in r.items()}
+
+    ends = round_([(c, part, items) for part, items in by_part.items() for c in (head, prev)])
+    unreproduced = [k for k in reps if ends[(head, *k)] is not True]
+    data = [k for k in reps if ends[(head, *k)] is True and ends[(prev, *k)] is True]
+    open_ = {k: (0, len(commits) - 1) for k in reps if k not in unreproduced and k not in data}  # failing at commits[hi]
+    # Bisect: each item's range (lo, hi) of commits indexes, passing before lo, failing at hi. A commit whose probe
+    # gave no result for an item (it did not build) says nothing and is not probed again for it.
+    broken = set()
+    while open_ and time.time() < deadline:
+        points = {}
+        for (part, item), (lo, hi) in open_.items():
+            usable = [k for k in range(lo, hi) if (k, part, item) not in broken]
+            for j in range(1, SPLIT + 1):
+                if usable:
+                    k = usable[min(len(usable) - 1, len(usable) * j // (SPLIT + 1))]
+                    points.setdefault((commits[k], part), set()).add(item)
+        if not points:
+            break
+        results = round_([(c, part, items) for (c, part), items in points.items()])
+        for (part, item), (lo, hi) in list(open_.items()):
+            for k in range(lo, hi):
+                f = results.get((commits[k], part, item))
+                if (commits[k], part, item) in results and f is None:
+                    broken.add((k, part, item))
+                if f is True:
+                    hi = k
+                    break
+                if f is False:
+                    lo = k + 1
+            open_[(part, item)] = (lo, hi)
+    found, unresolved = {}, []
+    for k, (lo, hi) in open_.items():
+        if lo == hi:
+            found.setdefault(commits[hi], []).append(k)
+        else:
+            unresolved.append((k, commits[lo], commits[hi]))
+
+    def branch(c):
+        subject = git('log', '-1', '--format=%s', c)
+        m = re.search(r' into (\S+)$', subject)
+        return m.group(1) if m and len(git('log', '-1', '--format=%P', c).split()) > 1 else 'main'
+
+    def members(k):
+        return groups[(k[0], reps[k])]
+    lines, record = [], []
+    for c, ks in found.items():
+        lines.append(f"culprit {c[:12]} ({branch(c)}): {git('log', '-1', '--format=%s', c)[:100]}")
+        for k in ks:
+            lines.append(f'  {k[0]} {k[1]} (and {len(members(k)) - 1} more like it): {new[k][:200]}')
+            record.append({'commit': c, 'branch': branch(c), 'part': k[0], 'items': members(k), 'first': new[k]})
+    for k, lo, hi in unresolved:
+        lines.append(f'unresolved between {lo[:12]} and {hi[:12]} (its {HOURS} hours ran out): {k[0]} {k[1]}')
+    for k in unreproduced:
+        lines.append(f'passing at {head[:12]} in a focused probe, not bisected: {k[0]} {k[1]}')
+    for k in data:
+        lines.append(f'failing at the previous nightly ({prev[:12]}) too in a probe, not bisected: {k[0]} {k[1]}')
+    lines.append(f'{len(new)} new failures against {previous.name}, {len(reps)} representatives, {len(commits)} commits')
+    (out / 'culprits.txt').write_text('\n'.join(lines) + '\n')
+    (out / 'culprits.json').write_text(json.dumps(record, indent=1) + '\n')
+    print('\n'.join(lines))
+
+
+if __name__ == '__main__':
+    main()
