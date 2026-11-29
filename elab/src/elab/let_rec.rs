@@ -615,11 +615,13 @@ impl<C: Core> Elab<C> {
         Ok(LetRecClosure { locals: new_locals, closed, to_lift: LetRecToLift { ty, val, ..lr } })
     }
 
-    /// Lean's `Closure.mkForall`/`mkLambda` over local declarations: binders, a `let` for a declaration with a value.
+    /// Lean's `Closure.mkForall`/`mkLambda` over local declarations: binders, a `let` for a declaration with a value
+    /// that the body mentions (`mkBinding` drops the others).
     fn close_decls(&mut self, lambda: bool, decls: &[ClosureDecl], mut body: Expr) -> Expr {
         for &(x, n, bi, ty, v) in decls.iter().rev() {
             let b = self.m.st().abstract_fvars(body, &[x]);
             body = match v {
+                Some(_) if b == body => body,
                 Some(v) => self.m.st().mk(E::Let(n, ty, v, b, false)),
                 None if lambda => self.m.st().lam(n, bi, ty, b),
                 None => self.m.st().pi(n, bi, ty, b),
