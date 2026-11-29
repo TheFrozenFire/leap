@@ -3,7 +3,7 @@ projects, as validation and its bisector do. Per-module instructions and peak PS
 trailers name."""
 from dataclasses import dataclass
 import json
-import subprocess
+import subprocess, sys
 from pathlib import Path
 
 import span
@@ -188,14 +188,12 @@ def lanes(directory, project):
     return sum(p.is_dir() for p in (directory / 'files' / project / 'lanes').glob('[0-9]*'))
 
 
-def stock_costs(repo, base, head):
-    """Read the stock costs the commits from `base` to `head` accept: bounded, module-specific extra cost that stock pays
-    too (`Stock-Cost: PROJECT MODULE METRIC MAX_EXTRA REASON`), which validation's comparison and its bisector credit."""
-    messages = subprocess.check_output(['git', '-C', str(repo), 'log', '-z', '--format=%B', f'{base}..{head}'], text=True)
-    costs = {}
-    for message in messages.split('\0'):
-        if not message:
-            continue
+def stock_cost_trailers(repo, base, head):
+    """The `Stock-Cost:` trailers of the commits from `base` to `head`: (commit, line, fields or None when malformed)."""
+    log = subprocess.check_output(['git', '-C', str(repo), 'log', '-z', '--format=%H%n%B', f'{base}..{head}'], text=True)
+    found = []
+    for entry in log.split('\0'):
+        commit, _, message = entry.strip('\n').partition('\n')
         if 'Stock-Cost:' not in message:
             continue
         trailers = subprocess.check_output(['git', 'interpret-trailers', '--parse'], input=message, text=True)
@@ -203,15 +201,26 @@ def stock_costs(repo, base, head):
             if not line.startswith('Stock-Cost: '):
                 continue
             fields = line.removeprefix('Stock-Cost: ').split(maxsplit=4)
-            if len(fields) != 5:
-                raise ValueError(f'invalid stock cost trailer: {line}')
-            project, module, metric, amount, reason = fields
-            if metric not in MODULE_METRICS or not amount.isascii() or not amount.isdecimal() or int(amount) <= 0:
-                raise ValueError(f'invalid stock cost trailer: {line}')
-            key = f'{metric} {project} {module}'
-            bound = int(amount)
-            if bound > costs.get(key, (0, ''))[0]:
-                costs[key] = (bound, reason)
+            ok = (len(fields) == 5 and fields[2] in MODULE_METRICS and fields[3].isascii() and fields[3].isdecimal()
+                  and int(fields[3]) > 0)
+            found.append((commit, line, fields if ok else None))
+    return found
+
+
+def stock_costs(repo, base, head):
+    """Read the stock costs the commits from `base` to `head` accept: bounded, module-specific extra cost that stock pays
+    too (`Stock-Cost: PROJECT MODULE METRIC MAX_EXTRA REASON`), which validation's comparison and its bisector credit.
+    A malformed trailer credits nothing (land refuses one; one that got to main is reported on standard error)."""
+    costs = {}
+    for commit, line, fields in stock_cost_trailers(repo, base, head):
+        if fields is None:
+            print(f'ignoring a malformed stock cost trailer of {commit[:12]}: {line}', file=sys.stderr)
+            continue
+        project, module, metric, amount, reason = fields
+        key = f'{metric} {project} {module}'
+        bound = int(amount)
+        if bound > costs.get(key, (0, ''))[0]:
+            costs[key] = (bound, reason)
     return costs
 
 

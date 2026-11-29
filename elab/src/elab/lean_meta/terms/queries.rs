@@ -96,6 +96,38 @@ lean_rt::prim! {
     }
 }
 
+/// Whether `root` has the free variable `fvar` (`Expr.containsFVar`), each distinct subterm walked once: Lean's
+/// `hasAnyFVar.visit` walks a subterm a term shares at each of its occurrences.
+fn contains_fvar_of<C: Core>(rt: &mut Rt<H<C>>, root: E, fvar: Ref<lean::FVarId>) -> R<bool> {
+    let mut seen = FxHashSet::default();
+    let mut todo = vec![root];
+    while let Some(e) = todo.pop() {
+        if !seen.insert(e.addr()) || !has_fvar(rt, e)? { continue; }
+        let v = e.view(rt)?;
+        if let ExprView::Fvar(x) = v {
+            if x.fvar_id(rt)?.eq(fvar) { return Ok(true); }
+            continue;
+        }
+        todo.extend(children(rt, v)?);
+    }
+    Ok(false)
+}
+
+lean_rt::prim! {
+    /// `Expr.containsFVar e fvarId`.
+    fn contains_fvar[C: Core](rt: H<C>, e: Ref<lean::Expr>, fvar: Ref<lean::FVarId>) -> bool {
+        contains_fvar_of(rt, e, fvar)
+    }
+}
+
+lean_rt::prim! {
+    /// `Expr.hasAnyFVar.visit` specialized to `(· == fvarId)`, as `Expr.containsFVar` calls it: the specialization's
+    /// parameters are the predicate's free variable, then the term.
+    fn contains_fvar_visit[C: Core](rt: H<C>, fvar: Ref<lean::FVarId>, e: Ref<lean::Expr>) -> bool {
+        contains_fvar_of(rt, e, fvar)
+    }
+}
+
 /// `Sym.levelsAlreadyNormalized`: every universe level of `root` is a successor chain over zero, a parameter or a
 /// metavariable.
 pub(super) fn levels_normalized<C: Core>(rt: &mut Rt<H<C>>, root: E) -> R<bool> {
@@ -377,6 +409,8 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
     rt.over_typed("Lean.Meta.Sym.isUnfoldReducibleTarget", unfold_target_full::<C>());
     rt.over_typed("Lean.Meta.Sym.isUnfoldReducibleTarget._redArg", unfold_target_reduced::<C>());
     rt.over_typed("_private.Lean.Meta.FunInfo.0.Lean.Meta.collectDeps", collect_deps::<C>());
+    rt.over_typed("Lean.Expr.containsFVar", contains_fvar::<C>());
+    rt.over_typed("_private.Lean.Expr.0.Lean.Expr.hasAnyFVar.visit._at_.Lean.Expr.containsFVar.spec_0", contains_fvar_visit::<C>());
     rt.over_typed("Lean.getConstInfo._at_._private.Lean.Meta.Tactic.Grind.MarkNestedSubsingletons.0.Lean.Meta.Grind.classifyResultType.spec_0", grind_const_info::<C>());
     rt.over_typed("Array.binSearchAux._at_.Lean.getReducibilityStatusCore.spec_1._redArg", reducibility_search::<C>());
     rt.over_typed("Lean.Name.quickLt", name_quick_lt::<C>());

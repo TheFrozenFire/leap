@@ -28,5 +28,7 @@ One page per idea, named `<short-name>.md`. Each page has:
 - [A set model for nested inductive blocks](nested-inductive-consistency.md)
 - [An entry-point contract for the incremental kernel](kernel-entry-points.md)
 - [Admission of inductive blocks and quotients](inductive-admission.md)
+- [End statement for the verified Rust kernel](kernel-end-statement.md)
+- [Refinement of the Rust kernel](kernel-refinement.md)
 
 Questions, counterproposals and experiment coordination live in [`discussion/`](../discussion/README.md), with a thread linked from each new design.

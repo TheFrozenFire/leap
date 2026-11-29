@@ -1547,6 +1547,19 @@ fn imported_module_data_is_the_modules_own() {
     assert!(messages.contains("toPerm listed: true true"), "{messages}");
 }
 
+/// Lean code that imports a build module the current module does not see (`importModules`) reads that module's
+/// constants off its `ModuleData`: they are the module's whoever reads them, as for an artifact module.
+#[test]
+fn build_module_data_is_the_modules_own() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/build_module_data_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/build_module_data_middle.lean")),
+        ("CompPoly", include_str!("fixtures/build_module_data_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("listed: true true"), "{messages}");
+}
+
 /// Lean code reads `Environment.const2ModIdx` as a map: its size, its keys and a lookup.
 #[test]
 fn const2modidx_reads_as_a_map() {
@@ -1859,6 +1872,12 @@ fn dsimp_reduces_to_a_fixpoint_before_visiting() {
 #[test]
 fn norm_cast_int_numeral_ne_records_stock_uses() {
     check_project(&[("CompPoly", include_str!("fixtures/norm_cast_int_numeral_ne.lean"))]);
+}
+
+/// `Expr.containsFVar` on a term that shares its subterms, directly and as `fun_prop` calls it, agrees with stock's.
+#[test]
+fn contains_fvar_on_shared_terms() {
+    check_project(&[("CompPoly", include_str!("fixtures/contains_fvar_shared.lean"))]);
 }
 
 /// A notation whose right-hand side has a choice node mentioning a variable in each alternative (`{x}`) gets its
@@ -2603,4 +2622,17 @@ fn postponed_let_rec_bodies_use_their_variables() {
     let project = check_project(&[("AeneasMeta", include_str!("fixtures/let_rec_postponed_uses.lean"))]);
     let messages = std::fs::read_to_string(project.0.join("out/AeneasMeta.messages")).unwrap_or_default();
     assert!(!messages.contains("is not explicitly referenced"), "{messages}");
+}
+
+/// An importer's Lean code finds a build module's definitions by well-founded recursion in `WF.eqnInfoExt`, private
+/// ones included, with their clique, non-recursive definition, argument packer and fixed parameters.
+#[test]
+fn imported_wf_eqn_info() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/wf_eqn_info_a.lean")),
+        ("CompPoly", include_str!("fixtures/wf_eqn_info_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("half: #[wfHalf] wfHalf #[#[n]] 0 []"), "{messages}");
+    assert!(messages.contains("down: #[_private.CompPoly.Data.Bytes.Bias.0.wfDown] _private.CompPoly.Data.Bytes.Bias.0.wfDown #[#[n]] 1 []"), "{messages}");
 }

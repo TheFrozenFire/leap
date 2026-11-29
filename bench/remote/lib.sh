@@ -592,6 +592,28 @@ vm_resume() {
   return 1
 }
 
+# gate_wake N: resume stopped gate VMs (pool role gate) until N run, at once, for a CI about to start (land wakes them
+# while it merges and checks, so that their resumes of minutes overlap that). Each resume's line in leases.log keeps
+# its VM from stop_idle for 30 minutes.
+gate_wake() {
+  local want=$1 id running=0 stopped=()
+  for id in $(pool gate); do
+    if [ -e "$R/stopped/$id" ]; then stopped+=("$id"); else running=$((running + 1)); fi
+  done
+  for id in "${stopped[@]}"; do
+    [ "$running" -lt "$want" ] || break
+    vm_resume "$id" > /dev/null 2>&1 &
+    running=$((running + 1))
+  done
+  wait
+}
+
+# Full-project file builds run in FULL_LANES lanes, the parallel build as it runs on 8 cores, and the other parts in one,
+# as the guards do (validation's parts and the bisection's probes alike, part_lanes): a lane count that followed the VM's
+# free memory would make runs incomparable.
+FULL_LANES=8
+part_lanes() { case $1 in files-* | full-pss-*) echo "$FULL_LANES" ;; *) echo 1 ;; esac; }
+
 # pool ROLE: the VMs of ROLE, one per line.
 pool() { awk -v r="$1" '{for (i = 2; i <= NF; i++) if ($i == r) {print $1; next}}' "$R/pool.tsv"; }
 

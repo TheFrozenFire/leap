@@ -2529,7 +2529,8 @@ impl<C: Core> Elab<C> {
         let e = self.m.instantiate_mvars(e);
         let coe = self.n("Coe.coe");
         let mut uses = Vec::new();
-        let r = self.m.with_transparency(T::Instances, |m| expand_coe_go(m, e, 0, coe, names, &mut uses))?;
+        let mut cache = rustc_hash::FxHashMap::default();
+        let r = self.m.with_transparency(T::Instances, |m| expand_coe_go(m, e, 0, coe, names, &mut uses, &mut cache))?;
         for decl in uses {
             self.record_extra_mod_use_from_decl(decl, false)?;
         }
@@ -2799,7 +2800,18 @@ fn rec_proj_target<C: Core>(m: &mut C, e: Expr, nm: Name) -> Name {
     }
 }
 
-fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut Option<&mut Vec<Name>>, uses: &mut Vec<Name>) -> R<Expr> {
+/// `expandCoe`'s `Meta.transform`, whose cache visits each subterm the term shares once: a term's expansion is
+/// computed from the term alone.
+fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut Option<&mut Vec<Name>>, uses: &mut Vec<Name>,
+                          cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
+    if let Some(&r) = cache.get(&e) { return Ok(r); }
+    let r = expand_coe_node(m, e, depth, coe, names, uses, cache)?;
+    cache.insert(e, r);
+    Ok(r)
+}
+
+fn expand_coe_node<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut Option<&mut Vec<Name>>, uses: &mut Vec<Name>,
+                            cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
     if depth > 64 {
         return Ok(e);
     }
@@ -2821,42 +2833,42 @@ fn expand_coe_go<C: Core>(m: &mut C, e: Expr, depth: u32, coe: Name, names: &mut
             }
         }
         let e2 = m.st().head_beta(e2);
-        return expand_coe_go(m, e2, depth + 1, coe, names, uses);
+        return expand_coe_go(m, e2, depth + 1, coe, names, uses, cache);
     }
     // `Meta.transform`: an application is rebuilt as it is (`mkAppN`); binders are rebuilt by `mkLambdaFVars`,
     // `mkForallFVars` and `mkLetFVars`, which head-beta-reduce the binder types.
     Ok(match m.st().get(e) {
         E::App(..) => {
             let (f, args) = m.st().app_args(e);
-            let f2 = expand_coe_go(m, f, depth + 1, coe, names, uses)?;
-            let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1, coe, names, uses)).collect::<R<_>>()?;
+            let f2 = expand_coe_go(m, f, depth + 1, coe, names, uses, cache)?;
+            let args2: Vec<Expr> = args.iter().map(|&a| expand_coe_go(m, a, depth + 1, coe, names, uses, cache)).collect::<R<_>>()?;
             m.st().apps(f2, &args2)
         }
         E::Lam(x, bi, t, b) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses)?;
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses, cache)?;
             let t2 = m.st().head_beta(t2);
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses)?;
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses, cache)?;
             m.st().lam(x, bi, t2, b2)
         }
         E::Pi(x, bi, t, b) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses)?;
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses, cache)?;
             let t2 = m.st().head_beta(t2);
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses)?;
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses, cache)?;
             m.st().pi(x, bi, t2, b2)
         }
         E::Let(x, t, v, b, nd) => {
-            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses)?;
+            let t2 = expand_coe_go(m, t, depth + 1, coe, names, uses, cache)?;
             let t2 = m.st().head_beta(t2);
-            let v2 = expand_coe_go(m, v, depth + 1, coe, names, uses)?;
-            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses)?;
+            let v2 = expand_coe_go(m, v, depth + 1, coe, names, uses, cache)?;
+            let b2 = expand_coe_go(m, b, depth + 1, coe, names, uses, cache)?;
             m.st().mk(E::Let(x, t2, v2, b2, nd))
         }
         E::MData(kv, x) => {
-            let x2 = expand_coe_go(m, x, depth + 1, coe, names, uses)?;
+            let x2 = expand_coe_go(m, x, depth + 1, coe, names, uses, cache)?;
             m.st().mdata(kv, x2)
         }
         E::Proj(s, i, x) => {
-            let x2 = expand_coe_go(m, x, depth + 1, coe, names, uses)?;
+            let x2 = expand_coe_go(m, x, depth + 1, coe, names, uses, cache)?;
             m.st().mk(E::Proj(s, i, x2))
         }
         _ => e,
