@@ -1361,3 +1361,66 @@ fn pinned_nat_add_authorizes_with_its_helper_under_a_copy_name() {
     assert!(matches!(receiver.env.get(copy).unwrap().kind, Kind::Definition { .. }));
     assert!(crate::native::authorized(&receiver.t, &receiver.env, receiver_add));
 }
+
+/// Module `module`, over its imports already installed, with an axiom `display` of the type `Alias`.
+fn holds_alias(input: &mut Input, module: &Module<'_>, display: &str) -> Section {
+    let checkpoint = begin(input, module);
+    let alias = input.env.name("Alias");
+    let alias = input.visible_constant(alias);
+    let ty = input.t.constant(alias, &[]);
+    axiom(input, display, ty);
+    input
+        .commit_module_artifact(checkpoint, module, Provenance::Source)
+        .unwrap()
+}
+
+#[test]
+fn a_restaged_replay_is_the_replay() {
+    use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
+    let mut producer = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let f = foundation(&mut producer, &foundation_module);
+    let over_f = [Import { module: 1, hash: f.hash }; 2];
+    let dependent_module = module(2, "Dependent", &over_f);
+    let d = dependent(&mut producer, &dependent_module);
+    let over_d = [Import { module: 2, hash: d.hash }];
+    let holder = module(3, "Holder", &over_d);
+    let e = holds_alias(&mut producer, &holder, "AliasHolds");
+    let over_e = [Import { module: 3, hash: e.hash }];
+    let checked = module(4, "Checked", &over_e);
+    let modules = [(&foundation_module, &f), (&dependent_module, &d), (&holder, &e)];
+
+    // Every section replayed into one input.
+    let mut replay = input();
+    for (module, section) in modules {
+        import(&mut replay, module, section);
+    }
+    let installed = replay.count;
+    let replayed = holds_alias(&mut replay, &checked, "AliasAgain");
+
+    // The same sections, with the input written as an image and loaded back after the first and after the second:
+    // the second image is written over the first's mapped rows and the second section's replayed ones.
+    let files = [BootstrapImageFile::new(), BootstrapImageFile::new()];
+    let mut restaged = input();
+    let mut sections = Vec::new();
+    for (i, (module, section)) in modules.into_iter().enumerate() {
+        import(&mut restaged, module, section);
+        sections.push((module.index, section.hash));
+        if let Some(file) = files.get(i) {
+            write_bootstrap(&restaged, &file.0, &sections, TOOLCHAIN).unwrap();
+            restaged = load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+            assert!(matches!(restaged.views.artifacts[&module.index].rows, InstalledRows::Mapped(_)));
+        }
+    }
+    assert!(matches!(restaged.views.artifacts[&holder.index].rows, InstalledRows::Owned { .. }));
+    assert_eq!(restaged.count, installed);
+    let restaged_section = holds_alias(&mut restaged, &checked, "AliasAgain");
+    assert_eq!(restaged_section.bytes, replayed.bytes);
+    assert_eq!(restaged_section.hash, replayed.hash);
+    assert_eq!(restaged.count, replay.count);
+    for name in ["Claim", "Claim.proof", "Alias", "AliasProof", "AliasHolds", "AliasAgain", "Witness", "Witness.intro", "Witness.rec"] {
+        let (a, b) = (replay.env.name(name), restaged.env.name(name));
+        let (a, b) = (replay.visible_constant(a), restaged.visible_constant(b));
+        assert_eq!(replay.declaration_identity(a).unwrap(), restaged.declaration_identity(b).unwrap(), "{name}");
+    }
+}
