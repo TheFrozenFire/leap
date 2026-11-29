@@ -724,7 +724,24 @@ fn a_numeral_is_not_typed_at_a_views_copy_of_nat() {
         let five = input.t.node(Node::Nat(Arc::new(5u32.into())));
         theorem(input, bad, et, five)
     });
-    assert!(result.is_err(), "a numeral typed at a copy of Nat proves an empty proposition");
+    assert_eq!(result.map_err(|e| e.to_string()), Err("unknown constant Nat".into()));
+}
+
+/// A module that does not see `Nat` has no numerals: a declaration using one is refused at installation, as a use of
+/// an unknown constant.
+#[test]
+fn a_module_without_nat_has_no_numerals() {
+    let mut input = prelude_owned_by_base_module_zero();
+    let result = module(&mut input, 2, &[1], |input| {
+        let prop = input.t.node(Node::Sort(0));
+        let p = input.env.name("P");
+        input.declare(Declaration::Axiom { signature: Signature { name: p, params: vec![], ty: prop }, unsafe_: false })?;
+        let pt = input.t.constant(p, &[]);
+        let five = input.t.node(Node::Nat(Arc::new(5u32.into())));
+        let t = input.env.name("t");
+        theorem(input, t, pt, five)
+    });
+    assert_eq!(result.map_err(|e| e.to_string()), Err("unknown constant Nat".into()));
 }
 
 /// A module that does not see `Iff` and `Eq` declares its own and then the real name `propext` over them: its
@@ -762,7 +779,7 @@ fn propext_is_not_validated_against_a_views_copies() {
         input.declare(Declaration::Axiom { signature: Signature { name: propext, params: vec![], ty }, unsafe_: false })?;
         input.flush()
     });
-    assert!(result.is_err(), "propext over copies of Iff and Eq is the reserved axiom");
+    assert_eq!(result.map_err(|e| e.to_string()), Err("propext: unknown constant Iff".into()));
 }
 
 /// The pinned arithmetic package as a base, its `PProd.rec` owned by base module 0 of two. A module importing base
