@@ -15,7 +15,7 @@ CPUs 0-7 with Lean's thread count at 8, lake's parallel jobs and each lean's thr
 the peak PSS of the build's process tree, file-backed pages such as mapped .olean files included, sampled every 250 ms
 by `leap-elab measure-memory` as leap's file build samples its own (peakPss); the peak anonymous memory of the
 build's cgroup, sampled every 10 ms by bench/cgroup-anon-peak.py (peakCgroup); and the peak of that anonymous memory
-plus the page cache charged to the cgroup from cold caches, dropped before each round (the build is its VM's only job):
+plus the page cache the build read from cold caches, dropped before each round (the build is its VM's only job):
 peakMemory, the measure leap's builds are compared on."""
 import hashlib, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
