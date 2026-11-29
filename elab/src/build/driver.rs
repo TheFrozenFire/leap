@@ -171,7 +171,7 @@ pub(super) fn build_lanes(inputs: &super::Inputs, out: &Path, targets: &super::T
 /// A build; with `lanes`, the shared dependency load of lanes forked from this process, whose exit code it returns,
 /// and in each lane, its share of the modules.
 fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lanes: Option<&recovery::Lanes>) -> Option<i32> {
-    let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, header_references, run_main, app_path } = targets;
+    let super::Targets { only, parser_bootstrap, lake_workspace, toolchain, header_references, startup_only, run_main, app_path } = targets;
     let (only, parser_bootstrap, lake_workspace, toolchain, header_references, run_main, app_path) =
         (only.as_slice(), *parser_bootstrap, *lake_workspace, *toolchain, *header_references, *run_main, *app_path);
     // `--run-main`'s program's executable: `--app-path`'s, or one that runs this build again up to its OUT argument,
@@ -438,6 +438,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings });
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);
+        if *startup_only { return Some(0); }
         let index = match recovery::fork_lanes(lanes, out, shared, &mut zygote) {
             recovery::Fork::Parent(code) => return Some(code),
             recovery::Fork::Lane(index) => index,
@@ -471,6 +472,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         stripe = Stripe::from_env();
         lane = Some(stripe.as_ref().expect("a lane's stripe").plan(&layout, &selected, &held.present).1);
         &lane_out
+    } else if *startup_only {
+        return Some(0);
     } else { out };
     // Each line one write, so a build that aborts leaves whole lines.
     let mut status = std::fs::File::options().create(true).write(true).append(stripe.is_some()).truncate(stripe.is_none())

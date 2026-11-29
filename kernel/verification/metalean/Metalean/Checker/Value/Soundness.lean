@@ -835,7 +835,7 @@ private theorem convWildcardM_pres {ζ : Sigs} {E : Env ζ} {kE : KEnv} {ℓ : N
                 if s == 0 then
                   match kE[pos]? with
                   | some (.inductive kI) =>
-                    if st4.iotaAllowed pos && kI.isStructure && spT.length == kI.params.size then
+                    if kI.isStructure && spT.length == kI.params.size then
                       let vps := Array.mk spT.reverse
                       let (tyEq, st5) := convFn (.neutral (.head (.ind pos 0 fls)) spT) t₂ st4
                       if tyEq then
@@ -3651,11 +3651,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
           | type | mk => exact StorePres.pure _
           | lift | ind => dsimp only; store_pres ih
         | recr pos sNat fls fl =>
-          refine ⟨fun w₀ s₀ s₁ hs₀ hw₀ => ?_⟩
-          dsimp only at hw₀
-          split at hw₀
-          · cases hw₀; exact hs₀
-          refine (?_ : StorePres (StoreInv E ℓ) _).pres w₀ s₀ s₁ hs₀ hw₀
+          dsimp only
           cases kE[pos]? with
           | none => exact StorePres.pure _
           | some ent =>
@@ -3735,14 +3731,8 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                     | some out =>
                       rw [hev] at hw₀; dsimp only at hw₀
                       exact (by store_pres ih : StorePres (StoreInv E ℓ) _).pres w₀ stb s₁ hsb hw₀
-      | strLit _ _ =>
+      | structProj _ _ _ _ _ _ | strLit _ _ | proj _ _ _ _ _ =>
         dsimp only; store_pres ih
-      | structProj _ _ _ _ _ _ | proj _ _ _ _ _ =>
-        refine ⟨fun w₀ s₀ s₁ hs₀ hw₀ => ?_⟩
-        dsimp only at hw₀
-        split at hw₀
-        · cases hw₀; exact hs₀
-        exact (by store_pres ih : StorePres (StoreInv E ℓ) _).pres w₀ s₀ s₁ hs₀ hw₀
   · intro w₀ s' hw n Γ e hΓ hctx hv ht0
     dsimp only at hw
     have hch_ex : ∃ stCh, StoreInv E ℓ stCh ∧
@@ -3798,9 +3788,6 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₂ hΓ hctx hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw
         exact ⟨r, hr, fun T hT => (hstep1 T hT).trans (hdefr T (hstep1 T hT).right)⟩
       | @proj pu pos s ι η ηU hs c hi lsP vP psP fieldIdxNat fieldIdx vmaj maj' hluU hlu hfi hOK hdmaj =>
-        dsimp only at hw
-        split at hw
-        · cases hw; exact ⟨_, hvRep, fun _ h => h⟩
         obtain ⟨majV, s₁, hmajW, hw⟩ := storeM_bind_eq_some hw
         have hs₁ := ih.whnf_inv hst hmajW
         have hmajTy0 : ∃ Tm, E[Γ] ⊢ maj' : Tm := by
@@ -4060,9 +4047,6 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                       obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₂ hΓ hctx hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw
                       exact ⟨r, hr, fun T hT => (hstep1 T hT).trans (hdefr T (hstep1 T hT).right)⟩
       | @structProj pos s f ι η hs c hstS hf fls vps vmaj rls ps' maj' hlu hls hdls hps hdps hdmaj =>
-        dsimp only at hw
-        split at hw
-        · cases hw; exact ⟨_, hvRep, fun _ h => h⟩
         obtain ⟨majV, s₁, hmajW, hw⟩ := storeM_bind_eq_some hw
         have hs₁ := ih.whnf_inv hst hmajW
         have hmajTy0 : ∃ Tm, E[Γ] ⊢ maj' : Tm := by
@@ -4277,11 +4261,9 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                     (hsatBody T hT).trans ((hstep1 T (hsatBody T hT).right).trans
                       (hdefr T (hstep1 T (hsatBody T hT).right).right))⟩
         | @recr pos sNat ι η s fls fl rls rl hlu hs hls hdls hdl =>
-          dsimp only at hw
-          split at hw
-          · cases hw; exact ⟨_, hvRep, fun _ h => h⟩
           obtain ⟨kI, hkI, hden⟩ := hkE.getInd_of_lookup hlu
           subst hs
+          dsimp only at hw
           rw [hkI] at hw; dsimp only at hw
           have hnp : kI.params.size = ι.nparams := by have := hden.params.size; omega
           have hnm : kI.motiveCount = ι.motiveCount := by
@@ -6580,7 +6562,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                   if s == 0 then
                                     match kE[pos]? with
                                     | some (.inductive kI) =>
-                                      if st7.iotaAllowed pos && kI.isStructure && spT.length == kI.params.size then
+                                      if kI.isStructure && spT.length == kI.params.size then
                                         let vps := Array.mk spT.reverse
                                         let (tyEq, st8) := convM kE ka ℓ fuel vctx (.neutral (.head (.ind pos 0 fls)) spT) t₂ st7
                                         if tyEq then
@@ -6638,10 +6620,10 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                           simp only [hkI] at hconv
                                           cases ent with
                                           | «inductive» kI =>
-                                            by_cases hst_b : (st7.iotaAllowed pos && kI.isStructure && spT.length == kI.params.size) = true
+                                            by_cases hst_b : (kI.isStructure && spT.length == kI.params.size) = true
                                             · simp only [hst_b, ↓reduceIte] at hconv
                                               simp only [Bool.and_eq_true, beq_iff_eq] at hst_b
-                                              obtain ⟨⟨_, hist⟩, hspTLen⟩ := hst_b
+                                              obtain ⟨hist, hspTLen⟩ := hst_b
                                               cases hct₂ : convM kE ka ℓ fuel vctx (.neutral (.head (.ind pos 0 fls)) spT) t₂ st7 with
                                               | mk tyEq st8 =>
                                                 rw [hct₂] at hconv; dsimp only at hconv
