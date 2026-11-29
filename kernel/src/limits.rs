@@ -60,24 +60,34 @@ impl Limits {
     #[cfg(test)]
     pub(crate) const SPENT: Self = Limits { heartbeats: 0, max_rec_depth: 0, cancel: &NEVER };
 
-    /// Check a declaration with `check` within these limits: its verdict, or the limit it reached.
-    pub(crate) fn check<T>(self, check: impl FnOnce() -> crate::check::Result<T>) -> crate::check::Result<T> {
-        struct Restore(u64, &'static AtomicBool, Option<Exceeded>);
-        impl Drop for Restore {
-            fn drop(&mut self) {
-                LEFT.set(self.0);
-                CANCEL.set(self.1);
-                REACHED.set(self.2);
-            }
-        }
-        let restore = Restore(LEFT.replace(self.heartbeats), CANCEL.replace(self.cancel), REACHED.replace(None));
-        let r = check();
-        let reached = REACHED.get();
-        drop(restore);
-        match reached {
+    /// Enter a declaration's check within these limits, until the returned scope exits or drops.
+    pub(crate) fn enter(self) -> Scope {
+        Scope { left: LEFT.replace(self.heartbeats), cancel: CANCEL.replace(self.cancel), reached: REACHED.replace(None) }
+    }
+}
+
+/// The limits of one declaration's check, which the thread's previous limits replace again when it drops.
+pub(crate) struct Scope {
+    left: u64,
+    cancel: &'static AtomicBool,
+    reached: Option<Exceeded>,
+}
+
+impl Scope {
+    /// The check's verdict `r`, or the limit it reached, which overrides the verdict.
+    pub(crate) fn exit<T>(self, r: crate::check::Result<T>) -> crate::check::Result<T> {
+        match REACHED.get() {
             None => r,
             Some(limit) => Err(exceeded(limit)),
         }
+    }
+}
+
+impl Drop for Scope {
+    fn drop(&mut self) {
+        LEFT.set(self.left);
+        CANCEL.set(self.cancel);
+        REACHED.set(self.reached);
     }
 }
 
@@ -157,12 +167,13 @@ mod tests {
     /// The limit decides a check's verdict even when the check continues past the failed heartbeat.
     #[test]
     fn a_reached_limit_overrides_the_verdict() {
-        let ignored = Limits::SPENT.check(|| {
-            assert!(beat().is_err());
-            Ok(())
-        });
+        let scope = Limits::SPENT.enter();
+        assert!(beat().is_err());
+        let ignored = scope.exit(Ok(()));
         assert!(matches!(ignored.unwrap_err().exception(), KernelException::DeterministicTimeout));
-        assert!(Limits::NONE.check(|| beat()).is_ok());
+        let scope = Limits::NONE.enter();
+        let r = beat();
+        assert!(scope.exit(r).is_ok());
     }
 
     #[test]
