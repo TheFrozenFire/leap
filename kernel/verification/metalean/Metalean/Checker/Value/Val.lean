@@ -133,41 +133,6 @@ theorem VEnv.sizeOf_mem_values : ∀ {ρ : VEnv} {v : Val}, v ∈ ρ.values → 
     · have := VEnv.sizeOf_mem_values hmem
       simp_wf; omega
 
--- Pointer-equality fast-path wrappers (same trusted `withPtrEqUnsafe` primitive as `Fast/FExpr.lean`).
-@[inline]
-unsafe def VEnv.withPtrEqImpl (a b : VEnv) (k : Unit → Bool) (h : a = b → k () = true) : Bool :=
-  withPtrEqUnsafe a b k h
-
-@[implemented_by VEnv.withPtrEqImpl]
-def VEnv.withPtrEq (a b : VEnv) (k : Unit → Bool) (_h : a = b → k () = true) : Bool :=
-  k ()
-
-@[inline]
-unsafe def VHead.withPtrEqImpl (a b : VHead) (k : Unit → Bool) (h : a = b → k () = true) : Bool :=
-  withPtrEqUnsafe a b k h
-
-@[implemented_by VHead.withPtrEqImpl]
-def VHead.withPtrEq (a b : VHead) (k : Unit → Bool) (_h : a = b → k () = true) : Bool :=
-  k ()
-
-@[inline]
-unsafe def Val.withPtrEqImpl (a b : Val) (k : Unit → Bool) (h : a = b → k () = true) : Bool :=
-  withPtrEqUnsafe a b k h
-
-@[implemented_by Val.withPtrEqImpl]
-def Val.withPtrEq (a b : Val) (k : Unit → Bool) (_h : a = b → k () = true) : Bool :=
-  k ()
-
-@[inline]
-unsafe def Val.listWithPtrEqImpl (a b : List Val) (k : Unit → Bool)
-    (h : a = b → k () = true) : Bool :=
-  withPtrEqUnsafe a b k h
-
-@[implemented_by Val.listWithPtrEqImpl]
-def Val.listWithPtrEq (a b : List Val) (k : Unit → Bool)
-    (_h : a = b → k () = true) : Bool :=
-  k ()
-
 -- Structural boolean equality on `Val`, `VHead`, `VEnv` with O(1) pointer-equality short-circuit and hash fast-reject.
 mutual
 
@@ -188,12 +153,8 @@ def VEnv.beqRawSpec : (e₁ e₂ : VEnv) → { b : Bool // e₁ = e₂ → b = t
 termination_by e₁ _ => (sizeOf e₁, 0)
 
 def VEnv.beqSpec (e₁ e₂ : VEnv) : { b : Bool // e₁ = e₂ → b = true } :=
-  ⟨VEnv.withPtrEq e₁ e₂ (fun () => e₁.cachedHash == e₂.cachedHash && (VEnv.beqRawSpec e₁ e₂).1)
-    (fun h => by cases h; rw [beq_self_eq_true, (VEnv.beqRawSpec e₁ e₁).2 rfl]; rfl),
-   fun h => by
-     cases h
-     change (e₁.cachedHash == e₁.cachedHash && (VEnv.beqRawSpec e₁ e₁).1) = true
-     rw [beq_self_eq_true, (VEnv.beqRawSpec e₁ e₁).2 rfl]; rfl⟩
+  ⟨e₁.cachedHash == e₂.cachedHash && (VEnv.beqRawSpec e₁ e₂).1,
+   fun h => by cases h; rw [beq_self_eq_true, (VEnv.beqRawSpec e₁ e₁).2 rfl]; rfl⟩
 termination_by (sizeOf e₁, 1)
 
 def VHead.beqRawSpec : (h₁ h₂ : VHead) → { b : Bool // h₁ = h₂ → b = true }
@@ -241,12 +202,8 @@ def VHead.beqRawSpec : (h₁ h₂ : VHead) → { b : Bool // h₁ = h₂ → b =
 termination_by h₁ _ => (sizeOf h₁, 0)
 
 def VHead.beqSpec (h₁ h₂ : VHead) : { b : Bool // h₁ = h₂ → b = true } :=
-  ⟨VHead.withPtrEq h₁ h₂ (fun () => h₁.cachedHash == h₂.cachedHash && (VHead.beqRawSpec h₁ h₂).1)
-    (fun h => by cases h; rw [beq_self_eq_true, (VHead.beqRawSpec h₁ h₁).2 rfl]; rfl),
-   fun h => by
-     cases h
-     change (h₁.cachedHash == h₁.cachedHash && (VHead.beqRawSpec h₁ h₁).1) = true
-     rw [beq_self_eq_true, (VHead.beqRawSpec h₁ h₁).2 rfl]; rfl⟩
+  ⟨h₁.cachedHash == h₂.cachedHash && (VHead.beqRawSpec h₁ h₂).1,
+   fun h => by cases h; rw [beq_self_eq_true, (VHead.beqRawSpec h₁ h₁).2 rfl]; rfl⟩
 termination_by (sizeOf h₁, 1)
 
 def Val.beqRawSpec : (v₁ v₂ : Val) → { b : Bool // v₁ = v₂ → b = true }
@@ -290,12 +247,8 @@ def Val.beqRawSpec : (v₁ v₂ : Val) → { b : Bool // v₁ = v₂ → b = tru
 termination_by v₁ _ => (sizeOf v₁, 0)
 
 def Val.beqSpec (v₁ v₂ : Val) : { b : Bool // v₁ = v₂ → b = true } :=
-  ⟨Val.withPtrEq v₁ v₂ (fun () => v₁.cachedHash == v₂.cachedHash && (Val.beqRawSpec v₁ v₂).1)
-    (fun h => by cases h; rw [beq_self_eq_true, (Val.beqRawSpec v₁ v₁).2 rfl]; rfl),
-   fun h => by
-     cases h
-     change (v₁.cachedHash == v₁.cachedHash && (Val.beqRawSpec v₁ v₁).1) = true
-     rw [beq_self_eq_true, (Val.beqRawSpec v₁ v₁).2 rfl]; rfl⟩
+  ⟨v₁.cachedHash == v₂.cachedHash && (Val.beqRawSpec v₁ v₂).1,
+   fun h => by cases h; rw [beq_self_eq_true, (Val.beqRawSpec v₁ v₁).2 rfl]; rfl⟩
 termination_by (sizeOf v₁, 1)
 
 def Val.beqListSpec : (xs ys : List Val) → { b : Bool // xs = ys → b = true }
@@ -303,13 +256,8 @@ def Val.beqListSpec : (xs ys : List Val) → { b : Bool // xs = ys → b = true 
   | [], _ :: _ => ⟨false, fun h => by cases h⟩
   | _ :: _, [] => ⟨false, fun h => by cases h⟩
   | x :: xs, y :: ys =>
-    ⟨Val.listWithPtrEq (x :: xs) (y :: ys)
-      (fun () => (Val.beqSpec x y).1 && (Val.beqListSpec xs ys).1)
-      (fun h => by cases h; rw [(Val.beqSpec x x).2 rfl, (Val.beqListSpec xs xs).2 rfl]; rfl),
-     fun h => by
-       cases h
-       change ((Val.beqSpec x x).1 && (Val.beqListSpec xs xs).1) = true
-       rw [(Val.beqSpec x x).2 rfl, (Val.beqListSpec xs xs).2 rfl]; rfl⟩
+    ⟨(Val.beqSpec x y).1 && (Val.beqListSpec xs ys).1,
+     fun h => by cases h; rw [(Val.beqSpec x x).2 rfl, (Val.beqListSpec xs xs).2 rfl]; rfl⟩
 termination_by xs _ => (sizeOf xs, 2)
 
 def Val.beqArrSpec : (xs ys : Array Val) → { b : Bool // xs = ys → b = true }
@@ -351,7 +299,7 @@ termination_by v₁ _ _ => (sizeOf v₁, 0)
 
 theorem Val.eq_of_beqSpec : ∀ {v₁ v₂ : Val}, (Val.beqSpec v₁ v₂).1 = true → v₁ = v₂
   | v₁, v₂, h => by
-    simp only [Val.beqSpec, Val.withPtrEq, Bool.and_eq_true] at h
+    simp only [Val.beqSpec, Bool.and_eq_true] at h
     exact Val.eq_of_beqRawSpec h.2
 termination_by v₁ _ _ => (sizeOf v₁, 1)
 
@@ -367,7 +315,7 @@ termination_by ρ₁ _ _ => (sizeOf ρ₁, 0)
 
 theorem VEnv.eq_of_beqSpec : ∀ {ρ₁ ρ₂ : VEnv}, (VEnv.beqSpec ρ₁ ρ₂).1 = true → ρ₁ = ρ₂
   | ρ₁, ρ₂, h => by
-    simp only [VEnv.beqSpec, VEnv.withPtrEq, Bool.and_eq_true] at h
+    simp only [VEnv.beqSpec, Bool.and_eq_true] at h
     exact VEnv.eq_of_beqRawSpec h.2
 termination_by ρ₁ _ _ => (sizeOf ρ₁, 1)
 
@@ -390,14 +338,14 @@ termination_by h₁ _ _ => (sizeOf h₁, 0)
 
 theorem VHead.eq_of_beqSpec : ∀ {h₁ h₂ : VHead}, (VHead.beqSpec h₁ h₂).1 = true → h₁ = h₂
   | h₁, h₂, h => by
-    simp only [VHead.beqSpec, VHead.withPtrEq, Bool.and_eq_true] at h
+    simp only [VHead.beqSpec, Bool.and_eq_true] at h
     exact VHead.eq_of_beqRawSpec h.2
 termination_by h₁ _ _ => (sizeOf h₁, 1)
 
 theorem Val.eq_of_beqListSpec : ∀ {xs ys : List Val}, (Val.beqListSpec xs ys).1 = true → xs = ys
   | [], [], _ => rfl
   | x :: xs, y :: ys, h => by
-    simp only [Val.beqListSpec, Val.listWithPtrEq, Bool.and_eq_true] at h
+    simp only [Val.beqListSpec, Bool.and_eq_true] at h
     rw [Val.eq_of_beqSpec h.1, Val.eq_of_beqListSpec h.2]
   | [], _ :: _, h | _ :: _, [], h => by simp [Val.beqListSpec] at h
 termination_by xs _ _ => (sizeOf xs, 2)
