@@ -520,9 +520,9 @@ private theorem checkConstDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nle
       | _ => cases h
 
 theorem checkDecl_def_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : Nat}
-    {kE₀ kE₁ : KEnv} {ka : KAccel} {ty val : KExpr}
+    {kE₀ kE₁ : KEnv} {ka : KAccel} {ty val : KExpr} {hintHeight? : Option Nat}
     (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hka : ka.Valid E₀)
-    (h : checkDecl fuel kE₀ (.«def» nlevels ty val) ka = some kE₁) :
+    (h : checkDecl fuel kE₀ (.«def» nlevels ty val hintHeight?) ka = some kE₁) :
     ∃ (ty' val' : Expr ζ₀ nlevels 0) (u : Level nlevels),
       KExpr.Denotes E₀ nlevels 0 ty ty' ∧
       KExpr.Denotes E₀ nlevels 0 val val' ∧
@@ -531,7 +531,7 @@ theorem checkDecl_def_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {fuel nlevels : Na
       EntryWF E₀ (.«def» ty' val') ∧
       EnvWF (E₀.snoc (.«def» ty' val')) ∧
       KEnv.Denotes kE₁ (E₀.snoc (.«def» ty' val')) ∧
-      kE₁ = kE₀.push (.«def» nlevels ty val (kExprMaxHeight kE₀ val + 1)) := by
+      kE₁ = kE₀.push (.«def» nlevels ty val (hintHeight?.getD (kExprMaxHeight kE₀ val + 1))) := by
   dsimp only [checkDecl] at h
   split at h; swap; · cases h
   rename_i hchk
@@ -4365,7 +4365,7 @@ private theorem sigs_lookup_some_lt {ζ : Sigs} {pos : Nat} {x : (sig : Sig) × 
 to the kernel environment by `checkDecl`. -/
 def KDecl.MatchesEntry : KDecl → KEntry → Prop
   | .«axiom» nlevels ty, .«axiom» nl t => nl = nlevels ∧ t = ty
-  | .«def» nlevels ty val, .«def» nl t v _ => nl = nlevels ∧ t = ty ∧ v = val
+  | .«def» nlevels ty val _, .«def» nl t v _ => nl = nlevels ∧ t = ty ∧ v = val
   | .«theorem» nlevels ty _, .«theorem» nl t => nl = nlevels ∧ t = ty
   | .«opaque» nlevels ty _, .«opaque» nl t => nl = nlevels ∧ t = ty
   | .«inductive» kI, .«inductive» kI' => kI' = kI
@@ -4411,7 +4411,7 @@ theorem checkDecl_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KEnv} {
   | «axiom» nlevels ty =>
     obtain ⟨t', _, _, _, hent, hwf, hden, hpush⟩ := checkDecl_axiom_sound hE₀ hkE₀ hka h
     exact ⟨_, _, _, hpush, ⟨rfl, rfl⟩, hent, hwf, hden, fun ha => hpush ▸ .snoc_small ha trivial⟩
-  | «def» nlevels ty val =>
+  | «def» nlevels ty val _ =>
     obtain ⟨t', v', _, _, _, _, _, hent, hwf, hden, hpush⟩ := checkDecl_def_sound hE₀ hkE₀ hka h
     exact ⟨_, _, _, hpush, ⟨rfl, rfl, rfl⟩, hent, hwf, hden, fun ha => hpush ▸ .snoc_small ha trivial⟩
   | «theorem» nlevels ty val =>
@@ -4459,7 +4459,7 @@ theorem checkDeclSmall_sound {ζ₀ : Sigs} {E₀ : Env ζ₀} {kE₀ kE₁ : KE
       KEnv.Denotes kE₁ (E₀.snoc entry) := by
   cases d with
   | «axiom» _ _ => simp [checkDeclSmall] at h
-  | «def» nlevels ty val =>
+  | «def» nlevels ty val _ =>
     obtain ⟨t', v', _, _, _, _, _, hent, hwf, hden, _⟩ := checkDecl_def_sound hE₀ hkE₀ hka h
     exact ⟨_, _, hent, nofun, trivial, hwf, hden⟩
   | «theorem» nlevels ty val =>

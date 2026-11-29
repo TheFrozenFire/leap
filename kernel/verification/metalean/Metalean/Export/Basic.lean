@@ -118,7 +118,8 @@ def Expr.beqSpec (e₁ e₂ : Expr) : { b : Bool // e₁ = e₂ → b = true } :
 termination_by (sizeOf e₁, 1)
 end
 
-/-- Wrapper giving `Export.Expr` O(1) hash + pointer-short-circuited `BEq` for DAG memoisation. -/
+/-- Wrapper giving `Export.Expr` O(1) `cachedHash` + structural `BEq` (hash pre-check followed by
+recursive structural comparison) for DAG memoisation. -/
 structure HashExpr where
   expr : Expr
 
@@ -156,8 +157,11 @@ structure InductiveType where
   type : Expr
   numParams : Nat
   numIndices : Nat
+  all : List Name
   ctors : List Name
   numNested : Nat
+  isRec : Bool
+  isReflexive : Bool
   isUnsafe : Bool
 deriving DecidableEq, Repr
 
@@ -165,6 +169,11 @@ structure Constructor where
   name : Name
   levelParams : List Name
   type : Expr
+  induct : Name
+  cidx : Nat
+  numParams : Nat
+  numFields : Nat
+  isUnsafe : Bool
 deriving DecidableEq, Repr
 
 structure RecursorRule where
@@ -477,15 +486,23 @@ def parseInductiveType (t : Tables) (o : Json) : Except String InductiveType := 
     type := ← t.exprAt o "type"
     numParams := ← natAt o "numParams"
     numIndices := ← natAt o "numIndices"
+    all := ← t.namesAt o "all"
     ctors := ← t.namesAt o "ctors"
     numNested := ← natAt o "numNested"
+    isRec := ← boolAt o "isRec"
+    isReflexive := ← boolAt o "isReflexive"
     isUnsafe := ← boolAt o "isUnsafe" }
 
 def parseConstructor (t : Tables) (o : Json) : Except String Constructor := do
   pure {
     name := ← t.nameAt o "name"
     levelParams := ← t.namesAt o "levelParams"
-    type := ← t.exprAt o "type" }
+    type := ← t.exprAt o "type"
+    induct := ← t.nameAt o "induct"
+    cidx := ← natAt o "cidx"
+    numParams := ← natAt o "numParams"
+    numFields := ← natAt o "numFields"
+    isUnsafe := ← boolAt o "isUnsafe" }
 
 def parseRecursorRule (t : Tables) (o : Json) : Except String RecursorRule := do
   pure {

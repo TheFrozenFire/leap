@@ -24,7 +24,7 @@ open Metalean.Checker.Fast (FLevel)
 /-- Pure declaration submitted to the value-based Lean kernel. -/
 inductive KDecl where
   | axiom (nlevels : Nat) (ty : KExpr)
-  | def (nlevels : Nat) (ty val : KExpr)
+  | def (nlevels : Nat) (ty val : KExpr) (hintHeight? : Option Nat := none)
   | theorem (nlevels : Nat) (ty val : KExpr)
   | opaque (nlevels : Nat) (ty val : KExpr)
   | quot (eqPos : Nat)
@@ -1216,9 +1216,9 @@ def checkDecl (fuel : Nat) (kE : KEnv) (d : KDecl) (ka : KAccel := {}) : Option 
       match whnfM kE ka nlevels fuel true VCtx.empty tTy st1 with
       | some (.sort _, _) => some (kE.push (.«axiom» nlevels ty))
       | _ => none
-  | .«def» nlevels ty val =>
+  | .«def» nlevels ty val hintHeight? =>
     if checkConstDecl fuel kE nlevels ty val false ka then
-      some (kE.push (.«def» nlevels ty val (kExprMaxHeight kE val + 1)))
+      some (kE.push (.«def» nlevels ty val (hintHeight?.getD (kExprMaxHeight kE val + 1))))
     else none
   | .«theorem» nlevels ty val =>
     if checkConstDecl fuel kE nlevels ty val true ka then

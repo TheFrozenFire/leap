@@ -176,9 +176,18 @@ structure Store where
   inferOnlyCache : Std.HashMap (VCtx × KExpr × VEnv) Val := {}
   inferCache : Std.HashMap (VCtx × KExpr × VEnv) Val := {}
   equalCache : Std.HashMap (VCtx × Val × Val) Unit := {}
-  /-- Negative conversion cache for pairs already shown non-convertible (unreferenced by `StoreInv`,
-  since returning `false` from `convM` carries no `DefEq` obligation). -/
+  /-- Negative conversion cache for pairs already shown non-convertible without hitting fuel
+  exhaustion (unreferenced by `StoreInv`, since returning `false` from `convM` carries no `DefEq`
+  obligation). -/
   unequalCache : Std.HashMap (VCtx × Val × Val) Unit := {}
+  /-- Sticky per-call flag set whenever conversion hits fuel exhaustion, probe budget exhaustion,
+  or an internal `none`, preventing `withConvCache` from recording an inconclusive `false` in
+  `unequalCache`. -/
+  hitFuel : Bool := false
+  /-- Optional step budget for speculative same-head spine probes (`some n` inside a probe,
+  `none` in normal conversion, matching `kernel/src/nbe.rs::PROBE_BUDGET`). Unreferenced by
+  `StoreInv`. -/
+  probeLeft : Option Nat := none
 
 instance : Inhabited Store := ⟨{}⟩
 
@@ -924,32 +933,42 @@ theorem withCache_sound {K V : Type} [BEq K] [Hashable K]
         obtain ⟨rfl, rfl⟩ := h
         exact ⟨hrunPost p.1 p.2 hr, hins p.2 p.1 (hrunInv p.1 st p.2 hInv hr) (hrunPost p.1 p.2 hr)⟩
 
+/-- Decrement an active speculative probe budget by one conversion step. -/
+def nextProbeBudget : Option Nat → Option Nat
+  | some (n + 1) => some n
+  | _ => none
+
 /-- Equality-cache wrapper for `convM`: structural reflexivity, symmetric `equalCache` hit
-(including at opened lambda body roots), symmetric `unequalCache` hit, positive caching on
-`true`, and (when `cacheNeg = true`) negative caching on `false`. -/
-def withConvCache (vctx : VCtx) (v₁ v₂ : Val) (run : Store → Bool × Store) (st : Store)
-    (cacheNeg : Bool := true) : Bool × Store :=
+(including at opened lambda body roots), symmetric `unequalCache` hit, speculative probe budget
+check, positive caching on `true`, and negative caching on `false` only when no sub-call hit
+fuel/budget exhaustion (`!st'.hitFuel`). -/
+def withConvCache (vctx : VCtx) (v₁ v₂ : Val) (run : Store → Bool × Store) (st : Store) :
+    Bool × Store :=
   if v₁ == v₂ then (true, st)
   else if (st.equalCache[(vctx, v₁, v₂)]?).isSome then (true, st)
   else if (st.equalCache[(vctx, v₂, v₁)]?).isSome then (true, st)
   else if (st.unequalCache[(vctx, v₁, v₂)]?).isSome then (false, st)
   else if (st.unequalCache[(vctx, v₂, v₁)]?).isSome then (false, st)
   else
-    let (res, st') := run st
-    if res then
-      (true, { st' with equalCache := st'.equalCache.insert (vctx, v₁, v₂) () })
-    else if cacheNeg then
-      (false, { st' with unequalCache := st'.unequalCache.insert (vctx, v₁, v₂) () })
-    else (false, st')
+    match st.probeLeft with
+    | some 0 => (false, { st with hitFuel := true })
+    | p =>
+      let prevHit := st.hitFuel
+      let (res, st') := run { st with hitFuel := false, probeLeft := nextProbeBudget p }
+      let st'' := { st' with hitFuel := prevHit || st'.hitFuel }
+      if res then
+        (true, { st'' with equalCache := st''.equalCache.insert (vctx, v₁, v₂) () })
+      else if !st'.hitFuel then
+        (false, { st'' with unequalCache := st''.unequalCache.insert (vctx, v₁, v₂) () })
+      else (false, st'')
 
 theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx}
     {v₁ v₂ : Val} {run : Store → Bool × Store} {res : Bool} {st st' : Store}
-    {cacheNeg : Bool}
     (hE : EnvWF E) (hInv : StoreInv E ℓ st)
     (hrefl : v₁ = v₂ → ConvPost E ℓ vctx v₁ v₂)
     (hrunInv : ∀ b s s', StoreInv E ℓ s → run s = (b, s') → StoreInv E ℓ s')
-    (hrunPost : ∀ s', run st = (true, s') → ConvPost E ℓ vctx v₁ v₂)
-    (h : withConvCache vctx v₁ v₂ run st cacheNeg = (res, st')) :
+    (hrunPost : ∀ s s', StoreInv E ℓ s → run s = (true, s') → ConvPost E ℓ vctx v₁ v₂)
+    (h : withConvCache vctx v₁ v₂ run st = (res, st')) :
     StoreInv E ℓ st' ∧ (res = true → ConvPost E ℓ vctx v₁ v₂) := by
   unfold withConvCache at h
   by_cases hbeq : (v₁ == v₂) = true
@@ -985,27 +1004,49 @@ theorem withConvCache_sound {ζ : Sigs} {E : Env ζ} {ℓ : Nat} {vctx : VCtx}
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
             exact ⟨hInv, fun hf => by cases hf⟩
           · simp only [hneg2] at h
-            cases hr : run st with
-            | mk b s' =>
-              rw [hr] at h; dsimp only at h
-              have hs' := hrunInv b st s' hInv hr
-              cases b with
-              | false =>
-                simp only [Bool.false_eq_true, ↓reduceIte] at h
-                cases cacheNeg with
-                | true =>
-                  simp only [↓reduceIte, Prod.mk.injEq] at h
-                  obtain ⟨rfl, rfl⟩ := h
-                  exact ⟨hs', fun hf => by cases hf⟩
+            have hstep : ∀ p,
+                (let prevHit := st.hitFuel
+                 let (res0, s') := run { st with hitFuel := false, probeLeft := nextProbeBudget p }
+                 let st'' := { s' with hitFuel := prevHit || s'.hitFuel }
+                 if res0 = true then
+                   (true, { st'' with equalCache := st''.equalCache.insert (vctx, v₁, v₂) () })
+                 else if !s'.hitFuel = true then
+                   (false, { st'' with unequalCache := st''.unequalCache.insert (vctx, v₁, v₂) () })
+                 else (false, st'')) = (res, st') →
+                StoreInv E ℓ st' ∧ (res = true → ConvPost E ℓ vctx v₁ v₂) := by
+              intro p hrun
+              cases hr : run { st with hitFuel := false, probeLeft := nextProbeBudget p } with
+              | mk b s' =>
+                rw [hr] at hrun; dsimp only at hrun
+                have hs' := hrunInv b { st with hitFuel := false, probeLeft := nextProbeBudget p } s' hInv hr
+                cases b with
                 | false =>
-                  simp only [Bool.false_eq_true, ↓reduceIte, Prod.mk.injEq] at h
-                  obtain ⟨rfl, rfl⟩ := h
-                  exact ⟨hs', fun hf => by cases hf⟩
-              | true =>
-                simp only [↓reduceIte] at h
+                  simp only [Bool.false_eq_true, ↓reduceIte] at hrun
+                  cases hhf : s'.hitFuel with
+                  | false =>
+                    simp only [hhf] at hrun
+                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hrun
+                    exact ⟨hs', fun hf => by cases hf⟩
+                  | true =>
+                    simp only [hhf] at hrun
+                    obtain ⟨rfl, rfl⟩ := Prod.mk.inj hrun
+                    exact ⟨hs', fun hf => by cases hf⟩
+                | true =>
+                  simp only [↓reduceIte] at hrun
+                  obtain ⟨rfl, rfl⟩ := Prod.mk.inj hrun
+                  have hpost : ConvPost E ℓ vctx v₁ v₂ :=
+                    hrunPost { st with hitFuel := false, probeLeft := nextProbeBudget p } s' hInv hr
+                  exact ⟨hs'.insertEqual hpost, fun _ => hpost⟩
+            cases hp : st.probeLeft with
+            | none => rw [hp] at h; exact hstep none h
+            | some n =>
+              cases n with
+              | zero =>
+                rw [hp] at h
                 obtain ⟨rfl, rfl⟩ := Prod.mk.inj h
-                have hpost : ConvPost E ℓ vctx v₁ v₂ := hrunPost s' hr
-                exact ⟨hs'.insertEqual hpost, fun _ => hpost⟩
+                exact ⟨hInv, fun hf => by cases hf⟩
+              | succ m =>
+                rw [hp] at h; exact hstep (some (m + 1)) h
 
 /-! ### Compositional store-invariant preservation (`StorePres`, `ConvPres`) -/
 
