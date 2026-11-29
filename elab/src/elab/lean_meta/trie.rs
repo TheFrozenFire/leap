@@ -195,11 +195,8 @@ mod tests {
             let upsert_ir = rt.find(mk_name("Lean.Data.Trie.upsert._redArg")).unwrap();
             let find_ir = rt.find(mk_name("Lean.Data.Trie.find?._redArg")).unwrap();
             let callback = rt.fun_id(mk_name("trieTestUpdate"));
-            rt.fns[callback as usize].head = Some(DeclHead {
-                name: rt.fns[callback as usize].name,
-                params: vec![Param { x: 0, borrow: true, ty: Ty::Object }],
-                ret: Ty::Object, ext: None, body: bx(0),
-            }.into());
+            rt.fns[callback as usize].head = Some(DeclHead::new(rt.fns[callback as usize].name,
+                vec![Param { x: 0, borrow: true, ty: Ty::Object }], Ty::Object, None, bx(0)).into());
             rt.fns[callback as usize].kind = Kind::Prim(update, Own::Borrow);
             let callback = State(unsafe { alloc_closure(callback as usize, 1, 0) });
             let mut actual = State(ctor(0, &[bx(0)], 0));
