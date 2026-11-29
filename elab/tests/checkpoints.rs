@@ -255,6 +255,21 @@ fn sibling_modules_realize_on_their_own() {
     ]);
 }
 
+/// A congruence theorem an earlier declaration's proof realized has its argument kinds in the module's export, as stock's
+/// `congrKindsExt` exports every entry whose theorem the environment has, on any branch: an importer's
+/// `mkCongrSimpForConst?` finds them (no panic of its `unreachable!`).
+#[test]
+fn asynchronously_realized_congruence_kinds_are_exported() {
+    let importer = "CompPoly.Data.Classes.LawfulBEq";
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/async_realized_congr_a.lean")),
+        (importer, include_str!("fixtures/async_realized_congr_b.lean")),
+        ("CompPoly", include_str!("fixtures/sibling_congr_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join(format!("{importer}.messages"))).unwrap();
+    assert!(!messages.contains("PANIC"), "{messages}");
+}
+
 /// The extra module uses an attribute's tactic scripts record, when Lean code applies the attribute and goes back from
 /// the state they ran in, leave with that state.
 #[test]
