@@ -295,13 +295,15 @@ mod tests {
             (true, with(&[("A", "p"), ("B.«c d»", "m"), ("C", "a"), ("D", "pm")])));
         assert_eq!(imports("/- a /- nested -/ comment -/ -- line\nimport A /-- doc -/ def f := 1"), (false, with(&[("A", "p")])));
         assert_eq!(imports("/-! A module doc. -/\nimport A"), (false, init()));
+        // A tab after `import` fails inside `atomic`, back where the import began: no import, the header ends there.
+        assert_eq!(imports("import\tA"), (false, init()));
     }
 
     #[test]
     fn header_errors() {
         assert_eq!(parse_imports("public import A").unwrap_err().1, "cannot use 'public', 'meta', or 'all' without 'module'");
         assert_eq!(parse_imports("/- open").unwrap_err().1, "unterminated comment");
-        assert_eq!(parse_imports("import\tA").unwrap_err().1, "tabs are not allowed; please configure your editor to expand them");
+        assert_eq!(parse_imports("\timport A").unwrap_err().1, "tabs are not allowed; please configure your editor to expand them");
         assert_eq!(parse_imports("import 1").unwrap_err().1, "expected identifier");
     }
 }
