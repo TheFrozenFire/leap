@@ -13,9 +13,9 @@ Transcribes `ideas/kernel-end-statement.md` §§2.1–2.3 (`NameKeyDenotes`, `Ro
 `LocalTele`, `recrHeadSpecWithPerm`, `denoteCoord`, named literal expansions `C/N/L/S`,
 `liftFree`, `StageOwnerOK`, `splitFields`, `ExprDenotes`, `TypedRead`) for M1–M3.
 
-Item 12: `publicCaseTele`, `publicRecrTele`, and `recrHeadSpecWithPerm` build IH types
-directly from `Ctor.ihType` / `AuxCtor.ihType` via `Ctx.ofTypes` and `Fin.decodeSigma`,
-with zero `.sort .zero` dummy terms and zero `Option`/`.getD` fallbacks.
+`publicCaseTele`, `publicRecrTele`, and `recrHeadSpecWithPerm` build IH types directly from
+`Ctor.ihType` / `AuxCtor.ihType` via `Ctx.ofTypes` and `Fin.decodeSigma`, with no dummy terms
+or `Option`/`.getD` fallbacks.
 -/
 
 @[expose] public section
@@ -216,8 +216,7 @@ def publicIhCoreIdx {ζ : Sigs} {E : Env ζ} {ι : IndSig} {η : Head ζ (.induc
 
 /-- Build a public minor telescope for constructor `(t, c)` at depth `n` (with parameters `ps`
 and motives `ms`), permuting fields via `d.ctorPerm t c` and building IHs directly from the
-pre-IH types `allIhType` via `Ctx.ofTypes` (explicit weakening by `k`, zero `.sort .zero`
-dummy terms, zero `Option` fallbacks, Item 12). -/
+pre-IH types `allIhType` via `Ctx.ofTypes` with explicit weakening by `k`. -/
 def publicCaseTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ n : Nat} (ls : Fin ι.nlevels → Level ℓ)
     (ps : Fin ι.nparams → Expr ζ ℓ n) (ms : ι.SortIdx → Expr ζ ℓ n)
@@ -316,7 +315,7 @@ def publicRecrTele {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.induct
 λ over the public telescope (`publicRecrTele`), then the saturated `.recr η s ls l` at its
 parameters, motives, adapted minors, indices and major. Each core minor adapter is λ over
 positional fields and IHs followed by the public minor applied to those variables in public
-field and IH order, including each auxiliary specialization. Zero fallbacks (Item 12). -/
+field and IH order, including each auxiliary specialization. -/
 def recrHeadSpecWithPerm {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))
     {ℓ : Nat} (s : ι.SortIdx) (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ)
     (d : IndBlockDecor E η) : HeadSpec ζ ℓ :=
@@ -352,35 +351,57 @@ def recrHeadSpecWithPerm {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.
       (.var (IndSig.RecrBinder.major (s := s)).resolve)
     ret := ι.recrBody s }
 
-/-- Fixed domain of reserved structural spellings consulted by `BindingTable.support`
-(`ideas/kernel-end-statement.md` §2.1 line 199): the 14 `Known` slots, the remaining
-reserved-signature/quotient prerequisites, the 4 binder gadgets, and the pinned native reference
-operations. Independent of which names are installed. -/
+/-- Fixed domain of the 120 reserved structural spellings consulted by `BindingTable.support`
+(`ideas/kernel-end-statement.md` §2.1 line 199; `synthetic.rs` `FIXED` (25) ∪
+`native::GROUP_SPELLINGS` (105), 10 shared): the 14 `Known` slots, the 7 remaining
+reserved-signature/quotient prerequisites, the 4 binder annotation gadgets, and the
+independently looked-up members of the pinned native reference groups (including native result
+bindings). Independent of which names are installed. -/
 def fixedSpellings : List Lean.Name :=
-  -- 14 Known slots (`nbe.rs:754-769`):
+  -- 14 `nbe::Known` slots:
   [ `Nat, `Nat.zero, `Nat.succ,
     `String, `String.ofList,
     `Char, `Char.ofNat,
     `List, `List.nil, `List.cons,
     `Bool.true, `Bool.false,
     `eagerReduce, `And,
-  -- Remaining reserved-signature / quotient prerequisites (`builtins.rs:296-298`):
-    `False, `True, `True.intro,
-    `Eq, `Eq.refl, `Bool,
-    `Nonempty, `Nonempty.intro,
-    `Iff, `Iff.intro,
-    `propext, `Classical.choice,
-    `Quot, `Quot.mk, `Quot.lift, `Quot.ind, `Quot.sound,
-    `Lean.trustCompiler,
-  -- 4 binder annotation gadgets (`ideas/inductive-admission.md` §2):
+  -- 7 remaining reserved-signature / quotient prerequisites (`synthetic.rs` `FIXED`):
+    `True, `Bool, `Eq, `Nonempty, `Iff, `Quot, `Quot.mk,
+  -- 4 binder annotation gadgets (`inductive::Gadgets`):
     `outParam, `semiOutParam, `optParam, `autoParam,
-  -- Pinned native Nat reference operations (`native.rs`):
-    `Nat.add, `Nat.sub, `Nat.mul, `Nat.pow,
-    `Nat.div, `Nat.mod, `Nat.gcd,
-    `Nat.beq, `Nat.ble,
-    `Nat.land, `Nat.lor, `Nat.xor,
-    `Nat.shiftLeft, `Nat.shiftRight,
-    `Nat.pred, `Nat.bitwise ]
+  -- 95 remaining members of `native::GROUP_SPELLINGS` (105 total minus 10 already above):
+    `Acc, `Acc.intro, `Acc.rec,
+    `Add, `Add.mk, `Add.rec,
+    `And.intro, `And.rec,
+    `BEq, `BEq.mk, `BEq.rec,
+    `Bool.rec,
+    `Decidable, `Decidable.intro, `Decidable.isFalse, `Decidable.isTrue, `Decidable.rec,
+    `Div, `Div.mk, `Div.rec,
+    `Eq.rec, `Eq.refl,
+    `Exists, `Exists.intro, `Exists.rec,
+    `False, `False.rec,
+    `HAdd, `HAdd.mk, `HAdd.rec,
+    `HDiv, `HDiv.mk, `HDiv.rec,
+    `HEq, `HEq.rec, `HEq.refl,
+    `HMod, `HMod.mk, `HMod.rec,
+    `HMul, `HMul.mk, `HMul.rec,
+    `HSub, `HSub.mk, `HSub.rec,
+    `Iff.intro, `Iff.rec,
+    `LE, `LE.mk, `LE.rec,
+    `LT, `LT.mk, `LT.rec,
+    `Mod, `Mod.mk, `Mod.rec,
+    `Mul, `Mul.mk, `Mul.rec,
+    `Nat.le, `Nat.le.below, `Nat.le.below.rec, `Nat.le.below.refl, `Nat.le.below.step,
+    `Nat.le.rec, `Nat.le.refl, `Nat.le.step, `Nat.rec,
+    `OfNat, `OfNat.mk, `OfNat.rec,
+    `Or, `Or.inl, `Or.inr, `Or.rec,
+    `PProd, `PProd.mk, `PProd.rec,
+    `PSigma, `PSigma.mk, `PSigma.rec,
+    `PUnit, `PUnit.rec, `PUnit.unit,
+    `Sub, `Sub.mk, `Sub.rec,
+    `True.intro, `True.rec,
+    `WellFounded, `WellFounded.intro, `WellFounded.rec,
+    `WellFoundedRelation, `WellFoundedRelation.mk, `WellFoundedRelation.rec ]
 
 /-- Public-order symbolic redex context `P, M, m, f` for recursor rule `(t, c)` (§3.2). -/
 def publicRuleRedexCtx {ζ : Sigs} (E : Env ζ) {ι : IndSig} (η : Head ζ (.inductive ι))

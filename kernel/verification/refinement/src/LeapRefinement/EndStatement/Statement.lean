@@ -6,25 +6,7 @@ public import LeapRefinement.EndStatement.Realizes
 # End Statement §§4–7: `WorldFamily`, `Coherent`, `QueryPost`, `PhysicalAt`, `ExactAt`, `KernelSound`, Premises, and `KernelConsistentStmt`
 
 Lean 4.36.0-rc2 transcription of `ideas/kernel-end-statement.md` §§4–7 for the M1–M3 alphabets
-(`Allowed 1`, `Allowed 2`, `Allowed 3`). M4 placeholders (`StepPinnedM4`, `ExternalBytesEq`,
-snapshot/artifact observations, `KernelEntryPointsSoundStmt` for `FullAlphabet`) are omitted
-from Lean until M4 enters the Lean specification (Items 5 & 11).
-
-Repairs included here (Batch B):
-- Item 1 (`InHouseShellOps`): replaces the contradictory `finishAttributedChecks` /
-  `finishErrorFraming` / `submitErrorFraming` with `FinishBatchPost`, `SubmitBatchPost`,
-  and `transactionShellLaws` (guarded by `UsesTransactions A`, covering both `.Ok` and `.Err`
-  and M2 value-ID ownership).
-- Item 3 & Item 10 (`ExtractionAndHostPremises`): lawful `hashMapLaws`/`hashSetLaws`
-  (`LawfulRustEq`), `coreStdLaws` (`core.mem.take`, `Result.is_err`, `Option.eq`, `Str.eq`,
-  `catch_unwind`), slot-scoped `nativeOnceLockLaw`, content-only `arcIdentityAndCowLaws`,
-  `limitsScopeLaws` (with sufficient-budget normal-return clause), and refined `GoodTranscript` /
-  `BadTranscript`.
-- Item 4 (`PhysicalAt`): anchors every observation at its own event's post-state `p[idx]?`
-  (never `endState p`), with bidirectional catalogue equality, real `savedFrame` checks at
-  `p[fr.eventIdx]?`, and exact M1–M3 `boundary` checks.
-- Item 6 (`WorldFamily` / `Coherent`): zero existential `baseWorld`/`replayRel` fields;
-  `Coherent` enforces scope invariance of both `coord` and `indDecor`.
+(`Allowed 1`, `Allowed 2`, `Allowed 3`). M4 constructs enter when M4 roots are extracted.
 -/
 
 @[expose] public section
@@ -65,7 +47,7 @@ def requiredCompletedCuts {p : RustPrefix} (J : Selection p) (h : HistoryCut) : 
 
 /-- Logical world family `WorldFamily p J` (§4.1) for M1–M3:
 assigns a `World` to every required completed cut and its predecessors via a `Diagram`, with
-no witness-chosen `baseWorld`/`replayRel` predicates (Items 5/11 & 6). -/
+no witness-chosen `baseWorld`/`replayRel` predicates. -/
 structure WorldFamily (p : RustPrefix) (J : Selection p) where
   diagram : Diagram
   coversReq : ∀ h, requiredCompletedCuts J h → diagram.inDom h
@@ -81,7 +63,7 @@ def Coherent {p : RustPrefix} {J : Selection p} (D : WorldFamily p J) : Prop :=
       (W.atScope sc₁).indDecor η = (W.atScope sc₂).indDecor η) ∧
     ScopeResolveEq h W
 
-/-! ### §4.1 Query syntax peeling, safe scoping, and `QueryPost` (M3; Item 9 refinements in Batch C) -/
+/-! ### §4.1 Query syntax peeling, safe scoping, and `QueryPost` (M3) -/
 
 /-- Peel the first `n` written `Lam`/`Let` binders of expression handle `e` in `nodes`. -/
 def peelWrittenBinders (nodes : Nat → Option Kernel.expr_ast.Node) :
@@ -200,8 +182,8 @@ inductive LocalTeleWF {ζ : Sigs} (E : Env ζ) {ℓ : Nat} :
       LocalTeleWF E (Ξ.snocLet A v)
 
 /-- Exact domain-by-domain comparison of the `n` returned Π/λ binder domains `doms` (in
-`postArenas`) against the `n` peeled source binders of `Ξ` (`ideas/kernel-end-statement.md` §4.1
-lines 462–463, Item 9, Astra M3·H10 / Neon #17). Each returned domain `d` is read in `postArenas`
+`postArenas`) against the `n` peeled source binders of `Ξ` (`ideas/kernel-end-statement.md` §4.1).
+Each returned domain `d` is read in `postArenas`
 under its preceding source prefix telescope `Ξ'` and required to be `TypedRead`-coherent and
 definitionally equal (after prior let substitutions `Ξ'.letSubst`) to that binder's source domain
 `A` — for BOTH `snocVar` AND `snocLet` binders. -/
@@ -226,8 +208,8 @@ inductive ReturnedDomainsMatch {ζ : Sigs} (E : Env ζ) {pre : punitEnv.as ⟶ E
       E[Ξ.toCtx] ⊢ D.subst Ξ.letSubst ≡ A.subst Ξ.letSubst : .sort u →
       ReturnedDomainsMatch E BPost postArenas ps hnodup (Ξ.snocLet A v) (doms ++ [d])
 
-/-- Query semantic postcondition `QueryPost` (`ideas/kernel-end-statement.md` §4.1 lines 460–464,
-Item 9): reads input handles in `preArenas` and returned result in `postArenas`, compares every
+/-- Query semantic postcondition `QueryPost` (`ideas/kernel-end-statement.md` §4.1):
+reads input handles in `preArenas` and returned result in `postArenas`, compares every
 returned Π/λ domain (including let-introduced locals) in its preceding source prefix telescope
 after `letSubst` via `ReturnedDomainsMatch`, and requires `TypedRead` on every returned body. -/
 def QueryPost (W : World) (epoch eventIdx : Nat)
@@ -311,7 +293,7 @@ def preInputFingerprint (preInp : Kernel.parse.Input) (v : U32) (f : U128) : Pro
     Kernel.declaration.identical.Fingerprints.expr f0 preInp v = Result.ok (.Ok f, f1)
 
 /-- Unconditional physical/structural accounting `PhysicalAt p o`
-(`ideas/kernel-end-statement.md` §4.1 line 384, Item 4):
+(`ideas/kernel-end-statement.md` §4.1):
 - Anchors **every** observation at its own event `p[idx]?` (never `endState p`), so historical
   observations survive later rollbacks and input drops, and buggy earlier rows are caught
   immediately even if the input is later rolled back or dropped.
@@ -572,11 +554,10 @@ def PositionalInductiveOnlySound (A : Call → Prop) : Prop :=
     (∀ o ∈ observations p, PhysicalAt p o) ∧
     ∀ (J : Selection p), ∃ D : WorldFamily p J, FamilyOKCore false D
 
-/-! ### §5 Premises by kind: `ExtractionAndHostPremises` (Item 3 & 10) and `InHouseShellOps` (Item 1) -/
+/-! ### §5 Premises by kind: `ExtractionAndHostPremises` and `InHouseShellOps` -/
 
-/-- Lawfulness of a Rust `PartialEq` instance against Lean's `DecidableEq` (required so
-`hashMapLaws`, `hashSetLaws`, and `Option.eq` never assert false equations for non-structural
-comparators, Item 10). -/
+/-- Lawfulness of a Rust `PartialEq` instance against Lean's `DecidableEq`, scoping
+`hashMapLaws`, `hashSetLaws`, and `Option.eq` to structural comparators. -/
 def LawfulRustPartialEq {K : Type} [DecidableEq K] (peq : core.cmp.PartialEq K K) : Prop :=
   ∀ a b : K, peq.eq a b = Result.ok (decide (a = b))
 
@@ -585,7 +566,7 @@ def LawfulRustEq {K : Type} [DecidableEq K] (eqI : core.cmp.Eq K) : Prop :=
   LawfulRustPartialEq eqI.partialEqInst
 
 /-- Closed set of operational laws for the fixed Aeneas translation and Rust/host primitive
-implementations (`ideas/kernel-end-statement.md` §5 item 2, Items 3 & 10).
+implementations (`ideas/kernel-end-statement.md` §5).
 
 Every field is lawful against real Rust and contains **no** typing, `EnvWF`, or batch-validity
 premise. Pure deterministic stdlib externals will additionally be moved into concrete model
@@ -657,10 +638,7 @@ structure ExtractionAndHostPremises : Prop where
             if y = x then Result.ok false
             else _root_.std.collections.hash.set.HashSet.contains eqI hashI bhI (Kernel.core.borrow.Borrow.Blanket T) hashI eqI s y)
   /-- Assumes `core.mem.take`, `Result.is_err`, `Option.eq` (under `LawfulRustPartialEq`),
-  and `Str.eq` obey exact kernel-independent Rust stdlib semantics (Item 3, §C of
-  `host-model-astra.md`). Kernel-specialized `catch_unwind`, `native.authorized.LOADED`, and
-  in-house `limits.Limits.enter`/`Scope.exit` live in `InHouseShellOps` until the Rust worker's
-  `catch_worker`/`Budget` factoring and `Kernel.Model.*` linking replace them. -/
+  and `Str.eq` obey exact kernel-independent Rust stdlib semantics. -/
   coreStdLaws :
     (∀ {T : Type} (dI : core.default.Default T) (x d : T),
       dI.default = Result.ok d → _root_.core.mem.take dI x = Result.ok (x, d)) ∧
@@ -712,7 +690,7 @@ structure ExtractionAndHostPremises : Prop where
         | some x => x = a ∧ ∀ y, back (some y) = y
         | none => back none = a)
 
-/-! ### Interim concurrent shell operational contract (`InHouseShellOps`, Item 1) -/
+/-! ### Interim concurrent shell operational contract (`InHouseShellOps`) -/
 
 /-- Monotone extension of frozen term/level arenas (a worker's forked `Terms` agrees with the
 batch base `tBase` on every existing node and level cell). -/
@@ -753,7 +731,7 @@ inductive WorkerRunChain (tBase : Kernel.term.Terms) (env : Kernel.env.Environme
       WorkerRunChain tBase env jobs st₀ List.nil stMid (some (idx, err))
 
 /-- Operational postcondition of `Kernel.parse.Input.finish inp = Result.ok (res, inp')`
-matching `parse.rs:1859-1945` and `Funs.lean:11130-11244` exactly (Item 1):
+matching `parse.rs:1859-1945`:
 - Always clears `pending` and `pending_batch` while **preserving** queued `inp.jobs`,
   `inp.transaction_failed` (poison is set by outer `transaction_result`, never `finish`),
   `inp.env`, `inp.views`, and `inp.transaction`.
@@ -802,7 +780,7 @@ def FinishBatchPost (inp inp' : Kernel.parse.Input)
          True)
 
 /-- Operational postcondition of `Kernel.parse.Input.submit inp budget = Result.ok (res, inp')`
-matching `parse.rs:1982-2110` and `Funs.lean:11544-11695` (Item 1):
+matching `parse.rs:1982-2110`:
 never sets `transaction_failed` (outer `transaction_result` sets poison); distinguishes opening
 `finish` from taking `inp.jobs` into `pending_batch` and partial spawn failure. -/
 def SubmitBatchPost (inp inp' : Kernel.parse.Input) (budget : Usize)
@@ -837,8 +815,8 @@ def SubmitBatchPost (inp inp' : Kernel.parse.Input) (budget : Usize)
       batch.store_budget = budget)
 
 /-- Separate interim operational contract for the in-house concurrent shell and (only when
-`UsesTransactions A`) transaction driver (`ideas/kernel-end-statement.md` §5 lines 418–423,
-Items 1 & 10). Contains **no** `EnvWF`, typed-batch, or accepted-prefix premise. -/
+`UsesTransactions A`) transaction driver (`ideas/kernel-end-statement.md` §5).
+Contains no `EnvWF`, typed-batch, or accepted-prefix premise. -/
 structure InHouseShellOps (A : Call → Prop) : Prop where
   /-- Assumes a worker handle created by `parse::checkers::run` and joined via `Handle::wait`
   delivers an actual return value of the spawned closure `f ()` (never fabricating a completion). -/
@@ -848,8 +826,9 @@ structure InHouseShellOps (A : Call → Prop) : Prop where
       _root_.parse.checkers.run inst f = Result.ok (.Ok h) →
       _root_.parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b)
-  /-- Temporary in-house `worker_entry` panic-boundary adapter (lives in `InHouseShellOps`, NOT
-  `ExtractionAndHostPremises`, until the Rust worker's polymorphic `catch_worker` lands). -/
+  /-- **Going (removed on re-extraction with `catch_worker` + named `worker_run`):**
+  states that a normal return of the monomorphized `catch_unwind` over `worker_entry.closure`
+  came from executing `parse.worker_loop` on those exact arguments and captures. -/
   workerCatchUnwindBridge :
     ∀ (inst : Kernel.core.panic.unwind_safe.UnwindSafeAssertUnwindSafeworker_entryclosure)
        (t : Kernel.term.Terms) (e : Kernel.env.Environment) (s : Kernel.nbe.Store)
@@ -867,8 +846,9 @@ structure InHouseShellOps (A : Call → Prop) : Prop where
           Result.ok (r1, t1, s1, cb1, at1) ∧
         aus1 = (t1, e, s1, jobs, order, verified, queues, wid, base, cb1, at1) ∧
         aus2 = (t1, e, s1, jobs, order, verified, queues, wid, base, cb1, at1)
-  /-- Temporary in-house fixed-slot `OnceLock` bridge for `native::authorized::LOADED` (lives in
-  `InHouseShellOps` rather than `ExtractionAndHostPremises` per `host-model-astra.md` §C). -/
+  /-- **Going (replaced by the fixed per-slot initializer proof / effect-aware `OnceLock` model):**
+  states that `OnceLock::get_or_init` on `native::authorized::LOADED[i]` returns a result of that
+  slot's fixed initializer closure `native.authorized.closure(i)`. -/
   nativeOnceLockBridge :
     ∀ (a : Array (_root_.std.sync.once_lock.OnceLock Kernel.native.Reference) 3#usize)
       (i : Usize) (ol : _root_.std.sync.once_lock.OnceLock Kernel.native.Reference)
@@ -880,9 +860,8 @@ structure InHouseShellOps (A : Call → Prop) : Prop where
         ol i = Result.ok r →
       Kernel.native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once i () =
         Result.ok r
-  /-- Temporary in-house `Limits::enter`/`Scope::exit` bridge (polymorphic in `T`, non-pruning,
-  lives in `InHouseShellOps` until the Rust worker's Route (a) `Budget` struct extracts `exit`
-  transparently). -/
+  /-- **Going (removed on re-extraction with `Budget`-as-value on `Engine`):**
+  states that `Scope::exit sc r` returns either `r` unchanged or `Err (.Unsupported diag)`. -/
   limitsScopeBridge :
     ∀ {T : Type} (lim : _root_.limits.Limits) (sc : _root_.limits.Scope)
       (r r' : core.result.Result T KernelError),
@@ -950,8 +929,7 @@ inductive ModeledPrefix (S : Support) (ext : Extend S)
 /-! ### Exact M1–M3 target theorem statements (types only — no proofs, no `sorry`) -/
 
 /-- Exact statement type of `kernel_entry_points_sound_interim` for an M1–M3 alphabet `A` (§5).
-(The full M4 `kernel_entry_points_sound` statement over `FullAlphabet` is deferred until M4
-definitions and extracted roots enter Lean, Items 5 & 11.) -/
+(The M4 `kernel_entry_points_sound` statement over `FullAlphabet` enters with M4.) -/
 def KernelEntryPointsSoundInterimStmt (A : Call → Prop) : Prop :=
   (host : ExtractionAndHostPremises) → (ops : InHouseShellOps A) → KernelSound A
 

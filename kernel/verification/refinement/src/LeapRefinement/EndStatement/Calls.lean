@@ -9,10 +9,8 @@ Lean 4.36.0-rc2 transcription of `ideas/kernel-end-statement.md` §§1.1–1.2 a
 M1–M3 alphabets (`tier ≤ 3`). M4 calls (views, artifacts, snapshots, inspections, memory
 release) remain specified on the page and are omitted from Lean until M4 roots are extracted.
 
-`StepPinnedSlice` / `ExecPinnedSlice` is the M1–M3 slice transition graph over the fixed
-Aeneas-extracted functions in `Kernel.Funs` (Departure 4: explicitly named as a slice graph,
-not the final M4 production graph).
--/
+`StepPinnedSlice` / `ExecPinnedSlice` is the M1–M3 transition graph over the extracted functions
+in `Kernel.Funs`. -/
 
 @[expose] public section
 

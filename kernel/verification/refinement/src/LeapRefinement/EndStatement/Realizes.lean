@@ -6,21 +6,7 @@ public import LeapRefinement.EndStatement.Syntax
 # End Statement §3: Declarations, Inductive Blocks, `Realizes`, `CatalogueEq`, and `AxiomLedger`
 
 Transcribes `ideas/kernel-end-statement.md` §§3.1–3.3 for M1–M3 (`HistoryCut` has `.fresh`
-and `.snoc` only; M4 `.loaded`/`.imported` cuts and `BaseEq`/`ReplayEq` are deferred until
-M4 enters Lean).
-
-Repairs included here (Batch B):
-- Item 2: `ScopeResolveEq` ties `BindingTable.resolve` and `BindingTable.support` to physical
-  `NameKeyDenotes` placements in `cutNamedRows h`; `BindingsExtend` enforces seed identity,
-  `aboveSeed` prefix composition, and all-scope `coord`/`indDecor` preservation; `CatalogueEq`
-  enforces scope invariance of both `coord` and `indDecor`, `ScopeResolveEq`, and full per-role
-  surjectivity above private `PUnit`; `FreshSeedEq` clears `coord`, `resolve`, `support`, and
-  `indDecor`.
-- Item 6: removes existential `baseWorld`/`replayRel` parameters from `RealizesCore`/`CutOKCore`.
-- Item 8 (core): `AxiomLedger` reads each safe axiom's type at its introducing predecessor world
-  and transports it along the prefix arrow (fixing `∀ sc` once `resolve` is constrained);
-  `StepDeclCore` flagged branch preserves `BindingsExtend`, rejects fresh `MutualDefinitions _ .Safe`,
-  and accounts for generated recursors on `unsafe inductive`.
+and `.snoc` only; M4 `.loaded`/`.imported` cuts and `BaseEq`/`ReplayEq` enter with M4).
 -/
 
 @[expose] public section
@@ -100,7 +86,7 @@ inductive ExprTreeEq (a₁ a₂ : CapturedArenas) : U32 → U32 → Prop where
       a₁.nodes e₁.val = some (.Str s₁) → a₂.nodes e₂.val = some (.Str s₂) →
       s₁ = s₂ → ExprTreeEq a₁ a₂ e₁ e₂
 
-/-! ### Physical cut placements and exact `resolve` / `support` binding equations (Item 2) -/
+/-! ### Physical cut placements and exact `resolve` / `support` binding equations (§2.1) -/
 
 /-- All installed `(rowKey, occurrence, decl, postArenas)` rows accumulated along an M1–M3
 `HistoryCut` in installation order. -/
@@ -113,7 +99,7 @@ def cutNamedRows : HistoryCut → List (U32 × Occurrence × Kernel.env.Decl × 
         d, ev.rows.postArenas)
 
 /-- Exact physical resolution and reserved-spelling support equations `BindingTableAt`
-(`ideas/kernel-end-statement.md` §2.1 lines 190–199, Item 2):
+(`ideas/kernel-end-statement.md` §2.1):
 - `B.resolve slot = some occ` iff `occ` is an installed placement in `cutNamedRows h` whose
   structural name equals `slot`'s `NameKeyDenotes` in `sc.arenas`.
 - `B.support k = some occ` iff `k ∈ fixedSpellings` and `occ` is an installed placement in
@@ -400,7 +386,7 @@ def stageR0Rules {ζ₀ : Sigs} {ι : IndSig} : HeadRuleSet (ζ₀.snoc (.induct
     | .there _ => True
     | .here    => k = .indDF ∨ k = .ctorDF ∨ k = .recrDF
 
-/-- `TypedFieldExchange` (`ideas/kernel-end-statement.md` §3.2 line 382, Item 7):
+/-- `TypedFieldExchange` (`ideas/kernel-end-statement.md` §3.2):
 requires well-formed public and positional field contexts in `stageFRules`, well-typed inverse
 variable substitutions `toPubSubst` / `toPosSubst` induced by `ctorPerm`, explicit `TypeEqR`
 domain agreement for every ordinary and recursive field (carrying binder telescopes, target sorts,
@@ -461,10 +447,9 @@ def TypedFieldExchange {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Indu
     let f₂ := publicIhCoreIdx decor s c q₂
     (p.toLean (ι.allCtorIhFieldPos s c f₁)).val < (p.toLean (ι.allCtorIhFieldPos s c f₂)).val)
 
-/-- Exact family-stage binding table `FamilyStageTable` (`ideas/kernel-end-statement.md` §2.1 & §3.2,
-Item 7, Neon #8): pins the single shared stage-`F` binding table `B_F` to `B₀` extended **only**
-by the submitted primary families `T_0, ..., T_{m-1}` at their §3.2 ordinals `0 .. m-1` (never
-allowing `B_F` to rebind an existing name like `Bogus` to a new family). -/
+/-- Exact family-stage binding table `FamilyStageTable` (`ideas/kernel-end-statement.md` §2.1 & §3.2):
+pins the single shared stage-`F` binding table `B_F` to `B₀` extended only
+by the submitted primary families `T_0, ..., T_{m-1}` at their §3.2 ordinals `0 .. m-1`. -/
 def FamilyStageTable {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.as ⟶ E₀.as}
     (B₀ : BindingTable E₀ pre₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     (block : Kernel.declaration.InductiveBlock)
@@ -591,8 +576,8 @@ inductive DirectNestedHit {ζ₀ : Sigs} {E₀ : Env ζ₀} {pre₀ : punitEnv.a
   | letBody {e t v b k} : arenas.nodes e.val = some (.Let t v b) →
       DirectNestedHit B₀ arenas primaryNames b k → DirectNestedHit B₀ arenas primaryNames e k
 
-/-- Finite FIFO nested specialization closure (`ideas/kernel-end-statement.md` §3.2 line 383,
-`ideas/inductive-admission.md` §§6–7, Astra M1·B5 closure separator):
+/-- Finite FIFO nested specialization closure (`ideas/kernel-end-statement.md` §3.2,
+`ideas/inductive-admission.md` §§6–7):
 - Assigns a list `auxKeys` of length `ι.nnested` matching `I.auxSorts` position-for-position
   (container head, member sort, raw level reading, abstracted parameter expressions).
 - Pairwise distinct up to structural `AuxSpecKeyEq` (rejects duplicated keys!).
@@ -632,8 +617,8 @@ def AuxDiscoverySpec {ζ₀ : Sigs} (E₀ : Env ζ₀) {pre₀ : punitEnv.as ⟶
           List.Forall₂ (UnivTreeEq preArenas preArenas) kj.rawLevels (auxKeys[a.val]'(by omega)).rawLevels ∧
           List.Forall₂ (ExprTreeEq preArenas preArenas) kj.abstractedParams (auxKeys[a.val]'(by omega)).abstractedParams)
 
-/-- Submitted inductive block correspondence (`ideas/kernel-end-statement.md` §3.2 item 1, Item 7):
-uses ONE pinned family-stage binding table `B_F` (`FamilyStageTable`) shared across all constructors,
+/-- Submitted inductive block correspondence (`ideas/kernel-end-statement.md` §3.2):
+uses one pinned family-stage binding table `B_F` (`FamilyStageTable`) shared across all constructors,
 `TypedFieldExchange`, and exact FIFO nested specialization closure `AuxDiscoverySpec`. -/
 structure SubmittedIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {pre₀ : punitEnv.as ⟶ E₀.as}
     (B₀ : BindingTable E₀ pre₀) {ι : IndSig} (I : Inductive ζ₀ ι)
@@ -675,8 +660,8 @@ def globalMinorIdx {ι : IndSig} (idx : ι.SortIdx) (c : Fin (ι.allNctors idx))
   | .inl s => (Fin.encodeSigma ι.nctors ⟨s, c⟩).val
   | .inr a => Fin.sum ι.nctors + (Fin.encodeSigma ι.auxNctors ⟨a, c⟩).val
 
-/-- Pre-conversion oriented recursor rule RHS syntax check (`ideas/inductive-admission.md` §10
-line 249, `ideas/kernel-end-statement.md` §3.2 line 386, Neon #4 & #5, Astra M1·B5):
+/-- Pre-conversion oriented recursor rule RHS syntax check (`ideas/inductive-admission.md` §10,
+`ideas/kernel-end-statement.md` §3.2):
 `genRhs[idx, c] := λ P M m f, m_{mi} f (λ x : Δ_1, r_{t_1}.{recLvls} P M m k_1(x) (f_{h_1} x)) ...`
 Checked directly on raw post-arena trees BEFORE conversion or use of the new ι rule:
 - Peels exact `nBinders = nparams + nMotives + nMinors + arity` `Node.Lam` binders (refutes `Sort 0`).
@@ -750,8 +735,7 @@ def OrientedRuleRhs {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inducti
               arenas.nodes xNode.val = some (.Bound idxVal) ∧
               idxVal.val = ihArity - 1 - x.val))
 
-/-- Generated package correspondence (`ideas/kernel-end-statement.md` §3.2 item 2 & public role
-ordinals lines 390–395, Item 7):
+/-- Generated package correspondence (`ideas/kernel-end-statement.md` §3.2):
 - Exact §3.2 public role ordinals `[T_0..T_{m-1}, ctors..., T_0.rec..T_{m-1}.rec, T_0.rec_1..T_0.rec_N]`
   matching decoded names (`NameKeyDenotes`), kinds, arities, owner, metadata, and `SafeDecl`.
 - Recursor signature checked in `stageCRules` and `.all`, matching `recrHeadSpecWithPerm`.
@@ -845,10 +829,9 @@ structure GeneratedRecCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I
               (E₀.snoc (.«inductive» I))[redexCtx] ⊢
                 (rhsExpr.wkClosed.apps allVars) ≡ satRedex : redexRet
 
-/-- Named weaker positional inductive clause (`PositionalInductiveOnlySound`, §3.2 line 399,
-Item 7, Neon #4): requires `KInductive.Denotes`, recursor signature formation, and typing of each
-actual rule RHS at its positional symbolic redex Π-type `posRuleRedexPiType` (refuting `Sort 0`
-while intentionally omitting pre-conversion orientation). -/
+/-- Named weaker positional inductive clause (`PositionalInductiveOnlySound`, §3.2):
+requires `KInductive.Denotes`, recursor signature formation, and typing of each
+actual rule RHS at its positional symbolic redex Π-type `posRuleRedexPiType`. -/
 structure PositionalIndCorresp {ζ₀ : Sigs} (E₀ : Env ζ₀) {ι : IndSig} (I : Inductive ζ₀ ι)
     {pre₁ : punitEnv.as ⟶ (E₀.snoc (.«inductive» I)).as}
     (B₁ : BindingTable (E₀.snoc (.«inductive» I)) pre₁)
@@ -1047,7 +1030,7 @@ def StepDeclCore (fullInd : Bool) (h : HistoryCut) (ev : SubmittedRecord) (W₀ 
             (Hspec : HeadSpec (W₀.ζ.snoc .quot) sig.params.val.length),
             B₀.coord occEq = some (.ind ηEq ⟨0, by decide⟩) ∧
             (W₀.E.get ηEq).block = Eq.block ∧
-            -- Read submitted `sig.ty` in predecessor `W₀` (Neon #9 / Astra M1·H12):
+            -- Read submitted `sig.ty` in predecessor `W₀`:
             TypedRead W₀.E .all B₀ captured.preArenas.nodes captured.preArenas.levels
               sig.params.val hnodup .nil (fun _ => none) sig.ty A₀ (.sort u) ∧
             quotHeadSpec (W₀.E.snoc (.quot ηEq)) .here kq
@@ -1067,7 +1050,7 @@ def StepDeclCore (fullInd : Bool) (h : HistoryCut) (ev : SubmittedRecord) (W₀ 
             (A : Expr W₀.ζ sig.params.val.length 0) (u : Level sig.params.val.length)
             (Hspec : HeadSpec W₀.ζ sig.params.val.length),
             B₀.coord occTy = some (.quotTy ηQuot) ∧
-            -- Ctor must precede either eliminator (Neon #10):
+            -- Constructor `Quot.mk` must precede either eliminator:
             (qkind = .Lift ∨ qkind = .Induction →
               ∃ occMk, B₀.coord occMk = some (.quotMk ηQuot)) ∧
             quotHeadSpec W₀.E ηQuot kq
@@ -1158,7 +1141,7 @@ def FreshSeedEq (W : World) : Prop :=
 
 /-- `RealizesCore` (`ideas/kernel-end-statement.md` §3.3) for M1–M3: structural recursion on
 `HistoryCut` parameterized solely by `fullInd` (zero existential `baseWorld`/`replayRel`
-predicates, Item 6). -/
+predicates). -/
 def RealizesCore (fullInd : Bool) (D : Diagram) : (h : HistoryCut) → D.inDom h → Prop
   | .fresh _, hh => FreshSeedEq (D.world _ hh)
   | .snoc h ev, hh =>
@@ -1208,7 +1191,7 @@ def safeAxiomOccurrences : HistoryCut → List SafeAxiomEntry
       else []
     safeAxiomOccurrences h ++ newAxs
 
-/-- `CatalogueEq D h` (`ideas/kernel-end-statement.md` §3.3, Item 2):
+/-- `CatalogueEq D h` (`ideas/kernel-end-statement.md` §3.3):
 - Every `atScope` binding table at `D[h]` shares the same `coord` AND `indDecor` maps.
 - `ScopeResolveEq h W`: `resolve` and `support` match the physical placements of `cutNamedRows h`.
 - `dom(B.coord) = safeOccurrences h`.
@@ -1246,7 +1229,7 @@ def CatalogueEq (D : Diagram) (h : HistoryCut) (hh : D.inDom h) : Prop :=
     | .quot, η =>
       ∃ o, (W.atScope sc).coord o = some (.quotTy η))
 
-/-- Bidirectional axiom ledger `AxiomLedger D h hh` (`ideas/kernel-end-statement.md` §3.3, Fable B6):
+/-- Bidirectional axiom ledger `AxiomLedger D h hh` (`ideas/kernel-end-statement.md` §3.3):
 - Forward: every retained safe axiom entry `entry ∈ safeAxiomOccurrences h` corresponds to an
   `Entry.axiom` head `η` in `W.E` with matching arity, whose type equals the transport along
   `preIntro : WIntro.E.as ⟶ W.E.as` of its reading at its introducing predecessor world `WIntro`.
