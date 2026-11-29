@@ -1047,6 +1047,8 @@ pub fn case_tag<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref) -> R<usize> {
     let (k, d) = live(o)?;
     match k {
         K_EXPR | K_LEVEL => Ok(rt.host.hs.slot(d).tag as usize),
+        // `ModuleData`'s one constructor.
+        super::env::K_MODULE_DATA => Ok(0),
         _ => trap(format!("case on an external object of kind {k}")),
     }
 }
@@ -1079,6 +1081,10 @@ fn proj_uncached<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, i: usize, k: usize, 
         let map = super::env::handle_const2modidx(rt, o.raw())?;
         let field = unsafe { ctor_get(map, i) };
         return Ok(field);
+    }
+    // An artifact image's `ModuleData`, its fields made on first projection.
+    if k == super::env::K_MODULE_DATA {
+        return super::env::module_data_field(rt, o.raw(), i);
     }
     // A collection of `Environment.asyncConstsMap`, materialized.
     if k == super::env::K_ASYNC_CONSTS {
@@ -1193,6 +1199,7 @@ pub fn sproj<C: Core>(rt: &mut Rt<MetaHost<C>>, o: Ref, _n: usize, off: usize) -
         (K_LEVEL, 0) => level_data(rt, o),
         // `SMap.stage₁`: false, as for every environment after its imports.
         (super::env::K_CONSTS, 0) => Ok(0),
+        (super::env::K_MODULE_DATA, 0) => Ok(super::env::module_data_is_module(rt, o.raw())),
         _ => trap(format!("scalar projection at {off} of an external object of kind {k}")),
     }
 }

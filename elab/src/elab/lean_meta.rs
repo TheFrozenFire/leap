@@ -3082,7 +3082,7 @@ pub fn set_build_imports(names: &[String], build_modules: &[String], dependencie
 
 /// The image of `module`, a module the build's dependency set built, made from its artifact: each `.olean` part a
 /// `ModuleData` of the module's imports and the entries its artifact holds for that part, its constants the native
-/// environment's (their names `env::artifact_names` gives it). Its IR is the artifact's, but for the modules of stock's toolchain, whose IR is the runtime's own
+/// environment's, which the `ModuleData` Lean code gets for it makes on first access (`env::artifact_module_data`). Its IR is the artifact's, but for the modules of stock's toolchain, whose IR is the runtime's own
 /// program (stock's `.ir` on the search path), as Lean's executable links them. Our stack's toolchain ([`toolchain_set`])
 /// is its artifacts' images, IR included.
 fn artifact_image(module: &str) -> Option<lean_rt::images::Provided> {
