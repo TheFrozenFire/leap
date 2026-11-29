@@ -2,13 +2,14 @@
 """nightly-bisect.py OUT: the commits behind the nightly's new failures. OUT is a nightly.sh output; its failures
 (verdict.json) that the previous full nightly's (the newest earlier one whose Lean tests ran) did not have are the
 items: a module of a cold-build shard (mathlib-NAME: it failed, built incompatible with stock, or its messages differ
-from stock's) or a Lean test. Items of one shard with the same first line (select.py's signature) share one
-representative, at most REPS per shard. Each probe (shard-probe.sh, on a gate VM, in a checkout of the probed commit
-with main's shard-probe.sh beside) builds a shard's representatives with their closures in the shard's workspace, or
-runs its tests, and judges them as verdict.py does. Both endpoints first: a representative that passes at OUT's
-revision is not reproduced, one that fails at the previous nightly's revision too fails through the data. The others
-are bisected on main's first-parent line between the two revisions, SPLIT probes per round at once, until one commit
-is left: the first one the item fails at (a landing's merge, named by its branch). No round starts after HOURS.
+from stock's), a module of Lean core (it failed, or built incompatible with stock or with other IR) or a Lean test.
+Items of one shard with the same first line (select.py's signature) share one representative, at most REPS per shard.
+Each probe (shard-probe.sh, on a gate VM, in a checkout of the probed commit with main's shard-probe.sh beside) builds a
+shard's representatives with their closures in the shard's workspace, runs its tests, or builds Lean core's
+representatives from source, and judges them as verdict.py does. Both endpoints first: a representative that passes at
+OUT's revision is not reproduced, one that fails at the previous nightly's revision too fails through the data. The
+others are bisected on main's first-parent line between the two revisions, SPLIT probes per round at once, until one
+commit is left: the first one the item fails at (a landing's merge, named by its branch). No round starts after HOURS.
 Writes OUT/culprits.txt (each culprit with its branch and items, then the items not bisected and why) and
 OUT/culprits.json; the infra agent routes the culprits to their owners. Probe outputs go to OUT/bisect/."""
 import json, os, re, subprocess, sys, tempfile, time
@@ -34,7 +35,7 @@ def rows(path):
 
 def failures(out):
     return {(f['part'], f['item']): f['first'] for f in json.loads((out / 'verdict.json').read_text())['failures']
-            if f['item'] and (f['part'] in WORKSPACES or f['part'] == 'tests')}
+            if f['item'] and (f['part'] in WORKSPACES or f['part'] == 'tests' or (f['part'] == 'core' and f['item'] not in ('core', 'lean')))}
 
 
 def full(d):
@@ -55,6 +56,13 @@ def judge(part, item, d):
         for r in (r for f in sorted((d / 'tests').glob('ours-*.jsonl')) for r in rows(f)):
             if run.test_rel(r['dir'], r['name']) == item:
                 return not r['pass'] and item not in deviations
+        return None
+    if part == 'core':
+        ir_deviations = dict(l.split('\t', 1) for l in (REPO / 'bench/file-build/ir-deviations.tsv').read_text().splitlines())
+        for r in rows(d / 'core/core/status.jsonl') + rows(d / 'core/lean/status.jsonl'):
+            if r['module'] == item:
+                return (r.get('status') != 'built' or r.get('compatible') is not True or
+                        (r.get('irCompatible') is False and item not in ir_deviations))
         return None
     built = {r['module']: r for r in rows(d / 'build/status.jsonl')}
     if item not in built:
@@ -78,7 +86,7 @@ def probe(out, commit, part, items):
             (Path(tree) / 'bench/gate').mkdir(exist_ok=True)
             (Path(tree) / 'bench/gate/shard-probe.sh').write_text((HERE / 'shard-probe.sh').read_text())
             (Path(tree) / 'bench/gate/shard-probe.sh').chmod(0o755)
-            args = ([str(d), 'mathlib', WORKSPACES[part]] if part in WORKSPACES else [str(d), 'tests']) + sorted(items)
+            args = [str(d), *(('mathlib', WORKSPACES[part]) if part in WORKSPACES else (part,))] + sorted(items)
             d.parent.mkdir(parents=True, exist_ok=True)
             with open(f'{d}.log', 'w') as log:
                 subprocess.run(['bench/remote/remote-run', 'bench/gate/shard-probe.sh', *args], cwd=tree, stdout=log,
