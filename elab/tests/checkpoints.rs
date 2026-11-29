@@ -2600,5 +2600,5 @@ fn conv_cbv_shares_handles_once() {
 /// variables the body uses are used.
 #[test]
 fn postponed_let_rec_bodies_use_their_variables() {
-    check_project(&[("CompPoly", include_str!("fixtures/let_rec_postponed_uses.lean"))]);
+    check_project(&[("AeneasMeta", include_str!("fixtures/let_rec_postponed_uses.lean"))]);
 }
