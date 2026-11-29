@@ -1,6 +1,6 @@
 name = "leap_refinement"
 version = "0.1.0"
-defaultTargets = ["Kernel", "LeapRefinement"]
+defaultTargets = ["KernelModel", "Kernel", "LeapRefinement"]
 packagesDir = "../metalean/.lake/packages"
 
 [leanOptions]
@@ -24,6 +24,11 @@ path = ".lake/aeneas"
 name = "mathlib"
 git = "https://github.com/leanprover-community/mathlib4"
 rev = "v4.36.0-rc2"
+
+[[lean_lib]]
+name = "KernelModel"
+srcDir = "models"
+leanOptions = { autoImplicit = false, weak.linter.mathlibStandardSet = false }
 
 [[lean_lib]]
 name = "Kernel"

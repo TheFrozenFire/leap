@@ -121,21 +121,13 @@ KERNEL_DIR="$work/kernel" DEST="$out" LLBC="$llbc" \
 mkdir -p "$gen_dir"
 cp "$out/Kernel/Types.lean" "$gen_dir/Types.lean"
 cp "$out/Kernel/Funs.lean" "$gen_dir/Funs.lean"
-cp "$out/Kernel/TypesExternal_Template.lean" "$gen_dir/TypesExternal.lean"
-cp "$out/Kernel/FunsExternal_Template.lean" "$gen_dir/FunsExternal.lean"
+cp "$out/Kernel/TypesExternal_Template.lean" "$gen_dir/TypesExternal_Template.lean"
+cp "$out/Kernel/FunsExternal_Template.lean" "$gen_dir/FunsExternal_Template.lean"
 cp "$here/lean/Kernel/Monotonicity.lean" "$gen_dir/Monotonicity.lean"
 
-# Model num_bigint::biguint::BigUint by its exact nonnegative integer value (`Nat`)
-# rather than leaving it an opaque type axiom, matching `Kernel/Model/BigUintTypes.lean`.
-python3 - "$gen_dir/TypesExternal.lean" <<'PY'
-import pathlib, sys
-p = pathlib.Path(sys.argv[1])
-s = p.read_text()
-old = 'axiom num_bigint.biguint.BigUint : Type'
-new = 'structure num_bigint.biguint.BigUint where\n  val : Nat\n  deriving DecidableEq, Inhabited'
-assert old in s, f"Expected {old!r} in {p}"
-p.write_text(s.replace(old, new, 1))
-PY
+# Verify reviewed external interfaces (`TypesExternal.lean`, `FunsExternal.lean`, `models/KernelModel/*`)
+# cover every symbol in the fresh raw templates.
+python3 "$refinement/scripts/check_external_templates.py"
 
 gen_digest=$("$here/generated-digest.sh" "$gen_dir")
 charon_ver=$("$CHARON" version)
