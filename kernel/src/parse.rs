@@ -1904,6 +1904,8 @@ impl Input {
     /// The cold re-check of the jobs of `batch` before `before` that no worker covered, under [`catch_worker`]: the first
     /// failure it finds, a panic included.
     fn recheck(&mut self, batch: &PendingBatch, seen: &[bool], before: usize) -> Option<crate::error::Error> {
+        // The parser may have built terms since the batch was submitted; its workers are joined, so they freeze.
+        self.t.freeze();
         let terms = self.t.fork();
         let base = terms.checkpoint();
         let store = self.stores.pop().unwrap_or_default();
@@ -2886,6 +2888,35 @@ mod tests {
         let error = input.flush().unwrap_err().to_string();
         assert!(error.contains("cov_wrong"), "{error}");
         assert_eq!([checks_of("cov_first"), checks_of("cov_a"), checks_of("cov_late"), checks_of("cov_wrong")], [1, 1, 1, 1]);
+    }
+
+    /// A reordered batch submitted while the stream goes on (`declare`'s submit at `BATCH` declarations) reports its
+    /// earliest failure through the cold re-check, though the parser built terms after the submit: `cov2_wrong`, which
+    /// the schedule never reaches.
+    #[test]
+    fn the_cold_recheck_follows_terms_built_after_the_submit() {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let mut input = input_with(1);
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let identity = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        let a = input.env.name("cov2_a");
+        let uses_a = input.t.constant(a, &[]);
+        let mut batch = vec![("cov2_first", arrow, identity), ("cov2_a", arrow, identity), ("cov2_wrong", prop, identity), ("cov2_late", prop, uses_a)];
+        let fillers: Vec<String> = (batch.len()..REORDER_MIN_JOBS).map(|i| format!("cov2_ok{i}")).collect();
+        batch.extend(fillers.iter().map(|n| (n.as_str(), arrow, identity)));
+        for (name, ty, value) in batch {
+            let name = input.env.name(name);
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty }, value, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+        }
+        input.submit(STORE_BYTES).unwrap();
+        input.t.node(Node::Pi(arrow, arrow));
+        let error = input.flush().unwrap_err().to_string();
+        assert!(error.contains("cov2_wrong"), "{error}");
     }
 
     /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
