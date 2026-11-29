@@ -1400,21 +1400,34 @@ fn a_restaged_replay_is_the_replay() {
 
     // The same sections, with the input written as an image and loaded back after the first and after the second:
     // the second image is written over the first's mapped rows and the second section's replayed ones.
+    // As a build does, every module is named before any section comes, and a loaded image names again those it lacks.
     let files = [BootstrapImageFile::new(), BootstrapImageFile::new()];
+    let named = [&foundation_module, &dependent_module, &holder, &checked];
     let mut restaged = input();
+    for module in named {
+        restaged.name_native_module(module.index, module.name).unwrap();
+    }
     let mut sections = Vec::new();
     for (i, (module, section)) in modules.into_iter().enumerate() {
-        import(&mut restaged, module, section);
+        assert_eq!(restaged.import_module_artifact(module, &section.bytes, section.hash).unwrap(), Provenance::Source);
         sections.push((module.index, section.hash));
         if let Some(file) = files.get(i) {
             write_bootstrap(&restaged, &file.0, &sections, TOOLCHAIN).unwrap();
             restaged = load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
             assert!(matches!(restaged.views.artifacts[&module.index].rows, InstalledRows::Mapped(_)));
+            for later in &named[i + 1..] {
+                restaged.name_native_module(later.index, later.name).unwrap();
+            }
         }
     }
     assert!(matches!(restaged.views.artifacts[&holder.index].rows, InstalledRows::Owned { .. }));
     assert_eq!(restaged.count, installed);
-    let restaged_section = holds_alias(&mut restaged, &checked, "AliasAgain");
+    let checkpoint = restaged.begin_module_artifact(&checked).unwrap();
+    let alias = restaged.env.name("Alias");
+    let alias = restaged.visible_constant(alias);
+    let ty = restaged.t.constant(alias, &[]);
+    axiom(&mut restaged, "AliasAgain", ty);
+    let restaged_section = restaged.commit_module_artifact(checkpoint, &checked, Provenance::Source).unwrap();
     assert_eq!(restaged_section.bytes, replayed.bytes);
     assert_eq!(restaged_section.hash, replayed.hash);
     assert_eq!(restaged.count, replay.count);
