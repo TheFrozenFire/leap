@@ -2077,6 +2077,12 @@ fn info_tree_variables_take_uniq_names() {
     check_project(&[("CompPoly", include_str!("fixtures/info_tree_uniq_names.lean"))]);
 }
 
+/// Match branch variables retain their link to generalized binders for info-tree linters.
+#[test]
+fn match_generalized_binder_info() {
+    check_project(&[("CompPoly", include_str!("fixtures/match_generalized_binder_info.lean"))]);
+}
+
 /// The existential form of a coinductive predicate's functor is traced under `trace.Meta.MkIffOfInductiveProp`.
 #[test]
 fn mk_iff_of_inductive_prop_traces() {

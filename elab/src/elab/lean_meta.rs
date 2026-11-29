@@ -17,7 +17,6 @@ mod image_index;
 mod externs;
 mod fun_ind;
 mod reserved;
-mod fresh;
 mod lcnf;
 mod config;
 mod grind;
@@ -1419,7 +1418,6 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         lean_rt::prims::json::register(rt);
         fun_ind::register(rt);
         reserved::register(rt);
-        fresh::register(rt);
         lcnf::register(rt);
         config::register(rt);
         info::register(rt);
