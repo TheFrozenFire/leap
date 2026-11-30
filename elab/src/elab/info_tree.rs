@@ -217,6 +217,15 @@ impl Tree {
         }
     }
 
+    /// Whether the tree is a tactic block's (`runTactic`'s node under its contexts): what fills a hole once.
+    pub(crate) fn is_tactic_block(&self) -> bool {
+        match self {
+            Tree::Context(_, t) => t.is_tactic_block(),
+            Tree::Node(Info::Tactic { .. }, _) => true,
+            _ => false,
+        }
+    }
+
     fn has_hole_for(&self, m: u32) -> bool {
         match self {
             Tree::Hole(x) => *x == m,

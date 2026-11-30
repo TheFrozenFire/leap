@@ -3,6 +3,7 @@ import Mathlib.Tactic.Linter.UnusedTactic
 import Mathlib.Tactic.Use
 import Mathlib.Util.Notation3
 import Mathlib.Data.Set.Insert
+import Qq
 
 -- The linters reading info trees see stock's: `<;>`'s nodes on the path Batteries' linter walks (the macro's node
 -- names it, the `focus` token and the separators have nodes of their own), and the tactic blocks Lean code's terms
@@ -28,6 +29,17 @@ local notation3 "ONE" => (⟨1, by decide⟩ : {n : Nat // n < 2})
 #guard_msgs in
 example : ∃ n ∈ ({1} : Set Nat), n = 1 := by
   use 1, by simp
+
+-- A term Lean code postponed and elaborated again keeps the tree of the elaboration that succeeded in its hole: the
+-- binder's use in the quotation stays visible to the unused variables linter.
+open Qq Lean Meta in
+#guard_msgs in
+def quotedMatchBinder (e : Q(Nat)) : MetaM Q(Nat) := do
+  match e with
+  | ~q($a + 1) =>
+    let some p ← pure (some a) | return e
+    return q($p * 2)
+  | _ => return e
 
 -- A command's `cmdPos` is where the top-level command begins: its first token, the guard's for a guarded command.
 open Lean Elab Command in

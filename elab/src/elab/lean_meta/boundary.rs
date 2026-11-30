@@ -1829,13 +1829,15 @@ fn info_mark<C: Core>(rt: &mut Rt<H<C>>) -> InfoMark {
     InfoMark { trees: info.trees.len(), assignment: info.assignment.clone() }
 }
 
-/// The trees the native elaborator recorded since `mark` and the holes it filled since, in the Lean caller's info
-/// state (its `Core.State` in `core_ref`): a tactic block the caller's synthesis runs fills the hole the term's tree
-/// left for it, which the caller's tree has.
+/// The trees the native elaborator recorded since `mark`, and the holes tactic blocks it ran filled since, in the Lean
+/// caller's info state (its `Core.State` in `core_ref`): a tactic block the caller's synthesis runs fills the hole the
+/// term's tree left for it, which the caller's tree has. A tactic block runs once; a postponed term's hole stays the
+/// native elaborator's, which may elaborate it again (`withInfoHole` fills a hole at each attempt), its last attempt
+/// the one its conversion takes.
 fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, mark: InfoMark, core_ref: O, ms_ref: O) -> R<()> {
     let trees = rt.elab().info.trees.split_off(mark.trees);
     let filled: Vec<(u32, std::rc::Rc<crate::elab::info_tree::Tree>)> = rt.elab().info.assignment.iter()
-        .filter(|&(m, t)| mark.assignment.get(m).is_none_or(|old| !std::rc::Rc::ptr_eq(old, t)))
+        .filter(|&(m, t)| t.is_tactic_block() && mark.assignment.get(m).is_none_or(|old| !std::rc::Rc::ptr_eq(old, t)))
         .map(|(&m, t)| (m, t.clone()))
         .collect();
     let mctx = unsafe { ctor_get(*cell_val(ms_ref), 0) };
