@@ -1962,9 +1962,16 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
         }
     };
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    let parent = unsafe { libc::getpid() };
     match unsafe { libc::fork() } {
         -1 => panic!("fork the run of {m}'s main: {}", std::io::Error::last_os_error()),
         0 => {
+            #[cfg(target_os = "linux")]
+            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0
+                || unsafe { libc::getppid() } != parent
+            {
+                unsafe { libc::_exit(1) }
+            }
             unsafe {
                 libc::dup2(output.as_raw_fd(), 1);
                 libc::dup2(output.as_raw_fd(), 2);
