@@ -2883,8 +2883,8 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, WF.eqnInfoExt.name, declRangeExt.name,
-      extraModUses.name, indirectModUseExt.name, Meta.coeDeclAttr.ext.name]
+      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, WF.eqnInfoExt.name,
+      PartialFixpoint.eqnInfoExt.name, declRangeExt.name, extraModUses.name, indirectModUseExt.name, Meta.coeDeclAttr.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -3095,6 +3095,25 @@ unsafe def wfEqnEntries (n : Name) (levelParams : Array Name) (type value : Expr
   }
   return #[recordEntry WF.eqnInfoExt.name (n, info)]
 
+/-- The `partial_fixpoint`, `inductive_fixpoint` or `coinductive_fixpoint` definition (`registerEqnsInfo`'s cleaned
+predefinition), its clique, packed non-recursive definition, fixed parameters and the clique's fixpoint kinds (0
+partial, 1 coinductive, 2 inductive), used by its equations and (co)induction principles. -/
+unsafe def partialFixpointEntries (n : Name) (levelParams : Array Name) (type value : Expr) (declNames : Array Name)
+    (declNameNonRec : Name) (kinds : Array Nat) (numFixed : Nat) (perms : Array FixedParamPerm)
+    (revDeps : Array (Array (Array Nat))) : IO (Array RecordEntry) := do
+  let kind : Nat → PartialFixpointType
+    | 0 => .partialFixpoint
+    | 1 => .coinductiveFixpoint
+    | _ => .inductiveFixpoint
+  let info : PartialFixpoint.EqnInfo := {
+    declName := n
+    levelParams := levelParams.toList
+    type, value, declNames, declNameNonRec
+    fixedParamPerms := { numFixed, perms, revDeps }
+    fixpointType := kinds.map kind
+  }
+  return #[recordEntry PartialFixpoint.eqnInfoExt.name (n, info)]
+
 /-- Custom eliminator `n` for `typeNames`, of `induction` or of `cases`, global when `scope` is anonymous. -/
 unsafe def customEliminatorEntries (n : Name) (induction : Bool) (typeNames : Array Name) (scope : Name) :
     IO (Array RecordEntry) :=
@@ -3301,7 +3320,8 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, WF.eqnInfoExt.name, declRangeExt.name, indirectModUseExt.name, extraModUses.name] ++
+      Structural.eqnInfoExt.name, WF.eqnInfoExt.name, PartialFixpoint.eqnInfoExt.name, declRangeExt.name,
+      indirectModUseExt.name, extraModUses.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -3442,6 +3462,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     for (n, info) in (WF.eqnInfoExt.getState env).toList do
       unless old.contains n do
         out := out.push (record [("wfRec", nameToJson n)], #[recordEntry WF.eqnInfoExt.name (n, info)])
+  if changed.contains PartialFixpoint.eqnInfoExt.name then
+    let old := PartialFixpoint.eqnInfoExt.getState env₀
+    for (n, info) in (PartialFixpoint.eqnInfoExt.getState env).toList do
+      unless old.contains n do
+        out := out.push (record [("partialFixpoint", nameToJson n)], #[recordEntry PartialFixpoint.eqnInfoExt.name (n, info)])
   if changed.contains declRangeExt.name then
     let rangeJson (r : DeclarationRange) : Json :=
       toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]
