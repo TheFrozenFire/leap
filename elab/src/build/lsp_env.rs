@@ -609,27 +609,18 @@ impl LspSession {
                 .map(|(k, pairs)| (k as u32, pairs))
                 .collect();
         let set_renamed = visible_renames(&set_renames, |_| true);
-        let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
-        for k in layout.deps..layout.names.len() {
-            let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
-            let imports: Vec<(u32, bool, bool, bool)> = layout.imports[k]
-                .iter()
-                .map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m')))
-                .collect();
-            modules.add_module(name, &imports, layout.module[k]);
-        }
+        let modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
         m.modules = Some(modules);
         m.info.cache_views(&snap);
-        m.info.plan_views(
-            m.modules.as_ref().expect("session modules"),
-            order.iter().map(|&k| k as u32),
-        );
 
         // Key cached parser export and parser tables by `base_key` alone so every open file in the
         // workspace shares them without per-file cache proliferation.
+        // INVARIANT: both caches serialize a `NameDelta` relative to `m.st.names.len()`, so NO
+        // per-file names (`layout.names[layout.deps..]`) may be interned into `m.st.names` until
+        // both `plan_cache` and `parser_cache` have finished loading/saving.
         let first_export_name = m.st.names.len();
         let parse_path = base.dir.join(super::deps::BUILTIN_PARSER);
-        let export_plan = bincode::serialize(&("lsp", base_key)).expect("lsp parser plan");
+        let export_plan = bincode::serialize(&("lsp-v2", base_key)).expect("lsp parser plan");
         let export_key = super::cache::parser_plan(&parse_path, &export_plan);
         let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
         let mut pexport =
@@ -655,9 +646,8 @@ impl LspSession {
         drop(set_data);
         let first_parser_name = e.m.st.names.len();
         let runtime = lean_meta::cache_inputs::<crate::meta::Meta>();
-        lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32));
 
-        let parser_key = super::cache::parsers(export_key.as_bytes(), b"lsp", &runtime);
+        let parser_key = super::cache::parsers(export_key.as_bytes(), b"lsp-v2", &runtime);
         let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
         let cached_ps = crate::parse::cache::load(&parser_cache, &mut e.m.st.names);
         let restored_ps = cached_ps.is_some();
@@ -705,6 +695,25 @@ impl LspSession {
                 );
             }
         }
+
+        // Only after all `base_key`-shared `NameDelta` caches are loaded/saved may we intern
+        // per-file module names into `cx.e.m.st.names`.
+        {
+            let modules = cx.e.m.modules.as_mut().expect("session modules");
+            for k in layout.deps..layout.names.len() {
+                let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, &layout.names[k]);
+                let imports: Vec<(u32, bool, bool, bool)> = layout.imports[k]
+                    .iter()
+                    .map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m')))
+                    .collect();
+                modules.add_module(name, &imports, layout.module[k]);
+            }
+        }
+        cx.e.m.info.plan_views(
+            cx.e.m.modules.as_ref().expect("session modules"),
+            order.iter().map(|&k| k as u32),
+        );
+        lean_meta::plan_imports(&cx.e, order.iter().map(|&k| k as u32));
 
         let kernel_lease = kernel_worker
             .is_ok()
