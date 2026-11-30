@@ -22,6 +22,7 @@ One page per idea, named `<short-name>.md`. Each page has:
 - [Native module artifacts](module-artifacts.md)
 - [Memory architecture](memory-architecture.md)
 - [`leap build`: building Lake projects on the stack](leap-build.md)
+- [A Lean language server on leap](language-server.md)
 - [Metatheory of nested inductives](nested-inductive-metatheory.md)
 - [The calculus boundary for a value-based Lean kernel](calculus-boundary.md)
 - [A derivation contract for the value-based kernel](kernel-contract.md)

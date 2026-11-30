@@ -573,22 +573,30 @@ impl<C: Core> Elab<C> {
             self.with_equation_options(c, |me| me.simple_equation(c, eq1))?;
             return Ok(Some(vec![eq1]));
         }
-        // `mkEqns`: the statements under the options `getEqnsFor?` runs with, the caller's under `withEqnOptions`; each
-        // equation's proof in its `realizeConst`, under `c`'s declaration options.
+        // `mkEqns`: the statements in the caller's environment, under the options `getEqnsFor?` runs with, the
+        // caller's under `withEqnOptions`; each equation's proof in its `realizeConst`, under `c`'s declaration options
+        // and in the realization's environment: for a public declaration of the module its exported view, whatever
+        // scope asks, where `tryURefl` does not see what the module imports privately.
         let types = self.without_tactic_hygiene(|me| me.eqn_realization_value(|me| me.eqn_statements_core(c)))?;
         let mut names = Vec::new();
         for (i, ty) in types.into_iter().enumerate() {
             self.check_realization_owner(c)?;
             let n = self.eq_like_name(c, &format!("eq_{}", i + 1));
-            self.with_equation_options(c, |me| me.without_tactic_hygiene(|me| {
+            let exporting = self.realization_exporting(c, n);
+            self.with_equation_options(c, |me| me.with_exporting(exporting, |me| me.without_tactic_hygiene(|me| {
                 let value = me.eqn_realization_value(|me| {
                     me.with_aux_name_base(n, |me| {
-                        me.in_equation_view(c, |me| me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty)))
+                        me.in_equation_view(c, |me| {
+                            let view = me.m.enter_view(exporting);
+                            let value = me.with_new_mctx_depth(|me| me.mk_eqn_proof(c, ty));
+                            me.m.leave_view(view);
+                            value
+                        })
                     })
                 })?;
                 let (ty, value) = me.finish_eqn_proof(ty, value)?;
                 me.publish_equation(c, n, lparams.clone(), ty, value)
-            }))?;
+            })))?;
             names.push(n);
         }
         Ok(Some(names))

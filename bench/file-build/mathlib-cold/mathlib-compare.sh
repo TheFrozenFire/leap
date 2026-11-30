@@ -21,9 +21,11 @@ key=$(awk '$1 == "Toolchain" { print $2 }' "$build/inputs.txt")
 test -s "$shared/deps/leap/$key/modules.txt"
 mkdir -p "$HOME/.cache/leap/toolchains"
 ln -sfn "$shared/deps/leap/$key" "$HOME/.cache/leap/toolchains/$toolchain"
-# A workspace with Mathlib (PIN not none) has the pinned Mathlib and its packages, whose stock reference it takes.
-if [ "$pin" != none ]; then
-test "$(git -C "$sources/mathlib" rev-parse HEAD)" = "$pin"
+# A workspace at the shared Mathlib pin (CompPoly's packages') takes the shared stock reference of Mathlib and its
+# packages; one on a Mathlib of its own (formal-mathfin) carries that Mathlib in its own reference, as a workspace
+# without Mathlib (PIN none) has only its own.
+shared_mathlib=$(git -C "$sources/mathlib" rev-parse HEAD)
+if [ "$pin" = "$shared_mathlib" ]; then
 python3 - "$sources" <<'PINS'
 import json
 from pathlib import Path
@@ -44,7 +46,7 @@ mkdir -p "$out"
 work=$(mktemp -d "$HOME/scratch/mathlib-compare.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mathlib_parser=none
-if [ "$pin" != none ]; then
+if [ "$pin" = "$shared_mathlib" ]; then
   # Stock's parser export of Mathlib, the same for every comparison at one stock Mathlib (its pin, the exporter, the
   # toolchain and the stock build it reads): made once per VM and kept in ~/.cache/leap-stock.
   ref_path=$(cat "$shared/verif-elab/comppoly-env/lean-path.txt")

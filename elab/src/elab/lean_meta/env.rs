@@ -5454,13 +5454,19 @@ pub fn module_export<C: Core>(rt: &mut Rt<H<C>>, is_module: bool, consts: &[Name
         for (level, es) in levels.iter_mut().zip(parts) {
             if unsafe { array_size(es) } > 0 {
                 inc(ext_name);
-                level.push(mk(0, &[ext_name, es], 0));
+                level.push((name.clone(), mk(0, &[ext_name, es], 0)));
             } else {
                 dec(es);
             }
         }
     }
-    let [mut exported, mut server, private] = levels.map(|l| lean_rt::prims::array::mk_array(&l));
+    // By extension name: the registry's order is the process's, which in a lane is the history of the zygote it forked
+    // from (the modules it installed before), so that a module's entries would depend on the build it is part of.
+    // Importers find an extension's entries by its name.
+    let [mut exported, mut server, private] = levels.map(|mut l| {
+        l.sort_by(|a, b| a.0.cmp(&b.0));
+        lean_rt::prims::array::mk_array(&l.into_iter().map(|(_, pair)| pair).collect::<Vec<_>>())
+    });
     if !is_module {
         dec(exported);
         dec(server);
