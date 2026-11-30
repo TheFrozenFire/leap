@@ -3,6 +3,7 @@
 //! each module's output with stock's (the equivalence check); `leap build`'s builds a Lake plan with no stock input.
 pub(crate) mod artifacts;
 pub(crate) mod deps;
+pub(crate) mod dependency_cache;
 pub(crate) mod cache;
 mod checkpoint;
 pub(crate) mod compare_artifacts;

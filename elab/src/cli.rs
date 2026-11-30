@@ -13,6 +13,10 @@
 //! - `leap exe NAME [ARG…]`: executable NAME built, its file written and run with ARG…: the program's output, then its
 //!   exit status.
 //! - `leap lean FILE`: the workspace module whose source is FILE built, its messages printed.
+//! - `leap cache get`: the workspace's dependency modules from the release server's cache
+//!   (`build::dependency_cache`) into the user's cache, which `leap build` and `leap exe` also try before building them
+//!   from source; `leap cache key` prints the archive's path on the server; `leap cache pack DIR` writes the archive
+//!   of the dependency modules a build put in the user's cache to `DIR`, for the server.
 //!
 //! `-d DIR` before the command names the workspace's directory, the current directory otherwise. The toolchain is
 //! leap's ([`TOOLCHAIN`]), installed by elan, as Lake's is the one it comes with; its base dependency set, Lean core and
@@ -78,6 +82,16 @@ pub fn main(args: &[String]) -> i32 {
             }
             if failed { 1 } else { 0 }
         }
+        [cmd, name, rest @ ..] if cmd == "exe" && name == "cache" => {
+            // Mathlib's `cache` executable fetches stock's `.olean` files, which leap does not read: its `get` is leap's.
+            match rest.first().map(String::as_str) {
+                Some("get" | "get!") => {
+                    println!("`lake exe cache get` fetches stock Lean's .olean files; getting leap's cache of the dependencies instead");
+                    ws.cache_get()
+                }
+                _ => fail("`lake exe cache` manages stock Lean's .olean files, which leap does not read: `leap cache get` gets leap's"),
+            }
+        }
         [cmd, name, rest @ ..] if cmd == "exe" => {
             let plan = ws.plan(std::slice::from_ref(name));
             let Some(exe) = plan.targets[0].exe.as_ref() else { fail(&format!("`{name}` is not an executable")) };
@@ -96,13 +110,22 @@ pub fn main(args: &[String]) -> i32 {
             }
             crate::launch::run_program(&ws.dir.join(&exe.file), rest)
         }
+        [cmd, sub] if cmd == "cache" && sub == "key" => {
+            let plan = ws.plan(&[]);
+            for (package, key) in ws.package_keys(&plan) {
+                println!("{package} {}", crate::build::dependency_cache::archive_path(&key));
+            }
+            0
+        }
+        [cmd, sub] if cmd == "cache" && sub == "get" => ws.cache_get(),
+        [cmd, sub, out] if cmd == "cache" && sub == "pack" => ws.pack_dependencies(Path::new(out)),
         [cmd, file] if cmd == "lean" => {
             let module = module_of(Path::new(file));
             let plan = ws.plan(std::slice::from_ref(&module));
             let builds = ws.build(&plan, &[module]);
             if report(&ws, &plan, &builds, Log::Other) { 1 } else { 0 }
         }
-        _ => fail("expected `build [TARGET…]`, `exe NAME [ARG…]`, `lean FILE`, `serve` or `clean`"),
+        _ => fail("expected `build [TARGET…]`, `exe NAME [ARG…]`, `lean FILE`, `cache get|key|pack DIR`, `serve` or `clean`"),
     }
 }
 
@@ -163,6 +186,29 @@ pub(crate) fn use_toolchain(set: &Path) {
     unsafe {
         std::env::set_var("LEAP_TOOLCHAIN", set);
         std::env::remove_var("LEAP_LEAN_PATH");
+    }
+}
+
+/// The packages of the dependency modules `modules`, each with its number of them, the most first.
+fn packages_by_size<'a>(modules: &[&'a crate::build::plan::Module]) -> Vec<(&'a str, usize)> {
+    let mut counts: Vec<(&str, usize)> = Vec::new();
+    for m in modules {
+        let p = m.package.as_deref().unwrap_or("?");
+        match counts.iter_mut().find(|(q, _)| *q == p) {
+            Some((_, n)) => *n += 1,
+            None => counts.push((p, 1)),
+        }
+    }
+    counts.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(b.0)));
+    counts
+}
+
+/// The dependency modules `modules` by their largest package: `mathlib and its 7 dependencies`.
+fn dependencies_label(modules: &[&crate::build::plan::Module]) -> String {
+    match packages_by_size(modules).as_slice() {
+        [] => String::from("no dependencies"),
+        [(p, _)] => p.to_string(),
+        [(p, _), rest @ ..] => format!("{p} and its {} dependencies", rest.len()),
     }
 }
 
@@ -234,16 +280,33 @@ impl Workspace {
     }
 
     /// The builds of `modules`, each made afresh, in order: while the user's cache lacks a module of the workspace's
-    /// other packages, first the build of those in `.lake/leap/dependencies`, so that the workspace's own modules build
-    /// over the set of them ([`Workspace::dependency_set`]) from the start, as every later build finds them; then the
-    /// build of `modules` in `.lake/leap/build`, over that set, or over the base set while a dependency fails. The last
-    /// build makes the workspace's set of what it and the earlier builds built ([`Workspace::with_earlier`]).
+    /// other packages, first their download from the release server's cache ([`Workspace::fetch_dependencies`]), also
+    /// when the workspace imports none of them yet, and the build of those still missing in `.lake/leap/dependencies`,
+    /// so that the workspace's own modules build over the set of them ([`Workspace::dependency_set`]) from the start,
+    /// as every later build finds them; then the build of `modules` in `.lake/leap/build`, over that set, or over the
+    /// base set while a dependency fails. The last build makes the workspace's set of what it and the earlier builds
+    /// built ([`Workspace::with_earlier`]).
     fn build(&self, plan: &Plan, modules: &[String]) -> Vec<PathBuf> {
         self.natives(plan);
-        let dependencies: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
+        let dependencies = plan.dependencies();
         let first = self.state.join("dependencies");
         let mut builds = Vec::new();
         let mut base = self.dependency_set(plan);
+        if dependencies.is_empty() {
+            // A workspace that imports none of its dependency packages yet has them ready for when it does.
+            self.fetch_dependencies(plan);
+        }
+        if base.is_none() && !dependencies.is_empty() {
+            let what = dependencies_label(&dependencies);
+            match self.fetch_dependencies(plan) {
+                crate::build::dependency_cache::Got::Missing =>
+                    println!("{what} not in the leap cache, building from source ({} modules, one-time)", dependencies.len()),
+                _ => {
+                    base = self.dependency_set(plan);
+                    if base.is_none() { println!("building the modules of {what} the leap cache lacks from source"); }
+                }
+            }
+        }
         if base.is_none() && !dependencies.is_empty() {
             let names: Vec<String> = dependencies.iter().map(|m| m.name.clone()).collect();
             self.run(plan, &self.base, &first, &names, &dependencies);
@@ -370,7 +433,7 @@ impl Workspace {
     /// the user's cache has each of them: in `~/.cache/leap/sets/KEY`, KEY its identity (`DependencySet::key`), which
     /// workspaces that share the same dependencies share. None while the cache lacks one of them, or when there are none.
     fn dependency_set(&self, plan: &Plan) -> Option<PathBuf> {
-        let dependencies: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
+        let dependencies = plan.dependencies();
         if dependencies.is_empty() { return None; }
         let base = load_set(&self.base);
         let cache = crate::build::user_cache::UserCache::open();
@@ -384,6 +447,94 @@ impl Workspace {
             crate::build::deps::DependencySet::write(&dir, &base, cache.store(), &modules, &self.base.join("head.jsonl"));
         }
         Some(dir)
+    }
+
+    /// The release server's keys of the workspace's dependency packages that the root's manifest pins by git
+    /// revision (`build::dependency_cache::key`): the package with the most of the plan's modules first, those the plan
+    /// has none of last, in the manifest's order.
+    fn package_keys(&self, plan: &Plan) -> Vec<(String, crate::artifact::Hash)> {
+        let read = |path: &Path| std::fs::read_to_string(path).ok();
+        let Some(manifest) = read(&self.dir.join("lake-manifest.json")) else { return Vec::new() };
+        let root: serde_json::Value = serde_json::from_str(&manifest).unwrap_or_default();
+        let packages_dir = self.dir.join(root["packagesDir"].as_str().unwrap_or(".lake/packages"));
+        let pins = crate::build::dependency_cache::pinned(&manifest).unwrap_or_default();
+        let base = load_set(&self.base).key();
+        let mut packages: Vec<&str> = packages_by_size(&plan.dependencies()).into_iter().map(|(p, _)| p).collect();
+        for (name, _) in &pins {
+            if !packages.contains(&name.as_str()) { packages.push(name); }
+        }
+        packages.into_iter().filter_map(|package| {
+            let (_, rev) = pins.iter().find(|(name, _)| name == package)?;
+            let own = read(&packages_dir.join(package).join("lake-manifest.json"))
+                .map_or_else(Vec::new, |m| crate::build::dependency_cache::pinned(&m).unwrap_or_default());
+            Some((package.to_string(), crate::build::dependency_cache::key(&base, package, rev, &own)))
+        }).collect()
+    }
+
+    /// The workspace's dependency modules from the release server's cache into the user's cache, its packages'
+    /// archives ([`Workspace::package_keys`]) tried in order until one is there, saying what came: `Unpacked` when an
+    /// archive came, `Had` when the user's cache had one, `Missing` when the server has none.
+    fn fetch_dependencies(&self, plan: &Plan) -> crate::build::dependency_cache::Got {
+        use crate::build::dependency_cache::Got;
+        for (package, key) in self.package_keys(plan) {
+            match crate::build::dependency_cache::get(&key, &crate::elab::lean_meta::cache_dir()) {
+                Ok(Got::Unpacked { bytes, files }) => {
+                    println!("downloaded {package} ({} modules, {} MB) from the leap cache", files / 2, bytes / 1_000_000);
+                    return Got::Unpacked { bytes, files };
+                }
+                Ok(Got::Had) => return Got::Had,
+                Ok(Got::Missing) => {}
+                Err(e) => println!("warning: the leap cache: {e}"),
+            }
+        }
+        Got::Missing
+    }
+
+    /// `leap cache get`: the workspace's dependency packages from the release server's cache, unless the user's cache
+    /// has them: the exit status.
+    fn cache_get(&self) -> i32 {
+        let plan = self.plan(&[]);
+        if !plan.dependencies().is_empty() && self.dependency_set(&plan).is_some() {
+            println!("the workspace's dependencies are in the local cache");
+            return 0;
+        }
+        match self.fetch_dependencies(&plan) {
+            crate::build::dependency_cache::Got::Unpacked { .. } => 0,
+            crate::build::dependency_cache::Got::Had => {
+                println!("the workspace's dependencies are in the local cache, downloaded from the leap cache before");
+                0
+            }
+            crate::build::dependency_cache::Got::Missing => {
+                println!("the workspace's dependencies are not in the leap cache: `leap build` builds them from source");
+                1
+            }
+        }
+    }
+
+    /// The archive of the workspace's dependency modules for the release server's cache, from the user's cache, which
+    /// a build of the workspace filled (`build::dependency_cache::pack`), in `out`: the exit status.
+    fn pack_dependencies(&self, out: &Path) -> i32 {
+        let plan = self.plan(&[]);
+        let dependencies = plan.dependencies();
+        if dependencies.is_empty() { fail("the workspace has no dependencies to pack"); }
+        let cache = crate::build::user_cache::UserCache::open();
+        let entries = cached_entries(&cache, &load_set(&self.base), &dependencies, &plan.settings())
+            .unwrap_or_else(|| fail("the user's cache lacks a dependency module: build the workspace (`leap build`) first"));
+        let root = crate::elab::lean_meta::cache_dir();
+        let mut files = Vec::with_capacity(2 * entries.len());
+        for (_, key, entry) in &entries {
+            files.push(PathBuf::from("index").join(crate::artifact::hex(key)));
+            let artifact = crate::artifact::path(cache.store(), &entry.artifact);
+            files.push(artifact.strip_prefix(&root).expect("the store in the user's cache").to_path_buf());
+        }
+        let threads = std::thread::available_parallelism().map_or(1, |n| n.get() as u32);
+        let Some((_, key)) = self.package_keys(&plan).into_iter().next() else {
+            fail("the workspace's manifest pins no dependency package by git revision")
+        };
+        let archive = crate::build::dependency_cache::pack(&key, &root, &files, out, threads).unwrap_or_else(|e| fail(&e));
+        let bytes = std::fs::metadata(&archive).map_or(0, |m| m.len());
+        println!("packed {} ({} modules, {} MB): {}", dependencies_label(&dependencies), dependencies.len(), bytes / 1_000_000, archive.display());
+        0
     }
 
     /// The workspace's set: the base set and the workspace's modules built so far.
@@ -494,6 +645,14 @@ fn cached_artifacts(cache: &crate::build::user_cache::UserCache, base: &crate::b
     modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>)
     -> Option<Vec<(String, crate::build::user_cache::Entry)>>
 {
+    Some(cached_entries(cache, base, modules, settings)?.into_iter().map(|(m, _, entry)| (m, entry)).collect())
+}
+
+/// [`cached_artifacts`], with each module's key in the user's cache.
+fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::build::deps::DependencySet,
+    modules: &[&crate::build::plan::Module], settings: &std::collections::HashMap<String, Box<serde_json::value::RawValue>>)
+    -> Option<Vec<(String, crate::artifact::Hash, crate::build::user_cache::Entry)>>
+{
     let key = base.key();
     let mut hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
         base.modules.iter().map(|m| (m.header.module.as_str(), m.hash)).collect();
@@ -501,9 +660,10 @@ fn cached_artifacts(cache: &crate::build::user_cache::UserCache, base: &crate::b
     for m in modules {
         let source = std::fs::read(&m.file).ok()?;
         let imports: Vec<crate::artifact::Hash> = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<_>>()?;
-        let entry = cache.lookup(&crate::build::user_cache::UserCache::key(&key, &m.name, &source, settings[&m.name].get(), &imports))?;
+        let module_key = crate::build::user_cache::UserCache::key(&key, &m.name, &source, settings[&m.name].get(), &imports);
+        let entry = cache.lookup(&module_key)?;
         hashes.insert(&m.name, entry.artifact);
-        entries.push((m.name.clone(), entry));
+        entries.push((m.name.clone(), module_key, entry));
     }
     Some(entries)
 }
