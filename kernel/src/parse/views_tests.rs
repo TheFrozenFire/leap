@@ -666,12 +666,15 @@ fn a_store_does_not_carry_one_views_recognitions_into_another() {
     assert_eq!(jobs[1].context.get("And"), None);
     assert_ne!(jobs[0].context.generation, jobs[1].context.generation);
     b.input.t.freeze();
-    let env = b.input.env.snapshot_for_checking();
+    let (env, env_lease) = b.input.env.snapshot_for_checking();
     for (first, second) in [(0, 1), (1, 0)] {
-        let (_, store, r) = crate::parse::check_job(b.input.t.fork(), &env, crate::nbe::Store::default(), &jobs[first]);
+        let (base, lease) = b.input.t.fork_leased();
+        let (_, store, r) = crate::parse::check_job(base.fork(), &env, crate::nbe::Store::default(), &jobs[first]);
         r.unwrap();
         assert_eq!(store.generation(), Some(jobs[first].context.generation));
-        let (_, store, r) = crate::parse::check_job(b.input.t.fork(), &env, store, &jobs[second]);
+        let (_, store, r) = crate::parse::check_job(base.fork(), &env, store, &jobs[second]);
+        drop(base);
+        b.input.t.retire(lease);
         r.unwrap();
         assert_eq!(store.generation(), Some(jobs[second].context.generation));
     }
@@ -890,9 +893,12 @@ fn a_check_refuses_a_numeral_under_a_route_to_a_copy() {
     })
     .unwrap();
     input.t.freeze();
-    let env = input.env.snapshot_for_checking();
+    let (env, env_lease) = input.env.snapshot_for_checking();
     let nat = env.name_map["Nat"];
-    let (_, _, r) = crate::parse::check_job(input.t.fork(), &env, crate::nbe::Store::default(), &job.unwrap());
+    let (base, lease) = input.t.fork_leased();
+    let (_, _, r) = crate::parse::check_job(base.fork(), &env, crate::nbe::Store::default(), &job.unwrap());
+    drop(base);
+    input.t.retire(lease);
     assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(nat).to_string()));
 }
 
@@ -937,13 +943,16 @@ fn a_rollback_or_an_ownership_starts_a_context_generation() {
     .unwrap();
     b.input.flush().unwrap();
     b.input.t.freeze();
-    let env = b.input.env.snapshot_for_checking();
+    let (env, env_lease) = b.input.env.snapshot_for_checking();
     for pair in [[0, 1], [2, 3]] {
         let [earlier, later] = pair.map(|i| &jobs[i]);
         assert!(later.context.generation > earlier.context.generation);
-        let (_, warm, r) = crate::parse::check_job(b.input.t.fork(), &env, crate::nbe::Store::default(), earlier);
+        let (base, lease) = b.input.t.fork_leased();
+        let (_, warm, r) = crate::parse::check_job(base.fork(), &env, crate::nbe::Store::default(), earlier);
         r.unwrap();
-        let (_, store, r) = crate::parse::check_job(b.input.t.fork(), &env, warm, later);
+        let (_, store, r) = crate::parse::check_job(base.fork(), &env, warm, later);
+        drop(base);
+        b.input.t.retire(lease);
         r.unwrap();
         assert_eq!(store.generation(), Some(later.context.generation));
     }

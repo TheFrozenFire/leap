@@ -238,7 +238,7 @@ pub struct Input {
     recording_deps: bool,
     dep_graph: DepGraph,
     /// The outcomes of the workers of the batch being checked.
-    pending: Vec<checkers::Handle<Outcome>>,
+    pending: Vec<Dispatched>,
     /// The in-flight batch: its jobs and schedule, from which the workers' coverage decides it, and what the cold
     /// re-check of a failed reordered batch needs.
     pending_batch: Option<PendingBatch>,
@@ -309,6 +309,15 @@ pub fn flag(v: Value<'_>, k: &str) -> Result<bool> {
 }
 impl Drop for Input {
     fn drop(&mut self) {
+        if !self.pending.is_empty() && !self.t.leased() {
+            // An unwind left a stand-in where the terms were moved out, so their leases are not this store's: the
+            // workers are joined and nothing is retired.
+            for dispatched in std::mem::take(&mut self.pending) {
+                let _ = dispatched.handle.wait();
+            }
+            self.pending_batch = None;
+            return;
+        }
         let _ = self.finish();
     }
 }
@@ -1896,8 +1905,10 @@ impl Input {
         let mut seen = vec![false; batch.as_ref().map_or(0, |b| b.jobs.len())];
         let mut earliest: Option<(usize, crate::error::Error)> = None;
         let mut panic: Option<(usize, crate::error::Error)> = None;
-        for handle in std::mem::take(&mut self.pending) {
+        for Dispatched { handle, lease } in std::mem::take(&mut self.pending) {
             let received = handle.wait().ok();
+            // The worker's value or disconnect came: its fork is gone.
+            self.t.retire(lease);
             let (failure, maybe_store, large_release, lost, covered) = settle_worker_outcome(received);
             self.large_checking_release |= large_release;
             if let Some(store) = maybe_store {
@@ -1923,7 +1934,9 @@ impl Input {
             }),
         };
         // The one exit: the batch, with its checking environment, is gone on every verdict.
-        drop(batch);
+        if let Some(batch) = batch {
+            self.release_batch(batch);
+        }
         verdict.map_err(|mut err| {
             err.import(&mut self.t);
             err
@@ -1934,7 +1947,7 @@ impl Input {
     fn recheck(&mut self, batch: &PendingBatch, seen: &[bool], before: usize) -> Option<crate::error::Error> {
         // The parser may have built terms since the batch was submitted; its workers are joined, so they freeze.
         self.t.freeze();
-        let terms = self.t.fork();
+        let (terms, lease) = self.t.fork_leased();
         let base = terms.checkpoint();
         let store = self.stores.pop().unwrap_or_default();
         let mut progress = Progress { at: 0, budget: CheckingBudget { bytes: batch.store_budget, large_release: false } };
@@ -1946,6 +1959,8 @@ impl Input {
             }
             Err(()) => Some("worker panic".into()),
         };
+        // `recheck_run` returned or its unwind was caught: its fork is gone.
+        self.t.retire(lease);
         self.large_checking_release |= progress.budget.large_release;
         found
     }
@@ -2019,9 +2034,19 @@ impl Input {
             drop(graph);
             (0..jobs.len()).collect()
         });
-        let env = std::sync::Arc::new(self.env.snapshot_for_checking());
+        let (env, snapshot) = self.env.snapshot_for_checking();
         let progress = std::env::var_os("KERNEL_PROGRESS").is_some();
-        let batch = PendingBatch { jobs: jobs.clone(), env: env.clone(), order: order.clone(), reordered, store_budget, progress };
+        // The batch owns the one checking environment; the workers get clones of it, members of its family.
+        let batch = PendingBatch {
+            jobs: jobs.clone(),
+            env: std::sync::Arc::new(env),
+            order: order.clone(),
+            reordered,
+            store_budget,
+            progress,
+            snapshot,
+        };
+        let env = &batch.env;
         let workers = crate::verified_driver::workers(self.threads.get(), jobs.len());
         let total = order.len();
         let dispatched = if workers == 1 {
@@ -2052,7 +2077,7 @@ impl Input {
         let dispatched = match dispatched {
             Ok(dispatched) => dispatched,
             Err(e) => {
-                drop(batch);
+                self.release_batch(batch);
                 return Err(e.into());
             }
         };
@@ -2067,16 +2092,18 @@ impl Input {
         &mut self,
         workers: usize,
         mut work: impl FnMut(usize, Terms, Store) -> W,
-    ) -> std::result::Result<Vec<checkers::Handle<Outcome>>, String> {
+    ) -> std::result::Result<Vec<Dispatched>, String> {
         let mut dispatched = Vec::with_capacity(workers);
         for worker_id in 0..workers {
-            let terms = self.t.fork();
+            let (terms, lease) = self.t.fork_leased();
             // A store refers only to frozen terms and its own universe levels,
             // so it keeps its values and caches from one batch to the next.
             let store = self.stores.pop().unwrap_or_default();
             match checkers::run(work(worker_id, terms, store)) {
-                Ok(handle) => dispatched.push(handle),
+                Ok(handle) => dispatched.push(Dispatched { handle, lease }),
                 Err(e) => {
+                    // The pool dropped the unstarted work, and its fork with it.
+                    self.t.retire(lease);
                     self.join_abandoned(dispatched);
                     return Err(e.to_string());
                 }
@@ -2084,11 +2111,21 @@ impl Input {
         }
         Ok(dispatched)
     }
+    /// The end of a batch: its checking environment is dropped, the workers' clones of it being gone, and the
+    /// snapshot's leases are retired.
+    fn release_batch(&mut self, batch: PendingBatch) {
+        let PendingBatch { env, snapshot, .. } = batch;
+        drop(env);
+        self.env.retire_snapshot(snapshot);
+    }
     /// Join the workers of a batch whose dispatch failed, once each, keeping their stores and large-release flags; their
     /// verdicts are moot, as the batch fails with the spawn error.
-    fn join_abandoned(&mut self, dispatched: Vec<checkers::Handle<Outcome>>) {
-        for handle in dispatched {
-            let (_, store, large_release, _, _) = settle_worker_outcome(handle.wait().ok());
+    fn join_abandoned(&mut self, dispatched: Vec<Dispatched>) {
+        for Dispatched { handle, lease } in dispatched {
+            let received = handle.wait().ok();
+            // The worker's value or disconnect came: its fork is gone.
+            self.t.retire(lease);
+            let (_, store, large_release, _, _) = settle_worker_outcome(received);
             self.large_checking_release |= large_release;
             if let Some(store) = store {
                 self.stores.push(store);
@@ -2112,7 +2149,15 @@ const REORDER_MIN_JOBS: usize = 256;
 const LOCAL_CHUNK: usize = 64;
 const STEAL_MAX: usize = 512;
 
+/// A dispatched worker and the lease of its term fork, retired once its handle has delivered.
+struct Dispatched {
+    handle: checkers::Handle<Outcome>,
+    lease: crate::term::TermsLease,
+}
+
 struct PendingBatch {
+    /// The leases of `env`'s name arenas.
+    snapshot: crate::env::SnapshotLease,
     jobs: std::sync::Arc<Vec<Job>>,
     env: std::sync::Arc<Environment>,
     /// The schedule: the original index of each position.
@@ -2150,8 +2195,7 @@ fn reorder_jobs(jobs: &[Job], t: &Terms, name_count: usize) -> Vec<usize> {
     for (i, job) in jobs.iter().enumerate() {
         name_to_job[job.decl.name as usize] = i as u32;
     }
-    let frozen = t.frozen();
-    let contiguous = frozen.nodes.contiguous();
+    let contiguous = t.base_nodes().contiguous();
     let mut owner = vec![u32::MAX; t.nodes.len()];
     let mut dep_stamp = vec![u32::MAX; n];
     let mut in_deg = vec![0u32; n];
@@ -2712,11 +2756,14 @@ mod tests {
         let late = Job { context: std::sync::Arc::clone(&queued(&input, later).context), ..late };
         input.flush().unwrap();
         input.t.freeze();
-        let env = input.env.snapshot_for_checking();
+        let (env, env_lease) = input.env.snapshot_for_checking();
         let nat = env.name_map["Nat"];
-        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &early);
+        let (base, lease) = input.t.fork_leased();
+        let (_, _, r) = check_job(base.fork(), &env, Store::default(), &early);
         assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(nat).to_string()));
-        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &late);
+        let (_, _, r) = check_job(base.fork(), &env, Store::default(), &late);
+        drop(base);
+        input.t.retire(lease);
         assert!(!r.unwrap_err().to_string().contains("unknown constant"));
     }
 
@@ -2739,10 +2786,13 @@ mod tests {
         assert_eq!(late.context.get("Nat"), Some(nat));
         input.flush().unwrap();
         input.t.freeze();
-        let env = input.env.snapshot_for_checking();
-        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), &early);
+        let (env, env_lease) = input.env.snapshot_for_checking();
+        let (base, lease) = input.t.fork_leased();
+        let (_, warm, r) = check_job(base.fork(), &env, Store::default(), &early);
         r.unwrap();
-        let (_, store, r) = check_job(input.t.fork(), &env, warm, &late);
+        let (_, store, r) = check_job(base.fork(), &env, warm, &late);
+        drop(base);
+        input.t.retire(lease);
         r.unwrap();
         assert_eq!(store.generation(), Some(late.context.generation));
     }
@@ -2774,20 +2824,23 @@ mod tests {
         axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
         let other = axiom_named(&mut input, "other", at);
         input.t.freeze();
-        let env = input.env.snapshot_for_checking();
+        let (env, env_lease) = input.env.snapshot_for_checking();
+        let (base, lease) = input.t.fork_leased();
         let (job, same, other) = (queued(&input, x), queued(&input, same), queued(&input, other));
         assert_eq!(same.context.generation, job.context.generation);
         assert!(other.context.generation > job.context.generation);
-        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), job);
+        let (_, warm, r) = check_job(base.fork(), &env, Store::default(), job);
         r.unwrap();
         assert_eq!(warm.authorizations(), 1);
-        let (_, kept, r) = check_job(input.t.fork(), &env, warm, same);
+        let (_, kept, r) = check_job(base.fork(), &env, warm, same);
         r.unwrap();
         assert_eq!(kept.authorizations(), 1);
-        let (_, fresh, r) = check_job(input.t.fork(), &env, kept, other);
+        let (_, fresh, r) = check_job(base.fork(), &env, kept, other);
         r.unwrap();
         assert_eq!(fresh.authorizations(), 0);
         assert_eq!(fresh.generation(), Some(other.context.generation));
+        drop(base);
+        input.t.retire(lease);
         input.flush().unwrap();
     }
 
@@ -2982,10 +3035,13 @@ mod tests {
             }).unwrap();
         }
         input.t.freeze();
-        let env = input.env.snapshot_for_checking();
+        let (env, env_lease) = input.env.snapshot_for_checking();
         let order = [0, 1, 2];
+        let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), reusable) =
-            worker_entry(input.t.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, STORE_BYTES, false);
+            worker_entry(base.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, STORE_BYTES, false);
+        drop(base);
+        input.t.retire(lease);
         assert!(r.is_err() && panicked && !reusable);
         assert!(covered.is_empty());
     }
@@ -3024,12 +3080,18 @@ mod tests {
     fn pend(input: &mut Input, outcome: Option<Outcome>) {
         let jobs = std::sync::Arc::new(std::mem::take(&mut input.jobs));
         let order = std::sync::Arc::new((0..jobs.len()).collect::<Vec<_>>());
-        let env = std::sync::Arc::new(input.env.snapshot_for_checking());
-        input.pending_batch = Some(PendingBatch { jobs, env, order, reordered: false, store_budget: STORE_BYTES, progress: false });
-        input.pending.push(checkers::run(move || match outcome {
+        let (env, snapshot) = input.env.snapshot_for_checking();
+        let env = std::sync::Arc::new(env);
+        input.pending_batch = Some(PendingBatch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES, progress: false });
+        // The worker needs no terms: its fork's family is gone at once.
+        input.t.freeze();
+        let (fork, lease) = input.t.fork_leased();
+        drop(fork);
+        let handle = checkers::run(move || match outcome {
             Some(outcome) => (outcome, true),
             None => panic!("a dead checking worker"),
-        }).unwrap());
+        }).unwrap();
+        input.pending.push(Dispatched { handle, lease });
     }
 
     /// A batch whose workers all return normally without a failure but leave a job uncovered is not accepted: the
@@ -3099,12 +3161,15 @@ mod tests {
             }).unwrap();
         }
         input.t.freeze();
-        let env = input.env.snapshot_for_checking();
+        let (env, env_lease) = input.env.snapshot_for_checking();
         let order: Vec<usize> = (0..10).collect();
         let queues = [std::sync::Mutex::new((0, 0)), std::sync::Mutex::new((0, 10))];
+        let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), _) = worker_entry(
-            input.t.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, STORE_BYTES, false,
+            base.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, STORE_BYTES, false,
         );
+        drop(base);
+        input.t.retire(lease);
         assert!(r.is_ok() && !panicked);
         assert_eq!(covered, [(5, 10), (3, 5), (2, 3), (1, 2), (0, 1)]);
     }
@@ -3232,10 +3297,12 @@ mod tests {
         assert!(d > c);
         input.t.freeze();
         let jobs = std::mem::take(&mut input.jobs);
+        let (env, snapshot) = input.env.snapshot_for_checking();
         let batch = PendingBatch {
+            snapshot,
             order: std::sync::Arc::new((0..jobs.len()).collect()),
             jobs: std::sync::Arc::new(jobs),
-            env: std::sync::Arc::new(input.env.snapshot_for_checking()),
+            env: std::sync::Arc::new(env),
             reordered: true,
             progress: false,
             store_budget: STORE_BYTES,
@@ -3243,6 +3310,7 @@ mod tests {
         let seen = vec![false; batch.jobs.len()];
         let error = input.recheck(&batch, &seen, batch.jobs.len()).unwrap().to_string();
         assert!(error.contains("gens_late"), "{error}");
+        input.release_batch(batch);
         assert_eq!(store_of("gens_d0"), (Some(c), 0));
     }
 
@@ -3437,10 +3505,11 @@ mod tests {
         input.flush().unwrap();
         assert_eq!(input.stores.len(), 1);
         let frozen_len = input.t.nodes.len();
-        let frozen = input.t.frozen();
+        let (fork, lease) = input.t.fork_leased();
+        let frozen = fork.frozen();
         let store = input.stores.pop().unwrap();
         let mut worker = crate::nbe::Engine::new(
-            input.t.fork(), Some(&frozen.nodes), Some(&frozen.meta),
+            fork, Some(frozen.nodes()), Some(frozen.meta()),
             &input.env, store, vec![], false, false,
         );
         // Diagnostic read-back creates scratch terms without caching their ids.
@@ -3452,6 +3521,7 @@ mod tests {
         let (_, store) = worker.into_parts();
         input.stores.push(store);
         drop(frozen);
+        input.t.retire(lease);
 
         let value = input.t.node(Node::Lam(sort, bound));
         assert_eq!(value, scratch);

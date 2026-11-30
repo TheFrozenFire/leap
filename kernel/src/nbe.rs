@@ -5953,11 +5953,12 @@ mod tests {
         let body = terms.node(Node::Lam(bound, app));
         let source = terms.node(Node::Lam(ty, body));
         terms.freeze();
-        let frozen = terms.frozen();
+        let (fork, _lease) = terms.fork_leased();
+        let frozen = fork.frozen();
         let mut engine = Engine::new(
-            terms,
-            Some(&frozen.nodes),
-            Some(&frozen.meta),
+            fork,
+            Some(frozen.nodes()),
+            Some(frozen.meta()),
             &environment,
             Store::default(),
             Vec::new(),
@@ -6732,8 +6733,10 @@ mod tests {
             partial: false,
             identity: None,
         };
+        t.freeze();
+        let (fork, _lease) = t.fork_leased();
         let (_, _, result) =
-            crate::check::check_declaration(t, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::NONE);
+            crate::check::check_declaration(fork, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::NONE);
         let err = result.unwrap_err();
         assert!(
             !matches!(err, Error::Unsupported(_)),

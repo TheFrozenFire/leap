@@ -10,6 +10,7 @@ use rustc_hash::FxHashMap as Map;
 #[cfg(verus)]
 use std::hash::Hash as StableHash;
 use std::{hash::Hash, sync::Arc};
+use crate::verified_exclusive::arc_exclusive_mut;
 #[cfg(verus)]
 use vstd::prelude::*;
 
@@ -27,7 +28,11 @@ impl<K, V> crate::storage::PageCache for Interner<K, V> {
 #[cfg(not(verus))]
 impl<K: Hash + Eq + StableHash, V> Interner<K, V> {
     pub(crate) fn from_base(base: Map<K, V>) -> Self {
-        Self { base: Arc::new(base), tail: FxHashMap::default(), private: false }
+        Self { base: Arc::new(base), tail: FxHashMap::default(), private: false, leases: 0 }
+    }
+    /// Whether forks of this owner are outstanding.
+    pub(crate) fn leased(&self) -> bool {
+        self.leases > 0
     }
     pub(crate) fn entries(&self) -> Vec<(&K, &V)> {
         let mut entries = self.base.iter().filter(|(key,_)| !self.tail.contains_key(*key)).collect::<Vec<_>>();
@@ -44,19 +49,26 @@ impl<K: Hash + Eq + StableHash, V> Interner<K, V> {
     }
 }
 verified_items! {
-    pub struct Interner<K,V=u32> {base:Arc<Map<K,V>>,tail:FxHashMap<K,V>,private:bool}
+    /// `leases` counts the owner's outstanding forks: their families hold `base` until each lease is retired.
+    pub struct Interner<K,V=u32> {base:Arc<Map<K,V>>,tail:FxHashMap<K,V>,private:bool,leases:usize}
+}
+verified_items! {
+    /// A fork of an interner's base, which its owner counts until the lease is retired.
+    pub struct InternerLease {held:()}
 }
 #[cfg(verus)]
 verus! {
     impl<K,V> Interner<K,V> {
         pub closed spec fn frozen(&self) -> bool {self.tail@.is_empty()}
+        pub closed spec fn is_private(&self) -> bool {self.private}
+        pub closed spec fn lease_count(&self) -> usize {self.leases}
     }
 }
 verified_impl! {
     [impl<K,V> Default for Interner<K,V>] {
         fn default() -> (result:Self)
         [ensures result.frozen(),]
-        {Self {base:Arc::new(Map::default()),tail:FxHashMap::default(),private:false}}
+        {Self {base:Arc::new(Map::default()),tail:FxHashMap::default(),private:false,leases:0}}
     }
 }
 verified_impl! {
@@ -73,61 +85,81 @@ verified_impl! {
         pub fn clear_local(&mut self) -> (_done:())
         [ensures final(self).frozen(),]
         {if self.tail.capacity()<=16384 {self.tail.clear();} else {self.tail=FxHashMap::default();}}
+        // While forks are outstanding, or the tail is already in use, a key goes to the tail.
         pub fn insert(&mut self,key:K,value:V) -> (_done:())
-        []
+        [ensures final(self).is_private()==old(self).is_private(),final(self).lease_count()==old(self).lease_count(),]
         {
-            if self.private || !self.tail.is_empty() {self.tail.insert(key,value);}
-            else if let Some(base)=Arc::get_mut(&mut self.base) {base.insert(key,value);}
-            else {self.tail.insert(key,value);}
+            if self.private || !self.tail.is_empty() || self.leases>0 {self.tail.insert(key,value);}
+            else {arc_exclusive_mut(&mut self.base).insert(key,value);}
         }
         pub fn remove(&mut self,key:&K) -> (result:bool)
-        []
+        [ensures final(self).is_private()==old(self).is_private(),final(self).lease_count()==old(self).lease_count(),]
         {
             if self.tail.remove(key).is_some() {true}
-            else if self.private {false}
-            else if let Some(base)=Arc::get_mut(&mut self.base) {base.remove(key);true}
-            else {false}
+            else if self.private || self.leases>0 {false}
+            else {arc_exclusive_mut(&mut self.base).remove(key);true}
         }
-        // Remove both bindings when the base is mutable. Otherwise only a
+        // Remove both bindings when the base is the owner's alone. Otherwise only a
         // tail-only key can be removed while preserving the inherited base.
         pub fn remove_exact(&mut self,key:&K) -> (result:bool)
-        []
+        [ensures final(self).is_private()==old(self).is_private(),final(self).lease_count()==old(self).lease_count(),]
         {
-            if !self.private {
-                if let Some(base)=Arc::get_mut(&mut self.base) {
-                    self.tail.remove(key);
-                    base.remove(key);
-                    return true;
-                }
+            if !self.private && self.leases==0 {
+                self.tail.remove(key);
+                arc_exclusive_mut(&mut self.base).remove(key);
+                return true;
             }
             if self.base.get(key).is_some() {false}
             else {self.tail.remove(key).is_some()}
         }
+        // A private fork of a private fork: a member of that fork's family.
         pub fn fork(&self) -> (result:Self)
-        [requires self.frozen(),ensures result.frozen(),]
+        [requires self.frozen(),self.is_private(),ensures result.frozen(),result.is_private(),]
         {
-            assert!(self.tail.is_empty());
-            Self {base:self.base.clone(),tail:FxHashMap::default(),private:true}
+            assert!(self.tail.is_empty() && self.private);
+            Self {base:self.base.clone(),tail:FxHashMap::default(),private:true,leases:0}
+        }
+        // A private fork of this owner's frozen interner, counted until `retire` takes its lease back.
+        pub fn fork_leased(&mut self) -> (result:(Self,InternerLease))
+        [requires self.frozen(),!self.is_private(),self.lease_count()<usize::MAX,
+         ensures final(self).frozen(),!final(self).is_private(),final(self).lease_count()==old(self).lease_count()+1,
+             result.0.frozen(),result.0.is_private(),]
+        {
+            assert!(self.tail.is_empty() && !self.private && self.leases<usize::MAX);
+            self.leases=self.leases+1;
+            (Self {base:self.base.clone(),tail:FxHashMap::default(),private:true,leases:0},InternerLease {held:()})
+        }
+        // Retire a fork of this owner whose family is gone.
+        pub fn retire(&mut self,lease:InternerLease) -> (_done:())
+        [requires self.lease_count()>0,
+         ensures final(self).is_private()==old(self).is_private(),final(self).lease_count()==old(self).lease_count()-1,]
+        {
+            let InternerLease {held:()}=lease;
+            assert!(self.leases>0);
+            self.leases=self.leases-1;
         }
     }
 }
 verified_impl! {
     [impl<K:Hash+Eq+StableHash+Copy,V:Clone> Interner<K,V>] {
         pub fn freeze(&mut self) -> (result:bool)
-        [ensures result ==> final(self).frozen(),]
+        [ensures result ==> final(self).frozen(),final(self).is_private()==old(self).is_private(),
+            final(self).lease_count()==old(self).lease_count(),
+            (!old(self).is_private() && old(self).lease_count()==0) ==> result,]
         {
             if self.tail.is_empty() {return true;}
-            if self.private {return false;}
-            if let Some(base)=Arc::get_mut(&mut self.base) {
+            if self.private || self.leases>0 {return false;}
+            {
+                let base=arc_exclusive_mut(&mut self.base);
                 let mut remaining=self.tail.len();
                 let mut entries=self.tail.iter();
                 verified_while! {(remaining>0) [decreases remaining,] {
                     if let Some((key,value))=entries.next() {base.insert(*key,value.clone());} else {break;}
                     remaining-=1;
                 }}
-                self.tail=FxHashMap::default();
-                true
-            } else {false}
+            }
+            self.tail=FxHashMap::default();
+            true
         }
     }
 }

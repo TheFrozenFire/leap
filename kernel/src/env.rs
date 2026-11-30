@@ -119,6 +119,12 @@ pub(crate) struct CheckingCache {
     pub(crate) decl_meta: Option<Vec<DeclMeta>>,
 }
 
+/// The leases of a checking snapshot's name arenas, which the environment counts until they are retired.
+pub(crate) struct SnapshotLease {
+    names: crate::verified_arena::ArenaLease,
+    name_keys: crate::verified_arena::ArenaLease,
+}
+
 #[derive(Default)]
 pub struct Environment {
     /// The number of installations of a declaration a spelling can resolve to (`synthetic::is_spelling`).
@@ -233,7 +239,10 @@ impl Environment {
 
     /// Immutable checker view. Structural name records are shared through
     /// the same append-only arena as expressions. Only the parser interns names.
-    pub fn snapshot_for_checking(&mut self) -> Self {
+    ///
+    /// The snapshot shares the name arenas' bases, which this environment counts until `retire_snapshot` takes the
+    /// lease back, once the snapshot and every clone of it are gone.
+    pub(crate) fn snapshot_for_checking(&mut self) -> (Self, SnapshotLease) {
         assert!(self.names.freeze(), "cannot freeze displayed names");
         assert!(self.name_keys.freeze(), "cannot freeze structural names");
         let (dense_decls, decl_meta) = if self.decls.is_local_only() {
@@ -265,15 +274,23 @@ impl Environment {
             dense_decls,
             decl_meta,
         }));
-        Self {
+        let (names, names_lease) = self.names.fork_leased();
+        let (name_keys, name_keys_lease) = self.name_keys.fork_leased();
+        let snapshot = Self {
             synthetic_installs: self.synthetic_installs,
             decls,
-            names: self.names.fork(),
+            names,
             name_map,
-            name_keys: self.name_keys.fork(),
+            name_keys,
             name_intern: Map::default(),
             checking_cache,
-        }
+        };
+        (snapshot, SnapshotLease { names: names_lease, name_keys: name_keys_lease })
+    }
+    /// Retire a snapshot whose holders are all gone.
+    pub(crate) fn retire_snapshot(&mut self, lease: SnapshotLease) {
+        self.names.retire(lease.names);
+        self.name_keys.retire(lease.name_keys);
     }
     pub fn name(&mut self, s: &str) -> Name {
         if let Some(&n) = self.name_map.get(s) {
@@ -611,7 +628,7 @@ mod tests {
             identity: None,
         })
         .unwrap();
-        let snapshot = env.snapshot_for_checking();
+        let (snapshot, snapshot_lease) = env.snapshot_for_checking();
         assert!(Arc::ptr_eq(&env.decls, &snapshot.decls));
         assert!(Arc::ptr_eq(&env.name_map, &snapshot.name_map));
         let second = env.name("second");
@@ -707,14 +724,15 @@ mod tests {
         let a = env.name("a");
         let text = env.str_name(a, "#0");
         let numeric = env.num_name(a, 0u8.into());
-        let snapshot = env.snapshot_for_checking();
+        let (snapshot, snapshot_lease) = env.snapshot_for_checking();
         let _new = env.name("later.added");
         assert!(snapshot.same_name(text, &env, text));
         assert!(snapshot.same_name(numeric, &env, numeric));
         assert!(!snapshot.same_name(text, &env, numeric));
         assert_eq!(snapshot.names.len(), 4);
         drop(snapshot);
-        let snapshot = env.snapshot_for_checking();
+        env.retire_snapshot(snapshot_lease);
+        let (snapshot, snapshot_lease) = env.snapshot_for_checking();
         assert_eq!(
             snapshot.name_map.get("later.added"),
             env.name_map.get("later.added")
@@ -747,7 +765,7 @@ mod tests {
             identity: None,
         })
         .unwrap();
-        let mut snap = env.snapshot_for_checking();
+        let (mut snap, snap_lease) = env.snapshot_for_checking();
         assert!(snap.checking_cache().is_some());
         assert!(snap.contains_decl(a) && !snap.contains_decl(b));
         // Direct mutation through `pub decls` invalidates the snapshot cache.
@@ -755,7 +773,7 @@ mod tests {
         assert!(snap.checking_cache().is_none());
         assert!(!snap.contains_decl(a) && snap.get(a).is_err());
         // `insert` on a snapshot invalidates the snapshot cache too.
-        let mut snap2 = env.snapshot_for_checking();
+        let (mut snap2, snap2_lease) = env.snapshot_for_checking();
         snap2
             .insert(Decl {
                 name: b,
@@ -783,12 +801,12 @@ mod tests {
             identity: None,
         });
         env.replace_view_declaration(replaced);
-        let snap_tx = env.snapshot_for_checking();
+        let (snap_tx, snap_tx_lease) = env.snapshot_for_checking();
         assert!(snap_tx.get(a).unwrap().unsafe_);
         assert!(matches!(snap_tx.get(a).unwrap().kind, Kind::Opaque));
         drop(snap_tx);
         env.rollback_transaction(cp);
-        let snap_rb = env.snapshot_for_checking();
+        let (snap_rb, snap_rb_lease) = env.snapshot_for_checking();
         assert!(!snap_rb.get(a).unwrap().unsafe_);
         assert!(matches!(snap_rb.get(a).unwrap().kind, Kind::Axiom));
     }

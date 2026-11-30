@@ -91,26 +91,69 @@ impl std::ops::DerefMut for Terms {
         &mut self.scope
     }
 }
-/// The frozen prefix of a term store, held apart from the store so that
-/// readers can index it directly while the store itself is borrowed mutably.
-/// The prefix cannot change while it is held, so new nodes go to the store's
-/// private suffix; only a forked store, whose prefix is shared anyway, should
-/// be read this way. The empty view reads everything through the store.
+/// The frozen prefix of a term fork, held apart from the fork so that
+/// readers can index it directly while the fork itself is borrowed mutably.
+/// The prefix cannot change while it is held, so new nodes go to the fork's
+/// private suffix. A view is a member of its fork's family, so it is taken only
+/// from a fork and dropped before it. The empty view reads everything through
+/// the store.
 #[derive(Default)]
 pub struct Frozen {
-    pub nodes: std::sync::Arc<crate::storage::Base<Node>>,
-    pub meta: std::sync::Arc<crate::storage::Base<Meta>>,
+    nodes: std::sync::Arc<crate::storage::Base<Node>>,
+    meta: std::sync::Arc<crate::storage::Base<Meta>>,
+}
+impl Frozen {
+    pub fn nodes(&self) -> &crate::storage::Base<Node> {
+        &self.nodes
+    }
+    pub fn meta(&self) -> &crate::storage::Base<Meta> {
+        &self.meta
+    }
+}
+/// The leases of a fork of a term store's six bases, which the store counts until they are retired.
+pub(crate) struct TermsLease {
+    scope: crate::scope_backend::StorageLease,
+    levels: crate::verified_arena::ArenaLease,
+    map: crate::verified_interner::InternerLease,
 }
 impl Terms {
+    /// The frozen prefix of this fork, read while the fork is lent mutably (`check::check_declaration`).
     pub fn frozen(&self) -> Frozen {
         Frozen {
-            nodes: self.scope.nodes.base().clone(),
-            meta: self.scope.meta.base().clone(),
+            nodes: self.scope.nodes.shared_base(),
+            meta: self.scope.meta.shared_base(),
         }
+    }
+    /// Whether forks of this store are outstanding.
+    pub(crate) fn leased(&self) -> bool {
+        self.scope.nodes.leased()
+    }
+    /// The frozen node prefix, lent for the duration of a borrow.
+    pub(crate) fn base_nodes(&self) -> &crate::storage::Base<Node> {
+        self.scope.nodes.base()
     }
     pub fn new() -> Self {
         Self::default()
     }
+    /// A private fork of this owner's frozen store, which it counts until `retire` takes the lease back.
+    pub(crate) fn fork_leased(&mut self) -> (Self, TermsLease) {
+        let (scope, scope_lease) = self.scope.fork_leased();
+        let (u, (levels, map)) = self.u.fork_leased();
+        let fork = Self {
+            scope,
+            u,
+            instantiated: FxHashMap::default(),
+            instance_params: Vec::new(),
+            instance_levels: Vec::new(),
+        };
+        (fork, TermsLease { scope: scope_lease, levels, map })
+    }
+    /// Retire a fork whose family is gone: the fork and everything taken from it.
+    pub(crate) fn retire(&mut self, lease: TermsLease) {
+        self.scope.retire(lease.scope);
+        self.u.retire(lease.levels, lease.map);
+    }
+    /// A private fork of a private fork: a member of its family.
     pub fn fork(&self) -> Self {
         Self {
             scope: self.scope.fork(),
@@ -370,6 +413,15 @@ impl Universes {
             map: self.map.fork(),
         }
     }
+    fn fork_leased(&mut self) -> (Self, (crate::verified_arena::ArenaLease, crate::verified_interner::InternerLease)) {
+        let (levels, levels_lease) = self.levels.fork_leased();
+        let (map, map_lease) = self.map.fork_leased();
+        (Self { levels, map }, (levels_lease, map_lease))
+    }
+    fn retire(&mut self, levels: crate::verified_arena::ArenaLease, map: crate::verified_interner::InternerLease) {
+        self.levels.retire(levels);
+        self.map.retire(map);
+    }
     pub fn freeze(&mut self) {
         assert!(self.levels.freeze(), "cannot freeze universe storage");
         assert!(self.map.freeze(), "cannot freeze universe hints");
@@ -468,19 +520,21 @@ mod tests {
         let sort = t.import_node(Node::Sort(0));
         let first = t.import_node(Node::Pi(sort, sort));
         t.freeze();
-        let worker = t.fork();
+        let (worker, lease) = t.fork_leased();
         let second = t.import_node(Node::Lam(sort, first));
         assert_eq!(worker.nodes.len(), 2);
         assert!(matches!(worker.nodes[first as usize],Node::Pi(a,b) if a==sort && b==sort));
         drop(worker);
+        t.retire(lease);
         t.freeze();
-        let worker = t.fork();
+        let (worker, lease) = t.fork_leased();
         assert!(matches!(worker.nodes[second as usize],Node::Lam(a,b) if a==sort && b==first));
         let checkpoint = t.checkpoint();
         let _temporary = t.node(Node::Free(40));
         t.rewind(checkpoint);
         assert_eq!(t.nodes.len(), 3);
         drop(worker);
+        t.retire(lease);
         t.freeze();
         assert_eq!(t.nodes.len(), 3);
     }
@@ -490,7 +544,7 @@ mod tests {
             let mut source = Terms::new();
             let retained = source.free_variable(100).unwrap();
             if frozen_worker { source.freeze(); }
-            let mut terms = if frozen_worker { source.fork() } else { source };
+            let mut terms = if frozen_worker { source.fork_leased().0 } else { source };
             let checkpoint = terms.checkpoint();
             let removed = terms.free_variable(1).unwrap();
             terms.rewind(checkpoint);
@@ -544,8 +598,8 @@ mod tests {
         let mut input = Terms::new();
         let sort = input.node(Node::Sort(0));
         input.freeze();
-        let mut left = input.fork();
-        let mut right = input.fork();
+        let (mut left, _left) = input.fork_leased();
+        let (mut right, _right) = input.fork_leased();
         let checkpoint = left.checkpoint();
         let a = left.node(Node::Free(5));
         let b = right.node(Node::Free(8));

@@ -15,7 +15,7 @@ OUT = ROOT/'verification/results'
 paths = ['src/verified_macros.rs', 'src/verified_level.rs', 'src/verified_scope.rs',
          'verification/verus/universe.rs', 'verification/verus/scope.rs',
          'verification/verus/lambda.rs', 'verification/verus/substitution.rs',
-         'src/verified_arena.rs', 'verification/verus/arena.rs',
+         'src/verified_arena.rs', 'src/verified_exclusive.rs', 'verification/verus/arena.rs',
          'verification/verus/std_arc.rs', 'verification/verus/dag.rs',
          'verification/verus/engine.rs', 'src/verified_engine_macros.rs',
          'src/scope_store.rs', 'src/verified_scope_engine.rs',

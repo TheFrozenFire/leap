@@ -3,6 +3,7 @@
 // rejects let chains and need not reason through Option::map's closure here.
 #![allow(clippy::collapsible_if, clippy::manual_map)]
 use std::sync::Arc;
+use crate::verified_exclusive::arc_exclusive_mut;
 #[cfg(not(verus))]
 use crate::storage::Base;
 #[cfg(verus)]
@@ -24,7 +25,7 @@ impl<T> crate::storage::PageCache for Arena<T> {
 #[cfg(not(verus))]
 impl<T> Arena<T> {
     pub(crate) fn from_base(base: Base<T>) -> Self {
-        Self { base: Arc::new(base), tail: Vec::new(), private: false }
+        Self { base: Arc::new(base), tail: Vec::new(), private: false, leases: 0 }
     }
     pub fn allocation_counts(&self) -> (usize, usize) {
         (self.base.capacity(), self.tail.capacity())
@@ -34,19 +35,30 @@ impl<T> Arena<T> {
         self.base.len()
     }
     /// The frozen prefix, shared with every fork.
-    pub fn base(&self) -> &Arc<Base<T>> {
+    pub fn base(&self) -> &Base<T> {
         &self.base
+    }
+    /// The frozen prefix as the allocation a fork shares, for a read view of a private fork, a member of that fork's
+    /// family (`Terms::frozen`).
+    pub(crate) fn shared_base(&self) -> Arc<Base<T>> {
+        assert!(self.private, "only a fork's base is lent to a view");
+        self.base.clone()
+    }
+    /// Whether forks of this owner are outstanding.
+    pub(crate) fn leased(&self) -> bool {
+        self.leases > 0
     }
     /// Make room for `n` more elements in an unshared arena; the contents do
     /// not change. When the frozen prefix is still empty, reserve `tail` so
     /// subsequent pushes write directly into it and the first `freeze()` swaps
     /// the single allocation into `base` without copying or holding both.
+    /// While forks are outstanding the base is not grown.
     pub fn reserve(&mut self, n: usize) {
         if !self.private && self.tail.is_empty() {
             if self.base.is_empty() {
                 self.tail.reserve(n);
-            } else if let Some(base) = Arc::get_mut(&mut self.base) {
-                base.reserve(n);
+            } else if self.leases == 0 {
+                arc_exclusive_mut(&mut self.base).reserve(n);
             }
         }
     }
@@ -57,6 +69,15 @@ verified_items! {
         base: Arc<Base<T>>,
         tail: Vec<T>,
         private: bool,
+        /// The owner's outstanding forks: their families hold `base` until each lease is retired.
+        leases: usize,
+    }
+}
+
+verified_items! {
+    /// A fork of an arena's base, which its owner counts until the lease is retired.
+    pub struct ArenaLease {
+        held: (),
     }
 }
 
@@ -69,6 +90,8 @@ verus! {
     impl<T> Arena<T> {
         pub closed spec fn wf(&self) -> bool { self@.len() <= usize::MAX }
         pub closed spec fn frozen(&self) -> bool { self.tail.len() == 0 }
+        pub closed spec fn is_private(&self) -> bool { self.private }
+        pub closed spec fn lease_count(&self) -> usize { self.leases }
     }
     impl<T> vstd::std_specs::core::IndexSpecImpl<usize> for Arena<T> {
         open spec fn index_req(&self,i:&usize) -> bool { *i < self@.len() }
@@ -79,7 +102,7 @@ verified_impl! {
     [impl<T> Default for Arena<T>] {
         fn default() -> (result: Self)
         [ ensures result.wf(), result@.len() == 0, ]
-        { Self { base: Arc::new(Base::new()), tail: Vec::new(), private: false } }
+        { Self { base: Arc::new(Base::new()), tail: Vec::new(), private: false, leases: 0 } }
     }
 }
 
@@ -90,14 +113,15 @@ verified_impl! {
         { self.base.len() + self.tail.len() }
 
         pub fn freeze(&mut self) -> (result:bool)
-        [requires self.wf(),ensures final(self).wf(),final(self)@==old(self)@,result ==> final(self).frozen(),]
+        [requires self.wf(),ensures final(self).wf(),final(self)@==old(self)@,result ==> final(self).frozen(),
+            final(self).is_private() == old(self).is_private(), final(self).lease_count() == old(self).lease_count(),
+            (!old(self).is_private() && old(self).lease_count() == 0) ==> result,]
         {
             if self.tail.is_empty() {return true;}
-            if self.private {return false;}
-            if let Some(base)=Arc::get_mut(&mut self.base) {
-                base.append(&mut self.tail);
-                true
-            } else {false}
+            if self.private || self.leases > 0 {return false;}
+            let base = arc_exclusive_mut(&mut self.base);
+            base.append(&mut self.tail);
+            true
         }
 
         pub fn push(&mut self, value: T) -> (result: ())
@@ -117,15 +141,14 @@ verified_impl! {
             if n >= self.base.len() {
                 self.tail.truncate(n - self.base.len());
                 true
-            } else if self.private || !self.tail.is_empty() {
+            } else if self.private || !self.tail.is_empty() || self.leases > 0 {
                 false
-            } else if let Some(base) = Arc::get_mut(&mut self.base) {
+            } else {
+                let base = arc_exclusive_mut(&mut self.base);
                 #[cfg(not(verus))]
                 if !base.can_rewind(n) { return false; }
                 base.truncate(n);
                 true
-            } else {
-                false
             }
         }
 
@@ -139,23 +162,47 @@ verified_impl! {
         {
             if n >= self.base.len() {
                 Some(self.tail.split_off(n - self.base.len()))
-            } else if self.private || !self.tail.is_empty() {
+            } else if self.private || !self.tail.is_empty() || self.leases > 0 {
                 None
-            } else if let Some(base) = Arc::get_mut(&mut self.base) {
+            } else {
+                let base = arc_exclusive_mut(&mut self.base);
                 #[cfg(not(verus))]
                 if !base.can_rewind(n) { return None; }
                 Some(base.split_off(n))
-            } else {
-                None
             }
         }
 
+        // A private fork of a private fork: a member of that fork's family.
         pub fn fork(&self) -> (result: Self)
-        [ requires self.wf(), self.frozen(),
-          ensures result.wf(), result@ == self@, ]
+        [ requires self.wf(), self.frozen(), self.is_private(),
+          ensures result.wf(), result@ == self@, result.is_private(), ]
         {
-            assert!(self.tail.is_empty());
-            Self { base: self.base.clone(), tail: Vec::new(), private: true }
+            assert!(self.tail.is_empty() && self.private);
+            Self { base: self.base.clone(), tail: Vec::new(), private: true, leases: 0 }
+        }
+
+        // A private fork of this owner's frozen arena, which the owner counts until `retire` takes its lease back.
+        pub fn fork_leased(&mut self) -> (result: (Self, ArenaLease))
+        [ requires self.wf(), self.frozen(), !self.is_private(), self.lease_count() < usize::MAX,
+          ensures final(self).wf(), final(self)@ == old(self)@, !final(self).is_private(),
+              final(self).lease_count() == old(self).lease_count() + 1,
+              result.0.wf(), result.0@ == old(self)@, result.0.is_private(), result.0.frozen(), ]
+        {
+            assert!(self.tail.is_empty() && !self.private && self.leases < usize::MAX);
+            self.leases = self.leases + 1;
+            (Self { base: self.base.clone(), tail: Vec::new(), private: true, leases: 0 }, ArenaLease { held: () })
+        }
+
+        // Retire a fork of this owner whose family is gone.
+        pub fn retire(&mut self, lease: ArenaLease) -> (result: ())
+        [ requires self.lease_count() > 0,
+          ensures final(self)@ == old(self)@, final(self).wf() == old(self).wf(),
+              final(self).is_private() == old(self).is_private(),
+              final(self).lease_count() == old(self).lease_count() - 1, ]
+        {
+            let ArenaLease { held: () } = lease;
+            assert!(self.leases > 0);
+            self.leases = self.leases - 1;
         }
 
         pub fn get(&self, i: usize) -> (result: &T)

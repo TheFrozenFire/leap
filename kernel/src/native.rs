@@ -564,7 +564,7 @@ mod tests {
     fn shift_left_authorizes_without_certificate_support() {
         for source in REFERENCES {
             let mut reference = Reference::load(source);
-            let mut actual = reference.input.env.snapshot_for_checking();
+            let (mut actual, actual_lease) = reference.input.env.snapshot_for_checking();
             actual.decls = std::sync::Arc::new(
                 reference
                     .declarations

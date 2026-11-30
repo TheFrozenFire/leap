@@ -563,7 +563,7 @@ mod tests {
         let mut input = Terms::new();
         let prop = input.node(Node::Sort(0));
         input.freeze();
-        let mut worker = input.fork();
+        let (mut worker, _lease) = input.fork_leased();
         let one = worker.succ(0);
         let ty = worker.node(Node::Sort(one));
         let function = worker.constant(name, &[one]);

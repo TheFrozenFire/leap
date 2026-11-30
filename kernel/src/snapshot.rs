@@ -837,12 +837,13 @@ mod tests {
         let first = input.t.node(sort.clone());
         input.t.freeze();
         let checkpoint = input.t.checkpoint();
-        let mut fork = input.t.fork();
+        let (mut fork, lease) = input.t.fork_leased();
         let second = input.t.node(bound.clone());
         assert_ne!(first, second);
         assert_eq!(fork.node(bound.clone()), second);
         assert_eq!(fork.node(sort.clone()), first);
         drop(fork);
+        input.t.retire(lease);
         input.t.freeze();
         assert_eq!(input.t.node(sort.clone()), first);
 
@@ -922,16 +923,21 @@ mod tests {
             assert_eq!(input.t.nodes[i], original.t.nodes[i]);
             assert_eq!(input.t.meta[i], original.t.meta[i]);
         }
-        let frozen = input.t.frozen();
-        let held = &frozen.nodes[17];
-        let bytes = frozen.nodes.pages().unwrap().bytes() + frozen.meta.pages().unwrap().bytes();
+        // A view of a fork holds the pages it reads through the first trim.
+        let (fork, lease) = input.t.fork_leased();
+        let frozen = fork.frozen();
+        let held = &frozen.nodes()[17];
+        let bytes = frozen.nodes().pages().unwrap().bytes() + frozen.meta().pages().unwrap().bytes();
         assert!(bytes > 0);
         crate::parse::pages::trim(&mut input, bytes);
         assert_eq!(held, &original.t.nodes[17]);
         assert_eq!(input.env.decls.pages().unwrap().bytes(), 0);
         assert_eq!(input.env.name_intern.pages().unwrap().bytes(), 0);
 
+        // The fork's family is retired before the second trim, which then finds the pages unheld.
         drop(frozen);
+        drop(fork);
+        input.t.retire(lease);
         crate::parse::pages::trim(&mut input, 0);
         assert_eq!(input.t.nodes.base().decoded_pages(), 0);
         assert_eq!(input.t.meta.base().decoded_pages(), 0);
@@ -996,7 +1002,7 @@ mod tests {
         let expected = loaded.t.nodes[frozen_overlay as usize].clone();
         let checkpoint = loaded.t.checkpoint();
         loaded.t.freeze();
-        let mut fork = loaded.t.fork();
+        let (mut fork, _fork_lease) = loaded.t.fork_leased();
         assert_eq!(fork.nodes[frozen_overlay as usize], expected);
         assert!(fork.nodes.try_get(usize::MAX).is_none());
         assert!(fork.nodes.try_get(checkpoint.0).is_none());
@@ -1006,7 +1012,7 @@ mod tests {
         fork.rewind(checkpoint);
         assert_eq!(fork.nodes.len(), checkpoint.0);
         assert_eq!(fork.app(0, 1), added);
-        let snapshot = loaded.env.snapshot_for_checking();
+        let (snapshot, snapshot_lease) = loaded.env.snapshot_for_checking();
         let new_name = loaded.env.name("new.name");
         assert!(snapshot.name_map.get("new.name").is_none());
         assert_eq!(loaded.env.name_map.get("new.name"), Some(&new_name));

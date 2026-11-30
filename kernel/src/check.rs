@@ -23,8 +23,8 @@ pub fn check_declaration(
     let frozen = t.frozen();
     let mut en = Engine::new(
         t,
-        Some(&frozen.nodes),
-        Some(&frozen.meta),
+        Some(frozen.nodes()),
+        Some(frozen.meta()),
         env,
         store,
         d.params.clone(),
