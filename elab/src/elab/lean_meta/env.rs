@@ -5487,11 +5487,18 @@ const EXPORTED_AXIOMS: &str = "_private.Lean.Util.CollectAxioms.0.Lean.exportedA
 /// The entries `exportedAxiomsExt` (`ext`, borrowed) exports for the current module (the same at every level), which
 /// its `exportEntriesFnEx` computes from the environment: each of the module's constants in the exported view with
 /// the axioms it depends on, `CollectAxioms.collect` over the private view, an imported declaration's taken from the
-/// entries its module exported. The walk runs on the engine's terms.
+/// entries its module exported. The walk runs on the engine's terms, over the constants in the order of Lean's
+/// `foldStage2` of the module's constants (`stage_two_order`): a constant the walk reaches again while its own walk
+/// runs contributes none and keeps what it collected without it (a structure reached first from its constructor has
+/// no axioms of its fields), so the entries depend on that order.
 fn exported_axioms<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, consts: &[Name], is_module: bool) -> R<O> {
     let mut memo = FxHashMap::default();
     let mut pairs = Vec::new();
-    for &c in consts {
+    let hashes: Vec<u64> = {
+        let names = &rt.elab().m.st_ref().names;
+        consts.iter().map(|&c| names.lean_hash(c)).collect()
+    };
+    for c in stage_two_order(&hashes).into_iter().map(|i| consts[i]) {
         if is_module && !rt.elab().m.contains_public(c) {
             continue;
         }
@@ -5507,6 +5514,89 @@ fn exported_axioms<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, consts: &[Name], 
     }
     let f = rt.find_str("Leap.exportedAxiomsEntries").expect("Leap.exportedAxiomsEntries");
     helper(rt, f, &[lean_rt::prims::array::mk_array(&pairs)])
+}
+
+/// Lean's `Expr.getUsedConstants`: the constants `e` uses, a projection's structure among them, in the order of their
+/// first occurrence left to right.
+fn used_constants(st: &crate::env::Store, e: crate::expr::Expr) -> Vec<Name> {
+    use crate::expr::E;
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut consts = rustc_hash::FxHashSet::default();
+    let mut out = Vec::new();
+    let mut todo = vec![e];
+    while let Some(e) = todo.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        match st.get(e) {
+            E::Const(n, _) => if consts.insert(n) { out.push(n) },
+            E::App(f, a) => todo.extend([a, f]),
+            E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => todo.extend([b, d]),
+            E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+            E::Proj(s, _, x) => {
+                if consts.insert(s) {
+                    out.push(s);
+                }
+                todo.push(x);
+            }
+            E::MData(_, x) => todo.push(x),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The order in which Lean's `PersistentHashMap.foldl` visits keys of hashes `hashes` inserted in their order: its
+/// trie's slots by the hashes' successive 5-bit digits, a slot of two or three keys a collision node of them in their
+/// insertion order (one of a fourth key split into a node of slots, below depth 7).
+fn stage_two_order(hashes: &[u64]) -> Vec<usize> {
+    const BITS: usize = 5;
+    const MAX_DEPTH: usize = 7;
+    const MAX_COLLISIONS: usize = 4;
+    enum Node { Entries(Vec<Slot>), Collision(Vec<usize>) }
+    enum Slot { Null, Entry(usize), Ref(Box<Node>) }
+    fn entries() -> Node { Node::Entries((0..1 << BITS).map(|_| Slot::Null).collect()) }
+    fn insert(node: &mut Node, h: u64, depth: usize, k: usize, hashes: &[u64]) {
+        match node {
+            Node::Collision(keys) => {
+                keys.push(k);
+                if depth < MAX_DEPTH && keys.len() >= MAX_COLLISIONS {
+                    let keys = std::mem::take(keys);
+                    *node = entries();
+                    for k in keys {
+                        insert(node, hashes[k] >> (BITS * (depth - 1)), depth, k, hashes);
+                    }
+                }
+            }
+            Node::Entries(slots) => {
+                let slot = &mut slots[(h & ((1 << BITS) - 1)) as usize];
+                match slot {
+                    Slot::Null => *slot = Slot::Entry(k),
+                    Slot::Ref(n) => insert(n, h >> BITS, depth + 1, k, hashes),
+                    &mut Slot::Entry(k0) => *slot = Slot::Ref(Box::new(Node::Collision(vec![k0, k]))),
+                }
+            }
+        }
+    }
+    fn fold(node: &Node, out: &mut Vec<usize>) {
+        match node {
+            Node::Collision(keys) => out.extend(keys),
+            Node::Entries(slots) => for slot in slots {
+                match slot {
+                    Slot::Null => {}
+                    &Slot::Entry(k) => out.push(k),
+                    Slot::Ref(n) => fold(n, out),
+                }
+            },
+        }
+    }
+    let mut root = entries();
+    for (k, &h) in hashes.iter().enumerate() {
+        insert(&mut root, h, 1, k, hashes);
+    }
+    let mut out = Vec::with_capacity(hashes.len());
+    fold(&root, &mut out);
+    out
 }
 
 /// The axioms constant `c` depends on (`CollectAxioms.collect`): an imported declaration's from its module's
@@ -5543,31 +5633,17 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, memo: &mut FxHashMap<Na
             Kind::Induct { ctors, .. } => (false, vec![k.ty], ctors.to_vec()),
         },
     };
-    let mut used = Vec::new();
-    {
-        use crate::expr::E;
-        let st = rt.elab().m.st_ref();
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut todo = roots;
-        while let Some(e) = todo.pop() {
-            if !seen.insert(e) {
-                continue;
-            }
-            match st.get(e) {
-                E::Const(n, _) => used.push(n),
-                E::App(f, a) => todo.extend([f, a]),
-                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => todo.extend([d, b]),
-                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
-                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
-                _ => {}
-            }
-        }
-    }
     let mut acc = rustc_hash::FxHashSet::default();
     if axiom {
         acc.insert(c);
     }
-    for n in used.into_iter().chain(ctors) {
+    // Lean's `collectExpr` of each root in turn, then of the constructors.
+    for root in roots {
+        for n in used_constants(rt.elab().m.st_ref(), root) {
+            acc.extend(axioms_of(rt, env, ext, memo, n)?.iter().copied());
+        }
+    }
+    for n in ctors {
         acc.extend(axioms_of(rt, env, ext, memo, n)?.iter().copied());
     }
     let axs: std::rc::Rc<[Name]> = acc.into_iter().collect();
