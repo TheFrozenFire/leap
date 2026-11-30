@@ -283,6 +283,9 @@ pub(super) struct Zygote<'a> {
     cache: Option<CacheInputs<'a>>,
     uncached: Vec<bool>,
     published: Vec<Option<Option<crate::artifact::Hash>>>,
+    /// Live progress stream (`progress.jsonl` in the build's output directory), written as modules publish.
+    progress: fs::File,
+    reported: Vec<bool>,
 }
 
 impl<'a> Zygote<'a> {
@@ -292,9 +295,26 @@ impl<'a> Zygote<'a> {
         withdraw_stale(&stripe, cx, layout, selected);
         let (_, lane) = stripe.plan(layout, selected, &held.present);
         let trace = fs::File::create(lanes.root.join("zygote.jsonl")).expect("the zygote's trace");
+        let progress = fs::File::options().create(true).write(true).append(true)
+            .open(cx.out.join("progress.jsonl")).expect("the build's progress stream");
         let n = layout.names.len();
         Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, learned: Default::default(), cache,
-            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default() }
+            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), progress, reported: vec![false; n] }
+    }
+
+    /// Append any newly published module status rows to `out/progress.jsonl` so `leap build` streams progress live.
+    pub(super) fn emit_progress(&mut self) {
+        let mut wrote = false;
+        for k in self.layout.deps..self.layout.names.len() {
+            if !self.lane.selected[k] || self.reported[k] || !self.lane.is_published(k) { continue; }
+            let Some(row) = self.stripe.load(k, false) else { continue };
+            self.reported[k] = true;
+            std::io::Write::write_all(&mut self.progress, format!("{row}\n").as_bytes()).expect("write progress");
+            wrote = true;
+        }
+        if wrote {
+            let _ = std::io::Write::flush(&mut self.progress);
+        }
     }
 
     /// The artifact of published module `j`, from its checkpoint: none for one without (a module that failed).
