@@ -1507,6 +1507,8 @@ pub struct Meta {
     /// Lean's MetavarContext.userNames, including assigned metavariables.
     user_names: MVarNames,
     pub massign: Vec<Option<Expr>>,
+    /// Metavariables whose current assignment contains a local variable, shared with tactic bookmarks.
+    fvar_assignments: im::HashSet<u32, rustc_hash::FxBuildHasher>,
     pub dassign: FxHashMap<u32, Delayed>,
     pub lmvars: Vec<LMVarDecl>,
     pub lassign: Vec<Option<Level>>,
@@ -1639,6 +1641,8 @@ pub struct Meta {
     pub modules: Option<crate::modules::Modules>,
     /// The kernel declarations are checked with, when a run has one (a file build does).
     pub kernel: Option<crate::kernel::worker::BuildKernel>,
+    /// The kernels of the import roots of the module's running programs, and what they are made from.
+    pub root_kernels: realize::RootKernels,
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
     pub kernel_pending: crate::shared::Shared<Vec<Name>>,
@@ -1767,6 +1771,7 @@ impl Meta {
             mvars: Vec::new(),
             user_names: Default::default(),
             massign: Vec::new(),
+            fvar_assignments: Default::default(),
             dassign: FxHashMap::default(),
             lmvars: Vec::new(),
             lassign: Vec::new(),
@@ -1847,6 +1852,7 @@ impl Meta {
             checkpoint_tables: Default::default(),
             modules: None,
             kernel: None,
+            root_kernels: Default::default(),
             kernel_pending: Default::default(),
             overlay_entries: Vec::new(),
             record_layer: crate::record::MODULE_LAYER,
@@ -1895,6 +1901,7 @@ impl Meta {
         crate::shared::clear_vec(&mut self.mvars);
         self.user_names = Default::default();
         crate::shared::clear_vec(&mut self.massign);
+        self.fvar_assignments.clear();
         crate::shared::clear_map(&mut self.dassign);
         crate::shared::clear_vec(&mut self.lmvars);
         crate::shared::clear_vec(&mut self.lassign);
@@ -2680,6 +2687,7 @@ impl Meta {
         }
         self.assign_epoch += 1;
         self.massign[m as usize] = Some(v);
+        self.track_fvar_assignment(m, Some(v));
         self.trail.push(Undo::Assign(m));
         self.mark_m(m);
     }
@@ -2692,6 +2700,7 @@ impl Meta {
                 self.assign_epoch += 1;
                 self.undo_epoch += 1;
                 self.massign[m as usize] = Some(v);
+                self.track_fvar_assignment(m, Some(v));
                 self.trail.push(Undo::SetAssignment(m, old));
                 self.mark_m(m);
             }
@@ -2718,8 +2727,18 @@ impl Meta {
     pub fn reassign_pub(&mut self, m: u32, v: Expr) {
         let old = self.massign[m as usize].unwrap();
         self.massign[m as usize] = Some(v);
+        self.track_fvar_assignment(m, Some(v));
         self.trail.push(Undo::Reassign(m, old));
         self.mark_m(m);
+    }
+    #[inline]
+    fn track_fvar_assignment(&mut self, m: u32, value: Option<Expr>) {
+        let has_fvar = value.is_some_and(|value| self.st.ex.has_fvar(value));
+        if has_fvar && !self.fvar_assignments.contains(&m) {
+            self.fvar_assignments.insert(m);
+        } else if !has_fvar && self.fvar_assignments.contains(&m) {
+            self.fvar_assignments.remove(&m);
+        }
     }
     pub fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         if self.dassign.contains_key(&m) {
@@ -2984,6 +3003,7 @@ impl Meta {
                 }
                 Undo::Assign(m) => {
                     self.massign[m as usize] = None;
+                    self.track_fvar_assignment(m, None);
                     self.mark_m(m);
                 }
                 Undo::LAssign(m, old) => {
@@ -3004,6 +3024,7 @@ impl Meta {
                 }
                 Undo::Reassign(m, v) | Undo::SetAssignment(m, v) => {
                     self.massign[m as usize] = Some(v);
+                    self.track_fvar_assignment(m, Some(v));
                     self.mark_m(m);
                 }
                 Undo::LReassign(m, l) => {

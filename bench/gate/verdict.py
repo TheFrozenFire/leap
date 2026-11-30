@@ -75,6 +75,20 @@ def cold(out, name, failures):
             failures.append((name, r['module'], 'messages differ: ' + first_line(str(r.get('firstMessageDifference')))))
 
 
+def verus(out, failures):
+    """The kernel's Verus gate (shard-verus.sh's OUT/verus/verus.json): every check passed on unchanged inputs."""
+    path = out / 'verus/verus.json'
+    if not path.is_file():
+        failures.append(('verus', '', 'no Verus results (see verus/check_formal.log)'))
+        return
+    record = json.loads(path.read_text())
+    if not record.get('inputs_unchanged'):
+        failures.append(('verus', '', 'its inputs changed while it ran'))
+    for r in record.get('results', []):
+        if not r.get('passed'):
+            failures.append(('verus', r.get('case', ''), f"failed (exit {r.get('exit_code')}, {r.get('log')})"))
+
+
 def tests(out, failures):
     """The CI's Lean tests (tests.txt): each one's row (run.py's OUT/tests/ours-K.jsonl), all of them present."""
     import run
@@ -109,6 +123,8 @@ def main():
             failures.append((name, '', f'the shard exited {status} (see {name}.log)'))
         if name.startswith('mathlib'):
             cold(out, name, failures)
+        if name == 'verus':
+            verus(out, failures)
     core(out, failures)
     tests(out, failures)
     verdict = {'pass': not failures, 'revision': (out / 'revision').read_text().strip(),

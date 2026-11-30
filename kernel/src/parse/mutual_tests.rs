@@ -16,7 +16,7 @@ fn exported_partial_and_unsafe_cliques_are_declared_as_one_block() {
         i.read(text.as_bytes(), None).unwrap();
         assert_eq!(i.count, 3);
         for name in ["loop._unsafe_rec", "getHeadInfo?._unsafe_rec"] {
-            let d = i.env.get(i.env.name_map[name]).unwrap();
+            let d = i.env.get(i.env.name_map()[name]).unwrap();
             assert_eq!((d.unsafe_, d.partial), (unsafe_, partial), "{name}");
         }
     }
@@ -60,7 +60,7 @@ fn typed_and_ndjson_cliques_agree() {
     let expr = |i: &Input, n: u64| *i.exprs.get(&Index::Small(n)).unwrap();
     let block = |i: &Input| Declaration::MutualDefinitions {
         defs: names.iter().zip([6, 9]).map(|(name, value)| MutualDefinition {
-            signature: Signature { name: i.env.name_map[*name], params: vec![], ty: expr(i, 2) },
+            signature: Signature { name: i.env.name_map()[*name], params: vec![], ty: expr(i, 2) },
             value: expr(i, value),
             hints: Hints::Opaque,
         }).collect(),
@@ -70,7 +70,7 @@ fn typed_and_ndjson_cliques_agree() {
     typed.flush().unwrap();
     assert_eq!(typed.count, ndjson.count);
     for name in names {
-        let get = |i: &Input| format!("{:?}", i.env.get(i.env.name_map[name]).unwrap());
+        let get = |i: &Input| format!("{:?}", i.env.get(i.env.name_map()[name]).unwrap());
         assert_eq!(get(&typed), get(&ndjson), "{name}");
     }
     // The typed path sees the block read from NDJSON as identical.

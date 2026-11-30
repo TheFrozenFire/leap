@@ -361,12 +361,17 @@ impl<C: Core> Elab<C> {
         }
         let before = super::info_tree::TacticState::capture(&mut self.m, goals.clone());
         let dump_before = crate::tactic_dump::selected(stx).then(|| crate::tactic_dump::goals(self, &before.goals));
-        let elaborator = if kind.is_anon() { super::info_tree::Elaborator::Anonymous } else { super::info_tree::Elaborator::TacticKind(kind) };
+        let outer = self.info.tactic_elaborator.take();
         self.push_info_frame();
         let r = f(self, goals);
         self.prune(goals);
         let after = super::info_tree::TacticState::capture(&mut self.m, goals.clone());
         let children = self.pop_info_frame();
+        let elaborator = match std::mem::replace(&mut self.info.tactic_elaborator, outer) {
+            Some(decl) => super::info_tree::Elaborator::Decl(decl),
+            None if kind.is_anon() => super::info_tree::Elaborator::Anonymous,
+            None => super::info_tree::Elaborator::TacticKind(kind),
+        };
         let dump = dump_before.map(|before| (before, crate::tactic_dump::goals(self, &after.goals)));
         let info = super::info_tree::Info::Tactic { elaborator, stx: stx.clone(), before, after };
         if let Some((before, after)) = dump {
@@ -375,6 +380,28 @@ impl<C: Core> Elab<C> {
         }
         self.info.trees.push(super::info_tree::Tree::Node(info, children));
         r
+    }
+
+    /// Lean's `mkInitialTacticInfo token` before a tactic focuses on the main goal, and its `withInfoContext (pure ())`
+    /// once it did (`evalFocus`, `evalTacticCDot`, `evalTacticSeqBracketed`): a node for the token whose goals are the
+    /// unsolved goals before and the main goal after. None without a main goal, where focusing fails.
+    fn focus_token_info(&mut self, token: &Syntax, kind: Name, goals: &mut Goals) -> R<()> {
+        self.prune(goals);
+        let Some(&g) = goals.first() else { return Ok(()) };
+        let mut shown = goals.clone();
+        self.with_tactic_info(token, kind, &mut shown, |_, gs| {
+            *gs = vec![g];
+            Ok(())
+        })
+    }
+
+    /// Lean's `saveTacticInfoForToken`: a node for a token that has a position, the goals unchanged.
+    fn token_info(&mut self, token: &Syntax, kind: Name, goals: &mut Goals) -> R<()> {
+        if token.head_pos().is_none() {
+            return Ok(());
+        }
+        let mut shown = goals.clone();
+        self.with_tactic_info(token, kind, &mut shown, |_, _| Ok(()))
     }
 
     fn eval_tactic_core(&mut self, stx: &Syntax, goals: &mut Goals) -> R<()> {
@@ -400,11 +427,12 @@ impl<C: Core> Elab<C> {
             return self.with_reuse_context(&stx.arg(0), |me| me.eval_tactic(&stx.arg(0), goals));
         }
         if k == kk.tactic_seq1 {
-            return self.with_reuse_context(&stx.arg(0), |me| me.eval_seq_items(&stx.arg(0), goals));
+            return self.with_reuse_context(&stx.arg(0), |me| me.eval_seq_items(&stx.arg(0), k, goals));
         }
         if k == kk.tactic_seq_bracketed {
-            // Lean's `evalTacticSeqBracketed`: `closeUsingOrAdmit` at the closing brace.
-            return self.with_ref(&stx.arg(2), |me| me.close_using_or_admit(goals, |me, gs| me.with_reuse_context(&stx.arg(1), |me| me.eval_seq_items(&stx.arg(1), gs))));
+            // Lean's `evalTacticSeqBracketed`: `closeUsingOrAdmit` at the closing brace, the focus shown on `{`.
+            self.focus_token_info(&stx.arg(0), k, goals)?;
+            return self.with_ref(&stx.arg(2), |me| me.close_using_or_admit(goals, |me, gs| me.with_reuse_context(&stx.arg(1), |me| me.eval_seq_items(&stx.arg(1), k, gs))));
         }
         if stx.is_missing() {
             return Ok(());
@@ -492,7 +520,8 @@ impl<C: Core> Elab<C> {
             return self.tac_assumption(goals);
         }
         if k == kk.tactic_cdot {
-            // Lean's `evalTacticCDot`: `closeUsingOrAdmit` under `withCaseRef`.
+            // Lean's `evalTacticCDot`: `closeUsingOrAdmit` under `withCaseRef`, the focus shown on `·`.
+            self.focus_token_info(&stx.arg(0), k, goals)?;
             let r = Syntax::node(self.k.null, vec![stx.arg(0), stx.arg(1)]);
             return self.with_ref(&r, |me| me.tac_focus(&stx.arg(1), goals));
         }
@@ -673,7 +702,7 @@ impl<C: Core> Elab<C> {
             return r;
         }
         if k == kk.tactic_seq1_sep {
-            return self.eval_seq_items(&stx.arg(0), goals);
+            return self.eval_seq_items(&stx.arg(0), k, goals);
         }
         if k == kk.tactic_subst_vars {
             let g = self.main_goal_pub(goals)?;
@@ -845,6 +874,8 @@ impl<C: Core> Elab<C> {
         if k == kk.tactic_next || k == kk.tactic_focus {
             let seq = if k == kk.tactic_next { stx.arg(3) } else { stx.arg(1) };
             if k == kk.tactic_focus {
+                // Lean's `evalFocus`: the focus shown on `focus`.
+                self.focus_token_info(&stx.arg(0), k, goals)?;
                 let g = self.main_goal(goals)?;
                 let mut inner = vec![g];
                 self.eval_tactic(&seq, &mut inner)?;
@@ -875,6 +906,7 @@ impl<C: Core> Elab<C> {
                 && decl.kind() == self.k.let_id_decl
                 && decl.arg(2).nargs() > 0
                 && decl.arg(4).kind() == self.k.by_tactic
+                && decl.arg(4).arg(1).arg(0).kind() == self.k.tactic_seq1
             {
                 // `have id bs* : type := by tacs` is `focus (refine no_implicit_lambda% (have id bs* : type := ?body; ?_);
                 // case body => tacs)`: the tactics run on the goal `?body` itself, not as a term-level `by` (which
@@ -1017,7 +1049,9 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `evalSepTactics`: each tactic under `withNarrowedTacticReuse` on the items after it, and incrementally
     /// under `withReuseContext` on itself.
-    fn eval_seq_items(&mut self, items: &Syntax, goals: &mut Goals) -> R<()> {
+    /// Lean's `evalSepTactics` on the items of a sequence of kind `kind`: the tactics, and a node for each separator
+    /// with a position (`saveTacticInfoForToken`).
+    fn eval_seq_items(&mut self, items: &Syntax, kind: Name, goals: &mut Goals) -> R<()> {
         let outer = self.suppress_elab_errors;
         // Whether the items from `i` on have `missing` syntax, when errors are suppressed.
         let missing_from: Vec<bool> = if outer {
@@ -1031,7 +1065,8 @@ impl<C: Core> Elab<C> {
         };
         let r = (|| {
             for (i, t) in items.args().iter().enumerate() {
-                if t.atom_val().is_some() || t.kind() == self.k.null {
+                if i % 2 == 1 {
+                    self.token_info(t, kind, goals)?;
                     continue;
                 }
                 if outer {

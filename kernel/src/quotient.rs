@@ -13,6 +13,9 @@ pub fn add(input: &mut Input, v: Value<'_>) -> Result<()> {
     let d = input.base_decl(v, Kind::Quot(kind.into()))?;
     declare(input, d, kind)
 }
+/// Declare quotient primitive `d` of kind `kind`. An import root's input reads the primitive's name and its
+/// prerequisites `Quot`, `Quot.mk` and `Eq` through its view, where its own declarations of them are copies: stock's
+/// `quotDecl` takes whichever `Eq` its environment has, of the primitive shape.
 pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     input.check_closed(d.name, d.ty)?;
     let expected = match kind {
@@ -22,7 +25,8 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
         "ind" => "Quot.ind",
         _ => return Err("unknown quotient kind".into()),
     };
-    if input.env.names[d.name as usize].as_ref() != expected {
+    let display = if input.is_root() { input.display_name(d.name) } else { d.name };
+    if input.env.names()[display as usize].as_ref() != expected {
         return Err("invalid quotient name".into());
     }
     // Quotient package types are built from the primitive dependent type operations.
@@ -36,8 +40,8 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     } else {
         0
     };
-    let quot = input.env.name("Quot");
-    let mk = input.env.name("Quot.mk");
+    let quot = prerequisite(input, "Quot");
+    let mk = prerequisite(input, "Quot.mk");
     // The later primitives build on the earlier ones: `Quot.mk` needs the
     // quotient type, and the eliminators need the type and its constructor,
     // each declared as that primitive and not as any other constant.
@@ -53,27 +57,41 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
             return Err("quotient eliminators require the primitive Quot.mk constructor".into());
         }
     }
-    let eq = input.env.name("Eq");
+    let eq = prerequisite(input, "Eq");
     input.check_dependency_visibility(eq)?;
     let eq_info = input.env.get(eq)?;
     let Kind::Inductive {
         ctors,
         params: 2,
         indices: 1,
+        all,
+        nested,
         ..
     } = &eq_info.kind
     else {
         return Err("quotient package requires the primitive Eq inductive".into());
     };
+    // `Eq` alone in its block, not nested, as the reserved `Eq` of a file is: the calculus's quotient rule rests on an
+    // inductive entry whose block is exactly `Eq`'s. Stock does not look at the block.
+    if all.as_slice() != [eq] || *nested != 0 {
+        return Err("quotient package requires Eq to be an inductive of its own block".into());
+    }
     if eq_info.params.len() != 1 || ctors.len() != 1 {
         return Err("quotient package requires the primitive Eq signature".into());
     }
     input.check_dependency_visibility(ctors[0])?;
     let eq_ctor = input.env.get(ctors[0])?;
+    if !matches!(eq_ctor.kind, Kind::Constructor { induct, params: 2, fields: 0, .. } if induct == eq) {
+        return Err("quotient package requires Eq's constructor of no fields".into());
+    }
+    if eq_info.unsafe_ || eq_info.partial || eq_ctor.unsafe_ || eq_ctor.partial {
+        return Err("quotient package requires a safe Eq".into());
+    }
     let eu = input.t.level(Univ::Param(eq_info.params[0]));
     let mut eqcheck = Checker::new(
         std::mem::take(&mut input.t),
         &input.env,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         eq_info.params.clone(),
     );
@@ -83,14 +101,26 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     let mut ck = Checker::new(
         std::mem::take(&mut input.t),
         &input.env,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         d.params.clone(),
     );
     let r = check_quotient_type(&mut ck, &d, kind, quot, mk, eq, u, v);
     (input.t, input.checks) = ck.into_parts();
     r?;
-    crate::builtins::validate(&mut input.t, &input.env, &d)?;
+    crate::builtins::validate(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, &d)?;
     input.env.insert(d)
+}
+/// The declaration a quotient primitive's prerequisite `text` names: in an import root's input the one its view routes
+/// `text` to, else the exact name.
+fn prerequisite(input: &mut Input, text: &str) -> Name {
+    let n = input.env.name(text);
+    if input.is_root() { input.visible_constant(n) } else { n }
+}
+/// [`prerequisite`] of a name already interned: none when no name is spelled `text`.
+pub(crate) fn prerequisite_of(input: &Input, text: &str) -> Option<Name> {
+    let &n = input.env.name_map().get(text)?;
+    Some(if input.is_root() { input.visible_constant(n) } else { n })
 }
 /// Check that `Eq`, at universe `eu`, and its constructor have their
 /// primitive types.

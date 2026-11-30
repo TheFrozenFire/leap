@@ -1,13 +1,22 @@
 use super::*;
-use std::sync::Arc;
 
 /// An accepted input prefix. Checkpoints belong to one input and close in
 /// innermost-first order. Commit retains changes in the enclosing transaction;
 /// rollback restores this prefix and leaves the enclosing transaction active.
 /// Do not retain storage forks or environment snapshots across these operations.
+/// The last checkpoint identity given in this process.
+static CHECKPOINTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A checkpoint identity from `counter` that it never gave before, or none once it is exhausted.
+fn next_checkpoint(counter: &std::sync::atomic::AtomicU64) -> Option<u64> {
+    use std::sync::atomic::Ordering;
+    counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1)).ok().map(|n| n + 1)
+}
+
 pub struct Checkpoint {
-    owner: Arc<()>,
-    parent: Option<Arc<()>>,
+    /// Its identity, which no other checkpoint of the process has (`fresh_checkpoint`).
+    owner: u64,
+    parent: Option<u64>,
     terms: (usize, usize),
     names: usize,
     dependencies: usize,
@@ -20,6 +29,29 @@ pub struct Checkpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
+    /// Identities are given in increasing order and never again, and none is given once the counter is exhausted.
+    #[test]
+    fn checkpoint_identities_are_never_given_twice() {
+        let counter = std::sync::atomic::AtomicU64::new(u64::MAX - 2);
+        assert_eq!(next_checkpoint(&counter), Some(u64::MAX - 1));
+        assert_eq!(next_checkpoint(&counter), Some(u64::MAX));
+        assert_eq!(next_checkpoint(&counter), None);
+        assert_eq!(next_checkpoint(&counter), None);
+    }
+
+    /// A checkpoint's token stops being the input's once it closes, also when another checkpoint opens in its place.
+    #[test]
+    fn a_closed_checkpoint_stays_closed() {
+        let mut i = Input::new(NonZeroUsize::MIN);
+        let first = i.checkpoint().unwrap();
+        i.commit_checkpoint(&first).unwrap();
+        let second = i.checkpoint().unwrap();
+        assert!(i.commit_checkpoint(&first).is_err());
+        assert!(i.rollback(first).is_err());
+        i.commit_checkpoint(&second).unwrap();
+    }
     use crate::declaration::{
         Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature,
     };
@@ -111,7 +143,7 @@ mod tests {
         let one = i.t.succ(0);
         let ty = i.t.node(Node::Sort(one));
         let prop = i.t.node(Node::Sort(0));
-        let prefix = (i.t.checkpoint(), i.env.names.len());
+        let prefix = (i.t.checkpoint(), i.env.names().len());
         let cp = i.checkpoint().unwrap();
         i.declare(definition(name, prop, prop)).unwrap();
         assert!(i.env.get(name).is_ok(), "queueing installs the candidate");
@@ -125,7 +157,7 @@ mod tests {
         i.t.succ(one);
         i.t.app(prop, prop);
         i.rollback(cp).unwrap();
-        assert_eq!((i.t.checkpoint(), i.env.names.len()), prefix);
+        assert_eq!((i.t.checkpoint(), i.env.names().len()), prefix);
         assert_eq!(i.env.name("D"), name);
         assert_eq!(i.t.succ(0), one);
         assert_eq!(i.t.node(Node::Sort(one)), ty);
@@ -148,17 +180,20 @@ mod tests {
         let prop = i.t.node(Node::Sort(0));
         i.declare(definition(name, ty, prop)).unwrap();
         assert_eq!(i.jobs.len(), 1);
-        let prefix = (i.t.checkpoint(), i.env.names.len(), i.count);
-        let shared = Arc::clone(&i.env.decls);
+        let prefix = (i.t.checkpoint(), i.env.names().len(), i.count);
+        // A save of the declarations, held across the checkpoint outside any guard.
+        let shared = i.env.save_decls();
+        let label = i.env.decls_label();
 
         let error = i.checkpoint().err().expect("shared declaration map");
         assert_eq!(error.to_string(), "checkpoint requires exclusive environment maps");
         assert!(i.jobs.is_empty() && i.pending.is_empty());
         assert!(i.transaction.is_none());
         assert!(!i.transaction_failed);
-        assert!(Arc::ptr_eq(&shared, &i.env.decls));
-        assert_eq!((i.t.checkpoint(), i.env.names.len(), i.count), prefix);
-        drop(shared);
+        assert_eq!((i.t.checkpoint(), i.env.names().len(), i.count), prefix);
+        // The refused checkpoint neither wrote nor copied the declarations.
+        assert_eq!(i.env.decls_label(), label);
+        i.env.discard_decls(shared);
 
         let checkpoint = i.checkpoint().unwrap();
         let next = i.env.name("UsesCheckedPrefix");
@@ -173,7 +208,7 @@ mod tests {
         let mut i = input();
         let one = i.t.succ(0);
         let ty = i.t.node(Node::Sort(one));
-        let names = i.env.names.len();
+        let names = i.env.names().len();
         let terms = i.t.checkpoint();
         let cp = i.checkpoint().unwrap();
         let n = i.env.name("N");
@@ -208,12 +243,12 @@ mod tests {
         }).unwrap();
         assert!(i.flush().is_err());
         assert!(i.env.get(n).is_ok() && i.env.get(z).is_ok());
-        assert!(i.env.get(i.env.name_map["N.rec"]).is_ok());
+        assert!(i.env.get(i.env.name_map()["N.rec"]).is_ok());
         i.rollback(cp).unwrap();
-        assert_eq!(i.env.names.len(), names);
+        assert_eq!(i.env.names().len(), names);
         assert_eq!(i.t.checkpoint(), terms);
-        assert_eq!(i.env.decls.len(), 0);
-        assert!(i.env.name_map.get("N").is_none());
+        assert_eq!(i.env.decls().len(), 0);
+        assert!(i.env.name_map().get("N").is_none());
     }
 
     #[test]
@@ -236,7 +271,7 @@ mod tests {
         assert!(!i.pending.is_empty() && !i.jobs.is_empty());
         i.rollback(cp).unwrap();
         assert!(i.pending.is_empty() && i.jobs.is_empty());
-        assert_eq!(i.env.decls.len(), 0);
+        assert_eq!(i.env.decls().len(), 0);
         assert_eq!(i.count, 0);
         assert_eq!(i.t.nodes.len(), 1);
     }
@@ -282,7 +317,7 @@ mod tests {
         let one = i.t.succ(0);
         let ty = i.t.node(Node::Sort(one));
         let prop = i.t.node(Node::Sort(0));
-        let prefix = (i.t.checkpoint(), i.env.names.len(), i.dependencies.clone());
+        let prefix = (i.t.checkpoint(), i.env.names().len(), i.dependencies.clone());
         i.names.insert(Index::Small(9), 90);
         let outer = i.checkpoint().unwrap();
         let a = i.env.name("A");
@@ -302,9 +337,9 @@ mod tests {
         assert_eq!(i.count, 2);
         assert!(i.env.get(a).is_ok() && i.env.get(b).is_ok());
         i.rollback(outer).unwrap();
-        assert_eq!((i.t.checkpoint(), i.env.names.len(), i.dependencies.clone()), prefix);
+        assert_eq!((i.t.checkpoint(), i.env.names().len(), i.dependencies.clone()), prefix);
         assert_eq!(i.count, 0);
-        assert_eq!(i.env.decls.len(), 0);
+        assert_eq!(i.env.decls().len(), 0);
         assert_eq!(i.names.dense, vec![0]);
         assert_eq!(i.names.get(&Index::Small(9)), Some(&90));
         assert_eq!(i.levels.dense, vec![0]);
@@ -323,15 +358,15 @@ mod tests {
         i.declare(definition(a, ty, prop)).unwrap();
         i.names.insert(Index::Small(1), 10);
         let inner = i.checkpoint().unwrap();
-        let prefix = (i.t.checkpoint(), i.env.names.len(), i.dependencies.clone());
+        let prefix = (i.t.checkpoint(), i.env.names().len(), i.dependencies.clone());
         let b = i.env.name("B");
         i.declare(definition(b, ty, prop)).unwrap();
         i.names.insert(Index::Small(1), 11);
         i.names.insert(Index::Small(2), 20);
         i.rollback(inner).unwrap();
-        assert_eq!((i.t.checkpoint(), i.env.names.len(), i.dependencies.clone()), prefix);
+        assert_eq!((i.t.checkpoint(), i.env.names().len(), i.dependencies.clone()), prefix);
         assert_eq!(i.names.dense, vec![0, 10]);
-        assert!(i.env.name_map.get("B").is_none());
+        assert!(i.env.name_map().get("B").is_none());
         let c = i.env.name("C");
         i.declare(definition(c, ty, prop)).unwrap();
         i.commit_checkpoint(&outer).unwrap();
@@ -361,7 +396,7 @@ mod tests {
         assert_eq!(error.to_string(), displayed, "diagnostics own their read-back syntax");
         assert!(i.jobs.is_empty() && i.pending.is_empty() && i.stores.is_empty());
         assert!(i.env.get(a).is_ok());
-        assert!(i.env.name_map.get("Bad").is_none());
+        assert!(i.env.name_map().get("Bad").is_none());
         let c = i.env.name("C");
         i.declare(definition(c, ty, prop)).unwrap();
         i.commit_checkpoint(&outer).unwrap();
@@ -374,7 +409,7 @@ mod tests {
         let one = i.t.succ(0);
         let ty = i.t.node(Node::Sort(one));
         let prop = i.t.node(Node::Sort(0));
-        let prefix = (i.t.checkpoint(), i.env.names.len());
+        let prefix = (i.t.checkpoint(), i.env.names().len());
         let module = i.checkpoint().unwrap();
         let a = i.env.name("A");
         i.declare(definition(a, ty, prop)).unwrap();
@@ -398,17 +433,17 @@ mod tests {
         i.commit_checkpoint(&block).unwrap();
         let query = i.checkpoint().unwrap();
         let mut checker = crate::check::Checker::new(
-            std::mem::take(&mut i.t), &i.env, Store::default(), vec![],
+            std::mem::take(&mut i.t), &i.env, &crate::synthetic::Context::LIVE, Store::default(), vec![],
         );
         checker.infer(nt, true).unwrap();
         (i.t, i.checks) = checker.into_parts();
         i.commit_checkpoint(&query).unwrap();
         assert!(i.env.get(n).is_ok() && i.env.get(ctor).is_ok());
-        assert!(i.env.get(i.env.name_map["N.rec"]).is_ok());
+        assert!(i.env.get(i.env.name_map()["N.rec"]).is_ok());
         i.rollback(module).unwrap();
-        assert_eq!((i.t.checkpoint(), i.env.names.len()), prefix);
+        assert_eq!((i.t.checkpoint(), i.env.names().len()), prefix);
         assert_eq!(i.count, 0);
-        assert_eq!(i.env.decls.len(), 0);
+        assert_eq!(i.env.decls().len(), 0);
     }
 
     #[test]
@@ -459,14 +494,14 @@ impl Input {
     /// Journals record changes; the environment and term base are not copied.
     pub fn checkpoint(&mut self) -> Result<Checkpoint> {
         self.flush()?;
+        let owner = next_checkpoint(&CHECKPOINTS).ok_or("checkpoint identities exhausted")?;
         self.t.freeze();
         let names = self.env.begin_transaction()?;
         self.names.begin();
         self.levels.begin();
         self.exprs.begin();
         let views = self.views.begin();
-        let owner = Arc::new(());
-        let parent = self.transaction.replace(owner.clone());
+        let parent = self.transaction.replace(owner);
         Ok(Checkpoint {
             owner,
             parent,
@@ -481,11 +516,7 @@ impl Input {
     }
 
     pub(super) fn owns_checkpoint(&self, checkpoint: &Checkpoint) -> Result<()> {
-        if self
-            .transaction
-            .as_ref()
-            .is_some_and(|owner| Arc::ptr_eq(owner, &checkpoint.owner))
-        {
+        if self.transaction == Some(checkpoint.owner) {
             Ok(())
         } else {
             Err("checkpoint does not belong to this active input transaction".into())
@@ -497,8 +528,11 @@ impl Input {
     /// token must be dropped. No public handle is invalidated by committing.
     pub fn commit_checkpoint(&mut self, checkpoint: &Checkpoint) -> Result<()> {
         self.owns_checkpoint(checkpoint)?;
-        self.flush()?;
         let closes_module = checkpoint.views.current.is_none() && self.in_module();
+        if closes_module && self.in_root_view() {
+            return Err("an import root's view lasts as long as its input: its checkpoint is never committed".into());
+        }
+        self.flush()?;
         if closes_module {
             self.restore_partial_definitions();
         }
@@ -510,7 +544,7 @@ impl Input {
         if closes_module {
             self.clear_dependencies();
         }
-        self.transaction = checkpoint.parent.clone();
+        self.transaction = checkpoint.parent;
         if self.transaction.is_none() {
             self.dependency_undo.clear();
         }
@@ -560,5 +594,6 @@ impl Input {
     pub(super) fn clear_checking_stores(&mut self) {
         self.stores.clear();
         self.checks = Store::default();
+        self.context_reset = true;
     }
 }

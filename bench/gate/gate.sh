@@ -2,7 +2,9 @@
 # bench/gate/gate.sh SHA OUT: the CI, the correctness gate a landing passes (land runs it on its merge), on SHA's tree:
 # its shards at once, each a remote-run on a gate VM of its own (pool role gate), into OUT/NAME with its log in
 # OUT/NAME.log; then the verdict (verdict.py: nothing in the CI's scope fails), OUT/verdict.txt, the exit status 0 when it
-# passes. Two CIs run at a time, each taking a gate slot ($R/gate-slot.K) for its whole run; a third waits for one.
+# passes. Three CIs run at a time, each taking a gate slot ($R/gate-slot.K) for its whole run; the others wait in arrival
+# order (a ticket in $R/gate-queue, its name the asking time): a CI takes a free slot only when its ticket is the oldest
+# of a live process's.
 # Each run is a line of $R/gates.jsonl (the dashboard's velocity data): when it was asked for, when it got its slot and
 # when it ended, the revision, the verdict and its number of failures, the shards' VM time and cost, how many shards
 # started cold (on a VM stopped while idle, which a resume of minutes brings back) and the causes the CI covers
@@ -10,6 +12,8 @@
 #   mathlib-1..3  cold leap builds of select.py's Mathlib shards, each in its project's workspace with that project's
 #                 representatives, compared with stock (shard-mathlib.sh)
 #   core-tests    select.py's Lean core slice with IR, then its Lean tests (shard-core-tests.sh): OUT/core, OUT/tests
+#   verus         the kernel's Verus gate (shard-verus.sh), when the candidate changes kernel/src/verified_*.rs or
+#                 kernel/verification/: OUT/verus
 set -euo pipefail
 sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
 mkdir -p "$2"
@@ -18,14 +22,30 @@ R=$HOME/code/leap-scratch/remote
 echo "$sha" > "$out/revision"
 asked=$(date +%s)
 slot=
-while [ -z "$slot" ]; do
-  for k in 0 1; do
-    exec {fd}>> "$R/gate-slot.$k"
-    if flock -n "$fd"; then slot=$k; break; fi
-    exec {fd}>&-
+mkdir -p "$R/gate-queue"
+ticket=$R/gate-queue/$(date +%s%N).$$
+: > "$ticket"
+trap 'rm -f "$ticket"' EXIT
+# The oldest ticket of a live process: a CI's own, or an earlier one's that is still waiting (a dead one's is dropped).
+first() {
+  local t pid
+  for t in $(ls "$R/gate-queue" | sort -n); do
+    pid=${t##*.}
+    if kill -0 "$pid" 2> /dev/null; then echo "$R/gate-queue/$t"; return; fi
+    rm -f "$R/gate-queue/$t"
   done
-  [ -n "$slot" ] || sleep 30
+}
+while [ -z "$slot" ]; do
+  if [ "$(first)" = "$ticket" ]; then
+    for k in 0 1 2; do
+      exec {fd}>> "$R/gate-slot.$k"
+      if flock -n "$fd"; then slot=$k; break; fi
+      exec {fd}>&-
+    done
+  fi
+  [ -n "$slot" ] || sleep 10
 done
+rm -f "$ticket"
 started=$(date +%s)
 tree=$(mktemp -d /tmp/gate.XXXXXX)
 git -C "$HOME/code/leap" worktree add -q --detach "$tree" "$sha"
@@ -46,6 +66,12 @@ for k in 1 2 3; do
 done
 shard core-tests bench/gate/shard-core-tests.sh "$out" &
 pids+=($!)
+# The kernel's Verus gate, for a candidate that changes its verified code or its proofs (against main, where it forked).
+if git diff --name-only "$(git -C "$HOME/code/leap" merge-base origin/main "$sha")" "$sha" |
+    grep -qE '^kernel/(src/verified_[^/]*\.rs|verification/)'; then
+  shard verus bench/gate/shard-verus.sh "$out" &
+  pids+=($!)
+fi
 wait "${pids[@]}"
 status=0
 python3 -B bench/gate/verdict.py "$out" || status=$?

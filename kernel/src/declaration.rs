@@ -193,7 +193,7 @@ impl Signature {
 
 impl Input {
     fn valid_name(&self, name: Name) -> Result<()> {
-        if self.env.names.try_get(name as usize).is_none() {
+        if self.env.names().try_get(name as usize).is_none() {
             return Err("unknown name handle".into());
         }
         Ok(())
@@ -224,7 +224,10 @@ impl Input {
         self.transaction_ready()?;
         let (names, types) = declaration.names();
         // An identical redeclaration installs nothing, so its declarations keep their modules.
-        let fresh = !names.iter().any(|n| self.env.decls.contains_key(n));
+        let fresh = !names.iter().any(|n| self.env.decls().contains_key(n));
+        if self.is_root() {
+            self.root_declaration(&names, fresh)?;
+        }
         let result = self.screen_copy_names(&names).and_then(|()| {
             if !fresh {
                 let mut i = 0;
@@ -239,6 +242,17 @@ impl Input {
             self.register_installed(&names, &types);
         }
         self.transaction_result(result)
+    }
+    /// An import root's input declares only in its view, and a fresh declaration never takes a protected spelling's
+    /// exact key ([`Input::declaration_name`] gives it a copy).
+    fn root_declaration(&self, names: &[Name], fresh: bool) -> Result<()> {
+        if !self.in_module() {
+            return Err("an import root's input declares only in its root's view".into());
+        }
+        if fresh && let Some(&n) = names.iter().find(|&&n| crate::synthetic::is_protected(&self.env, n)) {
+            return Err(format!("an import root does not declare '{}' at its exact name", self.env.names()[n as usize]).into());
+        }
+        Ok(())
     }
     fn declare_inner(&mut self, declaration: Declaration) -> Result<()> {
         if self.identical_redeclaration(&declaration)? { return Ok(()); }

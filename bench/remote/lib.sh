@@ -288,7 +288,7 @@ vm_setup() {
 # lease_min_gb ID: the disk a lease of VM ID needs free, in GB: a whole-VM job's builds and outputs (a validation
 # lane's take about 25 GB), a slot's on a shared VM, whose other slot's job writes its outputs meanwhile, or a kernel
 # job's (a focused Lake build of the proof; the kernel session's cache and checkouts fill the rest of the disk).
-lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared|kernel) echo 25 ;; *) echo 40 ;; esac; }
+lease_min_gb() { case $(awk -v id="$1" '$1 == id {print $2; exit}' "$R/pool.tsv") in shared|kernel) echo 25 ;; gate) echo 80 ;; worker-xl|validate) echo 60 ;; *) echo 40 ;; esac; }
 
 vm_disk_has_room() {
   local id=$1 free min
@@ -493,8 +493,8 @@ IDLE_STOP=$R/idle-stop.txt
 # stop_idle: stop each pool VM, each VM of $IDLE_STOP and each worker's own VM (worker_vms) that is idle, and record it
 # in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
 # its own with vm-wake ID before working on it over ssh). Idle means no lease held for 10 minutes on a pool VM, which a
-# lease resumes within minutes, 30 on the validation's VMs, whose resume would delay the next main head's results, 45 on
-# the CI's (role gate), whose resume of 7 to 12 minutes would take a third of its 30 (landings come in bursts), and on the others, whose workers also work on them over ssh (no slot locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
+# lease resumes within minutes, 30 on the validation's VMs, whose resume would delay the next main head's results (the CI's gate VMs among the pool's
+# 10: a steady stream of landings keeps them warm, and their trimmed disks resume in minutes), and on the others, whose workers also work on them over ssh (no slot locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
 # session, job, systemd-run unit or build process running, a 5-minute load of at most 1), checked over ssh (at most
 # every 10 minutes per VM, $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
 # file with two hard links, /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
@@ -506,7 +506,6 @@ stop_idle() {
     last=$(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1} END {print t + 0}')
     case $(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv") in
       '' | validate) quiet=1800 ;;
-      gate) quiet=2700 ;;
       *) quiet=600 ;;
     esac
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue

@@ -23,7 +23,7 @@ pub(super) fn supported(t: &Terms, env: &Environment, known: Known) -> bool {
         known.nat_zero,
         known.nat_succ,
     ]
-    .map(|name| name.and_then(|n| env.decls.get(&n)));
+    .map(|name| name.and_then(|n| env.decls().get(&n)));
     let decls = bindings.map(|d| d.map(Arc::as_ref));
     if !matches_schema(t, decls) {
         return false;
@@ -52,7 +52,7 @@ fn of_list_shape(t: &Terms, env: &Environment, of_list: &Decl) -> bool {
     let Node::Const(c, _) = &t.nodes[head as usize] else {
         return false;
     };
-    let Some(constructor) = env.decls.get(c) else {
+    let Some(constructor) = env.decls().get(c) else {
         return false;
     };
     if !matches!(constructor.kind, Kind::Constructor { .. }) {
@@ -237,7 +237,7 @@ impl Syntax<'_> {
 mod tests {
     use super::*;
     use crate::{
-        env::{Hints, copy_on_write},
+        env::Hints,
         parse::Input,
     };
     use std::num::NonZeroUsize;
@@ -262,8 +262,8 @@ mod tests {
         let wrapped = i.t.node(Node::Let(type_, prop, original));
         let mut d = i.env.get(n).unwrap().clone();
         d.ty = wrapped;
-        crate::env::copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
-        assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "{name}");
+        i.env.decls_mut().insert(n, Arc::new(d));
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env, &crate::synthetic::Context::LIVE)), "{name}");
     }
 
     #[test]
@@ -309,13 +309,13 @@ mod tests {
             value,
             hints: Hints::Abbrev,
         };
-        copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
+        i.env.decls_mut().insert(n, Arc::new(d));
     }
 
     #[test]
     fn of_list_requires_a_constructor_headed_ground_body() {
         let i = input();
-        assert!(supported(&i.t, &i.env, Known::new(&i.env)));
+        assert!(supported(&i.t, &i.env, Known::new(&i.env, &crate::synthetic::Context::LIVE)));
         let mut i = input();
         let zero = i.t.constant(i.env.name("Nat.zero"), &[]);
         let cons = i.t.constant(i.env.name("List.cons"), &[0]);
@@ -326,7 +326,7 @@ mod tests {
             let c = i.t.app(of_nat, zero);
             i.t.apps(cons, &[char_, c, data])
         });
-        assert!(supported(&i.t, &i.env, Known::new(&i.env)), "a ground constructor spine over the list");
+        assert!(supported(&i.t, &i.env, Known::new(&i.env, &crate::synthetic::Context::LIVE)), "a ground constructor spine over the list");
         let shapeless: [fn(&mut Input) -> Expr; 6] = [
             // A literal, as before the shape check.
             |i| i.t.node(Node::Nat(Arc::new(num_bigint::BigUint::from(0u32)))),
@@ -362,14 +362,14 @@ mod tests {
         for (k, body) in shapeless.into_iter().enumerate() {
             let mut i = input();
             of_list_with(&mut i, body);
-            assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "shapeless body {k}");
+            assert!(!supported(&i.t, &i.env, Known::new(&i.env, &crate::synthetic::Context::LIVE)), "shapeless body {k}");
         }
         let mut i = input();
         let n = i.env.name("String.ofList");
         let mut d = i.env.get(n).unwrap().clone();
         d.kind = Kind::Opaque;
-        copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
-        assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "an opaque String.ofList");
+        i.env.decls_mut().insert(n, Arc::new(d));
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env, &crate::synthetic::Context::LIVE)), "an opaque String.ofList");
     }
 
     #[test]
@@ -395,8 +395,8 @@ mod tests {
                 } else {
                     d.unsafe_ = true;
                 }
-                crate::env::copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
-                assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "{name}");
+                i.env.decls_mut().insert(n, Arc::new(d));
+                assert!(!supported(&i.t, &i.env, Known::new(&i.env, &crate::synthetic::Context::LIVE)), "{name}");
             }
         }
     }
@@ -416,8 +416,8 @@ mod tests {
             let n = i.env.name(name);
             let mut d = i.env.get(n).unwrap().clone();
             d.params.push(i.env.name("extra"));
-            crate::env::copy_on_write(&mut i.env.decls).insert(n, Arc::new(d));
-            assert!(!supported(&i.t, &i.env, Known::new(&i.env)), "{name}");
+            i.env.decls_mut().insert(n, Arc::new(d));
+            assert!(!supported(&i.t, &i.env, Known::new(&i.env, &crate::synthetic::Context::LIVE)), "{name}");
         }
     }
 
@@ -472,9 +472,9 @@ mod tests {
             let body = i.t.node(Node::Pi(tail, result));
             let body = i.t.node(Node::Pi(head, body));
             d.ty = i.t.node(Node::Pi(domain, body));
-            crate::env::copy_on_write(&mut i.env.decls).insert(cons, Arc::new(d));
+            i.env.decls_mut().insert(cons, Arc::new(d));
             assert!(
-                !supported(&i.t, &i.env, Known::new(&i.env)),
+                !supported(&i.t, &i.env, Known::new(&i.env, &crate::synthetic::Context::LIVE)),
                 "variant {variant}"
             );
         }
@@ -483,19 +483,21 @@ mod tests {
     #[test]
     fn verdict_follows_bindings_across_snapshots() {
         let mut i = input();
-        let snapshot = i.env.snapshot_for_checking();
-        assert!(supported(&i.t, &snapshot, Known::new(&snapshot)));
+        let (snapshot, snapshot_lease) = i.env.snapshot_for_checking();
+        assert!(supported(&i.t, &snapshot, Known::new(&snapshot, &crate::synthetic::Context::LIVE)));
         let list = i.env.name("List");
-        let saved = Arc::clone(i.env.decls.get(&list).unwrap());
-        assert!(crate::env::copy_on_write(&mut i.env.decls).remove(&list));
-        assert!(!supported(&i.t, &i.env, Known::new(&i.env)));
-        assert!(supported(&i.t, &snapshot, Known::new(&snapshot)));
+        let saved = Arc::clone(i.env.decls().get(&list).unwrap());
+        assert!(i.env.decls_mut().remove(&list));
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env, &crate::synthetic::Context::LIVE)));
+        assert!(supported(&i.t, &snapshot, Known::new(&snapshot, &crate::synthetic::Context::LIVE)));
+        drop(snapshot);
+        i.env.retire_snapshot(snapshot_lease);
 
-        crate::env::copy_on_write(&mut i.env.decls).insert(list, saved);
-        assert!(supported(&i.t, &i.env, Known::new(&i.env)));
+        i.env.decls_mut().insert(list, saved);
+        assert!(supported(&i.t, &i.env, Known::new(&i.env, &crate::synthetic::Context::LIVE)));
         let char_ = i.env.name("Char");
-        crate::env::copy_on_write(&mut i.env.name_map).insert(Arc::from("String"), char_);
-        assert!(!supported(&i.t, &i.env, Known::new(&i.env)));
+        i.env.name_map_mut().insert(Arc::from("String"), char_);
+        assert!(!supported(&i.t, &i.env, Known::new(&i.env, &crate::synthetic::Context::LIVE)));
     }
 
     /// A literal checks in constant space under the supported schema, and
@@ -508,7 +510,7 @@ mod tests {
                 let of_nat = i.env.name("Char.ofNat");
                 let mut d = i.env.get(of_nat).unwrap().clone();
                 d.params.push(i.env.name("extra"));
-                crate::env::copy_on_write(&mut i.env.decls).insert(of_nat, Arc::new(d));
+                i.env.decls_mut().insert(of_nat, Arc::new(d));
             }
             let length = 100_000;
             let literal = i.t.node(Node::Str(Arc::new("a".repeat(length))));
@@ -516,6 +518,7 @@ mod tests {
             let mut checker = crate::check::Checker::new(
                 std::mem::take(&mut i.t),
                 &i.env,
+                &crate::synthetic::Context::LIVE,
                 super::super::Store::default(),
                 vec![],
             );
@@ -533,7 +536,7 @@ mod tests {
     fn declined_string_projection_keeps_its_type_and_syntax() {
         use crate::{
             declaration::{Constructor, Declaration, Inductive, InductiveBlock, Signature},
-            env::{Hints, Kind, copy_on_write},
+            env::{Hints, Kind},
         };
 
         for schema_supported in [true, false] {
@@ -575,7 +578,7 @@ mod tests {
                 value: box_ty,
                 hints: Hints::Abbrev,
             };
-            copy_on_write(&mut i.env.decls).insert(string, Arc::new(d));
+            i.env.decls_mut().insert(string, Arc::new(d));
             let of_list = i.env.name("String.ofList");
             let mut d = i.env.get(of_list).unwrap().clone();
             let Node::Pi(list_ty, _) = i.t.nodes[d.ty as usize] else {
@@ -589,12 +592,12 @@ mod tests {
                 value,
                 hints: Hints::Abbrev,
             };
-            copy_on_write(&mut i.env.decls).insert(of_list, Arc::new(d));
+            i.env.decls_mut().insert(of_list, Arc::new(d));
             if !schema_supported {
                 let of_nat = i.env.name("Char.ofNat");
                 let mut d = i.env.get(of_nat).unwrap().clone();
                 d.params.push(i.env.name("extra"));
-                copy_on_write(&mut i.env.decls).insert(of_nat, Arc::new(d));
+                i.env.decls_mut().insert(of_nat, Arc::new(d));
             }
 
             let literal = i.t.node(Node::Str(Arc::new(String::new())));
@@ -602,6 +605,7 @@ mod tests {
             let mut checker = crate::check::Checker::new(
                 std::mem::take(&mut i.t),
                 &i.env,
+                &crate::synthetic::Context::LIVE,
                 super::super::Store::default(),
                 vec![],
             );

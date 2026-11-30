@@ -136,6 +136,12 @@ impl Meta {
     /// The module's constants before the block are declared first, as Lean's `addDecl` has checked them at their
     /// commands.
     pub fn declare_inductive(&mut self, block: &[Const], nested: NestedRecursors) -> Result<(), String> {
+        let mut names = rustc_hash::FxHashSet::default();
+        for c in block {
+            if !names.insert(c.name) || self.find(c.name).is_some() {
+                return Err(format!("(kernel) constant has already been declared '{}'", self.st.names.display(c.name)));
+            }
+        }
         self.select_kernel_branch();
         let kernel = self.kernel.as_mut().ok_or("no kernel")?;
         let before: Vec<Const> = self.kernel_pending.iter().filter_map(|&n| self.env.get(n).cloned()).collect();
@@ -406,6 +412,7 @@ impl Meta {
         // No environment layer of an earlier module can be selected again: its journals' entries, taken in that
         // module's view, are settled before the view changes.
         self.settle_record_layers();
+        self.root_kernels.close();
         self.entries_changed();
         let modules = self.modules.as_mut().expect("enter_module without the snapshot's modules");
         let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
@@ -562,5 +569,21 @@ mod tests {
         assert!(m.restore_environment(&before));
         assert!(m.env.get(name).is_none());
         assert!(matches!(m.find(name).unwrap().kind, Kind::Axiom));
+    }
+
+    #[test]
+    fn inductive_block_rejects_duplicate_names_before_kernel_transport() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let name = m.st.names.of("Duplicate");
+        let ty = m.st.prop();
+        let block = [
+            Const { name, lparams: vec![], ty,
+                kind: Kind::Induct { nparams: 0, nindices: 0, all: vec![name], ctors: vec![name],
+                    is_rec: false, reflexive: false, nnested: 0 }, unsafe_: false },
+            Const { name, lparams: vec![], ty,
+                kind: Kind::Ctor { induct: name, cidx: 0, nparams: 0, nfields: 0 }, unsafe_: false },
+        ];
+        let err = m.declare_inductive(&block, NestedRecursors::Elaborator).unwrap_err();
+        assert!(err.contains("constant has already been declared 'Duplicate'"));
     }
 }

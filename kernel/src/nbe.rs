@@ -263,8 +263,10 @@ fn neu_hash_parts(head: Head, prefix: &[V], extra: &[V]) -> u32 {
 
 #[inline]
 fn neu_hash_of(vals: &[Slot], spines: &[Spine], spine_args: &[V], v: V) -> u32 {
-    let Val::Neutral(head, sp) = vals[v.0 as usize].val else {
-        unreachable!("neu_hash_of on non-neutral")
+    let val = vals[v.0 as usize].val;
+    let (head, sp) = match val {
+        Val::Neutral(head, sp) => (head, sp),
+        _ => unreachable!("neu_hash_of on non-neutral"),
     };
     let s = spines[sp as usize];
     let args = &spine_args[s.start as usize..(s.start + s.len) as usize];
@@ -437,6 +439,8 @@ pub struct Store {
     last_scope: (Vec<Name>, bool, bool, u32),
     native: FxHashMap<Name, bool>,
     signatures: FxHashMap<Name, Signature>,
+    /// The context generation of the jobs whose values it holds (`synthetic`).
+    generation: Option<u64>,
 }
 
 impl Default for Store {
@@ -498,6 +502,7 @@ impl Default for Store {
             last_scope: (Vec::new(), false, false, 0),
             native: Default::default(),
             signatures: Default::default(),
+            generation: None,
         };
         store.init();
         store
@@ -566,6 +571,7 @@ impl Store {
             last_scope,
             native: _,
             signatures: _,
+            generation: _,
         } = self;
         *u = Universes::default();
         level_eqs.clear();
@@ -634,8 +640,28 @@ impl Store {
         *self = Self {
             native: std::mem::take(&mut self.native),
             signatures: std::mem::take(&mut self.signatures),
+            generation: self.generation,
             ..Self::default()
         };
+    }
+
+    /// The operations it holds a native authorisation decision for.
+    #[cfg(test)]
+    pub(crate) fn authorizations(&self) -> usize {
+        self.native.len()
+    }
+    #[cfg(test)]
+    pub(crate) fn generation(&self) -> Option<u64> {
+        self.generation
+    }
+    /// This store for a job of context generation `generation`: a fresh store unless its values are of that
+    /// generation's jobs.
+    pub(crate) fn for_context(mut self, generation: u64) -> Self {
+        if self.generation.is_some_and(|g| g != generation) {
+            self = Self::default();
+        }
+        self.generation = Some(generation);
+        self
     }
 
     /// The entries every store starts with: the unused value, the empty
@@ -721,13 +747,13 @@ impl Store {
 
 mod string_schema;
 
-/// Whether `env` declares the string literal support names with the
+/// Whether the string literal support names, as `known` resolves them, are declared in `env` with the
 /// signatures string literal expansion requires.
-pub(crate) fn canonical_string_package(t: &Terms, env: &Environment) -> bool {
-    string_schema::supported(t, env, Known::new(env))
+pub(crate) fn canonical_string_package(t: &Terms, env: &Environment, known: Known) -> bool {
+    string_schema::supported(t, env, known)
 }
 
-const EAGER_REDUCE_NAME: &str = "eagerReduce";
+pub(crate) const EAGER_REDUCE_NAME: &str = "eagerReduce";
 
 /// Names the engine treats specially, resolved once per engine or snapshot.
 #[derive(Clone, Copy)]
@@ -749,8 +775,17 @@ pub(crate) struct Known {
 }
 
 impl Known {
-    pub(crate) fn new(env: &Environment) -> Self {
-        let name = |s: &str| env.name_map.get(s).copied();
+    /// No builtin resolved.
+    pub(crate) const NONE: Known = Known {
+        nat: None, nat_zero: None, nat_succ: None, string: None, string_of_list: None, char_: None, char_of_nat: None,
+        list: None, list_nil: None, list_cons: None, bool_true: None, bool_false: None, eager_reduce: None, and: None,
+    };
+    /// The builtins as a check in `context` resolves them (`synthetic::known`).
+    pub(crate) fn new(env: &Environment, context: &crate::synthetic::Context) -> Self {
+        crate::synthetic::known(env, context)
+    }
+    /// The builtins as `name` resolves their spellings.
+    pub(crate) fn resolved(name: impl Fn(&str) -> Option<Name>) -> Self {
         Self {
             nat: name("Nat"),
             nat_zero: name("Nat.zero"),
@@ -775,7 +810,7 @@ impl Known {
 pub(crate) fn recursor_dependency_names(env: &Environment) -> (
     [Option<Name>; 5], [Option<Name>; 3], [Option<Name>; 2],
 ) {
-    let known = Known::new(env);
+    let known = Known::new(env, &crate::synthetic::Context::LIVE);
     (
         [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false],
         [known.string_of_list, known.list_nil, known.char_],
@@ -785,7 +820,7 @@ pub(crate) fn recursor_dependency_names(env: &Environment) -> (
 
 /// Resolve the dependency slots for natural and string literals.
 pub(crate) fn literal_dependency_names(env: &Environment) -> ([Option<Name>; 3], [Option<Name>; 10]) {
-    let known = Known::new(env);
+    let known = Known::new(env, &crate::synthetic::Context::LIVE);
     (
         [known.nat, known.nat_zero, known.nat_succ],
         [known.string, known.string_of_list, known.char_, known.char_of_nat,
@@ -868,6 +903,9 @@ pub struct Engine<'a> {
     #[cfg(debug_assertions)]
     frozen_len: usize,
     pub env: &'a Environment,
+    /// How spellings resolve for this check: its job's context, or [`crate::synthetic::Context::LIVE`] for a check on
+    /// the parser, which resolves them in `env`.
+    pub(crate) context: &'a crate::synthetic::Context,
     s: Store,
     params: Vec<Name>,
     /// The locals of the term-level interface, which `Node::Free` refers to.
@@ -892,6 +930,8 @@ pub struct Engine<'a> {
     d: u32,
     depth: u32,
     depth_limit: u32,
+    /// The heartbeats this engine's check may still take (`limits`).
+    pub(crate) budget: crate::limits::Budget,
     admission: reduction::Admission,
     in_whnf: bool,
     first_trial_env: u32,
@@ -914,6 +954,7 @@ struct View<'v, 'a: 'v> {
     nodes: &'a [Node],
     meta: &'a [Meta],
     env: &'a Environment,
+    context: &'a crate::synthetic::Context,
     locals: &'v [(Expr, Option<Expr>)],
     known: &'v Known,
 }
@@ -932,12 +973,37 @@ impl<'v, 'a> View<'v, 'a> {
         Ok(self.env.get(n)?)
     }
 
+    /// The quotient type former quotient primitive `n`'s signature is over: the head constant of its type under
+    /// `binders` binders (`Quot.mk`'s result, under three), or, with `domain`, of the next binder's domain (an
+    /// eliminator's major premise).
+    fn quot_family(self, n: Name, binders: usize, domain: bool) -> Option<Name> {
+        let mut e = self.decl(n).ok()?.ty;
+        for _ in 0..binders {
+            let Node::Pi(_, body) = self.node(e) else { return None };
+            e = *body;
+        }
+        if domain {
+            let Node::Pi(dom, _) = self.node(e) else { return None };
+            e = *dom;
+        }
+        while let Node::App(f, _) = self.node(e) {
+            e = *f;
+        }
+        match self.node(e) {
+            Node::Const(c, _) => Some(*c),
+            _ => None,
+        }
+    }
+
     fn name(self, n: Name) -> &'a str {
-        &self.env.names[n as usize]
+        &self.env.names()[n as usize]
     }
 
     fn known(self, n: Option<Name>, what: &str) -> Result<Name> {
-        let n = n.ok_or_else(|| format!("missing literal support: {what}"))?;
+        let n = match n {
+            Some(n) => n,
+            None => crate::synthetic::require(self.env, self.context, what)?,
+        };
         self.decl(n)?;
         Ok(n)
     }
@@ -963,7 +1029,7 @@ impl<'v, 'a> View<'v, 'a> {
                 _ => Class::Opaque,
             };
         }
-        match self.env.decls.get(&n).map(|d| &d.kind) {
+        match self.env.decls().get(&n).map(|d| &d.kind) {
             Some(Kind::Definition { .. }) => Class::Definition,
             Some(Kind::Recursor { .. }) => Class::Recursor,
             Some(Kind::Constructor { .. }) => Class::Constructor,
@@ -1298,7 +1364,7 @@ impl<'v, 'a> View<'v, 'a> {
         if let Some(meta) = self.env.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
             return meta.get(n as usize).is_some_and(|m| m.flags & 2 != 0);
         }
-        matches!(&self.env.decls.get(&n).map(|d| &d.kind),
+        matches!(&self.env.decls().get(&n).map(|d| &d.kind),
             Some(Kind::Inductive { indices: 0, ctors, recursive: false, .. }) if ctors.len() == 1)
     }
 
@@ -1311,7 +1377,7 @@ impl<'v, 'a> View<'v, 'a> {
             let m = meta[n as usize];
             return ((m.flags >> 2) & 3, m.height);
         }
-        match self.env.decls.get(&n).map(|d| &d.kind) {
+        match self.env.decls().get(&n).map(|d| &d.kind) {
             Some(Kind::Definition { hints, .. }) => match hints {
                 Hints::Abbrev => (2, 0),
                 Hints::Opaque => (0, 0),
@@ -1356,13 +1422,15 @@ impl<'v, 'a> View<'v, 'a> {
 
 impl<'a> Engine<'a> {
     /// An engine owning the term storage `t` and the store `s`, checking
-    /// under universe parameters `params`, with no locals. `nodes` and `meta`
-    /// are the frozen prefix of `t`, read directly.
+    /// under universe parameters `params`, with no locals, resolving spellings
+    /// in `context` (in `env` without one). `nodes` and `meta` are the frozen
+    /// prefix of `t`, read directly.
     pub fn new(
         t: Terms,
         nodes: Option<&'a crate::storage::Base<Node>>,
         meta: Option<&'a crate::storage::Base<Meta>>,
         env: &'a Environment,
+        context: &'a crate::synthetic::Context,
         mut s: Store,
         params: Vec<Name>,
         unsafe_: bool,
@@ -1387,9 +1455,7 @@ impl<'a> Engine<'a> {
             s.last_scope.3 = scope;
             scope
         };
-        let known = env
-            .checking_cache()
-            .map_or_else(|| Known::new(env), |c| c.known);
+        let known = Known::new(env, context);
         Self {
             #[cfg(debug_assertions)]
             frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
@@ -1397,6 +1463,7 @@ impl<'a> Engine<'a> {
             meta: meta.map_or(&[], |b| b.contiguous()),
             t,
             env,
+            context,
             admission: reduction::Admission::new(s.vals.len()),
             s,
             params,
@@ -1413,6 +1480,7 @@ impl<'a> Engine<'a> {
             d: 0,
             depth: 0,
             depth_limit: DEPTH_LIMIT,
+            budget: crate::limits::Budget::unlimited(),
             in_whnf: false,
             first_trial_env: NONE,
             trial_evals: Vec::new(),
@@ -1456,6 +1524,7 @@ impl<'a> Engine<'a> {
             nodes: self.nodes,
             meta: self.meta,
             env: self.env,
+            context: self.context,
             locals: &self.locals,
             known: &self.known,
         }
@@ -1495,38 +1564,40 @@ impl<'a> Engine<'a> {
     }
 
     fn list(&mut self, levels: &[Level]) -> List {
-        match levels {
-            [] => List(0),
-            &[a] => {
-                let key = u64::from(a);
-                if let Some(l) = self.s.list1.get(key) {
-                    return l;
-                }
-                let l = List(id(self.s.lists.len()));
-                self.s.lists.push(levels.into());
-                self.s.list1.insert(key, l);
-                l
-            }
-            &[a, b] => {
-                let key = pack(a, b);
-                if let Some(l) = self.s.list2.get(key) {
-                    return l;
-                }
-                let l = List(id(self.s.lists.len()));
-                self.s.lists.push(levels.into());
-                self.s.list2.insert(key, l);
-                l
-            }
-            _ => {
-                if let Some(&l) = self.s.list_ids.get(levels) {
-                    return l;
-                }
-                let l = List(id(self.s.lists.len()));
-                self.s.lists.push(levels.into());
-                self.s.list_ids.insert(levels.into(), l);
-                l
-            }
+        let len = levels.len();
+        if len == 0 {
+            return List(0);
         }
+        if len == 1 {
+            let a = levels[0];
+            let key = u64::from(a);
+            if let Some(l) = self.s.list1.get(key) {
+                return l;
+            }
+            let l = List(id(self.s.lists.len()));
+            self.s.lists.push(levels.into());
+            self.s.list1.insert(key, l);
+            return l;
+        }
+        if len == 2 {
+            let a = levels[0];
+            let b = levels[1];
+            let key = pack(a, b);
+            if let Some(l) = self.s.list2.get(key) {
+                return l;
+            }
+            let l = List(id(self.s.lists.len()));
+            self.s.lists.push(levels.into());
+            self.s.list2.insert(key, l);
+            return l;
+        }
+        if let Some(&l) = self.s.list_ids.get(levels) {
+            return l;
+        }
+        let l = List(id(self.s.lists.len()));
+        self.s.lists.push(levels.into());
+        self.s.list_ids.insert(levels.into(), l);
+        l
     }
 
     // ------------------------------------------------------------ values
@@ -2521,8 +2592,9 @@ impl<'a> Engine<'a> {
             if class == Class::Constructor && Some(n) == self.known.nat_succ && i > 0 {
                 i -= 1;
                 let a = self.eval(env, args[i])?;
-                if let Some(num) = self.view().nat_value(a) {
-                    let mut f = self.nat(num + BigUint::one());
+                let next_num = self.view().nat_value(a).map(|num| num + BigUint::one());
+                if let Some(next_num) = next_num {
+                    let mut f = self.nat(next_num);
                     while i > 0 {
                         i -= 1;
                         let a = self.eval(env, args[i])?;
@@ -3115,7 +3187,7 @@ impl<'a> Engine<'a> {
     /// cancelled, every heartbeat fails, and so does the check.
     #[inline]
     fn heartbeat(&mut self) -> Result<()> {
-        crate::limits::beat().map_err(Into::into)
+        self.budget.beat().map_err(Into::into)
     }
 
     /// One lazy delta step of a definition application `v` in conversion.
@@ -3246,7 +3318,7 @@ impl<'a> Engine<'a> {
         let authorized = match self.s.native.get(&n) {
             Some(&yes) => yes,
             None => {
-                let yes = crate::native::authorized(&self.t, self.env, n);
+                let yes = crate::native::authorized(&self.t, self.env, self.context, n);
                 self.s.native.insert(n, yes);
                 yes
             }
@@ -3381,14 +3453,8 @@ impl<'a> Engine<'a> {
             if stamp_root {
                 self.s.vals[root.0 as usize].whnf_or_domain = cur.0;
             }
-            if let Some(mut number) = self.nat_from_whnf(cur)? {
-                while let Some((operand, application)) = pending.pop() {
-                    number += 1u32;
-                    let result = self.nat(number.clone());
-                    self.s.vals[application.0 as usize].red = result.0;
-                    self.s.vals[operand.0 as usize].whnf_or_domain = result.0;
-                }
-                return Ok(Some(number));
+            if let Some(number) = self.nat_from_whnf(cur)? {
+                return Ok(Some(self.finish_increment_pending(number, &mut pending)));
             }
             let Some((operand, application)) = pending.pop() else { return Ok(None) };
             let Val::Neutral(Head::Const(_, levels, _), sp) = self.view().val(application) else {
@@ -3403,6 +3469,18 @@ impl<'a> Engine<'a> {
             stamp_root = true;
             cur = result.unwrap_or(application);
         }
+    }
+
+    /// Give each pending increment, innermost first, the literal one above the one before it, the first one above
+    /// `number`, and return the outermost one's.
+    fn finish_increment_pending(&mut self, mut number: BigUint, pending: &mut Vec<(V, V)>) -> BigUint {
+        while let Some((operand, application)) = pending.pop() {
+            number += 1u32;
+            let result = self.nat(number.clone());
+            self.s.vals[application.0 as usize].red = result.0;
+            self.s.vals[operand.0 as usize].whnf_or_domain = result.0;
+        }
+        number
     }
 
     fn iota(&mut self, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
@@ -3795,6 +3873,9 @@ impl<'a> Engine<'a> {
         Ok(true)
     }
 
+    /// `Quot.lift` or `Quot.ind` `n` applied to spine `sp`, reduced when its major premise is a `Quot.mk` application of
+    /// the eliminator's own package. An input can hold several quotient packages (an import root's copies beside a
+    /// hidden original), and a `Quot.mk` of another is not the eliminator's major premise.
     fn quot(&mut self, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
         let major_index = match self.view().class(n) {
             Class::QuotLift => 5,
@@ -3806,7 +3887,7 @@ impl<'a> Engine<'a> {
         }
         let major = self.view().args(sp)[major_index];
         let m = self.whnf(major)?;
-        let Val::Neutral(Head::Const(_, mlevels, Class::QuotMk), msp) = self.view().val(m) else {
+        let Val::Neutral(Head::Const(mk, mlevels, Class::QuotMk), msp) = self.view().val(m) else {
             return Ok(None);
         };
         if self.view().spine_len(msp) != 3 {
@@ -3815,8 +3896,10 @@ impl<'a> Engine<'a> {
         let level = self.view().levels(levels).first().copied();
         let inhabits = match level {
             Some(level) if self.s.u.positive(level) => {
-                // Outside propositions it suffices that `Quot.mk`'s universe
+                // Outside propositions it suffices that `Quot.mk` is of the eliminator's package and its universe
                 // level, type and relation are the eliminator's.
+                let family = self.view().quot_family(mk, 3, false);
+                let same_package = family.is_some() && family == self.view().quot_family(n, major_index, true);
                 let mk_level = self.view().levels(mlevels).first().copied();
                 let (mtype, mrel) = {
                     let margs = self.view().args(msp);
@@ -3830,7 +3913,7 @@ impl<'a> Engine<'a> {
                     Some(u) => self.level_eq(u, level),
                     None => false,
                 };
-                level_agrees && self.conv_types(mtype, arg0)? && self.conv_types(mrel, arg1)?
+                same_package && level_agrees && self.conv_types(mtype, arg0)? && self.conv_types(mrel, arg1)?
             }
             _ => {
                 let prefix: SmallVec<[V; 8]> =
@@ -4356,10 +4439,16 @@ impl<'a> Engine<'a> {
                     )).into());
                 }
                 let mut head_env = env;
+                let mut args_len = args.len();
                 if !check {
-                    while let (&Node::Lam(dom, body), Some((&arg, rest))) =
-                        (self.view().node(head), args.split_last())
-                    {
+                    loop {
+                        let Node::Lam(dom, body) = *self.view().node(head) else {
+                            break;
+                        };
+                        if args_len == 0 {
+                            break;
+                        }
+                        let arg = args[args_len - 1];
                         let _ = self.eval(head_env, dom)?;
                         let av = if self.view().mask(body) & 1 != 0 {
                             self.eval(env, arg)?
@@ -4368,8 +4457,9 @@ impl<'a> Engine<'a> {
                         };
                         head_env = self.extend(head_env, av);
                         head = body;
-                        args = rest;
+                        args_len -= 1;
                     }
+                    args = &args[..args_len];
                     if args.is_empty() {
                         return self.infer(false, head_env, head);
                     }
@@ -5454,6 +5544,35 @@ impl<'a> Engine<'a> {
         diagnostic::verdict(self, r)
     }
 
+    /// The sort level of the closed telescope `e`, checking each domain under fresh locals from depth `saved_d` on.
+    fn check_telescope_inner(&mut self, mut e: Expr, saved_d: u32) -> Result<Level> {
+        let mut env = ROOT;
+        let mut sorts = SmallVec::<[Level; 8]>::new();
+        while let Node::Pi(dom, body) = *self.view().node(e) {
+            if self.depth + (self.d - saved_d) >= self.depth_limit {
+                return Err(Error::Unsupported(crate::error::Diagnostic::resource(
+                    KernelException::DeepRecursion,
+                    "recursion depth limit exceeded",
+                ))
+                .into());
+            }
+            let dt = self.infer(true, env, dom)?;
+            let l1 = self.source_sort_level(dt, env, dom)?;
+            sorts.push(l1);
+            let dv = self.eval(env, dom)?;
+            let x = self.fresh(self.d, dv);
+            self.d += 1;
+            env = self.extend(env, x);
+            e = body;
+        }
+        let bt = self.infer(true, env, e)?;
+        let mut l = self.source_sort_level(bt, env, e)?;
+        for &l1 in sorts.iter().rev() {
+            l = self.s.u.imax(l1, l);
+        }
+        Ok(l)
+    }
+
     fn check_telescope(&mut self, ty: Expr) -> Result<Level> {
         if !matches!(*self.view().node(ty), Node::Pi(..)) || self.view().has_free(ty) {
             let tt = self.infer(true, ROOT, ty)?;
@@ -5473,34 +5592,7 @@ impl<'a> Engine<'a> {
             return self.sort_level(t);
         }
         let saved_d = self.d;
-        let mut env = ROOT;
-        let mut e = ty;
-        let mut sorts = SmallVec::<[Level; 8]>::new();
-        let res = (|| -> Result<Level> {
-            while let Node::Pi(dom, body) = *self.view().node(e) {
-                if self.depth + (self.d - saved_d) >= self.depth_limit {
-                    return Err(Error::Unsupported(crate::error::Diagnostic::resource(
-                        KernelException::DeepRecursion,
-                        "recursion depth limit exceeded",
-                    ))
-                    .into());
-                }
-                let dt = self.infer(true, env, dom)?;
-                let l1 = self.source_sort_level(dt, env, dom)?;
-                sorts.push(l1);
-                let dv = self.eval(env, dom)?;
-                let x = self.fresh(self.d, dv);
-                self.d += 1;
-                env = self.extend(env, x);
-                e = body;
-            }
-            let bt = self.infer(true, env, e)?;
-            let mut l = self.source_sort_level(bt, env, e)?;
-            for &l1 in sorts.iter().rev() {
-                l = self.s.u.imax(l1, l);
-            }
-            Ok(l)
-        })();
+        let res = self.check_telescope_inner(ty, saved_d);
         self.d = saved_d;
         match res {
             Ok(l) => {
@@ -5508,7 +5600,7 @@ impl<'a> Engine<'a> {
                 self.s.infer.insert(pack(ROOT.0, ty), (sort, scope));
                 Ok(l)
             }
-            Err(err @ Failure::Error(Error::Unsupported(_))) => Err(err),
+            Err(Failure::Error(Error::Unsupported(d))) => Err(Failure::Error(Error::Unsupported(d))),
             Err(err) => {
                 // Re-run recursively on error for exact structured diagnostic binders.
                 let tt = self.infer(true, ROOT, ty)?;
@@ -5669,13 +5761,14 @@ mod tests {
         let literal = input.t.app(s, literal);
         input.declare(Declaration::Definition { signature: signature(two, nt), value: literal, hints: crate::env::Hints::Regular(1), safety: Safety::Safe }).unwrap();
         input.flush().unwrap();
-        let mut en = Engine::new(std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false);
+        let mut en = Engine::new(std::mem::take(&mut input.t), None, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let unfolded = en.named(two, &[]);
         let value = en.eval(ROOT, literal).ok().unwrap();
-        let scope = crate::limits::Limits::SPENT.enter();
+        en.budget = crate::limits::Budget::from(crate::limits::Limits::spent());
         assert!(en.conv(unfolded, value).is_err());
-        let caught = scope.exit(Ok(()));
+        let caught = en.budget.finish(Ok(()));
         assert!(matches!(caught.unwrap_err().exception(), KernelException::DeterministicTimeout));
+        en.budget = crate::limits::Budget::unlimited();
         assert!(en.conv(unfolded, value).ok().unwrap());
     }
 
@@ -5684,11 +5777,11 @@ mod tests {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
         input.read(include_bytes!("nat_reference/v4.35.0.ndjson").as_slice(), None).unwrap();
         let mut engine = Engine::new(
-            std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false,
+            std::mem::take(&mut input.t), None, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );
         let zero = engine.nat(BigUint::zero());
         for (name, expected) in [("Nat.gcd", 0u32), ("Nat.pow", 1u32)] {
-            let name = input.env.name_map[name];
+            let name = input.env.name_map()[name];
             let function = engine.named(name, &[]);
             let left = engine.neutral_apply(function, zero);
             let application = engine.neutral_apply(left, zero);
@@ -5742,7 +5835,7 @@ mod tests {
         let string = env.name("String");
         let mut d = env.get(string).unwrap().clone();
         d.kind = Kind::Definition { value: family, hints: Hints::Abbrev };
-        copy_on_write(&mut env.decls).insert(string, Arc::new(d));
+        env.decls_mut().insert(string, Arc::new(d));
         let of_list = env.name("String.ofList");
         let mut d = env.get(of_list).unwrap().clone();
         let Node::Pi(list, _) = t.nodes[d.ty as usize] else { unreachable!() };
@@ -5750,17 +5843,17 @@ mod tests {
         if ctor_params != 0 { body = t.app(body, char_); }
         let value = t.node(Node::Lam(list, body));
         d.kind = Kind::Definition { value, hints: Hints::Abbrev };
-        copy_on_write(&mut env.decls).insert(of_list, Arc::new(d));
+        env.decls_mut().insert(of_list, Arc::new(d));
         if !supported {
             let of_nat = env.name("Char.ofNat");
             let mut d = env.get(of_nat).unwrap().clone();
             d.params.push(env.name("extra"));
-            copy_on_write(&mut env.decls).insert(of_nat, Arc::new(d));
+            env.decls_mut().insert(of_nat, Arc::new(d));
         }
         let literal = t.node(Node::Str(Arc::new(String::new())));
         let rec_expr = t.constant(rec, &[]);
         let call = t.app(rec_expr, literal);
-        let mut en = Engine::new(t, None, None, env, Store::default(), vec![], false, false);
+        let mut en = Engine::new(t, None, None, env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let call = en.eval_term(call).unwrap();
         let Val::Neutral(Head::Const(_, ls, _), sp) = en.view().val(call) else { unreachable!() };
         en.iota(rec, ls, sp).ok().expect("iota verdict").is_none()
@@ -5801,7 +5894,7 @@ mod tests {
         let seven = terms.node(Node::Nat(BigUint::from(7u32).into()));
         let body = terms.node(Node::Lam(ty, seven));
         let function = terms.node(Node::Lam(ty, body));
-        let mut en = Engine::new(terms, None, None, &environment, Store::default(), vec![], false, false);
+        let mut en = Engine::new(terms, None, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let fallback = en.eval(ROOT, function).ok().unwrap();
         en.s.unfolded.insert((add, List(0)), fallback);
         let plus = en.push(Val::Neutral(Head::Const(add, List(0), Class::Definition), 0));
@@ -5838,7 +5931,7 @@ mod tests {
     #[test]
     fn nested_type_comparison_aborts_an_exhausted_argument_probe() {
         let env = Environment::new();
-        let mut en = Engine::new(Terms::new(), None, None, &env, Store::default(), vec![], false, false);
+        let mut en = Engine::new(Terms::new(), None, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let prop = en.sort(0);
         let one = en.s.u.succ(0);
         let type_ = en.sort(one);
@@ -5864,6 +5957,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -5900,12 +5994,14 @@ mod tests {
         let body = terms.node(Node::Lam(bound, app));
         let source = terms.node(Node::Lam(ty, body));
         terms.freeze();
-        let frozen = terms.frozen();
+        let (fork, lease) = terms.fork_leased();
+        let frozen = fork.frozen();
         let mut engine = Engine::new(
-            terms,
-            Some(&frozen.nodes),
-            Some(&frozen.meta),
+            fork,
+            Some(frozen.nodes()),
+            Some(frozen.meta()),
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -5941,6 +6037,9 @@ mod tests {
         assert_eq!(lctx.bound[1].index, 1);
         assert_eq!(lctx.bound[1].ty, bound);
         assert_eq!(engine.d, 0, "boundary readback restores its control state");
+        drop(engine);
+        drop(frozen);
+        terms.retire(lease);
     }
 
     #[test]
@@ -5951,6 +6050,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -5994,6 +6094,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6032,6 +6133,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6075,7 +6177,7 @@ mod tests {
     #[test]
     fn diagnostics_read_only_mentioned_environment_cells() {
         let environment = Environment::new();
-        let mut engine = Engine::new(Terms::new(), None, None, &environment, Store::default(), Vec::new(), false, false);
+        let mut engine = Engine::new(Terms::new(), None, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false);
         let prop = engine.t.node(Node::Sort(0));
         let value = engine.sort(0);
         let env = engine.extend(ROOT, value);
@@ -6109,6 +6211,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6153,6 +6256,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6189,6 +6293,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6265,6 +6370,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6335,6 +6441,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6375,7 +6482,7 @@ mod tests {
     fn pruned_environment_cache_preserves_support_and_closedness_when_masks_change() {
         let environment = Environment::new();
         let mut engine = Engine::new(
-            Terms::new(), None, None, &environment, Store::default(), Vec::new(), false, false,
+            Terms::new(), None, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false,
         );
         let one = engine.nat(BigUint::one());
         let two = engine.nat(BigUint::from(2u32));
@@ -6409,7 +6516,7 @@ mod tests {
     fn structure_eta_at_a_local(input: &mut crate::parse::Input, n: Name) -> (bool, bool) {
         let ty = input.t.constant(n, &[]);
         let mut ck =
-            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let a = ck.local(ty, None, None);
         let b = ck.local(ty, None, None);
         let convertible = ck.defeq(a, b).unwrap();
@@ -6466,7 +6573,7 @@ mod tests {
         let mut d = input.env.get(boxed).unwrap().clone();
         let Kind::Inductive { result, .. } = &mut d.kind else { unreachable!() };
         *result = 0;
-        copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
+        input.env.decls_mut().insert(boxed, Arc::new(d));
         assert_eq!(structure_eta_at_a_local(&mut input, boxed), (false, false));
     }
 
@@ -6528,7 +6635,7 @@ mod tests {
         // Ex.mk.{0} P p projects a proof.
         let mk_zero = input.t.constant(mk, &[0]);
         let proved = input.t.apps(mk_zero, &[truth, proof]);
-        let mut ck = crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+        let mut ck = crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let forged = ck.en.eval_term(forged).unwrap();
         assert!(ck.en.project(forged, ex, 0).is_err());
         let proved = ck.en.eval_term(proved).unwrap();
@@ -6561,7 +6668,7 @@ mod tests {
             levels.sort_unstable();
             levels.dedup();
         }
-        let mut ck = crate::check::Checker::new(t, &env, Store::default(), vec![]);
+        let mut ck = crate::check::Checker::new(t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let store = &mut ck.en.s.u;
         let zero = store.level(Univ::Zero);
         let one = store.level(Univ::Succ(zero));
@@ -6601,7 +6708,7 @@ mod tests {
     fn checked_field_projection(input: &mut crate::parse::Input, n: Name) -> bool {
         let ty = input.t.constant(n, &[]);
         let mut ck =
-            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let x = ck.local(ty, None, None);
         let xv = ck.en.eval_term(x).unwrap();
         let tv = ck.en.eval_term(ty).unwrap();
@@ -6649,7 +6756,7 @@ mod tests {
         let mut d = input.env.get(boxed).unwrap().clone();
         let Kind::Inductive { result, .. } = &mut d.kind else { unreachable!() };
         *result = 0;
-        copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
+        input.env.decls_mut().insert(boxed, Arc::new(d));
         assert!(!checked_field_projection(&mut input, boxed));
     }
 
@@ -6679,8 +6786,12 @@ mod tests {
             partial: false,
             identity: None,
         };
+        t.freeze();
+        let (fork, lease) = t.fork_leased();
+        let context = crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()]);
         let (_, _, result) =
-            crate::check::check_declaration(t, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::NONE);
+            crate::check::check_declaration(fork, &env, &context, Store::default(), &decl, Some(val), false, crate::limits::Limits::none());
+        t.retire(lease);
         let err = result.unwrap_err();
         assert!(
             !matches!(err, Error::Unsupported(_)),
@@ -6703,7 +6814,7 @@ mod tests {
         let app_130 = t.node(Node::App(b0, b130));
         let app_150 = t.node(Node::App(b0, b150));
         t.freeze();
-        let mut en = Engine::new(t, None, None, &env_map, Store::default(), vec![], false, false);
+        let mut en = Engine::new(t, None, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let mut e = ROOT;
         let mut vals = Vec::new();
         let mut lv = 0;
@@ -6836,7 +6947,7 @@ mod tests {
         let dep_redex = t.node(Node::App(dep_lam, a_const));
         let expected_dep_ty = t.node(Node::App(p_const, a_const));
         t.freeze();
-        let mut en = Engine::new(t, None, None, &env, Store::default(), vec![], false, false);
+        let mut en = Engine::new(t, None, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let t_closed = en.infer(true, ROOT, closed_redex).ok().unwrap();
         let pv = en.eval(ROOT, prop).ok().unwrap();
         assert_eq!(en.conv_types(t_closed, pv).ok(), Some(true));

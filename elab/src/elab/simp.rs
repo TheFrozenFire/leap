@@ -2968,7 +2968,9 @@ impl<C: Core> Elab<C> {
             };
             let rhs = me.m.instantiate_mvars(rhs0);
             let e_i = me.m.instantiate_mvars(e);
-            if e_i == rhs {
+            // Lean's `==` (`Expr.eqv`): declarations for the same Lean free variable are equal, as the assignment is
+            // read in the metavariable's context and `e` in the one that made it.
+            if me.m.st_ref().expr_eqv(e_i, rhs) {
                 return Ok(None);
             }
             if perm && !me.ac_lt(rhs, e)? {
@@ -3241,12 +3243,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `synthesizeArgs`: instances synthesized, propositions discharged.
+    /// Lean's `synthesizeArgs`: instances synthesized, propositions discharged. A hypothesis is discharged at its type
+    /// as `inferType` gives it, the metavariables of the arguments unified before it not instantiated: `simpUsingDecide`
+    /// takes no term with metavariables, so the discharger decides its parts once its visit instantiated them.
     fn synthesize_args(&mut self, ctx: &mut SimpCtx, ms: &[Expr], bis: &[BI], label: &ThmLabel) -> R<bool> {
         let skip_assigned_instances = self.m.opts().skip_assigned_instances;
         for (&x, &bi) in ms.iter().zip(bis) {
             let ty = self.m.infer(x)?;
-            let ty = self.m.instantiate_mvars(ty);
             if !skip_assigned_instances && bi == BI::Inst && !self.synth_arg_traced(ctx, x, ty, label)? {
                 return Ok(false);
             }
@@ -3455,17 +3458,20 @@ impl<C: Core> Elab<C> {
                     TracePart::Text("discharge? "), TracePart::Expr(prop), TracePart::Text(", "), arg,
                 ])?;
             }
+            // Its unifications are not simp's (`withSimpMetaConfig`): they run in the caller's `zetaDelta`, so a
+            // hypothesis about a let variable proves the condition about its value.
+            let (on, set) = self.caller_zeta(ctx);
             for &x in hs.iter().rev() {
                 let decl = self.m.fdecl(x);
                 if matches!(decl.kind, crate::meta::LocalKind::AuxDecl(_)) {
                     continue;
                 }
                 let xt = decl.ty;
-                if self.m.is_def_eq(prop, xt)? {
+                if self.m.with_zeta_delta(on, set.clone(), |m| m.is_def_eq(prop, xt))? {
                     return Ok(Some(self.m.st().fvar(x)));
                 }
                 if let Some(a) = not_not
-                    && self.m.is_def_eq(a, xt)?
+                    && self.m.with_zeta_delta(on, set.clone(), |m| m.is_def_eq(a, xt))?
                 {
                     let xe = self.m.st().fvar(x);
                     return Ok(Some(self.mk_const_app("not_not_intro", &[], &[a, xe])));
@@ -5661,4 +5667,57 @@ fn no_index_at_args(keys: &[crate::meta::discr::Key]) -> Vec<crate::meta::discr:
     let mut out = Vec::with_capacity(keys.len());
     go(keys, 0, &mut out);
     out
+}
+
+#[cfg(test)]
+mod rewrite_tests {
+    use super::*;
+    use crate::{env::{Const, Env, Kind, Store}, level::Levels, meta::Meta};
+
+    /// A result `Expr.eqv` to the term is no rewrite, also when it names another declaration for one of the term's
+    /// free variables: an assignment is read in its metavariable's context, which holds the other declaration.
+    #[test]
+    fn a_result_naming_another_declaration_of_a_variable_of_the_term_is_no_rewrite() {
+        // Eq.{u} : {α : Sort u} → α → α → Prop
+        let mut st = Store::empty();
+        let (eq_name, u_name, alpha) = (st.names.of("Eq"), st.names.of("u"), st.names.of("α"));
+        let u = st.lv.param(u_name);
+        let sort_u = st.sort(u);
+        let (b0, b1, prop) = (st.bvar(0), st.bvar(1), st.prop());
+        let rel = st.pi(Name::ANON, BI::Default, b1, prop);
+        let rel = st.pi(Name::ANON, BI::Default, b0, rel);
+        let eq_ty = st.pi(alpha, BI::Implicit, sort_u, rel);
+        let eq_decl = Const { name: eq_name, lparams: vec![u_name], ty: eq_ty, kind: Kind::Axiom, unsafe_: false };
+        let mut el = Elab::new(Meta::new(st, Env::new(vec![eq_decl]), Default::default()));
+        let one = el.m.st.lv.one();
+        let two = el.m.st.lv.succ(one);
+        let ty = el.m.st.sort(one);
+        let (c_name, f_name, i_name, j_name, h_name) = (el.m.n("C"), el.m.n("F"), el.m.n("i"), el.m.n("j"), el.m.n("h"));
+        let c = el.m.push_local(c_name, ty, None, BI::Default, false);
+        let family = el.m.st.pi(Name::ANON, BI::Default, c, ty);
+        let f = el.m.push_local(f_name, family, None, BI::Default, false);
+        let i = el.m.push_local(i_name, c, None, BI::Default, false);
+        let original = el.m.lctx();
+        let id = el.m.fvar_id(i);
+        el.m.set_lctx(crate::meta::Ctx(0));
+        let alias = el.m.push_local_alias(original, id, c, None, false);
+        el.m.set_lctx(original);
+        // h : ∀ j : C, (fun j => F j) j = F j
+        let j = el.m.st.bvar(0);
+        let f_j = el.m.st.app(f, j);
+        let lam = el.m.st.lam(j_name, BI::Default, c, f_j);
+        let redex = el.m.st.app(lam, j);
+        let eq = el.m.st.cnst(el.m.k().eq, &[two]);
+        let statement = el.m.st.apps(eq, &[ty, redex, f_j]);
+        let all = el.m.st.pi(j_name, BI::Default, c, statement);
+        let h = el.m.push_local(h_name, all, None, BI::Default, false);
+        let label = ThmLabel::decl(h_name);
+        let mut ctx = SimpCtx::new(Vec::new(), SimpCfg::default());
+        let term = el.m.st.app(f, alias);
+        let r = el.try_theorem(&mut ctx, term, LocalProof::Term(h, Levels(0)), false, false, 0, &label).unwrap();
+        assert!(r.is_none());
+        let unreduced = el.m.st.app(lam, alias);
+        let r = el.try_theorem(&mut ctx, unreduced, LocalProof::Term(h, Levels(0)), false, false, 0, &label).unwrap();
+        assert!(r.is_some_and(|r| el.m.st_ref().expr_eqv(r.expr, term)));
+    }
 }

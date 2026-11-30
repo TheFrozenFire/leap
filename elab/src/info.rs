@@ -239,6 +239,20 @@ pub struct InstEntry {
     pub module: u32,
 }
 
+/// The instances a view sees, by index: those loaded after the view was made (the current module's) included.
+#[derive(Clone, Default)]
+pub(crate) struct InstanceView {
+    len: usize,
+    bits: std::rc::Rc<Vec<u64>>,
+}
+
+impl InstanceView {
+    fn contains(&self, index: u32) -> bool {
+        let i = index as usize;
+        i >= self.len || self.bits[i / 64] & (1 << (i % 64)) != 0
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub enum InstanceScopeAction {
     Open(Name),
@@ -429,7 +443,7 @@ pub trait SeesEntry {
     fn sees_entry(&self, module: u32, origin: Name) -> bool;
 }
 
-/// No index, in the links of simp records.
+/// No index, ending a chain of links (simp records', namespace modules').
 const NO_LINK: u32 = u32::MAX;
 
 /// A theorem record of a [`SimpSet`]: the record, the chain of records with its proof at its keys it is in (an index
@@ -1196,15 +1210,25 @@ pub struct Info {
     /// The entries modules added, with the module of each, in load order.
     added: crate::shared::AppendVec<(u32, Added)>,
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
-    /// `namespace_indexed` on use.
+    /// `namespace_indexed` on use: each namespace's latest link in `namespace_links`.
     #[serde(skip)]
-    namespace_modules: SharedMap<Name, crate::shared::Shared<Vec<u32>>>,
+    namespace_heads: SharedMap<Name, u32>,
+    /// Links of a module that declared a namespace and the namespace's earlier link ([`NO_LINK`] for none).
+    #[serde(skip)]
+    namespace_links: crate::shared::AppendVec<(u32, u32)>,
     #[serde(skip)]
     namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
     source_order: crate::shared::Shared<Vec<u32>>,
-    /// The instance discrimination tree before activation of scoped instances.
+    /// The discrimination tree of every unscoped instance loaded, each inserted once; a view sees those
+    /// `inst_view` holds.
     pub inst_trie: crate::meta::discr::Trie,
+    /// The instances the current view sees.
+    #[serde(skip)]
+    pub(crate) inst_view: InstanceView,
+    /// Which of the first `inst_private.0` instances have a private name.
+    #[serde(skip)]
+    inst_private: (usize, std::rc::Rc<Vec<u64>>),
     /// Visible registrations in each namespace, in the order the import view added them.
     pub(crate) scoped_instances: SharedMap<Name, im::Vector<u32>>,
     pub default_instances: SharedMap<Name, Vec<(Name, u32)>>,
@@ -1348,15 +1372,39 @@ struct View {
     aliases: SharedMap<Name, Vec<Name>>,
     namespaces: crate::name::NameSet,
     eqns: SharedMap<Name, Vec<Name>>,
-    trie: crate::meta::discr::Trie,
     scoped_instances: SharedMap<Name, im::Vector<u32>>,
+}
+
+/// Increasing indices, as runs of consecutive ones: a module's entries are loaded together.
+#[derive(Clone, Default)]
+struct IndexRuns {
+    runs: Vec<(u32, u32)>,
+    len: usize,
+}
+
+impl IndexRuns {
+    fn push(&mut self, i: usize) {
+        let i = u32::try_from(i).expect("an index below 2^32");
+        match self.runs.last_mut() {
+            Some((start, n)) if *start + *n == i => *n += 1,
+            _ => self.runs.push((i, 1)),
+        }
+        self.len += 1;
+    }
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.runs.iter().flat_map(|&(start, n)| (start..start + n).map(|i| i as usize))
+    }
 }
 
 #[derive(Clone, Default)]
 struct Views {
     added: usize,
     instances: usize,
-    sources: std::collections::BTreeMap<u32, (Vec<usize>, Vec<usize>)>,
+    /// Each source's indices among the entries modules added and among the instances.
+    sources: std::collections::BTreeMap<u32, (IndexRuns, IndexRuns)>,
     source_positions: FxHashMap<u32, u32>,
     red: RedIndex,
     layers: Vec<Option<Box<View>>>,
@@ -1471,10 +1519,17 @@ fn project_prefix(parent: u64, module: Name, private: bool, added: usize, instan
 }
 
 impl Info {
-    /// The modules whose entries declare namespace `n` (`namespacesExt`'s imported entries), in load order.
-    pub fn namespace_modules(&mut self, n: Name) -> &[u32] {
+    /// The modules whose entries declare namespace `n` (`namespacesExt`'s imported entries), latest first.
+    pub fn namespace_modules(&mut self, n: Name) -> impl Iterator<Item = u32> + '_ {
         self.index_namespaces();
-        self.namespace_modules.get(&n).map_or(&[], |ms| ms.as_slice())
+        let links = &self.namespace_links;
+        let mut link = self.namespace_heads.get(&n).copied().unwrap_or(NO_LINK);
+        std::iter::from_fn(move || {
+            if link == NO_LINK { return None; }
+            let (m, earlier) = links[link as usize];
+            link = earlier;
+            Some(m)
+        })
     }
 
     /// Index the namespace entries added so far for [`Info::namespace_modules`]. A lanes build's zygote indexes them
@@ -1482,7 +1537,9 @@ impl Info {
     pub fn index_namespaces(&mut self) {
         for i in self.namespace_indexed..self.added.len() {
             if let (m, Added::Namespace(x)) = &self.added[i] {
-                self.namespace_modules.entry(*x).or_default().push(*m);
+                let link = u32::try_from(self.namespace_links.len()).expect("namespace links below 2^32");
+                let earlier = self.namespace_heads.insert(*x, link).unwrap_or(NO_LINK);
+                self.namespace_links.push((*m, earlier));
             }
         }
         self.namespace_indexed = self.added.len();
@@ -1502,7 +1559,6 @@ impl Info {
             aliases: self.aliases.clone(),
             namespaces: self.namespaces.clone(),
             eqns: self.eqns.clone(),
-            trie: self.inst_trie.clone(),
             scoped_instances: self.scoped_instances.clone(),
         }
     }
@@ -1520,7 +1576,6 @@ impl Info {
         self.aliases = view.aliases.clone();
         self.namespaces = view.namespaces.clone();
         self.eqns = view.eqns.clone();
-        self.inst_trie = view.trie.clone();
         self.scoped_instances = view.scoped_instances.clone();
     }
     /// Reuse the longest import-order prefix and apply only the entries after it. A source's entry counts
@@ -1590,6 +1645,14 @@ impl Info {
         }
         self.extend_view(names, modules, visible, &mut views, layer, hash.finish(), &sources[split..]);
         self.views = views;
+        // `apply_view_source`'s instances: a visible module's, one on a private name only where its entries are
+        // seen at the private level.
+        let mut private = FxHashMap::default();
+        self.set_instance_view(names, |m, private_name| {
+            if m == ALWAYS { return true; }
+            if !visible.contains(m) { return false; }
+            !private_name || *private.entry(m).or_insert_with(|| modules.sees_entry(visible, m, || true))
+        });
     }
     /// Retain the shared branch points of the build's dependency import sequences. Sources between two
     /// branch points can update one view without retaining their intermediate persistent-map roots.
@@ -1696,9 +1759,9 @@ impl Info {
     }
     fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,
         visible: &crate::modules::ModuleSet, m: u32,
-        added: &[usize], instances: &[usize], shared_red: bool) {
+        added: &IndexRuns, instances: &IndexRuns, shared_red: bool) {
         let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
-        for &i in added {
+        for i in added.iter() {
             let a = &self.added[i].1;
             // File builds retain many import views and share their source index. Declaration replays retain
             // flat persistent maps at each prefix, so an isolated realization extends one without flattening
@@ -1708,20 +1771,61 @@ impl Info {
                 self.apply(a.clone());
             }
         }
-        for &i in instances {
+        for i in instances.iter() {
             let e = &self.instances[i];
             if !private && names.is_private(e.name) { continue; }
             self.register_instance_in_view(i as u32);
         }
     }
 
+    /// Take up instance `index` in the view: a scoped one among its namespace's registrations. The view sees an
+    /// unscoped one through `inst_view`.
     pub(crate) fn register_instance_in_view(&mut self, index: u32) {
-        let entry = &self.instances[index as usize];
-        if let Some(namespace) = entry.scope {
+        if let Some(namespace) = self.instances[index as usize].scope {
             self.scoped_instances.entry(namespace).or_default().push_back(index);
-        } else {
-            self.inst_trie.insert(&self.inst_keys[index as usize], index);
         }
+    }
+
+    /// Whether the current view sees instance `index`: one loaded after the view was made is the current module's.
+    pub fn instance_visible(&self, index: u32) -> bool {
+        self.inst_view.contains(index)
+    }
+
+    /// Make `inst_view` the instances `sees(module, private_name)` accepts, asking `sees` once per module and kind of
+    /// name.
+    pub(crate) fn set_instance_view(&mut self, names: &Names, mut sees: impl FnMut(u32, bool) -> bool) {
+        let n = self.instances.len();
+        let (known, private) = &mut self.inst_private;
+        if *known < n {
+            let bits = std::rc::Rc::make_mut(private);
+            bits.resize(n.div_ceil(64), 0);
+            for (i, e) in self.instances.iter().enumerate().skip(*known) {
+                if names.is_private(e.name) { bits[i / 64] |= 1 << (i % 64); }
+            }
+            *known = n;
+        }
+        let private = &self.inst_private.1;
+        // Per module, for a public and a private name: bit 2 and 4 when the view sees it, 8 and 16 when it does not.
+        let mut modules: Vec<u8> = Vec::new();
+        let (mut always_public, mut always_private) = (None, None);
+        let mut bits = vec![0u64; n.div_ceil(64)];
+        for (i, e) in self.instances.iter().enumerate() {
+            let private_name = private[i / 64] & (1 << (i % 64)) != 0;
+            let seen = if e.module == ALWAYS {
+                let slot = if private_name { &mut always_private } else { &mut always_public };
+                *slot.get_or_insert_with(|| sees(ALWAYS, private_name))
+            } else {
+                let m = e.module as usize;
+                if modules.len() <= m { modules.resize(m + 1, 0); }
+                let bit = if private_name { 4 } else { 2 };
+                if modules[m] & bit == 0 && modules[m] & (bit << 2) == 0 {
+                    modules[m] |= if sees(e.module, private_name) { bit } else { bit << 2 };
+                }
+                modules[m] & bit != 0
+            };
+            if seen { bits[i / 64] |= 1 << (i % 64); }
+        }
+        self.inst_view = InstanceView { len: n, bits: std::rc::Rc::new(bits) };
     }
 }
 
@@ -1766,22 +1870,20 @@ mod tests {
         info.added.push((10, Added::Namespace(n)));
         info.added.push((11, Added::Namespace(other)));
         let encoded = bincode::serialize(&info).unwrap();
-        let original = info.namespace_modules(n).as_ptr();
-        assert_eq!(info.namespace_modules(n), &[10]);
+        let modules = |info: &mut Info, n| info.namespace_modules(n).collect::<Vec<_>>();
+        assert_eq!(modules(&mut info, n), [10]);
         assert_eq!(bincode::serialize(&info).unwrap(), encoded);
         let mut saved = info.clone();
         let mut branch = info.clone();
-        assert_eq!(saved.namespace_modules(n).as_ptr(), original);
-        assert_eq!(branch.namespace_modules(n).as_ptr(), original);
         branch.added.push((12, Added::Namespace(n)));
         saved.added.push((13, Added::Namespace(n)));
-        assert_eq!(branch.namespace_modules(n), &[10, 12]);
-        assert_eq!(saved.namespace_modules(n), &[10, 13]);
-        assert_eq!(info.namespace_modules(n), &[10]);
-        assert_eq!(branch.namespace_modules(other).as_ptr(), info.namespace_modules(other).as_ptr());
+        assert_eq!(modules(&mut branch, n), [12, 10]);
+        assert_eq!(modules(&mut saved, n), [13, 10]);
+        assert_eq!(modules(&mut info, n), [10]);
+        assert_eq!(modules(&mut branch, other), [11]);
         let mut restored: Info = bincode::deserialize(&bincode::serialize(&branch).unwrap()).unwrap();
-        assert_eq!(restored.namespace_modules(n), &[10, 12]);
-        assert_eq!(restored.namespace_modules(other), &[11]);
+        assert_eq!(modules(&mut restored, n), [12, 10]);
+        assert_eq!(modules(&mut restored, other), [11]);
     }
 
     #[test]
