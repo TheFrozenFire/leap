@@ -41,7 +41,7 @@ fn type0(input: &mut Input) -> Expr {
 /// The rejection names `name` and the open root `expr`, and nothing is installed.
 fn rejected(input: &Input, result: Result<(), Error>, name: &str, expr: Expr) {
     let error = result.unwrap_err();
-    let n = input.env.name_map[name];
+    let n = input.env.name_map()[name];
     assert!(
         matches!(error.exception(), KernelException::DeclHasFVars { name: m, expr: e } if *m == n && *e == expr),
         "{error:?}"
@@ -49,7 +49,7 @@ fn rejected(input: &Input, result: Result<(), Error>, name: &str, expr: Expr) {
     assert_eq!(error.to_string(), format!("declaration has free variables '{name}'"));
     assert_eq!(error.exit_code(), 1);
     assert_eq!(input.count, 0);
-    assert!(!input.env.decls.contains_key(&n));
+    assert!(!input.env.decls().contains_key(&n));
 }
 
 /// `A : Type → Type` with `A.mk : (α : Type) → x → A α`, where `x` is `α'` (the
@@ -103,7 +103,7 @@ fn constructor_mentioning_a_former_parameter_local_is_rejected() {
     let (block, ctor) = parameter_field_block(&mut input, true);
     let result = input.declare(Declaration::Inductive(block));
     rejected(&input, result, "A.mk", ctor);
-    assert!(!input.env.decls.contains_key(&input.env.name_map["A"]));
+    assert!(!input.env.decls().contains_key(&input.env.name_map()["A"]));
 }
 
 #[test]
@@ -112,7 +112,7 @@ fn later_former_mentioning_an_earlier_former_local_is_rejected() {
     let (block, b_ty) = later_former_block(&mut input, true);
     let result = input.declare(Declaration::Inductive(block));
     rejected(&input, result, "B", b_ty);
-    assert!(!input.env.decls.contains_key(&input.env.name_map["A"]));
+    assert!(!input.env.decls().contains_key(&input.env.name_map()["A"]));
 }
 
 #[test]
