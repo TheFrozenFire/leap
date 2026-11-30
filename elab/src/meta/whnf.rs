@@ -1583,6 +1583,9 @@ impl Meta {
     /// Whether a heartbeat budget is spent, recording which.
     /// `checkMaxHeartbeats`: the core budget, which nested checks (`checkSystem` in whnf, isDefEq, …) read.
     fn over_heartbeats(&mut self) -> bool {
+        if crate::lsp::is_cancelled() {
+            return true;
+        }
         let now = self.heartbeats();
         if self.opts.max_heartbeats != 0 && now.saturating_sub(self.hb.core_init) > self.opts.max_heartbeats * 1000 {
             self.hb.timeout = Some(super::Timeout::Core);
