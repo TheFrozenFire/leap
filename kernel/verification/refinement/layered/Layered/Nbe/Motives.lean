@@ -32,17 +32,34 @@ Every motive satisfies all five conditions of `route-attack-neon.md` §2.2:
          premises in `ioOfFull`, `structEta`, `bodiesTyped`, `convEta`, `ctorProjChecked`,
          `checkFamily`, `quotFamily` never need `ps = Δ.params`).
    - `MotiveEval`, `MotiveApply`, `MotiveWhnf`, `MotiveStep`, `MotiveConv`, `MotiveVTypeIO`
-     explicitly state which inputs are assumed typed in `L`. In particular, `MotiveConv`
-     assumes **both** operands typed in `L` (which explicitly exposes the `stringFull` fallback
-     at `nbe.rs:2975-2986` where `conv actual τ` compares a typed LHS with an unchecked `string`
-     constant).
+     explicitly state which inputs are assumed typed in `L`. `MotiveConv` bundles the standard
+     two-sided clause (both operands typed in `L`) together with the symmetric half-typed
+     constant clause (`HalfTypedConstConv`, comparing a typed `e₁ : .sort u` against a bare
+     `NonUnfoldable` constant `.neutral (.const cname [] cls) []`) so Item 4 tests both
+     `stringFullSchema` and the `stringFull` fallback (`nbe.rs:2975-2986`).
 5. **Exact `Metalean` / `Metalean.Checker.Value` targets**: `L.E[Γ] ⊢ e : T`,
    `L.E[Γ] ⊢ e₁ ≡ e₂ : T`, `L.E[Γ] ⊢ ok`, `Metalean.Checker.Value.EnvTyped`,
    `Metalean.Checker.Value.applySpine`, `ExprDenotes`, `denoteCoord`, `litN`, `litS`,
    `canonicalProjTerm`, `StageOwnerOK`, `GenericProjOK`.
 
-**Scope of this file:** statements and definitions only; no rule proofs are attempted before
-the motives are confirmed.
+**Scope & non-tested physical boundary:**
+- `NoLocals Δ` (`∀ i, Δ.locals i = none`) covers M1–M2 declaration checking (`blueprint:46(i)`);
+  M3 local-context queries (`parse/query.rs:53-83`, `blueprint:153`) will later replace
+  `NoLocals Δ` with a persistent-telescope embedding for `Δ.locals`.
+- The pure logical theorem `(ii)` over `Derives` cannot test the eight store-contract gates
+  that sit exclusively in the physical layer (`Rust ⊑ Derives` / `CacheOK`; see
+  `untyped-probe-cells-neon.md` §3):
+  1. error-exit `CacheOK` preservation (`EnginePost` on `Err`, probe aborts, retry arms);
+  2. full-stamp write/read gates (`infer`, `checked`, `const_infer`, `string_types`,
+     `ANY_SCOPE` conditions, injectivity of `scopes`/`last_scope`);
+  3. both polarities (`true` and `false`) of `CacheOK.props`;
+  4. `signatures` error-fallback invariant (`known = argument_props = non_props = 0`, syntactic `absent`);
+  5. trail suffix soundness (`whnf_walk`, `conv`, `increment_operand`);
+  6. `scoped_whnf` rollback/commit (`ReductionCheckpoint::restore`, `match_capacity`, 12 unsaved
+     tables, single surviving `whnf_or_domain` edge, drained `trial_evals`);
+  7. physical plumbing of `string_type(true)` fallback (`nbe.rs:2980`) and `string_schema.rs`;
+  8. generation barrier (`Store::for_context`, `signatures`/`native` retention across `clear`).
+- Statements and definitions only; no rule proofs are attempted before the motives are confirmed.
 -/
 
 set_option autoImplicit false
@@ -433,6 +450,65 @@ def CEnvRepOn (W : World) (L : LogicalWorld) {n : Nat}
   ∀ i (hi : i < k), support i →
     ∃ v, σ.cell i = some v ∧ RepC W L Γ β v (sub ⟨k - 1 - i, by omega⟩)
 
+mutual
+  /-- Scopedness of a `CHead` in `(W, L, Γ, β)` WITHOUT assuming typing or constant resolution
+  (`item2-motives-review-neon.md` §4 #1):
+  - every `.rigid lvl ty` is assigned by `β` with `RepC W L Γ β ty (Γ.get x)`;
+  - every `.const` has each universe level denotable in `L.ps` (ruling out non-monotone `Lvl`s),
+    without assuming `L.B.resolve cname = some occ`;
+  - every `.proj` has a `ValScoped` receiver (without assuming `owner` resolves or `GenericProjOK`);
+  - `.loc` is excluded under `NoLocals Δ`. -/
+  inductive HeadScoped (W : World) (L : LogicalWorld) {n : Nat}
+      (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n)) :
+      CHead → Prop where
+    | rigid {lvl ty x} :
+        β lvl = some x →
+        RepC W L Γ β ty (Γ.get x) →
+        HeadScoped W L Γ β (.rigid lvl ty)
+    | const {cname us cls} :
+        (∀ u ∈ us, ∃ lv : Level L.ps.length, LvlDenotes L.ps u lv) →
+        HeadScoped W L Γ β (.const cname us cls)
+    | proj {owner field recv} :
+        ValScoped W L Γ β recv →
+        HeadScoped W L Γ β (.proj owner field recv)
+
+  /-- Scopedness of a `CVal` in `(W, L, Γ, β)` WITHOUT assuming the value or its body syntax is
+  typed (`item2-motives-review-neon.md` §4 #1):
+  - every `.sort u` has `u` denotable as a `Metalean.Level L.ps.length`;
+  - every `.neutral h args` has `HeadScoped h` and every argument `ValScoped`;
+  - every closure `.lam`/`.pi`/`.lamType` has `σ.subst = id` and `CEnvRepOn` (matching
+    `MotiveInferFull`), without assuming its domain or body term is typed or denotes. -/
+  inductive ValScoped (W : World) (L : LogicalWorld) {n : Nat}
+      (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n)) :
+      CVal → Prop where
+    | sort {u} :
+        (∃ lv : Level L.ps.length, LvlDenotes L.ps u lv) →
+        ValScoped W L Γ β (.sort u)
+    | nat {k} : ValScoped W L Γ β (.nat k)
+    | str {e} : ValScoped W L Γ β (.str e)
+    | unused : ValScoped W L Γ β .unused
+    | neutral {h args} :
+        HeadScoped W L Γ β h →
+        (∀ (i : Nat) (hi : i < args.length), ValScoped W L Γ β (args[i]'hi)) →
+        ValScoped W L Γ β (.neutral h args)
+    | lam {dom σ body k sub} :
+        σ.subst = id →
+        CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub
+          (fun i => ¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) →
+        ValScoped W L Γ β (.lam dom σ body)
+    | pi {dom σ body k sub} :
+        σ.subst = id →
+        CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub
+          (fun i => ¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) →
+        ValScoped W L Γ β (.pi dom σ body)
+    | lamType {dom σ body k sub} :
+        ValScoped W L Γ β dom →
+        σ.subst = id →
+        CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub
+          (fun i => ¬ Avoids W body (i + 1)) →
+        ValScoped W L Γ β (.lamType dom σ body)
+end
+
 /-! ### 3. World-Scoped Declaration Premise and Static Agreement (`WorldAgreesC`) -/
 
 /-- Exact reading of a physical row `d : DeclInfo` in `L` at occurrence `occ`:
@@ -464,15 +540,9 @@ def RowReadsAsC (L : LogicalWorld) (d : DeclInfo) (occ : Occurrence) : Prop :=
         np.val = ι.nparams ∧ ni.val = ι.nindices sSort ∧ ctors.val.length = ι.nctors sSort ∧
         (rec = false → refl = false → ni = 0#usize → ctors.val.length = 1 →
           ∀ c : Fin (ι.nctors sSort), (ι.ctors sSort c).nrecFields = 0) ∧
-        (∃ u_res, RawUnivEval L.srcLevels res u_res ∧
-          ∀ (ls : List (Level L.ps.length)) (h1 : ls.length = d.params.length)
-            (h2 : ls.length = ι.nlevels),
-            let lsFun : Param d.params.length → Level L.ps.length := fun i => ls[i.val]'(by omega)
-            let lsI : Param ι.nlevels → Level L.ps.length := fun i => ls[i.val]'(by omega)
-            LvlDenotes L.ps (fun φ => u_res (substOf d.params (ls.map fun lv _ => lv.eval (fun _ => 0)) φ))
-              ((L.E.get η).block.level{lsI}) ∨
-            ∃ (hEq : d.params.length = ι.nlevels),
-              LvlDenotes d.params u_res (hEq ▸ (L.E.get η).block.level))) ∧
+        (∃ (u_res : Lvl) (hEq : ι.nlevels = d.params.length),
+          RawUnivEval L.srcLevels res u_res ∧
+          LvlDenotes d.params u_res (hEq ▸ (L.E.get η).block.level))) ∧
     (∀ ind np nf, d.kind = .Constructor ind np nf →
       ∃ (ι : IndSig) (η : Head L.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
         (c : Fin (ι.nctors sSort)) (occInd : Occurrence),
@@ -525,6 +595,21 @@ structure WorldAgreesC (W : World) (g : GenContextC) (K : Std.U32 → Prop) (L :
   knownMatch : GenKnownMatch W g
   nodesAgree : ∀ e nd, W.node e = some nd → L.nodes e.val = some nd
   levelsAgree : ∀ l u, W.level l = some u → RawUnivEval L.srcLevels l u
+  /-- Reserved-name shape guarantee (`builtins.rs:68-77`, `item2-motives-review-neon.md` §4 #3):
+  when `Nat` (resp. `Bool`) is resolved to a safe non-partial row in `g`, its constructors have
+  their canonical reserved shapes in `L` (`litN k : Nat` for every `k`, and `Bool.true`/`Bool.false : Bool`). -/
+  reservedBuiltins :
+    (∀ n d, g.resolve `Nat = some n → W.decl n = some d → d.Safe →
+      ∃ natT : Expr L.ζ L.ps.length 0,
+        litC L.E L.B `Nat List.nil = some natT ∧
+        (∀ k : Nat, ∃ t : Expr L.ζ L.ps.length 0,
+          litN L.E L.B k = some t ∧ (L.E[.nil] ⊢ t : natT))) ∧
+    (∀ n d, g.resolve `Bool = some n → W.decl n = some d → d.Safe →
+      ∃ boolT bt bf : Expr L.ζ L.ps.length 0,
+        litC L.E L.B `Bool List.nil = some boolT ∧
+        litC L.E L.B `Bool.true List.nil = some bt ∧
+        litC L.E L.B `Bool.false List.nil = some bf ∧
+        (L.E[.nil] ⊢ bt : boolT) ∧ (L.E[.nil] ⊢ bf : boolT))
   nativeSound : ∀ cname us op x y r {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
     (β : Nat → Option (Var n)) (h' T : Expr L.ζ L.ps.length n)
     (a' b' : Expr L.ζ L.ps.length 0),
@@ -694,15 +779,44 @@ def MotiveStep (W : World) (g : GenContextC) (Δ : Ctx) (v r : CVal) : Prop :=
          RepC W L Γ β r r' ∧
          ∀ T, L.E[Γ] ⊢ e : T → L.E[Γ] ⊢ e ≡ r' : T)
 
-/-- **Core Motive 5 (`conv`):** conditional on **both** `x` and `y` typed in `L` (matching
-`Metalean.Checker.Value.Soundness.FuelSound.conv`).
-NOTE (`route-attack-neon.md` #3c, §2.2 item 4): requiring both sides typed directly flags the
-`stringFull` fallback (`nbe.rs:2975-2986`), which compares a typed LHS `actual` against an
-unchecked `string` constant `τ` without calling `check_constant(string)`. -/
+/-- Constant `cname` cannot delta-unfold in `W` (it is absent, not a `Definition`, or
+unsafe/partial). -/
+def NonUnfoldable (W : World) (cname : Std.U32) : Prop :=
+  ∀ d val hints, W.decl cname = some d → d.kind = .Definition val hints → ¬ d.Safe
+
+/-- Symmetric half-typed conversion clause (`route-attack-neon.md` #3c, `retraction-attack-neon.md`
+§3.2 & §4, `item2-motives-review-neon.md` §4 #6): when one side reads as a well-typed type
+`e₁ : .sort u` in `L` and the other side is a bare `NonUnfoldable` constant
+`.neutral (.const cname [] cls) []`, conversion forces `cname` to resolve in `L` and equates
+`e₁ ≡ t.wkClosed : .sort u`. Used in both orientations in `MotiveConv` so `stringFull` fallback
+(`nbe.rs:2975-2986`, both `dir = true` and `dir = false`) and all `conv` step/whnf rules close. -/
+def HalfTypedConstConv (W : World) (L : LogicalWorld) {n : Nat}
+    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
+    (typedVal constVal : CVal) : Prop :=
+  ∀ (d : Nat) (e₁ : Expr L.ζ L.ps.length n) (u : Level L.ps.length)
+    (cname : Std.U32) (cls : nbe.Class),
+    (L.E[Γ] ⊢ ok) →
+    RigidDomBelow β d →
+    typedVal.Below d →
+    RepC W L Γ β typedVal e₁ →
+    (L.E[Γ] ⊢ e₁ : .sort u) →
+    constVal = .neutral (.const cname List.nil cls) List.nil →
+    NonUnfoldable W cname →
+    ∃ (occ : Occurrence) (rc : RoleCoord (ζ := L.ζ)) (t : Expr L.ζ L.ps.length 0),
+      L.B.resolve cname = some occ ∧
+      L.B.coord occ = some rc ∧
+      denoteCoord L.E L.B rc List.nil = some t ∧
+      (L.E[Γ] ⊢ e₁ ≡ t.wkClosed : .sort u)
+
+/-- **Core Motive 5 (`conv`):** conjunction of:
+1. the standard two-sided conversion clause (both `x` and `y` typed in `L`, matching
+   `Metalean.Checker.Value.Soundness.FuelSound.conv`), and
+2. the symmetric half-typed constant clause (`HalfTypedConstConv` in both orientations) so
+   Item 4 tests both `stringFullSchema` and `stringFull` fallback (`nbe.rs:2975-2986`). -/
 def MotiveConv (W : World) (g : GenContextC) (Δ : Ctx) (x y : CVal) : Prop :=
   NoLocals Δ →
   ∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.conv x y)) L →
-    ∀ (d : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
+    (∀ (d : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
       (e₁ e₂ T₁ T₂ : Expr L.ζ L.ps.length n),
       (L.E[Γ] ⊢ ok) →
       RigidDomBelow β d →
@@ -711,7 +825,9 @@ def MotiveConv (W : World) (g : GenContextC) (Δ : Ctx) (x y : CVal) : Prop :=
       RepC W L Γ β y e₂ →
       (L.E[Γ] ⊢ e₁ : T₁) →
       (L.E[Γ] ⊢ e₂ : T₂) →
-      L.E[Γ] ⊢ e₁ ≡ e₂ : T₁
+      L.E[Γ] ⊢ e₁ ≡ e₂ : T₁) ∧
+    (∀ {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n)),
+      HalfTypedConstConv W L Γ β x y ∧ HalfTypedConstConv W L Γ β y x)
 
 /-- **Auxiliary Motive (`infer .io`):** conditional on `e` already denoting a typed term in `L`
 (regardless of `Δ.params` and `Δ.unsafe_`). -/
@@ -783,8 +899,8 @@ def MotiveVTypeIO (W : World) (g : GenContextC) (Δ : Ctx) (v τ : CVal) : Prop 
 /-! ### 6. Auxiliary Motives Invoked by the Seven Core Judgments and Experiment Rules -/
 
 /-- Auxiliary motive for `vtype .full`: conjunction of `MotiveVTypeIO` (for rescoped callers on
-already-typed inputs) and unconditional `.full` value checking (for `stringFull`, `vLamTypeFull`,
-`spineAppFull`, `headProj`). -/
+already-typed inputs) and unconditional `.full` value checking on any `ValScoped` input value
+(`item2-motives-review-neon.md` §4 #1; no typing or constant-resolution assumption on `v`). -/
 def MotiveVTypeFull (W : World) (g : GenContextC) (Δ : Ctx) (v τ : CVal) : Prop :=
   MotiveVTypeIO W g Δ v τ ∧
   (NoLocals Δ →
@@ -795,6 +911,7 @@ def MotiveVTypeFull (W : World) (g : GenContextC) (Δ : Ctx) (v τ : CVal) : Pro
        (L.E[Γ] ⊢ ok) →
        RigidDomBelow β d →
        v.Below d →
+       ValScoped W L Γ β v →
        τ.Below d ∧
        ∃ (e T' : Expr L.ζ L.ps.length n),
          RepC W L Γ β v e ∧ RepC W L Γ β τ T' ∧ (L.E[Γ] ⊢ e : T'))
@@ -941,6 +1058,7 @@ def MotiveHeadTy (W : World) (g : GenContextC) (Δ : Ctx) (gr : Grade) (h : CHea
        (L.E[Γ] ⊢ ok) →
        RigidDomBelow β d →
        h.Below d →
+       HeadScoped W L Γ β h →
        τ.Below d ∧
        ∃ (h' T' : Expr L.ζ L.ps.length n),
          CHeadRep W L Γ β h h' ∧ RepC W L Γ β τ T' ∧ (L.E[Γ] ⊢ h' : T'))
@@ -972,6 +1090,7 @@ def MotiveSpine (W : World) (g : GenContextC) (Δ : Ctx) (gr : Grade)
        (L.E[Γ] ⊢ ok) →
        RigidDomBelow β d →
        base.Below d → T.Below d → (∀ a ∈ args, a.Below d) →
+       (∀ a ∈ args, ValScoped W L Γ β a) →
        RepC W L Γ β base c' →
        RepC W L Γ β T T' →
        (L.E[Γ] ⊢ c' : T') →
@@ -1088,8 +1207,8 @@ def MotiveBodiesTyped (W : World) (g : GenContextC) (Δ : Ctx)
         (L.E[Γ.snoc D'] ⊢ TB₁ ≡ TB₂ : .sort uT)
 
 /-- Auxiliary motive for `stringType` (`.io` conditional; `.full` conditional + unconditional).
-NOTE: `stringFull` fallback compares `actual` with unchecked `string` via `conv`; under
-`MotiveConv` (both sides typed), this explicitly exposes the missing `check_constant(string)`. -/
+Both `stringFullSchema` (via `World.StringTypeSchema` + `reservedBuiltins`) and `stringFull`
+fallback (via `MotiveConv`'s `HalfTypedConstConv` clause) target this motive. -/
 def MotiveStringType (W : World) (g : GenContextC) (Δ : Ctx) (gr : Grade) (s τ : CVal) : Prop :=
   (∀ c, CValNames W.node τ c → CFootprint W g (Form.inputNames W Δ (.stringType gr s τ)) c) ∧
   (NoLocals Δ →

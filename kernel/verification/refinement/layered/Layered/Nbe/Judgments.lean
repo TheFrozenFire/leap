@@ -94,11 +94,66 @@ def stringSchemaNames (known : nbe.Known) : List (Option Std.U32) :=
   [known.string, known.string_of_list, known.char_, known.char_of_nat, known.list,
    known.list_nil, known.list_cons, known.nat, known.nat_zero, known.nat_succ]
 
-/-- Physical string-expansion schema check (`nbe/string_schema.rs:13-36,141-146`), strengthened
-with safety (`d.Safe`) on all ten bindings per Item 1 (`route-attack-neon.md` #3a). -/
+/-- Helper predicates matching `nbe/string_schema.rs:149-208` for `World.StringTypeSchema`. -/
+def SchemaTypeOne (W : World) (d : DeclInfo) : Prop :=
+  d.params = [] ∧ ∃ l, W.node d.ty = some (.«Sort» l) ∧ W.level l = some Lvl.zero.succ
+
+def SchemaDomain (W : World) (e : Std.U32) (u : Std.U32) : Prop :=
+  ∃ l, W.node e = some (.«Sort» l) ∧ W.level l = some (Lvl.param u).succ
+
+def SchemaListType (W : World) (listName : Std.U32) (e : Std.U32) (u : Std.U32) (idx : Nat) : Prop :=
+  ∃ f a us l bi, W.node e = some (.App f a) ∧
+    W.node f = some (.Const listName us) ∧ W.args us = some [l] ∧ l = Lvl.param u ∧
+    W.node a = some (.Bound bi) ∧ bi.val = idx
+
+/-- Physical string-expansion schema check (`nbe/string_schema.rs:13-36,108-208`), combining
+safety (`d.Safe`) on all ten bindings with the exact seven syntactic type/shape checks of
+`matches_schema` (Item 1 #2 + `item2-motives-review-neon.md` §4 #2). -/
 def StringTypeSchema (W : World) (e : Std.U32) : Prop :=
   (∃ s, W.node e = some (.Str s)) ∧
-  (∀ slot ∈ stringSchemaNames W.known, ∃ n d, slot = some n ∧ W.decl n = some d ∧ d.Safe)
+  ∃ nStr nOfList nChar nOfNat nList nNil nCons nNat nZero nSucc
+    dStr dOfList dChar dOfNat dList dNil dCons dNat dZero dSucc,
+    W.known.string = some nStr ∧ W.decl nStr = some dStr ∧ dStr.Safe ∧
+    W.known.string_of_list = some nOfList ∧ W.decl nOfList = some dOfList ∧ dOfList.Safe ∧
+    W.known.char_ = some nChar ∧ W.decl nChar = some dChar ∧ dChar.Safe ∧
+    W.known.char_of_nat = some nOfNat ∧ W.decl nOfNat = some dOfNat ∧ dOfNat.Safe ∧
+    W.known.list = some nList ∧ W.decl nList = some dList ∧ dList.Safe ∧
+    W.known.list_nil = some nNil ∧ W.decl nNil = some dNil ∧ dNil.Safe ∧
+    W.known.list_cons = some nCons ∧ W.decl nCons = some dCons ∧ dCons.Safe ∧
+    W.known.nat = some nNat ∧ W.decl nNat = some dNat ∧ dNat.Safe ∧
+    W.known.nat_zero = some nZero ∧ W.decl nZero = some dZero ∧ dZero.Safe ∧
+    W.known.nat_succ = some nSucc ∧ W.decl nSucc = some dSucc ∧ dSucc.Safe ∧
+    -- 1. `String : Type 0`
+    W.SchemaTypeOne dStr ∧
+    -- 2. `String.ofList : List.{0} Char → String`
+    (dOfList.params = [] ∧
+      ∃ a b f ch usList usCh usStr,
+        W.node dOfList.ty = some (.Pi a b) ∧
+        W.node a = some (.App f ch) ∧
+        W.node f = some (.Const nList usList) ∧ W.args usList = some [Lvl.zero] ∧
+        W.node ch = some (.Const nChar usCh) ∧ W.args usCh = some [] ∧
+        W.node b = some (.Const nStr usStr) ∧ W.args usStr = some []) ∧
+    -- 3. `Char : Type 0`
+    W.SchemaTypeOne dChar ∧
+    -- 4. `Char.ofNat : Nat → Char`
+    (dOfNat.params = [] ∧
+      ∃ a b usNat usCh,
+        W.node dOfNat.ty = some (.Pi a b) ∧
+        W.node a = some (.Const nNat usNat) ∧ W.args usNat = some [] ∧
+        W.node b = some (.Const nChar usCh) ∧ W.args usCh = some []) ∧
+    -- 5. `List.{u} : Type u → Type u`
+    (∃ u, dList.params = [u] ∧
+      ∃ a b, W.node dList.ty = some (.Pi a b) ∧ W.SchemaDomain a u ∧ W.SchemaDomain b u) ∧
+    -- 6. `List.nil.{u} : (α : Type u) → List.{u} α`
+    (∃ u, dNil.params = [u] ∧
+      ∃ a b, W.node dNil.ty = some (.Pi a b) ∧ W.SchemaDomain a u ∧ W.SchemaListType nList b u 0) ∧
+    -- 7. `List.cons.{u} : (α : Type u) → α → List.{u} α → List.{u} α`
+    (∃ u, dCons.params = [u] ∧
+      ∃ a1 b1 a2 b2 a3 b3,
+        W.node dCons.ty = some (.Pi a1 b1) ∧ W.SchemaDomain a1 u ∧
+        W.node b1 = some (.Pi a2 b2) ∧ W.node a2 = some (.Bound 0#u32) ∧
+        W.node b2 = some (.Pi a3 b3) ∧ W.SchemaListType nList a3 u 1 ∧
+        W.SchemaListType nList b3 u 2)
 
 /-- `String.ofList` wrapper shape predicate. -/
 def StringWrapper (W : World) (ol : Std.U32) : Prop :=
@@ -144,14 +199,23 @@ def PiUses (W : World) : CVal → Prop
   | .lamType _ _ b => ¬ Avoids W b 0
   | _ => False
 
-/-- Safe definition `n` whose `k`-th argument (< 64) is absent from its body and remaining type
-(`nbe.rs:5219-5251`, `Judgments.lean:544`). -/
-def AbsentArg (W : World) (n : Std.U32) (k : Nat) : Prop :=
-  k < 64 ∧ ∃ d val hints, W.decl n = some d ∧ d.kind = .Definition val hints ∧ d.Safe ∧
-    ∃ (arity : Nat) (body tyRest : Std.U32),
-      k < arity ∧ arity ≤ 64 ∧
-      (∀ (i : Nat), i < arity → True) ∧
-      Avoids W body (arity - 1 - k) ∧ Avoids W tyRest 0
+/-- Term `e` is `k` nested lambdas around `b` (`163810d336:Judgments.lean:533-535`). -/
+inductive LamsTo (W : World) : Std.U32 → Nat → Std.U32 → Prop where
+  | zero {e} : LamsTo W e 0 e
+  | succ {e d b k r} : W.node e = some (.Lam d b) → LamsTo W b k r → LamsTo W e (k + 1) r
+
+/-- Term `e` is `k` nested Π types around `b` (`163810d336:Judgments.lean:538-540`). -/
+inductive PisTo (W : World) : Std.U32 → Nat → Std.U32 → Prop where
+  | zero {e} : PisTo W e 0 e
+  | succ {e d b k r} : W.node e = some (.Pi d b) → PisTo W b k r → PisTo W e (k + 1) r
+
+/-- Argument `i` of safe definition `n` is absent: its unfolding's lambda body and the rest of its
+type after that argument never mention it (`nbe.rs:5219-5251`, `163810d336:Judgments.lean:544-547`,
+`item2-motives-review-neon.md` §4 #4). -/
+def AbsentArg (W : World) (n : Std.U32) (i : Nat) : Prop :=
+  ∃ d value hints k body t dom rest, W.decl n = some d ∧ d.kind = .Definition value hints ∧
+    d.Safe ∧ LamsTo W value k body ∧ i < k ∧ Avoids W body (k - 1 - i) ∧ PisTo W d.ty i t ∧
+    W.node t = some (.Pi dom rest) ∧ Avoids W rest 0
 
 /-- Same-closure fast path (`nbe.rs:4780-4800`). -/
 def SameClosure (W : World) : CVal → CVal → Prop
@@ -518,7 +582,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.whnf ty (.neutral (.const induct ls ci) targs)) →
       Derives W Δ (.etaProp (.neutral (.const induct ls ci) targs) induct ls targs isProp) →
       W.decl induct = some d → d.kind = .Inductive params ni ctors rec refl nst all res idx →
-      (isProp = true ∨ ∃ lv, W.level res = some lv ∧ lv (fun _ => 1) ≠ 0) →
+      (isProp = true ∨ ∃ lv, W.level res = some lv ∧ (lv.under (CEnv.root d.params ls)).Positive) →
       ctors.val[0]? = some ctor → W.decl ctor = some cd →
       cd.kind = .Constructor cparent cparams fields → params.val ≤ targs.length →
       W.Named ctor ls cc → Derives W Δ (.applySpine cc (targs.take params.val) r0) →
