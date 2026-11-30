@@ -2572,11 +2572,9 @@ pub(super) fn with_forwarded_extensions<C: Core, T>(
     result.map(|value| (value, states))
 }
 
-/// Run the native elaborator for Lean code inside a Lean command, the caller's Core state reference `state_ref`: the
-/// Lean code it runs works in the caller's extension states, and the states it leaves are the caller's environment's
-/// (Lean code shares one environment with the code it calls). The command's environment decides what the module
-/// takes up (`run_lean_command`), so what Lean code adds to an environment the command discards
-/// (`withoutModifyingEnv`, as `#eval` does) is not the module's.
+/// Run native elaboration in the caller's Core state reference `state_ref`. Nested Lean code reads the caller's
+/// extension states, and its changes go back to that same environment. The enclosing command decides which
+/// environment it keeps, so changes made inside a discarded environment do not enter the module.
 pub(super) fn with_caller_extensions<C: Core, T>(
     rt: &mut Rt<H<C>>, state_ref: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
 ) -> R<T> {

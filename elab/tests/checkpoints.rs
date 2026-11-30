@@ -93,6 +93,14 @@ fn lean_tactic_handlers_keep_their_ambient_context() {
 }
 
 #[test]
+fn nested_term_elaborators_see_the_callers_extension_state() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/term_elab_caller_extensions_producer.lean")),
+        ("CompPoly", include_str!("fixtures/term_elab_caller_extensions_consumer.lean")),
+    ]);
+}
+
+#[test]
 fn runtime_pointer_sharing_references_floats_and_eval_errors() {
     for (module, source) in [
         ("CompPoly", include_str!("fixtures/runtime_sharecommon_state.lean")),
