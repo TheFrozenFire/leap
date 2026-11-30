@@ -35,6 +35,7 @@ mod table;
 pub mod term;
 mod universe;
 mod verified_arena;
+mod verified_exclusive;
 mod verified_cache;
 mod verified_driver;
 mod verified_interner;
