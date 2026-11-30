@@ -443,14 +443,23 @@ impl Drop for Tasks {
     }
 }
 
-/// Whether a task this runtime waits on is pending on another thread of this process, which may complete it.
+/// Whether a task this runtime waits on is pending on another thread of this process, which may complete it: one of
+/// another runtime made in this process, or one of this runtime without an action, a promise another thread may
+/// resolve. A task of this runtime with an action waits on its source, which is among the tasks waited on: in a lane
+/// forked from the zygote, that source can be a task of another of the zygote's runtimes, whose thread the fork did
+/// not copy.
 fn shared_pending<H: Host>(rt: &Rt<H>) -> bool {
     let runtimes = RUNTIMES.lock().unwrap();
     let here = std::process::id();
     rt.tasks.waiters.keys().chain(rt.tasks.dependents.keys()).any(|&address| unsafe {
-        let owner = task_owner(address as O);
-        task_has_foreign_observer(address as O)
-            && (owner == ESCAPED_CONTEXT || owner == rt.tasks.id || runtimes.get(&owner) == Some(&here))
+        let task = address as O;
+        let owner = task_owner(task);
+        task_has_foreign_observer(task)
+            && if owner == rt.tasks.id {
+                is_scalar(task_action(task))
+            } else {
+                owner == ESCAPED_CONTEXT || runtimes.get(&owner) == Some(&here)
+            }
     })
 }
 
@@ -1045,6 +1054,16 @@ mod tests {
             task
         };
         let mut rt = Rt::new(NoHost);
+        assert!(task_value(&mut rt, unsafe { Obj::from_raw(task) }).is_err());
+    }
+
+    /// A pending task of the waiting runtime that has an action and that another runtime observes completes only
+    /// when its source does: with nothing else waited on, nothing completes it.
+    #[test]
+    fn waiting_on_an_observed_task_of_this_runtime_with_an_action_fails() {
+        let mut rt = Rt::new(NoHost);
+        let task = pending_task(&mut rt, unsafe { Obj::from_raw(mk_string("action")) }).into_raw();
+        unsafe { task_observe(task) };
         assert!(task_value(&mut rt, unsafe { Obj::from_raw(task) }).is_err());
     }
 }
