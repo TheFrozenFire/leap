@@ -1532,6 +1532,12 @@ fn split_discharges_by_let_hypothesis() {
     check_project(&[("CompPoly", include_str!("fixtures/split_let_hypothesis.lean"))]);
 }
 
+/// An `induction` alternative after a tactic `have` keeps the implicit lambdas of its goal's binders.
+#[test]
+fn have_then_induction_implicit_lambda() {
+    check_project(&[("CompPoly", include_str!("fixtures/have_then_induction_implicit_lambda.lean"))]);
+}
+
 /// Lean code reads an imported module's constants off its `ModuleData` (`constNames`), the module one of the
 /// dependency set's artifacts.
 #[test]
