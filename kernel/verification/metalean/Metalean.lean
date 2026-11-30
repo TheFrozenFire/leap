@@ -1,5 +1,6 @@
 module
 
+public import Metalean.Builtin.Blocks
 public import Metalean.Builtin.Env
 public import Metalean.CategoryTheory.Functor.Fold
 public import Metalean.CategoryTheory.Functor.FunctorHom
@@ -211,16 +212,22 @@ public import Metalean.Semantics.Soundness.Telescope.Substitution
 public import Metalean.Semantics.Soundness.Telescope.Transport
 public import Metalean.Semantics.Syntax.Projection
 public import Metalean.Semantics.Syntax.Rank
+public import Metalean.SetSemantics.Consistency.Arithmetic
 public import Metalean.SetSemantics.Consistency.Axioms
+public import Metalean.SetSemantics.Consistency.Builtin.Bool
 public import Metalean.SetSemantics.Consistency.Builtin.Eq
+public import Metalean.SetSemantics.Consistency.Builtin.False
 public import Metalean.SetSemantics.Consistency.Builtin.Iff
+public import Metalean.SetSemantics.Consistency.Builtin.Nat
 public import Metalean.SetSemantics.Consistency.Builtin.Nonempty
+public import Metalean.SetSemantics.Consistency.Builtin.PropBlock
 public import Metalean.SetSemantics.Consistency.Environment
 public import Metalean.SetSemantics.Consistency.Extension
 public import Metalean.SetSemantics.Consistency.Inductive
 public import Metalean.SetSemantics.Consistency.Main
 public import Metalean.SetSemantics.Consistency.NestedInductive
 public import Metalean.SetSemantics.Consistency.NestedModel
+public import Metalean.SetSemantics.Consistency.RelativeSoundness
 public import Metalean.SetSemantics.Denotation
 public import Metalean.SetSemantics.Environment.Inductive.Constructor
 public import Metalean.SetSemantics.Environment.Inductive.Model

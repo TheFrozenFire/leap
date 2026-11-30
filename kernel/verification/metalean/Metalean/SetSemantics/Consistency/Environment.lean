@@ -178,6 +178,12 @@ def Env.Model.snoc {pre : Env ζ} {sig : Sig} {entry : Entry ζ sig}
     (h : Entry.Sound pre entry (atomBelow m.atoms fresh)) : Model.{u} (pre.snoc entry) :=
   ⟨atomBelow m.atoms fresh, .snoc m.sound h⟩
 
+theorem Env.Model.atomsMap_snoc {pre : Env ζ} {sig : Sig} {entry : Entry ζ sig}
+    (m : Model.{u} pre) (fresh : Atom (.snoc ζ sig) 0 → ZFSet.{u})
+    (h : Entry.Sound pre entry (atomBelow m.atoms fresh)) :
+    AtomsMap (.step .refl : ζ ⟶ ζ.snoc sig) m.atoms (m.snoc fresh h).atoms :=
+  atomBelow.map m.atoms fresh
+
 theorem Env.Sound.constMem {E : Env ζ} {ε : Atom ζ 0 → ZFSet.{u}} (h : Env.Sound E ε)
     {kind : ConstKind} {nlevels : Nat} (η : Head ζ (.const kind nlevels))
     (ls : Fin nlevels → Level 0) :
@@ -343,5 +349,37 @@ noncomputable def Env.Model.addDef {pre : Env ζ} {ℓ : Nat}
     rw [heq, ← Expr.map_instL, Expr.denote_map _ hatoms]
     exact (soundness m.semDecls m.semDeclRules hE (htyped.instLevel ls) ![] .nil).mem
   · rw [heq, ← Expr.map_instL, Expr.denote_map _ hatoms]
+
+theorem Env.Model.atomsMap_addConst {pre : Env ζ} {kind : ConstKind} {nlevels : Nat}
+    {entry : Entry ζ (.const kind nlevels)} (m : Model.{u} pre)
+    (v : (Fin nlevels → Level 0) → ZFSet.{u})
+    (hsound : ∀ ε : Atom (.snoc ζ (.const kind nlevels)) 0 → ZFSet.{u},
+      AtomsMap (.step .refl) m.atoms ε →
+      (∀ ls, ε (.const .here ls) = v ls) →
+      Entry.Sound pre entry ε) :
+    AtomsMap (.step .refl : ζ ⟶ ζ.snoc (.const kind nlevels)) m.atoms
+      (m.addConst v hsound).atoms :=
+  atomBelow.map m.atoms _
+
+theorem Env.Model.atomsMap_addAxiom {pre : Env ζ} {nlevels : Nat}
+    {type : Expr ζ nlevels 0} (m : Model.{u} pre)
+    (hvalid : ∀ ls : Fin nlevels → Level 0, ∃ v, v ∈ m.atoms[![]]⟦type{ls}⟧) :
+    AtomsMap (.step .refl : ζ ⟶ ζ.snoc (.const .axiom nlevels)) m.atoms
+      (m.addAxiom hvalid).atoms :=
+  atomBelow.map m.atoms _
+
+theorem Env.Model.atomsMap_addOpaque {pre : Env ζ} {ℓ : Nat}
+    {t : Expr ζ ℓ 0} (m : Model.{u} pre) (hE : EnvWF pre)
+    (hwf : EntryWF pre (.opaque t)) :
+    AtomsMap (.step .refl : ζ ⟶ ζ.snoc (.const .opaque ℓ)) m.atoms
+      (m.addOpaque hE hwf).atoms :=
+  atomBelow.map m.atoms _
+
+theorem Env.Model.atomsMap_addDef {pre : Env ζ} {ℓ : Nat}
+    {t e : Expr ζ ℓ 0} (m : Model.{u} pre) (hE : EnvWF pre)
+    (hwf : EntryWF pre (.def t e)) :
+    AtomsMap (.step .refl : ζ ⟶ ζ.snoc (.const .def ℓ)) m.atoms
+      (m.addDef hE hwf).atoms :=
+  atomBelow.map m.atoms _
 
 end Metalean
