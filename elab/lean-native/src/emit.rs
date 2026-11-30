@@ -2113,3 +2113,53 @@ pub fn emit_index(symbols: &[String]) -> String {
     let _ = writeln!(out, "@{} = constant {{ i64, i64, ptr }} {{ i64 {}, i64 {}, ptr @modules }}", lean_rt::native::INDEX_SYMBOL, lean_rt::native::VERSION, symbols.len());
     out
 }
+
+/// The C definitions of `@[export]` declarations, each `(declaration, symbol)` of `exports` with its IR signature among
+/// `decls`: a function of the symbol's name and the C type of each of its parameters (scalars as their fixed-width
+/// integers or floating-point types, all else `lean_object *`), as stock's `EmitC` defines it, that calls the declaration
+/// with them on the runtime whose call into C runs (`lean_rt::capi::leap_call_export`).
+pub fn emit_exports(decls: &[O], exports: &[(O, String)]) -> Result<String, String> {
+    let heads: FxHashMap<NameKey, DeclHead> = decls.iter().map(|&d| {
+        let h = unsafe { decode_head(d) };
+        (NameKey(h.name()), h)
+    }).collect();
+    let c_ty = |t: Ty| match t {
+        Ty::U8 => Ok("i8"), Ty::U16 => Ok("i16"), Ty::U32 => Ok("i32"), Ty::Float => Ok("double"), Ty::Float32 => Ok("float"),
+        Ty::U64 | Ty::USize | Ty::Erased | Ty::Object | Ty::TObject | Ty::Tagged | Ty::Void => Ok("i64"),
+        Ty::Struct | Ty::Union => Err(format!("{t:?}")),
+    };
+    let mut out = String::from("declare i64 @leap_call_export(ptr, ptr, i32)\n");
+    for (i, (decl, sym)) in exports.iter().enumerate() {
+        let what = || format!("@[export {sym}] {}", name_string(*decl));
+        let head = heads.get(&NameKey(*decl)).ok_or_else(|| format!("{} has no IR declaration", what()))?;
+        let ret = c_ty(head.ret).map_err(|t| format!("{} returns a {t}", what()))?;
+        let params = head.params.iter().map(|p| c_ty(p.ty)).collect::<Result<Vec<_>, _>>().map_err(|t| format!("{} takes a {t}", what()))?;
+        let name = lean_rt::native::encode_name(*decl);
+        let _ = writeln!(out, "@export.{i} = private unnamed_addr constant [{} x i8] c\"{}\"", name.len(), bytes_lit(&name));
+        let ps: Vec<String> = params.iter().enumerate().map(|(j, t)| format!("{t} %a{j}")).collect();
+        let _ = writeln!(out, "define {ret} @\"{}\"({}) {{", bytes_lit(sym.as_bytes()), ps.join(", "));
+        let n = params.len();
+        let _ = writeln!(out, "  %args = alloca [{} x i64]", n.max(1));
+        for (j, t) in params.iter().enumerate() {
+            let word = match *t {
+                "i64" => format!("%a{j}"),
+                "double" => { let _ = writeln!(out, "  %w{j} = bitcast double %a{j} to i64"); format!("%w{j}") }
+                "float" => {
+                    let _ = writeln!(out, "  %b{j} = bitcast float %a{j} to i32\n  %w{j} = zext i32 %b{j} to i64");
+                    format!("%w{j}")
+                }
+                int => { let _ = writeln!(out, "  %w{j} = zext {int} %a{j} to i64"); format!("%w{j}") }
+            };
+            let _ = writeln!(out, "  %p{j} = getelementptr [{} x i64], ptr %args, i64 0, i64 {j}\n  store i64 {word}, ptr %p{j}", n.max(1));
+        }
+        let _ = writeln!(out, "  %r = call i64 @leap_call_export(ptr @export.{i}, ptr %args, i32 {n})");
+        match ret {
+            "i64" => { let _ = writeln!(out, "  ret i64 %r"); }
+            "double" => { let _ = writeln!(out, "  %f = bitcast i64 %r to double\n  ret double %f"); }
+            "float" => { let _ = writeln!(out, "  %t = trunc i64 %r to i32\n  %f = bitcast i32 %t to float\n  ret float %f"); }
+            int => { let _ = writeln!(out, "  %t = trunc i64 %r to {int}\n  ret {int} %t"); }
+        }
+        out.push_str("}\n");
+    }
+    Ok(out)
+}
