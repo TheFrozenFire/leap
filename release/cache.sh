@@ -31,7 +31,12 @@ grep -v '^#' "$here/cache-workspaces.txt" | while read -r workspace source; do
     rm -rf "$dir"
     continue
   fi
-  (cd "$dir" && "$leap" cache pack "$dist/cache") >> "$dist/cache-$workspace.log" 2>&1
+  # A binary without `leap cache` (before the binary cache) packs nothing: its release has no cache.
+  if ! (cd "$dir" && "$leap" cache pack "$dist/cache") >> "$dist/cache-$workspace.log" 2>&1; then
+    echo "release/cache.sh: packing $workspace failed, no cache for it (see cache-$workspace.log)" >&2
+    rm -rf "$dir"
+    continue
+  fi
   echo "release/cache.sh: $workspace built in $((SECONDS - start)) s, packed: $(cd "$dir" && "$leap" cache key)"
   rm -rf "$dir"
 done
