@@ -62,6 +62,8 @@ struct Watchdog {
     next_gen: u64,
     incremental_diagnostic_support: bool,
     silent_diagnostic_support: bool,
+    has_widgets: bool,
+    init_params_json: String,
     workspace_dir: String,
     lake_mode: bool,
 }
@@ -103,6 +105,9 @@ impl Watchdog {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
+        if !setup.src_search_path.is_empty() {
+            cmd.env("LEAN_SRC_PATH", &setup.src_search_path);
+        }
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::process::CommandExt;
@@ -155,6 +160,8 @@ impl Watchdog {
             dependency_build_mode,
             incremental_diagnostic_support: self.incremental_diagnostic_support,
             silent_diagnostic_support: self.silent_diagnostic_support,
+            has_widgets: self.has_widgets,
+            init_params_json: self.init_params_json.clone(),
             set_dir: setup.set_dir.display().to_string(),
             file_path: setup.file_path.display().to_string(),
             module_name: setup.module_name,
@@ -237,7 +244,7 @@ impl Watchdog {
                     }
                 }
             }
-            "textDocument/didSave" => {
+            "textDocument/didSave" | "$/lean/rpc/keepAlive" | "$/lean/rpc/release" => {
                 if let Some(uri) = extract_uri(&params).map(str::to_owned)
                     && let Some(worker) = self.workers.get_mut(&uri)
                 {
@@ -324,7 +331,19 @@ impl Watchdog {
 }
 
 fn is_supported_worker_request(method: &str) -> bool {
-    matches!(method, "textDocument/waitForDiagnostics" | "textDocument/documentColor")
+    matches!(
+        method,
+        "textDocument/waitForDiagnostics"
+            | "textDocument/documentColor"
+            | "textDocument/hover"
+            | "textDocument/definition"
+            | "textDocument/declaration"
+            | "textDocument/typeDefinition"
+            | "$/lean/plainGoal"
+            | "$/lean/plainTermGoal"
+            | "$/lean/rpc/connect"
+            | "$/lean/rpc/call"
+    )
 }
 
 /// Run the LSP watchdog/coordinator over stdio.
@@ -339,16 +358,17 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
     let mut stdin = BufReader::new(io::stdin());
 
     // 1. Handshake: wait for `initialize`, rejecting other requests with ServerNotInitialized.
-    let init_params: InitializeParams = loop {
+    let (init_params, init_params_json): (InitializeParams, String) = loop {
         match jsonrpc::read_message(&mut stdin) {
             Ok(Some(Message::Request { id, method, params })) => {
                 if method == "initialize" {
+                    let raw_json = params.to_string();
                     let parsed = serde_json::from_value::<InitializeParams>(params).unwrap_or_default();
                     let result = serde_json::to_value(m1_initialize_result()).expect("serialize InitializeResult");
                     if jsonrpc::write_message(&mut stdout, &Message::response(id, result)).is_err() {
                         return 1;
                     }
-                    break parsed;
+                    break (parsed, raw_json);
                 }
                 let _ = jsonrpc::write_message(
                     &mut stdout,
@@ -394,6 +414,12 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
     }
 
     let lean_caps = init_params.capabilities.lean.unwrap_or_default();
+    let has_widgets = init_params
+        .initialization_options
+        .as_ref()
+        .and_then(|v| v.get("hasWidgets"))
+        .and_then(Value::as_bool)
+        .unwrap_or(false);
     let workspace_dir = init_params
         .root_uri
         .as_deref()
@@ -426,6 +452,8 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
         next_gen: 1,
         incremental_diagnostic_support: lean_caps.incremental_diagnostic_support,
         silent_diagnostic_support: lean_caps.silent_diagnostic_support,
+        has_widgets,
+        init_params_json,
         workspace_dir,
         lake_mode,
     };

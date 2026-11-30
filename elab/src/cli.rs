@@ -531,6 +531,15 @@ fn cached_build(cache: &crate::build::user_cache::UserCache, out: &Path, hits: &
 /// The source of `LakeOptions`, the resolver of Lake workspaces (elab/lean-meta/LakeOptions.lean).
 const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 
+/// The source of `LeapServer`, the LSP request adapter (elab/lean-meta/LeapServer.lean).
+const LEAP_SERVER: &str = include_str!("../lean-meta/LeapServer.lean");
+
+/// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`).
+pub(crate) fn lsp_server_set(base: &Path) -> PathBuf {
+    let on = ("LEAP_TOOLCHAIN", base.display().to_string());
+    program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on])
+}
+
 /// The dependency set in `dir`, loaded once by this command: the sets a command reads other than the workspace's own
 /// (`.lake/leap/set`, which its build replaces), the toolchain's and those of `~/.cache/leap/sets`, are written once
 /// and never rewritten.
@@ -832,7 +841,71 @@ pub(crate) struct LspWorkspaceSetup {
     pub module_settings: Option<String>,
     pub natives: Vec<(String, String)>,
     pub precompiled: Vec<String>,
+    pub src_search_path: String,
     pub startup_error: Option<String>,
+}
+
+fn default_lean_src_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut push_lean_src = |root: &Path| {
+        let lean_src = root.join("src/lean");
+        let lake_src = lean_src.join("lake");
+        if lake_src.is_dir() && !dirs.contains(&lake_src) {
+            dirs.push(lake_src);
+        }
+        if lean_src.is_dir() && !dirs.contains(&lean_src) {
+            dirs.push(lean_src);
+        }
+    };
+    if let Some(root) = exe_root() {
+        push_lean_src(&root);
+    }
+    if let Ok(prefix) = try_toolchain_prefix() {
+        push_lean_src(&prefix);
+    }
+    if let Ok(existing) = std::env::var("LEAN_SRC_PATH") {
+        for p in std::env::split_paths(&existing) {
+            if !p.as_os_str().is_empty() && !dirs.contains(&p) {
+                dirs.push(p);
+            }
+        }
+    }
+    dirs
+}
+
+fn plan_src_search_path(plan: Option<&Plan>) -> String {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut seen: rustc_hash::FxHashSet<PathBuf> = Default::default();
+    if let Some(plan) = plan {
+        for m in &plan.modules {
+            let depth = m.name.split('.').count();
+            let mut root = m.file.as_path();
+            let mut ok = true;
+            for _ in 0..depth {
+                match root.parent() {
+                    Some(p) => root = p,
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok && !root.as_os_str().is_empty() {
+                let pb = root.to_path_buf();
+                if seen.insert(pb.clone()) {
+                    dirs.push(pb);
+                }
+            }
+        }
+    }
+    for d in default_lean_src_dirs() {
+        if seen.insert(d.clone()) {
+            dirs.push(d);
+        }
+    }
+    std::env::join_paths(dirs)
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn try_toolchain_prefix() -> Result<PathBuf, String> {
@@ -963,6 +1036,7 @@ pub(crate) fn resolve_lsp_document(
                 module_settings: None,
                 natives: Vec::new(),
                 precompiled: Vec::new(),
+                src_search_path: plan_src_search_path(None),
                 startup_error: Some(err),
             };
         }
@@ -978,6 +1052,7 @@ pub(crate) fn resolve_lsp_document(
             module_settings: None,
             natives: Vec::new(),
             precompiled: Vec::new(),
+            src_search_path: plan_src_search_path(None),
             startup_error: None,
         };
     };
@@ -993,6 +1068,7 @@ pub(crate) fn resolve_lsp_document(
                 module_settings: None,
                 natives: Vec::new(),
                 precompiled: Vec::new(),
+                src_search_path: plan_src_search_path(None),
                 startup_error: Some(err),
             };
         }
@@ -1006,6 +1082,7 @@ pub(crate) fn resolve_lsp_document(
             module_settings: None,
             natives: Vec::new(),
             precompiled: Vec::new(),
+            src_search_path: plan_src_search_path(None),
             startup_error: Some(format!("{}: {e}", state.display())),
         };
     }
@@ -1039,6 +1116,7 @@ pub(crate) fn resolve_lsp_document(
                 module_settings: None,
                 natives: Vec::new(),
                 precompiled: Vec::new(),
+                src_search_path: plan_src_search_path(None),
                 startup_error: Some(err),
             };
         }
@@ -1132,6 +1210,7 @@ pub(crate) fn resolve_lsp_document(
         Vec::new()
     };
 
+    let src_search_path = plan_src_search_path(Some(&plan));
     LspWorkspaceSetup {
         set_dir,
         file_path,
@@ -1139,6 +1218,7 @@ pub(crate) fn resolve_lsp_document(
         module_settings,
         natives,
         precompiled,
+        src_search_path,
         startup_error: None,
     }
 }

@@ -68,7 +68,12 @@ pub struct TextDocumentSyncOptions {
 #[serde(rename_all = "camelCase")]
 pub struct ServerCapabilities {
     pub text_document_sync: TextDocumentSyncOptions,
+    pub hover_provider: bool,
+    pub definition_provider: bool,
+    pub declaration_provider: bool,
+    pub type_definition_provider: bool,
     pub color_provider: Value,
+    pub experimental: Value,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -94,7 +99,17 @@ pub fn m1_initialize_result() -> InitializeResult {
                 will_save_wait_until: false,
                 save: SaveOptions { include_text: true },
             },
+            hover_provider: true,
+            definition_provider: true,
+            declaration_provider: true,
+            type_definition_provider: true,
             color_provider: serde_json::json!({}),
+            experimental: serde_json::json!({
+                "rpcProvider": {
+                    "rpcWireFormat": "v1",
+                    "highlightMatchesProvider": {}
+                }
+            }),
         },
         server_info: ServerInfo {
             name: "Lean 4 Server".into(),
@@ -262,6 +277,10 @@ pub struct WorkerInitParams {
     pub dependency_build_mode: DependencyBuildMode,
     pub incremental_diagnostic_support: bool,
     pub silent_diagnostic_support: bool,
+    #[serde(default)]
+    pub has_widgets: bool,
+    #[serde(default)]
+    pub init_params_json: String,
     pub set_dir: String,
     pub file_path: String,
     pub module_name: String,

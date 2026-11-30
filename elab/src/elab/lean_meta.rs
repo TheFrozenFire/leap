@@ -29,6 +29,7 @@ mod kernel_exception;
 mod layers;
 mod lend;
 use lend::Lend;
+mod lsp_server;
 pub(in crate::elab) use kernel_exception::log_refusal as log_kernel_refusal;
 mod meters;
 mod match_message;
@@ -3906,12 +3907,23 @@ impl<C: Core> Elab<C> {
 
     /// Run stock's command linters on the info trees collected by the file frontend.
     pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
+        let _ = self.lean_meta_frontend_linters_with_trees(stx)?;
+        Ok(())
+    }
+
+    /// Run stock's command linters and also return the converted frozen Lean `InfoTree`s for the LSP
+    /// snapshot cache (avoiding any second conversion).
+    pub(crate) fn lean_meta_frontend_linters_with_trees(
+        &mut self,
+        stx: &crate::syntax::Syntax,
+    ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
         // The frontend's trees stay the elaborator's; the conversion reads them while the elaborator is the runtime's.
         let (trees, holes) = (std::mem::take(&mut self.info.trees), std::mem::take(&mut self.info.assignment));
         let Some(mut meta) = Meta::enter(self) else {
             (self.info.trees, self.info.assignment) = (trees, holes);
-            return Ok(());
+            return Ok(Vec::new());
         };
+        let mut kept_trees: Vec<crate::elab::info_tree::LeanTree> = Vec::new();
         let result = (|| {
             let (start, started) = (crate::instr::count(), std::time::Instant::now());
             let converted = info::convert(&mut meta.rt, &trees, &holes);
@@ -3921,11 +3933,12 @@ impl<C: Core> Elab<C> {
             let el = meta.rt.elab();
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
-            let trees: Vec<O> = trees.iter().map(|tree| {
+            let raw_trees: Vec<O> = trees.iter().map(|tree| {
                 inc(tree.0);
                 tree.0
             }).collect();
-            let array = lean_rt::prims::array::mk_array(&trees);
+            kept_trees = trees;
+            let array = lean_rt::prims::array::mk_array(&raw_trees);
             let stx = syntax::to_lean(&mut meta.rt.host, stx);
             inc(stx);
             let f = fun(&mut meta.rt, "Leap.runFrontendLinters");
@@ -3936,10 +3949,175 @@ impl<C: Core> Elab<C> {
         })();
         drop(meta);
         match result {
-            Ok(Some(records)) => self.take_records(records),
+            Ok(Some(records)) => {
+                self.take_records(records)?;
+                Ok(kept_trees)
+            }
             Ok(None) => err("unsupported frontend linter command"),
             Err(message) => err(message),
         }
+    }
+
+    pub(crate) fn lean_meta_lsp_env_snapshot(&mut self) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        let module = meta.rt.elab().module;
+        let state = env::environment(&mut meta.rt, module).map_err(|Trap(t)| t)?;
+        Ok(state.into_obj())
+    }
+
+    pub(crate) fn lean_meta_lsp_syntax_to_lean(&mut self, stx: &crate::syntax::Syntax) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        let raw = syntax::to_lean(&mut meta.rt.host, stx);
+        Ok(unsafe { lean_rt::obj::Obj::from_raw(raw) })
+    }
+
+    pub(crate) fn lean_meta_lsp_mk_file_map(&mut self, src: &str) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::mk_file_map(&mut meta.rt, src)
+    }
+
+    pub(crate) fn lean_meta_lsp_parse_init_params(&mut self, json: &str) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::parse_init_params(&mut meta.rt, json)
+    }
+
+    pub(crate) fn lean_meta_lsp_msg_to_interactive_diag(
+        &mut self,
+        file_map: O,
+        msg: &crate::elab::log::Message,
+        start_byte: usize,
+        end_byte: Option<usize>,
+        has_widgets: bool,
+    ) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        if let Some(lm) = &msg.lean {
+            return lsp_server::msg_to_interactive_diag(&mut meta.rt, file_map, lm.raw(), has_widgets);
+        }
+        // Materialize a `Lean.Message` for native-only diagnostics (parse errors, kernel refusals, etc.).
+        let rt = &mut meta.rt;
+        let opts = options::caller(rt).map_err(|Trap(t)| t)?;
+        let sev = bx(msg.severity as usize) as u64;
+        let text_obj = mk_string(msg.text());
+        let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
+        let stop_obj = match end_byte {
+            Some(stop) => env::some(bx(stop)),
+            None => bx(0),
+        };
+        let m = env::State(
+            rt.call(f, &[bx(start_byte) as u64, stop_obj as u64, sev, text_obj as u64, opts, bx(0) as u64])
+                .map_err(|Trap(t)| t)? as O,
+        );
+        if msg.silent {
+            unsafe { *(lean_rt::obj::ctor_scalar(m.0, 5, 2) as *mut u8) = 1; }
+        }
+        lsp_server::msg_to_interactive_diag(rt, file_map, m.0, has_widgets)
+    }
+
+    pub(crate) fn lean_meta_lsp_mk_snap_input(
+        &mut self,
+        stx: O,
+        end_pos: usize,
+        env_obj: O,
+        trees: &[crate::elab::info_tree::LeanTree],
+    ) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::mk_snap_input(&mut meta.rt, stx, end_pos, env_obj, trees)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn lean_meta_lsp_build_document(
+        &mut self,
+        uri: &str,
+        mod_name: &str,
+        version: i64,
+        file_map: O,
+        header: O,
+        snaps: &[O],
+        diags: &[O],
+    ) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::build_document(&mut meta.rt, uri, mod_name, version, file_map, header, snaps, diags)
+    }
+
+    pub(crate) fn lean_meta_lsp_rpc_connect(&mut self, init_params: O) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::rpc_connect(&mut meta.rt, init_params)
+    }
+
+    pub(crate) fn lean_meta_lsp_rpc_keep_alive(&mut self, params_json: &str) -> Result<(), String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::rpc_keep_alive(&mut meta.rt, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_rpc_release(&mut self, params_json: &str) -> Result<(), String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::rpc_release(&mut meta.rt, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_hover(&mut self, doc: O, init_params: O, params_json: &str) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::handle_hover(&mut meta.rt, doc, init_params, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_definition(
+        &mut self,
+        doc: O,
+        init_params: O,
+        kind: usize,
+        params_json: &str,
+    ) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::handle_definition(&mut meta.rt, doc, init_params, kind, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_plain_goal(&mut self, doc: O, init_params: O, params_json: &str) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::handle_plain_goal(&mut meta.rt, doc, init_params, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_plain_term_goal(
+        &mut self,
+        doc: O,
+        init_params: O,
+        params_json: &str,
+    ) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::handle_plain_term_goal(&mut meta.rt, doc, init_params, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_rpc_call(&mut self, doc: O, init_params: O, params_json: &str) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::handle_rpc_call(&mut meta.rt, doc, init_params, params_json)
     }
 
     /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes

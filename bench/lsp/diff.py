@@ -557,6 +557,286 @@ def run_workspace_edit_session(client: LspClient, file_path: Path) -> dict[str, 
     }
 
 
+def normalize_rpcrefs(val: Any) -> Any:
+    """Alpha-rename opaque `{"__rpcref": "<decimal>"}` handles deterministically for diffing."""
+    mapping: dict[str, str] = {}
+
+    def walk(x: Any) -> Any:
+        if isinstance(x, dict):
+            if list(x.keys()) == ["__rpcref"] and isinstance(x["__rpcref"], str):
+                ref = x["__rpcref"]
+                if ref not in mapping:
+                    mapping[ref] = f"ref#{len(mapping)}"
+                return {"__rpcref": mapping[ref]}
+            return {k: walk(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [walk(e) for e in x]
+        if isinstance(x, str):
+            return UNIQ_RE.sub(r"\1._", x)
+        return x
+
+    return walk(val)
+
+
+def find_first_rpcref(val: Any) -> dict[str, str] | None:
+    if isinstance(val, dict):
+        if list(val.keys()) == ["__rpcref"] and isinstance(val["__rpcref"], str):
+            return val
+        for v in val.values():
+            found = find_first_rpcref(v)
+            if found is not None:
+                return found
+    elif isinstance(val, list):
+        for e in val:
+            found = find_first_rpcref(e)
+            if found is not None:
+                return found
+    return None
+
+
+def find_first_info_rpcref(val: Any) -> dict[str, str] | None:
+    """Find the first `WithRpcRef InfoWithCtx` (`{"info": {"__rpcref": "..."}}`) inside a `CodeWithInfos`."""
+    if isinstance(val, dict):
+        info = val.get("info")
+        if isinstance(info, dict) and list(info.keys()) == ["__rpcref"] and isinstance(info["__rpcref"], str):
+            return info
+        for v in val.values():
+            found = find_first_info_rpcref(v)
+            if found is not None:
+                return found
+    elif isinstance(val, list):
+        for e in val:
+            found = find_first_info_rpcref(e)
+            if found is not None:
+                return found
+    return None
+
+
+def find_first_lazy_trace_rpcref(val: Any) -> dict[str, str] | None:
+    """Find the first `{"lazy": {"__rpcref": "..."}}` trace children ref inside an `InteractiveMessage`."""
+    if isinstance(val, dict):
+        lazy = val.get("lazy")
+        if isinstance(lazy, dict) and list(lazy.keys()) == ["__rpcref"] and isinstance(lazy["__rpcref"], str):
+            return lazy
+        for v in val.values():
+            found = find_first_lazy_trace_rpcref(v)
+            if found is not None:
+                return found
+    elif isinstance(val, list):
+        for e in val:
+            found = find_first_lazy_trace_rpcref(e)
+            if found is not None:
+                return found
+    return None
+
+
+def _pos_le(a: dict[str, int], b: dict[str, int]) -> bool:
+    return (a["line"], a["character"]) <= (b["line"], b["character"])
+
+
+def normalize_locations(links: Any, workspace_root: Path) -> Any:
+    if not isinstance(links, list):
+        return links
+    out = []
+    ws_uri = path_to_uri(workspace_root)
+    for link in links:
+        if not isinstance(link, dict):
+            out.append(link)
+            continue
+        item = dict(link)
+        uri = item.get("targetUri", "")
+        if isinstance(uri, str):
+            if uri.startswith(ws_uri):
+                item["targetUri"] = "<WS>" + uri[len(ws_uri):]
+            elif "/src/lean/" in uri:
+                item["targetUri"] = "<LEAN_SRC>/" + uri.split("/src/lean/", 1)[1]
+        # Stock's Watchdog replaces `targetRange` with `.ilean`'s `targetSelectionRange`, whereas
+        # FileWorker / leap return the full declaration range from `declRangeExt` as `targetRange`.
+        # Verify `targetRange` encloses `targetSelectionRange`, then compare exact URI, origin, and selection.
+        tr = item.get("targetRange")
+        tsr = item.get("targetSelectionRange")
+        if isinstance(tr, dict) and isinstance(tsr, dict):
+            if not (_pos_le(tr["start"], tsr["start"]) and _pos_le(tsr["end"], tr["end"])):
+                raise AssertionError(f"targetRange {tr} does not enclose targetSelectionRange {tsr}")
+            item["targetRange"] = tsr
+        out.append(item)
+    return out
+
+
+def run_interactive_session(client: LspClient, file_path: Path) -> dict[str, Any]:
+    init_res = client.initialize()
+    caps = init_res.get("capabilities", {})
+    for cap in ("hoverProvider", "definitionProvider", "declarationProvider", "typeDefinitionProvider"):
+        if not caps.get(cap):
+            raise AssertionError(f"[{client.label}] missing capability {cap}: {caps}")
+    rpc_prov = caps.get("experimental", {}).get("rpcProvider")
+    if not rpc_prov or rpc_prov.get("rpcWireFormat") != "v1":
+        raise AssertionError(f"[{client.label}] unexpected rpcProvider: {rpc_prov}")
+
+    uri = path_to_uri(file_path)
+    src = (
+        "import Std\n"
+        "\n"
+        "/-- Docstring for helper `addOne`. -/\n"
+        "def addOne (n : Nat) : Nat := n + 1\n"
+        "\n"
+        "theorem addOne_eq (k : Nat) : addOne k = k + 1 := by\n"
+        "  unfold addOne\n"
+        "  rfl\n"
+        "\n"
+        "def useStd : Nat := Nat.add (addOne 2) 3\n"
+        "\n"
+        "#check addOne\n"
+        "\n"
+        "set_option trace.Meta.Tactic.simp true in\n"
+        "theorem simp_trace (x : Nat) : x + 0 = x := by simp\n"
+    )
+    file_path.write_text(src, encoding="utf-8")
+    client.did_open(uri, src, version=1)
+    t_open = client.wait_for_diagnostics(uri, 1)
+
+    def pos_params(line: int, ch: int) -> dict[str, Any]:
+        return {"textDocument": {"uri": uri}, "position": {"line": line, "character": ch}}
+
+    # 1. Hover: local var, documented def, tactic ref
+    hover_local = client.request("textDocument/hover", pos_params(3, 30)).get("result")
+    hover_def = client.request("textDocument/hover", pos_params(6, 10)).get("result")
+
+    # 2. Go-to-definition / declaration / typeDefinition
+    def_import = normalize_locations(
+        client.request("textDocument/definition", pos_params(0, 8)).get("result"), file_path.parent
+    )
+    def_binder = normalize_locations(
+        client.request("textDocument/definition", pos_params(3, 30)).get("result"), file_path.parent
+    )
+    def_local = normalize_locations(
+        client.request("textDocument/definition", pos_params(6, 10)).get("result"), file_path.parent
+    )
+    def_core = normalize_locations(
+        client.request("textDocument/definition", pos_params(9, 22)).get("result"), file_path.parent
+    )
+    typedef_addone = normalize_locations(
+        client.request("textDocument/typeDefinition", pos_params(9, 30)).get("result"), file_path.parent
+    )
+
+    # 3. Plain goals & plain term goal
+    plain_goal_before = client.request("$/lean/plainGoal", pos_params(6, 2)).get("result")
+    plain_goal_after = client.request("$/lean/plainGoal", pos_params(6, 15)).get("result")
+    plain_term_goal = client.request("$/lean/plainTermGoal", pos_params(3, 30)).get("result")
+
+    # 4. RPC session: connect -> interactive goals, term goal, diagnostics, infoToInteractive, getGoToLocation -> keepAlive -> release
+    conn = client.request("$/lean/rpc/connect", {"uri": uri})
+    if "error" in conn or not isinstance(conn.get("result", {}).get("sessionId"), str):
+        raise AssertionError(f"[{client.label}] rpc/connect failed: {conn}")
+    sid = conn["result"]["sessionId"]
+
+    def rpc_call(method: str, params: Any, line: int = 6, ch: int = 2, session_id: str = sid) -> dict[str, Any]:
+        return client.request(
+            "$/lean/rpc/call",
+            {
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": ch},
+                "sessionId": session_id,
+                "method": method,
+                "params": params,
+            },
+        )
+
+    igoals_before = rpc_call("Lean.Widget.getInteractiveGoals", pos_params(6, 2), 6, 2)
+    igoals_after = rpc_call("Lean.Widget.getInteractiveGoals", pos_params(6, 15), 6, 15)
+    iterm_goal = rpc_call("Lean.Widget.getInteractiveTermGoal", pos_params(3, 30), 3, 30)
+    idiags = rpc_call("Lean.Widget.getInteractiveDiagnostics", {"lineRange": {"start": 10, "end": 12}}, 11, 0)
+
+    # Exercise infoToInteractive + getGoToLocation on a live `InfoWithCtx` rpcref returned by getInteractiveGoals
+    raw_ref = find_first_info_rpcref(igoals_before.get("result"))
+    if raw_ref is None:
+        raise AssertionError(f"[{client.label}] no InfoWithCtx rpcref in getInteractiveGoals: {igoals_before}")
+    popup_resp = rpc_call("Lean.Widget.InteractiveDiagnostics.infoToInteractive", raw_ref, 6, 2)
+    if "error" in popup_resp or popup_resp.get("result") is None:
+        raise AssertionError(f"[{client.label}] infoToInteractive failed: {popup_resp}")
+    popup_res = popup_resp.get("result")
+    goto_resp = rpc_call("Lean.Widget.getGoToLocation", {"kind": "definition", "info": raw_ref}, 6, 2)
+    if "error" in goto_resp:
+        raise AssertionError(f"[{client.label}] getGoToLocation failed: {goto_resp}")
+    goto_res = normalize_locations(goto_resp.get("result"), file_path.parent)
+    client.notify("$/lean/rpc/release", {"uri": uri, "sessionId": sid, "refs": [raw_ref]})
+
+    # Exercise highlightMatches on the `#check addOne` interactive diagnostic message
+    idiags_res = idiags.get("result") or []
+    if not idiags_res:
+        raise AssertionError(f"[{client.label}] expected #check interactive diagnostic, got {idiags}")
+    hl_resp = rpc_call(
+        "Lean.Widget.highlightMatches",
+        {"query": "addOne", "msg": idiags_res[0]["message"]},
+        11,
+        0,
+    )
+    if "error" in hl_resp or hl_resp.get("result") is None:
+        raise AssertionError(f"[{client.label}] highlightMatches failed: {hl_resp}")
+
+    # Exercise lazyTraceChildrenToInteractive on `simp_trace` (lines 13-14)
+    trace_diags = rpc_call(
+        "Lean.Widget.getInteractiveDiagnostics", {"lineRange": {"start": 13, "end": 15}}, 14, 0
+    ).get("result")
+    lazy_ref = find_first_lazy_trace_rpcref(trace_diags)
+    lazy_children = None
+    if lazy_ref is not None:
+        lazy_resp = rpc_call("Lean.Widget.lazyTraceChildrenToInteractive", lazy_ref, 14, 0)
+        if "error" in lazy_resp:
+            raise AssertionError(f"[{client.label}] lazyTraceChildrenToInteractive failed: {lazy_resp}")
+        lazy_children = lazy_resp.get("result")
+
+    client.notify("$/lean/rpc/keepAlive", {"uri": uri, "sessionId": sid})
+
+    # Verify invalid session returns -32900 (RpcNeedsReconnect)
+    bad_sess = rpc_call("Lean.Widget.getInteractiveGoals", pos_params(6, 2), 6, 2, session_id="999999999")
+    bad_code = bad_sess.get("error", {}).get("code")
+    if bad_code != -32900:
+        raise AssertionError(f"[{client.label}] expected -32900 for invalid RPC session, got {bad_sess}")
+
+    # Incremental edit at EOF: append a new theorem, verify BOTH reused prefix AND new bottom theorem answer queries
+    extra = "\ntheorem addOne_zero : addOne 0 = 1 := by\n  unfold addOne\n  rfl\n"
+    client.did_change(
+        uri,
+        2,
+        [{"range": {"start": {"line": 15, "character": 0}, "end": {"line": 15, "character": 0}}, "text": extra}],
+    )
+    t_v2 = client.wait_for_diagnostics(uri, 2)
+    v2_prefix_hover = client.request("textDocument/hover", pos_params(6, 10)).get("result")
+    v2_new_goal = client.request("$/lean/plainGoal", pos_params(17, 15)).get("result")
+
+    client.did_close(uri)
+    code = client.shutdown_and_exit()
+    if code != 0:
+        raise AssertionError(f"[{client.label}] server exited with code {code}")
+
+    return {
+        "open_ms": round(t_open * 1000, 1),
+        "v2_ms": round(t_v2 * 1000, 1),
+        "hover_local": hover_local,
+        "hover_def": hover_def,
+        "def_import": def_import,
+        "def_binder": def_binder,
+        "def_local": def_local,
+        "def_core": def_core,
+        "typedef_addone": typedef_addone,
+        "plain_goal_before": plain_goal_before,
+        "plain_goal_after": plain_goal_after,
+        "plain_term_goal": plain_term_goal,
+        "igoals_before": normalize_rpcrefs(igoals_before.get("result")),
+        "igoals_after": normalize_rpcrefs(igoals_after.get("result")),
+        "iterm_goal": normalize_rpcrefs(iterm_goal.get("result")),
+        "idiags": normalize_rpcrefs(idiags_res),
+        "highlight_matches": normalize_rpcrefs(hl_resp.get("result")),
+        "lazy_trace_nonempty": bool(lazy_children),
+        "popup": normalize_rpcrefs(popup_res),
+        "rpc_goto": goto_res,
+        "invalid_session_code": bad_code,
+        "v2_prefix_hover": v2_prefix_hover,
+        "v2_new_goal": v2_new_goal,
+    }
+
+
 def compare_diag_lists(stock: list[dict[str, Any]], leap: list[dict[str, Any]], context: str) -> list[str]:
     diffs: list[str] = []
     if len(stock) != len(leap):
@@ -578,7 +858,7 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Differential LSP harness: stock Lean vs leap")
     ap.add_argument("--stock", required=True, help="Stock server command, e.g. 'lean --server' or 'lake serve --'")
     ap.add_argument("--leap", required=True, help="Leap server command, e.g. '/path/to/leap-elab serve'")
-    ap.add_argument("--suite", choices=["lifecycle", "diagnostics", "workspace"], default="lifecycle")
+    ap.add_argument("--suite", choices=["lifecycle", "diagnostics", "interactive", "workspace"], default="lifecycle")
     ap.add_argument("--cwd", type=Path, help="Workspace directory (required for --suite workspace)")
     ap.add_argument("--file", type=Path, help="Target .lean file (required for --suite workspace)")
     ap.add_argument("--toolchain-dir", type=Path, help="If set, also verify bin/lean and bin/lake --version")
@@ -623,7 +903,11 @@ def main() -> int:
         cwd = Path(tmp)
         file_path = cwd / "Test.lean"
         file_path.write_text("", encoding="utf-8")
-        runner = run_lifecycle_session if args.suite == "lifecycle" else run_diagnostics_session
+        runner = {
+            "lifecycle": run_lifecycle_session,
+            "diagnostics": run_diagnostics_session,
+            "interactive": run_interactive_session,
+        }[args.suite]
         results = {}
         for label, cmd in [("stock", stock_cmd), ("leap", leap_cmd)]:
             client = LspClient(cmd=cmd, cwd=cwd, label=label, timeout=args.timeout)
@@ -640,9 +924,37 @@ def main() -> int:
         diffs = []
         if args.suite == "lifecycle":
             diffs.extend(compare_diag_lists(results["stock"]["v1_diags"], results["leap"]["v1_diags"], "v1_diags"))
-        else:
+        elif args.suite == "diagnostics":
             for key in ("v1_diags", "v2_diags", "v3_diags", "v4_diags"):
                 diffs.extend(compare_diag_lists(results["stock"][key], results["leap"][key], key))
+        else:
+            for key in (
+                "hover_local",
+                "hover_def",
+                "def_import",
+                "def_binder",
+                "def_local",
+                "def_core",
+                "typedef_addone",
+                "plain_goal_before",
+                "plain_goal_after",
+                "plain_term_goal",
+                "igoals_before",
+                "igoals_after",
+                "iterm_goal",
+                "idiags",
+                "highlight_matches",
+                "lazy_trace_nonempty",
+                "popup",
+                "rpc_goto",
+                "invalid_session_code",
+                "v2_prefix_hover",
+                "v2_new_goal",
+            ):
+                if results["stock"][key] != results["leap"][key]:
+                    diffs.append(
+                        f"{key} differs:\n  stock: {json.dumps(results['stock'][key])}\n  leap:  {json.dumps(results['leap'][key])}"
+                    )
         print(json.dumps(results, indent=2))
         if diffs:
             print("\n".join(diffs), file=sys.stderr)
