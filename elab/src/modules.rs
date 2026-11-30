@@ -667,6 +667,33 @@ mod tests {
         assert!(!meta.env.is_repeated(name));
     }
 
+    /// A module holds the copy of a realization it adopted although its importer does not load the copy's own
+    /// module (Lean's import merged two independent realizations): the importer finds the name in the adopter.
+    #[test]
+    fn adopters_of_unloaded_copies_hold_them() {
+        use crate::core::Core;
+        let mut meta = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let origin = meta.st.names.of("Origin");
+        let adopter = meta.st.names.of("Adopter");
+        let importer = meta.st.names.of("Importer");
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(),
+            by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(),
+            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        modules.add_module(origin, &[], true);
+        let a = modules.add_module(adopter, &[], true);
+        modules.add_module(importer, &[(a, true, false, false)], true);
+        meta.modules = Some(modules);
+        let name = meta.st.names.of("realized");
+        let declaration = Const { name, lparams: vec![], ty: meta.st.prop(), kind: Kind::Axiom, unsafe_: false };
+
+        meta.enter_module(origin);
+        meta.add_const(declaration.clone(), Exported::AsIs);
+        let i = meta.env.index_of(name).unwrap();
+        meta.modules.as_mut().unwrap().adopt(a, i, &declaration, Exported::AsIs);
+        meta.enter_module(importer);
+        assert_eq!(meta.module_holders(name), vec![adopter]);
+    }
+
     /// A realization the module's environment has only behind a private import of its import is in no module of
     /// the module's `getModuleIdxFor?`: a constant's holders are the imports whose data the module loads.
     #[test]

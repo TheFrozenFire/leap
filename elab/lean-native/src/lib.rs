@@ -232,11 +232,14 @@ pub fn compiler_id() -> [u8; 32] {
 const OPT: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3"];
 const LLC: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
 
-/// Where the toolchain's LLVM tools are.
+/// Where the toolchain's LLVM tools are, found once per process.
 pub fn tools() -> PathBuf {
-    let out = Command::new("rustc").args(["--print", "sysroot"]).output().expect("rustc");
-    let sysroot = String::from_utf8(out.stdout).unwrap();
-    PathBuf::from(sysroot.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin")
+    static TOOLS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    TOOLS.get_or_init(|| {
+        let out = Command::new("rustc").args(["--print", "sysroot"]).output().expect("rustc");
+        let sysroot = String::from_utf8(out.stdout).unwrap();
+        PathBuf::from(sysroot.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin")
+    }).clone()
 }
 
 pub fn run(cmd: &mut Command) -> Result<(), String> {

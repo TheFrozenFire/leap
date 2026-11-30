@@ -149,6 +149,8 @@ pub struct Environment {
     names_ledger: MapLedger,
     /// The last label given to a map of this environment.
     last_label: u64,
+    /// The names of the rows written while a record is read ([`Environment::log_writes`]), none otherwise.
+    written: Option<Vec<Name>>,
 }
 
 /// One map's current label and the holders of its allocations by label: the families an environment issued that
@@ -351,6 +353,7 @@ impl Environment {
             decls_ledger: MapLedger { label: self.decls_ledger.label, holders: Vec::new() },
             names_ledger: MapLedger { label: self.names_ledger.label, holders: Vec::new() },
             last_label: self.last_label,
+            written: None,
         };
         let lease = SnapshotLease {
             names: names_lease,
@@ -640,8 +643,23 @@ impl Environment {
         if crate::synthetic::is_spelling(self, d.name) {
             self.synthetic_installs += 1;
         }
-        self.decls_mut().insert(d.name, d);
+        self.put(d);
         Ok(())
+    }
+    /// Write row `d`, new or in place of the row of its name.
+    pub(crate) fn put(&mut self, d: Arc<Decl>) {
+        if let Some(written) = &mut self.written {
+            written.push(d.name);
+        }
+        self.decls_mut().insert(d.name, d);
+    }
+    /// Note the names of the rows written from now on, until [`Environment::take_writes`].
+    pub(crate) fn log_writes(&mut self) {
+        assert!(self.written.replace(Vec::new()).is_none(), "nested write logs");
+    }
+    /// The names of the rows written since [`Environment::log_writes`], which stops noting them.
+    pub(crate) fn take_writes(&mut self) -> Vec<Name> {
+        self.written.take().expect("a write log")
     }
     /// Release the ingest-only name interning table once no more names will be
     /// interned into this environment (used by one-shot CLI checking before workers start).

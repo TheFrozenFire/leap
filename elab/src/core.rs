@@ -718,7 +718,9 @@ impl Core for Meta {
         let visible = modules.visible(r);
         let (view, order) = (modules.view(&visible), modules.import_order(r, &visible));
         let partial_axioms = crate::build::artifacts::seen_as_axioms(&self.root_kernels.sources.partial_axioms, modules, &visible);
-        self.root_kernels.add_root(r, self.st.names.display(root), imports.iter().map(|&(i, ..)| i).collect(), partial_axioms);
+        self.root_kernels.add_root(r, crate::meta::realize::Root {
+            name: self.st.names.display(root), imports: imports.iter().map(|&(i, ..)| i).collect(), partial_axioms, own_from: self.env.len(),
+        });
         Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
     }
     fn engine(&mut self) -> &mut Meta { self }
@@ -1946,13 +1948,13 @@ impl Core for Meta {
     fn module_holders(&self, n: Name) -> Vec<Name> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
         let Some(i) = self.env.index_of(n) else { return Vec::new() };
-        // Every copy of the name the module loads: modules that realized it independently, neither importing the
-        // other, each installed their own, and import merges them.
-        let copies = std::iter::once(i).chain(self.env.copies(n).into_iter().flatten().map(|&j| j as usize))
-            .filter(|&j| self.loads_const(j));
+        // Every copy of the name, held by a module whose data the module loads: modules that realized it independently,
+        // neither importing the other, each installed their own or adopted an identical one, and import merges them. A
+        // module adopting the copy of a module the module does not load holds it all the same.
+        let copies = std::iter::once(i).chain(self.env.copies(n).into_iter().flatten().map(|&j| j as usize));
         let mut holders: Vec<Name> = Vec::new();
         for j in copies {
-            for m in modules.holders(self.visible_constants.as_ref(), j).filter(|&m| Some(m) != modules.current).map(|m| modules.name(m)) {
+            for m in modules.holders(self.visible_constants.as_ref(), j).filter(|&m| Some(m) != modules.current && self.loads_module_data(m)).map(|m| modules.name(m)) {
                 if !holders.contains(&m) { holders.push(m); }
             }
         }

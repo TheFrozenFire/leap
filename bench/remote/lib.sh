@@ -492,25 +492,30 @@ IDLE_STOP=$R/idle-stop.txt
 
 # stop_idle: stop each pool VM, each VM of $IDLE_STOP and each worker's own VM (worker_vms) that is idle, and record it
 # in $R/stopped/ID; a lease takes a stopped VM only when no running one is free, and vm_up resumes it (a worker wakes
-# its own with vm-wake ID before working on it over ssh). Idle means no lease held for 10 minutes on a pool VM, which a
-# lease resumes within minutes, 30 on the validation's VMs, whose resume would delay the next main head's results, 15 on
-# the CI's (role gate), which a steady stream of landings keeps warm and whose trimmed disks resume in minutes, and on the others, whose workers also work on them over ssh (no slot locked, its last lease or release that long ago) and no work outside the leases on the VM (vm-busy.sh: no ssh
-# session, job, systemd-run unit or build process running, a 5-minute load of at most 1), checked over ssh (at most
-# every 10 minutes per VM, $R/idle-check/ID) with its slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a
-# file with two hard links, /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
+# its own with vm-wake ID before working on it over ssh). Idle means no slot locked, its last lease or release that long
+# ago, and no work outside the leases on the VM (vm-busy.sh: no ssh session, job, systemd-run unit or build process
+# running, a 5-minute load of at most 1). How long: 3 minutes on a gate VM while more than $GATE_WARM gate VMs run (the
+# CI's: a lease resumes its trimmed disk in minutes that add to the CI's time, so the last $GATE_WARM, one CI's shards,
+# keep the 10 minutes), 10 on the pool's other VMs, 30 on the validation's VMs, whose resume would delay the next main
+# head's results, and on the others, whose workers also work on them over ssh; and 30 after a resume (gate_wake's ahead
+# of a CI). It is checked over ssh (at most once per that time and every 10 minutes per VM, $R/idle-check/ID) with the VM's
+# slots' locks held so that no lease takes it meanwhile. Before the stop the check leaves a file with two hard links,
+# /home/agent/.link-probe, for vm_resume to tell whether the restored disk kept hard links.
+GATE_WARM=4
 stop_idle() {
-  local id lock last fd fds status quiet
+  local id g lock last event fd fds status quiet
   mkdir -p "$R/stopped" "$R/idle-check"
   for id in $( { awk '$1 ~ /^bx_/ {print $1}' "$R/pool.tsv"; cat "$IDLE_STOP"; worker_vms; } | awk '!seen[$0]++'); do
     [ ! -e "$R/stopped/$id" ] || continue
-    last=$(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1} END {print t + 0}')
+    read -r last event < <(tail -n 50000 "$R/leases.log" | awk -v id="$id" '$3 == id {t = $1; e = $2} END {print t + 0, e}')
     case $(awk -v id="$id" '$1 == id {print $2; exit}' "$R/pool.tsv") in
+      gate) [ "$(for g in $(pool gate); do [ -e "$R/stopped/$g" ] || echo "$g"; done | wc -l)" -gt "$GATE_WARM" ] && quiet=180 || quiet=600 ;;
       '' | validate) quiet=1800 ;;
-      gate) quiet=900 ;;
       *) quiet=600 ;;
     esac
+    [ "$event" != resume ] || quiet=1800
     [ $(( $(date +%s) - last )) -ge "$quiet" ] || continue
-    [ -z "$(find "$R/idle-check/$id" -mmin -10 2>/dev/null)" ] || continue
+    [ -z "$(find "$R/idle-check/$id" -mmin -$((quiet < 600 ? quiet / 60 : 10)) 2>/dev/null)" ] || continue
     fds=()
     for lock in "$R/lock/$id" "$R/lock/$id".[0-9]*; do
       [ -e "$lock" ] || continue
@@ -711,7 +716,15 @@ lease() {
     writer=$R/priority/writer-$role.$$
     touch "$writer"
   fi
+  local held_until held=
   while :; do
+    # A role held to save spend ($R/held/ROLE: the epoch until which its leases wait; the infra agent writes it).
+    held_until=$(cat "$R/held/$role" 2>/dev/null || echo 0)
+    if [ "$(date +%s)" -lt "$held_until" ]; then
+      [ -n "$held" ] || { say "the pool's $role VMs are held until $(date -u -d "@$held_until" '+%H:%M') UTC to save spend; waiting"; held=1; }
+      sleep 60
+      continue
+    fi
     if [ -z "$mark" ] && [ $((SECONDS - since)) -ge 3600 ]; then
       say "waited an hour for a $role VM; leasing as a priority job"
       mkdir -p "$R/priority"
