@@ -26,7 +26,8 @@ fn parametric(im: &Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::Erro
 /// (`[builtin_init]`, then `[init]`, each in import order) are listed in `init_order`, for [`Rt::run_inits`], with their
 /// images in `init_origins`. The IR of the images `first` marks registers before the others': the runtime's functions are
 /// named, a name's first declaration its function, so that of a running program's own import closure is the program's,
-/// whatever other image of its set declares the same name.
+/// whatever other image of its set declares the same name. A module the program imports at run time that calls such a
+/// name of its own gets the program's: stock interprets each environment's declarations apart.
 pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
     let mut rt = Rt::new(host);
     crate::prims::register(&mut rt);
