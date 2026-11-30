@@ -7,6 +7,9 @@ import FfiDep
 
 #eval Ffi.digits 12345
 
+-- C code calling back into the library's `@[export]` declarations.
+#eval Ffi.twice 4
+
 -- `Ffi.Generated` is the `gen` target's output, which the library `needs`.
 #eval Ffi.generated
 
