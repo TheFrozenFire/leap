@@ -6539,6 +6539,24 @@ fn map_declaration_contains_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u
     }
 }
 
+/// Look up an imported `Lean.Elab.PartialFixpoint.eqnInfoExt` entry for `c` from the module's
+/// imported extension entries (sorted pairs). Returns the `PartialFixpoint.EqnInfo` value.
+pub(super) fn imported_partial_fixpoint_entry<C: Core>(rt: &mut Rt<H<C>>, c: Name) -> Option<State> {
+    let ext_fn = rt.find_str("Lean.Elab.PartialFixpoint.eqnInfoExt")?;
+    let ext = State(rt.call(ext_fn, &[]).ok()? as O);
+    let module = rt.elab().module;
+    let env = environment(rt, module).ok()?;
+    let lname = State(super::syntax::lean_name(&mut rt.host, c));
+    match declaration_entry(rt, ext.0, env.0, lname.0, 0, DeclarationKeys::SortedPairs).ok()? {
+        Lookup::Imported(Some(entry)) => {
+            let value = unsafe { ctor_get(entry.0, 1) };
+            inc(value);
+            Some(State(value))
+        }
+        _ => None,
+    }
+}
+
 lean_rt::prim! {
     /// `TagDeclarationExtension.isTagged (ext : @&) (env) (declName) (asyncMode : @&)`.
     fn tag_declaration_contains[C: Core](rt: H<C>, ext: Ref, env: Obj, name: Obj, async_mode: Ref) -> u8 {

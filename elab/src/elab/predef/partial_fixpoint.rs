@@ -548,6 +548,13 @@ impl<C: Core> Elab<C> {
         if !self.m.info().partial_fixpoint.contains(&c) {
             return None;
         }
+        if let Some(info) = crate::elab::lean_meta::partial_fixpoint_eqn_info(self, c) {
+            let info = std::rc::Rc::new(info);
+            for &nm in &info.decl_names {
+                self.pf_eqn_infos.insert(nm, info.clone());
+            }
+            return Some(info);
+        }
         let k = self.m.find(c)?.clone();
         let v = self.m.st().strip_mdata(k.value()?);
         let saved = self.m.lctx();

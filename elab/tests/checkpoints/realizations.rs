@@ -356,3 +356,13 @@ fn equations_of_exposed_definitions_are_proved_in_the_public_view() {
         ("CompPoly", include_str!("../fixtures/private_instance_eqn_root.lean")),
     ]);
 }
+
+/// Cross-module `.eq_def` and `.fixpoint_induct` realizations for `partial_fixpoint` definitions
+/// with non-prefix fixed parameters and mutual cliques read `PartialFixpoint.eqnInfoExt`.
+#[test]
+fn imported_partial_fixpoint_eq_def_non_prefix_and_mutual() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/pf_eq_def_a.lean")),
+        ("CompPoly", include_str!("../fixtures/pf_eq_def_root.lean")),
+    ]);
+}
