@@ -154,9 +154,11 @@ free=$(source "$remote/lib.sh" && { [ ! -e "$R/stopped/$REMOTE_VM" ] || vm_resum
 (source "$remote/lib.sh" && gate_wake 4) > /dev/null 2>&1 < /dev/null &
 merge
 check
-# Work in progress does not land: a commit of the candidate (not on main) whose subject starts with WIP stops it.
-wip=$(git log --no-merges --format='%h %s' "$checked..HEAD" | grep -E '^[0-9a-f]+ WIP' || true)
-[ -z "$wip" ] || { echo "land: these commits are titled as work in progress and do not land; reword them while they are unpushed, or ask the orchestrator for a pushed one:" >&2; echo "$wip" >&2; exit 1; }
+# Work in progress does not land: a candidate whose own tip (before land's merge) is titled WIP stops it. WIP commits
+# earlier in its history land as they are (history is append-only: no rebase, no squash); finish with a commit on top.
+case $(git log -1 --format=%s "$candidate") in
+  WIP*) echo "land: $(git log -1 --format='%h %s' "$candidate") is titled as work in progress; finish the branch with a commit on top and run land again" >&2; exit 1 ;;
+esac
 # The guard's builds read the published dependency sets, or, for a landing that changes their format, the sets made
 # with the candidate, and the candidate's artifact toolchain set (leap_set).
 staged= deps=$HOME/code/leap-scratch/deps
