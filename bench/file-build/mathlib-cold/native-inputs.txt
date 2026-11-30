@@ -1,0 +1,5 @@
+# WORKSPACE PACKAGE PATH: a file or directory a package's Lake build downloads (a release archive, a prebuilt solver),
+# which mathlib-cold.sh copies from the shared workspace's package into the cold one, since the cold build fetches only
+# tracked sources and runs without network. Stock's build of the shared workspace downloaded them there.
+projects/veil cvc5 cvc5-Linux-x86_64-static
+projects/veil auto .lake/build/zipperposition.exe
