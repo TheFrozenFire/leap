@@ -1372,11 +1372,36 @@ struct View {
     scoped_instances: SharedMap<Name, im::Vector<u32>>,
 }
 
+/// Increasing indices, as runs of consecutive ones: a module's entries are loaded together.
+#[derive(Clone, Default)]
+struct IndexRuns {
+    runs: Vec<(u32, u32)>,
+    len: usize,
+}
+
+impl IndexRuns {
+    fn push(&mut self, i: usize) {
+        let i = u32::try_from(i).expect("an index below 2^32");
+        match self.runs.last_mut() {
+            Some((start, n)) if *start + *n == i => *n += 1,
+            _ => self.runs.push((i, 1)),
+        }
+        self.len += 1;
+    }
+    fn len(&self) -> usize {
+        self.len
+    }
+    fn iter(&self) -> impl Iterator<Item = usize> + '_ {
+        self.runs.iter().flat_map(|&(start, n)| (start..start + n).map(|i| i as usize))
+    }
+}
+
 #[derive(Clone, Default)]
 struct Views {
     added: usize,
     instances: usize,
-    sources: std::collections::BTreeMap<u32, (Vec<usize>, Vec<usize>)>,
+    /// Each source's indices among the entries modules added and among the instances.
+    sources: std::collections::BTreeMap<u32, (IndexRuns, IndexRuns)>,
     source_positions: FxHashMap<u32, u32>,
     red: RedIndex,
     layers: Vec<Option<Box<View>>>,
@@ -1722,9 +1747,9 @@ impl Info {
     }
     fn apply_view_source(&mut self, names: &Names, modules: &crate::modules::Modules,
         visible: &crate::modules::ModuleSet, m: u32,
-        added: &[usize], instances: &[usize], shared_red: bool) {
+        added: &IndexRuns, instances: &IndexRuns, shared_red: bool) {
         let private = m == ALWAYS || modules.sees_entry(visible, m, || true);
-        for &i in added {
+        for i in added.iter() {
             let a = &self.added[i].1;
             // File builds retain many import views and share their source index. Declaration replays retain
             // flat persistent maps at each prefix, so an isolated realization extends one without flattening
@@ -1734,7 +1759,7 @@ impl Info {
                 self.apply(a.clone());
             }
         }
-        for &i in instances {
+        for i in instances.iter() {
             let e = &self.instances[i];
             if !private && names.is_private(e.name) { continue; }
             self.register_instance_in_view(i as u32);

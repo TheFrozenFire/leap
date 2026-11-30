@@ -571,6 +571,9 @@ pub struct Exts {
     realizations: realize::Scopes,
     /// The import roots running programs' `importModules` made (`import_modules`), which number the next one's name.
     import_roots: usize,
+    /// The evaluations that installed declarations of an environment of their own (`load_reachable`), which number the
+    /// next one's scope.
+    eval_scopes: usize,
     version_scopes: Vec<usize>,
     /// The record-log revisions each version's states hold the module's records through (`sync_version`).
     version_records: Vec<Marks>,
@@ -5040,7 +5043,8 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
         | "Lean.auxRecExt" | "Lean.noConfusionExt" | "_private.Lean.AuxRecursor.0.Lean.sparseCasesOnExt"
         | "_private.Lean.Meta.Constructions.SparseCasesOn.0.Lean.Meta.sparseCasesOnInfoExt"
         | "_private.Lean.Compiler.MetaAttr.0.Lean.metaExt" | "Lean.noncomputableExt" | "Lean.Meta.matcherLikeExt"
-        | "Lean.classExtension" | "Lean.Elab.Structural.eqnInfoExt" | "Lean.Elab.WF.eqnInfoExt");
+        | "Lean.classExtension" | "Lean.Elab.Structural.eqnInfoExt" | "Lean.Elab.WF.eqnInfoExt"
+        | "Lean.Elab.PartialFixpoint.eqnInfoExt");
     let key = (rt.host.exts.dependency_layer, i);
     let scoped = scoped_descr(rt, i)?;
     let image_table = image_entry_table(rt, i, &name)?;
@@ -6642,10 +6646,12 @@ fn run_main_in<C: Core>(rt: &mut Rt<H<C>>, env: Ref<'_>, main: Ref<'_>, args: Re
 }
 
 /// Load the IR of `n` and of what its code reaches from `env` (borrowed), as Lean's interpreter loads them for the
-/// value `evalConst` returns, which runs after: a declaration `env` compiled that the module's environment lacks
-/// (`#eval`'s `_eval` and its closed terms, under names each evaluation reuses) installed afresh, one the runtime
-/// lacks loaded, each's callees in turn.
-fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<()> {
+/// value `evalConst` returns, which runs after: one the runtime lacks loaded, each's callees in turn. The declarations
+/// `env` compiled that the module's environment lacks (a lakefile's, which Lake loads into an environment of its own,
+/// or `#eval`'s `_eval` and its closed terms) are installed under names of a scope of this evaluation's
+/// (`Leap.scopeIRDecls`): the runtime's functions are named, and another environment's declarations of the same names
+/// stay its own. The name (persistent) `n` runs under.
+fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<O> {
     let module = rt.elab().module;
     let module_env_root = environment(rt, module)?;
     let module_env = module_env_root.0;
@@ -6660,6 +6666,7 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<()> {
         }))
     };
     let mut seen: rustc_hash::FxHashSet<u32> = Default::default();
+    let mut own = Vec::new();
     let mut todo = vec![n];
     while let Some(m) = todo.pop() {
         // The runtime's function table keeps the name.
@@ -6670,8 +6677,7 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<()> {
         }
         let loaded = match find(rt, env, m)? {
             Some(d) if env != module_env && build_ir_decl(rt, m).is_none() && find(rt, module_env, m)?.map(dec).is_none() => {
-                mark_persistent(d);
-                rt.replace_decl(d);
+                own.push(d);
                 true
             }
             Some(d) => {
@@ -6688,7 +6694,22 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<()> {
             todo.extend((0..unsafe { array_size(uses) }).map(|i| unsafe { array_get(uses, i) }));
         }
     }
-    Ok(())
+    if own.is_empty() {
+        return Ok(n);
+    }
+    let k = rt.host.exts.eval_scopes;
+    rt.host.exts.eval_scopes += 1;
+    let scope = super::fun(rt, "Leap.scopeIRDecls");
+    let decls = lean_rt::prims::array::mk_array(&own);
+    inc(n);
+    let out = rt.call(scope, &[bx(k) as u64, decls as u64, n as u64])? as O;
+    mark_persistent(out);
+    let (decls, scoped) = unsafe { (ctor_get(out, 0), ctor_get(out, 1)) };
+    for i in 0..unsafe { array_size(decls) } {
+        rt.add_decl(unsafe { array_get(decls, i) });
+    }
+    rt.refuse_signature_errors();
+    Ok(scoped)
 }
 fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
     let get_sorry_dep = super::fun(rt, "Lean.IR.getSorryDep");
@@ -6699,8 +6720,8 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
         let msg = format!("cannot evaluate code because '{culprit}' uses 'sorry' and/or contains errors");
         return Ok(mk(0, &[mk_string(&msg)], 0) as u64);
     }
-    load_reachable(rt, env, n)?;
-    let f = rt.fun_id(n);
+    let scoped = load_reachable(rt, env, n)?;
+    let f = rt.fun_id(scoped);
     if rt.fns[f as usize].head.is_none() {
         let msg = mk_string(&format!("unknown declaration '{}' (no IR)", lean_rt::name::name_string(n)));
         return Ok(mk(0, &[msg], 0) as u64);

@@ -73,7 +73,7 @@ leap_set() {
 }
 
 main() {
-  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate head short running out runs boards n=0 ff_said= err mismatch why inputs_said=
+  local repo=$HOME/code/leap v=$HOME/code/leap-scratch/validate VALIDATE_EVERY=10800 last due head short running out runs boards n=0 ff_said= err mismatch why inputs_said=
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
@@ -117,13 +117,18 @@ main() {
       systemctl --user stop "validate-lane-$short"
     done
     short=${head:0:9}
-    # The head is taken by a run with its board, or by three runs.
+    # The head is taken by a run with its board, or by three runs. A run starts at most every VALIDATE_EVERY seconds
+    # (from the last one's start, its revision file): the CI gates each landing and the nightly builds everything, so
+    # validation measures batches of landings (speed, memory and the suites the CI samples), and its VMs stop between.
     runs=$(grep -lxF "$head" "$v"/*/revision 2>/dev/null | wc -l)
+    last=$(ls -d "$v"/[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]-*/revision 2>/dev/null | xargs -r stat -c %Y | sort -n | tail -1)
+    due=1
+    [ $(( $(date +%s) - ${last:-0} )) -ge "$VALIDATE_EVERY" ] || due=
     boards=$(for r in $(grep -lxF "$head" "$v"/*/revision 2>/dev/null); do [ -e "$(dirname "$r")/passes.txt" ] && echo x; done | wc -l)
     # Keep the generation alive until the lane pins it. Checks must precede creation of a run.
     # The validation VMs serve the other lanes' shared jobs between validations, and a waiting validation's leases go
     # ahead of theirs; a bisection (validate-bisect-SHORT) runs beside the next validation, its probes on the worker VMs.
-    if [ "$boards" = 0 ] && [ "$runs" -lt 3 ] && [ "$running" -lt 1 ] && shared_pin; then
+    if [ -n "$due" ] && [ "$boards" = 0 ] && [ "$runs" -lt 3 ] && [ "$running" -lt 1 ] && shared_pin; then
       if ! mismatch=$(shared_validation_check "$head" 2>&1); then
         why="waits for a matching shared generation"
         if shared_regenerating; then why="$why while a regeneration runs"; fi
