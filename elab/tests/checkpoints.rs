@@ -2705,3 +2705,10 @@ fn linters_read_stock_info_trees() {
     assert_eq!(positions.len(), 1, "{messages}");
     assert!(positions[0].ends_with("cmdPos is the command's first token: true"), "{messages}");
 }
+
+/// `simp`'s discharger decides a hypothesis's parts, not the hypothesis with its metavariables, as stock's does: the
+/// simp arguments that close what is left are used.
+#[test]
+fn simp_discharges_hypotheses_before_instantiating_them() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_discharge_decide.lean"))]);
+}
