@@ -182,7 +182,7 @@ verified_impl! {
         }
 
         // A private fork of this owner's frozen arena, which the owner counts until `retire` takes its lease back.
-        pub fn fork_leased(&mut self) -> (result: (Self, ArenaLease))
+        pub(crate) fn fork_leased(&mut self) -> (result: (Self, ArenaLease))
         [ requires self.wf(), self.frozen(), !self.is_private(), self.lease_count() < usize::MAX,
           ensures final(self).wf(), final(self)@ == old(self)@, !final(self).is_private(),
               final(self).lease_count() == old(self).lease_count() + 1,
@@ -194,7 +194,7 @@ verified_impl! {
         }
 
         // Retire a fork of this owner whose family is gone.
-        pub fn retire(&mut self, lease: ArenaLease) -> (result: ())
+        pub(crate) fn retire(&mut self, lease: ArenaLease) -> (result: ())
         [ requires self.lease_count() > 0,
           ensures final(self)@ == old(self)@, final(self).wf() == old(self).wf(),
               final(self).is_private() == old(self).is_private(),

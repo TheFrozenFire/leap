@@ -122,7 +122,7 @@ verified_impl! {
             Self {base:self.base.clone(),tail:FxHashMap::default(),private:true,leases:0}
         }
         // A private fork of this owner's frozen interner, counted until `retire` takes its lease back.
-        pub fn fork_leased(&mut self) -> (result:(Self,InternerLease))
+        pub(crate) fn fork_leased(&mut self) -> (result:(Self,InternerLease))
         [requires self.frozen(),!self.is_private(),self.lease_count()<usize::MAX,
          ensures final(self).frozen(),!final(self).is_private(),final(self).lease_count()==old(self).lease_count()+1,
              result.0.frozen(),result.0.is_private(),]
@@ -132,7 +132,7 @@ verified_impl! {
             (Self {base:self.base.clone(),tail:FxHashMap::default(),private:true,leases:0},InternerLease {held:()})
         }
         // Retire a fork of this owner whose family is gone.
-        pub fn retire(&mut self,lease:InternerLease) -> (_done:())
+        pub(crate) fn retire(&mut self,lease:InternerLease) -> (_done:())
         [requires self.lease_count()>0,
          ensures final(self).is_private()==old(self).is_private(),final(self).lease_count()==old(self).lease_count()-1,]
         {
