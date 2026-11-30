@@ -32,9 +32,9 @@ pub fn check_declaration(
         d.partial,
     );
     en.limit_recursion(limits.max_rec_depth());
-    let scope = limits.enter();
+    en.budget = crate::limits::Budget::from(limits);
     let r = check_typed(&mut en, d, value, theorem);
-    let r = scope.exit(r);
+    let r = en.budget.finish(r);
     let (mut t, store) = en.into_parts();
     let r = match r {
         Ok(()) => Ok(()),
@@ -445,12 +445,7 @@ impl<'a> Checker<'a> {
         en.types_agree(a, b)
     }
     pub fn named_const(&mut self, n: &str, us: &[Level]) -> Result<Expr> {
-        let n = *self
-            .en
-            .env
-            .name_map
-            .get(n)
-            .ok_or_else(|| format!("missing literal support: {n}"))?;
+        let n = crate::synthetic::require(self.en.env, n)?;
         self.en.env.get(n)?;
         Ok(self.en.t.constant(n, us))
     }

@@ -319,11 +319,11 @@ impl<'a> Zygote<'a> {
         loop {
             let mut ready = Vec::new();
             for k in self.layout.deps..self.layout.names.len() {
-                if !self.lane.selected[k] || self.uncached[k] || self.lane.is_published(&self.stripe, k) || self.lane.is_claimed(&self.stripe, k) {
+                if !self.lane.selected[k] || self.uncached[k] || self.lane.is_published(k) || self.lane.is_claimed(k) {
                     continue;
                 }
                 let imports = self.lane.imports[k].clone();
-                if imports.iter().all(|&j| self.lane.is_published(&self.stripe, j)) { ready.push(k); }
+                if imports.iter().all(|&j| self.lane.is_published(j)) { ready.push(k); }
             }
             if ready.is_empty() { return changed; }
             changed = true;
@@ -361,14 +361,14 @@ impl<'a> Zygote<'a> {
         // A module to build needs its imports, and so does each import it needs: with the user's cache, a module is one
         // to build once the cache lacks it (`publish_cached`), and one not keyed yet waits.
         for d in (self.layout.deps..n).rev() {
-            let to_build = !self.lane.is_published(&self.stripe, d) && (self.cache.is_none() || self.uncached[d]);
+            let to_build = !self.lane.is_published(d) && (self.cache.is_none() || self.uncached[d]);
             if self.lane.selected[d] && (needed[d] || to_build) {
                 for &j in &self.lane.imports[d] { needed[j] = true; }
             }
         }
         let mut installed = false;
         for k in self.layout.deps..n {
-            if !needed[k] || self.settled[k] || !self.lane.is_published(&self.stripe, k) { continue; }
+            if !needed[k] || self.settled[k] || !self.lane.is_published(k) { continue; }
             // An import still to be built decides whether this module's checkpoint is this build's once it is.
             if self.lane.imports[k].iter().any(|&j| !self.settled[j]) { continue; }
             let row = self.stripe.load(k, false).expect("a published module's checkpoint");
@@ -489,13 +489,13 @@ impl<'a> Zygote<'a> {
 
     /// Whether every module of the build is published.
     pub(super) fn done(&mut self) -> bool {
-        (self.layout.deps..self.layout.names.len()).all(|k| !self.lane.selected[k] || self.lane.is_published(&self.stripe, k))
+        (self.layout.deps..self.layout.names.len()).all(|k| !self.lane.selected[k] || self.lane.is_published(k))
     }
 
     /// The checkpoint directory's watch, readable when a lane claims or publishes a module; [`Zygote::drain`] discards its events.
     pub(super) fn watch(&self) -> std::os::fd::RawFd { std::os::fd::AsRawFd::as_raw_fd(&self.lane.watch.0) }
 
-    pub(super) fn drain(&self) { self.lane.watch.drain() }
+    pub(super) fn drain(&mut self) { self.lane.drain(&self.stripe) }
 }
 
 /// Withdraw the checkpoints of the store that are not this build's, before any lane starts, so that the lanes build those
@@ -632,6 +632,8 @@ pub(super) struct Lane {
     watch: Watch,
     /// The lanes known gone: those only ever become gone.
     gone: Vec<bool>,
+    /// Whether a lane went since the claims were last read again.
+    released: bool,
     /// Whether the lane is held back for memory, which it reported.
     held: bool,
     /// Since when it is held back with at most one other lane building.
@@ -653,10 +655,25 @@ impl Watch {
         Watch(fd)
     }
 
-    /// Discard the events so far: the scan that follows sees their effects.
-    fn drain(&self) {
+    /// Take the events so far, passing `seen` the name of each entry created or moved into the directory; false when
+    /// the kernel dropped some (its queue overflowed), so that only a scan of the directory sees them all.
+    fn drain(&self, mut seen: impl FnMut(&[u8])) -> bool {
         let mut buf = [0u8; 4096];
-        while unsafe { libc::read(std::os::fd::AsRawFd::as_raw_fd(&self.0), buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+        let mut complete = true;
+        loop {
+            let n = unsafe { libc::read(std::os::fd::AsRawFd::as_raw_fd(&self.0), buf.as_mut_ptr().cast(), buf.len()) };
+            if n <= 0 { return complete; }
+            let mut at = 0;
+            while at < n as usize {
+                // `struct inotify_event`: wd, mask, cookie, len, then `len` bytes of NUL-padded name.
+                let mask = u32::from_ne_bytes(buf[at + 4..at + 8].try_into().unwrap());
+                let len = u32::from_ne_bytes(buf[at + 12..at + 16].try_into().unwrap()) as usize;
+                let name = &buf[at + 16..at + 16 + len];
+                if mask & libc::IN_Q_OVERFLOW != 0 { complete = false; }
+                seen(&name[..name.iter().position(|&b| b == 0).unwrap_or(len)]);
+                at += 16 + len;
+            }
+        }
     }
 
     /// Block until an event arrives after the last drain, or `timeout` passes.
@@ -686,10 +703,11 @@ impl Lane {
         }
         let mut lane = Lane { selected: selected.to_vec(), priority, owned: vec![false; n], local: held.to_vec(),
             queue: Default::default(), deps: layout.deps, imports, published: vec![false; n], claimed: vec![false; n],
-            watch: Watch::new(&stripe.dir), gone: vec![false; stripe.count], held: false, starved: None };
+            watch: Watch::new(&stripe.dir), gone: vec![false; stripe.count], released: false, held: false, starved: None };
+        lane.scan(stripe);
         // A restarted lane takes back the modules it claimed and has not published.
         for k in layout.deps..n {
-            if selected[k] && !stripe.published(k) && stripe.claimed_by(k) == Some(stripe.index) { lane.enqueue(k); }
+            if selected[k] && !lane.published[k] && lane.claimed[k] && stripe.claimed_by(k) == Some(stripe.index) { lane.enqueue(k); }
         }
         lane
     }
@@ -718,7 +736,7 @@ impl Lane {
         loop {
             if let Some(k) = self.queue.pop_front() { return Some(k); }
             if super::recovery::in_lane() { return None; }
-            self.watch.drain();
+            self.drain(stripe);
             match self.best(stripe, |_| true) {
                 (Some(k), _) => match self.admission(stripe) {
                     Admission::Start => if stripe.claim(k) { self.enqueue(k) } else { self.claimed[k] = true },
@@ -740,19 +758,20 @@ impl Lane {
     /// The ready module of highest priority: selected, neither held, published nor claimed, with its imports published and
     /// `settled`; and whether any selected module this lane does not hold is unpublished.
     fn best(&mut self, stripe: &Stripe, settled: impl Fn(usize) -> bool) -> (Option<usize>, bool) {
-        // A lane gone releases its claims: what this lane knew claimed may be free again.
-        if (0..stripe.count).any(|i| !self.gone[i] && stripe.gone(i)) {
-            for i in 0..stripe.count { self.gone[i] = stripe.gone(i); }
+        // A lane gone releases its claims, then marks itself gone: what this lane knew claimed may be free again.
+        if self.released {
+            self.released = false;
             self.claimed.fill(false);
+            self.scan(stripe);
         }
         let mut best: Option<usize> = None;
         let mut unfinished = false;
         for k in self.deps..self.selected.len() {
-            if !self.selected[k] || self.local[k] || self.is_published(stripe, k) { continue; }
+            if !self.selected[k] || self.local[k] || self.is_published(k) { continue; }
             unfinished = true;
-            if self.is_claimed(stripe, k) || !(0..self.imports[k].len()).all(|i| {
+            if self.is_claimed(k) || !(0..self.imports[k].len()).all(|i| {
                 let j = self.imports[k][i];
-                self.is_published(stripe, j) && settled(j)
+                self.is_published(j) && settled(j)
             }) { continue; }
             if best.is_none_or(|b| self.priority[k] > self.priority[b]) { best = Some(k); }
         }
@@ -764,7 +783,7 @@ impl Lane {
     fn admission(&mut self, stripe: &Stripe) -> Admission {
         let available = available_memory();
         let mut building: std::collections::BTreeSet<usize> = (self.deps..self.selected.len())
-            .filter(|&j| self.selected[j] && !self.is_published(stripe, j))
+            .filter(|&j| self.selected[j] && !self.is_published(j) && self.is_claimed(j))
             .filter_map(|j| stripe.claimed_by(j)).collect();
         building.retain(|&i| i != stripe.index && !self.gone[i]);
         if admits(stripe.index, available, &self.gone, &building) {
@@ -791,15 +810,39 @@ impl Lane {
         self.claimed[k] = false;
     }
 
-    fn is_published(&mut self, stripe: &Stripe, k: usize) -> bool {
-        self.published[k] = self.published[k] || stripe.published(k);
-        self.published[k]
+    /// Learn the checkpoints, claims and gone lanes made since the last drain, from the watch's events: a scan of every
+    /// module's checkpoint would stat each unpublished module, as many times as modules are published.
+    fn drain(&mut self, stripe: &Stripe) {
+        let mut names = Vec::new();
+        if !self.watch.drain(|name| names.push(name.to_vec())) { return self.scan(stripe); }
+        for name in names { self.note(&name); }
     }
 
-    fn is_claimed(&mut self, stripe: &Stripe, k: usize) -> bool {
-        self.claimed[k] = self.claimed[k] || stripe.claimed_by(k).is_some();
-        self.claimed[k]
+    /// Learn every checkpoint, claim and gone lane in the checkpoint directory.
+    fn scan(&mut self, stripe: &Stripe) {
+        use std::os::unix::ffi::OsStrExt;
+        for e in fs::read_dir(&stripe.dir).expect("the checkpoint directory").flatten() {
+            self.note(e.file_name().as_bytes());
+        }
     }
+
+    /// Learn from the checkpoint directory's entry `name`: a module's checkpoint (`K`), its claim (`claim-K`) or a lane
+    /// gone (`gone-I`). Each only ever appears; a withdrawn checkpoint is the zygote's own (`withdraw`).
+    fn note(&mut self, name: &[u8]) {
+        let number = |s: &[u8]| std::str::from_utf8(s).ok()?.parse::<usize>().ok();
+        if let Some(k) = number(name) && k < self.published.len() {
+            self.published[k] = true;
+        } else if let Some(k) = name.strip_prefix(b"claim-").and_then(number) && k < self.claimed.len() {
+            self.claimed[k] = true;
+        } else if let Some(i) = name.strip_prefix(b"gone-").and_then(number) && i < self.gone.len() && !self.gone[i] {
+            self.gone[i] = true;
+            self.released = true;
+        }
+    }
+
+    fn is_published(&self, k: usize) -> bool { self.published[k] }
+
+    fn is_claimed(&self, k: usize) -> bool { self.claimed[k] }
 }
 
 #[cfg(test)]
