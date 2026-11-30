@@ -242,7 +242,7 @@ mod tests {
 
     fn plan(dir: &Path) -> Plan {
         let file = std::fs::canonicalize(dir.join("A.lean")).unwrap();
-        let json = serde_json::json!({"root": "r", "targets": [], "env": [], "modules": [{"name": "A", "file": file, "package": "r",
+        let json = serde_json::json!({"root": "r", "targets": [], "env": [], "natives": [], "modules": [{"name": "A", "file": file, "package": "r",
             "module": false, "imports": [], "settings": [], "precompile": false}]});
         serde_json::from_str(&json.to_string()).unwrap()
     }
@@ -319,7 +319,7 @@ mod tests {
         std::fs::write(d.join("lakefile.lean"), "package r\n").unwrap();
         let file = d.join("plan.json");
         let p = plan(d);
-        std::fs::write(&file, serde_json::json!({"root": "r", "targets": [], "env": [], "modules": [{"name": "A",
+        std::fs::write(&file, serde_json::json!({"root": "r", "targets": [], "env": [], "natives": [], "modules": [{"name": "A",
             "file": p.modules[0].file, "package": "r", "module": false, "imports": [], "settings": [], "precompile": false}]}).to_string()).unwrap();
         let mut o = Observed::default();
         o.read.insert(d.join("lakefile.lean"));

@@ -185,6 +185,7 @@ impl Workspace {
     /// build of `modules` in `.lake/leap/build`, over that set, or over the base set while a dependency fails. The last
     /// build makes the workspace's set of what it and the earlier builds built ([`Workspace::with_earlier`]).
     fn build(&self, plan: &Plan, modules: &[String]) -> Vec<PathBuf> {
+        self.natives(plan);
         let dependencies: Vec<&crate::build::plan::Module> = plan.modules.iter().filter(|m| m.package != plan.root).collect();
         let first = self.state.join("dependencies");
         let mut builds = Vec::new();
@@ -225,6 +226,45 @@ impl Workspace {
             build.arg("build").arg("--plan").arg(self.state.join("plan.json")).arg(base).arg(out).args(targets);
             quiet_build(build.current_dir(&self.dir).stdin(Stdio::null()), out, &out.with_extension("log"));
         }
+    }
+
+    /// The native inputs of the plan's libraries that take more than their modules ([`Plan::natives`]), built by Lake's
+    /// build of the workspace (`LakeOptions`' `natives`, the [`resolver`] run in the workspace with Lake's release
+    /// caches off and leap as the `lean` the targets' programs find: [`lean_main`]): each library's extra dependency
+    /// targets, and its link objects and libraries linked into one shared library ([`link_natives`]), which
+    /// `.lake/leap/natives.json` names for each of the library's modules, for the build to load before their native
+    /// code (`precompiled::set_natives`).
+    fn natives(&self, plan: &Plan) {
+        let path = self.state.join("natives.json");
+        let _ = std::fs::remove_file(&path);
+        if plan.natives.is_empty() { return; }
+        let list = self.state.join("natives.txt");
+        let lines: String = plan.natives.iter().map(|n| format!("{} {}\n", n.package, n.library)).collect();
+        std::fs::write(&list, lines).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
+        let leap = std::env::current_exe().expect("this executable");
+        let bin = self.state.join("bin");
+        std::fs::create_dir_all(&bin).unwrap_or_else(|e| fail(&format!("{}: {e}", bin.display())));
+        let lean = bin.join("lean");
+        let _ = std::fs::remove_file(&lean);
+        std::os::unix::fs::symlink(&leap, &lean).unwrap_or_else(|e| fail(&format!("{}: {e}", lean.display())));
+        let search = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
+        let built = self.state.join("natives-built.json");
+        let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), self.prefix.display().to_string()];
+        let (code, _, output) = run_main(&resolver(&self.base, &[]), "LakeOptions", &args, &leap, &self.dir,
+            &[("LAKE_NO_CACHE", "1".into()), ("PATH", search)]);
+        std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output");
+        if code != 0 { std::process::exit(1); }
+        #[derive(serde::Deserialize)]
+        struct Built { package: String, library: String, objects: Vec<PathBuf>, libraries: Vec<PathBuf> }
+        let built: Vec<Built> = serde_json::from_str(&std::fs::read_to_string(&built).unwrap_or_else(|e| fail(&format!("{}: {e}", built.display()))))
+            .unwrap_or_else(|e| fail(&format!("{}: {e}", built.display())));
+        let rows: Vec<serde_json::Value> = plan.natives.iter().map(|n| {
+            let b = built.iter().find(|b| b.package == n.package && b.library == n.library)
+                .unwrap_or_else(|| fail(&format!("the resolver built no natives of {} {}", n.package, n.library)));
+            let file = (!b.objects.is_empty() || !b.libraries.is_empty()).then(|| link_natives(&b.objects, &b.libraries));
+            serde_json::json!({"modules": n.modules, "file": file})
+        }).collect();
+        std::fs::write(&path, serde_json::Value::Array(rows).to_string()).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
     }
 
     /// `built`, the modules the build in `out` made, then those of the workspace's earlier set that it did not make and
@@ -536,7 +576,7 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
         .unwrap_or_else(|(_, e)| fail(&format!("{module}'s header: {e}")));
     let imports: Vec<serde_json::Value> = imports.iter().map(|i| serde_json::json!({"module": i.module, "importAll": i.import_all,
         "isExported": i.is_exported, "isMeta": i.is_meta})).collect();
-    let plan = serde_json::json!({"targets": [], "env": [], "modules": [{"name": module, "file": file, "package": null, "module": is_module,
+    let plan = serde_json::json!({"targets": [], "env": [], "natives": [], "modules": [{"name": module, "file": file, "package": null, "module": is_module,
         "imports": imports, "settings": [], "precompile": false}]});
     std::fs::write(work.join("plan.json"), plan.to_string()).expect("write the program's plan");
     let out = work.join("build");
@@ -590,7 +630,7 @@ pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Pat
     std::fs::write(&file, format!("import {module}\n")).expect("write the run's module");
     // Lean's header of `import MODULE` (`HeaderSyntax.imports`): Init, Init for `meta`, then MODULE.
     let import = |m: &str, meta: bool| serde_json::json!({"module": m, "importAll": false, "isExported": true, "isMeta": meta});
-    let plan = serde_json::json!({"targets": [], "env": [], "modules": [{"name": "Leap.RunMain", "file": file, "package": null, "module": false,
+    let plan = serde_json::json!({"targets": [], "env": [], "natives": [], "modules": [{"name": "Leap.RunMain", "file": file, "package": null, "module": false,
         "imports": [import("Init", false), import("Init", true), import(module, false)], "settings": [], "precompile": false}]});
     std::fs::write(dir.join("plan.json"), plan.to_string()).expect("write the run's plan");
     let out = dir.join("build");
@@ -608,6 +648,62 @@ pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Pat
         .map(|o| serde_json::from_slice(&o).expect("the program's observations"));
     std::fs::remove_dir_all(&dir).expect("remove the run's directory");
     (code, observed, output)
+}
+
+/// The shared library of a library's link inputs, `objects` (its `moreLinkObjs` and its package's `extern_lib`s) and
+/// `libraries` (its `moreLinkLibs`), linked by the system's C compiler as Lake links a library's shared library: kept
+/// in the user cache by their contents.
+fn link_natives(objects: &[PathBuf], libraries: &[PathBuf]) -> PathBuf {
+    let mut key = blake3::Hasher::new();
+    for file in objects.iter().chain(libraries) {
+        key.update(&std::fs::read(file).unwrap_or_else(|e| fail(&format!("{}: {e}", file.display()))));
+        key.update(&[0]);
+    }
+    let lib = crate::elab::lean_meta::cache_dir().join("native/libraries").join(format!("{}.so", &key.finalize().to_hex()[..32]));
+    if lib.is_file() { return lib; }
+    std::fs::create_dir_all(lib.parent().expect("the libraries' directory")).unwrap_or_else(|e| fail(&format!("{}: {e}", lib.display())));
+    // Linked beside its place and renamed into it, so that a library exists only complete.
+    let tmp = lib.with_extension(format!("so.tmp{}", std::process::id()));
+    let status = Command::new("cc").arg("-shared").arg("-o").arg(&tmp).args(objects).args(libraries)
+        .args(cxx_runtime(objects)).status().unwrap_or_else(|e| fail(&format!("cc: {e}")));
+    if !status.success() { fail(&format!("linking the natives of {}: cc {status}", objects.iter().chain(libraries).map(|f| f.display().to_string()).collect::<Vec<_>>().join(" "))); }
+    std::fs::rename(&tmp, &lib).unwrap_or_else(|e| fail(&format!("{}: {e}", lib.display())));
+    lib
+}
+
+/// The C++ runtime that the C++ among `objects` needs, as the link's arguments, from their undefined symbols: libc++'s
+/// (`-lc++ -lc++abi`, which cvc5's `ffi.o` built with `-stdlib=libc++` takes) for names in its `std::__1`, libstdc++'s
+/// for other C++ runtime names, none for C. Stock's shared library has its libc++ from Lean's own; ours links the
+/// system's, which comes in as the library's dependency.
+fn cxx_runtime(objects: &[PathBuf]) -> Vec<&'static str> {
+    let out = Command::new("nm").args(["-u", "--format=just-symbols"]).args(objects).stderr(Stdio::null()).output()
+        .unwrap_or_else(|e| fail(&format!("nm: {e}")));
+    let symbols = String::from_utf8_lossy(&out.stdout);
+    if symbols.lines().any(|s| s.contains("St3__1")) {
+        vec!["-lc++", "-lc++abi"]
+    } else if symbols.lines().any(|s| s.starts_with("_ZNSt") || s.starts_with("_ZNKSt") || s.starts_with("__cxa_") || s.starts_with("__gxx_personality")) {
+        vec!["-lstdc++"]
+    } else {
+        Vec::new()
+    }
+}
+
+/// `lean --run FILE [ARG…]`, for the programs a workspace's Lake targets start (lean-cvc5's `cvc5Enums` runs one): the
+/// module of FILE built by leap over the toolchain's base set and its `main` run with ARG…, its output and its exit
+/// status as stock's `lean --run` gives them. leap is the `lean` those programs find (`Workspace::natives`); it runs
+/// nothing else as `lean`.
+pub fn lean_main(args: &[String]) -> i32 {
+    let [run, file, rest @ ..] = args else { fail("leap runs `lean --run FILE [ARG…]` alone") };
+    if run != "--run" { fail("leap runs `lean --run FILE [ARG…]` alone"); }
+    let source = std::fs::read_to_string(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+    let module = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_else(|| fail(&format!("{file}: not a Lean file"))).to_string();
+    let base = toolchain_set();
+    use_toolchain(&base);
+    let set = program_set(&base, "lean-run", &module, &source, &[]);
+    let leap = std::env::current_exe().expect("this executable");
+    let (code, _, output) = run_main(&set, &module, rest, &leap, &std::env::current_dir().expect("the current directory"), &[]);
+    std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the program's output");
+    code
 }
 
 /// The program's exit status and its output (`--run-main`'s OUT/ROOT.run-exit and OUT/ROOT.run).

@@ -19,6 +19,34 @@ thread_local! {
     static PRECOMPILED: RefCell<FxHashSet<String>> = RefCell::new(FxHashSet::default());
     /// The precompiled modules whose library this process has loaded.
     static LOADED: RefCell<FxHashSet<String>> = RefCell::new(FxHashSet::default());
+    /// The shared library of each precompiled module's library's link inputs (`set_natives`), and those loaded.
+    static NATIVES: RefCell<rustc_hash::FxHashMap<String, std::path::PathBuf>> = RefCell::new(Default::default());
+    static NATIVES_LOADED: RefCell<FxHashSet<std::path::PathBuf>> = RefCell::new(FxHashSet::default());
+}
+
+/// The shared library of the link inputs of each module's library (`moreLinkObjs`, `moreLinkLibs`, `extern_lib`s), which
+/// its native code links as Lake links them into the library's shared library: loaded, its symbols global, before the
+/// module's code.
+pub fn set_natives(files: impl IntoIterator<Item = (String, std::path::PathBuf)>) {
+    NATIVES.with(|n| *n.borrow_mut() = files.into_iter().collect());
+}
+
+/// Load the shared library of `module`'s library's link inputs, once per process, its symbols global so that the
+/// module's code resolves its library's.
+fn load_natives(module: &str) {
+    let Some(file) = NATIVES.with(|n| n.borrow().get(module).cloned()) else { return };
+    if !NATIVES_LOADED.with(|l| l.borrow_mut().insert(file.clone())) { return; }
+    let path = std::ffi::CString::new(file.as_os_str().as_encoded_bytes()).expect("a library path");
+    // SAFETY: dlopen of a library the build linked; its initializers are the link inputs' own.
+    let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
+    if handle.is_null() {
+        // SAFETY: dlerror's message is valid until the next dl call on this thread.
+        let error = unsafe { std::ffi::CStr::from_ptr(libc::dlerror()) }.to_string_lossy().into_owned();
+        panic!("loading the link inputs of {module}'s library ({}): {error}", file.display());
+    }
+    if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
+        eprintln!("[native] {module}'s library's link inputs: {} loaded", file.display());
+    }
 }
 
 /// The build's modules that Lake precompiles.
@@ -67,6 +95,7 @@ pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref
                 (crate::instr::raw() - own) as f64 / 1e9, tools as f64 / 1e9);
         }
     }
+    load_natives(module);
     let loaded = rt.load_native(&lib, &mut |n| (n.to_string() == module).then_some(ModuleSource::Declarations))
         .unwrap_or_else(|e| panic!("native code for {module}: {e}"));
     if std::env::var_os("LEAP_NATIVE_REPORT").is_some() {
