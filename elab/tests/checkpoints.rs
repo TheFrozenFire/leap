@@ -1551,6 +1551,19 @@ fn split_discharges_by_let_hypothesis() {
     check_project(&[("CompPoly", include_str!("fixtures/split_let_hypothesis.lean"))]);
 }
 
+/// A nested occurrence whose container's parameter is a lambda has its auxiliary's minor premises, named and kinded as
+/// the container's constructors, and the next auxiliary keeps its own: `Star.refl`'s binder stays explicit.
+#[test]
+fn nested_lambda_parameter_minors() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_lambda_parameter_minors.lean"))]);
+}
+
+/// An `induction` alternative after a tactic `have` keeps the implicit lambdas of its goal's binders.
+#[test]
+fn have_then_induction_implicit_lambda() {
+    check_project(&[("CompPoly", include_str!("fixtures/have_then_induction_implicit_lambda.lean"))]);
+}
+
 /// Lean code reads an imported module's constants off its `ModuleData` (`constNames`), the module one of the
 /// dependency set's artifacts.
 #[test]
@@ -2769,4 +2782,11 @@ fn nested_commands_have_their_own_heartbeat_budget() {
 #[test]
 fn grind_term_argument_module_uses() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_aesop_param.lean"))]);
+}
+
+/// `fun_induction` of a private function defined by structural recursion through a nested inductive (a list of a
+/// structure of the type), in a module, as of a public one.
+#[test]
+fn private_nested_structural_fun_induction() {
+    check_project(&[("CompPoly", include_str!("fixtures/funind_private_nested.lean"))]);
 }

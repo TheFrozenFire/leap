@@ -4335,14 +4335,15 @@ partial def renameIRBody (r : Name → Name) : IR.FnBody → IR.FnBody
 /-- The IR declarations `decls`, which an evaluation reaches in an environment of its own (one Lake loaded a lakefile
 into, `#eval`'s), under names of evaluation scope `k`: each name and the calls and partial applications among them
 prefixed with `_leap_eval.k`, so that the runtime, whose functions are named, holds them apart from another
-environment's declarations of the same names. With `n` (one of them, or not) under its name there. -/
+environment's declarations of the same names. An extern keeps its name: it has no body to hold apart, and an
+`adhoc` extern's C symbol is its name's. With `n` (one of them, or not) under its name there. -/
 def scopeIRDecls (k : Nat) (decls : Array IR.Decl) (n : Name) : Array IR.Decl × Name :=
-  let own : NameSet := decls.foldl (fun s d => s.insert d.name) {}
+  let own : NameSet := decls.foldl (fun s d => if d matches .fdecl .. then s.insert d.name else s) {}
   let scope := Name.mkNum `_leap_eval k
   let r (f : Name) : Name := if own.contains f then scope ++ f else f
   let decl : IR.Decl → IR.Decl
     | .fdecl f xs ty b info => .fdecl (r f) xs ty (renameIRBody r b) info
-    | .extern f xs ty ext => .extern (r f) xs ty ext
+    | d@(.extern ..) => d
   (decls.map decl, r n)
 
 /-- The shell returns a successful `main`'s result as an exit code when its `IO` result type is `UInt32`. -/

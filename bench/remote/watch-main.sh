@@ -124,6 +124,8 @@ main() {
     last=$(ls -d "$v"/[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]-*/revision 2>/dev/null | xargs -r stat -c %Y | sort -n | tail -1)
     due=1
     [ $(( $(date +%s) - ${last:-0} )) -ge "$VALIDATE_EVERY" ] || due=
+    # A pause (remote/validate-paused-until: Unix seconds, for a day's spend) holds new runs until then.
+    [ "$(date +%s)" -ge "$(cat "$R/validate-paused-until" 2>/dev/null || echo 0)" ] || due=
     boards=$(for r in $(grep -lxF "$head" "$v"/*/revision 2>/dev/null); do [ -e "$(dirname "$r")/passes.txt" ] && echo x; done | wc -l)
     # Keep the generation alive until the lane pins it. Checks must precede creation of a run.
     # The validation VMs serve the other lanes' shared jobs between validations, and a waiting validation's leases go
