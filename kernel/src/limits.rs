@@ -12,7 +12,7 @@ static NEVER: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// The limits of the declarations this thread declares.
-    static DECLARING: Cell<Limits> = const { Cell::new(Limits::NONE) };
+    static DECLARING: Cell<Limits> = const { Cell::new(Limits::none()) };
 }
 
 #[derive(Clone, Copy)]
@@ -36,6 +36,11 @@ pub fn with_limits<T>(heartbeats: u64, max_rec_depth: u32, cancel: &'static Atom
 pub(crate) struct CancelToken(&'static AtomicBool);
 
 impl CancelToken {
+    /// The flag no one sets.
+    pub(crate) const fn never() -> Self {
+        CancelToken(&NEVER)
+    }
+
     pub(crate) fn is_cancelled(self) -> bool {
         self.0.load(Ordering::Relaxed)
     }
@@ -50,7 +55,10 @@ pub(crate) struct Limits {
 }
 
 impl Limits {
-    pub(crate) const NONE: Self = Limits { heartbeats: u64::MAX, max_rec_depth: 0, cancel: CancelToken(&NEVER) };
+    /// No limit and no cancellation.
+    pub(crate) const fn none() -> Self {
+        Limits { heartbeats: u64::MAX, max_rec_depth: 0, cancel: CancelToken::never() }
+    }
 
     /// Those of the declarations this thread declares now.
     pub(crate) fn declaring() -> Self {
@@ -63,7 +71,9 @@ impl Limits {
 
     /// None left, for tests of a check that reaches its limit.
     #[cfg(test)]
-    pub(crate) const SPENT: Self = Limits { heartbeats: 0, max_rec_depth: 0, cancel: CancelToken(&NEVER) };
+    pub(crate) const fn spent() -> Self {
+        Limits { heartbeats: 0, max_rec_depth: 0, cancel: CancelToken::never() }
+    }
 }
 
 /// What is left of a check's limits: the heartbeats left, its cancellation flag, and the limit it reached.
@@ -75,7 +85,9 @@ pub(crate) struct Budget {
 
 impl Budget {
     /// No limit: what an engine checks with outside a declaration's check.
-    pub(crate) const UNLIMITED: Self = Budget { left: u64::MAX, cancel: CancelToken(&NEVER), reached: None };
+    pub(crate) const fn unlimited() -> Self {
+        Budget { left: u64::MAX, cancel: CancelToken::never(), reached: None }
+    }
 
     /// A declaration check's budget within `limits`.
     pub(crate) fn from(limits: Limits) -> Self {
@@ -131,6 +143,9 @@ mod tests {
     use crate::env::Hints;
     use crate::term::Node;
 
+    /// A cancellation flag no test sets.
+    static UNSET: AtomicBool = AtomicBool::new(false);
+
     /// `q : P (Nat.succ (Nat.succ Nat.zero)) := p` for `p : P two`, `two := Nat.succ (Nat.succ Nat.zero)`: a check that
     /// unfolds `two`, within `heartbeats`, cancelled with `cancel` set.
     fn declare_unfolding(heartbeats: u64, cancel: &'static AtomicBool) -> Result<(), crate::error::Error> {
@@ -167,11 +182,11 @@ mod tests {
     /// The limit decides a check's verdict even when the check continues past the failed heartbeat.
     #[test]
     fn a_reached_limit_overrides_the_verdict() {
-        let mut budget = Budget::from(Limits::SPENT);
+        let mut budget = Budget::from(Limits::spent());
         assert!(budget.beat().is_err());
         let ignored = budget.finish(Ok(()));
         assert!(matches!(ignored.unwrap_err().exception(), KernelException::DeterministicTimeout));
-        let mut budget = Budget::from(Limits::NONE);
+        let mut budget = Budget::from(Limits::none());
         let r = budget.beat();
         assert!(budget.finish(r).is_ok());
     }
@@ -179,9 +194,9 @@ mod tests {
     #[test]
     fn a_check_stops_at_its_limits() {
         static CANCELLED: AtomicBool = AtomicBool::new(true);
-        assert!(declare_unfolding(0, &NEVER).is_ok());
-        assert!(declare_unfolding(1000, &NEVER).is_ok());
-        let timeout = declare_unfolding(1, &NEVER).unwrap_err();
+        assert!(declare_unfolding(0, &UNSET).is_ok());
+        assert!(declare_unfolding(1000, &UNSET).is_ok());
+        let timeout = declare_unfolding(1, &UNSET).unwrap_err();
         assert!(matches!(timeout.exception(), KernelException::DeterministicTimeout), "{timeout:?}");
         let interrupted = declare_unfolding(0, &CANCELLED).unwrap_err();
         assert!(matches!(interrupted.exception(), KernelException::Interrupted), "{interrupted:?}");
@@ -217,7 +232,7 @@ mod tests {
             value
         };
         input.flush()?;
-        with_limits(0, max_rec_depth, &NEVER, || input.declare(Declaration::Definition {
+        with_limits(0, max_rec_depth, &UNSET, || input.declare(Declaration::Definition {
             signature: signature(result, nt), value, hints: Hints::Opaque, safety: Safety::Safe,
         }))?;
         input.flush()
