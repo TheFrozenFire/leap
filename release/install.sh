@@ -5,7 +5,8 @@
 # It downloads the release's tarball, checks it against the release's SHA256SUMS, unpacks it into
 # $LEAP_HOME/releases/TAG, makes it $LEAP_HOME/current, links its toolchain set where leap reads it
 # (~/.cache/leap/toolchains/leanprover--lean4---v4.35.0), puts `leap` in $LEAP_HOME/bin and that directory on PATH in
-# the shell's profile. Then `leap build` in a Lean 4.35 project builds it, as `lake build` does.
+# the shell's profile, and, with elan installed and a release that has `lean` and `lake`, links it as the elan toolchain
+# `leap`. Then `leap build` in a Lean 4.35 project builds it, as `lake build` does.
 # leap needs Linux on x86_64 with AVX2 (x86-64-v3), git, a C compiler (`cc`, for projects with C code) and `nm`.
 set -eu
 url=https://leap.mitscha-baude.at
@@ -46,6 +47,12 @@ for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
   [ -e "$profile" ] || [ "$profile" = "$HOME/.profile" ] || continue
   grep -qxF "$line" "$profile" 2> /dev/null || printf '\n# leap\n%s\n' "$line" >> "$profile"
 done
+# A release with `lean` and `lake` is an elan toolchain: linked as `leap`, so that editors run leap's language server
+# in a project whose lean-toolchain says `leap`.
+if command -v elan > /dev/null && [ -x "$home/current/bin/lean" ]; then
+  elan toolchain link leap "$home/current" > /dev/null
+  echo "Linked it as the elan toolchain \`leap\`: \`elan override set leap\` in a project makes its editor use leap."
+fi
 echo "Installed leap $tag in $home/releases/$tag."
 echo "Open a new shell, or run: $line"
 echo "Then build a Lean 4.35 project with: leap build"
