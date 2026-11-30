@@ -40,28 +40,49 @@ def sha256(p: pathlib.Path) -> str:
 
 def parse_dump(
     path: pathlib.Path,
-) -> tuple[dict[str, dict[str, tuple[str, str, str]]], list[tuple[str, str]]]:
-    """Return (section -> {const_name -> (tag AX|OP|KM, module, witness_parent)},
-    and per-call-site `(target, caller)` list from `USE` lines)."""
+) -> tuple[
+    dict[str, dict[str, tuple[str, str, str]]],
+    dict[str, str],
+    dict[tuple[str, str], str],
+]:
+    """Return:
+    - section -> {const_name -> (tag AX|OP|KM, module, witness_parent)}
+    - km_deps: {const_name -> 'axiom-free' or comma-separated transitive axioms/opaques}
+    - use_scopes: {(target, caller) -> earliest scope in M1_PUBLIC < M1_CALLBACKS < M1_M3_CALLBACKS}
+    """
     secs: dict[str, dict[str, tuple[str, str, str]]] = {}
-    uses: list[tuple[str, str]] = []
+    km_deps: dict[str, str] = {}
+    use_scopes: dict[tuple[str, str], str] = {}
+    scope_rank = {"M1_PUBLIC": 0, "M1_CALLBACKS": 1, "M1_M3_CALLBACKS": 2}
     cur: str | None = None
     for raw in path.read_text().splitlines():
         if raw.startswith("=== "):
             cur = raw.split(":")[0][4:]
             secs[cur] = {}
-        elif cur and (
-            raw.startswith("AX\t") or raw.startswith("OP\t") or raw.startswith("KM\t")
-        ):
+        elif cur and (raw.startswith("AX\t") or raw.startswith("OP\t")):
             tag, name, mod, via = raw.split("\t", 3)
             secs[cur][name] = (tag, mod, via)
+        elif cur and raw.startswith("KM\t"):
+            parts = raw.split("\t", 4)
+            tag, name, mod, via = parts[0], parts[1], parts[2], parts[3]
+            secs[cur][name] = (tag, mod, via)
+            if len(parts) == 5:
+                km_deps[name] = parts[4]
         elif raw.startswith("USE\t"):
-            _, target, caller = raw.split("\t", 2)
-            uses.append((target, caller))
+            parts = raw.split("\t")
+            if len(parts) == 4:
+                _, scope, target, caller = parts
+            else:
+                _, target, caller = parts
+                scope = "M1_M3_CALLBACKS"
+            key = (target, caller)
+            prev = use_scopes.get(key)
+            if prev is None or scope_rank.get(scope, 99) < scope_rank.get(prev, 99):
+                use_scopes[key] = scope
     for req in ("M1_PUBLIC", "M1_CALLBACKS", "M1_M3_CALLBACKS"):
         if req not in secs:
             raise SystemExit(f"Missing section {req} in {path}")
-    return secs, uses
+    return secs, km_deps, use_scopes
 
 
 def parse_model_internal_axioms_and_opaques() -> list[tuple[str, str, str]]:
@@ -99,12 +120,12 @@ def parse_model_internal_axioms_and_opaques() -> list[tuple[str, str, str]]:
 def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) -> tuple[str, str]:
     """Return (disposition, category) for any remaining axiom or opaque constant.
     Dispositions:
-      D  = linked transparent KernelModel / external definition
-      H  = host/stdlib effect, runtime, ABI, or opaque host choice (uninterpreted until law/contract)
-      I  = in-house kernel slice boundary (opaque module/item on this pin)
-      U  = mechanically unreachable from M1-M3 roots (not in elaborated constant closure)
-      U? = reachable in constant closure behind an unproved dead-branch / dead-slot guard
-           (not yet proved dead in Lean; must not be claimed `U`)
+      D = linked transparent KernelModel / external definition
+      H = host/stdlib effect, runtime, ABI, or opaque host choice (uninterpreted until law/contract)
+      I = in-house concurrent shell boundary (ONLY pool delivery and catch)
+      O = open obligation: closure-reachable behind an unproved dead guard or dead trait slot
+          (never claimed `U` without mechanical closure absence or a compiled sorry-free Lean proof)
+      U = mechanically unreachable from M1-M3 roots (absent from elaborated constant closure)
     """
     if not reachable_m3:
         return ("U", "unreachable-from-roots")
@@ -124,35 +145,42 @@ def classify_axiom(kind: str, name: str, defined_in: str, reachable_m3: bool) ->
         if name.startswith("Aeneas.Std.core.str."):
             return ("H", "aeneas-lib-opaque-str")
         if name.startswith("Aeneas.Std.core.slice."):
-            return ("U?", "unproved-dead-trait-slot")
+            return ("O", "unproved-dead-trait-slot")
         return ("H", "lib-opaque")
 
     if kind == "closure_mono":
         return ("H", "host-closure-mono")
 
-    # Dead trait-dictionary slots never invoked by safe Rust (not yet proved dead in Lean).
-    if name.endswith(".get_unchecked") or name.endswith(".get_unchecked_mut"):
-        return ("U?", "unproved-dead-trait-slot")
+    # Dead trait-dictionary slots never invoked by safe Rust (open until proved dead in Lean).
+    if (
+        name.endswith(".get_unchecked")
+        or name.endswith(".get_unchecked_mut")
+        or name == "core.clone.CloneToUninit.Blanket.clone_to_uninit"
+    ):
+        return ("O", "unproved-dead-trait-slot")
 
-    # M4 flat-image / packed-artifact branches (behind `flat = some _`; not yet proved dead end-to-end).
+    # M4 flat-image / packed-artifact branches (behind `flat = some _`; open until proved dead).
     if name.startswith("flat.") or name.startswith("storage.packed."):
-        return ("U?", "unproved-flat-m4-only")
+        return ("O", "unproved-flat-m4-only")
 
-    # In-house kernel slice boundaries (opaque modules / items on the current pin).
-    if name.startswith("limits."):
-        return ("I", "in-house-limits")
-    if name.startswith("synthetic."):
-        return ("I", "in-house-synthetic-tls")
+    # In-house concurrent shell boundary: ONLY pool delivery and catch.
     if name.startswith("parse.checkers."):
-        return ("I", "in-house-checkers")
-    if name in ("parse.claim_range", "parse.catch_worker"):
-        return ("I", "in-house-worker-boundary")
-    if name == "declaration.Input.mutual_definition_block":
-        return ("I", "in-house-mutual-def")
-    if name == "inductive.add_typed":
-        return ("I", "in-house-inductive")
-    if name == "quotient.declare":
-        return ("I", "in-house-quotient")
+        return ("I", "in-house-pool-delivery")
+    if name in ("parse.claim_range", "parse.catch_worker", "parse.Input.ensure_quiescent"):
+        return ("I", "in-house-pool-catch")
+
+    # Host / atomic / TLS cancellation & checkpoint counter primitives.
+    if name.startswith("limits.CancelToken") or name in (
+        "limits.NEVER",
+        "limits.DECLARING",
+        "limits.with_limits",
+        "limits.Limits.declaring",
+    ):
+        return ("H", "host-limits-cancel-tls")
+    if name in ("parse.transaction.CHECKPOINTS", "parse.transaction.next_checkpoint"):
+        return ("H", "host-checkpoint-counter")
+    if name.startswith("core.result.Result.map_err"):
+        return ("H", "host-monomorphized-map-err")
 
     # Host / Rust stdlib effectful & runtime boundaries.
     if defined_in == "models/KernelModel/HashExternal.lean":
@@ -188,7 +216,7 @@ def main() -> int:
         print(f"Usage: {sys.argv[0]} <dump_m1_deps_output.txt>", file=sys.stderr)
         return 2
     dump_path = pathlib.Path(sys.argv[1])
-    secs, uses = parse_dump(dump_path)
+    secs, km_deps, use_scopes = parse_dump(dump_path)
 
     type_tmpl = cet.parse_template_axioms(GEN / "TypesExternal_Template.lean")
     fun_tmpl = cet.parse_template_axioms(GEN / "FunsExternal_Template.lean")
@@ -214,14 +242,15 @@ def main() -> int:
     )
     model_internals = parse_model_internal_axioms_and_opaques()
 
-    # Columns: kind, name, disposition, category, in_m1_pub, in_m1_cb, in_m1_m3,
-    #          defined_in, m1_witness_parent, m1_m3_witness_parent, callsite_count
     use_counts: dict[str, int] = {}
-    for target, _caller in uses:
+    for target, _caller in use_scopes:
         use_counts[target] = use_counts.get(target, 0) + 1
 
-    rows: list[tuple[str, str, str, str, int, int, int, str, str, str, int]] = []
+    # Columns: kind, name, disposition, category, in_m1_pub, in_m1_cb, in_m1_m3,
+    #          defined_in, m1_witness_parent, m1_m3_witness_parent, callsite_count, transitive_ax_ops
+    rows: list[tuple[str, str, str, str, int, int, int, str, str, str, int, str]] = []
     seen_names: set[str] = set()
+    sym_info: dict[str, tuple[str, str, str]] = {}
 
     def add_item(kind: str, name: str, is_def: bool, defined_in: str) -> None:
         in_pub = 1 if name in secs["M1_PUBLIC"] else 0
@@ -236,8 +265,10 @@ def main() -> int:
         if is_def:
             disp = "D" if in_m3 else "U"
             cat = "linked-model-def" if in_m3 else "unreachable-from-roots"
+            tdeps = km_deps.get(name, "axiom-free") if in_m3 else "-"
         else:
             disp, cat = classify_axiom(kind, name, defined_in, bool(in_m3))
+            tdeps = "-"
         rows.append(
             (
                 kind,
@@ -251,9 +282,11 @@ def main() -> int:
                 via_m1,
                 via_m3,
                 use_counts.get(name, 0),
+                tdeps,
             )
         )
         seen_names.add(name)
+        sym_info[name] = (disp, cat, tdeps)
 
     for t in type_tmpl:
         if t not in type_impl:
@@ -286,27 +319,37 @@ def main() -> int:
     if missing_from_table:
         raise SystemExit(f"Elaborated axioms missing from inventory table: {missing_from_table}")
 
+    # Also register any internal KernelModel helper defs referenced in `use_scopes`.
+    for target, _caller in sorted(use_scopes):
+        if target not in sym_info:
+            if target in secs["M1_M3_CALLBACKS"] and secs["M1_M3_CALLBACKS"][target][0] == "KM":
+                sym_info[target] = ("D", "kernelmodel-helper", km_deps.get(target, "axiom-free"))
+            else:
+                raise SystemExit(f"Use-site target missing from symbol table: {target}")
+
     INV.mkdir(parents=True, exist_ok=True)
     tsv_path = INV / "m1-closure.tsv"
     with tsv_path.open("w") as fp:
         fp.write(
             "kind\tname\tdisposition\tcategory\tin_m1_public\tin_m1_callbacks\tin_m1_m3_callbacks\t"
-            "defined_in\tm1_witness_parent\tm1_m3_witness_parent\tm1_m3_callsites\n"
+            "defined_in\tm1_witness_parent\tm1_m3_witness_parent\tm1_m3_callsites\ttransitive_ax_ops\n"
         )
         for r in rows:
             fp.write("\t".join(str(x) for x in r) + "\n")
 
     callsites_path = INV / "m1-callsites.tsv"
-    # Deduplicate (target, caller) pairs while keeping sorted order.
-    dedup_uses = list(dict.fromkeys(uses))
+    sorted_uses = sorted(use_scopes.items(), key=lambda kv: (kv[0][0], kv[0][1]))
+    use_disp_counts: dict[str, int] = {"D": 0, "H": 0, "I": 0, "O": 0, "U": 0}
     with callsites_path.open("w") as fp:
-        fp.write("target\tcaller\n")
-        for target, caller in dedup_uses:
-            fp.write(f"{target}\t{caller}\n")
+        fp.write("target\tcaller\tdisposition\tcategory\tearliest_scope\ttransitive_ax_ops\n")
+        for (target, caller), scope in sorted_uses:
+            disp, cat, tdeps = sym_info[target]
+            use_disp_counts[disp] = use_disp_counts.get(disp, 0) + 1
+            fp.write(f"{target}\t{caller}\t{disp}\t{cat}\t{scope}\t{tdeps}\n")
 
     # Compute summary counts
     all_kinds = ("type", "fun", "closure_mono", "model_axiom", "model_opaque", "lib_opaque")
-    all_disps = ("D", "H", "I", "U?", "U")
+    all_disps = ("D", "H", "I", "O", "U")
 
     def summarize(col_idx: int, label: str) -> list[str]:
         lines = [f"closure.{label}:"]
@@ -318,7 +361,7 @@ def main() -> int:
             lines.append(
                 f"  {k:13s} reachable={len(sub):3d}  "
                 f"D={by_d['D']:3d}  H={by_d['H']:3d}  I={by_d['I']:3d}  "
-                f"U?={by_d['U?']:3d}  U={by_d['U']:3d}"
+                f"O={by_d['O']:3d}  U={by_d['U']:3d}"
             )
         return lines
 
@@ -326,8 +369,8 @@ def main() -> int:
     stamp_lines.append("# Generated by scripts/generate_inventory.py (elaborated Lean closure)")
     stamp_lines.append(
         "# Dispositions: D=linked transparent def, H=host/runtime/opaque axiom or choice, "
-        "I=in-house slice boundary, U?=reachable behind unproved dead guard, "
-        "U=mechanically unreachable from M1-M3 roots"
+        "I=in-house pool delivery/catch boundary, O=open (closure-reachable behind unproved dead guard), "
+        "U=mechanically unreachable from M1-M3 roots (or proved unreachable)"
     )
     stamp_lines.append("")
     stamp_lines.append("[generated_stamp]")
@@ -340,7 +383,12 @@ def main() -> int:
         f"template.types={len(type_tmpl)}  template.funs={len(fun_tmpl)}  "
         f"template.closure_mono={len(fun_monos)}  "
         f"model.internal_axioms={n_mod_ax}  model.internal_opaques={n_mod_op}  "
-        f"m1_m3.callsites={len(dedup_uses)}  unclassified=0"
+        f"m1_m3.callsites={len(sorted_uses)}  unclassified=0"
+    )
+    stamp_lines.append(
+        f"callsites.m1_m3: total={len(sorted_uses)}  "
+        f"D={use_disp_counts['D']}  H={use_disp_counts['H']}  I={use_disp_counts['I']}  "
+        f"O={use_disp_counts['O']}  U={use_disp_counts['U']}"
     )
     stamp_lines.extend(summarize(4, "m1_public"))
     stamp_lines.extend(summarize(5, "m1_callbacks"))

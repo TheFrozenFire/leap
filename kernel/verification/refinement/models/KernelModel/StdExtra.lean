@@ -576,3 +576,180 @@ def json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.take_while
   {P : Type _} (coreopsfunctionFnMutPTupleSharedAValueBoolInst : core.ops.function.FnMut P json.Value Bool) :
   json.Elements → P → Result (core.iter.adapters.take_while.TakeWhile json.Elements P) :=
   fun self p => ok ⟨self, false, p⟩
+
+/-! ### Additional pure deterministic stdlib models for whole-crate M1–M3 -/
+
+@[rust_fun "core::num::{u32}::saturating_mul"]
+def core.num.U32.saturating_mul : Std.U32 → Std.U32 → Result Std.U32 :=
+  fun a b =>
+    let prod := min (a.val * b.val) U32.max
+    ok (U32.ofNatCore prod (by
+      have hle : prod ≤ U32.max := Nat.min_le_right _ _
+      simp only [U32.max, U32.numBits, UScalarTy.numBits] at hle ⊢
+      omega))
+
+@[rust_fun "core::option::{core::option::Option<@T>}::is_none_or"]
+def core.option.Option.is_none_or
+  {T : Type _} {T1 : Type _}
+  (opsfunctionFnOnceT1TupleTBoolInst : core.ops.function.FnOnce T1 T Bool) :
+  Option T → T1 → Result Bool :=
+  fun opt f =>
+    match opt with
+    | none => ok true
+    | some x => opsfunctionFnOnceT1TupleTBoolInst.call_once f x
+
+@[rust_fun "core::result::{core::result::Result<@T, @E>}::err"]
+def core.result.Result.err
+  {T : Type _} {E : Type _} : core.result.Result T E → Result (Option E) :=
+  fun r =>
+    match r with
+    | .Ok _ => Std.Result.ok none
+    | .Err e => Std.Result.ok (some e)
+
+namespace StdModel
+
+def cmpByteList : List Std.U8 → List Std.U8 → Ordering
+  | [], [] => .eq
+  | [], _ :: _ => .lt
+  | _ :: _, [] => .gt
+  | a :: xs, b :: ys =>
+    if a.val < b.val then .lt
+    else if b.val < a.val then .gt
+    else cmpByteList xs ys
+
+def binarySearchAux {T : Type _} (cmp : T → T → Result Ordering)
+    (xs : List T) (target : T) : Nat → Nat → Nat → Result (core.result.Result Nat Nat)
+  | 0, lo, _ => ok (.Err lo)
+  | fuel + 1, lo, hi =>
+    if lo ≥ hi then ok (.Err lo)
+    else
+      let mid := lo + (hi - lo) / 2
+      match xs[mid]? with
+      | none => ok (.Err lo)
+      | some v => do
+        let ord ← cmp v target
+        match ord with
+        | .eq => ok (.Ok mid)
+        | .lt => binarySearchAux cmp xs target fuel (mid + 1) hi
+        | .gt => binarySearchAux cmp xs target fuel lo mid
+
+def insertByKey {T K : Type _} (cmpK : K → K → Result Ordering)
+    (item : T × K) : List (T × K) → Result (List (T × K))
+  | [] => ok [item]
+  | h :: t => do
+    let ord ← cmpK item.2 h.2
+    match ord with
+    | .lt => ok (item :: h :: t)
+    | .eq => do
+      let rest ← insertByKey cmpK item t
+      ok (h :: rest)
+    | .gt => do
+      let rest ← insertByKey cmpK item t
+      ok (h :: rest)
+
+def insertionSortByKeyGo {T K : Type _} (cmpK : K → K → Result Ordering)
+    (acc : List (T × K)) : List (T × K) → Result (List (T × K))
+  | [] => ok acc
+  | y :: ys => do
+    let acc' ← insertByKey cmpK y acc
+    insertionSortByKeyGo cmpK acc' ys
+
+def insertionSortByKey {T K : Type _} (cmpK : K → K → Result Ordering) :
+    List (T × K) → Result (List (T × K))
+  | [] => ok []
+  | x :: xs => insertionSortByKeyGo cmpK [x] xs
+
+def mapKeys {T K F : Type _} (callMut : F → T → Result (K × F))
+    (f : F) : List T → Result (List (T × K) × F)
+  | [] => ok ([], f)
+  | x :: xs => do
+    let (k, f1) ← callMut f x
+    let (rest, f2) ← mapKeys callMut f1 xs
+    ok ((x, k) :: rest, f2)
+
+end StdModel
+
+@[rust_fun "core::str::traits::{core::cmp::Ord<str>}::cmp"]
+def Str.Insts.CoreCmpOrd.cmp : Str → Str → Result Ordering :=
+  fun a b => ok (StdModel.cmpByteList a.val b.val)
+
+@[rust_fun "core::str::traits::{core::cmp::PartialOrd<str, str>}::partial_cmp"]
+def Str.Insts.CoreCmpPartialOrdStr.partial_cmp : Str → Str → Result (Option Ordering) :=
+  fun a b => ok (some (StdModel.cmpByteList a.val b.val))
+
+@[rust_fun "core::slice::{[@T]}::split_first"]
+def core.slice.Slice.split_first
+  {T : Type _} : Slice T → Result (Option (T × (Slice T))) :=
+  fun s =>
+    match h : s.val with
+    | [] => ok none
+    | x :: xs =>
+      ok (some (x, Slice.from xs (by
+        have hs := s.property; rw [h] at hs; simp only [List.length_cons] at hs; omega)))
+
+@[rust_fun "core::slice::{[@T]}::last_mut"]
+def core.slice.Slice.last_mut
+  {T : Type _} : Slice T → Result ((Option T) × (Option T → Slice T)) :=
+  fun s =>
+    match h : s.val.reverse with
+    | [] => ok (none, fun _ => s)
+    | x :: revInit =>
+      ok (some x, fun o =>
+        match o with
+        | none => s
+        | some y =>
+          Slice.from (revInit.reverse ++ [y]) (by
+            have hlen : (revInit.reverse ++ [y]).length = s.val.length := by
+              have hrev := congrArg List.length h
+              simp at hrev ⊢; omega
+            rw [hlen]; exact s.property))
+
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::swap_remove"]
+def alloc.vec.Vec.swap_remove
+  {T : Type _} (A : Type _) :
+  alloc.vec.Vec T → Std.Usize → Result (T × (alloc.vec.Vec T)) :=
+  fun v idx =>
+    if hlt : idx.val < v.val.length then
+      match hrev : v.val.reverse with
+      | [] => fail .panic
+      | last :: revInit =>
+        let elem := v.val[idx.val]'hlt
+        let init := revInit.reverse
+        let newList := if idx.val < init.length then init.set idx.val last else init
+        ok (elem, .from newList (by
+          have hrevLen := congrArg List.length hrev
+          simp at hrevLen
+          have hnewLen : newList.length = init.length := by
+            dsimp [newList]; split <;> simp
+          have hv := v.property
+          have hinit : init.length = revInit.length := List.length_reverse
+          omega))
+    else fail .panic
+
+def core.slice.Slice.binary_search
+  {T : Type _} (cmpOrdInst : core.cmp.Ord T) :
+  Slice T → T → Result (core.result.Result Std.Usize Std.Usize) :=
+  fun s target => do
+    let r ← StdModel.binarySearchAux cmpOrdInst.cmp s.val target (s.val.length + 1) 0 s.val.length
+    match r with
+    | .Ok idx =>
+      if h : idx < 2 ^ UScalarTy.Usize.numBits then
+        ok (.Ok (Usize.ofNatCore idx h))
+      else fail .panic
+    | .Err idx =>
+      if h : idx < 2 ^ UScalarTy.Usize.numBits then
+        ok (.Err (Usize.ofNatCore idx h))
+      else fail .panic
+
+def alloc.slice.Slice.sort_by_key
+  {T : Type _} {K : Type _} {F : Type _}
+  (coreopsfunctionFnMutFTupleShared0TKInst : core.ops.function.FnMut F T K)
+  (corecmpOrdInst : core.cmp.Ord K) :
+  Slice T → F → Result (Slice T) :=
+  fun s f => do
+    let (keyed, _) ← StdModel.mapKeys coreopsfunctionFnMutFTupleShared0TKInst.call_mut f s.val
+    let sorted ← StdModel.insertionSortByKey corecmpOrdInst.cmp keyed
+    let out := sorted.map Prod.fst
+    if h : out.length ≤ Usize.max then
+      ok (Slice.from out h)
+    else fail .panic

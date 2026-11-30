@@ -859,17 +859,14 @@ structure ExtractionAndHostPremises : Prop where
       _root_.num_bigint.biguint.BigUint.Insts.CoreOpsBitBitXorBigUintBigUint.bitxor a b = Result.ok ⟨a.val ^^^ b.val⟩ ∧
       _root_.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.is_zero a = Result.ok (a.val == 0) ∧
       _root_.num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesOne.is_one a = Result.ok (a.val == 1)
-  /-- Assumes `Arc::ptr_eq` returning `true` implies equal immutable target contents (allowing
-  false negatives; content-level only, NOT used for M2 checkpoint ownership) and `Arc::get_mut`
-  preserves content-equivalent copy-on-write writeback (non-pruning: both `some` and `none`
-  branches remain possible). -/
-  arcIdentityAndCowLaws :
-    ∀ {T : Type} (a b : alloc.sync.Arc T),
-      (_root_.alloc.sync.Arc.ptr_eq alloc.alloc.Global a b = Result.ok true → a = b) ∧
-      (∀ o back, _root_.alloc.sync.Arc.get_mut alloc.alloc.Global a = Result.ok (o, back) →
+  /-- Assumes `Arc::get_mut` preserves content-equivalent copy-on-write writeback (non-pruning:
+  both `some` and `none` branches remain possible). -/
+  arcCowLaw :
+    ∀ {T : Type} (a : alloc.sync.Arc T),
+      ∀ o back, _root_.alloc.sync.Arc.get_mut alloc.alloc.Global a = Result.ok (o, back) →
         match o with
         | some x => x = a ∧ ∀ y, back (some y) = y
-        | none => back none = a)
+        | none => back none = a
 
 /-! ### Interim concurrent shell operational contract (`InHouseShellOps`) -/
 
@@ -894,7 +891,7 @@ inductive WorkerRunChain (tBase : Kernel.term.Terms) (env : Kernel.env.Environme
       {tPre tPost : Kernel.term.Terms} :
       TermsExtend tBase tPre →
       TermsExtend tPre tPost →
-      Kernel.check.check_declaration tPre env st₀
+      Kernel.check.check_declaration tPre env (jobs[idx]).context st₀
         (jobs[idx]).decl (jobs[idx]).value (jobs[idx]).«theorem» (jobs[idx]).limits =
         Result.ok (tPost, stMid, .Ok ()) →
       (stNext = stMid ∨
@@ -906,7 +903,7 @@ inductive WorkerRunChain (tBase : Kernel.term.Terms) (env : Kernel.env.Environme
       {tPre tPost : Kernel.term.Terms} {err : KernelError} :
       TermsExtend tBase tPre →
       TermsExtend tPre tPost →
-      Kernel.check.check_declaration tPre env st₀
+      Kernel.check.check_declaration tPre env (jobs[idx]).context st₀
         (jobs[idx]).decl (jobs[idx]).value (jobs[idx]).«theorem» (jobs[idx]).limits =
         Result.ok (tPost, stMid, .Err err) →
       WorkerRunChain tBase env jobs st₀ List.nil stMid (some (idx, err))
@@ -1007,48 +1004,25 @@ structure InHouseShellOps (A : Call → Prop) : Prop where
       _root_.parse.checkers.run inst f = Result.ok (.Ok h) →
       _root_.parse.checkers.Handle.wait h = Result.ok (.Ok res) →
       ∃ b, inst.call_once f () = Result.ok (res, b)
-  /-- **Going (removed on re-extraction with `catch_worker` + named `worker_run`):**
-  states that a normal return of the monomorphized `catch_unwind` over `worker_entry.closure`
-  came from executing `parse.worker_loop` on those exact arguments and captures. -/
-  workerCatchUnwindBridge :
-    ∀ (inst : Kernel.core.panic.unwind_safe.UnwindSafeAssertUnwindSafeworker_entryclosure)
-       (t : Kernel.term.Terms) (e : Kernel.env.Environment) (s : Kernel.nbe.Store)
-       (jobs : Slice Kernel.parse.Job) (order : Slice Usize)
-       (verified : Slice (_root_.core.sync.atomic.Atomic U8 (_root_.core.sync.atomic.private.Align1 U8)))
-       (queues : Slice (_root_.std.sync.poison.mutex.Mutex (Usize × Usize)))
-       (wid : Usize) (base : Usize × Usize) (cb : Kernel.parse.CheckingBudget) (at0 : Usize)
-       (r1 : core.result.Result Unit (Usize × KernelError))
-       (aus0 aus1 aus2 aus3 : Kernel.core.panic.unwind_safe.AssertUnwindSafe Kernel.parse.worker_entry.closure),
-      _root_.std.panic.catch_unwindAssertUnwindSafeworker_entryclosureResultTuplePairUsizeErrorDiagnostic
-        inst (t, e, s, jobs, order, verified, queues, wid, base, cb, at0) =
-        Result.ok (core.result.Result.Ok r1, aus0, aus1, aus2, aus3) →
-      ∃ t1 s1 cb1 at1,
-        Kernel.parse.worker_loop t e s jobs order verified queues wid base cb at0 =
-          Result.ok (r1, t1, s1, cb1, at1) ∧
-        aus1 = (t1, e, s1, jobs, order, verified, queues, wid, base, cb1, at1) ∧
-        aus2 = (t1, e, s1, jobs, order, verified, queues, wid, base, cb1, at1)
-  /-- **Going (replaced by the fixed per-slot initializer proof / effect-aware `OnceLock` model):**
-  states that `OnceLock::get_or_init` on `native::authorized::LOADED[i]` returns a result of that
-  slot's fixed initializer closure `native.authorized.closure(i)`. -/
+  /-- Assumes a normal return from `parse::catch_worker` came from executing `f (s, o)`. -/
+  catchWorkerLaw :
+    ∀ {S O R F : Type} (inst : core.ops.function.FnOnce F (S × O) (R × O))
+      (s : S) (o o' : O) (f : F) (r : R),
+      _root_.parse.catch_worker inst s o f = Result.ok (.Ok r, o') →
+      inst.call_once f (s, o) = Result.ok (r, o')
+  /-- Assumes `OnceLock::get_or_init` on `native::reference::LOADED[i]` returns a result of that
+  slot's fixed initializer closure `native.reference.closure(i)`. -/
   nativeOnceLockBridge :
     ∀ (a : Array (_root_.std.sync.once_lock.OnceLock Kernel.native.Reference) 3#usize)
       (i : Usize) (ol : _root_.std.sync.once_lock.OnceLock Kernel.native.Reference)
       (r : Kernel.native.Reference),
-      Kernel.native.authorized.LOADED = Result.ok a →
+      Kernel.native.reference.LOADED = Result.ok a →
       Array.index_usize a i = Result.ok ol →
       _root_.std.sync.once_lock.OnceLock.get_or_init
-        { call_once := Kernel.native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once }
+        { call_once := Kernel.native.reference.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once }
         ol i = Result.ok r →
-      Kernel.native.authorized.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once i () =
+      Kernel.native.reference.closure.Insts.CoreOpsFunctionFnOnceTupleReference.call_once i () =
         Result.ok r
-  /-- **Going (removed on re-extraction with `Budget`-as-value on `Engine`):**
-  states that `Scope::exit sc r` returns either `r` unchanged or `Err (.Unsupported diag)`. -/
-  limitsScopeBridge :
-    ∀ {T : Type} (lim : _root_.limits.Limits) (sc : _root_.limits.Scope)
-      (r r' : core.result.Result T KernelError),
-      _root_.limits.Limits.enter lim = Result.ok sc →
-      _root_.limits.Scope.exit sc r = Result.ok r' →
-      r' = r ∨ ∃ diag, r' = .Err (.Unsupported diag)
   /-- Exact operational batch attribution and framing for `Input::finish` (`parse.rs:1859-1945`). -/
   finishBatchLaws :
     ∀ (inp inp' : Kernel.parse.Input) (res : core.result.Result Unit KernelError),

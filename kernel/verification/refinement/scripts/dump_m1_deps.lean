@@ -100,6 +100,34 @@ def isTrackedExternal (env : Environment) (n : Name) : Bool :=
   | some (.opaqueInfo _) => true
   | _ => (modNameOf env n).toString.startsWith "KernelModel."
 
+def transitiveAxOps (env : Environment) (root : Name) : Array Name := Id.run do
+  let mut visited : NameSet := {}
+  let mut queue : Array Name := #[root]
+  visited := visited.insert root
+  let mut res : Array Name := #[]
+  let mut head : Nat := 0
+  while h : head < queue.size do
+    let u := queue[head]
+    head := head + 1
+    if let some ci := env.find? u then
+      if u != root then
+        match ci with
+        | .axiomInfo _ =>
+          if u != `propext && u != `Classical.choice && u != `Quot.sound then
+            res := res.push u
+        | .opaqueInfo _ =>
+          res := res.push u
+        | _ => pure ()
+      let mut deps : NameSet := {}
+      deps := ci.type.foldConsts deps (fun c s => s.insert c)
+      if let some val := ci.value? (allowOpaque := true) then
+        deps := val.foldConsts deps (fun c s => s.insert c)
+      for d in deps do
+        if !visited.contains d then
+          visited := visited.insert d
+          queue := queue.push d
+  return res.qsort (fun a b => a.toString < b.toString)
+
 def dumpClosure (env : Environment) (closureIdx : Std.HashMap String (Array Name))
     (label : String) (roots : List Name) (followCallbacks : Bool)
     (emitUses : Bool) : IO Unit := do
@@ -133,7 +161,9 @@ def dumpClosure (env : Environment) (closureIdx : Std.HashMap String (Array Name
     IO.println s!"OP\t{n}\t{m}\t{via}"
   IO.println "--- KERNELMODEL_CONSTS ---"
   for (n, m, via) in modelDefsSorted do
-    IO.println s!"KM\t{n}\t{m}\t{via}"
+    let deps := transitiveAxOps env n
+    let depStr := if deps.isEmpty then "axiom-free" else String.intercalate "," (deps.toList.map Name.toString)
+    IO.println s!"KM\t{n}\t{m}\t{via}\t{depStr}"
   if emitUses then
     let mut uses : Array (String × String) := #[]
     for (u, d) in edges do
@@ -142,11 +172,11 @@ def dumpClosure (env : Environment) (closureIdx : Std.HashMap String (Array Name
     let usesSorted := uses.qsort (fun a b => if a.1 == b.1 then a.2 < b.2 else a.1 < b.1)
     IO.println "--- USES ---"
     for (target, caller) in usesSorted do
-      IO.println s!"USE\t{target}\t{caller}"
+      IO.println s!"USE\t{label}\t{target}\t{caller}"
 
 #eval show MetaM Unit from do
   let env ← getEnv
   let closureIdx := buildClosureMethodIndex env
-  dumpClosure env closureIdx "M1_PUBLIC" m1EntryPoints false false
-  dumpClosure env closureIdx "M1_CALLBACKS" m1EntryPoints true false
+  dumpClosure env closureIdx "M1_PUBLIC" m1EntryPoints false true
+  dumpClosure env closureIdx "M1_CALLBACKS" m1EntryPoints true true
   dumpClosure env closureIdx "M1_M3_CALLBACKS" (m1EntryPoints ++ m2m3EntryPoints) true true

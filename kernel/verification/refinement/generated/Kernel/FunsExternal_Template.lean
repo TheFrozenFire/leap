@@ -21,6 +21,15 @@ set_option maxHeartbeats 1000000
 set_option maxRecDepth 2048
 open Kernel
 
+/-- [core::alloc::layout::{core::alloc::layout::Layout}::from_size_alignment_unchecked]:
+    Source: '/rustc/library/core/src/alloc/layout.rs', lines 156:4-156:96
+    Name pattern: [core::alloc::layout::{core::alloc::layout::Layout}::from_size_alignment_unchecked]
+    Visibility: public -/
+@[rust_fun
+  "core::alloc::layout::{core::alloc::layout::Layout}::from_size_alignment_unchecked"]
+axiom core.alloc.layout.Layout.from_size_alignment_unchecked
+  : Std.Usize → core.mem.alignment.Alignment → Result core.alloc.layout.Layout
+
 /-- [core::array::equality::{impl core::cmp::PartialEq<[U; N]> for &'_0 [T]}::ne]:
     Source: '/rustc/library/core/src/array/equality.rs', lines 90:4-90:40
     Name pattern: [core::array::equality::{core::cmp::PartialEq<&'0 [@T], [@U; @N]>}::ne]
@@ -42,6 +51,17 @@ axiom core.iter.traits.iterator.Iterator.sum.default
   core.iter.traits.iterator.Iterator Self Clause0_Item) (accumSumInst :
   core.iter.traits.accum.Sum S Clause0_Item) :
   Self → Result S
+
+/-- [core::iter::traits::iterator::Iterator::min]:
+    Source: '/rustc/library/core/src/iter/traits/iterator.rs', lines 3297:4-3300:51
+    Name pattern: [core::iter::traits::iterator::Iterator::min]
+    Visibility: public -/
+@[trait_default, rust_fun "core::iter::traits::iterator::Iterator::min"]
+axiom core.iter.traits.iterator.Iterator.min.default
+  {Self : Type _} {Clause0_Item : Type _} (IteratorInst :
+  core.iter.traits.iterator.Iterator Self Clause0_Item) (cmpOrdInst :
+  core.cmp.Ord Clause0_Item) :
+  Self → Result (Option Clause0_Item)
 
 /-- [core::iter::traits::iterator::Iterator::position]:
     Source: '/rustc/library/core/src/iter/traits/iterator.rs', lines 3146:4-3149:37
@@ -249,6 +269,15 @@ axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.position
   core.array.iter.IntoIter T N → P → Result ((Option Std.Usize) ×
     (core.array.iter.IntoIter T N))
 
+/-- [core::array::iter::{impl core::iter::traits::iterator::Iterator<T> for core::array::iter::IntoIter<T, N>}::min]:
+    Source: '/rustc/library/core/src/array/iter.rs', lines 241:0-241:51
+    Name pattern: [core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::min] -/
+@[rust_fun
+  "core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::min"]
+axiom core.array.iter.IntoIter.Insts.CoreIterTraitsIteratorIterator.min
+  {T : Type _} {N : Std.Usize} (cmpOrdInst : core.cmp.Ord T) :
+  core.array.iter.IntoIter T N → Result (Option T)
+
 /-- [core::array::iter::{impl core::iter::traits::iterator::Iterator<T> for core::array::iter::IntoIter<T, N>}::sum]:
     Source: '/rustc/library/core/src/array/iter.rs', lines 241:0-241:51
     Name pattern: [core::array::iter::{core::iter::traits::iterator::Iterator<core::array::iter::IntoIter<@T, @N>, @T>}::sum] -/
@@ -269,29 +298,14 @@ axiom Array.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
   {T : Type _} {N : Std.Usize} :
   Array T N → Result (core.array.iter.IntoIter T N)
 
-/-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a T> for core::slice::iter::Iter<'a, T>}::position]:
-    Source: '/rustc/library/core/src/slice/iter/macros.rs', lines 372:12-374:45; this code is generated from a macro invocation at: '/rustc/library/core/src/slice/iter.rs', lines 140:0-148:2
-    Name pattern: [core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::position]
+/-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a T> for core::slice::iter::Iter<'a, T>}::count]:
+    Source: '/rustc/library/core/src/slice/iter/macros.rs', lines 219:12-219:35; this code is generated from a macro invocation at: '/rustc/library/core/src/slice/iter.rs', lines 140:0-148:2
+    Name pattern: [core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::count]
     Visibility: public -/
 @[rust_fun
-  "core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::position"]
-axiom
-  core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.position
-  {T : Type _} {P : Type _} (opsfunctionFnMutPTupleSharedATBoolInst :
-  core.ops.function.FnMut P T Bool) :
-  core.slice.iter.Iter T → P → Result ((Option Std.Usize) ×
-    (core.slice.iter.Iter T))
-
-/-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a T> for core::slice::iter::Iter<'a, T>}::find]:
-    Source: '/rustc/library/core/src/slice/iter/macros.rs', lines 338:12-341:46; this code is generated from a macro invocation at: '/rustc/library/core/src/slice/iter.rs', lines 140:0-148:2
-    Name pattern: [core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::find]
-    Visibility: public -/
-@[rust_fun
-  "core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::find"]
-axiom core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
-  {T : Type _} {P : Type _} (opsfunctionFnMutPTupleSharedASharedATBoolInst :
-  core.ops.function.FnMut P T Bool) :
-  core.slice.iter.Iter T → P → Result ((Option T) × (core.slice.iter.Iter T))
+  "core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::count"]
+axiom core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.count
+  {T : Type _} : core.slice.iter.Iter T → Result Std.Usize
 
 /-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a T> for core::slice::iter::Iter<'a, T>}::all]:
     Source: '/rustc/library/core/src/slice/iter/macros.rs', lines 304:12-307:45; this code is generated from a macro invocation at: '/rustc/library/core/src/slice/iter.rs', lines 140:0-148:2
@@ -304,14 +318,29 @@ axiom core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.all
   core.ops.function.FnMut F T Bool) :
   core.slice.iter.Iter T → F → Result (Bool × (core.slice.iter.Iter T))
 
-/-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a T> for core::slice::iter::Iter<'a, T>}::count]:
-    Source: '/rustc/library/core/src/slice/iter/macros.rs', lines 219:12-219:35; this code is generated from a macro invocation at: '/rustc/library/core/src/slice/iter.rs', lines 140:0-148:2
-    Name pattern: [core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::count]
+/-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a T> for core::slice::iter::Iter<'a, T>}::find]:
+    Source: '/rustc/library/core/src/slice/iter/macros.rs', lines 338:12-341:46; this code is generated from a macro invocation at: '/rustc/library/core/src/slice/iter.rs', lines 140:0-148:2
+    Name pattern: [core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::find]
     Visibility: public -/
 @[rust_fun
-  "core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::count"]
-axiom core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.count
-  {T : Type _} : core.slice.iter.Iter T → Result Std.Usize
+  "core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::find"]
+axiom core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.find
+  {T : Type _} {P : Type _} (opsfunctionFnMutPTupleSharedASharedATBoolInst :
+  core.ops.function.FnMut P T Bool) :
+  core.slice.iter.Iter T → P → Result ((Option T) × (core.slice.iter.Iter T))
+
+/-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a T> for core::slice::iter::Iter<'a, T>}::position]:
+    Source: '/rustc/library/core/src/slice/iter/macros.rs', lines 372:12-374:45; this code is generated from a macro invocation at: '/rustc/library/core/src/slice/iter.rs', lines 140:0-148:2
+    Name pattern: [core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::position]
+    Visibility: public -/
+@[rust_fun
+  "core::slice::iter::{core::iter::traits::iterator::Iterator<core::slice::iter::Iter<'a, @T>, &'a @T>}::position"]
+axiom
+  core.slice.iter.Iter.Insts.CoreIterTraitsIteratorIteratorSharedAT.position
+  {T : Type _} {P : Type _} (opsfunctionFnMutPTupleSharedATBoolInst :
+  core.ops.function.FnMut P T Bool) :
+  core.slice.iter.Iter T → P → Result ((Option Std.Usize) ×
+    (core.slice.iter.Iter T))
 
 /-- [core::slice::iter::{impl core::iter::traits::iterator::Iterator<&'a T> for core::slice::iter::Iter<'a, T>}::any]:
     Source: '/rustc/library/core/src/slice/iter/macros.rs', lines 321:12-324:45; this code is generated from a macro invocation at: '/rustc/library/core/src/slice/iter.rs', lines 140:0-148:2
@@ -372,12 +401,98 @@ axiom Char.Insts.CoreConvertFromU8.from : Std.U8 → Result Char
 @[rust_fun "core::char::methods::{char}::from_u32"]
 axiom core.char.methods.Char.from_u32 : Std.U32 → Result (Option Char)
 
+/-- [core::clone::{impl core::clone::CloneToUninit for T}::clone_to_uninit]:
+    Source: '/rustc/library/core/src/clone.rs', lines 650:4-650:51
+    Name pattern: [core::clone::{core::clone::CloneToUninit<@T>}::clone_to_uninit]
+    Visibility: public -/
+@[rust_fun "core::clone::{core::clone::CloneToUninit<@T>}::clone_to_uninit"]
+axiom core.clone.CloneToUninit.Blanket.clone_to_uninit
+  {T : Type _} (CloneInst : core.clone.Clone T) :
+  T → MutRawPtr Std.U8 → Result Unit
+
+/-- [core::cmp::{impl core::cmp::PartialEq<core::cmp::Reverse<T>> for core::cmp::Reverse<T>}::eq]:
+    Source: '/rustc/library/core/src/cmp.rs', lines 696:15-696:24
+    Name pattern: [core::cmp::{core::cmp::PartialEq<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::eq]
+    Visibility: public -/
+@[rust_fun
+  "core::cmp::{core::cmp::PartialEq<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::eq"]
+axiom core.cmp.Reverse.Insts.CoreCmpPartialEqReverse.eq
+  {T : Type _} (PartialEqInst : core.cmp.PartialEq T T) :
+  core.cmp.Reverse T → core.cmp.Reverse T → Result Bool
+
+/-- [core::cmp::{impl core::cmp::PartialOrd<core::cmp::Reverse<T>> for core::cmp::Reverse<T>}::ge]:
+    Source: '/rustc/library/core/src/cmp.rs', lines 722:4-722:38
+    Name pattern: [core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::ge]
+    Visibility: public -/
+@[rust_fun
+  "core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::ge"]
+axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.ge
+  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T) :
+  core.cmp.Reverse T → core.cmp.Reverse T → Result Bool
+
+/-- [core::cmp::{impl core::cmp::PartialOrd<core::cmp::Reverse<T>> for core::cmp::Reverse<T>}::gt]:
+    Source: '/rustc/library/core/src/cmp.rs', lines 718:4-718:38
+    Name pattern: [core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::gt]
+    Visibility: public -/
+@[rust_fun
+  "core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::gt"]
+axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.gt
+  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T) :
+  core.cmp.Reverse T → core.cmp.Reverse T → Result Bool
+
+/-- [core::cmp::{impl core::cmp::PartialOrd<core::cmp::Reverse<T>> for core::cmp::Reverse<T>}::le]:
+    Source: '/rustc/library/core/src/cmp.rs', lines 714:4-714:38
+    Name pattern: [core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::le]
+    Visibility: public -/
+@[rust_fun
+  "core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::le"]
+axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.le
+  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T) :
+  core.cmp.Reverse T → core.cmp.Reverse T → Result Bool
+
+/-- [core::cmp::{impl core::cmp::PartialOrd<core::cmp::Reverse<T>> for core::cmp::Reverse<T>}::lt]:
+    Source: '/rustc/library/core/src/cmp.rs', lines 710:4-710:38
+    Name pattern: [core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::lt]
+    Visibility: public -/
+@[rust_fun
+  "core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::lt"]
+axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.lt
+  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T) :
+  core.cmp.Reverse T → core.cmp.Reverse T → Result Bool
+
+/-- [core::cmp::{impl core::cmp::PartialOrd<core::cmp::Reverse<T>> for core::cmp::Reverse<T>}::partial_cmp]:
+    Source: '/rustc/library/core/src/cmp.rs', lines 705:4-705:65
+    Name pattern: [core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::partial_cmp]
+    Visibility: public -/
+@[rust_fun
+  "core::cmp::{core::cmp::PartialOrd<core::cmp::Reverse<@T>, core::cmp::Reverse<@T>>}::partial_cmp"]
+axiom core.cmp.Reverse.Insts.CoreCmpPartialOrdReverse.partial_cmp
+  {T : Type _} (PartialOrdInst : core.cmp.PartialOrd T T) :
+  core.cmp.Reverse T → core.cmp.Reverse T → Result (Option Ordering)
+
+/-- [core::cmp::{impl core::cmp::Ord for core::cmp::Reverse<T>}::cmp]:
+    Source: '/rustc/library/core/src/cmp.rs', lines 731:4-731:49
+    Name pattern: [core::cmp::{core::cmp::Ord<core::cmp::Reverse<@T>>}::cmp]
+    Visibility: public -/
+@[rust_fun "core::cmp::{core::cmp::Ord<core::cmp::Reverse<@T>>}::cmp"]
+axiom core.cmp.Reverse.Insts.CoreCmpOrd.cmp
+  {T : Type _} (OrdInst : core.cmp.Ord T) :
+  core.cmp.Reverse T → core.cmp.Reverse T → Result Ordering
+
 /-- [core::cmp::impls::{impl core::cmp::PartialEq<bool> for bool}::ne]:
     Source: '/rustc/library/core/src/cmp.rs', lines 2188:16-2188:50; this code is generated from a macro invocation at: '/rustc/library/core/src/cmp.rs', lines 2193:4-2195:5
     Name pattern: [core::cmp::impls::{core::cmp::PartialEq<bool, bool>}::ne]
     Visibility: public -/
 @[rust_fun "core::cmp::impls::{core::cmp::PartialEq<bool, bool>}::ne"]
 axiom Bool.Insts.CoreCmpPartialEqBool.ne : Bool → Bool → Result Bool
+
+/-- [core::cmp::impls::{impl core::cmp::Ord for &'_0 A}::cmp]:
+    Source: '/rustc/library/core/src/cmp.rs', lines 2519:8-2519:47
+    Name pattern: [core::cmp::impls::{core::cmp::Ord<&'0 @A>}::cmp]
+    Visibility: public -/
+@[rust_fun "core::cmp::impls::{core::cmp::Ord<&'0 @A>}::cmp"]
+axiom Shared0A.Insts.CoreCmpOrd.cmp
+  {A : Type _} (OrdInst : core.cmp.Ord A) : A → A → Result Ordering
 
 /-- [core::convert::{impl core::convert::AsRef<U> for &'_0 T}::as_ref]:
     Source: '/rustc/library/core/src/convert/mod.rs', lines 719:4-719:26
@@ -425,6 +540,28 @@ axiom Usize.Insts.CoreConvertTryFromU64TryFromIntError.try_from
 @[rust_fun "core::default::{core::default::Default<()>}::default"]
 axiom Tuple.Insts.CoreDefaultDefault.default : Result Unit
 
+/-- [core::fmt::{core::fmt::Formatter<'a>}::debug_tuple_field2_finish]:
+    Source: '/rustc/library/core/src/fmt/mod.rs', lines 2627:4-2632:15
+    Name pattern: [core::fmt::{core::fmt::Formatter<'a>}::debug_tuple_field2_finish]
+    Visibility: public -/
+@[rust_fun "core::fmt::{core::fmt::Formatter<'a>}::debug_tuple_field2_finish"]
+axiom core.fmt.Formatter.debug_tuple_field2_finish
+  :
+  core.fmt.Formatter → Str → Dyn (fun _dyn => core.fmt.Debug _dyn) → Dyn (fun
+    _dyn => core.fmt.Debug _dyn) → Result ((core.result.Result Unit
+    core.fmt.Error) × core.fmt.Formatter)
+
+/-- [core::fmt::{core::fmt::Formatter<'a>}::debug_tuple_field3_finish]:
+    Source: '/rustc/library/core/src/fmt/mod.rs', lines 2644:4-2650:15
+    Name pattern: [core::fmt::{core::fmt::Formatter<'a>}::debug_tuple_field3_finish]
+    Visibility: public -/
+@[rust_fun "core::fmt::{core::fmt::Formatter<'a>}::debug_tuple_field3_finish"]
+axiom core.fmt.Formatter.debug_tuple_field3_finish
+  :
+  core.fmt.Formatter → Str → Dyn (fun _dyn => core.fmt.Debug _dyn) → Dyn (fun
+    _dyn => core.fmt.Debug _dyn) → Dyn (fun _dyn => core.fmt.Debug _dyn) →
+    Result ((core.result.Result Unit core.fmt.Error) × core.fmt.Formatter)
+
 /-- [core::fmt::{impl core::fmt::Display for &'_0 T}::fmt]:
     Source: '/rustc/library/core/src/fmt/mod.rs', lines 2872:12-2872:58; this code is generated from a macro invocation at: '/rustc/library/core/src/fmt/mod.rs', lines 2882:0-2882:83
     Name pattern: [core::fmt::{core::fmt::Display<&'0 @T>}::fmt]
@@ -466,6 +603,18 @@ axiom Pair.Insts.CoreFmtDebug.fmt
   (U × T) → core.fmt.Formatter → Result ((core.result.Result Unit
     core.fmt.Error) × core.fmt.Formatter)
 
+/-- [core::fmt::{impl core::fmt::Debug for (W, V, U, T)}::fmt]:
+    Source: '/rustc/library/core/src/fmt/mod.rs', lines 3094:16-3094:62; this code is generated from a macro invocation at: '/rustc/library/core/src/fmt/mod.rs', lines 3123:0-3123:46
+    Name pattern: [core::fmt::{core::fmt::Debug<(@W, @V, @U, @T)>}::fmt]
+    Visibility: public -/
+@[rust_fun "core::fmt::{core::fmt::Debug<(@W, @V, @U, @T)>}::fmt"]
+axiom TupleWVUT.Insts.CoreFmtDebug.fmt
+  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (DebugInst :
+  core.fmt.Debug W) (DebugInst1 : core.fmt.Debug V) (DebugInst2 :
+  core.fmt.Debug U) (DebugInst3 : core.fmt.Debug T) :
+  (W × V × U × T) → core.fmt.Formatter → Result ((core.result.Result Unit
+    core.fmt.Error) × core.fmt.Formatter)
+
 /-- [core::fmt::{impl core::fmt::Debug for [T]}::fmt]:
     Source: '/rustc/library/core/src/fmt/mod.rs', lines 3127:4-3127:50
     Name pattern: [core::fmt::{core::fmt::Debug<[@T]>}::fmt]
@@ -484,14 +633,6 @@ axiom Slice.Insts.CoreFmtDebug.fmt
 axiom U32.Insts.CoreHashHash.hash
   {H : Type _} (HasherInst : core.hash.Hasher H) : Std.U32 → H → Result H
 
-/-- [core::hash::impls::{impl core::hash::Hash for u128}::hash]:
-    Source: '/rustc/library/core/src/hash/mod.rs', lines 813:16-813:56; this code is generated from a macro invocation at: '/rustc/library/core/src/hash/mod.rs', lines 831:4-844:5
-    Name pattern: [core::hash::impls::{core::hash::Hash<u128>}::hash]
-    Visibility: public -/
-@[rust_fun "core::hash::impls::{core::hash::Hash<u128>}::hash"]
-axiom U128.Insts.CoreHashHash.hash
-  {H : Type _} (HasherInst : core.hash.Hasher H) : Std.U128 → H → Result H
-
 /-- [core::hash::impls::{impl core::hash::Hash for u64}::hash]:
     Source: '/rustc/library/core/src/hash/mod.rs', lines 813:16-813:56; this code is generated from a macro invocation at: '/rustc/library/core/src/hash/mod.rs', lines 831:4-844:5
     Name pattern: [core::hash::impls::{core::hash::Hash<u64>}::hash]
@@ -499,6 +640,14 @@ axiom U128.Insts.CoreHashHash.hash
 @[rust_fun "core::hash::impls::{core::hash::Hash<u64>}::hash"]
 axiom U64.Insts.CoreHashHash.hash
   {H : Type _} (HasherInst : core.hash.Hasher H) : Std.U64 → H → Result H
+
+/-- [core::hash::impls::{impl core::hash::Hash for u128}::hash]:
+    Source: '/rustc/library/core/src/hash/mod.rs', lines 813:16-813:56; this code is generated from a macro invocation at: '/rustc/library/core/src/hash/mod.rs', lines 831:4-844:5
+    Name pattern: [core::hash::impls::{core::hash::Hash<u128>}::hash]
+    Visibility: public -/
+@[rust_fun "core::hash::impls::{core::hash::Hash<u128>}::hash"]
+axiom U128.Insts.CoreHashHash.hash
+  {H : Type _} (HasherInst : core.hash.Hasher H) : Std.U128 → H → Result H
 
 /-- [core::hash::impls::{impl core::hash::Hash for isize}::hash]:
     Source: '/rustc/library/core/src/hash/mod.rs', lines 813:16-813:56; this code is generated from a macro invocation at: '/rustc/library/core/src/hash/mod.rs', lines 831:4-844:5
@@ -737,6 +886,18 @@ axiom
   core.iter.adapters.chain.Chain A B → P → Result ((Option Std.Usize) ×
     (core.iter.adapters.chain.Chain A B))
 
+/-- [core::iter::adapters::chain::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::chain::Chain<A, B>}::min]:
+    Source: '/rustc/library/core/src/iter/adapters/chain.rs', lines 73:0-76:32
+    Name pattern: [core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::min] -/
+@[rust_fun
+  "core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::min"]
+axiom core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.min
+  {A : Type _} {B : Type _} {Clause0_Item : Type _} (traitsiteratorIteratorInst
+  : core.iter.traits.iterator.Iterator A Clause0_Item)
+  (traitsiteratorIteratorInst1 : core.iter.traits.iterator.Iterator B
+  Clause0_Item) (cmpOrdInst : core.cmp.Ord Clause0_Item) :
+  core.iter.adapters.chain.Chain A B → Result (Option Clause0_Item)
+
 /-- [core::iter::adapters::chain::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::chain::Chain<A, B>}::sum]:
     Source: '/rustc/library/core/src/iter/adapters/chain.rs', lines 73:0-76:32
     Name pattern: [core::iter::adapters::chain::{core::iter::traits::iterator::Iterator<core::iter::adapters::chain::Chain<@A, @B>, @Clause0_Item>}::sum] -/
@@ -775,6 +936,174 @@ axiom
   (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
   Clause0_Item Bool) :
   core.iter.adapters.filter.Filter I P → Result Std.Usize
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::next]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 97:4-97:41
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::next]
+    Visibility: public -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::next"]
+axiom
+  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.next
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} (traitsiteratorIteratorInst
+  : core.iter.traits.iterator.Iterator I Clause0_Item)
+  (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst : core.ops.function.FnMut
+  P Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P → Result ((Option Clause0_Item) ×
+    (core.iter.adapters.filter.Filter I P))
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::chain]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::chain] -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::chain"]
+axiom
+  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.chain
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} {U : Type _}
+  {Clause0_IntoIter : Type _} (traitsiteratorIteratorInst :
+  core.iter.traits.iterator.Iterator I Clause0_Item)
+  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
+  Clause0_Item Bool) (traitscollectIntoIteratorInst :
+  core.iter.traits.collect.IntoIterator U Clause0_Item Clause0_IntoIter) :
+  core.iter.adapters.filter.Filter I P → U → Result
+    (core.iter.adapters.chain.Chain (core.iter.adapters.filter.Filter I P)
+    Clause0_IntoIter)
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::map]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::map] -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::map"]
+axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.map
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} {B : Type _} {F : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool)
+  (opsfunctionFnMutFTupleClause0_ItemBInst : core.ops.function.FnMut F
+  Clause0_Item B) :
+  core.iter.adapters.filter.Filter I P → F → Result (core.iter.adapters.map.Map
+    (core.iter.adapters.filter.Filter I P) F)
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::filter]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::filter] -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::filter"]
+axiom
+  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.filter
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool)
+  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst1 : core.ops.function.FnMut
+  P1 Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P → P1 → Result
+    (core.iter.adapters.filter.Filter (core.iter.adapters.filter.Filter I P)
+    P1)
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::take_while]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::take_while] -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::take_while"]
+axiom
+  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.take_while
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool)
+  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst1 : core.ops.function.FnMut
+  P1 Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P → P1 → Result
+    (core.iter.adapters.take_while.TakeWhile (core.iter.adapters.filter.Filter
+    I P) P1)
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::all]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::all] -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::all"]
+axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.all
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} {F : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool)
+  (opsfunctionFnMutFTupleClause0_ItemBoolInst : core.ops.function.FnMut F
+  Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P → F → Result (Bool ×
+    (core.iter.adapters.filter.Filter I P))
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::any]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::any] -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::any"]
+axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.any
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} {F : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool)
+  (opsfunctionFnMutFTupleClause0_ItemBoolInst : core.ops.function.FnMut F
+  Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P → F → Result (Bool ×
+    (core.iter.adapters.filter.Filter I P))
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::find]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::find] -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::find"]
+axiom
+  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.find
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool)
+  (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst1 : core.ops.function.FnMut
+  P1 Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P → P1 → Result ((Option Clause0_Item) ×
+    (core.iter.adapters.filter.Filter I P))
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::position]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::position] -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::position"]
+axiom
+  core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.position
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} {P1 : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleShared0Clause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool)
+  (opsfunctionFnMutPTupleClause0_ItemBoolInst : core.ops.function.FnMut P1
+  Clause0_Item Bool) :
+  core.iter.adapters.filter.Filter I P → P1 → Result ((Option Std.Usize) ×
+    (core.iter.adapters.filter.Filter I P))
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::min]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::min] -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::min"]
+axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.min
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} (traitsiteratorIteratorInst
+  : core.iter.traits.iterator.Iterator I Clause0_Item)
+  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
+  Clause0_Item Bool) (cmpOrdInst : core.cmp.Ord Clause0_Item) :
+  core.iter.adapters.filter.Filter I P → Result (Option Clause0_Item)
+
+/-- [core::iter::adapters::filter::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::filter::Filter<I, P>}::sum]:
+    Source: '/rustc/library/core/src/iter/adapters/filter.rs', lines 90:0-92:31
+    Name pattern: [core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::sum] -/
+@[rust_fun
+  "core::iter::adapters::filter::{core::iter::traits::iterator::Iterator<core::iter::adapters::filter::Filter<@I, @P>, @Clause0_Item>}::sum"]
+axiom core.iter.adapters.filter.Filter.Insts.CoreIterTraitsIteratorIterator.sum
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} {S : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst :
+  core.ops.function.FnMut P Clause0_Item Bool) (traitsaccumSumInst :
+  core.iter.traits.accum.Sum S Clause0_Item) :
+  core.iter.adapters.filter.Filter I P → Result S
 
 /-- [core::iter::traits::iterator::Iterator::count]:
     Source: '/rustc/library/core/src/iter/traits/iterator.rs', lines 224:4-227:37
@@ -928,6 +1257,18 @@ axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.position
   core.iter.adapters.map.Map I F → P → Result ((Option Std.Usize) ×
     (core.iter.adapters.map.Map I F))
 
+/-- [core::iter::adapters::map::{impl core::iter::traits::iterator::Iterator<B> for core::iter::adapters::map::Map<I, F>}::min]:
+    Source: '/rustc/library/core/src/iter/adapters/map.rs', lines 99:0-101:27
+    Name pattern: [core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::min] -/
+@[rust_fun
+  "core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::min"]
+axiom core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.min
+  {B : Type _} {I : Type _} {F : Type _} {Clause0_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator I
+  Clause0_Item) (opsfunctionFnMutFTupleClause0_ItemBInst :
+  core.ops.function.FnMut F Clause0_Item B) (cmpOrdInst : core.cmp.Ord B) :
+  core.iter.adapters.map.Map I F → Result (Option B)
+
 /-- [core::iter::adapters::map::{impl core::iter::traits::iterator::Iterator<B> for core::iter::adapters::map::Map<I, F>}::sum]:
     Source: '/rustc/library/core/src/iter/adapters/map.rs', lines 99:0-101:27
     Name pattern: [core::iter::adapters::map::{core::iter::traits::iterator::Iterator<core::iter::adapters::map::Map<@I, @F>, @B>}::sum] -/
@@ -1065,6 +1406,18 @@ axiom core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.position
   P Clause0_Clause0_Item Bool) :
   core.iter.adapters.rev.Rev I → P → Result ((Option Std.Usize) ×
     (core.iter.adapters.rev.Rev I))
+
+/-- [core::iter::adapters::rev::{impl core::iter::traits::iterator::Iterator<Clause0_Clause0_Item> for core::iter::adapters::rev::Rev<I>}::min]:
+    Source: '/rustc/library/core/src/iter/adapters/rev.rs', lines 45:0-47:27
+    Name pattern: [core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::min] -/
+@[rust_fun
+  "core::iter::adapters::rev::{core::iter::traits::iterator::Iterator<core::iter::adapters::rev::Rev<@I>, @Clause0_Clause0_Item>}::min"]
+axiom core.iter.adapters.rev.Rev.Insts.CoreIterTraitsIteratorIterator.min
+  {I : Type _} {Clause0_Clause0_Item : Type _}
+  (traitsdouble_endedDoubleEndedIteratorInst :
+  core.iter.traits.double_ended.DoubleEndedIterator I Clause0_Clause0_Item)
+  (cmpOrdInst : core.cmp.Ord Clause0_Clause0_Item) :
+  core.iter.adapters.rev.Rev I → Result (Option Clause0_Clause0_Item)
 
 /-- [core::iter::adapters::rev::{impl core::iter::traits::iterator::Iterator<Clause0_Clause0_Item> for core::iter::adapters::rev::Rev<I>}::sum]:
     Source: '/rustc/library/core/src/iter/adapters/rev.rs', lines 45:0-47:27
@@ -1238,6 +1591,19 @@ axiom
   core.iter.adapters.take_while.TakeWhile I P → P1 → Result ((Option Std.Usize)
     × (core.iter.adapters.take_while.TakeWhile I P))
 
+/-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::min]:
+    Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
+    Name pattern: [core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::min] -/
+@[rust_fun
+  "core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::min"]
+axiom
+  core.iter.adapters.take_while.TakeWhile.Insts.CoreIterTraitsIteratorIterator.min
+  {I : Type _} {P : Type _} {Clause0_Item : Type _} (traitsiteratorIteratorInst
+  : core.iter.traits.iterator.Iterator I Clause0_Item)
+  (opsfunctionFnMutPTupleSharedClause0_ItemBoolInst : core.ops.function.FnMut P
+  Clause0_Item Bool) (cmpOrdInst : core.cmp.Ord Clause0_Item) :
+  core.iter.adapters.take_while.TakeWhile I P → Result (Option Clause0_Item)
+
 /-- [core::iter::adapters::take_while::{impl core::iter::traits::iterator::Iterator<Clause0_Item> for core::iter::adapters::take_while::TakeWhile<I, P>}::sum]:
     Source: '/rustc/library/core/src/iter/adapters/take_while.rs', lines 37:0-39:31
     Name pattern: [core::iter::adapters::take_while::{core::iter::traits::iterator::Iterator<core::iter::adapters::take_while::TakeWhile<@I, @P>, @Clause0_Item>}::sum] -/
@@ -1389,6 +1755,20 @@ axiom
   core.iter.adapters.zip.Zip A B → P → Result ((Option Std.Usize) ×
     (core.iter.adapters.zip.Zip A B))
 
+/-- [core::iter::adapters::zip::{impl core::iter::traits::iterator::Iterator<(Clause0_Item, Clause1_Item)> for core::iter::adapters::zip::Zip<A, B>}::min]:
+    Source: '/rustc/library/core/src/iter/adapters/zip.rs', lines 74:0-77:16
+    Name pattern: [core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::min] -/
+@[rust_fun
+  "core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::min"]
+axiom core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.min
+  {A : Type _} {B : Type _} {Clause0_Item : Type _} {Clause1_Item : Type _}
+  (traitsiteratorIteratorInst : core.iter.traits.iterator.Iterator A
+  Clause0_Item) (traitsiteratorIteratorInst1 :
+  core.iter.traits.iterator.Iterator B Clause1_Item) (cmpOrdPairInst :
+  core.cmp.Ord (Clause0_Item × Clause1_Item)) :
+  core.iter.adapters.zip.Zip A B → Result (Option (Clause0_Item ×
+    Clause1_Item))
+
 /-- [core::iter::adapters::zip::{impl core::iter::traits::iterator::Iterator<(Clause0_Item, Clause1_Item)> for core::iter::adapters::zip::Zip<A, B>}::sum]:
     Source: '/rustc/library/core/src/iter/adapters/zip.rs', lines 74:0-77:16
     Name pattern: [core::iter::adapters::zip::{core::iter::traits::iterator::Iterator<core::iter::adapters::zip::Zip<@A, @B>, (@Clause0_Item, @Clause1_Item)>}::sum] -/
@@ -1401,6 +1781,17 @@ axiom core.iter.adapters.zip.Zip.Insts.CoreIterTraitsIteratorIteratorPair.sum
   core.iter.traits.iterator.Iterator B Clause1_Item) (traitsaccumSumSPairInst :
   core.iter.traits.accum.Sum S (Clause0_Item × Clause1_Item)) :
   core.iter.adapters.zip.Zip A B → Result S
+
+/-- [core::iter::range::{impl core::iter::traits::iterator::Iterator<A> for core::ops::range::Range<A>}::min]:
+    Source: '/rustc/library/core/src/iter/range.rs', lines 1221:4-1223:15
+    Name pattern: [core::iter::range::{core::iter::traits::iterator::Iterator<core::ops::range::Range<@A>, @A>}::min]
+    Visibility: public -/
+@[rust_fun
+  "core::iter::range::{core::iter::traits::iterator::Iterator<core::ops::range::Range<@A>, @A>}::min"]
+axiom core.ops.range.Range.Insts.CoreIterTraitsIteratorIterator.min
+  {A : Type _} (StepInst : core.iter.range.Step A) (cmpOrdInst : core.cmp.Ord
+  A) :
+  core.ops.range.Range A → Result (Option A)
 
 /-- [core::iter::range::{impl core::iter::traits::iterator::Iterator<A> for core::ops::range::Range<A>}::count]:
     Source: '/rustc/library/core/src/iter/range.rs', lines 1202:4-1202:27
@@ -1464,6 +1855,16 @@ axiom core.num.error.TryFromIntError.Insts.CoreFmtDebug.fmt
 @[rust_fun "core::num::{u8}::is_ascii_digit"]
 axiom core.num.U8.is_ascii_digit : Std.U8 → Result Bool
 
+/-- [core::num::{u8}::{impl core::ops::function::FnMut<(&'_0 u8,), bool> for for<'_0_1> core::num::{u8}::is_ascii_digit<'_0_1>}::call_mut]:
+    Source: '/rustc/library/core/src/num/mod.rs', lines 964:4-964:46
+    Name pattern: [core::num::{u8}::{core::ops::function::FnMut<@, (&'0 u8), bool>}::call_mut]
+    Visibility: public -/
+@[rust_fun
+  "core::num::{u8}::{core::ops::function::FnMut<@, (&'0 u8), bool>}::call_mut"]
+axiom
+  core.num.U8.is_ascii_digit.Insts.CoreOpsFunctionFnMutTupleShared0U8Bool.call_mut
+  : Unit → Std.U8 → Result (Bool × Unit)
+
 /-- [core::num::{u8}::{impl core::ops::function::FnOnce<(&'_0 u8,), bool> for for<'_0_1> core::num::{u8}::is_ascii_digit<'_0_1>}::call_once]:
     Source: '/rustc/library/core/src/num/mod.rs', lines 964:4-964:46
     Name pattern: [core::num::{u8}::{core::ops::function::FnOnce<@, (&'0 u8), bool>}::call_once]
@@ -1474,12 +1875,12 @@ axiom
   core.num.U8.is_ascii_digit.Insts.CoreOpsFunctionFnOnceTupleShared0U8Bool.call_once
   : Unit → Std.U8 → Result Bool
 
-/-- [core::num::{u64}::count_ones]:
-    Source: '/rustc/library/core/src/num/uint_macros.rs', lines 84:8-84:44; this code is generated from a macro invocation at: '/rustc/library/core/src/num/mod.rs', lines 1324:4-1348:5
-    Name pattern: [core::num::{u64}::count_ones]
+/-- [core::num::{u32}::saturating_mul]:
+    Source: '/rustc/library/core/src/num/uint_macros.rs', lines 2614:8-2614:60; this code is generated from a macro invocation at: '/rustc/library/core/src/num/mod.rs', lines 1292:4-1316:5
+    Name pattern: [core::num::{u32}::saturating_mul]
     Visibility: public -/
-@[rust_fun "core::num::{u64}::count_ones"]
-axiom core.num.U64.count_ones : Std.U64 → Result Std.U32
+@[rust_fun "core::num::{u32}::saturating_mul"]
+axiom core.num.U32.saturating_mul : Std.U32 → Std.U32 → Result Std.U32
 
 /-- [core::num::{u64}::trailing_zeros]:
     Source: '/rustc/library/core/src/num/uint_macros.rs', lines 177:8-177:48; this code is generated from a macro invocation at: '/rustc/library/core/src/num/mod.rs', lines 1324:4-1348:5
@@ -1494,6 +1895,31 @@ axiom core.num.U64.trailing_zeros : Std.U64 → Result Std.U32
     Visibility: public -/
 @[rust_fun "core::num::{u64}::div_ceil"]
 axiom core.num.U64.div_ceil : Std.U64 → Std.U64 → Result Std.U64
+
+/-- [core::num::{u64}::count_ones]:
+    Source: '/rustc/library/core/src/num/uint_macros.rs', lines 84:8-84:44; this code is generated from a macro invocation at: '/rustc/library/core/src/num/mod.rs', lines 1324:4-1348:5
+    Name pattern: [core::num::{u64}::count_ones]
+    Visibility: public -/
+@[rust_fun "core::num::{u64}::count_ones"]
+axiom core.num.U64.count_ones : Std.U64 → Result Std.U32
+
+/-- [core::num::{usize}::checked_next_power_of_two]:
+    Source: '/rustc/library/core/src/num/uint_macros.rs', lines 3972:8-3972:68; this code is generated from a macro invocation at: '/rustc/library/core/src/num/mod.rs', lines 1454:4-1478:5
+    Name pattern: [core::num::{usize}::checked_next_power_of_two]
+    Visibility: public -/
+@[rust_fun "core::num::{usize}::checked_next_power_of_two"]
+axiom core.num.Usize.checked_next_power_of_two
+  : Std.Usize → Result (Option Std.Usize)
+
+/-- [core::num::{usize}::{impl core::ops::function::FnOnce<(usize,), core::option::Option<usize>> for core::num::{usize}::checked_next_power_of_two}::call_once]:
+    Source: '/rustc/library/core/src/num/uint_macros.rs', lines 3972:8-3972:68; this code is generated from a macro invocation at: '/rustc/library/core/src/num/mod.rs', lines 1454:4-1478:5
+    Name pattern: [core::num::{usize}::{core::ops::function::FnOnce<@, (usize), core::option::Option<usize>>}::call_once]
+    Visibility: public -/
+@[rust_fun
+  "core::num::{usize}::{core::ops::function::FnOnce<@, (usize), core::option::Option<usize>>}::call_once"]
+axiom
+  core.num.Usize.checked_next_power_of_two.Insts.CoreOpsFunctionFnOnceTupleUsizeOptionUsize.call_once
+  : Unit → Std.Usize → Result (Option Std.Usize)
 
 /-- [core::num::{usize}::trailing_zeros]:
     Source: '/rustc/library/core/src/num/uint_macros.rs', lines 177:8-177:48; this code is generated from a macro invocation at: '/rustc/library/core/src/num/mod.rs', lines 1454:4-1478:5
@@ -1543,6 +1969,24 @@ axiom core.num.nonzero.NonZeroUsizeNonZeroUsizeInner.MIN
   :
   Result (core.num.nonzero.NonZero Std.Usize
     core.num.niche_types.NonZeroUsizeInner)
+
+/-- [core::ops::arith::{impl core::ops::arith::Add<&'_0 usize, usize> for &'_1 usize}::add]:
+    Source: '/rustc/library/core/src/internal_macros.rs', lines 49:12-49:68; this code is generated from a macro invocation at: '/rustc/library/core/src/ops/arith.rs', lines 113:0-113:82
+    Name pattern: [core::ops::arith::{core::ops::arith::Add<&'1 usize, &'0 usize, usize>}::add]
+    Visibility: public -/
+@[rust_fun
+  "core::ops::arith::{core::ops::arith::Add<&'1 usize, &'0 usize, usize>}::add"]
+axiom Shared1Usize.Insts.CoreOpsArithAddShared0UsizeUsize.add
+  : Std.Usize → Std.Usize → Result Std.Usize
+
+/-- [core::ops::arith::{impl core::ops::arith::Add<&'_0 usize, usize> for usize}::add]:
+    Source: '/rustc/library/core/src/internal_macros.rs', lines 38:12-38:68; this code is generated from a macro invocation at: '/rustc/library/core/src/ops/arith.rs', lines 113:0-113:82
+    Name pattern: [core::ops::arith::{core::ops::arith::Add<usize, &'0 usize, usize>}::add]
+    Visibility: public -/
+@[rust_fun
+  "core::ops::arith::{core::ops::arith::Add<usize, &'0 usize, usize>}::add"]
+axiom Usize.Insts.CoreOpsArithAddShared0UsizeUsize.add
+  : Std.Usize → Std.Usize → Result Std.Usize
 
 /-- [core::ops::bit::{impl core::ops::bit::BitAnd<u64, u64> for &'_0 u64}::bitand]:
     Source: '/rustc/library/core/src/internal_macros.rs', lines 27:12-27:67; this code is generated from a macro invocation at: '/rustc/library/core/src/ops/bit.rs', lines 187:0-187:73
@@ -1722,12 +2166,15 @@ axiom core.option.Option.Some.Insts.CoreOpsFunctionFnOnceTupleTOption.call_once
 @[rust_fun "core::option::{core::option::Option<@T>}::is_some"]
 axiom core.option.Option.is_some0Mut1T0 {T0 : Type _} : Option T0 → Bool
 
-/-- [core::option::{core::option::Option<T>}::is_none::<_, &_ mut _>]:
-    Source: '/rustc/library/core/src/option.rs', lines 682:4-682:39
-    Name pattern: [core::option::{core::option::Option<@T>}::is_none]
+/-- [core::option::{core::option::Option<T>}::is_none_or]:
+    Source: '/rustc/library/core/src/option.rs', lines 708:4-708:95
+    Name pattern: [core::option::{core::option::Option<@T>}::is_none_or]
     Visibility: public -/
-@[rust_fun "core::option::{core::option::Option<@T>}::is_none"]
-axiom core.option.Option.is_none0Mut1T0 {T0 : Type _} : Option T0 → Bool
+@[rust_fun "core::option::{core::option::Option<@T>}::is_none_or"]
+axiom core.option.Option.is_none_or
+  {T : Type _} {T1 : Type _} (opsfunctionFnOnceT1TupleTBoolInst :
+  core.ops.function.FnOnce T1 T Bool) :
+  Option T → T1 → Result Bool
 
 /-- [core::option::{core::option::Option<T>}::as_ref]:
     Source: '/rustc/library/core/src/option.rs', lines 743:4-743:44
@@ -1760,6 +2207,16 @@ axiom core.option.Option.expect0Mut1T0
 axiom core.option.Option.unwrapMut0T0
   {T0 : Type _} : Option T0 → Result (T0 × (T0 → Option T0))
 
+/-- [core::option::{core::option::Option<T>}::unwrap_or_else]:
+    Source: '/rustc/library/core/src/option.rs', lines 1061:4-1063:52
+    Name pattern: [core::option::{core::option::Option<@T>}::unwrap_or_else]
+    Visibility: public -/
+@[rust_fun "core::option::{core::option::Option<@T>}::unwrap_or_else"]
+axiom core.option.Option.unwrap_or_else
+  {T : Type _} {F : Type _} (opsfunctionFnOnceFTupleTInst :
+  core.ops.function.FnOnce F Unit T) :
+  Option T → F → Result T
+
 /-- [core::option::{core::option::Option<T>}::unwrap_or_default]:
     Source: '/rustc/library/core/src/option.rs', lines 1093:4-1095:27
     Name pattern: [core::option::{core::option::Option<@T>}::unwrap_or_default]
@@ -1778,17 +2235,6 @@ axiom core.option.Option.map_or
   {T : Type _} {U : Type _} {F : Type _} (opsfunctionFnOnceFTupleTUInst :
   core.ops.function.FnOnce F T U) :
   Option T → U → F → Result U
-
-/-- [core::option::{core::option::Option<T>}::map_or_else]:
-    Source: '/rustc/library/core/src/option.rs', lines 1271:4-1274:53
-    Name pattern: [core::option::{core::option::Option<@T>}::map_or_else]
-    Visibility: public -/
-@[rust_fun "core::option::{core::option::Option<@T>}::map_or_else"]
-axiom core.option.Option.map_or_else
-  {T : Type _} {U : Type _} {D : Type _} {F : Type _}
-  (opsfunctionFnOnceDTupleUInst : core.ops.function.FnOnce D Unit U)
-  (opsfunctionFnOnceFTupleTUInst : core.ops.function.FnOnce F T U) :
-  Option T → D → F → Result U
 
 /-- [core::option::{core::option::Option<T>}::ok_or_else]:
     Source: '/rustc/library/core/src/option.rs', lines 1361:4-1363:52
@@ -1865,6 +2311,15 @@ axiom core.option.OptionShared0T.copied
   {T : Type _} (markerCopyInst : core.marker.Copy T) :
   Option T → Result (Option T)
 
+/-- [core::option::{core::option::Option<&'_0 T>}::cloned]:
+    Source: '/rustc/library/core/src/option.rs', lines 2162:4-2164:17
+    Name pattern: [core::option::{core::option::Option<&'0 @T>}::cloned]
+    Visibility: public -/
+@[rust_fun "core::option::{core::option::Option<&'0 @T>}::cloned"]
+axiom core.option.OptionShared0T.cloned
+  {T : Type _} (cloneCloneInst : core.clone.Clone T) :
+  Option T → Result (Option T)
+
 /-- [core::option::{impl core::clone::Clone for core::option::Option<T>}::clone]:
     Source: '/rustc/library/core/src/option.rs', lines 2278:4-2278:27
     Name pattern: [core::option::{core::clone::Clone<core::option::Option<@T>>}::clone]
@@ -1883,6 +2338,25 @@ axiom core.option.Option.Insts.CoreCloneClone.clone
   "core::option::{core::default::Default<core::option::Option<@T>>}::default"]
 axiom core.option.Option.Insts.CoreDefaultDefault.default
   (T : Type _) : Result (Option T)
+
+/-- [core::option::{impl core::cmp::PartialOrd<core::option::Option<T>> for core::option::Option<T>}::partial_cmp]:
+    Source: '/rustc/library/core/src/option.rs', lines 2462:4-2462:64
+    Name pattern: [core::option::{core::cmp::PartialOrd<core::option::Option<@T>, core::option::Option<@T>>}::partial_cmp]
+    Visibility: public -/
+@[rust_fun
+  "core::option::{core::cmp::PartialOrd<core::option::Option<@T>, core::option::Option<@T>>}::partial_cmp"]
+axiom core.option.Option.Insts.CoreCmpPartialOrdOption.partial_cmp
+  {T : Type _} (cmpPartialOrdInst : core.cmp.PartialOrd T T) :
+  Option T → Option T → Result (Option Ordering)
+
+/-- [core::option::{impl core::cmp::Ord for core::option::Option<T>}::cmp]:
+    Source: '/rustc/library/core/src/option.rs', lines 2476:4-2476:48
+    Name pattern: [core::option::{core::cmp::Ord<core::option::Option<@T>>}::cmp]
+    Visibility: public -/
+@[rust_fun "core::option::{core::cmp::Ord<core::option::Option<@T>>}::cmp"]
+axiom core.option.Option.Insts.CoreCmpOrd.cmp
+  {T : Type _} (cmpOrdInst : core.cmp.Ord T) :
+  Option T → Option T → Result Ordering
 
 /-- [core::result::{impl core::fmt::Debug for core::result::Result<T, E>}::fmt]:
     Source: '/rustc/library/core/src/result.rs', lines 553:15-553:20
@@ -1922,6 +2396,14 @@ axiom core.result.Result.is_err
 axiom core.result.Result.ok
   {T : Type _} {E : Type _} : core.result.Result T E → Result (Option T)
 
+/-- [core::result::{core::result::Result<T, E>}::err]:
+    Source: '/rustc/library/core/src/result.rs', lines 737:4-740:28
+    Name pattern: [core::result::{core::result::Result<@T, @E>}::err]
+    Visibility: public -/
+@[rust_fun "core::result::{core::result::Result<@T, @E>}::err"]
+axiom core.result.Result.err
+  {T : Type _} {E : Type _} : core.result.Result T E → Result (Option E)
+
 /-- [core::result::{core::result::Result<T, E>}::as_ref]:
     Source: '/rustc/library/core/src/result.rs', lines 769:4-769:48
     Name pattern: [core::result::{core::result::Result<@T, @E>}::as_ref]
@@ -1941,15 +2423,83 @@ axiom core.result.Result.map
   (opsfunctionFnOnceFTupleTUInst : core.ops.function.FnOnce F T U) :
   core.result.Result T E → F → Result (core.result.Result U E)
 
+/-- [core::result::{core::result::Result<T, E>}::map_err::<_, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>, leap_kernel::parse::{leap_kernel::parse::Input}::settle_batch::{closure}<_>>]:
+    Source: '/rustc/library/core/src/result.rs', lines 961:4-963:53
+    Name pattern: [core::result::{core::result::Result<@T, @E>}::map_err]
+    Visibility: public -/
+@[rust_fun "core::result::{core::result::Result<@T, @E>}::map_err"]
+axiom
+  core.result.Result.map_errT0ErrorDiagnosticErrorDiagnosticsettle_batchclosure
+  {T0 : Type _} :
+  core.result.Result T0 (error_ast.Error error.Diagnostic) →
+    parse.Input.settle_batch.closure → Result ((core.result.Result T0
+    (error_ast.Error error.Diagnostic)) × parse.Input.settle_batch.closure)
+
+/-- [core::result::{core::result::Result<T, E>}::unwrap_or_default]:
+    Source: '/rustc/library/core/src/result.rs', lines 1264:4-1267:28
+    Name pattern: [core::result::{core::result::Result<@T, @E>}::unwrap_or_default]
+    Visibility: public -/
+@[rust_fun "core::result::{core::result::Result<@T, @E>}::unwrap_or_default"]
+axiom core.result.Result.unwrap_or_default
+  {T : Type _} {E : Type _} (defaultDefaultInst : core.default.Default T) :
+  core.result.Result T E → Result T
+
+/-- [num_bigint::biguint::convert::{impl num_traits::cast::ToPrimitive for num_bigint::biguint::BigUint}::to_u64]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint/convert.rs', lines 324:4-324:35
+    Name pattern: [num_bigint::biguint::convert::{num_traits::cast::ToPrimitive<num_bigint::biguint::BigUint>}::to_u64]
+    Visibility: public -/
+@[rust_fun
+  "num_bigint::biguint::convert::{num_traits::cast::ToPrimitive<num_bigint::biguint::BigUint>}::to_u64"]
+axiom num_bigint.biguint.BigUint.Insts.Num_traitsCastToPrimitive.to_u64
+  : num_bigint.biguint.BigUint → Result (Option Std.U64)
+
+/-- [num_bigint::biguint::{num_bigint::biguint::BigUint}::to_u32_digits]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 771:4-771:43
+    Name pattern: [num_bigint::biguint::{num_bigint::biguint::BigUint}::to_u32_digits]
+    Visibility: public -/
+@[rust_fun
+  "num_bigint::biguint::{num_bigint::biguint::BigUint}::to_u32_digits"]
+axiom num_bigint.biguint.BigUint.to_u32_digits
+  : num_bigint.biguint.BigUint → Result (alloc.vec.Vec Std.U32)
+
+/-- [num_bigint::biguint::{num_bigint::biguint::BigUint}::new]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 569:4-569:43
+    Name pattern: [num_bigint::biguint::{num_bigint::biguint::BigUint}::new]
+    Visibility: public -/
+@[rust_fun "num_bigint::biguint::{num_bigint::biguint::BigUint}::new"]
+axiom num_bigint.biguint.BigUint.new
+  : alloc.vec.Vec Std.U32 → Result num_bigint.biguint.BigUint
+
+/-- [num_bigint::biguint::{impl num_traits::identities::Zero for num_bigint::biguint::BigUint}::zero]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 155:4-155:24
+    Name pattern: [num_bigint::biguint::{num_traits::identities::Zero<num_bigint::biguint::BigUint>}::zero]
+    Visibility: public -/
+@[rust_fun
+  "num_bigint::biguint::{num_traits::identities::Zero<num_bigint::biguint::BigUint>}::zero"]
+axiom num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.zero
+  : Result num_bigint.biguint.BigUint
+
+/-- [alloc::vec::{alloc::vec::Vec<T>}::split_off]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 3193:4-3195:17
+    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::split_off]
+    Visibility: public -/
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::split_off"]
+axiom alloc.vec.Vec.split_off
+  {T : Type _} {A : Type _} (corecloneCloneInst : core.clone.Clone A) :
+  alloc.vec.Vec T → Std.Usize → Result ((alloc.vec.Vec T) × (alloc.vec.Vec T))
+
+/-- [alloc::vec::{alloc::vec::Vec<T>}::is_empty]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 3160:4-3160:40
+    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::is_empty]
+    Visibility: public -/
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::is_empty"]
+axiom alloc.vec.Vec.is_empty
+  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result Bool
+
 /-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::get]:
     Source: 'src/storage/packed.rs', lines 55:4-59:5 -/
 axiom storage.packed.Pages.get
   {T : Type _} : storage.packed.Pages T → Std.Usize → Result T
-
-/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::HashSlots}::as_slice]:
-    Source: 'src/storage/packed.rs', lines 126:4-128:5 -/
-axiom storage.packed.HashSlots.as_slice
-  : storage.packed.HashSlots → Result (Slice Std.U64)
 
 /-- [alloc::vec::{alloc::vec::Vec<T>}::as_slice]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1856:4-1856:40
@@ -1958,6 +2508,20 @@ axiom storage.packed.HashSlots.as_slice
 @[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::as_slice"]
 axiom alloc.vec.Vec.as_slice
   {T : Type _} (A : Type _) : alloc.vec.Vec T → Result (Slice T)
+
+/-- [alloc::sync::{alloc::sync::Arc<T>}::get_mut]:
+    Source: '/rustc/library/alloc/src/sync.rs', lines 2791:4-2791:53
+    Name pattern: [alloc::sync::{alloc::sync::Arc<@T>}::get_mut]
+    Visibility: public -/
+@[rust_fun "alloc::sync::{alloc::sync::Arc<@T>}::get_mut"]
+axiom alloc.sync.Arc.get_mut
+  {T : Type _} (A : Type _) :
+  alloc.sync.Arc T → Result ((Option T) × (Option T → alloc.sync.Arc T))
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::HashSlots}::as_slice]:
+    Source: 'src/storage/packed.rs', lines 126:4-128:5 -/
+axiom storage.packed.HashSlots.as_slice
+  : storage.packed.HashSlots → Result (Slice Std.U64)
 
 /-- [rustc_hash::{impl core::hash::BuildHasher<rustc_hash::FxHasher> for rustc_hash::FxBuildHasher}::build_hasher]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 324:4-324:38
@@ -2012,30 +2576,6 @@ axiom std.collections.hash.map.HashMap.get
   (corehashHashInst1 : core.hash.Hash Q) (corecmpEqInst1 : core.cmp.Eq Q) :
   std.collections.hash.map.HashMap K V S A → Q → Result (Option V)
 
-/-- [alloc::sync::{impl core::fmt::Display for alloc::sync::Arc<T>}::fmt]:
-    Source: '/rustc/library/alloc/src/sync.rs', lines 3884:4-3884:60
-    Name pattern: [alloc::sync::{core::fmt::Display<alloc::sync::Arc<@T>>}::fmt]
-    Visibility: public -/
-@[rust_fun "alloc::sync::{core::fmt::Display<alloc::sync::Arc<@T>>}::fmt"]
-axiom alloc.sync.Arc.Insts.CoreFmtDisplay.fmt
-  {T : Type _} (A : Type _) (corefmtDisplayInst : core.fmt.Display T) :
-  alloc.sync.Arc T → core.fmt.Formatter → Result ((core.result.Result Unit
-    core.fmt.Error) × core.fmt.Formatter)
-
-/-- [alloc::fmt::format]:
-    Source: '/rustc/library/alloc/src/fmt.rs', lines 651:0-651:52
-    Name pattern: [alloc::fmt::format]
-    Visibility: public -/
-@[rust_fun "alloc::fmt::format"]
-axiom alloc.fmt.format : core.fmt.Arguments → Result String
-
-/-- [leap_kernel::quotient::declare]:
-    Source: 'src/quotient.rs', lines 16:0-94:1 -/
-axiom quotient.declare
-  :
-  parse.Input → env.Decl → Str → Result ((core.result.Result Unit
-    (error_ast.Error error.Diagnostic)) × parse.Input)
-
 /-- [std::collections::hash::set::{std::collections::hash::set::HashSet<T, S, A>}::remove]:
     Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1081:4-1084:21
     Name pattern: [std::collections::hash::set::{std::collections::hash::set::HashSet<@T, @S, @A>}::remove]
@@ -2064,48 +2604,6 @@ axiom std.collections.hash.map.HashMap.insert
   std.collections.hash.map.HashMap K V S A → K → V → Result ((Option V) ×
     (std.collections.hash.map.HashMap K V S A))
 
-/-- [rustc_hash::{impl core::default::Default for rustc_hash::FxBuildHasher}::default]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 318:44-318:51
-    Name pattern: [rustc_hash::{core::default::Default<rustc_hash::FxBuildHasher>}::default]
-    Visibility: public -/
-@[rust_fun
-  "rustc_hash::{core::default::Default<rustc_hash::FxBuildHasher>}::default"]
-axiom rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default
-  : Result rustc_hash.FxBuildHasher
-
-/-- [alloc::sync::{alloc::sync::Arc<T>}::get_mut]:
-    Source: '/rustc/library/alloc/src/sync.rs', lines 2791:4-2791:53
-    Name pattern: [alloc::sync::{alloc::sync::Arc<@T>}::get_mut]
-    Visibility: public -/
-@[rust_fun "alloc::sync::{alloc::sync::Arc<@T>}::get_mut"]
-axiom alloc.sync.Arc.get_mut
-  {T : Type _} (A : Type _) :
-  alloc.sync.Arc T → Result ((Option T) × (Option T → alloc.sync.Arc T))
-
-/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::next]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2105:4-2105:48
-    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::next]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::next"]
-axiom
-  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next
-  {K : Type _} {V : Type _} :
-  std.collections.hash.map.Iter K V → Result ((Option (K × V)) ×
-    (std.collections.hash.map.Iter K V))
-
-/-- [std::collections::hash::map::{impl core::default::Default for std::collections::hash::map::HashMap<K, V, S, alloc::alloc::Global>}::default]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1494:4-1494:36
-    Name pattern: [std::collections::hash::map::{core::default::Default<std::collections::hash::map::HashMap<@K, @V, @S, alloc::alloc::Global>>}::default]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{core::default::Default<std::collections::hash::map::HashMap<@K, @V, @S, alloc::alloc::Global>>}::default"]
-axiom
-  std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
-  (K : Type _) (V : Type _) {S : Type _} (coredefaultDefaultInst :
-  core.default.Default S) :
-  Result (std.collections.hash.map.HashMap K V S alloc.alloc.Global)
-
 /-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::is_empty]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 745:4-745:34
     Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::is_empty]
@@ -2115,256 +2613,6 @@ axiom
 axiom std.collections.hash.map.HashMap.is_empty
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
   std.collections.hash.map.HashMap K V S A → Result Bool
-
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::len]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 727:4-727:30
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::len]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::len"]
-axiom std.collections.hash.map.HashMap.len
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
-  std.collections.hash.map.HashMap K V S A → Result Std.Usize
-
-/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::iter]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 675:4-675:40
-    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::iter]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::iter"]
-axiom std.collections.hash.map.HashMap.iter
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
-  std.collections.hash.map.HashMap K V S A → Result
-    (std.collections.hash.map.Iter K V)
-
-/-- [alloc::vec::{alloc::vec::Vec<T>}::is_empty]:
-    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 3160:4-3160:40
-    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::is_empty]
-    Visibility: public -/
-@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::is_empty"]
-axiom alloc.vec.Vec.is_empty
-  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result Bool
-
-/-- [alloc::vec::{alloc::vec::Vec<T>}::append]:
-    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 2979:4-2979:46
-    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::append]
-    Visibility: public -/
-@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::append"]
-axiom alloc.vec.Vec.append
-  {T : Type _} (A : Type _) :
-  alloc.vec.Vec T → alloc.vec.Vec T → Result ((alloc.vec.Vec T) ×
-    (alloc.vec.Vec T))
-
-/-- [alloc::vec::{alloc::vec::Vec<T>}::capacity]:
-    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1444:4-1444:41
-    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::capacity]
-    Visibility: public -/
-@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::capacity"]
-axiom alloc.vec.Vec.capacity
-  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result Std.Usize
-
-/-- [rustc_hash::{impl core::clone::Clone for rustc_hash::FxBuildHasher}::clone]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 317:15-317:20
-    Name pattern: [rustc_hash::{core::clone::Clone<rustc_hash::FxBuildHasher>}::clone]
-    Visibility: public -/
-@[rust_fun
-  "rustc_hash::{core::clone::Clone<rustc_hash::FxBuildHasher>}::clone"]
-axiom rustc_hash.FxBuildHasher.Insts.CoreCloneClone.clone
-  : rustc_hash.FxBuildHasher → Result rustc_hash.FxBuildHasher
-
-/-- [std::collections::hash::map::{impl core::clone::Clone for std::collections::hash::map::HashMap<K, V, S, A>}::clone]:
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1437:4-1437:27
-    Name pattern: [std::collections::hash::map::{core::clone::Clone<std::collections::hash::map::HashMap<@K, @V, @S, @A>>}::clone]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::map::{core::clone::Clone<std::collections::hash::map::HashMap<@K, @V, @S, @A>>}::clone"]
-axiom std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
-  {K : Type _} {V : Type _} {S : Type _} {A : Type _} (corecloneCloneInst :
-  core.clone.Clone K) (corecloneCloneInst1 : core.clone.Clone V)
-  (corecloneCloneInst2 : core.clone.Clone S) (corecloneCloneInst3 :
-  core.clone.Clone A) :
-  std.collections.hash.map.HashMap K V S A → Result
-    (std.collections.hash.map.HashMap K V S A)
-
-/-- [alloc::vec::{alloc::vec::Vec<T>}::pop]:
-    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 2901:4-2901:38
-    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::pop]
-    Visibility: public -/
-@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::pop"]
-axiom alloc.vec.Vec.pop
-  {T : Type _} (A : Type _) :
-  alloc.vec.Vec T → Result ((Option T) × (alloc.vec.Vec T))
-
-/-- [alloc::vec::{alloc::vec::Vec<T>}::clear]:
-    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 3103:4-3103:27
-    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::clear]
-    Visibility: public -/
-@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::clear"]
-axiom alloc.vec.Vec.clear
-  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result (alloc.vec.Vec T)
-
-/-- [alloc::string::{impl alloc::string::ToString for T}::to_string]:
-    Source: '/rustc/library/alloc/src/string.rs', lines 2965:4-2965:33
-    Name pattern: [alloc::string::{alloc::string::ToString<@T>}::to_string]
-    Visibility: public -/
-@[rust_fun "alloc::string::{alloc::string::ToString<@T>}::to_string"]
-axiom alloc.string.ToString.Blanket.to_string
-  {T : Type _} (corefmtDisplayInst : core.fmt.Display T) : T → Result String
-
-/-- [std::collections::hash::set::{impl core::default::Default for std::collections::hash::set::HashSet<T, S, alloc::alloc::Global>}::default]:
-    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1285:4-1285:33
-    Name pattern: [std::collections::hash::set::{core::default::Default<std::collections::hash::set::HashSet<@T, @S, alloc::alloc::Global>>}::default]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::set::{core::default::Default<std::collections::hash::set::HashSet<@T, @S, alloc::alloc::Global>>}::default"]
-axiom std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
-  (T : Type _) {S : Type _} (coredefaultDefaultInst : core.default.Default S) :
-  Result (std.collections.hash.set.HashSet T S alloc.alloc.Global)
-
-/-- [alloc::boxed::{impl core::hash::Hash for alloc::boxed::Box<T>}::hash]:
-    Source: '/rustc/library/alloc/src/boxed.rs', lines 2227:4-2227:44
-    Name pattern: [alloc::boxed::{core::hash::Hash<Box<@T>>}::hash]
-    Visibility: public -/
-@[rust_fun "alloc::boxed::{core::hash::Hash<Box<@T>>}::hash"]
-axiom Box.Insts.CoreHashHash.hash
-  {T : Type _} (A : Type _) {H : Type _} (corehashHashInst : core.hash.Hash T)
-  (corehashHasherInst : core.hash.Hasher H) :
-  T → H → Result H
-
-/-- [alloc::boxed::{impl core::cmp::PartialEq<alloc::boxed::Box<T>> for alloc::boxed::Box<T>}::ne]:
-    Source: '/rustc/library/alloc/src/boxed.rs', lines 2185:4-2185:38
-    Name pattern: [alloc::boxed::{core::cmp::PartialEq<Box<@T>, Box<@T>>}::ne]
-    Visibility: public -/
-@[rust_fun "alloc::boxed::{core::cmp::PartialEq<Box<@T>, Box<@T>>}::ne"]
-axiom Box.Insts.CoreCmpPartialEqBox.ne
-  {T : Type _} (A : Type _) (corecmpPartialEqInst : core.cmp.PartialEq T T) :
-  T → T → Result Bool
-
-/-- [alloc::vec::{impl core::default::Default for alloc::vec::Vec<T>}::default]:
-    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 4417:4-4417:26
-    Name pattern: [alloc::vec::{core::default::Default<alloc::vec::Vec<@T>>}::default]
-    Visibility: public -/
-@[rust_fun
-  "alloc::vec::{core::default::Default<alloc::vec::Vec<@T>>}::default"]
-axiom alloc.vec.Vec.Insts.CoreDefaultDefault.default
-  (T : Type _) : Result (alloc.vec.Vec T)
-
-/-- [core::tuple::{impl core::default::Default for (U, T)}::default]:
-    Source: '/rustc/library/core/src/tuple.rs', lines 126:16-126:41; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::tuple::{core::default::Default<(@U, @T)>}::default]
-    Visibility: public -/
-@[rust_fun "core::tuple::{core::default::Default<(@U, @T)>}::default"]
-axiom Pair.Insts.CoreDefaultDefault.default
-  {U : Type _} {T : Type _} (defaultDefaultInst : core.default.Default U)
-  (defaultDefaultInst1 : core.default.Default T) :
-  Result (U × T)
-
-/-- [core::tuple::{impl core::default::Default for (V, U, T)}::default]:
-    Source: '/rustc/library/core/src/tuple.rs', lines 126:16-126:41; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::tuple::{core::default::Default<(@V, @U, @T)>}::default]
-    Visibility: public -/
-@[rust_fun "core::tuple::{core::default::Default<(@V, @U, @T)>}::default"]
-axiom TupleVUT.Insts.CoreDefaultDefault.default
-  {V : Type _} {U : Type _} {T : Type _} (defaultDefaultInst :
-  core.default.Default V) (defaultDefaultInst1 : core.default.Default U)
-  (defaultDefaultInst2 : core.default.Default T) :
-  Result (V × U × T)
-
-/-- [alloc::string::{impl core::clone::Clone for alloc::string::String}::clone]:
-    Source: '/rustc/library/alloc/src/string.rs', lines 2425:4-2425:27
-    Name pattern: [alloc::string::{core::clone::Clone<alloc::string::String>}::clone]
-    Visibility: public -/
-@[rust_fun "alloc::string::{core::clone::Clone<alloc::string::String>}::clone"]
-axiom alloc.string.String.Insts.CoreCloneClone.clone : String → Result String
-
-/-- [alloc::str::{impl alloc::borrow::ToOwned<alloc::string::String> for str}::to_owned]:
-    Source: '/rustc/library/alloc/src/str.rs', lines 252:4-252:32
-    Name pattern: [alloc::str::{alloc::borrow::ToOwned<str, alloc::string::String>}::to_owned]
-    Visibility: public -/
-@[rust_fun
-  "alloc::str::{alloc::borrow::ToOwned<str, alloc::string::String>}::to_owned"]
-axiom Str.Insts.AllocBorrowToOwnedString.to_owned : Str → Result String
-
-/-- [std::panic::catch_unwind::<core::panic::unwind_safe::AssertUnwindSafe<leap_kernel::parse::worker_entry::{closure}<_, _, _, _, _, _, _, _, _, _, _>>, core::result::Result<(), (usize, leap_kernel::error_ast::Error<leap_kernel::error::Diagnostic>)>>]:
-    Source: '/rustc/library/std/src/panic.rs', lines 358:0-358:72
-    Name pattern: [std::panic::catch_unwind]
-    Visibility: public -/
-@[rust_fun "std::panic::catch_unwind"]
-axiom
-  std.panic.catch_unwindAssertUnwindSafeworker_entryclosureResultTuplePairUsizeErrorDiagnostic
-  (corepanicunwind_safeUnwindSafeAssertUnwindSafeworker_entryclosureInst :
-  core.panic.unwind_safe.UnwindSafeAssertUnwindSafeworker_entryclosure) :
-  core.panic.unwind_safe.AssertUnwindSafe parse.worker_entry.closure → Result
-    ((core.result.Result (core.result.Result Unit (Std.Usize × (error_ast.Error
-    error.Diagnostic))) (Dyn.{0, 0} (fun (_dyn : Type 0) => core.any.Any.{0} _dyn))) ×
-    (core.panic.unwind_safe.AssertUnwindSafe parse.worker_entry.closure) ×
-    (core.panic.unwind_safe.AssertUnwindSafe parse.worker_entry.closure) ×
-    (core.panic.unwind_safe.AssertUnwindSafe parse.worker_entry.closure) ×
-    (core.panic.unwind_safe.AssertUnwindSafe parse.worker_entry.closure))
-
-/-- [std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<T>}::new]:
-    Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 350:4-350:38
-    Name pattern: [std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::new]
-    Visibility: public -/
-@[rust_fun
-  "std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::new"]
-axiom std.sync.poison.mutex.Mutex.new
-  {T : Type _} : T → Result (std.sync.poison.mutex.Mutex T)
-
-/-- [core::sync::atomic::{core::sync::atomic::Atomic<u8, core::sync::atomic::private::Align1<u8>>}::new]:
-    Source: '/rustc/library/core/src/sync/atomic.rs', lines 2882:12-2882:50; this code is generated from a macro invocation at: '/rustc/library/core/src/sync/atomic.rs', lines 4040:0-4057:1
-    Name pattern: [core::sync::atomic::{core::sync::atomic::Atomic<u8, core::sync::atomic::private::Align1<u8>>}::new]
-    Visibility: public -/
-@[rust_fun
-  "core::sync::atomic::{core::sync::atomic::Atomic<u8, core::sync::atomic::private::Align1<u8>>}::new"]
-axiom core.sync.atomic.AtomicU8Align1U8.new
-  :
-  Std.U8 → Result (core.sync.atomic.Atomic Std.U8
-    (core.sync.atomic.private.Align1 Std.U8))
-
-/-- [num_bigint::biguint::convert::{impl num_traits::cast::ToPrimitive for num_bigint::biguint::BigUint}::to_u64]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint/convert.rs', lines 324:4-324:35
-    Name pattern: [num_bigint::biguint::convert::{num_traits::cast::ToPrimitive<num_bigint::biguint::BigUint>}::to_u64]
-    Visibility: public -/
-@[rust_fun
-  "num_bigint::biguint::convert::{num_traits::cast::ToPrimitive<num_bigint::biguint::BigUint>}::to_u64"]
-axiom num_bigint.biguint.BigUint.Insts.Num_traitsCastToPrimitive.to_u64
-  : num_bigint.biguint.BigUint → Result (Option Std.U64)
-
-/-- [num_bigint::biguint::{num_bigint::biguint::BigUint}::to_u32_digits]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 771:4-771:43
-    Name pattern: [num_bigint::biguint::{num_bigint::biguint::BigUint}::to_u32_digits]
-    Visibility: public -/
-@[rust_fun
-  "num_bigint::biguint::{num_bigint::biguint::BigUint}::to_u32_digits"]
-axiom num_bigint.biguint.BigUint.to_u32_digits
-  : num_bigint.biguint.BigUint → Result (alloc.vec.Vec Std.U32)
-
-/-- [num_bigint::biguint::{num_bigint::biguint::BigUint}::new]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 569:4-569:43
-    Name pattern: [num_bigint::biguint::{num_bigint::biguint::BigUint}::new]
-    Visibility: public -/
-@[rust_fun "num_bigint::biguint::{num_bigint::biguint::BigUint}::new"]
-axiom num_bigint.biguint.BigUint.new
-  : alloc.vec.Vec Std.U32 → Result num_bigint.biguint.BigUint
-
-/-- [num_bigint::biguint::{impl num_traits::identities::Zero for num_bigint::biguint::BigUint}::zero]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 155:4-155:24
-    Name pattern: [num_bigint::biguint::{num_traits::identities::Zero<num_bigint::biguint::BigUint>}::zero]
-    Visibility: public -/
-@[rust_fun
-  "num_bigint::biguint::{num_traits::identities::Zero<num_bigint::biguint::BigUint>}::zero"]
-axiom num_bigint.biguint.BigUint.Insts.Num_traitsIdentitiesZero.zero
-  : Result num_bigint.biguint.BigUint
-
-/-- [alloc::vec::{alloc::vec::Vec<T>}::split_off]:
-    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 3193:4-3195:17
-    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::split_off]
-    Visibility: public -/
-@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::split_off"]
-axiom alloc.vec.Vec.split_off
-  {T : Type _} {A : Type _} (corecloneCloneInst : core.clone.Clone A) :
-  alloc.vec.Vec T → Std.Usize → Result ((alloc.vec.Vec T) × (alloc.vec.Vec T))
 
 /-- [num_bigint::biguint::{impl core::cmp::PartialEq<num_bigint::biguint::BigUint> for num_bigint::biguint::BigUint}::eq]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 76:4-76:41
@@ -2421,6 +2669,15 @@ axiom
   core.slice.iter.ChunksExact.Insts.CoreIterTraitsIteratorIteratorSharedASlice.count
   {T : Type _} : core.slice.iter.ChunksExact T → Result Std.Usize
 
+/-- [rustc_hash::{impl core::default::Default for rustc_hash::FxBuildHasher}::default]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 318:44-318:51
+    Name pattern: [rustc_hash::{core::default::Default<rustc_hash::FxBuildHasher>}::default]
+    Visibility: public -/
+@[rust_fun
+  "rustc_hash::{core::default::Default<rustc_hash::FxBuildHasher>}::default"]
+axiom rustc_hash.FxBuildHasher.Insts.CoreDefaultDefault.default
+  : Result rustc_hash.FxBuildHasher
+
 /-- [alloc::vec::partial_eq::{impl core::cmp::PartialEq<&'_0 [U]> for alloc::vec::Vec<T>}::ne]:
     Source: '/rustc/library/alloc/src/vec/partial_eq.rs', lines 17:12-17:46; this code is generated from a macro invocation at: '/rustc/library/alloc/src/vec/partial_eq.rs', lines 23:0-23:171
     Name pattern: [alloc::vec::partial_eq::{core::cmp::PartialEq<alloc::vec::Vec<@T>, &'0 [@U]>}::ne]
@@ -2432,6 +2689,26 @@ axiom alloc.vec.Vec.Insts.CoreCmpPartialEqShared0Slice.ne
   core.cmp.PartialEq T U) :
   alloc.vec.Vec T → Slice U → Result Bool
 
+/-- [alloc::vec::{alloc::vec::Vec<T>}::clear]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 3103:4-3103:27
+    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::clear]
+    Visibility: public -/
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::clear"]
+axiom alloc.vec.Vec.clear
+  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result (alloc.vec.Vec T)
+
+/-- [std::collections::hash::map::{impl core::default::Default for std::collections::hash::map::HashMap<K, V, S, alloc::alloc::Global>}::default]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1494:4-1494:36
+    Name pattern: [std::collections::hash::map::{core::default::Default<std::collections::hash::map::HashMap<@K, @V, @S, alloc::alloc::Global>>}::default]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::map::{core::default::Default<std::collections::hash::map::HashMap<@K, @V, @S, alloc::alloc::Global>>}::default"]
+axiom
+  std.collections.hash.map.HashMapKVSGlobal.Insts.CoreDefaultDefault.default
+  (K : Type _) (V : Type _) {S : Type _} (coredefaultDefaultInst :
+  core.default.Default S) :
+  Result (std.collections.hash.map.HashMap K V S alloc.alloc.Global)
+
 /-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::clear]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 866:4-866:27
     Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::clear]
@@ -2442,6 +2719,16 @@ axiom std.collections.hash.map.HashMap.clear
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
   std.collections.hash.map.HashMap K V S A → Result
     (std.collections.hash.map.HashMap K V S A)
+
+/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::len]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 727:4-727:30
+    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::len]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::len"]
+axiom std.collections.hash.map.HashMap.len
+  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
+  std.collections.hash.map.HashMap K V S A → Result Std.Usize
 
 /-- [alloc::vec::{alloc::vec::Vec<T>}::reserve]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1468:4-1468:48
@@ -2480,6 +2767,15 @@ axiom std.collections.hash.map.HashMap.remove
   std.collections.hash.map.HashMap K V S A → Q → Result ((Option V) ×
     (std.collections.hash.map.HashMap K V S A))
 
+/-- [alloc::vec::{alloc::vec::Vec<T>}::pop]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 2901:4-2901:38
+    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::pop]
+    Visibility: public -/
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::pop"]
+axiom alloc.vec.Vec.pop
+  {T : Type _} (A : Type _) :
+  alloc.vec.Vec T → Result ((Option T) × (alloc.vec.Vec T))
+
 /-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::capacity]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 483:4-483:35
     Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::capacity]
@@ -2490,6 +2786,29 @@ axiom std.collections.hash.map.HashMap.capacity
   {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
   std.collections.hash.map.HashMap K V S A → Result Std.Usize
 
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::next]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2105:4-2105:48
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::next]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::next"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.next
+  {K : Type _} {V : Type _} :
+  std.collections.hash.map.Iter K V → Result ((Option (K × V)) ×
+    (std.collections.hash.map.Iter K V))
+
+/-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::iter]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 675:4-675:40
+    Name pattern: [std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::iter]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::map::{std::collections::hash::map::HashMap<@K, @V, @S, @A>}::iter"]
+axiom std.collections.hash.map.HashMap.iter
+  {K : Type _} {V : Type _} {S : Type _} {A : Type _} :
+  std.collections.hash.map.HashMap K V S A → Result
+    (std.collections.hash.map.Iter K V)
+
 /-- [alloc::vec::{alloc::vec::Vec<T>}::truncate]:
     Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1816:4-1816:42
     Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::truncate]
@@ -2499,16 +2818,89 @@ axiom alloc.vec.Vec.truncate
   {T : Type _} (A : Type _) :
   alloc.vec.Vec T → Std.Usize → Result (alloc.vec.Vec T)
 
-/-- [core::sync::atomic::{core::sync::atomic::Atomic<u8, core::sync::atomic::private::Align1<u8>>}::load]:
-    Source: '/rustc/library/core/src/sync/atomic.rs', lines 3141:12-3141:66; this code is generated from a macro invocation at: '/rustc/library/core/src/sync/atomic.rs', lines 4040:0-4057:1
-    Name pattern: [core::sync::atomic::{core::sync::atomic::Atomic<u8, core::sync::atomic::private::Align1<u8>>}::load]
+/-- [alloc::vec::{alloc::vec::Vec<T>}::append]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 2979:4-2979:46
+    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::append]
+    Visibility: public -/
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::append"]
+axiom alloc.vec.Vec.append
+  {T : Type _} (A : Type _) :
+  alloc.vec.Vec T → alloc.vec.Vec T → Result ((alloc.vec.Vec T) ×
+    (alloc.vec.Vec T))
+
+/-- [alloc::vec::{alloc::vec::Vec<T>}::capacity]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1444:4-1444:41
+    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::capacity]
+    Visibility: public -/
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::capacity"]
+axiom alloc.vec.Vec.capacity
+  {T : Type _} (A : Type _) : alloc.vec.Vec T → Result Std.Usize
+
+/-- [rustc_hash::{impl core::clone::Clone for rustc_hash::FxBuildHasher}::clone]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/rustc-hash-2.1.3/src/lib.rs', lines 317:15-317:20
+    Name pattern: [rustc_hash::{core::clone::Clone<rustc_hash::FxBuildHasher>}::clone]
     Visibility: public -/
 @[rust_fun
-  "core::sync::atomic::{core::sync::atomic::Atomic<u8, core::sync::atomic::private::Align1<u8>>}::load"]
-axiom core.sync.atomic.AtomicU8Align1U8.load
-  :
-  core.sync.atomic.Atomic Std.U8 (core.sync.atomic.private.Align1 Std.U8) →
-    core.sync.atomic.Ordering → Result Std.U8
+  "rustc_hash::{core::clone::Clone<rustc_hash::FxBuildHasher>}::clone"]
+axiom rustc_hash.FxBuildHasher.Insts.CoreCloneClone.clone
+  : rustc_hash.FxBuildHasher → Result rustc_hash.FxBuildHasher
+
+/-- [std::collections::hash::map::{impl core::clone::Clone for std::collections::hash::map::HashMap<K, V, S, A>}::clone]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1437:4-1437:27
+    Name pattern: [std::collections::hash::map::{core::clone::Clone<std::collections::hash::map::HashMap<@K, @V, @S, @A>>}::clone]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::map::{core::clone::Clone<std::collections::hash::map::HashMap<@K, @V, @S, @A>>}::clone"]
+axiom std.collections.hash.map.HashMap.Insts.CoreCloneClone.clone
+  {K : Type _} {V : Type _} {S : Type _} {A : Type _} (corecloneCloneInst :
+  core.clone.Clone K) (corecloneCloneInst1 : core.clone.Clone V)
+  (corecloneCloneInst2 : core.clone.Clone S) (corecloneCloneInst3 :
+  core.clone.Clone A) :
+  std.collections.hash.map.HashMap K V S A → Result
+    (std.collections.hash.map.HashMap K V S A)
+
+/-- [leap_kernel::parse::catch_worker]:
+    Source: 'src/parse.rs', lines 2533:0-2535:1 -/
+axiom parse.catch_worker
+  {S : Type _} {O : Type _} {R : Type _} {F : Type _}
+  (coreopsfunctionFnOnceFPairSMut0ORInst : core.ops.function.FnOnce F (S × O)
+  (R × O)) :
+  S → O → F → Result ((core.result.Result R Unit) × O)
+axiom_closure_mono parse.catch_worker
+
+
+/-- [alloc::string::{impl core::clone::Clone for alloc::string::String}::clone]:
+    Source: '/rustc/library/alloc/src/string.rs', lines 2425:4-2425:27
+    Name pattern: [alloc::string::{core::clone::Clone<alloc::string::String>}::clone]
+    Visibility: public -/
+@[rust_fun "alloc::string::{core::clone::Clone<alloc::string::String>}::clone"]
+axiom alloc.string.String.Insts.CoreCloneClone.clone : String → Result String
+
+/-- [alloc::str::{impl alloc::borrow::ToOwned<alloc::string::String> for str}::to_owned]:
+    Source: '/rustc/library/alloc/src/str.rs', lines 252:4-252:32
+    Name pattern: [alloc::str::{alloc::borrow::ToOwned<str, alloc::string::String>}::to_owned]
+    Visibility: public -/
+@[rust_fun
+  "alloc::str::{alloc::borrow::ToOwned<str, alloc::string::String>}::to_owned"]
+axiom Str.Insts.AllocBorrowToOwnedString.to_owned : Str → Result String
+
+/-- [alloc::vec::{alloc::vec::Vec<T>}::swap_remove]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 2261:4-2261:52
+    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::swap_remove]
+    Visibility: public -/
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::swap_remove"]
+axiom alloc.vec.Vec.swap_remove
+  {T : Type _} (A : Type _) :
+  alloc.vec.Vec T → Std.Usize → Result (T × (alloc.vec.Vec T))
+
+/-- [alloc::boxed::{impl core::cmp::PartialEq<alloc::boxed::Box<T>> for alloc::boxed::Box<T>}::ne]:
+    Source: '/rustc/library/alloc/src/boxed.rs', lines 2185:4-2185:38
+    Name pattern: [alloc::boxed::{core::cmp::PartialEq<Box<@T>, Box<@T>>}::ne]
+    Visibility: public -/
+@[rust_fun "alloc::boxed::{core::cmp::PartialEq<Box<@T>, Box<@T>>}::ne"]
+axiom Box.Insts.CoreCmpPartialEqBox.ne
+  {T : Type _} (A : Type _) (corecmpPartialEqInst : core.cmp.PartialEq T T) :
+  T → T → Result Bool
 
 /-- [num_bigint::biguint::{impl core::hash::Hash for num_bigint::biguint::BigUint}::hash]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 68:4-68:50
@@ -2519,6 +2911,16 @@ axiom core.sync.atomic.AtomicU8Align1U8.load
 axiom num_bigint.biguint.BigUint.Insts.CoreHashHash.hash
   {H : Type _} (corehashHasherInst : core.hash.Hasher H) :
   num_bigint.biguint.BigUint → H → Result H
+
+/-- [alloc::boxed::{impl core::hash::Hash for alloc::boxed::Box<T>}::hash]:
+    Source: '/rustc/library/alloc/src/boxed.rs', lines 2227:4-2227:44
+    Name pattern: [alloc::boxed::{core::hash::Hash<Box<@T>>}::hash]
+    Visibility: public -/
+@[rust_fun "alloc::boxed::{core::hash::Hash<Box<@T>>}::hash"]
+axiom Box.Insts.CoreHashHash.hash
+  {T : Type _} (A : Type _) {H : Type _} (corehashHashInst : core.hash.Hash T)
+  (corehashHasherInst : core.hash.Hasher H) :
+  T → H → Result H
 
 /-- [num_bigint::biguint::{impl core::clone::Clone for num_bigint::biguint::BigUint}::clone]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 54:4-54:27
@@ -2581,19 +2983,6 @@ axiom std.collections.hash.map.VacantEntry.insert
 axiom std.collections.hash.map.VacantEntry.key
   {K : Type _} {V : Type _} {A : Type _} :
   std.collections.hash.map.VacantEntry K V A → Result K
-
-/-- [std::collections::hash::set::{impl core::clone::Clone for std::collections::hash::set::HashSet<T, S, A>}::clone]:
-    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1131:4-1131:27
-    Name pattern: [std::collections::hash::set::{core::clone::Clone<std::collections::hash::set::HashSet<@T, @S, @A>>}::clone]
-    Visibility: public -/
-@[rust_fun
-  "std::collections::hash::set::{core::clone::Clone<std::collections::hash::set::HashSet<@T, @S, @A>>}::clone"]
-axiom std.collections.hash.set.HashSet.Insts.CoreCloneClone.clone
-  {T : Type _} {S : Type _} {A : Type _} (corecloneCloneInst : core.clone.Clone
-  T) (corecloneCloneInst1 : core.clone.Clone S) (corecloneCloneInst2 :
-  core.clone.Clone A) :
-  std.collections.hash.set.HashSet T S A → Result
-    (std.collections.hash.set.HashSet T S A)
 
 /-- [alloc::string::{alloc::string::String}::push_str]:
     Source: '/rustc/library/alloc/src/string.rs', lines 1122:4-1122:44
@@ -2761,6 +3150,30 @@ axiom num_bigint.biguint.BigUint.Insts.Num_traitsCastToPrimitive.to_i64
 axiom num_bigint.biguint.BigUint.Insts.Num_traitsCastToPrimitive.to_u32
   : num_bigint.biguint.BigUint → Result (Option Std.U32)
 
+/-- [std::collections::hash::set::{impl core::clone::Clone for std::collections::hash::set::HashSet<T, S, A>}::clone]:
+    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1131:4-1131:27
+    Name pattern: [std::collections::hash::set::{core::clone::Clone<std::collections::hash::set::HashSet<@T, @S, @A>>}::clone]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::set::{core::clone::Clone<std::collections::hash::set::HashSet<@T, @S, @A>>}::clone"]
+axiom std.collections.hash.set.HashSet.Insts.CoreCloneClone.clone
+  {T : Type _} {S : Type _} {A : Type _} (corecloneCloneInst : core.clone.Clone
+  T) (corecloneCloneInst1 : core.clone.Clone S) (corecloneCloneInst2 :
+  core.clone.Clone A) :
+  std.collections.hash.set.HashSet T S A → Result
+    (std.collections.hash.set.HashSet T S A)
+
+/-- [alloc::sync::{alloc::sync::Arc<T>}::make_mut]:
+    Source: '/rustc/library/alloc/src/sync.rs', lines 2646:4-2646:46
+    Name pattern: [alloc::sync::{alloc::sync::Arc<@T>}::make_mut]
+    Visibility: public -/
+@[rust_fun "alloc::sync::{alloc::sync::Arc<@T>}::make_mut"]
+axiom alloc.sync.Arc.make_mut
+  {T : Type _} {A : Type _} (corecloneCloneToUninitInst :
+  core.clone.CloneToUninit T) (coreallocAllocatorCloneInst :
+  core.alloc.AllocatorClone A) :
+  alloc.sync.Arc T → Result (T × (T → alloc.sync.Arc T))
+
 /-- [alloc::sync::{impl core::hash::Hash for alloc::sync::Arc<T>}::hash]:
     Source: '/rustc/library/alloc/src/sync.rs', lines 4033:4-4033:44
     Name pattern: [alloc::sync::{core::hash::Hash<alloc::sync::Arc<@T>>}::hash]
@@ -2835,6 +3248,70 @@ axiom alloc.sync.ArcStr.Insts.CoreConvertFromShared0Str.from
 axiom num_bigint.biguint.BigUint.Insts.CoreConvertFromU64.from
   : Std.U64 → Result num_bigint.biguint.BigUint
 
+/-- [std::collections::hash::set::{impl core::default::Default for std::collections::hash::set::HashSet<T, S, alloc::alloc::Global>}::default]:
+    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1285:4-1285:33
+    Name pattern: [std::collections::hash::set::{core::default::Default<std::collections::hash::set::HashSet<@T, @S, alloc::alloc::Global>>}::default]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::set::{core::default::Default<std::collections::hash::set::HashSet<@T, @S, alloc::alloc::Global>>}::default"]
+axiom std.collections.hash.set.HashSetTSGlobal.Insts.CoreDefaultDefault.default
+  (T : Type _) {S : Type _} (coredefaultDefaultInst : core.default.Default S) :
+  Result (std.collections.hash.set.HashSet T S alloc.alloc.Global)
+
+/-- [alloc::vec::{impl core::default::Default for alloc::vec::Vec<T>}::default]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 4417:4-4417:26
+    Name pattern: [alloc::vec::{core::default::Default<alloc::vec::Vec<@T>>}::default]
+    Visibility: public -/
+@[rust_fun
+  "alloc::vec::{core::default::Default<alloc::vec::Vec<@T>>}::default"]
+axiom alloc.vec.Vec.Insts.CoreDefaultDefault.default
+  (T : Type _) : Result (alloc.vec.Vec T)
+
+/-- [core::str::traits::{impl core::cmp::PartialOrd<str> for str}::partial_cmp]:
+    Source: '/rustc/library/core/src/str/traits.rs', lines 48:4-48:58
+    Name pattern: [core::str::traits::{core::cmp::PartialOrd<str, str>}::partial_cmp]
+    Visibility: public -/
+@[rust_fun "core::str::traits::{core::cmp::PartialOrd<str, str>}::partial_cmp"]
+axiom Str.Insts.CoreCmpPartialOrdStr.partial_cmp
+  : Str → Str → Result (Option Ordering)
+
+/-- [core::str::traits::{impl core::cmp::Ord for str}::cmp]:
+    Source: '/rustc/library/core/src/str/traits.rs', lines 20:4-20:42
+    Name pattern: [core::str::traits::{core::cmp::Ord<str>}::cmp]
+    Visibility: public -/
+@[rust_fun "core::str::traits::{core::cmp::Ord<str>}::cmp"]
+axiom Str.Insts.CoreCmpOrd.cmp : Str → Str → Result Ordering
+
+/-- [core::slice::{[T]}::binary_search]:
+    Source: '/rustc/library/core/src/slice/mod.rs', lines 2934:4-2936:23
+    Name pattern: [core::slice::{[@T]}::binary_search]
+    Visibility: public -/
+@[rust_fun "core::slice::{[@T]}::binary_search"]
+axiom core.slice.Slice.binary_search
+  {T : Type _} (cmpOrdInst : core.cmp.Ord T) :
+  Slice T → T → Result (core.result.Result Std.Usize Std.Usize)
+
+/-- [core::tuple::{impl core::default::Default for (U, T)}::default]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 126:16-126:41; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::default::Default<(@U, @T)>}::default]
+    Visibility: public -/
+@[rust_fun "core::tuple::{core::default::Default<(@U, @T)>}::default"]
+axiom Pair.Insts.CoreDefaultDefault.default
+  {U : Type _} {T : Type _} (defaultDefaultInst : core.default.Default U)
+  (defaultDefaultInst1 : core.default.Default T) :
+  Result (U × T)
+
+/-- [core::tuple::{impl core::default::Default for (V, U, T)}::default]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 126:16-126:41; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::default::Default<(@V, @U, @T)>}::default]
+    Visibility: public -/
+@[rust_fun "core::tuple::{core::default::Default<(@V, @U, @T)>}::default"]
+axiom TupleVUT.Insts.CoreDefaultDefault.default
+  {V : Type _} {U : Type _} {T : Type _} (defaultDefaultInst :
+  core.default.Default V) (defaultDefaultInst1 : core.default.Default U)
+  (defaultDefaultInst2 : core.default.Default T) :
+  Result (V × U × T)
+
 /-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Handle<T>}::wait]:
     Source: 'src/parse/checkers.rs', lines 14:4-16:5 -/
 axiom parse.checkers.Handle.wait
@@ -2862,13 +3339,22 @@ axiom Pair.Insts.CoreCmpPartialEqPair.eq
   (cmpPartialEqInst1 : core.cmp.PartialEq T T) :
   (U × T) → (U × T) → Result Bool
 
-/-- [alloc::sync::{alloc::sync::Arc<T>}::ptr_eq]:
-    Source: '/rustc/library/alloc/src/sync.rs', lines 2276:4-2276:52
-    Name pattern: [alloc::sync::{alloc::sync::Arc<@T>}::ptr_eq]
+/-- [alloc::sync::{impl core::fmt::Display for alloc::sync::Arc<T>}::fmt]:
+    Source: '/rustc/library/alloc/src/sync.rs', lines 3884:4-3884:60
+    Name pattern: [alloc::sync::{core::fmt::Display<alloc::sync::Arc<@T>>}::fmt]
     Visibility: public -/
-@[rust_fun "alloc::sync::{alloc::sync::Arc<@T>}::ptr_eq"]
-axiom alloc.sync.Arc.ptr_eq
-  {T : Type _} (A : Type _) : alloc.sync.Arc T → alloc.sync.Arc T → Result Bool
+@[rust_fun "alloc::sync::{core::fmt::Display<alloc::sync::Arc<@T>>}::fmt"]
+axiom alloc.sync.Arc.Insts.CoreFmtDisplay.fmt
+  {T : Type _} (A : Type _) (corefmtDisplayInst : core.fmt.Display T) :
+  alloc.sync.Arc T → core.fmt.Formatter → Result ((core.result.Result Unit
+    core.fmt.Error) × core.fmt.Formatter)
+
+/-- [alloc::fmt::format]:
+    Source: '/rustc/library/alloc/src/fmt.rs', lines 651:0-651:52
+    Name pattern: [alloc::fmt::format]
+    Visibility: public -/
+@[rust_fun "alloc::fmt::format"]
+axiom alloc.fmt.format : core.fmt.Arguments → Result String
 
 /-- [alloc::sync::{impl core::convert::AsRef<T> for alloc::sync::Arc<T>}::{impl core::ops::function::FnOnce<(&'_0 alloc::sync::Arc<T>,), &'_0 T> for for<'_0_1> alloc::sync::{impl core::convert::AsRef<T> for alloc::sync::Arc<T>}::as_ref<'_0_1, T, A>}::call_once]:
     Source: '/rustc/library/alloc/src/sync.rs', lines 4383:4-4383:26
@@ -2931,10 +3417,9 @@ axiom alloc.vec.Vec.extend_from_within
 axiom num_bigint.biguint.BigUint.Insts.CoreOpsArithAddAssignU32.add_assign
   : num_bigint.biguint.BigUint → Std.U32 → Result num_bigint.biguint.BigUint
 
-/-- [leap_kernel::limits::beat]:
-    Source: 'src/limits.rs', lines 110:0-125:1 -/
-axiom limits.beat
-  : Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
+/-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::is_cancelled]:
+    Source: 'src/limits.rs', lines 44:4-46:5 -/
+axiom limits.CancelToken.is_cancelled : limits.CancelToken → Result Bool
 
 /-- [alloc::boxed::{impl core::borrow::Borrow<T> for alloc::boxed::Box<T>}::borrow]:
     Source: '/rustc/library/alloc/src/boxed.rs', lines 2415:4-2415:26
@@ -3104,9 +3589,9 @@ axiom smallvec.SmallVec.with_capacity
   Clause0_Item) :
   Std.Usize → Result (smallvec.SmallVec A Clause0_Item)
 
-/-- [leap_kernel::limits::recursion_limit]:
-    Source: 'src/limits.rs', lines 96:0-98:1 -/
-axiom limits.recursion_limit : Std.U32 → Std.U32 → Result Std.U32
+/-- [leap_kernel::limits::{leap_kernel::limits::CancelToken}::never]:
+    Source: 'src/limits.rs', lines 40:4-42:5 -/
+axiom limits.CancelToken.never : Result limits.CancelToken
 
 /-- [std::collections::hash::map::{std::collections::hash::map::Entry<'a, K, V, A>}::or_insert]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2515:4-2515:51
@@ -3119,18 +3604,6 @@ axiom std.collections.hash.map.Entry.or_insert
   std.collections.hash.map.Entry K V A → V → Result (V × (V →
     std.collections.hash.map.Entry K V A))
 
-/-- [core::tuple::{impl core::cmp::PartialEq<(V, U, T)> for (V, U, T)}::ne]:
-    Source: '/rustc/library/core/src/tuple.rs', lines 34:16-34:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
-    Name pattern: [core::tuple::{core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>}::ne]
-    Visibility: public -/
-@[rust_fun
-  "core::tuple::{core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>}::ne"]
-axiom TupleVUT.Insts.CoreCmpPartialEqTupleVUT.ne
-  {V : Type _} {U : Type _} {T : Type _} (cmpPartialEqInst : core.cmp.PartialEq
-  V V) (cmpPartialEqInst1 : core.cmp.PartialEq U U) (cmpPartialEqInst2 :
-  core.cmp.PartialEq T T) :
-  (V × U × T) → (V × U × T) → Result Bool
-
 /-- [core::tuple::{impl core::cmp::PartialEq<(V, U, T)> for (V, U, T)}::eq]:
     Source: '/rustc/library/core/src/tuple.rs', lines 30:16-30:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
     Name pattern: [core::tuple::{core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>}::eq]
@@ -3138,6 +3611,18 @@ axiom TupleVUT.Insts.CoreCmpPartialEqTupleVUT.ne
 @[rust_fun
   "core::tuple::{core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>}::eq"]
 axiom TupleVUT.Insts.CoreCmpPartialEqTupleVUT.eq
+  {V : Type _} {U : Type _} {T : Type _} (cmpPartialEqInst : core.cmp.PartialEq
+  V V) (cmpPartialEqInst1 : core.cmp.PartialEq U U) (cmpPartialEqInst2 :
+  core.cmp.PartialEq T T) :
+  (V × U × T) → (V × U × T) → Result Bool
+
+/-- [core::tuple::{impl core::cmp::PartialEq<(V, U, T)> for (V, U, T)}::ne]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 34:16-34:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>}::ne]
+    Visibility: public -/
+@[rust_fun
+  "core::tuple::{core::cmp::PartialEq<(@V, @U, @T), (@V, @U, @T)>}::ne"]
+axiom TupleVUT.Insts.CoreCmpPartialEqTupleVUT.ne
   {V : Type _} {U : Type _} {T : Type _} (cmpPartialEqInst : core.cmp.PartialEq
   V V) (cmpPartialEqInst1 : core.cmp.PartialEq U U) (cmpPartialEqInst2 :
   core.cmp.PartialEq T T) :
@@ -3395,6 +3880,12 @@ axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.position
   core.ops.function.FnMut P json.Value Bool) :
   json.Elements → P → Result ((Option Std.Usize) × json.Elements)
 
+/-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::min]:
+    Source: 'src/json.rs', lines 367:0-380:1 -/
+axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.min
+  (corecmpOrdValueInst : core.cmp.Ord json.Value) :
+  json.Elements → Result (Option json.Value)
+
 /-- [leap_kernel::json::{impl core::iter::traits::iterator::Iterator<leap_kernel::json::Value<'a>> for leap_kernel::json::Elements<'a>}::sum]:
     Source: 'src/json.rs', lines 367:0-380:1 -/
 axiom json.Elements.Insts.CoreIterTraitsIteratorIteratorValue.sum
@@ -3618,6 +4109,15 @@ axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.position
   alloc.vec.drain.Drain T A → P → Result ((Option Std.Usize) ×
     (alloc.vec.drain.Drain T A))
 
+/-- [alloc::vec::drain::{impl core::iter::traits::iterator::Iterator<T> for alloc::vec::drain::Drain<'_0, T, A>}::min]:
+    Source: '/rustc/library/alloc/src/vec/drain.rs', lines 153:0-153:50
+    Name pattern: [alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::min] -/
+@[rust_fun
+  "alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::min"]
+axiom alloc.vec.drain.Drain.Insts.CoreIterTraitsIteratorIterator.min
+  {T : Type _} {A : Type _} (corecmpOrdInst : core.cmp.Ord T) :
+  alloc.vec.drain.Drain T A → Result (Option T)
+
 /-- [alloc::vec::drain::{impl core::iter::traits::iterator::Iterator<T> for alloc::vec::drain::Drain<'_0, T, A>}::sum]:
     Source: '/rustc/library/alloc/src/vec/drain.rs', lines 153:0-153:50
     Name pattern: [alloc::vec::drain::{core::iter::traits::iterator::Iterator<alloc::vec::drain::Drain<'0, @T, @A>, @T>}::sum] -/
@@ -3676,6 +4176,14 @@ axiom alloc.sync.Arc.Insts.CoreFmtDebug.fmt
   alloc.sync.Arc T → core.fmt.Formatter → Result ((core.result.Result Unit
     core.fmt.Error) × core.fmt.Formatter)
 
+/-- [alloc::string::{impl alloc::string::ToString for T}::to_string]:
+    Source: '/rustc/library/alloc/src/string.rs', lines 2965:4-2965:33
+    Name pattern: [alloc::string::{alloc::string::ToString<@T>}::to_string]
+    Visibility: public -/
+@[rust_fun "alloc::string::{alloc::string::ToString<@T>}::to_string"]
+axiom alloc.string.ToString.Blanket.to_string
+  {T : Type _} (corefmtDisplayInst : core.fmt.Display T) : T → Result String
+
 /-- [std::collections::hash::map::{impl core::ops::index::Index<&'_0 Q, V> for std::collections::hash::map::HashMap<K, V, S, A>}::index]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1515:4-1515:34
     Name pattern: [std::collections::hash::map::{core::ops::index::Index<std::collections::hash::map::HashMap<@K, @V, @S, @A>, &'0 @Q, @V>}::index]
@@ -3698,21 +4206,6 @@ axiom std.collections.hash.map.HashMap.Insts.CoreOpsIndexIndexShared0QV.index
   "alloc::string::{core::convert::From<alloc::string::String, alloc::borrow::Cow<'a, str, alloc::string::String>>}::from"]
 axiom alloc.string.String.Insts.CoreConvertFromCowAStrString.from
   : alloc.borrow.Cow Str String → Result String
-
-/-- [leap_kernel::limits::{leap_kernel::limits::Scope}::exit]:
-    Source: 'src/limits.rs', lines 78:4-83:5 -/
-axiom limits.Scope.exit
-  {T : Type _} :
-  limits.Scope → core.result.Result T (error_ast.Error error.Diagnostic) →
-    Result (core.result.Result T (error_ast.Error error.Diagnostic))
-
-/-- [leap_kernel::limits::{leap_kernel::limits::Limits}::enter]:
-    Source: 'src/limits.rs', lines 64:4-66:5 -/
-axiom limits.Limits.enter : limits.Limits → Result limits.Scope
-
-/-- [leap_kernel::limits::{leap_kernel::limits::Limits}::max_rec_depth]:
-    Source: 'src/limits.rs', lines 55:4-57:5 -/
-axiom limits.Limits.max_rec_depth : limits.Limits → Result Std.U32
 
 /-- [std::collections::hash::map::{std::collections::hash::map::HashMap<K, V, S, A>}::reserve]:
     Source: '/rustc/library/std/src/collections/hash/map.rs', lines 914:4-914:48
@@ -3745,19 +4238,19 @@ axiom alloc.string.String.Insts.CoreCmpPartialEqStr.ne
 axiom alloc.string.String.Insts.CoreCmpPartialEqStr.eq
   : String → Str → Result Bool
 
-/-- [smallvec::{impl smallvec::Array<T> for [T; 16usize]}::size]:
-    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2688:16-2688:34; this code is generated from a macro invocation at: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2695:0-2699:1
-    Name pattern: [smallvec::{smallvec::Array<[@T; 16], @T>}::size]
-    Visibility: public -/
-@[rust_fun "smallvec::{smallvec::Array<[@T; 16], @T>}::size"]
-axiom ArrayT16.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
-
 /-- [smallvec::{impl smallvec::Array<T> for [T; 8usize]}::size]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2688:16-2688:34; this code is generated from a macro invocation at: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2695:0-2699:1
     Name pattern: [smallvec::{smallvec::Array<[@T; 8], @T>}::size]
     Visibility: public -/
 @[rust_fun "smallvec::{smallvec::Array<[@T; 8], @T>}::size"]
 axiom ArrayT8.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
+
+/-- [smallvec::{impl smallvec::Array<T> for [T; 16usize]}::size]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2688:16-2688:34; this code is generated from a macro invocation at: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2695:0-2699:1
+    Name pattern: [smallvec::{smallvec::Array<[@T; 16], @T>}::size]
+    Visibility: public -/
+@[rust_fun "smallvec::{smallvec::Array<[@T; 16], @T>}::size"]
+axiom ArrayT16.Insts.SmallvecArray.size (T : Type _) : Result Std.Usize
 
 /-- [smallvec::{impl core::iter::traits::collect::IntoIterator<Clause0_Item, smallvec::IntoIter<A, Clause0_Item>> for smallvec::SmallVec<A, Clause0_Item>}::into_iter]:
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2547:4-2547:44
@@ -3915,15 +4408,6 @@ axiom num_bigint.biguint.BigUint.Insts.CoreOpsArithAddBigUintBigUint.add
 axiom alloc.string.String.Insts.CoreOpsDerefDerefStr.deref
   : String → Result Str
 
-/-- [alloc::string::{impl core::cmp::PartialEq<&'_0 str> for alloc::string::String}::ne]:
-    Source: '/rustc/library/alloc/src/string.rs', lines 2744:12-2744:46; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2764:0-2764:25
-    Name pattern: [alloc::string::{core::cmp::PartialEq<alloc::string::String, &'0 str>}::ne]
-    Visibility: public -/
-@[rust_fun
-  "alloc::string::{core::cmp::PartialEq<alloc::string::String, &'0 str>}::ne"]
-axiom alloc.string.String.Insts.CoreCmpPartialEqShared0Str.ne
-  : String → Str → Result Bool
-
 /-- [std::sync::once_lock::{std::sync::once_lock::OnceLock<T>}::get_or_init]:
     Source: '/rustc/library/std/src/sync/once_lock.rs', lines 346:4-348:25
     Name pattern: [std::sync::once_lock::{std::sync::once_lock::OnceLock<@T>}::get_or_init]
@@ -3936,32 +4420,6 @@ axiom std.sync.once_lock.OnceLock.get_or_init
   std.sync.once_lock.OnceLock T → F → Result T
 axiom_closure_mono std.sync.once_lock.OnceLock.get_or_init
 
-
-/-- [std::io::stdio::_eprint]:
-    Source: '/rustc/library/std/src/io/stdio.rs', lines 1326:0-1326:40
-    Name pattern: [std::io::stdio::_eprint]
-    Visibility: public -/
-@[rust_fun "std::io::stdio::_eprint"]
-axiom std.io.stdio._eprint : core.fmt.Arguments → Result Unit
-
-/-- [std::ffi::os_str::{impl core::convert::AsRef<std::ffi::os_str::OsStr> for str}::as_ref]:
-    Source: '/rustc/library/std/src/ffi/os_str.rs', lines 1771:4-1771:30
-    Name pattern: [std::ffi::os_str::{core::convert::AsRef<str, std::ffi::os_str::OsStr>}::as_ref]
-    Visibility: public -/
-@[rust_fun
-  "std::ffi::os_str::{core::convert::AsRef<str, std::ffi::os_str::OsStr>}::as_ref"]
-axiom Str.Insts.CoreConvertAsRefOsStr.as_ref
-  : Str → Result std.ffi.os_str.OsStr
-
-/-- [std::env::var_os]:
-    Source: '/rustc/library/std/src/env.rs', lines 264:0-264:58
-    Name pattern: [std::env::var_os]
-    Visibility: public -/
-@[rust_fun "std::env::var_os"]
-axiom std.env.var_os
-  {K : Type _} (coreconvertAsRefKOsStrInst : core.convert.AsRef K
-  std.ffi.os_str.OsStr) :
-  K → Result (Option std.ffi.os_str.OsString)
 
 /-- [core::tuple::{impl core::cmp::PartialOrd<(U, T)> for (U, T)}::gt]:
     Source: '/rustc/library/core/src/tuple.rs', lines 85:16-85:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
@@ -3999,17 +4457,6 @@ axiom TupleWVUT.Insts.CoreCmpPartialEqTupleWVUT.eq
   core.cmp.PartialEq T T) :
   (W × V × U × T) → (W × V × U × T) → Result Bool
 
-/-- [core::sync::atomic::{core::sync::atomic::Atomic<u8, core::sync::atomic::private::Align1<u8>>}::store]:
-    Source: '/rustc/library/core/src/sync/atomic.rs', lines 3220:12-3220:70; this code is generated from a macro invocation at: '/rustc/library/core/src/sync/atomic.rs', lines 4040:0-4057:1
-    Name pattern: [core::sync::atomic::{core::sync::atomic::Atomic<u8, core::sync::atomic::private::Align1<u8>>}::store]
-    Visibility: public -/
-@[rust_fun
-  "core::sync::atomic::{core::sync::atomic::Atomic<u8, core::sync::atomic::private::Align1<u8>>}::store"]
-axiom core.sync.atomic.AtomicU8Align1U8.store
-  :
-  core.sync.atomic.Atomic Std.U8 (core.sync.atomic.private.Align1 Std.U8) →
-    Std.U8 → core.sync.atomic.Ordering → Result Unit
-
 /-- [core::str::iter::{impl core::iter::traits::double_ended::DoubleEndedIterator<char> for core::str::iter::Chars<'a>}::next_back]:
     Source: '/rustc/library/core/src/str/iter.rs', lines 125:4-125:43
     Name pattern: [core::str::iter::{core::iter::traits::double_ended::DoubleEndedIterator<core::str::iter::Chars<'a>, char>}::next_back]
@@ -4040,44 +4487,596 @@ axiom core.result.Result.or
     T F)
 
 /-- [leap_kernel::parse::checkers::run]:
-    Source: 'src/parse/checkers.rs', lines 40:0-79:1 -/
+    Source: 'src/parse/checkers.rs', lines 69:0-73:1 -/
 axiom parse.checkers.run
   {T : Type _} {T1 : Type _} (coreopsfunctionFnOnceT1TuplePairTBoolInst :
   core.ops.function.FnOnce T1 Unit (T × Bool)) :
   T1 → Result (core.result.Result (parse.checkers.Handle T)
     core.io.error.Error)
 
-/-- [leap_kernel::limits::{leap_kernel::limits::Limits}::declaring]:
-    Source: 'src/limits.rs', lines 51:4-53:5 -/
-axiom limits.Limits.declaring : Result limits.Limits
-
-/-- [leap_kernel::inductive::add_typed]:
-    Source: 'src/inductive.rs', lines 507:0-547:1 -/
-axiom inductive.add_typed
-  :
-  parse.Input → declaration.InductiveBlock → Result ((core.result.Result Unit
-    (error_ast.Error error.Diagnostic)) × parse.Input)
-
-/-- [leap_kernel::declaration::{leap_kernel::parse::Input}::mutual_definition_block]:
-    Source: 'src/declaration.rs', lines 296:4-324:5 -/
-axiom declaration.Input.mutual_definition_block
-  :
-  parse.Input → alloc.vec.Vec declaration.MutualDefinition → declaration.Safety
-    → Result ((core.result.Result Unit (error_ast.Error error.Diagnostic)) ×
-    parse.Input)
-
-/-- [alloc::sync::{alloc::sync::Arc<T>}::strong_count]:
-    Source: '/rustc/library/alloc/src/sync.rs', lines 2133:4-2133:45
-    Name pattern: [alloc::sync::{alloc::sync::Arc<@T>}::strong_count]
+/-- [core::slice::{[T]}::last_mut]:
+    Source: '/rustc/library/core/src/slice/mod.rs', lines 306:4-306:54
+    Name pattern: [core::slice::{[@T]}::last_mut]
     Visibility: public -/
-@[rust_fun "alloc::sync::{alloc::sync::Arc<@T>}::strong_count"]
-axiom alloc.sync.Arc.strong_count
-  {T : Type _} (A : Type _) : alloc.sync.Arc T → Result Std.Usize
+@[rust_fun "core::slice::{[@T]}::last_mut"]
+axiom core.slice.Slice.last_mut
+  {T : Type _} : Slice T → Result ((Option T) × (Option T → Slice T))
 
 /-- [leap_kernel::parse::claim_range]:
-    Source: 'src/parse.rs', lines 2282:0-2321:1 -/
+    Source: 'src/parse.rs', lines 2449:0-2488:1 -/
 axiom parse.claim_range
   :
   Slice (std.sync.poison.mutex.Mutex (Std.Usize × Std.Usize)) → Std.Usize →
     Result (Option (Std.Usize × Std.Usize))
+
+/-- [std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<T>}::new]:
+    Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 350:4-350:38
+    Name pattern: [std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::new]
+    Visibility: public -/
+@[rust_fun
+  "std::sync::poison::mutex::{std::sync::poison::mutex::Mutex<@T>}::new"]
+axiom std.sync.poison.mutex.Mutex.new
+  {T : Type _} : T → Result (std.sync.poison.mutex.Mutex T)
+
+/-- [alloc::slice::{[T]}::sort_by_key]:
+    Source: '/rustc/library/alloc/src/slice.rs', lines 247:4-250:15
+    Name pattern: [alloc::slice::{[@T]}::sort_by_key]
+    Visibility: public -/
+@[rust_fun "alloc::slice::{[@T]}::sort_by_key"]
+axiom alloc.slice.Slice.sort_by_key
+  {T : Type _} {K : Type _} {F : Type _}
+  (coreopsfunctionFnMutFTupleShared0TKInst : core.ops.function.FnMut F T K)
+  (corecmpOrdInst : core.cmp.Ord K) :
+  Slice T → F → Result (Slice T)
+
+/-- [leap_kernel::limits::{leap_kernel::limits::Limits}::declaring]:
+    Source: 'src/limits.rs', lines 64:4-66:5 -/
+axiom limits.Limits.declaring : Result limits.Limits
+
+/-- [alloc::vec::{alloc::vec::Vec<T>}::as_mut_slice]:
+    Source: '/rustc/library/alloc/src/vec/mod.rs', lines 1892:4-1892:52
+    Name pattern: [alloc::vec::{alloc::vec::Vec<@T>}::as_mut_slice]
+    Visibility: public -/
+@[rust_fun "alloc::vec::{alloc::vec::Vec<@T>}::as_mut_slice"]
+axiom alloc.vec.Vec.as_mut_slice
+  {T : Type _} (A : Type _) :
+  alloc.vec.Vec T → Result ((Slice T) × (Slice T → alloc.vec.Vec T))
+
+/-- [alloc::string::{impl core::cmp::PartialEq<alloc::string::String> for &'_0 str}::eq]:
+    Source: '/rustc/library/alloc/src/string.rs', lines 2752:12-2752:46; this code is generated from a macro invocation at: '/rustc/library/alloc/src/string.rs', lines 2764:0-2764:25
+    Name pattern: [alloc::string::{core::cmp::PartialEq<&'0 str, alloc::string::String>}::eq]
+    Visibility: public -/
+@[rust_fun
+  "alloc::string::{core::cmp::PartialEq<&'0 str, alloc::string::String>}::eq"]
+axiom Shared0Str.Insts.CoreCmpPartialEqString.eq : Str → String → Result Bool
+
+/-- [core::slice::{[T]}::split_first]:
+    Source: '/rustc/library/core/src/slice/mod.rs', lines 200:4-200:57
+    Name pattern: [core::slice::{[@T]}::split_first]
+    Visibility: public -/
+@[rust_fun "core::slice::{[@T]}::split_first"]
+axiom core.slice.Slice.split_first
+  {T : Type _} : Slice T → Result (Option (T × (Slice T)))
+
+/-- [std::collections::hash::set::{impl core::iter::traits::iterator::Iterator<K> for std::collections::hash::set::IntoIter<K, A>}::next]:
+    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1757:4-1757:35
+    Name pattern: [std::collections::hash::set::{core::iter::traits::iterator::Iterator<std::collections::hash::set::IntoIter<@K, @A>, @K>}::next]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::set::{core::iter::traits::iterator::Iterator<std::collections::hash::set::IntoIter<@K, @A>, @K>}::next"]
+axiom
+  std.collections.hash.set.IntoIter.Insts.CoreIterTraitsIteratorIterator.next
+  {K : Type _} {A : Type _} :
+  std.collections.hash.set.IntoIter K A → Result ((Option K) ×
+    (std.collections.hash.set.IntoIter K A))
+
+/-- [std::collections::hash::set::{impl core::iter::traits::collect::IntoIterator<T, std::collections::hash::set::IntoIter<T, A>> for std::collections::hash::set::HashSet<T, S, A>}::into_iter]:
+    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1698:4-1698:40
+    Name pattern: [std::collections::hash::set::{core::iter::traits::collect::IntoIterator<std::collections::hash::set::HashSet<@T, @S, @A>, @T, std::collections::hash::set::IntoIter<@T, @A>>}::into_iter]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::set::{core::iter::traits::collect::IntoIterator<std::collections::hash::set::HashSet<@T, @S, @A>, @T, std::collections::hash::set::IntoIter<@T, @A>>}::into_iter"]
+axiom
+  std.collections.hash.set.HashSet.Insts.CoreIterTraitsCollectIntoIteratorTIntoIter.into_iter
+  {T : Type _} {S : Type _} {A : Type _} :
+  std.collections.hash.set.HashSet T S A → Result
+    (std.collections.hash.set.IntoIter T A)
+
+/-- [core::slice::{[T]}::sort_unstable_by_key]:
+    Source: '/rustc/library/core/src/slice/mod.rs', lines 3257:4-3260:15
+    Name pattern: [core::slice::{[@T]}::sort_unstable_by_key]
+    Visibility: public -/
+@[rust_fun "core::slice::{[@T]}::sort_unstable_by_key"]
+axiom core.slice.Slice.sort_unstable_by_key
+  {T : Type _} {K : Type _} {F : Type _} (opsfunctionFnMutFTupleShared0TKInst :
+  core.ops.function.FnMut F T K) (cmpOrdInst : core.cmp.Ord K) :
+  Slice T → F → Result (Slice T)
+
+/-- [core::tuple::{impl core::cmp::Ord for (W, V, U, T)}::cmp]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 114:16-114:60; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::cmp::Ord<(@W, @V, @U, @T)>}::cmp]
+    Visibility: public -/
+@[rust_fun "core::tuple::{core::cmp::Ord<(@W, @V, @U, @T)>}::cmp"]
+axiom TupleWVUT.Insts.CoreCmpOrd.cmp
+  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpOrdInst :
+  core.cmp.Ord W) (cmpOrdInst1 : core.cmp.Ord V) (cmpOrdInst2 : core.cmp.Ord U)
+  (cmpOrdInst3 : core.cmp.Ord T) :
+  (W × V × U × T) → (W × V × U × T) → Result Ordering
+
+/-- [core::tuple::{impl core::cmp::PartialOrd<(W, V, U, T)> for (W, V, U, T)}::ge]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 81:16-81:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::ge]
+    Visibility: public -/
+@[rust_fun
+  "core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::ge"]
+axiom TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.ge
+  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialOrdInst :
+  core.cmp.PartialOrd W W) (cmpPartialOrdInst1 : core.cmp.PartialOrd V V)
+  (cmpPartialOrdInst2 : core.cmp.PartialOrd U U) (cmpPartialOrdInst3 :
+  core.cmp.PartialOrd T T) :
+  (W × V × U × T) → (W × V × U × T) → Result Bool
+
+/-- [core::tuple::{impl core::cmp::PartialOrd<(W, V, U, T)> for (W, V, U, T)}::gt]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 85:16-85:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::gt]
+    Visibility: public -/
+@[rust_fun
+  "core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::gt"]
+axiom TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.gt
+  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialOrdInst :
+  core.cmp.PartialOrd W W) (cmpPartialOrdInst1 : core.cmp.PartialOrd V V)
+  (cmpPartialOrdInst2 : core.cmp.PartialOrd U U) (cmpPartialOrdInst3 :
+  core.cmp.PartialOrd T T) :
+  (W × V × U × T) → (W × V × U × T) → Result Bool
+
+/-- [core::tuple::{impl core::cmp::PartialOrd<(W, V, U, T)> for (W, V, U, T)}::le]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 77:16-77:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::le]
+    Visibility: public -/
+@[rust_fun
+  "core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::le"]
+axiom TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.le
+  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialOrdInst :
+  core.cmp.PartialOrd W W) (cmpPartialOrdInst1 : core.cmp.PartialOrd V V)
+  (cmpPartialOrdInst2 : core.cmp.PartialOrd U U) (cmpPartialOrdInst3 :
+  core.cmp.PartialOrd T T) :
+  (W × V × U × T) → (W × V × U × T) → Result Bool
+
+/-- [core::tuple::{impl core::cmp::PartialOrd<(W, V, U, T)> for (W, V, U, T)}::lt]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 73:16-73:55; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::lt]
+    Visibility: public -/
+@[rust_fun
+  "core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::lt"]
+axiom TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.lt
+  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialOrdInst :
+  core.cmp.PartialOrd W W) (cmpPartialOrdInst1 : core.cmp.PartialOrd V V)
+  (cmpPartialOrdInst2 : core.cmp.PartialOrd U U) (cmpPartialOrdInst3 :
+  core.cmp.PartialOrd T T) :
+  (W × V × U × T) → (W × V × U × T) → Result Bool
+
+/-- [core::tuple::{impl core::cmp::PartialOrd<(W, V, U, T)> for (W, V, U, T)}::partial_cmp]:
+    Source: '/rustc/library/core/src/tuple.rs', lines 69:16-69:76; this code is generated from a macro invocation at: '/rustc/library/core/src/tuple.rs', lines 238:0-238:37
+    Name pattern: [core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::partial_cmp]
+    Visibility: public -/
+@[rust_fun
+  "core::tuple::{core::cmp::PartialOrd<(@W, @V, @U, @T), (@W, @V, @U, @T)>}::partial_cmp"]
+axiom TupleWVUT.Insts.CoreCmpPartialOrdTupleWVUT.partial_cmp
+  {W : Type _} {V : Type _} {U : Type _} {T : Type _} (cmpPartialOrdInst :
+  core.cmp.PartialOrd W W) (cmpPartialOrdInst1 : core.cmp.PartialOrd V V)
+  (cmpPartialOrdInst2 : core.cmp.PartialOrd U U) (cmpPartialOrdInst3 :
+  core.cmp.PartialOrd T T) :
+  (W × V × U × T) → (W × V × U × T) → Result (Option Ordering)
+
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::count]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2113:4-2113:27
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::count]
+    Visibility: public -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::count"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.count
+  {K : Type _} {V : Type _} :
+  std.collections.hash.map.Iter K V → Result Std.Usize
+
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::chain]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::chain] -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::chain"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.chain
+  {K : Type _} {V : Type _} {U : Type _} {Clause0_IntoIter : Type _}
+  (coreitertraitscollectIntoIteratorUPairSharedAKSharedAVClause0_IntoIterInst :
+  core.iter.traits.collect.IntoIterator U (K × V) Clause0_IntoIter) :
+  std.collections.hash.map.Iter K V → U → Result
+    (core.iter.adapters.chain.Chain (std.collections.hash.map.Iter K V)
+    Clause0_IntoIter)
+
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::map]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::map] -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::map"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.map
+  {K : Type _} {V : Type _} {B : Type _} {F : Type _}
+  (coreopsfunctionFnMutFTuplePairSharedAKSharedAVBInst :
+  core.ops.function.FnMut F (K × V) B) :
+  std.collections.hash.map.Iter K V → F → Result (core.iter.adapters.map.Map
+    (std.collections.hash.map.Iter K V) F)
+
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::filter]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::filter] -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::filter"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.filter
+  {K : Type _} {V : Type _} {P : Type _}
+  (coreopsfunctionFnMutPTupleSharedAPairSharedAKSharedAVBoolInst :
+  core.ops.function.FnMut P (K × V) Bool) :
+  std.collections.hash.map.Iter K V → P → Result
+    (core.iter.adapters.filter.Filter (std.collections.hash.map.Iter K V) P)
+
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::take_while]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::take_while] -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::take_while"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.take_while
+  {K : Type _} {V : Type _} {P : Type _}
+  (coreopsfunctionFnMutPTupleSharedAPairSharedAKSharedAVBoolInst :
+  core.ops.function.FnMut P (K × V) Bool) :
+  std.collections.hash.map.Iter K V → P → Result
+    (core.iter.adapters.take_while.TakeWhile (std.collections.hash.map.Iter K
+    V) P)
+
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::all]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::all] -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::all"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.all
+  {K : Type _} {V : Type _} {F : Type _}
+  (coreopsfunctionFnMutFTuplePairSharedAKSharedAVBoolInst :
+  core.ops.function.FnMut F (K × V) Bool) :
+  std.collections.hash.map.Iter K V → F → Result (Bool ×
+    (std.collections.hash.map.Iter K V))
+
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::any]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::any] -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::any"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.any
+  {K : Type _} {V : Type _} {F : Type _}
+  (coreopsfunctionFnMutFTuplePairSharedAKSharedAVBoolInst :
+  core.ops.function.FnMut F (K × V) Bool) :
+  std.collections.hash.map.Iter K V → F → Result (Bool ×
+    (std.collections.hash.map.Iter K V))
+
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::find]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::find] -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::find"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.find
+  {K : Type _} {V : Type _} {P : Type _}
+  (coreopsfunctionFnMutPTupleSharedAPairSharedAKSharedAVBoolInst :
+  core.ops.function.FnMut P (K × V) Bool) :
+  std.collections.hash.map.Iter K V → P → Result ((Option (K × V)) ×
+    (std.collections.hash.map.Iter K V))
+
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::position]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::position] -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::position"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.position
+  {K : Type _} {V : Type _} {P : Type _}
+  (coreopsfunctionFnMutPTuplePairSharedAKSharedAVBoolInst :
+  core.ops.function.FnMut P (K × V) Bool) :
+  std.collections.hash.map.Iter K V → P → Result ((Option Std.Usize) ×
+    (std.collections.hash.map.Iter K V))
+
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::min]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::min] -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::min"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.min
+  {K : Type _} {V : Type _} (corecmpOrdPairSharedAKSharedAVInst : core.cmp.Ord
+  (K × V)) :
+  std.collections.hash.map.Iter K V → Result (Option (K × V))
+
+/-- [std::collections::hash::map::{impl core::iter::traits::iterator::Iterator<(&'a K, &'a V)> for std::collections::hash::map::Iter<'a, K, V>}::sum]:
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 2101:0-2101:42
+    Name pattern: [std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::sum] -/
+@[rust_fun
+  "std::collections::hash::map::{core::iter::traits::iterator::Iterator<std::collections::hash::map::Iter<'a, @K, @V>, (&'a @K, &'a @V)>}::sum"]
+axiom
+  std.collections.hash.map.Iter.Insts.CoreIterTraitsIteratorIteratorPairSharedAKSharedAV.sum
+  {K : Type _} {V : Type _} {S : Type _}
+  (coreitertraitsaccumSumSPairSharedAKSharedAVInst : core.iter.traits.accum.Sum
+  S (K × V)) :
+  std.collections.hash.map.Iter K V → Result S
+
+/-- [std::env::var_os]:
+    Source: '/rustc/library/std/src/env.rs', lines 264:0-264:58
+    Name pattern: [std::env::var_os]
+    Visibility: public -/
+@[rust_fun "std::env::var_os"]
+axiom std.env.var_os
+  {K : Type _} (coreconvertAsRefKOsStrInst : core.convert.AsRef K
+  std.ffi.os_str.OsStr) :
+  K → Result (Option std.ffi.os_str.OsString)
+
+/-- [std::ffi::os_str::{impl core::convert::AsRef<std::ffi::os_str::OsStr> for str}::as_ref]:
+    Source: '/rustc/library/std/src/ffi/os_str.rs', lines 1771:4-1771:30
+    Name pattern: [std::ffi::os_str::{core::convert::AsRef<str, std::ffi::os_str::OsStr>}::as_ref]
+    Visibility: public -/
+@[rust_fun
+  "std::ffi::os_str::{core::convert::AsRef<str, std::ffi::os_str::OsStr>}::as_ref"]
+axiom Str.Insts.CoreConvertAsRefOsStr.as_ref
+  : Str → Result std.ffi.os_str.OsStr
+
+/-- [std::io::stdio::_eprint]:
+    Source: '/rustc/library/std/src/io/stdio.rs', lines 1326:0-1326:40
+    Name pattern: [std::io::stdio::_eprint]
+    Visibility: public -/
+@[rust_fun "std::io::stdio::_eprint"]
+axiom std.io.stdio._eprint : core.fmt.Arguments → Result Unit
+
+/-- [std::sync::mpsc::{std::sync::mpsc::SyncSender<T>}::send]:
+    Source: '/rustc/library/std/src/sync/mpsc.rs', lines 709:4-709:56
+    Name pattern: [std::sync::mpsc::{std::sync::mpsc::SyncSender<@T>}::send]
+    Visibility: public -/
+@[rust_fun "std::sync::mpsc::{std::sync::mpsc::SyncSender<@T>}::send"]
+axiom std.sync.mpsc.SyncSender.send
+  {T : Type _} :
+  std.sync.mpsc.SyncSender T → T → Result (core.result.Result Unit
+    (std.sync.mpsc.SendError T))
+
+/-- [std::sync::mpsc::{std::sync::mpsc::Receiver<T>}::try_recv]:
+    Source: '/rustc/library/std/src/sync/mpsc.rs', lines 830:4-830:53
+    Name pattern: [std::sync::mpsc::{std::sync::mpsc::Receiver<@T>}::try_recv]
+    Visibility: public -/
+@[rust_fun "std::sync::mpsc::{std::sync::mpsc::Receiver<@T>}::try_recv"]
+axiom std.sync.mpsc.Receiver.try_recv
+  {T : Type _} :
+  std.sync.mpsc.Receiver T → Result (core.result.Result T
+    std.sync.mpsc.TryRecvError)
+
+/-- [alloc::boxed::{impl core::fmt::Debug for alloc::boxed::Box<T>}::fmt]:
+    Source: '/rustc/library/alloc/src/boxed.rs', lines 2293:4-2293:60
+    Name pattern: [alloc::boxed::{core::fmt::Debug<Box<@T>>}::fmt]
+    Visibility: public -/
+@[rust_fun "alloc::boxed::{core::fmt::Debug<Box<@T>>}::fmt"]
+axiom Box.Insts.CoreFmtDebug.fmt
+  {T : Type _} (A : Type _) (corefmtDebugInst : core.fmt.Debug T) :
+  T → core.fmt.Formatter → Result ((core.result.Result Unit core.fmt.Error) ×
+    core.fmt.Formatter)
+
+/-- [alloc::io::read::Read::read]:
+    Source: '/rustc/library/alloc/src/io/read.rs', lines 167:4-167:55
+    Name pattern: [alloc::io::read::Read::read]
+    Visibility: public -/
+@[trait_default, rust_fun "alloc::io::read::Read::read"]
+axiom alloc.io.read.Read.read.default
+  {Self : Type _} (ReadInst : alloc.io.read.Read Self) :
+  Self → Slice Std.U8 → Result ((core.result.Result Std.Usize
+    core.io.error.Error) × Self × (Slice Std.U8))
+
+/-- [alloc::string::{impl core::hash::Hash for alloc::string::String}::hash]:
+    Source: '/rustc/library/alloc/src/string.rs', lines 2801:4-2801:51
+    Name pattern: [alloc::string::{core::hash::Hash<alloc::string::String>}::hash]
+    Visibility: public -/
+@[rust_fun "alloc::string::{core::hash::Hash<alloc::string::String>}::hash"]
+axiom alloc.string.String.Insts.CoreHashHash.hash
+  {H : Type _} (corehashHasherInst : core.hash.Hasher H) :
+  String → H → Result H
+
+/-- [memchr::memchr::memchr]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/memchr-2.8.3/src/memchr.rs', lines 27:0-27:59
+    Name pattern: [memchr::memchr::memchr]
+    Visibility: public -/
+@[rust_fun "memchr::memchr::memchr"]
+axiom memchr.memchr.memchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
+
+/-- [memchr::memchr::memrchr]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/memchr-2.8.3/src/memchr.rs', lines 59:0-59:60
+    Name pattern: [memchr::memchr::memrchr]
+    Visibility: public -/
+@[rust_fun "memchr::memchr::memrchr"]
+axiom memchr.memchr.memrchr : Std.U8 → Slice Std.U8 → Result (Option Std.Usize)
+
+/-- [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::alloc]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mimalloc-0.1.52/src/lib.rs', lines 50:4-50:53
+    Name pattern: [mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::alloc]
+    Visibility: public -/
+@[rust_fun
+  "mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::alloc"]
+axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.alloc
+  : mimalloc.MiMalloc → core.alloc.layout.Layout → Result (MutRawPtr Std.U8)
+
+/-- [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::alloc_zeroed]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mimalloc-0.1.52/src/lib.rs', lines 55:4-55:60
+    Name pattern: [mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::alloc_zeroed]
+    Visibility: public -/
+@[rust_fun
+  "mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::alloc_zeroed"]
+axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.alloc_zeroed
+  : mimalloc.MiMalloc → core.alloc.layout.Layout → Result (MutRawPtr Std.U8)
+
+/-- [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::dealloc]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mimalloc-0.1.52/src/lib.rs', lines 60:4-60:59
+    Name pattern: [mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::dealloc]
+    Visibility: public -/
+@[rust_fun
+  "mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::dealloc"]
+axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.dealloc
+  :
+  mimalloc.MiMalloc → MutRawPtr Std.U8 → core.alloc.layout.Layout → Result Unit
+
+/-- [mimalloc::{impl core::alloc::global::GlobalAlloc for mimalloc::MiMalloc}::realloc]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/mimalloc-0.1.52/src/lib.rs', lines 65:4-65:86
+    Name pattern: [mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::realloc]
+    Visibility: public -/
+@[rust_fun
+  "mimalloc::{core::alloc::global::GlobalAlloc<mimalloc::MiMalloc>}::realloc"]
+axiom mimalloc.MiMalloc.Insts.CoreAllocGlobalGlobalAlloc.realloc
+  :
+  mimalloc.MiMalloc → MutRawPtr Std.U8 → core.alloc.layout.Layout → Std.Usize →
+    Result (MutRawPtr Std.U8)
+
+/-- [num_bigint::biguint::{impl core::fmt::Debug for num_bigint::biguint::BigUint}::fmt]:
+    Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/num-bigint-0.4.8/src/biguint.rs', lines 116:4-116:60
+    Name pattern: [num_bigint::biguint::{core::fmt::Debug<num_bigint::biguint::BigUint>}::fmt]
+    Visibility: public -/
+@[rust_fun
+  "num_bigint::biguint::{core::fmt::Debug<num_bigint::biguint::BigUint>}::fmt"]
+axiom num_bigint.biguint.BigUint.Insts.CoreFmtDebug.fmt
+  :
+  num_bigint.biguint.BigUint → core.fmt.Formatter → Result ((core.result.Result
+    Unit core.fmt.Error) × core.fmt.Formatter)
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::declaration]:
+    Source: 'src/storage/packed.rs', lines 171:4-173:5 -/
+axiom storage.packed.MappedArtifactRows.declaration
+  : storage.packed.MappedArtifactRows → Std.Usize → Result (Option Std.U32)
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::term]:
+    Source: 'src/storage/packed.rs', lines 166:4-169:5 -/
+axiom storage.packed.MappedArtifactRows.term
+  : storage.packed.MappedArtifactRows → Std.Usize → Result (Option Std.U32)
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::level]:
+    Source: 'src/storage/packed.rs', lines 157:4-164:5 -/
+axiom storage.packed.MappedArtifactRows.level
+  :
+  storage.packed.MappedArtifactRows → Std.Usize → Result (Option (Std.U32 ×
+    Bool))
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::name]:
+    Source: 'src/storage/packed.rs', lines 152:4-155:5 -/
+axiom storage.packed.MappedArtifactRows.name
+  : storage.packed.MappedArtifactRows → Std.Usize → Result (Option Std.U32)
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::MappedArtifactRows}::address]:
+    Source: 'src/storage/packed.rs', lines 175:4-180:5 -/
+axiom storage.packed.MappedArtifactRows.address
+  :
+  storage.packed.MappedArtifactRows → Std.Usize → Result (Option ((Array Std.U8
+    32#usize) × Std.U32))
+
+/-- [leap_kernel::parse::transaction::next_checkpoint]:
+    Source: 'src/parse/transaction.rs', lines 11:0-14:1 -/
+axiom parse.transaction.next_checkpoint
+  :
+  core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8 Std.U64) →
+    Result (Option Std.U64)
+
+/-- [leap_kernel::parse::transaction::CHECKPOINTS]
+    Source: 'src/parse/transaction.rs', lines 8:0-8:88 -/
+axiom parse.transaction.CHECKPOINTS
+  :
+  Result (core.sync.atomic.Atomic Std.U64 (core.sync.atomic.private.Align8
+    Std.U64))
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::trim]:
+    Source: 'src/storage/packed.rs', lines 83:4-109:5 -/
+axiom storage.packed.Pages.trim
+  {T : Type _} :
+  storage.packed.Pages T → Std.Usize → Result (storage.packed.Pages T)
+
+/-- [leap_kernel::storage::packed::{leap_kernel::storage::packed::Pages<T>}::bytes]:
+    Source: 'src/storage/packed.rs', lines 79:4-81:5 -/
+axiom storage.packed.Pages.bytes
+  {T : Type _} : storage.packed.Pages T → Result Std.Usize
+
+/-- [leap_kernel::flat::NODES]
+    Source: 'src/flat.rs', lines 9:0-9:27
+    Visibility: public -/
+axiom flat.NODES : Result Std.Usize
+
+/-- [leap_kernel::flat::NAMES]
+    Source: 'src/flat.rs', lines 12:0-12:27
+    Visibility: public -/
+axiom flat.NAMES : Result Std.Usize
+
+/-- [leap_kernel::flat::{leap_kernel::flat::Image}::records]:
+    Source: 'src/flat.rs', lines 117:4-119:5
+    Visibility: public -/
+axiom flat.Image.records : flat.Image → Std.Usize → Result Std.Usize
+
+/-- [leap_kernel::ingest::lines]:
+    Source: 'src/ingest.rs', lines 363:0-397:1
+    Visibility: public -/
+axiom ingest.lines
+  {T0 : Type _} {T1 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
+  (coreopsfunctionFnMutT1PairU64SharedSliceU8ResultUsizeErrorDiagnosticInst :
+  core.ops.function.FnMut T1 (Std.U64 × (Slice Std.U8)) (core.result.Result
+  Std.Usize (error_ast.Error error.Diagnostic))) :
+  T0 → T1 → Result (core.result.Result Unit (error_ast.Error error.Diagnostic))
+
+/-- [leap_kernel::ingest::lines::<_, leap_kernel::parse::{leap_kernel::parse::Input}::read_inner::{closure}<_, _, _, _>>]:
+    Source: 'src/ingest.rs', lines 363:0-397:1
+    Visibility: public -/
+axiom ingest.linesT0read_innerclosure
+  {T0 : Type _} (allocioreadReadInst : alloc.io.read.Read T0)
+  (allocioreadReadInst1 : alloc.io.read.Read T0) :
+  T0 → parse.Input.read_inner.closure T0 → Result ((core.result.Result Unit
+    (error_ast.Error error.Diagnostic)) × (parse.Input.read_inner.closure T0) ×
+    (parse.Input.read_inner.closure T0) × (parse.Input.read_inner.closure T0))
+
+/-- [leap_kernel::limits::NEVER]
+    Source: 'src/limits.rs', lines 11:0-11:50 -/
+axiom limits.NEVER
+  :
+  Result (core.sync.atomic.Atomic Bool (core.sync.atomic.private.Align1
+    Std.U8))
+
+/-- [leap_kernel::limits::DECLARING]
+    Source: '/rustc/library/std/src/thread/local.rs', lines 284:25-285:100; this code is generated from a macro invocation at: 'src/limits.rs', lines 13:0-16:1 -/
+axiom limits.DECLARING
+  : Result (std.thread.local.LocalKey (core.cell.Cell limits.Limits))
+
+/-- [leap_kernel::limits::with_limits]:
+    Source: 'src/limits.rs', lines 24:0-32:1
+    Visibility: public -/
+axiom limits.with_limits
+  {T : Type _} {T1 : Type _} (coreopsfunctionFnOnceT1TupleTInst :
+  core.ops.function.FnOnce T1 Unit T) :
+  Std.U64 → Std.U32 → core.sync.atomic.Atomic Bool
+    (core.sync.atomic.private.Align1 Std.U8) → T1 → Result T
+
+/-- [leap_kernel::limits::{impl core::clone::Clone for leap_kernel::limits::CancelToken}::clone]:
+    Source: 'src/limits.rs', lines 35:9-35:14
+    Visibility: public -/
+axiom limits.CancelToken.Insts.CoreCloneClone.clone
+  : limits.CancelToken → Result limits.CancelToken
+
+/-- [leap_kernel::main]:
+    Source: 'src/main.rs', lines 5:0-77:1 -/
+axiom main : Result Unit
+
+/-- [leap_kernel::parse::{leap_kernel::parse::Input}::ensure_quiescent]:
+    Source: 'src/parse.rs', lines 328:4-336:5 -/
+axiom parse.Input.ensure_quiescent
+  : parse.Input → Result (core.result.Result Unit core.io.error.Error)
+
+/-- [leap_kernel::storage::producer::{leap_kernel::storage::Map<K, V>}::iter]:
+    Source: 'src/storage/producer.rs', lines 7:4-23:5
+    Visibility: public -/
+axiom storage.producer.Map.iter
+  {K : Type _} {V : Type _} (corehashHashInst : core.hash.Hash K)
+  (corecmpEqInst : core.cmp.Eq K) (StableHashInst : storage.StableHash K) :
+  storage.Map K V → Result (alloc.vec.into_iter.IntoIter (K × V))
 

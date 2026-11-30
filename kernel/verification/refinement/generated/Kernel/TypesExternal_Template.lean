@@ -19,12 +19,12 @@ set_option maxHeartbeats 1000000
 /- You can set the `maxRecDepth` value with the `-max-recdepth` CLI option -/
 set_option maxRecDepth 2048
 
-/-- [core::any::TypeId]
-    Source: '/rustc/library/core/src/any.rs', lines 724:0-724:17
-    Name pattern: [core::any::TypeId]
+/-- [core::mem::alignment::Alignment]
+    Source: '/rustc/library/core/src/mem/alignment.rs', lines 17:0-17:20
+    Name pattern: [core::mem::alignment::Alignment]
     Visibility: public -/
-@[rust_type "core::any::TypeId"]
-axiom core.any.TypeId : Type
+@[rust_type "core::mem::alignment::Alignment"]
+axiom core.mem.alignment.Alignment : Type
 
 /-- [core::array::iter::IntoIter]
     Source: '/rustc/library/core/src/array/iter.rs', lines 20:0-20:38
@@ -53,6 +53,13 @@ axiom core.iter.adapters.filter.Filter (I : Type _) (P : Type _) : Type
     Visibility: public -/
 @[rust_type "core::iter::adapters::chain::Chain"]
 axiom core.iter.adapters.chain.Chain (A : Type _) (B : Type _) : Type
+
+/-- [core::cell::Cell]
+    Source: '/rustc/library/core/src/cell.rs', lines 315:0-315:26
+    Name pattern: [core::cell::Cell]
+    Visibility: public -/
+@[rust_type "core::cell::Cell"]
+axiom core.cell.Cell (T : Type _) : Type
 
 /-- [core::io::error::Error]
     Source: '/rustc/library/core/src/io/error.rs', lines 87:0-87:16
@@ -85,6 +92,14 @@ axiom std.collections.hash.set.HashSet (T : Type _) (S : Type _) (A : Type _) :
 axiom std.collections.hash.map.HashMap (K : Type _) (V : Type _) (S : Type _)
   (A : Type _) : Type
 
+/-- [std::collections::hash::map::VacantEntry]
+    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1999:0-2004:1
+    Name pattern: [std::collections::hash::map::VacantEntry]
+    Visibility: public -/
+@[rust_type "std::collections::hash::map::VacantEntry" (mutRegions := #[0])]
+axiom std.collections.hash.map.VacantEntry (K : Type _) (V : Type _) (A :
+  Type _) : Type
+
 /-- [leap_kernel::flat::Image]
     Source: 'src/flat.rs', lines 60:0-63:1
     Visibility: public -/
@@ -97,32 +112,18 @@ axiom flat.Image : Type
 @[rust_type "num_bigint::biguint::BigUint"]
 axiom num_bigint.biguint.BigUint : Type
 
-/-- [leap_kernel::limits::Limits]
-    Source: 'src/limits.rs', lines 41:0-45:1 -/
-axiom limits.Limits : Type
-
-/-- [core::sync::atomic::Atomic]
-    Source: '/rustc/library/core/src/sync/atomic.rs', lines 384:0-384:37
-    Name pattern: [core::sync::atomic::Atomic]
-    Visibility: public -/
-@[rust_type "core::sync::atomic::Atomic"]
-axiom core.sync.atomic.Atomic (T : Type _) (Clause0_Storage : Type _) : Type
-
-/-- [core::sync::atomic::private::Align1]
-    Source: '/rustc/library/core/src/sync/atomic.rs', lines 261:4-261:24
-    Name pattern: [core::sync::atomic::private::Align1]
-    Visibility: public -/
-@[rust_type "core::sync::atomic::private::Align1"]
-axiom core.sync.atomic.private.Align1 (T : Type _) : Type
-
-/-- [leap_kernel::storage::packed::MappedArtifactRows]
-    Source: 'src/storage/packed.rs', lines 132:0-141:1 -/
-axiom storage.packed.MappedArtifactRows : Type
+/-- [leap_kernel::limits::CancelToken]
+    Source: 'src/limits.rs', lines 36:0-36:51 -/
+axiom limits.CancelToken : Type
 
 /-- [leap_kernel::parse::checkers::Handle]
     Source: 'src/parse/checkers.rs', lines 10:0-10:41
     Visibility: public -/
 axiom parse.checkers.Handle (T : Type _) : Type
+
+/-- [leap_kernel::storage::packed::MappedArtifactRows]
+    Source: 'src/storage/packed.rs', lines 132:0-141:1 -/
+axiom storage.packed.MappedArtifactRows : Type
 
 /-- [core::num::nonzero::NonZero]
     Source: '/rustc/library/core/src/num/nonzero.rs', lines 112:0-112:40
@@ -138,14 +139,6 @@ axiom core.num.nonzero.NonZero (T : Type _) (Clause0_NonZeroInner : Type _) :
     Visibility: public -/
 @[rust_type "core::num::niche_types::NonZeroUsizeInner"]
 axiom core.num.niche_types.NonZeroUsizeInner : Type
-
-/-- [std::collections::hash::map::VacantEntry]
-    Source: '/rustc/library/std/src/collections/hash/map.rs', lines 1999:0-2004:1
-    Name pattern: [std::collections::hash::map::VacantEntry]
-    Visibility: public -/
-@[rust_type "std::collections::hash::map::VacantEntry" (mutRegions := #[0])]
-axiom std.collections.hash.map.VacantEntry (K : Type _) (V : Type _) (A :
-  Type _) : Type
 
 /-- [core::mem::maybe_uninit::MaybeUninit]
     Source: '/rustc/library/core/src/mem/maybe_uninit.rs', lines 355:0-355:24
@@ -174,13 +167,6 @@ axiom rustc_hash.FxHasher : Type
     Visibility: public -/
 @[rust_type "std::collections::hash::map::Iter"]
 axiom std.collections.hash.map.Iter (K : Type _) (V : Type _) : Type
-
-/-- [std::sync::poison::mutex::Mutex]
-    Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 227:0-227:27
-    Name pattern: [std::sync::poison::mutex::Mutex]
-    Visibility: public -/
-@[rust_type "std::sync::poison::mutex::Mutex"]
-axiom std.sync.poison.mutex.Mutex (T : Type _) : Type
 
 /-- [core::str::error::Utf8Error]
     Source: '/rustc/library/core/src/str/error.rs', lines 47:0-47:20
@@ -232,16 +218,47 @@ axiom core.str.iter.Bytes : Type
 @[rust_type "alloc::vec::drain::Drain"]
 axiom alloc.vec.drain.Drain (T : Type _) (A : Type _) : Type
 
-/-- [leap_kernel::limits::Scope]
-    Source: 'src/limits.rs', lines 70:0-74:1 -/
-axiom limits.Scope : Type
-
 /-- [smallvec::IntoIter]
     Source: '/cargo/registry/src/index.crates.io-1949cf8c6b5b557f/smallvec-1.16.4/src/lib.rs', lines 2460:0-2460:29
     Name pattern: [smallvec::IntoIter]
     Visibility: public -/
 @[rust_type "smallvec::IntoIter"]
 axiom smallvec.IntoIter (A : Type _) (Clause0_Item : Type _) : Type
+
+/-- [std::sync::poison::mutex::Mutex]
+    Source: '/rustc/library/std/src/sync/poison/mutex.rs', lines 227:0-227:27
+    Name pattern: [std::sync::poison::mutex::Mutex]
+    Visibility: public -/
+@[rust_type "std::sync::poison::mutex::Mutex"]
+axiom std.sync.poison.mutex.Mutex (T : Type _) : Type
+
+/-- [std::collections::hash::set::IntoIter]
+    Source: '/rustc/library/std/src/collections/hash/set.rs', lines 1469:0-1472:1
+    Name pattern: [std::collections::hash::set::IntoIter]
+    Visibility: public -/
+@[rust_type "std::collections::hash::set::IntoIter"]
+axiom std.collections.hash.set.IntoIter (K : Type _) (A : Type _) : Type
+
+/-- [core::sync::atomic::private::Align1]
+    Source: '/rustc/library/core/src/sync/atomic.rs', lines 261:4-261:24
+    Name pattern: [core::sync::atomic::private::Align1]
+    Visibility: public -/
+@[rust_type "core::sync::atomic::private::Align1"]
+axiom core.sync.atomic.private.Align1 (T : Type _) : Type
+
+/-- [core::sync::atomic::private::Align8]
+    Source: '/rustc/library/core/src/sync/atomic.rs', lines 270:4-270:24
+    Name pattern: [core::sync::atomic::private::Align8]
+    Visibility: public -/
+@[rust_type "core::sync::atomic::private::Align8"]
+axiom core.sync.atomic.private.Align8 (T : Type _) : Type
+
+/-- [core::sync::atomic::Atomic]
+    Source: '/rustc/library/core/src/sync/atomic.rs', lines 384:0-384:37
+    Name pattern: [core::sync::atomic::Atomic]
+    Visibility: public -/
+@[rust_type "core::sync::atomic::Atomic"]
+axiom core.sync.atomic.Atomic (T : Type _) (Clause0_Storage : Type _) : Type
 
 /-- [std::ffi::os_str::OsStr]
     Source: '/rustc/library/std/src/ffi/os_str.rs', lines 115:0-115:16
@@ -256,4 +273,25 @@ axiom std.ffi.os_str.OsStr : Type
     Visibility: public -/
 @[rust_type "std::ffi::os_str::OsString"]
 axiom std.ffi.os_str.OsString : Type
+
+/-- [std::sync::mpsc::Receiver]
+    Source: '/rustc/library/std/src/sync/mpsc.rs', lines 181:0-181:22
+    Name pattern: [std::sync::mpsc::Receiver]
+    Visibility: public -/
+@[rust_type "std::sync::mpsc::Receiver"]
+axiom std.sync.mpsc.Receiver (T : Type _) : Type
+
+/-- [std::sync::mpsc::SyncSender]
+    Source: '/rustc/library/std/src/sync/mpsc.rs', lines 399:0-399:24
+    Name pattern: [std::sync::mpsc::SyncSender]
+    Visibility: public -/
+@[rust_type "std::sync::mpsc::SyncSender"]
+axiom std.sync.mpsc.SyncSender (T : Type _) : Type
+
+/-- [std::thread::local::LocalKey]
+    Source: '/rustc/library/std/src/thread/local.rs', lines 115:0-115:31
+    Name pattern: [std::thread::local::LocalKey]
+    Visibility: public -/
+@[rust_type "std::thread::local::LocalKey"]
+axiom std.thread.local.LocalKey (T : Type _) : Type
 

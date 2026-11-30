@@ -913,13 +913,13 @@ theorem interner_freeze_loop_order_indep
     (hSH : storage.StableHash K) (hCopy : core.marker.Copy K) (hCV : core.clone.Clone V)
     (hEq : EqSpec hE) (hClV : ∀ v, hCV.clone v = ok v)
     (hm : std.collections.hash.map.HashMap K V rustc_hash.FxBuildHasher alloc.alloc.Global)
-    (b : Bool) (base : storage.Map K V)
+    (b : Bool) (leases : Usize) (base : storage.Map K V)
     (hflat : base.flat = none) (hundo : base.undo = none)
     (entries : List (K × V)) (hnodup : (entries.map Prod.fst).Nodup)
     (remaining : Usize) (hrem : remaining.val = entries.length)
     (hbound : base.local.contents.entries.length + entries.length ≤ Usize.max) :
     ∃ base',
-      verified_interner.Interner.freeze_loop hH hE hSH hCopy hCV hm b base remaining ⟨entries⟩ =
+      verified_interner.Interner.freeze_loop hH hE hSH hCopy hCV hm b leases base remaining ⟨entries⟩ =
         ok base' ∧
       base'.flat = none ∧ base'.undo = none ∧
       ∀ k : K,
@@ -970,12 +970,12 @@ theorem interner_freeze_loop_order_indep
           let base1' ←
             storage.Map.insert hH hE hSH hCopy.cloneInst base key val
           let remaining1 ← remaining - 1#usize
-          ok (Sum.inr (hm, b, base1', remaining1, std.collections.hash.map.Iter.mk tl)))
+          ok (Sum.inr (hm, b, leases, base1', remaining1, std.collections.hash.map.Iter.mk tl)))
         match s with
         | Sum.inl _ => ok base
         | Sum.inr t =>
-          let (hm1, b1, m, i, i1) := t
-          verified_interner.Interner.freeze_loop hH hE hSH hCopy hCV hm1 b1 m i i1) = ok base'
+          let (hm1, b1, i, m, i1, i2) := t
+          verified_interner.Interner.freeze_loop hH hE hSH hCopy hCV hm1 b1 i m i1 i2) = ok base'
       rw [hins_map, bind_ok, hrem_sub, bind_ok, bind_ok]
       exact hloop
     · intro k

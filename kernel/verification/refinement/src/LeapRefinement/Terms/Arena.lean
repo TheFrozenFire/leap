@@ -239,13 +239,14 @@ theorem arena_fork_spec {α : Type} {a a' : verified_arena.Arena α}
     split at hassert
     · next htrue => exact List.isEmpty_iff.mp htrue
     · simp at hassert
-  obtain ⟨arc, harc, hret⟩ := bind_eq_ok h2
+  obtain ⟨_, _, h2'⟩ := bind_eq_ok h2
+  obtain ⟨arc, harc, hret⟩ := bind_eq_ok h2'
   have harcEq : arc = a.base := by
     simp only [lift, alloc.sync.Arc.clone] at harc
     exact (Result.ok_injective harc).symm
   subst harcEq
   cases Result.ok_injective hret
-  have hwf' : InMemoryArenaWF { base := a.base, tail := alloc.vec.Vec.new α, «private» := true } := {
+  have hwf' : InMemoryArenaWF { base := a.base, tail := alloc.vec.Vec.new α, «private» := true, leases := 0#usize } := {
     unpacked := hwf.unpacked
     baseLen := hwf.baseLen
     bounded := by simpa [arenaLen, hempty] using hwf.bounded
@@ -336,33 +337,36 @@ theorem arena_freeze_spec {α : Type} {a a' : verified_arena.Arena α} {froze : 
       exact ⟨hwf, rfl, (fun hc => by cases hc), fun _ => rfl⟩
     · have hprivFalse : a.private = false := Bool.eq_false_iff.mpr hpriv
       simp only [hprivFalse, Bool.false_eq_true, ↓reduceIte] at h1
-      obtain ⟨⟨o, back⟩, hgm, h2⟩ := bind_eq_ok h1
-      rcases hArcGetMut a.base o back hgm with ⟨rfl, hback⟩ | ⟨rfl, hback⟩
-      · change ok (false, { base := back none, tail := a.tail, «private» := false }) = ok (froze, a') at h2
-        rw [hback] at h2
-        cases Result.ok_injective h2
-        have haEq : ({ base := a.base, tail := a.tail, «private» := false } : verified_arena.Arena α) = a := by
-          cases a; simp at hprivFalse; simp [hprivFalse]
-        rw [haEq]
+      by_cases hlease : a.leases > 0#usize
+      · simp only [hlease, ↓reduceIte] at h1
+        cases Result.ok_injective h1
         exact ⟨hwf, rfl, (fun hc => by cases hc), fun _ => rfl⟩
-      · change (do
-          let (base1, v) ← a.base.append a.tail
-          ok (true, { base := back (some base1), tail := v, «private» := false })) = ok (froze, a') at h2
-        obtain ⟨⟨b1, v1⟩, happ, hret⟩ := bind_eq_ok h2
-        have ⟨hf1, hl1, hv1, ht1⟩ := storage_base_append_spec hwf.unpacked hwf.baseLen happ
-        change ok (true, { base := back (some b1), tail := v1, «private» := false }) = ok (froze, a') at hret
-        rw [hback b1] at hret
-        cases Result.ok_injective hret
-        have hlen' : arenaLen { base := b1, tail := v1, «private» := false } = arenaLen a := by
-          simp [arenaLen, hl1, ht1]
-        have hwf' : InMemoryArenaWF { base := b1, tail := v1, «private» := false } := {
-          unpacked := hf1
-          baseLen := by rw [hl1, hv1, List.length_append, ← hwf.baseLen]
-          bounded := by rw [hlen']; exact hwf.bounded
-        }
-        refine ⟨hwf', hlen', fun _ => ht1, fun i => ?_⟩
-        rw [arenaCell_eq_append hwf', arenaCell_eq_append hwf]
-        simp [hv1, ht1]
+      · simp only [hlease, ↓reduceIte] at h1
+        obtain ⟨⟨base0, backEx⟩, hex, h2⟩ := bind_eq_ok h1
+        unfold verified_exclusive.arc_exclusive_mut at hex
+        obtain ⟨⟨o, back⟩, hgm, hex1⟩ := bind_eq_ok hex
+        rcases hArcGetMut a.base o back hgm with ⟨rfl, _⟩ | ⟨rfl, hback⟩
+        · obtain ⟨_, hexp, _⟩ := bind_eq_ok hex1
+          simp [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hexp
+        · obtain ⟨⟨t0, expBack⟩, hexp, hex2⟩ := bind_eq_ok hex1
+          simp only [core.option.Option.expect0Mut1T0, core.option.Option.unwrapMut0T0] at hexp
+          rcases Prod.mk.inj (Result.ok_injective hexp) with ⟨rfl, rfl⟩
+          rcases Prod.mk.inj (Result.ok_injective hex2) with ⟨rfl, rfl⟩
+          obtain ⟨⟨b1, v1⟩, happ, hret⟩ := bind_eq_ok h2
+          have ⟨hf1, hl1, hv1, ht1⟩ := storage_base_append_spec hwf.unpacked hwf.baseLen happ
+          change ok (true, { base := back (some b1), tail := v1, «private» := false, leases := a.leases }) = ok (froze, a') at hret
+          rw [hback b1] at hret
+          cases Result.ok_injective hret
+          have hlen' : arenaLen { base := b1, tail := v1, «private» := false, leases := a.leases } = arenaLen a := by
+            simp [arenaLen, hl1, ht1]
+          have hwf' : InMemoryArenaWF { base := b1, tail := v1, «private» := false, leases := a.leases } := {
+            unpacked := hf1
+            baseLen := by rw [hl1, hv1, List.length_append, ← hwf.baseLen]
+            bounded := by rw [hlen']; exact hwf.bounded
+          }
+          refine ⟨hwf', hlen', fun _ => ht1, fun i => ?_⟩
+          rw [arenaCell_eq_append hwf', arenaCell_eq_append hwf]
+          simp [hv1, ht1]
 
 /-! ### Name-key arena decoding lemmas (`Leap.EndStatement.NameKeyDenotes`) -/
 

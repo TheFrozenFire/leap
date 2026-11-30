@@ -216,7 +216,7 @@ def emit_lean_signature_check(
     lines.append("")
     for idx, name in enumerate(fun_monos):
         lines.append(
-            f"theorem check_mono_{idx} : True := by have _ := @{name}.closure_mono.{{0, 0, 0}}; trivial"
+            f"noncomputable def check_mono_{idx} := @{name}.closure_mono"
         )
     lines.append("")
     lines.append("end TemplateSignatureCheck")

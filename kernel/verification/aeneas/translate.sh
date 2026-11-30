@@ -56,19 +56,16 @@ if [[ "$mode" == "whole" ]]; then
     leap_kernel::parse::catch_worker
     leap_kernel::parse::claim_range
     leap_kernel::parse::_::ensure_quiescent
+    leap_kernel::parse::transaction::CHECKPOINTS
+    leap_kernel::parse::transaction::next_checkpoint
     leap_kernel::limits::CancelToken
     leap_kernel::limits::NEVER
     leap_kernel::limits::DECLARING
     leap_kernel::limits::with_limits
     leap_kernel::limits::_::declaring
+    leap_kernel::limits::_::never
     leap_kernel::limits::_::is_cancelled
-    leap_kernel::limits::_::NONE
-    leap_kernel::limits::_::UNLIMITED
     "leap_kernel::limits::{core::clone::Clone<leap_kernel::limits::CancelToken>}::_"
-    leap_kernel::synthetic::CURRENT
-    leap_kernel::synthetic::with_context
-    leap_kernel::synthetic::resolve
-    leap_kernel::synthetic::known
     leap_kernel::snapshot
     leap_kernel::snapshot::create
     leap_kernel::snapshot::write
