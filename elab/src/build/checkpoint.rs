@@ -932,7 +932,8 @@ pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
 }
 
 /// The bytes of kernel sections a zygote's kernel worker replays before it restages ([`Zygote::restage_kernel`]):
-/// `LEAP_KERNEL_RESTAGE_BYTES`, which tests set small to restage every few modules, or by default 64 MiB.
+/// `LEAP_KERNEL_RESTAGE_BYTES`, which `bench/restage-check.sh` and the fixture build tests set small to restage every few
+/// modules, or by default 64 MiB.
 fn restage_threshold() -> u64 {
     std::env::var("LEAP_KERNEL_RESTAGE_BYTES").map_or(64 << 20, |v| v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
 }

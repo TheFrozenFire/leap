@@ -1363,6 +1363,17 @@ fn pinned_nat_add_authorizes_with_its_helper_under_a_copy_name() {
     assert!(crate::native::authorized(&receiver.t, &receiver.env, receiver_add));
 }
 
+/// What a restage must keep of `input`: every name (key and display), level, node and declaration, and the views'
+/// copies, by handle.
+fn contents(input: &Input) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>, String) {
+    let names = (0..input.env.names().len()).map(|i| format!("{:?} {}", input.env.name_keys()[i], input.env.names()[i])).collect();
+    let levels = (0..input.t.u.levels.len()).map(|i| format!("{:?}", input.t.u.levels[i])).collect();
+    let nodes = (0..input.t.nodes.len()).map(|i| format!("{:?}", input.t.nodes[i])).collect();
+    let mut decls: Vec<String> = input.env.decls().iter().map(|(n, d)| format!("{n} {d:?}")).collect();
+    decls.sort();
+    (names, levels, nodes, decls, format!("{:?}", input.copies()))
+}
+
 /// Module `module`, over its imports already installed, with an axiom `display` of the type `Alias`.
 fn holds_alias(input: &mut Input, module: &Module<'_>, display: &str) -> Section {
     let checkpoint = begin(input, module);
@@ -1397,6 +1408,7 @@ fn a_restaged_replay_is_the_replay() {
         import(&mut replay, module, section);
     }
     let installed = replay.count;
+    let before_check = contents(&replay);
     let replayed = holds_alias(&mut replay, &checked, "AliasAgain");
 
     // The same sections, with the input written as an image and loaded back after the first and after the second:
@@ -1423,6 +1435,9 @@ fn a_restaged_replay_is_the_replay() {
     }
     assert!(matches!(restaged.views.artifacts[&holder.index].rows, InstalledRows::Owned { .. }));
     assert_eq!(restaged.count, installed);
+    // The replay's contents, its theorem's identity included, are the restaged input's, before and after the check.
+    assert!(replay.env.decls().iter().any(|(_, d)| d.identity.is_some()));
+    assert_eq!(contents(&restaged), before_check);
     let checkpoint = restaged.begin_module_artifact(&checked).unwrap();
     let alias = restaged.env.name("Alias");
     let alias = restaged.visible_constant(alias);
@@ -1432,6 +1447,7 @@ fn a_restaged_replay_is_the_replay() {
     assert_eq!(restaged_section.bytes, replayed.bytes);
     assert_eq!(restaged_section.hash, replayed.hash);
     assert_eq!(restaged.count, replay.count);
+    assert_eq!(contents(&restaged), contents(&replay));
     for name in ["Claim", "Claim.proof", "Alias", "AliasProof", "AliasHolds", "AliasAgain", "Witness", "Witness.intro", "Witness.rec"] {
         let (a, b) = (replay.env.name(name), restaged.env.name(name));
         let (a, b) = (replay.visible_constant(a), restaged.visible_constant(b));
@@ -1573,4 +1589,42 @@ fn a_reader_takes_exactly_the_modules_and_rows_an_image_records() {
     let count = registry.end - 2 * 44 - 4;
     let short = file.backing(|bytes| bytes[count..count + 4].copy_from_slice(&1u32.to_le_bytes()));
     assert!(load(short, &sections).is_err(), "a registry holding fewer rows than the image owns to the module");
+}
+
+/// A bootstrap image of `Foundation` and `Dependent` replayed, with its kernel ABI fingerprint zeroed (the header's word
+/// after the hash name): the format a restage writes, which an encoder change keeps or changes on purpose.
+#[test]
+fn a_bootstrap_image_has_its_golden_digest() {
+    use crate::snapshot::write_bootstrap;
+    let mut producer = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let f = foundation(&mut producer, &foundation_module);
+    let over_f = [Import { module: 1, hash: f.hash }; 2];
+    let dependent_module = module(2, "Dependent", &over_f);
+    let d = dependent(&mut producer, &dependent_module);
+    let mut replay = input();
+    for (module, section) in [(&foundation_module, &f), (&dependent_module, &d)] {
+        import(&mut replay, module, section);
+    }
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&replay, &file.0, &[(1, f.hash), (2, d.hash)], TOOLCHAIN).unwrap();
+    let mut bytes = std::fs::read(&file.0).unwrap();
+    bytes[40..48].fill(0);
+    assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "0f69f208e72612cab3ae1544e40a43edb53fef18802b16439d673c3913f3cbc6");
+}
+
+/// The writer's layout check refuses an input with a module view entered, whatever else holds.
+#[test]
+fn an_entered_module_view_refuses_the_writers_layout() {
+    let mut producer = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let f = foundation(&mut producer, &foundation_module);
+    let mut replay = input();
+    import(&mut replay, &foundation_module, &f);
+    let sections = [(1, f.hash)];
+    let checkpoint = replay.checkpoint().unwrap();
+    assert!(replay.bootstrap_layout_writable(&sections), "an open checkpoint alone leaves the layout as it is");
+    replay.enter_module(9, "Open", &[1]).unwrap();
+    assert!(!replay.bootstrap_layout_writable(&sections));
+    replay.rollback(checkpoint).unwrap();
 }

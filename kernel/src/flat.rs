@@ -229,9 +229,14 @@ pub struct Writer<W: Write + Seek> {
 }
 
 impl<W: Write + Seek> Writer<W> {
+    /// A writer of a base into `w`, which must be empty and at its start: the header is written at offset 0 and the
+    /// sections after it.
     pub fn new(mut w: W) -> io::Result<Self> {
         if !cfg!(target_endian = "little") {
             return Err(bad("flat bases require a little-endian host"));
+        }
+        if w.stream_position()? != 0 || w.seek(SeekFrom::End(0))? != 0 {
+            return Err(bad("a base is written into an empty sink"));
         }
         w.write_all(&[0; HEADER as usize])?;
         Ok(Self { w, current: 1, lens: [0; SECTIONS] })

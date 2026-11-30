@@ -243,8 +243,10 @@ impl BuildKernel {
     pub fn start() -> Result<Self, String> {
         use std::os::unix::process::CommandExt;
         let parent = unsafe { libc::getpid() };
-        let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-        command.arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        // This process's own binary, which a worker started mid-build (a restage's) runs even if the file at its path was
+        // replaced since the build began: the worker and the build always agree on the kernel and the format.
+        let mut command = Command::new("/proc/self/exe");
+        command.arg0(std::env::current_exe().map_err(|e| e.to_string())?).arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
         // The child stays in the caller's cgroup and cannot outlive the thread that owns its pipe.
         unsafe { command.pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 { return Err(std::io::Error::last_os_error()) }
@@ -634,11 +636,11 @@ impl BuildKernel {
         // The workers map it, and the file goes once they end.
         let _ = std::fs::remove_file(image);
         let Self::Background(mut new) = replacement? else { unreachable!("a started kernel worker") };
-        new.registered = std::mem::take(&mut old.registered);
-        new.retired = std::mem::take(&mut old.retired);
         old.request(&Request::Retire);
         old.done()?;
         old.ended = true;
+        new.registered = std::mem::take(&mut old.registered);
+        new.retired = std::mem::take(&mut old.retired);
         new.earlier = old.earlier + old.reported;
         new.charge();
         new.retired.extend(old.child.take());
@@ -1212,7 +1214,11 @@ fn unchecked<'a>(cs: &[&'a Const], confirmed: impl Fn(&Const) -> bool) -> Vec<&'
 
 impl Drop for Worker {
     fn drop(&mut self) {
-        for child in &mut self.retired { let _ = child.wait(); }
+        // A panic ends the build: its retired workers end with it rather than wait for their forked workers.
+        for child in &mut self.retired {
+            if std::thread::panicking() { let _ = child.kill(); }
+            let _ = child.wait();
+        }
         if self.ended { return; }
         let mut shutdown = || -> Result<(), String> {
             if self.pending.is_some() { self.read_done()??; }

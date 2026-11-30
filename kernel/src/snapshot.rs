@@ -113,6 +113,7 @@ fn write_image(
         .write(true)
         .create_new(true)
         .open(&temp)?;
+    let mut staged = Staged { path: &temp, renamed: false };
     let result = (|| {
         encode(BufWriter::with_capacity(1 << 22, file))?
             .into_inner()
@@ -121,10 +122,23 @@ fn write_image(
         before_rename()?;
         fs::rename(&temp, destination)
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
+    staged.renamed = result.is_ok();
     result
+}
+
+/// The temporary file of a base being written, removed unless it was renamed into place: on an error and on a panic
+/// inside the encoder alike.
+struct Staged<'a> {
+    path: &'a Path,
+    renamed: bool,
+}
+
+impl Drop for Staged<'_> {
+    fn drop(&mut self) {
+        if !self.renamed {
+            let _ = fs::remove_file(self.path);
+        }
+    }
 }
 
 /// The bytes of a base file, for [`load_mapped`]: an 8-byte aligned mapping
@@ -723,6 +737,42 @@ mod tests {
         let registry = image.bootstrap().to_vec();
         let loaded = from_image(image, NonZeroUsize::MIN).unwrap();
         assert_eq!(encode(&loaded, &registry, (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner(), bytes);
+    }
+
+    /// A base written into a sink that fails part way, or by an encoder that panics, leaves neither its temporary file
+    /// nor anything under its name.
+    #[test]
+    fn a_failed_write_leaves_no_file() {
+        let f = Fixture::new();
+        let dir = f.0.parent().unwrap();
+        let destination = dir.join("base");
+        let temp = dir.join(format!("base.{}.tmp", std::process::id()));
+        let failed = write_image(&destination, |mut w| {
+            w.write_all(&[0; 4096])?;
+            Err(io::Error::other("the sink failed"))
+        }, || Ok(()));
+        assert!(failed.is_err());
+        assert!(!destination.exists() && !temp.exists());
+        let panicked = std::panic::catch_unwind(|| write_image(&destination, |_| panic!("the encoder panicked"), || Ok(())));
+        assert!(panicked.is_err());
+        assert!(!destination.exists() && !temp.exists());
+    }
+
+    /// An empty section (here the registry) is written and loaded as one; a writer refuses a sink that is not empty, and
+    /// sections out of order.
+    #[test]
+    fn the_writer_takes_empty_sections_in_order_into_an_empty_sink() {
+        let bytes = encode(&fixture(), &[], (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        assert!(Image::load(flat::owned(&bytes), (3, 4)).unwrap().bootstrap().is_empty());
+        let mut used = io::Cursor::new(vec![1u8]);
+        used.set_position(1);
+        assert!(flat::Writer::new(used).is_err());
+        let out_of_order = std::panic::catch_unwind(|| {
+            let mut w = flat::Writer::new(io::Cursor::new(Vec::new())).unwrap();
+            w.u32s(LEVELS, &[0; 3]).unwrap();
+            let _ = w.u32s(NODES, &[0; 5]);
+        });
+        assert!(out_of_order.is_err());
     }
 
     fn fixture() -> Input {
