@@ -13,15 +13,15 @@ fn trusted() -> Input {
 fn unsafe_packages_are_tainted_uninterpreted_signatures() {
     let mut input = trusted();
     assert_eq!(input.count, 1);
-    assert_eq!(input.env.decls.len(), 3);
+    assert_eq!(input.env.decls().len(), 3);
     assert_eq!(input.t.nodes.len(), 6, "trusted ingress generates no terms");
     for name in ["UnsafeBox", "UnsafeBox.mk", "UnsafeBox.rec"] {
-        let d = input.env.get(input.env.name_map[name]).unwrap();
+        let d = input.env.get(input.env.name_map()[name]).unwrap();
         assert!(d.unsafe_);
         assert!(matches!(d.kind, Kind::Axiom));
     }
-    let rec = input.t.constant(input.env.name_map["UnsafeBox.rec"], &[]);
-    let ctor = input.t.constant(input.env.name_map["UnsafeBox.mk"], &[]);
+    let rec = input.t.constant(input.env.name_map()["UnsafeBox.rec"], &[]);
+    let ctor = input.t.constant(input.env.name_map()["UnsafeBox.mk"], &[]);
     let app = input.t.app(rec, ctor);
     let mut ck = Checker::new(
         std::mem::take(&mut input.t),
@@ -48,7 +48,7 @@ fn trusted_ingress_rejects_mixed_inductive_safety() {
 #[test]
 fn unsafe_packages_do_not_support_structural_projection_or_eta() {
     let mut input = trusted();
-    let name = input.env.name_map["UnsafeBox"];
+    let name = input.env.name_map()["UnsafeBox"];
     let ty = input.t.constant(name, &[]);
     let mut ck = Checker::new(
         std::mem::take(&mut input.t),

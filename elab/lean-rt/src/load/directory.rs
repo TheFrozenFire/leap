@@ -127,11 +127,14 @@ struct Directory {
 pub(super) struct Cache { path: PathBuf, pub(super) key: blake3::Hash }
 
 impl Cache {
-    pub(super) fn new<H: Host>(rt: &Rt<H>, images: &Images) -> Option<Self> {
+    pub(super) fn new<H: Host>(rt: &Rt<H>, images: &Images, first: &[bool]) -> Option<Self> {
         if !rt.fns.is_empty() { return None; }
         let (path, identity) = images.registration_cache.as_ref()?;
         let mut h = blake3::Hasher::new();
         h.update(identity.as_bytes());
+        // The images whose IR registers first decide which declaration a shared name's function is.
+        let marked: Vec<u8> = (0..images.modules().len()).map(|i| first.get(i).copied().unwrap_or(false) as u8).collect();
+        h.update(&marked);
         for r in rt.registrations() {
             h.update(&(r.len() as u64).to_le_bytes());
             h.update(r.as_bytes());
