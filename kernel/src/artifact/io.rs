@@ -26,6 +26,7 @@ impl Input {
         module: &Module<'_>,
         provenance: Provenance,
     ) -> Result<Section> {
+        self.ensure_publishes()?;
         self.commit_hashed_artifact(checkpoint, module, provenance, &Blake3)
     }
 

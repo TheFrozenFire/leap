@@ -5487,11 +5487,18 @@ const EXPORTED_AXIOMS: &str = "_private.Lean.Util.CollectAxioms.0.Lean.exportedA
 /// The entries `exportedAxiomsExt` (`ext`, borrowed) exports for the current module (the same at every level), which
 /// its `exportEntriesFnEx` computes from the environment: each of the module's constants in the exported view with
 /// the axioms it depends on, `CollectAxioms.collect` over the private view, an imported declaration's taken from the
-/// entries its module exported. The walk runs on the engine's terms.
+/// entries its module exported. The walk runs on the engine's terms, over the constants in the order of Lean's
+/// `foldStage2` of the module's constants (`stage_two_order`): a constant the walk reaches again while its own walk
+/// runs contributes none and keeps what it collected without it (a structure reached first from its constructor has
+/// no axioms of its fields), so the entries depend on that order.
 fn exported_axioms<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, consts: &[Name], is_module: bool) -> R<O> {
     let mut memo = FxHashMap::default();
     let mut pairs = Vec::new();
-    for &c in consts {
+    let hashes: Vec<u64> = {
+        let names = &rt.elab().m.st_ref().names;
+        consts.iter().map(|&c| names.lean_hash(c)).collect()
+    };
+    for c in stage_two_order(&hashes).into_iter().map(|i| consts[i]) {
         if is_module && !rt.elab().m.contains_public(c) {
             continue;
         }
@@ -5507,6 +5514,89 @@ fn exported_axioms<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, consts: &[Name], 
     }
     let f = rt.find_str("Leap.exportedAxiomsEntries").expect("Leap.exportedAxiomsEntries");
     helper(rt, f, &[lean_rt::prims::array::mk_array(&pairs)])
+}
+
+/// Lean's `Expr.getUsedConstants`: the constants `e` uses, a projection's structure among them, in the order of their
+/// first occurrence left to right.
+fn used_constants(st: &crate::env::Store, e: crate::expr::Expr) -> Vec<Name> {
+    use crate::expr::E;
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut consts = rustc_hash::FxHashSet::default();
+    let mut out = Vec::new();
+    let mut todo = vec![e];
+    while let Some(e) = todo.pop() {
+        if !seen.insert(e) {
+            continue;
+        }
+        match st.get(e) {
+            E::Const(n, _) => if consts.insert(n) { out.push(n) },
+            E::App(f, a) => todo.extend([a, f]),
+            E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => todo.extend([b, d]),
+            E::Let(_, t, v, b, _) => todo.extend([b, v, t]),
+            E::Proj(s, _, x) => {
+                if consts.insert(s) {
+                    out.push(s);
+                }
+                todo.push(x);
+            }
+            E::MData(_, x) => todo.push(x),
+            _ => {}
+        }
+    }
+    out
+}
+
+/// The order in which Lean's `PersistentHashMap.foldl` visits keys of hashes `hashes` inserted in their order: its
+/// trie's slots by the hashes' successive 5-bit digits, a slot of two or three keys a collision node of them in their
+/// insertion order (one of a fourth key split into a node of slots, below depth 7).
+fn stage_two_order(hashes: &[u64]) -> Vec<usize> {
+    const BITS: usize = 5;
+    const MAX_DEPTH: usize = 7;
+    const MAX_COLLISIONS: usize = 4;
+    enum Node { Entries(Vec<Slot>), Collision(Vec<usize>) }
+    enum Slot { Null, Entry(usize), Ref(Box<Node>) }
+    fn entries() -> Node { Node::Entries((0..1 << BITS).map(|_| Slot::Null).collect()) }
+    fn insert(node: &mut Node, h: u64, depth: usize, k: usize, hashes: &[u64]) {
+        match node {
+            Node::Collision(keys) => {
+                keys.push(k);
+                if depth < MAX_DEPTH && keys.len() >= MAX_COLLISIONS {
+                    let keys = std::mem::take(keys);
+                    *node = entries();
+                    for k in keys {
+                        insert(node, hashes[k] >> (BITS * (depth - 1)), depth, k, hashes);
+                    }
+                }
+            }
+            Node::Entries(slots) => {
+                let slot = &mut slots[(h & ((1 << BITS) - 1)) as usize];
+                match slot {
+                    Slot::Null => *slot = Slot::Entry(k),
+                    Slot::Ref(n) => insert(n, h >> BITS, depth + 1, k, hashes),
+                    &mut Slot::Entry(k0) => *slot = Slot::Ref(Box::new(Node::Collision(vec![k0, k]))),
+                }
+            }
+        }
+    }
+    fn fold(node: &Node, out: &mut Vec<usize>) {
+        match node {
+            Node::Collision(keys) => out.extend(keys),
+            Node::Entries(slots) => for slot in slots {
+                match slot {
+                    Slot::Null => {}
+                    &Slot::Entry(k) => out.push(k),
+                    Slot::Ref(n) => fold(n, out),
+                }
+            },
+        }
+    }
+    let mut root = entries();
+    for (k, &h) in hashes.iter().enumerate() {
+        insert(&mut root, h, 1, k, hashes);
+    }
+    let mut out = Vec::with_capacity(hashes.len());
+    fold(&root, &mut out);
+    out
 }
 
 /// The axioms constant `c` depends on (`CollectAxioms.collect`): an imported declaration's from its module's
@@ -5543,31 +5633,17 @@ fn axioms_of<C: Core>(rt: &mut Rt<H<C>>, env: O, ext: O, memo: &mut FxHashMap<Na
             Kind::Induct { ctors, .. } => (false, vec![k.ty], ctors.to_vec()),
         },
     };
-    let mut used = Vec::new();
-    {
-        use crate::expr::E;
-        let st = rt.elab().m.st_ref();
-        let mut seen = rustc_hash::FxHashSet::default();
-        let mut todo = roots;
-        while let Some(e) = todo.pop() {
-            if !seen.insert(e) {
-                continue;
-            }
-            match st.get(e) {
-                E::Const(n, _) => used.push(n),
-                E::App(f, a) => todo.extend([f, a]),
-                E::Lam(_, _, d, b) | E::Pi(_, _, d, b) => todo.extend([d, b]),
-                E::Let(_, t, v, b, _) => todo.extend([t, v, b]),
-                E::Proj(_, _, x) | E::MData(_, x) => todo.push(x),
-                _ => {}
-            }
-        }
-    }
     let mut acc = rustc_hash::FxHashSet::default();
     if axiom {
         acc.insert(c);
     }
-    for n in used.into_iter().chain(ctors) {
+    // Lean's `collectExpr` of each root in turn, then of the constructors.
+    for root in roots {
+        for n in used_constants(rt.elab().m.st_ref(), root) {
+            acc.extend(axioms_of(rt, env, ext, memo, n)?.iter().copied());
+        }
+    }
+    for n in ctors {
         acc.extend(axioms_of(rt, env, ext, memo, n)?.iter().copied());
     }
     let axs: std::rc::Rc<[Name]> = acc.into_iter().collect();
@@ -7048,11 +7124,29 @@ fn add_decl_here<C: Core>(rt: &mut Rt<H<C>>, env: O, d: O, check: bool, limits: 
                 Ok(names)
             })()
         }
+        // `quotDecl`, as `environment::add_quot` adds it: nothing when the environment has the primitives.
+        4 => {
+            let elab = rt.elab();
+            (|| {
+                let cs = elab.quotient_primitives()?;
+                let names: Vec<Name> = cs.iter().map(|c| c.name).collect();
+                if check {
+                    elab.m.check_declaration_batch(&cs.iter().collect::<Vec<_>>(), false, limits)?;
+                }
+                for c in cs {
+                    if let Err(e) = elab.publish_lean_const(c, crate::modules::Exported::AsIs) {
+                        elab.m.retract_declarations(&names)?;
+                        return Err(e);
+                    }
+                }
+                Ok(names)
+            })()
+        }
         6 => match decode_inductive(rt, d)? {
             Some((lparams, nparams, types, unsafe_)) => rt.elab().add_lean_inductive(lparams, nparams, types, unsafe_),
             None => Err(crate::meta::Ex::error("invalid inductive datatype, number of parameters is too big")),
         },
-        _ => Err(crate::meta::Ex::error("the quotient")),
+        _ => Err(crate::meta::Ex::error("addDecl: an unknown kind of declaration")),
     };
     match added {
         Ok(names) => {
@@ -7394,7 +7488,29 @@ fn add_decl_active<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], opts: O, async_check: 
             }
             return add_inductive_decl(rt, a, nested_frontend);
         }
-        _ => return super::boundary::meta_error(rt, "addDecl from Lean code: the quotient"),
+        // `quotDecl`: Lean's `addDecl` adds it to the environment (`Environment.addDecl`) and sets that.
+        4 => {
+            let state = a[3] as O;
+            let env = unsafe { ctor_get(*cell_val(state), 0) };
+            let r = add_decl_to(rt, env, d, true, &crate::kernel::worker::Limits::NONE)? as O;
+            unsafe {
+                let value = ctor_get(r, 0);
+                inc(value);
+                let refused = tag(r) == 0;
+                dec(r);
+                if refused {
+                    let f = super::fun(rt, "Leap.kernelError");
+                    inc(opts);
+                    let e = rt.call(f, &[value as u64, opts as u64])? as O;
+                    let out = alloc_ctor(1, 1, 0);
+                    ctor_set(out, 0, e);
+                    return Ok(out as u64);
+                }
+                update_state_environment(state, |_| value);
+            }
+            return Ok(lean_rt::prims::sys::io_ok(bx(0)) as u64);
+        }
+        _ => return super::boundary::meta_error(rt, "addDecl from Lean code: an unknown kind of declaration"),
     }
     let mut aux = decode_decls(rt, d)?;
     let mutual = unsafe { tag(d) } == 5;
@@ -7928,6 +8044,10 @@ fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) 
                 Err(crate::core::ImportRootError::Current(m)) => {
                     let m = rt.elab().m.st_ref().names.display(m);
                     return Ok(Err(user_error(&format!("importModules: the imports reach {m}, the module the program is"))));
+                }
+                Err(crate::core::ImportRootError::NotLoaded(m)) => {
+                    let m = rt.elab().m.st_ref().names.display(m);
+                    return Ok(Err(user_error(&format!("importModules: {m} is not loaded in this process, which imports only its own modules' dependencies"))));
                 }
             };
             let names = |rt: &mut Rt<H<C>>, v: &[(Name, bool)]| -> Vec<(String, bool)> {

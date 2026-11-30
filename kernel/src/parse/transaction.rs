@@ -433,7 +433,7 @@ mod tests {
         i.commit_checkpoint(&block).unwrap();
         let query = i.checkpoint().unwrap();
         let mut checker = crate::check::Checker::new(
-            std::mem::take(&mut i.t), &i.env, Store::default(), vec![],
+            std::mem::take(&mut i.t), &i.env, &crate::synthetic::Context::LIVE, Store::default(), vec![],
         );
         checker.infer(nt, true).unwrap();
         (i.t, i.checks) = checker.into_parts();
@@ -528,8 +528,11 @@ impl Input {
     /// token must be dropped. No public handle is invalidated by committing.
     pub fn commit_checkpoint(&mut self, checkpoint: &Checkpoint) -> Result<()> {
         self.owns_checkpoint(checkpoint)?;
-        self.flush()?;
         let closes_module = checkpoint.views.current.is_none() && self.in_module();
+        if closes_module && self.in_root_view() {
+            return Err("an import root's view lasts as long as its input: its checkpoint is never committed".into());
+        }
+        self.flush()?;
         if closes_module {
             self.restore_partial_definitions();
         }

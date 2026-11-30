@@ -384,54 +384,15 @@ impl<C: Core> Elab<C> {
         let Some(Kind::Induct { nparams: inp, .. }) = self.m.find(t).map(|k| k.kind.clone()) else { return err("not an inductive type") };
         let np = nparams as usize;
         let name = self.m.st().names.str(c, "sizeOf_spec");
+        // Lean builds the theorem `withExporting (isExporting := !isPrivateName ctorName)`, its value `withoutExporting`:
+        // a public constructor's field types are reduced (`ignoreField`) in the module's exported view, where a
+        // definition whose body is not exposed does not unfold. A private constructor's are in the command's view, the
+        // one its `SizeOf` functions were built in.
+        let private_ctor = self.m.st_ref().names.display(self.m.st_ref().names.root(c)) == "_private";
         let saved = self.m.lctx();
-        let res = (|| {
-            let (xs, _) = self.m.forall_telescope_reducing(ci.ty)?;
-            let params = xs[..np].to_vec();
-            let fields = xs[np..].to_vec();
-            let us: Vec<Level> = ci.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
-            let cc = self.m.st().cnst(c, &us);
-            let ctor_app = self.m.st().apps(cc, &xs);
-            let insts = self.size_of_local_instances(&params)?;
-            let app_ty = self.m.infer(ctor_app)?;
-            let (_, targs) = self.m.st_ref().app_args(app_ty);
-            let indices: Vec<Expr> = targs[inp as usize..].to_vec();
-            let inst_name = self.m.st().names.str(t, "_sizeOf_inst");
-            let mut inst = self.m.st().cnst(inst_name, &us);
-            inst = self.m.st().apps(inst, &params);
-            inst = self.m.st().apps(inst, &indices);
-            inst = self.m.st().apps(inst, &insts);
-            let u = self.m.get_level(app_ty)?;
-            let lhs = self.mk_const_app("SizeOf.sizeOf", &[u], &[app_ty, inst, ctor_app]);
-            let mut rhs = self.nat_lit_one();
-            for &f in &fields {
-                let ft = self.m.infer(f)?;
-                if self.ignore_field_type(ft)? {
-                    continue;
-                }
-                let s = self.mk_app_m("SizeOf.sizeOf", &[f])?;
-                rhs = self.nat_add(rhs, s);
-            }
-            let target = self.mk_eq(lhs, rhs)?;
-            let mut bs = params.clone();
-            bs.extend(&insts);
-            bs.extend(&fields);
-            let ty = self.m.mk_forall(&bs, target)?;
-            let proof = if fns.nested {
-                let cx = NestedCx { ctor: c, fns, params: params.clone(), insts: insts.clone() };
-                self.size_of_nested_main(&cx, lhs, rhs)?
-            } else {
-                let nat = self.mk_const_app("Nat", &[], &[]);
-                let one = self.m.st().lv.succ(crate::level::LevelStore::ZERO);
-                self.mk_const_app("Eq.refl", &[one], &[nat, rhs])
-            };
-            let value = self.m.mk_lambda(&bs, proof)?;
-            let vt = self.m.infer(value)?;
-            if !self.m.is_def_eq(vt, ty)? {
-                return err("type mismatch");
-            }
-            Ok(Const { name, lparams: ci.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
-        })();
+        let view = if private_ctor { None } else { self.m.enter_view(true) };
+        let res = self.size_of_spec_const(t, c, &ci, np, inp as usize, name, fns);
+        self.m.leave_view(view);
         self.m.set_lctx(saved);
         let c = res?;
         let exported = if self.module_file { Exported::Axiom } else { Exported::AsIs };
@@ -446,6 +407,62 @@ impl<C: Core> Elab<C> {
         self.ds_command(cmd);
         self.realizations_off.insert(name, block.clone());
         Ok(())
+    }
+
+    /// `mkSizeOfSpecTheorem`'s theorem `name` for constructor `c` (`ci`, with `np` parameters) of type `t` (with
+    /// `inp` parameters).
+    fn size_of_spec_const(&mut self, t: Name, c: Name, ci: &Const, np: usize, inp: usize, name: Name, fns: &SizeOfFns) -> R<Const> {
+        let (xs, _) = self.m.forall_telescope_reducing(ci.ty)?;
+        let params = xs[..np].to_vec();
+        let fields = xs[np..].to_vec();
+        let us: Vec<Level> = ci.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
+        let cc = self.m.st().cnst(c, &us);
+        let ctor_app = self.m.st().apps(cc, &xs);
+        let insts = self.size_of_local_instances(&params)?;
+        let app_ty = self.m.infer(ctor_app)?;
+        let (_, targs) = self.m.st_ref().app_args(app_ty);
+        let indices: Vec<Expr> = targs[inp..].to_vec();
+        let inst_name = self.m.st().names.str(t, "_sizeOf_inst");
+        let mut inst = self.m.st().cnst(inst_name, &us);
+        inst = self.m.st().apps(inst, &params);
+        inst = self.m.st().apps(inst, &indices);
+        inst = self.m.st().apps(inst, &insts);
+        let u = self.m.get_level(app_ty)?;
+        let lhs = self.mk_const_app("SizeOf.sizeOf", &[u], &[app_ty, inst, ctor_app]);
+        let mut rhs = self.nat_lit_one();
+        for &f in &fields {
+            let ft = self.m.infer(f)?;
+            if self.ignore_field_type(ft)? {
+                continue;
+            }
+            let s = self.mk_app_m("SizeOf.sizeOf", &[f])?;
+            rhs = self.nat_add(rhs, s);
+        }
+        let target = self.mk_eq(lhs, rhs)?;
+        let mut bs = params.clone();
+        bs.extend(&insts);
+        bs.extend(&fields);
+        let ty = self.m.mk_forall(&bs, target)?;
+        let view = self.m.enter_view(false);
+        let value = (|| {
+            let proof = if fns.nested {
+                let cx = NestedCx { ctor: c, fns, params: params.clone(), insts: insts.clone() };
+                self.size_of_nested_main(&cx, lhs, rhs)?
+            } else {
+                let nat = self.mk_const_app("Nat", &[], &[]);
+                let one = self.m.st().lv.succ(crate::level::LevelStore::ZERO);
+                self.mk_const_app("Eq.refl", &[one], &[nat, rhs])
+            };
+            let value = self.m.mk_lambda(&bs, proof)?;
+            let vt = self.m.infer(value)?;
+            if !self.m.is_def_eq(vt, ty)? {
+                return err("type mismatch");
+            }
+            Ok(value)
+        })();
+        self.m.leave_view(view);
+        let value = value?;
+        Ok(Const { name, lparams: ci.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
     }
 
     /// `SizeOfSpecNested.main`: the proof of `lhs = rhs`, `sizeOf (C …) = 1 + sizeOf f₁ + …`, for a nested type, whose

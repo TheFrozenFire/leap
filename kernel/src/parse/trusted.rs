@@ -19,6 +19,7 @@ impl Input {
         self.transaction_result(result)
     }
     fn read_trusted_inner(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+        self.ensure_reads()?;
         if let Some(size) = size {
             let nodes = usize::try_from(size / 48).unwrap_or(usize::MAX);
             self.t.reserve(nodes);
@@ -117,7 +118,7 @@ impl Input {
                 crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names()[d.name as usize])),
             );
         }
-        crate::builtins::validate(&mut self.t, &self.env, &d)?;
+        crate::builtins::validate(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, &d)?;
         self.env.insert(d)?;
         Ok(())
     }

@@ -49,16 +49,18 @@ impl NativeModule {
     ) -> T {
         let imports: Vec<leap_kernel::parse::artifact::Import> = self.imports.iter()
             .map(|&(module, hash)| leap_kernel::parse::artifact::Import { module, hash }).collect();
-        let partial_axioms: Vec<_> = self.partial_axioms.iter().map(|(owner, name)| {
-            let handle = name.iter().fold(0, |prefix, part| match part {
-                Component::Str(s) => input.str_name(prefix, s),
-                Component::Num(n) => input.num_name(prefix, (*n).into()),
-            });
-            (*owner, handle)
-        }).collect();
+        let partial_axioms: Vec<_> = self.partial_axioms.iter().map(|(owner, name)| (*owner, kernel_name(input, name))).collect();
         f(input, &leap_kernel::parse::artifact::Module { index: self.index, name: &self.name, toolchain: crate::artifact::toolchain(),
             imports: &imports, partial_axioms: &partial_axioms })
     }
+}
+
+/// The kernel's handle of wire name `name`.
+fn kernel_name(input: &mut leap_kernel::parse::Input, name: &WireName) -> leap_kernel::term::Name {
+    name.iter().fold(0, |prefix, part| match part {
+        Component::Str(s) => input.str_name(prefix, s),
+        Component::Num(n) => input.num_name(prefix, (*n).into()),
+    })
 }
 
 /// How a module's kernel section came to be.
@@ -88,6 +90,33 @@ pub struct SectionAt {
     pub hash: crate::artifact::Hash,
 }
 
+/// What a build's kernel was given besides its modules' checks, which an import root's kernel takes again
+/// ([`BuildKernel::open_root`]): the dependencies' image and its sections, the modules named, the sections of the build's
+/// modules it installed or committed, in order, and the partial definitions the modules export as axioms.
+#[derive(Clone, Default)]
+pub struct KernelSources {
+    pub image: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
+    pub registered: Vec<(u32, String)>,
+    pub imported: Vec<(NativeModule, SectionAt)>,
+    /// The partial definitions the build's modules export as axioms, by module (`Artifacts::partial_axioms`).
+    pub partial_axioms: Vec<(u32, WireName)>,
+}
+
+impl KernelSources {
+    /// The imported sections in the closure of `imports`, in installation order.
+    fn closure(&self, imports: &[u32]) -> Vec<&(NativeModule, SectionAt)> {
+        let mut wanted: rustc_hash::FxHashSet<u32> = imports.iter().copied().collect();
+        let mut taken = vec![false; self.imported.len()];
+        for (i, (module, _)) in self.imported.iter().enumerate().rev() {
+            if wanted.contains(&module.index) {
+                taken[i] = true;
+                wanted.extend(module.imports.iter().map(|&(index, _)| index));
+            }
+        }
+        self.imported.iter().zip(taken).filter_map(|(m, t)| t.then_some(m)).collect()
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 enum Request {
     /// The build's module `index` is `name`, for every section that names it: once per module, outside any module.
@@ -99,6 +128,14 @@ enum Request {
     /// Take the dependencies' kernel image at the path, of their bootstrap sections `(index, hash)` in replay order, as
     /// the kernel: before any other module.
     LoadBootstrapImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
+    /// Take the dependencies' kernel image at the path, as `LoadBootstrapImage` does, as an import root's kernel
+    /// (`snapshot::load_bootstrap_mapped_root`), which publishes nothing.
+    LoadRootImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
+    /// Become the kernel of an import root of no imports: one without declarations (`Input::new_root`).
+    NewRoot,
+    /// Enter the import root `index` named `name` over its direct imports, which the root's kernel has (from its image
+    /// or its imported sections): once, in a root's kernel. Its view lasts as long as the worker.
+    EnterRoot { index: u32, name: String, imports: Vec<u32>, partial_axioms: Vec<(u32, WireName)> },
     /// Enter a module over its imports' sections.
     BeginModule(NativeModule),
     /// Commit the entered module and answer its kernel section (BLAKE3, then the bytes).
@@ -586,6 +623,36 @@ impl BuildKernel {
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
         }
+    }
+
+    /// A kernel of its own for import root `root` (a running Lean program's environment of its own imports,
+    /// `Core::import_root`): a new worker over the dependencies' image `sources` has, with the sections of the build's
+    /// modules among the root's imports, which enters the root's view. Its declarations reach no module's section.
+    pub fn open_root(sources: &KernelSources, root: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, WireName)]) -> Result<Self, String> {
+        let mut kernel = Self::start()?;
+        let Self::Background(w) = &mut kernel else { unreachable!("a started kernel is a worker") };
+        if imports.is_empty() {
+            // A root of no imports sees nothing of the dependencies: it starts without declarations.
+            w.request(&Request::NewRoot);
+            w.done()?;
+            w.request(&Request::EnterRoot { index: root, name: name.to_owned(), imports: Vec::new(), partial_axioms: Vec::new() });
+            w.done()?;
+            return Ok(kernel);
+        }
+        let (path, sections) = sources.image.as_ref().ok_or("an import root's kernel needs the dependencies' image")?;
+        w.request(&Request::LoadRootImage(path.clone(), sections.clone()));
+        w.done()?;
+        for (index, name) in &sources.registered {
+            w.request(&Request::RegisterModule { index: *index, name: name.clone() });
+            w.done()?;
+        }
+        for (module, at) in sources.closure(imports) {
+            w.request(&Request::ImportSection(module.clone(), at.clone()));
+            w.done()?;
+        }
+        w.request(&Request::EnterRoot { index: root, name: name.to_owned(), imports: imports.to_vec(), partial_axioms: partial_axioms.to_vec() });
+        w.done()?;
+        Ok(kernel)
     }
 
     pub fn begin_module(&mut self, module: NativeModule) -> Result<(), String> {
@@ -1090,7 +1157,8 @@ impl Kept {
 
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
-    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..) | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(_) | Request::Quit)
+    matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..)
+        | Request::LoadRootImage(..) | Request::NewRoot | Request::EnterRoot { .. } | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(_) | Request::Quit)
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
@@ -1234,6 +1302,8 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
     let mut store = Some(initial);
     let mut module = ModuleTransaction(None);
     let mut tentative = Tentative(Vec::new());
+    // An import root's view, once entered: the checkpoint it lasts in, never committed.
+    let mut root: Option<leap_kernel::parse::Checkpoint> = None;
     loop {
         let request = receive(input)?;
         // A cancellation is its check's: one signalled after the check ended is the next request's to forget.
@@ -1245,6 +1315,18 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             Request::WriteBootstrapImage(path, sections) => write_bootstrap_image(&path, &sections).map(|()| Vec::new()),
             Request::LoadBootstrapImage(path, sections) => load_bootstrap_image(&path, &sections)
                 .map(|input| { *kernel = Kernel { input, to: super::ToKernel::new() }; Vec::new() }),
+            Request::LoadRootImage(path, sections) => load_root_image(&path, &sections)
+                .map(|input| { *kernel = Kernel { input, to: super::ToKernel::new() }; Vec::new() }),
+            Request::NewRoot => {
+                *kernel = Kernel { input: leap_kernel::parse::Input::new_root(std::num::NonZeroUsize::MIN), to: super::ToKernel::new() };
+                Ok(Vec::new())
+            }
+            Request::EnterRoot { index, name, imports, partial_axioms } => {
+                if root.is_some() || module.0.is_some() {
+                    return Err("an import root is entered once, in a kernel of its own".into());
+                }
+                enter_root(kernel, index, &name, &imports, &partial_axioms).map(|checkpoint| { root = Some(checkpoint); Vec::new() })
+            }
             // A module the kernel cannot enter (an import clash) leaves no transaction behind.
             Request::BeginModule(m) => module.begin(kernel, m).map(|()| Vec::new()),
             Request::CommitModule(provenance) => module.commit(kernel, provenance).map(|(hash, mut bytes)| {
@@ -1601,14 +1683,37 @@ fn write_bootstrap_image(path: &std::path::Path, sections: &[(NativeModule, Sect
 
 /// The dependencies' kernel image at `path`, mapped.
 fn load_bootstrap_image(path: &std::path::Path, sections: &[(u32, crate::artifact::Hash)]) -> Result<leap_kernel::parse::Input, String> {
+    leap_kernel::snapshot::load_bootstrap_mapped(map_image(path)?, sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+/// The dependencies' kernel image at `path`, mapped, as an import root's kernel.
+fn load_root_image(path: &std::path::Path, sections: &[(u32, crate::artifact::Hash)]) -> Result<leap_kernel::parse::Input, String> {
+    leap_kernel::snapshot::load_bootstrap_mapped_root(map_image(path)?, sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
+        .map_err(|e| format!("{}: {e}", path.display()))
+}
+
+fn map_image(path: &std::path::Path) -> Result<std::sync::Arc<memmap2::Mmap>, String> {
     let file = std::fs::File::open(path).map_err(|e| format!("{}: {e}", path.display()))?;
     // SAFETY: cache entries are replaced only by rename, never written in place.
     let map = unsafe { memmap2::Mmap::map(&file) }.map_err(|e| format!("{}: {e}", path.display()))?;
     // Checks read the image's records scattered over it: readahead around each fault would leave most of the image
     // resident in every worker.
     map.advise(memmap2::Advice::Random).map_err(|e| format!("{}: {e}", path.display()))?;
-    leap_kernel::snapshot::load_bootstrap_mapped(std::sync::Arc::new(map), sections, crate::artifact::toolchain(), std::num::NonZeroUsize::MIN)
-        .map_err(|e| format!("{}: {e}", path.display()))
+    Ok(std::sync::Arc::new(map))
+}
+
+/// Enter import root `index` over `imports` in a root's kernel: the checkpoint its view lasts in.
+fn enter_root(kernel: &mut Kernel, index: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, WireName)]) -> Result<leap_kernel::parse::Checkpoint, String> {
+    let partial_axioms: Vec<_> = partial_axioms.iter().map(|(owner, name)| (*owner, kernel_name(&mut kernel.input, name))).collect();
+    let checkpoint = kernel.input.checkpoint().map_err(|e| e.to_string())?;
+    match kernel.input.enter_root_view(index, name, imports, &partial_axioms) {
+        Ok(()) => Ok(checkpoint),
+        Err(e) => {
+            kernel.input.rollback(checkpoint).map_err(|e| e.to_string())?;
+            Err(e.to_string())
+        }
+    }
 }
 
 /// Install `module` from the kernel section at `at`. The mapping is the trusted boundary: the kernel validates and

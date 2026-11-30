@@ -282,6 +282,12 @@ pub struct Input {
     views: views::ModuleViews,
     /// Value fingerprints computed so far (`declaration::fingerprint_of`).
     pub(crate) fingerprints: crate::declaration::Fingerprints,
+    /// Whether this input checks the declarations a running Lean program adds to an environment of its own imports
+    /// (an import root, [`Input::new_root`]), fixed when it is made: it publishes nothing, and it
+    /// declares a name the kernel recognizes by its spelling under a copy of its own.
+    root: bool,
+    /// The module index of an import root's own view, once entered ([`Input::enter_root_view`]).
+    root_view: Option<u32>,
 }
 /// Definition records sharing an `all` list of several names, which Lean
 /// adds as one unsafe or partial mutual block. Members follow each other
@@ -323,9 +329,43 @@ impl Drop for Input {
     }
 }
 impl Input {
+    /// An import root's input without declarations (`root`), for a root of no imports.
+    pub fn new_root(threads: NonZeroUsize) -> Self {
+        Self::new(threads).into_root()
+    }
+    /// Whether this is an import root's input (`root`).
+    pub(crate) fn is_root(&self) -> bool {
+        self.root
+    }
+    /// Whether the current view is an import root's own (not a section's being replayed).
+    pub(crate) fn in_root_view(&self) -> bool {
+        self.root_view.is_some_and(|m| self.current_module_is(m))
+    }
+    /// This input as an import root's (`root`): only [`Input::new_root`] and
+    /// [`crate::snapshot::load_bootstrap_mapped_root`] make one.
+    pub(crate) fn into_root(mut self) -> Self {
+        self.root = true;
+        self
+    }
+    /// Refuse reading an export into an import root's input: the readers install declarations as a module's, outside the
+    /// root's view and its naming.
+    pub(crate) fn ensure_reads(&self) -> Result<()> {
+        if self.root {
+            return Err("an import root's kernel input reads no export".into());
+        }
+        Ok(())
+    }
+    /// Refuse publication from an import root's input: its declarations belong to no module's section or snapshot.
+    pub(crate) fn ensure_publishes(&self) -> Result<()> {
+        if self.root {
+            return Err("an import root's kernel input publishes nothing".into());
+        }
+        Ok(())
+    }
     /// A reader a snapshot may be taken of: no check pending, no transaction or mutual block open, and no failed check
     /// outside a transaction, whose rejected declarations the reader still holds.
     pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
+        self.ensure_publishes().map_err(|e| std::io::Error::other(e.to_string()))?;
         if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() && self.clique.is_none()
             && !self.transaction_failed
         {
@@ -352,7 +392,7 @@ impl Input {
             large_checking_release: false,
             stores: Vec::new(),
             checks: Store::default(),
-            context: std::sync::Arc::new(crate::synthetic::Context::new(0, FxHashMap::default())),
+            context: std::sync::Arc::new(crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()])),
             context_source: (0, None, 0),
             context_reset: true,
             generations: 0,
@@ -372,6 +412,8 @@ impl Input {
             clique: None,
             views: views::ModuleViews::default(),
             fingerprints: Default::default(),
+            root: false,
+            root_view: None,
         }
     }
     #[inline]
@@ -513,6 +555,7 @@ impl Input {
         self.env.drop_intern_for_checking();
     }
     fn read_inner(&mut self, input: impl Read + Send, size: Option<u64>, drop_ingest: bool) -> Result<()> {
+        self.ensure_reads()?;
         if let Some(size) = size {
             // Real exports spend ~54–56 bytes per expression record (Init 54.1, Mathlib 55.3).
             let nodes = usize::try_from(size / 54).unwrap_or(usize::MAX);
@@ -1019,6 +1062,7 @@ impl Input {
     /// Add a declaration record (anything but a name, universe or
     /// expression record).
     pub(crate) fn record(&mut self, v: Value<'_>) -> Result<()> {
+        self.ensure_reads()?;
         if !v.is_object() {
             return Err("export record must be an object".into());
         }
@@ -1254,7 +1298,7 @@ impl Input {
             }));
         }
         if uninterpreted {
-            crate::builtins::validate(&mut self.t, &self.env, &d)?;
+            crate::builtins::validate(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, &d)?;
             self.env.insert(d)?;
             self.count += 1;
             return Ok(());
@@ -1299,7 +1343,7 @@ impl Input {
             self.check_closed(d.name, *value)?;
             self.check_uninterpreted_expr(d.ty, &d.params, &[], !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
             self.check_uninterpreted_expr(*value, &d.params, &scope, !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
-            crate::builtins::validate(&mut self.t, &self.env, d)?;
+            crate::builtins::validate(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, d)?;
         }
         for (d, _) in decls {
             self.env.insert(d)?;
@@ -2045,7 +2089,6 @@ impl Input {
             (0..jobs.len()).collect()
         });
         let (env, snapshot) = self.env.snapshot_for_checking();
-        let progress = std::env::var_os("KERNEL_PROGRESS").is_some();
         // The batch owns the one checking environment; the workers get clones of it, members of its family.
         let batch = PendingBatch {
             jobs: jobs.clone(),
@@ -2053,7 +2096,6 @@ impl Input {
             order: order.clone(),
             reordered,
             store_budget,
-            progress,
             snapshot,
         };
         let env = &batch.env;
@@ -2063,7 +2105,7 @@ impl Input {
             // Nobody to share the schedule with: one pass over it.
             self.dispatch(1, |_, terms, store| {
                 let (env, jobs, order) = (env.clone(), jobs.clone(), order.clone());
-                move || worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, store_budget, progress)
+                move || worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, store_budget)
             })
         } else {
             // Partition the reordered schedule into contiguous ranges, one per
@@ -2081,7 +2123,7 @@ impl Input {
             );
             self.dispatch(workers, |worker_id, terms, store| {
                 let (env, jobs, order, queues) = (env.clone(), jobs.clone(), order.clone(), queues.clone());
-                move || worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, store_budget, progress)
+                move || worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, store_budget)
             })
         };
         let dispatched = match dispatched {
@@ -2193,8 +2235,6 @@ struct PendingBatch {
     /// The schedule: the original index of each position.
     order: std::sync::Arc<Vec<usize>>,
     reordered: bool,
-    /// Whether to print each declaration checked (`KERNEL_PROGRESS`).
-    progress: bool,
     store_budget: usize,
 }
 
@@ -2501,14 +2541,13 @@ fn worker_loop(
     order: &[usize],
     ranges: &mut impl Ranges,
     base: (usize, usize),
-    print: bool,
     progress: &mut Progress,
     covered: &mut Coverage,
 ) -> (Terms, Store, std::result::Result<(), (usize, crate::error::Error)>) {
     while let Some(range) = ranges.next_range() {
         progress.at = order[range.0];
         let r;
-        (terms, store, r) = check_positions(terms, env, store, jobs, order, range, covered, base, &mut progress.budget, print);
+        (terms, store, r) = check_positions(terms, env, store, jobs, order, range, covered, base, &mut progress.budget);
         if r.is_err() {
             return (terms, store, r);
         }
@@ -2532,8 +2571,6 @@ struct WorkerState<'a, R> {
     jobs: &'a [Job],
     order: &'a [usize],
     base: (usize, usize),
-    /// Whether to print each declaration checked (`KERNEL_PROGRESS`).
-    progress: bool,
 }
 
 /// `f(state, out)`, or `Err(())` when it panics; `out` keeps what `f` wrote to it before.
@@ -2555,7 +2592,6 @@ fn worker_run<R: Ranges>(
         state.order,
         &mut state.ranges,
         state.base,
-        state.progress,
         progress,
         &mut covered,
     );
@@ -2572,11 +2608,10 @@ fn worker_entry(
     order: &[usize],
     ranges: impl Ranges,
     store_budget: usize,
-    print: bool,
 ) -> (Outcome, bool) {
     let base = terms.checkpoint();
     let mut progress = Progress { at: 0, budget: CheckingBudget { bytes: store_budget, large_release: false } };
-    let state = WorkerState { terms, store, ranges, env, jobs, order, base, progress: print };
+    let state = WorkerState { terms, store, ranges, env, jobs, order, base };
     match catch_worker(state, &mut progress, worker_run) {
         Ok((r, store, covered)) => ((r, store, progress.budget.large_release, false, covered), true),
         Err(()) => {
@@ -2598,13 +2633,12 @@ fn check_positions(
     covered: &mut Coverage,
     base: (usize, usize),
     budget: &mut CheckingBudget,
-    print: bool,
 ) -> (Terms, Store, std::result::Result<(), (usize, crate::error::Error)>) {
     let mut position = start;
     while position < end {
         let orig_idx = order[position];
         let r;
-        (t, store, r) = check_one(t, env, store, &jobs[orig_idx], base, budget, print);
+        (t, store, r) = check_one(t, env, store, &jobs[orig_idx], base, budget);
         if let Err(e) = r {
             return (t, store, Err((orig_idx, e)));
         }
@@ -2623,11 +2657,7 @@ fn check_one(
     job: &Job,
     base: (usize, usize),
     budget: &mut CheckingBudget,
-    print: bool,
 ) -> (Terms, Store, Result<()>) {
-    if print {
-        eprintln!("checking {}", env.names()[job.decl.name as usize]);
-    }
     let (mut t, mut store, r) = check_job(t, env, store, job);
     let size = store.size();
     // Each check starts within budget. Above two budgets, this one
@@ -2681,7 +2711,7 @@ fn recheck_run(mut state: RecheckState<'_>, progress: &mut Progress) -> (Option<
         if !state.seen[orig_idx] {
             progress.at = orig_idx;
             let job = &state.batch.jobs[orig_idx];
-            let (t, store, r) = check_one(state.terms, &state.batch.env, state.store, job, state.base, &mut progress.budget, state.batch.progress);
+            let (t, store, r) = check_one(state.terms, &state.batch.env, state.store, job, state.base, &mut progress.budget);
             state.terms = t;
             state.store = store;
             if let Err(e) = r {
@@ -2707,14 +2737,15 @@ fn check_job(
     let store = store.for_context(job.context.generation);
     #[cfg(test)]
     tests::store_probe(env, job, before, &store);
-    crate::synthetic::with_context(&job.context, || check_validated(t, env, store, job))
+    check_validated(t, env, store, job)
 }
 
+/// The job's check, its spellings resolved in its context.
 fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
-    if let Err(e) = crate::builtins::validate(&mut t, env, &job.decl) {
+    if let Err(e) = crate::builtins::validate(&mut t, env, &job.context, &job.decl) {
         return (t, store, Err(e));
     }
-    crate::check::check_declaration(t, env, store, &job.decl, job.value, job.theorem, job.limits)
+    crate::check::check_declaration(t, env, &job.context, store, &job.decl, job.value, job.theorem, job.limits)
 }
 
 #[cfg(test)]
@@ -3075,7 +3106,7 @@ mod tests {
         let order = [0, 1, 2];
         let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), reusable) =
-            worker_entry(base.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, STORE_BYTES, false);
+            worker_entry(base.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, STORE_BYTES);
         drop(env);
         input.env.retire_snapshot(env_lease);
         drop(base);
@@ -3119,7 +3150,7 @@ mod tests {
         let jobs = std::sync::Arc::new(std::mem::take(&mut input.jobs));
         let order = std::sync::Arc::new((0..jobs.len()).collect::<Vec<_>>());
         let (env, snapshot) = input.env.snapshot_for_checking();
-        input.pending_batch = Some(PendingBatch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES, progress: false });
+        input.pending_batch = Some(PendingBatch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES });
         // The worker needs no terms: its fork's family is gone at once.
         input.t.freeze();
         let (fork, lease) = input.t.fork_leased();
@@ -3203,7 +3234,7 @@ mod tests {
         let queues = [std::sync::Mutex::new((0, 0)), std::sync::Mutex::new((0, 10))];
         let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), _) = worker_entry(
-            base.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, STORE_BYTES, false,
+            base.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, STORE_BYTES,
         );
         drop(env);
         input.env.retire_snapshot(env_lease);
@@ -3343,7 +3374,6 @@ mod tests {
             jobs: std::sync::Arc::new(jobs),
             env,
             reordered: true,
-            progress: false,
             store_budget: STORE_BYTES,
         };
         let seen = vec![false; batch.jobs.len()];
@@ -3716,7 +3746,7 @@ mod tests {
         let store = input.stores.pop().unwrap();
         let mut worker = crate::nbe::Engine::new(
             fork, Some(frozen.nodes()), Some(frozen.meta()),
-            &input.env, store, vec![], false, false,
+            &input.env, &crate::synthetic::Context::LIVE, store, vec![], false, false,
         );
         // Diagnostic read-back creates scratch terms without caching their ids.
         let evaluated = worker.eval_term(value).unwrap();
@@ -4092,7 +4122,7 @@ mod tests {
             let expansion = input.t.app(of_list, list);
             let literal = input.t.node(Node::Str(std::sync::Arc::new(String::new())));
             let mut checker = crate::check::Checker::new(
-                std::mem::take(&mut input.t), &input.env, Store::default(), vec![],
+                std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![],
             );
             assert!(!checker.defeq(literal, expansion).unwrap());
         }

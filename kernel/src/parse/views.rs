@@ -574,7 +574,25 @@ impl Input {
     /// closes, whose commit keeps the module importable and whose rollback forgets it. Two visible copies of a name,
     /// neither subsuming the other, are an import clash.
     pub fn enter_module(&mut self, module: u32, name: &str, imports: &[u32]) -> Result<()> {
+        if self.root {
+            return Err("an import root's input enters its view with enter_root_view".into());
+        }
         self.enter_module_view(module, name, imports, &[])
+    }
+    /// Enter import root `module`'s view in an import root's input, as [`Input::enter_module`] enters a module's, with
+    /// the partial definitions of its imports it sees as axioms (`partial_axioms`, as a native module's entry takes
+    /// them). The module must not be one registered as a native module: a root publishes nothing.
+    pub fn enter_root_view(&mut self, module: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, Name)]) -> Result<()> {
+        self.transaction_ready()?;
+        if !self.root {
+            return Err("only an import root's input enters a root view".into());
+        }
+        if self.native_module_name(module).is_some() {
+            return Err("an import root's view is no native module's".into());
+        }
+        self.enter_module_view(module, name, imports, partial_axioms)?;
+        self.root_view = Some(module);
+        Ok(())
     }
     pub(in crate::parse) fn enter_module_view(
         &mut self, module: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, Name)],
@@ -629,8 +647,21 @@ impl Input {
     }
     /// The name to declare display name `n` under in the current view: its visible declaration, or `n` when no
     /// declaration has or reserves it ([`Environment::taken`]); when all of them are invisible, a fresh copy, which [`Input::visible_constant`] returns
-    /// for `n` from now on in this view. Without a view, `n`.
+    /// for `n` from now on in this view. An import root's input declares a protected name
+    /// ([`crate::synthetic::is_protected`]) under a fresh copy also when no declaration has it, so that nothing a running
+    /// program declares is a builtin or resolves a spelling. A root's primitive quotients are copies too, which the
+    /// quotient check reads through the root's view (`quotient::declare`). Without a view, `n`.
     pub fn declaration_name(&mut self, n: Name) -> Name {
+        let protect = self.root;
+        self.view_declaration_name(n, protect)
+    }
+    /// The name a replayed module section declares display name `n` under: [`Input::declaration_name`]'s, but a protected
+    /// spelling no declaration has keeps its exact key also in an import root's input, as the section's writer
+    /// declared it (`check_relocation` refuses to move the fixed names).
+    pub(crate) fn replay_declaration_name(&mut self, n: Name) -> Name {
+        self.view_declaration_name(n, false)
+    }
+    fn view_declaration_name(&mut self, n: Name, protect: bool) -> Name {
         if self.views.current.is_none() {
             return n;
         }
@@ -639,7 +670,8 @@ impl Input {
         }
         // A package registers its generated recursor names also when it omits a recursor, so a hidden block's
         // reserved name gets a copy like a hidden declaration's.
-        if !self.env.taken(n) || self.views.visible(n) {
+        let exact = if self.env.taken(n) { self.views.visible(n) } else { !(protect && crate::synthetic::is_protected(&self.env, n)) };
+        if exact {
             return n;
         }
         let marker = self.env.str_name(n, COPY);
@@ -668,11 +700,9 @@ impl Input {
     pub(crate) fn context(&mut self) -> Arc<crate::synthetic::Context> {
         let source = (self.env.synthetic_installs, self.views.current, self.views.generation);
         if source != self.context_source || self.context_reset {
-            let mut names = rustc_hash::FxHashMap::default();
-            for text in crate::synthetic::spellings() {
-                if let Some(n) = self.spelling(text) {
-                    names.insert(Arc::clone(text), n);
-                }
+            let mut names: crate::synthetic::Resolutions = [None; crate::synthetic::SPELLINGS.len()];
+            for (i, text) in crate::synthetic::SPELLINGS.iter().enumerate() {
+                names[i] = self.spelling(text);
             }
             if self.context_reset || !self.context.resolves_as(&names) {
                 self.generations += 1;
