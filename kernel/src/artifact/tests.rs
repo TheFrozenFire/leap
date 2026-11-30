@@ -1362,3 +1362,370 @@ fn pinned_nat_add_authorizes_with_its_helper_under_a_copy_name() {
     assert!(matches!(receiver.env.get(copy).unwrap().kind, Kind::Definition { .. }));
     assert!(crate::native::authorized(&receiver.t, &receiver.env, &crate::synthetic::Context::LIVE, receiver_add));
 }
+
+/// An import root's input declaring `text` as an axiom of type `ty`: under the name `Input::declaration_name` gives.
+fn root_axiom(input: &mut Input, text: &str, ty: Expr) -> (Name, Name, Result<()>) {
+    let display = input.env.name(text);
+    let name = input.declaration_name(display);
+    let declared = input.declare(Declaration::Axiom { signature: Signature { name, params: vec![], ty }, unsafe_: false });
+    (display, name, declared)
+}
+
+/// An import root's input of no imports (Duper's `mkEmptyEnvironment`): the axioms a running program declares as
+/// `Nat`, `Nat.zero`, `Nat.succ`, `propext` and `Nat.add` take copies of their own, which nothing validates as builtins
+/// and no spelling resolves to, and a numeral finds no `Nat` to be typed at. A file's input declares `Nat` at its exact
+/// key, where it must be the builtin.
+#[test]
+fn an_import_roots_input_declares_protected_spellings_under_copies() {
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    let cp = root.checkpoint().unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    let one = root.t.succ(0);
+    let sort = root.t.node(Node::Sort(one));
+    let prop = root.t.node(Node::Sort(0));
+    let (nat, nat_key, declared) = root_axiom(&mut root, "Nat", sort);
+    declared.unwrap();
+    assert_ne!(nat_key, nat);
+    assert_eq!(root.visible_constant(nat), nat_key);
+    let nat_ty = root.t.constant(nat_key, &[]);
+    let succ_ty = root.t.node(Node::Pi(nat_ty, nat_ty));
+    let add_ty = root.t.node(Node::Pi(nat_ty, succ_ty));
+    for (text, ty) in [("Nat.zero", nat_ty), ("Nat.succ", succ_ty), ("propext", prop), ("Nat.add", add_ty)] {
+        let (display, key, declared) = root_axiom(&mut root, text, ty);
+        declared.unwrap_or_else(|e| panic!("{text}: {e}"));
+        assert_ne!(key, display, "{text}");
+        assert_eq!(root.visible_constant(display), key, "{text}");
+        assert_eq!(root.spelling(text), None, "{text}");
+    }
+    root.flush().unwrap();
+    let two = root.env.name("two");
+    let two = root.declaration_name(two);
+    let value = root.t.node(Node::Nat(std::sync::Arc::new(2u32.into())));
+    let numeral = root
+        .declare(Declaration::Definition {
+            signature: Signature { name: two, params: vec![], ty: nat_ty },
+            value,
+            hints: Hints::Regular(1),
+            safety: Safety::Safe,
+        })
+        .and_then(|()| root.flush());
+    let error = numeral.unwrap_err().to_string();
+    assert!(error.contains("unknown constant"), "{error}");
+    root.rollback(cp).unwrap();
+
+    let mut file = input();
+    let cp = file.checkpoint().unwrap();
+    file.enter_module(0, "File", &[]).unwrap();
+    let one = file.t.succ(0);
+    let sort = file.t.node(Node::Sort(one));
+    let (nat, nat_key, declared) = root_axiom(&mut file, "Nat", sort);
+    assert_eq!(nat_key, nat);
+    let error = declared.and_then(|()| file.flush()).unwrap_err().to_string();
+    assert!(error.contains("reserved"), "{error}");
+    file.rollback(cp).unwrap();
+}
+
+/// An import root's input declares only in its view, and refuses a fresh declaration at a protected spelling's exact
+/// key that bypasses `declaration_name`.
+#[test]
+fn an_import_roots_input_declares_only_in_its_view_and_never_at_a_protected_key() {
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    let prop = root.t.node(Node::Sort(0));
+    let p = root.env.name("P");
+    let outside = root.declare(Declaration::Axiom { signature: Signature { name: p, params: vec![], ty: prop }, unsafe_: false });
+    assert!(outside.unwrap_err().to_string().contains("only in its root's view"));
+    assert!(root.enter_module(0, "_leap_import_root_1", &[]).unwrap_err().to_string().contains("enter_root_view"));
+    let cp = root.checkpoint().unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    let add = root.env.name("Nat.add");
+    let exact = root.declare(Declaration::Axiom { signature: Signature { name: add, params: vec![], ty: prop }, unsafe_: false });
+    let error = exact.unwrap_err().to_string();
+    assert!(error.contains("does not declare 'Nat.add' at its exact name"), "{error}");
+    root.rollback(cp).unwrap();
+    let mut file = input();
+    assert!(file.enter_root_view(0, "Root", &[], &[]).unwrap_err().to_string().contains("only an import root's input"));
+}
+
+const ROOT_EXTRA: &str = r#"{"meta":{"format":{"version":"3.1.0"}}}
+{"in":1,"str":{"pre":0,"str":"And"}}
+{"in":2,"str":{"pre":0,"str":"Nat"}}
+{"in":3,"str":{"pre":2,"str":"add"}}
+{"ie":0,"sort":0}
+{"axiom":{"name":1,"levelParams":[],"type":0,"isUnsafe":false}}
+{"axiom":{"name":3,"levelParams":[],"type":0,"isUnsafe":false}}
+"#;
+
+/// An import root's input replays the sections of the build's modules among its imports with their names: the fixed
+/// names of the prelude and the spellings `And` and `Nat.add` keep their exact keys, and the root's view sees them.
+/// Redeclaring an imported visible protected name is the existing rule: identical is nothing, different is refused.
+#[test]
+fn an_import_roots_input_replays_sections_at_their_names() {
+    let prelude_module = module(1, "Prelude", &[]);
+    let extra_module = module(2, "Extra", &[]);
+    let mut producer = input();
+    producer.name_native_module(prelude_module.index, prelude_module.name).unwrap();
+    let prelude = commit_stock_fixture(&mut producer, &prelude_module, include_bytes!("../../tests/reserved/prelude.ndjson")).unwrap();
+    producer.name_native_module(extra_module.index, extra_module.name).unwrap();
+    let extra = commit_stock_fixture(&mut producer, &extra_module, ROOT_EXTRA.as_bytes()).unwrap();
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    for (module, section) in [(&prelude_module, &prelude), (&extra_module, &extra)] {
+        root.name_native_module(module.index, module.name).unwrap();
+        assert_eq!(root.import_module_artifact(module, &section.bytes, section.hash).unwrap(), Provenance::StockBootstrap);
+    }
+    let cp = root.checkpoint().unwrap();
+    root.enter_root_view(10, "_leap_import_root_1", &[1, 2], &[]).unwrap();
+    for text in ["Nat", "Nat.zero", "Bool.true", "Eq", "Quot", "propext", "And", "Nat.add"] {
+        let n = root.env.name_map()[text];
+        assert_eq!(root.visible_constant(n), n, "{text}");
+        assert!(root.declared(n), "{text}");
+        assert_eq!(root.declaration_name(n), n, "{text}");
+    }
+    let prop = root.t.node(Node::Sort(0));
+    let (_, add, again) = root_axiom(&mut root, "Nat.add", prop);
+    again.unwrap();
+    assert_eq!(add, root.env.name_map()["Nat.add"]);
+    let one = root.t.succ(0);
+    let sort = root.t.node(Node::Sort(one));
+    let (_, nat, conflicting) = root_axiom(&mut root, "Nat", sort);
+    assert_eq!(nat, root.env.name_map()["Nat"]);
+    let error = conflicting.and_then(|()| root.flush()).unwrap_err().to_string();
+    assert!(error.contains("already declared") || error.contains("duplicate"), "{error}");
+    root.rollback(cp).unwrap();
+}
+
+/// An import root's input refuses every publication: both snapshot writers and a module section.
+#[test]
+fn an_import_roots_input_publishes_nothing() {
+    use crate::snapshot::{load_bootstrap_mapped_root, write, write_bootstrap};
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&input(), &file.0, &[], TOOLCHAIN).unwrap();
+    for mut root in [Input::new_root(NonZeroUsize::MIN), load_bootstrap_mapped_root(file.backing(|_| {}), &[], TOOLCHAIN, NonZeroUsize::MIN).unwrap()] {
+        let refused = "an import root's kernel input publishes nothing";
+        let other = BootstrapImageFile::new();
+        assert!(write_bootstrap(&root, &other.0, &[], TOOLCHAIN).unwrap_err().to_string().contains(refused));
+        assert!(write(&root, &other.0.with_extension("ndjson")).unwrap_err().to_string().contains(refused));
+        let error = root.begin_module_artifact(&module(0, "Root", &[])).err().expect("a root input begins no section").to_string();
+        assert!(error.contains(refused), "{error}");
+    }
+}
+
+/// An import root has one view for its life: the closing commit of its entering checkpoint is refused, the view stays,
+/// and a second entry is refused.
+#[test]
+fn an_import_roots_view_is_never_committed() {
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    let cp = root.checkpoint().unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    let error = root.commit_checkpoint(&cp).unwrap_err().to_string();
+    assert!(error.contains("never committed"), "{error}");
+    assert!(root.in_module());
+    assert!(root.enter_root_view(1, "_leap_import_root_2", &[], &[]).is_err());
+    root.rollback(cp).unwrap();
+}
+
+/// A root's view is no native module's: `enter_root_view` refuses a registered native module index.
+#[test]
+fn an_import_roots_view_is_no_native_module() {
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    root.name_native_module(7, "Native").unwrap();
+    let cp = root.checkpoint().unwrap();
+    let error = root.enter_root_view(7, "Native", &[], &[]).unwrap_err().to_string();
+    assert!(error.contains("no native module's"), "{error}");
+    root.rollback(cp).unwrap();
+}
+
+/// `commit_module_artifact` refuses a root, given a module checkpoint a root's `begin_module_artifact` would never give.
+#[test]
+fn an_import_roots_input_commits_no_section() {
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    let publication = root.checkpoint().unwrap();
+    let inner = root.checkpoint().unwrap();
+    let checkpoint = ModuleCheckpoint { module: inner, publication, toolchain: TOOLCHAIN };
+    let error = root.commit_module_artifact(checkpoint, &module(0, "Root", &[]), Provenance::Source).err().expect("no section").to_string();
+    assert!(error.contains("publishes nothing"), "{error}");
+}
+
+/// The export readers refuse a root: they would install outside its view and its naming.
+#[test]
+fn an_import_roots_input_reads_no_export() {
+    let root = || Input::new_root(NonZeroUsize::MIN);
+    for error in [
+        root().read(BOOTSTRAP_FOUNDATION.as_bytes(), None).unwrap_err(),
+        root().read_trusted(BOOTSTRAP_FOUNDATION.as_bytes(), None).unwrap_err(),
+        root().read_trusted_fragment(BOOTSTRAP_FOUNDATION.as_bytes()).unwrap_err(),
+    ] {
+        assert!(error.to_string().contains("reads no export"), "{error}");
+    }
+}
+
+/// A root's own `inductive Nat`, and a block of protected members (`Bool`, `Bool.false`, `Bool.true`), take copies, the
+/// generated recursors too, and no spelling resolves to them.
+#[test]
+fn an_import_roots_inductive_blocks_are_copies() {
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    let cp = root.checkpoint().unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    let one = root.t.succ(0);
+    let sort = root.t.node(Node::Sort(one));
+    let nat = root.env.name("Nat");
+    let nat_key = root.declaration_name(nat);
+    let former = root.t.constant(nat_key, &[]);
+    let succ_ty = root.t.node(Node::Pi(former, former));
+    let constructors = [("zero", former, 0), ("succ", succ_ty, 1)].map(|(c, ty, fields)| {
+        let display = root.env.str_name(nat, c);
+        let name = root.declaration_name(display);
+        Constructor { signature: Signature { name, params: vec![], ty }, fields, unsafe_: false }
+    });
+    root.declare(Declaration::Inductive(InductiveBlock {
+        params: 0,
+        types: vec![Inductive { signature: Signature { name: nat_key, params: vec![], ty: sort }, indices: 0, constructors: constructors.into(), unsafe_: false }],
+    }))
+    .unwrap();
+    root.flush().unwrap();
+    assert_ne!(nat_key, nat);
+    let rec = root.env.str_name(nat_key, "rec");
+    assert!(root.env.get(rec).is_ok(), "the copy's recursor is installed");
+    for text in ["Nat", "Nat.zero", "Nat.succ", "Nat.rec"] {
+        assert_eq!(root.spelling(text), None, "{text}");
+    }
+    let b = root.env.name("Bool");
+    let b_key = root.declaration_name(b);
+    let former = root.t.constant(b_key, &[]);
+    let constructors = ["false", "true"].map(|c| {
+        let display = root.env.str_name(b, c);
+        let name = root.declaration_name(display);
+        assert_ne!(name, display, "Bool.{c}");
+        Constructor { signature: Signature { name, params: vec![], ty: former }, fields: 0, unsafe_: false }
+    });
+    root.declare(Declaration::Inductive(InductiveBlock {
+        params: 0,
+        types: vec![Inductive { signature: Signature { name: b_key, params: vec![], ty: sort }, indices: 0, constructors: constructors.into(), unsafe_: false }],
+    }))
+    .unwrap();
+    root.flush().unwrap();
+    for text in ["Bool", "Bool.false", "Bool.true"] {
+        assert_eq!(root.spelling(text), None, "{text}");
+    }
+    // A block naming a protected member at its exact key is refused whole.
+    let exact = root.env.name("Bool.true");
+    let p = root.env.name("P");
+    let p = root.declaration_name(p);
+    let prop = root.t.node(Node::Sort(0));
+    let p_ty = root.t.constant(p, &[]);
+    let block = root.declare(Declaration::Inductive(InductiveBlock {
+        params: 0,
+        types: vec![Inductive {
+            signature: Signature { name: p, params: vec![], ty: prop }, indices: 0, unsafe_: false,
+            constructors: vec![Constructor { signature: Signature { name: exact, params: vec![], ty: p_ty }, fields: 0, unsafe_: false }],
+        }],
+    }));
+    let error = block.unwrap_err().to_string();
+    assert!(error.contains("does not declare 'Bool.true' at its exact name"), "{error}");
+    root.rollback(cp).unwrap();
+}
+
+/// A rollback inside a root's view forgets a copy minted and installed after its checkpoint; the name is minted again.
+#[test]
+fn a_rollback_inside_a_roots_view_forgets_its_copies() {
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    let cp = root.checkpoint().unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    let one = root.t.succ(0);
+    let sort = root.t.node(Node::Sort(one));
+    let inner = root.checkpoint().unwrap();
+    let (nat, first, declared) = root_axiom(&mut root, "Nat", sort);
+    declared.unwrap();
+    root.flush().unwrap();
+    root.rollback(inner).unwrap();
+    assert!(root.env.get(first).is_err());
+    assert_eq!(root.visible_constant(nat), nat);
+    let (_, again, declared) = root_axiom(&mut root, "Nat", sort);
+    declared.unwrap();
+    root.flush().unwrap();
+    assert_ne!(again, nat);
+    assert_eq!(root.visible_constant(nat), again);
+    root.rollback(cp).unwrap();
+}
+
+/// A root over an image with the prelude: importing nothing, the image's `Nat` is a hidden original, so the root's `Nat`
+/// is a copy and a numeral is refused; importing the prelude, the root sees the builtin `Nat` at its exact key, cannot
+/// declare another, has numerals, and its queries see its declarations.
+#[test]
+fn an_import_roots_input_over_an_image_sees_its_imports_builtins() {
+    use crate::snapshot::{load_bootstrap_mapped_root, write_bootstrap};
+    let prelude_module = module(1, "Prelude", &[]);
+    let mut producer = input();
+    producer.name_native_module(prelude_module.index, prelude_module.name).unwrap();
+    let prelude = commit_stock_fixture(&mut producer, &prelude_module, include_bytes!("../../tests/reserved/prelude.ndjson")).unwrap();
+    let mut replay = input();
+    replay.name_native_module(prelude_module.index, prelude_module.name).unwrap();
+    replay.import_module_artifact(&prelude_module, &prelude.bytes, prelude.hash).unwrap();
+    let file = BootstrapImageFile::new();
+    let sections = [(prelude_module.index, prelude.hash)];
+    write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).unwrap();
+    let numeral = |root: &mut Input, nat_ty: Expr| -> Result<()> {
+        let two = root.env.name("two");
+        let two = root.declaration_name(two);
+        let value = root.t.node(Node::Nat(std::sync::Arc::new(2u32.into())));
+        root.declare(Declaration::Definition {
+            signature: Signature { name: two, params: vec![], ty: nat_ty },
+            value,
+            hints: Hints::Regular(1),
+            safety: Safety::Safe,
+        })
+        .and_then(|()| root.flush())
+    };
+
+    let mut hidden = load_bootstrap_mapped_root(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+    let cp = hidden.checkpoint().unwrap();
+    hidden.enter_root_view(10, "_leap_import_root_1", &[], &[]).unwrap();
+    let original = hidden.env.name_map()["Nat"];
+    let one = hidden.t.succ(0);
+    let sort = hidden.t.node(Node::Sort(one));
+    let (nat, copy, declared) = root_axiom(&mut hidden, "Nat", sort);
+    declared.unwrap();
+    assert_eq!(nat, original);
+    assert_ne!(copy, original);
+    let nat_ty = hidden.t.constant(copy, &[]);
+    let error = numeral(&mut hidden, nat_ty).unwrap_err().to_string();
+    assert!(error.contains("unknown constant"), "{error}");
+    hidden.rollback(cp).unwrap();
+
+    let mut seeing = load_bootstrap_mapped_root(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+    let cp = seeing.checkpoint().unwrap();
+    seeing.enter_root_view(10, "_leap_import_root_1", &[prelude_module.index], &[]).unwrap();
+    let nat = seeing.env.name_map()["Nat"];
+    assert_eq!(seeing.visible_constant(nat), nat);
+    assert_eq!(seeing.spelling("Nat"), Some(nat));
+    let one = seeing.t.succ(0);
+    let sort = seeing.t.node(Node::Sort(one));
+    let inner = seeing.checkpoint().unwrap();
+    let (_, key, declared) = root_axiom(&mut seeing, "Nat", sort);
+    assert_eq!(key, nat);
+    assert!(declared.and_then(|()| seeing.flush()).is_err());
+    seeing.rollback(inner).unwrap();
+    let nat_ty = seeing.t.constant(nat, &[]);
+    numeral(&mut seeing, nat_ty).unwrap();
+    let two = seeing.env.name_map()["two"];
+    let two = seeing.t.constant(two, &[]);
+    let ty = seeing.infer_under(vec![], two, 0).unwrap();
+    assert_eq!(ty, nat_ty);
+    seeing.rollback(cp).unwrap();
+}
+
+/// The primitive quotients on a root whose imports lack `Quot`: their names are protected, so a quotient declaration
+/// takes copies, which are no quotient's, and is refused. Stock accepts `quotDecl` once `Eq` has its shape.
+#[test]
+fn an_import_root_declares_no_primitive_quotient() {
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    let cp = root.checkpoint().unwrap();
+    root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    let quot = root.env.name("Quot");
+    let name = root.declaration_name(quot);
+    assert_ne!(name, quot);
+    let ty = root.t.node(Node::Sort(0));
+    let declared = root.declare(Declaration::Quotient { signature: Signature { name, params: vec![], ty }, kind: crate::declaration::QuotientKind::Type });
+    let error = declared.and_then(|()| root.flush()).unwrap_err().to_string();
+    assert!(error.contains("invalid quotient name"), "{error}");
+    root.rollback(cp).unwrap();
+}
