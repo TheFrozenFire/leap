@@ -5206,8 +5206,9 @@ pub fn enter_module<C: Core>(rt: &mut Rt<H<C>>, view: &[(String, bool)], order: 
     rt.host.exts.order = compact_order.into();
     rt.host.exts.visible = Some(visible.into());
     rt.host.exts.project = project.into();
+    // The view's import layers are made when its extension states are first asked for (`ensure_import_layers`): a
+    // lanes build's zygote installs modules without asking.
     rt.host.exts.layers_ready = false;
-    ensure_import_layers(rt);
     forget_states(rt);
     rt.host.exts.forget_project_imports();
     rt.host.exts.ordered_entries.clear();
