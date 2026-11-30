@@ -2709,3 +2709,36 @@ fn a_restaged_kernel_worker_builds_what_one_that_never_restages_builds() {
         assert_eq!(std::fs::read(unrestaged.join(&path)).unwrap(), std::fs::read(restaged.join(path)).unwrap(), "{module}");
     }
 }
+
+/// An importer's Lean code finds a build module's `partial_fixpoint` definition in `PartialFixpoint.eqnInfoExt`, with
+/// its clique, packed non-recursive definition and fixed parameters.
+#[test]
+fn imported_partial_fixpoint_eqn_info() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/pf_eqn_info_a.lean")),
+        ("CompPoly", include_str!("fixtures/pf_eqn_info_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("pf: [pfLoop] pfLoop 1 1 []"), "{messages}");
+}
+
+/// An importer's `#print axioms` of a structure reads the axioms its module exported for it, which stock collects
+/// walking the module's constants in its constant map's order: a structure first reached from its constructor's
+/// type has none of its fields' axioms (`S9`, `S15` and `S27` of the fixture's).
+#[test]
+fn exported_axioms_in_stocks_walk_order() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/exported_axioms_order_a.lean")),
+        ("CompPoly", include_str!("fixtures/exported_axioms_order_root.lean")),
+    ]);
+}
+
+/// A Lean command elaborator of a module the build compiled elaborates a parser declaration it made
+/// (`elabCommand` of an `@[term_parser]` definition), as StrataDDM's `declare_tagged_region` does.
+#[test]
+fn lean_command_elaborates_parser_declaration() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/tagged_region_a.lean")),
+        ("CompPoly", include_str!("fixtures/tagged_region_root.lean")),
+    ]);
+}

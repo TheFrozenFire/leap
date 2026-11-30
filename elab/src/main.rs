@@ -45,6 +45,10 @@ fn command() {
     if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "leap") {
         std::process::exit(cli::main(&args[1..]));
     }
+    // Run as `lean`, the one the programs a workspace's Lake targets start find (`cli::lean_main`).
+    if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "lean") {
+        std::process::exit(cli::lean_main(&args[1..]));
+    }
     let command = args.get(1).map(String::as_str);
     if matches!(command, Some("build" | "build-worker" | "kernel-worker")) {
         unsafe extern "C" { fn leap_configure_build_allocator(); }
