@@ -37,8 +37,8 @@ struct Rec {
 /// Literal expansions mention global constants even when their syntax is a leaf.
 fn literal_has_occ(env: &Environment, literals: &[&str], names: &[Name]) -> bool {
     for text in literals {
-        if let Some(n) = env.name_map.get(*text) {
-            if names.contains(n) {
+        if let Some(n) = crate::synthetic::resolve(env, text) {
+            if names.contains(&n) {
                 return true;
             }
         }
@@ -244,7 +244,7 @@ fn positive(
             return Ok(None);
         }
         if let Some(contractum) = expose_head(ck, e) {
-            crate::limits::beat()?;
+            ck.en.budget.beat()?;
             e = contractum;
             continue;
         }
@@ -351,7 +351,7 @@ pub(crate) struct Gadgets {
 impl Gadgets {
     fn find(t: &Terms, env: &Environment) -> Self {
         let canonical = |name: &str, binary: bool| {
-            let n = *env.name_map.get(name)?;
+            let n = crate::synthetic::resolve(env, name)?;
             let d = env.decls.get(&n)?;
             let Kind::Definition { value, .. } = d.kind else {
                 return None;

@@ -2398,12 +2398,32 @@ first. -/
 structure ModuleEntries (α : Type) where
   size : Nat
   top : Nat → List α
+  /-- Whether this holds the `size` entries read from `raw` (another `ModuleEntries`' `raw`) as they are, the same
+  objects, and after them only entries of its own: that list is a tail of this one's, or that array this one's prefix,
+  element by element. -/
+  holds : (raw : NonScalar) → (size : Nat) → Bool
+  /-- The list (newest first) or array (oldest first) the entries are read from. -/
+  raw : NonScalar
+
+instance {α} : Inhabited (ModuleEntries α) :=
+  ⟨{ size := 0, top := fun _ => [], holds := fun _ size => size == 0, raw := default }⟩
 
 /-- The entries `l`, newest first. -/
-def ModuleEntries.ofList {α} (l : List α) : ModuleEntries α := ⟨l.length, fun k => (l.take k).reverse⟩
+unsafe def ModuleEntries.ofListUnsafe {α} (l : List α) : ModuleEntries α :=
+  let n := l.length
+  { size := n, top := fun k => (l.take k).reverse, raw := unsafeCast l
+    holds := fun raw size => size ≤ n && ptrEq (l.drop (n - size)) (unsafeCast raw : List α) }
+
+@[implemented_by ModuleEntries.ofListUnsafe]
+opaque ModuleEntries.ofList {α} (l : List α) : ModuleEntries α
 
 /-- The entries `es`, oldest first. -/
-def ModuleEntries.ofArray {α} (es : Array α) : ModuleEntries α := ⟨es.size, fun k => (es.extract (es.size - k) es.size).toList⟩
+unsafe def ModuleEntries.ofArrayUnsafe {α} (es : Array α) : ModuleEntries α :=
+  { size := es.size, top := fun k => (es.extract (es.size - k) es.size).toList, raw := unsafeCast es
+    holds := fun raw _ => @Array.isPrefixOf α ⟨ptrEq⟩ (unsafeCast raw) es }
+
+@[implemented_by ModuleEntries.ofArrayUnsafe]
+opaque ModuleEntries.ofArray {α} (es : Array α) : ModuleEntries α
 
 /-- Scoped extension `ext`'s entries of the current module in `env`. -/
 def scopedEntries {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ) (env : Environment) :
@@ -3356,6 +3376,8 @@ unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e�
     (records : List α → IO (Array (String × Array RecordEntry))) : IO (Array (String × Array RecordEntry)) := do
   let ofExt (rs : Array RecordEntry) : List α :=
     rs.toList.filterMap fun r => if r.ext == ext then some (ofEntry r.entry) else none
+  -- Lean code went on from `env₀` without taking any of its entries back: its entries are those after `env₀`'s.
+  if e.holds e₀.raw e₀.size then return ← records (e.top (e.size - e₀.size))
   let (recent, held) := (ofExt recent, ofExt held)
   let n := recent.length
   let mut out ← records (e.top (e.size + n - e₀.size))
