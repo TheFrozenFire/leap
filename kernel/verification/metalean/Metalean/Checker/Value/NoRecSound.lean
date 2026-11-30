@@ -3924,4 +3924,30 @@ theorem noRecCheckTele_sound {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI : K
   rw [hex] at hΔ
   exact ⟨Δ, hΔ, hΔwf⟩
 
+theorem noRecConvTeleArgs_sound {ζ₀ : Sigs} {ι : IndSig} {kE₀ : KEnv} {kI : KInductive}
+    {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {ℓ fuel n ℓ₀ a m : Nat}
+    {ctx : Array KExpr} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {fls : Array FLevel} {rls : Fin ℓ₀ → RawLevel ℓ}
+    {prefixArgs tele args₁ args₂ : Array KExpr}
+    {σ₀ : Subst (ζ₀.snoc (.inductive ι)) ℓ a n}
+    {Δ : Ctx (ζ₀.snoc (.inductive ι)) ℓ₀ a (a + m)}
+    (hE₀ : EnvWF E₀) (hkE₀ : KEnv.Denotes kE₀ E₀) (hHdr : KIndHeader.Denotes E₀ kI I)
+    (hΓ : CtxWFR (E₀.snoc (.inductive I)) .noRec Γ)
+    (hctx : KTele.Denotes (E₀.snoc (.inductive I)) ℓ 0 n ctx Γ)
+    (hls : fls.size = ℓ₀)
+    (hdls : ∀ j : Fin ℓ₀, FLevel.Denotes (fls[j.val]'(hls.symm ▸ j.isLt)) (rls j))
+    (hpre : prefixArgs.size = a)
+    (hdpre : ∀ v : Fin a, KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n (prefixArgs[v.val]'(hpre.symm ▸ v.isLt)) (σ₀ v))
+    (htele : KTele.Denotes (E₀.snoc (.inductive I)) ℓ₀ a (a + m) tele Δ)
+    (h : noRecConvTeleArgs kE₀ kI ℓ fuel ctx fls prefixArgs tele args₁ args₂ = true) :
+    ∃ (hsz₁ : args₁.size = m) (hsz₂ : args₂.size = m)
+      (args₁' args₂' : Fin m → Expr (ζ₀.snoc (.inductive ι)) ℓ n),
+      (∀ i : Fin m, KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n (args₁[i.val]'(hsz₁.symm ▸ i.isLt)) (args₁' i)) ∧
+      (∀ i : Fin m, KExpr.Denotes (E₀.snoc (.inductive I)) ℓ n (args₂[i.val]'(hsz₂.symm ▸ i.isLt)) (args₂' i)) ∧
+      (∀ i : Fin m,
+        DefeqNoRec E₀ I Γ (args₁' i) (args₂' i)
+          (Expr.subst (Fin.append σ₀ fun prev : Fin i.val => args₁' (prev.castLE i.isLt.le))
+            ((Δ.proj i){fun j => (⟦rls j⟧ : Level ℓ)}))) :=
+  (noRecSound_ind hE₀ hkE₀ hHdr fuel).convTeleArgs hΓ hctx hls hdls hpre hdpre htele h
+
 end Metalean.Checker.Value
