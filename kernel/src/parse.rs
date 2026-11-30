@@ -667,9 +667,15 @@ impl Input {
     }
     fn commit_inner(&mut self, record: Record<'_>) -> Result<()> {
         if let Some(v) = self.commit_term(record)? {
-            let cp = self.t.checkpoint();
-            self.record(v)?;
-            self.t.rewind(cp);
+            // The record's scratch expressions go and its levels stay: the rows it installs keep levels it interned
+            // (an inductive's result and index levels), and terms of the export's own records.
+            let (nodes, _) = self.t.checkpoint();
+            self.env.log_writes();
+            let r = self.record(v);
+            let written = self.env.take_writes();
+            r?;
+            self.t.rewind_nodes(nodes);
+            self.check_kept_handles(&written, nodes);
         }
         Ok(())
     }
@@ -1098,6 +1104,32 @@ impl Input {
     /// A package's intermediate NbE values may refer to its temporary terms
     /// and auxiliary declarations. Only declarations and syntax escape the
     /// check, so a subsequent package must start with a fresh store.
+    /// Assert that the rows named `written`, which a record wrote, hold no expression at or above `nodes`, where its
+    /// rewind cut the expressions, and no level beyond the level store: everything an installed row names outlives
+    /// the record. A term's children precede it, so its root handle bounds them. A name the record wrote and then
+    /// removed (an omitted recursor) has no row.
+    fn check_kept_handles(&self, written: &[Name], nodes: usize) {
+        let levels = self.t.u.levels.len();
+        for &n in written {
+            let Ok(d) = self.env.get(n) else { continue };
+            let mut exprs = vec![d.ty];
+            let mut kept_levels = Vec::new();
+            match &d.kind {
+                Kind::Definition { value, .. } => exprs.push(*value),
+                Kind::Recursor { rules, .. } => exprs.extend(rules.iter().map(|r| r.rhs)),
+                Kind::Inductive { result, index, .. } => kept_levels.extend([*result, *index]),
+                Kind::Axiom | Kind::Opaque | Kind::Constructor { .. } | Kind::Quot(_) => {}
+            }
+            if let Some(Identity::Body { value, .. }) = d.identity.as_deref() {
+                exprs.push(*value);
+            }
+            assert!(
+                exprs.iter().all(|&e| (e as usize) < nodes) && kept_levels.iter().all(|&l| (l as usize) < levels),
+                "the row of {} holds a term or level its record's rewind discards",
+                self.env.names()[n as usize]
+            );
+        }
+    }
     pub(crate) fn finish_package(&mut self, result: Result<()>) -> Result<()> {
         self.checks = Store::default();
         result?;
@@ -3770,6 +3802,19 @@ mod tests {
         input.flush().unwrap();
         assert_eq!(input.stores.len(), 1);
         assert!(input.env.get(name).is_ok());
+    }
+
+    /// A row a record wrote that names a term its rewind discards fails the check after the rewind.
+    #[test]
+    #[should_panic(expected = "the row of A holds a term or level its record's rewind discards")]
+    fn a_written_row_naming_a_discarded_term_fails_the_kept_handle_check() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let (nodes, _) = input.t.checkpoint();
+        let five = (0..5).fold(0, |l, _| input.t.succ(l));
+        let ty = input.t.node(Node::Sort(five));
+        let a = input.env.name("A");
+        input.env.insert(Decl { name: a, params: vec![], ty, kind: Kind::Axiom, unsafe_: false, partial: false, identity: None }).unwrap();
+        input.check_kept_handles(&[a], nodes);
     }
 
     #[test]
