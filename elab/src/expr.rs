@@ -762,7 +762,7 @@ impl Exprs {
             properties: Slab::new(persistent_capacity),
             persistent_page_size: None,
             local: LocalTable::new(),
-            pindex: PersistedIndex::new(0, PBITS),
+            pindex: PersistedIndex::new(0),
             zygote_index: None,
             front: vec![0; FRONT_SIZE].into_boxed_slice().try_into().unwrap(),
             inst1: vec![[0; 4]; INST1_SIZE].into_boxed_slice().try_into().unwrap(),
@@ -1102,9 +1102,8 @@ impl Exprs {
         {
             return Some(Expr(self.persist_start() + idx));
         }
-        let from = self.pindex.from;
-        let slot = match self.pindex.table.find(h, &n, &self.nodes.persisted()[from..]) {
-            Ok(idx) => return Some(Expr(self.persist_start() + from as u32 + idx)),
+        let slot = match self.pindex.find_or_slot(h, &n, self.nodes.persisted()) {
+            Ok(idx) => return Some(Expr(self.persist_start() + idx)),
             Err(slot) => slot,
         };
         if self.nodes.plen == self.nodes.persistent_capacity {
@@ -1114,9 +1113,7 @@ impl Exprs {
         let idx = self.nodes.plen as u32;
         self.nodes.persist(StoredNode::pack(self.cache_spine(n)));
         self.properties.persist(properties);
-        let hashes = self.nodes.persisted()[from..].iter().map(|node| hash_node(&node.unpack().canonical()));
-        self.pindex.table.insert(slot, h, idx - from as u32, hashes);
-        self.pindex.note(h);
+        self.pindex.insert(slot, h, idx, self.nodes.persisted());
         let e = Expr(self.persist_start() + idx);
         // A local copy may sit in the front cache: from now on interning finds the persisted one.
         self.front[(h >> (32 - FRONT_BITS)) as usize] = e.0 + 1;
@@ -1133,7 +1130,7 @@ impl Exprs {
     /// terms the lane persists, so that the lane's interning writes no page of the zygote's index.
     pub(crate) fn layer_for_lane(&mut self) {
         assert!(self.zygote_index.is_none(), "a lane forked from a lane");
-        let own = PersistedIndex::new(self.nodes.plen, LANE_PBITS);
+        let own = PersistedIndex::new(self.nodes.plen);
         self.zygote_index = Some(std::mem::replace(&mut self.pindex, own));
     }
     /// The id of the first persisted term.
@@ -1289,23 +1286,79 @@ pub(crate) fn encode_index(raw: &[u32], info: &[Info]) -> Vec<u32> {
 const FRONT_BITS: u32 = 18;
 const INST1_BITS: u32 = 18;
 const INST1_SIZE: usize = 1 << INST1_BITS;
-/// The persisted index's filter of its terms' hashes, in bits of the hash: the zygote's, holding every module's terms,
-/// and a lane's, holding the terms it persists itself.
-const PBITS: u32 = 24;
-const LANE_PBITS: u32 = 20;
+/// The terms an open run of a [`PersistedIndex`] takes before it closes, and its filter, in bits of the hash.
+const OPEN_RUN: usize = 1 << 16;
+const OPEN_BITS: u32 = 20;
 
-/// An index of the persisted terms from position `from` of the persistent segment: hash slots (positions relative to
-/// `from`) and a one-bit filter of their hashes, which most lookups of terms that are not persisted stop at.
+/// An index of the persisted terms from position `from` of the persistent segment, as runs over consecutive ranges of
+/// positions, the last open. Only the open run is written: it closes once it holds [`OPEN_RUN`] terms, and the closed
+/// runs of about one size merge into a run built in fresh memory, so that no page of a closed run is written again. A
+/// process forked from this one (a lane, from the zygote) then keeps sharing those pages while this one grows the
+/// index, instead of keeping the old copy of every page an insert writes.
 struct PersistedIndex {
+    closed: Vec<Run>,
+    open: Run,
+}
+
+impl PersistedIndex {
+    fn new(from: usize) -> PersistedIndex {
+        PersistedIndex { closed: Vec::new(), open: Run::new(from, OPEN_BITS) }
+    }
+    /// The position in the persistent segment of a term of this index equal to `n` (hash `h`).
+    #[inline]
+    fn find(&self, h: u32, n: &Node, persisted: &[StoredNode]) -> Option<u32> {
+        self.closed.iter().find_map(|run| run.find(h, n, persisted)).or_else(|| self.open.find(h, n, persisted))
+    }
+    /// The position of a term of the closed runs equal to `n`, else the open run's, else the slot where the open run
+    /// takes it.
+    #[inline]
+    fn find_or_slot(&self, h: u32, n: &Node, persisted: &[StoredNode]) -> Result<u32, usize> {
+        if let Some(i) = self.closed.iter().find_map(|run| run.find(h, n, persisted)) { return Ok(i); }
+        let from = self.open.from;
+        self.open.table.find(h, n, &persisted[from..]).map(|i| i + from as u32)
+    }
+    /// Take the term just persisted at `idx` (hash `h`) into the open run at `slot`, closing the run once it is full.
+    fn insert(&mut self, slot: usize, h: u32, idx: u32, persisted: &[StoredNode]) {
+        let from = self.open.from;
+        let hashes = persisted[from..].iter().map(|node| hash_node(&node.unpack().canonical()));
+        self.open.table.insert(slot, h, idx - from as u32, hashes);
+        self.open.note(h);
+        if self.open.table.len < OPEN_RUN { return; }
+        let next = Run::new(persisted.len(), OPEN_BITS);
+        self.closed.push(std::mem::replace(&mut self.open, next));
+        // As a binary counter: two runs of one size become one of twice it, so a run holds a power of two of
+        // `OPEN_RUN` terms and there are at most as many runs as the bits of the count.
+        while let [.., a, b] = self.closed.as_slice() && a.table.len <= b.table.len {
+            let merged = Run::build(a.from, b.from + b.table.len, persisted);
+            self.closed.truncate(self.closed.len() - 2);
+            self.closed.push(merged);
+        }
+    }
+}
+
+/// The terms at positions from `from` of the persistent segment that a run of a [`PersistedIndex`] holds: hash slots
+/// (positions relative to `from`) and a one-bit filter of their hashes, which most lookups of other terms stop at.
+struct Run {
     from: usize,
     table: LocalTable,
     bits: Box<[u64]>,
     shift: u32,
 }
 
-impl PersistedIndex {
-    fn new(from: usize, bits: u32) -> PersistedIndex {
-        PersistedIndex { from, table: LocalTable::new(), bits: vec![0; (1 << bits) / 64].into_boxed_slice(), shift: 32 - bits }
+impl Run {
+    fn new(from: usize, bits: u32) -> Run {
+        Run { from, table: LocalTable::new(), bits: vec![0; (1 << bits) / 64].into_boxed_slice(), shift: 32 - bits }
+    }
+    /// The closed run of the terms at positions `from..to`, its table two-thirds full and its filter of eight bits per
+    /// term.
+    fn build(from: usize, to: usize, persisted: &[StoredNode]) -> Run {
+        let n = to - from;
+        let bits = (n * 8).next_power_of_two().trailing_zeros().clamp(12, 30);
+        let mut run = Run::new(from, bits);
+        let hashes: Vec<u32> = persisted[from..to].iter().map(|node| hash_node(&node.unpack().canonical())).collect();
+        run.table.rebuild((n + n / 2).max(1 << 12), hashes.iter().copied());
+        for &h in &hashes { run.note(h); }
+        run
     }
     #[inline]
     fn may_hold(&self, h: u32) -> bool {
@@ -1316,7 +1369,7 @@ impl PersistedIndex {
         let b = (h >> self.shift) as usize;
         self.bits[b >> 6] |= 1 << (b & 63);
     }
-    /// The position in the persistent segment of a term of this index equal to `n` (hash `h`).
+    /// The position in the persistent segment of a term of this run equal to `n` (hash `h`).
     #[inline]
     fn find(&self, h: u32, n: &Node, persisted: &[StoredNode]) -> Option<u32> {
         if !self.may_hold(h) { return None; }
@@ -1516,6 +1569,28 @@ mod tests {
         let after = st.ex.intern_persisted(&st.lv, Node::of(E::BVar(6000))).unwrap();
         st.ex.release_file_pages();
         assert_eq!(st.ex.get(after), E::BVar(6000));
+    }
+
+    #[test]
+    fn the_persisted_index_finds_every_term_across_closed_and_merged_runs() {
+        let mut st = crate::env::Store::empty();
+        let n = 5 * OPEN_RUN as u32 + 17;
+        let first: Vec<_> = (0..n).map(|i| st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))).unwrap()).collect();
+        // Five closed runs became one of four and one of one; the sixth is open.
+        let sizes: Vec<usize> = st.ex.pindex.closed.iter().map(|run| run.table.len).collect();
+        assert_eq!(sizes, [4 * OPEN_RUN, OPEN_RUN]);
+        assert_eq!(st.ex.pindex.open.table.len, 17);
+        for (i, &e) in first.iter().enumerate() {
+            assert_eq!(st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i as u32))), Some(e));
+        }
+        // A lane's terms go to an index of its own over the zygote's, which it only reads.
+        st.ex.layer_for_lane();
+        let own: Vec<_> = (n..n + 2 * OPEN_RUN as u32).map(|i| st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))).unwrap()).collect();
+        assert_eq!(st.ex.zygote_index.as_ref().unwrap().closed.len(), 2);
+        for (i, &e) in first.iter().chain(&own).enumerate() {
+            assert_eq!(st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i as u32))), Some(e));
+        }
+        assert_eq!(st.ex.nodes.plen, (n + 2 * OPEN_RUN as u32) as usize);
     }
 
     #[test]
