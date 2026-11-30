@@ -1564,6 +1564,12 @@ fn have_then_induction_implicit_lambda() {
     check_project(&[("CompPoly", include_str!("fixtures/have_then_induction_implicit_lambda.lean"))]);
 }
 
+/// `generalize … at h` reverts `h` when its type has an occurrence of the term up to instance unfolding.
+#[test]
+fn generalize_at_hypothesis_instances() {
+    check_project(&[("CompPoly", include_str!("fixtures/generalize_at_hypothesis_instances.lean"))]);
+}
+
 /// Lean code reads an imported module's constants off its `ModuleData` (`constNames`), the module one of the
 /// dependency set's artifacts.
 #[test]
