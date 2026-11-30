@@ -70,6 +70,12 @@ def resolveTargets (ws : Workspace) (specs : List String) : IO (Array (Json × A
       return row #[mod] Json.null
     throw <| IO.userError s!"unknown target `{name}` in {ws.dir}"
 
+/-- Whether building library `lib` takes more than its modules: targets it needs first (`needs`, `extraDepTargets`,
+its package's) or what its modules' native code links (`moreLinkObjs`, `moreLinkLibs`, its package's `extern_lib`s). -/
+def hasNatives (lib : LeanLib) : Bool :=
+  !lib.config.needs.isEmpty || !lib.extraDepTargets.isEmpty || !lib.pkg.extraDepTargets.isEmpty ||
+    !lib.moreLinkObjs.isEmpty || !lib.moreLinkLibs.isEmpty || !lib.pkg.externLibs.isEmpty
+
 /-- The build plan's rows of `mod` and the workspace modules it imports, directly or not, that `done` lacks, in
 import order: each module's name, source file, package, header as Lake's build reads it (`Lean.parseImports'`: whether
 it is a module of the module system and its imports, those of the toolchain included) and options. A module is in
@@ -92,8 +98,8 @@ partial def visit (ws : Workspace) (frontend : OptionDecls) (mod : Lake.Module)
     ("precompile", toJson mod.shouldPrecompile)])
 
 /-- The build plan of the Lake targets `specs` (`resolveTargets`), written to the file `out`: the root package, the
-targets' rows, and the rows of their modules and of the workspace modules those import, directly or not, in import
-order (`visit`). -/
+targets' rows, the rows of their modules and of the workspace modules those import, directly or not, in import order
+(`visit`), and `natives`: the libraries of those modules that take more than them (`hasNatives`), with their modules. -/
 unsafe def plan (ws : Workspace) (out : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
   let targets ← resolveTargets ws specs
@@ -101,16 +107,55 @@ unsafe def plan (ws : Workspace) (out : System.FilePath) (specs : List String) :
     for (_, mods) in targets do
       for mod in mods do
         visit ws frontend mod {}
-  let (_, _, rows) ← visitAll.run ({}, #[])
+  let (_, done, rows) ← visitAll.run ({}, #[])
   -- The environment Lake runs the workspace's programs in (`lake exe`, `lake env`): each variable set, or unset.
   let env := ws.augmentedEnvVars.map fun (name, value) => Json.arr #[toJson name, toJson value]
+  -- The planned modules' libraries that take more than their modules (`hasNatives`), with those modules.
+  let mut libs : Array (LeanLib × Array Name) := #[]
+  for name in done.toList do
+    let some mod := ws.findModule? name | continue
+    unless hasNatives mod.lib do continue
+    match libs.findIdx? fun (lib, _) => lib.pkg.baseName == mod.pkg.baseName && lib.name == mod.lib.name with
+    | some i => libs := libs.modify i fun (lib, mods) => (lib, mods.push name)
+    | none => libs := libs.push (mod.lib, #[name])
+  let natives := libs.map fun (lib, mods) => Json.mkObj [("package", toJson lib.pkg.baseName),
+    ("library", toJson lib.name), ("modules", toJson mods)]
   IO.FS.writeFile out (Json.mkObj [("root", toJson ws.root.id?), ("targets", Json.arr (targets.map (·.1))),
-    ("modules", Json.arr rows), ("env", Json.arr env)]).compress
+    ("modules", Json.arr rows), ("env", Json.arr env), ("natives", Json.arr natives)]).compress
+
+/-- The libraries the file `libraries` lists, a line `PACKAGE LIBRARY` each: each one's extra dependency targets built
+(its `extraDep` facet: `needs`, `extraDepTargets`, its package's), and what its precompiled modules' native code links
+(`moreLinkObjs`, `moreLinkLibs`, its package's `extern_lib`s as static libraries) built, by Lake's build of the
+workspace; written to the file `out`, a row per library: its package and name, `objects` and `libraries`. -/
+unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit := do
+  let libs ← (← IO.FS.lines libraries).mapM fun line => do
+    let [pkg, lib] := line.splitOn " " | throw <| IO.userError s!"{libraries}: a line is a package and a library"
+    let some p := ws.packages.find? (·.baseName.toString == pkg) | throw <| IO.userError s!"no package {pkg} in {ws.dir}"
+    let some l := p.leanLibs.find? (·.name.toString == lib) | throw <| IO.userError s!"no library {lib} in package {pkg}"
+    return l
+  let rows ← ws.runBuild do
+    -- Each in its package, as Lake's own build of the library: its targets' inputs are that package's.
+    let jobs ← libs.mapM fun lib => withCurrPackage lib.pkg do
+      let dep ← lib.extraDep.fetch
+      let objs ← lib.moreLinkObjs.mapM (·.fetchIn lib.pkg)
+      let externs ← lib.pkg.externLibs.mapM (·.static.fetch)
+      let dynlibs ← lib.moreLinkLibs.mapM (·.fetchIn lib.pkg)
+      let objs := Job.collectArray (objs ++ externs) "natives:objects"
+      let dynlibs := Job.collectArray dynlibs "natives:libraries"
+      let job ← dep.bindM (sync := true) fun _ => objs.bindM (sync := true) fun (os : Array System.FilePath) =>
+        dynlibs.mapM (sync := true) fun (ls : Array Lake.Dynlib) =>
+          pure <| Json.mkObj [("package", toJson lib.pkg.baseName), ("library", toJson lib.name),
+            ("objects", toJson (os.map (·.toString))), ("libraries", toJson (ls.map (·.path.toString)))]
+      return job
+    return Job.collectArray jobs "natives"
+  IO.FS.writeFile out (Json.arr rows).compress
 
 /-- `leap-lake-options options TARGETS PREFIX`: the options of the modules the file TARGETS lists (`options`);
-`leap-lake-options plan OUT PREFIX TARGET…`: the build plan of the Lake targets in the file OUT (`plan`). PREFIX is the
-toolchain's installation. -/
+`leap-lake-options plan OUT PREFIX TARGET…`: the build plan of the Lake targets in the file OUT (`plan`);
+`leap-lake-options natives LIBRARIES OUT PREFIX`: the native inputs of the libraries the file LIBRARIES lists, built,
+in the file OUT (`natives`). PREFIX is the toolchain's installation. -/
 unsafe def main : List String → IO Unit
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
   | "plan" :: out :: installPath :: specs => do plan (← loadWorkspaceHere installPath) out specs
-  | _ => throw <| IO.userError "expected `options TARGETS PREFIX` or `plan OUT PREFIX TARGET…`"
+  | ["natives", libraries, out, installPath] => do natives (← loadWorkspaceHere installPath) libraries out
+  | _ => throw <| IO.userError "expected `options TARGETS PREFIX`, `plan OUT PREFIX TARGET…` or `natives LIBRARIES OUT PREFIX`"

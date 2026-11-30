@@ -127,11 +127,14 @@ struct Directory {
 pub(super) struct Cache { path: PathBuf, pub(super) key: blake3::Hash }
 
 impl Cache {
-    pub(super) fn new<H: Host>(rt: &Rt<H>, images: &Images) -> Option<Self> {
+    pub(super) fn new<H: Host>(rt: &Rt<H>, images: &Images, first: &[bool]) -> Option<Self> {
         if !rt.fns.is_empty() { return None; }
         let (path, identity) = images.registration_cache.as_ref()?;
         let mut h = blake3::Hasher::new();
         h.update(identity.as_bytes());
+        // The images whose IR registers first decide which declaration a shared name's function is.
+        let marked: Vec<u8> = (0..images.modules().len()).map(|i| first.get(i).copied().unwrap_or(false) as u8).collect();
+        h.update(&marked);
         for r in rt.registrations() {
             h.update(&(r.len() as u64).to_le_bytes());
             h.update(r.as_bytes());
@@ -192,7 +195,9 @@ impl Cache {
         let mut packed = Vec::new();
         let row = |f: &Fun<H>| {
             let binding = match f.kind {
-                Kind::Ir => Binding::Ir, Kind::Missing => Binding::Missing, Kind::Prim(..) => Binding::Registered,
+                Kind::Ir => Binding::Ir, Kind::Prim(..) => Binding::Registered,
+                // A C function's address is this process's: the next one finds it again.
+                Kind::Missing | Kind::Foreign(_) => Binding::Missing,
                 Kind::Alias(g) => Binding::Alias(g), Kind::Expand(g) => Binding::Expand(g),
             };
             let head = f.head.as_ref()?;

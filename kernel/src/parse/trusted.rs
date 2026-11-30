@@ -32,7 +32,7 @@ impl Input {
                 }
                 if self.clique.is_none() && let Some((d, _, _, len)) = self.fast_declaration(rest) {
                     return self
-                        .trusted_declaration(d)
+                        .trusted_declaration(d, &[])
                         .map(|()| len)
                         .map_err(|e| e.context(&format!("line {line_no}")));
                 }
@@ -55,8 +55,10 @@ impl Input {
         self.flush()
     }
 
-    fn trusted_declaration(&mut self, mut d: Decl) -> Result<()> {
+    /// Install trusted declaration `d`, a definition of the block `block` (empty for another declaration).
+    fn trusted_declaration(&mut self, mut d: Decl, block: &[Name]) -> Result<()> {
         let name = d.name;
+        self.trusted_dependencies(&d, block)?;
         if self.in_module() && let Some(Identity::Body { value, theorem: true }) = d.identity.as_deref() {
             d.identity = Some(Arc::new(Identity::Theorem {
                 fingerprint: crate::declaration::fingerprint_of(self, *value)?,
@@ -70,14 +72,52 @@ impl Input {
         Ok(())
     }
 
+    /// A trusted declaration's type and body name only declarations installed before it, as `install` requires of a
+    /// checked one: every declaration a check reaches is then installed before the declaration it is reached from. An
+    /// unsafe or partial declaration gets the scan of an uninterpreted one, in which a definition's body may use itself and
+    /// the members of its block `block` not installed yet, as the members of a block installed whole may. A safe
+    /// inductive or quotient block is admitted by its validator, which walks its members the same way; an unsafe inductive
+    /// block's rows get the uninterpreted scan of their types (`trusted_unsafe_inductive`). Declarations installed from
+    /// an artifact section or a loaded snapshot image are not walked here: that they are closed is a premise on the
+    /// artifact, whose rows were walked when the build that wrote it installed them.
+    fn trusted_dependencies(&mut self, d: &Decl, block: &[Name]) -> Result<()> {
+        let value = match (&d.kind, d.identity.as_deref()) {
+            (Kind::Definition { value, .. }, _) | (_, Some(Identity::Body { value, .. })) => Some(*value),
+            _ => None,
+        };
+        if d.unsafe_ || d.partial {
+            let rejects_unsafe = !d.unsafe_;
+            self.check_uninterpreted_expr(d.ty, &d.params, &[], rejects_unsafe)
+                .map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
+            if let Some(value) = value {
+                // The members of the block installed after it, which a block installed whole would have in scope; an
+                // uninterpreted body is never unfolded, so no check reaches through it.
+                let scope: Vec<(Name, usize)> = if matches!(d.kind, Kind::Definition { .. }) {
+                    let later = block.iter().copied().filter(|n| *n != d.name && !self.env.decls().contains_key(n));
+                    std::iter::once(d.name).chain(later).map(|n| (n, d.params.len())).collect()
+                } else {
+                    Vec::new()
+                };
+                self.check_uninterpreted_expr(value, &d.params, &scope, rejects_unsafe)
+                    .map_err(|error| self.declaration_scope_error(error, d.name, value))?;
+            }
+            return Ok(());
+        }
+        self.check_dependencies(d.ty)?;
+        if let Some(value) = value {
+            self.check_dependencies(value)?;
+        }
+        Ok(())
+    }
+
     fn trusted_entry(&mut self, d: Decl) -> Result<()> {
         self.reject_copy_name(d.name)?;
         if self.env.taken(d.name) {
             return Err(
-                crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
+                crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names()[d.name as usize])),
             );
         }
-        crate::builtins::validate(&mut self.t, &self.env, &d)?;
+        crate::builtins::validate(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, &d)?;
         self.env.insert(d)?;
         Ok(())
     }
@@ -128,6 +168,7 @@ impl Input {
                     Kind::Opaque
                 };
                 let mut d = self.base_decl(v, kind)?;
+                let mut block = Vec::new();
                 if key == "def" {
                     let safety = match &*v.field("safety")?.as_str()? {
                         "safe" => Safety::Safe,
@@ -135,11 +176,11 @@ impl Input {
                         "partial" => Safety::Partial,
                         _ => return Err("unknown definition safety".into()),
                     };
-                    if self.in_module() && !matches!(safety, Safety::Safe) {
-                        let all = self.constant_names(v.field("all")?)?;
-                        if self.clique.is_some() || all.len() > 1 {
-                            return self.trusted_mutual_member(d, all, safety);
-                        }
+                    if !matches!(safety, Safety::Safe) {
+                        block = self.constant_names(v.field("all")?)?;
+                    }
+                    if self.in_module() && !matches!(safety, Safety::Safe) && (self.clique.is_some() || block.len() > 1) {
+                        return self.trusted_mutual_member(d, block, safety);
                     } else if self.clique.is_some() {
                         return self.clique_complete();
                     }
@@ -151,7 +192,7 @@ impl Input {
                         value: self.expr(v.field("value")?)?, theorem: key == "thm",
                     }));
                 }
-                return self.trusted_declaration(d);
+                return self.trusted_declaration(d, &block);
             }
         }
         Err("unknown record".into())
@@ -220,6 +261,9 @@ impl Input {
                     }));
                 }
                 let name = d.name;
+                // Its types, constructors and recursors in that order, each naming only earlier rows of the block.
+                self.check_uninterpreted_expr(d.ty, &d.params, &[], false)
+                    .map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
                 self.trusted_entry(d)?;
                 if module {
                     members.push(name);

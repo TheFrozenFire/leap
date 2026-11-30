@@ -324,7 +324,7 @@ impl Directory {
             if display == 0 || input.artifact_has_copy_component(display) {
                 return Err("invalid kernel artifact display name".into());
             }
-            index32(input.env.names.len())?;
+            index32(input.env.names().len())?;
             let generated = reader.flag()?;
             let name = if generated {
                 let parent = reader.u32()? as usize;
@@ -347,7 +347,7 @@ impl Directory {
                 input.declaration_name(display)
             };
             check_relocation(input, display, name)?;
-            if input.env.decls.contains_key(&name) || !reserved.insert(name) {
+            if input.env.decls().contains_key(&name) || !reserved.insert(name) {
                 return Err("duplicate kernel artifact declaration".into());
             }
             rows.declarations.push(name);
@@ -364,7 +364,7 @@ impl Directory {
 
 fn check_relocation(input: &Input, display: Name, name: Name) -> Result<()> {
     if name != display {
-        let display = input.env.names[display as usize].as_ref();
+        let display = input.env.names()[display as usize].as_ref();
         if crate::builtins::fixed_artifact_name(display) {
             return Err(format!(
                 "kernel artifact cannot relocate a reserved or builtin declaration '{display}'"

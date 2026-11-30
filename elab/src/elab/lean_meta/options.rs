@@ -470,10 +470,10 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
         rt.elab().m.replace_recursion_depth(outer_depth);
         result
     });
-    // Inside a Lean command, the Lean code the native elaborator runs changes the caller's environment.
-    let in_command = engine && rt.host.command && super::file_build();
+    // Lean code inside a term elaborator and a command shares the caller's environment with native work.
+    let share_extensions = engine && super::file_build();
     let view = super::enter_caller(rt, state);
-    let result = super::overlay::with(rt, env, |rt| if in_command { env::with_caller_extensions(rt, state, run) } else { run(rt) });
+    let result = super::overlay::with(rt, env, |rt| if share_extensions { env::with_caller_extensions(rt, state, run) } else { run(rt) });
     super::leave_caller(rt, view);
     if engine {
         env::adopt_frames_epoch(rt, state);

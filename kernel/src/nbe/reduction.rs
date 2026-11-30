@@ -145,6 +145,7 @@ impl ReductionCheckpoint {
             last_scope: _,
             native: _,
             signatures: _,
+            generation: _,
         } = &en.s;
         Self {
             #[cfg(any(debug_assertions, test))]
@@ -523,6 +524,7 @@ mod tests {
                 None,
                 None,
                 &environment,
+                &crate::synthetic::Context::LIVE,
                 Store::default(),
                 vec![],
                 false,
@@ -569,6 +571,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             vec![],
             false,
@@ -634,6 +637,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             vec![],
             false,
@@ -714,6 +718,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             vec![],
             false,

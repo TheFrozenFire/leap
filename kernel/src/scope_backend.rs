@@ -189,6 +189,32 @@ impl TermHints {
             previous: self.previous.fork(),
         }
     }
+
+    fn fork_leased(&mut self) -> (Self, HintsLease) {
+        let (heads, heads_lease) = self.heads.fork_leased();
+        let (previous, previous_lease) = self.previous.fork_leased();
+        (Self { packed: self.packed.clone(), heads, previous }, HintsLease { heads: heads_lease, previous: previous_lease })
+    }
+
+    fn retire(&mut self, lease: HintsLease) {
+        self.heads.retire(lease.heads);
+        self.previous.retire(lease.previous);
+    }
+}
+
+/// The leases of a fork of the two hint interners.
+#[must_use]
+struct HintsLease {
+    heads: crate::verified_interner::InternerLease,
+    previous: crate::verified_interner::InternerLease,
+}
+
+/// The leases of a fork of a storage's four bases, which the storage counts until they are retired.
+#[must_use]
+pub(crate) struct StorageLease {
+    nodes: crate::verified_arena::ArenaLease,
+    meta: crate::verified_arena::ArenaLease,
+    hints: HintsLease,
 }
 
 impl StoreView for Storage {}
@@ -473,6 +499,31 @@ impl Storage {
             && self.hints.heads.freeze()
             && self.hints.previous.freeze()
     }
+    /// A private fork of this owner's frozen storage, which it counts until `retire` takes the lease back.
+    pub(crate) fn fork_leased(&mut self) -> (Self, StorageLease) {
+        let (nodes, nodes_lease) = self.nodes.fork_leased();
+        let (meta, meta_lease) = self.meta.fork_leased();
+        let (hints, hints_lease) = self.hints.fork_leased();
+        let fork = Self {
+            nodes,
+            meta,
+            hints,
+            free_names: self.free_names.fork(),
+            subst_cache: Cache::default(),
+            abstract_cache: Cache::default(),
+            block_cache: Cache::default(),
+            values: Vec::new(),
+            base_len: self.nodes.len(),
+        };
+        (fork, StorageLease { nodes: nodes_lease, meta: meta_lease, hints: hints_lease })
+    }
+    /// Retire a fork whose family is gone.
+    pub(crate) fn retire(&mut self, lease: StorageLease) {
+        self.nodes.retire(lease.nodes);
+        self.meta.retire(lease.meta);
+        self.hints.retire(lease.hints);
+    }
+    /// A private fork of a private fork: a member of its family.
     pub fn fork(&self) -> Self {
         Self {
             nodes: self.nodes.fork(),
@@ -526,25 +577,47 @@ mod tests {
     fn rewind_hint_removal_rejects_an_exposed_base_entry() {
         let mut hints = TermHints::default();
         hints.insert(42, 1);
-        let frozen = hints.fork();
+        let (frozen, lease) = hints.fork_leased();
         hints.insert(42, 2);
 
         assert!(hints.pop(42, 2));
         assert!(!hints.pop(42, 1));
         assert_eq!(frozen.heads.get(&42), Some(&1));
+        drop(frozen);
+        hints.retire(lease);
     }
 
     #[test]
     fn rewind_hint_removal_clears_an_owned_base_and_tail_binding() {
         let mut hints = TermHints::default();
         hints.insert(42, 1);
-        let frozen = hints.fork();
+        let (frozen, lease) = hints.fork_leased();
         hints.insert(42, 2);
         drop(frozen);
+        hints.retire(lease);
 
         assert!(hints.pop(42, 2));
         assert!(hints.pop(42, 1));
         assert!(hints.heads.get(&42).is_none());
+    }
+
+    /// The routing a lease changes: an owner whose fork has already gone, but whose lease is not yet retired, sends an
+    /// eligible insert to the tail, where an unleased owner writes its base; the lookup is the same, and after the
+    /// retirement and a freeze the base is written again.
+    #[test]
+    fn a_gone_but_unretired_fork_routes_inserts_to_the_tail() {
+        let mut hints = TermHints::default();
+        hints.insert(1, 10);
+        let (fork, lease) = hints.fork_leased();
+        drop(fork);
+        hints.insert(2, 20);
+        assert_eq!(hints.heads.get_local(&2), Some(&20));
+        assert_eq!(hints.heads.get(&2), Some(&20));
+        hints.retire(lease);
+        assert!(hints.heads.freeze() && hints.previous.freeze());
+        hints.insert(3, 30);
+        assert_eq!(hints.heads.get_local(&3), None);
+        assert_eq!(hints.heads.get(&3), Some(&30));
     }
 
     #[test]

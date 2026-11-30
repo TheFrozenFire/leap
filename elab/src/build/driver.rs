@@ -234,7 +234,11 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let mut settings = match inputs {
         super::Inputs::Stock { project, .. } => super::options::resolve(project, lake_workspace, &targets),
-        super::Inputs::Plan { plan, .. } => super::plan::Plan::load(plan).settings(),
+        super::Inputs::Plan { plan, .. } => {
+            let rows = super::plan::Plan::load(plan);
+            crate::elab::lean_meta::precompiled::set_natives(rows.native_files(plan));
+            rows.settings()
+        }
     };
     #[derive(serde::Deserialize)]
     struct Precompile { precompile: bool }
@@ -811,9 +815,13 @@ impl InstructionParts {
         Self { raw: crate::instr::raw(), count: crate::instr::count(), threads: crate::instr::count_with_threads() }
     }
 
+    /// The parts' growth since `start`, at least 0: the counters are read one after another (and are 0 where perf's are
+    /// unavailable, as in the unit tests), so a part can read below its earlier value.
     fn since(&self, start: &Self) -> serde_json::Value {
-        json!({"importWork": (self.raw - self.count) - (start.raw - start.count),
-            "otherThreads": (self.threads - self.raw).saturating_sub(start.threads - start.raw)})
+        let import = |p: &Self| p.raw.saturating_sub(p.count);
+        let threads = |p: &Self| p.threads.saturating_sub(p.raw);
+        json!({"importWork": import(self).saturating_sub(import(start)),
+            "otherThreads": threads(self).saturating_sub(threads(start))})
     }
 }
 

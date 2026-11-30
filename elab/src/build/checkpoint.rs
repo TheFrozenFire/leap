@@ -315,11 +315,11 @@ impl<'a> Zygote<'a> {
         loop {
             let mut ready = Vec::new();
             for k in self.layout.deps..self.layout.names.len() {
-                if !self.lane.selected[k] || self.uncached[k] || self.lane.is_published(&self.stripe, k) || self.lane.is_claimed(&self.stripe, k) {
+                if !self.lane.selected[k] || self.uncached[k] || self.lane.is_published(k) || self.lane.is_claimed(k) {
                     continue;
                 }
                 let imports = self.lane.imports[k].clone();
-                if imports.iter().all(|&j| self.lane.is_published(&self.stripe, j)) { ready.push(k); }
+                if imports.iter().all(|&j| self.lane.is_published(j)) { ready.push(k); }
             }
             if ready.is_empty() { return changed; }
             changed = true;
@@ -344,7 +344,7 @@ impl<'a> Zygote<'a> {
                     fs::write(&file, &entry.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
                 }
                 // A plan's build, the one the user's cache serves, stands nothing in.
-                self.stripe.publish(k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
+                self.lane.publish(&self.stripe, k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
                     "cached": true, "onStandIns": false}));
             }
         }
@@ -357,14 +357,14 @@ impl<'a> Zygote<'a> {
         // A module to build needs its imports, and so does each import it needs: with the user's cache, a module is one
         // to build once the cache lacks it (`publish_cached`), and one not keyed yet waits.
         for d in (self.layout.deps..n).rev() {
-            let to_build = !self.lane.is_published(&self.stripe, d) && (self.cache.is_none() || self.uncached[d]);
+            let to_build = !self.lane.is_published(d) && (self.cache.is_none() || self.uncached[d]);
             if self.lane.selected[d] && (needed[d] || to_build) {
                 for &j in &self.lane.imports[d] { needed[j] = true; }
             }
         }
         let mut installed = false;
         for k in self.layout.deps..n {
-            if !needed[k] || self.settled[k] || !self.lane.is_published(&self.stripe, k) { continue; }
+            if !needed[k] || self.settled[k] || !self.lane.is_published(k) { continue; }
             // An import still to be built decides whether this module's checkpoint is this build's once it is.
             if self.lane.imports[k].iter().any(|&j| !self.settled[j]) { continue; }
             let row = self.stripe.load(k, false).expect("a published module's checkpoint");
@@ -445,8 +445,9 @@ impl<'a> Zygote<'a> {
         loop {
             let settled = &self.settled;
             let Some(k) = self.lane.best(&self.stripe, |j| settled[j]).0 else { return false };
-            if self.stripe.claim_for(k, lane) { return true; }
+            // Claimed either way: by `lane`, or by another lane first.
             self.lane.claimed[k] = true;
+            if self.stripe.claim_for(k, lane) { return true; }
         }
     }
 
@@ -462,13 +463,13 @@ impl<'a> Zygote<'a> {
 
     /// Whether every module of the build is published.
     pub(super) fn done(&mut self) -> bool {
-        (self.layout.deps..self.layout.names.len()).all(|k| !self.lane.selected[k] || self.lane.is_published(&self.stripe, k))
+        (self.layout.deps..self.layout.names.len()).all(|k| !self.lane.selected[k] || self.lane.is_published(k))
     }
 
     /// The checkpoint directory's watch, readable when a lane claims or publishes a module; [`Zygote::drain`] discards its events.
     pub(super) fn watch(&self) -> std::os::fd::RawFd { std::os::fd::AsRawFd::as_raw_fd(&self.lane.watch.0) }
 
-    pub(super) fn drain(&self) { self.lane.watch.drain() }
+    pub(super) fn drain(&mut self) { self.lane.drain(&self.stripe) }
 }
 
 /// Withdraw the checkpoints of the store that are not this build's, before any lane starts, so that the lanes build those
@@ -526,13 +527,22 @@ pub(super) fn admits_another(running: usize) -> bool {
 
 fn published(dir: &Path, k: usize) -> bool { dir.join(k.to_string()).join("status.json").is_file() }
 
-/// Publish module `k`'s status row in the checkpoints `dir`.
+/// Publish module `k`'s status row in the checkpoints `dir`: staged under a name of this publisher's own, then renamed
+/// into place. A module another publisher made first keeps that checkpoint, and this one's is dropped.
 fn publish(dir: &Path, k: usize, row: &Value) {
-    let staging = dir.join(format!(".{k}"));
+    static STAGED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging = dir.join(format!(".{k}.{}.{n}", std::process::id()));
     if staging.exists() { fs::remove_dir_all(&staging).expect("discard an incomplete checkpoint"); }
     fs::create_dir(&staging).expect("stage module checkpoint");
     fs::write(staging.join("status.json"), format!("{row}\n")).expect("write checkpoint status");
-    fs::rename(staging, dir.join(k.to_string())).expect("publish module checkpoint");
+    match fs::rename(&staging, dir.join(k.to_string())) {
+        Ok(()) => {}
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::AlreadyExists) => {
+            fs::remove_dir_all(&staging).expect("drop a checkpoint published already");
+        }
+        Err(e) => panic!("publish module checkpoint: {e}"),
+    }
 }
 
 /// Once every lane of a build ended: publish `row(name)` for each selected module (by build index) that no lane
@@ -605,6 +615,8 @@ pub(super) struct Lane {
     watch: Watch,
     /// The lanes known gone: those only ever become gone.
     gone: Vec<bool>,
+    /// Whether a lane went since the claims were last read again.
+    released: bool,
     /// Whether the lane is held back for memory, which it reported.
     held: bool,
     /// Since when it is held back with at most one other lane building.
@@ -626,10 +638,25 @@ impl Watch {
         Watch(fd)
     }
 
-    /// Discard the events so far: the scan that follows sees their effects.
-    fn drain(&self) {
+    /// Take the events so far, passing `seen` the name of each entry created or moved into the directory; false when
+    /// the kernel dropped some (its queue overflowed), so that only a scan of the directory sees them all.
+    fn drain(&self, mut seen: impl FnMut(&[u8])) -> bool {
         let mut buf = [0u8; 4096];
-        while unsafe { libc::read(std::os::fd::AsRawFd::as_raw_fd(&self.0), buf.as_mut_ptr().cast(), buf.len()) } > 0 {}
+        let mut complete = true;
+        loop {
+            let n = unsafe { libc::read(std::os::fd::AsRawFd::as_raw_fd(&self.0), buf.as_mut_ptr().cast(), buf.len()) };
+            if n <= 0 { return complete; }
+            let mut at = 0;
+            while at < n as usize {
+                // `struct inotify_event`: wd, mask, cookie, len, then `len` bytes of NUL-padded name.
+                let mask = u32::from_ne_bytes(buf[at + 4..at + 8].try_into().unwrap());
+                let len = u32::from_ne_bytes(buf[at + 12..at + 16].try_into().unwrap()) as usize;
+                let name = &buf[at + 16..at + 16 + len];
+                if mask & libc::IN_Q_OVERFLOW != 0 { complete = false; }
+                seen(&name[..name.iter().position(|&b| b == 0).unwrap_or(len)]);
+                at += 16 + len;
+            }
+        }
     }
 
     /// Block until an event arrives after the last drain, or `timeout` passes.
@@ -659,10 +686,11 @@ impl Lane {
         }
         let mut lane = Lane { selected: selected.to_vec(), priority, owned: vec![false; n], local: held.to_vec(),
             queue: Default::default(), deps: layout.deps, imports, published: vec![false; n], claimed: vec![false; n],
-            watch: Watch::new(&stripe.dir), gone: vec![false; stripe.count], held: false, starved: None };
+            watch: Watch::new(&stripe.dir), gone: vec![false; stripe.count], released: false, held: false, starved: None };
+        lane.scan(stripe);
         // A restarted lane takes back the modules it claimed and has not published.
         for k in layout.deps..n {
-            if selected[k] && !stripe.published(k) && stripe.claimed_by(k) == Some(stripe.index) { lane.enqueue(k); }
+            if selected[k] && !lane.published[k] && lane.claimed[k] && stripe.claimed_by(k) == Some(stripe.index) { lane.enqueue(k); }
         }
         lane
     }
@@ -691,7 +719,7 @@ impl Lane {
         loop {
             if let Some(k) = self.queue.pop_front() { return Some(k); }
             if super::recovery::in_lane() { return None; }
-            self.watch.drain();
+            self.drain(stripe);
             match self.best(stripe, |_| true) {
                 (Some(k), _) => match self.admission(stripe) {
                     Admission::Start => if stripe.claim(k) { self.enqueue(k) } else { self.claimed[k] = true },
@@ -713,19 +741,20 @@ impl Lane {
     /// The ready module of highest priority: selected, neither held, published nor claimed, with its imports published and
     /// `settled`; and whether any selected module this lane does not hold is unpublished.
     fn best(&mut self, stripe: &Stripe, settled: impl Fn(usize) -> bool) -> (Option<usize>, bool) {
-        // A lane gone releases its claims: what this lane knew claimed may be free again.
-        if (0..stripe.count).any(|i| !self.gone[i] && stripe.gone(i)) {
-            for i in 0..stripe.count { self.gone[i] = stripe.gone(i); }
+        // A lane gone releases its claims, then marks itself gone: what this lane knew claimed may be free again.
+        if self.released {
+            self.released = false;
             self.claimed.fill(false);
+            self.scan(stripe);
         }
         let mut best: Option<usize> = None;
         let mut unfinished = false;
         for k in self.deps..self.selected.len() {
-            if !self.selected[k] || self.local[k] || self.is_published(stripe, k) { continue; }
+            if !self.selected[k] || self.local[k] || self.is_published(k) { continue; }
             unfinished = true;
-            if self.is_claimed(stripe, k) || !(0..self.imports[k].len()).all(|i| {
+            if self.is_claimed(k) || !(0..self.imports[k].len()).all(|i| {
                 let j = self.imports[k][i];
-                self.is_published(stripe, j) && settled(j)
+                self.is_published(j) && settled(j)
             }) { continue; }
             if best.is_none_or(|b| self.priority[k] > self.priority[b]) { best = Some(k); }
         }
@@ -737,7 +766,7 @@ impl Lane {
     fn admission(&mut self, stripe: &Stripe) -> Admission {
         let available = available_memory();
         let mut building: std::collections::BTreeSet<usize> = (self.deps..self.selected.len())
-            .filter(|&j| self.selected[j] && !self.is_published(stripe, j))
+            .filter(|&j| self.selected[j] && !self.is_published(j) && self.is_claimed(j))
             .filter_map(|j| stripe.claimed_by(j)).collect();
         building.retain(|&i| i != stripe.index && !self.gone[i]);
         if admits(stripe.index, available, &self.gone, &building) {
@@ -764,20 +793,95 @@ impl Lane {
         self.claimed[k] = false;
     }
 
-    fn is_published(&mut self, stripe: &Stripe, k: usize) -> bool {
-        self.published[k] = self.published[k] || stripe.published(k);
-        self.published[k]
+    /// Learn the checkpoints, claims and gone lanes made since the last drain, from the watch's events: a scan of every
+    /// module's checkpoint would stat each unpublished module, as many times as modules are published.
+    fn drain(&mut self, stripe: &Stripe) {
+        let mut names = Vec::new();
+        if !self.watch.drain(|name| names.push(name.to_vec())) { return self.scan(stripe); }
+        for name in names { self.note(&name); }
     }
 
-    fn is_claimed(&mut self, stripe: &Stripe, k: usize) -> bool {
-        self.claimed[k] = self.claimed[k] || stripe.claimed_by(k).is_some();
-        self.claimed[k]
+    /// Learn every checkpoint, claim and gone lane in the checkpoint directory.
+    fn scan(&mut self, stripe: &Stripe) {
+        use std::os::unix::ffi::OsStrExt;
+        for e in fs::read_dir(&stripe.dir).expect("the checkpoint directory").flatten() {
+            self.note(e.file_name().as_bytes());
+        }
     }
+
+    /// Learn from the checkpoint directory's entry `name`: a module's checkpoint (`K`), its claim (`claim-K`) or a lane
+    /// gone (`gone-I`). Each only ever appears; a withdrawn checkpoint is the zygote's own (`withdraw`).
+    fn note(&mut self, name: &[u8]) {
+        let number = |s: &[u8]| std::str::from_utf8(s).ok()?.parse::<usize>().ok();
+        if let Some(k) = number(name) && k < self.published.len() {
+            self.published[k] = true;
+        } else if let Some(k) = name.strip_prefix(b"claim-").and_then(number) && k < self.claimed.len() {
+            self.claimed[k] = true;
+        } else if let Some(i) = name.strip_prefix(b"gone-").and_then(number) && i < self.gone.len() && !self.gone[i] {
+            self.gone[i] = true;
+            self.released = true;
+        }
+    }
+
+    /// Publish module `k`'s checkpoint `row`: published for this lane from now on, before its watch reports it.
+    fn publish(&mut self, stripe: &Stripe, k: usize, row: &Value) {
+        stripe.publish(k, row);
+        self.published[k] = true;
+    }
+
+    fn is_published(&self, k: usize) -> bool { self.published[k] }
+
+    fn is_claimed(&self, k: usize) -> bool { self.claimed[k] }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two publishers of one module at once: both return, and one checkpoint stays, with no staging left.
+    #[test]
+    fn concurrent_publishers_of_a_module_leave_one_checkpoint() {
+        let dir = std::env::temp_dir().join(format!("leap-publish-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for k in 0..64 {
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let threads: Vec<_> = (0..2).map(|i| {
+                let (dir, barrier) = (dir.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    publish(&dir, k, &serde_json::json!({"module": format!("M{k}"), "publisher": i}));
+                })
+            }).collect();
+            for t in threads { t.join().unwrap(); }
+            assert!(published(&dir, k));
+        }
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
+        assert!(left.is_empty(), "staging left: {left:?}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A lane's own checkpoint is published for it at once, before its watch's events are drained: a wave of cached
+    /// modules published by the zygote is not found ready again.
+    #[test]
+    fn a_lane_sees_its_own_checkpoints_before_draining() {
+        let dir = std::env::temp_dir().join(format!("leap-lane-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let stripe = Stripe::lane(dir.clone(), 0, 1);
+        let n = 3;
+        let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(); n], stock: vec![usize::MAX; n],
+            files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0, unbuildable: Default::default(), sourceless: vec![false; n] };
+        let mut lane = Lane::new(&stripe, &layout, &[true; 3], &[false; 3]);
+        lane.publish(&stripe, 1, &serde_json::json!({"module": "M1"}));
+        assert!(lane.is_published(1));
+        assert!(!lane.is_published(2));
+        // Another publisher of the same module meanwhile: dropped, the lane's checkpoint stays.
+        publish(&dir, 1, &serde_json::json!({"module": "M1", "again": true}));
+        lane.drain(&stripe);
+        assert!(lane.is_published(1));
+        assert_eq!(stripe.load(1, false).unwrap()["module"], "M1");
+        assert!(stripe.load(1, false).unwrap().get("again").is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Short of memory, the first lane not gone builds alone: when lane 0 ended for good, lane 1 takes over.
     #[test]

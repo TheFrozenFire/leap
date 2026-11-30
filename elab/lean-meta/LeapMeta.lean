@@ -2398,12 +2398,32 @@ first. -/
 structure ModuleEntries (α : Type) where
   size : Nat
   top : Nat → List α
+  /-- Whether this holds the `size` entries read from `raw` (another `ModuleEntries`' `raw`) as they are, the same
+  objects, and after them only entries of its own: that list is a tail of this one's, or that array this one's prefix,
+  element by element. -/
+  holds : (raw : NonScalar) → (size : Nat) → Bool
+  /-- The list (newest first) or array (oldest first) the entries are read from. -/
+  raw : NonScalar
+
+instance {α} : Inhabited (ModuleEntries α) :=
+  ⟨{ size := 0, top := fun _ => [], holds := fun _ size => size == 0, raw := default }⟩
 
 /-- The entries `l`, newest first. -/
-def ModuleEntries.ofList {α} (l : List α) : ModuleEntries α := ⟨l.length, fun k => (l.take k).reverse⟩
+unsafe def ModuleEntries.ofListUnsafe {α} (l : List α) : ModuleEntries α :=
+  let n := l.length
+  { size := n, top := fun k => (l.take k).reverse, raw := unsafeCast l
+    holds := fun raw size => size ≤ n && ptrEq (l.drop (n - size)) (unsafeCast raw : List α) }
+
+@[implemented_by ModuleEntries.ofListUnsafe]
+opaque ModuleEntries.ofList {α} (l : List α) : ModuleEntries α
 
 /-- The entries `es`, oldest first. -/
-def ModuleEntries.ofArray {α} (es : Array α) : ModuleEntries α := ⟨es.size, fun k => (es.extract (es.size - k) es.size).toList⟩
+unsafe def ModuleEntries.ofArrayUnsafe {α} (es : Array α) : ModuleEntries α :=
+  { size := es.size, top := fun k => (es.extract (es.size - k) es.size).toList, raw := unsafeCast es
+    holds := fun raw _ => @Array.isPrefixOf α ⟨ptrEq⟩ (unsafeCast raw) es }
+
+@[implemented_by ModuleEntries.ofArrayUnsafe]
+opaque ModuleEntries.ofArray {α} (es : Array α) : ModuleEntries α
 
 /-- Scoped extension `ext`'s entries of the current module in `env`. -/
 def scopedEntries {α β σ} [Inhabited σ] (ext : ScopedEnvExtension α β σ) (env : Environment) :
@@ -2863,8 +2883,8 @@ def decodedExtensions : IO (Array Name) := do
       namespacesExtName, Elab.Term.elabAsElim.ext.name, matchPatternAttr.ext.name, customEliminatorExt.ext.name,
       unificationHintExtension.ext.name, Elab.Term.elabWithoutExpectedTypeAttr.ext.name, `eqnsAttribute,
       Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name, defaultInstanceExtension.name,
-      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, WF.eqnInfoExt.name, declRangeExt.name,
-      extraModUses.name, indirectModUseExt.name, Meta.coeDeclAttr.ext.name]
+      aliasExtension.name, Meta.recExt.name, Structural.eqnInfoExt.name, WF.eqnInfoExt.name,
+      PartialFixpoint.eqnInfoExt.name, declRangeExt.name, extraModUses.name, indirectModUseExt.name, Meta.coeDeclAttr.ext.name]
 
 /-! Records into entries: the extension entries a record of the build's own modules holds, for the meta layer's states
 of those extensions (`env::catch_up`) and for what the module exports. Lean code's entries come with their records
@@ -3075,6 +3095,25 @@ unsafe def wfEqnEntries (n : Name) (levelParams : Array Name) (type value : Expr
   }
   return #[recordEntry WF.eqnInfoExt.name (n, info)]
 
+/-- The `partial_fixpoint`, `inductive_fixpoint` or `coinductive_fixpoint` definition (`registerEqnsInfo`'s cleaned
+predefinition), its clique, packed non-recursive definition, fixed parameters and the clique's fixpoint kinds (0
+partial, 1 coinductive, 2 inductive), used by its equations and (co)induction principles. -/
+unsafe def partialFixpointEntries (n : Name) (levelParams : Array Name) (type value : Expr) (declNames : Array Name)
+    (declNameNonRec : Name) (kinds : Array Nat) (numFixed : Nat) (perms : Array FixedParamPerm)
+    (revDeps : Array (Array (Array Nat))) : IO (Array RecordEntry) := do
+  let kind : Nat → PartialFixpointType
+    | 0 => .partialFixpoint
+    | 1 => .coinductiveFixpoint
+    | _ => .inductiveFixpoint
+  let info : PartialFixpoint.EqnInfo := {
+    declName := n
+    levelParams := levelParams.toList
+    type, value, declNames, declNameNonRec
+    fixedParamPerms := { numFixed, perms, revDeps }
+    fixpointType := kinds.map kind
+  }
+  return #[recordEntry PartialFixpoint.eqnInfoExt.name (n, info)]
+
 /-- Custom eliminator `n` for `typeNames`, of `induction` or of `cases`, global when `scope` is anonymous. -/
 unsafe def customEliminatorEntries (n : Name) (induction : Bool) (typeNames : Array Name) (scope : Name) :
     IO (Array RecordEntry) :=
@@ -3281,7 +3320,8 @@ def recordExtensions : IO (Array Name) := do
       sparseCasesOnInfoExtName,
       coeExt.ext.name, Rfl.reflExt.ext.name, Monotonicity.monotoneExt.ext.name, congrExtension.ext.name,
       defaultInstanceExtension.name, aliasExtension.name, Meta.recExt.name, auxRecExt.name, Meta.matcherLikeExt.name,
-      Structural.eqnInfoExt.name, WF.eqnInfoExt.name, declRangeExt.name, indirectModUseExt.name, extraModUses.name] ++
+      Structural.eqnInfoExt.name, WF.eqnInfoExt.name, PartialFixpoint.eqnInfoExt.name, declRangeExt.name,
+      indirectModUseExt.name, extraModUses.name] ++
       (← grindExtensions).map (·.2.ext.name)
 
 /-- The declarations the tag extension named `ext` tags in `env` (`TagDeclarationExtension`'s state). -/
@@ -3336,6 +3376,8 @@ unsafe def addedRecords {α} (recent held : Array RecordEntry) (ext : Name) (e�
     (records : List α → IO (Array (String × Array RecordEntry))) : IO (Array (String × Array RecordEntry)) := do
   let ofExt (rs : Array RecordEntry) : List α :=
     rs.toList.filterMap fun r => if r.ext == ext then some (ofEntry r.entry) else none
+  -- Lean code went on from `env₀` without taking any of its entries back: its entries are those after `env₀`'s.
+  if e.holds e₀.raw e₀.size then return ← records (e.top (e.size - e₀.size))
   let (recent, held) := (ofExt recent, ofExt held)
   let n := recent.length
   let mut out ← records (e.top (e.size + n - e₀.size))
@@ -3420,6 +3462,11 @@ unsafe def newRecords (env₀ env : Environment) (changed : Array Name) (recent 
     for (n, info) in (WF.eqnInfoExt.getState env).toList do
       unless old.contains n do
         out := out.push (record [("wfRec", nameToJson n)], #[recordEntry WF.eqnInfoExt.name (n, info)])
+  if changed.contains PartialFixpoint.eqnInfoExt.name then
+    let old := PartialFixpoint.eqnInfoExt.getState env₀
+    for (n, info) in (PartialFixpoint.eqnInfoExt.getState env).toList do
+      unless old.contains n do
+        out := out.push (record [("partialFixpoint", nameToJson n)], #[recordEntry PartialFixpoint.eqnInfoExt.name (n, info)])
   if changed.contains declRangeExt.name then
     let rangeJson (r : DeclarationRange) : Json :=
       toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]
@@ -4259,6 +4306,37 @@ unsafe def runMainModuleInits (env : Environment) (opts : Options) : IO Unit := 
 /-- The functions the IR declaration `d` of `env` calls (`IR.collectUsedDecls`). -/
 def irUses (env : Environment) (d : IR.Decl) : Array Name :=
   IR.collectUsedDecls env [d]
+
+/-- The IR function body `b` with the functions it calls and partially applies renamed by `r`. -/
+partial def renameIRBody (r : Name → Name) : IR.FnBody → IR.FnBody
+  | .vdecl x ty (.fap c ys) b => .vdecl x ty (.fap (r c) ys) (renameIRBody r b)
+  | .vdecl x ty (.pap c ys) b => .vdecl x ty (.pap (r c) ys) (renameIRBody r b)
+  | .vdecl x ty e b => .vdecl x ty e (renameIRBody r b)
+  | .jdecl j xs v b => .jdecl j xs (renameIRBody r v) (renameIRBody r b)
+  | .set x i y b => .set x i y (renameIRBody r b)
+  | .setTag x c b => .setTag x c (renameIRBody r b)
+  | .uset x i y b => .uset x i y (renameIRBody r b)
+  | .sset x i o y ty b => .sset x i o y ty (renameIRBody r b)
+  | .inc x m c p b => .inc x m c p (renameIRBody r b)
+  | .dec x m c p b => .dec x m c p (renameIRBody r b)
+  | .del x b => .del x (renameIRBody r b)
+  | .case t x ty cs => .case t x ty (cs.map fun
+      | .ctor i b => .ctor i (renameIRBody r b)
+      | .default b => .default (renameIRBody r b))
+  | b => b
+
+/-- The IR declarations `decls`, which an evaluation reaches in an environment of its own (one Lake loaded a lakefile
+into, `#eval`'s), under names of evaluation scope `k`: each name and the calls and partial applications among them
+prefixed with `_leap_eval.k`, so that the runtime, whose functions are named, holds them apart from another
+environment's declarations of the same names. With `n` (one of them, or not) under its name there. -/
+def scopeIRDecls (k : Nat) (decls : Array IR.Decl) (n : Name) : Array IR.Decl × Name :=
+  let own : NameSet := decls.foldl (fun s d => s.insert d.name) {}
+  let scope := Name.mkNum `_leap_eval k
+  let r (f : Name) : Name := if own.contains f then scope ++ f else f
+  let decl : IR.Decl → IR.Decl
+    | .fdecl f xs ty b info => .fdecl (r f) xs ty (renameIRBody r b) info
+    | .extern f xs ty ext => .extern (r f) xs ty ext
+  (decls.map decl, r n)
 
 /-- The shell returns a successful `main`'s result as an exit code when its `IO` result type is `UInt32`. -/
 def mainReturnsUInt32 (env : Environment) : Bool :=

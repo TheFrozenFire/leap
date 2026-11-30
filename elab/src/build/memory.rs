@@ -457,20 +457,56 @@ mod tests {
         }
     }
 
+    const WRITTEN: usize = 64 << 20;
+
+    // A forked child that writes WRITTEN bytes of fresh anonymous memory on the parent's first byte, says so, and exits
+    // on its second: the memory it holds changes only when the test asks. Only async-signal-safe calls here.
+    extern "C" fn write_on_request(fds: *mut c_void) -> libc::c_int {
+        let [request, written] = unsafe { *(fds as *const [libc::c_int; 2]) };
+        let mut byte = 0u8;
+        unsafe {
+            libc::read(request, (&mut byte as *mut u8).cast(), 1);
+            let block = libc::mmap(std::ptr::null_mut(), WRITTEN, libc::PROT_READ | libc::PROT_WRITE,
+                libc::MAP_PRIVATE | libc::MAP_ANONYMOUS, -1, 0);
+            if block == libc::MAP_FAILED { return 1; }
+            for page in (0..WRITTEN).step_by(4096) { *block.cast::<u8>().add(page) = 1; }
+            libc::write(written, b"x".as_ptr().cast(), 1);
+            libc::read(request, (&mut byte as *mut u8).cast(), 1);
+        }
+        0
+    }
+
     #[test]
     fn private_dirty_memory_grows_by_what_the_process_writes() {
-        const SIZE: usize = 64 << 20;
-        let me = std::process::id();
+        let (mut request, mut written) = ([0; 2], [0; 2]);
+        assert_eq!(unsafe { libc::pipe(request.as_mut_ptr()) }, 0);
+        assert_eq!(unsafe { libc::pipe(written.as_mut_ptr()) }, 0);
+        let mut fds = [request[0], written[1]];
+        let mut stack = vec![0u128; 4096];
+        let top = unsafe { stack.as_mut_ptr().add(stack.len()) };
+        let pid = unsafe { libc::clone(write_on_request, top.cast(), libc::SIGCHLD, fds.as_mut_ptr().cast()) };
+        assert!(pid > 0);
+        unsafe { libc::close(written[1]); }
         let mut file_pss = FilePss::default();
-        let before = read(me, None, &mut file_pss, true).unwrap().private.unwrap();
-        let mut block = vec![0u8; SIZE];
-        for page in block.chunks_mut(4096) { page[0] = 1; }
+        let mut private = |walk| read(pid as u32, None, &mut file_pss, walk).unwrap().private.unwrap();
+        let before = private(true);
+        let mut byte = 0u8;
+        let said = unsafe {
+            libc::write(request[1], b"x".as_ptr().cast(), 1);
+            libc::read(written[0], (&mut byte as *mut u8).cast(), 1)
+        };
+        assert_eq!(said, 1, "the child wrote its memory");
         // Between walks, the anonymous memory resident since the last one counts as private dirty memory.
-        let between = read(me, None, &mut file_pss, false).unwrap().private.unwrap();
-        let after = read(me, None, &mut file_pss, true).unwrap().private.unwrap();
-        std::hint::black_box(&block);
-        assert!(between >= before + SIZE as u64 * 9 / 10, "{before} {between}");
-        assert!(after >= before + SIZE as u64 * 9 / 10, "{before} {after}");
+        let between = private(false);
+        let after = private(true);
+        unsafe {
+            libc::write(request[1], b"x".as_ptr().cast(), 1);
+            libc::waitpid(pid, std::ptr::null_mut(), 0);
+            for fd in [request[0], request[1], written[0]] { libc::close(fd); }
+        }
+        let grown = WRITTEN as u64 * 9 / 10;
+        assert!(between >= before + grown, "{before} {between}");
+        assert!(after >= before + grown, "{before} {after}");
     }
 }
 

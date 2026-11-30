@@ -215,7 +215,7 @@ impl ModuleViews {
                 (self.owner.get(&display) == Some(&owner)).then_some(display)
             };
             let n = n.ok_or("partial axiom has no installed declaration")?;
-            let d = env.decls.get(&n).ok_or("partial axiom has no installed declaration")?;
+            let d = env.decls().get(&n).ok_or("partial axiom has no installed declaration")?;
             if !d.partial {
                 return Err("partial axiom does not name a partial definition".into());
             }
@@ -286,7 +286,7 @@ impl ModuleViews {
                 Some(_) => {
                     return Err(crate::error::Error::structured(
                         crate::error::KernelException::AlreadyDeclared { name: display },
-                        format!("import failed, environment already contains '{}' from another module", env.names[display as usize]),
+                        format!("import failed, environment already contains '{}' from another module", env.names()[display as usize]),
                     ));
                 }
             };
@@ -404,7 +404,7 @@ impl ModuleViews {
             Some(copies) => copies.clone(),
             None => {
                 self.repeated.push(display);
-                if env.decls.contains_key(&display) { vec![display] } else { Vec::new() }
+                if env.decls().contains_key(&display) { vec![display] } else { Vec::new() }
             }
         };
         copies.push(n);
@@ -521,7 +521,7 @@ impl Input {
                 });
             }
         }
-        if self.env.decls.contains_key(&name) {
+        if self.env.decls().contains_key(&name) {
             return Some(DeclarationIdentity { module: ModuleIdentity::Local(0), row: name });
         }
         None
@@ -560,12 +560,13 @@ impl Input {
         };
         match self.views.owner.get(&n) {
             Some(&owner) if owner == o => Ok(()),
-            None if self.env.decls.contains_key(&n) => {
+            None if self.env.decls().contains_key(&n) => {
                 self.views.owner.insert(n, o);
                 self.clear_dependencies();
+                self.context_reset = true;
                 Ok(())
             }
-            _ => Err(format!("'{}' is not an unowned base declaration", self.env.names[n as usize]).into()),
+            _ => Err(format!("'{}' is not an unowned base declaration", self.env.names()[n as usize]).into()),
         }
     }
     /// Enter module `module` (the caller's index, entered once), whose direct imports `imports` are base modules or
@@ -583,6 +584,10 @@ impl Input {
         }
         if self.views.current.is_some() {
             return Err("a module is entered already".into());
+        }
+        // A mask replaces declarations, which the queued and running checks read as they were.
+        if !partial_axioms.is_empty() && (!self.jobs.is_empty() || !self.pending.is_empty()) {
+            return Err("masking partial axioms requires the earlier checks to be finished".into());
         }
         if self.native_module_name(module).is_some_and(|expected| expected != name) {
             return Err("module name differs from its registered artifact identity".into());
@@ -641,7 +646,7 @@ impl Input {
         let mut k: u32 = 1;
         let copy = loop {
             let copy = self.env.num_name(marker, k.into());
-            if !self.env.decls.contains_key(&copy) && !self.views.minted.contains_key(&copy) {
+            if !self.env.decls().contains_key(&copy) && !self.views.minted.contains_key(&copy) {
                 break copy;
             }
             k += 1;
@@ -651,10 +656,35 @@ impl Input {
         self.views.generation += 1;
         copy
     }
+    /// The installed declaration spelling `text` names in the current view (`synthetic`): the declaration spelled
+    /// exactly so, when the view sees it and routes the spelling to it. A copy is never a builtin, so a view routing
+    /// the spelling to a copy has none.
+    pub(crate) fn spelling(&self, text: &str) -> Option<Name> {
+        let &n = self.env.name_map().get(text)?;
+        (self.visible_constant(n) == n && self.env.decls().contains_key(&n) && self.views.visible(n)).then_some(n)
+    }
+    /// The spelling context of what is declared now. A context of a new generation replaces the previous one when a
+    /// spelling resolves differently, or after a mask, an ownership change or a rollback.
+    pub(crate) fn context(&mut self) -> Arc<crate::synthetic::Context> {
+        let source = (self.env.synthetic_installs, self.views.current, self.views.generation);
+        if source != self.context_source || self.context_reset {
+            let mut names: crate::synthetic::Resolutions = [None; crate::synthetic::SPELLINGS.len()];
+            for (i, text) in crate::synthetic::SPELLINGS.iter().enumerate() {
+                names[i] = self.spelling(text);
+            }
+            if self.context_reset || !self.context.resolves_as(&names) {
+                self.generations += 1;
+                self.context = Arc::new(crate::synthetic::Context::new(self.generations, names));
+            }
+            self.context_source = source;
+            self.context_reset = false;
+        }
+        Arc::clone(&self.context)
+    }
     /// Whether the current view sees a declaration of display name `n`.
     pub fn declared(&self, n: Name) -> bool {
         let c = self.visible_constant(n);
-        self.env.decls.contains_key(&c) && self.views.visible(c)
+        self.env.decls().contains_key(&c) && self.views.visible(c)
     }
     /// The display name of `n`: a copy's original name, also inside the names generated from a copy (`T'.rec`).
     pub fn display_name(&mut self, n: Name) -> Name {
@@ -707,11 +737,11 @@ impl Input {
     /// view, or an installed copy that the view resolves a display name to, which the declaration then redeclares.
     /// An unknown handle is left to the declaration's own validation.
     pub(crate) fn screen_copy_name(&self, n: Name) -> Result<()> {
-        if self.env.name_keys.try_get(n as usize).is_none() {
+        if self.env.name_keys().try_get(n as usize).is_none() {
             return Ok(());
         }
         if has_copy_component(&self.env, n) && !self.views.minted.contains_key(&n) && !self.views.copy_of.contains_key(&n) {
-            return Err(format!("invalid declaration '{}', it uses the reserved component '{COPY}'", self.env.names[n as usize]).into());
+            return Err(format!("invalid declaration '{}', it uses the reserved component '{COPY}'", self.env.names()[n as usize]).into());
         }
         Ok(())
     }
@@ -738,7 +768,7 @@ impl Input {
         module != dependency && self.views.includes(module, dependency)
     }
     pub(super) fn has_unowned_declarations(&self) -> bool {
-        self.env.decls.len() != self.views.owner.len()
+        self.env.decls().len() != self.views.owner.len()
     }
     pub(super) fn current_module_is(&self, module: u32) -> bool {
         self.views.current.is_some_and(|ordinal| self.views.modules.get(&module) == Some(&ordinal))
