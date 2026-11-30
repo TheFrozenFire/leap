@@ -83,7 +83,7 @@ impl DependencyWalk<'_> {
         }
     }
 
-    fn declaration(&mut self, env: &Environment, d: &Decl) {
+    fn declaration(&mut self, input: &Input, d: &Decl) {
         self.terms_todo.push(d.ty);
         match &d.kind {
             Kind::Definition { value, .. } => self.terms_todo.push(*value),
@@ -101,12 +101,14 @@ impl DependencyWalk<'_> {
                     i += 1;
                 }
             }
+            // A quotient primitive rests on `Eq` and, an eliminator, reduces through `Quot.mk`: those `quotient::declare`
+            // checked it against, which an import root's view routes.
             Kind::Quot(kind) => {
-                if let Some(name) = crate::synthetic::resolve(env, &crate::synthetic::Context::LIVE, "Eq") {
+                if let Some(name) = crate::quotient::prerequisite_of(input, "Eq") {
                     self.names.push(name);
                 }
                 if matches!(kind.as_str(), "lift" | "ind") {
-                    if let Some(name) = crate::synthetic::resolve(env, &crate::synthetic::Context::LIVE, "Quot.mk") {
+                    if let Some(name) = crate::quotient::prerequisite_of(input, "Quot.mk") {
                         self.names.push(name);
                     }
                 }
@@ -170,7 +172,7 @@ pub(super) fn check(input: &Input, inds: &[Ind], ctors: &[Ctor], recursors: &[De
         missing = resolve(&mut needed, missing, name);
         if seen_names.insert(name) {
             if let Some(d) = input.env.decls().get(&name) {
-                walk.declaration(&input.env, d);
+                walk.declaration(input, d);
                 walk.expressions();
             }
         }
@@ -189,3 +191,4 @@ pub(super) fn check(input: &Input, inds: &[Ind], ctors: &[Ctor], recursors: &[De
     }
     Err("generated recursor dependencies are unresolved".into())
 }
+
