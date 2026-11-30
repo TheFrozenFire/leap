@@ -193,7 +193,7 @@ impl Signature {
 
 impl Input {
     fn valid_name(&self, name: Name) -> Result<()> {
-        if self.env.names.try_get(name as usize).is_none() {
+        if self.env.names().try_get(name as usize).is_none() {
             return Err("unknown name handle".into());
         }
         Ok(())
@@ -224,7 +224,7 @@ impl Input {
         self.transaction_ready()?;
         let (names, types) = declaration.names();
         // An identical redeclaration installs nothing, so its declarations keep their modules.
-        let fresh = !names.iter().any(|n| self.env.decls.contains_key(n));
+        let fresh = !names.iter().any(|n| self.env.decls().contains_key(n));
         let result = self.screen_copy_names(&names).and_then(|()| {
             if !fresh {
                 let mut i = 0;

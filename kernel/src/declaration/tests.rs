@@ -29,7 +29,7 @@ fn expr(input: &Input, index: u32) -> Expr {
 }
 fn signature(input: &Input, ty: u32) -> Signature {
     Signature {
-        name: input.env.name_map["D"],
+        name: input.env.name_map()["D"],
         params: vec![],
         ty: expr(input, ty),
     }
@@ -111,7 +111,7 @@ fn plain_declarations_match_ndjson_verdicts_and_errors() {
         r#"{"axiom":{"name":1,"levelParams":[2,2],"type":0,"isUnsafe":false}}"#,
         |i| {
             let mut signature = signature(i, 0);
-            let u = i.env.name_map["u"];
+            let u = i.env.name_map()["u"];
             signature.params = vec![u, u];
             Declaration::Axiom {
                 signature,
@@ -183,7 +183,7 @@ fn unsafe_and_partial_plain_entries_skip_typing_but_reject_safe_uses() {
             }
             i.flush().unwrap();
             assert_eq!(i.count, 1);
-            let d = i.env.get(i.env.name_map["D"]).unwrap();
+            let d = i.env.get(i.env.name_map()["D"]).unwrap();
             assert_eq!((d.unsafe_, d.partial), (variant != 3, variant == 3));
             i.declare(declaration).unwrap();
             assert_eq!(i.count, 1, "identical uninterpreted entries are no-ops");
@@ -265,7 +265,7 @@ fn uninterpreted_entries_validate_syntax_universes_and_dependency_scope_on_both_
                 };
                 assert!(result.unwrap_err().to_string().contains(error));
                 assert_eq!(i.count, 0);
-                assert_eq!(i.env.decls.len(), 0);
+                assert_eq!(i.env.decls().len(), 0);
             }
         }
     }
@@ -273,7 +273,7 @@ fn uninterpreted_entries_validate_syntax_universes_and_dependency_scope_on_both_
     i.read(PREFIX.as_bytes(), None).unwrap();
     let free = i.t.node(Node::Free(0));
     let d = Declaration::Axiom {
-        signature: sig(i.env.name_map["D"], &[], free),
+        signature: sig(i.env.name_map()["D"], &[], free),
         unsafe_: true,
     };
     assert!(
@@ -329,7 +329,7 @@ fn uninterpreted_signatures_require_scoped_universe_arguments_and_unique_paramet
                         | Declaration::Definition { signature, .. } => signature,
                         _ => unreachable!(),
                     };
-                    signature.params = vec![i.env.name_map["u"]; 2];
+                    signature.params = vec![i.env.name_map()["u"]; 2];
                     record = record.replace("\"levelParams\":[]", "\"levelParams\":[2,2]");
                 }
                 let result = if ndjson {
@@ -345,7 +345,7 @@ fn uninterpreted_signatures_require_scoped_universe_arguments_and_unique_paramet
                 };
                 assert!(result.unwrap_err().to_string().contains(error));
                 assert_eq!(i.count, 1);
-                assert_eq!(i.env.decls.len(), 1);
+                assert_eq!(i.env.decls().len(), 1);
             }
         }
     }
@@ -502,9 +502,9 @@ fn stock_eq_and_all_quotient_primitives_check_through_typed_ingress() {
         "Quot.ind",
         "quotMkType",
     ] {
-        assert!(typed.env.get(typed.env.name_map[name]).is_ok(), "{name}");
+        assert!(typed.env.get(typed.env.name_map()[name]).is_ok(), "{name}");
     }
-    let quot = typed.env.name_map["Quot"];
+    let quot = typed.env.name_map()["Quot"];
     let bad = Declaration::Quotient {
         signature: Signature {
             name: quot,
@@ -570,7 +570,7 @@ fn quotient_type_rejects_an_unused_free_local() {
     let local = input.t.node(Node::Free(0));
     signature.ty = input.t.node(Node::Let(sort, local, signature.ty));
     // The closedness check at declaration entry rejects it before the quotient check.
-    let message = format!("declaration has free variables '{}'", input.env.names[signature.name as usize]);
+    let message = format!("declaration has free variables '{}'", input.env.names()[signature.name as usize]);
     reject_quotient_type(&mut input, signature, &message);
 }
 
@@ -850,7 +850,7 @@ fn nested_inductives_retain_auxiliary_recursors() {
 fn unchanged(input: &Input) -> (usize, usize, usize, usize) {
     (
         input.count,
-        input.env.decls.len(),
+        input.env.decls().len(),
         input.t.nodes.len(),
         input.t.u.levels.len(),
     )
@@ -1042,9 +1042,9 @@ fn snapshot_duplicate_comparison_walks_unshared_terms_and_retains_erased_source(
             std::sync::Arc::new(Aligned(words, file.len(), shift)) as crate::snapshot::Backing
         };
         let mapped = crate::snapshot::load_mapped(&path, backing(0), NonZeroUsize::MIN).unwrap();
-        assert_eq!(mapped.env.decls.len(), loaded.env.decls.len());
+        assert_eq!(mapped.env.decls().len(), loaded.env.decls().len());
         assert_eq!(mapped.t.nodes.len(), loaded.t.nodes.len());
-        let (a, b) = (mapped.env.name_map.get("D").copied(), loaded.env.name_map.get("D").copied());
+        let (a, b) = (mapped.env.name_map().get("D").copied(), loaded.env.name_map().get("D").copied());
         assert!(a.is_some() && a == b);
         assert!(crate::snapshot::load_mapped(&path, backing(4), NonZeroUsize::MIN).is_err());
     }
@@ -1202,7 +1202,7 @@ fn typed_metadata_is_computed_and_export_metadata_is_validated() {
             }
         }
         typed.flush().unwrap();
-        let eq = typed.env.name_map["Eq"];
+        let eq = typed.env.name_map()["Eq"];
         assert!(matches!(typed.env.get(eq).unwrap().kind,
             Kind::Inductive { recursive: false, reflexive: false, nested: 0, .. }));
     }
@@ -1235,7 +1235,7 @@ fn unsafe_and_partial_mutual_blocks_install_with_siblings_in_scope() {
         i.flush().unwrap();
         assert_eq!(i.count, 2);
         for name in ["A", "B"] {
-            let d = i.env.get(i.env.name_map[name]).unwrap();
+            let d = i.env.get(i.env.name_map()[name]).unwrap();
             assert_eq!(
                 (d.unsafe_, d.partial),
                 (matches!(safety, Safety::Unsafe), matches!(safety, Safety::Partial))
@@ -1276,7 +1276,7 @@ fn mutual_blocks_reject_safe_partial_presence_duplicates_and_outside_names() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("unknown constant"), "{error}");
-    assert_eq!((i.count, i.env.decls.len()), (0, 0), "nothing is installed");
+    assert_eq!((i.count, i.env.decls().len()), (0, 0), "nothing is installed");
 
     let mut i = input();
     { let d = mutual(&mut i, &["A"], &["A"], Safety::Unsafe); i.declare(d) }.unwrap();
@@ -1325,7 +1325,7 @@ fn mutual_block_types_do_not_see_siblings_and_values_use_their_arity() {
         .unwrap_err()
         .to_string();
     assert!(error.contains("incorrect number of universe levels parameters"), "{error}");
-    assert_eq!((i.count, i.env.decls.len()), (0, 0));
+    assert_eq!((i.count, i.env.decls().len()), (0, 0));
 }
 
 #[test]
@@ -1377,8 +1377,8 @@ fn quotient_lift_requires_quotient_constructor() {
         };
         assert!(matches!(error.exception(),
             crate::error::KernelException::UnknownConstant { name }
-            if *name == input.env.name_map["Quot.mk"]));
-        assert!(input.env.get(input.env.name_map["Quot.lift"]).is_err());
+            if *name == input.env.name_map()["Quot.mk"]));
+        assert!(input.env.get(input.env.name_map()["Quot.lift"]).is_err());
     }
 }
 
@@ -1396,9 +1396,9 @@ fn quotient_eliminators_require_both_prerequisites_to_be_installed_and_safe() {
                             &*q.field("kind").unwrap().as_str().unwrap() == kind)
                         {
                             input.flush().unwrap();
-                            let name = input.env.name_map[prerequisite];
+                            let name = input.env.name_map()[prerequisite];
                             let mut declaration = input.env.get(name).unwrap().clone();
-                            let declarations = crate::env::copy_on_write(&mut input.env.decls);
+                            let declarations = input.env.decls_mut();
                             if fault == "missing" {
                                 declarations.remove(&name);
                             } else {

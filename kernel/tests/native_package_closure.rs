@@ -17,7 +17,7 @@ fn zero_field_pprod_rejects_native_packages() {
             None,
         )
         .unwrap();
-    let family = fixture.env.name_map["PProd"];
+    let family = fixture.env.name_map()["PProd"];
     assert!(!native::authorized(&fixture.t, &fixture.env, family));
 
     for source in [
@@ -28,13 +28,13 @@ fn zero_field_pprod_rejects_native_packages() {
         let mut input = parse::Input::new(NonZeroUsize::MIN);
         input.read(source.as_bytes(), None).unwrap();
         for operation in OPERATIONS {
-            let name = input.env.name_map[format!("Nat.{operation}").as_str()];
+            let name = input.env.name_map()[format!("Nat.{operation}").as_str()];
             assert!(native::authorized(&input.t, &input.env, name), "Nat.{operation}");
         }
 
-        let family = input.env.name_map["PProd"];
-        let constructor = input.env.name_map["PProd.mk"];
-        let mut declaration = (*input.env.decls[&constructor]).clone();
+        let family = input.env.name_map()["PProd"];
+        let constructor = input.env.name_map()["PProd.mk"];
+        let mut declaration = (*input.env.decls()[&constructor]).clone();
         let Node::Pi(alpha, tail) = input.t.nodes[declaration.ty as usize] else {
             panic!("PProd.mk lacks its first parameter");
         };
@@ -53,11 +53,11 @@ fn zero_field_pprod_rejects_native_packages() {
             params: 2,
             fields: 0,
         };
-        Arc::make_mut(&mut input.env.decls).insert(constructor, Arc::new(declaration));
+        input.env.decls_mut().insert(constructor, Arc::new(declaration));
 
         assert!(!native::authorized(&input.t, &input.env, family));
         for operation in OPERATIONS {
-            let name = input.env.name_map[format!("Nat.{operation}").as_str()];
+            let name = input.env.name_map()[format!("Nat.{operation}").as_str()];
             assert!(
                 !native::authorized(&input.t, &input.env, name),
                 "Nat.{operation} authorized with zero-field PProd.mk"
