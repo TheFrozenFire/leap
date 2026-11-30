@@ -1893,8 +1893,10 @@ fn reject_omitted_reductions(input: &Input, recs: &[Rec], omitted: &[Name]) -> R
         let Kind::Recursor { rules, .. } = &actual.d.kind else {
             unreachable!()
         };
-        if rules.iter().any(|r| has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, r.rhs, omitted)) {
-            return Err("recursor reduces to an undeclared recursor".into());
+        for r in rules {
+            if has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, r.rhs, omitted) {
+                return Err("recursor reduces to an undeclared recursor".into());
+            }
         }
     }
     Ok(())
@@ -2480,17 +2482,17 @@ impl Nested {
             && let Kind::Inductive { params, all, .. } = &d.kind
         {
             let np = *params;
-            if args.len() >= np
-                && args[..np].iter().any(|&a| {
-                    has_occ(
-                        &input.t,
-                        &input.env,
-                        &crate::synthetic::Context::LIVE,
-                        a,
-                        &self.inds.iter().map(|i| i.d.name).collect::<Vec<_>>(),
-                    )
-                })
-            {
+            let mut nested = false;
+            if args.len() >= np {
+                let names: Vec<Name> = self.inds.iter().map(|i| i.d.name).collect();
+                for &a in &args[..np] {
+                    if has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, a, &names) {
+                        nested = true;
+                        break;
+                    }
+                }
+            }
+            if nested {
                 if args[..np].iter().any(|&a| input.t.meta[a as usize].short_bound() > 0) {
                     return Err(format!("invalid nested inductive datatype '{}', nested inductive datatypes parameters cannot contain local variables.", input.env.names()[n as usize]).into());
                 }
