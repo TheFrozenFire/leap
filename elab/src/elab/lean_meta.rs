@@ -2454,7 +2454,7 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
     // Only a declaration in a file mapped at the fork is the zygote's object at the same address.
     let learned: Vec<_> = INHERITED.with(|m| {
         let m = m.borrow();
-        meta.rt.learned().into_iter().map(|(n, a)| (n, if in_ranges(&m, a) { a } else { 0 })).collect()
+        meta.rt.learned().into_iter().map(|(n, a, c)| (n, if in_ranges(&m, a) { a } else { 0 }, c)).collect()
     });
     let bytes = bincode::serialize(&learned).expect("encode what a process learned");
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
