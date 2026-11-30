@@ -80,8 +80,39 @@ pub extern "C" fn lean_dec_ref_cold(o: O) {
     dec(o)
 }
 
+/// `lean_inc_ref_n` beyond `LEAN_RC_INC_MAX` references (`lean_mk_array`'s of its element): all `n` of them, and a
+/// count they would overflow an internal panic.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lean_inc_ref_huge_n(o: O, n: usize) {
+    let count = unsafe { ref_count(o) }.unsigned_abs() as u64;
+    match u32::try_from(n) {
+        Ok(n) if count + n as u64 <= i32::MAX as u64 => inc_n(o, n),
+        _ => lean_internal_panic_rc_overflow(),
+    }
+}
+
 #[unsafe(no_mangle)]
 pub extern "C" fn lean_inc_heartbeat() {}
+
+/// Stock's internal panic: the message on standard error, then exit status 1 (the process's `_exit`, as a lane ends).
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn lean_internal_panic(msg: *const c_char) -> ! {
+    internal_panic(&unsafe { CStr::from_ptr(msg) }.to_string_lossy())
+}
+
+fn internal_panic(msg: &str) -> ! {
+    eprintln!("INTERNAL PANIC: {msg}");
+    unsafe { libc::_exit(1) }
+}
+
+#[unsafe(no_mangle)]
+pub extern "C" fn lean_internal_panic_out_of_memory() -> ! { internal_panic("out of memory") }
+#[unsafe(no_mangle)]
+pub extern "C" fn lean_internal_panic_unreachable() -> ! { internal_panic("unreachable code has been reached") }
+#[unsafe(no_mangle)]
+pub extern "C" fn lean_internal_panic_rc_overflow() -> ! { internal_panic("reference counter overflowed") }
+#[unsafe(no_mangle)]
+pub extern "C" fn lean_internal_panic_overflow() -> ! { internal_panic("integer overflow in runtime computation") }
 
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn lean_mk_string(s: *const c_char) -> O {
@@ -171,24 +202,25 @@ pub extern "C" fn lean_uint32_of_big_nat(o: O) -> u32 {
     num::nat_u64(o) as u32
 }
 
-/// The runtime that called the C code running on this thread, for the Lean functions it applies, and the first trap
-/// one of them raised: C frames cannot unwind, so the application returns a dummy and the call into C reports it.
+/// The runtime that called the C code running on this thread, for the Lean functions it applies and the `@[export]`
+/// declarations it calls, and the first trap they raised.
 pub struct Current {
-    previous: Option<(*mut (), Apply)>,
+    previous: Option<(*mut (), Apply, Call)>,
 }
 
 type Apply = unsafe fn(*mut (), O, &[O]) -> crate::interp::R<O>;
+type Call = unsafe fn(*mut (), *const u8, &[u64]) -> crate::interp::R<u64>;
 
 thread_local! {
-    static CURRENT: std::cell::Cell<Option<(*mut (), Apply)>> = const { std::cell::Cell::new(None) };
+    static CURRENT: std::cell::Cell<Option<(*mut (), Apply, Call)>> = const { std::cell::Cell::new(None) };
     static TRAPPED: std::cell::RefCell<Option<crate::interp::Trap>> = const { std::cell::RefCell::new(None) };
 }
 
 impl Current {
-    pub fn enter(rt: *mut (), apply: Apply) -> Current {
-        Current { previous: CURRENT.with(|c| c.replace(Some((rt, apply)))) }
+    pub fn enter(rt: *mut (), apply: Apply, call: Call) -> Current {
+        Current { previous: CURRENT.with(|c| c.replace(Some((rt, apply, call)))) }
     }
-    /// End the call into C: its trap, if Lean code it applied raised one.
+    /// End the call into C: its trap, if Lean code it ran raised one.
     pub fn leave(self) -> crate::interp::R<()> {
         CURRENT.with(|c| c.set(self.previous));
         match TRAPPED.with(|t| t.borrow_mut().take()) {
@@ -198,15 +230,48 @@ impl Current {
     }
 }
 
+/// The result of Lean code C code ran: a trap is the C call's, and the code gets the box of 0.
+fn ran<T: From<O>>(r: crate::interp::R<T>) -> T {
+    r.unwrap_or_else(|t| {
+        TRAPPED.with(|cell| { cell.borrow_mut().get_or_insert(t); });
+        T::from(bx(0))
+    })
+}
+
+fn current() -> (*mut (), Apply, Call) {
+    CURRENT.with(|c| c.get()).expect("C code ran Lean code outside a Lean runtime's call into C")
+}
+
 unsafe fn apply(f: O, args: &[O]) -> O {
-    let (rt, apply) = CURRENT.with(|c| c.get()).expect("lean_apply from C code no Lean runtime called");
-    match unsafe { apply(rt, f, args) } {
-        Ok(r) => r,
-        Err(t) => {
-            TRAPPED.with(|cell| { cell.borrow_mut().get_or_insert(t); });
-            bx(0)
-        }
+    let (rt, apply, _) = current();
+    ran(unsafe { apply(rt, f, args) })
+}
+
+/// The C definition of an `@[export]` declaration (`lean_native::export_code`) calls the declaration here: the one named
+/// `name` (`native::encode_name`'s bytes), with the `n` words at `args` as its parameters take them, on the runtime whose
+/// call into C runs on this thread.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn leap_call_export(name: *const u8, args: *const u64, n: u32) -> u64 {
+    let (rt, _, call) = current();
+    let args = if n == 0 { &[][..] } else { unsafe { std::slice::from_raw_parts(args, n as usize) } };
+    ran(unsafe { call(rt, name, args) }.map(Word)).0
+}
+
+/// A Lean value's word, as C gets it.
+struct Word(u64);
+impl From<O> for Word {
+    fn from(o: O) -> Word { Word(o as u64) }
+}
+
+/// Load the C definitions of `@[export]` declarations at `lib` (`lean_native::build_exports`), their symbols global so
+/// that the C code a build's native libraries hold resolves them.
+pub fn load_exports(lib: &std::path::Path) -> Result<(), String> {
+    let path = std::ffi::CString::new(lib.as_os_str().as_encoded_bytes()).map_err(|e| e.to_string())?;
+    if unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) }.is_null() {
+        let e = unsafe { CStr::from_ptr(libc::dlerror()) }.to_string_lossy().into_owned();
+        return Err(format!("loading {}: {e}", lib.display()));
     }
+    Ok(())
 }
 
 #[unsafe(no_mangle)]
