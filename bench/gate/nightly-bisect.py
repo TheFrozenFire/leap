@@ -22,6 +22,7 @@ sys.path.insert(0, str(REPO / 'bench/lean-tests'))
 SPLIT, REPS, HOURS = 3, 4, 3
 # Each cold-build shard's workspace (nightly.sh's).
 WORKSPACES = {'mathlib-compstark': 'projects/CompStark', 'mathlib-comppoly': 'projects/CompPoly',
+              'mathlib-duper': 'projects/Duper', 'mathlib-veil': 'projects/veil', 'mathlib-strata': 'projects/Strata',
               'mathlib-aeneas': 'aeneas-lib/backends/lean', 'mathlib-clean': 'projects/Clean'}
 
 

@@ -1,0 +1,3 @@
+duper projects/Duper duper
+veil projects/veil Veil
+strata projects/Strata Strata StrataToCBMC laurelJavaGen laurelGoGen strataLaurel laurelToCBMC CoreSyntaxGen
