@@ -2665,6 +2665,22 @@ fn empty_environment_is_the_engines() {
     check_project(&[("AeneasMeta", include_str!("fixtures/empty_environment.lean"))]);
 }
 
+/// A module that realizes a reserved name another module of the build already holds, behind a private import it
+/// cannot see, lists the realization among its own constants, as stock's own realization of it is.
+#[test]
+fn hidden_realization_is_the_realizers_own() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/adopted_realization_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/adopted_realization_middle.lean")),
+        ("CompPoly.Data.Option.Lemmas", include_str!("fixtures/adopted_realization_last.lean")),
+        ("CompPoly.Multilinear.TransformEquiv", include_str!("fixtures/adopted_realization_hidden.lean")),
+        ("CompPoly", include_str!("fixtures/adopted_realization_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("CompPoly.Data.Classes.LawfulBEq: true"), "{messages}");
+    assert!(messages.contains("CompPoly.Multilinear.TransformEquiv: true"), "{messages}");
+}
+
 /// An importer's Lean code finds a build module's `partial_fixpoint` definition in `PartialFixpoint.eqnInfoExt`, with
 /// its clique, packed non-recursive definition and fixed parameters.
 #[test]
