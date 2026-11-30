@@ -1875,7 +1875,9 @@ theorem sound_structEta_conditional {W : World} {g : GenContextC} {Δ : Ctx}
      ∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.structEta induct m r)) L →
        (L.E.get (Head.here.map L.pre.sigs)).block = Metalean.Checker.Value.PUnit.block →
        (∀ {ι : IndSig} (η : Head L.ζ (.inductive ι)) (sSort : Fin ι.nsorts) (c : Fin (ι.nctors sSort))
-          (dec : IndBlockDecor L.E η) (lv : Fin ι.nlevels → Level L.ps.length),
+          (dec : IndBlockDecor L.E η) (lv : Fin ι.nlevels → Level L.ps.length) (occ : Occurrence),
+          L.B.resolve induct = some occ →
+          L.B.coord occ = some (.ind η sSort) →
           L.B.indDecor η = some dec →
           (dec.ctorPerm (.inl sSort) c).TeleMatch
             ((((L.E.get η).block.ctors sSort c).fieldTele (L.E.get η).block η lv .var).castEnd (Nat.add_assoc ..))
@@ -2057,8 +2059,8 @@ theorem sound_structEta_conditional {W : World} {g : GenContextC} {Δ : Ctx}
       obtain ⟨clsC, _, rfl⟩ := hnamed
       have hccRep : RepC W L Γ β (.neutral (.const ctor ls clsC) List.nil) HC.term.wkClosed :=
         .neutral (args' := List.nil) (.const hresC hcoC' hlsI hdenC) rfl (fun _ hi0 => by cases hi0)
-      -- Unpack `hDecor` (`TeleMatch` + `IsStructure` when `isProp = false`)
-      obtain ⟨hTeleMatch, hIsStructFn⟩ := hDecor η sSort c dec lsFun hdec
+      -- Unpack `hDecor` (`TeleMatch` + `IsStructure` when `isProp = false`, scoped to owner `induct`)
+      obtain ⟨hTeleMatch, hIsStructFn⟩ := hDecor η sSort c dec lsFun occI hresI hcoI hdec
       -- Build `RecAllowed` for every ordinary field `j : Fin (ι.ctors sSort c).nfields`!
       have hB := L.hE.inductiveWF η
       have hHC_wf : L.E[HC.tele] ⊢ ok ∧ L.E[HC.tele] ⊢ HC.body : HC.ret := by
