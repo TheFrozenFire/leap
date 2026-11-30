@@ -22,13 +22,14 @@ pub enum FixpointType {
 }
 
 /// Lean's `PartialFixpoint.EqnInfo`: the clique's functions, the packed non-recursive definition, the fixed
-/// parameters, each function's fixpoint kind and its cleaned value (recursive calls as constants).
+/// parameters, each function's fixpoint kind and its cleaned type and value (recursive calls as constants).
 #[derive(Debug)]
 pub struct EqnInfo {
     pub decl_names: Vec<Name>,
     pub non_rec: Name,
     pub perms: FixedParamPerms,
     pub types: Vec<FixpointType>,
+    pub fun_types: Vec<Expr>,
     pub values: Vec<Expr>,
     pub lparams: Vec<Name>,
 }
@@ -485,11 +486,12 @@ impl<C: Core> Elab<C> {
         }
         self.add_and_compile_partial_rec(clique)?;
         // `cleanPreDef`, then `registerEqnsInfo` unless the clique is all theorems or all propositions.
-        let mut values = Vec::new();
+        let (mut fun_types, mut values) = (Vec::new(), Vec::new());
         for p in clique {
             let mut p = p.clone();
             self.clean_pre_def(&mut p, true)?;
             // The equation information outlives the declaration.
+            fun_types.push(self.m.st().persist(p.ty).expect("the persistent segment is full"));
             values.push(self.m.st().persist(p.value).expect("the persistent segment is full"));
         }
         for &nm in &names {
@@ -508,6 +510,7 @@ impl<C: Core> Elab<C> {
                 non_rec: non_rec_name,
                 perms,
                 types: hints.iter().map(|h| h.0).collect(),
+                fun_types,
                 values,
                 lparams: clique[0].lparams.clone(),
             });
@@ -587,6 +590,7 @@ impl<C: Core> Elab<C> {
                 non_rec: c,
                 perms: FixedParamPerms { num_fixed: xs.len(), perms: vec![perm], rev_deps: vec![vec![Vec::new(); arity]] },
                 types: vec![ty],
+                fun_types: vec![self.m.st().persist(k.ty).expect("the persistent segment is full")],
                 values: vec![value],
                 lparams: k.lparams.clone(),
             })

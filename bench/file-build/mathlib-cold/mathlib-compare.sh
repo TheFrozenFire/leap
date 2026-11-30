@@ -45,10 +45,17 @@ work=$(mktemp -d "$HOME/scratch/mathlib-compare.XXXXXX")
 trap 'rm -rf -- "$work"' EXIT
 mathlib_parser=none
 if [ "$pin" != none ]; then
+  # Stock's parser export of Mathlib, the same for every comparison at one stock Mathlib (its pin, the exporter, the
+  # toolchain and the stock build it reads): made once per VM and kept in ~/.cache/leap-stock.
   ref_path=$(cat "$shared/verif-elab/comppoly-env/lean-path.txt")
-  mathlib_parser=$work/stock-parser.jsonl
-  LEAN_PATH="$ref_path" LEAN_NUM_THREADS=2 "$lean" --run "$repo/bench/file-build/ParseExport.lean" \
-    "$mathlib_parser" Mathlib > "$out/stock-parser.log" 2>&1
+  key=$( { echo "$pin $toolchain $ref_path"; cat "$repo/bench/file-build/ParseExport.lean"; } | sha256sum | cut -c1-16)
+  mathlib_parser=$HOME/.cache/leap-stock/parser-$key.jsonl
+  if [ ! -s "$mathlib_parser" ]; then
+    mkdir -p "$HOME/.cache/leap-stock"
+    LEAN_PATH="$ref_path" LEAN_NUM_THREADS=2 "$lean" --run "$repo/bench/file-build/ParseExport.lean" \
+      "$mathlib_parser.$$" Mathlib > "$out/stock-parser.log" 2>&1
+    mv "$mathlib_parser.$$" "$mathlib_parser"
+  fi
 fi
 reference=$work/reference
 python3 -B "$here/stock-reference.py" "$build" "$shared" "$mathlib_parser" "$format" "$reference"
