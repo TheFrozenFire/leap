@@ -3014,4 +3014,13 @@ public noncomputable def Env.Model.addNestedInductive {ζ₀ : Sigs} {E₀ : Env
       NestedModel.nestedAtoms_eq m hE₀ hB S hvalid ▸
         NestedModel.nestedAtoms_publicSound m hE₀ hB S hvalid hne hsupp auxIdx haux ls)
 
+public theorem Env.Model.atomsMap_addNestedInductive {ζ₀ : Sigs} {E₀ : Env ζ₀}
+    {ι : IndSig} {I : Inductive ζ₀ ι}
+    (m : Env.Model.{u} E₀) (hE₀ : EnvWF E₀) (hwf : EntryWF E₀ (.inductive I))
+    (hne : ι.nnested ≠ 0) (hsupp : I.NestedSupported E₀) :
+    AtomsMap (.step .refl : ζ₀ ⟶ ζ₀.snoc (.inductive ι)) m.atoms
+      (m.addNestedInductive hE₀ hwf hne hsupp).atoms := by
+  unfold Env.Model.addNestedInductive
+  exact atomBelow.map m.atoms _
+
 end Metalean

@@ -283,4 +283,12 @@ public noncomputable def Env.Model.addInductive {pre : Env ζ} {ι : IndSig}
             rw [show (current.codeOf s c).ordinary.values vps vargs = Fin.append vps vfds from hvalsEq,
               SemTele.pack_eq_packFin] }
 
+public theorem Env.Model.atomsMap_addInductive {pre : Env ζ} {ι : IndSig}
+    {I : Inductive ζ ι} (m : Env.Model.{u} pre) (hE : EnvWF pre)
+    (hwf : EntryWF pre (.inductive I)) (hsmall : I.SetSmall pre) :
+    AtomsMap (.step .refl : ζ ⟶ ζ.snoc (.inductive ι)) m.atoms
+      (m.addInductive hE hwf hsmall).atoms := by
+  unfold Env.Model.addInductive
+  exact atomBelow.map m.atoms _
+
 end Metalean
