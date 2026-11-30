@@ -1519,6 +1519,25 @@ fn unused_simp_args_as_stock() {
     assert!(unused[0].starts_with("31:"), "{messages}");
 }
 
+/// The linters that read info trees find stock's: Batteries' `unnecessarySeqFocus` and Mathlib's `unusedTactic` on
+/// `<;>`'s nodes, none on tactic blocks Lean code's terms postpone (`notation3`, `use`), and a command's `cmdPos` (the
+/// header linter's test) at the top-level command's first token. The fixture's `#guard_msgs` hold stock's messages.
+#[test]
+fn linters_read_stock_info_trees() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/linter_info_trees.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    let positions: Vec<&str> = messages.lines().filter(|l| l.contains("cmdPos is")).collect();
+    assert_eq!(positions.len(), 1, "{messages}");
+    assert!(positions[0].ends_with("cmdPos is the command's first token: true"), "{messages}");
+}
+
+/// `simp`'s discharger decides a hypothesis's parts, not the hypothesis with its metavariables, as stock's does: the
+/// simp arguments that close what is left are used.
+#[test]
+fn simp_discharges_hypotheses_before_instantiating_them() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_discharge_decide.lean"))]);
+}
+
 /// The equation lemma of an alternative an earlier one overlaps keeps `simpH`'s local-context order of the overlap
 /// hypothesis: the equation `injection` splits off the first discriminant comes after the second discriminant's.
 #[test]
@@ -1543,6 +1562,12 @@ fn nested_lambda_parameter_minors() {
 #[test]
 fn have_then_induction_implicit_lambda() {
     check_project(&[("CompPoly", include_str!("fixtures/have_then_induction_implicit_lambda.lean"))]);
+}
+
+/// `generalize … at h` reverts `h` when its type has an occurrence of the term up to instance unfolding.
+#[test]
+fn generalize_at_hypothesis_instances() {
+    check_project(&[("CompPoly", include_str!("fixtures/generalize_at_hypothesis_instances.lean"))]);
 }
 
 /// Lean code reads an imported module's constants off its `ModuleData` (`constNames`), the module one of the
@@ -2763,4 +2788,24 @@ fn nested_commands_have_their_own_heartbeat_budget() {
 #[test]
 fn grind_term_argument_module_uses() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_aesop_param.lean"))]);
+}
+
+/// `fun_induction` of a private function defined by structural recursion through a nested inductive (a list of a
+/// structure of the type), in a module, as of a public one.
+#[test]
+fn private_nested_structural_fun_induction() {
+    check_project(&[("CompPoly", include_str!("fixtures/funind_private_nested.lean"))]);
+}
+
+/// Two modules that realize a function's match congruence equations (`fun_induction`) independently name the
+/// auxiliary sparse `casesOn` their realizations make each under their own module, so that an importer of both has
+/// no two declarations of one name.
+#[test]
+fn diamond_realizations_keep_auxiliary_names_apart() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/sparse_diamond_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/sparse_diamond_b.lean")),
+        ("CompPoly.Multilinear.TransformEquiv", include_str!("fixtures/sparse_diamond_c.lean")),
+        ("CompPoly", include_str!("fixtures/sparse_diamond_root.lean")),
+    ]);
 }

@@ -33,8 +33,8 @@ pub fn set_natives(files: impl IntoIterator<Item = (String, std::path::PathBuf)>
 
 /// Load the shared library of `module`'s library's link inputs, once per process, its symbols global so that the
 /// module's code resolves its library's. Its own calls bind at their first call: the C code of a library calls back the
-/// library's modules' `@[export]` functions (lean-cvc5's `except_ok_u16`), which their native code, loaded after it,
-/// defines.
+/// `@[export]` functions of the library's modules (lean-cvc5's `except_ok_u16`), which each module's exports library
+/// defines, and the library loads with its first precompiled module, possibly before the module that declares one.
 fn load_natives(module: &str) {
     let Some(file) = NATIVES.with(|n| n.borrow().get(module).cloned()) else { return };
     if !NATIVES_LOADED.with(|l| l.borrow_mut().insert(file.clone())) { return; }
@@ -58,8 +58,17 @@ pub fn set_precompiled(modules: impl IntoIterator<Item = String>) {
 
 /// Give the runtime the native code of build module `module`, of IR declarations `decls` (an array, borrowed), when
 /// Lake precompiles it.
-pub(super) fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref<'_, Name>, decls: Ref<'_, Array<Any>>, content: [u8; 32]) {
-    if PRECOMPILED.with(|p| p.borrow().contains(module)) { install(rt, module, name, decls, content); }
+pub(super) fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref<'_, Name>, decls: Ref<'_, Array<Any>>, exports: &[(O, String)], content: [u8; 32]) {
+    if PRECOMPILED.with(|p| p.borrow().contains(module)) { install(rt, module, name, decls, exports, content); }
+}
+
+/// The `@[export]` declarations of a module's IR entries `entries` (`Lean.exportAttr`'s, borrowed), with their symbols.
+pub(super) fn exports(entries: Option<O>) -> Vec<(O, String)> {
+    let Some(es) = entries else { return Vec::new() };
+    (0..unsafe { lean_rt::obj::array_size(es) }).map(|k| unsafe {
+        let p = lean_rt::obj::array_get(es, k);
+        (lean_rt::obj::ctor_get(p, 0), lean_rt::name::name_string(lean_rt::obj::ctor_get(p, 1)))
+    }).collect()
 }
 
 /// Whether Lake precompiled the module `module` whose olean is at `olean` (with or without its extension): stock's
@@ -72,7 +81,7 @@ pub(super) fn stock_precompiled(olean: &std::path::Path, module: &str) -> bool {
 
 /// Give the runtime the native code of module `module`, of IR declarations `decls` (an array, borrowed) in entries of
 /// content hash `content`: once per process, building its library first when no process has.
-pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref<'_, Name>, decls: Ref<'_, Array<Any>>, content: [u8; 32]) {
+pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref<'_, Name>, decls: Ref<'_, Array<Any>>, exports: &[(O, String)], content: [u8; 32]) {
     let Some(toolchain) = rt.host.native_lib.clone() else { return };
     if native_mode() == NativeMode::Off || LOADED.with(|l| l.borrow().contains(module)) { return; }
     LOADED.with(|l| l.borrow_mut().insert(module.to_string()));
@@ -96,6 +105,15 @@ pub(super) fn install<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref
             eprintln!("[native] {module} (precompiled): compiled in {:.3} G instructions here and {:.3} G in its tools",
                 (crate::instr::raw() - own) as f64 / 1e9, tools as f64 / 1e9);
         }
+    }
+    if !exports.is_empty() {
+        let decls: Vec<O> = decls.iter().map(Ref::raw).collect();
+        let code = lean_native::export_code(&decls, exports).unwrap_or_else(|e| panic!("{module}'s @[export] declarations: {e}"));
+        let lib = dir.join("precompiled").join(format!("{}.exports.so", code.key));
+        if !lean_native::used(&lib) {
+            lean_native::build_exports(&code, &dir, &lib).unwrap_or_else(|e| panic!("{module}'s @[export] declarations: {e}"));
+        }
+        lean_rt::capi::load_exports(&lib).unwrap_or_else(|e| panic!("{module}'s @[export] declarations: {e}"));
     }
     load_natives(module);
     let loaded = rt.load_native(&lib, &mut |n| (n.to_string() == module).then_some(ModuleSource::Declarations))

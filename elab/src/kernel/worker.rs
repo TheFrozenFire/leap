@@ -339,7 +339,7 @@ impl BuildKernel {
                     return Err("interrupted".into());
                 }
                 let branch = w.branch.clone();
-                let env = Declarations::branch(env, branch.as_ref());
+                let env = Declarations::branch(env, branch.as_ref(), w.own_from);
                 w.kept.resolve(env);
                 let pending = w.kept.with_parked(env, pending);
                 let forms = w.kernel_forms(env, &pending);
@@ -375,7 +375,7 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                let env = Declarations::branch(env, w.branch.as_ref());
+                let env = Declarations::branch(env, w.branch.as_ref(), w.own_from);
                 w.kept.resolve(env);
                 let pending = w.kept.with_parked(env, pending);
                 let forms = w.kernel_forms(env, &pending);
@@ -524,7 +524,7 @@ impl BuildKernel {
     pub fn checked_replacement(&mut self, st: &mut Store, env: &Env, n: Name) -> Result<Option<Option<Const>>, String> {
         let Self::Background(w) = self else { return Ok(None) };
         w.finish()?;
-        let env = Declarations::branch(env, w.branch.as_ref());
+        let env = Declarations::branch(env, w.branch.as_ref(), w.own_from);
         w.kept.resolve(env);
         let Some((i, c)) = env.get_indexed(n) else { return Ok(None) };
         if let Some(fallback) = w.kept.fallbacks.get(&i) {
@@ -628,9 +628,11 @@ impl BuildKernel {
     /// A kernel of its own for import root `root` (a running Lean program's environment of its own imports,
     /// `Core::import_root`): a new worker over the dependencies' image `sources` has, with the sections of the build's
     /// modules among the root's imports, which enters the root's view. Its declarations reach no module's section.
-    pub fn open_root(sources: &KernelSources, root: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, WireName)]) -> Result<Self, String> {
+    /// `own_from` is the environment's length when the root was made ([`Worker::own_from`]).
+    pub fn open_root(sources: &KernelSources, root: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, WireName)], own_from: usize) -> Result<Self, String> {
         let mut kernel = Self::start()?;
         let Self::Background(w) = &mut kernel else { unreachable!("a started kernel is a worker") };
+        w.own_from = own_from;
         if imports.is_empty() {
             // A root of no imports sees nothing of the dependencies: it starts without declarations.
             w.request(&Request::NewRoot);
@@ -765,6 +767,10 @@ pub struct Worker {
     branch: Option<crate::meta::BranchView>,
     /// The native constant index selected for the worker's tentative layers.
     revision: Option<usize>,
+    /// The first native position the kernel's own declarations can have: 0 for a module's kernel, and for an import
+    /// root's the environment's length when the root was made. The positions before it are the build module's, which
+    /// a root's kernel has only as far as its imports' sections hold them, and never as installations of its own.
+    own_from: usize,
     /// The declarations the kernel refused in submitted batches, with their replacements, for the elaborator.
     refused: Vec<Refusal>,
     /// The structured exception of the last refusal.
@@ -792,27 +798,30 @@ fn same(a: &Const, b: &Const) -> bool {
         && std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
 }
 
-/// The constant index as the caller's Lean environment sees it.
+/// The constant index as the caller's Lean environment sees it, from the kernel's first own position on
+/// ([`Worker::own_from`]).
 #[derive(Clone, Copy)]
 struct Declarations<'a> {
     env: &'a Env,
     branch: Option<&'a crate::meta::BranchView>,
+    own_from: usize,
 }
 
+#[cfg(test)]
 impl<'a> From<&'a Env> for Declarations<'a> {
-    fn from(env: &'a Env) -> Self { Self::branch(env, None) }
+    fn from(env: &'a Env) -> Self { Self::branch(env, None, 0) }
 }
 
 impl<'a> Declarations<'a> {
-    fn branch(env: &'a Env, branch: Option<&'a crate::meta::BranchView>) -> Self {
-        Self { env, branch }
+    fn branch(env: &'a Env, branch: Option<&'a crate::meta::BranchView>, own_from: usize) -> Self {
+        Self { env, branch, own_from }
     }
 
     fn index_of(self, name: Name) -> Option<usize> {
         match self.branch.and_then(|v| v.get(&name)) {
             Some(&i) => i.map(|i| i as usize),
             None => self.env.index_of(name),
-        }
+        }.filter(|&i| i >= self.own_from)
     }
 
     fn get_indexed(self, name: Name) -> Option<(usize, &'a Const)> {
@@ -853,7 +862,7 @@ impl Worker {
             let names = previous.into_iter().flat_map(|v| v.keys()).chain(branch.into_iter().flat_map(|v| v.keys()));
             changed.extend(names.copied().filter(|n| previous.and_then(|v| v.get(n)) != branch.and_then(|v| v.get(n))));
         }
-        let selected = Declarations::branch(env, branch);
+        let selected = Declarations::branch(env, branch, self.own_from);
         changed.retain(|&n| selected.index_of(n).is_none_or(|i| {
             !self.kept.confirmed.contains(&Confirmed::At(i)) && !self.kept.confirmed.contains(&Confirmed::Held(i))
         }));
@@ -873,7 +882,7 @@ impl Worker {
 
     fn submit(&mut self, st: &Store, env: &Env, cs: &[&Const]) -> Result<(), String> {
         self.finish()?;
-        let env = Declarations::branch(env, self.branch.as_ref());
+        let env = Declarations::branch(env, self.branch.as_ref(), self.own_from);
         self.kept.resolve(env);
         if let Some(branch) = env.branch {
             self.kept.parked.extend(cs.iter().filter(|c| branch.contains_key(&c.name)).filter_map(|&c| {
@@ -914,7 +923,7 @@ impl Worker {
     fn ready(child: Option<Child>, input: Box<dyn Write + Send>, output: Box<dyn Read + Send>, fd: std::os::fd::RawFd) -> Result<BuildKernel, String> {
         let mut worker = Worker {
             output: BufReader::new(output), input: BufWriter::new(input), fd, pid: 0, child, pending: None, deferred_failure: None,
-            kept: Kept::default(), branch: None, revision: None, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
+            kept: Kept::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
         };
         let pid = worker.read_done()??;
         worker.pid = u32::from_le_bytes(pid.try_into().map_err(|_| "a kernel worker's pid".to_string())?) as libc::pid_t;
@@ -2129,6 +2138,35 @@ mod tests {
         assert!(std::ptr::eq(earlier[0], env.at(0)));
         kept.remove_replayed((&env).into(), &earlier);
         assert!(kept.parked.is_empty());
+    }
+
+    /// An import root's kernel has the build module's constants only through its imports' sections. A root's
+    /// declaration identical to a constant the module had when the root was made is confirmed at the root's own
+    /// position once published, never at the module's, and a retraction parks only the root's installation, which an
+    /// environment version of the root without it does not replay.
+    #[test]
+    fn a_roots_kernel_confirms_and_parks_only_its_own_positions() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let q = Const { name: st.names.of("Quot"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        // The build module's `Quot`; the root is made after it.
+        let mut env = Env::new(vec![q.clone()]);
+        let own_from = env.len();
+        let mut kept = Kept::default();
+        // From the module's first position on, the module's identical constant would count as the checked one.
+        assert!(kept.key(&env, &q) == Some(Confirmed::At(0)));
+        kept.add_layer(Declarations::branch(&env, None, own_from), &[&q]);
+        assert!(kept.confirmed.is_empty());
+        let i = env.push_repeated(q.clone());
+        kept.resolve(Declarations::branch(&env, None, own_from));
+        assert!(kept.confirmed.contains(&Confirmed::At(i)) && !kept.confirmed.contains(&Confirmed::At(0)));
+        let parked = kept.retract(&env, 0);
+        assert!(parked == [Installation { name: q.name, index: i }]);
+        kept.parked.extend(parked);
+        env.point(0);
+        assert!(kept.with_parked(Declarations::branch(&env, None, own_from), &[]).is_empty());
+        env.point(i);
+        assert_eq!(kept.with_parked(Declarations::branch(&env, None, own_from), &[]).len(), 1);
     }
 
     #[test]

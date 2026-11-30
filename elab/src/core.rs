@@ -718,7 +718,9 @@ impl Core for Meta {
         let visible = modules.visible(r);
         let (view, order) = (modules.view(&visible), modules.import_order(r, &visible));
         let partial_axioms = crate::build::artifacts::seen_as_axioms(&self.root_kernels.sources.partial_axioms, modules, &visible);
-        self.root_kernels.add_root(r, self.st.names.display(root), imports.iter().map(|&(i, ..)| i).collect(), partial_axioms);
+        self.root_kernels.add_root(r, crate::meta::realize::Root {
+            name: self.st.names.display(root), imports: imports.iter().map(|&(i, ..)| i).collect(), partial_axioms, own_from: self.env.len(),
+        });
         Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
     }
     fn engine(&mut self) -> &mut Meta { self }
