@@ -649,9 +649,8 @@ impl Input {
     /// declaration has or reserves it ([`Environment::taken`]); when all of them are invisible, a fresh copy, which [`Input::visible_constant`] returns
     /// for `n` from now on in this view. An import root's input declares a protected name
     /// ([`crate::synthetic::is_protected`]) under a fresh copy also when no declaration has it, so that nothing a running
-    /// program declares is a builtin or resolves a spelling. A root whose imports lack `Quot` therefore never declares the
-    /// primitive quotients, which stock accepts once `Eq` has its shape (`quot.cpp`): their names are protected, so a
-    /// quotient declaration takes copies and is refused as an invalid quotient name. Without a view, `n`.
+    /// program declares is a builtin or resolves a spelling. A root's primitive quotients are copies too, which the
+    /// quotient check reads through the root's view (`quotient::declare`). Without a view, `n`.
     pub fn declaration_name(&mut self, n: Name) -> Name {
         let protect = self.root;
         self.view_declaration_name(n, protect)
