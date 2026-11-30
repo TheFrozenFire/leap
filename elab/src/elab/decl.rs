@@ -539,6 +539,11 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Whether `owner`'s realization keyed on `key` runs in an exporting environment (see `realize_const`).
+    pub(in crate::elab) fn realization_exporting(&self, owner: Name, key: Name) -> bool {
+        self.m.module_of(owner).is_none() && !self.m.st_ref().names.is_private(key)
+    }
+
     /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`,
     /// re-privatized under this module when private (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
     /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
@@ -552,7 +557,7 @@ impl<C: Core> Elab<C> {
         // run in the environment after import (`importRealizationCtx?`), which exports nothing: their auxiliary
         // declarations are private to the realizing module, and two modules that realize them independently do not
         // both declare one public name.
-        let exporting = self.replace_exporting(self.m.module_of(owner).is_none() && !self.m.st_ref().names.is_private(key));
+        let exporting = self.replace_exporting(self.realization_exporting(owner, key));
         // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
