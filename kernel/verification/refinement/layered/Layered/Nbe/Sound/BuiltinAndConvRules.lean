@@ -172,7 +172,7 @@ theorem sound_inferNat {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade} {σ
       exact .ofSpelling ⟨`Nat, hnatMem, hgnat⟩
     | neuSpine hv _ => cases hv
   have hIO : MotiveInferIO W g Δ σ e (.neutral (.const n List.nil cls) List.nil) := by
-    refine ⟨hfoot, fun _ L hL dep m Γ β ps₀ hnd₀ len lsFun sub e' hΓ _ _ _ hden _ => ?_⟩
+    refine ⟨hfoot, fun _ L hL dep m Γ β ps₀ hnd₀ len m' Ξ lsFun sub e' hΓ _ _ _ hden _ => ?_⟩
     have hLnd := hL.nodesAgree e _ hnd
     cases hden with
     | @natLit _ _ _ _ _ _ t₀ hnd' hlit₀ =>
@@ -199,7 +199,7 @@ theorem sound_inferNat {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade} {σ
   cases gr with
   | io => exact hIO
   | full =>
-    refine ⟨hIO, fun _ _ L hL _ _ dep m len Γ β sub hΓ _ _ _ _ => ?_⟩
+    refine ⟨hIO, fun _ _ L hL _ _ dep m len Γ β Ξ sub hΓ _ _ _ _ _ _ => ?_⟩
     obtain ⟨occ, hresOcc, hsupOcc⟩ :=
       resolve_known_safe hL hnatMem hkm.nat hkn hdecl hsafe
     obtain ⟨natT, hlitC, hnatAll⟩ := hL.reservedBuiltins.1 n d hgnat hdecl hsafe
@@ -754,13 +754,10 @@ theorem sound_stringFullSchema {W : World} {g : GenContextC} {Δ : Ctx}
       RepC.neutral (args' := List.nil) (.const hresStr hcoStr .nil hdenStr) rfl (fun _ hi => by cases hi),
       Defeq.wkClosed_defeq hΓ hsTy⟩
 
-/-! ### 3. `convProof` (`Derives.convProof` → two-sided `MotiveConv` & orientation-1 `HalfTypedConstConv`) -/
+/-! ### 3. `convProof` (`Derives.convProof` → clean two-sided `MotiveConv`) -/
 
-/-- Two-sided conversion and orientation-1 `HalfTypedConstConv` for `Derives.convProof`.
-Note: orientation-2 (`HalfTypedConstConv W L Γ β y x`, where `y` is typed and `x` is an untyped
-bare `NonUnfoldable` constant) is provably false against frozen `Judgments.lean` + `Motives.lean`
-at `db1a7b6e21` (unsafe K-recursor counterexample; reported under the stop rule). -/
-theorem sound_convProof_twoSided_and_left {W : World} {g : GenContextC} {Δ : Ctx}
+/-- Full two-sided conversion soundness for `Derives.convProof` (`SoundnessMotive`). -/
+theorem sound_convProof {W : World} {g : GenContextC} {Δ : Ctx}
     {x y tx ty : CVal} {dir : Bool}
     (_hx : ¬ IsTypeOrLit x) (_hy : ¬ IsTypeOrLit y)
     (ihVx : SoundnessMotive W g Δ (.vtype .io x tx))
@@ -768,21 +765,8 @@ theorem sound_convProof_twoSided_and_left {W : World} {g : GenContextC} {Δ : Ct
     (ihVy : SoundnessMotive W g Δ (.vtype .io y ty))
     (ihC1 : dir = true → SoundnessMotive W g Δ (.conv tx ty))
     (ihC2 : dir = false → SoundnessMotive W g Δ (.conv ty tx)) :
-    NoLocals Δ →
-    ∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.conv x y)) L →
-      (∀ (d : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
-        (e₁ e₂ T₁ T₂ : Expr L.ζ L.ps.length n),
-        (L.E[Γ] ⊢ ok) →
-        RigidDomBelow β d →
-        x.Below d → y.Below d →
-        RepC W L Γ β x e₁ →
-        RepC W L Γ β y e₂ →
-        (L.E[Γ] ⊢ e₁ : T₁) →
-        (L.E[Γ] ⊢ e₂ : T₂) →
-        L.E[Γ] ⊢ e₁ ≡ e₂ : T₁) ∧
-      (∀ {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n)),
-        HalfTypedConstConv W L Γ β x y) := by
-  intro hnl L hL
+    SoundnessMotive W g Δ (.conv x y) := by
+  intro hnl L hL d n Γ β e₁ e₂ T₁ T₂ hΓ hβ hxB hyB hxRep hyRep he₁ he₂
   have hLVx : WorldAgreesC W g (Form.inputNames W Δ (.vtype .io x tx)) L :=
     hL.of_sub (fun c hc => by rcases hc with hc | hc; exact .inl hc; exact .inr (.inl hc))
   have hLVy : WorldAgreesC W g (Form.inputNames W Δ (.vtype .io y ty)) L :=
@@ -793,199 +777,91 @@ theorem sound_convProof_twoSided_and_left {W : World} {g : GenContextC} {Δ : Ct
     fun c hc => (ihVy.1 c hc).of_sub (fun z hz => by rcases hz with hz | hz; exact .inl hz; exact .inr (.inr hz))
   have hLProp : WorldAgreesC W g (Form.inputNames W Δ (.isProp tx true)) L :=
     hL.mono (fun c hc => by rcases hc with hc | hc; exact .ofKey (.inl hc); exact hfootTx c hc)
-  refine ⟨?_, ?_⟩
-  · -- Two-sided `MotiveConv`
-    intro d n Γ β e₁ e₂ T₁ T₂ hΓ hβ hxB hyB hxRep hyRep he₁ he₂
-    obtain ⟨htxB, tx', htxRep, he₁tx'⟩ := ihVx.2 hnl L hLVx d Γ β e₁ hΓ hβ hxB hxRep ⟨T₁, he₁⟩
-    obtain ⟨htyB, ty', htyRep, he₂ty'⟩ := ihVy.2 hnl L hLVy d Γ β e₂ hΓ hβ hyB hyRep ⟨T₂, he₂⟩
-    have ⟨u₁, htx'u₁⟩ := he₁tx'.regular
-    have ⟨u₂, hty'u₂⟩ := he₂ty'.regular
-    have htx'Prop : L.E[Γ] ⊢ tx' : .sort .zero :=
-      ihProp hnl L hLProp d Γ β tx' hΓ hβ htxB htxRep ⟨u₁, htx'u₁⟩
-    have htxtyEq : L.E[Γ] ⊢ tx' ≡ ty' : .sort .zero := by
-      cases hdir : dir with
-      | true =>
-        have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv tx ty)) L :=
-          hL.mono (fun c hc => by rcases hc with hc | hc | hc; exact .ofKey (.inl hc); exact hfootTx c hc; exact hfootTy c hc)
-        exact (ihC1 hdir hnl L hLC).1 d Γ β tx' ty' (.sort .zero) (.sort u₂) hΓ hβ htxB htyB htxRep htyRep htx'Prop hty'u₂
-      | false =>
-        have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv ty tx)) L :=
-          hL.mono (fun c hc => by rcases hc with hc | hc | hc; exact .ofKey (.inl hc); exact hfootTy c hc; exact hfootTx c hc)
-        have hsym := (ihC2 hdir hnl L hLC).1 d Γ β ty' tx' (.sort u₂) (.sort .zero) hΓ hβ htyB htxB htyRep htxRep hty'u₂ htx'Prop
-        exact Defeq.retype L.hE hΓ hsym.symm htx'Prop
-    have he₂tx' : L.E[Γ] ⊢ e₂ : tx' := Defeq.defeqDF htxtyEq.symm he₂ty'
-    have hpi : L.E[Γ] ⊢ e₁ ≡ e₂ : tx' := Defeq.proofIrrel htx'Prop he₁tx' he₂tx'
-    exact Defeq.retype L.hE hΓ hpi he₁
-  · -- Orientation-1 `HalfTypedConstConv`: `x` typed as `e₁ : .sort u` contradicts `isProp tx true`!
-    intro n Γ β d e₁ u cname cls hΓ hβ hxB hxRep he₁u _ _
-    obtain ⟨htxB, tx', htxRep, he₁tx'⟩ := ihVx.2 hnl L hLVx d Γ β e₁ hΓ hβ hxB hxRep ⟨.sort u, he₁u⟩
-    have ⟨u₁, htx'u₁⟩ := he₁tx'.regular
-    have htx'Prop : L.E[Γ] ⊢ tx' : .sort .zero :=
-      ihProp hnl L hLProp d Γ β tx' hΓ hβ htxB htxRep ⟨u₁, htx'u₁⟩
-    have hteq : L.E[Γ] ⊢ .sort u ≡ tx' typ := Defeq.uniqTy L.hE hΓ he₁u he₁tx'
-    obtain ⟨v, hvEq⟩ := TypeEq.sort_uniq L.hE hΓ hteq
-    have hsu_v : L.E[Γ] ⊢ .sort v ≡ .sort u.succ typ := Defeq.sort_inv hvEq.left
-    have h0_v : L.E[Γ] ⊢ .sort .zero ≡ .sort v typ := Defeq.uniqTy L.hE hΓ htx'Prop hvEq.right
-    have heq1 : v = u.succ := TypeEq.sort_inj L.hE hΓ hsu_v
-    have heq2 : Level.zero = v := TypeEq.sort_inj L.hE hΓ h0_v
-    exact (Level.succ_ne_zero u (heq1.symm.trans heq2.symm)).elim
+  obtain ⟨htxB, tx', htxRep, he₁tx'⟩ := ihVx.2 hnl L hLVx d Γ β e₁ hΓ hβ hxB hxRep ⟨T₁, he₁⟩
+  obtain ⟨htyB, ty', htyRep, he₂ty'⟩ := ihVy.2 hnl L hLVy d Γ β e₂ hΓ hβ hyB hyRep ⟨T₂, he₂⟩
+  have ⟨u₁, htx'u₁⟩ := he₁tx'.regular
+  have ⟨u₂, hty'u₂⟩ := he₂ty'.regular
+  have htx'Prop : L.E[Γ] ⊢ tx' : .sort .zero :=
+    ihProp hnl L hLProp d Γ β tx' hΓ hβ htxB htxRep ⟨u₁, htx'u₁⟩
+  have htxtyEq : L.E[Γ] ⊢ tx' ≡ ty' : .sort .zero := by
+    cases hdir : dir with
+    | true =>
+      have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv tx ty)) L :=
+        hL.mono (fun c hc => by rcases hc with hc | hc | hc; exact .ofKey (.inl hc); exact hfootTx c hc; exact hfootTy c hc)
+      exact ihC1 hdir hnl L hLC d Γ β tx' ty' (.sort .zero) (.sort u₂) hΓ hβ htxB htyB htxRep htyRep htx'Prop hty'u₂
+    | false =>
+      have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv ty tx)) L :=
+        hL.mono (fun c hc => by rcases hc with hc | hc | hc; exact .ofKey (.inl hc); exact hfootTy c hc; exact hfootTx c hc)
+      have hsym := ihC2 hdir hnl L hLC d Γ β ty' tx' (.sort u₂) (.sort .zero) hΓ hβ htyB htxB htyRep htxRep hty'u₂ htx'Prop
+      exact Defeq.retype L.hE hΓ hsym.symm htx'Prop
+  have he₂tx' : L.E[Γ] ⊢ e₂ : tx' := Defeq.defeqDF htxtyEq.symm he₂ty'
+  have hpi : L.E[Γ] ⊢ e₁ ≡ e₂ : tx' := Defeq.proofIrrel htx'Prop he₁tx' he₂tx'
+  exact Defeq.retype L.hE hΓ hpi he₁
 
-/-! ### 4. `convStepL` & `convStepR` (`Derives.convStepL` / `Derives.convStepR` → full `MotiveConv`) -/
-
-/-- A bare `NonUnfoldable` constant cannot take a `Derives.step` under `NoLocals Δ`. -/
-theorem no_step_bare_nonUnfoldable {W : World} {Δ : Ctx} {cname : Std.U32} {cls : nbe.Class}
-    {r : CVal} (hnu : NonUnfoldable W cname)
-    (hstep : Derives W Δ (.step (.neutral (.const cname List.nil cls) List.nil) r)) :
-    False := by
-  generalize hv : CVal.neutral (.const cname List.nil cls) List.nil = v at hstep
-  cases hstep with
-  | stepLocal => cases hv
-  | stepProj => cases hv
-  | stepNative => cases hv
-  | stepDelta hdecl hkind hsafe =>
-    cases hv
-    exact hnu _ _ _ hdecl hkind hsafe
-  | stepIota _ _ _ hget =>
-    cases hv
-    simp at hget
-  | stepQuot _ _ hget =>
-    cases hv
-    simp at hget
+/-! ### 4. `convStepL` & `convStepR` (`Derives.convStepL` / `Derives.convStepR` → `MotiveConv`) -/
 
 theorem sound_convStepL {W : World} {g : GenContextC} {Δ : Ctx} {x x' y : CVal} {dir : Bool}
-    (hstep : Derives W Δ (.step x x'))
     (ihS : SoundnessMotive W g Δ (.step x x'))
     (ihC1 : dir = true → SoundnessMotive W g Δ (.conv x' y))
     (ihC2 : dir = false → SoundnessMotive W g Δ (.conv y x')) :
     SoundnessMotive W g Δ (.conv x y) := by
-  intro hnl L hL
+  intro hnl L hL d n Γ β e₁ e₂ T₁ T₂ hΓ hβ hxB hyB hxRep hyRep he₁ he₂
   have hLS : WorldAgreesC W g (Form.inputNames W Δ (.step x x')) L :=
     hL.of_sub (fun c hc => by rcases hc with hc | hc; exact .inl hc; exact .inr (.inl hc))
   have hfootX' : ∀ c, CValNames W.node x' c → CFootprint W g (Form.inputNames W Δ (.conv x y)) c :=
     fun c hc => (ihS.1 c hc).of_sub (fun z hz => by rcases hz with hz | hz; exact .inl hz; exact .inr (.inl hz))
-  refine ⟨?_, ?_⟩
-  · -- Two-sided `MotiveConv`
-    intro d n Γ β e₁ e₂ T₁ T₂ hΓ hβ hxB hyB hxRep hyRep he₁ he₂
-    obtain ⟨hx'B, e₁', hx'Rep, hsteq⟩ := ihS.2 hnl L hLS d Γ β e₁ hΓ hβ hxB hxRep ⟨T₁, he₁⟩
-    have hsteq' := hsteq T₁ he₁
-    cases hdir : dir with
-    | true =>
-      have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv x' y)) L :=
-        hL.mono (fun c hc => by
-          rcases hc with hc | hc | hc
-          · exact .ofKey (.inl hc)
-          · exact hfootX' c hc
-          · exact .ofKey (.inr (.inr hc)))
-      have hc := (ihC1 hdir hnl L hLC).1 d Γ β e₁' e₂ T₁ T₂ hΓ hβ hx'B hyB hx'Rep hyRep hsteq'.right he₂
-      exact hsteq'.trans hc
-    | false =>
-      have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv y x')) L :=
-        hL.mono (fun c hc => by
-          rcases hc with hc | hc | hc
-          · exact .ofKey (.inl hc)
-          · exact .ofKey (.inr (.inr hc))
-          · exact hfootX' c hc)
-      have hc := (ihC2 hdir hnl L hLC).1 d Γ β e₂ e₁' T₂ T₁ hΓ hβ hyB hx'B hyRep hx'Rep he₂ hsteq'.right
-      exact hsteq'.trans (Defeq.retype L.hE hΓ hc.symm hsteq'.right)
-  · -- Both orientations of `HalfTypedConstConv`
-    intro n Γ β
-    refine ⟨?_, ?_⟩
-    · -- Orientation 1 (`x` typed, `y` bare `NonUnfoldable` constant)
-      intro d e₁ u cname cls hΓ hβ hxB hxRep he₁u hyEq hnu
-      obtain ⟨hx'B, e₁', hx'Rep, hsteq⟩ := ihS.2 hnl L hLS d Γ β e₁ hΓ hβ hxB hxRep ⟨.sort u, he₁u⟩
-      have hsteq' := hsteq (.sort u) he₁u
-      cases hdir : dir with
-      | true =>
-        have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv x' y)) L :=
-          hL.mono (fun c hc => by
-            rcases hc with hc | hc | hc
-            · exact .ofKey (.inl hc)
-            · exact hfootX' c hc
-            · exact .ofKey (.inr (.inr hc)))
-        obtain ⟨occ, rc, t, hres, hco, hden, hteq⟩ :=
-          ((ihC1 hdir hnl L hLC).2 Γ β).1 d e₁' u cname cls hΓ hβ hx'B hx'Rep hsteq'.right hyEq hnu
-        exact ⟨occ, rc, t, hres, hco, hden, hsteq'.trans hteq⟩
-      | false =>
-        have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv y x')) L :=
-          hL.mono (fun c hc => by
-            rcases hc with hc | hc | hc
-            · exact .ofKey (.inl hc)
-            · exact .ofKey (.inr (.inr hc))
-            · exact hfootX' c hc)
-        obtain ⟨occ, rc, t, hres, hco, hden, hteq⟩ :=
-          ((ihC2 hdir hnl L hLC).2 Γ β).2 d e₁' u cname cls hΓ hβ hx'B hx'Rep hsteq'.right hyEq hnu
-        exact ⟨occ, rc, t, hres, hco, hden, hsteq'.trans hteq⟩
-    · -- Orientation 2 (`y` typed, `x` bare `NonUnfoldable` constant): impossible since `x` stepped!
-      intro d e₁ u cname cls _ _ _ _ _ hxEq hnu
-      subst hxEq
-      exact (no_step_bare_nonUnfoldable hnu hstep).elim
+  obtain ⟨hx'B, e₁', hx'Rep, hsteq⟩ := ihS.2 hnl L hLS d Γ β e₁ hΓ hβ hxB hxRep ⟨T₁, he₁⟩
+  have hsteq' := hsteq T₁ he₁
+  cases hdir : dir with
+  | true =>
+    have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv x' y)) L :=
+      hL.mono (fun c hc => by
+        rcases hc with hc | hc | hc
+        · exact .ofKey (.inl hc)
+        · exact hfootX' c hc
+        · exact .ofKey (.inr (.inr hc)))
+    have hc := ihC1 hdir hnl L hLC d Γ β e₁' e₂ T₁ T₂ hΓ hβ hx'B hyB hx'Rep hyRep hsteq'.right he₂
+    exact hsteq'.trans hc
+  | false =>
+    have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv y x')) L :=
+      hL.mono (fun c hc => by
+        rcases hc with hc | hc | hc
+        · exact .ofKey (.inl hc)
+        · exact .ofKey (.inr (.inr hc))
+        · exact hfootX' c hc)
+    have hc := ihC2 hdir hnl L hLC d Γ β e₂ e₁' T₂ T₁ hΓ hβ hyB hx'B hyRep hx'Rep he₂ hsteq'.right
+    exact hsteq'.trans (Defeq.retype L.hE hΓ hc.symm hsteq'.right)
 
 theorem sound_convStepR {W : World} {g : GenContextC} {Δ : Ctx} {x y y' : CVal} {dir : Bool}
-    (hstep : Derives W Δ (.step y y'))
     (ihS : SoundnessMotive W g Δ (.step y y'))
     (ihC1 : dir = true → SoundnessMotive W g Δ (.conv x y'))
     (ihC2 : dir = false → SoundnessMotive W g Δ (.conv y' x)) :
     SoundnessMotive W g Δ (.conv x y) := by
-  intro hnl L hL
+  intro hnl L hL d n Γ β e₁ e₂ T₁ T₂ hΓ hβ hxB hyB hxRep hyRep he₁ he₂
   have hLS : WorldAgreesC W g (Form.inputNames W Δ (.step y y')) L :=
     hL.of_sub (fun c hc => by rcases hc with hc | hc; exact .inl hc; exact .inr (.inr hc))
   have hfootY' : ∀ c, CValNames W.node y' c → CFootprint W g (Form.inputNames W Δ (.conv x y)) c :=
     fun c hc => (ihS.1 c hc).of_sub (fun z hz => by rcases hz with hz | hz; exact .inl hz; exact .inr (.inr hz))
-  refine ⟨?_, ?_⟩
-  · -- Two-sided `MotiveConv`
-    intro d n Γ β e₁ e₂ T₁ T₂ hΓ hβ hxB hyB hxRep hyRep he₁ he₂
-    obtain ⟨hy'B, e₂', hy'Rep, hsteq⟩ := ihS.2 hnl L hLS d Γ β e₂ hΓ hβ hyB hyRep ⟨T₂, he₂⟩
-    have hsteq' := hsteq T₂ he₂
-    cases hdir : dir with
-    | true =>
-      have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv x y')) L :=
-        hL.mono (fun c hc => by
-          rcases hc with hc | hc | hc
-          · exact .ofKey (.inl hc)
-          · exact .ofKey (.inr (.inl hc))
-          · exact hfootY' c hc)
-      have hc := (ihC1 hdir hnl L hLC).1 d Γ β e₁ e₂' T₁ T₂ hΓ hβ hxB hy'B hxRep hy'Rep he₁ hsteq'.right
-      exact hc.trans (Defeq.retype L.hE hΓ hsteq'.symm hc.right)
-    | false =>
-      have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv y' x)) L :=
-        hL.mono (fun c hc => by
-          rcases hc with hc | hc | hc
-          · exact .ofKey (.inl hc)
-          · exact hfootY' c hc
-          · exact .ofKey (.inr (.inl hc)))
-      have hc := (ihC2 hdir hnl L hLC).1 d Γ β e₂' e₁ T₂ T₁ hΓ hβ hy'B hxB hy'Rep hxRep hsteq'.right he₁
-      exact (Defeq.retype L.hE hΓ hc.symm he₁).trans (Defeq.retype L.hE hΓ hsteq'.symm (Defeq.retype L.hE hΓ hc.symm he₁).right)
-  · -- Both orientations of `HalfTypedConstConv`
-    intro n Γ β
-    refine ⟨?_, ?_⟩
-    · -- Orientation 1 (`x` typed, `y` bare `NonUnfoldable` constant): impossible since `y` stepped!
-      intro d e₁ u cname cls _ _ _ _ _ hyEq hnu
-      subst hyEq
-      exact (no_step_bare_nonUnfoldable hnu hstep).elim
-    · -- Orientation 2 (`y` typed, `x` bare `NonUnfoldable` constant)
-      intro d e₁ u cname cls hΓ hβ hyB hyRep he₁u hxEq hnu
-      obtain ⟨hy'B, e₁', hy'Rep, hsteq⟩ := ihS.2 hnl L hLS d Γ β e₁ hΓ hβ hyB hyRep ⟨.sort u, he₁u⟩
-      have hsteq' := hsteq (.sort u) he₁u
-      cases hdir : dir with
-      | true =>
-        have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv x y')) L :=
-          hL.mono (fun c hc => by
-            rcases hc with hc | hc | hc
-            · exact .ofKey (.inl hc)
-            · exact .ofKey (.inr (.inl hc))
-            · exact hfootY' c hc)
-        obtain ⟨occ, rc, t, hres, hco, hden, hteq⟩ :=
-          ((ihC1 hdir hnl L hLC).2 Γ β).2 d e₁' u cname cls hΓ hβ hy'B hy'Rep hsteq'.right hxEq hnu
-        exact ⟨occ, rc, t, hres, hco, hden, hsteq'.trans hteq⟩
-      | false =>
-        have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv y' x)) L :=
-          hL.mono (fun c hc => by
-            rcases hc with hc | hc | hc
-            · exact .ofKey (.inl hc)
-            · exact hfootY' c hc
-            · exact .ofKey (.inr (.inl hc)))
-        obtain ⟨occ, rc, t, hres, hco, hden, hteq⟩ :=
-          ((ihC2 hdir hnl L hLC).2 Γ β).1 d e₁' u cname cls hΓ hβ hy'B hy'Rep hsteq'.right hxEq hnu
-        exact ⟨occ, rc, t, hres, hco, hden, hsteq'.trans hteq⟩
+  obtain ⟨hy'B, e₂', hy'Rep, hsteq⟩ := ihS.2 hnl L hLS d Γ β e₂ hΓ hβ hyB hyRep ⟨T₂, he₂⟩
+  have hsteq' := hsteq T₂ he₂
+  cases hdir : dir with
+  | true =>
+    have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv x y')) L :=
+      hL.mono (fun c hc => by
+        rcases hc with hc | hc | hc
+        · exact .ofKey (.inl hc)
+        · exact .ofKey (.inr (.inl hc))
+        · exact hfootY' c hc)
+    have hc := ihC1 hdir hnl L hLC d Γ β e₁ e₂' T₁ T₂ hΓ hβ hxB hy'B hxRep hy'Rep he₁ hsteq'.right
+    exact hc.trans (Defeq.retype L.hE hΓ hsteq'.symm hc.right)
+  | false =>
+    have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv y' x)) L :=
+      hL.mono (fun c hc => by
+        rcases hc with hc | hc | hc
+        · exact .ofKey (.inl hc)
+        · exact hfootY' c hc
+        · exact .ofKey (.inr (.inl hc)))
+    have hc := ihC2 hdir hnl L hLC d Γ β e₂' e₁ T₂ T₁ hΓ hβ hy'B hxB hy'Rep hxRep hsteq'.right he₁
+    exact (Defeq.retype L.hE hΓ hc.symm he₁).trans (Defeq.retype L.hE hΓ hsteq'.symm (Defeq.retype L.hE hΓ hc.symm he₁).right)
 
 end Layered.Nbe.Sound

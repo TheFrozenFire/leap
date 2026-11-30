@@ -56,6 +56,7 @@ def classOf : Option DeclInfo → nbe.Class
 row lookup `decl`, generation's `known` builtins, `natOp`, and native authorization gate. -/
 structure World where
   node : Std.U32 → Option expr_ast.Node
+  srcLevel : Std.U32 → Option level_ast.Univ
   level : Std.U32 → Option Lvl
   decl : Std.U32 → Option DeclInfo
   known : nbe.Known
@@ -63,6 +64,17 @@ structure World where
   authorized : Std.U32 → Prop
 
 namespace World
+
+/-- Syntactic universe-parameter scope check on the source level DAG (`verified_level_scope.rs:8-18`):
+every `Param p` occurring in `W.srcLevel l` belongs to `ps`. -/
+inductive LevelUsesOnly (W : World) : Std.U32 → List Std.U32 → Prop where
+  | zero {l ps} : W.srcLevel l = some .Zero → LevelUsesOnly W l ps
+  | param {l p ps} : W.srcLevel l = some (.Param p) → p ∈ ps → LevelUsesOnly W l ps
+  | succ {l a ps} : W.srcLevel l = some (.Succ a) → LevelUsesOnly W a ps → LevelUsesOnly W l ps
+  | max {l a b ps} : W.srcLevel l = some (.Max a b) → LevelUsesOnly W a ps →
+      LevelUsesOnly W b ps → LevelUsesOnly W l ps
+  | imax {l a b ps} : W.srcLevel l = some (.IMax a b) → LevelUsesOnly W a ps →
+      LevelUsesOnly W b ps → LevelUsesOnly W l ps
 
 def cls (W : World) (n : Std.U32) : nbe.Class := classOf (W.decl n)
 
@@ -472,10 +484,12 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.stringType .io (.str e) τ)
   | stringFullSchema {Δ e n τ} : W.Known W.known.string n → W.Named n [] τ →
       W.StringTypeSchema e → Derives W Δ (.stringType .full (.str e) τ)
-  /-- Fallback `string_type` path (`nbe.rs:2975-2986`): checks `constructor` and compares
-  `actual` against `string` without calling `check_constant(string)`. -/
-  | stringFull {Δ e s L ol olC ctor actual n τ dir} :
+  /-- Fallback `string_type` path (`nbe.rs:2975-2986`, gated per D2 on arity 0 + safety):
+  checks `String` has 0 universe params and is safe in safe scopes (`check_constant(string, [])`),
+  checks `constructor`, and compares `actual` against `string`. -/
+  | stringFull {Δ e s L ol olC ctor actual n d_str τ dir} :
       W.node e = some (.Str s) → W.Known W.known.string n → W.Named n [] τ →
+      W.decl n = some d_str → d_str.params = [] → (Δ.unsafe_ = false → d_str.Safe) →
       Derives W Δ (.strList true s.toList L) → W.Known W.known.string_of_list ol →
       W.Named ol [] olC → Derives W Δ (.apply olC L ctor) →
       Derives W Δ (.vtype .full ctor actual) →
@@ -795,11 +809,13 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | inferFree {Δ g σ e i l} : W.node e = some (.Free i) → Δ.locals i.val = some l →
       Derives W Δ (.infer g σ e l.ty)
   | inferSort {Δ g σ e j u} : W.node e = some (.«Sort» j) → W.level j = some u →
-      (g = .full → Δ.Allows (u.under σ)) →
+      (g = .full → Δ.Allows (u.under σ) ∧ (σ.subst = id → W.LevelUsesOnly j Δ.params)) →
       Derives W Δ (.infer g σ e (.sort (u.under σ).succ))
   | inferConst {Δ g σ e n us ls d T} : W.node e = some (.Const n us) → W.args us = some ls →
       W.decl n = some d → d.params.length = ls.length →
-      (g = .full → (Δ.unsafe_ = false → d.Safe) ∧ ∀ u ∈ ls.map (·.under σ), Δ.Allows u) →
+      (g = .full → (Δ.unsafe_ = false → d.Safe) ∧
+        (∀ u ∈ ls.map (·.under σ), Δ.Allows u) ∧
+        (σ.subst = id → ∀ j ∈ Leap.EndStatement.UniverseArgs.toList us, W.LevelUsesOnly j Δ.params)) →
       Derives W Δ (.constType n (ls.map (·.under σ)) T) →
       Derives W Δ (.infer g σ e T)
   | inferNat {Δ g σ e k n τ} : W.node e = some (.Nat k) →

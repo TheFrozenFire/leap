@@ -432,7 +432,7 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
     intro c hc
     cases CValNames.of_named hstN hc
     exact .ofSpelling ⟨`String, fixed_mem_string, hkm.string ▸ hst.1⟩
-  | stringFull _ hst hstN _ _ _ _ _ _ _ _ _ _ _ _ =>
+  | stringFull _ hst hstN _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ =>
     intro c hc
     cases CValNames.of_named hstN hc
     exact .ofSpelling ⟨`String, fixed_mem_string, hkm.string ▸ hst.1⟩
@@ -1163,11 +1163,11 @@ private theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
     intro ps sc u p _; exact .strCtor h1 (ihL ps sc u p trivial) h3 h4 (ihA ps sc u p trivial)
   | stringIO h1 h2 => intro _ _ _ _ _; exact .stringIO h1 h2
   | stringFullSchema h1 h2 h3 => intro _ _ _ _ _; exact .stringFullSchema h1 h2 h3
-  | stringFull h1 h2 h3 hL h5 h6 happ _ hdir1 hdir2 ihL ihA ihV ihD1 ihD2 =>
+  | stringFull h1 h2 h3 hd_str hparams hsafe hL h5 h6 happ _ hdir1 hdir2 ihL ihA ihV ihD1 ihD2 =>
     intro ps sc u p hok
     have holM : CValMono _ := CValMono_of_named h6 (fun _ hlv => by cases hlv)
     rcases h6 with ⟨cls, hfit, rfl⟩
-    exact .stringFull h1 h2 h3 (ihL ps sc u p hok) h5 ⟨cls, hfit, rfl⟩
+    exact .stringFull h1 h2 h3 hd_str hparams (fun _ => hsafe hok) (ihL ps sc u p hok) h5 ⟨cls, hfit, rfl⟩
       (ihA ps sc u p trivial)
       (ihV ps sc u p ⟨hok, CValMono_of_apply_neutral holM (CValMono_of_strList hL) trivial happ⟩)
       (fun hd => ihD1 hd ps sc u p trivial) (fun hd => ihD2 hd ps sc u p trivial)
@@ -1387,9 +1387,18 @@ private theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
     intro hg; subst hg
     rcases hok with ⟨_, hm⟩
     cases hm with
-    | sort h1' h2' hall =>
+    | sort h1' h2' hall huses =>
       rw [h1] at h1'; cases h1'; rw [h2] at h2'; cases h2'
-      exact Lvl.allowedIn_under_of_nil hall
+      refine ⟨Lvl.allowedIn_under_of_nil hall, fun _ => ?_⟩
+      have hmono : ∀ {l ps₁}, W.LevelUsesOnly l ps₁ → (∀ q ∈ ps₁, q ∈ ps) → W.LevelUsesOnly l ps := by
+        intro l ps₁ h hsub
+        induction h with
+        | zero hz => exact .zero hz
+        | param hp hm => exact .param hp (hsub _ hm)
+        | succ hs _ ih => exact .succ hs (ih hsub)
+        | max hm _ _ ih1 ih2 => exact .max hm (ih1 hsub) (ih2 hsub)
+        | imax hm _ _ ih1 ih2 => exact .imax hm (ih1 hsub) (ih2 hsub)
+      exact hmono huses (fun _ hx => by cases hx)
     | _ => simp_all
   | @inferConst Δ g σ e n us ls d T h1 h2 h3 h4 hgate _ ih =>
     intro ps sc u p hok
@@ -1397,11 +1406,20 @@ private theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
     intro hg; subst hg
     rcases hok with ⟨hu, hm⟩
     cases hm with
-    | const h1' h2' hall =>
+    | const h1' h2' hall huses =>
       rw [h1] at h1'; cases h1'; rw [h2] at h2'; cases h2'
-      refine ⟨fun _ => (hgate rfl).1 hu, fun lv hlv => ?_⟩
-      obtain ⟨lv0, hmem, rfl⟩ := List.mem_map.mp hlv
-      exact Lvl.allowedIn_under_of_nil (hall lv0 hmem)
+      refine ⟨fun _ => (hgate rfl).1 hu, fun lv hlv => ?_, fun _ j hj => ?_⟩
+      · obtain ⟨lv0, hmem, rfl⟩ := List.mem_map.mp hlv
+        exact Lvl.allowedIn_under_of_nil (hall lv0 hmem)
+      · have hmono : ∀ {l ps₁}, W.LevelUsesOnly l ps₁ → (∀ q ∈ ps₁, q ∈ ps) → W.LevelUsesOnly l ps := by
+          intro l ps₁ h hsub
+          induction h with
+          | zero hz => exact .zero hz
+          | param hp hm => exact .param hp (hsub _ hm)
+          | succ hs _ ih => exact .succ hs (ih hsub)
+          | max hm _ _ ih1 ih2 => exact .max hm (ih1 hsub) (ih2 hsub)
+          | imax hm _ _ ih1 ih2 => exact .imax hm (ih1 hsub) (ih2 hsub)
+        exact hmono (huses j hj) (fun _ hx => by cases hx)
     | _ => simp_all
   | inferNat h1 h2 h3 => intro _ _ _ _ _; exact .inferNat h1 h2 h3
   | @inferStr Δ g σ e s τ h1 _ ih =>
@@ -1629,7 +1647,7 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
         cases hb with
         | neutral hhb hab =>
           exact .neutral (ihh hhb) hlen (fun i hi => iha i hi (hab _ (List.getElem_mem hi)))
-      · intro dom body σ ps₀ hnd₀ k ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
+      · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
         cases hb with
         | lam hσ =>
           refine .lam vals h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
@@ -1642,7 +1660,7 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
             | some opt =>
               simp [hget] at hc; subst hc
               exact hcells _ (List.mem_of_getElem? hget)
-      · intro dom body σ ps₀ hnd₀ k ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
+      · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
         cases hb with
         | pi hσ =>
           refine .pi vals h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
@@ -1655,7 +1673,7 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
             | some opt =>
               simp [hget] at hc; subst hc
               exact hcells _ (List.mem_of_getElem? hget)
-      · intro dom body σ ps₀ hnd₀ k ls sub D b B vals _ h1 h2 h3 _ h5 h6 ihd ih hb
+      · intro dom body σ ps₀ hnd₀ k m' Ξ' ls sub D b B vals _ h1 h2 h3 _ h5 h6 ihd ih hb
         cases hb with
         | lamType hdb hσ =>
           refine .lamType vals (ihd hdb) h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
@@ -1689,7 +1707,7 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
     cases hb with
     | neutral hhb hab =>
       exact .neutral (ihh hhb) hlen (fun i hi => iha i hi (hab _ (List.getElem_mem hi)))
-  · intro dom body σ ps₀ hnd₀ k ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
+  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
     cases hb with
     | lam hσ =>
       refine .lam vals h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
@@ -1702,7 +1720,7 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
         | some opt =>
           simp [hget] at hc; subst hc
           exact hcells _ (List.mem_of_getElem? hget)
-  · intro dom body σ ps₀ hnd₀ k ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
+  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
     cases hb with
     | pi hσ =>
       refine .pi vals h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
@@ -1715,7 +1733,7 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
         | some opt =>
           simp [hget] at hc; subst hc
           exact hcells _ (List.mem_of_getElem? hget)
-  · intro dom body σ ps₀ hnd₀ k ls sub D b B vals _ h1 h2 h3 _ h5 h6 ihd ih hb
+  · intro dom body σ ps₀ hnd₀ k m' Ξ' ls sub D b B vals _ h1 h2 h3 _ h5 h6 ihd ih hb
     cases hb with
     | lamType hdb hσ =>
       refine .lamType vals (ihd hdb) h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
@@ -1773,6 +1791,15 @@ private theorem defeq_wk_snoc {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metal
     E[(Γ.snoc D).snoc D₀.wk] ⊢ e.wkFrom n : B.wkFrom n :=
   Defeq.wkFrom Γ (.snoc .nil D₀) D hty
 
+private theorem applyArgs_wk {ζ : Sigs} {ℓ n : Nat} (h : Expr ζ ℓ n) (args : List (Expr ζ ℓ n)) :
+    (applyArgs h args).wk = applyArgs h.wk (args.map Expr.wk) := by
+  induction args generalizing h with
+  | nil => rfl
+  | cons a args ih =>
+    have h1 := ih (.app h a)
+    change (applyArgs (.app h a) args).wk = applyArgs (Expr.app h a).wk (args.map Expr.wk)
+    exact h1
+
 /-- **Item 4 Pre-Lemma 4 (`RepCWkProp`):** extending `Γ` to `Γ.snoc D` and weakening `β` preserves
 `RepC`. -/
 theorem repC_wk {W : World} : RepCWkProp W := by
@@ -1805,19 +1832,19 @@ theorem repC_wk {W : World} : RepCWkProp W := by
   · intro k t h1; exact RepC.nat h1
   · intro e s t h1 h2; exact RepC.str h1 h2
   · intro h args h' args' _ hlen _ ihh iha
-    rw [Metalean.Checker.Value.applySpine_wk]
+    rw [applyArgs_wk]
     exact .neutral ihh (by simpa using hlen) (fun i hi => by simpa using iha i hi)
-  · intro dom body σ ps₀ hnd₀ k ls sub d' b vals h1 h2 h3 _ h5 h6 ih
+  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih
     have het : Metalean.Checker.Value.EnvTyped L.E (Γ.snoc D) (fun v => (sub v).wk) := fun v =>
       let ⟨T, hT⟩ := h2 v; ⟨T.wk, Defeq.wk D hT⟩
     rw [Expr.wk, Expr.wkFrom_lam (Nat.le_refl n), ← Expr.wk, subst_wk_eq, subst_lift_wk_eq]
     exact RepC.lam vals h1 het h3 (fun i hi hs => ih i hi hs) h5 h6
-  · intro dom body σ ps₀ hnd₀ k ls sub d' b vals h1 h2 h3 _ h5 h6 ih
+  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih
     have het : Metalean.Checker.Value.EnvTyped L.E (Γ.snoc D) (fun v => (sub v).wk) := fun v =>
       let ⟨T, hT⟩ := h2 v; ⟨T.wk, Defeq.wk D hT⟩
     rw [Expr.wk, Expr.wkFrom_forallE (Nat.le_refl n), ← Expr.wk, subst_wk_eq, subst_lift_wk_eq]
     exact RepC.pi vals h1 het h3 (fun i hi hs => ih i hi hs) h5 h6
-  · intro dom body σ ps₀ hnd₀ k ls sub D₀ b B vals _ h1 h2 h3 _ h5 h6 ihd ih
+  · intro dom body σ ps₀ hnd₀ k m' Ξ' ls sub D₀ b B vals _ h1 h2 h3 _ h5 h6 ihd ih
     have het : Metalean.Checker.Value.EnvTyped L.E (Γ.snoc D) (fun v => (sub v).wk) := fun v =>
       let ⟨T, hT⟩ := h2 v; ⟨T.wk, Defeq.wk D hT⟩
     have h6' := defeq_wk_snoc (D := D) h6
