@@ -24,21 +24,27 @@ fn parametric(im: &Images, ext: &str) -> Result<Vec<(usize, O, O)>, region::Erro
 
 /// Build the interpreter for these imported images. `setup` registers the host's overrides. The initializers
 /// (`[builtin_init]`, then `[init]`, each in import order) are listed in `init_order`, for [`Rt::run_inits`], with their
-/// images in `init_origins`.
-pub fn load<H: Host>(host: H, im: Images, setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
+/// images in `init_origins`. The IR of the images `first` marks registers before the others': the runtime's functions are
+/// named, a name's first declaration its function, so that of a running program's own import closure is the program's,
+/// whatever other image of its set declares the same name.
+pub fn load<H: Host>(host: H, im: Images, first: &[bool], setup: impl FnOnce(&mut Rt<H>)) -> Result<(Rt<H>, Images), region::Error> {
     let mut rt = Rt::new(host);
     crate::prims::register(&mut rt);
     setup(&mut rt);
-    let cache = directory::Cache::new(&rt, &im);
+    let cache = directory::Cache::new(&rt, &im, first);
     rt.directory_key = cache.as_ref().map(|c| c.key);
     if let Some(cache) = &cache && cache.restore(&mut rt, &im)? {
         rt.fns.finish_image_imports();
         return Ok((rt, im));
     }
-    for m in im.modules() {
-        if let Some(ds) = Images::entries(m.ir.root, "Lean.IR.declMapExt") {
-            for i in 0..unsafe { array_size(ds) } {
-                rt.add_decl(unsafe { array_get(ds, i) });
+    let marked = |i: usize| first.get(i).copied().unwrap_or(false);
+    for pass in [true, false] {
+        for (i, m) in im.modules().iter().enumerate() {
+            if marked(i) != pass { continue; }
+            if let Some(ds) = Images::entries(m.ir.root, "Lean.IR.declMapExt") {
+                for k in 0..unsafe { array_size(ds) } {
+                    rt.add_decl(unsafe { array_get(ds, k) });
+                }
             }
         }
     }
