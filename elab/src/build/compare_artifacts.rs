@@ -91,10 +91,10 @@ pub(crate) fn compare(set_dir: &Path, status: &Path, export: &Path, records: &Pa
             for r in records { *counts.entry(entries.record_kinds.get(r).map_or("", String::as_str)).or_default() += 1; }
             counts
         };
+        // Compatible: the module's own output and the data its importers read are stock's.
+        let difference = difference.or_else(|| entries.first_difference(&names));
         let row = json!({"module": name, "artifact": artifact::hex(&module.hash),
             "compatible": difference.is_none(), "firstDifference": difference,
-            "entriesCompatible": entries.missing_records.is_empty() && entries.extra_records.is_empty(),
-            "entryDifference": entries.first_difference(&names),
             "entryDifferences": {"missing": by_kind(&entries.missing_records), "extra": by_kind(&entries.extra_records)}});
         writeln!(rows, "{row}").expect("write comparison status");
     }
