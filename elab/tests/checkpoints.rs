@@ -2710,3 +2710,13 @@ fn exported_axioms_in_stocks_walk_order() {
         ("CompPoly", include_str!("fixtures/exported_axioms_order_root.lean")),
     ]);
 }
+
+/// A Lean command elaborator of a module the build compiled elaborates a parser declaration it made
+/// (`elabCommand` of an `@[term_parser]` definition), as StrataDDM's `declare_tagged_region` does.
+#[test]
+fn lean_command_elaborates_parser_declaration() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/tagged_region_a.lean")),
+        ("CompPoly", include_str!("fixtures/tagged_region_root.lean")),
+    ]);
+}
