@@ -45,6 +45,16 @@ fn literal_has_occ(env: &Environment, context: &crate::synthetic::Context, liter
     }
     false
 }
+/// Whether one of `exprs` mentions one of `names` ([`has_occ`]).
+fn has_occ_any(t: &Terms, env: &Environment, context: &crate::synthetic::Context, exprs: &[Expr], names: &[Name]) -> bool {
+    for &e in exprs {
+        if has_occ(t, env, context, e, names) {
+            return true;
+        }
+    }
+    false
+}
+
 fn has_occ(t: &Terms, env: &Environment, context: &crate::synthetic::Context, e: Expr, names: &[Name]) -> bool {
     let mut todo = vec![e];
     let mut seen = FxHashSet::default();
@@ -1893,10 +1903,9 @@ fn reject_omitted_reductions(input: &Input, recs: &[Rec], omitted: &[Name]) -> R
         let Kind::Recursor { rules, .. } = &actual.d.kind else {
             unreachable!()
         };
-        for r in rules {
-            if has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, r.rhs, omitted) {
-                return Err("recursor reduces to an undeclared recursor".into());
-            }
+        let rhs: Vec<Expr> = rules.iter().map(|r| r.rhs).collect();
+        if has_occ_any(&input.t, &input.env, &crate::synthetic::Context::LIVE, &rhs, omitted) {
+            return Err("recursor reduces to an undeclared recursor".into());
         }
     }
     Ok(())
@@ -2482,17 +2491,8 @@ impl Nested {
             && let Kind::Inductive { params, all, .. } = &d.kind
         {
             let np = *params;
-            let mut nested = false;
-            if args.len() >= np {
-                let names: Vec<Name> = self.inds.iter().map(|i| i.d.name).collect();
-                for &a in &args[..np] {
-                    if has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, a, &names) {
-                        nested = true;
-                        break;
-                    }
-                }
-            }
-            if nested {
+            let names: Vec<Name> = self.inds.iter().map(|i| i.d.name).collect();
+            if args.len() >= np && has_occ_any(&input.t, &input.env, &crate::synthetic::Context::LIVE, &args[..np], &names) {
                 if args[..np].iter().any(|&a| input.t.meta[a as usize].short_bound() > 0) {
                     return Err(format!("invalid nested inductive datatype '{}', nested inductive datatypes parameters cannot contain local variables.", input.env.names()[n as usize]).into());
                 }
