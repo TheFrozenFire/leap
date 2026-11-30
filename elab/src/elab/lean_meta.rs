@@ -1430,7 +1430,12 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
     };
     match shared {
         Some(shared) => lean_rt::load::load_shared(host, images, shared, setup),
-        None => lean_rt::load::load(host, images, setup)
+        None => {
+            // A running program's own import closure registers first: its names are the program's.
+            let program = PROGRAM_ROOTS.with(|c| c.borrow().clone());
+            let first = if program.is_some() { initialized_at_start(&images, program.as_deref()) } else { Vec::new() };
+            lean_rt::load::load(host, images, &first, setup)
+        }
             .unwrap_or_else(|e| panic!("loading the meta layer: {e}")),
     }
 }

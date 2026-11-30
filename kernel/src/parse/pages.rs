@@ -10,14 +10,14 @@ pub(crate) fn trim_decoded_pages(input: &mut Input) {
 }
 
 #[derive(Default)]
-struct Budget {
+pub(crate) struct Budget {
     reclaimable: usize,
     pinned: usize,
     keep: Option<usize>,
 }
 
 impl Budget {
-    fn visit(&mut self, cache: &mut impl PageCache) {
+    pub(crate) fn visit(&mut self, cache: &mut impl PageCache) {
         if let Some(pages) = cache.pages_mut() {
             let bytes = pages.bytes();
             if let Some(keep) = self.keep {
@@ -38,11 +38,7 @@ impl Budget {
         self.visit(&mut input.t.scope.meta);
         self.visit(&mut input.t.u.levels);
         self.visit(&mut input.t.u.map);
-        self.visit(&mut input.env.names);
-        self.visit(&mut input.env.name_keys);
-        self.visit(&mut input.env.name_map);
-        self.visit(&mut input.env.name_intern);
-        self.visit(&mut input.env.decls);
+        input.env.trim_pass(self);
     }
 }
 

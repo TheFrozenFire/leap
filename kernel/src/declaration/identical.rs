@@ -203,7 +203,7 @@ impl Fingerprints {
             return Ok(h);
         }
         let Some(identity) = input.declaration_identity(n) else {
-            return Err(format!("'{}' has no declaration identity", input.env.names[n as usize]).into());
+            return Err(format!("'{}' has no declaration identity", input.env.names()[n as usize]).into());
         };
         let h = match identity.module {
             ModuleIdentity::Native(module) => absorb_bytes(absorb(SEED, 40), module.as_bytes()),
@@ -365,7 +365,7 @@ impl Input {
             | Declaration::Quotient { signature, .. } => signature,
             Declaration::Inductive(_) | Declaration::MutualDefinitions { .. } => unreachable!(),
         };
-        let Some(old) = self.env.decls.get(&signature.name) else {
+        let Some(old) = self.env.decls().get(&signature.name) else {
             return Ok(false);
         };
         let mut eq = Equal::default();
@@ -449,7 +449,7 @@ impl Input {
         }
         let occupied = defs
             .iter()
-            .filter(|d| self.env.decls.contains_key(&d.signature.name))
+            .filter(|d| self.env.decls().contains_key(&d.signature.name))
             .count();
         if occupied == 0 {
             return Ok(false);
@@ -477,7 +477,7 @@ impl Input {
             if !used.insert(i.signature.name) {
                 return Err("duplicate inductive block name".into());
             }
-            if self.env.decls.contains_key(&i.signature.name) {
+            if self.env.decls().contains_key(&i.signature.name) {
                 occupied = true;
             } else {
                 missing = true;
@@ -486,7 +486,7 @@ impl Input {
                 if !used.insert(c.signature.name) {
                     return Err("duplicate inductive block name".into());
                 }
-                if self.env.decls.contains_key(&c.signature.name) {
+                if self.env.decls().contains_key(&c.signature.name) {
                     occupied = true;
                 } else {
                     missing = true;
@@ -513,7 +513,7 @@ impl Input {
         block_params: u32,
         names: &Vec<Name>,
     ) -> Result<()> {
-        let old = &self.env.decls[&i.signature.name];
+        let old = &self.env.decls()[&i.signature.name];
         if !eq.signature(self, &i.signature, old) || old.partial {
             return Err("conflicting duplicate inductive signature".into());
         }
@@ -556,7 +556,7 @@ impl Input {
         parent: Name,
         block_params: u32,
     ) -> Result<()> {
-        let old = &self.env.decls[&c.signature.name];
+        let old = &self.env.decls()[&c.signature.name];
         if !eq.signature(self, &c.signature, old) || old.partial {
             return Err("conflicting duplicate constructor signature".into());
         }
