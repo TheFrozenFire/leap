@@ -43,7 +43,7 @@ struct Compared { compatible: bool, first_difference: Option<String>, ir_compati
 
 /// The stages of a module's build, with their user instructions.
 #[derive(Default)]
-struct Stages {
+pub(super) struct Stages {
     load: u64,
     parse: u64,
     elaborate: u64,
@@ -847,9 +847,9 @@ fn profile_command(module: &str, line: usize, entering: bool) {
 /// the snapshot holds it.
 /// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
 /// in the set's order.
-const SET_DATA: &str = "set-data.json";
+pub(super) const SET_DATA: &str = "set-data.json";
 /// Sparse export forms from the dependency set, indexed before same-named declarations are merged.
-const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
+pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
 
 pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, source: &Path) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
@@ -908,7 +908,7 @@ pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, sourc
 /// The dependencies' kernel image: the replay of their dependency set's kernel sections in order, which
 /// [`install_dependencies`] maps. The image is kept in the build cache for this kernel, keyed by the sections' hashes in
 /// order; when missing, a kernel worker of its own makes it. Lanes share it from the process they are forked from.
-fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &Path) -> DependencyImage {
+pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &Path) -> DependencyImage {
     use crate::artifact::Section;
     // The kernel's ABI, as the name of its base for an export says it.
     let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
@@ -934,13 +934,13 @@ fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &
 }
 
 /// The dependencies' kernel image in the build cache and the kernel sections it replays.
-struct DependencyImage {
+pub(super) struct DependencyImage {
     lease: super::cache::Lease,
     sections: Vec<(u32, crate::artifact::Hash)>,
 }
 
 /// Install the dependencies in the build's kernel from their image ([`prepare_dependencies`]).
-fn install_dependencies(cx: &mut Cx, image: &DependencyImage) {
+pub(super) fn install_dependencies(cx: &mut Cx, image: &DependencyImage) {
     let path = image.lease.path.join("kernel.image");
     cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&path, image.sections.clone())
         .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
@@ -995,11 +995,11 @@ pub(super) struct Cx {
     pub(super) parser_boot: Option<(crate::expr::Exprs, crate::env::Env)>,
     pub(super) export: crate::parse::state::Export,
     /// Why the kernel did not load, if it did not.
-    unloaded: Option<String>,
+    pub(super) unloaded: Option<String>,
     /// Stock's build of the project's modules, which a file build compares its own with; none for a plan's build.
     pub(super) reference: Option<Reference>,
     /// The dependency set's checked pairs of stock and own auxiliary declarations, agreed across its modules.
-    set_renamed: FxHashMap<Name, Name>,
+    pub(super) set_renamed: FxHashMap<Name, Name>,
     /// Checked pairs of stock and own auxiliary declarations, by defining project module.
     pub(super) renamed: FxHashMap<u32, Vec<(Name, Name)>>,
     pub(super) out: std::path::PathBuf,
@@ -1408,7 +1408,7 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
 
 /// Send the completed command's declarations while the next command elaborates. The module transaction
 /// accepts them together, or discards its suffix before stock's stand-in replaces a failed build.
-fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {
+pub(super) fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {
     m.select_kernel_branch();
     if m.kernel_pending.is_empty() && !m.kernel.as_ref().is_some_and(|kernel| kernel.has_parked()) { return Ok(()) }
     let i0 = crate::instr::count_with_workers();
@@ -1585,7 +1585,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
 /// and the importers' entries, which outlive the command (the hook is dropped after it) and which the driver leaves
 /// alone meanwhile. It keeps the effects it applied in the command, after the state they started from, so that those
 /// of the environment layers Lean code drops leave it: the state goes back to that start and takes the others again.
-struct CommandParser {
+pub(super) struct CommandParser {
     fe: *mut crate::parse::module::Frontend,
     ps: *mut crate::parse::parsers::Parsers,
     entries: *mut Vec<(Option<Name>, crate::parse::state::Entry)>,
@@ -1603,6 +1603,16 @@ struct ParserJournal {
 }
 
 impl CommandParser {
+    pub(super) fn new(
+        fe: &mut crate::parse::module::Frontend,
+        ps: &mut crate::parse::parsers::Parsers,
+        entries: &mut Vec<(Option<Name>, crate::parse::state::Entry)>,
+        boot: Option<(*const crate::expr::Exprs, *const crate::env::Env)>,
+        aliases: std::rc::Rc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
+        text: std::rc::Rc<str>,
+    ) -> Self {
+        Self { fe, ps, entries, boot, aliases, text, journal: None }
+    }
     fn run(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
         // The frontend, the tables and the entries outlive the command, and the driver leaves them alone meanwhile.
         let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
@@ -1646,7 +1656,7 @@ impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
 
 /// The parser state changes `effects` of a command applied to the frontend `fe`: what importers see (the global and
 /// scoped entries) added to `parser_entries`.
-fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate::parse::parsers::Parsers, src: &mut crate::parse::parsers::Src, parser_entries: &mut Vec<(Option<crate::name::Name>, crate::parse::state::Entry)>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
+pub(super) fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate::parse::parsers::Parsers, src: &mut crate::parse::parsers::Src, parser_entries: &mut Vec<(Option<crate::name::Name>, crate::parse::state::Entry)>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
     use crate::elab::command::ParserEffect;
     for p in effects {
         match p {
@@ -1717,7 +1727,7 @@ fn decode_lossy_utf8(b: &[u8]) -> String {
 
 /// The exception `x` a command ends with as Lean has it: a spent heartbeat budget, which a step that cannot fail
 /// (`whnf`) met first, is Lean's `checkSystem "whnf"`.
-fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> crate::meta::Ex {
+pub(super) fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> crate::meta::Ex {
     match x {
         crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.formatted().is_some_and(|s| s.starts_with("(deterministic) timeout")) => e.m.limit_error("whnf"),
         x => x,
@@ -1725,7 +1735,7 @@ fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::
 }
 
 /// An elaboration error as the board shows it.
-fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> String {
+pub(super) fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> String {
     use crate::meta::Ex;
     if crate::stack::take_exceeded() {
         return "declined: recursion depth".to_string();

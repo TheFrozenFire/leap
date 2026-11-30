@@ -1,13 +1,16 @@
 //! LSP Watchdog / Coordinator process (`lean --server`, `lake serve`, `leap serve`).
 //!
 //! Owns the client stdio JSON-RPC stream, performs the `initialize`/`initialized` handshake,
-//! spawns and supervises one isolated `leap-elab lsp-worker` child process per open file,
+//! resolves workspace plans & dependency sets, spawns and supervises one isolated
+//! `leap-elab lsp-worker` child process per open file, handles header-change worker restarts,
 //! routes notifications/requests/cancellations, and enforces clean LSP `shutdown`/`exit`.
 use crate::lsp::jsonrpc::{self, ErrorCode, Message, RequestId};
 use crate::lsp::protocol::*;
 use rustc_hash::FxHashMap;
 use serde_json::{Value, json};
+use std::fs::File;
 use std::io::{self, BufReader, BufWriter};
+use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -23,6 +26,7 @@ struct WorkerHandle {
     child: Child,
     stdin: BufWriter<ChildStdin>,
     latest_version: i64,
+    dependency_build_mode: DependencyBuildMode,
 }
 
 impl WorkerHandle {
@@ -33,7 +37,6 @@ impl WorkerHandle {
     fn terminate(mut self) {
         let _ = self.send(&Message::notification("exit", Value::Null));
         drop(self.stdin);
-        // Give the worker a short moment to exit cleanly before killing.
         for _ in 0..20 {
             if let Ok(Some(_)) = self.child.try_wait() {
                 return;
@@ -45,17 +48,22 @@ impl WorkerHandle {
     }
 }
 
+struct PendingRequest {
+    uri: String,
+    method: String,
+    params: Value,
+}
+
 struct Watchdog {
-    out: BufWriter<io::Stdout>,
+    out: BufWriter<File>,
     tx: Sender<Event>,
     workers: FxHashMap<String, WorkerHandle>,
-    pending_requests: FxHashMap<RequestId, String>,
+    pending_requests: FxHashMap<RequestId, PendingRequest>,
     next_gen: u64,
     incremental_diagnostic_support: bool,
     silent_diagnostic_support: bool,
     workspace_dir: String,
     lake_mode: bool,
-    extra_args: Vec<String>,
 }
 
 impl Watchdog {
@@ -63,14 +71,30 @@ impl Watchdog {
         jsonrpc::write_message(&mut self.out, msg)
     }
 
-    fn spawn_worker(&mut self, open: &DidOpenTextDocumentParams) -> io::Result<()> {
-        let uri = open.text_document.uri.clone();
+    fn spawn_worker(
+        &mut self,
+        uri: String,
+        version: i64,
+        text: String,
+        dependency_build_mode: DependencyBuildMode,
+        preserve_waiters: bool,
+    ) -> io::Result<()> {
         if let Some(old) = self.workers.remove(&uri) {
-            self.fail_pending_for_uri(&uri, ErrorCode::WorkerExited, "File worker restarted.");
+            if !preserve_waiters {
+                self.fail_pending_for_uri(&uri, ErrorCode::WorkerExited, "File worker restarted.");
+            }
             old.terminate();
         }
         let generation = self.next_gen;
         self.next_gen += 1;
+
+        let setup = crate::cli::resolve_lsp_document(
+            &uri,
+            &text,
+            Path::new(&self.workspace_dir),
+            self.lake_mode,
+            dependency_build_mode,
+        );
 
         let exe = std::env::current_exe()?;
         let parent = unsafe { libc::getpid() };
@@ -82,7 +106,6 @@ impl Watchdog {
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::process::CommandExt;
-            // Ensure file workers do not outlive a killed watchdog.
             unsafe {
                 cmd.pre_exec(move || {
                     if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
@@ -122,24 +145,43 @@ impl Watchdog {
             generation,
             child,
             stdin: BufWriter::new(child_stdin),
-            latest_version: open.text_document.version,
+            latest_version: version,
+            dependency_build_mode,
         };
         let init_params = WorkerInitParams {
             uri: uri.clone(),
-            version: open.text_document.version,
-            text: open.text_document.text.clone(),
-            dependency_build_mode: open.dependency_build_mode.unwrap_or_default(),
+            version,
+            text,
+            dependency_build_mode,
             incremental_diagnostic_support: self.incremental_diagnostic_support,
             silent_diagnostic_support: self.silent_diagnostic_support,
-            workspace_dir: self.workspace_dir.clone(),
-            lake_mode: self.lake_mode,
-            extra_args: self.extra_args.clone(),
+            set_dir: setup.set_dir.display().to_string(),
+            file_path: setup.file_path.display().to_string(),
+            module_name: setup.module_name,
+            module_settings: setup.module_settings,
+            natives: setup.natives,
+            precompiled: setup.precompiled,
+            startup_error: setup.startup_error,
         };
         let init_msg = Message::notification(
             "$/leap/workerInit",
             serde_json::to_value(init_params).expect("serialize WorkerInitParams"),
         );
         handle.send(&init_msg)?;
+
+        // Re-forward preserved pending requests (e.g. `waitForDiagnostics` across a header-change restart).
+        if preserve_waiters {
+            let to_resend: Vec<(RequestId, String, Value)> = self
+                .pending_requests
+                .iter()
+                .filter(|(_, req)| req.uri == uri)
+                .map(|(id, req)| (id.clone(), req.method.clone(), req.params.clone()))
+                .collect();
+            for (id, method, params) in to_resend {
+                let _ = handle.send(&Message::request(id, method, params));
+            }
+        }
+
         self.workers.insert(uri, handle);
         Ok(())
     }
@@ -148,7 +190,7 @@ impl Watchdog {
         let ids: Vec<RequestId> = self
             .pending_requests
             .iter()
-            .filter_map(|(id, u)| (u == uri).then(|| id.clone()))
+            .filter_map(|(id, req)| (req.uri == uri).then(|| id.clone()))
             .collect();
         for id in ids {
             self.pending_requests.remove(&id);
@@ -170,7 +212,14 @@ impl Watchdog {
             "textDocument/didOpen" => {
                 match serde_json::from_value::<DidOpenTextDocumentParams>(params) {
                     Ok(open) => {
-                        if let Err(e) = self.spawn_worker(&open) {
+                        let build_mode = open.dependency_build_mode.unwrap_or_default();
+                        if let Err(e) = self.spawn_worker(
+                            open.text_document.uri.clone(),
+                            open.text_document.version,
+                            open.text_document.text,
+                            build_mode,
+                            false,
+                        ) {
                             eprintln!("leap-lsp: failed to start file worker for {}: {e}", open.text_document.uri);
                         }
                     }
@@ -202,7 +251,6 @@ impl Watchdog {
                         self.fail_pending_for_uri(&uri, ErrorCode::WorkerExited, "Document closed.");
                         worker.terminate();
                     }
-                    // Clear client diagnostics for the closed document.
                     let clear = PublishDiagnosticsParams {
                         uri,
                         version: None,
@@ -217,7 +265,7 @@ impl Watchdog {
             }
             "$/cancelRequest" => {
                 if let Ok(cancel) = serde_json::from_value::<CancelParams>(params.clone())
-                    && let Some(uri) = self.pending_requests.get(&cancel.id).cloned()
+                    && let Some(uri) = self.pending_requests.get(&cancel.id).map(|r| r.uri.clone())
                     && let Some(worker) = self.workers.get_mut(&uri)
                 {
                     let _ = worker.send(&Message::notification(method, params));
@@ -259,7 +307,10 @@ impl Watchdog {
             ))?;
             return Ok(false);
         };
-        self.pending_requests.insert(id.clone(), uri);
+        self.pending_requests.insert(
+            id.clone(),
+            PendingRequest { uri, method: method.clone(), params: params.clone() },
+        );
         if let Err(e) = worker.send(&Message::request(id.clone(), method, params)) {
             self.pending_requests.remove(&id);
             self.write_client(&Message::error(
@@ -277,9 +328,15 @@ fn is_supported_worker_request(method: &str) -> bool {
 }
 
 /// Run the LSP watchdog/coordinator over stdio.
-pub fn run(args: &[String], lake_mode: bool) -> i32 {
+pub fn run(_args: &[String], lake_mode: bool) -> i32 {
+    let mut stdout = match crate::lsp::take_protocol_stdout() {
+        Ok(w) => w,
+        Err(e) => {
+            eprintln!("leap-lsp: failed to detach protocol stdout: {e}");
+            return 1;
+        }
+    };
     let mut stdin = BufReader::new(io::stdin());
-    let mut stdout = BufWriter::new(io::stdout());
 
     // 1. Handshake: wait for `initialize`, rejecting other requests with ServerNotInitialized.
     let init_params: InitializeParams = loop {
@@ -371,7 +428,6 @@ pub fn run(args: &[String], lake_mode: bool) -> i32 {
         silent_diagnostic_support: lean_caps.silent_diagnostic_support,
         workspace_dir,
         lake_mode,
-        extra_args: args.to_vec(),
     };
 
     let mut shutdown_requested = false;
@@ -416,9 +472,7 @@ pub fn run(args: &[String], lake_mode: bool) -> i32 {
                             }
                         }
                     }
-                    Message::Response { .. } | Message::ResponseError { .. } => {
-                        // Response to server->client requests like `client/registerCapability`.
-                    }
+                    Message::Response { .. } | Message::ResponseError { .. } => {}
                 }
             }
             Event::Client(Ok(None)) => {
@@ -432,6 +486,20 @@ pub fn run(args: &[String], lake_mode: bool) -> i32 {
             Event::WorkerMsg { uri, generation, msg } => {
                 let is_current = wd.workers.get(&uri).is_some_and(|w| w.generation == generation);
                 if !is_current {
+                    continue;
+                }
+                if let Message::Notification { ref method, ref params } = msg
+                    && method == "$/leap/headerChanged"
+                {
+                    if let Ok(hc) = serde_json::from_value::<HeaderChangedParams>(params.clone()) {
+                        let build_mode = wd
+                            .workers
+                            .get(&uri)
+                            .map_or(DependencyBuildMode::Never, |w| w.dependency_build_mode);
+                        if let Err(e) = wd.spawn_worker(hc.uri, hc.version, hc.text, build_mode, true) {
+                            eprintln!("leap-lsp: failed to restart worker on header change for {uri}: {e}");
+                        }
+                    }
                     continue;
                 }
                 match &msg {
@@ -460,7 +528,7 @@ pub fn run(args: &[String], lake_mode: bool) -> i32 {
     if shutdown_requested { 0 } else { 1 }
 }
 
-fn run_post_shutdown(stdin: &mut BufReader<io::Stdin>, stdout: &mut BufWriter<io::Stdout>) -> i32 {
+fn run_post_shutdown(stdin: &mut BufReader<io::Stdin>, stdout: &mut BufWriter<File>) -> i32 {
     loop {
         match jsonrpc::read_message(stdin) {
             Ok(Some(Message::Notification { method, .. })) if method == "exit" => return 0,

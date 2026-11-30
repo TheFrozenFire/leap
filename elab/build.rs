@@ -86,6 +86,58 @@ fn main() {
     }
     toolchain(&mut images);
     println!("cargo:rustc-env=LEAP_IMAGE_CACHE_ID={}", images.finalize());
+    version_info();
+}
+
+/// Embed `LEAP_VERSION` and `LEAP_COMMIT` for `leap --version` / `lean --version`.
+/// Kept outside `LEAP_BUILD_ID` so commit/tag metadata does not invalidate runtime caches.
+fn version_info() {
+    println!("cargo:rerun-if-env-changed=LEAP_VERSION");
+    println!("cargo:rerun-if-env-changed=LEAP_COMMIT");
+
+    let git = |args: &[&str]| -> Option<String> {
+        let out = Command::new("git").args(args).output().ok()?;
+        out.status.success().then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned())
+            .filter(|s| !s.is_empty())
+    };
+    if let Some(head_path) = git(&["rev-parse", "--git-path", "HEAD"]) {
+        println!("cargo:rerun-if-changed={head_path}");
+        if let Ok(head) = fs::read_to_string(&head_path)
+            && let Some(sym) = head.trim().strip_prefix("ref: ")
+            && let Some(ref_path) = git(&["rev-parse", "--git-path", sym])
+            && Path::new(&ref_path).exists()
+        {
+            println!("cargo:rerun-if-changed={ref_path}");
+        }
+    }
+    if let Some(packed) = git(&["rev-parse", "--git-path", "packed-refs"])
+        && Path::new(&packed).exists()
+    {
+        println!("cargo:rerun-if-changed={packed}");
+    }
+
+    let env_non_empty = |k: &str| std::env::var(k).ok().map(|v| v.trim().to_owned()).filter(|v| !v.is_empty());
+    let version = env_non_empty("LEAP_VERSION")
+        .map(|v| v.strip_prefix('v').unwrap_or(&v).to_owned())
+        .or_else(|| {
+            let desc = git(&["describe", "--tags", "--match", "v*", "--long"])?;
+            // Format: <tag>-<distance>-g<sha>
+            let (before_sha, _) = desc.rsplit_once("-g")?;
+            let (tag, dist) = before_sha.rsplit_once('-')?;
+            let base = tag.strip_prefix('v').unwrap_or(tag);
+            if dist == "0" {
+                Some(base.to_owned())
+            } else {
+                Some(format!("{base}+{dist}"))
+            }
+        })
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").to_owned());
+    let commit = env_non_empty("LEAP_COMMIT")
+        .or_else(|| git(&["rev-parse", "--short=10", "HEAD"]))
+        .unwrap_or_else(|| "unknown".to_owned());
+
+    println!("cargo:rustc-env=LEAP_VERSION={version}");
+    println!("cargo:rustc-env=LEAP_COMMIT={commit}");
 }
 
 /// The compiler and the build's configuration.
