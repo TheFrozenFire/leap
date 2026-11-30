@@ -401,7 +401,13 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
     ExtendedOK (EngineRd e') ∧
     EnvRep (EngineRd e') r (σ.push a) ∧
     e' = { e with s := { e.s with envs := e'.s.envs, frame_values := e'.s.frame_values,
-                                  extended := e'.s.extended } } := by
+                                  extended := e'.s.extended } } ∧
+    ((EnvIndexHas e.s.extended r ∧
+      (∀ e0, EnvIndexHas e'.s.extended e0 → EnvIndexHas e.s.extended e0) ∧
+      ∃ nd, (EngineRd e).envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value) ∨
+     ((EngineRd e).envAt r = none ∧
+      (∀ e0, EnvIndexHas e'.s.extended e0 → e0 = r ∨ EnvIndexHas e.s.extended e0) ∧
+      ∃ nd, (EngineRd e').envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value)) := by
   obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
   have hi4Val : i4.val = p1.len.val + 1 := by
     have := UScalar.add_equiv p1.len 1#u32
@@ -478,7 +484,10 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
     · obtain ⟨nd, hnd, hp⟩ := hext0 e0 (hsub e0 hold)
       exact ⟨nd, henvsExt _ _ hnd, fun R' hx' => hp R' (hstExt.trans hx')⟩
     · exact ⟨_, hnewAt, hpushAny⟩
-  exact ⟨hstExt, hready1, hch1, hext1, hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), rfl⟩
+  exact ⟨hstExt, hready1, hch1, hext1, hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), rfl,
+    .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
+      fun e0 he0 => by rcases hentries e0 he0 with hold | rfl; exact .inr (hsub e0 hold); exact .inl rfl,
+      _, hnewAt, rfl, rfl⟩⟩
 
 /-- `nbe.Engine.extend` interns `(parent, value)` into `s.envs`, creating either
 a `cons` node or a dense-collapsed frame, while preserving `StoreExtends`,
@@ -497,7 +506,13 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
     ExtendedOK (EngineRd e') ∧
     EnvRep (EngineRd e') r (σ.push a) ∧
     e' = { e with s := { e.s with envs := e'.s.envs, frame_values := e'.s.frame_values,
-                                  extended := e'.s.extended } } := by
+                                  extended := e'.s.extended } } ∧
+    ((EnvIndexHas e.s.extended r ∧
+      (∀ e0, EnvIndexHas e'.s.extended e0 → EnvIndexHas e.s.extended e0) ∧
+      ∃ nd, (EngineRd e).envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value) ∨
+     ((EngineRd e).envAt r = none ∧
+      (∀ e0, EnvIndexHas e'.s.extended e0 → e0 = r ∨ EnvIndexHas e.s.extended e0) ∧
+      ∃ nd, (EngineRd e').envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value)) := by
   unfold nbe.Engine.extend at h
   obtain ⟨hash, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨p, ei⟩, hprobe, h⟩ := bind_eq_ok h
@@ -516,7 +531,8 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
     have hvalNd : nd.value = value := by rw [hndEq]; exact hvalEq
     have hrep := hpush (EngineRd { e with s := { e.s with extended := ei } }) hstExt σ a
       (hparNd ▸ henv.mono hstExt) (hvalNd ▸ ha.mono hstExt)
-    exact ⟨hstExt, hready1, hch.mono_same_envs rfl, hext0.mono hstExt hsub, hrep, rfl⟩
+    exact ⟨hstExt, hready1, hch.mono_same_envs rfl, hext0.mono hstExt hsub, hrep, rfl,
+      .inl ⟨hsub foundId hres.1, hsub, nd, hnd, hparNd, hvalNd⟩⟩
   | Vacant slot =>
     simp only [lift, bind_ok] at h
     obtain ⟨p1, hp1, h⟩ := bind_eq_ok h
@@ -882,7 +898,10 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                     exact ⟨nd, henvsExt _ _ hnd, fun R' hx' => hp R' (hstExt.trans hx')⟩
                   · exact ⟨_, hnewAt, hpushAny⟩
                 exact ⟨hstExt, hready2, hch2, hext2,
-                  hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), he'Eq⟩
+                  hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), he'Eq,
+                  .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
+                    fun e0 he0 => by rcases hentries e0 he0 with hold | rfl; exact .inr (hsub e0 hold); exact .inl rfl,
+                    _, hnewAt, rfl, rfl⟩⟩
               · rename_i hbnZero
                 have hbnLen0 : base_node.len = 0#u32 := by
                   apply UScalar.eq_of_val_eq
@@ -1000,7 +1019,10 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                     exact ⟨nd, henvsExt _ _ hnd, fun R' hx' => hp R' (hstExt.trans hx')⟩
                   · exact ⟨_, hnewAt, hpushAny⟩
                 exact ⟨hstExt, hready2, hch2, hext2,
-                  hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), he'Eq⟩
+                  hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), he'Eq,
+                  .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
+                    fun e0 he0 => by rcases hentries e0 he0 with hold | rfl; exact .inr (hsub e0 hold); exact .inl rfl,
+                    _, hnewAt, rfl, rfl⟩⟩
             · -- `i7 >= DENSE_FRAME` cons branch!
               exact extend_cons_finish hp1Get hi3Val hbnAt hbaseChoice hch hext0 hready1 hsub hres henv ha h
         · -- `run < 63` cons branch!

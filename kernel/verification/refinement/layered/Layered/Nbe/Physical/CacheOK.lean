@@ -278,6 +278,61 @@ theorem join_allows_right {a b : LocalOrigin} {Δ : Ctx}
       have := hcompat c₁ c₂ rfl rfl
       subst this; exact h
 
+theorem join_assoc (a b c : LocalOrigin) : (a.join b).join c = a.join (b.join c) := by
+  cases a <;> cases b <;> cases c <;> rfl
+
+theorem join_independent_left (o : LocalOrigin) : LocalOrigin.independent.join o = o := rfl
+
+theorem join_independent_right (o : LocalOrigin) : o.join .independent = o := by
+  cases o <;> rfl
+
+def joinList : List LocalOrigin → LocalOrigin
+  | [] => .independent
+  | o :: os => o.join (joinList os)
+
+theorem joinList_append (xs ys : List LocalOrigin) :
+    joinList (xs ++ ys) = (joinList xs).join (joinList ys) := by
+  induction xs with
+  | nil => rfl
+  | cons x xs ih => simp only [List.cons_append, joinList, ih, join_assoc]
+
+theorem joinList_singleton (o : LocalOrigin) : joinList [o] = o :=
+  join_independent_right o
+
+theorem join_allows_refines {a b : LocalOrigin} {Δ : Ctx}
+    (ha : a.Allows Δ) (hb : b.Allows Δ) :
+    (a.join b).Allows Δ ∧ a.Refines (a.join b) ∧ b.Refines (a.join b) := by
+  cases a with
+  | independent =>
+    exact ⟨hb, Refines.independent b, Refines.refl b⟩
+  | dependent c1 =>
+    cases b with
+    | independent =>
+      exact ⟨ha, Refines.refl (.dependent c1), Refines.independent (.dependent c1)⟩
+    | dependent c2 =>
+      have hc : c1 = c2 := ha.symm.trans hb
+      subst hc
+      exact ⟨ha, Refines.refl (.dependent c1), Refines.refl (.dependent c1)⟩
+
+theorem joinList_allows_refines {os : List LocalOrigin} {a : LocalOrigin} {Δ : Ctx}
+    (ha : a.Allows Δ) (hos : ∀ o ∈ os, o.Allows Δ) :
+    (a.join (joinList os)).Allows Δ ∧
+    a.Refines (a.join (joinList os)) ∧
+    ∀ o ∈ os, o.Refines (a.join (joinList os)) := by
+  induction os generalizing a with
+  | nil =>
+    simp only [joinList, join_independent_right]
+    exact ⟨ha, Refines.refl a, fun _ h => nomatch h⟩
+  | cons o rest ih =>
+    have ho : o.Allows Δ := hos o (List.mem_cons_self ..)
+    obtain ⟨h1, h2, h3⟩ := join_allows_refines ha ho
+    obtain ⟨h4, h5, h6⟩ := ih h1 (fun x hx => hos x (List.mem_cons_of_mem _ hx))
+    rw [joinList, ← join_assoc]
+    refine ⟨h4, h2.trans h5, fun x hx => ?_⟩
+    rcases List.mem_cons.mp hx with rfl | hmem
+    · exact h3.trans h5
+    · exact h6 x hmem
+
 theorem allows_rescope {o : LocalOrigin} {Δ : Ctx} {ps sc u pa}
     (h : o.Allows Δ) : o.Allows (Δ.rescope ps sc u pa) := by
   cases o <;> exact h
@@ -424,48 +479,73 @@ theorem LiteralsOK.mono {W R R'} (h : LiteralsOK W R) (hx : StoreExtends R R')
   · exact .inl ⟨k, hn, hr.mono hx⟩
   · exact .inr ⟨s, hn, hr.mono hx⟩
 
-/-- Every handle indexed in `s.neus` has origin bounded by its head and spine origins. -/
-def NeuOriginOK (G : Ghost) (R : Rd) : Prop :=
-  ∀ v, NeuIndexHas R.s.neus v →
-    ∃ h sp, R.slotVal v = some (.Neutral h sp) ∧
-      (∀ n i s, h = .Proj n i s →
-        UsableBy ((G.handles.val s).join (G.handles.spine sp)) (G.handles.val v)) ∧
-      (∀ n l c, h = .Const n l c → UsableBy (G.handles.spine sp) (G.handles.val v)) ∧
-      (∀ lvl ty, h = .Var lvl ty →
-        UsableBy ((G.handles.val ty).join (G.handles.spine sp)) (G.handles.val v)) ∧
-      (∀ lid, h = .Local lid →
-        ∃ info, R.s.locals.val[lid.val]? = some info ∧
-          UsableBy ((G.handles.val info.ty).join (G.handles.spine sp)) (G.handles.val v))
+/-- Canonical origin of a neutral head. -/
+def headOrigin (G : Ghost) (R : Rd) : nbe.Head → LocalOrigin
+  | .Const _ _ _ => .independent
+  | .Proj _ _ s => G.handles.val s
+  | .Var _ ty => G.handles.val ty
+  | .Local lid =>
+    match R.s.locals.val[lid.val]? with
+    | some info => G.handles.val info.head
+    | none => .independent
 
-theorem NeuOriginOK.mono {G G' R R'} (h : NeuOriginOK G R) (hx : StoreExtends R R')
-    (hg : GhostExtends G G' R)
-    (hidx : ∀ v, NeuIndexHas R'.s.neus v → NeuIndexHas R.s.neus v)
-    (hsp : ∀ sp x, R.s.spines.val[sp.val]? = some x → G'.handles.spine sp = G.handles.spine sp)
-    (hvals : ∀ v h0 sp, R.slotVal v = some (.Neutral h0 sp) →
-      (R.s.spines.val[sp.val]?).isSome ∧
-      (∀ n i s, h0 = .Proj n i s → (R.slotVal s).isSome) ∧
-      (∀ lvl ty, h0 = .Var lvl ty → (R.slotVal ty).isSome) ∧
-      (∀ lid info, h0 = .Local lid → R.s.locals.val[lid.val]? = some info → (R.slotVal info.ty).isSome)) :
-    NeuOriginOK G' R' := by
-  intro v hv
-  obtain ⟨hd, sp, hsv, hproj, hconst, hvar, hloc⟩ := h v (hidx v hv)
-  obtain ⟨hspSome, hprojSome, hvarSome, hlocSome⟩ := hvals v hd sp hsv
-  obtain ⟨spVal, hspVal⟩ := Option.isSome_iff_exists.mp hspSome
-  have hvEq : G'.handles.val v = G.handles.val v := hg.vals v _ hsv
-  have hspEq : G'.handles.spine sp = G.handles.spine sp := hsp sp spVal hspVal
-  refine ⟨hd, sp, hx.vals v _ hsv, ?_, ?_, ?_, ?_⟩
-  · intro n i s heq
-    obtain ⟨sv, hsvS⟩ := Option.isSome_iff_exists.mp (hprojSome n i s heq)
-    rw [hg.vals s sv hsvS, hspEq, hvEq]; exact hproj n i s heq
-  · intro n l c heq
-    rw [hspEq, hvEq]; exact hconst n l c heq
-  · intro lvl ty heq
-    obtain ⟨tv, htv⟩ := Option.isSome_iff_exists.mp (hvarSome lvl ty heq)
-    rw [hg.vals ty tv htv, hspEq, hvEq]; exact hvar lvl ty heq
-  · intro lid heq
-    obtain ⟨info, hinfo, hu⟩ := hloc lid heq
-    obtain ⟨tv, htv⟩ := Option.isSome_iff_exists.mp (hlocSome lid info heq hinfo)
-    exact ⟨info, hx.locals _ _ hinfo, by rw [hg.vals info.ty tv htv, hspEq, hvEq]; exact hu⟩
+/-- Every neutral slot in `R.s.vals` carries the exact origin determined by its head
+and spine argument handles, and every spine argument is usable wherever the neutral is. -/
+def NeuOriginOK (G : Ghost) (R : Rd) : Prop :=
+  ∀ (v : nbe.V) (h : nbe.Head) (sp : U32) (vs : List nbe.V),
+    R.slotVal v = some (.Neutral h sp) →
+    SpineHandles R sp vs →
+    G.handles.val v = (headOrigin G R h).join (LocalOrigin.joinList (vs.map G.handles.val)) ∧
+    ∀ u ∈ vs, UsableBy (G.handles.val v) (G.handles.val u)
+
+theorem headOrigin_mono {G G' R R'} (hx : StoreExtends R R') (hg : GhostExtends G G' R)
+    (hlocHead : ∀ (lid : U32) (info : nbe.LocalInfo), R.s.locals.val[lid.val]? = some info →
+      (R.slotVal info.head).isSome)
+    {h : nbe.Head} {ch : CHead} (hr : Reads R .head h ch) :
+    headOrigin G' R' h = headOrigin G R h := by
+  cases hr with
+  | rigid hty => exact hg.valOrigin hty
+  | @loc lid info _ hinfo _ =>
+    simp only [headOrigin, hinfo, hx.locals _ _ hinfo]
+    obtain ⟨x, hx0⟩ := Option.isSome_iff_exists.mp (hlocHead lid info hinfo)
+    exact hg.vals info.head x hx0
+  | const _ => rfl
+  | proj hs => exact hg.valOrigin hs
+
+theorem joinList_map_mono {G G' R} (hg : GhostExtends G G' R) :
+    ∀ {vs : List nbe.V} {args : List CVal}, List.Forall₂ (ReadsVal R) vs args →
+      LocalOrigin.joinList (vs.map G'.handles.val) = LocalOrigin.joinList (vs.map G.handles.val)
+  | [], [], .nil => rfl
+  | _ :: _, _ :: _, .cons ha hrest => by
+    simp only [List.map_cons, LocalOrigin.joinList, hg.valOrigin ha, joinList_map_mono hg hrest]
+
+theorem NeuOriginOK.of_local {G R} (h : NeuOriginOK G R)
+    {v : nbe.V} {lid sp : U32} {info : nbe.LocalInfo} {vs : List nbe.V} {c : Nat}
+    (hsv : R.slotVal v = some (.Neutral (.Local lid) sp))
+    (hinfo : R.s.locals.val[lid.val]? = some info)
+    (hhead : G.handles.val info.head = .dependent c)
+    (hsp : SpineHandles R sp vs) :
+    G.handles.val v = .dependent c := by
+  rw [(h v (.Local lid) sp vs hsv hsp).1]
+  simp only [headOrigin, hinfo, hhead]
+  cases LocalOrigin.joinList (vs.map G.handles.val) <;> rfl
+
+theorem NeuOriginOK.head_usable {G R} (h : NeuOriginOK G R)
+    {v : nbe.V} {hd : nbe.Head} {sp : U32} {vs : List nbe.V}
+    (hsv : R.slotVal v = some (.Neutral hd sp)) (hsp : SpineHandles R sp vs) :
+    UsableBy (G.handles.val v) (headOrigin G R hd) := by
+  intro Δ hΔ
+  rw [(h v hd sp vs hsv hsp).1] at hΔ
+  exact LocalOrigin.join_allows_left hΔ
+
+theorem forall₂_valOrigin_eq {G G' R} (hg : GhostExtends G G' R) :
+    ∀ {vs : List nbe.V} {args : List CVal}, List.Forall₂ (ReadsVal R) vs args →
+      ∀ u ∈ vs, G'.handles.val u = G.handles.val u
+  | [], [], .nil, _, h => nomatch h
+  | x :: _, _ :: _, .cons ha hrest, u, hm => by
+    rcases List.mem_cons.mp hm with rfl | hmem
+    · exact hg.valOrigin ha
+    · exact forall₂_valOrigin_eq hg hrest u hmem
 
 /-! ### 5. The Store Cache Invariant `CacheOK` (Pin `9f5a5d8b4d`) -/
 
@@ -544,9 +624,11 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
   sortsOrigin : ∀ (k : U64) (v : nbe.V), TableHas R.s.sorts k v → G.handles.val v = .independent
   vars : VarsTableOK R
   varsOrigin : ∀ (k : U64) (v : nbe.V), TableHas R.s.vars k v →
-    ∃ (l : U32) (ty : nbe.V), k.val = l.val * 2 ^ 32 + ty.val ∧ UsableBy (G.handles.val ty) (G.handles.val v)
+    ∃ (l : U32) (ty : nbe.V), k.val = l.val * 2 ^ 32 + ty.val ∧
+      (R.slotVal v).isSome ∧ (R.slotVal ty).isSome ∧ UsableBy (G.handles.val ty) (G.handles.val v)
   heads : HeadsTableOK R
-  headsOrigin : ∀ (k : U64) (v : nbe.V), TableHas R.s.heads k v → G.handles.val v = .independent
+  headsOrigin : ∀ (k : U64) (v : nbe.V), TableHas R.s.heads k v →
+    (R.slotVal v).isSome ∧ G.handles.val v = .independent
   literals : LiteralsOK W R
   literalsOrigin : ∀ (e : U32) (v : nbe.V), (e, v) ∈ R.s.literals.contents.entries →
     G.handles.val v = .independent
@@ -560,7 +642,7 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
   substLists : SubstListsTableOK R
   extended : ExtendedOK R
   extendedOrigin : ∀ (e : nbe.EnvId), EnvIndexHas R.s.extended e →
-    ∃ node, R.envAt e = some node ∧
+    ∃ node, R.envAt e = some node ∧ (R.envAt node.parent).isSome ∧ (R.slotVal node.value).isSome ∧
       UsableBy ((G.handles.env node.parent).join (G.handles.val node.value)) (G.handles.env e)
   envChain : EnvChainOK R
   substRoots : SubstRootsOK R
@@ -609,8 +691,10 @@ theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
     (hinsts : ∀ k v, LossyHas R'.s.insts k v → LossyHas R.s.insts k v)
     (hsorts : SortTableOK R' ∧ ∀ k v, TableHas R'.s.sorts k v → G'.handles.val v = .independent)
     (hvars : VarsTableOK R' ∧ ∀ (k : U64) (v : nbe.V), TableHas R'.s.vars k v →
-      ∃ (l : U32) (ty : nbe.V), k.val = l.val * 2 ^ 32 + ty.val ∧ UsableBy (G'.handles.val ty) (G'.handles.val v))
-    (hheads : HeadsTableOK R' ∧ ∀ k v, TableHas R'.s.heads k v → G'.handles.val v = .independent)
+      ∃ (l : U32) (ty : nbe.V), k.val = l.val * 2 ^ 32 + ty.val ∧
+        (R'.slotVal v).isSome ∧ (R'.slotVal ty).isSome ∧ UsableBy (G'.handles.val ty) (G'.handles.val v))
+    (hheads : HeadsTableOK R' ∧ ∀ k v, TableHas R'.s.heads k v →
+      (R'.slotVal v).isSome ∧ G'.handles.val v = .independent)
     (hlits : LiteralsOK W R' ∧ ∀ e v, (e, v) ∈ R'.s.literals.contents.entries →
       G'.handles.val v = .independent)
     (hnats : NatIdsOK R' ∧ ∀ b v, (b, v) ∈ R'.s.nat_ids.contents.entries →
@@ -620,8 +704,8 @@ theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
     (hclists : ConstListsTableOK W R')
     (hslev : SubstLevelsTableOK R')
     (hslist : SubstListsTableOK R')
-    (hext : ExtendedOK R' ∧ ∀ e, EnvIndexHas R'.s.extended e →
-      ∃ node, R'.envAt e = some node ∧
+    (hext : ExtendedOK R' ∧ ∀ (e : nbe.EnvId), EnvIndexHas R'.s.extended e →
+      ∃ node, R'.envAt e = some node ∧ (R'.envAt node.parent).isSome ∧ (R'.slotVal node.value).isSome ∧
         UsableBy ((G'.handles.env node.parent).join (G'.handles.val node.value)) (G'.handles.env e))
     (hchain : EnvChainOK R')
     (hsroots : SubstRootsOK R' ∧ G'.handles.env nbe.ROOT = .independent ∧
@@ -714,6 +798,85 @@ theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
   lists0 := hx.lists _ _ hc.lists0
   spines0 := hx.spines _ _ hc.spines0
 
+theorem CacheOK.sortsOrigin_mono {W G G'} {R R' : Rd}
+    (hc : CacheOK W G R) (hg : GhostExtends G G' R)
+    (hsame : ∀ k v, TableHas R'.s.sorts k v → TableHas R.s.sorts k v) :
+    ∀ k v, TableHas R'.s.sorts k v → G'.handles.val v = .independent := by
+  intro k v hk
+  have hk0 := hsame k v hk
+  obtain ⟨_, _, hsw⟩ := hc.sorts k v hk0
+  exact (hg.vals v _ hsw).trans (hc.sortsOrigin k v hk0)
+
+theorem CacheOK.varsOrigin_mono {W G G'} {R R' : Rd}
+    (hc : CacheOK W G R) (hx : StoreExtends R R') (hg : GhostExtends G G' R)
+    (hsame : ∀ k v, TableHas R'.s.vars k v → TableHas R.s.vars k v) :
+    ∀ (k : U64) (v : nbe.V), TableHas R'.s.vars k v →
+      ∃ (l : U32) (ty : nbe.V), k.val = l.val * 2 ^ 32 + ty.val ∧
+        (R'.slotVal v).isSome ∧ (R'.slotVal ty).isSome ∧ UsableBy (G'.handles.val ty) (G'.handles.val v) := by
+  intro k v hk
+  obtain ⟨l, ty, hkVal, hvS, htyS, hu⟩ := hc.varsOrigin k v (hsame k v hk)
+  obtain ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp hvS
+  obtain ⟨xt, hxt⟩ := Option.isSome_iff_exists.mp htyS
+  exact ⟨l, ty, hkVal, by simp [hx.vals v xv hxv], by simp [hx.vals ty xt hxt],
+    by rw [hg.vals ty xt hxt, hg.vals v xv hxv]; exact hu⟩
+
+theorem CacheOK.headsOrigin_mono {W G G'} {R R' : Rd}
+    (hc : CacheOK W G R) (hx : StoreExtends R R') (hg : GhostExtends G G' R)
+    (hsame : ∀ k v, TableHas R'.s.heads k v → TableHas R.s.heads k v) :
+    ∀ k v, TableHas R'.s.heads k v → (R'.slotVal v).isSome ∧ G'.handles.val v = .independent := by
+  intro k v hk
+  obtain ⟨hvS, ho⟩ := hc.headsOrigin k v (hsame k v hk)
+  obtain ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp hvS
+  exact ⟨by simp [hx.vals v xv hxv], (hg.vals v xv hxv).trans ho⟩
+
+theorem CacheOK.literalsOrigin_mono {W G G'} {R R' : Rd}
+    (hc : CacheOK W G R) (hg : GhostExtends G G' R)
+    (hsame : ∀ e v, (e, v) ∈ R'.s.literals.contents.entries → (e, v) ∈ R.s.literals.contents.entries) :
+    ∀ e v, (e, v) ∈ R'.s.literals.contents.entries → G'.handles.val v = .independent := by
+  intro e v hk
+  have hk0 := hsame e v hk
+  rcases hc.literals e v hk0 with ⟨_, _, hr⟩ | ⟨_, _, hr⟩
+  · exact (hg.valOrigin hr).trans (hc.literalsOrigin e v hk0)
+  · exact (hg.valOrigin hr).trans (hc.literalsOrigin e v hk0)
+
+theorem CacheOK.natIdsOrigin_mono {W G G'} {R R' : Rd}
+    (hc : CacheOK W G R) (hg : GhostExtends G G' R)
+    (hsame : ∀ b v, (b, v) ∈ R'.s.nat_ids.contents.entries → (b, v) ∈ R.s.nat_ids.contents.entries) :
+    ∀ b v, (b, v) ∈ R'.s.nat_ids.contents.entries → G'.handles.val v = .independent := by
+  intro b v hk
+  have hk0 := hsame b v hk
+  obtain ⟨_, hsw, _⟩ := hc.natIds b v hk0
+  exact (hg.vals v _ hsw).trans (hc.natIdsOrigin b v hk0)
+
+theorem CacheOK.extendedOrigin_mono {W G G'} {R R' : Rd}
+    (hc : CacheOK W G R) (hx : StoreExtends R R') (hg : GhostExtends G G' R)
+    (hsame : ∀ e, EnvIndexHas R'.s.extended e → EnvIndexHas R.s.extended e) :
+    ∀ (e : nbe.EnvId), EnvIndexHas R'.s.extended e →
+      ∃ node, R'.envAt e = some node ∧ (R'.envAt node.parent).isSome ∧ (R'.slotVal node.value).isSome ∧
+        UsableBy ((G'.handles.env node.parent).join (G'.handles.val node.value)) (G'.handles.env e) := by
+  intro e hk
+  obtain ⟨node, hnd, hpS, hvS, hu⟩ := hc.extendedOrigin e (hsame e hk)
+  obtain ⟨xp, hxp⟩ := Option.isSome_iff_exists.mp hpS
+  obtain ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp hvS
+  exact ⟨node, hx.envs e node hnd, by simp [hx.envs _ xp hxp], by simp [hx.vals _ xv hxv],
+    by rw [hg.envs _ xp hxp, hg.vals _ xv hxv, hg.envs e node hnd]; exact hu⟩
+
+theorem CacheOK.substRoots_mono {W G G'} {R R' : Rd}
+    (hc : CacheOK W G R) (hx : StoreExtends R R') (hg : GhostExtends G G' R)
+    (hsame : R'.s.substs = R.s.substs) :
+    SubstRootsOK R' ∧ G'.handles.env nbe.ROOT = .independent ∧
+      ∀ (idx : Nat) (sb : nbe.Subst), R'.s.substs.val[idx]? = some sb → G'.handles.env sb.root = .independent := by
+  obtain ⟨⟨rn0, hrn0, h1, h2, h3⟩, hsr⟩ := hc.substRoots
+  refine ⟨⟨⟨rn0, hx.envs _ _ hrn0, h1, h2, h3⟩, fun idx sb hsb => by
+      rw [hsame] at hsb
+      obtain ⟨rn, hrn, h1', h2', h3'⟩ := hsr idx sb hsb
+      exact ⟨rn, hx.envs _ _ hrn, h1', h2', h3'⟩⟩,
+    (hg.envs _ _ hrn0).trans hc.substRootsOrigin.1,
+    fun idx sb hsb => by
+      rw [hsame] at hsb
+      obtain ⟨rn, hrn, _, _, _⟩ := hsr idx sb hsb
+      exact (hg.envs _ _ hrn).trans (hc.substRootsOrigin.2 idx sb hsb)⟩
+
 /-- Transport `CacheOK` when all read-arenas and non-cache interning tables are identical,
 allowing overrides for `prop_val`, `props`, `eval`, or `consts` without unfolding `Reads`. -/
 theorem CacheOK.of_cache_only {W G} {s s' : nbe.Store} {env : env.Environment}
@@ -798,9 +961,16 @@ theorem CacheOK.of_cache_only {W G} {s s' : nbe.Store} {env : env.Environment}
   sorts := hc.sorts.mono hx (fun _ _ hk => by rw [hsorts] at hk; exact hk)
   sortsOrigin k v hk := hc.sortsOrigin k v (by rw [hsorts] at hk; exact hk)
   vars := hc.vars.mono hx (fun _ _ hk => by rw [hvars] at hk; exact hk)
-  varsOrigin k v hk := hc.varsOrigin k v (by rw [hvars] at hk; exact hk)
+  varsOrigin k v hk := by
+    obtain ⟨l, ty, hkVal, hvS, htyS, hu⟩ := hc.varsOrigin k v (by rw [hvars] at hk; exact hk)
+    obtain ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp hvS
+    obtain ⟨xt, hxt⟩ := Option.isSome_iff_exists.mp htyS
+    exact ⟨l, ty, hkVal, by simp [hx.vals v xv hxv], by simp [hx.vals ty xt hxt], hu⟩
   heads := hc.heads.mono hx rfl (fun _ _ hk => by rw [hheads] at hk; exact hk)
-  headsOrigin k v hk := hc.headsOrigin k v (by rw [hheads] at hk; exact hk)
+  headsOrigin k v hk := by
+    obtain ⟨hvS, ho⟩ := hc.headsOrigin k v (by rw [hheads] at hk; exact hk)
+    obtain ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp hvS
+    exact ⟨by simp [hx.vals v xv hxv], ho⟩
   literals := hc.literals.mono hx (fun _ _ hk => by rw [hlits] at hk; exact hk)
   literalsOrigin e v hk := hc.literalsOrigin e v (by rw [hlits] at hk; exact hk)
   natIds := hc.natIds.mono hx (fun _ _ hk => by rw [hnats] at hk; exact hk)
@@ -816,8 +986,10 @@ theorem CacheOK.of_cache_only {W G} {s s' : nbe.Store} {env : env.Environment}
   extended := hc.extended.mono hx (fun _ hk => by rw [hext] at hk; exact hk)
   extendedOrigin e hk := by
     rw [hext] at hk
-    obtain ⟨node, hnd, hu⟩ := hc.extendedOrigin e hk
-    exact ⟨node, hx.envs e node hnd, hu⟩
+    obtain ⟨node, hnd, hpS, hvS, hu⟩ := hc.extendedOrigin e hk
+    obtain ⟨xp, hxp⟩ := Option.isSome_iff_exists.mp hpS
+    obtain ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp hvS
+    exact ⟨node, hx.envs e node hnd, by simp [hx.envs _ xp hxp], by simp [hx.vals _ xv hxv], hu⟩
   envChain := hc.envChain.mono_same_envs henvs
   substRoots := by
     obtain ⟨hroot, hsr⟩ := hc.substRoots
@@ -960,16 +1132,16 @@ theorem CacheOK.setWhnf {W G} {s : nbe.Store} {env : env.Environment}
   refine hc.of_growth hx (.refl _ _) rfl rfl ?_ ?_ ?_ rfl
     (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h) rfl rfl rfl rfl
     (fun _ _ h => h)
-    ⟨hc.sorts.mono hx (fun _ _ h => h), hc.sortsOrigin⟩
-    ⟨hc.vars.mono hx (fun _ _ h => h), hc.varsOrigin⟩
-    ⟨hc.heads.mono hx rfl (fun _ _ h => h), hc.headsOrigin⟩
-    ⟨hc.literals.mono hx (fun _ _ h => h), hc.literalsOrigin⟩
-    ⟨hc.natIds.mono hx (fun _ _ h => h), hc.natIdsOrigin⟩
+    ⟨hc.sorts.mono hx (fun _ _ h => h), hc.sortsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.vars.mono hx (fun _ _ h => h), hc.varsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.heads.mono hx rfl (fun _ _ h => h), hc.headsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.literals.mono hx (fun _ _ h => h), hc.literalsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.natIds.mono hx (fun _ _ h => h), hc.natIdsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
     (hc.listTables.mono hx (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h))
     (hc.imported.mono hx rfl) (hc.constLists.mono hx rfl)
     (hc.substLevels.mono hx rfl) (hc.substLists.mono hx rfl)
-    ⟨hc.extended.mono hx (fun _ h => h), hc.extendedOrigin⟩
-    hc.envChain ⟨hc.substRoots, hc.substRootsOrigin⟩ rfl
+    ⟨hc.extended.mono hx (fun _ h => h), hc.extendedOrigin_mono hx (.refl _ _) (fun _ h => h)⟩
+    hc.envChain (hc.substRoots_mono hx (.refl _ _) rfl) rfl
   · intro u sl hgetU hne
     rw [alloc.vec.Vec.set_val_eq] at hgetU
     by_cases heq : u.val = i.val
@@ -1023,16 +1195,16 @@ theorem CacheOK.setRed {W G} {s : nbe.Store} {env : env.Environment}
   refine hc.of_growth hx (.refl _ _) rfl rfl ?_ ?_ ?_ rfl
     (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h) rfl rfl rfl rfl
     (fun _ _ h => h)
-    ⟨hc.sorts.mono hx (fun _ _ h => h), hc.sortsOrigin⟩
-    ⟨hc.vars.mono hx (fun _ _ h => h), hc.varsOrigin⟩
-    ⟨hc.heads.mono hx rfl (fun _ _ h => h), hc.headsOrigin⟩
-    ⟨hc.literals.mono hx (fun _ _ h => h), hc.literalsOrigin⟩
-    ⟨hc.natIds.mono hx (fun _ _ h => h), hc.natIdsOrigin⟩
+    ⟨hc.sorts.mono hx (fun _ _ h => h), hc.sortsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.vars.mono hx (fun _ _ h => h), hc.varsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.heads.mono hx rfl (fun _ _ h => h), hc.headsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.literals.mono hx (fun _ _ h => h), hc.literalsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.natIds.mono hx (fun _ _ h => h), hc.natIdsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
     (hc.listTables.mono hx (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h))
     (hc.imported.mono hx rfl) (hc.constLists.mono hx rfl)
     (hc.substLevels.mono hx rfl) (hc.substLists.mono hx rfl)
-    ⟨hc.extended.mono hx (fun _ h => h), hc.extendedOrigin⟩
-    hc.envChain ⟨hc.substRoots, hc.substRootsOrigin⟩ rfl
+    ⟨hc.extended.mono hx (fun _ h => h), hc.extendedOrigin_mono hx (.refl _ _) (fun _ h => h)⟩
+    hc.envChain (hc.substRoots_mono hx (.refl _ _) rfl) rfl
   · intro u sl hgetU hne
     rw [alloc.vec.Vec.set_val_eq] at hgetU
     by_cases heq : u.val = i.val

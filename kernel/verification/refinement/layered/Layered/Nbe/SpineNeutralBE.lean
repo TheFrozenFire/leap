@@ -355,6 +355,48 @@ theorem StoreExtends.of_neutral_alloc {s s' : nbe.Store} {env : env.Environment}
   substs := by rw [hsubsts]; exact fun _ _ h => h
   locals := by rw [hlocals]; exact fun _ _ h => h
 
+/-- The concrete list of value handles stored in spine `sp`. -/
+def SpineHandles (R : Rd) (sp : Std.U32) (vs : List nbe.V) : Prop :=
+  ∃ node, R.s.spines.val[sp.val]? = some node ∧
+    vs.length = node.len.val ∧
+    ∀ (k : Nat) (hk : k < vs.length), R.s.spine_args.val[node.start.val + k]? = some (vs[k]'hk)
+
+theorem SpineHandles.functional {R : Rd} {sp : Std.U32} {vs₁ vs₂ : List nbe.V}
+    (h₁ : SpineHandles R sp vs₁) (h₂ : SpineHandles R sp vs₂) : vs₁ = vs₂ := by
+  obtain ⟨n1, hn1, hl1, ha1⟩ := h₁
+  obtain ⟨n2, hn2, hl2, ha2⟩ := h₂
+  rw [hn1] at hn2; cases hn2
+  apply List.ext_getElem (hl1.trans hl2.symm)
+  intro k hk1 hk2
+  have h1 := ha1 k hk1
+  have h2 := ha2 k hk2
+  rw [h1] at h2
+  exact Option.some.inj h2
+
+theorem SpineHandles.mono {R R' : Rd} {sp : Std.U32} {vs : List nbe.V}
+    (h : SpineHandles R sp vs) (hx : StoreExtends R R') : SpineHandles R' sp vs := by
+  obtain ⟨node, hnd, hlen, hargs⟩ := h
+  exact ⟨node, hx.spines _ _ hnd, hlen, fun k hk => hx.spine_args _ _ (hargs k hk)⟩
+
+private theorem forall₂_of_getElem {α β : Type} {P : α → β → Prop} :
+    ∀ {xs : List α} {ys : List β} (hl : xs.length = ys.length),
+      (∀ (k : Nat) (hk : k < xs.length), P (xs[k]'hk) (ys[k]'(hl ▸ hk))) →
+      List.Forall₂ P xs ys
+  | [], [], _, _ => .nil
+  | _ :: xs, _ :: ys, hl, hp =>
+    .cons (hp 0 (Nat.zero_lt_succ _))
+      (forall₂_of_getElem (by simpa using hl) (fun k hk => hp (k + 1) (Nat.succ_lt_succ hk)))
+
+theorem SpineHandles.of_reads {R : Rd} {sp : Std.U32} {args : List CVal}
+    (h : Reads R .spine sp args) : ∃ vs, SpineHandles R sp vs ∧ List.Forall₂ (ReadsVal R) vs args := by
+  cases h with
+  | @spine _ node vs _ hnd hvlen hlen hargs hreads =>
+    exact ⟨vs, ⟨node, hnd, hvlen, hargs⟩, forall₂_of_getElem hlen hreads⟩
+
+theorem SpineHandles.zero {R : Rd} {st : Std.U32}
+    (h0 : R.s.spines.val[0]? = some ⟨st, 0#u32⟩) : SpineHandles R 0#u32 [] :=
+  ⟨⟨st, 0#u32⟩, h0, rfl, fun _ hk => nomatch hk⟩
+
 /-- Reading a neutral value slot from `neutral_apply_slice`'s probe hit predicate. -/
 private theorem neutral_apply_hit_reads {e : nbe.Engine} {head : nbe.Head} {prefix_sp : Std.U32}
     {extra : Slice nbe.V} {v : nbe.V} {ch : CHead} {base extraCodes : List CVal}
@@ -367,7 +409,8 @@ private theorem neutral_apply_hit_reads {e : nbe.Engine} {head : nbe.Head} {pref
     (hextra : List.Forall₂ (ReadsVal (EngineRd e)) extra.val extraCodes)
     (hcall : nbe.Engine.neutral_apply_slice.closure.Insts.CoreOpsFunctionFnTupleVBool.call
       (e.s.vals, head, e.s.spines, total, e.s.spine_args, pstart, plen, extra) v = ok true) :
-    (∃ sp', (EngineRd e).slotVal v = some (.Neutral head sp')) ∧
+    (∃ sp', (EngineRd e).slotVal v = some (.Neutral head sp') ∧
+      ∀ bvs, SpineHandles (EngineRd e) prefix_sp bvs → SpineHandles (EngineRd e) sp' (bvs ++ extra.val)) ∧
     ReadsVal (EngineRd e) v (.neutral ch (base ++ extraCodes)) := by
   unfold nbe.Engine.neutral_apply_slice.closure.Insts.CoreOpsFunctionFnTupleVBool.call at hcall
   simp only [lift, bind_ok] at hcall
@@ -436,22 +479,41 @@ private theorem neutral_apply_hit_reads {e : nbe.Engine} {head : nbe.Head} {pref
               have hs4Eq : s4.val = extra.val := slice_v_eq_true hcall
               have hslotVal : (EngineRd e).slotVal v = some (.Neutral head sp1) := by
                 simp [Rd.slotVal, hgetSlot, hval]
-              refine ⟨⟨sp1, hslotVal⟩, .neutral hslotVal hhead ?_⟩
+              have hstoredLen : stored.val.length = spNode.len.val := by
+                rw [hstoredVal, List.length_take, List.length_drop]
+                omega
+              have hstoredGet : ∀ (k : Nat) (hk : k < spNode.len.val),
+                  e.s.spine_args.val[spNode.start.val + k]? = stored.val[k]? := by
+                intro k hk
+                rw [hstoredVal, List.getElem?_take_of_lt (by omega), List.getElem?_drop]
+              have hspHandles : ∀ bvs, SpineHandles (EngineRd e) prefix_sp bvs →
+                  SpineHandles (EngineRd e) sp1 (bvs ++ extra.val) := by
+                intro bvs ⟨ps', hps', hbvLen, hbaseArgs⟩
+                rw [hps] at hps'; cases hps'
+                refine ⟨spNode, hgetSp, by simp [List.length_append, hbvLen, hspLen, htotal, hplen], ?_⟩
+                intro k hk
+                rw [hstoredGet k (by simp [List.length_append, hbvLen] at hk; omega)]
+                by_cases hkPre : k < plen.val
+                · have hgetS3 : stored.val[k]? = s3.val[k]? := by
+                    rw [hs3Val, List.getElem?_take_of_lt hkPre]
+                  have hgetPref : pref.val[k]? = e.s.spine_args.val[ps.start.val + k]? := by
+                    rw [hprefVal, List.getElem?_take_of_lt (by omega), List.getElem?_drop, hpstart]
+                  rw [hgetS3, hs3Eq, hgetPref, hbaseArgs k (by omega), List.getElem_append_left (by omega)]
+                · have hkEx : k - plen.val < extra.val.length := by
+                    simp [List.length_append, hbvLen] at hk; omega
+                  have hgetS4 : stored.val[k]? = s4.val[k - plen.val]? := by
+                    rw [hs4Val, List.getElem?_drop]; congr 1; omega
+                  rw [hgetS4, hs4Eq, List.getElem?_eq_getElem hkEx, List.getElem_append_right (by omega)]
+                  congr 2; omega
+              refine ⟨⟨sp1, hslotVal, hspHandles⟩, .neutral hslotVal hhead ?_⟩
               cases hsp with
               | @spine _ ps' bvs _ hps' hbvLen hbaseLen hbaseArgs hbaseReads =>
                 rw [hps] at hps'; cases hps'
                 have hextraLen : extraCodes.length = extra.val.length :=
                   (List.Forall₂.length_eq hextra).symm
-                have hstoredLen : stored.val.length = spNode.len.val := by
-                  rw [hstoredVal, List.length_take, List.length_drop]
-                  omega
                 have hlenMatch : stored.val.length = (base ++ extraCodes).length := by
                   simp only [List.length_append, hstoredLen, hspLen, htotal, hplen, hextraLen]
                   omega
-                have hstoredGet : ∀ (k : Nat) (hk : k < spNode.len.val),
-                    e.s.spine_args.val[spNode.start.val + k]? = stored.val[k]? := by
-                  intro k hk
-                  rw [hstoredVal, List.getElem?_take_of_lt (by omega), List.getElem?_drop]
                 refine .spine (vs := stored.val) hgetSp hstoredLen hlenMatch ?_ ?_
                 · intro k hk
                   rw [hstoredGet k (by omega), List.getElem?_eq_getElem hk]
@@ -487,6 +549,23 @@ private theorem neutral_apply_hit_reads {e : nbe.Engine} {head : nbe.Head} {pref
       rw [hval] at hcall
       simp at hcall
 
+private theorem spines_append_nonzero {ss ss' : List nbe.Spine} {st len : Std.U32}
+    (happ : ss' = ss ++ [⟨st, len⟩]) (hlen : len.val ≠ 0) :
+    ∀ (idx : Nat) (nd : nbe.Spine), ss'[idx]? = some nd → nd.len = 0#u32 → ss[idx]? = some nd := by
+  intro idx nd hget hzero
+  rw [happ] at hget
+  by_cases hlt : idx < ss.length
+  · rwa [List.getElem?_append_left hlt] at hget
+  · rw [List.getElem?_append_right (Nat.not_lt.mp hlt)] at hget
+    have hsub : idx - ss.length = 0 := by
+      cases h : idx - ss.length with
+      | zero => rfl
+      | succ k => simp [h] at hget
+    rw [hsub] at hget
+    simp at hget
+    rw [← hget] at hzero
+    exact absurd (congrArg UScalar.val hzero) hlen
+
 /-- Full specification of `nbe.Engine.neutral_apply_slice` on flat spines and `NeuIndex`. -/
 theorem neutral_apply_slice_spec {e e' : nbe.Engine} {head : nbe.Head} {prefix_sp : Std.U32}
     {extra : Slice nbe.V} {v : nbe.V} {ch : CHead} {base extraCodes : List CVal}
@@ -501,9 +580,12 @@ theorem neutral_apply_slice_spec {e e' : nbe.Engine} {head : nbe.Head} {prefix_s
     ReadsVal (EngineRd e') v (.neutral ch (base ++ extraCodes)) ∧
     e' = { e with s := { e.s with vals := e'.s.vals, spines := e'.s.spines,
                                   spine_args := e'.s.spine_args, neus := e'.s.neus } } ∧
-    ((e'.s.vals = e.s.vals ∧ (∃ sp', (EngineRd e).slotVal v = some (.Neutral head sp'))) ∨
+    (∀ (idx : Nat) (nd : nbe.Spine), e'.s.spines.val[idx]? = some nd → nd.len = 0#u32 → e.s.spines.val[idx]? = some nd) ∧
+    ((e'.s.vals = e.s.vals ∧ (∃ sp', (EngineRd e).slotVal v = some (.Neutral head sp') ∧
+        ∀ bvs, SpineHandles (EngineRd e) prefix_sp bvs → SpineHandles (EngineRd e') sp' (bvs ++ extra.val))) ∨
      (v.val = e.s.vals.val.length ∧
-      ∃ sp', e'.s.vals.val = e.s.vals.val ++ [⟨.Neutral head sp', nbe.NONE, nbe.NONE⟩])) := by
+      ∃ sp', e'.s.vals.val = e.s.vals.val ++ [⟨.Neutral head sp', nbe.NONE, nbe.NONE⟩] ∧
+        ∀ bvs, SpineHandles (EngineRd e) prefix_sp bvs → SpineHandles (EngineRd e') sp' (bvs ++ extra.val))) := by
   unfold nbe.Engine.neutral_apply_slice at h
   simp only [lift, bind_ok] at h
   obtain ⟨ps, hpsCall, h⟩ := bind_eq_ok h
@@ -538,7 +620,8 @@ theorem neutral_apply_slice_spec {e e' : nbe.Engine} {head : nbe.Head} {prefix_s
         (by rw [htotalVal, cast_u32_usize_val]) hhead hsp hextra hpred
       have hext : StoreExtends (EngineRd e) (EngineRd { e with s := { e.s with neus := ni } }) :=
         StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-      exact ⟨hext, { hcl with neus := hniReady }, hreads.mono hext, rfl, .inl ⟨rfl, hslotEx⟩⟩
+      exact ⟨hext, { hcl with neus := hniReady }, hreads.mono hext, rfl, fun _ _ h _ => h,
+        .inl ⟨rfl, let ⟨sp', h1, h2⟩ := hslotEx; ⟨sp', h1, fun bvs hb => (h2 bvs hb).mono hext⟩⟩⟩
     | Vacant slot =>
       by_cases htot0 : total = 0#usize
       · simp only [htot0, ↓reduceIte] at h
@@ -570,7 +653,12 @@ theorem neutral_apply_slice_spec {e e' : nbe.Engine} {head : nbe.Head} {prefix_s
             v (.neutral ch (base ++ extraCodes)) := by
           rw [hbaseNil, hextraNil, List.append_nil]
           exact .neutral hslotNew (hhead.mono hext) (Reads.spine_zero hst0)
-        exact ⟨hext, { hcl with neus := hni1Ready }, hreadsNew, rfl, .inr ⟨hvLen, 0#u32, hvalsEq⟩⟩
+        exact ⟨hext, { hcl with neus := hni1Ready }, hreadsNew, rfl, fun _ _ h _ => h,
+          .inr ⟨hvLen, 0#u32, hvalsEq, fun bvs ⟨ps', hps', hbvLen, _⟩ => by
+            rw [hpsGet] at hps'; cases hps'
+            have hb0 : bvs = [] := List.eq_nil_of_length_eq_zero (by omega)
+            have he0 : extra.val = [] := List.eq_nil_of_length_eq_zero (by omega)
+            rw [hb0, he0]; exact SpineHandles.zero (hext.spines _ _ hst0)⟩⟩
       · simp only [htot0, ↓reduceIte] at h
         obtain ⟨startId, hstartId, h⟩ := bind_eq_ok h
         have hstartVal : startId.val = e.s.spine_args.val.length := by
@@ -651,7 +739,33 @@ theorem neutral_apply_slice_spec {e e' : nbe.Engine} {head : nbe.Head} {prefix_s
                   rw [hcodeEq]
                   exact (forall₂_getElem hextra (k - bvs.length) hkEx (by omega)).mono hext
           exact ⟨hext, { hcl with neus := hni1Ready }, .neutral hslotNew (hhead.mono hext) hspNew,
-            rfl, .inr ⟨hvLen, spId, hvalsEq⟩⟩
+            rfl, spines_append_nonzero hspinesVal (by
+              have hne : total.val ≠ 0 := fun hz => htot0 (UScalar.eq_of_val_eq hz)
+              omega),
+            .inr ⟨hvLen, spId, hvalsEq, fun bvs ⟨ps', hps', hbvLen, hbaseArgs⟩ => by
+              rw [hpsGet] at hps'; cases hps'
+              have hsliceEq : (e.s.spine_args.val.drop ps.start.val).take ps.len.val = bvs := by
+                apply List.ext_getElem
+                · rw [List.length_take, List.length_drop, hbvLen]
+                  have hlt : ps.start.val + ps.len.val ≤ e.s.spine_args.val.length := by
+                    simpa [hi2Val] using hsSliceHi
+                  omega
+                · intro k hk1 hk2
+                  have h1 : ((e.s.spine_args.val.drop ps.start.val).take ps.len.val)[k]? =
+                      e.s.spine_args.val[ps.start.val + k]? := by
+                    rw [List.getElem?_take_of_lt (by omega), List.getElem?_drop]
+                  rw [List.getElem?_eq_getElem hk1] at h1
+                  rw [hbaseArgs k hk2] at h1
+                  exact Option.some.inj h1
+              have hsa2Val' : sa2.val = e.s.spine_args.val ++ (bvs ++ extra.val) := by
+                rw [hsa2Val, hsliceEq]
+              have hspGetNew : spines1.val[spId.val]? = some ⟨startId, totId⟩ := by
+                rw [hspinesVal, hspVal, List.getElem?_append_right (Nat.le_refl _)]; simp
+              refine ⟨⟨startId, totId⟩, hspGetNew, by rw [List.length_append, hbvLen, htotIdVal, htotalVal], ?_⟩
+              intro k hk
+              rw [hsa2Val', hstartVal, List.getElem?_append_right (Nat.le_add_right _ _)]
+              simp only [Nat.add_sub_cancel_left]
+              exact List.getElem?_eq_getElem hk⟩⟩
         · simp only [hplenPos, ↓reduceIte] at h
           have hplen0 : ps.len.val = 0 := by
             simp only [gt_iff_lt, UScalar.lt_equiv, cast_u32_usize_val] at hplenPos
@@ -702,7 +816,20 @@ theorem neutral_apply_slice_spec {e e' : nbe.Engine} {head : nbe.Head} {prefix_s
             · intro k hk
               exact (forall₂_getElem hextra k hk (by omega)).mono hext
           exact ⟨hext, { hcl with neus := hni1Ready }, .neutral hslotNew (hhead.mono hext) hspNew,
-            rfl, .inr ⟨hvLen, spId, hvalsEq⟩⟩
+            rfl, spines_append_nonzero hspinesVal (by
+              have hne : total.val ≠ 0 := fun hz => htot0 (UScalar.eq_of_val_eq hz)
+              omega),
+            .inr ⟨hvLen, spId, hvalsEq, fun bvs ⟨ps', hps', hbvLen, _⟩ => by
+              rw [hpsGet] at hps'; cases hps'
+              have hb0 : bvs = [] := List.eq_nil_of_length_eq_zero (by omega)
+              rw [hb0, List.nil_append]
+              have hspGetNew : spines1.val[spId.val]? = some ⟨startId, totId⟩ := by
+                rw [hspinesVal, hspVal, List.getElem?_append_right (Nat.le_refl _)]; simp
+              refine ⟨⟨startId, totId⟩, hspGetNew, htotIdVal.symm, ?_⟩
+              intro k hk
+              rw [hsa1Val, hstartVal, List.getElem?_append_right (Nat.le_add_right _ _)]
+              simp only [Nat.add_sub_cancel_left]
+              exact List.getElem?_eq_getElem hk⟩⟩
 
 /-- Specification of `nbe.Engine.neutral_proj`, constructing `CHead.proj` with an empty spine. -/
 theorem neutral_proj_spec {e e' : nbe.Engine} {s : nbe.V} {n i : Std.U32} {v : nbe.V} {recv : CVal}
@@ -715,9 +842,11 @@ theorem neutral_proj_spec {e e' : nbe.Engine} {s : nbe.V} {n i : Std.U32} {v : n
     ReadsVal (EngineRd e') v (.neutral (.proj n i.val recv) []) ∧
     e' = { e with s := { e.s with vals := e'.s.vals, spines := e'.s.spines,
                                   spine_args := e'.s.spine_args, neus := e'.s.neus } } ∧
-    ((e'.s.vals = e.s.vals ∧ (∃ sp', (EngineRd e).slotVal v = some (.Neutral (.Proj n i s) sp'))) ∨
+    ((e'.s.vals = e.s.vals ∧ (∃ sp', (EngineRd e).slotVal v = some (.Neutral (.Proj n i s) sp') ∧
+        SpineHandles (EngineRd e') sp' [])) ∨
      (v.val = e.s.vals.val.length ∧
-      ∃ sp', e'.s.vals.val = e.s.vals.val ++ [⟨.Neutral (.Proj n i s) sp', nbe.NONE, nbe.NONE⟩])) := by
+      ∃ sp', e'.s.vals.val = e.s.vals.val ++ [⟨.Neutral (.Proj n i s) sp', nbe.NONE, nbe.NONE⟩] ∧
+        SpineHandles (EngineRd e') sp' [])) := by
   unfold nbe.Engine.neutral_proj at h
   simp only [lift, bind_ok] at h
   obtain ⟨st0, hst0⟩ := hsp0
@@ -726,6 +855,10 @@ theorem neutral_proj_spec {e e' : nbe.Engine} {s : nbe.V} {n i : Std.U32} {v : n
     simp [Array.to_slice, Std.Array.empty]
   have hextra : List.Forall₂ (ReadsVal (EngineRd e)) (Array.to_slice (Std.Array.empty nbe.V)).val [] := by
     rw [hempty]; exact .nil
-  simpa using neutral_apply_slice_spec hcl ⟨st0, hst0⟩ (.proj hrecv) hspZero hextra h
+  obtain ⟨hext, hcl', hread, heq, _, hcases⟩ := neutral_apply_slice_spec hcl ⟨st0, hst0⟩ (.proj hrecv) hspZero hextra h
+  refine ⟨hext, hcl', by simpa using hread, heq, ?_⟩
+  rcases hcases with ⟨hvs, sp', hslot, hspH⟩ | ⟨hlen, sp', hvs, hspH⟩
+  · exact .inl ⟨hvs, sp', hslot, by simpa [hempty] using hspH [] (SpineHandles.zero hst0)⟩
+  · exact .inr ⟨hlen, sp', hvs, by simpa [hempty] using hspH [] (SpineHandles.zero hst0)⟩
 
 end Layered.Nbe
