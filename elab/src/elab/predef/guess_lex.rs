@@ -543,8 +543,11 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `generateCombinations?` and `generateMeasures`.
-    fn generate_measures(&self, nums: &[usize]) -> R<Vec<MutualMeasure>> {
+    /// Lean's `generateCombinations?` and `generateMeasures`. The enumeration stops once it has more than 32
+    /// combinations, and those it has are the ones tried: `generateCombinations?` returns the state of its
+    /// enumeration, which its `failure` at the threshold only cuts short, so `generateMeasures`' "Too many
+    /// combinations" is never reached.
+    fn generate_measures(&self, nums: &[usize]) -> Vec<MutualMeasure> {
         let mut combs: Vec<Vec<usize>> = Vec::new();
         let mut idx = 0;
         while nums.iter().all(|&n| idx < n) {
@@ -568,14 +571,12 @@ impl<C: Core> Elab<C> {
             }
             true
         }
-        if !go(nums, &mut Vec::new(), &mut combs) {
-            return err("Too many combinations");
-        }
+        go(nums, &mut Vec::new(), &mut combs);
         let mut out: Vec<MutualMeasure> = combs.into_iter().map(MutualMeasure::Args).collect();
         if nums.len() > 1 {
             out.extend((0..nums.len()).map(MutualMeasure::Func));
         }
-        Ok(out)
+        out
     }
 
     /// Lean's `toTerminationMeasures`.
@@ -648,7 +649,7 @@ impl<C: Core> Elab<C> {
             a.extend(b);
             a
         }).collect();
-        let mutual = self.generate_measures(&measuress.iter().map(|m| m.len()).collect::<Vec<_>>())?;
+        let mutual = self.generate_measures(&measuress.iter().map(|m| m.len()).collect::<Vec<_>>());
         if mutual.len() == 1 {
             let measures = self.to_termination_measures(preds, perms, &param_names, &measuress, &mutual)?;
             self.report_termination_measures(preds, &measures)?;

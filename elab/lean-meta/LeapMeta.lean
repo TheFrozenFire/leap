@@ -4307,6 +4307,37 @@ unsafe def runMainModuleInits (env : Environment) (opts : Options) : IO Unit := 
 def irUses (env : Environment) (d : IR.Decl) : Array Name :=
   IR.collectUsedDecls env [d]
 
+/-- The IR function body `b` with the functions it calls and partially applies renamed by `r`. -/
+partial def renameIRBody (r : Name → Name) : IR.FnBody → IR.FnBody
+  | .vdecl x ty (.fap c ys) b => .vdecl x ty (.fap (r c) ys) (renameIRBody r b)
+  | .vdecl x ty (.pap c ys) b => .vdecl x ty (.pap (r c) ys) (renameIRBody r b)
+  | .vdecl x ty e b => .vdecl x ty e (renameIRBody r b)
+  | .jdecl j xs v b => .jdecl j xs (renameIRBody r v) (renameIRBody r b)
+  | .set x i y b => .set x i y (renameIRBody r b)
+  | .setTag x c b => .setTag x c (renameIRBody r b)
+  | .uset x i y b => .uset x i y (renameIRBody r b)
+  | .sset x i o y ty b => .sset x i o y ty (renameIRBody r b)
+  | .inc x m c p b => .inc x m c p (renameIRBody r b)
+  | .dec x m c p b => .dec x m c p (renameIRBody r b)
+  | .del x b => .del x (renameIRBody r b)
+  | .case t x ty cs => .case t x ty (cs.map fun
+      | .ctor i b => .ctor i (renameIRBody r b)
+      | .default b => .default (renameIRBody r b))
+  | b => b
+
+/-- The IR declarations `decls`, which an evaluation reaches in an environment of its own (one Lake loaded a lakefile
+into, `#eval`'s), under names of evaluation scope `k`: each name and the calls and partial applications among them
+prefixed with `_leap_eval.k`, so that the runtime, whose functions are named, holds them apart from another
+environment's declarations of the same names. With `n` (one of them, or not) under its name there. -/
+def scopeIRDecls (k : Nat) (decls : Array IR.Decl) (n : Name) : Array IR.Decl × Name :=
+  let own : NameSet := decls.foldl (fun s d => s.insert d.name) {}
+  let scope := Name.mkNum `_leap_eval k
+  let r (f : Name) : Name := if own.contains f then scope ++ f else f
+  let decl : IR.Decl → IR.Decl
+    | .fdecl f xs ty b info => .fdecl (r f) xs ty (renameIRBody r b) info
+    | .extern f xs ty ext => .extern (r f) xs ty ext
+  (decls.map decl, r n)
+
 /-- The shell returns a successful `main`'s result as an exit code when its `IO` result type is `UInt32`. -/
 def mainReturnsUInt32 (env : Environment) : Bool :=
   match env.find? `main with
