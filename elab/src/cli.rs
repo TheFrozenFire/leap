@@ -345,9 +345,9 @@ impl Workspace {
 #[derive(Clone, Copy, PartialEq)]
 enum Log { Build, Other }
 
-/// Write the progress and messages of `builds` ([`Workspace::build`]) as Lake does (`✔ [i/n] Built M`, `⚠` with its
-/// messages, `⚠ [i/n] Replayed M` for a module the user's cache had that has messages, `✖ [i/n] Building M` and its
-/// errors, `SEVERITY: FILE:LINE:COL: TEXT`) to `log`'s stream, each module as the last build that has it reports it,
+/// Write the progress and messages of `builds` ([`Workspace::build`]) as Lake does (`✔ [i/n] Built M`, with messages
+/// the icon of their highest severity, `⚠` for a warning, `ℹ` for an info; `[i/n] Replayed M` for a module the user's
+/// cache had that has messages; `✖ [i/n] Building M` and its errors; `SEVERITY: FILE:LINE:COL: TEXT`) to `log`'s stream, each module as the last build that has it reports it,
 /// then their outcome: whether a module failed.
 fn report(ws: &Workspace, plan: &Plan, builds: &[PathBuf], log: Log) -> bool {
     use std::io::Write;
@@ -370,12 +370,14 @@ fn report(ws: &Workspace, plan: &Plan, builds: &[PathBuf], log: Log) -> bool {
         let messages = std::fs::read_to_string(out.join(format!("{m}.messages"))).unwrap_or_default();
         let lines = lake_messages(&messages, &file);
         let error = lines.iter().any(|(severity, _)| *severity == "error");
+        // Lake's `reportJob`: the icon of the log's highest level.
+        let icon = if lines.is_empty() { '✔' } else if lines.iter().any(|(severity, _)| *severity == "warning") { '⚠' } else { 'ℹ' };
         // A module the user's cache had is Lake's replayed job, shown only with its messages (`reportJob`).
         let cached = row["cached"] == true;
         let written = match row["status"].as_str() {
             Some("built") if cached && lines.is_empty() => continue,
-            Some("built") if cached && !error => writeln!(w, "⚠ {progress} Replayed {m}"),
-            Some("built") if !error => writeln!(w, "{} {progress} Built {m}", if lines.is_empty() { '✔' } else { '⚠' }),
+            Some("built") if cached && !error => writeln!(w, "{icon} {progress} Replayed {m}"),
+            Some("built") if !error => writeln!(w, "{icon} {progress} Built {m}"),
             Some("blocked") => continue,
             _ => { failed.push(m.to_owned()); writeln!(w, "✖ {progress} Building {m}") }
         };

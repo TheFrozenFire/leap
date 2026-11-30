@@ -32,13 +32,15 @@ pub fn set_natives(files: impl IntoIterator<Item = (String, std::path::PathBuf)>
 }
 
 /// Load the shared library of `module`'s library's link inputs, once per process, its symbols global so that the
-/// module's code resolves its library's.
+/// module's code resolves its library's. Its own calls bind at their first call: the C code of a library calls back the
+/// library's modules' `@[export]` functions (lean-cvc5's `except_ok_u16`), which their native code, loaded after it,
+/// defines.
 fn load_natives(module: &str) {
     let Some(file) = NATIVES.with(|n| n.borrow().get(module).cloned()) else { return };
     if !NATIVES_LOADED.with(|l| l.borrow_mut().insert(file.clone())) { return; }
     let path = std::ffi::CString::new(file.as_os_str().as_encoded_bytes()).expect("a library path");
     // SAFETY: dlopen of a library the build linked; its initializers are the link inputs' own.
-    let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_NOW | libc::RTLD_GLOBAL) };
+    let handle = unsafe { libc::dlopen(path.as_ptr(), libc::RTLD_LAZY | libc::RTLD_GLOBAL) };
     if handle.is_null() {
         // SAFETY: dlerror's message is valid until the next dl call on this thread.
         let error = unsafe { std::ffi::CStr::from_ptr(libc::dlerror()) }.to_string_lossy().into_owned();
