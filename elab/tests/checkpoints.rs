@@ -2720,3 +2720,10 @@ fn lean_command_elaborates_parser_declaration() {
         ("CompPoly", include_str!("fixtures/tagged_region_root.lean")),
     ]);
 }
+
+/// Each command Lean code elaborates (`elabCommand`) runs its steps on a heartbeat budget of their own, as
+/// `Command.liftCoreM` starts one: many small generated declarations within one command stay within `maxHeartbeats`.
+#[test]
+fn nested_commands_have_their_own_heartbeat_budget() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_command_heartbeats.lean"))]);
+}
