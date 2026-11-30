@@ -166,8 +166,10 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     let (offset, len, kernel_hash) = artifact.place(Section::Kernel).unwrap_or_else(|e| panic!("{module}: {e}"));
     let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
     let modules = meta.modules.as_ref().expect("the build's modules");
-    meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(cx.artifacts.native(k, modules), at)
+    let native = cx.artifacts.native(k, modules);
+    meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(native.clone(), at.clone())
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
+    meta.root_kernels.sources.imported.push((native, at));
     cx.artifacts.set_kernel(k, kernel_hash);
     let meta = &mut cx.e.m;
     meta.kernel_pending.clear();

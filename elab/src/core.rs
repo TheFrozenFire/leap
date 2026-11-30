@@ -707,6 +707,7 @@ impl Core for Meta {
         modules.set_server_level(r, server);
         let visible = modules.visible(r);
         let (view, order) = (modules.view(&visible), modules.import_order(r, &visible));
+        self.root_kernels.add_root(r, self.st.names.display(root), imports.iter().map(|&(i, ..)| i).collect());
         Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
     }
     fn engine(&mut self) -> &mut Meta { self }

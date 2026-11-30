@@ -429,6 +429,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         // The kernel knows the build's own modules by their index here, which their sections name.
         for k in layout.deps..layout.names.len() {
             kernel.register_module(k as u32, &layout.names[k]).expect("register a module of the build");
+            cx.e.m.root_kernels.sources.registered.push((k as u32, layout.names[k].clone()));
         }
     }
     let lane_out;
@@ -926,8 +927,10 @@ struct DependencyImage {
 
 /// Install the dependencies in the build's kernel from their image ([`prepare_dependencies`]).
 fn install_dependencies(cx: &mut Cx, image: &DependencyImage) {
-    cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&image.lease.path.join("kernel.image"), image.sections.clone())
+    let path = image.lease.path.join("kernel.image");
+    cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&path, image.sections.clone())
         .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
+    cx.e.m.root_kernels.sources.image = Some((path, image.sections.clone()));
 }
 
 /// Load the bootstrap set's declarations into a separate expression store and environment sharing `names`,
