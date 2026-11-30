@@ -1519,6 +1519,25 @@ fn unused_simp_args_as_stock() {
     assert!(unused[0].starts_with("31:"), "{messages}");
 }
 
+/// The linters that read info trees find stock's: Batteries' `unnecessarySeqFocus` and Mathlib's `unusedTactic` on
+/// `<;>`'s nodes, none on tactic blocks Lean code's terms postpone (`notation3`, `use`), and a command's `cmdPos` (the
+/// header linter's test) at the top-level command's first token. The fixture's `#guard_msgs` hold stock's messages.
+#[test]
+fn linters_read_stock_info_trees() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/linter_info_trees.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    let positions: Vec<&str> = messages.lines().filter(|l| l.contains("cmdPos is")).collect();
+    assert_eq!(positions.len(), 1, "{messages}");
+    assert!(positions[0].ends_with("cmdPos is the command's first token: true"), "{messages}");
+}
+
+/// `simp`'s discharger decides a hypothesis's parts, not the hypothesis with its metavariables, as stock's does: the
+/// simp arguments that close what is left are used.
+#[test]
+fn simp_discharges_hypotheses_before_instantiating_them() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_discharge_decide.lean"))]);
+}
+
 /// The equation lemma of an alternative an earlier one overlaps keeps `simpH`'s local-context order of the overlap
 /// hypothesis: the equation `injection` splits off the first discriminant comes after the second discriminant's.
 #[test]
@@ -2672,6 +2691,23 @@ fn empty_environment_is_the_engines() {
     check_project(&[("AeneasMeta", include_str!("fixtures/empty_environment.lean"))]);
 }
 
+/// An import root of a running program may not import a module of the build its own module does not import: the
+/// process building a module holds only its imports, so it has neither that module's constants nor its kernel section,
+/// and `importModules` says so. Stock imports any module built before.
+#[test]
+fn an_import_root_refuses_a_build_module_its_module_does_not_import() {
+    let files = [
+        ("Aeneas", include_str!("fixtures/root_build_module_producer.lean")),
+        ("AeneasMeta", include_str!("fixtures/root_build_module_consumer.lean")),
+    ];
+    let project = fixture(&files);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "AeneasMeta", &[]);
+    let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap_or_default();
+    assert!(stderr.contains("importModules: Aeneas is not loaded in this process") || status.contains("importModules: Aeneas is not loaded in this process"),
+        "{stderr}\n{status}");
+}
+
 /// A module that realizes a reserved name another module of the build already holds, behind a private import it
 /// cannot see, lists the realization among its own constants, as stock's own realization of it is.
 #[test]
@@ -2721,21 +2757,16 @@ fn lean_command_elaborates_parser_declaration() {
     ]);
 }
 
-/// The linters that read info trees find stock's: Batteries' `unnecessarySeqFocus` and Mathlib's `unusedTactic` on
-/// `<;>`'s nodes, none on tactic blocks Lean code's terms postpone (`notation3`, `use`), and a command's `cmdPos` (the
-/// header linter's test) at the top-level command's first token. The fixture's `#guard_msgs` hold stock's messages.
+/// Each command Lean code elaborates (`elabCommand`) runs its steps on a heartbeat budget of their own, as
+/// `Command.liftCoreM` starts one: many small generated declarations within one command stay within `maxHeartbeats`.
 #[test]
-fn linters_read_stock_info_trees() {
-    let project = check_project(&[("CompPoly", include_str!("fixtures/linter_info_trees.lean"))]);
-    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
-    let positions: Vec<&str> = messages.lines().filter(|l| l.contains("cmdPos is")).collect();
-    assert_eq!(positions.len(), 1, "{messages}");
-    assert!(positions[0].ends_with("cmdPos is the command's first token: true"), "{messages}");
+fn nested_commands_have_their_own_heartbeat_budget() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_command_heartbeats.lean"))]);
 }
 
-/// `simp`'s discharger decides a hypothesis's parts, not the hypothesis with its metavariables, as stock's does: the
-/// simp arguments that close what is left are used.
+/// `grind`'s term argument `(by aesop : t)` leaves no extra module uses (`extraModUses`) of the lemmas aesop's simp
+/// uses, as stock's doesn't: their records are in an environment the Lean code goes back from.
 #[test]
-fn simp_discharges_hypotheses_before_instantiating_them() {
-    check_project(&[("CompPoly", include_str!("fixtures/simp_discharge_decide.lean"))]);
+fn grind_term_argument_module_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_aesop_param.lean"))]);
 }

@@ -660,6 +660,9 @@ pub enum ImportRootError {
     Unknown(Name),
     /// The imports reach the build's current module.
     Current(Name),
+    /// A module of the build this process has not loaded: neither among the dependencies nor a module it installed or
+    /// built, so neither its constants nor its kernel section are here.
+    NotLoaded(Name),
 }
 
 /// A running program's import root ([`Core::import_root`]).
@@ -703,10 +706,19 @@ impl Core for Meta {
         if let Some(current) = modules.current && imports.iter().any(|&(i, ..)| modules.loaded(i).contains(current)) {
             return Err(ImportRootError::Current(modules.name(current)));
         }
+        if let Some((_, sections)) = &self.root_kernels.sources.image
+            && let Some(&(i, ..)) = imports.iter().find(|&&(i, ..)| {
+                !sections.iter().any(|&(k, _)| k == i) && !self.root_kernels.sources.imported.iter().any(|(m, _)| m.index == i)
+            })
+        {
+            return Err(ImportRootError::NotLoaded(modules.name(i)));
+        }
         let r = modules.add_module(root, &imports, is_module);
         modules.set_server_level(r, server);
         let visible = modules.visible(r);
         let (view, order) = (modules.view(&visible), modules.import_order(r, &visible));
+        let partial_axioms = crate::build::artifacts::seen_as_axioms(&self.root_kernels.sources.partial_axioms, modules, &visible);
+        self.root_kernels.add_root(r, self.st.names.display(root), imports.iter().map(|&(i, ..)| i).collect(), partial_axioms);
         Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
     }
     fn engine(&mut self) -> &mut Meta { self }
