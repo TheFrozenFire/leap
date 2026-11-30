@@ -548,8 +548,11 @@ impl<C: Core> Elab<C> {
         // A realization starts outside the enclosing equation generator's local override.
         let suppressed = std::mem::take(&mut self.suppress_tactic_hygiene);
         // Its environment is the one the declaration enabled realizations in (`enableRealizationsForConst`), public
-        // for a public declaration, whatever scope asks for it.
-        let exporting = self.replace_exporting(!self.m.st_ref().names.is_private(key));
+        // for a public declaration of this module, whatever scope asks for it. An imported declaration's realizations
+        // run in the environment after import (`importRealizationCtx?`), which exports nothing: their auxiliary
+        // declarations are private to the realizing module, and two modules that realize them independently do not
+        // both declare one public name.
+        let exporting = self.replace_exporting(self.m.module_of(owner).is_none() && !self.m.st_ref().names.is_private(key));
         // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());

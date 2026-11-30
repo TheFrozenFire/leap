@@ -2790,3 +2790,16 @@ fn grind_term_argument_module_uses() {
 fn private_nested_structural_fun_induction() {
     check_project(&[("CompPoly", include_str!("fixtures/funind_private_nested.lean"))]);
 }
+
+/// Two modules that realize a function's match congruence equations (`fun_induction`) independently name the
+/// auxiliary sparse `casesOn` their realizations make each under their own module, so that an importer of both has
+/// no two declarations of one name.
+#[test]
+fn diamond_realizations_keep_auxiliary_names_apart() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/sparse_diamond_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/sparse_diamond_b.lean")),
+        ("CompPoly.Multilinear.TransformEquiv", include_str!("fixtures/sparse_diamond_c.lean")),
+        ("CompPoly", include_str!("fixtures/sparse_diamond_root.lean")),
+    ]);
+}
