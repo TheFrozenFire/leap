@@ -443,7 +443,7 @@ pub trait SeesEntry {
     fn sees_entry(&self, module: u32, origin: Name) -> bool;
 }
 
-/// No index, in the links of simp records.
+/// No index, ending a chain of links (simp records', namespace modules').
 const NO_LINK: u32 = u32::MAX;
 
 /// A theorem record of a [`SimpSet`]: the record, the chain of records with its proof at its keys it is in (an index
@@ -1210,9 +1210,12 @@ pub struct Info {
     /// The entries modules added, with the module of each, in load order.
     added: crate::shared::AppendVec<(u32, Added)>,
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
-    /// `namespace_indexed` on use.
+    /// `namespace_indexed` on use: each namespace's latest link in `namespace_links`.
     #[serde(skip)]
-    namespace_modules: SharedMap<Name, crate::shared::Shared<Vec<u32>>>,
+    namespace_heads: SharedMap<Name, u32>,
+    /// Links of a module that declared a namespace and the namespace's earlier link ([`NO_LINK`] for none).
+    #[serde(skip)]
+    namespace_links: crate::shared::AppendVec<(u32, u32)>,
     #[serde(skip)]
     namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
@@ -1491,10 +1494,17 @@ fn project_prefix(parent: u64, module: Name, private: bool, added: usize, instan
 }
 
 impl Info {
-    /// The modules whose entries declare namespace `n` (`namespacesExt`'s imported entries), in load order.
-    pub fn namespace_modules(&mut self, n: Name) -> &[u32] {
+    /// The modules whose entries declare namespace `n` (`namespacesExt`'s imported entries), latest first.
+    pub fn namespace_modules(&mut self, n: Name) -> impl Iterator<Item = u32> + '_ {
         self.index_namespaces();
-        self.namespace_modules.get(&n).map_or(&[], |ms| ms.as_slice())
+        let links = &self.namespace_links;
+        let mut link = self.namespace_heads.get(&n).copied().unwrap_or(NO_LINK);
+        std::iter::from_fn(move || {
+            if link == NO_LINK { return None; }
+            let (m, earlier) = links[link as usize];
+            link = earlier;
+            Some(m)
+        })
     }
 
     /// Index the namespace entries added so far for [`Info::namespace_modules`]. A lanes build's zygote indexes them
@@ -1502,7 +1512,9 @@ impl Info {
     pub fn index_namespaces(&mut self) {
         for i in self.namespace_indexed..self.added.len() {
             if let (m, Added::Namespace(x)) = &self.added[i] {
-                self.namespace_modules.entry(*x).or_default().push(*m);
+                let link = u32::try_from(self.namespace_links.len()).expect("namespace links below 2^32");
+                let earlier = self.namespace_heads.insert(*x, link).unwrap_or(NO_LINK);
+                self.namespace_links.push((*m, earlier));
             }
         }
         self.namespace_indexed = self.added.len();
@@ -1833,22 +1845,20 @@ mod tests {
         info.added.push((10, Added::Namespace(n)));
         info.added.push((11, Added::Namespace(other)));
         let encoded = bincode::serialize(&info).unwrap();
-        let original = info.namespace_modules(n).as_ptr();
-        assert_eq!(info.namespace_modules(n), &[10]);
+        let modules = |info: &mut Info, n| info.namespace_modules(n).collect::<Vec<_>>();
+        assert_eq!(modules(&mut info, n), [10]);
         assert_eq!(bincode::serialize(&info).unwrap(), encoded);
         let mut saved = info.clone();
         let mut branch = info.clone();
-        assert_eq!(saved.namespace_modules(n).as_ptr(), original);
-        assert_eq!(branch.namespace_modules(n).as_ptr(), original);
         branch.added.push((12, Added::Namespace(n)));
         saved.added.push((13, Added::Namespace(n)));
-        assert_eq!(branch.namespace_modules(n), &[10, 12]);
-        assert_eq!(saved.namespace_modules(n), &[10, 13]);
-        assert_eq!(info.namespace_modules(n), &[10]);
-        assert_eq!(branch.namespace_modules(other).as_ptr(), info.namespace_modules(other).as_ptr());
+        assert_eq!(modules(&mut branch, n), [12, 10]);
+        assert_eq!(modules(&mut saved, n), [13, 10]);
+        assert_eq!(modules(&mut info, n), [10]);
+        assert_eq!(modules(&mut branch, other), [11]);
         let mut restored: Info = bincode::deserialize(&bincode::serialize(&branch).unwrap()).unwrap();
-        assert_eq!(restored.namespace_modules(n), &[10, 12]);
-        assert_eq!(restored.namespace_modules(other), &[11]);
+        assert_eq!(modules(&mut restored, n), [12, 10]);
+        assert_eq!(modules(&mut restored, other), [11]);
     }
 
     #[test]
