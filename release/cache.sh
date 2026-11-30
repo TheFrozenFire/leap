@@ -1,0 +1,38 @@
+#!/usr/bin/env bash
+# release/cache.sh DIST: the binary cache of the release that release/build.sh made in DIST, into DIST/cache: each
+# workspace of release/cache-workspaces.txt built cold with the release, in a HOME of its own (an empty ~/.cache/leap),
+# then its dependency modules' cache entries packed (`leap cache pack`) as DIST/cache/FORMAT/KEY.tar.zst with its
+# .sha256. A key serves this release's binary only. Needs network (the workspaces' packages are cloned) and room for
+# the builds.
+set -euo pipefail
+dist=$(realpath "$1")
+here=$(cd "$(dirname "$0")" && pwd)
+tag=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["tag"])' "$dist/metadata.json")
+name=leap-$tag-linux-x86_64
+toolchain=leanprover--lean4---v4.35.0
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+tar -C "$work" -xzf "$dist/$name.tar.gz"
+leap=$work/$name/bin/leap
+export HOME=$work/home
+mkdir -p "$HOME/.cache/leap/toolchains" "$dist/cache"
+ln -s "$work/$name/toolchain" "$HOME/.cache/leap/toolchains/$toolchain"
+grep -v '^#' "$here/cache-workspaces.txt" | while read -r workspace source; do
+  [ -n "$workspace" ] || continue
+  dir=$work/workspaces/$workspace
+  case $source in
+    *@*) git clone -q "${source%@*}" "$dir" && git -C "$dir" checkout -q --detach "${source##*@}" ;;
+    *) mkdir -p "$dir" && cp -r "$here/$source/." "$dir/" ;;
+  esac
+  start=$SECONDS
+  # A workspace that does not build has no cache in this release (its users build its dependencies themselves).
+  if ! (cd "$dir" && "$leap" build) > "$dist/cache-$workspace.log" 2>&1; then
+    echo "release/cache.sh: $workspace did not build, no cache for it (see cache-$workspace.log)" >&2
+    rm -rf "$dir"
+    continue
+  fi
+  (cd "$dir" && "$leap" cache pack "$dist/cache") >> "$dist/cache-$workspace.log" 2>&1
+  echo "release/cache.sh: $workspace built in $((SECONDS - start)) s, packed: $(cd "$dir" && "$leap" cache key)"
+  rm -rf "$dir"
+done
+du -sh "$dist/cache"/*/ 2>/dev/null
