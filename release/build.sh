@@ -33,7 +33,8 @@ done
 revision=$(git -C "$repo" rev-parse HEAD)
 [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] || { echo "release/build.sh: the checkout has changes" >&2; exit 1; }
 
-(cd "$repo/elab" && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --profile measure -q --bin leap-elab --bin leap-launch)
+(cd "$repo/elab" && LEAP_VERSION=$tag LEAP_COMMIT=${revision:0:10} RUSTFLAGS=-Ctarget-cpu=x86-64-v3 \
+  cargo build --profile measure -q --bin leap-elab --bin leap-launch)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 root=$stage/$name
