@@ -124,8 +124,9 @@ leap_set() {
     echo "land: ${head:0:12} reads another artifact toolchain set; refreshing deps/leap/$leap with it from ${from##*/}" >&2
     rm -rf "$dir"
     mkdir -p "$(dirname "$dir")"
-    # A priority lease: the landing waits on it, ahead of bisection probes and other ordinary jobs.
-    env -u REMOTE_VM REMOTE_EXCLUSIVE=1 REMOTE_PRIORITY=1 "$remote/remote-run" bench/remote/leap-refresh.sh "$dir" "$from" ||
+    # On the caller's own VM, as land's other builds: a pool VM would make the landing wait for a lease. The job syncs
+    # the pinned shared data there too, and its OUT (a claim) comes back to the host.
+    "$remote/remote-run" bench/remote/leap-refresh.sh "$dir" "$from" ||
       { echo "land: refreshing the artifact toolchain failed (above; $dir); run land again" >&2; exit 1; }
     "$remote/shared-write" "$remote/leap-publish.sh" "$dir/leapmeta/set" "$leap" ||
       { echo "land: publishing the artifact toolchain set failed (above); run land again" >&2; exit 1; }
