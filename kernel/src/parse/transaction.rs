@@ -1,13 +1,22 @@
 use super::*;
-use std::sync::Arc;
 
 /// An accepted input prefix. Checkpoints belong to one input and close in
 /// innermost-first order. Commit retains changes in the enclosing transaction;
 /// rollback restores this prefix and leaves the enclosing transaction active.
 /// Do not retain storage forks or environment snapshots across these operations.
+/// The last checkpoint identity given in this process.
+static CHECKPOINTS: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// A checkpoint identity from `counter` that it never gave before, or none once it is exhausted.
+fn next_checkpoint(counter: &std::sync::atomic::AtomicU64) -> Option<u64> {
+    use std::sync::atomic::Ordering;
+    counter.fetch_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1)).ok().map(|n| n + 1)
+}
+
 pub struct Checkpoint {
-    owner: Arc<()>,
-    parent: Option<Arc<()>>,
+    /// Its identity, which no other checkpoint of the process has (`fresh_checkpoint`).
+    owner: u64,
+    parent: Option<u64>,
     terms: (usize, usize),
     names: usize,
     dependencies: usize,
@@ -20,6 +29,29 @@ pub struct Checkpoint {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Arc;
+
+    /// Identities are given in increasing order and never again, and none is given once the counter is exhausted.
+    #[test]
+    fn checkpoint_identities_are_never_given_twice() {
+        let counter = std::sync::atomic::AtomicU64::new(u64::MAX - 2);
+        assert_eq!(next_checkpoint(&counter), Some(u64::MAX - 1));
+        assert_eq!(next_checkpoint(&counter), Some(u64::MAX));
+        assert_eq!(next_checkpoint(&counter), None);
+        assert_eq!(next_checkpoint(&counter), None);
+    }
+
+    /// A checkpoint's token stops being the input's once it closes, also when another checkpoint opens in its place.
+    #[test]
+    fn a_closed_checkpoint_stays_closed() {
+        let mut i = Input::new(NonZeroUsize::MIN);
+        let first = i.checkpoint().unwrap();
+        i.commit_checkpoint(&first).unwrap();
+        let second = i.checkpoint().unwrap();
+        assert!(i.commit_checkpoint(&first).is_err());
+        assert!(i.rollback(first).is_err());
+        i.commit_checkpoint(&second).unwrap();
+    }
     use crate::declaration::{
         Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature,
     };
@@ -459,14 +491,14 @@ impl Input {
     /// Journals record changes; the environment and term base are not copied.
     pub fn checkpoint(&mut self) -> Result<Checkpoint> {
         self.flush()?;
+        let owner = next_checkpoint(&CHECKPOINTS).ok_or("checkpoint identities exhausted")?;
         self.t.freeze();
         let names = self.env.begin_transaction()?;
         self.names.begin();
         self.levels.begin();
         self.exprs.begin();
         let views = self.views.begin();
-        let owner = Arc::new(());
-        let parent = self.transaction.replace(owner.clone());
+        let parent = self.transaction.replace(owner);
         Ok(Checkpoint {
             owner,
             parent,
@@ -481,11 +513,7 @@ impl Input {
     }
 
     pub(super) fn owns_checkpoint(&self, checkpoint: &Checkpoint) -> Result<()> {
-        if self
-            .transaction
-            .as_ref()
-            .is_some_and(|owner| Arc::ptr_eq(owner, &checkpoint.owner))
-        {
+        if self.transaction == Some(checkpoint.owner) {
             Ok(())
         } else {
             Err("checkpoint does not belong to this active input transaction".into())
@@ -510,7 +538,7 @@ impl Input {
         if closes_module {
             self.clear_dependencies();
         }
-        self.transaction = checkpoint.parent.clone();
+        self.transaction = checkpoint.parent;
         if self.transaction.is_none() {
             self.dependency_undo.clear();
         }
@@ -560,5 +588,6 @@ impl Input {
     pub(super) fn clear_checking_stores(&mut self) {
         self.stores.clear();
         self.checks = Store::default();
+        self.context_reset = true;
     }
 }
