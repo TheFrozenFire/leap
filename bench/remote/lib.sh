@@ -716,7 +716,15 @@ lease() {
     writer=$R/priority/writer-$role.$$
     touch "$writer"
   fi
+  local held_until held=
   while :; do
+    # A role held to save spend ($R/held/ROLE: the epoch until which its leases wait; the infra agent writes it).
+    held_until=$(cat "$R/held/$role" 2>/dev/null || echo 0)
+    if [ "$(date +%s)" -lt "$held_until" ]; then
+      [ -n "$held" ] || { say "the pool's $role VMs are held until $(date -u -d "@$held_until" '+%H:%M') UTC to save spend; waiting"; held=1; }
+      sleep 60
+      continue
+    fi
     if [ -z "$mark" ] && [ $((SECONDS - since)) -ge 3600 ]; then
       say "waited an hour for a $role VM; leasing as a priority job"
       mkdir -p "$R/priority"
