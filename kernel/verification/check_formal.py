@@ -456,7 +456,7 @@ verus! {
         ('interner-insert-writes-leased-base',interner.replace('if self.private || !self.tail.is_empty() || self.leases>0 {self.tail.insert(key,value);}','if self.private || !self.tail.is_empty() {self.tail.insert(key,value);}'),1,'insert'),
         ('interner-fork-leased-keeps-count',interner.replace('self.leases=self.leases+1;','self.leases=self.leases;'),1,'fork_leased'),
         ('interner-retire-keeps-count',interner.replace('self.leases=self.leases-1;','self.leases=self.leases;'),1,'retire'),
-        ('interner-unchecked-fork',interner.replace('requires self.frozen(),','requires true,'),1,'fork'),
+        ('interner-unchecked-fork',interner.replace('requires self.frozen(),self.is_private(),ensures','requires true,self.is_private(),ensures'),1,None),
     ]:
         source=work/(name+'-body.rs');source.write_text(body)
         proof=snapshot['verification/verus/interner.rs'].replace(
