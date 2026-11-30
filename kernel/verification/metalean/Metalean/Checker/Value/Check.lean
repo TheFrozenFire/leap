@@ -844,15 +844,115 @@ instance : LawfulBEq PosState where
     change (a.cPos == a.cPos && a.sort == a.sort && a.levels == a.levels && a.params == a.params) = true
     simp
 
+mutual
+/-- Pure check that `e` contains no `.head`, `.natLit`, `.strLit`, or `.proj` nodes,
+so `KExpr.Denotes` is injective up to `kLevelEq` on `e`. -/
+def kExprNoLitProjHead : KExpr → Bool
+  | .bvar _ | .sort _ | .const _ _ => true
+  | .head _ | .natLit _ _ | .strLit _ _ | .proj .. => false
+  | .ind _ _ _ ps is => kExprArrNoLitProjHead ps && kExprArrNoLitProjHead is
+  | .ctor _ _ _ _ ps fds recFds =>
+    kExprArrNoLitProjHead ps && kExprArrNoLitProjHead fds && kExprArrNoLitProjHead recFds
+  | .recr _ _ _ _ ps ms mins is maj =>
+    kExprArrNoLitProjHead ps && kExprArrNoLitProjHead ms &&
+    kExprArrNoLitProjHead mins && kExprArrNoLitProjHead is && kExprNoLitProjHead maj
+  | .quot _ _ α r => kExprNoLitProjHead α && kExprNoLitProjHead r
+  | .quotMk _ _ α r a => kExprNoLitProjHead α && kExprNoLitProjHead r && kExprNoLitProjHead a
+  | .quotLift _ _ _ α r β f h a =>
+    kExprNoLitProjHead α && kExprNoLitProjHead r && kExprNoLitProjHead β &&
+    kExprNoLitProjHead f && kExprNoLitProjHead h && kExprNoLitProjHead a
+  | .quotInd _ _ α r β f a =>
+    kExprNoLitProjHead α && kExprNoLitProjHead r && kExprNoLitProjHead β &&
+    kExprNoLitProjHead f && kExprNoLitProjHead a
+  | .app f a => kExprNoLitProjHead f && kExprNoLitProjHead a
+  | .lam t b | .forallE t b => kExprNoLitProjHead t && kExprNoLitProjHead b
+  | .letE t v b => kExprNoLitProjHead t && kExprNoLitProjHead v && kExprNoLitProjHead b
+
+def kExprListNoLitProjHead : List KExpr → Bool
+  | List.nil => true
+  | x :: xs => kExprNoLitProjHead x && kExprListNoLitProjHead xs
+
+def kExprArrNoLitProjHead (xs : Array KExpr) : Bool :=
+  kExprListNoLitProjHead xs.toList
+end
+
+mutual
+/-- Structural equality on `KExpr` modulo `kLevelEq ℓ`, rejecting `.head`, `.natLit`, `.strLit`,
+and `.proj` (so `kExprSemEq ℓ e₁ e₂ = true` is both sound and complete for denotational equality
+on `kExprNoLitProjHead` terms). -/
+def kExprSemEq (ℓ : Nat) : KExpr → KExpr → Bool
+  | .bvar i₁, .bvar i₂ => i₁ == i₂
+  | .sort l₁, .sort l₂ => kLevelEq ℓ l₁ l₂
+  | .const p₁ ls₁, .const p₂ ls₂ => p₁ == p₂ && kLevelsEq ℓ ls₁ ls₂
+  | .ind p₁ s₁ ls₁ ps₁ is₁, .ind p₂ s₂ ls₂ ps₂ is₂ =>
+    p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ &&
+    kExprArrSemEq ℓ ps₁ ps₂ && kExprArrSemEq ℓ is₁ is₂
+  | .ctor p₁ s₁ c₁ ls₁ ps₁ fds₁ rs₁, .ctor p₂ s₂ c₂ ls₂ ps₂ fds₂ rs₂ =>
+    p₁ == p₂ && s₁ == s₂ && c₁ == c₂ && kLevelsEq ℓ ls₁ ls₂ &&
+    kExprArrSemEq ℓ ps₁ ps₂ && kExprArrSemEq ℓ fds₁ fds₂ && kExprArrSemEq ℓ rs₁ rs₂
+  | .recr p₁ s₁ ls₁ l₁ ps₁ ms₁ mins₁ is₁ maj₁, .recr p₂ s₂ ls₂ l₂ ps₂ ms₂ mins₂ is₂ maj₂ =>
+    p₁ == p₂ && s₁ == s₂ && kLevelsEq ℓ ls₁ ls₂ && kLevelEq ℓ l₁ l₂ &&
+    kExprArrSemEq ℓ ps₁ ps₂ && kExprArrSemEq ℓ ms₁ ms₂ &&
+    kExprArrSemEq ℓ mins₁ mins₂ && kExprArrSemEq ℓ is₁ is₂ && kExprSemEq ℓ maj₁ maj₂
+  | .quot p₁ l₁ α₁ r₁, .quot p₂ l₂ α₂ r₂ =>
+    p₁ == p₂ && kLevelEq ℓ l₁ l₂ && kExprSemEq ℓ α₁ α₂ && kExprSemEq ℓ r₁ r₂
+  | .quotMk p₁ l₁ α₁ r₁ a₁, .quotMk p₂ l₂ α₂ r₂ a₂ =>
+    p₁ == p₂ && kLevelEq ℓ l₁ l₂ && kExprSemEq ℓ α₁ α₂ && kExprSemEq ℓ r₁ r₂ && kExprSemEq ℓ a₁ a₂
+  | .quotLift p₁ l₁ l₂ α₁ r₁ β₁ f₁ h₁ a₁, .quotLift p₂ l₁' l₂' α₂ r₂ β₂ f₂ h₂ a₂ =>
+    p₁ == p₂ && kLevelEq ℓ l₁ l₁' && kLevelEq ℓ l₂ l₂' &&
+    kExprSemEq ℓ α₁ α₂ && kExprSemEq ℓ r₁ r₂ && kExprSemEq ℓ β₁ β₂ &&
+    kExprSemEq ℓ f₁ f₂ && kExprSemEq ℓ h₁ h₂ && kExprSemEq ℓ a₁ a₂
+  | .quotInd p₁ l₁ α₁ r₁ β₁ f₁ a₁, .quotInd p₂ l₂ α₂ r₂ β₂ f₂ a₂ =>
+    p₁ == p₂ && kLevelEq ℓ l₁ l₂ &&
+    kExprSemEq ℓ α₁ α₂ && kExprSemEq ℓ r₁ r₂ && kExprSemEq ℓ β₁ β₂ &&
+    kExprSemEq ℓ f₁ f₂ && kExprSemEq ℓ a₁ a₂
+  | .app f₁ a₁, .app f₂ a₂ => kExprSemEq ℓ f₁ f₂ && kExprSemEq ℓ a₁ a₂
+  | .lam t₁ b₁, .lam t₂ b₂ => kExprSemEq ℓ t₁ t₂ && kExprSemEq ℓ b₁ b₂
+  | .forallE t₁ b₁, .forallE t₂ b₂ => kExprSemEq ℓ t₁ t₂ && kExprSemEq ℓ b₁ b₂
+  | .letE t₁ v₁ b₁, .letE t₂ v₂ b₂ =>
+    kExprSemEq ℓ t₁ t₂ && kExprSemEq ℓ v₁ v₂ && kExprSemEq ℓ b₁ b₂
+  | _, _ => false
+
+def kExprListSemEq (ℓ : Nat) : List KExpr → List KExpr → Bool
+  | List.nil, List.nil => true
+  | x :: xs, y :: ys => kExprSemEq ℓ x y && kExprListSemEq ℓ xs ys
+  | _, _ => false
+
+def kExprArrSemEq (ℓ : Nat) (xs ys : Array KExpr) : Bool :=
+  kExprListSemEq ℓ xs.toList ys.toList
+end
+
+/-- Semantic equality on `PosState` modulo `kLevelEq ℓ` and `kExprSemEq ℓ`. -/
+def kPosStateSemEq (ℓ : Nat) (st₁ st₂ : PosState) : Bool :=
+  st₁.cPos == st₂.cPos && st₁.sort == st₂.sort &&
+  kLevelsEq ℓ st₁.levels st₂.levels &&
+  kExprArrSemEq ℓ st₁.params st₂.params
+
+/-- State comparison parameterized by `useSemEq` (`false` = fast syntactic `BEq` on the positive
+path; `true` = `kPosStateSemEq` on the zero-capable path). -/
+def posStateEq (ℓ : Nat) (useSemEq : Bool) (st₁ st₂ : PosState) : Bool :=
+  if useSemEq then kPosStateSemEq ℓ st₁ st₂ else st₁ == st₂
+
+/-- Index of the first state in `S` matching `st` under `posStateEq`. -/
+def findPosStateIdx (ℓ : Nat) (useSemEq : Bool) (S : List PosState) (st : PosState) : Option Nat :=
+  S.findIdx? (posStateEq ℓ useSemEq · st)
+
+/-- Witness data returned by `checkPosFieldType` for a positive child ordinary field. -/
+structure PosFieldInfo where
+  target : Sum Nat Nat
+  tele : List KExpr
+  indices : Array KExpr
+
 /-- Executable `NoRec` check of a positive child ordinary field `ty` under the real dependent
 local context `curCtx` (initially `st.ctorOrdCtx c f`), peeling Π-binders and checking
-universe bounds (`I.LevelOK`) for live targets.
+universe bounds (`I.LevelOK`) for live targets, and (when `useSemEq = true`, i.e., zero-capable
+blocks) index typing (`noRecCheckTeleArgs`) for container targets.
 Returns `.error true` on fuel exhaustion or a `NoRec` decline, and `.error false` on definite
 rejection. Soundness (`checkPosFieldType_sound`) additionally requires `EnvWF E₀`,
 `KEnv.Denotes kE E₀`, and denotations of `kI`, `S`, `st`, `curCtx`, and `ty`. -/
 def checkPosFieldType (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState)
-    (f : Nat) (childFields : List Nat) (dDepth : Nat)
-    (curCtx : Array KExpr) (binderLevels : List FLevel) (ty : KExpr) : Except Bool Unit :=
+    (useSemEq : Bool) (f : Nat) (childFields : List Nat) (dDepth : Nat)
+    (curCtx : Array KExpr) (binderLevels : List FLevel) (ty : KExpr) : Except Bool PosFieldInfo :=
   match fuel with
   | 0 => .error true
   | fuel' + 1 =>
@@ -874,8 +974,10 @@ def checkPosFieldType (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosSt
           match domRep? with
           | none => .error false
           | some domRep =>
-            checkPosFieldType fuel' kE kI S f childFields (dDepth + 1)
-              (curCtx.push domRep) (uDom :: binderLevels) body
+            match checkPosFieldType fuel' kE kI S useSemEq f childFields (dDepth + 1)
+              (curCtx.push domRep) (uDom :: binderLevels) body with
+            | .error hf => .error hf
+            | .ok info => .ok { info with tele := domRep :: info.tele }
       | .ind p s' ls' ps' is' =>
         if p == kE.size then
           if s' < kI.indices.size &&
@@ -883,55 +985,71 @@ def checkPosFieldType (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosSt
              ps' == Array.ofFn (fun q : Fin kI.params.size => KExpr.bvar (depth - 1 - q.val)) &&
              kExprArrNoOcc kE.size is' &&
              binderLevels.all (fun u => kLevelLe kI.nlevels (.imax u kI.level) kI.level) then
-            .ok ()
+            .ok ⟨.inl s', List.nil, is'⟩
           else .error false
         else if hp : p < kE.size then
           if kExprArrNoOcc kE.size is' then
             match kExprArrLower (f + dDepth) 0 ps' with
             | none => .error false
             | some psBase =>
-              let isLive := match kE[p] with
-                | .«inductive» kIa' => (kIa'.ctors[s']?.map (fun cs => !cs.isEmpty)).getD true
-                | _ => true
-              if S.contains ⟨p, s', ls', psBase⟩ &&
-                 (!isLive || binderLevels.all (fun u => kLevelLe kI.nlevels (.imax u kI.level) kI.level)) then
-                .ok ()
-              else .error false
+              match findPosStateIdx kI.nlevels useSemEq S ⟨p, s', ls', psBase⟩ with
+              | none => .error false
+              | some k' =>
+                let isLive := match kE[p] with
+                  | .«inductive» kIa' => (kIa'.ctors[s']?.map (fun cs => !cs.isEmpty)).getD true
+                  | _ => true
+                if !isLive || binderLevels.all (fun u => kLevelLe kI.nlevels (.imax u kI.level) kI.level) then
+                  if !useSemEq then
+                    .ok ⟨.inr k', List.nil, is'⟩
+                  else
+                    match kE[p] with
+                    | .«inductive» kIa' =>
+                      if hs' : s' < kIa'.indices.size then
+                        let psLifted := psBase.map (·.lift 0 (f + dDepth))
+                        if noRecCheckTeleArgs kE kI kI.nlevels fuel curCtx ls' psLifted kIa'.indices[s'] is' then
+                          .ok ⟨.inr k', List.nil, is'⟩
+                        else .error true
+                      else .error false
+                    | _ => .error false
+                else .error false
           else .error false
         else .error false
       | _ => .error false
 
 /-- Check ordinary fields of `kcA` against `S` under their real dependent local contexts `ordCtx`,
-returning `.ok childFields` (the list of positive child field positions), `.error true` on fuel
-exhaustion or `NoRec` decline, or `.error false` on definite rejection.
+returning `.ok (childFields, childInfos)`, `.error true` on fuel exhaustion or `NoRec` decline,
+or `.error false` on definite rejection.
 Soundness (`checkPosOrdFields_sound`) requires `EnvWF E₀`, `KEnv.Denotes kE E₀`, and denotations
 of `kI`, `S`, `st` (with typed parameters), and `ords`. -/
 def checkPosOrdFields (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState)
-    (st : PosState) (ords : Array KField) : Except Bool (List Nat) :=
-  let rec go (f : Nat) (ordCtx : Array KExpr) (childFields : List Nat) : Except Bool (List Nat) :=
+    (useSemEq : Bool) (st : PosState) (ords : Array KField) :
+    Except Bool (List Nat × List (Nat × PosFieldInfo)) :=
+  let rec go (f : Nat) (ordCtx : Array KExpr) (childFields : List Nat)
+      (childInfos : List (Nat × PosFieldInfo)) : Except Bool (List Nat × List (Nat × PosFieldInfo)) :=
     if h : f < ords.size then
       let args := st.params.map (·.lift 0 f) ++ Array.ofFn (fun q : Fin f => KExpr.bvar (f - 1 - q.val))
       let ty := ords[f].type.instSubst st.levels args 0
       if kExprNoOcc kE.size ty && kExprAvoidsFields childFields f 0 ty then
-        go (f + 1) (ordCtx.push ty) childFields
+        go (f + 1) (ordCtx.push ty) childFields childInfos
       else
         match noRecWhnfType kE kI kI.nlevels fuel ordCtx ty with
         | none => .error true
         | some (ty', _) =>
           if kExprNoOcc kE.size ty' && kExprAvoidsFields childFields f 0 ty' then
-            go (f + 1) (ordCtx.push ty) childFields
+            go (f + 1) (ordCtx.push ty) childFields childInfos
           else
-            match checkPosFieldType fuel kE kI S f childFields 0 ordCtx List.nil ty with
-            | .ok () => go (f + 1) (ordCtx.push ty) (f :: childFields)
+            match checkPosFieldType fuel kE kI S useSemEq f childFields 0 ordCtx List.nil ty with
+            | .ok info => go (f + 1) (ordCtx.push ty) (f :: childFields) ((f, info) :: childInfos)
             | .error hf => .error hf
-    else .ok childFields
+    else .ok (childFields, childInfos)
   termination_by ords.size - f
-  go 0 kI.params List.nil
+  go 0 kI.params List.nil List.nil
 
-/-- Executable `NoRec` 1-pass verification of `NestedStateValid S st`.
-Returns `.error true` on fuel exhaustion or `NoRec` decline, and `.error false` on definite
-rejection. -/
-def checkPosStateIn (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState) (st : PosState) : Except Bool Unit :=
+/-- Executable `NoRec` 1-pass verification of `NestedStateValid₀ S st`.
+Returns `.ok ctorInfos` (per-constructor child-field infos), `.error true` on fuel exhaustion or
+`NoRec` decline, and `.error false` on definite rejection. -/
+def checkPosStateIn (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState)
+    (useSemEq : Bool) (st : PosState) : Except Bool (Array (List (Nat × PosFieldInfo))) :=
   if hlt : st.cPos < kE.size then
     match kE[st.cPos] with
     | .«inductive» kIa =>
@@ -940,21 +1058,23 @@ def checkPosStateIn (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosStat
         if hs : st.sort < kIa.indices.size then
           if hc : st.sort < kIa.ctors.size then
             let csA := kIa.ctors[st.sort]
+            let lSt := kIa.level.inst st.levels
             let levelOk :=
               if csA.size > 0 then
-                kLevelLe kI.nlevels (.succ .zero) (kIa.level.inst st.levels) &&
-                kLevelLe kI.nlevels (kIa.level.inst st.levels) kI.level
+                kLevelLe kI.nlevels kI.level (.imax kI.level lSt) &&
+                kLevelLe kI.nlevels (.imax lSt kI.level) kI.level
               else true
             if !levelOk then .error false
             else if !noRecCheckTeleArgs kE kI kI.nlevels fuel kI.params st.levels #[] kIa.params st.params then
               .error true
             else
-              let rec goCtors (c : Nat) : Except Bool Unit :=
+              let rec goCtors (c : Nat) (acc : Array (List (Nat × PosFieldInfo))) :
+                  Except Bool (Array (List (Nat × PosFieldInfo))) :=
                 if hcLt : c < csA.size then
                   let kcA := csA[c]
-                  match checkPosOrdFields fuel kE kI S st kcA.ordinary with
+                  match checkPosOrdFields fuel kE kI S useSemEq st kcA.ordinary with
                   | .error hf => .error hf
-                  | .ok childFields =>
+                  | .ok (childFields, childInfos) =>
                     let nOrd := kcA.ordinary.size
                     let tgtOk := (List.range kcA.targetIndices.size).all fun i =>
                       if hi : i < kcA.targetIndices.size then
@@ -984,20 +1104,21 @@ def checkPosStateIn (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosStat
                           else false
                         let tgtStateOk :=
                           match krf.target with
-                          | .inl s₁ => S.contains ⟨st.cPos, s₁, st.levels, st.params⟩
+                          | .inl s₁ =>
+                            (findPosStateIdx kI.nlevels useSemEq S ⟨st.cPos, s₁, st.levels, st.params⟩).isSome
                           | .inr a₁ =>
                             if ha₁ : a₁ < kIa.auxSorts.size then
                               let kaux₁ := kIa.auxSorts[a₁]
-                              S.contains ⟨kaux₁.containerPos, kaux₁.sort,
+                              (findPosStateIdx kI.nlevels useSemEq S ⟨kaux₁.containerPos, kaux₁.sort,
                                 kaux₁.levels.map (·.inst st.levels),
-                                kaux₁.params.map (·.instSubst st.levels st.params 0)⟩
+                                kaux₁.params.map (·.instSubst st.levels st.params 0)⟩).isSome
                             else false
                         teleOk && idxROk && tgtStateOk
                       else false
-                    if tgtOk && recOk then goCtors (c + 1) else .error false
-                else .ok ()
+                    if tgtOk && recOk then goCtors (c + 1) (acc.push childInfos) else .error false
+                else .ok acc
               termination_by csA.size - c
-              goCtors 0
+              goCtors 0 #[]
           else .error false
         else .error false
       else .error false
@@ -1006,21 +1127,23 @@ def checkPosStateIn (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosStat
 
 /-- Executable verifier for a closed positive presentation graph `S`, threading exhaustion/decline
 (`.error true`) vs definite rejection (`.error false`). -/
-def checkPosGraph (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState) : Except Bool Unit :=
+def checkPosGraph (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState)
+    (useSemEq : Bool) : Except Bool (Array (Array (List (Nat × PosFieldInfo)))) :=
   let auxOk := (List.range kI.auxSorts.size).all fun a =>
     if ha : a < kI.auxSorts.size then
       let kaux := kI.auxSorts[a]
-      S.contains ⟨kaux.containerPos, kaux.sort, kaux.levels, kaux.params⟩
+      (findPosStateIdx kI.nlevels useSemEq S ⟨kaux.containerPos, kaux.sort, kaux.levels, kaux.params⟩).isSome
     else false
   if !auxOk then .error false
   else
-    let rec go : List PosState → Except Bool Unit
-      | List.nil => .ok ()
-      | st :: rest =>
-        match checkPosStateIn fuel kE kI S st with
-        | .ok () => go rest
+    let rec go : List PosState → Array (Array (List (Nat × PosFieldInfo))) →
+        Except Bool (Array (Array (List (Nat × PosFieldInfo))))
+      | List.nil, acc => .ok acc
+      | st :: rest, acc =>
+        match checkPosStateIn fuel kE kI S useSemEq st with
+        | .ok ctorInfos => go rest (acc.push ctorInfos)
         | .error hf => .error hf
-    go S
+    go S #[]
 
 /-- Collect successor `PosState`s referenced by a positive ordinary field type `ty` using
 `noRecWhnfType`, returning `.error true` on fuel exhaustion or `NoRec` decline and `.error false`
@@ -1102,14 +1225,15 @@ def stepPosState (fuel : Nat) (kE : KEnv) (kI : KInductive) (st : PosState) : Ex
 
 /-- Discover the finite closed positive presentation graph reachable from `kI.auxSorts`, returning
 `.error true` on fuel exhaustion or `NoRec` decline and `.error false` on definite failure. -/
-def discoverPosStates (fuel : Nat) (kE : KEnv) (kI : KInductive) : Except Bool (List PosState) :=
+def discoverPosStates (fuel : Nat) (kE : KEnv) (kI : KInductive) (useSemEq : Bool := false) :
+    Except Bool (List PosState) :=
   let init : List PosState := kI.auxSorts.toList.map fun kaux =>
     ⟨kaux.containerPos, kaux.sort, kaux.levels, kaux.params⟩
   let rec loop : Nat → List PosState → List PosState → Except Bool (List PosState)
     | _, List.nil, visited => .ok visited
     | 0, _ :: _, _ => .error true
     | budget + 1, st :: rest, visited =>
-      if visited.contains st then
+      if visited.any (posStateEq kI.nlevels useSemEq · st) then
         loop budget rest visited
       else
         match stepPosState fuel kE kI st with
@@ -1117,51 +1241,381 @@ def discoverPosStates (fuel : Nat) (kE : KEnv) (kI : KInductive) : Except Bool (
         | .ok nexts => loop budget (nexts ++ rest) (st :: visited)
   loop fuel init List.nil
 
+/-- Family member of container state `st₀` at sort index `t` (`.inl s₁` primary or `.inr a₁` aux). -/
+def posStateFam (kE : KEnv) (st₀ : PosState) (t : Sum Nat Nat) : Option PosState :=
+  match t with
+  | .inl s₁ => some ⟨st₀.cPos, s₁, st₀.levels, st₀.params⟩
+  | .inr a₁ =>
+    match kE[st₀.cPos]? with
+    | some (.«inductive» kIa₀) =>
+      match kIa₀.auxSorts[a₁]? with
+      | some kaux₁ =>
+        some ⟨kaux₁.containerPos, kaux₁.sort,
+          kaux₁.levels.map (·.inst st₀.levels),
+          kaux₁.params.map (·.instSubst st₀.levels st₀.params 0)⟩
+      | none => none
+    | _ => none
+
+/-- Check binder-by-binder `TypeEqNoRec` between two telescopes `tele₁`, `tele₂` over `ctx`. -/
+def noRecConvTele (kE : KEnv) (kI : KInductive) (ℓ fuel : Nat)
+    (ctx tele₁ tele₂ : Array KExpr) : Bool :=
+  tele₁.size == tele₂.size &&
+    (List.range tele₁.size).all fun j =>
+      noRecConvType kE kI ℓ fuel (ctx ++ tele₁.extract 0 j)
+        (tele₁[j]?.getD default) (tele₂[j]?.getD default)
+
+/-- Check `NestedTarget.IdxEqNoRec` between `is₁` and `is₂` for target `tgt` (`.inl s'` primary
+sort of `kI`, or `.inr k'` state `S[k']`) under context `ctx` extending `kI.params`. -/
+def noRecConvTargetIndices (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState)
+    (ctx : Array KExpr) (tgt : Sum Nat Nat) (is₁ is₂ : Array KExpr) : Bool :=
+  if !(kI.params.size ≤ ctx.size) || !is₁.all KExpr.noProj || !is₂.all KExpr.noProj then
+    false
+  else
+    match tgt with
+    | .inl s' =>
+      if hs' : s' < kI.indices.size then
+        let psVars := Array.ofFn (fun p : Fin kI.params.size => KExpr.bvar (ctx.size - 1 - p.val))
+        noRecConvTeleArgs kE kI kI.nlevels fuel ctx (FLevel.params kI.nlevels) psVars kI.indices[s'] is₁ is₂
+      else false
+    | .inr k' =>
+      match S[k']? with
+      | none => false
+      | some st' =>
+        if hlt : st'.cPos < kE.size then
+          match kE[st'.cPos] with
+          | .«inductive» kIa' =>
+            if hs' : st'.sort < kIa'.indices.size then
+              let psLifted := st'.params.map (·.lift 0 (ctx.size - kI.params.size))
+              noRecConvTeleArgs kE kI kI.nlevels fuel ctx st'.levels psLifted kIa'.indices[st'.sort] is₁ is₂
+            else false
+          | _ => false
+        else false
+
+/-- Instantiate a container recursive-field telescope `krf.tele` at `st` and lift from
+`nparams + nOrd` to `nparams + nOrd + shift` (i.e. `Ctx.renameN (Fin.castLE _) (st.substTele₂ _)`). -/
+def liftSubstRecTele (st : PosState) (nOrd shift : Nat) (tele : Array KExpr) : Array KExpr :=
+  Array.ofFn fun j : Fin tele.size =>
+    let sc := nOrd + j.val
+    let args := st.params.map (·.lift 0 sc) ++ Array.ofFn (fun q : Fin sc => KExpr.bvar (sc - 1 - q.val))
+    (tele[j].instSubst st.levels args 0).lift j.val shift
+
+/-- Instantiate container recursive-field indices `krf.indices` at `st` and lift from
+`nparams + nOrd + arity` to `nparams + nOrd + shift + arity`. -/
+def liftSubstRecIndices (st : PosState) (nOrd arity shift : Nat) (idxs : Array KExpr) : Array KExpr :=
+  let sc := nOrd + arity
+  let args := st.params.map (·.lift 0 sc) ++ Array.ofFn (fun q : Fin sc => KExpr.bvar (sc - 1 - q.val))
+  idxs.map fun e => (e.instSubst st.levels args 0).lift arity shift
+
+/-- Instantiate an earlier block's auxiliary IH telescope `ihTele` at `st₀` (`st₀.substTele₃`). -/
+def substAuxIhTele (st₀ : PosState) (nFields nRecFields : Nat) (ihTele : Array KExpr) : Array KExpr :=
+  Array.ofFn fun j : Fin ihTele.size =>
+    let sc := nFields + nRecFields + j.val
+    let args := st₀.params.map (·.lift 0 sc) ++ Array.ofFn (fun q : Fin sc => KExpr.bvar (sc - 1 - q.val))
+    ihTele[j].instSubst st₀.levels args 0
+
+/-- Instantiate an earlier block's auxiliary IH indices `ihIndices` at `st₀` (`st₀.substParams₃`). -/
+def substAuxIhIndices (st₀ : PosState) (nFields nRecFields arity : Nat) (ihIdx : Array KExpr) : Array KExpr :=
+  let sc := nFields + nRecFields + arity
+  let args := st₀.params.map (·.lift 0 sc) ++ Array.ofFn (fun q : Fin sc => KExpr.bvar (sc - 1 - q.val))
+  ihIdx.map fun e => e.instSubst st₀.levels args 0
+
+/-- Executable verifier for `NestedZeroGraph.ihChild`: every `(M8)` IH slot of `kI` matches either
+an ordinary child field (`NestedPosField`) or a native recursive field of its auxiliary container
+state, with `TeleEqNoRec` and `NestedTarget.IdxEqNoRec` agreement. -/
+def checkZeroIhChildren (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState)
+    (graphInfos : Array (Array (List (Nat × PosFieldInfo)))) : Bool :=
+  (List.range kI.auxSorts.size).all fun a =>
+    match kI.auxSorts[a]? with
+    | none => false
+    | some kaux =>
+      let stA : PosState := ⟨kaux.containerPos, kaux.sort, kaux.levels, kaux.params⟩
+      match findPosStateIdx kI.nlevels true S stA with
+      | none => false
+      | some kA =>
+        match graphInfos[kA]?, kE[kaux.containerPos]? with
+        | some ctorInfos, some (.«inductive» kIa) =>
+          match kIa.ctors[kaux.sort]? with
+          | none => false
+          | some csA =>
+            (List.range kaux.ctors.size).all fun c =>
+              match kaux.ctors[c]?, csA[c]?, ctorInfos[c]?, buildAuxFieldTele kE kaux c with
+              | some kac, some kcA, some ordInfos, some auxFieldTele =>
+                let ctxF := kI.params ++ auxFieldTele
+                let nF := kI.params.size + kac.ctorNfields + kac.ctorNrecFields
+                kac.ctorNfields == kcA.ordinary.size &&
+                kac.ctorNrecFields == kcA.recursive.size &&
+                ctxF.size == nF &&
+                (List.range kac.ihFieldPos.size).all fun f =>
+                  match kac.ihFieldPos[f]?, kac.ihTarget[f]?, kac.ihTele[f]?, kac.ihIndices[f]? with
+                  | some pos, some ihTgtRaw, some ihTele, some ihIdx =>
+                    let tgt? : Option (Sum Nat Nat) :=
+                      match ihTgtRaw with
+                      | .inl s' => some (.inl s')
+                      | .inr a' =>
+                        match kI.auxSorts[a']? with
+                        | none => none
+                        | some kaux' =>
+                          (findPosStateIdx kI.nlevels true S
+                            ⟨kaux'.containerPos, kaux'.sort, kaux'.levels, kaux'.params⟩).map .inr
+                    match tgt? with
+                    | none => false
+                    | some tgt =>
+                      if pos < kac.ctorNfields then
+                        match ordInfos.find? (fun p => p.1 == pos) with
+                        | none => false
+                        | some (_, pfInfo) =>
+                          let teleArr := pfInfo.tele.toArray
+                          let shift := nF - (kI.params.size + pos)
+                          let telePf := Array.ofFn (fun j : Fin teleArr.size => teleArr[j].lift j.val shift)
+                          let idxPf := pfInfo.indices.map (·.lift teleArr.size shift)
+                          pfInfo.target == tgt &&
+                          teleArr.size == ihTele.size &&
+                          noRecConvTele kE kI kI.nlevels fuel ctxF telePf ihTele &&
+                          noRecConvTargetIndices fuel kE kI S (ctxF ++ telePf) tgt idxPf ihIdx
+                      else
+                        let r := pos - kac.ctorNfields
+                        match kcA.recursive[r]?, tgt with
+                        | some krf, .inr kA' =>
+                          match posStateFam kE stA krf.target, S[kA']? with
+                          | some stTgt, some stK' =>
+                            let shift := kac.ctorNrecFields
+                            let teleR := liftSubstRecTele stA kcA.ordinary.size shift krf.tele
+                            let idxR := liftSubstRecIndices stA kcA.ordinary.size krf.tele.size shift krf.indices
+                            kPosStateSemEq kI.nlevels stK' stTgt &&
+                            krf.tele.size == ihTele.size &&
+                            noRecConvTele kE kI kI.nlevels fuel ctxF teleR ihTele &&
+                            noRecConvTargetIndices fuel kE kI S (ctxF ++ teleR) (.inr kA') idxR ihIdx
+                          | _, _ => false
+                        | _, _ => false
+                  | _, _, _, _ => false
+              | _, _, _, _ => false
+        | _, _ => false
+
+/-- Check whether ordinary-child edge `(st₀.fam (.inr a₁), c₁, fd, pfInfo)` targeting `.inr k'` is
+backed by some `(M8)` IH slot `f` of `kIa₀` at `(a₁, c₁)` (`NestedOrdEdgeBacked`). -/
+def isOrdEdgeBacked (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState)
+    (st₀ : PosState) (kac₁ : KAuxCtor) (ctxF : Array KExpr) (nF fd : Nat)
+    (pfInfo : PosFieldInfo) (k' : Nat) : Bool :=
+  match S[k']? with
+  | none => false
+  | some stK' =>
+    let teleArr := pfInfo.tele.toArray
+    let shift := nF - (kI.params.size + fd)
+    let telePf := Array.ofFn (fun j : Fin teleArr.size => teleArr[j].lift j.val shift)
+    let idxPf := pfInfo.indices.map (·.lift teleArr.size shift)
+    (List.range kac₁.ihFieldPos.size).any fun f =>
+      match kac₁.ihFieldPos[f]?, kac₁.ihTarget[f]?, kac₁.ihTele[f]?, kac₁.ihIndices[f]? with
+      | some pos, some ihTgt, some ihTele, some ihIdx =>
+        match posStateFam kE st₀ ihTgt with
+        | none => false
+        | some stIh =>
+          let teleIh := substAuxIhTele st₀ kac₁.ctorNfields kac₁.ctorNrecFields ihTele
+          let idxIh := substAuxIhIndices st₀ kac₁.ctorNfields kac₁.ctorNrecFields ihTele.size ihIdx
+          pos == fd &&
+          kPosStateSemEq kI.nlevels stK' stIh &&
+          teleArr.size == ihTele.size &&
+          noRecConvTele kE kI kI.nlevels fuel ctxF telePf teleIh &&
+          noRecConvTargetIndices fuel kE kI S (ctxF ++ telePf) (.inr k') idxPf idxIh
+      | _, _, _, _ => false
+
+/-- Check whether native recursive edge `(st₀.fam (.inr a₁), c₁, r, krf)` targeting `k'` is
+backed by some `(M8)` IH slot `f` of `kIa₀` at `(a₁, c₁)` (`NestedRecEdgeBacked`). -/
+def isRecEdgeBacked (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState)
+    (st₀ stFam : PosState) (kac₁ : KAuxCtor) (ctxF : Array KExpr)
+    (nOrd r : Nat) (krf : KRecField) (k' : Nat) : Bool :=
+  match S[k']? with
+  | none => false
+  | some stK' =>
+    let shift := kac₁.ctorNrecFields
+    let teleR := liftSubstRecTele stFam nOrd shift krf.tele
+    let idxR := liftSubstRecIndices stFam nOrd krf.tele.size shift krf.indices
+    (List.range kac₁.ihFieldPos.size).any fun f =>
+      match kac₁.ihFieldPos[f]?, kac₁.ihTarget[f]?, kac₁.ihTele[f]?, kac₁.ihIndices[f]? with
+      | some pos, some ihTgt, some ihTele, some ihIdx =>
+        match posStateFam kE st₀ ihTgt with
+        | none => false
+        | some stIh =>
+          let teleIh := substAuxIhTele st₀ kac₁.ctorNfields kac₁.ctorNrecFields ihTele
+          let idxIh := substAuxIhIndices st₀ kac₁.ctorNfields kac₁.ctorNrecFields ihTele.size ihIdx
+          pos == kac₁.ctorNfields + r &&
+          kPosStateSemEq kI.nlevels stK' stIh &&
+          krf.tele.size == ihTele.size &&
+          noRecConvTele kE kI kI.nlevels fuel ctxF teleR teleIh &&
+          noRecConvTargetIndices fuel kE kI S (ctxF ++ teleR) (.inr k') idxR idxIh
+      | _, _, _, _ => false
+
+/-- Check whether every unbacked outgoing edge from every family member `(S k₀).fam t` present in
+`S` lands in a state `k'` satisfying `isLower k'`. Shared by both `computeZeroRanks` (peeling) and
+`verifyZeroRanks` (rank verification). -/
+def statePeelableAt (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState)
+    (graphInfos : Array (Array (List (Nat × PosFieldInfo))))
+    (isLower : Nat → Bool) (k₀ : Nat) : Bool :=
+  match S[k₀]? with
+  | none => false
+  | some st₀ =>
+    match kE[st₀.cPos]? with
+    | some (.«inductive» kIa₀) =>
+      -- Primary family members `(S k₀).fam (.inl s₁)`
+      let primFamOk := (List.range kIa₀.ctors.size).all fun s₁ =>
+        let stFam : PosState := ⟨st₀.cPos, s₁, st₀.levels, st₀.params⟩
+        match findPosStateIdx kI.nlevels true S stFam with
+        | none => true
+        | some k =>
+          match graphInfos[k]?, kIa₀.ctors[s₁]? with
+          | some ctorInfos, some cs =>
+            ctorInfos.size == cs.size &&
+            (List.range cs.size).all fun c =>
+              match ctorInfos[c]? with
+              | none => false
+              | some ordInfos =>
+                ordInfos.all fun (_, pfInfo) =>
+                  match pfInfo.target with
+                  | .inl _ => true
+                  | .inr k' => isLower k'
+          | _, _ => false
+      -- Auxiliary family members `(S k₀).fam (.inr a₁)`
+      let auxFamOk := (List.range kIa₀.auxSorts.size).all fun a₁ =>
+        match kIa₀.auxSorts[a₁]?, posStateFam kE st₀ (.inr a₁) with
+        | some kaux₁, some stFam =>
+          kExprArrNoLitProjHead stFam.params &&
+          match findPosStateIdx kI.nlevels true S stFam with
+          | none => true
+          | some k =>
+            match graphInfos[k]?, kE[stFam.cPos]? with
+            | some ctorInfos, some (.«inductive» kIa₁) =>
+              match kIa₁.ctors[stFam.sort]? with
+              | none => false
+              | some cs₁ =>
+                kaux₁.ctors.size == cs₁.size &&
+                ctorInfos.size == cs₁.size &&
+                (List.range kaux₁.ctors.size).all fun c₁ =>
+                  let kauxFam : KAuxSort := ⟨stFam.cPos, stFam.sort, 0, stFam.levels, stFam.params, #[]⟩
+                  match kaux₁.ctors[c₁]?, cs₁[c₁]?, ctorInfos[c₁]?, buildAuxFieldTele kE kauxFam c₁ with
+                  | some kac₁, some kcA₁, some ordInfos, some auxFieldTele =>
+                    let ctxF := kI.params ++ auxFieldTele
+                    let nF := kI.params.size + kac₁.ctorNfields + kac₁.ctorNrecFields
+                    let ordOk := ordInfos.all fun (fd, pfInfo) =>
+                      match pfInfo.target with
+                      | .inl _ => true
+                      | .inr k' =>
+                        isLower k' ||
+                        isOrdEdgeBacked fuel kE kI S st₀ kac₁ ctxF nF fd pfInfo k'
+                    let recOk := (List.range kcA₁.recursive.size).all fun r =>
+                      match kcA₁.recursive[r]? with
+                      | none => false
+                      | some krf =>
+                        match posStateFam kE stFam krf.target with
+                        | none => false
+                        | some stTgt =>
+                          kExprArrNoLitProjHead stTgt.params &&
+                          match findPosStateIdx kI.nlevels true S stTgt with
+                          | none => false
+                          | some k' =>
+                            isLower k' ||
+                            isRecEdgeBacked fuel kE kI S st₀ stFam kac₁ ctxF kcA₁.ordinary.size r krf k'
+                    kac₁.ctorNfields == kcA₁.ordinary.size &&
+                    kac₁.ctorNrecFields == kcA₁.recursive.size &&
+                    ctxF.size == nF &&
+                    ordOk && recOk
+                  | _, _, _, _ => false
+            | _, _ => false
+        | _, _ => false
+      primFamOk && auxFamOk
+    | _ => false
+
+/-- Untrusted iterative peeling search for a valid `rank : Array Nat` over `S`. -/
+def computeZeroRanks (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState)
+    (graphInfos : Array (Array (List (Nat × PosFieldInfo)))) : Option (Array Nat) :=
+  let n := S.length
+  let rec loop (round : Nat) (ranks : Array (Option Nat)) : Option (Array Nat) :=
+    if ranks.all Option.isSome then
+      some (ranks.map (·.getD 0))
+    else if round ≥ n then
+      none
+    else
+      let isLower (k' : Nat) : Bool := (ranks[k']?.join).isSome
+      let nextRanks := Array.ofFn fun k₀ : Fin n =>
+        match ranks[k₀.val]?.join with
+        | some r => some r
+        | none =>
+          if statePeelableAt fuel kE kI S graphInfos isLower k₀.val then some round else none
+      if nextRanks == ranks then none
+      else loop (round + 1) nextRanks
+  termination_by n - round
+  loop 0 (Array.replicate n none)
+
+/-- Verified check of `NestedZeroGraph.injective` and `NestedZeroGraph.rank` for a candidate
+`ranks : Array Nat`. -/
+def verifyZeroRanks (fuel : Nat) (kE : KEnv) (kI : KInductive) (S : List PosState)
+    (graphInfos : Array (Array (List (Nat × PosFieldInfo)))) (ranks : Array Nat) : Bool :=
+  let n := S.length
+  ranks.size == n &&
+  graphInfos.size == n &&
+  S.all (fun st => kExprArrNoLitProjHead st.params) &&
+  (List.range n).all (fun i =>
+    (List.range n).all fun j =>
+      if i == j then true
+      else match S[i]?, S[j]? with
+        | some sti, some stj => !kPosStateSemEq kI.nlevels sti stj
+        | _, _ => false) &&
+  (List.range n).all fun k₀ =>
+    let r₀ := ranks[k₀]?.getD 0
+    statePeelableAt fuel kE kI S graphInfos (fun k' => ranks[k']?.getD 0 < r₀) k₀
+
 /-- Exhaustion- and decline-aware executable `NoRec` consistency admission check for a genuinely
 nested inductive block `kI` over `kE`.
 
 Returns:
-- `.ok ()` when `kI` is certified to satisfy `Inductive.NestedSupported E₀ I`
+- `.ok ()` when `kI` is certified to satisfy `Inductive.NestedSupported₀ E₀ I`
   (via `checkNestedConsistency_sound`, which additionally requires `EnvWF E₀`, `KEnv.Denotes kE E₀`,
   parameter-context formation, header and block denotation, and bounded primary recursive telescopes
   supplied by `checkGeneralInductive_sound`).
-- `.error true` when the block is declined as outside the covered positive-level fragment
-  (`1 ≤ kI.level` fails, e.g. `Prop` or `Sort u`) or when witness search exhausts fuel or hits a
-  `NoRec` decline (raw literals or primitive projections).
-- `.error false` on definite structural/positivity failure of the witness search. -/
+- `.error true` when witness search exhausts fuel, hits a `NoRec` decline (raw literals or
+  primitive projections), or cannot certify the zero-level rank/IH-child conditions.
+- `.error false` on definite structural/positivity/universe-level failure of the witness search. -/
 def checkNestedConsistencyRes (fuel : Nat) (kE : KEnv) (kI : KInductive) (_ka : KAccel := {}) : Except Bool Unit :=
-  if !kLevelLe kI.nlevels (.succ .zero) kI.level then
-    .error true
+  let isPos := kLevelLe kI.nlevels (.succ .zero) kI.level
+  let useSemEq := !isPos
+  let selfPos := kE.size
+  let primOk :=
+    (List.range kI.ctors.size).all fun s =>
+      if hs : s < kI.ctors.size then
+        (List.range kI.ctors[s].size).all fun c =>
+          if hc : c < kI.ctors[s].size then
+            let kc := kI.ctors[s][c]
+            (List.range kc.ordinary.size).all (fun f =>
+              if hf : f < kc.ordinary.size then
+                kLevelLe kI.nlevels (.imax kc.ordinary[f].level kI.level) kI.level
+              else false) &&
+            (List.range kc.recursive.size).all (fun r =>
+              if hr : r < kc.recursive.size then
+                kExprArrNoOcc selfPos kc.recursive[r].indices &&
+                (match kc.recursive[r].target with
+                 | .inl _ => true
+                 | .inr a =>
+                   if ha : a < kI.auxSorts.size then
+                     kI.auxSorts[a].params.all
+                       (kExprSelfUniform selfPos kI.nlevels kI.params.size kI.params.size)
+                   else false)
+              else false)
+          else false
+      else false
+  if !primOk then .error false
   else
-    let selfPos := kE.size
-    let primOk :=
-      (List.range kI.ctors.size).all fun s =>
-        if hs : s < kI.ctors.size then
-          (List.range kI.ctors[s].size).all fun c =>
-            if hc : c < kI.ctors[s].size then
-              let kc := kI.ctors[s][c]
-              (List.range kc.ordinary.size).all (fun f =>
-                if hf : f < kc.ordinary.size then
-                  kLevelLe kI.nlevels (.imax kc.ordinary[f].level kI.level) kI.level
-                else false) &&
-              (List.range kc.recursive.size).all (fun r =>
-                if hr : r < kc.recursive.size then
-                  kExprArrNoOcc selfPos kc.recursive[r].indices &&
-                  (match kc.recursive[r].target with
-                   | .inl _ => true
-                   | .inr a =>
-                     if ha : a < kI.auxSorts.size then
-                       kI.auxSorts[a].params.all
-                         (kExprSelfUniform selfPos kI.nlevels kI.params.size kI.params.size)
-                     else false)
-                else false)
-            else false
-        else false
-    if !primOk then .error false
-    else
-      match discoverPosStates fuel kE kI with
+    match discoverPosStates fuel kE kI useSemEq with
+    | .error hf => .error hf
+    | .ok S =>
+      match checkPosGraph fuel kE kI S useSemEq with
       | .error hf => .error hf
-      | .ok S => checkPosGraph fuel kE kI S
+      | .ok graphInfos =>
+        if isPos then .ok ()
+        else if !checkZeroIhChildren fuel kE kI S graphInfos then .error true
+        else
+          match computeZeroRanks fuel kE kI S graphInfos with
+          | none => .error true
+          | some ranks =>
+            if verifyZeroRanks fuel kE kI S graphInfos ranks then .ok ()
+            else .error true
 
 /-- Boolean wrapper around `checkNestedConsistencyRes`. Soundness (`checkNestedConsistency_sound`)
 requires the general formation premises (`EnvWF E₀`, `KEnv.Denotes kE E₀`, header/block denotation,
