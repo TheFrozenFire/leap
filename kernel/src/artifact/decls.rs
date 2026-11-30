@@ -344,7 +344,7 @@ impl Directory {
                     }
                 }
             } else {
-                input.declaration_name(display)
+                input.replay_declaration_name(display)
             };
             check_relocation(input, display, name)?;
             if input.env.decls().contains_key(&name) || !reserved.insert(name) {

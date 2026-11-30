@@ -5,9 +5,63 @@ use super::{Meta, Opts};
 use crate::{env::{Env, Store}, info::{Info, UnificationHintScopes}, modules::ModuleSet, name::Name};
 
 pub(super) struct Parent {
+    /// The import roots (`RootKernels::key`) of the caller's environment and of this one, when their kernels differ:
+    /// the caller's kernel waits while this one's is `Meta::kernel`.
+    kernels: Option<(Option<u32>, Option<u32>)>,
     walk: crate::env::Walk,
     wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::WfEqnInfo>>,
     structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, crate::env::StructuralEqnInfo>>,
+}
+
+/// The kernels of the import roots of the module's running programs (`Core::import_root`), each a kernel of its own
+/// ([`crate::kernel::worker::BuildKernel::open_root`]) opened at the root's first realization, and what they are made
+/// from. A realization over another environment than its caller's takes that environment's kernel as `Meta::kernel`
+/// while it runs; the caller's waits here.
+#[derive(Default)]
+pub struct RootKernels {
+    pub sources: crate::kernel::worker::KernelSources,
+    /// Each root, by its module index.
+    roots: rustc_hash::FxHashMap<u32, Root>,
+    /// The kernels not in use, by root (none for the module's own).
+    waiting: rustc_hash::FxHashMap<Option<u32>, crate::kernel::worker::BuildKernel>,
+}
+
+/// What an import root's kernel is opened with.
+pub struct Root {
+    pub name: String,
+    /// The root's direct imports.
+    pub imports: Vec<u32>,
+    /// The imported partial definitions the root sees as axioms.
+    pub partial_axioms: Vec<(u32, crate::kernel::worker::WireName)>,
+    /// The environment's length when the root was made: the root's own constants are at and after it.
+    pub own_from: usize,
+}
+
+impl RootKernels {
+    /// Import root `root`, new: a kernel an earlier root of its index had (one a rollback forgot) is closed.
+    pub fn add_root(&mut self, root: u32, r: Root) {
+        self.waiting.remove(&Some(root));
+        self.roots.insert(root, r);
+    }
+    /// The import root an environment of `modules` is, if it is one.
+    fn key(&self, modules: Option<&crate::modules::Modules>) -> Option<u32> {
+        modules.and_then(|m| m.current).filter(|r| self.roots.contains_key(r))
+    }
+    /// The kernel of `key`'s environment: the waiting one, or for a root seen first a new one.
+    fn take(&mut self, key: Option<u32>) -> crate::kernel::worker::BuildKernel {
+        if let Some(kernel) = self.waiting.remove(&key) {
+            return kernel;
+        }
+        let root = key.expect("the module's kernel waits while a root's runs");
+        let Root { name, imports, partial_axioms, own_from } = &self.roots[&root];
+        crate::kernel::worker::BuildKernel::open_root(&self.sources, root, name, imports, partial_axioms, *own_from)
+            .unwrap_or_else(|e| panic!("the kernel of import root {name}: {e}"))
+    }
+    /// Close the roots' kernels: the module they belong to ended.
+    pub fn close(&mut self) {
+        self.roots.clear();
+        self.waiting.retain(|key, _| key.is_none());
+    }
 }
 
 pub struct Environment {
@@ -274,6 +328,14 @@ impl Meta {
         let empty = self.realization_stores.pop().unwrap_or_else(Store::empty);
         let mut inner = Meta::with_known(empty, Env::new(Vec::new()), env.info.clone(), self.k.clone());
         Self::swap_realization_data(self, &mut inner);
+        // An import root's environment checks with the root's kernel, the others with the module's.
+        let (from, to) = (inner.root_kernels.key(self.modules.as_ref()), inner.root_kernels.key(env.modules.as_ref()));
+        let kernels = (from != to && inner.kernel.is_some()).then(|| {
+            let caller = inner.kernel.take().expect("the caller's kernel");
+            inner.root_kernels.waiting.insert(from, caller);
+            inner.kernel = Some(inner.root_kernels.take(to));
+            (from, to)
+        });
         // The fork shares the parent's variables, so their aliases too.
         inner.st.fvar_alias.clone_from(&self.st.fvar_alias);
         // A cleared table of an earlier realization, if any.
@@ -303,7 +365,7 @@ impl Meta {
         let walk = inner.env.enter(env.revision);
         let wf = std::mem::replace(&mut inner.env.wf, env.wf.clone());
         let structural = std::mem::replace(&mut inner.env.structural, env.structural.clone());
-        inner.realization_parent = Some(Parent { walk, wf, structural });
+        inner.realization_parent = Some(Parent { kernels, walk, wf, structural });
         inner.hb.counted = inner.st.ex.local_len();
         inner.hb.core_init = lean_rt::obj::heartbeats();
         inner.environment_limit = env.constants;
@@ -316,7 +378,12 @@ impl Meta {
     pub fn restore_realization(&mut self, mut inner: Meta) {
         let origin = inner.origin();
         inner.go_to_trail(origin);
-        let Parent { walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
+        let Parent { kernels, walk, wf, structural } = inner.realization_parent.take().expect("an isolated realization");
+        if let Some((from, to)) = kernels {
+            let own = inner.kernel.take().expect("the realization's kernel");
+            inner.root_kernels.waiting.insert(to, own);
+            inner.kernel = Some(inner.root_kernels.waiting.remove(&from).expect("the caller's kernel waits"));
+        }
         inner.env.leave(&walk);
         inner.env.wf = wf;
         inner.env.structural = structural;
@@ -335,7 +402,7 @@ impl Meta {
         macro_rules! shared { ($($field:ident),* $(,)?) => { $(std::mem::swap(&mut a.$field, &mut b.$field);)* } }
         // Native variable IDs are unique within the shared term store. Each fresh context allocates after
         // the existing IDs, while the Lean name maps determine which of them its context can reach.
-        shared!(st, env, kernel, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, membership_pool);
+        shared!(st, env, kernel, root_kernels, fvars, ctx_nodes, mvars, massign, dassign, lmvars, lassign, realization_stores, membership_pool);
         std::mem::swap(&mut a.st.fvar_alias, &mut b.st.fvar_alias);
     }
 }
@@ -343,6 +410,22 @@ impl Meta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A root a rollback forgot leaves no kernel behind for a later root of its index, whose imports may differ.
+    #[test]
+    fn a_root_index_taken_again_does_not_inherit_the_forgotten_roots_kernel() {
+        use crate::kernel::worker::BuildKernel;
+        let mut roots = RootKernels::default();
+        roots.add_root(5, Root { name: "_leap_import_root_1".into(), imports: vec![1], partial_axioms: Vec::new(), own_from: 0 });
+        roots.waiting.insert(Some(5), BuildKernel::Local(crate::kernel::Kernel::empty(std::num::NonZeroUsize::MIN)));
+        roots.waiting.insert(None, BuildKernel::Local(crate::kernel::Kernel::empty(std::num::NonZeroUsize::MIN)));
+        roots.add_root(5, Root { name: "_leap_import_root_2".into(), imports: vec![2], partial_axioms: Vec::new(), own_from: 0 });
+        assert!(!roots.waiting.contains_key(&Some(5)));
+        assert!(roots.waiting.contains_key(&None));
+        assert_eq!(roots.roots[&5].imports, [2]);
+        roots.close();
+        assert!(roots.roots.is_empty() && roots.waiting.len() == 1);
+    }
     use crate::{env::{Const, Kind}, expr::BI, info::Red};
 
     #[test]

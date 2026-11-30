@@ -1588,9 +1588,10 @@ pub(super) fn register<C: Core>(rt: &mut Rt<H<C>>) {
 
 /// Hand the trees the native elaborator recorded for Lean code that had it elaborate in the current declaration to
 /// that code's `Core.State` (in the reference `s_ref`), whose metavariable context is `mctx` (borrowed): the trees
-/// Lean's own elaborator would have recorded there (`withInfoContext'` in the caller), live.
-pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts: &[Tree]) -> R<()> {
-    if ts.is_empty() {
+/// Lean's own elaborator would have recorded there (`withInfoContext'` in the caller), live, and the holes `filled` the
+/// native elaborator filled meanwhile in that state's assignment (`assignInfoHoleId`).
+pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts: &[Tree], filled: &[(u32, std::rc::Rc<Tree>)]) -> R<()> {
+    if ts.is_empty() && filled.is_empty() {
         return Ok(());
     }
     let enabled = unsafe {
@@ -1602,14 +1603,14 @@ pub(super) fn push_core_trees<C: Core>(rt: &mut Rt<H<C>>, s_ref: O, mctx: O, ts:
         return Ok(());
     }
     inc(mctx);
-    let ts = convert_with(rt, ts, &InfoAssignment::default(), mctx, true)?;
-    let objs: Vec<O> = ts.iter().map(|t| {
-        inc(t.0);
-        t.0
-    }).collect();
-    let a = lean_rt::prims::array::mk_array(&objs);
+    let all: Vec<Tree> = ts.iter().cloned().chain(filled.iter().map(|(_, t)| (**t).clone())).collect();
+    let converted = convert_with(rt, &all, &InfoAssignment::default(), mctx, true)?;
+    let objs = |ts: &[LeanTree]| -> Vec<O> { ts.iter().map(|t| { inc(t.0); t.0 }).collect() };
+    let (trees, vals) = converted.split_at(ts.len());
+    let ids: Vec<O> = filled.iter().map(|&(m, _)| handles::mvar_name(&mut rt.host, m).into_raw()).collect();
+    let (a, ids, vals) = (lean_rt::prims::array::mk_array(&objs(trees)), lean_rt::prims::array::mk_array(&ids), lean_rt::prims::array::mk_array(&objs(vals)));
     let st = unsafe { *cell_val(s_ref) };
-    let st = call(rt, rt.host.info_fns.push_core_trees, &[st as u64, a as u64])?;
+    let st = call(rt, rt.host.info_fns.push_core_trees, &[st as u64, a as u64, ids as u64, vals as u64])?;
     unsafe { *cell_val(s_ref) = st };
     Ok(())
 }

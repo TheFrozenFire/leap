@@ -1519,6 +1519,25 @@ fn unused_simp_args_as_stock() {
     assert!(unused[0].starts_with("31:"), "{messages}");
 }
 
+/// The linters that read info trees find stock's: Batteries' `unnecessarySeqFocus` and Mathlib's `unusedTactic` on
+/// `<;>`'s nodes, none on tactic blocks Lean code's terms postpone (`notation3`, `use`), and a command's `cmdPos` (the
+/// header linter's test) at the top-level command's first token. The fixture's `#guard_msgs` hold stock's messages.
+#[test]
+fn linters_read_stock_info_trees() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/linter_info_trees.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    let positions: Vec<&str> = messages.lines().filter(|l| l.contains("cmdPos is")).collect();
+    assert_eq!(positions.len(), 1, "{messages}");
+    assert!(positions[0].ends_with("cmdPos is the command's first token: true"), "{messages}");
+}
+
+/// `simp`'s discharger decides a hypothesis's parts, not the hypothesis with its metavariables, as stock's does: the
+/// simp arguments that close what is left are used.
+#[test]
+fn simp_discharges_hypotheses_before_instantiating_them() {
+    check_project(&[("CompPoly", include_str!("fixtures/simp_discharge_decide.lean"))]);
+}
+
 /// The equation lemma of an alternative an earlier one overlaps keeps `simpH`'s local-context order of the overlap
 /// hypothesis: the equation `injection` splits off the first discriminant comes after the second discriminant's.
 #[test]
@@ -1530,6 +1549,25 @@ fn overlap_hypotheses_in_context_order() {
 #[test]
 fn split_discharges_by_let_hypothesis() {
     check_project(&[("CompPoly", include_str!("fixtures/split_let_hypothesis.lean"))]);
+}
+
+/// A nested occurrence whose container's parameter is a lambda has its auxiliary's minor premises, named and kinded as
+/// the container's constructors, and the next auxiliary keeps its own: `Star.refl`'s binder stays explicit.
+#[test]
+fn nested_lambda_parameter_minors() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_lambda_parameter_minors.lean"))]);
+}
+
+/// An `induction` alternative after a tactic `have` keeps the implicit lambdas of its goal's binders.
+#[test]
+fn have_then_induction_implicit_lambda() {
+    check_project(&[("CompPoly", include_str!("fixtures/have_then_induction_implicit_lambda.lean"))]);
+}
+
+/// `generalize … at h` reverts `h` when its type has an occurrence of the term up to instance unfolding.
+#[test]
+fn generalize_at_hypothesis_instances() {
+    check_project(&[("CompPoly", include_str!("fixtures/generalize_at_hypothesis_instances.lean"))]);
 }
 
 /// Lean code reads an imported module's constants off its `ModuleData` (`constNames`), the module one of the
@@ -2660,9 +2698,33 @@ fn grind_attribute_applications_in_one_command() {
 
 /// Lean code's `mkEmptyEnvironment` (Duper's `main` builds its problem's environment from it) is the engine's
 /// environment of no imports: declarations added to it, and Lean code run over it, see them.
+/// `SizeOf` of a structure with a private constructor over a private structure's field, and of an inductive with
+/// private constructors, in a module: the spec theorems' statements and proofs agree.
+#[test]
+fn size_of_specs_of_private_constructors() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/size_of_private_ctor.lean"))]);
+}
+
 #[test]
 fn empty_environment_is_the_engines() {
     check_project(&[("AeneasMeta", include_str!("fixtures/empty_environment.lean"))]);
+}
+
+/// An import root of a running program may not import a module of the build its own module does not import: the
+/// process building a module holds only its imports, so it has neither that module's constants nor its kernel section,
+/// and `importModules` says so. Stock imports any module built before.
+#[test]
+fn an_import_root_refuses_a_build_module_its_module_does_not_import() {
+    let files = [
+        ("Aeneas", include_str!("fixtures/root_build_module_producer.lean")),
+        ("AeneasMeta", include_str!("fixtures/root_build_module_consumer.lean")),
+    ];
+    let project = fixture(&files);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "AeneasMeta", &[]);
+    let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap_or_default();
+    assert!(stderr.contains("importModules: Aeneas is not loaded in this process") || status.contains("importModules: Aeneas is not loaded in this process"),
+        "{stderr}\n{status}");
 }
 
 /// A module that realizes a reserved name another module of the build already holds, behind a private import it
@@ -2691,4 +2753,59 @@ fn imported_partial_fixpoint_eqn_info() {
     ]);
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
     assert!(messages.contains("pf: [pfLoop] pfLoop 1 1 []"), "{messages}");
+}
+
+/// An importer's `#print axioms` of a structure reads the axioms its module exported for it, which stock collects
+/// walking the module's constants in its constant map's order: a structure first reached from its constructor's
+/// type has none of its fields' axioms (`S9`, `S15` and `S27` of the fixture's).
+#[test]
+fn exported_axioms_in_stocks_walk_order() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/exported_axioms_order_a.lean")),
+        ("CompPoly", include_str!("fixtures/exported_axioms_order_root.lean")),
+    ]);
+}
+
+/// A Lean command elaborator of a module the build compiled elaborates a parser declaration it made
+/// (`elabCommand` of an `@[term_parser]` definition), as StrataDDM's `declare_tagged_region` does.
+#[test]
+fn lean_command_elaborates_parser_declaration() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/tagged_region_a.lean")),
+        ("CompPoly", include_str!("fixtures/tagged_region_root.lean")),
+    ]);
+}
+
+/// Each command Lean code elaborates (`elabCommand`) runs its steps on a heartbeat budget of their own, as
+/// `Command.liftCoreM` starts one: many small generated declarations within one command stay within `maxHeartbeats`.
+#[test]
+fn nested_commands_have_their_own_heartbeat_budget() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_command_heartbeats.lean"))]);
+}
+
+/// `grind`'s term argument `(by aesop : t)` leaves no extra module uses (`extraModUses`) of the lemmas aesop's simp
+/// uses, as stock's doesn't: their records are in an environment the Lean code goes back from.
+#[test]
+fn grind_term_argument_module_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_aesop_param.lean"))]);
+}
+
+/// `fun_induction` of a private function defined by structural recursion through a nested inductive (a list of a
+/// structure of the type), in a module, as of a public one.
+#[test]
+fn private_nested_structural_fun_induction() {
+    check_project(&[("CompPoly", include_str!("fixtures/funind_private_nested.lean"))]);
+}
+
+/// Two modules that realize a function's match congruence equations (`fun_induction`) independently name the
+/// auxiliary sparse `casesOn` their realizations make each under their own module, so that an importer of both has
+/// no two declarations of one name.
+#[test]
+fn diamond_realizations_keep_auxiliary_names_apart() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/sparse_diamond_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/sparse_diamond_b.lean")),
+        ("CompPoly.Multilinear.TransformEquiv", include_str!("fixtures/sparse_diamond_c.lean")),
+        ("CompPoly", include_str!("fixtures/sparse_diamond_root.lean")),
+    ]);
 }

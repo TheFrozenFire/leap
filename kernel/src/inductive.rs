@@ -35,9 +35,9 @@ struct Rec {
     all: Vec<Name>,
 }
 /// Literal expansions mention global constants even when their syntax is a leaf.
-fn literal_has_occ(env: &Environment, literals: &[&str], names: &[Name]) -> bool {
+fn literal_has_occ(env: &Environment, context: &crate::synthetic::Context, literals: &[&str], names: &[Name]) -> bool {
     for text in literals {
-        if let Some(n) = crate::synthetic::resolve(env, text) {
+        if let Some(n) = crate::synthetic::resolve(env, context, text) {
             if names.contains(&n) {
                 return true;
             }
@@ -45,7 +45,17 @@ fn literal_has_occ(env: &Environment, literals: &[&str], names: &[Name]) -> bool
     }
     false
 }
-fn has_occ(t: &Terms, env: &Environment, e: Expr, names: &[Name]) -> bool {
+/// Whether one of `exprs` mentions one of `names` ([`has_occ`]).
+fn has_occ_any(t: &Terms, env: &Environment, context: &crate::synthetic::Context, exprs: &[Expr], names: &[Name]) -> bool {
+    for &e in exprs {
+        if has_occ(t, env, context, e, names) {
+            return true;
+        }
+    }
+    false
+}
+
+fn has_occ(t: &Terms, env: &Environment, context: &crate::synthetic::Context, e: Expr, names: &[Name]) -> bool {
     let mut todo = vec![e];
     let mut seen = FxHashSet::default();
     while let Some(e) = todo.pop() {
@@ -54,8 +64,8 @@ fn has_occ(t: &Terms, env: &Environment, e: Expr, names: &[Name]) -> bool {
         }
         match t.nodes[e as usize] {
             Node::Const(n, _) | Node::Proj(n, _, _) if names.contains(&n) => return true,
-            Node::Nat(_) if literal_has_occ(env, &NAT_LITERAL_NAMES, names) => return true,
-            Node::Str(_) if literal_has_occ(env, &STRING_LITERAL_NAMES, names) => return true,
+            Node::Nat(_) if literal_has_occ(env, context, &NAT_LITERAL_NAMES, names) => return true,
+            Node::Str(_) if literal_has_occ(env, context, &STRING_LITERAL_NAMES, names) => return true,
             Node::App(a, b) | Node::Pi(a, b) | Node::Lam(a, b) => {
                 todo.push(a);
                 todo.push(b);
@@ -139,6 +149,7 @@ fn same_term(t: &Terms, a: Expr, b: Expr, seen: &mut FxHashSet<(Expr, Expr)>) ->
 fn uniform(
     t: &Terms,
     env: &Environment,
+    context: &crate::synthetic::Context,
     e: Expr,
     names: &[Name],
     levels: &[Level],
@@ -165,29 +176,29 @@ fn uniform(
         return Ok(());
     }
     match t.nodes[e as usize] {
-        Node::Nat(_) if literal_has_occ(env, &NAT_LITERAL_NAMES, names) => {
+        Node::Nat(_) if literal_has_occ(env, context, &NAT_LITERAL_NAMES, names) => {
             return Err("inductive occurrence in literal expansion".into());
         }
-        Node::Str(_) if literal_has_occ(env, &STRING_LITERAL_NAMES, names) => {
+        Node::Str(_) if literal_has_occ(env, context, &STRING_LITERAL_NAMES, names) => {
             return Err("inductive occurrence in literal expansion".into());
         }
         Node::Proj(n, _, _) if names.contains(&n) => {
             return Err("inductive occurrence in projection owner".into());
         }
         Node::Pi(a, b) | Node::Lam(a, b) => {
-            uniform(t, env, a, names, levels, np, depth, seen)?;
-            uniform(t, env, b, names, levels, np, depth + 1, seen)?;
+            uniform(t, env, context, a, names, levels, np, depth, seen)?;
+            uniform(t, env, context, b, names, levels, np, depth + 1, seen)?;
         }
         Node::App(a, b) => {
-            uniform(t, env, a, names, levels, np, depth, seen)?;
-            uniform(t, env, b, names, levels, np, depth, seen)?;
+            uniform(t, env, context, a, names, levels, np, depth, seen)?;
+            uniform(t, env, context, b, names, levels, np, depth, seen)?;
         }
         Node::Let(a, b, c) => {
-            uniform(t, env, a, names, levels, np, depth, seen)?;
-            uniform(t, env, b, names, levels, np, depth, seen)?;
-            uniform(t, env, c, names, levels, np, depth + 1, seen)?;
+            uniform(t, env, context, a, names, levels, np, depth, seen)?;
+            uniform(t, env, context, b, names, levels, np, depth, seen)?;
+            uniform(t, env, context, c, names, levels, np, depth + 1, seen)?;
         }
-        Node::Proj(_, _, a) => uniform(t, env, a, names, levels, np, depth, seen)?,
+        Node::Proj(_, _, a) => uniform(t, env, context, a, names, levels, np, depth, seen)?,
         _ => {}
     }
     Ok(())
@@ -213,7 +224,7 @@ fn ind_app(
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     if args[params.len()..]
         .iter()
-        .any(|&e| has_occ(&ck.en.t, ck.en.env, e, &names))
+        .any(|&e| has_occ(&ck.en.t, ck.en.env, ck.en.context, e, &names))
     {
         return None;
     }
@@ -239,7 +250,7 @@ fn positive(
 ) -> Result<Option<(Expr, Vec<Expr>)>> {
     let names = inds.iter().map(|i| i.d.name).collect::<Vec<_>>();
     loop {
-        let occurs = has_occ(&ck.en.t, ck.en.env, e, &names);
+        let occurs = has_occ(&ck.en.t, ck.en.env, ck.en.context, e, &names);
         if !occurs && independent(&ck.en.t, e, earlier).is_ok() {
             return Ok(None);
         }
@@ -249,7 +260,7 @@ fn positive(
             continue;
         }
         if let Node::Pi(a, b) = ck.en.t.nodes[e as usize] {
-            if has_occ(&ck.en.t, ck.en.env, a, &names) {
+            if has_occ(&ck.en.t, ck.en.env, ck.en.context, a, &names) {
                 return Err(format!("arg #{} of '{}' has a non positive occurrence of the datatypes being declared",
                     argument.1 + 1, ck.en.env.names()[argument.0 as usize]).into());
             }
@@ -349,9 +360,9 @@ pub(crate) struct Gadgets {
     binary: [Option<Name>; 2],
 }
 impl Gadgets {
-    fn find(t: &Terms, env: &Environment) -> Self {
+    fn find(t: &Terms, env: &Environment, context: &crate::synthetic::Context) -> Self {
         let canonical = |name: &str, binary: bool| {
-            let n = crate::synthetic::resolve(env, name)?;
+            let n = crate::synthetic::resolve(env, context, name)?;
             let d = env.decls().get(&n)?;
             let Kind::Definition { value, .. } = d.kind else {
                 return None;
@@ -393,7 +404,7 @@ fn unannotated(ck: &mut Checker<'_>, ty: Expr) -> Expr {
     let gadgets = match ck.gadgets {
         Some(g) => g,
         None => {
-            let g = Gadgets::find(&ck.en.t, ck.en.env);
+            let g = Gadgets::find(&ck.en.t, ck.en.env, ck.en.context);
             ck.gadgets = Some(g);
             g
         }
@@ -763,7 +774,7 @@ fn check_ctor_params(
         if c.d.params != ps || c.params != np {
             return Err("inconsistent constructor parameters".into());
         }
-        uniform(&input.t, &input.env, c.d.ty, names, levels, np, 0, &mut seen)?;
+        uniform(&input.t, &input.env, &crate::synthetic::Context::LIVE, c.d.ty, names, levels, np, 0, &mut seen)?;
     }
     Ok(())
 }
@@ -819,7 +830,7 @@ fn validate_all(input: &mut Input, used: FxHashSet<Name>) -> Result<()> {
                 input.check_dependencies(rule.rhs)?;
             }
         }
-        crate::builtins::validate(&mut input.t, &input.env, &declaration)?;
+        crate::builtins::validate(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, &declaration)?;
     }
     Ok(())
 }
@@ -992,6 +1003,7 @@ fn generate_inner(
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         ps.clone(),
         unsafe_,
@@ -1002,11 +1014,12 @@ fn generate_inner(
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
     let (result, index_levels) = result?;
-    let recursive = has_recursive_ctor(&input.t, &input.env, ctors, &names);
+    let recursive = has_recursive_ctor(&input.t, &input.env, &crate::synthetic::Context::LIVE, ctors, &names);
     declare_checked_inductives(input, inds, ctors, &names, recursive, result, &index_levels)?;
     let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         ps.clone(),
         unsafe_,
@@ -1022,6 +1035,7 @@ fn generate_inner(
     let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         ps.clone(),
         unsafe_,
@@ -1044,6 +1058,7 @@ fn generate_inner(
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         recps.clone(),
         unsafe_,
@@ -1161,17 +1176,17 @@ fn check_type_formers(
     Ok((result, index_levels))
 }
 /// Whether a binder of a constructor's type mentions the block's types.
-fn has_recursive_ctor(t: &Terms, env: &Environment, ctors: &[Ctor], names: &[Name]) -> bool {
+fn has_recursive_ctor(t: &Terms, env: &Environment, context: &crate::synthetic::Context, ctors: &[Ctor], names: &[Name]) -> bool {
     for c in ctors {
-        if has_recursive_binder(t, env, c.d.ty, names) {
+        if has_recursive_binder(t, env, context, c.d.ty, names) {
             return true;
         }
     }
     false
 }
-fn has_recursive_binder(t: &Terms, env: &Environment, mut ty: Expr, names: &[Name]) -> bool {
+fn has_recursive_binder(t: &Terms, env: &Environment, context: &crate::synthetic::Context, mut ty: Expr, names: &[Name]) -> bool {
     while let Node::Pi(a, b) = t.nodes[ty as usize] {
-        if has_occ(t, env, a, names) {
+        if has_occ(t, env, context, a, names) {
             return true;
         }
         ty = b;
@@ -1321,7 +1336,7 @@ fn check_ctor(
                 positive(ck, a, inds, params, levels, &recursive_fields, Vec::new(), (c.d.name, count))?
             }
         };
-        if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, ck.en.env, a, names) {
+        if matches!(ck.en.t.nodes[a as usize], Node::Pi(..)) && has_occ(&ck.en.t, ck.en.env, ck.en.context, a, names) {
             reflexive = true;
         }
         let a = unannotated(ck, a);
@@ -1732,6 +1747,7 @@ fn check_recursor_rules(input: &mut Input, d: &Decl) -> Result<()> {
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         d.params.clone(),
         d.unsafe_,
@@ -1887,7 +1903,8 @@ fn reject_omitted_reductions(input: &Input, recs: &[Rec], omitted: &[Name]) -> R
         let Kind::Recursor { rules, .. } = &actual.d.kind else {
             unreachable!()
         };
-        if rules.iter().any(|r| has_occ(&input.t, &input.env, r.rhs, omitted)) {
+        let rhs: Vec<Expr> = rules.iter().map(|r| r.rhs).collect();
+        if has_occ_any(&input.t, &input.env, &crate::synthetic::Context::LIVE, &rhs, omitted) {
             return Err("recursor reduces to an undeclared recursor".into());
         }
     }
@@ -1909,7 +1926,7 @@ fn declare_supplied(input: &mut Input, recs: &[Rec], generated: &[Decl]) {
 }
 /// Replace a declaration of the environment by one of the same name.
 fn replace(input: &mut Input, d: Decl) {
-    input.env.decls_mut().insert(d.name, std::sync::Arc::new(d));
+    input.env.put(std::sync::Arc::new(d));
 }
 
 /// Check a supplied recursor against the generated one of its name.
@@ -2108,6 +2125,7 @@ impl Nested {
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
+            &crate::synthetic::Context::LIVE,
             std::mem::take(&mut input.checks),
             ps.clone(),
             unsafe_,
@@ -2328,6 +2346,7 @@ impl Nested {
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
+            &crate::synthetic::Context::LIVE,
             std::mem::take(&mut input.checks),
             self.ps.clone(),
             self.unsafe_,
@@ -2351,6 +2370,7 @@ impl Nested {
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
+            &crate::synthetic::Context::LIVE,
             std::mem::take(&mut input.checks),
             self.ps.clone(),
             self.unsafe_,
@@ -2373,6 +2393,7 @@ impl Nested {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
+            &crate::synthetic::Context::LIVE,
             std::mem::take(&mut input.checks),
             self.ps.clone(),
         );
@@ -2470,16 +2491,8 @@ impl Nested {
             && let Kind::Inductive { params, all, .. } = &d.kind
         {
             let np = *params;
-            if args.len() >= np
-                && args[..np].iter().any(|&a| {
-                    has_occ(
-                        &input.t,
-                        &input.env,
-                        a,
-                        &self.inds.iter().map(|i| i.d.name).collect::<Vec<_>>(),
-                    )
-                })
-            {
+            let names: Vec<Name> = self.inds.iter().map(|i| i.d.name).collect();
+            if args.len() >= np && has_occ_any(&input.t, &input.env, &crate::synthetic::Context::LIVE, &args[..np], &names) {
                 if args[..np].iter().any(|&a| input.t.meta[a as usize].short_bound() > 0) {
                     return Err(format!("invalid nested inductive datatype '{}', nested inductive datatypes parameters cannot contain local variables.", input.env.names()[n as usize]).into());
                 }
@@ -2833,6 +2846,7 @@ fn check_restored(input: &mut Input, d: &Decl) -> Result<()> {
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         d.params.clone(),
         d.unsafe_,
@@ -3026,6 +3040,87 @@ mod tests {
         assert!(error.contains(message), "{error}");
     }
 
+    const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"5045d0056413266e57c625dcd7c365b10e377c52","version":"4.34.1"}}}"#;
+
+    /// The level `l` of `input` as a tree of parameter names, for comparing levels across interning orders.
+    fn shape(input: &Input, l: Level) -> String {
+        let levels = &input.t.u.levels;
+        assert!((l as usize) < levels.len(), "level handle {l} beyond the level store's {}", levels.len());
+        match levels[l as usize] {
+            crate::term::Univ::Zero => "0".into(),
+            crate::term::Univ::Param(n) => input.env.names()[n as usize].to_string(),
+            crate::term::Univ::Succ(a) => format!("({} + 1)", shape(input, a)),
+            crate::term::Univ::Max(a, b) => format!("max {} {}", shape(input, a), shape(input, b)),
+            crate::term::Univ::IMax(a, b) => format!("imax {} {}", shape(input, a), shape(input, b)),
+        }
+    }
+
+    /// An exported inductive's installed result level is a level of the store after its record: `I.{u, v} : Wrap.{u, v}`
+    /// with `Wrap.{a, b} := Sort (max a b)` has the result `max u v`, which no record interned before `I`'s, and a level
+    /// record after it takes the next free handle.
+    #[test]
+    fn an_exported_inductives_result_level_outlives_its_record() {
+        let source = [META,
+            r#"{"in":1,"str":{"pre":0,"str":"Wrap"}}"#, r#"{"in":2,"str":{"pre":0,"str":"a"}}"#, r#"{"in":3,"str":{"pre":0,"str":"b"}}"#,
+            r#"{"in":4,"str":{"pre":0,"str":"I"}}"#, r#"{"in":5,"str":{"pre":0,"str":"u"}}"#, r#"{"in":6,"str":{"pre":0,"str":"v"}}"#,
+            r#"{"in":7,"str":{"pre":4,"str":"mk"}}"#, r#"{"in":8,"str":{"pre":4,"str":"rec"}}"#, r#"{"in":9,"str":{"pre":0,"str":"w"}}"#,
+            r#"{"in":10,"str":{"pre":0,"str":"motive"}}"#, r#"{"in":11,"str":{"pre":0,"str":"t"}}"#, r#"{"in":12,"str":{"pre":0,"str":"h"}}"#,
+            r#"{"il":1,"param":2}"#, r#"{"il":2,"param":3}"#, r#"{"il":3,"max":[1,2]}"#, r#"{"il":4,"succ":3}"#,
+            r#"{"il":5,"param":5}"#, r#"{"il":6,"param":6}"#, r#"{"il":7,"param":9}"#,
+            r#"{"ie":0,"sort":4}"#, r#"{"ie":1,"sort":3}"#,
+            r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[2,3],"name":1,"safety":"safe","type":0,"value":1}}"#,
+            r#"{"ie":2,"const":{"name":1,"us":[5,6]}}"#, r#"{"ie":3,"const":{"name":4,"us":[5,6]}}"#,
+            r#"{"ie":4,"sort":7}"#, r#"{"ie":5,"forallE":{"name":11,"type":3,"body":4,"binderInfo":"default"}}"#,
+            r#"{"ie":6,"const":{"name":7,"us":[5,6]}}"#, r#"{"bvar":0,"ie":7}"#, r#"{"ie":8,"app":{"fn":7,"arg":6}}"#,
+            r#"{"bvar":2,"ie":9}"#, r#"{"bvar":0,"ie":10}"#, r#"{"ie":11,"app":{"fn":9,"arg":10}}"#,
+            r#"{"ie":12,"forallE":{"name":11,"type":3,"body":11,"binderInfo":"default"}}"#,
+            r#"{"ie":13,"forallE":{"name":12,"type":8,"body":12,"binderInfo":"default"}}"#,
+            r#"{"ie":14,"forallE":{"name":10,"type":5,"body":13,"binderInfo":"implicit"}}"#,
+            r#"{"ie":15,"lam":{"name":12,"type":8,"body":10,"binderInfo":"default"}}"#,
+            r#"{"ie":16,"lam":{"name":10,"type":5,"body":15,"binderInfo":"implicit"}}"#,
+            r#"{"inductive":{"ctors":[{"cidx":0,"induct":4,"isUnsafe":false,"levelParams":[5,6],"name":7,"numFields":0,"numParams":0,"type":3}],"recs":[{"all":[4],"isUnsafe":false,"k":false,"levelParams":[9,5,6],"name":8,"numIndices":0,"numMinors":1,"numMotives":1,"numParams":0,"rules":[{"ctor":7,"nfields":0,"rhs":16}],"type":14}],"types":[{"all":[4],"ctors":[7],"isRec":false,"isReflexive":false,"isUnsafe":false,"levelParams":[5,6],"name":4,"numIndices":0,"numNested":0,"numParams":0,"type":2}]}}"#,
+            r#"{"il":8,"succ":0}"#,
+        ].join("\n") + "\n";
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(source.as_bytes(), None).unwrap();
+        let i = input.env.name_map()["I"];
+        let Kind::Inductive { result, .. } = input.env.get(i).unwrap().kind else { panic!("I is an inductive") };
+        assert_eq!(shape(&input, result), "max u v");
+    }
+
+    /// An exported inductive's installed index level is a level of the store after its record: `J.{u, v} : Sort u →
+    /// Sort v → Prop` has the index level `max (u + 1) (v + 1)`, which no record interned.
+    #[test]
+    fn an_exported_inductives_index_level_outlives_its_record() {
+        let source = [META,
+            r#"{"in":1,"str":{"pre":0,"str":"J"}}"#, r#"{"in":2,"str":{"pre":0,"str":"u"}}"#, r#"{"in":3,"str":{"pre":0,"str":"v"}}"#,
+            r#"{"in":4,"str":{"pre":0,"str":"x"}}"#, r#"{"in":5,"str":{"pre":0,"str":"y"}}"#, r#"{"in":6,"str":{"pre":1,"str":"rec"}}"#,
+            r#"{"in":7,"str":{"pre":0,"str":"w"}}"#, r#"{"in":8,"str":{"pre":0,"str":"motive"}}"#, r#"{"in":9,"str":{"pre":0,"str":"t"}}"#,
+            r#"{"il":1,"param":2}"#, r#"{"il":2,"param":3}"#, r#"{"il":3,"param":7}"#,
+            r#"{"ie":0,"sort":1}"#, r#"{"ie":1,"sort":2}"#, r#"{"ie":2,"sort":0}"#,
+            r#"{"ie":3,"forallE":{"name":5,"type":1,"body":2,"binderInfo":"default"}}"#,
+            r#"{"ie":4,"forallE":{"name":4,"type":0,"body":3,"binderInfo":"default"}}"#,
+            r#"{"ie":5,"const":{"name":1,"us":[1,2]}}"#, r#"{"bvar":1,"ie":6}"#, r#"{"bvar":0,"ie":7}"#,
+            r#"{"ie":8,"app":{"fn":5,"arg":6}}"#, r#"{"ie":9,"app":{"fn":8,"arg":7}}"#, r#"{"ie":10,"sort":3}"#,
+            r#"{"ie":11,"forallE":{"name":9,"type":9,"body":10,"binderInfo":"default"}}"#,
+            r#"{"ie":12,"forallE":{"name":5,"type":1,"body":11,"binderInfo":"default"}}"#,
+            r#"{"ie":13,"forallE":{"name":4,"type":0,"body":12,"binderInfo":"default"}}"#,
+            r#"{"bvar":3,"ie":14}"#, r#"{"bvar":2,"ie":15}"#, r#"{"ie":16,"app":{"fn":14,"arg":15}}"#,
+            r#"{"ie":17,"app":{"fn":16,"arg":6}}"#, r#"{"ie":18,"app":{"fn":17,"arg":7}}"#,
+            r#"{"ie":19,"forallE":{"name":9,"type":9,"body":18,"binderInfo":"default"}}"#,
+            r#"{"ie":20,"forallE":{"name":5,"type":1,"body":19,"binderInfo":"default"}}"#,
+            r#"{"ie":21,"forallE":{"name":4,"type":0,"body":20,"binderInfo":"default"}}"#,
+            r#"{"ie":22,"forallE":{"name":8,"type":13,"body":21,"binderInfo":"implicit"}}"#,
+            r#"{"inductive":{"ctors":[],"recs":[{"all":[1],"isUnsafe":false,"k":false,"levelParams":[7,2,3],"name":6,"numIndices":2,"numMinors":0,"numMotives":1,"numParams":0,"rules":[],"type":22}],"types":[{"all":[1],"ctors":[],"isRec":false,"isReflexive":false,"isUnsafe":false,"levelParams":[2,3],"name":1,"numIndices":2,"numNested":0,"numParams":0,"type":4}]}}"#,
+            r#"{"il":4,"succ":0}"#,
+        ].join("\n") + "\n";
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(source.as_bytes(), None).unwrap();
+        let j = input.env.name_map()["J"];
+        let Kind::Inductive { index, .. } = input.env.get(j).unwrap().kind else { panic!("J is an inductive") };
+        assert_eq!(shape(&input, index), "max (u + 1) (v + 1)");
+    }
+
     #[test]
     fn former_installation_requires_a_stored_result_universe() {
         let mut input = Input::new(NonZeroUsize::MIN);
@@ -3091,7 +3186,7 @@ mod tests {
         input.flush().unwrap();
         let rec = input.env.str_name(family, "rec");
         let ty = input.env.get(rec).unwrap().ty;
-        assert!(has_occ(&input.t, &input.env, ty, &[domain]));
+        assert!(has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, ty, &[domain]));
     }
 
     fn negative_block(input: &mut Input, unsafe_: bool) -> InductiveBlock {
@@ -3142,7 +3237,7 @@ mod tests {
         let Kind::Recursor { rules, .. } = &input.env.get(rec).unwrap().kind else {
             panic!("expected a generated recursor");
         };
-        assert!(has_occ(&input.t, &input.env, rules[0].rhs, &[rec]));
+        assert!(has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, rules[0].rhs, &[rec]));
     }
 
     #[test]
@@ -3238,11 +3333,11 @@ mod tests {
         let ty = block.types[0].constructors[0].signature.ty;
         input.declare(Declaration::Inductive(block)).unwrap();
         let terms = std::mem::take(&mut input.t);
-        let mut ck = Checker::with_safety(terms, &input.env, Store::default(), vec![], true);
+        let mut ck = Checker::with_safety(terms, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], true);
         ck.infer_sort(ty, true).unwrap();
 
         let (terms, store) = ck.into_parts();
-        let mut ck = Checker::new(terms, &input.env, store, vec![]);
+        let mut ck = Checker::new(terms, &input.env, &crate::synthetic::Context::LIVE, store, vec![]);
         let error = ck.infer_sort(ty, true).unwrap_err();
         assert!(error.to_string().contains("it uses unsafe declaration 'Negative'"), "{error}");
     }
@@ -3568,6 +3663,7 @@ mod tests {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             vec![],
         );
@@ -3750,6 +3846,7 @@ mod tests {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             vec![],
         );
@@ -3814,6 +3911,7 @@ mod tests {
                 let mut ck = Checker::new(
                     std::mem::take(&mut input.t),
                     &input.env,
+                    &crate::synthetic::Context::LIVE,
                     Store::default(),
                     vec![],
                 );
@@ -3973,7 +4071,7 @@ mod tests {
             params: 0,
             fields: 1,
         };
-        let mut ck = Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+        let mut ck = Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let inds = [ind];
         let check = |ck: &mut Checker<'_>, ty, fields| {
             check_ctors(ck, &[original(ty)], &inds, &[], &[], one, &[tree], fields).map(|_| ())

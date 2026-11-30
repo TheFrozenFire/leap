@@ -118,18 +118,51 @@ pub fn module_code(name: O, decls: &[O], indirect: rustc_hash::FxHashSet<String>
 
 /// Compile `code` to the library `lib`, its object kept in `dir/objects` by its key.
 pub fn build_module(code: &ModuleCode, dir: &Path, lib: &Path) -> Result<(), String> {
+    let bin = tools();
+    let obj = object(&bin, &code.ll, &code.key, dir)?;
+    link(&bin, &dir.join("work"), std::slice::from_ref(&code.symbol), &[obj], lib, false)
+}
+
+/// The C definitions of a module's `@[export]` declarations (`emit::emit_exports`): its LLVM IR and the key its library
+/// is kept by (this compiler and that IR).
+pub struct ExportCode {
+    pub ll: String,
+    pub key: String,
+}
+
+/// The C definitions of the `@[export]` declarations `exports` (each a declaration and its symbol), of IR declarations
+/// among `decls`.
+pub fn export_code(decls: &[O], exports: &[(O, String)]) -> Result<ExportCode, String> {
+    let ll = emit::emit_exports(decls, exports)?;
+    let mut h = blake3::Hasher::new();
+    h.update(&compiler_id());
+    h.update(ll.as_bytes());
+    Ok(ExportCode { key: hex(&h.finalize().as_bytes()[..16]), ll })
+}
+
+/// Compile `code` to the library `lib` (`lean_rt::capi::load_exports` loads it), its object kept in `dir/objects` by
+/// its key.
+pub fn build_exports(code: &ExportCode, dir: &Path, lib: &Path) -> Result<(), String> {
+    let bin = tools();
+    let obj = object(&bin, &code.ll, &code.key, dir)?;
+    let tmp = lib.with_extension(format!("so.tmp{}", std::process::id()));
+    run(Command::new(bin.join("rust-lld")).args(["-flavor", "gnu", "-shared", "--strip-all", "-o"]).arg(&tmp).arg(&obj))?;
+    std::fs::rename(&tmp, lib).map_err(|e| e.to_string())
+}
+
+/// The object of LLVM IR `ll`, kept in `dir/objects` by `key`: compiled unless kept.
+fn object(bin: &Path, ll: &str, key: &str, dir: &Path) -> Result<PathBuf, String> {
     let objects_dir = dir.join("objects");
     let work = dir.join("work");
     std::fs::create_dir_all(&objects_dir).map_err(|e| e.to_string())?;
     std::fs::create_dir_all(&work).map_err(|e| e.to_string())?;
-    let bin = tools();
-    let obj = objects_dir.join(format!("{}.o", code.key));
+    let obj = objects_dir.join(format!("{key}.o"));
     if !used(&obj) {
-        let ll = work.join(format!("{}-{}.ll", code.key, std::process::id()));
-        std::fs::write(&ll, &code.ll).map_err(|e| e.to_string())?;
-        compile(&bin, &ll, &obj, false)?;
+        let file = work.join(format!("{key}-{}.ll", std::process::id()));
+        std::fs::write(&file, ll).map_err(|e| e.to_string())?;
+        compile(bin, &file, &obj, false)?;
     }
-    link(&bin, &work, std::slice::from_ref(&code.symbol), &[obj], lib, false)
+    Ok(obj)
 }
 
 /// What the compiled code depends on besides a module's IR: this compiler and the runtime's native interface.
@@ -199,11 +232,14 @@ pub fn compiler_id() -> [u8; 32] {
 const OPT: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3"];
 const LLC: &[&str] = &["-O3", "-mtriple=x86_64-unknown-linux-gnu", "-mcpu=x86-64-v3", "-relocation-model=pic", "-filetype=obj"];
 
-/// Where the toolchain's LLVM tools are.
+/// Where the toolchain's LLVM tools are, found once per process.
 pub fn tools() -> PathBuf {
-    let out = Command::new("rustc").args(["--print", "sysroot"]).output().expect("rustc");
-    let sysroot = String::from_utf8(out.stdout).unwrap();
-    PathBuf::from(sysroot.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin")
+    static TOOLS: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+    TOOLS.get_or_init(|| {
+        let out = Command::new("rustc").args(["--print", "sysroot"]).output().expect("rustc");
+        let sysroot = String::from_utf8(out.stdout).unwrap();
+        PathBuf::from(sysroot.trim()).join("lib/rustlib/x86_64-unknown-linux-gnu/bin")
+    }).clone()
 }
 
 pub fn run(cmd: &mut Command) -> Result<(), String> {

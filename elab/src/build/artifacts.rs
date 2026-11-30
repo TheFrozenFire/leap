@@ -63,6 +63,11 @@ impl Artifacts {
         }));
     }
 
+    /// The partial definitions the build's modules export as axioms, by module.
+    pub(super) fn partial_axioms(&self) -> &[(u32, WireName)] {
+        &self.partial_axioms
+    }
+
     pub(super) fn name(&self, k: usize) -> &str {
         &self.names[k]
     }
@@ -122,12 +127,17 @@ impl Artifacts {
             Vec::new()
         } else {
             let current = modules.index(modules.name(k as u32)).expect("known module");
-            let view = modules.visible(current);
-            self.partial_axioms.iter().filter(|&&(owner, _)| {
-                let m = modules.index(modules.name(owner)).expect("known partial axiom owner");
-                view.contains(m) && !view.private(m)
-            }).cloned().collect()
+            seen_as_axioms(&self.partial_axioms, modules, &modules.visible(current))
         };
         NativeModule { index: k as u32, name: self.names[k].clone(), imports, partial_axioms }
     }
+}
+
+/// The exported partial axioms `all` a module of view `view` sees as axioms: those of the modules it sees, but not
+/// those of a module whose private part it sees, as it sees their definitions.
+pub(crate) fn seen_as_axioms(all: &[(u32, WireName)], modules: &crate::modules::Modules, view: &crate::modules::ModuleSet) -> Vec<(u32, WireName)> {
+    all.iter().filter(|&&(owner, _)| {
+        let m = modules.index(modules.name(owner)).expect("known partial axiom owner");
+        view.contains(m) && !view.private(m)
+    }).cloned().collect()
 }
