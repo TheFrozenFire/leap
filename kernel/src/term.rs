@@ -172,11 +172,15 @@ impl Terms {
         (self.nodes.len(), self.u.levels.len())
     }
     pub fn rewind(&mut self, (nodes, levels): (usize, usize)) {
+        self.rewind_nodes(nodes);
+        self.u.rewind(levels);
+    }
+    /// Rewind the expressions to the first `nodes`, keeping every level.
+    pub fn rewind_nodes(&mut self, nodes: usize) {
         self.instantiated.clear();
         self.instance_params.clear();
         self.instance_levels.clear();
         assert!(self.scope.rewind(nodes), "cannot rewind expression storage");
-        self.u.rewind(levels);
     }
 
     pub fn node(&mut self, n: Node) -> Expr {
