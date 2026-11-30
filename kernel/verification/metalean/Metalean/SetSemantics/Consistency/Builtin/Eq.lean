@@ -27,8 +27,15 @@ structure Sem (ε : Atom ζ 0 → ZFSet.{u})
       ε (.ind η ⟨0, by decide⟩ (fun _ => l) ![α, x] ![y])
   refl {l : Level 0} {α x : ZFSet.{u}} (hα : α ∈ S_ (l.eval ![])) (hx : x ∈ α) :
     proof ∈ ε (.ind η ⟨0, by decide⟩ (fun _ => l) ![α, x] ![x])
+  mem_truth (l : Level 0) (α x y : ZFSet.{u}) :
+    ε (.ind η ⟨0, by decide⟩ (fun _ => l) ![α, x] ![y]) ∈ truth
 
 namespace Sem
+
+theorem inhabited_iff (h : Sem ε η) {l : Level 0} {α x y : ZFSet.{u}}
+    (hα : α ∈ S_ (l.eval ![])) (hx : x ∈ α) (hy : y ∈ α) :
+    (∃ p, p ∈ ε (.ind η ⟨0, by decide⟩ (fun _ => l) ![α, x] ![y])) ↔ x = y :=
+  ⟨fun ⟨raw, hp⟩ => h.separates l α hα x hx y hy raw hp, fun hxy => hxy ▸ ⟨proof, h.refl hα hx⟩⟩
 
 private theorem reachable (h : InductiveModel.Sound E ε Eq.block η (fun _ => l) w)
     {α x : ZFSet.{u}} (hα : α ∈ S_ (l.eval ![])) (hx : x ∈ α) :
@@ -93,6 +100,11 @@ theorem ofSound (h : ∀ level, ∃ w : InductiveModel.{u} Eq.sig,
     rw [hclause.sortAtom, InductiveModel.sortValue,
       show w.level = 0 by simpa using hclause.realizes.level_eq] at hmem ⊢
     exact propVal_mem_propSet (level := 0) (propGet_mem hmem)
+  mem_truth level α x y := by
+    have ⟨w, hclause⟩ := h level
+    rw [hclause.sortAtom, InductiveModel.sortValue,
+      show w.level = 0 by simpa using hclause.realizes.level_eq, propSet_zero]
+    exact squash_mem_truth _
 
 theorem of_model (m : Env.Model.{u} E)
     (hblock : (E.get η).block = Eq.block) :

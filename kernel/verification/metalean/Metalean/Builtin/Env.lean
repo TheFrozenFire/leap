@@ -5,6 +5,7 @@ Authors: Jeremy Chen
 -/
 module
 
+public import Metalean.Builtin.Blocks
 public import Metalean.Syntax.Eq
 public import Metalean.Typing.Env.Defs
 public import Metalean.Typing.Quot

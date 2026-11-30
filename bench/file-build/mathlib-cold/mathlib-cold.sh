@@ -124,6 +124,14 @@ for package in manifest["packages"]:
     git(checkout, "checkout", "-q", "--detach", "FETCH_HEAD")
     git(checkout, "remote", "add", "origin", package["url"])
 PACKAGES
+# The packages' downloaded native inputs (native-inputs.txt), which the build cannot fetch.
+while read -r input_workspace input_package input_path; do
+  case "$input_workspace" in ''|'#'*) continue ;; esac
+  [ "$input_workspace" = "$workspace" ] || continue
+  input_target=$project/.lake/packages/$input_package/$input_path
+  mkdir -p "$(dirname "$input_target")"
+  cp -a "$packages/$input_package/$input_path" "$input_target"
+done < "$repo/bench/file-build/mathlib-cold/native-inputs.txt"
 # The sources whose coverage the build's audit checks: Mathlib's, or a workspace without Mathlib's root package's.
 if [ "$mathlib" = none ]; then
   if [ -e "$project/.lake/packages/mathlib" ]; then
