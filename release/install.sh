@@ -5,7 +5,9 @@
 # It downloads the release's tarball, checks it against the release's SHA256SUMS, unpacks it into
 # $LEAP_HOME/releases/TAG, makes it $LEAP_HOME/current, links its toolchain set where leap reads it
 # (~/.cache/leap/toolchains/leanprover--lean4---v4.35.0), puts `leap` in $LEAP_HOME/bin and that directory on PATH in
-# the shell's profile. Then `leap build` in a Lean 4.35 project builds it, as `lake build` does.
+# new shells (the user's POSIX shell profiles, and fish's conf.d), and, with elan installed and a release that has
+# `lean` and `lake`, links it as the elan toolchain `leap`. Then `leap build` in a Lean 4.35 project builds it, as
+# `lake build` does.
 # leap needs Linux on x86_64 with AVX2 (x86-64-v3), git, a C compiler (`cc`, for projects with C code) and `nm`.
 set -eu
 url=https://leap.mitscha-baude.at
@@ -41,11 +43,34 @@ ln -sfn ../current/bin/leap "$home/bin/leap"
 mkdir -p "$HOME/.cache/leap/toolchains"
 ln -sfn "$home/current/toolchain" "$HOME/.cache/leap/toolchains/$toolchain"
 
+# leap's bin on PATH in new shells: a line in each POSIX shell profile the user has (~/.profile only when there is no
+# other profile and no fish), and fish's own conf.d file when fish is the login shell or configured.
 line="export PATH=\"$home/bin:\$PATH\""
-for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
-  [ -e "$profile" ] || [ "$profile" = "$HOME/.profile" ] || continue
-  grep -qxF "$line" "$profile" 2> /dev/null || printf '\n# leap\n%s\n' "$line" >> "$profile"
+changed=
+for profile in "$HOME/.bash_profile" "$HOME/.bashrc" "$HOME/.zshrc" "$HOME/.profile"; do
+  [ -e "$profile" ] || continue
+  grep -qxF "$line" "$profile" || printf '\n# leap\n%s\n' "$line" >> "$profile"
+  changed="$changed ~/${profile#"$HOME/"}"
 done
-echo "Installed leap $tag in $home/releases/$tag."
-echo "Open a new shell, or run: $line"
-echo "Then build a Lean 4.35 project with: leap build"
+fish=
+case ${SHELL:-} in *fish) fish=1 ;; esac
+[ -d "$HOME/.config/fish" ] && fish=1
+if [ -n "$fish" ]; then
+  mkdir -p "$HOME/.config/fish/conf.d"
+  printf '# leap\nfish_add_path %s\n' "$home/bin" > "$HOME/.config/fish/conf.d/leap.fish"
+  changed="$changed ~/.config/fish/conf.d/leap.fish"
+fi
+if [ -z "$changed" ]; then
+  printf '\n# leap\n%s\n' "$line" >> "$HOME/.profile"
+  changed=" ~/.profile"
+fi
+case ${SHELL:-} in *fish) now="fish_add_path $home/bin" ;; *) now=$line ;; esac
+
+# A release with `lean` and `lake` is an elan toolchain: linked as `leap`, so that editors run leap's language server
+# in a project whose lean-toolchain says `leap`.
+if command -v elan > /dev/null && [ -x "$home/current/bin/lean" ]; then
+  elan toolchain link leap "$home/current" > /dev/null
+  echo "Linked it as the elan toolchain \`leap\`: \`elan override set leap\` in a project makes its editor use leap."
+fi
+echo "Installed leap $tag in $home/releases/$tag: \`leap build\` in a Lean 4.35 project builds it."
+echo "Added leap to PATH for new shells in$changed; for this shell, run: $now"

@@ -1,0 +1,336 @@
+//! LSP and Lean 4.35 protocol data structures (`src/Lean/Data/Lsp/*.lean`).
+#![allow(dead_code)]
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::path::PathBuf;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Default, Serialize, Deserialize)]
+pub struct Position {
+    pub line: u32,
+    pub character: u32,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub struct Range {
+    pub start: Position,
+    pub end: Position,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeanClientCapabilities {
+    #[serde(default)]
+    pub incremental_diagnostic_support: bool,
+    #[serde(default)]
+    pub silent_diagnostic_support: bool,
+    #[serde(default)]
+    pub rpc_wire_format: Option<String>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ClientCapabilities {
+    #[serde(default)]
+    pub lean: Option<LeanClientCapabilities>,
+}
+
+#[derive(Clone, Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitializeParams {
+    #[serde(default)]
+    pub root_uri: Option<String>,
+    #[serde(default)]
+    pub root_path: Option<String>,
+    #[serde(default)]
+    pub capabilities: ClientCapabilities,
+    #[serde(default)]
+    pub initialization_options: Option<Value>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct SaveOptions {
+    pub include_text: bool,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDocumentSyncOptions {
+    pub open_close: bool,
+    /// `2` = Incremental (`TextDocumentSyncKind.Incremental`).
+    pub change: u8,
+    pub will_save: bool,
+    pub will_save_wait_until: bool,
+    pub save: SaveOptions,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ServerCapabilities {
+    pub text_document_sync: TextDocumentSyncOptions,
+    pub color_provider: Value,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ServerInfo {
+    pub name: String,
+    pub version: String,
+}
+
+#[derive(Clone, Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct InitializeResult {
+    pub capabilities: ServerCapabilities,
+    pub server_info: ServerInfo,
+}
+
+pub fn m1_initialize_result() -> InitializeResult {
+    InitializeResult {
+        capabilities: ServerCapabilities {
+            text_document_sync: TextDocumentSyncOptions {
+                open_close: true,
+                change: 2,
+                will_save: false,
+                will_save_wait_until: false,
+                save: SaveOptions { include_text: true },
+            },
+            color_provider: serde_json::json!({}),
+        },
+        server_info: ServerInfo {
+            name: "Lean 4 Server".into(),
+            // Matches stock Lean 4.35.0; >= 0.2.0 disables vscode-lean4 legacy stale-dep scraping.
+            version: "0.3.0".into(),
+        },
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DependencyBuildMode {
+    Always,
+    Once,
+    #[default]
+    Never,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDocumentItem {
+    pub uri: String,
+    #[serde(default)]
+    pub language_id: String,
+    pub version: i64,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DidOpenTextDocumentParams {
+    pub text_document: TextDocumentItem,
+    #[serde(default)]
+    pub dependency_build_mode: Option<DependencyBuildMode>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct VersionedTextDocumentIdentifier {
+    pub uri: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct TextDocumentIdentifier {
+    pub uri: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TextDocumentContentChangeEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub range: Option<Range>,
+    pub text: String,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DidChangeTextDocumentParams {
+    pub text_document: VersionedTextDocumentIdentifier,
+    pub content_changes: Vec<TextDocumentContentChangeEvent>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DidCloseTextDocumentParams {
+    pub text_document: TextDocumentIdentifier,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DidSaveTextDocumentParams {
+    pub text_document: TextDocumentIdentifier,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<String>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct CancelParams {
+    pub id: crate::lsp::jsonrpc::RequestId,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct WaitForDiagnosticsParams {
+    pub uri: String,
+    pub version: i64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum DiagnosticSeverity {
+    Error = 1,
+    Warning = 2,
+    Information = 3,
+    Hint = 4,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LeanDiagnosticTag {
+    UnsolvedGoals = 1,
+    GoalsAccomplished = 2,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeanDiagnostic {
+    pub range: Range,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub full_range: Option<Range>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub severity: Option<u8>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_silent: Option<bool>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    pub message: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tags: Option<Vec<u8>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lean_tags: Option<Vec<u8>>,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PublishDiagnosticsParams {
+    pub uri: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<i64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub is_incremental: Option<bool>,
+    pub diagnostics: Vec<LeanDiagnostic>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[repr(u8)]
+pub enum LeanFileProgressKind {
+    Processing = 1,
+    FatalError = 2,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct LeanFileProgressProcessingInfo {
+    pub range: Range,
+    pub kind: u8,
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeanFileProgressParams {
+    pub text_document: VersionedTextDocumentIdentifier,
+    pub processing: Vec<LeanFileProgressProcessingInfo>,
+}
+
+/// Internal watchdog -> file worker initialization notification (`$/leap/workerInit`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerInitParams {
+    pub uri: String,
+    pub version: i64,
+    pub text: String,
+    pub dependency_build_mode: DependencyBuildMode,
+    pub incremental_diagnostic_support: bool,
+    pub silent_diagnostic_support: bool,
+    pub set_dir: String,
+    pub file_path: String,
+    pub module_name: String,
+    #[serde(default)]
+    pub module_settings: Option<String>,
+    #[serde(default)]
+    pub natives: Vec<(String, String)>,
+    #[serde(default)]
+    pub precompiled: Vec<String>,
+    #[serde(default)]
+    pub startup_error: Option<String>,
+}
+
+/// Internal file worker -> watchdog notification (`$/leap/headerChanged`) requesting a restart
+/// because the file's `module` / `prelude` / `import` header changed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeaderChangedParams {
+    pub uri: String,
+    pub version: i64,
+    pub text: String,
+}
+
+/// Extract the target document URI from an LSP request's params, if any.
+pub fn extract_uri(params: &Value) -> Option<&str> {
+    if let Some(uri) = params.get("uri").and_then(Value::as_str) {
+        return Some(uri);
+    }
+    params.get("textDocument").and_then(|td| td.get("uri")).and_then(Value::as_str)
+}
+
+/// Convert a `file://` URI to a local filesystem path (percent-decoding UTF-8 bytes).
+/// Returns `None` for non-`file://` URIs (e.g. `untitled:Untitled-1`).
+pub fn uri_to_path(uri: &str) -> Option<PathBuf> {
+    let rest = uri.strip_prefix("file://")?;
+    let path_str = if let Some(after_localhost) = rest.strip_prefix("localhost/") {
+        format!("/{after_localhost}")
+    } else if rest.starts_with('/') {
+        rest.to_owned()
+    } else {
+        return None;
+    };
+    let bytes = path_str.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        if bytes[i] == b'%' && i + 2 < bytes.len() {
+            let hi = (bytes[i + 1] as char).to_digit(16);
+            let lo = (bytes[i + 2] as char).to_digit(16);
+            if let (Some(h), Some(l)) = (hi, lo) {
+                out.push(((h << 4) | l) as u8);
+                i += 3;
+                continue;
+            }
+        }
+        out.push(bytes[i]);
+        i += 1;
+    }
+    String::from_utf8(out).ok().map(PathBuf::from)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn uri_to_path_decodes_file_uris_and_skips_untitled() {
+        assert_eq!(uri_to_path("file:///home/agent/Foo%20Bar/Baz.lean"), Some(PathBuf::from("/home/agent/Foo Bar/Baz.lean")));
+        assert_eq!(uri_to_path("file://localhost/tmp/Test.lean"), Some(PathBuf::from("/tmp/Test.lean")));
+        assert_eq!(uri_to_path("untitled:Untitled-1"), None);
+    }
+}

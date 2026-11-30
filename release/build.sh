@@ -4,17 +4,21 @@
 # commit's LeapMeta (Lean core and LeapMeta built by leap, with cadical in bin/), the base every build runs on.
 #
 # The tarball's directory leap-TAG-linux-x86_64/:
-#   bin/leap          the command, which runs bin/leap-elab under the name `leap` with this release's environment
+#   bin/leap          the command, which runs bin/leap-elab under the name `leap` with this release's environment;
+#                     bin/lean and bin/lake likewise, for a binary that answers under those names (the release is
+#                     then an elan toolchain)
 #   bin/leap-elab     the binary (cargo's `measure` profile: fat LTO, x86-64-v3), with leap-launch beside it
 #   bin/native/       the toolchain's native library, built for this binary over SET (`leap-elab native-env`)
 #   toolchain/        SET, which the installation links as leap's toolchain set (~/.cache/leap/toolchains/NAME)
 #   sysroot/          the LLVM tools leap compiles native code with (opt, llc, rust-lld and their libLLVM), laid out as
 #                     rustc's sysroot, which libexec/rustc reports to leap
 #   libexec/rustc     answers `rustc --print sysroot` with sysroot/, and passes anything else to the PATH's rustc
+#   src/lean/         Lean's sources of the toolchain's version, as a stock toolchain has them
 #   elan/             an empty elan installation of the toolchain, whose prefix leap gives Lake and reads nothing of
 #   metadata.json     the tag, the commit, the toolchain, the artifact format (SET/format) and LeapMeta's key
 #
-# Needs SRC's Rust toolchain with the llvm-tools component, on a Linux x86_64 machine.
+# Needs SRC's Rust toolchain with the llvm-tools component and elan's stock toolchain of the version, on a Linux x86_64
+# machine.
 set -euo pipefail
 tag=$1
 repo=$(realpath "$2")
@@ -29,7 +33,8 @@ done
 revision=$(git -C "$repo" rev-parse HEAD)
 [ -z "$(git -C "$repo" status --porcelain --untracked-files=no)" ] || { echo "release/build.sh: the checkout has changes" >&2; exit 1; }
 
-(cd "$repo/elab" && RUSTFLAGS=-Ctarget-cpu=x86-64-v3 cargo build --profile measure -q --bin leap-elab --bin leap-launch)
+(cd "$repo/elab" && LEAP_VERSION=$tag LEAP_COMMIT=${revision:0:10} RUSTFLAGS=-Ctarget-cpu=x86-64-v3 \
+  cargo build --profile measure -q --bin leap-elab --bin leap-launch)
 stage=$(mktemp -d)
 trap 'rm -rf -- "$stage"' EXIT
 root=$stage/$name
@@ -56,14 +61,26 @@ for tool in opt llc rust-lld; do
   ! ldd "$root/sysroot/$tools/$tool" | grep -q 'not found' || { echo "release/build.sh: $tool misses a library" >&2; exit 1; }
 done
 
-cat > "$root/bin/leap" <<'LEAP'
+# The commands: bin/leap-elab under each name, with this release's LLVM tools (libexec/rustc) and elan prefix. `lean`
+# and `lake` (which make the release an elan toolchain, for editors' `lean --server`) only for a binary that answers
+# under those names, as leap does since its language server.
+commands=(leap)
+[[ $(bash -c 'exec -a lean "$0" --version' "$root/bin/leap-elab" 2> /dev/null) == "Lean (version "* ]] && commands+=(lean lake)
+for command in "${commands[@]}"; do
+  cat > "$root/bin/$command" <<WRAPPER
 #!/usr/bin/env bash
-# leap: bin/leap-elab under the name `leap`, with this release's LLVM tools (libexec/rustc) and elan prefix.
-root=$(cd "$(dirname "$(readlink -f "$0")")/.." && pwd)
-export ELAN_HOME=$root/elan
-export PATH=$root/libexec:$PATH
-exec -a leap "$root/bin/leap-elab" "$@"
-LEAP
+# $command: bin/leap-elab under the name \`$command\`, with this release's LLVM tools (libexec/rustc) and elan prefix.
+root=\$(cd "\$(dirname "\$(readlink -f "\$0")")/.." && pwd)
+export ELAN_HOME=\$root/elan
+export PATH=\$root/libexec:\$PATH
+exec -a $command "\$root/bin/leap-elab" "\$@"
+WRAPPER
+  chmod +x "$root/bin/$command"
+done
+# Lean's own sources, where a toolchain has them (src/lean), for editors' go-to-definition into Init, Std and Lean: the
+# build machine's stock toolchain of the same version.
+mkdir -p "$root/src"
+cp -a "${ELAN_HOME:-$HOME/.elan}/toolchains/$toolchain/src/lean" "$root/src/lean"
 cat > "$root/libexec/rustc" <<'RUSTC'
 #!/usr/bin/env bash
 # rustc for leap: `--print sysroot` is this release's LLVM tools' sysroot; anything else runs the PATH's own rustc.
@@ -75,7 +92,7 @@ fi
 PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd:)
 exec rustc "$@"
 RUSTC
-chmod +x "$root/bin/leap" "$root/libexec/rustc"
+chmod +x "$root/libexec/rustc"
 
 python3 - "$root/metadata.json" "$tag" "$revision" "$set" <<'META'
 import json, sys

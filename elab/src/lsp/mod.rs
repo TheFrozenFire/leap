@@ -1,0 +1,56 @@
+//! Lean 4.35 Language Server Protocol implementation (`ideas/language-server.md`).
+//!
+//! Architecture:
+//! - Watchdog (`watchdog.rs`): owns client stdio JSON-RPC framing, `initialize`/`initialized`,
+//!   per-file `leap-elab lsp-worker` process supervision, request routing, and clean shutdown.
+//! - Worker (`worker.rs`): per-file process owning a `FileMap`, incremental elaboration session
+//!   (`build::lsp_env::LspSession`), per-command snapshots, diagnostics, and `$/lean/fileProgress`.
+pub mod file_map;
+pub mod jsonrpc;
+pub mod protocol;
+pub mod watchdog;
+pub mod worker;
+
+use std::fs::File;
+use std::io::{self, BufWriter};
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static LSP_CANCELLED: AtomicBool = AtomicBool::new(false);
+
+/// Set cooperative cancellation for an in-flight LSP worker elaboration.
+pub(crate) fn set_cancelled(cancelled: bool) {
+    LSP_CANCELLED.store(cancelled, Ordering::Release);
+}
+
+/// Fast check polled by `Meta::over_heartbeats()` to abort stale elaborations immediately.
+#[inline]
+pub(crate) fn is_cancelled() -> bool {
+    LSP_CANCELLED.load(Ordering::Relaxed)
+}
+
+/// Detach the JSON-RPC protocol stream from fd 1 (`stdout`) and redirect fd 1 -> fd 2 (`stderr`),
+/// setting `FD_CLOEXEC` on the protocol handle so neither stray stdout writes nor child processes
+/// can corrupt or hold open the LSP wire stream.
+pub(crate) fn take_protocol_stdout() -> io::Result<BufWriter<File>> {
+    use std::os::unix::io::FromRawFd;
+    let dup_fd = unsafe { libc::dup(1) };
+    if dup_fd < 0 {
+        return Err(io::Error::last_os_error());
+    }
+    unsafe {
+        libc::fcntl(dup_fd, libc::F_SETFD, libc::FD_CLOEXEC);
+        libc::dup2(2, 1);
+    }
+    let file = unsafe { File::from_raw_fd(dup_fd) };
+    Ok(BufWriter::new(file))
+}
+
+/// Entry point for `lean --server`, `lake serve`, and `leap serve`.
+pub fn serve(args: &[String], lake_mode: bool) -> i32 {
+    watchdog::run(args, lake_mode)
+}
+
+/// Entry point for `leap-elab lsp-worker` and `lean --worker`.
+pub fn worker(args: &[String]) -> i32 {
+    worker::run(args)
+}

@@ -37,9 +37,10 @@ struct ScopeCaches {
     /// The global candidates of a class applied to unassigned metavariables only (every instance of the class, in
     /// trying order), by class and number of arguments.
     star_insts: FxHashMap<((Name, usize), bool), Rc<(Vec<Cand>, bool)>>,
-    /// The global candidates of an instantiated goal; instance search treats metavariables as
-    /// wildcards, so retrieval depends only on the goal.
-    goal_insts: FxHashMap<(Expr, bool), Rc<(Vec<Cand>, bool)>>,
+    /// The global candidates of an instantiated goal, by the goal and the reduction settings retrieval reduces it
+    /// under (`defeq_config_key`, smart unfolding): instance search treats metavariables as wildcards, and whether a
+    /// let-bound free variable unfolds depends on `zetaDelta`.
+    goal_insts: FxHashMap<(Expr, bool, u64, bool), Rc<(Vec<Cand>, bool)>>,
 }
 
 impl State {
@@ -863,13 +864,20 @@ impl Meta {
                 None => {
                     debug_assert!(self.cfg.stuck_ex);
                     let body = self.instantiate_mvars(body);
-                    let key = (body, reducible_class_field);
-                    match self.synth.scope(self.exporting).goal_insts.get(&key) {
-                        Some(c) => c.clone(),
-                        None => {
-                            let c = Rc::new(self.global_candidates(body)?);
-                            self.synth.scope(self.exporting).goal_insts.insert(key, c.clone());
-                            c
+                    // Zeta tracking, a custom unfolding predicate or a `zetaDeltaSet` make retrieval's reductions
+                    // the scope's own, so its candidates are not kept.
+                    match self.cache_settings() {
+                        None => Rc::new(self.global_candidates(body)?),
+                        Some(_) => {
+                            let key = (body, reducible_class_field, self.defeq_config_key(), self.smart_unfolding);
+                            match self.synth.scope(self.exporting).goal_insts.get(&key) {
+                                Some(c) => c.clone(),
+                                None => {
+                                    let c = Rc::new(self.global_candidates(body)?);
+                                    self.synth.scope(self.exporting).goal_insts.insert(key, c.clone());
+                                    c
+                                }
+                            }
                         }
                     }
                 }

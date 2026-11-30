@@ -10,7 +10,7 @@ use crate::name::Name;
 
 /// Reducibility when each definition enabled realizations. Imported declarations share the
 /// import environment. Consecutive declarations with the same view share its persistent roots.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(in crate::elab) struct EquationViews {
     views: Vec<crate::info::Reducibility>,
     definitions: rustc_hash::FxHashMap<Name, usize>,
