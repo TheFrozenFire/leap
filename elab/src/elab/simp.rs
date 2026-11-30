@@ -3483,11 +3483,14 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         if let Some(tac) = ctx.disch.clone() {
-            // Lean's `tacticToDischarge`: the tactic on a goal of the side condition.
+            // Lean's `tacticToDischarge`: the tactic on a goal of the side condition, in the caller's `zetaDelta`
+            // (`caller_zeta`), as simp gives only its own steps its configuration.
             let tag = self.m.n("simp.discharger");
             let g = self.m.new_mvar_named(ty, crate::meta::MKind::SyntheticOpaque, tag);
             let mut gs = vec![self.mvar_id(g)];
             let lctx = self.m.lctx();
+            let (on, set) = self.caller_zeta(ctx);
+            let zeta = self.m.enter_zeta_delta(on, set);
             // `Term.runTactic`'s `withInfoHole`: the run's info trees are the goal's hole's, which no tree has, so that
             // what the discharger's tactics record (their unused simp arguments, say) is not the command's; its
             // messages are.
@@ -3496,6 +3499,7 @@ impl<C: Core> Elab<C> {
                 me.prune(gs);
                 if gs.is_empty() { Ok(()) } else { err("discharger: unsolved goals") }
             })));
+            self.m.exit_zeta_delta(zeta);
             self.m.set_lctx(lctx);
             // A proof that still has metavariables is no discharge.
             let proof = self.m.instantiate_mvars(g);
