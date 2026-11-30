@@ -74,6 +74,9 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     }
     input.check_dependency_visibility(ctors[0])?;
     let eq_ctor = input.env.get(ctors[0])?;
+    if eq_info.unsafe_ || eq_info.partial || eq_ctor.unsafe_ || eq_ctor.partial {
+        return Err("quotient package requires a safe Eq".into());
+    }
     let eu = input.t.level(Univ::Param(eq_info.params[0]));
     let mut eqcheck = Checker::new(
         std::mem::take(&mut input.t),

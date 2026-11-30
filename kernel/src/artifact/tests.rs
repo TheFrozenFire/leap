@@ -1713,89 +1713,247 @@ fn an_import_roots_input_over_an_image_sees_its_imports_builtins() {
     seeing.rollback(cp).unwrap();
 }
 
-/// The primitive quotients on a root whose imports lack `Quot`, as stock's `quotDecl`: once the root has an `Eq` of the
-/// primitive shape, its own, `Quot` and `Quot.mk` are declared, under copies, checked against that `Eq`. Without one,
-/// the quotient is refused.
-#[test]
-fn an_import_roots_quotients_rest_on_its_own_eq() {
-    let quotient = |root: &mut Input, kind: crate::declaration::QuotientKind, text: &str, ty: &dyn Fn(&mut Input, Expr) -> Expr| {
-        let display = root.env.name(text);
+/// Terms of the quotient tests: `Π dom, body`, bound variable `k`, an application, a constant.
+fn pi(input: &mut Input, dom: Expr, body: Expr) -> Expr { input.t.node(Node::Pi(dom, body)) }
+fn var(input: &mut Input, k: u32) -> Expr { input.t.node(Node::Bound(k)) }
+fn apps(input: &mut Input, f: Expr, args: &[Expr]) -> Expr {
+    args.iter().fold(f, |f, &a| input.t.node(Node::App(f, a)))
+}
+
+/// The ways a root's own `Eq` can differ from the primitive one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum EqShape { Primitive, OneParameter, TwoUniverses, ExtraConstructor, WrongRefl, Unsafe }
+
+/// Declare a root's own `Eq` of shape `shape` (a copy, `Eq` being protected): its key.
+fn root_eq(root: &mut Input, shape: EqShape) -> Name {
+    let eq = root.env.name("Eq");
+    let eq_key = root.declaration_name(eq);
+    let u = root.env.name("u");
+    let w = root.env.name("w");
+    let params = if shape == EqShape::TwoUniverses { vec![u, w] } else { vec![u] };
+    let level = root.t.level(crate::term::Univ::Param(u));
+    let levels: Vec<_> = params.iter().map(|&p| root.t.level(crate::term::Univ::Param(p))).collect();
+    let sort_u = root.t.node(Node::Sort(level));
+    let prop = root.t.node(Node::Sort(0));
+    let (b0, b1, b2) = (var(root, 0), var(root, 1), var(root, 2));
+    let eq_c = root.t.constant(eq_key, &levels);
+    let (eq_ty, nparams, refl_ty) = if shape == EqShape::OneParameter {
+        // `Eq : ∀ α, α → Prop`, `refl : ∀ α (a : α), Eq α a`.
+        let ty = { let x = pi(root, b0, prop); pi(root, sort_u, x) };
+        let refl = { let r = apps(root, eq_c, &[b1, b0]); let x = pi(root, b0, r); pi(root, sort_u, x) };
+        (ty, 1, refl)
+    } else {
+        let ty = { let y = pi(root, b1, prop); let x = pi(root, b0, y); pi(root, sort_u, x) };
+        let refl = if shape == EqShape::WrongRefl {
+            // `refl : ∀ α (a b : α), Eq α a a`: a field more.
+            let r = apps(root, eq_c, &[b2, b1, b1]);
+            let y = pi(root, b1, r);
+            let x = pi(root, b0, y);
+            pi(root, sort_u, x)
+        } else {
+            let r = apps(root, eq_c, &[b1, b0, b0]);
+            let x = pi(root, b0, r);
+            pi(root, sort_u, x)
+        };
+        (ty, 2, refl)
+    };
+    let fields = if matches!(shape, EqShape::WrongRefl | EqShape::OneParameter) { 1 } else { 0 };
+    let mut ctors = vec![("refl", refl_ty, fields)];
+    if shape == EqShape::ExtraConstructor {
+        ctors.push(("refl'", refl_ty, 0));
+    }
+    let unsafe_ = shape == EqShape::Unsafe;
+    let constructors = ctors.into_iter().map(|(c, ty, fields)| {
+        let display = root.env.str_name(eq, c);
         let name = root.declaration_name(display);
-        assert_ne!(name, display, "{text}");
-        let u = root.env.name("u");
-        let level = root.t.level(crate::term::Univ::Param(u));
-        let sort_u = root.t.node(Node::Sort(level));
-        let ty = ty(root, sort_u);
-        root.declare(Declaration::Quotient { signature: Signature { name, params: vec![u], ty }, kind }).and_then(|()| root.flush())
-    };
-    let quot_type = |root: &mut Input, sort_u: Expr| {
+        Constructor { signature: Signature { name, params: params.clone(), ty }, fields, unsafe_ }
+    }).collect();
+    root.declare(Declaration::Inductive(InductiveBlock {
+        params: nparams,
+        types: vec![Inductive { signature: Signature { name: eq_key, params, ty: eq_ty }, indices: 1, constructors, unsafe_ }],
+    }))
+    .and_then(|()| root.flush())
+    .unwrap_or_else(|e| panic!("{shape:?} Eq: {e}"));
+    eq_key
+}
+
+/// Declare quotient primitive `text` of kind `kind` on a root, at universe parameters `u` (and `v` for `lift`), with
+/// the type `ty` builds from `Sort u`, `Sort v`.
+fn root_quotient(root: &mut Input, kind: crate::declaration::QuotientKind, text: &str, ty: impl FnOnce(&mut Input, Expr, Expr, crate::term::Level, crate::term::Level) -> Expr) -> Result<Name> {
+    let display = root.env.name(text);
+    let name = root.declaration_name(display);
+    let (u, v) = (root.env.name("u"), root.env.name("v"));
+    let (lu, lv) = (root.t.level(crate::term::Univ::Param(u)), root.t.level(crate::term::Univ::Param(v)));
+    let (su, sv) = (root.t.node(Node::Sort(lu)), root.t.node(Node::Sort(lv)));
+    let params = if matches!(kind, crate::declaration::QuotientKind::Lift) { vec![u, v] } else { vec![u] };
+    let ty = ty(root, su, sv, lu, lv);
+    root.declare(Declaration::Quotient { signature: Signature { name, params, ty }, kind }).and_then(|()| root.flush())?;
+    Ok(name)
+}
+
+/// `∀ {α : Sort u} (r : α → α → Prop)` around `body`, which sees α at `k + 1` and r at `k`.
+fn alpha_r(root: &mut Input, su: Expr, body: Expr) -> Expr {
+    let prop = root.t.node(Node::Sort(0));
+    let (b0, b1) = (var(root, 0), var(root, 1));
+    let to_prop = pi(root, b1, prop);
+    let relation = pi(root, b0, to_prop);
+    let r = pi(root, relation, body);
+    pi(root, su, r)
+}
+
+/// All four primitives on a root, over its `Eq` `eq`: their keys.
+fn root_quotients(root: &mut Input, eq: Name) -> Result<[Name; 4]> {
+    use crate::declaration::QuotientKind;
+    let quot = root_quotient(root, QuotientKind::Type, "Quot", |root, su, _, _, _| alpha_r(root, su, su))?;
+    let mk = root_quotient(root, QuotientKind::Constructor, "Quot.mk", |root, su, _, lu, _| {
+        // `(a : α) → Quot α r` at depth 2: α = #1, r = #0; under a: α = #2, r = #1.
+        let (b1, b2) = (var(root, 1), var(root, 2));
+        let q = root.t.constant(quot, &[lu]);
+        let q = apps(root, q, &[b2, b1]);
+        let a = pi(root, b1, q);
+        alpha_r(root, su, a)
+    })?;
+    let lift = root_quotient(root, QuotientKind::Lift, "Quot.lift", |root, su, sv, lu, lv| {
+        // Depth 2 (α #1, r #0): `{β : Sort v}`; depth 3 (α #2, r #1, β #0): `(f : α → β)`;
+        // depth 4 (α #3, r #2, β #1, f #0): `(h : ∀ a b, r a b → Eq β (f a) (f b))`;
+        // depth 5 (α #4, r #3, β #2, f #1, h #0): `(q : Quot α r)`; depth 6: `β` = #3.
+        let (b0, b1, b2, b3, b4) = (var(root, 0), var(root, 1), var(root, 2), var(root, 3), var(root, 4));
+        let f_ty = pi(root, b2, b1);
+        let eq_c = root.t.constant(eq, &[lv]);
+        let (fa, fb) = (apps(root, b3, &[b2]), apps(root, b3, &[b1]));
+        let eq_fa_fb = apps(root, eq_c, &[b4, fa, fb]);
+        let rab = apps(root, b4, &[b1, b0]);
+        let h_ab = pi(root, rab, eq_fa_fb);
+        let h_b = pi(root, b4, h_ab);
+        let h_ty = pi(root, b3, h_b);
+        let q = root.t.constant(quot, &[lu]);
+        let q_ty = apps(root, q, &[b4, b3]);
+        let result = var(root, 3);
+        let body = pi(root, q_ty, result);
+        let body = pi(root, h_ty, body);
+        let body = pi(root, f_ty, body);
+        let body = pi(root, sv, body);
+        alpha_r(root, su, body)
+    })?;
+    let ind = root_quotient(root, QuotientKind::Induction, "Quot.ind", |root, su, _, lu, _| {
+        // Depth 2 (α #1, r #0): `{β : Quot α r → Prop}`; depth 3 (α #2, r #1, β #0):
+        // `(mk : ∀ a, β (Quot.mk α r a))`, under a: α #3, r #2, β #1, a #0; depth 4 (α #3, r #2, β #1, mk #0):
+        // `(q : Quot α r)`; depth 5: `β q` = `#2 #0`.
         let prop = root.t.node(Node::Sort(0));
-        let (b0, b1) = (root.t.node(Node::Bound(0)), root.t.node(Node::Bound(1)));
-        let to_prop = root.t.node(Node::Pi(b1, prop));
-        let relation = root.t.node(Node::Pi(b0, to_prop));
-        let body = root.t.node(Node::Pi(relation, sort_u));
-        root.t.node(Node::Pi(sort_u, body))
-    };
+        let (b0, b1, b2, b3) = (var(root, 0), var(root, 1), var(root, 2), var(root, 3));
+        let q = root.t.constant(quot, &[lu]);
+        let q_ab = apps(root, q, &[b1, b0]);
+        let beta_ty = pi(root, q_ab, prop);
+        let mk_c = root.t.constant(mk, &[lu]);
+        let mk_a = apps(root, mk_c, &[b3, b2, b0]);
+        let beta_mk = apps(root, b1, &[mk_a]);
+        let mk_ty = pi(root, b2, beta_mk);
+        let q_ty = apps(root, q, &[b3, b2]);
+        let beta_q = apps(root, b2, &[b0]);
+        let body = pi(root, q_ty, beta_q);
+        let body = pi(root, mk_ty, body);
+        let body = pi(root, beta_ty, body);
+        alpha_r(root, su, body)
+    })?;
+    Ok([quot, mk, lift, ind])
+}
 
-    let mut bare = Input::new_root(NonZeroUsize::MIN);
-    let cp = bare.checkpoint().unwrap();
-    bare.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
-    assert!(quotient(&mut bare, crate::declaration::QuotientKind::Type, "Quot", &quot_type).is_err());
-    bare.rollback(cp).unwrap();
-
+/// A root of no imports, in its view: with its checkpoint.
+fn empty_root() -> (Input, crate::parse::Checkpoint) {
     let mut root = Input::new_root(NonZeroUsize::MIN);
     let cp = root.checkpoint().unwrap();
     root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
-    let eq = root.env.name("Eq");
-    let eq_key = root.declaration_name(eq);
-    let refl = root.env.str_name(eq, "refl");
-    let refl_key = root.declaration_name(refl);
-    let u = root.env.name("u");
-    let level = root.t.level(crate::term::Univ::Param(u));
-    let sort_u = root.t.node(Node::Sort(level));
+    (root, cp)
+}
+
+/// The primitive quotients on a root whose imports lack `Quot`, as stock's `quotDecl`: refused without an `Eq` and over
+/// an `Eq` of any other shape than the primitive one (`quot.cpp`'s `check_eq_type`), or an unsafe one; over the root's own
+/// primitive `Eq`, the four are declared under copies, `Quot.lift f h (Quot.mk r a)` reduces to `f a`, and declaring them
+/// again is nothing.
+#[test]
+fn an_import_roots_quotients_rest_on_its_own_eq() {
+    let (mut bare, cp) = empty_root();
+    let eq = bare.env.name("Eq");
+    assert!(root_quotients(&mut bare, eq).is_err());
+    bare.rollback(cp).unwrap();
+    for shape in [EqShape::OneParameter, EqShape::TwoUniverses, EqShape::ExtraConstructor, EqShape::WrongRefl, EqShape::Unsafe] {
+        let (mut root, cp) = empty_root();
+        let eq = root_eq(&mut root, shape);
+        let error = root_quotients(&mut root, eq).err().unwrap_or_else(|| panic!("{shape:?} Eq accepted")).to_string();
+        assert!(error.contains("Eq"), "{shape:?}: {error}");
+        assert_eq!(shape == EqShape::Unsafe, error.contains("requires a safe Eq"), "{shape:?}: {error}");
+        root.rollback(cp).unwrap();
+    }
+    let (mut root, cp) = empty_root();
+    let eq = root_eq(&mut root, EqShape::Primitive);
+    let [quot, mk, lift, _] = root_quotients(&mut root, eq).unwrap();
+    for (key, text) in [(quot, "Quot"), (mk, "Quot.mk"), (lift, "Quot.lift")] {
+        assert_ne!(key, root.env.name(text), "{text}");
+        assert_eq!(root.spelling(text), None, "{text}");
+    }
+    // `Quot.lift.{1,1} T R T F H (Quot.mk.{1} T R A)` is `F A`.
+    let one = root.t.succ(0);
+    let type_ = root.t.node(Node::Sort(one));
     let prop = root.t.node(Node::Sort(0));
-    let (b0, b1) = (root.t.node(Node::Bound(0)), root.t.node(Node::Bound(1)));
-    let eq_ty = {
-        let y = root.t.node(Node::Pi(b1, prop));
-        let x = root.t.node(Node::Pi(b0, y));
-        root.t.node(Node::Pi(sort_u, x))
+    let (t, _, d) = root_axiom(&mut root, "T", type_);
+    d.unwrap();
+    let t_c = root.t.constant(t, &[]);
+    let r_ty = { let x = pi(&mut root, t_c, prop); pi(&mut root, t_c, x) };
+    let (r, _, d) = root_axiom(&mut root, "R", r_ty);
+    d.unwrap();
+    let f_ty = pi(&mut root, t_c, t_c);
+    let (f, _, d) = root_axiom(&mut root, "F", f_ty);
+    d.unwrap();
+    let (r_c, f_c) = (root.t.constant(r, &[]), root.t.constant(f, &[]));
+    let h_ty = {
+        let (b0, b1, b2) = (var(&mut root, 0), var(&mut root, 1), var(&mut root, 2));
+        let eq_c = root.t.constant(eq, &[one]);
+        let (fa, fb) = (apps(&mut root, f_c, &[b2]), apps(&mut root, f_c, &[b1]));
+        let e = apps(&mut root, eq_c, &[t_c, fa, fb]);
+        let rab = apps(&mut root, r_c, &[b1, b0]);
+        let h = pi(&mut root, rab, e);
+        let b = pi(&mut root, t_c, h);
+        pi(&mut root, t_c, b)
     };
-    let refl_ty = {
-        let eq_c = root.t.constant(eq_key, &[level]);
-        let a = root.t.node(Node::App(eq_c, b1));
-        let a = root.t.node(Node::App(a, b0));
-        let a = root.t.node(Node::App(a, b0));
-        let x = root.t.node(Node::Pi(b0, a));
-        root.t.node(Node::Pi(sort_u, x))
-    };
-    root.declare(Declaration::Inductive(InductiveBlock {
-        params: 2,
-        types: vec![Inductive {
-            signature: Signature { name: eq_key, params: vec![u], ty: eq_ty }, indices: 1, unsafe_: false,
-            constructors: vec![Constructor { signature: Signature { name: refl_key, params: vec![u], ty: refl_ty }, fields: 0, unsafe_: false }],
-        }],
-    }))
-    .unwrap();
+    let (h, _, d) = root_axiom(&mut root, "H", h_ty);
+    d.unwrap();
+    let (a, _, d) = root_axiom(&mut root, "A", t_c);
+    d.unwrap();
     root.flush().unwrap();
-    quotient(&mut root, crate::declaration::QuotientKind::Type, "Quot", &quot_type).unwrap();
-    let quot = root.env.name("Quot");
-    let quot_key = root.visible_constant(quot);
-    assert_ne!(quot_key, quot);
-    let quot_mk_type = move |root: &mut Input, sort_u: Expr| {
-        let prop = root.t.node(Node::Sort(0));
-        let (b0, b1, b2) = (root.t.node(Node::Bound(0)), root.t.node(Node::Bound(1)), root.t.node(Node::Bound(2)));
-        let to_prop = root.t.node(Node::Pi(b1, prop));
-        let relation = root.t.node(Node::Pi(b0, to_prop));
-        let u = root.env.name("u");
-        let level = root.t.level(crate::term::Univ::Param(u));
-        let quot_c = root.t.constant(quot_key, &[level]);
-        let applied = root.t.node(Node::App(quot_c, b2));
-        let applied = root.t.node(Node::App(applied, b1));
-        let a = root.t.node(Node::Pi(b1, applied));
-        let r = root.t.node(Node::Pi(relation, a));
-        root.t.node(Node::Pi(sort_u, r))
-    };
-    quotient(&mut root, crate::declaration::QuotientKind::Constructor, "Quot.mk", &quot_mk_type).unwrap();
-    assert_eq!(root.spelling("Quot"), None);
+    let (h_c, a_c) = (root.t.constant(h, &[]), root.t.constant(a, &[]));
+    let mk_c = root.t.constant(mk, &[one]);
+    let mk_a = apps(&mut root, mk_c, &[t_c, r_c, a_c]);
+    let lift_c = root.t.constant(lift, &[one, one]);
+    let lifted = apps(&mut root, lift_c, &[t_c, r_c, t_c, f_c, h_c, mk_a]);
+    let reduced = root.whnf_under(vec![], lifted, 0).unwrap();
+    let expected = apps(&mut root, f_c, &[a_c]);
+    assert_eq!(reduced, expected);
+    // `Quot.sound` is protected: a root's axiom of it is a copy.
+    let (sound, sound_key, d) = root_axiom(&mut root, "Quot.sound", prop);
+    d.unwrap();
+    assert_ne!(sound_key, sound);
+    // The primitives again: identical, so nothing, as stock's `add_quot` once the quotients are initialized.
+    assert_eq!(root_quotients(&mut root, eq).unwrap(), [quot, mk, lift, root.visible_constant(root.env.name_map()["Quot.ind"])]);
+    root.rollback(cp).unwrap();
+}
+
+/// A root importing the prelude has its primitive quotients at their exact keys: declaring them again is an identical
+/// redeclaration, nothing, as stock's `add_quot` once the quotients are initialized.
+#[test]
+fn an_import_root_with_the_prelude_has_its_quotients() {
+    let prelude_module = module(1, "Prelude", &[]);
+    let mut producer = input();
+    producer.name_native_module(prelude_module.index, prelude_module.name).unwrap();
+    let prelude = commit_stock_fixture(&mut producer, &prelude_module, include_bytes!("../../tests/reserved/prelude.ndjson")).unwrap();
+    let mut root = Input::new_root(NonZeroUsize::MIN);
+    root.name_native_module(prelude_module.index, prelude_module.name).unwrap();
+    root.import_module_artifact(&prelude_module, &prelude.bytes, prelude.hash).unwrap();
+    let cp = root.checkpoint().unwrap();
+    root.enter_root_view(10, "_leap_import_root_1", &[prelude_module.index], &[]).unwrap();
+    let quot = root.env.name_map()["Quot"];
+    assert_eq!(root.visible_constant(quot), quot);
+    let eq = root.env.name_map()["Eq"];
+    let keys = root_quotients(&mut root, eq).unwrap();
+    assert_eq!(keys[0], quot);
     root.rollback(cp).unwrap();
 }
