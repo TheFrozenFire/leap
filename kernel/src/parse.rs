@@ -1254,7 +1254,7 @@ impl Input {
             }));
         }
         if uninterpreted {
-            crate::builtins::validate(&mut self.t, &self.env, None, &d)?;
+            crate::builtins::validate(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, &d)?;
             self.env.insert(d)?;
             self.count += 1;
             return Ok(());
@@ -1299,7 +1299,7 @@ impl Input {
             self.check_closed(d.name, *value)?;
             self.check_uninterpreted_expr(d.ty, &d.params, &[], !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, d.ty))?;
             self.check_uninterpreted_expr(*value, &d.params, &scope, !d.unsafe_).map_err(|error| self.declaration_scope_error(error, d.name, *value))?;
-            crate::builtins::validate(&mut self.t, &self.env, None, d)?;
+            crate::builtins::validate(&mut self.t, &self.env, &crate::synthetic::Context::LIVE, d)?;
         }
         for (d, _) in decls {
             self.env.insert(d)?;
@@ -2698,7 +2698,7 @@ fn check_job(
 
 /// The job's check, its spellings resolved in its context.
 fn check_validated(mut t: Terms, env: &Environment, store: Store, job: &Job) -> (Terms, Store, Result<()>) {
-    if let Err(e) = crate::builtins::validate(&mut t, env, Some(&job.context), &job.decl) {
+    if let Err(e) = crate::builtins::validate(&mut t, env, &job.context, &job.decl) {
         return (t, store, Err(e));
     }
     crate::check::check_declaration(t, env, &job.context, store, &job.decl, job.value, job.theorem, job.limits)
@@ -3702,7 +3702,7 @@ mod tests {
         let store = input.stores.pop().unwrap();
         let mut worker = crate::nbe::Engine::new(
             fork, Some(frozen.nodes()), Some(frozen.meta()),
-            &input.env, None, store, vec![], false, false,
+            &input.env, &crate::synthetic::Context::LIVE, store, vec![], false, false,
         );
         // Diagnostic read-back creates scratch terms without caching their ids.
         let evaluated = worker.eval_term(value).unwrap();
@@ -4078,7 +4078,7 @@ mod tests {
             let expansion = input.t.app(of_list, list);
             let literal = input.t.node(Node::Str(std::sync::Arc::new(String::new())));
             let mut checker = crate::check::Checker::new(
-                std::mem::take(&mut input.t), &input.env, None, Store::default(), vec![],
+                std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![],
             );
             assert!(!checker.defeq(literal, expansion).unwrap());
         }

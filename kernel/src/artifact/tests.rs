@@ -1341,7 +1341,7 @@ fn pinned_nat_add_authorizes_with_its_helper_under_a_copy_name() {
     let checkpoint = begin(&mut writer, &pinned);
     declare_pinned_add(&mut writer);
     let writer_add = writer.env.name_map()["Nat.add"];
-    assert!(crate::native::authorized(&writer.t, &writer.env, None, writer_add));
+    assert!(crate::native::authorized(&writer.t, &writer.env, &crate::synthetic::Context::LIVE, writer_add));
     let section = writer
         .commit_module_artifact(checkpoint, &pinned, Provenance::Source)
         .unwrap();
@@ -1351,7 +1351,7 @@ fn pinned_nat_add_authorizes_with_its_helper_under_a_copy_name() {
     import(&mut control, &pinned, &section);
     let control_add = control.env.name_map()["Nat.add"];
     assert_ne!(control_add, writer_add);
-    assert!(crate::native::authorized(&control.t, &control.env, None, control_add));
+    assert!(crate::native::authorized(&control.t, &control.env, &crate::synthetic::Context::LIVE, control_add));
 
     let mut receiver = input();
     let _ = receiver.env.name("unrelatedHandlePadding");
@@ -1360,5 +1360,5 @@ fn pinned_nat_add_authorizes_with_its_helper_under_a_copy_name() {
     let receiver_add = receiver.env.name_map()["Nat.add"];
     let copy = receiver.env.name_map()["Nat.add._f._leap_copy.#1"];
     assert!(matches!(receiver.env.get(copy).unwrap().kind, Kind::Definition { .. }));
-    assert!(crate::native::authorized(&receiver.t, &receiver.env, None, receiver_add));
+    assert!(crate::native::authorized(&receiver.t, &receiver.env, &crate::synthetic::Context::LIVE, receiver_add));
 }

@@ -61,17 +61,26 @@ pub(crate) fn is_spelling(env: &Environment, n: Name) -> bool {
 pub(crate) type Resolutions = [Option<Name>; SPELLINGS.len()];
 
 /// How every spelling resolves in one context, and the context's generation, which a later context shares exactly
-/// when it resolves every spelling alike and no mask or rollback came between.
+/// when it resolves every spelling alike and no mask or rollback came between. [`Context::LIVE`] instead resolves each
+/// spelling as the environment names it when it is looked up: the parser's, which checks packages and reserved
+/// signatures while it installs them, and never a job's (`check_declaration` refuses it).
 pub(crate) struct Context {
     pub(crate) generation: u64,
     names: Resolutions,
     known: crate::nbe::Known,
+    live: bool,
 }
 
 impl Context {
+    /// Resolution in the environment as it is at each lookup.
+    pub(crate) const LIVE: Context = Context { generation: 0, names: [None; SPELLINGS.len()], known: crate::nbe::Known::NONE, live: true };
     pub(crate) fn new(generation: u64, names: Resolutions) -> Self {
         let known = crate::nbe::Known::resolved(|text| position(text).and_then(|i| names[i]));
-        Self { generation, names, known }
+        Self { generation, names, known, live: false }
+    }
+    /// Whether this is [`Context::LIVE`].
+    pub(crate) fn live(&self) -> bool {
+        self.live
     }
     pub(crate) fn resolves_as(&self, names: &Resolutions) -> bool {
         self.names == *names
@@ -82,29 +91,30 @@ impl Context {
     }
 }
 
-/// The declaration that spelling `text` names for a check in `context`: as the job's context resolves it. Without a
-/// context, as on the parser, which checks packages and reserved signatures while it installs them, it is the name
-/// `text` spells in `env`.
-pub(crate) fn resolve(env: &Environment, context: Option<&Context>, text: &str) -> Option<Name> {
+/// The declaration that spelling `text` names for a check in `context`: as the job's context resolves it; in
+/// [`Context::LIVE`], the name `text` spells in `env`.
+pub(crate) fn resolve(env: &Environment, context: &Context, text: &str) -> Option<Name> {
     let i = position(text);
     debug_assert!(i.is_some(), "unregistered spelling {text}");
-    match context {
-        Some(context) => i.and_then(|i| context.names[i]),
-        None => env.name_map().get(text).copied(),
+    if context.live {
+        env.name_map().get(text).copied()
+    } else {
+        i.and_then(|i| context.names[i])
     }
 }
 
 /// The builtins as a check in `context` resolves them (`resolve`).
-pub(crate) fn known(env: &Environment, context: Option<&Context>) -> crate::nbe::Known {
-    match context {
-        Some(context) => context.known,
-        None => crate::nbe::Known::resolved(|text| env.name_map().get(text).copied()),
+pub(crate) fn known(env: &Environment, context: &Context) -> crate::nbe::Known {
+    if context.live {
+        crate::nbe::Known::resolved(|text| env.name_map().get(text).copied())
+    } else {
+        context.known
     }
 }
 
 /// The declaration spelling `text` names for a check in `context`, for a term the check constructs: an unknown
 /// constant when a name `text` spells exists but the context does not resolve it.
-pub(crate) fn require(env: &Environment, context: Option<&Context>, text: &str) -> Result<Name> {
+pub(crate) fn require(env: &Environment, context: &Context, text: &str) -> Result<Name> {
     resolve(env, context, text).ok_or_else(|| match env.name_map().get(text) {
         Some(&n) => env.unknown_constant(n),
         None => format!("missing literal support: {text}").into(),

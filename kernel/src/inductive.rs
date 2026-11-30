@@ -35,7 +35,7 @@ struct Rec {
     all: Vec<Name>,
 }
 /// Literal expansions mention global constants even when their syntax is a leaf.
-fn literal_has_occ(env: &Environment, context: Option<&crate::synthetic::Context>, literals: &[&str], names: &[Name]) -> bool {
+fn literal_has_occ(env: &Environment, context: &crate::synthetic::Context, literals: &[&str], names: &[Name]) -> bool {
     for text in literals {
         if let Some(n) = crate::synthetic::resolve(env, context, text) {
             if names.contains(&n) {
@@ -45,7 +45,7 @@ fn literal_has_occ(env: &Environment, context: Option<&crate::synthetic::Context
     }
     false
 }
-fn has_occ(t: &Terms, env: &Environment, context: Option<&crate::synthetic::Context>, e: Expr, names: &[Name]) -> bool {
+fn has_occ(t: &Terms, env: &Environment, context: &crate::synthetic::Context, e: Expr, names: &[Name]) -> bool {
     let mut todo = vec![e];
     let mut seen = FxHashSet::default();
     while let Some(e) = todo.pop() {
@@ -139,7 +139,7 @@ fn same_term(t: &Terms, a: Expr, b: Expr, seen: &mut FxHashSet<(Expr, Expr)>) ->
 fn uniform(
     t: &Terms,
     env: &Environment,
-    context: Option<&crate::synthetic::Context>,
+    context: &crate::synthetic::Context,
     e: Expr,
     names: &[Name],
     levels: &[Level],
@@ -350,7 +350,7 @@ pub(crate) struct Gadgets {
     binary: [Option<Name>; 2],
 }
 impl Gadgets {
-    fn find(t: &Terms, env: &Environment, context: Option<&crate::synthetic::Context>) -> Self {
+    fn find(t: &Terms, env: &Environment, context: &crate::synthetic::Context) -> Self {
         let canonical = |name: &str, binary: bool| {
             let n = crate::synthetic::resolve(env, context, name)?;
             let d = env.decls().get(&n)?;
@@ -764,7 +764,7 @@ fn check_ctor_params(
         if c.d.params != ps || c.params != np {
             return Err("inconsistent constructor parameters".into());
         }
-        uniform(&input.t, &input.env, None, c.d.ty, names, levels, np, 0, &mut seen)?;
+        uniform(&input.t, &input.env, &crate::synthetic::Context::LIVE, c.d.ty, names, levels, np, 0, &mut seen)?;
     }
     Ok(())
 }
@@ -820,7 +820,7 @@ fn validate_all(input: &mut Input, used: FxHashSet<Name>) -> Result<()> {
                 input.check_dependencies(rule.rhs)?;
             }
         }
-        crate::builtins::validate(&mut input.t, &input.env, None, &declaration)?;
+        crate::builtins::validate(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, &declaration)?;
     }
     Ok(())
 }
@@ -993,7 +993,7 @@ fn generate_inner(
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
-        None,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         ps.clone(),
         unsafe_,
@@ -1004,12 +1004,12 @@ fn generate_inner(
     let saved_binders = ck.en.local_binders.clone();
     (input.t, input.checks) = ck.into_parts();
     let (result, index_levels) = result?;
-    let recursive = has_recursive_ctor(&input.t, &input.env, None, ctors, &names);
+    let recursive = has_recursive_ctor(&input.t, &input.env, &crate::synthetic::Context::LIVE, ctors, &names);
     declare_checked_inductives(input, inds, ctors, &names, recursive, result, &index_levels)?;
     let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
-        None,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         ps.clone(),
         unsafe_,
@@ -1025,7 +1025,7 @@ fn generate_inner(
     let mut ck = Checker::continuing(
         std::mem::take(&mut input.t),
         &input.env,
-        None,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         ps.clone(),
         unsafe_,
@@ -1048,7 +1048,7 @@ fn generate_inner(
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
-        None,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         recps.clone(),
         unsafe_,
@@ -1166,7 +1166,7 @@ fn check_type_formers(
     Ok((result, index_levels))
 }
 /// Whether a binder of a constructor's type mentions the block's types.
-fn has_recursive_ctor(t: &Terms, env: &Environment, context: Option<&crate::synthetic::Context>, ctors: &[Ctor], names: &[Name]) -> bool {
+fn has_recursive_ctor(t: &Terms, env: &Environment, context: &crate::synthetic::Context, ctors: &[Ctor], names: &[Name]) -> bool {
     for c in ctors {
         if has_recursive_binder(t, env, context, c.d.ty, names) {
             return true;
@@ -1174,7 +1174,7 @@ fn has_recursive_ctor(t: &Terms, env: &Environment, context: Option<&crate::synt
     }
     false
 }
-fn has_recursive_binder(t: &Terms, env: &Environment, context: Option<&crate::synthetic::Context>, mut ty: Expr, names: &[Name]) -> bool {
+fn has_recursive_binder(t: &Terms, env: &Environment, context: &crate::synthetic::Context, mut ty: Expr, names: &[Name]) -> bool {
     while let Node::Pi(a, b) = t.nodes[ty as usize] {
         if has_occ(t, env, context, a, names) {
             return true;
@@ -1737,7 +1737,7 @@ fn check_recursor_rules(input: &mut Input, d: &Decl) -> Result<()> {
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
-        None,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         d.params.clone(),
         d.unsafe_,
@@ -1893,7 +1893,7 @@ fn reject_omitted_reductions(input: &Input, recs: &[Rec], omitted: &[Name]) -> R
         let Kind::Recursor { rules, .. } = &actual.d.kind else {
             unreachable!()
         };
-        if rules.iter().any(|r| has_occ(&input.t, &input.env, None, r.rhs, omitted)) {
+        if rules.iter().any(|r| has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, r.rhs, omitted)) {
             return Err("recursor reduces to an undeclared recursor".into());
         }
     }
@@ -2114,7 +2114,7 @@ impl Nested {
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
-            None,
+            &crate::synthetic::Context::LIVE,
             std::mem::take(&mut input.checks),
             ps.clone(),
             unsafe_,
@@ -2335,7 +2335,7 @@ impl Nested {
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
-            None,
+            &crate::synthetic::Context::LIVE,
             std::mem::take(&mut input.checks),
             self.ps.clone(),
             self.unsafe_,
@@ -2359,7 +2359,7 @@ impl Nested {
         let mut ck = Checker::with_safety(
             std::mem::take(&mut input.t),
             &input.env,
-            None,
+            &crate::synthetic::Context::LIVE,
             std::mem::take(&mut input.checks),
             self.ps.clone(),
             self.unsafe_,
@@ -2382,7 +2382,7 @@ impl Nested {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
-            None,
+            &crate::synthetic::Context::LIVE,
             std::mem::take(&mut input.checks),
             self.ps.clone(),
         );
@@ -2485,7 +2485,7 @@ impl Nested {
                     has_occ(
                         &input.t,
                         &input.env,
-                        None,
+                        &crate::synthetic::Context::LIVE,
                         a,
                         &self.inds.iter().map(|i| i.d.name).collect::<Vec<_>>(),
                     )
@@ -2844,7 +2844,7 @@ fn check_restored(input: &mut Input, d: &Decl) -> Result<()> {
     let mut ck = Checker::with_safety(
         std::mem::take(&mut input.t),
         &input.env,
-        None,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         d.params.clone(),
         d.unsafe_,
@@ -3103,7 +3103,7 @@ mod tests {
         input.flush().unwrap();
         let rec = input.env.str_name(family, "rec");
         let ty = input.env.get(rec).unwrap().ty;
-        assert!(has_occ(&input.t, &input.env, None, ty, &[domain]));
+        assert!(has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, ty, &[domain]));
     }
 
     fn negative_block(input: &mut Input, unsafe_: bool) -> InductiveBlock {
@@ -3154,7 +3154,7 @@ mod tests {
         let Kind::Recursor { rules, .. } = &input.env.get(rec).unwrap().kind else {
             panic!("expected a generated recursor");
         };
-        assert!(has_occ(&input.t, &input.env, None, rules[0].rhs, &[rec]));
+        assert!(has_occ(&input.t, &input.env, &crate::synthetic::Context::LIVE, rules[0].rhs, &[rec]));
     }
 
     #[test]
@@ -3250,11 +3250,11 @@ mod tests {
         let ty = block.types[0].constructors[0].signature.ty;
         input.declare(Declaration::Inductive(block)).unwrap();
         let terms = std::mem::take(&mut input.t);
-        let mut ck = Checker::with_safety(terms, &input.env, None, Store::default(), vec![], true);
+        let mut ck = Checker::with_safety(terms, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], true);
         ck.infer_sort(ty, true).unwrap();
 
         let (terms, store) = ck.into_parts();
-        let mut ck = Checker::new(terms, &input.env, None, store, vec![]);
+        let mut ck = Checker::new(terms, &input.env, &crate::synthetic::Context::LIVE, store, vec![]);
         let error = ck.infer_sort(ty, true).unwrap_err();
         assert!(error.to_string().contains("it uses unsafe declaration 'Negative'"), "{error}");
     }
@@ -3580,7 +3580,7 @@ mod tests {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
-            None,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             vec![],
         );
@@ -3763,7 +3763,7 @@ mod tests {
         let mut ck = Checker::new(
             std::mem::take(&mut input.t),
             &input.env,
-            None,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             vec![],
         );
@@ -3828,7 +3828,7 @@ mod tests {
                 let mut ck = Checker::new(
                     std::mem::take(&mut input.t),
                     &input.env,
-                    None,
+                    &crate::synthetic::Context::LIVE,
                     Store::default(),
                     vec![],
                 );
@@ -3988,7 +3988,7 @@ mod tests {
             params: 0,
             fields: 1,
         };
-        let mut ck = Checker::new(std::mem::take(&mut input.t), &input.env, None, Store::default(), vec![]);
+        let mut ck = Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let inds = [ind];
         let check = |ck: &mut Checker<'_>, ty, fields| {
             check_ctors(ck, &[original(ty)], &inds, &[], &[], one, &[tree], fields).map(|_| ())

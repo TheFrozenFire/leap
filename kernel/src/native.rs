@@ -186,7 +186,7 @@ struct Match<'a> {
     actual: &'a Terms,
     env: &'a Environment,
     /// How the check resolves spellings (`synthetic::resolve`).
-    context: Option<&'a crate::synthetic::Context>,
+    context: &'a crate::synthetic::Context,
     reference: &'a Reference,
     /// The reference constants met, each with the actual constant in its place.
     dependencies: Vec<(Name, Name)>,
@@ -350,7 +350,7 @@ impl Match<'_> {
 
 /// Whether operation `name`'s whole defining package is one of the pinned
 /// references, for a check resolving spellings in `context`.
-pub fn authorized(t: &Terms, env: &Environment, context: Option<&crate::synthetic::Context>, name: Name) -> bool {
+pub fn authorized(t: &Terms, env: &Environment, context: &crate::synthetic::Context, name: Name) -> bool {
     // Try v4.35.0 first (current Lean stack & CompPoly/CompStark), then v4.34.1, then v4.29.1.
     for i in [1, 0, 2] {
         if matches(reference(i), t, env, context, name) {
@@ -372,7 +372,7 @@ fn is_result_name(s: &str) -> bool {
     s == "Nat" || s == "Nat.zero" || s == "Nat.succ" || s == "Bool.true" || s == "Bool.false"
 }
 
-fn matches(reference: &Reference, t: &Terms, env: &Environment, context: Option<&crate::synthetic::Context>, name: Name) -> bool {
+fn matches(reference: &Reference, t: &Terms, env: &Environment, context: &crate::synthetic::Context, name: Name) -> bool {
     let Some(&root) = reference.input.env.name_map().get(&env.names()[name as usize]) else {
         return false;
     };
@@ -570,7 +570,7 @@ mod tests {
                 let mut matcher = Match {
                     actual: &reference.input.t,
                     env: &actual,
-                    context: None,
+                    context: &crate::synthetic::Context::LIVE,
                     reference: &reference,
                     dependencies: Vec::new(),
                     expressions: FxHashSet::default(),
@@ -598,7 +598,7 @@ mod tests {
             ] {
                 assert!(!actual.decls().contains_key(&actual.name_map()[name]), "{name}");
             }
-            assert!(authorized(&reference.input.t, &actual, None, shift_left));
+            assert!(authorized(&reference.input.t, &actual, &crate::synthetic::Context::LIVE, shift_left));
         }
     }
     fn pinned_arithmetic_package_authorizes_its_operations(source: &str) {
@@ -621,7 +621,7 @@ mod tests {
             "shiftRight",
         ] {
             let name = input.env.name_map()[format!("Nat.{operation}").as_str()];
-            assert!(authorized(&input.t, &input.env, None, name), "Nat.{operation}");
+            assert!(authorized(&input.t, &input.env, &crate::synthetic::Context::LIVE, name), "Nat.{operation}");
         }
     }
 }

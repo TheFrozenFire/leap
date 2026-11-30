@@ -74,7 +74,7 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     let mut eqcheck = Checker::new(
         std::mem::take(&mut input.t),
         &input.env,
-        None,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         eq_info.params.clone(),
     );
@@ -84,14 +84,14 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
     let mut ck = Checker::new(
         std::mem::take(&mut input.t),
         &input.env,
-        None,
+        &crate::synthetic::Context::LIVE,
         std::mem::take(&mut input.checks),
         d.params.clone(),
     );
     let r = check_quotient_type(&mut ck, &d, kind, quot, mk, eq, u, v);
     (input.t, input.checks) = ck.into_parts();
     r?;
-    crate::builtins::validate(&mut input.t, &input.env, None, &d)?;
+    crate::builtins::validate(&mut input.t, &input.env, &crate::synthetic::Context::LIVE, &d)?;
     input.env.insert(d)
 }
 /// Check that `Eq`, at universe `eu`, and its constructor have their
