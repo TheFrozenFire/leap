@@ -2692,3 +2692,14 @@ fn imported_partial_fixpoint_eqn_info() {
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
     assert!(messages.contains("pf: [pfLoop] pfLoop 1 1 []"), "{messages}");
 }
+
+/// An importer's `#print axioms` of a structure reads the axioms its module exported for it, which stock collects
+/// walking the module's constants in its constant map's order: a structure first reached from its constructor's
+/// type has none of its fields' axioms (`S9`, `S15` and `S27` of the fixture's).
+#[test]
+fn exported_axioms_in_stocks_walk_order() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/exported_axioms_order_a.lean")),
+        ("CompPoly", include_str!("fixtures/exported_axioms_order_root.lean")),
+    ]);
+}
