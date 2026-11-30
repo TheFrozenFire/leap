@@ -37,8 +37,8 @@ class Reference:
 
 
 def main(build, shared, mathlib_parser, expected_format, out):
-    """`mathlib_parser` is the pinned Mathlib's stock parser export, or `none` for a workspace without Mathlib, whose
-    own reference is all of it."""
+    """`mathlib_parser` is the shared Mathlib pin's stock parser export, or `none` for a workspace whose own reference
+    is all of it: one without Mathlib, or on a Mathlib of its own."""
     inputs = dict(line.split(" ", 1) for line in (build / "inputs.txt").read_text().splitlines())
     mathlib = None
     if mathlib_parser != "none":
