@@ -608,7 +608,7 @@ def EvalMemoC2Spec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok v => EvalPost W en'.s env e v
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def EvalCompoundSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.EnvId → U32 →
@@ -637,7 +637,7 @@ def WhnfSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok w => WhnfPost W en'.s v w
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def WhnfWalkSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V →
@@ -649,7 +649,7 @@ def WhnfWalkSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok w => WhnfPost W en'.s v w
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def WhnfWalkLoop0Spec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
@@ -674,7 +674,7 @@ def WhnfWalkLoop0Spec (W : EvalWorld)
         PreservesEngine W en en' ∧
         match r with
         | .Ok w => WhnfPost W en'.s cur w
-        | .Err _ => True
+        | .Err f => FailureWF W en'.env en'.s f
 
 def StepSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Bool →
@@ -687,7 +687,7 @@ def StepSpec (W : EvalWorld)
       match r with
       | .Ok (some w) => WhnfPost W en'.s v w
       | .Ok none => True
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def StepCSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.step.closure → Kernel.nbe.Engine →
@@ -702,7 +702,7 @@ def StepCSpec (W : EvalWorld)
       match r with
       | .Ok (some w) => WhnfPost W en'.s v w
       | .Ok none => True
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 /-! #### 4.3 Binder, Pi, and constant-type operations (7 components) -/
 
@@ -774,7 +774,7 @@ def TyPiSpec (W : EvalWorld)
             (W'.E[Γ] ⊢[W'.K] T : .sort u) →
             ∃ D B, PiRep W' s' Γ ρ pi D B ∧
               (W'.E[Γ] ⊢[W'.K] T ≡ .forallE D B : .sort u)
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def PiDomainSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.Pi →
@@ -801,7 +801,7 @@ def PiDomainSpec (W : EvalWorld)
             PiRep W' s' Γ ρ pi D B →
             ∃ D', RepR W' s' Γ ρ dv D' ∧
               ∀ u, (W'.E[Γ] ⊢[W'.K] D : .sort u) → (W'.E[Γ] ⊢[W'.K] D ≡ D' : .sort u)
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def PiApplySpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.Pi → Kernel.nbe.V →
@@ -848,7 +848,7 @@ def PiApplySpec (W : EvalWorld)
             ∃ R, TyRep W' s' Γ ρ tyRes R ∧
               ∀ u', (W'.E[Γ] ⊢[W'.K] B.subst (Subst.id.extend a') : .sort u') →
                 (W'.E[Γ] ⊢[W'.K] B.subst (Subst.id.extend a') ≡ R : .sort u')
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def InstantiateSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
@@ -879,7 +879,7 @@ def ConstTypeSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok vt => ConstTypePost W en'.s cname lsIdx vt
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 /-! #### 4.4 Value typing and sort / proposition levels (11 components) -/
 
@@ -897,7 +897,7 @@ def ValueTypeSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok vt => InferValPost W en'.s v vt
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def HeadTypeSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.Head →
@@ -923,7 +923,7 @@ def HeadTypeSpec (W : EvalWorld)
             HeadRep W' s' Γ ρ h e →
             (W'.E[Γ] ⊢[W'.K] e : T) →
             ∃ T', RepR W' s' Γ ρ vt T' ∧ (W'.E[Γ] ⊢[W'.K] e : T')
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def SortLevelSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V →
@@ -956,11 +956,12 @@ def ValueSortLevelSpec (W : EvalWorld)
   ∀ en v source,
     SliceEngineWF W en →
     v.val < en.s.vals.val.length →
+    source.val < en.s.vals.val.length →
     ∀ r en', fn en v source = Result.ok (r, en') →
       PreservesEngine W en en' ∧
       match r with
       | .Ok l => SortLevelPost W en'.s v l
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def TypeLevelSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V →
@@ -972,7 +973,7 @@ def TypeLevelSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok l => TypeLevelPost W en'.s ty l
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def TypeLevelCSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.type_level.closure → Kernel.nbe.Engine →
@@ -984,7 +985,7 @@ def TypeLevelCSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok l => TypeLevelPost W en'.s ty l
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def TypeLevelCCSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.type_level.closure.closure → (Kernel.nbe.Engine × Kernel.nbe.V) →
@@ -1013,7 +1014,7 @@ def TypeLevelCCSpec (W : EvalWorld)
             (W'.E[Γ] ⊢[W'.K] B.subst (Subst.id.extend a') : .sort uB) →
             ∃ u', UnivDenotes (arenaCell s'.u.levels) W'.ps W'.hnodup l u' ∧
               (W'.E[Γ] ⊢[W'.K] B.subst (Subst.id.extend a') : .sort u')
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def IsPropTypeSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V →
@@ -1023,7 +1024,9 @@ def IsPropTypeSpec (W : EvalWorld)
     ty.val < en.s.vals.val.length →
     ∀ r en', fn en ty = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok true → PropTypePost W en'.s ty)
+      match r with
+      | .Ok b => b = true → PropTypePost W en'.s ty
+      | .Err f => FailureWF W en'.env en'.s f
 
 def IsPropTypeCSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.is_prop_type.closure → Kernel.nbe.Engine →
@@ -1033,7 +1036,9 @@ def IsPropTypeCSpec (W : EvalWorld)
     ty.val < en.s.vals.val.length →
     ∀ r en', fn ty en = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok true → PropTypePost W en'.s ty)
+      match r with
+      | .Ok b => b = true → PropTypePost W en'.s ty
+      | .Err f => FailureWF W en'.env en'.s f
 
 def IsPropTypeCCSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.is_prop_type.closure.closure → (Kernel.nbe.Engine × Kernel.nbe.V) →
@@ -1047,7 +1052,9 @@ def IsPropTypeCCSpec (W : EvalWorld)
     (∃ lvl dty, slotVal en.s x = some (.Neutral (.Var lvl dty) 0#u32)) →
     ∀ r en', fn ty (en, x) = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok true →
+      match r with
+      | .Ok b =>
+        b = true →
         ∀ W' s', WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
           ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
             (D a' : Expr W'.ζ W'.ps.length n) (B : Expr W'.ζ W'.ps.length (n + 1))
@@ -1058,7 +1065,8 @@ def IsPropTypeCCSpec (W : EvalWorld)
             (W'.E[Γ] ⊢[W'.K] a' : D) →
             RepR W' s' Γ ρ x a' →
             (W'.E[Γ] ⊢[W'.K] B.subst (Subst.id.extend a') : .sort uB) →
-            (W'.E[Γ] ⊢[W'.K] B.subst (Subst.id.extend a') : .sort .zero))
+            (W'.E[Γ] ⊢[W'.K] B.subst (Subst.id.extend a') : .sort .zero)
+      | .Err f => FailureWF W en'.env en'.s f
 
 /-! #### 4.5 Source inference and argument checking (7 components) -/
 
@@ -1100,7 +1108,7 @@ def InferC2Spec (W : EvalWorld)
       | .Ok vt =>
         InferOnlyPost W en'.s key e vt ∧
         (check = true → InferFullPost W en'.s key e vt)
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def InferCompoundSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Bool → Kernel.nbe.EnvId → U32 →
@@ -1148,7 +1156,7 @@ def InferCompoundC2Spec (W : EvalWorld)
               ∀ j, j < k + 1 → getI j = extendGet get x j) ∧
           InferOnlyPost W en'.s inner body bt ∧
           InferFullPost W en'.s inner body bt
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def InferCompoundC4Spec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.infer_compound.closure_4 → (Kernel.nbe.Engine × Kernel.nbe.V) →
@@ -1204,7 +1212,7 @@ def InferCompoundC4Spec (W : EvalWorld)
                   (∀ b₂, ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
                       (varTele k) (fun _ => none) body b₂ →
                     (W'.E[Γ] ⊢[W'.K] b'.subst σ ≡ b₂.subst σ : .sort u₂)))
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def CheckArgumentSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → U32 → Kernel.nbe.EnvId → U32 → Kernel.nbe.V →
@@ -1214,13 +1222,15 @@ def CheckArgumentSpec (W : EvalWorld)
     SliceEngineWF W en →
     env.val < en.s.envs.val.length →
     dom.val < en.s.vals.val.length →
+    TyWF W en.env en.s fnType →
     StepOneInferExpr W en.env a →
     ¬ HasFree W.nodes a →
     NoFutureRefs W en.env a →
     StepOneEnvEntries W en.s env a →
     ∀ r en', fn en e env a dom fnType rem = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok () →
+      match r with
+      | .Ok () =>
         ∀ W' s', WorldCompat W W' →
           W'.ps = W.ps → W'.unsafe_ = W.unsafe_ → W'.partial_ = W.partial_ →
           StoreExtends en'.s s' → StoreCore W' s' →
@@ -1239,7 +1249,8 @@ def CheckArgumentSpec (W : EvalWorld)
               (∀ a₂ : Expr W'.ζ W'.ps.length k,
                 ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
                   (varTele k) (fun _ => none) a a₂ →
-                (W'.E[Γ] ⊢[W'.K] a'.subst σ ≡ a₂.subst σ : D)))
+                (W'.E[Γ] ⊢[W'.K] a'.subst σ ≡ a₂.subst σ : D))
+      | .Err f => FailureWF W en'.env en'.s f
 
 /-- Remaining slice elements in reverse-iteration order for `infer_compound_loop1`. -/
 def remainingRevArgs
@@ -1318,7 +1329,7 @@ def InferCompoundLoop1Spec (W : EvalWorld)
           | .Ok vt =>
             InferOnlyPost W en'.s env e vt ∧
             (check = true → InferFullPost W en'.s env e vt)
-          | .Err _ => True
+          | .Err f => FailureWF W en'.env en'.s f
 
 /-! #### 4.6 Conversion (18 components — no `x = y`, covers `conv`, `conv_step`, `conv_pis`, `conv_cold`) -/
 
@@ -1344,7 +1355,9 @@ def ConvSpec (W : EvalWorld)
     y.val < en.s.vals.val.length →
     ∀ r en', fn en x y = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok true → StrongConvPost W en'.s x y)
+      match r with
+      | .Ok b => b = true → StrongConvPost W en'.s x y
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ConvLoop0Spec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V → Kernel.nbe.V → Kernel.nbe.V →
@@ -1368,7 +1381,9 @@ def ConvLoop0Spec (W : EvalWorld)
             key.val = a.val * 2 ^ 32 + b.val → StrongConvPost W en'.s a b)
       | Sum.inr (r, en') =>
         PreservesEngine W en en' ∧
-        (r = .Ok true → StrongConvPost W en'.s x y)
+        match r with
+        | .Ok b => b = true → StrongConvPost W en'.s x y
+        | .Err f => FailureWF W en'.env en'.s f
 
 def ConvCSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.conv.closure → Kernel.nbe.Engine →
@@ -1386,7 +1401,7 @@ def ConvCSpec (W : EvalWorld)
       | .Ok (.Next a b) =>
         a.val < en'.s.vals.val.length ∧ b.val < en'.s.vals.val.length ∧
         (StrongConvPost W en'.s a b → StrongConvPost W en'.s x y)
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ConvStepSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
@@ -1403,7 +1418,7 @@ def ConvStepSpec (W : EvalWorld)
       | .Ok (.Next a b) =>
         a.val < en'.s.vals.val.length ∧ b.val < en'.s.vals.val.length ∧
         (StrongConvPost W en'.s a b → StrongConvPost W en'.s x y)
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ConvPisSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
@@ -1416,7 +1431,9 @@ def ConvPisSpec (W : EvalWorld)
     ((∃ d e b, slotVal en.s y = some (.Pi d e b)) ∨ (∃ d e b, slotVal en.s y = some (.LamType d e b))) →
     ∀ r en', fn en x y = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok true → StrongConvPost W en'.s x y)
+      match r with
+      | .Ok b => b = true → StrongConvPost W en'.s x y
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ConvPisCSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.conv_pis.closure → Unit →
@@ -1435,7 +1452,9 @@ def ConvPisCSpec (W : EvalWorld)
     ∀ r c' b1 b2 b3, fn c () = Result.ok (r, c', b1, b2, b3) →
       let (_, _, en', _) := c'
       PreservesEngineAnyD W en en' ∧
-      (r = .Ok true → StrongConvPost W en'.s x y)
+      match r with
+      | .Ok b => b = true → StrongConvPost W en'.s x y
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ConvPisCLoopSpec (W : EvalWorld)
     (fn : Kernel.nbe.V → Kernel.nbe.V → Kernel.nbe.Engine → U32 →
@@ -1449,7 +1468,9 @@ def ConvPisCLoopSpec (W : EvalWorld)
     ((∃ d e b, slotVal en.s y = some (.Pi d e b)) ∨ (∃ d e b, slotVal en.s y = some (.LamType d e b))) →
     ∀ r x' y' en', fn x y en savedD = Result.ok (r, x', y', en') →
       PreservesEngineAnyD W en en' ∧
-      (r = .Ok true → StrongConvPost W en'.s x y)
+      match r with
+      | .Ok b => b = true → StrongConvPost W en'.s x y
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ConvSpinesSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
@@ -1462,7 +1483,9 @@ def ConvSpinesSpec (W : EvalWorld)
     (∃ hy spy, slotVal en.s y = some (.Neutral hy spy)) →
     ∀ r en', fn en x y = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok true →
+      match r with
+      | .Ok b =>
+        b = true →
         ∀ W' s', WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
           ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
             (hx hy : Kernel.nbe.Head) (spx spy : U32) (h' : Expr W'.ζ W'.ps.length n),
@@ -1473,7 +1496,8 @@ def ConvSpinesSpec (W : EvalWorld)
               CtxWFR W'.E W'.K Γ →
               RepR W' s' Γ ρ x e₁ → RepR W' s' Γ ρ y e₂ →
               (W'.E[Γ] ⊢[W'.K] e₁ : T₁) → (W'.E[Γ] ⊢[W'.K] e₂ : T₂) →
-              (W'.E[Γ] ⊢[W'.K] e₁ ≡ e₂ : T₁))
+              (W'.E[Γ] ⊢[W'.K] e₁ ≡ e₂ : T₁)
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ConvColdSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
@@ -1490,7 +1514,7 @@ def ConvColdSpec (W : EvalWorld)
       | .Ok (.Next a b) =>
         a.val < en'.s.vals.val.length ∧ b.val < en'.s.vals.val.length ∧
         (StrongConvPost W en'.s a b → StrongConvPost W en'.s x y)
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ProofIrrelevantSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
@@ -1501,7 +1525,9 @@ def ProofIrrelevantSpec (W : EvalWorld)
     y.val < en.s.vals.val.length →
     ∀ r en', fn en x y = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok (some true) → StrongConvPost W en'.s x y)
+      match r with
+      | .Ok o => o = some true → StrongConvPost W en'.s x y
+      | .Err f => FailureWF W en'.env en'.s f
 
 def StaticProofSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V →
@@ -1510,7 +1536,10 @@ def StaticProofSpec (W : EvalWorld)
     SliceEngineWF W en →
     v.val < en.s.vals.val.length →
     ∀ r en', fn en v = Result.ok (r, en') →
-      PreservesEngine W en en'
+      PreservesEngine W en en' ∧
+      match r with
+      | .Ok _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def SignatureSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → U32 →
@@ -1520,7 +1549,10 @@ def SignatureSpec (W : EvalWorld)
     ((∃ d, Kernel.env.Environment.get en.env cname = Result.ok (core.result.Result.Ok d)) →
       ∃ occ, W.B.resolve cname = some occ) →
     ∀ r en', fn en cname = Result.ok (r, en') →
-      PreservesEngine W en en'
+      PreservesEngine W en en' ∧
+      match r with
+      | .Ok _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def DeclaredSignatureSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → U32 →
@@ -1530,7 +1562,10 @@ def DeclaredSignatureSpec (W : EvalWorld)
     ((∃ d, Kernel.env.Environment.get en.env cname = Result.ok (core.result.Result.Ok d)) →
       ∃ occ, W.B.resolve cname = some occ) →
     ∀ r en', fn en cname = Result.ok (r, en') →
-      PreservesEngine W en en'
+      PreservesEngine W en en' ∧
+      match r with
+      | .Ok _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def TelescopeSignatureSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → U32 →
@@ -1539,7 +1574,10 @@ def TelescopeSignatureSpec (W : EvalWorld)
     SliceEngineWF W en →
     t.val < en.s.vals.val.length →
     ∀ r en', fn en t k = Result.ok (r, en') →
-      PreservesEngine W en en'
+      PreservesEngine W en en' ∧
+      match r with
+      | .Ok _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def TelescopeSignatureCSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.telescope_signature.closure → (Kernel.nbe.Engine × Kernel.nbe.V) →
@@ -1552,7 +1590,10 @@ def TelescopeSignatureCSpec (W : EvalWorld)
     ((∃ d e b, slotVal en.s w = some (.Pi d e b)) ∨ (∃ d e b, slotVal en.s w = some (.LamType d e b))) →
     (∃ lvl ty, slotVal en.s x = some (.Neutral (.Var lvl ty) 0#u32)) →
     ∀ r en', fn c (en, x) = Result.ok (r, en') →
-      PreservesEngine W en en'
+      PreservesEngine W en en' ∧
+      match r with
+      | .Ok _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ConvStructureEtaSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
@@ -1563,7 +1604,9 @@ def ConvStructureEtaSpec (W : EvalWorld)
     y.val < en.s.vals.val.length →
     ∀ r en', fn en x y = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok true → StrongConvPost W en'.s x y)
+      match r with
+      | .Ok b => b = true → StrongConvPost W en'.s x y
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ConvUnitSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
@@ -1574,7 +1617,9 @@ def ConvUnitSpec (W : EvalWorld)
     y.val < en.s.vals.val.length →
     ∀ r en', fn en x y = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok true → StrongConvPost W en'.s x y)
+      match r with
+      | .Ok b => b = true → StrongConvPost W en'.s x y
+      | .Err f => FailureWF W en'.env en'.s f
 
 /-! ### 5. Joint 53-Component Mutual Contract and Automatic Admissibility -/
 
