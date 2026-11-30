@@ -38,9 +38,13 @@ fn call_pure<C: Core>(rt: &mut Rt<H<C>>, name: &str, args: &[Arg]) -> Result<Obj
 
 fn call_io<C: Core>(rt: &mut Rt<H<C>>, name: &str, args: &[Arg]) -> Result<Obj, String> {
     let saved = if rt.host.sync.versions.is_empty() {
-        let s = rt.elab().m.save();
+        let m_saved = rt.elab().m.save();
+        let env_saved = rt.elab().m.environment_checkpoint();
+        let aux_len = rt.elab().aux_decls.len();
+        let compile_len = rt.elab().compile_queue.len();
+        let entries_len = rt.elab().new_entries.len();
         let _ = super::state::record_base(rt).map_err(|Trap(t)| format!("{name}: {t}"))?;
-        Some(s)
+        Some((m_saved, env_saved, aux_len, compile_len, entries_len))
     } else {
         None
     };
@@ -67,9 +71,17 @@ fn call_io<C: Core>(rt: &mut Rt<H<C>>, name: &str, args: &[Arg]) -> Result<Obj, 
         }
         Ok(out.borrow().field(0).to_owned())
     })();
-    if let Some(s) = saved {
+    if let Some((m_saved, env_saved, aux_len, compile_len, entries_len)) = saved {
         rt.host.sync.clear();
-        rt.elab().m.restore(s);
+        let elab = rt.elab();
+        for d in &elab.aux_decls[aux_len.min(elab.aux_decls.len())..] {
+            elab.branch_decls.remove(&d.name);
+        }
+        elab.aux_decls.truncate(aux_len);
+        elab.compile_queue.truncate(compile_len);
+        elab.new_entries.truncate(entries_len);
+        elab.m.restore_environment(&env_saved);
+        elab.m.restore(m_saved);
     }
     res
 }
@@ -124,6 +136,15 @@ pub(crate) fn mk_snap_input<C: Core>(
     )
 }
 
+pub(crate) fn mk_sticky_diag<C: Core>(
+    rt: &mut Rt<H<C>>,
+    file_map: O,
+    msg: &str,
+) -> Result<Obj, String> {
+    let s = unsafe { Obj::from_raw(mk_string(msg)) };
+    call_pure(rt, "LeapServer.mkStickyDiag", &[Arg::Obj(file_map), Arg::Obj(s.borrow().raw())])
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn build_document<C: Core>(
     rt: &mut Rt<H<C>>,
@@ -134,6 +155,7 @@ pub(crate) fn build_document<C: Core>(
     header: O,
     snaps: &[O],
     diags: &[O],
+    sticky_diags: &[O],
 ) -> Result<Obj, String> {
     let uri_obj = unsafe { Obj::from_raw(mk_string(uri)) };
     let mod_obj = unsafe { Obj::from_raw(lean_rt::images::mk_name(mod_name)) };
@@ -153,6 +175,14 @@ pub(crate) fn build_document<C: Core>(
         })
         .collect();
     let diags_arr = unsafe { Obj::from_raw(mk_array(&diag_raw)) };
+    let sticky_raw: Vec<O> = sticky_diags
+        .iter()
+        .map(|&o| {
+            inc(o);
+            o
+        })
+        .collect();
+    let sticky_arr = unsafe { Obj::from_raw(mk_array(&sticky_raw)) };
     let ver = version.max(0) as usize;
     call_io(
         rt,
@@ -165,6 +195,7 @@ pub(crate) fn build_document<C: Core>(
             Arg::Obj(header),
             Arg::Obj(snaps_arr.borrow().raw()),
             Arg::Obj(diags_arr.borrow().raw()),
+            Arg::Obj(sticky_arr.borrow().raw()),
         ],
     )
 }

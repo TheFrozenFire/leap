@@ -8,6 +8,7 @@ import Lean.Server.FileWorker.RequestHandling
 import Lean.Server.FileWorker.WidgetRequests
 import Lean.Server.GoTo
 import Lean.Server.Rpc.RequestHandling
+import Lean.Widget.UserWidget
 
 namespace LeapServer
 
@@ -36,26 +37,42 @@ def mkFileMap (src : String) : FileMap :=
 def msgToInteractiveDiag (text : FileMap) (msg : Message) (hasWidgets : Bool) : IO InteractiveDiagnostic :=
   Widget.msgToInteractiveDiagnostic text msg hasWidgets
 
+def mkStickyDiag (text : FileMap) (msg : String) : InteractiveDiagnostic := {
+  range := ⟨⟨0, 0⟩, ⟨1, 0⟩⟩
+  fullRange? := some ⟨⟨0, 0⟩, text.utf8PosToLspPos text.source.rawEndPos⟩
+  severity? := some .information
+  message := .text msg
+}
+
 def parseInitParams (jsonStr : String) : IO InitializeParams := do
   match Json.parse jsonStr >>= fromJson? with
   | .ok p => return p
   | .error _ => return { capabilities := {} }
 
-private def combineInfoTrees (stx : Syntax) (trees : Array Elab.InfoTree) : Elab.InfoTree :=
+private def combineInfoTrees (fileMap : FileMap) (env : Environment) (stx : Syntax)
+    (trees : Array Elab.InfoTree) : Elab.InfoTree :=
+  let defaultCtx : Elab.CommandContextInfo := {
+    env, fileMap, mctx := {}, currNamespace := .anonymous, openDecls := [], options := {}, ngen := {}
+  }
   if h : trees.size = 1 then
-    trees[0]
+    match trees[0] with
+    | .context (.commandCtx cc) t => Elab.InfoTree.context (.commandCtx { cc with env }) t
+    | t => Elab.InfoTree.context (.commandCtx defaultCtx) t
   else
-    Elab.InfoTree.node
+    let cc := trees.findSome? (fun | .context (.commandCtx cc) _ => some { cc with env } | _ => none) |>.getD defaultCtx
+    let inner := Elab.InfoTree.node
       (Elab.Info.ofCommandInfo { elaborator := .anonymous, stx })
       (trees.foldl (init := .empty) (·.push ·))
+    Elab.InfoTree.context (.commandCtx cc) inner
 
 private def mkCmdState (env : Environment) (tree : Elab.InfoTree) : Elab.Command.State :=
   { Elab.Command.mkState env with
     infoState := { enabled := true, trees := PersistentArray.empty.push tree } }
 
-private def mkCmdParsedSnap (s : SnapInput) (next? : Option (Language.SnapshotTask Language.Lean.CommandParsedSnapshot)) :
+private def mkCmdParsedSnap (fileMap : FileMap) (s : SnapInput)
+    (next? : Option (Language.SnapshotTask Language.Lean.CommandParsedSnapshot)) :
     Language.Lean.CommandParsedSnapshot :=
-  let tree := combineInfoTrees s.stx s.infoTrees
+  let tree := combineInfoTrees fileMap s.env s.stx s.infoTrees
   let cmdState := mkCmdState s.env tree
   let leaf : Language.SnapshotLeaf := {
     desc := "command infoTree"
@@ -91,7 +108,8 @@ def buildDocument
     (text : FileMap)
     (header : SnapInput)
     (snaps : Array SnapInput)
-    (diags : Array InteractiveDiagnostic) : IO EditableDocument := do
+    (diags : Array InteractiveDiagnostic)
+    (stickyDiags : Array InteractiveDiagnostic) : IO EditableDocument := do
   let docMeta : DocumentMeta := {
     uri
     mod
@@ -99,10 +117,10 @@ def buildDocument
     text
     dependencyBuildMode := .never
   }
-  let headerTree := combineInfoTrees header.stx header.infoTrees
+  let headerTree := combineInfoTrees text header.env header.stx header.infoTrees
   let headerCmdState := mkCmdState header.env headerTree
   let terminalSnap : Language.Lean.CommandParsedSnapshot :=
-    mkCmdParsedSnap {
+    mkCmdParsedSnap text {
       stx := mkNode ``Parser.Command.eoi #[mkAtom ""]
       endPos := text.source.rawEndPos.byteIdx
       env := (snaps.back?.map (·.env)).getD header.env
@@ -110,7 +128,7 @@ def buildDocument
     } none
   let firstCmd : Language.Lean.CommandParsedSnapshot :=
     snaps.foldr (init := terminalSnap) fun s next =>
-      mkCmdParsedSnap s (some (.finished (some next.stx) next))
+      mkCmdParsedSnap text s (some (.finished (some next.stx) next))
   let headerMetaLeaf : Language.SnapshotLeaf := {
     desc := "header meta"
     diagnostics := .empty
@@ -136,7 +154,8 @@ def buildDocument
       processedSnap := .finished (some header.stx) headerProcessed
     }
   }
-  let stickyDiagsRef ← IO.mkRef PersistentArray.empty
+  let stickyPArray := stickyDiags.foldl (init := PersistentArray.empty) (·.push ·)
+  let stickyDiagsRef ← IO.mkRef stickyPArray
   let diagsPArray := diags.foldl (init := PersistentArray.empty) (·.push ·)
   let diagnosticsMutex ← Std.Mutex.new {
     stickyDiagsRef
@@ -271,6 +290,8 @@ def handleRpcCall (doc : EditableDocument) (initParams : InitializeParams) (para
     if p.method == `Lean.Widget.getInteractiveDiagnostics then
       let some seshRef := (← rpcSessionsRef.get).get? p.sessionId
         | return encodeErr .rpcNeedsReconnect "Outdated RPC session"
+      let monoMsNow ← IO.monoMsNow
+      seshRef.modify (·.keptAlive monoMsNow)
       match Server.parseRequestParams GetInteractiveDiagnosticsParams p.params with
       | .error e => return encodeErr e.code e.message
       | .ok diagParams =>

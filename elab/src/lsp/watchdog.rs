@@ -6,7 +6,7 @@
 //! routes notifications/requests/cancellations, and enforces clean LSP `shutdown`/`exit`.
 use crate::lsp::jsonrpc::{self, ErrorCode, Message, RequestId};
 use crate::lsp::protocol::*;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter};
@@ -54,10 +54,58 @@ struct PendingRequest {
     params: Value,
 }
 
+/// Tracks transitive workspace imports per open document for stale-dependency notifications
+/// (mirrors stock `Watchdog.ImportData`).
+#[derive(Default)]
+struct ImportData {
+    imports_of: FxHashMap<String, FxHashSet<String>>,
+    imported_by: FxHashMap<String, FxHashSet<String>>,
+}
+
+impl ImportData {
+    fn update(&mut self, uri: &str, imports: Vec<String>) {
+        self.erase(uri);
+        let set: FxHashSet<String> = imports.into_iter().collect();
+        for dep in &set {
+            self.imported_by.entry(dep.clone()).or_default().insert(uri.to_owned());
+        }
+        if !set.is_empty() {
+            self.imports_of.insert(uri.to_owned(), set);
+        }
+    }
+
+    fn erase(&mut self, uri: &str) {
+        if let Some(old) = self.imports_of.remove(uri) {
+            for dep in old {
+                if let Some(dependents) = self.imported_by.get_mut(&dep) {
+                    dependents.remove(uri);
+                    if dependents.is_empty() {
+                        self.imported_by.remove(&dep);
+                    }
+                }
+            }
+        }
+    }
+
+    fn dependents_of(&self, dep_uri: &str) -> Vec<String> {
+        let key = canonical_uri(dep_uri);
+        self.imported_by
+            .get(&key)
+            .map(|s| s.iter().cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn clear(&mut self) {
+        self.imports_of.clear();
+        self.imported_by.clear();
+    }
+}
+
 struct Watchdog {
     out: BufWriter<File>,
     tx: Sender<Event>,
     workers: FxHashMap<String, WorkerHandle>,
+    import_data: ImportData,
     pending_requests: FxHashMap<RequestId, PendingRequest>,
     next_gen: u64,
     incremental_diagnostic_support: bool,
@@ -105,6 +153,10 @@ impl Watchdog {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
+        if !setup.toolchain_dir.as_os_str().is_empty() {
+            cmd.env("LEAP_TOOLCHAIN", &setup.toolchain_dir);
+            cmd.env_remove("LEAP_LEAN_PATH");
+        }
         if !setup.src_search_path.is_empty() {
             cmd.env("LEAN_SRC_PATH", &setup.src_search_path);
         }
@@ -146,12 +198,16 @@ impl Watchdog {
             }
         });
 
+        let updated_build_mode = match dependency_build_mode {
+            DependencyBuildMode::Once => DependencyBuildMode::Never,
+            other => other,
+        };
         let mut handle = WorkerHandle {
             generation,
             child,
             stdin: BufWriter::new(child_stdin),
             latest_version: version,
-            dependency_build_mode,
+            dependency_build_mode: updated_build_mode,
         };
         let init_params = WorkerInitParams {
             uri: uri.clone(),
@@ -189,8 +245,24 @@ impl Watchdog {
             }
         }
 
+        self.import_data.update(&uri, setup.import_closure);
         self.workers.insert(uri, handle);
         Ok(())
+    }
+
+    fn notify_stale_dependents(&mut self, changed_uri: &str) {
+        let dependents = self.import_data.dependents_of(changed_uri);
+        for dep_uri in dependents {
+            if let Some(worker) = self.workers.get_mut(&dep_uri) {
+                let params = LeanStaleDependencyParams {
+                    stale_dependency: changed_uri.to_owned(),
+                };
+                let _ = worker.send(&Message::notification(
+                    "$/lean/staleDependency",
+                    serde_json::to_value(params).expect("serialize LeanStaleDependencyParams"),
+                ));
+            }
+        }
     }
 
     fn fail_pending_for_uri(&mut self, uri: &str, code: ErrorCode, reason: &str) {
@@ -210,6 +282,7 @@ impl Watchdog {
         for w in workers {
             w.terminate();
         }
+        self.import_data.clear();
         self.pending_requests.clear();
     }
 
@@ -244,7 +317,15 @@ impl Watchdog {
                     }
                 }
             }
-            "textDocument/didSave" | "$/lean/rpc/keepAlive" | "$/lean/rpc/release" => {
+            "textDocument/didSave" => {
+                if let Some(uri) = extract_uri(&params).map(str::to_owned) {
+                    if let Some(worker) = self.workers.get_mut(&uri) {
+                        let _ = worker.send(&Message::notification(method, params));
+                    }
+                    self.notify_stale_dependents(&uri);
+                }
+            }
+            "$/lean/rpc/keepAlive" | "$/lean/rpc/release" => {
                 if let Some(uri) = extract_uri(&params).map(str::to_owned)
                     && let Some(worker) = self.workers.get_mut(&uri)
                 {
@@ -254,6 +335,7 @@ impl Watchdog {
             "textDocument/didClose" => {
                 if let Ok(close) = serde_json::from_value::<DidCloseTextDocumentParams>(params) {
                     let uri = close.text_document.uri;
+                    self.import_data.erase(&uri);
                     if let Some(worker) = self.workers.remove(&uri) {
                         self.fail_pending_for_uri(&uri, ErrorCode::WorkerExited, "Document closed.");
                         worker.terminate();
@@ -278,7 +360,18 @@ impl Watchdog {
                     let _ = worker.send(&Message::notification(method, params));
                 }
             }
-            "workspace/didChangeWatchedFiles" | "$/setTrace" => {}
+            "workspace/didChangeWatchedFiles" => {
+                if let Ok(watched) = serde_json::from_value::<DidChangeWatchedFilesParams>(params) {
+                    for change in watched.changes {
+                        if let Some(path) = uri_to_path(&change.uri)
+                            && path.extension().and_then(|e| e.to_str()) == Some("lean")
+                        {
+                            self.notify_stale_dependents(&change.uri);
+                        }
+                    }
+                }
+            }
+            "$/setTrace" => {}
             _ => {}
         }
         Ok(false)
@@ -448,6 +541,7 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
         out: stdout,
         tx,
         workers: FxHashMap::default(),
+        import_data: ImportData::default(),
         pending_requests: FxHashMap::default(),
         next_gen: 1,
         incremental_diagnostic_support: lean_caps.incremental_diagnostic_support,
@@ -574,5 +668,34 @@ fn run_post_shutdown(stdin: &mut BufReader<io::Stdin>, stdout: &mut BufWriter<Fi
             Ok(None) => return 0,
             Err(_) => return 1,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ImportData;
+
+    #[test]
+    fn import_data_tracks_and_erases_dependents() {
+        let mut data = ImportData::default();
+        let dep_a = "file:///nonexistent/ws/LibA.lean";
+        let dep_b = "file:///nonexistent/ws/LibB.lean";
+        let doc_1 = "file:///nonexistent/ws/Main1.lean";
+        let doc_2 = "file:///nonexistent/ws/Main2.lean";
+
+        data.update(doc_1, vec![dep_a.into(), dep_b.into()]);
+        data.update(doc_2, vec![dep_a.into()]);
+
+        let mut deps_a = data.dependents_of(dep_a);
+        deps_a.sort();
+        assert_eq!(deps_a, vec![doc_1, doc_2]);
+        assert_eq!(data.dependents_of(dep_b), vec![doc_1]);
+
+        data.update(doc_1, vec![dep_b.into()]);
+        assert_eq!(data.dependents_of(dep_a), vec![doc_2]);
+
+        data.erase(doc_1);
+        assert!(data.dependents_of(dep_b).is_empty());
+        assert_eq!(data.dependents_of(dep_a), vec![doc_2]);
     }
 }

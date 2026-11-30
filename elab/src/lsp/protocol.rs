@@ -304,12 +304,64 @@ pub struct HeaderChangedParams {
     pub text: String,
 }
 
+/// Watchdog -> file worker notification (`$/lean/staleDependency`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeanStaleDependencyParams {
+    pub stale_dependency: String,
+}
+
+/// LSP `FileEvent` inside `workspace/didChangeWatchedFiles`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FileEvent {
+    pub uri: String,
+    #[serde(rename = "type")]
+    pub kind: u8,
+}
+
+/// LSP `DidChangeWatchedFilesParams`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DidChangeWatchedFilesParams {
+    pub changes: Vec<FileEvent>,
+}
+
+/// Exact stock Lean message for stale imported dependencies (`FileWorker.lean:handleStaleDependency`).
+pub const STALE_DEPENDENCY_MESSAGE: &str =
+    "Imports are out of date and should be rebuilt; use the \"Restart File\" command in your editor.";
+
 /// Extract the target document URI from an LSP request's params, if any.
 pub fn extract_uri(params: &Value) -> Option<&str> {
     if let Some(uri) = params.get("uri").and_then(Value::as_str) {
         return Some(uri);
     }
     params.get("textDocument").and_then(|td| td.get("uri")).and_then(Value::as_str)
+}
+
+/// Convert an absolute filesystem path to a `file://` URI (percent-encoding reserved bytes).
+pub fn path_to_uri(path: &std::path::Path) -> String {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let s = abs.to_string_lossy();
+    let mut out = String::with_capacity(7 + s.len());
+    out.push_str("file://");
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~' | b':') {
+            out.push(b as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// Normalize a `file://` URI by canonicalizing its target filesystem path when possible.
+pub fn canonical_uri(uri: &str) -> String {
+    if let Some(p) = uri_to_path(uri) {
+        let canon = p.canonicalize().unwrap_or(p);
+        path_to_uri(&canon)
+    } else {
+        uri.to_owned()
+    }
 }
 
 /// Convert a `file://` URI to a local filesystem path (percent-decoding UTF-8 bytes).
@@ -351,5 +403,13 @@ mod tests {
         assert_eq!(uri_to_path("file:///home/agent/Foo%20Bar/Baz.lean"), Some(PathBuf::from("/home/agent/Foo Bar/Baz.lean")));
         assert_eq!(uri_to_path("file://localhost/tmp/Test.lean"), Some(PathBuf::from("/tmp/Test.lean")));
         assert_eq!(uri_to_path("untitled:Untitled-1"), None);
+    }
+
+    #[test]
+    fn path_to_uri_round_trips_spaces_and_unicode() {
+        let p = PathBuf::from("/tmp/dir with space/αβγ.lean");
+        let u = path_to_uri(&p);
+        assert!(u.starts_with("file:///tmp/dir%20with%20space/"));
+        assert_eq!(uri_to_path(&u), Some(p));
     }
 }

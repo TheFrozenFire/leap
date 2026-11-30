@@ -646,6 +646,9 @@ impl<C: Core> Host for MetaHost<C> {
         mark_persistent(decl);
         rt.add_decl(decl);
         rt.refuse_signature_errors();
+        if !is_scalar(d) {
+            rt.host.exts.resolved_ir.insert(f, decl as usize);
+        }
         Ok(true)
     }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
@@ -3963,7 +3966,7 @@ impl<C: Core> Elab<C> {
             return Err("meta layer unavailable".into());
         };
         let module = meta.rt.elab().module;
-        let state = env::environment(&mut meta.rt, module).map_err(|Trap(t)| t)?;
+        let state = env::lsp_snapshot_environment(&mut meta.rt, module).map_err(|Trap(t)| t)?;
         Ok(state.into_obj())
     }
 
@@ -4036,6 +4039,17 @@ impl<C: Core> Elab<C> {
         lsp_server::mk_snap_input(&mut meta.rt, stx, end_pos, env_obj, trees)
     }
 
+    pub(crate) fn lean_meta_lsp_mk_sticky_diag(
+        &mut self,
+        file_map: O,
+        msg: &str,
+    ) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::mk_sticky_diag(&mut meta.rt, file_map, msg)
+    }
+
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn lean_meta_lsp_build_document(
         &mut self,
@@ -4046,11 +4060,22 @@ impl<C: Core> Elab<C> {
         header: O,
         snaps: &[O],
         diags: &[O],
+        sticky_diags: &[O],
     ) -> Result<lean_rt::obj::Obj, String> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
         };
-        lsp_server::build_document(&mut meta.rt, uri, mod_name, version, file_map, header, snaps, diags)
+        lsp_server::build_document(
+            &mut meta.rt,
+            uri,
+            mod_name,
+            version,
+            file_map,
+            header,
+            snaps,
+            diags,
+            sticky_diags,
+        )
     }
 
     pub(crate) fn lean_meta_lsp_rpc_connect(&mut self, init_params: O) -> Result<String, String> {

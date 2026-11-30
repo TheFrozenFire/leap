@@ -22,6 +22,7 @@ use std::thread;
 enum WorkerEvent {
     DidChange(DidChangeTextDocumentParams),
     WaitForDiagnostics { id: RequestId, version: i64 },
+    StaleDependency,
     RpcKeepAlive(String),
     RpcRelease(String),
     Request { id: RequestId, method: String, params_json: String },
@@ -104,7 +105,9 @@ struct WorkerIo {
     out: Arc<Mutex<BufWriter<File>>>,
     uri: String,
     incremental_diagnostic_support: bool,
-    /// Accumulated diagnostics for the current version (used when client lacks `incrementalDiagnosticSupport`).
+    /// Sticky diagnostics (e.g. `$/lean/staleDependency`), preserved across edits until worker restart.
+    sticky_diags: Vec<LeanDiagnostic>,
+    /// Accumulated non-sticky diagnostics for the current version.
     accumulated_diags: Vec<LeanDiagnostic>,
 }
 
@@ -134,16 +137,35 @@ impl WorkerIo {
         } else {
             self.accumulated_diags.extend(diagnostics.iter().cloned());
         }
-        let (payload, is_inc) = if self.incremental_diagnostic_support {
-            (diagnostics, Some(incremental))
+        let (payload, is_inc) = if self.incremental_diagnostic_support && incremental {
+            (diagnostics, Some(true))
         } else {
-            (self.accumulated_diags.clone(), None)
+            let mut full = self.sticky_diags.clone();
+            full.extend(self.accumulated_diags.iter().cloned());
+            (full, self.incremental_diagnostic_support.then_some(false))
         };
         let params = PublishDiagnosticsParams {
             uri: self.uri.clone(),
             version: Some(version),
             is_incremental: is_inc,
             diagnostics: payload,
+        };
+        self.write_msg(&Message::notification(
+            "textDocument/publishDiagnostics",
+            serde_json::to_value(params).expect("serialize PublishDiagnosticsParams"),
+        ))
+    }
+
+    fn append_sticky_diagnostic(&mut self, version: i64, diagnostic: LeanDiagnostic) -> io::Result<()> {
+        self.sticky_diags.retain(|d| d.message != diagnostic.message);
+        self.sticky_diags.push(diagnostic);
+        let mut full = self.sticky_diags.clone();
+        full.extend(self.accumulated_diags.iter().cloned());
+        let params = PublishDiagnosticsParams {
+            uri: self.uri.clone(),
+            version: Some(version),
+            is_incremental: self.incremental_diagnostic_support.then_some(false),
+            diagnostics: full,
         };
         self.write_msg(&Message::notification(
             "textDocument/publishDiagnostics",
@@ -215,6 +237,9 @@ pub fn run(_args: &[String]) -> i32 {
                             let _ = tx.send(WorkerEvent::Cancel(cancel.id));
                         }
                     }
+                    "$/lean/staleDependency" => {
+                        let _ = tx.send(WorkerEvent::StaleDependency);
+                    }
                     "$/lean/rpc/keepAlive" => {
                         let _ = tx.send(WorkerEvent::RpcKeepAlive(params.to_string()));
                     }
@@ -283,6 +308,7 @@ pub fn run(_args: &[String]) -> i32 {
         out: protocol_out,
         uri: init.uri.clone(),
         incremental_diagnostic_support: init.incremental_diagnostic_support,
+        sticky_diags: Vec::new(),
         accumulated_diags: Vec::new(),
     };
     let mut file_map = FileMap::new(&init.text);
@@ -463,6 +489,7 @@ pub fn run(_args: &[String]) -> i32 {
                             out: out_for_coop.clone(),
                             uri: String::new(),
                             incremental_diagnostic_support: false,
+                            sticky_diags: Vec::new(),
                             accumulated_diags: Vec::new(),
                         };
                         let _ = send_server_envelope(&tmp, id, raw);
@@ -577,6 +604,31 @@ pub fn run(_args: &[String]) -> i32 {
                         }
                     } else {
                         waiters.push((id, target));
+                    }
+                }
+                WorkerEvent::StaleDependency => {
+                    let diag = LeanDiagnostic {
+                        range: Range {
+                            start: Position { line: 0, character: 0 },
+                            end: Position { line: 1, character: 0 },
+                        },
+                        full_range: Some(Range {
+                            start: Position { line: 0, character: 0 },
+                            end: file_map.end_position(),
+                        }),
+                        severity: Some(DiagnosticSeverity::Information as u8),
+                        is_silent: None,
+                        code: None,
+                        source: Some("Lean 4".into()),
+                        message: STALE_DEPENDENCY_MESSAGE.to_owned(),
+                        tags: None,
+                        lean_tags: None,
+                    };
+                    if let Some(sess) = session.as_mut() {
+                        sess.add_sticky_diagnostic(STALE_DEPENDENCY_MESSAGE.to_owned());
+                    }
+                    if io_out.append_sticky_diagnostic(version, diag).is_err() {
+                        return 1;
                     }
                 }
                 WorkerEvent::RpcKeepAlive(params_json) => {

@@ -143,6 +143,7 @@ pub(crate) struct LspSession {
     has_widgets: bool,
     init_params_obj: Option<lean_rt::obj::Obj>,
     lean_file_map: Option<lean_rt::obj::Obj>,
+    sticky_messages: Vec<String>,
     cached_doc: Option<lean_rt::obj::Obj>,
     /// Temporary working directory (persisted terms backing file + snap link), cleaned up on drop.
     work_dir: PathBuf,
@@ -859,6 +860,7 @@ impl LspSession {
             has_widgets: config.has_widgets,
             init_params_obj,
             lean_file_map,
+            sticky_messages: Vec::new(),
             cached_doc: None,
             work_dir,
             _deps_lease: deps_lease,
@@ -954,7 +956,7 @@ impl LspSession {
             0
         } else {
             let diff_pos = first_diff_pos(&self.last_text, new_text).unwrap_or(new_text.len());
-            if diff_pos < self.header_end {
+            if diff_pos <= self.header_end {
                 // Whitespace/comment change inside header (same imports): re-parse header cleanly
                 // to update `header_end` and roll back to post-header snapshot 0.
                 match self.rollback_to(0, new_text, false) {
@@ -979,12 +981,13 @@ impl LspSession {
                 self.snapshots[0].file_mark = self.fe.file.mark();
                 0
             } else {
-                // Keep all commands whose trailing whitespace ended at or before `diff_pos` AND
-                // whose last token ended strictly before `diff_pos`.
+                // Keep all commands whose trailing whitespace ended strictly before `diff_pos`
+                // (so appending comments/whitespace right at `raw_end` reparses that command's
+                // trailing trivia cleanly instead of seeing raw comment text at `has_leading`).
                 let mut keep = 0usize;
                 for i in 1..self.snapshots.len() {
                     let s = &self.snapshots[i];
-                    if s.raw_end <= diff_pos && s.token_end < diff_pos {
+                    if s.raw_end < diff_pos && s.token_end < diff_pos {
                         keep = i;
                     } else {
                         break;
@@ -1312,6 +1315,12 @@ impl LspSession {
         }
     }
 
+    pub(crate) fn add_sticky_diagnostic(&mut self, msg: String) {
+        self.sticky_messages.retain(|m| m != &msg);
+        self.sticky_messages.push(msg);
+        self.cached_doc = None;
+    }
+
     fn ensure_document(&mut self) -> Result<(lean_rt::obj::O, lean_rt::obj::O), String> {
         let init_raw = self
             .init_params_obj
@@ -1346,6 +1355,13 @@ impl LspSession {
             .iter()
             .flat_map(|s| s.interactive_diags.iter().map(|o| o.borrow().raw()))
             .collect();
+        let sticky_objs: Vec<lean_rt::obj::Obj> = self
+            .sticky_messages
+            .iter()
+            .filter_map(|m| self.cx.e.lean_meta_lsp_mk_sticky_diag(fm_raw, m).ok())
+            .collect();
+        let sticky_raws: Vec<lean_rt::obj::O> =
+            sticky_objs.iter().map(|o| o.borrow().raw()).collect();
         let doc = self.cx.e.lean_meta_lsp_build_document(
             &self.uri,
             &self.module_name,
@@ -1354,6 +1370,7 @@ impl LspSession {
             header_raw,
             &snaps,
             &diags,
+            &sticky_raws,
         )?;
         let doc_raw = doc.borrow().raw();
         self.cached_doc = Some(doc);
