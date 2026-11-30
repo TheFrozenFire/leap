@@ -64,16 +64,26 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
         ctors,
         params: 2,
         indices: 1,
+        all,
+        nested,
         ..
     } = &eq_info.kind
     else {
         return Err("quotient package requires the primitive Eq inductive".into());
     };
+    // `Eq` alone in its block, not nested, as the reserved `Eq` of a file is: the calculus's quotient rule rests on an
+    // inductive entry whose block is exactly `Eq`'s. Stock does not look at the block.
+    if all.as_slice() != [eq] || *nested != 0 {
+        return Err("quotient package requires Eq to be an inductive of its own block".into());
+    }
     if eq_info.params.len() != 1 || ctors.len() != 1 {
         return Err("quotient package requires the primitive Eq signature".into());
     }
     input.check_dependency_visibility(ctors[0])?;
     let eq_ctor = input.env.get(ctors[0])?;
+    if !matches!(eq_ctor.kind, Kind::Constructor { induct, params: 2, fields: 0, .. } if induct == eq) {
+        return Err("quotient package requires Eq's constructor of no fields".into());
+    }
     if eq_info.unsafe_ || eq_info.partial || eq_ctor.unsafe_ || eq_ctor.partial {
         return Err("quotient package requires a safe Eq".into());
     }
@@ -106,6 +116,11 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
 fn prerequisite(input: &mut Input, text: &str) -> Name {
     let n = input.env.name(text);
     if input.is_root() { input.visible_constant(n) } else { n }
+}
+/// [`prerequisite`] of a name already interned: none when no name is spelled `text`.
+pub(crate) fn prerequisite_of(input: &Input, text: &str) -> Option<Name> {
+    let &n = input.env.name_map().get(text)?;
+    Some(if input.is_root() { input.visible_constant(n) } else { n })
 }
 /// Check that `Eq`, at universe `eu`, and its constructor have their
 /// primitive types.

@@ -973,6 +973,28 @@ impl<'v, 'a> View<'v, 'a> {
         Ok(self.env.get(n)?)
     }
 
+    /// The quotient type former quotient primitive `n`'s signature is over: the head constant of its type under
+    /// `binders` binders (`Quot.mk`'s result, under three), or, with `domain`, of the next binder's domain (an
+    /// eliminator's major premise).
+    fn quot_family(self, n: Name, binders: usize, domain: bool) -> Option<Name> {
+        let mut e = self.decl(n).ok()?.ty;
+        for _ in 0..binders {
+            let Node::Pi(_, body) = self.node(e) else { return None };
+            e = *body;
+        }
+        if domain {
+            let Node::Pi(dom, _) = self.node(e) else { return None };
+            e = *dom;
+        }
+        while let Node::App(f, _) = self.node(e) {
+            e = *f;
+        }
+        match self.node(e) {
+            Node::Const(c, _) => Some(*c),
+            _ => None,
+        }
+    }
+
     fn name(self, n: Name) -> &'a str {
         &self.env.names()[n as usize]
     }
@@ -3851,6 +3873,9 @@ impl<'a> Engine<'a> {
         Ok(true)
     }
 
+    /// `Quot.lift` or `Quot.ind` `n` applied to spine `sp`, reduced when its major premise is a `Quot.mk` application of
+    /// the eliminator's own package. An input can hold several quotient packages (an import root's copies beside a
+    /// hidden original), and a `Quot.mk` of another is not the eliminator's major premise.
     fn quot(&mut self, n: Name, levels: List, sp: u32) -> Result<Option<V>> {
         let major_index = match self.view().class(n) {
             Class::QuotLift => 5,
@@ -3862,7 +3887,7 @@ impl<'a> Engine<'a> {
         }
         let major = self.view().args(sp)[major_index];
         let m = self.whnf(major)?;
-        let Val::Neutral(Head::Const(_, mlevels, Class::QuotMk), msp) = self.view().val(m) else {
+        let Val::Neutral(Head::Const(mk, mlevels, Class::QuotMk), msp) = self.view().val(m) else {
             return Ok(None);
         };
         if self.view().spine_len(msp) != 3 {
@@ -3871,8 +3896,10 @@ impl<'a> Engine<'a> {
         let level = self.view().levels(levels).first().copied();
         let inhabits = match level {
             Some(level) if self.s.u.positive(level) => {
-                // Outside propositions it suffices that `Quot.mk`'s universe
+                // Outside propositions it suffices that `Quot.mk` is of the eliminator's package and its universe
                 // level, type and relation are the eliminator's.
+                let family = self.view().quot_family(mk, 3, false);
+                let same_package = family.is_some() && family == self.view().quot_family(n, major_index, true);
                 let mk_level = self.view().levels(mlevels).first().copied();
                 let (mtype, mrel) = {
                     let margs = self.view().args(msp);
@@ -3886,7 +3913,7 @@ impl<'a> Engine<'a> {
                     Some(u) => self.level_eq(u, level),
                     None => false,
                 };
-                level_agrees && self.conv_types(mtype, arg0)? && self.conv_types(mrel, arg1)?
+                same_package && level_agrees && self.conv_types(mtype, arg0)? && self.conv_types(mrel, arg1)?
             }
             _ => {
                 let prefix: SmallVec<[V; 8]> =
