@@ -1035,7 +1035,7 @@ private theorem level_zero_imax {ℓ : Nat} (u : Level ℓ) : Level.imax .zero u
 theorem verified_level_store_make_max_spec
     {a a' : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
     {hints hints' : Kernel.verified_interner.Interner Kernel.level_ast.Univ U32}
-    {x y idx : U32} {ps : List U32} {hnodup : ps.Nodup} {ux uy : Level ps.length}
+    {x y idx : U32} {ps : List U32} {hnodup : ps.Nodup}
     (hmem : a.base.len = 0#usize ∧ a.base.values.val = [] ∧ a.base.flat = none)
     (hacyc : ∀ (i : Nat) (hi : i < a.tail.val.length),
       match a.tail.val[i]'hi with
@@ -1043,8 +1043,7 @@ theorem verified_level_store_make_max_spec
       | .Max x y | .IMax x y => x.val < i ∧ y.val < i
       | _ => True)
     (hzero : arenaCell a 0 = some .Zero)
-    (hx : UnivDenotes (arenaCell a) ps hnodup x ux)
-    (hy : UnivDenotes (arenaCell a) ps hnodup y uy)
+    (hx_lt : x.val < a.tail.val.length) (hy_lt : y.val < a.tail.val.length)
     (h : Kernel.verified_level_store.make_max a hints x y = Result.ok (some idx, a', hints')) :
     (a'.base.len = 0#usize ∧ a'.base.values.val = [] ∧ a'.base.flat = none) ∧
     (∀ (i : Nat) (hi : i < a'.tail.val.length),
@@ -1053,59 +1052,39 @@ theorem verified_level_store_make_max_spec
       | .Max x y | .IMax x y => x.val < i ∧ y.val < i
       | _ => True) ∧
     ArenaExt a a' ∧ idx.val < a'.tail.val.length ∧
-    UnivDenotes (arenaCell a') ps hnodup idx (Level.max ux uy) := by
+    (∀ ux uy, UnivDenotes (arenaCell a) ps hnodup x ux →
+      UnivDenotes (arenaCell a) ps hnodup y uy →
+      UnivDenotes (arenaCell a') ps hnodup idx (Level.max ux uy)) := by
   unfold Kernel.verified_level_store.make_max at h
   split at h
   · rename_i hx0; subst hx0
-    have heq := Result.ok_injective h
-    obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
+    have heq := Result.ok_injective h; obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
     have hidx_eq : y = idx := Option.some.inj hidx; subst hidx_eq
+    refine ⟨hmem, hacyc, fun _ _ h => h, hy_lt, fun ux uy hx hy => ?_⟩
     have hux : ux = .zero := UnivDenotes.functional hx ⟨.zero, .zero hzero, rfl⟩
-    subst hux
-    have hlt : y.val < a.tail.val.length := by
-      obtain ⟨_, hr, _⟩ := hy
-      cases hr with
-      | zero hl | param hl _ | succ hl _ | max hl _ _ | imax hl _ _ =>
-        rw [uLevels_inMem_arenaCell hmem] at hl
-        by_contra hge; rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hl; cases hl
-    exact ⟨hmem, hacyc, fun _ _ h => h, hlt, by simpa [level_zero_max] using hy⟩
+    subst hux; simpa [level_zero_max] using hy
   · split at h
     · rename_i hxy; subst hxy
-      have heq := Result.ok_injective h
-      obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
+      have heq := Result.ok_injective h; obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
       have hidx_eq : x = idx := Option.some.inj hidx; subst hidx_eq
-      have hux := UnivDenotes.functional hx hy; subst hux
-      have hlt : x.val < a.tail.val.length := by
-        obtain ⟨_, hr, _⟩ := hx
-        cases hr with
-        | zero hl | param hl _ | succ hl _ | max hl _ _ | imax hl _ _ =>
-          rw [uLevels_inMem_arenaCell hmem] at hl
-          by_contra hge; rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hl; cases hl
-      exact ⟨hmem, hacyc, fun _ _ h => h, hlt, by simpa [level_max_self] using hx⟩
+      refine ⟨hmem, hacyc, fun _ _ h => h, hx_lt, fun ux uy hx hy => ?_⟩
+      have hux := UnivDenotes.functional hx hy; subst hux; simpa [level_max_self] using hx
     · split at h
       · rename_i hy0; subst hy0
-        have heq := Result.ok_injective h
-        obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
+        have heq := Result.ok_injective h; obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
         have hidx_eq : x = idx := Option.some.inj hidx; subst hidx_eq
+        refine ⟨hmem, hacyc, fun _ _ h => h, hx_lt, fun ux uy hx hy => ?_⟩
         have huy : uy = .zero := UnivDenotes.functional hy ⟨.zero, .zero hzero, rfl⟩
-        subst huy
-        have hlt : x.val < a.tail.val.length := by
-          obtain ⟨_, hr, _⟩ := hx
-          cases hr with
-          | zero hl | param hl _ | succ hl _ | max hl _ _ | imax hl _ _ =>
-            rw [uLevels_inMem_arenaCell hmem] at hl
-            by_contra hge; rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hl; cases hl
-        exact ⟨hmem, hacyc, fun _ _ h => h, hlt, by simpa [level_max_zero] using hx⟩
+        subst huy; simpa [level_max_zero] using hx
       · obtain ⟨hmem', hacyc', hext, hlt, hcell⟩ := verified_level_store_intern_spec hmem hacyc h
-        obtain ⟨rx, hrx, rfl⟩ := hx
-        obtain ⟨ry, hry, rfl⟩ := hy
-        exact ⟨hmem', hacyc', hext, hlt,
-          ⟨.max rx ry, .max hcell (hrx.mono_ext hext) (hry.mono_ext hext), rfl⟩⟩
+        refine ⟨hmem', hacyc', hext, hlt, fun ux uy hx hy => ?_⟩
+        obtain ⟨rx, hrx, rfl⟩ := hx; obtain ⟨ry, hry, rfl⟩ := hy
+        exact ⟨.max rx ry, .max hcell (hrx.mono_ext hext) (hry.mono_ext hext), rfl⟩
 
 theorem verified_level_store_make_imax_spec
     {a a' : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
     {hints hints' : Kernel.verified_interner.Interner Kernel.level_ast.Univ U32}
-    {x y idx : U32} {ps : List U32} {hnodup : ps.Nodup} {ux uy : Level ps.length}
+    {x y idx : U32} {ps : List U32} {hnodup : ps.Nodup}
     (hmem : a.base.len = 0#usize ∧ a.base.values.val = [] ∧ a.base.flat = none)
     (hacyc : ∀ (i : Nat) (hi : i < a.tail.val.length),
       match a.tail.val[i]'hi with
@@ -1113,8 +1092,7 @@ theorem verified_level_store_make_imax_spec
       | .Max x y | .IMax x y => x.val < i ∧ y.val < i
       | _ => True)
     (hzero : arenaCell a 0 = some .Zero)
-    (hx : UnivDenotes (arenaCell a) ps hnodup x ux)
-    (hy : UnivDenotes (arenaCell a) ps hnodup y uy)
+    (hx_lt : x.val < a.tail.val.length) (hy_lt : y.val < a.tail.val.length)
     (h : Kernel.verified_level_store.make_imax a hints x y = Result.ok (some idx, a', hints')) :
     (a'.base.len = 0#usize ∧ a'.base.values.val = [] ∧ a'.base.flat = none) ∧
     (∀ (i : Nat) (hi : i < a'.tail.val.length),
@@ -1123,69 +1101,54 @@ theorem verified_level_store_make_imax_spec
       | .Max x y | .IMax x y => x.val < i ∧ y.val < i
       | _ => True) ∧
     ArenaExt a a' ∧ idx.val < a'.tail.val.length ∧
-    UnivDenotes (arenaCell a') ps hnodup idx (Level.imax ux uy) := by
+    (∀ ux uy, UnivDenotes (arenaCell a) ps hnodup x ux →
+      UnivDenotes (arenaCell a) ps hnodup y uy →
+      UnivDenotes (arenaCell a') ps hnodup idx (Level.imax ux uy)) := by
   unfold Kernel.verified_level_store.make_imax at h
   split at h
   · rename_i hy0; subst hy0
-    have heq := Result.ok_injective h
-    obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
+    have heq := Result.ok_injective h; obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
     have hidx_eq : 0#u32 = idx := Option.some.inj hidx; subst hidx_eq
-    have huy : uy = .zero := UnivDenotes.functional hy ⟨.zero, .zero hzero, rfl⟩
-    subst huy
     have hlt0 : (0#u32).val < a.tail.val.length := by
-      have hz := hzero
-      rw [uLevels_inMem_arenaCell hmem] at hz
+      have hz := hzero; rw [uLevels_inMem_arenaCell hmem] at hz
       by_contra hge
       have hge0 : ¬ 0 < a.tail.val.length := by simpa using hge
       rw [List.getElem?_eq_none (Nat.le_of_not_lt hge0)] at hz; cases hz
-    exact ⟨hmem, hacyc, fun _ _ h => h, hlt0, by
-      rw [level_imax_zero]; exact ⟨.zero, .zero hzero, rfl⟩⟩
+    refine ⟨hmem, hacyc, fun _ _ h => h, hlt0, fun ux uy hx hy => ?_⟩
+    have huy : uy = .zero := UnivDenotes.functional hy ⟨.zero, .zero hzero, rfl⟩
+    subst huy; rw [level_imax_zero]; exact ⟨.zero, .zero hzero, rfl⟩
   · split at h
     · rename_i hx0; subst hx0
-      have heq := Result.ok_injective h
-      obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
+      have heq := Result.ok_injective h; obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
       have hidx_eq : y = idx := Option.some.inj hidx; subst hidx_eq
+      refine ⟨hmem, hacyc, fun _ _ h => h, hy_lt, fun ux uy hx hy => ?_⟩
       have hux : ux = .zero := UnivDenotes.functional hx ⟨.zero, .zero hzero, rfl⟩
-      subst hux
-      have hlt : y.val < a.tail.val.length := by
-        obtain ⟨_, hr, _⟩ := hy
-        cases hr with
-        | zero hl | param hl _ | succ hl _ | max hl _ _ | imax hl _ _ =>
-          rw [uLevels_inMem_arenaCell hmem] at hl
-          by_contra hge; rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hl; cases hl
-      exact ⟨hmem, hacyc, fun _ _ h => h, hlt, by simpa [level_zero_imax] using hy⟩
+      subst hux; simpa [level_zero_imax] using hy
     · split at h
       · rename_i hxy; subst hxy
-        have heq := Result.ok_injective h
-        obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
+        have heq := Result.ok_injective h; obtain ⟨hidx, rfl, rfl⟩ := Prod.mk.inj heq
         have hidx_eq : x = idx := Option.some.inj hidx; subst hidx_eq
+        refine ⟨hmem, hacyc, fun _ _ h => h, hx_lt, fun ux uy hx hy => ?_⟩
         have hux := UnivDenotes.functional hx hy; subst hux
-        have hlt : x.val < a.tail.val.length := by
-          obtain ⟨_, hr, _⟩ := hx
-          cases hr with
-          | zero hl | param hl _ | succ hl _ | max hl _ _ | imax hl _ _ =>
-            rw [uLevels_inMem_arenaCell hmem] at hl
-            by_contra hge; rw [List.getElem?_eq_none (Nat.le_of_not_lt hge)] at hl; cases hl
         have himax_self : Level.imax ux ux = ux := by
           obtain ⟨rx, _, rfl⟩ := hx
           exact Quotient.sound (RawLevel.Equiv.of_eval fun env => by simp only [RawLevel.eval, Nat.imax, Nat.max_self]; split <;> omega)
-        exact ⟨hmem, hacyc, fun _ _ h => h, hlt, by rw [himax_self]; exact hx⟩
+        rw [himax_self]; exact hx
       · obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
         split at h
         · rename_i hb1t; subst hb1t
-          obtain ⟨hmem', hacyc', hext, hlt, hmax⟩ := verified_level_store_make_max_spec hmem hacyc hzero hx hy h
-          obtain ⟨rx, _, rfl⟩ := hx
-          obtain ⟨ry, hry, rfl⟩ := hy
+          obtain ⟨hmem', hacyc', hext, hlt, hmax⟩ := verified_level_store_make_max_spec hmem hacyc hzero hx_lt hy_lt h
+          refine ⟨hmem', hacyc', hext, hlt, fun ux uy hux huy => ?_⟩
+          obtain ⟨rx, hrx, rfl⟩ := hux; obtain ⟨ry, hry, rfl⟩ := huy
           have hpos := definitely_positive_sound hb1 hry
           have heq_im : Level.imax ⟦rx⟧ ⟦ry⟧ = Level.max ⟦rx⟧ ⟦ry⟧ :=
             Quotient.sound (RawLevel.Equiv.of_eval fun env => by
               rw [RawLevel.eval_imax, RawLevel.eval_max, Nat.imax_eq_max (Nat.pos_iff_ne_zero.mp (hpos env))])
-          rw [heq_im]; exact ⟨hmem', hacyc', hext, hlt, hmax⟩
+          rw [heq_im]; exact hmax ⟦rx⟧ ⟦ry⟧ ⟨rx, hrx, rfl⟩ ⟨ry, hry, rfl⟩
         · obtain ⟨hmem', hacyc', hext, hlt, hcell⟩ := verified_level_store_intern_spec hmem hacyc h
-          obtain ⟨rx, hrx, rfl⟩ := hx
-          obtain ⟨ry, hry, rfl⟩ := hy
-          exact ⟨hmem', hacyc', hext, hlt,
-            ⟨.imax rx ry, .imax hcell (hrx.mono_ext hext) (hry.mono_ext hext), rfl⟩⟩
+          refine ⟨hmem', hacyc', hext, hlt, fun ux uy hx hy => ?_⟩
+          obtain ⟨rx, hrx, rfl⟩ := hx; obtain ⟨ry, hry, rfl⟩ := hy
+          exact ⟨.imax rx ry, .imax hcell (hrx.mono_ext hext) (hry.mono_ext hext), rfl⟩
 
 /-! ### Backward `RepR.restrict` for existing store handles -/
 
@@ -1257,4 +1220,375 @@ theorem univDenotes_restrict {a b : Kernel.verified_arena.Arena Kernel.level_ast
   obtain ⟨r, hr, rfl⟩ := h
   exact ⟨r, rawUnivDenotes_restrict hext hmem hacyc hl hr, rfl⟩
 
+
+private theorem bv_grow_mask (m : BitVec 32) (hm : m &&& (m + 1#32) = 0#32) :
+    (m ||| 16777215#32) &&& ((m ||| 16777215#32) + 1#32) = 0#32 := by bv_decide
+
+private theorem bv_grow_nz (w m : BitVec 32) (hne : w &&& m ≠ 0#32) :
+    w &&& (m ||| 16777215#32) ≠ 0#32 := by bv_decide
+
+private theorem bv_insert_id (id h m : BitVec 32)
+    (hm : m &&& (m + 1#32) = 0#32) (hle : id.toNat ≤ m.toNat) :
+    (id ||| (h &&& ~~~m)) &&& m = id := by
+  have hle' : id ≤ m := BitVec.le_def.mpr hle
+  bv_decide
+
+private theorem bv_widen_mask (id m kb : BitVec 32)
+    (hm : m &&& (m + 1#32) = 0#32)
+    (hmask : id.toNat ≤ (4294967295#32 >>> kb).toNat) (hgt : m.toNat < id.toNat) :
+    let nm := 4294967295#32 >>> kb
+    nm &&& (nm + 1#32) = 0#32 ∧ ∀ w : BitVec 32, (w &&& ~~~(nm ^^^ m)) &&& nm = w &&& m := by
+  intro nm
+  have hsub : m ≤ nm := BitVec.le_def.mpr (Nat.le_trans (Nat.le_of_lt hgt) hmask)
+  exact ⟨by bv_decide, fun w => by bv_decide⟩
+
+private theorem bv_leading_zeros_mask (id : BitVec 32) (hne : id ≠ 0#32) :
+    let k := BitVec.leadingZeros id
+    k < 32 ∧ id.toNat ≤ (4294967295#32 >>> (BitVec.ofNat 32 k)).toNat := by
+  intro k
+  have hpos : 0 < id.toNat := by
+    by_contra h0; exact hne (BitVec.eq_of_toNat_eq (by simp; omega))
+  have hlog_lt : Nat.log 2 id.toNat < 32 :=
+    (Nat.log_lt_iff_lt_pow (by omega : 1 < 2) (by omega)).mpr id.isLt
+  have hk_eq : k = 32 - Nat.log 2 id.toNat - 1 := by simp [k, BitVec.leadingZeros, hne]
+  have hk : k < 32 := by omega
+  refine ⟨hk, ?_⟩
+  have hlt : id.toNat < 2 ^ (32 - k) := by
+    have h1 : 32 - k = Nat.log 2 id.toNat + 1 := by omega
+    rw [h1]; exact Nat.lt_pow_succ_log_self (by omega : 1 < 2) id.toNat
+  have hrhs : (4294967295#32 >>> (BitVec.ofNat 32 k)).toNat = 2 ^ (32 - k) - 1 := by
+    change (4294967295#32 >>> (BitVec.ofNat 32 k).toNat).toNat = 2 ^ (32 - k) - 1
+    rw [BitVec.toNat_ushiftRight]
+    have hmod : (BitVec.ofNat 32 k).toNat = k := by rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega : k < 2 ^ 32)]
+    rw [hmod]
+    have h42 : (4294967295#32 : BitVec 32).toNat = 2 ^ 32 - 1 := rfl
+    rw [h42]
+    have h32 : 2 ^ 32 = 2 ^ (32 - k) * 2 ^ k := by
+      rw [← Nat.pow_add, Nat.sub_add_cancel (Nat.le_of_lt hk)]
+    have hp1 : 0 < 2 ^ k := Nat.two_pow_pos _
+    have hp2 : 0 < 2 ^ (32 - k) := Nat.two_pow_pos _
+    have hle_mul : 2 ^ k ≤ 2 ^ (32 - k) * 2 ^ k := Nat.le_mul_of_pos_left _ hp2
+    rw [h32]
+    have hsplit : 2 ^ (32 - k) * 2 ^ k - 1 = (2 ^ (32 - k) - 1) * 2 ^ k + (2 ^ k - 1) := by
+      rw [Nat.sub_mul, Nat.one_mul]; omega
+    rw [hsplit, Nat.shiftRight_eq_div_pow, Nat.mul_comm (2 ^ (32 - k) - 1),
+      Nat.mul_add_div hp1, Nat.div_eq_of_lt (by omega), Nat.add_zero]
+  omega
+
+theorem envIndex_probe_loop_inv {T0 : Type}
+    {fn0 : core.ops.function.Fn T0 Kernel.nbe.EnvId Bool}
+    {ei ei' : Kernel.nbe.env_index.EnvIndex} {hash tag : U32}
+    {matches_ : T0} {mask i : Usize} {res : Kernel.table.Probe Kernel.nbe.EnvId}
+    (hinv : EnvIndexInv ei)
+    (h : Kernel.nbe.env_index.EnvIndex.probe_loop fn0 ei hash matches_ mask tag i =
+      Result.ok (res, ei')) :
+    ei' = ei ∧ (∀ e, res = .Found e → e.val ≠ 0) := by
+  have hmain : ∀ ei hash matches_ mask tag i res ei',
+      EnvIndexInv ei →
+      Kernel.nbe.env_index.EnvIndex.probe_loop fn0 ei hash matches_ mask tag i = Result.ok (res, ei') →
+      ei' = ei ∧ (∀ e, res = .Found e → e.val ≠ 0) := by
+    refine @Kernel.nbe.env_index.EnvIndex.probe_loop.fixpoint_induct T0 fn0
+      (fun fn => ∀ ei hash matches_ mask tag i res ei', EnvIndexInv ei →
+        fn ei hash matches_ mask tag i = Result.ok (res, ei') → ei' = ei ∧ (∀ e, res = .Found e → e.val ≠ 0)) ?_ ?_
+    · exact admissible_pi_prop fun ei => admissible_pi_prop fun hash => admissible_pi_prop fun matches_ =>
+        admissible_pi_prop fun mask => admissible_pi_prop fun tag => admissible_pi_prop fun i =>
+        admissible_pi_prop fun res => admissible_pi_prop fun ei' => admissible_imp_const fun _ =>
+        admissible_apply_arg ei (admissible_apply_arg hash (admissible_apply_arg matches_
+          (admissible_apply_arg mask (admissible_apply_arg tag (admissible_apply_arg i
+            (admissible_eq_ok (res, ei') _))))))
+    · intro fn ih ei hash matches_ mask tag i res ei' hinv h
+      obtain ⟨word, hword, h⟩ := bind_eq_ok h
+      obtain ⟨hi_lt, hword_eq⟩ := vec_index_eq_ok hword
+      obtain ⟨s, hs, h⟩ := bind_eq_ok h
+      split at hs
+      · have heq := Result.ok_injective hs; subst heq
+        have heq2 := Result.ok_injective h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq2
+        exact ⟨rfl, fun _ hc => by cases hc⟩
+      · rename_i hne
+        simp only [lift, bind_ok] at hs
+        obtain ⟨s1, hs1, hs⟩ := bind_eq_ok hs
+        cases s1 with
+        | inr pr =>
+          have hseq := Result.ok_injective hs; subst hseq
+          have heq := Result.ok_injective h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+          split at hs1
+          · obtain ⟨b, _, hs1⟩ := bind_eq_ok hs1
+            split at hs1
+            · have hp := Sum.inr.inj (Result.ok_injective hs1); subst hp
+              refine ⟨rfl, fun e he => ?_⟩
+              cases he
+              have hmem : word ∈ ei.slots.val := hword_eq ▸ List.getElem_mem hi_lt
+              have hnz := hinv.2 word hmem hne
+              intro h0; exact hnz (UScalar.eq_of_val_eq h0)
+            · have hbad := Result.ok_injective hs1; cases hbad
+          · have hbad := Result.ok_injective hs1; cases hbad
+        | inl _ =>
+          dsimp only at hs
+          obtain ⟨i4, _, hs⟩ := bind_eq_ok hs
+          have hseq := Result.ok_injective hs; subst hseq
+          dsimp only at h
+          exact ih ei hash matches_ mask tag (i4 &&& mask) res ei' hinv h
+  exact hmain ei hash matches_ mask tag i res ei' hinv h
+
+theorem envIndex_grow_loop0_inv {T0 : Type}
+    {fn0 : core.ops.function.Fn T0 Kernel.nbe.EnvId U32}
+    {iter : alloc.vec.into_iter.IntoIter U32}
+    {ei ei' : Kernel.nbe.env_index.EnvIndex} {hash_of : T0} {mask : Usize}
+    (hinv : EnvIndexInv ei)
+    (hiter : ∀ w ∈ iter.val, w ≠ 0#u32 → (w &&& ei.id_mask) ≠ 0#u32)
+    (h : Kernel.nbe.env_index.EnvIndex.grow_loop0 fn0 iter ei hash_of mask = Result.ok ei') :
+    EnvIndexInv ei' := by
+  have hmain : ∀ iter ei ei',
+      EnvIndexInv ei →
+      (∀ w ∈ iter.val, w ≠ 0#u32 → (w &&& ei.id_mask) ≠ 0#u32) →
+      Kernel.nbe.env_index.EnvIndex.grow_loop0 fn0 iter ei hash_of mask = Result.ok ei' →
+      EnvIndexInv ei' := by
+    refine @Kernel.nbe.env_index.EnvIndex.grow_loop0.fixpoint_induct T0 fn0 hash_of mask
+      (fun fn => ∀ iter ei ei', EnvIndexInv ei →
+        (∀ w ∈ iter.val, w ≠ 0#u32 → (w &&& ei.id_mask) ≠ 0#u32) →
+        fn iter ei = Result.ok ei' → EnvIndexInv ei') ?_ ?_
+    · exact admissible_pi_prop fun iter => admissible_pi_prop fun ei => admissible_pi_prop fun ei' =>
+        admissible_imp_const fun _ => admissible_imp_const fun _ =>
+        admissible_apply_arg iter (admissible_apply_arg ei (admissible_eq_ok ei' _))
+    · intro fn ih iter ei ei' hinv hiter h
+      obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+      unfold alloc.vec.into_iter.IteratorIntoIter.next at hnext
+      split at hnext
+      · have heq := Result.ok_injective hnext; obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+        dsimp only at h
+        have heq2 := Result.ok_injective h; subst heq2; exact hinv
+      · rename_i hd tl heq_it
+        have heq := Result.ok_injective hnext; obtain ⟨rfl, hiter1⟩ := Prod.mk.inj heq
+        have hval_it : iter1.val = tl := by rw [← hiter1]; simp
+        have htl : ∀ w ∈ iter1.val, w ≠ 0#u32 → (w &&& ei.id_mask) ≠ 0#u32 := by
+          rw [hval_it]; exact fun w hw => hiter w (by rw [heq_it]; exact List.mem_cons_of_mem _ hw)
+        have h' : (if (hd != 0#u32) = true then do
+            let i ← lift (hd &&& ei.id_mask)
+            let i1 ← fn0.call hash_of i
+            let i2 ← lift (UScalar.cast .Usize i1)
+            let i3 ← lift (i2 &&& mask)
+            let i4 ← Kernel.nbe.env_index.EnvIndex.grow_loop0_loop0 ei mask i3
+            let (_, index_mut_back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) ei.slots i4
+            let v := index_mut_back hd
+            fn iter1 { ei with slots := v }
+          else fn iter1 ei) = Result.ok ei' := h
+        clear h; revert h'; intro h
+        split at h
+        · simp only [lift, bind_ok] at h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨i4, _, h⟩ := bind_eq_ok h
+          obtain ⟨⟨_, back⟩, him, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, hback⟩ := vec_index_mut_eq_ok him
+          have hinv1 : EnvIndexInv { ei with slots := back hd } := ⟨hinv.1, fun w hw hw_ne => by
+            rw [hback hd] at hw
+            obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hw
+            by_cases hji : j = i4.val
+            · subst hji; rw [List.getElem_set_self] at hw_ne ⊢
+              exact hiter hd (by rw [heq_it]; exact List.mem_cons_self ..) hw_ne
+            · rw [List.getElem_set_ne (Ne.symm hji)] at hw_ne ⊢
+              exact hinv.2 _ (List.getElem_mem _) hw_ne⟩
+          exact ih iter1 _ ei' hinv1 htl h
+        · exact ih iter1 _ ei' hinv htl h
+  exact hmain iter ei ei' hinv hiter h
+
+theorem envIndex_probe_inv {T0 T1 : Type}
+    {fn0 : core.ops.function.Fn T0 Kernel.nbe.EnvId Bool}
+    {fn1 : core.ops.function.Fn T1 Kernel.nbe.EnvId U32}
+    {ei ei' : Kernel.nbe.env_index.EnvIndex} {hash : U32}
+    {matches_ : T0} {hash_of : T1} {res : Kernel.table.Probe Kernel.nbe.EnvId}
+    (hinv : EnvIndexInv ei)
+    (h : Kernel.nbe.env_index.EnvIndex.probe fn0 fn1 ei hash matches_ hash_of =
+      Result.ok (res, ei')) :
+    EnvIndexInv ei' ∧ (∀ e, res = .Found e → e.val ≠ 0) := by
+  unfold Kernel.nbe.env_index.EnvIndex.probe at h
+  obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
+  have hinv1 : EnvIndexInv ei1 := by
+    split at hei1
+    · unfold Kernel.nbe.env_index.EnvIndex.grow at hei1
+      obtain ⟨i1, _, hei1⟩ := bind_eq_ok hei1
+      simp only [lift, bind_ok] at hei1
+      obtain ⟨v, hv, hei1⟩ := bind_eq_ok hei1
+      obtain ⟨_, _, hei1⟩ := bind_eq_ok hei1
+      obtain ⟨_, _, hei1⟩ := bind_eq_ok hei1
+      obtain ⟨_, _, hei1⟩ := bind_eq_ok hei1
+      obtain ⟨iter, hiter, hei1⟩ := bind_eq_ok hei1
+      have hv_zero : ∀ w ∈ v.val, w = 0#u32 :=
+        vec_from_elem_eq_ok (fun y hy => (Result.ok_injective hy).symm) hv
+      have hiter_eq : iter.val = ei.slots.val := by
+        unfold alloc.vec.IntoIteratorVec.into_iter at hiter
+        have := Result.ok_injective hiter; rw [← this]
+      have hmask_new : (ei.id_mask ||| 16777215#u32).bv &&& ((ei.id_mask ||| 16777215#u32).bv + BitVec.ofNat _ 1) = 0#_ :=
+        bv_grow_mask ei.id_mask.bv hinv.1
+      refine envIndex_grow_loop0_inv ⟨hmask_new, fun w hw hne => (hne (hv_zero w hw)).elim⟩ ?_ hei1
+      intro w hw hne
+      have h1 := hinv.2 w (hiter_eq ▸ hw) hne
+      intro h0
+      have h1' : w.bv &&& ei.id_mask.bv ≠ 0#32 := fun hb => h1 (uscalar_eq_of_bv hb)
+      have h0' : w.bv &&& (ei.id_mask.bv ||| 16777215#32) = 0#32 := congrArg UScalar.bv h0
+      exact bv_grow_nz w.bv ei.id_mask.bv h1' h0'
+    · have := Result.ok_injective hei1; subst this; exact hinv
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  simp only [lift, bind_ok] at h
+  obtain ⟨rfl, hnz⟩ := envIndex_probe_loop_inv hinv1 h
+  exact ⟨hinv1, hnz⟩
+
+theorem envIndex_widen_loop_inv {P : U32 → Prop} {keep : U32}
+    {iter res : core.slice.iter.IterMut U32}
+    {back : core.slice.iter.IterMut U32 → core.slice.iter.IterMut U32}
+    (hback : ∀ it : core.slice.iter.IterMut U32,
+      (∀ j, j ≥ iter.i → ∀ w, it.slice.val[j]? = some w → P w) →
+      ∀ w ∈ (back it).slice.val, P w)
+    (hiter : ∀ j, j ≥ iter.i → ∀ w, iter.slice.val[j]? = some w → P (w &&& keep))
+    (h : Kernel.nbe.env_index.EnvIndex.widen_loop iter back keep = Result.ok res) :
+    ∀ w ∈ res.slice.val, P w := by
+  have hmain : ∀ iter back res,
+      (∀ it : core.slice.iter.IterMut U32,
+        (∀ j, j ≥ iter.i → ∀ w, it.slice.val[j]? = some w → P w) →
+        ∀ w ∈ (back it).slice.val, P w) →
+      (∀ j, j ≥ iter.i → ∀ w, iter.slice.val[j]? = some w → P (w &&& keep)) →
+      Kernel.nbe.env_index.EnvIndex.widen_loop iter back keep = Result.ok res →
+      ∀ w ∈ res.slice.val, P w := by
+    refine @Kernel.nbe.env_index.EnvIndex.widen_loop.fixpoint_induct keep
+      (fun fn => ∀ iter back res,
+        (∀ it : core.slice.iter.IterMut U32,
+          (∀ j, j ≥ iter.i → ∀ w, it.slice.val[j]? = some w → P w) →
+          ∀ w ∈ (back it).slice.val, P w) →
+        (∀ j, j ≥ iter.i → ∀ w, iter.slice.val[j]? = some w → P (w &&& keep)) →
+        fn iter back = Result.ok res → ∀ w ∈ res.slice.val, P w) ?_ ?_
+    · exact admissible_pi_prop fun iter => admissible_pi_prop fun back => admissible_pi_prop fun res =>
+        admissible_imp_const fun _ => admissible_imp_const fun _ =>
+        admissible_apply_arg iter (admissible_apply_arg back (admissible_eq_ok res _))
+    · intro fn ih iter back res hback hiter h
+      obtain ⟨⟨o, iter1, nback⟩, hnext, h⟩ := bind_eq_ok h
+      unfold core.slice.iter.IteratorIterMut.next at hnext
+      split at hnext
+      · rename_i hlt
+        have heq := Result.ok_injective hnext
+        obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj heq
+        simp only [lift, bind_ok] at h
+        have hw0 : iter.slice.val[iter.i]? = some iter.slice[iter.i] := by
+          have hlt' : iter.i < iter.slice.val.length := hlt
+          rw [List.getElem?_eq_getElem hlt']; rfl
+        have hp_w1 : P (iter.slice[iter.i] &&& keep) := hiter iter.i (Nat.le_refl _) _ hw0
+        refine ih { iter with i := iter.i + 1 } _ res (fun it hit => hback _ (fun j hj w hw => ?_))
+          (fun j hj w hw => hiter j (by dsimp only at hj; omega) w hw) h
+        dsimp only [Slice.setAtNat] at hw
+        simp only [Slice.from_val] at hw
+        by_cases hji : j = iter.i
+        · subst hji
+          by_cases hlt_it : iter.i < it.slice.val.length
+          · rw [List.getElem?_set_self hlt_it] at hw; cases hw; exact hp_w1
+          · rw [List.getElem?_eq_none (by simp [Nat.le_of_not_lt hlt_it])] at hw; cases hw
+        · rw [List.getElem?_set_ne (Ne.symm hji)] at hw
+          exact hit j (by dsimp only; omega) w hw
+      · rename_i hge
+        have heq := Result.ok_injective hnext
+        obtain ⟨rfl, rfl, rfl⟩ := Prod.mk.inj heq
+        have heq2 := Result.ok_injective h; subst heq2
+        refine hback iter (fun j hj w hw => ?_)
+        have hlen : iter.slice.val.length ≤ j := by
+          have : iter.slice.val.length ≤ iter.i := Nat.le_of_not_lt hge; omega
+        rw [List.getElem?_eq_none hlen] at hw; cases hw
+  exact hmain iter back res hback hiter h
+
+theorem envIndex_insert_at_inv
+    {ei ei' : Kernel.nbe.env_index.EnvIndex} {i : Usize} {hash : U32} {id : Kernel.nbe.EnvId}
+    (hinv : EnvIndexInv ei) (hid_nz : id.val ≠ 0)
+    (h : Kernel.nbe.env_index.EnvIndex.insert_at ei i hash id = Result.ok ei') :
+    EnvIndexInv ei' := by
+  have hdo : ∀ (ei1 : Kernel.nbe.env_index.EnvIndex),
+      EnvIndexInv ei1 → id.val ≤ ei1.id_mask.val →
+      (do
+        let i1 ← lift (~~~ei1.id_mask)
+        let i2 ← lift (hash &&& i1)
+        let (_, index_mut_back) ← alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice U32) ei1.slots i
+        let i3 ← lift (id ||| i2)
+        let i4 ← ei1.len + 1#usize
+        let v := index_mut_back i3
+        Result.ok { ei1 with slots := v, len := i4 }) = Result.ok ei' →
+      EnvIndexInv ei' := by
+    intro ei1 hinv1 hle h1
+    simp only [lift, bind_ok] at h1
+    obtain ⟨⟨_, back⟩, him, h1⟩ := bind_eq_ok h1
+    obtain ⟨_, _, hback⟩ := vec_index_mut_eq_ok him
+    obtain ⟨i4, _, h1⟩ := bind_eq_ok h1
+    have heq := Result.ok_injective h1; subst heq
+    refine ⟨hinv1.1, fun w hw hw_ne => ?_⟩
+    rw [hback (id ||| (hash &&& ~~~ei1.id_mask))] at hw
+    obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hw
+    by_cases hji : j = i.val
+    · subst hji; rw [List.getElem_set_self] at hw_ne ⊢
+      intro h0
+      have hbv : ((id.bv ||| (hash.bv &&& ~~~ei1.id_mask.bv)) &&& ei1.id_mask.bv) = id.bv :=
+        bv_insert_id id.bv hash.bv ei1.id_mask.bv hinv1.1 hle
+      have h0' : ((id.bv ||| (hash.bv &&& ~~~ei1.id_mask.bv)) &&& ei1.id_mask.bv) = 0#32 :=
+        congrArg UScalar.bv h0
+      rw [hbv] at h0'
+      exact hid_nz (congrArg BitVec.toNat h0')
+    · rw [List.getElem_set_ne (Ne.symm hji)] at hw_ne ⊢
+      exact hinv1.2 _ (List.getElem_mem _) hw_ne
+  unfold Kernel.nbe.env_index.EnvIndex.insert_at at h
+  split at h
+  · rename_i hgt
+    obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
+    unfold Kernel.nbe.env_index.EnvIndex.widen at hei1
+    simp only [lift, bind_ok] at hei1
+    obtain ⟨mask, hmask, hei1⟩ := bind_eq_ok hei1
+    obtain ⟨⟨it, iback⟩, hit, hei1⟩ := bind_eq_ok hei1
+    obtain ⟨back_it, hloop, hei1⟩ := bind_eq_ok hei1
+    have hei1_eq := Result.ok_injective hei1; subst hei1_eq
+    have hid_bv_nz : id.bv ≠ 0#32 := fun hb => hid_nz (congrArg BitVec.toNat hb)
+    obtain ⟨hk_lt, hmask_le⟩ := bv_leading_zeros_mask id.bv hid_bv_nz
+    have hclz_eq : (core.num.U32.leading_zeros id).val = BitVec.leadingZeros id.bv := by
+      change (BitVec.ofNat 32 (BitVec.leadingZeros id.bv)).toNat = BitVec.leadingZeros id.bv
+      rw [BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+    have hmask_bv : (mask.bv : BitVec 32) = 4294967295#32 >>> (BitVec.ofNat 32 (BitVec.leadingZeros id.bv)) := by
+      change UScalar.shiftRight core.num.U32.MAX (core.num.U32.leading_zeros id).val = Result.ok mask at hmask
+      unfold UScalar.shiftRight at hmask
+      have hlt32 : (core.num.U32.leading_zeros id).val < 32 := by omega
+      split at hmask
+      · have heq := Result.ok_injective hmask; rw [← heq]
+        have hmax : core.num.U32.MAX.bv = 4294967295#32 := by
+          apply BitVec.eq_of_toNat_eq; simp [core.num.U32.MAX, U32.rMax]
+        apply BitVec.eq_of_toNat_eq
+        change (core.num.U32.MAX.bv >>> (core.num.U32.leading_zeros id).val).toNat =
+          (4294967295#32 >>> (BitVec.ofNat 32 (BitVec.leadingZeros id.bv)).toNat).toNat
+        rw [hmax, hclz_eq, BitVec.toNat_ofNat, Nat.mod_eq_of_lt (by omega)]
+      · have h32 : UScalarTy.U32.numBits = 32 := rfl; omega
+    obtain ⟨hnm_contig, hnm_keep⟩ := bv_widen_mask id.bv ei.id_mask.bv (BitVec.ofNat 32 (BitVec.leadingZeros id.bv)) hinv.1 hmask_le hgt
+    have hit_eq : it = ⟨ei.slots.slice, 0⟩ ∧ ∀ x, (iback x).val = x.slice.val := by
+      unfold MutAVec.Insts.CoreIterTraitsCollectIntoIteratorMutATIterMut.into_iter core.slice.Slice.iter_mut at hit
+      simp only [bind_ok] at hit
+      have heq := Result.ok_injective hit; obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+      exact ⟨rfl, fun _ => rfl⟩
+    have hslots_inv : ∀ w ∈ (iback back_it).val, w ≠ 0#u32 → (w &&& mask) ≠ 0#u32 := by
+      rw [hit_eq.2]
+      refine envIndex_widen_loop_inv (P := fun w => w ≠ 0#u32 → (w &&& mask) ≠ 0#u32)
+        (fun it' hit' w hw => by
+          obtain ⟨j, hj, rfl⟩ := List.getElem_of_mem hw
+          exact hit' j (by rw [hit_eq.1]; exact Nat.zero_le _) _ (List.getElem?_eq_getElem hj))
+        (fun j _ w hw hne => by
+          have hw_mem : w ∈ ei.slots.val := by
+            rw [hit_eq.1] at hw; exact List.mem_of_getElem? hw
+          have hw_nz : w ≠ 0#u32 := fun h0 => by
+            subst h0; exact hne (by apply uscalar_eq_of_bv; change (0#32 &&& _) = 0#32; bv_decide)
+          have hold := hinv.2 w hw_mem hw_nz
+          intro h0
+          have h0' := congrArg UScalar.bv h0
+          let wb : BitVec 32 := w.bv
+          let mb : BitVec 32 := mask.bv
+          let ib : BitVec 32 := ei.id_mask.bv
+          have h0'' : (wb &&& ~~~(mb ^^^ ib)) &&& mb = 0#32 := h0'
+          have hmb : mb = 4294967295#32 >>> (BitVec.ofNat 32 (BitVec.leadingZeros id.bv)) := hmask_bv
+          rw [hmb, hnm_keep wb] at h0''
+          exact hold (uscalar_eq_of_bv h0''))
+        hloop
+    have hmask_contig : mask.bv &&& (mask.bv + BitVec.ofNat _ 1) = 0#_ := by
+      let mb : BitVec 32 := mask.bv
+      show mb &&& (mb + 1#32) = 0#32
+      have hmb : mb = 4294967295#32 >>> (BitVec.ofNat 32 (BitVec.leadingZeros id.bv)) := hmask_bv
+      rw [hmb]; exact hnm_contig
+    exact hdo _ ⟨hmask_contig, hslots_inv⟩ (by change id.bv.toNat ≤ mask.bv.toNat; rw [hmask_bv]; exact hmask_le) h
+  · rename_i hle
+    exact hdo ei hinv (Nat.le_of_not_lt hle) h
 end Probe

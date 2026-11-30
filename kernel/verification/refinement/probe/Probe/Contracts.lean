@@ -103,21 +103,21 @@ def CutKeyOK (metas : Nat → Option Kernel.scope_backend.Meta)
 
 /-- Deep version of `CutKeyOK` for every subexpression of `e`. -/
 inductive CutExprClosedComp (metas : Nat → Option Kernel.scope_backend.Meta)
-    (nodes : Nat → Option Kernel.expr_ast.Node) : U32 → Prop where
-  | bound {e idx : U32} : nodes e.val = some (.Bound idx) → CutExprClosedComp metas nodes e
-  | sort {e l : U32} : nodes e.val = some (.«Sort» l) → CutExprClosedComp metas nodes e
-  | lam {e t b : U32} :
+    (nodes : Nat → Option Kernel.expr_ast.Node) : Nat → U32 → Prop where
+  | bound {bd : Nat} {e idx : U32} : nodes e.val = some (.Bound idx) → CutExprClosedComp metas nodes bd e
+  | sort {bd : Nat} {e l : U32} : nodes e.val = some (.«Sort» l) → CutExprClosedComp metas nodes bd e
+  | lam {bd : Nat} {e t b : U32} :
       nodes e.val = some (.Lam t b) →
-      (∀ m, metas e.val = some m → m.key_support = .Closed) →
-      CutExprClosedComp metas nodes t →
-      CutExprClosedComp metas nodes b →
-      CutExprClosedComp metas nodes e
-  | pi {e t b : U32} :
+      (∃ m, metas e.val = some m ∧ m.key_support = .Closed) →
+      CutExprClosedComp metas nodes bd t →
+      CutExprClosedComp metas nodes bd b →
+      CutExprClosedComp metas nodes (bd + 1) e
+  | pi {bd : Nat} {e t b : U32} :
       nodes e.val = some (.Pi t b) →
-      (∀ m, metas e.val = some m → m.key_support = .Closed) →
-      CutExprClosedComp metas nodes t →
-      CutExprClosedComp metas nodes b →
-      CutExprClosedComp metas nodes e
+      (∃ m, metas e.val = some m ∧ m.key_support = .Closed) →
+      CutExprClosedComp metas nodes bd t →
+      CutExprClosedComp metas nodes bd b →
+      CutExprClosedComp metas nodes (bd + 1) e
 
 /-! ### Value shape helpers -/
 
@@ -155,6 +155,7 @@ structure StoreInv (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
     (s.vals.val[v]'hv).val = .«Sort» l → l.val < s.u.levels.tail.val.length
   zeroLevel : arenaCell s.u.levels 0 = some .Zero
   instsEpoch : s.insts.epoch ≠ 0#u32
+  extendedInv : EnvIndexInv s.extended
   unusedZero : ∃ (h0 : 0 < s.vals.val.length), (s.vals.val[0]'h0).val = .Unused
   rootEnv : ∃ (h0 : 0 < s.envs.val.length),
     (s.envs.val[0]'h0).len = 0#u32 ∧
@@ -202,16 +203,17 @@ structure StoreInv (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
   evalInv : TableInv s.eval (fun kw v =>
     ∀ (env : Kernel.nbe.EnvId) (e : U32), kw = Array.make 2#usize [env, e] →
       ∀ {s' : Kernel.nbe.Store}, StoreExtends s s' →
-        ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
+        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
           {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
           ConsChainEnv s'.envs.val env k →
           CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
           EnvBoundRep W s' Γ env k e σ →
-          RepR W s' Γ v (r.subst σ))
+          RepR W s' Γ v (r.subst σ)) ∧
+        IsCutWhnfVal s' v)
   inferInv : TableInv s.infer (fun kw p =>
     ∀ (env : Kernel.nbe.EnvId) (e : U32), kw = Array.make 2#usize [env, e] →
       ∀ {s' : Kernel.nbe.Store}, StoreExtends s s' →
-        ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
+        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
           {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
           W.E[Γ] ⊢ ok →
           ConsChainEnv s'.envs.val env k →
@@ -219,7 +221,15 @@ structure StoreInv (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
           EnvBoundRep W s' Γ env k e σ →
           EnvBoundTyped W s' Γ env k e σ →
           (p.2 ≠ 0#u32 → ∃ T, W.E[Γ] ⊢ r.subst σ : T ∧ RepR W s' Γ p.1 T) ∧
-          ((∃ T₀, W.E[Γ] ⊢ r.subst σ : T₀) → ∃ T, W.E[Γ] ⊢ r.subst σ : T ∧ RepR W s' Γ p.1 T))
+          ((∃ T₀, W.E[Γ] ⊢ r.subst σ : T₀) → ∃ T, W.E[Γ] ⊢ r.subst σ : T ∧ RepR W s' Γ p.1 T)) ∧
+        (∀ d b, W.nodes e.val = some (.Pi d b) → IsSortVal s' p.1) ∧
+        (∀ d b, W.nodes e.val = some (.Lam d b) →
+          ∃ (hp : p.1.val < s'.vals.val.length) (dv : Kernel.nbe.V),
+            (s'.vals.val[p.1.val]'hp).val = .LamType dv env b ∧ IsCutWhnfVal s' dv ∧
+            (∀ {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {d₀ : Expr W.ζ W.ps.length 0},
+              env = Kernel.nbe.ROOT → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup d d₀ →
+              RepR W s' Γ dv d₀.wkClosed)) ∧
+        IsCutWhnfVal s' p.1)
   instsInv : LossyInv s.insts (fun key val =>
     ∀ (p a : Kernel.nbe.V), Kernel.table.pack p a = Result.ok key →
       ∀ {s' : Kernel.nbe.Store}, StoreExtends s s' →
@@ -358,12 +368,12 @@ def CutPiValue (W : EvalWorld) (metas : Nat → Option Kernel.scope_backend.Meta
   ∃ (hv : v.val < s.vals.val.length),
     match (s.vals.val[v.val]'hv).val with
     | .Pi d env body =>
-      ∃ k, k < 63 ∧ ConsChainEnv s.envs.val env k ∧
-        CutExprClosedComp metas W.nodes d ∧ CutExprClosedComp metas W.nodes body ∧
+      ∃ k bd, k < 63 ∧ ConsChainEnv s.envs.val env k ∧
+        CutExprClosedComp metas W.nodes bd d ∧ CutExprClosedComp metas W.nodes bd body ∧
         (∀ i, ¬ LooseIn W.nodes d i) ∧ (∀ i, ¬ LooseIn W.nodes body (i + 1))
     | .LamType dv env body =>
-      ∃ k, k < 63 ∧ ConsChainEnv s.envs.val env k ∧
-        IsCutWhnfVal s dv ∧ CutExprClosedComp metas W.nodes body ∧
+      ∃ k bd, k + (bd + 1) ≤ 63 ∧ ConsChainEnv s.envs.val env k ∧
+        IsCutWhnfVal s dv ∧ CutExprClosedComp metas W.nodes bd body ∧
         (∀ i, ¬ LooseIn W.nodes body (i + 1))
     | _ => False
 
@@ -433,17 +443,19 @@ def EvalSpec (W : EvalWorld)
       Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
   ∀ en env e,
     EngineWF W en →
-    CutExprClosedComp (engineMetas en) W.nodes e →
+    (∃ bd, CutExprClosedComp (engineMetas en) W.nodes bd e) →
     (∃ k, ConsChainEnv en.s.envs.val env k) →
     ∀ res en', fn en env e = Result.ok (res, en') →
       EngineExtends en en' ∧ EngineWF W en' ∧
       (∀ v, res = .Ok v →
-        ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
+        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
           {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
           ConsChainEnv en.s.envs.val env k →
           CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
           EnvBoundRep W en.s Γ env k e σ →
-          RepR W en'.s Γ v (r.subst σ))
+          RepR W en'.s Γ v (r.subst σ)) ∧
+        ((∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u → IsCutWhnfVal en.s u) →
+          IsCutWhnfVal en'.s v))
 
 /-- `eval_leaf` precondition restricts to `Sort` (leaves in the cut). -/
 def EvalLeafSpec (W : EvalWorld)
@@ -456,12 +468,13 @@ def EvalLeafSpec (W : EvalWorld)
     ∀ res en', fn en env e = Result.ok (res, en') →
       EngineExtends en en' ∧ EngineWF W en' ∧
       (∀ v, res = .Ok v →
-        ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
+        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
           {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
           ConsChainEnv en.s.envs.val env k →
           CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
           EnvBoundRep W en.s Γ env k e σ →
-          RepR W en'.s Γ v (r.subst σ))
+          RepR W en'.s Γ v (r.subst σ)) ∧
+        IsCutWhnfVal en'.s v)
 
 /-- `eval_memo` / `eval_compound` precondition restricts to `Lam` or `Pi`. -/
 def EvalCompSpec (W : EvalWorld)
@@ -469,18 +482,19 @@ def EvalCompSpec (W : EvalWorld)
       Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
   ∀ en env e,
     EngineWF W en →
-    CutExprClosedComp (engineMetas en) W.nodes e →
+    (∃ bd, CutExprClosedComp (engineMetas en) W.nodes bd e) →
     (∃ d b, W.nodes e.val = some (.Lam d b) ∨ W.nodes e.val = some (.Pi d b)) →
     (∃ k, ConsChainEnv en.s.envs.val env k) →
     ∀ res en', fn en env e = Result.ok (res, en') →
       EngineExtends en en' ∧ EngineWF W en' ∧
       (∀ v, res = .Ok v →
-        ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
+        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
           {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
           ConsChainEnv en.s.envs.val env k →
           CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
           EnvBoundRep W en.s Γ env k e σ →
-          RepR W en'.s Γ v (r.subst σ))
+          RepR W en'.s Γ v (r.subst σ)) ∧
+        IsCutWhnfVal en'.s v)
 
 /-- `whnf` / `whnf_walk` postcondition on vertical-cut values (`Sort`/`Pi`/`Lam`/`LamType`/`Var`). -/
 def WhnfSpec (W : EvalWorld)
@@ -626,7 +640,13 @@ def InferPost (W : EvalWorld) (en en' : Kernel.nbe.Engine) (check1 : Bool)
     -- Concrete shape witnesses for `CutConvEligible` and `source_sort_level`:
     (∀ l, W.nodes e.val = some (.«Sort» l) → IsSortVal en'.s v) ∧
     (∀ d b, W.nodes e.val = some (.Pi d b) → IsSortVal en'.s v) ∧
-    (∀ d b, W.nodes e.val = some (.Lam d b) → CutPiValue W (engineMetas en') en'.s v) ∧
+    (∀ d b, W.nodes e.val = some (.Lam d b) →
+      ∃ (hv : v.val < en'.s.vals.val.length) (dv : Kernel.nbe.V) (env' : Kernel.nbe.EnvId),
+        (env' = env ∨ env' = Kernel.nbe.ROOT) ∧
+        (en'.s.vals.val[v.val]'hv).val = .LamType dv env' b ∧ IsCutWhnfVal en'.s dv ∧
+        (∀ {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {d₀ : Expr W.ζ W.ps.length 0},
+          env' = Kernel.nbe.ROOT → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup d d₀ →
+          RepR W en'.s Γ dv d₀.wkClosed)) ∧
     (W.nodes e.val = some (.Bound 0#u32) →
       ∀ u, EnvChainGet en.s.envs.val env 0 u →
         ∀ (hu : u.val < en.s.vals.val.length) lvl dv,
@@ -641,12 +661,10 @@ def InferSpec (W : EvalWorld)
       Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
   ∀ en check1 env e,
     EngineWF W en →
-    CutExprClosedComp (engineMetas en) W.nodes e →
-    (∃ k, k < 63 ∧ ConsChainEnv en.s.envs.val env k) →
-    (∀ {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}, en.d.val = n →
-      ∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u →
-        ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-          (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
+    (∃ k bd, k + bd ≤ 63 ∧ ConsChainEnv en.s.envs.val env k ∧ CutExprClosedComp (engineMetas en) W.nodes bd e) →
+    (∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u →
+      ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
+        (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
     ∀ res en', fn en check1 env e = Result.ok (res, en') →
       InferPost W en en' check1 env e res
 
@@ -655,13 +673,11 @@ def InferCompSpec (W : EvalWorld)
       Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
   ∀ en check1 env e,
     EngineWF W en →
-    CutExprClosedComp (engineMetas en) W.nodes e →
+    (∃ k bd, k + bd ≤ 63 ∧ ConsChainEnv en.s.envs.val env k ∧ CutExprClosedComp (engineMetas en) W.nodes bd e) →
     (∃ d b, W.nodes e.val = some (.Lam d b) ∨ W.nodes e.val = some (.Pi d b)) →
-    (∃ k, k < 63 ∧ ConsChainEnv en.s.envs.val env k) →
-    (∀ {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}, en.d.val = n →
-      ∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u →
-        ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-          (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
+    (∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u →
+      ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
+        (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
     ∀ res en', fn en check1 env e = Result.ok (res, en') →
       InferPost W en en' check1 env e res
 
@@ -671,7 +687,10 @@ def InstantiateSpec (W : EvalWorld)
   ∀ en p a,
     EngineWF W en →
     CutPiValue W (engineMetas en) en.s p →
-    (a = Kernel.nbe.UNUSED ∨
+    ((a = Kernel.nbe.UNUSED ∧ ∀ (hp : p.val < en.s.vals.val.length),
+        match (en.s.vals.val[p.val]'hp).val with
+        | .LamType _ _ body => ¬ LooseIn W.nodes body 0
+        | _ => True) ∨
       ∃ (ha : a.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
         (en.s.vals.val[a.val]'ha).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
     ∀ res en', fn en p a = Result.ok (res, en') →
@@ -803,18 +822,19 @@ def EvalMemoCSpec (W : EvalWorld) {C : Type}
   ∀ c en,
     let (env, e) := unpack c
     EngineWF W en →
-    CutExprClosedComp (engineMetas en) W.nodes e →
+    (∃ bd, CutExprClosedComp (engineMetas en) W.nodes bd e) →
     (∃ d b, W.nodes e.val = some (.Lam d b) ∨ W.nodes e.val = some (.Pi d b)) →
     (∃ k, ConsChainEnv en.s.envs.val env k) →
     ∀ res en', fn c en = Result.ok (res, en') →
       EngineExtends en en' ∧ EngineWF W en' ∧
       (∀ v, res = .Ok v →
-        ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
+        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
           {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
           ConsChainEnv en.s.envs.val env k →
           CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
           EnvBoundRep W en.s Γ env k e σ →
-          RepR W en'.s Γ v (r.subst σ))
+          RepR W en'.s Γ v (r.subst σ)) ∧
+        IsCutWhnfVal en'.s v)
 
 def InferCSpec (W : EvalWorld) {C : Type}
     (unpack : C → Bool × Kernel.nbe.EnvId × U32)
@@ -823,13 +843,11 @@ def InferCSpec (W : EvalWorld) {C : Type}
   ∀ c en,
     let (check1, env, e) := unpack c
     EngineWF W en →
-    CutExprClosedComp (engineMetas en) W.nodes e →
+    (∃ k bd, k + bd ≤ 63 ∧ ConsChainEnv en.s.envs.val env k ∧ CutExprClosedComp (engineMetas en) W.nodes bd e) →
     (∃ d b, W.nodes e.val = some (.Lam d b) ∨ W.nodes e.val = some (.Pi d b)) →
-    (∃ k, k < 63 ∧ ConsChainEnv en.s.envs.val env k) →
-    (∀ {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}, en.d.val = n →
-      ∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u →
-        ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-          (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
+    (∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u →
+      ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
+        (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
     ∀ res en', fn c en = Result.ok (res, en') →
       InferPost W en en' check1 env e res
 
@@ -840,14 +858,12 @@ def InferCompPairCSpec (W : EvalWorld) {C : Type}
   ∀ c en x,
     let (env, body) := unpack c
     EngineWF W en →
-    CutExprClosedComp (engineMetas en) W.nodes body →
-    (∃ k, k < 62 ∧ ConsChainEnv en.s.envs.val env k) →
+    (∃ k bd, k + (bd + 1) ≤ 63 ∧ ConsChainEnv en.s.envs.val env k ∧ CutExprClosedComp (engineMetas en) W.nodes bd body) →
     (∃ (hx : x.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
       (en.s.vals.val[x.val]'hx).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
-    (∀ {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}, en.d.val = n →
-      ∀ i u, LooseIn W.nodes body (i + 1) → EnvChainGet en.s.envs.val env i u →
-        ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-          (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
+    (∀ i u, LooseIn W.nodes body (i + 1) → EnvChainGet en.s.envs.val env i u →
+      ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
+        (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
     ∀ res en', fn c (en, x) = Result.ok (res, en') →
       EngineExtends en en' ∧ EngineWF W en' ∧
       (∀ v, res = .Ok v →
@@ -876,17 +892,16 @@ def InferCompC4Spec (W : EvalWorld)
       Result ((core.result.Result U32 Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
   ∀ env check1 body en x,
     EngineWF W en →
-    CutExprClosedComp (engineMetas en) W.nodes body →
-    (∃ k, k < 62 ∧ ConsChainEnv en.s.envs.val env k) →
+    (∃ k bd, k + (bd + 1) ≤ 63 ∧ ConsChainEnv en.s.envs.val env k ∧ CutExprClosedComp (engineMetas en) W.nodes bd body) →
     (∃ (hx : x.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
       (en.s.vals.val[x.val]'hx).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
-    (∀ {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}, en.d.val = n →
-      ∀ i u, LooseIn W.nodes body (i + 1) → EnvChainGet en.s.envs.val env i u →
-        ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-          (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
+    (∀ i u, LooseIn W.nodes body (i + 1) → EnvChainGet en.s.envs.val env i u →
+      ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
+        (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
     ∀ res en', fn (env, check1, body) (en, x) = Result.ok (res, en') →
       EngineExtends en en' ∧ EngineWF W en' ∧
       (∀ l, res = .Ok l →
+        l.val < en'.s.u.levels.tail.val.length ∧
         ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
           {D : Expr W.ζ W.ps.length n}
           {b : Expr W.ζ W.ps.length (k + 1)} {σ : Subst W.ζ W.ps.length k n},
@@ -1112,52 +1127,52 @@ theorem admissible_CutContract (W : EvalWorld) :
       (admissible_pi_prop fun en => admissible_pi_prop fun chk =>
         admissible_pi_prop fun env => admissible_pi_prop fun e =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
+        admissible_imp_const fun _ =>
         (admissible_apply_arg en (admissible_apply_arg chk (admissible_apply_arg env (admissible_apply_arg e (admissible_result_pair _))))))
       c hc (fun x hx => (hmem x hx).infer)
   · exact admissible_proj_infer_c (InferCSpec W (fun p => (true, p.1, p.2)))
       (admissible_pi_prop fun cl => admissible_pi_prop fun en =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
+        (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
       c hc (fun x hx => (hmem x hx).infer_c)
   · exact admissible_proj_infer_c1 (InferCSpec W id)
       (admissible_pi_prop fun cl => admissible_pi_prop fun en =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
+        (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
       c hc (fun x hx => (hmem x hx).infer_c1)
   · exact admissible_proj_infer_c2 (InferCSpec W id)
       (admissible_pi_prop fun cl => admissible_pi_prop fun en =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
+        (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
       c hc (fun x hx => (hmem x hx).infer_c2)
   · exact admissible_proj_infer_compound (InferCompSpec W)
       (admissible_pi_prop fun en => admissible_pi_prop fun chk =>
         admissible_pi_prop fun env => admissible_pi_prop fun e =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => (admissible_apply_arg en (admissible_apply_arg chk (admissible_apply_arg env (admissible_apply_arg e (admissible_result_pair _))))))
+        (admissible_apply_arg en (admissible_apply_arg chk (admissible_apply_arg env (admissible_apply_arg e (admissible_result_pair _))))))
       c hc (fun x hx => (hmem x hx).infer_compound)
   · exact admissible_proj_infer_compound_c (InferCompPairCSpec W id)
       (admissible_pi_prop fun cl => admissible_pi_prop fun en => admissible_pi_prop fun x =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_apply_arg cl (admissible_apply_arg (en, x) (admissible_result_pair _)))
+        admissible_apply_arg cl (admissible_apply_arg (en, x) (admissible_result_pair _)))
       c hc (fun x hx => (hmem x hx).infer_compound_c)
   · exact admissible_proj_infer_compound_c2 (InferCompPairCSpec W id)
       (admissible_pi_prop fun cl => admissible_pi_prop fun en => admissible_pi_prop fun x =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_apply_arg cl (admissible_apply_arg (en, x) (admissible_result_pair _)))
+        admissible_apply_arg cl (admissible_apply_arg (en, x) (admissible_result_pair _)))
       c hc (fun x hx => (hmem x hx).infer_compound_c2)
   · exact admissible_proj_infer_compound_c4 (InferCompC4Spec W)
       (admissible_pi_prop fun env => admissible_pi_prop fun chk => admissible_pi_prop fun body =>
         admissible_pi_prop fun en => admissible_pi_prop fun x =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
         admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_apply_arg (env, chk, body) (admissible_apply_arg (en, x) (admissible_result_pair _)))
+        admissible_apply_arg (env, chk, body) (admissible_apply_arg (en, x) (admissible_result_pair _)))
       c hc (fun x hx => (hmem x hx).infer_compound_c4)
   · exact admissible_proj_conv_types (ConvSpec W)
       (admissible_pi_prop fun en => admissible_pi_prop fun x => admissible_pi_prop fun y =>

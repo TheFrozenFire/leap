@@ -54,5 +54,5 @@ leap_kernel::storage::packed
 In a standalone Lake workspace containing the normalized trial image under `generated/`, `models -> kernel/verification/refinement/models`, `metalean` as a dependency, and `probe/` configured as a `[[lean_lib]]` named `Probe`:
 
 ```bash
-lake build Probe.Mutual Probe.Decode Probe.Contracts Probe.TableHelpers Probe.EngineHelpers
+lake build Probe.Mutual Probe.Decode Probe.Contracts Probe.TableHelpers Probe.EngineHelpers Probe.StepEval Probe.StepInfer
 ```

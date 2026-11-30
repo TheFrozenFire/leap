@@ -399,6 +399,10 @@ def TableInv {T : Type} (t : Kernel.table.Table T) (P : Array U32 2#usize → T 
 def LossyInv {T : Type} {BITS : U32} (t : Kernel.table.Lossy T BITS) (P : U64 → T → Prop) : Prop :=
   ∀ s ∈ t.slots.val, s.epoch = t.epoch → P s.key s.value
 
+def EnvIndexInv (ei : Kernel.nbe.env_index.EnvIndex) : Prop :=
+  (ei.id_mask.bv &&& (ei.id_mask.bv + 1#32)) = 0#32 ∧
+  ∀ w ∈ ei.slots.val, w ≠ 0#u32 → (w &&& ei.id_mask) ≠ 0#u32
+
 def ArenaExt {α : Type} (a b : Kernel.verified_arena.Arena α) : Prop :=
   ∀ i x, arenaCell a i = some x → arenaCell b i = some x
 
@@ -444,6 +448,8 @@ structure EvalWorld where
   hnodup : ps.Nodup
   nodes : Nat → Option Kernel.expr_ast.Node
   srcLevels : Nat → Option Kernel.level_ast.Univ
+  srcZeroLevel : srcLevels 0 = some .Zero
+  sortLevelsValid : ∀ e l, nodes e = some (.«Sort» l) → ∃ u, UnivDenotes srcLevels ps hnodup l u
 
 inductive ConsChainEnv (envs : List Kernel.nbe.EnvNode) : Kernel.nbe.EnvId → Nat → Prop where
   | root {e : Kernel.nbe.EnvId} (he : e.val < envs.length) :

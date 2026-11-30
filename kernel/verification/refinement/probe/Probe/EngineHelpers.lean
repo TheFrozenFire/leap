@@ -210,8 +210,8 @@ theorem CutPiValue.mono {W : EvalWorld} {metas : Nat → Option Kernel.scope_bac
   refine ⟨Nat.lt_of_lt_of_le hv hext.valsLen, ?_⟩
   rw [hext.valsSame v.val hv]
   revert hm; cases (s₁.vals.val[v.val]'hv).val with
-  | Pi d env b => rintro ⟨k, hk, hc, hd, hb, hcd, hcb⟩; exact ⟨k, hk, hc.mono hext, hd, hb, hcd, hcb⟩
-  | LamType dv env b => rintro ⟨k, hk, hc, hdv, hb, hcb⟩; exact ⟨k, hk, hc.mono hext, hdv.mono hext, hb, hcb⟩
+  | Pi d env b => rintro ⟨k, bd, hk, hc, hd, hb, hcd, hcb⟩; exact ⟨k, bd, hk, hc.mono hext, hd, hb, hcd, hcb⟩
+  | LamType dv env b => rintro ⟨k, bd, hk, hc, hdv, hb, hcb⟩; exact ⟨k, bd, hk, hc.mono hext, hdv.mono hext, hb, hcb⟩
   | _ => intro h; exact h
 
 theorem CutConvEligible.mono {W : EvalWorld} {metas : Nat → Option Kernel.scope_backend.Meta}
@@ -316,17 +316,28 @@ theorem StoreInv.of_same_vecs {W : EvalWorld} {s s' : Kernel.nbe.Store}
       ∃ (hv : v.val < s'.vals.val.length) (l' : U32), (s'.vals.val[v.val]'hv).val = .«Sort» l' ∧
         UnivDenotes (arenaCell s'.u.levels) W.ps W.hnodup l' u))
     (heval : TableInv s'.eval (fun kw v => ∀ (env : Kernel.nbe.EnvId) (e : U32), kw = Array.make 2#usize [env, e] →
-      ∀ {s'' : Kernel.nbe.Store}, StoreExtends s s'' → ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-        {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-        ConsChainEnv s''.envs.val env k → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
-        EnvBoundRep W s'' Γ env k e σ → RepR W s'' Γ v (r.subst σ)))
+      ∀ {s'' : Kernel.nbe.Store}, StoreExtends s s'' →
+        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
+          {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
+          ConsChainEnv s''.envs.val env k → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
+          EnvBoundRep W s'' Γ env k e σ → RepR W s'' Γ v (r.subst σ)) ∧
+        IsCutWhnfVal s'' v))
     (hinfer : TableInv s'.infer (fun kw p => ∀ (env : Kernel.nbe.EnvId) (e : U32), kw = Array.make 2#usize [env, e] →
-      ∀ {s'' : Kernel.nbe.Store}, StoreExtends s s'' → ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-        {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-        W.E[Γ] ⊢ ok → ConsChainEnv s''.envs.val env k → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
-        EnvBoundRep W s'' Γ env k e σ → EnvBoundTyped W s'' Γ env k e σ →
-        (p.2 ≠ 0#u32 → ∃ T, W.E[Γ] ⊢ r.subst σ : T ∧ RepR W s'' Γ p.1 T) ∧
-        ((∃ T₀, W.E[Γ] ⊢ r.subst σ : T₀) → ∃ T, W.E[Γ] ⊢ r.subst σ : T ∧ RepR W s'' Γ p.1 T)))
+      ∀ {s'' : Kernel.nbe.Store}, StoreExtends s s'' →
+        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
+          {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
+          W.E[Γ] ⊢ ok → ConsChainEnv s''.envs.val env k → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
+          EnvBoundRep W s'' Γ env k e σ → EnvBoundTyped W s'' Γ env k e σ →
+          (p.2 ≠ 0#u32 → ∃ T, W.E[Γ] ⊢ r.subst σ : T ∧ RepR W s'' Γ p.1 T) ∧
+          ((∃ T₀, W.E[Γ] ⊢ r.subst σ : T₀) → ∃ T, W.E[Γ] ⊢ r.subst σ : T ∧ RepR W s'' Γ p.1 T)) ∧
+        (∀ d b, W.nodes e.val = some (.Pi d b) → IsSortVal s'' p.1) ∧
+        (∀ d b, W.nodes e.val = some (.Lam d b) →
+          ∃ (hp : p.1.val < s''.vals.val.length) (dv : Kernel.nbe.V),
+            (s''.vals.val[p.1.val]'hp).val = .LamType dv env b ∧ IsCutWhnfVal s'' dv ∧
+            (∀ {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {d₀ : Expr W.ζ W.ps.length 0},
+              env = Kernel.nbe.ROOT → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup d d₀ →
+              RepR W s'' Γ dv d₀.wkClosed)) ∧
+        IsCutWhnfVal s'' p.1))
     (hinsts : LossyInv s'.insts (fun key val => ∀ (p a : Kernel.nbe.V), Kernel.table.pack p a = Result.ok key →
       ∀ {s'' : Kernel.nbe.Store}, StoreExtends s s'' → ∀ {n k : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
         {dom body : U32} {env : Kernel.nbe.EnvId} {b : Expr W.ζ W.ps.length (k + 1)}
@@ -341,7 +352,8 @@ theorem StoreInv.of_same_vecs {W : EvalWorld} {s s' : Kernel.nbe.Store}
       TableInv (s'.equal.val[i]'hi) (fun kw _ => ∀ x y : Kernel.nbe.V, kw = Array.make 2#usize [x, y] → StrongConvPost W s x y))
     (hleq : ∀ p ∈ s'.level_eqs.contents.entries, p.2 = true → ∀ {s'' : Kernel.nbe.Store}, StoreExtends s s'' →
       ∀ u v, UnivDenotes (arenaCell s''.u.levels) W.ps W.hnodup p.1.1 u →
-        UnivDenotes (arenaCell s''.u.levels) W.ps W.hnodup p.1.2 v → u = v) :
+        UnivDenotes (arenaCell s''.u.levels) W.ps W.hnodup p.1.2 v → u = v)
+    (hext_inv : EnvIndexInv s'.extended) :
     StoreExtends s s' ∧ StoreInv W s' := by
   have hext : StoreExtends s s' := StoreExtends.of_same_vecs hvals henvs hu
   exact ⟨hext, {
@@ -351,6 +363,7 @@ theorem StoreInv.of_same_vecs {W : EvalWorld} {s s' : Kernel.nbe.Store}
     sortLevelsInBounds := by rw [hvals, hu]; exact hinv.sortLevelsInBounds,
     zeroLevel := by rw [hu]; exact hinv.zeroLevel,
     instsEpoch := hie,
+    extendedInv := hext_inv,
     unusedZero := by rw [hvals]; exact hinv.unusedZero,
     rootEnv := by rw [henvs]; exact hinv.rootEnv,
     envBaseZero := by rw [henvs]; exact hinv.envBaseZero,
@@ -395,6 +408,7 @@ theorem StoreInv.upd_u {W : EvalWorld} {s : Kernel.nbe.Store} (hinv : StoreInv W
     sortLevelsInBounds := fun v hv l hl => Nat.lt_of_lt_of_le (hinv.sortLevelsInBounds v hv l hl) hlen,
     zeroLevel := haext 0 .Zero hinv.zeroLevel,
     instsEpoch := hinv.instsEpoch,
+    extendedInv := hinv.extendedInv,
     unusedZero := hinv.unusedZero,
     rootEnv := hinv.rootEnv,
     envBaseZero := hinv.envBaseZero,
@@ -465,6 +479,7 @@ theorem StoreInv.push_val {W : EvalWorld} {s : Kernel.nbe.Store} (hinv : StoreIn
         rw [hslot] at hl; exact hsort_b l hl,
     zeroLevel := hinv.zeroLevel,
     instsEpoch := hinv.instsEpoch,
+    extendedInv := hinv.extendedInv,
     unusedZero := by
       obtain ⟨h0, hu⟩ := hinv.unusedZero
       obtain ⟨h0', heq⟩ := liftVal 0 h0
@@ -566,6 +581,7 @@ theorem StoreInv.set_slot_meta {W : EvalWorld} {s : Kernel.nbe.Store} (hinv : St
       exact hinv.sortLevelsInBounds v hv₀ l ((hgetVal v hv₀).symm.trans hl),
     zeroLevel := hinv.zeroLevel,
     instsEpoch := hinv.instsEpoch,
+    extendedInv := hinv.extendedInv,
     unusedZero := by
       obtain ⟨h0, hu⟩ := hinv.unusedZero
       exact ⟨by omega, (hgetVal 0 h0).trans hu⟩,
@@ -621,7 +637,8 @@ theorem StoreInv.push_env {W : EvalWorld} {s : Kernel.nbe.Store} (hinv : StoreIn
     (hval_lt : node.value.val < s.vals.val.length)
     (hbase : ∃ (hb : node.base.val < s.envs.val.length),
       (s.envs.val[node.base.val]'hb).len = 0#u32 ∧
-      (s.envs.val[node.base.val]'hb).frame_start = Kernel.nbe.NONE) :
+      (s.envs.val[node.base.val]'hb).frame_start = Kernel.nbe.NONE)
+    (hext_inv : EnvIndexInv ext') :
     let s' := { s with envs := envs', extended := ext' }
     StoreExtends s s' ∧ StoreInv W s' := by
   intro s'
@@ -650,6 +667,7 @@ theorem StoreInv.push_env {W : EvalWorld} {s : Kernel.nbe.Store} (hinv : StoreIn
     sortLevelsInBounds := hinv.sortLevelsInBounds,
     zeroLevel := hinv.zeroLevel,
     instsEpoch := hinv.instsEpoch,
+    extendedInv := hext_inv,
     unusedZero := hinv.unusedZero,
     rootEnv := by
       obtain ⟨h0, hr⟩ := hinv.rootEnv
@@ -1098,13 +1116,15 @@ theorem universes_succ_spec {W : EvalWorld} {s : Kernel.nbe.Store} (hinv : Store
     exact ⟨hext, hinv', hlt, ⟨.succ rl, .succ hcell (hrl.mono_ext haext), rfl⟩⟩
 
 theorem universes_imax_spec {W : EvalWorld} {s : Kernel.nbe.Store} (hinv : StoreInv W s)
-    {a b r : U32} {u' : Kernel.term.Universes} {ua ub : Level W.ps.length}
-    (ha : UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup a ua)
-    (hb : UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup b ub)
+    {a b r : U32} {u' : Kernel.term.Universes}
+    (ha_lt : a.val < s.u.levels.tail.val.length)
+    (hb_lt : b.val < s.u.levels.tail.val.length)
     (h : Kernel.term.Universes.imax s.u a b = Result.ok (r, u')) :
     StoreExtends s { s with u := u' } ∧ StoreInv W { s with u := u' } ∧
     r.val < u'.levels.tail.val.length ∧
-    UnivDenotes (arenaCell u'.levels) W.ps W.hnodup r (Level.imax ua ub) := by
+    (∀ ua ub, UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup a ua →
+      UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup b ub →
+      UnivDenotes (arenaCell u'.levels) W.ps W.hnodup r (Level.imax ua ub)) := by
   unfold Kernel.term.Universes.imax at h
   obtain ⟨⟨o, a1, i1⟩, hi, h⟩ := bind_eq_ok h
   obtain ⟨r1, hr1, h⟩ := bind_eq_ok h
@@ -1117,7 +1137,8 @@ theorem universes_imax_spec {W : EvalWorld} {s : Kernel.nbe.Store} (hinv : Store
     have hr1_eq : idx = r1 := Result.ok_injective (by simpa [core.option.Option.expect] using hr1)
     subst hr1_eq
     obtain ⟨hmem', hacyc', haext, hlt, hden⟩ :=
-      verified_level_store_make_imax_spec hinv.uLevelsInMem hinv.uLevelsAcyclic hinv.zeroLevel ha hb hi
+      verified_level_store_make_imax_spec (ps := W.ps) (hnodup := W.hnodup)
+        hinv.uLevelsInMem hinv.uLevelsAcyclic hinv.zeroLevel ha_lt hb_lt hi
     obtain ⟨hext, hinv'⟩ := hinv.upd_u (u' := { levels := a1, map := i1 }) hmem' hacyc' haext
     exact ⟨hext, hinv', hlt, hden⟩
 
@@ -1235,7 +1256,7 @@ theorem engine_sort_spec {W : EvalWorld} {en en' : Kernel.nbe.Engine}
       rfl rfl rfl hwf1.storeInv.instsEpoch hwf1.storeInv.propVal hsorts'
       hwf1.storeInv.varsInv hwf1.storeInv.importedInv hwf1.storeInv.constsInv
       hwf1.storeInv.evalInv hwf1.storeInv.inferInv hwf1.storeInv.instsInv
-      hwf1.storeInv.equalInv hwf1.storeInv.levelEqsInv
+      hwf1.storeInv.equalInv hwf1.storeInv.levelEqsInv hwf1.storeInv.extendedInv
     have hext2 : EngineExtends en1 { en1 with s := { en1.s with sorts := t' } } := {
       store := hsext2, tEq := rfl, nodesEq := rfl, metaEq := rfl, envEq := rfl,
       localsEq := rfl, paramsEq := rfl, scopeEq := rfl, unsafeEq := rfl, firstTrialEq := rfl, dEq := rfl }
@@ -1256,7 +1277,7 @@ theorem engine_fresh_spec {W : EvalWorld} {en en' : Kernel.nbe.Engine}
     rfl rfl rfl hwf.storeInv.instsEpoch hwf.storeInv.propVal hwf.storeInv.sortsInv
     hvars_t hwf.storeInv.importedInv hwf.storeInv.constsInv
     hwf.storeInv.evalInv hwf.storeInv.inferInv hwf.storeInv.instsInv
-    hwf.storeInv.equalInv hwf.storeInv.levelEqsInv
+    hwf.storeInv.equalInv hwf.storeInv.levelEqsInv hwf.storeInv.extendedInv
   have hext0 : EngineExtends en { en with s := { en.s with vars := t } } := {
     store := hsext0, tEq := rfl, nodesEq := rfl, metaEq := rfl, envEq := rfl,
     localsEq := rfl, paramsEq := rfl, scopeEq := rfl, unsafeEq := rfl, firstTrialEq := rfl, dEq := rfl }
@@ -1282,7 +1303,7 @@ theorem engine_fresh_spec {W : EvalWorld} {en en' : Kernel.nbe.Engine}
       rfl rfl rfl hwf1.storeInv.instsEpoch hwf1.storeInv.propVal hwf1.storeInv.sortsInv
       hvars1 hwf1.storeInv.importedInv hwf1.storeInv.constsInv
       hwf1.storeInv.evalInv hwf1.storeInv.inferInv hwf1.storeInv.instsInv
-      hwf1.storeInv.equalInv hwf1.storeInv.levelEqsInv
+      hwf1.storeInv.equalInv hwf1.storeInv.levelEqsInv hwf1.storeInv.extendedInv
     have hext2 : EngineExtends en1 { en1 with s := { en1.s with vars := t1 } } := {
       store := hsext2, tEq := rfl, nodesEq := rfl, metaEq := rfl, envEq := rfl,
       localsEq := rfl, paramsEq := rfl, scopeEq := rfl, unsafeEq := rfl, firstTrialEq := rfl, dEq := rfl }
@@ -1291,15 +1312,17 @@ theorem engine_fresh_spec {W : EvalWorld} {en en' : Kernel.nbe.Engine}
 theorem engine_extend_spec {W : EvalWorld} {en en' : Kernel.nbe.Engine}
     (hwf : EngineWF W en) {parent : Kernel.nbe.EnvId} {k : Nat} {val : Kernel.nbe.V} {env' : Kernel.nbe.EnvId}
     (hk : k < 63) (hc : ConsChainEnv en.s.envs.val parent k)
-    (hval_lt : val.val < en.s.vals.val.length) (hval_ne : val ≠ Kernel.nbe.UNUSED)
+    (hval_lt : val.val < en.s.vals.val.length)
     (h : Kernel.nbe.Engine.extend en parent val = Result.ok (env', en')) :
     EngineExtends en en' ∧ EngineWF W en' ∧
     ConsChainEnv en'.s.envs.val env' (k + 1) ∧
     EnvChainGet en'.s.envs.val env' 0 val ∧
-    (∀ i u, EnvChainGet en.s.envs.val parent i u → EnvChainGet en'.s.envs.val env' (i + 1) u) := by
+    (∀ i u, EnvChainGet en.s.envs.val parent i u → EnvChainGet en'.s.envs.val env' (i + 1) u) ∧
+    (∀ i u, EnvChainGet en'.s.envs.val env' (i + 1) u → EnvChainGet en.s.envs.val parent i u) := by
   unfold Kernel.nbe.Engine.extend at h
   obtain ⟨hash, _, h⟩ := bind_eq_ok h
   obtain ⟨⟨p, ei⟩, hp, h⟩ := bind_eq_ok h
+  obtain ⟨hei_inv, hfound_nz⟩ := envIndex_probe_inv hwf.storeInv.extendedInv hp
   cases p with
   | Found e0 =>
     have heq := Result.ok_injective h
@@ -1327,27 +1350,24 @@ theorem engine_extend_spec {W : EvalWorld} {en en' : Kernel.nbe.Engine}
       have := Result.ok_injective (by
         simpa [Kernel.nbe.V.Insts.CoreCmpPartialEqV.eq, core.cmp.impls.PartialEqU32.eq] using hmatch)
       exact this
-    have he0_ne : e0.val ≠ 0 := by
-      intro h0
-      obtain ⟨_, _, _, _, _, _, hv0⟩ := hwf.storeInv.rootEnv
-      have : val = Kernel.nbe.UNUSED := by rw [← hval_eq, ← hn0_eq]; simpa [h0] using hv0
-      exact hval_ne this
+    have he0_ne : e0.val ≠ 0 := hfound_nz e0 rfl
     obtain ⟨_, hbase_lt, _, hrest⟩ := hwf.storeInv.envNodesInv e0.val he0 he0_ne
     obtain ⟨hlen0, hsub0, hfs0⟩ := hrest k hk (by rw [hn0_eq, hpar_eq]; exact hc)
     obtain ⟨hsext, hsinv⟩ := hwf.storeInv.of_same_vecs (s' := { en.s with extended := ei })
       rfl rfl rfl hwf.storeInv.instsEpoch hwf.storeInv.propVal hwf.storeInv.sortsInv
       hwf.storeInv.varsInv hwf.storeInv.importedInv hwf.storeInv.constsInv
       hwf.storeInv.evalInv hwf.storeInv.inferInv hwf.storeInv.instsInv
-      hwf.storeInv.equalInv hwf.storeInv.levelEqsInv
+      hwf.storeInv.equalInv hwf.storeInv.levelEqsInv hei_inv
     have hext : EngineExtends en { en with s := { en.s with extended := ei } } := {
       store := hsext, tEq := rfl, nodesEq := rfl, metaEq := rfl, envEq := rfl,
       localsEq := rfl, paramsEq := rfl, scopeEq := rfl, unsafeEq := rfl, firstTrialEq := rfl, dEq := rfl }
     have hc' : ConsChainEnv en.s.envs.val e0 (k + 1) :=
       .cons he0 hlen0 hsub0 hfs0 hbase_lt (by rw [hn0_eq, hpar_eq]; exact hc)
-    refine ⟨hext, hwf.of_ext hext.toLoose hsinv, hc', ?_, fun i u hgu => ?_⟩
+    refine ⟨hext, hwf.of_ext hext.toLoose hsinv, hc', ?_, fun i u hgu => ?_, fun i u hgu => ?_⟩
     · have h0 := EnvChainGet.zero he0 (by rw [hlen0]; omega) hfs0
       rwa [hn0_eq, hval_eq] at h0
     · exact .succ he0 (by rw [hlen0]; omega) hfs0 (by rw [hn0_eq, hpar_eq]; exact hgu)
+    · cases hgu with | succ _ _ _ hpar => rwa [hn0_eq, hpar_eq] at hpar
   | Vacant slot =>
     simp only [lift, bind_ok] at h
     obtain ⟨p1, hp1, h⟩ := bind_eq_ok h
@@ -1383,19 +1403,21 @@ theorem engine_extend_spec {W : EvalWorld} {en en' : Kernel.nbe.Engine}
     obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
     obtain ⟨i5, _, h⟩ := bind_eq_ok h
     obtain ⟨envs', henvs', h⟩ := bind_eq_ok h
-    obtain ⟨ei1, _, h⟩ := bind_eq_ok h
+    obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
     have heq := Result.ok_injective h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
     have hi4_val : i4.val = k + 1 := by
       have h1 : (1#u32).val = 1 := rfl
       rw [u32_add_val hi4, hp1_len, h1]
+    have henv'_eq : i3.val = en.s.envs.val.length := by simpa [alloc.vec.Vec.len] using hi3_val
+    have hi3_nz : i3.val ≠ 0 := by have := hwf.storeInv.rootEnv.1; omega
+    have hei1_inv : EnvIndexInv ei1 := envIndex_insert_at_inv hei_inv hi3_nz hei1
     have hpush := vec_push_eq_ok henvs'
     obtain ⟨hsext, hsinv⟩ := hwf.storeInv.push_env hpush hc hi4_val hp1_sub rfl hval_lt
-      ⟨hb_lt, by rw [hbn_eq]; exact hbase_zero.1, by rw [hbn_eq]; exact hbase_zero.2⟩
+      ⟨hb_lt, by rw [hbn_eq]; exact hbase_zero.1, by rw [hbn_eq]; exact hbase_zero.2⟩ hei1_inv
     have hext : EngineExtends en { en with s := { en.s with envs := envs', extended := ei1 } } := {
       store := hsext, tEq := rfl, nodesEq := rfl, metaEq := rfl, envEq := rfl,
       localsEq := rfl, paramsEq := rfl, scopeEq := rfl, unsafeEq := rfl, firstTrialEq := rfl, dEq := rfl }
-    have henv'_eq : i3.val = en.s.envs.val.length := by simpa [alloc.vec.Vec.len] using hi3_val
     have henv'_lt : i3.val < envs'.val.length := by rw [hpush, henv'_eq]; simp
     have hget_new : envs'.val[i3.val]'henv'_lt =
         ({ p1 with parent := parent, value := val, len := i4, frame_start := Kernel.nbe.NONE,
@@ -1404,10 +1426,14 @@ theorem engine_extend_spec {W : EvalWorld} {en en' : Kernel.nbe.Engine}
     have hc' : ConsChainEnv envs'.val i3 (k + 1) :=
       .cons henv'_lt (by rw [hget_new]; exact hi4_val) (by rw [hget_new]; exact hp1_sub)
         (by rw [hget_new]) (by rw [hget_new, hpush]; simp; omega) (by rw [hget_new]; exact hc.mono hsext)
-    refine ⟨hext, hwf.of_ext hext.toLoose hsinv, hc', ?_, fun i u hgu => ?_⟩
+    refine ⟨hext, hwf.of_ext hext.toLoose hsinv, hc', ?_, fun i u hgu => ?_, fun i u hgu => ?_⟩
     · have h0 := EnvChainGet.zero henv'_lt (by rw [hget_new]; dsimp only; omega) (by rw [hget_new])
       rwa [hget_new] at h0
     · exact .succ henv'_lt (by rw [hget_new]; dsimp only; omega) (by rw [hget_new]) (by rw [hget_new]; exact hgu.mono hsext)
+    · cases hgu with
+      | succ _ _ _ hpar =>
+        rw [hget_new] at hpar; dsimp only at hpar
+        exact (envChainGet_restrict hwf.storeInv hsext (consChainEnv_in_bounds hc) hpar).1
 
 theorem engine_heartbeat_spec {W : EvalWorld} {en en' : Kernel.nbe.Engine}
     (hwf : EngineWF W en) {r : core.result.Result Unit Kernel.nbe.Failure}
@@ -1727,7 +1753,7 @@ theorem engine_level_eq_spec {W : EvalWorld} (hLeq : LevelEqSound W)
         rfl rfl rfl hwf.storeInv.instsEpoch hwf.storeInv.propVal hwf.storeInv.sortsInv
         hwf.storeInv.varsInv hwf.storeInv.importedInv hwf.storeInv.constsInv
         hwf.storeInv.evalInv hwf.storeInv.inferInv hwf.storeInv.instsInv
-        hwf.storeInv.equalInv hleq'
+        hwf.storeInv.equalInv hleq' hwf.storeInv.extendedInv
       have hext : EngineExtends en { en with s := { en.s with level_eqs := hm } } := {
         store := hsext, tEq := rfl, nodesEq := rfl, metaEq := rfl, envEq := rfl,
         localsEq := rfl, paramsEq := rfl, scopeEq := rfl, unsafeEq := rfl, firstTrialEq := rfl, dEq := rfl }
@@ -1870,7 +1896,7 @@ theorem engine_import_level_spec {W : EvalWorld} {en en' : Kernel.nbe.Engine}
               rfl rfl rfl hwf2.storeInv.instsEpoch hwf2.storeInv.propVal hwf2.storeInv.sortsInv
               hwf2.storeInv.varsInv himp' hwf2.storeInv.constsInv
               hwf2.storeInv.evalInv hwf2.storeInv.inferInv hwf2.storeInv.instsInv
-              hwf2.storeInv.equalInv hwf2.storeInv.levelEqsInv
+              hwf2.storeInv.equalInv hwf2.storeInv.levelEqsInv hwf2.storeInv.extendedInv
             have hext3 : EngineExtends { en1 with s := { en1.s with u := ⟨a2, i2⟩ } }
                 { en1 with s := { en1.s with u := ⟨a2, i2⟩, imported := t' } } := {
               store := hsext3, tEq := rfl, nodesEq := rfl, metaEq := rfl, envEq := rfl,
@@ -1900,11 +1926,12 @@ theorem engine_fast_key_env_closed_spec {en en' : Kernel.nbe.Engine}
     (hc : ConsChainEnv en.s.envs.val env k)
     (hclosed : ∀ m, engineMetas en e.val = some m → m.key_support = .Closed)
     (h : Kernel.nbe.Engine.fast_key_env en env e = Result.ok (res, en')) :
-    en' = en ∧ res = .Ok Kernel.nbe.ROOT := by
+    en' = en ∧ res = .Ok Kernel.nbe.ROOT ∧ ∃ m, engineMetas en e.val = some m := by
   unfold Kernel.nbe.Engine.fast_key_env at h
   rw [engine_view_spec, bind_ok] at h
   obtain ⟨m, hm, h⟩ := bind_eq_ok h
-  have hks := hclosed m (view_meta_spec hm)
+  have hmeta := view_meta_spec hm
+  have hks := hclosed m hmeta
   obtain ⟨⟨sup, mask⟩, hsup, h⟩ := bind_eq_ok h
   have hsup_eq : sup = .Closed := by
     have : Kernel.scope_backend.Meta.impl.key_support m = Result.ok (m.key_support, m.support_or_bound) := rfl
@@ -1913,7 +1940,7 @@ theorem engine_fast_key_env_closed_spec {en en' : Kernel.nbe.Engine}
   subst hsup_eq
   rw [view_root_of_spec hc, bind_ok] at h
   have heq := Result.ok_injective h; obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
-  exact ⟨rfl, rfl⟩
+  exact ⟨rfl, rfl, m, hmeta⟩
 
 private theorem same_closed_pi_strongConv {W : EvalWorld} {s : Kernel.nbe.Store}
     {x y : Kernel.nbe.V} {a b : U32} {e1 f1 : Kernel.nbe.EnvId}
@@ -1994,7 +2021,7 @@ theorem engine_same_closure_spec {W : EvalWorld} {en en' : Kernel.nbe.Engine}
           · obtain ⟨_, hm⟩ := hpx; rw [hx_val, h1] at hm; exact hm.elim
           · obtain ⟨_, hm⟩ := hpx
             rw [hx_val, h1] at hm
-            obtain ⟨_, _, _, _, _, hcd, hcb⟩ := hm
+            obtain ⟨_, _, _, _, _, _, hcd, hcb⟩ := hm
             exact same_closed_pi_strongConv hx hy (hx_val.trans h1) (hy_val.trans h2) hcd hcb
         obtain ⟨b1, _, h⟩ := bind_eq_ok h
         split at h
@@ -2157,7 +2184,7 @@ theorem engine_conv_loop1_spec {W : EvalWorld}
             rfl rfl rfl hwf.storeInv.instsEpoch hwf.storeInv.propVal hwf.storeInv.sortsInv
             hwf.storeInv.varsInv hwf.storeInv.importedInv hwf.storeInv.constsInv
             hwf.storeInv.evalInv hwf.storeInv.inferInv hwf.storeInv.instsInv
-            hequal' hwf.storeInv.levelEqsInv
+            hequal' hwf.storeInv.levelEqsInv hwf.storeInv.extendedInv
           have hext1 : EngineExtends en { en with s := { en.s with equal := back t1 } } := {
             store := hsext, tEq := rfl, nodesEq := rfl, metaEq := rfl, envEq := rfl,
             localsEq := rfl, paramsEq := rfl, scopeEq := rfl, unsafeEq := rfl, firstTrialEq := rfl, dEq := rfl }
@@ -2173,7 +2200,7 @@ theorem engine_conv_loop1_spec {W : EvalWorld}
             rfl rfl rfl hwf.storeInv.instsEpoch hwf.storeInv.propVal hwf.storeInv.sortsInv
             hwf.storeInv.varsInv hwf.storeInv.importedInv hwf.storeInv.constsInv
             hwf.storeInv.evalInv hwf.storeInv.inferInv hwf.storeInv.instsInv
-            hwf.storeInv.equalInv hwf.storeInv.levelEqsInv
+            hwf.storeInv.equalInv hwf.storeInv.levelEqsInv hwf.storeInv.extendedInv
           have hext1 : EngineExtends en { en with s := { en.s with unequal := back t1 } } := {
             store := hsext, tEq := rfl, nodesEq := rfl, metaEq := rfl, envEq := rfl,
             localsEq := rfl, paramsEq := rfl, scopeEq := rfl, unsafeEq := rfl, firstTrialEq := rfl, dEq := rfl }
