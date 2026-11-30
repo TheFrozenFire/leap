@@ -1287,8 +1287,10 @@ const FRONT_BITS: u32 = 18;
 const INST1_BITS: u32 = 18;
 const INST1_SIZE: usize = 1 << INST1_BITS;
 /// The terms an open run of a [`PersistedIndex`] takes before it closes, and its filter, in bits of the hash.
-const OPEN_RUN: usize = 1 << 16;
-const OPEN_BITS: u32 = 20;
+const OPEN_RUN: usize = 1 << 18;
+const OPEN_BITS: u32 = 22;
+/// The filter in front of all of an index's runs, in bits of the hash.
+const INDEX_BITS: u32 = 26;
 
 /// An index of the persisted terms from position `from` of the persistent segment, as runs over consecutive ranges of
 /// positions, the last open. Only the open run is written: it closes once it holds [`OPEN_RUN`] terms, and the closed
@@ -1296,24 +1298,33 @@ const OPEN_BITS: u32 = 20;
 /// process forked from this one (a lane, from the zygote) then keeps sharing those pages while this one grows the
 /// index, instead of keeping the old copy of every page an insert writes.
 struct PersistedIndex {
+    /// A one-bit filter of every term's hash, which most lookups of terms not in the index stop at before trying each
+    /// run's: its bits are only ever set, a few pages a lane copies.
+    bits: Box<[u64]>,
     closed: Vec<Run>,
     open: Run,
 }
 
 impl PersistedIndex {
     fn new(from: usize) -> PersistedIndex {
-        PersistedIndex { closed: Vec::new(), open: Run::new(from, OPEN_BITS) }
+        PersistedIndex { bits: vec![0; (1 << INDEX_BITS) / 64].into_boxed_slice(), closed: Vec::new(), open: Run::new(from, OPEN_BITS) }
     }
     /// The position in the persistent segment of a term of this index equal to `n` (hash `h`).
     #[inline]
     fn find(&self, h: u32, n: &Node, persisted: &[StoredNode]) -> Option<u32> {
+        if !self.may_hold(h) { return None; }
         self.closed.iter().find_map(|run| run.find(h, n, persisted)).or_else(|| self.open.find(h, n, persisted))
+    }
+    #[inline]
+    fn may_hold(&self, h: u32) -> bool {
+        let b = (h >> (32 - INDEX_BITS)) as usize;
+        self.bits[b >> 6] & (1 << (b & 63)) != 0
     }
     /// The position of a term of the closed runs equal to `n`, else the open run's, else the slot where the open run
     /// takes it.
     #[inline]
     fn find_or_slot(&self, h: u32, n: &Node, persisted: &[StoredNode]) -> Result<u32, usize> {
-        if let Some(i) = self.closed.iter().find_map(|run| run.find(h, n, persisted)) { return Ok(i); }
+        if self.may_hold(h) && let Some(i) = self.closed.iter().find_map(|run| run.find(h, n, persisted)) { return Ok(i); }
         let from = self.open.from;
         self.open.table.find(h, n, &persisted[from..]).map(|i| i + from as u32)
     }
@@ -1323,6 +1334,8 @@ impl PersistedIndex {
         let hashes = persisted[from..].iter().map(|node| hash_node(&node.unpack().canonical()));
         self.open.table.insert(slot, h, idx - from as u32, hashes);
         self.open.note(h);
+        let b = (h >> (32 - INDEX_BITS)) as usize;
+        self.bits[b >> 6] |= 1 << (b & 63);
         if self.open.table.len < OPEN_RUN { return; }
         let next = Run::new(persisted.len(), OPEN_BITS);
         self.closed.push(std::mem::replace(&mut self.open, next));
