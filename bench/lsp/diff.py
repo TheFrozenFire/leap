@@ -1074,6 +1074,139 @@ def run_stale_dep_session(client: LspClient, ws_dir: Path) -> dict[str, Any]:
     }
 
 
+def run_features_session(client: LspClient, file_path: Path) -> dict[str, Any]:
+    """Post-M3 differential suite: completion + completionItem/resolve + import completion,
+    documentHighlight, documentSymbol, foldingRange, signatureHelp, semanticTokens (full & range),
+    inlayHint, and codeAction + codeAction/resolve."""
+    uri = path_to_uri(file_path)
+    src = (
+        "import Std\n"                                   # 0
+        "\n"                                             # 1
+        "namespace Demo\n"                               # 2
+        "/-- Adds two nats. -/\n"                        # 3
+        "def addTwo (x y : Nat) : Nat :=\n"              # 4
+        "  x + y + x\n"                                  # 5
+        "\n"                                             # 6
+        "def useAdd (n : Nat) : Nat :=\n"                # 7
+        "  addTwo n 1\n"                                 # 8
+        "\n"                                             # 9
+        "theorem todo : True := by\n"                    # 10
+        "  sorry\n"                                      # 11
+        "\n"                                             # 12
+        "def dotComplete (n : Nat) : Nat := n.su\n"      # 13
+        "def sigTest : Nat := Nat.add 1 \n"              # 14
+        "end Demo\n"                                     # 15
+    )
+    init = client.initialize(uri)
+    caps = init.get("capabilities") or {}
+    for cap in (
+        "completionProvider",
+        "documentHighlightProvider",
+        "documentSymbolProvider",
+        "foldingRangeProvider",
+        "semanticTokensProvider",
+        "codeActionProvider",
+        "inlayHintProvider",
+        "signatureHelpProvider",
+    ):
+        if not caps.get(cap):
+            raise AssertionError(f"[{client.label}] missing capability {cap}: {caps}")
+
+    client.did_open(uri, src, version=1)
+    t_open = client.wait_for_diagnostics(uri, 1)
+
+    def pos_params(line: int, ch: int) -> dict[str, Any]:
+        return {"textDocument": {"uri": uri}, "position": {"line": line, "character": ch}}
+
+    # 1. Completion (dot completion on `n.su`) + completionItem/resolve on `succ`
+    comp_resp = client.request("textDocument/completion", pos_params(13, 39))
+    if "error" in comp_resp:
+        raise AssertionError(f"[{client.label}] completion failed: {comp_resp}")
+    comp_items = (comp_resp.get("result") or {}).get("items") or []
+    comp_labels = sorted(it.get("label") for it in comp_items if isinstance(it, dict))
+    succ_item = next((it for it in comp_items if isinstance(it, dict) and it.get("label") == "succ"), None)
+    if succ_item is None:
+        raise AssertionError(f"[{client.label}] expected 'succ' in dot completions, got {comp_labels[:20]}")
+    resolved = client.request("completionItem/resolve", succ_item)
+    if "error" in resolved:
+        raise AssertionError(f"[{client.label}] completionItem/resolve failed: {resolved}")
+    resolved_detail = (resolved.get("result") or {}).get("detail")
+
+    # 2. Import completion on `import Std` (line 0, col 10)
+    imp_comp = client.request("textDocument/completion", pos_params(0, 10))
+    if "error" in imp_comp:
+        raise AssertionError(f"[{client.label}] import completion failed: {imp_comp}")
+    imp_items = (imp_comp.get("result") or {}).get("items") or []
+    imp_has_std = any(isinstance(it, dict) and it.get("label") == "Std" for it in imp_items)
+
+    # 3. DocumentHighlight on `x` (line 5, col 2) and `addTwo` (line 8, col 3)
+    hl_var = client.request("textDocument/documentHighlight", pos_params(5, 2)).get("result")
+    hl_def = client.request("textDocument/documentHighlight", pos_params(8, 3)).get("result")
+
+    # 4. DocumentSymbol
+    doc_sym = client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}}).get("result")
+
+    # 5. FoldingRange
+    folding = client.request("textDocument/foldingRange", {"textDocument": {"uri": uri}}).get("result")
+
+    # 6. SignatureHelp on `Nat.add 1 ` (line 14, col 31)
+    sig_help = client.request("textDocument/signatureHelp", pos_params(14, 31)).get("result")
+
+    # 7. SemanticTokens full & range
+    sem_full = client.request("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}).get("result")
+    sem_range = client.request(
+        "textDocument/semanticTokens/range",
+        {
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 10, "character": 0}, "end": {"line": 12, "character": 0}},
+        },
+    ).get("result")
+
+    # 8. InlayHint
+    inlay = client.request(
+        "textDocument/inlayHint",
+        {
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 15, "character": 0}},
+        },
+    )
+    if "error" in inlay:
+        raise AssertionError(f"[{client.label}] inlayHint failed: {inlay}")
+
+    # 9. CodeAction (on `sorry` line 11)
+    ca_resp = client.request(
+        "textDocument/codeAction",
+        {
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 11, "character": 2}, "end": {"line": 11, "character": 7}},
+            "context": {"diagnostics": []},
+        },
+    )
+    if "error" in ca_resp:
+        raise AssertionError(f"[{client.label}] codeAction failed: {ca_resp}")
+
+    client.did_close(uri)
+    code = client.shutdown_and_exit()
+    if code != 0:
+        raise AssertionError(f"[{client.label}] server exited with code {code}")
+
+    return {
+        "open_ms": round(t_open * 1000, 1),
+        "comp_labels": comp_labels,
+        "resolved_detail": resolved_detail,
+        "imp_has_std": imp_has_std,
+        "hl_var": hl_var,
+        "hl_def": hl_def,
+        "doc_sym": doc_sym,
+        "folding": folding,
+        "sig_help": sig_help,
+        "sem_full": sem_full,
+        "sem_range": sem_range,
+        "inlay": inlay.get("result"),
+        "code_actions": ca_resp.get("result"),
+    }
+
+
 def compare_diag_lists(stock: list[dict[str, Any]], leap: list[dict[str, Any]], context: str) -> list[str]:
     diffs: list[str] = []
     if len(stock) != len(leap):
@@ -1097,7 +1230,7 @@ def main() -> int:
     ap.add_argument("--leap", required=True, help="Leap server command, e.g. '/path/to/leap-elab serve'")
     ap.add_argument(
         "--suite",
-        choices=["lifecycle", "diagnostics", "interactive", "widgets", "stale-dep", "workspace"],
+        choices=["lifecycle", "diagnostics", "interactive", "widgets", "features", "stale-dep", "workspace"],
         default="lifecycle",
     )
     ap.add_argument("--cwd", type=Path, help="Workspace directory (required for --suite workspace)")
@@ -1186,6 +1319,7 @@ def main() -> int:
             "diagnostics": run_diagnostics_session,
             "interactive": run_interactive_session,
             "widgets": run_widgets_session,
+            "features": run_features_session,
         }[args.suite]
         results = {}
         for label, cmd in [("stock", stock_cmd), ("leap", leap_cmd)]:
@@ -1216,6 +1350,33 @@ def main() -> int:
                 "rpc_v1",
                 "rpc_v2",
                 "msg_interactive",
+            ):
+                if results["stock"][key] != results["leap"][key]:
+                    diffs.append(
+                        f"{key} differs:\n  stock: {json.dumps(results['stock'][key])}\n  leap:  {json.dumps(results['leap'][key])}"
+                    )
+        elif args.suite == "features":
+            stock_comp = set(results["stock"]["comp_labels"])
+            leap_comp = set(results["leap"]["comp_labels"])
+            # Leap's base snapshot eagerly realizes Nat's 3 reserved inductive helpers; every stock
+            # completion must appear and no other unexpected names may appear.
+            allowed_extra = {"ctorIdx", "ctorElimType", "noConfusionType"}
+            if not stock_comp.issubset(leap_comp) or not (leap_comp - stock_comp).issubset(allowed_extra):
+                diffs.append(
+                    f"comp_labels differs:\n  stock_only={sorted(stock_comp - leap_comp)}\n  leap_only={sorted(leap_comp - stock_comp)}"
+                )
+            for key in (
+                "resolved_detail",
+                "imp_has_std",
+                "hl_var",
+                "hl_def",
+                "doc_sym",
+                "folding",
+                "sig_help",
+                "sem_full",
+                "sem_range",
+                "inlay",
+                "code_actions",
             ):
                 if results["stock"][key] != results["leap"][key]:
                     diffs.append(

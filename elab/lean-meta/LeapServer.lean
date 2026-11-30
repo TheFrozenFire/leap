@@ -4,6 +4,8 @@ as a stock `Lean.Server.FileWorker.EditableDocument` + `RequestContext` so stock
 hover, go-to-definition, plain goal, interactive goal, interactive diagnostics, and
 RPC handlers run directly on `lean-rt`.
 -/
+import Lean.Server.CodeActions.UnknownIdentifier
+import Lean.Server.Completion.ImportCompletion
 import Lean.Server.FileWorker.RequestHandling
 import Lean.Server.FileWorker.WidgetRequests
 import Lean.Server.GoTo
@@ -20,6 +22,9 @@ open Lean.Widget
 
 /-- Global per-worker RPC sessions map (mirrors `FileWorker.WorkerState.rpcSessions`). -/
 initialize rpcSessionsRef : IO.Ref (Std.TreeMap UInt64 (IO.Ref RpcSession)) ← IO.mkRef {}
+
+/-- Cached available import names for `textDocument/completion` in file headers. -/
+initialize availableImportsRef : IO.Ref (Option ImportCompletion.AvailableImports) ← IO.mkRef none
 
 /-- Per-command (or header) snapshot input supplied by leap's Rust file worker. -/
 structure SnapInput where
@@ -210,6 +215,13 @@ private def runRequestJson [ToJson α] (doc : EditableDocument) (initParams : In
     | .error e => return encodeErr e.code e.message
     | .ok val => return encodeOk (toJson val)
 
+private def runDirectJson [ToJson α] (doc : EditableDocument) (initParams : InitializeParams)
+    (act : RequestM α) : IO String := do
+  let rc ← mkRequestContext doc initParams
+  match ← (act.run rc).toBaseIO with
+  | .error e => return encodeErr e.code e.message
+  | .ok val => return encodeOk (toJson val)
+
 private def parseJsonParam [FromJson α] (paramsJson : String) : Except RequestError α :=
   match Json.parse paramsJson with
   | .error e => .error (.invalidParams s!"Invalid JSON: {e}")
@@ -301,5 +313,81 @@ def handleRpcCall (doc : EditableDocument) (initParams : InitializeParams) (para
         return encodeOk encoded
     else
       runRequestJson doc initParams (Server.handleRpcCall p)
+
+def handleCompletion (doc : EditableDocument) (initParams : InitializeParams) (paramsJson : String) : IO String := do
+  match parseJsonParam (α := CompletionParams) paramsJson with
+  | .error e => return encodeErr e.code e.message
+  | .ok p =>
+    if ImportCompletion.isImportCompletionRequest doc.meta.text ⟨doc.initSnap.stx⟩ p then
+      let avail ← match ← availableImportsRef.get with
+        | some a => pure a
+        | none =>
+          let a ← ImportCompletion.collectAvailableImportsFromSrcSearchPath
+          availableImportsRef.set (some a)
+          pure a
+      let list := ImportCompletion.find doc.meta.uri p.position doc.meta.text ⟨doc.initSnap.stx⟩ avail
+      return encodeOk (toJson list)
+    else
+      let rc ← mkRequestContext doc initParams
+      match ← ((FileWorker.handleCompletion p).run rc).toBaseIO with
+      | .error e => return encodeErr e.code e.message
+      | .ok task =>
+        match task.get with
+        | .error e => return encodeErr e.code e.message
+        | .ok val => return "{\"ok\":" ++ val.compressFast ++ "}"
+
+def handleCompletionItemResolve (doc : EditableDocument) (initParams : InitializeParams) (paramsJson : String) : IO String := do
+  match parseJsonParam (α := CompletionItem) paramsJson with
+  | .error e => return encodeErr e.code e.message
+  | .ok p => runRequestJson doc initParams (FileWorker.handleCompletionItemResolve p)
+
+def handleDocumentHighlight (doc : EditableDocument) (initParams : InitializeParams) (paramsJson : String) : IO String := do
+  match parseJsonParam (α := DocumentHighlightParams) paramsJson with
+  | .error e => return encodeErr e.code e.message
+  | .ok p => runRequestJson doc initParams (FileWorker.handleDocumentHighlight p)
+
+def handleDocumentSymbol (doc : EditableDocument) (initParams : InitializeParams) (paramsJson : String) : IO String := do
+  match parseJsonParam (α := DocumentSymbolParams) paramsJson with
+  | .error e => return encodeErr e.code e.message
+  | .ok p => runRequestJson doc initParams (FileWorker.handleDocumentSymbol p)
+
+def handleFoldingRange (doc : EditableDocument) (initParams : InitializeParams) (paramsJson : String) : IO String := do
+  match parseJsonParam (α := FoldingRangeParams) paramsJson with
+  | .error e => return encodeErr e.code e.message
+  | .ok p => runRequestJson doc initParams (FileWorker.handleFoldingRange p)
+
+def handleSignatureHelp (doc : EditableDocument) (initParams : InitializeParams) (paramsJson : String) : IO String := do
+  match parseJsonParam (α := SignatureHelpParams) paramsJson with
+  | .error e => return encodeErr e.code e.message
+  | .ok p => runRequestJson doc initParams (FileWorker.handleSignatureHelp p)
+
+def handleSemanticTokensFull (doc : EditableDocument) (initParams : InitializeParams) (paramsJson : String) : IO String := do
+  match parseJsonParam (α := SemanticTokensParams) paramsJson with
+  | .error e => return encodeErr e.code e.message
+  | .ok p => runDirectJson doc initParams do
+    let (resp, _) ← FileWorker.handleSemanticTokensFull p ⟨⟩
+    return resp.response
+
+def handleSemanticTokensRange (doc : EditableDocument) (initParams : InitializeParams) (paramsJson : String) : IO String := do
+  match parseJsonParam (α := SemanticTokensRangeParams) paramsJson with
+  | .error e => return encodeErr e.code e.message
+  | .ok p => runRequestJson doc initParams (FileWorker.handleSemanticTokensRange p)
+
+def handleInlayHints (doc : EditableDocument) (initParams : InitializeParams) (paramsJson : String) : IO String := do
+  match parseJsonParam (α := InlayHintParams) paramsJson with
+  | .error e => return encodeErr e.code e.message
+  | .ok p => runDirectJson doc initParams do
+    let (resp, _) ← FileWorker.handleInlayHints p FileWorker.InlayHintState.init
+    return resp.response
+
+def handleCodeAction (doc : EditableDocument) (initParams : InitializeParams) (paramsJson : String) : IO String := do
+  match parseJsonParam (α := CodeActionParams) paramsJson with
+  | .error e => return encodeErr e.code e.message
+  | .ok p => runRequestJson doc initParams (Server.handleCodeAction p)
+
+def handleCodeActionResolve (doc : EditableDocument) (initParams : InitializeParams) (paramsJson : String) : IO String := do
+  match parseJsonParam (α := CodeAction) paramsJson with
+  | .error e => return encodeErr e.code e.message
+  | .ok p => runRequestJson doc initParams (Server.handleCodeActionResolve p)
 
 end LeapServer

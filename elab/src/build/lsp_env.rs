@@ -1420,6 +1420,11 @@ impl LspSession {
         self.cx.e.lean_meta_lsp_rpc_call(doc, init, params_json)
     }
 
+    pub(crate) fn handle_lean_request(&mut self, fn_name: &str, params_json: &str) -> Result<String, String> {
+        let (doc, init) = self.ensure_document()?;
+        self.cx.e.lean_meta_lsp_request(fn_name, doc, init, params_json)
+    }
+
     pub(crate) fn dispatch_request(&mut self, method: &str, params_json: &str) -> Result<String, String> {
         match method {
             "$/lean/rpc/connect" => self.rpc_connect(),
@@ -1430,6 +1435,17 @@ impl LspSession {
             "$/lean/plainGoal" => self.handle_plain_goal(params_json),
             "$/lean/plainTermGoal" => self.handle_plain_term_goal(params_json),
             "$/lean/rpc/call" => self.handle_rpc_call(params_json),
+            "textDocument/completion" => self.handle_lean_request("LeapServer.handleCompletion", params_json),
+            "completionItem/resolve" => self.handle_lean_request("LeapServer.handleCompletionItemResolve", params_json),
+            "textDocument/documentHighlight" => self.handle_lean_request("LeapServer.handleDocumentHighlight", params_json),
+            "textDocument/documentSymbol" => self.handle_lean_request("LeapServer.handleDocumentSymbol", params_json),
+            "textDocument/foldingRange" => self.handle_lean_request("LeapServer.handleFoldingRange", params_json),
+            "textDocument/signatureHelp" => self.handle_lean_request("LeapServer.handleSignatureHelp", params_json),
+            "textDocument/semanticTokens/full" => self.handle_lean_request("LeapServer.handleSemanticTokensFull", params_json),
+            "textDocument/semanticTokens/range" => self.handle_lean_request("LeapServer.handleSemanticTokensRange", params_json),
+            "textDocument/inlayHint" => self.handle_lean_request("LeapServer.handleInlayHints", params_json),
+            "textDocument/codeAction" => self.handle_lean_request("LeapServer.handleCodeAction", params_json),
+            "codeAction/resolve" => self.handle_lean_request("LeapServer.handleCodeActionResolve", params_json),
             _ => Err(format!("No request handler found for '{method}'")),
         }
     }

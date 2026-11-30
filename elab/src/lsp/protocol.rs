@@ -68,10 +68,18 @@ pub struct TextDocumentSyncOptions {
 #[serde(rename_all = "camelCase")]
 pub struct ServerCapabilities {
     pub text_document_sync: TextDocumentSyncOptions,
+    pub completion_provider: Value,
     pub hover_provider: bool,
     pub definition_provider: bool,
     pub declaration_provider: bool,
     pub type_definition_provider: bool,
+    pub document_highlight_provider: bool,
+    pub document_symbol_provider: bool,
+    pub folding_range_provider: bool,
+    pub semantic_tokens_provider: Value,
+    pub code_action_provider: Value,
+    pub inlay_hint_provider: Value,
+    pub signature_help_provider: Value,
     pub color_provider: Value,
     pub experimental: Value,
 }
@@ -99,10 +107,43 @@ pub fn m1_initialize_result() -> InitializeResult {
                 will_save_wait_until: false,
                 save: SaveOptions { include_text: true },
             },
+            completion_provider: serde_json::json!({
+                "triggerCharacters": ["."],
+                "resolveProvider": true
+            }),
             hover_provider: true,
             definition_provider: true,
             declaration_provider: true,
             type_definition_provider: true,
+            document_highlight_provider: true,
+            document_symbol_provider: true,
+            folding_range_provider: true,
+            semantic_tokens_provider: serde_json::json!({
+                "legend": {
+                    "tokenTypes": [
+                        "keyword", "variable", "property", "function", "namespace", "type", "class",
+                        "enum", "interface", "struct", "typeParameter", "parameter", "enumMember",
+                        "event", "method", "macro", "modifier", "comment", "string", "number",
+                        "regexp", "operator", "decorator", "leanSorryLike"
+                    ],
+                    "tokenModifiers": [
+                        "declaration", "definition", "readonly", "static", "deprecated", "abstract",
+                        "async", "modification", "documentation", "defaultLibrary"
+                    ]
+                },
+                "full": true,
+                "range": true
+            }),
+            code_action_provider: serde_json::json!({
+                "resolveProvider": true,
+                "codeActionKinds": ["quickfix", "refactor", "source.organizeImports"]
+            }),
+            inlay_hint_provider: serde_json::json!({
+                "resolveProvider": false
+            }),
+            signature_help_provider: serde_json::json!({
+                "triggerCharacters": [" "]
+            }),
             color_provider: serde_json::json!({}),
             experimental: serde_json::json!({
                 "rpcProvider": {
@@ -334,7 +375,23 @@ pub fn extract_uri(params: &Value) -> Option<&str> {
     if let Some(uri) = params.get("uri").and_then(Value::as_str) {
         return Some(uri);
     }
-    params.get("textDocument").and_then(|td| td.get("uri")).and_then(Value::as_str)
+    if let Some(uri) = params.get("textDocument").and_then(|td| td.get("uri")).and_then(Value::as_str) {
+        return Some(uri);
+    }
+    // `completionItem/resolve` serializes `ResolvableCompletionItemData` as `[uri, line, char, ...]`,
+    // while `codeAction/resolve` nests `{ "params": { "textDocument": { "uri": ... } } }` in `data`.
+    if let Some(data) = params.get("data") {
+        if let Some(uri) = data.as_array().and_then(|arr| arr.first()).and_then(Value::as_str) {
+            return Some(uri);
+        }
+        if let Some(uri) = data.get("uri").and_then(Value::as_str) {
+            return Some(uri);
+        }
+        if let Some(uri) = data.get("params").and_then(extract_uri) {
+            return Some(uri);
+        }
+    }
+    None
 }
 
 /// Convert an absolute filesystem path to a `file://` URI (percent-encoding reserved bytes).
@@ -411,5 +468,16 @@ mod tests {
         let u = path_to_uri(&p);
         assert!(u.starts_with("file:///tmp/dir%20with%20space/"));
         assert_eq!(uri_to_path(&u), Some(p));
+    }
+
+    #[test]
+    fn extract_uri_handles_completion_and_code_action_resolve() {
+        let ci = serde_json::json!({ "label": "succ", "data": ["file:///tmp/A.lean", 3, 5] });
+        assert_eq!(extract_uri(&ci), Some("file:///tmp/A.lean"));
+        let ca = serde_json::json!({
+            "title": "Add import",
+            "data": { "params": { "textDocument": { "uri": "file:///tmp/B.lean" } } }
+        });
+        assert_eq!(extract_uri(&ca), Some("file:///tmp/B.lean"));
     }
 }

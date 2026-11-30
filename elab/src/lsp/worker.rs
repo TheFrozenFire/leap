@@ -71,6 +71,20 @@ fn request_ready_at(method: &str, params_json: &str, file_map: &FileMap, elabora
     if method == "$/lean/rpc/connect" {
         return true;
     }
+    if matches!(
+        method,
+        "textDocument/documentHighlight"
+            | "textDocument/documentSymbol"
+            | "textDocument/foldingRange"
+            | "textDocument/semanticTokens/full"
+            | "textDocument/semanticTokens/range"
+            | "textDocument/inlayHint"
+            | "textDocument/codeAction"
+            | "codeAction/resolve"
+            | "completionItem/resolve"
+    ) {
+        return false;
+    }
     let Ok(val) = serde_json::from_str::<Value>(params_json) else {
         return false;
     };
@@ -274,6 +288,17 @@ pub fn run(_args: &[String]) -> i32 {
                     | "textDocument/definition"
                     | "textDocument/declaration"
                     | "textDocument/typeDefinition"
+                    | "textDocument/completion"
+                    | "completionItem/resolve"
+                    | "textDocument/documentHighlight"
+                    | "textDocument/documentSymbol"
+                    | "textDocument/foldingRange"
+                    | "textDocument/signatureHelp"
+                    | "textDocument/semanticTokens/full"
+                    | "textDocument/semanticTokens/range"
+                    | "textDocument/inlayHint"
+                    | "textDocument/codeAction"
+                    | "codeAction/resolve"
                     | "$/lean/plainGoal"
                     | "$/lean/plainTermGoal"
                     | "$/lean/rpc/connect"

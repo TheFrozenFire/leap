@@ -289,10 +289,20 @@ pub(crate) fn handle_rpc_call<C: Core>(
     init_params: O,
     params_json: &str,
 ) -> Result<String, String> {
+    handle_json_request(rt, "LeapServer.handleRpcCall", doc, init_params, params_json)
+}
+
+pub(crate) fn handle_json_request<C: Core>(
+    rt: &mut Rt<H<C>>,
+    fn_name: &str,
+    doc: O,
+    init_params: O,
+    params_json: &str,
+) -> Result<String, String> {
     let s = unsafe { Obj::from_raw(mk_string(params_json)) };
     let out = call_io(
         rt,
-        "LeapServer.handleRpcCall",
+        fn_name,
         &[Arg::Obj(doc), Arg::Obj(init_params), Arg::Obj(s.borrow().raw())],
     )?;
     Ok(out.borrow().str().to_owned())
