@@ -2713,3 +2713,10 @@ fn lean_command_elaborates_parser_declaration() {
         ("CompPoly", include_str!("fixtures/tagged_region_root.lean")),
     ]);
 }
+
+/// `grind`'s term argument `(by aesop : t)` records extra module uses (`extraModUses`) of the lemmas aesop's simp
+/// uses only in an environment `grind` goes back from, as stock does.
+#[test]
+fn grind_term_argument_module_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_aesop_param.lean"))]);
+}
