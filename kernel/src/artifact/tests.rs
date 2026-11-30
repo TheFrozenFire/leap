@@ -1456,3 +1456,85 @@ fn a_restage_refuses_an_open_checkpoint_and_an_entered_module() {
     replay.rollback(checkpoint).unwrap();
     write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).unwrap();
 }
+
+/// Module `module`, over `Foundation`, with a theorem of display name `eagerReduce` (a builtin's): under its own name
+/// when nothing it sees declares the name, else under a fresh copy.
+fn eager_reduce(input: &mut Input, module: &Module<'_>) -> Section {
+    let checkpoint = begin(input, module);
+    let claim = input.env.name("Claim");
+    let claim = input.visible_constant(claim);
+    let ty = input.t.constant(claim, &[]);
+    let proof = input.env.name("Claim.proof");
+    let proof = input.visible_constant(proof);
+    let value = input.t.constant(proof, &[]);
+    let display = input.env.name(crate::nbe::EAGER_REDUCE_NAME);
+    let name = input.declaration_name(display);
+    input.declare(Declaration::Theorem { signature: Signature { name, params: vec![], ty }, value }).unwrap();
+    input.commit_module_artifact(checkpoint, module, Provenance::Source).unwrap()
+}
+
+/// The builtin `eagerReduce` a check in `module` (over its imports, installed) sees, by its spelling, once the module
+/// declares `eagerReduce` itself and then an axiom; and the module's commit, which a section relocating a builtin
+/// refuses.
+fn builtin_seen(input: &mut Input, module: &Module<'_>) -> (Option<String>, std::result::Result<Section, String>) {
+    let checkpoint = input.begin_module_artifact(module).unwrap();
+    let claim = input.env.name("Claim");
+    let claim = input.visible_constant(claim);
+    let ty = input.t.constant(claim, &[]);
+    let proof = input.env.name("Claim.proof");
+    let proof = input.visible_constant(proof);
+    let value = input.t.constant(proof, &[]);
+    let display = input.env.name(crate::nbe::EAGER_REDUCE_NAME);
+    let copy = input.declaration_name(display);
+    assert_ne!(copy, display, "a module not importing the builtin's owner mints a copy of its name");
+    input.declare(Declaration::Theorem { signature: Signature { name: copy, params: vec![], ty }, value }).unwrap();
+    let user = axiom(input, "user", ty);
+    let job = input.jobs.iter().find(|job| job.decl.name == user).unwrap();
+    let seen = job.context.get(crate::nbe::EAGER_REDUCE_NAME).map(|n| input.env.names[n as usize].to_string());
+    (seen, input.commit_module_artifact(checkpoint, module, Provenance::Source).map_err(|e| e.to_string()))
+}
+
+/// `Owner` declares the builtin's name; `Minter`, checked over `Foundation` alone, mints a copy of it and routes its
+/// spelling to the copy, so it has no builtin `eagerReduce`. Over a replay restaged after each import, it routes alike
+/// and its commit has the same outcome as over the replay alone.
+#[test]
+fn a_restaged_replay_keeps_a_route_to_a_minted_copy() {
+    use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
+    let mut producer = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let f = foundation(&mut producer, &foundation_module);
+    let over_f = [Import { module: 1, hash: f.hash }];
+    let owner = module(2, "Owner", &over_f);
+    let o = eager_reduce(&mut producer, &owner);
+    let minter = module(3, "Minter", &over_f);
+    let modules = [(&foundation_module, &f), (&owner, &o)];
+
+    let mut replay = input();
+    for (module, section) in modules {
+        import(&mut replay, module, section);
+    }
+    replay.name_native_module(minter.index, minter.name).unwrap();
+    let (seen, replayed) = builtin_seen(&mut replay, &minter);
+    assert_eq!(seen, None, "the minter's spelling routes to its copy");
+
+    let named = [&foundation_module, &owner, &minter];
+    let mut restaged = input();
+    for module in named {
+        restaged.name_native_module(module.index, module.name).unwrap();
+    }
+    let files = [BootstrapImageFile::new(), BootstrapImageFile::new()];
+    let mut sections = Vec::new();
+    for (i, (module, section)) in modules.into_iter().enumerate() {
+        assert_eq!(restaged.import_module_artifact(module, &section.bytes, section.hash).unwrap(), Provenance::Source);
+        sections.push((module.index, section.hash));
+        write_bootstrap(&restaged, &files[i].0, &sections, TOOLCHAIN).unwrap();
+        restaged = load_bootstrap_mapped(files[i].backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+        for later in &named[i + 1..] {
+            restaged.name_native_module(later.index, later.name).unwrap();
+        }
+    }
+    let (restaged_seen, restaged_commit) = builtin_seen(&mut restaged, &minter);
+    assert_eq!(restaged_seen, seen);
+    assert!(replayed.as_ref().is_err_and(|e| e.contains("relocate a reserved or builtin declaration")), "{:?}", replayed.as_ref().err());
+    assert_eq!(restaged_commit.map(|s| (s.bytes, s.hash)), replayed.map(|s| (s.bytes, s.hash)));
+}
