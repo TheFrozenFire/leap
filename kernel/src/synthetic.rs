@@ -29,6 +29,19 @@ const FIXED: [&str; 25] = [
 /// Every spelling a check resolves. A spelling is compared by display string (`Environment::name_map`), which names
 /// one structural name only for strings like these: dotted components, none empty, without the `«»` quoting or the `#`
 /// of numeric components (`a_spelling_displays_one_structural_name`).
+/// The names the kernel recognizes a declaration of by its spelling, which an import root's input never declares at
+/// their exact keys: every spelling a context resolves ([`spellings`]) and every name an artifact cannot relocate
+/// ([`crate::builtins::fixed_artifact_name`]).
+pub(crate) fn protected_spellings() -> &'static FxHashSet<Arc<str>> {
+    static PROTECTED: OnceLock<FxHashSet<Arc<str>>> = OnceLock::new();
+    PROTECTED.get_or_init(|| spellings().iter().cloned().chain(crate::builtins::FIXED_ARTIFACT_NAMES.iter().map(|&s| Arc::from(s))).collect())
+}
+
+/// Whether name `n` is one of the [`protected_spellings`].
+pub(crate) fn is_protected(env: &Environment, n: Name) -> bool {
+    env.names().try_get(n as usize).is_some_and(|text| protected_spellings().contains(text.as_ref()))
+}
+
 pub(crate) fn spellings() -> &'static FxHashSet<Arc<str>> {
     static SPELLINGS: OnceLock<FxHashSet<Arc<str>>> = OnceLock::new();
     SPELLINGS.get_or_init(|| {
@@ -119,5 +132,19 @@ mod tests {
             assert!(!spelling.contains(['«', '»', '#']), "{spelling}");
             assert!(spelling.split('.').all(|part| !part.is_empty()), "{spelling}");
         }
+    }
+
+    /// The protected spellings are exactly the context spellings and the names an artifact cannot relocate, which
+    /// `FIXED_ARTIFACT_NAMES` lists as `fixed_artifact_name` accepts them: 141 in all.
+    #[test]
+    fn protected_spellings_are_the_spellings_and_the_fixed_artifact_names() {
+        use super::*;
+        let fixed = crate::builtins::FIXED_ARTIFACT_NAMES;
+        assert_eq!(fixed.iter().collect::<FxHashSet<_>>().len(), fixed.len());
+        assert!(fixed.iter().all(|name| crate::builtins::fixed_artifact_name(name)));
+        assert!(spellings().iter().all(|s| crate::builtins::fixed_artifact_name(s) == fixed.contains(&s.as_ref())));
+        let union: FxHashSet<Arc<str>> = spellings().iter().cloned().chain(fixed.iter().map(|&s| Arc::from(s))).collect();
+        assert_eq!(*protected_spellings(), union);
+        assert_eq!(protected_spellings().len(), 141);
     }
 }
