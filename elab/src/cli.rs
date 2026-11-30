@@ -289,6 +289,9 @@ struct Workspace {
     base: PathBuf,
     /// leap's own files in the workspace.
     state: PathBuf,
+    /// Whether the last plan ([`Workspace::plan`]) came from the plan cache: what its resolver run observed, the
+    /// dependency packages' checkouts among it, is unchanged.
+    cached_plan: std::cell::Cell<bool>,
 }
 
 impl Workspace {
@@ -298,7 +301,7 @@ impl Workspace {
         use_toolchain(&base);
         let state = dir.join(".lake/leap");
         std::fs::create_dir_all(&state).unwrap_or_else(|e| fail(&format!("{}: {e}", state.display())));
-        Workspace { dir, prefix, base, state }
+        Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false) }
     }
 
     /// The build plan of `targets` (`LakeOptions`' `plan`, run in the workspace's directory from the [`resolver`]),
@@ -314,7 +317,9 @@ impl Workspace {
         // SAFETY: the command line's process has one thread; what it starts inherits the environment.
         unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
-        if let Some(plan) = plan_cache::lookup(&entry, &path) { return plan; }
+        let cached = plan_cache::lookup(&entry, &path);
+        self.cached_plan.set(cached.is_some());
+        if let Some(plan) = cached { return plan; }
         let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string()];
         args.extend(targets.iter().cloned());
         let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &[]);
@@ -399,14 +404,30 @@ impl Workspace {
     /// caches off and leap as the `lean` the targets' programs find: [`lean_main`]): each library's extra dependency
     /// targets, and its link objects and libraries linked into one shared library ([`link_natives`]), which
     /// `.lake/leap/natives.json` names for each of the library's modules, for the build to load before their native
-    /// code (`precompiled::set_natives`).
+    /// code (`precompiled::set_natives`). Libraries of the dependency packages alone, of the same list as the last
+    /// build's, whose outputs are all there, under a plan from the plan cache (the packages' checkouts unchanged), are
+    /// the last build's: Lake's build of them is not run again.
     fn natives(&self, plan: &Plan) {
         let path = self.state.join("natives.json");
         let _ = std::fs::remove_file(&path);
         if plan.natives.is_empty() { return; }
         let list = self.state.join("natives.txt");
         let lines: String = plan.natives.iter().map(|n| format!("{} {}\n", n.package, n.library)).collect();
-        std::fs::write(&list, lines).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
+        let built = self.state.join("natives-built.json");
+        let unchanged = self.cached_plan.get()
+            && plan.natives.iter().all(|n| plan.root.as_deref() != Some(n.package.as_str()))
+            && std::fs::read_to_string(&list).is_ok_and(|last| last == lines)
+            && std::fs::read_to_string(&built).ok().and_then(|text| serde_json::from_str::<Vec<serde_json::Value>>(&text).ok())
+                .is_some_and(|rows| rows.iter().all(|row| ["objects", "libraries"].iter().all(|field| {
+                    row[field].as_array().is_some_and(|files| files.iter().all(|f| f.as_str().is_some_and(|f| self.dir.join(f).exists())))
+                })));
+        std::fs::write(&list, &lines).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
+        if !unchanged { self.build_natives(&list, &built); }
+        self.link_natives_of(plan, &built, &path);
+    }
+
+    /// Lake's build of the libraries the file `list` names ([`Workspace::natives`]), what it built written to `built`.
+    fn build_natives(&self, list: &Path, built: &Path) {
         // The Lean installation the resolver's Lake runs with (`loadWorkspaceHere`'s install path): `bin/lean`, leap, and
         // `include/lean`, Lean's C headers, which a package's `buildO` compiles against (`getLeanIncludeDir`), as stock's
         // toolchain has them.
@@ -423,12 +444,17 @@ impl Workspace {
             std::fs::write(include.join(name), text).unwrap_or_else(|e| fail(&format!("{}: {e}", include.display())));
         }
         let search = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
-        let built = self.state.join("natives-built.json");
+        // A run that fails leaves no record of what an earlier one built.
+        let _ = std::fs::remove_file(built);
         let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), sysroot.display().to_string()];
         let (code, _, output) = run_main(&resolver(&self.base, &[]), "LakeOptions", &args, &leap, &self.dir,
             &[("LAKE_NO_CACHE", "1".into()), ("PATH", search)]);
         std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output");
         if code != 0 { std::process::exit(1); }
+    }
+
+    /// `.lake/leap/natives.json` (`path`) from what Lake built of the plan's libraries (`built`, [`Workspace::natives`]).
+    fn link_natives_of(&self, plan: &Plan, built: &Path, path: &Path) {
         #[derive(serde::Deserialize)]
         struct Built { package: String, library: String, objects: Vec<PathBuf>, libraries: Vec<PathBuf> }
         let built: Vec<Built> = serde_json::from_str(&std::fs::read_to_string(&built).unwrap_or_else(|e| fail(&format!("{}: {e}", built.display()))))
@@ -481,19 +507,53 @@ impl Workspace {
     /// The set of the plan's modules outside the root package, the workspace's dependencies, over the base set, once
     /// the user's cache has each of them: in `~/.cache/leap/sets/KEY`, KEY its identity (`DependencySet::key`), which
     /// workspaces that share the same dependencies share. None while the cache lacks one of them, or when there are none.
+    ///
+    /// `.lake/leap/dependency-set.json` remembers the set with what decided it: the plan's dependency modules (names,
+    /// files, settings, headers) and the stamps of their sources and of the files their elaboration read
+    /// (`plan_cache::Stamp`); while those hold, the set is the remembered one, and the sources are not read again.
     fn dependency_set(&self, plan: &Plan) -> Option<PathBuf> {
         let dependencies = plan.dependencies();
         if dependencies.is_empty() { return None; }
+        let settings = plan.settings();
+        let memo = self.state.join("dependency-set.json");
+        let mut inputs = blake3::Hasher::new();
+        inputs.update(env!("LEAP_BUILD_ID").as_bytes()).update(self.base.as_os_str().as_encoded_bytes()).update(b"\0");
+        for m in &dependencies {
+            for part in [m.name.as_bytes(), m.file.as_os_str().as_encoded_bytes(), settings[&m.name].get().as_bytes()] {
+                inputs.update(&(part.len() as u64).to_le_bytes()).update(part);
+            }
+            for i in &m.imports { inputs.update(i.module.as_bytes()).update(i.flags().as_bytes()).update(b"\0"); }
+            inputs.update(&[u8::from(m.module)]);
+        }
+        let inputs = inputs.finalize().to_hex().to_string();
+        #[derive(serde::Serialize, serde::Deserialize)]
+        struct Memo { inputs: String, set: PathBuf, taken: i64, files: Vec<(PathBuf, crate::build::plan_cache::Stamp)> }
+        let remembered = std::fs::read(&memo).ok().and_then(|bytes| serde_json::from_slice::<Memo>(&bytes).ok())
+            .filter(|m| m.inputs == inputs && m.set.join("modules.txt").is_file())
+            .filter(|m| crate::build::par::map(&m.files.iter().collect::<Vec<_>>(), |(file, s)| {
+                s.settled(m.taken) && crate::build::plan_cache::stamp(file) == Some(*s)
+            }).into_iter().all(|held| held));
+        if let Some(m) = remembered { return Some(m.set); }
+        let taken = crate::build::plan_cache::now();
         let base = load_set(&self.base);
         let cache = crate::build::user_cache::UserCache::open();
-        let modules: Vec<(String, crate::artifact::Hash)> = cached_artifacts(&cache, &base, &dependencies, &plan.settings())?
-            .into_iter().map(|(m, entry)| (m, entry.artifact)).collect();
+        let entries = cached_entries(&cache, &base, &dependencies, &settings)?;
+        let files: Vec<PathBuf> = dependencies.iter().map(|m| m.file.clone())
+            .chain(entries.iter().flat_map(|(_, _, e)| e.reads.iter().cloned())).collect();
+        let stamps: Option<Vec<_>> = crate::build::par::map(&files, |f| crate::build::plan_cache::stamp(f)).into_iter().collect();
+        let modules: Vec<(String, crate::artifact::Hash)> = entries.into_iter().map(|(m, _, entry)| (m, entry.artifact)).collect();
         let mut key = blake3::Hasher::new();
         for hash in base.modules.iter().map(|m| &m.hash).chain(modules.iter().map(|(_, h)| h)) { key.update(hash); }
         let dir = crate::elab::lean_meta::cache_dir().join("sets").join(key.finalize().to_hex().as_str());
         if !dir.join("modules.txt").is_file() {
             std::fs::create_dir_all(dir.parent().expect("the sets' directory")).expect("create the sets' directory");
             crate::build::deps::DependencySet::write(&dir, &base, cache.store(), &modules, &self.base.join("head.jsonl"));
+        }
+        if let Some(stamps) = stamps {
+            let m = Memo { inputs, set: dir.clone(), taken, files: files.into_iter().zip(stamps).collect() };
+            let staging = memo.with_extension(format!("tmp{}", std::process::id()));
+            std::fs::write(&staging, serde_json::to_vec(&m).expect("the memo as JSON")).expect("write the dependency set's memo");
+            std::fs::rename(&staging, &memo).expect("write the dependency set's memo");
         }
         Some(dir)
     }

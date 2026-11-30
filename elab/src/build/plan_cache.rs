@@ -10,6 +10,10 @@
 //! which the plan records: the snapshot holds that header, so that an edit below a module's header keeps the plan. A
 //! process's output is the resolver's input too: the snapshot holds the exit status and output of Git's queries of a
 //! repository ([`is_query`]), which a lookup runs again; a run that started any other process is not cached.
+//!
+//! A read file whose size, modification time and inode are those the snapshot recorded ([`Stamp`]) holds what it held
+//! then, as Lake's and Git's checks of a file take it, unless it was modified within [`RACY`] of the snapshot, when a
+//! later write in the same clock tick could keep its time: a lookup reads only the files whose stamps differ.
 use super::plan::Plan;
 use lean_rt::prims::io::{Observed, Spawn};
 use serde::{Deserialize, Serialize};
@@ -33,9 +37,45 @@ pub fn key(resolver: &Path, app: &Path, dir: &Path, prefix: &Path, targets: &[St
     h.finalize().to_hex()[..32].to_owned()
 }
 
-/// What each observation of a resolver's run gives, in the order of its [`Observed`].
-#[derive(Serialize, Deserialize, PartialEq, Debug)]
+/// How long before a snapshot a file's modification makes its stamp ([`Stamp`]) no evidence of its contents, in
+/// nanoseconds.
+const RACY: i64 = 2_000_000_000;
+
+/// A file's size, modification time (nanoseconds since the epoch) and device and inode numbers.
+#[derive(Serialize, Deserialize, PartialEq, Debug, Clone, Copy)]
+pub(crate) struct Stamp {
+    len: u64,
+    modified: i64,
+    dev: u64,
+    ino: u64,
+}
+
+impl Stamp {
+    /// Whether the stamp, taken at `taken` (nanoseconds since the epoch), is evidence of its file's contents: the file
+    /// was modified before [`RACY`] of it.
+    pub(crate) fn settled(&self, taken: i64) -> bool {
+        self.modified < taken - RACY
+    }
+}
+
+pub(crate) fn stamp(path: &Path) -> Option<Stamp> {
+    use std::os::unix::fs::MetadataExt;
+    let m = std::fs::metadata(path).ok()?;
+    Some(Stamp { len: m.len(), modified: m.mtime() * 1_000_000_000 + m.mtime_nsec(), dev: m.dev(), ino: m.ino() })
+}
+
+/// The current time in nanoseconds since the epoch.
+pub(crate) fn now() -> i64 {
+    let t = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).expect("a time after the epoch");
+    i64::try_from(t.as_nanos()).expect("a time before 2262")
+}
+
+/// What each observation of a resolver's run gives, in the order of its [`Observed`], with the read files' stamps
+/// when it was taken (`taken`), which the comparison of two snapshots ([`Snapshot::same`]) leaves out.
+#[derive(Serialize, Deserialize, Debug)]
 pub struct Snapshot {
+    taken: i64,
+    stamps: Vec<Option<Stamp>>,
     read: Vec<Content>,
     /// The directory's entries, hashed in order of name, or none when it lists nothing.
     listed: Vec<Option<String>>,
@@ -47,8 +87,22 @@ pub struct Snapshot {
     spawned: Vec<(Option<i32>, String)>,
 }
 
+impl Snapshot {
+    /// Whether each read file's stamp, the files there were, is evidence of its contents: modified before [`RACY`] of
+    /// the snapshot.
+    fn settled(&self) -> bool {
+        self.stamps.iter().flatten().all(|s| s.settled(self.taken))
+    }
+
+    /// Whether the observations give the same in both.
+    fn same(&self, other: &Snapshot) -> bool {
+        self.read == other.read && self.listed == other.listed && self.stat == other.stat && self.lstat == other.lstat
+            && self.real == other.real && self.env == other.env && self.spawned == other.spawned
+    }
+}
+
 /// What a read file holds: its bytes' hash, the header of a workspace module's source, or no file's contents.
-#[derive(Serialize, Deserialize, PartialEq, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Debug, Clone)]
 enum Content {
     Hash(String),
     Header(String),
@@ -107,22 +161,32 @@ fn run_query(s: &Spawn) -> (Option<i32>, String) {
 
 /// What the observations `o` of a run that made `plan` give now; none when the run started a process other than a
 /// query ([`is_query`]).
-pub fn snapshot(o: &Observed, plan: &Plan) -> Option<Snapshot> {
-    snapshot_with(o, &plan.modules.iter().map(|m| m.file.as_path()).collect())
+pub fn snapshot(o: &Observed, plan: &Plan, recorded: Option<&Snapshot>) -> Option<Snapshot> {
+    snapshot_with(o, &plan.modules.iter().map(|m| m.file.as_path()).collect(), recorded)
 }
 
 /// What the observations `o` give now, the files of `sources` by their headers; none when the run started a process
-/// other than a query.
-fn snapshot_with(o: &Observed, sources: &HashSet<&Path>) -> Option<Snapshot> {
+/// other than a query. A read file whose stamp is the one `recorded` holds, from before [`RACY`] of it, holds what
+/// `recorded` says.
+fn snapshot_with(o: &Observed, sources: &HashSet<&Path>, recorded: Option<&Snapshot>) -> Option<Snapshot> {
     if !o.spawned.iter().all(is_query) {
         return None;
     }
-    let read = super::par::map(&o.read.iter().collect::<Vec<_>>(), |path| match std::fs::read(path) {
-        Ok(bytes) if std::fs::canonicalize(path).is_ok_and(|c| sources.contains(c.as_path())) =>
-            Content::Header(format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::parse_imports))),
-        Ok(bytes) => Content::Hash(blake3::hash(&bytes).to_hex().to_string()),
-        Err(_) => Content::Kind(kind(std::fs::metadata(path))),
-    });
+    let taken = now();
+    let reads: Vec<(usize, &PathBuf)> = o.read.iter().enumerate().collect();
+    let (stamps, read): (Vec<_>, Vec<_>) = super::par::map(&reads, |&(i, path)| {
+        let stamp = stamp(path);
+        let kept = recorded.zip(stamp).and_then(|(r, s)| {
+            (r.stamps.get(i) == Some(&Some(s)) && s.settled(r.taken)).then(|| r.read[i].clone())
+        });
+        let content = kept.unwrap_or_else(|| match std::fs::read(path) {
+            Ok(bytes) if std::fs::canonicalize(path).is_ok_and(|c| sources.contains(c.as_path())) =>
+                Content::Header(format!("{:?}", std::str::from_utf8(&bytes).map(super::plan::parse_imports))),
+            Ok(bytes) => Content::Hash(blake3::hash(&bytes).to_hex().to_string()),
+            Err(_) => Content::Kind(kind(std::fs::metadata(path))),
+        });
+        (stamp, content)
+    }).into_iter().unzip();
     let listed = o.listed.iter().map(|dir| {
         let mut names: Vec<_> = std::fs::read_dir(dir).ok()?.map(|e| e.map(|e| e.file_name())).collect::<Result<_, _>>().ok()?;
         names.sort();
@@ -133,6 +197,8 @@ fn snapshot_with(o: &Observed, sources: &HashSet<&Path>) -> Option<Snapshot> {
         Some(h.finalize().to_hex().to_string())
     }).collect();
     Some(Snapshot {
+        taken,
+        stamps,
         read,
         listed,
         stat: super::par::map(&o.stat.iter().collect::<Vec<_>>(), |p| kind(std::fs::metadata(p))),
@@ -150,8 +216,15 @@ pub fn lookup(entry: &Path, plan: &Path) -> Option<Plan> {
     let observed: Observed = serde_json::from_slice(&read("observed.json")?).ok()?;
     let recorded: Snapshot = serde_json::from_slice(&read("snapshot.json")?).ok()?;
     let p = Plan::load(&entry.join("plan.json"));
-    if snapshot(&observed, &p)? != recorded {
+    let now = snapshot(&observed, &p, Some(&recorded))?;
+    if !now.same(&recorded) {
         return None;
+    }
+    // A snapshot with files modified close to it is read again until a later one's stamps hold.
+    if !recorded.settled() {
+        let staging = entry.join(format!("snapshot.json.tmp{}", std::process::id()));
+        std::fs::write(&staging, serde_json::to_vec(&now).expect("a snapshot as JSON")).expect("write a plan's entry");
+        std::fs::rename(&staging, entry.join("snapshot.json")).expect("write a plan's entry");
     }
     std::fs::copy(entry.join("plan.json"), plan).expect("copy the cached plan");
     // The entry's modification time is its last use.
@@ -162,7 +235,7 @@ pub fn lookup(entry: &Path, plan: &Path) -> Option<Plan> {
 /// Keep `plan`, which the file `file` holds, made by a run that observed `observed`, as the entry `entry`, unless the
 /// run started a process other than a query; the entries beyond the [`KEEP`] most recently used go.
 pub fn store(entry: &Path, file: &Path, plan: &Plan, observed: &Observed) {
-    let Some(snapshot) = snapshot(observed, plan) else { return };
+    let Some(snapshot) = snapshot(observed, plan, None) else { return };
     let plans = entry.parent().expect("the plans' directory");
     // Written beside its place and renamed into it, so that an entry exists only complete.
     let work = entry.with_extension(format!("tmp{}", std::process::id()));
@@ -187,7 +260,7 @@ pub fn lookup_rows(entry: &Path) -> Option<(serde_json::Map<String, serde_json::
     let read = |name: &str| std::fs::read(entry.join(name)).ok();
     let observed: Observed = serde_json::from_slice(&read("observed.json")?).ok()?;
     let recorded: Snapshot = serde_json::from_slice(&read("snapshot.json")?).ok()?;
-    if snapshot_with(&observed, &HashSet::new())? != recorded {
+    if !snapshot_with(&observed, &HashSet::new(), Some(&recorded))?.same(&recorded) {
         return None;
     }
     Some((serde_json::from_slice(&read("rows.json")?).ok()?, observed))
@@ -196,7 +269,7 @@ pub fn lookup_rows(entry: &Path) -> Option<(serde_json::Map<String, serde_json::
 /// Keep `rows`, made by runs that observed `observed`, as the entry `entry`, unless a run started a process other than
 /// a query.
 pub fn store_rows(entry: &Path, rows: &serde_json::Map<String, serde_json::Value>, observed: &Observed) {
-    let Some(snapshot) = snapshot_with(observed, &HashSet::new()) else { return };
+    let Some(snapshot) = snapshot_with(observed, &HashSet::new(), None) else { return };
     // Written beside its place and renamed into it, so that an entry exists only complete.
     let work = entry.with_extension(format!("tmp{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
@@ -265,9 +338,9 @@ mod tests {
         o.spawned.push(Spawn { cmd: "git".into(), args: vec!["rev-parse".into(), "--is-inside-work-tree".into()], cwd: d.to_owned(),
             env: Vec::new(), inherit_env: true });
         let p = plan(d);
-        let base = snapshot(&o, &p).unwrap();
-        let same = |what: &str| assert_eq!(snapshot(&o, &p).unwrap(), base, "{what}");
-        let differs = |what: &str| assert_ne!(snapshot(&o, &p).unwrap(), base, "{what}");
+        let base = snapshot(&o, &p, None).unwrap();
+        let same = |what: &str| assert!(snapshot(&o, &p, Some(&base)).unwrap().same(&base), "{what}");
+        let differs = |what: &str| assert!(!snapshot(&o, &p, Some(&base)).unwrap().same(&base), "{what}");
         std::fs::write(d.join("A.lean"), "import B\ndef a := 2\n").unwrap();
         same("an edit below the header");
         let steps: Vec<(&str, Box<dyn Fn() + '_>, Box<dyn Fn() + '_>)> = vec![
@@ -295,7 +368,7 @@ mod tests {
             same(what);
         }
         o.spawned.push(Spawn { cmd: "git".into(), args: vec!["fetch".into()], cwd: d.to_owned(), env: Vec::new(), inherit_env: true });
-        assert!(snapshot(&o, &p).is_none(), "a run that starts a process other than a query");
+        assert!(snapshot(&o, &p, None).is_none(), "a run that starts a process other than a query");
     }
 
     /// The processes Lake starts to compare a dependency's checkout with the manifest are queries; others are not.
@@ -333,5 +406,24 @@ mod tests {
         assert!(lookup(&entry, &file).is_none());
         assert_ne!(key(d, d, d, d, &[]), key(d, d, d, d, &["T".into()]), "the targets");
         assert_ne!(key(d, d, d, d, &[]), key(&d.join("other"), d, d, d, &[]), "the resolver, named by its set's key");
+    }
+
+    /// A read file whose stamp is the recorded one, from before the racy window, holds what the snapshot recorded
+    /// without being read; one whose stamp differs is read.
+    #[test]
+    fn stamps_spare_unchanged_files() {
+        let dir = Dir::new("stamps");
+        let d = dir.path();
+        std::fs::write(d.join("lakefile.lean"), "package r\n").unwrap();
+        let mut o = Observed::default();
+        o.read.push(d.join("lakefile.lean"));
+        let p = plan(d);
+        let mut recorded = snapshot(&o, &p, None).unwrap();
+        recorded.read[0] = Content::Hash(String::from("recorded"));
+        assert!(!snapshot(&o, &p, Some(&recorded)).unwrap().same(&recorded), "a file modified within the racy window is read");
+        recorded.taken += 2 * RACY;
+        assert!(snapshot(&o, &p, Some(&recorded)).unwrap().same(&recorded), "an unchanged stamp keeps what was recorded");
+        std::fs::write(d.join("lakefile.lean"), "package s\n").unwrap();
+        assert!(!snapshot(&o, &p, Some(&recorded)).unwrap().same(&recorded), "a changed stamp is read");
     }
 }
