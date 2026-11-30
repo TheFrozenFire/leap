@@ -267,7 +267,10 @@ class LspClient:
         resp = self.request("textDocument/waitForDiagnostics", {"uri": uri, "version": version}, timeout=timeout)
         elapsed = time.perf_counter() - t0
         if "error" in resp:
-            raise RuntimeError(f"[{self.label}] waitForDiagnostics failed: {resp['error']}")
+            stderr_tail = "\n".join(self.stderr_lines[-40:])
+            raise RuntimeError(
+                f"[{self.label}] waitForDiagnostics failed: {resp['error']}\nstderr:\n{stderr_tail}"
+            )
         return elapsed
 
     def shutdown_and_exit(self, check_post_shutdown: bool = False) -> int:
@@ -426,6 +429,8 @@ def run_diagnostics_session(client: LspClient, file_path: Path) -> dict[str, Any
         "def ok (α : Type) (x : α) : α := x\n"
         "def bad : Nat := \"oops\"\n"
         "theorem warn_sorry : 1 = 1 := by sorry\n"
+        "theorem unsolved : 1 = 1 := by\n"
+        "theorem solved : 1 = 1 := by rfl\n"
         "#check ok\n"
     )
     client.did_open(uri, src_v1, version=1)
@@ -448,13 +453,13 @@ def run_diagnostics_session(client: LspClient, file_path: Path) -> dict[str, Any
     check_progress_invariants(client.progress_events, uri, 2, client.label)
     v2_diags = normalize_diagnostics(client.diagnostics.get(uri), file_path.parent)
 
-    # Incremental edit: introduce a parse error at end of file.
+    # Incremental edit: introduce a parse error at end of file (must reuse all earlier commands).
     client.did_change(
         uri,
         3,
         [
             {
-                "range": {"start": {"line": 5, "character": 0}, "end": {"line": 5, "character": 0}},
+                "range": {"start": {"line": 7, "character": 0}, "end": {"line": 7, "character": 0}},
                 "text": "def broken :=\n",
             }
         ],
@@ -462,6 +467,21 @@ def run_diagnostics_session(client: LspClient, file_path: Path) -> dict[str, Any
     t3 = client.wait_for_diagnostics(uri, 3)
     check_progress_invariants(client.progress_events, uri, 3, client.label)
     v3_diags = normalize_diagnostics(client.diagnostics.get(uri), file_path.parent)
+
+    # Header edit: add `import Std` at line 0 (triggers worker restart with new imports).
+    client.did_change(
+        uri,
+        4,
+        [
+            {
+                "range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}},
+                "text": "import Std\n",
+            }
+        ],
+    )
+    t4 = client.wait_for_diagnostics(uri, 4)
+    check_progress_invariants(client.progress_events, uri, 4, client.label)
+    v4_diags = normalize_diagnostics(client.diagnostics.get(uri), file_path.parent)
 
     client.did_close(uri)
     code = client.shutdown_and_exit()
@@ -471,13 +491,21 @@ def run_diagnostics_session(client: LspClient, file_path: Path) -> dict[str, Any
         "v1_diags": v1_diags,
         "v2_diags": v2_diags,
         "v3_diags": v3_diags,
-        "timings_ms": {"v1": round(t1 * 1000, 1), "v2": round(t2 * 1000, 1), "v3": round(t3 * 1000, 1)},
+        "v4_diags": v4_diags,
+        "timings_ms": {
+            "v1": round(t1 * 1000, 1),
+            "v2": round(t2 * 1000, 1),
+            "v3": round(t3 * 1000, 1),
+            "v4": round(t4 * 1000, 1),
+        },
     }
 
 
 def run_workspace_edit_session(client: LspClient, file_path: Path) -> dict[str, Any]:
     uri = path_to_uri(file_path)
     text = file_path.read_text(encoding="utf-8")
+    if not text.endswith("\n"):
+        text += "\n"
     lines = text.splitlines(keepends=True)
     end_line = len(lines)
     client.initialize()
@@ -577,6 +605,10 @@ def main() -> int:
                 results[label] = run_workspace_edit_session(client, file_path)
             finally:
                 client.close()
+                if os.environ.get("LEAP_LSP_STATS"):
+                    for line in client.stderr_lines:
+                        if "leap-lsp-stats:" in line:
+                            print(line, file=sys.stderr)
         diffs: list[str] = []
         for key in ("open_diags", "err_diags", "fix_diags"):
             diffs.extend(compare_diag_lists(results["stock"][key], results["leap"][key], key))
@@ -600,12 +632,16 @@ def main() -> int:
                 results[label] = runner(client, file_path)
             finally:
                 client.close()
+                if os.environ.get("LEAP_LSP_STATS"):
+                    for line in client.stderr_lines:
+                        if "leap-lsp-stats:" in line:
+                            print(line, file=sys.stderr)
 
         diffs = []
         if args.suite == "lifecycle":
             diffs.extend(compare_diag_lists(results["stock"]["v1_diags"], results["leap"]["v1_diags"], "v1_diags"))
         else:
-            for key in ("v1_diags", "v2_diags", "v3_diags"):
+            for key in ("v1_diags", "v2_diags", "v3_diags", "v4_diags"):
                 diffs.extend(compare_diag_lists(results["stock"][key], results["leap"][key], key))
         print(json.dumps(results, indent=2))
         if diffs:

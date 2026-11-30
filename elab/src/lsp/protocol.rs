@@ -262,9 +262,27 @@ pub struct WorkerInitParams {
     pub dependency_build_mode: DependencyBuildMode,
     pub incremental_diagnostic_support: bool,
     pub silent_diagnostic_support: bool,
-    pub workspace_dir: String,
-    pub lake_mode: bool,
-    pub extra_args: Vec<String>,
+    pub set_dir: String,
+    pub file_path: String,
+    pub module_name: String,
+    #[serde(default)]
+    pub module_settings: Option<String>,
+    #[serde(default)]
+    pub natives: Vec<(String, String)>,
+    #[serde(default)]
+    pub precompiled: Vec<String>,
+    #[serde(default)]
+    pub startup_error: Option<String>,
+}
+
+/// Internal file worker -> watchdog notification (`$/leap/headerChanged`) requesting a restart
+/// because the file's `module` / `prelude` / `import` header changed.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeaderChangedParams {
+    pub uri: String,
+    pub version: i64,
+    pub text: String,
 }
 
 /// Extract the target document URI from an LSP request's params, if any.
