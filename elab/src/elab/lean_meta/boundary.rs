@@ -2140,6 +2140,15 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], entry: CommandEntry) -
     // The Lean caller's state, which it goes on with whatever the command does (its declarations keep the engine's
     // terms: `Elab::reset` defers to the command the Lean code runs in).
     let outer = rt.host.sync.suspend();
+    // `elabCommand` runs the command's steps in Core contexts of their own, which `Command.liftCoreM` starts at the
+    // heartbeat count then: the command's budget starts now, at the caller's `maxHeartbeats`.
+    let outer_budget = {
+        let m = &mut rt.elab().m;
+        let now = m.heartbeats();
+        let outer_budget = m.replace_core_budget((now, 0));
+        m.replace_core_budget((now, outer_budget.1));
+        outer_budget
+    };
     let outer_indices = state::replace_projection_counters(rt, (0, 0));
     let command = std::mem::replace(&mut rt.host.command, false);
     // The caller's `suppressElabErrors` (`Command.Context`) is the command's.
@@ -2156,6 +2165,7 @@ fn elab_command_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], entry: CommandEntry) -
     rt.host.command = command;
     rt.elab().suppress_elab_errors = outer_suppress;
     state::replace_projection_counters(rt, outer_indices);
+    rt.elab().m.replace_core_budget(outer_budget);
     rt.host.sync.resume(outer);
     // The parser entries of the command: also those of a command Lean code runs this one in.
     let entries = std::mem::replace(&mut rt.host.forwarded_parser_entries, outer_parser_entries);
@@ -2292,7 +2302,12 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
         }
         let arr = lean_rt::prims::array::mk_array(&entries);
         let f = rt.host.fns.forwarded_parser_entries_command;
+        // Lean's parser attribute hooks (the formatter's and parenthesizer's compilers) run MetaM code from an empty
+        // metavariable context: it extends a base of its own, as in the frame of a Lean command the engine runs.
+        drop(super::state::record_base(rt)?);
         let out = rt.call_borrowing(f, &[arr as u64, a[0], a[1], a[2], bx(0) as u64]);
+        super::state::restore_base(rt);
+        rt.host.sync.clear();
         dec(arr);
         let out = out? as O;
         let failed = unsafe { tag(out) } != 0;

@@ -1916,7 +1916,7 @@ impl Core for Meta {
             return self.info.namespaces.contains(&n);
         };
         let exported = modules.visible(current);
-        self.info.namespace_modules(n).iter().any(|&m| m == crate::info::ALWAYS
+        self.info.namespace_modules(n).any(|m| m == crate::info::ALWAYS
             || (modules.is_module(current) && m != current && exported.exports(m)))
     }
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader> {

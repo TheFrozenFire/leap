@@ -80,6 +80,11 @@ pub(super) fn select_environment<C: Core>(rt: &mut Rt<H<C>>, env: O, scope: Sele
     e.select_scope_layers(&visibility);
     let module = e.m.st_ref().names.display(e.module).to_string();
     let removed = super::drop_logged(&module, &dropped);
+    // The versions that took the dropped records when read (a Lean caller's, which native work's frames read while the
+    // records were visible) go back to their states before, as native backtracking's do.
+    if let Some(first) = removed.iter().map(|l| l.id as usize).min() {
+        env::rewind_versions(&mut rt.host.exts, first);
+    }
     let restored = env::resume_retired_layers(rt, &layers);
     super::resume_logged(&module, &restored);
     env::restore_layered_states(rt, &removed, &restored);

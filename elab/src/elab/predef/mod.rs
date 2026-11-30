@@ -191,8 +191,14 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `addPreDefinitions`: add the definitions of a command, clique by clique in dependency order. Every
     /// constant made goes through `add_aux_decl` except the declaration being elaborated (`decl_name`), which is
-    /// returned.
+    /// returned. It runs in the exporting context the bodies were elaborated in (`elabMutualDef`'s `withoutExporting
+    /// (when := …)` covers both), so in a `module` file the recursion of an exposed definition sees only exposed
+    /// bodies.
     pub fn add_pre_definitions(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
+        self.with_public_def_view(|me| me.add_pre_definitions_core(preds))
+    }
+
+    fn add_pre_definitions_core(&mut self, preds: Vec<PreDef>) -> R<Elaborated> {
         // `elabMutualDef`'s `checkAllDeclNamesDistinct` on `MutualClosure.main`'s pre-definitions, `let rec`s and `where`
         // declarations included.
         self.check_all_decl_names_distinct(&preds)?;
