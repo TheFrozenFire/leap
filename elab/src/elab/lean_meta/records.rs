@@ -201,6 +201,29 @@ pub(super) fn native<C: Core>(rt: &mut Rt<H<C>>, env: O, r: &Record) -> R<(O, bo
             let args = vec![nm(rt, *name), A::O(mk_string(status)), opt(rt, *scope)];
             call(rt, "Leap.reducibilityEntries", Some(env), args, true)?
         }
+        Record::Tag(Tag::PartialFixpoint, name) => {
+            // The clique's cleaned definitions, which native declarations keep in the file's fixpoint information
+            // before publishing this record.
+            let Some(info) = rt.elab().pf_eqn_infos.get(name).cloned() else {
+                return trap(format!("a partial fixpoint record without its definition: {}", rt.elab().m.st_ref().names.display(*name)));
+            };
+            let i = info.decl_names.iter().position(|n| n == name).expect("a function of its clique");
+            use crate::elab::predef::partial_fixpoint::FixpointType as F;
+            let kinds = info.types.iter().map(|t| match t { F::Partial => 0, F::Coinductive => 1, F::Inductive => 2 });
+            let array = lean_rt::prims::array::mk_array;
+            let perms = info.perms.perms.iter().map(|perm| {
+                let xs: Vec<_> = perm.iter().map(|x| x.map_or(bx(0), |k| super::env::some(bx(k)))).collect();
+                array(&xs)
+            }).collect();
+            let rev_deps = info.perms.rev_deps.iter().map(|ds| {
+                let xs: Vec<_> = ds.iter().map(|d| nat_array(d.iter().map(|&k| k as u32))).collect();
+                array(&xs)
+            }).collect();
+            let args = vec![nm(rt, *name), names(rt, &info.lparams), A::O(super::handles::expr(&mut rt.host, info.fun_types[i]).into_raw()),
+                A::O(super::handles::expr(&mut rt.host, info.values[i]).into_raw()), names(rt, &info.decl_names), nm(rt, info.non_rec),
+                A::O(nat_array(kinds)), nat(info.perms.num_fixed as u32), objs(perms), objs(rev_deps)];
+            call(rt, "Leap.partialFixpointEntries", None, args, true)?
+        }
         Record::Tag(Tag::WfRec, name) => {
             // Native declarations register the cleaned definitions in the persistent store before publishing this
             // record; their argument packer stays with the file's recursion information.
