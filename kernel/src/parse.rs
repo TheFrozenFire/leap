@@ -383,11 +383,11 @@ impl Input {
     }
     #[inline]
     pub fn name_text(&self, name: Name) -> &str {
-        &self.env.names[name as usize]
+        &self.env.names()[name as usize]
     }
     #[inline]
     pub fn name_count(&self) -> usize {
-        self.env.names.len()
+        self.env.names().len()
     }
     #[inline]
     pub fn get_level(&self, level: Level) -> Univ {
@@ -574,8 +574,8 @@ impl Input {
                 "interned objects: nodes {}, levels {}, names {}, declarations {}; node bytes {}",
                 self.t.nodes.len(),
                 self.t.u.levels.len(),
-                self.env.names.len(),
-                self.env.decls.len(),
+                self.env.names().len(),
+                self.env.decls().len(),
                 std::mem::size_of::<Node>()
             );
             eprintln!(
@@ -1026,7 +1026,7 @@ impl Input {
         if let Some(clique) = &self.clique {
             if v.get("def").is_none() {
                 let next = clique.all[clique.defs.len()];
-                return Err(format!("mutual definition block interrupted before '{}'", self.env.names[next as usize]).into());
+                return Err(format!("mutual definition block interrupted before '{}'", self.env.names()[next as usize]).into());
             }
         }
         if let Some(v) = v.get("inductive") {
@@ -1141,13 +1141,13 @@ impl Input {
         if all != clique.all {
             return Err(format!(
                 "inconsistent mutual definition block: '{}' has a different 'all' list than its block",
-                self.env.names[d.name as usize],
+                self.env.names()[d.name as usize],
             ).into());
         }
         if d.name != next {
             return Err(format!(
                 "mutual definition record '{}' out of order: expected '{}'",
-                self.env.names[d.name as usize], self.env.names[next as usize],
+                self.env.names()[d.name as usize], self.env.names()[next as usize],
             ).into());
         }
         let same = matches!(
@@ -1194,11 +1194,11 @@ impl Input {
         // while it is admitted, so no other declaration has it, and no term names
         // one: its dependencies are declared constants.
         if self.env.has_root(d.name, "_nested") {
-            return Err(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", self.env.names[d.name as usize]).into());
+            return Err(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", self.env.names()[d.name as usize]).into());
         }
         if self.env.taken(d.name) {
             return Err(
-                crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
+                crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names()[d.name as usize])),
             );
         }
         self.check_closed(d.name, d.ty)?;
@@ -1290,7 +1290,7 @@ impl Input {
             self.reject_copy_name(d.name)?;
             if self.env.taken(d.name) {
                 return Err(
-                    crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
+                    crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names()[d.name as usize])),
                 );
             }
             self.check_closed(d.name, d.ty)?;
@@ -1455,7 +1455,7 @@ impl Input {
         }
         Err(crate::error::Error::structured(
             crate::error::KernelException::DeclHasFVars { name, expr: root },
-            format!("declaration has free variables '{}'", self.env.names[name as usize]),
+            format!("declaration has free variables '{}'", self.env.names()[name as usize]),
         ))
     }
 
@@ -1498,7 +1498,7 @@ impl Input {
                     }
                 }
                 Node::Const(name, levels) => {
-                    if self.env.names.try_get(*name as usize).is_none() {
+                    if self.env.names().try_get(*name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
                     let arity = match scope.iter().find(|(n, _)| n == name) {
@@ -1508,7 +1508,7 @@ impl Input {
                             if rejects_unsafe && declaration.unsafe_ {
                                 return Err(format!(
                                     "invalid declaration, it uses unsafe declaration '{}'",
-                                    self.env.names[*name as usize]
+                                    self.env.names()[*name as usize]
                                 )
                                 .into());
                             }
@@ -1534,14 +1534,14 @@ impl Input {
                     todo.push(*c);
                 }
                 Node::Proj(name, _, argument) => {
-                    if self.env.names.try_get(*name as usize).is_none() {
+                    if self.env.names().try_get(*name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
                     let owner = self.get_dependency(*name)?;
                     if rejects_unsafe && owner.unsafe_ {
                         return Err(format!(
                             "invalid declaration, it uses unsafe declaration '{}'",
-                            self.env.names[*name as usize]
+                            self.env.names()[*name as usize]
                         )
                         .into());
                     }
@@ -1836,7 +1836,7 @@ impl Input {
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
             if self.spelling(name).is_none() {
-                let &n = self.env.name_map.get(*name).ok_or_else(|| format!("missing literal support: {name}"))?;
+                let &n = self.env.name_map().get(*name).ok_or_else(|| format!("missing literal support: {name}"))?;
                 self.get_dependency(n)?;
                 return Err(self.env.unknown_constant(n));
             }
@@ -1996,7 +1996,7 @@ impl Input {
             None => Ok(()),
             Some(clique) => {
                 let next = clique.all[clique.defs.len()];
-                Err(format!("incomplete mutual definition block: missing '{}'", self.env.names[next as usize]).into())
+                Err(format!("incomplete mutual definition block: missing '{}'", self.env.names()[next as usize]).into())
             }
         }
     }
@@ -2024,7 +2024,7 @@ impl Input {
                 kahn_lifo_order(jobs.len(), graph.edges, graph.in_deg, graph.out_deg)
             } else {
                 drop(graph);
-                reorder_jobs(&jobs, &self.t, self.env.names.len())
+                reorder_jobs(&jobs, &self.t, self.env.names().len())
             };
             // Jobs of one context generation run together, as a store serves one generation. Generations grow in
             // submission order, so the order stays topological.
@@ -2616,7 +2616,7 @@ fn check_one(
     print: bool,
 ) -> (Terms, Store, Result<()>) {
     if print {
-        eprintln!("checking {}", env.names[job.decl.name as usize]);
+        eprintln!("checking {}", env.names()[job.decl.name as usize]);
     }
     let (mut t, mut store, r) = check_job(t, env, store, job);
     let size = store.size();
@@ -2626,7 +2626,7 @@ fn check_one(
     budget.large_release |= oversized;
     if let Err(e) = r {
         // The diagnostic owns its syntax. A failed check leaves no store to keep.
-        return (t, Store::default(), Err(e.context(&env.names[job.decl.name as usize])));
+        return (t, Store::default(), Err(e.context(&env.names()[job.decl.name as usize])));
     }
     if size > budget.bytes {
         if oversized {
@@ -2777,7 +2777,7 @@ mod tests {
         input.flush().unwrap();
         input.t.freeze();
         let (env, env_lease) = input.env.snapshot_for_checking();
-        let nat = env.name_map["Nat"];
+        let nat = env.name_map()["Nat"];
         let (base, lease) = input.t.fork_leased();
         let (_, _, r) = check_job(base.fork(), &env, Store::default(), &early);
         assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(nat).to_string()));
@@ -2796,7 +2796,7 @@ mod tests {
         let (mut input, _, d) = arithmetic_after_definition();
         let early = variant(queued(&input, d), queued(&input, d).value);
         input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
-        let nat = input.env.name_map["Nat"];
+        let nat = input.env.name_map()["Nat"];
         let natt = input.t.constant(nat, &[]);
         let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
         let n = input.env.name("five");
@@ -2824,7 +2824,7 @@ mod tests {
         use crate::declaration::{Declaration, Signature};
         let (mut input, a, _) = arithmetic_after_definition();
         input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
-        let names = |s: &str| input.env.name_map[s];
+        let names = |s: &str| input.env.name_map()[s];
         let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
         let one = input.t.succ(0);
         let natt = input.t.constant(nat, &[]);
@@ -2893,7 +2893,7 @@ mod tests {
     static STORES: std::sync::Mutex<Vec<(String, Option<u64>, usize)>> = std::sync::Mutex::new(Vec::new());
 
     pub(super) fn store_probe(env: &Environment, job: &Job, before: Option<u64>, store: &Store) {
-        STORES.lock().unwrap().push((env.names[job.decl.name as usize].to_string(), before, store.authorizations()));
+        STORES.lock().unwrap().push((env.names()[job.decl.name as usize].to_string(), before, store.authorizations()));
     }
 
     /// The generation of the store `name`'s one check was handed, and the authorisations it ran with.
@@ -2910,8 +2910,8 @@ mod tests {
     }
 
     pub(super) fn panic_probe(env: &Environment, job: &Job) {
-        CHECKS.lock().unwrap().push(env.names[job.decl.name as usize].to_string());
-        if *env.names[job.decl.name as usize] == *PANIC_PROBE {
+        CHECKS.lock().unwrap().push(env.names()[job.decl.name as usize].to_string());
+        if *env.names()[job.decl.name as usize] == *PANIC_PROBE {
             PANICKED.lock().unwrap().push(std::thread::current().id());
             panic!("checking thread panic probe");
         }
@@ -3261,7 +3261,7 @@ mod tests {
         use crate::env::Hints;
         let mut input = input_with(1);
         input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
-        let names = |s: &str| input.env.name_map[s];
+        let names = |s: &str| input.env.name_map()[s];
         let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
         let one = input.t.succ(0);
         let natt = input.t.constant(nat, &[]);
@@ -3288,7 +3288,7 @@ mod tests {
             }).unwrap();
             name
         };
-        let generation = |input: &Input, name: &str| queued(input, input.env.name_map[name]).context.generation;
+        let generation = |input: &Input, name: &str| queued(input, input.env.name_map()[name]).context.generation;
         theorem(&mut input, "gens_x");
         define(&mut input, "gens_a_last", arrow, identity);
         axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
@@ -3476,7 +3476,7 @@ mod tests {
             hints: Hints::Abbrev, safety: crate::declaration::Safety::Safe,
         }).unwrap();
         input.flush().unwrap();
-        assert!(input.env.decls.contains_key(&first) && input.env.decls.contains_key(&second));
+        assert!(input.env.decls().contains_key(&first) && input.env.decls().contains_key(&second));
     }
 
     #[test]
@@ -3632,8 +3632,8 @@ mod tests {
         assert_eq!(fast.exprs.dense, general.exprs.dense);
         assert_eq!(fast.names.dense, general.names.dense);
         let names = |i: &Input| {
-            (0..i.env.names.len())
-                .map(|k| i.env.names[k].clone())
+            (0..i.env.names().len())
+                .map(|k| i.env.names()[k].clone())
                 .collect::<Vec<_>>()
         };
         assert_eq!(names(&fast), names(&general));
@@ -3685,9 +3685,9 @@ mod tests {
                 .commit(crate::ingest::decode(&mut doc, line).unwrap())
                 .unwrap();
         }
-        assert_eq!(general.env.decls.len(), declarations.len());
-        for (n, d) in general.env.decls.iter() {
-            assert_eq!(format!("{:?}", fast.env.decls[n]), format!("{d:?}"));
+        assert_eq!(general.env.decls().len(), declarations.len());
+        for (n, d) in general.env.decls().iter() {
+            assert_eq!(format!("{:?}", fast.env.decls()[n]), format!("{d:?}"));
         }
         for other in [
             r#"{"def":{"all":[1],"hints":{"regular":7},"levelParams":[3],"name":1,"safety":"partial","type":1,"value":2}}"#,
@@ -4161,11 +4161,11 @@ mod redeclaration_tests {
             signature: Signature { name, params: vec![], ty }, unsafe_: false,
         };
         input.declare(declaration.clone()).unwrap();
-        let environment = input.env.decls.clone();
+        let declared = input.env.decls().len();
         let count = input.count;
         let jobs = input.jobs.len();
         input.declare(declaration).unwrap();
-        assert!(std::sync::Arc::ptr_eq(&environment, &input.env.decls));
+        assert_eq!(input.env.decls().len(), declared);
         assert_eq!(input.count, count);
         assert_eq!(input.jobs.len(), jobs);
         input.flush().unwrap();

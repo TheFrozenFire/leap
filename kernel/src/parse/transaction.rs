@@ -111,7 +111,7 @@ mod tests {
         let one = i.t.succ(0);
         let ty = i.t.node(Node::Sort(one));
         let prop = i.t.node(Node::Sort(0));
-        let prefix = (i.t.checkpoint(), i.env.names.len());
+        let prefix = (i.t.checkpoint(), i.env.names().len());
         let cp = i.checkpoint().unwrap();
         i.declare(definition(name, prop, prop)).unwrap();
         assert!(i.env.get(name).is_ok(), "queueing installs the candidate");
@@ -125,7 +125,7 @@ mod tests {
         i.t.succ(one);
         i.t.app(prop, prop);
         i.rollback(cp).unwrap();
-        assert_eq!((i.t.checkpoint(), i.env.names.len()), prefix);
+        assert_eq!((i.t.checkpoint(), i.env.names().len()), prefix);
         assert_eq!(i.env.name("D"), name);
         assert_eq!(i.t.succ(0), one);
         assert_eq!(i.t.node(Node::Sort(one)), ty);
@@ -148,7 +148,7 @@ mod tests {
         let prop = i.t.node(Node::Sort(0));
         i.declare(definition(name, ty, prop)).unwrap();
         assert_eq!(i.jobs.len(), 1);
-        let prefix = (i.t.checkpoint(), i.env.names.len(), i.count);
+        let prefix = (i.t.checkpoint(), i.env.names().len(), i.count);
         // A save of the declarations, held across the checkpoint outside any guard.
         let shared = i.env.save_decls();
 
@@ -157,7 +157,7 @@ mod tests {
         assert!(i.jobs.is_empty() && i.pending.is_empty());
         assert!(i.transaction.is_none());
         assert!(!i.transaction_failed);
-        assert_eq!((i.t.checkpoint(), i.env.names.len(), i.count), prefix);
+        assert_eq!((i.t.checkpoint(), i.env.names().len(), i.count), prefix);
         i.env.discard_decls(shared);
 
         let checkpoint = i.checkpoint().unwrap();
@@ -173,7 +173,7 @@ mod tests {
         let mut i = input();
         let one = i.t.succ(0);
         let ty = i.t.node(Node::Sort(one));
-        let names = i.env.names.len();
+        let names = i.env.names().len();
         let terms = i.t.checkpoint();
         let cp = i.checkpoint().unwrap();
         let n = i.env.name("N");
@@ -208,12 +208,12 @@ mod tests {
         }).unwrap();
         assert!(i.flush().is_err());
         assert!(i.env.get(n).is_ok() && i.env.get(z).is_ok());
-        assert!(i.env.get(i.env.name_map["N.rec"]).is_ok());
+        assert!(i.env.get(i.env.name_map()["N.rec"]).is_ok());
         i.rollback(cp).unwrap();
-        assert_eq!(i.env.names.len(), names);
+        assert_eq!(i.env.names().len(), names);
         assert_eq!(i.t.checkpoint(), terms);
-        assert_eq!(i.env.decls.len(), 0);
-        assert!(i.env.name_map.get("N").is_none());
+        assert_eq!(i.env.decls().len(), 0);
+        assert!(i.env.name_map().get("N").is_none());
     }
 
     #[test]
@@ -236,7 +236,7 @@ mod tests {
         assert!(!i.pending.is_empty() && !i.jobs.is_empty());
         i.rollback(cp).unwrap();
         assert!(i.pending.is_empty() && i.jobs.is_empty());
-        assert_eq!(i.env.decls.len(), 0);
+        assert_eq!(i.env.decls().len(), 0);
         assert_eq!(i.count, 0);
         assert_eq!(i.t.nodes.len(), 1);
     }
@@ -282,7 +282,7 @@ mod tests {
         let one = i.t.succ(0);
         let ty = i.t.node(Node::Sort(one));
         let prop = i.t.node(Node::Sort(0));
-        let prefix = (i.t.checkpoint(), i.env.names.len(), i.dependencies.clone());
+        let prefix = (i.t.checkpoint(), i.env.names().len(), i.dependencies.clone());
         i.names.insert(Index::Small(9), 90);
         let outer = i.checkpoint().unwrap();
         let a = i.env.name("A");
@@ -302,9 +302,9 @@ mod tests {
         assert_eq!(i.count, 2);
         assert!(i.env.get(a).is_ok() && i.env.get(b).is_ok());
         i.rollback(outer).unwrap();
-        assert_eq!((i.t.checkpoint(), i.env.names.len(), i.dependencies.clone()), prefix);
+        assert_eq!((i.t.checkpoint(), i.env.names().len(), i.dependencies.clone()), prefix);
         assert_eq!(i.count, 0);
-        assert_eq!(i.env.decls.len(), 0);
+        assert_eq!(i.env.decls().len(), 0);
         assert_eq!(i.names.dense, vec![0]);
         assert_eq!(i.names.get(&Index::Small(9)), Some(&90));
         assert_eq!(i.levels.dense, vec![0]);
@@ -323,15 +323,15 @@ mod tests {
         i.declare(definition(a, ty, prop)).unwrap();
         i.names.insert(Index::Small(1), 10);
         let inner = i.checkpoint().unwrap();
-        let prefix = (i.t.checkpoint(), i.env.names.len(), i.dependencies.clone());
+        let prefix = (i.t.checkpoint(), i.env.names().len(), i.dependencies.clone());
         let b = i.env.name("B");
         i.declare(definition(b, ty, prop)).unwrap();
         i.names.insert(Index::Small(1), 11);
         i.names.insert(Index::Small(2), 20);
         i.rollback(inner).unwrap();
-        assert_eq!((i.t.checkpoint(), i.env.names.len(), i.dependencies.clone()), prefix);
+        assert_eq!((i.t.checkpoint(), i.env.names().len(), i.dependencies.clone()), prefix);
         assert_eq!(i.names.dense, vec![0, 10]);
-        assert!(i.env.name_map.get("B").is_none());
+        assert!(i.env.name_map().get("B").is_none());
         let c = i.env.name("C");
         i.declare(definition(c, ty, prop)).unwrap();
         i.commit_checkpoint(&outer).unwrap();
@@ -361,7 +361,7 @@ mod tests {
         assert_eq!(error.to_string(), displayed, "diagnostics own their read-back syntax");
         assert!(i.jobs.is_empty() && i.pending.is_empty() && i.stores.is_empty());
         assert!(i.env.get(a).is_ok());
-        assert!(i.env.name_map.get("Bad").is_none());
+        assert!(i.env.name_map().get("Bad").is_none());
         let c = i.env.name("C");
         i.declare(definition(c, ty, prop)).unwrap();
         i.commit_checkpoint(&outer).unwrap();
@@ -374,7 +374,7 @@ mod tests {
         let one = i.t.succ(0);
         let ty = i.t.node(Node::Sort(one));
         let prop = i.t.node(Node::Sort(0));
-        let prefix = (i.t.checkpoint(), i.env.names.len());
+        let prefix = (i.t.checkpoint(), i.env.names().len());
         let module = i.checkpoint().unwrap();
         let a = i.env.name("A");
         i.declare(definition(a, ty, prop)).unwrap();
@@ -404,11 +404,11 @@ mod tests {
         (i.t, i.checks) = checker.into_parts();
         i.commit_checkpoint(&query).unwrap();
         assert!(i.env.get(n).is_ok() && i.env.get(ctor).is_ok());
-        assert!(i.env.get(i.env.name_map["N.rec"]).is_ok());
+        assert!(i.env.get(i.env.name_map()["N.rec"]).is_ok());
         i.rollback(module).unwrap();
-        assert_eq!((i.t.checkpoint(), i.env.names.len()), prefix);
+        assert_eq!((i.t.checkpoint(), i.env.names().len()), prefix);
         assert_eq!(i.count, 0);
-        assert_eq!(i.env.decls.len(), 0);
+        assert_eq!(i.env.decls().len(), 0);
     }
 
     #[test]

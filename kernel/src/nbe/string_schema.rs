@@ -23,7 +23,7 @@ pub(super) fn supported(t: &Terms, env: &Environment, known: Known) -> bool {
         known.nat_zero,
         known.nat_succ,
     ]
-    .map(|name| name.and_then(|n| env.decls.get(&n)));
+    .map(|name| name.and_then(|n| env.decls().get(&n)));
     let decls = bindings.map(|d| d.map(Arc::as_ref));
     if !matches_schema(t, decls) {
         return false;
@@ -52,7 +52,7 @@ fn of_list_shape(t: &Terms, env: &Environment, of_list: &Decl) -> bool {
     let Node::Const(c, _) = &t.nodes[head as usize] else {
         return false;
     };
-    let Some(constructor) = env.decls.get(c) else {
+    let Some(constructor) = env.decls().get(c) else {
         return false;
     };
     if !matches!(constructor.kind, Kind::Constructor { .. }) {
@@ -486,7 +486,7 @@ mod tests {
         let (snapshot, snapshot_lease) = i.env.snapshot_for_checking();
         assert!(supported(&i.t, &snapshot, Known::new(&snapshot)));
         let list = i.env.name("List");
-        let saved = Arc::clone(i.env.decls.get(&list).unwrap());
+        let saved = Arc::clone(i.env.decls().get(&list).unwrap());
         assert!(i.env.decls_mut().remove(&list));
         assert!(!supported(&i.t, &i.env, Known::new(&i.env)));
         assert!(supported(&i.t, &snapshot, Known::new(&snapshot)));

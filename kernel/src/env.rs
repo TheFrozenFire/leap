@@ -137,10 +137,10 @@ pub(crate) struct SavedDecls {
 pub struct Environment {
     /// The number of installations of a declaration a spelling can resolve to (`synthetic::is_spelling`).
     pub(crate) synthetic_installs: u64,
-    pub decls: Arc<Map<Name, Arc<Decl>>>,
-    pub names: crate::arena::Arena<Arc<str>>,
-    pub name_map: Arc<Map<Arc<str>, Name>>,
-    pub(crate) name_keys: crate::arena::Arena<NameKey>,
+    decls: Arc<Map<Name, Arc<Decl>>>,
+    names: crate::arena::Arena<Arc<str>>,
+    name_map: Arc<Map<Arc<str>, Name>>,
+    name_keys: crate::arena::Arena<NameKey>,
     pub(crate) name_intern: Map<NameKey, Name>,
     pub(crate) checking_cache: Option<Arc<CheckingCache>>,
     /// The holders of `decls`' allocations and its current label.
@@ -258,6 +258,31 @@ impl Environment {
             self.names.truncate(names) && self.name_keys.truncate(names),
             "cannot rewind names"
         );
+    }
+    /// The declarations by name.
+    pub fn decls(&self) -> &Map<Name, Arc<Decl>> {
+        &self.decls
+    }
+    /// The display text of each name.
+    pub fn names(&self) -> &crate::arena::Arena<Arc<str>> {
+        &self.names
+    }
+    /// The name each display text spells.
+    pub fn name_map(&self) -> &Map<Arc<str>, Name> {
+        &self.name_map
+    }
+    /// The structural key of each name.
+    pub(crate) fn name_keys(&self) -> &crate::arena::Arena<NameKey> {
+        &self.name_keys
+    }
+    /// One pass of the decoded-page trim over this environment's tables: each table goes to `budget`'s visitor, the
+    /// maps as the allocations they are, without a write.
+    pub(crate) fn trim_pass(&mut self, budget: &mut crate::parse::pages::Budget) {
+        budget.visit(&mut self.names);
+        budget.visit(&mut self.name_keys);
+        budget.visit(&mut self.name_map);
+        budget.visit(&mut self.name_intern);
+        budget.visit(&mut self.decls);
     }
     /// An environment of tables loaded from a snapshot image: a fresh owner, which no family holds.
     pub(crate) fn from_loaded(
@@ -622,7 +647,7 @@ impl Environment {
     }
     /// The declarations for a write: under a fresh label, so the checking cache and the holders of the map as it was
     /// keep to it; when a holder still shares the allocation, the write goes to a copy.
-    pub(crate) fn decls_mut(&mut self) -> &mut Map<Name, Arc<Decl>> {
+    pub fn decls_mut(&mut self) -> &mut Map<Name, Arc<Decl>> {
         self.checking_cache = None;
         self.decls_ledger.label = fresh_label(&mut self.last_label);
         Arc::make_mut(&mut self.decls)
@@ -870,6 +895,26 @@ mod tests {
         let text = e.str_name(a, "#0");
         assert_ne!(number, text);
         assert_eq!(path, e.str_name(a, "b"));
+    }
+    /// A checking snapshot keeps its tables and its declarations while the environment it was taken from writes: the
+    /// write goes to a copy under a fresh label, which the snapshot's lease does not hold.
+    #[test]
+    fn a_checking_snapshot_keeps_its_tables_across_writes_of_its_environment() {
+        let mut env = Environment::new();
+        let (a, b) = (env.name("A"), env.name("B"));
+        let axiom = |name| Decl { name, params: vec![], ty: 0, kind: Kind::Axiom, unsafe_: false, partial: false, identity: None };
+        env.insert(axiom(a)).unwrap();
+        let (snapshot, lease) = env.snapshot_for_checking();
+        env.insert(axiom(b)).unwrap();
+        assert!(snapshot.checking_cache().is_some());
+        assert!(snapshot.contains_decl(a) && !snapshot.contains_decl(b));
+        assert!(env.contains_decl(a) && env.contains_decl(b));
+        // The declarations went to a copy, but the snapshot still shares the name map: a checkpoint refuses until the
+        // snapshot is gone and retired.
+        assert!(env.begin_transaction().is_err());
+        drop(snapshot);
+        env.retire_snapshot(lease);
+        assert!(env.begin_transaction().is_ok());
     }
     #[test]
     fn snapshot_cache_invalidates_when_decls_are_mutated() {
