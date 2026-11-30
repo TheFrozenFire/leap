@@ -102,11 +102,11 @@ impl DependencyWalk<'_> {
                 }
             }
             Kind::Quot(kind) => {
-                if let Some(&name) = env.name_map.get("Eq") {
+                if let Some(name) = crate::synthetic::resolve(env, "Eq") {
                     self.names.push(name);
                 }
                 if matches!(kind.as_str(), "lift" | "ind") {
-                    if let Some(&name) = env.name_map.get("Quot.mk") {
+                    if let Some(name) = crate::synthetic::resolve(env, "Quot.mk") {
                         self.names.push(name);
                     }
                 }
@@ -169,7 +169,7 @@ pub(super) fn check(input: &Input, inds: &[Ind], ctors: &[Ctor], recursors: &[De
         next += 1;
         missing = resolve(&mut needed, missing, name);
         if seen_names.insert(name) {
-            if let Some(d) = input.env.decls.get(&name) {
+            if let Some(d) = input.env.decls().get(&name) {
                 walk.declaration(&input.env, d);
                 walk.expressions();
             }
@@ -183,7 +183,7 @@ pub(super) fn check(input: &Input, inds: &[Ind], ctors: &[Ctor], recursors: &[De
         let name = names[i];
         if needed.contains(&name) {
             return Err(format!("generated recursor for {} uses {} outside its block dependency closure",
-                input.env.names[inds[0].d.name as usize], input.env.names[name as usize]).into());
+                input.env.names()[inds[0].d.name as usize], input.env.names()[name as usize]).into());
         }
         i += 1;
     }

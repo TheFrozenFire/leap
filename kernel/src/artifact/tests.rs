@@ -90,8 +90,9 @@ fn bootstrap_fragments_use_local_indices_and_exact_imports() {
     let error = commit_stock_fixture(&mut producer, &orphan, BOOTSTRAP_DEPENDENT.as_bytes())
         .err()
         .expect("bootstrap declaration references an unimported module");
-    assert!(error.to_string().contains("outside artifact imports"));
-    assert_eq!(producer.env.decls.len(), 2);
+    // The trusted rows' dependency walk refuses the unimported constant as any declaration's does.
+    assert!(error.to_string().contains("unknown constant Claim"), "{error}");
+    assert_eq!(producer.env.decls().len(), 2);
 
     let imports = [Import { module: 1, hash: a.hash }];
     let dependent = module(2, "Dependent", &imports);
@@ -106,7 +107,7 @@ fn bootstrap_fragments_use_local_indices_and_exact_imports() {
         );
     }
     let fingerprint = |input: &Input| {
-        let name = input.env.name_map["Claim.theorem"];
+        let name = input.env.name_map()["Claim.theorem"];
         match input.env.get(name).unwrap().identity.as_deref() {
             Some(crate::env::Identity::Theorem { fingerprint }) => *fingerprint,
             _ => panic!("bootstrap theorem must have a fingerprint"),
@@ -169,12 +170,12 @@ fn bootstrap_scopes_independent_realizations() {
         lane.import_module_artifact(module, &section.bytes, section.hash).unwrap();
     }
     for input in [&producer, &lane] {
-        let name = input.env.name_map["Claim.realization"];
-        let copy = input.env.name_map["Claim.realization._leap_copy.#1"];
+        let name = input.env.name_map()["Claim.realization"];
+        let copy = input.env.name_map()["Claim.realization._leap_copy.#1"];
         assert_eq!(input.declaration_identity(name).unwrap().module, crate::parse::ModuleIdentity::Native("Left"));
         assert_eq!(input.declaration_identity(copy).unwrap().module, crate::parse::ModuleIdentity::Native("Right"));
         for consumer in ["Claim.useRealization", "Claim.useTransitiveRealization"] {
-            let use_name = input.env.name_map[consumer];
+            let use_name = input.env.name_map()[consumer];
             let Kind::Definition { value, .. } = input.env.get(use_name).unwrap().kind else {
                 panic!("expected realization consumer");
             };
@@ -198,8 +199,8 @@ fn bootstrap_resolves_terms_and_members_of_copied_packages() {
         lane.import_module_artifact(&module, &section.bytes, section.hash).unwrap();
     }
     for input in [&producer, &lane] {
-        let first = input.env.name_map["loop._unsafe_rec"];
-        let copied = input.env.name_map["loop._unsafe_rec._leap_copy.#1"];
+        let first = input.env.name_map()["loop._unsafe_rec"];
+        let copied = input.env.name_map()["loop._unsafe_rec._leap_copy.#1"];
         assert_eq!(input.declaration_identity(first).unwrap().module, crate::parse::ModuleIdentity::Native("First"));
         assert_eq!(input.declaration_identity(copied).unwrap().module, crate::parse::ModuleIdentity::Native("Second"));
     }
@@ -222,8 +223,8 @@ fn bootstrap_recursors_follow_their_copied_former() {
         lane.import_module_artifact(&module, &section.bytes, section.hash).unwrap();
     }
     for input in [&producer, &lane] {
-        let former = input.env.name_map["SampleEq._leap_copy.#1"];
-        let recursor = input.env.name_map["SampleEq._leap_copy.#1.rec"];
+        let former = input.env.name_map()["SampleEq._leap_copy.#1"];
+        let recursor = input.env.name_map()["SampleEq._leap_copy.#1.rec"];
         assert!(matches!(input.env.get(recursor).unwrap().kind, Kind::Recursor { induct, .. } if induct == former));
     }
 }
@@ -243,7 +244,7 @@ fn bootstrap_unsafe_inductives_replay_as_unsafe_axioms() {
     );
     assert_eq!(lane.count, producer.count);
     for name in ["UnsafeBox", "UnsafeBox.mk", "UnsafeBox.rec"] {
-        let d = lane.env.get(lane.env.name_map[name]).unwrap();
+        let d = lane.env.get(lane.env.name_map()[name]).unwrap();
         assert!(d.unsafe_ && matches!(d.kind, Kind::Axiom));
     }
 }
@@ -265,7 +266,7 @@ fn bootstrap_preserves_kernel_packages_and_unsafe_mutual_blocks() {
             lane.import_module_artifact(&module, &section.bytes, section.hash).unwrap(),
             Provenance::StockBootstrap,
         );
-        assert_eq!(lane.env.decls.len(), producer.env.decls.len());
+        assert_eq!(lane.env.decls().len(), producer.env.decls().len());
         assert_eq!(lane.count, producer.count);
     }
 }
@@ -286,10 +287,10 @@ fn import_rejects_relocating_a_reserved_declaration() {
     lane.name_native_module(left.index, left.name).unwrap();
     lane.name_native_module(right.index, right.name).unwrap();
     lane.import_module_artifact(&left, &a.bytes, a.hash).unwrap();
-    let before = (lane.env.decls.len(), lane.name_count(), lane.term_counts());
+    let before = (lane.env.decls().len(), lane.name_count(), lane.term_counts());
     let error = lane.import_module_artifact(&right, &b.bytes, b.hash).unwrap_err();
     assert!(error.to_string().contains("cannot relocate a reserved or builtin"));
-    assert_eq!(before, (lane.env.decls.len(), lane.name_count(), lane.term_counts()));
+    assert_eq!(before, (lane.env.decls().len(), lane.name_count(), lane.term_counts()));
 }
 
 #[test]
@@ -300,18 +301,18 @@ fn publication_rejects_a_reserved_declaration_under_an_alias() {
     let fragment = include_bytes!("../../tests/api/quotient.ndjson");
     commit_stock_fixture(&mut producer, &stock, &fragment[..]).unwrap();
 
-    let before = (producer.env.decls.len(), producer.name_count(), producer.term_counts());
+    let before = (producer.env.decls().len(), producer.name_count(), producer.term_counts());
     let unrelated = module(2, "Unrelated", &[]);
     let checkpoint = begin(&mut producer, &unrelated);
     let prop = producer.t.node(Node::Sort(0));
     let alias = axiom(&mut producer, "Eq", prop);
-    assert_ne!(alias, producer.env.name_map["Eq"]);
+    assert_ne!(alias, producer.env.name_map()["Eq"]);
     let error = producer
         .commit_module_artifact(checkpoint, &unrelated, Provenance::Source)
         .err()
         .expect("publication rejects an alias for the reserved display name");
     assert!(error.to_string().contains("cannot relocate a reserved or builtin"));
-    assert_eq!(before, (producer.env.decls.len(), producer.name_count(), producer.term_counts()));
+    assert_eq!(before, (producer.env.decls().len(), producer.name_count(), producer.term_counts()));
 }
 
 /// A module without imports is committed with the toolchain it was entered with, or not at all.
@@ -319,7 +320,7 @@ fn publication_rejects_a_reserved_declaration_under_an_alias() {
 fn publication_rejects_a_toolchain_other_than_the_entered_one() {
     let mut producer = input();
     let alone = module(1, "Alone", &[]);
-    let before = (producer.env.decls.len(), producer.name_count(), producer.term_counts());
+    let before = (producer.env.decls().len(), producer.name_count(), producer.term_counts());
     let checkpoint = begin(&mut producer, &alone);
     let prop = producer.t.node(Node::Sort(0));
     axiom(&mut producer, "a", prop);
@@ -330,7 +331,7 @@ fn publication_rejects_a_toolchain_other_than_the_entered_one() {
         .err()
         .expect("publication rejects another toolchain");
     assert!(error.to_string().contains("toolchain differs from the entered module"));
-    assert_eq!(before, (producer.env.decls.len(), producer.name_count(), producer.term_counts()));
+    assert_eq!(before, (producer.env.decls().len(), producer.name_count(), producer.term_counts()));
 }
 
 fn axiom(input: &mut Input, display: &str, ty: Expr) -> Name {
@@ -575,7 +576,7 @@ fn rejects_truncation_wrong_manifest_and_trailing_data_atomically() {
     reader
         .name_native_module(module.index, module.name)
         .unwrap();
-    let saved = (reader.env.names.len(), reader.t.checkpoint(), reader.count);
+    let saved = (reader.env.names().len(), reader.t.checkpoint(), reader.count);
     for len in 0..section.bytes.len() {
         let truncated = &section.bytes[..len];
         assert!(
@@ -585,10 +586,10 @@ fn rejects_truncation_wrong_manifest_and_trailing_data_atomically() {
             "length {len}"
         );
         assert_eq!(
-            (reader.env.names.len(), reader.t.checkpoint(), reader.count),
+            (reader.env.names().len(), reader.t.checkpoint(), reader.count),
             saved
         );
-        assert_eq!(reader.env.decls.len(), 0);
+        assert_eq!(reader.env.decls().len(), 0);
     }
     let mut appended = section.bytes.clone();
     appended.push(0);
@@ -608,7 +609,7 @@ fn rejects_truncation_wrong_manifest_and_trailing_data_atomically() {
     reader
         .import_module_artifact(&wrong, &section.bytes, section.hash)
         .unwrap();
-    assert_eq!(reader.env.decls.len(), producer.env.decls.len());
+    assert_eq!(reader.env.decls().len(), producer.env.decls().len());
 }
 
 #[test]
@@ -815,7 +816,7 @@ fn an_encoding_failure_discards_the_committed_module() {
     };
     assert!(error.to_string().contains("outside artifact imports"));
     assert_eq!(input.count, 0);
-    assert_eq!(input.env.decls.len(), 0);
+    assert_eq!(input.env.decls().len(), 0);
     let retry = input.begin_module_artifact(&module).unwrap();
     input.rollback_module_artifact(retry).unwrap();
 }
@@ -836,7 +837,7 @@ fn enclosing_rollback_discards_artifact_rows() {
         .unwrap();
     assert!(producer.views.artifacts.contains_key(&module.index));
     producer.rollback(outer).unwrap();
-    assert!(producer.env.decls.len() == 0);
+    assert!(producer.env.decls().len() == 0);
     assert!(!producer.views.artifacts.contains_key(&module.index));
 
     let outer = producer.checkpoint().unwrap();
@@ -845,13 +846,13 @@ fn enclosing_rollback_discards_artifact_rows() {
         .unwrap();
     assert!(producer.views.artifacts.contains_key(&module.index));
     producer.rollback(outer).unwrap();
-    assert!(producer.env.decls.len() == 0);
+    assert!(producer.env.decls().len() == 0);
     assert!(!producer.views.artifacts.contains_key(&module.index));
 
     producer
         .import_module_artifact(&module, &section.bytes, section.hash)
         .unwrap();
-    assert_eq!(producer.env.decls.len(), 1);
+    assert_eq!(producer.env.decls().len(), 1);
 }
 
 #[test]
@@ -866,7 +867,7 @@ fn rolled_back_native_module_reenters_as_a_stand_in() {
 
     lane.rollback_module_artifact(checkpoint).unwrap();
     assert!(!lane.in_module());
-    assert_eq!(lane.env.decls.len(), 0);
+    assert_eq!(lane.env.decls().len(), 0);
     assert!(lane.declaration_identity(abandoned).is_none());
     assert!(!lane.views.artifacts.contains_key(&module.index));
     assert!(lane.views.direct_imports.is_empty());
@@ -1227,7 +1228,7 @@ fn bootstrap_replay_resolves_literal_support_from_earlier_blocks() {
         reader.import_module_artifact(&module, &section.bytes, section.hash).unwrap(),
         Provenance::StockBootstrap,
     );
-    let literal = reader.env.get(reader.env.name_map["literal1"]).unwrap();
+    let literal = reader.env.get(reader.env.name_map()["literal1"]).unwrap();
     let Kind::Definition { value, .. } = literal.kind else {
         panic!("the literal declaration is a definition");
     };
@@ -1279,7 +1280,7 @@ fn declare_pinned_add(input: &mut Input) {
             let mut types = block.field("types").unwrap().elements().unwrap();
             let Some(record) = types.next() else { continue };
             let signature = make_signature(record);
-            if !["Nat", "PProd", "PUnit"].contains(&input.env.names[signature.name as usize].as_ref()) {
+            if !["Nat", "PProd", "PUnit"].contains(&input.env.names()[signature.name as usize].as_ref()) {
                 continue;
             }
             assert!(types.next().is_none());
@@ -1302,7 +1303,7 @@ fn declare_pinned_add(input: &mut Input) {
         } else if let Some(definition) = v.get("def") {
             let d = input.base_decl(definition, Kind::Axiom).unwrap();
             if !["Nat.add", "Nat.add._f", "Nat.add.match_1", "Nat.below", "Nat.brecOn",
-                "Nat.brecOn.go", "Nat.casesOn"].contains(&input.env.names[d.name as usize].as_ref()) {
+                "Nat.brecOn.go", "Nat.casesOn"].contains(&input.env.names()[d.name as usize].as_ref()) {
                 continue;
             }
             let value = input.expr(definition.field("value").unwrap()).unwrap();
@@ -1339,7 +1340,7 @@ fn pinned_nat_add_authorizes_with_its_helper_under_a_copy_name() {
     let mut writer = input();
     let checkpoint = begin(&mut writer, &pinned);
     declare_pinned_add(&mut writer);
-    let writer_add = writer.env.name_map["Nat.add"];
+    let writer_add = writer.env.name_map()["Nat.add"];
     assert!(crate::native::authorized(&writer.t, &writer.env, writer_add));
     let section = writer
         .commit_module_artifact(checkpoint, &pinned, Provenance::Source)
@@ -1348,7 +1349,7 @@ fn pinned_nat_add_authorizes_with_its_helper_under_a_copy_name() {
     let mut control = input();
     let _ = control.env.name("unrelatedHandlePadding");
     import(&mut control, &pinned, &section);
-    let control_add = control.env.name_map["Nat.add"];
+    let control_add = control.env.name_map()["Nat.add"];
     assert_ne!(control_add, writer_add);
     assert!(crate::native::authorized(&control.t, &control.env, control_add));
 
@@ -1356,8 +1357,8 @@ fn pinned_nat_add_authorizes_with_its_helper_under_a_copy_name() {
     let _ = receiver.env.name("unrelatedHandlePadding");
     import(&mut receiver, &unrelated, &other_section);
     import(&mut receiver, &pinned, &section);
-    let receiver_add = receiver.env.name_map["Nat.add"];
-    let copy = receiver.env.name_map["Nat.add._f._leap_copy.#1"];
+    let receiver_add = receiver.env.name_map()["Nat.add"];
+    let copy = receiver.env.name_map()["Nat.add._f._leap_copy.#1"];
     assert!(matches!(receiver.env.get(copy).unwrap().kind, Kind::Definition { .. }));
     assert!(crate::native::authorized(&receiver.t, &receiver.env, receiver_add));
 }

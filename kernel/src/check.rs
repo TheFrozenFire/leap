@@ -23,8 +23,8 @@ pub fn check_declaration(
     let frozen = t.frozen();
     let mut en = Engine::new(
         t,
-        Some(&frozen.nodes),
-        Some(&frozen.meta),
+        Some(frozen.nodes()),
+        Some(frozen.meta()),
         env,
         store,
         d.params.clone(),
@@ -32,9 +32,9 @@ pub fn check_declaration(
         d.partial,
     );
     en.limit_recursion(limits.max_rec_depth());
-    let scope = limits.enter();
+    en.budget = crate::limits::Budget::from(limits);
     let r = check_typed(&mut en, d, value, theorem);
-    let r = scope.exit(r);
+    let r = en.budget.finish(r);
     let (mut t, store) = en.into_parts();
     let r = match r {
         Ok(()) => Ok(()),
@@ -207,12 +207,12 @@ impl<'a> Checker<'a> {
             Node::Bound(i) => format!("b{i}"),
             Node::Free(i) => format!("x{i}"),
             Node::Sort(l) => format!("Sort({:?})", self.en.t.u.levels[*l as usize]),
-            Node::Const(n, us) => format!("{}.{us:?}", self.en.env.names[*n as usize]),
+            Node::Const(n, us) => format!("{}.{us:?}", self.en.env.names()[*n as usize]),
             Node::App(f, a) => format!("({} {})", sub(*f), sub(*a)),
             Node::Pi(a, b) => format!("(Pi {} {})", sub(*a), sub(*b)),
             Node::Lam(a, b) => format!("(fun {} {})", sub(*a), sub(*b)),
             Node::Let(a, v, b) => format!("(let {} := {}; {})", sub(*a), sub(*v), sub(*b)),
-            Node::Proj(n, i, a) => format!("{}.{}({})", self.en.env.names[*n as usize], i, sub(*a)),
+            Node::Proj(n, i, a) => format!("{}.{}({})", self.en.env.names()[*n as usize], i, sub(*a)),
             Node::Nat(n) => n.to_string(),
             Node::Str(s) => format!("{s:?}"),
         }
@@ -412,7 +412,7 @@ impl<'a> Checker<'a> {
                 let (head, _) = self.en.t.head_arity(e);
                 match self.en.t.nodes[head as usize] {
                     Node::Const(n, _) => matches!(
-                        self.en.env.decls.get(&n).map(|d| &d.kind),
+                        self.en.env.decls().get(&n).map(|d| &d.kind),
                         Some(
                             Kind::Inductive { .. }
                                 | Kind::Constructor { .. }
@@ -445,12 +445,7 @@ impl<'a> Checker<'a> {
         en.types_agree(a, b)
     }
     pub fn named_const(&mut self, n: &str, us: &[Level]) -> Result<Expr> {
-        let n = *self
-            .en
-            .env
-            .name_map
-            .get(n)
-            .ok_or_else(|| format!("missing literal support: {n}"))?;
+        let n = crate::synthetic::require(self.en.env, n)?;
         self.en.env.get(n)?;
         Ok(self.en.t.constant(n, us))
     }

@@ -237,14 +237,7 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     );
     let mut input = Input::new(threads);
     input.t = terms;
-    input.env = Environment {
-        names,
-        name_keys,
-        name_map: Arc::new(name_map),
-        name_intern,
-        decls: Arc::new(decls),
-        checking_cache: None,
-    };
+    input.env = Environment::from_loaded(names, name_keys, name_map, name_intern, decls);
     input.count = image.count;
     Ok(input)
 }
@@ -504,17 +497,17 @@ fn encode(input: &Input) -> Image {
         levels.extend_from_slice(&level_record(level));
         level_hashes.push(level.stable_hash());
     }
-    let mut names = Vec::with_capacity(input.env.names.len() * 8);
+    let mut names = Vec::with_capacity(input.env.names().len() * 8);
     let mut name_hashes = Vec::new();
     let mut display_hashes = Vec::new();
-    for i in 0..input.env.names.len() {
-        let key = &input.env.name_keys[i];
+    for i in 0..input.env.names().len() {
+        let key = &input.env.name_keys()[i];
         let (tag, pre, component) = match key {
             NameKey::Root => (0, 0, [0, 0, 0]),
             NameKey::Str(pre, s) => (1, *pre, pool.bytes(s.as_bytes())),
             NameKey::Num(pre, n) => (2, *pre, pool.bytes(&n.to_bytes_le())),
         };
-        let display = pool.bytes(input.env.names[i].as_bytes());
+        let display = pool.bytes(input.env.names()[i].as_bytes());
         names.extend_from_slice(&[
             tag,
             pre,
@@ -526,11 +519,11 @@ fn encode(input: &Input) -> Image {
             display[2],
         ]);
         name_hashes.push(key.stable_hash());
-        display_hashes.push(input.env.names[i].stable_hash());
+        display_hashes.push(input.env.names()[i].stable_hash());
     }
-    let mut decls = Vec::with_capacity(input.env.decls.len() * 8);
-    let mut decl_index = vec![0; input.env.names.len()];
-    let mut entries = input.env.decls.iter().collect::<Vec<_>>();
+    let mut decls = Vec::with_capacity(input.env.decls().len() * 8);
+    let mut decl_index = vec![0; input.env.names().len()];
+    let mut entries = input.env.decls().iter().collect::<Vec<_>>();
     entries.sort_by_key(|(name, _)| **name);
     for (name, d) in entries {
         let (ps, nps) = pool.words(&d.params);
@@ -836,12 +829,13 @@ mod tests {
         let first = input.t.node(sort.clone());
         input.t.freeze();
         let checkpoint = input.t.checkpoint();
-        let mut fork = input.t.fork();
+        let (mut fork, lease) = input.t.fork_leased();
         let second = input.t.node(bound.clone());
         assert_ne!(first, second);
         assert_eq!(fork.node(bound.clone()), second);
         assert_eq!(fork.node(sort.clone()), first);
         drop(fork);
+        input.t.retire(lease);
         input.t.freeze();
         assert_eq!(input.t.node(sort.clone()), first);
 
@@ -921,16 +915,21 @@ mod tests {
             assert_eq!(input.t.nodes[i], original.t.nodes[i]);
             assert_eq!(input.t.meta[i], original.t.meta[i]);
         }
-        let frozen = input.t.frozen();
-        let held = &frozen.nodes[17];
-        let bytes = frozen.nodes.pages().unwrap().bytes() + frozen.meta.pages().unwrap().bytes();
+        // A view of a fork holds the pages it reads through the first trim.
+        let (fork, lease) = input.t.fork_leased();
+        let frozen = fork.frozen();
+        let held = &frozen.nodes()[17];
+        let bytes = frozen.nodes().pages().unwrap().bytes() + frozen.meta().pages().unwrap().bytes();
         assert!(bytes > 0);
         crate::parse::pages::trim(&mut input, bytes);
         assert_eq!(held, &original.t.nodes[17]);
-        assert_eq!(input.env.decls.pages().unwrap().bytes(), 0);
+        assert_eq!(input.env.decls().pages().unwrap().bytes(), 0);
         assert_eq!(input.env.name_intern.pages().unwrap().bytes(), 0);
 
+        // The fork's family is retired before the second trim, which then finds the pages unheld.
         drop(frozen);
+        drop(fork);
+        input.t.retire(lease);
         crate::parse::pages::trim(&mut input, 0);
         assert_eq!(input.t.nodes.base().decoded_pages(), 0);
         assert_eq!(input.t.meta.base().decoded_pages(), 0);
@@ -978,24 +977,24 @@ mod tests {
             assert_eq!(original.t.u.levels[i], loaded.t.u.levels[i]);
             assert_eq!(loaded.t.level(original.t.u.levels[i]), i as u32);
         }
-        for i in 0..original.env.names.len() {
-            assert_eq!(original.env.names[i], loaded.env.names[i]);
+        for i in 0..original.env.names().len() {
+            assert_eq!(original.env.names()[i], loaded.env.names()[i]);
             assert!(original.env.same_name(i as u32, &loaded.env, i as u32));
             assert_eq!(
-                loaded.env.name_intern.get(&original.env.name_keys[i]),
+                loaded.env.name_intern.get(&original.env.name_keys()[i]),
                 Some(&(i as u32))
             );
         }
-        for (name, d) in original.env.decls.iter() {
-            assert_eq!(format!("{d:?}"), format!("{:?}", loaded.env.decls[name]));
+        for (name, d) in original.env.decls().iter() {
+            assert_eq!(format!("{d:?}"), format!("{:?}", loaded.env.decls()[name]));
         }
-        let prefix = original.env.name_map["test"];
+        let prefix = original.env.name_map()["test"];
         assert_eq!(loaded.t.constant(prefix, &[0, 1]), 1);
         let frozen_overlay = loaded.t.app(1, 0);
         let expected = loaded.t.nodes[frozen_overlay as usize].clone();
         let checkpoint = loaded.t.checkpoint();
         loaded.t.freeze();
-        let mut fork = loaded.t.fork();
+        let (mut fork, fork_lease) = loaded.t.fork_leased();
         assert_eq!(fork.nodes[frozen_overlay as usize], expected);
         assert!(fork.nodes.try_get(usize::MAX).is_none());
         assert!(fork.nodes.try_get(checkpoint.0).is_none());
@@ -1005,14 +1004,18 @@ mod tests {
         fork.rewind(checkpoint);
         assert_eq!(fork.nodes.len(), checkpoint.0);
         assert_eq!(fork.app(0, 1), added);
-        let snapshot = loaded.env.snapshot_for_checking();
+        drop(fork);
+        loaded.t.retire(fork_lease);
+        let (snapshot, snapshot_lease) = loaded.env.snapshot_for_checking();
         let new_name = loaded.env.name("new.name");
-        assert!(snapshot.name_map.get("new.name").is_none());
-        assert_eq!(loaded.env.name_map.get("new.name"), Some(&new_name));
-        let old = loaded.env.name_map["decl0"];
-        assert!(crate::env::copy_on_write(&mut loaded.env.decls).remove(&old));
-        assert!(loaded.env.decls.get(&old).is_none());
-        assert!(snapshot.decls.get(&old).is_some());
+        assert!(snapshot.name_map().get("new.name").is_none());
+        assert_eq!(loaded.env.name_map().get("new.name"), Some(&new_name));
+        let old = loaded.env.name_map()["decl0"];
+        assert!(loaded.env.decls_mut().remove(&old));
+        assert!(loaded.env.decls().get(&old).is_none());
+        assert!(snapshot.decls().get(&old).is_some());
+        drop(snapshot);
+        loaded.env.retire_snapshot(snapshot_lease);
     }
     #[test]
     fn loader_rejects_bad_envelopes_before_records_are_decoded() {
@@ -1043,7 +1046,7 @@ mod tests {
         let extension=b"{\"meta\":{\"format\":{\"version\":\"3.1.0\"}}}\n{\"in\":1,\"str\":{\"pre\":0,\"str\":\"Extension\"}}\n{\"in\":2,\"str\":{\"pre\":0,\"str\":\"Dependency\"}}\n{\"ie\":0,\"sort\":0}\n{\"ie\":1,\"const\":{\"name\":2,\"us\":[]}}\n{\"def\":{\"name\":1,\"levelParams\":[],\"type\":0,\"value\":1,\"hints\":\"abbrev\",\"safety\":\"safe\",\"all\":[1]}}\n";
         input.read(&extension[..], None).unwrap();
         assert_eq!(input.count, 2);
-        assert!(input.env.get(input.env.name_map["Extension"]).is_ok());
+        assert!(input.env.get(input.env.name_map()["Extension"]).is_ok());
     }
     #[test]
     fn trusted_definitions_keep_unsafe_and_partial_flags() {
@@ -1060,10 +1063,10 @@ mod tests {
         fs::write(&f.0, text).unwrap();
         create(&f.0).unwrap();
         let input = load(&f.0, NonZeroUsize::MIN).unwrap();
-        let unsafe_decl = input.env.get(input.env.name_map["unsafe"]).unwrap();
+        let unsafe_decl = input.env.get(input.env.name_map()["unsafe"]).unwrap();
         assert!(unsafe_decl.unsafe_);
         assert!(!unsafe_decl.partial);
-        let partial = input.env.get(input.env.name_map["partial"]).unwrap();
+        let partial = input.env.get(input.env.name_map()["partial"]).unwrap();
         assert!(partial.partial);
         assert!(!partial.unsafe_);
     }

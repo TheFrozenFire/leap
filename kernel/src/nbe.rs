@@ -439,6 +439,8 @@ pub struct Store {
     last_scope: (Vec<Name>, bool, bool, u32),
     native: FxHashMap<Name, bool>,
     signatures: FxHashMap<Name, Signature>,
+    /// The context generation of the jobs whose values it holds (`synthetic`).
+    generation: Option<u64>,
 }
 
 impl Default for Store {
@@ -500,6 +502,7 @@ impl Default for Store {
             last_scope: (Vec::new(), false, false, 0),
             native: Default::default(),
             signatures: Default::default(),
+            generation: None,
         };
         store.init();
         store
@@ -568,6 +571,7 @@ impl Store {
             last_scope,
             native: _,
             signatures: _,
+            generation: _,
         } = self;
         *u = Universes::default();
         level_eqs.clear();
@@ -636,8 +640,28 @@ impl Store {
         *self = Self {
             native: std::mem::take(&mut self.native),
             signatures: std::mem::take(&mut self.signatures),
+            generation: self.generation,
             ..Self::default()
         };
+    }
+
+    /// The operations it holds a native authorisation decision for.
+    #[cfg(test)]
+    pub(crate) fn authorizations(&self) -> usize {
+        self.native.len()
+    }
+    #[cfg(test)]
+    pub(crate) fn generation(&self) -> Option<u64> {
+        self.generation
+    }
+    /// This store for a job of context generation `generation`: a fresh store unless its values are of that
+    /// generation's jobs.
+    pub(crate) fn for_context(mut self, generation: u64) -> Self {
+        if self.generation.is_some_and(|g| g != generation) {
+            self = Self::default();
+        }
+        self.generation = Some(generation);
+        self
     }
 
     /// The entries every store starts with: the unused value, the empty
@@ -723,13 +747,13 @@ impl Store {
 
 mod string_schema;
 
-/// Whether `env` declares the string literal support names with the
+/// Whether the string literal support names, as `known` resolves them, are declared in `env` with the
 /// signatures string literal expansion requires.
-pub(crate) fn canonical_string_package(t: &Terms, env: &Environment) -> bool {
-    string_schema::supported(t, env, Known::new(env))
+pub(crate) fn canonical_string_package(t: &Terms, env: &Environment, known: Known) -> bool {
+    string_schema::supported(t, env, known)
 }
 
-const EAGER_REDUCE_NAME: &str = "eagerReduce";
+pub(crate) const EAGER_REDUCE_NAME: &str = "eagerReduce";
 
 /// Names the engine treats specially, resolved once per engine or snapshot.
 #[derive(Clone, Copy)]
@@ -751,8 +775,12 @@ pub(crate) struct Known {
 }
 
 impl Known {
+    /// The builtins as the running check resolves them (`synthetic::known`).
     pub(crate) fn new(env: &Environment) -> Self {
-        let name = |s: &str| env.name_map.get(s).copied();
+        crate::synthetic::known(env)
+    }
+    /// The builtins as `name` resolves their spellings.
+    pub(crate) fn resolved(name: impl Fn(&str) -> Option<Name>) -> Self {
         Self {
             nat: name("Nat"),
             nat_zero: name("Nat.zero"),
@@ -894,6 +922,8 @@ pub struct Engine<'a> {
     d: u32,
     depth: u32,
     depth_limit: u32,
+    /// The heartbeats this engine's check may still take (`limits`).
+    pub(crate) budget: crate::limits::Budget,
     admission: reduction::Admission,
     in_whnf: bool,
     first_trial_env: u32,
@@ -935,11 +965,14 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     fn name(self, n: Name) -> &'a str {
-        &self.env.names[n as usize]
+        &self.env.names()[n as usize]
     }
 
     fn known(self, n: Option<Name>, what: &str) -> Result<Name> {
-        let n = n.ok_or_else(|| format!("missing literal support: {what}"))?;
+        let n = match n {
+            Some(n) => n,
+            None => crate::synthetic::require(self.env, what)?,
+        };
         self.decl(n)?;
         Ok(n)
     }
@@ -965,7 +998,7 @@ impl<'v, 'a> View<'v, 'a> {
                 _ => Class::Opaque,
             };
         }
-        match self.env.decls.get(&n).map(|d| &d.kind) {
+        match self.env.decls().get(&n).map(|d| &d.kind) {
             Some(Kind::Definition { .. }) => Class::Definition,
             Some(Kind::Recursor { .. }) => Class::Recursor,
             Some(Kind::Constructor { .. }) => Class::Constructor,
@@ -1300,7 +1333,7 @@ impl<'v, 'a> View<'v, 'a> {
         if let Some(meta) = self.env.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
             return meta.get(n as usize).is_some_and(|m| m.flags & 2 != 0);
         }
-        matches!(&self.env.decls.get(&n).map(|d| &d.kind),
+        matches!(&self.env.decls().get(&n).map(|d| &d.kind),
             Some(Kind::Inductive { indices: 0, ctors, recursive: false, .. }) if ctors.len() == 1)
     }
 
@@ -1313,7 +1346,7 @@ impl<'v, 'a> View<'v, 'a> {
             let m = meta[n as usize];
             return ((m.flags >> 2) & 3, m.height);
         }
-        match self.env.decls.get(&n).map(|d| &d.kind) {
+        match self.env.decls().get(&n).map(|d| &d.kind) {
             Some(Kind::Definition { hints, .. }) => match hints {
                 Hints::Abbrev => (2, 0),
                 Hints::Opaque => (0, 0),
@@ -1389,9 +1422,7 @@ impl<'a> Engine<'a> {
             s.last_scope.3 = scope;
             scope
         };
-        let known = env
-            .checking_cache()
-            .map_or_else(|| Known::new(env), |c| c.known);
+        let known = Known::new(env);
         Self {
             #[cfg(debug_assertions)]
             frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
@@ -1415,6 +1446,7 @@ impl<'a> Engine<'a> {
             d: 0,
             depth: 0,
             depth_limit: DEPTH_LIMIT,
+            budget: crate::limits::Budget::unlimited(),
             in_whnf: false,
             first_trial_env: NONE,
             trial_evals: Vec::new(),
@@ -3120,7 +3152,7 @@ impl<'a> Engine<'a> {
     /// cancelled, every heartbeat fails, and so does the check.
     #[inline]
     fn heartbeat(&mut self) -> Result<()> {
-        crate::limits::beat().map_err(Into::into)
+        self.budget.beat().map_err(Into::into)
     }
 
     /// One lazy delta step of a definition application `v` in conversion.
@@ -5692,10 +5724,11 @@ mod tests {
         let mut en = Engine::new(std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false);
         let unfolded = en.named(two, &[]);
         let value = en.eval(ROOT, literal).ok().unwrap();
-        let scope = crate::limits::Limits::SPENT.enter();
+        en.budget = crate::limits::Budget::from(crate::limits::Limits::spent());
         assert!(en.conv(unfolded, value).is_err());
-        let caught = scope.exit(Ok(()));
+        let caught = en.budget.finish(Ok(()));
         assert!(matches!(caught.unwrap_err().exception(), KernelException::DeterministicTimeout));
+        en.budget = crate::limits::Budget::unlimited();
         assert!(en.conv(unfolded, value).ok().unwrap());
     }
 
@@ -5708,7 +5741,7 @@ mod tests {
         );
         let zero = engine.nat(BigUint::zero());
         for (name, expected) in [("Nat.gcd", 0u32), ("Nat.pow", 1u32)] {
-            let name = input.env.name_map[name];
+            let name = input.env.name_map()[name];
             let function = engine.named(name, &[]);
             let left = engine.neutral_apply(function, zero);
             let application = engine.neutral_apply(left, zero);
@@ -5762,7 +5795,7 @@ mod tests {
         let string = env.name("String");
         let mut d = env.get(string).unwrap().clone();
         d.kind = Kind::Definition { value: family, hints: Hints::Abbrev };
-        copy_on_write(&mut env.decls).insert(string, Arc::new(d));
+        env.decls_mut().insert(string, Arc::new(d));
         let of_list = env.name("String.ofList");
         let mut d = env.get(of_list).unwrap().clone();
         let Node::Pi(list, _) = t.nodes[d.ty as usize] else { unreachable!() };
@@ -5770,12 +5803,12 @@ mod tests {
         if ctor_params != 0 { body = t.app(body, char_); }
         let value = t.node(Node::Lam(list, body));
         d.kind = Kind::Definition { value, hints: Hints::Abbrev };
-        copy_on_write(&mut env.decls).insert(of_list, Arc::new(d));
+        env.decls_mut().insert(of_list, Arc::new(d));
         if !supported {
             let of_nat = env.name("Char.ofNat");
             let mut d = env.get(of_nat).unwrap().clone();
             d.params.push(env.name("extra"));
-            copy_on_write(&mut env.decls).insert(of_nat, Arc::new(d));
+            env.decls_mut().insert(of_nat, Arc::new(d));
         }
         let literal = t.node(Node::Str(Arc::new(String::new())));
         let rec_expr = t.constant(rec, &[]);
@@ -5920,11 +5953,12 @@ mod tests {
         let body = terms.node(Node::Lam(bound, app));
         let source = terms.node(Node::Lam(ty, body));
         terms.freeze();
-        let frozen = terms.frozen();
+        let (fork, lease) = terms.fork_leased();
+        let frozen = fork.frozen();
         let mut engine = Engine::new(
-            terms,
-            Some(&frozen.nodes),
-            Some(&frozen.meta),
+            fork,
+            Some(frozen.nodes()),
+            Some(frozen.meta()),
             &environment,
             Store::default(),
             Vec::new(),
@@ -5961,6 +5995,9 @@ mod tests {
         assert_eq!(lctx.bound[1].index, 1);
         assert_eq!(lctx.bound[1].ty, bound);
         assert_eq!(engine.d, 0, "boundary readback restores its control state");
+        drop(engine);
+        drop(frozen);
+        terms.retire(lease);
     }
 
     #[test]
@@ -6486,7 +6523,7 @@ mod tests {
         let mut d = input.env.get(boxed).unwrap().clone();
         let Kind::Inductive { result, .. } = &mut d.kind else { unreachable!() };
         *result = 0;
-        copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
+        input.env.decls_mut().insert(boxed, Arc::new(d));
         assert_eq!(structure_eta_at_a_local(&mut input, boxed), (false, false));
     }
 
@@ -6669,7 +6706,7 @@ mod tests {
         let mut d = input.env.get(boxed).unwrap().clone();
         let Kind::Inductive { result, .. } = &mut d.kind else { unreachable!() };
         *result = 0;
-        copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
+        input.env.decls_mut().insert(boxed, Arc::new(d));
         assert!(!checked_field_projection(&mut input, boxed));
     }
 
@@ -6699,8 +6736,11 @@ mod tests {
             partial: false,
             identity: None,
         };
+        t.freeze();
+        let (fork, lease) = t.fork_leased();
         let (_, _, result) =
-            crate::check::check_declaration(t, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::NONE);
+            crate::check::check_declaration(fork, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::none());
+        t.retire(lease);
         let err = result.unwrap_err();
         assert!(
             !matches!(err, Error::Unsupported(_)),

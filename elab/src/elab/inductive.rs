@@ -829,11 +829,7 @@ impl<C: Core> Elab<C> {
             };
             members.state.parents.push(StructureParent { field, structure, copied, reference, named });
         }
-        let t = if members.ancestors.is_empty() {
-            self.m.mk_forall(&members.stored, result)?
-        } else {
-            self.bind_ctor_fields(false, result, &members.stored, &subst)
-        };
+        let t = self.bind_ctor_fields(false, result, &members.stored, &subst);
         let mut t = self.wrap_auto_params(t, 0, &auto_params);
         self.structure_trace(&[TracePart::Text("constructor type before reductions:"), TracePart::Indent(t)])?;
         // `mkCtor` puts the entire constructor type in field normal form once every parent is known, which also

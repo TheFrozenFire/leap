@@ -288,21 +288,21 @@ fn assert_decl_eq(actual: &Decl, expected: &Decl) {
 
 fn assert_reference_eq(actual: &Reference, expected: &Reference) {
     let (a, b) = (&actual.input, &expected.input);
-    assert_eq!(a.env.names.len(), b.env.names.len(), "name arena length");
-    for i in 0..a.env.names.len() {
-        assert_eq!(a.env.names[i], b.env.names[i], "display name {i}");
+    assert_eq!(a.env.names().len(), b.env.names().len(), "name arena length");
+    for i in 0..a.env.names().len() {
+        assert_eq!(a.env.names()[i], b.env.names()[i], "display name {i}");
         assert!(
             a.env.same_name(i as Name, &b.env, i as Name),
             "structural name {i}"
         );
     }
     assert_eq!(
-        a.env.name_map.len(),
-        b.env.name_map.len(),
+        a.env.name_map().len(),
+        b.env.name_map().len(),
         "display lookup map size"
     );
-    for (key, value) in a.env.name_map.iter() {
-        assert_eq!(Some(value), b.env.name_map.get(key), "display lookup {key}");
+    for (key, value) in a.env.name_map().iter() {
+        assert_eq!(Some(value), b.env.name_map().get(key), "display lookup {key}");
     }
     assert_eq!(
         a.env.name_intern.len(),
@@ -316,8 +316,8 @@ fn assert_reference_eq(actual: &Reference, expected: &Reference) {
             "name interner {key:?}"
         );
     }
-    assert_eq!(a.env.decls.len(), 0);
-    assert_eq!(b.env.decls.len(), 0);
+    assert_eq!(a.env.decls().len(), 0);
+    assert_eq!(b.env.decls().len(), 0);
     assert_eq!(
         a.t.u.levels.len(),
         b.t.u.levels.len(),
