@@ -508,6 +508,42 @@ theorem Inductive.PublicSound.ctor_mem {ζ : Sigs} {E : Env ζ} {ε : Atom ζ 0 
 
 /-! ## Section 2: Candidate family atoms, container fibres, and monotonicity -/
 
+/-- At any ground valuation `ls` where `I.level{ls}` is positive, every live container state
+satisfying `NestedStateValid₀` has positive universe level. -/
+theorem NestedStateValid₀.level_ne_zero_of_ne_zero {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig}
+    {I : Inductive ζ₀ ι} {nStates : Nat} {S : Fin nStates → NestedState E₀ I}
+    {st : NestedState E₀ I} (hval : NestedStateValid₀ S st)
+    (hpos : 0 < st.sig.nctors st.sort) {ls : Fin ι.nlevels → Level 0}
+    (hI : I.level{ls}.eval ![] ≠ 0) :
+    (E₀.get st.head).block.level{st.levels{ls}}.eval ![] ≠ 0 := by
+  intro hz
+  have hrel := (hval.levelRel hpos) (fun p => (ls p).eval ![])
+  have hL : (E₀.get st.head).block.level{st.levels}.eval (fun p => (ls p).eval ![]) = 0 := by
+    simpa only [Level.eval_inst, Function.comp_def, InstLevel.inst_apply] using hz
+  have hI' : I.level.eval (fun p => (ls p).eval ![]) ≠ 0 := by
+    simpa only [Level.eval_inst, Function.comp_def] using hI
+  rw [Level.eval_imax, hL, Nat.imax_zero_right] at hrel
+  omega
+
+/-- At any ground valuation `ls` where `I.level{ls}` is positive, every live container state
+satisfying `NestedStateValid₀` has universe level bounded by `I.level{ls}`. -/
+theorem NestedStateValid₀.level_le_of_ne_zero {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig}
+    {I : Inductive ζ₀ ι} {nStates : Nat} {S : Fin nStates → NestedState E₀ I}
+    {st : NestedState E₀ I} (hval : NestedStateValid₀ S st)
+    (hpos : 0 < st.sig.nctors st.sort) {ls : Fin ι.nlevels → Level 0}
+    (hI : I.level{ls}.eval ![] ≠ 0) :
+    (E₀.get st.head).block.level{st.levels{ls}}.eval ![] ≤ I.level{ls}.eval ![] := by
+  have hok := (hval.levelOk hpos) (fun p => (ls p).eval ![])
+  have hI' : I.level.eval (fun p => (ls p).eval ![]) ≠ 0 := by
+    simpa only [Level.eval_inst, Function.comp_def] using hI
+  rw [Level.eval_imax] at hok
+  unfold Nat.imax at hok
+  split at hok
+  · contradiction
+  · have h1 : (E₀.get st.head).block.level{st.levels}.eval (fun p => (ls p).eval ![]) ≤
+        I.level.eval (fun p => (ls p).eval ![]) := le_trans (Nat.le_max_left _ _) hok
+    simpa only [Level.eval_inst, Function.comp_def, InstLevel.inst_apply] using h1
+
 namespace NestedModel
 
 section FixedParams
@@ -515,7 +551,7 @@ section FixedParams
 variable {ζ₀ : Sigs} {E₀ : Env ζ₀} {ι : IndSig} {I : Inductive ζ₀ ι}
   (m : Env.Model.{u} E₀) (hE₀ : EnvWF E₀) (hB : InductiveBlockWF E₀ I)
   {nStates : Nat} (S : Fin nStates → NestedState E₀ I)
-  (hvalid : ∀ k, NestedStateValid (E₀ := E₀) (I := I) S (S k))
+  (hvalid : ∀ k, NestedStateValid₀ (E₀ := E₀) (I := I) S (S k))
   (ls : Fin ι.nlevels → Level 0) (vps : Slots.{u} ι.nparams)
   (level : Nat) (hlevel : I.level{ls}.eval ![] = level + 1)
 
@@ -852,14 +888,8 @@ theorem stateFibre_mono (hvps : m.atoms[![]] ⊨ vps : I.params{ls})
     by_cases h0 : st.sig.nctors st.sort = 0
     · exact absurd (hpub.emptySort st.sort h0 _ vis ▸ hv) (notMem_empty v)
     · have hpos : 0 < st.sig.nctors st.sort := Nat.pos_of_ne_zero h0
-      have hnz : I_st.level{st.levels{ls}}.eval ![] ≠ 0 := by
-        have h1 : (Level.succ .zero).eval (fun p => (ls p).eval ![]) ≤
-            (I_st.level{st.levels}).eval (fun p => (ls p).eval ![]) :=
-          ((hvalid k).levelPos hpos) (fun p => (ls p).eval ![])
-        rw [Level.eval_succ, Level.eval_zero] at h1
-        have h2 : I_st.level{st.levels{ls}}.eval ![] = (I_st.level{st.levels}).eval (fun p => (ls p).eval ![]) := by
-          simp only [Level.eval_inst, Function.comp_def, InstLevel.inst_apply]
-        omega
+      have hnz : I_st.level{st.levels{ls}}.eval ![] ≠ 0 :=
+        (hvalid k).level_ne_zero_of_ne_zero hpos (hlevel ▸ Nat.succ_ne_zero _)
       obtain ⟨c, vfds, vrecFds, hctxX, hrecX, htgtX, hvEq⟩ :=
         hpub.posDecode st.sort (stateParams m S ls vps level k X) vis v hnz
           (stateParams_semCtx m S hvalid ls vps level hlevel hvps k X) hv
@@ -1890,22 +1920,10 @@ theorem stateFibre_subset_closedSet (hvps : m.atoms[![]] ⊨ vps : I.params{ls})
     by_cases h0 : st.sig.nctors st.sort = 0
     · exact absurd (hpub.emptySort st.sort h0 _ vis ▸ hv) (notMem_empty v)
     · have hpos : 0 < st.sig.nctors st.sort := Nat.pos_of_ne_zero h0
-      have hnz : I_st.level{st.levels{ls}}.eval ![] ≠ 0 := by
-        have h1 : (Level.succ .zero).eval (fun p => (ls p).eval ![]) ≤
-            (I_st.level{st.levels}).eval (fun p => (ls p).eval ![]) :=
-          ((hvalid k).levelPos hpos) (fun p => (ls p).eval ![])
-        rw [Level.eval_succ, Level.eval_zero] at h1
-        have h2 : I_st.level{st.levels{ls}}.eval ![] = (I_st.level{st.levels}).eval (fun p => (ls p).eval ![]) := by
-          simp only [Level.eval_inst, Function.comp_def, InstLevel.inst_apply]
-        omega
-      have hle : I_st.level{st.levels{ls}}.eval ![] ≤ level + 1 := by
-        have h1 := ((hvalid k).levelLe hpos) (fun p => (ls p).eval ![])
-        have h2 : I_st.level{st.levels{ls}}.eval ![] = (I_st.level{st.levels}).eval (fun p => (ls p).eval ![]) := by
-          simp only [Level.eval_inst, Function.comp_def, InstLevel.inst_apply]
-        have h3 : I.level{ls}.eval ![] = I.level.eval (fun p => (ls p).eval ![]) := by
-          simp only [Level.eval_inst, Function.comp_def]
-        rw [h2, ← hlevel, h3]
-        exact h1
+      have hnz : I_st.level{st.levels{ls}}.eval ![] ≠ 0 :=
+        (hvalid k).level_ne_zero_of_ne_zero hpos (hlevel ▸ Nat.succ_ne_zero _)
+      have hle : I_st.level{st.levels{ls}}.eval ![] ≤ level + 1 :=
+        hlevel ▸ (hvalid k).level_le_of_ne_zero hpos (hlevel ▸ Nat.succ_ne_zero _)
       obtain ⟨c, vfds, vrecFds, hctxX, hrecX, _, hvEq⟩ :=
         hpub.posDecode st.sort (stateParams m S ls vps level k X) vis v hnz
           (stateParams_semCtx m S hvalid ls vps level hlevel hvps k X) hv

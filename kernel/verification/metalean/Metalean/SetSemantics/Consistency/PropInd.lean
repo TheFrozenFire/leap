@@ -7,7 +7,7 @@ module
 
 public import Metalean.SetSemantics.Consistency.Environment
 public import Metalean.SetSemantics.Soundness
-public import Metalean.SetSemantics.Consistency.RelativeSoundness
+public import Metalean.SetSemantics.Consistency.NestedInductive
 import Metalean.Syntax.Inductive.LargeElimination
 import Metalean.Syntax.Inductive.Recursor.Substitution
 import Metalean.Typing.Map
