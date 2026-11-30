@@ -93,6 +93,14 @@ fn lean_tactic_handlers_keep_their_ambient_context() {
 }
 
 #[test]
+fn nested_term_elaborators_see_the_callers_extension_state() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("fixtures/term_elab_caller_extensions_producer.lean")),
+        ("CompPoly", include_str!("fixtures/term_elab_caller_extensions_consumer.lean")),
+    ]);
+}
+
+#[test]
 fn runtime_pointer_sharing_references_floats_and_eval_errors() {
     for (module, source) in [
         ("CompPoly", include_str!("fixtures/runtime_sharecommon_state.lean")),
@@ -2648,4 +2656,27 @@ fn imported_wf_eqn_info() {
 #[test]
 fn grind_attribute_applications_in_one_command() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_attr_one_command.lean"))]);
+}
+
+/// Lean code's `mkEmptyEnvironment` (Duper's `main` builds its problem's environment from it) is the engine's
+/// environment of no imports: declarations added to it, and Lean code run over it, see them.
+#[test]
+fn empty_environment_is_the_engines() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/empty_environment.lean"))]);
+}
+
+/// A module that realizes a reserved name another module of the build already holds, behind a private import it
+/// cannot see, lists the realization among its own constants, as stock's own realization of it is.
+#[test]
+fn hidden_realization_is_the_realizers_own() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/adopted_realization_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/adopted_realization_middle.lean")),
+        ("CompPoly.Data.Option.Lemmas", include_str!("fixtures/adopted_realization_last.lean")),
+        ("CompPoly.Multilinear.TransformEquiv", include_str!("fixtures/adopted_realization_hidden.lean")),
+        ("CompPoly", include_str!("fixtures/adopted_realization_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("CompPoly.Data.Classes.LawfulBEq: true"), "{messages}");
+    assert!(messages.contains("CompPoly.Multilinear.TransformEquiv: true"), "{messages}");
 }

@@ -348,7 +348,7 @@ impl<'a> Zygote<'a> {
                     fs::write(&file, &entry.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
                 }
                 // A plan's build, the one the user's cache serves, stands nothing in.
-                self.stripe.publish(k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
+                self.lane.publish(&self.stripe, k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
                     "cached": true, "onStandIns": false}));
             }
         }
@@ -472,8 +472,9 @@ impl<'a> Zygote<'a> {
         loop {
             let settled = &self.settled;
             let Some(k) = self.lane.best(&self.stripe, |j| settled[j]).0 else { return false };
-            if self.stripe.claim_for(k, lane) { return true; }
+            // Claimed either way: by `lane`, or by another lane first.
             self.lane.claimed[k] = true;
+            if self.stripe.claim_for(k, lane) { return true; }
         }
     }
 
@@ -553,13 +554,22 @@ pub(super) fn admits_another(running: usize) -> bool {
 
 fn published(dir: &Path, k: usize) -> bool { dir.join(k.to_string()).join("status.json").is_file() }
 
-/// Publish module `k`'s status row in the checkpoints `dir`.
+/// Publish module `k`'s status row in the checkpoints `dir`: staged under a name of this publisher's own, then renamed
+/// into place. A module another publisher made first keeps that checkpoint, and this one's is dropped.
 fn publish(dir: &Path, k: usize, row: &Value) {
-    let staging = dir.join(format!(".{k}"));
+    static STAGED: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+    let n = STAGED.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let staging = dir.join(format!(".{k}.{}.{n}", std::process::id()));
     if staging.exists() { fs::remove_dir_all(&staging).expect("discard an incomplete checkpoint"); }
     fs::create_dir(&staging).expect("stage module checkpoint");
     fs::write(staging.join("status.json"), format!("{row}\n")).expect("write checkpoint status");
-    fs::rename(staging, dir.join(k.to_string())).expect("publish module checkpoint");
+    match fs::rename(&staging, dir.join(k.to_string())) {
+        Ok(()) => {}
+        Err(e) if matches!(e.kind(), std::io::ErrorKind::DirectoryNotEmpty | std::io::ErrorKind::AlreadyExists) => {
+            fs::remove_dir_all(&staging).expect("drop a checkpoint published already");
+        }
+        Err(e) => panic!("publish module checkpoint: {e}"),
+    }
 }
 
 /// Once every lane of a build ended: publish `row(name)` for each selected module (by build index) that no lane
@@ -840,6 +850,12 @@ impl Lane {
         }
     }
 
+    /// Publish module `k`'s checkpoint `row`: published for this lane from now on, before its watch reports it.
+    fn publish(&mut self, stripe: &Stripe, k: usize, row: &Value) {
+        stripe.publish(k, row);
+        self.published[k] = true;
+    }
+
     fn is_published(&self, k: usize) -> bool { self.published[k] }
 
     fn is_claimed(&self, k: usize) -> bool { self.claimed[k] }
@@ -848,6 +864,51 @@ impl Lane {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Two publishers of one module at once: both return, and one checkpoint stays, with no staging left.
+    #[test]
+    fn concurrent_publishers_of_a_module_leave_one_checkpoint() {
+        let dir = std::env::temp_dir().join(format!("leap-publish-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        for k in 0..64 {
+            let barrier = std::sync::Arc::new(std::sync::Barrier::new(2));
+            let threads: Vec<_> = (0..2).map(|i| {
+                let (dir, barrier) = (dir.clone(), barrier.clone());
+                std::thread::spawn(move || {
+                    barrier.wait();
+                    publish(&dir, k, &serde_json::json!({"module": format!("M{k}"), "publisher": i}));
+                })
+            }).collect();
+            for t in threads { t.join().unwrap(); }
+            assert!(published(&dir, k));
+        }
+        let left: Vec<_> = fs::read_dir(&dir).unwrap().flatten().filter(|e| e.file_name().to_string_lossy().starts_with('.')).collect();
+        assert!(left.is_empty(), "staging left: {left:?}");
+        fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A lane's own checkpoint is published for it at once, before its watch's events are drained: a wave of cached
+    /// modules published by the zygote is not found ready again.
+    #[test]
+    fn a_lane_sees_its_own_checkpoints_before_draining() {
+        let dir = std::env::temp_dir().join(format!("leap-lane-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let stripe = Stripe::lane(dir.clone(), 0, 1);
+        let n = 3;
+        let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(); n], stock: vec![usize::MAX; n],
+            files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0, unbuildable: Default::default(), sourceless: vec![false; n] };
+        let mut lane = Lane::new(&stripe, &layout, &[true; 3], &[false; 3]);
+        lane.publish(&stripe, 1, &serde_json::json!({"module": "M1"}));
+        assert!(lane.is_published(1));
+        assert!(!lane.is_published(2));
+        // Another publisher of the same module meanwhile: dropped, the lane's checkpoint stays.
+        publish(&dir, 1, &serde_json::json!({"module": "M1", "again": true}));
+        lane.drain(&stripe);
+        assert!(lane.is_published(1));
+        assert_eq!(stripe.load(1, false).unwrap()["module"], "M1");
+        assert!(stripe.load(1, false).unwrap().get("again").is_none());
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     /// Short of memory, the first lane not gone builds alone: when lane 0 ended for good, lane 1 takes over.
     #[test]

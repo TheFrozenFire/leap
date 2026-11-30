@@ -205,7 +205,7 @@ fn listn_nested_error(parameterized: bool, existing_constructor: bool) {
     };
     // An earlier nested block's auxiliary took the first suffix.
     let expected = if existing_constructor { "_nested.List_2" } else { "_nested.List_1" };
-    assert_eq!(&*input.env.names[aux as usize], expected);
+    assert_eq!(&*input.env.names()[aux as usize], expected);
     // Checker locals retain their actual free-variable identities.
     match input.t.nodes[arg as usize] {
         Node::Free(index) => {
@@ -234,7 +234,7 @@ fn listn_nested_error(parameterized: bool, existing_constructor: bool) {
     assert_eq!(provisional.iter().map(|d| d.name).collect::<Vec<_>>(), expected_names);
     assert_eq!(provisional[0].ty, familyt);
     assert!(provisional.iter().all(|d| d.params == universe_params));
-    assert_eq!(provisional.last().unwrap().ty, input.env.decls.get(&aux).unwrap().ty);
+    assert_eq!(provisional.last().unwrap().ty, input.env.decls().get(&aux).unwrap().ty);
     // This signature lets Lean print `List E2 → Nat` using its exception environment.
     let Node::App(_, element) = input.t.nodes[domain as usize] else { unreachable!() };
     let (element_head, _) = input.t.spine(element);
