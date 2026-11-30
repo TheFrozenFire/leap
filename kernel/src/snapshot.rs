@@ -705,6 +705,26 @@ mod tests {
         assert!(write(&input, &fixture.0).is_err());
     }
 
+    /// The fixture's image with its kernel ABI fingerprint zeroed (the header's word after the hash name, which every
+    /// change to the kernel's sources changes): the format's golden bytes, which an encoder change keeps or changes on
+    /// purpose.
+    #[test]
+    fn the_fixture_image_has_its_golden_digest() {
+        let mut bytes = encode(&fixture(), b"registry", (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        bytes[40..48].fill(0);
+        assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "ab17aa8775d90f3079bbe0daf1e3ca034591e9e579aa68fc9e4a2f7d2b3ca704");
+    }
+
+    /// An input loaded from an image encodes to the image's own bytes.
+    #[test]
+    fn a_loaded_image_encodes_to_its_own_bytes() {
+        let bytes = encode(&fixture(), b"registry", (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let image = Image::load(flat::owned(&bytes), (3, 4)).unwrap();
+        let registry = image.bootstrap().to_vec();
+        let loaded = from_image(image, NonZeroUsize::MIN).unwrap();
+        assert_eq!(encode(&loaded, &registry, (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner(), bytes);
+    }
+
     fn fixture() -> Input {
         let mut input = Input::new(NonZeroUsize::MIN);
         let prefix = input.env.name("test");

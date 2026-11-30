@@ -31,15 +31,17 @@ impl Input {
         }
     }
 
-    /// Whether the input holds exactly the modules of `sections`, in replay order, each named, with every
-    /// declaration owned: a loaded image's layout. A writer's input may also name modules it has not installed (a
-    /// build names all of its own before their sections come, [`Input::name_native_module`]): an image records the
-    /// installed ones, and its reader names the others again.
+    /// A loaded image's layout, which its reader requires: [`Self::bootstrap_layout_writable`], and no module named
+    /// besides those of `sections`.
     pub(crate) fn bootstrap_layout_matches(&self, sections: &[(u32, Digest)]) -> bool {
         self.views.native_modules.len() == sections.len() && self.bootstrap_layout_writable(sections)
     }
 
-    /// [`Self::bootstrap_layout_matches`] for an image's writer: other named modules allowed.
+    /// Whether an image of the input records exactly the modules of `sections`, which an image's writer requires: no
+    /// base modules, none entered now, the modules entered and installed exactly those of `sections` in replay order,
+    /// each named, and every declaration owned by one. Other modules may be named ([`Input::name_native_module`]): a
+    /// build names all of its own before their sections come. No row of the image refers to them, and the image's
+    /// reader names them again after loading it.
     pub(crate) fn bootstrap_layout_writable(&self, sections: &[(u32, Digest)]) -> bool {
         self.views.base == 0
             && self.views.current.is_none()

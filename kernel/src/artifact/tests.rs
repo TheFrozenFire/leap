@@ -1538,3 +1538,39 @@ fn a_restaged_replay_keeps_a_route_to_a_minted_copy() {
     assert!(replayed.as_ref().is_err_and(|e| e.contains("relocate a reserved or builtin declaration")), "{:?}", replayed.as_ref().err());
     assert_eq!(restaged_commit.map(|s| (s.bytes, s.hash)), replayed.map(|s| (s.bytes, s.hash)));
 }
+
+/// A writer may name modules it has not installed (`bootstrap_layout_writable`); its image records the installed ones,
+/// and a reader takes exactly those (`bootstrap_layout_matches`). It refuses an expectation naming a module the image
+/// lacks or leaving out one it has, and a registry whose module holds fewer declaration rows than the image owns to it.
+#[test]
+fn a_reader_takes_exactly_the_modules_and_rows_an_image_records() {
+    use crate::flat::{BOOTSTRAP, Data, Image};
+    use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
+    let mut producer = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let f = foundation(&mut producer, &foundation_module);
+    let over_f = [Import { module: 1, hash: f.hash }; 2];
+    let dependent_module = module(2, "Dependent", &over_f);
+    let d = dependent(&mut producer, &dependent_module);
+    let later = module(3, "Later", &[]);
+    let mut writer = input();
+    for module in [&foundation_module, &dependent_module, &later] {
+        writer.name_native_module(module.index, module.name).unwrap();
+    }
+    for (module, section) in [(&foundation_module, &f), (&dependent_module, &d)] {
+        writer.import_module_artifact(module, &section.bytes, section.hash).unwrap();
+    }
+    let sections = [(1, f.hash), (2, d.hash)];
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&writer, &file.0, &sections, TOOLCHAIN).unwrap();
+    let load = |backing, sections: &[(u32, Digest)]| load_bootstrap_mapped(backing, sections, TOOLCHAIN, NonZeroUsize::MIN);
+    assert!(load(file.backing(|_| {}), &sections).is_ok());
+    assert!(load(file.backing(|_| {}), &[(1, f.hash), (2, d.hash), (3, d.hash)]).is_err(), "a module the image lacks");
+    assert!(load(file.backing(|_| {}), &sections[..1]).is_err(), "a module the image has, left out");
+    // `Dependent`'s declaration rows (`Alias`, `AliasProof`, 44 bytes each) end the registry, after their count.
+    let image = Image::load(file.backing(|_| {}), (0, 0)).unwrap();
+    let Data::Loaded(_, registry) = &image.sections[BOOTSTRAP - 1] else { panic!("a loaded registry") };
+    let count = registry.end - 2 * 44 - 4;
+    let short = file.backing(|bytes| bytes[count..count + 4].copy_from_slice(&1u32.to_le_bytes()));
+    assert!(load(short, &sections).is_err(), "a registry holding fewer rows than the image owns to the module");
+}
