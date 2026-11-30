@@ -2024,51 +2024,65 @@ impl Input {
         let batch = PendingBatch { jobs: jobs.clone(), env: env.clone(), order: order.clone(), reordered, store_budget, progress };
         let workers = crate::verified_driver::workers(self.threads.get(), jobs.len());
         let total = order.len();
-        // Partition the reordered schedule into contiguous ranges, one per
-        // worker, so each worker walks a single coherent dependency cluster
-        // without jumping across other workers' ranges. Idle workers steal
-        // from the back of the largest remaining range for load balance.
-        let queues: std::sync::Arc<Vec<std::sync::Mutex<(usize, usize)>>> = std::sync::Arc::new(
-            (0..workers)
-                .map(|w| {
-                    let s = w * total / workers;
-                    let e = (w + 1) * total / workers;
-                    std::sync::Mutex::new((s, e))
-                })
-                .collect(),
-        );
-        let mut dispatched = Vec::with_capacity(workers);
-        for worker_id in 0..workers {
-            let terms = self.t.fork();
-            let env = env.clone();
-            let jobs = jobs.clone();
-            let order = order.clone();
-            let queues = queues.clone();
-            // A store refers only to frozen terms and its own universe levels,
-            // so it keeps its values and caches from one batch to the next.
-            let store = self.stores.pop().unwrap_or_default();
-            let spawned = checkers::run(move || {
-                if workers == 1 {
-                    // Nobody to share the schedule with: one pass over it.
-                    worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, store_budget, progress)
-                } else {
-                    worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, store_budget, progress)
-                }
-            });
-            match spawned {
-                Ok(handle) => dispatched.push(handle),
-                Err(e) => {
-                    // The pool disposed of the unstarted work. The batch never stands pending: its dispatched
-                    // workers are joined here, and their stores kept.
-                    self.join_abandoned(dispatched);
-                    drop(batch);
-                    return Err(e.to_string().into());
-                }
+        let dispatched = if workers == 1 {
+            // Nobody to share the schedule with: one pass over it.
+            self.dispatch(1, |_, terms, store| {
+                let (env, jobs, order) = (env.clone(), jobs.clone(), order.clone());
+                move || worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, store_budget, progress)
+            })
+        } else {
+            // Partition the reordered schedule into contiguous ranges, one per
+            // worker, so each worker walks a single coherent dependency cluster
+            // without jumping across other workers' ranges. Idle workers steal
+            // from the back of the largest remaining range for load balance.
+            let queues: std::sync::Arc<Vec<std::sync::Mutex<(usize, usize)>>> = std::sync::Arc::new(
+                (0..workers)
+                    .map(|w| {
+                        let s = w * total / workers;
+                        let e = (w + 1) * total / workers;
+                        std::sync::Mutex::new((s, e))
+                    })
+                    .collect(),
+            );
+            self.dispatch(workers, |worker_id, terms, store| {
+                let (env, jobs, order, queues) = (env.clone(), jobs.clone(), order.clone(), queues.clone());
+                move || worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, store_budget, progress)
+            })
+        };
+        let dispatched = match dispatched {
+            Ok(dispatched) => dispatched,
+            Err(e) => {
+                drop(batch);
+                return Err(e.into());
             }
-        }
+        };
         self.pending = dispatched;
         self.pending_batch = Some(batch);
         Ok(())
+    }
+    /// Start `workers` checking threads, the `i`-th running `work(i, fork, store)` on a fork of the terms and a pooled
+    /// store. When a thread cannot start, the pool has disposed of its work and the threads already started are joined
+    /// (`join_abandoned`): the start's error.
+    fn dispatch<W: FnOnce() -> (Outcome, bool) + Send + 'static>(
+        &mut self,
+        workers: usize,
+        mut work: impl FnMut(usize, Terms, Store) -> W,
+    ) -> std::result::Result<Vec<checkers::Handle<Outcome>>, String> {
+        let mut dispatched = Vec::with_capacity(workers);
+        for worker_id in 0..workers {
+            let terms = self.t.fork();
+            // A store refers only to frozen terms and its own universe levels,
+            // so it keeps its values and caches from one batch to the next.
+            let store = self.stores.pop().unwrap_or_default();
+            match checkers::run(work(worker_id, terms, store)) {
+                Ok(handle) => dispatched.push(handle),
+                Err(e) => {
+                    self.join_abandoned(dispatched);
+                    return Err(e.to_string());
+                }
+            }
+        }
+        Ok(dispatched)
     }
     /// Join the workers of a batch whose dispatch failed, once each, keeping their stores and large-release flags; their
     /// verdicts are moot, as the batch fails with the spawn error.
