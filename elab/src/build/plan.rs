@@ -14,6 +14,17 @@ pub struct Plan {
     /// The environment Lake runs the workspace's programs in (`Workspace.augmentedEnvVars`): each variable with its
     /// value, or none to unset it.
     pub env: Vec<(String, Option<String>)>,
+    /// The libraries of the planned modules that take more than their modules: targets they need built first (`needs`,
+    /// `extraDepTargets`) or objects their modules' native code links (`moreLinkObjs`, `moreLinkLibs`, `extern_lib`).
+    pub natives: Vec<Natives>,
+}
+
+/// A library that takes more than its modules ([`Plan::natives`]), with its planned modules.
+#[derive(Deserialize)]
+pub struct Natives {
+    pub package: String,
+    pub library: String,
+    pub modules: Vec<String>,
 }
 
 /// A target as Lake's command line resolves its name.
@@ -62,6 +73,19 @@ impl Import {
 }
 
 impl Plan {
+    /// Each module of a library of [`Plan::natives`] whose link inputs make a shared library, with that library's file,
+    /// as `natives.json` beside the plan at `path` names them (`leap build`'s natives step).
+    pub fn native_files(&self, path: &Path) -> std::collections::HashMap<String, PathBuf> {
+        if self.natives.is_empty() { return Default::default(); }
+        #[derive(Deserialize)]
+        struct Row { modules: Vec<String>, file: Option<PathBuf> }
+        let file = path.with_file_name("natives.json");
+        let rows: Vec<Row> = serde_json::from_str(&std::fs::read_to_string(&file).unwrap_or_else(|e| panic!("{}: {e}", file.display())))
+            .unwrap_or_else(|e| panic!("{}: {e}", file.display()));
+        rows.into_iter().filter_map(|r| Some((r.modules, r.file?)))
+            .flat_map(|(modules, file)| modules.into_iter().map(move |m| (m, file.clone()))).collect()
+    }
+
     pub fn load(path: &Path) -> Plan {
         let text = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{}: a Lake build plan: {e}", path.display()))
