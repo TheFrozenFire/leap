@@ -1,0 +1,482 @@
+//! LSP Watchdog / Coordinator process (`lean --server`, `lake serve`, `leap serve`).
+//!
+//! Owns the client stdio JSON-RPC stream, performs the `initialize`/`initialized` handshake,
+//! spawns and supervises one isolated `leap-elab lsp-worker` child process per open file,
+//! routes notifications/requests/cancellations, and enforces clean LSP `shutdown`/`exit`.
+use crate::lsp::jsonrpc::{self, ErrorCode, Message, RequestId};
+use crate::lsp::protocol::*;
+use rustc_hash::FxHashMap;
+use serde_json::{Value, json};
+use std::io::{self, BufReader, BufWriter};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::thread;
+
+enum Event {
+    Client(io::Result<Option<Message>>),
+    WorkerMsg { uri: String, generation: u64, msg: Message },
+    WorkerEof { uri: String, generation: u64 },
+}
+
+struct WorkerHandle {
+    generation: u64,
+    child: Child,
+    stdin: BufWriter<ChildStdin>,
+    latest_version: i64,
+}
+
+impl WorkerHandle {
+    fn send(&mut self, msg: &Message) -> io::Result<()> {
+        jsonrpc::write_message(&mut self.stdin, msg)
+    }
+
+    fn terminate(mut self) {
+        let _ = self.send(&Message::notification("exit", Value::Null));
+        drop(self.stdin);
+        // Give the worker a short moment to exit cleanly before killing.
+        for _ in 0..20 {
+            if let Ok(Some(_)) = self.child.try_wait() {
+                return;
+            }
+            thread::sleep(std::time::Duration::from_millis(10));
+        }
+        let _ = self.child.kill();
+        let _ = self.child.wait();
+    }
+}
+
+struct Watchdog {
+    out: BufWriter<io::Stdout>,
+    tx: Sender<Event>,
+    workers: FxHashMap<String, WorkerHandle>,
+    pending_requests: FxHashMap<RequestId, String>,
+    next_gen: u64,
+    incremental_diagnostic_support: bool,
+    silent_diagnostic_support: bool,
+    workspace_dir: String,
+    lake_mode: bool,
+    extra_args: Vec<String>,
+}
+
+impl Watchdog {
+    fn write_client(&mut self, msg: &Message) -> io::Result<()> {
+        jsonrpc::write_message(&mut self.out, msg)
+    }
+
+    fn spawn_worker(&mut self, open: &DidOpenTextDocumentParams) -> io::Result<()> {
+        let uri = open.text_document.uri.clone();
+        if let Some(old) = self.workers.remove(&uri) {
+            self.fail_pending_for_uri(&uri, ErrorCode::WorkerExited, "File worker restarted.");
+            old.terminate();
+        }
+        let generation = self.next_gen;
+        self.next_gen += 1;
+
+        let exe = std::env::current_exe()?;
+        let parent = unsafe { libc::getpid() };
+        let mut cmd = Command::new(exe);
+        cmd.arg("lsp-worker")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        #[cfg(target_os = "linux")]
+        {
+            use std::os::unix::process::CommandExt;
+            // Ensure file workers do not outlive a killed watchdog.
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                        return Err(io::Error::last_os_error());
+                    }
+                    if libc::getppid() != parent {
+                        libc::_exit(1);
+                    }
+                    Ok(())
+                });
+            }
+        }
+        let mut child = cmd.spawn()?;
+
+        let child_stdin = child.stdin.take().expect("piped worker stdin");
+        let child_stdout = child.stdout.take().expect("piped worker stdout");
+        let tx = self.tx.clone();
+        let reader_uri = uri.clone();
+        thread::spawn(move || {
+            let mut reader = BufReader::new(child_stdout);
+            loop {
+                match jsonrpc::read_message(&mut reader) {
+                    Ok(Some(msg)) => {
+                        if tx.send(Event::WorkerMsg { uri: reader_uri.clone(), generation, msg }).is_err() {
+                            break;
+                        }
+                    }
+                    Ok(None) | Err(_) => {
+                        let _ = tx.send(Event::WorkerEof { uri: reader_uri, generation });
+                        break;
+                    }
+                }
+            }
+        });
+
+        let mut handle = WorkerHandle {
+            generation,
+            child,
+            stdin: BufWriter::new(child_stdin),
+            latest_version: open.text_document.version,
+        };
+        let init_params = WorkerInitParams {
+            uri: uri.clone(),
+            version: open.text_document.version,
+            text: open.text_document.text.clone(),
+            dependency_build_mode: open.dependency_build_mode.unwrap_or_default(),
+            incremental_diagnostic_support: self.incremental_diagnostic_support,
+            silent_diagnostic_support: self.silent_diagnostic_support,
+            workspace_dir: self.workspace_dir.clone(),
+            lake_mode: self.lake_mode,
+            extra_args: self.extra_args.clone(),
+        };
+        let init_msg = Message::notification(
+            "$/leap/workerInit",
+            serde_json::to_value(init_params).expect("serialize WorkerInitParams"),
+        );
+        handle.send(&init_msg)?;
+        self.workers.insert(uri, handle);
+        Ok(())
+    }
+
+    fn fail_pending_for_uri(&mut self, uri: &str, code: ErrorCode, reason: &str) {
+        let ids: Vec<RequestId> = self
+            .pending_requests
+            .iter()
+            .filter_map(|(id, u)| (u == uri).then(|| id.clone()))
+            .collect();
+        for id in ids {
+            self.pending_requests.remove(&id);
+            let _ = self.write_client(&Message::error(id, code, reason));
+        }
+    }
+
+    fn close_all_workers(&mut self) {
+        let workers: Vec<WorkerHandle> = self.workers.drain().map(|(_, w)| w).collect();
+        for w in workers {
+            w.terminate();
+        }
+        self.pending_requests.clear();
+    }
+
+    fn handle_client_notification(&mut self, method: String, params: Value) -> io::Result<bool> {
+        match method.as_str() {
+            "exit" => return Ok(true),
+            "textDocument/didOpen" => {
+                match serde_json::from_value::<DidOpenTextDocumentParams>(params) {
+                    Ok(open) => {
+                        if let Err(e) = self.spawn_worker(&open) {
+                            eprintln!("leap-lsp: failed to start file worker for {}: {e}", open.text_document.uri);
+                        }
+                    }
+                    Err(e) => eprintln!("leap-lsp: invalid didOpen params: {e}"),
+                }
+            }
+            "textDocument/didChange" => {
+                if let Ok(change) = serde_json::from_value::<DidChangeTextDocumentParams>(params.clone()) {
+                    let uri = change.text_document.uri.clone();
+                    if let Some(worker) = self.workers.get_mut(&uri) {
+                        if let Some(v) = change.text_document.version {
+                            worker.latest_version = v;
+                        }
+                        let _ = worker.send(&Message::notification(method, params));
+                    }
+                }
+            }
+            "textDocument/didSave" => {
+                if let Some(uri) = extract_uri(&params).map(str::to_owned)
+                    && let Some(worker) = self.workers.get_mut(&uri)
+                {
+                    let _ = worker.send(&Message::notification(method, params));
+                }
+            }
+            "textDocument/didClose" => {
+                if let Ok(close) = serde_json::from_value::<DidCloseTextDocumentParams>(params) {
+                    let uri = close.text_document.uri;
+                    if let Some(worker) = self.workers.remove(&uri) {
+                        self.fail_pending_for_uri(&uri, ErrorCode::WorkerExited, "Document closed.");
+                        worker.terminate();
+                    }
+                    // Clear client diagnostics for the closed document.
+                    let clear = PublishDiagnosticsParams {
+                        uri,
+                        version: None,
+                        is_incremental: self.incremental_diagnostic_support.then_some(false),
+                        diagnostics: Vec::new(),
+                    };
+                    self.write_client(&Message::notification(
+                        "textDocument/publishDiagnostics",
+                        serde_json::to_value(clear).expect("serialize clear diagnostics"),
+                    ))?;
+                }
+            }
+            "$/cancelRequest" => {
+                if let Ok(cancel) = serde_json::from_value::<CancelParams>(params.clone())
+                    && let Some(uri) = self.pending_requests.get(&cancel.id).cloned()
+                    && let Some(worker) = self.workers.get_mut(&uri)
+                {
+                    let _ = worker.send(&Message::notification(method, params));
+                }
+            }
+            "workspace/didChangeWatchedFiles" | "$/setTrace" => {}
+            _ => {}
+        }
+        Ok(false)
+    }
+
+    fn handle_client_request(&mut self, id: RequestId, method: String, params: Value) -> io::Result<bool> {
+        if method == "shutdown" {
+            self.close_all_workers();
+            self.write_client(&Message::response(id, Value::Null))?;
+            return Ok(true);
+        }
+        if !is_supported_worker_request(&method) {
+            self.write_client(&Message::error(
+                id,
+                ErrorCode::MethodNotFound,
+                format!("No request handler found for '{method}'"),
+            ))?;
+            return Ok(false);
+        }
+        let Some(uri) = extract_uri(&params).map(str::to_owned) else {
+            self.write_client(&Message::error(
+                id,
+                ErrorCode::InvalidParams,
+                format!("Cannot determine document URI for '{method}'"),
+            ))?;
+            return Ok(false);
+        };
+        let Some(worker) = self.workers.get_mut(&uri) else {
+            self.write_client(&Message::error(
+                id,
+                ErrorCode::InvalidParams,
+                format!("Cannot find file worker for '{uri}'"),
+            ))?;
+            return Ok(false);
+        };
+        self.pending_requests.insert(id.clone(), uri);
+        if let Err(e) = worker.send(&Message::request(id.clone(), method, params)) {
+            self.pending_requests.remove(&id);
+            self.write_client(&Message::error(
+                id,
+                ErrorCode::WorkerCrashed,
+                format!("Failed to forward request to file worker: {e}"),
+            ))?;
+        }
+        Ok(false)
+    }
+}
+
+fn is_supported_worker_request(method: &str) -> bool {
+    matches!(method, "textDocument/waitForDiagnostics" | "textDocument/documentColor")
+}
+
+/// Run the LSP watchdog/coordinator over stdio.
+pub fn run(args: &[String], lake_mode: bool) -> i32 {
+    let mut stdin = BufReader::new(io::stdin());
+    let mut stdout = BufWriter::new(io::stdout());
+
+    // 1. Handshake: wait for `initialize`, rejecting other requests with ServerNotInitialized.
+    let init_params: InitializeParams = loop {
+        match jsonrpc::read_message(&mut stdin) {
+            Ok(Some(Message::Request { id, method, params })) => {
+                if method == "initialize" {
+                    let parsed = serde_json::from_value::<InitializeParams>(params).unwrap_or_default();
+                    let result = serde_json::to_value(m1_initialize_result()).expect("serialize InitializeResult");
+                    if jsonrpc::write_message(&mut stdout, &Message::response(id, result)).is_err() {
+                        return 1;
+                    }
+                    break parsed;
+                }
+                let _ = jsonrpc::write_message(
+                    &mut stdout,
+                    &Message::error(id, ErrorCode::ServerNotInitialized, "Server not initialized."),
+                );
+            }
+            Ok(Some(Message::Notification { method, .. })) if method == "exit" => return 1,
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => return 1,
+        }
+    };
+
+    // 2. Wait for `initialized` notification.
+    loop {
+        match jsonrpc::read_message(&mut stdin) {
+            Ok(Some(Message::Notification { method, .. })) if method == "initialized" => break,
+            Ok(Some(Message::Notification { method, .. })) if method == "exit" => return 1,
+            Ok(Some(Message::Request { id, method, .. })) if method == "shutdown" => {
+                let _ = jsonrpc::write_message(&mut stdout, &Message::response(id, Value::Null));
+                return run_post_shutdown(&mut stdin, &mut stdout);
+            }
+            Ok(Some(_)) => {}
+            Ok(None) | Err(_) => return 1,
+        }
+    }
+
+    // 3. Register `.lean` file watcher (matching stock's Watchdog.lean:1616).
+    let register_req = Message::request(
+        RequestId::Str("register_lean_watcher".into()),
+        "client/registerCapability",
+        json!({
+            "registrations": [{
+                "id": "lean_watcher",
+                "method": "workspace/didChangeWatchedFiles",
+                "registerOptions": {
+                    "watchers": [{ "globPattern": "**/*.lean" }]
+                }
+            }]
+        }),
+    );
+    if jsonrpc::write_message(&mut stdout, &register_req).is_err() {
+        return 1;
+    }
+
+    let lean_caps = init_params.capabilities.lean.unwrap_or_default();
+    let workspace_dir = init_params
+        .root_uri
+        .as_deref()
+        .and_then(uri_to_path)
+        .map(|p| p.display().to_string())
+        .or(init_params.root_path)
+        .unwrap_or_else(|| {
+            std::env::current_dir()
+                .map(|p| p.display().to_string())
+                .unwrap_or_default()
+        });
+
+    let (tx, rx): (Sender<Event>, Receiver<Event>) = mpsc::channel();
+    let client_tx = tx.clone();
+    thread::spawn(move || {
+        loop {
+            let msg = jsonrpc::read_message(&mut stdin);
+            let done = matches!(&msg, Ok(None) | Err(_));
+            if client_tx.send(Event::Client(msg)).is_err() || done {
+                break;
+            }
+        }
+    });
+
+    let mut wd = Watchdog {
+        out: stdout,
+        tx,
+        workers: FxHashMap::default(),
+        pending_requests: FxHashMap::default(),
+        next_gen: 1,
+        incremental_diagnostic_support: lean_caps.incremental_diagnostic_support,
+        silent_diagnostic_support: lean_caps.silent_diagnostic_support,
+        workspace_dir,
+        lake_mode,
+        extra_args: args.to_vec(),
+    };
+
+    let mut shutdown_requested = false;
+    while let Ok(ev) = rx.recv() {
+        match ev {
+            Event::Client(Ok(Some(msg))) => {
+                if shutdown_requested {
+                    match msg {
+                        Message::Notification { method, .. } if method == "exit" => return 0,
+                        Message::Request { id, .. } => {
+                            let _ = wd.write_client(&Message::error(
+                                id,
+                                ErrorCode::InvalidRequest,
+                                "Request received after 'shutdown' request.",
+                            ));
+                        }
+                        _ => {}
+                    }
+                    continue;
+                }
+                match msg {
+                    Message::Notification { method, params } => {
+                        match wd.handle_client_notification(method, params) {
+                            Ok(true) => {
+                                wd.close_all_workers();
+                                return 1;
+                            }
+                            Ok(false) => {}
+                            Err(_) => {
+                                wd.close_all_workers();
+                                return 1;
+                            }
+                        }
+                    }
+                    Message::Request { id, method, params } => {
+                        match wd.handle_client_request(id, method, params) {
+                            Ok(true) => shutdown_requested = true,
+                            Ok(false) => {}
+                            Err(_) => {
+                                wd.close_all_workers();
+                                return 1;
+                            }
+                        }
+                    }
+                    Message::Response { .. } | Message::ResponseError { .. } => {
+                        // Response to server->client requests like `client/registerCapability`.
+                    }
+                }
+            }
+            Event::Client(Ok(None)) => {
+                wd.close_all_workers();
+                return if shutdown_requested { 0 } else { 1 };
+            }
+            Event::Client(Err(_)) => {
+                wd.close_all_workers();
+                return 1;
+            }
+            Event::WorkerMsg { uri, generation, msg } => {
+                let is_current = wd.workers.get(&uri).is_some_and(|w| w.generation == generation);
+                if !is_current {
+                    continue;
+                }
+                match &msg {
+                    Message::Response { id, .. } | Message::ResponseError { id, .. } => {
+                        wd.pending_requests.remove(id);
+                    }
+                    _ => {}
+                }
+                if wd.write_client(&msg).is_err() {
+                    wd.close_all_workers();
+                    return 1;
+                }
+            }
+            Event::WorkerEof { uri, generation } => {
+                if wd.workers.get(&uri).is_some_and(|w| w.generation == generation) {
+                    if let Some(mut w) = wd.workers.remove(&uri) {
+                        let _ = w.child.wait();
+                    }
+                    wd.fail_pending_for_uri(&uri, ErrorCode::WorkerCrashed, "File worker crashed.");
+                }
+            }
+        }
+    }
+
+    wd.close_all_workers();
+    if shutdown_requested { 0 } else { 1 }
+}
+
+fn run_post_shutdown(stdin: &mut BufReader<io::Stdin>, stdout: &mut BufWriter<io::Stdout>) -> i32 {
+    loop {
+        match jsonrpc::read_message(stdin) {
+            Ok(Some(Message::Notification { method, .. })) if method == "exit" => return 0,
+            Ok(Some(Message::Request { id, .. })) => {
+                let _ = jsonrpc::write_message(
+                    stdout,
+                    &Message::error(
+                        id,
+                        ErrorCode::InvalidRequest,
+                        "Request received after 'shutdown' request.",
+                    ),
+                );
+            }
+            Ok(Some(_)) => {}
+            Ok(None) => return 0,
+            Err(_) => return 1,
+        }
+    }
+}
