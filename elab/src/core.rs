@@ -1948,13 +1948,13 @@ impl Core for Meta {
     fn module_holders(&self, n: Name) -> Vec<Name> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
         let Some(i) = self.env.index_of(n) else { return Vec::new() };
-        // Every copy of the name the module loads: modules that realized it independently, neither importing the
-        // other, each installed their own, and import merges them.
-        let copies = std::iter::once(i).chain(self.env.copies(n).into_iter().flatten().map(|&j| j as usize))
-            .filter(|&j| self.loads_const(j));
+        // Every copy of the name, held by a module whose data the module loads: modules that realized it independently,
+        // neither importing the other, each installed their own or adopted an identical one, and import merges them. A
+        // module adopting the copy of a module the module does not load holds it all the same.
+        let copies = std::iter::once(i).chain(self.env.copies(n).into_iter().flatten().map(|&j| j as usize));
         let mut holders: Vec<Name> = Vec::new();
         for j in copies {
-            for m in modules.holders(self.visible_constants.as_ref(), j).filter(|&m| Some(m) != modules.current).map(|m| modules.name(m)) {
+            for m in modules.holders(self.visible_constants.as_ref(), j).filter(|&m| Some(m) != modules.current && self.loads_module_data(m)).map(|m| modules.name(m)) {
                 if !holders.contains(&m) { holders.push(m); }
             }
         }

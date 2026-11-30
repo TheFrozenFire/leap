@@ -3544,10 +3544,10 @@ fn environment_contains_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O, skip_rea
         if !skip_realize {
             if contains_any(rt, env, name)? == 1 { return Ok(1); }
             // `findAsyncConst?`'s `allRealizations`: a reserved name the module realized, on whichever branch and
-            // whatever the environment exports.
+            // whatever the environment exports, keyed on it or made by the realization of another key.
             let n = native_name(&mut rt.host, name);
             let e = rt.elab();
-            return Ok((e.realized_by.contains_key(&n) && e.reserved_name(n).is_some()) as u64);
+            return Ok((e.realization_of(n).is_some() && e.reserved_name(n).is_some()) as u64);
         }
         contains_in(rt, env, name)
     })
