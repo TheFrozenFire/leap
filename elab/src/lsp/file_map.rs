@@ -51,6 +51,26 @@ impl FileMap {
         self.utf8_to_lsp(self.text.len())
     }
 
+    /// Convert a Lean 1-based `(line, char_column)` position into a 0-based LSP UTF-16 `Position`.
+    /// Matches `Lean.FileMap.leanPosToLspPos` (`Lean/Data/Lsp/Utf16.lean`).
+    pub fn lean_pos_to_lsp(&self, line: usize, col: usize) -> Position {
+        let lsp_line = line.saturating_sub(1);
+        let line_start = if lsp_line < self.line_starts.len() {
+            self.line_starts[lsp_line]
+        } else {
+            *self.line_starts.last().unwrap_or(&0)
+        };
+        let mut utf16: u32 = 0;
+        let mut chars = self.text[line_start..].chars();
+        for _ in 0..col {
+            match chars.next() {
+                Some(ch) => utf16 += ch.len_utf16() as u32,
+                None => utf16 += 1,
+            }
+        }
+        Position { line: lsp_line as u32, character: utf16 }
+    }
+
     /// Convert a UTF-8 byte offset into a 0-based LSP `(line, utf16_character)` position.
     pub fn utf8_to_lsp(&self, byte_pos: usize) -> Position {
         let mut pos = byte_pos.min(self.text.len());
@@ -173,5 +193,16 @@ mod tests {
         // "α" = [0xCE, 0xB1], "β" = [0xCE, 0xB2]: share leading byte 0xCE!
         assert_eq!(first_diff_pos("α", "β"), Some(0));
         assert_eq!(first_diff_pos("xα", "xβ"), Some(1));
+    }
+
+    #[test]
+    fn lean_pos_to_lsp_handles_bmp_and_surrogates() {
+        let fm = FileMap::new("α → ℕ\na😀b");
+        assert_eq!(fm.lean_pos_to_lsp(1, 0), Position { line: 0, character: 0 });
+        assert_eq!(fm.lean_pos_to_lsp(1, 2), Position { line: 0, character: 2 });
+        assert_eq!(fm.lean_pos_to_lsp(2, 1), Position { line: 1, character: 1 });
+        // Codepoint index 2 on line 2 ("a😀b") is after '😀', which is UTF-16 column 3.
+        assert_eq!(fm.lean_pos_to_lsp(2, 2), Position { line: 1, character: 3 });
+        assert_eq!(fm.lean_pos_to_lsp(2, 3), Position { line: 1, character: 4 });
     }
 }

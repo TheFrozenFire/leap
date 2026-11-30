@@ -292,6 +292,13 @@ fn synth_cache_spans_cleaned_locals() {
     check_project(&[("Aeneas", include_str!("../fixtures/synth_cache_cleaned_locals.lean"))]);
 }
 
+/// Instance retrieval keeps a goal's candidates per reduction settings: a let-bound type a search under simp's
+/// `zetaDelta := false` left folded unfolds in a later search under `zetaDelta := true`.
+#[test]
+fn instance_candidates_follow_zeta_delta() {
+    check_project(&[("CompPoly", include_str!("../fixtures/instance_candidates_zeta_delta.lean"))]);
+}
+
 /// `instantiateMVars` and `instantiateLevelMVars` rebuild a level Lean code made with the C++ `mk_max`, which keeps
 /// `max 1 (u+1)`.
 #[test]
