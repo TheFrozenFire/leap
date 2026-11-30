@@ -234,10 +234,17 @@ def add(p):
 
 
 PROJECTS = f'{H}/.cache/leap/projects'  # dependency snapshots and kernel images, one entry per project and inputs
+# leap-elab's caches whose entries are whole directories, each made aside and renamed into place, and read as a whole:
+# a program's toolchain set (resolver, term-elab, sets) and a startup cache. Each entry goes as one (a set that lost a
+# file is no set, and leap-elab, finding the entry there, would not make it again); the other files go one by one.
+UNITS = [f'{H}/.cache/leap/{d}' for d in ('resolver', 'term-elab', 'sets', 'startup')]
 for root, dirs, files in os.walk(f'{H}/.cache/leap'):
-    dirs[:] = [d for d in dirs if os.path.join(root, d) != PROJECTS]
+    dirs[:] = [d for d in dirs if os.path.join(root, d) not in [PROJECTS, *UNITS]]
     for f in files:
         add(os.path.join(root, f))
+for unit in UNITS:
+    if os.path.isdir(unit):
+        cands.extend((newest(f'{unit}/{e}'), f'{unit}/{e}') for e in os.listdir(unit))
 for root, dirs, files in os.walk(S):
     dirs[:] = [d for d in dirs if d not in ('.lake', '.git', 'target')]
     for f in files:
@@ -336,6 +343,11 @@ for pid in filter(str.isdigit, os.listdir('/proc')):
 OBJECTS, WORK = f'{H}/.cache/leap/native/objects/', f'{H}/.cache/leap/native/work/'
 
 
+def in_use(p):
+    """Whether a process has p, or a file in the directory p, open or mapped."""
+    return p in open_files or any(f.startswith(p + '/') for f in open_files)
+
+
 def tier(p):
     if '.kernelbase' in p or p.startswith(OBJECTS) or p.startswith(PROJECTS + '/') or any(p.startswith(f'{S}/{c}/') for c in CACHES):
         return 2
@@ -355,7 +367,7 @@ for target, tiers, recent in passes:
         # While other jobs run, of what they may be using only the builds of worktrees no process runs in go, and
         # leap-elab's cache files (the term index, prepared code; one set per binary, which dozens of checkouts a day
         # multiply) that no process has open or mapped.
-        if busy and recent and not (t < since and p not in open_files and builds.get(p) not in leased_tops and
+        if busy and recent and not (t < since and not in_use(p) and builds.get(p) not in leased_tops and
                                     builds.get(p) not in running and (p in builds or tier(p) == 1)):
             continue
         # Work directories are left over unless a job runs; otherwise an entry goes in its pass by its last use.
