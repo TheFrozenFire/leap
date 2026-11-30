@@ -2009,6 +2009,11 @@ impl Input {
         if self.jobs.is_empty() {
             return Ok(());
         }
+        // From the first fork to the installed batch the input stands failed, so that only an unwind leaves it so.
+        self.guarded(|me| me.submit_jobs(store_budget))
+    }
+    /// Dispatch the queued jobs as the pending batch (`submit`).
+    fn submit_jobs(&mut self, store_budget: usize) -> Result<()> {
         self.t.freeze();
         // Schedule declarations in LIFO topological dependency order so each
         // declaration runs close to the declarations and subterms it uses,
