@@ -1104,6 +1104,16 @@ shared_publish() {
     d=${d%/}
     [ -e "$GENERATIONS/$new.tmp/${d##*/}" ] || cp -al "$d" "$GENERATIONS/$new.tmp/"
   done
+  # So does a directory two levels down that the working copy has and this filter does not name (another branch's
+  # filter's /projects/NAME/***); one the working copy no longer has goes.
+  local rel
+  for d in "$GENERATIONS/$cur"/*/*/; do
+    [ -d "$d" ] || continue
+    d=${d%/}
+    rel=${d#"$GENERATIONS/$cur/"}
+    [ ! -e "$GENERATIONS/$new.tmp/$rel" ] && [ -e "$HOME/code/leap-scratch/$rel" ] && [ -d "$GENERATIONS/$new.tmp/${rel%%/*}" ] &&
+      cp -al "$d" "$GENERATIONS/$new.tmp/$rel"
+  done
   for root in $(sed -n 's|^+ /\([^/]*\)/.*|\1|p' "$REMOTE_DIR/shared.filter" | sort -u); do
     [ -e "$GENERATIONS/$new.tmp/$root" ] && continue
     say "the working copy has no $root, which shared.filter names; generation $new is not published"

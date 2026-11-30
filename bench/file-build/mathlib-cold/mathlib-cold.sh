@@ -61,6 +61,9 @@ case "$workspace" in
   projects/Duper) reference=duper ;;
   projects/veil) reference=veil ;;
   projects/Strata) reference=strata ;;
+  projects/Physlib) reference=physlib ;;
+  projects/grh/grh) reference=grh ;;
+  projects/formal-mathfin) reference=mathfin ;;
   *) printf 'Unknown cold build workspace %s.\n' "$workspace" >&2; exit 1 ;;
 esac
 
