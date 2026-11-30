@@ -3243,12 +3243,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `synthesizeArgs`: instances synthesized, propositions discharged.
+    /// Lean's `synthesizeArgs`: instances synthesized, propositions discharged. A hypothesis is discharged at its type
+    /// as `inferType` gives it, the metavariables of the arguments unified before it not instantiated: `simpUsingDecide`
+    /// takes no term with metavariables, so the discharger decides its parts once its visit instantiated them.
     fn synthesize_args(&mut self, ctx: &mut SimpCtx, ms: &[Expr], bis: &[BI], label: &ThmLabel) -> R<bool> {
         let skip_assigned_instances = self.m.opts().skip_assigned_instances;
         for (&x, &bi) in ms.iter().zip(bis) {
             let ty = self.m.infer(x)?;
-            let ty = self.m.instantiate_mvars(ty);
             if !skip_assigned_instances && bi == BI::Inst && !self.synth_arg_traced(ctx, x, ty, label)? {
                 return Ok(false);
             }
