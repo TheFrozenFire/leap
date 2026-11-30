@@ -26,8 +26,35 @@ use std::process::{Command, Stdio};
 
 /// The Lean toolchain leap builds with (`artifact`'s Lean version).
 const TOOLCHAIN: &str = "leanprover/lean4:v4.35.0";
-const LEAN_VERSION: &str = "4.35.0-leap";
+const LEAN_VERSION: &str = "4.35.0";
+const LEAN_VERSION_TAG: &str = "4.35.0-leap";
 const LAKE_VERSION: &str = "5.0.0-leap";
+const LEAP_VERSION: &str = env!("LEAP_VERSION");
+const LEAP_COMMIT: &str = env!("LEAP_COMMIT");
+
+fn leap_version_line() -> String {
+    let format = crate::artifact::hex(&crate::artifact::toolchain());
+    format!("leap {LEAP_VERSION} ({LEAP_COMMIT}, Lean {LEAN_VERSION}, artifact format {})", &format[..8])
+}
+
+fn print_leap_help() {
+    println!(
+        "\
+Usage: leap [-d DIR] <command> [args...]
+
+Commands:
+  build [TARGET...]   Build targets (or default targets) and their imports
+  exe NAME [ARG...]   Build and run an executable target
+  lean FILE           Build the workspace module for FILE
+  serve               Run the Lean language server
+  clean               Remove .lake/leap and .lake/build
+
+Options:
+  -d DIR              Use DIR as the workspace directory
+  -V, --version       Print version information
+  -h, --help          Print this help message"
+    );
+}
 
 fn exe_root() -> Option<PathBuf> {
     let exe = std::env::current_exe().ok()?;
@@ -40,12 +67,20 @@ pub fn main(args: &[String]) -> i32 {
         [d, dir, rest @ ..] if d == "-d" => (PathBuf::from(dir), rest),
         rest => (std::env::current_dir().expect("the current directory"), rest),
     };
-    let workspace = std::path::absolute(&workspace).expect("the workspace's directory");
     match args {
         [flag] if flag == "--version" || flag == "-V" => {
-            println!("leap (Lean version {LEAN_VERSION})");
+            println!("{}", leap_version_line());
             return 0;
         }
+        [flag] if flag == "--help" || flag == "-h" => {
+            print_leap_help();
+            return 0;
+        }
+        [] => fail("expected a command (run `leap --help` for usage)"),
+        _ => {}
+    }
+    let workspace = std::path::absolute(&workspace).expect("the workspace's directory");
+    match args {
         [cmd, rest @ ..] if cmd == "serve" => {
             let _ = std::env::set_current_dir(&workspace);
             let rest = rest.strip_prefix(&[String::from("--")]).unwrap_or(rest);
@@ -60,11 +95,13 @@ pub fn main(args: &[String]) -> i32 {
             }
             return 0;
         }
-        _ => {}
+        [cmd, ..] if matches!(cmd.as_str(), "build" | "exe" | "lean") => {}
+        [cmd, ..] => fail(&format!("unknown command `{cmd}` (run `leap --help` for usage)")),
+        [] => unreachable!(),
     }
-    let ws = Workspace::new(workspace);
     match args {
         [cmd, rest @ ..] if cmd == "build" => {
+            let ws = Workspace::new(workspace);
             // Lake's options for its own output and configuration are not ours.
             let targets: Vec<String> = rest.iter().filter(|a| !a.starts_with('-')).cloned().collect();
             let plan = ws.plan(&targets);
@@ -79,6 +116,7 @@ pub fn main(args: &[String]) -> i32 {
             if failed { 1 } else { 0 }
         }
         [cmd, name, rest @ ..] if cmd == "exe" => {
+            let ws = Workspace::new(workspace);
             let plan = ws.plan(std::slice::from_ref(name));
             let Some(exe) = plan.targets[0].exe.as_ref() else { fail(&format!("`{name}` is not an executable")) };
             let builds = ws.build(&plan, &[exe.root.clone()]);
@@ -96,13 +134,16 @@ pub fn main(args: &[String]) -> i32 {
             }
             crate::launch::run_program(&ws.dir.join(&exe.file), rest)
         }
+        [cmd, ..] if cmd == "exe" => fail("expected `exe NAME [ARG…]` (run `leap --help` for usage)"),
         [cmd, file] if cmd == "lean" => {
+            let ws = Workspace::new(workspace);
             let module = module_of(Path::new(file));
             let plan = ws.plan(std::slice::from_ref(&module));
             let builds = ws.build(&plan, &[module]);
             if report(&ws, &plan, &builds, Log::Other) { 1 } else { 0 }
         }
-        _ => fail("expected `build [TARGET…]`, `exe NAME [ARG…]`, `lean FILE`, `serve` or `clean`"),
+        [cmd, ..] if cmd == "lean" => fail("expected `lean FILE` (run `leap --help` for usage)"),
+        _ => fail("run `leap --help` for usage"),
     }
 }
 
@@ -114,7 +155,11 @@ pub fn lake_main(args: &[String]) -> i32 {
     };
     match rest {
         [flag] if flag == "--version" || flag == "-V" => {
-            println!("Lake version {LAKE_VERSION} (Lean version {LEAN_VERSION})");
+            println!("Lake version {LAKE_VERSION} (Lean version {LEAN_VERSION_TAG})");
+            0
+        }
+        [flag] if flag == "--help" || flag == "-h" => {
+            print_leap_help();
             0
         }
         [cmd, ..] if matches!(cmd.as_str(), "serve" | "build" | "exe" | "lean" | "clean") => main(args),
@@ -774,7 +819,7 @@ fn cxx_runtime(objects: &[PathBuf]) -> Vec<&'static str> {
 /// - `lean --run FILE [ARG…]`: builds and runs FILE over the base set (for Lake target helpers)
 pub fn lean_main(args: &[String]) -> i32 {
     if args.iter().any(|a| a == "--version" || a == "-v") {
-        println!("Lean (version {LEAN_VERSION}, x86_64-unknown-linux-gnu, commit leap, leap)");
+        println!("Lean (version {LEAN_VERSION_TAG}, x86_64-unknown-linux-gnu, commit {LEAP_COMMIT}, leap)");
         return 0;
     }
     if args.iter().any(|a| a == "--print-prefix") {
@@ -1159,5 +1204,21 @@ mod tests {
     #[test]
     fn module_of() {
         assert_eq!(super::module_of(std::path::Path::new("./Frontend/Main.lean")), "Frontend.Main");
+    }
+
+    #[test]
+    fn leap_version_line_format() {
+        let line = super::leap_version_line();
+        let format_short = &crate::artifact::hex(&crate::artifact::toolchain())[..8];
+        let expected = format!(
+            "leap {} ({}, Lean {}, artifact format {})",
+            super::LEAP_VERSION,
+            super::LEAP_COMMIT,
+            super::LEAN_VERSION,
+            format_short,
+        );
+        assert_eq!(line, expected);
+        assert!(line.starts_with("leap "));
+        assert!(line.contains(", Lean 4.35.0, artifact format "));
     }
 }
