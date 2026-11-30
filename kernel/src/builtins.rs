@@ -51,16 +51,6 @@ fn quotient_name(name: &str) -> bool {
     matches!(name, "Quot" | "Quot.mk" | "Quot.lift" | "Quot.ind")
 }
 
-/// The names [`fixed_artifact_name`] keeps fixed: the reserved shapes and quotients, literal support and the named
-/// reductions.
-pub(crate) const FIXED_ARTIFACT_NAMES: [&str; 45] = [
-    "False", "True", "True.intro", "Eq", "Eq.refl", "Nat", "Nat.zero", "Nat.succ", "Bool", "Bool.false", "Bool.true",
-    "Nonempty", "Nonempty.intro", "Iff", "Iff.intro", "propext", "Classical.choice", "Quot", "Quot.mk", "Quot.lift",
-    "Quot.ind", "Quot.sound", "Lean.trustCompiler", "String", "String.ofList", "Char", "Char.ofNat", "List", "List.nil",
-    "List.cons", "Nat.add", "Nat.sub", "Nat.mul", "Nat.pow", "Nat.div", "Nat.mod", "Nat.gcd", "Nat.beq", "Nat.ble",
-    "Nat.land", "Nat.lor", "Nat.xor", "Nat.shiftLeft", "Nat.shiftRight", "eagerReduce",
-];
-
 /// Whether a declaration name must stay fixed during artifact relocation.
 pub(crate) fn fixed_artifact_name(name: &str) -> bool {
     reserved_shape(name).is_some()

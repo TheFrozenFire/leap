@@ -590,7 +590,9 @@ impl Input {
         if self.native_module_name(module).is_some() {
             return Err("an import root's view is no native module's".into());
         }
-        self.enter_module_view(module, name, imports, partial_axioms)
+        self.enter_module_view(module, name, imports, partial_axioms)?;
+        self.root_view = Some(module);
+        Ok(())
     }
     pub(in crate::parse) fn enter_module_view(
         &mut self, module: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, Name)],
@@ -645,9 +647,11 @@ impl Input {
     }
     /// The name to declare display name `n` under in the current view: its visible declaration, or `n` when no
     /// declaration has or reserves it ([`Environment::taken`]); when all of them are invisible, a fresh copy, which [`Input::visible_constant`] returns
-    /// for `n` from now on in this view. An import root's input declares a protected spelling
-    /// ([`crate::synthetic::protected_spellings`]) under a fresh copy also when no declaration has it, so that nothing a
-    /// running program declares is a builtin or resolves a spelling. Without a view, `n`.
+    /// for `n` from now on in this view. An import root's input declares a protected name
+    /// ([`crate::synthetic::is_protected`]) under a fresh copy also when no declaration has it, so that nothing a running
+    /// program declares is a builtin or resolves a spelling. A root whose imports lack `Quot` therefore never declares the
+    /// primitive quotients, which stock accepts once `Eq` has its shape (`quot.cpp`): their names are protected, so a
+    /// quotient declaration takes copies and is refused as an invalid quotient name. Without a view, `n`.
     pub fn declaration_name(&mut self, n: Name) -> Name {
         let protect = self.root;
         self.view_declaration_name(n, protect)

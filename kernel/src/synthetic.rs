@@ -29,17 +29,13 @@ const FIXED: [&str; 25] = [
 /// Every spelling a check resolves. A spelling is compared by display string (`Environment::name_map`), which names
 /// one structural name only for strings like these: dotted components, none empty, without the `«»` quoting or the `#`
 /// of numeric components (`a_spelling_displays_one_structural_name`).
-/// The names the kernel recognizes a declaration of by its spelling, which an import root's input never declares at
-/// their exact keys: every spelling a context resolves ([`spellings`]) and every name an artifact cannot relocate
-/// ([`crate::builtins::fixed_artifact_name`]).
-pub(crate) fn protected_spellings() -> &'static FxHashSet<Arc<str>> {
-    static PROTECTED: OnceLock<FxHashSet<Arc<str>>> = OnceLock::new();
-    PROTECTED.get_or_init(|| spellings().iter().cloned().chain(crate::builtins::FIXED_ARTIFACT_NAMES.iter().map(|&s| Arc::from(s))).collect())
-}
-
-/// Whether name `n` is one of the [`protected_spellings`].
+/// Whether the kernel recognizes a declaration of name `n` by its spelling, so that an import root's input never
+/// declares it at its exact key: a spelling a context resolves ([`spellings`]) or a name an artifact cannot relocate
+/// ([`crate::builtins::fixed_artifact_name`]: the reserved shapes and quotients, literal support, the named reductions).
 pub(crate) fn is_protected(env: &Environment, n: Name) -> bool {
-    env.names().try_get(n as usize).is_some_and(|text| protected_spellings().contains(text.as_ref()))
+    env.names().try_get(n as usize).is_some_and(|text| {
+        crate::builtins::fixed_artifact_name(text.as_ref()) || spellings().contains(text.as_ref())
+    })
 }
 
 pub(crate) fn spellings() -> &'static FxHashSet<Arc<str>> {
@@ -134,17 +130,37 @@ mod tests {
         }
     }
 
-    /// The protected spellings are exactly the context spellings and the names an artifact cannot relocate, which
-    /// `FIXED_ARTIFACT_NAMES` lists as `fixed_artifact_name` accepts them: 141 in all.
+    /// The names `fixed_artifact_name` accepts today, which the protected names are with the context spellings: 141
+    /// in all. Each protected recursor's inductive is protected too.
+    const FIXED_ARTIFACT_NAMES: [&str; 45] = [
+        "False", "True", "True.intro", "Eq", "Eq.refl", "Nat", "Nat.zero", "Nat.succ", "Bool", "Bool.false", "Bool.true",
+        "Nonempty", "Nonempty.intro", "Iff", "Iff.intro", "propext", "Classical.choice", "Quot", "Quot.mk", "Quot.lift",
+        "Quot.ind", "Quot.sound", "Lean.trustCompiler", "String", "String.ofList", "Char", "Char.ofNat", "List",
+        "List.nil", "List.cons", "Nat.add", "Nat.sub", "Nat.mul", "Nat.pow", "Nat.div", "Nat.mod", "Nat.gcd", "Nat.beq",
+        "Nat.ble", "Nat.land", "Nat.lor", "Nat.xor", "Nat.shiftLeft", "Nat.shiftRight", "eagerReduce",
+    ];
+
     #[test]
-    fn protected_spellings_are_the_spellings_and_the_fixed_artifact_names() {
+    fn protected_names_are_the_spellings_and_the_fixed_artifact_names() {
         use super::*;
-        let fixed = crate::builtins::FIXED_ARTIFACT_NAMES;
+        let fixed = FIXED_ARTIFACT_NAMES;
         assert_eq!(fixed.iter().collect::<FxHashSet<_>>().len(), fixed.len());
         assert!(fixed.iter().all(|name| crate::builtins::fixed_artifact_name(name)));
         assert!(spellings().iter().all(|s| crate::builtins::fixed_artifact_name(s) == fixed.contains(&s.as_ref())));
-        let union: FxHashSet<Arc<str>> = spellings().iter().cloned().chain(fixed.iter().map(|&s| Arc::from(s))).collect();
-        assert_eq!(*protected_spellings(), union);
-        assert_eq!(protected_spellings().len(), 141);
+        let protected: FxHashSet<&str> = spellings().iter().map(|s| s.as_ref()).chain(fixed).collect();
+        assert_eq!(protected.len(), 141);
+        let mut env = Environment::new();
+        for &text in &protected {
+            let n = env.name(text);
+            assert!(is_protected(&env, n), "{text}");
+            let recursor = text.rsplit_once('.').filter(|(_, last)| *last == "rec" || last.strip_prefix("rec_").is_some_and(|k| k.parse::<u32>().is_ok()));
+            if let Some((parent, _)) = recursor {
+                assert!(protected.contains(parent), "{text}");
+            }
+        }
+        for text in ["Nat.foo", "leapX", "Bool.rec.x"] {
+            let n = env.name(text);
+            assert!(!is_protected(&env, n), "{text}");
+        }
     }
 }

@@ -19,6 +19,7 @@ impl Input {
         self.transaction_result(result)
     }
     fn read_trusted_inner(&mut self, input: impl Read + Send, size: Option<u64>) -> Result<()> {
+        self.ensure_reads()?;
         if let Some(size) = size {
             let nodes = usize::try_from(size / 48).unwrap_or(usize::MAX);
             self.t.reserve(nodes);
