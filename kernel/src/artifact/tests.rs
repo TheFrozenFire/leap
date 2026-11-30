@@ -1713,19 +1713,89 @@ fn an_import_roots_input_over_an_image_sees_its_imports_builtins() {
     seeing.rollback(cp).unwrap();
 }
 
-/// The primitive quotients on a root whose imports lack `Quot`: their names are protected, so a quotient declaration
-/// takes copies, which are no quotient's, and is refused. Stock accepts `quotDecl` once `Eq` has its shape.
+/// The primitive quotients on a root whose imports lack `Quot`, as stock's `quotDecl`: once the root has an `Eq` of the
+/// primitive shape, its own, `Quot` and `Quot.mk` are declared, under copies, checked against that `Eq`. Without one,
+/// the quotient is refused.
 #[test]
-fn an_import_root_declares_no_primitive_quotient() {
+fn an_import_roots_quotients_rest_on_its_own_eq() {
+    let quotient = |root: &mut Input, kind: crate::declaration::QuotientKind, text: &str, ty: &dyn Fn(&mut Input, Expr) -> Expr| {
+        let display = root.env.name(text);
+        let name = root.declaration_name(display);
+        assert_ne!(name, display, "{text}");
+        let u = root.env.name("u");
+        let level = root.t.level(crate::term::Univ::Param(u));
+        let sort_u = root.t.node(Node::Sort(level));
+        let ty = ty(root, sort_u);
+        root.declare(Declaration::Quotient { signature: Signature { name, params: vec![u], ty }, kind }).and_then(|()| root.flush())
+    };
+    let quot_type = |root: &mut Input, sort_u: Expr| {
+        let prop = root.t.node(Node::Sort(0));
+        let (b0, b1) = (root.t.node(Node::Bound(0)), root.t.node(Node::Bound(1)));
+        let to_prop = root.t.node(Node::Pi(b1, prop));
+        let relation = root.t.node(Node::Pi(b0, to_prop));
+        let body = root.t.node(Node::Pi(relation, sort_u));
+        root.t.node(Node::Pi(sort_u, body))
+    };
+
+    let mut bare = Input::new_root(NonZeroUsize::MIN);
+    let cp = bare.checkpoint().unwrap();
+    bare.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    assert!(quotient(&mut bare, crate::declaration::QuotientKind::Type, "Quot", &quot_type).is_err());
+    bare.rollback(cp).unwrap();
+
     let mut root = Input::new_root(NonZeroUsize::MIN);
     let cp = root.checkpoint().unwrap();
     root.enter_root_view(0, "_leap_import_root_1", &[], &[]).unwrap();
+    let eq = root.env.name("Eq");
+    let eq_key = root.declaration_name(eq);
+    let refl = root.env.str_name(eq, "refl");
+    let refl_key = root.declaration_name(refl);
+    let u = root.env.name("u");
+    let level = root.t.level(crate::term::Univ::Param(u));
+    let sort_u = root.t.node(Node::Sort(level));
+    let prop = root.t.node(Node::Sort(0));
+    let (b0, b1) = (root.t.node(Node::Bound(0)), root.t.node(Node::Bound(1)));
+    let eq_ty = {
+        let y = root.t.node(Node::Pi(b1, prop));
+        let x = root.t.node(Node::Pi(b0, y));
+        root.t.node(Node::Pi(sort_u, x))
+    };
+    let refl_ty = {
+        let eq_c = root.t.constant(eq_key, &[level]);
+        let a = root.t.node(Node::App(eq_c, b1));
+        let a = root.t.node(Node::App(a, b0));
+        let a = root.t.node(Node::App(a, b0));
+        let x = root.t.node(Node::Pi(b0, a));
+        root.t.node(Node::Pi(sort_u, x))
+    };
+    root.declare(Declaration::Inductive(InductiveBlock {
+        params: 2,
+        types: vec![Inductive {
+            signature: Signature { name: eq_key, params: vec![u], ty: eq_ty }, indices: 1, unsafe_: false,
+            constructors: vec![Constructor { signature: Signature { name: refl_key, params: vec![u], ty: refl_ty }, fields: 0, unsafe_: false }],
+        }],
+    }))
+    .unwrap();
+    root.flush().unwrap();
+    quotient(&mut root, crate::declaration::QuotientKind::Type, "Quot", &quot_type).unwrap();
     let quot = root.env.name("Quot");
-    let name = root.declaration_name(quot);
-    assert_ne!(name, quot);
-    let ty = root.t.node(Node::Sort(0));
-    let declared = root.declare(Declaration::Quotient { signature: Signature { name, params: vec![], ty }, kind: crate::declaration::QuotientKind::Type });
-    let error = declared.and_then(|()| root.flush()).unwrap_err().to_string();
-    assert!(error.contains("invalid quotient name"), "{error}");
+    let quot_key = root.visible_constant(quot);
+    assert_ne!(quot_key, quot);
+    let quot_mk_type = move |root: &mut Input, sort_u: Expr| {
+        let prop = root.t.node(Node::Sort(0));
+        let (b0, b1, b2) = (root.t.node(Node::Bound(0)), root.t.node(Node::Bound(1)), root.t.node(Node::Bound(2)));
+        let to_prop = root.t.node(Node::Pi(b1, prop));
+        let relation = root.t.node(Node::Pi(b0, to_prop));
+        let u = root.env.name("u");
+        let level = root.t.level(crate::term::Univ::Param(u));
+        let quot_c = root.t.constant(quot_key, &[level]);
+        let applied = root.t.node(Node::App(quot_c, b2));
+        let applied = root.t.node(Node::App(applied, b1));
+        let a = root.t.node(Node::Pi(b1, applied));
+        let r = root.t.node(Node::Pi(relation, a));
+        root.t.node(Node::Pi(sort_u, r))
+    };
+    quotient(&mut root, crate::declaration::QuotientKind::Constructor, "Quot.mk", &quot_mk_type).unwrap();
+    assert_eq!(root.spelling("Quot"), None);
     root.rollback(cp).unwrap();
 }
