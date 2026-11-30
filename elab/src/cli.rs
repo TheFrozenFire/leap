@@ -161,7 +161,6 @@ pub fn main(args: &[String]) -> i32 {
         [cmd, sub] if cmd == "cache" && sub == "get" => Workspace::new(workspace).cache_get(),
         [cmd, sub, out] if cmd == "cache" && sub == "pack" => Workspace::new(workspace).pack_dependencies(Path::new(out)),
         [cmd, ..] if cmd == "cache" => fail("expected `cache get`, `cache key` or `cache pack DIR` (run `leap --help` for usage)"),
-890e128cf1
         [cmd, file] if cmd == "lean" => {
             let ws = Workspace::new(workspace);
             let module = module_of(Path::new(file));
@@ -1278,7 +1277,9 @@ pub(crate) fn resolve_lsp_document(
             startup_error: Some(format!("{}: {e}", state.display())),
         };
     }
-    let ws = Workspace { dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state };
+    let ws = Workspace {
+        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false),
+    };
 
     let rel_mod = file_path
         .strip_prefix(&ws.dir)
