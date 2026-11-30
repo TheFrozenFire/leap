@@ -1,0 +1,1114 @@
+import Layered.Nbe.EnvPrimitiveBE
+import Layered.Nbe.LossyTable
+
+/-!
+# Physical Store Cache Invariant (`CacheOK`) and Ghost State (`Ghost`)
+
+Route L physical-half cache invariant over pin `9f5a5d8b4d`'s `nbe.Store` layout:
+- Zero `ConLeche` dependency (handles and levels read directly).
+- Zero `StuckSlot`/`Terminal`/`redWriter`/`whnfWriter` machinery (deleted with
+  `WhnfEnd`, `DefinitionDeclines`, `EtaDeclines` in Item 1).
+- `props` tracks BOTH polarities (`b = true` and `b = false`) via
+  `Derives W Δ (.isProp a b)`.
+- `whnf_or_domain` dual use (`Slot.whnfMemo` / `Slot.domainMemo`) cleanly separated.
+- Single generic `CacheOK.of_growth` combinator for concise, fast cache updates.
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel
+
+namespace Layered.Nbe.Physical
+
+/-! ### 1. Constants and `Below` Monotonicity -/
+
+def STUCK_VAL : U32 := 4294967294#u32
+
+theorem nbe_stuck_eq : nbe.STUCK = ok STUCK_VAL := by
+  unfold nbe.STUCK STUCK_VAL
+  rfl
+
+theorem nbe_stuck_ne_none : STUCK_VAL ≠ nbe.NONE := by
+  unfold STUCK_VAL nbe.NONE
+  decide
+
+def anyScope : Nat := nbe.ANY_SCOPE.val
+
+mutual
+
+theorem CVal.Below.mono {k k' : Nat} (hk : k ≤ k') : ∀ {a : CVal}, a.Below k → a.Below k'
+  | .neutral _ _, .neutral hh hargs =>
+    .neutral (CHead.Below.mono hk hh) (fun a ha => CVal.Below.mono hk (hargs a ha))
+  | .lam _ _ _, .lam hσ => .lam (CEnv.Below.mono hk hσ)
+  | .pi _ _ _, .pi hσ => .pi (CEnv.Below.mono hk hσ)
+  | .lamType _ _ _, .lamType hd hσ => .lamType (CVal.Below.mono hk hd) (CEnv.Below.mono hk hσ)
+  | .sort _, .sort => .sort
+  | .nat _, .nat => .nat
+  | .str _, .str => .str
+  | .unused, .unused => .unused
+
+theorem CHead.Below.mono {k k' : Nat} (hk : k ≤ k') : ∀ {h : CHead}, h.Below k → h.Below k'
+  | .rigid _ _, .rigid hl hty => .rigid (by omega) (CVal.Below.mono hk hty)
+  | .loc _ _ _ _, .loc hty => .loc (CVal.Below.mono hk hty)
+  | .const .., .const => .const
+  | .proj .., .proj hr => .proj (CVal.Below.mono hk hr)
+
+theorem CEnv.Below.mono {k k' : Nat} (hk : k ≤ k') : ∀ {σ : CEnv}, σ.Below k → σ.Below k'
+  | .mk _ _, .mk h => .mk (fun a ha => CVal.Below.mono hk (h a ha))
+
+end
+
+theorem CEnv.Below.cell {k : Nat} {σ : CEnv} {i : Nat} {a : CVal}
+    (h : σ.Below k) (hc : σ.cell i = some a) : a.Below k := by
+  cases h with
+  | mk hc' =>
+    rename_i cells
+    have hmem : some a ∈ cells := by
+      have h1 : cells[i]? = some (some a) := Option.join_eq_some_iff.mp hc
+      exact List.mem_of_getElem? h1
+    exact hc' a hmem
+
+theorem CEnv.Below.push {k : Nat} {σ : CEnv} {a : CVal}
+    (h : σ.Below k) (ha : a.Below k) : (σ.push a).Below k := by
+  cases h with
+  | mk hc =>
+    refine .mk fun b hb => ?_
+    rcases List.mem_cons.mp hb with heq | hmem
+    · cases heq; exact ha
+    · exact hc b hmem
+
+theorem CEnv.Below.root {k : Nat} {f : Assign → Assign} : (CEnv.mk f []).Below k :=
+  .mk fun _ h => nomatch h
+
+theorem CVal.Below.neutral_append {k : Nat} {h : CHead} {args : List CVal} {a : CVal}
+    (hf : (CVal.neutral h args).Below k) (ha : a.Below k) :
+    (CVal.neutral h (args ++ [a])).Below k := by
+  cases hf with
+  | neutral hh hargs =>
+    refine .neutral hh fun b hb => ?_
+    rcases List.mem_append.mp hb with h1 | h2
+    · exact hargs b h1
+    · rw [List.mem_singleton.mp h2]; exact ha
+
+theorem CVal.Below.neutral_proj {k : Nat} {s : CVal} {n : U32} {i : Nat}
+    (hs : s.Below k) : (CVal.neutral (.proj n i s) []).Below k :=
+  .neutral (.proj hs) (fun _ h => nomatch h)
+
+theorem CVal.Below.neutral_arg {k : Nat} {h : CHead} {args : List CVal} {i : Nat} {r : CVal}
+    (hv : (CVal.neutral h args).Below k) (hget : args[i]? = some r) : r.Below k := by
+  cases hv with
+  | neutral _ hargs => exact hargs r (List.mem_of_getElem? hget)
+
+/-! ### 2. `Derives` Evaluation Agreement Lemma -/
+
+private theorem agree_push {W : World} {e : U32} {σ₁ σ₂ : CEnv} {x : CVal}
+    (h : Agree W e σ₁ σ₂) :
+    ∀ {e' : U32}, (∀ i, Avoids W e i → Avoids W e' (i + 1)) →
+      Agree W e' (σ₁.push x) (σ₂.push x) := by
+  intro e' hshift
+  refine ⟨h.1, fun i hna => ?_⟩
+  cases i with
+  | zero => rfl
+  | succ i => exact h.2 i (fun ha => hna (hshift i ha))
+
+private theorem agree_sub {W : World} {e e' : U32} {σ₁ σ₂ : CEnv}
+    (h : Agree W e σ₁ σ₂) (hsub : ∀ i, Avoids W e i → Avoids W e' i) :
+    Agree W e' σ₁ σ₂ :=
+  ⟨h.1, fun i hna => h.2 i (fun ha => hna (hsub i ha))⟩
+
+private theorem agree_trans {W : World} {e : U32} {σ₁ σ₂ σ₃ : CEnv}
+    (h₁ : Agree W e σ₁ σ₂) (h₂ : Agree W e σ₂ σ₃) : Agree W e σ₁ σ₃ :=
+  ⟨h₁.1.trans h₂.1, fun i hm => (h₁.2 i hm).trans (h₂.2 i hm)⟩
+
+private theorem restricts_trans {σ₁ σ₂ σ₃ : CEnv}
+    (h₁ : σ₁.Restricts σ₂) (h₂ : σ₂.Restricts σ₃) : σ₁.Restricts σ₃ :=
+  ⟨h₁.1.trans h₂.1, fun i v hv => h₂.2 i v (h₁.2 i v hv)⟩
+
+private theorem avoids_bound_false {W : World} {e j : U32} (hn : W.node e = some (.Bound j)) :
+    ¬ Avoids W e j.val := by
+  intro ha
+  cases ha with
+  | bound hn' hne => rw [hn] at hn'; cases hn'; exact hne rfl
+  | _ => simp_all
+
+private theorem avoids_app_f {W : World} {e f a : U32} {i : Nat}
+    (hn : W.node e = some (.App f a)) (ha : Avoids W e i) : Avoids W f i := by
+  cases ha with
+  | app hn' hf _ => rw [hn] at hn'; cases hn'; exact hf
+  | _ => simp_all
+
+private theorem avoids_app_a {W : World} {e f a : U32} {i : Nat}
+    (hn : W.node e = some (.App f a)) (ha : Avoids W e i) : Avoids W a i := by
+  cases ha with
+  | app hn' _ ha' => rw [hn] at hn'; cases hn'; exact ha'
+  | _ => simp_all
+
+private theorem avoids_let_v {W : World} {e t v b : U32} {i : Nat}
+    (hn : W.node e = some (.Let t v b)) (ha : Avoids W e i) : Avoids W v i := by
+  cases ha with
+  | letE hn' _ hv _ => rw [hn] at hn'; cases hn'; exact hv
+  | _ => simp_all
+
+private theorem avoids_let_b {W : World} {e t v b : U32} {i : Nat}
+    (hn : W.node e = some (.Let t v b)) (ha : Avoids W e i) : Avoids W b (i + 1) := by
+  cases ha with
+  | letE hn' _ _ hb => rw [hn] at hn'; cases hn'; exact hb
+  | _ => simp_all
+
+private theorem avoids_proj {W : World} {e n f s : U32} {i : Nat}
+    (hn : W.node e = some (.Proj n f s)) (ha : Avoids W e i) : Avoids W s i := by
+  cases ha with
+  | proj hn' hs => rw [hn] at hn'; cases hn'; exact hs
+  | _ => simp_all
+
+/-- Pure operational agreement for `.eval`: if `σ₁` and `σ₂` agree on every
+bound variable mentioned by `e` and `σ₁` restricts `σ₂`, then any cache-free
+evaluation of `e` under `σ₁` replays under `σ₂`. -/
+theorem Derives.eval_agree {W : World} {Δ : Ctx} :
+    ∀ {f : Form}, Derives W Δ f →
+      ∀ {σ₁ σ₂ : CEnv} {e : U32} {v : CVal},
+        f = .eval σ₁ e v → Agree W e σ₁ σ₂ → σ₁.Restricts σ₂ →
+        Derives W Δ (.eval σ₂ e v) := by
+  intro f hd
+  induction hd with
+  | bound hn hc =>
+    intro σ₁ σ₂ e v heq hag _
+    cases heq
+    rw [hag.2 _ (avoids_bound_false hn)] at hc
+    exact .bound hn hc
+  | free hn hl =>
+    intro σ₁ σ₂ e v heq _ _
+    cases heq; exact .free hn hl
+  | @sort _ σ _ _ u _ hn hl hv =>
+    intro σ₁ σ₂ e v heq hag _
+    cases heq
+    have hsub : ∀ w : Lvl, w.under σ = w.under σ₂ := fun w => by
+      funext φ; exact congrArg w (congrFun hag.1 φ)
+    exact .sort hn hl (hv.trans (congrArg CVal.sort (hsub u)))
+  | @const _ σ _ _ _ ls _ _ hn ha hc hv =>
+    intro σ₁ σ₂ e v heq hag _
+    cases heq
+    have hsub : ∀ w : Lvl, w.under σ = w.under σ₂ := fun w => by
+      funext φ; exact congrArg w (congrFun hag.1 φ)
+    have hmap : ls.map (·.under σ) = ls.map (·.under σ₂) := by
+      simp [hsub]
+    exact .const hn ha hc (hv.trans (by rw [hmap]))
+  | nat hn =>
+    intro σ₁ σ₂ e v heq _ _
+    cases heq; exact .nat hn
+  | str hn =>
+    intro σ₁ σ₂ e v heq _ _
+    cases heq; exact .str hn
+  | lam hn hag' hres' =>
+    intro σ₁ σ₂ e v heq hag hres
+    cases heq
+    exact .lam hn (agree_trans ⟨hag.1.symm, fun i hm => (hag.2 i hm).symm⟩ hag')
+      (restricts_trans hres' hres)
+  | pi hn hag' hres' =>
+    intro σ₁ σ₂ e v heq hag hres
+    cases heq
+    exact .pi hn (agree_trans ⟨hag.1.symm, fun i hm => (hag.2 i hm).symm⟩ hag')
+      (restricts_trans hres' hres)
+  | app hn _ _ happ ihf iha _ =>
+    intro σ₁ σ₂ e v heq hag hres
+    cases heq
+    exact .app hn
+      (ihf rfl (agree_sub hag (fun _ ha => avoids_app_f hn ha)) hres)
+      (iha rfl (agree_sub hag (fun _ ha => avoids_app_a hn ha)) hres)
+      happ
+  | letE hn _ _ ihv ihb =>
+    intro σ₁ σ₂ e v heq hag hres
+    cases heq
+    exact .letE hn
+      (ihv rfl (agree_sub hag (fun _ ha => avoids_let_v hn ha)) hres)
+      (ihb rfl (agree_push hag (fun _ ha => avoids_let_b hn ha)) (hres.push _))
+  | proj hn _ hproj ihs _ =>
+    intro σ₁ σ₂ e v heq hag hres
+    cases heq
+    exact .proj hn (ihs rfl (agree_sub hag (fun _ ha => avoids_proj hn ha)) hres) hproj
+  | _ => intro _ _ _ _ heq; cases heq
+
+/-! ### 3. Local Origins, Ghost State, and Evidence Predicates -/
+
+/-- Whether a store handle depends on a specific declaration's local context (`context` id). -/
+inductive LocalOrigin where
+  | independent
+  | dependent (context : Nat)
+  deriving DecidableEq
+
+namespace LocalOrigin
+
+def join : LocalOrigin → LocalOrigin → LocalOrigin
+  | .independent, o => o
+  | o, .independent => o
+  | .dependent c, .dependent _ => .dependent c
+
+/-- An origin allows a frame if it is independent or matches the frame's local context. -/
+def Allows : LocalOrigin → Ctx → Prop
+  | .independent, _ => True
+  | .dependent c, Δ => Δ.context = c
+
+/-- `r` is usable wherever `k` is allowed. -/
+def Refines (r k : LocalOrigin) : Prop :=
+  ∀ Δ : Ctx, k.Allows Δ → r.Allows Δ
+
+theorem Refines.refl (o : LocalOrigin) : o.Refines o := fun _ h => h
+
+theorem Refines.trans {a b c : LocalOrigin} (h₁ : a.Refines b) (h₂ : b.Refines c) : a.Refines c :=
+  fun Δ hc => h₁ Δ (h₂ Δ hc)
+
+theorem Refines.independent (k : LocalOrigin) : LocalOrigin.independent.Refines k :=
+  fun _ _ => trivial
+
+theorem join_allows_left {a b : LocalOrigin} {Δ : Ctx} (h : (a.join b).Allows Δ) : a.Allows Δ := by
+  cases a with
+  | independent => trivial
+  | dependent c =>
+    cases b <;> exact h
+
+theorem join_allows_right {a b : LocalOrigin} {Δ : Ctx}
+    (h : (a.join b).Allows Δ) (hcompat : ∀ c₁ c₂, a = .dependent c₁ → b = .dependent c₂ → c₁ = c₂) :
+    b.Allows Δ := by
+  cases a with
+  | independent => exact h
+  | dependent c₁ =>
+    cases b with
+    | independent => trivial
+    | dependent c₂ =>
+      have := hcompat c₁ c₂ rfl rfl
+      subst this; exact h
+
+theorem allows_rescope {o : LocalOrigin} {Δ : Ctx} {ps sc u pa}
+    (h : o.Allows Δ) : o.Allows (Δ.rescope ps sc u pa) := by
+  cases o <;> exact h
+
+end LocalOrigin
+
+/-- Mapping from `(contextId, localIndex)` to the fixed local binding entry. -/
+abbrev LocalTable := Nat → Nat → Option LocalCode
+
+/-- A frame `Δ` is current under `T` if its locals match `T Δ.context`. -/
+def FrameCurrent (Δ : Ctx) (T : LocalTable) : Prop :=
+  ∀ i, Δ.locals i = T Δ.context i
+
+theorem FrameCurrent.rescope {Δ : Ctx} {T : LocalTable} {ps sc u pa}
+    (h : FrameCurrent Δ T) : FrameCurrent (Δ.rescope ps sc u pa) T := h
+
+/-- Ghost origin assignment for store handles. -/
+structure Handles where
+  val : nbe.V → LocalOrigin
+  env : nbe.EnvId → LocalOrigin
+  spine : U32 → LocalOrigin
+
+/-- Scope record keyed by checking scope ID (`s.scopes`). -/
+structure ScopeInfo where
+  params : List U32
+  unsafe_ : Bool
+  partial_ : Bool
+
+/-- Ghost state accompanying a store (no `redWriter` / `whnfWriter` needed under Route L!). -/
+structure Ghost where
+  scopes : Nat → Option ScopeInfo
+  locals : LocalTable
+  handles : Handles
+
+/-- Monotonic growth of ghost state across append-only store growth. -/
+structure GhostExtends (G G' : Ghost) (R : Rd) : Prop where
+  scopes : ∀ s info, G.scopes s = some info → G'.scopes s = some info
+  locals : ∀ c i l, G.locals c i = some l → G'.locals c i = some l
+  vals : ∀ (v : nbe.V) x, R.slotVal v = some x → G'.handles.val v = G.handles.val v
+  envs : ∀ (e : nbe.EnvId) x, R.envAt e = some x → G'.handles.env e = G.handles.env e
+  spines : ∀ (sp : U32) x, R.s.spines.val[sp.val]? = some x →
+    G'.handles.spine sp = G.handles.spine sp
+
+theorem GhostExtends.refl (G : Ghost) (R : Rd) : GhostExtends G G R :=
+  ⟨fun _ _ h => h, fun _ _ _ h => h, fun _ _ _ => rfl, fun _ _ _ => rfl, fun _ _ _ => rfl⟩
+
+theorem GhostExtends.trans {G G' G'' : Ghost} {R R' : Rd}
+    (h₁ : GhostExtends G G' R) (h₂ : GhostExtends G' G'' R') (hx : StoreExtends R R') :
+    GhostExtends G G'' R :=
+  ⟨fun s info hs => h₂.scopes s info (h₁.scopes s info hs),
+   fun c i l hl => h₂.locals c i l (h₁.locals c i l hl),
+   fun v x hv => (h₂.vals v x (hx.vals v x hv)).trans (h₁.vals v x hv),
+   fun e x he => (h₂.envs e x (hx.envs e x he)).trans (h₁.envs e x he),
+   fun sp x hs => (h₂.spines sp x (hx.spines _ x hs)).trans (h₁.spines sp x hs)⟩
+
+theorem ReadsVal.isSome {R : Rd} {v : nbe.V} {a : CVal} (h : ReadsVal R v a) :
+    (R.slotVal v).isSome := by
+  cases h <;> simp_all
+
+theorem EnvRep.isSome {R : Rd} {e : nbe.EnvId} {σ : CEnv} (h : EnvRep R e σ) :
+    (R.envAt e).isSome := by
+  cases h <;> simp_all
+
+theorem GhostExtends.valOrigin {G G' : Ghost} {R : Rd}
+    (h : GhostExtends G G' R) {v a} (hr : ReadsVal R v a) :
+    G'.handles.val v = G.handles.val v := by
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (ReadsVal.isSome hr)
+  exact h.vals v x hx
+
+theorem GhostExtends.envOrigin {G G' : Ghost} {R : Rd}
+    (h : GhostExtends G G' R) {env σ} (hr : EnvRep R env σ) :
+    G'.handles.env env = G.handles.env env := by
+  obtain ⟨x, hx⟩ := Option.isSome_iff_exists.mp (EnvRep.isSome hr)
+  exact h.envs env x hx
+
+/-- A result is scoped by its key: below every rigid level the key is below. -/
+def ScopedBy (key : Nat → Prop) (r : CVal) : Prop := ∀ k, key k → r.Below k
+
+/-- A cached result handle is usable wherever its key's handles are. -/
+def UsableBy (key r : LocalOrigin) : Prop := r.Refines key
+
+/-- A cached result that holds below every rigid binder depth. -/
+def Closed (a : CVal) : Prop := ∀ k, a.Below k
+
+theorem Closed.scopedBy {key : Nat → Prop} {a : CVal} (h : Closed a) : ScopedBy key a :=
+  fun k _ => h k
+
+/-- A cached judgment replays in every current frame its origin allows. -/
+def Evidence (W : World) (T : LocalTable) (origin : LocalOrigin) (f : Form) : Prop :=
+  ∀ Δ : Ctx, FrameCurrent Δ T → origin.Allows Δ → Derives W Δ f
+
+/-- An unordered conversion entry retains a derivation in either orientation. -/
+def ConversionEvidence (W : World) (T : LocalTable) (origin : LocalOrigin) (a b : CVal) : Prop :=
+  ∀ Δ : Ctx, FrameCurrent Δ T → origin.Allows Δ → Derives W Δ (.conv a b) ∨ Derives W Δ (.conv b a)
+
+/-- A judgment checked in scope `stamp` replays in current frames of that scope. -/
+def ScopedEvidence (W : World) (G : Ghost) (origin : LocalOrigin) (stamp : Nat) (f : Form) : Prop :=
+  ∃ info, G.scopes stamp = some info ∧
+    ∀ Δ : Ctx, FrameCurrent Δ G.locals →
+      Δ.params = info.params → Δ.scope = stamp →
+      Δ.unsafe_ = info.unsafe_ → Δ.partial_ = info.partial_ →
+      origin.Allows Δ → Derives W Δ f
+
+/-- An inference cache entry: stamp `0` is `.io`, `anyScope` is `.full` in any scope,
+and any other stamp is `.full` in its recorded checking scope. -/
+def InferEvidence (W : World) (G : Ghost) (origin : LocalOrigin) (stamp : Nat)
+    (σ : CEnv) (e : U32) (τ : CVal) : Prop :=
+  (stamp = 0 → Evidence W G.locals origin (.infer .io σ e τ)) ∧
+  (stamp = anyScope → Evidence W G.locals origin (.infer .full σ e τ)) ∧
+  (stamp ≠ 0 → stamp ≠ anyScope → ScopedEvidence W G origin stamp (.infer .full σ e τ))
+
+theorem Evidence.of_same_locals {W T T' origin f} (hl : T' = T)
+    (h : Evidence W T origin f) : Evidence W T' origin f :=
+  hl ▸ h
+
+theorem ScopedEvidence.mono {W G G' origin stamp f}
+    (hloc : G'.locals = G.locals)
+    (hsc : ∀ s info, G.scopes s = some info → G'.scopes s = some info)
+    (h : ScopedEvidence W G origin stamp f) : ScopedEvidence W G' origin stamp f := by
+  obtain ⟨info, hinfo, hder⟩ := h
+  exact ⟨info, hsc _ _ hinfo, fun Δ hc => hder Δ (hloc ▸ hc)⟩
+
+theorem InferEvidence.mono {W G G' origin stamp σ e τ}
+    (hloc : G'.locals = G.locals)
+    (hsc : ∀ s info, G.scopes s = some info → G'.scopes s = some info)
+    (h : InferEvidence W G origin stamp σ e τ) : InferEvidence W G' origin stamp σ e τ :=
+  ⟨fun h0 => Evidence.of_same_locals hloc (h.1 h0),
+   fun ha => Evidence.of_same_locals hloc (h.2.1 ha),
+   fun h0 ha => (h.2.2 h0 ha).mono hloc hsc⟩
+
+/-! ### 4. Auxiliary Store-Table Predicates (`LiteralsOK`, `NeuOriginOK`) -/
+
+/-- `s.literals` maps Nat/Str source term IDs to their matching store values. -/
+def LiteralsOK (W : World) (R : Rd) : Prop :=
+  ∀ id v, (id, v) ∈ R.s.literals.contents.entries →
+    (∃ k, W.node id = some (.Nat k) ∧ ReadsVal R v (.nat k.val)) ∨
+    (∃ s, W.node id = some (.Str s) ∧ ReadsVal R v (.str id))
+
+theorem LiteralsOK.mono {W R R'} (h : LiteralsOK W R) (hx : StoreExtends R R')
+    (hmem : ∀ id v, (id, v) ∈ R'.s.literals.contents.entries → (id, v) ∈ R.s.literals.contents.entries) :
+    LiteralsOK W R' := by
+  intro id v hlk
+  rcases h id v (hmem id v hlk) with ⟨k, hn, hr⟩ | ⟨s, hn, hr⟩
+  · exact .inl ⟨k, hn, hr.mono hx⟩
+  · exact .inr ⟨s, hn, hr.mono hx⟩
+
+/-- Every handle indexed in `s.neus` has origin bounded by its head and spine origins. -/
+def NeuOriginOK (G : Ghost) (R : Rd) : Prop :=
+  ∀ v, NeuIndexHas R.s.neus v →
+    ∃ h sp, R.slotVal v = some (.Neutral h sp) ∧
+      (∀ n i s, h = .Proj n i s →
+        UsableBy ((G.handles.val s).join (G.handles.spine sp)) (G.handles.val v)) ∧
+      (∀ n l c, h = .Const n l c → UsableBy (G.handles.spine sp) (G.handles.val v)) ∧
+      (∀ lvl ty, h = .Var lvl ty →
+        UsableBy ((G.handles.val ty).join (G.handles.spine sp)) (G.handles.val v)) ∧
+      (∀ lid, h = .Local lid →
+        ∃ info, R.s.locals.val[lid.val]? = some info ∧
+          UsableBy ((G.handles.val info.ty).join (G.handles.spine sp)) (G.handles.val v))
+
+theorem NeuOriginOK.mono {G G' R R'} (h : NeuOriginOK G R) (hx : StoreExtends R R')
+    (hg : GhostExtends G G' R)
+    (hidx : ∀ v, NeuIndexHas R'.s.neus v → NeuIndexHas R.s.neus v)
+    (hsp : ∀ sp x, R.s.spines.val[sp.val]? = some x → G'.handles.spine sp = G.handles.spine sp)
+    (hvals : ∀ v h0 sp, R.slotVal v = some (.Neutral h0 sp) →
+      (R.s.spines.val[sp.val]?).isSome ∧
+      (∀ n i s, h0 = .Proj n i s → (R.slotVal s).isSome) ∧
+      (∀ lvl ty, h0 = .Var lvl ty → (R.slotVal ty).isSome) ∧
+      (∀ lid info, h0 = .Local lid → R.s.locals.val[lid.val]? = some info → (R.slotVal info.ty).isSome)) :
+    NeuOriginOK G' R' := by
+  intro v hv
+  obtain ⟨hd, sp, hsv, hproj, hconst, hvar, hloc⟩ := h v (hidx v hv)
+  obtain ⟨hspSome, hprojSome, hvarSome, hlocSome⟩ := hvals v hd sp hsv
+  obtain ⟨spVal, hspVal⟩ := Option.isSome_iff_exists.mp hspSome
+  have hvEq : G'.handles.val v = G.handles.val v := hg.vals v _ hsv
+  have hspEq : G'.handles.spine sp = G.handles.spine sp := hsp sp spVal hspVal
+  refine ⟨hd, sp, hx.vals v _ hsv, ?_, ?_, ?_, ?_⟩
+  · intro n i s heq
+    obtain ⟨sv, hsvS⟩ := Option.isSome_iff_exists.mp (hprojSome n i s heq)
+    rw [hg.vals s sv hsvS, hspEq, hvEq]; exact hproj n i s heq
+  · intro n l c heq
+    rw [hspEq, hvEq]; exact hconst n l c heq
+  · intro lvl ty heq
+    obtain ⟨tv, htv⟩ := Option.isSome_iff_exists.mp (hvarSome lvl ty heq)
+    rw [hg.vals ty tv htv, hspEq, hvEq]; exact hvar lvl ty heq
+  · intro lid heq
+    obtain ⟨info, hinfo, hu⟩ := hloc lid heq
+    obtain ⟨tv, htv⟩ := Option.isSome_iff_exists.mp (hlocSome lid info heq hinfo)
+    exact ⟨info, hx.locals _ _ hinfo, by rw [hg.vals info.ty tv htv, hspEq, hvEq]; exact hu⟩
+
+/-! ### 5. The Store Cache Invariant `CacheOK` (Pin `9f5a5d8b4d`) -/
+
+/-- Full store cache soundness invariant for pin `9f5a5d8b4d`'s `nbe.Store`:
+- `propVal`, `whnf` & `domain` (`whnf_or_domain`), `red` (without `StuckSlot`),
+- `props` covering BOTH polarities (`true` and `false`),
+- `eval`, `consts`, `types`, `checked`, `infer`, `constTypes`, `unfolded`, `equal`,
+  `stringTypes`, `insts`,
+- allocation / interning / level / environment tables (`sorts`, `vars`, `heads`,
+  `literals`, `natIds`, `listTables`, `imported`, `constLists`, `substLevels`,
+  `substLists`, `extended`, `envChain`, `substRoots`, `scopes`, `lists0`, `spines0`). -/
+structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
+  propVal : R.s.prop_val ≠ nbe.UNUSED →
+    ReadsVal R R.s.prop_val (.sort Lvl.zero) ∧ G.handles.val R.s.prop_val = .independent
+  whnf : ∀ (v : nbe.V) (slot : nbe.Slot), R.s.vals.val[v.val]? = some slot → slot.whnfMemo ≠ nbe.NONE →
+    ∃ a b, ReadsVal R v a ∧ ReadsVal R slot.whnfMemo b ∧
+      ScopedBy a.Below b ∧ UsableBy (G.handles.val v) (G.handles.val slot.whnfMemo) ∧
+      Evidence W G.locals (G.handles.val v) (.whnf a b)
+  domain : ∀ (v : nbe.V) (slot : nbe.Slot), R.s.vals.val[v.val]? = some slot → slot.domainMemo ≠ nbe.NONE →
+    ∃ a D, ReadsVal R v a ∧ ReadsVal R slot.domainMemo D ∧
+      ScopedBy a.Below D ∧ UsableBy (G.handles.val v) (G.handles.val slot.domainMemo) ∧
+      Evidence W G.locals (G.handles.val v) (.dom a D)
+  red : ∀ (v : nbe.V) (slot : nbe.Slot), R.s.vals.val[v.val]? = some slot →
+    slot.red ≠ nbe.NONE → slot.red ≠ STUCK_VAL →
+    ∃ a b, ReadsVal R v a ∧ ReadsVal R slot.red b ∧
+      ScopedBy a.Below b ∧ UsableBy (G.handles.val v) (G.handles.val slot.red) ∧
+      Evidence W G.locals (G.handles.val v) (.step a b)
+  props : ∀ (v : nbe.V) (b : Bool), (v, b) ∈ R.s.props.contents.entries →
+    ∃ a, ReadsVal R v a ∧ Evidence W G.locals (G.handles.val v) (.isProp a b)
+  eval : ∀ (k : U64) (v : nbe.V), TableHas R.s.eval k v →
+    ∃ (env : nbe.EnvId) (e : U32) (σ : CEnv) (a : CVal),
+      k.val = env.val * 2 ^ 32 + e.val ∧ EnvRep R env σ ∧ ReadsVal R v a ∧
+      ScopedBy σ.Below a ∧ UsableBy (G.handles.env env) (G.handles.val v) ∧
+      Evidence W G.locals (G.handles.env env) (.eval σ e a)
+  consts : ∀ (k : U64) (v : nbe.V), TableHas R.s.consts k v →
+    ∃ (s : U32) (e : U32) (f : Assign → Assign) (a : CVal),
+      k.val = s.val * 2 ^ 32 + e.val ∧ R.SubstReads s f ∧ ReadsVal R v a ∧
+      Closed a ∧ G.handles.val v = .independent ∧
+      ∀ σ, σ.subst = f → Evidence W G.locals .independent (.eval σ e a)
+  types : ∀ (v t : nbe.V), (v, t) ∈ R.s.types.contents.entries →
+    ∃ a τ, ReadsVal R v a ∧ ReadsVal R t τ ∧ ScopedBy a.Below τ ∧
+      UsableBy (G.handles.val v) (G.handles.val t) ∧
+      Evidence W G.locals (G.handles.val v) (.vtype .io a τ)
+  checked : ∀ (k : U64) (t : nbe.V), TableHas R.s.checked k t →
+    ∃ (sc : U32) (v : nbe.V) (a τ : CVal),
+      k.val = sc.val * 2 ^ 32 + v.val ∧ ReadsVal R v a ∧ ReadsVal R t τ ∧
+      ScopedBy a.Below τ ∧ UsableBy (G.handles.val v) (G.handles.val t) ∧
+      ScopedEvidence W G (G.handles.val v) sc.val (.vtype .full a τ)
+  infer : ∀ (k : U64) (entry : nbe.V × U32), TableHas R.s.infer k entry →
+    ∃ (env : nbe.EnvId) (e : U32) (σ : CEnv) (τ : CVal),
+      k.val = env.val * 2 ^ 32 + e.val ∧ EnvRep R env σ ∧ ReadsVal R entry.1 τ ∧
+      ScopedBy σ.Below τ ∧ UsableBy (G.handles.env env) (G.handles.val entry.1) ∧
+      InferEvidence W G (G.handles.env env) entry.2.val σ e τ
+  constTypes : ∀ (n : U32) (l : nbe.List) (t : nbe.V), ((n, l), t) ∈ R.s.const_types.contents.entries →
+    ∃ us τ, R.LvlsReads l us ∧ ReadsVal R t τ ∧ Closed τ ∧
+      G.handles.val t = .independent ∧ Evidence W G.locals .independent (.constType n us τ)
+  unfolded : ∀ (n : U32) (l : nbe.List) (v : nbe.V), ((n, l), v) ∈ R.s.unfolded.contents.entries →
+    ∃ us d val hints a, R.LvlsReads l us ∧ W.decl n = some d ∧
+      d.kind = .Definition val hints ∧ d.Safe ∧ d.params.length = us.length ∧
+      ReadsVal R v a ∧ Closed a ∧ G.handles.val v = .independent ∧
+      Evidence W G.locals .independent (.eval (CEnv.root d.params us) val a)
+  equal : ∀ (idx : Nat) (tbl : table.Table Unit), R.s.equal.val[idx]? = some tbl →
+    ∀ (k : U64) (u : Unit), TableHas tbl k u →
+      ∃ (x y : nbe.V) (a b : CVal), k.val = x.val * 2 ^ 32 + y.val ∧ ReadsVal R x a ∧ ReadsVal R y b ∧
+        ConversionEvidence W G.locals ((G.handles.val x).join (G.handles.val y)) a b
+  stringTypes : ∀ (sc e : U32) (t : nbe.V), ((sc, e), t) ∈ R.s.string_types.contents.entries →
+    ∃ τ, ReadsVal R t τ ∧ Closed τ ∧ G.handles.val t = .independent ∧
+      ScopedEvidence W G .independent sc.val (.stringType .full (.str e) τ)
+  insts : ∀ (k : U64) (v : nbe.V), LossyHas R.s.insts k v →
+    ∃ (p a : nbe.V) (vp va vr : CVal), k.val = p.val * 2 ^ 32 + a.val ∧
+      ReadsVal R p vp ∧ ReadsVal R a va ∧ ReadsVal R v vr ∧
+      ScopedBy (fun lvl => vp.Below lvl ∧ va.Below lvl) vr ∧
+      UsableBy ((G.handles.val p).join (G.handles.val a)) (G.handles.val v) ∧
+      Evidence W G.locals ((G.handles.val p).join (G.handles.val a)) (.inst vp va vr)
+  sorts : SortTableOK R
+  sortsOrigin : ∀ (k : U64) (v : nbe.V), TableHas R.s.sorts k v → G.handles.val v = .independent
+  vars : VarsTableOK R
+  varsOrigin : ∀ (k : U64) (v : nbe.V), TableHas R.s.vars k v →
+    ∃ (l : U32) (ty : nbe.V), k.val = l.val * 2 ^ 32 + ty.val ∧ UsableBy (G.handles.val ty) (G.handles.val v)
+  heads : HeadsTableOK R
+  headsOrigin : ∀ (k : U64) (v : nbe.V), TableHas R.s.heads k v → G.handles.val v = .independent
+  literals : LiteralsOK W R
+  literalsOrigin : ∀ (e : U32) (v : nbe.V), (e, v) ∈ R.s.literals.contents.entries →
+    G.handles.val v = .independent
+  natIds : NatIdsOK R
+  natIdsOrigin : ∀ (b : alloc.sync.Arc num_bigint.biguint.BigUint) (v : nbe.V),
+    (b, v) ∈ R.s.nat_ids.contents.entries → G.handles.val v = .independent
+  listTables : ListTablesOK R
+  imported : ImportedTableOK W R
+  constLists : ConstListsTableOK W R
+  substLevels : SubstLevelsTableOK R
+  substLists : SubstListsTableOK R
+  extended : ExtendedOK R
+  extendedOrigin : ∀ (e : nbe.EnvId), EnvIndexHas R.s.extended e →
+    ∃ node, R.envAt e = some node ∧
+      UsableBy ((G.handles.env node.parent).join (G.handles.val node.value)) (G.handles.env e)
+  envChain : EnvChainOK R
+  substRoots : SubstRootsOK R
+  substRootsOrigin : G.handles.env nbe.ROOT = .independent ∧
+    ∀ (idx : Nat) (sb : nbe.Subst), R.s.substs.val[idx]? = some sb → G.handles.env sb.root = .independent
+  scopes : ∀ (key : alloc.vec.Vec U32 × Bool × Bool) (sc : U32),
+    (key, sc) ∈ R.s.scopes.contents.entries →
+    G.scopes sc.val = some ⟨key.1.val, key.2.1, key.2.2⟩
+  lists0 : R.s.lists.val[0]? = some emptyU32Slice
+  spines0 : R.s.spines.val[0]? = some { start := 0#u32, len := 0#u32 }
+
+/-! ### 6. Generic `CacheOK` Transport & Targeted Update Lemmas -/
+
+/-- Generic monotonicity transport for `CacheOK` across append-only store growth.
+Allows overriding slot-level `whnf`/`domain`/`red` checks while transporting every
+unchanged cache table in one call. -/
+theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
+    (hc : CacheOK W G R)
+    (hx : StoreExtends R R')
+    (hg : GhostExtends G G' R)
+    (hloc : G'.locals = G.locals)
+    (hprop : R'.s.prop_val = R.s.prop_val)
+    (hwhnf : ∀ (v : nbe.V) (slot : nbe.Slot), R'.s.vals.val[v.val]? = some slot → slot.whnfMemo ≠ nbe.NONE →
+      ∃ a b, ReadsVal R' v a ∧ ReadsVal R' slot.whnfMemo b ∧
+        ScopedBy a.Below b ∧ UsableBy (G'.handles.val v) (G'.handles.val slot.whnfMemo) ∧
+        Evidence W G'.locals (G'.handles.val v) (.whnf a b))
+    (hdom : ∀ (v : nbe.V) (slot : nbe.Slot), R'.s.vals.val[v.val]? = some slot → slot.domainMemo ≠ nbe.NONE →
+      ∃ a D, ReadsVal R' v a ∧ ReadsVal R' slot.domainMemo D ∧
+        ScopedBy a.Below D ∧ UsableBy (G'.handles.val v) (G'.handles.val slot.domainMemo) ∧
+        Evidence W G'.locals (G'.handles.val v) (.dom a D))
+    (hred : ∀ (v : nbe.V) (slot : nbe.Slot), R'.s.vals.val[v.val]? = some slot →
+      slot.red ≠ nbe.NONE → slot.red ≠ STUCK_VAL →
+      ∃ a b, ReadsVal R' v a ∧ ReadsVal R' slot.red b ∧
+        ScopedBy a.Below b ∧ UsableBy (G'.handles.val v) (G'.handles.val slot.red) ∧
+        Evidence W G'.locals (G'.handles.val v) (.step a b))
+    (hprops : R'.s.props = R.s.props)
+    (heval : ∀ k v, TableHas R'.s.eval k v → TableHas R.s.eval k v)
+    (hconsts : ∀ k v, TableHas R'.s.consts k v → TableHas R.s.consts k v)
+    (htypes : R'.s.types = R.s.types)
+    (hchecked : ∀ k t, TableHas R'.s.checked k t → TableHas R.s.checked k t)
+    (hinfer : ∀ k e, TableHas R'.s.infer k e → TableHas R.s.infer k e)
+    (hct : R'.s.const_types = R.s.const_types)
+    (hunf : R'.s.unfolded = R.s.unfolded)
+    (heq : R'.s.equal = R.s.equal)
+    (hstr : R'.s.string_types = R.s.string_types)
+    (hinsts : ∀ k v, LossyHas R'.s.insts k v → LossyHas R.s.insts k v)
+    (hsorts : SortTableOK R' ∧ ∀ k v, TableHas R'.s.sorts k v → G'.handles.val v = .independent)
+    (hvars : VarsTableOK R' ∧ ∀ (k : U64) (v : nbe.V), TableHas R'.s.vars k v →
+      ∃ (l : U32) (ty : nbe.V), k.val = l.val * 2 ^ 32 + ty.val ∧ UsableBy (G'.handles.val ty) (G'.handles.val v))
+    (hheads : HeadsTableOK R' ∧ ∀ k v, TableHas R'.s.heads k v → G'.handles.val v = .independent)
+    (hlits : LiteralsOK W R' ∧ ∀ e v, (e, v) ∈ R'.s.literals.contents.entries →
+      G'.handles.val v = .independent)
+    (hnats : NatIdsOK R' ∧ ∀ b v, (b, v) ∈ R'.s.nat_ids.contents.entries →
+      G'.handles.val v = .independent)
+    (hlists : ListTablesOK R')
+    (himp : ImportedTableOK W R')
+    (hclists : ConstListsTableOK W R')
+    (hslev : SubstLevelsTableOK R')
+    (hslist : SubstListsTableOK R')
+    (hext : ExtendedOK R' ∧ ∀ e, EnvIndexHas R'.s.extended e →
+      ∃ node, R'.envAt e = some node ∧
+        UsableBy ((G'.handles.env node.parent).join (G'.handles.val node.value)) (G'.handles.env e))
+    (hchain : EnvChainOK R')
+    (hsroots : SubstRootsOK R' ∧ G'.handles.env nbe.ROOT = .independent ∧
+      ∀ (idx : Nat) (sb : nbe.Subst), R'.s.substs.val[idx]? = some sb → G'.handles.env sb.root = .independent)
+    (hscopes : R'.s.scopes = R.s.scopes) :
+    CacheOK W G' R' where
+  propVal hne := by
+    rw [hprop] at hne ⊢
+    obtain ⟨hr, ho⟩ := hc.propVal hne
+    exact ⟨hr.mono hx, (hg.valOrigin hr).trans ho⟩
+  whnf := hwhnf
+  domain := hdom
+  red := hred
+  props v b hlk := by
+    rw [hprops] at hlk
+    obtain ⟨a, ha, hev⟩ := hc.props v b hlk
+    exact ⟨a, ha.mono hx, by rw [hg.valOrigin ha]; exact Evidence.of_same_locals hloc hev⟩
+  eval k v hk := by
+    obtain ⟨env, e, σ, a, hkVal, henv, ha, hsc, hu, hev⟩ := hc.eval k v (heval k v hk)
+    exact ⟨env, e, σ, a, hkVal, henv.mono hx, ha.mono hx, hsc,
+      by rw [hg.envOrigin henv, hg.valOrigin ha]; exact hu,
+      by rw [hg.envOrigin henv]; exact Evidence.of_same_locals hloc hev⟩
+  consts k v hk := by
+    obtain ⟨s, e, f, a, hkVal, hsub, ha, hcl, ho, hev⟩ := hc.consts k v (hconsts k v hk)
+    exact ⟨s, e, f, a, hkVal, hx.subst hsub, ha.mono hx, hcl,
+      (hg.valOrigin ha).trans ho, fun σ hσ => Evidence.of_same_locals hloc (hev σ hσ)⟩
+  types v t hlk := by
+    rw [htypes] at hlk
+    obtain ⟨a, τ, ha, hτ, hsc, hu, hev⟩ := hc.types v t hlk
+    exact ⟨a, τ, ha.mono hx, hτ.mono hx, hsc,
+      by rw [hg.valOrigin ha, hg.valOrigin hτ]; exact hu,
+      by rw [hg.valOrigin ha]; exact Evidence.of_same_locals hloc hev⟩
+  checked k t hk := by
+    obtain ⟨sc, v, a, τ, hkVal, ha, hτ, hsc, hu, hev⟩ := hc.checked k t (hchecked k t hk)
+    exact ⟨sc, v, a, τ, hkVal, ha.mono hx, hτ.mono hx, hsc,
+      by rw [hg.valOrigin ha, hg.valOrigin hτ]; exact hu,
+      by rw [hg.valOrigin ha]; exact hev.mono hloc hg.scopes⟩
+  infer k entry hk := by
+    obtain ⟨env, e, σ, τ, hkVal, henv, hτ, hsc, hu, hev⟩ := hc.infer k entry (hinfer k entry hk)
+    exact ⟨env, e, σ, τ, hkVal, henv.mono hx, hτ.mono hx, hsc,
+      by rw [hg.envOrigin henv, hg.valOrigin hτ]; exact hu,
+      by rw [hg.envOrigin henv]; exact hev.mono hloc hg.scopes⟩
+  constTypes n l t hlk := by
+    rw [hct] at hlk
+    obtain ⟨us, τ, hl, hτ, hcl, ho, hev⟩ := hc.constTypes n l t hlk
+    exact ⟨us, τ, hx.lvls hl, hτ.mono hx, hcl,
+      (hg.valOrigin hτ).trans ho, Evidence.of_same_locals hloc hev⟩
+  unfolded n l v hlk := by
+    rw [hunf] at hlk
+    obtain ⟨us, d, val, hints, a, hl, hd, hk, hsafe, hlen, ha, hcl, ho, hev⟩ := hc.unfolded n l v hlk
+    exact ⟨us, d, val, hints, a, hx.lvls hl, hd, hk, hsafe, hlen, ha.mono hx, hcl,
+      (hg.valOrigin ha).trans ho, Evidence.of_same_locals hloc hev⟩
+  equal idx tbl htbl k u hk := by
+    rw [heq] at htbl
+    obtain ⟨x, y, a, b, hkVal, ha, hb, hev⟩ := hc.equal idx tbl htbl k u hk
+    exact ⟨x, y, a, b, hkVal, ha.mono hx, hb.mono hx,
+      by rw [hg.valOrigin ha, hg.valOrigin hb, hloc]; exact hev⟩
+  stringTypes sc e t hlk := by
+    rw [hstr] at hlk
+    obtain ⟨τ, hτ, hcl, ho, hev⟩ := hc.stringTypes sc e t hlk
+    exact ⟨τ, hτ.mono hx, hcl, (hg.valOrigin hτ).trans ho, hev.mono hloc hg.scopes⟩
+  insts k v hk := by
+    obtain ⟨p, a, vp, va, vr, hkVal, hp, ha, hr, hsc, hu, hev⟩ := hc.insts k v (hinsts k v hk)
+    exact ⟨p, a, vp, va, vr, hkVal, hp.mono hx, ha.mono hx, hr.mono hx, hsc,
+      by rw [hg.valOrigin hp, hg.valOrigin ha, hg.valOrigin hr]; exact hu,
+      by rw [hg.valOrigin hp, hg.valOrigin ha]; exact Evidence.of_same_locals hloc hev⟩
+  sorts := hsorts.1
+  sortsOrigin := hsorts.2
+  vars := hvars.1
+  varsOrigin := hvars.2
+  heads := hheads.1
+  headsOrigin := hheads.2
+  literals := hlits.1
+  literalsOrigin := hlits.2
+  natIds := hnats.1
+  natIdsOrigin := hnats.2
+  listTables := hlists
+  imported := himp
+  constLists := hclists
+  substLevels := hslev
+  substLists := hslist
+  extended := hext.1
+  extendedOrigin := hext.2
+  envChain := hchain
+  substRoots := hsroots.1
+  substRootsOrigin := hsroots.2
+  scopes key sc hlk := by
+    rw [hscopes] at hlk
+    exact hg.scopes _ _ (hc.scopes key sc hlk)
+  lists0 := hx.lists _ _ hc.lists0
+  spines0 := hx.spines _ _ hc.spines0
+
+/-- Transport `CacheOK` when all read-arenas and non-cache interning tables are identical,
+allowing overrides for `prop_val`, `props`, `eval`, or `consts` without unfolding `Reads`. -/
+theorem CacheOK.of_cache_only {W G} {s s' : nbe.Store} {env : env.Environment}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hx : StoreExtends ⟨s, env⟩ ⟨s', env⟩)
+    (hvals : s'.vals = s.vals)
+    (htypes : s'.types = s.types) (hchecked : s'.checked = s.checked)
+    (hinfer : s'.infer = s.infer) (hct : s'.const_types = s.const_types)
+    (hunf : s'.unfolded = s.unfolded) (heq : s'.equal = s.equal)
+    (hstr : s'.string_types = s.string_types) (hinsts : s'.insts = s.insts)
+    (hsorts : s'.sorts = s.sorts) (hvars : s'.vars = s.vars) (hheads : s'.heads = s.heads)
+    (hlits : s'.literals = s.literals) (hnats : s'.nat_ids = s.nat_ids)
+    (hl1 : s'.list1 = s.list1) (hl2 : s'.list2 = s.list2) (hlids : s'.list_ids = s.list_ids)
+    (himp : s'.imported = s.imported) (hclists : s'.const_lists = s.const_lists)
+    (hslev : s'.subst_levels = s.subst_levels) (hslist : s'.subst_lists = s.subst_lists)
+    (hext : s'.extended = s.extended) (henvs : s'.envs = s.envs)
+    (hsubs : s'.substs = s.substs) (hscopes : s'.scopes = s.scopes)
+    (hpropVal : s'.prop_val ≠ nbe.UNUSED →
+      ReadsVal ⟨s', env⟩ s'.prop_val (.sort Lvl.zero) ∧ G.handles.val s'.prop_val = .independent)
+    (hprops : ∀ (v : nbe.V) (b : Bool), (v, b) ∈ s'.props.contents.entries →
+      ∃ a, ReadsVal ⟨s', env⟩ v a ∧ Evidence W G.locals (G.handles.val v) (.isProp a b))
+    (heval : ∀ (k : U64) (v : nbe.V), TableHas s'.eval k v →
+      ∃ (envId : nbe.EnvId) (e : U32) (σ : CEnv) (a : CVal),
+        k.val = envId.val * 2 ^ 32 + e.val ∧ EnvRep ⟨s', env⟩ envId σ ∧
+        ReadsVal ⟨s', env⟩ v a ∧ ScopedBy σ.Below a ∧
+        UsableBy (G.handles.env envId) (G.handles.val v) ∧
+        Evidence W G.locals (G.handles.env envId) (.eval σ e a))
+    (hconsts : ∀ (k : U64) (v : nbe.V), TableHas s'.consts k v →
+      ∃ (sub e : U32) (f : Assign → Assign) (a : CVal),
+        k.val = sub.val * 2 ^ 32 + e.val ∧ (⟨s', env⟩ : Rd).SubstReads sub f ∧
+        ReadsVal ⟨s', env⟩ v a ∧ Closed a ∧ G.handles.val v = .independent ∧
+        ∀ σ, σ.subst = f → Evidence W G.locals .independent (.eval σ e a)) :
+    CacheOK W G ⟨s', env⟩ where
+  propVal := hpropVal
+  whnf v slot hget hne := by
+    rw [hvals] at hget
+    obtain ⟨a, b, ha, hb, h1, h2, h3⟩ := hc.whnf v slot hget hne
+    exact ⟨a, b, ha.mono hx, hb.mono hx, h1, h2, h3⟩
+  domain v slot hget hne := by
+    rw [hvals] at hget
+    obtain ⟨a, D, ha, hD, h1, h2, h3⟩ := hc.domain v slot hget hne
+    exact ⟨a, D, ha.mono hx, hD.mono hx, h1, h2, h3⟩
+  red v slot hget hne hst := by
+    rw [hvals] at hget
+    obtain ⟨a, b, ha, hb, h1, h2, h3⟩ := hc.red v slot hget hne hst
+    exact ⟨a, b, ha.mono hx, hb.mono hx, h1, h2, h3⟩
+  props := hprops
+  eval := heval
+  consts := hconsts
+  types v t hlk := by
+    rw [htypes] at hlk
+    obtain ⟨a, τ, ha, hτ, h1, h2, h3⟩ := hc.types v t hlk
+    exact ⟨a, τ, ha.mono hx, hτ.mono hx, h1, h2, h3⟩
+  checked k t hk := by
+    rw [hchecked] at hk
+    obtain ⟨sc, v, a, τ, h0, ha, hτ, h1, h2, h3⟩ := hc.checked k t hk
+    exact ⟨sc, v, a, τ, h0, ha.mono hx, hτ.mono hx, h1, h2, h3⟩
+  infer k entry hk := by
+    rw [hinfer] at hk
+    obtain ⟨envId, e, σ, τ, h0, henv, hτ, h1, h2, h3⟩ := hc.infer k entry hk
+    exact ⟨envId, e, σ, τ, h0, henv.mono hx, hτ.mono hx, h1, h2, h3⟩
+  constTypes n l t hlk := by
+    rw [hct] at hlk
+    obtain ⟨us, τ, hl, hτ, h1, h2, h3⟩ := hc.constTypes n l t hlk
+    exact ⟨us, τ, hx.lvls hl, hτ.mono hx, h1, h2, h3⟩
+  unfolded n l v hlk := by
+    rw [hunf] at hlk
+    obtain ⟨us, d, val, hints, a, hl, hd, hk, hsafe, hlen, ha, h1, h2, h3⟩ := hc.unfolded n l v hlk
+    exact ⟨us, d, val, hints, a, hx.lvls hl, hd, hk, hsafe, hlen, ha.mono hx, h1, h2, h3⟩
+  equal idx tbl htbl k u hk := by
+    rw [heq] at htbl
+    obtain ⟨x, y, a, b, h0, ha, hb, h1⟩ := hc.equal idx tbl htbl k u hk
+    exact ⟨x, y, a, b, h0, ha.mono hx, hb.mono hx, h1⟩
+  stringTypes sc e t hlk := by
+    rw [hstr] at hlk
+    obtain ⟨τ, hτ, h1, h2, h3⟩ := hc.stringTypes sc e t hlk
+    exact ⟨τ, hτ.mono hx, h1, h2, h3⟩
+  insts k v hk := by
+    rw [hinsts] at hk
+    obtain ⟨p, a, vp, va, vr, h0, hp, ha, hr, h1, h2, h3⟩ := hc.insts k v hk
+    exact ⟨p, a, vp, va, vr, h0, hp.mono hx, ha.mono hx, hr.mono hx, h1, h2, h3⟩
+  sorts := hc.sorts.mono hx (fun _ _ hk => by rw [hsorts] at hk; exact hk)
+  sortsOrigin k v hk := hc.sortsOrigin k v (by rw [hsorts] at hk; exact hk)
+  vars := hc.vars.mono hx (fun _ _ hk => by rw [hvars] at hk; exact hk)
+  varsOrigin k v hk := hc.varsOrigin k v (by rw [hvars] at hk; exact hk)
+  heads := hc.heads.mono hx rfl (fun _ _ hk => by rw [hheads] at hk; exact hk)
+  headsOrigin k v hk := hc.headsOrigin k v (by rw [hheads] at hk; exact hk)
+  literals := hc.literals.mono hx (fun _ _ hk => by rw [hlits] at hk; exact hk)
+  literalsOrigin e v hk := hc.literalsOrigin e v (by rw [hlits] at hk; exact hk)
+  natIds := hc.natIds.mono hx (fun _ _ hk => by rw [hnats] at hk; exact hk)
+  natIdsOrigin b v hk := hc.natIdsOrigin b v (by rw [hnats] at hk; exact hk)
+  listTables := hc.listTables.mono hx
+    (fun _ _ hk => by rw [hl1] at hk; exact hk)
+    (fun _ _ hk => by rw [hl2] at hk; exact hk)
+    (fun _ _ hk => by rw [hlids] at hk; exact hk)
+  imported := hc.imported.mono hx himp
+  constLists := hc.constLists.mono hx hclists
+  substLevels := hc.substLevels.mono hx hslev
+  substLists := hc.substLists.mono hx hslist
+  extended := hc.extended.mono hx (fun _ hk => by rw [hext] at hk; exact hk)
+  extendedOrigin e hk := by
+    rw [hext] at hk
+    obtain ⟨node, hnd, hu⟩ := hc.extendedOrigin e hk
+    exact ⟨node, hx.envs e node hnd, hu⟩
+  envChain := hc.envChain.mono_same_envs henvs
+  substRoots := by
+    obtain ⟨hroot, hsr⟩ := hc.substRoots
+    exact ⟨by obtain ⟨rn, hrn, h1, h2, h3⟩ := hroot; exact ⟨rn, hx.envs _ _ hrn, h1, h2, h3⟩,
+      fun idx sb hsb => by
+        rw [hsubs] at hsb
+        obtain ⟨rn, hrn, h1, h2, h3⟩ := hsr idx sb hsb
+        exact ⟨rn, hx.envs _ _ hrn, h1, h2, h3⟩⟩
+  substRootsOrigin := ⟨hc.substRootsOrigin.1, fun idx sb hsb => by
+    rw [hsubs] at hsb; exact hc.substRootsOrigin.2 idx sb hsb⟩
+  scopes key sc hlk := by rw [hscopes] at hlk; exact hc.scopes key sc hlk
+  lists0 := hx.lists _ _ hc.lists0
+  spines0 := hx.spines _ _ hc.spines0
+
+/-- Setting `s.prop_val := v` when `v` reads as `Sort 0` with independent origin. -/
+theorem CacheOK.setPropVal {W G} {s : nbe.Store} {env : env.Environment} {v : nbe.V}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hv : ReadsVal ⟨s, env⟩ v (.sort Lvl.zero))
+    (ho : G.handles.val v = .independent) :
+    CacheOK W G ⟨{ s with prop_val := v }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with prop_val := v }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact hc.of_cache_only hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    (fun _ => ⟨hv.mono hx, ho⟩)
+    (fun u b hlk => let ⟨a, ha, hev⟩ := hc.props u b hlk; ⟨a, ha.mono hx, hev⟩)
+    (fun k u hk => let ⟨envId, e, σ, a, h0, henv, ha, h1, h2, h3⟩ := hc.eval k u hk
+      ⟨envId, e, σ, a, h0, henv.mono hx, ha.mono hx, h1, h2, h3⟩)
+    (fun k u hk => let ⟨sub, e, f, a, h0, hsub, ha, h1, h2, h3⟩ := hc.consts k u hk
+      ⟨sub, e, f, a, h0, hx.subst hsub, ha.mono hx, h1, h2, h3⟩)
+
+/-- Inserting a proven evaluation into `s.eval`. -/
+theorem CacheOK.setEval {W G} {s : nbe.Store} {env : env.Environment}
+    {t' : table.Table nbe.V} {k : U64} {envId : nbe.EnvId} {e : U32} {v : nbe.V}
+    {σ : CEnv} {a : CVal}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ k' v', TableHas t' k' v' → (k' = k ∧ v' = v) ∨ TableHas s.eval k' v')
+    (hkVal : k.val = envId.val * 2 ^ 32 + e.val)
+    (henv : EnvRep ⟨s, env⟩ envId σ)
+    (hv : ReadsVal ⟨s, env⟩ v a)
+    (hsc : ScopedBy σ.Below a)
+    (hu : UsableBy (G.handles.env envId) (G.handles.val v))
+    (hev : Evidence W G.locals (G.handles.env envId) (.eval σ e a)) :
+    CacheOK W G ⟨{ s with eval := t' }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with eval := t' }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact hc.of_cache_only hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    (fun hne => let ⟨hr, ho⟩ := hc.propVal hne; ⟨hr.mono hx, ho⟩)
+    (fun u b hlk => let ⟨a0, ha0, hev0⟩ := hc.props u b hlk; ⟨a0, ha0.mono hx, hev0⟩)
+    (fun k' v' hk' => by
+      rcases hins k' v' hk' with ⟨rfl, rfl⟩ | hold
+      · exact ⟨envId, e, σ, a, hkVal, henv.mono hx, hv.mono hx, hsc, hu, hev⟩
+      · obtain ⟨env0, e0, σ0, a0, h0, henv0, ha0, h1, h2, h3⟩ := hc.eval k' v' hold
+        exact ⟨env0, e0, σ0, a0, h0, henv0.mono hx, ha0.mono hx, h1, h2, h3⟩)
+    (fun k' u hk' => let ⟨sub, e0, f, a0, h0, hsub, ha0, h1, h2, h3⟩ := hc.consts k' u hk'
+      ⟨sub, e0, f, a0, h0, hx.subst hsub, ha0.mono hx, h1, h2, h3⟩)
+
+/-- Inserting a proven leaf constant/sort evaluation into `s.consts`. -/
+theorem CacheOK.setConsts {W G} {s : nbe.Store} {env : env.Environment}
+    {t' : table.Table nbe.V} {k : U64} {sub e : U32} {v : nbe.V}
+    {f : Assign → Assign} {a : CVal}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ k' v', TableHas t' k' v' → (k' = k ∧ v' = v) ∨ TableHas s.consts k' v')
+    (hkVal : k.val = sub.val * 2 ^ 32 + e.val)
+    (hsub : (⟨s, env⟩ : Rd).SubstReads sub f)
+    (hv : ReadsVal ⟨s, env⟩ v a)
+    (hcl : Closed a)
+    (ho : G.handles.val v = .independent)
+    (hev : ∀ σ, σ.subst = f → Evidence W G.locals .independent (.eval σ e a)) :
+    CacheOK W G ⟨{ s with consts := t' }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with consts := t' }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact hc.of_cache_only hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    (fun hne => let ⟨hr, ho0⟩ := hc.propVal hne; ⟨hr.mono hx, ho0⟩)
+    (fun u b hlk => let ⟨a0, ha0, hev0⟩ := hc.props u b hlk; ⟨a0, ha0.mono hx, hev0⟩)
+    (fun k' u hk' => let ⟨env0, e0, σ0, a0, h0, henv0, ha0, h1, h2, h3⟩ := hc.eval k' u hk'
+      ⟨env0, e0, σ0, a0, h0, henv0.mono hx, ha0.mono hx, h1, h2, h3⟩)
+    (fun k' v' hk' => by
+      rcases hins k' v' hk' with ⟨rfl, rfl⟩ | hold
+      · exact ⟨sub, e, f, a, hkVal, hx.subst hsub, hv.mono hx, hcl, ho, hev⟩
+      · obtain ⟨sub0, e0, f0, a0, h0, hsub0, ha0, h1, h2, h3⟩ := hc.consts k' v' hold
+        exact ⟨sub0, e0, f0, a0, h0, hx.subst hsub0, ha0.mono hx, h1, h2, h3⟩)
+
+/-- Writing a slot's `whnf_or_domain := w` preserves `StoreExtends`. -/
+theorem StoreExtends.set_whnf {s : nbe.Store} {env : env.Environment}
+    {i : Usize} {slot : nbe.Slot} {w : nbe.V}
+    (hget : s.vals.val[i.val]? = some slot) :
+    StoreExtends ⟨s, env⟩
+      ⟨{ s with vals := s.vals.set i { slot with whnf_or_domain := w } }, env⟩ := by
+  refine ⟨fun _ _ h => h, ?_, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+  intro v x hv
+  simp only [Rd.slotVal, alloc.vec.Vec.set_val_eq] at hv ⊢
+  by_cases heq : v.val = i.val
+  · rw [heq] at hv ⊢
+    have hlt : i.val < s.vals.val.length := (List.getElem?_eq_some_iff.mp hget).1
+    rw [List.getElem?_set_self hlt]
+    rw [hget] at hv
+    exact hv
+  · rw [List.getElem?_set_ne (Ne.symm heq)]; exact hv
+
+/-- Writing a slot's `red := r` preserves `StoreExtends`. -/
+theorem StoreExtends.set_red {s : nbe.Store} {env : env.Environment}
+    {i : Usize} {slot : nbe.Slot} {r : U32}
+    (hget : s.vals.val[i.val]? = some slot) :
+    StoreExtends ⟨s, env⟩
+      ⟨{ s with vals := s.vals.set i { slot with red := r } }, env⟩ := by
+  refine ⟨fun _ _ h => h, ?_, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h,
+    fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h, fun _ _ h => h⟩
+  intro v x hv
+  simp only [Rd.slotVal, alloc.vec.Vec.set_val_eq] at hv ⊢
+  by_cases heq : v.val = i.val
+  · rw [heq] at hv ⊢
+    have hlt : i.val < s.vals.val.length := (List.getElem?_eq_some_iff.mp hget).1
+    rw [List.getElem?_set_self hlt]
+    rw [hget] at hv
+    exact hv
+  · rw [List.getElem?_set_ne (Ne.symm heq)]; exact hv
+
+/-- Stamping `whnf_or_domain := w` on a neutral slot `v` preserves `CacheOK`. -/
+theorem CacheOK.setWhnf {W G} {s : nbe.Store} {env : env.Environment}
+    {v w : nbe.V} {slot : nbe.Slot} {h : nbe.Head} {sp : U32} {a b : CVal}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hget : s.vals.val[v.val]? = some slot)
+    (hneu : slot.val = .Neutral h sp)
+    (ha : ReadsVal ⟨s, env⟩ v a)
+    (hb : ReadsVal ⟨s, env⟩ w b)
+    (hsc : ScopedBy a.Below b)
+    (hu : UsableBy (G.handles.val v) (G.handles.val w))
+    (hev : Evidence W G.locals (G.handles.val v) (.whnf a b)) :
+    let i := UScalar.cast .Usize v
+    CacheOK W G ⟨{ s with vals := s.vals.set i { slot with whnf_or_domain := w } }, env⟩ := by
+  intro i
+  have hiVal : i.val = v.val := cast_u32_usize_val v
+  have hgetI : s.vals.val[i.val]? = some slot := hiVal ▸ hget
+  have hx := StoreExtends.set_whnf (env := env) (w := w) hgetI
+  have hlt : i.val < s.vals.val.length := (List.getElem?_eq_some_iff.mp hgetI).1
+  refine hc.of_growth hx (.refl _ _) rfl rfl ?_ ?_ ?_ rfl
+    (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h) rfl rfl rfl rfl
+    (fun _ _ h => h)
+    ⟨hc.sorts.mono hx (fun _ _ h => h), hc.sortsOrigin⟩
+    ⟨hc.vars.mono hx (fun _ _ h => h), hc.varsOrigin⟩
+    ⟨hc.heads.mono hx rfl (fun _ _ h => h), hc.headsOrigin⟩
+    ⟨hc.literals.mono hx (fun _ _ h => h), hc.literalsOrigin⟩
+    ⟨hc.natIds.mono hx (fun _ _ h => h), hc.natIdsOrigin⟩
+    (hc.listTables.mono hx (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h))
+    (hc.imported.mono hx rfl) (hc.constLists.mono hx rfl)
+    (hc.substLevels.mono hx rfl) (hc.substLists.mono hx rfl)
+    ⟨hc.extended.mono hx (fun _ h => h), hc.extendedOrigin⟩
+    hc.envChain ⟨hc.substRoots, hc.substRootsOrigin⟩ rfl
+  · intro u sl hgetU hne
+    rw [alloc.vec.Vec.set_val_eq] at hgetU
+    by_cases heq : u.val = i.val
+    · have huv : u = v := UScalar.eq_of_val_eq (heq.trans hiVal)
+      subst huv
+      rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
+      have hm : ({ slot with whnf_or_domain := w } : nbe.Slot).whnfMemo = w := by
+        simp [nbe.Slot.whnfMemo, hneu]
+      rw [hm]
+      exact ⟨a, b, ha.mono hx, hb.mono hx, hsc, hu, hev⟩
+    · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
+      obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hc.whnf u sl hgetU hne
+      exact ⟨a0, b0, ha0.mono hx, hb0.mono hx, h1, h2, h3⟩
+  · intro u sl hgetU hne
+    rw [alloc.vec.Vec.set_val_eq] at hgetU
+    by_cases heq : u.val = i.val
+    · rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
+      have hm : ({ slot with whnf_or_domain := w } : nbe.Slot).domainMemo = nbe.NONE := by
+        simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo, hneu]
+      exact absurd hm hne
+    · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
+      obtain ⟨a0, D0, ha0, hD0, h1, h2, h3⟩ := hc.domain u sl hgetU hne
+      exact ⟨a0, D0, ha0.mono hx, hD0.mono hx, h1, h2, h3⟩
+  · intro u sl hgetU hne hst
+    rw [alloc.vec.Vec.set_val_eq] at hgetU
+    by_cases heq : u.val = i.val
+    · rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
+      have hgetV : s.vals.val[u.val]? = some slot := by rw [heq]; exact hgetI
+      obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hc.red u slot hgetV hne hst
+      exact ⟨a0, b0, ha0.mono hx, hb0.mono hx, h1, h2, h3⟩
+    · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
+      obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hc.red u sl hgetU hne hst
+      exact ⟨a0, b0, ha0.mono hx, hb0.mono hx, h1, h2, h3⟩
+
+/-- Stamping `red := r` on slot `v` (either `r = STUCK_VAL` or a proven step `b`) preserves `CacheOK`. -/
+theorem CacheOK.setRed {W G} {s : nbe.Store} {env : env.Environment}
+    {v : nbe.V} {r : U32} {slot : nbe.Slot}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hget : s.vals.val[v.val]? = some slot)
+    (hr : r ≠ nbe.NONE → r ≠ STUCK_VAL →
+      ∃ a b, ReadsVal ⟨s, env⟩ v a ∧ ReadsVal ⟨s, env⟩ r b ∧
+        ScopedBy a.Below b ∧ UsableBy (G.handles.val v) (G.handles.val r) ∧
+        Evidence W G.locals (G.handles.val v) (.step a b)) :
+    let i := UScalar.cast .Usize v
+    CacheOK W G ⟨{ s with vals := s.vals.set i { slot with red := r } }, env⟩ := by
+  intro i
+  have hiVal : i.val = v.val := cast_u32_usize_val v
+  have hgetI : s.vals.val[i.val]? = some slot := hiVal ▸ hget
+  have hx := StoreExtends.set_red (env := env) (r := r) hgetI
+  have hlt : i.val < s.vals.val.length := (List.getElem?_eq_some_iff.mp hgetI).1
+  refine hc.of_growth hx (.refl _ _) rfl rfl ?_ ?_ ?_ rfl
+    (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h) rfl rfl rfl rfl
+    (fun _ _ h => h)
+    ⟨hc.sorts.mono hx (fun _ _ h => h), hc.sortsOrigin⟩
+    ⟨hc.vars.mono hx (fun _ _ h => h), hc.varsOrigin⟩
+    ⟨hc.heads.mono hx rfl (fun _ _ h => h), hc.headsOrigin⟩
+    ⟨hc.literals.mono hx (fun _ _ h => h), hc.literalsOrigin⟩
+    ⟨hc.natIds.mono hx (fun _ _ h => h), hc.natIdsOrigin⟩
+    (hc.listTables.mono hx (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h))
+    (hc.imported.mono hx rfl) (hc.constLists.mono hx rfl)
+    (hc.substLevels.mono hx rfl) (hc.substLists.mono hx rfl)
+    ⟨hc.extended.mono hx (fun _ h => h), hc.extendedOrigin⟩
+    hc.envChain ⟨hc.substRoots, hc.substRootsOrigin⟩ rfl
+  · intro u sl hgetU hne
+    rw [alloc.vec.Vec.set_val_eq] at hgetU
+    by_cases heq : u.val = i.val
+    · rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
+      have hgetV : s.vals.val[u.val]? = some slot := by rw [heq]; exact hgetI
+      obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hc.whnf u slot hgetV hne
+      exact ⟨a0, b0, ha0.mono hx, hb0.mono hx, h1, h2, h3⟩
+    · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
+      obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hc.whnf u sl hgetU hne
+      exact ⟨a0, b0, ha0.mono hx, hb0.mono hx, h1, h2, h3⟩
+  · intro u sl hgetU hne
+    rw [alloc.vec.Vec.set_val_eq] at hgetU
+    by_cases heq : u.val = i.val
+    · rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
+      have hgetV : s.vals.val[u.val]? = some slot := by rw [heq]; exact hgetI
+      obtain ⟨a0, D0, ha0, hD0, h1, h2, h3⟩ := hc.domain u slot hgetV hne
+      exact ⟨a0, D0, ha0.mono hx, hD0.mono hx, h1, h2, h3⟩
+    · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
+      obtain ⟨a0, D0, ha0, hD0, h1, h2, h3⟩ := hc.domain u sl hgetU hne
+      exact ⟨a0, D0, ha0.mono hx, hD0.mono hx, h1, h2, h3⟩
+  · intro u sl hgetU hne hst
+    rw [alloc.vec.Vec.set_val_eq] at hgetU
+    by_cases heq : u.val = i.val
+    · have huv : u = v := UScalar.eq_of_val_eq (heq.trans hiVal)
+      subst huv
+      rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
+      obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hr hne hst
+      exact ⟨a0, b0, ha0.mono hx, hb0.mono hx, h1, h2, h3⟩
+    · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
+      obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hc.red u sl hgetU hne hst
+      exact ⟨a0, b0, ha0.mono hx, hb0.mono hx, h1, h2, h3⟩
+
+/-- Inserting a proven proposition-ness verdict (`b = true` OR `b = false`) into `s.props`
+preserves `CacheOK` cleanly for BOTH polarities. -/
+theorem CacheOK.setProps {W G} {s : nbe.Store} {env : env.Environment}
+    {m' : std.collections.hash.map.HashMap nbe.V Bool rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {v : nbe.V} {b : Bool} {a : CVal}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ v' b', (v', b') ∈ m'.contents.entries →
+      (v' = v ∧ b' = b) ∨ (v', b') ∈ s.props.contents.entries)
+    (ha : ReadsVal ⟨s, env⟩ v a)
+    (hev : Evidence W G.locals (G.handles.val v) (.isProp a b)) :
+    CacheOK W G ⟨{ s with props := m' }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with props := m' }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact hc.of_cache_only hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    (fun hne => let ⟨hr, ho0⟩ := hc.propVal hne; ⟨hr.mono hx, ho0⟩)
+    (fun v' b' hlk => by
+      rcases hins v' b' hlk with ⟨rfl, rfl⟩ | hold
+      · exact ⟨a, ha.mono hx, hev⟩
+      · obtain ⟨a0, ha0, hev0⟩ := hc.props v' b' hold
+        exact ⟨a0, ha0.mono hx, hev0⟩)
+    (fun k' u hk' => let ⟨env0, e0, σ0, a0, h0, henv0, ha0, h1, h2, h3⟩ := hc.eval k' u hk'
+      ⟨env0, e0, σ0, a0, h0, henv0.mono hx, ha0.mono hx, h1, h2, h3⟩)
+    (fun k' u hk' => let ⟨sub0, e0, f0, a0, h0, hsub0, ha0, h1, h2, h3⟩ := hc.consts k' u hk'
+      ⟨sub0, e0, f0, a0, h0, hx.subst hsub0, ha0.mono hx, h1, h2, h3⟩)
+
+/-- Both-polarity `props` cache check: inserting `true` and inserting `false` both
+satisfy `CacheOK.setProps` directly. -/
+theorem CacheOK.setProps_true {W G s env m' v a}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ v' b', (v', b') ∈ m'.contents.entries →
+      (v' = v ∧ b' = true) ∨ (v', b') ∈ s.props.contents.entries)
+    (ha : ReadsVal ⟨s, env⟩ v a)
+    (hev : Evidence W G.locals (G.handles.val v) (.isProp a true)) :
+    CacheOK W G ⟨{ s with props := m' }, env⟩ :=
+  hc.setProps hins ha hev
+
+theorem CacheOK.setProps_false {W G s env m' v a}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ v' b', (v', b') ∈ m'.contents.entries →
+      (v' = v ∧ b' = false) ∨ (v', b') ∈ s.props.contents.entries)
+    (ha : ReadsVal ⟨s, env⟩ v a)
+    (hev : Evidence W G.locals (G.handles.val v) (.isProp a false)) :
+    CacheOK W G ⟨{ s with props := m' }, env⟩ :=
+  hc.setProps hins ha hev
+
+end Layered.Nbe.Physical
