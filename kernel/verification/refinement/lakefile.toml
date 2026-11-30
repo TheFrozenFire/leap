@@ -42,3 +42,7 @@ srcDir = "src"
 [[lean_lib]]
 name = "Probe"
 srcDir = "probe"
+
+[[lean_lib]]
+name = "Layered"
+srcDir = "layered"
