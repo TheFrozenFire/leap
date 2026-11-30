@@ -1,0 +1,51 @@
+#!/bin/sh
+# install.sh [TAG]: install leap, the release TAG (the latest one by default), into $LEAP_HOME (~/.leap):
+#   curl -fsSL https://leap.mitscha-baude.at/install.sh | sh
+#   curl -fsSL https://leap.mitscha-baude.at/install.sh | sh -s -- v0.1.0
+# It downloads the release's tarball, checks it against the release's SHA256SUMS, unpacks it into
+# $LEAP_HOME/releases/TAG, makes it $LEAP_HOME/current, links its toolchain set where leap reads it
+# (~/.cache/leap/toolchains/leanprover--lean4---v4.35.0), puts `leap` in $LEAP_HOME/bin and that directory on PATH in
+# the shell's profile. Then `leap build` in a Lean 4.35 project builds it, as `lake build` does.
+# leap needs Linux on x86_64 with AVX2 (x86-64-v3), git, a C compiler (`cc`, for projects with C code) and `nm`.
+set -eu
+url=https://leap.mitscha-baude.at
+home=${LEAP_HOME:-$HOME/.leap}
+toolchain=leanprover--lean4---v4.35.0
+
+fail() { echo "install.sh: $*" >&2; exit 1; }
+[ "$(uname -s)" = Linux ] && [ "$(uname -m)" = x86_64 ] || fail "leap runs on Linux x86_64 only"
+grep -qw avx2 /proc/cpuinfo || fail "leap needs a CPU with AVX2 (x86-64-v3)"
+for tool in curl tar sha256sum git cc nm; do
+  command -v "$tool" > /dev/null || fail "leap needs $tool; install it first"
+done
+
+tag=${1:-$(curl -fsSL "$url/latest")}
+case $tag in v[0-9]*) ;; *) fail "not a release tag: $tag" ;; esac
+name=leap-$tag-linux-x86_64
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+echo "Downloading leap $tag"
+curl -fSL --progress-bar -o "$tmp/$name.tar.gz" "$url/releases/$tag/$name.tar.gz"
+curl -fsSL -o "$tmp/SHA256SUMS" "$url/releases/$tag/SHA256SUMS"
+(cd "$tmp" && sha256sum -c --quiet SHA256SUMS) || fail "the download does not match the release's SHA256SUMS"
+
+mkdir -p "$home/releases" "$home/bin"
+rm -rf "$home/releases/$tag.tmp"
+mkdir "$home/releases/$tag.tmp"
+tar -C "$home/releases/$tag.tmp" -xzf "$tmp/$name.tar.gz"
+rm -rf "$home/releases/$tag"
+mv "$home/releases/$tag.tmp/$name" "$home/releases/$tag"
+rmdir "$home/releases/$tag.tmp"
+ln -sfn "releases/$tag" "$home/current"
+ln -sfn ../current/bin/leap "$home/bin/leap"
+mkdir -p "$HOME/.cache/leap/toolchains"
+ln -sfn "$home/current/toolchain" "$HOME/.cache/leap/toolchains/$toolchain"
+
+line="export PATH=\"$home/bin:\$PATH\""
+for profile in "$HOME/.profile" "$HOME/.bashrc" "$HOME/.zshrc"; do
+  [ -e "$profile" ] || [ "$profile" = "$HOME/.profile" ] || continue
+  grep -qxF "$line" "$profile" 2> /dev/null || printf '\n# leap\n%s\n' "$line" >> "$profile"
+done
+echo "Installed leap $tag in $home/releases/$tag."
+echo "Open a new shell, or run: $line"
+echo "Then build a Lean 4.35 project with: leap build"
