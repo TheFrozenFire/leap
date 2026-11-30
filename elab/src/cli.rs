@@ -641,7 +641,7 @@ fn is_valid_simple_ident(s: &str) -> bool {
         && chars.all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '\'')
 }
 
-fn standalone_module_name(file: &Path, existing: &[crate::build::plan::Module]) -> String {
+fn cli_standalone_module_name(file: &Path, existing: &[crate::build::plan::Module]) -> String {
     let taken = |name: &str| existing.iter().any(|m| m.name == name);
     if let Some(stem) = file.file_stem().and_then(|s| s.to_str())
         && is_valid_simple_ident(stem)
@@ -673,7 +673,7 @@ fn build_standalone_file(
     imports: &[crate::build::plan::Import],
 ) -> i32 {
     let temp = TempDir::new("leap-lean");
-    let module_name = standalone_module_name(file_abs, &[]);
+    let module_name = cli_standalone_module_name(file_abs, &[]);
     let plan = Plan {
         root: None,
         targets: Vec::new(),
@@ -766,7 +766,7 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str) -> i32 
             return build_standalone_file(&ws.base, &file_abs, &ws.dir, is_module, &imports);
         }
         let mut plan = ws.plan(&ws_imports, Log::Other);
-        let synth_name = standalone_module_name(&file_abs, &plan.modules);
+        let synth_name = cli_standalone_module_name(&file_abs, &plan.modules);
         plan.modules.push(crate::build::plan::Module {
             name: synth_name.clone(),
             file: file_abs,
