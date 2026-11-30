@@ -89,6 +89,8 @@ verified_impl! {
         pub fn insert(&mut self,key:K,value:V) -> (_done:())
         [ensures final(self).is_private()==old(self).is_private(),final(self).lease_count()==old(self).lease_count(),]
         {
+            #[cfg(feature = "diagnostic")]
+            if !self.private && self.tail.is_empty() && self.leases>0 {crate::diagnostic::leased_insert(Arc::strong_count(&self.base)>1);}
             if self.private || !self.tail.is_empty() || self.leases>0 {self.tail.insert(key,value);}
             else {arc_exclusive_mut(&mut self.base).insert(key,value);}
         }
@@ -149,6 +151,8 @@ verified_impl! {
         {
             if self.tail.is_empty() {return true;}
             if self.private || self.leases>0 {return false;}
+            #[cfg(feature = "diagnostic")]
+            crate::diagnostic::merged(self.tail.len());
             {
                 let base=arc_exclusive_mut(&mut self.base);
                 let mut remaining=self.tail.len();

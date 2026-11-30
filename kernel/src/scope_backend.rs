@@ -591,6 +591,25 @@ mod tests {
         assert!(hints.heads.get(&42).is_none());
     }
 
+    /// The routing a lease changes: an owner whose fork has already gone, but whose lease is not yet retired, sends an
+    /// eligible insert to the tail, where an unleased owner writes its base; the lookup is the same, and after the
+    /// retirement and a freeze the base is written again.
+    #[test]
+    fn a_gone_but_unretired_fork_routes_inserts_to_the_tail() {
+        let mut hints = TermHints::default();
+        hints.insert(1, 10);
+        let (fork, lease) = hints.fork_leased();
+        drop(fork);
+        hints.insert(2, 20);
+        assert_eq!(hints.heads.get_local(&2), Some(&20));
+        assert_eq!(hints.heads.get(&2), Some(&20));
+        hints.retire(lease);
+        assert!(hints.heads.freeze() && hints.previous.freeze());
+        hints.insert(3, 30);
+        assert_eq!(hints.heads.get_local(&3), None);
+        assert_eq!(hints.heads.get(&3), Some(&30));
+    }
+
     #[test]
     fn compact_metadata_preserves_large_bounds_and_conservative_masks() {
         assert_eq!(std::mem::size_of::<Meta>(), 16);

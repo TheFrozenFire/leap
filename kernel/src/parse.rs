@@ -3404,6 +3404,44 @@ mod tests {
         assert!(!settled.take_large_checking_release());
     }
 
+    /// The incremental path with real overlap, for measurement: the export at `LEAP_BENCH_EXPORT` read record by record
+    /// through the same per-line functions as `read`, without deferring submission, so a batch is dispatched at every
+    /// `BATCH` declarations while the parser goes on interning; `KERNEL_THREADS` workers. With the `diagnostic` feature
+    /// it reports the eligible interner inserts routed to the tail while a worker still held the base and after it had
+    /// let go, and the entries the freezes merged.
+    #[test]
+    #[ignore]
+    fn bench_incremental_overlap() {
+        let path = std::env::var("LEAP_BENCH_EXPORT").expect("LEAP_BENCH_EXPORT names an export");
+        let threads = std::env::var("KERNEL_THREADS").ok().and_then(|t| t.parse().ok()).unwrap_or(4);
+        let mut input = input_with(threads);
+        let file = std::fs::File::open(path).unwrap();
+        let mut doc = crate::json::Document::default();
+        input.recording_deps = true;
+        crate::ingest::lines(std::io::BufReader::with_capacity(1 << 22, file), |line_no, rest| {
+            if line_no > 1 {
+                if let Some(len) = input.fast_line(rest) {
+                    return Ok(len);
+                }
+                if input.clique.is_none() {
+                    if let Some((d, value, theorem, len)) = input.fast_declaration(rest) {
+                        return input.declaration(d, Some(value), theorem).map(|()| len);
+                    }
+                }
+            }
+            let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
+            input.general_line(&mut doc, line_no == 1, &rest[..len]).map(|()| len)
+        })
+        .unwrap();
+        input.flush().unwrap();
+        eprintln!("checked {} declarations", input.count);
+        #[cfg(feature = "diagnostic")]
+        {
+            let (held, released, merged) = crate::diagnostic::lease_counts();
+            eprintln!("leased inserts to the tail: {held} while held, {released} after release; merged entries {merged}");
+        }
+    }
+
     /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
     /// its text.
     #[test]
