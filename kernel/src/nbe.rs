@@ -775,9 +775,14 @@ pub(crate) struct Known {
 }
 
 impl Known {
-    /// The builtins as the running check resolves them (`synthetic::known`).
-    pub(crate) fn new(env: &Environment) -> Self {
-        crate::synthetic::known(env)
+    /// No builtin resolved.
+    pub(crate) const NONE: Known = Known {
+        nat: None, nat_zero: None, nat_succ: None, string: None, string_of_list: None, char_: None, char_of_nat: None,
+        list: None, list_nil: None, list_cons: None, bool_true: None, bool_false: None, eager_reduce: None, and: None,
+    };
+    /// The builtins as a check in `context` resolves them (`synthetic::known`).
+    pub(crate) fn new(env: &Environment, context: &crate::synthetic::Context) -> Self {
+        crate::synthetic::known(env, context)
     }
     /// The builtins as `name` resolves their spellings.
     pub(crate) fn resolved(name: impl Fn(&str) -> Option<Name>) -> Self {
@@ -805,7 +810,7 @@ impl Known {
 pub(crate) fn recursor_dependency_names(env: &Environment) -> (
     [Option<Name>; 5], [Option<Name>; 3], [Option<Name>; 2],
 ) {
-    let known = Known::new(env);
+    let known = Known::new(env, &crate::synthetic::Context::LIVE);
     (
         [known.nat, known.nat_zero, known.nat_succ, known.bool_true, known.bool_false],
         [known.string_of_list, known.list_nil, known.char_],
@@ -815,7 +820,7 @@ pub(crate) fn recursor_dependency_names(env: &Environment) -> (
 
 /// Resolve the dependency slots for natural and string literals.
 pub(crate) fn literal_dependency_names(env: &Environment) -> ([Option<Name>; 3], [Option<Name>; 10]) {
-    let known = Known::new(env);
+    let known = Known::new(env, &crate::synthetic::Context::LIVE);
     (
         [known.nat, known.nat_zero, known.nat_succ],
         [known.string, known.string_of_list, known.char_, known.char_of_nat,
@@ -898,6 +903,9 @@ pub struct Engine<'a> {
     #[cfg(debug_assertions)]
     frozen_len: usize,
     pub env: &'a Environment,
+    /// How spellings resolve for this check: its job's context, or [`crate::synthetic::Context::LIVE`] for a check on
+    /// the parser, which resolves them in `env`.
+    pub(crate) context: &'a crate::synthetic::Context,
     s: Store,
     params: Vec<Name>,
     /// The locals of the term-level interface, which `Node::Free` refers to.
@@ -946,6 +954,7 @@ struct View<'v, 'a: 'v> {
     nodes: &'a [Node],
     meta: &'a [Meta],
     env: &'a Environment,
+    context: &'a crate::synthetic::Context,
     locals: &'v [(Expr, Option<Expr>)],
     known: &'v Known,
 }
@@ -971,7 +980,7 @@ impl<'v, 'a> View<'v, 'a> {
     fn known(self, n: Option<Name>, what: &str) -> Result<Name> {
         let n = match n {
             Some(n) => n,
-            None => crate::synthetic::require(self.env, what)?,
+            None => crate::synthetic::require(self.env, self.context, what)?,
         };
         self.decl(n)?;
         Ok(n)
@@ -1391,13 +1400,15 @@ impl<'v, 'a> View<'v, 'a> {
 
 impl<'a> Engine<'a> {
     /// An engine owning the term storage `t` and the store `s`, checking
-    /// under universe parameters `params`, with no locals. `nodes` and `meta`
-    /// are the frozen prefix of `t`, read directly.
+    /// under universe parameters `params`, with no locals, resolving spellings
+    /// in `context` (in `env` without one). `nodes` and `meta` are the frozen
+    /// prefix of `t`, read directly.
     pub fn new(
         t: Terms,
         nodes: Option<&'a crate::storage::Base<Node>>,
         meta: Option<&'a crate::storage::Base<Meta>>,
         env: &'a Environment,
+        context: &'a crate::synthetic::Context,
         mut s: Store,
         params: Vec<Name>,
         unsafe_: bool,
@@ -1422,7 +1433,7 @@ impl<'a> Engine<'a> {
             s.last_scope.3 = scope;
             scope
         };
-        let known = Known::new(env);
+        let known = Known::new(env, context);
         Self {
             #[cfg(debug_assertions)]
             frozen_len: nodes.map_or(usize::MAX, |b| b.len()),
@@ -1430,6 +1441,7 @@ impl<'a> Engine<'a> {
             meta: meta.map_or(&[], |b| b.contiguous()),
             t,
             env,
+            context,
             admission: reduction::Admission::new(s.vals.len()),
             s,
             params,
@@ -1490,6 +1502,7 @@ impl<'a> Engine<'a> {
             nodes: self.nodes,
             meta: self.meta,
             env: self.env,
+            context: self.context,
             locals: &self.locals,
             known: &self.known,
         }
@@ -3283,7 +3296,7 @@ impl<'a> Engine<'a> {
         let authorized = match self.s.native.get(&n) {
             Some(&yes) => yes,
             None => {
-                let yes = crate::native::authorized(&self.t, self.env, n);
+                let yes = crate::native::authorized(&self.t, self.env, self.context, n);
                 self.s.native.insert(n, yes);
                 yes
             }
@@ -5721,7 +5734,7 @@ mod tests {
         let literal = input.t.app(s, literal);
         input.declare(Declaration::Definition { signature: signature(two, nt), value: literal, hints: crate::env::Hints::Regular(1), safety: Safety::Safe }).unwrap();
         input.flush().unwrap();
-        let mut en = Engine::new(std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false);
+        let mut en = Engine::new(std::mem::take(&mut input.t), None, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let unfolded = en.named(two, &[]);
         let value = en.eval(ROOT, literal).ok().unwrap();
         en.budget = crate::limits::Budget::from(crate::limits::Limits::spent());
@@ -5737,7 +5750,7 @@ mod tests {
         let mut input = crate::parse::Input::new(std::num::NonZeroUsize::MIN);
         input.read(include_bytes!("nat_reference/v4.35.0.ndjson").as_slice(), None).unwrap();
         let mut engine = Engine::new(
-            std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false,
+            std::mem::take(&mut input.t), None, None, &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false,
         );
         let zero = engine.nat(BigUint::zero());
         for (name, expected) in [("Nat.gcd", 0u32), ("Nat.pow", 1u32)] {
@@ -5813,7 +5826,7 @@ mod tests {
         let literal = t.node(Node::Str(Arc::new(String::new())));
         let rec_expr = t.constant(rec, &[]);
         let call = t.app(rec_expr, literal);
-        let mut en = Engine::new(t, None, None, env, Store::default(), vec![], false, false);
+        let mut en = Engine::new(t, None, None, env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let call = en.eval_term(call).unwrap();
         let Val::Neutral(Head::Const(_, ls, _), sp) = en.view().val(call) else { unreachable!() };
         en.iota(rec, ls, sp).ok().expect("iota verdict").is_none()
@@ -5854,7 +5867,7 @@ mod tests {
         let seven = terms.node(Node::Nat(BigUint::from(7u32).into()));
         let body = terms.node(Node::Lam(ty, seven));
         let function = terms.node(Node::Lam(ty, body));
-        let mut en = Engine::new(terms, None, None, &environment, Store::default(), vec![], false, false);
+        let mut en = Engine::new(terms, None, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let fallback = en.eval(ROOT, function).ok().unwrap();
         en.s.unfolded.insert((add, List(0)), fallback);
         let plus = en.push(Val::Neutral(Head::Const(add, List(0), Class::Definition), 0));
@@ -5891,7 +5904,7 @@ mod tests {
     #[test]
     fn nested_type_comparison_aborts_an_exhausted_argument_probe() {
         let env = Environment::new();
-        let mut en = Engine::new(Terms::new(), None, None, &env, Store::default(), vec![], false, false);
+        let mut en = Engine::new(Terms::new(), None, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let prop = en.sort(0);
         let one = en.s.u.succ(0);
         let type_ = en.sort(one);
@@ -5917,6 +5930,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -5960,6 +5974,7 @@ mod tests {
             Some(frozen.nodes()),
             Some(frozen.meta()),
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6008,6 +6023,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6051,6 +6067,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6089,6 +6106,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6132,7 +6150,7 @@ mod tests {
     #[test]
     fn diagnostics_read_only_mentioned_environment_cells() {
         let environment = Environment::new();
-        let mut engine = Engine::new(Terms::new(), None, None, &environment, Store::default(), Vec::new(), false, false);
+        let mut engine = Engine::new(Terms::new(), None, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false);
         let prop = engine.t.node(Node::Sort(0));
         let value = engine.sort(0);
         let env = engine.extend(ROOT, value);
@@ -6166,6 +6184,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6210,6 +6229,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6246,6 +6266,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6322,6 +6343,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6392,6 +6414,7 @@ mod tests {
             None,
             None,
             &environment,
+            &crate::synthetic::Context::LIVE,
             Store::default(),
             Vec::new(),
             false,
@@ -6432,7 +6455,7 @@ mod tests {
     fn pruned_environment_cache_preserves_support_and_closedness_when_masks_change() {
         let environment = Environment::new();
         let mut engine = Engine::new(
-            Terms::new(), None, None, &environment, Store::default(), Vec::new(), false, false,
+            Terms::new(), None, None, &environment, &crate::synthetic::Context::LIVE, Store::default(), Vec::new(), false, false,
         );
         let one = engine.nat(BigUint::one());
         let two = engine.nat(BigUint::from(2u32));
@@ -6466,7 +6489,7 @@ mod tests {
     fn structure_eta_at_a_local(input: &mut crate::parse::Input, n: Name) -> (bool, bool) {
         let ty = input.t.constant(n, &[]);
         let mut ck =
-            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let a = ck.local(ty, None, None);
         let b = ck.local(ty, None, None);
         let convertible = ck.defeq(a, b).unwrap();
@@ -6585,7 +6608,7 @@ mod tests {
         // Ex.mk.{0} P p projects a proof.
         let mk_zero = input.t.constant(mk, &[0]);
         let proved = input.t.apps(mk_zero, &[truth, proof]);
-        let mut ck = crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+        let mut ck = crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let forged = ck.en.eval_term(forged).unwrap();
         assert!(ck.en.project(forged, ex, 0).is_err());
         let proved = ck.en.eval_term(proved).unwrap();
@@ -6618,7 +6641,7 @@ mod tests {
             levels.sort_unstable();
             levels.dedup();
         }
-        let mut ck = crate::check::Checker::new(t, &env, Store::default(), vec![]);
+        let mut ck = crate::check::Checker::new(t, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let store = &mut ck.en.s.u;
         let zero = store.level(Univ::Zero);
         let one = store.level(Univ::Succ(zero));
@@ -6658,7 +6681,7 @@ mod tests {
     fn checked_field_projection(input: &mut crate::parse::Input, n: Name) -> bool {
         let ty = input.t.constant(n, &[]);
         let mut ck =
-            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, Store::default(), vec![]);
+            crate::check::Checker::new(std::mem::take(&mut input.t), &input.env, &crate::synthetic::Context::LIVE, Store::default(), vec![]);
         let x = ck.local(ty, None, None);
         let xv = ck.en.eval_term(x).unwrap();
         let tv = ck.en.eval_term(ty).unwrap();
@@ -6738,8 +6761,9 @@ mod tests {
         };
         t.freeze();
         let (fork, lease) = t.fork_leased();
+        let context = crate::synthetic::Context::new(0, [None; crate::synthetic::SPELLINGS.len()]);
         let (_, _, result) =
-            crate::check::check_declaration(fork, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::none());
+            crate::check::check_declaration(fork, &env, &context, Store::default(), &decl, Some(val), false, crate::limits::Limits::none());
         t.retire(lease);
         let err = result.unwrap_err();
         assert!(
@@ -6763,7 +6787,7 @@ mod tests {
         let app_130 = t.node(Node::App(b0, b130));
         let app_150 = t.node(Node::App(b0, b150));
         t.freeze();
-        let mut en = Engine::new(t, None, None, &env_map, Store::default(), vec![], false, false);
+        let mut en = Engine::new(t, None, None, &env_map, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let mut e = ROOT;
         let mut vals = Vec::new();
         let mut lv = 0;
@@ -6896,7 +6920,7 @@ mod tests {
         let dep_redex = t.node(Node::App(dep_lam, a_const));
         let expected_dep_ty = t.node(Node::App(p_const, a_const));
         t.freeze();
-        let mut en = Engine::new(t, None, None, &env, Store::default(), vec![], false, false);
+        let mut en = Engine::new(t, None, None, &env, &crate::synthetic::Context::LIVE, Store::default(), vec![], false, false);
         let t_closed = en.infer(true, ROOT, closed_redex).ok().unwrap();
         let pv = en.eval(ROOT, prop).ok().unwrap();
         assert_eq!(en.conv_types(t_closed, pv).ok(), Some(true));
