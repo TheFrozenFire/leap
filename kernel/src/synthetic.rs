@@ -40,7 +40,7 @@ pub(crate) fn spellings() -> &'static FxHashSet<Arc<str>> {
 /// only to the declaration spelled exactly so, never to a copy, and the routes of the module views have their own
 /// generation (`Input::context`).
 pub(crate) fn is_spelling(env: &Environment, n: Name) -> bool {
-    env.names.try_get(n as usize).is_some_and(|text| spellings().contains(text.as_ref()))
+    env.names().try_get(n as usize).is_some_and(|text| spellings().contains(text.as_ref()))
 }
 
 /// How every spelling resolves in one context, and the context's generation, which a later context shares exactly
@@ -88,7 +88,7 @@ pub(crate) fn resolve(env: &Environment, text: &str) -> Option<Name> {
     debug_assert!(spellings().contains(text), "unregistered spelling {text}");
     CURRENT.with_borrow(|context| match context {
         Some(context) => context.names.get(text).copied(),
-        None => env.name_map.get(text).copied(),
+        None => env.name_map().get(text).copied(),
     })
 }
 
@@ -96,14 +96,14 @@ pub(crate) fn resolve(env: &Environment, text: &str) -> Option<Name> {
 pub(crate) fn known(env: &Environment) -> crate::nbe::Known {
     CURRENT.with_borrow(|context| match context {
         Some(context) => context.known,
-        None => crate::nbe::Known::resolved(|text| env.name_map.get(text).copied()),
+        None => crate::nbe::Known::resolved(|text| env.name_map().get(text).copied()),
     })
 }
 
 /// The declaration spelling `text` names for the running check, for a term the check constructs: an unknown
 /// constant when a name `text` spells exists but the check's context does not resolve it.
 pub(crate) fn require(env: &Environment, text: &str) -> Result<Name> {
-    resolve(env, text).ok_or_else(|| match env.name_map.get(text) {
+    resolve(env, text).ok_or_else(|| match env.name_map().get(text) {
         Some(&n) => env.unknown_constant(n),
         None => format!("missing literal support: {text}").into(),
     })

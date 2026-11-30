@@ -1533,7 +1533,8 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     // A module Lake precompiles runs from its native code in its importers.
     if let (Some(decls), Some(&content)) = (module_ir_entries(rt, &text, "Lean.IR.declMapExt"), rt.host.exts.module_entries_content.get(&text)) {
         let n = super::syntax::lean_name_owned(&mut rt.host, m);
-        super::precompiled::load(rt, &text, n.borrow(), unsafe { Ref::from_raw(decls).cast() }, content);
+        let exports = super::precompiled::exports(module_ir_entries(rt, &text, "Lean.exportAttr"));
+        super::precompiled::load(rt, &text, n.borrow(), unsafe { Ref::from_raw(decls).cast() }, &exports, content);
     }
     Ok(d)
 }

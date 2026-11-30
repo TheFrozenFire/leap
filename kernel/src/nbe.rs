@@ -965,7 +965,7 @@ impl<'v, 'a> View<'v, 'a> {
     }
 
     fn name(self, n: Name) -> &'a str {
-        &self.env.names[n as usize]
+        &self.env.names()[n as usize]
     }
 
     fn known(self, n: Option<Name>, what: &str) -> Result<Name> {
@@ -998,7 +998,7 @@ impl<'v, 'a> View<'v, 'a> {
                 _ => Class::Opaque,
             };
         }
-        match self.env.decls.get(&n).map(|d| &d.kind) {
+        match self.env.decls().get(&n).map(|d| &d.kind) {
             Some(Kind::Definition { .. }) => Class::Definition,
             Some(Kind::Recursor { .. }) => Class::Recursor,
             Some(Kind::Constructor { .. }) => Class::Constructor,
@@ -1333,7 +1333,7 @@ impl<'v, 'a> View<'v, 'a> {
         if let Some(meta) = self.env.checking_cache().and_then(|c| c.decl_meta.as_deref()) {
             return meta.get(n as usize).is_some_and(|m| m.flags & 2 != 0);
         }
-        matches!(&self.env.decls.get(&n).map(|d| &d.kind),
+        matches!(&self.env.decls().get(&n).map(|d| &d.kind),
             Some(Kind::Inductive { indices: 0, ctors, recursive: false, .. }) if ctors.len() == 1)
     }
 
@@ -1346,7 +1346,7 @@ impl<'v, 'a> View<'v, 'a> {
             let m = meta[n as usize];
             return ((m.flags >> 2) & 3, m.height);
         }
-        match self.env.decls.get(&n).map(|d| &d.kind) {
+        match self.env.decls().get(&n).map(|d| &d.kind) {
             Some(Kind::Definition { hints, .. }) => match hints {
                 Hints::Abbrev => (2, 0),
                 Hints::Opaque => (0, 0),
@@ -5741,7 +5741,7 @@ mod tests {
         );
         let zero = engine.nat(BigUint::zero());
         for (name, expected) in [("Nat.gcd", 0u32), ("Nat.pow", 1u32)] {
-            let name = input.env.name_map[name];
+            let name = input.env.name_map()[name];
             let function = engine.named(name, &[]);
             let left = engine.neutral_apply(function, zero);
             let application = engine.neutral_apply(left, zero);
@@ -5795,7 +5795,7 @@ mod tests {
         let string = env.name("String");
         let mut d = env.get(string).unwrap().clone();
         d.kind = Kind::Definition { value: family, hints: Hints::Abbrev };
-        copy_on_write(&mut env.decls).insert(string, Arc::new(d));
+        env.decls_mut().insert(string, Arc::new(d));
         let of_list = env.name("String.ofList");
         let mut d = env.get(of_list).unwrap().clone();
         let Node::Pi(list, _) = t.nodes[d.ty as usize] else { unreachable!() };
@@ -5803,12 +5803,12 @@ mod tests {
         if ctor_params != 0 { body = t.app(body, char_); }
         let value = t.node(Node::Lam(list, body));
         d.kind = Kind::Definition { value, hints: Hints::Abbrev };
-        copy_on_write(&mut env.decls).insert(of_list, Arc::new(d));
+        env.decls_mut().insert(of_list, Arc::new(d));
         if !supported {
             let of_nat = env.name("Char.ofNat");
             let mut d = env.get(of_nat).unwrap().clone();
             d.params.push(env.name("extra"));
-            copy_on_write(&mut env.decls).insert(of_nat, Arc::new(d));
+            env.decls_mut().insert(of_nat, Arc::new(d));
         }
         let literal = t.node(Node::Str(Arc::new(String::new())));
         let rec_expr = t.constant(rec, &[]);
@@ -5953,11 +5953,12 @@ mod tests {
         let body = terms.node(Node::Lam(bound, app));
         let source = terms.node(Node::Lam(ty, body));
         terms.freeze();
-        let frozen = terms.frozen();
+        let (fork, lease) = terms.fork_leased();
+        let frozen = fork.frozen();
         let mut engine = Engine::new(
-            terms,
-            Some(&frozen.nodes),
-            Some(&frozen.meta),
+            fork,
+            Some(frozen.nodes()),
+            Some(frozen.meta()),
             &environment,
             Store::default(),
             Vec::new(),
@@ -5994,6 +5995,9 @@ mod tests {
         assert_eq!(lctx.bound[1].index, 1);
         assert_eq!(lctx.bound[1].ty, bound);
         assert_eq!(engine.d, 0, "boundary readback restores its control state");
+        drop(engine);
+        drop(frozen);
+        terms.retire(lease);
     }
 
     #[test]
@@ -6519,7 +6523,7 @@ mod tests {
         let mut d = input.env.get(boxed).unwrap().clone();
         let Kind::Inductive { result, .. } = &mut d.kind else { unreachable!() };
         *result = 0;
-        copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
+        input.env.decls_mut().insert(boxed, Arc::new(d));
         assert_eq!(structure_eta_at_a_local(&mut input, boxed), (false, false));
     }
 
@@ -6702,7 +6706,7 @@ mod tests {
         let mut d = input.env.get(boxed).unwrap().clone();
         let Kind::Inductive { result, .. } = &mut d.kind else { unreachable!() };
         *result = 0;
-        copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
+        input.env.decls_mut().insert(boxed, Arc::new(d));
         assert!(!checked_field_projection(&mut input, boxed));
     }
 
@@ -6732,8 +6736,11 @@ mod tests {
             partial: false,
             identity: None,
         };
+        t.freeze();
+        let (fork, lease) = t.fork_leased();
         let (_, _, result) =
-            crate::check::check_declaration(t, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::none());
+            crate::check::check_declaration(fork, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::none());
+        t.retire(lease);
         let err = result.unwrap_err();
         assert!(
             !matches!(err, Error::Unsupported(_)),

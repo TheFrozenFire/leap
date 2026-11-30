@@ -1324,8 +1324,8 @@ impl<H: Host> Rt<H> {
 
     /// Call the C function at `p` that `extern` declaration `f` names, as stock's `emitSimpleExternalCall` does: with
     /// the arguments of its relevant parameters (erased ones are dropped), scalars unboxed and objects owned or borrowed
-    /// as the declaration has them, through Lean's C ABI. Lean code the C function applies (`lean_apply_n`) runs on this
-    /// runtime ([`crate::capi::Current`]); a trap there is the call's.
+    /// as the declaration has them, through Lean's C ABI. Lean code the C function applies (`lean_apply_n`) or calls
+    /// (`@[export]` declarations) runs on this runtime ([`crate::capi::Current`]); a trap there is the call's.
     fn call_foreign(&mut self, f: u32, p: usize, args: &[u64]) -> R<u64> {
         let (passed, ret) = {
             let head = self.fns[f as usize].head.as_ref().expect("a foreign extern's signature");
@@ -1336,7 +1336,7 @@ impl<H: Host> Rt<H> {
             let passed: Vec<u64> = head.params.iter().zip(args).filter(|(p, _)| !matches!(p.ty, Ty::Erased)).map(|(_, &a)| a).collect();
             (passed, head.ret)
         };
-        let current = crate::capi::Current::enter(self as *mut Self as *mut (), apply_from_c::<H>);
+        let current = crate::capi::Current::enter(self as *mut Self as *mut (), apply_from_c::<H>, call_export_from_c::<H>);
         let r = unsafe { crate::capi::call_c(p, &passed) };
         current.leave()?;
         let r = r.ok_or_else(|| Trap(format!("C extern {} with {} arguments", name_string(self.fns[f as usize].name), passed.len())))?;
@@ -4896,4 +4896,18 @@ mod tests {
 /// `lean_apply_n` from C code that this runtime called ([`Rt::call_foreign`]): `c` and `args` owned.
 unsafe fn apply_from_c<H: Host>(rt: *mut (), c: O, args: &[O]) -> R<O> {
     unsafe { (*(rt as *mut Rt<H>)).apply(c, args) }
+}
+
+/// Call, for C code, the declaration named by `name` (`native::encode_name`'s bytes): an `@[export]` one, whose C
+/// definition passes the C caller's arguments as the declaration's parameters take them.
+unsafe fn call_export_from_c<H: Host>(rt: *mut (), name: *const u8, args: &[u64]) -> R<u64> {
+    let rt = unsafe { &mut *(rt as *mut Rt<H>) };
+    let n = unsafe { crate::native::decode_name_temp(name) };
+    let Some(f) = rt.find(n) else {
+        let what = name_string(n);
+        dec(n);
+        return trap(format!("C code called {what}, an `@[export]` declaration of no module this process imported"));
+    };
+    dec(n);
+    rt.call(f, args)
 }

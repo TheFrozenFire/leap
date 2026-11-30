@@ -1524,7 +1524,8 @@ impl<C: Core> Meta<C> {
                 if !precompiled::stock_precompiled(&m.path, &module) { continue; }
                 if let (Some(decls), Some(im)) = (lean_rt::images::Images::entries(m.ir.root, "Lean.IR.declMapExt"), images.get(&NameKey(m.name))) {
                     let content = im.hash;
-                    precompiled::install(&mut rt, &module, unsafe { Ref::from_raw(m.name).cast() }, unsafe { Ref::from_raw(decls).cast() }, content);
+                    let exports = precompiled::exports(lean_rt::images::Images::entries(m.ir.root, "Lean.exportAttr"));
+                    precompiled::install(&mut rt, &module, unsafe { Ref::from_raw(m.name).cast() }, unsafe { Ref::from_raw(decls).cast() }, &exports, content);
                 }
             }
         }
