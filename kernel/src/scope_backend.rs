@@ -190,16 +190,23 @@ impl TermHints {
         }
     }
 
-    fn fork_leased(&mut self) -> (Self, [crate::verified_interner::InternerLease; 2]) {
+    fn fork_leased(&mut self) -> (Self, HintsLease) {
         let (heads, heads_lease) = self.heads.fork_leased();
         let (previous, previous_lease) = self.previous.fork_leased();
-        (Self { packed: self.packed.clone(), heads, previous }, [heads_lease, previous_lease])
+        (Self { packed: self.packed.clone(), heads, previous }, HintsLease { heads: heads_lease, previous: previous_lease })
     }
 
-    fn retire(&mut self, [heads, previous]: [crate::verified_interner::InternerLease; 2]) {
-        self.heads.retire(heads);
-        self.previous.retire(previous);
+    fn retire(&mut self, lease: HintsLease) {
+        self.heads.retire(lease.heads);
+        self.previous.retire(lease.previous);
     }
+}
+
+/// The leases of a fork of the two hint interners.
+#[must_use]
+struct HintsLease {
+    heads: crate::verified_interner::InternerLease,
+    previous: crate::verified_interner::InternerLease,
 }
 
 /// The leases of a fork of a storage's four bases, which the storage counts until they are retired.
@@ -207,7 +214,7 @@ impl TermHints {
 pub(crate) struct StorageLease {
     nodes: crate::verified_arena::ArenaLease,
     meta: crate::verified_arena::ArenaLease,
-    hints: [crate::verified_interner::InternerLease; 2],
+    hints: HintsLease,
 }
 
 impl StoreView for Storage {}
