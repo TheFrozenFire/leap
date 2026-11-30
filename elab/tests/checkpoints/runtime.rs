@@ -1,0 +1,179 @@
+#[test]
+fn wide_naturals_do_not_alias_expression_indices_or_parameter_counts() {
+    check_project(&[("CompPoly", include_str!("../fixtures/wide_meta_nat.lean"))]);
+}
+
+#[test]
+fn native_simp_preserves_callback_import_dependencies() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_callback_import_dependencies.lean"))]);
+}
+
+#[test]
+fn runtime_pointer_sharing_references_floats_and_eval_errors() {
+    for (module, source) in [
+        ("CompPoly", include_str!("../fixtures/runtime_sharecommon_state.lean")),
+        ("Aeneas", include_str!("../fixtures/runtime_sharecommon_mpz.lean")),
+        ("CompPoly", include_str!("../fixtures/runtime_st_ref_identity.lean")),
+        ("CompPoly", include_str!("../fixtures/runtime_float_nan_bits.lean")),
+        ("Aeneas", include_str!("../fixtures/runtime_eval_const_sorry.lean")),
+    ] {
+        check_project(&[(module, source)]);
+    }
+}
+
+/// `#eval` of a command action elaborating the commands it generates runs them in the environment it restored, and
+/// the next `#eval` adds its own `_eval`.
+#[test]
+fn evaluated_command_actions_elaborate_in_the_restored_environment() {
+    check_project(&[("CompPoly", include_str!("../fixtures/eval_generated_commands.lean"))]);
+}
+
+/// A forwarded declaration gives the module an epoch of its own before `include_str` evaluates a path in a
+/// temporary environment.
+#[test]
+fn evaluated_file_paths_discard_their_records() {
+    let modules = extra_mod_use_modules(include_str!("../fixtures/extra_mod_uses_include_str.lean"));
+    assert!(!modules.iter().any(|module| module == "Init.System.FilePath"), "{modules:?}");
+}
+
+/// Proofs and definitions that run within about 15% of the heartbeats stock spends on them, the first of the module
+/// to read the simp, grind and instance extensions among them.
+#[test]
+fn heartbeats_stay_within_stock_limits() {
+    check_project(&[("CompPoly", include_str!("../fixtures/near_heartbeat_limit.lean"))]);
+}
+
+/// Attribute expansion and generated equations accept Lean's unbounded recursion-depth option.
+#[test]
+fn unbounded_recursion_depth_in_attributes() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unbounded_rec_depth_attributes.lean"))]);
+}
+
+/// Lean code that adds an extension entry and then runs native work adding another to the same extension, in one
+/// frame, leaves both in the module, each once: an instance, a class and a matcher.
+#[test]
+fn frame_keeps_lean_and_native_records() {
+    check_project(&[("CompPoly", include_str!("../fixtures/frame_mixed_records.lean"))]);
+}
+
+/// `#eval`'s Lean `elabTermForEval` reports the metavariables the native term elaborator left, with their argument
+/// names, through the term state's error registry.
+#[test]
+fn eval_reports_unassigned_mvars() {
+    check_project(&[("CompPoly", include_str!("../fixtures/eval_mvar_errors.lean"))]);
+}
+
+/// Lean code goes on after native work that dropped an alternative in which Lean code added a declaration.
+#[test]
+fn lean_code_goes_on_after_native_backtracking_drops_its_declarations() {
+    check_project(&[("CompPoly", include_str!("../fixtures/epoch_restored_branch.lean"))]);
+}
+
+#[test]
+fn declarations_compile_in_their_own_module() {
+    let project = check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/compiler_producer.lean")),
+        ("CompPoly", include_str!("../fixtures/compiler_importer.lean")),
+    ]);
+    let producer = ir_names(&project, "CompPoly.Bivariate.Bytes");
+    let importer = ir_names(&project, "CompPoly");
+    for name in ["compilerFixtureProducer", "compilerFixtureDirect", "compilerFixtureUnused"] {
+        assert!(producer.iter().any(|n| n == name), "{name}: {producer:?}");
+    }
+    for name in ["compilerFixtureImporter", "compilerFixtureLocal", "compilerFixtureEvaluated", "compilerFixtureUnusedLean"] {
+        assert!(importer.iter().any(|n| n == name), "{name}: {importer:?}");
+    }
+    assert!(!importer.iter().any(|name| name.starts_with("compilerFixtureProducer") || name.starts_with("compilerFixtureDirect")), "{importer:?}");
+}
+
+/// The formatter and parenthesizer the parser attribute hooks generate for a parser compile with the `where` helper
+/// they call.
+#[test]
+fn parser_hooks_where_helper_compiles() {
+    check_project(&[("AeneasMeta", include_str!("../fixtures/parser_hooks_where_helper.lean"))]);
+}
+
+/// A module's initializers run from its IR when its importer imports only its IR: here the ref of a `meta section`
+/// reached through a private import of a `meta import`ed module (Aesop's of Batteries' unreachable-tactic linter), which a
+/// `meta initialize` of another import writes. Each lane imports the others' modules from their artifacts, so the
+/// importer's lane runs the ref's initializer only as the importer's own imports reach it.
+#[test]
+fn initializers_of_imports_with_ir_alone_run_in_every_lane() {
+    let project = fixture(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/meta_init_ref.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/meta_init_private_import.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan", include_str!("../fixtures/meta_init_meta_import.lean")),
+        ("CompPoly.Bivariate.GuruswamiSudan.Interpolation", include_str!("../fixtures/meta_init_writer.lean")),
+        ("CompPoly", include_str!("../fixtures/meta_init_importer.lean")),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "5".into())]);
+    assert_eq!(statuses(&out, &stderr).len(), 5, "{stderr}");
+}
+
+/// A definition's compiler errors are logged at its declaration name, where Lean compiles it.
+#[test]
+fn compile_errors_at_the_declaration_reference() {
+    check_project(&[("CompPoly", include_str!("../fixtures/compile_error_reference.lean"))]);
+}
+
+/// `interpreter.prefer_native` is a known option.
+#[test]
+fn interpreter_prefer_native_is_an_option() {
+    check_project(&[("CompPoly", include_str!("../fixtures/interpreter_prefer_native_option.lean"))]);
+}
+
+/// `#guard_msgs` around an `#eval` that derives the instance it needs restores the scope state the deriving added.
+#[test]
+fn guard_msgs_eval_deriving() {
+    check_project(&[("CompPoly", include_str!("../fixtures/guard_msgs_eval_deriving.lean"))]);
+}
+
+/// `#eval` of a term with `let rec`s: Lean code's `elabTerm` runs the native `let rec` elaborator, which registers
+/// them in Lean code's term state for its `elabMutualDef` to lift.
+#[test]
+fn eval_let_rec() {
+    check_project(&[("CompPoly", include_str!("../fixtures/eval_let_rec.lean"))]);
+}
+
+/// A discrimination key names its constant so that the name reads back, a name with macro scopes and a digit-only
+/// component included: its instances are found.
+#[test]
+fn key_names_read_back() {
+    check_project(&[("Aeneas", include_str!("../fixtures/key_name_escapes.lean"))]);
+}
+
+/// A native operation Lean code calls traces in Lean code's trace options, before Lean code's next own trace node.
+#[test]
+fn native_call_traces() {
+    check_project(&[("Aeneas", include_str!("../fixtures/native_call_traces.lean"))]);
+}
+
+#[test]
+fn native_binding_uses_the_core_name_generator() {
+    check_project(&[("AeneasMeta", include_str!("../fixtures/native_binding_mvar_names.lean"))]);
+}
+
+/// The code Lean compiles does not depend on the Lean runs before it in the module: code whose compilation follows the
+/// hashes of the compiler's free variables compiles to the same IR after one, two or three extra runs.
+#[test]
+fn compiled_code_is_independent_of_earlier_runs() {
+    let source = include_str!("../fixtures/join_point_context.lean");
+    let (header, rest) = source.split_once('\n').unwrap();
+    let ir = |runs: usize| {
+        let project = check_project(&[("AeneasMeta", &format!("{header}\n{}{rest}", "run_cmd pure ()\n".repeat(runs)))]);
+        ir_decls(&project, "AeneasMeta", |d| (lean_rt::name::name_string(unsafe { lean_rt::obj::ctor_get(d, 0) }), object_text(d)))
+    };
+    let plain = ir(0);
+    assert!(plain.iter().any(|(n, _)| n == "postDefaultCopy"), "{plain:?}");
+    for runs in 1..=3 {
+        assert_eq!(ir(runs), plain, "after {runs} extra runs");
+    }
+}
+
+/// Each command Lean code elaborates (`elabCommand`) runs its steps on a heartbeat budget of their own, as
+/// `Command.liftCoreM` starts one: many small generated declarations within one command stay within `maxHeartbeats`.
+#[test]
+fn nested_commands_have_their_own_heartbeat_budget() {
+    check_project(&[("CompPoly", include_str!("../fixtures/nested_command_heartbeats.lean"))]);
+}
