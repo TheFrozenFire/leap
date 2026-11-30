@@ -388,6 +388,10 @@ impl Meta {
     }
     /// Whether the current module's environment loads the environment's `i`-th constant (its module is in the
     /// module's import closure, or it is the module's own).
+    /// Whether the module loads module `m`'s data.
+    pub(crate) fn loads_module_data(&self, m: u32) -> bool {
+        self.loaded.as_ref().is_none_or(|l| l.contains(m))
+    }
     pub(crate) fn loads_const(&self, i: usize) -> bool {
         match (&self.modules, &self.loaded) {
             (Some(ms), Some(l)) => l.contains(ms.of_const(i)),
