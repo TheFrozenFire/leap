@@ -206,7 +206,7 @@ Aeneas's span is its critical path, a chain of modules elaborated and compiled o
    | `jobs`, `pending`, `pending_batch`, `clique`, `transaction`, `transaction_failed`, `dependency_undo`, `defer_submit`, `recording_deps` | empty: the restage requires a settled input (`ensure_quiescent`) |
    | `names`, `levels`, `exprs` (export indices) | empty: the base worker reads only sections |
    | `threads`, `large_checking_release`, and the worker's `Kernel.to` | as in every new input: one thread, no release pending, an empty translation memo |
-   | `env.synthetic_installs`, `context`, `context_source`, `generations` | the spelling context's memo: a new input starts with `context_reset`, so its first context is computed from its own environment |
+   | `env.synthetic_installs`, `context`, `context_source`, `generations` | the spelling context's memo. A check's engine takes its job's context, which `Input::context` computes from the input's own environment, and a new input starts with `context_reset`, so a restaged worker's first context resolves every spelling in the loaded environment; a check on the parser resolves them in the environment at each lookup (`Context::LIVE`) |
 
    An image's writer may name modules it has not installed: a build names all of its own at startup, before their sections come. The image records the installed ones, and its reader requires exactly those (`bootstrap_layout_writable` against `bootstrap_layout_matches`). Entering a module view requires an open checkpoint, which `ensure_quiescent` refuses, so a settled input has no view entered, and no mask: partial axioms are masked only in an entered view.
 
