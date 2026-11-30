@@ -97,9 +97,19 @@ partial def visit (ws : Workspace) (frontend : OptionDecls) (mod : Lake.Module)
     -- Lake compiles and loads the module natively (`precompileModules` on its library or package).
     ("precompile", toJson mod.shouldPrecompile)])
 
+/-- The modules of the root package's libraries and its executables' roots: every module a target of it can take. -/
+def rootModules (ws : Workspace) : IO (Array Lake.Module) := do
+  let mut mods := ws.root.leanExes.map (·.root)
+  for lib in ws.root.leanLibs do
+    mods := mods ++ (← try lib.getModuleArray catch _ => pure #[])
+  return mods
+
 /-- The build plan of the Lake targets `specs` (`resolveTargets`), written to the file `out`: the root package, the
 targets' rows, the rows of their modules and of the workspace modules those import, directly or not, in import order
-(`visit`), and `natives`: the libraries of those modules that take more than them (`hasNatives`), with their modules. -/
+(`visit`), then those of the other packages' modules that any module of the root package imports (`rootModules`), so
+that the plan's modules of other packages, which the workspace's own modules build over, are the same whatever the
+targets; and `natives`: the libraries of the planned modules that take more than them (`hasNatives`), with their
+modules. A root package module whose header does not parse adds nothing (its build reports it). -/
 unsafe def plan (ws : Workspace) (out : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
   let targets ← resolveTargets ws specs
@@ -108,6 +118,17 @@ unsafe def plan (ws : Workspace) (out : System.FilePath) (specs : List String) :
       for mod in mods do
         visit ws frontend mod {}
   let (_, done, rows) ← visitAll.run ({}, #[])
+  let root := toJson ws.root.id?
+  let visitRoot : StateT (NameSet × Array Json) IO Unit := do
+    for mod in ← rootModules ws do
+      try visit ws frontend mod {} catch _ => pure ()
+  let (_, _, all) ← visitRoot.run (done, rows)
+  let others := (all.extract rows.size all.size).filter fun row => (row.getObjVal? "package").toOption != some root
+  let done := others.foldl (init := done) fun done row =>
+    match (row.getObjValAs? Name "name").toOption with
+    | some name => done.insert name
+    | none => done
+  let rows := rows ++ others
   -- The environment Lake runs the workspace's programs in (`lake exe`, `lake env`): each variable set, or unset.
   let env := ws.augmentedEnvVars.map fun (name, value) => Json.arr #[toJson name, toJson value]
   -- The planned modules' libraries that take more than their modules (`hasNatives`), with those modules.
