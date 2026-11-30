@@ -66,7 +66,7 @@ pub(crate) fn fixed_artifact_name(name: &str) -> bool {
 /// complete package, including universes, positivity, elimination permissions
 /// and recursor rules.
 pub fn validate(t: &mut Terms, env: &Environment, context: Option<&crate::synthetic::Context>, d: &Decl) -> Result<()> {
-    let name = env.names[d.name as usize].as_ref();
+    let name = env.names()[d.name as usize].as_ref();
     let quotient = quotient_name(name);
     let shape = reserved_shape(name);
     if !quotient && matches!(shape, None) {
@@ -112,7 +112,7 @@ pub fn validate(t: &mut Terms, env: &Environment, context: Option<&crate::synthe
                 fields,
             },
         ) => {
-            if env.names[*induct as usize].as_ref() != parent || *params != np || *fields != nf {
+            if env.names()[*induct as usize].as_ref() != parent || *params != np || *fields != nf {
                 return Err(format!("reserved constructor mismatch: {name}").into());
             }
         }
@@ -152,7 +152,7 @@ fn ctors_match(env: &Environment, ctors: &[Name], expected: Ctors) -> bool {
     }
     let mut i = 0;
     while i < ctors.len() {
-        if env.names[ctors[i] as usize].as_ref() != expected.name(i) {
+        if env.names()[ctors[i] as usize].as_ref() != expected.name(i) {
             return false;
         }
         i += 1;
@@ -349,12 +349,12 @@ mod tests {
             let mut checked = input(threads);
             checked.read(PRELUDE.as_bytes(), None).unwrap();
             for name in RESERVED {
-                checked.env.get(checked.env.name_map[name]).unwrap();
+                checked.env.get(checked.env.name_map()[name]).unwrap();
             }
         }
         let mut trusted = input(1);
         trusted.read_trusted(PRELUDE.as_bytes(), None).unwrap();
-        assert!(RESERVED.iter().all(|name| trusted.env.name_map.contains_key(*name)));
+        assert!(RESERVED.iter().all(|name| trusted.env.name_map().contains_key(*name)));
     }
 
     #[test]
@@ -362,7 +362,7 @@ mod tests {
         let mut input = input(1);
         let block = nat_block(&mut input, false);
         input.declare(Declaration::Inductive(block)).unwrap();
-        let nat = input.env.name_map["Nat"];
+        let nat = input.env.name_map()["Nat"];
         let five = input.env.str_name(0, "five");
         let ty = input.t.constant(nat, &[]);
         let value = input.t.node(Node::Nat(Arc::new(5u32.into())));

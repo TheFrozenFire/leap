@@ -258,7 +258,7 @@ impl Match<'_> {
                 self.name(*a, *b) && i == j && self.expr(*x, *y)
             }
             (Node::Nat(a), Node::Nat(b)) => {
-                if let Some(&n) = self.reference.input.env.name_map.get("Nat") {
+                if let Some(&n) = self.reference.input.env.name_map().get("Nat") {
                     let Some(actual) = crate::synthetic::resolve(self.env, self.context, "Nat") else {
                         return false;
                     };
@@ -373,7 +373,7 @@ fn is_result_name(s: &str) -> bool {
 }
 
 fn matches(reference: &Reference, t: &Terms, env: &Environment, context: Option<&crate::synthetic::Context>, name: Name) -> bool {
-    let Some(&root) = reference.input.env.name_map.get(&env.names[name as usize]) else {
+    let Some(&root) = reference.input.env.name_map().get(&env.names()[name as usize]) else {
         return false;
     };
     // Display text need not determine a name, so the queried name itself must
@@ -392,7 +392,7 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, context: Option<
         let actual_name = match paired {
             Some(a) => a,
             None if members.contains(&n) => continue,
-            None => match crate::synthetic::resolve(env, context, &reference.input.env.names[n as usize]) {
+            None => match crate::synthetic::resolve(env, context, &reference.input.env.names()[n as usize]) {
                 Some(a) => a,
                 None => return false,
             },
@@ -402,7 +402,7 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, context: Option<
         }
         // A result names these by display text (`nbe::Known`): the package's must be the declarations the text names,
         // or its results would be another package's values.
-        let text = &reference.input.env.names[n as usize];
+        let text = &reference.input.env.names()[n as usize];
         if is_result_name(text.as_ref()) && crate::synthetic::resolve(env, context, text) != Some(actual_name) {
             return false;
         }
@@ -410,7 +410,7 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, context: Option<
         let Some(expected) = reference.declarations.get(&n) else {
             return false;
         };
-        let Some(actual) = env.decls.get(&actual_name) else {
+        let Some(actual) = env.decls().get(&actual_name) else {
             return false;
         };
         if actual.params.len() != expected.params.len() || actual.unsafe_ || actual.partial {
@@ -455,13 +455,13 @@ fn matches(reference: &Reference, t: &Terms, env: &Environment, context: Option<
 /// `._leap_copy.k` that module views mint for repeated declarations are
 /// dropped from `n`. Only `Input::declaration_name` makes that component.
 fn same_name_modulo_copy(env: &Environment, n: Name, other: &Environment, m: Name) -> bool {
-    if let NameKey::Num(p, _) = &env.name_keys[n as usize]
-        && let NameKey::Str(q, s) = &env.name_keys[*p as usize]
+    if let NameKey::Num(p, _) = &env.name_keys()[n as usize]
+        && let NameKey::Str(q, s) = &env.name_keys()[*p as usize]
         && s.as_ref() == crate::parse::COPY
     {
         return same_name_modulo_copy(env, *q, other, m);
     }
-    match (&env.name_keys[n as usize], &other.name_keys[m as usize]) {
+    match (&env.name_keys()[n as usize], &other.name_keys()[m as usize]) {
         (NameKey::Root, NameKey::Root) => true,
         (NameKey::Str(p, a), NameKey::Str(q, b)) => a == b && same_name_modulo_copy(env, *p, other, *q),
         (NameKey::Num(p, a), NameKey::Num(q, b)) => a == b && same_name_modulo_copy(env, *p, other, *q),
@@ -492,7 +492,7 @@ mod tests {
         let mut spellings: Vec<String> = (0..REFERENCES.len())
             .flat_map(|i| {
                 let reference = reference(i);
-                reference.group.iter().filter(|(_, group)| group.len() > 1).map(|(&n, _)| reference.input.env.names[n as usize].to_string())
+                reference.group.iter().filter(|(_, group)| group.len() > 1).map(|(&n, _)| reference.input.env.names()[n as usize].to_string())
             })
             .chain(crate::synthetic::FIXED.iter().map(|s| s.to_string()))
             .collect();
@@ -551,15 +551,15 @@ mod tests {
     fn shift_left_authorizes_without_certificate_support() {
         for source in REFERENCES {
             let mut reference = Reference::load(source);
-            let mut actual = reference.input.env.snapshot_for_checking();
-            actual.decls = std::sync::Arc::new(
+            let mut actual = reference.input.env.detached();
+            *actual.decls_mut() = (
                 reference
                     .declarations
                     .iter()
                     .map(|(&name, decl)| (name, std::sync::Arc::new(decl.clone())))
-                    .collect(),
+                    .collect()
             );
-            let shift_left = actual.name_map["Nat.shiftLeft"];
+            let shift_left = actual.name_map()["Nat.shiftLeft"];
             let mut todo = vec![shift_left];
             let mut members = FxHashSet::default();
             while let Some(n) = todo.pop() {
@@ -583,7 +583,7 @@ mod tests {
                 todo.extend(matcher.dependencies.iter().map(|&(b, _)| b));
                 todo.extend(&reference.group[&n]);
             }
-            actual.decls = std::sync::Arc::new(actual.decls.iter()
+            *actual.decls_mut() = (actual.decls().iter()
                 .filter(|(n,_)| members.contains(n)).map(|(&n,d)| (n,d.clone())).collect());
             for name in [
                 "Nat.ble",
@@ -596,7 +596,7 @@ mod tests {
                 "Eq.refl",
                 "Eq.rec",
             ] {
-                assert!(!actual.decls.contains_key(&actual.name_map[name]), "{name}");
+                assert!(!actual.decls().contains_key(&actual.name_map()[name]), "{name}");
             }
             assert!(authorized(&reference.input.t, &actual, None, shift_left));
         }
@@ -620,7 +620,7 @@ mod tests {
             "shiftLeft",
             "shiftRight",
         ] {
-            let name = input.env.name_map[format!("Nat.{operation}").as_str()];
+            let name = input.env.name_map()[format!("Nat.{operation}").as_str()];
             assert!(authorized(&input.t, &input.env, None, name), "Nat.{operation}");
         }
     }

@@ -54,7 +54,7 @@ fn position(text: &str) -> Option<usize> {
 /// only to the declaration spelled exactly so, never to a copy, and the routes of the module views have their own
 /// generation (`Input::context`).
 pub(crate) fn is_spelling(env: &Environment, n: Name) -> bool {
-    env.names.try_get(n as usize).is_some_and(|text| position(text).is_some())
+    env.names().try_get(n as usize).is_some_and(|text| position(text).is_some())
 }
 
 /// How each spelling resolves, by its position in [`SPELLINGS`].
@@ -90,7 +90,7 @@ pub(crate) fn resolve(env: &Environment, context: Option<&Context>, text: &str) 
     debug_assert!(i.is_some(), "unregistered spelling {text}");
     match context {
         Some(context) => i.and_then(|i| context.names[i]),
-        None => env.name_map.get(text).copied(),
+        None => env.name_map().get(text).copied(),
     }
 }
 
@@ -98,14 +98,14 @@ pub(crate) fn resolve(env: &Environment, context: Option<&Context>, text: &str) 
 pub(crate) fn known(env: &Environment, context: Option<&Context>) -> crate::nbe::Known {
     match context {
         Some(context) => context.known,
-        None => crate::nbe::Known::resolved(|text| env.name_map.get(text).copied()),
+        None => crate::nbe::Known::resolved(|text| env.name_map().get(text).copied()),
     }
 }
 
 /// The declaration spelling `text` names for a check in `context`, for a term the check constructs: an unknown
 /// constant when a name `text` spells exists but the context does not resolve it.
 pub(crate) fn require(env: &Environment, context: Option<&Context>, text: &str) -> Result<Name> {
-    resolve(env, context, text).ok_or_else(|| match env.name_map.get(text) {
+    resolve(env, context, text).ok_or_else(|| match env.name_map().get(text) {
         Some(&n) => env.unknown_constant(n),
         None => format!("missing literal support: {text}").into(),
     })

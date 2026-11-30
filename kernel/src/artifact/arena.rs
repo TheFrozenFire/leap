@@ -453,7 +453,7 @@ pub(super) fn read_tables(
             0 => 0,
             1 | 2 => {
                 let prefix = resolve(reader.row()?, rows, imported, Table::Names)?;
-                index32(input.env.names.len())?;
+                index32(input.env.names().len())?;
                 if tag == 1 {
                     input.env.str_name(prefix, reader.text()?)
                 } else {

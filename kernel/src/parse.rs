@@ -238,7 +238,7 @@ pub struct Input {
     recording_deps: bool,
     dep_graph: DepGraph,
     /// The outcomes of the workers of the batch being checked.
-    pending: Vec<checkers::Handle<Outcome>>,
+    pending: Vec<Dispatched>,
     /// The in-flight batch: its jobs and schedule, from which the workers' coverage decides it, and what the cold
     /// re-check of a failed reordered batch needs.
     pending_batch: Option<PendingBatch>,
@@ -310,6 +310,15 @@ pub fn flag(v: Value<'_>, k: &str) -> Result<bool> {
 }
 impl Drop for Input {
     fn drop(&mut self) {
+        if !self.pending.is_empty() && !self.t.leased() {
+            // An unwind left a stand-in where the terms were moved out, so their leases are not this store's: the
+            // workers are joined and nothing is retired.
+            for dispatched in std::mem::take(&mut self.pending) {
+                let _ = dispatched.handle.wait();
+            }
+            self.pending_batch = None;
+            return;
+        }
         let _ = self.finish();
     }
 }
@@ -375,11 +384,11 @@ impl Input {
     }
     #[inline]
     pub fn name_text(&self, name: Name) -> &str {
-        &self.env.names[name as usize]
+        &self.env.names()[name as usize]
     }
     #[inline]
     pub fn name_count(&self) -> usize {
-        self.env.names.len()
+        self.env.names().len()
     }
     #[inline]
     pub fn get_level(&self, level: Level) -> Univ {
@@ -487,6 +496,7 @@ impl Input {
     #[allow(dead_code)]
     pub(crate) fn read_and_check(mut self, input: impl Read + Send, size: Option<u64>) -> (Result<()>, usize) {
         assert!(self.transaction.is_none(), "read_and_check requires no active transaction");
+        assert!(self.pending.is_empty() && self.pending_batch.is_none(), "read_and_check requires no pending batch");
         let result = self.read_inner(input, size, true);
         (result, self.count)
     }
@@ -566,8 +576,8 @@ impl Input {
                 "interned objects: nodes {}, levels {}, names {}, declarations {}; node bytes {}",
                 self.t.nodes.len(),
                 self.t.u.levels.len(),
-                self.env.names.len(),
-                self.env.decls.len(),
+                self.env.names().len(),
+                self.env.decls().len(),
                 std::mem::size_of::<Node>()
             );
             eprintln!(
@@ -1018,7 +1028,7 @@ impl Input {
         if let Some(clique) = &self.clique {
             if v.get("def").is_none() {
                 let next = clique.all[clique.defs.len()];
-                return Err(format!("mutual definition block interrupted before '{}'", self.env.names[next as usize]).into());
+                return Err(format!("mutual definition block interrupted before '{}'", self.env.names()[next as usize]).into());
             }
         }
         if let Some(v) = v.get("inductive") {
@@ -1133,13 +1143,13 @@ impl Input {
         if all != clique.all {
             return Err(format!(
                 "inconsistent mutual definition block: '{}' has a different 'all' list than its block",
-                self.env.names[d.name as usize],
+                self.env.names()[d.name as usize],
             ).into());
         }
         if d.name != next {
             return Err(format!(
                 "mutual definition record '{}' out of order: expected '{}'",
-                self.env.names[d.name as usize], self.env.names[next as usize],
+                self.env.names()[d.name as usize], self.env.names()[next as usize],
             ).into());
         }
         let same = matches!(
@@ -1186,11 +1196,11 @@ impl Input {
         // while it is admitted, so no other declaration has it, and no term names
         // one: its dependencies are declared constants.
         if self.env.has_root(d.name, "_nested") {
-            return Err(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", self.env.names[d.name as usize]).into());
+            return Err(format!("invalid declaration '{}', it uses the reserved prefix '_nested'", self.env.names()[d.name as usize]).into());
         }
         if self.env.taken(d.name) {
             return Err(
-                crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
+                crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names()[d.name as usize])),
             );
         }
         self.check_closed(d.name, d.ty)?;
@@ -1282,7 +1292,7 @@ impl Input {
             self.reject_copy_name(d.name)?;
             if self.env.taken(d.name) {
                 return Err(
-                    crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
+                    crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names()[d.name as usize])),
                 );
             }
             self.check_closed(d.name, d.ty)?;
@@ -1447,7 +1457,7 @@ impl Input {
         }
         Err(crate::error::Error::structured(
             crate::error::KernelException::DeclHasFVars { name, expr: root },
-            format!("declaration has free variables '{}'", self.env.names[name as usize]),
+            format!("declaration has free variables '{}'", self.env.names()[name as usize]),
         ))
     }
 
@@ -1490,7 +1500,7 @@ impl Input {
                     }
                 }
                 Node::Const(name, levels) => {
-                    if self.env.names.try_get(*name as usize).is_none() {
+                    if self.env.names().try_get(*name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
                     let arity = match scope.iter().find(|(n, _)| n == name) {
@@ -1500,7 +1510,7 @@ impl Input {
                             if rejects_unsafe && declaration.unsafe_ {
                                 return Err(format!(
                                     "invalid declaration, it uses unsafe declaration '{}'",
-                                    self.env.names[*name as usize]
+                                    self.env.names()[*name as usize]
                                 )
                                 .into());
                             }
@@ -1526,14 +1536,14 @@ impl Input {
                     todo.push(*c);
                 }
                 Node::Proj(name, _, argument) => {
-                    if self.env.names.try_get(*name as usize).is_none() {
+                    if self.env.names().try_get(*name as usize).is_none() {
                         return Err("unknown name handle".into());
                     }
                     let owner = self.get_dependency(*name)?;
                     if rejects_unsafe && owner.unsafe_ {
                         return Err(format!(
                             "invalid declaration, it uses unsafe declaration '{}'",
-                            self.env.names[*name as usize]
+                            self.env.names()[*name as usize]
                         )
                         .into());
                     }
@@ -1828,7 +1838,7 @@ impl Input {
     fn literal_dependencies(&self, names: &[&str]) -> Result<()> {
         for name in names {
             if self.spelling(name).is_none() {
-                let &n = self.env.name_map.get(*name).ok_or_else(|| format!("missing literal support: {name}"))?;
+                let &n = self.env.name_map().get(*name).ok_or_else(|| format!("missing literal support: {name}"))?;
                 self.get_dependency(n)?;
                 return Err(self.env.unknown_constant(n));
             }
@@ -1897,8 +1907,10 @@ impl Input {
         let mut seen = vec![false; batch.as_ref().map_or(0, |b| b.jobs.len())];
         let mut earliest: Option<(usize, crate::error::Error)> = None;
         let mut panic: Option<(usize, crate::error::Error)> = None;
-        for handle in std::mem::take(&mut self.pending) {
+        for Dispatched { handle, lease } in std::mem::take(&mut self.pending) {
             let received = handle.wait().ok();
+            // The worker's value or disconnect came: its fork is gone.
+            self.t.retire(lease);
             let (failure, maybe_store, large_release, lost, covered) = settle_worker_outcome(received);
             self.large_checking_release |= large_release;
             if let Some(store) = maybe_store {
@@ -1910,28 +1922,34 @@ impl Input {
             let order = &batch.as_ref().expect("a worker runs for a pending batch").order;
             assert!(covered_indices(order, &covered, &mut seen), "a worker covered positions outside its schedule");
         }
-        let mut err = match (panic, earliest) {
-            (Some((_, err)), _) => err,
+        let verdict = match (panic, earliest) {
+            (Some((_, err)), _) => Err(err),
             (None, None) => {
                 assert!(seen.iter().all(|&s| s), "accepted batch with unverified declaration");
-                return Ok(());
+                Ok(())
             }
-            (None, Some((err_idx, err))) => match batch {
+            (None, Some((err_idx, err))) => Err(match &batch {
                 // Cold path: re-check any unverified job preceding `err_idx` in original submission order so the
                 // reported error is independent of the reordered schedule and thread count.
-                Some(batch) if batch.reordered && err_idx > 0 => self.recheck(&batch, &seen, err_idx).unwrap_or(err),
+                Some(batch) if batch.reordered && err_idx > 0 => self.recheck(batch, &seen, err_idx).unwrap_or(err),
                 _ => err,
-            },
+            }),
         };
-        err.import(&mut self.t);
-        Err(err)
+        // The one exit: the batch, with its checking environment, is gone on every verdict.
+        if let Some(batch) = batch {
+            self.release_batch(batch);
+        }
+        verdict.map_err(|mut err| {
+            err.import(&mut self.t);
+            err
+        })
     }
     /// The cold re-check of the jobs of `batch` before `before` that no worker covered, under [`catch_worker`]: the first
     /// failure it finds, a panic included.
     fn recheck(&mut self, batch: &PendingBatch, seen: &[bool], before: usize) -> Option<crate::error::Error> {
         // The parser may have built terms since the batch was submitted; its workers are joined, so they freeze.
         self.t.freeze();
-        let terms = self.t.fork();
+        let (terms, lease) = self.t.fork_leased();
         let base = terms.checkpoint();
         let store = self.stores.pop().unwrap_or_default();
         let mut progress = Progress { at: 0, budget: CheckingBudget { bytes: batch.store_budget, large_release: false } };
@@ -1943,6 +1961,8 @@ impl Input {
             }
             Err(()) => Some("worker panic".into()),
         };
+        // `recheck_run` returned or its unwind was caught: its fork is gone.
+        self.t.retire(lease);
         self.large_checking_release |= progress.budget.large_release;
         found
     }
@@ -1978,15 +1998,27 @@ impl Input {
             None => Ok(()),
             Some(clique) => {
                 let next = clique.all[clique.defs.len()];
-                Err(format!("incomplete mutual definition block: missing '{}'", self.env.names[next as usize]).into())
+                Err(format!("incomplete mutual definition block: missing '{}'", self.env.names()[next as usize]).into())
             }
         }
     }
+    /// Settle the previous batch, then dispatch the queued jobs as the pending batch, one worker per checking thread.
+    /// The batch stands pending only once every worker was dispatched. When a checking thread cannot start, the
+    /// workers already dispatched are joined before the error returns, so their stores and large-release flag are
+    /// this input's from that return on, as a settled batch's are from its `finish`.
     fn submit(&mut self, store_budget: usize) -> Result<()> {
         self.finish()?;
         if self.jobs.is_empty() {
             return Ok(());
         }
+        // From the first fork to the installed batch the input stands failed, so that only an unwind leaves it so.
+        let failed = std::mem::replace(&mut self.transaction_failed, true);
+        let r = self.submit_jobs(store_budget);
+        self.transaction_failed = failed;
+        r
+    }
+    /// Dispatch the queued jobs as the pending batch (`submit`).
+    fn submit_jobs(&mut self, store_budget: usize) -> Result<()> {
         self.t.freeze();
         // Schedule declarations in LIFO topological dependency order so each
         // declaration runs close to the declarations and subterms it uses,
@@ -2002,7 +2034,7 @@ impl Input {
                 kahn_lifo_order(jobs.len(), graph.edges, graph.in_deg, graph.out_deg)
             } else {
                 drop(graph);
-                reorder_jobs(&jobs, &self.t, self.env.names.len())
+                reorder_jobs(&jobs, &self.t, self.env.names().len())
             };
             // Jobs of one context generation run together, as a store serves one generation. Generations grow in
             // submission order, so the order stays topological.
@@ -2012,58 +2044,123 @@ impl Input {
             drop(graph);
             (0..jobs.len()).collect()
         });
-        let env = std::sync::Arc::new(self.env.snapshot_for_checking());
+        let (env, snapshot) = self.env.snapshot_for_checking();
         let progress = std::env::var_os("KERNEL_PROGRESS").is_some();
-        self.pending_batch = Some(PendingBatch {
+        // The batch owns the one checking environment; the workers get clones of it, members of its family.
+        let batch = PendingBatch {
             jobs: jobs.clone(),
-            env: env.clone(),
+            env,
             order: order.clone(),
             reordered,
             store_budget,
             progress,
-        });
+            snapshot,
+        };
+        let env = &batch.env;
         let workers = crate::verified_driver::workers(self.threads.get(), jobs.len());
         let total = order.len();
-        if workers == 1 {
+        let dispatched = if workers == 1 {
             // Nobody to share the schedule with: one pass over it.
-            let store = self.stores.pop().unwrap_or_default();
-            let terms = self.t.fork();
-            let handle = checkers::run(move || {
-                worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, store_budget, progress)
+            self.dispatch(1, |_, terms, store| {
+                let (env, jobs, order) = (env.clone(), jobs.clone(), order.clone());
+                move || worker_entry(terms, &env, store, &jobs, &order, Cursor { next: 0, end: total }, store_budget, progress)
             })
-            .map_err(|e| e.to_string())?;
-            self.pending.push(handle);
-            return Ok(());
-        }
-        // Partition the reordered schedule into contiguous ranges, one per
-        // worker, so each worker walks a single coherent dependency cluster
-        // without jumping across other workers' ranges. Idle workers steal
-        // from the back of the largest remaining range for load balance.
-        let queues: std::sync::Arc<Vec<std::sync::Mutex<(usize, usize)>>> = std::sync::Arc::new(
-            (0..workers)
-                .map(|w| {
-                    let s = w * total / workers;
-                    let e = (w + 1) * total / workers;
-                    std::sync::Mutex::new((s, e))
-                })
-                .collect(),
-        );
+        } else {
+            // Partition the reordered schedule into contiguous ranges, one per
+            // worker, so each worker walks a single coherent dependency cluster
+            // without jumping across other workers' ranges. Idle workers steal
+            // from the back of the largest remaining range for load balance.
+            let queues: std::sync::Arc<Vec<std::sync::Mutex<(usize, usize)>>> = std::sync::Arc::new(
+                (0..workers)
+                    .map(|w| {
+                        let s = w * total / workers;
+                        let e = (w + 1) * total / workers;
+                        std::sync::Mutex::new((s, e))
+                    })
+                    .collect(),
+            );
+            self.dispatch(workers, |worker_id, terms, store| {
+                let (env, jobs, order, queues) = (env.clone(), jobs.clone(), order.clone(), queues.clone());
+                move || worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, store_budget, progress)
+            })
+        };
+        let dispatched = match dispatched {
+            Ok(dispatched) => dispatched,
+            Err(e) => {
+                self.release_batch(batch);
+                return Err(e.into());
+            }
+        };
+        self.pending = dispatched;
+        self.pending_batch = Some(batch);
+        Ok(())
+    }
+    /// Start `workers` checking threads, the `i`-th running `work(i, fork, store)` on a fork of the terms and a pooled
+    /// store. When a thread cannot start, the pool has disposed of its work and the threads already started are joined
+    /// (`join_abandoned`): the start's error.
+    fn dispatch<W: FnOnce() -> (Outcome, bool) + Send + 'static>(
+        &mut self,
+        workers: usize,
+        mut work: impl FnMut(usize, Terms, Store) -> W,
+    ) -> std::result::Result<Vec<Dispatched>, String> {
+        let mut dispatched = Vec::with_capacity(workers);
         for worker_id in 0..workers {
-            let terms = self.t.fork();
-            let env = env.clone();
-            let jobs = jobs.clone();
-            let order = order.clone();
-            let queues = queues.clone();
+            let (terms, lease) = self.t.fork_leased();
             // A store refers only to frozen terms and its own universe levels,
             // so it keeps its values and caches from one batch to the next.
             let store = self.stores.pop().unwrap_or_default();
-            let handle = checkers::run(move || {
-                worker_entry(terms, &env, store, &jobs, &order, Shared { queues: &queues, worker_id }, store_budget, progress)
-            })
-            .map_err(|e| e.to_string())?;
-            self.pending.push(handle);
+            match checkers::run(work(worker_id, terms, store)) {
+                Ok(handle) => dispatched.push(Dispatched { handle, lease }),
+                Err(e) => {
+                    // The pool dropped the unstarted work, and its fork with it.
+                    self.t.retire(lease);
+                    self.join_abandoned(dispatched);
+                    return Err(e.to_string());
+                }
+            }
         }
-        Ok(())
+        Ok(dispatched)
+    }
+    /// The end of a batch: its checking environment is dropped, the workers' clones of it being gone, and the
+    /// snapshot's leases are retired.
+    fn release_batch(&mut self, batch: PendingBatch) {
+        let PendingBatch { env, snapshot, .. } = batch;
+        drop(env);
+        self.env.retire_snapshot(snapshot);
+    }
+    /// `f` on this input with its declarations saved: restored when `f` returns `Ok`, kept as `f` left them when it
+    /// returns `Err`. The save is local to this call, out of `f`'s reach, and the input stands failed while `f` runs,
+    /// so that only an unwind out of `f` leaves it failed.
+    pub(crate) fn with_saved_decls<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let saved = self.env.save_decls();
+        let r = self.guarded(f);
+        match r {
+            Ok(_) => self.env.restore_decls(saved),
+            Err(_) => self.env.discard_decls(saved),
+        }
+        r
+    }
+    /// `f` with the input standing failed until it returns, `Ok` or `Err` alike, when the earlier state is back: an
+    /// unwind out of `f` leaves the input failed, a return leaves the decision to the caller.
+    fn guarded<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let failed = std::mem::replace(&mut self.transaction_failed, true);
+        let r = f(self);
+        self.transaction_failed = failed;
+        r
+    }
+    /// Join the workers of a batch whose dispatch failed, once each, keeping their stores and large-release flags; their
+    /// verdicts are moot, as the batch fails with the spawn error.
+    fn join_abandoned(&mut self, dispatched: Vec<Dispatched>) {
+        for Dispatched { handle, lease } in dispatched {
+            let received = handle.wait().ok();
+            // The worker's value or disconnect came: its fork is gone.
+            self.t.retire(lease);
+            let (_, store, large_release, _, _) = settle_worker_outcome(received);
+            self.large_checking_release |= large_release;
+            if let Some(store) = store {
+                self.stores.push(store);
+            }
+        }
     }
 }
 
@@ -2082,7 +2179,15 @@ const REORDER_MIN_JOBS: usize = 256;
 const LOCAL_CHUNK: usize = 64;
 const STEAL_MAX: usize = 512;
 
+/// A dispatched worker and the lease of its term fork, retired once its handle has delivered.
+struct Dispatched {
+    handle: checkers::Handle<Outcome>,
+    lease: crate::term::TermsLease,
+}
+
 struct PendingBatch {
+    /// The leases of `env`'s name arenas.
+    snapshot: crate::env::SnapshotLease,
     jobs: std::sync::Arc<Vec<Job>>,
     env: std::sync::Arc<Environment>,
     /// The schedule: the original index of each position.
@@ -2120,8 +2225,7 @@ fn reorder_jobs(jobs: &[Job], t: &Terms, name_count: usize) -> Vec<usize> {
     for (i, job) in jobs.iter().enumerate() {
         name_to_job[job.decl.name as usize] = i as u32;
     }
-    let frozen = t.frozen();
-    let contiguous = frozen.nodes.contiguous();
+    let contiguous = t.base_nodes().contiguous();
     let mut owner = vec![u32::MAX; t.nodes.len()];
     let mut dep_stamp = vec![u32::MAX; n];
     let mut in_deg = vec![0u32; n];
@@ -2522,7 +2626,7 @@ fn check_one(
     print: bool,
 ) -> (Terms, Store, Result<()>) {
     if print {
-        eprintln!("checking {}", env.names[job.decl.name as usize]);
+        eprintln!("checking {}", env.names()[job.decl.name as usize]);
     }
     let (mut t, mut store, r) = check_job(t, env, store, job);
     let size = store.size();
@@ -2532,7 +2636,7 @@ fn check_one(
     budget.large_release |= oversized;
     if let Err(e) = r {
         // The diagnostic owns its syntax. A failed check leaves no store to keep.
-        return (t, Store::default(), Err(e.context(&env.names[job.decl.name as usize])));
+        return (t, Store::default(), Err(e.context(&env.names()[job.decl.name as usize])));
     }
     if size > budget.bytes {
         if oversized {
@@ -2683,11 +2787,16 @@ mod tests {
         let late = Job { context: std::sync::Arc::clone(&queued(&input, later).context), ..late };
         input.flush().unwrap();
         input.t.freeze();
-        let env = input.env.snapshot_for_checking();
-        let nat = env.name_map["Nat"];
-        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &early);
+        let (env, env_lease) = input.env.snapshot_for_checking();
+        let nat = env.name_map()["Nat"];
+        let (base, lease) = input.t.fork_leased();
+        let (_, _, r) = check_job(base.fork(), &env, Store::default(), &early);
         assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(nat).to_string()));
-        let (_, _, r) = check_job(input.t.fork(), &env, Store::default(), &late);
+        let (_, _, r) = check_job(base.fork(), &env, Store::default(), &late);
+        drop(env);
+        input.env.retire_snapshot(env_lease);
+        drop(base);
+        input.t.retire(lease);
         assert!(!r.unwrap_err().to_string().contains("unknown constant"));
     }
 
@@ -2700,7 +2809,7 @@ mod tests {
         let (mut input, _, d) = arithmetic_after_definition();
         let early = variant(queued(&input, d), queued(&input, d).value);
         input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
-        let nat = input.env.name_map["Nat"];
+        let nat = input.env.name_map()["Nat"];
         let natt = input.t.constant(nat, &[]);
         let five = input.t.node(Node::Nat(std::sync::Arc::new(5u32.into())));
         let n = input.env.name("five");
@@ -2710,10 +2819,15 @@ mod tests {
         assert_eq!(late.context.get("Nat"), Some(nat));
         input.flush().unwrap();
         input.t.freeze();
-        let env = input.env.snapshot_for_checking();
-        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), &early);
+        let (env, env_lease) = input.env.snapshot_for_checking();
+        let (base, lease) = input.t.fork_leased();
+        let (_, warm, r) = check_job(base.fork(), &env, Store::default(), &early);
         r.unwrap();
-        let (_, store, r) = check_job(input.t.fork(), &env, warm, &late);
+        let (_, store, r) = check_job(base.fork(), &env, warm, &late);
+        drop(env);
+        input.env.retire_snapshot(env_lease);
+        drop(base);
+        input.t.retire(lease);
         r.unwrap();
         assert_eq!(store.generation(), Some(late.context.generation));
     }
@@ -2725,7 +2839,7 @@ mod tests {
         use crate::declaration::{Declaration, Signature};
         let (mut input, a, _) = arithmetic_after_definition();
         input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
-        let names = |s: &str| input.env.name_map[s];
+        let names = |s: &str| input.env.name_map()[s];
         let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
         let one = input.t.succ(0);
         let natt = input.t.constant(nat, &[]);
@@ -2745,20 +2859,25 @@ mod tests {
         axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
         let other = axiom_named(&mut input, "other", at);
         input.t.freeze();
-        let env = input.env.snapshot_for_checking();
+        let (env, env_lease) = input.env.snapshot_for_checking();
+        let (base, lease) = input.t.fork_leased();
         let (job, same, other) = (queued(&input, x), queued(&input, same), queued(&input, other));
         assert_eq!(same.context.generation, job.context.generation);
         assert!(other.context.generation > job.context.generation);
-        let (_, warm, r) = check_job(input.t.fork(), &env, Store::default(), job);
+        let (_, warm, r) = check_job(base.fork(), &env, Store::default(), job);
         r.unwrap();
         assert_eq!(warm.authorizations(), 1);
-        let (_, kept, r) = check_job(input.t.fork(), &env, warm, same);
+        let (_, kept, r) = check_job(base.fork(), &env, warm, same);
         r.unwrap();
         assert_eq!(kept.authorizations(), 1);
-        let (_, fresh, r) = check_job(input.t.fork(), &env, kept, other);
+        let (_, fresh, r) = check_job(base.fork(), &env, kept, other);
         r.unwrap();
         assert_eq!(fresh.authorizations(), 0);
         assert_eq!(fresh.generation(), Some(other.context.generation));
+        drop(base);
+        input.t.retire(lease);
+        drop(env);
+        input.env.retire_snapshot(env_lease);
         input.flush().unwrap();
     }
 
@@ -2791,7 +2910,7 @@ mod tests {
     static STORES: std::sync::Mutex<Vec<(String, Option<u64>, usize)>> = std::sync::Mutex::new(Vec::new());
 
     pub(super) fn store_probe(env: &Environment, job: &Job, before: Option<u64>, store: &Store) {
-        STORES.lock().unwrap().push((env.names[job.decl.name as usize].to_string(), before, store.authorizations()));
+        STORES.lock().unwrap().push((env.names()[job.decl.name as usize].to_string(), before, store.authorizations()));
     }
 
     /// The generation of the store `name`'s one check was handed, and the authorisations it ran with.
@@ -2808,8 +2927,8 @@ mod tests {
     }
 
     pub(super) fn panic_probe(env: &Environment, job: &Job) {
-        CHECKS.lock().unwrap().push(env.names[job.decl.name as usize].to_string());
-        if *env.names[job.decl.name as usize] == *PANIC_PROBE {
+        CHECKS.lock().unwrap().push(env.names()[job.decl.name as usize].to_string());
+        if *env.names()[job.decl.name as usize] == *PANIC_PROBE {
             PANICKED.lock().unwrap().push(std::thread::current().id());
             panic!("checking thread panic probe");
         }
@@ -2953,10 +3072,15 @@ mod tests {
             }).unwrap();
         }
         input.t.freeze();
-        let env = input.env.snapshot_for_checking();
+        let (env, env_lease) = input.env.snapshot_for_checking();
         let order = [0, 1, 2];
+        let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), reusable) =
-            worker_entry(input.t.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, STORE_BYTES, false);
+            worker_entry(base.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, STORE_BYTES, false);
+        drop(env);
+        input.env.retire_snapshot(env_lease);
+        drop(base);
+        input.t.retire(lease);
         assert!(r.is_err() && panicked && !reusable);
         assert!(covered.is_empty());
     }
@@ -2995,12 +3119,17 @@ mod tests {
     fn pend(input: &mut Input, outcome: Option<Outcome>) {
         let jobs = std::sync::Arc::new(std::mem::take(&mut input.jobs));
         let order = std::sync::Arc::new((0..jobs.len()).collect::<Vec<_>>());
-        let env = std::sync::Arc::new(input.env.snapshot_for_checking());
-        input.pending_batch = Some(PendingBatch { jobs, env, order, reordered: false, store_budget: STORE_BYTES, progress: false });
-        input.pending.push(checkers::run(move || match outcome {
+        let (env, snapshot) = input.env.snapshot_for_checking();
+        input.pending_batch = Some(PendingBatch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES, progress: false });
+        // The worker needs no terms: its fork's family is gone at once.
+        input.t.freeze();
+        let (fork, lease) = input.t.fork_leased();
+        drop(fork);
+        let handle = checkers::run(move || match outcome {
             Some(outcome) => (outcome, true),
             None => panic!("a dead checking worker"),
-        }).unwrap());
+        }).unwrap();
+        input.pending.push(Dispatched { handle, lease });
     }
 
     /// A batch whose workers all return normally without a failure but leave a job uncovered is not accepted: the
@@ -3070,12 +3199,17 @@ mod tests {
             }).unwrap();
         }
         input.t.freeze();
-        let env = input.env.snapshot_for_checking();
+        let (env, env_lease) = input.env.snapshot_for_checking();
         let order: Vec<usize> = (0..10).collect();
         let queues = [std::sync::Mutex::new((0, 0)), std::sync::Mutex::new((0, 10))];
+        let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), _) = worker_entry(
-            input.t.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, STORE_BYTES, false,
+            base.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, STORE_BYTES, false,
         );
+        drop(env);
+        input.env.retire_snapshot(env_lease);
+        drop(base);
+        input.t.retire(lease);
         assert!(r.is_ok() && !panicked);
         assert_eq!(covered, [(5, 10), (3, 5), (2, 3), (1, 2), (0, 1)]);
     }
@@ -3148,7 +3282,7 @@ mod tests {
         use crate::env::Hints;
         let mut input = input_with(1);
         input.read(include_str!("nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
-        let names = |s: &str| input.env.name_map[s];
+        let names = |s: &str| input.env.name_map()[s];
         let (nat, div, eq, refl) = (names("Nat"), names("Nat.div"), names("Eq"), names("Eq.refl"));
         let one = input.t.succ(0);
         let natt = input.t.constant(nat, &[]);
@@ -3175,7 +3309,7 @@ mod tests {
             }).unwrap();
             name
         };
-        let generation = |input: &Input, name: &str| queued(input, input.env.name_map[name]).context.generation;
+        let generation = |input: &Input, name: &str| queued(input, input.env.name_map()[name]).context.generation;
         theorem(&mut input, "gens_x");
         define(&mut input, "gens_a_last", arrow, identity);
         axiom_named(&mut input, crate::nbe::EAGER_REDUCE_NAME, prop);
@@ -3203,10 +3337,12 @@ mod tests {
         assert!(d > c);
         input.t.freeze();
         let jobs = std::mem::take(&mut input.jobs);
+        let (env, snapshot) = input.env.snapshot_for_checking();
         let batch = PendingBatch {
+            snapshot,
             order: std::sync::Arc::new((0..jobs.len()).collect()),
             jobs: std::sync::Arc::new(jobs),
-            env: std::sync::Arc::new(input.env.snapshot_for_checking()),
+            env,
             reordered: true,
             progress: false,
             store_budget: STORE_BYTES,
@@ -3214,7 +3350,241 @@ mod tests {
         let seen = vec![false; batch.jobs.len()];
         let error = input.recheck(&batch, &seen, batch.jobs.len()).unwrap().to_string();
         assert!(error.contains("gens_late"), "{error}");
+        input.release_batch(batch);
         assert_eq!(store_of("gens_d0"), (Some(c), 0));
+    }
+
+    /// Declarations `fd_{tag}{i}` for `i < count`, each `Prop → Prop`.
+    fn declare_identities(input: &mut Input, tag: &str, count: usize) {
+        use crate::declaration::{Declaration, Safety, Signature};
+        use crate::env::Hints;
+        let prop = input.t.node(Node::Sort(0));
+        let bound = input.t.node(Node::Bound(0));
+        let identity = input.t.node(Node::Lam(prop, bound));
+        let arrow = input.t.node(Node::Pi(prop, prop));
+        for i in 0..count {
+            let name = input.env.name(&format!("fd_{tag}{i}"));
+            input.declare(Declaration::Definition {
+                signature: Signature { name, params: vec![], ty: arrow }, value: identity, hints: Hints::Abbrev, safety: Safety::Safe,
+            }).unwrap();
+        }
+    }
+
+    /// A batch whose first or second checking thread cannot start fails with that error and leaves nothing pending:
+    /// a rollback to the checkpoint before it succeeds, and so does a checkpoint after the rollback.
+    #[test]
+    fn a_failed_dispatch_leaves_the_input_to_roll_back() {
+        for starts in [0, 1] {
+            let mut input = input_with(2);
+            let checkpoint = input.checkpoint().unwrap();
+            declare_identities(&mut input, &format!("rb{starts}_"), 8);
+            checkers::tests::plan_starts(starts);
+            let error = input.flush().unwrap_err().to_string();
+            checkers::tests::end_plan();
+            assert!(error.contains("refused by the test"), "{error}");
+            assert!(input.pending.is_empty() && input.pending_batch.is_none());
+            input.rollback(checkpoint).unwrap();
+            input.checkpoint().unwrap();
+        }
+    }
+
+    /// An input whose batch could not be dispatched drops without settling anything.
+    #[test]
+    fn a_failed_dispatch_leaves_the_input_to_drop() {
+        for starts in [0, 1] {
+            let mut input = input_with(2);
+            declare_identities(&mut input, &format!("dr{starts}_"), 8);
+            checkers::tests::plan_starts(starts);
+            assert!(input.flush().is_err());
+            checkers::tests::end_plan();
+            drop(input);
+        }
+    }
+
+    /// The large-release flag of the workers a failed dispatch joined is delivered once, at the spawn error's return,
+    /// as a settled batch's is once after its `finish`.
+    #[test]
+    fn the_large_release_flag_is_delivered_once() {
+        let mut input = input_with(2);
+        declare_identities(&mut input, "lr_", 8);
+        checkers::tests::plan_starts(1);
+        assert!(input.submit(1).is_err());
+        checkers::tests::end_plan();
+        assert!(input.take_large_checking_release());
+        assert!(!input.take_large_checking_release());
+        let mut settled = input_with(2);
+        declare_identities(&mut settled, "ls_", 8);
+        settled.submit(1).unwrap();
+        settled.finish().unwrap();
+        assert!(settled.take_large_checking_release());
+        assert!(!settled.take_large_checking_release());
+    }
+
+    /// Every non-test call of an issue or release of a family, or of the exclusive borrow, is in the reviewed owners
+    /// (the proposal's table of issuers and redeemers): a new caller fails this test until the table is reviewed.
+    #[test]
+    fn lease_operations_are_called_only_from_the_reviewed_owners() {
+        const OPS: [&str; 9] = ["fork_leased", "retire", "retire_snapshot", "snapshot_for_checking", "save_decls",
+            "restore_decls", "discard_decls", "shared_base", "arc_exclusive_mut"];
+        const REVIEWED: [(&str, &str, &str, usize); 30] = [
+            ("env.rs", "begin_transaction", "arc_exclusive_mut", 2), ("env.rs", "commit_transaction", "arc_exclusive_mut", 2),
+            ("env.rs", "replace_view_declaration", "arc_exclusive_mut", 1), ("env.rs", "retire_snapshot", "retire", 2),
+            ("env.rs", "rollback_transaction", "arc_exclusive_mut", 2), ("env.rs", "snapshot_for_checking", "fork_leased", 2),
+            ("parse.rs", "dispatch", "fork_leased", 1), ("parse.rs", "dispatch", "retire", 1),
+            ("parse.rs", "join_abandoned", "retire", 1), ("parse.rs", "recheck", "fork_leased", 1),
+            ("parse.rs", "recheck", "retire", 1), ("parse.rs", "release_batch", "retire_snapshot", 1),
+            ("parse.rs", "settle_batch", "retire", 1), ("parse.rs", "submit_jobs", "snapshot_for_checking", 1),
+            ("parse.rs", "with_saved_decls", "discard_decls", 1), ("parse.rs", "with_saved_decls", "restore_decls", 1),
+            ("parse.rs", "with_saved_decls", "save_decls", 1), ("scope_backend.rs", "fork_leased", "fork_leased", 5),
+            ("scope_backend.rs", "retire", "retire", 5), ("term.rs", "fork_leased", "fork_leased", 4),
+            ("term.rs", "frozen", "shared_base", 2), ("term.rs", "retire", "retire", 4),
+            ("verified_arena.rs", "drain_from", "arc_exclusive_mut", 1), ("verified_arena.rs", "freeze", "arc_exclusive_mut", 1),
+            ("verified_arena.rs", "reserve", "arc_exclusive_mut", 1), ("verified_arena.rs", "truncate", "arc_exclusive_mut", 1),
+            ("verified_interner.rs", "freeze", "arc_exclusive_mut", 1), ("verified_interner.rs", "insert", "arc_exclusive_mut", 1),
+            ("verified_interner.rs", "remove", "arc_exclusive_mut", 1), ("verified_interner.rs", "remove_exact", "arc_exclusive_mut", 1),
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = std::collections::BTreeMap::<(String, String, &str), usize>::new();
+        let mut dirs = vec![root.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if !name.ends_with(".rs") || name.ends_with("tests.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                // The non-test part: up to the first `#[cfg(test)]` item that is a module.
+                let mut cut = text.len();
+                for (at, _) in text.match_indices("#[cfg(test)]") {
+                    let next = text[at + 12..].trim_start();
+                    if next.starts_with("mod ") || next.starts_with("pub(super) mod ") || next.starts_with("pub(crate) mod ") {
+                        cut = at;
+                        break;
+                    }
+                }
+                let file = path.strip_prefix(&root).unwrap().to_string_lossy().to_string();
+                let mut function = String::new();
+                for line in text[..cut].lines() {
+                    if let Some(at) = line.find("fn ") {
+                        let head = line[..at].trim();
+                        if head.is_empty() || head.starts_with("pub") || head == "const" {
+                            function = line[at + 3..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                        }
+                    }
+                    for op in OPS {
+                        for (at, _) in line.match_indices(&format!("{op}(")) {
+                            let before = line[..at].chars().last();
+                            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') || line[..at].ends_with("fn ") {
+                                continue;
+                            }
+                            *found.entry((file.clone(), function.clone(), op)).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let reviewed: std::collections::BTreeMap<_, _> =
+            REVIEWED.iter().map(|&(f, g, op, n)| ((f.to_string(), g.to_string(), op), n)).collect();
+        assert_eq!(found, reviewed);
+    }
+
+    /// A worker that dies fails its batch, and the input rolls back to the checkpoint before it with no lease left
+    /// outstanding: a checkpoint after the rollback opens.
+    #[test]
+    fn a_dead_worker_leaves_the_input_to_roll_back() {
+        let mut input = input_with(1);
+        let checkpoint = input.checkpoint().unwrap();
+        queue_identities(&mut input, &["dw_first", "dw_second"]);
+        pend(&mut input, None);
+        let error = input.flush().unwrap_err().to_string();
+        assert!(error.contains("worker panic"), "{error}");
+        input.rollback(checkpoint).unwrap();
+        input.checkpoint().unwrap();
+    }
+
+    /// The declarations saved for a nested generation, with a batch pending, come back on `Ok` under their own label,
+    /// and stay as the generation left them on `Err`; the batch then settles and a checkpoint opens.
+    #[test]
+    fn saved_declarations_return_on_ok_with_a_batch_pending() {
+        let mut input = input_with(1);
+        declare_identities(&mut input, "sv_", 4);
+        input.submit(STORE_BYTES).unwrap();
+        assert!(input.pending_batch.is_some());
+        let label = input.env.decls_label();
+        let first = input.env.name_map()["fd_sv_0"];
+        let template = (**input.env.decls().get(&first).unwrap()).clone();
+        let extra = input.env.name("sv_extra");
+        let generated = Decl { name: extra, ..template };
+        let with = generated.clone();
+        input.with_saved_decls(|input| {
+            input.env.decls_mut().insert(extra, std::sync::Arc::new(with));
+            Ok(())
+        }).unwrap();
+        assert_eq!(input.env.decls_label(), label);
+        assert!(input.env.decls().get(&extra).is_none());
+        let refused: Result<()> = input.with_saved_decls(|input| {
+            input.env.decls_mut().insert(extra, std::sync::Arc::new(generated));
+            Err("refused".into())
+        });
+        assert!(refused.is_err());
+        assert!(input.env.decls().get(&extra).is_some());
+        input.flush().unwrap();
+        input.checkpoint().unwrap();
+    }
+
+    /// An input dropped with its batch pending while its terms are a stand-in (an unwind between a take of the terms
+    /// and their return leaves one) joins its workers and retires nothing.
+    #[test]
+    fn an_input_with_a_stand_in_for_its_terms_drops_quietly() {
+        let mut input = input_with(1);
+        declare_identities(&mut input, "si_", 4);
+        input.submit(STORE_BYTES).unwrap();
+        let terms = std::mem::take(&mut input.t);
+        drop(input);
+        drop(terms);
+    }
+
+    /// The incremental path with real overlap, for measurement: the export at `LEAP_BENCH_EXPORT` read record by record
+    /// through the same per-line functions as `read`, without deferring submission, so a batch is dispatched at every
+    /// `BATCH` declarations while the parser goes on interning; `KERNEL_THREADS` workers. With the `diagnostic` feature
+    /// it reports two totals over all interners, sampled at each eligible insert into a leased one: those made while a
+    /// worker still held the base and those made after it had let go; and the total of tail entries freezes merged.
+    #[test]
+    #[ignore]
+    fn bench_incremental_overlap() {
+        let path = std::env::var("LEAP_BENCH_EXPORT").expect("LEAP_BENCH_EXPORT names an export");
+        let threads = std::env::var("KERNEL_THREADS").ok().and_then(|t| t.parse().ok()).unwrap_or(4);
+        let mut input = input_with(threads);
+        let file = std::fs::File::open(path).unwrap();
+        let mut doc = crate::json::Document::default();
+        input.recording_deps = true;
+        crate::ingest::lines(std::io::BufReader::with_capacity(1 << 22, file), |line_no, rest| {
+            if line_no > 1 {
+                if let Some(len) = input.fast_line(rest) {
+                    return Ok(len);
+                }
+                if input.clique.is_none() {
+                    if let Some((d, value, theorem, len)) = input.fast_declaration(rest) {
+                        return input.declaration(d, Some(value), theorem).map(|()| len);
+                    }
+                }
+            }
+            let len = memchr::memchr(b'\n', rest).unwrap_or(rest.len());
+            input.general_line(&mut doc, line_no == 1, &rest[..len]).map(|()| len)
+        })
+        .unwrap();
+        input.flush().unwrap();
+        eprintln!("checked {} declarations", input.count);
+        #[cfg(feature = "diagnostic")]
+        {
+            let (held, released, merged) = crate::diagnostic::lease_counts();
+            eprintln!("leased inserts to the tail: {held} while held, {released} after release; merged entries {merged}");
+        }
     }
 
     /// A caught panic and a dead worker are failures that stand for a panic, an ordinary diagnostic is not, whatever
@@ -3294,7 +3664,7 @@ mod tests {
             hints: Hints::Abbrev, safety: crate::declaration::Safety::Safe,
         }).unwrap();
         input.flush().unwrap();
-        assert!(input.env.decls.contains_key(&first) && input.env.decls.contains_key(&second));
+        assert!(input.env.decls().contains_key(&first) && input.env.decls().contains_key(&second));
     }
 
     #[test]
@@ -3342,10 +3712,11 @@ mod tests {
         input.flush().unwrap();
         assert_eq!(input.stores.len(), 1);
         let frozen_len = input.t.nodes.len();
-        let frozen = input.t.frozen();
+        let (fork, lease) = input.t.fork_leased();
+        let frozen = fork.frozen();
         let store = input.stores.pop().unwrap();
         let mut worker = crate::nbe::Engine::new(
-            input.t.fork(), Some(&frozen.nodes), Some(&frozen.meta),
+            fork, Some(frozen.nodes()), Some(frozen.meta()),
             &input.env, None, store, vec![], false, false,
         );
         // Diagnostic read-back creates scratch terms without caching their ids.
@@ -3357,6 +3728,7 @@ mod tests {
         let (_, store) = worker.into_parts();
         input.stores.push(store);
         drop(frozen);
+        input.t.retire(lease);
 
         let value = input.t.node(Node::Lam(sort, bound));
         assert_eq!(value, scratch);
@@ -3448,8 +3820,8 @@ mod tests {
         assert_eq!(fast.exprs.dense, general.exprs.dense);
         assert_eq!(fast.names.dense, general.names.dense);
         let names = |i: &Input| {
-            (0..i.env.names.len())
-                .map(|k| i.env.names[k].clone())
+            (0..i.env.names().len())
+                .map(|k| i.env.names()[k].clone())
                 .collect::<Vec<_>>()
         };
         assert_eq!(names(&fast), names(&general));
@@ -3501,9 +3873,9 @@ mod tests {
                 .commit(crate::ingest::decode(&mut doc, line).unwrap())
                 .unwrap();
         }
-        assert_eq!(general.env.decls.len(), declarations.len());
-        for (n, d) in general.env.decls.iter() {
-            assert_eq!(format!("{:?}", fast.env.decls[n]), format!("{d:?}"));
+        assert_eq!(general.env.decls().len(), declarations.len());
+        for (n, d) in general.env.decls().iter() {
+            assert_eq!(format!("{:?}", fast.env.decls()[n]), format!("{d:?}"));
         }
         for other in [
             r#"{"def":{"all":[1],"hints":{"regular":7},"levelParams":[3],"name":1,"safety":"partial","type":1,"value":2}}"#,
@@ -3977,11 +4349,12 @@ mod redeclaration_tests {
             signature: Signature { name, params: vec![], ty }, unsafe_: false,
         };
         input.declare(declaration.clone()).unwrap();
-        let environment = input.env.decls.clone();
+        let label = input.env.decls_label();
         let count = input.count;
         let jobs = input.jobs.len();
         input.declare(declaration).unwrap();
-        assert!(std::sync::Arc::ptr_eq(&environment, &input.env.decls));
+        // The declarations were neither written nor copied.
+        assert_eq!(input.env.decls_label(), label);
         assert_eq!(input.count, count);
         assert_eq!(input.jobs.len(), jobs);
         input.flush().unwrap();

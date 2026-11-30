@@ -22,7 +22,7 @@ pub(crate) fn declare(input: &mut Input, d: Decl, kind: &str) -> Result<()> {
         "ind" => "Quot.ind",
         _ => return Err("unknown quotient kind".into()),
     };
-    if input.env.names[d.name as usize].as_ref() != expected {
+    if input.env.names()[d.name as usize].as_ref() != expected {
         return Err("invalid quotient name".into());
     }
     // Quotient package types are built from the primitive dependent type operations.

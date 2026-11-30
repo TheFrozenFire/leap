@@ -85,7 +85,7 @@ fn two_simp_lemmas(b: &mut Base) -> (Name, Name) {
 fn modules_outside_each_others_closure_declare_the_same_name() {
     let mut b = base();
     let (n, copy) = two_simp_lemmas(&mut b);
-    assert_eq!(b.input.env.names[copy as usize].as_ref(), "forall_const._simp_2._leap_copy.#1");
+    assert_eq!(b.input.env.names()[copy as usize].as_ref(), "forall_const._simp_2._leap_copy.#1");
     assert_eq!(b.input.display_name(copy), n);
     assert_eq!(b.input.views.declaration_rows.len(), 0);
     for (slot, name) in [(1, n), (2, copy)] {
@@ -265,12 +265,12 @@ fn generated_names_of_a_copied_type_resolve_per_view() {
     let mk = input.env.name("T.mk");
     assert_eq!(resolved(&mut input, 2, &[0], rec), rec);
     let copied = resolved(&mut input, 3, &[1], rec);
-    assert_eq!(input.env.names[copied as usize].as_ref(), "T._leap_copy.#1.rec");
+    assert_eq!(input.env.names()[copied as usize].as_ref(), "T._leap_copy.#1.rec");
     assert_eq!(input.display_name(copied), rec);
     let Kind::Recursor { minors, rules, .. } = &input.env.get(copied).unwrap().kind else { panic!("a recursor") };
     assert_eq!((*minors, rules.len()), (2, 2));
     let copied_mk = resolved(&mut input, 4, &[1], mk);
-    assert_eq!(input.env.names[copied_mk as usize].as_ref(), "T.mk._leap_copy.#1");
+    assert_eq!(input.env.names()[copied_mk as usize].as_ref(), "T.mk._leap_copy.#1");
     assert_eq!(resolved(&mut input, 5, &[0], mk), mk);
 }
 
@@ -550,7 +550,7 @@ fn a_copied_native_package_reduces_to_its_own_constructors() {
     let result = module(&mut input, 1, &[], |input| {
         // The names the view mints for the package's `Bool` declarations, as `declaration_name` mints them.
         input.read(names.as_bytes(), None)?;
-        let all = input.env.name_keys.len() as Name;
+        let all = input.env.name_keys().len() as Name;
         for n in 0..all {
             if has_copy_component(&input.env, n) {
                 let original = uncopied(&mut input.env, n);
@@ -562,7 +562,7 @@ fn a_copied_native_package_reduces_to_its_own_constructors() {
         let marker = input.env.str_name(b, COPY);
         let own = input.env.num_name(marker, 1u8.into());
         let rec = input.env.str_name(own, "rec");
-        let (nat, beq) = (input.env.name_map["Nat"], input.env.name_map["Nat.beq"]);
+        let (nat, beq) = (input.env.name_map()["Nat"], input.env.name_map()["Nat.beq"]);
         let one = input.t.succ(0);
         let two = input.t.succ(one);
         let own_ty = input.t.constant(own, &[]);
@@ -583,7 +583,7 @@ fn a_copied_native_package_reduces_to_its_own_constructors() {
     });
     assert!(result.is_ok(), "{result:?}");
     // The package's `Nat.beq` is not native: its results would be module 0's constructors.
-    let beq = input.env.name_map["Nat.beq"];
+    let beq = input.env.name_map()["Nat.beq"];
     assert!(!crate::native::authorized(&input.t, &input.env, None, beq));
 }
 
@@ -613,7 +613,7 @@ fn a_hidden_blocks_omitted_recursor_name_gets_a_copy() {
     module(&mut input, 0, &[], |input| inductive(input, false)).unwrap();
     // The export lane leaves an omitted recursor's row out of the installed package.
     let rec = input.env.name("T.rec");
-    crate::env::copy_on_write(&mut input.env.decls).remove(&rec);
+    input.env.decls_mut().remove(&rec);
     let ty = input.t.node(Node::Sort(0));
     let declare = |input: &mut Input| {
         let name = input.declaration_name(rec);
@@ -624,7 +624,7 @@ fn a_hidden_blocks_omitted_recursor_name_gets_a_copy() {
     assert!(error.contains("duplicate declaration T.rec"), "{error}");
     module(&mut input, 2, &[], declare).unwrap();
     let copy = resolved(&mut input, 3, &[2], rec);
-    assert_eq!(input.env.names[copy as usize].as_ref(), "T.rec._leap_copy.#1");
+    assert_eq!(input.env.names()[copy as usize].as_ref(), "T.rec._leap_copy.#1");
 }
 
 /// Two modules outside each other's imports each declare `And`, which recognition resolves by spelling, the second
@@ -666,15 +666,20 @@ fn a_store_does_not_carry_one_views_recognitions_into_another() {
     assert_eq!(jobs[1].context.get("And"), None);
     assert_ne!(jobs[0].context.generation, jobs[1].context.generation);
     b.input.t.freeze();
-    let env = b.input.env.snapshot_for_checking();
+    let (env, env_lease) = b.input.env.snapshot_for_checking();
     for (first, second) in [(0, 1), (1, 0)] {
-        let (_, store, r) = crate::parse::check_job(b.input.t.fork(), &env, crate::nbe::Store::default(), &jobs[first]);
+        let (base, lease) = b.input.t.fork_leased();
+        let (_, store, r) = crate::parse::check_job(base.fork(), &env, crate::nbe::Store::default(), &jobs[first]);
         r.unwrap();
         assert_eq!(store.generation(), Some(jobs[first].context.generation));
-        let (_, store, r) = crate::parse::check_job(b.input.t.fork(), &env, store, &jobs[second]);
+        let (_, store, r) = crate::parse::check_job(base.fork(), &env, store, &jobs[second]);
+        drop(base);
+        b.input.t.retire(lease);
         r.unwrap();
         assert_eq!(store.generation(), Some(jobs[second].context.generation));
     }
+    drop(env);
+    b.input.env.retire_snapshot(env_lease);
 }
 
 /// The reserved prelude without `propext`, its `Nat`, `Nat.zero`, `Nat.succ`, `Iff` and `Eq` owned by base module 0
@@ -690,7 +695,7 @@ fn prelude_owned_by_base_module_zero() -> Input {
     input.read(prelude.as_bytes(), None).unwrap();
     input.base_modules(&[("Base0".into(), vec![]), ("Base1".into(), vec![])]).unwrap();
     for name in ["Nat", "Nat.zero", "Nat.succ", "Iff", "Eq"] {
-        let n = input.env.name_map[name];
+        let n = input.env.name_map()[name];
         input.base_owner(n, 0).unwrap();
     }
     input
@@ -794,13 +799,13 @@ fn a_native_result_does_not_reach_a_view_without_its_package() {
         let mut input = Input::new(NonZeroUsize::MIN);
         input.read(include_str!("../nat_reference/v4.35.0.ndjson").as_bytes(), None).unwrap();
         input.base_modules(&[("Base0".into(), vec![]), ("Base1".into(), vec![])]).unwrap();
-        let rec = input.env.name_map["PProd.rec"];
+        let rec = input.env.name_map()["PProd.rec"];
         input.base_owner(rec, 0).unwrap();
         let mut results = Vec::new();
         for m in order {
             let user = input.env.name(&format!("power{m}"));
             let result = module(&mut input, m, &[m - 2], |input| {
-                let names = |s: &str| input.env.name_map[s];
+                let names = |s: &str| input.env.name_map()[s];
                 let (nat, pow, eq, refl) = (names("Nat"), names("Nat.pow"), names("Eq"), names("Eq.refl"));
                 let one = input.t.succ(0);
                 let natt = input.t.constant(nat, &[]);
@@ -890,10 +895,15 @@ fn a_check_refuses_a_numeral_under_a_route_to_a_copy() {
     })
     .unwrap();
     input.t.freeze();
-    let env = input.env.snapshot_for_checking();
-    let nat = env.name_map["Nat"];
-    let (_, _, r) = crate::parse::check_job(input.t.fork(), &env, crate::nbe::Store::default(), &job.unwrap());
+    let (env, env_lease) = input.env.snapshot_for_checking();
+    let nat = env.name_map()["Nat"];
+    let (base, lease) = input.t.fork_leased();
+    let (_, _, r) = crate::parse::check_job(base.fork(), &env, crate::nbe::Store::default(), &job.unwrap());
+    drop(base);
+    input.t.retire(lease);
     assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(nat).to_string()));
+    drop(env);
+    input.env.retire_snapshot(env_lease);
 }
 
 /// Masking partial axioms is refused while checks are queued, which read the declarations unmasked.
@@ -937,14 +947,19 @@ fn a_rollback_or_an_ownership_starts_a_context_generation() {
     .unwrap();
     b.input.flush().unwrap();
     b.input.t.freeze();
-    let env = b.input.env.snapshot_for_checking();
+    let (env, env_lease) = b.input.env.snapshot_for_checking();
     for pair in [[0, 1], [2, 3]] {
         let [earlier, later] = pair.map(|i| &jobs[i]);
         assert!(later.context.generation > earlier.context.generation);
-        let (_, warm, r) = crate::parse::check_job(b.input.t.fork(), &env, crate::nbe::Store::default(), earlier);
+        let (base, lease) = b.input.t.fork_leased();
+        let (_, warm, r) = crate::parse::check_job(base.fork(), &env, crate::nbe::Store::default(), earlier);
         r.unwrap();
-        let (_, store, r) = crate::parse::check_job(b.input.t.fork(), &env, warm, later);
+        let (_, store, r) = crate::parse::check_job(base.fork(), &env, warm, later);
+        drop(base);
+        b.input.t.retire(lease);
         r.unwrap();
         assert_eq!(store.generation(), Some(later.context.generation));
     }
+    drop(env);
+    b.input.env.retire_snapshot(env_lease);
 }

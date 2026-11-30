@@ -93,7 +93,7 @@ impl Input {
                 // The members of the block installed after it, which a block installed whole would have in scope; an
                 // uninterpreted body is never unfolded, so no check reaches through it.
                 let scope: Vec<(Name, usize)> = if matches!(d.kind, Kind::Definition { .. }) {
-                    let later = block.iter().copied().filter(|n| *n != d.name && !self.env.decls.contains_key(n));
+                    let later = block.iter().copied().filter(|n| *n != d.name && !self.env.decls().contains_key(n));
                     std::iter::once(d.name).chain(later).map(|n| (n, d.params.len())).collect()
                 } else {
                     Vec::new()
@@ -114,7 +114,7 @@ impl Input {
         self.reject_copy_name(d.name)?;
         if self.env.taken(d.name) {
             return Err(
-                crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names[d.name as usize])),
+                crate::error::Error::structured(crate::error::KernelException::AlreadyDeclared { name: d.name }, format!("duplicate declaration {}", self.env.names()[d.name as usize])),
             );
         }
         crate::builtins::validate(&mut self.t, &self.env, None, &d)?;
