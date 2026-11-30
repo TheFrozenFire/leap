@@ -2,13 +2,13 @@ import Lean
 import Aeneas
 
 /-!
-# Probe Tactics: Admissibility, Monad-Step, and Store/Engine Preservation
+# Probe Tactics: Admissibility, Monad-Step, and Engine-Extension Helpers
 
-Three lightweight, fast tactics for Aeneas-extracted evaluator proofs:
+Provides:
 1. `admissible_spec` / `admissible_struct` — automatic CCPO admissibility over `MutualTuple`.
-2. `mstep` / `mstep_ok` / `mstep_skip` / `err_done` — safe `Aeneas.Std.Result` monad stepping
-   without `change (do ...)` blocks or higher-order `bind_eq_ok` misfires.
-3. Structure-preservation helpers for `EngineExtends` / `StoreInv`.
+2. `mstep` / `mstep_ok` / `mstep_skip` / `mstep_contra` / `err_done` — monadic stepping for
+   `Aeneas.Std.Result` goals.
+3. `engine_ext_refl` — identity `EngineExtends` helper from `StoreExtends`.
 -/
 
 open Lean Elab Tactic Meta
@@ -202,9 +202,9 @@ def prepareHeadBind (hName : Name) : TacticM Unit := do
     evalTactic (← `(tactic| dsimp only at $hId:ident))
     normResultHyp hName
 
-/-- `mstep h => pat, hstep`: safely peel one monadic bind from `h : (do let x ← m; f x) = ok r`,
+/-- `mstep h => pat, hstep`: peel one monadic bind from `h : (do let x ← m; f x) = ok r`,
     normalizing leading `let`/`if`/`lift`/`ok >>=`, binding `pat` and `hstep : m = ok pat`, and
-    updating `h` to `f pat = ok r`. Never misfires via higher-order unification! -/
+    updating `h` to `f pat = ok r`. -/
 syntax "mstep " ident " => " rcasesPat ", " ident : tactic
 elab_rules : tactic
   | `(tactic| mstep $h => $pat, $hstep) => do
@@ -240,23 +240,24 @@ macro "mstep_ok " h:ident : tactic =>
        try obtain ⟨rfl, rfl, rfl⟩ := h_ok_inj__;
        try obtain ⟨rfl, rfl⟩ := h_ok_inj__)))
 
-/-- `mstep_ok_none h`: discharge an impossible `Result.ok a = Result.ok b` (e.g. `none = some _`). -/
+/-- `mstep_contra h`: discharge an impossible `Result.ok a = Result.ok b` (e.g. `none = some _`). -/
 macro "mstep_contra " h:ident : tactic =>
   `(tactic| (
     try simp only [Aeneas.Std.lift, Aeneas.Std.Result.bind_ok, Bool.false_eq_true,
       not_false_eq_true, not_true_eq_false, ↓reduceIte] at $h:ident
     cases Aeneas.Std.Result.ok_injective $h))
 
-/-- `err_done he hwf h`: close an `Err` branch of a `Result.ok (core.result.Result.Err _, en) = Result.ok (res, en')` goal. -/
-macro "err_done " he:term:arg hwf:term:arg h:ident : tactic =>
+/-- `err_done hwf he h`: close an `Err` branch of a `PreservesEngine W en en' ∧ (r = .Ok _ → _)` goal. -/
+macro "err_done " hwf:term:arg he:term:arg h:ident : tactic =>
   `(tactic| (
     mstep_ok $h
-    exact ⟨$he, $hwf, fun _ hc => by cases hc⟩))
+    exact ⟨⟨$hwf, $he⟩, fun hc => by cases hc⟩))
 
 /-- `engine_ext_refl hsext`: prove `EngineExtends en { en with s := ... }` from `hsext : StoreExtends en.s ...`. -/
 macro "engine_ext_refl " hsext:term : tactic =>
   `(tactic| exact {
-    store := $hsext, tEq := rfl, nodesEq := rfl, metaEq := rfl, envEq := rfl,
-    localsEq := rfl, paramsEq := rfl, scopeEq := rfl, unsafeEq := rfl, firstTrialEq := rfl, dEq := rfl })
+    nodesEq := rfl, metaEq := rfl, envEq := rfl, paramsEq := rfl, unsafeEq := rfl,
+    scopeEq := rfl, dEq := rfl, depthEq := rfl, depthLimitEq := rfl,
+    firstTrialEq := rfl, localsEq := rfl, storeExt := $hsext })
 
 end Probe.Tactics

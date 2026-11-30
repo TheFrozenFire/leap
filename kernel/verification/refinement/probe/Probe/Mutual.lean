@@ -2,23 +2,14 @@ import Lean
 import Kernel
 
 /-!
-# Modular Fixed-Point Induction Infrastructure for the 178-Definition Evaluator Block
+# Modular Fixed-Point Induction Infrastructure for the Evaluator Mutual Block
 
-Lean 4.36 compiles the 178-definition `mutual ... partial_fixpoint ... end` block into a single
-`Lean.Order.fix` over a 178-component right-nested `PProd` (`Kernel.nbe.reduction.Engine.scoped_whnf.mutual`).
-Auto-generating `fixpoint_induct` hits `maxRecDepth` trying to curry all 178 motives at once.
-
-This module extracts:
-- `MutualTuple`, `instCCPO_mutual`, `stepFn_all` directly from `scoped_whnf.mutual`;
-- named projections `proj_<name>`, standalone per-function step definitions `step_<name>`,
-  exact definitional equations `proj_<name>_step_eq : proj_<name> (stepFn_all x) = step_<name> x`,
-  fixpoint equalities `proj_<name>_mutual : proj_<name> scoped_whnf.mutual = Kernel.<fn>`,
-  and projection admissibility lemmas `admissible_proj_<name>` for each component on step one's
-  actual call graph;
-- the master induction combinator `eval_mutual_induct` from `Lean.Order.fix_induct`.
-
-Each component step can then be proved in its own independent Lean file without ever elaborating
-the other 177 function bodies.
+Extracts `MutualTuple`, `instCCPO_mutual`, `stepFn_all`, and `stepFn_all_mono` from the
+178-component `Lean.Order.fix` underlying `Kernel.nbe.reduction.Engine.scoped_whnf.mutual`,
+together with per-component projections `proj_<name>`, step bodies `step_<name>`, definitional
+step equalities `proj_<name>_step_eq`, fixpoint equalities `proj_<name>_mutual`, projection
+admissibility lemmas `admissible_proj_<name>`, and the master induction combinator
+`eval_mutual_induct`.
 -/
 
 namespace Probe.Mutual
@@ -93,35 +84,69 @@ elab "#gen_eval_mutual" : command => liftTermElabM do
 
   let comps ← extractMutualComponents
 
-  -- Exact 26 mutual components on step one's call graph (`P`, `idProp`, `D`)
-  -- plus `whnf_walk`/`step` so `whnf` closes over all step-one values without shape guards.
+  -- Closed 53-component slice covering evaluation, WHNF, binder/Pi operations, value typing,
+  -- sort/prop levels, full/conditional inference (including Lam/Pi retry arms), and conversion
+  -- (including conv_pis, conv_cold, proof_irrelevant, and signature computation).
   let selected : List (Nat × String × Name) := [
-    (1,   "whnf_walk",            `Kernel.nbe.Engine.whnf_walk),
-    (2,   "whnf_walk_loop0",      `Kernel.nbe.Engine.whnf_walk_loop0),
-    (3,   "step",                 `Kernel.nbe.Engine.step),
-    (4,   "step_c",               `Kernel.nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFailure.call_once),
-    (9,   "eval",                 `Kernel.nbe.Engine.eval),
-    (10,  "eval_leaf",            `Kernel.nbe.Engine.eval_leaf),
-    (13,  "eval_memo",            `Kernel.nbe.Engine.eval_memo),
-    (14,  "eval_memo_c2",         `Kernel.nbe.Engine.eval_memo.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once),
-    (15,  "eval_compound",        `Kernel.nbe.Engine.eval_compound),
-    (19,  "pi_apply",             `Kernel.nbe.Engine.pi_apply),
-    (21,  "infer",                `Kernel.nbe.Engine.infer),
-    (23,  "infer_compound",       `Kernel.nbe.Engine.infer_compound),
-    (25,  "source_sort_level",    `Kernel.nbe.Engine.source_sort_level),
-    (26,  "sort_level",           `Kernel.nbe.Engine.sort_level),
-    (27,  "whnf",                 `Kernel.nbe.Engine.whnf),
-    (30,  "infer_compound_loop1", `Kernel.nbe.Engine.infer_compound_loop1),
-    (31,  "check_argument",       `Kernel.nbe.Engine.check_argument),
-    (32,  "conv_types",           `Kernel.nbe.Engine.conv_types),
-    (39,  "value_type",           `Kernel.nbe.Engine.value_type),
-    (43,  "lam_domain",           `Kernel.nbe.Engine.lam_domain),
-    (53,  "pi_domain",            `Kernel.nbe.Engine.pi_domain),
-    (54,  "ty_pi",                `Kernel.nbe.Engine.ty_pi),
-    (55,  "ty_value",             `Kernel.nbe.Engine.ty_value),
-    (56,  "head_type",            `Kernel.nbe.Engine.head_type),
-    (57,  "const_type",           `Kernel.nbe.Engine.const_type),
-    (100, "infer_c2",             `Kernel.nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once)
+    -- Evaluation (5)
+    (9,   "eval",                  `Kernel.nbe.Engine.eval),
+    (10,  "eval_leaf",             `Kernel.nbe.Engine.eval_leaf),
+    (13,  "eval_memo",             `Kernel.nbe.Engine.eval_memo),
+    (14,  "eval_memo_c2",          `Kernel.nbe.Engine.eval_memo.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once),
+    (15,  "eval_compound",         `Kernel.nbe.Engine.eval_compound),
+    -- WHNF (5)
+    (27,  "whnf",                  `Kernel.nbe.Engine.whnf),
+    (1,   "whnf_walk",             `Kernel.nbe.Engine.whnf_walk),
+    (2,   "whnf_walk_loop0",       `Kernel.nbe.Engine.whnf_walk_loop0),
+    (3,   "step",                  `Kernel.nbe.Engine.step),
+    (4,   "step_c",                `Kernel.nbe.Engine.step.closure.Insts.CoreOpsFunctionFnOnceTupleMut6EngineResultOptionVFailure.call_once),
+    -- Binder / Pi / constant type (7)
+    (43,  "lam_domain",            `Kernel.nbe.Engine.lam_domain),
+    (53,  "pi_domain",             `Kernel.nbe.Engine.pi_domain),
+    (54,  "ty_pi",                 `Kernel.nbe.Engine.ty_pi),
+    (55,  "ty_value",              `Kernel.nbe.Engine.ty_value),
+    (19,  "pi_apply",              `Kernel.nbe.Engine.pi_apply),
+    (20,  "instantiate",           `Kernel.nbe.Engine.instantiate),
+    (57,  "const_type",            `Kernel.nbe.Engine.const_type),
+    -- Value typing and sort/prop levels (11)
+    (39,  "value_type",            `Kernel.nbe.Engine.value_type),
+    (56,  "head_type",             `Kernel.nbe.Engine.head_type),
+    (25,  "source_sort_level",     `Kernel.nbe.Engine.source_sort_level),
+    (26,  "sort_level",            `Kernel.nbe.Engine.sort_level),
+    (44,  "value_sort_level",      `Kernel.nbe.Engine.value_sort_level),
+    (40,  "type_level",            `Kernel.nbe.Engine.type_level),
+    (41,  "type_level_c",          `Kernel.nbe.Engine.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once),
+    (42,  "type_level_cc",         `Kernel.nbe.Engine.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once),
+    (72,  "is_prop_type",          `Kernel.nbe.Engine.is_prop_type),
+    (73,  "is_prop_type_c",        `Kernel.nbe.Engine.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFailure.call_once),
+    (74,  "is_prop_type_cc",       `Kernel.nbe.Engine.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once),
+    -- Inference (7)
+    (21,  "infer",                 `Kernel.nbe.Engine.infer),
+    (100, "infer_c2",              `Kernel.nbe.Engine.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once),
+    (23,  "infer_compound",        `Kernel.nbe.Engine.infer_compound),
+    (30,  "infer_compound_loop1",  `Kernel.nbe.Engine.infer_compound_loop1),
+    (29,  "infer_compound_c2",     `Kernel.nbe.Engine.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once),
+    (24,  "infer_compound_c4",     `Kernel.nbe.Engine.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once),
+    (31,  "check_argument",        `Kernel.nbe.Engine.check_argument),
+    -- Conversion (18)
+    (32,  "conv_types",            `Kernel.nbe.Engine.conv_types),
+    (33,  "conv",                  `Kernel.nbe.Engine.conv),
+    (34,  "conv_loop0",            `Kernel.nbe.Engine.conv_loop0),
+    (35,  "conv_c",                `Kernel.nbe.Engine.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFailure.call_once),
+    (36,  "conv_step",             `Kernel.nbe.Engine.conv_step),
+    (95,  "conv_pis",              `Kernel.nbe.Engine.conv_pis),
+    (96,  "conv_pis_c",            `Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut),
+    (97,  "conv_pis_c_loop",       `Kernel.nbe.Engine.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop),
+    (81,  "conv_spines",           `Kernel.nbe.Engine.conv_spines),
+    (37,  "conv_cold",             `Kernel.nbe.Engine.conv_cold),
+    (71,  "proof_irrelevant",      `Kernel.nbe.Engine.proof_irrelevant),
+    (75,  "static_proof",          `Kernel.nbe.Engine.static_proof),
+    (76,  "signature",             `Kernel.nbe.Engine.signature),
+    (77,  "declared_signature",    `Kernel.nbe.Engine.declared_signature),
+    (78,  "telescope_signature",   `Kernel.nbe.Engine.telescope_signature),
+    (79,  "telescope_signature_c", `Kernel.nbe.Engine.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFailure.call_once),
+    (62,  "conv_structure_eta",    `Kernel.nbe.Engine.conv_structure_eta),
+    (38,  "conv_unit",             `Kernel.nbe.Engine.conv_unit)
   ]
 
   let mutTyC := mkConst `Probe.Mutual.MutualTuple
