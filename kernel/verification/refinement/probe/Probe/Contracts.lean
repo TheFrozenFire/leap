@@ -84,8 +84,19 @@ structure StoreInv (W : EvalWorld) (s : Kernel.nbe.Store) : Prop extends
     StoreCore W s, CachesInv W s
 
 /-- `StoreInvTransport`: transport of `StoreInv` across any monotone world step `WorldCompat W₁ W₂`
-(extended arenas, extended logical environment and binding table, arbitrary new ambient
-`(ps, unsafe_, partial_)`). -/
+within one synthetic context generation (extended arenas, extended logical environment and binding
+table, equal spelling resolution on both sides, arbitrary new ambient `(ps, unsafe_, partial_)`).
+Per the signed table split (`ideas/kernel-refinement.md`), arenas and structural interning tables
+(`u`, `vals` payload, `spines`, `spine_args`, `envs`, `frame_values`, `lists`, `nats`, `substs`,
+`sorts`, `prop_val`, `vars`, `nat_ids`, `neus`, `extended`, `frame_ids`, `pruned` hints,
+`exact_vars`, `sparse_envs`, `sparse_keys`, `complete_envs`, `list1`, `list2`, `list_ids`,
+`imported`, `const_lists`, `const_subst_lists`, `subst_levels`, `subst_lists`, `scopes`,
+`last_scope`) persist under arena extension (`locals` and `local_ids` are empty in declaration
+jobs, which open no local); `level_eqs` quantifies over every valuation; positive semantic caches
+weaken along `E ⟶ E'` and `K ⊆ K'`; stamped full-inference caches are guarded by scope equality
+or `ANY_SCOPE`; negative caches carry no positive conclusion; equal spelling resolution removes
+absence premises. A context-generation change replaces the store with `Store::default` (dropping
+`signatures` and `native`, which `clear`/`release` keep). -/
 theorem StoreInv.transport {W₁ W₂ : EvalWorld} {s : Kernel.nbe.Store}
     (hs : StoreInv W₁ s) (hW : WorldCompat W₁ W₂) : StoreInv W₂ s where
   toStoreCore := hs.toStoreCore.monoWorld hW
@@ -132,6 +143,30 @@ theorem StoreInv.transport {W₁ W₂ : EvalWorld} {s : Kernel.nbe.Store}
     hs.equalInv idx i hi hne W' s' (hW.trans hW')
   levelEqsInv := hs.levelEqsInv
 
+/-- All job indices that used a store since its last reset lie strictly below `i` (or none have
+used it yet). Note: "last used at a lower index" is NOT sufficient (a store used at 250, then 5,
+then 10 still holds entries written at 250; cold re-check threads a store returned by a failed
+batch across `0..before` without clearing it while within budget and generation). For Step One
+(`3 < REORDER_MIN_JOBS = 256`, single `Cursor`, fresh store, no cold re-check), the histories are
+`[]`, `[0]`, `[0, 1]`, each strictly below `0`, `1`, `2`. -/
+def StoreUsesBelow (i : Nat) (uses : List Nat) : Prop :=
+  ∀ j ∈ uses, j < i
+
+/-- Job-indexed transport: if every job that used `s` since its last reset lies strictly below `i`
+within one context generation, and `s` carries `StoreInv` from its reset/prior use, then `s`
+satisfies `StoreInv (worlds i) s`. -/
+theorem StoreInv.transport_from_uses {worlds : Nat → EvalWorld}
+    (hMono : ∀ a b, a < b → WorldCompat (worlds a) (worlds b))
+    {i : Nat} {uses : List Nat} {s : Kernel.nbe.Store}
+    (hHist : StoreUsesBelow i uses)
+    (hInv : (uses = [] ∧ StoreInv (worlds 0) s) ∨ (∃ j ∈ uses, StoreInv (worlds j) s)) :
+    StoreInv (worlds i) s := by
+  rcases hInv with ⟨_, h0⟩ | ⟨j, hj, hjInv⟩
+  · cases i with
+    | zero => exact h0
+    | succ k => exact h0.transport (hMono 0 (k + 1) (Nat.succ_pos k))
+  · exact hjInv.transport (hMono j i (hHist j hj))
+
 /-! ### 2. Engine Invariant (`EngineWF`), Transitions, and `Terms` Prefix Stability -/
 
 /-- Monotone extension of a `Kernel.term.Terms` storage (nodes, metadata, and source levels). -/
@@ -155,6 +190,7 @@ structure EngineWF (W : EvalWorld) (en : Kernel.nbe.Engine) : Prop where
   nodesAgree : ∀ i, i < en.nodes.val.length → en.nodes.val[i]? = W.nodes i
   arenaNodesAgree : ∀ i, arenaCell en.t.scope.nodes i = W.nodes i
   metaArenaWF : InMemoryArenaWF en.t.scope.meta
+  nodesMetaLenEq : arenaLen en.t.scope.nodes = arenaLen en.t.scope.meta
   metaAgree : ∀ i, i < en.meta.val.length → en.meta.val[i]? = W.meta i
   arenaMetaAgree : ∀ i, arenaCell en.t.scope.meta i = W.meta i
   srcLevelsWF : LevelArenaWF en.t.u.levels
@@ -309,12 +345,86 @@ def StepOneEnvEntries (W : EvalWorld) (s : Kernel.nbe.Store) (env e : U32) : Pro
     ∀ i u, LooseIn W.nodes e i → get i = some u →
       ∃ lvl ty, slotVal s u = some (.Neutral (.Var lvl ty) 0#u32)
 
-/-- Slice-only value-shape invariant on `s.vals`, kept outside `StoreInv` and all `*Post`
-definitions: every allocated slot is `Unused`, `Sort`, `Pi` over `StepOneEvalExpr`, `LamType`
-over `StepOneInferExpr` with bare-rigid captures on loose positions, a bare rigid `Var`, or a
-bare non-reducible constant neutral (`Class.Opaque`). -/
+/-- Bundled syntactic guard for `eval`: `StepOneEvalExpr`, `¬ HasFree`, `NoFutureRefs`. -/
+structure EvalGuard (W : EvalWorld) (env : Kernel.env.Environment) (e : U32) : Prop where
+  eval : StepOneEvalExpr W env e
+  noFree : ¬ HasFree W.nodes e
+  noFuture : NoFutureRefs W env e
+
+/-- Bundled syntactic guard for `infer`: `StepOneInferExpr`, `¬ HasFree`, `NoFutureRefs`. -/
+structure InferGuard (W : EvalWorld) (env : Kernel.env.Environment) (e : U32) : Prop where
+  infer : StepOneInferExpr W env e
+  noFree : ¬ HasFree W.nodes e
+  noFuture : NoFutureRefs W env e
+
+theorem EvalGuard.piDom {W env e d b} (h : EvalGuard W env e) (hn : W.nodes e.val = some (.Pi d b)) :
+    EvalGuard W env d := by
+  cases h.eval with
+  | pi hn' _ hd _ =>
+    cases Option.some.inj (hn.symm.trans hn')
+    exact ⟨hd, fun hf => h.noFree (.piDom hn hf), fun c hc hg => h.noFuture c (.piDom hn hc) hg⟩
+  | bound hn' | sort hn' | constOpaque hn' _ => simp [hn] at hn'
+
+theorem EvalGuard.piBody {W env e d b} (h : EvalGuard W env e) (hn : W.nodes e.val = some (.Pi d b)) :
+    EvalGuard W env b := by
+  cases h.eval with
+  | pi hn' _ _ hb =>
+    cases Option.some.inj (hn.symm.trans hn')
+    exact ⟨hb, fun hf => h.noFree (.piBody hn hf), fun c hc hg => h.noFuture c (.piBody hn hc) hg⟩
+  | bound hn' | sort hn' | constOpaque hn' _ => simp [hn] at hn'
+
+theorem InferGuard.piDom {W env e d b} (h : InferGuard W env e) (hn : W.nodes e.val = some (.Pi d b)) :
+    InferGuard W env d := by
+  cases h.infer with
+  | pi hn' _ _ hd _ =>
+    cases Option.some.inj (hn.symm.trans hn')
+    exact ⟨hd, fun hf => h.noFree (.piDom hn hf), fun c hc hg => h.noFuture c (.piDom hn hc) hg⟩
+  | bound hn' | sort hn' | constMono hn' | lam hn' _ _ _ _ | app hn' _ _ _ _ => simp [hn] at hn'
+
+theorem InferGuard.piBody {W env e d b} (h : InferGuard W env e) (hn : W.nodes e.val = some (.Pi d b)) :
+    InferGuard W env b := by
+  cases h.infer with
+  | pi hn' _ _ _ hb =>
+    cases Option.some.inj (hn.symm.trans hn')
+    exact ⟨hb, fun hf => h.noFree (.piBody hn hf), fun c hc hg => h.noFuture c (.piBody hn hc) hg⟩
+  | bound hn' | sort hn' | constMono hn' | lam hn' _ _ _ _ | app hn' _ _ _ _ => simp [hn] at hn'
+
+theorem InferGuard.lamDomEval {W env e a b} (h : InferGuard W env e) (hn : W.nodes e.val = some (.Lam a b)) :
+    EvalGuard W env a := by
+  cases h.infer with
+  | lam hn' _ hev _ _ =>
+    cases Option.some.inj (hn.symm.trans hn')
+    exact ⟨hev, fun hf => h.noFree (.lamDom hn hf), fun c hc hg => h.noFuture c (.lamDom hn hc) hg⟩
+  | bound hn' | sort hn' | constMono hn' | pi hn' _ _ _ _ | app hn' _ _ _ _ => simp [hn] at hn'
+
+theorem InferGuard.lamDom {W env e a b} (h : InferGuard W env e) (hn : W.nodes e.val = some (.Lam a b)) :
+    InferGuard W env a := by
+  cases h.infer with
+  | lam hn' _ _ hinf _ =>
+    cases Option.some.inj (hn.symm.trans hn')
+    exact ⟨hinf, fun hf => h.noFree (.lamDom hn hf), fun c hc hg => h.noFuture c (.lamDom hn hc) hg⟩
+  | bound hn' | sort hn' | constMono hn' | pi hn' _ _ _ _ | app hn' _ _ _ _ => simp [hn] at hn'
+
+theorem InferGuard.lamBody {W env e a b} (h : InferGuard W env e) (hn : W.nodes e.val = some (.Lam a b)) :
+    InferGuard W env b := by
+  cases h.infer with
+  | lam hn' _ _ _ hb =>
+    cases Option.some.inj (hn.symm.trans hn')
+    exact ⟨hb, fun hf => h.noFree (.lamBody hn hf), fun c hc hg => h.noFuture c (.lamBody hn hc) hg⟩
+  | bound hn' | sort hn' | constMono hn' | pi hn' _ _ _ _ | app hn' _ _ _ _ => simp [hn] at hn'
+
+theorem EvalGuard.monoEnv {W env env' e} (h : EvalGuard W env e) (heq : env' = env) :
+    EvalGuard W env' e := heq ▸ h
+
+theorem InferGuard.monoEnv {W env env' e} (h : InferGuard W env e) (heq : env' = env) :
+    InferGuard W env' e := heq ▸ h
+
+/-- Slice-only value-shape invariant on `s.vals` (plus monomorphic `subst = NONE_U32` on `s.envs`),
+kept outside `StoreInv` and all `*Post` definitions: every allocated slot is `Unused`, `Sort`, `Pi`
+over `StepOneEvalExpr`, `LamType` over `StepOneInferExpr` with bare-rigid captures on loose
+positions, a bare rigid `Var`, or a bare non-reducible constant neutral (`Class.Opaque`). -/
 def SliceStore (W : EvalWorld) (env : Kernel.env.Environment) (s : Kernel.nbe.Store) : Prop :=
-  ∀ i (hi : i < s.vals.val.length),
+  (∀ i (hi : i < s.vals.val.length),
     match (s.vals.val[i]'hi).val with
     | .Unused | .«Sort» _ => True
     | .Pi dom _ body =>
@@ -331,11 +441,92 @@ def SliceStore (W : EvalWorld) (env : Kernel.env.Environment) (s : Kernel.nbe.St
       sp = 0#u32 ∧ lsIdx = 0#u32 ∧
       ((∃ d, Kernel.env.Environment.get env cname = Result.ok (core.result.Result.Ok d)) →
         ∃ occ, W.B.resolve cname = some occ)
-    | _ => False
+    | _ => False) ∧
+  (∀ i (hi : i < s.envs.val.length), (s.envs.val[i]'hi).subst = NONE_U32)
 
 /-- Combined engine invariant for the step-one mutual slice. -/
 def SliceEngineWF (W : EvalWorld) (en : Kernel.nbe.Engine) : Prop :=
   EngineWF W en ∧ SliceStore W en.env en.s ∧ StepOneEnvDecls W en.env
+
+/-- Syntactic well-formedness of a `nbe.Ty` payload for `ty_value` / diagnostic construction. -/
+def TyWF (W : EvalWorld) (env : Kernel.env.Environment) (s : Kernel.nbe.Store)
+    (t : Kernel.nbe.Ty) : Prop :=
+  match t with
+  | .Value v => v.val < s.vals.val.length
+  | .Term envId e =>
+    envId.val < s.envs.val.length ∧ StepOneEvalExpr W env e ∧
+    ¬ HasFree W.nodes e ∧ NoFutureRefs W env e
+
+/-- Syntactic well-formedness of a `DiagnosticExpr` payload (all embedded handles in-bounds). -/
+def DiagnosticExprWF (s : Kernel.nbe.Store) (expr : Kernel.nbe.diagnostic.DiagnosticExpr) : Prop :=
+  match expr with
+  | .Value v => v.val < s.vals.val.length
+  | .Source envId _ => envId.val < s.envs.val.length
+  | .Application f a => f.val < s.vals.val.length ∧ a.val < s.vals.val.length
+  | .Projection v _ _ => v.val < s.vals.val.length
+
+/-- Syntactic well-formedness of a `DiagnosticKind` payload: all embedded values/envs in-bounds and
+all embedded `Ty` terms satisfy `TyWF` (so `build_diagnostic`'s `ty_value`/`quote` stay on slice). -/
+def DiagnosticKindWF (W : EvalWorld) (env : Kernel.env.Environment) (s : Kernel.nbe.Store)
+    (k : Kernel.nbe.diagnostic.DiagnosticKind) : Prop :=
+  match k with
+  | .Mismatch m =>
+    m.dom.val < s.vals.val.length ∧ m.at.val < s.vals.val.length ∧
+    TyWF W env s m.fn_type ∧ m.env.val < s.envs.val.length
+  | .FunExpected expr _ => DiagnosticExprWF s expr
+  | .TypeExpected expr => DiagnosticExprWF s expr
+  | .InvalidProj expr _ => DiagnosticExprWF s expr
+  | .ExprTypeMismatch e ty => e.val < s.vals.val.length ∧ ty.val < s.vals.val.length
+  | .LetTypeMismatch _ g e => g.val < s.vals.val.length ∧ e.val < s.vals.val.length
+  | .AppTypeMismatch app fn_type arg_type =>
+    DiagnosticExprWF s app ∧ TyWF W env s fn_type ∧ arg_type.val < s.vals.val.length
+
+/-- Syntactic well-formedness of a `nbe.Failure` returned by evaluator operations on the slice. -/
+def FailureWF (W : EvalWorld) (env : Kernel.env.Environment) (s : Kernel.nbe.Store)
+    (f : Kernel.nbe.Failure) : Prop :=
+  match f with
+  | .Error _ => True
+  | .Diagnostic p =>
+    DiagnosticKindWF W env s p.kind ∧
+    ∀ entry ∈ p.binders.val, entry.2.1.val < s.vals.val.length
+
+theorem DiagnosticExprWF.mono {s s' : Kernel.nbe.Store} (hse : StoreExtends s s')
+    {expr} (h : DiagnosticExprWF s expr) : DiagnosticExprWF s' expr := by
+  cases expr with
+  | Value v => exact Nat.lt_of_lt_of_le h hse.valsLen
+  | Source envId _ => exact Nat.lt_of_lt_of_le h hse.envsLen
+  | Application f a => exact ⟨Nat.lt_of_lt_of_le h.1 hse.valsLen, Nat.lt_of_lt_of_le h.2 hse.valsLen⟩
+  | Projection v _ _ => exact Nat.lt_of_lt_of_le h hse.valsLen
+
+theorem TyWF.monoStore {W env s s'} (hse : StoreExtends s s') {t} (h : TyWF W env s t) :
+    TyWF W env s' t := by
+  cases t with
+  | Value v => exact Nat.lt_of_lt_of_le h hse.valsLen
+  | Term envId e => exact ⟨Nat.lt_of_lt_of_le h.1 hse.envsLen, h.2⟩
+
+theorem FailureWF.monoStore {W env s s'} (hse : StoreExtends s s') {f} (h : FailureWF W env s f) :
+    FailureWF W env s' f := by
+  cases f with
+  | Error _ => trivial
+  | Diagnostic p =>
+    refine ⟨?_, fun e he => Nat.lt_of_lt_of_le (h.2 e he) hse.valsLen⟩
+    cases hk : p.kind with
+    | Mismatch m =>
+      have h0 := h.1; rw [hk] at h0
+      exact ⟨Nat.lt_of_lt_of_le h0.1 hse.valsLen, Nat.lt_of_lt_of_le h0.2.1 hse.valsLen,
+        h0.2.2.1.monoStore hse, Nat.lt_of_lt_of_le h0.2.2.2 hse.envsLen⟩
+    | FunExpected expr _ => have h0 := h.1; rw [hk] at h0; exact h0.mono hse
+    | TypeExpected expr => have h0 := h.1; rw [hk] at h0; exact h0.mono hse
+    | InvalidProj expr _ => have h0 := h.1; rw [hk] at h0; exact h0.mono hse
+    | ExprTypeMismatch e ty =>
+      have h0 := h.1; rw [hk] at h0
+      exact ⟨Nat.lt_of_lt_of_le h0.1 hse.valsLen, Nat.lt_of_lt_of_le h0.2 hse.valsLen⟩
+    | LetTypeMismatch _ g e =>
+      have h0 := h.1; rw [hk] at h0
+      exact ⟨Nat.lt_of_lt_of_le h0.1 hse.valsLen, Nat.lt_of_lt_of_le h0.2 hse.valsLen⟩
+    | AppTypeMismatch app fn_type arg_type =>
+      have h0 := h.1; rw [hk] at h0
+      exact ⟨h0.1.mono hse, h0.2.1.monoStore hse, Nat.lt_of_lt_of_le h0.2.2 hse.valsLen⟩
 
 /-- Preservation predicate for mutual components that do not modify `en.t` or `en.d`. -/
 def PreservesEngine (W : EvalWorld) (en en' : Kernel.nbe.Engine) : Prop :=
@@ -369,7 +560,7 @@ def EvalSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok v => EvalPost W en'.s env e v
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def EvalLeafSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.EnvId → U32 →
@@ -386,7 +577,7 @@ def EvalLeafSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok v => EvalPost W en'.s env e v
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def EvalMemoSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.EnvId → U32 →
@@ -401,7 +592,7 @@ def EvalMemoSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok v => EvalPost W en'.s env e v
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def EvalMemoC2Spec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.eval_memo.closure_2 → Kernel.nbe.Engine →
@@ -432,7 +623,7 @@ def EvalCompoundSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok v => EvalPost W en'.s env e v
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 /-! #### 4.2 WHNF and head reduction (5 components) -/
 
@@ -527,18 +718,14 @@ def LamDomainSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok dv => DomainPost W en'.s v dv
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def TyValueSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.Ty →
       Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
   ∀ en t,
     SliceEngineWF W en →
-    (match t with
-     | .Value v => v.val < en.s.vals.val.length
-     | .Term env e =>
-       env.val < en.s.envs.val.length ∧ StepOneEvalExpr W en.env e ∧
-       ¬ HasFree W.nodes e ∧ NoFutureRefs W en.env e) →
+    TyWF W en.env en.s t →
     ∀ r en', fn en t = Result.ok (r, en') →
       PreservesEngine W en en' ∧
       match r with
@@ -551,7 +738,7 @@ def TyValueSpec (W : EvalWorld)
             TyRep W' s' Γ ρ t T →
             ∃ R, RepR W' s' Γ ρ v R ∧
               ∀ u, (W'.E[Γ] ⊢[W'.K] T : .sort u) → (W'.E[Γ] ⊢[W'.K] T ≡ R : .sort u)
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def TyPiSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.Ty →
@@ -678,7 +865,7 @@ def InstantiateSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok res => InstPost W en'.s p a res
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ConstTypeSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → U32 → Kernel.nbe.List →
@@ -748,7 +935,7 @@ def SortLevelSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok l => SortLevelPost W en'.s v l
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def SourceSortLevelSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.EnvId → U32 →
@@ -756,11 +943,12 @@ def SourceSortLevelSpec (W : EvalWorld)
   ∀ en v env source,
     SliceEngineWF W en →
     v.val < en.s.vals.val.length →
+    env.val < en.s.envs.val.length →
     ∀ r en', fn en v env source = Result.ok (r, en') →
       PreservesEngine W en en' ∧
       match r with
       | .Ok l => SortLevelPost W en'.s v l
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ValueSortLevelSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
@@ -890,7 +1078,7 @@ def InferSpec (W : EvalWorld)
       | .Ok vt =>
         InferOnlyPost W en'.s env e vt ∧
         (check = true → InferFullPost W en'.s env e vt)
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def InferC2Spec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.infer.closure_2 → Kernel.nbe.Engine →
@@ -933,7 +1121,7 @@ def InferCompoundSpec (W : EvalWorld)
       | .Ok vt =>
         InferOnlyPost W en'.s env e vt ∧
         (check = true → InferFullPost W en'.s env e vt)
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 def InferCompoundC2Spec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.infer_compound.closure_2 → (Kernel.nbe.Engine × Kernel.nbe.V) →
@@ -1143,7 +1331,9 @@ def ConvTypesSpec (W : EvalWorld)
     y.val < en.s.vals.val.length →
     ∀ r en', fn en x y = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok true → StrongConvPost W en'.s x y)
+      match r with
+      | .Ok b => b = true → StrongConvPost W en'.s x y
+      | .Err f => FailureWF W en'.env en'.s f
 
 def ConvSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
@@ -1491,6 +1681,7 @@ def EngineNewSpec (W : EvalWorld) : Prop :=
     StepOneEnvDecls W env →
     InMemoryArenaWF t.scope.nodes →
     InMemoryArenaWF t.scope.meta →
+    arenaLen t.scope.nodes = arenaLen t.scope.meta →
     (∀ b, nodes = some b → b.flat = none ∧ ∀ i, i < b.values.val.length → b.values.val[i]? = W.nodes i) →
     (∀ b, «meta» = some b → b.flat = none ∧ ∀ i, i < b.values.val.length → b.values.val[i]? = W.meta i) →
     (∀ i, arenaCell t.scope.nodes i = W.nodes i) →
@@ -1615,7 +1806,9 @@ def QuoteSpec (W : EvalWorld) : Prop :=
     v.val < en.s.vals.val.length →
     ∀ r en', Kernel.nbe.Engine.quote en v = Result.ok (r, en') →
       let W' := W.withArenas en'.t
-      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s
+      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ en'.d = en.d ∧
+      SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      (∀ f, r = .Err f → FailureWF W' en'.env en'.s f)
 
 /-- Preservation specification of `nbe.Engine.quote_body`. -/
 def QuoteBodySpec (W : EvalWorld) : Prop :=
@@ -1627,7 +1820,9 @@ def QuoteBodySpec (W : EvalWorld) : Prop :=
     (∃ lvl ty, slotVal en.s x = some (.Neutral (.Var lvl ty) 0#u32)) →
     ∀ r en', Kernel.nbe.Engine.quote_body en v x = Result.ok (r, en') →
       let W' := W.withArenas en'.t
-      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s
+      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ en'.d = en.d ∧
+      SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      (∀ f, r = .Err f → FailureWF W' en'.env en'.s f)
 
 /-- Preservation specification of `nbe.Engine.read_back` (used on the `check.rs:94` mismatch path). -/
 def ReadBackSpec (W : EvalWorld) : Prop :=
@@ -1651,7 +1846,7 @@ def CheckTelescopeSpec (W : EvalWorld) : Prop :=
       PreservesEngine W en en' ∧
       match r with
       | .Ok l => CheckTelescopePost W en'.s ty l
-      | .Err _ => True
+      | .Err f => FailureWF W en'.env en'.s f
 
 /-- Specification of `nbe.Engine.check_decl_type`. -/
 def CheckDeclTypeSpec (W : EvalWorld) : Prop :=
@@ -1683,7 +1878,9 @@ def CheckValueSpec (W : EvalWorld) : Prop :=
     (∀ i, ¬ LooseIn W.nodes ty i) →
     ∀ r en', Kernel.nbe.Engine.check_value en value ty = Result.ok (r, en') →
       PreservesEngine W en en' ∧
-      (r = .Ok true → CheckValuePost W value ty)
+      match r with
+      | .Ok b => b = true → CheckValuePost W value ty
+      | .Err f => FailureWF W en'.env en'.s f
 
 /-- Specification of `nbe.Engine.check_decl_value`. -/
 def CheckDeclValueSpec (W : EvalWorld) : Prop :=
@@ -1734,6 +1931,7 @@ def CheckDeclSpec (W : EvalWorld) : Prop :=
     StepOneEnvDecls W env →
     InMemoryArenaWF t.scope.nodes →
     InMemoryArenaWF t.scope.meta →
+    arenaLen t.scope.nodes = arenaLen t.scope.meta →
     (∀ i, arenaCell t.scope.nodes i = W.nodes i) →
     (∀ i, arenaCell t.scope.meta i = W.meta i) →
     LevelArenaWF t.u.levels →
@@ -1757,6 +1955,7 @@ def CheckDeclSpec (W : EvalWorld) : Prop :=
         TermsPrefixStable t t' ∧
         InMemoryArenaWF t'.scope.nodes ∧
         InMemoryArenaWF t'.scope.meta ∧
+        arenaLen t'.scope.nodes = arenaLen t'.scope.meta ∧
         LevelArenaWF t'.u.levels ∧
         NodesLevelsWF t' ∧
         MetaWF W' ∧

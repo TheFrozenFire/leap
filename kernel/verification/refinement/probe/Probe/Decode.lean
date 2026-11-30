@@ -191,21 +191,23 @@ private theorem indBlockDecor_map_comp {ζ₁ ζ₂ ζ₃ : Sigs} {E₁ : Env ζ
     exact hGen hη hfields
 
 /-- Logical environment and binding-table compatibility witnessed by an explicit environment
-prefix arrow `ext : W₁.E.as ⟶ W₂.E.as`. -/
+prefix arrow `ext : W₁.E.as ⟶ W₂.E.as` within one synthetic context generation: every fixed
+spelling resolves identically (same occurrence, or equally absent) on both sides. -/
 structure EnvCompat (W₁ W₂ : EvalWorld) (ext : W₁.E.as ⟶ W₂.E.as) : Prop where
   headRules : W₁.K.MapsTo ext.sigs W₂.K
   preEq : Env.Prefix.trans W₁.pre ext = W₂.pre
   resolveExt : ∀ slot occ, W₁.B.resolve slot = some occ → W₂.B.resolve slot = some occ
   coordExt : ∀ o rc, W₁.B.coord o = some rc → W₂.B.coord o = some (rc.map ext.sigs)
-  supportExt : ∀ k occ, W₁.B.support k = some occ → W₂.B.support k = some occ
+  supportEq : ∀ k, W₁.B.support k = W₂.B.support k
   indDecorExt : ∀ {ι} (η : Head W₁.ζ (.inductive ι)) (d : IndBlockDecor W₁.E η),
     W₁.B.indDecor η = some d → W₂.B.indDecor (η.map ext.sigs) = some (d.map ext)
 
 /-- Monotone world step `W₁ ⟶ W₂` within one synthetic context generation: the logical
 environment and binding table extend along a prefix arrow `ext : W₁.E.as ⟶ W₂.E.as` preserving
-authorized head rules (`K₁.MapsTo ext.sigs K₂`), all earlier resolutions, coordinates, support
-bindings, and inductive decorations; term, metadata, and level arenas extend monotonically; the
-ambient job parameters and safety flags `(ps, unsafe_, partial_)` may vary freely. -/
+authorized head rules (`K₁.MapsTo ext.sigs K₂`), all earlier resolutions, coordinates, and inductive
+decorations, while holding every fixed spelling's support resolution equal on both sides (resolved
+or absent); term, metadata, and level arenas extend monotonically; the ambient job parameters and
+safety flags `(ps, unsafe_, partial_)` may vary freely. -/
 structure WorldCompat (W₁ W₂ : EvalWorld) : Prop where
   envExt : ∃ ext : W₁.E.as ⟶ W₂.E.as, EnvCompat W₁ W₂ ext
   nodesExt : ∀ i nd, W₁.nodes i = some nd → W₂.nodes i = some nd
@@ -218,7 +220,7 @@ theorem WorldCompat.refl (W : EvalWorld) : WorldCompat W W where
      rfl,
      fun _ _ h => h,
      fun o rc h => by simpa [Env.Prefix.sigs, roleCoord_map_refl] using h,
-     fun _ _ h => h,
+     fun _ => rfl,
      fun η d h => by
        change W.B.indDecor η = some (d.map Env.Prefix.refl)
        rw [indBlockDecor_map_refl]
@@ -244,7 +246,7 @@ theorem WorldCompat.trans {W₁ W₂ W₃ : EvalWorld}
     · intro o rc h
       have h1 := hco₂₃ o (rc.map e₁₂.sigs) (hco₁₂ o rc h)
       simpa [env_prefix_sigs_trans, roleCoord_map_comp] using h1
-    · exact fun k occ h => hsup₂₃ k occ (hsup₁₂ k occ h)
+    · exact fun k => (hsup₁₂ k).trans (hsup₂₃ k)
     · intro ι η d h
       have h1 := hdec₂₃ (η.map e₁₂.sigs) (d.map e₁₂) (hdec₁₂ η d h)
       have hη : (η.map e₁₂.sigs).map e₂₃.sigs = η.map (Env.Prefix.trans e₁₂ e₂₃).sigs := by
@@ -433,26 +435,63 @@ inductive NoLevelParam (nodes : Nat → Option Kernel.expr_ast.Node)
   | proj {e owner idx s} : nodes e.val = some (.Proj owner idx s) →
       NoLevelParam nodes levels s → NoLevelParam nodes levels e
 
-/-- Soundness and short-range exactness of stored node metadata (`scope_backend.Meta`) with
-respect to `(W.nodes, W.srcLevels)` (`scope_backend.rs:50–99`). Purely physical on arenas. -/
+/-- Exact decoded loose-bvar upper bound of `scope_backend.Meta` (`scope_backend.rs:127-129`). -/
+def metaLoose (m : Kernel.scope_backend.Meta) : Nat :=
+  if m.short_bound = core.num.U16.MAX then m.support_or_bound.val else m.short_bound.val
+
+/-- Exact soundness and short-range mask exactness of stored node metadata (`scope_backend.Meta`)
+with respect to `(W.nodes, W.srcLevels)` (`scope_backend.rs:37–135`). Purely physical on arenas
+and inductive across every `Storage.node` / `Meta.combine` construction (including depths > 64). -/
 structure MetaWF (W : EvalWorld) : Prop where
-  closedSound : ∀ e m, W.meta e.val = some m →
-    m.key_support = .Closed → ∀ i, ¬ LooseIn W.nodes e i
-  shortBoundZero : ∀ e m, W.meta e.val = some m →
-    m.short_bound = 0#u16 → ∀ i, ¬ LooseIn W.nodes e i
-  closedExact : ∀ e m, W.meta e.val = some m →
-    (∀ i, ¬ LooseIn W.nodes e i) →
-    m.short_bound = 0#u16 ∧ m.key_support = .Closed ∧ m.support_or_bound = 0#u64
-  maskSound : ∀ e m, W.meta e.val = some m →
-    m.short_bound.val ≤ 64 →
-    ∀ i, LooseIn W.nodes e i → i < 64 ∧ (m.support_or_bound.val >>> i) % 2 = 1
-  maskExact : ∀ e m, W.meta e.val = some m →
-    m.short_bound.val ≤ 64 →
-    ∀ i, i < 64 → ((m.support_or_bound.val >>> i) % 2 = 1 ↔ LooseIn W.nodes e i)
-  freeSound : ∀ e m, W.meta e.val = some m →
+  looseExact : ∀ (e : U32) m, W.meta e.val = some m →
+    ∀ k : Nat, (∀ i, LooseIn W.nodes e i → i < k) ↔ metaLoose m ≤ k
+  largeBound : ∀ (e : U32) m, W.meta e.val = some m →
+    m.short_bound = core.num.U16.MAX → core.num.U16.MAX.val ≤ m.support_or_bound.val
+  keySupportEq : ∀ (e : U32) m, W.meta e.val = some m →
+    (m.key_support = .Closed ↔ m.short_bound = 0#u16) ∧
+    (m.key_support = .Masked ↔
+      m.short_bound ≠ 0#u16 ∧ m.short_bound ≠ core.num.U16.MAX ∧
+      m.support_or_bound ≠ ALL_VARIABLES) ∧
+    (m.key_support = .Sparse ↔
+      m.short_bound ≠ 0#u16 ∧
+      (m.short_bound = core.num.U16.MAX ∨ m.support_or_bound = ALL_VARIABLES))
+  maskExact : ∀ (e : U32) m, W.meta e.val = some m →
+    m.short_bound ≠ core.num.U16.MAX →
+    m.support_or_bound ≠ ALL_VARIABLES →
+    (∀ i, LooseIn W.nodes e i → i < 64) ∧
+    (∀ i, i < 64 → ((m.support_or_bound.val >>> i) % 2 = 1 ↔ LooseIn W.nodes e i))
+  freeSound : ∀ (e : U32) m, W.meta e.val = some m →
     m.free = 0#u32 → ¬ HasFree W.nodes e
-  noParamSound : ∀ e m, W.meta e.val = some m →
+  noParamSound : ∀ (e : U32) m, W.meta e.val = some m →
     m.polymorphic = false → NoLevelParam W.nodes W.srcLevels e
+
+theorem MetaWF.shortBoundZero {W : EvalWorld} (h : MetaWF W) {e : U32} {m}
+    (hm : W.meta e.val = some m) (hz : m.short_bound = 0#u16) : ∀ i, ¬ LooseIn W.nodes e i := by
+  intro i hl
+  have hle : metaLoose m ≤ 0 := by
+    simp only [metaLoose, hz, show (0#u16 : U16) ≠ core.num.U16.MAX by decide, ↓reduceIte]
+    exact le_rfl
+  have := (h.looseExact e m hm 0).mpr hle i hl
+  omega
+
+theorem MetaWF.closedSound {W : EvalWorld} (h : MetaWF W) {e : U32} {m}
+    (hm : W.meta e.val = some m) (hc : m.key_support = .Closed) : ∀ i, ¬ LooseIn W.nodes e i :=
+  h.shortBoundZero hm ((h.keySupportEq e m hm).1.mp hc)
+
+theorem MetaWF.closedExact {W : EvalWorld} (h : MetaWF W) {e : U32} {m}
+    (hm : W.meta e.val = some m) (hcl : ∀ i, ¬ LooseIn W.nodes e i) :
+    m.short_bound = 0#u16 ∧ m.key_support = .Closed := by
+  have hle : metaLoose m ≤ 0 := (h.looseExact e m hm 0).mp (fun i hi => (hcl i hi).elim)
+  have hsb : m.short_bound = 0#u16 := by
+    by_cases hmax : m.short_bound = core.num.U16.MAX
+    · have hge := h.largeBound e m hm hmax
+      simp only [metaLoose, hmax, ↓reduceIte] at hle
+      have hpos : 0 < core.num.U16.MAX.val := by decide
+      omega
+    · simp only [metaLoose, hmax, ↓reduceIte] at hle
+      have h0 : (0#u16).val = 0 := rfl
+      exact UScalar.eq_of_val_eq (by omega)
+  exact ⟨hsb, (h.keySupportEq e m hm).1.mpr hsb⟩
 
 theorem MetaWF.of_arenasEq {W₁ W₂ : EvalWorld} (h : MetaWF W₁)
     (hn : ∀ i, W₂.nodes i = W₁.nodes i)
@@ -462,10 +501,9 @@ theorem MetaWF.of_arenasEq {W₁ W₂ : EvalWorld} (h : MetaWF W₁)
   have hme : W₂.meta = W₁.meta := funext hm
   have hle : W₂.srcLevels = W₁.srcLevels := funext hl
   exact {
-    closedSound := by rw [hne, hme]; exact h.closedSound
-    shortBoundZero := by rw [hne, hme]; exact h.shortBoundZero
-    closedExact := by rw [hne, hme]; exact h.closedExact
-    maskSound := by rw [hne, hme]; exact h.maskSound
+    looseExact := by rw [hne, hme]; exact h.looseExact
+    largeBound := by rw [hme]; exact h.largeBound
+    keySupportEq := by rw [hme]; exact h.keySupportEq
     maskExact := by rw [hne, hme]; exact h.maskExact
     freeSound := by rw [hne, hme]; exact h.freeSound
     noParamSound := by rw [hne, hme, hle]; exact h.noParamSound
@@ -616,6 +654,7 @@ inductive EnvDenotes (s : Kernel.nbe.Store) :
       (s.envs.val[id.val]'hi).frame_start ≠ NONE_U32 →
       isDenseFrame (s.envs.val[id.val]'hi).frame_start = false →
       (s.envs.val[id.val]'hi).base = id →
+      (s.envs.val[id.val]'hi).value = UNUSED_V →
       (s.envs.val[id.val]'hi).frame_start.val +
         popcountBelow (s.envs.val[id.val]'hi).presence 64 ≤ s.frame_values.val.length →
       kP ≤ (s.envs.val[id.val]'hi).len.val →
@@ -740,6 +779,7 @@ example (s : Kernel.nbe.Store) (vTop vDeep : U32)
     (by simp [henvs, mkSparseNode, NONE_U32])
     (by simp [henvs, mkSparseNode, isDenseFrame, DENSE_FRAME, NONE_U32])
     (by simp [henvs, mkSparseNode])
+    (by simp [henvs, mkSparseNode])
     (by simp [henvs, mkSparseNode, hvals, hpop1])
     (by simp [henvs, mkSparseNode])
     (Or.inr (by simp [henvs, mkSparseNode]))
@@ -748,6 +788,7 @@ example (s : Kernel.nbe.Store) (vTop vDeep : U32)
   have h2 := EnvDenotes.sparse (s := s) (id := 2#u32) (kP := 1) (subP := NONE_U32) hi2
     (by simp [henvs, mkSparseNode, NONE_U32])
     (by simp [henvs, mkSparseNode, isDenseFrame, DENSE_FRAME, NONE_U32]; decide)
+    (by simp [henvs, mkSparseNode])
     (by simp [henvs, mkSparseNode])
     (by simp [henvs, mkSparseNode, hvals, hpop1])
     (by simp [henvs, mkSparseNode])
@@ -763,12 +804,55 @@ example (s : Kernel.nbe.Store) (vTop vDeep : U32)
     by simp [hvals, hb0, hp0],
     by simp⟩
 
+/-- Shape 4b (polymorphic mask frame): `intern_frame` sets `parent = ROOT` even for a non-`NONE`
+universe substitution `sub = 7#u32`; `EnvDenotes` reads `subst` directly from the frame node,
+never by walking to `parent = ROOT`. -/
+example (s : Kernel.nbe.Store) (v₀ v₂ : U32)
+    (henvs : s.envs.val =
+      mkRootNode 0#u32 NONE_U32 ::
+      mkSparseNode 1#u32 0#u32 3#u32 7#u32 0#u32 5#u64 :: [])
+    (hvals : s.frame_values.val = v₀ :: v₂ :: []) :
+    ∃ get, EnvDenotes s 1#u32 3 7#u32 get ∧
+      get 0 = some v₀ ∧ get 1 = none ∧ get 2 = some v₂ ∧ get 3 = none := by
+  have h0 : EnvDenotes s 0#u32 0 NONE_U32 (fun _ => none) := by
+    have hi : (0#u32).val < s.envs.val.length := by simp [henvs]
+    simpa [henvs, mkRootNode] using EnvDenotes.root (s := s) (id := 0#u32) hi
+      (by simp [henvs, mkRootNode]) (by simp [henvs, mkRootNode])
+      (by simp [henvs, mkRootNode]) (by simp [henvs, mkRootNode])
+      (by simp [henvs, mkRootNode])
+  have hpop5 : popcountBelow 5#u64 64 = 2 := by decide
+  have hi1 : (1#u32).val < s.envs.val.length := by simp [henvs]
+  have h1 := EnvDenotes.sparse (s := s) (id := 1#u32) (kP := 0) (subP := NONE_U32)
+    (getP := fun _ => none) hi1
+    (by simp [henvs, mkSparseNode, NONE_U32])
+    (by simp [henvs, mkSparseNode, isDenseFrame, DENSE_FRAME, NONE_U32])
+    (by simp [henvs, mkSparseNode])
+    (by simp [henvs, mkSparseNode])
+    (by simp [henvs, mkSparseNode, hvals, hpop5])
+    (by simp [henvs, mkSparseNode])
+    (Or.inl (by simp [henvs, mkSparseNode]))
+    (by simpa [henvs, mkSparseNode] using h0)
+  simp only [henvs, mkSparseNode] at h1
+  have hb0 : bitSet64 5#u64 0 = true := by decide
+  have hb1 : bitSet64 5#u64 1 = false := by decide
+  have hb2 : bitSet64 5#u64 2 = true := by decide
+  have hp0 : popcountBelow 5#u64 0 = 0 := by decide
+  have hp2 : popcountBelow 5#u64 2 = 1 := by decide
+  exact ⟨_, h1,
+    by simp [hvals, hb0, hp0],
+    by simp [hb1],
+    by simp [hvals, hb2, hp2],
+    by simp⟩
+
 end EnvDenotesExamples
 
 /-- `EnvIndex` invariant for `s.extended` (`ideas/kernel-refinement.md:72`): every occupied slot
-holds a nonzero `extend`-allocated `EnvId` (excluding `ROOT` and self-parented `subst_root` nodes)
-with `len = parent.len + 1`, `subst = parent.subst`, and decoded environment pointwise equal on
-`[0, k + 1)` to the one-slot extension of its parent (including dense collapse). -/
+holds a nonzero `extend`-allocated `EnvId` — a `cons` (`frame_start = NONE_U32`) or `dense`
+(`isDenseFrame frame_start = true`) node — excluding all four non-`extend` shapes (`ROOT`,
+self-parented `subst_root` nodes, mask frames, and sparse frames, each of which has `value = UNUSED`
+and can otherwise match `extend(parent, UNUSED)`), with `len = parent.len + 1`,
+`subst = parent.subst`, and decoded environment pointwise equal on `[0, k + 1)` to the one-slot
+extension of its parent (including dense collapse). -/
 def EnvIndexInv (idx : Kernel.nbe.env_index.EnvIndex) (s : Kernel.nbe.Store) : Prop :=
   ∀ i (hi : i < idx.slots.val.length),
     let word := idx.slots.val[i]'hi
@@ -778,6 +862,7 @@ def EnvIndexInv (idx : Kernel.nbe.env_index.EnvIndex) (s : Kernel.nbe.Store) : P
       let nd := s.envs.val[envId.val]'he
       envId ≠ 0#u32 ∧
       nd.parent ≠ envId ∧
+      (nd.frame_start = NONE_U32 ∨ isDenseFrame nd.frame_start = true) ∧
       ∃ (hp : nd.parent.val < s.envs.val.length),
         let pnd := s.envs.val[nd.parent.val]'hp
         nd.len.val = pnd.len.val + 1 ∧
@@ -788,12 +873,15 @@ def EnvIndexInv (idx : Kernel.nbe.env_index.EnvIndex) (s : Kernel.nbe.Store) : P
 
 /-! ### 5. Partial Rigid-Variable Assignment & Value Representation `RepR` -/
 
-/-- Extend a partial rigid assignment `ρ : Nat → Option (Var n)` under a new binder at engine
-depth `d`: maps `d` to the fresh last variable `Fin.last n`, and weakens every `lvl ≠ d`. -/
+/-- Extend a partial rigid-variable assignment `β : Nat → Option (Var n)` (whose domain lies below
+engine binder depth `d`) under a new binder at depth `d`: maps level `d` to the fresh last variable
+`Fin.last n`, and weakens every `lvl ≠ d`. A level is not a context position and `d` is not `n`. -/
 def extendRigid {n : Nat} (ρ : Nat → Option (Var n)) (d : Nat) : Nat → Option (Var (n + 1)) :=
   fun lvl => if lvl = d then some (Fin.last n) else (ρ lvl).map Fin.castSucc
 
-/-- Restrict a partial rigid assignment to levels strictly below `d`. -/
+/-- Restrict a partial rigid-variable assignment to levels strictly below `d` (used on cache hits
+at depth `n > m` without strengthening typing; for `n ≤ m` the caller's assignment is used as-is
+and nothing is extended). -/
 def restrictRigid {n : Nat} (ρ : Nat → Option (Var n)) (d : Nat) : Nat → Option (Var n) :=
   fun lvl => if lvl < d then ρ lvl else none
 
@@ -1094,7 +1182,10 @@ def ScopesInv (s : Kernel.nbe.Store) : Prop :=
 
 /-- Non-circular structural store invariant (`StoreCore`): bounds, sentinels, `LevelArenaWF`,
 `StoreAcyclicWF`, `EnvIndexInv`, `LossyWF`, `ScopesInv`, and pure structural interning tables
-(`sorts`, `vars`, `imported`, `prop_val`, `subst_ids`). -/
+(`sorts`, `vars`, `imported`, `prop_val`, `subst_ids`). Note on `srcZeroLevel`: slot 0 of the
+source level arena is `Univ::Zero` for `Input::new` (`Terms::default` / `Universes::default`),
+and is NOT a snapshot-load invariant (`flat.rs:188` checks only non-emptiness; for a loaded image
+it rests on the writer or root byte premise). -/
 structure StoreCore (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
   uLevelsWF : LevelArenaWF s.u.levels
   srcZeroLevel : W.srcLevels 0 = some .Zero
@@ -1110,11 +1201,11 @@ structure StoreCore (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
   envIndexInv : EnvIndexInv s.extended s
   instsWF : LossyWF s.insts
   scopesInv : ScopesInv s
-  sortsInv : TableInv s.sorts fun l _ v =>
+  sortsInv : TableInv s.sorts fun _ l v =>
     slotVal s v = some (.«Sort» l) ∧ l.val < arenaLen s.u.levels
   varsInv : TableInv s.vars fun lvl ty v =>
     slotVal s v = some (.Neutral (.Var lvl ty) 0#u32) ∧ ty.val < v.val
-  importedInv : TableInv s.imported fun srcL _ dstL =>
+  importedInv : TableInv s.imported fun _ srcL dstL =>
     dstL.val < arenaLen s.u.levels ∧
     ∀ (W' : EvalWorld), WorldCompat W W' →
       ∀ (ps' : List U32) (hnd' : ps'.Nodup) (r : RawLevel ps'.length),

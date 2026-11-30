@@ -19,6 +19,11 @@ namespace Probe.Tactics
 /-! ### 1. Flat-CPO admissibility lemmas & tactics -/
 
 unseal Result in
+theorem fail_not_ok {α : Type} {e : Error} {x : α}
+    (h : Result.fail e = Result.ok x) : False :=
+  vis_not_ok h
+
+unseal Result in
 theorem bind_eq_ok {α β : Type} {x : Result α} {f : α → Result β} {y : β}
     (h : (do let a ← x; f a) = Result.ok y) : ∃ a, x = Result.ok a ∧ f a = Result.ok y := by
   cases x using Result.cases with
@@ -168,6 +173,65 @@ elab "admissible_struct" : tactic => do
     evalTactic (← `(tactic|
       exact $admId _ (by admissible_spec) c hc (fun x hx => (hmem x hx).$fieldId)))
 
+/-- `loop_induct fn [[fixed₁, ...]]`: apply `fn.fixpoint_induct fixed₁ ... M (by admissible_spec) ?_`
+    by automatically abstracting `fn` (with its fixed args) out of the current goal to form `M`. -/
+syntax "loop_induct " ident (" [" term,+ "]")? : tactic
+elab_rules : tactic
+  | `(tactic| loop_induct $fnId:ident $[ [ $fixedTerms,* ] ]?) => do
+    let fnName ← resolveGlobalConstNoOverload fnId
+    let indName := fnName ++ `fixpoint_induct
+    -- Trigger Lean's on-demand reserved-name realization for `.fixpoint_induct`
+    let _ ← Lean.realizeGlobalConstNoOverloadCore indName
+    let fixedArr : Array Syntax := match fixedTerms with
+      | some ts => ts.getElems
+      | none => #[]
+    let g ← getMainGoal
+    let (motive, indApp) ← g.withContext do
+      let fixedExprs ← fixedArr.mapM fun t => elabTerm t none
+      let indApp ← mkAppM indName fixedExprs
+      let indTy ← inferType indApp
+      forallBoundedTelescope indTy (some 1) fun mVars body => do
+        if mVars.size != 1 then
+          throwError "loop_induct: unexpected type for {indName}: {indTy}"
+        let mVar := mVars[0]!
+        let .forallE _ fnTy _ _ ← whnf (← inferType mVar)
+          | throwError "loop_induct: expected arrow motive type for {indName}"
+        let targetFn ← forallTelescopeReducing body fun _ concl => do
+          if concl.isApp then pure concl.appArg!
+          else throwError "loop_induct: unexpected conclusion {concl}"
+        let goalTy ← instantiateMVars (← g.getType)
+        lambdaTelescope targetFn fun xs targetBody => do
+          let patArgs := targetBody.getAppArgs
+          let mut varPos : Array Nat := Array.replicate xs.size 0
+          let mut fixedMask : Array (Option Expr) := Array.replicate patArgs.size none
+          for i in [:patArgs.size] do
+            match xs.idxOf? patArgs[i]! with
+            | some j => varPos := varPos.set! j i
+            | none => fixedMask := fixedMask.set! i (some patArgs[i]!)
+          let motive ← withLocalDeclD `f fnTy fun f => do
+            let replaced ← Meta.transform goalTy (post := fun e => do
+              if e.isAppOf fnName && e.getAppNumArgs >= patArgs.size then
+                let args := e.getAppArgs
+                let mut ok := true
+                for i in [:patArgs.size] do
+                  if let some fArg := fixedMask[i]! then
+                    if !(← isDefEq args[i]! fArg) then
+                      ok := false
+                      break
+                if ok then
+                  let mut vArgs : Array Expr := #[]
+                  for j in [:xs.size] do
+                    vArgs := vArgs.push args[varPos[j]!]!
+                  let rest := args.extract patArgs.size args.size
+                  return .done (mkAppN (mkAppN f vArgs) rest)
+              return .continue)
+            mkLambdaFVars #[f] replaced
+          pure (motive, indApp)
+    let subgoals ← g.apply (mkApp indApp motive)
+    setGoals subgoals
+    -- First subgoal is `Lean.Order.admissible motive`
+    evalTactic (← `(tactic| admissible_spec))
+
 /-! ### 2. Safe monad-step tactics for `Aeneas.Std.Result` -/
 
 /-- Lightly normalize the LHS of `h : lhs = Result.ok rhs`:
@@ -176,8 +240,10 @@ elab "admissible_struct" : tactic => do
 def normResultHyp (hName : Name) : TacticM Unit := do
   let hId := mkIdent hName
   evalTactic (← `(tactic|
-    try simp only [Aeneas.Std.lift, Aeneas.Std.Result.bind_ok, Bool.false_eq_true,
-      not_false_eq_true, not_true_eq_false, ↓reduceIte] at $hId:ident))
+    try simp only [Aeneas.Std.lift, Aeneas.Std.bind_ok, Aeneas.Std.uncurry,
+      Bool.false_eq_true, not_false_eq_true, not_true_eq_false, ↓reduceIte] at $hId:ident))
+  evalTactic (← `(tactic|
+    try dsimp only at $hId:ident))
 
 /-- Check whether `h : lhs = Result.ok rhs` has a syntactic `Bind.bind` / `Result.bind` at the
     head of `lhs` (after reducible zeta/match normalization), and zeta-reduce leading `let`s if needed. -/
@@ -190,11 +256,11 @@ def prepareHeadBind (hName : Name) : TacticM Unit := do
     let ty ← instantiateMVars ldecl.type
     let some (_, lhs, _) := ty.eq? | throwError "mstep: `{hName}` is not an equality: {ty}"
     let fn := lhs.getAppFn
-    if fn.isConstOf `Bind.bind || fn.isConstOf `Aeneas.Std.Result.bind then
+    if fn.isConstOf `Bind.bind || fn.isConstOf `Aeneas.Std.bind || fn.isConstOf `Aeneas.Std.Result.bind then
       return false
-    let lhs' ← withTransparency .reducible (whnfCore lhs)
+    let lhs' ← withTransparency .reducible (whnf lhs)
     let fn' := lhs'.getAppFn
-    if !(fn'.isConstOf `Bind.bind || fn'.isConstOf `Aeneas.Std.Result.bind) then
+    if !(fn'.isConstOf `Bind.bind || fn'.isConstOf `Aeneas.Std.bind || fn'.isConstOf `Aeneas.Std.Result.bind) then
       throwError "mstep: LHS of `{hName}` is not a bind (head is `{fn'}`): {lhs'}"
     return true
   if needsDsimp then
@@ -202,14 +268,44 @@ def prepareHeadBind (hName : Name) : TacticM Unit := do
     evalTactic (← `(tactic| dsimp only at $hId:ident))
     normResultHyp hName
 
-/-- `mstep h => pat, hstep`: peel one monadic bind from `h : (do let x ← m; f x) = ok r`,
+/-- Look up the `FVarId` of hypothesis `hName` in the main goal (if present). -/
+def findHypFVar? (hName : Name) : TacticM (Option FVarId) := do
+  let g ← getMainGoal
+  g.withContext do
+    return ((← getLCtx).findFromUserName? hName).map (·.fvarId)
+
+/-- Try clearing `oldFVar?` from all current goals (prevents shadowed `hrun` accumulation and
+    prevents `subst` from resurrecting old shadowed hypotheses). -/
+def tryClearOldHyp (oldFVar? : Option FVarId) : TacticM Unit := do
+  let some fv := oldFVar? | return
+  let gs ← getGoals
+  let gs' ← gs.mapM fun g => g.tryClear fv
+  setGoals gs'
+
+/-- `mstep h => pat, hstep` (or `mstep h => pat, _`): peel one monadic bind from `h : (do let x ← m; f x) = ok r`,
     normalizing leading `let`/`if`/`lift`/`ok >>=`, binding `pat` and `hstep : m = ok pat`, and
     updating `h` to `f pat = ok r`. -/
-syntax "mstep " ident " => " rcasesPat ", " ident : tactic
+syntax "mstep " ident " => " rcasesPat ", " binderIdent : tactic
 elab_rules : tactic
-  | `(tactic| mstep $h => $pat, $hstep) => do
+  | `(tactic| mstep $h => $pat, $hstep:ident) => do
     prepareHeadBind h.getId
+    let oldFv ← findHypFVar? h.getId
     evalTactic (← `(tactic| obtain ⟨$pat, $hstep, $h⟩ := Probe.Tactics.bind_eq_ok $h))
+    tryClearOldHyp oldFv
+  | `(tactic| mstep $h => $pat, _) => do
+    prepareHeadBind h.getId
+    let oldFv ← findHypFVar? h.getId
+    evalTactic (← `(tactic| obtain ⟨$pat, _, $h⟩ := Probe.Tactics.bind_eq_ok $h))
+    tryClearOldHyp oldFv
+
+/-- `mstep_anon h => pat`: peel one bind, binding `pat` and discarding the step equality. -/
+syntax "mstep_anon " ident " => " rcasesPat : tactic
+elab_rules : tactic
+  | `(tactic| mstep_anon $h => $pat) => do
+    prepareHeadBind h.getId
+    let oldFv ← findHypFVar? h.getId
+    evalTactic (← `(tactic| obtain ⟨$pat, _, $h⟩ := Probe.Tactics.bind_eq_ok $h))
+    tryClearOldHyp oldFv
 
 /-- `mstep_skip h` / `mstep_skip n h`: peel `n` unused bind steps from `h`. -/
 syntax "mstep_skip " ident : tactic
@@ -217,35 +313,152 @@ syntax "mstep_skip " num ident : tactic
 elab_rules : tactic
   | `(tactic| mstep_skip $h:ident) => do
     prepareHeadBind h.getId
+    let oldFv ← findHypFVar? h.getId
     evalTactic (← `(tactic| obtain ⟨_, _, $h⟩ := Probe.Tactics.bind_eq_ok $h))
+    tryClearOldHyp oldFv
   | `(tactic| mstep_skip $n:num $h:ident) => do
     for _ in [:n.getNat] do
       prepareHeadBind h.getId
+      let oldFv ← findHypFVar? h.getId
       evalTactic (← `(tactic| obtain ⟨_, _, $h⟩ := Probe.Tactics.bind_eq_ok $h))
+      tryClearOldHyp oldFv
 
-/-- `mstep_ok h`: close `h : Result.ok a = Result.ok b` by `ok_injective`, splitting constructors/tuples and
-    substituting into the goal (using a fresh internal name to avoid shadowing resurrection). -/
-macro "mstep_ok " h:ident : tactic =>
-  `(tactic| (
-    try simp only [Aeneas.Std.lift, Aeneas.Std.Result.bind_ok, Bool.false_eq_true,
-      not_false_eq_true, not_true_eq_false, ↓reduceIte] at $h:ident
-    have h_ok_inj__ := Aeneas.Std.Result.ok_injective $h
-    first
-    | cases h_ok_inj__
-    | obtain ⟨rfl, rfl, rfl, rfl, rfl⟩ := h_ok_inj__
-    | obtain ⟨rfl, rfl, rfl, rfl⟩ := h_ok_inj__
-    | obtain ⟨rfl, rfl, rfl⟩ := h_ok_inj__
-    | obtain ⟨rfl, rfl⟩ := h_ok_inj__
-    | (simp only [Prod.mk.injEq, Option.some.injEq, Sum.inl.injEq, Sum.inr.injEq] at h_ok_inj__;
-       try obtain ⟨rfl, rfl, rfl⟩ := h_ok_inj__;
-       try obtain ⟨rfl, rfl⟩ := h_ok_inj__)))
+/-- Recursively split conjunctions of equalities and substitute variables (`subst`),
+    closing contradictory constructor clashes automatically. -/
+partial def destructEqHyp (hName : Name) : TacticM Unit := do
+  if (← getGoals).isEmpty then return
+  let hId := mkIdent hName
+  -- Simplify tuple / Sum / Option / constructor-clash equalities
+  evalTactic (← `(tactic|
+    try simp only [Prod.mk.injEq, Sum.inl.injEq, Sum.inr.injEq, Option.some.injEq,
+      reduceCtorEq] at $hId:ident))
+  if (← getGoals).isEmpty then return
+  let g ← getMainGoal
+  let kind ← g.withContext do
+    let some ldecl := (← getLCtx).findFromUserName? hName | return 0
+    let ty ← instantiateMVars ldecl.type
+    if ty.isConstOf ``False then return 1
+    if ty.isConstOf ``True then return 2
+    if ty.isAppOfArity ``And 2 then return 3
+    if let some (_, lhs, rhs) := ty.eq? then
+      if lhs == rhs then return 2
+      return 4
+    return 5
+  match kind with
+  | 0 => pure ()
+  | 1 => evalTactic (← `(tactic| exact False.elim $hId))
+  | 2 => evalTactic (← `(tactic| try clear $hId))
+  | 3 =>
+    let n1 ← mkFreshUserName `heq_l
+    let n2 ← mkFreshUserName `heq_r
+    let i1 := mkIdent n1
+    let i2 := mkIdent n2
+    evalTactic (← `(tactic| obtain ⟨$i1, $i2⟩ := $hId))
+    destructEqHyp n1
+    destructEqHyp n2
+  | 4 =>
+    -- Try `subst`; if that fails (non-variable equality or constructor clash), try `cases` only on clashes
+    try
+      evalTactic (← `(tactic| subst $hId))
+    catch _ =>
+      let isClash ← (← getMainGoal).withContext do
+        let some ldecl := (← getLCtx).findFromUserName? hName | return false
+        let some (_, lhs, rhs) := (← instantiateMVars ldecl.type).eq? | return false
+        return (← isConstructorApp? lhs).isSome && (← isConstructorApp? rhs).isSome
+      if isClash then
+        evalTactic (← `(tactic| cases ($hId:ident)))
+      else
+        pure ()
+  | _ => pure ()
 
-/-- `mstep_contra h`: discharge an impossible `Result.ok a = Result.ok b` (e.g. `none = some _`). -/
-macro "mstep_contra " h:ident : tactic =>
-  `(tactic| (
-    try simp only [Aeneas.Std.lift, Aeneas.Std.Result.bind_ok, Bool.false_eq_true,
-      not_false_eq_true, not_true_eq_false, ↓reduceIte] at $h:ident
-    cases Aeneas.Std.Result.ok_injective $h))
+/-- `mstep_ok h`: close `h : Result.ok a = Result.ok b` (or `vis/div = ok _`) by `ok_injective`,
+    recursively splitting nested `Prod`/`Sum`/`Option` of any arity and substituting into the goal. -/
+syntax "mstep_ok " ident : tactic
+elab_rules : tactic
+  | `(tactic| mstep_ok $h:ident) => do
+    normResultHyp h.getId
+    if (← getGoals).isEmpty then return
+    let isVisOrDiv ← (← getMainGoal).withContext do
+      let some ldecl := (← getLCtx).findFromUserName? h.getId
+        | throwError "mstep_ok: hypothesis `{h.getId}` not found"
+      let some (_, lhs, _) := (← instantiateMVars ldecl.type).eq? | return 0
+      let lhs' ← withTransparency .reducible (whnfCore lhs)
+      if lhs'.isAppOf ``Aeneas.Std.Result.vis then return 1
+      if lhs'.isAppOf ``Aeneas.Std.Result.div then return 2
+      if lhs'.isAppOf ``Aeneas.Std.Result.fail then return 3
+      return 0
+    if isVisOrDiv == 1 then
+      evalTactic (← `(tactic| exact (Aeneas.Std.Result.vis_not_ok $h).elim))
+      return
+    if isVisOrDiv == 2 then
+      evalTactic (← `(tactic| exact (Aeneas.Std.Result.div_not_ok $h).elim))
+      return
+    if isVisOrDiv == 3 then
+      evalTactic (← `(tactic| exact (Probe.Tactics.fail_not_ok $h).elim))
+      return
+    let injName ← mkFreshUserName `h_ok_inj
+    let injId := mkIdent injName
+    evalTactic (← `(tactic| have $injId := Aeneas.Std.Result.ok_injective $h))
+    evalTactic (← `(tactic| try clear $h))
+    destructEqHyp injName
+
+/-- `mstep_contra h`: discharge an impossible `Result` equality (`vis/div = ok`, `none = some`,
+    `Sum.inl = Sum.inr`, `Err = Ok`, etc.). -/
+syntax "mstep_contra " ident : tactic
+elab_rules : tactic
+  | `(tactic| mstep_contra $h:ident) => do
+    evalTactic (← `(tactic| mstep_ok $h))
+    if !(← getGoals).isEmpty then
+      evalTactic (← `(tactic| first | contradiction | (cases ($h:ident))))
+
+/-- `msplit_if h [as hc]`: case-split on the leading `if`/`dite` condition in `h : lhs = Result.ok rhs`,
+    simplify `h` in both branches, and auto-close any branch that immediately contradicts `h`. -/
+syntax "msplit_if " ident (" as " binderIdent)? : tactic
+elab_rules : tactic
+  | `(tactic| msplit_if $h:ident $[as $hc?]?) => do
+    normResultHyp h.getId
+    let g ← getMainGoal
+    let hcName ← match hc? with
+      | some hc =>
+        match hc with
+        | `(binderIdent| $id:ident) => pure id.getId
+        | _ => mkFreshUserName `hcond
+      | none => mkFreshUserName `hcond
+    let (gPos, gNeg) ← g.withContext do
+      let some ldecl := (← getLCtx).findFromUserName? h.getId
+        | throwError "msplit_if: hypothesis `{h.getId}` not found"
+      let some (_, lhs, _) := (← instantiateMVars ldecl.type).eq?
+        | throwError "msplit_if: `{h.getId}` is not an equality"
+      let lhs' ← withTransparency .reducible (whnf lhs)
+      let condExpr ←
+        if lhs'.isAppOfArity ``ite 5 then pure lhs'.getAppArgs[1]!
+        else if lhs'.isAppOfArity ``dite 5 then pure lhs'.getAppArgs[1]!
+        else throwError "msplit_if: LHS of `{h.getId}` is not an `if`: {lhs'}"
+      let decProof ← mkAppM ``Classical.propDecidable #[condExpr]
+      let diteFn ← mkAppOptM ``dite #[some (← g.getType), some condExpr, some decProof]
+      let [g1, g2] ← g.apply diteFn
+        | throwError "msplit_if: dite apply failed"
+      let (_, g1') ← g1.intro hcName
+      let (_, g2') ← g2.intro hcName
+      pure (g1', g2')
+    let hcId := mkIdent hcName
+    let mut remaining : List MVarId := []
+    for gBranch in [gPos, gNeg] do
+      setGoals [gBranch]
+      evalTactic (← `(tactic|
+        try simp only [$hcId:ident, Bool.false_eq_true, not_false_eq_true, not_true_eq_false,
+          ↓reduceIte, ↓reduceDIte] at $h:ident))
+      -- Try auto-closing impossible branches (`vis`, `div`, `Sum.inl = Sum.inr`, etc.)
+      let closed ←
+        try
+          let s ← saveState
+          evalTactic (← `(tactic| mstep_contra $h))
+          if (← getGoals).isEmpty then pure true
+          else do restoreState s; pure false
+        catch _ => pure false
+      if !closed then
+        remaining := remaining ++ (← getGoals)
+    setGoals remaining
 
 /-- `err_done hwf he h`: close an `Err` branch of a `PreservesEngine W en en' ∧ (r = .Ok _ → _)` goal. -/
 macro "err_done " hwf:term:arg he:term:arg h:ident : tactic =>

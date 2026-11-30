@@ -179,13 +179,13 @@ theorem EnvDenotes.mono {s s' : Kernel.nbe.Store} (hext : StoreExtends s s')
         simp only [hlt, hlt', ↓reduceDIte]
     rw [hfun, el, esub] at hres
     exact hres
-  | @sparse id kP subP getP hi hne hnd hbase hbound hle hsub _ ih =>
+  | @sparse id kP subP getP hi hne hnd hbase hval hbound hle hsub _ ih =>
     have hi' := Nat.lt_of_lt_of_le hi hext.envsLen
-    obtain ⟨ep, _, el, esub, efs, eb, epr⟩ := hext.envsSame id.val hi
+    obtain ⟨ep, ev, el, esub, efs, eb, epr⟩ := hext.envsSame id.val hi
     have hbound' : (s'.envs.val[id.val]'hi').frame_start.val +
         popcountBelow (s'.envs.val[id.val]'hi').presence 64 ≤ s'.frame_values.val.length := by
       rw [efs, epr]; exact Nat.le_trans hbound hext.frameValsLen
-    have hres := EnvDenotes.sparse hi' (efs.symm ▸ hne) (efs.symm ▸ hnd) (eb.trans hbase)
+    have hres := EnvDenotes.sparse hi' (efs.symm ▸ hne) (efs.symm ▸ hnd) (eb.trans hbase) (ev.trans hval)
       hbound' (el.symm ▸ hle) (by rw [el, esub]; exact hsub) (ep.symm ▸ ih)
     have hfun : (fun i =>
         if i < (s'.envs.val[id.val]'hi').len.val then
@@ -253,12 +253,12 @@ theorem EnvDenotes.functional {s : Kernel.nbe.Store} {env : U32}
     | cons _ _ _ hf => rw [hf, isDenseFrame_none] at hd; cases hd
     | dense => exact ⟨rfl, rfl, rfl⟩
     | sparse _ _ hnd => rw [hd] at hnd; cases hnd
-  | @sparse id kP subP getP hi hne hnd _ _ _ _ _ ih =>
+  | @sparse id kP subP getP hi hne hnd _ _ _ _ _ _ ih =>
     cases h₂ with
     | root _ _ _ hf => exact absurd hf hne
     | cons _ _ _ hf => exact absurd hf hne
     | dense _ hd => rw [hd] at hnd; cases hnd
-    | sparse _ _ _ _ _ _ _ hpar' =>
+    | sparse _ _ _ _ _ _ _ _ hpar' =>
       obtain ⟨hk, hs, hg⟩ := ih hpar'
       subst hk; subst hs; subst hg
       exact ⟨rfl, rfl, rfl⟩
@@ -1058,7 +1058,7 @@ theorem RepR.coherent_slice {W : EvalWorld} {env : Kernel.env.Environment}
         cases Option.some.inj (hs₁.symm.trans hs₂)
         cases Option.some.inj (hsp₁.symm.trans hsp₂)
         have hvlt := slotVal_lt hs₁
-        have hsl := hslice v.val hvlt
+        have hsl := hslice.1 v.val hvlt
         unfold slotVal at hs₁
         rw [List.getElem?_eq_getElem hvlt] at hs₁
         simp only [Option.map_some, Option.some.injEq] at hs₁
@@ -1100,7 +1100,7 @@ theorem RepR.coherent_slice {W : EvalWorld} {env : Kernel.env.Environment}
           hs₂ hdv₂ henv₂ hsub₂ hb₂ hget₂ hrep₂ hty₂ =>
         cases Option.some.inj (hs₁.symm.trans hs₂)
         have hvlt := slotVal_lt hs₁
-        have hsl := hslice v.val hvlt
+        have hsl := hslice.1 v.val hvlt
         have hacyc := hcore.acyclic.1 v.val hvlt
         unfold slotVal at hs₁
         rw [List.getElem?_eq_getElem hvlt] at hs₁
@@ -1189,7 +1189,7 @@ theorem RepR.coherent_slice {W : EvalWorld} {env : Kernel.env.Environment}
           hs₂ henv₂ hsub₂ hd₂ hb₂ hget₂ hrep₂ =>
         cases Option.some.inj (hs₁.symm.trans hs₂)
         have hvlt := slotVal_lt hs₁
-        have hsl := hslice v.val hvlt
+        have hsl := hslice.1 v.val hvlt
         have hacyc := hcore.acyclic.1 v.val hvlt
         unfold slotVal at hs₁
         rw [List.getElem?_eq_getElem hvlt] at hs₁
@@ -1343,7 +1343,7 @@ theorem RepR.coherent_slice {W : EvalWorld} {env : Kernel.env.Environment}
         exact Defeq.retype W.hE hΓ (.forallEDF hDEq hBEq (DefeqR.snocConv hDEq hBEq)) ht₁
       | _ => simp [hs₁] at *
     | lam _ hs =>
-      have hvlt := slotVal_lt hs; have hsl := hslice v.val hvlt
+      have hvlt := slotVal_lt hs; have hsl := hslice.1 v.val hvlt
       unfold slotVal at hs; rw [List.getElem?_eq_getElem hvlt] at hs
       simp only [Option.map_some, Option.some.injEq] at hs; rw [hs] at hsl; exact False.elim hsl
 
