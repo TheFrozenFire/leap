@@ -1708,7 +1708,7 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let stx = entered_try!(rt, ms_ref, old, super::syntax::of_lean(&mut rt.host, unsafe { Ref::from_raw(a[0] as O) }));
     // `Tactic.State` has one field, so its reference holds the goal list itself.
     let mut goals = entered_try!(rt, ms_ref, old, super::goals_of(&mut rt.host, unsafe { *cell_val(ts_ref) }));
-    let trees0 = rt.elab().info.trees.len();
+    let trees0 = info_mark(rt);
     let realized0 = realization_marks(rt);
     // `evalTactic`'s `withRef` falls back to the caller's reference when the tactic has no position.
     let outer_ref = if stx.head_pos().is_none() {
@@ -1749,9 +1749,6 @@ fn eval_tactic_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     }
 }
 
-/// The info trees the native elaborator recorded for the Lean caller since it had `trees0`: the caller's (its
-/// `Core.State` in `core_ref`, its metavariable context in `Meta.State` in `ms_ref`), where Lean's own elaborator
-/// would have recorded them.
 /// The native elaborator's metavariable error registrations made since `mark`, into the Lean caller's term state (the
 /// reference `term_ref`), where Lean's `logUnassignedUsingErrorInfos` reads them.
 fn hand_mvar_errors<C: Core>(rt: &mut Rt<H<C>>, mark: &crate::elab::mvar_errors::MVarErrorsMark, term_ref: O) -> R<()> {
@@ -1820,10 +1817,29 @@ fn hand_realizations<C: Core>(rt: &mut Rt<H<C>>, (consts, replayed): (usize, usi
     super::env::replayed_constants(rt, &replays, core_ref);
 }
 
-fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, trees0: usize, core_ref: O, ms_ref: O) -> R<()> {
-    let trees = rt.elab().info.trees.split_off(trees0);
+/// Where the native elaborator's info state stood when a Lean caller's elaboration began: its trees, and the holes it
+/// had filled (`InfoState.assignment`).
+struct InfoMark {
+    trees: usize,
+    assignment: crate::elab::info_tree::InfoAssignment,
+}
+
+fn info_mark<C: Core>(rt: &mut Rt<H<C>>) -> InfoMark {
+    let info = &rt.elab().info;
+    InfoMark { trees: info.trees.len(), assignment: info.assignment.clone() }
+}
+
+/// The trees the native elaborator recorded since `mark` and the holes it filled since, in the Lean caller's info
+/// state (its `Core.State` in `core_ref`): a tactic block the caller's synthesis runs fills the hole the term's tree
+/// left for it, which the caller's tree has.
+fn hand_info_trees<C: Core>(rt: &mut Rt<H<C>>, mark: InfoMark, core_ref: O, ms_ref: O) -> R<()> {
+    let trees = rt.elab().info.trees.split_off(mark.trees);
+    let filled: Vec<(u32, std::rc::Rc<crate::elab::info_tree::Tree>)> = rt.elab().info.assignment.iter()
+        .filter(|&(m, t)| mark.assignment.get(m).is_none_or(|old| !std::rc::Rc::ptr_eq(old, t)))
+        .map(|(&m, t)| (m, t.clone()))
+        .collect();
     let mctx = unsafe { ctor_get(*cell_val(ms_ref), 0) };
-    super::info::push_core_trees(rt, core_ref, mctx, &trees)
+    super::info::push_core_trees(rt, core_ref, mctx, &trees, &filled)
 }
 
 
@@ -2451,7 +2467,7 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
     let outer_holes = std::mem::replace(&mut rt.elab().holes_as_synthetic_opaque, holes_opaque);
     let outer_sorry = std::mem::replace(&mut rt.elab().err_to_sorry, term_err_to_sorry(a[4] as O));
     let outer_ignore = enter_ignore_tc_failures(rt, a[4] as O);
-    let trees0 = rt.elab().info.trees.len();
+    let trees0 = info_mark(rt);
     let errors0 = rt.elab().mvar_errors.mark();
     let realized0 = realization_marks(rt);
     let let_recs0 = rt.elab().let_recs_to_lift.len();
@@ -2490,8 +2506,13 @@ fn elab_term_in<C: Core>(rt: &mut Rt<H<C>>, a: &[u64]) -> R<u64> {
         let e = rt.elab();
         let trees = std::mem::take(&mut e.info.trees);
         let mut terms = Vec::new();
-        for t in trees.get(trees0..).unwrap_or_default() {
+        for t in trees.get(trees0.trees..).unwrap_or_default() {
             t.terms(&mut |g| e.m.st().mvar(g), &mut terms);
+        }
+        for (m, t) in e.info.assignment.iter() {
+            if trees0.assignment.get(m).is_none_or(|old| !std::rc::Rc::ptr_eq(old, t)) {
+                t.terms(&mut |g| e.m.st().mvar(g), &mut terms);
+            }
         }
         e.info.trees = trees;
         roots.extend(terms.into_iter().filter(|&t| e.m.st_ref().ex.has_any_mvar(t)));
@@ -2586,7 +2607,7 @@ fn term_callback_body<C: Core>(rt: &mut Rt<H<C>>, a: &[u64],
     }
     let outer_auto = entered_try!(rt, ms_ref, old, auto);
     let outer = std::mem::replace(&mut rt.elab().may_postpone, may_postpone);
-    let trees0 = rt.elab().info.trees.len();
+    let trees0 = info_mark(rt);
     let errors0 = rt.elab().mvar_errors.mark();
     let realized0 = realization_marks(rt);
     let r = super::term_reader::with_caller(rt, unsafe { Ref::from_raw(a[2] as O).cast() }, unsafe { Ref::from_raw(a[6] as O).cast() }, |rt| with_error_recovery(rt, a[2] as O, |rt| with_term_levels(rt, a[3] as O, |rt|
@@ -2624,7 +2645,7 @@ fn synthesize_in<C: Core>(
     let outer_ignore = enter_ignore_tc_failures(rt, c[0] as O);
     let r = super::register_pending(rt, unsafe { ctor_get(out, 0) });
     dec(out);
-    let trees0 = rt.elab().info.trees.len();
+    let trees0 = info_mark(rt);
     let r = r.and_then(|()| super::term_reader::with_caller(rt, unsafe { Ref::from_raw(c[0] as O).cast() }, unsafe { Ref::from_raw(c[4] as O).cast() }, |rt| with_error_recovery(rt, c[0] as O, |rt|
         super::options::with_core(rt, c[4] as O, c[5] as O, run)))).and_then(|r| r);
     let r = r.and_then(|r| commit_command_aux(rt, c[4] as O, c[5] as O).map(|k| r.and_then(|x| k.map(|()| x))));

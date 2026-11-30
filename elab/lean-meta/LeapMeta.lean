@@ -2214,6 +2214,13 @@ def nativeParser (id : Nat) (parts : Option (FirstTokens × List Token × Array 
       collectKinds := fun ks => kinds.foldl (fun ks kind => ks.insert kind) ks }
   { info, fn := nativeParserFn id }
 
+/-- The position where the top-level command being elaborated begins, its frames' `Command.Context.cmdPos`. -/
+private initialize commandPosRef : IO.Ref String.Pos.Raw ← IO.mkRef 0
+
+/-- Set the position where the top-level command being elaborated begins. -/
+def setCommandPos (pos : Nat) : BaseIO Unit :=
+  commandPosRef.set ⟨pos⟩
+
 /-- The module's stateful linters' states after its last command (`Command.State.prevLinterStates`) and its code quality
 entry tasks so far (`Command.State.codeQualityEntryTasks`), which its linters update and its commands read, a guarded
 command's own linters among them: the file's command state keeps them across commands, as Lean's frontend does. -/
@@ -2227,8 +2234,8 @@ def FrameSpec.command (s : FrameSpec) : IO (Command.Context × Command.State) :=
   let opts := s.traces.foldl (fun o c => o.setBool (`trace ++ c) true) s.opts
   let (fileName, fileMap) ← fileRef.get
   let ctx : Command.Context := {
-    fileName, fileMap, quotContext? := s.mainModule, currMacroScope := s.currMacroScope, ref := s.ref, macroStack := s.macroStack,
-    snap? := none, cancelTk? := none, suppressElabErrors := ← suppressElabErrors }
+    fileName, fileMap, cmdPos := ← commandPosRef.get, quotContext? := s.mainModule, currMacroScope := s.currMacroScope,
+    ref := s.ref, macroStack := s.macroStack, snap? := none, cancelTk? := none, suppressElabErrors := ← suppressElabErrors }
   let st : Command.State := { Command.mkState s.env {} opts with
     messages := ← currentMessages
     snapshotTasks := ← currentSnapshotTasks
@@ -4423,10 +4430,12 @@ def commandCtx (env : Environment) (mctx : MetavarContext) (options : Options) (
   return .commandCtx { env, fileMap, mctx, options, currNamespace, openDecls, ngen := { namePrefix } }
 
 /-- `s` with the trees `ts` the native elaborator recorded for Lean code running in a declaration added to its info
-state. -/
-def pushCoreInfoTrees (s : Core.State) (ts : Array Elab.InfoTree) : Core.State :=
+state, and the holes `ids` it filled with the trees `vals` in its assignment. -/
+def pushCoreInfoTrees (s : Core.State) (ts : Array Elab.InfoTree) (ids : Array MVarId) (vals : Array Elab.InfoTree) :
+    Core.State :=
   if s.infoState.enabled then
-    { s with infoState := { s.infoState with trees := ts.foldl (·.push ·) s.infoState.trees } }
+    let assignment := (ids.zip vals).foldl (fun a (m, t) => a.insert m t) s.infoState.assignment
+    { s with infoState := { s.infoState with trees := ts.foldl (·.push ·) s.infoState.trees, assignment } }
   else s
 
 /-- `s` with the trees `ts` the native elaborator recorded for a command added to its info state. -/

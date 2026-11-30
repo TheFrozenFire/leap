@@ -2692,3 +2692,16 @@ fn imported_partial_fixpoint_eqn_info() {
     let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
     assert!(messages.contains("pf: [pfLoop] pfLoop 1 1 []"), "{messages}");
 }
+
+
+/// The linters that read info trees find stock's: Batteries' `unnecessarySeqFocus` and Mathlib's `unusedTactic` on
+/// `<;>`'s nodes, none on tactic blocks Lean code's terms postpone (`notation3`, `use`), and a command's `cmdPos` (the
+/// header linter's test) at the top-level command's first token. The fixture's `#guard_msgs` hold stock's messages.
+#[test]
+fn linters_read_stock_info_trees() {
+    let project = check_project(&[("CompPoly", include_str!("fixtures/linter_info_trees.lean"))]);
+    let messages = std::fs::read_to_string(project.0.join("out/CompPoly.messages")).unwrap();
+    let positions: Vec<&str> = messages.lines().filter(|l| l.contains("cmdPos is")).collect();
+    assert_eq!(positions.len(), 1, "{messages}");
+    assert!(positions[0].ends_with("cmdPos is the command's first token: true"), "{messages}");
+}

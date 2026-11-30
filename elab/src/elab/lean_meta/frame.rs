@@ -46,6 +46,12 @@ pub(super) fn callback_spec<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn) -> R<Obj
 
 fn spec_with<C: Core>(rt: &mut Rt<H<C>>, input: FrameIn, mctx_of: fn(&mut Rt<H<C>>, &[Expr]) -> R<Obj<MetavarContext>>, scope: QuotationScope) -> R<Obj<FrameSpec>> {
     let f = rt.host.fns.mk_frame_spec;
+    // A command frame's `cmdPos` is the top-level command's (`FrameSpec.command`).
+    if input.command {
+        let pos = rt.elab().command_pos;
+        let out = rt.call(rt.host.fns.set_command_pos, &[bx(pos as usize) as u64, bx(0) as u64])?;
+        dec(out as O);
+    }
     // Lean code can inspect a local's type or let value even when the expression it
     // received contains only the free variable. Project assignments reachable there too.
     let el = rt.elab();

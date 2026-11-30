@@ -160,11 +160,14 @@ pub struct State {
     pub trees: Vec<Tree>,
     /// The trees of the enclosing nodes being recorded, set aside for their children's.
     pub frames: Vec<Vec<Tree>>,
+    /// The handler that runs the innermost tactic being recorded, when it is a declaration the node names as its
+    /// elaborator (`expandEval`'s `elaborator := m.declName` for a macro) rather than the first elaborator of its kind.
+    pub tactic_elaborator: Option<Name>,
 }
 
 impl Default for State {
     fn default() -> Self {
-        State { enabled: true, assignment: Default::default(), trees: Vec::new(), frames: Vec::new() }
+        State { enabled: true, assignment: Default::default(), trees: Vec::new(), frames: Vec::new(), tactic_elaborator: None }
     }
 }
 
