@@ -12,6 +12,8 @@
 #   mathlib-1..3  cold leap builds of select.py's Mathlib shards, each in its project's workspace with that project's
 #                 representatives, compared with stock (shard-mathlib.sh)
 #   core-tests    select.py's Lean core slice with IR, then its Lean tests (shard-core-tests.sh): OUT/core, OUT/tests
+#   verus         the kernel's Verus gate (shard-verus.sh), when the candidate changes kernel/src/verified_*.rs or
+#                 kernel/verification/: OUT/verus
 set -euo pipefail
 sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
 mkdir -p "$2"
@@ -64,6 +66,12 @@ for k in 1 2 3; do
 done
 shard core-tests bench/gate/shard-core-tests.sh "$out" &
 pids+=($!)
+# The kernel's Verus gate, for a candidate that changes its verified code or its proofs (against main, where it forked).
+if git diff --name-only "$(git -C "$HOME/code/leap" merge-base origin/main "$sha")" "$sha" |
+    grep -qE '^kernel/(src/verified_[^/]*\.rs|verification/)'; then
+  shard verus bench/gate/shard-verus.sh "$out" &
+  pids+=($!)
+fi
 wait "${pids[@]}"
 status=0
 python3 -B bench/gate/verdict.py "$out" || status=$?
