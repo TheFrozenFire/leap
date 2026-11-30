@@ -2,6 +2,7 @@ use leap_elab::artifact;
 mod build;
 mod cli;
 mod launch;
+mod lsp;
 mod shared;
 mod elab;
 mod env;
@@ -45,7 +46,11 @@ fn command() {
     if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "leap") {
         std::process::exit(cli::main(&args[1..]));
     }
-    // Run as `lean`, the one the programs a workspace's Lake targets start find (`cli::lean_main`).
+    // Run as `lake`, when invoked through an elan custom toolchain (`vscode-lean4` runs `lake serve`).
+    if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "lake") {
+        std::process::exit(cli::lake_main(&args[1..]));
+    }
+    // Run as `lean`, for `--server`, `--version`, `--run`, and Lake target helpers (`cli::lean_main`).
     if std::path::Path::new(&args[0]).file_name().is_some_and(|name| name == "lean") {
         std::process::exit(cli::lean_main(&args[1..]));
     }
@@ -55,6 +60,8 @@ fn command() {
         unsafe { leap_configure_build_allocator(); }
     }
     match command {
+        Some("serve") => std::process::exit(lsp::serve(&args[2..], false)),
+        Some("lsp-worker") => std::process::exit(lsp::worker(&args[2..])),
         Some("kernel-worker") => kernel::worker::serve(),
         Some("native-env") => elab::lean_meta::native_env(&args[2..]),
         Some("tactic-dump") => {
