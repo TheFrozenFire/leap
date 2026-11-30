@@ -1519,12 +1519,14 @@ impl<C: Core> Meta<C> {
             }
             rt.host.native_lib = Some(lib);
             rt.host.native_stale = loaded.stale;
-            for m in im.modules() {
+            for (i, m) in im.modules().iter().enumerate() {
                 let module = name_string(m.name);
                 if !precompiled::stock_precompiled(&m.path, &module) { continue; }
-                if let (Some(decls), Some(im)) = (lean_rt::images::Images::entries(m.ir.root, "Lean.IR.declMapExt"), images.get(&NameKey(m.name))) {
-                    let content = im.hash;
-                    let exports = precompiled::exports(lean_rt::images::Images::entries(m.ir.root, "Lean.exportAttr"));
+                if let (Some(decls), Some(image)) = (lean_rt::images::Images::entries(m.ir.root, "Lean.IR.declMapExt"), images.get(&NameKey(m.name))) {
+                    let content = image.hash;
+                    // The private part's entries: its private declarations' exports with the others'.
+                    let private = im.olean(i).unwrap_or_else(|e| panic!("{module}'s .olean: {e}"))[2].root;
+                    let exports = precompiled::exports(lean_rt::images::Images::entries(private, "Lean.exportAttr"));
                     precompiled::install(&mut rt, &module, unsafe { Ref::from_raw(m.name).cast() }, unsafe { Ref::from_raw(decls).cast() }, &exports, content);
                 }
             }
