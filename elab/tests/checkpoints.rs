@@ -2809,3 +2809,16 @@ fn diamond_realizations_keep_auxiliary_names_apart() {
         ("CompPoly", include_str!("fixtures/sparse_diamond_root.lean")),
     ]);
 }
+
+/// An exposed definition's equation, whose statement takes an instance its module imports only privately (re-synthesized
+/// in a theorem's proof), is proved in the realization's exporting environment: `rfl` fails there, so the equation is
+/// no `rfl` theorem to validate against the public view.
+#[test]
+fn equations_of_exposed_definitions_are_proved_in_the_public_view() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/private_instance_eqn_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/private_instance_eqn_b.lean")),
+        ("CompPoly.Multilinear.TransformEquiv", include_str!("fixtures/private_instance_eqn_c.lean")),
+        ("CompPoly", include_str!("fixtures/private_instance_eqn_root.lean")),
+    ]);
+}
