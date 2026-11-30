@@ -605,17 +605,22 @@ impl Store {
         cache.put(e, s, r);
         r
     }
-    /// Whether `e` has a loose bound variable with index below `d`.
+    /// Whether `e` has a loose bound variable with index below `d`. The variables `e`'s own binders bind are not loose.
     pub fn has_loose_bvar_below(&self, e: Expr, d: u32) -> bool {
-        if d == 0 || self.ex.lbr(e) == 0 {
+        self.has_loose_bvar_in(e, 0, d)
+    }
+    /// Whether `e`, under `lo` binders of its own, has a bound variable with index in `lo..hi`.
+    fn has_loose_bvar_in(&self, e: Expr, lo: u32, hi: u32) -> bool {
+        if hi <= lo || self.ex.lbr(e) <= lo {
             return false;
         }
+        let under = |b| self.has_loose_bvar_in(b, lo + 1, hi.saturating_add(1));
         match self.get(e) {
-            E::BVar(j) => j < d,
-            E::App(f, a) => self.has_loose_bvar_below(f, d) || self.has_loose_bvar_below(a, d),
-            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.has_loose_bvar_below(t, d) || self.has_loose_bvar_below(b, d + 1),
-            E::Let(_, t, v, b, _) => self.has_loose_bvar_below(t, d) || self.has_loose_bvar_below(v, d) || self.has_loose_bvar_below(b, d + 1),
-            E::Proj(_, _, x) | E::MData(_, x) => self.has_loose_bvar_below(x, d),
+            E::BVar(j) => lo <= j && j < hi,
+            E::App(f, a) => self.has_loose_bvar_in(f, lo, hi) || self.has_loose_bvar_in(a, lo, hi),
+            E::Lam(_, _, t, b) | E::Pi(_, _, t, b) => self.has_loose_bvar_in(t, lo, hi) || under(b),
+            E::Let(_, t, v, b, _) => self.has_loose_bvar_in(t, lo, hi) || self.has_loose_bvar_in(v, lo, hi) || under(b),
+            E::Proj(_, _, x) | E::MData(_, x) => self.has_loose_bvar_in(x, lo, hi),
             _ => false,
         }
     }
@@ -1111,6 +1116,23 @@ mod tests {
         let renamed = st.lam(Name::ANON, BI::Implicit, ty, body);
         assert!(st.expr_eqv(renamed, persisted));
         assert!(!st.expr_equal(renamed, persisted, true));
+    }
+
+    /// A binder's own variable is not loose: `fun g => g` has none, `fun g => #1` has `#0` outside it.
+    #[test]
+    fn loose_bvars_below_skip_the_terms_own_binders() {
+        let mut st = store();
+        let p = st.prop();
+        let (zero, one, three) = (st.bvar(0), st.bvar(1), st.bvar(3));
+        let identity = st.lam(Name::ANON, BI::Default, p, zero);
+        let outer = st.lam(Name::ANON, BI::Default, p, one);
+        let far = st.lam(Name::ANON, BI::Default, p, three);
+        assert!(!st.has_loose_bvar_below(identity, 1));
+        assert!(!st.has_loose_bvar_below(identity, u32::MAX));
+        assert!(st.has_loose_bvar_below(outer, 1));
+        assert!(st.has_loose_bvar_below(outer, u32::MAX));
+        assert!(!st.has_loose_bvar_below(far, 2));
+        assert!(st.has_loose_bvar_below(far, 3));
     }
 
     #[test]
