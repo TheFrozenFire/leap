@@ -226,6 +226,7 @@ impl<C: Core> Elab<C> {
         // Headers (`elabHeaders`), each under its own name generator and from the scope's universe names, its binders'
         // locals gone after; every header must end with the same universe names (`checkLevelNames`).
         let mut headers: Vec<(Expr, usize)> = Vec::new();
+        let mut header_levels: Vec<Vec<Name>> = Vec::new();
         // Each header's binders, which its parameters' info nodes are recorded at (`binderIds`).
         let mut binder_ids: Vec<Vec<Syntax>> = Vec::new();
         let mut infer_types = Vec::with_capacity(views.len());
@@ -266,25 +267,31 @@ impl<C: Core> Elab<C> {
             let bfvars = self.add_auto_bound_inferring_names(autos, bfvars, std::slice::from_mut(&mut ty))?;
             let ty = self.m.instantiate_mvars(ty);
             let header = self.m.mk_forall(&bfvars, ty)?;
-            let mut header = self.m.instantiate_mvars(header);
-            if v.kind == DeclKind::Theorem || self.m.is_prop(header)? {
-                header = self.level_mvar_to_param(header, true);
-            }
+            let header = self.m.instantiate_mvars(header);
             if ty_stx.is_some() {
                 self.log_header_errors(header, views.iter().all(|v| v.kind == DeclKind::Theorem), views.len() == 1 && v.kind == DeclKind::Opaque, &binders)?;
             }
-            headers.push((header, bfvars.len()));
-            self.m.set_lctx(saved);
             let checked = super::decl::HeaderCheck::new(v.kind, &v.modifiers, self.level_names.clone(), v.example);
             self.check_def_header(&header_ref, &checked, first.as_ref())?;
             first.get_or_insert(checked);
+            header_levels.push(self.level_names.clone());
+            headers.push((header, bfvars.len()));
+            self.m.set_lctx(saved);
+        }
+        for (i, (header, _)) in headers.iter_mut().enumerate() {
+            self.level_names = header_levels[i].clone();
+            if views[i].kind == DeclKind::Theorem || self.m.is_prop(*header)? {
+                *header = self.level_mvar_to_param(*header, true);
+                header_levels[i] = self.level_names.clone();
+            }
+            *header = self.m.instantiate_mvars(*header);
         }
         self.in_example = block_example;
         for (v, &(header, _)) in views.iter().zip(&headers) {
             self.instance_header_reducibility(v.kind, v.name, header, &v.modifiers.attrs)?;
         }
         // Lean's `allUserLevelNames`: the headers' universe names.
-        let user_univs = first.map_or(scope_univs, |h| h.levels);
+        let user_univs = header_levels.into_iter().next().unwrap_or(scope_univs);
         self.level_names = user_univs.clone();
         // `withFunLocalDecls`: every function a local under its short name, for the calls between them.
         let saved = self.m.lctx();
