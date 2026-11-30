@@ -40,6 +40,7 @@ structure CachesInv (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
       EvalPost W s env e v
   inferInv : TableInv s.infer fun env e p =>
     InferOnlyPost W s env e p.1 ∧
+    (p.2 ≠ 0#u32 → p.2 ≠ ANY_SCOPE → ∃ k, (k, p.2) ∈ s.scopes.contents.entries) ∧
     ∀ W', WorldCompat W W' →
       ((p.2 = ANY_SCOPE ∧ W'.unsafe_ = false) ∨
         (p.2 ≠ 0#u32 ∧ p.2 ≠ ANY_SCOPE ∧ ScopeMatches s p.2 W'.ps W'.unsafe_ W'.partial_)) →
@@ -48,6 +49,7 @@ structure CachesInv (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
     ∃ cname us, W.nodes e.val = some (.Const cname us) ∧
       ConstLevelListMatches W s subKey entry.2.1 us ∧
       ConstTypePost W s cname entry.2.1 entry.1 ∧
+      (entry.2.2 ≠ 0#u32 → ∃ k, (k, entry.2.2) ∈ s.scopes.contents.entries) ∧
       ∀ W', WorldCompat W W' →
         (entry.2.2 ≠ 0#u32 ∧ ScopeMatches s entry.2.2 W'.ps W'.unsafe_ W'.partial_ →
           ConstCheckPost W' s cname entry.2.1)
@@ -70,11 +72,12 @@ structure CachesInv (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
     TableInv (s.equal.val[idx.val]'(by rw [s.equal.property]; exact idx.isLt)) fun x y _ =>
       StrongConvPost W s x y
   levelEqsInv : HashMapInv s.level_eqs fun p b =>
-    b = true →
-    ∀ (ps' : List U32) (hnd' : ps'.Nodup) (u₁ u₂ : Level ps'.length),
-      UnivDenotes (arenaCell s.u.levels) ps' hnd' p.1 u₁ →
-      UnivDenotes (arenaCell s.u.levels) ps' hnd' p.2 u₂ →
-      u₁ = u₂
+    p.1.val < arenaLen s.u.levels ∧ p.2.val < arenaLen s.u.levels ∧
+    (b = true →
+      ∀ (ps' : List U32) (hnd' : ps'.Nodup) (u₁ u₂ : Level ps'.length),
+        UnivDenotes (arenaCell s.u.levels) ps' hnd' p.1 u₁ →
+        UnivDenotes (arenaCell s.u.levels) ps' hnd' p.2 u₂ →
+        u₁ = u₂)
 
 /-- Complete store invariant: structural `StoreCore` and semantic `CachesInv`. -/
 structure StoreInv (W : EvalWorld) (s : Kernel.nbe.Store) : Prop extends
@@ -93,14 +96,16 @@ theorem StoreInv.transport {W₁ W₂ : EvalWorld} {s : Kernel.nbe.Store}
     let ⟨hv, hrig, hsem⟩ := hs.constsInv i hi hne env henv
     ⟨hv, hrig, fun W' s' hW' => hsem W' s' (hW.trans hW')⟩
   inferInv := fun i hi hne =>
-    let ⟨⟨hv, hrig, hio⟩, hif⟩ := hs.inferInv i hi hne
+    let ⟨⟨hv, hrig, hio⟩, hreg, hif⟩ := hs.inferInv i hi hne
     ⟨⟨hv, hrig, fun W' s' hW' => hio W' s' (hW.trans hW')⟩,
+     hreg,
      fun W' hW' hsc => hif W' (hW.trans hW') hsc⟩
   constInferInv := fun i hi hne =>
-    let ⟨cname, us, hnd, ⟨hmono, hls⟩, ⟨hv, hrig, hct⟩, hcc⟩ := hs.constInferInv i hi hne
+    let ⟨cname, us, hnd, ⟨hmono, hls⟩, ⟨hv, hrig, hct⟩, hreg, hcc⟩ := hs.constInferInv i hi hne
     ⟨cname, us, hW.nodesExt _ _ hnd,
      ⟨hmono, fun W' s' hW' => hls W' s' (hW.trans hW')⟩,
      ⟨hv, hrig, fun W' s' hW' => hct W' s' (hW.trans hW')⟩,
+     hreg,
      fun W' hW' => hcc W' (hW.trans hW')⟩
   constTypesInv := fun k vt hmem =>
     let ⟨hv, hrig, hsem⟩ := hs.constTypesInv k vt hmem
@@ -135,16 +140,26 @@ def TermsPrefixStable (t t' : Kernel.term.Terms) : Prop :=
   ArenaExtends t.scope.meta t'.scope.meta ∧
   ArenaExtends t.u.levels t'.u.levels
 
+/-- Physical well-formedness of source term arenas: every level handle stored in a `Sort` or
+`Const` node of `t.scope.nodes` is allocated in `t.u.levels`. -/
+def NodesLevelsWF (t : Kernel.term.Terms) : Prop :=
+  (∀ i l, arenaCell t.scope.nodes i = some (.«Sort» l) → ∃ u, arenaCell t.u.levels l.val = some u) ∧
+  (∀ i c us l, arenaCell t.scope.nodes i = some (.Const c us) →
+    l ∈ UniverseArgs.toList us → ∃ u, arenaCell t.u.levels l.val = some u)
+
 /-- Well-formedness of an `nbe.Engine` relative to `EvalWorld W`. -/
 structure EngineWF (W : EvalWorld) (en : Kernel.nbe.Engine) : Prop where
   store : StoreInv W en.s
   declSound : EnvDeclSound W en.env
+  nodesArenaWF : InMemoryArenaWF en.t.scope.nodes
   nodesAgree : ∀ i, i < en.nodes.val.length → en.nodes.val[i]? = W.nodes i
   arenaNodesAgree : ∀ i, arenaCell en.t.scope.nodes i = W.nodes i
+  metaArenaWF : InMemoryArenaWF en.t.scope.meta
   metaAgree : ∀ i, i < en.meta.val.length → en.meta.val[i]? = W.meta i
   arenaMetaAgree : ∀ i, arenaCell en.t.scope.meta i = W.meta i
   srcLevelsWF : LevelArenaWF en.t.u.levels
   srcLevelsAgree : ∀ i, arenaCell en.t.u.levels i = W.srcLevels i
+  nodesLevelsWF : NodesLevelsWF en.t
   metaWF : MetaWF W
   paramsEq : en.params.val = W.ps
   unsafeEq : en.unsafe_ = W.unsafe_
@@ -155,6 +170,7 @@ structure EngineWF (W : EvalWorld) (en : Kernel.nbe.Engine) : Prop where
 
 /-- Monotone engine transition preserving ambient configuration and binder depth `d`. -/
 structure EngineExtends (en en' : Kernel.nbe.Engine) : Prop where
+  tEq : en'.t = en.t
   nodesEq : en'.nodes = en.nodes
   metaEq : en'.meta = en.meta
   envEq : en'.env = en.env
@@ -171,6 +187,7 @@ structure EngineExtends (en en' : Kernel.nbe.Engine) : Prop where
 /-- Monotone engine transition allowing binder depth `d` to advance (used by loops that restore `d`
 on exit, such as `conv_pis`). -/
 structure EngineExtendsAnyD (en en' : Kernel.nbe.Engine) : Prop where
+  tEq : en'.t = en.t
   nodesEq : en'.nodes = en.nodes
   metaEq : en'.meta = en.meta
   envEq : en'.env = en.env
@@ -184,6 +201,7 @@ structure EngineExtendsAnyD (en en' : Kernel.nbe.Engine) : Prop where
   storeExt : StoreExtends en.s en'.s
 
 theorem EngineExtends.refl (en : Kernel.nbe.Engine) : EngineExtends en en where
+  tEq := rfl
   nodesEq := rfl
   metaEq := rfl
   envEq := rfl
@@ -199,6 +217,7 @@ theorem EngineExtends.refl (en : Kernel.nbe.Engine) : EngineExtends en en where
 
 theorem EngineExtends.trans {en₁ en₂ en₃ : Kernel.nbe.Engine}
     (h₁₂ : EngineExtends en₁ en₂) (h₂₃ : EngineExtends en₂ en₃) : EngineExtends en₁ en₃ where
+  tEq := h₂₃.tEq.trans h₁₂.tEq
   nodesEq := h₂₃.nodesEq.trans h₁₂.nodesEq
   metaEq := h₂₃.metaEq.trans h₁₂.metaEq
   envEq := h₂₃.envEq.trans h₁₂.envEq
@@ -271,10 +290,11 @@ inductive StepOneInferExpr (W : EvalWorld) (env : Kernel.env.Environment) : U32 
       StepOneEvalExpr W env a →
       StepOneInferExpr W env e
 
-/-- Environment declaration shape for the step-one slice: every row resolved in the declaring
-predecessor `W.B` is monomorphic with a `StepOneEvalExpr` type and is an axiom, opaque, or
-definition (no inductive/constructor/recursor/quotient). -/
+/-- Environment declaration shape for the step-one slice: every coordinate in `W.B` is a `.const`
+and every row resolved in the declaring predecessor `W.B` is monomorphic with a `StepOneEvalExpr`
+type and is an axiom, opaque, or definition (no inductive/constructor/recursor/quotient). -/
 def StepOneEnvDecls (W : EvalWorld) (env : Kernel.env.Environment) : Prop :=
+  (∀ o rc, W.B.coord o = some rc → ∃ k nl η, rc = .const k nl η) ∧
   ∀ n d occ,
     Kernel.env.Environment.get env n = Result.ok (core.result.Result.Ok d) →
     W.B.resolve n = some occ →
@@ -443,16 +463,16 @@ def WhnfWalkSpec (W : EvalWorld)
 def WhnfWalkLoop0Spec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
       smallvec.SmallVec (Array Kernel.nbe.V 8#usize) Kernel.nbe.V →
-      Kernel.env.Environment →
+      Kernel.env.Environment → Kernel.synthetic.Context →
       Result ((Kernel.nbe.Engine × Kernel.nbe.V ×
         smallvec.SmallVec (Array Kernel.nbe.V 8#usize) Kernel.nbe.V × U32) ⊕
         (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine))) : Prop :=
-  ∀ en v cur trail envRef,
+  ∀ en v cur trail envRef ctxRef,
     SliceEngineWF W en →
     v.val < en.s.vals.val.length →
     cur.val < en.s.vals.val.length →
     (∀ u ∈ trail.data.val, u.val < en.s.vals.val.length ∧ WhnfPost W en.s u cur) →
-    ∀ res, fn en v cur trail envRef = Result.ok res →
+    ∀ res, fn en v cur trail envRef ctxRef = Result.ok res →
       match res with
       | Sum.inl (en', cur', trail', _) =>
         PreservesEngine W en en' ∧
@@ -1050,11 +1070,11 @@ def InferCompoundLoop1Spec (W : EvalWorld)
     (fn : core.iter.adapters.enumerate.Enumerate (core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) →
       Kernel.nbe.Engine → Bool → Kernel.nbe.EnvId → U32 → U32 → Slice U32 →
       Kernel.nbe.EnvId → Usize → Kernel.nbe.Ty → U32 → Kernel.env.Environment →
-      Slice U32 → Slice Kernel.expr_ast.Node → Slice Kernel.scope_backend.Meta →
-      Kernel.env.Environment →
+      Kernel.synthetic.Context → Slice U32 → Slice Kernel.expr_ast.Node → Slice Kernel.scope_backend.Meta →
+      Kernel.env.Environment → Kernel.synthetic.Context →
       Result (Sum (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)
         (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine))) : Prop :=
-  ∀ iter en check env e head args head_env args_len t i env1 args1 nodes1 meta1 env2,
+  ∀ iter en check env e head args head_env args_len t i env1 ctx1 args1 nodes1 meta1 env2 ctx2,
     SliceEngineWF W en →
     env.val < en.s.envs.val.length →
     (match t with
@@ -1102,7 +1122,7 @@ def InferCompoundLoop1Spec (W : EvalWorld)
                 ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
                   (varTele k) (fun _ => none) fCur f₂ →
                 (W'.E[Γ] ⊢[W'.K] f'.subst σ ≡ f₂.subst σ : T'))) →
-      ∀ res, fn iter en check env e head args head_env args_len t i env1 args1 nodes1 meta1 env2 = Result.ok res →
+      ∀ res, fn iter en check env e head args head_env args_len t i env1 ctx1 args1 nodes1 meta1 env2 ctx2 = Result.ok res →
         match res with
         | Sum.inl (r, en') | Sum.inr (r, en') =>
           PreservesEngine W en en' ∧
@@ -1139,15 +1159,16 @@ def ConvSpec (W : EvalWorld)
 def ConvLoop0Spec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V → Kernel.nbe.V → Kernel.nbe.V →
       smallvec.SmallVec (Array U64 4#usize) U64 → Usize → Kernel.env.Environment →
+      Kernel.synthetic.Context →
       Result ((Kernel.nbe.Engine × Kernel.nbe.V × Kernel.nbe.V ×
         smallvec.SmallVec (Array U64 4#usize) U64 × Bool) ⊕
         (core.result.Result Bool Kernel.nbe.Failure × Kernel.nbe.Engine))) : Prop :=
-  ∀ en x0 y0 x y visited eager env0,
+  ∀ en x0 y0 x y visited eager env0 ctx0,
     SliceEngineWF W en →
     x.val < en.s.vals.val.length →
     y.val < en.s.vals.val.length →
     VisitedPairsEquiv W en.s visited x y →
-    ∀ res, fn en x0 y0 x y visited eager env0 = Result.ok res →
+    ∀ res, fn en x0 y0 x y visited eager env0 ctx0 = Result.ok res →
       match res with
       | Sum.inl (en', _x', _y', visited', verdict) =>
         PreservesEngine W en en' ∧
@@ -1463,30 +1484,33 @@ def CheckDeclPost (W : EvalWorld) (d : Kernel.env.Decl) (value : Option U32)
 /-- Specification of `nbe.Engine.new`: initializes a well-formed `Engine` from a valid `Store`
 and `Terms` under world `W`. -/
 def EngineNewSpec (W : EvalWorld) : Prop :=
-  ∀ t nodes «meta» env store params unsafe_ partial_,
+  ∀ t nodes «meta» env context store params unsafe_ partial_,
     StoreInv W store →
     SliceStore W env store →
     EnvDeclSound W env →
     StepOneEnvDecls W env →
+    InMemoryArenaWF t.scope.nodes →
+    InMemoryArenaWF t.scope.meta →
     (∀ b, nodes = some b → b.flat = none ∧ ∀ i, i < b.values.val.length → b.values.val[i]? = W.nodes i) →
     (∀ b, «meta» = some b → b.flat = none ∧ ∀ i, i < b.values.val.length → b.values.val[i]? = W.meta i) →
     (∀ i, arenaCell t.scope.nodes i = W.nodes i) →
     (∀ i, arenaCell t.scope.meta i = W.meta i) →
     LevelArenaWF t.u.levels →
     (∀ i, arenaCell t.u.levels i = W.srcLevels i) →
+    NodesLevelsWF t →
     MetaWF W →
     params.val = W.ps →
     unsafe_ = W.unsafe_ →
     partial_ = W.partial_ →
-    ∀ en, Kernel.nbe.Engine.new t nodes «meta» env store params unsafe_ partial_ = Result.ok en →
-      SliceEngineWF W en ∧ StoreExtends store en.s ∧ en.d = 0#u32
+    ∀ en, Kernel.nbe.Engine.new t nodes «meta» env context store params unsafe_ partial_ = Result.ok en →
+      SliceEngineWF W en ∧ StoreExtends store en.s ∧ en.t = t ∧ en.env = env ∧ en.d = 0#u32
 
 /-- Specification of `nbe.Engine.limit_recursion`: preserves `SliceEngineWF` and extends store. -/
 def LimitRecursionSpec (W : EvalWorld) : Prop :=
   ∀ en maxRec en',
     SliceEngineWF W en →
     Kernel.nbe.Engine.limit_recursion en maxRec = Result.ok en' →
-      SliceEngineWF W en' ∧ StoreExtends en.s en'.s ∧ en'.d = en.d
+      SliceEngineWF W en' ∧ StoreExtends en.s en'.s ∧ en'.t = en.t ∧ en'.env = en.env ∧ en'.d = en.d
 
 /-- Specification of `nbe.Engine.check_constant`. -/
 def CheckConstantSpec (W : EvalWorld) : Prop :=
@@ -1547,7 +1571,7 @@ def EvalTermSpec (W : EvalWorld) : Prop :=
     NoFutureRefs W en.env e →
     ∀ r en', Kernel.nbe.Engine.eval_term en e = Result.ok (r, en') →
       let W' := W.withArenas en'.t
-      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
       match r with
       | .Ok v => en'.t = en.t ∧ EvalPost W en'.s ROOT_ENV e v
       | .Err _ => True
@@ -1562,7 +1586,7 @@ def InferTermSpec (W : EvalWorld) : Prop :=
     (∀ i, ¬ LooseIn W.nodes e i) →
     ∀ r en', Kernel.nbe.Engine.infer_term en check e = Result.ok (r, en') →
       let W' := W.withArenas en'.t
-      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
       match r with
       | .Ok vt =>
         en'.t = en.t ∧
@@ -1578,7 +1602,7 @@ def TypesAgreeSpec (W : EvalWorld) : Prop :=
     y.val < en.s.vals.val.length →
     ∀ r en', Kernel.nbe.Engine.types_agree en x y = Result.ok (r, en') →
       let W' := W.withArenas en'.t
-      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
       match r with
       | .Ok b => en'.t = en.t ∧ (b = true → StrongConvPost W en'.s x y)
       | .Err _ => True
@@ -1591,7 +1615,7 @@ def QuoteSpec (W : EvalWorld) : Prop :=
     v.val < en.s.vals.val.length →
     ∀ r en', Kernel.nbe.Engine.quote en v = Result.ok (r, en') →
       let W' := W.withArenas en'.t
-      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s
+      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s
 
 /-- Preservation specification of `nbe.Engine.quote_body`. -/
 def QuoteBodySpec (W : EvalWorld) : Prop :=
@@ -1603,7 +1627,7 @@ def QuoteBodySpec (W : EvalWorld) : Prop :=
     (∃ lvl ty, slotVal en.s x = some (.Neutral (.Var lvl ty) 0#u32)) →
     ∀ r en', Kernel.nbe.Engine.quote_body en v x = Result.ok (r, en') →
       let W' := W.withArenas en'.t
-      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s
+      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s
 
 /-- Preservation specification of `nbe.Engine.read_back` (used on the `check.rs:94` mismatch path). -/
 def ReadBackSpec (W : EvalWorld) : Prop :=
@@ -1612,7 +1636,7 @@ def ReadBackSpec (W : EvalWorld) : Prop :=
     v.val < en.s.vals.val.length →
     ∀ r en', Kernel.nbe.Engine.read_back en v = Result.ok (r, en') →
       let W' := W.withArenas en'.t
-      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s
+      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s
 
 /-- Specification of `nbe.Engine.check_telescope` (including the `nbe.rs:5514` retry arm). -/
 def CheckTelescopeSpec (W : EvalWorld) : Prop :=
@@ -1640,7 +1664,7 @@ def CheckDeclTypeSpec (W : EvalWorld) : Prop :=
     (∀ i, ¬ LooseIn W.nodes ty i) →
     ∀ r en', Kernel.nbe.Engine.check_decl_type en ty = Result.ok (r, en') →
       let W' := W.withArenas en'.t
-      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
       match r with
       | .Ok l => en'.t = en.t ∧ CheckTelescopePost W en'.s ty l
       | .Err _ => True
@@ -1675,7 +1699,7 @@ def CheckDeclValueSpec (W : EvalWorld) : Prop :=
     (∀ i, ¬ LooseIn W.nodes ty i) →
     ∀ r en', Kernel.nbe.Engine.check_decl_value en value ty = Result.ok (r, en') →
       let W' := W.withArenas en'.t
-      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
       match r with
       | .Ok b => en'.t = en.t ∧ (b = true → CheckValuePost W value ty)
       | .Err _ => True
@@ -1695,23 +1719,26 @@ def CheckTypedSpec (W : EvalWorld) : Prop :=
       NoFutureRefs W en.env val ∧ ∀ i, ¬ LooseIn W.nodes val i) →
     ∀ r en', Kernel.check.check_typed en d value thm = Result.ok (r, en') →
       let W' := W.withArenas en'.t
-      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      TermsPrefixStable en.t en'.t ∧ en'.env = en.env ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
       (r = .Ok () → CheckDeclPost W d value thm)
 
 /-- Top-level specification of `check.check_declaration`: preserves `StoreExtends`,
-`TermsPrefixStable` (including across `error.attach` at `check.rs:43`), `LevelArenaWF`, `MetaWF`,
-`StoreInv`, and `SliceStore` in `W.withArenas t'` on every returning outcome (`Ok` and `Err`),
-and produces `CheckDeclPost` on `Ok ()`. -/
+`TermsPrefixStable` (including across `error.attach` at `check.rs:43`), `InMemoryArenaWF`,
+`LevelArenaWF`, `MetaWF`, `StoreInv`, and `SliceStore` in `W.withArenas t'` on every returning
+outcome (`Ok` and `Err`), and produces `CheckDeclPost` on `Ok ()`. -/
 def CheckDeclSpec (W : EvalWorld) : Prop :=
-  ∀ t env store d value thm limits,
+  ∀ t env context store d value thm limits,
     StoreInv W store →
     SliceStore W env store →
     EnvDeclSound W env →
     StepOneEnvDecls W env →
+    InMemoryArenaWF t.scope.nodes →
+    InMemoryArenaWF t.scope.meta →
     (∀ i, arenaCell t.scope.nodes i = W.nodes i) →
     (∀ i, arenaCell t.scope.meta i = W.meta i) →
     LevelArenaWF t.u.levels →
     (∀ i, arenaCell t.u.levels i = W.srcLevels i) →
+    NodesLevelsWF t →
     MetaWF W →
     d.params.val = W.ps →
     d.unsafe_ = W.unsafe_ →
@@ -1725,10 +1752,13 @@ def CheckDeclSpec (W : EvalWorld) : Prop :=
       StepOneInferExpr W env val ∧ ¬ HasFree W.nodes val ∧
       NoFutureRefs W env val ∧ ∀ i, ¬ LooseIn W.nodes val i) →
     ∀ t' store' r,
-      Kernel.check.check_declaration t env store d value thm limits = Result.ok (t', store', r) →
+      Kernel.check.check_declaration t env context store d value thm limits = Result.ok (t', store', r) →
         let W' := W.withArenas t'
         TermsPrefixStable t t' ∧
+        InMemoryArenaWF t'.scope.nodes ∧
+        InMemoryArenaWF t'.scope.meta ∧
         LevelArenaWF t'.u.levels ∧
+        NodesLevelsWF t' ∧
         MetaWF W' ∧
         StoreExtends store store' ∧
         StoreInv W' store' ∧

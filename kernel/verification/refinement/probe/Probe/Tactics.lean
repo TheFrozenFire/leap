@@ -146,7 +146,7 @@ elab "admissible_spec" : tactic => do
           let app := mkAppN (mkConst ``Probe.Tactics.admissible_apply_arg) #[aTy, bTy, iB, arg, pNew]
           g.apply app
       evalTactic (← `(tactic| exact Probe.Tactics.admissible_result_eq _ _))
-  loop 32
+  loop 80
 
 /-- Automatically prove `@Lean.Order.admissible MutualTuple instCCPO_mutual (S ...)` for any
     structure `S` whose field names `<f>` correspond to `Probe.Mutual.admissible_proj_<f>`. -/

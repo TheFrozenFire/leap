@@ -1,4 +1,4 @@
-import Probe.Contracts
+import Probe.DecodeLemmas
 
 /-!
 # Top-Level Assembly of the Step-One Evaluator Slice
@@ -623,54 +623,306 @@ private theorem app_consts_guards {W : EvalWorld} {env : Kernel.env.Environment}
     | appR hn hla => rw [hApp] at hn; cases Option.some.inj hn; cases hla <;> simp_all
     | _ => simp_all
 
-/-! ### 4. Threaded Three-Row Assembly (`P` → `idProp` → `D`) via `StoreInv.transport` -/
+/-! ### 4. Boundary Derivation (`EnvDeclSound.snocAxiom`, `snocDef`, `StepOneEnvDecls.snoc`) -/
+
+/-- Purely structural/physical boundary facts for installing one monomorphic constant declaration
+(`axiom` or `def`) at `W₀.withArenas t₁ ⟶ W₁`: `W₁` extends `W₀`'s logical environment, agrees
+with `t₁` on arenas, adds only `cNew ↦ occNew` to `resolve`, maps `occNew` to
+`.const kindNew 0 ηNew`, keeps `.const` coords, and installs the `ExprDenotes` type of `dNew.ty`
+at `ηNew`. Contains no typing judgments. -/
+structure ConstInstallFacts (W₀ W₁ : EvalWorld) (t₁ : Kernel.term.Terms)
+    (env : Kernel.env.Environment) (cNew : U32) (occNew : Occurrence)
+    (dNew : Kernel.env.Decl) (kindNew : ConstKind) (ηNew : Head W₁.ζ (.const kindNew 0)) : Prop where
+  compat : WorldCompat (W₀.withArenas t₁) W₁
+  nodesEq : ∀ i, arenaCell t₁.scope.nodes i = W₁.nodes i
+  metaEq : ∀ i, arenaCell t₁.scope.meta i = W₁.meta i
+  srcLevelsEq : ∀ i, arenaCell t₁.u.levels i = W₁.srcLevels i
+  psEq : W₁.ps = W₀.ps
+  unsafeEq : W₁.unsafe_ = W₀.unsafe_
+  partialEq : W₁.partial_ = W₀.partial_
+  envRow : Kernel.env.Environment.get env cNew = Result.ok (core.result.Result.Ok dNew)
+  resolveOnlyNew : ∀ n occ, W₁.B.resolve n = some occ →
+    W₀.B.resolve n = some occ ∨ (n = cNew ∧ occ = occNew)
+  coordNew : W₁.B.coord occNew = some (.const kindNew 0 ηNew)
+  constCoordsNew : ∀ o rc, W₁.B.coord o = some rc → ∃ k nl η, rc = .const k nl η
+  installedType : ∀ (ext : W₀.E.as ⟶ W₁.E.as), EnvCompat (W₀.withArenas t₁) W₁ ext →
+    ∀ ty₀ : Expr W₀.ζ 0 0,
+      ExprDenotes W₀.E W₀.K W₀.B W₀.nodes W₀.srcLevels List.nil List.nodup_nil .nil (fun _ => none)
+        dNew.ty ty₀ →
+      (W₁.E.get ηNew).constType = ty₀.map ext.sigs
+
+/-- Derive `StepOneEnvDecls W₁ env` from `StepOneEnvDecls W₀ env` plus structural installation
+facts for one new constant row `cNew`. -/
+theorem StepOneEnvDecls.snoc {W₀ W₁ : EvalWorld} {t₀ t₁ : Kernel.term.Terms}
+    {env : Kernel.env.Environment} {cNew : U32} {occNew : Occurrence}
+    {dNew : Kernel.env.Decl} {kindNew : ConstKind} {ηNew : Head W₁.ζ (.const kindNew 0)}
+    (hDecls₀ : StepOneEnvDecls W₀ env)
+    (hNodes₀ : ∀ i, arenaCell t₀.scope.nodes i = W₀.nodes i)
+    (hMeta₀ : ∀ i, arenaCell t₀.scope.meta i = W₀.meta i)
+    (hSrcLev₀ : ∀ i, arenaCell t₀.u.levels i = W₀.srcLevels i)
+    (ht01 : TermsPrefixStable t₀ t₁)
+    (hInst : ConstInstallFacts W₀ W₁ t₁ env cNew occNew dNew kindNew ηNew)
+    (hNewParams : dNew.params.val = [])
+    (hNewEval : StepOneEvalExpr W₀ env dNew.ty)
+    (hNewKind : dNew.kind = .Axiom ∨ dNew.kind = .Opaque ∨ ∃ v h, dNew.kind = .Definition v h) :
+    StepOneEnvDecls W₁ env := by
+  have hW01 : WorldCompat W₀ W₁ :=
+    (WorldCompat.ofTermsExtends hNodes₀ hMeta₀ hSrcLev₀ ht01.1 ht01.2.1 ht01.2.2).trans
+      hInst.compat
+  refine ⟨hInst.constCoordsNew, fun n d occ hget hres => ?_⟩
+  rcases hInst.resolveOnlyNew n occ hres with hres₀ | ⟨rfl, rfl⟩
+  · obtain ⟨hp, hev, hk⟩ := hDecls₀.2 n d occ hget hres₀
+    exact ⟨hp, hev.monoWorld hW01, hk⟩
+  · have hdEq : d = dNew := by
+      simpa only [Result.ok.injEq, core.result.Result.Ok.injEq] using hget.symm.trans hInst.envRow
+    subst hdEq
+    exact ⟨hNewParams, hNewEval.monoWorld hW01, hNewKind⟩
+
+/-- Derive `EnvDeclSound W₁ env` at a boundary `W₀ → W₁` from `EnvDeclSound W₀ env`,
+`StepOneEnvDecls W₀ env`, the previous step's `CheckDeclPost`, and purely structural installation
+facts (`ConstInstallFacts`). No typing judgment is assumed at the boundary. -/
+theorem EnvDeclSound.snocConst {W₀ W₁ : EvalWorld} {t₀ t₁ : Kernel.term.Terms}
+    {env : Kernel.env.Environment} {cNew : U32} {occNew : Occurrence}
+    {dNew : Kernel.env.Decl} {valNew : Option U32} {kindNew : ConstKind}
+    {ηNew : Head W₁.ζ (.const kindNew 0)}
+    (hDecl₀ : EnvDeclSound W₀ env)
+    (hDecls₀ : StepOneEnvDecls W₀ env)
+    (hConstCoords₀ : ∀ o rc, W₀.B.coord o = some rc → ∃ k nl η, rc = .const k nl η)
+    (hNodes₀ : ∀ i, arenaCell t₀.scope.nodes i = W₀.nodes i)
+    (hMeta₀ : ∀ i, arenaCell t₀.scope.meta i = W₀.meta i)
+    (hSrcLev₀ : ∀ i, arenaCell t₀.u.levels i = W₀.srcLevels i)
+    (ht01 : TermsPrefixStable t₀ t₁)
+    (hW₀ps : W₀.ps = [])
+    (hNewParams : dNew.params.val = [])
+    (hNewEval : StepOneEvalExpr W₀ env dNew.ty)
+    (hPost : CheckDeclPost W₀ dNew valNew false)
+    (hInst : ConstInstallFacts W₀ W₁ t₁ env cNew occNew dNew kindNew ηNew) :
+    EnvDeclSound W₁ env := by
+  have hW01 : WorldCompat W₀ W₁ :=
+    (WorldCompat.ofTermsExtends hNodes₀ hMeta₀ hSrcLev₀ ht01.1 ht01.2.1 ht01.2.2).trans
+      hInst.compat
+  rcases hInst.compat.envExt with ⟨ext, hEnv⟩
+  have hNodesExt : ∀ i nd, W₀.nodes i = some nd → W₁.nodes i = some nd := hW01.nodesExt
+  have hSrcExt : ∀ i lv, W₀.srcLevels i = some lv → W₁.srcLevels i = some lv := hW01.srcLevelsExt
+  have hEnv01 : EnvCompat W₀ W₁ ext :=
+    ⟨hEnv.headRules, hEnv.preEq, hEnv.resolveExt, hEnv.coordExt, hEnv.supportExt, hEnv.indDecorExt⟩
+  have hK₀ := W₀.hK
+  have hK₁ := W₁.hK
+  intro n d occ hget hres huns hpar
+  rcases hInst.resolveOnlyNew n occ hres with hres₀ | ⟨rfl, rfl⟩
+  · -- Old row: weaken from `W₀` along `ext : W₀.E.as ⟶ W₁.E.as`.
+    obtain ⟨hdp, hevOld, _⟩ := hDecls₀.2 n d occ hget hres₀
+    obtain ⟨rc, hnd, ty₀, u, hco, hden, hty, hinstOld⟩ :=
+      hDecl₀ n d occ hget hres₀ (hInst.unsafeEq ▸ huns) (hInst.unsafeEq ▸ hpar)
+    obtain ⟨ck, nl, η, rfl⟩ := hConstCoords₀ occ rc hco
+    have hden₁ : ExprDenotes W₁.E W₁.K W₁.B W₁.nodes W₁.srcLevels d.params.val hnd .nil
+        (fun _ => none) d.ty (ty₀.map ext.sigs) :=
+      ExprDenotes.mono_world_eval hEnv01 hNodesExt hSrcExt hConstCoords₀ hevOld hden
+    have hty₁ : W₁.E[.nil] ⊢[W₁.K] ty₀.map ext.sigs : .sort u := by
+      rw [hK₁]; rw [hK₀] at hty
+      exact Defeq.map ext hty
+    refine ⟨(RoleCoord.const ck nl η).map ext.sigs, hnd, ty₀.map ext.sigs, u,
+      hEnv01.coordExt occ _ hco, hden₁, hty₁, fun ls hlen => ?_⟩
+    -- Note `d.params.val = []` from `StepOneEnvDecls`, so `ls = []` and `nl = 0`.
+    have hdpLen : d.params.val.length = 0 := by rw [hdp]; rfl
+    have hlsNil : ls = [] := List.eq_nil_of_length_eq_zero (by omega)
+    subst hlsNil
+    obtain ⟨t, hdenC, htyC⟩ := hinstOld ([] : List (Level W₀.ps.length)) (by simp [hdpLen])
+    have hnl : nl = 0 := by
+      simp only [denoteCoord, listToFinFun, List.length_nil] at hdenC
+      split at hdenC
+      · omega
+      · cases hdenC
+    subst hnl
+    have htEq : t = .const η Fin.elim0 := by
+      simp only [denoteCoord, listToFinFun, List.length_nil, ↓reduceDIte, Option.map_some,
+        Option.some.injEq] at hdenC
+      rw [← hdenC]
+      congr 1; funext i; exact Fin.elim0 i
+    subst htEq
+    refine ⟨.const (η.map ext.sigs) Fin.elim0, ?_, ?_⟩
+    · simp only [denoteCoord, RoleCoord.map, listToFinFun, List.length_nil, ↓reduceDIte,
+        Option.map_some, Option.some.injEq]
+      congr 1; funext i; exact Fin.elim0 i
+    · rw [hK₁]; rw [hK₀] at htyC
+      have hconstMap : (Expr.const η (Fin.elim0 : Param 0 → Level W₀.ps.length) :
+          Expr W₀.ζ W₀.ps.length 0).map ext.sigs =
+          Expr.const (η.map ext.sigs) Fin.elim0 := rfl
+      have hinstMap : (ty₀{fun i : Param d.params.val.length =>
+          ([] : List (Level W₀.ps.length))[i.val]'(by have := i.isLt; omega)}).map ext.sigs =
+          (ty₀.map ext.sigs){fun i : Param d.params.val.length =>
+            ([] : List (Level W₀.ps.length))[i.val]'(by have := i.isLt; omega)} :=
+        Expr.map_instL ext.sigs _ ty₀
+      have hm : W₁.E[.nil] ⊢ (.const (η.map ext.sigs) Fin.elim0 : Expr W₁.ζ W₀.ps.length 0) :
+          (ty₀.map ext.sigs){fun i : Param d.params.val.length =>
+            ([] : List (Level W₀.ps.length))[i.val]'(by have := i.isLt; omega)} := by
+        have hm0 := Defeq.map ext htyC
+        rwa [hconstMap, hinstMap] at hm0
+      have hinst := DefeqR.instLevel (fun _ : Param W₀.ps.length => (Level.zero : Level W₁.ps.length)) hm
+      have hconstInst : Expr.instL (fun _ : Param W₀.ps.length => (Level.zero : Level W₁.ps.length))
+          (Expr.const (η.map ext.sigs) Fin.elim0 : Expr W₁.ζ W₀.ps.length 0) =
+          Expr.const (η.map ext.sigs) Fin.elim0 := by
+        change Expr.const _ _ = Expr.const _ _
+        congr 1; funext i; exact i.elim0
+      have htyEq : Expr.instL (fun _ : Param W₀.ps.length => (Level.zero : Level W₁.ps.length))
+          ((ty₀.map ext.sigs).instL (fun i : Param d.params.val.length =>
+            ([] : List (Level W₀.ps.length))[i.val]'(by have := i.isLt; omega))) =
+          (ty₀.map ext.sigs).instL (fun i : Param d.params.val.length =>
+            ([] : List (Level W₁.ps.length))[i.val]'(by have := i.isLt; omega)) := by
+        simpa only [InstLevel.inst] using
+          (Expr.instL_instL (fun i : Param d.params.val.length =>
+              ([] : List (Level W₀.ps.length))[i.val]'(by have := i.isLt; omega))
+            (fun _ : Param W₀.ps.length => (Level.zero : Level W₁.ps.length))
+            (ty₀.map ext.sigs)).trans
+            (by congr 1; funext i; have := i.isLt; omega)
+      dsimp only [InstLevel.inst] at hinst
+      rw [hconstInst, htyEq] at hinst
+      exact hinst
+  · -- New row `cNew`: derive typing in `W₁` from Step's own `CheckDeclPost W₀` + `Defeq.constDF`.
+    have hdEq : d = dNew := by
+      simpa only [Result.ok.injEq, core.result.Result.Ok.injEq] using hget.symm.trans hInst.envRow
+    subst d
+    obtain ⟨A, u, htrTy, htyA, _, _⟩ := hPost.toStepDeclReads
+    have hnd : dNew.params.val.Nodup := by rw [hNewParams]; exact List.nodup_nil
+    have hcast0 : ∀ {ps : List U32} (hps : ps = []) (hndp : ps.Nodup)
+        (e' : Expr W₀.ζ ps.length 0) (u' : Level ps.length),
+        ExprDenotes W₀.E W₀.K W₀.B W₀.nodes W₀.srcLevels ps hndp .nil (fun _ => none) dNew.ty e' →
+        (W₀.E[.nil] ⊢[W₀.K] e' : .sort u') →
+        ∃ (A₀ : Expr W₀.ζ 0 0) (u₀ : Level 0),
+          ExprDenotes W₀.E W₀.K W₀.B W₀.nodes W₀.srcLevels List.nil List.nodup_nil .nil
+            (fun _ => none) dNew.ty A₀ ∧
+          (W₀.E[.nil] ⊢[W₀.K] A₀ : .sort u₀) := by
+      intro ps hps hndp e' u' hd ht
+      subst hps
+      exact ⟨e', u', hd, ht⟩
+    obtain ⟨A₀, u₀, hden₀, htyA₀⟩ := hcast0 hW₀ps W₀.hnodup A u htrTy.1 htyA
+    have hden₁_nil : ExprDenotes W₁.E W₁.K W₁.B W₁.nodes W₁.srcLevels List.nil List.nodup_nil .nil
+        (fun _ => none) dNew.ty (A₀.map ext.sigs) :=
+      ExprDenotes.mono_world_eval hEnv01 hNodesExt hSrcExt hConstCoords₀ hNewEval hden₀
+    have htyA₁_nil : W₁.E[.nil] ⊢[W₁.K] A₀.map ext.sigs : .sort u₀ := by
+      rw [hK₁]; rw [hK₀] at htyA₀
+      exact Defeq.map ext htyA₀
+    have hconstTy : (W₁.E.get ηNew).constType = A₀.map ext.sigs :=
+      hInst.installedType ext hEnv A₀ hden₀
+    have hfinish : ∀ (ps : List U32) (hps : ps = []),
+        ∃ (rc : RoleCoord (ζ := W₁.ζ)) (hnd : ps.Nodup) (ty₁ : Expr W₁.ζ ps.length 0) (u₁ : Level ps.length),
+          W₁.B.coord occ = some rc ∧
+          ExprDenotes W₁.E W₁.K W₁.B W₁.nodes W₁.srcLevels ps hnd .nil (fun _ => none) dNew.ty ty₁ ∧
+          (W₁.E[.nil] ⊢[W₁.K] ty₁ : .sort u₁) ∧
+          (∀ (ls : List (Level W₁.ps.length)) (hlen : ls.length = ps.length),
+            ∃ t : Expr W₁.ζ W₁.ps.length 0,
+              denoteCoord W₁.E W₁.B rc ls = some t ∧
+              (W₁.E[.nil] ⊢[W₁.K] t : ty₁{fun i : Param ps.length => ls[i.val]'(by have := i.isLt; omega)})) := by
+      intro ps hps
+      subst hps
+      refine ⟨.const kindNew 0 ηNew, List.nodup_nil, A₀.map ext.sigs, u₀,
+        hInst.coordNew, hden₁_nil, htyA₁_nil, fun ls hlen => ?_⟩
+      have hlsNil : ls = [] := List.eq_nil_of_length_eq_zero (by simpa using hlen)
+      subst hlsNil
+      refine ⟨.const ηNew Fin.elim0, ?_, ?_⟩
+      · simp only [denoteCoord, listToFinFun, List.length_nil, ↓reduceDIte, Option.map_some,
+          Option.some.injEq]
+        congr 1; funext i; exact i.elim0
+      · rw [hK₁]
+        have hwk0 : ∀ (e : Expr W₁.ζ W₁.ps.length 0), e.wkClosed (n := 0) = e := fun e => by
+          simp [Expr.wkClosed]
+        have hct : W₁.E[.nil] ⊢ ((W₁.E.get ηNew).constType{(Fin.elim0 : Param 0 → Level W₁.ps.length)}).wkClosed :
+            .sort (u₀{(Fin.elim0 : Param 0 → Level W₁.ps.length)}) := by
+          rw [hconstTy, hwk0]
+          rw [hK₁] at htyA₁_nil
+          exact DefeqR.instLevel (Fin.elim0 : Param 0 → Level W₁.ps.length) htyA₁_nil
+        have hcdf := Defeq.constDF (η := ηNew) (ls := (Fin.elim0 : Param 0 → Level W₁.ps.length)) hct
+        rw [hconstTy, hwk0] at hcdf
+        convert hcdf using 1
+        congr 1; funext i; exact i.elim0
+    exact hfinish dNew.params.val hNewParams
+
+/-- Specialization of `EnvDeclSound.snocConst` for installing an axiom (e.g. `P`). -/
+theorem EnvDeclSound.snocAxiom {W₀ W₁ : EvalWorld} {t₀ t₁ : Kernel.term.Terms}
+    {env : Kernel.env.Environment} {cNew : U32} {occNew : Occurrence}
+    {dNew : Kernel.env.Decl} {ηNew : Head W₁.ζ (.const .axiom 0)}
+    (hDecl₀ : EnvDeclSound W₀ env) (hDecls₀ : StepOneEnvDecls W₀ env)
+    (hConstCoords₀ : ∀ o rc, W₀.B.coord o = some rc → ∃ k nl η, rc = .const k nl η)
+    (hNodes₀ : ∀ i, arenaCell t₀.scope.nodes i = W₀.nodes i)
+    (hMeta₀ : ∀ i, arenaCell t₀.scope.meta i = W₀.meta i)
+    (hSrcLev₀ : ∀ i, arenaCell t₀.u.levels i = W₀.srcLevels i)
+    (ht01 : TermsPrefixStable t₀ t₁) (hW₀ps : W₀.ps = [])
+    (hNewParams : dNew.params.val = []) (hNewEval : StepOneEvalExpr W₀ env dNew.ty)
+    (hPost : CheckDeclPost W₀ dNew none false)
+    (hInst : ConstInstallFacts W₀ W₁ t₁ env cNew occNew dNew .axiom ηNew) :
+    EnvDeclSound W₁ env :=
+  EnvDeclSound.snocConst hDecl₀ hDecls₀ hConstCoords₀ hNodes₀ hMeta₀ hSrcLev₀ ht01 hW₀ps
+    hNewParams hNewEval hPost hInst
+
+/-- Specialization of `EnvDeclSound.snocConst` for installing a definition (e.g. `idProp`). -/
+theorem EnvDeclSound.snocDef {W₀ W₁ : EvalWorld} {t₀ t₁ : Kernel.term.Terms}
+    {env : Kernel.env.Environment} {cNew : U32} {occNew : Occurrence}
+    {dNew : Kernel.env.Decl} {valNew : U32} {ηNew : Head W₁.ζ (.const .def 0)}
+    (hDecl₀ : EnvDeclSound W₀ env) (hDecls₀ : StepOneEnvDecls W₀ env)
+    (hConstCoords₀ : ∀ o rc, W₀.B.coord o = some rc → ∃ k nl η, rc = .const k nl η)
+    (hNodes₀ : ∀ i, arenaCell t₀.scope.nodes i = W₀.nodes i)
+    (hMeta₀ : ∀ i, arenaCell t₀.scope.meta i = W₀.meta i)
+    (hSrcLev₀ : ∀ i, arenaCell t₀.u.levels i = W₀.srcLevels i)
+    (ht01 : TermsPrefixStable t₀ t₁) (hW₀ps : W₀.ps = [])
+    (hNewParams : dNew.params.val = []) (hNewEval : StepOneEvalExpr W₀ env dNew.ty)
+    (hPost : CheckDeclPost W₀ dNew (some valNew) false)
+    (hInst : ConstInstallFacts W₀ W₁ t₁ env cNew occNew dNew .def ηNew) :
+    EnvDeclSound W₁ env :=
+  EnvDeclSound.snocConst hDecl₀ hDecls₀ hConstCoords₀ hNodes₀ hMeta₀ hSrcLev₀ ht01 hW₀ps
+    hNewParams hNewEval hPost hInst
+
+/-! ### 5. Threaded Three-Row Assembly (`P` → `idProp` → `D`) via `StoreInv.transport` -/
 
 /-- End-to-end assembly of the three-row run (`axiom P : Prop`, `def idProp : (Q : Prop) → Prop :=
 fun Q : Prop => Q`, `def D : Prop := idProp P`) on a single threaded `Store` and `Terms`.
-Transports `StoreInv` and `SliceStore` across the declaring-predecessor extensions
-`W₀.withArenas t₁ ⟶ W₁` and `W₁.withArenas t₂ ⟶ W₂`, and yields the exact `TypedRead` and typing
-obligations required by `StepDeclCore` at each predecessor. -/
+At each boundary (`W₀ → W₁` and `W₁ → W₂`), takes only structural installation facts
+(`ConstInstallFacts`): derives `StoreInv`, `SliceStore`, `MetaWF`, `StepOneEnvDecls`, and
+`EnvDeclSound` from the previous step's `CheckDeclPost` with zero typing hypotheses at boundaries. -/
 theorem stepOne_threeRow_assembly
     {env : Kernel.env.Environment}
+    {context : Kernel.synthetic.Context}
     {t₀ t₁ t₂ t₃ : Kernel.term.Terms}
     {store₀ store₁ store₂ store₃ : Kernel.nbe.Store}
     {W₀ W₁ W₂ : EvalWorld}
     {dP dId dD : Kernel.env.Decl}
     {valId valD : U32}
     {lim₀ lim₁ lim₂ : Kernel.limits.Limits}
+    {cP cId : U32} {occP occId : Occurrence}
+    {ηP : Head W₁.ζ (.const .axiom 0)} {ηId : Head W₂.ζ (.const .def 0)}
     -- Outside-mutual specs at the three declaring predecessors
     (hSpec₀ : StepOneOutsideSpecs W₀)
     (hSpec₁ : StepOneOutsideSpecs W₁)
     (hSpec₂ : StepOneOutsideSpecs W₂)
-    -- Initial store and terms at W₀
+    -- Initial store, terms, and predecessor world W₀
     (hStore₀ : StoreInv W₀ store₀)
     (hSlice₀ : SliceStore W₀ env store₀)
     (hDecl₀ : EnvDeclSound W₀ env)
     (hDecls₀ : StepOneEnvDecls W₀ env)
+    (hConstCoords₀ : ∀ o rc, W₀.B.coord o = some rc → ∃ k nl η, rc = .const k nl η)
+    (hW₀ps : W₀.ps = [])
+    (hNodesWF₀ : InMemoryArenaWF t₀.scope.nodes)
+    (hMetaArenaWF₀ : InMemoryArenaWF t₀.scope.meta)
     (hNodes₀ : ∀ i, arenaCell t₀.scope.nodes i = W₀.nodes i)
     (hMeta₀ : ∀ i, arenaCell t₀.scope.meta i = W₀.meta i)
     (hLevWF₀ : LevelArenaWF t₀.u.levels)
     (hSrcLev₀ : ∀ i, arenaCell t₀.u.levels i = W₀.srcLevels i)
+    (hNodesLev₀ : NodesLevelsWF t₀)
     (hMetaWF₀ : MetaWF W₀)
     -- Declaration 1: `axiom P : Prop`
-    (hP_params : dP.params.val = W₀.ps)
+    (hP_params : dP.params.val = [])
     (hP_unsafe : dP.unsafe_ = W₀.unsafe_)
     (hP_partial : dP.partial = W₀.partial_)
+    (hP_kind : dP.kind = .Axiom)
     {lP : U32} (hP_ty : W₀.nodes dP.ty.val = some (.«Sort» lP))
-    (hRunP : Kernel.check.check_declaration t₀ env store₀ dP none false lim₀ =
+    (hRunP : Kernel.check.check_declaration t₀ env context store₀ dP none false lim₀ =
       Result.ok (t₁, store₁, .Ok ()))
-    -- World step after installing `P`: `W₀.withArenas t₁ ⟶ W₁`
-    (hStep01 : WorldCompat (W₀.withArenas t₁) W₁)
-    (hDecl₁ : EnvDeclSound W₁ env)
-    (hDecls₁ : StepOneEnvDecls W₁ env)
-    (hNodes₁ : ∀ i, arenaCell t₁.scope.nodes i = W₁.nodes i)
-    (hMeta₁ : ∀ i, arenaCell t₁.scope.meta i = W₁.meta i)
-    (hSrcLev₁ : ∀ i, arenaCell t₁.u.levels i = W₁.srcLevels i)
-    (hMetaWF₁ : MetaWF W₁)
+    -- Structural installation of `P`: `W₀.withArenas t₁ ⟶ W₁` (no typing hypotheses)
+    (hInstP : ConstInstallFacts W₀ W₁ t₁ env cP occP dP .axiom ηP)
     -- Declaration 2: `def idProp : (Q : Prop) → Prop := fun Q : Prop => Q`
-    (hId_params : dId.params.val = W₁.ps)
+    (hId_params : dId.params.val = [])
     (hId_unsafe : dId.unsafe_ = W₁.unsafe_)
     (hId_partial : dId.partial = W₁.partial_)
+    (hId_kind : ∃ v h, dId.kind = .Definition v h)
     {ePiDom ePiBody lPi₁ lPi₂ eLamDom eB0 lLam : U32}
     (hId_ty : W₁.nodes dId.ty.val = some (.Pi ePiDom ePiBody))
     (hId_tyDom : W₁.nodes ePiDom.val = some (.«Sort» lPi₁))
@@ -678,30 +930,22 @@ theorem stepOne_threeRow_assembly
     (hId_val : W₁.nodes valId.val = some (.Lam eLamDom eB0))
     (hId_valDom : W₁.nodes eLamDom.val = some (.«Sort» lLam))
     (hId_valB0 : W₁.nodes eB0.val = some (.Bound 0#u32))
-    (hRunId : Kernel.check.check_declaration t₁ env store₁ dId (some valId) false lim₁ =
+    (hRunId : Kernel.check.check_declaration t₁ env context store₁ dId (some valId) false lim₁ =
       Result.ok (t₂, store₂, .Ok ()))
-    -- World step after installing `idProp`: `W₁.withArenas t₂ ⟶ W₂`
-    (hStep12 : WorldCompat (W₁.withArenas t₂) W₂)
-    (hDecl₂ : EnvDeclSound W₂ env)
-    (hDecls₂ : StepOneEnvDecls W₂ env)
-    (hNodes₂ : ∀ i, arenaCell t₂.scope.nodes i = W₂.nodes i)
-    (hMeta₂ : ∀ i, arenaCell t₂.scope.meta i = W₂.meta i)
-    (hSrcLev₂ : ∀ i, arenaCell t₂.u.levels i = W₂.srcLevels i)
-    (hMetaWF₂ : MetaWF W₂)
+    -- Structural installation of `idProp`: `W₁.withArenas t₂ ⟶ W₂` (no typing hypotheses)
+    (hInstId : ConstInstallFacts W₁ W₂ t₂ env cId occId dId .def ηId)
     -- Declaration 3: `def D : Prop := idProp P`
-    (hD_params : dD.params.val = W₂.ps)
+    (hD_params : dD.params.val = [])
     (hD_unsafe : dD.unsafe_ = W₂.unsafe_)
     (hD_partial : dD.partial = W₂.partial_)
-    {lD eIdC ePC cId cP : U32}
+    {lD eIdC ePC : U32}
     (hD_ty : W₂.nodes dD.ty.val = some (.«Sort» lD))
     (hD_val : W₂.nodes valD.val = some (.App eIdC ePC))
     (hD_valF : W₂.nodes eIdC.val = some (.Const cId none))
     (hD_valA : W₂.nodes ePC.val = some (.Const cP none))
-    (hP_opaque : ∀ d, Kernel.env.Environment.get env cP = Result.ok (core.result.Result.Ok d) →
-      d.kind = .Axiom ∨ d.kind = .Opaque)
     (hId_res : ∃ occ, W₂.B.resolve cId = some occ)
     (hP_res : ∃ occ, W₂.B.resolve cP = some occ)
-    (hRunD : Kernel.check.check_declaration t₂ env store₂ dD (some valD) false lim₂ =
+    (hRunD : Kernel.check.check_declaration t₂ env context store₂ dD (some valD) false lim₂ =
       Result.ok (t₃, store₃, .Ok ())) :
     -- Preserved terms/store across all three checks
     TermsPrefixStable t₀ t₃ ∧
@@ -721,41 +965,70 @@ theorem stepOne_threeRow_assembly
       TypedRead W₂.E W₂.K W₂.B W₂.nodes W₂.srcLevels W₂.ps W₂.hnodup .nil (fun _ => none) valD v A ∧
       (W₂.E[.nil] ⊢[W₂.K] A : .sort u) ∧ (W₂.E[.nil] ⊢[W₂.K] v : A)) := by
   -- 1. Check P
-  obtain ⟨ht01, hLevWF₁, _, hs01, hStore₁', hSlice₁', hPostP⟩ :=
-    hSpec₀.checkDecl t₀ env store₀ dP none false lim₀
-      hStore₀ hSlice₀ hDecl₀ hDecls₀ hNodes₀ hMeta₀ hLevWF₀ hSrcLev₀ hMetaWF₀
-      hP_params hP_unsafe hP_partial
+  obtain ⟨ht01, hNodesWF₁, hMetaArenaWF₁, hLevWF₁, hNodesLev₁, hMetaWF₁', hs01, hStore₁', hSlice₁', hPostP⟩ :=
+    hSpec₀.checkDecl t₀ env context store₀ dP none false lim₀
+      hStore₀ hSlice₀ hDecl₀ hDecls₀ hNodesWF₀ hMetaArenaWF₀ hNodes₀ hMeta₀ hLevWF₀ hSrcLev₀ hNodesLev₀ hMetaWF₀
+      (hP_params.trans hW₀ps.symm) hP_unsafe hP_partial
       (.sort hP_ty) (.sort hP_ty) (sort_no_free hP_ty) (sort_no_future hP_ty) (sort_closed hP_ty)
       (fun _ h => by cases h)
       t₁ store₁ (.Ok ()) hRunP
-  obtain ⟨A_P, u_P, htrP, htyP, _, _⟩ := (hPostP rfl).toStepDeclReads
-  -- 2. Transport store₁ from W₀.withArenas t₁ to W₁ via StoreInv.transport & SliceStore.transport
-  have hStore₁ : StoreInv W₁ store₁ := hStore₁'.transport hStep01
-  have hSlice₁ : SliceStore W₁ env store₁ := hSlice₁'.transport hStep01
+  have hPostP' := hPostP rfl
+  obtain ⟨A_P, u_P, htrP, htyP, _, _⟩ := hPostP'.toStepDeclReads
+  -- 2. Derive ALL W₁ invariants from Step 1 + structural installation facts for P
+  have hStore₁ : StoreInv W₁ store₁ := hStore₁'.transport hInstP.compat
+  have hSlice₁ : SliceStore W₁ env store₁ := hSlice₁'.transport hInstP.compat
+  have hMetaWF₁ : MetaWF W₁ :=
+    hMetaWF₁'.of_arenasEq (fun i => (hInstP.nodesEq i).symm)
+      (fun i => (hInstP.metaEq i).symm) (fun i => (hInstP.srcLevelsEq i).symm)
+  have hDecls₁ : StepOneEnvDecls W₁ env :=
+    StepOneEnvDecls.snoc hDecls₀ hNodes₀ hMeta₀ hSrcLev₀ ht01 hInstP
+      hP_params (.sort hP_ty) (Or.inl hP_kind)
+  have hDecl₁ : EnvDeclSound W₁ env :=
+    EnvDeclSound.snocAxiom hDecl₀ hDecls₀ hConstCoords₀ hNodes₀ hMeta₀ hSrcLev₀ ht01
+      hW₀ps hP_params (.sort hP_ty) hPostP' hInstP
   -- 3. Check idProp
   obtain ⟨hIdTyE, hIdTyI, hIdTyNF, hIdTyNFR, hIdTyCl⟩ :=
     pi_sorts_guards (env := env) hId_ty hId_tyDom hId_tyBody
   obtain ⟨hIdValI, hIdValNF, hIdValNFR, hIdValCl⟩ :=
     lam_id_guards (env := env) hId_val hId_valDom hId_valB0
-  obtain ⟨ht12, hLevWF₂, _, hs12, hStore₂', hSlice₂', hPostId⟩ :=
-    hSpec₁.checkDecl t₁ env store₁ dId (some valId) false lim₁
-      hStore₁ hSlice₁ hDecl₁ hDecls₁ hNodes₁ hMeta₁ hLevWF₁ hSrcLev₁ hMetaWF₁
-      hId_params hId_unsafe hId_partial
+  have hW₁ps : W₁.ps = [] := hInstP.psEq.trans hW₀ps
+  obtain ⟨ht12, hNodesWF₂, hMetaArenaWF₂, hLevWF₂, hNodesLev₂, hMetaWF₂', hs12, hStore₂', hSlice₂', hPostId⟩ :=
+    hSpec₁.checkDecl t₁ env context store₁ dId (some valId) false lim₁
+      hStore₁ hSlice₁ hDecl₁ hDecls₁ hNodesWF₁ hMetaArenaWF₁
+      hInstP.nodesEq hInstP.metaEq hLevWF₁ hInstP.srcLevelsEq hNodesLev₁ hMetaWF₁
+      (hId_params.trans hW₁ps.symm) hId_unsafe hId_partial
       hIdTyE hIdTyI hIdTyNF hIdTyNFR hIdTyCl
       (fun val h => by cases Option.some.inj h; exact ⟨hIdValI, hIdValNF, hIdValNFR, hIdValCl⟩)
       t₂ store₂ (.Ok ()) hRunId
-  obtain ⟨A_Id, u_Id, htrIdTy, htyIdTy, _, htrIdValFn⟩ := (hPostId rfl).toStepDeclReads
+  have hPostId' := hPostId rfl
+  obtain ⟨A_Id, u_Id, htrIdTy, htyIdTy, _, htrIdValFn⟩ := hPostId'.toStepDeclReads
   obtain ⟨v_Id, htrIdVal, htyIdVal⟩ := htrIdValFn valId rfl
-  -- 4. Transport store₂ from W₁.withArenas t₂ to W₂ via StoreInv.transport & SliceStore.transport
-  have hStore₂ : StoreInv W₂ store₂ := hStore₂'.transport hStep12
-  have hSlice₂ : SliceStore W₂ env store₂ := hSlice₂'.transport hStep12
-  -- 5. Check D
+  -- 4. Derive ALL W₂ invariants from Step 2 + structural installation facts for idProp
+  have hStore₂ : StoreInv W₂ store₂ := hStore₂'.transport hInstId.compat
+  have hSlice₂ : SliceStore W₂ env store₂ := hSlice₂'.transport hInstId.compat
+  have hMetaWF₂ : MetaWF W₂ :=
+    hMetaWF₂'.of_arenasEq (fun i => (hInstId.nodesEq i).symm)
+      (fun i => (hInstId.metaEq i).symm) (fun i => (hInstId.srcLevelsEq i).symm)
+  have hDecls₂ : StepOneEnvDecls W₂ env :=
+    StepOneEnvDecls.snoc hDecls₁ hInstP.nodesEq hInstP.metaEq hInstP.srcLevelsEq ht12 hInstId
+      hId_params hIdTyE (Or.inr (Or.inr hId_kind))
+  have hDecl₂ : EnvDeclSound W₂ env :=
+    EnvDeclSound.snocDef hDecl₁ hDecls₁ hInstP.constCoordsNew hInstP.nodesEq hInstP.metaEq
+      hInstP.srcLevelsEq ht12 hW₁ps hId_params hIdTyE hPostId' hInstId
+  -- 5. Check D (note `hP_opaque` follows directly from `hInstP.envRow` + `hP_kind`)
+  have hP_opaque : ∀ d, Kernel.env.Environment.get env cP = Result.ok (core.result.Result.Ok d) →
+      d.kind = .Axiom ∨ d.kind = .Opaque := fun d hg => by
+    have hdEq : d = dP := by
+      simpa only [Result.ok.injEq, core.result.Result.Ok.injEq] using hg.symm.trans hInstP.envRow
+    subst hdEq; exact Or.inl hP_kind
   obtain ⟨hDValI, hDValNF, hDValNFR, hDValCl⟩ :=
     app_consts_guards hD_val hD_valF hD_valA hP_opaque (fun _ => hId_res) (fun _ => hP_res)
-  obtain ⟨ht23, _, _, hs23, hStore₃', hSlice₃', hPostD⟩ :=
-    hSpec₂.checkDecl t₂ env store₂ dD (some valD) false lim₂
-      hStore₂ hSlice₂ hDecl₂ hDecls₂ hNodes₂ hMeta₂ hLevWF₂ hSrcLev₂ hMetaWF₂
-      hD_params hD_unsafe hD_partial
+  have hW₂ps : W₂.ps = [] := hInstId.psEq.trans hW₁ps
+  obtain ⟨ht23, _, _, _, _, _, hs23, hStore₃', hSlice₃', hPostD⟩ :=
+    hSpec₂.checkDecl t₂ env context store₂ dD (some valD) false lim₂
+      hStore₂ hSlice₂ hDecl₂ hDecls₂ hNodesWF₂ hMetaArenaWF₂
+      hInstId.nodesEq hInstId.metaEq hLevWF₂ hInstId.srcLevelsEq hNodesLev₂ hMetaWF₂
+      (hD_params.trans hW₂ps.symm) hD_unsafe hD_partial
       (.sort hD_ty) (.sort hD_ty) (sort_no_free hD_ty) (sort_no_future hD_ty) (sort_closed hD_ty)
       (fun val h => by cases Option.some.inj h; exact ⟨hDValI, hDValNF, hDValNFR, hDValCl⟩)
       t₃ store₃ (.Ok ()) hRunD
@@ -766,28 +1039,32 @@ theorem stepOne_threeRow_assembly
     ⟨A_Id, u_Id, v_Id, htrIdTy, htrIdVal, htyIdTy, htyIdVal⟩,
     ⟨A_D, u_D, v_D, htrDTy, htrDVal, htyDTy, htyDVal⟩⟩
 
-/-! ### 5. Positive and Negative `M1Witnesses` Assembly (`GoodTranscript` & `BadTranscript`) -/
+/-! ### 6. Positive and Negative `M1Witnesses` Assembly (`GoodTranscript` & `BadTranscript`) -/
 
 /-- Assembly of `GoodTranscript` (`def D : Type := Prop`): returns `StepDecl` `TypedRead` and
 typing obligations together with preserved `TermsPrefixStable`, `StoreExtends`, `StoreInv`, and
 `SliceStore`. -/
 theorem goodTranscript_assembly
-    {env : Kernel.env.Environment} {t t' : Kernel.term.Terms}
+    {env : Kernel.env.Environment} {context : Kernel.synthetic.Context}
+    {t t' : Kernel.term.Terms}
     {store store' : Kernel.nbe.Store} {W : EvalWorld}
     {d : Kernel.env.Decl} {valProp : U32} {lim : Kernel.limits.Limits}
     (hSpec : StepOneOutsideSpecs W)
     (hStore : StoreInv W store) (hSlice : SliceStore W env store)
     (hDecl : EnvDeclSound W env) (hDecls : StepOneEnvDecls W env)
+    (hNodesWF : InMemoryArenaWF t.scope.nodes)
+    (hMetaArenaWF : InMemoryArenaWF t.scope.meta)
     (hNodes : ∀ i, arenaCell t.scope.nodes i = W.nodes i)
     (hMeta : ∀ i, arenaCell t.scope.meta i = W.meta i)
     (hLevWF : LevelArenaWF t.u.levels)
     (hSrcLev : ∀ i, arenaCell t.u.levels i = W.srcLevels i)
+    (hNodesLev : NodesLevelsWF t)
     (hMetaWF : MetaWF W)
     (hParams : d.params.val = W.ps) (hUnsafe : d.unsafe_ = W.unsafe_) (hPartial : d.partial = W.partial_)
     {lType lProp : U32}
     (hTy : W.nodes d.ty.val = some (.«Sort» lType))
     (hVal : W.nodes valProp.val = some (.«Sort» lProp))
-    (hRun : Kernel.check.check_declaration t env store d (some valProp) false lim =
+    (hRun : Kernel.check.check_declaration t env context store d (some valProp) false lim =
       Result.ok (t', store', .Ok ())) :
     TermsPrefixStable t t' ∧
     StoreExtends store store' ∧
@@ -797,9 +1074,9 @@ theorem goodTranscript_assembly
       TypedRead W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) d.ty A (.sort u) ∧
       TypedRead W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) valProp v A ∧
       (W.E[.nil] ⊢[W.K] A : .sort u) ∧ (W.E[.nil] ⊢[W.K] v : A) := by
-  obtain ⟨ht, _, _, hs, hStore', hSlice', hPost⟩ :=
-    hSpec.checkDecl t env store d (some valProp) false lim
-      hStore hSlice hDecl hDecls hNodes hMeta hLevWF hSrcLev hMetaWF
+  obtain ⟨ht, _, _, _, _, _, hs, hStore', hSlice', hPost⟩ :=
+    hSpec.checkDecl t env context store d (some valProp) false lim
+      hStore hSlice hDecl hDecls hNodesWF hMetaArenaWF hNodes hMeta hLevWF hSrcLev hNodesLev hMetaWF
       hParams hUnsafe hPartial
       (.sort hTy) (.sort hTy) (sort_no_free hTy) (sort_no_future hTy) (sort_closed hTy)
       (fun val h => by
@@ -814,24 +1091,28 @@ theorem goodTranscript_assembly
 (including across `error.attach`), `LevelArenaWF`, `MetaWF`, `StoreExtends`, `StoreInv`, and
 `SliceStore`; and any hypothetical `Ok ()` would force `W.E[.nil] ⊢[W.K] .sort .zero : .sort .zero`. -/
 theorem badTranscript_assembly
-    {env : Kernel.env.Environment} {t t' : Kernel.term.Terms}
+    {env : Kernel.env.Environment} {context : Kernel.synthetic.Context}
+    {t t' : Kernel.term.Terms}
     {store store' : Kernel.nbe.Store} {W : EvalWorld}
     {d : Kernel.env.Decl} {valProp : U32} {lim : Kernel.limits.Limits}
     {r : core.result.Result Unit (Kernel.error_ast.Error Kernel.error.Diagnostic)}
     (hSpec : StepOneOutsideSpecs W)
     (hStore : StoreInv W store) (hSlice : SliceStore W env store)
     (hDecl : EnvDeclSound W env) (hDecls : StepOneEnvDecls W env)
+    (hNodesWF : InMemoryArenaWF t.scope.nodes)
+    (hMetaArenaWF : InMemoryArenaWF t.scope.meta)
     (hNodes : ∀ i, arenaCell t.scope.nodes i = W.nodes i)
     (hMeta : ∀ i, arenaCell t.scope.meta i = W.meta i)
     (hLevWF : LevelArenaWF t.u.levels)
     (hSrcLev : ∀ i, arenaCell t.u.levels i = W.srcLevels i)
+    (hNodesLev : NodesLevelsWF t)
     (hMetaWF : MetaWF W)
     (hParams : d.params.val = W.ps) (hUnsafe : d.unsafe_ = W.unsafe_) (hPartial : d.partial = W.partial_)
     {lZero : U32}
     (hZero : W.srcLevels lZero.val = some .Zero)
     (hTy : W.nodes d.ty.val = some (.«Sort» lZero))
     (hVal : W.nodes valProp.val = some (.«Sort» lZero))
-    (hRun : Kernel.check.check_declaration t env store d (some valProp) false lim =
+    (hRun : Kernel.check.check_declaration t env context store d (some valProp) false lim =
       Result.ok (t', store', r)) :
     TermsPrefixStable t t' ∧
     LevelArenaWF t'.u.levels ∧
@@ -842,9 +1123,9 @@ theorem badTranscript_assembly
     (r = .Ok () →
       W.E[.nil] ⊢[W.K] (Expr.sort Level.zero : Expr W.ζ W.ps.length 0) :
         (Expr.sort Level.zero : Expr W.ζ W.ps.length 0)) := by
-  obtain ⟨ht, hLevWF', hMetaWF', hs, hStore', hSlice', hPost⟩ :=
-    hSpec.checkDecl t env store d (some valProp) false lim
-      hStore hSlice hDecl hDecls hNodes hMeta hLevWF hSrcLev hMetaWF
+  obtain ⟨ht, _, _, hLevWF', _, hMetaWF', hs, hStore', hSlice', hPost⟩ :=
+    hSpec.checkDecl t env context store d (some valProp) false lim
+      hStore hSlice hDecl hDecls hNodesWF hMetaArenaWF hNodes hMeta hLevWF hSrcLev hNodesLev hMetaWF
       hParams hUnsafe hPartial
       (.sort hTy) (.sort hTy) (sort_no_free hTy) (sort_no_future hTy) (sort_closed hTy)
       (fun val h => by
@@ -872,5 +1153,33 @@ theorem badTranscript_assembly
     | _ => simp_all
   rw [hAeq, hveq] at htyVal
   exact htyVal
+
+/-- Concrete evaluator execution-witness target for `BadTranscript` (`Statement.lean:689–704`):
+checking `def D : Prop := Prop` (with `d.params = []`, `d.ty = pNode`, `val = pNode`,
+`d.kind = .Definition pNode .Abbrev`, `d.unsafe_ = false`, `d.partial = false`) on a fresh
+initialized store under `Limits.none` returns `Err (.Invalid diag)` with
+`diag.exception = .DeclTypeMismatch rejected given` where `rejected` is the submitted `Definition`
+and `given` decodes in `t'` to `Sort (Succ Zero)` (`Sort 1`).
+
+Model requirements for discharging this concrete witness on the pinned image:
+1. `limits.CancelToken.is_cancelled` returns `Result.ok false` on `limits.NEVER`.
+2. `error.ErrorDiagnostic.attach` preserves `diag.exception` (returning `Result.ok` through
+   `alloc.fmt.format` / `Display::fmt`).
+3. Concrete `Table` / `HashMap` lookup and insertion (`U32.Insts.CoreHashHash.hash`, `FxHasher`)
+   evaluate to `Result.ok` on the empty tables of `Store::default().init()`. -/
+def BadTranscriptExecTarget
+    (t : Kernel.term.Terms) (env : Kernel.env.Environment) (context : Kernel.synthetic.Context)
+    (store : Kernel.nbe.Store)
+    (d : Kernel.env.Decl) (dName pNode : U32) (lim : Kernel.limits.Limits) : Prop :=
+  ∃ (t' : Kernel.term.Terms) (store' : Kernel.nbe.Store)
+    (diag : Kernel.error.Diagnostic) (rejected : Kernel.declaration.Declaration) (given : U32),
+    Kernel.check.check_declaration t env context store d (some pNode) false lim =
+      Result.ok (t', store', core.result.Result.Err (.Invalid diag)) ∧
+    TermsPrefixStable t t' ∧
+    diag.exception = .DeclTypeMismatch rejected given ∧
+    rejected = .Definition ⟨dName, alloc.vec.Vec.new U32, pNode⟩ pNode .Abbrev .Safe ∧
+    ∃ one' : U32,
+      arenaCell t'.u.levels one'.val = some (.Succ 0#u32) ∧
+      arenaCell t'.scope.nodes given.val = some (.«Sort» one')
 
 end Probe

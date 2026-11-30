@@ -90,6 +90,7 @@ structure EvalWorld where
   E : Env ζ
   hE : EnvWF E
   K : HeadRuleSet ζ
+  hK : K = .all
   pre : punitEnv.as ⟶ E.as
   B : BindingTable E pre
   nodes : Nat → Option Kernel.expr_ast.Node
@@ -327,7 +328,7 @@ def EnvDeclSound (W : EvalWorld) (env : Kernel.env.Environment) : Prop :=
     Kernel.env.Environment.get env n = Result.ok (core.result.Result.Ok d) →
     W.B.resolve n = some occ →
     (W.unsafe_ = false → d.unsafe_ = false) →
-    (W.partial_ = false → d.partial = false) →
+    (W.unsafe_ = false → d.partial = false) →
     ∃ (rc : RoleCoord (ζ := W.ζ)) (hnd : d.params.val.Nodup)
       (ty₀ : Expr W.ζ d.params.val.length 0) (u : Level d.params.val.length),
       W.B.coord occ = some rc ∧
@@ -399,8 +400,41 @@ def varTele {ζ : Sigs} {ℓ : Nat} : (k : Nat) → LocalTele ζ ℓ k k
   | 0 => .nil
   | k + 1 => (varTele k).snocVar (.sort .zero)
 
+/-- Whether a level handle in `levels` mentions no `Univ.Param`. -/
+inductive LevelNoParam (levels : Nat → Option Kernel.level_ast.Univ) : U32 → Prop where
+  | zero {l} : levels l.val = some .Zero → LevelNoParam levels l
+  | succ {l a} : levels l.val = some (.Succ a) → LevelNoParam levels a → LevelNoParam levels l
+  | max {l a b} : levels l.val = some (.Max a b) →
+      LevelNoParam levels a → LevelNoParam levels b → LevelNoParam levels l
+  | imax {l a b} : levels l.val = some (.IMax a b) →
+      LevelNoParam levels a → LevelNoParam levels b → LevelNoParam levels l
+
+/-- Whether a term handle in `(nodes, levels)` mentions no `Univ.Param` in any sort or constant
+universe argument. -/
+inductive NoLevelParam (nodes : Nat → Option Kernel.expr_ast.Node)
+    (levels : Nat → Option Kernel.level_ast.Univ) : U32 → Prop where
+  | bound {e i} : nodes e.val = some (.Bound i) → NoLevelParam nodes levels e
+  | free {e i} : nodes e.val = some (.Free i) → NoLevelParam nodes levels e
+  | sort {e l} : nodes e.val = some (.«Sort» l) → LevelNoParam levels l →
+      NoLevelParam nodes levels e
+  | const {e c us} : nodes e.val = some (.Const c us) →
+      (∀ l ∈ UniverseArgs.toList us, LevelNoParam levels l) → NoLevelParam nodes levels e
+  | nat {e k} : nodes e.val = some (.Nat k) → NoLevelParam nodes levels e
+  | str {e s} : nodes e.val = some (.Str s) → NoLevelParam nodes levels e
+  | app {e f a} : nodes e.val = some (.App f a) →
+      NoLevelParam nodes levels f → NoLevelParam nodes levels a → NoLevelParam nodes levels e
+  | lam {e d b} : nodes e.val = some (.Lam d b) →
+      NoLevelParam nodes levels d → NoLevelParam nodes levels b → NoLevelParam nodes levels e
+  | pi {e d b} : nodes e.val = some (.Pi d b) →
+      NoLevelParam nodes levels d → NoLevelParam nodes levels b → NoLevelParam nodes levels e
+  | letE {e t v b} : nodes e.val = some (.Let t v b) →
+      NoLevelParam nodes levels t → NoLevelParam nodes levels v → NoLevelParam nodes levels b →
+      NoLevelParam nodes levels e
+  | proj {e owner idx s} : nodes e.val = some (.Proj owner idx s) →
+      NoLevelParam nodes levels s → NoLevelParam nodes levels e
+
 /-- Soundness and short-range exactness of stored node metadata (`scope_backend.Meta`) with
-respect to `W.nodes` (`scope_backend.rs:50–99`). -/
+respect to `(W.nodes, W.srcLevels)` (`scope_backend.rs:50–99`). Purely physical on arenas. -/
 structure MetaWF (W : EvalWorld) : Prop where
   closedSound : ∀ e m, W.meta e.val = some m →
     m.key_support = .Closed → ∀ i, ¬ LooseIn W.nodes e i
@@ -417,18 +451,25 @@ structure MetaWF (W : EvalWorld) : Prop where
     ∀ i, i < 64 → ((m.support_or_bound.val >>> i) % 2 = 1 ↔ LooseIn W.nodes e i)
   freeSound : ∀ e m, W.meta e.val = some m →
     m.free = 0#u32 → ¬ HasFree W.nodes e
-  monoSound : ∀ e m, W.meta e.val = some m →
-    m.polymorphic = false →
-    ∀ (k : Nat) (φ : U32 → Option (Var k)) (r : Expr W.ζ W.ps.length k),
-      ExprDenotes W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup (varTele k) φ e r →
-      ∃ r₀ : Expr W.ζ 0 k,
-        r = r₀.instL Fin.elim0 ∧
-        ∀ (W' : EvalWorld) (ext : W.E.as ⟶ W'.E.as),
-          EnvCompat W W' ext →
-          (∀ i nd, W.nodes i = some nd → W'.nodes i = some nd) →
-          (∀ i lv, W.srcLevels i = some lv → W'.srcLevels i = some lv) →
-          ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
-            (varTele k) φ e ((r₀.map ext.sigs).instL Fin.elim0)
+  noParamSound : ∀ e m, W.meta e.val = some m →
+    m.polymorphic = false → NoLevelParam W.nodes W.srcLevels e
+
+theorem MetaWF.of_arenasEq {W₁ W₂ : EvalWorld} (h : MetaWF W₁)
+    (hn : ∀ i, W₂.nodes i = W₁.nodes i)
+    (hm : ∀ i, W₂.meta i = W₁.meta i)
+    (hl : ∀ i, W₂.srcLevels i = W₁.srcLevels i) : MetaWF W₂ := by
+  have hne : W₂.nodes = W₁.nodes := funext hn
+  have hme : W₂.meta = W₁.meta := funext hm
+  have hle : W₂.srcLevels = W₁.srcLevels := funext hl
+  exact {
+    closedSound := by rw [hne, hme]; exact h.closedSound
+    shortBoundZero := by rw [hne, hme]; exact h.shortBoundZero
+    closedExact := by rw [hne, hme]; exact h.closedExact
+    maskSound := by rw [hne, hme]; exact h.maskSound
+    maskExact := by rw [hne, hme]; exact h.maskExact
+    freeSound := by rw [hne, hme]; exact h.freeSound
+    noParamSound := by rw [hne, hme, hle]; exact h.noParamSound
+  }
 
 /-- Telescope-annotation independence for projection-free expressions: when `e` contains no
 `Node::Proj`, `ExprDenotes` depends only on the binder count `k`, bridging `varTele k` readings
@@ -1023,8 +1064,12 @@ def StoreAcyclicWF (s : Kernel.nbe.Store) : Prop :=
     | .Neutral (.Proj _ _ maj) sp => maj.val < i ∧ sp.val < s.spines.val.length
     | .Neutral (.Const _ lsIdx _) sp => lsIdx.val < s.lists.val.length ∧ sp.val < s.spines.val.length
     | .Neutral (.Local id) sp => id.val < s.locals.val.length ∧ sp.val < s.spines.val.length
-    | .Lam _ env _ | .Pi _ env _ => env.val < s.envs.val.length
-    | .LamType dv env _ => dv.val < i ∧ env.val < s.envs.val.length
+    | .Lam _ env _ | .Pi _ env _ =>
+      env.val < s.envs.val.length ∧
+      (∀ k sub get, EnvDenotes s env k sub get → ∀ j u, get j = some u → u.val < i)
+    | .LamType dv env _ =>
+      dv.val < i ∧ env.val < s.envs.val.length ∧
+      (∀ k sub get, EnvDenotes s env k sub get → ∀ j u, get j = some u → u.val < i)
     | .«Sort» l => l.val < arenaLen s.u.levels
     | .Nat idx => idx.val < s.nats.val.length
     | .Str _ | .Unused => True) ∧
@@ -1041,7 +1086,7 @@ def ScopeMatches (s : Kernel.nbe.Store) (stamp : U32)
 
 def ScopesInv (s : Kernel.nbe.Store) : Prop :=
   (∀ k stamp, (k, stamp) ∈ s.scopes.contents.entries →
-    stamp ≠ 0#u32 ∧ stamp ≠ ANY_SCOPE) ∧
+    stamp ≠ 0#u32 ∧ stamp ≠ ANY_SCOPE ∧ stamp.val ≤ s.scopes.contents.entries.length) ∧
   (∀ k₁ k₂ stamp, (k₁, stamp) ∈ s.scopes.contents.entries → (k₂, stamp) ∈ s.scopes.contents.entries →
     k₁.1.val = k₂.1.val ∧ k₁.2.1 = k₂.2.1 ∧ k₁.2.2 = k₂.2.2) ∧
   (s.last_scope.2.2.2 ≠ 0#u32 →
@@ -1070,6 +1115,7 @@ structure StoreCore (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
   varsInv : TableInv s.vars fun lvl ty v =>
     slotVal s v = some (.Neutral (.Var lvl ty) 0#u32) ∧ ty.val < v.val
   importedInv : TableInv s.imported fun srcL _ dstL =>
+    dstL.val < arenaLen s.u.levels ∧
     ∀ (W' : EvalWorld), WorldCompat W W' →
       ∀ (ps' : List U32) (hnd' : ps'.Nodup) (r : RawLevel ps'.length),
         RawUnivDenotes W'.srcLevels ps' hnd' srcL r ↔
@@ -1096,7 +1142,9 @@ theorem StoreCore.monoWorld {W₁ W₂ : EvalWorld} {s : Kernel.nbe.Store}
   scopesInv := hc.scopesInv
   sortsInv := hc.sortsInv
   varsInv := hc.varsInv
-  importedInv := fun i hi hne W' hW' => hc.importedInv i hi hne W' (hW.trans hW')
+  importedInv := fun i hi hne =>
+    let ⟨hdst, hsem⟩ := hc.importedInv i hi hne
+    ⟨hdst, fun W' hW' => hsem W' (hW.trans hW')⟩
   propValInv := hc.propValInv
   substIdsInv := hc.substIdsInv
 

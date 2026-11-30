@@ -38,3 +38,7 @@ leanOptions = { autoImplicit = true, weak.linter.mathlibStandardSet = false }
 [[lean_lib]]
 name = "LeapRefinement"
 srcDir = "src"
+
+[[lean_lib]]
+name = "Probe"
+srcDir = "probe"
