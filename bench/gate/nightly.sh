@@ -11,8 +11,8 @@
 #   core-tests   all of Init and Std from source and Lean and Lake over them with IR, then every Lean test
 #                (shard-core-tests.sh over full lists)
 #   verus        the kernel's Verus gate (shard-verus.sh): OUT/verus
-#   mathlib-duper, mathlib-veil, mathlib-strata  Duper, veil and Strata, each in its own workspace, cold from source (no Mathlib):
-#                their default targets (bench/gate/nightly-lake.txt), compared with stock
+#   mathlib-NAME each Lake project of bench/gate/nightly-lake.txt (its name, workspace and default targets: the projects
+#                without Mathlib that build clean against stock), cold from source in its workspace, compared with stock
 set -euo pipefail
 sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
 mkdir -p "$2"
