@@ -55,7 +55,7 @@ fn command() {
         std::process::exit(cli::lean_main(&args[1..]));
     }
     let command = args.get(1).map(String::as_str);
-    if matches!(command, Some("build" | "build-worker" | "kernel-worker")) {
+    if matches!(command, Some("build" | "build-worker" | "kernel-worker" | "lsp-worker")) {
         unsafe extern "C" { fn leap_configure_build_allocator(); }
         unsafe { leap_configure_build_allocator(); }
     }
