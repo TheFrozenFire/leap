@@ -440,7 +440,7 @@ pub mod heap_check {
 }
 
 #[inline(always)]
-unsafe fn raw_alloc(sz: usize) -> O {
+pub(crate) unsafe fn raw_alloc(sz: usize) -> O {
     if sz > SMALL {
         return unsafe { big_alloc(sz) };
     }
@@ -1849,6 +1849,8 @@ pub unsafe fn free_cell(o: O) {
     unsafe {
         if (*o).tag == MPZ {
             ptr::drop_in_place((o as *mut u8).add(8) as *mut BigInt);
+        } else if (*o).tag == EXTERNAL && let Some(class) = crate::capi::c_class(o) {
+            (class.finalize)(external_data(o) as *mut std::ffi::c_void);
         } else if (*o).tag == EXTERNAL && (*o).other == EXTERNAL_OWNED {
             let finalize = EXTERNAL_FINALIZERS[external_kind(o)].load(std::sync::atomic::Ordering::Relaxed);
             assert_ne!(finalize, 0, "owned external finalizer");

@@ -10,6 +10,7 @@
 #   mathlib-clean      all of Clean in its workspace, with the Mathlib it imports
 #   core-tests   all of Init and Std from source and Lean and Lake over them with IR, then every Lean test
 #                (shard-core-tests.sh over full lists)
+#   verus        the kernel's Verus gate (shard-verus.sh): OUT/verus
 set -euo pipefail
 sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
 mkdir -p "$2"
@@ -60,6 +61,8 @@ pids+=($!)
 shard mathlib-clean bench/gate/shard-mathlib.sh "$out/mathlib-clean" bench/gate/nightly-clean.txt projects/Clean &
 pids+=($!)
 shard core-tests bench/gate/shard-core-tests.sh "$out" &
+pids+=($!)
+shard verus bench/gate/shard-verus.sh "$out" &
 pids+=($!)
 wait "${pids[@]}"
 cp bench/gate/tests.txt "$out/tests.txt"

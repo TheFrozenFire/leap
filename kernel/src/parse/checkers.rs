@@ -88,7 +88,8 @@ impl Pool {
     ///
     /// `work`'s captures are disposed of before its handle can observe anything: on return and on unwind before the
     /// value is sent or the sender drops, and when the work is never run, before the sender drops. An error to
-    /// start a thread is returned only after the work, never run, has been dropped.
+    /// start a thread is returned only after the work, never run, has been dropped. A capture `work` returns in its
+    /// value lives on in it: the kernel's workers return none of their forks (`worker_run`, `recheck_run`).
     fn run<T: Send + 'static>(
         &'static self,
         work: impl FnOnce() -> (T, bool) + Send + 'static,

@@ -119,7 +119,7 @@ unsafe fn copy_shared_string(s: O, capacity: usize) -> O {
 }
 
 /// Append `t`'s bytes (`n` characters) to `s` (consumed).
-unsafe fn append_bytes(s: O, t: &[u8], n: usize, reserve: usize) -> O {
+pub(crate) unsafe fn append_bytes(s: O, t: &[u8], n: usize, reserve: usize) -> O {
     unsafe {
         let r = exclusive_with_room(s, reserve);
         let p = r as *mut u8;
