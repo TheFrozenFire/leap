@@ -61,15 +61,3 @@ theorem leapQ_self : leapQ → leapQ := id
   let env ← importModules #[{ module := `Init.Prelude }] {}
   let env ← leapAdd env `leapN (mkConst ``Nat)
   IO.println (env.contains ``Nat, ← leapType env `leapN)
-
-/-- info: (true, (true, true)) -/
-#guard_msgs in
-#eval show IO Unit from do
-  let ctx : Core.Context := { fileName := "<empty>", fileMap := default }
-  let u := Level.param `u
-  let eqTy := mkForall `α .implicit (mkSort u) (mkForall `a .default (.bvar 0) (mkForall `b .default (.bvar 1) (mkSort 0)))
-  let reflTy := mkForall `α .implicit (mkSort u) (mkForall `a .default (.bvar 0) (mkApp3 (mkConst `Eq [u]) (.bvar 1) (.bvar 0) (.bvar 0)))
-  let eqDecl := Declaration.inductDecl [`u] 2 [{ name := `Eq, type := eqTy, ctors := [{ name := `Eq.refl, type := reflTy }] }] false
-  let (_, s) ← (addDecl eqDecl).toIO ctx { env := (← mkEmptyEnvironment) }
-  let (_, s) ← (addDecl .quotDecl).toIO ctx { env := s.env }
-  IO.println (s.env.contains `Quot, s.env.contains `Quot.lift, s.env.contains `Quot.ind)
