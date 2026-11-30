@@ -495,6 +495,7 @@ impl Input {
     #[allow(dead_code)]
     pub(crate) fn read_and_check(mut self, input: impl Read + Send, size: Option<u64>) -> (Result<()>, usize) {
         assert!(self.transaction.is_none(), "read_and_check requires no active transaction");
+        assert!(self.pending.is_empty() && self.pending_batch.is_none(), "read_and_check requires no pending batch");
         let result = self.read_inner(input, size, true);
         (result, self.count)
     }
@@ -2010,7 +2011,10 @@ impl Input {
             return Ok(());
         }
         // From the first fork to the installed batch the input stands failed, so that only an unwind leaves it so.
-        self.guarded(|me| me.submit_jobs(store_budget))
+        let failed = std::mem::replace(&mut self.transaction_failed, true);
+        let r = self.submit_jobs(store_budget);
+        self.transaction_failed = failed;
+        r
     }
     /// Dispatch the queued jobs as the pending batch (`submit`).
     fn submit_jobs(&mut self, store_budget: usize) -> Result<()> {
@@ -2787,6 +2791,8 @@ mod tests {
         let (_, _, r) = check_job(base.fork(), &env, Store::default(), &early);
         assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(nat).to_string()));
         let (_, _, r) = check_job(base.fork(), &env, Store::default(), &late);
+        drop(env);
+        input.env.retire_snapshot(env_lease);
         drop(base);
         input.t.retire(lease);
         assert!(!r.unwrap_err().to_string().contains("unknown constant"));
@@ -2816,6 +2822,8 @@ mod tests {
         let (_, warm, r) = check_job(base.fork(), &env, Store::default(), &early);
         r.unwrap();
         let (_, store, r) = check_job(base.fork(), &env, warm, &late);
+        drop(env);
+        input.env.retire_snapshot(env_lease);
         drop(base);
         input.t.retire(lease);
         r.unwrap();
@@ -2866,6 +2874,8 @@ mod tests {
         assert_eq!(fresh.generation(), Some(other.context.generation));
         drop(base);
         input.t.retire(lease);
+        drop(env);
+        input.env.retire_snapshot(env_lease);
         input.flush().unwrap();
     }
 
@@ -3065,6 +3075,8 @@ mod tests {
         let (base, lease) = input.t.fork_leased();
         let ((r, _, _, panicked, covered), reusable) =
             worker_entry(base.fork(), &env, Store::default(), &input.jobs, &order, Cursor { next: 0, end: 3 }, STORE_BYTES, false);
+        drop(env);
+        input.env.retire_snapshot(env_lease);
         drop(base);
         input.t.retire(lease);
         assert!(r.is_err() && panicked && !reusable);
@@ -3192,6 +3204,8 @@ mod tests {
         let ((r, _, _, panicked, covered), _) = worker_entry(
             base.fork(), &env, Store::default(), &input.jobs, &order, Shared { queues: &queues, worker_id: 0 }, STORE_BYTES, false,
         );
+        drop(env);
+        input.env.retire_snapshot(env_lease);
         drop(base);
         input.t.retire(lease);
         assert!(r.is_ok() && !panicked);
@@ -3404,11 +3418,140 @@ mod tests {
         assert!(!settled.take_large_checking_release());
     }
 
+    /// Every non-test call of an issue or release of a family, or of the exclusive borrow, is in the reviewed owners
+    /// (the proposal's table of issuers and redeemers): a new caller fails this test until the table is reviewed.
+    #[test]
+    fn lease_operations_are_called_only_from_the_reviewed_owners() {
+        const OPS: [&str; 9] = ["fork_leased", "retire", "retire_snapshot", "snapshot_for_checking", "save_decls",
+            "restore_decls", "discard_decls", "shared_base", "arc_exclusive_mut"];
+        const REVIEWED: [(&str, &str, &str, usize); 30] = [
+            ("env.rs", "begin_transaction", "arc_exclusive_mut", 2), ("env.rs", "commit_transaction", "arc_exclusive_mut", 2),
+            ("env.rs", "replace_view_declaration", "arc_exclusive_mut", 1), ("env.rs", "retire_snapshot", "retire", 2),
+            ("env.rs", "rollback_transaction", "arc_exclusive_mut", 2), ("env.rs", "snapshot_for_checking", "fork_leased", 2),
+            ("parse.rs", "dispatch", "fork_leased", 1), ("parse.rs", "dispatch", "retire", 1),
+            ("parse.rs", "join_abandoned", "retire", 1), ("parse.rs", "recheck", "fork_leased", 1),
+            ("parse.rs", "recheck", "retire", 1), ("parse.rs", "release_batch", "retire_snapshot", 1),
+            ("parse.rs", "settle_batch", "retire", 1), ("parse.rs", "submit_jobs", "snapshot_for_checking", 1),
+            ("parse.rs", "with_saved_decls", "discard_decls", 1), ("parse.rs", "with_saved_decls", "restore_decls", 1),
+            ("parse.rs", "with_saved_decls", "save_decls", 1), ("scope_backend.rs", "fork_leased", "fork_leased", 5),
+            ("scope_backend.rs", "retire", "retire", 5), ("term.rs", "fork_leased", "fork_leased", 4),
+            ("term.rs", "frozen", "shared_base", 2), ("term.rs", "retire", "retire", 4),
+            ("verified_arena.rs", "drain_from", "arc_exclusive_mut", 1), ("verified_arena.rs", "freeze", "arc_exclusive_mut", 1),
+            ("verified_arena.rs", "reserve", "arc_exclusive_mut", 1), ("verified_arena.rs", "truncate", "arc_exclusive_mut", 1),
+            ("verified_interner.rs", "freeze", "arc_exclusive_mut", 1), ("verified_interner.rs", "insert", "arc_exclusive_mut", 1),
+            ("verified_interner.rs", "remove", "arc_exclusive_mut", 1), ("verified_interner.rs", "remove_exact", "arc_exclusive_mut", 1),
+        ];
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut found = std::collections::BTreeMap::<(String, String, &str), usize>::new();
+        let mut dirs = vec![root.clone()];
+        while let Some(dir) = dirs.pop() {
+            for entry in std::fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                if path.is_dir() {
+                    dirs.push(path);
+                    continue;
+                }
+                if !name.ends_with(".rs") || name.ends_with("tests.rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).unwrap();
+                // The non-test part: up to the first `#[cfg(test)]` item that is a module.
+                let mut cut = text.len();
+                for (at, _) in text.match_indices("#[cfg(test)]") {
+                    let next = text[at + 12..].trim_start();
+                    if next.starts_with("mod ") || next.starts_with("pub(super) mod ") || next.starts_with("pub(crate) mod ") {
+                        cut = at;
+                        break;
+                    }
+                }
+                let file = path.strip_prefix(&root).unwrap().to_string_lossy().to_string();
+                let mut function = String::new();
+                for line in text[..cut].lines() {
+                    if let Some(at) = line.find("fn ") {
+                        let head = line[..at].trim();
+                        if head.is_empty() || head.starts_with("pub") || head == "const" {
+                            function = line[at + 3..].chars().take_while(|c| c.is_alphanumeric() || *c == '_').collect();
+                        }
+                    }
+                    for op in OPS {
+                        for (at, _) in line.match_indices(&format!("{op}(")) {
+                            let before = line[..at].chars().last();
+                            if before.is_some_and(|c| c.is_alphanumeric() || c == '_') || line[..at].ends_with("fn ") {
+                                continue;
+                            }
+                            *found.entry((file.clone(), function.clone(), op)).or_default() += 1;
+                        }
+                    }
+                }
+            }
+        }
+        let reviewed: std::collections::BTreeMap<_, _> =
+            REVIEWED.iter().map(|&(f, g, op, n)| ((f.to_string(), g.to_string(), op), n)).collect();
+        assert_eq!(found, reviewed);
+    }
+
+    /// A worker that dies fails its batch, and the input rolls back to the checkpoint before it with no lease left
+    /// outstanding: a checkpoint after the rollback opens.
+    #[test]
+    fn a_dead_worker_leaves_the_input_to_roll_back() {
+        let mut input = input_with(1);
+        let checkpoint = input.checkpoint().unwrap();
+        queue_identities(&mut input, &["dw_first", "dw_second"]);
+        pend(&mut input, None);
+        let error = input.flush().unwrap_err().to_string();
+        assert!(error.contains("worker panic"), "{error}");
+        input.rollback(checkpoint).unwrap();
+        input.checkpoint().unwrap();
+    }
+
+    /// The declarations saved for a nested generation, with a batch pending, come back on `Ok` under their own label,
+    /// and stay as the generation left them on `Err`; the batch then settles and a checkpoint opens.
+    #[test]
+    fn saved_declarations_return_on_ok_with_a_batch_pending() {
+        let mut input = input_with(1);
+        declare_identities(&mut input, "sv_", 4);
+        input.submit(STORE_BYTES).unwrap();
+        assert!(input.pending_batch.is_some());
+        let label = input.env.decls_label();
+        let first = input.env.name_map()["fd_sv_0"];
+        let template = (**input.env.decls().get(&first).unwrap()).clone();
+        let extra = input.env.name("sv_extra");
+        let generated = Decl { name: extra, ..template };
+        let with = generated.clone();
+        input.with_saved_decls(|input| {
+            input.env.decls_mut().insert(extra, std::sync::Arc::new(with));
+            Ok(())
+        }).unwrap();
+        assert_eq!(input.env.decls_label(), label);
+        assert!(input.env.decls().get(&extra).is_none());
+        let refused: Result<()> = input.with_saved_decls(|input| {
+            input.env.decls_mut().insert(extra, std::sync::Arc::new(generated));
+            Err("refused".into())
+        });
+        assert!(refused.is_err());
+        assert!(input.env.decls().get(&extra).is_some());
+        input.flush().unwrap();
+        input.checkpoint().unwrap();
+    }
+
+    /// An input dropped with its batch pending while its terms are a stand-in (an unwind between a take of the terms
+    /// and their return leaves one) joins its workers and retires nothing.
+    #[test]
+    fn an_input_with_a_stand_in_for_its_terms_drops_quietly() {
+        let mut input = input_with(1);
+        declare_identities(&mut input, "si_", 4);
+        input.submit(STORE_BYTES).unwrap();
+        let terms = std::mem::take(&mut input.t);
+        drop(input);
+        drop(terms);
+    }
+
     /// The incremental path with real overlap, for measurement: the export at `LEAP_BENCH_EXPORT` read record by record
     /// through the same per-line functions as `read`, without deferring submission, so a batch is dispatched at every
     /// `BATCH` declarations while the parser goes on interning; `KERNEL_THREADS` workers. With the `diagnostic` feature
-    /// it reports the eligible interner inserts routed to the tail while a worker still held the base and after it had
-    /// let go, and the entries the freezes merged.
+    /// it reports two totals over all interners, sampled at each eligible insert into a leased one: those made while a
+    /// worker still held the base and those made after it had let go; and the total of tail entries freezes merged.
     #[test]
     #[ignore]
     fn bench_incremental_overlap() {
@@ -4204,11 +4347,12 @@ mod redeclaration_tests {
             signature: Signature { name, params: vec![], ty }, unsafe_: false,
         };
         input.declare(declaration.clone()).unwrap();
-        let declared = input.env.decls().len();
+        let label = input.env.decls_label();
         let count = input.count;
         let jobs = input.jobs.len();
         input.declare(declaration).unwrap();
-        assert_eq!(input.env.decls().len(), declared);
+        // The declarations were neither written nor copied.
+        assert_eq!(input.env.decls_label(), label);
         assert_eq!(input.count, count);
         assert_eq!(input.jobs.len(), jobs);
         input.flush().unwrap();

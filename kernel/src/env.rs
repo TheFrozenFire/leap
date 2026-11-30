@@ -109,17 +109,16 @@ pub(crate) struct DeclMeta {
     pub(crate) height: u32,
 }
 
-/// Snapshot-bound dense declaration and metadata tables, for the maps under the labels they were built from: a write to
-/// either map gives it a fresh label, so `checking_cache()` serves only while neither changed.
+/// Snapshot-bound dense declaration and metadata tables, for the maps as they were built from: every write to either
+/// map drops them.
 pub(crate) struct CheckingCache {
-    decls_label: u64,
-    names_label: u64,
     pub(crate) dense_decls: Option<Vec<Option<Arc<Decl>>>>,
     pub(crate) decl_meta: Option<Vec<DeclMeta>>,
 }
 
 /// The leases of a checking snapshot: of its name arenas, and its holds on the two maps under their labels, which the
 /// environment counts until they are retired.
+#[must_use]
 pub(crate) struct SnapshotLease {
     names: crate::verified_arena::ArenaLease,
     name_keys: crate::verified_arena::ArenaLease,
@@ -128,6 +127,7 @@ pub(crate) struct SnapshotLease {
 }
 
 /// The declarations as a nested generation found them, held under their label until restored or discarded.
+#[must_use]
 pub(crate) struct SavedDecls {
     map: Arc<Map<Name, Arc<Decl>>>,
     label: u64,
@@ -162,20 +162,31 @@ struct MapLedger {
 impl MapLedger {
     /// Whether a family holds the map's current allocation.
     fn held(&self) -> bool {
-        self.holders.iter().any(|&(label, _)| label == self.label)
+        self.entry(self.label).is_some()
+    }
+    /// The position of `label`'s entry.
+    fn entry(&self, label: u64) -> Option<usize> {
+        let mut i = 0;
+        while i < self.holders.len() {
+            if self.holders[i].0 == label {
+                return Some(i);
+            }
+            i += 1;
+        }
+        None
     }
     /// A holder of the current allocation: its label.
     fn hold(&mut self) -> u64 {
         let label = self.label;
-        match self.holders.iter_mut().find(|(l, _)| *l == label) {
-            Some((_, count)) => *count = count.checked_add(1).expect("map holders exhausted"),
+        match self.entry(label) {
+            Some(i) => self.holders[i].1 = self.holders[i].1.checked_add(1).expect("map holders exhausted"),
             None => self.holders.push((label, 1)),
         }
         label
     }
     /// Release a holder of the allocation under `label`.
     fn release(&mut self, label: u64) {
-        let i = self.holders.iter().position(|&(l, _)| l == label).expect("a holder of this map");
+        let i = self.entry(label).expect("a holder of this map");
         self.holders[i].1 -= 1;
         if self.holders[i].1 == 0 {
             self.holders.swap_remove(i);
@@ -213,12 +224,7 @@ fn classify_decl_meta(kind: &Kind) -> (u8, u8, u32) {
 impl Environment {
     #[inline(always)]
     pub(crate) fn checking_cache(&self) -> Option<&CheckingCache> {
-        let cache = self.checking_cache.as_deref()?;
-        if cache.decls_label == self.decls_ledger.label && cache.names_label == self.names_ledger.label {
-            Some(cache)
-        } else {
-            None
-        }
+        self.checking_cache.as_deref()
     }
     pub(crate) fn begin_transaction(&mut self) -> crate::check::Result<usize> {
         self.checking_cache = None;
@@ -258,6 +264,11 @@ impl Environment {
             self.names.truncate(names) && self.name_keys.truncate(names),
             "cannot rewind names"
         );
+    }
+    /// The current label of the declarations: a write gives a fresh one.
+    #[cfg(test)]
+    pub(crate) fn decls_label(&self) -> u64 {
+        self.decls_ledger.label
     }
     /// The declarations by name.
     pub fn decls(&self) -> &Map<Name, Arc<Decl>> {
@@ -373,8 +384,6 @@ impl Environment {
             (None, None)
         };
         Arc::new(CheckingCache {
-            decls_label: self.decls_ledger.label,
-            names_label: self.names_ledger.label,
             dense_decls,
             decl_meta,
         })
@@ -647,7 +656,7 @@ impl Environment {
     }
     /// The declarations for a write: under a fresh label, so the checking cache and the holders of the map as it was
     /// keep to it; when a holder still shares the allocation, the write goes to a copy.
-    pub fn decls_mut(&mut self) -> &mut Map<Name, Arc<Decl>> {
+    pub(crate) fn decls_mut(&mut self) -> &mut Map<Name, Arc<Decl>> {
         self.checking_cache = None;
         self.decls_ledger.label = fresh_label(&mut self.last_label);
         Arc::make_mut(&mut self.decls)
@@ -793,6 +802,7 @@ mod tests {
         assert!(snapshot.decls.get(&second).is_none());
         assert!(snapshot.name_map.get("second").is_none());
         drop(snapshot);
+        env.retire_snapshot(snapshot_lease);
         let decls = Arc::as_ptr(&env.decls);
         let names = Arc::as_ptr(&env.name_map);
         let third = env.name("third");
@@ -883,6 +893,8 @@ mod tests {
             snapshot.name_map.get("later.added"),
             env.name_map.get("later.added")
         );
+        drop(snapshot);
+        env.retire_snapshot(snapshot_lease);
     }
     #[test]
     fn name_components_are_distinct() {
@@ -896,6 +908,15 @@ mod tests {
         assert_ne!(number, text);
         assert_eq!(path, e.str_name(a, "b"));
     }
+    /// The label supply is checked: a write that would need a label past the last one panics.
+    #[test]
+    #[should_panic(expected = "map labels exhausted")]
+    fn map_labels_are_checked_when_exhausted() {
+        let mut env = Environment::new();
+        env.last_label = u64::MAX;
+        env.decls_mut();
+    }
+
     /// A checking snapshot keeps its tables and its declarations while the environment it was taken from writes: the
     /// write goes to a copy under a fresh label, which the snapshot's lease does not hold.
     #[test]

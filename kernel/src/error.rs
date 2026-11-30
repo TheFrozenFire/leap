@@ -563,7 +563,7 @@ mod tests {
         let mut input = Terms::new();
         let prop = input.node(Node::Sort(0));
         input.freeze();
-        let (mut worker, _lease) = input.fork_leased();
+        let (mut worker, lease) = input.fork_leased();
         let one = worker.succ(0);
         let ty = worker.node(Node::Sort(one));
         let function = worker.constant(name, &[one]);
@@ -595,6 +595,8 @@ mod tests {
         );
         error = error.with_provisional_constants(
             vec![Signature { name, params: vec![parameter], ty }], &worker, &env);
+        drop(worker);
+        input.retire(lease);
         error.import(&mut input);
         let KernelException::AppTypeMismatch {
             lctx,

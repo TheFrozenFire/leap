@@ -994,7 +994,7 @@ mod tests {
         let expected = loaded.t.nodes[frozen_overlay as usize].clone();
         let checkpoint = loaded.t.checkpoint();
         loaded.t.freeze();
-        let (mut fork, _fork_lease) = loaded.t.fork_leased();
+        let (mut fork, fork_lease) = loaded.t.fork_leased();
         assert_eq!(fork.nodes[frozen_overlay as usize], expected);
         assert!(fork.nodes.try_get(usize::MAX).is_none());
         assert!(fork.nodes.try_get(checkpoint.0).is_none());
@@ -1004,6 +1004,8 @@ mod tests {
         fork.rewind(checkpoint);
         assert_eq!(fork.nodes.len(), checkpoint.0);
         assert_eq!(fork.app(0, 1), added);
+        drop(fork);
+        loaded.t.retire(fork_lease);
         let (snapshot, snapshot_lease) = loaded.env.snapshot_for_checking();
         let new_name = loaded.env.name("new.name");
         assert!(snapshot.name_map().get("new.name").is_none());
@@ -1012,6 +1014,8 @@ mod tests {
         assert!(loaded.env.decls_mut().remove(&old));
         assert!(loaded.env.decls().get(&old).is_none());
         assert!(snapshot.decls().get(&old).is_some());
+        drop(snapshot);
+        loaded.env.retire_snapshot(snapshot_lease);
     }
     #[test]
     fn loader_rejects_bad_envelopes_before_records_are_decoded() {

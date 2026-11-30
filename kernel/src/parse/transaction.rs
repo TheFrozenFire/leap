@@ -151,6 +151,7 @@ mod tests {
         let prefix = (i.t.checkpoint(), i.env.names().len(), i.count);
         // A save of the declarations, held across the checkpoint outside any guard.
         let shared = i.env.save_decls();
+        let label = i.env.decls_label();
 
         let error = i.checkpoint().err().expect("shared declaration map");
         assert_eq!(error.to_string(), "checkpoint requires exclusive environment maps");
@@ -158,6 +159,8 @@ mod tests {
         assert!(i.transaction.is_none());
         assert!(!i.transaction_failed);
         assert_eq!((i.t.checkpoint(), i.env.names().len(), i.count), prefix);
+        // The refused checkpoint neither wrote nor copied the declarations.
+        assert_eq!(i.env.decls_label(), label);
         i.env.discard_decls(shared);
 
         let checkpoint = i.checkpoint().unwrap();

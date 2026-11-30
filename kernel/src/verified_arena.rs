@@ -3,7 +3,10 @@
 // rejects let chains and need not reason through Option::map's closure here.
 #![allow(clippy::collapsible_if, clippy::manual_map)]
 use std::sync::Arc;
+#[cfg(not(verus))]
 use crate::verified_exclusive::arc_exclusive_mut;
+#[cfg(verus)]
+use crate::arc_exclusive_mut;
 #[cfg(not(verus))]
 use crate::storage::Base;
 #[cfg(verus)]
@@ -76,7 +79,8 @@ verified_items! {
 
 verified_items! {
     /// A fork of an arena's base, which its owner counts until the lease is retired.
-    pub struct ArenaLease {
+    #[must_use]
+    pub(crate) struct ArenaLease {
         held: (),
     }
 }
@@ -101,7 +105,7 @@ verus! {
 verified_impl! {
     [impl<T> Default for Arena<T>] {
         fn default() -> (result: Self)
-        [ ensures result.wf(), result@.len() == 0, ]
+        [ ensures result.wf(), result@.len() == 0, !result.is_private(), result.lease_count() == 0, result.frozen(), ]
         { Self { base: Arc::new(Base::new()), tail: Vec::new(), private: false, leases: 0 } }
     }
 }
@@ -119,6 +123,7 @@ verified_impl! {
         {
             if self.tail.is_empty() {return true;}
             if self.private || self.leases > 0 {return false;}
+            proof! { assert(!self.private && self.leases == 0); }
             let base = arc_exclusive_mut(&mut self.base);
             base.append(&mut self.tail);
             true
@@ -126,7 +131,8 @@ verified_impl! {
 
         pub fn push(&mut self, value: T) -> (result: ())
         [ requires self.wf(), self@.len() < usize::MAX,
-          ensures final(self).wf(), final(self)@ == old(self)@.push(value), ]
+          ensures final(self).wf(), final(self)@ == old(self)@.push(value),
+              final(self).is_private() == old(self).is_private(), final(self).lease_count() == old(self).lease_count(), ]
         {
             self.tail.push(value);
         }
@@ -136,7 +142,8 @@ verified_impl! {
           ensures final(self).wf(),
               result ==> final(self)@ == old(self)@.take(
                   if n < old(self)@.len() { n as int } else { old(self)@.len() as int }),
-              !result ==> final(self)@ == old(self)@, ]
+              !result ==> final(self)@ == old(self)@,
+              final(self).is_private() == old(self).is_private(), final(self).lease_count() == old(self).lease_count(), ]
         {
             if n >= self.base.len() {
                 self.tail.truncate(n - self.base.len());
@@ -144,6 +151,7 @@ verified_impl! {
             } else if self.private || !self.tail.is_empty() || self.leases > 0 {
                 false
             } else {
+                proof! { assert(!self.private && self.leases == 0); }
                 let base = arc_exclusive_mut(&mut self.base);
                 #[cfg(not(verus))]
                 if !base.can_rewind(n) { return false; }
@@ -158,13 +166,15 @@ verified_impl! {
               Some(removed) => final(self)@ == old(self)@.take(n as int)
                   && removed@ == old(self)@.skip(n as int),
               None => final(self)@ == old(self)@,
-          }, ]
+          },
+          final(self).is_private() == old(self).is_private(), final(self).lease_count() == old(self).lease_count(), ]
         {
             if n >= self.base.len() {
                 Some(self.tail.split_off(n - self.base.len()))
             } else if self.private || !self.tail.is_empty() || self.leases > 0 {
                 None
             } else {
+                proof! { assert(!self.private && self.leases == 0); }
                 let base = arc_exclusive_mut(&mut self.base);
                 #[cfg(not(verus))]
                 if !base.can_rewind(n) { return None; }
@@ -175,7 +185,7 @@ verified_impl! {
         // A private fork of a private fork: a member of that fork's family.
         pub fn fork(&self) -> (result: Self)
         [ requires self.wf(), self.frozen(), self.is_private(),
-          ensures result.wf(), result@ == self@, result.is_private(), ]
+          ensures result.wf(), result@ == self@, result.is_private(), result.lease_count() == 0, result.frozen(), ]
         {
             assert!(self.tail.is_empty() && self.private);
             Self { base: self.base.clone(), tail: Vec::new(), private: true, leases: 0 }
@@ -186,7 +196,8 @@ verified_impl! {
         [ requires self.wf(), self.frozen(), !self.is_private(), self.lease_count() < usize::MAX,
           ensures final(self).wf(), final(self)@ == old(self)@, !final(self).is_private(),
               final(self).lease_count() == old(self).lease_count() + 1,
-              result.0.wf(), result.0@ == old(self)@, result.0.is_private(), result.0.frozen(), ]
+              final(self).frozen(),
+              result.0.wf(), result.0@ == old(self)@, result.0.is_private(), result.0.frozen(), result.0.lease_count() == 0, ]
         {
             assert!(self.tail.is_empty() && !self.private && self.leases < usize::MAX);
             self.leases = self.leases + 1;

@@ -5953,7 +5953,7 @@ mod tests {
         let body = terms.node(Node::Lam(bound, app));
         let source = terms.node(Node::Lam(ty, body));
         terms.freeze();
-        let (fork, _lease) = terms.fork_leased();
+        let (fork, lease) = terms.fork_leased();
         let frozen = fork.frozen();
         let mut engine = Engine::new(
             fork,
@@ -5995,6 +5995,9 @@ mod tests {
         assert_eq!(lctx.bound[1].index, 1);
         assert_eq!(lctx.bound[1].ty, bound);
         assert_eq!(engine.d, 0, "boundary readback restores its control state");
+        drop(engine);
+        drop(frozen);
+        terms.retire(lease);
     }
 
     #[test]
@@ -6734,9 +6737,10 @@ mod tests {
             identity: None,
         };
         t.freeze();
-        let (fork, _lease) = t.fork_leased();
+        let (fork, lease) = t.fork_leased();
         let (_, _, result) =
             crate::check::check_declaration(fork, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::NONE);
+        t.retire(lease);
         let err = result.unwrap_err();
         assert!(
             !matches!(err, Error::Unsupported(_)),

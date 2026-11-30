@@ -111,6 +111,7 @@ impl Frozen {
     }
 }
 /// The leases of a fork of a term store's six bases, which the store counts until they are retired.
+#[must_use]
 pub(crate) struct TermsLease {
     scope: crate::scope_backend::StorageLease,
     levels: crate::verified_arena::ArenaLease,
@@ -118,7 +119,7 @@ pub(crate) struct TermsLease {
 }
 impl Terms {
     /// The frozen prefix of this fork, read while the fork is lent mutably (`check::check_declaration`).
-    pub fn frozen(&self) -> Frozen {
+    pub(crate) fn frozen(&self) -> Frozen {
         Frozen {
             nodes: self.scope.nodes.shared_base(),
             meta: self.scope.meta.shared_base(),
@@ -154,7 +155,7 @@ impl Terms {
         self.u.retire(lease.levels, lease.map);
     }
     /// A private fork of a private fork: a member of its family.
-    pub fn fork(&self) -> Self {
+    pub(crate) fn fork(&self) -> Self {
         Self {
             scope: self.scope.fork(),
             u: self.u.fork(),
@@ -211,6 +212,7 @@ impl Terms {
     }
     /// Release mutable interning hint tables (lossless; hints have no semantic invariant).
     pub(crate) fn clear_hints(&mut self) {
+        assert!(!self.scope.hints.heads.leased() && !self.scope.hints.previous.leased(), "hints replaced while forks hold them");
         self.scope.hints = crate::scope_backend::TermHints::default();
     }
     pub fn same_structure(&self, a: Expr, b: Expr) -> bool {
@@ -407,7 +409,7 @@ impl Default for Universes {
     }
 }
 impl Universes {
-    pub fn fork(&self) -> Self {
+    pub(crate) fn fork(&self) -> Self {
         Self {
             levels: self.levels.fork(),
             map: self.map.fork(),
@@ -543,8 +545,14 @@ mod tests {
         for frozen_worker in [false, true] {
             let mut source = Terms::new();
             let retained = source.free_variable(100).unwrap();
-            if frozen_worker { source.freeze(); }
-            let mut terms = if frozen_worker { source.fork_leased().0 } else { source };
+            // The frozen case rewinds a worker's fork, whose owner retires it at the end.
+            let (mut owner, mut terms, lease) = if frozen_worker {
+                source.freeze();
+                let (fork, lease) = source.fork_leased();
+                (Some(source), fork, Some(lease))
+            } else {
+                (None, source, None)
+            };
             let checkpoint = terms.checkpoint();
             let removed = terms.free_variable(1).unwrap();
             terms.rewind(checkpoint);
@@ -557,6 +565,10 @@ mod tests {
             let recreated = terms.free_variable(1).unwrap();
             assert_ne!(recreated, removed);
             assert!(matches!(terms.nodes[recreated as usize], Node::Free(1)));
+            drop(terms);
+            if let (Some(owner), Some(lease)) = (owner.as_mut(), lease) {
+                owner.retire(lease);
+            }
         }
     }
     #[test]
@@ -598,15 +610,19 @@ mod tests {
         let mut input = Terms::new();
         let sort = input.node(Node::Sort(0));
         input.freeze();
-        let (mut left, _left) = input.fork_leased();
-        let (mut right, _right) = input.fork_leased();
+        let (mut left, left_lease) = input.fork_leased();
+        let (mut right, right_lease) = input.fork_leased();
         let checkpoint = left.checkpoint();
         let a = left.node(Node::Free(5));
         let b = right.node(Node::Free(8));
         assert_eq!(a, b);
         assert_ne!(left.nodes[a as usize], right.nodes[b as usize]);
+        drop(right);
+        input.retire(right_lease);
         left.rewind(checkpoint);
         assert_eq!(left.node(Node::Sort(0)), sort);
+        drop(left);
+        input.retire(left_lease);
         assert_eq!(input.nodes.len(), 1);
     }
 }

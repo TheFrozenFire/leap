@@ -490,6 +490,8 @@ mod tests {
         assert!(i.env.decls_mut().remove(&list));
         assert!(!supported(&i.t, &i.env, Known::new(&i.env)));
         assert!(supported(&i.t, &snapshot, Known::new(&snapshot)));
+        drop(snapshot);
+        i.env.retire_snapshot(snapshot_lease);
 
         i.env.decls_mut().insert(list, saved);
         assert!(supported(&i.t, &i.env, Known::new(&i.env)));

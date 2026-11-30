@@ -678,6 +678,8 @@ fn a_store_does_not_carry_one_views_recognitions_into_another() {
         r.unwrap();
         assert_eq!(store.generation(), Some(jobs[second].context.generation));
     }
+    drop(env);
+    b.input.env.retire_snapshot(env_lease);
 }
 
 /// The reserved prelude without `propext`, its `Nat`, `Nat.zero`, `Nat.succ`, `Iff` and `Eq` owned by base module 0
@@ -900,6 +902,8 @@ fn a_check_refuses_a_numeral_under_a_route_to_a_copy() {
     drop(base);
     input.t.retire(lease);
     assert_eq!(r.map_err(|e| e.to_string()), Err(env.unknown_constant(nat).to_string()));
+    drop(env);
+    input.env.retire_snapshot(env_lease);
 }
 
 /// Masking partial axioms is refused while checks are queued, which read the declarations unmasked.
@@ -956,4 +960,6 @@ fn a_rollback_or_an_ownership_starts_a_context_generation() {
         r.unwrap();
         assert_eq!(store.generation(), Some(later.context.generation));
     }
+    drop(env);
+    b.input.env.retire_snapshot(env_lease);
 }

@@ -203,6 +203,7 @@ impl TermHints {
 }
 
 /// The leases of a fork of a storage's four bases, which the storage counts until they are retired.
+#[must_use]
 pub(crate) struct StorageLease {
     nodes: crate::verified_arena::ArenaLease,
     meta: crate::verified_arena::ArenaLease,
@@ -569,12 +570,14 @@ mod tests {
     fn rewind_hint_removal_rejects_an_exposed_base_entry() {
         let mut hints = TermHints::default();
         hints.insert(42, 1);
-        let (frozen, _lease) = hints.fork_leased();
+        let (frozen, lease) = hints.fork_leased();
         hints.insert(42, 2);
 
         assert!(hints.pop(42, 2));
         assert!(!hints.pop(42, 1));
         assert_eq!(frozen.heads.get(&42), Some(&1));
+        drop(frozen);
+        hints.retire(lease);
     }
 
     #[test]

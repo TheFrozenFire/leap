@@ -2850,6 +2850,25 @@ fn restored_types(ck: &mut Checker<'_>, d: &Decl) -> Result<()> {
     }
     Ok(())
 }
+/// The nested block's auxiliary generation, on the declarations `with_saved_decls` restores: the generated block, its
+/// container levels checked, its recursors restored to the original block's names.
+fn generate_auxiliary(
+    input: &mut Input,
+    nested: &Nested,
+    inds: &[Ind],
+    ctors: &[Ctor],
+    auxrecnames: &[Name],
+    recmap: &[(Name, Name)],
+) -> Result<(bool, bool, Level, Vec<Level>, Vec<Decl>)> {
+    let (generated, recursive, reflexive, result, index_levels) =
+        generate(input, &nested.inds, &nested.ctors, auxrecnames)
+            .map_err(|error| nested.source_error(input, inds, ctors, error))?;
+    nested.check_container_levels(input, result, &index_levels)?;
+    let index_levels = index_levels[..inds.len()].to_vec();
+    let restored = nested.restore_recursors(input, generated, recmap)
+        .map_err(|error| generation_error(input, &nested.inds, &nested.ctors, auxrecnames, error))?;
+    Ok((recursive, reflexive, result, index_levels, restored))
+}
 fn generate_nested(
     input: &mut Input,
     inds: &[Ind],
@@ -2875,16 +2894,8 @@ fn generate_nested(
     let (auxrecnames, recmap) = nested.recursor_names(input, inds, recnames)?;
     // The declarations are saved while the auxiliary block is generated and restored once its recursors are; on an
     // error they stay as generation left them, as the error reports.
-    let (recursive, reflexive, result, index_levels, restored) = input.with_saved_decls(|input| {
-        let (generated, recursive, reflexive, result, index_levels) =
-            generate(input, &nested.inds, &nested.ctors, &auxrecnames)
-                .map_err(|error| nested.source_error(input, inds, ctors, error))?;
-        nested.check_container_levels(input, result, &index_levels)?;
-        let index_levels = index_levels[..inds.len()].to_vec();
-        let restored = nested.restore_recursors(input, generated, &recmap)
-            .map_err(|error| generation_error(input, &nested.inds, &nested.ctors, &auxrecnames, error))?;
-        Ok((recursive, reflexive, result, index_levels, restored))
-    })?;
+    let (recursive, reflexive, result, index_levels, restored) =
+        input.with_saved_decls(|input| generate_auxiliary(input, &nested, inds, ctors, &auxrecnames, &recmap))?;
     // Check the original constructors, including their nested parameters,
     // with only the group's formers declared, so they cannot mention the
     // group's constructors or recursors.

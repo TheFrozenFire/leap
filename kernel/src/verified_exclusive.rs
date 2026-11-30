@@ -1,21 +1,9 @@
-//! The exclusive borrow of a shared allocation whose owner's lease count shows no other family holds it.
-use std::sync::Arc;
-#[cfg(verus)]
-use vstd::prelude::*;
+//! The exclusive borrow of a shared allocation whose owner's lease count shows no other family holds it. Verus checks
+//! its callers against the specification in `verification/verus/std_arc.rs`.
 
-/// The contents of `a`, which its owner's count shows no other family holds: a panic otherwise.
-#[cfg(not(verus))]
-pub(crate) fn arc_exclusive_mut<T>(a: &mut Arc<T>) -> &mut T {
-    Arc::get_mut(a).expect("an allocation no family holds has no other holder")
-}
-
-#[cfg(verus)]
-verus! {
-    /// The contents of `a`, which its owner's count shows no other family holds. The borrow writes back to `a`.
-    #[verifier::external_body]
-    pub fn arc_exclusive_mut<T>(a: &mut Arc<T>) -> (result: &mut T)
-        ensures &*result == &**old(a), &**final(a) == &*final(result),
-    {
-        Arc::get_mut(a).expect("an allocation no family holds has no other holder")
-    }
+/// The contents of `a`, which its owner's count shows no other family holds: a panic otherwise. What Verus proves of a
+/// caller holds under the alias invariant the lease discipline keeps, which Verus does not see: it does not prove the
+/// borrow exclusive.
+pub(crate) fn arc_exclusive_mut<T>(a: &mut std::sync::Arc<T>) -> &mut T {
+    std::sync::Arc::get_mut(a).expect("an allocation no family holds has no other holder")
 }
