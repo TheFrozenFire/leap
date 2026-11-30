@@ -1,7 +1,7 @@
 {
  "mathlib": {
   "causes": 460,
-  "covered": 402,
+  "covered": 379,
   "chosen": {
    "None|X differs: type": {
     "module": "Mathlib.Combinatorics.SimpleGraph.Walk.Operations",
@@ -163,10 +163,6 @@
     "module": "Mathlib.MeasureTheory.Measure.Regular",
     "shard": 1
    },
-   "failed|'change' tactic failed, pattern": {
-    "module": "Mathlib.Analysis.Convex.Caratheodory",
-    "shard": 1
-   },
    "failed|(deterministic) timeout at `_`, maximum number of heartbeats (N) has b": {
     "module": "Mathlib.Algebra.Group.Pi.Lemmas",
     "shard": 1
@@ -193,10 +189,6 @@
    },
    "failed|Failed to find LCNF signature for X": {
     "module": "Mathlib.Algebra.Field.Defs",
-    "shard": 1
-   },
-   "failed|Failed to generate an `_` theorem from `_`: ext_iff: a hypothesis that": {
-    "module": "Mathlib.MeasureTheory.Function.AEEqFun",
     "shard": 1
    },
    "failed|Failed to realize constant X:": {
@@ -243,10 +235,6 @@
     "module": "Mathlib.RingTheory.SimpleModule.Basic",
     "shard": 1
    },
-   "failed|Provided instance": {
-    "module": "Mathlib.RingTheory.Bialgebra.Convolution",
-    "shard": 1
-   },
    "failed|Scoped attributes must be used inside namespaces": {
     "module": "Mathlib.Algebra.Order.CompleteField",
     "shard": 1
@@ -267,21 +255,13 @@
     "module": "Mathlib.Data.Set.Finite.Range",
     "shard": 1
    },
-   "failed|Tactic `_` failed: Could not split an `_` or `_` expression in the goa": {
-    "module": "Mathlib.LinearAlgebra.TensorProduct.Vanishing",
-    "shard": 1
-   },
    "failed|Tactic `_` failed: Did not find an occurrence of the pattern": {
     "module": "Mathlib.Algebra.Group.Center",
     "shard": 1
    },
-   "failed|Tactic `_` failed: The left-hand side": {
-    "module": "Mathlib.RingTheory.HopfAlgebra.Convolution",
-    "shard": 1
-   },
    "failed|Tactic `_` failed: could not unify the conclusion of `@congr_fun ?X (f": {
     "module": "Mathlib.CategoryTheory.Bicategory.Coherence",
-    "shard": 1
+    "shard": 3
    },
    "failed|Tactic `_` failed: internal error in congruence pass hcongr lemma, fai": {
     "module": "Mathlib.CategoryTheory.Sites.IsSheafFor",
@@ -339,10 +319,6 @@
     "module": "Mathlib.LinearAlgebra.AffineSpace.AffineSubspace.Defs",
     "shard": 1
    },
-   "failed|X: (kernel) X: application type mismatch at ((((X ((#N #N) bN)) (Not (": {
-    "module": "Mathlib.Combinatorics.SimpleGraph.Clique",
-    "shard": 1
-   },
    "failed|X: (kernel) X: conflicting duplicate declaration": {
     "module": "Mathlib.Data.Nat.Factorial.SuperFactorial",
     "shard": 1
@@ -353,7 +329,7 @@
    },
    "failed|X: (kernel) X: unknown constant X'.congr_simp": {
     "module": "Mathlib.CategoryTheory.Localization.Predicate",
-    "shard": 1
+    "shard": 3
    },
    "failed|X: (kernel) X: unknown constant X.#X": {
     "module": "Mathlib.Combinatorics.Matroid.Map",
@@ -401,7 +377,7 @@
    },
    "failed|`_` failed to add declaration `_`. Nested error message:": {
     "module": "Mathlib.CategoryTheory.LiftingProperties.Adjunction",
-    "shard": 1
+    "shard": 3
    },
    "failed|`_` made no progress": {
     "module": "Mathlib.Algebra.Order.Group.Defs",
@@ -415,10 +391,6 @@
     "module": "Mathlib.Algebra.Algebra.NonUnitalHom",
     "shard": 1
    },
-   "failed|`_` was unable to prove `_`": {
-    "module": "Mathlib.Topology.TietzeExtension",
-    "shard": 1
-   },
    "failed|a realization's compilation for the module's `_`, which the module has": {
     "module": "Mathlib.Algebra.FreeMonoid.Basic",
     "shard": 1
@@ -429,10 +401,6 @@
    },
    "failed|addDecl from Lean code: a partial definition": {
     "module": "Mathlib.Util.CompileInductive",
-    "shard": 1
-   },
-   "failed|aesop: internal error: root goal is proven but its metavariable is not": {
-    "module": "Mathlib.Probability.Kernel.Proper",
     "shard": 1
    },
    "failed|antiquotation splice with a term other than an identifier": {
@@ -451,10 +419,6 @@
     "module": "Mathlib.Tactic.Inclusion.Extension.Interval",
     "shard": 1
    },
-   "failed|build worker ran out of memory": {
-    "module": "Mathlib.CategoryTheory.Functor.KanExtension.Dense",
-    "shard": 3
-   },
    "failed|build worker terminated by signal: N (SIGSEGV)": {
     "module": "Mathlib.Algebra.Group.Pi.Lemmas",
     "shard": 1
@@ -471,32 +435,24 @@
     "module": "Mathlib.Order.Hom.Basic",
     "shard": 1
    },
-   "failed|could not synthesize default value for field 'dist_eq' of 'SeminormedA": {
-    "module": "Mathlib.Analysis.Normed.Operator.Basic",
-    "shard": 1
-   },
    "failed|could not synthesize default value for field 'fac' of 'X' using tactic": {
     "module": "Mathlib.CategoryTheory.Limits.Shapes.Products",
     "shard": 3
    },
    "failed|could not synthesize default value for field 'fac_left' of 'X' using t": {
     "module": "Mathlib.CategoryTheory.LiftingProperties.Basic",
-    "shard": 1
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'forget_comp' of 'X' usin": {
-    "module": "Mathlib.Order.Category.Frm",
-    "shard": 1
+    "module": "Mathlib.Order.Category.LinOrd",
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'hom_inv_id' of 'X' using": {
-    "module": "Mathlib.CategoryTheory.ComposableArrows.Basic",
-    "shard": 1
+    "module": "Mathlib.CategoryTheory.Limits.Shapes.Images",
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'h\u2080' of 'X' using tactics": {
     "module": "Mathlib.AlgebraicTopology.ModelCategory.LeftHomotopy",
-    "shard": 3
-   },
-   "failed|could not synthesize default value for field 'id' of 'X' using tactics": {
-    "module": "Mathlib.CategoryTheory.Distributive.Cartesian",
     "shard": 3
    },
    "failed|could not synthesize default value for field 'id_comp' of 'X' using ta": {
@@ -513,23 +469,15 @@
    },
    "failed|could not synthesize default value for field 'map_preimage' of 'X' usi": {
     "module": "Mathlib.CategoryTheory.Adjunction.FullyFaithful",
-    "shard": 1
-   },
-   "failed|could not synthesize default value for field 'measurable_toFun' of 'Me": {
-    "module": "Mathlib.MeasureTheory.Group.Prod",
-    "shard": 1
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'naturality' of 'X' using": {
     "module": "Mathlib.CategoryTheory.Monad.Products",
     "shard": 3
    },
-   "failed|could not synthesize default value for field 'npow_zero' of 'Monoid' u": {
-    "module": "Mathlib.LinearAlgebra.TensorProduct.Graded.Internal",
-    "shard": 1
-   },
    "failed|could not synthesize default value for field 'tensorHom_def' of 'X' us": {
     "module": "Mathlib.CategoryTheory.Monoidal.Discrete",
-    "shard": 1
+    "shard": 3
    },
    "failed|could not synthesize default value for field 'w' of 'X' using tactics": {
     "module": "Mathlib.CategoryTheory.Limits.Final",
@@ -598,14 +546,6 @@
    "failed|explicit universe levels for a local variable": {
     "module": "Mathlib.CategoryTheory.Limits.Weighted.PreservesLimit",
     "shard": 3
-   },
-   "failed|ext_iff: a hypothesis that is no reflexive equation": {
-    "module": "Mathlib.MeasureTheory.Function.AEEqFun",
-    "shard": 1
-   },
-   "failed|fail to show termination for": {
-    "module": "Mathlib.RingTheory.Coalgebra.Convolution",
-    "shard": 1
    },
    "failed|fail to show termination: structural recursion: Error(\"_\"); well-found": {
     "module": "Mathlib.Algebra.Group.Units.Defs",
@@ -817,7 +757,7 @@
    },
    "failed|messages: info: None:None: PANIC at X X:N:N: cannot insert `_` into `_": {
     "module": "Mathlib.CategoryTheory.Monoidal.Free.Coherence",
-    "shard": 1
+    "shard": 3
    },
    "failed|messages: info: None:None: PANIC at X? X:N:N: unreachable code has bee": {
     "module": "Mathlib.NumberTheory.Padics.PadicNumbers",
@@ -897,10 +837,6 @@
    },
    "failed|module exceeded N CPU seconds": {
     "module": "Mathlib.Data.Set.Card",
-    "shard": 1
-   },
-   "failed|not a positivity goal": {
-    "module": "Mathlib.Analysis.LocallyConvex.WithSeminorms",
     "shard": 1
    },
    "failed|numDerangements_succ: (kernel) numDerangements_succ: unknown constant ": {
@@ -1051,10 +987,6 @@
     "module": "Mathlib.Data.List.Triplewise",
     "shard": 1
    },
-   "failed|typeclass instance problem is stuck": {
-    "module": "Mathlib.Topology.Algebra.Module.Spaces.ContinuousLinearMap",
-    "shard": 1
-   },
    "failed|typeclass instance problem is stuck, it is often due to metavariables": {
     "module": "Mathlib.Algebra.BigOperators.Group.Finset.Basic",
     "shard": 1
@@ -1123,10 +1055,6 @@
     "module": "Mathlib.Algebra.Order.BigOperators.Ring.Finset",
     "shard": 1
    },
-   "failed|unknown declaration 'X(_,_)\u2080' (no IR)": {
-    "module": "Mathlib.Topology.ContinuousMap.ContinuousMapZero",
-    "shard": 1
-   },
    "failed|unknown declaration 'X*_' (no IR)": {
     "module": "Mathlib.Data.Finset.Fold",
     "shard": 1
@@ -1159,10 +1087,6 @@
     "module": "Mathlib.Analysis.Asymptotics.Defs",
     "shard": 1
    },
-   "failed|unknown declaration 'X=o[_;_]_' (no IR)": {
-    "module": "Mathlib.Analysis.Asymptotics.TVS",
-    "shard": 1
-   },
    "failed|unknown declaration 'X[_,_]' (no IR)": {
     "module": "Mathlib.Algebra.Ring.Ext",
     "shard": 1
@@ -1171,20 +1095,12 @@
     "module": "Mathlib.MeasureTheory.Measure.MeasureSpaceDef",
     "shard": 1
    },
-   "failed|unknown declaration 'X[_]__' (no IR)": {
-    "module": "Mathlib.Probability.Kernel.Defs",
-    "shard": 1
-   },
    "failed|unknown declaration 'X[i]' (no IR)": {
     "module": "Mathlib.NumberTheory.Zsqrtd.GaussianInt",
     "shard": 1
    },
    "failed|unknown declaration 'X[|_]' (no IR)": {
     "module": "Mathlib.Probability.ConditionalProbability",
-    "shard": 1
-   },
-   "failed|unknown declaration 'X^^_' (no IR)": {
-    "module": "Mathlib.Algebra.MvPolynomial.SchwartzZippel",
     "shard": 1
    },
    "failed|unknown declaration 'X|_|' (no IR)": {
@@ -1223,10 +1139,6 @@
     "module": "Mathlib.Algebra.Algebra.Spectrum.Basic",
     "shard": 1
    },
-   "failed|unknown declaration 'X\u2192\u2098[_]_' (no IR)": {
-    "module": "Mathlib.MeasureTheory.Function.AEEqFun",
-    "shard": 1
-   },
    "failed|unknown declaration 'X\u2192\u209b_' (no IR)": {
     "module": "Mathlib.MeasureTheory.Function.SimpleFunc",
     "shard": 1
@@ -1249,10 +1161,6 @@
    },
    "failed|unknown declaration 'X\u221a_' (no IR)": {
     "module": "Mathlib.Analysis.Real.Sqrt",
-    "shard": 1
-   },
-   "failed|unknown declaration 'X\u222b\u22ef\u222b\u207b__,_\u2202_' (no IR)": {
-    "module": "Mathlib.MeasureTheory.Integral.Marginal",
     "shard": 1
    },
    "failed|unknown declaration 'X\u2261_[PMOD_]' (no IR)": {
@@ -1621,14 +1529,19 @@
    "built|extra record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\"],\"_\":false}",
    "built|extra record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\"],\"_\":false}",
    "built|missing record {\"_\":false,\"_\":[\"_\",\"_\",\"_\",\"_\"],\"_\":true}",
+   "failed|'change' tactic failed, pattern",
    "failed|Ambiguous term",
    "failed|Compilation failed, locally inferred compilation type",
    "failed|Could not find a model with corners for `_`.",
    "failed|Could not prove goal assuming `_`",
+   "failed|Failed to generate an `_` theorem from `_`: ext_iff: a hypothesis that",
    "failed|Function expected at",
    "failed|Invalid field `_`: The environment does not contain `_`, so it is not ",
    "failed|Invalid rewrite argument: Expected an equality or iff proof or definit",
    "failed|No applicable extensionality theorem found for type",
+   "failed|Provided instance",
+   "failed|Tactic `_` failed: Could not split an `_` or `_` expression in the goa",
+   "failed|Tactic `_` failed: The left-hand side",
    "failed|Tactic `_` failed: There are no additional binders or `_` bindings in ",
    "failed|Tactic `_` failed: attempting to close the goal using",
    "failed|Tactic `_` failed: could not unify the conclusion of `_`",
@@ -1636,14 +1549,22 @@
    "failed|The domain `_` of `_` is not definitionally equal to the carrier type ",
    "failed|X': (kernel) X': unknown constant X@.X.#X.#N",
    "failed|X: (kernel) X: application type mismatch at ((((((#N #N) (#N #N)) ((#N",
+   "failed|X: (kernel) X: application type mismatch at ((((X ((#N #N) bN)) (Not (",
    "failed|X: (kernel) X: value does not have the declared type",
+   "failed|`_` was unable to prove `_`",
    "failed|aesop: error in norm simp: Tactic `_` failed with a nested error:",
    "failed|aesop: error in norm unfold: unknown free variable `_`",
+   "failed|aesop: internal error: root goal is proven but its metavariable is not",
+   "failed|build worker ran out of memory",
    "failed|could not synthesize default value for field 'comm' of 'X' using tacti",
    "failed|could not synthesize default value for field 'comm\u2081\u2082' of 'X' using tac",
    "failed|could not synthesize default value for field 'comm\u2082\u2083' of 'X' using tac",
    "failed|could not synthesize default value for field 'cont' of 'ContinuousLine",
+   "failed|could not synthesize default value for field 'dist_eq' of 'SeminormedA",
+   "failed|could not synthesize default value for field 'id' of 'X' using tactics",
    "failed|could not synthesize default value for field 'map_zero' of 'X' using t",
+   "failed|could not synthesize default value for field 'measurable_toFun' of 'Me",
+   "failed|could not synthesize default value for field 'npow_zero' of 'Monoid' u",
    "failed|could not synthesize default value for parameter 'comm\u2081' using tactics",
    "failed|could not synthesize default value for parameter 'hu' using tactics",
    "failed|could not synthesize default value for parameter 'h\u2081' using tactics",
@@ -1653,20 +1574,30 @@
    "failed|don't know how to synthesize placeholder in value: fun {p} hp s hs \u21a6",
    "failed|don't know how to synthesize placeholder in value: pi_lower_bound_star",
    "failed|expected token",
+   "failed|ext_iff: a hypothesis that is no reflexive equation",
+   "failed|fail to show termination for",
    "failed|invalid projection",
    "failed|match: the matcher mentions a variable outside its context: X",
    "failed|module exceeded N seconds",
+   "failed|not a positivity goal",
    "failed|omega: too many case splits",
    "failed|parser X is not supported: Lean parser X: no IR for parser X",
    "failed|parser X is not supported: Lean parser X: no IR for parser X; in Lean:",
    "failed|parser `_` was not found",
    "failed|stuck at solving universe constraint",
    "failed|trying to realize `_` value but `_` must be called for 'X' first",
+   "failed|typeclass instance problem is stuck",
    "failed|unknown declaration 'X(_)' (no IR)",
+   "failed|unknown declaration 'X(_,_)\u2080' (no IR)",
+   "failed|unknown declaration 'X=o[_;_]_' (no IR)",
    "failed|unknown declaration 'X[X]__' (no IR)",
    "failed|unknown declaration 'X[_,_;_]' (no IR)",
    "failed|unknown declaration 'X[_;_]' (no IR)",
+   "failed|unknown declaration 'X[_]__' (no IR)",
    "failed|unknown declaration 'X[_|_]' (no IR)",
+   "failed|unknown declaration 'X^^_' (no IR)",
+   "failed|unknown declaration 'X\u2192\u2098[_]_' (no IR)",
+   "failed|unknown declaration 'X\u222b\u22ef\u222b\u207b__,_\u2202_' (no IR)",
    "failed|unknown declaration 'X\u27ea_,_\u27eb' (no IR)",
    "failed|unknown hypothesis _",
    "failed|unknown namespace Limits",
@@ -1706,7 +1637,7 @@
    "built|missing record {\"_\":true,\"_\":[[\"_\"]],\"_\":[\"_\",\"_\",\"_\",\"_\",\"_\",\"_\",N,\"_": "Aeneas.Tactic.Solver.Arith.Lemmas",
    "built|parser entries differ": "Aeneas.Tactic.Elab.TraitDefault.Init",
    "failed|'X' has already been declared": "Aeneas.Tactic.Solver.BvTac.BvTac",
-   "failed|(deterministic) timeout at `_`, maximum number of heartbeats (N) has b": "Aeneas.Tactic.Solver.ScalarTac.Lemmas",
+   "failed|(deterministic) timeout at `_`, maximum number of heartbeats (N) has b": "AeneasMeta.Async.Test",
    "failed|(kernel) application type mismatch": "Aeneas.Data.ListN",
    "failed|(kernel) invalid recursive occurrence": "Aeneas.Data.ListN",
    "failed|Application type mismatch: The argument": "Aeneas.Data.Coinductive.ITree",
@@ -1817,7 +1748,7 @@
    "failed|meta layer: unknown variable: free variable X (in X < X < X < X < X < ": "Aeneas.Std.String",
    "failed|meta layer: use of an engine term from an earlier declaration (in X < ": "Aeneas.Tactic.Step.Tests.Triple",
    "failed|mutual: only blocks of definitions and theorems are supported": "Aeneas.Data.Discriminant",
-   "failed|omega could not prove the goal": "Aeneas.Tactic.Solver.Arith.Lemmas",
+   "failed|omega could not prove the goal": "Aeneas.Std.Scalar.Core",
    "failed|panicked at src/X:N:N:": "Aeneas.Std.Scalar.CheckedOps.Rem",
    "failed|partial fixpoints are not supported": "Aeneas.Data.Coinductive.ITreeWP.Tests",
    "failed|partial_fixpoint: the monotonicity tactic is not supported yet": "Aeneas.Data.Coinductive.ITreeWP.Tests",
@@ -3081,6 +3012,6 @@
   },
   "missed": []
  },
- "covered": 1663,
+ "covered": 1640,
  "causes": 1831
 }
