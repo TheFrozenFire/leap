@@ -346,8 +346,10 @@ impl<C: Core> Elab<C> {
         self.macro_scoped(&base)
     }
 
-    /// Lean's `MVarId.clear`.
+    /// Lean's `MVarId.clear`: the new goal's type is `g`'s as it is, its metavariables uninstantiated (an `induction`
+    /// alternative's `?motive …` stays one, without the annotations of the goal its motive abstracts).
     pub(super) fn clear(&mut self, g: u32, x: u32) -> R<u32> {
+        let raw = self.m.mdecl(g).ty;
         let target = self.goal_type(g);
         let lctx = self.m.lctx();
         for y in self.m.ctx_fvars(lctx) {
@@ -360,7 +362,7 @@ impl<C: Core> Elab<C> {
         }
         let c = self.m.ctx_erase(lctx, &[x]);
         self.m.set_lctx(c);
-        let ng = self.new_goal_of(g, target);
+        let ng = self.new_goal_of(g, raw);
         self.m.set_lctx(lctx);
         self.m.assign(g, ng);
         Ok(self.mvar_id(ng))
