@@ -34,7 +34,7 @@ CLEAN_ROOTS = ['Clean.Utils.FieldDomainParams', 'Clean.Halo2.Compiler.CompiledCo
                'Clean.Utils.Vector']
 SHARDS = 3
 BUDGETS = {1: 13500, 2: 0, 3: 6500}
-PROJECT_BUDGETS = {1: 3000, 2: 13000, 3: 0}
+PROJECT_BUDGETS = {1: 3000, 2: 12000, 3: 0}
 # The nightly's failures the CI missed (bench/gate/misses.tsv: the day, the nightly run, the shard, the representative
 # module, the cause): each representative is a root of its shard ahead of the greedy choice, inside its budget.
 MISSES = HERE / 'misses.tsv'
