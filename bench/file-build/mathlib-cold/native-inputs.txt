@@ -4,3 +4,4 @@
 projects/veil cvc5 cvc5-Linux-x86_64-static
 projects/veil auto .lake/build/zipperposition.exe
 projects/veil cvc5 .lake/build/cvc5Enums.trace
+projects/Duper auto .lake/build/zipperposition.exe

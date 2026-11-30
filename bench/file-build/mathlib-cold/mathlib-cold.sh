@@ -164,39 +164,27 @@ LEAP_TOOLCHAIN=$base "$repo/elab/native.sh" "$work/bin/leap-elab" > "$out/native
 cache=$(readlink -m "$HOME/.cache/leap")
 mkdir -p "$cache"
 stock_elan=${ELAN_HOME:-$HOME/.elan}
-uid=$(id -u)
-gid=$(id -g)
 printf 'Starting leap build on %s with an empty cache and stock roots hidden\n' "$(hostname)"
 
+sandbox=("$repo/bench/file-build/mathlib-cold/sandboxed.sh" "$work" "$cache" "$stock_elan" "$shared")
 status=0
+mapfile -t targets < "$work/targets.txt"
 /usr/bin/time -f 'wall=%e user=%U sys=%S maxrss_kib=%M' -o "$out/time.txt" \
-  sudo -n -E unshare --mount --net --propagation private bash -euc '
-  work=$1
-  cache=$2
-  stock_elan=$3
-  shared=$4
-  uid=$5
-  gid=$6
-  project=$7
-  mount --bind "$work/cache" "$cache"
-  for root in "$stock_elan/toolchains" "$stock_elan/bin" \
-      "$shared/ml-check" "$shared/projects" "$shared/aeneas-lib" \
-      "$shared/parse" "$shared/term-elab" "$shared/verif-elab" "$shared/snap"; do
-    if [ -d "$root" ]; then mount --bind "$work/empty" "$root"; fi
-  done
-  cd "$project"
-  mapfile -t targets < "$work/targets.txt"
-  exec setpriv --reuid "$uid" --regid "$gid" --init-groups --no-new-privs \
-    env -u LEAN_PATH -u LEAP_LEAN_PATH -u LEAN_SRC_PATH -u LEAN_SYSROOT \
-      -u LEAP_TOOLCHAIN -u LEAP_BUILD_CACHE -u LEAP_BUILD_LANES -u LAKE_OVERRIDE_LEAN \
-      ELAN_HOME="$work/elan" ELAN= LAKE_NO_CACHE=1 LAKE_ARTIFACT_CACHE=false LAKE_CACHE_DIR= \
-      LEAP_BUILD_CACHE="$work/build-cache" TMPDIR="$work/tmp" \
-      PATH="/home/agent/.cargo/bin:/usr/local/bin:/usr/bin:/bin" \
-      "$work/bin/leap" build "${targets[@]}"
-  ' _ "$work" "$cache" "$stock_elan" "$shared" "$uid" "$gid" "$project" > "$out/build.out" 2>&1 || status=$?
-
+  "${sandbox[@]}" "$project" build "${targets[@]}" > "$out/build.out" 2>&1 || status=$?
 printf '%s\n' "$status" > "$out/build.exit"
 tail -n 15 "$out/build.out"
+# The workspace's executable checks (bench/gate/exe-checks/REFERENCE.tsv: an executable, an input file under
+# bench/gate/exe-checks/REFERENCE/, and stock's output for it), after a build that succeeded: `leap exe` in the same
+# sandbox, from the inputs' directory, each output against stock's in OUT/exe-checks.jsonl.
+checks=$repo/bench/gate/exe-checks/$reference.tsv
+if [ "$status" = 0 ] && [ -f "$checks" ]; then
+  : > "$out/exe-checks.jsonl"
+  while IFS=$'\t' read -r exe input expected; do
+    actual=$("${sandbox[@]}" "$repo/bench/gate/exe-checks/$reference" -d "$project" exe "$exe" "$input" 2>&1 | tail -n 1) || true
+    jq -nc --arg exe "$exe" --arg input "$input" --arg expected "$expected" --arg actual "$actual" \
+      '{exe: $exe, input: $input, expected: $expected, actual: $actual, same: ($expected == $actual)}' >> "$out/exe-checks.jsonl"
+  done < "$checks"
+fi
 state=$project/.lake/leap
 if [ -s "$state/set/modules.txt" ]; then
   retained=$out/.lake
