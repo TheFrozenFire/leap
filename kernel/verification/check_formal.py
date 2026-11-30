@@ -12,6 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 VERUS = Path(os.environ.get('VERUS', ROOT/'target/verification-tools/verus-x86-linux/verus'))
 OUT = ROOT/'verification/results'
+OUT.mkdir(exist_ok=True)
 paths = ['src/verified_macros.rs', 'src/verified_level.rs', 'src/verified_scope.rs',
          'verification/verus/universe.rs', 'verification/verus/scope.rs',
          'verification/verus/lambda.rs', 'verification/verus/substitution.rs',
