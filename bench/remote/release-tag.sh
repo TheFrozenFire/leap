@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # bench/remote/release-tag.sh TAG VM: release TAG of leap: release/build.sh on TAG's commit (a worktree of it, with this
-# checkout's release/build.sh beside its sources), run on the Boat VM VM (remote-run's REMOTE_VM) over the shared data's
-# artifact toolchain set of TAG's LeapMeta, then release/publish.sh into the release site's web root
-# (~/sites/leap-release/current), and the release's tarball kept in ~/artifacts/leap-releases/TAG.
+# checkout's release/ beside its sources as .release/), run on the Boat VM VM (remote-run's REMOTE_VM) over the shared
+# data's artifact toolchain set of TAG's LeapMeta, then release/cache.sh (its binary cache) on a pool xlarge, into
+# ~/artifacts/leap-releases/TAG. Publishing it is a step of its own, once the release is checked:
+# release/publish.sh ~/artifacts/leap-releases/TAG ~/sites/leap-release/current.
 set -euo pipefail
 tag=$1 vm=$2
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -17,11 +18,13 @@ dist=$HOME/artifacts/leap-releases/$tag
 [ ! -e "$dist" ] || { echo "release-tag.sh: $dist exists" >&2; exit 1; }
 git -C "$repo" worktree add -q --detach "$tree" "$revision"
 trap 'git -C "$repo" worktree remove --force "$tree"' EXIT
-mkdir -p "$tree/release"
-cp "$repo/release/build.sh" "$tree/release/build.sh"
-(cd "$tree" && REMOTE_VM=$vm "$repo/bench/remote/remote-run" bash release/build.sh "$tag" . \
+# This checkout's release scripts, untracked beside TAG's sources (TAG may have release/ of its own).
+cp -r "$repo/release" "$tree/.release"
+(cd "$tree" && REMOTE_VM=$vm "$repo/bench/remote/remote-run" bash .release/build.sh "$tag" . \
   "$HOME/code/leap-scratch/deps/leap/$key" "$tree/dist")
+# The release's binary cache: its workspaces built on a pool xlarge (network, room and cores for Mathlib).
+(cd "$tree" && env -u REMOTE_VM REMOTE_TYPE=xlarge "$repo/bench/remote/remote-run" bash .release/cache.sh "$tree/dist")
 [ "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["revision"])' "$tree/dist/metadata.json")" = "$revision" ]
 mkdir -p "$(dirname "$dist")"
 mv "$tree/dist" "$dist"
-bash "$repo/release/publish.sh" "$dist" "$HOME/sites/leap-release/current"
+echo "release-tag.sh: $tag is in $dist; publish it with: release/publish.sh $dist ~/sites/leap-release/current"
