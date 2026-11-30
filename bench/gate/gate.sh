@@ -2,7 +2,7 @@
 # bench/gate/gate.sh SHA OUT: the CI, the correctness gate a landing passes (land runs it on its merge), on SHA's tree:
 # its shards at once, each a remote-run on a gate VM of its own (pool role gate), into OUT/NAME with its log in
 # OUT/NAME.log; then the verdict (verdict.py: nothing in the CI's scope fails), OUT/verdict.txt, the exit status 0 when it
-# passes. Three CIs run at a time, each taking a gate slot ($R/gate-slot.K) for its whole run; the others wait in arrival
+# passes. Two CIs run at a time, each taking a gate slot ($R/gate-slot.K) for its whole run; the others wait in arrival
 # order (a ticket in $R/gate-queue, its name the asking time): a CI takes a free slot only when its ticket is the oldest
 # of a live process's.
 # Each run is a line of $R/gates.jsonl (the dashboard's velocity data): when it was asked for, when it got its slot and
@@ -37,7 +37,7 @@ first() {
 }
 while [ -z "$slot" ]; do
   if [ "$(first)" = "$ticket" ]; then
-    for k in 0 1 2; do
+    for k in 0 1; do
       exec {fd}>> "$R/gate-slot.$k"
       if flock -n "$fd"; then slot=$k; break; fi
       exec {fd}>&-
