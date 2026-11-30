@@ -433,6 +433,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         // The kernel knows the build's own modules by their index here, which their sections name.
         for k in layout.deps..layout.names.len() {
             kernel.register_module(k as u32, &layout.names[k]).expect("register a module of the build");
+            cx.e.m.root_kernels.sources.registered.push((k as u32, layout.names[k].clone()));
         }
     }
     let lane_out;
@@ -934,8 +935,11 @@ struct DependencyImage {
 
 /// Install the dependencies in the build's kernel from their image ([`prepare_dependencies`]).
 fn install_dependencies(cx: &mut Cx, image: &DependencyImage) {
-    cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&image.lease.path.join("kernel.image"), image.sections.clone())
+    let path = image.lease.path.join("kernel.image");
+    cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&path, image.sections.clone())
         .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
+    cx.e.m.root_kernels.sources.image = Some((path, image.sections.clone()));
+    cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
 }
 
 /// Load the bootstrap set's declarations into a separate expression store and environment sharing `names`,
@@ -1881,6 +1885,13 @@ fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts
     cx.artifacts.record_partial_axioms(k, &cx.e.m.st, consts.iter().copied(), &data.visibility);
     cx.artifacts.set(k, hash, origin);
     cx.artifacts.set_kernel(k, kernel.0);
+    // An import root of a later module may import this one: its kernel takes the section the module committed.
+    let (offset, len, kernel_hash) = artifact.place(Section::Kernel)?;
+    let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
+    let native = cx.artifacts.native(k, cx.e.m.modules.as_ref().expect("the build's modules"));
+    let sources = &mut cx.e.m.root_kernels.sources;
+    sources.imported.push((native, at));
+    sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     Ok(artifact)
 }
 

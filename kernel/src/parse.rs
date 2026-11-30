@@ -282,6 +282,12 @@ pub struct Input {
     views: views::ModuleViews,
     /// Value fingerprints computed so far (`declaration::fingerprint_of`).
     pub(crate) fingerprints: crate::declaration::Fingerprints,
+    /// Whether this input checks the declarations a running Lean program adds to an environment of its own imports
+    /// (an import root, [`Input::new_root`]), fixed when it is made: it publishes nothing, and it
+    /// declares a name the kernel recognizes by its spelling under a copy of its own.
+    root: bool,
+    /// The module index of an import root's own view, once entered ([`Input::enter_root_view`]).
+    root_view: Option<u32>,
 }
 /// Definition records sharing an `all` list of several names, which Lean
 /// adds as one unsafe or partial mutual block. Members follow each other
@@ -323,9 +329,43 @@ impl Drop for Input {
     }
 }
 impl Input {
+    /// An import root's input without declarations (`root`), for a root of no imports.
+    pub fn new_root(threads: NonZeroUsize) -> Self {
+        Self::new(threads).into_root()
+    }
+    /// Whether this is an import root's input (`root`).
+    pub(crate) fn is_root(&self) -> bool {
+        self.root
+    }
+    /// Whether the current view is an import root's own (not a section's being replayed).
+    pub(crate) fn in_root_view(&self) -> bool {
+        self.root_view.is_some_and(|m| self.current_module_is(m))
+    }
+    /// This input as an import root's (`root`): only [`Input::new_root`] and
+    /// [`crate::snapshot::load_bootstrap_mapped_root`] make one.
+    pub(crate) fn into_root(mut self) -> Self {
+        self.root = true;
+        self
+    }
+    /// Refuse reading an export into an import root's input: the readers install declarations as a module's, outside the
+    /// root's view and its naming.
+    pub(crate) fn ensure_reads(&self) -> Result<()> {
+        if self.root {
+            return Err("an import root's kernel input reads no export".into());
+        }
+        Ok(())
+    }
+    /// Refuse publication from an import root's input: its declarations belong to no module's section or snapshot.
+    pub(crate) fn ensure_publishes(&self) -> Result<()> {
+        if self.root {
+            return Err("an import root's kernel input publishes nothing".into());
+        }
+        Ok(())
+    }
     /// A reader a snapshot may be taken of: no check pending, no transaction or mutual block open, and no failed check
     /// outside a transaction, whose rejected declarations the reader still holds.
     pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
+        self.ensure_publishes().map_err(|e| std::io::Error::other(e.to_string()))?;
         if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() && self.clique.is_none()
             && !self.transaction_failed
         {
@@ -372,6 +412,8 @@ impl Input {
             clique: None,
             views: views::ModuleViews::default(),
             fingerprints: Default::default(),
+            root: false,
+            root_view: None,
         }
     }
     #[inline]
@@ -513,6 +555,7 @@ impl Input {
         self.env.drop_intern_for_checking();
     }
     fn read_inner(&mut self, input: impl Read + Send, size: Option<u64>, drop_ingest: bool) -> Result<()> {
+        self.ensure_reads()?;
         if let Some(size) = size {
             // Real exports spend ~54–56 bytes per expression record (Init 54.1, Mathlib 55.3).
             let nodes = usize::try_from(size / 54).unwrap_or(usize::MAX);
@@ -1019,6 +1062,7 @@ impl Input {
     /// Add a declaration record (anything but a name, universe or
     /// expression record).
     pub(crate) fn record(&mut self, v: Value<'_>) -> Result<()> {
+        self.ensure_reads()?;
         if !v.is_object() {
             return Err("export record must be an object".into());
         }

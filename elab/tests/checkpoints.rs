@@ -2660,9 +2660,33 @@ fn grind_attribute_applications_in_one_command() {
 
 /// Lean code's `mkEmptyEnvironment` (Duper's `main` builds its problem's environment from it) is the engine's
 /// environment of no imports: declarations added to it, and Lean code run over it, see them.
+/// `SizeOf` of a structure with a private constructor over a private structure's field, and of an inductive with
+/// private constructors, in a module: the spec theorems' statements and proofs agree.
+#[test]
+fn size_of_specs_of_private_constructors() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/size_of_private_ctor.lean"))]);
+}
+
 #[test]
 fn empty_environment_is_the_engines() {
     check_project(&[("AeneasMeta", include_str!("fixtures/empty_environment.lean"))]);
+}
+
+/// An import root of a running program may not import a module of the build its own module does not import: the
+/// process building a module holds only its imports, so it has neither that module's constants nor its kernel section,
+/// and `importModules` says so. Stock imports any module built before.
+#[test]
+fn an_import_root_refuses_a_build_module_its_module_does_not_import() {
+    let files = [
+        ("Aeneas", include_str!("fixtures/root_build_module_producer.lean")),
+        ("AeneasMeta", include_str!("fixtures/root_build_module_consumer.lean")),
+    ];
+    let project = fixture(&files);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "AeneasMeta", &[]);
+    let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap_or_default();
+    assert!(stderr.contains("importModules: Aeneas is not loaded in this process") || status.contains("importModules: Aeneas is not loaded in this process"),
+        "{stderr}\n{status}");
 }
 
 /// A module that realizes a reserved name another module of the build already holds, behind a private import it
@@ -2702,4 +2726,28 @@ fn exported_axioms_in_stocks_walk_order() {
         ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/exported_axioms_order_a.lean")),
         ("CompPoly", include_str!("fixtures/exported_axioms_order_root.lean")),
     ]);
+}
+
+/// A Lean command elaborator of a module the build compiled elaborates a parser declaration it made
+/// (`elabCommand` of an `@[term_parser]` definition), as StrataDDM's `declare_tagged_region` does.
+#[test]
+fn lean_command_elaborates_parser_declaration() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/tagged_region_a.lean")),
+        ("CompPoly", include_str!("fixtures/tagged_region_root.lean")),
+    ]);
+}
+
+/// Each command Lean code elaborates (`elabCommand`) runs its steps on a heartbeat budget of their own, as
+/// `Command.liftCoreM` starts one: many small generated declarations within one command stay within `maxHeartbeats`.
+#[test]
+fn nested_commands_have_their_own_heartbeat_budget() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_command_heartbeats.lean"))]);
+}
+
+/// `grind`'s term argument `(by aesop : t)` leaves no extra module uses (`extraModUses`) of the lemmas aesop's simp
+/// uses, as stock's doesn't: their records are in an environment the Lean code goes back from.
+#[test]
+fn grind_term_argument_module_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_aesop_param.lean"))]);
 }

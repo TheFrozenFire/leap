@@ -727,10 +727,18 @@ pub struct Exprs {
     /// the lane does not copy its pages ([`Exprs::layer_for_lane`]).
     zygote_index: Option<PersistedIndex>,
     /// Direct-mapped cache in front of both tables: the last node interned per hash slot, as its id plus one (0 for
-    /// none), so that a new table is zero pages the OS supplies on first use.
-    front: Box<[u32; FRONT_SIZE]>,
-    /// Results of instantiating one bound variable, by body and value (see [`Exprs::inst1_get`]).
-    inst1: Box<[[u32; 4]; INST1_SIZE]>,
+    /// none). It starts at `1 << CACHE_MIN_BITS` slots and grows fourfold, emptied, each time interning missed it more
+    /// often than it has slots, up to `1 << FRONT_BITS`: a short-lived store (a realization's, a kernel request's)
+    /// zeroes a few pages, not a table sized for a module's terms.
+    front: Box<[u32]>,
+    /// The shift of a hash that leaves its front slot: 32 minus the front's bits.
+    front_shift: u32,
+    front_misses: usize,
+    /// Results of instantiating one bound variable, by body and value (see [`Exprs::inst1_get`]): grown as the front,
+    /// by its stores, up to `1 << INST1_BITS` slots.
+    inst1: Box<[[u32; 4]]>,
+    inst1_shift: u32,
+    inst1_puts: usize,
     inst1_gen: u32,
     pub bignats: Pool<BigUint>,
     pub strs: Pool<Box<str>>,
@@ -764,8 +772,12 @@ impl Exprs {
             local: LocalTable::new(),
             pindex: PersistedIndex::new(0),
             zygote_index: None,
-            front: vec![0; FRONT_SIZE].into_boxed_slice().try_into().unwrap(),
-            inst1: vec![[0; 4]; INST1_SIZE].into_boxed_slice().try_into().unwrap(),
+            front: vec![0; 1 << CACHE_MIN_BITS].into_boxed_slice(),
+            front_shift: 32 - CACHE_MIN_BITS,
+            front_misses: 0,
+            inst1: vec![[0; 4]; 1 << CACHE_MIN_BITS].into_boxed_slice(),
+            inst1_shift: 64 - CACHE_MIN_BITS,
+            inst1_puts: 0,
             inst1_gen: 1,
             bignats: Pool::new(bignats),
             strs: Pool::new(strs),
@@ -831,16 +843,24 @@ impl Exprs {
     /// direct-mapped table, as the same `let` and β-redexes are reduced again and again.
     #[inline]
     pub fn inst1_get(&self, e: Expr, v: Expr) -> Option<Expr> {
-        let [a, b, r, g] = self.inst1[Self::inst1_slot(e, v)];
+        let [a, b, r, g] = self.inst1[self.inst1_slot(e, v)];
         (a == e.0 && b == v.0 && g == self.inst1_gen).then_some(Expr(r))
     }
     #[inline]
     pub fn inst1_put(&mut self, e: Expr, v: Expr, r: Expr) {
-        self.inst1[Self::inst1_slot(e, v)] = [e.0, v.0, r.0, self.inst1_gen];
+        self.inst1_puts += 1;
+        if self.inst1_puts > self.inst1.len() && self.inst1.len() < 1 << INST1_BITS {
+            let bits = (64 - self.inst1_shift + 2).min(INST1_BITS);
+            self.inst1 = vec![[0; 4]; 1 << bits].into_boxed_slice();
+            self.inst1_shift = 64 - bits;
+            self.inst1_puts = 0;
+        }
+        let slot = self.inst1_slot(e, v);
+        self.inst1[slot] = [e.0, v.0, r.0, self.inst1_gen];
     }
     #[inline]
-    fn inst1_slot(e: Expr, v: Expr) -> usize {
-        ((e.0 as u64 | (v.0 as u64) << 32).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> (64 - INST1_BITS)) as usize
+    fn inst1_slot(&self, e: Expr, v: Expr) -> usize {
+        ((e.0 as u64 | (v.0 as u64) << 32).wrapping_mul(0x9E37_79B9_7F4A_7C15) >> self.inst1_shift) as usize
     }
     /// Cache an application's head and argument count in its otherwise unused fields.
     #[inline]
@@ -1041,14 +1061,25 @@ impl Exprs {
     #[inline]
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
         let h = hash_node(&n);
-        let slot = (h >> (32 - FRONT_BITS)) as usize;
-        let f = self.front[slot];
+        let f = self.front[(h >> self.front_shift) as usize];
         if f != 0 && self.same_term(Expr(f - 1), &n) {
             return Expr(f - 1);
         }
         let e = self.intern_slow(lv, n, h);
-        self.front[slot] = e.0 + 1;
+        self.front_misses += 1;
+        if self.front_misses > self.front.len() && self.front.len() < FRONT_SIZE {
+            self.grow_front();
+        }
+        self.front[(h >> self.front_shift) as usize] = e.0 + 1;
         e
+    }
+
+    #[inline(never)]
+    fn grow_front(&mut self) {
+        let bits = (32 - self.front_shift + 2).min(FRONT_BITS);
+        self.front = vec![0; 1 << bits].into_boxed_slice();
+        self.front_shift = 32 - bits;
+        self.front_misses = 0;
     }
 
     #[inline(never)]
@@ -1116,7 +1147,7 @@ impl Exprs {
         self.pindex.insert(slot, h, idx, self.nodes.persisted());
         let e = Expr(self.persist_start() + idx);
         // A local copy may sit in the front cache: from now on interning finds the persisted one.
-        self.front[(h >> (32 - FRONT_BITS)) as usize] = e.0 + 1;
+        self.front[(h >> self.front_shift) as usize] = e.0 + 1;
         Some(e)
     }
     /// The position in the persistent segment of the persisted term equal to `n` (hash `h`): the zygote's, then this
@@ -1285,7 +1316,8 @@ pub(crate) fn encode_index(raw: &[u32], info: &[Info]) -> Vec<u32> {
 
 const FRONT_BITS: u32 = 18;
 const INST1_BITS: u32 = 18;
-const INST1_SIZE: usize = 1 << INST1_BITS;
+/// The bits of a new store's front and `inst1` caches.
+const CACHE_MIN_BITS: u32 = 10;
 /// The terms an open run of a [`PersistedIndex`] takes before it closes, and its filter, in bits of the hash.
 const OPEN_RUN: usize = 1 << 18;
 const OPEN_BITS: u32 = 22;

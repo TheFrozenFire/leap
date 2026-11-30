@@ -10,6 +10,7 @@ struct Plan {
 impl Input {
     pub(crate) fn read_trusted_fragment(&mut self, fragment: &[u8]) -> Result<()> {
         self.transaction_ready()?;
+        self.ensure_reads()?;
         // Give the planning pass its own name indices; the reader checks the
         // stream's index order again while it interns terms.
         let names = std::mem::replace(&mut self.names, IndexMap::from_iter([(Index::Small(0), 0)]));

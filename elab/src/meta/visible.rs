@@ -412,6 +412,7 @@ impl Meta {
         // No environment layer of an earlier module can be selected again: its journals' entries, taken in that
         // module's view, are settled before the view changes.
         self.settle_record_layers();
+        self.root_kernels.close();
         self.entries_changed();
         let modules = self.modules.as_mut().expect("enter_module without the snapshot's modules");
         let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
