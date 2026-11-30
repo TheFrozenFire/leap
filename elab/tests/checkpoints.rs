@@ -2697,3 +2697,26 @@ fn hidden_realization_is_the_realizers_own() {
     assert!(messages.contains("CompPoly.Data.Classes.LawfulBEq: true"), "{messages}");
     assert!(messages.contains("CompPoly.Multilinear.TransformEquiv: true"), "{messages}");
 }
+
+/// An importer's Lean code finds a build module's `partial_fixpoint` definition in `PartialFixpoint.eqnInfoExt`, with
+/// its clique, packed non-recursive definition and fixed parameters.
+#[test]
+fn imported_partial_fixpoint_eqn_info() {
+    let project = check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/pf_eqn_info_a.lean")),
+        ("CompPoly", include_str!("fixtures/pf_eqn_info_root.lean")),
+    ]);
+    let messages = std::fs::read_to_string(project.0.join("out").join("CompPoly.messages")).unwrap();
+    assert!(messages.contains("pf: [pfLoop] pfLoop 1 1 []"), "{messages}");
+}
+
+/// An importer's `#print axioms` of a structure reads the axioms its module exported for it, which stock collects
+/// walking the module's constants in its constant map's order: a structure first reached from its constructor's
+/// type has none of its fields' axioms (`S9`, `S15` and `S27` of the fixture's).
+#[test]
+fn exported_axioms_in_stocks_walk_order() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/exported_axioms_order_a.lean")),
+        ("CompPoly", include_str!("fixtures/exported_axioms_order_root.lean")),
+    ]);
+}
