@@ -26,6 +26,14 @@ use std::process::{Command, Stdio};
 
 /// The Lean toolchain leap builds with (`artifact`'s Lean version).
 const TOOLCHAIN: &str = "leanprover/lean4:v4.35.0";
+const LEAN_VERSION: &str = "4.35.0-leap";
+const LAKE_VERSION: &str = "5.0.0-leap";
+
+fn exe_root() -> Option<PathBuf> {
+    let exe = std::env::current_exe().ok()?;
+    let bin = exe.parent()?;
+    bin.parent().map(Path::to_path_buf)
+}
 
 pub fn main(args: &[String]) -> i32 {
     let (workspace, args) = match args {
@@ -33,6 +41,27 @@ pub fn main(args: &[String]) -> i32 {
         rest => (std::env::current_dir().expect("the current directory"), rest),
     };
     let workspace = std::path::absolute(&workspace).expect("the workspace's directory");
+    match args {
+        [flag] if flag == "--version" || flag == "-V" => {
+            println!("leap (Lean version {LEAN_VERSION})");
+            return 0;
+        }
+        [cmd, rest @ ..] if cmd == "serve" => {
+            let _ = std::env::set_current_dir(&workspace);
+            let rest = rest.strip_prefix(&[String::from("--")]).unwrap_or(rest);
+            return crate::lsp::serve(rest, true);
+        }
+        [cmd] if cmd == "clean" => {
+            for rel in [".lake/leap", ".lake/build"] {
+                let p = workspace.join(rel);
+                if p.exists() {
+                    std::fs::remove_dir_all(&p).unwrap_or_else(|e| fail(&format!("{}: {e}", p.display())));
+                }
+            }
+            return 0;
+        }
+        _ => {}
+    }
     let ws = Workspace::new(workspace);
     match args {
         [cmd, rest @ ..] if cmd == "build" => {
@@ -73,7 +102,32 @@ pub fn main(args: &[String]) -> i32 {
             let builds = ws.build(&plan, &[module]);
             if report(&ws, &plan, &builds, Log::Other) { 1 } else { 0 }
         }
-        _ => fail("expected `build [TARGET…]`, `exe NAME [ARG…]` or `lean FILE`"),
+        _ => fail("expected `build [TARGET…]`, `exe NAME [ARG…]`, `lean FILE`, `serve` or `clean`"),
+    }
+}
+
+/// Entry point when invoked under the name `lake` (from an `elan` custom toolchain).
+pub fn lake_main(args: &[String]) -> i32 {
+    let (workspace, rest) = match args {
+        [d, dir, rest @ ..] if d == "-d" => (Some(PathBuf::from(dir)), rest),
+        rest => (None, rest),
+    };
+    match rest {
+        [flag] if flag == "--version" || flag == "-V" => {
+            println!("Lake version {LAKE_VERSION} (Lean version {LEAN_VERSION})");
+            0
+        }
+        [cmd, ..] if matches!(cmd.as_str(), "serve" | "build" | "exe" | "lean" | "clean") => main(args),
+        [cmd, ..] => {
+            let _ = workspace;
+            // Matches vscode-lean4's `lake.ts` SubCommandNotFound check.
+            eprintln!("error: unknown command '{cmd}'");
+            1
+        }
+        [] => {
+            eprintln!("error: expected a lake subcommand");
+            1
+        }
     }
 }
 
@@ -693,13 +747,41 @@ fn cxx_runtime(objects: &[PathBuf]) -> Vec<&'static str> {
     }
 }
 
-/// `lean --run FILE [ARG…]`, for the programs a workspace's Lake targets start (lean-cvc5's `cvc5Enums` runs one): the
-/// module of FILE built by leap over the toolchain's base set and its `main` run with ARG…, its output and its exit
-/// status as stock's `lean --run` gives them. leap is the `lean` those programs find (`Workspace::natives`); it runs
-/// nothing else as `lean`.
+/// Entry point when invoked under the name `lean`:
+/// - `lean --version` / `-v`: version string matching `vscode-lean4`'s `leanVersionRegex`
+/// - `lean --print-prefix` / `--print-libdir`: toolchain directory queries
+/// - `lean --server [ARGS...]`: LSP coordinator
+/// - `lean --worker [ARGS...]`: LSP file worker
+/// - `lean --run FILE [ARG…]`: builds and runs FILE over the base set (for Lake target helpers)
 pub fn lean_main(args: &[String]) -> i32 {
-    let [run, file, rest @ ..] = args else { fail("leap runs `lean --run FILE [ARG…]` alone") };
-    if run != "--run" { fail("leap runs `lean --run FILE [ARG…]` alone"); }
+    if args.iter().any(|a| a == "--version" || a == "-v") {
+        println!("Lean (version {LEAN_VERSION}, x86_64-unknown-linux-gnu, commit leap, leap)");
+        return 0;
+    }
+    if args.iter().any(|a| a == "--print-prefix") {
+        let prefix = exe_root().unwrap_or_else(|| std::env::current_dir().expect("cwd"));
+        println!("{}", prefix.display());
+        return 0;
+    }
+    if args.iter().any(|a| a == "--print-libdir") {
+        let prefix = exe_root().unwrap_or_else(|| std::env::current_dir().expect("cwd"));
+        println!("{}", prefix.join("lib/lean").display());
+        return 0;
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--server") {
+        let mut rest = Vec::with_capacity(args.len() - 1);
+        rest.extend_from_slice(&args[..pos]);
+        rest.extend_from_slice(&args[pos + 1..]);
+        return crate::lsp::serve(&rest, false);
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--worker") {
+        let mut rest = Vec::with_capacity(args.len() - 1);
+        rest.extend_from_slice(&args[..pos]);
+        rest.extend_from_slice(&args[pos + 1..]);
+        return crate::lsp::worker(&rest);
+    }
+    let [run, file, rest @ ..] = args else { fail("expected `--server`, `--version`, `--print-prefix`, `--print-libdir` or `--run FILE [ARG…]`") };
+    if run != "--run" { fail("expected `--server`, `--version`, `--print-prefix`, `--print-libdir` or `--run FILE [ARG…]`"); }
     let source = std::fs::read_to_string(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
     let module = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_else(|| fail(&format!("{file}: not a Lean file"))).to_string();
     let base = toolchain_set();
