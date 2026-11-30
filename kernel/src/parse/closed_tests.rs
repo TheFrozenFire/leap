@@ -24,14 +24,14 @@ fn rejected(record: &str, name: &str) {
     input.exprs.insert(Index::Small(2), free);
     let mut doc = Document::default();
     let error = input.record(doc.parse(record).unwrap()).unwrap_err();
-    let n = input.env.name_map[name];
+    let n = input.env.name_map()[name];
     assert!(
         matches!(error.exception(), KernelException::DeclHasFVars { name: m, expr } if *m == n && *expr == free),
         "{record}: {error:?}"
     );
     assert_eq!(error.to_string(), format!("declaration has free variables '{name}'"));
     assert_eq!(input.count, 0);
-    assert!(!input.env.decls.contains_key(&n));
+    assert!(!input.env.decls().contains_key(&n));
 }
 
 fn block(former: u32, ctor: u32, recs: &str) -> String {

@@ -11,4 +11,14 @@ verus! {
             Some(value) => &*value == &**old(a) && &**final(a) == &*final(value),
             None => &**final(a) == &**old(a),
         };
+
+    // The kernel's one exclusive borrow of a shared allocation (`src/verified_exclusive.rs`): it panics unless the
+    // borrow succeeds, so when it returns the result is the pointee, written back when the borrow ends. That it does
+    // return rests on the owner's lease count, which Verus does not see: each caller states the zero count it tested.
+    #[verifier::external_body]
+    pub fn arc_exclusive_mut<T>(a: &mut std::sync::Arc<T>) -> (result: &mut T)
+        ensures &*result == &**old(a), &**final(a) == &*final(result),
+    {
+        std::sync::Arc::get_mut(a).expect("an allocation no family holds has no other holder")
+    }
 }

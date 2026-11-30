@@ -12,6 +12,7 @@ import tempfile
 ROOT = Path(__file__).resolve().parents[1]
 VERUS = Path(os.environ.get('VERUS', ROOT/'target/verification-tools/verus-x86-linux/verus'))
 OUT = ROOT/'verification/results'
+OUT.mkdir(exist_ok=True)
 paths = ['src/verified_macros.rs', 'src/verified_level.rs', 'src/verified_scope.rs',
          'verification/verus/universe.rs', 'verification/verus/scope.rs',
          'verification/verus/lambda.rs', 'verification/verus/substitution.rs',
@@ -147,7 +148,11 @@ with tempfile.TemporaryDirectory(prefix='verus-run-',dir=ROOT/'target') as temp:
     for name, body, expected in [
         ('arena-production',arena,0),
         ('arena-freeze-drops-tail',arena.replace('base.append(&mut self.tail);','self.tail.clear();'),1),
-        ('arena-freeze-claims-private-ready',arena.replace('if self.private {return false;}','if self.private {return true;}'),1),
+        ('arena-freeze-claims-private-ready',arena.replace('if self.private || self.leases > 0 {return false;}','if self.private || self.leases > 0 {return true;}'),1),
+        ('arena-freeze-writes-leased-base',arena.replace('if self.private || self.leases > 0 {return false;}','if self.private {return false;}'),1),
+        ('arena-truncate-writes-leased-base',arena.replace('} else if self.private || !self.tail.is_empty() || self.leases > 0 {\n                false','} else if self.private || !self.tail.is_empty() {\n                false'),1),
+        ('arena-fork-leased-keeps-count',arena.replace('self.leases = self.leases + 1;','self.leases = self.leases;'),1),
+        ('arena-retire-keeps-count',arena.replace('self.leases = self.leases - 1;','self.leases = self.leases;'),1),
         ('arena-wrong-index',arena.replace('&self.base[i]', '&self.base[0]'),1),
         ('arena-wrong-index-adapter',arena.replace('{ self.get(i) }','{ self.get(0) }'),1),
         ('arena-wrong-rewind',arena.replace('self.tail.split_off(n - self.base.len())',
@@ -447,8 +452,11 @@ verus! {
     (work/'verified_interner.rs').write_text(interner)
     for name,body,expected,function in [
         ('interner-production',interner,0,None),
-        ('interner-freeze-retains-private-tail',interner.replace('self.tail=FxHashMap::default();\n                true','true'),1,'freeze'),
-        ('interner-unchecked-fork',interner.replace('requires self.frozen(),','requires true,'),1,'fork'),
+        ('interner-freeze-retains-private-tail',interner.replace('self.tail=FxHashMap::default();\n            true','true'),1,'freeze'),
+        ('interner-insert-writes-leased-base',interner.replace('if self.private || !self.tail.is_empty() || self.leases>0 {self.tail.insert(key,value);}','if self.private || !self.tail.is_empty() {self.tail.insert(key,value);}'),1,'insert'),
+        ('interner-fork-leased-keeps-count',interner.replace('self.leases=self.leases+1;','self.leases=self.leases;'),1,'fork_leased'),
+        ('interner-retire-keeps-count',interner.replace('self.leases=self.leases-1;','self.leases=self.leases;'),1,'retire'),
+        ('interner-unchecked-fork',interner.replace('requires self.frozen(),self.is_private(),ensures','requires true,self.is_private(),ensures'),1,None),
     ]:
         source=work/(name+'-body.rs');source.write_text(body)
         proof=snapshot['verification/verus/interner.rs'].replace(
