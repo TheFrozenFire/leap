@@ -20,6 +20,10 @@ from `LeapRefinement.lean` and keeps the generated kernel image out of git.
   `TermsPrefixStable`, syntactic slice guards, the 53-component `StepOneContract` with automatic
   admissibility `admissible_StepOneContract`, outside-mutual checker specifications, and the
   `CheckDeclPost.toStepDeclReads` bridge to `StepDecl`.
+- `Probe.Assembly`: top-of-slice assembly assuming the contracts — `StepOneSteps`,
+  `eval_mutual_sound`, `SliceStore.transport`, concrete guard discharge for the five step-one
+  payloads, `stepOne_threeRow_assembly` (`P` → `idProp` → `D` on a threaded `Store` and `Terms`),
+  `goodTranscript_assembly`, and `badTranscript_assembly`.
 
 ## Building
 
@@ -28,5 +32,5 @@ In a Lake workspace containing the normalized `Kernel` image under `generated/`,
 `metalean`, and `probe/` configured as a `[[lean_lib]]` named `Probe`:
 
 ```bash
-lake build Probe.Mutual Probe.Tactics Probe.Decode Probe.Contracts
+lake build Probe.Mutual Probe.Tactics Probe.Decode Probe.Contracts Probe.Assembly
 ```

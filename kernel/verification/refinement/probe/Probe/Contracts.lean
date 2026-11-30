@@ -307,7 +307,10 @@ def SliceStore (W : EvalWorld) (env : Kernel.env.Environment) (s : Kernel.nbe.St
         ∀ j u, j ≠ 0 → LooseIn W.nodes body j → get (j - 1) = some u →
           ∃ lvl ty, slotVal s u = some (.Neutral (.Var lvl ty) 0#u32)
     | .Neutral (.Var _ _) sp => sp = 0#u32
-    | .Neutral (.Const _ _ .Opaque) sp => sp = 0#u32
+    | .Neutral (.Const cname lsIdx .Opaque) sp =>
+      sp = 0#u32 ∧ lsIdx = 0#u32 ∧
+      ((∃ d, Kernel.env.Environment.get env cname = Result.ok (core.result.Result.Ok d)) →
+        ∃ occ, W.B.resolve cname = some occ)
     | _ => False
 
 /-- Combined engine invariant for the step-one mutual slice. -/
@@ -865,8 +868,8 @@ def InferSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok vt =>
-        if check then InferFullPost W en'.s env e vt
-        else InferOnlyPost W en'.s env e vt
+        InferOnlyPost W en'.s env e vt ∧
+        (check = true → InferFullPost W en'.s env e vt)
       | .Err _ => True
 
 def InferC2Spec (W : EvalWorld)
@@ -887,8 +890,8 @@ def InferC2Spec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok vt =>
-        if check then InferFullPost W en'.s key e vt
-        else InferOnlyPost W en'.s key e vt
+        InferOnlyPost W en'.s key e vt ∧
+        (check = true → InferFullPost W en'.s key e vt)
       | .Err _ => True
 
 def InferCompoundSpec (W : EvalWorld)
@@ -908,8 +911,8 @@ def InferCompoundSpec (W : EvalWorld)
       PreservesEngine W en en' ∧
       match r with
       | .Ok vt =>
-        if check then InferFullPost W en'.s env e vt
-        else InferOnlyPost W en'.s env e vt
+        InferOnlyPost W en'.s env e vt ∧
+        (check = true → InferFullPost W en'.s env e vt)
       | .Err _ => True
 
 def InferCompoundC2Spec (W : EvalWorld)
@@ -935,6 +938,7 @@ def InferCompoundC2Spec (W : EvalWorld)
           (∀ k sub get, EnvDenotes en'.s env k sub get →
             ∃ getI, EnvDenotes en'.s inner (k + 1) sub getI ∧
               ∀ j, j < k + 1 → getI j = extendGet get x j) ∧
+          InferOnlyPost W en'.s inner body bt ∧
           InferFullPost W en'.s inner body bt
       | .Err _ => True
 
@@ -962,8 +966,23 @@ def InferCompoundC4Spec (W : EvalWorld)
           (∀ k sub get, EnvDenotes en'.s env k sub get →
             ∃ getI, EnvDenotes en'.s inner (k + 1) sub getI ∧
               ∀ j, j < k + 1 → getI j = extendGet get x j) ∧
-          (if check then
-            ∀ W' s', WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
+          (∀ W' s', WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
+            ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+              (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat)
+              (ls : Param ps₀.length → Level W'.ps.length) (σ : Subst W'.ζ W'.ps.length k n)
+              (b' : Expr W'.ζ ps₀.length k) (T : Expr W'.ζ W'.ps.length n),
+              CtxWFR W'.E W'.K Γ →
+              ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels ps₀ hnd₀
+                (varTele k) (fun _ => none) body b' →
+              EnvRepOn W' s' Γ ρ inner ps₀ hnd₀ k ls σ (LooseIn W'.nodes body) →
+              (W'.E[Γ] ⊢[W'.K] (b'{ls}).subst σ : T) →
+              ∃ u₂ : Level W'.ps.length,
+                UnivDenotes (arenaCell s'.u.levels) W'.ps W'.hnodup l2 u₂ ∧
+                (W'.E[Γ] ⊢[W'.K] (b'{ls}).subst σ : .sort u₂)) ∧
+          (check = true →
+            ∀ W' s', WorldCompat W W' →
+              W'.ps = W.ps → W'.unsafe_ = W.unsafe_ → W'.partial_ = W.partial_ →
+              StoreExtends en'.s s' → StoreCore W' s' →
               ∀ {n k : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
                 (σ : Subst W'.ζ W'.ps.length k n),
                 CtxWFR W'.E W'.K Γ →
@@ -976,21 +995,7 @@ def InferCompoundC4Spec (W : EvalWorld)
                   (W'.E[Γ] ⊢[W'.K] b'.subst σ : .sort u₂) ∧
                   (∀ b₂, ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
                       (varTele k) (fun _ => none) body b₂ →
-                    (W'.E[Γ] ⊢[W'.K] b'.subst σ ≡ b₂.subst σ : .sort u₂))
-          else
-            ∀ W' s', WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
-              ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
-                (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat)
-                (ls : Param ps₀.length → Level W'.ps.length) (σ : Subst W'.ζ W'.ps.length k n)
-                (b' : Expr W'.ζ ps₀.length k) (T : Expr W'.ζ W'.ps.length n),
-                CtxWFR W'.E W'.K Γ →
-                ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels ps₀ hnd₀
-                  (varTele k) (fun _ => none) body b' →
-                EnvRepOn W' s' Γ ρ inner ps₀ hnd₀ k ls σ (LooseIn W'.nodes body) →
-                (W'.E[Γ] ⊢[W'.K] (b'{ls}).subst σ : T) →
-                ∃ u₂ : Level W'.ps.length,
-                  UnivDenotes (arenaCell s'.u.levels) W'.ps W'.hnodup l2 u₂ ∧
-                  (W'.E[Γ] ⊢[W'.K] (b'{ls}).subst σ : .sort u₂))
+                    (W'.E[Γ] ⊢[W'.K] b'.subst σ ≡ b₂.subst σ : .sort u₂)))
       | .Err _ => True
 
 def CheckArgumentSpec (W : EvalWorld)
@@ -1008,7 +1013,9 @@ def CheckArgumentSpec (W : EvalWorld)
     ∀ r en', fn en e env a dom fnType rem = Result.ok (r, en') →
       PreservesEngine W en en' ∧
       (r = .Ok () →
-        ∀ W' s', WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
+        ∀ W' s', WorldCompat W W' →
+          W'.ps = W.ps → W'.unsafe_ = W.unsafe_ → W'.partial_ = W.partial_ →
+          StoreExtends en'.s s' → StoreCore W' s' →
           ∀ {n k : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
             (σ : Subst W'.ζ W'.ps.length k n)
             (D : Expr W'.ζ W'.ps.length n) (u : Level W'.ps.length),
@@ -1055,14 +1062,32 @@ def InferCompoundLoop1Spec (W : EvalWorld)
      | .Term envT te =>
        envT.val < en.s.envs.val.length ∧ StepOneEvalExpr W en.env te ∧
        ¬ HasFree W.nodes te ∧ NoFutureRefs W en.env te) →
+    (∀ s' d, StoreExtends en.s s' → EnvRigidsBelow s' d env →
+      match t with
+      | .Value v => ValRigidsBelow s' d v
+      | .Term envT _ => EnvRigidsBelow s' d envT) →
     (∀ a ∈ remainingRevArgs iter,
       StepOneInferExpr W en.env a ∧ StepOneEvalExpr W en.env a ∧
       ¬ HasFree W.nodes a ∧ NoFutureRefs W en.env a ∧
       StepOneEnvEntries W en.s env a) →
     ∀ (fCur : U32),
       mkAppsFromArgs W fCur (remainingRevArgs iter) e →
-      (if check then
-        ∀ W' s', WorldCompat W W' → StoreExtends en.s s' → StoreCore W' s' →
+      (∀ W' s', WorldCompat W W' → StoreExtends en.s s' → StoreCore W' s' →
+        ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+          (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat)
+          (ls : Param ps₀.length → Level W'.ps.length) (σ : Subst W'.ζ W'.ps.length k n)
+          (f' : Expr W'.ζ ps₀.length k) (T : Expr W'.ζ W'.ps.length n),
+          CtxWFR W'.E W'.K Γ →
+          ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels ps₀ hnd₀
+            (varTele k) (fun _ => none) fCur f' →
+          EnvRepOn W' s' Γ ρ env ps₀ hnd₀ k ls σ (LooseIn W'.nodes fCur) →
+          (W'.E[Γ] ⊢[W'.K] (f'{ls}).subst σ : T) →
+          ∃ T' : Expr W'.ζ W'.ps.length n,
+            TyRep W' s' Γ ρ t T' ∧ (W'.E[Γ] ⊢[W'.K] (f'{ls}).subst σ : T')) →
+      (check = true →
+        ∀ W' s', WorldCompat W W' →
+          W'.ps = W.ps → W'.unsafe_ = W.unsafe_ → W'.partial_ = W.partial_ →
+          StoreExtends en.s s' → StoreCore W' s' →
           ∀ {n k : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
             (σ : Subst W'.ζ W'.ps.length k n),
             CtxWFR W'.E W'.K Γ →
@@ -1076,28 +1101,15 @@ def InferCompoundLoop1Spec (W : EvalWorld)
               (∀ f₂ : Expr W'.ζ W'.ps.length k,
                 ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
                   (varTele k) (fun _ => none) fCur f₂ →
-                (W'.E[Γ] ⊢[W'.K] f'.subst σ ≡ f₂.subst σ : T'))
-       else
-        ∀ W' s', WorldCompat W W' → StoreExtends en.s s' → StoreCore W' s' →
-          ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
-            (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat)
-            (ls : Param ps₀.length → Level W'.ps.length) (σ : Subst W'.ζ W'.ps.length k n)
-            (f' : Expr W'.ζ ps₀.length k) (T : Expr W'.ζ W'.ps.length n),
-            CtxWFR W'.E W'.K Γ →
-            ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels ps₀ hnd₀
-              (varTele k) (fun _ => none) fCur f' →
-            EnvRepOn W' s' Γ ρ env ps₀ hnd₀ k ls σ (LooseIn W'.nodes fCur) →
-            (W'.E[Γ] ⊢[W'.K] (f'{ls}).subst σ : T) →
-            ∃ T' : Expr W'.ζ W'.ps.length n,
-              TyRep W' s' Γ ρ t T' ∧ (W'.E[Γ] ⊢[W'.K] (f'{ls}).subst σ : T')) →
+                (W'.E[Γ] ⊢[W'.K] f'.subst σ ≡ f₂.subst σ : T'))) →
       ∀ res, fn iter en check env e head args head_env args_len t i env1 args1 nodes1 meta1 env2 = Result.ok res →
         match res with
         | Sum.inl (r, en') | Sum.inr (r, en') =>
           PreservesEngine W en en' ∧
           match r with
           | .Ok vt =>
-            if check then InferFullPost W en'.s env e vt
-            else InferOnlyPost W en'.s env e vt
+            InferOnlyPost W en'.s env e vt ∧
+            (check = true → InferFullPost W en'.s env e vt)
           | .Err _ => True
 
 /-! #### 4.6 Conversion (18 components — no `x = y`, covers `conv`, `conv_step`, `conv_pis`, `conv_cold`) -/
@@ -1440,8 +1452,7 @@ def CheckValuePost (W : EvalWorld) (value ty : U32) : Prop :=
 /-- Top-level postcondition for `check.check_declaration` returning `Ok ()` in world `W`
 (declaring predecessor). -/
 def CheckDeclPost (W : EvalWorld) (d : Kernel.env.Decl) (value : Option U32)
-    (thm : Bool) (store' : Kernel.nbe.Store) : Prop :=
-  StoreInv W store' ∧
+    (thm : Bool) : Prop :=
   ∃ (ty' : Expr W.ζ W.ps.length 0) (u : Level W.ps.length),
     TypedRead W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) d.ty ty' (.sort u) ∧
     (thm = true → u = .zero) ∧
@@ -1535,11 +1546,11 @@ def EvalTermSpec (W : EvalWorld) : Prop :=
     ¬ HasFree W.nodes e →
     NoFutureRefs W en.env e →
     ∀ r en', Kernel.nbe.Engine.eval_term en e = Result.ok (r, en') →
-      ∃ W', WorldCompat W W' ∧ SliceEngineWF W' en' ∧
-        TermsPrefixStable en.t en'.t ∧ StoreExtends en.s en'.s ∧
-        match r with
-        | .Ok v => EvalPost W' en'.s ROOT_ENV e v
-        | .Err _ => True
+      let W' := W.withArenas en'.t
+      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      match r with
+      | .Ok v => en'.t = en.t ∧ EvalPost W en'.s ROOT_ENV e v
+      | .Err _ => True
 
 /-- Specification of `nbe.Engine.infer_term`. -/
 def InferTermSpec (W : EvalWorld) : Prop :=
@@ -1550,13 +1561,14 @@ def InferTermSpec (W : EvalWorld) : Prop :=
     NoFutureRefs W en.env e →
     (∀ i, ¬ LooseIn W.nodes e i) →
     ∀ r en', Kernel.nbe.Engine.infer_term en check e = Result.ok (r, en') →
-      ∃ W', WorldCompat W W' ∧ SliceEngineWF W' en' ∧
-        TermsPrefixStable en.t en'.t ∧ StoreExtends en.s en'.s ∧
-        match r with
-        | .Ok vt =>
-          if check then InferFullPost W' en'.s ROOT_ENV e vt
-          else InferOnlyPost W' en'.s ROOT_ENV e vt
-        | .Err _ => True
+      let W' := W.withArenas en'.t
+      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      match r with
+      | .Ok vt =>
+        en'.t = en.t ∧
+        InferOnlyPost W en'.s ROOT_ENV e vt ∧
+        (check = true → InferFullPost W en'.s ROOT_ENV e vt)
+      | .Err _ => True
 
 /-- Specification of `nbe.Engine.types_agree`. -/
 def TypesAgreeSpec (W : EvalWorld) : Prop :=
@@ -1565,9 +1577,11 @@ def TypesAgreeSpec (W : EvalWorld) : Prop :=
     x.val < en.s.vals.val.length →
     y.val < en.s.vals.val.length →
     ∀ r en', Kernel.nbe.Engine.types_agree en x y = Result.ok (r, en') →
-      ∃ W', WorldCompat W W' ∧ SliceEngineWF W' en' ∧
-        TermsPrefixStable en.t en'.t ∧ StoreExtends en.s en'.s ∧
-        (r = .Ok true → StrongConvPost W' en'.s x y)
+      let W' := W.withArenas en'.t
+      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      match r with
+      | .Ok b => en'.t = en.t ∧ (b = true → StrongConvPost W en'.s x y)
+      | .Err _ => True
 
 /-- Preservation specification of `nbe.Engine.quote` (extends `en.t` monotonically and preserves
 `SliceEngineWF` / `StoreExtends` on both `Ok` and `Err`). -/
@@ -1576,8 +1590,8 @@ def QuoteSpec (W : EvalWorld) : Prop :=
     SliceEngineWF W en →
     v.val < en.s.vals.val.length →
     ∀ r en', Kernel.nbe.Engine.quote en v = Result.ok (r, en') →
-      ∃ W', WorldCompat W W' ∧ SliceEngineWF W' en' ∧
-        TermsPrefixStable en.t en'.t ∧ StoreExtends en.s en'.s
+      let W' := W.withArenas en'.t
+      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s
 
 /-- Preservation specification of `nbe.Engine.quote_body`. -/
 def QuoteBodySpec (W : EvalWorld) : Prop :=
@@ -1588,8 +1602,8 @@ def QuoteBodySpec (W : EvalWorld) : Prop :=
     ((∃ d e b, slotVal en.s v = some (.Pi d e b)) ∨ (∃ d e b, slotVal en.s v = some (.LamType d e b))) →
     (∃ lvl ty, slotVal en.s x = some (.Neutral (.Var lvl ty) 0#u32)) →
     ∀ r en', Kernel.nbe.Engine.quote_body en v x = Result.ok (r, en') →
-      ∃ W', WorldCompat W W' ∧ SliceEngineWF W' en' ∧
-        TermsPrefixStable en.t en'.t ∧ StoreExtends en.s en'.s
+      let W' := W.withArenas en'.t
+      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s
 
 /-- Preservation specification of `nbe.Engine.read_back` (used on the `check.rs:94` mismatch path). -/
 def ReadBackSpec (W : EvalWorld) : Prop :=
@@ -1597,8 +1611,8 @@ def ReadBackSpec (W : EvalWorld) : Prop :=
     SliceEngineWF W en →
     v.val < en.s.vals.val.length →
     ∀ r en', Kernel.nbe.Engine.read_back en v = Result.ok (r, en') →
-      ∃ W', WorldCompat W W' ∧ SliceEngineWF W' en' ∧
-        TermsPrefixStable en.t en'.t ∧ StoreExtends en.s en'.s
+      let W' := W.withArenas en'.t
+      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s
 
 /-- Specification of `nbe.Engine.check_telescope` (including the `nbe.rs:5514` retry arm). -/
 def CheckTelescopeSpec (W : EvalWorld) : Prop :=
@@ -1625,11 +1639,11 @@ def CheckDeclTypeSpec (W : EvalWorld) : Prop :=
     NoFutureRefs W en.env ty →
     (∀ i, ¬ LooseIn W.nodes ty i) →
     ∀ r en', Kernel.nbe.Engine.check_decl_type en ty = Result.ok (r, en') →
-      ∃ W', WorldCompat W W' ∧ SliceEngineWF W' en' ∧
-        TermsPrefixStable en.t en'.t ∧ StoreExtends en.s en'.s ∧
-        match r with
-        | .Ok l => CheckTelescopePost W en'.s ty l
-        | .Err _ => True
+      let W' := W.withArenas en'.t
+      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      match r with
+      | .Ok l => en'.t = en.t ∧ CheckTelescopePost W en'.s ty l
+      | .Err _ => True
 
 /-- Specification of `nbe.Engine.check_value`. -/
 def CheckValueSpec (W : EvalWorld) : Prop :=
@@ -1660,9 +1674,11 @@ def CheckDeclValueSpec (W : EvalWorld) : Prop :=
     (∀ i, ¬ LooseIn W.nodes value i) →
     (∀ i, ¬ LooseIn W.nodes ty i) →
     ∀ r en', Kernel.nbe.Engine.check_decl_value en value ty = Result.ok (r, en') →
-      ∃ W', WorldCompat W W' ∧ SliceEngineWF W' en' ∧
-        TermsPrefixStable en.t en'.t ∧ StoreExtends en.s en'.s ∧
-        (r = .Ok true → CheckValuePost W value ty)
+      let W' := W.withArenas en'.t
+      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      match r with
+      | .Ok b => en'.t = en.t ∧ (b = true → CheckValuePost W value ty)
+      | .Err _ => True
 
 /-- Specification of `check.check_typed` (including the `check.rs:85–90` retry arm and the
 `check.rs:92–94` `read_back` mismatch-diagnostic path). -/
@@ -1678,13 +1694,14 @@ def CheckTypedSpec (W : EvalWorld) : Prop :=
       StepOneInferExpr W en.env val ∧ ¬ HasFree W.nodes val ∧
       NoFutureRefs W en.env val ∧ ∀ i, ¬ LooseIn W.nodes val i) →
     ∀ r en', Kernel.check.check_typed en d value thm = Result.ok (r, en') →
-      ∃ W', WorldCompat W W' ∧ SliceEngineWF W' en' ∧
-        TermsPrefixStable en.t en'.t ∧ StoreExtends en.s en'.s ∧
-        (r = .Ok () → CheckDeclPost W d value thm en'.s)
+      let W' := W.withArenas en'.t
+      TermsPrefixStable en.t en'.t ∧ SliceEngineWF W' en' ∧ StoreExtends en.s en'.s ∧
+      (r = .Ok () → CheckDeclPost W d value thm)
 
 /-- Top-level specification of `check.check_declaration`: preserves `StoreExtends`,
-`TermsPrefixStable` (including across `error.attach` at `check.rs:43`), `StoreInv`, and
-`SliceStore` on every returning outcome (`Ok` and `Err`), and produces `CheckDeclPost` on `Ok ()`. -/
+`TermsPrefixStable` (including across `error.attach` at `check.rs:43`), `LevelArenaWF`, `MetaWF`,
+`StoreInv`, and `SliceStore` in `W.withArenas t'` on every returning outcome (`Ok` and `Err`),
+and produces `CheckDeclPost` on `Ok ()`. -/
 def CheckDeclSpec (W : EvalWorld) : Prop :=
   ∀ t env store d value thm limits,
     StoreInv W store →
@@ -1709,12 +1726,14 @@ def CheckDeclSpec (W : EvalWorld) : Prop :=
       NoFutureRefs W env val ∧ ∀ i, ¬ LooseIn W.nodes val i) →
     ∀ t' store' r,
       Kernel.check.check_declaration t env store d value thm limits = Result.ok (t', store', r) →
-        ∃ W', WorldCompat W W' ∧
-          TermsPrefixStable t t' ∧
-          StoreExtends store store' ∧
-          StoreInv W' store' ∧
-          SliceStore W' env store' ∧
-          (r = .Ok () → CheckDeclPost W d value thm store')
+        let W' := W.withArenas t'
+        TermsPrefixStable t t' ∧
+        LevelArenaWF t'.u.levels ∧
+        MetaWF W' ∧
+        StoreExtends store store' ∧
+        StoreInv W' store' ∧
+        SliceStore W' env store' ∧
+        (r = .Ok () → CheckDeclPost W d value thm)
 
 /-- Bridge from `CheckDeclPost` to the `TypedRead` and typing premises of `StepDeclCore`
 (`LeapRefinement/EndStatement/Realizes.lean:1476–1525`). Caller supplies the declaring
@@ -1723,8 +1742,7 @@ predecessor world (`W.K = .all`, `W.unsafe_ = false`, `W.partial_ = false`, `d.p
 and `InstalledSigMatches`/`ExprTreeEq`). -/
 theorem CheckDeclPost.toStepDeclReads
     {W : EvalWorld} {d : Kernel.env.Decl} {value : Option U32} {thm : Bool}
-    {store' : Kernel.nbe.Store}
-    (hpost : CheckDeclPost W d value thm store') :
+    (hpost : CheckDeclPost W d value thm) :
     ∃ (A : Expr W.ζ W.ps.length 0) (u : Level W.ps.length),
       TypedRead W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) d.ty A (.sort u) ∧
       (W.E[.nil] ⊢[W.K] A : .sort u) ∧
@@ -1734,7 +1752,7 @@ theorem CheckDeclPost.toStepDeclReads
           TypedRead W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) val v A ∧
           (W.E[.nil] ⊢[W.K] v : A)) := by
   have hsub : (Fin.elim0 : Subst W.ζ W.ps.length 0 0) = Subst.id := funext fun x => x.elim0
-  rcases hpost with ⟨_, A, u, hty, hthm, hval⟩
+  rcases hpost with ⟨A, u, hty, hthm, hval⟩
   have hA : W.E[.nil] ⊢[W.K] A : .sort u := by
     have h := hty.2.1
     simp only [LocalTele.toCtx, LocalTele.letSubst, hsub, Expr.subst_id] at h

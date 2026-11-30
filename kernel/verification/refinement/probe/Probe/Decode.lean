@@ -189,35 +189,39 @@ private theorem indBlockDecor_map_comp {ζ₁ ζ₂ ζ₃ : Sigs} {E₁ : Env ζ
       cases he; cases hfs; rfl
     exact hGen hη hfields
 
+/-- Logical environment and binding-table compatibility witnessed by an explicit environment
+prefix arrow `ext : W₁.E.as ⟶ W₂.E.as`. -/
+structure EnvCompat (W₁ W₂ : EvalWorld) (ext : W₁.E.as ⟶ W₂.E.as) : Prop where
+  headRules : W₁.K.MapsTo ext.sigs W₂.K
+  preEq : Env.Prefix.trans W₁.pre ext = W₂.pre
+  resolveExt : ∀ slot occ, W₁.B.resolve slot = some occ → W₂.B.resolve slot = some occ
+  coordExt : ∀ o rc, W₁.B.coord o = some rc → W₂.B.coord o = some (rc.map ext.sigs)
+  supportExt : ∀ k occ, W₁.B.support k = some occ → W₂.B.support k = some occ
+  indDecorExt : ∀ {ι} (η : Head W₁.ζ (.inductive ι)) (d : IndBlockDecor W₁.E η),
+    W₁.B.indDecor η = some d → W₂.B.indDecor (η.map ext.sigs) = some (d.map ext)
+
 /-- Monotone world step `W₁ ⟶ W₂` within one synthetic context generation: the logical
 environment and binding table extend along a prefix arrow `ext : W₁.E.as ⟶ W₂.E.as` preserving
 authorized head rules (`K₁.MapsTo ext.sigs K₂`), all earlier resolutions, coordinates, support
 bindings, and inductive decorations; term, metadata, and level arenas extend monotonically; the
 ambient job parameters and safety flags `(ps, unsafe_, partial_)` may vary freely. -/
 structure WorldCompat (W₁ W₂ : EvalWorld) : Prop where
-  envExt : ∃ ext : W₁.E.as ⟶ W₂.E.as,
-    W₁.K.MapsTo ext.sigs W₂.K ∧
-    Env.Prefix.trans W₁.pre ext = W₂.pre ∧
-    (∀ slot occ, W₁.B.resolve slot = some occ → W₂.B.resolve slot = some occ) ∧
-    (∀ o rc, W₁.B.coord o = some rc → W₂.B.coord o = some (rc.map ext.sigs)) ∧
-    (∀ k occ, W₁.B.support k = some occ → W₂.B.support k = some occ) ∧
-    (∀ {ι} (η : Head W₁.ζ (.inductive ι)) (d : IndBlockDecor W₁.E η),
-      W₁.B.indDecor η = some d → W₂.B.indDecor (η.map ext.sigs) = some (d.map ext))
+  envExt : ∃ ext : W₁.E.as ⟶ W₂.E.as, EnvCompat W₁ W₂ ext
   nodesExt : ∀ i nd, W₁.nodes i = some nd → W₂.nodes i = some nd
   metaExt : ∀ i md, W₁.meta i = some md → W₂.meta i = some md
   srcLevelsExt : ∀ i lv, W₁.srcLevels i = some lv → W₂.srcLevels i = some lv
 
 theorem WorldCompat.refl (W : EvalWorld) : WorldCompat W W where
   envExt := ⟨Env.Prefix.refl,
-    fun _ _ h => h,
-    rfl,
-    fun _ _ h => h,
-    fun o rc h => by simpa [Env.Prefix.sigs, roleCoord_map_refl] using h,
-    fun _ _ h => h,
-    fun η d h => by
-      change W.B.indDecor η = some (d.map Env.Prefix.refl)
-      rw [indBlockDecor_map_refl]
-      exact h⟩
+    ⟨fun _ _ h => h,
+     rfl,
+     fun _ _ h => h,
+     fun o rc h => by simpa [Env.Prefix.sigs, roleCoord_map_refl] using h,
+     fun _ _ h => h,
+     fun η d h => by
+       change W.B.indDecor η = some (d.map Env.Prefix.refl)
+       rw [indBlockDecor_map_refl]
+       exact h⟩⟩
   nodesExt := fun _ _ h => h
   metaExt := fun _ _ h => h
   srcLevelsExt := fun _ _ h => h
@@ -227,7 +231,7 @@ theorem WorldCompat.trans {W₁ W₂ W₃ : EvalWorld}
   envExt := by
     rcases h₁₂.envExt with ⟨e₁₂, hK₁₂, hpre₁₂, hres₁₂, hco₁₂, hsup₁₂, hdec₁₂⟩
     rcases h₂₃.envExt with ⟨e₂₃, hK₂₃, hpre₂₃, hres₂₃, hco₂₃, hsup₂₃, hdec₂₃⟩
-    refine ⟨Env.Prefix.trans e₁₂ e₂₃, ?_, ?_, ?_, ?_, ?_, ?_⟩
+    refine ⟨Env.Prefix.trans e₁₂ e₂₃, ⟨?_, ?_, ?_, ?_, ?_, ?_⟩⟩
     · intro sig η k h
       have h1 := hK₂₃ (η.map e₁₂.sigs) k (hK₁₂ η k h)
       simpa [env_prefix_sigs_trans, head_map_comp] using h1
@@ -258,6 +262,28 @@ theorem WorldCompat.trans {W₁ W₂ W₃ : EvalWorld}
   nodesExt := fun i nd h => h₂₃.nodesExt i nd (h₁₂.nodesExt i nd h)
   metaExt := fun i md h => h₂₃.metaExt i md (h₁₂.metaExt i md h)
   srcLevelsExt := fun i lv h => h₂₃.srcLevelsExt i lv (h₁₂.srcLevelsExt i lv h)
+
+/-- Same logical world with term, metadata, and source-level arenas taken from `t`. -/
+noncomputable def EvalWorld.withArenas (W : EvalWorld) (t : Kernel.term.Terms) : EvalWorld :=
+  { W with
+    nodes := arenaCell t.scope.nodes
+    «meta» := arenaCell t.scope.meta
+    srcLevels := arenaCell t.u.levels }
+
+theorem WorldCompat.ofTermsExtends {W : EvalWorld} {t t' : Kernel.term.Terms}
+    (hn : ∀ i, arenaCell t.scope.nodes i = W.nodes i)
+    (hm : ∀ i, arenaCell t.scope.meta i = W.meta i)
+    (hl : ∀ i, arenaCell t.u.levels i = W.srcLevels i)
+    (hN : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hM : ArenaExtends t.scope.meta t'.scope.meta)
+    (hL : ArenaExtends t.u.levels t'.u.levels) :
+    WorldCompat W (W.withArenas t') where
+  envExt := by
+    rcases (WorldCompat.refl W).envExt with ⟨ext, hK, hpre, hres, hco, hsup, hdec⟩
+    exact ⟨ext, ⟨hK, hpre, hres, hco, hsup, hdec⟩⟩
+  nodesExt := fun i nd h => hN i nd (by rw [hn]; exact h)
+  metaExt := fun i md h => hM i md (by rw [hm]; exact h)
+  srcLevelsExt := fun i lv h => hL i lv (by rw [hl]; exact h)
 
 /-- Constant occurrence inside a term DAG `nodes`. -/
 inductive ConstIn (nodes : Nat → Option Kernel.expr_ast.Node) : U32 → U32 → Prop where
@@ -368,6 +394,11 @@ inductive ProjFree (nodes : Nat → Option Kernel.expr_ast.Node) : U32 → Prop 
   | letE {e t v b} : nodes e.val = some (.Let t v b) →
       ProjFree nodes t → ProjFree nodes v → ProjFree nodes b → ProjFree nodes e
 
+/-- Variable-only source telescope of length `k` (all entries are `snocVar`, so `letSubst = id`). -/
+def varTele {ζ : Sigs} {ℓ : Nat} : (k : Nat) → LocalTele ζ ℓ k k
+  | 0 => .nil
+  | k + 1 => (varTele k).snocVar (.sort .zero)
+
 /-- Soundness and short-range exactness of stored node metadata (`scope_backend.Meta`) with
 respect to `W.nodes` (`scope_backend.rs:50–99`). -/
 structure MetaWF (W : EvalWorld) : Prop where
@@ -388,18 +419,16 @@ structure MetaWF (W : EvalWorld) : Prop where
     m.free = 0#u32 → ¬ HasFree W.nodes e
   monoSound : ∀ e m, W.meta e.val = some m →
     m.polymorphic = false →
-    ∀ (W' : EvalWorld), WorldCompat W W' →
-    ∀ {n' m' : Nat} (Ξ : LocalTele W.ζ W.ps.length n' m')
-      (Ξ' : LocalTele W'.ζ W'.ps.length n' m') (φ : U32 → Option (Var n'))
-      (r : Expr W.ζ W.ps.length n'),
-      ExprDenotes W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup Ξ φ e r →
-      ∃ r' : Expr W'.ζ W'.ps.length n',
-        ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup Ξ' φ e r'
-
-/-- Variable-only source telescope of length `k` (all entries are `snocVar`, so `letSubst = id`). -/
-def varTele {ζ : Sigs} {ℓ : Nat} : (k : Nat) → LocalTele ζ ℓ k k
-  | 0 => .nil
-  | k + 1 => (varTele k).snocVar (.sort .zero)
+    ∀ (k : Nat) (φ : U32 → Option (Var k)) (r : Expr W.ζ W.ps.length k),
+      ExprDenotes W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup (varTele k) φ e r →
+      ∃ r₀ : Expr W.ζ 0 k,
+        r = r₀.instL Fin.elim0 ∧
+        ∀ (W' : EvalWorld) (ext : W.E.as ⟶ W'.E.as),
+          EnvCompat W W' ext →
+          (∀ i nd, W.nodes i = some nd → W'.nodes i = some nd) →
+          (∀ i lv, W.srcLevels i = some lv → W'.srcLevels i = some lv) →
+          ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
+            (varTele k) φ e ((r₀.map ext.sigs).instL Fin.elim0)
 
 /-- Telescope-annotation independence for projection-free expressions: when `e` contains no
 `Node::Proj`, `ExprDenotes` depends only on the binder count `k`, bridging `varTele k` readings
@@ -1201,7 +1230,9 @@ def InferFullPost (W : EvalWorld) (s : Kernel.nbe.Store) (env e vt : U32) : Prop
   vt.val < s.vals.val.length ∧
   (∀ s' d, StoreExtends s s' → EnvRigidsBelow s' d env → ValRigidsBelow s' d vt) ∧
   ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
-    WorldCompat W W' → StoreExtends s s' → StoreCore W' s' →
+    WorldCompat W W' →
+    W'.ps = W.ps → W'.unsafe_ = W.unsafe_ → W'.partial_ = W.partial_ →
+    StoreExtends s s' → StoreCore W' s' →
     ∀ {n k : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
       (σ : Subst W'.ζ W'.ps.length k n),
       CtxWFR W'.E W'.K Γ →
