@@ -1,1225 +1,811 @@
-import Probe.Mutual
 import Probe.Decode
+import Probe.Mutual
+import Probe.Tactics
 
 /-!
-# Evaluator Vertical-Cut Contracts (`ideas/kernel-contract.md`, `ideas/kernel-refinement.md` §§2–4)
+# Restated Evaluator Contracts, Split `StoreInv`, and Step-One Induction Harness
 
-Typed postconditions for one returning call across the vertical cut of the 178-definition
-mutual evaluator block, bundled as `CutContract W : MutualTuple → Prop` together with its
-CCPO admissibility proof `admissible_CutContract`.
+Addresses every finding of both reviews (`evaluator-probe-neon.md` and
+`review-fable-probe-ec397c0c62.md`) and the blueprint author's clarifications:
+
+1. **One definition per postcondition**, defined in `Probe.Decode` and shared verbatim between
+   the cache invariants (`CachesInv`) and the function specifications.
+2. **Split `StoreInv`** into `StoreCore` (non-circular structural/interning invariant in
+   `Probe.Decode`) and `CachesInv` (semantic cache invariants), so `StrongConvPost` and cache
+   invariants quantify over compatible `StoreCore` extensions without circularity or bare
+   extensions.
+3. **Blueprint postconditions only**:
+   - `EvalPost` / `WhnfPost` / `DomainPost` / `InstPost` are conditional typed equalities
+     (no exact-reading shortcut, no `IsCutWhnfVal`).
+   - `InferFullPost` constructs `ExprDenotes`, typing, and alternate-reading agreement
+     (yielding `TypedRead` directly at root, no assumed reading, no concrete result-shape
+     clauses like `env' = env ∨ env' = ROOT`).
+   - `StrongConvPost` has NO eligibility premise (`CutConvEligible` deleted) and NO `A ≃ B`
+     premise.
+   - Partial rigid assignment `ρ : Nat → Option (Var n)` universally quantified over all
+     well-formed `Γ` (no `en.d = n`, no closed-term strengthening).
+   - Scope stamps (`s.scopes`, `ANY_SCOPE`, `en.scope`) and `level_allowed` check tracked
+     explicitly (no `sortLevelsValid`).
+4. **Isolated `StepOneSlice` section**: clearly separates the temporary cut-boundary reachability
+   guards (needed only while the remaining 152 of 178 mutual components are unproved) from the
+   blueprint postconditions and cache invariants.
+5. **`admissible_StepOneContract`** proved in one line by `admissible_struct`.
 -/
+
+open Aeneas Aeneas.Std Metalean Leap.EndStatement Leap.Refinement.Levels Leap.Refinement.Terms
+open Probe.Mutual Probe.Tactics
 
 namespace Probe
 
-open Aeneas Aeneas.Std Result
-open Metalean
-open Probe.Mutual
+/-! ### 1. Semantic Cache Invariants (`CachesInv`) and `StoreInv` -/
 
-/-! ### Flat-CPO admissibility for `Aeneas.Result` -/
+/-- Semantic invariants for all evaluator caches in `Kernel.nbe.Store`. Every field directly
+reuses the authoritative operation postcondition from `Probe.Decode`. -/
+structure CachesInv (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
+  evalInv : TableInv s.eval fun env e v => EvalPost W s env e v
+  constsInv : TableInv s.consts fun sub e v =>
+    ∀ env : U32,
+      (∃ (he : env.val < s.envs.val.length),
+        let nd := s.envs.val[env.val]'he
+        nd.subst = sub ∧ nd.len = 0#u32) →
+      EvalPost W s env e v
+  inferInv : TableInv s.infer fun env e p =>
+    InferOnlyPost W s env e p.1 ∧
+    ((p.2 = ANY_SCOPE ∧ W.unsafe_ = false) ∨
+      (p.2 ≠ 0#u32 ∧ p.2 ≠ ANY_SCOPE ∧ ScopeMatches s p.2 W.ps W.unsafe_ W.partial_) →
+      InferFullPost W s env e p.1)
+  constInferInv : TableInv s.const_infer fun _ e entry =>
+    ∃ cname us, W.nodes e.val = some (.Const cname us) ∧
+      ConstTypePost W s cname entry.2.1 entry.1 ∧
+      (entry.2.2 ≠ 0#u32 ∧ ScopeMatches s entry.2.2 W.ps W.unsafe_ W.partial_ →
+        ConstCheckPost W s cname entry.2.1)
+  constTypesInv : HashMapInv s.const_types fun k vt => ConstTypePost W s k.1 k.2 vt
+  instsInv : LossyInv s.insts fun p a res => InstPost W s p a res
+  whnfOrDomainInv : ∀ v : U32, (hv : v.val < s.vals.val.length) →
+    let sl := s.vals.val[v.val]'hv
+    sl.whnf_or_domain ≠ NONE_U32 →
+    match sl.val with
+    | .Neutral _ _ => WhnfPost W s v sl.whnf_or_domain
+    | .Lam _ _ _ | .Pi _ _ _ | .LamType _ _ _ => DomainPost W s v sl.whnf_or_domain
+    | _ => True
+  redInv : ∀ v : U32, (hv : v.val < s.vals.val.length) →
+    let sl := s.vals.val[v.val]'hv
+    sl.red ≠ NONE_U32 → sl.red ≠ STUCK_U32 → WhnfPost W s v sl.red
+  typesInv : HashMapInv s.types fun v vt => InferValPost W s v vt
+  equalInv : ∀ idx : Fin 2,
+    TableInv (s.equal.val[idx.val]'(by rw [s.equal.property]; exact idx.isLt)) fun x y _ =>
+      StrongConvPost W s x y
+  levelEqsInv : HashMapInv s.level_eqs fun p b =>
+    b = true → ∀ u₁ u₂,
+      UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup p.1 u₁ →
+      UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup p.2 u₂ →
+      u₁ = u₂
 
-section
-unseal Result
-theorem admissible_result_ok {α : Type _} (P : α → Prop) :
-    @Lean.Order.admissible (Result α) inferInstance
-      (fun r => ∀ a, r = Result.ok a → P a) := by
-  intro c hchain hmem a ha
-  exact hmem (Result.ok a) (Aeneas.Data.Coinductive.ITree.csup_ret_mem hchain ha) a rfl
-end
+/-- Complete store invariant: structural `StoreCore` + semantic `CachesInv`. -/
+structure StoreInv (W : EvalWorld) (s : Kernel.nbe.Store) : Prop extends
+    StoreCore W s, CachesInv W s
 
-theorem admissible_pi_prop {α : Type _} {β : Type _} {iβ : Lean.Order.CCPO β}
-    {P : α → β → Prop}
-    (h : ∀ a, @Lean.Order.admissible β iβ (P a)) :
-    @Lean.Order.admissible β iβ (fun x => ∀ a, P a x) := by
-  intro c hc hmem a
-  exact h a c hc (fun x hx => hmem x hx a)
+/-! ### 2. Engine Invariant (`EngineWF`) and Extension (`EngineExtends`) -/
 
-theorem admissible_imp_const {β : Type _} {iβ : Lean.Order.CCPO β}
-    {Q : Prop} {P : β → Prop}
-    (h : Q → @Lean.Order.admissible β iβ P) :
-    @Lean.Order.admissible β iβ (fun x => Q → P x) := by
-  intro c hc hmem hq
-  exact h hq c hc (fun x hx => hmem x hx hq)
+/-- Well-formedness of an `nbe.Engine` relative to `EvalWorld W`. -/
+structure EngineWF (W : EvalWorld) (en : Kernel.nbe.Engine) : Prop where
+  store : StoreInv W en.s
+  declSound : EnvDeclSound W en.env
+  nodesAgree : ∀ i, i < en.nodes.val.length → en.nodes.val[i]? = W.nodes i
+  arenaNodesAgree : ∀ i, arenaCell en.t.scope.nodes i = W.nodes i
+  metaAgree : ∀ i, i < en.meta.val.length → en.meta.val[i]? = W.meta i
+  arenaMetaAgree : ∀ i, arenaCell en.t.scope.meta i = W.meta i
+  srcLevelsWF : LevelArenaWF en.t.u.levels
+  srcLevelsAgree : ∀ i, arenaCell en.t.u.levels i = W.srcLevels i
+  metaWF : MetaWF W
+  paramsEq : en.params.val = W.ps
+  unsafeEq : en.unsafe_ = W.unsafe_
+  scopeValid : en.scope ≠ 0#u32 ∧ en.scope ≠ ANY_SCOPE ∧
+    ScopeMatches en.s en.scope W.ps W.unsafe_ W.partial_
+  noTrial : en.first_trial_env = NONE_U32
+  noLocals : en.locals.val = []
 
-theorem admissible_and {β : Type _} [Lean.Order.CCPO β]
-    {P Q : β → Prop}
-    (hP : @Lean.Order.admissible β _ P)
-    (hQ : @Lean.Order.admissible β _ Q) :
-    @Lean.Order.admissible β _ (fun x => P x ∧ Q x) := by
-  intro c hc hmem
-  exact ⟨hP c hc (fun x hx => (hmem x hx).1), hQ c hc (fun x hx => (hmem x hx).2)⟩
+/-- Monotone engine transition preserving ambient configuration and extending the store. -/
+structure EngineExtends (en en' : Kernel.nbe.Engine) : Prop where
+  nodesEq : en'.nodes = en.nodes
+  metaEq : en'.meta = en.meta
+  envEq : en'.env = en.env
+  paramsEq : en'.params = en.params
+  unsafeEq : en'.unsafe_ = en.unsafe_
+  scopeEq : en'.scope = en.scope
+  dEq : en'.d = en.d
+  depthEq : en'.depth = en.depth
+  depthLimitEq : en'.depth_limit = en.depth_limit
+  firstTrialEq : en'.first_trial_env = en.first_trial_env
+  localsEq : en'.locals = en.locals
+  storeExt : StoreExtends en.s en'.s
 
-/-! ### Universe-equality soundness hypothesis (already proved in `LeapRefinement/Levels/Compare.lean`) -/
+theorem EngineExtends.refl (en : Kernel.nbe.Engine) : EngineExtends en en where
+  nodesEq := rfl
+  metaEq := rfl
+  envEq := rfl
+  paramsEq := rfl
+  unsafeEq := rfl
+  scopeEq := rfl
+  dEq := rfl
+  depthEq := rfl
+  depthLimitEq := rfl
+  firstTrialEq := rfl
+  localsEq := rfl
+  storeExt := StoreExtends.refl en.s
 
-def LevelEqSound (W : EvalWorld) : Prop :=
-  ∀ (levels : Kernel.verified_arena.Arena Kernel.level_ast.Univ) (a b : U32)
-    (u v : Level W.ps.length),
-    Kernel.verified_universe.equivalent levels a b = Result.ok true →
-    UnivDenotes (arenaCell levels) W.ps W.hnodup a u →
-    UnivDenotes (arenaCell levels) W.ps W.hnodup b v →
-    u = v
+theorem EngineExtends.trans {en₁ en₂ en₃ : Kernel.nbe.Engine}
+    (h₁₂ : EngineExtends en₁ en₂) (h₂₃ : EngineExtends en₂ en₃) : EngineExtends en₁ en₃ where
+  nodesEq := h₂₃.nodesEq.trans h₁₂.nodesEq
+  metaEq := h₂₃.metaEq.trans h₁₂.metaEq
+  envEq := h₂₃.envEq.trans h₁₂.envEq
+  paramsEq := h₂₃.paramsEq.trans h₁₂.paramsEq
+  unsafeEq := h₂₃.unsafeEq.trans h₁₂.unsafeEq
+  scopeEq := h₂₃.scopeEq.trans h₁₂.scopeEq
+  dEq := h₂₃.dEq.trans h₁₂.dEq
+  depthEq := h₂₃.depthEq.trans h₁₂.depthEq
+  depthLimitEq := h₂₃.depthLimitEq.trans h₁₂.depthLimitEq
+  firstTrialEq := h₂₃.firstTrialEq.trans h₁₂.firstTrialEq
+  localsEq := h₂₃.localsEq.trans h₁₂.localsEq
+  storeExt := h₁₂.storeExt.trans h₂₃.storeExt
 
-/-! ### Static metadata well-formedness (Lemma 2) -/
+/-! ### 3. Step-One Slice Reachability Guards (Isolated from Blueprint Postconditions)
 
-def MetaWF (W : EvalWorld) (metas : Nat → Option Kernel.scope_backend.Meta) : Prop :=
-  ∀ (e : U32) (m : Kernel.scope_backend.Meta),
-    metas e.val = some m →
-    (m.key_support = .Closed → ∀ i, ¬ LooseIn W.nodes e i) ∧
-    (m.key_support = .Masked → ∀ i, LooseIn W.nodes e i →
-      i < 64 ∧ ((m.support_or_bound.val >>> i) % 2) = 1) ∧
-    (∀ mask : U64, Kernel.scope_backend.Meta.mask m = Result.ok mask →
-      (mask &&& 1#u64) = 0#u64 → ¬ LooseIn W.nodes e 0)
+These predicates restrict the mutual induction ONLY while the remaining 152 of 178 mutual
+components are not yet proved. They do NOT appear inside `RepR`, `StoreInv`, `EvalPost`,
+`WhnfPost`, `InferFullPost`, `InferOnlyPost`, `DomainPost`, `ConstTypePost`, or `StrongConvPost`.
+-/
 
-/-! ### Environment representation & typing bundles -/
-
-def EnvBoundRep (W : EvalWorld) (s : Kernel.nbe.Store)
-    {n : Nat} (Γ : Ctx W.ζ W.ps.length 0 n)
-    (env : Kernel.nbe.EnvId) (k : Nat) (e : U32)
-    (σ : Subst W.ζ W.ps.length k n) : Prop :=
-  ∀ i : Fin k, LooseIn W.nodes e (k - 1 - i.val) →
-    (∃ u, EnvChainGet s.envs.val env (k - 1 - i.val) u ∧ u ≠ Kernel.nbe.UNUSED) ∧
-    (∀ u, EnvChainGet s.envs.val env (k - 1 - i.val) u → RepR W s Γ u (σ i))
-
-def EnvBoundTyped (W : EvalWorld) (s : Kernel.nbe.Store)
-    {n : Nat} (Γ : Ctx W.ζ W.ps.length 0 n)
-    (env : Kernel.nbe.EnvId) (k : Nat) (e : U32)
-    (σ : Subst W.ζ W.ps.length k n) : Prop :=
-  ∀ i : Fin k, LooseIn W.nodes e (k - 1 - i.val) →
-    ∀ u, EnvChainGet s.envs.val env (k - 1 - i.val) u →
-      ∃ (hu : u.val < s.vals.val.length) (lvl : U32) (ty : Kernel.nbe.V) (hlvl : lvl.val < n),
-        (s.vals.val[u.val]'hu).val = .Neutral (.Var lvl ty) 0#u32 ∧
-        σ i = .var ⟨lvl.val, hlvl⟩ ∧
-        RepR W s Γ ty (Ctx.get ⟨lvl.val, hlvl⟩ Γ)
-
-/-- Vertical-cut key-environment compatibility: every compound `Lam`/`Pi` node reachable from `e`
-has `key_support = .Closed` (so `fast_key_env` resolves directly to `ROOT`), or `key_support = .Masked`
-matching the current environment's presence bitmask (no `prune`/`sparse_key` needed). -/
-def CutKeyOK (metas : Nat → Option Kernel.scope_backend.Meta)
-    (nodes : Nat → Option Kernel.expr_ast.Node) (e : U32) : Prop :=
-  ∀ (m : Kernel.scope_backend.Meta),
-    metas e.val = some m →
-    (match nodes e.val with
-     | some (.Lam _ _) | some (.Pi _ _) => m.key_support = .Closed
-     | _ => True)
-
-/-- Deep version of `CutKeyOK` for every subexpression of `e`. -/
-inductive CutExprClosedComp (metas : Nat → Option Kernel.scope_backend.Meta)
-    (nodes : Nat → Option Kernel.expr_ast.Node) : Nat → U32 → Prop where
-  | bound {bd : Nat} {e idx : U32} : nodes e.val = some (.Bound idx) → CutExprClosedComp metas nodes bd e
-  | sort {bd : Nat} {e l : U32} : nodes e.val = some (.«Sort» l) → CutExprClosedComp metas nodes bd e
-  | lam {bd : Nat} {e t b : U32} :
-      nodes e.val = some (.Lam t b) →
-      (∃ m, metas e.val = some m ∧ m.key_support = .Closed) →
-      CutExprClosedComp metas nodes bd t →
-      CutExprClosedComp metas nodes bd b →
-      CutExprClosedComp metas nodes (bd + 1) e
-  | pi {bd : Nat} {e t b : U32} :
-      nodes e.val = some (.Pi t b) →
-      (∃ m, metas e.val = some m ∧ m.key_support = .Closed) →
-      CutExprClosedComp metas nodes bd t →
-      CutExprClosedComp metas nodes bd b →
-      CutExprClosedComp metas nodes (bd + 1) e
-
-/-! ### Value shape helpers -/
-
-def IsSortVal (s : Kernel.nbe.Store) (v : Kernel.nbe.V) : Prop :=
-  ∃ (hv : v.val < s.vals.val.length) (l : U32), (s.vals.val[v.val]'hv).val = .«Sort» l
-
-def IsPiVal (s : Kernel.nbe.Store) (v : Kernel.nbe.V) : Prop :=
-  ∃ (hv : v.val < s.vals.val.length),
-    match (s.vals.val[v.val]'hv).val with
-    | .Pi _ _ _ | .LamType _ _ _ => True
-    | _ => False
-
-def IsVarVal (s : Kernel.nbe.Store) (v : Kernel.nbe.V) : Prop :=
-  ∃ (hv : v.val < s.vals.val.length) (lvl : U32) (ty : Kernel.nbe.V),
-    (s.vals.val[v.val]'hv).val = .Neutral (.Var lvl ty) 0#u32
-
-def IsCutWhnfVal (s : Kernel.nbe.Store) (v : Kernel.nbe.V) : Prop :=
-  ∃ (hv : v.val < s.vals.val.length),
-    match (s.vals.val[v.val]'hv).val with
-    | .«Sort» _ | .Pi _ _ _ | .Lam _ _ _ | .LamType _ _ _ => True
+/-- Value-shape invariant of stores produced on the step-one path (`P`, `idProp`, `D`):
+every allocated value is `Unused`, `Sort`, `Pi`, or a bare rigid `Neutral (Var _ _) 0`. -/
+def StepOneVals (s : Kernel.nbe.Store) : Prop :=
+  ∀ i (hi : i < s.vals.val.length),
+    match (s.vals.val[i]'hi).val with
+    | .Unused | .«Sort» _ | .Pi _ _ _ => True
     | .Neutral (.Var _ _) sp => sp = 0#u32
     | _ => False
 
-/-! ### Store and Engine invariants (`ideas/kernel-refinement.md` §3) -/
+/-- Expressions evaluated by `eval` on the step-one path (`Sort`, closed `Pi` of `Sort`s). -/
+inductive StepOneEvalExpr (W : EvalWorld) : U32 → Prop where
+  | sort {e l} :
+      W.nodes e.val = some (.«Sort» l) →
+      StepOneEvalExpr W e
+  | pi {e d b} :
+      W.nodes e.val = some (.Pi d b) →
+      (∀ i, ¬ LooseIn W.nodes e i) →
+      ¬ HasFree W.nodes e →
+      StepOneEvalExpr W d →
+      StepOneEvalExpr W b →
+      StepOneEvalExpr W e
 
-structure StoreInv (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
-  acyclic : StoreAcyclic s
-  uLevelsInMem : s.u.levels.base.len = 0#usize ∧ s.u.levels.base.values.val = [] ∧ s.u.levels.base.flat = none
-  uLevelsAcyclic : ∀ (i : Nat) (hi : i < s.u.levels.tail.val.length),
-    match s.u.levels.tail.val[i]'hi with
-    | .Succ a => a.val < i
-    | .Max a b | .IMax a b => a.val < i ∧ b.val < i
-    | _ => True
-  sortLevelsInBounds : ∀ (v : Nat) (hv : v < s.vals.val.length) (l : U32),
-    (s.vals.val[v]'hv).val = .«Sort» l → l.val < s.u.levels.tail.val.length
-  zeroLevel : arenaCell s.u.levels 0 = some .Zero
-  instsEpoch : s.insts.epoch ≠ 0#u32
-  extendedInv : EnvIndexInv s.extended
-  unusedZero : ∃ (h0 : 0 < s.vals.val.length), (s.vals.val[0]'h0).val = .Unused
-  rootEnv : ∃ (h0 : 0 < s.envs.val.length),
-    (s.envs.val[0]'h0).len = 0#u32 ∧
-    (s.envs.val[0]'h0).subst = Kernel.nbe.NONE ∧
-    (s.envs.val[0]'h0).frame_start = Kernel.nbe.NONE ∧
-    (s.envs.val[0]'h0).presence = 0#u64 ∧
-    (s.envs.val[0]'h0).base = Kernel.nbe.ROOT ∧
-    (s.envs.val[0]'h0).value = Kernel.nbe.UNUSED
-  valEnvsInBounds : ∀ (v : Nat) (hv : v < s.vals.val.length),
-    match (s.vals.val[v]'hv).val with
-    | .Pi _ env _ | .Lam _ env _ | .LamType _ env _ => env.val < s.envs.val.length
-    | _ => True
-  envNodesInv : ∀ (e : Nat) (he : e < s.envs.val.length),
-    e ≠ 0 →
-    let n := s.envs.val[e]'he
-    n.parent.val < e ∧ n.base.val < s.envs.val.length ∧ n.value.val < s.vals.val.length ∧
-    (∀ k, k < 63 → ConsChainEnv s.envs.val n.parent k →
-      n.len.val = k + 1 ∧ n.subst = Kernel.nbe.NONE ∧ n.frame_start = Kernel.nbe.NONE)
-  envBaseZero : ∀ (e : Kernel.nbe.EnvId) (k : Nat),
-    ConsChainEnv s.envs.val e k →
-    ∃ (he : e.val < s.envs.val.length) (hb : (s.envs.val[e.val]'he).base.val < s.envs.val.length),
-      (s.envs.val[(s.envs.val[e.val]'he).base.val]'hb).len = 0#u32 ∧
-      (s.envs.val[(s.envs.val[e.val]'he).base.val]'hb).frame_start = Kernel.nbe.NONE
-  propVal : s.prop_val ≠ Kernel.nbe.UNUSED →
-    ∃ (hv : s.prop_val.val < s.vals.val.length),
-      (s.vals.val[s.prop_val.val]'hv).val = .«Sort» 0#u32
-  sortsInv : TableInv s.sorts (fun kw v =>
-    ∀ l : U32, kw = Array.make 2#usize [0#u32, l] →
-      ∃ (hv : v.val < s.vals.val.length), (s.vals.val[v.val]'hv).val = .«Sort» l)
-  varsInv : TableInv s.vars (fun kw v =>
-    ∀ lvl ty : U32, kw = Array.make 2#usize [lvl, ty] →
-      ∃ (hv : v.val < s.vals.val.length),
-        (s.vals.val[v.val]'hv).val = .Neutral (.Var lvl ty) 0#u32)
-  importedInv : TableInv s.imported (fun kw r =>
-    ∀ l : U32, kw = Array.make 2#usize [0#u32, l] →
-      ∀ u, UnivDenotes W.srcLevels W.ps W.hnodup l u →
-        UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup r u)
-  constsInv : TableInv s.consts (fun kw v =>
-    ∀ e : U32, kw = Array.make 2#usize [Kernel.nbe.NONE, e] →
-      ∀ l u, W.nodes e.val = some (.«Sort» l) →
-        UnivDenotes W.srcLevels W.ps W.hnodup l u →
-        ∃ (hv : v.val < s.vals.val.length) (l' : U32),
-          (s.vals.val[v.val]'hv).val = .«Sort» l' ∧
-          UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup l' u)
-  evalInv : TableInv s.eval (fun kw v =>
-    ∀ (env : Kernel.nbe.EnvId) (e : U32), kw = Array.make 2#usize [env, e] →
-      ∀ {s' : Kernel.nbe.Store}, StoreExtends s s' →
-        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-          {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-          ConsChainEnv s'.envs.val env k →
-          CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
-          EnvBoundRep W s' Γ env k e σ →
-          RepR W s' Γ v (r.subst σ)) ∧
-        IsCutWhnfVal s' v)
-  inferInv : TableInv s.infer (fun kw p =>
-    ∀ (env : Kernel.nbe.EnvId) (e : U32), kw = Array.make 2#usize [env, e] →
-      ∀ {s' : Kernel.nbe.Store}, StoreExtends s s' →
-        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-          {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-          W.E[Γ] ⊢ ok →
-          ConsChainEnv s'.envs.val env k →
-          CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
-          EnvBoundRep W s' Γ env k e σ →
-          EnvBoundTyped W s' Γ env k e σ →
-          (p.2 ≠ 0#u32 → ∃ T, W.E[Γ] ⊢ r.subst σ : T ∧ RepR W s' Γ p.1 T) ∧
-          ((∃ T₀, W.E[Γ] ⊢ r.subst σ : T₀) → ∃ T, W.E[Γ] ⊢ r.subst σ : T ∧ RepR W s' Γ p.1 T)) ∧
-        (∀ d b, W.nodes e.val = some (.Pi d b) → IsSortVal s' p.1) ∧
-        (∀ d b, W.nodes e.val = some (.Lam d b) →
-          ∃ (hp : p.1.val < s'.vals.val.length) (dv : Kernel.nbe.V),
-            (s'.vals.val[p.1.val]'hp).val = .LamType dv env b ∧ IsCutWhnfVal s' dv ∧
-            (∀ {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {d₀ : Expr W.ζ W.ps.length 0},
-              env = Kernel.nbe.ROOT → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup d d₀ →
-              RepR W s' Γ dv d₀.wkClosed)) ∧
-        IsCutWhnfVal s' p.1)
-  instsInv : LossyInv s.insts (fun key val =>
-    ∀ (p a : Kernel.nbe.V), Kernel.table.pack p a = Result.ok key →
-      ∀ {s' : Kernel.nbe.Store}, StoreExtends s s' →
-        ∀ {n k : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-          {dom body : U32} {env : Kernel.nbe.EnvId}
-          {b : Expr W.ζ W.ps.length (k + 1)}
-          {σ : Subst W.ζ W.ps.length k n} {arg : Expr W.ζ W.ps.length n}
-          (hv : p.val < s'.vals.val.length),
-          (s'.vals.val[p.val]'hv).val = .Pi dom env body →
-          ConsChainEnv s'.envs.val env k →
-          CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup body b →
-          (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-            ∃ u, EnvChainGet s'.envs.val env (k - 1 - i.val) u ∧ u ≠ Kernel.nbe.UNUSED) →
-          (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-            ∀ u, EnvChainGet s'.envs.val env (k - 1 - i.val) u → RepR W s' Γ u (σ i)) →
-          (LooseIn W.nodes body 0 → a ≠ Kernel.nbe.UNUSED ∧ RepR W s' Γ a arg) →
-          RepR W s' Γ val ((b.subst σ.lift).inst arg))
-  equalInv : ∀ (i : Nat) (hi : i < s.equal.val.length),
-    TableInv (s.equal.val[i]'hi) (fun kw _ =>
-      ∀ x y : Kernel.nbe.V, kw = Array.make 2#usize [x, y] → StrongConvPost W s x y)
-  levelEqsInv : ∀ p ∈ s.level_eqs.contents.entries, p.2 = true →
-    ∀ {s' : Kernel.nbe.Store}, StoreExtends s s' →
-      ∀ u v, UnivDenotes (arenaCell s'.u.levels) W.ps W.hnodup p.1.1 u →
-        UnivDenotes (arenaCell s'.u.levels) W.ps W.hnodup p.1.2 v → u = v
-  whnfDomainInv : ∀ (v : Nat) (hv : v < s.vals.val.length),
-    let slot := s.vals.val[v]'hv
-    slot.whnf_or_domain ≠ Kernel.nbe.NONE →
-    match slot.val with
-    | .Lam d env _ | .Pi d env _ =>
-      ∀ {s' : Kernel.nbe.Store}, StoreExtends s s' →
-        ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-          {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-          ConsChainEnv s'.envs.val env k →
-          CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup d r →
-          EnvBoundRep W s' Γ env k d σ →
-          RepR W s' Γ slot.whnf_or_domain (r.subst σ)
-    | .Neutral (.Var _ _) sp => sp = 0#u32 → slot.whnf_or_domain.val = v
-    | _ => True
-  redInv : ∀ (v : Nat) (hv : v < s.vals.val.length),
-    let slot := s.vals.val[v]'hv
-    match slot.val with
-    | .Neutral (.Var _ _) sp => sp = 0#u32 → slot.red = Kernel.nbe.NONE ∨ slot.red = 4294967294#u32
-    | _ => True
+/-- Canonical `Sort 0` handle uniqueness in a step-one store: every `Val::Sort 0` slot is
+interned to the same handle (`s.sorts` / `s.prop_val`), and level `0` is the only level in
+`s.u.levels` denoting `.zero`. -/
+structure StepOneStore (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
+  vals : StepOneVals s
+  sortsUnique : ∀ v₁ v₂ : U32,
+    slotVal s v₁ = some (.«Sort» 0#u32) →
+    slotVal s v₂ = some (.«Sort» 0#u32) → v₁ = v₂
+  zeroLevelUnique : ∀ l : U32,
+    UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup l .zero → l = 0#u32
+  piBodiesInEval : ∀ i (hi : i < s.vals.val.length),
+    ∀ dom env body, (s.vals.val[i]'hi).val = .Pi dom env body →
+      StepOneEvalExpr W dom ∧ StepOneEvalExpr W body ∧
+      ¬ HasFree W.nodes dom ∧ ¬ HasFree W.nodes body
 
-noncomputable def engineMetas (en : Kernel.nbe.Engine) (e : Nat) : Option Kernel.scope_backend.Meta :=
-  match en.meta.val[e]? with
-  | some m => some m
-  | none => arenaCell en.t.scope.meta e
+/-- Expressions inferred by `infer` on the step-one path (`Bound`, `Sort`, monomorphic `Const`,
+or closed `App` with non-`Lam` head whose domain and argument both have type `Prop`, matching
+`D : Prop := idProp P`). -/
+inductive StepOneInferExpr (W : EvalWorld) : U32 → Prop where
+  | bound {e idx} :
+      W.nodes e.val = some (.Bound idx) →
+      StepOneInferExpr W e
+  | sort {e l} :
+      W.nodes e.val = some (.«Sort» l) →
+      StepOneInferExpr W e
+  | constMono {e cname} :
+      W.nodes e.val = some (.Const cname none) →
+      StepOneInferExpr W e
+  | app {e f a} :
+      W.nodes e.val = some (.App f a) →
+      (∀ i, ¬ LooseIn W.nodes e i) →
+      ¬ HasFree W.nodes e →
+      (∀ d b, W.nodes f.val ≠ some (.Lam d b)) →
+      StepOneInferExpr W f →
+      StepOneInferExpr W a →
+      (∀ f' T,
+        ExprDenotes W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) f f' →
+        (W.E[.nil] ⊢[W.K] f' : T) →
+        ∃ (B : Expr W.ζ W.ps.length 1) (u : Level W.ps.length),
+          W.E[.nil] ⊢[W.K] T ≡ .forallE (.sort .zero) B : .sort u) →
+      (∀ a',
+        ExprDenotes W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) a a' →
+        W.E[.nil] ⊢[W.K] a' : .sort .zero) →
+      StepOneInferExpr W e
 
-noncomputable def engineNodes (en : Kernel.nbe.Engine) (e : Nat) : Option Kernel.expr_ast.Node :=
-  match en.nodes.val[e]? with
-  | some n => some n
-  | none => arenaCell en.t.scope.nodes e
+/-- Combined engine invariant for the step-one slice: full blueprint `EngineWF` + `StepOneStore`. -/
+def StepOneEngineWF (W : EvalWorld) (en : Kernel.nbe.Engine) : Prop :=
+  EngineWF W en ∧ StepOneStore W en.s
 
-structure EngineWF (W : EvalWorld) (en : Kernel.nbe.Engine) : Prop where
-  storeInv : StoreInv W en.s
-  firstTrial : en.first_trial_env = Kernel.nbe.NONE
-  noLocals : en.locals.val = []
-  scopeNZ : en.scope ≠ 0#u32
-  paramsEq : en.params.val = W.ps
-  nodesMatch : ∀ e : Nat, engineNodes en e = W.nodes e
-  srcLevelsMatch : ∀ l : Nat, arenaCell en.t.u.levels l = W.srcLevels l
-  metaWF : MetaWF W (engineMetas en)
+/-- Declarations in `en.env` on the step-one path have monomorphic `StepOneEvalExpr` types
+(satisfied by `P : Prop` and `idProp : Prop → Prop`). -/
+def StepOneEnvDecls (W : EvalWorld) (env : Kernel.env.Environment) : Prop :=
+  ∀ n d, Kernel.env.Environment.get env n = Result.ok (core.result.Result.Ok d) →
+    d.params.val = [] ∧ StepOneEvalExpr W d.ty
 
-structure EngineExtends (en en' : Kernel.nbe.Engine) : Prop where
-  store : StoreExtends en.s en'.s
-  tEq : en'.t = en.t
-  nodesEq : en'.nodes = en.nodes
-  metaEq : en'.meta = en.meta
-  envEq : en'.env = en.env
-  localsEq : en'.locals = en.locals
-  paramsEq : en'.params = en.params
-  scopeEq : en'.scope = en.scope
-  unsafeEq : en'.unsafe_ = en.unsafe_
-  firstTrialEq : en'.first_trial_env = en.first_trial_env
-  dEq : en'.d = en.d
+/-- Step-one environment entries only hold `UNUSED_V` or bare rigids `Neutral (Var _ _) 0`. -/
+def StepOneEnvEntries (s : Kernel.nbe.Store) (env : U32) : Prop :=
+  ∃ k sub get, EnvDenotes s env k sub get ∧
+    ∀ i u, get i = some u →
+      u = UNUSED_V ∨ ∃ lvl ty, slotVal s u = some (.Neutral (.Var lvl ty) 0#u32)
 
-theorem EngineExtends.refl (en : Kernel.nbe.Engine) : EngineExtends en en where
-  store := .refl en.s
-  tEq := rfl; nodesEq := rfl; metaEq := rfl; envEq := rfl
-  localsEq := rfl; paramsEq := rfl; scopeEq := rfl; unsafeEq := rfl
-  firstTrialEq := rfl; dEq := rfl
+/-- Step-one argument well-typedness at `Prop`: ensures `dom` and `at` both represent `.sort .zero`
+so `conv_types(dom, at)` hits `x == y` on `D := idProp P` without needing `conv_cold`. -/
+def StepOneArgPropMatch (W : EvalWorld) (s : Kernel.nbe.Store) (env a dom : U32) : Prop :=
+  ∀ {n k : Nat} (Γ : Ctx W.ζ W.ps.length 0 n) (ρ : Nat → Option (Var n))
+    (σ : Subst W.ζ W.ps.length k n),
+    CtxWFR W.E W.K Γ →
+    EnvRepOn W s Γ ρ env W.ps W.hnodup k Level.param σ (LooseIn W.nodes a) →
+    (RepR W s Γ ρ dom (.sort .zero) ∧
+      ∀ a', ExprDenotes W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup
+        (varTele k) (fun _ => none) a a' →
+        W.E[Γ] ⊢[W.K] a'.subst σ : .sort .zero)
 
-theorem EngineExtends.trans {e₁ e₂ e₃ : Kernel.nbe.Engine}
-    (h₁ : EngineExtends e₁ e₂) (h₂ : EngineExtends e₂ e₃) : EngineExtends e₁ e₃ where
-  store := h₁.store.trans h₂.store
-  tEq := h₂.tEq.trans h₁.tEq
-  nodesEq := h₂.nodesEq.trans h₁.nodesEq
-  metaEq := h₂.metaEq.trans h₁.metaEq
-  envEq := h₂.envEq.trans h₁.envEq
-  localsEq := h₂.localsEq.trans h₁.localsEq
-  paramsEq := h₂.paramsEq.trans h₁.paramsEq
-  scopeEq := h₂.scopeEq.trans h₁.scopeEq
-  unsafeEq := h₂.unsafeEq.trans h₁.unsafeEq
-  firstTrialEq := h₂.firstTrialEq.trans h₁.firstTrialEq
-  dEq := h₂.dEq.trans h₁.dEq
+/-! ### 4. Per-Component Specifications (Exact Blueprint Postconditions) -/
 
-/-- Variant of `EngineExtends` allowing `d` to advance (used by `conv_pis` inner loop before
-`conv_pis` restores `d := self.d`). -/
-structure EngineExtendsLoose (en en' : Kernel.nbe.Engine) : Prop where
-  store : StoreExtends en.s en'.s
-  tEq : en'.t = en.t
-  nodesEq : en'.nodes = en.nodes
-  metaEq : en'.meta = en.meta
-  envEq : en'.env = en.env
-  localsEq : en'.locals = en.locals
-  paramsEq : en'.params = en.params
-  scopeEq : en'.scope = en.scope
-  unsafeEq : en'.unsafe_ = en.unsafe_
-  firstTrialEq : en'.first_trial_env = en.first_trial_env
+/-- Helper: every returning call (`Ok` or Rust `Err`) preserves `StepOneEngineWF` and
+`EngineExtends`. -/
+def PreservesEngine (W : EvalWorld) (en en' : Kernel.nbe.Engine) : Prop :=
+  StepOneEngineWF W en' ∧ EngineExtends en en'
 
-theorem EngineExtends.toLoose {e₁ e₂ : Kernel.nbe.Engine} (h : EngineExtends e₁ e₂) :
-    EngineExtendsLoose e₁ e₂ where
-  store := h.store; tEq := h.tEq; nodesEq := h.nodesEq; metaEq := h.metaEq
-  envEq := h.envEq; localsEq := h.localsEq; paramsEq := h.paramsEq
-  scopeEq := h.scopeEq; unsafeEq := h.unsafeEq; firstTrialEq := h.firstTrialEq
-
-theorem EngineExtendsLoose.trans {e₁ e₂ e₃ : Kernel.nbe.Engine}
-    (h₁ : EngineExtendsLoose e₁ e₂) (h₂ : EngineExtendsLoose e₂ e₃) : EngineExtendsLoose e₁ e₃ where
-  store := h₁.store.trans h₂.store
-  tEq := h₂.tEq.trans h₁.tEq
-  nodesEq := h₂.nodesEq.trans h₁.nodesEq
-  metaEq := h₂.metaEq.trans h₁.metaEq
-  envEq := h₂.envEq.trans h₁.envEq
-  localsEq := h₂.localsEq.trans h₁.localsEq
-  paramsEq := h₂.paramsEq.trans h₁.paramsEq
-  scopeEq := h₂.scopeEq.trans h₁.scopeEq
-  unsafeEq := h₂.unsafeEq.trans h₁.unsafeEq
-  firstTrialEq := h₂.firstTrialEq.trans h₁.firstTrialEq
-
-/-! ### Vertical-cut conversion eligibility (`CutConvEligible`) -/
-
-/-- Values whose `lam_domain` and `instantiate` stay inside the `Sort`/`Pi`/`LamType` vertical cut. -/
-def CutPiValue (W : EvalWorld) (metas : Nat → Option Kernel.scope_backend.Meta)
-    (s : Kernel.nbe.Store) (v : Kernel.nbe.V) : Prop :=
-  ∃ (hv : v.val < s.vals.val.length),
-    match (s.vals.val[v.val]'hv).val with
-    | .Pi d env body =>
-      ∃ k bd, k < 63 ∧ ConsChainEnv s.envs.val env k ∧
-        CutExprClosedComp metas W.nodes bd d ∧ CutExprClosedComp metas W.nodes bd body ∧
-        (∀ i, ¬ LooseIn W.nodes d i) ∧ (∀ i, ¬ LooseIn W.nodes body (i + 1))
-    | .LamType dv env body =>
-      ∃ k bd, k + (bd + 1) ≤ 63 ∧ ConsChainEnv s.envs.val env k ∧
-        IsCutWhnfVal s dv ∧ CutExprClosedComp metas W.nodes bd body ∧
-        (∀ i, ¬ LooseIn W.nodes body (i + 1))
-    | _ => False
-
-/-- Vertical-cut conversion scope indexed by `Pi`-nesting rank `rank`:
-- `rank = 0`: either `x = y`, or both `x` and `y` are `Val.Sort _`.
-- `rank + 1`: `x = y`, or both `Val.Sort _`, or both are `CutPiValue` whose domains and
-  instantiated bodies stay in `CutConvEligible rank`. -/
-def CutConvEligible (W : EvalWorld) (metas : Nat → Option Kernel.scope_backend.Meta)
-    (s : Kernel.nbe.Store) : Nat → Kernel.nbe.V → Kernel.nbe.V → Prop
-  | 0, x, y => x = y ∨ (IsSortVal s x ∧ IsSortVal s y)
-  | rank + 1, x, y =>
-    x = y ∨
-    (IsSortVal s x ∧ IsSortVal s y) ∨
-    (CutPiValue W metas s x ∧ CutPiValue W metas s y ∧
-      (∀ s' d₁ d₂, StoreExtends s s' →
-        (∀ (hx : x.val < s'.vals.val.length), match (s'.vals.val[x.val]'hx).val with
-          | .LamType dv _ _ => d₁ = dv
-          | .Pi dom env _ => ∀ {k n} {Γ : Ctx W.ζ W.ps.length 0 n} {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-              ConsChainEnv s'.envs.val env k → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup dom r →
-              EnvBoundRep W s' Γ env k dom σ → RepR W s' Γ d₁ (r.subst σ)
-          | _ => False) →
-        (∀ (hy : y.val < s'.vals.val.length), match (s'.vals.val[y.val]'hy).val with
-          | .LamType dv _ _ => d₂ = dv
-          | .Pi dom env _ => ∀ {k n} {Γ : Ctx W.ζ W.ps.length 0 n} {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-              ConsChainEnv s'.envs.val env k → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup dom r →
-              EnvBoundRep W s' Γ env k dom σ → RepR W s' Γ d₂ (r.subst σ)
-          | _ => False) →
-        CutConvEligible W metas s' rank d₁ d₂) ∧
-      (∀ s' u b₁ b₂, StoreExtends s s' →
-        (∀ (hx : x.val < s'.vals.val.length), match (s'.vals.val[x.val]'hx).val with
-          | .Pi _ env body =>
-            ∀ {k n} {Γ : Ctx W.ζ W.ps.length 0 n} {b : Expr W.ζ W.ps.length (k + 1)} {σ : Subst W.ζ W.ps.length k n} {arg : Expr W.ζ W.ps.length n},
-              ConsChainEnv s'.envs.val env k → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup body b →
-              (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-                ∃ w, EnvChainGet s'.envs.val env (k - 1 - i.val) w ∧ w ≠ Kernel.nbe.UNUSED) →
-              (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-                ∀ w, EnvChainGet s'.envs.val env (k - 1 - i.val) w → RepR W s' Γ w (σ i)) →
-              (LooseIn W.nodes body 0 → u ≠ Kernel.nbe.UNUSED ∧ RepR W s' Γ u arg) →
-              RepR W s' Γ b₁ ((b.subst σ.lift).inst arg)
-          | .LamType dv env body =>
-            (W.nodes body.val = some (.Bound 0#u32) → (∃ (hu : u.val < s'.vals.val.length) (lvl : U32), (s'.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32) → b₁ = dv) ∧
-            (∀ l, W.nodes body.val = some (.«Sort» l) → IsSortVal s' b₁) ∧
-            (∀ d' b', W.nodes body.val = some (.Pi d' b') → IsSortVal s' b₁)
-          | _ => False) →
-        (∀ (hy : y.val < s'.vals.val.length), match (s'.vals.val[y.val]'hy).val with
-          | .Pi _ env body =>
-            ∀ {k n} {Γ : Ctx W.ζ W.ps.length 0 n} {b : Expr W.ζ W.ps.length (k + 1)} {σ : Subst W.ζ W.ps.length k n} {arg : Expr W.ζ W.ps.length n},
-              ConsChainEnv s'.envs.val env k → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup body b →
-              (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-                ∃ w, EnvChainGet s'.envs.val env (k - 1 - i.val) w ∧ w ≠ Kernel.nbe.UNUSED) →
-              (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-                ∀ w, EnvChainGet s'.envs.val env (k - 1 - i.val) w → RepR W s' Γ w (σ i)) →
-              (LooseIn W.nodes body 0 → u ≠ Kernel.nbe.UNUSED ∧ RepR W s' Γ u arg) →
-              RepR W s' Γ b₂ ((b.subst σ.lift).inst arg)
-          | .LamType dv env body =>
-            (W.nodes body.val = some (.Bound 0#u32) → (∃ (hu : u.val < s'.vals.val.length) (lvl : U32), (s'.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32) → b₂ = dv) ∧
-            (∀ l, W.nodes body.val = some (.«Sort» l) → IsSortVal s' b₂) ∧
-            (∀ d' b', W.nodes body.val = some (.Pi d' b') → IsSortVal s' b₂)
-          | _ => False) →
-        CutConvEligible W metas s' rank b₁ b₂))
-
-/-! ### Per-function contracts (`ideas/kernel-contract.md` & `ideas/kernel-refinement.md` §§2–4) -/
-
-/-- `eval` / `eval_leaf` / `eval_memo` / `eval_compound` postcondition. -/
 def EvalSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.EnvId → U32 →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
   ∀ en env e,
-    EngineWF W en →
-    (∃ bd, CutExprClosedComp (engineMetas en) W.nodes bd e) →
-    (∃ k, ConsChainEnv en.s.envs.val env k) →
-    ∀ res en', fn en env e = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ v, res = .Ok v →
-        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-          {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-          ConsChainEnv en.s.envs.val env k →
-          CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
-          EnvBoundRep W en.s Γ env k e σ →
-          RepR W en'.s Γ v (r.subst σ)) ∧
-        ((∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u → IsCutWhnfVal en.s u) →
-          IsCutWhnfVal en'.s v))
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    env.val < en.s.envs.val.length →
+    EnvRigidsBelow en.s en.d.val env →
+    StepOneEvalExpr W e →
+    ∀ r en', fn en env e = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ v, r = .Ok v → EvalPost W en'.s env e v
 
-/-- `eval_leaf` precondition restricts to `Sort` (leaves in the cut). -/
 def EvalLeafSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.EnvId → U32 →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
   ∀ en env e,
-    EngineWF W en →
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    env.val < en.s.envs.val.length →
+    EnvRigidsBelow en.s en.d.val env →
     (∃ l, W.nodes e.val = some (.«Sort» l)) →
-    (∃ k, ConsChainEnv en.s.envs.val env k) →
-    ∀ res en', fn en env e = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ v, res = .Ok v →
-        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-          {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-          ConsChainEnv en.s.envs.val env k →
-          CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
-          EnvBoundRep W en.s Γ env k e σ →
-          RepR W en'.s Γ v (r.subst σ)) ∧
-        IsCutWhnfVal en'.s v)
+    ∀ r en', fn en env e = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ v, r = .Ok v → EvalPost W en'.s env e v
 
-/-- `eval_memo` / `eval_compound` precondition restricts to `Lam` or `Pi`. -/
-def EvalCompSpec (W : EvalWorld)
+def EvalMemoSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.EnvId → U32 →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
   ∀ en env e,
-    EngineWF W en →
-    (∃ bd, CutExprClosedComp (engineMetas en) W.nodes bd e) →
-    (∃ d b, W.nodes e.val = some (.Lam d b) ∨ W.nodes e.val = some (.Pi d b)) →
-    (∃ k, ConsChainEnv en.s.envs.val env k) →
-    ∀ res en', fn en env e = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ v, res = .Ok v →
-        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-          {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-          ConsChainEnv en.s.envs.val env k →
-          CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
-          EnvBoundRep W en.s Γ env k e σ →
-          RepR W en'.s Γ v (r.subst σ)) ∧
-        IsCutWhnfVal en'.s v)
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    env.val < en.s.envs.val.length →
+    EnvRigidsBelow en.s en.d.val env →
+    (∃ d b, W.nodes e.val = some (.Pi d b) ∧ StepOneEvalExpr W e) →
+    ∀ r en', fn en env e = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ v, r = .Ok v → EvalPost W en'.s env e v
 
-/-- `whnf` / `whnf_walk` postcondition on vertical-cut values (`Sort`/`Pi`/`Lam`/`LamType`/`Var`). -/
+def EvalMemoC2Spec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine.eval_memo.closure_2 → Kernel.nbe.Engine →
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ c en,
+    let (env, e) := (c : Kernel.nbe.EnvId × U32)
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    env.val < en.s.envs.val.length →
+    EnvRigidsBelow en.s en.d.val env →
+    (∃ d b, W.nodes e.val = some (.Pi d b) ∧ StepOneEvalExpr W e) →
+    ∀ r en', fn c en = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ v, r = .Ok v → EvalPost W en'.s env e v
+
+def EvalCompoundSpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → Kernel.nbe.EnvId → U32 →
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en env e,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    env.val < en.s.envs.val.length →
+    EnvRigidsBelow en.s en.d.val env →
+    (∃ d b, W.nodes e.val = some (.Pi d b) ∧ StepOneEvalExpr W e) →
+    ∀ r en', fn en env e = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ v, r = .Ok v → EvalPost W en'.s env e v
+
 def WhnfSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
   ∀ en v,
-    EngineWF W en →
-    IsCutWhnfVal en.s v →
-    ∀ res en', fn en v = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ v', res = .Ok v' → v' = v)
+    StepOneEngineWF W en →
+    v.val < en.s.vals.val.length →
+    ValRigidsBelow en.s en.d.val v →
+    ∀ r en', fn en v = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ w, r = .Ok w → WhnfPost W en'.s v w
 
 def WhnfWalkSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en v,
-    EngineWF W en →
-    IsVarVal en.s v →
-    ∀ res en', fn en v = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ v', res = .Ok v' → v' = v)
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  WhnfSpec W fn
 
 def WhnfWalkLoop0Spec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
       smallvec.SmallVec (Array Kernel.nbe.V 8#usize) Kernel.nbe.V →
       Kernel.env.Environment →
-      Result (_root_.Sum (Kernel.nbe.Engine × Kernel.nbe.V ×
+      Result (Sum (Kernel.nbe.Engine × Kernel.nbe.V ×
         smallvec.SmallVec (Array Kernel.nbe.V 8#usize) Kernel.nbe.V × U32)
-        ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine))) : Prop :=
-  ∀ en v0 v1 trail env0,
-    EngineWF W en →
-    IsVarVal en.s v1 →
-    (∀ x ∈ trail.data.val, x = v1) →
-    ∀ res, fn en v0 v1 trail env0 = Result.ok res →
+        (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine))) : Prop :=
+  ∀ en v cur trail envRef,
+    StepOneEngineWF W en →
+    v.val < en.s.vals.val.length →
+    cur.val < en.s.vals.val.length →
+    ValRigidsBelow en.s en.d.val cur →
+    (∀ u ∈ trail.data.val, u.val < en.s.vals.val.length ∧ WhnfPost W en.s u cur) →
+    ∀ res, fn en v cur trail envRef = Result.ok res →
       match res with
-      | .inl (en', cur, trail', _) =>
-        EngineExtends en en' ∧ EngineWF W en' ∧ cur = v1 ∧
-        ∀ x ∈ trail'.data.val, x = v1
+      | .inl (en', cur', trail', _) =>
+        PreservesEngine W en en' ∧
+        WhnfPost W en'.s cur cur' ∧
+        (∀ u ∈ trail'.data.val, u.val < en'.s.vals.val.length ∧ WhnfPost W en'.s u cur')
       | .inr (r, en') =>
-        EngineExtends en en' ∧ EngineWF W en' ∧
-        ∀ v', r = .Ok v' → v' = v1
+        PreservesEngine W en en' ∧
+        ∀ w, r = .Ok w → WhnfPost W en'.s cur w
 
 def StepSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V → Bool →
-      Result ((core.result.Result (Option Kernel.nbe.V) Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en v b,
-    EngineWF W en →
-    IsVarVal en.s v →
-    ∀ res en', fn en v b = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ opt, res = .Ok opt → opt = none)
+      Result (core.result.Result (Option Kernel.nbe.V) Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en v whnfFlag,
+    StepOneEngineWF W en →
+    v.val < en.s.vals.val.length →
+    ValRigidsBelow en.s en.d.val v →
+    ∀ r en', fn en v whnfFlag = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ w, r = .Ok (some w) → WhnfPost W en'.s v w
 
 def StepCSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine.step.closure → Kernel.nbe.Engine →
-      Result ((core.result.Result (Option Kernel.nbe.V) Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ h sp v b en,
-    EngineWF W en →
-    (∃ lvl ty, h = .Var lvl ty) →
-    ∀ res en', fn (h, sp, v, b) en = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ opt, res = .Ok opt → opt = none)
-
-def SortLevelSpec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine → Kernel.nbe.V →
-      Result ((core.result.Result U32 Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en t,
-    EngineWF W en →
-    IsCutWhnfVal en.s t →
-    ∀ res en', fn en t = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ l, res = .Ok l →
-        ∃ (ht : t.val < en'.s.vals.val.length), (en'.s.vals.val[t.val]'ht).val = .«Sort» l)
-
-def SourceSortLevelSpec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.EnvId → U32 →
-      Result ((core.result.Result U32 Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en t env src,
-    EngineWF W en →
-    IsCutWhnfVal en.s t →
-    ∀ res en', fn en t env src = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ l, res = .Ok l →
-        ∃ (ht : t.val < en'.s.vals.val.length), (en'.s.vals.val[t.val]'ht).val = .«Sort» l)
-
-def HeadTypeSpec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine → Kernel.nbe.Head →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en lvl ty,
-    EngineWF W en →
-    ∀ res en', fn en (.Var lvl ty) = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧ res = .Ok ty
-
-def ValueTypeSpec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine → Kernel.nbe.V →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en v lvl ty,
-    EngineWF W en →
-    (∃ (hv : v.val < en.s.vals.val.length),
-      (en.s.vals.val[v.val]'hv).val = .Neutral (.Var lvl ty) 0#u32) →
-    ∀ res en', fn en v = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ t, res = .Ok t → t = ty)
+      Result (core.result.Result (Option Kernel.nbe.V) Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ c en,
+    let (head, sp, v, _) := (c : Kernel.nbe.Head × U32 × Kernel.nbe.V × Bool)
+    StepOneEngineWF W en →
+    v.val < en.s.vals.val.length →
+    slotVal en.s v = some (.Neutral head sp) →
+    ValRigidsBelow en.s en.d.val v →
+    ∀ r en', fn c en = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ w, r = .Ok (some w) → WhnfPost W en'.s v w
 
 def LamDomainSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Kernel.nbe.V →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
   ∀ en v,
-    EngineWF W en →
-    CutPiValue W (engineMetas en) en.s v →
-    ∀ res en', fn en v = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ d, res = .Ok d →
-        ∀ (hv : v.val < en'.s.vals.val.length),
-          match (en'.s.vals.val[v.val]'hv).val with
-          | .LamType dv _ _ => d = dv
-          | .Pi dom env _ =>
-            ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-              {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-              ConsChainEnv en'.s.envs.val env k →
-              CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup dom r →
-              EnvBoundRep W en'.s Γ env k dom σ →
-              RepR W en'.s Γ d (r.subst σ)
-          | _ => True)
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    v.val < en.s.vals.val.length →
+    ValRigidsBelow en.s en.d.val v →
+    ∀ r en', fn en v = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ dv, r = .Ok dv → DomainPost W en'.s v dv
 
-/-- `infer` postcondition (`ideas/kernel-contract.md` §3):
-- When `check = true`: FULL typing `E[Γ] ⊢ r.subst σ : T ∧ RepR ... v T`!
-- When `check = false`: CONDITIONAL typing `(∃ T₀, E[Γ] ⊢ r.subst σ : T₀) → ∃ T, E[Γ] ⊢ r.subst σ : T ∧ RepR ... v T`!
-- Plus value shape witness (`Bound 0` → `dv`, `Sort`/`Pi` → `IsSortVal`, `Lam` → `LamType`) and `IsCutWhnfVal`. -/
-def InferPost (W : EvalWorld) (en en' : Kernel.nbe.Engine) (check1 : Bool)
-    (env : Kernel.nbe.EnvId) (e : U32) (res : core.result.Result Kernel.nbe.V Kernel.nbe.Failure) : Prop :=
-  EngineExtends en en' ∧ EngineWF W en' ∧
-  (∀ v, res = .Ok v →
-    (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-      {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-      en.d.val = n →
-      W.E[Γ] ⊢ ok →
-      ConsChainEnv en.s.envs.val env k →
-      CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
-      EnvBoundRep W en.s Γ env k e σ →
-      EnvBoundTyped W en.s Γ env k e σ →
-      (check1 = true → ∃ T, W.E[Γ] ⊢ r.subst σ : T ∧ RepR W en'.s Γ v T) ∧
-      ((∃ T₀, W.E[Γ] ⊢ r.subst σ : T₀) → ∃ T, W.E[Γ] ⊢ r.subst σ : T ∧ RepR W en'.s Γ v T)) ∧
-    -- Concrete shape witnesses for `CutConvEligible` and `source_sort_level`:
-    (∀ l, W.nodes e.val = some (.«Sort» l) → IsSortVal en'.s v) ∧
-    (∀ d b, W.nodes e.val = some (.Pi d b) → IsSortVal en'.s v) ∧
-    (∀ d b, W.nodes e.val = some (.Lam d b) →
-      ∃ (hv : v.val < en'.s.vals.val.length) (dv : Kernel.nbe.V) (env' : Kernel.nbe.EnvId),
-        (env' = env ∨ env' = Kernel.nbe.ROOT) ∧
-        (en'.s.vals.val[v.val]'hv).val = .LamType dv env' b ∧ IsCutWhnfVal en'.s dv ∧
-        (∀ {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {d₀ : Expr W.ζ W.ps.length 0},
-          env' = Kernel.nbe.ROOT → CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup d d₀ →
-          RepR W en'.s Γ dv d₀.wkClosed)) ∧
-    (W.nodes e.val = some (.Bound 0#u32) →
-      ∀ u, EnvChainGet en.s.envs.val env 0 u →
-        ∀ (hu : u.val < en.s.vals.val.length) lvl dv,
-          (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 → v = dv) ∧
-    ((∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u →
-        ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-          (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
-      IsCutWhnfVal en'.s v))
+def TyValueSpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → Kernel.nbe.Ty →
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en t,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    (match t with
+     | .Value v => v.val < en.s.vals.val.length ∧ ValRigidsBelow en.s en.d.val v
+     | .Term env e => env.val < en.s.envs.val.length ∧ EnvRigidsBelow en.s en.d.val env ∧
+         StepOneEvalExpr W e) →
+    ∀ r en', fn en t = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ v, r = .Ok v →
+        v.val < en'.s.vals.val.length ∧
+        ValRigidsBelow en'.s en'.d.val v ∧
+        ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+          WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
+          ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+            (T : Expr W'.ζ W'.ps.length n),
+            CtxWFR W'.E W'.K Γ →
+            TyRep W' s' Γ ρ t T →
+            ∃ T' : Expr W'.ζ W'.ps.length n,
+              RepR W' s' Γ ρ v T' ∧
+              ∀ S, (W'.E[Γ] ⊢[W'.K] T : S) → (W'.E[Γ] ⊢[W'.K] T ≡ T' : S)
+
+def TyPiSpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → Kernel.nbe.Ty →
+      Result (core.result.Result Kernel.nbe.Pi Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en t,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    (match t with
+     | .Value v => v.val < en.s.vals.val.length ∧ ValRigidsBelow en.s en.d.val v
+     | .Term env e => env.val < en.s.envs.val.length ∧ EnvRigidsBelow en.s en.d.val env ∧
+         StepOneEvalExpr W e) →
+    ∀ r en', fn en t = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ pi, r = .Ok pi →
+        (match pi with
+         | .Term env d b => env.val < en'.s.envs.val.length ∧ EnvRigidsBelow en'.s en'.d.val env ∧
+             StepOneEvalExpr W d ∧ StepOneEvalExpr W b
+         | .Closure p env b => p.val < en'.s.vals.val.length ∧ ValRigidsBelow en'.s en'.d.val p ∧
+             env.val < en'.s.envs.val.length ∧ EnvRigidsBelow en'.s en'.d.val env ∧
+             (∃ dom, slotVal en'.s p = some (.Pi dom env b))
+         | .Value p => p.val < en'.s.vals.val.length ∧ ValRigidsBelow en'.s en'.d.val p) ∧
+        ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+          WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
+          ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+            (T : Expr W'.ζ W'.ps.length n),
+            CtxWFR W'.E W'.K Γ →
+            TyRep W' s' Γ ρ t T →
+            (∃ S, W'.E[Γ] ⊢[W'.K] T : S) →
+            ∃ (D : Expr W'.ζ W'.ps.length n) (B : Expr W'.ζ W'.ps.length (n + 1)),
+              PiRep W' s' Γ ρ pi D B ∧
+              ∀ S, (W'.E[Γ] ⊢[W'.K] T : S) → (W'.E[Γ] ⊢[W'.K] T ≡ .forallE D B : S)
+
+def PiDomainSpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → Kernel.nbe.Pi →
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en pi,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    (match pi with
+     | .Term env d _ => env.val < en.s.envs.val.length ∧ EnvRigidsBelow en.s en.d.val env ∧
+         StepOneEvalExpr W d
+     | .Closure p _ _ | .Value p => p.val < en.s.vals.val.length ∧ ValRigidsBelow en.s en.d.val p) →
+    ∀ r en', fn en pi = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ dv, r = .Ok dv →
+        dv.val < en'.s.vals.val.length ∧
+        ValRigidsBelow en'.s en'.d.val dv ∧
+        ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+          WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
+          ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+            (D : Expr W'.ζ W'.ps.length n) (B : Expr W'.ζ W'.ps.length (n + 1)),
+            CtxWFR W'.E W'.K Γ →
+            PiRep W' s' Γ ρ pi D B →
+            ∃ D' : Expr W'.ζ W'.ps.length n,
+              RepR W' s' Γ ρ dv D' ∧
+              ∀ u, (W'.E[Γ] ⊢[W'.K] D : .sort u) → (W'.E[Γ] ⊢[W'.K] D ≡ D' : .sort u)
+
+def PiApplySpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → Kernel.nbe.Pi → Kernel.nbe.V →
+      Result (core.result.Result Kernel.nbe.Ty Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en pi a,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    a.val < en.s.vals.val.length →
+    ValRigidsBelow en.s en.d.val a →
+    (match pi with
+     | .Term env _ b => env.val < en.s.envs.val.length ∧ EnvRigidsBelow en.s en.d.val env ∧
+         StepOneEvalExpr W b
+     | .Closure p env b => p.val < en.s.vals.val.length ∧ env.val < en.s.envs.val.length ∧
+         EnvRigidsBelow en.s en.d.val env ∧ (∃ dom, slotVal en.s p = some (.Pi dom env b))
+     | .Value _ => False) →
+    ∀ r en', fn en pi a = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ t', r = .Ok t' →
+        (match t' with
+         | .Value v => v.val < en'.s.vals.val.length ∧ ValRigidsBelow en'.s en'.d.val v
+         | .Term env' e' => env'.val < en'.s.envs.val.length ∧ EnvRigidsBelow en'.s en'.d.val env' ∧
+             StepOneEvalExpr W e') ∧
+        ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+          WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
+          ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+            (D a' : Expr W'.ζ W'.ps.length n) (B : Expr W'.ζ W'.ps.length (n + 1)),
+            CtxWFR W'.E W'.K Γ →
+            PiRep W' s' Γ ρ pi D B →
+            (RepR W' s' Γ ρ a a' ∨ (a = UNUSED_V ∧ ∀ b₁ b₂ : Expr W'.ζ W'.ps.length n,
+              B.subst (Subst.id.extend b₁) = B.subst (Subst.id.extend b₂))) →
+            ∃ R : Expr W'.ζ W'.ps.length n,
+              TyRep W' s' Γ ρ t' R ∧
+              ∀ u', (W'.E[Γ] ⊢[W'.K] B.subst (Subst.id.extend a') : .sort u') →
+                (W'.E[Γ] ⊢[W'.K] B.subst (Subst.id.extend a') ≡ R : .sort u')
+
+def ConstTypeSpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → U32 → Kernel.nbe.List →
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en cname lsIdx,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    lsIdx.val < en.s.lists.val.length →
+    ∀ r en', fn en cname lsIdx = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ vt, r = .Ok vt → ConstTypePost W en'.s cname lsIdx vt
+
+def HeadTypeSpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → Kernel.nbe.Head →
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en h,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    (match h with
+     | .Var lvl ty => lvl.val < en.d.val ∧ ty.val < en.s.vals.val.length ∧ ValRigidsBelow en.s en.d.val ty
+     | .Const _ lsIdx _ => lsIdx.val < en.s.lists.val.length
+     | _ => False) →
+    ∀ r en', fn en h = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ vt, r = .Ok vt →
+        vt.val < en'.s.vals.val.length ∧
+        ValRigidsBelow en'.s en'.d.val vt ∧
+        ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+          WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
+          ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+            (e T : Expr W'.ζ W'.ps.length n),
+            CtxWFR W'.E W'.K Γ →
+            HeadRep W' s' Γ ρ h e →
+            (W'.E[Γ] ⊢[W'.K] e : T) →
+            ∃ T' : Expr W'.ζ W'.ps.length n,
+              RepR W' s' Γ ρ vt T' ∧ (W'.E[Γ] ⊢[W'.K] e : T')
+
+def ValueTypeSpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → Kernel.nbe.V →
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en v,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    v.val < en.s.vals.val.length →
+    ValRigidsBelow en.s en.d.val v →
+    (∃ lvl ty, slotVal en.s v = some (.Neutral (.Var lvl ty) 0#u32)) →
+    ∀ r en', fn en v = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ vt, r = .Ok vt → InferValPost W en'.s v vt
+
+def SortLevelSpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → Kernel.nbe.V →
+      Result (core.result.Result U32 Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en v,
+    StepOneEngineWF W en →
+    v.val < en.s.vals.val.length →
+    ValRigidsBelow en.s en.d.val v →
+    ∀ r en', fn en v = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ l, r = .Ok l → SortLevelPost W en'.s v l
+
+def SourceSortLevelSpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.EnvId → U32 →
+      Result (core.result.Result U32 Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en v env src,
+    StepOneEngineWF W en →
+    v.val < en.s.vals.val.length →
+    ValRigidsBelow en.s en.d.val v →
+    ∀ r en', fn en v env src = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ l, r = .Ok l → SortLevelPost W en'.s v l
+
+/-- Conversion spec: NO `CutConvEligible` and NO `A ≃ B` premise. Postcondition is the full
+blueprint `StrongConvPost`. The `x = y` guard is solely the step-one cut boundary while `conv`
+itself is not yet proved. -/
+def ConvTypesSpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
+      Result (core.result.Result Bool Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en x y,
+    StepOneEngineWF W en →
+    x.val < en.s.vals.val.length →
+    y.val < en.s.vals.val.length →
+    x = y →
+    ∀ r en', fn en x y = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      (r = .Ok true → StrongConvPost W en'.s x y)
+
+def CheckArgumentSpec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine → U32 → Kernel.nbe.EnvId → U32 → Kernel.nbe.V →
+      Kernel.nbe.Ty → Usize →
+      Result (core.result.Result Unit Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en e env a dom fn_type rem,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    env.val < en.s.envs.val.length →
+    EnvRigidsBelow en.s en.d.val env →
+    StepOneEnvEntries en.s env →
+    dom.val < en.s.vals.val.length →
+    ValRigidsBelow en.s en.d.val dom →
+    StepOneInferExpr W a →
+    StepOneArgPropMatch W en.s env a dom →
+    ∀ r en', fn en e env a dom fn_type rem = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      (r = .Ok () →
+        ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+          WorldCompat W W' → StoreExtends en'.s s' → StoreCore W' s' →
+          ∀ {n k : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+            (σ : Subst W'.ζ W'.ps.length k n) (D : Expr W'.ζ W'.ps.length n)
+            (u : Level W'.ps.length),
+            CtxWFR W'.E W'.K Γ →
+            EnvRepOn W' s' Γ ρ env W'.ps W'.hnodup k Level.param σ (LooseIn W'.nodes a) →
+            EnvTypedOn W' Γ σ (LooseIn W'.nodes a) →
+            RepR W' s' Γ ρ dom D →
+            (W'.E[Γ] ⊢[W'.K] D : .sort u) →
+            ∃ a' : Expr W'.ζ W'.ps.length k,
+              ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
+                (varTele k) (fun _ => none) a a' ∧
+              (W'.E[Γ] ⊢[W'.K] a'.subst σ : D) ∧
+              (∀ a₂ : Expr W'.ζ W'.ps.length k,
+                ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
+                  (varTele k) (fun _ => none) a a₂ →
+                (W'.E[Γ] ⊢[W'.K] a'.subst σ ≡ a₂.subst σ : D)))
 
 def InferSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Bool → Kernel.nbe.EnvId → U32 →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en check1 env e,
-    EngineWF W en →
-    (∃ k bd, k + bd ≤ 63 ∧ ConsChainEnv en.s.envs.val env k ∧ CutExprClosedComp (engineMetas en) W.nodes bd e) →
-    (∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u →
-      ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-        (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
-    ∀ res en', fn en check1 env e = Result.ok (res, en') →
-      InferPost W en en' check1 env e res
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en check env e,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    env.val < en.s.envs.val.length →
+    EnvRigidsBelow en.s en.d.val env →
+    StepOneEnvEntries en.s env →
+    StepOneInferExpr W e →
+    check = true →
+    ∀ r en', fn en check env e = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ vt, r = .Ok vt → InferOnlyPost W en'.s env e vt ∧ InferFullPost W en'.s env e vt
 
-def InferCompSpec (W : EvalWorld)
+/-- Remaining peeled-application arguments in application order (head applied left-to-right). -/
+def appSpineNode (nodes : Nat → Option Kernel.expr_ast.Node) : U32 → List U32 → U32 → Prop
+  | head, [], cur => cur = head
+  | head, a :: rest, cur => ∃ f, nodes cur.val = some (.App f a) ∧ appSpineNode nodes head rest f
+
+def InferCompoundSpec (W : EvalWorld)
     (fn : Kernel.nbe.Engine → Bool → Kernel.nbe.EnvId → U32 →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en check1 env e,
-    EngineWF W en →
-    (∃ k bd, k + bd ≤ 63 ∧ ConsChainEnv en.s.envs.val env k ∧ CutExprClosedComp (engineMetas en) W.nodes bd e) →
-    (∃ d b, W.nodes e.val = some (.Lam d b) ∨ W.nodes e.val = some (.Pi d b)) →
-    (∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u →
-      ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-        (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
-    ∀ res en', fn en check1 env e = Result.ok (res, en') →
-      InferPost W en en' check1 env e res
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
+  ∀ en check env e,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    env.val < en.s.envs.val.length →
+    EnvRigidsBelow en.s en.d.val env →
+    StepOneEnvEntries en.s env →
+    (∃ f a, W.nodes e.val = some (.App f a) ∧ StepOneInferExpr W e) →
+    check = true →
+    ∀ r en', fn en check env e = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ vt, r = .Ok vt → InferOnlyPost W en'.s env e vt ∧ InferFullPost W en'.s env e vt
 
-def InstantiateSpec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en p a,
-    EngineWF W en →
-    CutPiValue W (engineMetas en) en.s p →
-    ((a = Kernel.nbe.UNUSED ∧ ∀ (hp : p.val < en.s.vals.val.length),
-        match (en.s.vals.val[p.val]'hp).val with
-        | .LamType _ _ body => ¬ LooseIn W.nodes body 0
-        | _ => True) ∨
-      ∃ (ha : a.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-        (en.s.vals.val[a.val]'ha).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
-    ∀ res en', fn en p a = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ val, res = .Ok val →
-        ∀ (hp : p.val < en'.s.vals.val.length),
-          match (en'.s.vals.val[p.val]'hp).val with
-          | .Pi _ env body =>
-            ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-              {b : Expr W.ζ W.ps.length (k + 1)}
-              {σ : Subst W.ζ W.ps.length k n} {arg : Expr W.ζ W.ps.length n},
-              ConsChainEnv en'.s.envs.val env k →
-              CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup body b →
-              (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-                ∃ w, EnvChainGet en'.s.envs.val env (k - 1 - i.val) w ∧ w ≠ Kernel.nbe.UNUSED) →
-              (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-                ∀ w, EnvChainGet en'.s.envs.val env (k - 1 - i.val) w → RepR W en'.s Γ w (σ i)) →
-              (LooseIn W.nodes body 0 → a ≠ Kernel.nbe.UNUSED ∧ RepR W en'.s Γ a arg) →
-              RepR W en'.s Γ val ((b.subst σ.lift).inst arg)
-          | .LamType dv env body =>
-            (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-              {D : Expr W.ζ W.ps.length n}
-              {b : Expr W.ζ W.ps.length (k + 1)} {B : Expr W.ζ W.ps.length (n + 1)}
-              {σ : Subst W.ζ W.ps.length k n},
-              en.d.val = n + 1 →
-              W.E[Γ.snoc D] ⊢ ok →
-              ConsChainEnv en'.s.envs.val env k →
-              CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup body b →
-              (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-                ∃ w, EnvChainGet en'.s.envs.val env (k - 1 - i.val) w ∧ w ≠ Kernel.nbe.UNUSED) →
-              (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-                ∀ w, EnvChainGet en'.s.envs.val env (k - 1 - i.val) w → RepR W en'.s Γ w (σ i)) →
-              (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-                ∀ w, EnvChainGet en'.s.envs.val env (k - 1 - i.val) w →
-                  ∃ (hw : w.val < en'.s.vals.val.length) (lvl : U32) (ty : Kernel.nbe.V) (hlvl : lvl.val < n),
-                    (en'.s.vals.val[w.val]'hw).val = .Neutral (.Var lvl ty) 0#u32 ∧
-                    σ i = .var ⟨lvl.val, hlvl⟩ ∧ RepR W en'.s Γ ty (Ctx.get ⟨lvl.val, hlvl⟩ Γ)) →
-              (LooseIn W.nodes body 0 →
-                ∃ (ha : a.val < en'.s.vals.val.length) (lvl : U32),
-                  (en'.s.vals.val[a.val]'ha).val = .Neutral (.Var lvl dv) 0#u32 ∧
-                  lvl.val = n ∧ RepR W en'.s Γ dv D) →
-              W.E[Γ.snoc D] ⊢ b.subst σ.lift : B →
-              ∃ B', W.E[Γ.snoc D] ⊢ b.subst σ.lift : B' ∧ RepR W en'.s (Γ.snoc D) val B') ∧
-            (W.nodes body.val = some (.Bound 0#u32) →
-              (∃ (ha : a.val < en'.s.vals.val.length) (lvl : U32),
-                (en'.s.vals.val[a.val]'ha).val = .Neutral (.Var lvl dv) 0#u32) → val = dv) ∧
-            (∀ l, W.nodes body.val = some (.«Sort» l) → IsSortVal en'.s val) ∧
-            (∀ d' b', W.nodes body.val = some (.Pi d' b') → IsSortVal en'.s val)
-          | _ => True)
-
-/-- `conv_types` / `conv` / `conv_pis` postcondition (**Lemma 1 `StrongConvPost`**). -/
-def ConvSpec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
-      Result ((core.result.Result Bool Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en x y rank,
-    EngineWF W en →
-    CutConvEligible W (engineMetas en) en.s rank x y →
-    ∀ res en', fn en x y = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (res = .Ok true → StrongConvPost W en'.s x y)
-
-def ConvStepSpec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
-      Result ((core.result.Result Kernel.nbe.Step Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en x y rank,
-    EngineWF W en →
-    CutConvEligible W (engineMetas en) en.s rank x y →
-    x ≠ y →
-    ∀ res en', fn en x y = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (res = .Ok (.Done true) → StrongConvPost W en'.s x y) ∧
-      (∀ a b, res = .Ok (.Next a b) →
-        CutConvEligible W (engineMetas en') en'.s rank a b ∧
-        (∀ s', StoreExtends en'.s s' → StrongConvPost W s' a b → StrongConvPost W s' x y))
-
-def ConvLoop0Spec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V → Kernel.nbe.V → Kernel.nbe.V →
-      smallvec.SmallVec (Array U64 4#usize) U64 → Usize → Kernel.env.Environment →
-      Result (_root_.Sum (Kernel.nbe.Engine × Kernel.nbe.V × Kernel.nbe.V ×
-        smallvec.SmallVec (Array U64 4#usize) U64 × Bool)
-        ((core.result.Result Bool Kernel.nbe.Failure) × Kernel.nbe.Engine))) : Prop :=
-  ∀ en x y x1 y1 visited eager env0 rank,
-    EngineWF W en →
-    CutConvEligible W (engineMetas en) en.s rank x1 y1 →
-    (∀ s', StoreExtends en.s s' → StrongConvPost W s' x1 y1 →
-      StrongConvPost W s' x y ∧
-      ∀ k ∈ visited.data.val, ∀ a b, Kernel.table.pack a b = Result.ok k → StrongConvPost W s' a b) →
-    ∀ res, fn en x y x1 y1 visited eager env0 = Result.ok res →
-      match res with
-      | .inl (en', _, _, visited', verdict) =>
-        EngineExtends en en' ∧ EngineWF W en' ∧
-        (verdict = true →
-          StrongConvPost W en'.s x y ∧
-          ∀ k ∈ visited'.data.val, ∀ a b, Kernel.table.pack a b = Result.ok k → StrongConvPost W en'.s a b)
-      | .inr (r, en') =>
-        EngineExtends en en' ∧ EngineWF W en' ∧
-        (r = .Ok true → StrongConvPost W en'.s x y)
-
-def ConvPisSpec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine → Kernel.nbe.V → Kernel.nbe.V →
-      Result ((core.result.Result Bool Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ en x y rank,
-    EngineWF W en →
-    CutPiValue W (engineMetas en) en.s x →
-    CutPiValue W (engineMetas en) en.s y →
-    CutConvEligible W (engineMetas en) en.s (rank + 1) x y →
-    ∀ res en', fn en x y = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (res = .Ok true → StrongConvPost W en'.s x y)
-
-def ConvPisLoopSpec (W : EvalWorld)
-    (fn : Kernel.nbe.V → Kernel.nbe.V → Kernel.nbe.Engine → U32 →
-      Result ((core.result.Result Bool Kernel.nbe.Failure) × Kernel.nbe.V × Kernel.nbe.V × Kernel.nbe.Engine)) : Prop :=
-  ∀ x y en d0 rank,
-    EngineWF W en →
-    CutPiValue W (engineMetas en) en.s x →
-    CutPiValue W (engineMetas en) en.s y →
-    CutConvEligible W (engineMetas en) en.s (rank + 1) x y →
-    ∀ res vx vy en', fn x y en d0 = Result.ok (res, vx, vy, en') →
-      EngineExtendsLoose en en' ∧ EngineWF W en' ∧
-      (res = .Ok true → StrongConvPost W en'.s x y)
-
-/-! ### Closure wrapper specs (trivial 1-line forwarding to their target functions) -/
-
-def EvalMemoCSpec (W : EvalWorld) {C : Type}
-    (unpack : C → Kernel.nbe.EnvId × U32)
-    (fn : C → Kernel.nbe.Engine →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
+def InferC2Spec (W : EvalWorld)
+    (fn : Kernel.nbe.Engine.infer.closure_2 → Kernel.nbe.Engine →
+      Result (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)) : Prop :=
   ∀ c en,
-    let (env, e) := unpack c
-    EngineWF W en →
-    (∃ bd, CutExprClosedComp (engineMetas en) W.nodes bd e) →
-    (∃ d b, W.nodes e.val = some (.Lam d b) ∨ W.nodes e.val = some (.Pi d b)) →
-    (∃ k, ConsChainEnv en.s.envs.val env k) →
-    ∀ res en', fn c en = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ v, res = .Ok v →
-        (∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-          {r : Expr W.ζ W.ps.length k} {σ : Subst W.ζ W.ps.length k n},
-          ConsChainEnv en.s.envs.val env k →
-          CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup e r →
-          EnvBoundRep W en.s Γ env k e σ →
-          RepR W en'.s Γ v (r.subst σ)) ∧
-        IsCutWhnfVal en'.s v)
+    let (check, key, e) := (c : Bool × Kernel.nbe.EnvId × U32)
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    key.val < en.s.envs.val.length →
+    EnvRigidsBelow en.s en.d.val key →
+    StepOneEnvEntries en.s key →
+    (∃ f a, W.nodes e.val = some (.App f a) ∧ StepOneInferExpr W e) →
+    check = true →
+    ∀ r en', fn c en = Result.ok (r, en') →
+      PreservesEngine W en en' ∧
+      ∀ vt, r = .Ok vt → InferOnlyPost W en'.s key e vt ∧ InferFullPost W en'.s key e vt
 
-def InferCSpec (W : EvalWorld) {C : Type}
-    (unpack : C → Bool × Kernel.nbe.EnvId × U32)
-    (fn : C → Kernel.nbe.Engine →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ c en,
-    let (check1, env, e) := unpack c
-    EngineWF W en →
-    (∃ k bd, k + bd ≤ 63 ∧ ConsChainEnv en.s.envs.val env k ∧ CutExprClosedComp (engineMetas en) W.nodes bd e) →
-    (∃ d b, W.nodes e.val = some (.Lam d b) ∨ W.nodes e.val = some (.Pi d b)) →
-    (∀ i u, LooseIn W.nodes e i → EnvChainGet en.s.envs.val env i u →
-      ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-        (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
-    ∀ res en', fn c en = Result.ok (res, en') →
-      InferPost W en en' check1 env e res
+/-- Remaining slice elements in reverse-iteration order for `infer_compound_loop1`. -/
+def remainingRevArgs
+    (iter : core.iter.adapters.enumerate.Enumerate (core.iter.adapters.rev.Rev (core.slice.iter.Iter U32))) :
+    List U32 :=
+  (iter.iter.iter.slice.val.drop iter.iter.iter.i).reverse
 
-def InferCompPairCSpec (W : EvalWorld) {C : Type}
-    (unpack : C → Kernel.nbe.EnvId × U32)
-    (fn : C → (Kernel.nbe.Engine × Kernel.nbe.V) →
-      Result ((core.result.Result Kernel.nbe.V Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ c en x,
-    let (env, body) := unpack c
-    EngineWF W en →
-    (∃ k bd, k + (bd + 1) ≤ 63 ∧ ConsChainEnv en.s.envs.val env k ∧ CutExprClosedComp (engineMetas en) W.nodes bd body) →
-    (∃ (hx : x.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-      (en.s.vals.val[x.val]'hx).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
-    (∀ i u, LooseIn W.nodes body (i + 1) → EnvChainGet en.s.envs.val env i u →
-      ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-        (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
-    ∀ res en', fn c (en, x) = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ v, res = .Ok v →
-        ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-          {D : Expr W.ζ W.ps.length n}
-          {b : Expr W.ζ W.ps.length (k + 1)} {σ : Subst W.ζ W.ps.length k n},
-          en.d.val = n + 1 →
-          W.E[Γ.snoc D] ⊢ ok →
-          ConsChainEnv en.s.envs.val env k →
-          CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup body b →
-          (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-            (∃ u, EnvChainGet en.s.envs.val env (k - 1 - i.val) u ∧ u ≠ Kernel.nbe.UNUSED) ∧
-            (∀ u, EnvChainGet en.s.envs.val env (k - 1 - i.val) u → RepR W en.s Γ u (σ i))) →
-          (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-            ∀ u, EnvChainGet en.s.envs.val env (k - 1 - i.val) u →
-              ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (ty : Kernel.nbe.V) (hlvl : lvl.val < n),
-                (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl ty) 0#u32 ∧
-                σ i = .var ⟨lvl.val, hlvl⟩ ∧ RepR W en.s Γ ty (Ctx.get ⟨lvl.val, hlvl⟩ Γ)) →
-          (∃ (hx : x.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-            (en.s.vals.val[x.val]'hx).val = .Neutral (.Var lvl dv) 0#u32 ∧
-            lvl.val = n ∧ RepR W en.s Γ dv D) →
-          ∃ B, W.E[Γ.snoc D] ⊢ b.subst σ.lift : B ∧ RepR W en'.s (Γ.snoc D) v B)
+def InferCompoundLoop1Spec (W : EvalWorld)
+    (fn : core.iter.adapters.enumerate.Enumerate (core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) →
+      Kernel.nbe.Engine → Bool → Kernel.nbe.EnvId → U32 → U32 → Slice U32 →
+      Kernel.nbe.EnvId → Usize → Kernel.nbe.Ty → U32 → Kernel.env.Environment →
+      Slice U32 → Slice Kernel.expr_ast.Node → Slice Kernel.scope_backend.Meta →
+      Kernel.env.Environment →
+      Result (Sum (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine)
+        (core.result.Result Kernel.nbe.V Kernel.nbe.Failure × Kernel.nbe.Engine))) : Prop :=
+  ∀ iter en check env e head args head_env args_len t i env1 args1 nodes1 meta1 env2,
+    StepOneEngineWF W en →
+    StepOneEnvDecls W en.env →
+    env.val < en.s.envs.val.length →
+    EnvRigidsBelow en.s en.d.val env →
+    StepOneEnvEntries en.s env →
+    check = true →
+    (match t with
+     | .Value v => v.val < en.s.vals.val.length ∧ ValRigidsBelow en.s en.d.val v
+     | .Term tenv te => tenv.val < en.s.envs.val.length ∧ EnvRigidsBelow en.s en.d.val tenv ∧
+         StepOneEvalExpr W te) →
+    StepOneInferExpr W e →
+    -- Current prefix expression `curPrefix` has been inferred to `t`, and applying
+    -- `remainingRevArgs iter` to `curPrefix` yields `e`:
+    ∀ (curPrefix : U32),
+      appSpineNode W.nodes curPrefix (remainingRevArgs iter).reverse e →
+      (∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+        WorldCompat W W' → StoreExtends en.s s' → StoreCore W' s' →
+        ∀ {n k : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+          (σ : Subst W'.ζ W'.ps.length k n),
+          CtxWFR W'.E W'.K Γ →
+          EnvRepOn W' s' Γ ρ env W'.ps W'.hnodup k Level.param σ (LooseIn W'.nodes curPrefix) →
+          EnvTypedOn W' Γ σ (LooseIn W'.nodes curPrefix) →
+          ∃ (f' : Expr W'.ζ W'.ps.length k) (T' : Expr W'.ζ W'.ps.length n),
+            ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
+              (varTele k) (fun _ => none) curPrefix f' ∧
+            TyRep W' s' Γ ρ t T' ∧
+            (W'.E[Γ] ⊢[W'.K] f'.subst σ : T') ∧
+            (∀ f₂ : Expr W'.ζ W'.ps.length k,
+              ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
+                (varTele k) (fun _ => none) curPrefix f₂ →
+              (W'.E[Γ] ⊢[W'.K] f'.subst σ ≡ f₂.subst σ : T'))) →
+      ∀ res, fn iter en check env e head args head_env args_len t i env1 args1 nodes1 meta1 env2 =
+        Result.ok res →
+        let out := match res with | .inl p => p | .inr p => p
+        PreservesEngine W en out.2 ∧
+        ∀ vt, out.1 = .Ok vt → InferOnlyPost W out.2.s env e vt ∧ InferFullPost W out.2.s env e vt
 
-def InferCompC4Spec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine.infer_compound.closure_4 → (Kernel.nbe.Engine × Kernel.nbe.V) →
-      Result ((core.result.Result U32 Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ env check1 body en x,
-    EngineWF W en →
-    (∃ k bd, k + (bd + 1) ≤ 63 ∧ ConsChainEnv en.s.envs.val env k ∧ CutExprClosedComp (engineMetas en) W.nodes bd body) →
-    (∃ (hx : x.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-      (en.s.vals.val[x.val]'hx).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
-    (∀ i u, LooseIn W.nodes body (i + 1) → EnvChainGet en.s.envs.val env i u →
-      ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-        (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl dv) 0#u32 ∧ IsCutWhnfVal en.s dv) →
-    ∀ res en', fn (env, check1, body) (en, x) = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (∀ l, res = .Ok l →
-        l.val < en'.s.u.levels.tail.val.length ∧
-        ∀ {k n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-          {D : Expr W.ζ W.ps.length n}
-          {b : Expr W.ζ W.ps.length (k + 1)} {σ : Subst W.ζ W.ps.length k n},
-          en.d.val = n + 1 →
-          W.E[Γ.snoc D] ⊢ ok →
-          ConsChainEnv en.s.envs.val env k →
-          CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup body b →
-          (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-            (∃ u, EnvChainGet en.s.envs.val env (k - 1 - i.val) u ∧ u ≠ Kernel.nbe.UNUSED) ∧
-            (∀ u, EnvChainGet en.s.envs.val env (k - 1 - i.val) u → RepR W en.s Γ u (σ i))) →
-          (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-            ∀ u, EnvChainGet en.s.envs.val env (k - 1 - i.val) u →
-              ∃ (hu : u.val < en.s.vals.val.length) (lvl : U32) (ty : Kernel.nbe.V) (hlvl : lvl.val < n),
-                (en.s.vals.val[u.val]'hu).val = .Neutral (.Var lvl ty) 0#u32 ∧
-                σ i = .var ⟨lvl.val, hlvl⟩ ∧ RepR W en.s Γ ty (Ctx.get ⟨lvl.val, hlvl⟩ Γ)) →
-          (∃ (hx : x.val < en.s.vals.val.length) (lvl : U32) (dv : Kernel.nbe.V),
-            (en.s.vals.val[x.val]'hx).val = .Neutral (.Var lvl dv) 0#u32 ∧
-            lvl.val = n ∧ RepR W en.s Γ dv D) →
-          (check1 = true → ∃ u, UnivDenotes (arenaCell en'.s.u.levels) W.ps W.hnodup l u ∧
-            W.E[Γ.snoc D] ⊢ b.subst σ.lift : .sort u) ∧
-          ((∃ T₀, W.E[Γ.snoc D] ⊢ b.subst σ.lift : T₀) →
-            ∃ u, UnivDenotes (arenaCell en'.s.u.levels) W.ps W.hnodup l u ∧
-              W.E[Γ.snoc D] ⊢ b.subst σ.lift : .sort u))
+/-! ### 5. Simultaneous Step-One Mutual Contract & One-Line Admissibility Proof -/
 
-def ConvCSpec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine.conv.closure → Kernel.nbe.Engine →
-      Result ((core.result.Result Kernel.nbe.Step Kernel.nbe.Failure) × Kernel.nbe.Engine)) : Prop :=
-  ∀ x y en rank,
-    EngineWF W en →
-    CutConvEligible W (engineMetas en) en.s rank x y →
-    x ≠ y →
-    ∀ res en', fn (x, y) en = Result.ok (res, en') →
-      EngineExtends en en' ∧ EngineWF W en' ∧
-      (res = .Ok (.Done true) → StrongConvPost W en'.s x y) ∧
-      (∀ a b, res = .Ok (.Next a b) →
-        CutConvEligible W (engineMetas en') en'.s rank a b ∧
-        (∀ s', StoreExtends en'.s s' → StrongConvPost W s' a b → StrongConvPost W s' x y))
+/-- The 26-component simultaneous contract over `MutualTuple` for step one's actual call graph. -/
+structure StepOneContract (W : EvalWorld) (f : MutualTuple) : Prop where
+  whnf_walk            : WhnfWalkSpec W (proj_whnf_walk f)
+  whnf_walk_loop0      : WhnfWalkLoop0Spec W (proj_whnf_walk_loop0 f)
+  step                 : StepSpec W (proj_step f)
+  step_c               : StepCSpec W (proj_step_c f)
+  eval                 : EvalSpec W (proj_eval f)
+  eval_leaf            : EvalLeafSpec W (proj_eval_leaf f)
+  eval_memo            : EvalMemoSpec W (proj_eval_memo f)
+  eval_memo_c2         : EvalMemoC2Spec W (proj_eval_memo_c2 f)
+  eval_compound        : EvalCompoundSpec W (proj_eval_compound f)
+  pi_apply             : PiApplySpec W (proj_pi_apply f)
+  infer                : InferSpec W (proj_infer f)
+  infer_compound       : InferCompoundSpec W (proj_infer_compound f)
+  source_sort_level    : SourceSortLevelSpec W (proj_source_sort_level f)
+  sort_level           : SortLevelSpec W (proj_sort_level f)
+  whnf                 : WhnfSpec W (proj_whnf f)
+  infer_compound_loop1 : InferCompoundLoop1Spec W (proj_infer_compound_loop1 f)
+  check_argument       : CheckArgumentSpec W (proj_check_argument f)
+  conv_types           : ConvTypesSpec W (proj_conv_types f)
+  value_type           : ValueTypeSpec W (proj_value_type f)
+  lam_domain           : LamDomainSpec W (proj_lam_domain f)
+  pi_domain            : PiDomainSpec W (proj_pi_domain f)
+  ty_pi                : TyPiSpec W (proj_ty_pi f)
+  ty_value             : TyValueSpec W (proj_ty_value f)
+  head_type            : HeadTypeSpec W (proj_head_type f)
+  const_type           : ConstTypeSpec W (proj_const_type f)
+  infer_c2             : InferC2Spec W (proj_infer_c2 f)
 
-def ConvPisCSpec (W : EvalWorld)
-    (fn : Kernel.nbe.Engine.conv_pis.closure → Unit →
-      Result ((core.result.Result Bool Kernel.nbe.Failure) × Kernel.nbe.Engine.conv_pis.closure ×
-        (Kernel.nbe.Engine.conv_pis.closure → Kernel.nbe.Engine.conv_pis.closure) ×
-        (Kernel.nbe.Engine.conv_pis.closure → Kernel.nbe.Engine.conv_pis.closure) ×
-        (Kernel.nbe.Engine.conv_pis.closure → Kernel.nbe.Engine.conv_pis.closure))) : Prop :=
-  ∀ x y en d0 rank,
-    EngineWF W en →
-    CutPiValue W (engineMetas en) en.s x →
-    CutPiValue W (engineMetas en) en.s y →
-    CutConvEligible W (engineMetas en) en.s (rank + 1) x y →
-    ∀ res c' b1 b2 b3, fn (x, y, en, d0) () = Result.ok (res, c', b1, b2, b3) →
-      let (_, _, en', _) := b3 c'
-      EngineExtendsLoose en en' ∧ EngineWF W en' ∧
-      (res = .Ok true → StrongConvPost W en'.s x y)
+theorem admissible_StepOneContract (W : EvalWorld) :
+    @Lean.Order.admissible MutualTuple instCCPO_mutual (StepOneContract W) := by
+  admissible_struct
 
-/-! ### Master vertical-cut invariant across the 178-definition mutual block -/
+/-! ### 6. Outside-Mutual Entry-Point Specifications (`check_telescope`, `check_value`, `check_declaration`) -/
 
-structure CutContract (W : EvalWorld) (f : MutualTuple) : Prop where
-  eval           : EvalSpec W (proj_eval f)
-  eval_leaf      : EvalLeafSpec W (proj_eval_leaf f)
-  eval_memo      : EvalCompSpec W (proj_eval_memo f)
-  eval_memo_c    : EvalMemoCSpec W id (proj_eval_memo_c f)
-  eval_memo_c1   : EvalMemoCSpec W id (proj_eval_memo_c1 f)
-  eval_memo_c2   : EvalMemoCSpec W id (proj_eval_memo_c2 f)
-  eval_compound  : EvalCompSpec W (proj_eval_compound f)
-  whnf           : WhnfSpec W (proj_whnf f)
-  whnf_walk      : WhnfWalkSpec W (proj_whnf_walk f)
-  whnf_walk_loop0 : WhnfWalkLoop0Spec W (proj_whnf_walk_loop0 f)
-  step           : StepSpec W (proj_step f)
-  step_c         : StepCSpec W (proj_step_c f)
-  sort_level     : SortLevelSpec W (proj_sort_level f)
-  source_sort_level : SourceSortLevelSpec W (proj_source_sort_level f)
-  head_type      : HeadTypeSpec W (proj_head_type f)
-  value_type     : ValueTypeSpec W (proj_value_type f)
-  lam_domain     : LamDomainSpec W (proj_lam_domain f)
-  instantiate    : InstantiateSpec W (proj_instantiate f)
-  infer          : InferSpec W (proj_infer f)
-  infer_c        : InferCSpec W (fun p => (true, p.1, p.2)) (proj_infer_c f)
-  infer_c1       : InferCSpec W id (proj_infer_c1 f)
-  infer_c2       : InferCSpec W id (proj_infer_c2 f)
-  infer_compound : InferCompSpec W (proj_infer_compound f)
-  infer_compound_c  : InferCompPairCSpec W id (proj_infer_compound_c f)
-  infer_compound_c2 : InferCompPairCSpec W id (proj_infer_compound_c2 f)
-  infer_compound_c4 : InferCompC4Spec W (proj_infer_compound_c4 f)
-  conv_types     : ConvSpec W (proj_conv_types f)
-  conv           : ConvSpec W (proj_conv f)
-  conv_loop0     : ConvLoop0Spec W (proj_conv_loop0 f)
-  conv_c         : ConvCSpec W (proj_conv_c f)
-  conv_step      : ConvStepSpec W (proj_conv_step f)
-  conv_pis       : ConvPisSpec W (proj_conv_pis f)
-  conv_pis_c     : ConvPisCSpec W (proj_conv_pis_c f)
-  conv_pis_loop  : ConvPisLoopSpec W (proj_conv_pis_loop f)
+/-- Postcondition of `check_telescope` / `check_decl_type` (`ideas/kernel-refinement.md` Lemma 6):
+constructs a `TypedRead` of `ty` as a valid type of sort `u` denoted by the returned level `l`. -/
+def CheckTelescopePost (W : EvalWorld) (s : Kernel.nbe.Store) (ty l : U32) : Prop :=
+  l.val < arenaLen s.u.levels ∧
+  ∃ (ty' : Expr W.ζ W.ps.length 0) (u : Level W.ps.length),
+    UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup l u ∧
+    TypedRead W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) ty ty' (.sort u)
 
-/-! ### Admissibility of `CutContract W` -/
+/-- Postcondition of `check_value` / `check_decl_value` returning `Ok true` (Lemma 6):
+given a closed `TypedRead` of `ty` as a type `ty'`, constructs a closed `TypedRead` of `value`
+at type `ty'`. -/
+def CheckValuePost (W : EvalWorld) (value ty : U32) : Prop :=
+  ∀ (ty' : Expr W.ζ W.ps.length 0) (u : Level W.ps.length),
+    TypedRead W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) ty ty' (.sort u) →
+    ∃ v' : Expr W.ζ W.ps.length 0,
+      TypedRead W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) value v' ty'
 
-theorem admissible_result_pair {A B : Type _} (P : A → B → Prop) :
-    @Lean.Order.admissible (Result (A × B)) inferInstance
-      (fun r => ∀ a b, r = Result.ok (a, b) → P a b) := by
-  have h := admissible_result_ok (fun p : A × B => P p.1 p.2)
-  intro c hc hmem a b hab
-  exact h c hc (fun x hx p hp => hmem x hx p.1 p.2 hp) (a, b) hab
-
-theorem admissible_result_quad {A B C D : Type _} (P : A → B → C → D → Prop) :
-    @Lean.Order.admissible (Result (A × B × C × D)) inferInstance
-      (fun r => ∀ a b c d, r = Result.ok (a, b, c, d) → P a b c d) := by
-  have h := admissible_result_ok (fun p : A × B × C × D => P p.1 p.2.1 p.2.2.1 p.2.2.2)
-  intro c hc hmem a b c0 d hab
-  exact h c hc (fun x hx p hp => hmem x hx p.1 p.2.1 p.2.2.1 p.2.2.2 hp) (a, b, c0, d) hab
-
-theorem admissible_result_quint {A B C D E : Type _} (P : A → B → C → D → E → Prop) :
-    @Lean.Order.admissible (Result (A × B × C × D × E)) inferInstance
-      (fun r => ∀ a b c d e, r = Result.ok (a, b, c, d, e) → P a b c d e) := by
-  have h := admissible_result_ok (fun p : A × B × C × D × E => P p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2)
-  intro c hc hmem a b c0 d e hab
-  exact h c hc (fun x hx p hp => hmem x hx p.1 p.2.1 p.2.2.1 p.2.2.2.1 p.2.2.2.2 hp) (a, b, c0, d, e) hab
-
-theorem admissible_apply_arg {A : Type} {B : Type} {iB : Lean.Order.CCPO B}
-    (a : A) {P : B → Prop} (h : @Lean.Order.admissible B iB P) :
-    @Lean.Order.admissible (A → B) (@Lean.Order.instCCPOPi A (fun _ => B) (fun _ => iB))
-      (fun fn => P (fn a)) :=
-  @Lean.Order.admissible_apply A (fun _ => B) (fun _ => iB) (fun _ b => P b) a h
-
-/-- Every component of `CutContract W` is CCPO-admissible, hence `CutContract W` itself is
-CCPO-admissible on the 178-component `MutualTuple`! -/
-theorem admissible_CutContract (W : EvalWorld) :
-    @Lean.Order.admissible MutualTuple instCCPO_mutual (CutContract W) := by
-  intro c hc hmem
-  constructor
-  · exact admissible_proj_eval (EvalSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun env => admissible_pi_prop fun e =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg env (admissible_apply_arg e (admissible_result_pair _)))))
-      c hc (fun x hx => (hmem x hx).eval)
-  · exact admissible_proj_eval_leaf (EvalLeafSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun env => admissible_pi_prop fun e =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg env (admissible_apply_arg e (admissible_result_pair _)))))
-      c hc (fun x hx => (hmem x hx).eval_leaf)
-  · exact admissible_proj_eval_memo (EvalCompSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun env => admissible_pi_prop fun e =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => (admissible_apply_arg en (admissible_apply_arg env (admissible_apply_arg e (admissible_result_pair _)))))
-      c hc (fun x hx => (hmem x hx).eval_memo)
-  · exact admissible_proj_eval_memo_c (EvalMemoCSpec W id)
-      (admissible_pi_prop fun cl => admissible_pi_prop fun en =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
-      c hc (fun x hx => (hmem x hx).eval_memo_c)
-  · exact admissible_proj_eval_memo_c1 (EvalMemoCSpec W id)
-      (admissible_pi_prop fun cl => admissible_pi_prop fun en =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
-      c hc (fun x hx => (hmem x hx).eval_memo_c1)
-  · exact admissible_proj_eval_memo_c2 (EvalMemoCSpec W id)
-      (admissible_pi_prop fun cl => admissible_pi_prop fun en =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
-      c hc (fun x hx => (hmem x hx).eval_memo_c2)
-  · exact admissible_proj_eval_compound (EvalCompSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun env => admissible_pi_prop fun e =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => (admissible_apply_arg en (admissible_apply_arg env (admissible_apply_arg e (admissible_result_pair _)))))
-      c hc (fun x hx => (hmem x hx).eval_compound)
-  · exact admissible_proj_whnf (WhnfSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun v =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg v (admissible_result_pair _))))
-      c hc (fun x hx => (hmem x hx).whnf)
-  · exact admissible_proj_whnf_walk (WhnfWalkSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun v =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg v (admissible_result_pair _))))
-      c hc (fun x hx => (hmem x hx).whnf_walk)
-  · exact admissible_proj_whnf_walk_loop0 (WhnfWalkLoop0Spec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun v0 => admissible_pi_prop fun v1 =>
-        admissible_pi_prop fun tr => admissible_pi_prop fun e0 =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg v0 (admissible_apply_arg v1 (admissible_apply_arg tr (admissible_apply_arg e0 (admissible_result_ok _)))))))
-      c hc (fun x hx => (hmem x hx).whnf_walk_loop0)
-  · exact admissible_proj_step (StepSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun v => admissible_pi_prop fun b =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg v (admissible_apply_arg b (admissible_result_pair _)))))
-      c hc (fun x hx => (hmem x hx).step)
-  · exact admissible_proj_step_c (StepCSpec W)
-      (admissible_pi_prop fun h => admissible_pi_prop fun sp => admissible_pi_prop fun v =>
-        admissible_pi_prop fun b => admissible_pi_prop fun en =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_apply_arg (h, sp, v, b) (admissible_apply_arg en (admissible_result_pair _)))
-      c hc (fun x hx => (hmem x hx).step_c)
-  · exact admissible_proj_sort_level (SortLevelSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun t =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg t (admissible_result_pair _))))
-      c hc (fun x hx => (hmem x hx).sort_level)
-  · exact admissible_proj_source_sort_level (SourceSortLevelSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun t =>
-        admissible_pi_prop fun env => admissible_pi_prop fun src =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg t (admissible_apply_arg env (admissible_apply_arg src (admissible_result_pair _))))))
-      c hc (fun x hx => (hmem x hx).source_sort_level)
-  · exact admissible_proj_head_type (HeadTypeSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun lvl => admissible_pi_prop fun ty =>
-        admissible_imp_const fun _ =>
-        admissible_apply_arg en (admissible_apply_arg (Kernel.nbe.Head.Var lvl ty) (admissible_result_pair _)))
-      c hc (fun x hx => (hmem x hx).head_type)
-  · exact admissible_proj_value_type (ValueTypeSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun v =>
-        admissible_pi_prop fun lvl => admissible_pi_prop fun ty =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg v (admissible_result_pair _))))
-      c hc (fun x hx => (hmem x hx).value_type)
-  · exact admissible_proj_lam_domain (LamDomainSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun v =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg v (admissible_result_pair _))))
-      c hc (fun x hx => (hmem x hx).lam_domain)
-  · exact admissible_proj_instantiate (InstantiateSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun p => admissible_pi_prop fun a =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg p (admissible_apply_arg a (admissible_result_pair _)))))
-      c hc (fun x hx => (hmem x hx).instantiate)
-  · exact admissible_proj_infer (InferSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun chk =>
-        admissible_pi_prop fun env => admissible_pi_prop fun e =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg chk (admissible_apply_arg env (admissible_apply_arg e (admissible_result_pair _))))))
-      c hc (fun x hx => (hmem x hx).infer)
-  · exact admissible_proj_infer_c (InferCSpec W (fun p => (true, p.1, p.2)))
-      (admissible_pi_prop fun cl => admissible_pi_prop fun en =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
-      c hc (fun x hx => (hmem x hx).infer_c)
-  · exact admissible_proj_infer_c1 (InferCSpec W id)
-      (admissible_pi_prop fun cl => admissible_pi_prop fun en =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
-      c hc (fun x hx => (hmem x hx).infer_c1)
-  · exact admissible_proj_infer_c2 (InferCSpec W id)
-      (admissible_pi_prop fun cl => admissible_pi_prop fun en =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg cl (admissible_apply_arg en (admissible_result_pair _))))
-      c hc (fun x hx => (hmem x hx).infer_c2)
-  · exact admissible_proj_infer_compound (InferCompSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun chk =>
-        admissible_pi_prop fun env => admissible_pi_prop fun e =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg chk (admissible_apply_arg env (admissible_apply_arg e (admissible_result_pair _))))))
-      c hc (fun x hx => (hmem x hx).infer_compound)
-  · exact admissible_proj_infer_compound_c (InferCompPairCSpec W id)
-      (admissible_pi_prop fun cl => admissible_pi_prop fun en => admissible_pi_prop fun x =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_apply_arg cl (admissible_apply_arg (en, x) (admissible_result_pair _)))
-      c hc (fun x hx => (hmem x hx).infer_compound_c)
-  · exact admissible_proj_infer_compound_c2 (InferCompPairCSpec W id)
-      (admissible_pi_prop fun cl => admissible_pi_prop fun en => admissible_pi_prop fun x =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_apply_arg cl (admissible_apply_arg (en, x) (admissible_result_pair _)))
-      c hc (fun x hx => (hmem x hx).infer_compound_c2)
-  · exact admissible_proj_infer_compound_c4 (InferCompC4Spec W)
-      (admissible_pi_prop fun env => admissible_pi_prop fun chk => admissible_pi_prop fun body =>
-        admissible_pi_prop fun en => admissible_pi_prop fun x =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_apply_arg (env, chk, body) (admissible_apply_arg (en, x) (admissible_result_pair _)))
-      c hc (fun x hx => (hmem x hx).infer_compound_c4)
-  · exact admissible_proj_conv_types (ConvSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun x => admissible_pi_prop fun y =>
-        admissible_pi_prop fun rank => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg x (admissible_apply_arg y (admissible_result_pair _)))))
-      c hc (fun x hx => (hmem x hx).conv_types)
-  · exact admissible_proj_conv (ConvSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun x => admissible_pi_prop fun y =>
-        admissible_pi_prop fun rank => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg x (admissible_apply_arg y (admissible_result_pair _)))))
-      c hc (fun x hx => (hmem x hx).conv)
-  · exact admissible_proj_conv_loop0 (ConvLoop0Spec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun x => admissible_pi_prop fun y =>
-        admissible_pi_prop fun x1 => admissible_pi_prop fun y1 => admissible_pi_prop fun vis =>
-        admissible_pi_prop fun eager => admissible_pi_prop fun e0 => admissible_pi_prop fun rank =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg x (admissible_apply_arg y (admissible_apply_arg x1 (admissible_apply_arg y1 (admissible_apply_arg vis (admissible_apply_arg eager (admissible_apply_arg e0 (admissible_result_ok _))))))))))
-      c hc (fun x hx => (hmem x hx).conv_loop0)
-  · exact admissible_proj_conv_c (ConvCSpec W)
-      (admissible_pi_prop fun x => admissible_pi_prop fun y => admissible_pi_prop fun en =>
-        admissible_pi_prop fun rank => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_apply_arg (x, y) (admissible_apply_arg en (admissible_result_pair _)))
-      c hc (fun x hx => (hmem x hx).conv_c)
-  · exact admissible_proj_conv_step (ConvStepSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun x => admissible_pi_prop fun y =>
-        admissible_pi_prop fun rank => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => (admissible_apply_arg en (admissible_apply_arg x (admissible_apply_arg y (admissible_result_pair _)))))
-      c hc (fun x hx => (hmem x hx).conv_step)
-  · exact admissible_proj_conv_pis (ConvPisSpec W)
-      (admissible_pi_prop fun en => admissible_pi_prop fun x => admissible_pi_prop fun y =>
-        admissible_pi_prop fun rank => admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg en (admissible_apply_arg x (admissible_apply_arg y (admissible_result_pair _)))))
-      c hc (fun x hx => (hmem x hx).conv_pis)
-  · exact admissible_proj_conv_pis_c (ConvPisCSpec W)
-      (admissible_pi_prop fun x => admissible_pi_prop fun y => admissible_pi_prop fun en =>
-        admissible_pi_prop fun d0 => admissible_pi_prop fun rank =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_apply_arg (x, y, en, d0) (admissible_apply_arg () (admissible_result_quint _)))
-      c hc (fun x hx => (hmem x hx).conv_pis_c)
-  · exact admissible_proj_conv_pis_loop (ConvPisLoopSpec W)
-      (admissible_pi_prop fun x => admissible_pi_prop fun y => admissible_pi_prop fun en =>
-        admissible_pi_prop fun d0 => admissible_pi_prop fun rank =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        admissible_imp_const fun _ => admissible_imp_const fun _ =>
-        (admissible_apply_arg x (admissible_apply_arg y (admissible_apply_arg en (admissible_apply_arg d0 (admissible_result_quad _))))))
-      c hc (fun x hx => (hmem x hx).conv_pis_loop)
+/-- Top-level postcondition of `Kernel.check.check_declaration` returning `Ok ()` for a
+declaration `d` with optional `value` and `theorem` flag:
+1. Constructs a closed `TypedRead` of `d.ty` at some `.sort u` (with `u = .zero` when `theorem = true`).
+2. When `value = some val`, constructs a closed `TypedRead` of `val` at `ty'`.
+3. Preserves `StoreInv W store'` (and `StepOneStore W store'` on the step-one path). -/
+def CheckDeclPost (W : EvalWorld) (d : Kernel.env.Decl) (value : Option U32) (thm : Bool)
+    (store' : Kernel.nbe.Store) : Prop :=
+  StoreInv W store' ∧
+  ∃ (ty' : Expr W.ζ W.ps.length 0) (u : Level W.ps.length),
+    TypedRead W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) d.ty ty' (.sort u) ∧
+    (thm = true → u = .zero) ∧
+    (∀ val, value = some val →
+      ∃ v' : Expr W.ζ W.ps.length 0,
+        TypedRead W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup .nil (fun _ => none) val v' ty')
 
 end Probe

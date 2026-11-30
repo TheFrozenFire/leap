@@ -1,898 +1,904 @@
 import Kernel
+import LeapRefinement.Decode
+import LeapRefinement.EndStatement.Syntax
+import LeapRefinement.Levels.Store
+import LeapRefinement.Levels.Universe
+import LeapRefinement.Terms.Arena
+import Metalean.Typing.Defs
 import Metalean.Typing.Inversion
-import Metalean.Typing.TypeEq
-import Metalean.Metatheory.Injectivity
-import Metalean.Metatheory.Unique
-import Metalean.Checker.Value.SubstCongr
+import Metalean.Typing.Substitution
+import Metalean.Typing.InstLevel
 
 /-!
-# Shared Decoding Relations, Representation Judgment `RepR`, and Representation Coherence
+# Restated Evaluator Representation, Decoded Environments, and Shared Postconditions
 
-Uses the exact reviewed decoding relations (`arenaCell`, `RawUnivDenotes`, `UnivDenotes`) from
-`LeapRefinement/Decode.lean` (`EndStatement/{Calls,Syntax}.lean`), together with the vertical-cut
-expression denotation `CutExprDenotes`, loose-variable support `LooseIn` (Lemma 2), store
-acyclicity `StoreAcyclic`, strictly-positive `RepR`, its weakening `RepR.wkLE`, representation
-coherence `RepR.coherent` (Lemma 3, including `LamType`), and `StrongConvPost` (Lemma 1).
+Blueprint-faithful representation layer for the extracted Rust evaluator (`Kernel.nbe.*`):
+
+- Reuses the reviewed `Leap.EndStatement.{arenaCell, UnivDenotes, RawUnivDenotes, BindingTable,
+  LocalTele, denoteCoord, ExprDenotes, TypedRead}` and `Leap.Refinement.Levels.LevelArenaWF`
+  directly (no duplicated decoding relations, no `CutExprDenotes`, no `EvalWorld.sortLevelsValid`).
+- Decodes all four `EnvNode` shapes (root, cons, dense frame, sparse frame) and universe
+  substitutions (`SubstDenotes`) into an abstract environment relation `EnvDenotes` so `RepR`
+  never hard-wires cons chains or `subst = NONE`.
+- Reads rigid variables `Head::Var(lvl, ty)` through an arbitrary partial assignment
+  `ρ : Nat → Option (Var n)` into an arbitrary well-formed context `Γ` (no `en.d = n`, no
+  closed-term strengthening), paired with `ValRigidsBelow`/`EnvRigidsBelow` for frame lemmas.
+- States `EnvIndexInv` on `s.extended` (nonzero `id`, excluding `ROOT` and self-parented
+  `subst_root` nodes, `len = parent.len + 1`, `subst = parent.subst`, exact payload including
+  dense collapse), `LossyWF` (`epoch ≠ 0`), and `LevelArenaWF` (`levels[0] = .Zero` in both
+  level stores).
+- Defines ONE authoritative postcondition per operation (`StrongConvPost`, `EvalPost`, `WhnfPost`,
+  `DomainPost`, `InstPost`, `InferValPost`, `InferOnlyPost`, `InferFullPost`, `ConstTypePost`,
+  `SortLevelPost`, `TyPiPost`, `CheckArgPost`, `CheckTelescopePost`, `CheckValuePost`,
+  `CheckDeclPost`), shared verbatim between the function contracts and the cache invariants in
+  `Contracts.lean`.
+- `StrongConvPost` has NO eligibility premise and quantifies over compatible extensions
+  (`WorldCompat W W'`, `StoreExtends s s'`, `StoreCore W' s'`), avoiding both circularity with
+  `StoreInv` and bare-extension counterexamples.
 -/
+
+open Aeneas Aeneas.Std Metalean Metalean.Checker.Value CategoryTheory
+  Leap.EndStatement Leap.Refinement.Levels Leap.Refinement.Terms
 
 namespace Probe
 
-open Aeneas Aeneas.Std Result
-open Metalean
-open Metalean.Checker.Value
+/-! ### 1. Physical Sentinels and Table / Map / Index Invariants -/
 
-/-! ### Exact reviewed decoding relations (`LeapRefinement/Decode.lean`) -/
+def NONE_U32 : U32 := 4294967295#u32
+def STUCK_U32 : U32 := 4294967294#u32
+def UNUSED_V : U32 := 0#u32
+def ROOT_ENV : U32 := 0#u32
+def ANY_SCOPE : U32 := 4294967295#u32
+def ALL_VARIABLES : U64 := 18446744073709551615#u64
+def EMPTY_KEY : Array U32 2#usize := Array.make 2#usize (NONE_U32 :: NONE_U32 :: [])
 
-noncomputable def arenaCell {α : Type} (a : Kernel.verified_arena.Arena α) (i : Nat) : Option α :=
-  if hi : i ≤ Usize.max then
-    let idx := Usize.ofNatCore i (by
-      simp only [Usize.max, UScalarTy.numBits, Usize.numBits] at hi ⊢
-      have hpos : 0 < 2 ^ System.Platform.numBits := Nat.two_pow_pos _
-      omega)
-    letI := Classical.propDecidable
-    if h : ∃ o : Option α, Kernel.verified_arena.Arena.try_get a idx = Result.ok o then
-      Classical.choose h
-    else
-      none
-  else none
+def packPair (a b : U32) : Array U32 2#usize := Array.make 2#usize (a :: b :: [])
 
-theorem arenaCell_eq_of_try_get {α : Type} (a : Kernel.verified_arena.Arena α) (idx : Usize)
-    {o : Option α} (h : Kernel.verified_arena.Arena.try_get a idx = Result.ok o) :
-    arenaCell a idx.val = o := by
-  have hi : idx.val ≤ Usize.max := by
-    have hb := idx.hBounds
-    simp only [Usize.max, Usize.numBits, UScalarTy.numBits] at hb ⊢
-    omega
-  unfold arenaCell
-  rw [dite_eq_left_of_eq_true (eq_true hi)]
-  have hidx : Usize.ofNatCore idx.val (by
-      simp only [Usize.max, UScalarTy.numBits, Usize.numBits] at hi ⊢
-      have hpos : 0 < 2 ^ System.Platform.numBits := Nat.two_pow_pos _
-      omega) = idx := by
-    apply UScalar.eq_of_val_eq; rfl
-  dsimp only
-  have h' : Kernel.verified_arena.Arena.try_get a (Usize.ofNatCore idx.val (by
-      simp only [Usize.max, UScalarTy.numBits, Usize.numBits] at hi ⊢
-      have hpos : 0 < 2 ^ System.Platform.numBits := Nat.two_pow_pos _
-      omega)) = Result.ok o := by rw [hidx]; exact h
-  split
-  · rename_i hex
-    have hch := Classical.choose_spec hex
-    simpa using hch.symm.trans h'
-  · rename_i hne
-    exact absurd ⟨o, h'⟩ hne
+def slotKey0 {T : Type} (s : Kernel.table.Slot T) : U32 := s.key.val[0]!
+def slotKey1 {T : Type} (s : Kernel.table.Slot T) : U32 := s.key.val[1]!
 
-inductive RawUnivDenotes (levels : Nat → Option Kernel.level_ast.Univ)
-    (ps : List U32) (hnodup : ps.Nodup) : U32 → RawLevel ps.length → Prop where
-  | zero {l : U32} :
-      levels l.val = some .Zero →
-      RawUnivDenotes levels ps hnodup l .zero
-  | param {l p : U32} {i : Fin ps.length} :
-      levels l.val = some (.Param p) →
-      ps[i] = p →
-      RawUnivDenotes levels ps hnodup l (.param i)
-  | succ {l a : U32} {ra : RawLevel ps.length} :
-      levels l.val = some (.Succ a) →
-      RawUnivDenotes levels ps hnodup a ra →
-      RawUnivDenotes levels ps hnodup l (.succ ra)
-  | max {l a b : U32} {ra rb : RawLevel ps.length} :
-      levels l.val = some (.Max a b) →
-      RawUnivDenotes levels ps hnodup a ra →
-      RawUnivDenotes levels ps hnodup b rb →
-      RawUnivDenotes levels ps hnodup l (.max ra rb)
-  | imax {l a b : U32} {ra rb : RawLevel ps.length} :
-      levels l.val = some (.IMax a b) →
-      RawUnivDenotes levels ps hnodup a ra →
-      RawUnivDenotes levels ps hnodup b rb →
-      RawUnivDenotes levels ps hnodup l (.imax ra rb)
+/-- Every occupied slot in an open-addressed `table.Table` satisfies `P k₀ k₁ val`. -/
+def TableInv {T : Type} (tbl : Kernel.table.Table T) (P : U32 → U32 → T → Prop) : Prop :=
+  ∀ i (hi : i < tbl.slots.val.length),
+    let sl := tbl.slots.val[i]'hi
+    sl.key ≠ EMPTY_KEY → P (slotKey0 sl) (slotKey1 sl) sl.value
 
-def UnivDenotes (levels : Nat → Option Kernel.level_ast.Univ)
-    (ps : List U32) (hnodup : ps.Nodup) (l : U32) (u : Level ps.length) : Prop :=
-  ∃ rl, RawUnivDenotes levels ps hnodup l rl ∧ u = ⟦rl⟧
+/-- Well-formedness of a `table.Lossy` table: active epoch is nonzero (`table.rs:217,272–277`). -/
+def LossyWF {T : Type} {BITS : U32} (l : Kernel.table.Lossy T BITS) : Prop :=
+  l.epoch.val ≠ 0
 
-theorem RawUnivDenotes.functional {levels : Nat → Option Kernel.level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} {l : U32} {r₁ r₂ : RawLevel ps.length}
-    (h₁ : RawUnivDenotes levels ps hnodup l r₁)
-    (h₂ : RawUnivDenotes levels ps hnodup l r₂) : r₁ = r₂ := by
-  induction h₁ generalizing r₂ with
-  | zero hl =>
-    cases h₂ with
-    | zero _ => rfl
-    | param h _ | succ h _ | max h _ _ | imax h _ _ => rw [hl] at h; cases h
-  | param hl hi =>
-    cases h₂ with
-    | param hl' hi' =>
-      rw [hl] at hl'; cases hl'
-      have heq := List.Nodup.getElem_inj_iff hnodup |>.mp (hi.trans hi'.symm)
-      rw [Fin.ext heq]
-    | zero h | succ h _ | max h _ _ | imax h _ _ => rw [hl] at h; cases h
-  | succ hl _ ih =>
-    cases h₂ with
-    | succ hl' ha => rw [hl] at hl'; cases hl'; rw [ih ha]
-    | zero h | param h _ | max h _ _ | imax h _ _ => rw [hl] at h; cases h
-  | max hl _ _ iha ihb =>
-    cases h₂ with
-    | max hl' ha hb => rw [hl] at hl'; cases hl'; rw [iha ha, ihb hb]
-    | zero h | param h _ | succ h _ | imax h _ _ => rw [hl] at h; cases h
-  | imax hl _ _ iha ihb =>
-    cases h₂ with
-    | imax hl' ha hb => rw [hl] at hl'; cases hl'; rw [iha ha, ihb hb]
-    | zero h | param h _ | succ h _ | max h _ _ => rw [hl] at h; cases h
+/-- Every live slot (`slot.epoch = l.epoch`) in a `table.Lossy` satisfies `P k₀ k₁ val`
+where `slot.key = (k₀.val <<< 32) ||| k₁.val`. -/
+def LossyInv {T : Type} {BITS : U32} (l : Kernel.table.Lossy T BITS)
+    (P : U32 → U32 → T → Prop) : Prop :=
+  ∀ i (hi : i < l.slots.val.length),
+    let sl := l.slots.val[i]'hi
+    sl.epoch = l.epoch →
+    ∀ k₀ k₁ : U32, sl.key.val = k₀.val * 2 ^ 32 + k₁.val → P k₀ k₁ sl.value
 
-theorem UnivDenotes.functional {levels : Nat → Option Kernel.level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} {l : U32} {u₁ u₂ : Level ps.length}
-    (h₁ : UnivDenotes levels ps hnodup l u₁)
-    (h₂ : UnivDenotes levels ps hnodup l u₂) : u₁ = u₂ := by
-  obtain ⟨r₁, hr₁, rfl⟩ := h₁
-  obtain ⟨r₂, hr₂, rfl⟩ := h₂
-  rw [RawUnivDenotes.functional hr₁ hr₂]
+/-- Every entry `(k, v)` in a `HashMap` satisfies `P k v`. -/
+def HashMapInv {K V H A : Type}
+    (m : std.collections.hash.map.HashMap K V H A)
+    (P : K → V → Prop) : Prop :=
+  ∀ k v, (k, v) ∈ m.contents.entries → P k v
 
-/-! ### Vertical-cut expression denotation (`EndStatement.Syntax.ExprDenotes` on `{Bound, Sort, Lam, Pi}`) -/
+/-! ### 2. Evaluator World, Compatibility, and Environment Declaration Link -/
 
-inductive CutExprDenotes {ζ : Sigs}
-    (nodes : Nat → Option Kernel.expr_ast.Node)
-    (levels : Nat → Option Kernel.level_ast.Univ)
-    (ps : List U32) (hnodup : ps.Nodup) :
-    {n : Nat} → U32 → Expr ζ ps.length n → Prop where
-  | bound {n : Nat} {e idx : U32} (hlt : idx.val < n) :
-      nodes e.val = some (.Bound idx) →
-      CutExprDenotes nodes levels ps hnodup e (.var (⟨n - 1 - idx.val, by omega⟩ : Var n))
-  | sort {n : Nat} {e l : U32} {u : Level ps.length} :
-      nodes e.val = some (.«Sort» l) →
-      UnivDenotes levels ps hnodup l u →
-      CutExprDenotes nodes levels ps hnodup e (.sort u)
-  | lam {n : Nat} {e t b : U32} {t' : Expr ζ ps.length n} {b' : Expr ζ ps.length (n + 1)} :
-      nodes e.val = some (.Lam t b) →
-      CutExprDenotes nodes levels ps hnodup t t' →
-      CutExprDenotes nodes levels ps hnodup b b' →
-      CutExprDenotes nodes levels ps hnodup e (.lam t' b')
-  | pi {n : Nat} {e t b : U32} {t' : Expr ζ ps.length n} {b' : Expr ζ ps.length (n + 1)} :
-      nodes e.val = some (.Pi t b) →
-      CutExprDenotes nodes levels ps hnodup t t' →
-      CutExprDenotes nodes levels ps hnodup b b' →
-      CutExprDenotes nodes levels ps hnodup e (.forallE t' b')
-
-theorem CutExprDenotes.functional {ζ : Sigs}
-    {nodes : Nat → Option Kernel.expr_ast.Node}
-    {levels : Nat → Option Kernel.level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} {n : Nat} {e : U32} {r₁ r₂ : Expr ζ ps.length n}
-    (h₁ : CutExprDenotes nodes levels ps hnodup e r₁)
-    (h₂ : CutExprDenotes nodes levels ps hnodup e r₂) : r₁ = r₂ := by
-  induction h₁ with
-  | bound _ hn =>
-    cases h₂ with
-    | bound _ hn' => rw [hn] at hn'; cases Option.some.inj hn'; rfl
-    | sort h _ | lam h _ _ | pi h _ _ => rw [hn] at h; cases h
-  | sort hn hu =>
-    cases h₂ with
-    | sort hn' hu' =>
-      rw [hn] at hn'; cases Option.some.inj hn'
-      rw [UnivDenotes.functional hu hu']
-    | bound _ h | lam h _ _ | pi h _ _ => rw [hn] at h; cases h
-  | lam hn _ _ iht ihb =>
-    cases h₂ with
-    | lam hn' ht hb => rw [hn] at hn'; cases Option.some.inj hn'; rw [iht ht, ihb hb]
-    | bound _ h | sort h _ | pi h _ _ => rw [hn] at h; cases h
-  | pi hn _ _ iht ihb =>
-    cases h₂ with
-    | pi hn' ht hb => rw [hn] at hn'; cases Option.some.inj hn'; rw [iht ht, ihb hb]
-    | bound _ h | sort h _ | lam h _ _ => rw [hn] at h; cases h
-
-/-- Syntactic loose de Bruijn index membership (Lemma 2 `FV(e)`). -/
-inductive LooseIn (nodes : Nat → Option Kernel.expr_ast.Node) : U32 → Nat → Prop where
-  | bound {e idx : U32} : nodes e.val = some (.Bound idx) → LooseIn nodes e idx.val
-  | lamDom {e t b : U32} {i : Nat} :
-      nodes e.val = some (.Lam t b) → LooseIn nodes t i → LooseIn nodes e i
-  | lamBody {e t b : U32} {i : Nat} :
-      nodes e.val = some (.Lam t b) → LooseIn nodes b (i + 1) → LooseIn nodes e i
-  | piDom {e t b : U32} {i : Nat} :
-      nodes e.val = some (.Pi t b) → LooseIn nodes t i → LooseIn nodes e i
-  | piBody {e t b : U32} {i : Nat} :
-      nodes e.val = some (.Pi t b) → LooseIn nodes b (i + 1) → LooseIn nodes e i
-
-/-- Lemma 2 support invariance: substitutions agreeing on `LooseIn nodes e` give equal results. -/
-theorem CutExprDenotes.subst_eq_of_loose_agree {ζ : Sigs}
-    {nodes : Nat → Option Kernel.expr_ast.Node}
-    {levels : Nat → Option Kernel.level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} {k : Nat} {e : U32} {r : Expr ζ ps.length k}
-    (hd : CutExprDenotes nodes levels ps hnodup e r) :
-    ∀ {n : Nat} {σ₁ σ₂ : Subst ζ ps.length k n},
-      (∀ i : Fin k, LooseIn nodes e (k - 1 - i.val) → σ₁ i = σ₂ i) →
-      r.subst σ₁ = r.subst σ₂ := by
-  induction hd with
-  | @bound k' e' idx hlt hn =>
-    intro n σ₁ σ₂ hagree
-    have hidx : k' - 1 - (k' - 1 - idx.val) = idx.val := by omega
-    exact hagree ⟨k' - 1 - idx.val, by omega⟩ (by rw [hidx]; exact .bound hn)
-  | sort _ _ =>
-    intro n σ₁ σ₂ _; rfl
-  | @lam k' e' t b t' b' hn _ _ iht ihb =>
-    intro n σ₁ σ₂ hagree
-    simp only [Expr.subst]
-    congr 1
-    · exact iht fun i hi => hagree i (.lamDom hn hi)
-    · apply ihb
-      intro i
-      refine Fin.lastCases ?_ ?_ i
-      · intro _; simp [Subst.lift]
-      · intro j hi
-        simp only [Subst.lift, Fin.val_castSucc, j.isLt, ↓reduceDIte]
-        have hidx : k' - j.val = (k' - 1 - j.val) + 1 := by omega
-        have hi' : LooseIn nodes b ((k' - 1 - j.val) + 1) := by
-          simpa [Fin.val_castSucc, hidx] using hi
-        rw [hagree j (.lamBody hn hi')]
-  | @pi k' e' t b t' b' hn _ _ iht ihb =>
-    intro n σ₁ σ₂ hagree
-    simp only [Expr.subst]
-    congr 1
-    · exact iht fun i hi => hagree i (.piDom hn hi)
-    · apply ihb
-      intro i
-      refine Fin.lastCases ?_ ?_ i
-      · intro _; simp [Subst.lift]
-      · intro j hi
-        simp only [Subst.lift, Fin.val_castSucc, j.isLt, ↓reduceDIte]
-        have hidx : k' - j.val = (k' - 1 - j.val) + 1 := by omega
-        have hi' : LooseIn nodes b ((k' - 1 - j.val) + 1) := by
-          simpa [Fin.val_castSucc, hidx] using hi
-        rw [hagree j (.piBody hn hi')]
-
-/-- Metalean helper: `lam` typing inversion with full type equality. -/
-theorem defeq_lam_ty_inv {ζ : Sigs} {E : Env ζ}
-    {ℓ n : Nat} {Γ : Ctx ζ ℓ 0 n} {t₁ T : Expr ζ ℓ n} {e' : Expr ζ ℓ (n + 1)}
-    (hΓ : E[Γ] ⊢ ok) (h : E[Γ] ⊢ t₁.lam e' : T) :
-    ∃ (l₁ u₁ : Level ℓ) (B : Expr ζ ℓ (n + 1)),
-      E[Γ] ⊢ t₁ : .sort l₁ ∧ E[Γ.snoc t₁] ⊢ B : .sort u₁ ∧
-      E[Γ.snoc t₁] ⊢ e' : B ∧ E[Γ] ⊢ T ≡ t₁.forallE B typ := by
-  obtain ⟨B, hb, hT⟩ := DefeqR.lam_inv h hΓ
-  obtain ⟨_, hPi⟩ := hT.right
-  obtain ⟨l₁, u₁, hd₁, hB₁, _⟩ := Defeq.forallE_ty_inv hPi
-  exact ⟨l₁, u₁, B, hd₁, hB₁, hb, hT⟩
-
-theorem defeq_wkLE_snoc {ζ : Sigs} {E : Env ζ} {ℓ n p : Nat} {Γ : Ctx ζ ℓ 0 n}
-    (hnp : n ≤ p) (Δ : Ctx ζ ℓ n p) {D : Expr ζ ℓ n} {e B : Expr ζ ℓ (n + 1)}
-    (hty : E[Γ.snoc D] ⊢ e : B) :
-    E[(Γ ++ Δ).snoc (Expr.wkLE hnp D)] ⊢
-      e.rename (Ren.lift fun v => v.castLE hnp) :
-      B.rename (Ren.lift fun v => v.castLE hnp) := by
-  induction Δ with
-  | nil =>
-    have hren : (Ren.lift fun v : Var n => v.castLE (Nat.le_refl n)) = Ren.id := by
-      funext v; cases v using Fin.lastCases <;> simp [Ren.lift, Ren.id]
-    rw [hren, Expr.rename_id, Expr.rename_id]
-    simpa [Expr.wkLE_refl] using hty
-  | @snoc m Δ t ih =>
-    have hle : n ≤ m := Δ.le
-    have h1 := Defeq.wkFrom (Γ ++ Δ) (.snoc .nil (Expr.wkLE hle D)) t (ih hle)
-    have hren_eq : ∀ (x : Expr ζ ℓ (n + 1)),
-        (x.rename (Ren.lift fun v => v.castLE hle)).wkFrom m =
-          x.rename (Ren.lift fun v => v.castLE (Nat.le_succ_of_le hle)) := by
-      intro x
-      rw [Expr.wkFrom, Expr.rename_rename]
-      congr 1
-      funext v
-      cases v using Fin.lastCases with
-      | last => simp [Ren.comp, Ren.lift, Ren.wkFrom]
-      | cast v =>
-        have hlt : v.val < m := Nat.lt_of_lt_of_le v.isLt hle
-        simp [Ren.comp, Ren.lift, Ren.wkFrom, hlt]
-    rw [hren_eq, hren_eq] at h1
-    have hins : (Γ ++ Δ).insert t (.snoc .nil (Expr.wkLE hle D)) =
-        (Γ ++ Δ.snoc t).snoc (Expr.wkLE (Nat.le_succ_of_le hle) D) := by
-      change ((Γ ++ Δ).snoc t).snoc (Expr.wkLE hle D).wk = _
-      rw [Tele.append_snoc, Expr.wk_wkLE]
-    rwa [hins] at h1
-
-/-- Typed substitution congruence for `CutExprDenotes` restricted to `LooseIn`. -/
-theorem ctx_snoc_append {ζ : Sigs} {ℓ n p : Nat} (Γ : Ctx ζ ℓ 0 n) (D : Expr ζ ℓ n)
-    (Δ : Ctx ζ ℓ (n + 1) p) :
-    (Γ.snoc D) ++ Δ = Γ ++ (Ctx.snoc .nil D ++ Δ) := by
-  induction Δ with
-  | nil => rfl
-  | snoc Δ' t ih =>
-    change ((Γ.snoc D) ++ Δ').snoc t = (Γ ++ (Ctx.snoc .nil D ++ Δ')).snoc t
-    rw [ih]
-
-theorem CutExprDenotes.subst_coherent {ζ : Sigs} {E : Env ζ}
-    {nodes : Nat → Option Kernel.expr_ast.Node}
-    {levels : Nat → Option Kernel.level_ast.Univ}
-    {ps : List U32} {hnodup : ps.Nodup} {k : Nat} {e : U32} {r : Expr ζ ps.length k}
-    (hd : CutExprDenotes nodes levels ps hnodup e r) :
-    ∀ {n : Nat} {Γ : Ctx ζ ps.length 0 n} {σ₁ σ₂ : Subst ζ ps.length k n}
-      {T₁ T₂ : Expr ζ ps.length n},
-      E[Γ] ⊢ ok →
-      (∀ (p : Nat) (hnp : n ≤ p) (Δ : Ctx ζ ps.length n p), E[Γ ++ Δ] ⊢ ok →
-        ∀ (i : Var k), LooseIn nodes e (k - 1 - i.val) →
-          ∀ (U₁ U₂ : Expr ζ ps.length p),
-            E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₁ i) : U₁ →
-            E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₂ i) : U₂ →
-            E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₁ i) ≡ Expr.wkLE hnp (σ₂ i) : U₁) →
-      E[Γ] ⊢ r.subst σ₁ : T₁ →
-      E[Γ] ⊢ r.subst σ₂ : T₂ →
-      E[Γ] ⊢ r.subst σ₁ ≡ r.subst σ₂ : T₁ := by
-  induction hd with
-  | @bound k' e' idx hlt hn =>
-    intro n Γ σ₁ σ₂ T₁ T₂ hΓ hσ ht₁ ht₂
-    have hidx : k' - 1 - (k' - 1 - idx.val) = idx.val := by omega
-    have h1 := hσ n (Nat.le_refl n) .nil (by simpa using hΓ) ⟨k' - 1 - idx.val, by omega⟩
-      (by rw [hidx]; exact .bound hn) T₁ T₂
-      (by simpa [Expr.wkLE_refl] using ht₁) (by simpa [Expr.wkLE_refl] using ht₂)
-    simpa [Expr.wkLE_refl] using h1
-  | sort _ _ =>
-    intro n Γ σ₁ σ₂ T₁ T₂ _ _ ht₁ _
-    exact ht₁
-  | @lam k' e' t b t' b' hn _ _ iht ihb =>
-    intro n Γ σ₁ σ₂ T₁ T₂ hΓ hσ ht₁ ht₂
-    simp only [Expr.subst] at ht₁ ht₂ ⊢
-    obtain ⟨l₁, u₁, B₁, hd₁, hB₁, hb₁, hT₁⟩ := defeq_lam_ty_inv hΓ ht₁
-    obtain ⟨_, _, _, hd₂, _, hb₂, _⟩ := defeq_lam_ty_inv hΓ ht₂
-    have hD : E[Γ] ⊢ t'.subst σ₁ ≡ t'.subst σ₂ : .sort l₁ :=
-      iht hΓ (fun p hnp Δ hΓΔ i hi => hσ p hnp Δ hΓΔ i (.lamDom hn hi)) hd₁ hd₂
-    have hΓ' : E[Γ.snoc (t'.subst σ₁)] ⊢ ok := .snoc hΓ ⟨_, hd₁⟩
-    have hb₂' := Defeq.snocConvTy (TypeEq.ofDefEq hD.symm) hb₂
-    have hσ' : ∀ (p : Nat) (hnp : n + 1 ≤ p) (Δ : Ctx ζ ps.length (n + 1) p),
-        E[(Γ.snoc (t'.subst σ₁)) ++ Δ] ⊢ ok →
-        ∀ (i : Var (k' + 1)), LooseIn nodes b (k' + 1 - 1 - i.val) →
-          ∀ (U₁ U₂ : Expr ζ ps.length p),
-            E[(Γ.snoc (t'.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₁.lift i) : U₁ →
-            E[(Γ.snoc (t'.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₂.lift i) : U₂ →
-            E[(Γ.snoc (t'.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₁.lift i) ≡ Expr.wkLE hnp (σ₂.lift i) : U₁ := by
-      intro p hnp Δ hΓΔ i
-      refine Fin.lastCases ?_ ?_ i
-      · intro _ U₁ U₂ hu₁ _
-        simp only [Subst.lift, Fin.val_last, lt_self_iff_false, ↓reduceDIte] at hu₁ ⊢
-        exact hu₁
-      · intro j hi U₁ U₂ hu₁ hu₂
-        simp only [Subst.lift, Fin.val_castSucc, j.isLt, ↓reduceDIte, Expr.wkLE_wk] at hu₁ hu₂ ⊢
-        have hnp0 : n ≤ p := by omega
-        have hctx : (Γ.snoc (t'.subst σ₁)) ++ Δ = Γ ++ (Ctx.snoc .nil (t'.subst σ₁) ++ Δ) :=
-          ctx_snoc_append Γ _ Δ
-        rw [hctx] at hΓΔ hu₁ hu₂ ⊢
-        have hj := j.isLt
-        have hidx : k' - j.val = (k' - 1 - j.val) + 1 := by omega
-        have hi' : LooseIn nodes b ((k' - 1 - j.val) + 1) := by
-          simpa [Fin.val_castSucc, hidx] using hi
-        exact hσ p hnp0 (Ctx.snoc .nil (t'.subst σ₁) ++ Δ) hΓΔ j (.lamBody hn hi') U₁ U₂ hu₁ hu₂
-    have hbEq := ihb hΓ' hσ' hb₁ hb₂'
-    exact hT₁.symm.conv (.lamDF hD hB₁ (Defeq.snocConvTy (TypeEq.ofDefEq hD) hB₁) hbEq
-      (Defeq.snocConvTy (TypeEq.ofDefEq hD) hbEq))
-  | @pi k' e' t b t' b' hn _ _ iht ihb =>
-    intro n Γ σ₁ σ₂ T₁ T₂ hΓ hσ ht₁ ht₂
-    simp only [Expr.subst] at ht₁ ht₂ ⊢
-    obtain ⟨l₁, l₂, hd₁, hb₁, hT₁⟩ := Defeq.forallE_ty_inv ht₁
-    obtain ⟨_, _, hd₂, hb₂, _⟩ := Defeq.forallE_ty_inv ht₂
-    have hD : E[Γ] ⊢ t'.subst σ₁ ≡ t'.subst σ₂ : .sort l₁ :=
-      iht hΓ (fun p hnp Δ hΓΔ i hi => hσ p hnp Δ hΓΔ i (.piDom hn hi)) hd₁ hd₂
-    have hΓ' : E[Γ.snoc (t'.subst σ₁)] ⊢ ok := .snoc hΓ ⟨_, hd₁⟩
-    have hb₂' := Defeq.snocConvTy (TypeEq.ofDefEq hD.symm) hb₂
-    have hσ' : ∀ (p : Nat) (hnp : n + 1 ≤ p) (Δ : Ctx ζ ps.length (n + 1) p),
-        E[(Γ.snoc (t'.subst σ₁)) ++ Δ] ⊢ ok →
-        ∀ (i : Var (k' + 1)), LooseIn nodes b (k' + 1 - 1 - i.val) →
-          ∀ (U₁ U₂ : Expr ζ ps.length p),
-            E[(Γ.snoc (t'.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₁.lift i) : U₁ →
-            E[(Γ.snoc (t'.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₂.lift i) : U₂ →
-            E[(Γ.snoc (t'.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₁.lift i) ≡ Expr.wkLE hnp (σ₂.lift i) : U₁ := by
-      intro p hnp Δ hΓΔ i
-      refine Fin.lastCases ?_ ?_ i
-      · intro _ U₁ U₂ hu₁ _
-        simp only [Subst.lift, Fin.val_last, lt_self_iff_false, ↓reduceDIte] at hu₁ ⊢
-        exact hu₁
-      · intro j hi U₁ U₂ hu₁ hu₂
-        simp only [Subst.lift, Fin.val_castSucc, j.isLt, ↓reduceDIte, Expr.wkLE_wk] at hu₁ hu₂ ⊢
-        have hnp0 : n ≤ p := by omega
-        have hctx : (Γ.snoc (t'.subst σ₁)) ++ Δ = Γ ++ (Ctx.snoc .nil (t'.subst σ₁) ++ Δ) :=
-          ctx_snoc_append Γ _ Δ
-        rw [hctx] at hΓΔ hu₁ hu₂ ⊢
-        have hj := j.isLt
-        have hidx : k' - j.val = (k' - 1 - j.val) + 1 := by omega
-        have hi' : LooseIn nodes b ((k' - 1 - j.val) + 1) := by
-          simpa [Fin.val_castSucc, hidx] using hi
-        exact hσ p hnp0 (Ctx.snoc .nil (t'.subst σ₁) ++ Δ) hΓΔ j (.piBody hn hi') U₁ U₂ hu₁ hu₂
-    have hbEq := ihb hΓ' hσ' hb₁ hb₂'
-    exact hT₁.symm.conv (.forallEDF hD hbEq (Defeq.snocConvTy (TypeEq.ofDefEq hD) hbEq))
-
-/-! ### Generic table invariants, store monotonicity, and environment chains -/
-
-def TableInv {T : Type} (t : Kernel.table.Table T) (P : Array U32 2#usize → T → Prop) : Prop :=
-  ∀ s ∈ t.slots.val, s.key ≠ Kernel.table.EMPTY → P s.key s.value
-
-def LossyInv {T : Type} {BITS : U32} (t : Kernel.table.Lossy T BITS) (P : U64 → T → Prop) : Prop :=
-  ∀ s ∈ t.slots.val, s.epoch = t.epoch → P s.key s.value
-
-def EnvIndexInv (ei : Kernel.nbe.env_index.EnvIndex) : Prop :=
-  (ei.id_mask.bv &&& (ei.id_mask.bv + 1#32)) = 0#32 ∧
-  ∀ w ∈ ei.slots.val, w ≠ 0#u32 → (w &&& ei.id_mask) ≠ 0#u32
-
-def ArenaExt {α : Type} (a b : Kernel.verified_arena.Arena α) : Prop :=
-  ∀ i x, arenaCell a i = some x → arenaCell b i = some x
-
-structure StoreExtends (s₁ s₂ : Kernel.nbe.Store) : Prop where
-  valsLen : s₁.vals.val.length ≤ s₂.vals.val.length
-  valsSame : ∀ i (hi : i < s₁.vals.val.length),
-    (s₂.vals.val[i]'(Nat.lt_of_lt_of_le hi valsLen)).val = (s₁.vals.val[i]'hi).val
-  envsLen : s₁.envs.val.length ≤ s₂.envs.val.length
-  envsSame : ∀ i (hi : i < s₁.envs.val.length),
-    (s₂.envs.val[i]'(Nat.lt_of_lt_of_le hi envsLen)).parent = (s₁.envs.val[i]'hi).parent ∧
-    (s₂.envs.val[i]'(Nat.lt_of_lt_of_le hi envsLen)).value = (s₁.envs.val[i]'hi).value ∧
-    (s₂.envs.val[i]'(Nat.lt_of_lt_of_le hi envsLen)).len = (s₁.envs.val[i]'hi).len ∧
-    (s₂.envs.val[i]'(Nat.lt_of_lt_of_le hi envsLen)).subst = (s₁.envs.val[i]'hi).subst ∧
-    (s₂.envs.val[i]'(Nat.lt_of_lt_of_le hi envsLen)).frame_start = (s₁.envs.val[i]'hi).frame_start ∧
-    (s₂.envs.val[i]'(Nat.lt_of_lt_of_le hi envsLen)).base = (s₁.envs.val[i]'hi).base
-  uLevelsExt : ArenaExt s₁.u.levels s₂.u.levels
-
-theorem StoreExtends.refl (s : Kernel.nbe.Store) : StoreExtends s s where
-  valsLen := Nat.le_refl _
-  valsSame _ _ := rfl
-  envsLen := Nat.le_refl _
-  envsSame _ _ := ⟨rfl, rfl, rfl, rfl, rfl, rfl⟩
-  uLevelsExt _ _ h := h
-
-theorem StoreExtends.trans {s₁ s₂ s₃ : Kernel.nbe.Store}
-    (h₁ : StoreExtends s₁ s₂) (h₂ : StoreExtends s₂ s₃) : StoreExtends s₁ s₃ where
-  valsLen := Nat.le_trans h₁.valsLen h₂.valsLen
-  valsSame i hi :=
-    (h₂.valsSame i (Nat.lt_of_lt_of_le hi h₁.valsLen)).trans (h₁.valsSame i hi)
-  envsLen := Nat.le_trans h₁.envsLen h₂.envsLen
-  envsSame i hi := by
-    have hi₂ := Nat.lt_of_lt_of_le hi h₁.envsLen
-    obtain ⟨p1, v1, l1, su1, f1, b1⟩ := h₁.envsSame i hi
-    obtain ⟨p2, v2, l2, su2, f2, b2⟩ := h₂.envsSame i hi₂
-    exact ⟨p2.trans p1, v2.trans v1, l2.trans l1, su2.trans su1, f2.trans f1, b2.trans b1⟩
-  uLevelsExt i x hx := h₂.uLevelsExt i x (h₁.uLevelsExt i x hx)
-
+/-- Logical world for a checking run (`ideas/kernel-refinement.md` §2).
+No `sortLevelsValid` premise: universe scoping is established per expression by `level_allowed`
+in full inference and `check_constant`. -/
 structure EvalWorld where
   ζ : Sigs
   E : Env ζ
   hE : EnvWF E
+  K : HeadRuleSet ζ
+  pre : punitEnv.as ⟶ E.as
+  B : BindingTable E pre
+  nodes : Nat → Option Kernel.expr_ast.Node
+  «meta» : Nat → Option Kernel.scope_backend.Meta
+  srcLevels : Nat → Option Kernel.level_ast.Univ
   ps : List U32
   hnodup : ps.Nodup
-  nodes : Nat → Option Kernel.expr_ast.Node
-  srcLevels : Nat → Option Kernel.level_ast.Univ
-  srcZeroLevel : srcLevels 0 = some .Zero
-  sortLevelsValid : ∀ e l, nodes e = some (.«Sort» l) → ∃ u, UnivDenotes srcLevels ps hnodup l u
+  unsafe_ : Bool
+  partial_ : Bool
 
-inductive ConsChainEnv (envs : List Kernel.nbe.EnvNode) : Kernel.nbe.EnvId → Nat → Prop where
-  | root {e : Kernel.nbe.EnvId} (he : e.val < envs.length) :
-      (envs[e.val]'he).len = 0#u32 →
-      (envs[e.val]'he).subst = Kernel.nbe.NONE →
-      (envs[e.val]'he).frame_start = Kernel.nbe.NONE →
-      ConsChainEnv envs e 0
-  | cons {e : Kernel.nbe.EnvId} {k : Nat} (he : e.val < envs.length) :
-      (envs[e.val]'he).len.val = k + 1 →
-      (envs[e.val]'he).subst = Kernel.nbe.NONE →
-      (envs[e.val]'he).frame_start = Kernel.nbe.NONE →
-      (envs[e.val]'he).base.val < envs.length →
-      ConsChainEnv envs (envs[e.val]'he).parent k →
-      ConsChainEnv envs e (k + 1)
+/-- Compatibility between an insertion world `W₁` and a future observation world `W₂`
+(extended arenas, compatible authorization and declaration view). -/
+structure WorldCompat (W₁ W₂ : EvalWorld) : Prop where
+  sameSig : W₂.ζ = W₁.ζ
+  sameEnv : HEq W₂.E W₁.E
+  sameRules : HEq W₂.K W₁.K
+  samePre : HEq W₂.pre W₁.pre
+  sameBinding : HEq W₂.B W₁.B
+  sameParams : W₂.ps = W₁.ps
+  nodesExt : ∀ i nd, W₁.nodes i = some nd → W₂.nodes i = some nd
+  metaExt : ∀ i md, W₁.meta i = some md → W₂.meta i = some md
+  srcLevelsExt : ∀ i lv, W₁.srcLevels i = some lv → W₂.srcLevels i = some lv
+  unsafeCompat : W₁.unsafe_ = W₂.unsafe_
+  partialCompat : W₁.partial_ = W₂.partial_
 
-theorem ConsChainEnv.unique_len {envs : List Kernel.nbe.EnvNode} {e : Kernel.nbe.EnvId}
-    {k₁ k₂ : Nat} (h₁ : ConsChainEnv envs e k₁) (h₂ : ConsChainEnv envs e k₂) : k₁ = k₂ := by
-  cases h₁ with
-  | root _ hl₁ _ _ =>
-    cases h₂ with
-    | root _ _ _ _ => rfl
-    | cons _ hl₂ _ _ _ _ => rw [hl₁] at hl₂; simp at hl₂
-  | cons _ hl₁ _ _ _ _ =>
-    cases h₂ with
-    | root _ hl₂ _ _ => rw [hl₂] at hl₁; simp at hl₁
-    | cons _ hl₂ _ _ _ _ => omega
+theorem WorldCompat.refl (W : EvalWorld) : WorldCompat W W where
+  sameSig := rfl
+  sameEnv := HEq.rfl
+  sameRules := HEq.rfl
+  samePre := HEq.rfl
+  sameBinding := HEq.rfl
+  sameParams := rfl
+  nodesExt := fun _ _ h => h
+  metaExt := fun _ _ h => h
+  srcLevelsExt := fun _ _ h => h
+  unsafeCompat := rfl
+  partialCompat := rfl
 
-inductive EnvChainGet (envs : List Kernel.nbe.EnvNode) : Kernel.nbe.EnvId → Nat → Kernel.nbe.V → Prop where
-  | zero {e : Kernel.nbe.EnvId} (he : e.val < envs.length) :
-      (envs[e.val]'he).len.val > 0 →
-      (envs[e.val]'he).frame_start = Kernel.nbe.NONE →
-      EnvChainGet envs e 0 (envs[e.val]'he).value
-  | succ {e : Kernel.nbe.EnvId} {i : Nat} {v : Kernel.nbe.V} (he : e.val < envs.length) :
-      (envs[e.val]'he).len.val > 0 →
-      (envs[e.val]'he).frame_start = Kernel.nbe.NONE →
-      EnvChainGet envs (envs[e.val]'he).parent i v →
-      EnvChainGet envs e (i + 1) v
+theorem WorldCompat.trans {W₁ W₂ W₃ : EvalWorld}
+    (h₁₂ : WorldCompat W₁ W₂) (h₂₃ : WorldCompat W₂ W₃) : WorldCompat W₁ W₃ where
+  sameSig := h₂₃.sameSig.trans h₁₂.sameSig
+  sameEnv := h₂₃.sameEnv.trans h₁₂.sameEnv
+  sameRules := h₂₃.sameRules.trans h₁₂.sameRules
+  samePre := h₂₃.samePre.trans h₁₂.samePre
+  sameBinding := h₂₃.sameBinding.trans h₁₂.sameBinding
+  sameParams := h₂₃.sameParams.trans h₁₂.sameParams
+  nodesExt := fun i nd h => h₂₃.nodesExt i nd (h₁₂.nodesExt i nd h)
+  metaExt := fun i md h => h₂₃.metaExt i md (h₁₂.metaExt i md h)
+  srcLevelsExt := fun i lv h => h₂₃.srcLevelsExt i lv (h₁₂.srcLevelsExt i lv h)
+  unsafeCompat := h₁₂.unsafeCompat.trans h₂₃.unsafeCompat
+  partialCompat := h₁₂.partialCompat.trans h₂₃.partialCompat
 
-theorem EnvChainGet.functional {envs : List Kernel.nbe.EnvNode} {e : Kernel.nbe.EnvId} {i : Nat}
-    {v₁ v₂ : Kernel.nbe.V} (h₁ : EnvChainGet envs e i v₁) (h₂ : EnvChainGet envs e i v₂) :
-    v₁ = v₂ := by
-  induction h₁ with
-  | zero _ _ _ => cases h₂; rfl
-  | succ _ _ _ _ ih => cases h₂ with | succ _ _ _ h₂' => exact ih h₂'
+/-- Every authorized declaration visible through `Kernel.env.Environment.get env n` resolves in
+`W.B`, has a closed well-formed source type `d.ty` under `d.params`, and its `denoteCoord`
+reading at any matching level list `ls` has that instantiated type in `W.E` under `W.K`. -/
+def EnvDeclSound (W : EvalWorld) (env : Kernel.env.Environment) : Prop :=
+  ∀ (n : U32) (d : Kernel.env.Decl),
+    Kernel.env.Environment.get env n = Result.ok (core.result.Result.Ok d) →
+    (W.unsafe_ = false → d.unsafe_ = false) →
+    (W.partial_ = false → d.partial = false) →
+    ∃ (occ : Occurrence) (rc : RoleCoord (ζ := W.ζ)) (hnd : d.params.val.Nodup)
+      (ty₀ : Expr W.ζ d.params.val.length 0) (u : Level d.params.val.length),
+      W.B.resolve n = some occ ∧
+      W.B.coord occ = some rc ∧
+      ExprDenotes W.E W.K W.B W.nodes W.srcLevels d.params.val hnd .nil (fun _ => none) d.ty ty₀ ∧
+      (W.E[.nil] ⊢[W.K] ty₀ : .sort u) ∧
+      (∀ (ls : List (Level W.ps.length)) (hlen : ls.length = d.params.val.length),
+        let lsFun : Param d.params.val.length → Level W.ps.length := fun i => ls[i.val]'(by omega)
+        ∃ t : Expr W.ζ W.ps.length 0,
+          denoteCoord W.E W.B rc ls = some t ∧
+          (W.E[.nil] ⊢[W.K] t : ty₀{lsFun}))
 
-theorem EnvChainGet.mono {s₁ s₂ : Kernel.nbe.Store} (hext : StoreExtends s₁ s₂)
-    {e : Kernel.nbe.EnvId} {i : Nat} {v : Kernel.nbe.V}
-    (h : EnvChainGet s₁.envs.val e i v) : EnvChainGet s₂.envs.val e i v := by
-  induction h with
-  | @zero e' he hpos hfr =>
-    have he₂ := Nat.lt_of_lt_of_le he hext.envsLen
-    obtain ⟨_, hv, hl, _, hf, _⟩ := hext.envsSame e'.val he
-    rw [← hv]
-    exact .zero he₂ (by rw [hl]; exact hpos) (hf.trans hfr)
-  | @succ e' i' v' he hpos hfr _ ih =>
-    have he₂ := Nat.lt_of_lt_of_le he hext.envsLen
-    obtain ⟨hp, _, hl, _, hf, _⟩ := hext.envsSame e'.val he
-    exact .succ he₂ (by rw [hl]; exact hpos) (hf.trans hfr) (by rw [hp]; exact ih)
+/-! ### 3. Free Variables, `HasFree`, Metadata Soundness, and Support Re-indexing (Lemma 2(3)) -/
 
-theorem ConsChainEnv.mono {s₁ s₂ : Kernel.nbe.Store} (hext : StoreExtends s₁ s₂)
-    {e : Kernel.nbe.EnvId} {k : Nat} (h : ConsChainEnv s₁.envs.val e k) :
-    ConsChainEnv s₂.envs.val e k := by
-  induction h with
-  | root he hl hs hf =>
-    have he₂ := Nat.lt_of_lt_of_le he hext.envsLen
-    obtain ⟨_, _, hl', hs', hf', _⟩ := hext.envsSame _ he
-    exact .root he₂ (hl'.trans hl) (hs'.trans hs) (hf'.trans hf)
-  | cons he hl hs hf hb _ ih =>
-    have he₂ := Nat.lt_of_lt_of_le he hext.envsLen
-    obtain ⟨hp', _, hl', hs', hf', hb'⟩ := hext.envsSame _ he
-    exact .cons he₂ (by rw [hl']; exact hl) (hs'.trans hs) (hf'.trans hf)
-      (by rw [hb']; exact Nat.lt_of_lt_of_le hb hext.envsLen) (by rw [hp']; exact ih)
+/-- `LooseIn nodes e i` holds when de Bruijn index `i` occurs free in node `e`. -/
+inductive LooseIn (nodes : Nat → Option Kernel.expr_ast.Node) : U32 → Nat → Prop where
+  | bound {e idx} :
+      nodes e.val = some (.Bound idx) → LooseIn nodes e idx.val
+  | appL {e f a i} :
+      nodes e.val = some (.App f a) → LooseIn nodes f i → LooseIn nodes e i
+  | appR {e f a i} :
+      nodes e.val = some (.App f a) → LooseIn nodes a i → LooseIn nodes e i
+  | lamDom {e d b i} :
+      nodes e.val = some (.Lam d b) → LooseIn nodes d i → LooseIn nodes e i
+  | lamBody {e d b i} :
+      nodes e.val = some (.Lam d b) → LooseIn nodes b (i + 1) → LooseIn nodes e i
+  | piDom {e d b i} :
+      nodes e.val = some (.Pi d b) → LooseIn nodes d i → LooseIn nodes e i
+  | piBody {e d b i} :
+      nodes e.val = some (.Pi d b) → LooseIn nodes b (i + 1) → LooseIn nodes e i
+  | letTy {e t v b i} :
+      nodes e.val = some (.Let t v b) → LooseIn nodes t i → LooseIn nodes e i
+  | letVal {e t v b i} :
+      nodes e.val = some (.Let t v b) → LooseIn nodes v i → LooseIn nodes e i
+  | letBody {e t v b i} :
+      nodes e.val = some (.Let t v b) → LooseIn nodes b (i + 1) → LooseIn nodes e i
+  | proj {e owner idx s i} :
+      nodes e.val = some (.Proj owner idx s) → LooseIn nodes s i → LooseIn nodes e i
 
-theorem RawUnivDenotes.mono_ext {a b : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
-    (hext : ArenaExt a b) {ps : List U32} {hnodup : ps.Nodup} {l : U32} {r : RawLevel ps.length}
-    (h : RawUnivDenotes (arenaCell a) ps hnodup l r) :
-    RawUnivDenotes (arenaCell b) ps hnodup l r := by
-  induction h with
-  | zero hl => exact .zero (hext _ _ hl)
-  | param hl hi => exact .param (hext _ _ hl) hi
-  | succ hl _ ih => exact .succ (hext _ _ hl) ih
-  | max hl _ _ iha ihb => exact .max (hext _ _ hl) iha ihb
-  | imax hl _ _ iha ihb => exact .imax (hext _ _ hl) iha ihb
+/-- Whether any `Node::Free` occurs inside `e`. -/
+inductive HasFree (nodes : Nat → Option Kernel.expr_ast.Node) : U32 → Prop where
+  | free {e fv} : nodes e.val = some (.Free fv) → HasFree nodes e
+  | appL {e f a} : nodes e.val = some (.App f a) → HasFree nodes f → HasFree nodes e
+  | appR {e f a} : nodes e.val = some (.App f a) → HasFree nodes a → HasFree nodes e
+  | lamDom {e d b} : nodes e.val = some (.Lam d b) → HasFree nodes d → HasFree nodes e
+  | lamBody {e d b} : nodes e.val = some (.Lam d b) → HasFree nodes b → HasFree nodes e
+  | piDom {e d b} : nodes e.val = some (.Pi d b) → HasFree nodes d → HasFree nodes e
+  | piBody {e d b} : nodes e.val = some (.Pi d b) → HasFree nodes b → HasFree nodes e
+  | letTy {e t v b} : nodes e.val = some (.Let t v b) → HasFree nodes t → HasFree nodes e
+  | letVal {e t v b} : nodes e.val = some (.Let t v b) → HasFree nodes v → HasFree nodes e
+  | letBody {e t v b} : nodes e.val = some (.Let t v b) → HasFree nodes b → HasFree nodes e
+  | proj {e owner idx s} : nodes e.val = some (.Proj owner idx s) → HasFree nodes s → HasFree nodes e
 
-theorem UnivDenotes.mono_ext {a b : Kernel.verified_arena.Arena Kernel.level_ast.Univ}
-    (hext : ArenaExt a b) {ps : List U32} {hnodup : ps.Nodup} {l : U32} {u : Level ps.length}
-    (h : UnivDenotes (arenaCell a) ps hnodup l u) :
-    UnivDenotes (arenaCell b) ps hnodup l u := by
-  obtain ⟨r, hr, rfl⟩ := h
-  exact ⟨r, hr.mono_ext hext, rfl⟩
+/-- Soundness of stored node metadata (`scope_backend.Meta`) with respect to `W.nodes`. -/
+structure MetaWF (W : EvalWorld) : Prop where
+  closedSound : ∀ e m, W.meta e.val = some m →
+    m.key_support = .Closed → ∀ i, ¬ LooseIn W.nodes e i
+  shortBoundZero : ∀ e m, W.meta e.val = some m →
+    m.short_bound = 0#u16 → ∀ i, ¬ LooseIn W.nodes e i
+  maskSound : ∀ e m, W.meta e.val = some m →
+    m.short_bound.val ≤ 64 →
+    ∀ i, LooseIn W.nodes e i → i < 64 ∧ (m.support_or_bound.val >>> i) % 2 = 1
+  freeSound : ∀ e m, W.meta e.val = some m →
+    m.free = 0#u32 → ¬ HasFree W.nodes e
+  monoSound : ∀ e m, W.meta e.val = some m →
+    m.polymorphic = false →
+    ∀ ps' (hnd' : ps'.Nodup) {n' m' : Nat} (Ξ : LocalTele W.ζ W.ps.length n' m')
+      (Ξ' : LocalTele W.ζ ps'.length n' m') (φ : U32 → Option (Var n'))
+      (r : Expr W.ζ W.ps.length n'),
+      ExprDenotes W.E W.K W.B W.nodes W.srcLevels W.ps W.hnodup Ξ φ e r →
+      ∃ r' : Expr W.ζ ps'.length n',
+        ExprDenotes W.E W.K W.B W.nodes W.srcLevels ps' hnd' Ξ' φ e r'
 
-/-- Topological acyclicity of immutable value/env slots in `s`. -/
-def StoreAcyclic (s : Kernel.nbe.Store) : Prop :=
-  ∀ (v : Nat) (hv : v < s.vals.val.length),
-    match (s.vals.val[v]'hv).val with
-    | .Neutral (.Var _ ty) _ => ty.val < v
-    | .Pi _ env _ | .Lam _ env _ =>
-      ∀ i u, EnvChainGet s.envs.val env i u → u ≠ Kernel.nbe.UNUSED → u.val < v
-    | .LamType dv env _ =>
-      dv.val < v ∧
-      ∀ i u, EnvChainGet s.envs.val env i u → u ≠ Kernel.nbe.UNUSED → u.val < v
-    | _ => True
+/-- Variable-only source telescope of length `k` (all entries are `snocVar`, so `letSubst = id`).
+For expressions without `Node::Proj`, `ExprDenotes` depends only on the binder count `k`, not on
+the type annotations carried in `Ξ`. -/
+def varTele {ζ : Sigs} {ℓ : Nat} : (k : Nat) → LocalTele ζ ℓ k k
+  | 0 => .nil
+  | k + 1 => (varTele k).snocVar (.sort .zero)
 
-/-! ### Representation judgment `RepR` (`ideas/kernel-contract.md:43–48`) -/
+/-- Lemma 2(3) — Support re-indexing statement (`ideas/kernel-refinement.md` §3, Lemma 2):
+whenever all free de Bruijn positions of `e` lie below both `k` and `k'`, any `ExprDenotes`
+reading at arity `k` re-indexes to one at arity `k'` preserving every loose index in `FV(e)`,
+and any two substitutions `σ` (arity `k`) and `σ'` (arity `k'`) into a common `Γ` agreeing on
+`FV(e)` produce equal instances `r.subst σ = r'.subst σ'` (or typed-equal instances when `Proj`
+is present under coherent typed readings). -/
+def SupportReindexProp (W : EvalWorld) (ps₀ : List U32) (hnd₀ : ps₀.Nodup)
+    (e : U32) (k k' : Nat) : Prop :=
+  (∀ i, LooseIn W.nodes e i → i < k ∧ i < k') →
+  ∀ {n : Nat} (σ : Subst W.ζ ps₀.length k n) (σ' : Subst W.ζ ps₀.length k' n),
+    (∀ i (hk : i < k) (hk' : i < k'), LooseIn W.nodes e i →
+      σ ⟨k - 1 - i, by omega⟩ = σ' ⟨k' - 1 - i, by omega⟩) →
+    ∀ (r : Expr W.ζ ps₀.length k),
+      ExprDenotes W.E W.K W.B W.nodes W.srcLevels ps₀ hnd₀ (varTele k) (fun _ => none) e r →
+      ∃ r' : Expr W.ζ ps₀.length k',
+        ExprDenotes W.E W.K W.B W.nodes W.srcLevels ps₀ hnd₀ (varTele k') (fun _ => none) e r' ∧
+        r.subst σ = r'.subst σ'
 
-inductive RepR (W : EvalWorld) (s : Kernel.nbe.Store) :
-    {n : Nat} → Ctx W.ζ W.ps.length 0 n → Kernel.nbe.V → Expr W.ζ W.ps.length n → Prop where
-  | sort {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {v : Kernel.nbe.V} {l : U32}
-      {u : Level W.ps.length} (hv : v.val < s.vals.val.length) :
-      (s.vals.val[v.val]'hv).val = .«Sort» l →
-      UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup l u →
-      RepR W s Γ v (.sort u)
-  | var {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {v : Kernel.nbe.V} {lvl : U32} {ty : Kernel.nbe.V}
-      (hv : v.val < s.vals.val.length) (hlvl : lvl.val < n) :
-      (s.vals.val[v.val]'hv).val = .Neutral (.Var lvl ty) 0#u32 →
-      RepR W s Γ ty (Ctx.get ⟨lvl.val, hlvl⟩ Γ) →
-      RepR W s Γ v (.var ⟨lvl.val, hlvl⟩)
-  | pi {n k : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {v : Kernel.nbe.V}
-      {dom body : U32} {env : Kernel.nbe.EnvId}
-      {d : Expr W.ζ W.ps.length k} {b : Expr W.ζ W.ps.length (k + 1)}
-      {σ : Subst W.ζ W.ps.length k n}
-      (hv : v.val < s.vals.val.length) :
-      (s.vals.val[v.val]'hv).val = .Pi dom env body →
-      ConsChainEnv s.envs.val env k →
-      CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup dom d →
-      CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup body b →
-      (∀ i : Fin k, (LooseIn W.nodes dom (k - 1 - i.val) ∨ LooseIn W.nodes body (k - 1 - i.val + 1)) →
-        ∃ u, EnvChainGet s.envs.val env (k - 1 - i.val) u ∧ u ≠ Kernel.nbe.UNUSED) →
-      (∀ i : Fin k, (LooseIn W.nodes dom (k - 1 - i.val) ∨ LooseIn W.nodes body (k - 1 - i.val + 1)) →
-        ∀ u, EnvChainGet s.envs.val env (k - 1 - i.val) u → RepR W s Γ u (σ i)) →
-      RepR W s Γ v ((Expr.forallE d b).subst σ)
-  | lam {n k : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {v : Kernel.nbe.V}
-      {dom body : U32} {env : Kernel.nbe.EnvId}
-      {d : Expr W.ζ W.ps.length k} {b : Expr W.ζ W.ps.length (k + 1)}
-      {σ : Subst W.ζ W.ps.length k n}
-      (hv : v.val < s.vals.val.length) :
-      (s.vals.val[v.val]'hv).val = .Lam dom env body →
-      ConsChainEnv s.envs.val env k →
-      CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup dom d →
-      CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup body b →
-      (∀ i : Fin k, (LooseIn W.nodes dom (k - 1 - i.val) ∨ LooseIn W.nodes body (k - 1 - i.val + 1)) →
-        ∃ u, EnvChainGet s.envs.val env (k - 1 - i.val) u ∧ u ≠ Kernel.nbe.UNUSED) →
-      (∀ i : Fin k, (LooseIn W.nodes dom (k - 1 - i.val) ∨ LooseIn W.nodes body (k - 1 - i.val + 1)) →
-        ∀ u, EnvChainGet s.envs.val env (k - 1 - i.val) u → RepR W s Γ u (σ i)) →
-      RepR W s Γ v ((Expr.lam d b).subst σ)
-  | lamType {n k : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {v dv : Kernel.nbe.V}
-      {env : Kernel.nbe.EnvId} {body : U32}
-      {D : Expr W.ζ W.ps.length n}
-      {b : Expr W.ζ W.ps.length (k + 1)} {B : Expr W.ζ W.ps.length (n + 1)}
-      {σ : Subst W.ζ W.ps.length k n}
-      (hv : v.val < s.vals.val.length) :
-      (s.vals.val[v.val]'hv).val = .LamType dv env body →
-      ConsChainEnv s.envs.val env k →
-      RepR W s Γ dv D →
-      CutExprDenotes W.nodes W.srcLevels W.ps W.hnodup body b →
-      (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-        ∃ u, EnvChainGet s.envs.val env (k - 1 - i.val) u ∧ u ≠ Kernel.nbe.UNUSED) →
-      (∀ i : Fin k, LooseIn W.nodes body (k - 1 - i.val + 1) →
-        ∀ u, EnvChainGet s.envs.val env (k - 1 - i.val) u → RepR W s Γ u (σ i)) →
-      W.E[Γ.snoc D] ⊢ b.subst σ.lift : B →
-      RepR W s Γ v (.forallE D B)
+/-! ### 4. Abstract Decoded Environments (All Four `EnvNode` Shapes + Universe Substitution) -/
 
-theorem RepR.mono {W : EvalWorld} {s₁ s₂ : Kernel.nbe.Store} (hext : StoreExtends s₁ s₂)
-    {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {v : Kernel.nbe.V} {r : Expr W.ζ W.ps.length n}
-    (h : RepR W s₁ Γ v r) : RepR W s₂ Γ v r := by
-  induction h with
-  | sort hv hval hu =>
-    exact .sort (Nat.lt_of_lt_of_le hv hext.valsLen) ((hext.valsSame _ hv).trans hval)
-      (hu.mono_ext hext.uLevelsExt)
-  | var hv hlvl hval _ ih =>
-    exact .var (Nat.lt_of_lt_of_le hv hext.valsLen) hlvl ((hext.valsSame _ hv).trans hval) ih
-  | pi hv hval hch hd hb hex _ ih =>
-    refine .pi (Nat.lt_of_lt_of_le hv hext.valsLen) ((hext.valsSame _ hv).trans hval)
-      (hch.mono hext) hd hb
-      (fun i hi => let ⟨u, hg, hne⟩ := hex i hi; ⟨u, hg.mono hext, hne⟩)
-      (fun i hi u hg => ?_)
-    obtain ⟨u0, hg0, _⟩ := hex i hi
-    have heq := (hg0.mono hext).functional hg
-    subst heq; exact ih i hi u0 hg0
-  | lam hv hval hch hd hb hex _ ih =>
-    refine .lam (Nat.lt_of_lt_of_le hv hext.valsLen) ((hext.valsSame _ hv).trans hval)
-      (hch.mono hext) hd hb
-      (fun i hi => let ⟨u, hg, hne⟩ := hex i hi; ⟨u, hg.mono hext, hne⟩)
-      (fun i hi u hg => ?_)
-    obtain ⟨u0, hg0, _⟩ := hex i hi
-    have heq := (hg0.mono hext).functional hg
-    subst heq; exact ih i hi u0 hg0
-  | lamType hv hval hch _ hb hex _ hbody ihd ih =>
-    refine .lamType (Nat.lt_of_lt_of_le hv hext.valsLen) ((hext.valsSame _ hv).trans hval)
-      (hch.mono hext) ihd hb
-      (fun i hi => let ⟨u, hg, hne⟩ := hex i hi; ⟨u, hg.mono hext, hne⟩)
-      (fun i hi u hg => ?_) hbody
-    obtain ⟨u0, hg0, _⟩ := hex i hi
-    have heq := (hg0.mono hext).functional hg
-    subst heq; exact ih i hi u0 hg0
+/-- Accessor for the immutable `Val` payload of slot `v` in `s.vals`. -/
+def slotVal (s : Kernel.nbe.Store) (v : U32) : Option Kernel.nbe.Val :=
+  (s.vals.val[v.val]?).map (·.val)
 
-theorem RepR.wkLE {W : EvalWorld} {s : Kernel.nbe.Store}
-    {n p : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} (hnp : n ≤ p) (Δ : Ctx W.ζ W.ps.length n p)
-    {v : Kernel.nbe.V} {r : Expr W.ζ W.ps.length n}
-    (h : RepR W s Γ v r) : RepR W s (Γ ++ Δ) v (Expr.wkLE hnp r) := by
-  induction h with
-  | sort hv hval hu =>
-    simpa [Expr.wkLE_sort] using RepR.sort hv hval hu
-  | @var Γ' v' lvl ty hv hlvl hval _ ih =>
-    have hget : Ctx.get ⟨lvl.val, Nat.lt_of_lt_of_le hlvl hnp⟩ (Γ' ++ Δ) =
-        Expr.wkLE hnp (Ctx.get ⟨lvl.val, hlvl⟩ Γ') :=
-      Ctx.get_append_wkLE (Γ := Γ') hnp Δ ⟨lvl.val, hlvl⟩
-    have hvar : Expr.wkLE hnp (Expr.var ⟨lvl.val, hlvl⟩ : Expr W.ζ W.ps.length n) =
-        Expr.var ⟨lvl.val, Nat.lt_of_lt_of_le hlvl hnp⟩ := by
-      simp [Expr.wkLE, Expr.rename]
-    rw [hvar]
-    exact .var hv (Nat.lt_of_lt_of_le hlvl hnp) hval (hget ▸ ih)
-  | pi hv hval hch hd hb hex _ ih =>
-    simp only [Expr.wkLE_subst]
-    exact .pi hv hval hch hd hb hex (fun i hi u hg => ih i hi u hg)
-  | lam hv hval hch hd hb hex _ ih =>
-    simp only [Expr.wkLE_subst]
-    exact .lam hv hval hch hd hb hex (fun i hi u hg => ih i hi u hg)
-  | lamType hv hval hch _ hb hex _ hbody ihd ih =>
-    simp only [Expr.wkLE_forallE]
-    have hty' := defeq_wkLE_snoc hnp Δ hbody
-    rw [Expr.wkLE_lift_subst] at hty'
-    exact .lamType hv hval hch ihd hb hex (fun i hi u hg => ih i hi u hg) hty'
+/-- Decoded argument handle list of spine `sp` in `s.spines` / `s.spine_args`. -/
+def spineArgs (s : Kernel.nbe.Store) (sp : U32) : Option (List U32) :=
+  match s.spines.val[sp.val]? with
+  | none => none
+  | some spNode =>
+    let st := spNode.start.val
+    let ln := spNode.len.val
+    if st + ln ≤ s.spine_args.val.length then
+      some ((s.spine_args.val.drop st).take ln)
+    else
+      none
 
-theorem RepR.wk {W : EvalWorld} {s : Kernel.nbe.Store}
-    {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} (T : Expr W.ζ W.ps.length n)
-    {v : Kernel.nbe.V} {r : Expr W.ζ W.ps.length n}
-    (h : RepR W s Γ v r) : RepR W s (Γ.snoc T) v r.wk := by
-  have h1 := RepR.wkLE (Nat.le_succ n) (.snoc .nil T) h
-  have hwk : Expr.wkLE (Nat.le_succ n) r = r.wk := by
-    have := Expr.wk_wkLE (Nat.le_refl n) r; simpa [Expr.wkLE_refl] using this.symm
-  simpa [hwk] using h1
+/-- Apply a list of arguments left-to-right to a head expression. -/
+def applySpineExpr {ζ : Sigs} {ℓ n : Nat} (h : Expr ζ ℓ n) (args : List (Expr ζ ℓ n)) :
+    Expr ζ ℓ n :=
+  args.foldl Expr.app h
 
-/-- **Lemma 3 (Representation Coherence)**: any two typed representations of the same store
-handle `v` in an acyclic store are definitionally equal. -/
-theorem RepR.coherent {W : EvalWorld} {s : Kernel.nbe.Store} (hA : StoreAcyclic s) :
-    ∀ {v : Kernel.nbe.V} {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n}
-      {r₁ r₂ T₁ T₂ : Expr W.ζ W.ps.length n},
-      W.E[Γ] ⊢ ok →
-      RepR W s Γ v r₁ → RepR W s Γ v r₂ →
-      W.E[Γ] ⊢ r₁ : T₁ → W.E[Γ] ⊢ r₂ : T₂ →
-      W.E[Γ] ⊢ r₁ ≡ r₂ : T₁ := by
-  intro v
-  induction hvNat : v.val using Nat.strong_induction_on generalizing v with
-  | _ m ih =>
-    intro n Γ r₁ r₂ T₁ T₂ hΓ h₁ h₂ ht₁ ht₂
-    subst hvNat
-    cases h₁ with
-    | sort hv hval hu =>
-      cases h₂ with
-      | sort _ hval' hu' =>
-        rw [hval] at hval'; cases hval'
-        rw [UnivDenotes.functional hu hu'] at ht₁ ⊢; exact ht₁
-      | var _ _ h _ | pi _ h _ _ _ _ _ | lam _ h _ _ _ _ _ | lamType _ h _ _ _ _ _ _ =>
-        rw [hval] at h; cases h
-    | var hv hlvl hval _ =>
-      cases h₂ with
-      | var _ _ hval' _ => rw [hval] at hval'; cases hval'; exact ht₁
-      | sort _ h _ | pi _ h _ _ _ _ _ | lam _ h _ _ _ _ _ | lamType _ h _ _ _ _ _ _ =>
-        rw [hval] at h; cases h
-    | @pi k₁ _ _ dom body env d₁ b₁ σ₁ hv hval hch₁ hd₁ hb₁ hex₁ hsub₁ =>
-      cases h₂ with
-      | @pi k₂ _ _ _ _ _ d₂ b₂ σ₂ _ hval' hch₂ hd₂ hb₂ hex₂ hsub₂ =>
-        rw [hval] at hval'; cases hval'
-        have hk := hch₁.unique_len hch₂; subst hk
-        have hdEq := CutExprDenotes.functional hd₁ hd₂; subst hdEq
-        have hbEq := CutExprDenotes.functional hb₁ hb₂; subst hbEq
-        have hdom_ac := hA v.val hv; rw [hval] at hdom_ac
-        simp only [Expr.subst] at ht₁ ht₂ ⊢
-        obtain ⟨l₁, l₂, hdt₁, hbt₁, hT₁⟩ := Defeq.forallE_ty_inv ht₁
-        obtain ⟨_, _, hdt₂, hbt₂, _⟩ := Defeq.forallE_ty_inv ht₂
-        have hσDom : ∀ (p : Nat) (hnp : n ≤ p) (Δ : Ctx W.ζ W.ps.length n p), W.E[Γ ++ Δ] ⊢ ok →
-            ∀ (i : Var k₁), LooseIn W.nodes dom (k₁ - 1 - i.val) →
-              ∀ (U₁ U₂ : Expr W.ζ W.ps.length p),
-                W.E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₁ i) : U₁ →
-                W.E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₂ i) : U₂ →
-                W.E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₁ i) ≡ Expr.wkLE hnp (σ₂ i) : U₁ := by
-          intro p hnp Δ hΓΔ i hi U₁ U₂ hu₁ hu₂
-          obtain ⟨u₁, hg₁, hne₁⟩ := hex₁ i (Or.inl hi)
-          exact ih u₁.val (hdom_ac _ u₁ hg₁ hne₁) rfl hΓΔ
-            ((hsub₁ i (Or.inl hi) u₁ hg₁).wkLE hnp Δ)
-            ((hsub₂ i (Or.inl hi) u₁ hg₁).wkLE hnp Δ) hu₁ hu₂
-        have hD : W.E[Γ] ⊢ d₁.subst σ₁ ≡ d₁.subst σ₂ : .sort l₁ :=
-          hd₁.subst_coherent hΓ hσDom hdt₁ hdt₂
-        have hΓ' : W.E[Γ.snoc (d₁.subst σ₁)] ⊢ ok := .snoc hΓ ⟨_, hdt₁⟩
-        have hbt₂' := Defeq.snocConvTy (TypeEq.ofDefEq hD.symm) hbt₂
-        have hσBody : ∀ (p : Nat) (hnp : n + 1 ≤ p) (Δ : Ctx W.ζ W.ps.length (n + 1) p),
-            W.E[(Γ.snoc (d₁.subst σ₁)) ++ Δ] ⊢ ok →
-            ∀ (i : Var (k₁ + 1)), LooseIn W.nodes body (k₁ + 1 - 1 - i.val) →
-              ∀ (U₁ U₂ : Expr W.ζ W.ps.length p),
-                W.E[(Γ.snoc (d₁.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₁.lift i) : U₁ →
-                W.E[(Γ.snoc (d₁.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₂.lift i) : U₂ →
-                W.E[(Γ.snoc (d₁.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₁.lift i) ≡ Expr.wkLE hnp (σ₂.lift i) : U₁ := by
-          intro p hnp Δ hΓΔ i
-          refine Fin.lastCases ?_ ?_ i
-          · intro _ U₁ U₂ hu₁ _
-            simp only [Subst.lift, Fin.val_last, lt_self_iff_false, ↓reduceDIte] at hu₁ ⊢; exact hu₁
-          · intro j hi U₁ U₂ hu₁ hu₂
-            simp only [Subst.lift, Fin.val_castSucc, j.isLt, ↓reduceDIte, Expr.wkLE_wk] at hu₁ hu₂ ⊢
-            have hnp0 : n ≤ p := by omega
-            have hctx : (Γ.snoc (d₁.subst σ₁)) ++ Δ = Γ ++ (Ctx.snoc .nil (d₁.subst σ₁) ++ Δ) :=
-              ctx_snoc_append Γ _ Δ
-            rw [hctx] at hΓΔ hu₁ hu₂ ⊢
-            have hj := j.isLt
-            have hidx : k₁ - j.val = (k₁ - 1 - j.val) + 1 := by omega
-            have hi' : LooseIn W.nodes body ((k₁ - 1 - j.val) + 1) := by
-              simpa [Fin.val_castSucc, hidx] using hi
-            obtain ⟨u₁, hg₁, hne₁⟩ := hex₁ j (Or.inr hi')
-            exact ih u₁.val (hdom_ac _ u₁ hg₁ hne₁) rfl hΓΔ
-              ((hsub₁ j (Or.inr hi') u₁ hg₁).wkLE hnp0 (Ctx.snoc .nil (d₁.subst σ₁) ++ Δ))
-              ((hsub₂ j (Or.inr hi') u₁ hg₁).wkLE hnp0 (Ctx.snoc .nil (d₁.subst σ₁) ++ Δ)) hu₁ hu₂
-        have hB := hb₁.subst_coherent hΓ' hσBody hbt₁ hbt₂'
-        exact hT₁.symm.conv (.forallEDF hD hB (Defeq.snocConvTy (TypeEq.ofDefEq hD) hB))
-      | sort _ h _ | var _ _ h _ | lam _ h _ _ _ _ _ | lamType _ h _ _ _ _ _ _ =>
-        rw [hval] at h; cases h
-    | @lam k₁ _ _ dom body env d₁ b₁ σ₁ hv hval hch₁ hd₁ hb₁ hex₁ hsub₁ =>
-      cases h₂ with
-      | @lam k₂ _ _ _ _ _ d₂ b₂ σ₂ _ hval' hch₂ hd₂ hb₂ hex₂ hsub₂ =>
-        rw [hval] at hval'; cases hval'
-        have hk := hch₁.unique_len hch₂; subst hk
-        have hdEq := CutExprDenotes.functional hd₁ hd₂; subst hdEq
-        have hbEq := CutExprDenotes.functional hb₁ hb₂; subst hbEq
-        have hdom_ac := hA v.val hv; rw [hval] at hdom_ac
-        simp only [Expr.subst] at ht₁ ht₂ ⊢
-        obtain ⟨l₁, u₁, B₁, hdt₁, hB₁, hbt₁, hT₁⟩ := defeq_lam_ty_inv hΓ ht₁
-        obtain ⟨_, _, _, hdt₂, _, hbt₂, _⟩ := defeq_lam_ty_inv hΓ ht₂
-        have hσDom : ∀ (p : Nat) (hnp : n ≤ p) (Δ : Ctx W.ζ W.ps.length n p), W.E[Γ ++ Δ] ⊢ ok →
-            ∀ (i : Var k₁), LooseIn W.nodes dom (k₁ - 1 - i.val) →
-              ∀ (U₁ U₂ : Expr W.ζ W.ps.length p),
-                W.E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₁ i) : U₁ →
-                W.E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₂ i) : U₂ →
-                W.E[Γ ++ Δ] ⊢ Expr.wkLE hnp (σ₁ i) ≡ Expr.wkLE hnp (σ₂ i) : U₁ := by
-          intro p hnp Δ hΓΔ i hi U₁ U₂ hu₁ hu₂
-          obtain ⟨u₁, hg₁, hne₁⟩ := hex₁ i (Or.inl hi)
-          exact ih u₁.val (hdom_ac _ u₁ hg₁ hne₁) rfl hΓΔ
-            ((hsub₁ i (Or.inl hi) u₁ hg₁).wkLE hnp Δ)
-            ((hsub₂ i (Or.inl hi) u₁ hg₁).wkLE hnp Δ) hu₁ hu₂
-        have hD : W.E[Γ] ⊢ d₁.subst σ₁ ≡ d₁.subst σ₂ : .sort l₁ :=
-          hd₁.subst_coherent hΓ hσDom hdt₁ hdt₂
-        have hΓ' : W.E[Γ.snoc (d₁.subst σ₁)] ⊢ ok := .snoc hΓ ⟨_, hdt₁⟩
-        have hbt₂' := Defeq.snocConvTy (TypeEq.ofDefEq hD.symm) hbt₂
-        have hσBody : ∀ (p : Nat) (hnp : n + 1 ≤ p) (Δ : Ctx W.ζ W.ps.length (n + 1) p),
-            W.E[(Γ.snoc (d₁.subst σ₁)) ++ Δ] ⊢ ok →
-            ∀ (i : Var (k₁ + 1)), LooseIn W.nodes body (k₁ + 1 - 1 - i.val) →
-              ∀ (U₁ U₂ : Expr W.ζ W.ps.length p),
-                W.E[(Γ.snoc (d₁.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₁.lift i) : U₁ →
-                W.E[(Γ.snoc (d₁.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₂.lift i) : U₂ →
-                W.E[(Γ.snoc (d₁.subst σ₁)) ++ Δ] ⊢ Expr.wkLE hnp (σ₁.lift i) ≡ Expr.wkLE hnp (σ₂.lift i) : U₁ := by
-          intro p hnp Δ hΓΔ i
-          refine Fin.lastCases ?_ ?_ i
-          · intro _ U₁ U₂ hu₁ _
-            simp only [Subst.lift, Fin.val_last, lt_self_iff_false, ↓reduceDIte] at hu₁ ⊢; exact hu₁
-          · intro j hi U₁ U₂ hu₁ hu₂
-            simp only [Subst.lift, Fin.val_castSucc, j.isLt, ↓reduceDIte, Expr.wkLE_wk] at hu₁ hu₂ ⊢
-            have hnp0 : n ≤ p := by omega
-            have hctx : (Γ.snoc (d₁.subst σ₁)) ++ Δ = Γ ++ (Ctx.snoc .nil (d₁.subst σ₁) ++ Δ) :=
-              ctx_snoc_append Γ _ Δ
-            rw [hctx] at hΓΔ hu₁ hu₂ ⊢
-            have hj := j.isLt
-            have hidx : k₁ - j.val = (k₁ - 1 - j.val) + 1 := by omega
-            have hi' : LooseIn W.nodes body ((k₁ - 1 - j.val) + 1) := by
-              simpa [Fin.val_castSucc, hidx] using hi
-            obtain ⟨u₁, hg₁, hne₁⟩ := hex₁ j (Or.inr hi')
-            exact ih u₁.val (hdom_ac _ u₁ hg₁ hne₁) rfl hΓΔ
-              ((hsub₁ j (Or.inr hi') u₁ hg₁).wkLE hnp0 (Ctx.snoc .nil (d₁.subst σ₁) ++ Δ))
-              ((hsub₂ j (Or.inr hi') u₁ hg₁).wkLE hnp0 (Ctx.snoc .nil (d₁.subst σ₁) ++ Δ)) hu₁ hu₂
-        have hB := hb₁.subst_coherent hΓ' hσBody hbt₁ hbt₂'
-        exact hT₁.symm.conv (.lamDF hD hB₁ (Defeq.snocConvTy (TypeEq.ofDefEq hD) hB₁) hB
-          (Defeq.snocConvTy (TypeEq.ofDefEq hD) hB))
-      | sort _ h _ | var _ _ h _ | pi _ h _ _ _ _ _ | lamType _ h _ _ _ _ _ _ =>
-        rw [hval] at h; cases h
-    | @lamType k₁ _ _ dv env body D₁ b₁ B₁ σ₁ hv hval hch₁ hd₁ hb₁ hex₁ hsub₁ hty₁ =>
-      cases h₂ with
-      | @lamType k₂ _ _ _ _ _ D₂ b₂ B₂ σ₂ _ hval' hch₂ hd₂ hb₂ hex₂ hsub₂ hty₂ =>
-        rw [hval] at hval'; cases hval'
-        have hk := hch₁.unique_len hch₂; subst hk
-        have hbEq := CutExprDenotes.functional hb₁ hb₂; subst hbEq
-        have hlt_ac := hA v.val hv; rw [hval] at hlt_ac
-        obtain ⟨l₁, u₁, hD₁, hB₁, hT₁⟩ := Defeq.forallE_ty_inv ht₁
-        obtain ⟨_, _, hD₂, _, _⟩ := Defeq.forallE_ty_inv ht₂
-        have hD : W.E[Γ] ⊢ D₁ ≡ D₂ : .sort l₁ :=
-          ih dv.val hlt_ac.1 rfl hΓ hd₁ hd₂ hD₁ hD₂
-        have hΓ' : W.E[Γ.snoc D₁] ⊢ ok := .snoc hΓ ⟨_, hD₁⟩
-        have hty₂' := Defeq.snocConvTy (TypeEq.ofDefEq hD.symm) hty₂
-        have hσBody : ∀ (p : Nat) (hnp : n + 1 ≤ p) (Δ : Ctx W.ζ W.ps.length (n + 1) p),
-            W.E[(Γ.snoc D₁) ++ Δ] ⊢ ok →
-            ∀ (i : Var (k₁ + 1)), LooseIn W.nodes body (k₁ + 1 - 1 - i.val) →
-              ∀ (U₁ U₂ : Expr W.ζ W.ps.length p),
-                W.E[(Γ.snoc D₁) ++ Δ] ⊢ Expr.wkLE hnp (σ₁.lift i) : U₁ →
-                W.E[(Γ.snoc D₁) ++ Δ] ⊢ Expr.wkLE hnp (σ₂.lift i) : U₂ →
-                W.E[(Γ.snoc D₁) ++ Δ] ⊢ Expr.wkLE hnp (σ₁.lift i) ≡ Expr.wkLE hnp (σ₂.lift i) : U₁ := by
-          intro p hnp Δ hΓΔ i
-          refine Fin.lastCases ?_ ?_ i
-          · intro _ U₁ U₂ hu₁ _
-            simp only [Subst.lift, Fin.val_last, lt_self_iff_false, ↓reduceDIte] at hu₁ ⊢; exact hu₁
-          · intro j hi U₁ U₂ hu₁ hu₂
-            simp only [Subst.lift, Fin.val_castSucc, j.isLt, ↓reduceDIte, Expr.wkLE_wk] at hu₁ hu₂ ⊢
-            have hnp0 : n ≤ p := by omega
-            have hctx : (Γ.snoc D₁) ++ Δ = Γ ++ (Ctx.snoc .nil D₁ ++ Δ) :=
-              ctx_snoc_append Γ _ Δ
-            rw [hctx] at hΓΔ hu₁ hu₂ ⊢
-            have hj := j.isLt
-            have hidx : k₁ - j.val = (k₁ - 1 - j.val) + 1 := by omega
-            have hi' : LooseIn W.nodes body ((k₁ - 1 - j.val) + 1) := by
-              simpa [Fin.val_castSucc, hidx] using hi
-            obtain ⟨u₁, hg₁, hne₁⟩ := hex₁ j hi'
-            exact ih u₁.val (hlt_ac.2 _ u₁ hg₁ hne₁) rfl hΓΔ
-              ((hsub₁ j hi' u₁ hg₁).wkLE hnp0 (Ctx.snoc .nil D₁ ++ Δ))
-              ((hsub₂ j hi' u₁ hg₁).wkLE hnp0 (Ctx.snoc .nil D₁ ++ Δ)) hu₁ hu₂
-        have hbodyEq := hb₁.subst_coherent hΓ' hσBody hty₁ hty₂'
-        have hBtyEq := Defeq.uniqTy W.hE hΓ' hbodyEq.right hty₂'
-        obtain ⟨u, hB⟩ := hBtyEq.sort_uniq W.hE hΓ'
-        have hu := TypeEq.sort_inj W.hE hΓ' (Defeq.uniqTy W.hE hΓ' hB.left hB₁)
-        subst hu
-        exact hT₁.symm.conv (.forallEDF hD hB (Defeq.snocConvTy (TypeEq.ofDefEq hD) hB))
-      | sort _ h _ | var _ _ h _ | pi _ h _ _ _ _ _ | lam _ h _ _ _ _ _ =>
-        rw [hval] at h; cases h
+/-- Bit test and low-bit popcount for 64-bit sparse-frame presence masks. -/
+def bitSet64 (mask : U64) (i : Nat) : Bool :=
+  decide (i < 64) && ((mask.val >>> i) % 2 == 1)
 
-/-- **Lemma 1 (`StrongConvPost`, `ideas/kernel-refinement.md:161`)**:
-conversion postcondition strong enough to be monotone under store extension and self-sustaining
-across `s.equal` caching/backfilling. -/
-def StrongConvPost (W : EvalWorld) (s : Kernel.nbe.Store) (x y : Kernel.nbe.V) : Prop :=
-  ∀ {s' : Kernel.nbe.Store}, StoreExtends s s' →
-    ∀ {n : Nat} {Γ : Ctx W.ζ W.ps.length 0 n} {a b A B : Expr W.ζ W.ps.length n},
-      W.E[Γ] ⊢ ok →
-      RepR W s' Γ x a → RepR W s' Γ y b →
-      W.E[Γ] ⊢ a : A → W.E[Γ] ⊢ b : B →
-      W.E[Γ] ⊢ a ≡ b : A
+def popcountBelow (mask : U64) : Nat → Nat
+  | 0 => 0
+  | i + 1 => popcountBelow mask i + (if bitSet64 mask i then 1 else 0)
 
-theorem StrongConvPost.mono {W : EvalWorld} {s₁ s₂ : Kernel.nbe.Store} (hext : StoreExtends s₁ s₂)
-    {x y : Kernel.nbe.V} (h : StrongConvPost W s₁ x y) : StrongConvPost W s₂ x y :=
-  fun hext' => h (hext.trans hext')
+/-- Decoding of a store universe list handle `lsIdx` into a list of `Metalean.Level`s. -/
+def ListDenotes (W : EvalWorld) (s : Kernel.nbe.Store) (lsIdx : Kernel.nbe.List)
+    (ls : List (Level W.ps.length)) : Prop :=
+  ∃ (h : lsIdx.val < s.lists.val.length),
+    List.Forall₂ (UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup)
+      (s.lists.val[lsIdx.val]'h).val ls
 
-theorem StrongConvPost.refl {W : EvalWorld} {s : Kernel.nbe.Store}
-    (hA : ∀ s', StoreExtends s s' → StoreAcyclic s') (x : Kernel.nbe.V) :
-    StrongConvPost W s x x :=
-  fun {_} hext {_ _ _ _ _ _} hΓ ha hb ht₁ ht₂ => RepR.coherent (hA _ hext) hΓ ha hb ht₁ ht₂
+/-- Decoding of an environment's `subst` field into a source parameter list `ps₀` and level
+instantiation `ls : Param ps₀.length → Level W.ps.length`:
+- `substId = NONE_U32`: ambient `W.ps` with the identity level substitution `Level.param`.
+- `substId ≠ NONE_U32`: entry in `s.substs` mapping formal `params` to denoted `levels`. -/
+def SubstDenotes (W : EvalWorld) (s : Kernel.nbe.Store) (substId : U32)
+    (ps₀ : List U32) (_hnodup₀ : ps₀.Nodup) (ls : Param ps₀.length → Level W.ps.length) : Prop :=
+  (substId = NONE_U32 ∧
+    ∃ (hp : ps₀ = W.ps),
+      ∀ i : Param ps₀.length, ls i = Level.param (i.cast (congrArg List.length hp))) ∨
+  (substId ≠ NONE_U32 ∧
+    ∃ (h : substId.val < s.substs.val.length) (lvList : List (Level W.ps.length)),
+      let sub := s.substs.val[substId.val]'h
+      ps₀ = sub.params.val ∧
+      ListDenotes W s sub.levels lvList ∧
+      ∃ (hlen : lvList.length = ps₀.length),
+        ∀ i : Param ps₀.length, ls i = lvList[i.val]'(by omega))
 
-theorem StrongConvPost.symm {W : EvalWorld} {s : Kernel.nbe.Store}
-    {x y : Kernel.nbe.V} (h : StrongConvPost W s x y) : StrongConvPost W s y x := by
-  intro s' hext n Γ a b A B hΓ ha hb ht₁ ht₂
-  have hba := h hext hΓ hb ha ht₂ ht₁
-  have hteq := Defeq.uniqTy W.hE hΓ hba.right ht₁
-  exact hteq.conv hba.symm
+/-- Abstract decoding of an `EnvNode` across ALL FOUR Rust environment shapes (`nbe.rs:146-175`):
+1. Root (`parent = id`, `len = 0`, `frame_start = NONE`, `presence = 0`).
+2. Cons (`parent ≠ id`, `frame_start = NONE`, `presence = 0`).
+3. Dense frame (`frame_start ≠ NONE`, `presence = 0`, `base` prefix + contiguous `frame_values`).
+4. Sparse frame (`frame_start ≠ NONE`, `presence ≠ 0`, masked positions in `frame_values`). -/
+inductive EnvDenotes (s : Kernel.nbe.Store) :
+    U32 → Nat → U32 → (Nat → Option U32) → Prop where
+  | root {id : U32} (hi : id.val < s.envs.val.length) :
+      (s.envs.val[id.val]'hi).parent = id →
+      (s.envs.val[id.val]'hi).len = 0#u32 →
+      (s.envs.val[id.val]'hi).frame_start = NONE_U32 →
+      (s.envs.val[id.val]'hi).presence = 0#u64 →
+      EnvDenotes s id 0 (s.envs.val[id.val]'hi).subst (fun _ => none)
+  | cons {id : U32} {k : Nat} {sub : U32} {getP : Nat → Option U32}
+      (hi : id.val < s.envs.val.length) :
+      (s.envs.val[id.val]'hi).parent ≠ id →
+      (s.envs.val[id.val]'hi).frame_start = NONE_U32 →
+      (s.envs.val[id.val]'hi).presence = 0#u64 →
+      (s.envs.val[id.val]'hi).len.val = k + 1 →
+      (s.envs.val[id.val]'hi).subst = sub →
+      EnvDenotes s (s.envs.val[id.val]'hi).parent k sub getP →
+      EnvDenotes s id (k + 1) sub
+        (fun i => match i with | 0 => some (s.envs.val[id.val]'hi).value | j + 1 => getP j)
+  | dense {id : U32} {kBase : Nat} {sub : U32} {getBase : Nat → Option U32}
+      (hi : id.val < s.envs.val.length) :
+      (s.envs.val[id.val]'hi).frame_start ≠ NONE_U32 →
+      (s.envs.val[id.val]'hi).presence = 0#u64 →
+      kBase ≤ (s.envs.val[id.val]'hi).len.val →
+      (s.envs.val[id.val]'hi).subst = sub →
+      (hbound : (s.envs.val[id.val]'hi).frame_start.val +
+        ((s.envs.val[id.val]'hi).len.val - kBase) ≤ s.frame_values.val.length) →
+      EnvDenotes s (s.envs.val[id.val]'hi).base kBase sub getBase →
+      EnvDenotes s id (s.envs.val[id.val]'hi).len.val sub
+        (fun i => if h : i < (s.envs.val[id.val]'hi).len.val - kBase then
+            some (s.frame_values.val[(s.envs.val[id.val]'hi).frame_start.val + i]'(by omega))
+          else
+            getBase (i - ((s.envs.val[id.val]'hi).len.val - kBase)))
+  | sparse {id : U32} (hi : id.val < s.envs.val.length) :
+      (s.envs.val[id.val]'hi).frame_start ≠ NONE_U32 →
+      (s.envs.val[id.val]'hi).presence ≠ 0#u64 →
+      (s.envs.val[id.val]'hi).frame_start.val +
+        popcountBelow (s.envs.val[id.val]'hi).presence 64 ≤ s.frame_values.val.length →
+      EnvDenotes s id (s.envs.val[id.val]'hi).len.val (s.envs.val[id.val]'hi).subst
+        (fun i => if bitSet64 (s.envs.val[id.val]'hi).presence i = true then
+            s.frame_values.val[(s.envs.val[id.val]'hi).frame_start.val +
+              popcountBelow (s.envs.val[id.val]'hi).presence i]?
+          else
+            none)
+
+/-- One-slot extension of a decoded environment lookup map. -/
+def extendGet (get : Nat → Option U32) (val : U32) : Nat → Option U32
+  | 0 => some val
+  | j + 1 => get j
+
+/-- Reconciled `EnvIndex` invariant for `s.extended` (`ideas/kernel-refinement.md:72`, C2 / §2(b)):
+every occupied slot holds a nonzero `extend`-allocated `EnvId` (excluding `ROOT` and
+self-parented `subst_root` nodes) with `len = parent.len + 1`, `subst = parent.subst`,
+and decoded environment equal to the one-slot extension of its parent (including dense collapse). -/
+def EnvIndexInv (idx : Kernel.nbe.env_index.EnvIndex) (s : Kernel.nbe.Store) : Prop :=
+  ∀ i (hi : i < idx.slots.val.length),
+    let word := idx.slots.val[i]'hi
+    word.val ≠ 0 →
+    let envId : U32 := word &&& idx.id_mask
+    ∃ (he : envId.val < s.envs.val.length),
+      let nd := s.envs.val[envId.val]'he
+      envId ≠ 0#u32 ∧
+      nd.parent ≠ envId ∧
+      ∃ (hp : nd.parent.val < s.envs.val.length),
+        let pnd := s.envs.val[nd.parent.val]'hp
+        nd.len.val = pnd.len.val + 1 ∧
+        nd.subst = pnd.subst ∧
+        ∀ k sub getP, EnvDenotes s nd.parent k sub getP →
+          EnvDenotes s envId (k + 1) sub (extendGet getP nd.value)
+
+/-! ### 5. Partial Rigid-Variable Assignment & Value Representation `RepR` -/
+
+/-- Extend a partial rigid assignment `ρ : Nat → Option (Var n)` under a new binder at engine
+depth `d`: maps `d` to the fresh last variable `Fin.last n`, and weakens every `lvl ≠ d`. -/
+def extendRigid {n : Nat} (ρ : Nat → Option (Var n)) (d : Nat) : Nat → Option (Var (n + 1)) :=
+  fun lvl => if lvl = d then some (Fin.last n) else (ρ lvl).map Fin.castSucc
+
+/-- Restrict a partial rigid assignment to levels strictly below `d`. -/
+def restrictRigid {n : Nat} (ρ : Nat → Option (Var n)) (d : Nat) : Nat → Option (Var n) :=
+  fun lvl => if lvl < d then ρ lvl else none
+
+/-- Domain of `ρ` lies strictly below `d`. -/
+def RigidDomBelow {n : Nat} (ρ : Nat → Option (Var n)) (d : Nat) : Prop :=
+  ∀ lvl, ρ lvl ≠ none → lvl < d
+
+/- Structural bound: every rigid `Head::Var(lvl, ty)` reachable from value `v` (or environment
+`env`) has `lvl.val < d`. Used for frame lemmas and binder-entry weakening without equating
+`en.d` with `|Γ|`. -/
+mutual
+  inductive ValRigidsBelow (s : Kernel.nbe.Store) (d : Nat) : U32 → Prop where
+    | unused {v} : slotVal s v = some .Unused → ValRigidsBelow s d v
+    | sort {v l} : slotVal s v = some (.«Sort» l) → ValRigidsBelow s d v
+    | nat {v i} : slotVal s v = some (.Nat i) → ValRigidsBelow s d v
+    | str {v e} : slotVal s v = some (.Str e) → ValRigidsBelow s d v
+    | lam {v dom env body} :
+        slotVal s v = some (.Lam dom env body) →
+        EnvRigidsBelow s d env →
+        ValRigidsBelow s d v
+    | pi {v dom env body} :
+        slotVal s v = some (.Pi dom env body) →
+        EnvRigidsBelow s d env →
+        ValRigidsBelow s d v
+    | lamType {v dv env body} :
+        slotVal s v = some (.LamType dv env body) →
+        ValRigidsBelow s d dv →
+        EnvRigidsBelow s d env →
+        ValRigidsBelow s d v
+    | neuVar {v lvl ty sp argVs} :
+        slotVal s v = some (.Neutral (.Var lvl ty) sp) →
+        lvl.val < d →
+        ValRigidsBelow s d ty →
+        spineArgs s sp = some argVs →
+        (∀ a ∈ argVs, ValRigidsBelow s d a) →
+        ValRigidsBelow s d v
+    | neuConst {v cname lsIdx cls sp argVs} :
+        slotVal s v = some (.Neutral (.Const cname lsIdx cls) sp) →
+        spineArgs s sp = some argVs →
+        (∀ a ∈ argVs, ValRigidsBelow s d a) →
+        ValRigidsBelow s d v
+    | neuLocal {v id sp argVs} :
+        slotVal s v = some (.Neutral (.Local id) sp) →
+        spineArgs s sp = some argVs →
+        (∀ a ∈ argVs, ValRigidsBelow s d a) →
+        ValRigidsBelow s d v
+    | neuProj {v owner idx maj sp argVs} :
+        slotVal s v = some (.Neutral (.Proj owner idx maj) sp) →
+        ValRigidsBelow s d maj →
+        spineArgs s sp = some argVs →
+        (∀ a ∈ argVs, ValRigidsBelow s d a) →
+        ValRigidsBelow s d v
+
+  inductive EnvRigidsBelow (s : Kernel.nbe.Store) (d : Nat) : U32 → Prop where
+    | mk {env k sub get} :
+        EnvDenotes s env k sub get →
+        (∀ i u, get i = some u → ValRigidsBelow s d u) →
+        EnvRigidsBelow s d env
+end
+
+/- Representation of stored values (`RepR`) and heads (`HeadRep`) in `W.E[Γ]` under a partial
+rigid assignment `ρ : Nat → Option (Var n)`, using `EnvDenotes` (all four `EnvNode` shapes),
+`SubstDenotes` (universe substitution), and the end statement's `ExprDenotes`. -/
+mutual
+  inductive HeadRep (W : EvalWorld) (s : Kernel.nbe.Store) {n : Nat}
+      (Γ : Ctx W.ζ W.ps.length 0 n) (ρ : Nat → Option (Var n)) :
+      Kernel.nbe.Head → Expr W.ζ W.ps.length n → Prop where
+    | var {lvl ty x} :
+        ρ lvl.val = some x →
+        RepR W s Γ ρ ty (Γ.get x) →
+        HeadRep W s Γ ρ (.Var lvl ty) (.var x)
+    | const {cname lsIdx cls occ rc ls t} :
+        W.B.resolve cname = some occ →
+        W.B.coord occ = some rc →
+        ListDenotes W s lsIdx ls →
+        denoteCoord W.E W.B rc ls = some t →
+        HeadRep W s Γ ρ (.Const cname lsIdx cls) t.wkClosed
+
+  inductive RepR (W : EvalWorld) (s : Kernel.nbe.Store) {n : Nat}
+      (Γ : Ctx W.ζ W.ps.length 0 n) (ρ : Nat → Option (Var n)) :
+      U32 → Expr W.ζ W.ps.length n → Prop where
+    | sort {v l u} :
+        slotVal s v = some (.«Sort» l) →
+        UnivDenotes (arenaCell s.u.levels) W.ps W.hnodup l u →
+        RepR W s Γ ρ v (.sort u)
+    | neutral {v h sp argVs h' argEs} :
+        slotVal s v = some (.Neutral h sp) →
+        HeadRep W s Γ ρ h h' →
+        spineArgs s sp = some argVs →
+        (hlen : argVs.length = argEs.length) →
+        (∀ (i : Nat) (hi : i < argVs.length),
+          RepR W s Γ ρ (argVs[i]'hi) (argEs[i]'(hlen ▸ hi))) →
+        RepR W s Γ ρ v (applySpineExpr h' argEs)
+    | lam {v dom env body ps₀ hnd₀ k sub get ls σ d b} (vals : Fin k → U32) :
+        slotVal s v = some (.Lam dom env body) →
+        EnvDenotes s env k sub get →
+        SubstDenotes W s sub ps₀ hnd₀ ls →
+        ExprDenotes W.E W.K W.B W.nodes W.srcLevels ps₀ hnd₀ (varTele k) (fun _ => none) dom d →
+        ExprDenotes W.E W.K W.B W.nodes W.srcLevels ps₀ hnd₀ (varTele (k + 1)) (fun _ => none) body b →
+        (∀ i (hi : i < k), (LooseIn W.nodes dom i ∨ LooseIn W.nodes body (i + 1)) →
+          get i = some (vals ⟨i, hi⟩)) →
+        (∀ i (hi : i < k), (LooseIn W.nodes dom i ∨ LooseIn W.nodes body (i + 1)) →
+          RepR W s Γ ρ (vals ⟨i, hi⟩) (σ ⟨k - 1 - i, by omega⟩)) →
+        RepR W s Γ ρ v (.lam ((d{ls}).subst σ) ((b{ls}).subst σ.lift))
+    | pi {v dom env body ps₀ hnd₀ k sub get ls σ d b} (vals : Fin k → U32) :
+        slotVal s v = some (.Pi dom env body) →
+        EnvDenotes s env k sub get →
+        SubstDenotes W s sub ps₀ hnd₀ ls →
+        ExprDenotes W.E W.K W.B W.nodes W.srcLevels ps₀ hnd₀ (varTele k) (fun _ => none) dom d →
+        ExprDenotes W.E W.K W.B W.nodes W.srcLevels ps₀ hnd₀ (varTele (k + 1)) (fun _ => none) body b →
+        (∀ i (hi : i < k), (LooseIn W.nodes dom i ∨ LooseIn W.nodes body (i + 1)) →
+          get i = some (vals ⟨i, hi⟩)) →
+        (∀ i (hi : i < k), (LooseIn W.nodes dom i ∨ LooseIn W.nodes body (i + 1)) →
+          RepR W s Γ ρ (vals ⟨i, hi⟩) (σ ⟨k - 1 - i, by omega⟩)) →
+        RepR W s Γ ρ v (.forallE ((d{ls}).subst σ) ((b{ls}).subst σ.lift))
+    | lamType {v dv env body ps₀ hnd₀ k sub get ls} {σ : Subst W.ζ W.ps.length k n} {D b B}
+        (vals : Fin k → U32) :
+        slotVal s v = some (.LamType dv env body) →
+        RepR W s Γ ρ dv D →
+        EnvDenotes s env k sub get →
+        SubstDenotes W s sub ps₀ hnd₀ ls →
+        ExprDenotes W.E W.K W.B W.nodes W.srcLevels ps₀ hnd₀ (varTele (k + 1)) (fun _ => none) body b →
+        (∀ i (hi : i < k), LooseIn W.nodes body (i + 1) →
+          get i = some (vals ⟨i, hi⟩)) →
+        (∀ i (hi : i < k), LooseIn W.nodes body (i + 1) →
+          RepR W s Γ ρ (vals ⟨i, hi⟩) (σ ⟨k - 1 - i, by omega⟩)) →
+        (W.E[Γ.snoc D] ⊢[W.K] (b{ls}).subst σ.lift : B) →
+        RepR W s Γ ρ v (.forallE D B)
+end
+
+/-- Support-relative environment completion: `env` decodes to `(k, sub, get)` with level
+substitution `(ps₀, ls)`, and every de Bruijn position in `support` is present in `get` and
+represented by the corresponding slot of `σ`. -/
+def EnvRepOn (W : EvalWorld) (s : Kernel.nbe.Store) {n : Nat}
+    (Γ : Ctx W.ζ W.ps.length 0 n) (ρ : Nat → Option (Var n))
+    (env : U32) (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat)
+    (ls : Param ps₀.length → Level W.ps.length) (σ : Subst W.ζ W.ps.length k n)
+    (support : Nat → Prop) : Prop :=
+  ∃ sub get,
+    EnvDenotes s env k sub get ∧
+    SubstDenotes W s sub ps₀ hnd₀ ls ∧
+    ∀ i (hi : i < k), support i →
+      ∃ u, get i = some u ∧ RepR W s Γ ρ u (σ ⟨k - 1 - i, by omega⟩)
+
+/-- Every variable in `support` mapped by `σ` is well typed in `W.E[Γ]` under `W.K`. -/
+def EnvTypedOn (W : EvalWorld) {n k : Nat} (Γ : Ctx W.ζ W.ps.length 0 n)
+    (σ : Subst W.ζ W.ps.length k n) (support : Nat → Prop) : Prop :=
+  ∀ i (hi : i < k), support i →
+    ∃ T : Expr W.ζ W.ps.length n, W.E[Γ] ⊢[W.K] σ ⟨k - 1 - i, by omega⟩ : T
+
+/-- Representation of a `Kernel.nbe.Ty` (`Ty.Value` or delayed `Ty.Term`). -/
+def TyRep (W : EvalWorld) (s : Kernel.nbe.Store) {n : Nat}
+    (Γ : Ctx W.ζ W.ps.length 0 n) (ρ : Nat → Option (Var n))
+    (t : Kernel.nbe.Ty) (T : Expr W.ζ W.ps.length n) : Prop :=
+  match t with
+  | .Value v => RepR W s Γ ρ v T
+  | .Term env e =>
+    ∃ (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat)
+      (ls : Param ps₀.length → Level W.ps.length) (σ : Subst W.ζ W.ps.length k n)
+      (e' : Expr W.ζ ps₀.length k),
+      EnvRepOn W s Γ ρ env ps₀ hnd₀ k ls σ (LooseIn W.nodes e) ∧
+      ExprDenotes W.E W.K W.B W.nodes W.srcLevels ps₀ hnd₀ (varTele k) (fun _ => none) e e' ∧
+      T = (e'{ls}).subst σ
+
+/-- Representation of a `Kernel.nbe.Pi` (`Pi.Term`, `Pi.Closure`, or `Pi.Value`). -/
+def PiRep (W : EvalWorld) (s : Kernel.nbe.Store) {n : Nat}
+    (Γ : Ctx W.ζ W.ps.length 0 n) (ρ : Nat → Option (Var n))
+    (pi : Kernel.nbe.Pi) (D : Expr W.ζ W.ps.length n) (B : Expr W.ζ W.ps.length (n + 1)) : Prop :=
+  match pi with
+  | .Term env d b =>
+    ∃ (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat)
+      (ls : Param ps₀.length → Level W.ps.length) (σ : Subst W.ζ W.ps.length k n)
+      (d' : Expr W.ζ ps₀.length k) (b' : Expr W.ζ ps₀.length (k + 1)),
+      EnvRepOn W s Γ ρ env ps₀ hnd₀ k ls σ (fun i => LooseIn W.nodes d i ∨ LooseIn W.nodes b (i + 1)) ∧
+      ExprDenotes W.E W.K W.B W.nodes W.srcLevels ps₀ hnd₀ (varTele k) (fun _ => none) d d' ∧
+      ExprDenotes W.E W.K W.B W.nodes W.srcLevels ps₀ hnd₀ (varTele (k + 1)) (fun _ => none) b b' ∧
+      D = (d'{ls}).subst σ ∧ B = (b'{ls}).subst σ.lift
+  | .Closure p env b =>
+    RepR W s Γ ρ p (.forallE D B) ∧
+    ∃ dom, slotVal s p = some (.Pi dom env b)
+  | .Value p =>
+    RepR W s Γ ρ p (.forallE D B)
+
+/-! ### 6. Store Extension and Non-Circular Structural Store Invariant (`StoreCore`) -/
+
+/-- Monotone extension of the immutable store structures (`u.levels`, `vals.val`, `envs`
+structural fields, `frame_values`, `spines`, `spine_args`, `lists`, `substs`, `nats`, `locals`).
+Mutable cache slots (`whnf_or_domain`, `red`, `pruned`, `pruned_before`, tables) may change. -/
+structure StoreExtends (s s' : Kernel.nbe.Store) : Prop where
+  uLevelsExt : ArenaExtends s.u.levels s'.u.levels
+  valsLen : s.vals.val.length ≤ s'.vals.val.length
+  valsSame : ∀ i (hi : i < s.vals.val.length),
+    (s'.vals.val[i]'(by omega)).val = (s.vals.val[i]'hi).val
+  envsLen : s.envs.val.length ≤ s'.envs.val.length
+  envsSame : ∀ i (hi : i < s.envs.val.length),
+    let n₀ := s.envs.val[i]'hi
+    let n₁ := s'.envs.val[i]'(by omega)
+    n₁.parent = n₀.parent ∧ n₁.value = n₀.value ∧ n₁.len = n₀.len ∧
+    n₁.subst = n₀.subst ∧ n₁.frame_start = n₀.frame_start ∧
+    n₁.base = n₀.base ∧ n₁.presence = n₀.presence
+  frameValsLen : s.frame_values.val.length ≤ s'.frame_values.val.length
+  frameValsSame : ∀ i (hi : i < s.frame_values.val.length),
+    s'.frame_values.val[i]'(by omega) = s.frame_values.val[i]'hi
+  spinesLen : s.spines.val.length ≤ s'.spines.val.length
+  spinesSame : ∀ i (hi : i < s.spines.val.length),
+    s'.spines.val[i]'(by omega) = s.spines.val[i]'hi
+  spineArgsLen : s.spine_args.val.length ≤ s'.spine_args.val.length
+  spineArgsSame : ∀ i (hi : i < s.spine_args.val.length),
+    s'.spine_args.val[i]'(by omega) = s.spine_args.val[i]'hi
+  listsLen : s.lists.val.length ≤ s'.lists.val.length
+  listsSame : ∀ i (hi : i < s.lists.val.length),
+    s'.lists.val[i]'(by omega) = s.lists.val[i]'hi
+  substsLen : s.substs.val.length ≤ s'.substs.val.length
+  substsSame : ∀ i (hi : i < s.substs.val.length),
+    s'.substs.val[i]'(by omega) = s.substs.val[i]'hi
+
+theorem StoreExtends.refl (s : Kernel.nbe.Store) : StoreExtends s s where
+  uLevelsExt := fun _ _ h => h
+  valsLen := Nat.le_refl _
+  valsSame := fun _ _ => rfl
+  envsLen := Nat.le_refl _
+  envsSame := fun _ _ => ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  frameValsLen := Nat.le_refl _
+  frameValsSame := fun _ _ => rfl
+  spinesLen := Nat.le_refl _
+  spinesSame := fun _ _ => rfl
+  spineArgsLen := Nat.le_refl _
+  spineArgsSame := fun _ _ => rfl
+  listsLen := Nat.le_refl _
+  listsSame := fun _ _ => rfl
+  substsLen := Nat.le_refl _
+  substsSame := fun _ _ => rfl
+
+theorem StoreExtends.trans {s₁ s₂ s₃ : Kernel.nbe.Store}
+    (h₁₂ : StoreExtends s₁ s₂) (h₂₃ : StoreExtends s₂ s₃) : StoreExtends s₁ s₃ where
+  uLevelsExt := fun i lv h => h₂₃.uLevelsExt i lv (h₁₂.uLevelsExt i lv h)
+  valsLen := Nat.le_trans h₁₂.valsLen h₂₃.valsLen
+  valsSame := fun i hi => by
+    rw [h₂₃.valsSame i (by have := h₁₂.valsLen; omega), h₁₂.valsSame i hi]
+  envsLen := Nat.le_trans h₁₂.envsLen h₂₃.envsLen
+  envsSame := fun i hi => by
+    have h1 := h₁₂.envsSame i hi
+    have h2 := h₂₃.envsSame i (by have := h₁₂.envsLen; omega)
+    exact ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.1.trans h1.2.2.1,
+      h2.2.2.2.1.trans h1.2.2.2.1, h2.2.2.2.2.1.trans h1.2.2.2.2.1,
+      h2.2.2.2.2.2.1.trans h1.2.2.2.2.2.1, h2.2.2.2.2.2.2.trans h1.2.2.2.2.2.2⟩
+  frameValsLen := Nat.le_trans h₁₂.frameValsLen h₂₃.frameValsLen
+  frameValsSame := fun i hi => by
+    rw [h₂₃.frameValsSame i (by have := h₁₂.frameValsLen; omega), h₁₂.frameValsSame i hi]
+  spinesLen := Nat.le_trans h₁₂.spinesLen h₂₃.spinesLen
+  spinesSame := fun i hi => by
+    rw [h₂₃.spinesSame i (by have := h₁₂.spinesLen; omega), h₁₂.spinesSame i hi]
+  spineArgsLen := Nat.le_trans h₁₂.spineArgsLen h₂₃.spineArgsLen
+  spineArgsSame := fun i hi => by
+    rw [h₂₃.spineArgsSame i (by have := h₁₂.spineArgsLen; omega), h₁₂.spineArgsSame i hi]
+  listsLen := Nat.le_trans h₁₂.listsLen h₂₃.listsLen
+  listsSame := fun i hi => by
+    rw [h₂₃.listsSame i (by have := h₁₂.listsLen; omega), h₁₂.listsSame i hi]
+  substsLen := Nat.le_trans h₁₂.substsLen h₂₃.substsLen
+  substsSame := fun i hi => by
+    rw [h₂₃.substsSame i (by have := h₁₂.substsLen; omega), h₁₂.substsSame i hi]
+
+/-- Acyclicity / allocation-order well-foundedness of store values and environments. -/
+def StoreAcyclicWF (s : Kernel.nbe.Store) : Prop :=
+  (∀ i (hi : i < s.vals.val.length),
+    match (s.vals.val[i]'hi).val with
+    | .Neutral (.Var _ ty) sp => ty.val < i ∧ sp.val < s.spines.val.length
+    | .Neutral (.Proj _ _ maj) sp => maj.val < i ∧ sp.val < s.spines.val.length
+    | .Neutral (.Const _ lsIdx _) sp => lsIdx.val < s.lists.val.length ∧ sp.val < s.spines.val.length
+    | .Neutral (.Local id) sp => id.val < s.locals.val.length ∧ sp.val < s.spines.val.length
+    | .Lam _ env _ | .Pi _ env _ => env.val < s.envs.val.length
+    | .LamType dv env _ => dv.val < i ∧ env.val < s.envs.val.length
+    | .«Sort» l => l.val < arenaLen s.u.levels
+    | .Nat idx => idx.val < s.nats.val.length
+    | .Str _ | .Unused => True) ∧
+  (∀ e : U32, e.val < s.envs.val.length → ∃ k sub get, EnvDenotes s e k sub get)
+
+/-- Scope-stamp table invariant (`nbe.rs:1406–1424`): nonzero stamps `< ANY_SCOPE`, injective on
+`(params, unsafe_, partial)`, and `last_scope` agrees with `scopes` when nonzero. -/
+def ScopeMatches (s : Kernel.nbe.Store) (stamp : U32)
+    (ps : List U32) (unsafe_ partial_ : Bool) : Prop :=
+  ∃ pv : alloc.vec.Vec U32, pv.val = ps ∧ ((pv, unsafe_, partial_), stamp) ∈ s.scopes.contents.entries
+
+def ScopesInv (s : Kernel.nbe.Store) : Prop :=
+  (∀ k stamp, (k, stamp) ∈ s.scopes.contents.entries →
+    stamp ≠ 0#u32 ∧ stamp ≠ ANY_SCOPE) ∧
+  (∀ k₁ k₂ stamp, (k₁, stamp) ∈ s.scopes.contents.entries → (k₂, stamp) ∈ s.scopes.contents.entries →
+    k₁.1.val = k₂.1.val ∧ k₁.2.1 = k₂.2.1 ∧ k₁.2.2 = k₂.2.2) ∧
+  (s.last_scope.2.2.2 ≠ 0#u32 →
+    ((s.last_scope.1, s.last_scope.2.1, s.last_scope.2.2.1), s.last_scope.2.2.2) ∈ s.scopes.contents.entries)
+
+/-- Non-circular structural store invariant (`StoreCore`): bounds, sentinels, `LevelArenaWF`
+(`levels[0] = .Zero` in both stores), `StoreAcyclicWF`, `EnvIndexInv`, `LossyWF` (`epoch ≠ 0`),
+`ScopesInv`, and pure structural interning tables (`sorts`, `vars`, `imported`, `prop_val`,
+`subst_ids`). Contains NO semantic typing/defeq cache invariants, so operation postconditions
+can quantify over `StoreCore W' s'` strictly positively. -/
+structure StoreCore (W : EvalWorld) (s : Kernel.nbe.Store) : Prop where
+  uLevelsWF : LevelArenaWF s.u.levels
+  srcZeroLevel : W.srcLevels 0 = some .Zero
+  valsNonEmpty : ∃ h : 0 < s.vals.val.length, (s.vals.val[0]'h).val = .Unused
+  envsNonEmpty : ∃ h : 0 < s.envs.val.length,
+    let r := s.envs.val[0]'h
+    r.parent = ROOT_ENV ∧ r.value = UNUSED_V ∧ r.len = 0#u32 ∧
+    r.subst = NONE_U32 ∧ r.frame_start = NONE_U32 ∧ r.base = ROOT_ENV ∧ r.presence = 0#u64
+  listsNonEmpty : ∃ h : 0 < s.lists.val.length, (s.lists.val[0]'h).val = []
+  spinesNonEmpty : ∃ h : 0 < s.spines.val.length,
+    (s.spines.val[0]'h).start = 0#u32 ∧ (s.spines.val[0]'h).len = 0#u32
+  acyclic : StoreAcyclicWF s
+  envIndexInv : EnvIndexInv s.extended s
+  instsWF : LossyWF s.insts
+  scopesInv : ScopesInv s
+  sortsInv : TableInv s.sorts fun l _ v =>
+    slotVal s v = some (.«Sort» l) ∧ l.val < arenaLen s.u.levels
+  varsInv : TableInv s.vars fun lvl ty v =>
+    slotVal s v = some (.Neutral (.Var lvl ty) 0#u32) ∧ ty.val < v.val
+  importedInv : TableInv s.imported fun srcL _ dstL =>
+    ∀ (ps' : List U32) (hnd' : ps'.Nodup) (r : RawLevel ps'.length),
+      RawUnivDenotes W.srcLevels ps' hnd' srcL r ↔
+      RawUnivDenotes (arenaCell s.u.levels) ps' hnd' dstL r
+  propValInv : s.prop_val ≠ UNUSED_V → slotVal s s.prop_val = some (.«Sort» 0#u32)
+  substIdsInv : TableInv s.subst_ids fun _ lsIdx subIdx =>
+    subIdx.val < s.substs.val.length ∧
+    ∃ (h : subIdx.val < s.substs.val.length),
+      let sub := s.substs.val[subIdx.val]'h
+      sub.levels = lsIdx ∧ sub.root.val < s.envs.val.length
+
+/-! ### 7. Authoritative Operation Postconditions (Shared by Contracts & Caches) -/
+
+/-- Lemma 1 (`StrongConvPost`): separately typed readings of two live values in ANY compatible
+future world/store (`WorldCompat`, `StoreExtends`, `StoreCore`) and ANY context `(Γ, ρ)` are
+definitionally equal at the left type, with NO eligibility premise and NO `A ≃ B` premise. -/
+def StrongConvPost (W : EvalWorld) (s : Kernel.nbe.Store) (x y : U32) : Prop :=
+  ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+    WorldCompat W W' → StoreExtends s s' → StoreCore W' s' →
+    ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+      (e₁ e₂ T₁ T₂ : Expr W'.ζ W'.ps.length n),
+      CtxWFR W'.E W'.K Γ →
+      RepR W' s' Γ ρ x e₁ → RepR W' s' Γ ρ y e₂ →
+      (W'.E[Γ] ⊢[W'.K] e₁ : T₁) → (W'.E[Γ] ⊢[W'.K] e₂ : T₂) →
+      (W'.E[Γ] ⊢[W'.K] e₁ ≡ e₂ : T₁)
+
+/-- `EvalPost`: conditional typed equality of evaluated value `v` for `(env, e)` at every
+compatible future `(W', s')` and every context `(Γ, ρ)` and supported completion, plus rigid
+reachability preservation (`EnvRigidsBelow → ValRigidsBelow`). -/
+def EvalPost (W : EvalWorld) (s : Kernel.nbe.Store) (env e v : U32) : Prop :=
+  v.val < s.vals.val.length ∧
+  (∀ d, EnvRigidsBelow s d env → ValRigidsBelow s d v) ∧
+  ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+    WorldCompat W W' → StoreExtends s s' → StoreCore W' s' →
+    ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+      (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat)
+      (ls : Param ps₀.length → Level W'.ps.length) (σ : Subst W'.ζ W'.ps.length k n)
+      (e' : Expr W'.ζ ps₀.length k),
+      CtxWFR W'.E W'.K Γ →
+      ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels ps₀ hnd₀ (varTele k) (fun _ => none) e e' →
+      EnvRepOn W' s' Γ ρ env ps₀ hnd₀ k ls σ (LooseIn W'.nodes e) →
+      ∃ r : Expr W'.ζ W'.ps.length n,
+        RepR W' s' Γ ρ v r ∧
+        ∀ T, (W'.E[Γ] ⊢[W'.K] (e'{ls}).subst σ : T) →
+          (W'.E[Γ] ⊢[W'.K] (e'{ls}).subst σ ≡ r : T)
+
+/-- `WhnfPost`: conditional typed equality of weak-head-reduced value `w` for `v` at every
+supplied typing, plus rigid reachability preservation. -/
+def WhnfPost (W : EvalWorld) (s : Kernel.nbe.Store) (v w : U32) : Prop :=
+  w.val < s.vals.val.length ∧
+  (∀ d, ValRigidsBelow s d v → ValRigidsBelow s d w) ∧
+  ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+    WorldCompat W W' → StoreExtends s s' → StoreCore W' s' →
+    ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+      (e : Expr W'.ζ W'.ps.length n),
+      CtxWFR W'.E W'.K Γ →
+      RepR W' s' Γ ρ v e →
+      (∃ T, W'.E[Γ] ⊢[W'.K] e : T) →
+      ∃ r : Expr W'.ζ W'.ps.length n,
+        RepR W' s' Γ ρ w r ∧
+        ∀ T, (W'.E[Γ] ⊢[W'.K] e : T) → (W'.E[Γ] ⊢[W'.K] e ≡ r : T)
+
+/-- `DomainPost`: for a binder value `v` (`Lam`, `Pi`, `LamType`), `dv` represents a domain
+typed-equal to the domain of any reading of `v`. -/
+def DomainPost (W : EvalWorld) (s : Kernel.nbe.Store) (v dv : U32) : Prop :=
+  dv.val < s.vals.val.length ∧
+  (∀ d, ValRigidsBelow s d v → ValRigidsBelow s d dv) ∧
+  ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+    WorldCompat W W' → StoreExtends s s' → StoreCore W' s' →
+    ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+      (D : Expr W'.ζ W'.ps.length n) (B : Expr W'.ζ W'.ps.length (n + 1)),
+      CtxWFR W'.E W'.K Γ →
+      (RepR W' s' Γ ρ v (.forallE D B) ∨ RepR W' s' Γ ρ v (.lam D B)) →
+      ∃ D' : Expr W'.ζ W'.ps.length n,
+        RepR W' s' Γ ρ dv D' ∧
+        ∀ u, (W'.E[Γ] ⊢[W'.K] D : .sort u) → (W'.E[Γ] ⊢[W'.K] D ≡ D' : .sort u)
+
+/-- `InstPost`: instantiating a Π/LamType value `p` with argument `a` yields `res` typed-equal to
+the substituted codomain `B.subst (Subst.id.extend a')` (allowing `a = UNUSED_V` when the body
+does not mention bound variable 0). -/
+def InstPost (W : EvalWorld) (s : Kernel.nbe.Store) (p a res : U32) : Prop :=
+  res.val < s.vals.val.length ∧
+  (∀ d, ValRigidsBelow s d p → ValRigidsBelow s d a → ValRigidsBelow s d res) ∧
+  ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+    WorldCompat W W' → StoreExtends s s' → StoreCore W' s' →
+    ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+      (D a' : Expr W'.ζ W'.ps.length n) (B : Expr W'.ζ W'.ps.length (n + 1))
+      (u : Level W'.ps.length),
+      CtxWFR W'.E W'.K Γ →
+      RepR W' s' Γ ρ p (.forallE D B) →
+      (W'.E[Γ] ⊢[W'.K] .forallE D B : .sort u) →
+      (W'.E[Γ] ⊢[W'.K] a' : D) →
+      (RepR W' s' Γ ρ a a' ∨ (a = UNUSED_V ∧ ∀ b₁ b₂ : Expr W'.ζ W'.ps.length n,
+        B.subst (Subst.id.extend b₁) = B.subst (Subst.id.extend b₂))) →
+      ∃ R : Expr W'.ζ W'.ps.length n,
+        RepR W' s' Γ ρ res R ∧
+        ∀ u', (W'.E[Γ] ⊢[W'.K] B.subst (Subst.id.extend a') : .sort u') →
+          (W'.E[Γ] ⊢[W'.K] B.subst (Subst.id.extend a') ≡ R : .sort u')
+
+/-- `InferValPost` (`value_type` / `head_type`): conditional value type inference. -/
+def InferValPost (W : EvalWorld) (s : Kernel.nbe.Store) (v vt : U32) : Prop :=
+  vt.val < s.vals.val.length ∧
+  (∀ d, ValRigidsBelow s d v → ValRigidsBelow s d vt) ∧
+  ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+    WorldCompat W W' → StoreExtends s s' → StoreCore W' s' →
+    ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+      (e T : Expr W'.ζ W'.ps.length n),
+      CtxWFR W'.E W'.K Γ →
+      RepR W' s' Γ ρ v e →
+      (W'.E[Γ] ⊢[W'.K] e : T) →
+      ∃ T' : Expr W'.ζ W'.ps.length n,
+        RepR W' s' Γ ρ vt T' ∧ (W'.E[Γ] ⊢[W'.K] e : T')
+
+/-- `InferOnlyPost`: conditional source inference (`check = false`, or stamp `0` in `s.infer`). -/
+def InferOnlyPost (W : EvalWorld) (s : Kernel.nbe.Store) (env e vt : U32) : Prop :=
+  vt.val < s.vals.val.length ∧
+  (∀ d, EnvRigidsBelow s d env → ValRigidsBelow s d vt) ∧
+  ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+    WorldCompat W W' → StoreExtends s s' → StoreCore W' s' →
+    ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+      (ps₀ : List U32) (hnd₀ : ps₀.Nodup) (k : Nat)
+      (ls : Param ps₀.length → Level W'.ps.length) (σ : Subst W'.ζ W'.ps.length k n)
+      (e' : Expr W'.ζ ps₀.length k) (T : Expr W'.ζ W'.ps.length n),
+      CtxWFR W'.E W'.K Γ →
+      ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels ps₀ hnd₀ (varTele k) (fun _ => none) e e' →
+      EnvRepOn W' s' Γ ρ env ps₀ hnd₀ k ls σ (LooseIn W'.nodes e) →
+      (W'.E[Γ] ⊢[W'.K] (e'{ls}).subst σ : T) →
+      ∃ T' : Expr W'.ζ W'.ps.length n,
+        RepR W' s' Γ ρ vt T' ∧ (W'.E[Γ] ⊢[W'.K] (e'{ls}).subst σ : T')
+
+/-- `InferFullPost`: full source inference (`check = true`, or matching scope stamp / `ANY_SCOPE`
+in `s.infer`). **Constructs** `e'` with `ExprDenotes`, a typing `e'.subst σ : T'`, representation
+`RepR ... vt T'`, and alternate-reading agreement (feeding `TypedRead` directly at root!),
+without assuming any reading or typing of `e`. -/
+def InferFullPost (W : EvalWorld) (s : Kernel.nbe.Store) (env e vt : U32) : Prop :=
+  vt.val < s.vals.val.length ∧
+  (∀ d, EnvRigidsBelow s d env → ValRigidsBelow s d vt) ∧
+  ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+    WorldCompat W W' → StoreExtends s s' → StoreCore W' s' →
+    ∀ {n k : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+      (σ : Subst W'.ζ W'.ps.length k n),
+      CtxWFR W'.E W'.K Γ →
+      EnvRepOn W' s' Γ ρ env W'.ps W'.hnodup k Level.param σ (LooseIn W'.nodes e) →
+      EnvTypedOn W' Γ σ (LooseIn W'.nodes e) →
+      ∃ (e' : Expr W'.ζ W'.ps.length k) (T' : Expr W'.ζ W'.ps.length n),
+        ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
+          (varTele k) (fun _ => none) e e' ∧
+        RepR W' s' Γ ρ vt T' ∧
+        (W'.E[Γ] ⊢[W'.K] e'.subst σ : T') ∧
+        (∀ e₂ : Expr W'.ζ W'.ps.length k,
+          ExprDenotes W'.E W'.K W'.B W'.nodes W'.srcLevels W'.ps W'.hnodup
+            (varTele k) (fun _ => none) e e₂ →
+          (W'.E[Γ] ⊢[W'.K] e'.subst σ ≡ e₂.subst σ : T'))
+
+/-- `ConstCheckPost` (`check_constant`): constant `cname` at store level list `lsIdx` is
+authorized in `W`, has matching universe arity, and every level in `lsIdx` denotes under `W.ps`. -/
+def ConstCheckPost (W : EvalWorld) (s : Kernel.nbe.Store) (cname : U32)
+    (lsIdx : Kernel.nbe.List) : Prop :=
+  ∃ (occ : Occurrence) (rc : RoleCoord (ζ := W.ζ)) (ls : List (Level W.ps.length))
+    (t : Expr W.ζ W.ps.length 0),
+    W.B.resolve cname = some occ ∧
+    W.B.coord occ = some rc ∧
+    ListDenotes W s lsIdx ls ∧
+    denoteCoord W.E W.B rc ls = some t
+
+/-- `ConstTypePost` (`const_type` / `s.const_types`): `vt` represents a type of `denoteCoord`
+at `(cname, lsIdx)` in every compatible future world/store and context `(Γ, ρ)`, with no rigids. -/
+def ConstTypePost (W : EvalWorld) (s : Kernel.nbe.Store) (cname : U32)
+    (lsIdx : Kernel.nbe.List) (vt : U32) : Prop :=
+  vt.val < s.vals.val.length ∧
+  ValRigidsBelow s 0 vt ∧
+  ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+    WorldCompat W W' → StoreExtends s s' → StoreCore W' s' →
+    ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+      (occ : Occurrence) (rc : RoleCoord (ζ := W'.ζ))
+      (ls : List (Level W'.ps.length)) (t : Expr W'.ζ W'.ps.length 0),
+      CtxWFR W'.E W'.K Γ →
+      W'.B.resolve cname = some occ →
+      W'.B.coord occ = some rc →
+      ListDenotes W' s' lsIdx ls →
+      denoteCoord W'.E W'.B rc ls = some t →
+      ∃ T' : Expr W'.ζ W'.ps.length n,
+        RepR W' s' Γ ρ vt T' ∧ (W'.E[Γ] ⊢[W'.K] t.wkClosed : T')
+
+/-- `SortLevelPost` (`sort_level` / `source_sort_level`): `l` is a store level whose denotation `u`
+is typed-equal as `.sort u` to any typed reading of `v`. -/
+def SortLevelPost (W : EvalWorld) (s : Kernel.nbe.Store) (v l : U32) : Prop :=
+  l.val < arenaLen s.u.levels ∧
+  ∀ (W' : EvalWorld) (s' : Kernel.nbe.Store),
+    WorldCompat W W' → StoreExtends s s' → StoreCore W' s' →
+    ∀ {n : Nat} (Γ : Ctx W'.ζ W'.ps.length 0 n) (ρ : Nat → Option (Var n))
+      (T S : Expr W'.ζ W'.ps.length n),
+      CtxWFR W'.E W'.K Γ →
+      RepR W' s' Γ ρ v T →
+      (W'.E[Γ] ⊢[W'.K] T : S) →
+      ∃ u : Level W'.ps.length,
+        UnivDenotes (arenaCell s'.u.levels) W'.ps W'.hnodup l u ∧
+        (W'.E[Γ] ⊢[W'.K] T ≡ .sort u : S)
 
 end Probe
