@@ -1878,16 +1878,18 @@ impl Core for Meta {
     fn module_part_constants(&self, module: Name, private: bool) -> Vec<Const> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
         let Some(m) = modules.index(module) else { return Vec::new() };
-        modules.constants(m)
-            .take_while(|&i| i < self.env.len().min(self.environment_limit))
+        let limit = self.env.len().min(self.environment_limit);
+        modules.held_constants(m)
+            .filter(|&i| i < limit)
             .filter_map(|i| modules.part_constant(m, i, self.env.at(i), private).cloned())
             .collect()
     }
     fn module_constants(&self, module: Name, private: bool) -> Vec<Name> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
         let Some(m) = modules.index(module) else { return Vec::new() };
-        modules.constants(m)
-            .take_while(|&i| i < self.env.len().min(self.environment_limit))
+        let limit = self.env.len().min(self.environment_limit);
+        modules.held_constants(m)
+            .filter(|&i| i < limit)
             .filter(|&i| private || modules.exported_form(m, i) != Some(crate::modules::Exported::Absent))
             .map(|i| self.env.name_at(i))
             .collect()
