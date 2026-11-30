@@ -2764,3 +2764,10 @@ fn nested_commands_have_their_own_heartbeat_budget() {
 fn grind_term_argument_module_uses() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_aesop_param.lean"))]);
 }
+
+/// `fun_induction` of a private function defined by structural recursion through a nested inductive (a list of a
+/// structure of the type), in a module, as of a public one.
+#[test]
+fn private_nested_structural_fun_induction() {
+    check_project(&[("CompPoly", include_str!("fixtures/funind_private_nested.lean"))]);
+}
