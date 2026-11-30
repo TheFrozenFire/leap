@@ -89,9 +89,9 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨key, hkey, h⟩ := bind_eq_ok h
       obtain ⟨o, ho, h⟩ := bind_eq_ok h
       obtain ⟨hrootRep, hrootOrig⟩ := view_root_of_spec hinv hvw hrep hroot
-      have hAgree : Agree W e (.mk σ.subst []) σ :=
+      have hAgree : Agree W e (.mk σ.substOpt []) σ :=
         ⟨rfl, fun i hna => absurd (havoid i) hna⟩
-      have hRestr : (CEnv.mk σ.subst []).Restricts σ :=
+      have hRestr : (CEnv.mk σ.substOpt []).Restricts σ :=
         ⟨rfl, fun _ _ hv => by cases hv⟩
       cases o with
       | some v1 =>
@@ -100,7 +100,7 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
           hinv.localEval key v1 (table_get_has' ho)
         obtain ⟨hrEq, heEq⟩ := pack_inj_u32' (hkEq.symm.trans (pack_val hkey))
         subst hrEq; subst heEq
-        have hσEq : σ0 = .mk σ.subst [] := Reads.functional hr0 hrootRep
+        have hσEq : σ0 = .mk σ.substOpt [] := Reads.functional hr0 hrootRep
         subst hσEq
         refine ⟨G, EnginePost.refl hinv, a, hv1, fun k _ => hsc0 k CEnv.Below.root,
           by rw [evalOrigin_has_free hhf]; exact hu0, ?_⟩
@@ -110,7 +110,7 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
       | none =>
         obtain ⟨⟨r1, self1⟩, hguard, h⟩ := bind_eq_ok h
         have hrootAllow : (G.handles.env root).Allows Δ := by rw [hrootOrig]; trivial
-        have hres1 : EvalResult W G Δ en self1 root e (.mk σ.subst []) r1 := by
+        have hres1 : EvalResult W G Δ en self1 root e (.mk σ.substOpt []) r1 := by
           rcases guarded_spec hinv hguard with ⟨e0, rfl, hp⟩ | ⟨d1, d2, en2, hcall, rfl, hinv1⟩
           · exact ⟨G, hp, trivial⟩
           · have hp1 : EnginePost W G Δ en { en with depth := d1 } G :=

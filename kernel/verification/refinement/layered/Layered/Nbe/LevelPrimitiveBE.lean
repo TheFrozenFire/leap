@@ -1004,7 +1004,7 @@ theorem subst_level_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : U32} {σ 
       cases henv with
       | root ha _ _ hs | cons ha _ _ hs _ _ | dense ha _ _ _ hs _ _ _ _
       | frame ha _ _ _ _ hs _ _ _ _ _ | chain ha _ _ _ _ hs _ _ _ _ _ _ _ =>
-        rw [henAt] at ha; cases ha; exact hs
+        rw [henAt] at ha; cases ha; exact hs.toSubstReads
     by_cases hnone : en.subst = nbe.NONE
     · simp only [hnone, ↓reduceIte] at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1259,7 +1259,7 @@ theorem subst_list_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : nbe.List}
       cases henv with
       | root ha _ _ hs | cons ha _ _ hs _ _ | dense ha _ _ _ hs _ _ _ _
       | frame ha _ _ _ _ hs _ _ _ _ _ | chain ha _ _ _ _ hs _ _ _ _ _ _ _ =>
-        rw [henAt] at ha; cases ha; exact hs
+        rw [henAt] at ha; cases ha; exact hs.toSubstReads
     by_cases hnone : en.subst = nbe.NONE
     · simp only [hnone, ↓reduceIte] at h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)

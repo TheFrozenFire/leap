@@ -78,6 +78,13 @@ theorem CEnvNames.root_empty {node : Std.U32 → Option expr_ast.Node} {ps us c}
     (hc : CEnvNames node (CEnv.root ps us) c) : False :=
   CEnvNames.empty_cells hc
 
+theorem CEnvNames.of_isRoot {node : Std.U32 → Option expr_ast.Node} {σ ps us c}
+    (hr : σ.IsRoot ps us) (hc : CEnvNames node σ c) : False := by
+  cases σ with | mk s cs =>
+  have hnil : cs = [] := hr.1
+  subst hnil
+  exact CEnvNames.empty_cells hc
+
 theorem CValNames.of_snocApp {node : Std.U32 → Option expr_ast.Node} {v a c}
     (hc : CValNames node (v.snocApp a) c) : CValNames node v c ∨ CValNames node a c := by
   cases v with
@@ -469,7 +476,7 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
   | stepNative _ _ _ _ _ hnat _ _ =>
     intro c hc
     exact .ofSpelling (CValNames_of_nativeResult hkm hnat hc)
-  | stepDelta hdecl hkind hsafe _ _ _ ihE ihS =>
+  | stepDelta hdecl hkind hsafe _ hroot _ _ ihE ihS =>
     intro c hc
     refine (ihS c hc).mono ?_
     rintro x (hx | hx | ⟨v, hv, hxv⟩)
@@ -477,11 +484,11 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
     · refine (ihE x hx).mono ?_
       rintro y (hy | hy | hy)
       · exact .ofKey (.inl hy)
-      · exact (CEnvNames.root_empty hy).elim
+      · exact (CEnvNames.of_isRoot hroot hy).elim
       · exact .step (.ofKey (.inr (.neuHead .const))) (.defVal hdecl hsafe hkind hy)
     · exact .ofKey (.inr (.neuSpine hv hxv))
   | @stepIota Δ n us args d np ni nm nmin rules k induct m0 m1 m2 m3 c0 cus cargs
-      rule cd cparent cparams fields rhs res hdecl hkind _ hm0 _ _ _ _ hrule _ _ _ _ _ _ _
+      rule cd cparent cparams fields σ₀ rhs res hdecl hkind _ hm0 _ _ _ _ hrule _ _ _ _ _ hroot _ _
       ihK ihE ihW ihL _ ihRhs ihS =>
     intro c hc
     have hRec : CFootprint W g (Form.inputNames W Δ (.step (.neutral (.const n us .Recursor) args) res)) n :=
@@ -513,7 +520,7 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
     · refine (ihRhs x hx).mono ?_
       rintro y (hy | hy | hy)
       · exact .ofKey (.inl hy)
-      · exact (CEnvNames.root_empty hy).elim
+      · exact (CEnvNames.of_isRoot hroot hy).elim
       · exact .step hRec (.recRuleRhs hdecl hkind hRuleMem hy)
     · rcases List.mem_append.mp hv with hv12 | hv3
       · rcases List.mem_append.mp hv12 with hv1 | hv2
@@ -644,12 +651,12 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
       · exact .inr (.piEnv hx)
       · exact .inr (.piDom hx))
   | domLamType => intro c hc; exact .ofKey (.inr (.lamTypeDom hc))
-  | constType hdecl _ _ ih =>
+  | constType hdecl _ hroot _ ih =>
     intro c hc
     refine (ih c hc).mono ?_
     rintro x (hx | hx | hx)
     · exact .ofKey (.inl hx)
-    · exact (CEnvNames.root_empty hx).elim
+    · exact (CEnvNames.of_isRoot hroot hx).elim
     · exact .step (.ofKey (.inr rfl)) (.ty hdecl hx)
   | headRigid => intro c hc; exact .ofKey (.inr (.rigid hc))
   | headLoc => intro c hc; exact .ofKey (.inr (.locTy hc))
@@ -855,6 +862,10 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
       rcases hx with hx | hx
       · exact .inl hx
       · exact .inr (CValNames.of_tagRel (TagRel.symm htv) x hx))
+  | vtypeIOOfFull _ ih =>
+    intro c hc
+    exact (ih c hc).of_sub (fun x hx => by
+      rcases hx with hx | hx; exact .inl (CCtxNames_rescope.mp hx); exact .inr hx)
   | spineNil => intro c hc; exact .ofKey (.inr (.inr (.inl hc)))
   | spineAppIO _ _ _ _ ihW ihI ihS =>
     intro c hc
@@ -1181,12 +1192,12 @@ private theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
     intro ps sc u p _; exact .stepProj (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) (ih3 ps sc u p trivial)
   | stepNative h1 h2 h3 _ _ h6 ih1 ih2 =>
     intro ps sc u p _; exact .stepNative h1 h2 h3 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) h6
-  | stepDelta h1 h2 h3 h4 _ _ ih1 ih2 =>
-    intro ps sc u p _; exact .stepDelta h1 h2 h3 h4 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
-  | stepIota h1 h2 h3 h4 _ _ _ _ h9 h10 h11 h12 h13 _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
+  | stepDelta h1 h2 h3 h4 h5 _ _ ih1 ih2 =>
+    intro ps sc u p _; exact .stepDelta h1 h2 h3 h4 h5 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
+  | stepIota h1 h2 h3 h4 _ _ _ _ h9 h10 h11 h12 h13 _ h14 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
     intro ps sc u p _
     exact .stepIota h1 h2 h3 h4 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) (ih3 ps sc u p trivial)
-      (ih4 ps sc u p trivial) h9 h10 h11 h12 h13 (ih5 ps sc u p trivial) (ih6 ps sc u p trivial) (ih7 ps sc u p trivial)
+      (ih4 ps sc u p trivial) h9 h10 h11 h12 h13 (ih5 ps sc u p trivial) h14 (ih6 ps sc u p trivial) (ih7 ps sc u p trivial)
   | stepQuot h1 h2 h3 _ _ h6 _ _ h9 ih1 ih2 ih3 ih4 =>
     intro ps sc u p _
     exact .stepQuot h1 h2 h3 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) h6
@@ -1360,7 +1371,7 @@ private theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
   | domLam _ ih => intro ps sc u p _; exact .domLam (ih ps sc u p trivial)
   | domPi _ ih => intro ps sc u p _; exact .domPi (ih ps sc u p trivial)
   | domLamType => intro _ _ _ _ _; exact .domLamType
-  | constType h1 h2 _ ih => intro ps sc u p _; exact .constType h1 h2 (ih ps sc u p trivial)
+  | constType h1 h2 h3 _ ih => intro ps sc u p _; exact .constType h1 h2 h3 (ih ps sc u p trivial)
   | headRigid => intro _ _ _ _ _; exact .headRigid
   | headLoc => intro _ _ _ _ _; exact .headLoc
   | @headConst Δ g n us c d T h1 h2 hgate _ ih =>
@@ -1534,6 +1545,7 @@ private theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
     | full =>
       rcases hok with ⟨hu, hm⟩
       exact .vtypeVariant htv (ih ps sc u p ⟨hu, CValMono_of_tagRel htv hm⟩)
+  | vtypeIOOfFull hf _ => intro ps sc u p _; exact .vtypeIOOfFull (by simpa [Ctx.rescope] using hf)
   | spineNil => intro _ _ _ _ _; exact .spineNil
   | spineAppIO _ h2 _ _ ih1 ih2 ih3 =>
     intro ps sc u p _; exact .spineAppIO (ih1 ps sc u p trivial) h2 (ih2 ps sc u p trivial) (ih3 ps sc u p trivial)

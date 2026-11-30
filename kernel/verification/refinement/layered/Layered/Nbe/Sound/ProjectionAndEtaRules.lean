@@ -1958,20 +1958,20 @@ theorem sound_structEta_conditional {W : World} {g : GenContextC} {Δ : Ctx}
     cases hIndHead with
     | @const _ _ _ occI rcI lvList tI hresI hcoI hlsI hdenI =>
       -- Unpack `NonrecStructure` and `RowReadsAsC` `.Inductive`
-      obtain ⟨d', params', ctors', all', res', idx', hdecl', hkind', hctorsLen⟩ := hnonrec
+      obtain ⟨d', params', ctors', refl', nst', all', res', idx', hdecl', hkind', hctorsLen⟩ := hnonrec
       rw [hdecl] at hdecl'; cases hdecl'
       rw [hkind] at hkind'; cases hkind'
       obtain ⟨rcI', _, _, _, hcoI', _, _, _, _, hindInfo, _, _, _⟩ :=
         hL.declSound induct d occI hdecl hresI
       rw [hcoI] at hcoI'; cases hcoI'
       obtain ⟨ι, η, sSort, dec, rfl, hdec, hnpEq, hniEq, ⟨hctLen, hctRes⟩, hnoRecFn, _⟩ :=
-        hindInfo params 0#usize ctors false false 0#usize all res idx hkind
+        hindInfo params 0#usize ctors false refl nst all res idx hkind
       have hni0 : ι.nindices sSort = 0 := by simpa using hniEq.symm
       have hi : IsEmpty (Fin (ι.nindices sSort)) := ⟨fun x => by have := x.isLt; omega⟩
       have hctors1 : ι.nctors sSort = 1 := by omega
       let c : Fin (ι.nctors sSort) := ⟨0, by omega⟩
       have hc_uniq : ∀ c' : Fin (ι.nctors sSort), c' = c := fun c' => Fin.ext (by omega)
-      have hnrec0 : (ι.ctors sSort c).nrecFields = 0 := hnoRecFn rfl rfl rfl hctorsLen c
+      have hnrec0 : (ι.ctors sSort c).nrecFields = 0 := hnoRecFn rfl sSort c
       -- Unpack `denoteCoord` for `.ind η sSort`
       simp only [denoteCoord, Option.map_eq_some_iff] at hdenI
       obtain ⟨lsFun, hlsFun, rfl⟩ := hdenI
@@ -2260,7 +2260,7 @@ theorem sound_structEta_conditional {W : World} {g : GenContextC} {Δ : Ctx}
           -- Fire `hPO` (`MotiveProofOnly`) in `Γ_j`!
           have hEntryProp : L.E[Γ_j] ⊢ D_j : .sort .zero :=
             hPO hnl L hLpo dep Γ_j β_j ctor occC (.ctor η sSort c) lvList HC.term pargs_j fargs_j
-              D_j B_j d params 0#usize ctors false false 0#usize all res idx
+              D_j B_j d params 0#usize ctors false refl nst all res idx
               hΓ_j hβ_j
               (by cases hneuB with | neutral _ h => exact h)
               hdecl hkind hctor hresC hcoC' hlsI hdenC htargsTakeRep_j hApp_j

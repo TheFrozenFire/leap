@@ -53,7 +53,7 @@ private theorem trailOK_step {W G G' Δ} {en en' : nbe.Engine} {cur next : nbe.V
       by rw [hnodeOrig]; exact hu.trans hu0,
       fun Δ' hcur hΔ' => ?_⟩
     rw [hnodeOrig] at hΔ'
-    have h1 := Evidence.of_same_locals hp.sameLocals hev0 Δ' hcur hΔ'
+    have h1 := Evidence.mono_locals hp.ghost.locals hev0 Δ' hcur hΔ'
     have h2 := hev Δ' hcur (hu0 Δ' hΔ')
     exact whnf_trans h1 h2
 
@@ -248,7 +248,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨G2, b2, hp2, hresR, hsc2, hu2, hwhnf2, htrail2⟩ := hrecOk en' res trail' u hout
             refine ⟨G2, b2, hp1.trans hp2, hresR, fun k hk => hsc2 k (hsc1 k hk),
               hu2.trans hu1, fun Δ' hcur hΔ' => ?_, htrail2⟩
-            have h1 := Evidence.of_same_locals hp2.sameLocals hwhnf1 Δ' hcur hΔ'
+            have h1 := Evidence.mono_locals hp2.ghost.locals hwhnf1 Δ' hcur hΔ'
             have h2' := hwhnf2 Δ' hcur (hu1 Δ' hΔ')
             exact whnf_trans h1 h2'
         | «Sort» _ | Nat _ | Str _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
@@ -309,7 +309,7 @@ theorem whnf_walk_step {W : World} {fs : Proof.Core.Functions}
       rfl
     obtain ⟨hp2, rfl⟩ := whnf_walk_loop1_spec hp1.inv hcurR (hiterEq ▸ htrail1) hloop1
     exact ⟨G1, hp1.trans hp2, b, hcurR.mono hp2.ext, hsc1, hu1,
-      Evidence.of_same_locals hp2.sameLocals hwhnf1⟩
+      Evidence.mono_locals hp2.ghost.locals hwhnf1⟩
 
 /-- Physical-gate step theorem for `nbe.reduction.Engine.scoped_whnf` on `Proof.Core`:
 verifies checkpoint capture, `trial_evals` resize, `whnf_walk`, **rollback** via

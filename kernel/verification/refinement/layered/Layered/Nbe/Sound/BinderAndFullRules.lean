@@ -409,7 +409,7 @@ theorem sound_inferSort_full {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv
     {e j : Std.U32} {u : Lvl}
     (hnd : W.node e = some (.«Sort» j))
     (hlvl : W.level j = some u)
-    (hgate : Δ.Allows (u.under σ) ∧ (σ.subst = id → W.LevelUsesOnly j Δ.params)) :
+    (hgate : Δ.Allows (u.under σ) ∧ (σ.noSubst = true → W.LevelUsesOnly j Δ.params)) :
     SoundnessMotive W g Δ (.infer .full σ e (.sort (u.under σ).succ)) := by
   have hfoot : ∀ c, CValNames W.node (.sort (u.under σ).succ) c →
       CFootprint W g (Form.inputNames W Δ (.infer .io σ e (.sort (u.under σ).succ))) c :=
@@ -430,14 +430,14 @@ theorem sound_inferSort_full {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv
       refine ⟨.sort, .sort (lv{ls}).succ, .sort hlvSucc, ?_⟩
       exact Defeq.sortDF
     | _ => simp_all
-  refine ⟨hIO, fun _ _ L hL hps _ dep n k Γ β Ξ sub _ _ _ _ _ hσid _ => ?_⟩
-  have huses : W.LevelUsesOnly j L.ps := hps ▸ hgate.2 hσid
+  refine ⟨hIO, fun _ _ L hL hps _ dep n k Γ β Ξ sub _ _ _ _ _ hσns _ => ?_⟩
+  have huses : W.LevelUsesOnly j L.ps := hps ▸ hgate.2 hσns
   obtain ⟨r, hr⟩ := levelUsesOnly_toRawUnivDenotes hL L.hnodup huses
   have hlv : LvlDenotes L.ps u (⟦r⟧ : Level L.ps.length) :=
     rawUnivDenotes_lvlDenotes hr (hL.levelsAgree j u hlvl)
   have hlvSucc : LvlDenotes L.ps (u.under σ).succ (Level.succ (⟦r⟧ : Level L.ps.length)) := by
     intro ν φ hm
-    have hu : u.under σ = u := by funext ψ; simp [Lvl.under, hσid]
+    have hu : u.under σ = u := by funext ψ; simp [Lvl.under, CEnv.subst_of_noSubst hσns]
     rw [hu]
     have h1 := hlv ν φ hm
     have h2 : Level.eval ν (Level.succ (⟦r⟧ : Level L.ps.length)) =
@@ -466,7 +466,7 @@ theorem sound_inferConst_full {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEn
     (hlen : d.params.length = ls.length)
     (hgate : (Δ.unsafe_ = false → d.Safe) ∧
       (∀ u ∈ ls.map (·.under σ), Δ.Allows u) ∧
-      (σ.subst = id → ∀ j ∈ Leap.EndStatement.UniverseArgs.toList us, W.LevelUsesOnly j Δ.params))
+      (σ.noSubst = true → ∀ j ∈ Leap.EndStatement.UniverseArgs.toList us, W.LevelUsesOnly j Δ.params))
     (ihCT : SoundnessMotive W g Δ (.constType n (ls.map (·.under σ)) T)) :
     SoundnessMotive W g Δ (.infer .full σ e T) := by
   have hfoot : ∀ c, CValNames W.node T c →
@@ -550,7 +550,7 @@ theorem sound_inferConst_full {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEn
           cases h1
           obtain ⟨ra, hra⟩ := levelUsesOnly_toRawUnivDenotes hL L.hnodup (h2 a (by simp))
           have huaDen : LvlDenotes L.ps (ua.under σ) ⟦ra⟧ := by
-            have heq : ua.under σ = ua := by funext ψ; simp [Lvl.under, hσid]
+            have heq : ua.under σ = ua := by funext ψ; simp [Lvl.under, CEnv.subst_of_noSubst hσid]
             rw [heq]
             exact rawUnivDenotes_lvlDenotes hra (hL.levelsAgree a ua ha)
           obtain ⟨lvRest, hURest, hLRest⟩ := ih urest hrest (fun j hj => h2 j (by simp [hj]))

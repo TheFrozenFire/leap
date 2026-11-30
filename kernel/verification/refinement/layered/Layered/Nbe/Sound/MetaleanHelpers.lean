@@ -109,6 +109,13 @@ theorem CEnv.Below.root {ps : List Std.U32} {us : List Lvl} {d : Nat} :
     (CEnv.root ps us).Below d :=
   .mk (fun _ ha => by cases ha)
 
+theorem CEnv.Below.of_isRoot {σ : CEnv} {ps : List Std.U32} {us : List Lvl} {d : Nat}
+    (hr : σ.IsRoot ps us) : σ.Below d := by
+  cases σ with | mk s cs =>
+  have hnil : cs = [] := hr.1
+  subst hnil
+  exact .mk (fun _ ha => by cases ha)
+
 theorem CVal.Below.rigidVar {k : Nat} {ty : CVal} (hty : ty.Below k) :
     (CVal.rigidVar k ty).Below (k + 1) :=
   .neutral (.rigid (Nat.lt_succ_self k) (hty.mono (Nat.le_succ k))) (fun _ ha => by cases ha)
@@ -279,7 +286,7 @@ theorem SubstDenotesC.root {ps₀ ps : List Std.U32} (hnd₀ : ps₀.Nodup)
           simp only [List.zip_cons_cons, List.find?_cons, List.getElem_cons_succ, hne]
           exact ih ys hnd' j' (Nat.lt_of_succ_lt_succ hj) (Nat.succ.inj hbl)
   have hfound := hzip ps₀ us hnd₀ i.val i.isLt hus
-  simp only [CEnv.root, CEnv.subst, substOf]
+  simp only [CEnv.root, CEnv.subst, CEnv.substOpt, Option.getD, substOf]
   have hfound' : (ps₀.zip us).find? (fun p => p.1 == ps₀[i]) = some (ps₀[i], us[i.val]'(by omega)) :=
     hfound
   rw [hfound']
@@ -303,6 +310,17 @@ theorem CEnvRepOn.root {W : World} {L : LogicalWorld} {n : Nat}
     (sup : Nat → Prop) :
     CEnvRepOn W L Γ β (CEnv.root ps₀ us) ps₀ hnd₀ 0 (fun i => ls[i.val]'(by omega)) Fin.elim0 sup :=
   ⟨SubstDenotesC.root hnd₀ hlen hden, fun v => Fin.elim0 v, fun _ hi _ => by cases hi⟩
+
+theorem CEnvRepOn.of_isRoot {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {σ : CEnv} {ps₀ : List Std.U32} (hnd₀ : ps₀.Nodup) {us : List Lvl}
+    {ls : List (Level L.ps.length)} (hr : σ.IsRoot ps₀ us)
+    (hlen : ls.length = ps₀.length) (hden : List.Forall₂ (LvlDenotes L.ps) us ls)
+    (sup : Nat → Prop) :
+    CEnvRepOn W L Γ β σ ps₀ hnd₀ 0 (fun i => ls[i.val]'(by omega)) Fin.elim0 sup := by
+  refine ⟨?_, fun v => Fin.elim0 v, fun _ hi _ => by cases hi⟩
+  rw [hr.2]
+  exact SubstDenotesC.root hnd₀ hlen hden
 
 theorem CEnvRepOn.push {W : World} {L : LogicalWorld} {n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}

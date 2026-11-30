@@ -165,10 +165,11 @@ theorem sound_beta {W : World} {g : GenContextC} {Δ : Ctx} {d : Std.U32} {σ : 
 
 theorem sound_stepDelta {W : World} {g : GenContextC} {Δ : Ctx} {cname : Std.U32} {us : List Lvl}
     {args : List CVal} {d : DeclInfo} {value : Std.U32} {hints : env.Hints}
-    {h r : CVal}
+    {σ₀ : CEnv} {h r : CVal}
     (hdecl : W.decl cname = some d) (hkind : d.kind = .Definition value hints)
     (hsafe : d.Safe) (hlen : d.params.length = us.length)
-    (ihE : SoundnessMotive W g Δ (.eval (CEnv.root d.params us) value h))
+    (hroot : σ₀.IsRoot d.params us)
+    (ihE : SoundnessMotive W g Δ (.eval σ₀ value h))
     (ihS : SoundnessMotive W g Δ (.applySpine h args r)) :
     SoundnessMotive W g Δ (.step (.neutral (.const cname us .Definition) args) r) := by
   have hfoot : ∀ c, CValNames W.node r c →
@@ -180,7 +181,7 @@ theorem sound_stepDelta {W : World} {g : GenContextC} {Δ : Ctx} {cname : Std.U3
     · refine (ihE.1 x hx).mono ?_
       rintro y (hy | hy | hy)
       · exact .ofKey (.inl hy)
-      · exact (CEnvNames.root_empty hy).elim
+      · exact (CEnvNames.of_isRoot hroot hy).elim
       · exact .step (.ofKey (.inr (.neuHead .const))) (.defVal hdecl hsafe hkind hy)
     · exact .ofKey (.inr (.neuSpine hv hxv))
   refine ⟨hfoot, fun hnl L hL dep n Γ β e hΓ hβ hvB hvRep hty => ?_⟩
@@ -198,11 +199,11 @@ theorem sound_stepDelta {W : World} {g : GenContextC} {Δ : Ctx} {cname : Std.U3
         have hdelta := hdeltaEq ls hlsLen t hden
         have hdeltaW : L.E[Γ] ⊢ t.wkClosed ≡ (v₀{lsFun}).wkClosed : (ty₀{lsFun}).wkClosed :=
           Defeq.wkClosed_defeq hΓ hdelta
-        have hLE : WorldAgreesC W g (Form.inputNames W Δ (.eval (CEnv.root d.params us) value h)) L := by
+        have hLE : WorldAgreesC W g (Form.inputNames W Δ (.eval σ₀ value h)) L := by
           refine hL.mono ?_
           rintro y (hy | hy | hy)
           · exact .ofKey (.inl hy)
-          · exact (CEnvNames.root_empty hy).elim
+          · exact (CEnvNames.of_isRoot hroot hy).elim
           · exact .step (.ofKey (.inr (.neuHead .const))) (.defVal hdecl hsafe hkind hy)
         have hLS : WorldAgreesC W g (Form.inputNames W Δ (.applySpine h args r)) L := by
           refine hL.mono ?_
@@ -211,7 +212,7 @@ theorem sound_stepDelta {W : World} {g : GenContextC} {Δ : Ctx} {cname : Std.U3
           · exact (ihE.1 x hx).mono (fun y hy => by
               rcases hy with hy | hy | hy
               · exact .ofKey (.inl hy)
-              · exact (CEnvNames.root_empty hy).elim
+              · exact (CEnvNames.of_isRoot hroot hy).elim
               · exact .step (.ofKey (.inr (.neuHead .const))) (.defVal hdecl hsafe hkind hy))
           · exact .ofKey (.inr (.neuSpine hv hxv))
         have hsub0 : (v₀{lsFun}).subst (Fin.elim0 : Subst L.ζ L.ps.length 0 n) =
@@ -232,7 +233,7 @@ theorem sound_stepDelta {W : World} {g : GenContextC} {Δ : Ctx} {cname : Std.U3
           rw [hsub0]; exact hdeltaW.right
         obtain ⟨hhB, hVal, hhRep, hhEq⟩ :=
           ihE.2 hnl L hLE dep Γ β d.params hnd 0 .nil lsFun Fin.elim0 v₀
-            hΓ hβ CEnv.Below.root (CEnvRepOn.root hnd hlsLen hlsDen _) hv₀Den ⟨_, hv0Ty'⟩
+            hΓ hβ (CEnv.Below.of_isRoot hroot) (CEnvRepOn.of_isRoot hnd hroot hlsLen hlsDen _) hv₀Den ⟨_, hv0Ty'⟩
         have hth : L.E[Γ] ⊢ t.wkClosed ≡ hVal : (ty₀{lsFun}).wkClosed := by
           have h1 := hhEq _ hv0Ty'
           rw [hsub0] at h1
@@ -577,6 +578,14 @@ theorem sound_ioOfFull {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e :
     {τ : CVal} {ps sc u pa}
     (ih : SoundnessMotive W g (Δ.rescope ps sc u pa) (.infer .full σ e τ)) :
     SoundnessMotive W g Δ (.infer .io σ e τ) :=
+  ih.1
+
+/-! ### 8b. `vtypeIOOfFull` (`Derives.vtypeIOOfFull` → `MotiveVTypeIO`) -/
+
+theorem sound_vtypeIOOfFull {W : World} {g : GenContextC} {Δ : Ctx} {v τ : CVal}
+    {ps sc u pa}
+    (ih : SoundnessMotive W g (Δ.rescope ps sc u pa) (.vtype .full v τ)) :
+    SoundnessMotive W g Δ (.vtype .io v τ) :=
   ih.1
 
 /-! ### 9. `inferConst` at `.io` (`Derives.inferConst` `.io` → `MotiveInferIO`) -/

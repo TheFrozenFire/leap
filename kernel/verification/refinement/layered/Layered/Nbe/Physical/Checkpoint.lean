@@ -617,7 +617,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
             obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hinv0.cache.whnf u sl hgetU hne
             exact ⟨a0, b0, ha0.mono hx02, hb0.mono hx02, h1,
               by rw [hpost1.ghost.valOrigin ha0, hpost1.ghost.valOrigin hb0]; exact h2,
-              by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.of_same_locals hpost1.sameLocals h3⟩
+              by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.mono_locals hpost1.ghost.locals h3⟩
         domain := fun u sl hgetU hne => by
           rw [hvalsSet] at hgetU
           by_cases heq : u.val = input.val
@@ -629,7 +629,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
             obtain ⟨a0, D0, ha0, hD0, h1, h2, h3⟩ := hinv0.cache.domain u sl hgetU hne
             exact ⟨a0, D0, ha0.mono hx02, hD0.mono hx02, h1,
               by rw [hpost1.ghost.valOrigin ha0, hpost1.ghost.valOrigin hD0]; exact h2,
-              by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.of_same_locals hpost1.sameLocals h3⟩
+              by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.mono_locals hpost1.ghost.locals h3⟩
         red := fun u sl hgetU hne hst => by
           rw [hvalsSet] at hgetU
           by_cases heq : u.val = input.val
@@ -638,64 +638,64 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
             obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hinv0.cache.red u slot hgetV hne hst
             exact ⟨a0, b0, ha0.mono hx02, hb0.mono hx02, h1,
               by rw [hpost1.ghost.valOrigin ha0, hpost1.ghost.valOrigin hb0]; exact h2,
-              by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.of_same_locals hpost1.sameLocals h3⟩
+              by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.mono_locals hpost1.ghost.locals h3⟩
           · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
             obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hinv0.cache.red u sl hgetU hne hst
             exact ⟨a0, b0, ha0.mono hx02, hb0.mono hx02, h1,
               by rw [hpost1.ghost.valOrigin ha0, hpost1.ghost.valOrigin hb0]; exact h2,
-              by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.of_same_locals hpost1.sameLocals h3⟩
+              by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.mono_locals hpost1.ghost.locals h3⟩
         props := fun u b0 hlk => by
           rw [hcpProps] at hlk
           obtain ⟨a0, ha0, h3⟩ := hinv0.cache.props u b0 hlk
-          exact ⟨a0, ha0.mono hx02, by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.of_same_locals hpost1.sameLocals h3⟩
+          exact ⟨a0, ha0.mono hx02, by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.mono_locals hpost1.ghost.locals h3⟩
         eval := fun k u hk => by
           have hk0 : TableHas en0.s.eval k u := hcpEval ▸ htEvalSub k u hk
           obtain ⟨envId, e, σ, a0, h0, henv0, ha0, h1, h2, h3⟩ := hinv0.cache.eval k u hk0
           exact ⟨envId, e, σ, a0, h0, henv0.mono hx02, ha0.mono hx02, h1,
             by rw [hpost1.ghost.envOrigin henv0, hpost1.ghost.valOrigin ha0]; exact h2,
-            by rw [hpost1.ghost.envOrigin henv0]; exact Evidence.of_same_locals hpost1.sameLocals h3⟩
+            by rw [hpost1.ghost.envOrigin henv0]; exact Evidence.mono_locals hpost1.ghost.locals h3⟩
         consts := fun k u hk => by
           rw [hcpConsts] at hk
           obtain ⟨s0, e, f, a0, h0, hsub0, ha0, h1, h2, h3⟩ := hinv0.cache.consts k u hk
           exact ⟨s0, e, f, a0, h0, hx02.subst hsub0, ha0.mono hx02, h1,
-            (hpost1.ghost.valOrigin ha0).trans h2, fun σ hσ => Evidence.of_same_locals hpost1.sameLocals (h3 σ hσ)⟩
+            (hpost1.ghost.valOrigin ha0).trans h2, fun σ hσ => Evidence.mono_locals hpost1.ghost.locals (h3 σ hσ)⟩
         types := fun u t0 hlk => by
           rw [hcpTypes] at hlk
           obtain ⟨a0, τ, ha0, hτ, h1, h2, h3⟩ := hinv0.cache.types u t0 hlk
           exact ⟨a0, τ, ha0.mono hx02, hτ.mono hx02, h1,
             by rw [hpost1.ghost.valOrigin ha0, hpost1.ghost.valOrigin hτ]; exact h2,
-            by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.of_same_locals hpost1.sameLocals h3⟩
+            by rw [hpost1.ghost.valOrigin ha0]; exact Evidence.mono_locals hpost1.ghost.locals h3⟩
         checked := fun k t0 hk => by
           rw [hcpChecked] at hk
           obtain ⟨sc, u, a0, τ, h0, ha0, hτ, h1, h2, h3⟩ := hinv0.cache.checked k t0 hk
           exact ⟨sc, u, a0, τ, h0, ha0.mono hx02, hτ.mono hx02, h1,
             by rw [hpost1.ghost.valOrigin ha0, hpost1.ghost.valOrigin hτ]; exact h2,
-            by rw [hpost1.ghost.valOrigin ha0]; exact h3.mono hpost1.sameLocals hpost1.ghost.scopes⟩
+            by rw [hpost1.ghost.valOrigin ha0]; exact h3.mono hpost1.ghost.locals hpost1.ghost.scopes⟩
         infer := fun k entry hk => by
           rw [hcpInf] at hk
           obtain ⟨envId, e, σ, τ, h0, henv0, hτ, h1, h2, h3⟩ := hinv0.cache.infer k entry hk
           exact ⟨envId, e, σ, τ, h0, henv0.mono hx02, hτ.mono hx02, h1,
             by rw [hpost1.ghost.envOrigin henv0, hpost1.ghost.valOrigin hτ]; exact h2,
-            by rw [hpost1.ghost.envOrigin henv0]; exact h3.mono hpost1.sameLocals hpost1.ghost.scopes⟩
+            by rw [hpost1.ghost.envOrigin henv0]; exact h3.mono hpost1.ghost.locals hpost1.ghost.scopes⟩
         constTypes := fun n l t0 hlk => by
           rw [hcpCt] at hlk
           obtain ⟨us, τ, hl, hτ, h1, h2, h3⟩ := hinv0.cache.constTypes n l t0 hlk
           exact ⟨us, τ, hx02.lvls hl, hτ.mono hx02, h1,
-            (hpost1.ghost.valOrigin hτ).trans h2, Evidence.of_same_locals hpost1.sameLocals h3⟩
+            (hpost1.ghost.valOrigin hτ).trans h2, Evidence.mono_locals hpost1.ghost.locals h3⟩
         unfolded := fun n l u hlk => by
           rw [hcpUnf] at hlk
-          obtain ⟨us, d, val, hints, a0, hl, hd, hk, hsafe, hlen, ha0, h1, h2, h3⟩ := hinv0.cache.unfolded n l u hlk
-          exact ⟨us, d, val, hints, a0, hx02.lvls hl, hd, hk, hsafe, hlen, ha0.mono hx02, h1,
-            (hpost1.ghost.valOrigin ha0).trans h2, Evidence.of_same_locals hpost1.sameLocals h3⟩
+          obtain ⟨us, d, val, hints, a0, σ₀, hl, hd, hk, hsafe, hlen, ha0, h1, h2, hroot, h3⟩ := hinv0.cache.unfolded n l u hlk
+          exact ⟨us, d, val, hints, a0, σ₀, hx02.lvls hl, hd, hk, hsafe, hlen, ha0.mono hx02, h1,
+            (hpost1.ghost.valOrigin ha0).trans h2, hroot, Evidence.mono_locals hpost1.ghost.locals h3⟩
         equal := fun idx tbl htbl k u hk => by
           rw [hcpEq] at htbl
           obtain ⟨x, y, a0, b0, h0, ha0, hb0, h1⟩ := hinv0.cache.equal idx tbl htbl k u hk
           exact ⟨x, y, a0, b0, h0, ha0.mono hx02, hb0.mono hx02,
-            by rw [hpost1.ghost.valOrigin ha0, hpost1.ghost.valOrigin hb0, hpost1.sameLocals]; exact h1⟩
+            by rw [hpost1.ghost.valOrigin ha0, hpost1.ghost.valOrigin hb0]; exact ConversionEvidence.mono_locals hpost1.ghost.locals h1⟩
         stringTypes := fun sc e t0 hlk => by
           rw [hcpStr] at hlk
           obtain ⟨τ, hτ, h1, h2, h3⟩ := hinv0.cache.stringTypes sc e t0 hlk
-          exact ⟨τ, hτ.mono hx02, h1, (hpost1.ghost.valOrigin hτ).trans h2, h3.mono hpost1.sameLocals hpost1.ghost.scopes⟩
+          exact ⟨τ, hτ.mono hx02, h1, (hpost1.ghost.valOrigin hτ).trans h2, h3.mono hpost1.ghost.locals hpost1.ghost.scopes⟩
         insts := fun k u hk => False.elim (hinstEmpty k u hk)
         sorts := hinv0.cache.sorts.mono hx02 (fun _ _ hk => hcpSorts ▸ hk)
         sortsOrigin := hinv0.cache.sortsOrigin_mono hpost1.ghost (fun _ _ hk => hcpSorts ▸ hk)
@@ -723,6 +723,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           rw [hs1] at hk
           obtain ⟨e0, n0, tus, ls, h0, h1, h2, h3⟩ := hpost1.inv.cache.constLists k r hk
           exact ⟨e0, n0, tus, ls, h0, h1, h2, hListMono r ls h3⟩
+        constSubstLists := hinv0.cache.constSubstLists.mono hx02 (fun _ _ hk => hcpConstSubL ▸ hk)
         substLevels := hinv0.cache.substLevels.mono hx02 hcpSubLev
         substLists := hinv0.cache.substLists.mono hx02 hcpSubList
         extended := hinv0.cache.extended.mono hx02 (fun e he => hcpExt ▸ heiExtSub e he)
@@ -734,7 +735,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           rw [hs1] at hlk; exact hpost1.inv.cache.scopes key sc hlk
         lists0 := by rw [hs1]; exact hpost1.inv.cache.lists0
         spines0 := by rw [hspEq]; exact hinv0.cache.spines0 }
-  refine ⟨⟨?_, hx02, hpost1.ghost, hpost1.sameLocals,
+  refine ⟨⟨?_, hx02, hpost1.ghost,
     henv1.trans hpost1.sameEnv, ht1.trans hpost1.sameT, hnodes1.trans hpost1.sameNodes,
     hmeta1.trans hpost1.sameMeta, hknown1.trans hpost1.sameKnown, hlocs1.trans hpost1.sameLocalsVec,
     by rw [hs1]; exact hpost1.sameContext, hpar1.trans hpost1.sameParams,
@@ -755,6 +756,8 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
         · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
           obtain ⟨a0, ha0⟩ := hinv0.valsRead u sl hgetU
           exact ⟨a0, ha0.mono hx02⟩
+      envsRead := envsRead_same_envs hinv0.envsRead hx02 rfl
+      envOrigin := envOrigin_same_envs hinv0.envOrigin hinv0.envsRead hx02 hpost1.ghost rfl
       valsClass := fun u h0 sp0 n ls c hsv hh =>
         hinv0.valsClass u h0 sp0 n ls c (hslotEq u ▸ hsv) hh
       closureOrigin := fun u d env1 body hsv =>
@@ -787,11 +790,11 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
             · rw [hpost1.ghost.vals u _ hsv0, forall₂_valOrigin_eq hpost1.ghost hfor0 w hw]
               exact hus0 w hw
           | sort h | nat h | str h | lam h _ | pi h _ | lamType h _ _ | unused h => rw [hsv0] at h; cases h
-      localHead := localHead_mono hinv0.localHead hx02 hpost1.ghost hpost1.sameLocals hlocsEq
-      frame := frame_mono hinv0.frame hpost1.ghost hpost1.sameLocals
+      localHead := localHead_mono hinv0.localHead hx02 hpost1.ghost hlocsEq
+      frame := frame_mono hinv0.frame hpost1.ghost
         (by rw [hs1]; exact hpost1.sameContext) (hpar1.trans hpost1.sameParams)
         (hsc1.trans hpost1.sameScope) (huns1.trans hpost1.sameUnsafe)
-      localEval := localEval_mono hinv0.localEval hx02 hpost1.ghost hpost1.sameLocals hcpLocEval
+      localEval := localEval_mono hinv0.localEval hx02 hpost1.ghost hcpLocEval
       trialEvals := fun entry hmem => by rw [htrial1] at hmem; cases hmem
       spinesPos := fun idx nd hget hzero => hinv0.spinesPos idx nd (by rw [hspEq] at hget; exact hget) hzero }
 

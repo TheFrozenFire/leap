@@ -6,10 +6,9 @@ public meta import Lean
 
 @[expose] public section
 
-set_option maxRecDepth 20000
-set_option maxHeartbeats 20000
-
-/-! The evaluator, conversion and inference share this simultaneous fixed point (178 components at pin `9f5a5d8b4d`). -/
+set_option maxRecDepth 20000 in
+set_option maxHeartbeats 20000 in
+-- Tight heartbeat ceiling for generating the 178-component mutual fixpoint harness.
 fixpoint_block Proof.Core for Kernel.nbe.reduction.Engine.scoped_whnf relative_to Kernel.nbe.Engine
 
 open Lean Elab Meta Command

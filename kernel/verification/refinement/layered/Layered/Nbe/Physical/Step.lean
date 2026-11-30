@@ -146,9 +146,9 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
               · intro Δ' hcur hΔ'
                 have hc' : Δ'.context = c0 := by rw [hGvDep] at hΔ'; exact hΔ'
                 have hlocΔ' : Δ'.locals info.index.val = some ⟨lid.val, ty, some value⟩ := by
-                  rw [hcur info.index.val, hc', hp12.sameLocals, ← hvalOpt]
-                  exact hloc0
-                have hev2 := Evidence.of_same_locals hp2.sameLocals hev0
+                  rw [hcur info.index.val, hc']
+                  exact hp12.ghost.locals c0 info.index.val _ (hvalOpt ▸ hloc0)
+                have hev2 := Evidence.mono_locals hp2.ghost.locals hev0
                 have hder1 := hev2 Δ' hcur (hvalRefDep Δ' hc')
                 have hder2 := hasEv Δ' hcur (hjoinRef Δ' hΔ')
                 exact .stepLocal hder1 hder2 hlocΔ'
@@ -267,8 +267,8 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
                         | proj hrecvB =>
                           exact hscAS k ⟨hscP k (hscW k hrecvB), hargsB⟩
                     · intro Δ' hcur hΔ'
-                      have hwh3 := Evidence.of_same_locals (hp2.trans hp3).sameLocals hwhEv
-                      have hproj3 := Evidence.of_same_locals hp3.sameLocals hprojEv
+                      have hwh3 := Evidence.mono_locals (hp2.trans hp3).ghost.locals hwhEv
+                      have hproj3 := Evidence.mono_locals hp3.ghost.locals hprojEv
                       exact .stepProj
                         (hwh3 Δ' hcur (hrecvUs Δ' hΔ'))
                         (hproj3 Δ' hcur ((huW.trans hrecvUs) Δ' hΔ'))

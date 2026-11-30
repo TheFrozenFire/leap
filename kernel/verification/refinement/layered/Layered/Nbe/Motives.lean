@@ -510,18 +510,18 @@ mutual
         (∀ (i : Nat) (hi : i < args.length), ValScoped W L Γ β (args[i]'hi)) →
         ValScoped W L Γ β (.neutral h args)
     | lam {dom σ body k sub} :
-        σ.subst = id →
+        σ.noSubst = true →
         CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub
           (fun i => ¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) →
         ValScoped W L Γ β (.lam dom σ body)
     | pi {dom σ body k sub} :
-        σ.subst = id →
+        σ.noSubst = true →
         CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub
           (fun i => ¬ Avoids W dom i ∨ ¬ Avoids W body (i + 1)) →
         ValScoped W L Γ β (.pi dom σ body)
     | lamType {dom σ body k sub} :
         ValScoped W L Γ β dom →
-        σ.subst = id →
+        σ.noSubst = true →
         CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub
           (fun i => ¬ Avoids W body (i + 1)) →
         ValScoped W L Γ β (.lamType dom σ body)
@@ -560,8 +560,7 @@ def RowReadsAsC (L : LogicalWorld) (d : DeclInfo) (occ : Occurrence) : Prop :=
           ∀ (j : Nat) (hj : j < ctors.val.length),
             ∃ occC, L.B.resolve (ctors.val[j]'hj) = some occC ∧
               L.B.coord occC = some (.ctor η sSort ⟨j, hct ▸ hj⟩)) ∧
-        (rec = false → refl = false → ni = 0#usize → ctors.val.length = 1 →
-          ∀ c : Fin (ι.nctors sSort), (ι.ctors sSort c).nrecFields = 0) ∧
+        (rec = false → ∀ (s' : Fin ι.nsorts) (c : Fin (ι.nctors s')), (ι.ctors s' c).nrecFields = 0) ∧
         (∃ (u_res : Lvl) (hEq : ι.nlevels = d.params.length),
           RawUnivEval L.srcLevels res u_res ∧
           LvlDenotes d.params u_res (hEq ▸ (L.E.get η).block.level))) ∧
@@ -671,28 +670,6 @@ inductive NoFree (node : Std.U32 → Option expr_ast.Node) : Std.U32 → Prop wh
   | letE {e t v b} : node e = some (.Let t v b) → NoFree node t → NoFree node v →
       NoFree node b → NoFree node e
   | proj {e n i s} : node e = some (.Proj n i s) → NoFree node s → NoFree node e
-
-/-- Every universe level appearing in `e` is semantically constant (`Lvl.AllowedIn []`) and
-syntactically closed (`W.LevelUsesOnly j []`, matching `!meta.polymorphic`). -/
-inductive TermMonomorphic (W : World) : Std.U32 → Prop where
-  | bound {e i} : W.node e = some (.Bound i) → TermMonomorphic W e
-  | sort {e j u} : W.node e = some (.«Sort» j) → W.level j = some u →
-      Lvl.AllowedIn List.nil u → W.LevelUsesOnly j List.nil → TermMonomorphic W e
-  | const {e n us ls} : W.node e = some (.Const n us) → W.args us = some ls →
-      (∀ u ∈ ls, Lvl.AllowedIn List.nil u) →
-      (∀ j ∈ Leap.EndStatement.UniverseArgs.toList us, W.LevelUsesOnly j List.nil) →
-      TermMonomorphic W e
-  | nat {e k} : W.node e = some (.Nat k) → TermMonomorphic W e
-  | str {e s} : W.node e = some (.Str s) → TermMonomorphic W e
-  | app {e f a} : W.node e = some (.App f a) → TermMonomorphic W f → TermMonomorphic W a →
-      TermMonomorphic W e
-  | lam {e d b} : W.node e = some (.Lam d b) → TermMonomorphic W d → TermMonomorphic W b →
-      TermMonomorphic W e
-  | pi {e d b} : W.node e = some (.Pi d b) → TermMonomorphic W d → TermMonomorphic W b →
-      TermMonomorphic W e
-  | letE {e t v b} : W.node e = some (.Let t v b) → TermMonomorphic W t →
-      TermMonomorphic W v → TermMonomorphic W b → TermMonomorphic W e
-  | proj {e n i s} : W.node e = some (.Proj n i s) → TermMonomorphic W s → TermMonomorphic W e
 
 /-- Pure `ANY_SCOPE` scope-independence lemma on `Derives` (`route-attack-neon.md` Item 1 #4, #6):
 a safe full inference of a closed, monomorphic, free-variable-free term transports to any
@@ -867,7 +844,7 @@ def MotiveInferFull (W : World) (g : GenContextC) (Δ : Ctx) (σ : CEnv) (e : St
        SubstEquiv L.E Γ sub Ξ.letSubst →
        RigidDomBelow β d →
        σ.Below d →
-       σ.subst = id →
+       σ.noSubst = true →
        CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub (fun i => ¬ Avoids W e i) →
        τ.Below d ∧
        ∃ (e' : Expr L.ζ L.ps.length k) (T' : Expr L.ζ L.ps.length n),
@@ -1255,7 +1232,7 @@ def MotiveCheckValue (W : World) (g : GenContextC) (Δ : Ctx)
       SubstEquiv L.E Γ sub Ξ.letSubst →
       RigidDomBelow β d →
       σ.Below d →
-      σ.subst = id →
+      σ.noSubst = true →
       CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub
         (fun i => ¬ Avoids W v i ∨ ¬ Avoids W t i) →
       ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ_t (fun _ => none) t t' →

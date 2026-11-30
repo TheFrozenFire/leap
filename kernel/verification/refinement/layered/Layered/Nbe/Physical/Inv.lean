@@ -84,6 +84,15 @@ Used to recover `ReadsVal` in `en0` from `out < checkpoint.vals.len` during
 def ValsReadOK (R : Rd) : Prop :=
   ∀ (v : nbe.V) (slot : nbe.Slot), R.s.vals.val[v.val]? = some slot → ∃ a, ReadsVal R v a
 
+/-- Every allocated environment node in `R.s.envs` reads to some `CEnv` in `R`. -/
+def EnvsReadOK (R : Rd) : Prop :=
+  ∀ (e : nbe.EnvId) (nd : Rd.EnvCore), R.envAt e = some nd → ∃ σ, EnvRep R e σ
+
+/-- Every cell stored in an environment node has origin usable by that environment's origin. -/
+def EnvOriginOK (G : Ghost) (R : Rd) : Prop :=
+  ∀ (e : nbe.EnvId) (σ : CEnv) (i : Nat) (v : nbe.V),
+    EnvRep R e σ → EnvHasCell R e i v → UsableBy (G.handles.env e) (G.handles.val v)
+
 /-- Every neutral constant head stored in `R.s.vals` has a class tag fitting `W`. -/
 def ValsClassOK (W : World) (R : Rd) : Prop :=
   ∀ (v : nbe.V) (h : nbe.Head) (sp : U32) (n : U32) (ls : nbe.List) (c : nbe.Class),
@@ -140,6 +149,9 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
   metaShortBound : ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (sb : U16),
     nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
     scope_backend.Meta.impl.short_bound m = ok sb → sb = 0#u16 → ∀ i, Avoids W e i
+  metaPolymorphic : ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
+    nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
+    m.polymorphic = false → TermMonomorphic W e
   levelZero : W.level 0#u32 = some Lvl.zero
   levelDefined : ∀ (e l : U32), W.node e = some (.«Sort» l) → (W.level l).isSome
   argsDefined : ∀ (e n : U32) (us : expr_ast.universe_args.UniverseArgs),
@@ -206,6 +218,14 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
         (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
       unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
     exact hw.metaShortBound _ e m sb hvw0 (hEq ▸ hm) hsb h0
+  metaPolymorphic vw e m hvw hm hp := by
+    have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
+        en.env en.context en.locals.deref en.known) := rfl
+    obtain ⟨htv, _, _, hmv, _, _, _, _⟩ := view_spec hvw
+    have hEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+      unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
+    exact hw.metaPolymorphic _ e m hvw0 (hEq ▸ hm) hp
   levelZero := hw.levelZero
   levelDefined := hw.levelDefined
   argsDefined := hw.argsDefined
@@ -213,7 +233,6 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
 
 /-- Agreement between the checking frame `Δ` and the engine's current scope/context fields. -/
 structure FrameOK (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop where
-  current : FrameCurrent Δ G.locals
   context : en.s.context.val = Δ.context
   params : en.params.val = Δ.params
   scope : en.scope.val = Δ.scope
@@ -245,6 +264,8 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop where
   localEvalClearable : TableClearable en.local_eval
   cache : CacheOK W G (EngineRd en)
   valsRead : ValsReadOK (EngineRd en)
+  envsRead : EnvsReadOK (EngineRd en)
+  envOrigin : EnvOriginOK G (EngineRd en)
   valsClass : ValsClassOK W (EngineRd en)
   closureOrigin : ClosureOriginOK W G (EngineRd en)
   neuOrigin : NeuOriginOK G (EngineRd en)
@@ -274,7 +295,6 @@ structure EnginePost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine) (G
   inv : Inv W G' Δ en'
   ext : StoreExtends (EngineRd en) (EngineRd en')
   ghost : GhostExtends G G' (EngineRd en)
-  sameLocals : G'.locals = G.locals
   sameEnv : en'.env = en.env
   sameT : en'.t = en.t
   sameNodes : en'.nodes = en.nodes
@@ -290,7 +310,6 @@ theorem EnginePost.refl {W G Δ en} (h : Inv W G Δ en) : EnginePost W G Δ en e
   inv := h
   ext := .refl _
   ghost := .refl _ _
-  sameLocals := rfl
   sameEnv := rfl
   sameT := rfl
   sameNodes := rfl
@@ -308,7 +327,6 @@ theorem EnginePost.trans {W G G1 G2 Δ en en1 en2}
   inv := h2.inv
   ext := h1.ext.trans h2.ext
   ghost := h1.ghost.trans h2.ghost h1.ext
-  sameLocals := h2.sameLocals.trans h1.sameLocals
   sameEnv := h2.sameEnv.trans h1.sameEnv
   sameT := h2.sameT.trans h1.sameT
   sameNodes := h2.sameNodes.trans h1.sameNodes
@@ -591,18 +609,18 @@ private theorem envAt_none_of_ge {R : Rd} {e : nbe.EnvId}
 
 theorem localEval_mono {W G G' Δ en en'}
     (hle : LocalEvalOK W G Δ en) (hx : StoreExtends (EngineRd en) (EngineRd en'))
-    (hg : GhostExtends G G' (EngineRd en)) (hloc : G'.locals = G.locals)
+    (hg : GhostExtends G G' (EngineRd en))
     (hsame : en'.local_eval = en.local_eval) :
     LocalEvalOK W G' Δ en' := by
   intro k v hk
   rw [hsame] at hk
   obtain ⟨root, e, σ, a, hkVal, hroot, hv, hsc, hu, hev⟩ := hle k v hk
   exact ⟨root, e, σ, a, hkVal, hroot.mono hx, hv.mono hx, hsc,
-    by rw [hg.valOrigin hv]; exact hu, Evidence.of_same_locals hloc hev⟩
+    by rw [hg.valOrigin hv]; exact hu, Evidence.mono_locals hg.locals hev⟩
 
 private theorem trialEvals_mono {W G G' en en'}
     (hte : TrialEvalsOK W G en) (hx : StoreExtends (EngineRd en) (EngineRd en'))
-    (hg : GhostExtends G G' (EngineRd en)) (hloc : G'.locals = G.locals)
+    (hg : GhostExtends G G' (EngineRd en))
     (hsame : en'.trial_evals = en.trial_evals) :
     TrialEvalsOK W G' en' := by
   intro entry hmem hne
@@ -610,28 +628,49 @@ private theorem trialEvals_mono {W G G' en en'}
   obtain ⟨σ, a, henv, hv, hsc, hu, hev⟩ := hte entry hmem hne
   exact ⟨σ, a, henv.mono hx, hv.mono hx, hsc,
     by rw [hg.envOrigin henv, hg.valOrigin hv]; exact hu,
-    by rw [hg.envOrigin henv]; exact Evidence.of_same_locals hloc hev⟩
+    by rw [hg.envOrigin henv]; exact Evidence.mono_locals hg.locals hev⟩
 
 theorem localHead_mono {G G' R R'}
     (hlh : LocalHeadOK G R) (hx : StoreExtends R R') (hg : GhostExtends G G' R)
-    (hloc : G'.locals = G.locals) (hsame : R'.s.locals = R.s.locals) :
+    (hsame : R'.s.locals = R.s.locals) :
     LocalHeadOK G' R' := by
   intro lid info hinfo
   rw [hsame] at hinfo
   obtain ⟨c, ty, hty, hhs, hho, hgl⟩ := hlh lid info hinfo
-  exact ⟨c, ty, hty.mono hx, hx.vals info.head _ hhs, (hg.vals info.head _ hhs).trans hho, hloc ▸ hgl⟩
+  exact ⟨c, ty, hty.mono hx, hx.vals info.head _ hhs, (hg.vals info.head _ hhs).trans hho,
+    hg.locals _ _ _ hgl⟩
 
 theorem frame_mono {G G' Δ en en'}
-    (hf : FrameOK G Δ en) (hg : GhostExtends G G' (EngineRd en)) (hloc : G'.locals = G.locals)
+    (hf : FrameOK G Δ en) (hg : GhostExtends G G' (EngineRd en))
     (hctx : en'.s.context = en.s.context) (hpar : en'.params = en.params)
     (hsc : en'.scope = en.scope) (huns : en'.unsafe_ = en.unsafe_) :
     FrameOK G' Δ en' where
-  current := hloc ▸ hf.current
   context := by rw [hctx]; exact hf.context
   params := by rw [hpar]; exact hf.params
   scope := by rw [hsc]; exact hf.scope
   unsafe_ := by rw [huns]; exact hf.unsafe_
   scopeEntry := hg.scopes _ _ hf.scopeEntry
+
+theorem envsRead_same_envs {R R' : Rd}
+    (hr : EnvsReadOK R) (hx : StoreExtends R R') (henvs : R'.s.envs = R.s.envs) :
+    EnvsReadOK R' := by
+  intro e nd hget
+  have hget0 : R.envAt e = some nd := by simpa [Rd.envAt, henvs] using hget
+  obtain ⟨σ, hσ⟩ := hr e nd hget0
+  exact ⟨σ, hσ.mono hx⟩
+
+theorem envOrigin_same_envs {G G' R R'}
+    (ho : EnvOriginOK G R) (her : EnvsReadOK R) (hx : StoreExtends R R')
+    (hg : GhostExtends G G' R) (henvs : R'.s.envs = R.s.envs) :
+    EnvOriginOK G' R' := by
+  intro e σ i v hrep hcell
+  obtain ⟨nd, hnd', _, _⟩ := hrep.node
+  have hnd0 : R.envAt e = some nd := by simpa [Rd.envAt, henvs] using hnd'
+  obtain ⟨σ0, hσ0⟩ := her e nd hnd0
+  have hcell0 : EnvHasCell R e i v := hcell.back_of_envRep hx hσ0
+  obtain ⟨a0, _, hv0⟩ := hcell0.reads hσ0
+  rw [hg.envOrigin hσ0, hg.valOrigin hv0]
+  exact ho e σ0 i v hσ0 hcell0
 
 private theorem valsRead_same_vals {R R' : Rd}
     (hr : ValsReadOK R) (hx : StoreExtends R R') (hvals : R'.s.vals = R.s.vals) :
@@ -825,7 +864,6 @@ private theorem neuOrigin_push_one {G G' R R'} {v : nbe.V} {slot : nbe.Slot}
 
 private theorem whnf_memo_push_blank {W G G' R R'} {slot : nbe.Slot}
     (hc : CacheOK W G R) (hx : StoreExtends R R') (hg : GhostExtends G G' R)
-    (hloc : G'.locals = G.locals)
     (hvals : R'.s.vals.val = R.s.vals.val ++ [slot])
     (hblankW : slot.whnfMemo = nbe.NONE) :
     ∀ (u : nbe.V) (sl : nbe.Slot), R'.s.vals.val[u.val]? = some sl → sl.whnfMemo ≠ nbe.NONE →
@@ -839,7 +877,7 @@ private theorem whnf_memo_push_blank {W G G' R R'} {slot : nbe.Slot}
     obtain ⟨a, b, ha, hb, hsc, hu, hev⟩ := hc.whnf u sl hget hne
     exact ⟨a, b, ha.mono hx, hb.mono hx, hsc,
       by rw [hg.valOrigin ha, hg.valOrigin hb]; exact hu,
-      by rw [hg.valOrigin ha]; exact Evidence.of_same_locals hloc hev⟩
+      by rw [hg.valOrigin ha]; exact Evidence.mono_locals hg.locals hev⟩
   · have hle := (List.getElem?_eq_some_iff.mp hget).1
     simp only [List.length_append, List.length_singleton] at hle
     have huEq : u.val = R.s.vals.val.length := by omega
@@ -849,7 +887,6 @@ private theorem whnf_memo_push_blank {W G G' R R'} {slot : nbe.Slot}
 
 private theorem dom_memo_push_blank {W G G' R R'} {slot : nbe.Slot}
     (hc : CacheOK W G R) (hx : StoreExtends R R') (hg : GhostExtends G G' R)
-    (hloc : G'.locals = G.locals)
     (hvals : R'.s.vals.val = R.s.vals.val ++ [slot])
     (hblankD : slot.domainMemo = nbe.NONE) :
     ∀ (u : nbe.V) (sl : nbe.Slot), R'.s.vals.val[u.val]? = some sl → sl.domainMemo ≠ nbe.NONE →
@@ -863,7 +900,7 @@ private theorem dom_memo_push_blank {W G G' R R'} {slot : nbe.Slot}
     obtain ⟨a, D, ha, hD, hsc, hu, hev⟩ := hc.domain u sl hget hne
     exact ⟨a, D, ha.mono hx, hD.mono hx, hsc,
       by rw [hg.valOrigin ha, hg.valOrigin hD]; exact hu,
-      by rw [hg.valOrigin ha]; exact Evidence.of_same_locals hloc hev⟩
+      by rw [hg.valOrigin ha]; exact Evidence.mono_locals hg.locals hev⟩
   · have hle := (List.getElem?_eq_some_iff.mp hget).1
     simp only [List.length_append, List.length_singleton] at hle
     have huEq : u.val = R.s.vals.val.length := by omega
@@ -873,7 +910,6 @@ private theorem dom_memo_push_blank {W G G' R R'} {slot : nbe.Slot}
 
 private theorem red_memo_push_blank {W G G' R R'} {slot : nbe.Slot}
     (hc : CacheOK W G R) (hx : StoreExtends R R') (hg : GhostExtends G G' R)
-    (hloc : G'.locals = G.locals)
     (hvals : R'.s.vals.val = R.s.vals.val ++ [slot])
     (hblankR : slot.red = nbe.NONE) :
     ∀ (u : nbe.V) (sl : nbe.Slot), R'.s.vals.val[u.val]? = some sl →
@@ -888,7 +924,7 @@ private theorem red_memo_push_blank {W G G' R R'} {slot : nbe.Slot}
     obtain ⟨a, b, ha, hb, hsc, hu, hev⟩ := hc.red u sl hget hne hst
     exact ⟨a, b, ha.mono hx, hb.mono hx, hsc,
       by rw [hg.valOrigin ha, hg.valOrigin hb]; exact hu,
-      by rw [hg.valOrigin ha]; exact Evidence.of_same_locals hloc hev⟩
+      by rw [hg.valOrigin ha]; exact Evidence.mono_locals hg.locals hev⟩
   · have hle := (List.getElem?_eq_some_iff.mp hget).1
     simp only [List.length_append, List.length_singleton] at hle
     have huEq : u.val = R.s.vals.val.length := by omega
@@ -898,7 +934,7 @@ private theorem red_memo_push_blank {W G G' R R'} {slot : nbe.Slot}
 
 private theorem same_vals_whnf {W G G' R R'}
     (hc : CacheOK W G R) (hx : StoreExtends R R') (hg : GhostExtends G G' R)
-    (hloc : G'.locals = G.locals) (hvals : R'.s.vals = R.s.vals) :
+    (hvals : R'.s.vals = R.s.vals) :
     ∀ (u : nbe.V) (sl : nbe.Slot), R'.s.vals.val[u.val]? = some sl → sl.whnfMemo ≠ nbe.NONE →
       ∃ a b, ReadsVal R' u a ∧ ReadsVal R' sl.whnfMemo b ∧
         ScopedBy a.Below b ∧ UsableBy (G'.handles.val u) (G'.handles.val sl.whnfMemo) ∧
@@ -908,11 +944,11 @@ private theorem same_vals_whnf {W G G' R R'}
   obtain ⟨a, b, ha, hb, hsc, hu, hev⟩ := hc.whnf u sl hget hne
   exact ⟨a, b, ha.mono hx, hb.mono hx, hsc,
     by rw [hg.valOrigin ha, hg.valOrigin hb]; exact hu,
-    by rw [hg.valOrigin ha]; exact Evidence.of_same_locals hloc hev⟩
+    by rw [hg.valOrigin ha]; exact Evidence.mono_locals hg.locals hev⟩
 
 private theorem same_vals_dom {W G G' R R'}
     (hc : CacheOK W G R) (hx : StoreExtends R R') (hg : GhostExtends G G' R)
-    (hloc : G'.locals = G.locals) (hvals : R'.s.vals = R.s.vals) :
+    (hvals : R'.s.vals = R.s.vals) :
     ∀ (u : nbe.V) (sl : nbe.Slot), R'.s.vals.val[u.val]? = some sl → sl.domainMemo ≠ nbe.NONE →
       ∃ a D, ReadsVal R' u a ∧ ReadsVal R' sl.domainMemo D ∧
         ScopedBy a.Below D ∧ UsableBy (G'.handles.val u) (G'.handles.val sl.domainMemo) ∧
@@ -922,11 +958,11 @@ private theorem same_vals_dom {W G G' R R'}
   obtain ⟨a, D, ha, hD, hsc, hu, hev⟩ := hc.domain u sl hget hne
   exact ⟨a, D, ha.mono hx, hD.mono hx, hsc,
     by rw [hg.valOrigin ha, hg.valOrigin hD]; exact hu,
-    by rw [hg.valOrigin ha]; exact Evidence.of_same_locals hloc hev⟩
+    by rw [hg.valOrigin ha]; exact Evidence.mono_locals hg.locals hev⟩
 
 private theorem same_vals_red {W G G' R R'}
     (hc : CacheOK W G R) (hx : StoreExtends R R') (hg : GhostExtends G G' R)
-    (hloc : G'.locals = G.locals) (hvals : R'.s.vals = R.s.vals) :
+    (hvals : R'.s.vals = R.s.vals) :
     ∀ (u : nbe.V) (sl : nbe.Slot), R'.s.vals.val[u.val]? = some sl →
       sl.red ≠ nbe.NONE → sl.red ≠ STUCK_VAL →
       ∃ a b, ReadsVal R' u a ∧ ReadsVal R' sl.red b ∧
@@ -937,7 +973,7 @@ private theorem same_vals_red {W G G' R R'}
   obtain ⟨a, b, ha, hb, hsc, hu, hev⟩ := hc.red u sl hget hne hst
   exact ⟨a, b, ha.mono hx, hb.mono hx, hsc,
     by rw [hg.valOrigin ha, hg.valOrigin hb]; exact hu,
-    by rw [hg.valOrigin ha]; exact Evidence.of_same_locals hloc hev⟩
+    by rw [hg.valOrigin ha]; exact Evidence.mono_locals hg.locals hev⟩
 
 /-! ### 6. `Inv` Preservation for Control Fields and Cache Updates -/
 
@@ -952,7 +988,7 @@ theorem Inv.of_control {W G Δ} {en en' : nbe.Engine}
     EnginePost W G Δ en en' G := by
   have hRd : EngineRd en' = EngineRd en := by
     unfold EngineRd; rw [hs, henv]
-  refine ⟨?_, by rw [hRd]; exact .refl _, .refl _ _, rfl, henv, ht, hnodes, hmeta, hknown, hlocs,
+  refine ⟨?_, by rw [hRd]; exact .refl _, .refl _ _, henv, ht, hnodes, hmeta, hknown, hlocs,
     by rw [hs], hpar, hsc, huns⟩
   exact
     { world := hinv.world.of_same_static ht hnodes hmeta henv hknown hlocs
@@ -961,12 +997,14 @@ theorem Inv.of_control {W G Δ} {en en' : nbe.Engine}
       localEvalClearable := hle ▸ hinv.localEvalClearable
       cache := hRd ▸ hinv.cache
       valsRead := hRd ▸ hinv.valsRead
+      envsRead := hRd ▸ hinv.envsRead
+      envOrigin := hRd ▸ hinv.envOrigin
       valsClass := hRd ▸ hinv.valsClass
       closureOrigin := hRd ▸ hinv.closureOrigin
       neuOrigin := hRd ▸ hinv.neuOrigin
       localHead := hRd ▸ hinv.localHead
-      frame := frame_mono hinv.frame (.refl _ _) rfl (by rw [hs]) hpar hsc huns
-      localEval := localEval_mono hinv.localEval (by rw [hRd]; exact .refl _) (.refl _ _) rfl hle
+      frame := frame_mono hinv.frame (.refl _ _) (by rw [hs]) hpar hsc huns
+      localEval := localEval_mono hinv.localEval (by rw [hRd]; exact .refl _) (.refl _ _) hle
       trialEvals := htrial
       spinesPos := hs ▸ hinv.spinesPos }
 
@@ -977,7 +1015,7 @@ theorem Inv.setPropVal {W G Δ} {en : nbe.Engine} {v : nbe.V}
     EnginePost W G Δ en { en with s := { en.s with prop_val := v } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with prop_val := v } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -985,13 +1023,15 @@ theorem Inv.setPropVal {W G Δ} {en : nbe.Engine} {v : nbe.V}
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setPropVal hv ho
       valsRead := valsRead_same_vals hinv.valsRead hx rfl
+      envsRead := envsRead_same_envs hinv.envsRead hx rfl
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) rfl
       valsClass := hinv.valsClass
       closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead (.refl _ _) rfl
       neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) rfl
-      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl rfl
-      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl rfl
-      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl rfl
-      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl rfl
+      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl
+      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
+      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
+      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos }
 
 theorem Inv.setConsts {W G Δ} {en : nbe.Engine}
@@ -1009,7 +1049,7 @@ theorem Inv.setConsts {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with consts := t' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with consts := t' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1017,13 +1057,48 @@ theorem Inv.setConsts {W G Δ} {en : nbe.Engine}
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setConsts (fun _ _ hk => table_insert_has ht' hk) hkVal hsub hv hcl ho hev
       valsRead := valsRead_same_vals hinv.valsRead hx rfl
+      envsRead := envsRead_same_envs hinv.envsRead hx rfl
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) rfl
       valsClass := hinv.valsClass
       closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead (.refl _ _) rfl
       neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) rfl
-      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl rfl
-      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl rfl
-      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl rfl
-      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl rfl
+      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl
+      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
+      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
+      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
+      spinesPos := hinv.spinesPos }
+
+theorem Inv.setConstSubstLists {W G Δ} {en : nbe.Engine}
+    {t' : table.Table nbe.List} {k : U64} {sub e : U32} {ls : nbe.List}
+    {f : Assign → Assign} {n : U32} {us : expr_ast.universe_args.UniverseArgs} {usL : List Lvl}
+    (hinv : Inv W G Δ en)
+    (ht' : table.Table.insert nbe.List.Insts.CoreMarkerCopy nbe.List.Insts.CoreDefaultDefault
+      en.s.const_subst_lists k ls = ok t')
+    (hkVal : k.val = sub.val * 2 ^ 32 + e.val)
+    (hsub : (EngineRd en).SubstReads sub f)
+    (hnode : W.node e = some (.Const n us))
+    (hargs : W.args us = some usL)
+    (hls : (EngineRd en).LvlsReads ls (usL.map (fun u φ => u (f φ)))) :
+    EnginePost W G Δ en { en with s := { en.s with const_subst_lists := t' } } G := by
+  have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with const_subst_lists := t' } }) :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact
+    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
+      levels := hinv.levels
+      clearable := { hinv.clearable with const_subst_lists := hinv.clearable.const_subst_lists.insert ht' }
+      localEvalClearable := hinv.localEvalClearable
+      cache := hinv.cache.setConstSubstLists (fun _ _ hk => table_insert_has ht' hk) hkVal hsub hnode hargs hls
+      valsRead := valsRead_same_vals hinv.valsRead hx rfl
+      envsRead := envsRead_same_envs hinv.envsRead hx rfl
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) rfl
+      valsClass := hinv.valsClass
+      closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead (.refl _ _) rfl
+      neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) rfl
+      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl
+      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
+      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
+      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos }
 
 theorem Inv.setEval {W G Δ} {en : nbe.Engine}
@@ -1041,7 +1116,7 @@ theorem Inv.setEval {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with eval := t' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with eval := t' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1049,13 +1124,15 @@ theorem Inv.setEval {W G Δ} {en : nbe.Engine}
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setEval (fun _ _ hk => table_insert_has ht' hk) hkVal henv hv hsc hu hev
       valsRead := valsRead_same_vals hinv.valsRead hx rfl
+      envsRead := envsRead_same_envs hinv.envsRead hx rfl
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) rfl
       valsClass := hinv.valsClass
       closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead (.refl _ _) rfl
       neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) rfl
-      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl rfl
-      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl rfl
-      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl rfl
-      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl rfl
+      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl
+      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
+      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
+      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos }
 
 theorem Inv.setLocalEval {W G Δ} {en : nbe.Engine}
@@ -1071,7 +1148,7 @@ theorem Inv.setLocalEval {W G Δ} {en : nbe.Engine}
     (hu : UsableBy (.dependent Δ.context) (G.handles.val v))
     (hev : Evidence W G.locals (.dependent Δ.context) (.eval σ e a)) :
     EnginePost W G Δ en { en with local_eval := t' } G := by
-  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1079,11 +1156,13 @@ theorem Inv.setLocalEval {W G Δ} {en : nbe.Engine}
       localEvalClearable := hinv.localEvalClearable.insert ht'
       cache := hinv.cache
       valsRead := hinv.valsRead
+      envsRead := hinv.envsRead
+      envOrigin := hinv.envOrigin
       valsClass := hinv.valsClass
       closureOrigin := hinv.closureOrigin
       neuOrigin := hinv.neuOrigin
       localHead := hinv.localHead
-      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl rfl
+      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := fun k' v' hk' => by
         rcases table_insert_has ht' hk' with ⟨rfl, rfl⟩ | hold
         · exact ⟨root, e, σ, a, hkVal, hroot, hv, hsc, hu, hev⟩
@@ -1116,7 +1195,7 @@ theorem Inv.setWhnf {W G Δ} {en : nbe.Engine}
     by_cases heq : u.val = i.val
     · rw [heq, List.getElem?_set_self hlt, hgetI]; rfl
     · rw [List.getElem?_set_ne (Ne.symm heq)]
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1131,14 +1210,16 @@ theorem Inv.setWhnf {W G Δ} {en : nbe.Engine}
         · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
           obtain ⟨a0, ha0⟩ := hinv.valsRead u sl hgetU
           exact ⟨a0, ha0.mono hx⟩
+      envsRead := envsRead_same_envs hinv.envsRead hx rfl
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) rfl
       valsClass := fun u h0 sp0 n ls c hsv hh => hinv.valsClass u h0 sp0 n ls c (hslotEq u ▸ hsv) hh
       closureOrigin := fun u d env1 body hsv => closureOrigin_existing hinv.closureOrigin hinv.valsRead (.refl _ _) (by rcases hsv with h1 | h1; exact .inl (hslotEq u ▸ h1); exact .inr (hslotEq u ▸ h1))
       neuOrigin := fun u h0 sp0 vs hsv hsp =>
         neuOrigin_existing hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) (hslotEq u ▸ hsv) hsp
-      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl rfl
-      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl rfl
-      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl rfl
-      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl rfl
+      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl
+      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
+      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
+      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos }
 
 theorem Inv.setRed {W G Δ} {en : nbe.Engine}
@@ -1164,7 +1245,7 @@ theorem Inv.setRed {W G Δ} {en : nbe.Engine}
     by_cases heq : u.val = i.val
     · rw [heq, List.getElem?_set_self hlt, hgetI]; rfl
     · rw [List.getElem?_set_ne (Ne.symm heq)]
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1181,14 +1262,16 @@ theorem Inv.setRed {W G Δ} {en : nbe.Engine}
         · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
           obtain ⟨a0, ha0⟩ := hinv.valsRead u sl hgetU
           exact ⟨a0, ha0.mono hx⟩
+      envsRead := envsRead_same_envs hinv.envsRead hx rfl
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) rfl
       valsClass := fun u h0 sp0 n ls c hsv hh => hinv.valsClass u h0 sp0 n ls c (hslotEq u ▸ hsv) hh
       closureOrigin := fun u d env1 body hsv => closureOrigin_existing hinv.closureOrigin hinv.valsRead (.refl _ _) (by rcases hsv with h1 | h1; exact .inl (hslotEq u ▸ h1); exact .inr (hslotEq u ▸ h1))
       neuOrigin := fun u h0 sp0 vs hsv hsp =>
         neuOrigin_existing hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) (hslotEq u ▸ hsv) hsp
-      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl rfl
-      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl rfl
-      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl rfl
-      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl rfl
+      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl
+      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
+      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
+      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos }
 
 theorem Inv.setProps {W G Δ} {en : nbe.Engine}
@@ -1202,7 +1285,7 @@ theorem Inv.setProps {W G Δ} {en : nbe.Engine}
     EnginePost W G Δ en { en with s := { en.s with props := m' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with props := m' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
-  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  refine ⟨?_, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   exact
     { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
       levels := hinv.levels
@@ -1210,13 +1293,15 @@ theorem Inv.setProps {W G Δ} {en : nbe.Engine}
       localEvalClearable := hinv.localEvalClearable
       cache := hinv.cache.setProps hins ha hev
       valsRead := valsRead_same_vals hinv.valsRead hx rfl
+      envsRead := envsRead_same_envs hinv.envsRead hx rfl
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) rfl
       valsClass := hinv.valsClass
       closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead (.refl _ _) rfl
       neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) rfl
-      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl rfl
-      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl rfl
-      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl rfl
-      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl rfl
+      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl
+      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
+      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
+      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos }
 
 /-! ### 7. `Inv` Preservation for Outside-`Core` Primitives -/
@@ -1236,10 +1321,10 @@ theorem Inv.of_sort {W G Δ} {en en' : nbe.Engine} {l : U32} {v : nbe.V} {u : Lv
       Ghost.withVal_extends (slotVal_none_of_ge (Nat.le_of_eq hvLen.symm))
     have hGv : G'.handles.val v = .independent := by simp [G', Ghost.withVal]
     have hc' : CacheOK W G' (EngineRd en') :=
-      hinv.cache.of_growth hx hg rfl (by rw [heq])
-        (whnf_memo_push_blank hinv.cache hx hg rfl hvalsEq (by simp [nbe.Slot.whnfMemo]))
-        (dom_memo_push_blank hinv.cache hx hg rfl hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
-        (red_memo_push_blank hinv.cache hx hg rfl hvalsEq rfl)
+      hinv.cache.of_growth hx hg (by rw [heq])
+        (whnf_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.whnfMemo]))
+        (dom_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
+        (red_memo_push_blank hinv.cache hx hg hvalsEq rfl)
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -1267,6 +1352,7 @@ theorem Inv.of_sort {W G Δ} {en en' : nbe.Engine} {l : U32} {v : nbe.V} {u : Lv
           (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.imported.mono hx (by rw [heq]))
         (hinv.cache.constLists.mono hx (by rw [heq]))
+        (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.substLevels.mono hx (by rw [heq]))
         (hinv.cache.substLists.mono hx (by rw [heq]))
         ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
@@ -1274,8 +1360,8 @@ theorem Inv.of_sort {W G Δ} {en en' : nbe.Engine} {l : U32} {v : nbe.V} {u : Lv
         (hinv.cache.envChain.mono_same_envs (by rw [heq]))
         (hinv.cache.substRoots_mono hx hg (by rw [heq]))
         (by rw [heq])
-    refine ⟨G', ⟨?_, hx, hg, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    refine ⟨G', ⟨?_, hx, hg, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
       hvRead, hGv⟩
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -1284,13 +1370,15 @@ theorem Inv.of_sort {W G Δ} {en en' : nbe.Engine} {l : U32} {v : nbe.V} {u : Lv
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
         cache := hc'
         valsRead := valsRead_push_one hinv.valsRead hx hvalsEq hvLen hvRead
+        envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
+        envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
         valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun _ _ _ _ h' => by cases h')
         closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen
         neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen (fun _ _ _ h' => by cases h')
-        localHead := localHead_mono hinv.localHead hx hg rfl (by rw [heq])
-        frame := frame_mono hinv.frame hg rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-        localEval := localEval_mono hinv.localEval hx hg rfl (by rw [heq])
-        trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl (by rw [heq])
+        localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
+        frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
+        trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
         spinesPos := by rw [heq]; exact hinv.spinesPos }
 
 theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V}
@@ -1308,10 +1396,10 @@ theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUin
       Ghost.withVal_extends (slotVal_none_of_ge (Nat.le_of_eq hvLen.symm))
     have hGv : G'.handles.val v = .independent := by simp [G', Ghost.withVal]
     have hc' : CacheOK W G' (EngineRd en') :=
-      hinv.cache.of_growth hx hg rfl (by rw [heq])
-        (whnf_memo_push_blank hinv.cache hx hg rfl hvalsEq (by simp [nbe.Slot.whnfMemo]))
-        (dom_memo_push_blank hinv.cache hx hg rfl hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
-        (red_memo_push_blank hinv.cache hx hg rfl hvalsEq rfl)
+      hinv.cache.of_growth hx hg (by rw [heq])
+        (whnf_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.whnfMemo]))
+        (dom_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
+        (red_memo_push_blank hinv.cache hx hg hvalsEq rfl)
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -1339,6 +1427,7 @@ theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUin
           (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.imported.mono hx (by rw [heq]))
         (hinv.cache.constLists.mono hx (by rw [heq]))
+        (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.substLevels.mono hx (by rw [heq]))
         (hinv.cache.substLists.mono hx (by rw [heq]))
         ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
@@ -1346,8 +1435,8 @@ theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUin
         (hinv.cache.envChain.mono_same_envs (by rw [heq]))
         (hinv.cache.substRoots_mono hx hg (by rw [heq]))
         (by rw [heq])
-    refine ⟨G', ⟨?_, hx, hg, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    refine ⟨G', ⟨?_, hx, hg, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
       hvRead, hGv⟩
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -1356,13 +1445,15 @@ theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUin
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
         cache := hc'
         valsRead := valsRead_push_one hinv.valsRead hx hvalsEq hvLen hvRead
+        envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
+        envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
         valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun _ _ _ _ h' => by cases h')
         closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen
         neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen (fun _ _ _ h' => by cases h')
-        localHead := localHead_mono hinv.localHead hx hg rfl (by rw [heq])
-        frame := frame_mono hinv.frame hg rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-        localEval := localEval_mono hinv.localEval hx hg rfl (by rw [heq])
-        trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl (by rw [heq])
+        localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
+        frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
+        trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
         spinesPos := by rw [heq]; exact hinv.spinesPos }
 
 theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.List}
@@ -1393,10 +1484,10 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
       Ghost.withVal_extends (slotVal_none_of_ge (Nat.le_of_eq hvLen.symm))
     have hGv : G'.handles.val v = .independent := by simp [G', Ghost.withVal]
     have hc' : CacheOK W G' (EngineRd en') :=
-      hinv.cache.of_growth hx hg rfl (by rw [heq])
-        (whnf_memo_push_blank hinv.cache hx hg rfl hvalsEq (by simp [nbe.Slot.whnfMemo]))
-        (dom_memo_push_blank hinv.cache hx hg rfl hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
-        (red_memo_push_blank hinv.cache hx hg rfl hvalsEq rfl)
+      hinv.cache.of_growth hx hg (by rw [heq])
+        (whnf_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.whnfMemo]))
+        (dom_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
+        (red_memo_push_blank hinv.cache hx hg hvalsEq rfl)
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -1425,6 +1516,7 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
           (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.imported.mono hx (by rw [heq]))
         (hinv.cache.constLists.mono hx (by rw [heq]))
+        (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.substLevels.mono hx (by rw [heq]))
         (hinv.cache.substLists.mono hx (by rw [heq]))
         ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
@@ -1432,8 +1524,8 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
         (hinv.cache.envChain.mono_same_envs (by rw [heq]))
         (hinv.cache.substRoots_mono hx hg (by rw [heq]))
         (by rw [heq])
-    refine ⟨G', c, ⟨?_, hx, hg, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    refine ⟨G', c, ⟨?_, hx, hg, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
       hfit, hvRead, hGv⟩
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -1442,6 +1534,8 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
         cache := hc'
         valsRead := valsRead_push_one hinv.valsRead hx hvalsEq hvLen hvRead
+        envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
+        envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
         valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun n' ls' c' sp' h' => by
           cases h'; exact hfit)
         closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen
@@ -1450,10 +1544,10 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
           have hnil : vs = [] := hsp.functional (SpineHandles.zero (hx.spines _ _ hinv.cache.spines0))
           subst hnil
           exact ⟨by simpa [headOrigin, LocalOrigin.joinList, LocalOrigin.join] using hGv, fun _ hm => nomatch hm⟩)
-        localHead := localHead_mono hinv.localHead hx hg rfl (by rw [heq])
-        frame := frame_mono hinv.frame hg rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-        localEval := localEval_mono hinv.localEval hx hg rfl (by rw [heq])
-        trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl (by rw [heq])
+        localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
+        frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
+        trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
         spinesPos := by rw [heq]; exact hinv.spinesPos }
 
 theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
@@ -1496,10 +1590,10 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
         StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
       have hlitMem := hashmap_insert_entries_mem heqU32 hhm
       have hc2 : CacheOK W G1 (EngineRd { e1 with s := { e1.s with literals := hm } }) :=
-        hp1.inv.cache.of_growth hx2 (.refl _ _) rfl rfl
-          (same_vals_whnf hp1.inv.cache hx2 (.refl _ _) rfl rfl)
-          (same_vals_dom hp1.inv.cache hx2 (.refl _ _) rfl rfl)
-          (same_vals_red hp1.inv.cache hx2 (.refl _ _) rfl rfl)
+        hp1.inv.cache.of_growth hx2 (.refl _ _) rfl
+          (same_vals_whnf hp1.inv.cache hx2 (.refl _ _) rfl)
+          (same_vals_dom hp1.inv.cache hx2 (.refl _ _) rfl)
+          (same_vals_red hp1.inv.cache hx2 (.refl _ _) rfl)
           rfl (fun _ _ hk => hk) (fun _ _ hk => hk) rfl (fun _ _ hk => hk) (fun _ _ hk => hk)
           rfl rfl rfl rfl (fun _ _ hk => hk)
           ⟨hp1.inv.cache.sorts.mono hx2 (fun _ _ hk => hk),
@@ -1522,6 +1616,7 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
             hp1.inv.cache.natIdsOrigin_mono (.refl _ _) (fun _ _ hk => hk)⟩
           (hp1.inv.cache.listTables.mono hx2 (fun _ _ hk => hk) (fun _ _ hk => hk) (fun _ _ hk => hk))
           (hp1.inv.cache.imported.mono hx2 rfl) (hp1.inv.cache.constLists.mono hx2 rfl)
+          (hp1.inv.cache.constSubstLists.mono hx2 (fun _ _ hk => hk))
           (hp1.inv.cache.substLevels.mono hx2 rfl) (hp1.inv.cache.substLists.mono hx2 rfl)
           ⟨hp1.inv.cache.extended.mono hx2 (fun _ hk => hk),
             hp1.inv.cache.extendedOrigin_mono hx2 (.refl _ _) (fun _ hk => hk)⟩
@@ -1533,15 +1628,17 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
            localEvalClearable := hp1.inv.localEvalClearable
            cache := hc2
            valsRead := valsRead_same_vals hp1.inv.valsRead hx2 rfl
+           envsRead := envsRead_same_envs hp1.inv.envsRead hx2 rfl
+           envOrigin := envOrigin_same_envs hp1.inv.envOrigin hp1.inv.envsRead hx2 (.refl _ _) rfl
            valsClass := hp1.inv.valsClass
            closureOrigin := closureOrigin_same_vals hp1.inv.closureOrigin hp1.inv.valsRead (.refl _ _) rfl
            neuOrigin := neuOrigin_same_vals hp1.inv.neuOrigin hp1.inv.valsRead hp1.inv.localHead hx2 (.refl _ _) rfl
-           localHead := localHead_mono hp1.inv.localHead hx2 (.refl _ _) rfl rfl
-           frame := frame_mono hp1.inv.frame (.refl _ _) rfl rfl rfl rfl rfl
-           localEval := localEval_mono hp1.inv.localEval hx2 (.refl _ _) rfl rfl
-           trialEvals := trialEvals_mono hp1.inv.trialEvals hx2 (.refl _ _) rfl rfl
+           localHead := localHead_mono hp1.inv.localHead hx2 (.refl _ _) rfl
+           frame := frame_mono hp1.inv.frame (.refl _ _) rfl rfl rfl rfl
+           localEval := localEval_mono hp1.inv.localEval hx2 (.refl _ _) rfl
+           trialEvals := trialEvals_mono hp1.inv.trialEvals hx2 (.refl _ _) rfl
            spinesPos := hp1.inv.spinesPos },
-         hx2, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+         hx2, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       exact ⟨G1, .nat k.val, hp1.trans hp2, hr1.mono hx2, .inl ⟨k, hWnode, rfl⟩, hgo1⟩
     | Str s =>
       obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
@@ -1563,10 +1660,10 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
       have hvRead : ReadsVal (EngineRd { e1 with s := { e1.s with literals := hm } }) v1 (.str id) :=
         .str (hx2.vals v1 _ hslot)
       have hc' : CacheOK W G' (EngineRd { e1 with s := { e1.s with literals := hm } }) :=
-        hinv.cache.of_growth hx hg rfl (by rw [heq])
-          (whnf_memo_push_blank hinv.cache hx hg rfl hvalsEq (by simp [nbe.Slot.whnfMemo]))
-          (dom_memo_push_blank hinv.cache hx hg rfl hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
-          (red_memo_push_blank hinv.cache hx hg rfl hvalsEq rfl)
+        hinv.cache.of_growth hx hg (by rw [heq])
+          (whnf_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.whnfMemo]))
+          (dom_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
+          (red_memo_push_blank hinv.cache hx hg hvalsEq rfl)
           (by rw [heq])
           (fun _ _ hk => by rw [heq] at hk; exact hk)
           (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -1603,6 +1700,7 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
             (fun _ _ hk => by rw [heq] at hk; exact hk))
           (hinv.cache.imported.mono hx (by rw [heq]))
           (hinv.cache.constLists.mono hx (by rw [heq]))
+          (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
           (hinv.cache.substLevels.mono hx (by rw [heq]))
           (hinv.cache.substLists.mono hx (by rw [heq]))
           ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
@@ -1610,8 +1708,8 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
           (hinv.cache.envChain.mono_same_envs (by rw [heq]))
           (hinv.cache.substRoots_mono hx hg (by rw [heq]))
           (by rw [heq])
-      refine ⟨G', .str id, ⟨?_, hx, hg, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-        by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+      refine ⟨G', .str id, ⟨?_, hx, hg, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+        by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
         hvRead, .inr ⟨s, hWnode, rfl⟩, hGv⟩
       exact
         { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -1620,13 +1718,15 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
           localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
           cache := hc'
           valsRead := valsRead_push_one hinv.valsRead hx hvalsEq hvLen hvRead
+          envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
+          envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
           valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun _ _ _ _ h' => by cases h')
           closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen
           neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen (fun _ _ _ h' => by cases h')
-          localHead := localHead_mono hinv.localHead hx hg rfl (by rw [heq])
-          frame := frame_mono hinv.frame hg rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-          localEval := localEval_mono hinv.localEval hx hg rfl (by rw [heq])
-          trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl (by rw [heq])
+          localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
+          frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+          localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
+          trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
           spinesPos := by rw [heq]; exact hinv.spinesPos }
     | _ =>
       rcases hnd with ⟨_, hn⟩ | ⟨_, hn⟩ <;> rw [hWnode] at hn <;> cases hn
@@ -1637,13 +1737,13 @@ theorem Inv.of_import_level {W G Δ} {en en' : nbe.Engine} {l r : U32} {u : Lvl}
     EnginePost W G Δ en en' G ∧ (EngineRd en').LvlReads r u := by
   obtain ⟨hw', hx, hcl', himp', hread, heq⟩ :=
     import_level_spec hinv.world.srcLevels hinv.levels hinv.clearable hinv.cache.imported hl h
-  refine ⟨⟨?_, hx, .refl _ _, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩, hread⟩
+  refine ⟨⟨?_, hx, .refl _ _, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩, hread⟩
   have hc' : CacheOK W G (EngineRd en') :=
-    hinv.cache.of_growth hx (.refl _ _) rfl (by rw [heq])
-      (same_vals_whnf hinv.cache hx (.refl _ _) rfl (by rw [heq]))
-      (same_vals_dom hinv.cache hx (.refl _ _) rfl (by rw [heq]))
-      (same_vals_red hinv.cache hx (.refl _ _) rfl (by rw [heq]))
+    hinv.cache.of_growth hx (.refl _ _) (by rw [heq])
+      (same_vals_whnf hinv.cache hx (.refl _ _) (by rw [heq]))
+      (same_vals_dom hinv.cache hx (.refl _ _) (by rw [heq]))
+      (same_vals_red hinv.cache hx (.refl _ _) (by rw [heq]))
       (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -1668,6 +1768,7 @@ theorem Inv.of_import_level {W G Δ} {en en' : nbe.Engine} {l r : U32} {u : Lvl}
         (fun _ _ hk => by rw [heq] at hk; exact hk))
       himp'
       (hinv.cache.constLists.mono hx (by rw [heq]))
+      (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
       (hinv.cache.substLevels.mono hx (by rw [heq]))
       (hinv.cache.substLists.mono hx (by rw [heq]))
       ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
@@ -1682,13 +1783,15 @@ theorem Inv.of_import_level {W G Δ} {en en' : nbe.Engine} {l r : U32} {u : Lvl}
       localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
       cache := hc'
       valsRead := valsRead_same_vals hinv.valsRead hx (by rw [heq])
+      envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) (by rw [heq])
       valsClass := valsClass_same_vals hinv.valsClass (by rw [heq])
       closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead (.refl _ _) (by rw [heq])
       neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) (by rw [heq])
-      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl (by rw [heq])
-      frame := frame_mono hinv.frame (.refl _ _) rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl (by rw [heq])
-      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl (by rw [heq])
+      localHead := localHead_mono hinv.localHead hx (.refl _ _) (by rw [heq])
+      frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
+      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
       spinesPos := by rw [heq]; exact hinv.spinesPos }
 
 theorem Inv.of_const_levels {W G Δ} {en en' : nbe.Engine} {id n : U32}
@@ -1700,13 +1803,13 @@ theorem Inv.of_const_levels {W G Δ} {en en' : nbe.Engine} {id n : U32}
     const_levels_spec hinv.world.srcLevels (fun vw nd hvw hnd => hinv.world.node vw id nd hvw hnd)
       hinv.levels hinv.clearable hinv.cache.imported hinv.cache.listTables hinv.cache.constLists
       hinv.cache.lists0 hid hargs h
-  refine ⟨⟨?_, hx, .refl _ _, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩, hread⟩
+  refine ⟨⟨?_, hx, .refl _ _, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩, hread⟩
   have hc' : CacheOK W G (EngineRd en') :=
-    hinv.cache.of_growth hx (.refl _ _) rfl (by rw [heq])
-      (same_vals_whnf hinv.cache hx (.refl _ _) rfl (by rw [heq]))
-      (same_vals_dom hinv.cache hx (.refl _ _) rfl (by rw [heq]))
-      (same_vals_red hinv.cache hx (.refl _ _) rfl (by rw [heq]))
+    hinv.cache.of_growth hx (.refl _ _) (by rw [heq])
+      (same_vals_whnf hinv.cache hx (.refl _ _) (by rw [heq]))
+      (same_vals_dom hinv.cache hx (.refl _ _) (by rw [heq]))
+      (same_vals_red hinv.cache hx (.refl _ _) (by rw [heq]))
       (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -1726,6 +1829,7 @@ theorem Inv.of_const_levels {W G Δ} {en en' : nbe.Engine} {id n : U32}
       ⟨hinv.cache.natIds.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk),
         hinv.cache.natIdsOrigin_mono (.refl _ _) (fun _ _ hk => by rw [heq] at hk; exact hk)⟩
       hlists' himp' hclists'
+      (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
       (hinv.cache.substLevels.mono hx (by rw [heq]))
       (hinv.cache.substLists.mono hx (by rw [heq]))
       ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
@@ -1740,13 +1844,15 @@ theorem Inv.of_const_levels {W G Δ} {en en' : nbe.Engine} {id n : U32}
       localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
       cache := hc'
       valsRead := valsRead_same_vals hinv.valsRead hx (by rw [heq])
+      envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) (by rw [heq])
       valsClass := valsClass_same_vals hinv.valsClass (by rw [heq])
       closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead (.refl _ _) (by rw [heq])
       neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) (by rw [heq])
-      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl (by rw [heq])
-      frame := frame_mono hinv.frame (.refl _ _) rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl (by rw [heq])
-      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl (by rw [heq])
+      localHead := localHead_mono hinv.localHead hx (.refl _ _) (by rw [heq])
+      frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
+      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
       spinesPos := by rw [heq]; exact hinv.spinesPos }
 
 theorem Inv.of_subst_level {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l r : U32}
@@ -1756,13 +1862,13 @@ theorem Inv.of_subst_level {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l 
     EnginePost W G Δ en en' G ∧ (EngineRd en').LvlReads r (u.under σ) := by
   obtain ⟨hw', hx, hcl', hslev', hread, heq⟩ :=
     subst_level_spec hinv.levels hinv.clearable hinv.cache.substLevels henv hl h
-  refine ⟨⟨?_, hx, .refl _ _, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩, hread⟩
+  refine ⟨⟨?_, hx, .refl _ _, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩, hread⟩
   have hc' : CacheOK W G (EngineRd en') :=
-    hinv.cache.of_growth hx (.refl _ _) rfl (by rw [heq])
-      (same_vals_whnf hinv.cache hx (.refl _ _) rfl (by rw [heq]))
-      (same_vals_dom hinv.cache hx (.refl _ _) rfl (by rw [heq]))
-      (same_vals_red hinv.cache hx (.refl _ _) rfl (by rw [heq]))
+    hinv.cache.of_growth hx (.refl _ _) (by rw [heq])
+      (same_vals_whnf hinv.cache hx (.refl _ _) (by rw [heq]))
+      (same_vals_dom hinv.cache hx (.refl _ _) (by rw [heq]))
+      (same_vals_red hinv.cache hx (.refl _ _) (by rw [heq]))
       (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -1787,6 +1893,7 @@ theorem Inv.of_subst_level {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l 
         (fun _ _ hk => by rw [heq] at hk; exact hk))
       (hinv.cache.imported.mono hx (by rw [heq]))
       (hinv.cache.constLists.mono hx (by rw [heq]))
+      (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
       hslev'
       (hinv.cache.substLists.mono hx (by rw [heq]))
       ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
@@ -1801,13 +1908,15 @@ theorem Inv.of_subst_level {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l 
       localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
       cache := hc'
       valsRead := valsRead_same_vals hinv.valsRead hx (by rw [heq])
+      envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) (by rw [heq])
       valsClass := valsClass_same_vals hinv.valsClass (by rw [heq])
       closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead (.refl _ _) (by rw [heq])
       neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) (by rw [heq])
-      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl (by rw [heq])
-      frame := frame_mono hinv.frame (.refl _ _) rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl (by rw [heq])
-      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl (by rw [heq])
+      localHead := localHead_mono hinv.localHead hx (.refl _ _) (by rw [heq])
+      frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
+      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
       spinesPos := by rw [heq]; exact hinv.spinesPos }
 
 theorem Inv.of_subst_list {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l r : nbe.List}
@@ -1818,13 +1927,13 @@ theorem Inv.of_subst_list {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l r
   obtain ⟨hw', hx, hcl', hlists', hslev', hslist', hread, heq⟩ :=
     subst_list_spec hinv.levels hinv.clearable hinv.cache.listTables
       hinv.cache.substLevels hinv.cache.substLists henv hl hinv.cache.lists0 h
-  refine ⟨⟨?_, hx, .refl _ _, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩, hread⟩
+  refine ⟨⟨?_, hx, .refl _ _, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+    by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩, hread⟩
   have hc' : CacheOK W G (EngineRd en') :=
-    hinv.cache.of_growth hx (.refl _ _) rfl (by rw [heq])
-      (same_vals_whnf hinv.cache hx (.refl _ _) rfl (by rw [heq]))
-      (same_vals_dom hinv.cache hx (.refl _ _) rfl (by rw [heq]))
-      (same_vals_red hinv.cache hx (.refl _ _) rfl (by rw [heq]))
+    hinv.cache.of_growth hx (.refl _ _) (by rw [heq])
+      (same_vals_whnf hinv.cache hx (.refl _ _) (by rw [heq]))
+      (same_vals_dom hinv.cache hx (.refl _ _) (by rw [heq]))
+      (same_vals_red hinv.cache hx (.refl _ _) (by rw [heq]))
       (by rw [heq])
       (fun _ _ hk => by rw [heq] at hk; exact hk)
       (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -1846,6 +1955,7 @@ theorem Inv.of_subst_list {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l r
       hlists'
       (hinv.cache.imported.mono hx (by rw [heq]))
       (hinv.cache.constLists.mono hx (by rw [heq]))
+      (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
       hslev' hslist'
       ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
         hinv.cache.extendedOrigin_mono hx (.refl _ _) (fun _ hk => by rw [heq] at hk; exact hk)⟩
@@ -1859,13 +1969,15 @@ theorem Inv.of_subst_list {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l r
       localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
       cache := hc'
       valsRead := valsRead_same_vals hinv.valsRead hx (by rw [heq])
+      envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
+      envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) (by rw [heq])
       valsClass := valsClass_same_vals hinv.valsClass (by rw [heq])
       closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead (.refl _ _) (by rw [heq])
       neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) (by rw [heq])
-      localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl (by rw [heq])
-      frame := frame_mono hinv.frame (.refl _ _) rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-      localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl (by rw [heq])
-      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl (by rw [heq])
+      localHead := localHead_mono hinv.localHead hx (.refl _ _) (by rw [heq])
+      frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+      localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
+      trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
       spinesPos := by rw [heq]; exact hinv.spinesPos }
 
 theorem Inv.of_never_zero {W G Δ} {en en' : nbe.Engine} {n : U32}
@@ -1880,6 +1992,7 @@ theorem Inv.of_never_zero {W G Δ} {en en' : nbe.Engine} {n : U32}
 theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {val : nbe.V}
     {σ : CEnv} {a : CVal}
     (hinv : Inv W G Δ en) (hp : EnvRep (EngineRd en) parent σ) (hv : ReadsVal (EngineRd en) val a)
+    (hparAllow : (G.handles.env parent).Allows Δ) (hvalAllow : (G.handles.val val).Allows Δ)
     (h : nbe.Engine.extend en parent val = ok (e', en')) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       EnvRep (EngineRd en') e' (σ.push a) ∧
@@ -1888,16 +2001,17 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
     extend_spec hinv.clearable.extended hinv.cache.envChain hinv.cache.extended hp hv h
   have hcl' : StoreClearable en'.s := by
     have h1 := hinv.clearable; rw [heq]; cases h1; constructor <;> assumption
-  rcases hcases with ⟨hwasIn, hsub, nd0, hnd0, hpar0, hval0⟩ | ⟨hfresh, hidx, nd1, hnd1, hpar1, hval1⟩
+  rcases hcases with ⟨hwasIn, hsub, he'Envs, _, nd0, hnd0, hpar0, hval0⟩ |
+      ⟨hfresh, hidx, hnewAtOnly, hnewCell, nd1, hnd1, hpar1, hval1⟩
   · -- Cache hit in `en.s.extended`: `G' = G`!
     obtain ⟨nd', hnd', _, _, hu⟩ := hinv.cache.extendedOrigin e' hwasIn
     rw [hnd0] at hnd'; cases hnd'
     rw [hpar0, hval0] at hu
     have hc' : CacheOK W G (EngineRd en') :=
-      hinv.cache.of_growth hx (.refl _ _) rfl (by rw [heq])
-        (same_vals_whnf hinv.cache hx (.refl _ _) rfl (by rw [heq]))
-        (same_vals_dom hinv.cache hx (.refl _ _) rfl (by rw [heq]))
-        (same_vals_red hinv.cache hx (.refl _ _) rfl (by rw [heq]))
+      hinv.cache.of_growth hx (.refl _ _) (by rw [heq])
+        (same_vals_whnf hinv.cache hx (.refl _ _) (by rw [heq]))
+        (same_vals_dom hinv.cache hx (.refl _ _) (by rw [heq]))
+        (same_vals_red hinv.cache hx (.refl _ _) (by rw [heq]))
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -1922,12 +2036,13 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
           (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.imported.mono hx (by rw [heq]))
         (hinv.cache.constLists.mono hx (by rw [heq]))
+        (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.substLevels.mono hx (by rw [heq]))
         (hinv.cache.substLists.mono hx (by rw [heq]))
         ⟨hext', hinv.cache.extendedOrigin_mono hx (.refl _ _) hsub⟩
         hch' (hinv.cache.substRoots_mono hx (.refl _ _) (by rw [heq])) (by rw [heq])
-    refine ⟨G, ⟨?_, hx, .refl _ _, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    refine ⟨G, ⟨?_, hx, .refl _ _, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
       hrep', hu⟩
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -1936,13 +2051,15 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
         cache := hc'
         valsRead := valsRead_same_vals hinv.valsRead hx (by rw [heq])
+        envsRead := envsRead_same_envs hinv.envsRead hx he'Envs
+        envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) he'Envs
         valsClass := valsClass_same_vals hinv.valsClass (by rw [heq])
         closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead (.refl _ _) (by rw [heq])
         neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) (by rw [heq])
-        localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl (by rw [heq])
-        frame := frame_mono hinv.frame (.refl _ _) rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-        localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl (by rw [heq])
-        trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl (by rw [heq])
+        localHead := localHead_mono hinv.localHead hx (.refl _ _) (by rw [heq])
+        frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
+        trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
         spinesPos := by rw [heq]; exact hinv.spinesPos }
   · -- Cache miss: freshly allocated `e'`!
     let oNew := (G.handles.env parent).join (G.handles.val val)
@@ -1952,10 +2069,10 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
     have hparEq : G'.handles.env parent = G.handles.env parent := hg.envOrigin hp
     have hvalEq : G'.handles.val val = G.handles.val val := hg.valOrigin hv
     have hc' : CacheOK W G' (EngineRd en') :=
-      hinv.cache.of_growth hx hg rfl (by rw [heq])
-        (same_vals_whnf hinv.cache hx hg rfl (by rw [heq]))
-        (same_vals_dom hinv.cache hx hg rfl (by rw [heq]))
-        (same_vals_red hinv.cache hx hg rfl (by rw [heq]))
+      hinv.cache.of_growth hx hg (by rw [heq])
+        (same_vals_whnf hinv.cache hx hg (by rw [heq]))
+        (same_vals_dom hinv.cache hx hg (by rw [heq]))
+        (same_vals_red hinv.cache hx hg (by rw [heq]))
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -1980,6 +2097,7 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
           (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.imported.mono hx (by rw [heq]))
         (hinv.cache.constLists.mono hx (by rw [heq]))
+        (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.substLevels.mono hx (by rw [heq]))
         (hinv.cache.substLists.mono hx (by rw [heq]))
         ⟨hext', fun e0 hk => by
@@ -1994,8 +2112,8 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
             exact ⟨nd, hx.envs e0 nd hnd, by simp [hx.envs _ xp hxp], by simp [hx.vals _ xv hxv],
               by rw [hg.envs _ xp hxp, hg.vals _ xv hxv, hg.envs e0 nd hnd]; exact hu⟩⟩
         hch' (hinv.cache.substRoots_mono hx hg (by rw [heq])) (by rw [heq])
-    refine ⟨G', ⟨?_, hx, hg, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    refine ⟨G', ⟨?_, hx, hg, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
       hrep', by rw [hGe']; exact .refl _⟩
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -2004,13 +2122,33 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
         cache := hc'
         valsRead := valsRead_same_vals hinv.valsRead hx (by rw [heq])
+        envsRead := fun e0 nd hnd => by
+          rcases hnewAtOnly e0 nd hnd with rfl | h0
+          · exact ⟨σ.push a, hrep'⟩
+          · obtain ⟨σ0, hσ0⟩ := hinv.envsRead e0 nd h0
+            exact ⟨σ0, hσ0.mono hx⟩
+        envOrigin := fun e0 σ0 j v hrep0 hcell0 => by
+          obtain ⟨nd, hnd', _, _⟩ := hrep0.node
+          rcases hnewAtOnly e0 nd hnd' with rfl | h0
+          · rcases hnewCell j v hcell0 with ⟨_, rfl⟩ | ⟨k, _, hparCell⟩
+            · rw [hGe', hvalEq]
+              exact (LocalOrigin.join_allows_refines hparAllow hvalAllow).2.2
+            · obtain ⟨a0, _, hv0⟩ := hparCell.reads hp
+              rw [hGe', hg.valOrigin hv0]
+              exact (hinv.envOrigin parent σ k v hp hparCell).trans
+                (LocalOrigin.join_allows_refines hparAllow hvalAllow).2.1
+          · obtain ⟨σ1, hσ1⟩ := hinv.envsRead e0 nd h0
+            have hcell1 : EnvHasCell (EngineRd en) e0 j v := hcell0.back_of_envRep hx hσ1
+            obtain ⟨a1, _, hv1⟩ := hcell1.reads hσ1
+            rw [hg.envOrigin hσ1, hg.valOrigin hv1]
+            exact hinv.envOrigin e0 σ1 j v hσ1 hcell1
         valsClass := valsClass_same_vals hinv.valsClass (by rw [heq])
         closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead hg (by rw [heq])
         neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx hg (by rw [heq])
-        localHead := localHead_mono hinv.localHead hx hg rfl (by rw [heq])
-        frame := frame_mono hinv.frame hg rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-        localEval := localEval_mono hinv.localEval hx hg rfl (by rw [heq])
-        trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl (by rw [heq])
+        localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
+        frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
+        trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
         spinesPos := by rw [heq]; exact hinv.spinesPos }
 
 theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
@@ -2044,10 +2182,10 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
         ← LocalOrigin.join_assoc] at h1
       exact h1
     have hc' : CacheOK W G (EngineRd en') :=
-      hinv.cache.of_growth hx (.refl _ _) rfl (by rw [heq])
-        (same_vals_whnf hinv.cache hx (.refl _ _) rfl hvalsSame)
-        (same_vals_dom hinv.cache hx (.refl _ _) rfl hvalsSame)
-        (same_vals_red hinv.cache hx (.refl _ _) rfl hvalsSame)
+      hinv.cache.of_growth hx (.refl _ _) (by rw [heq])
+        (same_vals_whnf hinv.cache hx (.refl _ _) hvalsSame)
+        (same_vals_dom hinv.cache hx (.refl _ _) hvalsSame)
+        (same_vals_red hinv.cache hx (.refl _ _) hvalsSame)
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -2072,6 +2210,7 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
           (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.imported.mono hx (by rw [heq]))
         (hinv.cache.constLists.mono hx (by rw [heq]))
+        (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.substLevels.mono hx (by rw [heq]))
         (hinv.cache.substLists.mono hx (by rw [heq]))
         ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
@@ -2079,8 +2218,8 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
         (hinv.cache.envChain.mono_same_envs (by rw [heq]))
         (hinv.cache.substRoots_mono hx (.refl _ _) (by rw [heq]))
         (by rw [heq])
-    refine ⟨G, ⟨?_, hx, .refl _ _, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    refine ⟨G, ⟨?_, hx, .refl _ _, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
       hread, hGv⟩
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -2089,13 +2228,15 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
         cache := hc'
         valsRead := valsRead_same_vals hinv.valsRead hx hvalsSame
+        envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
+        envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) (by rw [heq])
         valsClass := valsClass_same_vals hinv.valsClass hvalsSame
         closureOrigin := closureOrigin_same_vals hinv.closureOrigin hinv.valsRead (.refl _ _) hvalsSame
         neuOrigin := neuOrigin_same_vals hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) hvalsSame
-        localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl (by rw [heq])
-        frame := frame_mono hinv.frame (.refl _ _) rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-        localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl (by rw [heq])
-        trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl (by rw [heq])
+        localHead := localHead_mono hinv.localHead hx (.refl _ _) (by rw [heq])
+        frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
+        trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
         spinesPos := fun idx nd hget hzero => hinv.spinesPos idx nd (hspPos idx nd hget hzero) hzero }
   · -- Cache miss: freshly allocated `v`!
     let oNew :=
@@ -2109,10 +2250,10 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
     have hbvsEq : bvs = bvs0 := hbvs.functional hbvs0
     subst hbvsEq
     have hc' : CacheOK W G' (EngineRd en') :=
-      hinv.cache.of_growth hx hg rfl (by rw [heq])
-        (whnf_memo_push_blank hinv.cache hx hg rfl hvalsEq (by simp [nbe.Slot.whnfMemo]))
-        (dom_memo_push_blank hinv.cache hx hg rfl hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
-        (red_memo_push_blank hinv.cache hx hg rfl hvalsEq rfl)
+      hinv.cache.of_growth hx hg (by rw [heq])
+        (whnf_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.whnfMemo]))
+        (dom_memo_push_blank hinv.cache hx hg hvalsEq (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo]))
+        (red_memo_push_blank hinv.cache hx hg hvalsEq rfl)
         (by rw [heq])
         (fun _ _ hk => by rw [heq] at hk; exact hk)
         (fun _ _ hk => by rw [heq] at hk; exact hk)
@@ -2137,6 +2278,7 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
           (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.imported.mono hx (by rw [heq]))
         (hinv.cache.constLists.mono hx (by rw [heq]))
+        (hinv.cache.constSubstLists.mono hx (fun _ _ hk => by rw [heq] at hk; exact hk))
         (hinv.cache.substLevels.mono hx (by rw [heq]))
         (hinv.cache.substLists.mono hx (by rw [heq]))
         ⟨hinv.cache.extended.mono hx (fun _ hk => by rw [heq] at hk; exact hk),
@@ -2144,8 +2286,8 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
         (hinv.cache.envChain.mono_same_envs (by rw [heq]))
         (hinv.cache.substRoots_mono hx hg (by rw [heq]))
         (by rw [heq])
-    refine ⟨G', ⟨?_, hx, hg, rfl, by rw [heq], by rw [heq], by rw [heq], by rw [heq],
-      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
+    refine ⟨G', ⟨?_, hx, hg, by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq],
+      by rw [heq], by rw [heq], by rw [heq], by rw [heq], by rw [heq]⟩,
       hread, hGv⟩
     exact
       { world := hinv.world.of_same_static (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -2154,6 +2296,8 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
         localEvalClearable := by rw [heq]; exact hinv.localEvalClearable
         cache := hc'
         valsRead := valsRead_push_one hinv.valsRead hx hvalsEq hvLen hread
+        envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
+        envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
         valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun n' ls' c' sp0 h' => by
           cases h'; exact hcls n' ls' c' rfl)
         closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen
@@ -2171,10 +2315,10 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
               exact hcompat w hw
             · rw [forall₂_valOrigin_eq hg hextra w hwe]
               exact hcompat w hw)
-        localHead := localHead_mono hinv.localHead hx hg rfl (by rw [heq])
-        frame := frame_mono hinv.frame hg rfl (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
-        localEval := localEval_mono hinv.localEval hx hg rfl (by rw [heq])
-        trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl (by rw [heq])
+        localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
+        frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
+        localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
+        trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
         spinesPos := fun idx nd hget hzero => hinv.spinesPos idx nd (hspPos idx nd hget hzero) hzero }
 
 theorem Inv.of_neutral_proj {W G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32}

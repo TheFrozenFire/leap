@@ -106,6 +106,20 @@ def SubstReads (R : Rd) (subst : Std.U32) (f : Assign → Assign) : Prop :=
     R.LvlsReads sb.levels us ∧
     f = if sb.params.val.length = us.length then substOf sb.params.val us else id)
 
+/-- Exact syntactic+semantic reading of an `EnvNode.subst` handle into `Option (Assign → Assign)`:
+`none` iff `subst = nbe.NONE` (`noSubst = true`), `some f` otherwise (`noSubst = false`). -/
+def SubstOptReads (R : Rd) (subst : Std.U32) (f : Option (Assign → Assign)) : Prop :=
+  (subst = nbe.NONE ∧ f = none) ∨
+  (subst ≠ nbe.NONE ∧ ∃ sb us, R.s.substs.val[subst.val]? = some sb ∧
+    R.LvlsReads sb.levels us ∧
+    f = some (if sb.params.val.length = us.length then substOf sb.params.val us else id))
+
+theorem SubstOptReads.toSubstReads {R : Rd} {s : Std.U32} {fo : Option (Assign → Assign)}
+    (h : R.SubstOptReads s fo) : R.SubstReads s (fo.getD id) := by
+  rcases h with ⟨hs, rfl⟩ | ⟨hs, sb, us, hsb, hus, rfl⟩
+  · exact .inl ⟨hs, rfl⟩
+  · exact .inr ⟨hs, sb, us, hsb, hus, rfl⟩
+
 /-- Literal `i` of the store's natural numbers reads as `n`. -/
 def NatAt (R : Rd) (i : Std.U32) (n : Nat) : Prop :=
   ∃ b, R.s.nats.val[i.val]? = some b ∧ b.val = n
@@ -170,16 +184,16 @@ inductive Reads (R : Rd) : (k : RKind) → k.Handle → k.Code → Prop
         Reads R .val (vs[i]'hi) (args[i]'(hlen ▸ hi))) →
       Reads R .spine sp args
   | root {env node f} : R.envAt env = some node → node.frame_start = nbe.NONE →
-      node.len = 0#u32 → R.SubstReads node.subst f → Reads R .env env (.mk f [])
+      node.len = 0#u32 → R.SubstOptReads node.subst f → Reads R .env env (.mk f [])
   | cons {env node f g a cells} : R.envAt env = some node → node.frame_start = nbe.NONE →
-      node.len.val = cells.length + 1 → R.SubstReads node.subst f →
+      node.len.val = cells.length + 1 → R.SubstOptReads node.subst f →
       Reads R .val node.value a → Reads R .env node.parent (.mk g cells) →
       Reads R .env env (.mk f (some a :: cells))
   | dense {env node f} {vs : List nbe.V} {vals : List CVal} : R.envAt env = some node →
       node.frame_start ≠ nbe.NONE →
       isDenseFrameWord node.frame_start = true →
       DENSE_FRAME_MASK.val ≤ node.frame_start.val →
-      R.SubstReads node.subst f →
+      R.SubstOptReads node.subst f →
       vs.length = node.len.val →
       (hlen : vs.length = vals.length) →
       (∀ (i : Nat) (hi : i < vs.length),
@@ -191,7 +205,7 @@ inductive Reads (R : Rd) : (k : RKind) → k.Handle → k.Code → Prop
       node.frame_start ≠ nbe.NONE →
       isDenseFrameWord node.frame_start = false →
       node.region = fr → fr.mask.val < 2 ^ node.len.val →
-      R.SubstReads node.subst f → cells.length = node.len.val →
+      R.SubstOptReads node.subst f → cells.length = node.len.val →
       (∀ i, i < cells.length → (cells[i]? = some none ↔ fr.mask.val.testBit i = false)) →
       (∀ i a, cells[i]? = some (some a) → (frameValue R.s fr i).isSome) →
       (∀ i a, cells[i]? = some (some a) → ∀ v, frameValue R.s fr i = some v → Reads R .val v a) →
@@ -202,7 +216,7 @@ inductive Reads (R : Rd) : (k : RKind) → k.Handle → k.Code → Prop
       node.frame_start ≠ nbe.NONE →
       isDenseFrameWord node.frame_start = false →
       node.region = fr → 64 ≤ width →
-      R.SubstReads node.subst f → Reads R .env node.parent (.mk g tail) →
+      R.SubstOptReads node.subst f → Reads R .env node.parent (.mk g tail) →
       0 < tail.length → cells.length = width → node.len.val = width + tail.length →
       (∀ i, i < cells.length → (cells[i]? = some none ↔ fr.mask.val.testBit i = false)) →
       (∀ i a, cells[i]? = some (some a) → (frameValue R.s fr i).isSome) →

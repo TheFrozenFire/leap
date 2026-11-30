@@ -259,7 +259,7 @@ theorem apply_step {W : World} {fs : Proof.Core.Functions}
       rw [hsv] at hv; cases hv
       obtain ⟨hlamUs, hlamFree⟩ := hinv.closureOrigin f d env1 body (.inl hsv)
       obtain ⟨⟨env2, self1⟩, hext, h⟩ := bind_eq_ok h
-      obtain ⟨G1, hp1, hσ2, hGenv2⟩ := Inv.of_extend hinv hσ hreadA hext
+      obtain ⟨G1, hp1, hσ2, hGenv2⟩ := Inv.of_extend hinv hσ hreadA (hlamUs Δ hallowF) hallowA hext
       have hfa := LocalOrigin.join_allows_refines hallowF hallowA
       have hGf1 : G1.handles.val f = G.handles.val f := hp1.ghost.vals f _ hsv
       have hGa1 : G1.handles.val a = G.handles.val a := hp1.ghost.valOrigin hreadA

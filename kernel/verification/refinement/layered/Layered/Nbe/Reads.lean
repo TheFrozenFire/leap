@@ -103,6 +103,17 @@ theorem SubstReads.functional {R : Rd} {s f f'} (h : R.SubstReads s f)
     cases hsb'
     rw [LvlsReads.functional hus hus']
 
+theorem SubstOptReads.functional {R : Rd} {s f f'} (h : R.SubstOptReads s f)
+    (h' : R.SubstOptReads s f') : f = f' := by
+  rcases h with ⟨hs, rfl⟩ | ⟨hs, sb, us, hsb, hus, rfl⟩ <;>
+    rcases h' with ⟨hs', rfl⟩ | ⟨hs', sb', us', hsb', hus', rfl⟩
+  · rfl
+  · exact absurd hs hs'
+  · exact absurd hs' hs
+  · rw [hsb] at hsb'
+    cases hsb'
+    rw [LvlsReads.functional hus hus']
+
 theorem NatAt.functional {R : Rd} {i n n'} (h : R.NatAt i n) (h' : R.NatAt i n') : n = n' := by
   obtain ⟨b, hb, rfl⟩ := h
   obtain ⟨b', hb', rfl⟩ := h'
@@ -191,7 +202,7 @@ theorem Reads.functional {R : Rd} {k h a b} (ha : Reads R k h a) (hb : Reads R k
   | root he hf hl hs =>
     cases hb with
     | root he' _ _ hs' =>
-      rw [he] at he'; cases he'; rw [Rd.SubstReads.functional hs hs']
+      rw [he] at he'; cases he'; rw [Rd.SubstOptReads.functional hs hs']
     | cons he' _ hl' =>
       rw [he] at he'; cases he'; simp_all
     | dense he' hf' => rw [he] at he'; cases he'; exact absurd hf hf'
@@ -204,7 +215,7 @@ theorem Reads.functional {R : Rd} {k h a b} (ha : Reads R k h a) (hb : Reads R k
       rw [he] at he'; cases he'
       have := ihp hp'
       simp only [CEnv.mk.injEq] at this
-      rw [Rd.SubstReads.functional hs hs', iha ha', this.2]
+      rw [Rd.SubstOptReads.functional hs hs', iha ha', this.2]
     | dense he' hf' => rw [he] at he'; cases he'; exact absurd hf hf'
     | frame he' hf' => rw [he] at he'; cases he'; exact absurd hf hf'
     | chain he' hf' => rw [he] at he'; cases he'; exact absurd hf hf'
@@ -214,7 +225,7 @@ theorem Reads.functional {R : Rd} {k h a b} (ha : Reads R k h a) (hb : Reads R k
     | cons he' hf' => rw [he] at he'; cases he'; exact absurd hf' hf
     | dense he' _ _ _ hs' hvlen' hlen' hvals' hreads' =>
       rw [he] at he'; cases he'
-      rw [Rd.SubstReads.functional hs hs']
+      rw [Rd.SubstOptReads.functional hs hs']
       congr 1
       apply congrArg (List.map some)
       apply List.ext_getElem (by omega)
@@ -234,7 +245,7 @@ theorem Reads.functional {R : Rd} {k h a b} (ha : Reads R k h a) (hb : Reads R k
     | frame he' _ _ hfr' _ hs' hl' hn' _ hv' =>
       rw [he] at he'; cases he'
       rw [hfr] at hfr'; cases hfr'
-      rw [Rd.SubstReads.functional hs hs']
+      rw [Rd.SubstOptReads.functional hs hs']
       congr 1
       apply cells_ext (by rw [hl, hl'])
       · intro i hi
@@ -265,7 +276,7 @@ theorem Reads.functional {R : Rd} {k h a b} (ha : Reads R k h a) (hb : Reads R k
         · intro i a b ha hb
           obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (hsome i a ha)
           exact ih i a ha v hv (hv' i b hb v hv)
-      rw [Rd.SubstReads.functional hs hs', sameCells]
+      rw [Rd.SubstOptReads.functional hs hs', sameCells]
 
 /-- Append-only growth of the data a reading follows; memo fields may change. -/
 structure StoreExtends (R R' : Rd) : Prop where
@@ -313,6 +324,12 @@ theorem StoreExtends.subst {R R' : Rd} (hx : StoreExtends R R') {s f} (h : R.Sub
   · exact Or.inl h
   · exact Or.inr ⟨hs, sb, us, hx.substs _ _ hsb, hx.lvls hus, hf⟩
 
+theorem StoreExtends.substOpt {R R' : Rd} (hx : StoreExtends R R') {s f} (h : R.SubstOptReads s f) :
+    R'.SubstOptReads s f := by
+  rcases h with h | ⟨hs, sb, us, hsb, hus, hf⟩
+  · exact Or.inl h
+  · exact Or.inr ⟨hs, sb, us, hx.substs _ _ hsb, hx.lvls hus, hf⟩
+
 theorem StoreExtends.frameValue {R R' : Rd} (hx : StoreExtends R R') {fr i v}
     (h : frameValue R.s fr i = some v) : frameValue R'.s fr i = some v :=
   hx.frame_values _ _ h
@@ -341,13 +358,13 @@ theorem Reads.mono {R R' : Rd} (hx : StoreExtends R R') {k h a} (ha : Reads R k 
   | proj _ ih => exact .proj ih
   | spine hsp hvlen hlen hargs _ ih =>
     exact .spine (hx.spines _ _ hsp) hvlen hlen (fun i hi => hx.spine_args _ _ (hargs i hi)) ih
-  | root he hf hl hs => exact .root (hx.envs _ _ he) hf hl (hx.subst hs)
-  | cons he hf hl hs _ _ iha ihp => exact .cons (hx.envs _ _ he) hf hl (hx.subst hs) iha ihp
+  | root he hf hl hs => exact .root (hx.envs _ _ he) hf hl (hx.substOpt hs)
+  | cons he hf hl hs _ _ iha ihp => exact .cons (hx.envs _ _ he) hf hl (hx.substOpt hs) iha ihp
   | dense he hf hd hm hs hvlen hlen hvals _ ih =>
-    exact .dense (hx.envs _ _ he) hf hd hm (hx.subst hs) hvlen hlen
+    exact .dense (hx.envs _ _ he) hf hd hm (hx.substOpt hs) hvlen hlen
       (fun i hi => hx.denseFrameValue (hvals i hi)) ih
   | frame he hf hd hfr hm hs hl hn hsome _ cap ih =>
-    refine .frame (hx.envs _ _ he) hf hd hfr hm (hx.subst hs) hl hn ?_ ?_ cap
+    refine .frame (hx.envs _ _ he) hf hd hfr hm (hx.substOpt hs) hl hn ?_ ?_ cap
     · intro i a ha
       obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (hsome i a ha)
       rw [hx.frameValue hv]; rfl
@@ -357,7 +374,7 @@ theorem Reads.mono {R R' : Rd} (hx : StoreExtends R R') {k h a} (ha : Reads R k 
       cases hv
       exact ih i a ha _ hw
   | chain he hf hd hfr width hs _ positive length total holes available _ parent ih =>
-    refine .chain (hx.envs _ _ he) hf hd hfr width (hx.subst hs)
+    refine .chain (hx.envs _ _ he) hf hd hfr width (hx.substOpt hs)
       parent positive length total holes ?_ ?_
     · intro i a ha
       obtain ⟨v, hv⟩ := Option.isSome_iff_exists.mp (available i a ha)
@@ -369,14 +386,21 @@ theorem Reads.mono {R R' : Rd} (hx : StoreExtends R R') {k h a} (ha : Reads R k 
       exact ih i a ha _ hw
 
 /-- An environment reading is its node's: the node's substitution reads as the
-environment's, and its length counts the environment's cells. -/
-theorem EnvRep.node {R : Rd} {env : nbe.EnvId} {σ : CEnv} (h : EnvRep R env σ) :
-    ∃ n, R.envAt env = some n ∧ R.SubstReads n.subst σ.subst ∧ n.len.val = σ.cells.length := by
+environment's `substOpt`, and its length counts the environment's cells. -/
+theorem EnvRep.nodeOpt {R : Rd} {env : nbe.EnvId} {σ : CEnv} (h : EnvRep R env σ) :
+    ∃ n, R.envAt env = some n ∧ R.SubstOptReads n.subst σ.substOpt ∧ n.len.val = σ.cells.length := by
   cases h with
   | root he _ hl hs => exact ⟨_, he, hs, by simp [hl, CEnv.cells]⟩
   | cons he _ hl hs _ _ => exact ⟨_, he, hs, by simp [hl, CEnv.cells]⟩
   | dense he _ _ _ hs hvlen hlen _ _ => exact ⟨_, he, hs, by simp [CEnv.cells]; omega⟩
   | frame he _ _ _ _ hs hl _ _ _ _ => exact ⟨_, he, hs, by simp [hl, CEnv.cells]⟩
   | chain he _ _ _ _ hs _ _ hcl htot _ _ _ => exact ⟨_, he, hs, by simp [CEnv.cells, hcl, htot]⟩
+
+/-- An environment reading is its node's: the node's substitution reads as the
+environment's semantic `subst`, and its length counts the environment's cells. -/
+theorem EnvRep.node {R : Rd} {env : nbe.EnvId} {σ : CEnv} (h : EnvRep R env σ) :
+    ∃ n, R.envAt env = some n ∧ R.SubstReads n.subst σ.subst ∧ n.len.val = σ.cells.length := by
+  obtain ⟨n, he, hs, hl⟩ := h.nodeOpt
+  exact ⟨n, he, hs.toSubstReads, hl⟩
 
 end Layered.Nbe

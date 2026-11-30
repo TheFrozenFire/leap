@@ -250,7 +250,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                             exact ⟨G3, hp2, trivial⟩
                           | Ok val2 =>
-                            obtain ⟨τA, sc, info, hval2R, _, hval2Us, hscInfo, hscEv⟩ := hctOut
+                            obtain ⟨τA, hval2R, _, hval2Us, hscEv⟩ := hctOut
                             have hsOrig3 : G3.handles.val s = G.handles.val s :=
                               hp2.ghost.vals s _ hsv
                             obtain ⟨⟨r3, self4⟩, hpt, h⟩ := bind_eq_ok h
@@ -282,15 +282,15 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                               obtain ⟨vr, hgetA, hreadV5⟩ := forall₂_getElem_some hforB hgetB
                               have hv5Orig : G4.handles.val v5 = G.handles.val v5 :=
                                 hp13.ghost.valOrigin hreadV5
-                              have hscEv4 := hscEv.mono hp3.sameLocals hp3.ghost.scopes
+                              have hscEv4 := hscEv.mono hp3.ghost.locals hp3.ghost.scopes
                               obtain ⟨info', _, hscDer⟩ := hscEv4
                               refine ⟨G4, hp13, vr, hreadV5.mono hp13.ext,
                                 fun _ hbel => CVal.Below.neutral_arg hbel hgetA,
                                 by rw [hv5Orig]; exact hargUs v5 (List.mem_of_getElem? hgetB), ?_⟩
                               intro Δ' hcur hΔ'
-                              have hvtype : Derives W (Δ'.rescope info'.params sc info'.unsafe_ info'.partial_)
+                              have hvtype : Derives W (Δ'.rescope info'.params Δ.scope info'.unsafe_ info'.partial_)
                                   (.vtype .full _ τA) :=
-                                hscDer (Δ'.rescope info'.params sc info'.unsafe_ info'.partial_)
+                                hscDer (Δ'.rescope info'.params Δ.scope info'.unsafe_ info'.partial_)
                                   hcur rfl rfl rfl rfl (by
                                     cases h : G.handles.val s with
                                     | independent => trivial
@@ -417,8 +417,8 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
                 exact (huP.trans huW).trans (LocalOrigin.Refines.independent _)
               refine ⟨vr, hvr, fun k _ => hscP k (hclC' k), huOut, ?_⟩
               intro Δ' hcur _
-              have hscEv3 := Evidence.of_same_locals (hp2.trans hp3).sameLocals hscEv
-              have hwhEv3 := Evidence.of_same_locals hp3.sameLocals (hGc ▸ hwhEv)
+              have hscEv3 := Evidence.mono_locals (hp2.trans hp3).ghost.locals hscEv
+              have hwhEv3 := Evidence.mono_locals hp3.ghost.locals (hGc ▸ hwhEv)
               exact .strProj (hscEv3 Δ' hcur trivial) (hwhEv3 Δ' hcur trivial)
                 (hpEv Δ' hcur (huW Δ' (by rw [hGc]; trivial)))
     | sort hv | nat hv | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | unused hv =>

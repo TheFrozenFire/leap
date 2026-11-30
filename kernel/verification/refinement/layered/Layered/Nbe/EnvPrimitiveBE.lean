@@ -93,6 +93,312 @@ theorem SubstRootsOK.mono {R R' : Rd} (hx : StoreExtends R R')
     obtain ⟨rn, hrn, hf, hl, hs⟩ := hok.2 idx sb hsb
     exact ⟨rn, hx.envs _ _ hrn, hf, hl, hs⟩
 
+/-- Physical cell-membership relation on an environment store: `EnvHasCell R e i v`
+holds when looking up de Bruijn index `i` in environment handle `e` reaches the
+value handle `v` (via `cons`, `dense`, `frame`, or `chain` nodes). -/
+inductive EnvHasCell (R : Rd) : nbe.EnvId → Nat → nbe.V → Prop where
+  | consZero {e : nbe.EnvId} {node : Rd.EnvCore} :
+      R.envAt e = some node →
+      node.frame_start = nbe.NONE →
+      node.len ≠ 0#u32 →
+      EnvHasCell R e 0 node.value
+  | consSucc {e : nbe.EnvId} {node : Rd.EnvCore} {i : Nat} {v : nbe.V} :
+      R.envAt e = some node →
+      node.frame_start = nbe.NONE →
+      node.len ≠ 0#u32 →
+      EnvHasCell R node.parent i v →
+      EnvHasCell R e (i + 1) v
+  | dense {e : nbe.EnvId} {node : Rd.EnvCore} {i : Nat} {v : nbe.V} :
+      R.envAt e = some node →
+      node.frame_start ≠ nbe.NONE →
+      isDenseFrameWord node.frame_start = true →
+      i < node.len.val →
+      denseFrameValue R.s node.frame_start i = some v →
+      EnvHasCell R e i v
+  | frame {e : nbe.EnvId} {node : Rd.EnvCore} {i : Nat} {v : nbe.V} :
+      R.envAt e = some node →
+      node.frame_start ≠ nbe.NONE →
+      isDenseFrameWord node.frame_start = false →
+      i < 64 →
+      i < node.len.val →
+      node.presence.val.testBit i = true →
+      frameValue R.s node.region i = some v →
+      EnvHasCell R e i v
+  | chain {e : nbe.EnvId} {node pnode : Rd.EnvCore} {i : Nat} {v : nbe.V} :
+      R.envAt e = some node →
+      node.frame_start ≠ nbe.NONE →
+      isDenseFrameWord node.frame_start = false →
+      R.envAt node.parent = some pnode →
+      0 < pnode.len.val →
+      64 + pnode.len.val ≤ node.len.val →
+      EnvHasCell R node.parent i v →
+      EnvHasCell R e (i + (node.len.val - pnode.len.val)) v
+
+theorem EnvHasCell.mono {R R' : Rd} (hx : StoreExtends R R')
+    {e : nbe.EnvId} {i : Nat} {v : nbe.V} (h : EnvHasCell R e i v) :
+    EnvHasCell R' e i v := by
+  induction h with
+  | consZero he hf hl => exact .consZero (hx.envs _ _ he) hf hl
+  | consSucc he hf hl _ ih => exact .consSucc (hx.envs _ _ he) hf hl ih
+  | dense he hf hd hlt hfv => exact .dense (hx.envs _ _ he) hf hd hlt (hx.frame_values _ _ hfv)
+  | frame he hf hd hi64 hlt htb hfv =>
+    exact .frame (hx.envs _ _ he) hf hd hi64 hlt htb (hx.frame_values _ _ hfv)
+  | chain he hf hd hp hpos hge _ ih =>
+    exact .chain (hx.envs _ _ he) hf hd (hx.envs _ _ hp) hpos hge ih
+
+theorem EnvHasCell.reads {R : Rd} {e : nbe.EnvId} {i : Nat} {v : nbe.V}
+    (h : EnvHasCell R e i v) :
+    ∀ {σ : CEnv}, EnvRep R e σ → ∃ a, σ.cell i = some a ∧ ReadsVal R v a := by
+  induction h with
+  | @consZero e node he hf hl =>
+    intro σ hσ
+    cases hσ with
+    | root he0 _ hl0 _ => rw [he] at he0; cases he0; exact absurd hl0 hl
+    | cons he0 _ _ _ ha _ =>
+      rw [he] at he0; cases he0
+      exact ⟨_, rfl, ha⟩
+    | dense he0 hf0 _ _ _ _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf hf0
+    | frame he0 hf0 _ _ _ _ _ _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf hf0
+    | chain he0 hf0 _ _ _ _ _ _ _ _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf hf0
+  | @consSucc e node i v he hf hl _ ih =>
+    intro σ hσ
+    cases hσ with
+    | root he0 _ hl0 _ => rw [he] at he0; cases he0; exact absurd hl0 hl
+    | cons he0 _ _ _ _ hpar =>
+      rw [he] at he0; cases he0
+      obtain ⟨a, hcell, ha⟩ := ih hpar
+      exact ⟨a, hcell, ha⟩
+    | dense he0 hf0 _ _ _ _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf hf0
+    | frame he0 hf0 _ _ _ _ _ _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf hf0
+    | chain he0 hf0 _ _ _ _ _ _ _ _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf hf0
+  | @dense e node i v he hf hd hlt hfv =>
+    intro σ hσ
+    cases hσ with
+    | root he0 hf0 _ _ => rw [he] at he0; cases he0; exact absurd hf0 hf
+    | cons he0 hf0 _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf0 hf
+    | frame he0 _ hd0 _ _ _ _ _ _ _ _ => rw [he] at he0; cases he0; rw [hd] at hd0; cases hd0
+    | chain he0 _ hd0 _ _ _ _ _ _ _ _ _ _ => rw [he] at he0; cases he0; rw [hd] at hd0; cases hd0
+    | @dense _ _ f vs vals he0 _ _ _ _ hvsLen hvalsLen hfv0 hreads =>
+      rw [he] at he0; cases he0
+      have hiVs : i < vs.length := by omega
+      have hfv1 := hfv0 i hiVs
+      rw [hfv] at hfv1; cases hfv1
+      refine ⟨vals[i]'(hvalsLen ▸ hiVs), ?_, hreads i hiVs⟩
+      simp only [CEnv.cell, CEnv.cells, List.getElem?_map, List.getElem?_eq_getElem (hvalsLen ▸ hiVs),
+        Option.map_some, Option.join_some]
+  | @frame e node i v he hf hd hi64 hlt htb hfv =>
+    intro σ hσ
+    cases hσ with
+    | root he0 hf0 _ _ => rw [he] at he0; cases he0; exact absurd hf0 hf
+    | cons he0 hf0 _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf0 hf
+    | dense he0 _ hd0 _ _ _ _ _ _ => rw [he] at he0; cases he0; rw [hd] at hd0; cases hd0
+    | @frame _ _ fr f cells he0 _ _ hreg _ _ hclen hnone _ hreads _ =>
+      rw [he] at he0; cases he0
+      subst hreg
+      have hiC : i < cells.length := by omega
+      cases hci : cells[i]? with
+      | none =>
+        rw [List.getElem?_eq_getElem hiC] at hci; cases hci
+      | some oc =>
+        cases oc with
+        | none =>
+          have htbF := (hnone i hiC).mp hci
+          change node.presence.val.testBit i = false at htbF
+          rw [htb] at htbF; cases htbF
+        | some a =>
+          exact ⟨a, by simp [CEnv.cell, CEnv.cells, hci], hreads i a hci v hfv⟩
+    | @chain _ _ fr f g cells tail width he0 _ _ hreg h64 _ _ _ hclen _ hnone _ hreads =>
+      rw [he] at he0; cases he0
+      subst hreg
+      have hiC : i < cells.length := by omega
+      cases hci : cells[i]? with
+      | none =>
+        rw [List.getElem?_eq_getElem hiC] at hci; cases hci
+      | some oc =>
+        cases oc with
+        | none =>
+          have htbF := (hnone i hiC).mp hci
+          change node.presence.val.testBit i = false at htbF
+          rw [htb] at htbF; cases htbF
+        | some a =>
+          refine ⟨a, ?_, hreads i a hci v hfv⟩
+          simp [CEnv.cell, CEnv.cells, List.getElem?_append_left hiC, hci]
+  | @chain e node pnode i v he hf hd hp hpos hge _ ih =>
+    intro σ hσ
+    cases hσ with
+    | root he0 hf0 _ _ => rw [he] at he0; cases he0; exact absurd hf0 hf
+    | cons he0 hf0 _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf0 hf
+    | dense he0 _ hd0 _ _ _ _ _ _ => rw [he] at he0; cases he0; rw [hd] at hd0; cases hd0
+    | frame he0 _ _ _ _ _ _ _ _ _ hle64 =>
+      rw [he] at he0; cases he0; omega
+    | @chain _ _ fr f g cells tail width he0 _ _ _ _ _ hpar _ hclen hlen _ _ _ =>
+      rw [he] at he0; cases he0
+      obtain ⟨pn0, hpn0, _, hpLen⟩ := EnvRep.node hpar
+      rw [hp] at hpn0; cases hpn0
+      have hw : node.len.val - pnode.len.val = cells.length := by
+        simp only [CEnv.cells] at hpLen; omega
+      obtain ⟨a, hcell, ha⟩ := ih hpar
+      refine ⟨a, ?_, ha⟩
+      simp only [CEnv.cell, CEnv.cells] at hcell ⊢
+      rw [hw, List.getElem?_append_right (Nat.le_add_left _ _), Nat.add_sub_cancel]
+      exact hcell
+
+theorem EnvHasCell.back_of_envRep {R R' : Rd} (hx : StoreExtends R R')
+    {e : nbe.EnvId} {i : Nat} {v : nbe.V} (h : EnvHasCell R' e i v) :
+    ∀ {σ : CEnv}, EnvRep R e σ → EnvHasCell R e i v := by
+  induction h with
+  | @consZero e node he hf hl =>
+    intro σ hσ
+    obtain ⟨nd, hnd, _, _⟩ := hσ.node
+    have hnd' := hx.envs _ _ hnd
+    rw [he] at hnd'; cases hnd'
+    exact .consZero hnd hf hl
+  | @consSucc e node i v he hf hl _ ih =>
+    intro σ hσ
+    cases hσ with
+    | root he0 _ hl0 _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; exact absurd hl0 hl
+    | cons he0 _ _ _ _ hpar =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0
+      exact .consSucc he0 hf hl (ih hpar)
+    | dense he0 hf0 _ _ _ _ _ _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; exact absurd hf hf0
+    | frame he0 hf0 _ _ _ _ _ _ _ _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; exact absurd hf hf0
+    | chain he0 hf0 _ _ _ _ _ _ _ _ _ _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; exact absurd hf hf0
+  | @dense e node i v he hf hd hlt hfv =>
+    intro σ hσ
+    cases hσ with
+    | root he0 hf0 _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; exact absurd hf0 hf
+    | cons he0 hf0 _ _ _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; exact absurd hf0 hf
+    | frame he0 _ hd0 _ _ _ _ _ _ _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; rw [hd] at hd0; cases hd0
+    | chain he0 _ hd0 _ _ _ _ _ _ _ _ _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; rw [hd] at hd0; cases hd0
+    | @dense _ _ f vs vals he0 _ _ _ _ hvsLen _ hfv0 _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0
+      have hiVs : i < vs.length := by omega
+      have hfvR := hfv0 i hiVs
+      have hfvR' : denseFrameValue R'.s node.frame_start i = some (vs[i]'hiVs) :=
+        hx.frame_values _ _ hfvR
+      rw [hfv] at hfvR'; cases hfvR'
+      exact .dense he0 hf hd hlt hfvR
+  | @frame e node i v he hf hd hi64 hlt htb hfv =>
+    intro σ hσ
+    cases hσ with
+    | root he0 hf0 _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; exact absurd hf0 hf
+    | cons he0 hf0 _ _ _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; exact absurd hf0 hf
+    | dense he0 _ hd0 _ _ _ _ _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; rw [hd] at hd0; cases hd0
+    | @frame _ _ fr f cells he0 _ _ hreg _ _ hclen hnone hsome _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0
+      subst hreg
+      have hiC : i < cells.length := by omega
+      cases hci : cells[i]? with
+      | none => rw [List.getElem?_eq_getElem hiC] at hci; cases hci
+      | some oc =>
+        cases oc with
+        | none =>
+          have htbF := (hnone i hiC).mp hci
+          change node.presence.val.testBit i = false at htbF
+          rw [htb] at htbF; cases htbF
+        | some a =>
+          have hfvIs := hsome i a hci
+          cases hfvR : frameValue R.s node.region i with
+          | none => rw [hfvR] at hfvIs; cases hfvIs
+          | some v0 =>
+            have hfvR' : frameValue R'.s node.region i = some v0 := hx.frame_values _ _ hfvR
+            rw [hfv] at hfvR'; cases hfvR'
+            exact .frame he0 hf hd hi64 hlt htb hfvR
+    | @chain _ _ fr f g cells tail width he0 _ _ hreg h64 _ _ _ hclen _ hnone hsome _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0
+      subst hreg
+      have hiC : i < cells.length := by omega
+      cases hci : cells[i]? with
+      | none => rw [List.getElem?_eq_getElem hiC] at hci; cases hci
+      | some oc =>
+        cases oc with
+        | none =>
+          have htbF := (hnone i hiC).mp hci
+          change node.presence.val.testBit i = false at htbF
+          rw [htb] at htbF; cases htbF
+        | some a =>
+          have hfvIs := hsome i a hci
+          cases hfvR : frameValue R.s node.region i with
+          | none => rw [hfvR] at hfvIs; cases hfvIs
+          | some v0 =>
+            have hfvR' : frameValue R'.s node.region i = some v0 := hx.frame_values _ _ hfvR
+            rw [hfv] at hfvR'; cases hfvR'
+            exact .frame he0 hf hd hi64 hlt htb hfvR
+  | @chain e node pnode i v he hf hd hp hpos hge _ ih =>
+    intro σ hσ
+    cases hσ with
+    | root he0 hf0 _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; exact absurd hf0 hf
+    | cons he0 hf0 _ _ _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; exact absurd hf0 hf
+    | dense he0 _ hd0 _ _ _ _ _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; rw [hd] at hd0; cases hd0
+    | frame he0 _ _ _ _ _ _ _ _ _ hle64 =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0; omega
+    | @chain _ _ _ _ _ _ _ _ he0 _ _ _ _ _ hpar _ _ _ _ _ _ =>
+      have h0 := hx.envs _ _ he0; rw [he] at h0; cases h0
+      obtain ⟨pn0, hpn0, _, _⟩ := EnvRep.node hpar
+      have hpn0' := hx.envs _ _ hpn0
+      rw [hp] at hpn0'; cases hpn0'
+      exact .chain he0 hf hd hpn0 hpos hge (ih hpar)
+
+/-- Walking a `cons` chain from `e` down to `node.base` via `EnvChainOK`: gives
+both `EnvRep` on `node.base` (with `σ.cells.drop (node.len - bn.len)`) and lifts
+any `EnvHasCell` on `node.base` back up to `e` shifted by `node.len - bn.len`. -/
+theorem envChain_base_walk {R : Rd} (hch : EnvChainOK R) :
+    ∀ (k : Nat) {e : nbe.EnvId} {node bn : Rd.EnvCore} {σ : CEnv},
+      R.envAt e = some node →
+      node.frame_start = nbe.NONE →
+      node.len ≠ 0#u32 →
+      R.envAt node.base = some bn →
+      node.len.val - bn.len.val = k →
+      EnvRep R e σ →
+      (∃ g', EnvRep R node.base (.mk g' (σ.cells.drop k))) ∧
+      (∀ i v, EnvHasCell R node.base i v → EnvHasCell R e (i + k) v) := by
+  intro k
+  induction k with
+  | zero =>
+    intro e node bn σ he hf hl hbn hk _
+    obtain ⟨bn0, hbn0, hlt, _, _⟩ := hch e node he hf hl
+    rw [hbn] at hbn0; cases hbn0; omega
+  | succ k ih =>
+    intro e node bn σ he hf hl hbn hk hrep
+    obtain ⟨bn0, hbn0, hlt, _, hpar⟩ := hch e node he hf hl
+    rw [hbn] at hbn0; cases hbn0
+    cases hrep with
+    | root he0 _ hl0 _ => rw [he] at he0; cases he0; exact absurd hl0 hl
+    | dense he0 hf0 _ _ _ _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf hf0
+    | frame he0 hf0 _ _ _ _ _ _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf hf0
+    | chain he0 hf0 _ _ _ _ _ _ _ _ _ _ _ => rw [he] at he0; cases he0; exact absurd hf hf0
+    | @cons _ _ f g a cells he0 _ _ _ _ hparRep =>
+      rw [he] at he0; cases he0
+      rcases hpar with ⟨hpb, hlen1⟩ | ⟨pn, hpn, hpf, hltp, hpl, hpb⟩
+      · have hk0 : k = 0 := by omega
+        subst hk0
+        rw [hpb] at hparRep
+        refine ⟨⟨g, by simpa [CEnv.cells] using hparRep⟩, fun i v hv => ?_⟩
+        exact .consSucc he hf hl (hpb ▸ hv)
+      · have hpne0 : pn.len ≠ 0#u32 := by
+          intro h0; rw [h0] at hltp; exact Nat.not_lt_zero _ hltp
+        have hbnP : R.envAt pn.base = some bn := hpb ▸ hbn
+        obtain ⟨⟨g', hbaseRep⟩, hlift⟩ :=
+          ih hpn hpf hpne0 hbnP (by omega) hparRep
+        rw [hpb] at hbaseRep
+        refine ⟨⟨g', by simpa [CEnv.cells, List.drop_succ_cons] using hbaseRep⟩, fun i v hv => ?_⟩
+        have hparCell : EnvHasCell R node.parent (i + k) v := hlift i v (hpb ▸ hv)
+        exact .consSucc he hf hl hparCell
+
 /-! ### 2. `nbe.Engine.extend` helpers (bit ops, `extend_loop`, `cons`, `dense`) -/
 
 private theorem dense_frame_val : nbe.DENSE_FRAME = ok DENSE_FRAME_MASK := by
@@ -252,8 +558,10 @@ private theorem extend_loop_spec {baseId : nbe.EnvId} {bn : Rd.EnvCore} {env : e
         s' = { s with frame_values := s'.frame_values } ∧
         s'.frame_values.val = s.frame_values.val ++ vs ∧
         ∀ (R' : Rd), (∀ e x, (⟨s, env⟩ : Rd).envAt e = some x → R'.envAt e = some x) →
+          (∀ j v, vs[j]? = some v → EnvHasCell R' cur j v) ∧
+          (∀ j v, EnvHasCell R' baseId j v → EnvHasCell R' cur (j + k) v) ∧
           ∀ σ, EnvRep R' cur σ →
-            ∃ (vals : List CVal) (g : Assign → Assign) (tail : List (Option CVal)),
+            ∃ (vals : List CVal) (g : Option (Assign → Assign)) (tail : List (Option CVal)),
               vals.length = k ∧
               σ.cells = vals.map some ++ tail ∧
               (∀ (i : Nat) (hi1 : i < vs.length) (hi2 : i < vals.length),
@@ -268,7 +576,8 @@ private theorem extend_loop_spec {baseId : nbe.EnvId} {bn : Rd.EnvCore} {env : e
     rw [range_next_u32_ge (by omega)] at hnext
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
     cases Result.ok_injective h
-    refine ⟨[], rfl, rfl, by simp, fun R' _ σ hσ => ?_⟩
+    refine ⟨[], rfl, rfl, by simp, fun R' _ => ⟨fun _ _ h0 => by simp at h0,
+      fun j v hv => by rw [hcur0 rfl]; simpa using hv, fun σ hσ => ?_⟩⟩
     obtain ⟨f, cells⟩ := σ
     rw [hcur0 rfl] at hσ
     exact ⟨[], f, cells, rfl, rfl, fun i hi => absurd hi (Nat.not_lt_zero i), hσ⟩
@@ -320,32 +629,43 @@ private theorem extend_loop_spec {baseId : nbe.EnvId} {bn : Rd.EnvCore} {env : e
       refine ⟨n.value :: vsRest, by simp [hvsLen], ?_, ?_, ?_⟩
       · rw [hs'Eq]
       · rw [hfv', hv1Val, List.append_assoc, List.singleton_append]
-      · intro R' henvsR' σ hσ
+      · intro R' henvsR'
         have hcurR' : R'.envAt cur = some cn := henvsR' _ _ hcur
-        cases hσ with
-        | root he _ hl _ =>
-          rw [hcurR'] at he; cases he; exact absurd hl hne0
-        | dense he hf _ _ _ _ _ _ _ =>
-          rw [hcurR'] at he; cases he; exact absurd hcf hf
-        | frame he hf _ _ _ _ _ _ _ _ _ =>
-          rw [hcurR'] at he; cases he; exact absurd hcf hf
-        | chain he hf _ _ _ _ _ _ _ _ _ _ _ =>
-          rw [hcurR'] at he; cases he; exact absurd hcf hf
-        | @cons _ _ _ g a cells he _ _ _ ha hparRep =>
-          rw [hcurR'] at he; cases he
-          rw [← hnp] at hparRep
-          obtain ⟨valsRest, g0, tail, hvalsLen, hcellsEq, hreadsRest, hbaseRep⟩ :=
-            hrep R' henvsR' (.mk g cells) hparRep
-          refine ⟨a :: valsRest, g0, tail, by simp [hvalsLen], ?_, ?_, hbaseRep⟩
-          · change some a :: cells = some a :: (valsRest.map some ++ tail)
-            exact congrArg (some a :: ·) hcellsEq
-          · intro i hi1 hi2
-            cases i with
-            | zero =>
-              change ReadsVal R' n.value a
-              rw [hnv]; exact ha
-            | succ i =>
-              exact hreadsRest i (by simpa using hi1) (by simpa using hi2)
+        obtain ⟨hcellRest, hliftRest, hrepRest⟩ := hrep R' henvsR'
+        refine ⟨fun j v hj => ?_, fun j v hj => ?_, fun σ hσ => ?_⟩
+        · cases j with
+          | zero =>
+            simp only [List.getElem?_cons_zero, Option.some.injEq] at hj
+            rw [← hj, hnv]
+            exact .consZero hcurR' hcf hne0
+          | succ j =>
+            simp only [List.getElem?_cons_succ] at hj
+            exact .consSucc hcurR' hcf hne0 (hnp ▸ hcellRest j v hj)
+        · exact .consSucc hcurR' hcf hne0 (hnp ▸ hliftRest j v hj)
+        · cases hσ with
+          | root he _ hl _ =>
+            rw [hcurR'] at he; cases he; exact absurd hl hne0
+          | dense he hf _ _ _ _ _ _ _ =>
+            rw [hcurR'] at he; cases he; exact absurd hcf hf
+          | frame he hf _ _ _ _ _ _ _ _ _ =>
+            rw [hcurR'] at he; cases he; exact absurd hcf hf
+          | chain he hf _ _ _ _ _ _ _ _ _ _ _ =>
+            rw [hcurR'] at he; cases he; exact absurd hcf hf
+          | @cons _ _ _ g a cells he _ _ _ ha hparRep =>
+            rw [hcurR'] at he; cases he
+            rw [← hnp] at hparRep
+            obtain ⟨valsRest, g0, tail, hvalsLen, hcellsEq, hreadsRest, hbaseRep⟩ :=
+              hrepRest (.mk g cells) hparRep
+            refine ⟨a :: valsRest, g0, tail, by simp [hvalsLen], ?_, ?_, hbaseRep⟩
+            · change some a :: cells = some a :: (valsRest.map some ++ tail)
+              exact congrArg (some a :: ·) hcellsEq
+            · intro i hi1 hi2
+              cases i with
+              | zero =>
+                change ReadsVal R' n.value a
+                rw [hnv]; exact ha
+              | succ i =>
+                exact hreadsRest i (by simpa using hi1) (by simpa using hi2)
 
 /-- The `extend` index comparison closure extracts `(parent, value)` from a hit node. -/
 private theorem extend_index_match {envs parent value handle}
@@ -404,9 +724,13 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
                                   extended := e'.s.extended } } ∧
     ((EnvIndexHas e.s.extended r ∧
       (∀ e0, EnvIndexHas e'.s.extended e0 → EnvIndexHas e.s.extended e0) ∧
+      e'.s.envs = e.s.envs ∧ e'.s.frame_values = e.s.frame_values ∧
       ∃ nd, (EngineRd e).envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value) ∨
      ((EngineRd e).envAt r = none ∧
       (∀ e0, EnvIndexHas e'.s.extended e0 → e0 = r ∨ EnvIndexHas e.s.extended e0) ∧
+      (∀ e0 nd, (EngineRd e').envAt e0 = some nd → e0 = r ∨ (EngineRd e).envAt e0 = some nd) ∧
+      (∀ j v, EnvHasCell (EngineRd e') r j v →
+        (j = 0 ∧ v = value) ∨ ∃ k, j = k + 1 ∧ EnvHasCell (EngineRd e) parent k v) ∧
       ∃ nd, (EngineRd e').envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value)) := by
   obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
   have hi4Val : i4.val = p1.len.val + 1 := by
@@ -441,7 +765,7 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
       (EngineRd { e with s := { e.s with envs := envs1, extended := ei1 } }) R' →
       ∀ σ' a', EnvRep R' parent σ' → ReadsVal R' value a' → EnvRep R' i3 (σ'.push a') := by
     intro R' hx' σ' a' hσ' ha'
-    obtain ⟨pn, hpn, hsub, hplen⟩ := hσ'.node
+    obtain ⟨pn, hpn, hsub, hplen⟩ := hσ'.nodeOpt
     have hp1R' : R'.envAt parent = some (Rd.EnvCore.ofNode p1) := hx'.envs _ _ (henvsExt _ _ hp1At)
     rw [hp1R'] at hpn; cases hpn
     obtain ⟨g, cells⟩ := σ'
@@ -484,10 +808,36 @@ private theorem extend_cons_finish {e e' : nbe.Engine} {parent base_id i3 : nbe.
     · obtain ⟨nd, hnd, hp⟩ := hext0 e0 (hsub e0 hold)
       exact ⟨nd, henvsExt _ _ hnd, fun R' hx' => hp R' (hstExt.trans hx')⟩
     · exact ⟨_, hnewAt, hpushAny⟩
+  have hnewAtOnly : ∀ e0 nd,
+      (EngineRd { e with s := { e.s with envs := envs1, extended := ei1 } }).envAt e0 = some nd →
+      e0 = i3 ∨ (EngineRd e).envAt e0 = some nd := by
+    intro e0 nd he0
+    simp only [Rd.envAt, Option.map_eq_some_iff] at he0
+    obtain ⟨raw, hraw, rfl⟩ := he0
+    rw [henvs1Val] at hraw
+    by_cases hlt : e0.val < e.s.envs.val.length
+    · rw [List.getElem?_append_left hlt] at hraw
+      exact .inr (by simp [Rd.envAt, hraw])
+    · have hlen := (List.getElem?_eq_some_iff.mp hraw).1
+      simp only [List.length_append, List.length_singleton] at hlen
+      exact .inl (UScalar.eq_of_val_eq (by omega))
+  have hnewCell : ∀ j v,
+      EnvHasCell (EngineRd { e with s := { e.s with envs := envs1, extended := ei1 } }) i3 j v →
+      (j = 0 ∧ v = value) ∨ ∃ k, j = k + 1 ∧ EnvHasCell (EngineRd e) parent k v := by
+    intro j v hc
+    cases hc with
+    | consZero he0 _ _ =>
+      rw [hnewAt] at he0; cases he0; exact .inl ⟨rfl, rfl⟩
+    | consSucc he0 _ _ hpar =>
+      rw [hnewAt] at he0; cases he0
+      exact .inr ⟨_, rfl, hpar.back_of_envRep hstExt henv⟩
+    | dense he0 hf _ _ _ => rw [hnewAt] at he0; cases he0; exact absurd rfl hf
+    | frame he0 hf _ _ _ _ _ => rw [hnewAt] at he0; cases he0; exact absurd rfl hf
+    | chain he0 hf _ _ _ _ _ => rw [hnewAt] at he0; cases he0; exact absurd rfl hf
   exact ⟨hstExt, hready1, hch1, hext1, hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), rfl,
     .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
       fun e0 he0 => by rcases hentries e0 he0 with hold | rfl; exact .inr (hsub e0 hold); exact .inl rfl,
-      _, hnewAt, rfl, rfl⟩⟩
+      hnewAtOnly, hnewCell, _, hnewAt, rfl, rfl⟩⟩
 
 /-- `nbe.Engine.extend` interns `(parent, value)` into `s.envs`, creating either
 a `cons` node or a dense-collapsed frame, while preserving `StoreExtends`,
@@ -509,9 +859,13 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                                   extended := e'.s.extended } } ∧
     ((EnvIndexHas e.s.extended r ∧
       (∀ e0, EnvIndexHas e'.s.extended e0 → EnvIndexHas e.s.extended e0) ∧
+      e'.s.envs = e.s.envs ∧ e'.s.frame_values = e.s.frame_values ∧
       ∃ nd, (EngineRd e).envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value) ∨
      ((EngineRd e).envAt r = none ∧
       (∀ e0, EnvIndexHas e'.s.extended e0 → e0 = r ∨ EnvIndexHas e.s.extended e0) ∧
+      (∀ e0 nd, (EngineRd e').envAt e0 = some nd → e0 = r ∨ (EngineRd e).envAt e0 = some nd) ∧
+      (∀ j v, EnvHasCell (EngineRd e') r j v →
+        (j = 0 ∧ v = value) ∨ ∃ k, j = k + 1 ∧ EnvHasCell (EngineRd e) parent k v) ∧
       ∃ nd, (EngineRd e').envAt r = some nd ∧ nd.parent = parent ∧ nd.value = value)) := by
   unfold nbe.Engine.extend at h
   obtain ⟨hash, _, h⟩ := bind_eq_ok h
@@ -532,7 +886,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
     have hrep := hpush (EngineRd { e with s := { e.s with extended := ei } }) hstExt σ a
       (hparNd ▸ henv.mono hstExt) (hvalNd ▸ ha.mono hstExt)
     exact ⟨hstExt, hready1, hch.mono_same_envs rfl, hext0.mono hstExt hsub, hrep, rfl,
-      .inl ⟨hsub foundId hres.1, hsub, nd, hnd, hparNd, hvalNd⟩⟩
+      .inl ⟨hsub foundId hres.1, hsub, rfl, rfl, nd, hnd, hparNd, hvalNd⟩⟩
   | Vacant slot =>
     simp only [lift, bind_ok] at h
     obtain ⟨p1, hp1, h⟩ := bind_eq_ok h
@@ -753,13 +1107,14 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                     (EngineRd { e with s := { s1 with envs := envs1, frame_values := v2, extended := ei1 } }) R' →
                     ∀ σ' a', EnvRep R' parent σ' → ReadsVal R' value a' → EnvRep R' i3 (σ'.push a') := by
                   intro R' hx' σ' a' hσ' ha'
-                  obtain ⟨pn, hpn, hsub, _⟩ := hσ'.node
+                  obtain ⟨pn, hpn, hsub, _⟩ := hσ'.nodeOpt
                   have hp1R' : R'.envAt parent = some (Rd.EnvCore.ofNode p1) := hx'.envs _ _ (henvsExt _ _ hp1At)
                   rw [hp1R'] at hpn; cases hpn
                   have henvsForMid : ∀ e0 x, (⟨{ e.s with frame_values := v1, extended := ei }, e.env⟩ : Rd).envAt e0 = some x →
                       R'.envAt e0 = some x := fun e0 x hx => hx'.envs _ _ (henvsExt _ _ hx)
+                  obtain ⟨_, _, hmidRepR'⟩ := hmidRep R' henvsForMid
                   obtain ⟨valsMid, g0, tail, hvalsMidLen, hcellsEq, hreadsMid, hbaseRep⟩ :=
-                    hmidRep R' henvsForMid σ' hσ'
+                    hmidRepR' σ' hσ'
                   have hbnR' : R'.envAt base_id = some (Rd.EnvCore.ofNode base_node) :=
                     hx'.envs _ _ (henvsExt _ _ hbnAt)
                   cases hbaseRep with
@@ -818,7 +1173,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                       simp only [vsAll, List.length_append, List.length_cons, hvsMidLen, hvsBaseLen]; omega
                     have hvalsAllLen : vsAll.length = valsAll.length := by
                       simp only [vsAll, valsAll, List.length_append, List.length_cons, hvsMidLen, hvalsMidLen, hlenBase]
-                    have hσPushEq : σ'.push a' = .mk σ'.subst (valsAll.map some) := by
+                    have hσPushEq : σ'.push a' = .mk σ'.substOpt (valsAll.map some) := by
                       obtain ⟨fσ, cellsσ⟩ := σ'
                       change CEnv.mk fσ (some a' :: cellsσ) = CEnv.mk fσ (((a' :: valsMid) ++ valsBase).map some)
                       simp only [CEnv.cells] at hcellsEq
@@ -897,11 +1252,102 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                   · obtain ⟨nd, hnd, hp⟩ := hext0 e0 (hsub e0 hold)
                     exact ⟨nd, henvsExt _ _ hnd, fun R' hx' => hp R' (hstExt.trans hx')⟩
                   · exact ⟨_, hnewAt, hpushAny⟩
+                have hnewAtOnly : ∀ e0 nd,
+                    (EngineRd { e with s := { s1 with envs := envs1, frame_values := v2, extended := ei1 } }).envAt e0 = some nd →
+                    e0 = i3 ∨ (EngineRd e).envAt e0 = some nd := by
+                  intro e0 nd he0
+                  rw [he'Eq] at he0
+                  simp only [Rd.envAt, Option.map_eq_some_iff] at he0
+                  obtain ⟨raw, hraw, rfl⟩ := he0
+                  rw [henvs1Val] at hraw
+                  by_cases hlt : e0.val < e.s.envs.val.length
+                  · rw [List.getElem?_append_left hlt] at hraw
+                    exact .inr (by simp [Rd.envAt, hraw])
+                  · have hlen := (List.getElem?_eq_some_iff.mp hraw).1
+                    simp only [List.length_append, List.length_singleton] at hlen
+                    exact .inl (UScalar.eq_of_val_eq (by omega))
+                have hnewCell : ∀ j v,
+                    EnvHasCell (EngineRd { e with s := { s1 with envs := envs1, frame_values := v2, extended := ei1 } }) i3 j v →
+                    (j = 0 ∧ v = value) ∨ ∃ k, j = k + 1 ∧ EnvHasCell (EngineRd e) parent k v := by
+                  intro j v hc
+                  cases hc with
+                  | consZero he0 hf _ => rw [hnewAt] at he0; cases he0; exact absurd hf hdenseWord.1
+                  | consSucc he0 hf _ _ => rw [hnewAt] at he0; cases he0; exact absurd hf hdenseWord.1
+                  | frame he0 _ hd _ _ _ _ =>
+                    rw [hnewAt] at he0; cases he0
+                    have hd' := hdenseWord.2.1; rw [hd'] at hd; cases hd
+                  | chain he0 _ hd _ _ _ _ =>
+                    rw [hnewAt] at he0; cases he0
+                    have hd' := hdenseWord.2.1; rw [hd'] at hd; cases hd
+                  | dense he0 _ _ hltJ hfvJ =>
+                    rw [hnewAt] at he0; cases he0
+                    change j < i16.val at hltJ
+                    change v2.val[((start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val) + j]? = some v at hfvJ
+                    rw [hdenseWord.2.2.2, hstartLen, hfvTotal, List.append_assoc,
+                      List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left] at hfvJ
+                    obtain ⟨hmidCellE, hmidLiftE, hmidRepE⟩ := hmidRep (EngineRd e) (fun _ _ hx => hx)
+                    cases j with
+                    | zero =>
+                      simp only [List.cons_append, List.getElem?_cons_zero, Option.some.injEq] at hfvJ
+                      exact .inl ⟨rfl, hfvJ.symm⟩
+                    | succ j =>
+                      refine .inr ⟨j, rfl, ?_⟩
+                      simp only [List.cons_append, List.getElem?_cons_succ] at hfvJ
+                      by_cases hjMid : j < vsMid.length
+                      · rw [List.getElem?_append_left hjMid] at hfvJ
+                        exact hmidCellE j v hfvJ
+                      · rw [List.getElem?_append_right (Nat.le_of_not_lt hjMid)] at hfvJ
+                        obtain ⟨_, _, _, _, _, _, hbaseRepE⟩ := hmidRepE σ henv
+                        cases hbaseRepE with
+                        | root heB _ hlB _ =>
+                          rw [hbnAt] at heB; cases heB
+                          change base_node.len = 0#u32 at hlB; rw [hlB] at hbnGt0; cases hbnGt0
+                        | cons heB hfB _ _ _ _ =>
+                          rw [hbnAt] at heB; cases heB
+                          change base_node.frame_start = nbe.NONE at hfB
+                          simp [isDenseFrameWord, hfB] at hbnDense
+                        | frame heB _ hdB _ _ _ _ _ _ _ _ =>
+                          rw [hbnAt] at heB; cases heB
+                          change isDenseFrameWord base_node.frame_start = false at hdB
+                          rw [hbnDense] at hdB; cases hdB
+                        | chain heB _ hdB _ _ _ _ _ _ _ _ _ _ =>
+                          rw [hbnAt] at heB; cases heB
+                          change isDenseFrameWord base_node.frame_start = false at hdB
+                          rw [hbnDense] at hdB; cases hdB
+                        | @dense _ _ _ vsBase _ heB hfB _ hgeBase _ hvsBaseLen _ hfvBase _ =>
+                          rw [hbnAt] at heB; cases heB
+                          change vsBase.length = base_node.len.val at hvsBaseLen
+                          have hbstartEq : (base_node.frame_start &&& ~~~DENSE_FRAME_MASK).val =
+                              base_node.frame_start.val - DENSE_FRAME_MASK.val :=
+                            dense_word_clear_mask hgeBase
+                          have hjBase : j - vsMid.length < base_node.len.val := by omega
+                          have hltDrop : (base_node.frame_start &&& ~~~DENSE_FRAME_MASK).val + (j - vsMid.length) <
+                              s1.frame_values.val.length := by omega
+                          rw [List.getElem?_eq_getElem (by rw [List.length_take, List.length_drop]; omega),
+                            List.getElem_take, List.getElem_drop, Option.some.injEq] at hfvJ
+                          have hfvE : denseFrameValue e.s base_node.frame_start (j - vsMid.length) =
+                              some (vsBase[j - vsMid.length]'(by omega)) :=
+                            hfvBase (j - vsMid.length) (by omega)
+                          have hfvS1 : s1.frame_values.val[(base_node.frame_start &&& ~~~DENSE_FRAME_MASK).val + (j - vsMid.length)]? =
+                              some (vsBase[j - vsMid.length]'(by omega)) := by
+                            simp only [denseFrameValue] at hfvE
+                            rw [← hbstartEq] at hfvE
+                            have hltE : (base_node.frame_start &&& ~~~DENSE_FRAME_MASK).val + (j - vsMid.length) <
+                                e.s.frame_values.val.length := (List.getElem?_eq_some_iff.mp hfvE).1
+                            rw [hs1Fv, hv1Val, List.append_assoc, List.getElem?_append_left hltE]
+                            exact hfvE
+                          rw [List.getElem?_eq_getElem hltDrop, Option.some.injEq] at hfvS1
+                          have hvEq : v = vsBase[j - vsMid.length]'(by omega) := hfvJ.symm.trans hfvS1
+                          have hbaseCell : EnvHasCell (EngineRd e) base_id (j - vsMid.length) v :=
+                            .dense hbnAt hfB hbnDense hjBase (hvEq ▸ hfvE)
+                          have hparCell := hmidLiftE (j - vsMid.length) v hbaseCell
+                          have hjEq : j - vsMid.length + run.val = j := by omega
+                          rwa [hjEq] at hparCell
                 exact ⟨hstExt, hready2, hch2, hext2,
                   hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), he'Eq,
                   .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
                     fun e0 he0 => by rcases hentries e0 he0 with hold | rfl; exact .inr (hsub e0 hold); exact .inl rfl,
-                    _, hnewAt, rfl, rfl⟩⟩
+                    hnewAtOnly, hnewCell, _, hnewAt, rfl, rfl⟩⟩
               · rename_i hbnZero
                 have hbnLen0 : base_node.len = 0#u32 := by
                   apply UScalar.eq_of_val_eq
@@ -952,13 +1398,14 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                     (EngineRd { e with s := { s1 with envs := envs1, extended := ei1 } }) R' →
                     ∀ σ' a', EnvRep R' parent σ' → ReadsVal R' value a' → EnvRep R' i3 (σ'.push a') := by
                   intro R' hx' σ' a' hσ' ha'
-                  obtain ⟨pn, hpn, hsub, _⟩ := hσ'.node
+                  obtain ⟨pn, hpn, hsub, _⟩ := hσ'.nodeOpt
                   have hp1R' : R'.envAt parent = some (Rd.EnvCore.ofNode p1) := hx'.envs _ _ (henvsExt _ _ hp1At)
                   rw [hp1R'] at hpn; cases hpn
                   have henvsForMid : ∀ e0 x, (⟨{ e.s with frame_values := v1, extended := ei }, e.env⟩ : Rd).envAt e0 = some x →
                       R'.envAt e0 = some x := fun e0 x hx => hx'.envs _ _ (henvsExt _ _ hx)
+                  obtain ⟨_, _, hmidRepR'⟩ := hmidRep R' henvsForMid
                   obtain ⟨valsMid, g0, tail, hvalsMidLen, hcellsEq, hreadsMid, hbaseRep⟩ :=
-                    hmidRep R' henvsForMid σ' hσ'
+                    hmidRepR' σ' hσ'
                   obtain ⟨bn', hbn', _, htailLen⟩ := hbaseRep.node
                   have hbnR' : R'.envAt base_id = some (Rd.EnvCore.ofNode base_node) :=
                     hx'.envs _ _ (henvsExt _ _ hbnAt)
@@ -968,7 +1415,7 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                     have : tail.length = 0 := by rw [← htailLen]; simp [hbnLen0]
                     exact List.eq_nil_of_length_eq_zero this
                   subst htailNil
-                  have hσPushEq : σ'.push a' = .mk σ'.subst ((a' :: valsMid).map some) := by
+                  have hσPushEq : σ'.push a' = .mk σ'.substOpt ((a' :: valsMid).map some) := by
                     obtain ⟨fσ, cellsσ⟩ := σ'
                     change CEnv.mk fσ (some a' :: cellsσ) = CEnv.mk fσ ((a' :: valsMid).map some)
                     simp only [CEnv.cells] at hcellsEq
@@ -1018,11 +1465,51 @@ theorem extend_spec {e e' : nbe.Engine} {parent r : nbe.EnvId} {value : nbe.V}
                   · obtain ⟨nd, hnd, hp⟩ := hext0 e0 (hsub e0 hold)
                     exact ⟨nd, henvsExt _ _ hnd, fun R' hx' => hp R' (hstExt.trans hx')⟩
                   · exact ⟨_, hnewAt, hpushAny⟩
+                have hnewAtOnly : ∀ e0 nd,
+                    (EngineRd { e with s := { s1 with envs := envs1, extended := ei1 } }).envAt e0 = some nd →
+                    e0 = i3 ∨ (EngineRd e).envAt e0 = some nd := by
+                  intro e0 nd he0
+                  rw [he'Eq] at he0
+                  simp only [Rd.envAt, Option.map_eq_some_iff] at he0
+                  obtain ⟨raw, hraw, rfl⟩ := he0
+                  rw [henvs1Val] at hraw
+                  by_cases hlt : e0.val < e.s.envs.val.length
+                  · rw [List.getElem?_append_left hlt] at hraw
+                    exact .inr (by simp [Rd.envAt, hraw])
+                  · have hlen := (List.getElem?_eq_some_iff.mp hraw).1
+                    simp only [List.length_append, List.length_singleton] at hlen
+                    exact .inl (UScalar.eq_of_val_eq (by omega))
+                have hnewCell : ∀ j v,
+                    EnvHasCell (EngineRd { e with s := { s1 with envs := envs1, extended := ei1 } }) i3 j v →
+                    (j = 0 ∧ v = value) ∨ ∃ k, j = k + 1 ∧ EnvHasCell (EngineRd e) parent k v := by
+                  intro j v hc
+                  cases hc with
+                  | consZero he0 hf _ => rw [hnewAt] at he0; cases he0; exact absurd hf hdenseWord.1
+                  | consSucc he0 hf _ _ => rw [hnewAt] at he0; cases he0; exact absurd hf hdenseWord.1
+                  | frame he0 _ hd _ _ _ _ =>
+                    rw [hnewAt] at he0; cases he0
+                    have hd' := hdenseWord.2.1; rw [hd'] at hd; cases hd
+                  | chain he0 _ hd _ _ _ _ =>
+                    rw [hnewAt] at he0; cases he0
+                    have hd' := hdenseWord.2.1; rw [hd'] at hd; cases hd
+                  | dense he0 _ _ _ hfvJ =>
+                    rw [hnewAt] at he0; cases he0
+                    change s1.frame_values.val[((start ||| DENSE_FRAME_MASK).val - DENSE_FRAME_MASK.val) + j]? = some v at hfvJ
+                    rw [hdenseWord.2.2.2, hstartLen, hfvTotal,
+                      List.getElem?_append_right (Nat.le_add_right _ _), Nat.add_sub_cancel_left] at hfvJ
+                    obtain ⟨hmidCellE, _, _⟩ := hmidRep (EngineRd e) (fun _ _ hx => hx)
+                    cases j with
+                    | zero =>
+                      simp only [List.getElem?_cons_zero, Option.some.injEq] at hfvJ
+                      exact .inl ⟨rfl, hfvJ.symm⟩
+                    | succ j =>
+                      simp only [List.getElem?_cons_succ] at hfvJ
+                      exact .inr ⟨j, rfl, hmidCellE j v hfvJ⟩
                 exact ⟨hstExt, hready2, hch2, hext2,
                   hpushAny _ (.refl _) σ a (henv.mono hstExt) (ha.mono hstExt), he'Eq,
                   .inr ⟨by simp [Rd.envAt, List.getElem?_eq_none (by omega : e.s.envs.val.length ≤ i3.val)],
                     fun e0 he0 => by rcases hentries e0 he0 with hold | rfl; exact .inr (hsub e0 hold); exact .inl rfl,
-                    _, hnewAt, rfl, rfl⟩⟩
+                    hnewAtOnly, hnewCell, _, hnewAt, rfl, rfl⟩⟩
             · -- `i7 >= DENSE_FRAME` cons branch!
               exact extend_cons_finish hp1Get hi3Val hbnAt hbaseChoice hch hext0 hready1 hsub hres henv ha h
         · -- `run < 63` cons branch!
@@ -1052,7 +1539,7 @@ theorem view_root_of_spec {e : nbe.Engine} {vw : nbe.View} {env1 root : nbe.EnvI
     (hroots : SubstRootsOK (EngineRd e))
     (henv : EnvRep (EngineRd e) env1 σ)
     (h : nbe.View.root_of vw env1 = ok root) :
-    EnvRep (EngineRd e) root (.mk σ.subst []) := by
+    EnvRep (EngineRd e) root (.mk σ.substOpt []) := by
   cases Result.ok_injective hvw
   unfold nbe.View.root_of at h
   simp only [lift, bind_ok] at h
@@ -1064,7 +1551,7 @@ theorem view_root_of_spec {e : nbe.Engine} {vw : nbe.View} {env1 root : nbe.EnvI
   · rename_i henGet
     cases Result.ok_injective hen
     rw [alloc.vec.Vec.getElem?_Nat_eq, cast_u32_usize_val] at henGet
-    obtain ⟨n, hnAt, hsubR, _⟩ := henv.node
+    obtain ⟨n, hnAt, hsubR, _⟩ := henv.nodeOpt
     have henAt : (EngineRd e).envAt env1 = some (Rd.EnvCore.ofNode en) := by
       simp [Rd.envAt, henGet]
     rw [henAt] at hnAt; cases hnAt
@@ -1072,7 +1559,7 @@ theorem view_root_of_spec {e : nbe.Engine} {vw : nbe.View} {env1 root : nbe.EnvI
     · have h429 : en.subst = 4294967295#u32 := hnone.trans nbe_none_eq
       rw [h429] at h
       cases Result.ok_injective h
-      have hid : σ.subst = id := hsubR.functional (.inl ⟨hnone, rfl⟩)
+      have hid : σ.substOpt = none := hsubR.functional (.inl ⟨hnone, rfl⟩)
       obtain ⟨rn, hrn, hf, hl, hs⟩ := hroots.1
       rw [hid]
       exact .root hrn hf hl (.inl ⟨hs, rfl⟩)

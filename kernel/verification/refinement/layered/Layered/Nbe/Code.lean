@@ -81,10 +81,11 @@ inductive CVal where
   | str (e : Std.U32)
   | unused
 
-/-- A captured environment: its universe substitution and its cells (innermost first; `none` for
+/-- A captured environment: its optional universe substitution (`none` iff `env.subst = NONE`
+in Rust, forcing `subst = id` definitionally) and its cells (innermost first; `none` for
 pruned/dropped cells). -/
 inductive CEnv where
-  | mk (subst : Assign → Assign) (cells : List (Option CVal))
+  | mk (substOpt : Option (Assign → Assign)) (cells : List (Option CVal))
 
 end
 
@@ -92,8 +93,20 @@ def CHead.bare (h : CHead) : CVal := .neutral h []
 
 namespace CEnv
 
-def subst : CEnv → Assign → Assign
+def substOpt : CEnv → Option (Assign → Assign)
   | mk s _ => s
+
+/-- Semantic universe substitution (`id` when `substOpt = none`). -/
+def subst (σ : CEnv) : Assign → Assign := σ.substOpt.getD id
+
+/-- Syntactic no-substitution flag (`true` iff `env.subst = nbe.NONE` in Rust; D1). -/
+def noSubst (σ : CEnv) : Bool := σ.substOpt.isNone
+
+theorem subst_of_noSubst {σ : CEnv} (h : σ.noSubst = true) : σ.subst = id := by
+  cases σ with | mk s _ =>
+  cases s with
+  | none => rfl
+  | some _ => simp [noSubst, substOpt] at h
 
 def cells : CEnv → List (Option CVal)
   | mk _ c => c
@@ -101,17 +114,28 @@ def cells : CEnv → List (Option CVal)
 /-- The value of de Bruijn index `i`, if present. -/
 def cell (σ : CEnv) (i : Nat) : Option CVal := (σ.cells[i]?).join
 
-/-- Extension by one innermost value, keeping the substitution. -/
-def push (σ : CEnv) (a : CVal) : CEnv := mk σ.subst (some a :: σ.cells)
+/-- Extension by one innermost value, keeping the substitution (and `noSubst` flag). -/
+def push (σ : CEnv) (a : CVal) : CEnv := mk σ.substOpt (some a :: σ.cells)
 
 @[simp] theorem cell_push_zero (σ : CEnv) (a : CVal) : (σ.push a).cell 0 = some a := rfl
 @[simp] theorem cell_push_succ (σ : CEnv) (a : CVal) (i : Nat) :
     (σ.push a).cell (i + 1) = σ.cell i := rfl
+@[simp] theorem substOpt_push (σ : CEnv) (a : CVal) : (σ.push a).substOpt = σ.substOpt := rfl
 @[simp] theorem subst_push (σ : CEnv) (a : CVal) : (σ.push a).subst = σ.subst := rfl
+@[simp] theorem noSubst_push (σ : CEnv) (a : CVal) : (σ.push a).noSubst = σ.noSubst := rfl
 
-/-- An environment retains its universe substitution and uses only cells of its source. -/
+/-- An environment retains its universe substitution (including `noSubst`) and uses only cells
+of its source. -/
 def Restricts (captured source : CEnv) : Prop :=
-  captured.subst = source.subst ∧ ∀ i a, captured.cell i = some a → source.cell i = some a
+  captured.substOpt = source.substOpt ∧ ∀ i a, captured.cell i = some a → source.cell i = some a
+
+theorem Restricts.subst_eq {captured source : CEnv} (h : captured.Restricts source) :
+    captured.subst = source.subst := by
+  simp [CEnv.subst, h.1]
+
+theorem Restricts.noSubst_eq {captured source : CEnv} (h : captured.Restricts source) :
+    captured.noSubst = source.noSubst := by
+  simp [CEnv.noSubst, h.1]
 
 theorem Restricts.refl (σ : CEnv) : σ.Restricts σ := ⟨rfl, fun _ _ h => h⟩
 
@@ -122,8 +146,20 @@ theorem Restricts.push {σ τ : CEnv} (h : τ.Restricts σ) (a : CVal) :
     (τ.push a).Restricts (σ.push a) :=
   ⟨h.1, fun i v hv => match i with | 0 => hv | i + 1 => h.2 i v hv⟩
 
-/-- The root environment of a constant's type/body: no cells, parameter substitution `substOf ps us`. -/
-def root (ps : List Std.U32) (us : List Lvl) : CEnv := mk (substOf ps us) []
+/-- Canonical root environment carrying an explicit universe substitution `substOf ps us`. -/
+def root (ps : List Std.U32) (us : List Lvl) : CEnv := mk (some (substOf ps us)) []
+
+/-- Empty root environment with no substitution (`nbe.ROOT`). -/
+def empty : CEnv := mk none []
+
+/-- Whether `σ` is a root environment (no cells) implementing `substOf ps us` — covers both
+`nbe.ROOT` (when `identity_levels` succeeded and `substOf ps us = id`) and allocated `Subst`
+roots (`noSubst = false`). -/
+def IsRoot (σ : CEnv) (ps : List Std.U32) (us : List Lvl) : Prop :=
+  σ.cells = [] ∧ σ.subst = substOf ps us
+
+theorem IsRoot.root (ps : List Std.U32) (us : List Lvl) : (CEnv.root ps us).IsRoot ps us :=
+  ⟨rfl, rfl⟩
 
 end CEnv
 

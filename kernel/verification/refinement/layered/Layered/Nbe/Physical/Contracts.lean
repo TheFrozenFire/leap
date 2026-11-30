@@ -191,9 +191,9 @@ theorem view_nat_value_spec {en : nbe.Engine} {vw : nbe.View} {v : nbe.V}
   | «Sort» _ | Str _ | Neutral _ _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
     simp at hnat
 
-theorem envRep_subst_reads {R : Rd} {env1 : nbe.EnvId} {node : Rd.EnvCore} {σ : CEnv}
+theorem envRep_substOpt_reads {R : Rd} {env1 : nbe.EnvId} {node : Rd.EnvCore} {σ : CEnv}
     (hrep : EnvRep R env1 σ) (hget : R.envAt env1 = some node) :
-    R.SubstReads node.subst σ.subst := by
+    R.SubstOptReads node.subst σ.substOpt := by
   cases hrep with
   | root he _ _ hs => rw [hget] at he; cases he; exact hs
   | cons he _ _ hs _ _ => rw [hget] at he; cases he; exact hs
@@ -201,7 +201,12 @@ theorem envRep_subst_reads {R : Rd} {env1 : nbe.EnvId} {node : Rd.EnvCore} {σ :
   | frame he _ _ _ _ hs => rw [hget] at he; cases he; exact hs
   | chain he _ _ _ _ hs _ => rw [hget] at he; cases he; exact hs
 
-theorem envRep_root_id {R : Rd} (h : SubstRootsOK R) : EnvRep R nbe.ROOT (.mk id []) := by
+theorem envRep_subst_reads {R : Rd} {env1 : nbe.EnvId} {node : Rd.EnvCore} {σ : CEnv}
+    (hrep : EnvRep R env1 σ) (hget : R.envAt env1 = some node) :
+    R.SubstReads node.subst σ.subst :=
+  (envRep_substOpt_reads hrep hget).toSubstReads
+
+theorem envRep_root_id {R : Rd} (h : SubstRootsOK R) : EnvRep R nbe.ROOT CEnv.empty := by
   obtain ⟨⟨rn, hrn, hfs, hlen, hsub⟩, _⟩ := h
   exact .root hrn hfs hlen (.inl ⟨hsub, rfl⟩)
 
@@ -213,7 +218,7 @@ theorem view_root_of_spec {W G Δ} {en : nbe.Engine} {vw : nbe.View}
     (hinv : Inv W G Δ en) (hvw : nbe.Engine.view en = ok vw)
     (hrep : EnvRep (EngineRd en) env1 σ)
     (hroot : nbe.View.root_of vw env1 = ok root) :
-    EnvRep (EngineRd en) root (.mk σ.subst []) ∧ G.handles.env root = .independent := by
+    EnvRep (EngineRd en) root (.mk σ.substOpt []) ∧ G.handles.env root = .independent := by
   obtain ⟨_, hs, _, _, _, _, _, _⟩ := view_spec hvw
   unfold nbe.View.root_of at hroot
   simp only [lift, bind_ok] at hroot
@@ -222,9 +227,9 @@ theorem view_root_of_spec {W G Δ} {en : nbe.Engine} {vw : nbe.View}
     have hg := vec_index_usize_eq hnd
     rw [hs, cast_u32_usize_val] at hg
     simp [Rd.envAt, hg]
-  have hsub := envRep_subst_reads hrep hget
+  have hsub := envRep_substOpt_reads hrep hget
   simp only [Rd.EnvCore.ofNode] at hsub
-  rcases hsub with ⟨hnone, hfid⟩ | ⟨hne, sb, us, hgetS, hlvls, hfEq⟩
+  rcases hsub with ⟨hnone, hfid⟩ | ⟨hne, sb, us, hgetS, hlvls, hoptEq⟩
   · have hnone' : nd.subst = 4294967295#u32 := hnone.trans nbe_none_val
     rw [hnone'] at hroot
     cases Result.ok_injective hroot
@@ -241,8 +246,8 @@ theorem view_root_of_spec {W G Δ} {en : nbe.Engine} {vw : nbe.View}
       rw [hgetS] at hgetS'; cases hgetS'
       obtain ⟨rn, hrn, hfs, hlen, hsubEq⟩ := hinv.cache.substRoots.2 nd.subst.val sb hgetS
       have hsubEq' : rn.subst = nd.subst := UScalar.eq_of_val_eq hsubEq
-      have hsr : (EngineRd en).SubstReads rn.subst (CEnv.mk σ.subst []).subst :=
-        .inr ⟨hsubEq'.symm ▸ hne, sb, us, hsubEq'.symm ▸ hgetS, hlvls, hfEq⟩
+      have hsr : (EngineRd en).SubstOptReads rn.subst (CEnv.mk σ.substOpt []).substOpt :=
+        .inr ⟨hsubEq'.symm ▸ hne, sb, us, hsubEq'.symm ▸ hgetS, hlvls, hoptEq⟩
       exact ⟨.root hrn hfs hlen hsr, hinv.cache.substRootsOrigin.2 nd.subst.val sb hgetS⟩
 
 theorem world_level_zero {W : World} {en : nbe.Engine} (hw : WorldMatches W en) :
@@ -329,7 +334,7 @@ def LocalSpec (W : World)
       match r with
       | .Err _ => True
       | .Ok v =>
-        ∃ l, Δ.locals i.val = some l ∧ ReadsVal (EngineRd en') v (l.code i.val) ∧
+        ∃ l, G'.locals Δ.context i.val = some l ∧ ReadsVal (EngineRd en') v (l.code i.val) ∧
           Closed (l.code i.val) ∧ G'.handles.val v = .dependent Δ.context
 
 def ApplySpec (W : World)
@@ -404,10 +409,9 @@ def CheckedTypeSpec (W : World)
       match r with
       | .Err _ => True
       | .Ok t =>
-        ∃ τ sc info, ReadsVal (EngineRd en') t τ ∧ ScopedBy a.Below τ ∧
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy a.Below τ ∧
           UsableBy (G.handles.val v) (G'.handles.val t) ∧
-          G'.scopes sc = some info ∧
-          ScopedEvidence W G' (G.handles.val v) sc (.vtype .full a τ)
+          ScopedEvidence W G' (G.handles.val v) Δ.scope (.vtype .full a τ)
 
 def ProjTypeSpec (W : World)
     (fn : nbe.Engine → nbe.V → nbe.V → U32 → U32 → Bool →
