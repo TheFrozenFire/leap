@@ -564,13 +564,13 @@ mod tests {
     fn shift_left_authorizes_without_certificate_support() {
         for source in REFERENCES {
             let mut reference = Reference::load(source);
-            let (mut actual, actual_lease) = reference.input.env.snapshot_for_checking();
-            actual.decls = std::sync::Arc::new(
+            let mut actual = reference.input.env.detached();
+            *actual.decls_mut() = (
                 reference
                     .declarations
                     .iter()
                     .map(|(&name, decl)| (name, std::sync::Arc::new(decl.clone())))
-                    .collect(),
+                    .collect()
             );
             let shift_left = actual.name_map["Nat.shiftLeft"];
             let mut todo = vec![shift_left];
@@ -595,7 +595,7 @@ mod tests {
                 todo.extend(matcher.dependencies.iter().map(|&(b, _)| b));
                 todo.extend(&reference.group[&n]);
             }
-            actual.decls = std::sync::Arc::new(actual.decls.iter()
+            *actual.decls_mut() = (actual.decls.iter()
                 .filter(|(n,_)| members.contains(n)).map(|(&n,d)| (n,d.clone())).collect());
             for name in [
                 "Nat.ble",

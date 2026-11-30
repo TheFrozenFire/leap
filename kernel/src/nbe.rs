@@ -5795,7 +5795,7 @@ mod tests {
         let string = env.name("String");
         let mut d = env.get(string).unwrap().clone();
         d.kind = Kind::Definition { value: family, hints: Hints::Abbrev };
-        copy_on_write(&mut env.decls).insert(string, Arc::new(d));
+        env.decls_mut().insert(string, Arc::new(d));
         let of_list = env.name("String.ofList");
         let mut d = env.get(of_list).unwrap().clone();
         let Node::Pi(list, _) = t.nodes[d.ty as usize] else { unreachable!() };
@@ -5803,12 +5803,12 @@ mod tests {
         if ctor_params != 0 { body = t.app(body, char_); }
         let value = t.node(Node::Lam(list, body));
         d.kind = Kind::Definition { value, hints: Hints::Abbrev };
-        copy_on_write(&mut env.decls).insert(of_list, Arc::new(d));
+        env.decls_mut().insert(of_list, Arc::new(d));
         if !supported {
             let of_nat = env.name("Char.ofNat");
             let mut d = env.get(of_nat).unwrap().clone();
             d.params.push(env.name("extra"));
-            copy_on_write(&mut env.decls).insert(of_nat, Arc::new(d));
+            env.decls_mut().insert(of_nat, Arc::new(d));
         }
         let literal = t.node(Node::Str(Arc::new(String::new())));
         let rec_expr = t.constant(rec, &[]);
@@ -6520,7 +6520,7 @@ mod tests {
         let mut d = input.env.get(boxed).unwrap().clone();
         let Kind::Inductive { result, .. } = &mut d.kind else { unreachable!() };
         *result = 0;
-        copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
+        input.env.decls_mut().insert(boxed, Arc::new(d));
         assert_eq!(structure_eta_at_a_local(&mut input, boxed), (false, false));
     }
 
@@ -6703,7 +6703,7 @@ mod tests {
         let mut d = input.env.get(boxed).unwrap().clone();
         let Kind::Inductive { result, .. } = &mut d.kind else { unreachable!() };
         *result = 0;
-        copy_on_write(&mut input.env.decls).insert(boxed, Arc::new(d));
+        input.env.decls_mut().insert(boxed, Arc::new(d));
         assert!(!checked_field_projection(&mut input, boxed));
     }
 

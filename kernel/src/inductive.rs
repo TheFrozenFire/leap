@@ -1876,7 +1876,7 @@ fn verify_recs(input: &mut Input, recs: &[Rec], generated: &[Decl], names: &[Nam
     declare_supplied(input, recs, generated);
     // An omitted recursor's terms are such scratch expressions: it is not declared. Its name stays reserved for
     // the block (`Environment::recursor_family`).
-    let decls = crate::env::copy_on_write(&mut input.env.decls);
+    let decls = input.env.decls_mut();
     for n in &omitted {
         decls.remove(n);
     }
@@ -1909,7 +1909,7 @@ fn declare_supplied(input: &mut Input, recs: &[Rec], generated: &[Decl]) {
 }
 /// Replace a declaration of the environment by one of the same name.
 fn replace(input: &mut Input, d: Decl) {
-    crate::env::copy_on_write(&mut input.env.decls).insert(d.name, std::sync::Arc::new(d));
+    input.env.decls_mut().insert(d.name, std::sync::Arc::new(d));
 }
 
 /// Check a supplied recursor against the generated one of its name.
@@ -2873,15 +2873,18 @@ fn generate_nested(
     }
     nested.set_nested_count(nnested);
     let (auxrecnames, recmap) = nested.recursor_names(input, inds, recnames)?;
-    let original = input.env.decls.clone();
-    let (generated, recursive, reflexive, result, index_levels) =
-        generate(input, &nested.inds, &nested.ctors, &auxrecnames)
-            .map_err(|error| nested.source_error(input, inds, ctors, error))?;
-    nested.check_container_levels(input, result, &index_levels)?;
-    let index_levels = index_levels[..inds.len()].to_vec();
-    let restored = nested.restore_recursors(input, generated, &recmap)
-        .map_err(|error| generation_error(input, &nested.inds, &nested.ctors, &auxrecnames, error))?;
-    input.env.decls = original;
+    // The declarations are saved while the auxiliary block is generated and restored once its recursors are; on an
+    // error they stay as generation left them, as the error reports.
+    let (recursive, reflexive, result, index_levels, restored) = input.with_saved_decls(|input| {
+        let (generated, recursive, reflexive, result, index_levels) =
+            generate(input, &nested.inds, &nested.ctors, &auxrecnames)
+                .map_err(|error| nested.source_error(input, inds, ctors, error))?;
+        nested.check_container_levels(input, result, &index_levels)?;
+        let index_levels = index_levels[..inds.len()].to_vec();
+        let restored = nested.restore_recursors(input, generated, &recmap)
+            .map_err(|error| generation_error(input, &nested.inds, &nested.ctors, &auxrecnames, error))?;
+        Ok((recursive, reflexive, result, index_levels, restored))
+    })?;
     // Check the original constructors, including their nested parameters,
     // with only the group's formers declared, so they cannot mention the
     // group's constructors or recursors.

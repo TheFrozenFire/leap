@@ -613,7 +613,7 @@ fn a_hidden_blocks_omitted_recursor_name_gets_a_copy() {
     module(&mut input, 0, &[], |input| inductive(input, false)).unwrap();
     // The export lane leaves an omitted recursor's row out of the installed package.
     let rec = input.env.name("T.rec");
-    crate::env::copy_on_write(&mut input.env.decls).remove(&rec);
+    input.env.decls_mut().remove(&rec);
     let ty = input.t.node(Node::Sort(0));
     let declare = |input: &mut Input| {
         let name = input.declaration_name(rec);

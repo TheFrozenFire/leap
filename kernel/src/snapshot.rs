@@ -237,15 +237,7 @@ fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     );
     let mut input = Input::new(threads);
     input.t = terms;
-    input.env = Environment {
-        synthetic_installs: 0,
-        names,
-        name_keys,
-        name_map: Arc::new(name_map),
-        name_intern,
-        decls: Arc::new(decls),
-        checking_cache: None,
-    };
+    input.env = Environment::from_loaded(names, name_keys, name_map, name_intern, decls);
     input.count = image.count;
     Ok(input)
 }
@@ -1017,7 +1009,7 @@ mod tests {
         assert!(snapshot.name_map.get("new.name").is_none());
         assert_eq!(loaded.env.name_map.get("new.name"), Some(&new_name));
         let old = loaded.env.name_map["decl0"];
-        assert!(crate::env::copy_on_write(&mut loaded.env.decls).remove(&old));
+        assert!(loaded.env.decls_mut().remove(&old));
         assert!(loaded.env.decls.get(&old).is_none());
         assert!(snapshot.decls.get(&old).is_some());
     }

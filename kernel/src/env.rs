@@ -2,6 +2,7 @@ use crate::storage::{Map, StableHash, mix};
 use crate::term::*;
 use num_bigint::BigUint;
 use num_traits::ToPrimitive;
+use crate::verified_exclusive::arc_exclusive_mut;
 use std::sync::Arc;
 #[derive(Clone, Debug)]
 pub struct Rule {
@@ -108,21 +109,28 @@ pub(crate) struct DeclMeta {
     pub(crate) height: u32,
 }
 
-/// Snapshot-bound dense declaration and metadata tables.
-/// Holds `Arc` clones of the snapshotted `decls` and `name_map` so neither map
-/// can be mutated in place while the cache is live; any mutation replaces the
-/// `Arc` and invalidates `checking_cache()` via `Arc::ptr_eq`.
+/// Snapshot-bound dense declaration and metadata tables, for the maps under the labels they were built from: a write to
+/// either map gives it a fresh label, so `checking_cache()` serves only while neither changed.
 pub(crate) struct CheckingCache {
-    decls: Arc<Map<Name, Arc<Decl>>>,
-    name_map: Arc<Map<Arc<str>, Name>>,
+    decls_label: u64,
+    names_label: u64,
     pub(crate) dense_decls: Option<Vec<Option<Arc<Decl>>>>,
     pub(crate) decl_meta: Option<Vec<DeclMeta>>,
 }
 
-/// The leases of a checking snapshot's name arenas, which the environment counts until they are retired.
+/// The leases of a checking snapshot: of its name arenas, and its holds on the two maps under their labels, which the
+/// environment counts until they are retired.
 pub(crate) struct SnapshotLease {
     names: crate::verified_arena::ArenaLease,
     name_keys: crate::verified_arena::ArenaLease,
+    decls: u64,
+    name_map: u64,
+}
+
+/// The declarations as a nested generation found them, held under their label until restored or discarded.
+pub(crate) struct SavedDecls {
+    map: Arc<Map<Name, Arc<Decl>>>,
+    label: u64,
 }
 
 #[derive(Default)]
@@ -135,6 +143,44 @@ pub struct Environment {
     pub(crate) name_keys: crate::arena::Arena<NameKey>,
     pub(crate) name_intern: Map<NameKey, Name>,
     pub(crate) checking_cache: Option<Arc<CheckingCache>>,
+    /// The holders of `decls`' allocations and its current label.
+    decls_ledger: MapLedger,
+    /// The holders of `name_map`'s allocations and its current label.
+    names_ledger: MapLedger,
+    /// The last label given to a map of this environment.
+    last_label: u64,
+}
+
+/// One map's current label and the holders of its allocations by label: the families an environment issued that
+/// share the map as it was under that label. A label with no holder has no entry.
+#[derive(Default)]
+struct MapLedger {
+    label: u64,
+    holders: Vec<(u64, usize)>,
+}
+
+impl MapLedger {
+    /// Whether a family holds the map's current allocation.
+    fn held(&self) -> bool {
+        self.holders.iter().any(|&(label, _)| label == self.label)
+    }
+    /// A holder of the current allocation: its label.
+    fn hold(&mut self) -> u64 {
+        let label = self.label;
+        match self.holders.iter_mut().find(|(l, _)| *l == label) {
+            Some((_, count)) => *count = count.checked_add(1).expect("map holders exhausted"),
+            None => self.holders.push((label, 1)),
+        }
+        label
+    }
+    /// Release a holder of the allocation under `label`.
+    fn release(&mut self, label: u64) {
+        let i = self.holders.iter().position(|&(l, _)| l == label).expect("a holder of this map");
+        self.holders[i].1 -= 1;
+        if self.holders[i].1 == 0 {
+            self.holders.swap_remove(i);
+        }
+    }
 }
 /// The checking metadata `(class, flags, height)` of a declaration of kind `kind` (`DeclMeta`).
 fn classify_decl_meta(kind: &Kind) -> (u8, u8, u32) {
@@ -168,7 +214,7 @@ impl Environment {
     #[inline(always)]
     pub(crate) fn checking_cache(&self) -> Option<&CheckingCache> {
         let cache = self.checking_cache.as_deref()?;
-        if Arc::ptr_eq(&self.decls, &cache.decls) && Arc::ptr_eq(&self.name_map, &cache.name_map) {
+        if cache.decls_label == self.decls_ledger.label && cache.names_label == self.names_ledger.label {
             Some(cache)
         } else {
             None
@@ -176,35 +222,33 @@ impl Environment {
     }
     pub(crate) fn begin_transaction(&mut self) -> crate::check::Result<usize> {
         self.checking_cache = None;
-        if Arc::strong_count(&self.decls) != 1 || Arc::strong_count(&self.name_map) != 1 {
+        if self.decls_ledger.held() || self.names_ledger.held() {
             return Err("checkpoint requires exclusive environment maps".into());
         }
         assert!(
             self.names.freeze() && self.name_keys.freeze(),
             "cannot freeze names"
         );
-        Arc::get_mut(&mut self.decls).unwrap().begin();
-        Arc::get_mut(&mut self.name_map).unwrap().begin();
+        arc_exclusive_mut(&mut self.decls).begin();
+        arc_exclusive_mut(&mut self.name_map).begin();
         self.name_intern.begin();
         Ok(self.names.len())
     }
     pub(crate) fn commit_transaction(&mut self) {
-        Arc::get_mut(&mut self.decls)
-            .expect("shared transaction environment")
-            .commit();
-        Arc::get_mut(&mut self.name_map)
-            .expect("shared transaction names")
-            .commit();
+        assert!(!self.decls_ledger.held(), "shared transaction environment");
+        arc_exclusive_mut(&mut self.decls).commit();
+        assert!(!self.names_ledger.held(), "shared transaction names");
+        arc_exclusive_mut(&mut self.name_map).commit();
         self.name_intern.commit();
     }
     pub(crate) fn rollback_transaction(&mut self, names: usize) {
         self.checking_cache = None;
-        Arc::get_mut(&mut self.decls)
-            .expect("shared transaction environment")
-            .rollback();
-        Arc::get_mut(&mut self.name_map)
-            .expect("shared transaction names")
-            .rollback();
+        assert!(!self.decls_ledger.held(), "shared transaction environment");
+        self.decls_ledger.label = fresh_label(&mut self.last_label);
+        arc_exclusive_mut(&mut self.decls).rollback();
+        assert!(!self.names_ledger.held(), "shared transaction names");
+        self.names_ledger.label = fresh_label(&mut self.last_label);
+        arc_exclusive_mut(&mut self.name_map).rollback();
         self.name_intern.rollback();
         assert!(
             self.names.freeze() && self.name_keys.freeze(),
@@ -215,12 +259,22 @@ impl Environment {
             "cannot rewind names"
         );
     }
+    /// An environment of tables loaded from a snapshot image: a fresh owner, which no family holds.
+    pub(crate) fn from_loaded(
+        names: crate::arena::Arena<Arc<str>>,
+        name_keys: crate::arena::Arena<NameKey>,
+        name_map: Map<Arc<str>, Name>,
+        name_intern: Map<NameKey, Name>,
+        decls: Map<Name, Arc<Decl>>,
+    ) -> Self {
+        Self { names, name_keys, name_map: Arc::new(name_map), name_intern, decls: Arc::new(decls), ..Self::default() }
+    }
     pub fn new() -> Self {
         let mut e = Self::default();
         e.names.push(Arc::from(""));
         e.name_keys.push(NameKey::Root);
         e.name_intern.insert(NameKey::Root, 0);
-        copy_on_write(&mut e.name_map).insert(Arc::from(""), 0);
+        e.name_map_mut().insert(Arc::from(""), 0);
         e
     }
     /// Pre-size name and declaration tables for a fresh export of `nodes` expressions.
@@ -233,8 +287,8 @@ impl Environment {
         self.names.reserve(names_est);
         self.name_keys.reserve(names_est);
         self.name_intern.reserve(names_est);
-        copy_on_write(&mut self.name_map).reserve(names_est);
-        copy_on_write(&mut self.decls).reserve(decls_est);
+        self.name_map_mut().reserve(names_est);
+        self.decls_mut().reserve(decls_est);
     }
 
     /// Immutable checker view. Structural name records are shared through
@@ -242,9 +296,36 @@ impl Environment {
     ///
     /// The snapshot shares the name arenas' bases, which this environment counts until `retire_snapshot` takes the
     /// lease back, once the snapshot and every clone of it are gone.
-    pub(crate) fn snapshot_for_checking(&mut self) -> (Self, SnapshotLease) {
+    pub(crate) fn snapshot_for_checking(&mut self) -> (Arc<Self>, SnapshotLease) {
         assert!(self.names.freeze(), "cannot freeze displayed names");
         assert!(self.name_keys.freeze(), "cannot freeze structural names");
+        let checking_cache = Some(self.checking_tables());
+        let decls = Arc::clone(&self.decls);
+        let name_map = Arc::clone(&self.name_map);
+        let (names, names_lease) = self.names.fork_leased();
+        let (name_keys, name_keys_lease) = self.name_keys.fork_leased();
+        let snapshot = Self {
+            synthetic_installs: self.synthetic_installs,
+            decls,
+            names,
+            name_map,
+            name_keys,
+            name_intern: Map::default(),
+            checking_cache,
+            decls_ledger: MapLedger { label: self.decls_ledger.label, holders: Vec::new() },
+            names_ledger: MapLedger { label: self.names_ledger.label, holders: Vec::new() },
+            last_label: self.last_label,
+        };
+        let lease = SnapshotLease {
+            names: names_lease,
+            name_keys: name_keys_lease,
+            decls: self.decls_ledger.hold(),
+            name_map: self.names_ledger.hold(),
+        };
+        (Arc::new(snapshot), lease)
+    }
+    /// The dense declaration and metadata tables of the maps as they are now.
+    fn checking_tables(&self) -> Arc<CheckingCache> {
         let (dense_decls, decl_meta) = if self.decls.is_local_only() {
             let n_names = self.names.len();
             let mut dense = vec![None; n_names];
@@ -266,31 +347,42 @@ impl Environment {
         } else {
             (None, None)
         };
-        let decls = Arc::clone(&self.decls);
-        let name_map = Arc::clone(&self.name_map);
-        let checking_cache = Some(Arc::new(CheckingCache {
-            decls: Arc::clone(&decls),
-            name_map: Arc::clone(&name_map),
+        Arc::new(CheckingCache {
+            decls_label: self.decls_ledger.label,
+            names_label: self.names_ledger.label,
             dense_decls,
             decl_meta,
-        }));
-        let (names, names_lease) = self.names.fork_leased();
-        let (name_keys, name_keys_lease) = self.name_keys.fork_leased();
-        let snapshot = Self {
+        })
+    }
+    /// An independent copy of this environment, a fresh owner with its own maps and name arenas under fresh labels,
+    /// for tests that write to a copy while the original lives; it has its own checking tables.
+    #[cfg(test)]
+    pub(crate) fn detached(&self) -> Self {
+        let mut names = crate::arena::Arena::default();
+        let mut name_keys = crate::arena::Arena::default();
+        for i in 0..self.names.len() {
+            names.push(self.names[i].clone());
+            name_keys.push(self.name_keys[i].clone());
+        }
+        assert!(names.freeze() && name_keys.freeze());
+        let mut copy = Self {
             synthetic_installs: self.synthetic_installs,
-            decls,
+            decls: Arc::new((*self.decls).clone()),
             names,
-            name_map,
+            name_map: Arc::new((*self.name_map).clone()),
             name_keys,
-            name_intern: Map::default(),
-            checking_cache,
+            name_intern: self.name_intern.clone(),
+            ..Self::default()
         };
-        (snapshot, SnapshotLease { names: names_lease, name_keys: name_keys_lease })
+        copy.checking_cache = Some(copy.checking_tables());
+        copy
     }
     /// Retire a snapshot whose holders are all gone.
     pub(crate) fn retire_snapshot(&mut self, lease: SnapshotLease) {
         self.names.retire(lease.names);
         self.name_keys.retire(lease.name_keys);
+        self.decls_ledger.release(lease.decls);
+        self.names_ledger.release(lease.name_map);
     }
     pub fn name(&mut self, s: &str) -> Name {
         if let Some(&n) = self.name_map.get(s) {
@@ -362,7 +454,7 @@ impl Environment {
         self.name_keys.push(key);
         self.names.push(display.clone());
         self.checking_cache = None;
-        copy_on_write(&mut self.name_map).insert(display, n);
+        self.name_map_mut().insert(display, n);
         n
     }
     pub fn replace_prefix(&mut self, n: Name, old: Name, new: Name) -> Option<Name> {
@@ -514,7 +606,7 @@ impl Environment {
         if crate::synthetic::is_spelling(self, d.name) {
             self.synthetic_installs += 1;
         }
-        copy_on_write(&mut self.decls).insert(d.name, d);
+        self.decls_mut().insert(d.name, d);
         Ok(())
     }
     /// Release the ingest-only name interning table once no more names will be
@@ -524,7 +616,41 @@ impl Environment {
     }
     pub(crate) fn replace_view_declaration(&mut self, d: Arc<Decl>) {
         self.checking_cache = None;
-        Arc::get_mut(&mut self.decls).expect("shared module environment").insert(d.name, d);
+        assert!(!self.decls_ledger.held(), "shared module environment");
+        self.decls_ledger.label = fresh_label(&mut self.last_label);
+        arc_exclusive_mut(&mut self.decls).insert(d.name, d);
+    }
+    /// The declarations for a write: under a fresh label, so the checking cache and the holders of the map as it was
+    /// keep to it; when a holder still shares the allocation, the write goes to a copy.
+    pub(crate) fn decls_mut(&mut self) -> &mut Map<Name, Arc<Decl>> {
+        self.checking_cache = None;
+        self.decls_ledger.label = fresh_label(&mut self.last_label);
+        Arc::make_mut(&mut self.decls)
+    }
+    /// The display-name map for a write, as `decls_mut`.
+    pub(crate) fn name_map_mut(&mut self) -> &mut Map<Arc<str>, Name> {
+        self.checking_cache = None;
+        self.names_ledger.label = fresh_label(&mut self.last_label);
+        Arc::make_mut(&mut self.name_map)
+    }
+    /// The declarations as they are, kept while a nested generation writes its own (`restore_decls`, `discard_decls`).
+    pub(crate) fn save_decls(&mut self) -> SavedDecls {
+        let label = self.decls_ledger.hold();
+        SavedDecls { map: Arc::clone(&self.decls), label }
+    }
+    /// Make the saved declarations current again, under their own label, and release the save.
+    pub(crate) fn restore_decls(&mut self, saved: SavedDecls) {
+        let SavedDecls { map, label } = saved;
+        self.checking_cache = None;
+        self.decls = map;
+        self.decls_ledger.label = label;
+        self.decls_ledger.release(label);
+    }
+    /// Release a save, keeping the declarations as they are now.
+    pub(crate) fn discard_decls(&mut self, saved: SavedDecls) {
+        let SavedDecls { map, label } = saved;
+        drop(map);
+        self.decls_ledger.release(label);
     }
 }
 
@@ -584,15 +710,10 @@ fn needs_escape(part: &str) -> bool {
     false
 }
 
-/// Copy-on-write access to shared contents.
-pub fn copy_on_write<T: Clone>(shared: &mut Arc<T>) -> &mut T {
-    if Arc::get_mut(shared).is_none() {
-        *shared = Arc::new((**shared).clone());
-    }
-    match Arc::get_mut(shared) {
-        Some(value) => value,
-        None => panic!("copy-on-write contents must be uniquely owned"),
-    }
+/// A label not given before by the environment whose last label is `last`.
+fn fresh_label(last: &mut u64) -> u64 {
+    *last = last.checked_add(1).expect("map labels exhausted");
+    *last
 }
 
 #[cfg(test)]
@@ -765,15 +886,15 @@ mod tests {
             identity: None,
         })
         .unwrap();
-        let (mut snap, snap_lease) = env.snapshot_for_checking();
+        let mut snap = env.detached();
         assert!(snap.checking_cache().is_some());
         assert!(snap.contains_decl(a) && !snap.contains_decl(b));
-        // Direct mutation through `pub decls` invalidates the snapshot cache.
-        snap.decls = Arc::new(Map::default());
+        // A write that replaces the declarations invalidates the copy's cache.
+        *snap.decls_mut() = Map::default();
         assert!(snap.checking_cache().is_none());
         assert!(!snap.contains_decl(a) && snap.get(a).is_err());
         // `insert` on a snapshot invalidates the snapshot cache too.
-        let (mut snap2, snap2_lease) = env.snapshot_for_checking();
+        let mut snap2 = env.detached();
         snap2
             .insert(Decl {
                 name: b,
@@ -805,10 +926,13 @@ mod tests {
         assert!(snap_tx.get(a).unwrap().unsafe_);
         assert!(matches!(snap_tx.get(a).unwrap().kind, Kind::Opaque));
         drop(snap_tx);
+        env.retire_snapshot(snap_tx_lease);
         env.rollback_transaction(cp);
         let (snap_rb, snap_rb_lease) = env.snapshot_for_checking();
         assert!(!snap_rb.get(a).unwrap().unsafe_);
         assert!(matches!(snap_rb.get(a).unwrap().kind, Kind::Axiom));
+        drop(snap_rb);
+        env.retire_snapshot(snap_rb_lease);
     }
 }
 

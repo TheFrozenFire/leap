@@ -1398,7 +1398,7 @@ fn quotient_eliminators_require_both_prerequisites_to_be_installed_and_safe() {
                             input.flush().unwrap();
                             let name = input.env.name_map[prerequisite];
                             let mut declaration = input.env.get(name).unwrap().clone();
-                            let declarations = crate::env::copy_on_write(&mut input.env.decls);
+                            let declarations = input.env.decls_mut();
                             if fault == "missing" {
                                 declarations.remove(&name);
                             } else {

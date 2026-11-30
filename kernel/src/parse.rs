@@ -2039,7 +2039,7 @@ impl Input {
         // The batch owns the one checking environment; the workers get clones of it, members of its family.
         let batch = PendingBatch {
             jobs: jobs.clone(),
-            env: std::sync::Arc::new(env),
+            env,
             order: order.clone(),
             reordered,
             store_budget,
@@ -2117,6 +2117,26 @@ impl Input {
         let PendingBatch { env, snapshot, .. } = batch;
         drop(env);
         self.env.retire_snapshot(snapshot);
+    }
+    /// `f` on this input with its declarations saved: restored when `f` returns `Ok`, kept as `f` left them when it
+    /// returns `Err`. The save is local to this call, out of `f`'s reach, and the input stands failed while `f` runs,
+    /// so that only an unwind out of `f` leaves it failed.
+    pub(crate) fn with_saved_decls<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let saved = self.env.save_decls();
+        let r = self.guarded(f);
+        match r {
+            Ok(_) => self.env.restore_decls(saved),
+            Err(_) => self.env.discard_decls(saved),
+        }
+        r
+    }
+    /// `f` with the input standing failed until it returns, `Ok` or `Err` alike, when the earlier state is back: an
+    /// unwind out of `f` leaves the input failed, a return leaves the decision to the caller.
+    fn guarded<T>(&mut self, f: impl FnOnce(&mut Self) -> Result<T>) -> Result<T> {
+        let failed = std::mem::replace(&mut self.transaction_failed, true);
+        let r = f(self);
+        self.transaction_failed = failed;
+        r
     }
     /// Join the workers of a batch whose dispatch failed, once each, keeping their stores and large-release flags; their
     /// verdicts are moot, as the batch fails with the spawn error.
@@ -3081,7 +3101,6 @@ mod tests {
         let jobs = std::sync::Arc::new(std::mem::take(&mut input.jobs));
         let order = std::sync::Arc::new((0..jobs.len()).collect::<Vec<_>>());
         let (env, snapshot) = input.env.snapshot_for_checking();
-        let env = std::sync::Arc::new(env);
         input.pending_batch = Some(PendingBatch { snapshot, jobs, env, order, reordered: false, store_budget: STORE_BYTES, progress: false });
         // The worker needs no terms: its fork's family is gone at once.
         input.t.freeze();
@@ -3302,7 +3321,7 @@ mod tests {
             snapshot,
             order: std::sync::Arc::new((0..jobs.len()).collect()),
             jobs: std::sync::Arc::new(jobs),
-            env: std::sync::Arc::new(env),
+            env,
             reordered: true,
             progress: false,
             store_budget: STORE_BYTES,

@@ -149,16 +149,16 @@ mod tests {
         i.declare(definition(name, ty, prop)).unwrap();
         assert_eq!(i.jobs.len(), 1);
         let prefix = (i.t.checkpoint(), i.env.names.len(), i.count);
-        let shared = Arc::clone(&i.env.decls);
+        // A save of the declarations, held across the checkpoint outside any guard.
+        let shared = i.env.save_decls();
 
         let error = i.checkpoint().err().expect("shared declaration map");
         assert_eq!(error.to_string(), "checkpoint requires exclusive environment maps");
         assert!(i.jobs.is_empty() && i.pending.is_empty());
         assert!(i.transaction.is_none());
         assert!(!i.transaction_failed);
-        assert!(Arc::ptr_eq(&shared, &i.env.decls));
         assert_eq!((i.t.checkpoint(), i.env.names.len(), i.count), prefix);
-        drop(shared);
+        i.env.discard_decls(shared);
 
         let checkpoint = i.checkpoint().unwrap();
         let next = i.env.name("UsesCheckedPrefix");
