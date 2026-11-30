@@ -553,6 +553,11 @@ fn constants_object(exts: &Exts, epoch_scope: usize, bindings: &Bindings) -> O {
 }
 
 fn constants_data(o: O) -> usize {
+    // A kernel environment Lean code made (`mkEmptyEnvironment`'s) holds Lean's own constant map, of no epoch or
+    // realization scope: the first declaration the meta layer adds to it gives it its constants.
+    if is_scalar(o) || unsafe { tag(o) != lean_rt::obj::EXTERNAL || lean_rt::obj::external_kind(o) != K_CONSTS } {
+        return 0;
+    }
     unsafe { (*(external_data(o) as *const Constants)).epoch_scope }
 }
 
@@ -2567,11 +2572,9 @@ pub(super) fn with_forwarded_extensions<C: Core, T>(
     result.map(|value| (value, states))
 }
 
-/// Run the native elaborator for Lean code inside a Lean command, the caller's Core state reference `state_ref`: the
-/// Lean code it runs works in the caller's extension states, and the states it leaves are the caller's environment's
-/// (Lean code shares one environment with the code it calls). The command's environment decides what the module
-/// takes up (`run_lean_command`), so what Lean code adds to an environment the command discards
-/// (`withoutModifyingEnv`, as `#eval` does) is not the module's.
+/// Run native elaboration in the caller's Core state reference `state_ref`. Nested Lean code reads the caller's
+/// extension states, and its changes go back to that same environment. The enclosing command decides which
+/// environment it keeps, so changes made inside a discarded environment do not enter the module.
 pub(super) fn with_caller_extensions<C: Core, T>(
     rt: &mut Rt<H<C>>, state_ref: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
 ) -> R<T> {
@@ -8008,6 +8011,10 @@ mod import_tests {
         exts.module_constant_map = None;
         assert!(exts.retired_objects.borrow().is_empty());
         assert_eq!(constants_data(consts), 7);
+        // Lean's own constant map, of an environment Lean code made.
+        let lean_map = mk(0, &[bx(0), bx(0)], 0);
+        assert_eq!(constants_data(lean_map), 0);
+        dec(lean_map);
         assert_eq!(unsafe { ctor_get(saved.0, 0) }, consts);
         assert_eq!(unsafe { (*(external_data(consts) as *const Constants)).materialized.get().1 }, map);
         drop(saved);
