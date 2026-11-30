@@ -20,17 +20,17 @@ pub(super) struct Parent {
 #[derive(Default)]
 pub struct RootKernels {
     pub sources: crate::kernel::worker::KernelSources,
-    /// Each root's name and direct imports, by its module index.
-    roots: rustc_hash::FxHashMap<u32, (String, Vec<u32>)>,
+    /// Each root's name, direct imports and the imported partial definitions it sees as axioms, by its module index.
+    roots: rustc_hash::FxHashMap<u32, (String, Vec<u32>, Vec<(u32, crate::kernel::worker::WireName)>)>,
     /// The kernels not in use, by root (none for the module's own).
     waiting: rustc_hash::FxHashMap<Option<u32>, crate::kernel::worker::BuildKernel>,
 }
 
 impl RootKernels {
     /// Import root `root`, new: a kernel an earlier root of its index had (one a rollback forgot) is closed.
-    pub fn add_root(&mut self, root: u32, name: String, imports: Vec<u32>) {
+    pub fn add_root(&mut self, root: u32, name: String, imports: Vec<u32>, partial_axioms: Vec<(u32, crate::kernel::worker::WireName)>) {
         self.waiting.remove(&Some(root));
-        self.roots.insert(root, (name, imports));
+        self.roots.insert(root, (name, imports, partial_axioms));
     }
     /// The import root an environment of `modules` is, if it is one.
     fn key(&self, modules: Option<&crate::modules::Modules>) -> Option<u32> {
@@ -42,8 +42,8 @@ impl RootKernels {
             return kernel;
         }
         let root = key.expect("the module's kernel waits while a root's runs");
-        let (name, imports) = &self.roots[&root];
-        crate::kernel::worker::BuildKernel::open_root(&self.sources, root, name, imports)
+        let (name, imports, partial_axioms) = &self.roots[&root];
+        crate::kernel::worker::BuildKernel::open_root(&self.sources, root, name, imports, partial_axioms)
             .unwrap_or_else(|e| panic!("the kernel of import root {name}: {e}"))
     }
     /// Close the roots' kernels: the module they belong to ended.
@@ -399,6 +399,22 @@ impl Meta {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A root a rollback forgot leaves no kernel behind for a later root of its index, whose imports may differ.
+    #[test]
+    fn a_root_index_taken_again_does_not_inherit_the_forgotten_roots_kernel() {
+        use crate::kernel::worker::BuildKernel;
+        let mut roots = RootKernels::default();
+        roots.add_root(5, "_leap_import_root_1".into(), vec![1], Vec::new());
+        roots.waiting.insert(Some(5), BuildKernel::Local(crate::kernel::Kernel::empty(std::num::NonZeroUsize::MIN)));
+        roots.waiting.insert(None, BuildKernel::Local(crate::kernel::Kernel::empty(std::num::NonZeroUsize::MIN)));
+        roots.add_root(5, "_leap_import_root_2".into(), vec![2], Vec::new());
+        assert!(!roots.waiting.contains_key(&Some(5)));
+        assert!(roots.waiting.contains_key(&None));
+        assert_eq!(roots.roots[&5].1, [2]);
+        roots.close();
+        assert!(roots.roots.is_empty() && roots.waiting.len() == 1);
+    }
     use crate::{env::{Const, Kind}, expr::BI, info::Red};
 
     #[test]

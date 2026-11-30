@@ -170,6 +170,7 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(native.clone(), at.clone())
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
     meta.root_kernels.sources.imported.push((native, at));
+    meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.artifacts.set_kernel(k, kernel_hash);
     let meta = &mut cx.e.m;
     meta.kernel_pending.clear();

@@ -7889,6 +7889,10 @@ fn import_root_of<C: Core>(rt: &mut Rt<H<C>>, key: realize::ImportKey, opts: O) 
                     let m = rt.elab().m.st_ref().names.display(m);
                     return Ok(Err(user_error(&format!("importModules: the imports reach {m}, the module the program is"))));
                 }
+                Err(crate::core::ImportRootError::NotLoaded(m)) => {
+                    let m = rt.elab().m.st_ref().names.display(m);
+                    return Ok(Err(user_error(&format!("importModules: {m} is not loaded in this process, which imports only its own modules' dependencies"))));
+                }
             };
             let names = |rt: &mut Rt<H<C>>, v: &[(Name, bool)]| -> Vec<(String, bool)> {
                 v.iter().map(|&(n, private)| (rt.elab().m.st_ref().names.display(n), private)).collect()

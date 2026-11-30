@@ -2665,6 +2665,23 @@ fn empty_environment_is_the_engines() {
     check_project(&[("AeneasMeta", include_str!("fixtures/empty_environment.lean"))]);
 }
 
+/// An import root of a running program may not import a module of the build its own module does not import: the
+/// process building a module holds only its imports, so it has neither that module's constants nor its kernel section,
+/// and `importModules` says so. Stock imports any module built before.
+#[test]
+fn an_import_root_refuses_a_build_module_its_module_does_not_import() {
+    let files = [
+        ("Aeneas", include_str!("fixtures/root_build_module_producer.lean")),
+        ("AeneasMeta", include_str!("fixtures/root_build_module_consumer.lean")),
+    ];
+    let project = fixture(&files);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "AeneasMeta", &[]);
+    let status = std::fs::read_to_string(out.join("status.jsonl")).unwrap_or_default();
+    assert!(stderr.contains("importModules: Aeneas is not loaded in this process") || status.contains("importModules: Aeneas is not loaded in this process"),
+        "{stderr}\n{status}");
+}
+
 /// A module that realizes a reserved name another module of the build already holds, behind a private import it
 /// cannot see, lists the realization among its own constants, as stock's own realization of it is.
 #[test]
