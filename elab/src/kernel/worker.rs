@@ -639,6 +639,8 @@ impl BuildKernel {
         old.request(&Request::Retire);
         old.done()?;
         old.ended = true;
+        new.earlier = old.earlier + old.reported;
+        new.charge();
         new.retired.extend(old.child.take());
         new.retired.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
         *self = Self::Background(new);
@@ -774,6 +776,26 @@ pub struct Worker {
     retired: Vec<Child>,
     /// Whether the worker was told to end ([`Request::Retire`]), so that dropping it sends nothing.
     ended: bool,
+    /// The worker's latest totals (instructions, cycles, CPU times), and those of the workers it replaced, which the
+    /// process's background counters are the sum of.
+    reported: Totals,
+    earlier: Totals,
+}
+
+/// A kernel worker's instructions, cycles and user and system CPU times since it started.
+#[derive(Clone, Copy, Default)]
+struct Totals {
+    instructions: u64,
+    cycles: u64,
+    cpu: [u64; 2],
+}
+
+impl std::ops::Add for Totals {
+    type Output = Totals;
+    fn add(self, o: Totals) -> Totals {
+        Totals { instructions: self.instructions + o.instructions, cycles: self.cycles + o.cycles,
+            cpu: [self.cpu[0] + o.cpu[0], self.cpu[1] + o.cpu[1]] }
+    }
 }
 
 /// A constant the kernel checked: the elaborator's environment's constant at a position, as itself (modules that do
@@ -916,6 +938,7 @@ impl Worker {
             output: BufReader::new(output), input: BufWriter::new(input), fd, pid: 0, child, pending: None, deferred_failure: None,
             kept: Kept::default(), branch: None, revision: None, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
             installed: Vec::new(), replayed: 0, registered: Vec::new(), retired: Vec::new(), ended: false,
+            reported: Totals::default(), earlier: Totals::default(),
         };
         let pid = worker.read_done()??;
         worker.pid = u32::from_le_bytes(pid.try_into().map_err(|_| "a kernel worker's pid".to_string())?) as libc::pid_t;
@@ -953,13 +976,19 @@ impl Worker {
     /// The outer result covers the protocol. The inner result is the kernel's check.
     fn read_done(&mut self) -> Result<Result<Vec<u8>, String>, String> {
         let Response { result, report, instructions, cpu, cycles } = receive(&mut self.output)?;
-        crate::instr::set_background(instructions);
-        crate::instr::set_background_cycles(cycles);
-        crate::instr::set_background_cpu_times(cpu);
+        self.reported = Totals { instructions, cycles, cpu };
+        self.charge();
         // The last refusal's exception stays until it is taken: an `addAsAxiom` checked after the refusal does not
         // clear it.
         if report.is_some() { self.report = report; }
         Ok(result)
+    }
+    /// Set the process's background counters to this worker's totals and its predecessors'.
+    fn charge(&self) {
+        let total = self.earlier + self.reported;
+        crate::instr::set_background(total.instructions);
+        crate::instr::set_background_cycles(total.cycles);
+        crate::instr::set_background_cpu_times(total.cpu);
     }
     fn finish(&mut self) -> Result<(), String> {
         if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
