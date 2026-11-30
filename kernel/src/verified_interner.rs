@@ -72,7 +72,7 @@ verus! {
             else if self.base@.contains_key(key) {Some(self.base@[key])}
             else {None}
         }
-        // The hash maps behave as maps: vstd's premise for their specifications, which this module does not assume.
+        // The hash maps behave as maps: vstd's premise for their specifications, a premise of each contract that uses it.
         pub open spec fn maps() -> bool {(vstd::std_specs::hash::obeys_key_model::<K>() && vstd::std_specs::hash::builds_valid_hashers::<rustc_hash::FxBuildHasher>())}
     }
 }
