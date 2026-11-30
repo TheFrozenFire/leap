@@ -288,8 +288,9 @@ pub struct MetaHost<C: Core> {
     /// The Lean attribute running whose realizations for declarations the current command hides must be native.
     adds_native: Option<String>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
-    /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks.
-    tasks: Vec<TaskMark>,
+    /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks; none for a task begun with
+    /// no elaborator (one an initializer starts).
+    tasks: Vec<Option<TaskMark>>,
     /// The environments of the `evalConst`s running, innermost last: where the IR of a function the runtime lacks
     /// is found (`Host::resolve`).
     /// The snapshot task of what each realization of the module logged, by the constant it realized, which a request
@@ -404,7 +405,7 @@ impl<C: Core> Drop for TaskElaboration<C> {
 
 /// The host's state of the native calls running in a task (`MetaHost`'s fields of the same names).
 struct TaskCalls<C: Core> {
-    tasks: Vec<TaskMark>,
+    tasks: Vec<Option<TaskMark>>,
     core_depth: u32,
     simp_runs: Vec<simp::ActiveRun>,
     parsing: parser::Parsing<C>,
@@ -587,16 +588,21 @@ impl<C: Core> Host for MetaHost<C> {
     /// first successful task's state): it stays, and leaves with that environment when the caller keeps another
     /// (`forget_unseen`). The auxiliary declarations, lemmas and matchers only the native elaborator holds are the
     /// task's copy's.
+    /// A task begun with no elaborator (the runtime's initializers, a program's before its `main`) has none of these.
     fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
+        if !rt.host.has_elab() {
+            rt.host.tasks.push(None);
+            return;
+        }
         let e = rt.elab();
         let hb = isolated.then(|| e.m.enter_task_heartbeats());
         let mark = (e.mark_task_entries(), e.aux_name_idx, e.aux_name_parents.clone(), hb);
         e.aux_name_parents.push(e.aux_name_idx);
         e.aux_name_idx = 1;
-        rt.host.tasks.push(mark);
+        rt.host.tasks.push(Some(mark));
     }
     fn task_end(rt: &mut Rt<Self>) {
-        let (mark, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
+        let Some((mark, idx, parents, hb)) = rt.host.tasks.pop().expect("a task began") else { return };
         let [decls, lemmas, matchers] = mark.positions();
         drop(mark);
         let made: Vec<crate::name::Name> = {
@@ -2654,6 +2660,49 @@ fn set_source_file<C: Core>(rt: &mut Rt<MetaHost<C>>, file: &str, source: O) -> 
     Ok(())
 }
 
+/// Checkpoint of `LeapMeta`'s cross-command frontend linter `IO.Ref`s
+/// (`frontendLintCommands`, `frontendLinterStates`, `frontendCodeQualityEntryTasks`).
+pub(crate) struct FrontendLinterCheckpoint {
+    refs: Vec<(O, env::State)>,
+}
+
+const FRONTEND_LINTER_REFS: [&str; 3] = [
+    "_private.LeapMeta.0.Leap.frontendLintCommands",
+    "_private.LeapMeta.0.Leap.frontendLinterStates",
+    "_private.LeapMeta.0.Leap.frontendCodeQualityEntryTasks",
+];
+
+/// Save `LeapMeta`'s cross-command frontend linter state at a command boundary.
+pub(crate) fn save_frontend_linters<C: Core>(e: &mut Elab<C>) -> FrontendLinterCheckpoint {
+    let Some(mut meta) = Meta::enter(e) else {
+        return FrontendLinterCheckpoint { refs: Vec::new() };
+    };
+    let rt = &mut meta.rt;
+    let mut refs = Vec::with_capacity(FRONTEND_LINTER_REFS.len());
+    for name in FRONTEND_LINTER_REFS {
+        if let Some(f) = rt.find_str(name)
+            && let Ok(r) = rt.call(f, &[])
+        {
+            let r = r as O;
+            refs.push((r, env::State::reference_value(r)));
+        }
+    }
+    FrontendLinterCheckpoint { refs }
+}
+
+/// Restore `LeapMeta`'s cross-command frontend linter state and clear per-command host caches.
+pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &FrontendLinterCheckpoint) {
+    let Some(mut meta) = Meta::enter(e) else { return };
+    let rt = &mut meta.rt;
+    rt.host.frozen_mctxs.clear();
+    rt.host.deprecated_args.clear();
+    rt.host.realization_snapshots.clear();
+    for &(r, ref val) in &saved.refs {
+        inc(val.0);
+        let _ = lean_rt::prims::sys::ref_set(rt, r, val.0);
+    }
+}
+
 /// The source backing the positioned syntax of a corpus diagnostic.
 pub fn diagnostic_file<C: Core>(e: &mut Elab<C>, file: &str, text: &str) -> Result<(), String> {
     let Some(mut meta) = Meta::enter(e) else { return Ok(()) };
@@ -4304,7 +4353,7 @@ impl<C: Core> Elab<C> {
                 Severity::Error
             } else { severity };
             let text = msg.formatted().expect("without the meta layer every message is native").to_owned();
-            self.messages.push(Message { line, column, end: None, name: None, severity, silent: false, text: text.into(), lean: None, reported: false });
+            self.messages.push(Message { line, column, end: None, name: None, severity, silent: false, flags: Default::default(), text: text.into(), lean: None, reported: false });
             return Ok(());
         };
         let rt = &mut meta.rt;
@@ -4332,6 +4381,47 @@ impl<C: Core> Elab<C> {
         })();
         drop(meta);
         result
+    }
+
+    /// Emit a silent, tagged `Lean.Message` directly into Lean's `MessageLog` (e.g. `goalsAccomplished`
+    /// in server mode), preserving it across subsequent `lean_meta` callbacks (such as frontend linters).
+    pub(super) fn emit_silent_tagged_message(
+        &mut self,
+        reference: &crate::syntax::Syntax,
+        severity: super::log::Severity,
+        tag_name: &str,
+        text: &str,
+    ) -> R<()> {
+        let start = reference.head_pos().unwrap_or(0);
+        let stop = reference.tail_end().unwrap_or(start);
+        let Some(mut meta) = Meta::enter(self) else { return Ok(()) };
+        let rt = &mut meta.rt;
+        let result = (|| {
+            let opts = options::caller(rt)?;
+            let sev = bx(severity as usize) as u64;
+            let text_obj = mk_string(text);
+            let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
+            let stop_obj = env::some(bx(stop as usize));
+            let m = env::State(rt.call(
+                f,
+                &[bx(start as usize) as u64, stop_obj as u64, sev, text_obj as u64, opts, bx(0) as u64],
+            )? as O);
+            unsafe {
+                // `m.0` is freshly constructed by `Leap.nativeTextMessage` (uniquely owned).
+                // Wrap `data` (object field 4) in `MessageData.tagged tag_name data` (ctor tag 8)
+                // and set `isSilent := true` (scalar byte offset 2 after 5 object fields).
+                let old_data = ctor_get(m.0, 4);
+                let tag_obj = lean_rt::images::mk_name(tag_name);
+                let tagged = lean_rt::obj::alloc_ctor(8, 2, 0);
+                lean_rt::obj::ctor_set(tagged, 0, tag_obj);
+                lean_rt::obj::ctor_set(tagged, 1, old_data);
+                lean_rt::obj::ctor_set(m.0, 4, tagged);
+                *(lean_rt::obj::ctor_scalar(m.0, 5, 2) as *mut u8) = 1;
+            }
+            messages::append(rt, m.0)
+        })();
+        drop(meta);
+        result.map_err(crate::meta::Ex::trap)
     }
 
     /// Lean's `TryThis.addSuggestion`: the message and code action belong to `keyword`,
