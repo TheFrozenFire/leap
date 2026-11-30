@@ -2660,6 +2660,13 @@ fn grind_attribute_applications_in_one_command() {
 
 /// Lean code's `mkEmptyEnvironment` (Duper's `main` builds its problem's environment from it) is the engine's
 /// environment of no imports: declarations added to it, and Lean code run over it, see them.
+/// `SizeOf` of a structure with a private constructor over a private structure's field, and of an inductive with
+/// private constructors, in a module: the spec theorems' statements and proofs agree.
+#[test]
+fn size_of_specs_of_private_constructors() {
+    check_project(&[("AeneasMeta", include_str!("fixtures/size_of_private_ctor.lean"))]);
+}
+
 #[test]
 fn empty_environment_is_the_engines() {
     check_project(&[("AeneasMeta", include_str!("fixtures/empty_environment.lean"))]);
@@ -2718,5 +2725,15 @@ fn exported_axioms_in_stocks_walk_order() {
     check_project(&[
         ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/exported_axioms_order_a.lean")),
         ("CompPoly", include_str!("fixtures/exported_axioms_order_root.lean")),
+    ]);
+}
+
+/// A Lean command elaborator of a module the build compiled elaborates a parser declaration it made
+/// (`elabCommand` of an `@[term_parser]` definition), as StrataDDM's `declare_tagged_region` does.
+#[test]
+fn lean_command_elaborates_parser_declaration() {
+    check_project(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/tagged_region_a.lean")),
+        ("CompPoly", include_str!("fixtures/tagged_region_root.lean")),
     ]);
 }

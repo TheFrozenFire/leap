@@ -2292,7 +2292,12 @@ fn forwarded_command<C: Core>(rt: &mut Rt<H<C>>, a: &[u64], stx: &crate::parse::
         }
         let arr = lean_rt::prims::array::mk_array(&entries);
         let f = rt.host.fns.forwarded_parser_entries_command;
+        // Lean's parser attribute hooks (the formatter's and parenthesizer's compilers) run MetaM code from an empty
+        // metavariable context: it extends a base of its own, as in the frame of a Lean command the engine runs.
+        drop(super::state::record_base(rt)?);
         let out = rt.call_borrowing(f, &[arr as u64, a[0], a[1], a[2], bx(0) as u64]);
+        super::state::restore_base(rt);
+        rt.host.sync.clear();
         dec(arr);
         let out = out? as O;
         let failed = unsafe { tag(out) } != 0;
