@@ -922,6 +922,8 @@ pub struct Engine<'a> {
     d: u32,
     depth: u32,
     depth_limit: u32,
+    /// The heartbeats this engine's check may still take (`limits`).
+    pub(crate) budget: crate::limits::Budget,
     admission: reduction::Admission,
     in_whnf: bool,
     first_trial_env: u32,
@@ -1444,6 +1446,7 @@ impl<'a> Engine<'a> {
             d: 0,
             depth: 0,
             depth_limit: DEPTH_LIMIT,
+            budget: crate::limits::Budget::unlimited(),
             in_whnf: false,
             first_trial_env: NONE,
             trial_evals: Vec::new(),
@@ -3149,7 +3152,7 @@ impl<'a> Engine<'a> {
     /// cancelled, every heartbeat fails, and so does the check.
     #[inline]
     fn heartbeat(&mut self) -> Result<()> {
-        crate::limits::beat().map_err(Into::into)
+        self.budget.beat().map_err(Into::into)
     }
 
     /// One lazy delta step of a definition application `v` in conversion.
@@ -5721,10 +5724,11 @@ mod tests {
         let mut en = Engine::new(std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false);
         let unfolded = en.named(two, &[]);
         let value = en.eval(ROOT, literal).ok().unwrap();
-        let scope = crate::limits::Limits::SPENT.enter();
+        en.budget = crate::limits::Budget::from(crate::limits::Limits::spent());
         assert!(en.conv(unfolded, value).is_err());
-        let caught = scope.exit(Ok(()));
+        let caught = en.budget.finish(Ok(()));
         assert!(matches!(caught.unwrap_err().exception(), KernelException::DeterministicTimeout));
+        en.budget = crate::limits::Budget::unlimited();
         assert!(en.conv(unfolded, value).ok().unwrap());
     }
 
@@ -6729,7 +6733,7 @@ mod tests {
             identity: None,
         };
         let (_, _, result) =
-            crate::check::check_declaration(t, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::NONE);
+            crate::check::check_declaration(t, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::none());
         let err = result.unwrap_err();
         assert!(
             !matches!(err, Error::Unsupported(_)),

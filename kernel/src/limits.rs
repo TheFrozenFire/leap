@@ -1,8 +1,9 @@
 //! Lean's limits on a declaration check: the heartbeat budget, recursion depth and cancellation token `addDecl` passes.
 //! As stock's kernel calls `check_system` when it infers a type, takes a weak head step or compares
-//! two terms, the engine takes a heartbeat at each type inference, head reduction step and conversion step. Once the
-//! budget is spent or the check is cancelled, every heartbeat fails, and the check of the declaration fails with
-//! `deterministicTimeout` or `interrupted` whatever the engine made of the failures: a limit only rejects.
+//! two terms, the engine takes a heartbeat at each type inference, head reduction step and conversion step, from the
+//! [`Budget`] it checks the declaration with. Once the budget is spent or the check is cancelled, every heartbeat fails,
+//! and the check of the declaration fails with `deterministicTimeout` or `interrupted` whatever the engine made of the
+//! failures: a limit only rejects.
 use crate::error::{Diagnostic, Error, KernelException};
 use std::cell::Cell;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -11,13 +12,7 @@ static NEVER: AtomicBool = AtomicBool::new(false);
 
 thread_local! {
     /// The limits of the declarations this thread declares.
-    static DECLARING: Cell<Limits> = const { Cell::new(Limits::NONE) };
-    /// The heartbeats left to the declaration this thread checks.
-    static LEFT: Cell<u64> = const { Cell::new(u64::MAX) };
-    /// Its cancellation flag.
-    static CANCEL: Cell<&'static AtomicBool> = const { Cell::new(&NEVER) };
-    /// The limit its check reached.
-    static REACHED: Cell<Option<Exceeded>> = const { Cell::new(None) };
+    static DECLARING: Cell<Limits> = const { Cell::new(Limits::none()) };
 }
 
 #[derive(Clone, Copy)]
@@ -31,9 +26,24 @@ pub fn with_limits<T>(heartbeats: u64, max_rec_depth: u32, cancel: &'static Atom
     impl Drop for Restore {
         fn drop(&mut self) { DECLARING.set(self.0) }
     }
-    let limits = Limits { heartbeats: if heartbeats == 0 { u64::MAX } else { heartbeats }, max_rec_depth, cancel };
+    let limits = Limits { heartbeats: if heartbeats == 0 { u64::MAX } else { heartbeats }, max_rec_depth, cancel: CancelToken(cancel) };
     let _restore = Restore(DECLARING.replace(limits));
     f()
+}
+
+/// A check's cancellation flag, which a signal handler can set while the check runs.
+#[derive(Clone, Copy)]
+pub(crate) struct CancelToken(&'static AtomicBool);
+
+impl CancelToken {
+    /// The flag no one sets.
+    pub(crate) const fn never() -> Self {
+        CancelToken(&NEVER)
+    }
+
+    pub(crate) fn is_cancelled(self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
 }
 
 /// The limits of a declaration's check.
@@ -41,11 +51,14 @@ pub fn with_limits<T>(heartbeats: u64, max_rec_depth: u32, cancel: &'static Atom
 pub(crate) struct Limits {
     heartbeats: u64,
     max_rec_depth: u32,
-    cancel: &'static AtomicBool,
+    cancel: CancelToken,
 }
 
 impl Limits {
-    pub(crate) const NONE: Self = Limits { heartbeats: u64::MAX, max_rec_depth: 0, cancel: &NEVER };
+    /// No limit and no cancellation.
+    pub(crate) const fn none() -> Self {
+        Limits { heartbeats: u64::MAX, max_rec_depth: 0, cancel: CancelToken::never() }
+    }
 
     /// Those of the declarations this thread declares now.
     pub(crate) fn declaring() -> Self {
@@ -58,36 +71,54 @@ impl Limits {
 
     /// None left, for tests of a check that reaches its limit.
     #[cfg(test)]
-    pub(crate) const SPENT: Self = Limits { heartbeats: 0, max_rec_depth: 0, cancel: &NEVER };
-
-    /// Enter a declaration's check within these limits, until the returned scope exits or drops.
-    pub(crate) fn enter(self) -> Scope {
-        Scope { left: LEFT.replace(self.heartbeats), cancel: CANCEL.replace(self.cancel), reached: REACHED.replace(None) }
+    pub(crate) const fn spent() -> Self {
+        Limits { heartbeats: 0, max_rec_depth: 0, cancel: CancelToken::never() }
     }
 }
 
-/// The limits of one declaration's check, which the thread's previous limits replace again when it drops.
-pub(crate) struct Scope {
+/// What is left of a check's limits: the heartbeats left, its cancellation flag, and the limit it reached.
+pub(crate) struct Budget {
     left: u64,
-    cancel: &'static AtomicBool,
+    cancel: CancelToken,
     reached: Option<Exceeded>,
 }
 
-impl Scope {
+impl Budget {
+    /// No limit: what an engine checks with outside a declaration's check.
+    pub(crate) const fn unlimited() -> Self {
+        Budget { left: u64::MAX, cancel: CancelToken::never(), reached: None }
+    }
+
+    /// A declaration check's budget within `limits`.
+    pub(crate) fn from(limits: Limits) -> Self {
+        Budget { left: limits.heartbeats, cancel: limits.cancel, reached: None }
+    }
+
+    /// Take a heartbeat: the error that stops the check, if it is cancelled or its budget is spent.
+    #[inline]
+    pub(crate) fn beat(&mut self) -> Result<(), Error> {
+        let limit = if self.cancel.is_cancelled() {
+            Exceeded::Cancelled
+        } else {
+            match self.left {
+                0 => Exceeded::Heartbeats,
+                u64::MAX => return Ok(()),
+                left => {
+                    self.left = left - 1;
+                    return Ok(());
+                }
+            }
+        };
+        self.reached = Some(limit);
+        Err(exceeded(limit))
+    }
+
     /// The check's verdict `r`, or the limit it reached, which overrides the verdict.
-    pub(crate) fn exit<T>(self, r: crate::check::Result<T>) -> crate::check::Result<T> {
-        match REACHED.get() {
+    pub(crate) fn finish<T>(&self, r: crate::check::Result<T>) -> crate::check::Result<T> {
+        match self.reached {
             None => r,
             Some(limit) => Err(exceeded(limit)),
         }
-    }
-}
-
-impl Drop for Scope {
-    fn drop(&mut self) {
-        LEFT.set(self.left);
-        CANCEL.set(self.cancel);
-        REACHED.set(self.reached);
     }
 }
 
@@ -105,31 +136,15 @@ fn exceeded(limit: Exceeded) -> Error {
     Error::Unsupported(Diagnostic::resource(exception, message))
 }
 
-/// Take a heartbeat: the error that stops the check, if it is cancelled or its budget is spent.
-#[inline]
-pub(crate) fn beat() -> Result<(), Error> {
-    let limit = if CANCEL.get().load(Ordering::Relaxed) {
-        Exceeded::Cancelled
-    } else {
-        match LEFT.get() {
-            0 => Exceeded::Heartbeats,
-            u64::MAX => return Ok(()),
-            left => {
-                LEFT.set(left - 1);
-                return Ok(());
-            }
-        }
-    };
-    REACHED.set(Some(limit));
-    Err(exceeded(limit))
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::declaration::{Constructor, Declaration, Inductive, InductiveBlock, Safety, Signature};
     use crate::env::Hints;
     use crate::term::Node;
+
+    /// A cancellation flag no test sets.
+    static UNSET: AtomicBool = AtomicBool::new(false);
 
     /// `q : P (Nat.succ (Nat.succ Nat.zero)) := p` for `p : P two`, `two := Nat.succ (Nat.succ Nat.zero)`: a check that
     /// unfolds `two`, within `heartbeats`, cancelled with `cancel` set.
@@ -167,21 +182,21 @@ mod tests {
     /// The limit decides a check's verdict even when the check continues past the failed heartbeat.
     #[test]
     fn a_reached_limit_overrides_the_verdict() {
-        let scope = Limits::SPENT.enter();
-        assert!(beat().is_err());
-        let ignored = scope.exit(Ok(()));
+        let mut budget = Budget::from(Limits::spent());
+        assert!(budget.beat().is_err());
+        let ignored = budget.finish(Ok(()));
         assert!(matches!(ignored.unwrap_err().exception(), KernelException::DeterministicTimeout));
-        let scope = Limits::NONE.enter();
-        let r = beat();
-        assert!(scope.exit(r).is_ok());
+        let mut budget = Budget::from(Limits::none());
+        let r = budget.beat();
+        assert!(budget.finish(r).is_ok());
     }
 
     #[test]
     fn a_check_stops_at_its_limits() {
         static CANCELLED: AtomicBool = AtomicBool::new(true);
-        assert!(declare_unfolding(0, &NEVER).is_ok());
-        assert!(declare_unfolding(1000, &NEVER).is_ok());
-        let timeout = declare_unfolding(1, &NEVER).unwrap_err();
+        assert!(declare_unfolding(0, &UNSET).is_ok());
+        assert!(declare_unfolding(1000, &UNSET).is_ok());
+        let timeout = declare_unfolding(1, &UNSET).unwrap_err();
         assert!(matches!(timeout.exception(), KernelException::DeterministicTimeout), "{timeout:?}");
         let interrupted = declare_unfolding(0, &CANCELLED).unwrap_err();
         assert!(matches!(interrupted.exception(), KernelException::Interrupted), "{interrupted:?}");
@@ -217,7 +232,7 @@ mod tests {
             value
         };
         input.flush()?;
-        with_limits(0, max_rec_depth, &NEVER, || input.declare(Declaration::Definition {
+        with_limits(0, max_rec_depth, &UNSET, || input.declare(Declaration::Definition {
             signature: signature(result, nt), value, hints: Hints::Opaque, safety: Safety::Safe,
         }))?;
         input.flush()
