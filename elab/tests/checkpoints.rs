@@ -2721,8 +2721,15 @@ fn lean_command_elaborates_parser_declaration() {
     ]);
 }
 
-/// `grind`'s term argument `(by aesop : t)` records extra module uses (`extraModUses`) of the lemmas aesop's simp
-/// uses only in an environment `grind` goes back from, as stock does.
+/// Each command Lean code elaborates (`elabCommand`) runs its steps on a heartbeat budget of their own, as
+/// `Command.liftCoreM` starts one: many small generated declarations within one command stay within `maxHeartbeats`.
+#[test]
+fn nested_commands_have_their_own_heartbeat_budget() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_command_heartbeats.lean"))]);
+}
+
+/// `grind`'s term argument `(by aesop : t)` leaves no extra module uses (`extraModUses`) of the lemmas aesop's simp
+/// uses, as stock's doesn't: their records are in an environment the Lean code goes back from.
 #[test]
 fn grind_term_argument_module_uses() {
     check_project(&[("CompPoly", include_str!("fixtures/grind_aesop_param.lean"))]);
