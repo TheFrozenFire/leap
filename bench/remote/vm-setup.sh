@@ -8,6 +8,12 @@
 # whose builds it leaves out (lib.sh's vm_setup).
 set -euo pipefail
 H=/home/agent
+# A full disk fails every step below, the disk trim's included: below 5 GB free, leap-elab's per-binary caches (whole
+# directories each, made again on use: startup caches, programs' toolchain sets, term indexes) go first, while no
+# other job and no leap-elab runs.
+if [ "$(df -BG --output=avail $H | tail -1 | tr -dc 0-9)" -lt 5 ] && [ "${BUSY:-0}" != 1 ] && ! pgrep -x leap-elab > /dev/null; then
+  rm -rf $H/.cache/leap/startup $H/.cache/leap/term-elab $H/.cache/leap/resolver $H/.cache/leap/sets $H/.cache/leap/term-index
+fi
 sudo sysctl -q kernel.perf_event_paranoid=1
 # sshd's default MaxStartups (10:30:100) drops new connections at random once ten are being set up, which parallel
 # syncs and job streams reach.
