@@ -1532,6 +1532,13 @@ fn split_discharges_by_let_hypothesis() {
     check_project(&[("CompPoly", include_str!("fixtures/split_let_hypothesis.lean"))]);
 }
 
+/// A nested occurrence whose container's parameter is a lambda has its auxiliary's minor premises, named and kinded as
+/// the container's constructors, and the next auxiliary keeps its own: `Star.refl`'s binder stays explicit.
+#[test]
+fn nested_lambda_parameter_minors() {
+    check_project(&[("CompPoly", include_str!("fixtures/nested_lambda_parameter_minors.lean"))]);
+}
+
 /// Lean code reads an imported module's constants off its `ModuleData` (`constNames`), the module one of the
 /// dependency set's artifacts.
 #[test]
@@ -2743,6 +2750,13 @@ fn lean_command_elaborates_parser_declaration() {
 #[test]
 fn nested_commands_have_their_own_heartbeat_budget() {
     check_project(&[("CompPoly", include_str!("fixtures/nested_command_heartbeats.lean"))]);
+}
+
+/// `grind`'s term argument `(by aesop : t)` leaves no extra module uses (`extraModUses`) of the lemmas aesop's simp
+/// uses, as stock's doesn't: their records are in an environment the Lean code goes back from.
+#[test]
+fn grind_term_argument_module_uses() {
+    check_project(&[("CompPoly", include_str!("fixtures/grind_aesop_param.lean"))]);
 }
 
 /// `fun_induction` of a private function defined by structural recursion through a nested inductive (a list of a
