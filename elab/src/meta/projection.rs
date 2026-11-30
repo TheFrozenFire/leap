@@ -4,8 +4,9 @@ use crate::expr::{E, Expr};
 use crate::level::{LNode, Level};
 use super::{Ctx, Delayed, MVarDecl, Meta, diagnostic_state::{Bindings, History as VersionHistory, Variable, Version}};
 pub(crate) use super::diagnostic_state::Variable as Reference;
-use rustc_hash::{FxHashMap, FxHashSet};
+use rustc_hash::{FxBuildHasher, FxHashMap, FxHashSet};
 use smallvec::SmallVec;
+use std::hash::{Hash, Hasher};
 
 pub(crate) fn reachable<C: Core>(
     m: &mut C, roots: Vec<Expr>, fresh: &[u32], include: impl Fn(u32) -> bool,
@@ -93,12 +94,31 @@ fn context_roots(m: &impl Core, mut c: Ctx, seen: &mut FxHashSet<u32>, out: &mut
 }
 
 /// A tactic state's engine bindings. A retained bookmark follows the state's branch when the engine rolls back.
-#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[derive(Clone, Debug)]
 pub(crate) struct TacticVersion {
     depth: u32,
     version: Version,
     exprs: u32,
     levels: u32,
+    fvar_assignments: im::HashSet<u32, FxBuildHasher>,
+}
+
+impl PartialEq for TacticVersion {
+    fn eq(&self, other: &Self) -> bool {
+        (self.depth, &self.version, self.exprs, self.levels)
+            == (other.depth, &other.version, other.exprs, other.levels)
+    }
+}
+
+impl Eq for TacticVersion {}
+
+impl Hash for TacticVersion {
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.depth.hash(state);
+        self.version.hash(state);
+        self.exprs.hash(state);
+        self.levels.hash(state);
+    }
 }
 
 impl TacticVersion {
@@ -108,7 +128,8 @@ impl TacticVersion {
 
     pub(crate) fn capture(m: &mut Meta) -> Self {
         Self { depth: m.depth, version: m.diagnostic_versions.capture(m.trail.len()),
-            exprs: m.mvars.len() as u32, levels: m.lmvars.len() as u32 }
+            exprs: m.mvars.len() as u32, levels: m.lmvars.len() as u32,
+            fvar_assignments: m.fvar_assignments.clone() }
     }
 
     pub(crate) fn project(&self, m: &mut Meta, history: &mut History, roots: Vec<Expr>, locals: &[Ctx]) -> Metavariables {
@@ -124,10 +145,8 @@ impl TacticVersion {
         // assignments from implicit arguments in the declaration header that no tactic goal reaches.
         // Keep assignments containing local variables visible in those contexts.
         let indexed = self.version.indexed(m, versions);
-        for i in 0..self.exprs {
-            if indexed.assignment(m, i).is_some_and(|value| m.st_ref().ex.has_fvar(value)) {
-                walk.push(Variable::Expr(i));
-            }
+        for &i in self.fvar_assignments.iter() {
+            if i < self.exprs { walk.push(Variable::Expr(i)); }
         }
         let mut exprs = Vec::new();
         let mut levels = Vec::new();
@@ -491,5 +510,27 @@ mod tests {
         assert_eq!(before.exprs[0].1.kind, MKind::Natural);
         assert!(before.exprs[0].2.is_none());
         assert!(before.exprs[1].3.is_none());
+    }
+
+    #[test]
+    fn tactic_projections_retain_local_assignments_across_restore() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let local = m.push_local_raw(crate::name::Name::ANON, prop, None, crate::expr::BI::Default);
+        let goal = m.new_mvar(prop, MKind::Natural);
+        let E::MVar(id) = m.st.get(goal) else { unreachable!() };
+        let branch = m.save();
+        m.assign(id, local);
+        let with_local = TacticVersion::capture(&mut m);
+        m.set_assignment(id, prop);
+        let without_local = TacticVersion::capture(&mut m);
+        m.restore(branch);
+        let before = TacticVersion::capture(&mut m);
+
+        let mut history = History::default();
+        let mut project = |version: &TacticVersion| version.project(&mut m, &mut history, vec![], &[]);
+        assert!(project(&before).exprs.is_empty());
+        assert_eq!(project(&with_local).exprs[0].2, Some(local));
+        assert!(project(&without_local).exprs.is_empty());
     }
 }

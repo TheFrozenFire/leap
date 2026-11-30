@@ -1446,7 +1446,7 @@ impl<'a> Engine<'a> {
             d: 0,
             depth: 0,
             depth_limit: DEPTH_LIMIT,
-            budget: crate::limits::Budget::UNLIMITED,
+            budget: crate::limits::Budget::unlimited(),
             in_whnf: false,
             first_trial_env: NONE,
             trial_evals: Vec::new(),
@@ -5724,11 +5724,11 @@ mod tests {
         let mut en = Engine::new(std::mem::take(&mut input.t), None, None, &input.env, Store::default(), vec![], false, false);
         let unfolded = en.named(two, &[]);
         let value = en.eval(ROOT, literal).ok().unwrap();
-        en.budget = crate::limits::Budget::from(crate::limits::Limits::SPENT);
+        en.budget = crate::limits::Budget::from(crate::limits::Limits::spent());
         assert!(en.conv(unfolded, value).is_err());
         let caught = en.budget.finish(Ok(()));
         assert!(matches!(caught.unwrap_err().exception(), KernelException::DeterministicTimeout));
-        en.budget = crate::limits::Budget::UNLIMITED;
+        en.budget = crate::limits::Budget::unlimited();
         assert!(en.conv(unfolded, value).ok().unwrap());
     }
 
@@ -6739,7 +6739,7 @@ mod tests {
         t.freeze();
         let (fork, lease) = t.fork_leased();
         let (_, _, result) =
-            crate::check::check_declaration(fork, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::NONE);
+            crate::check::check_declaration(fork, &env, Store::default(), &decl, Some(val), false, crate::limits::Limits::none());
         t.retire(lease);
         let err = result.unwrap_err();
         assert!(

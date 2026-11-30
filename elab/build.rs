@@ -60,6 +60,10 @@ fn leapmeta_key(build_id: &mut blake3::Hasher) {
 }
 
 fn main() {
+    // A build's native libraries link C code compiled against Lean's `lean.h`: it calls the runtime's C ABI
+    // (`lean_rt::capi`) and mimalloc, which resolve against the executable's exports when the library is loaded.
+    println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic-symbol=lean_*");
+    println!("cargo:rustc-link-arg-bins=-Wl,--export-dynamic-symbol=mi_*");
     let mimalloc = std::env::var_os("DEP_MIMALLOC_INCLUDE_DIR").expect("mimalloc headers");
     cc::Build::new().include(mimalloc).file("src/build/allocator.c").compile("leap_build_allocator");
     let mut hash = blake3::Hasher::new();

@@ -2572,11 +2572,9 @@ pub(super) fn with_forwarded_extensions<C: Core, T>(
     result.map(|value| (value, states))
 }
 
-/// Run the native elaborator for Lean code inside a Lean command, the caller's Core state reference `state_ref`: the
-/// Lean code it runs works in the caller's extension states, and the states it leaves are the caller's environment's
-/// (Lean code shares one environment with the code it calls). The command's environment decides what the module
-/// takes up (`run_lean_command`), so what Lean code adds to an environment the command discards
-/// (`withoutModifyingEnv`, as `#eval` does) is not the module's.
+/// Run native elaboration in the caller's Core state reference `state_ref`. Nested Lean code reads the caller's
+/// extension states, and its changes go back to that same environment. The enclosing command decides which
+/// environment it keeps, so changes made inside a discarded environment do not enter the module.
 pub(super) fn with_caller_extensions<C: Core, T>(
     rt: &mut Rt<H<C>>, state_ref: O, f: impl FnOnce(&mut Rt<H<C>>) -> R<T>,
 ) -> R<T> {
@@ -7776,6 +7774,24 @@ lean_rt::prim! {
 }
 
 lean_rt::prim! {
+    /// `mkEmptyEnvironment (trustLevel)` in a running program: the engine's environment of no imports, a context of its
+    /// own as `importModules`' (Duper's `main` builds its problem's environment from it). Lean's would hold Lean's own
+    /// constant map and extension states, which the engine does not take.
+    fn mk_empty_environment[C: Core](rt: H<C>, trust_level: u32, _w: Erased) -> Obj<lean_rt::view::IoResult<Any>> {
+        if rt.initializing > 0 {
+            return Ok(Obj::<lean_rt::view::IoResult<Any>>::error(unsafe { Obj::from_raw(user_error("environment objects cannot be created during initialization")) }));
+        }
+        let opts = rt.call(rt.host.fns.options_empty, &[])? as O;
+        let result = import_root_of(rt, (Vec::new(), OLeanLevel::Private, trust_level, false), opts);
+        dec(opts);
+        match result? {
+            Ok(env) => Ok(Obj::<lean_rt::view::IoResult<Any>>::ok(unsafe { Obj::from_raw(env) })),
+            Err(e) => Ok(Obj::<lean_rt::view::IoResult<Any>>::error(unsafe { Obj::from_raw(e) })),
+        }
+    }
+}
+
+lean_rt::prim! {
     /// `IO.processCommandsIncrementally (inputCtx) (parserState) (commandState) (old?)`, the frontend run under
     /// `IO.processCommands` (Lake's `lakefile.lean` elaboration, Lean code's own frontend): an independent run whose
     /// name generator starts again, so its metavariable names are its own (`state::isolated`), not those of the
@@ -7901,6 +7917,7 @@ pub fn register<C: Core>(rt: &mut Rt<H<C>>) {
         ("Lean.Environment.find?", find::<C>()),
         ("Lean.Kernel.Environment.find?", kernel_find::<C>()),
         ("Lean.importModules", import_modules::<C>()),
+        ("Lean.mkEmptyEnvironment", mk_empty_environment::<C>()),
         ("Lean.Elab.IO.processCommandsIncrementally", process_commands_incrementally::<C>()),
         ("Lean.Environment.contains", contains::<C>()),
         ("Lean.Environment.findConstVal?", find_const_val::<C>()),
