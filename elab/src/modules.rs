@@ -1101,6 +1101,15 @@ impl Modules {
     pub(crate) fn constants(&self, m: u32) -> impl Iterator<Item = usize> + '_ {
         self.by_module.get(&m).into_iter().flat_map(|indices| indices.iter().map(|&i| i as usize))
     }
+    /// The constants module `m` holds, as its `.olean` lists them: those it installed, then in index order those it
+    /// adopted, an identical constant another module added that its own realization took up.
+    pub(crate) fn held_constants(&self, m: u32) -> impl Iterator<Item = usize> + '_ {
+        let mut adopted: Vec<usize> = self.adopted.iter()
+            .filter(|(_, owners)| owners.iter().any(|&(a, _)| a == m))
+            .map(|(&i, _)| i as usize).collect();
+        adopted.sort_unstable();
+        self.constants(m).chain(adopted)
+    }
     /// Add a module after the snapshot's (one a file build makes): its name, its imports as (module, public, import
     /// all, meta), and whether it is a `module` file. Its index is returned.
     pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool, bool)], is_module: bool) -> u32 {
