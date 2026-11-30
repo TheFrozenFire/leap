@@ -574,6 +574,9 @@ pub struct Exts {
     /// The evaluations that installed declarations of an environment of their own (`load_reachable`), which number the
     /// next one's scope.
     eval_scopes: usize,
+    /// The name each such evaluation ran under, by its function and its environment's own declarations (persistent, so
+    /// their addresses are theirs): another evaluation of them reuses the scope its functions were installed under.
+    eval_scoped: rustc_hash::FxHashMap<(u32, Vec<usize>), O>,
     version_scopes: Vec<usize>,
     /// The record-log revisions each version's states hold the module's records through (`sync_version`).
     version_records: Vec<Marks>,
@@ -1533,7 +1536,8 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     // A module Lake precompiles runs from its native code in its importers.
     if let (Some(decls), Some(&content)) = (module_ir_entries(rt, &text, "Lean.IR.declMapExt"), rt.host.exts.module_entries_content.get(&text)) {
         let n = super::syntax::lean_name_owned(&mut rt.host, m);
-        super::precompiled::load(rt, &text, n.borrow(), unsafe { Ref::from_raw(decls).cast() }, content);
+        let exports = super::precompiled::exports(module_ir_entries(rt, &text, "Lean.exportAttr"));
+        super::precompiled::load(rt, &text, n.borrow(), unsafe { Ref::from_raw(decls).cast() }, &exports, content);
     }
     Ok(d)
 }
@@ -6773,6 +6777,13 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<O> {
     if own.is_empty() {
         return Ok(n);
     }
+    for &d in &own {
+        mark_persistent(d);
+    }
+    let key = (rt.fun_id(n), own.iter().map(|&d| d as usize).collect::<Vec<_>>());
+    if let Some(&scoped) = rt.host.exts.eval_scoped.get(&key) {
+        return Ok(scoped);
+    }
     let k = rt.host.exts.eval_scopes;
     rt.host.exts.eval_scopes += 1;
     let scope = super::fun(rt, "Leap.scopeIRDecls");
@@ -6785,6 +6796,7 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<O> {
         rt.add_decl(unsafe { array_get(decls, i) });
     }
     rt.refuse_signature_errors();
+    rt.host.exts.eval_scoped.insert(key, scoped);
     Ok(scoped)
 }
 fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
