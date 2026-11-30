@@ -1536,7 +1536,7 @@ fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<St
     // A module Lake precompiles runs from its native code in its importers.
     if let (Some(decls), Some(&content)) = (module_ir_entries(rt, &text, "Lean.IR.declMapExt"), rt.host.exts.module_entries_content.get(&text)) {
         let n = super::syntax::lean_name_owned(&mut rt.host, m);
-        let exports = super::precompiled::exports(module_ir_entries(rt, &text, "Lean.exportAttr"));
+        let exports = super::precompiled::exports(module_private_entries(rt, &text, "Lean.exportAttr"));
         super::precompiled::load(rt, &text, n.borrow(), unsafe { Ref::from_raw(decls).cast() }, &exports, content);
     }
     Ok(d)
@@ -5935,6 +5935,13 @@ fn index_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O) {
     let id = rt.host.exts.intern_module(module);
     rt.host.exts.module_entries.insert(id, parts);
     add_module_ir(rt, module, Images::index_entries(unsafe { ctor_get(root, 3) }));
+}
+
+/// The entries build module `module`'s private part (`.olean.private`, what importing all of it sees) holds for extension
+/// `name` (borrowed), when it has any: its private declarations' with the others'.
+fn module_private_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Option<O> {
+    let id = rt.host.exts.module_names.ids.get(module)?;
+    rt.host.exts.module_entries.get(id)?[OLeanLevel::Private as usize].get(name).copied()
 }
 
 /// The entries build module `module`'s `.ir` holds for extension `name` (borrowed), when it has any.

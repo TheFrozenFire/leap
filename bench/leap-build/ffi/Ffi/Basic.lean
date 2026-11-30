@@ -1,3 +1,7 @@
+module
+
+public section
+
 /-- `ffi_add` in `c/add.c`: one more than the sum, so that its result is the native code's, not a reduction's. -/
 @[extern "ffi_add"]
 opaque Ffi.add : UInt32 → UInt32 → UInt32
@@ -7,9 +11,9 @@ opaque Ffi.add : UInt32 → UInt32 → UInt32
 opaque Ffi.digits : UInt32 → UInt32
 
 /-- Called back by `ffi_twice` in `c/add.c`, as lean-cvc5's C++ makes its results with its `@[export]` constructors:
-an unboxed scalar parameter. -/
+private, as lean-cvc5's are, with an unboxed scalar parameter. -/
 @[export ffi_succ_u16]
-def Ffi.succU16 (x : UInt16) : Except String UInt16 := .ok (x + 1)
+private def Ffi.succU16 (x : UInt16) : Except String UInt16 := .ok (x + 1)
 
 /-- Called back by `ffi_twice`: a type parameter, which the C caller passes as `lean_box(0)`. -/
 @[export ffi_pair]
