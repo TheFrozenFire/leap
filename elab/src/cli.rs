@@ -241,15 +241,24 @@ impl Workspace {
         let list = self.state.join("natives.txt");
         let lines: String = plan.natives.iter().map(|n| format!("{} {}\n", n.package, n.library)).collect();
         std::fs::write(&list, lines).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
+        // The Lean installation the resolver's Lake runs with (`loadWorkspaceHere`'s install path): `bin/lean`, leap, and
+        // `include/lean`, Lean's C headers, which a package's `buildO` compiles against (`getLeanIncludeDir`), as stock's
+        // toolchain has them.
         let leap = std::env::current_exe().expect("this executable");
-        let bin = self.state.join("bin");
+        let sysroot = &self.state;
+        let bin = sysroot.join("bin");
         std::fs::create_dir_all(&bin).unwrap_or_else(|e| fail(&format!("{}: {e}", bin.display())));
         let lean = bin.join("lean");
         let _ = std::fs::remove_file(&lean);
         std::os::unix::fs::symlink(&leap, &lean).unwrap_or_else(|e| fail(&format!("{}: {e}", lean.display())));
+        let include = sysroot.join("include/lean");
+        std::fs::create_dir_all(&include).unwrap_or_else(|e| fail(&format!("{}: {e}", include.display())));
+        for (name, text) in LEAN_HEADERS {
+            std::fs::write(include.join(name), text).unwrap_or_else(|e| fail(&format!("{}: {e}", include.display())));
+        }
         let search = format!("{}:{}", bin.display(), std::env::var("PATH").unwrap_or_default());
         let built = self.state.join("natives-built.json");
-        let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), self.prefix.display().to_string()];
+        let args = [String::from("natives"), list.display().to_string(), built.display().to_string(), sysroot.display().to_string()];
         let (code, _, output) = run_main(&resolver(&self.base, &[]), "LakeOptions", &args, &leap, &self.dir,
             &[("LAKE_NO_CACHE", "1".into()), ("PATH", search)]);
         std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output");
@@ -655,6 +664,16 @@ pub fn run_main(set: &Path, module: &str, args: &[String], app: &Path, cwd: &Pat
 /// The shared library of a library's link inputs, `objects` (its `moreLinkObjs` and its package's `extern_lib`s) and
 /// `libraries` (its `moreLinkLibs`), linked by the system's C compiler as Lake links a library's shared library: kept
 /// in the user cache by their contents.
+/// Lean v4.35.0's C headers (`include/lean`), which leap's runtime objects and C API follow.
+const LEAN_HEADERS: [(&str, &str); 6] = [
+    ("lean.h", include_str!("../lean-sysroot/include/lean/lean.h")),
+    ("config.h", include_str!("../lean-sysroot/include/lean/config.h")),
+    ("mimalloc.h", include_str!("../lean-sysroot/include/lean/mimalloc.h")),
+    ("version.h", include_str!("../lean-sysroot/include/lean/version.h")),
+    ("lean_gmp.h", include_str!("../lean-sysroot/include/lean/lean_gmp.h")),
+    ("lean_libuv.h", include_str!("../lean-sysroot/include/lean/lean_libuv.h")),
+];
+
 fn link_natives(objects: &[PathBuf], libraries: &[PathBuf]) -> PathBuf {
     let mut key = blake3::Hasher::new();
     for file in objects.iter().chain(libraries) {
