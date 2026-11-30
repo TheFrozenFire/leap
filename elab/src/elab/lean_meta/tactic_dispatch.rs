@@ -103,6 +103,8 @@ impl<C: Core> Meta<C> {
         let mut last = None;
         let mut entries = entries.into_iter().peekable();
         while let Some((decl, h)) = entries.next() {
+            // The tactic's node names no handler an attempt before this one made its elaborator.
+            self.rt.elab().info.tactic_elaborator = None;
             let result = self.run_entry(kind, decl, h, stx, goals)?;
             match result {
                 Some(Ok(())) => return Ok(()),
@@ -175,9 +177,12 @@ impl<C: Core> Meta<C> {
         };
         Ok(match expansion {
             Ok(Some(s)) => {
-                // `expandEval` records the macro once it expanded, before running the expansion.
+                // `expandEval` records the macro once it expanded, before running the expansion, which it runs within
+                // the tactic's own node, naming the macro its elaborator.
                 self.rt.elab().record_extra_mod_use_from_decl(decl, true)?;
-                Some(self.rt.elab().with_macro_expansion_info(stx, &s, |me| me.eval_tactic(&s, goals)))
+                let el = self.rt.elab();
+                if el.info.enabled { el.info.tactic_elaborator = Some(decl); }
+                Some(el.eval_tactic(&s, goals))
             }
             Ok(None) => None,
             Err(e) => Some(Err(e)),
