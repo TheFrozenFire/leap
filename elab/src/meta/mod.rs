@@ -1641,6 +1641,8 @@ pub struct Meta {
     pub modules: Option<crate::modules::Modules>,
     /// The kernel declarations are checked with, when a run has one (a file build does).
     pub kernel: Option<crate::kernel::worker::BuildKernel>,
+    /// The kernels of the import roots of the module's running programs, and what they are made from.
+    pub root_kernels: realize::RootKernels,
     /// The constants the current module added that the kernel has not declared yet (it checks them at the module's
     /// end, or before the module's next inductive block).
     pub kernel_pending: crate::shared::Shared<Vec<Name>>,
@@ -1850,6 +1852,7 @@ impl Meta {
             checkpoint_tables: Default::default(),
             modules: None,
             kernel: None,
+            root_kernels: Default::default(),
             kernel_pending: Default::default(),
             overlay_entries: Vec::new(),
             record_layer: crate::record::MODULE_LAYER,

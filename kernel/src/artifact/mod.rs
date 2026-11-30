@@ -161,6 +161,7 @@ fn installed_import(input: &Input, entry: Import, toolchain: Digest) -> Result<A
 impl Input {
     /// Enter a native module over the committed artifacts in its resolved import closure.
     pub fn begin_module_artifact(&mut self, module: &Module<'_>) -> Result<ModuleCheckpoint> {
+        self.ensure_publishes()?;
         let imports = module.resolve_imports(self)?;
         self.open_module_artifact(module, &imports)
     }

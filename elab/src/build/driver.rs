@@ -128,6 +128,12 @@ impl Trace {
     }
 }
 
+/// The build process's CPU time with its native compiler tools'.
+fn main_cpu_times() -> [u64; 2] {
+    let (own, tools) = (crate::instr::cpu_times(), crate::instr::tools_cpu_times());
+    [own[0] + tools[0], own[1] + tools[1]]
+}
+
 fn meta_instructions() -> [u64; 2] {
     crate::elab::lean_meta::run_instructions::<crate::meta::Meta>()
 }
@@ -433,6 +439,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         // The kernel knows the build's own modules by their index here, which their sections name.
         for k in layout.deps..layout.names.len() {
             kernel.register_module(k as u32, &layout.names[k]).expect("register a module of the build");
+            cx.e.m.root_kernels.sources.registered.push((k as u32, layout.names[k].clone()));
         }
     }
     let lane_out;
@@ -525,8 +532,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         let module_start = crate::instr::count_with_workers();
         let parts_start = InstructionParts::now();
         let kernel_start = crate::instr::background();
-        let cpu_start = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
-        let cycles_start = [crate::instr::cycles_with_threads(), crate::instr::background_cycles()];
+        let cpu_start = (main_cpu_times(), crate::instr::background_cpu_times());
+        let cycles_start = [crate::instr::cycles_with_threads() + crate::instr::tools_cycles(), crate::instr::background_cycles()];
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
         // Whether the module came from the user's cache.
@@ -699,8 +706,8 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
         let imports: Vec<String> = project_imports().map(|j| format!("{}/{}", layout.names[j], if installed[j] { "restore" } else { "write" })).collect();
         let (main_start, kernel_cpu_start) = cpu_start;
-        let (main_end, kernel_end) = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
-        let cycles_end = [crate::instr::cycles_with_threads(), crate::instr::background_cycles()];
+        let (main_end, kernel_end) = (main_cpu_times(), crate::instr::background_cpu_times());
+        let cycles_end = [crate::instr::cycles_with_threads() + crate::instr::tools_cycles(), crate::instr::background_cycles()];
         trace.module(m, &imports, &line["instructions"], crate::instr::background() - kernel_start,
                      std::array::from_fn(|i| main_end[i].saturating_sub(main_start[i])),
                      std::array::from_fn(|i| kernel_end[i].saturating_sub(kernel_cpu_start[i])),
@@ -934,8 +941,11 @@ struct DependencyImage {
 
 /// Install the dependencies in the build's kernel from their image ([`prepare_dependencies`]).
 fn install_dependencies(cx: &mut Cx, image: &DependencyImage) {
-    cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&image.lease.path.join("kernel.image"), image.sections.clone())
+    let path = image.lease.path.join("kernel.image");
+    cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&path, image.sections.clone())
         .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
+    cx.e.m.root_kernels.sources.image = Some((path, image.sections.clone()));
+    cx.e.m.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
 }
 
 /// Load the bootstrap set's declarations into a separate expression store and environment sharing `names`,
@@ -1881,6 +1891,13 @@ fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts
     cx.artifacts.record_partial_axioms(k, &cx.e.m.st, consts.iter().copied(), &data.visibility);
     cx.artifacts.set(k, hash, origin);
     cx.artifacts.set_kernel(k, kernel.0);
+    // An import root of a later module may import this one: its kernel takes the section the module committed.
+    let (offset, len, kernel_hash) = artifact.place(Section::Kernel)?;
+    let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
+    let native = cx.artifacts.native(k, cx.e.m.modules.as_ref().expect("the build's modules"));
+    let sources = &mut cx.e.m.root_kernels.sources;
+    sources.imported.push((native, at));
+    sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     Ok(artifact)
 }
 

@@ -664,9 +664,12 @@ fn link_natives(objects: &[PathBuf], libraries: &[PathBuf]) -> PathBuf {
     let lib = crate::elab::lean_meta::cache_dir().join("native/libraries").join(format!("{}.so", &key.finalize().to_hex()[..32]));
     if lib.is_file() { return lib; }
     std::fs::create_dir_all(lib.parent().expect("the libraries' directory")).unwrap_or_else(|e| fail(&format!("{}: {e}", lib.display())));
-    // Linked beside its place and renamed into it, so that a library exists only complete.
+    // Linked beside its place and renamed into it, so that a library exists only complete. The inputs are one group: an
+    // archive's members are taken for any input's undefined symbols, whatever their order (lean-cvc5 lists libcadical.a
+    // before the libcvc5.a that needs it), as Lean's lld takes them.
     let tmp = lib.with_extension(format!("so.tmp{}", std::process::id()));
-    let status = Command::new("cc").arg("-shared").arg("-o").arg(&tmp).args(objects).args(libraries)
+    let status = Command::new("cc").arg("-shared").arg("-o").arg(&tmp)
+        .arg("-Wl,--start-group").args(objects).args(libraries).arg("-Wl,--end-group")
         .args(cxx_runtime(objects)).status().unwrap_or_else(|e| fail(&format!("cc: {e}")));
     if !status.success() { fail(&format!("linking the natives of {}: cc {status}", objects.iter().chain(libraries).map(|f| f.display().to_string()).collect::<Vec<_>>().join(" "))); }
     std::fs::rename(&tmp, &lib).unwrap_or_else(|e| fail(&format!("{}: {e}", lib.display())));

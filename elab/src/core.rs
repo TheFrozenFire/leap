@@ -660,6 +660,9 @@ pub enum ImportRootError {
     Unknown(Name),
     /// The imports reach the build's current module.
     Current(Name),
+    /// A module of the build this process has not loaded: neither among the dependencies nor a module it installed or
+    /// built, so neither its constants nor its kernel section are here.
+    NotLoaded(Name),
 }
 
 /// A running program's import root ([`Core::import_root`]).
@@ -703,10 +706,21 @@ impl Core for Meta {
         if let Some(current) = modules.current && imports.iter().any(|&(i, ..)| modules.loaded(i).contains(current)) {
             return Err(ImportRootError::Current(modules.name(current)));
         }
+        if let Some((_, sections)) = &self.root_kernels.sources.image
+            && let Some(&(i, ..)) = imports.iter().find(|&&(i, ..)| {
+                !sections.iter().any(|&(k, _)| k == i) && !self.root_kernels.sources.imported.iter().any(|(m, _)| m.index == i)
+            })
+        {
+            return Err(ImportRootError::NotLoaded(modules.name(i)));
+        }
         let r = modules.add_module(root, &imports, is_module);
         modules.set_server_level(r, server);
         let visible = modules.visible(r);
         let (view, order) = (modules.view(&visible), modules.import_order(r, &visible));
+        let partial_axioms = crate::build::artifacts::seen_as_axioms(&self.root_kernels.sources.partial_axioms, modules, &visible);
+        self.root_kernels.add_root(r, crate::meta::realize::Root {
+            name: self.st.names.display(root), imports: imports.iter().map(|&(i, ..)| i).collect(), partial_axioms, own_from: self.env.len(),
+        });
         Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
     }
     fn engine(&mut self) -> &mut Meta { self }
@@ -1904,7 +1918,7 @@ impl Core for Meta {
             return self.info.namespaces.contains(&n);
         };
         let exported = modules.visible(current);
-        self.info.namespace_modules(n).iter().any(|&m| m == crate::info::ALWAYS
+        self.info.namespace_modules(n).any(|m| m == crate::info::ALWAYS
             || (modules.is_module(current) && m != current && exported.exports(m)))
     }
     fn module_header(&self, module: Name) -> Option<crate::modules::ModuleHeader> {
@@ -1934,13 +1948,13 @@ impl Core for Meta {
     fn module_holders(&self, n: Name) -> Vec<Name> {
         let Some(modules) = self.modules.as_ref() else { return Vec::new() };
         let Some(i) = self.env.index_of(n) else { return Vec::new() };
-        // Every copy of the name the module loads: modules that realized it independently, neither importing the
-        // other, each installed their own, and import merges them.
-        let copies = std::iter::once(i).chain(self.env.copies(n).into_iter().flatten().map(|&j| j as usize))
-            .filter(|&j| self.loads_const(j));
+        // Every copy of the name, held by a module whose data the module loads: modules that realized it independently,
+        // neither importing the other, each installed their own or adopted an identical one, and import merges them. A
+        // module adopting the copy of a module the module does not load holds it all the same.
+        let copies = std::iter::once(i).chain(self.env.copies(n).into_iter().flatten().map(|&j| j as usize));
         let mut holders: Vec<Name> = Vec::new();
         for j in copies {
-            for m in modules.holders(self.visible_constants.as_ref(), j).filter(|&m| Some(m) != modules.current).map(|m| modules.name(m)) {
+            for m in modules.holders(self.visible_constants.as_ref(), j).filter(|&m| Some(m) != modules.current && self.loads_module_data(m)).map(|m| modules.name(m)) {
                 if !holders.contains(&m) { holders.push(m); }
             }
         }

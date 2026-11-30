@@ -190,6 +190,18 @@ pub fn load_bootstrap_mapped(
     Ok(input)
 }
 
+/// An import root's input ([`Input::new_root`]'s kind): the recorded dependency replay at its immutable mapping, as
+/// [`load_bootstrap_mapped`] loads it, for the declarations a running Lean program adds to an environment of its own
+/// imports. It publishes nothing.
+pub fn load_bootstrap_mapped_root(
+    backing: Backing,
+    sections: &[(u32, Digest)],
+    toolchain: Digest,
+    threads: NonZeroUsize,
+) -> io::Result<Input> {
+    load_bootstrap_mapped(backing, sections, toolchain, threads).map(Input::into_root)
+}
+
 fn from_image(image: Arc<Image>, threads: NonZeroUsize) -> io::Result<Input> {
     let nodes = Arena::from_base(base(image.clone(), image.records(NODES), decode_node));
     let meta = Arena::from_base(base(image.clone(), image.records(META), decode_meta));

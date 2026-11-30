@@ -9,7 +9,7 @@
 # free (host-disk.sh), warns when the plan's compute runs low (budget_warn), updates the progress dashboard
 # (dashboard/collect.py, which also follows the kernel-proof branch) and measures stock's baselines again when stale
 # (stock_baselines) and writes the day's Boat spend per VM and role (spend); every minute it keeps the pool's VMs'
-# lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled for 30 minutes (stop_idle;
+# lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled (stop_idle;
 # a lease or vm-wake resumes one); every five minutes it records whether each worker and kernel VM is busy
 # (busy_sample, for the spend table's idle hours); and it keeps main's artifact toolchain set published (leap_set). Runs
 # as the user service validate-watch.
@@ -124,6 +124,8 @@ main() {
     last=$(ls -d "$v"/[0-9][0-9][0-9][0-9]-[0-9][0-9][0-9][0-9]-*/revision 2>/dev/null | xargs -r stat -c %Y | sort -n | tail -1)
     due=1
     [ $(( $(date +%s) - ${last:-0} )) -ge "$VALIDATE_EVERY" ] || due=
+    # A pause (remote/validate-paused-until: Unix seconds, for a day's spend) holds new runs until then.
+    [ "$(date +%s)" -ge "$(cat "$R/validate-paused-until" 2>/dev/null || echo 0)" ] || due=
     boards=$(for r in $(grep -lxF "$head" "$v"/*/revision 2>/dev/null); do [ -e "$(dirname "$r")/passes.txt" ] && echo x; done | wc -l)
     # Keep the generation alive until the lane pins it. Checks must precede creation of a run.
     # The validation VMs serve the other lanes' shared jobs between validations, and a waiting validation's leases go

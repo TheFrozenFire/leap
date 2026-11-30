@@ -6,7 +6,6 @@ Mathlib.Algebra.Group.Submonoid.Units
 Mathlib.Algebra.Module.LinearMap.Star
 Mathlib.Algebra.MonoidAlgebra.Division
 Mathlib.Algebra.MvPolynomial.Division
-Mathlib.Algebra.MvPolynomial.SchwartzZippel
 Mathlib.Algebra.Order.CompleteField
 Mathlib.Algebra.Order.Floor.Div
 Mathlib.Algebra.Polynomial.Div
@@ -19,8 +18,6 @@ Mathlib.Algebra.Star.StarAlgHom
 Mathlib.Algebra.Star.StarRingHom
 Mathlib.Algebra.Tropical.Basic
 Mathlib.Analysis.Asymptotics.Defs
-Mathlib.Analysis.Asymptotics.TVS
-Mathlib.Analysis.Convex.Caratheodory
 Mathlib.Analysis.Normed.Operator.LinearIsometry
 Mathlib.Analysis.Real.Sqrt
 Mathlib.Basic.Complex.Basic
@@ -42,7 +39,6 @@ Mathlib.Combinatorics.Matroid.Dual
 Mathlib.Combinatorics.Matroid.Map
 Mathlib.Combinatorics.Matroid.Minor.Restrict
 Mathlib.Combinatorics.Quiver.Basic
-Mathlib.Combinatorics.SimpleGraph.Clique
 Mathlib.Combinatorics.SimpleGraph.Regularity.Equitabilise
 Mathlib.Combinatorics.SimpleGraph.Walk.Operations
 Mathlib.Control.Functor.Multivariate
@@ -80,7 +76,6 @@ Mathlib.LinearAlgebra.SModEq.Basic
 Mathlib.LinearAlgebra.TensorPower.Symmetric
 Mathlib.LinearAlgebra.TensorProduct.Associator
 Mathlib.LinearAlgebra.TensorProduct.DirectLimit
-Mathlib.LinearAlgebra.TensorProduct.Vanishing
 Mathlib.MeasureTheory.Function.SimpleFunc
 Mathlib.MeasureTheory.MeasurableSpace.Embedding
 Mathlib.MeasureTheory.Measure.Content
@@ -108,7 +103,6 @@ Mathlib.Tactic.Matrix.ListMatrix
 Mathlib.Tactic.Measurability
 Mathlib.Tactic.ModuleNF
 Mathlib.Tactic.Polyrith
-Mathlib.Topology.Algebra.Module.Spaces.ContinuousLinearMap
 Mathlib.Topology.Algebra.Module.Star
 Mathlib.Topology.Spectral.Prespectral
 Aeneas.Command.Decompose.Tests
@@ -124,9 +118,9 @@ Aeneas.Data.Coinductive.ITreeWP.DWP
 Aeneas.Data.Coinductive.ITreeWP.FunctionalWP
 Aeneas.Data.Coinductive.ITreeWP.Tests
 Aeneas.Data.Discriminant
-Aeneas.Data.Int
 Aeneas.Data.List.List
 Aeneas.Data.ListN
+Aeneas.Data.Nat
 Aeneas.Data.Range.DivRange.Basic
 Aeneas.Data.Range.DivRange.Lemmas
 Aeneas.Data.Range.DivRange.Notations

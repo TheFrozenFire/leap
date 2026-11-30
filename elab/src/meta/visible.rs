@@ -388,6 +388,10 @@ impl Meta {
     }
     /// Whether the current module's environment loads the environment's `i`-th constant (its module is in the
     /// module's import closure, or it is the module's own).
+    /// Whether the module loads module `m`'s data.
+    pub(crate) fn loads_module_data(&self, m: u32) -> bool {
+        self.loaded.as_ref().is_none_or(|l| l.contains(m))
+    }
     pub(crate) fn loads_const(&self, i: usize) -> bool {
         match (&self.modules, &self.loaded) {
             (Some(ms), Some(l)) => l.contains(ms.of_const(i)),
@@ -412,6 +416,7 @@ impl Meta {
         // No environment layer of an earlier module can be selected again: its journals' entries, taken in that
         // module's view, are settled before the view changes.
         self.settle_record_layers();
+        self.root_kernels.close();
         self.entries_changed();
         let modules = self.modules.as_mut().expect("enter_module without the snapshot's modules");
         let m = modules.index(module).unwrap_or_else(|| panic!("module {} not in the environment", self.st.names.display(module)));
