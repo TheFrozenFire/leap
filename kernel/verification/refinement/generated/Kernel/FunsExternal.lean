@@ -23,7 +23,7 @@ set_option maxHeartbeats 1000000
 set_option maxRecDepth 2048
 open Kernel
 
-/-! ### Remaining external declarations (112 of 492 template functions) -/
+/-! ### Remaining external declarations (111 of 492 template functions) -/
 
 /-- [core::alloc::layout::{core::alloc::layout::Layout}::from_size_alignment_unchecked]:
     Source: '/rustc/library/core/src/alloc/layout.rs', lines 156:4-156:96
@@ -435,17 +435,6 @@ def num_traits.cast.ToPrimitive.to_u32.default
         ok (some (U32.ofNatCore v.val (by simp [U32.max, U32.numBits, UScalarTy.numBits] at h ⊢; omega)))
       else
         ok none
-
-/-- [alloc::sync::{alloc::sync::Arc<T>}::make_mut]:
-    Source: '/rustc/library/alloc/src/sync.rs', lines 2646:4-2646:46
-    Name pattern: [alloc::sync::{alloc::sync::Arc<@T>}::make_mut]
-    Visibility: public -/
-@[rust_fun "alloc::sync::{alloc::sync::Arc<@T>}::make_mut"]
-axiom alloc.sync.Arc.make_mut
-  {T : Type _} {A : Type _} (corecloneCloneToUninitInst :
-  core.clone.CloneToUninit T) (coreallocAllocatorCloneInst :
-  core.alloc.AllocatorClone A) :
-  alloc.sync.Arc T → Result (T × (T → alloc.sync.Arc T))
 
 /-- [leap_kernel::parse::checkers::{leap_kernel::parse::checkers::Handle<T>}::wait]:
     Source: 'src/parse/checkers.rs', lines 14:4-16:5 -/
