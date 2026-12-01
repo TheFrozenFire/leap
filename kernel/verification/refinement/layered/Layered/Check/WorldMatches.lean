@@ -62,6 +62,7 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
     · cases hop
   authorizedNatReserved := hNat
   stringSchemaSupported := engineWorld_stringSchemaSupported hE.table hok.terms.nodesWF hlw
+    (ArenaExtends.refl _) (ArenaExtends.refl _) rfl rfl
   nonrecStructure := engineWorld_nonrecStructure hE.table
   ctorFieldsFitU32 := engineWorld_ctorFieldsFitU32 hE
   srcLevelCell := fun _ _ h => h

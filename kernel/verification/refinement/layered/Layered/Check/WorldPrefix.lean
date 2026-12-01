@@ -5,9 +5,8 @@ import Layered.Check.WorldMatches
 
 When engine `F`'s term arenas extend engine `M`'s and both share their environment, context and
 known constants, the world of `F` matches `M`: every read through `M`'s view agrees with `F`'s
-arenas. The two checks that read whole declarations through the term store, native arithmetic
-authorization and string-schema support, are premises: they must keep a positive answer on the
-extended store.
+arenas. Native arithmetic authorization, which reads whole declarations through the term store, is a
+premise: it must keep a positive answer on the extended store.
 -/
 
 set_option autoImplicit false
@@ -92,8 +91,7 @@ theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env
     (henv : F.env = M.env) (hctx : F.context = M.context) (hkn : F.known = M.known)
     (hauth : ∀ n, native.authorized M.t M.env M.context n = ok true →
       native.authorized F.t F.env F.context n = ok true)
-    (hstr : nbe.string_schema.supported M.t M.env M.known = ok true →
-      nbe.string_schema.supported F.t F.env F.known = ok true) :
+ :
     WorldMatches (engineWorld F) M where
   srcLevels := ⟨hlw.mem, fun _ _ h => engineWorld_level.mpr (LvlEval.mono hxL h),
     fun _ _ hlt h => LvlEval.of_extends hxL hlw (engineWorld_level.mp h) hlt⟩
@@ -137,7 +135,7 @@ theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env
     exact hwF.natOpMatch (engineView F) n s op rfl (by rw [view_name_env (show (engineView F).env = (engineView M).env from henv)]; exact hname) hop
   nativeAuthorized n op hop h := hwF.nativeAuthorized n op hop (hauth n h)
   authorizedNatReserved := hwF.authorizedNatReserved
-  stringSchemaSupported h := hwF.stringSchemaSupported (hstr h)
+  stringSchemaSupported := engineWorld_stringSchemaSupported hE.table hok.terms.nodesWF hlw hxN hxL henv hkn
   nonrecStructure vw n hvw h := by
     rw [view_eq hvw] at h
     exact hwF.nonrecStructure (engineView F) n rfl (by rw [view_nonrec_env (show (engineView F).env = (engineView M).env from henv)]; exact h)
