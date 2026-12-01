@@ -86,18 +86,19 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
           (eqReflRaw eq eu)) ∧
       d.unsafe_ = false ∧ d.«partial» = false ∧
       EnvOK inp.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
-      rows d.name = none ∧
+      rows d.name = none ∧ inp'.env.names = e3.names ∧ inp'.env.name_map = e3.name_map ∧
         DeclsKept inp.env e3 ∧ NamesGrow inp.env e3 ∧ NamesKeep inp.env e3 ∧
         EnvOK ck6.en.t e3 synthetic.Context.LIVE rows ∧ KnownOK e3 synthetic.Context.LIVE ck6.en.known ∧
         ck6.en.env = e3 ∧ ck6.en.context = synthetic.Context.LIVE ∧
         StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧ LevelArenaWF ck6.en.t.u.levels ∧
         NodeOverlayOK ck6.en ∧ MetaOverlayOK ck6.en ∧ ck6.en.locals.val ≠ [] ∧
-        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes ∧
+        ArenaExtends inp.t.scope.nodes ck6.en.t.scope.nodes ∧ ArenaExtends inp.t.u.levels ck6.en.t.u.levels ∧
         ∀ (W : World) (G : Ghost),
         StoreInv W G inp.checks e3 → PinD2StringFallback W → WorldMatches W ck6.en →
         (EnvOK inp'.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
           StoreOK inp'.t.u.levels inp'.t.scope ∧ LevelArenaWF inp'.t.u.levels ∧ InstOK inp'.t ∧
-          ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels) ∧
+          ArenaExtends inp.t.scope.nodes inp'.t.scope.nodes ∧ ArenaExtends inp.t.u.levels inp'.t.u.levels ∧
+          ArenaExtends ck6.en.t.u.levels inp'.t.u.levels) ∧
         ∃ τ u', ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧ Δ0.depth = 0 ∧ Δ0.params = d.params.val ∧
           Δ0.unsafe_ = false ∧ Δ0.partial_ = false ∧
           Derives W Δ0 (.infer .full CEnv.empty d.ty τ) ∧ Derives W Δ0 (.whnf τ (.sort u')) := by
@@ -474,7 +475,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       rw [cast_usize_val] at hnmCell; exact hnx3 _ _ hnmCell
     have hsafe := validate_quotient_safe (arena_index_of_cell hnw3 (by rw [cast_usize_val]; exact hnmCell3))
       hq (reserved_shape_quot (hnmEq ▸ hexp4)) hk hval
-    obtain ⟨hrn, -, -, -⟩ := env_insert_rows hE3.table hins
+    obtain ⟨hrn, -, hnames4, hmap4⟩ := env_insert_rows hE3.table hins
     have hE4 := hE3.insert_quot hins hk ⟨T, hT, hT0⟩ ⟨hsafe.1, hsafe.2.1⟩ (arenaCell_some_lt hnw3 hnmCell3)
     obtain ⟨t6', lv, lb, xs, hck6, _⟩ := hg6
     subst hck6
@@ -526,10 +527,10 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       hlen, hcellU, hcellV, hTsig ▸ hT, hdepQ, hdepM,
       ⟨val, val1, i7, eu, TC, hrow hr2, ⟨i3, i4, ctors, rec, refl, nst, all, res, idx, hvk, hnp, hni, hctors⟩,
         hvlen, hrow hr4, hcellE, hTIeq ▸ hTI0, hTC0, hmap'⟩,
-      hsafe.1, hsafe.2.1, hE4, hrn,
+      hsafe.1, hsafe.2.1, hE4, hrn, hnames4, hmap4,
       ((name_kept hquot).trans (name_kept hmk)).trans (name_kept heq),
       ((name_grow hquot).trans (name_grow hmk)).trans (name_grow heq), hK3,
-      hE3.grow hNodes hlw.mem hw6.mem hLev, hckk, hcke, hckc, hok6, hw6, hnb, hmb, hne6, hNodes, ?_⟩
+      hE3.grow hNodes hlw.mem hw6.mem hLev, hckk, hcke, hckc, hok6, hw6, hnb, hmb, hne6, hNodes, hLev, ?_⟩
     intro W G hstore hPinD2 hw
     obtain ⟨G1, Δ1, -, hstore1, -⟩ := checker_with_safety_grown_inv hstore heqck
     have hs5 : eqck1.en.s = eqck.en.s := by obtain ⟨_, _, _, _, rfl, _⟩ := hgE; rfl
@@ -551,7 +552,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
       rw [this] at hv2
       cases Result.ok_injective hv2
       rfl
-    refine ⟨⟨hE4.grow hNT hlw.mem hwT.mem (hLev.trans hxT), hokT, hwT, hiT, hNT, hLev.trans hxT⟩, ?_⟩
+    refine ⟨⟨hE4.grow hNT hlw.mem hwT.mem (hLev.trans hxT), hokT, hwT, hiT, hNT, hLev.trans hxT, hxT⟩, ?_⟩
     exact ⟨τ, u', Δ0, hl0, hdep0.trans hdep2, hpar0.trans (hpar2.trans hv2'), huns0.trans huns2,
       hpart0.trans hpart2, hd1, hd2⟩
   | _ =>
