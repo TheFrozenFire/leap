@@ -3261,6 +3261,18 @@ theorem sparse_key_spec {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U
             obtain ⟨G2, σ', hp2, hrepK, hagK, hresK, hbelK, huK⟩ := hloop1
             exact ⟨G2, hp1.trans hp2, σ', hrepK, hagK, hresK, hbelK, huK⟩
 
+/-- `fast_key_env` reads the metadata of its term first. -/
+theorem fast_key_env_meta {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32}
+    {r : core.result.Result nbe.EnvId nbe.Failure}
+    (h : nbe.Engine.fast_key_env en env1 e = ok (r, en')) {vw : nbe.View}
+    (hvw : nbe.Engine.view en = ok vw) : ∃ m, nbe.View.impl.meta vw e = ok m := by
+  unfold nbe.Engine.fast_key_env at h
+  obtain ⟨vw', hvw', h⟩ := bind_eq_ok h
+  rw [hvw] at hvw'
+  cases Result.ok_injective hvw'
+  obtain ⟨m, hm, _⟩ := bind_eq_ok h
+  exact ⟨m, hm⟩
+
 /-- Unconditional soundness theorem for `nbe.Engine.fast_key_env`, discharging `FastKeyEnvSpec W`. -/
 theorem fast_key_env_spec (W : World) : FastKeyEnvSpec W := by
   intro G Δ en en' env1 e σ r hinv hrep _ hallow h

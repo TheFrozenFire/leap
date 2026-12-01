@@ -35,15 +35,17 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
   decl := engineWorld_decl
   cls := engineWorld_cls hE.table
   known := rfl
-  metaHasFree := world_metaHasFree (fun _ => rfl) hok.terms hmb hpin
-  metaHasFreeTrue := world_metaHasFreeTrue (fun _ => rfl) hok.terms hmb
-  metaShortBound := world_metaShortBound (fun _ => rfl) hok.terms hmb
-  metaPolymorphic := world_metaPolymorphic (fun _ => rfl) hok.terms hmb (fun _ _ => engineWorld_level)
+  metaHasFree := world_metaHasFree (fun _ _ h => h) hok.terms hmb
+    (fun vw e n hvw hn => arenaCell_some_lt hok.terms.nodesWF (engineWorld_node hok.terms.nodesWF hnb vw e n hvw hn))
+    hpin
+  metaHasFreeTrue := world_metaHasFreeTrue (fun _ _ h => h) hok.terms hmb
+  metaShortBound := world_metaShortBound (fun _ _ h => h) hok.terms hmb
+  metaPolymorphic := world_metaPolymorphic (fun _ _ h => h) hok.terms hmb (fun _ _ => engineWorld_level)
     (fun _ => rfl)
-  metaKeySupportClosed := world_metaKeySupportClosed (fun _ => rfl) hok.terms hmb
-  metaKeySupportMasked := world_metaKeySupportMasked (fun _ => rfl) hok.terms hmb
-  metaMask := world_metaMask (fun _ => rfl) hok.terms hmb
-  metaShortBoundLe := world_metaShortBoundLe (fun _ => rfl) hok.terms hmb
+  metaKeySupportClosed := world_metaKeySupportClosed (fun _ _ h => h) hok.terms hmb
+  metaKeySupportMasked := world_metaKeySupportMasked (fun _ _ h => h) hok.terms hmb
+  metaMask := world_metaMask (fun _ _ h => h) hok.terms hmb
+  metaShortBoundLe := world_metaShortBoundLe (fun _ _ h => h) hok.terms hmb
   levelZero := engineWorld_levelZero hlw
   levelDefined := engineWorld_levelDefined hok hlw
   argsDefined := engineWorld_argsDefined hok hlw

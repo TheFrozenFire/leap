@@ -153,7 +153,8 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     nbe.Engine.view en = ok vw → nbe.View.class vw n = ok c → c = W.cls n
   known : en.known = W.known
   metaHasFree : ∀ (vw : nbe.View) (e : U32) (b : Bool),
-    nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok b → b = false → ¬ HasFree W e
+    nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok b → b = false →
+    ((∃ m, nbe.View.impl.meta vw e = ok m) ∨ ∃ n, nbe.View.node vw e = ok n) → ¬ HasFree W e
   metaHasFreeTrue : ∀ (vw : nbe.View) (e : U32),
     nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok true → HasFree W e
   metaShortBound : ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (sb : U16),
@@ -263,7 +264,7 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
     obtain ⟨_, _, _, _, henvV, _, _, _⟩ := view_spec hvw
     exact hw.cls _ n c hvw0 (by rw [view_class_env_only (henvV.trans henv).symm]; exact hc)
   known := hknown.trans hw.known
-  metaHasFree vw e b hvw hhf hfalse := by
+  metaHasFree vw e b hvw hhf hfalse hread := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
         en.env en.context en.locals.deref en.known) := rfl
     obtain ⟨htv, _, _, hmv, _, _, hlv, _⟩ := view_spec hvw
@@ -273,7 +274,15 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
         (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
       unfold nbe.View.has_free nbe.View.free nbe.View.impl.meta
       rw [hlvEq, hmv, hmeta, htv, ht]
-    exact hw.metaHasFree _ e b hvw0 (hEq ▸ hhf) hfalse
+    have hmEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+      unfold nbe.View.impl.meta
+      rw [hmv, hmeta, htv, ht]
+    obtain ⟨_, _, hnv, _, _, _, _, _⟩ := view_spec hvw
+    have hnEq : nbe.View.node vw e = nbe.View.node
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e :=
+      view_node_eq_of_fields (hnv.trans hnodes) (htv.trans ht)
+    exact hw.metaHasFree _ e b hvw0 (hEq ▸ hhf) hfalse (by rw [← hmEq, ← hnEq]; exact hread)
   metaHasFreeTrue vw e hvw hhf := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
         en.env en.context en.locals.deref en.known) := rfl

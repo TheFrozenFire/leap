@@ -550,7 +550,7 @@ theorem engineWorld_indResLevel (h : EnvOK en.t en.env ctx rows) (hw : LevelAren
 theorem not_hasFree_of_closed {e : U32} (hc : TermClosed en.t e) : ¬ HasFree (engineWorld en) e := by
   obtain ⟨raw, hr, h0⟩ := hc
   intro hf
-  have := hasFree_raw (W := engineWorld en) (nodes := arenaCell en.t.scope.nodes) (fun _ => rfl) hf hr
+  have := hasFree_raw (W := engineWorld en) (nodes := arenaCell en.t.scope.nodes) (fun _ _ h => h) hf hr
   omega
 
 theorem engineWorld_declNoFree (h : EnvOK en.t en.env ctx rows) :

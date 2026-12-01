@@ -143,8 +143,9 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
           exact Derives.eval_agree (hev0 Δ' hcur hΔ') rfl hAgree hRestr
   | false =>
     simp only [Bool.false_eq_true, ↓reduceIte] at h
-    have hnf : ¬ HasFree W e := hinv.world.metaHasFree vw e false hvw hb rfl
     obtain ⟨⟨r0, self1⟩, hfk, h⟩ := bind_eq_ok h
+    have hnf : ¬ HasFree W e :=
+      hinv.world.metaHasFree vw e false hvw hb rfl (.inl (fast_key_env_meta hfk hvw))
     obtain ⟨G1, hp1, hfkOut⟩ := fast_key_env_spec W hinv hrep hnf hallow hfk
     cases r0 with
     | Err e1 =>
