@@ -229,9 +229,9 @@ theorem value_type_closure_step {W : World} {fs : Proof.Core.Functions}
       (Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once
         (Proof.Core.body fs)) := by
   rw [Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.eq_body]
-  intro G Δ en en' hd sp ch args vs o r hinv hh hsp hbvs hbel hallow hheadUs hargUs h
+  intro G Δ en en' hd sp ch args vs o r hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs h
   core_opaque dsimp only [Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.body] at h
-  obtain ⟨G1, hp1, hspOut⟩ := hc.spine_type hinv hh hsp hbvs hbel hallow hheadUs hargUs h
+  obtain ⟨G1, hp1, hspOut⟩ := hc.spine_type hinv hh hcls hsp hbvs hbel hallow hheadUs hargUs h
   refine ⟨G1, hp1, ?_⟩
   cases r with
   | Err _ => trivial
@@ -304,7 +304,8 @@ private theorem value_type_neutral_cached {W G Δ} {en en' : nbe.Engine}
       · exact ⟨G, hp, trivial⟩
       · have hpA : EnginePost W G Δ en { en with depth := d1 } G :=
           hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
-        obtain ⟨G2, hpB, hcallOut⟩ := hc.value_type_c hinv1 hh hsp hbvs hbel hallow hheadUs hargUs hcall
+        obtain ⟨G2, hpB, hcallOut⟩ := hc.value_type_c hinv1 hh
+          (fun n ls c heq => hinv.valsClass v hd sp n ls c hsv heq) hsp hbvs hbel hallow hheadUs hargUs hcall
         have hpC : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
           hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
         refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩

@@ -340,7 +340,28 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
         exact ⟨d, us, σ₀, a, hd, hx.lvls hl, hlen, hroot, ha.mono hx, hcl,
           (hg.valOrigin ha).trans hGu, Evidence.mono_locals hg.locals hev⟩
       strSupported := fun hsup => hinv.extra.strSupported (by dsimp only [en'] at hsup; rw [heq] at hsup; exact hsup)
-      valsStr := valsStr_push_one hinv.extra.valsStr hvalsEq (fun _ h' => by cases h') }
+      valsStr := valsStr_push_one hinv.extra.valsStr hvalsEq (fun _ h' => by cases h')
+      localInferClearable := by dsimp only [en']; rw [heq]; exact hinv.extra.localInferClearable
+      localInfer := fun k v0 hk => by
+        dsimp only [en'] at hk; rw [heq] at hk
+        obtain ⟨root, e0, σ, τ, hkVal, hroot, hτ, hsc, hu, hev⟩ := hinv.extra.localInfer k v0 hk
+        exact ⟨root, e0, σ, τ, hkVal, hroot.mono hx, hτ.mono hx, hsc,
+          by rw [hg.valOrigin hτ]; exact hu, ScopedEvidence.mono hg.locals hg.scopes hev⟩
+      constInfer := fun k entry hk => by
+        dsimp only [en'] at hk; rw [heq] at hk
+        obtain ⟨sub, e0, n0, us, ls, f, d, τ, hkVal, hnd, hargs, hsub, hlvls, hsrc, hd, hlen, hτ, hcl, ho, hev, hchk⟩ :=
+          hinv.extra.constInfer k entry hk
+        exact ⟨sub, e0, n0, us, ls, f, d, τ, hkVal, hnd, hargs, hx.subst hsub, hx.lvls hlvls,
+          fun hs => (hsrc hs).mono hx, hd, hlen, hτ.mono hx, hcl,
+          (hg.valOrigin hτ).trans ho, Evidence.mono_locals hg.locals hev,
+          fun hne => by
+            obtain ⟨info, hsc, hsaf, hall, hsrcU⟩ := hchk hne
+            exact ⟨info, hg.scopes _ _ hsc, hsaf, hall, hsrcU⟩⟩
+      closed := fun v0 hv0 => by
+        dsimp only [en'] at hv0; rw [heq] at hv0
+        obtain ⟨a0, ha0, hcl0⟩ := hinv.extra.closed v0 hv0
+        exact ⟨a0, ha0.mono hx, hcl0⟩
+      unused0 := ⟨hx.vals _ _ hinv.extra.unused0.1, (hg.vals _ _ hinv.extra.unused0.1).trans hinv.extra.unused0.2⟩ }
   have hcl' : StoreClearable en'.s := by
     have hcl2 := hclPush hinv.clearable
     exact ⟨hcl2.imported, hcl2.frame_ids, hcl2.sparse_keys, hcl2.complete_envs, hcl2.list1,

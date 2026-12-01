@@ -206,11 +206,6 @@ def PiAvoids (W : World) : CVal → Prop
   | .lamType _ _ b => Avoids W b 0
   | _ => False
 
-def PiUses (W : World) : CVal → Prop
-  | .pi _ _ b => ¬ Avoids W b 0
-  | .lamType _ _ b => ¬ Avoids W b 0
-  | _ => False
-
 /-- Term `e` is `k` nested lambdas around `b` (`163810d336:Judgments.lean:533-535`). -/
 inductive LamsTo (W : World) : Std.U32 → Nat → Std.U32 → Prop where
   | zero {e} : LamsTo W e 0 e
@@ -825,7 +820,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | inferStr {Δ g σ e s τ} : W.node e = some (.Str s) →
       Derives W Δ (.stringType g (.str e) τ) → Derives W Δ (.infer g σ e τ)
   | appIOUses {Δ σ e f a T P A τ} : W.node e = some (.App f a) →
-      Derives W Δ (.infer .io σ f T) → Derives W Δ (.whnf T P) → IsPi P → PiUses W P →
+      Derives W Δ (.infer .io σ f T) → Derives W Δ (.whnf T P) → IsPi P →
       Derives W Δ (.eval σ a A) → Derives W Δ (.inst P A τ) → Derives W Δ (.infer .io σ e τ)
   | appIOAvoids {Δ σ e f a T P τ} : W.node e = some (.App f a) →
       Derives W Δ (.infer .io σ f T) → Derives W Δ (.whnf T P) → IsPi P → PiAvoids W P →
@@ -834,7 +829,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.infer .full σ f T) → Derives W Δ (.whnf T P) → IsPi P →
       Derives W Δ (.dom P D) → Derives W Δ (.infer .full σ a ta) →
       (dir = true → Derives W Δ (.conv D ta)) → (dir = false → Derives W Δ (.conv ta D)) →
-      PiUses W P → Derives W Δ (.eval σ a A) → Derives W Δ (.inst P A τ) →
+      Derives W Δ (.eval σ a A) → Derives W Δ (.inst P A τ) →
       Derives W Δ (.infer .full σ e τ)
   | appFullAvoids {Δ σ e f a T P D ta dir τ} : W.node e = some (.App f a) →
       Derives W Δ (.infer .full σ f T) → Derives W Δ (.whnf T P) → IsPi P →
@@ -842,6 +837,17 @@ inductive Derives (W : World) : Ctx → Form → Prop
       (dir = true → Derives W Δ (.conv D ta)) → (dir = false → Derives W Δ (.conv ta D)) →
       PiAvoids W P → Derives W Δ (.inst P .unused τ) →
       Derives W Δ (.infer .full σ e τ)
+  | appFullLamClosed {Δ σ e f dom body a dt u d k bt ta dir} :
+      W.node e = some (.App f a) → W.node f = some (.Lam dom body) →
+      Derives W Δ (.infer .full σ dom dt) → Derives W Δ (.whnf dt (.sort u)) →
+      Derives W Δ (.eval σ dom d) → σ.Below k → d.Below k →
+      Derives W Δ (.infer .full (σ.push (.rigidVar k d)) body bt) →
+      Derives W Δ (.infer .full σ a ta) →
+      (dir = true → Derives W Δ (.conv d ta)) → (dir = false → Derives W Δ (.conv ta d)) →
+      bt.Below 0 →
+      Derives W Δ (.infer .full σ e bt)
+  | inferAgree {Δ g σ σ' e τ} : Agree W e σ' σ → σ'.Restricts σ →
+      Derives W Δ (.infer g σ' e τ) → Derives W Δ (.infer g σ e τ)
   | lamIO {Δ σ σ' e dom body d} : W.node e = some (.Lam dom body) →
       Derives W Δ (.eval σ dom d) → Agree W e σ σ' → σ'.Restricts σ →
       Derives W Δ (.infer .io σ e (.lamType d σ' body))
@@ -952,7 +958,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.projType g s st n i τ)
   | projFieldsDone {Δ s n prop i T} : Derives W Δ (.projFields s n prop i i T T)
   | projFieldsUses {Δ s n prop f i T P D fv T' R} : f < i → Derives W Δ (.whnf T P) → IsPi P →
-      PiUses W P → (prop = true → Derives W Δ (.dom P D)) →
+      (prop = true → Derives W Δ (.dom P D)) →
       (prop = true → Derives W Δ (.propGuard prop D)) →
       Derives W Δ (.project s n f fv) → Derives W Δ (.inst P fv T') →
       Derives W Δ (.projFields s n prop (f + 1) i T' R) →
@@ -1150,12 +1156,15 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | inferConst h1 h2 h3 h4 h5 _ ih => intro _ hE; exact .inferConst h1 h2 h3 h4 h5 (ih hE)
   | inferNat h1 h2 h3 => intro _ _; exact .inferNat h1 h2 h3
   | inferStr h1 _ ih => intro _ hE; exact .inferStr h1 (ih hE)
-  | appIOUses h1 _ _ h4 h5 _ _ ih1 ih2 ih3 ih4 => intro _ hE; exact .appIOUses h1 (ih1 hE) (ih2 hE) h4 h5 (ih3 hE) (ih4 hE)
+  | appIOUses h1 _ _ h4 _ _ ih1 ih2 ih3 ih4 => intro _ hE; exact .appIOUses h1 (ih1 hE) (ih2 hE) h4 (ih3 hE) (ih4 hE)
   | appIOAvoids h1 _ _ h4 h5 _ ih1 ih2 ih3 => intro _ hE; exact .appIOAvoids h1 (ih1 hE) (ih2 hE) h4 h5 (ih3 hE)
-  | appFullUses h1 _ _ h4 _ _ _ _ h9 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
-    intro _ hE; exact .appFullUses h1 (ih1 hE) (ih2 hE) h4 (ih3 hE) (ih4 hE) (fun hd => ih5 hd hE) (fun hd => ih6 hd hE) h9 (ih7 hE) (ih8 hE)
+  | appFullUses h1 _ _ h4 _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hE; exact .appFullUses h1 (ih1 hE) (ih2 hE) h4 (ih3 hE) (ih4 hE) (fun hd => ih5 hd hE) (fun hd => ih6 hd hE) (ih7 hE) (ih8 hE)
   | appFullAvoids h1 _ _ h4 _ _ _ _ h9 _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
     intro _ hE; exact .appFullAvoids h1 (ih1 hE) (ih2 hE) h4 (ih3 hE) (ih4 hE) (fun hd => ih5 hd hE) (fun hd => ih6 hd hE) h9 (ih7 hE)
+  | appFullLamClosed h1 h2 _ _ _ h6 h7 _ _ _ _ h12 ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
+    intro _ hE; exact .appFullLamClosed h1 h2 (ih1 hE) (ih2 hE) (ih3 hE) h6 h7 (ih4 hE) (ih5 hE) (fun hd => ih6 hd hE) (fun hd => ih7 hd hE) h12
+  | inferAgree h1 h2 _ ih => intro _ hE; exact .inferAgree h1 h2 (ih hE)
   | lamIO h1 _ h3 h4 ih => intro _ hE; exact .lamIO h1 (ih hE) h3 h4
   | lamFull h1 _ _ _ h5 h6 _ h8 h9 ih1 ih2 ih3 ih4 =>
     intro _ hE; exact .lamFull h1 (ih1 hE) (ih2 hE) (ih3 hE) h5 h6 (ih4 hE) h8 h9
@@ -1200,8 +1209,8 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | projType _ h2 h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro _ hE; exact .projType (ih1 hE) h2 h3 h4 h5 (ih2 hE) (ih3 hE) (ih4 hE) (ih5 hE) (ih6 hE) h11 (ih7 hE) (ih8 hE)
   | projFieldsDone => intro _ _; exact .projFieldsDone
-  | projFieldsUses h1 _ h3 h4 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
-    intro _ hE; exact .projFieldsUses h1 (ih1 hE) h3 h4 (fun hp => ih2 hp hE) (fun hp => ih3 hp hE) (ih4 hE) (ih5 hE) (ih6 hE)
+  | projFieldsUses h1 _ h3 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    intro _ hE; exact .projFieldsUses h1 (ih1 hE) h3 (fun hp => ih2 hp hE) (fun hp => ih3 hp hE) (ih4 hE) (ih5 hE) (ih6 hE)
   | projFieldsAvoids h1 _ h3 h4 _ _ ih1 ih2 ih3 => intro _ hE; exact .projFieldsAvoids h1 (ih1 hE) h3 h4 (ih2 hE) (ih3 hE)
   | checkValueBase _ _ _ _ ih1 ih2 ih3 ih4 =>
     intro _ hE; exact .checkValueBase (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE)

@@ -190,7 +190,20 @@ theorem Inv.setRules {W G Δ} {en : nbe.Engine}
                 hinv.extra.rules n' rhs' l' v' hold
               exact ⟨d0, us0, σ0, a0, hd0, hx.lvls hl0, hlen0, hroot0, ha0.mono hx, hcl0, ho0, hev0⟩
           strSupported := hinv.extra.strSupported
-          valsStr := hinv.extra.valsStr } }
+          valsStr := hinv.extra.valsStr
+          localInferClearable := hinv.extra.localInferClearable
+          localInfer := fun k v0 hk => by
+            obtain ⟨root, e0, σ, τ, hkVal, hroot, hτ, hsc, hu, hev⟩ := hinv.extra.localInfer k v0 hk
+            exact ⟨root, e0, σ, τ, hkVal, hroot.mono hx, hτ.mono hx, hsc, hu, hev⟩
+          constInfer := fun k entry hk => by
+            obtain ⟨sub, e0, n0, us, ls, f, d, τ, hkVal, hnd, hargs, hsub, hlvls, hsrc, hd, hlen, hτ, hcl0, ho, hev, hchk⟩ :=
+              hinv.extra.constInfer k entry hk
+            exact ⟨sub, e0, n0, us, ls, f, d, τ, hkVal, hnd, hargs, hx.subst hsub, hx.lvls hlvls,
+              fun hs => (hsrc hs).mono hx, hd, hlen, hτ.mono hx, hcl0, ho, hev, hchk⟩
+          closed := fun v0 hv0 => by
+            obtain ⟨a0, ha0, hcl0⟩ := hinv.extra.closed v0 hv0
+            exact ⟨a0, ha0.mono hx, hcl0⟩
+          unused0 := hinv.extra.unused0 } }
 
 /-! ### 2. `Range`, `Enumerate`, `Slice`, `SmallVec`, and `Iter.find` Helpers -/
 

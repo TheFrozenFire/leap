@@ -457,7 +457,7 @@ theorem pi_apply_step {W : World} {fs : Proof.Core.Functions}
       huEi Δ (LocalOrigin.join_allows_refines (hEnvUs Δ hallowO) hallowA).1
     exact ⟨G1, hp1, .term (σ.push va) b, .term heiR,
       fun _ hP hva => CEnv.Below.push (CVal.Below.pi_inv hP) hva,
-      hRef, hallowEi, fun T hevT Δ' hcur hΔ' => .instPi (hevT Δ' hcur hΔ')⟩
+      hRef, hallowEi, fun _ T _ hevT Δ' hcur hΔ' => .instPi (hevT Δ' hcur hΔ')⟩
   | Closure p env1 b =>
     obtain ⟨d, σ, hsv, hpR, rfl, henvR, huP⟩ := hpiR
     obtain ⟨hEnvUsP, _, hFreeBP⟩ := hinv.closureOrigin.1 p d env1 b (.inr hsv)
@@ -485,7 +485,7 @@ theorem pi_apply_step {W : World} {fs : Proof.Core.Functions}
       huEi Δ (LocalOrigin.join_allows_refines (hEnvUs Δ hallowO) hallowA).1
     exact ⟨G1, hp1, .term (σ.push va) b, .term heiR,
       fun _ hP hva => CEnv.Below.push (CVal.Below.pi_inv hP) hva,
-      hRef, hallowEi, fun T hevT Δ' hcur hΔ' => .instPi (hevT Δ' hcur hΔ')⟩
+      hRef, hallowEi, fun _ T _ hevT Δ' hcur hΔ' => .instPi (hevT Δ' hcur hΔ')⟩
   | Value p =>
     obtain ⟨d, D0, env1, σ, b, hsv, hpR, rfl, henvR, huP⟩ := hpiR
     obtain ⟨⟨r0, self1⟩, hinst, h⟩ := bind_eq_ok h
@@ -513,7 +513,7 @@ theorem pi_apply_step {W : World} {fs : Proof.Core.Functions}
       have huVal : UsableBy (o.join (G.handles.val a)) (G1.handles.val val) := huτ.trans hjoinRef
       exact ⟨G1, hp1, .val τ, .val hτR, fun k hP hva => hscτ k ⟨hP, hva⟩,
         huVal, huVal Δ hallowOA,
-        fun T hEq Δ' hcur hΔ' => hEq ▸ hevτ Δ' hcur (hjoinRef Δ' hΔ')⟩
+        fun _ T hgrow hEq Δ' hcur hΔ' => hEq ▸ Evidence.mono_locals hgrow hevτ Δ' hcur (hjoinRef Δ' hΔ')⟩
 
 /-- Batch B step theorem for `nbe.Engine.instantiate` on `Proof.Core`. -/
 theorem instantiate_step {W : World} {fs : Proof.Core.Functions}

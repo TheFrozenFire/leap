@@ -411,7 +411,6 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
     (ihA : SoundnessMotive W g Δ (.infer .full σ a ta))
     (ihC1 : dir = true → SoundnessMotive W g Δ (.conv D ta))
     (ihC2 : dir = false → SoundnessMotive W g Δ (.conv ta D))
-    (_huses : PiUses W P)
     (ihEv : SoundnessMotive W g Δ (.eval σ a A))
     (ihI : SoundnessMotive W g Δ (.inst P A τ)) :
     SoundnessMotive W g Δ (.infer .full σ e τ) := by

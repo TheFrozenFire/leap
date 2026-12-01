@@ -217,10 +217,24 @@ theorem Inv.setNative {W G Δ} {en : nbe.Engine}
               hinv.extra.rules n0 rhs l v hmem
             exact ⟨d, us, σ₀, a, hd, hx.lvls hl, hlen, hroot, ha.mono hx, hcl, hGv, hev⟩
           strSupported := hinv.extra.strSupported
-          valsStr := hinv.extra.valsStr } }
+          valsStr := hinv.extra.valsStr
+          localInferClearable := hinv.extra.localInferClearable
+          localInfer := fun k v0 hk => by
+            obtain ⟨root, e0, σ, τ, hkVal, hroot, hτ, hsc, hu, hev⟩ := hinv.extra.localInfer k v0 hk
+            exact ⟨root, e0, σ, τ, hkVal, hroot.mono hx, hτ.mono hx, hsc, hu, hev⟩
+          constInfer := fun k entry hk => by
+            obtain ⟨sub, e0, n0, us, ls, f, d, τ, hkVal, hnd, hargs, hsub, hlvls, hsrc, hd, hlen, hτ, hcl, ho, hev, hchk⟩ :=
+              hinv.extra.constInfer k entry hk
+            exact ⟨sub, e0, n0, us, ls, f, d, τ, hkVal, hnd, hargs, hx.subst hsub, hx.lvls hlvls,
+              fun hs => (hsrc hs).mono hx, hd, hlen, hτ.mono hx, hcl, ho, hev, hchk⟩
+          closed := fun v0 hv0 => by
+            obtain ⟨a0, ha0, hcl0⟩ := hinv.extra.closed v0 hv0
+            exact ⟨a0, ha0.mono hx, hcl0⟩
+          unused0 := hinv.extra.unused0 } }
 
 theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Bool)}
-    (hinv : Inv W G Δ en) :
+    (hinv : Inv W G Δ en)
+    (hcl : ClosedCacheOK (EngineRd { en with s := { en.s with closed := c' } })) :
     EnginePost W G Δ en { en with s := { en.s with closed := c' } } G := by
   have hx : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with closed := c' } }) :=
     StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
@@ -262,7 +276,37 @@ theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Boo
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos
-      extra := hinv.extra.mono hx (.refl _ _) }
+      extra :=
+        { localIds := fun ctx idx ty val v0 hmem => by
+            obtain ⟨lid, info, T, hinf, h1, h2, h3, hsv, hT, hcl0, hgl, hGv⟩ :=
+              hinv.extra.localIds ctx idx ty val v0 hmem
+            exact ⟨lid, info, T, hx.locals _ _ hinf, h1, h2, h3, hx.vals v0 _ hsv, hT.mono hx, hcl0, hgl, hGv⟩
+          localsBacked := fun c i l0 hgl => by
+            obtain ⟨lid, info, hlid, hinf, hidx, hty, hval, hsv, hhd⟩ :=
+              hinv.extra.localsBacked c i l0 hgl
+            exact ⟨lid, info, hlid, hx.locals _ _ hinf, hidx, hty.mono hx, hval, hx.vals info.head _ hsv, hhd⟩
+          localValues := fun i v0 hget => by
+            obtain ⟨l0, hgl, hr, hcl0, hGv⟩ := hinv.extra.localValues i v0 hget
+            exact ⟨l0, hgl, hr.mono hx, hcl0, hGv⟩
+          noOpenLocals := hinv.extra.noOpenLocals
+          native := hinv.extra.native
+          rules := fun n0 rhs l v0 hmem => by
+            obtain ⟨d, us, σ₀, a, hd, hl, hlen, hroot, ha, hcl0, hGv, hev⟩ :=
+              hinv.extra.rules n0 rhs l v0 hmem
+            exact ⟨d, us, σ₀, a, hd, hx.lvls hl, hlen, hroot, ha.mono hx, hcl0, hGv, hev⟩
+          strSupported := hinv.extra.strSupported
+          valsStr := hinv.extra.valsStr
+          localInferClearable := hinv.extra.localInferClearable
+          localInfer := fun k v0 hk => by
+            obtain ⟨root, e0, σ, τ, hkVal, hroot, hτ, hsc, hu, hev⟩ := hinv.extra.localInfer k v0 hk
+            exact ⟨root, e0, σ, τ, hkVal, hroot.mono hx, hτ.mono hx, hsc, hu, hev⟩
+          constInfer := fun k entry hk => by
+            obtain ⟨sub, e0, n0, us, ls, f, d, τ, hkVal, hnd, hargs, hsub, hlvls, hsrc, hd, hlen, hτ, hcl0, ho, hev, hchk⟩ :=
+              hinv.extra.constInfer k entry hk
+            exact ⟨sub, e0, n0, us, ls, f, d, τ, hkVal, hnd, hargs, hx.subst hsub, hx.lvls hlvls,
+              fun hs => (hsrc hs).mono hx, hd, hlen, hτ.mono hx, hcl0, ho, hev, hchk⟩
+          closed := hcl
+          unused0 := hinv.extra.unused0 } }
 
 theorem Inv.setLocalValues {W G Δ} {en : nbe.Engine} {lv' : alloc.vec.Vec (Option nbe.V)}
     (hinv : Inv W G Δ en)
@@ -290,7 +334,774 @@ theorem Inv.setLocalValues {W G Δ} {en : nbe.Engine} {lv' : alloc.vec.Vec (Opti
 
 /-! ### 3. `closed`, `charge_probe`, `string_expansion_supported`, `string_parts`, `list`, `named` -/
 
-private theorem closed_loop_loop_store_eq {self : nbe.Engine} :
+private theorem vec_pop_spec_c1 {α : Type} {v v' : alloc.vec.Vec α} {o : Option α}
+    (h : alloc.vec.Vec.pop alloc.alloc.Global v = ok (o, v')) :
+    (o = none → v.val = [] ∧ v'.val = []) ∧
+    (∀ x, o = some x → v.val = v'.val ++ [x]) := by
+  unfold alloc.vec.Vec.pop at h
+  obtain ⟨ho, hv'⟩ := Prod.mk.inj (Result.ok_injective h)
+  constructor
+  · intro hn
+    rw [hn] at ho
+    have hnil : v.val = [] := List.getLast?_eq_none_iff.mp ho
+    refine ⟨hnil, ?_⟩
+    rw [← hv']; simp [hnil]
+  · intro x hs
+    rw [hs] at ho
+    have hne : v.val ≠ [] := by
+      intro hnil; simp [hnil] at ho
+    have hlast : v.val = v.val.dropLast ++ [x] := by
+      have h1 := List.dropLast_append_getLast hne
+      have h2 : v.val.getLast hne = x := by
+        have h3 := List.getLast?_eq_some_getLast hne
+        rw [ho] at h3; exact Option.some.inj h3.symm
+      rw [h2] at h1; exact h1.symm
+    have hdl : v'.val = v.val.dropLast := by
+      rw [← hv', alloc.vec.Vec.from_val, List.dropLast_eq_take]
+    rw [hdl]; exact hlast
+
+private theorem vec_index_mut_usize_c1 {α : Type} {v : alloc.vec.Vec α} {i : Usize}
+    {x : α} {back : α → alloc.vec.Vec α}
+    (h : alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice α) v i = ok (x, back)) :
+    i.val < v.val.length ∧ v.val[i.val]? = some x ∧ ∀ y, (back y).val = v.val.set i.val y := by
+  rw [alloc.vec.Vec.index_mut_slice_index] at h
+  unfold alloc.vec.Vec.index_mut_usize at h
+  obtain ⟨x0, hx0, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold alloc.vec.Vec.index_usize at hx0
+  cases hg : v.val[i.val]? with
+  | none => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at hx0; exact absurd hx0 (by simp)
+  | some y =>
+    rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at hx0
+    cases Result.ok_injective hx0
+    exact ⟨(List.getElem?_eq_some_iff.mp hg).1, rfl, fun z => alloc.vec.Vec.set_val_eq v i z⟩
+
+private theorem vec_index_usize_eq_c1 {α : Type} {v : alloc.vec.Vec α} {i : Usize} {x : α}
+    (h : alloc.vec.Vec.index (core.slice.index.SliceIndexUsizeSlice α) v i = ok x) :
+    v.val[i.val]? = some x := by
+  rw [alloc.vec.Vec.index_slice_index] at h
+  unfold alloc.vec.Vec.index_usize at h
+  cases hg : v.val[i.val]? with
+  | none => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; exact absurd h (by simp)
+  | some y => rw [alloc.vec.Vec.getElem?_Nat_eq, hg] at h; cases Result.ok_injective h; rfl
+
+private theorem countOnes_eq_bitsBelow_c1 (k n : Nat) :
+    StdModel.countOnes k n = bitsBelow n k := by
+  induction k generalizing n with
+  | zero => rfl
+  | succ k ih =>
+    simp only [StdModel.countOnes, bitsBelow, List.range_succ_eq_map, List.filter_cons,
+      List.filter_map]
+    have hmap : ((List.range k).filter (fun x => n.testBit (Nat.succ x))).length =
+        ((List.range k).filter (fun x => (n / 2).testBit x)).length := by
+      congr 1; apply List.filter_congr; intro x _
+      simp [Nat.testBit_succ]
+    have hih := ih (n / 2)
+    simp only [bitsBelow] at hih
+    rcases Nat.mod_two_eq_zero_or_one n with h | h
+    · simp only [h, Nat.testBit_zero, show (0 : Nat) ≠ 1 by decide, decide_false,
+        Bool.false_eq_true, ↓reduceIte, List.length_map, Function.comp_def, hmap, hih, Nat.zero_add]
+    · simp only [h, Nat.testBit_zero, decide_true, ↓reduceIte, List.length_cons,
+        List.length_map, Function.comp_def, hmap, hih]
+      omega
+
+private theorem u64_count_ones_eq_bitsBelow_c1 {m : U64} {r : U32}
+    (h : core.num.U64.count_ones m = ok r) : r.val = bitsBelow m.val 64 := by
+  have hEq := countOnes_eq_bitsBelow_c1 64 m.val
+  unfold core.num.U64.count_ones at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h
+    simpa using hEq
+  · simp at h
+
+private theorem bitsBelow_lt_of_testBit {m : Nat} {i k : Nat}
+    (hik : i < k) (hb : m.testBit i = true) : bitsBelow m i < bitsBelow m k := by
+  induction k with
+  | zero => omega
+  | succ k ih =>
+    unfold bitsBelow
+    rw [List.range_succ, List.filter_append, List.length_append]
+    by_cases heq : i = k
+    · subst heq
+      simp only [List.filter_cons, hb, ↓reduceIte, List.filter_nil, List.length_cons, List.length_nil]
+      omega
+    · have hlt : i < k := by omega
+      have h1 := ih hlt
+      unfold bitsBelow at h1; omega
+
+private theorem push_spine_args_loop_spec :
+    ∀ {iter : core.slice.iter.Iter nbe.V} {todo todo' : alloc.vec.Vec (nbe.V × Bool)},
+      nbe.View.push_spine_args_loop iter todo = ok todo' →
+      todo'.val = todo.val ++ (iter.slice.val.drop iter.i).map (·, false) := by
+  partial_induct nbe.View.push_spine_args_loop
+  intro loop ih iter todo todo' h
+  dsimp only at h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  by_cases hlt : iter.i < iter.slice.val.length
+  · have hltl : iter.i < iter.slice.len := by simpa [Slice.len] using hlt
+    simp only [hltl, ↓reduceDIte] at hnext
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    obtain ⟨todo1, hpush, h⟩ := bind_eq_ok h
+    have hp := vec_push_eq hpush
+    have h1 := ih h; dsimp only at h1
+    rw [h1, hp, List.append_assoc, List.singleton_append, List.drop_eq_getElem_cons hlt, List.map_cons]
+    rfl
+  · have hnot : ¬ (iter.i < iter.slice.len) := by simpa [Slice.len] using hlt
+    simp only [hnot, ↓reduceDIte] at hnext
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h
+    rw [List.drop_eq_nil_of_le (Nat.le_of_not_lt hlt)]
+    simp
+
+private theorem push_closed_frame_loop_spec :
+    ∀ {iter : core.slice.iter.Iter nbe.V} {todo todo' : alloc.vec.Vec (nbe.V × Bool)},
+      nbe.View.push_closed_frame_loop iter todo = ok todo' →
+      todo'.val = todo.val ++ (iter.slice.val.drop iter.i).map (·, false) := by
+  partial_induct nbe.View.push_closed_frame_loop
+  intro loop ih iter todo todo' h
+  dsimp only at h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  by_cases hlt : iter.i < iter.slice.val.length
+  · have hltl : iter.i < iter.slice.len := by simpa [Slice.len] using hlt
+    simp only [hltl, ↓reduceDIte] at hnext
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    obtain ⟨todo1, hpush, h⟩ := bind_eq_ok h
+    have hp := vec_push_eq hpush
+    have h1 := ih h; dsimp only at h1
+    rw [h1, hp, List.append_assoc, List.singleton_append, List.drop_eq_getElem_cons hlt, List.map_cons]
+    rfl
+  · have hnot : ¬ (iter.i < iter.slice.len) := by simpa [Slice.len] using hlt
+    simp only [hnot, ↓reduceDIte] at hnext
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h
+    rw [List.drop_eq_nil_of_le (Nat.le_of_not_lt hlt)]
+    simp
+
+private theorem push_env_values_loop0_loop0_spec :
+    ∀ {iter : core.slice.iter.Iter nbe.V} {todo todo' : alloc.vec.Vec (nbe.V × Bool)},
+      nbe.View.push_env_values_loop0_loop0 iter todo = ok todo' →
+      todo'.val = todo.val ++ (iter.slice.val.drop iter.i).map (·, false) := by
+  partial_induct nbe.View.push_env_values_loop0_loop0
+  intro loop ih iter todo todo' h
+  dsimp only at h
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  by_cases hlt : iter.i < iter.slice.val.length
+  · have hltl : iter.i < iter.slice.len := by simpa [Slice.len] using hlt
+    simp only [hltl, ↓reduceDIte] at hnext
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    obtain ⟨todo1, hpush, h⟩ := bind_eq_ok h
+    have hp := vec_push_eq hpush
+    have h1 := ih h; dsimp only at h1
+    rw [h1, hp, List.append_assoc, List.singleton_append, List.drop_eq_getElem_cons hlt, List.map_cons]
+    rfl
+  · have hnot : ¬ (iter.i < iter.slice.len) := by simpa [Slice.len] using hlt
+    simp only [hnot, ↓reduceDIte] at hnext
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h
+    rw [List.drop_eq_nil_of_le (Nat.le_of_not_lt hlt)]
+    simp
+
+private theorem push_closed_frame_spec {vw : nbe.View} {start : U32} {mask : U64}
+    {todo todo' : alloc.vec.Vec (nbe.V × Bool)}
+    (h : nbe.View.push_closed_frame vw start mask todo = ok todo') :
+    ∃ added, todo'.val = todo.val ++ added ∧
+      (∀ x d, (x, d) ∈ added → d = false) ∧
+      ∀ (j : Nat) (v : nbe.V), j < bitsBelow mask.val 64 →
+        vw.s.frame_values.val[start.val + j]? = some v → (v, false) ∈ added := by
+  unfold nbe.View.push_closed_frame at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨cnt, hcnt, h⟩ := bind_eq_ok h
+  obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+  obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  have hcntVal := u64_count_ones_eq_bitsBelow_c1 hcnt
+  have hi1Val : i1.val = start.val + cnt.val := by
+    have hadd : UScalar.add (UScalar.cast .Usize start) (UScalar.cast .Usize cnt) = ok i1 := hi1
+    unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
+    split at hadd
+    · cases Result.ok_injective hadd
+      simp only [UScalar.ofNatCore_val_eq, cast_u32_usize_val]
+    · simp at hadd
+  obtain ⟨_, _, hslVal⟩ := vec_index_range_spec hsl
+  rw [cast_u32_usize_val, hi1Val] at hslVal
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  have hloop := push_closed_frame_loop_spec h
+  refine ⟨(sl.val.drop 0).map (·, false), hloop, ?_, ?_⟩
+  · intro x d hm
+    simp only [List.mem_map, Prod.mk.injEq] at hm
+    obtain ⟨_, _, _, rfl⟩ := hm; rfl
+  · intro j v hj hget
+    have hjc : j < cnt.val := hcntVal ▸ hj
+    have hmemSl : v ∈ sl.val := by
+      rw [hslVal]
+      have htake : ((vw.s.frame_values.val.drop start.val).take (start.val + cnt.val - start.val))[j]? = some v := by
+        rw [List.getElem?_take_of_lt (by omega), List.getElem?_drop, hget]
+      exact List.mem_of_getElem? htake
+    simpa using List.mem_map_of_mem (f := (·, false)) hmemSl
+
+private theorem push_env_values_loop0_extends {self : nbe.View} {t : term.Terms}
+    {s : nbe.Store} {e : env.Environment} {c : synthetic.Context} {k : nbe.Known} :
+    ∀ {e1 : nbe.EnvId} {todo todo' : alloc.vec.Vec (nbe.V × Bool)},
+      nbe.View.push_env_values_loop0 self t s e c k e1 todo = ok todo' →
+      ∃ added, todo'.val = todo.val ++ added ∧ ∀ x d, (x, d) ∈ added → d = false := by
+  partial_induct nbe.View.push_env_values_loop0
+  intro loop ih e1 todo todo' h
+  dsimp only at h
+  simp only [lift, bind_ok] at h
+  obtain ⟨en, _, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨node, _, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨b, _, h⟩ := bind_eq_ok h
+      split at h
+      · obtain ⟨df, _, h⟩ := bind_eq_ok h
+        obtain ⟨i5, _, h⟩ := bind_eq_ok h
+        obtain ⟨s1, _, h⟩ := bind_eq_ok h
+        obtain ⟨iter, _, h⟩ := bind_eq_ok h
+        refine ⟨_, push_env_values_loop0_loop0_spec h, fun x d hm => ?_⟩
+        simp only [List.mem_map, Prod.mk.injEq] at hm
+        obtain ⟨_, _, _, rfl⟩ := hm; rfl
+      · obtain ⟨todo1, hcf, h⟩ := bind_eq_ok h
+        obtain ⟨a1, h1, hf1, _⟩ := push_closed_frame_spec hcf
+        obtain ⟨a2, h2, hf2⟩ := ih h
+        refine ⟨a1 ++ a2, by rw [h2, h1, List.append_assoc], fun x d hm => ?_⟩
+        rcases List.mem_append.mp hm with hmem | hmem
+        · exact hf1 x d hmem
+        · exact hf2 x d hmem
+    · obtain ⟨todo1, hpush, h⟩ := bind_eq_ok h
+      obtain ⟨a2, h2, hf2⟩ := ih h
+      refine ⟨(node.value, false) :: a2, by rw [h2, vec_push_eq hpush, List.append_assoc]; rfl,
+        fun x d hm => ?_⟩
+      rcases List.mem_cons.mp hm with heq | hmem
+      · cases heq; rfl
+      · exact hf2 x d hmem
+  · cases Result.ok_injective h
+    exact ⟨[], by simp, fun _ _ hm => nomatch hm⟩
+
+private theorem push_env_values_loop0_spec_aux {R₀ : Rd} {self : nbe.View}
+    {t : term.Terms} {s : nbe.Store} {e : env.Environment} {c : synthetic.Context} {k : nbe.Known}
+    (henvs : s.envs = R₀.s.envs) (hfv : s.frame_values = R₀.s.frame_values)
+    {rk : RKind} {h0 : rk.Handle} {c0 : rk.Code} (hrep : Reads R₀ rk h0 c0) :
+    match rk, h0, c0 with
+    | .env, e1, σ =>
+      ∀ {todo todo' : alloc.vec.Vec (nbe.V × Bool)},
+        nbe.View.push_env_values_loop0 self t s e c k e1 todo = ok todo' →
+        ∃ added, todo'.val = todo.val ++ added ∧
+          (∀ x d, (x, d) ∈ added → d = false) ∧
+          ∀ (i : Nat) (a : CVal), σ.cells[i]? = some (some a) →
+            ∃ v, ReadsVal R₀ v a ∧ (v, false) ∈ added
+    | _, _, _ => True := by
+  induction hrep with
+  | root he hf hl _ =>
+    intro todo todo' h
+    rw [nbe.View.push_env_values_loop0.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨en, hen, h⟩ := bind_eq_ok h
+    have hget := vec_index_usize_eq_c1 hen
+    rw [henvs, cast_u32_usize_val] at hget
+    unfold Rd.envAt at he
+    rw [hget] at he; cases he
+    dsimp only [Rd.EnvCore.ofNode] at *
+    simp only [hl, show ¬ (0#u32 > 0#u32) by decide, ↓reduceIte] at h
+    cases Result.ok_injective h
+    exact ⟨[], by simp, fun _ _ hm => by simp at hm, fun _ _ hc => by dsimp only [CEnv.cells] at hc; simp at hc⟩
+  | @cons env0 node f g a cells he hf hl hs ha hp _ ihp =>
+    intro todo todo' h
+    rw [nbe.View.push_env_values_loop0.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨en, hen, h⟩ := bind_eq_ok h
+    have hget := vec_index_usize_eq_c1 hen
+    rw [henvs, cast_u32_usize_val] at hget
+    unfold Rd.envAt at he
+    rw [hget] at he; cases he
+    dsimp only [Rd.EnvCore.ofNode] at *
+    have hpos : en.len > 0#u32 := by
+      change (0 : Nat) < en.len.val; omega
+    simp only [hpos, ↓reduceIte] at h
+    obtain ⟨nd, hnd, h⟩ := bind_eq_ok h
+    have hget2 := vec_index_usize_eq_c1 hnd
+    rw [henvs, cast_u32_usize_val] at hget2
+    rw [hget] at hget2; cases hget2
+    simp only [hf, bne_self_eq_false, Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨todo1, hpush, h⟩ := bind_eq_ok h
+    obtain ⟨added, htodo', hfalse, hcov⟩ := ihp h
+    refine ⟨(en.value, false) :: added, by rw [htodo', vec_push_eq hpush, List.append_assoc]; rfl, ?_, ?_⟩
+    · intro x d hm
+      rcases List.mem_cons.mp hm with heq | hmem
+      · cases heq; rfl
+      · exact hfalse x d hmem
+    · intro i x hx
+      dsimp only [CEnv.cells] at hx
+      cases i with
+      | zero =>
+        simp only [List.getElem?_cons_zero, Option.some.injEq] at hx
+        cases hx
+        exact ⟨en.value, ha, by simp⟩
+      | succ i =>
+        simp only [List.getElem?_cons_succ] at hx
+        obtain ⟨v, hv, hmem⟩ := hcov i x hx
+        exact ⟨v, hv, List.mem_cons_of_mem _ hmem⟩
+  | @dense env0 node f vs vals he hne hdense hge _ hvlen hlen hvals hreads _ =>
+    intro todo todo' h
+    rw [nbe.View.push_env_values_loop0.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨en, hen, h⟩ := bind_eq_ok h
+    have hget := vec_index_usize_eq_c1 hen
+    rw [henvs, cast_u32_usize_val] at hget
+    unfold Rd.envAt at he
+    rw [hget] at he; cases he
+    dsimp only [Rd.EnvCore.ofNode] at *
+    by_cases hpos : en.len > 0#u32
+    · simp only [hpos, ↓reduceIte] at h
+      obtain ⟨nd, hnd, h⟩ := bind_eq_ok h
+      have hget2 := vec_index_usize_eq_c1 hnd
+      rw [henvs, cast_u32_usize_val] at hget2
+      rw [hget] at hget2; cases hget2
+      have hneB : (en.frame_start != nbe.NONE) = true := bne_iff_ne.mpr hne
+      simp only [hneB, ↓reduceIte] at h
+      obtain ⟨b, hb, h⟩ := bind_eq_ok h
+      have hbTrue : b = true := by
+        unfold nbe.is_dense_frame at hb
+        simp only [hneB, ↓reduceIte] at hb
+        obtain ⟨df, hdf, hb⟩ := bind_eq_ok hb
+        have hdfEq : df = DENSE_FRAME_MASK := Result.ok_injective (hdf.symm.trans dense_frame_val)
+        subst hdfEq
+        simp only [lift, bind_ok] at hb
+        cases Result.ok_injective hb
+        simpa [isDenseFrameWord, hneB] using hdense
+      subst hbTrue
+      simp only [↓reduceIte] at h
+      obtain ⟨df, hdf, h⟩ := bind_eq_ok h
+      have hdfEq : df = DENSE_FRAME_MASK := Result.ok_injective (hdf.symm.trans dense_frame_val)
+      subst hdfEq
+      obtain ⟨i5, hi5, h⟩ := bind_eq_ok h
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+      unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+      cases Result.ok_injective hiter
+      have hloop := push_env_values_loop0_loop0_spec h
+      have hstartVal : (UScalar.cast .Usize (en.frame_start &&& ~~~DENSE_FRAME_MASK)).val =
+          en.frame_start.val - DENSE_FRAME_MASK.val := by
+        rw [cast_u32_usize_val, dense_word_clear_mask hge]
+      have hi5Val : i5.val = (en.frame_start.val - DENSE_FRAME_MASK.val) + en.len.val := by
+        have hadd : UScalar.add (UScalar.cast .Usize (en.frame_start &&& ~~~DENSE_FRAME_MASK))
+            (UScalar.cast .Usize en.len) = ok i5 := hi5
+        unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
+        split at hadd
+        · cases Result.ok_injective hadd
+          simp only [UScalar.ofNatCore_val_eq, hstartVal, cast_u32_usize_val]
+        · simp at hadd
+      obtain ⟨_, _, hs1Val⟩ := vec_index_range_spec hs1
+      rw [hstartVal, hi5Val] at hs1Val
+      refine ⟨(s1.val.drop 0).map (·, false), hloop, ?_, ?_⟩
+      · intro x d hm
+        simp only [List.mem_map, Prod.mk.injEq] at hm
+        obtain ⟨_, _, _, rfl⟩ := hm; rfl
+      · intro i a ha
+        dsimp only [CEnv.cells] at ha
+        rw [List.getElem?_map] at ha
+        cases hvi : vals[i]? with
+        | none => rw [hvi] at ha; cases ha
+        | some a0 =>
+          rw [hvi] at ha; cases ha
+          have hi : i < vals.length := (List.getElem?_eq_some_iff.mp hvi).1
+          have hvs : i < vs.length := by omega
+          have haEq : vals[i]'hi = a := by rw [List.getElem?_eq_getElem hi] at hvi; exact Option.some.inj hvi
+          have hfvI := hvals i hvs
+          unfold denseFrameValue at hfvI
+          have hmemS1 : vs[i]'hvs ∈ s1.val := by
+            rw [hs1Val]
+            have htake : ((s.frame_values.val.drop (en.frame_start.val - DENSE_FRAME_MASK.val)).take
+                ((en.frame_start.val - DENSE_FRAME_MASK.val) + en.len.val -
+                  (en.frame_start.val - DENSE_FRAME_MASK.val)))[i]? = some (vs[i]'hvs) := by
+              rw [List.getElem?_take_of_lt (by omega), List.getElem?_drop, hfv, hfvI]
+            exact List.mem_of_getElem? htake
+          refine ⟨vs[i]'hvs, haEq ▸ hreads i hvs, ?_⟩
+          simpa using List.mem_map_of_mem (f := (·, false)) hmemS1
+    · simp only [hpos, ↓reduceIte] at h
+      cases Result.ok_injective h
+      have hlen0 : en.len.val = 0 := by
+        have hnot : ¬ (0 < en.len.val) := hpos; omega
+      have hvals0 : vals.length = 0 := by omega
+      exact ⟨[], by simp, fun _ _ hm => by simp at hm, fun i a ha => by
+        dsimp only [CEnv.cells] at ha
+        rw [List.getElem?_eq_none (by simp [hvals0])] at ha; cases ha⟩
+  | @frame env0 node fr f cells he hne hdense hfr _ _ hclen hnone hsome hfvReads _ _ =>
+    intro todo todo' h
+    rw [nbe.View.push_env_values_loop0.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨en, hen, h⟩ := bind_eq_ok h
+    have hget := vec_index_usize_eq_c1 hen
+    rw [henvs, cast_u32_usize_val] at hget
+    unfold Rd.envAt at he
+    rw [hget] at he; cases he
+    dsimp only [Rd.EnvCore.ofNode] at *
+    by_cases hpos : en.len > 0#u32
+    · simp only [hpos, ↓reduceIte] at h
+      obtain ⟨nd, hnd, h⟩ := bind_eq_ok h
+      have hget2 := vec_index_usize_eq_c1 hnd
+      rw [henvs, cast_u32_usize_val] at hget2
+      rw [hget] at hget2; cases hget2
+      have hneB : (en.frame_start != nbe.NONE) = true := bne_iff_ne.mpr hne
+      simp only [hneB, ↓reduceIte] at h
+      obtain ⟨b, hb, h⟩ := bind_eq_ok h
+      have hbFalse : b = false := by
+        unfold nbe.is_dense_frame at hb
+        simp only [hneB, ↓reduceIte] at hb
+        obtain ⟨df, hdf, hb⟩ := bind_eq_ok hb
+        have hdfEq : df = DENSE_FRAME_MASK := Result.ok_injective (hdf.symm.trans dense_frame_val)
+        subst hdfEq
+        simp only [lift, bind_ok] at hb
+        cases Result.ok_injective hb
+        simpa [isDenseFrameWord, hneB] using hdense
+      subst hbFalse
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨todo1, hcf, h⟩ := bind_eq_ok h
+      obtain ⟨a1, ha1, hf1, hcov1⟩ := push_closed_frame_spec hcf
+      obtain ⟨a2, ha2, hf2⟩ := push_env_values_loop0_extends h
+      refine ⟨a1 ++ a2, by rw [ha2, ha1, List.append_assoc], ?_, ?_⟩
+      · intro x d hm
+        rcases List.mem_append.mp hm with h1 | h2
+        · exact hf1 x d h1
+        · exact hf2 x d h2
+      · intro i a ha
+        dsimp only [CEnv.cells] at ha
+        have hi : i < cells.length := (List.getElem?_eq_some_iff.mp ha).1
+        have hbit : fr.mask.val.testBit i = true := by
+          cases htb : fr.mask.val.testBit i with
+          | true => rfl
+          | false =>
+            have hn := (hnone i hi).mpr htb
+            rw [ha] at hn; cases hn
+        have hi64 : i < 64 := by
+          by_contra hge
+          have hlt : fr.mask.val < 2 ^ 64 := fr.mask.hBounds
+          have hfalse : fr.mask.val.testBit i = false :=
+            Nat.testBit_eq_false_of_lt (Nat.lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by omega) (by omega)))
+          rw [hfalse] at hbit; cases hbit
+        have hbb : bitsBelow fr.mask.val i < bitsBelow fr.mask.val 64 :=
+          bitsBelow_lt_of_testBit hi64 hbit
+        have hisSome := hsome i a ha
+        cases hfvI : frameValue R₀.s fr i with
+        | none => rw [hfvI] at hisSome; simp at hisSome
+        | some v =>
+          have hvRead := hfvReads i a ha v hfvI
+          have hfrStart : en.frame_start = fr.start := congrArg FrameRegion.start hfr
+          have hfrMask : en.presence = fr.mask := congrArg FrameRegion.mask hfr
+          have hgetS : s.frame_values.val[en.frame_start.val + bitsBelow en.presence.val i]? = some v := by
+            rw [hfv, hfrStart, hfrMask]; exact hfvI
+          have hmem1 := hcov1 (bitsBelow en.presence.val i) v (hfrMask ▸ hbb) hgetS
+          exact ⟨v, hvRead, List.mem_append_left _ hmem1⟩
+    · simp only [hpos, ↓reduceIte] at h
+      cases Result.ok_injective h
+      have hlen0 : en.len.val = 0 := by
+        have hnot : ¬ (0 < en.len.val) := hpos; omega
+      exact ⟨[], by simp, fun _ _ hm => by simp at hm, fun i a ha => by
+        dsimp only [CEnv.cells] at ha
+        rw [List.getElem?_eq_none (by omega)] at ha; cases ha⟩
+  | @chain env0 node fr f g cells tail width he hne hdense hfr h64 _ hp htailPos hclen hndLen hnone hsome hfvReads ihp _ =>
+    intro todo todo' h
+    rw [nbe.View.push_env_values_loop0.eq_def] at h
+    simp only [lift, bind_ok] at h
+    obtain ⟨en, hen, h⟩ := bind_eq_ok h
+    have hget := vec_index_usize_eq_c1 hen
+    rw [henvs, cast_u32_usize_val] at hget
+    unfold Rd.envAt at he
+    rw [hget] at he; cases he
+    dsimp only [Rd.EnvCore.ofNode] at *
+    have hpos : en.len > 0#u32 := by change (0 : Nat) < en.len.val; omega
+    simp only [hpos, ↓reduceIte] at h
+    obtain ⟨nd, hnd, h⟩ := bind_eq_ok h
+    have hget2 := vec_index_usize_eq_c1 hnd
+    rw [henvs, cast_u32_usize_val] at hget2
+    rw [hget] at hget2; cases hget2
+    have hneB : (en.frame_start != nbe.NONE) = true := bne_iff_ne.mpr hne
+    simp only [hneB, ↓reduceIte] at h
+    obtain ⟨b, hb, h⟩ := bind_eq_ok h
+    have hbFalse : b = false := by
+      unfold nbe.is_dense_frame at hb
+      simp only [hneB, ↓reduceIte] at hb
+      obtain ⟨df, hdf, hb⟩ := bind_eq_ok hb
+      have hdfEq : df = DENSE_FRAME_MASK := Result.ok_injective (hdf.symm.trans dense_frame_val)
+      subst hdfEq
+      simp only [lift, bind_ok] at hb
+      cases Result.ok_injective hb
+      simpa [isDenseFrameWord, hneB] using hdense
+    subst hbFalse
+    simp only [Bool.false_eq_true, ↓reduceIte] at h
+    obtain ⟨todo1, hcf, h⟩ := bind_eq_ok h
+    obtain ⟨a1, ha1, hf1, hcov1⟩ := push_closed_frame_spec hcf
+    obtain ⟨a2, ha2, hf2, hcov2⟩ := ihp h
+    refine ⟨a1 ++ a2, by rw [ha2, ha1, List.append_assoc], ?_, ?_⟩
+    · intro x d hm
+      rcases List.mem_append.mp hm with h1 | h2
+      · exact hf1 x d h1
+      · exact hf2 x d h2
+    · intro i a ha
+      dsimp only [CEnv.cells] at ha
+      by_cases hi : i < cells.length
+      · rw [List.getElem?_append_left hi] at ha
+        have hbit : fr.mask.val.testBit i = true := by
+          cases htb : fr.mask.val.testBit i with
+          | true => rfl
+          | false =>
+            have hn := (hnone i hi).mpr htb
+            rw [ha] at hn; cases hn
+        have hi64 : i < 64 := by
+          by_contra hge
+          have hlt : fr.mask.val < 2 ^ 64 := fr.mask.hBounds
+          have hfalse : fr.mask.val.testBit i = false :=
+            Nat.testBit_eq_false_of_lt (Nat.lt_of_lt_of_le hlt (Nat.pow_le_pow_right (by omega) (by omega)))
+          rw [hfalse] at hbit; cases hbit
+        have hbb : bitsBelow fr.mask.val i < bitsBelow fr.mask.val 64 :=
+          bitsBelow_lt_of_testBit hi64 hbit
+        have hisSome := hsome i a ha
+        cases hfvI : frameValue R₀.s fr i with
+        | none => rw [hfvI] at hisSome; simp at hisSome
+        | some v =>
+          have hvRead := hfvReads i a ha v hfvI
+          have hfrStart : en.frame_start = fr.start := congrArg FrameRegion.start hfr
+          have hfrMask : en.presence = fr.mask := congrArg FrameRegion.mask hfr
+          have hgetS : s.frame_values.val[en.frame_start.val + bitsBelow en.presence.val i]? = some v := by
+            rw [hfv, hfrStart, hfrMask]; exact hfvI
+          have hmem1 := hcov1 (bitsBelow en.presence.val i) v (hfrMask ▸ hbb) hgetS
+          exact ⟨v, hvRead, List.mem_append_left _ hmem1⟩
+      · rw [List.getElem?_append_right (Nat.le_of_not_lt hi)] at ha
+        obtain ⟨v, hv, hmem2⟩ := hcov2 (i - cells.length) a ha
+        exact ⟨v, hv, List.mem_append_right _ hmem2⟩
+  | _ => trivial
+
+private theorem push_env_values_loop0_spec {R₀ : Rd} {self : nbe.View}
+    {t : term.Terms} {s : nbe.Store} {e : env.Environment} {c : synthetic.Context} {k : nbe.Known}
+    (henvs : s.envs = R₀.s.envs) (hfv : s.frame_values = R₀.s.frame_values)
+    {e1 : nbe.EnvId} {σ : CEnv} (hrep : EnvRep R₀ e1 σ)
+    {todo todo' : alloc.vec.Vec (nbe.V × Bool)}
+    (h : nbe.View.push_env_values_loop0 self t s e c k e1 todo = ok todo') :
+    ∃ added, todo'.val = todo.val ++ added ∧
+      (∀ x d, (x, d) ∈ added → d = false) ∧
+      ∀ (i : Nat) (a : CVal), σ.cells[i]? = some (some a) →
+        ∃ v, ReadsVal R₀ v a ∧ (v, false) ∈ added :=
+  push_env_values_loop0_spec_aux henvs hfv hrep h
+
+private theorem push_spine_args_spec {R₀ : Rd} {vw : nbe.View} {sp : U32}
+    {todo todo' : alloc.vec.Vec (nbe.V × Bool)}
+    (hsp : vw.s.spines = R₀.s.spines) (hsa : vw.s.spine_args = R₀.s.spine_args)
+    (h : nbe.View.push_spine_args vw sp todo = ok todo') :
+    ∃ added, todo'.val = todo.val ++ added ∧
+      (∀ x d, (x, d) ∈ added → d = false) ∧
+      ∀ args, Reads R₀ .spine sp args →
+        ∀ a ∈ args, ∃ v, ReadsVal R₀ v a ∧ (v, false) ∈ added := by
+  unfold nbe.View.push_spine_args at h
+  obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at hiter
+  cases Result.ok_injective hiter
+  have hloop := push_spine_args_loop_spec h
+  unfold nbe.View.args at hsl
+  simp only [lift, bind_ok] at hsl
+  obtain ⟨node, hnode, hsl⟩ := bind_eq_ok hsl
+  have hgetN := vec_index_usize_eq_c1 hnode
+  rw [hsp, cast_u32_usize_val] at hgetN
+  obtain ⟨iEnd, hiEnd, hsl⟩ := bind_eq_ok hsl
+  have hiEndVal : iEnd.val = node.start.val + node.len.val := by
+    have hadd : UScalar.add node.start node.len = ok iEnd := hiEnd
+    unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
+    split at hadd
+    · cases Result.ok_injective hadd
+      simp only [UScalar.ofNatCore_val_eq]
+    · simp at hadd
+  obtain ⟨_, _, hslVal⟩ := vec_index_range_spec hsl
+  rw [cast_u32_usize_val, cast_u32_usize_val, hiEndVal, hsa] at hslVal
+  refine ⟨(sl.val.drop 0).map (·, false), hloop, ?_, ?_⟩
+  · intro x d hm
+    simp only [List.mem_map, Prod.mk.injEq] at hm
+    obtain ⟨_, _, _, rfl⟩ := hm; rfl
+  · intro args hargs a ha
+    cases hargs with
+    | @spine _ nd vs _ hnd hvlen hlen hvsAt hreads =>
+      rw [hgetN] at hnd; cases hnd
+      obtain ⟨idx, hidx, rfl⟩ := List.getElem_of_mem ha
+      have hidxVs : idx < vs.length := by omega
+      have hgetA := hvsAt idx hidxVs
+      have hmemSl : vs[idx]'hidxVs ∈ sl.val := by
+        rw [hslVal]
+        have htake : ((R₀.s.spine_args.val.drop node.start.val).take
+            (node.start.val + node.len.val - node.start.val))[idx]? = some (vs[idx]'hidxVs) := by
+          rw [List.getElem?_take_of_lt (by omega), List.getElem?_drop, hgetA]
+        exact List.mem_of_getElem? htake
+      refine ⟨vs[idx]'hidxVs, hreads idx hidxVs, ?_⟩
+      simpa using List.mem_map_of_mem (f := (·, false)) hmemSl
+
+private def ClosedListOK (R₀ : Rd) (cl : List (Option Bool)) : Prop :=
+  ∀ (v : nbe.V), cl[v.val]? = some (some true) → ∃ a, ReadsVal R₀ v a ∧ Closed a
+
+private def ChildCovered (cl : List (Option Bool)) (rest : List (nbe.V × Bool)) (c : nbe.V) : Prop :=
+  cl[c.val]? = some (some true) ∨ ∃ b, (c, b) ∈ rest
+
+private def EnvCovered (R₀ : Rd) (cl : List (Option Bool)) (rest : List (nbe.V × Bool)) (e : nbe.EnvId) : Prop :=
+  ∀ σ, EnvRep R₀ e σ →
+    ∀ (i : Nat) (a : CVal), σ.cells[i]? = some (some a) →
+      ∃ c, ReadsVal R₀ c a ∧ ChildCovered cl rest c
+
+@[reducible]
+private def PendingBody (R₀ : Rd) (cl : List (Option Bool)) (rest : List (nbe.V × Bool))
+    (val : nbe.Val) : Prop :=
+  match val with
+  | .Neutral h sp =>
+      (match h with
+       | .Var _ _ => False
+       | .Proj _ _ s4 => ChildCovered cl rest s4
+       | _ => True) ∧
+      (∀ args, Reads R₀ .spine sp args →
+        ∀ a ∈ args, ∃ c, ReadsVal R₀ c a ∧ ChildCovered cl rest c)
+  | .Lam _ env1 _ => EnvCovered R₀ cl rest env1
+  | .Pi _ env1 _ => EnvCovered R₀ cl rest env1
+  | .LamType dom env1 _ =>
+      ChildCovered cl rest dom ∧ EnvCovered R₀ cl rest env1
+  | _ => True
+
+private def PendingOK (R₀ : Rd) (cl : List (Option Bool)) (todo : List (nbe.V × Bool)) : Prop :=
+  ∀ (j : Nat) (v : nbe.V),
+    todo[j]? = some (v, true) →
+    ∃ val, R₀.slotVal v = some val ∧ PendingBody R₀ cl (todo.drop (j + 1)) val
+
+private theorem childCovered_mono {cl cl' : List (Option Bool)} {r1 r2 : List (nbe.V × Bool)} {c : nbe.V}
+    (hcl : ∀ (u : nbe.V), cl[u.val]? = some (some true) → cl'[u.val]? = some (some true))
+    (hr : ∀ x b, (x, b) ∈ r1 → ChildCovered cl' r2 x)
+    (h : ChildCovered cl r1 c) : ChildCovered cl' r2 c := by
+  rcases h with h1 | ⟨b, h2⟩
+  · exact .inl (hcl c h1)
+  · exact hr c b h2
+
+private theorem pendingOK_step {R₀ : Rd} {cl cl' : List (Option Bool)}
+    {todo1 extra : List (nbe.V × Bool)} {v5 : nbe.V} {done1 : Bool}
+    (hpend : PendingOK R₀ cl (todo1 ++ [(v5, done1)]))
+    (hcl : ∀ (u : nbe.V), cl[u.val]? = some (some true) → cl'[u.val]? = some (some true))
+    (hv5 : ChildCovered cl' extra v5) :
+    ∀ j v, j < todo1.length → (todo1 ++ extra)[j]? = some (v, true) →
+      ∃ val, R₀.slotVal v = some val ∧ PendingBody R₀ cl' ((todo1 ++ extra).drop (j + 1)) val := by
+  intro j v hj hget
+  rw [List.getElem?_append_left hj] at hget
+  have hgetOld : (todo1 ++ [(v5, done1)])[j]? = some (v, true) := by
+    rw [List.getElem?_append_left hj]; exact hget
+  obtain ⟨val, hsv, hbody⟩ := hpend j v hgetOld
+  have hdropOld : (todo1 ++ [(v5, done1)]).drop (j + 1) = todo1.drop (j + 1) ++ [(v5, done1)] := by
+    rw [List.drop_append_of_le_length (by omega)]
+  have hdropNew : (todo1 ++ extra).drop (j + 1) = todo1.drop (j + 1) ++ extra := by
+    rw [List.drop_append_of_le_length (by omega)]
+  have hlift : ∀ x b, (x, b) ∈ (todo1 ++ [(v5, done1)]).drop (j + 1) →
+      ChildCovered cl' ((todo1 ++ extra).drop (j + 1)) x := by
+    intro x b hmem
+    rw [hdropOld, List.mem_append, List.mem_singleton] at hmem
+    rcases hmem with h1 | h2
+    · exact .inr ⟨b, by rw [hdropNew]; exact List.mem_append_left _ h1⟩
+    · cases h2
+      rcases hv5 with hc | ⟨b', hb'⟩
+      · exact .inl hc
+      · exact .inr ⟨b', by rw [hdropNew]; exact List.mem_append_right _ hb'⟩
+  refine ⟨val, hsv, ?_⟩
+  cases val with
+  | Neutral h sp =>
+    refine ⟨?_, fun args hargs a ha => ?_⟩
+    · cases h with
+      | Var _ _ => exact hbody.1
+      | Proj _ _ s4 => exact childCovered_mono hcl hlift hbody.1
+      | _ => trivial
+    · obtain ⟨c, hc, hcov⟩ := hbody.2 args hargs a ha
+      exact ⟨c, hc, childCovered_mono hcl hlift hcov⟩
+  | Lam _ env1 _ =>
+    intro σ hσ i a ha
+    obtain ⟨c, hc, hcov⟩ := hbody σ hσ i a ha
+    exact ⟨c, hc, childCovered_mono hcl hlift hcov⟩
+  | Pi _ env1 _ =>
+    intro σ hσ i a ha
+    obtain ⟨c, hc, hcov⟩ := hbody σ hσ i a ha
+    exact ⟨c, hc, childCovered_mono hcl hlift hcov⟩
+  | LamType dom env1 _ =>
+    refine ⟨childCovered_mono hcl hlift hbody.1, fun σ hσ i a ha => ?_⟩
+    obtain ⟨c, hc, hcov⟩ := hbody.2 σ hσ i a ha
+    exact ⟨c, hc, childCovered_mono hcl hlift hcov⟩
+  | _ => trivial
+
+private theorem closed_of_pending_top {W G Δ} {en : nbe.Engine}
+    (hinv : Inv W G Δ en) {cl : List (Option Bool)} {todo1 : List (nbe.V × Bool)} {v5 : nbe.V}
+    (hcl : ClosedListOK (EngineRd en) cl)
+    (hpend : PendingOK (EngineRd en) cl (todo1 ++ [(v5, true)])) :
+    ∃ a, ReadsVal (EngineRd en) v5 a ∧ Closed a := by
+  have htop : (todo1 ++ [(v5, true)])[todo1.length]? = some (v5, true) := by
+    rw [List.getElem?_append_right (Nat.le_refl _), Nat.sub_self]; rfl
+  obtain ⟨val, hsv, hbody⟩ := hpend todo1.length v5 htop
+  have hdrop : (todo1 ++ [(v5, true)]).drop (todo1.length + 1) = [] :=
+    List.drop_eq_nil_of_le (by simp)
+  have hcov_closed : ∀ {c a}, ReadsVal (EngineRd en) c a → ChildCovered cl [] c → Closed a := by
+    intro c a hrc hc
+    rcases hc with h1 | ⟨_, h2⟩
+    · obtain ⟨a', ha', hcl'⟩ := hcl c h1
+      rw [Reads.functional hrc ha']; exact hcl'
+    · cases h2
+  have hslot : ∃ sl, en.s.vals.val[v5.val]? = some sl ∧ sl.val = val := by
+    unfold Rd.slotVal at hsv
+    cases hg : en.s.vals.val[v5.val]? with
+    | none => rw [hg] at hsv; simp at hsv
+    | some sl => rw [hg] at hsv; exact ⟨sl, rfl, Option.some.inj (by simpa using hsv)⟩
+  obtain ⟨sl, hsl, hvalEq⟩ := hslot
+  obtain ⟨a, ha⟩ := hinv.valsRead v5 sl hsl
+  refine ⟨a, ha, fun k => ?_⟩
+  cases ha with
+  | neutral hv hh hsp =>
+    rw [hsv] at hv; cases hv
+    rw [hdrop] at hbody
+    refine .neutral ?_ ?_
+    · cases hh with
+      | rigid _ => exact False.elim hbody.1
+      | @loc lid info τ hloc hty =>
+        obtain ⟨_, ty0, hty0, hcl0, _⟩ := hinv.localHead lid info hloc
+        rw [Reads.functional hty hty0]
+        exact .loc (hcl0 k)
+      | const _ => exact .const
+      | proj hr => exact .proj (hcov_closed hr hbody.1 k)
+    · intro arg hmem
+      obtain ⟨c, hrc, hcov⟩ := hbody.2 _ hsp arg hmem
+      exact hcov_closed hrc hcov k
+  | lam hv henv =>
+    rw [hsv] at hv; cases hv
+    rw [hdrop] at hbody
+    cases ‹CEnv› with
+    | mk f cells =>
+      exact .lam (CEnv.Below.mk fun a ha => by
+        obtain ⟨i, hi, hget⟩ := List.getElem_of_mem ha
+        obtain ⟨c, hrc, hcov⟩ := hbody _ henv i a (List.getElem?_eq_getElem hi ▸ congrArg some hget)
+        exact hcov_closed hrc hcov k)
+  | pi hv henv =>
+    rw [hsv] at hv; cases hv
+    rw [hdrop] at hbody
+    cases ‹CEnv› with
+    | mk f cells =>
+      exact .pi (CEnv.Below.mk fun a ha => by
+        obtain ⟨i, hi, hget⟩ := List.getElem_of_mem ha
+        obtain ⟨c, hrc, hcov⟩ := hbody _ henv i a (List.getElem?_eq_getElem hi ▸ congrArg some hget)
+        exact hcov_closed hrc hcov k)
+  | lamType hv hdom henv =>
+    rw [hsv] at hv; cases hv
+    rw [hdrop] at hbody
+    cases ‹CEnv› with
+    | mk f cells =>
+      exact .lamType (hcov_closed hdom hbody.1 k) (CEnv.Below.mk fun a ha => by
+        obtain ⟨i, hi, hget⟩ := List.getElem_of_mem ha
+        obtain ⟨c, hrc, hcov⟩ := hbody.2 _ henv i a (List.getElem?_eq_getElem hi ▸ congrArg some hget)
+        exact hcov_closed hrc hcov k)
+  | sort _ _ => exact .sort
+  | nat _ _ => exact .nat
+  | str _ => exact .str
+  | unused _ => exact .unused
+
+private theorem closed_loop_loop_spec {W G Δ} {en₀ : nbe.Engine}
+    (hinv : Inv W G Δ en₀) {self : nbe.Engine} :
     ∀ {todo : alloc.vec.Vec (nbe.V × Bool)} {t : term.Terms}
       {e : env.Environment} {c : synthetic.Context} {s : nbe.Store}
       {v : alloc.vec.Vec U32} {v1 : alloc.vec.Vec (U32 × Option U32)}
@@ -302,136 +1113,492 @@ private theorem closed_loop_loop_store_eq {self : nbe.Engine} :
       {root : nbe.V} {res : Bool} {s' : nbe.Store},
       nbe.Engine.closed_loop_loop self todo t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2
         a b3 i4 v4 o1 b4 root = ok (res, s') →
-      ∃ cl', s' = { s with closed := cl' } := by
+      (∃ cl0, s = { en₀.s with closed := cl0 }) →
+      ClosedListOK (EngineRd en₀) s.closed.val →
+      PendingOK (EngineRd en₀) s.closed.val todo.val →
+      (∃ cl', s' = { en₀.s with closed := cl' } ∧ ClosedListOK (EngineRd en₀) cl'.val ∧
+        (res = true →
+          (∀ (u : nbe.V), s.closed.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
+          (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true)))) := by
   partial_induct nbe.Engine.closed_loop_loop
-  intro loop ih todo t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3 i4 v4 o1 b4 root res s' h
+  intro loop ih todo t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3 i4 v4 o1 b4 root res s'
+    h hsEq hclOK hpendOK
+  obtain ⟨cl0, rfl⟩ := hsEq
   dsimp only at h
-  obtain ⟨⟨o2, todo1⟩, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨o2, todo1⟩, hpop, h⟩ := bind_eq_ok h
+  obtain ⟨hpopNone, hpopSome⟩ := vec_pop_spec_c1 hpop
   cases o2 with
   | none =>
-    obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨s.closed, rfl⟩
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    obtain ⟨hnil, _⟩ := hpopNone rfl
+    exact ⟨cl0, rfl, hclOK, fun _ => ⟨fun _ h => h, fun _ _ hm => by rw [hnil] at hm; cases hm⟩⟩
   | some p =>
     obtain ⟨v5, done1⟩ := p
+    have htodoEq : todo.val = todo1.val ++ [(v5, done1)] := hpopSome (v5, done1) rfl
     simp only [lift, bind_ok] at h
-    obtain ⟨o3, _, h⟩ := bind_eq_ok h
+    obtain ⟨o3, ho3, h⟩ := bind_eq_ok h
+    have ho3Get := vec_index_usize_eq_c1 ho3
+    rw [cast_u32_usize_val] at ho3Get
     obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
-    have hs1Shape : (∃ cl1 todo2, s1 = .inl (cl1, todo2)) ∨
-        (∃ cl1 todo2 t' e' c' v' v1' v2' t1' t2' v3' i' b' k' o' b1' i1' i2' i3' b2' a' b3' i4' v4' o1' b4' root',
-          s1 = .inr (.inl (t', e', c', { s with closed := cl1 }, v', v1', v2', t1', t2', v3',
-            i', b', k', o', b1', i1', i2', i3', b2', a', b3', i4', v4', o1', b4', root', todo2))) ∨
-        (∃ res' cl1, s1 = .inr (.inr (res', { s with closed := cl1 }))) := by
-      cases o3 with
-      | none =>
-        cases done1 with
-        | true =>
-          simp only [↓reduceIte] at hs1
-          obtain ⟨⟨_, back⟩, _, hs1⟩ := bind_eq_ok hs1
+    -- Helper: setting an entry of cl0 to `some false` preserves `ClosedListOK`.
+    have hsetFalse : ∀ (clA : alloc.vec.Vec (Option Bool)) (idx : Usize) (x : Option Bool)
+        (back : Option Bool → alloc.vec.Vec (Option Bool)),
+        ClosedListOK (EngineRd en₀) clA.val →
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option Bool)) clA idx = ok (x, back) →
+        ClosedListOK (EngineRd en₀) (back (some false)).val := by
+      intro clA idx x back hok hm u hu
+      obtain ⟨_, _, hback⟩ := vec_index_mut_usize_c1 hm
+      rw [hback] at hu
+      by_cases heq : u.val = idx.val
+      · rw [heq, List.getElem?_set_self (by obtain ⟨hlt, _, _⟩ := vec_index_mut_usize_c1 hm; exact hlt)] at hu
+        cases hu
+      · rw [List.getElem?_set_ne (Ne.symm heq)] at hu
+        exact hok u hu
+    -- Helper: setting a `none` entry `v5` to `some true` given `Closed` preserves `ClosedListOK` & monotonicity.
+    have hsetTrue : ∀ (x : Option Bool) (back : Option Bool → alloc.vec.Vec (Option Bool)),
+        alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option Bool))
+          cl0 (UScalar.cast .Usize v5) = ok (x, back) →
+        (∃ a0, ReadsVal (EngineRd en₀) v5 a0 ∧ Closed a0) →
+        ClosedListOK (EngineRd en₀) (back (some true)).val ∧
+        (back (some true)).val[v5.val]? = some (some true) ∧
+        (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → (back (some true)).val[u.val]? = some (some true)) := by
+      intro x back hm hclV5
+      obtain ⟨hlt, _, hback⟩ := vec_index_mut_usize_c1 hm
+      rw [cast_u32_usize_val] at hlt
+      refine ⟨?_, ?_, ?_⟩
+      · intro u hu
+        rw [hback, cast_u32_usize_val] at hu
+        by_cases heq : u.val = v5.val
+        · have huv : u = v5 := UScalar.eq_of_val_eq heq
+          subst huv; exact hclV5
+        · rw [List.getElem?_set_ne (Ne.symm heq)] at hu
+          exact hclOK u hu
+      · rw [hback, cast_u32_usize_val, List.getElem?_set_self hlt]
+      · intro u hu
+        rw [hback, cast_u32_usize_val]
+        by_cases heq : u.val = v5.val
+        · rw [heq, List.getElem?_set_self hlt]
+        · rw [List.getElem?_set_ne (Ne.symm heq)]; exact hu
+    cases o3 with
+    | none =>
+      cases done1 with
+      | true =>
+        simp only [↓reduceIte] at hs1
+        obtain ⟨⟨_, back⟩, hm, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        have hclV5 := closed_of_pending_top hinv hclOK (htodoEq ▸ hpendOK)
+        obtain ⟨hcl1, hv5True, hmono⟩ := hsetTrue _ _ hm hclV5
+        have hpend1 : PendingOK (EngineRd en₀) (back (some true)).val todo1.val := by
+          intro j u hget
+          have hj : j < todo1.length := (List.getElem?_eq_some_iff.mp hget).1
+          have h1 := pendingOK_step (todo1 := todo1.val) (extra := []) (htodoEq ▸ hpendOK) hmono (.inl hv5True)
+            j u hj (by simpa using hget)
+          simpa using h1
+        obtain ⟨cl', hs', hcl', hres⟩ := ih h ⟨back (some true), rfl⟩ hcl1 hpend1
+        refine ⟨cl', hs', hcl', fun htrue => ?_⟩
+        obtain ⟨hkeep, hall⟩ := hres htrue
+        refine ⟨fun u hu => hkeep u (hmono u hu), fun u d hmem => ?_⟩
+        rw [htodoEq, List.mem_append, List.mem_singleton] at hmem
+        rcases hmem with h1 | h2
+        · exact hall u d h1
+        · cases h2; exact hkeep v5 hv5True
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+        obtain ⟨v6, hv6, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨v7, hv7, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
+        have hv6Eq : v6.s = { en₀.s with closed := cl0 } := by
+          unfold nbe.Engine.view at hv6; cases Result.ok_injective hv6; rfl
+        have hv7Slot : (EngineRd en₀).slotVal v5 = some v7 := by
+          unfold nbe.View.val at hv7
+          simp only [lift, bind_ok] at hv7
+          obtain ⟨sl, hsl, hv7⟩ := bind_eq_ok hv7
+          cases Result.ok_injective hv7
+          have hget := vec_index_usize_eq_c1 hsl
+          rw [hv6Eq, cast_u32_usize_val] at hget
+          simp [Rd.slotVal, hget]
+        -- Helper for the leaf case (Sort/Nat/Str/Unused) which marks `v5` as `some true`:
+        have hleaf : ∀ (cl1 : alloc.vec.Vec (Option Bool)),
+            s2 = .inr (.inl (cl1, todo1)) →
+            ClosedListOK (EngineRd en₀) cl1.val →
+            cl1.val[v5.val]? = some (some true) →
+            (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → cl1.val[u.val]? = some (some true)) →
+            ∃ cl', s' = { en₀.s with closed := cl' } ∧ ClosedListOK (EngineRd en₀) cl'.val ∧
+              (res = true →
+                (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
+                (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true))) := by
+          intro cl1 hs2Eq hcl1 hv5T hmono
+          subst hs2Eq
+          cases Result.ok_injective hs3
           cases Result.ok_injective hs1
-          exact .inl ⟨back (some true), todo1, rfl⟩
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte] at hs1
-          obtain ⟨v6, _, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨v7, _, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨s2, hs2, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨s3, hs3, hs1⟩ := bind_eq_ok hs1
-          have hs2Shape : (∃ todo2 env1, s2 = .inl (todo2, env1)) ∨
-              (∃ cl1 todo2, s2 = .inr (.inl (cl1, todo2))) ∨
-              (∃ res' cl1, s2 = .inr (.inr (res', { s with closed := cl1 }))) := by
-            cases v7 with
-            | Neutral hd sp =>
-              obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
-              cases hd with
-              | Var _ _ =>
-                obtain ⟨⟨_, bA⟩, _, hs4⟩ := bind_eq_ok hs4
-                obtain ⟨⟨_, bB⟩, _, hs4⟩ := bind_eq_ok hs4
-                cases Result.ok_injective hs4
-                cases Result.ok_injective hs2
-                exact .inr (.inr ⟨false, bB (some false), rfl⟩)
-              | _ =>
-                cases Result.ok_injective hs4
-                obtain ⟨todo3, _, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨todo4, _, hs2⟩ := bind_eq_ok hs2
-                obtain ⟨todo5, _, hs2⟩ := bind_eq_ok hs2
-                cases Result.ok_injective hs2
-                exact .inr (.inl ⟨s.closed, todo5, rfl⟩)
-            | Lam _ env1 _ => cases Result.ok_injective hs2; exact .inl ⟨todo1, env1, rfl⟩
-            | Pi _ env1 _ => cases Result.ok_injective hs2; exact .inl ⟨todo1, env1, rfl⟩
-            | LamType _ env1 _ => cases Result.ok_injective hs2; exact .inl ⟨todo1, env1, rfl⟩
-            | _ =>
-              obtain ⟨⟨_, back⟩, _, hs2⟩ := bind_eq_ok hs2
-              cases Result.ok_injective hs2
-              exact .inr (.inl ⟨back (some true), todo1, rfl⟩)
-          have hs3Shape : (∃ cl1 todo2, s3 = .inl (cl1, todo2)) ∨
-              (∃ res' cl1, s3 = .inr (res', { s with closed := cl1 })) := by
-            rcases hs2Shape with ⟨todo2, env1, rfl⟩ | ⟨cl1, todo2, rfl⟩ | ⟨res', cl1, rfl⟩
-            · obtain ⟨todo3, _, hs3⟩ := bind_eq_ok hs3
-              obtain ⟨todo4, _, hs3⟩ := bind_eq_ok hs3
-              obtain ⟨v8, _, hs3⟩ := bind_eq_ok hs3
-              cases v8 with
-              | LamType _ _ _ =>
-                obtain ⟨todo5, _, hs3⟩ := bind_eq_ok hs3
-                cases Result.ok_injective hs3
-                exact .inl ⟨s.closed, todo5, rfl⟩
-              | _ => cases Result.ok_injective hs3; exact .inl ⟨s.closed, todo4, rfl⟩
-            · cases Result.ok_injective hs3; exact .inl ⟨cl1, todo2, rfl⟩
-            · cases Result.ok_injective hs3; exact .inr ⟨res', cl1, rfl⟩
-          rcases hs3Shape with ⟨cl1, todo2, rfl⟩ | ⟨res', cl1, rfl⟩
-          · cases Result.ok_injective hs1
-            exact .inr (.inl ⟨cl1, todo2, t, e, c, v, v1, v2, t1, t2, v3, i, b, k, o, b1,
-              i1, i2, i3, b2, a, b3, i4, v4, o1, b4, root, rfl⟩)
-          · cases Result.ok_injective hs1
-            exact .inr (.inr ⟨res', cl1, rfl⟩)
-      | some closed =>
-        cases closed with
-        | true =>
-          simp only [↓reduceIte] at hs1
-          cases Result.ok_injective hs1; exact .inl ⟨s.closed, todo1, rfl⟩
-        | false =>
-          simp only [Bool.false_eq_true, ↓reduceIte] at hs1
-          obtain ⟨⟨_, back⟩, _, hs1⟩ := bind_eq_ok hs1
+          have hpend1 : PendingOK (EngineRd en₀) cl1.val todo1.val := by
+            intro j u hget
+            have hj : j < todo1.length := (List.getElem?_eq_some_iff.mp hget).1
+            have h1 := pendingOK_step (todo1 := todo1.val) (extra := []) (htodoEq ▸ hpendOK) hmono (.inl hv5T)
+              j u hj (by simpa using hget)
+            simpa using h1
+          obtain ⟨cl', hs', hcl', hres⟩ := ih h ⟨cl1, rfl⟩ hcl1 hpend1
+          refine ⟨cl', hs', hcl', fun htrue => ?_⟩
+          obtain ⟨hkeep, hall⟩ := hres htrue
+          refine ⟨fun u hu => hkeep u (hmono u hu), fun u d hmem => ?_⟩
+          rw [htodoEq, List.mem_append, List.mem_singleton] at hmem
+          rcases hmem with h1 | h2
+          · exact hall u d h1
+          · cases h2; exact hkeep v5 hv5T
+        -- Helper for the non-leaf push-and-continue case (Neutral non-Var / Lam / Pi / LamType):
+        have hpushContinue : ∀ (todo2 : alloc.vec.Vec (nbe.V × Bool)) (extra : List (nbe.V × Bool)),
+            s3 = .inl (cl0, todo2) →
+            todo2.val = todo1.val ++ ((v5, true) :: extra) →
+            (∀ x d, (x, d) ∈ extra → d = false) →
+            PendingBody (EngineRd en₀) cl0.val extra v7 →
+            ∃ cl', s' = { en₀.s with closed := cl' } ∧ ClosedListOK (EngineRd en₀) cl'.val ∧
+              (res = true →
+                (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
+                (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true))) := by
+          intro todo2 extra hs3Eq htodo2 hextraFalse htopBody
+          subst hs3Eq
           cases Result.ok_injective hs1
-          exact .inr (.inr ⟨false, back (some false), rfl⟩)
-    rcases hs1Shape with ⟨cl1, todo2, rfl⟩ |
-        ⟨cl1, todo2, t', e', c', v', v1', v2', t1', t2', v3', i', b', k', o', b1', i1', i2',
-          i3', b2', a', b3', i4', v4', o1', b4', root', rfl⟩ |
-        ⟨res', cl1, rfl⟩
-    · obtain ⟨cl', hcl'⟩ := ih h
-      exact ⟨cl', by rw [hcl']⟩
-    · obtain ⟨cl', hcl'⟩ := ih h
-      exact ⟨cl', by rw [hcl']⟩
-    · obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨cl1, rfl⟩
+          have hpend2 : PendingOK (EngineRd en₀) cl0.val todo2.val := by
+            intro j u hget
+            rw [htodo2] at hget ⊢
+            by_cases hj : j < todo1.val.length
+            · exact pendingOK_step (todo1 := todo1.val) (extra := (v5, true) :: extra)
+                (htodoEq ▸ hpendOK) (fun _ hx => hx) (.inr ⟨true, by simp⟩) j u hj hget
+            · rw [List.getElem?_append_right (Nat.le_of_not_lt hj)] at hget
+              by_cases hjeq : j = todo1.val.length
+              · subst hjeq
+                rw [Nat.sub_self] at hget
+                simp only [List.getElem?_cons_zero, Option.some.injEq, Prod.mk.injEq] at hget
+                obtain ⟨rfl, _⟩ := hget
+                have hdrop2 : List.drop (todo1.val.length + 1) (todo1.val ++ (v5, true) :: extra) = extra := by
+                  rw [List.drop_append]; simp
+                rw [hdrop2]
+                exact ⟨v7, hv7Slot, htopBody⟩
+              · have hgt : ∃ k, j - todo1.val.length = k + 1 := ⟨j - todo1.val.length - 1, by omega⟩
+                obtain ⟨k, hk⟩ := hgt
+                rw [hk, List.getElem?_cons_succ] at hget
+                have hmem := List.mem_of_getElem? hget
+                have hfalse := hextraFalse u true hmem
+                cases hfalse
+          obtain ⟨cl', hs', hcl', hres⟩ := ih h ⟨cl0, rfl⟩ hclOK hpend2
+          refine ⟨cl', hs', hcl', fun htrue => ?_⟩
+          obtain ⟨hkeep, hall⟩ := hres htrue
+          refine ⟨hkeep, fun u d hmem => ?_⟩
+          rw [htodoEq, List.mem_append, List.mem_singleton] at hmem
+          rcases hmem with h1 | h2
+          · exact hall u d (by rw [htodo2]; exact List.mem_append_left _ h1)
+          · cases h2
+            exact hall v5 true (by rw [htodo2]; exact List.mem_append_right _ (by simp))
+        -- Helper for closure branches (Lam / Pi / LamType) where `s2 = .inl (todo1, env1)`:
+        have hclosureCase : ∀ (env1 : nbe.EnvId),
+            s2 = .inl (todo1, env1) →
+            (∃ sl, en₀.s.vals.val[v5.val]? = some sl ∧ sl.val = v7) →
+            ((∃ d b, v7 = .Lam d env1 b) ∨ (∃ d b, v7 = .Pi d env1 b) ∨ (∃ dom b, v7 = .LamType dom env1 b)) →
+            ∃ cl', s' = { en₀.s with closed := cl' } ∧ ClosedListOK (EngineRd en₀) cl'.val ∧
+              (res = true →
+                (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
+                (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true))) := by
+          intro env1 hs2Eq hslotV5 hshape
+          subst hs2Eq
+          obtain ⟨todo3, hpush3, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨todo4, hpushEnv, hs3⟩ := bind_eq_ok hs3
+          obtain ⟨v8, hv8, hs3⟩ := bind_eq_ok hs3
+          have hv8Eq : v8 = v7 := by
+            unfold nbe.View.val at hv8
+            simp only [lift, bind_ok] at hv8
+            obtain ⟨sl8, hsl8, hv8⟩ := bind_eq_ok hv8
+            cases Result.ok_injective hv8
+            have hget8 := vec_index_usize_eq_c1 hsl8
+            rw [hv6Eq, cast_u32_usize_val] at hget8
+            obtain ⟨sl0, hsl0, hval0⟩ := hslotV5
+            rw [hsl0] at hget8; cases hget8; exact hval0
+          subst hv8Eq
+          have hpush3Val : todo3.val = todo1.val ++ [(v5, true)] := vec_push_eq hpush3
+          obtain ⟨sl0, hsl0, _⟩ := hslotV5
+          obtain ⟨aV5, haV5⟩ := hinv.valsRead v5 sl0 hsl0
+          have henvRep : ∃ σ, EnvRep (EngineRd en₀) env1 σ := by
+            rcases hshape with ⟨d, b, rfl⟩ | ⟨d, b, rfl⟩ | ⟨dom, b, rfl⟩
+            · cases haV5 with
+              | lam hv he => rw [hv7Slot] at hv; cases hv; exact ⟨_, he⟩
+              | neutral hv _ _ | pi hv _ | lamType hv _ _ | sort hv _ | nat hv _ | str hv | unused hv =>
+                rw [hv7Slot] at hv; cases hv
+            · cases haV5 with
+              | pi hv he => rw [hv7Slot] at hv; cases hv; exact ⟨_, he⟩
+              | neutral hv _ _ | lam hv _ | lamType hv _ _ | sort hv _ | nat hv _ | str hv | unused hv =>
+                rw [hv7Slot] at hv; cases hv
+            · cases haV5 with
+              | lamType hv _ he => rw [hv7Slot] at hv; cases hv; exact ⟨_, he⟩
+              | neutral hv _ _ | lam hv _ | pi hv _ | sort hv _ | nat hv _ | str hv | unused hv =>
+                rw [hv7Slot] at hv; cases hv
+          obtain ⟨σ0, hσ0⟩ := henvRep
+          have hv6Envs : v6.s.envs = (EngineRd en₀).s.envs := by rw [hv6Eq]
+          have hv6Fv : v6.s.frame_values = (EngineRd en₀).s.frame_values := by rw [hv6Eq]
+          obtain ⟨added, htodo4, hfalseA, hcovA⟩ :=
+            push_env_values_loop0_spec hv6Envs hv6Fv hσ0 hpushEnv
+          have henvCov : ∀ (extra : List (nbe.V × Bool)), (∀ x, x ∈ added → x ∈ extra) →
+              EnvCovered (EngineRd en₀) cl0.val extra env1 := by
+            intro extra hsub σ hσ i a ha
+            have hσEq := Reads.functional hσ hσ0; subst hσEq
+            obtain ⟨c, hrc, hmem⟩ := hcovA i a ha
+            exact ⟨c, hrc, .inr ⟨false, hsub _ hmem⟩⟩
+          rcases hshape with ⟨d, b, rfl⟩ | ⟨d, b, rfl⟩ | ⟨dom, b, rfl⟩
+          · cases Result.ok_injective hs3
+            exact hpushContinue todo4 added rfl
+              (by rw [htodo4, hpush3Val, List.append_assoc]; rfl) hfalseA
+              (henvCov added (fun _ hx => hx))
+          · cases Result.ok_injective hs3
+            exact hpushContinue todo4 added rfl
+              (by rw [htodo4, hpush3Val, List.append_assoc]; rfl) hfalseA
+              (henvCov added (fun _ hx => hx))
+          · obtain ⟨todo5, hpush5, hs3⟩ := bind_eq_ok hs3
+            cases Result.ok_injective hs3
+            have htodo5Val : todo5.val = todo1.val ++ ((v5, true) :: (added ++ [(dom, false)])) := by
+              rw [vec_push_eq hpush5, htodo4, hpush3Val, List.append_assoc, List.append_assoc]; rfl
+            exact hpushContinue todo5 (added ++ [(dom, false)]) rfl htodo5Val
+              (fun x d hm => by
+                rcases List.mem_append.mp hm with h1 | h2
+                · exact hfalseA x d h1
+                · rw [List.mem_singleton] at h2; cases h2; rfl)
+              ⟨.inr ⟨false, by simp⟩, henvCov (added ++ [(dom, false)]) (fun _ hx => List.mem_append_left _ hx)⟩
+        have hslotV5 : ∃ sl, en₀.s.vals.val[v5.val]? = some sl ∧ sl.val = v7 := by
+          unfold Rd.slotVal at hv7Slot
+          cases hg : en₀.s.vals.val[v5.val]? with
+          | none => rw [hg] at hv7Slot; simp at hv7Slot
+          | some sl => rw [hg] at hv7Slot; exact ⟨sl, rfl, Option.some.inj (by simpa using hv7Slot)⟩
+        have hleafSolve : ∀ (hclV5 : ∃ a0, ReadsVal (EngineRd en₀) v5 a0 ∧ Closed a0)
+            (hbody : (do
+              let (_, index_mut_back) ←
+                alloc.vec.Vec.index_mut (core.slice.index.SliceIndexUsizeSlice (Option Bool)) cl0
+                  (UScalar.cast .Usize v5)
+              ok (Sum.inr (Sum.inl (index_mut_back (some true), todo1)))) = ok s2),
+            ∃ cl', s' = { en₀.s with closed := cl' } ∧ ClosedListOK (EngineRd en₀) cl'.val ∧
+              (res = true →
+                (∀ (u : nbe.V), cl0.val[u.val]? = some (some true) → cl'.val[u.val]? = some (some true)) ∧
+                (∀ u d, (u, d) ∈ todo.val → cl'.val[u.val]? = some (some true))) := by
+          intro hclV5 hbody
+          obtain ⟨⟨_, back⟩, hm, hbody⟩ := bind_eq_ok hbody
+          cases Result.ok_injective hbody
+          obtain ⟨hcl1, hv5T, hmono⟩ := hsetTrue _ _ hm hclV5
+          exact hleaf (back (some true)) rfl hcl1 hv5T hmono
+        cases v7 with
+        | Neutral hd sp =>
+          obtain ⟨s4, hs4, hs2⟩ := bind_eq_ok hs2
+          cases hd with
+          | Var _ _ =>
+            obtain ⟨⟨_, bA⟩, hmA, hs4⟩ := bind_eq_ok hs4
+            obtain ⟨⟨_, bB⟩, hmB, hs4⟩ := bind_eq_ok hs4
+            cases Result.ok_injective hs4
+            cases Result.ok_injective hs2
+            cases Result.ok_injective hs3
+            cases Result.ok_injective hs1
+            obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            have hclA := hsetFalse cl0 _ _ bA hclOK hmA
+            have hclB := hsetFalse (bA (some false)) _ _ bB hclA hmB
+            exact ⟨bB (some false), rfl, hclB, fun hc => nomatch hc⟩
+          | Local lid =>
+            cases Result.ok_injective hs4
+            obtain ⟨todo3, hpush3, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo4, htodo4Eq, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo5, hpushSp, hs2⟩ := bind_eq_ok hs2
+            cases Result.ok_injective hs2
+            cases Result.ok_injective htodo4Eq
+            cases Result.ok_injective hs3
+            obtain ⟨added, htodo5, hfalseA, hcovSp⟩ :=
+              push_spine_args_spec (R₀ := EngineRd en₀) (by rw [hv6Eq]) (by rw [hv6Eq]) hpushSp
+            have htodo5Val : todo5.val = todo1.val ++ ((v5, true) :: added) := by
+              rw [htodo5, vec_push_eq hpush3, List.append_assoc]; rfl
+            exact hpushContinue todo5 added rfl htodo5Val hfalseA
+              ⟨trivial, fun args hargs a ha => by
+                obtain ⟨c, hrc, hmem⟩ := hcovSp args hargs a ha
+                exact ⟨c, hrc, .inr ⟨false, hmem⟩⟩⟩
+          | Const n l c =>
+            cases Result.ok_injective hs4
+            obtain ⟨todo3, hpush3, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo4, htodo4Eq, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo5, hpushSp, hs2⟩ := bind_eq_ok hs2
+            cases Result.ok_injective hs2
+            cases Result.ok_injective htodo4Eq
+            cases Result.ok_injective hs3
+            obtain ⟨added, htodo5, hfalseA, hcovSp⟩ :=
+              push_spine_args_spec (R₀ := EngineRd en₀) (by rw [hv6Eq]) (by rw [hv6Eq]) hpushSp
+            have htodo5Val : todo5.val = todo1.val ++ ((v5, true) :: added) := by
+              rw [htodo5, vec_push_eq hpush3, List.append_assoc]; rfl
+            exact hpushContinue todo5 added rfl htodo5Val hfalseA
+              ⟨trivial, fun args hargs a ha => by
+                obtain ⟨c, hrc, hmem⟩ := hcovSp args hargs a ha
+                exact ⟨c, hrc, .inr ⟨false, hmem⟩⟩⟩
+          | Proj owner field s4 =>
+            cases Result.ok_injective hs4
+            obtain ⟨todo3, hpush3, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo4, hpush4, hs2⟩ := bind_eq_ok hs2
+            obtain ⟨todo5, hpushSp, hs2⟩ := bind_eq_ok hs2
+            cases Result.ok_injective hs2
+            cases Result.ok_injective hs3
+            obtain ⟨added, htodo5, hfalseA, hcovSp⟩ :=
+              push_spine_args_spec (R₀ := EngineRd en₀) (by rw [hv6Eq]) (by rw [hv6Eq]) hpushSp
+            have htodo5Val : todo5.val = todo1.val ++ ((v5, true) :: ((s4, false) :: added)) := by
+              rw [htodo5, vec_push_eq hpush4, vec_push_eq hpush3, List.append_assoc, List.append_assoc]; rfl
+            exact hpushContinue todo5 ((s4, false) :: added) rfl htodo5Val
+              (fun x d hm => by
+                rcases List.mem_cons.mp hm with heq | hmem
+                · cases heq; rfl
+                · exact hfalseA x d hmem)
+              ⟨.inr ⟨false, by simp⟩, fun args hargs a ha => by
+                obtain ⟨c, hrc, hmem⟩ := hcovSp args hargs a ha
+                exact ⟨c, hrc, .inr ⟨false, List.mem_cons_of_mem _ hmem⟩⟩⟩
+        | Lam d env1 b =>
+          cases Result.ok_injective hs2
+          exact hclosureCase env1 rfl hslotV5 (.inl ⟨d, b, rfl⟩)
+        | Pi d env1 b =>
+          cases Result.ok_injective hs2
+          exact hclosureCase env1 rfl hslotV5 (.inr (.inl ⟨d, b, rfl⟩))
+        | LamType dom env1 b =>
+          cases Result.ok_injective hs2
+          exact hclosureCase env1 rfl hslotV5 (.inr (.inr ⟨dom, b, rfl⟩))
+        | «Sort» l =>
+          obtain ⟨sl0, hsl0, _⟩ := hslotV5
+          obtain ⟨a0, ha0⟩ := hinv.valsRead v5 sl0 hsl0
+          have hcl0 : Closed a0 := fun _ => by
+            cases ha0 with
+            | sort _ _ => exact .sort
+            | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | nat hv _ | str hv | unused hv =>
+              rw [hv7Slot] at hv; cases hv
+          exact hleafSolve ⟨a0, ha0, hcl0⟩ (by dsimp only at hs2; exact hs2)
+        | Nat idx =>
+          obtain ⟨sl0, hsl0, _⟩ := hslotV5
+          obtain ⟨a0, ha0⟩ := hinv.valsRead v5 sl0 hsl0
+          have hcl0 : Closed a0 := fun _ => by
+            cases ha0 with
+            | nat _ _ => exact .nat
+            | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | sort hv _ | str hv | unused hv =>
+              rw [hv7Slot] at hv; cases hv
+          exact hleafSolve ⟨a0, ha0, hcl0⟩ (by dsimp only at hs2; exact hs2)
+        | Str e =>
+          obtain ⟨sl0, hsl0, _⟩ := hslotV5
+          obtain ⟨a0, ha0⟩ := hinv.valsRead v5 sl0 hsl0
+          have hcl0 : Closed a0 := fun _ => by
+            cases ha0 with
+            | str _ => exact .str
+            | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | sort hv _ | nat hv _ | unused hv =>
+              rw [hv7Slot] at hv; cases hv
+          exact hleafSolve ⟨a0, ha0, hcl0⟩ (by dsimp only at hs2; exact hs2)
+        | Unused =>
+          obtain ⟨sl0, hsl0, _⟩ := hslotV5
+          obtain ⟨a0, ha0⟩ := hinv.valsRead v5 sl0 hsl0
+          have hcl0 : Closed a0 := fun _ => by
+            cases ha0 with
+            | unused _ => exact .unused
+            | neutral hv _ _ | lam hv _ | pi hv _ | lamType hv _ _ | sort hv _ | nat hv _ | str hv =>
+              rw [hv7Slot] at hv; cases hv
+          exact hleafSolve ⟨a0, ha0, hcl0⟩ (by dsimp only at hs2; exact hs2)
+    | some clVal =>
+      cases clVal with
+      | true =>
+        simp only [↓reduceIte] at hs1
+        cases Result.ok_injective hs1
+        have hpend1 : PendingOK (EngineRd en₀) cl0.val todo1.val := by
+          intro j u hget
+          have hj : j < todo1.length := (List.getElem?_eq_some_iff.mp hget).1
+          have h1 := pendingOK_step (todo1 := todo1.val) (extra := []) (htodoEq ▸ hpendOK)
+            (fun _ hx => hx) (.inl ho3Get) j u hj (by simpa using hget)
+          simpa using h1
+        obtain ⟨cl', hs', hcl', hres⟩ := ih h ⟨cl0, rfl⟩ hclOK hpend1
+        refine ⟨cl', hs', hcl', fun htrue => ?_⟩
+        obtain ⟨hkeep, hall⟩ := hres htrue
+        refine ⟨hkeep, fun u d hmem => ?_⟩
+        rw [htodoEq, List.mem_append, List.mem_singleton] at hmem
+        rcases hmem with h1 | h2
+        · exact hall u d h1
+        · cases h2; exact hkeep v5 ho3Get
+      | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at hs1
+        obtain ⟨⟨_, back⟩, hm, hs1⟩ := bind_eq_ok hs1
+        cases Result.ok_injective hs1
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+        exact ⟨back (some false), rfl, hsetFalse cl0 _ _ back hclOK hm, fun hc => nomatch hc⟩
+
+private theorem list_resize_none_some_true {l : List (Option Bool)} {n i : Nat}
+    (h : (l.resize n none)[i]? = some (some true)) : l[i]? = some (some true) := by
+  simp only [List.resize, Nat.zero_le, ↓reduceIte] at h
+  by_cases hi : i < (l.take n).length
+  · rw [List.getElem?_append_left hi, List.getElem?_take_of_lt (by simp at hi; omega)] at h
+    exact h
+  · rw [List.getElem?_append_right (Nat.le_of_not_lt hi), List.getElem?_replicate] at h
+    split at h <;> cases h
 
 theorem Inv.of_closed {W G Δ} {en en' : nbe.Engine} {root : nbe.V} {b : Bool}
     (hinv : Inv W G Δ en) (h : nbe.Engine.closed en root = ok (b, en')) :
-    EnginePost W G Δ en en' G ∧ (∃ cl', en' = { en with s := { en.s with closed := cl' } }) := by
+    EnginePost W G Δ en en' G ∧
+      (∃ cl', en' = { en with s := { en.s with closed := cl' } }) ∧
+      (b = true → ∃ a, ReadsVal (EngineRd en) root a ∧ Closed a) := by
   unfold nbe.Engine.closed at h
   simp only [lift, bind_ok] at h
-  obtain ⟨o, _, h⟩ := bind_eq_ok h
-  have hloop : ∀ v0, nbe.Engine.closed_loop { en with s := { en.s with closed := v0 } } root = ok (b, en') →
-      EnginePost W G Δ en en' G ∧ (∃ cl', en' = { en with s := { en.s with closed := cl' } }) := by
-    intro v0 hl
+  obtain ⟨o, ho, h⟩ := bind_eq_ok h
+  have hresizeOK : ∀ v0, alloc.vec.Vec.resize
+      (core.option.Option.Insts.CoreCloneClone core.clone.CloneBool)
+      en.s.closed en.s.vals.len none = ok v0 →
+      ClosedListOK (EngineRd en) v0.val := by
+    intro v0 hres
+    have hsp := alloc.vec.Vec.resize_spec
+      (core.option.Option.Insts.CoreCloneClone core.clone.CloneBool)
+      en.s.closed en.s.vals.len none
+      (by simp [core.option.Option.Insts.CoreCloneClone.clone])
+    rw [hres, WP.spec_ok] at hsp
+    intro u hu
+    rw [hsp] at hu
+    exact hinv.extra.closed u (list_resize_none_some_true hu)
+  have hloop : ∀ v0, ClosedListOK (EngineRd en) v0.val →
+      nbe.Engine.closed_loop { en with s := { en.s with closed := v0 } } root = ok (b, en') →
+      EnginePost W G Δ en en' G ∧
+        (∃ cl', en' = { en with s := { en.s with closed := cl' } }) ∧
+        (b = true → ∃ a, ReadsVal (EngineRd en) root a ∧ Closed a) := by
+    intro v0 hcl0 hl
     unfold nbe.Engine.closed_loop at hl
     simp only [lift, bind_ok] at hl
     obtain ⟨⟨b0, s'⟩, hll, hl⟩ := bind_eq_ok hl
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hl)
-    obtain ⟨cl', hs'⟩ := closed_loop_loop_store_eq hll
+    have hpend0 : PendingOK (EngineRd en) v0.val
+        (alloc.slice.Slice.into_vec (Std.Array.to_slice
+          (Array.make 1#usize [ (root, false) ] : Array (nbe.V × Bool) 1#usize))).val := by
+      intro j u hget
+      have hlist : (alloc.slice.Slice.into_vec (Std.Array.to_slice
+          (Array.make 1#usize [ (root, false) ] : Array (nbe.V × Bool) 1#usize))).val = [(root, false)] := rfl
+      rw [hlist] at hget
+      cases j with
+      | zero => simp at hget
+      | succ j => simp at hget
+    obtain ⟨cl', hs', hcl', hres⟩ := closed_loop_loop_spec hinv hll ⟨v0, rfl⟩ hcl0 hpend0
     have hEq : ({ en with s := s' } : nbe.Engine) = { en with s := { en.s with closed := cl' } } := by
       rw [hs']
-    exact ⟨hEq ▸ Inv.setClosed hinv, cl', hEq⟩
+    have hxCl : StoreExtends (EngineRd en) (EngineRd { en with s := { en.s with closed := cl' } }) :=
+      StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    refine ⟨hEq ▸ Inv.setClosed hinv (fun u hu => by
+      obtain ⟨a, ha, hcl⟩ := hcl' u hu
+      exact ⟨a, ha.mono hxCl, hcl⟩),
+      ⟨cl', hEq⟩, fun htrue => ?_⟩
+    have hmemRoot : (root, false) ∈ (alloc.slice.Slice.into_vec (Std.Array.to_slice
+        (Array.make 1#usize [ (root, false) ] : Array (nbe.V × Bool) 1#usize))).val := by
+      change (root, false) ∈ [(root, false)]; simp
+    exact hcl' root ((hres htrue).2 root false hmemRoot)
   cases o with
   | none =>
-    obtain ⟨v0, _, h⟩ := bind_eq_ok h
-    exact hloop v0 h
+    obtain ⟨v0, hv0, h⟩ := bind_eq_ok h
+    exact hloop v0 (hresizeOK v0 hv0) h
   | some o1 =>
     cases o1 with
     | none =>
-      obtain ⟨v0, _, h⟩ := bind_eq_ok h
-      exact hloop v0 h
+      obtain ⟨v0, hv0, h⟩ := bind_eq_ok h
+      exact hloop v0 (hresizeOK v0 hv0) h
     | some cl =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      exact ⟨EnginePost.refl hinv, en.s.closed, rfl⟩
+      refine ⟨EnginePost.refl hinv, ⟨en.s.closed, rfl⟩, fun htrue => ?_⟩
+      subst htrue
+      unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at ho
+      dsimp only at ho
+      have hget : en.s.closed.val[root.val]? = some (some true) := by
+        simpa [alloc.vec.Vec.deref, cast_u32_usize_val] using Result.ok_injective ho
+      exact hinv.extra.closed root hget
 
 theorem Inv.of_charge_probe {W G Δ} {en en' : nbe.Engine} {r : core.result.Result Unit nbe.Failure}
     (hinv : Inv W G Δ en) (h : nbe.Engine.charge_probe en = ok (r, en')) :
@@ -665,7 +1832,7 @@ theorem Inv.of_list {W G Δ} {en en' : nbe.Engine} {levels : Slice U32} {l : nbe
       spinesPos := by rw [heq]; exact hinv.spinesPos
       extra := hinv.extra.mono hx (.refl _ _)
         (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) rfl
-        (.inl (by rw [heq])) }
+        (.inl (by rw [heq])) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_named {W G Δ} {en en' : nbe.Engine} {n : U32} {s : Slice U32} {v : nbe.V}
     {us : List Lvl}

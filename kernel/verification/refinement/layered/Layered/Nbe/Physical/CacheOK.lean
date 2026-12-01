@@ -865,7 +865,7 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
       Evidence W G.locals (G.handles.val v) (.vtype .io a τ)
   checked : ∀ (k : U64) (t : nbe.V), TableHas R.s.checked k t →
     ∃ (sc : U32) (v : nbe.V) (a τ : CVal),
-      k.val = sc.val * 2 ^ 32 + v.val ∧ ReadsVal R v a ∧ ReadsVal R t τ ∧
+      k.val = v.val * 2 ^ 32 + sc.val ∧ ReadsVal R v a ∧ ReadsVal R t τ ∧
       ScopedBy a.Below τ ∧ UsableBy (G.handles.val v) (G.handles.val t) ∧
       ScopedEvidence W G (G.handles.val v) sc.val (.vtype .full a τ)
   infer : ∀ (k : U64) (entry : nbe.V × U32), TableHas R.s.infer k entry →
@@ -2073,6 +2073,179 @@ theorem CacheOK.setStringTypes {W G} {s : nbe.Store} {env : env.Environment}
         ⟨l0, ty0, h1, by simp [hx.vals v0 xv hxv], by simp [hx.vals ty0 xt hxt], h4⟩
       heads := hc.heads.mono hx rfl (fun _ _ hk => hk)
       headsOrigin := fun k v0 hk => let ⟨h1, h2⟩ := hc.headsOrigin k v0 hk
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h1
+        ⟨by simp [hx.vals v0 xv hxv], h2⟩
+      literals := hc.literals.mono hx (fun _ _ hk => hk)
+      literalsOrigin := hc.literalsOrigin
+      natIds := hc.natIds.mono hx (fun _ _ hk => hk)
+      natIdsOrigin := hc.natIdsOrigin
+      listTables := hc.listTables.mono hx (fun _ _ hk => hk) (fun _ _ hk => hk) (fun _ _ hk => hk)
+      imported := hc.imported.mono hx rfl
+      constLists := hc.constLists.mono hx rfl
+      constSubstLists := hc.constSubstLists.mono hx (fun _ _ hk => hk)
+      substLevels := hc.substLevels.mono hx rfl
+      substLists := hc.substLists.mono hx rfl
+      extended := hc.extended.mono hx (fun _ hk => hk)
+      extendedOrigin := fun e0 hk => let ⟨nd, h1, h2, h3, h4⟩ := hc.extendedOrigin e0 hk
+        let ⟨xp, hxp⟩ := Option.isSome_iff_exists.mp h2
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h3
+        ⟨nd, hx.envs e0 nd h1, by simp [hx.envs _ xp hxp], by simp [hx.vals _ xv hxv], h4⟩
+      envChain := hc.envChain.mono_same_envs rfl
+      substRoots := by
+        obtain ⟨⟨rn, hrn, h1, h2, h3⟩, hsr⟩ := hc.substRoots
+        exact ⟨⟨rn, hx.envs _ _ hrn, h1, h2, h3⟩, fun idx sb hsb =>
+          let ⟨rn0, hrn0, a1, a2, a3⟩ := hsr idx sb hsb; ⟨rn0, hx.envs _ _ hrn0, a1, a2, a3⟩⟩
+      substRootsOrigin := hc.substRootsOrigin
+      scopes := hc.scopes
+      keyEnv := hc.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl
+      levelEqs := hc.levelEqs.mono hx (fun _ _ _ h => h)
+      substIds := hc.substIds.mono hx (fun _ _ hk => hk)
+      lists0 := hx.lists _ _ hc.lists0
+      spines0 := hx.spines _ _ hc.spines0 }
+
+/-- Inserting a proven full value-typing entry into `s.checked`. -/
+theorem CacheOK.setChecked {W G} {s : nbe.Store} {env : env.Environment}
+    {t' : table.Table nbe.V} {k : U64} {v tv : nbe.V} {sc : U32} {a τ : CVal}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ k' v', TableHas t' k' v' → (k' = k ∧ v' = tv) ∨ TableHas s.checked k' v')
+    (hkVal : k.val = v.val * 2 ^ 32 + sc.val)
+    (ha : ReadsVal ⟨s, env⟩ v a)
+    (hτ : ReadsVal ⟨s, env⟩ tv τ)
+    (hsc : ScopedBy a.Below τ)
+    (hu : UsableBy (G.handles.val v) (G.handles.val tv))
+    (hev : ScopedEvidence W G (G.handles.val v) sc.val (.vtype .full a τ)) :
+    CacheOK W G ⟨{ s with checked := t' }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with checked := t' }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact
+    { propVal := fun hne => let ⟨hr, ho⟩ := hc.propVal hne; ⟨hr.mono hx, ho⟩
+      whnf := fun v0 slot hs0 hm => let ⟨a0, b0, h1, h2, h3, h4, h5⟩ := hc.whnf v0 slot hs0 hm
+        ⟨a0, b0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      domain := fun v0 slot hs0 hm => let ⟨a0, d0, h1, h2, h3, h4, h5⟩ := hc.domain v0 slot hs0 hm
+        ⟨a0, d0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      red := fun v0 slot hs0 hm hs1 => let ⟨a0, b0, h1, h2, h3, h4, h5⟩ := hc.red v0 slot hs0 hm hs1
+        ⟨a0, b0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      props := fun v0 b hlk => let ⟨a0, h1, h2⟩ := hc.props v0 b hlk; ⟨a0, h1.mono hx, h2⟩
+      eval := fun k0 v0 hk => let ⟨e0, ex0, σ0, a0, h1, h2, h3, h4, h5, h6⟩ := hc.eval k0 v0 hk
+        ⟨e0, ex0, σ0, a0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      consts := fun k0 v0 hk => let ⟨sb, ex0, f, a0, h1, h2, h3, h4, h5, h6⟩ := hc.consts k0 v0 hk
+        ⟨sb, ex0, f, a0, h1, hx.subst h2, h3.mono hx, h4, h5, h6⟩
+      types := fun v0 t0 hlk => let ⟨a0, τ0, h1, h2, h3, h4, h5⟩ := hc.types v0 t0 hlk
+        ⟨a0, τ0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      checked := fun k0 t0 hk => by
+        rcases hins k0 t0 hk with ⟨rfl, rfl⟩ | hold
+        · exact ⟨sc, v, a, τ, hkVal, ha.mono hx, hτ.mono hx, hsc, hu, hev⟩
+        · obtain ⟨sc0, v0, a0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.checked k0 t0 hold
+          exact ⟨sc0, v0, a0, τ0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      infer := fun k0 ent hk => let ⟨e0, ex0, σ0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.infer k0 ent hk
+        ⟨e0, ex0, σ0, τ0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      constTypes := fun n0 l0 t0 hlk => let ⟨us0, τ0, h1, h2, h3, h4, h5⟩ := hc.constTypes n0 l0 t0 hlk
+        ⟨us0, τ0, hx.lvls h1, h2.mono hx, h3, h4, h5⟩
+      unfolded := fun n0 l0 v0 hlk =>
+        let ⟨us0, d0, val0, hi0, a0, σ0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hc.unfolded n0 l0 v0 hlk
+        ⟨us0, d0, val0, hi0, a0, σ0, hx.lvls h1, h2, h3, h4, h5, h6.mono hx, h7, h8, h9, h10⟩
+      equal := fun idx tbl htbl k0 u hk => let ⟨x, y, a0, b0, h1, h2, h3, h4⟩ := hc.equal idx tbl htbl k0 u hk
+        ⟨x, y, a0, b0, h1, h2.mono hx, h3.mono hx, h4⟩
+      stringTypes := fun e0 sc0 t0 hlk => let ⟨n0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.stringTypes e0 sc0 t0 hlk
+        ⟨n0, τ0, h1, h2, h3.mono hx, h4, h5, h6⟩
+      insts := fun k0 v0 hk => let ⟨p, a0, vp, va, vr, h1, h2, h3, h4, h5, h6, h7⟩ := hc.insts k0 v0 hk
+        ⟨p, a0, vp, va, vr, h1, h2.mono hx, h3.mono hx, h4.mono hx, h5, h6, h7⟩
+      sorts := hc.sorts.mono hx (fun _ _ hk => hk)
+      sortsOrigin := hc.sortsOrigin
+      vars := hc.vars.mono hx (fun _ _ hk => hk)
+      varsOrigin := fun k0 v0 hk => let ⟨l0, ty0, h1, h2, h3, h4⟩ := hc.varsOrigin k0 v0 hk
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h2
+        let ⟨xt, hxt⟩ := Option.isSome_iff_exists.mp h3
+        ⟨l0, ty0, h1, by simp [hx.vals v0 xv hxv], by simp [hx.vals ty0 xt hxt], h4⟩
+      heads := hc.heads.mono hx rfl (fun _ _ hk => hk)
+      headsOrigin := fun k0 v0 hk => let ⟨h1, h2⟩ := hc.headsOrigin k0 v0 hk
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h1
+        ⟨by simp [hx.vals v0 xv hxv], h2⟩
+      literals := hc.literals.mono hx (fun _ _ hk => hk)
+      literalsOrigin := hc.literalsOrigin
+      natIds := hc.natIds.mono hx (fun _ _ hk => hk)
+      natIdsOrigin := hc.natIdsOrigin
+      listTables := hc.listTables.mono hx (fun _ _ hk => hk) (fun _ _ hk => hk) (fun _ _ hk => hk)
+      imported := hc.imported.mono hx rfl
+      constLists := hc.constLists.mono hx rfl
+      constSubstLists := hc.constSubstLists.mono hx (fun _ _ hk => hk)
+      substLevels := hc.substLevels.mono hx rfl
+      substLists := hc.substLists.mono hx rfl
+      extended := hc.extended.mono hx (fun _ hk => hk)
+      extendedOrigin := fun e0 hk => let ⟨nd, h1, h2, h3, h4⟩ := hc.extendedOrigin e0 hk
+        let ⟨xp, hxp⟩ := Option.isSome_iff_exists.mp h2
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h3
+        ⟨nd, hx.envs e0 nd h1, by simp [hx.envs _ xp hxp], by simp [hx.vals _ xv hxv], h4⟩
+      envChain := hc.envChain.mono_same_envs rfl
+      substRoots := by
+        obtain ⟨⟨rn, hrn, h1, h2, h3⟩, hsr⟩ := hc.substRoots
+        exact ⟨⟨rn, hx.envs _ _ hrn, h1, h2, h3⟩, fun idx sb hsb =>
+          let ⟨rn0, hrn0, a1, a2, a3⟩ := hsr idx sb hsb; ⟨rn0, hx.envs _ _ hrn0, a1, a2, a3⟩⟩
+      substRootsOrigin := hc.substRootsOrigin
+      scopes := hc.scopes
+      keyEnv := hc.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl
+      levelEqs := hc.levelEqs.mono hx (fun _ _ _ h => h)
+      substIds := hc.substIds.mono hx (fun _ _ hk => hk)
+      lists0 := hx.lists _ _ hc.lists0
+      spines0 := hx.spines _ _ hc.spines0 }
+
+/-- Inserting a proven source-inference entry into `s.infer`. -/
+theorem CacheOK.setInfer {W G} {s : nbe.Store} {env : env.Environment}
+    {t' : table.Table (nbe.V × U32)} {k : U64} {envId : nbe.EnvId} {e : U32}
+    {tv : nbe.V} {stamp : U32} {σ : CEnv} {τ : CVal}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ k' ent', TableHas t' k' ent' → (k' = k ∧ ent' = (tv, stamp)) ∨ TableHas s.infer k' ent')
+    (hkVal : k.val = envId.val * 2 ^ 32 + e.val)
+    (henv : EnvRep ⟨s, env⟩ envId σ)
+    (hτ : ReadsVal ⟨s, env⟩ tv τ)
+    (hsc : ScopedBy σ.Below τ)
+    (hu : UsableBy (G.handles.env envId) (G.handles.val tv))
+    (hev : InferEvidence W G (G.handles.env envId) stamp.val σ e τ) :
+    CacheOK W G ⟨{ s with infer := t' }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with infer := t' }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact
+    { propVal := fun hne => let ⟨hr, ho⟩ := hc.propVal hne; ⟨hr.mono hx, ho⟩
+      whnf := fun v0 slot hs0 hm => let ⟨a0, b0, h1, h2, h3, h4, h5⟩ := hc.whnf v0 slot hs0 hm
+        ⟨a0, b0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      domain := fun v0 slot hs0 hm => let ⟨a0, d0, h1, h2, h3, h4, h5⟩ := hc.domain v0 slot hs0 hm
+        ⟨a0, d0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      red := fun v0 slot hs0 hm hs1 => let ⟨a0, b0, h1, h2, h3, h4, h5⟩ := hc.red v0 slot hs0 hm hs1
+        ⟨a0, b0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      props := fun v0 b hlk => let ⟨a0, h1, h2⟩ := hc.props v0 b hlk; ⟨a0, h1.mono hx, h2⟩
+      eval := fun k0 v0 hk => let ⟨e0, ex0, σ0, a0, h1, h2, h3, h4, h5, h6⟩ := hc.eval k0 v0 hk
+        ⟨e0, ex0, σ0, a0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      consts := fun k0 v0 hk => let ⟨sb, ex0, f, a0, h1, h2, h3, h4, h5, h6⟩ := hc.consts k0 v0 hk
+        ⟨sb, ex0, f, a0, h1, hx.subst h2, h3.mono hx, h4, h5, h6⟩
+      types := fun v0 t0 hlk => let ⟨a0, τ0, h1, h2, h3, h4, h5⟩ := hc.types v0 t0 hlk
+        ⟨a0, τ0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      checked := fun k0 t0 hk => let ⟨sc0, v0, a0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.checked k0 t0 hk
+        ⟨sc0, v0, a0, τ0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      infer := fun k0 ent hk => by
+        rcases hins k0 ent hk with ⟨rfl, rfl⟩ | hold
+        · exact ⟨envId, e, σ, τ, hkVal, henv.mono hx, hτ.mono hx, hsc, hu, hev⟩
+        · obtain ⟨e0, ex0, σ0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.infer k0 ent hold
+          exact ⟨e0, ex0, σ0, τ0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      constTypes := fun n0 l0 t0 hlk => let ⟨us0, τ0, h1, h2, h3, h4, h5⟩ := hc.constTypes n0 l0 t0 hlk
+        ⟨us0, τ0, hx.lvls h1, h2.mono hx, h3, h4, h5⟩
+      unfolded := fun n0 l0 v0 hlk =>
+        let ⟨us0, d0, val0, hi0, a0, σ0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hc.unfolded n0 l0 v0 hlk
+        ⟨us0, d0, val0, hi0, a0, σ0, hx.lvls h1, h2, h3, h4, h5, h6.mono hx, h7, h8, h9, h10⟩
+      equal := fun idx tbl htbl k0 u hk => let ⟨x, y, a0, b0, h1, h2, h3, h4⟩ := hc.equal idx tbl htbl k0 u hk
+        ⟨x, y, a0, b0, h1, h2.mono hx, h3.mono hx, h4⟩
+      stringTypes := fun e0 sc0 t0 hlk => let ⟨n0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.stringTypes e0 sc0 t0 hlk
+        ⟨n0, τ0, h1, h2, h3.mono hx, h4, h5, h6⟩
+      insts := fun k0 v0 hk => let ⟨p, a0, vp, va, vr, h1, h2, h3, h4, h5, h6, h7⟩ := hc.insts k0 v0 hk
+        ⟨p, a0, vp, va, vr, h1, h2.mono hx, h3.mono hx, h4.mono hx, h5, h6, h7⟩
+      sorts := hc.sorts.mono hx (fun _ _ hk => hk)
+      sortsOrigin := hc.sortsOrigin
+      vars := hc.vars.mono hx (fun _ _ hk => hk)
+      varsOrigin := fun k0 v0 hk => let ⟨l0, ty0, h1, h2, h3, h4⟩ := hc.varsOrigin k0 v0 hk
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h2
+        let ⟨xt, hxt⟩ := Option.isSome_iff_exists.mp h3
+        ⟨l0, ty0, h1, by simp [hx.vals v0 xv hxv], by simp [hx.vals ty0 xt hxt], h4⟩
+      heads := hc.heads.mono hx rfl (fun _ _ hk => hk)
+      headsOrigin := fun k0 v0 hk => let ⟨h1, h2⟩ := hc.headsOrigin k0 v0 hk
         let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h1
         ⟨by simp [hx.vals v0 xv hxv], h2⟩
       literals := hc.literals.mono hx (fun _ _ hk => hk)

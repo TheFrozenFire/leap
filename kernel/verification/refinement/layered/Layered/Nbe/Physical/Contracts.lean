@@ -2,6 +2,7 @@ import Layered.Nbe.Physical.CoreBodies
 import Layered.Nbe.Physical.Checkpoint
 import Layered.Nbe.Physical.InvBatchB
 import Layered.Nbe.Physical.InvBatchC2
+import Layered.Nbe.Physical.InvBatchD
 
 /-!
 # Route L Physical-Half Contracts on the 178-Component `Proof.Core` Block
@@ -979,6 +980,18 @@ def TyEvalEv (W : World) (L : LocalTable) (o : LocalOrigin) : TyCode → CVal �
   | .val a, b => b = a
   | .term σ e, b => Evidence W L o (.eval σ e b)
 
+theorem TyEvalEv.mono_locals {W L L' o tc b} (hg : LocalTable.Grows L L')
+    (h : TyEvalEv W L o tc b) : TyEvalEv W L' o tc b := by
+  cases tc with
+  | val _ => exact h
+  | term _ _ => exact Evidence.mono_locals hg h
+
+theorem TyEvalEv.mono_origin {W L o₁ o₂ tc b} (href : o₂.Refines o₁)
+    (h : TyEvalEv W L o₂ tc b) : TyEvalEv W L o₁ tc b := by
+  cases tc with
+  | val _ => exact h
+  | term _ _ => exact fun Δ hcur hΔ => h Δ hcur (href Δ hΔ)
+
 /-- Representation of an `nbe.Pi` handle as a `CVal` satisfying `IsPi P` at origin `o`. -/
 def PiRep (W : World) (G : Ghost) (R : Rd) (pi : nbe.Pi) (P : CVal) (o : LocalOrigin) : Prop :=
   match pi with
@@ -1074,8 +1087,9 @@ def PiApplySpec (W : World)
           (∀ k, P.Below k → va.Below k → tc.Below k) ∧
           UsableBy (o.join (G.handles.val a)) (tyOrigin W Δ G'.handles ty) ∧
           tyAllows G'.handles Δ ty ∧
-          (∀ T, TyEvalEv W G'.locals (o.join (G.handles.val a)) tc T →
-            Evidence W G'.locals (o.join (G.handles.val a)) (.inst P va T))
+          (∀ L' T, LocalTable.Grows G'.locals L' →
+            TyEvalEv W L' (o.join (G.handles.val a)) tc T →
+            Evidence W L' (o.join (G.handles.val a)) (.inst P va T))
 
 def InstantiateSpec (W : World)
     (fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
@@ -1143,6 +1157,7 @@ def SpineTypeSpec (W : World)
     {ch : CHead} {args : List CVal} {vs : List nbe.V} {o : LocalOrigin}
     {r : core.result.Result nbe.V nbe.Failure},
     Inv W G Δ en → Reads (EngineRd en) .head h ch →
+    (∀ n ls c, h = .Const n ls c → W.ClassFits n c) →
     Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
     (CVal.neutral ch args).Below en.d.val →
     o.Allows Δ → UsableBy o (headOrigin G (EngineRd en) h) →
@@ -1163,6 +1178,7 @@ def ValueTypeClosureSpec (W : World)
     {ch : CHead} {args : List CVal} {vs : List nbe.V} {o : LocalOrigin}
     {r : core.result.Result nbe.V nbe.Failure},
     Inv W G Δ en → Reads (EngineRd en) .head h ch →
+    (∀ n ls c, h = .Const n ls c → W.ClassFits n c) →
     Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
     (CVal.neutral ch args).Below en.d.val →
     o.Allows Δ → UsableBy o (headOrigin G (EngineRd en) h) →
@@ -1916,6 +1932,408 @@ def SameFamilySpec (W : World)
       | .Ok true =>
         Evidence W G'.locals ((G.handles.val actual).join (G.handles.val expected)) (.sameFamily A E)
 
+/-! ### 4d. Batch D Component Contracts (`spine_type`, `checked_type`, `projection_type`, `infer`, `check_argument`) -/
+
+def SpineTypeLoopSpec (W : World)
+    (fn : core.ops.range.Range Usize → nbe.Engine → nbe.Head → U32 → Bool → nbe.V →
+      U32 → U32 → Usize → Usize → nbe.Ty →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      env.Environment → synthetic.Context →
+      Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
+        ((core.result.Result nbe.V nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range Usize} {en : nbe.Engine} {h : nbe.Head} {sp : U32}
+    {check1 : Bool} {t : nbe.V} {start len : U32} {start1 len1 : Usize} {ty : nbe.Ty}
+    {s : Slice expr_ast.Node} {s1 : Slice scope_backend.Meta} {e : env.Environment}
+    {c : synthetic.Context} {e1 : env.Environment} {c1 : synthetic.Context}
+    {ch : CHead} {args : List CVal} {vs : List nbe.V} {tc : TyCode} {o : LocalOrigin}
+    {out : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
+      ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)},
+    Inv W G Δ en →
+    Reads (EngineRd en) .head h ch →
+    (∀ n ls cls, h = .Const n ls cls → W.ClassFits n cls) →
+    Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
+    (∃ nd, en.s.spines.val[sp.val]? = some nd ∧
+      start1.val = nd.start.val ∧ iter.end.val = nd.len.val) →
+    iter.start.val ≤ iter.end.val →
+    TyRep (EngineRd en) ty tc →
+    (CVal.neutral ch args).Below en.d.val →
+    (∀ k, (CVal.neutral ch args).Below k → tc.Below k) →
+    o.Allows Δ →
+    UsableBy o (headOrigin G (EngineRd en) h) →
+    (∀ u ∈ vs, UsableBy o (G.handles.val u)) →
+    UsableBy o (tyOrigin W Δ G.handles ty) →
+    tyAllows G.handles Δ ty →
+    fn iter en h sp check1 t start len start1 len1 ty s s1 e c e1 c1 = ok out →
+    let (r, en') := match out with | .inl p => p | .inr p => p
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok outV =>
+        ∃ τ T0, ReadsVal (EngineRd en') outV τ ∧
+          ScopedBy (CVal.neutral ch args).Below τ ∧
+          UsableBy o (G'.handles.val outV) ∧
+          TyEvalEv W G'.locals o tc T0 ∧
+          (if check1 then
+            ScopedEvidence W G' o Δ.scope
+              (.spine .full (.neutral ch (args.take iter.start.val)) T0 (args.drop iter.start.val) τ)
+           else
+            Evidence W G'.locals o
+              (.spine .io (.neutral ch (args.take iter.start.val)) T0 (args.drop iter.start.val) τ))
+
+def CheckedHeadTypeSpec (W : World)
+    (fn : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {h : nbe.Head} {ch : CHead}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → Reads (EngineRd en) .head h ch →
+    (CVal.neutral ch []).Below en.d.val →
+    (headOrigin G (EngineRd en) h).Allows Δ →
+    fn en h = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok t =>
+        ∃ T, ReadsVal (EngineRd en') t T ∧ ScopedBy (CVal.neutral ch []).Below T ∧
+          UsableBy (headOrigin G (EngineRd en) h) (G'.handles.val t) ∧
+          ScopedEvidence W G' (headOrigin G (EngineRd en) h) Δ.scope (.headTy .full ch T)
+
+def CheckedTypeClosureSpec (W : World)
+    (fn : nbe.V → nbe.Engine → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
+    fn v en = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy a.Below τ ∧
+          UsableBy (G.handles.val v) (G'.handles.val t) ∧
+          ScopedEvidence W G' (G.handles.val v) Δ.scope (.vtype .full a τ)
+
+def UnderInferFullClosureSpec (W : World)
+    (fn : (nbe.EnvId × U32) → (nbe.Engine × nbe.V) →
+      Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {body : U32} {x : nbe.V}
+    {σ : CEnv} {vx : CVal} {o : LocalOrigin}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → ReadsVal (EngineRd en) x vx →
+    σ.Below en.d.val → vx.Below en.d.val →
+    o.Allows Δ → UsableBy o (G.handles.env env1) → UsableBy o (G.handles.val x) →
+    (HasFree W body → ∃ c, o = .dependent c) →
+    fn (env1, body) (en, x) = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧
+          ScopedBy (fun k => σ.Below k ∧ vx.Below k) τ ∧
+          UsableBy o (G'.handles.val t) ∧
+          ScopedEvidence W G' o Δ.scope (.infer .full (σ.push vx) body τ)
+
+def CheckedTypeClosure1Spec (W : World)
+    (fn : (nbe.EnvId × U32) → (nbe.Engine × nbe.V) →
+      Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {body : U32} {x : nbe.V}
+    {σ : CEnv} {vx : CVal} {o : LocalOrigin}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → ReadsVal (EngineRd en) x vx →
+    σ.Below en.d.val → vx.Below en.d.val →
+    o.Allows Δ → UsableBy o (G.handles.env env1) → UsableBy o (G.handles.val x) →
+    (HasFree W body → ∃ c, o = .dependent c) →
+    fn (env1, body) (en, x) = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok l =>
+        ∃ u bt, (EngineRd en').LvlReads l u ∧
+          ScopedEvidence W G' o Δ.scope (.infer .full (σ.push vx) body bt) ∧
+          Evidence W G'.locals o (.whnf bt (.sort u))
+
+def CheckedTypeClosure2Spec (W : World)
+    (fn : nbe.V → (nbe.Engine × nbe.V) →
+      Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {p x : nbe.V} {vp vx : CVal}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) p vp → IsPi vp → ReadsVal (EngineRd en) x vx →
+    vp.Below en.d.val → vx.Below en.d.val →
+    (G.handles.val p).Allows Δ → (G.handles.val x).Allows Δ →
+    fn p (en, x) = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok l =>
+        ∃ u B bt, (EngineRd en').LvlReads l u ∧
+          Evidence W G'.locals ((G.handles.val p).join (G.handles.val x)) (.inst vp vx B) ∧
+          ScopedEvidence W G' ((G.handles.val p).join (G.handles.val x)) Δ.scope (.vtype .full B bt) ∧
+          Evidence W G'.locals ((G.handles.val p).join (G.handles.val x)) (.whnf bt (.sort u))
+
+def ProjTypeLoop0Spec (W : World)
+    (fn : core.ops.range.Range Usize → nbe.Engine → nbe.V → nbe.V → U32 → U32 → Bool →
+      nbe.V → U32 → nbe.List → U32 → Usize → Usize → alloc.vec.Vec U32 → U32 → U32 →
+      alloc.vec.Vec U32 → U32 → Usize → Usize → Bool → Bool → Usize → alloc.vec.Vec U32 →
+      U32 → U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Bool → nbe.Ty →
+      Usize →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range Usize} {en : nbe.Engine} {s st : nbe.V} {n i : U32}
+    {check1 : Bool} {st1 : nbe.V} {sn : U32} {ls : nbe.List} {sp : U32}
+    {params indices : Usize} {ctors : alloc.vec.Vec U32} {result i1 : U32}
+    {v : alloc.vec.Vec U32} {i2 : U32} {params1 indices1 : Usize} {b b1 : Bool}
+    {i3 : Usize} {v1 : alloc.vec.Vec U32} {result1 i4 : U32} {b2 b3 : Bool}
+    {opt : Option (alloc.sync.Arc env.Identity)} {prop : Bool} {ty : nbe.Ty} {start : Usize}
+    {s1 : Slice expr_ast.Node} {s2 : Slice scope_backend.Meta} {e : env.Environment} {c : synthetic.Context}
+    {s3 : Slice expr_ast.Node} {s4 : Slice scope_backend.Meta} {e1 : env.Environment} {c1 : synthetic.Context}
+    {s5 : Slice expr_ast.Node} {s6 : Slice scope_backend.Meta} {e2 : env.Environment} {c2 : synthetic.Context}
+    {s7 : Slice expr_ast.Node} {s8 : Slice scope_backend.Meta} {e3 : env.Environment} {c3 : synthetic.Context}
+    {a A : CVal} {sargs : List CVal} {vs : List nbe.V} {tc : TyCode} {o : LocalOrigin}
+    {out : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine)},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) s a →
+    Reads (EngineRd en) .spine sp sargs → SpineHandles (EngineRd en) sp vs →
+    (∃ nd, en.s.spines.val[sp.val]? = some nd ∧ start.val = nd.start.val ∧ params.val = nd.len.val) →
+    iter.start.val ≤ params.val → iter.end = params →
+    TyRep (EngineRd en) ty tc →
+    a.Below en.d.val → A.Below en.d.val →
+    (∀ x ∈ sargs, ScopedBy A.Below x) →
+    (∀ k, a.Below k → A.Below k → tc.Below k) →
+    o.Allows Δ →
+    UsableBy o (G.handles.val s) →
+    (∀ u ∈ vs, UsableBy o (G.handles.val u)) →
+    UsableBy o (tyOrigin W Δ G.handles ty) →
+    tyAllows G.handles Δ ty →
+    fn iter en s st n i check1 st1 sn ls sp params indices ctors result i1 v i2
+      params1 indices1 b b1 i3 v1 result1 i4 b2 b3 opt prop ty start
+      s1 s2 e c s3 s4 e1 c1 s5 s6 e2 c2 s7 s8 e3 c3 = ok out →
+    (∀ r en', out = .inl (r, en') →
+      ∃ G', EnginePost W G Δ en en' G' ∧ ∃ err, r = .Err err) ∧
+    (∀ val en', out = .inr (val, en') →
+      ∃ G' τ T0 T1 T2 P, EnginePost W G Δ en en' G' ∧
+        ReadsVal (EngineRd en') val τ ∧
+        ScopedBy (fun k => a.Below k ∧ A.Below k) τ ∧
+        UsableBy o (G'.handles.val val) ∧
+        TyEvalEv W G'.locals o tc T0 ∧
+        Evidence W G'.locals o (.instMany T0 (sargs.drop iter.start.val) T1) ∧
+        Evidence W G'.locals o (.projFields a n prop 0 i.val T1 T2) ∧
+        Evidence W G'.locals o (.whnf T2 P) ∧ IsPi P ∧
+        Evidence W G'.locals o (.dom P τ) ∧
+        Evidence W G'.locals o (.propGuard prop τ))
+
+def ProjTypeLoop0Loop0Spec (W : World)
+    (fn : core.ops.range.Range U32 → nbe.Engine → nbe.V → nbe.V → U32 → U32 → Bool →
+      nbe.V → U32 → nbe.List → U32 → Usize → Usize → alloc.vec.Vec U32 → U32 → U32 →
+      alloc.vec.Vec U32 → U32 → Usize → Usize → Bool → Bool → Usize → alloc.vec.Vec U32 →
+      U32 → U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) → Bool → nbe.Ty →
+      Usize →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range U32} {en : nbe.Engine} {s st : nbe.V} {n i : U32}
+    {check1 : Bool} {st1 : nbe.V} {sn : U32} {ls : nbe.List} {sp : U32}
+    {params indices : Usize} {ctors : alloc.vec.Vec U32} {result i1 : U32}
+    {v : alloc.vec.Vec U32} {i2 : U32} {params1 indices1 : Usize} {b b1 : Bool}
+    {i3 : Usize} {v1 : alloc.vec.Vec U32} {result1 i4 : U32} {b2 b3 : Bool}
+    {opt : Option (alloc.sync.Arc env.Identity)} {prop : Bool} {ty : nbe.Ty} {start : Usize}
+    {s1 : Slice expr_ast.Node} {s2 : Slice scope_backend.Meta} {e : env.Environment} {c : synthetic.Context}
+    {s3 : Slice expr_ast.Node} {s4 : Slice scope_backend.Meta} {e1 : env.Environment} {c1 : synthetic.Context}
+    {s5 : Slice expr_ast.Node} {s6 : Slice scope_backend.Meta} {e2 : env.Environment} {c2 : synthetic.Context}
+    {s7 : Slice expr_ast.Node} {s8 : Slice scope_backend.Meta} {e3 : env.Environment} {c3 : synthetic.Context}
+    {s9 : Slice expr_ast.Node} {s10 : Slice scope_backend.Meta} {e4 : env.Environment} {c4 : synthetic.Context}
+    {a A : CVal} {tc : TyCode} {o : LocalOrigin}
+    {out : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine)},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) s a →
+    iter.start.val ≤ i.val → iter.end = i →
+    TyRep (EngineRd en) ty tc →
+    a.Below en.d.val → A.Below en.d.val →
+    (∀ k, a.Below k → A.Below k → tc.Below k) →
+    o.Allows Δ →
+    UsableBy o (G.handles.val s) →
+    UsableBy o (tyOrigin W Δ G.handles ty) →
+    tyAllows G.handles Δ ty →
+    fn iter en s st n i check1 st1 sn ls sp params indices ctors result i1 v i2
+      params1 indices1 b b1 i3 v1 result1 i4 b2 b3 opt prop ty start
+      s1 s2 e c s3 s4 e1 c1 s5 s6 e2 c2 s7 s8 e3 c3 s9 s10 e4 c4 = ok out →
+    (∀ r en', out = .inl (r, en') →
+      ∃ G', EnginePost W G Δ en en' G' ∧ ∃ err, r = .Err err) ∧
+    (∀ val en', out = .inr (val, en') →
+      ∃ G' τ T0 T2 P, EnginePost W G Δ en en' G' ∧
+        ReadsVal (EngineRd en') val τ ∧
+        ScopedBy (fun k => a.Below k ∧ A.Below k) τ ∧
+        UsableBy o (G'.handles.val val) ∧
+        TyEvalEv W G'.locals o tc T0 ∧
+        Evidence W G'.locals o (.projFields a n prop iter.start.val i.val T0 T2) ∧
+        Evidence W G'.locals o (.whnf T2 P) ∧ IsPi P ∧
+        Evidence W G'.locals o (.dom P τ) ∧
+        Evidence W G'.locals o (.propGuard prop τ))
+
+def InferClosureSpec (W : World)
+    (fn : (nbe.EnvId × U32) → nbe.Engine → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {c : nbe.EnvId × U32} {σ : CEnv}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → EnvRep (EngineRd en) c.1 σ → σ.Below en.d.val →
+    (G.handles.env c.1).Allows Δ →
+    fn c en = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy σ.Below τ ∧
+          UsableBy (evalOrigin W Δ G.handles c.1 c.2) (G'.handles.val t) ∧
+          ScopedEvidence W G' (evalOrigin W Δ G.handles c.1 c.2) Δ.scope (.infer .full σ c.2 τ)
+
+def InferCompoundClosureFnSpec (W : World)
+    (fn : (Bool × nbe.EnvId × U32) → nbe.Engine →
+      Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {check1 : Bool} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
+    (G.handles.env env1).Allows Δ →
+    fn (check1, env1, e) en = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy σ.Below τ ∧
+          UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.val t) ∧
+          (if check1 then ScopedEvidence W G' (evalOrigin W Δ G.handles env1 e) Δ.scope (.infer .full σ e τ)
+           else Evidence W G'.locals (evalOrigin W Δ G.handles env1 e) (.infer .io σ e τ))
+
+def InferCompoundClosure4Spec (W : World)
+    (fn : (nbe.EnvId × Bool × U32) → (nbe.Engine × nbe.V) →
+      Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {check1 : Bool} {body : U32} {x : nbe.V}
+    {σ : CEnv} {vx : CVal} {o : LocalOrigin}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → ReadsVal (EngineRd en) x vx →
+    σ.Below en.d.val → vx.Below en.d.val →
+    o.Allows Δ → UsableBy o (G.handles.env env1) → UsableBy o (G.handles.val x) →
+    (HasFree W body → ∃ c, o = .dependent c) →
+    fn (env1, check1, body) (en, x) = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok l =>
+        ∃ u bt, (EngineRd en').LvlReads l u ∧
+          (if check1 then ScopedEvidence W G' o Δ.scope (.infer .full (σ.push vx) body bt)
+           else Evidence W G'.locals o (.infer .io (σ.push vx) body bt)) ∧
+          Evidence W G'.locals o (.whnf bt (.sort u))
+
+def CheckArgumentSpec (W : World)
+    (fn : nbe.Engine → U32 → nbe.EnvId → U32 → nbe.V → nbe.Ty → Usize →
+      Result ((core.result.Result Unit nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {e : U32} {env1 : nbe.EnvId} {a : U32} {dom : nbe.V}
+    {fn_type : nbe.Ty} {rem : Usize} {σ : CEnv} {D : CVal} {o : LocalOrigin}
+    {r : core.result.Result Unit nbe.Failure},
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → ReadsVal (EngineRd en) dom D →
+    σ.Below en.d.val → D.Below en.d.val →
+    o.Allows Δ → UsableBy o (G.handles.env env1) → UsableBy o (G.handles.val dom) →
+    (HasFree W a → ∃ c, o = .dependent c) →
+    fn en e env1 a dom fn_type rem = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok () =>
+        ∃ ta, ScopedEvidence W G' o Δ.scope (.infer .full σ a ta) ∧
+          ConversionEvidence W G'.locals o D ta
+
+def InferCompoundLoop0Spec (W : World)
+    (fn : nbe.Engine → Bool → nbe.EnvId → U32 → U32 → Slice U32 → nbe.EnvId → Usize →
+      U32 → env.Environment → synthetic.Context →
+      Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
+        (nbe.Engine × U32 × Slice U32 × nbe.EnvId × Usize))) : Prop :=
+  ∀ {G Δ} {en : nbe.Engine} {check1 : Bool} {env1 : nbe.EnvId} {e head : U32}
+    {args : Slice U32} {head_env : nbe.EnvId} {args_len : Usize} {i0 : U32}
+    {e1 : env.Environment} {c1 : synthetic.Context}
+    {σ σ_h : CEnv} {eHead : U32}
+    {out : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
+      (nbe.Engine × U32 × Slice U32 × nbe.EnvId × Usize)},
+    Inv W G Δ en →
+    EnvRep (EngineRd en) env1 σ → EnvRep (EngineRd en) head_env σ_h →
+    σ.Below en.d.val → (∀ k, σ.Below k → σ_h.Below k) →
+    (G.handles.env env1).Allows Δ →
+    UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.env head_env) →
+    args_len.val ≤ args.val.length →
+    AppChain W eHead (args.val.take args_len.val).reverse e →
+    (HasFree W head → HasFree W e) →
+    (∀ a ∈ args.val.take args_len.val, HasFree W a → HasFree W e) →
+    (∀ Δ' τ, LocalsExtends (G.locals Δ'.context) Δ'.locals → (evalOrigin W Δ G.handles env1 e).Allows Δ' →
+      Derives W Δ' (.infer .io σ_h head τ) → Derives W Δ' (.infer .io σ eHead τ)) →
+    fn en check1 env1 e head args head_env args_len i0 e1 c1 = ok out →
+    (∀ r en', out = .inl (r, en') →
+      ∃ G', EnginePost W G Δ en en' G' ∧
+        match r with
+        | .Err _ => True
+        | .Ok v =>
+          ∃ τ, ReadsVal (EngineRd en') v τ ∧ ScopedBy σ.Below τ ∧
+            UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.val v) ∧
+            Evidence W G'.locals (evalOrigin W Δ G.handles env1 e) (.infer .io σ e τ)) ∧
+    (∀ en' head' args1 head_env' args_len', out = .inr (en', head', args1, head_env', args_len') →
+      ∃ G' σ_h' eHead', EnginePost W G Δ en en' G' ∧
+        EnvRep (EngineRd en') head_env' σ_h' ∧
+        (∀ k, σ.Below k → σ_h'.Below k) ∧
+        UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.env head_env') ∧
+        AppChain W eHead' args1.val.reverse e ∧
+        (HasFree W head' → HasFree W e) ∧
+        (∀ a ∈ args1.val, HasFree W a → HasFree W e) ∧
+        (∀ Δ' τ, LocalsExtends (G'.locals Δ'.context) Δ'.locals → (evalOrigin W Δ G.handles env1 e).Allows Δ' →
+          Derives W Δ' (.infer .io σ_h' head' τ) → Derives W Δ' (.infer .io σ eHead' τ)))
+
+def InferCompoundLoop1Spec (W : World)
+    (fn : core.iter.adapters.enumerate.Enumerate (core.iter.adapters.rev.Rev (core.slice.iter.Iter U32)) →
+      nbe.Engine → Bool → nbe.EnvId → U32 → U32 → Slice U32 → nbe.EnvId → Usize → nbe.Ty →
+      U32 → env.Environment → synthetic.Context → Slice U32 →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
+        ((core.result.Result nbe.V nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {iter : core.iter.adapters.enumerate.Enumerate (core.iter.adapters.rev.Rev (core.slice.iter.Iter U32))}
+    {en : nbe.Engine} {check1 : Bool} {env1 : nbe.EnvId} {e head : U32} {args : Slice U32}
+    {head_env : nbe.EnvId} {args_len : Usize} {t : nbe.Ty} {i0 : U32}
+    {e1 : env.Environment} {c1 : synthetic.Context} {args1 : Slice U32}
+    {s : Slice expr_ast.Node} {s1 : Slice scope_backend.Meta}
+    {e2 : env.Environment} {c2 : synthetic.Context}
+    {σ : CEnv} {tc : TyCode} {eCur : U32}
+    {out : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
+      ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)},
+    Inv W G Δ en →
+    EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
+    (G.handles.env env1).Allows Δ →
+    iter.iter.iter.i = 0 →
+    AppChain W eCur iter.iter.iter.slice.val.reverse e →
+    (∀ a ∈ iter.iter.iter.slice.val, HasFree W a → HasFree W e) →
+    TyRep (EngineRd en) t tc →
+    (∀ k, σ.Below k → tc.Below k) →
+    UsableBy (evalOrigin W Δ G.handles env1 e) (tyOrigin W Δ G.handles t) →
+    tyAllows G.handles Δ t →
+    fn iter en check1 env1 e head args head_env args_len t i0 e1 c1 args1 s s1 e2 c2 = ok out →
+    let (r, en') := match out with | .inl p => p | .inr p => p
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok outV =>
+        ∃ τ T0, ReadsVal (EngineRd en') outV τ ∧
+          ScopedBy σ.Below τ ∧
+          UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.val outV) ∧
+          TyEvalEv W G'.locals (evalOrigin W Δ G.handles env1 e) tc T0 ∧
+          (if check1 then
+            ∃ info, G'.scopes Δ.scope = some info ∧
+              ∀ Δ', FrameCurrent Δ' G'.locals →
+                Δ'.params = info.params → Δ'.scope = Δ.scope →
+                Δ'.unsafe_ = info.unsafe_ → Δ'.partial_ = info.partial_ →
+                (evalOrigin W Δ G.handles env1 e).Allows Δ' →
+                Derives W Δ' (.infer .full σ eCur T0) →
+                Derives W Δ' (.infer .full σ e τ)
+           else
+            ∀ Δ', FrameCurrent Δ' G'.locals →
+              (evalOrigin W Δ G.handles env1 e).Allows Δ' →
+              Derives W Δ' (.infer .io σ eCur T0) →
+              Derives W Δ' (.infer .io σ e τ))
+
 /-! ### 5. Simultaneous `CoreContract` and Admissibility on `Proof.Core` -/
 
 /-- Contract for `scoped_eval` (called only from `eval_memo` on free-variable-free expressions). -/
@@ -2059,6 +2477,24 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   constructor_of_family : ConstructorOfFamilySpec W (Proof.Core.constructor_of_family fs)
   same_family_instance_loop : SameFamilyLoopSpec W (Proof.Core.same_family_instance_loop fs)
   same_family_instance : SameFamilySpec W (Proof.Core.same_family_instance fs)
+  spine_type_loop : SpineTypeLoopSpec W (Proof.Core.spine_type_loop fs)
+  checked_head_type : CheckedHeadTypeSpec W (Proof.Core.checked_head_type fs)
+  checked_type_c : CheckedTypeClosureSpec W (Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once fs)
+  checked_type_cc0 : UnderInferFullClosureSpec W (Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once fs)
+  checked_type_cc1 : CheckedTypeClosure1Spec W (Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Failure.call_once fs)
+  checked_type_cc2 : CheckedTypeClosure2Spec W (Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once fs)
+  projection_type_loop0 : ProjTypeLoop0Spec W (Proof.Core.projection_type_loop0 fs)
+  projection_type_loop0_0 : ProjTypeLoop0Loop0Spec W (Proof.Core.projection_type_loop0_loop0 fs)
+  infer_c : InferClosureSpec W (Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs)
+  infer_c1 : InferCompoundClosureFnSpec W (Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once fs)
+  infer_c2 : InferCompoundClosureFnSpec W (Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once fs)
+  infer_compound_loop0 : InferCompoundLoop0Spec W (Proof.Core.infer_compound_loop0 fs)
+  infer_compound_loop1 : InferCompoundLoop1Spec W (Proof.Core.infer_compound_loop1 fs)
+  infer_compound : InferSpec W (Proof.Core.infer_compound fs)
+  infer_compound_c : UnderInferFullClosureSpec W (Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once fs)
+  infer_compound_c2 : UnderInferFullClosureSpec W (Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once fs)
+  infer_compound_c4 : InferCompoundClosure4Spec W (Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once fs)
+  check_argument : CheckArgumentSpec W (Proof.Core.check_argument fs)
 
 private theorem EvalFnSpec_adm (W : World) : Lean.Order.admissible (EvalFnSpec W) := by
   unfold EvalFnSpec; admissible_call_eq_ok
@@ -2236,6 +2672,40 @@ private theorem SameFamilyLoopSpec_adm (W : World) :
   unfold SameFamilyLoopSpec; admissible_call_eq_ok
 private theorem SameFamilySpec_adm (W : World) : Lean.Order.admissible (SameFamilySpec W) := by
   unfold SameFamilySpec; admissible_call_eq_ok
+private theorem SpineTypeLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (SpineTypeLoopSpec W) := by
+  unfold SpineTypeLoopSpec; admissible_call_eq_ok
+private theorem CheckedHeadTypeSpec_adm (W : World) : Lean.Order.admissible (CheckedHeadTypeSpec W) := by
+  unfold CheckedHeadTypeSpec; admissible_call_eq_ok
+private theorem CheckedTypeClosureSpec_adm (W : World) : Lean.Order.admissible (CheckedTypeClosureSpec W) := by
+  unfold CheckedTypeClosureSpec; admissible_call_eq_ok
+private theorem UnderInferFullClosureSpec_adm (W : World) : Lean.Order.admissible (UnderInferFullClosureSpec W) := by
+  unfold UnderInferFullClosureSpec; admissible_call_eq_ok
+private theorem CheckedTypeClosure1Spec_adm (W : World) : Lean.Order.admissible (CheckedTypeClosure1Spec W) := by
+  unfold CheckedTypeClosure1Spec; admissible_call_eq_ok
+private theorem CheckedTypeClosure2Spec_adm (W : World) : Lean.Order.admissible (CheckedTypeClosure2Spec W) := by
+  unfold CheckedTypeClosure2Spec; admissible_call_eq_ok
+private theorem ProjTypeLoop0Spec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ProjTypeLoop0Spec W) := by
+  unfold ProjTypeLoop0Spec; admissible_call_eq_ok
+private theorem ProjTypeLoop0Loop0Spec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ProjTypeLoop0Loop0Spec W) := by
+  unfold ProjTypeLoop0Loop0Spec; admissible_call_eq_ok
+private theorem InferClosureSpec_adm (W : World) : Lean.Order.admissible (InferClosureSpec W) := by
+  unfold InferClosureSpec; admissible_call_eq_ok
+private theorem InferCompoundClosureFnSpec_adm (W : World) : Lean.Order.admissible (InferCompoundClosureFnSpec W) := by
+  unfold InferCompoundClosureFnSpec; admissible_call_eq_ok
+private theorem InferCompoundClosure4Spec_adm (W : World) : Lean.Order.admissible (InferCompoundClosure4Spec W) := by
+  unfold InferCompoundClosure4Spec; admissible_call_eq_ok
+private theorem CheckArgumentSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (CheckArgumentSpec W) := by
+  unfold CheckArgumentSpec; admissible_call_eq_ok
+private theorem InferCompoundLoop0Spec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (InferCompoundLoop0Spec W) := by
+  unfold InferCompoundLoop0Spec; admissible_call_eq_ok
+private theorem InferCompoundLoop1Spec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (InferCompoundLoop1Spec W) := by
+  unfold InferCompoundLoop1Spec; admissible_call_eq_ok
 
 private structure CoreContractPart1 (W : World) (fs : Proof.Core.Functions) : Prop where
   eval : EvalFnSpec W (Proof.Core.eval fs)
@@ -2376,6 +2846,26 @@ private structure CoreContractPart7 (W : World) (fs : Proof.Core.Functions) : Pr
   constructor_of_family : ConstructorOfFamilySpec W (Proof.Core.constructor_of_family fs)
   same_family_instance_loop : SameFamilyLoopSpec W (Proof.Core.same_family_instance_loop fs)
   same_family_instance : SameFamilySpec W (Proof.Core.same_family_instance fs)
+
+private structure CoreContractPart8 (W : World) (fs : Proof.Core.Functions) : Prop where
+  spine_type_loop : SpineTypeLoopSpec W (Proof.Core.spine_type_loop fs)
+  checked_head_type : CheckedHeadTypeSpec W (Proof.Core.checked_head_type fs)
+  checked_type_c : CheckedTypeClosureSpec W (Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once fs)
+  checked_type_cc0 : UnderInferFullClosureSpec W (Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once fs)
+  checked_type_cc1 : CheckedTypeClosure1Spec W (Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Failure.call_once fs)
+  checked_type_cc2 : CheckedTypeClosure2Spec W (Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once fs)
+  projection_type_loop0 : ProjTypeLoop0Spec W (Proof.Core.projection_type_loop0 fs)
+  projection_type_loop0_0 : ProjTypeLoop0Loop0Spec W (Proof.Core.projection_type_loop0_loop0 fs)
+  infer_c : InferClosureSpec W (Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs)
+  infer_c1 : InferCompoundClosureFnSpec W (Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once fs)
+  infer_c2 : InferCompoundClosureFnSpec W (Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once fs)
+  infer_compound_loop0 : InferCompoundLoop0Spec W (Proof.Core.infer_compound_loop0 fs)
+  infer_compound_loop1 : InferCompoundLoop1Spec W (Proof.Core.infer_compound_loop1 fs)
+  infer_compound : InferSpec W (Proof.Core.infer_compound fs)
+  infer_compound_c : UnderInferFullClosureSpec W (Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once fs)
+  infer_compound_c2 : UnderInferFullClosureSpec W (Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once fs)
+  infer_compound_c4 : InferCompoundClosure4Spec W (Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once fs)
+  check_argument : CheckArgumentSpec W (Proof.Core.check_argument fs)
 
 private theorem CoreContractPart1_adm (W : World) {c : Proof.Core.Functions → Prop}
     (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
@@ -2531,6 +3021,28 @@ private theorem CoreContractPart7_adm (W : World) {c : Proof.Core.Functions → 
     same_family_instance_loop := Proof.Core.same_family_instance_loop.admissible _ (SameFamilyLoopSpec_adm W) c hch (fun _ h => (hmem _ h).same_family_instance_loop)
     same_family_instance := Proof.Core.same_family_instance.admissible _ (SameFamilySpec_adm W) c hch (fun _ h => (hmem _ h).same_family_instance) }
 
+private theorem CoreContractPart8_adm (W : World) {c : Proof.Core.Functions → Prop}
+    (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
+    CoreContractPart8 W (Lean.Order.CCPO.csup hch) :=
+  { spine_type_loop := Proof.Core.spine_type_loop.admissible _ (SpineTypeLoopSpec_adm W) c hch (fun _ h => (hmem _ h).spine_type_loop)
+    checked_head_type := Proof.Core.checked_head_type.admissible _ (CheckedHeadTypeSpec_adm W) c hch (fun _ h => (hmem _ h).checked_head_type)
+    checked_type_c := Proof.Core.checked_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultVFailure.call_once.admissible _ (CheckedTypeClosureSpec_adm W) c hch (fun _ h => (hmem _ h).checked_type_c)
+    checked_type_cc0 := Proof.Core.checked_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once.admissible _ (UnderInferFullClosureSpec_adm W) c hch (fun _ h => (hmem _ h).checked_type_cc0)
+    checked_type_cc1 := Proof.Core.checked_type.closure.closure_1.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultU32Failure.call_once.admissible _ (CheckedTypeClosure1Spec_adm W) c hch (fun _ h => (hmem _ h).checked_type_cc1)
+    checked_type_cc2 := Proof.Core.checked_type.closure.closure_2.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once.admissible _ (CheckedTypeClosure2Spec_adm W) c hch (fun _ h => (hmem _ h).checked_type_cc2)
+    projection_type_loop0 := Proof.Core.projection_type_loop0.admissible _ (ProjTypeLoop0Spec_adm W) c hch (fun _ h => (hmem _ h).projection_type_loop0)
+    projection_type_loop0_0 := Proof.Core.projection_type_loop0_loop0.admissible _ (ProjTypeLoop0Loop0Spec_adm W) c hch (fun _ h => (hmem _ h).projection_type_loop0_0)
+    infer_c := Proof.Core.infer.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.admissible _ (InferClosureSpec_adm W) c hch (fun _ h => (hmem _ h).infer_c)
+    infer_c1 := Proof.Core.infer.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once.admissible _ (InferCompoundClosureFnSpec_adm W) c hch (fun _ h => (hmem _ h).infer_c1)
+    infer_c2 := Proof.Core.infer.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once.admissible _ (InferCompoundClosureFnSpec_adm W) c hch (fun _ h => (hmem _ h).infer_c2)
+    infer_compound_loop0 := Proof.Core.infer_compound_loop0.admissible _ (InferCompoundLoop0Spec_adm W) c hch (fun _ h => (hmem _ h).infer_compound_loop0)
+    infer_compound_loop1 := Proof.Core.infer_compound_loop1.admissible _ (InferCompoundLoop1Spec_adm W) c hch (fun _ h => (hmem _ h).infer_compound_loop1)
+    infer_compound := Proof.Core.infer_compound.admissible _ (InferSpec_adm W) c hch (fun _ h => (hmem _ h).infer_compound)
+    infer_compound_c := Proof.Core.infer_compound.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once.admissible _ (UnderInferFullClosureSpec_adm W) c hch (fun _ h => (hmem _ h).infer_compound_c)
+    infer_compound_c2 := Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once.admissible _ (UnderInferFullClosureSpec_adm W) c hch (fun _ h => (hmem _ h).infer_compound_c2)
+    infer_compound_c4 := Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once.admissible _ (InferCompoundClosure4Spec_adm W) c hch (fun _ h => (hmem _ h).infer_compound_c4)
+    check_argument := Proof.Core.check_argument.admissible _ (CheckArgumentSpec_adm W) c hch (fun _ h => (hmem _ h).check_argument) }
+
 theorem CoreContract_admissible (W : World) :
     Lean.Order.admissible (CoreContract W) := by
   intro c hch hmem
@@ -2541,6 +3053,7 @@ theorem CoreContract_admissible (W : World) :
   have p5 := CoreContractPart5_adm W hch hmem
   have p6 := CoreContractPart6_adm W hch hmem
   have p7 := CoreContractPart7_adm W hch hmem
+  have p8 := CoreContractPart8_adm W hch hmem
   exact
     { eval := p1.eval, eval_leaf := p1.eval_leaf, eval_memo := p1.eval_memo,
       eval_memo_c0 := p1.eval_memo_c0, eval_memo_c1 := p1.eval_memo_c1,
@@ -2606,6 +3119,17 @@ theorem CoreContract_admissible (W : World) :
       constructor_of_family_loop := p7.constructor_of_family_loop,
       constructor_of_family := p7.constructor_of_family,
       same_family_instance_loop := p7.same_family_instance_loop,
-      same_family_instance := p7.same_family_instance }
+      same_family_instance := p7.same_family_instance,
+      spine_type_loop := p8.spine_type_loop, checked_head_type := p8.checked_head_type,
+      checked_type_c := p8.checked_type_c, checked_type_cc0 := p8.checked_type_cc0,
+      checked_type_cc1 := p8.checked_type_cc1, checked_type_cc2 := p8.checked_type_cc2,
+      projection_type_loop0 := p8.projection_type_loop0,
+      projection_type_loop0_0 := p8.projection_type_loop0_0,
+      infer_c := p8.infer_c, infer_c1 := p8.infer_c1, infer_c2 := p8.infer_c2,
+      infer_compound_loop0 := p8.infer_compound_loop0,
+      infer_compound_loop1 := p8.infer_compound_loop1,
+      infer_compound := p8.infer_compound, infer_compound_c := p8.infer_compound_c,
+      infer_compound_c2 := p8.infer_compound_c2, infer_compound_c4 := p8.infer_compound_c4,
+      check_argument := p8.check_argument }
 
 end Layered.Nbe.Physical

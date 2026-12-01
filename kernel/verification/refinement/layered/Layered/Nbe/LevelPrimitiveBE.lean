@@ -412,13 +412,51 @@ theorem universes_subst_level_lvlEval {u0 u1 : term.Universes}
 
 /-! ### 2. Table Invariants for Level Caches -/
 
+/-- Exact syntactic DAG correspondence between a store universe level `r` in arena `a` and a
+source universe level `l` in `W.srcLevel` (preserved by `import_level`, which copies nodes
+without simplification). -/
+inductive LvlMatchesSrc (W : World) (a : verified_arena.Arena level_ast.Univ) : U32 → U32 → Prop where
+  | zero {r l} : arenaCell a r.val = some .Zero → W.srcLevel l = some .Zero → LvlMatchesSrc W a r l
+  | param {r l p} : arenaCell a r.val = some (.Param p) → W.srcLevel l = some (.Param p) →
+      LvlMatchesSrc W a r l
+  | succ {r l ra la} : arenaCell a r.val = some (.Succ ra) → W.srcLevel l = some (.Succ la) →
+      LvlMatchesSrc W a ra la → LvlMatchesSrc W a r l
+  | max {r l ra rb la lb} : arenaCell a r.val = some (.Max ra rb) →
+      W.srcLevel l = some (.Max la lb) →
+      LvlMatchesSrc W a ra la → LvlMatchesSrc W a rb lb → LvlMatchesSrc W a r l
+  | imax {r l ra rb la lb} : arenaCell a r.val = some (.IMax ra rb) →
+      W.srcLevel l = some (.IMax la lb) →
+      LvlMatchesSrc W a ra la → LvlMatchesSrc W a rb lb → LvlMatchesSrc W a r l
+
+theorem LvlMatchesSrc.mono {W : World} {a a' : verified_arena.Arena level_ast.Univ}
+    (hext : ArenaExtends a a') {r l : U32} (h : LvlMatchesSrc W a r l) :
+    LvlMatchesSrc W a' r l := by
+  induction h with
+  | zero h1 h2 => exact .zero (hext _ _ h1) h2
+  | param h1 h2 => exact .param (hext _ _ h1) h2
+  | succ h1 h2 _ ih => exact .succ (hext _ _ h1) h2 ih
+  | max h1 h2 _ _ ih1 ih2 => exact .max (hext _ _ h1) h2 ih1 ih2
+  | imax h1 h2 _ _ ih1 ih2 => exact .imax (hext _ _ h1) h2 ih1 ih2
+
+/-- Syntactic correspondence between an interned store level list `l` and a list of source
+universe IDs `js`. -/
+def LvlsMatchesSrc (W : World) (R : Rd) (l : nbe.List) (js : List U32) : Prop :=
+  ∃ sl, R.s.lists.val[l.val]? = some sl ∧ List.Forall₂ (LvlMatchesSrc W R.s.u.levels) sl.val js
+
+theorem LvlsMatchesSrc.mono {W : World} {R R' : Rd} (hext : StoreExtends R R')
+    {l : nbe.List} {js : List U32} (h : LvlsMatchesSrc W R l js) :
+    LvlsMatchesSrc W R' l js := by
+  obtain ⟨sl, hsl, hfor⟩ := h
+  exact ⟨sl, hext.lists _ _ hsl, hfor.imp (fun _ _ hm => hm.mono hext.levels)⟩
+
 def ImportedTableOK (W : World) (R : Rd) : Prop :=
-  ∀ k r, TableHas R.s.imported k r → ∃ l u, k.val = l.val ∧ W.level l = some u ∧ R.LvlReads r u
+  ∀ k r, TableHas R.s.imported k r →
+    ∃ l u, k.val = l.val ∧ W.level l = some u ∧ R.LvlReads r u ∧ LvlMatchesSrc W R.s.u.levels r l
 
 def ConstListsTableOK (W : World) (R : Rd) : Prop :=
   ∀ k l, TableHas R.s.const_lists k l →
     ∃ e n tus ls, k.val = e.val ∧ W.node e = some (.Const n tus) ∧ W.args tus = some ls ∧
-      R.LvlsReads l ls
+      R.LvlsReads l ls ∧ LvlsMatchesSrc W R l (UniverseArgs.toList tus)
 
 def SubstLevelsTableOK (R : Rd) : Prop :=
   ∀ k r, TableHas R.s.subst_levels k r →
@@ -433,14 +471,14 @@ def SubstListsTableOK (R : Rd) : Prop :=
 theorem ImportedTableOK.mono {W : World} {R R' : Rd} (h : ImportedTableOK W R)
     (hext : StoreExtends R R') (hsame : R'.s.imported = R.s.imported) : ImportedTableOK W R' := by
   intro k r hk
-  obtain ⟨l, u, hkv, hlv, hr⟩ := h k r (hsame ▸ hk)
-  exact ⟨l, u, hkv, hlv, hext.lvl hr⟩
+  obtain ⟨l, u, hkv, hlv, hr, hm⟩ := h k r (hsame ▸ hk)
+  exact ⟨l, u, hkv, hlv, hext.lvl hr, hm.mono hext.levels⟩
 
 theorem ConstListsTableOK.mono {W : World} {R R' : Rd} (h : ConstListsTableOK W R)
     (hext : StoreExtends R R') (hsame : R'.s.const_lists = R.s.const_lists) : ConstListsTableOK W R' := by
   intro k l hk
-  obtain ⟨e, n, tus, ls, hkv, hn, ha, hr⟩ := h k l (hsame ▸ hk)
-  exact ⟨e, n, tus, ls, hkv, hn, ha, hext.lvls hr⟩
+  obtain ⟨e, n, tus, ls, hkv, hn, ha, hr, hm⟩ := h k l (hsame ▸ hk)
+  exact ⟨e, n, tus, ls, hkv, hn, ha, hext.lvls hr, hm.mono hext⟩
 
 theorem SubstLevelsTableOK.mono {R R' : Rd} (h : SubstLevelsTableOK R)
     (hext : StoreExtends R R') (hsame : R'.s.subst_levels = R.s.subst_levels) : SubstLevelsTableOK R' := by
@@ -533,7 +571,8 @@ private theorem import_level_finish {W : World} {e e1 e' : nbe.Engine} {l r : U3
     (himp1 : ImportedTableOK W (EngineRd e1))
     (hl : W.level l = some u)
     (hbuild : ∀ (a : verified_arena.Arena level_ast.Univ) (r1 : U32),
-      ArenaExtends e1.s.u.levels a → arenaCell a r1.val = some node → LvlEval (arenaCell a) r1 u)
+      ArenaExtends e1.s.u.levels a → arenaCell a r1.val = some node →
+      LvlEval (arenaCell a) r1 u ∧ LvlMatchesSrc W a r1 l)
     (h : (do
       let (r1, u1) ← term.Universes.level e1.s.u node
       let i2 ← verified_arena.Arena.base_len e1.t.u.levels
@@ -547,34 +586,35 @@ private theorem import_level_finish {W : World} {e e1 e' : nbe.Engine} {l r : U3
     StoreClearable e'.s ∧
     ImportedTableOK W (EngineRd e') ∧
     (EngineRd e').LvlReads r u ∧
+    LvlMatchesSrc W e'.s.u.levels r l ∧
     e' = { e with s := { e.s with u := e'.s.u, imported := e'.s.imported } } := by
   obtain ⟨⟨r1, u1⟩, hlv, h⟩ := bind_eq_ok h
   obtain ⟨hw2, hext2, hcell2⟩ := universes_level_spec hw1 hlv
   obtain ⟨blen, _, h⟩ := bind_eq_ok h
+  obtain ⟨hread0, hmatch0⟩ := hbuild u1.levels r1 hext2 hcell2
   split at h
   · obtain ⟨t', hins, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have hext2' := StoreExtends.of_universes (s := e1.s) (s' := { e1.s with u := u1, imported := t' })
       (env := e1.env) hext2 rfl rfl rfl rfl rfl rfl rfl rfl rfl
-    have hread : (EngineRd { e1 with s := { e1.s with u := u1, imported := t' } }).LvlReads r1 u :=
-      hbuild u1.levels r1 hext2 hcell2
     have heq : { e1 with s := { e1.s with u := u1, imported := t' } } =
         { e with s := { e.s with u := u1, imported := t' } } := by rw [he1Eq]
-    refine ⟨hw2, hext1.trans hext2', { hcl1 with imported := hcl1.imported.insert hins }, ?_, hread, heq⟩
+    refine ⟨hw2, hext1.trans hext2', { hcl1 with imported := hcl1.imported.insert hins }, ?_, hread0, hmatch0, heq⟩
     intro k' r' hk'
     rcases table_insert_has hins hk' with ⟨rfl, rfl⟩ | hold
-    · exact ⟨l, u, from_u64_u32_val l, hl, hread⟩
-    · obtain ⟨l0, u0, h0, h1, h2⟩ := himp1 k' r' hold
-      exact ⟨l0, u0, h0, h1, hext2'.lvl h2⟩
+    · exact ⟨l, u, from_u64_u32_val l, hl, hread0, hmatch0⟩
+    · obtain ⟨l0, u0, h0, h1, h2, h3⟩ := himp1 k' r' hold
+      exact ⟨l0, u0, h0, h1, hext2'.lvl h2, h3.mono hext2⟩
   · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     have hext2' := StoreExtends.of_universes (s := e1.s) (s' := { e1.s with u := u1 })
       (env := e1.env) hext2 rfl rfl rfl rfl rfl rfl rfl rfl rfl
     have heq : { e1 with s := { e1.s with u := u1 } } =
         { e with s := { e.s with u := u1, imported := e1.s.imported } } := by rw [he1Eq]
-    exact ⟨hw2, hext1.trans hext2', { hcl1 with }, himp1.mono hext2' rfl, hbuild u1.levels r1 hext2 hcell2, heq⟩
+    exact ⟨hw2, hext1.trans hext2', { hcl1 with }, himp1.mono hext2' rfl, hread0, hmatch0, heq⟩
 
 private theorem import_level_spec_aux {W : World} {t : term.Terms}
     (hsrc : SourceLevelsMatch W t)
+    (hsrcCell : ∀ l, W.srcLevel l = arenaCell t.u.levels l.val)
     {l : U32} {u : Lvl} (hev : LvlEval (arenaCell t.u.levels) l u) :
     ∀ {e e' : nbe.Engine} {r : U32},
       e.t = t →
@@ -587,6 +627,7 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       StoreClearable e'.s ∧
       ImportedTableOK W (EngineRd e') ∧
       (EngineRd e').LvlReads r u ∧
+      LvlMatchesSrc W e'.s.u.levels r l ∧
       e' = { e with s := { e.s with u := e'.s.u, imported := e'.s.imported } } := by
   induction hev with
   | @zero l hi =>
@@ -598,11 +639,11 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
     cases o with
     | some rv =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨l', u', hkEq, hlv', hread⟩ := himp _ rv (table_get_has' hget)
+      obtain ⟨l', u', hkEq, hlv', hread, hm⟩ := himp _ rv (table_get_has' hget)
       rw [from_u64_u32_val] at hkEq
       have hlEq : l' = l := UScalar.eq_of_val_eq hkEq.symm
       subst hlEq; rw [hl] at hlv'; cases hlv'
-      exact ⟨hw, .refl _, hcl, himp, hread, rfl⟩
+      exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
     | none =>
       obtain ⟨un, hun, h⟩ := bind_eq_ok h
       have hcell := arena_get hun (ht ▸ hsrc.1)
@@ -610,7 +651,8 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       cases Option.some.inj hcell
       obtain ⟨⟨e1, node⟩, hpair, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpair)
-      exact import_level_finish rfl hw (.refl _) hcl himp hl (fun _ _ _ hc => .zero hc) h
+      exact import_level_finish rfl hw (.refl _) hcl himp hl
+        (fun _ _ _ hc => ⟨.zero hc, .zero hc (by rw [hsrcCell, hi])⟩) h
   | @param l p hi =>
     intro e e' r ht hw hcl himp h
     have hl : W.level l = some (Lvl.param p) := (hsrc.2 l (Lvl.param p)).mpr (.param hi)
@@ -620,11 +662,11 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
     cases o with
     | some rv =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨l', u', hkEq, hlv', hread⟩ := himp _ rv (table_get_has' hget)
+      obtain ⟨l', u', hkEq, hlv', hread, hm⟩ := himp _ rv (table_get_has' hget)
       rw [from_u64_u32_val] at hkEq
       have hlEq : l' = l := UScalar.eq_of_val_eq hkEq.symm
       subst hlEq; rw [hl] at hlv'; cases hlv'
-      exact ⟨hw, .refl _, hcl, himp, hread, rfl⟩
+      exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
     | none =>
       obtain ⟨un, hun, h⟩ := bind_eq_ok h
       have hcell := arena_get hun (ht ▸ hsrc.1)
@@ -632,7 +674,8 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       cases Option.some.inj hcell
       obtain ⟨⟨e1, node⟩, hpair, h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpair)
-      exact import_level_finish rfl hw (.refl _) hcl himp hl (fun _ _ _ hc => .param hc) h
+      exact import_level_finish rfl hw (.refl _) hcl himp hl
+        (fun _ _ _ hc => ⟨.param hc, .param hc (by rw [hsrcCell, hi])⟩) h
   | @succ l a ua hi ha ih =>
     intro e e' r ht hw hcl himp h
     have hl : W.level l = some ua.succ := (hsrc.2 l ua.succ).mpr (.succ hi ha)
@@ -642,11 +685,11 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
     cases o with
     | some rv =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨l', u', hkEq, hlv', hread⟩ := himp _ rv (table_get_has' hget)
+      obtain ⟨l', u', hkEq, hlv', hread, hm⟩ := himp _ rv (table_get_has' hget)
       rw [from_u64_u32_val] at hkEq
       have hlEq : l' = l := UScalar.eq_of_val_eq hkEq.symm
       subst hlEq; rw [hl] at hlv'; cases hlv'
-      exact ⟨hw, .refl _, hcl, himp, hread, rfl⟩
+      exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
     | none =>
       obtain ⟨un, hun, h⟩ := bind_eq_ok h
       have hcell := arena_get hun (ht ▸ hsrc.1)
@@ -656,9 +699,9 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       dsimp only at hpair
       obtain ⟨⟨a', e1'⟩, haImp, hpair⟩ := bind_eq_ok hpair
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpair)
-      obtain ⟨hw1, hext1, hcl1, himp1, hreadA, he1Eq⟩ := ih ht hw hcl himp haImp
+      obtain ⟨hw1, hext1, hcl1, himp1, hreadA, hmA, he1Eq⟩ := ih ht hw hcl himp haImp
       exact import_level_finish he1Eq hw1 hext1 hcl1 himp1 hl
-        (fun _ _ hex hc => .succ hc (hreadA.mono hex)) h
+        (fun _ _ hex hc => ⟨.succ hc (hreadA.mono hex), .succ hc (by rw [hsrcCell, hi]) (hmA.mono hex)⟩) h
   | @max l a b ua ub hi ha hb iha ihb =>
     intro e e' r ht hw hcl himp h
     have hl : W.level l = some (ua.max ub) := (hsrc.2 l (ua.max ub)).mpr (.max hi ha hb)
@@ -668,11 +711,11 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
     cases o with
     | some rv =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨l', u', hkEq, hlv', hread⟩ := himp _ rv (table_get_has' hget)
+      obtain ⟨l', u', hkEq, hlv', hread, hm⟩ := himp _ rv (table_get_has' hget)
       rw [from_u64_u32_val] at hkEq
       have hlEq : l' = l := UScalar.eq_of_val_eq hkEq.symm
       subst hlEq; rw [hl] at hlv'; cases hlv'
-      exact ⟨hw, .refl _, hcl, himp, hread, rfl⟩
+      exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
     | none =>
       obtain ⟨un, hun, h⟩ := bind_eq_ok h
       have hcell := arena_get hun (ht ▸ hsrc.1)
@@ -683,13 +726,14 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       obtain ⟨⟨a', e1⟩, haImp, hpair⟩ := bind_eq_ok hpair
       obtain ⟨⟨b', e2'⟩, hbImp, hpair⟩ := bind_eq_ok hpair
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpair)
-      obtain ⟨hw1, hext1, hcl1, himp1, hreadA, he1Eq⟩ := iha ht hw hcl himp haImp
+      obtain ⟨hw1, hext1, hcl1, himp1, hreadA, hmA, he1Eq⟩ := iha ht hw hcl himp haImp
       have ht1 : e1.t = t := by rw [he1Eq, ht]
-      obtain ⟨hw2, hext2, hcl2, himp2, hreadB, he2Eq⟩ := ihb ht1 hw1 hcl1 himp1 hbImp
+      obtain ⟨hw2, hext2, hcl2, himp2, hreadB, hmB, he2Eq⟩ := ihb ht1 hw1 hcl1 himp1 hbImp
       have he2Eq' : e2' = { e with s := { e.s with u := e2'.s.u, imported := e2'.s.imported } } := by
         rw [he2Eq, he1Eq]
       exact import_level_finish he2Eq' hw2 (hext1.trans hext2) hcl2 himp2 hl
-        (fun _ _ hex hc => .max hc ((hext2.lvl hreadA).mono hex) (hreadB.mono hex)) h
+        (fun _ _ hex hc => ⟨.max hc ((hext2.lvl hreadA).mono hex) (hreadB.mono hex),
+          .max hc (by rw [hsrcCell, hi]) ((hmA.mono hext2.levels).mono hex) (hmB.mono hex)⟩) h
   | @imax l a b ua ub hi ha hb iha ihb =>
     intro e e' r ht hw hcl himp h
     have hl : W.level l = some (ua.imax ub) := (hsrc.2 l (ua.imax ub)).mpr (.imax hi ha hb)
@@ -699,11 +743,11 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
     cases o with
     | some rv =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-      obtain ⟨l', u', hkEq, hlv', hread⟩ := himp _ rv (table_get_has' hget)
+      obtain ⟨l', u', hkEq, hlv', hread, hm⟩ := himp _ rv (table_get_has' hget)
       rw [from_u64_u32_val] at hkEq
       have hlEq : l' = l := UScalar.eq_of_val_eq hkEq.symm
       subst hlEq; rw [hl] at hlv'; cases hlv'
-      exact ⟨hw, .refl _, hcl, himp, hread, rfl⟩
+      exact ⟨hw, .refl _, hcl, himp, hread, hm, rfl⟩
     | none =>
       obtain ⟨un, hun, h⟩ := bind_eq_ok h
       have hcell := arena_get hun (ht ▸ hsrc.1)
@@ -714,18 +758,20 @@ private theorem import_level_spec_aux {W : World} {t : term.Terms}
       obtain ⟨⟨a', e1⟩, haImp, hpair⟩ := bind_eq_ok hpair
       obtain ⟨⟨b', e2'⟩, hbImp, hpair⟩ := bind_eq_ok hpair
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hpair)
-      obtain ⟨hw1, hext1, hcl1, himp1, hreadA, he1Eq⟩ := iha ht hw hcl himp haImp
+      obtain ⟨hw1, hext1, hcl1, himp1, hreadA, hmA, he1Eq⟩ := iha ht hw hcl himp haImp
       have ht1 : e1.t = t := by rw [he1Eq, ht]
-      obtain ⟨hw2, hext2, hcl2, himp2, hreadB, he2Eq⟩ := ihb ht1 hw1 hcl1 himp1 hbImp
+      obtain ⟨hw2, hext2, hcl2, himp2, hreadB, hmB, he2Eq⟩ := ihb ht1 hw1 hcl1 himp1 hbImp
       have he2Eq' : e2' = { e with s := { e.s with u := e2'.s.u, imported := e2'.s.imported } } := by
         rw [he2Eq, he1Eq]
       exact import_level_finish he2Eq' hw2 (hext1.trans hext2) hcl2 himp2 hl
-        (fun _ _ hex hc => .imax hc ((hext2.lvl hreadA).mono hex) (hreadB.mono hex)) h
+        (fun _ _ hex hc => ⟨.imax hc ((hext2.lvl hreadA).mono hex) (hreadB.mono hex),
+          .imax hc (by rw [hsrcCell, hi]) ((hmA.mono hext2.levels).mono hex) (hmB.mono hex)⟩) h
 
 /-- `nbe.Engine.import_level` imports a source level into `s.u`, preserving `LevelArenaWF`,
-`StoreClearable`, `StoreExtends`, and `ImportedTableOK`. -/
+`StoreClearable`, `StoreExtends`, `ImportedTableOK`, and `LvlMatchesSrc`. -/
 theorem import_level_spec {W : World} {e e' : nbe.Engine} {l r : U32} {u : Lvl}
     (hsrc : SourceLevelsMatch W e.t)
+    (hsrcCell : ∀ j, W.srcLevel j = arenaCell e.t.u.levels j.val)
     (hw : LevelArenaWF e.s.u.levels)
     (hcl : StoreClearable e.s)
     (himp : ImportedTableOK W (EngineRd e))
@@ -736,8 +782,9 @@ theorem import_level_spec {W : World} {e e' : nbe.Engine} {l r : U32} {u : Lvl}
     StoreClearable e'.s ∧
     ImportedTableOK W (EngineRd e') ∧
     (EngineRd e').LvlReads r u ∧
+    LvlMatchesSrc W e'.s.u.levels r l ∧
     e' = { e with s := { e.s with u := e'.s.u, imported := e'.s.imported } } :=
-  import_level_spec_aux hsrc ((hsrc.2 l u).mp hl) rfl hw hcl himp h
+  import_level_spec_aux hsrc hsrcCell ((hsrc.2 l u).mp hl) rfl hw hcl himp h
 
 private theorem smallvec_push_data {A T : Type} (inst : smallvec.Array A T)
     {v v' : smallvec.SmallVec A T} {x : T}
@@ -767,13 +814,15 @@ private theorem forall2_append {α β : Type _} {R : α → β → Prop}
 private theorem const_levels_loop_spec {W : World} :
     ∀ (rem : List U32) (iter : core.slice.iter.Iter U32)
       (e e' : nbe.Engine) (acc res : smallvec.SmallVec (Array U32 4#usize) U32)
-      (accUs remUs : List Lvl),
+      (accUs remUs : List Lvl) (accSrc : List U32),
       iter.slice.val.drop iter.i = rem →
       SourceLevelsMatch W e.t →
+      (∀ j, W.srcLevel j = arenaCell e.t.u.levels j.val) →
       LevelArenaWF e.s.u.levels →
       StoreClearable e.s →
       ImportedTableOK W (EngineRd e) →
       List.Forall₂ (EngineRd e).LvlReads acc.data.val accUs →
+      List.Forall₂ (LvlMatchesSrc W e.s.u.levels) acc.data.val accSrc →
       rem.mapM W.level = some remUs →
       nbe.Engine.const_levels_loop iter e acc = ok (e', res) →
       LevelArenaWF e'.s.u.levels ∧
@@ -781,11 +830,12 @@ private theorem const_levels_loop_spec {W : World} :
       StoreClearable e'.s ∧
       ImportedTableOK W (EngineRd e') ∧
       List.Forall₂ (EngineRd e').LvlReads res.data.val (accUs ++ remUs) ∧
+      List.Forall₂ (LvlMatchesSrc W e'.s.u.levels) res.data.val (accSrc ++ rem) ∧
       e' = { e with s := { e.s with u := e'.s.u, imported := e'.s.imported } } := by
   intro rem
   induction rem with
   | nil =>
-    intro iter e e' acc res accUs remUs hrem hsrc hw hcl himp hacc hmap h
+    intro iter e e' acc res accUs remUs accSrc hrem hsrc hsrcCell hw hcl himp hacc haccSrc hmap h
     rw [nbe.Engine.const_levels_loop.eq_def] at h
     unfold core.slice.iter.IteratorSliceIter.next at h
     have hge : ¬ (iter.i < iter.slice.val.length) := by
@@ -797,9 +847,9 @@ private theorem const_levels_loop_spec {W : World} :
     cases Result.ok_injective h
     simp only [List.mapM_nil, Option.pure_def, Option.some.injEq] at hmap
     subst remUs
-    exact ⟨hw, .refl _, hcl, himp, by simpa using hacc, rfl⟩
+    exact ⟨hw, .refl _, hcl, himp, by simpa using hacc, by simpa using haccSrc, rfl⟩
   | cons hd tl ih =>
-    intro iter e e' acc res accUs remUs hrem hsrc hw hcl himp hacc hmap h
+    intro iter e e' acc res accUs remUs accSrc hrem hsrc hsrcCell hw hcl himp hacc haccSrc hmap h
     rw [nbe.Engine.const_levels_loop.eq_def] at h
     unfold core.slice.iter.IteratorSliceIter.next at h
     have hlt : iter.i < iter.slice.val.length := by
@@ -820,21 +870,27 @@ private theorem const_levels_loop_spec {W : World} :
     have hpushVal : acc1.data.val = acc.data.val ++ [r1] := smallvec_push_data _ hpush
     change e.import_level (iter.slice.val[iter.i]'hlt) = ok (r1, e1) at himpCall
     rw [hhd] at himpCall
-    obtain ⟨hw1, hext1, hcl1, himp1, hread1, he1Eq⟩ :=
-      import_level_spec hsrc hw hcl himp huHd himpCall
+    obtain ⟨hw1, hext1, hcl1, himp1, hread1, hm1, he1Eq⟩ :=
+      import_level_spec hsrc hsrcCell hw hcl himp huHd himpCall
     have hsrc1 : SourceLevelsMatch W e1.t := by rw [he1Eq]; exact hsrc
+    have hsrcCell1 : ∀ j, W.srcLevel j = arenaCell e1.t.u.levels j.val := by rw [he1Eq]; exact hsrcCell
     have hacc1 : List.Forall₂ (EngineRd e1).LvlReads acc1.data.val (accUs ++ [uHd]) := by
       rw [hpushVal]
       exact forall2_append (hacc.imp (fun _ _ hr => hext1.lvl hr)) (.cons hread1 .nil)
-    obtain ⟨hw2, hext2, hcl2, himp2, hres, he2Eq⟩ :=
-      ih _ e1 e' acc1 res (accUs ++ [uHd]) uTl htl hsrc1 hw1 hcl1 himp1 hacc1 huTl h
-    refine ⟨hw2, hext1.trans hext2, hcl2, himp2, by simpa [List.append_assoc] using hres, ?_⟩
+    have haccSrc1 : List.Forall₂ (LvlMatchesSrc W e1.s.u.levels) acc1.data.val (accSrc ++ [hd]) := by
+      rw [hpushVal]
+      exact forall2_append (haccSrc.imp (fun _ _ hr => hr.mono hext1.levels)) (.cons hm1 .nil)
+    obtain ⟨hw2, hext2, hcl2, himp2, hres, hresSrc, he2Eq⟩ :=
+      ih _ e1 e' acc1 res (accUs ++ [uHd]) uTl (accSrc ++ [hd]) htl hsrc1 hsrcCell1 hw1 hcl1 himp1 hacc1 haccSrc1 huTl h
+    refine ⟨hw2, hext1.trans hext2, hcl2, himp2, by simpa [List.append_assoc] using hres,
+      by simpa [List.append_assoc] using hresSrc, ?_⟩
     rw [he2Eq, he1Eq]
 
 /-- `nbe.Engine.const_levels` imports and interns a constant term's universe arguments. -/
 theorem const_levels_spec {W : World} {e e' : nbe.Engine} {id n : U32}
     {tus : expr_ast.universe_args.UniverseArgs} {ls : List Lvl} {l : nbe.List}
     (hsrc : SourceLevelsMatch W e.t)
+    (hsrcCell : ∀ j, W.srcLevel j = arenaCell e.t.u.levels j.val)
     (hnode : ∀ vw x, nbe.Engine.view e = ok vw → nbe.View.node vw id = ok x → W.node id = some x)
     (hw : LevelArenaWF e.s.u.levels)
     (hcl : StoreClearable e.s)
@@ -852,6 +908,7 @@ theorem const_levels_spec {W : World} {e e' : nbe.Engine} {id n : U32}
     ListTablesOK (EngineRd e') ∧
     ConstListsTableOK W (EngineRd e') ∧
     (EngineRd e').LvlsReads l ls ∧
+    LvlsMatchesSrc W (EngineRd e') l (UniverseArgs.toList tus) ∧
     e' = { e with s := { e.s with u := e'.s.u, imported := e'.s.imported,
                                   lists := e'.s.lists, list1 := e'.s.list1,
                                   list2 := e'.s.list2, list_ids := e'.s.list_ids,
@@ -862,11 +919,11 @@ theorem const_levels_spec {W : World} {e e' : nbe.Engine} {id n : U32}
   cases o with
   | some lv =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨id', n', tus', ls', hkEq, hid', hargs', hread⟩ := hclists _ lv (table_get_has' hget)
+    obtain ⟨id', n', tus', ls', hkEq, hid', hargs', hread, hm⟩ := hclists _ lv (table_get_has' hget)
     rw [from_u64_u32_val] at hkEq
     have hidEq : id' = id := UScalar.eq_of_val_eq hkEq.symm
     subst hidEq; rw [hid] at hid'; cases hid'; rw [hargs] at hargs'; cases hargs'
-    exact ⟨hw, .refl _, hcl, himp, hlists, hclists, hread, rfl⟩
+    exact ⟨hw, .refl _, hcl, himp, hlists, hclists, hread, hm, rfl⟩
   | none =>
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
     obtain ⟨us, hus, h⟩ := bind_eq_ok h
@@ -903,7 +960,8 @@ theorem const_levels_spec {W : World} {e e' : nbe.Engine} {id n : U32}
         exact hargs.symm
       subst hlsNil
       exact ⟨hw, .refl _, hcl, himp, hlists, hclists,
-        ⟨Slice.from [] (by simp), hlist0, by simp [Slice.from_val]⟩, rfl⟩
+        ⟨Slice.from [] (by simp), hlist0, by simp [Slice.from_val]⟩,
+        ⟨Slice.from [] (by simp), hlist0, by rw [hnil]; simp [Slice.from_val]⟩, rfl⟩
     | false =>
       obtain ⟨len, _, h⟩ := bind_eq_ok h
       obtain ⟨levels0, hlv0, h⟩ := bind_eq_ok h
@@ -922,9 +980,9 @@ theorem const_levels_spec {W : World} {e e' : nbe.Engine} {id n : U32}
         change us.data.val.drop 0 = UniverseArgs.toList tus
         simp [husVal]
       obtain ⟨⟨e1, levels1⟩, hloop, h⟩ := bind_eq_ok h
-      obtain ⟨hw1, hext1, hcl1, himp1, hreadL, he1Eq⟩ :=
-        const_levels_loop_spec (UniverseArgs.toList tus) iter e e1 levels0 levels1 [] ls
-          hiterRem hsrc hw hcl himp (by rw [hlv0Val]; exact .nil) hargs hloop
+      obtain ⟨hw1, hext1, hcl1, himp1, hreadL, hsrcL, he1Eq⟩ :=
+        const_levels_loop_spec (UniverseArgs.toList tus) iter e e1 levels0 levels1 [] ls []
+          hiterRem hsrc hsrcCell hw hcl himp (by rw [hlv0Val]; exact .nil) (by rw [hlv0Val]; exact .nil) hargs hloop
       obtain ⟨sl, hsl, h⟩ := bind_eq_ok h
       have hslVal : sl.val = levels1.data.val := by
         unfold smallvec.SmallVec.Insts.CoreOpsDerefDerefSlice.deref at hsl
@@ -938,10 +996,14 @@ theorem const_levels_spec {W : World} {e e' : nbe.Engine} {id n : U32}
       have hclists1 : ConstListsTableOK W (EngineRd e1) := hclists.mono hext1 (by rw [he1Eq])
       have hreadSl : List.Forall₂ (EngineRd e1).LvlReads sl.val ls := by
         rw [hslVal]; simpa using hreadL
-      obtain ⟨_, hext2, hcl2, hlists2, _, _, _, _⟩ := list_spec hcl1 hlists1 hlistCall
+      obtain ⟨⟨sl2, hsl2Get, hsl2Val⟩, hext2, hcl2, hlists2, _, _, _, _⟩ := list_spec hcl1 hlists1 hlistCall
       have hlvReads := list_reads hcl1 hlists1 hreadSl hlistCall
       have he2Eq := list_engine_eq hlistCall
       have hw2 : LevelArenaWF e2.s.u.levels := by rw [he2Eq]; exact hw1
+      have hsrcSl : List.Forall₂ (LvlMatchesSrc W e1.s.u.levels) sl.val (UniverseArgs.toList tus) := by
+        rw [hslVal]; simpa using hsrcL
+      have hlvSrc : LvlsMatchesSrc W (EngineRd e2) l1 (UniverseArgs.toList tus) :=
+        ⟨sl2, hsl2Get, by rw [hsl2Val]; exact hsrcSl.imp (fun _ _ hm => hm.mono hext2.levels)⟩
       have himp2 : ImportedTableOK W (EngineRd e2) := himp1.mono hext2 (by rw [he2Eq])
       have hclists2 : ConstListsTableOK W (EngineRd e2) := hclists1.mono hext2 (by rw [he2Eq])
       obtain ⟨s1, _, h⟩ := bind_eq_ok h
@@ -960,19 +1022,19 @@ theorem const_levels_spec {W : World} {e e' : nbe.Engine} {id n : U32}
           { hcl2 with const_lists := hcl2.const_lists.insert hins },
           himp2.mono hext3 rfl,
           hlists2.mono hext3 (fun _ _ hk => hk) (fun _ _ hk => hk) (fun _ _ hk => hk),
-          ?_, hext3.lvls hlvReads, heq⟩
+          ?_, hext3.lvls hlvReads, hlvSrc.mono hext3, heq⟩
         intro k' l' hk'
         rcases table_insert_has hins hk' with ⟨rfl, rfl⟩ | hold
-        · exact ⟨id, n, tus, ls, from_u64_u32_val id, hid, hargs, hext3.lvls hlvReads⟩
-        · obtain ⟨e0, n0, tus0, ls0, h0, h1, h2, h3⟩ := hclists2 k' l' hold
-          exact ⟨e0, n0, tus0, ls0, h0, h1, h2, hext3.lvls h3⟩
+        · exact ⟨id, n, tus, ls, from_u64_u32_val id, hid, hargs, hext3.lvls hlvReads, hlvSrc.mono hext3⟩
+        · obtain ⟨e0, n0, tus0, ls0, h0, h1, h2, h3, h4⟩ := hclists2 k' l' hold
+          exact ⟨e0, n0, tus0, ls0, h0, h1, h2, hext3.lvls h3, h4.mono hext3⟩
       · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
         have heq : e2 = { e with s := { e.s with u := e2.s.u, imported := e2.s.imported,
                                                  lists := e2.s.lists, list1 := e2.s.list1,
                                                  list2 := e2.s.list2, list_ids := e2.s.list_ids,
                                                  const_lists := e2.s.const_lists } } := by
           rw [he2Eq, he1Eq]
-        exact ⟨hw2, hext1.trans hext2, hcl2, himp2, hlists2, hclists2, hlvReads, heq⟩
+        exact ⟨hw2, hext1.trans hext2, hcl2, himp2, hlists2, hclists2, hlvReads, hlvSrc, heq⟩
 
 /-- `nbe.Engine.subst_level` substitutes an environment's universe substitution into a store level. -/
 theorem subst_level_spec {e e' : nbe.Engine} {env1 : nbe.EnvId} {l r : U32} {σ : CEnv} {u : Lvl}
