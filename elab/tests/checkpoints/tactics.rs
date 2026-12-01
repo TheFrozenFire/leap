@@ -507,3 +507,10 @@ fn wf_param_marks_left_by_preprocessing() {
 fn unchanged_hypotheses_and_macro_patterns() {
     check_project(&[("CompPoly", include_str!("../fixtures/unchanged_hypothesis_tactics.lean"))]);
 }
+
+/// `simp`'s congruence through an instance argument synthesizes the new instance in the caller's `zetaDelta`, which
+/// unfolds a let variable simp's own configuration does not.
+#[test]
+fn simp_congruence_instances_in_the_callers_zeta_delta() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_congr_instance_caller_zeta.lean"))]);
+}

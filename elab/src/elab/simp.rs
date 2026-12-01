@@ -2073,15 +2073,19 @@ impl<C: Core> Elab<C> {
                     let domain = self.binding_domain(ty)?;
                     let cls = self.m.st().instantiate_rev(domain, &subst);
                     let arg_ty = self.m.infer(arg)?;
-                    let instance = if self.m.is_def_eq(arg_ty, cls)? {
-                        arg
-                    } else {
-                        match self.m.synth_instance(cls) {
-                            Ok(Some(v)) => v,
-                            Ok(None) | Err(Ex::Stuck) => return Ok(None),
-                            Err(e) => return Err(e),
+                    // Outside `withSimpMetaConfig`: in the caller's `zetaDelta` (`caller_zeta`).
+                    let (on, set) = self.caller_zeta(ctx);
+                    let found = self.m.with_zeta_delta(on, set, |m| {
+                        if m.is_def_eq(arg_ty, cls)? {
+                            return Ok(Some(arg));
                         }
-                    };
+                        match m.synth_instance(cls) {
+                            Ok(v) => Ok(v),
+                            Err(Ex::Stuck) => Ok(None),
+                            Err(e) => Err(e),
+                        }
+                    })?;
+                    let Some(instance) = found else { return Ok(None) };
                     proof = self.m.st().app(proof, instance);
                     subst.push(instance);
                     ty = self.binding_body(ty)?;
