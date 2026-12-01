@@ -601,7 +601,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                     let imports = layout.imports[k].iter().map(|(j, flags)| crate::parse::state::Import {
                         module: layout.names[*j].clone(), exported: flags.contains('p'), all: flags.contains('a') }).collect();
                     let i0 = crate::instr::count_with_workers();
-                    let r = from_olean(&mut cx, m, k, &olean, imports, start, &mut stages);
+                    let r = from_olean(&mut cx, m, k, &olean, &layout.files[k], imports, settings.as_deref().map(|raw| raw.get()), start, &mut stages);
                     stages.stand_in += crate::instr::count_with_workers() - i0;
                     recovery.leave();
                     match r {
@@ -1581,11 +1581,16 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
 
 /// Module `m` (the `k`-th) from its `.olean` of stock's build at `olean`, which Lake's build takes as up to date, as a
 /// stand-in of it ([`enter_stand_in`], [`install_stand_in`]): its constants, records, parser entries and extension
-/// entries as stock's build of it holds them (`lean_meta::stock_module`), its imports `imports`.
-fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, imports: Vec<crate::parse::state::Import>, start: usize, stages: &mut Stages)
-    -> Result<(), String>
+/// entries as stock's build of it holds them (`lean_meta::stock_module`), its imports `imports`, its source `file` and Lake's
+/// `settings` of it.
+fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &std::path::Path,
+    imports: Vec<crate::parse::state::Import>, settings: Option<&str>, start: usize, stages: &mut Stages) -> Result<(), String>
 {
     let stand_in_mod = enter_stand_in(cx, m, start);
+    // The module starts as its header starts it, Lake's settings and its imports' initializers included: what those
+    // register (simp, simproc and grind sets, options) is what its records' Lean code finds.
+    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
+    crate::elab::lean_meta::begin_module(&mut cx.e, &file.display().to_string(), &text, settings)?;
     let files = crate::elab::lean_meta::StockFiles::of(olean)?;
     let (stock, entries, images) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod)?;
     let records = Records::Stock(images);
