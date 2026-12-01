@@ -36,7 +36,7 @@ theorem slice_next_rest {α : Type} {it it' : core.slice.iter.Iter α} {o : Opti
       have : ¬ it.i < it.slice.val.length := by simpa [Slice.len] using hnlt
       omega
     simp only [sliceRest, List.drop_eq_nil_of_le hge, List.head?_nil, List.tail_nil]
-    constructor <;> first | rfl | trivial | exact List.drop_eq_nil_of_le (by omega)
+    constructor <;> trivial
 
 /-- The inductive and constructor iterators `check_block_closed` chains. -/
 abbrev IndRows := core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ind)
@@ -115,7 +115,7 @@ theorem chain_next_rows {c c' : core.iter.adapters.chain.Chain IndRows CtorRows}
         simp only [List.tail_cons] at hr1
         subst ho1
         simp only [hm, hr1, List.cons_append, List.head?_cons, List.tail_cons]
-        constructor <;> first | rfl | trivial
+        constructor <;> trivial
   | none =>
     rw [hf] at h
     obtain ⟨⟨item2, second⟩, hse, h⟩ := bind_eq_ok h
