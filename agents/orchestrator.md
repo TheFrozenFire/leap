@@ -26,3 +26,4 @@ Priority switch (Gregor, 11-29): once peak memory is reliably below stock (the t
 - Infra builds event-driven remote-run and land (approved 12-01): submit returns a job ID, a host service owns the job, events go to a per-thread inbox with a webhook wake-up. Once step 2 lands, paused workers get its one-time hook setup on resume.
 - Skills are Gregor's to write: never edit one; propose the text to him instead.
 - With the next message to meta and the Lean-package worker: point them at WORKER-RULES' new "## Jobs" section (submit plus one-time hook setup); the language-server and Mathlib workers have it.
+- Hard design questions go to a two-provider panel (coordinator skill); the memory panel (Fable, Neon) plans cold all-Mathlib below stock, output ~/code/leap-scratch/panel/memory/plan.md, then I assign it.
