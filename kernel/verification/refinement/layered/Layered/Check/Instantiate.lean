@@ -153,4 +153,113 @@ theorem _root_.Layered.Terms.StoreOK.mono_levels {L L' : verified_arena.Arena le
   freeNames := h.freeNames
   abstracts := h.abstracts
 
+/-! ### `subst_levels` -/
+
+private theorem universe_args_slice {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
+    (h : expr_ast.universe_args.UniverseArgs.as_slice us = ok sl) : sl.val = UniverseArgs.toList us := by
+  unfold expr_ast.universe_args.UniverseArgs.as_slice at h
+  cases us with
+  | none =>
+    cases Result.ok_injective h
+    rw [Array.val_to_slice]; rfl
+  | some v =>
+    simp only [lift, bind_ok] at h
+    unfold alloc.vec.Vec.as_slice at h
+    cases Result.ok_injective h
+    rfl
+
+private theorem vec_push_val'' {α : Type} {v v' : alloc.vec.Vec α} {x : α}
+    (h : alloc.vec.Vec.push v x = ok v') : v'.val = v.val ++ [x] := by
+  unfold alloc.vec.Vec.push at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h; simp
+  · simp at h
+
+/-- `instantiate_levels::subst_levels` loop (`term.rs:367-369`): each level is substituted. -/
+theorem subst_levels_loop_ok (ps us : Slice U32) (vals : List Lvl) :
+    ∀ (iter : core.slice.iter.Iter U32) (t : term.Terms) (out : alloc.vec.Vec U32)
+      (res : term.Terms × alloc.vec.Vec U32),
+      term.Terms.instantiate_levels.subst_levels_loop ps us iter t out = ok res →
+      LevelArenaWF t.u.levels → List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals →
+      (∀ l ∈ iter.slice.val.drop iter.i, l.val < arenaLen t.u.levels) →
+      res.1 = { t with u := res.1.u } ∧ LevelArenaWF res.1.u.levels ∧
+        ArenaExtends t.u.levels res.1.u.levels ∧
+        ∃ outs, res.2.val = out.val ++ outs ∧
+          List.Forall₂ (LevelSubst (arenaCell res.1.u.levels) ps.val vals)
+            (iter.slice.val.drop iter.i) outs := by
+  partial_induct term.Terms.instantiate_levels.subst_levels_loop
+  intro loop ih iter t out res h hw hvals hin
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  split at hnext
+  · rename_i hlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
+    have hdrop : iter.slice.val.drop iter.i =
+        iter.slice.val[iter.i] :: iter.slice.val.drop (iter.i + 1) :=
+      (List.cons_getElem_drop_succ (h := hlt')).symm
+    obtain ⟨⟨i, t1⟩, hsl, h⟩ := bind_eq_ok h
+    obtain ⟨out1, hout1, hloop⟩ := bind_eq_ok h
+    unfold term.Terms.subst_level at hsl
+    obtain ⟨⟨i', u1⟩, hsu, hsl⟩ := bind_eq_ok hsl
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hsl)
+    have hl0 := hin _ (by rw [hdrop]; exact .head _)
+    obtain ⟨lv, hlv⟩ := lvlEval_exists hw _ _ rfl hl0
+    obtain ⟨hw1, hx1, hres⟩ := universes_subst_level_lvlEval hw hvals hlv hsu
+    have hvals1 : List.Forall₂ (LvlEval (arenaCell u1.levels)) us.val vals :=
+      hvals.imp (fun _ _ hr => hr.mono hx1)
+    have hin1 : ∀ l ∈ iter.slice.val.drop (iter.i + 1), l.val < arenaLen u1.levels := fun l hl => by
+      have := hin l (by rw [hdrop]; exact .tail _ hl)
+      have := arenaLen_le_of_extends hw.mem hw1.mem hx1
+      omega
+    obtain ⟨heq2, hw2, hx2, outs, hout2, hfor⟩ :=
+      ih { iter with i := iter.i + 1 } { t with u := u1 } out1 res hloop hw1 hvals1 hin1
+    refine ⟨by rw [heq2], hw2, hx1.trans hx2, i' :: outs, ?_, ?_⟩
+    · rw [hout2, vec_push_val'' hout1]; simp
+    · rw [hdrop]
+      refine .cons ⟨lv, hlv.mono (fun _ _ h => hx1.trans hx2 _ _ h), hres.mono (fun _ _ h => hx2 _ _ h)⟩ ?_
+      simpa using hfor
+  · rename_i hnlt
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h
+    have hnil : iter.slice.val.drop iter.i = [] :=
+      List.drop_eq_nil_of_le (by simp [Slice.len] at hnlt; omega)
+    rw [hnil]
+    exact ⟨rfl, hw, ArenaExtends.refl _, [], by simp, .nil⟩
+
+theorem subst_levels_ok {t t1 : term.Terms} {ls ps us : Slice U32} {vals : List Lvl}
+    {ua : expr_ast.universe_args.UniverseArgs}
+    (h : term.Terms.instantiate_levels.subst_levels t ls ps us = ok (ua, t1))
+    (hw : LevelArenaWF t.u.levels) (hvals : List.Forall₂ (LvlEval (arenaCell t.u.levels)) us.val vals)
+    (hin : ∀ l ∈ ls.val, l.val < arenaLen t.u.levels) :
+    t1 = { t with u := t1.u } ∧ LevelArenaWF t1.u.levels ∧ ArenaExtends t.u.levels t1.u.levels ∧
+      List.Forall₂ (LevelSubst (arenaCell t1.u.levels) ps.val vals) ls.val (UniverseArgs.toList ua) := by
+  unfold term.Terms.instantiate_levels.subst_levels at h
+  unfold SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h
+  obtain ⟨iter, hiter, h⟩ := bind_eq_ok h
+  cases Result.ok_injective hiter
+  obtain ⟨⟨t2, out1⟩, hloop, h⟩ := bind_eq_ok h
+  obtain ⟨ua', hua, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨heq, hw2, hx2, outs, hout, hfor⟩ :=
+    subst_levels_loop_ok ps us vals _ t _ _ hloop hw hvals (by simpa using hin)
+  refine ⟨heq, hw2, hx2, ?_⟩
+  have hout' : out1.val = outs := by simpa [alloc.vec.Vec.with_capacity] using hout
+  have hua' : UniverseArgs.toList ua = out1.val := by
+    unfold expr_ast.universe_args.UniverseArgs.new at hua
+    obtain ⟨b, hb, hua⟩ := bind_eq_ok hua
+    unfold alloc.vec.Vec.is_empty at hb
+    cases Result.ok_injective hb
+    split at hua
+    · rename_i he
+      cases Result.ok_injective hua
+      simp at he
+      simp [UniverseArgs.toList, he]
+    · simp only [lift, bind_ok] at hua
+      cases Result.ok_injective hua
+      rfl
+  rw [hua', hout']
+  simpa using hfor
+
 end Layered.Check
