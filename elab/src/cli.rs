@@ -1704,9 +1704,18 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
     if has_lakefile(workspace) {
         check_lean_toolchain(workspace);
         let ws = Workspace::new(workspace.to_path_buf());
+        let mut announced_resolving = false;
         if file_abs.starts_with(&ws_abs) {
+            if let Some(plan) = ws.try_cached_plan(&[], cfg)
+                && let Some(m) = plan.modules.iter().find(|m| {
+                    std::fs::canonicalize(&m.file).unwrap_or_else(|_| m.file.clone()) == file_abs
+                })
+            {
+                log_progress(cfg, "Using cached workspace plan.");
+                return if ws.build(&plan, std::slice::from_ref(&m.name), cfg, true) { 1 } else { 0 };
+            }
             let file_spec = file_abs.display().to_string();
-            match ws.try_plan(std::slice::from_ref(&file_spec), cfg) {
+            match ws.try_plan_inner(std::slice::from_ref(&file_spec), cfg, &mut announced_resolving) {
                 Ok(plan) => {
                     let modules = plan_modules(&plan);
                     return if ws.build(&plan, &modules, cfg, true) { 1 } else { 0 };
@@ -1741,7 +1750,7 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
         if ws_imports.is_empty() {
             return build_standalone_file(&ws.base, &file_abs, &ws.dir, is_module, &imports, cfg);
         }
-        let mut plan = ws.plan(&ws_imports, cfg);
+        let mut plan = ws.plan_with_state(&ws_imports, cfg, &mut announced_resolving);
         let synth_name = cli_standalone_module_name(&file_abs, &plan.modules);
         plan.modules.push(crate::build::plan::Module {
             name: synth_name.clone(),
@@ -1827,8 +1836,25 @@ impl Workspace {
         Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false) }
     }
 
+    /// Look up an already-cached plan for `targets` without invoking the resolver or logging progress.
+    fn try_cached_plan(&self, targets: &[String], cfg: BuildCfg) -> Option<Plan> {
+        if cfg.reconfigure || !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
+            return None;
+        }
+        let path = self.state.join("plan.json");
+        let leap = std::env::current_exe().expect("this executable");
+        let resolver = resolver(&self.base, &[]);
+        // SAFETY: the command line's process has one thread; what it starts inherits the environment.
+        unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
+        let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
+        let cached = plan_cache::lookup(&entry, &path);
+        self.cached_plan.set(cached.is_some());
+        cached
+    }
+
     /// Resolve `targets` into a build plan, distinguishing `unknown target` from other resolver failures.
-    fn try_plan(&self, targets: &[String], cfg: BuildCfg) -> Result<Plan, PlanError> {
+    /// `announced_resolving` ensures `"Resolving workspace..."` is logged at most once across fallback attempts.
+    fn try_plan_inner(&self, targets: &[String], cfg: BuildCfg, announced_resolving: &mut bool) -> Result<Plan, PlanError> {
         let path = self.state.join("plan.json");
         let _ = std::fs::remove_file(&path);
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
@@ -1844,10 +1870,15 @@ impl Workspace {
         let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path) };
         self.cached_plan.set(cached.is_some());
         if let Some(plan) = cached {
-            log_progress(cfg, "Using cached workspace plan.");
+            if !*announced_resolving {
+                log_progress(cfg, "Using cached workspace plan.");
+            }
             return Ok(plan);
         }
-        log_progress(cfg, "Resolving workspace...");
+        if !*announced_resolving {
+            log_progress(cfg, "Resolving workspace...");
+            *announced_resolving = true;
+        }
         let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string(),
             self.kept().display().to_string()];
         args.extend(targets.iter().cloned());
@@ -1878,7 +1909,12 @@ impl Workspace {
     /// written to `.lake/leap/plan.json`: the cached plan of the same inputs while what its run observed holds
     /// (`build::plan_cache`), `.lake/leap/plans`.
     fn plan(&self, targets: &[String], cfg: BuildCfg) -> Plan {
-        match self.try_plan(targets, cfg) {
+        let mut announced = false;
+        self.plan_with_state(targets, cfg, &mut announced)
+    }
+
+    fn plan_with_state(&self, targets: &[String], cfg: BuildCfg, announced_resolving: &mut bool) -> Plan {
+        match self.try_plan_inner(targets, cfg, announced_resolving) {
             Ok(plan) => plan,
             Err(PlanError::UnknownTarget) => {
                 let target_list = targets.join(", ");
