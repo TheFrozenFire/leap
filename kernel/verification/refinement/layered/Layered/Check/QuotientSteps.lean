@@ -88,9 +88,10 @@ theorem qs_local {ck ck' : check.Checker} {ty h : U32} {T : RawTerm} {rs : List 
     (hl : check.Checker.local ck ty none none = ok (h, ck')) :
     ∃ x : U32, x.val = ck.en.locals.val.length ∧
       ck'.en.locals.val.length = ck.en.locals.val.length + 1 ∧
-      QS ck'.en.t ck'.en.locals ((h, .free x) :: rs) ((h, (x, T)) :: vs) ∧ Grown ck ck' := by
+      QS ck'.en.t ck'.en.locals ((h, .free x) :: rs) ((h, (x, T)) :: vs) ∧ Grown ck ck' ∧
+      ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes := by
   obtain ⟨x, t', lv, lb, rfl, hx, hlv, hok, hext, _, hcell⟩ := checker_local_ok hq.ok hl
-  refine ⟨x, hx, by simp [hlv], ⟨hok, fun p hp => ?_, fun p hp => ?_⟩, ⟨t', lv, lb, _, rfl, hlv⟩⟩
+  refine ⟨x, hx, by simp [hlv], ⟨hok, fun p hp => ?_, fun p hp => ?_⟩, ⟨t', lv, lb, _, rfl, hlv⟩, hext⟩
   · cases hp with
     | head => exact .free hcell
     | tail _ hp => exact (hq.raws p hp).mono hext
@@ -117,10 +118,10 @@ theorem qs_bind {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lam 
     (hv : List.Forall₂ (fun h p => (h, p) ∈ vs) vars.val xs) (hsmall : vars.val.length < 2 ^ 32)
     (hb : (body, rb) ∈ rs) (h : check.Checker.bind ck vars body lam = ok (r, ck')) :
     ck'.en.locals = ck.en.locals ∧ QS ck'.en.t ck'.en.locals ((r, bindRaw lam xs rb) :: rs) vs ∧
-      Grown ck ck' := by
+      Grown ck ck' ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes := by
   obtain ⟨t', rfl, hok, hx, _, hr⟩ :=
     checker_bind_ok hq.ok (hv.imp (fun _ _ hm => hq.vars _ hm)) hsmall (hq.raws _ hb) h
-  exact ⟨rfl, hq.extend hok hx hr, (Grown.refl ck).withT t'⟩
+  exact ⟨rfl, hq.extend hok hx hr, (Grown.refl ck).withT t', hx⟩
 
 theorem u32_eq_false {i j : U32} (h : i.val ≠ j.val) : (i = j) = False :=
   eq_false (fun he => h (congrArg UScalar.val he))

@@ -935,4 +935,123 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
       exact ⟨ArenaExtends.refl _, ArenaExtends.refl _, hok, hw, hinst, fun raw hraw =>
         ⟨raw, hraw, RawLvlMap.refl_closed raw (hok.terms.poly e m raw hmc hraw (by simpa using hp))⟩⟩
 
+/-! ### Scope-only term operations keep the instantiation memo -/
+
+/-- `t'` only replaces the term storage of `t`. -/
+def ScopeOnly (t t' : term.Terms) : Prop := t' = { t with scope := t'.scope }
+
+theorem ScopeOnly.refl (t : term.Terms) : ScopeOnly t t := rfl
+
+theorem ScopeOnly.trans {a b c : term.Terms} (h1 : ScopeOnly a b) (h2 : ScopeOnly b c) :
+    ScopeOnly a c := by
+  unfold ScopeOnly at *
+  rw [h2]; conv_lhs => rw [h1]
+
+theorem InstOK.scope_grow {t t' : term.Terms} (h : InstOK t) (hs : ScopeOnly t t')
+    (hx : ArenaExtends t.scope.nodes t'.scope.nodes) : InstOK t' := by
+  rw [hs]
+  intro vals hv
+  exact (h vals hv).mono hx (ArenaExtends.refl _)
+
+theorem terms_node_scope {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
+    (h : term.Terms.node t n = ok (i, t')) : ScopeOnly t t' := terms_node_shape h
+
+theorem abstract_range_go_scope (p : U32 × U32) :
+    ∀ (t : term.Terms) (e depth : U32) (cache : RangeMap) (out : U32 × term.Terms × RangeMap),
+      term.Terms.abstract_range.go t e p depth cache = ok out → ScopeOnly t out.2.1 := by
+  partial_induct term.Terms.abstract_range.go
+  intro go ih t e depth cache out h
+  obtain ⟨lo, hi⟩ := p
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+  cases Result.ok_injective hs
+  simp only [lift, bind_ok] at h
+  obtain ⟨m, _, h⟩ := bind_eq_ok h
+  split at h
+  · cases Result.ok_injective h; exact ScopeOnly.refl t
+  · obtain ⟨o, _, h⟩ := bind_eq_ok h
+    cases o with
+    | some r => cases Result.ok_injective h; exact ScopeOnly.refl t
+    | none =>
+      obtain ⟨n, _, h⟩ := bind_eq_ok h
+      obtain ⟨n1, hn1, h⟩ := bind_eq_ok h
+      rw [node_clone] at hn1
+      cases Result.ok_injective hn1
+      cases n with
+      | Free i2 =>
+        dsimp only at h
+        split at h
+        · obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          obtain ⟨⟨r, t1⟩, hnode, h⟩ := bind_eq_ok h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h
+          exact terms_node_scope hnode
+        · cases Result.ok_injective h; exact ScopeOnly.refl t
+      | App a b =>
+        obtain ⟨⟨i2, t1, c1⟩, h1, h⟩ := bind_eq_ok h
+        obtain ⟨⟨i3, t2, c2⟩, h2, h⟩ := bind_eq_ok h
+        obtain ⟨⟨r, t3⟩, hnode, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact ((ih _ _ _ _ _ h1).trans (ih _ _ _ _ _ h2)).trans (terms_node_scope hnode)
+      | Lam a b =>
+        obtain ⟨⟨i2, t1, c1⟩, h1, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨i4, t2, c2⟩, h2, h⟩ := bind_eq_ok h
+        obtain ⟨⟨r, t3⟩, hnode, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact ((ih _ _ _ _ _ h1).trans (ih _ _ _ _ _ h2)).trans (terms_node_scope hnode)
+      | Pi a b =>
+        obtain ⟨⟨i2, t1, c1⟩, h1, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨i4, t2, c2⟩, h2, h⟩ := bind_eq_ok h
+        obtain ⟨⟨r, t3⟩, hnode, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact ((ih _ _ _ _ _ h1).trans (ih _ _ _ _ _ h2)).trans (terms_node_scope hnode)
+      | Let a v b =>
+        obtain ⟨⟨i2, t1, c1⟩, h1, h⟩ := bind_eq_ok h
+        obtain ⟨⟨i3, t2, c2⟩, h2, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        obtain ⟨⟨i5, t3, c3⟩, h3, h⟩ := bind_eq_ok h
+        obtain ⟨⟨r, t4⟩, hnode, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact (((ih _ _ _ _ _ h1).trans (ih _ _ _ _ _ h2)).trans (ih _ _ _ _ _ h3)).trans
+          (terms_node_scope hnode)
+      | Proj n2 i2 a =>
+        obtain ⟨⟨i3, t1, c1⟩, h1, h⟩ := bind_eq_ok h
+        obtain ⟨⟨r, t2⟩, hnode, h⟩ := bind_eq_ok h
+        obtain ⟨_, _, h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        exact (ih _ _ _ _ _ h1).trans (terms_node_scope hnode)
+      | _ => cases Result.ok_injective h; exact ScopeOnly.refl t
+
+theorem abstract_range_scope {t t' : term.Terms} {e lo hi r : U32}
+    (h : term.Terms.abstract_range t e lo hi = ok (r, t')) : ScopeOnly t t' := by
+  unfold term.Terms.abstract_range at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨⟨i, t1, c⟩, hgo, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  exact abstract_range_go_scope _ _ _ _ _ _ hgo
+
+theorem abstract_free_scope {t t' : term.Terms} {e var depth r : U32}
+    (h : term.Terms.abstract_free t e var depth = ok (r, t')) : ScopeOnly t t' := by
+  unfold term.Terms.abstract_free at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+  cases Result.ok_injective hs
+  simp only [lift, bind_ok] at h
+  obtain ⟨m, _, h⟩ := bind_eq_ok h
+  split at h
+  · cases Result.ok_injective h; exact ScopeOnly.refl t
+  · unfold term.scope_adapter.close at h
+    obtain ⟨⟨target, t1⟩, hnode, h⟩ := bind_eq_ok h
+    obtain ⟨⟨o, s⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨i, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact (terms_node_scope hnode).trans rfl
+
 end Layered.Check

@@ -92,17 +92,17 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
   obtain ⟨⟨prop, t1⟩, h2, h⟩ := bind_eq_ok h
   have Q2 := qs_node (n := .Sort 0#u32) (r := .sort 0#u32) Q1 rfl h2
   obtain ⟨⟨alpha, ck1⟩, h3, h⟩ := bind_eq_ok h
-  obtain ⟨x0, hx0, hl1, Q3, gQ3⟩ := qs_local (ck := { ck with en := { ck.en with t := t1 } }) Q2 (by qmem) h3
+  obtain ⟨x0, hx0, hl1, Q3, gQ3, _⟩ := qs_local (ck := { ck with en := { ck.en with t := t1 } }) Q2 (by qmem) h3
   obtain ⟨⟨a, ck2⟩, h4, h⟩ := bind_eq_ok h
-  obtain ⟨x1, hx1, hl2, Q4, gQ4⟩ := qs_local (ck := ck1) Q3 (by qmem) h4
+  obtain ⟨x1, hx1, hl2, Q4, gQ4, _⟩ := qs_local (ck := ck1) Q3 (by qmem) h4
   obtain ⟨⟨b, ck3⟩, h5, h⟩ := bind_eq_ok h
-  obtain ⟨x2, hx2, hl3, Q5, gQ5⟩ := qs_local (ck := ck2) Q4 (by qmem) h5
+  obtain ⟨x2, hx2, hl3, Q5, gQ5, _⟩ := qs_local (ck := ck2) Q4 (by qmem) h5
   obtain ⟨⟨rt, ck4⟩, h6, h⟩ := bind_eq_ok h
-  obtain ⟨hl4, Q6, gQ6⟩ := qs_bind (ck := ck3) (xs := [(x1, .free x0), (x2, .free x0)]) Q5
+  obtain ⟨hl4, Q6, gQ6, _⟩ := qs_bind (ck := ck3) (xs := [(x1, .free x0), (x2, .free x0)]) Q5
     (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) .nil)) (by simp)
     (by qmem) h6
   obtain ⟨⟨rel, ck5⟩, h7, h⟩ := bind_eq_ok h
-  obtain ⟨x3, hx3, hl5, Q7, gQ7⟩ := qs_local (ck := ck4) Q6 (by qmem) h7
+  obtain ⟨x3, hx3, hl5, Q7, gQ7, _⟩ := qs_local (ck := ck4) Q6 (by qmem) h7
   obtain ⟨⟨q, t2⟩, h8, h⟩ := bind_eq_ok h
   have Q8 := qs_constant Q7 h8
   obtain ⟨⟨q1, t3⟩, h9, h⟩ := bind_eq_ok h
@@ -124,7 +124,7 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
       have hk : kind = toStr "type" := by simpa [hb] using hk1
       obtain ⟨⟨e7, ck7⟩, h10, hbr⟩ := bind_eq_ok hbr
       cases Result.ok_injective hbr
-      obtain ⟨_, Q10, gQ10⟩ := qs_bind (ck := { ck5 with en := { ck5.en with t := t3 } })
+      obtain ⟨_, Q10, gQ10, _⟩ := qs_bind (ck := { ck5 with en := { ck5.en with t := t3 } })
         (xs := [(x0, .sort u), (x3, bindRaw false [(x1, .free x0), (x2, .free x0)] (.sort 0#u32))]) Q9
         (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) .nil)) (by simp)
         (by qmem) h10
@@ -146,7 +146,7 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
         have hk : kind = toStr "ctor" := by simpa [hb'] using hk2
         obtain ⟨⟨e7, ck7⟩, h10, hbr⟩ := bind_eq_ok hbr
         cases Result.ok_injective hbr
-        obtain ⟨_, Q10, gQ10⟩ := qs_bind (ck := { ck5 with en := { ck5.en with t := t3 } })
+        obtain ⟨_, Q10, gQ10, _⟩ := qs_bind (ck := { ck5 with en := { ck5.en with t := t3 } })
           (xs := [(x0, .sort u), (x3, bindRaw false [(x1, .free x0), (x2, .free x0)] (.sort 0#u32)),
             (x1, .free x0)]) Q9
           (by simp only [to_slice_make_val]
@@ -172,18 +172,18 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
           obtain ⟨⟨sv, t4⟩, g1, hbr⟩ := bind_eq_ok hbr
           have R1 := qs_node (n := .Sort v) (r := .sort v) Q9 rfl g1
           obtain ⟨⟨beta, ck7⟩, g2, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x4, hx4, hl7, R2, gR2⟩ :=
+          obtain ⟨x4, hx4, hl7, R2, gR2, _⟩ :=
             qs_local (ck := { ck5 with en := { ck5.en with t := t4 } }) R1 (by qmem) g2
           obtain ⟨⟨ft, ck8⟩, g3, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨hl8, R3, gR3⟩ := qs_bind (ck := ck7) (xs := [(x1, .free x0)]) R2
+          obtain ⟨hl8, R3, gR3, _⟩ := qs_bind (ck := ck7) (xs := [(x1, .free x0)]) R2
             (by simp only [to_slice_make_val]; exact .cons (by qmem) .nil) (by simp) (by qmem) g3
           obtain ⟨⟨f, ck9⟩, g4, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x5, hx5, hl9, R4, gR4⟩ := qs_local (ck := ck8) R3 (by qmem) g4
+          obtain ⟨x5, hx5, hl9, R4, gR4, _⟩ := qs_local (ck := ck8) R3 (by qmem) g4
           obtain ⟨⟨rab, t5⟩, g5, hbr⟩ := bind_eq_ok hbr
           have R5 := qs_apps R4 (by qmem)
             (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) .nil)) g5
           obtain ⟨⟨hh, ck10⟩, g6, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x6, hx6, hl10, R6, gR6⟩ :=
+          obtain ⟨x6, hx6, hl10, R6, gR6, _⟩ :=
             qs_local (ck := { ck9 with en := { ck9.en with t := t5 } }) R5 (by qmem) g6
           obtain ⟨⟨fa, t6⟩, g7, hbr⟩ := bind_eq_ok hbr
           have R7 := qs_app R6 (by qmem) (by qmem) g7
@@ -196,19 +196,19 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
             (by simp only [to_slice_make_val]
                 exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) g10
           obtain ⟨⟨ht, ck11⟩, g11, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨hl11, R11, gR11⟩ := qs_bind (ck := { ck10 with en := { ck10.en with t := t9 } })
+          obtain ⟨hl11, R11, gR11, _⟩ := qs_bind (ck := { ck10 with en := { ck10.en with t := t9 } })
             (xs := [(x1, .free x0), (x2, .free x0),
               (x6, [RawTerm.free x1, .free x2].foldl .app (.free x3))]) R10
             (by simp only [to_slice_make_val]
                 exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil))) (by simp)
             (by qmem) g11
           obtain ⟨⟨h1', ck12⟩, g12, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x7, hx7, hl12, R12, gR12⟩ := qs_local (ck := ck11) R11 (by qmem) g12
+          obtain ⟨x7, hx7, hl12, R12, gR12, _⟩ := qs_local (ck := ck11) R11 (by qmem) g12
           obtain ⟨⟨xx, ck13⟩, g13, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x8, hx8, hl13, R13, gR13⟩ := qs_local (ck := ck12) R12 (by qmem) g13
+          obtain ⟨x8, hx8, hl13, R13, gR13, _⟩ := qs_local (ck := ck12) R12 (by qmem) g13
           obtain ⟨⟨e14, ck14⟩, g14, hbr⟩ := bind_eq_ok hbr
           cases Result.ok_injective hbr
-          obtain ⟨_, R14, gR14⟩ := qs_bind (ck := ck13)
+          obtain ⟨_, R14, gR14, _⟩ := qs_bind (ck := ck13)
             (xs := [(x0, .sort u), (x3, bindRaw false [(x1, .free x0), (x2, .free x0)] (.sort 0#u32)),
               (x4, .sort v), (x5, bindRaw false [(x1, .free x0)] (.free x4)),
               (x7, bindRaw false [(x1, .free x0), (x2, .free x0),
@@ -243,15 +243,15 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
           have hkl : kind ≠ toStr "lift" := by simpa [hb''] using hk3
           -- `Quot.ind`
           obtain ⟨⟨xx, ck7⟩, g1, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x4, hx4, hl7, R1, gR1⟩ :=
+          obtain ⟨x4, hx4, hl7, R1, gR1, _⟩ :=
             qs_local (ck := { ck5 with en := { ck5.en with t := t3 } }) Q9 (by qmem) g1
           obtain ⟨⟨bt, ck8⟩, g2, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨hl8, R2, gR2⟩ := qs_bind (ck := ck7)
+          obtain ⟨hl8, R2, gR2, _⟩ := qs_bind (ck := ck7)
             (xs := [(x4, [RawTerm.free x0, .free x3].foldl .app
               (.const quot (Array.to_slice (Array.make 1#usize [u])).val))]) R1
             (by simp only [to_slice_make_val]; exact .cons (by qmem) .nil) (by simp) (by qmem) g2
           obtain ⟨⟨beta, ck9⟩, g3, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x5, hx5, hl9, R3, gR3⟩ := qs_local (ck := ck8) R2 (by qmem) g3
+          obtain ⟨x5, hx5, hl9, R3, gR3, _⟩ := qs_local (ck := ck8) R2 (by qmem) g3
           obtain ⟨⟨ctor, t4⟩, g4, hbr⟩ := bind_eq_ok hbr
           have R4 := qs_constant R3 g4
           obtain ⟨⟨ctor1, t5⟩, g5, hbr⟩ := bind_eq_ok hbr
@@ -261,18 +261,18 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
           obtain ⟨⟨ba, t6⟩, g6, hbr⟩ := bind_eq_ok hbr
           have R6 := qs_app R5 (by qmem) (by qmem) g6
           obtain ⟨⟨ht, ck10⟩, g7, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨hl10, R7, gR7⟩ := qs_bind (ck := { ck9 with en := { ck9.en with t := t6 } })
+          obtain ⟨hl10, R7, gR7, _⟩ := qs_bind (ck := { ck9 with en := { ck9.en with t := t6 } })
             (xs := [(x1, .free x0)]) R6
             (by simp only [to_slice_make_val]; exact .cons (by qmem) .nil) (by simp) (by qmem) g7
           obtain ⟨⟨hh, ck11⟩, g8, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x6, hx6, hl11, R8, gR8⟩ := qs_local (ck := ck10) R7 (by qmem) g8
+          obtain ⟨x6, hx6, hl11, R8, gR8, _⟩ := qs_local (ck := ck10) R7 (by qmem) g8
           obtain ⟨⟨xx1, ck12⟩, g9, hbr⟩ := bind_eq_ok hbr
-          obtain ⟨x7, hx7, hl12, R9, gR9⟩ := qs_local (ck := ck11) R8 (by qmem) g9
+          obtain ⟨x7, hx7, hl12, R9, gR9, _⟩ := qs_local (ck := ck11) R8 (by qmem) g9
           obtain ⟨⟨bx, t7⟩, g10, hbr⟩ := bind_eq_ok hbr
           have R10 := qs_app R9 (by qmem) (by qmem) g10
           obtain ⟨⟨e13, ck13⟩, g11, hbr⟩ := bind_eq_ok hbr
           cases Result.ok_injective hbr
-          obtain ⟨_, R11, gR11⟩ := qs_bind (ck := { ck12 with en := { ck12.en with t := t7 } })
+          obtain ⟨_, R11, gR11, _⟩ := qs_bind (ck := { ck12 with en := { ck12.en with t := t7 } })
             (xs := [(x0, .sort u), (x3, bindRaw false [(x1, .free x0), (x2, .free x0)] (.sort 0#u32)),
               (x5, bindRaw false [(x4, [RawTerm.free x0, .free x3].foldl .app
                 (.const quot (Array.to_slice (Array.make 1#usize [u])).val))] (.sort 0#u32)),
