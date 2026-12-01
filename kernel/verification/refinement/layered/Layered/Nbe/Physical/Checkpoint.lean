@@ -796,12 +796,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
       envOrigin := envOrigin_same_envs hinv0.envOrigin hinv0.envsRead hx02 hpost1.ghost rfl
       valsClass := fun u h0 sp0 n ls c hsv hh =>
         hinv0.valsClass u h0 sp0 n ls c (hslotEq u ▸ hsv) hh
-      closureOrigin := ⟨fun u d env1 body hsv =>
-        closureOrigin_existing hinv0.closureOrigin hinv0.valsRead hpost1.ghost
-          (by rcases hsv with h1 | h1; exact .inl (hslotEq u ▸ h1); exact .inr (hslotEq u ▸ h1)),
-        fun u d env1 body hsv =>
-        closureOrigin_lamType_existing hinv0.closureOrigin hinv0.valsRead hpost1.ghost
-          (hslotEq u ▸ hsv)⟩
+      closureOrigin := closureOrigin_same_slots hinv0.closureOrigin hinv0.valsRead hpost1.ghost hslotEq
       neuOrigin := fun u h0 sp0 vs hsv hsp =>
         -- Every neutral in `en2` has the exact same slot and spine as in `en0`!
         have hsv0 : (EngineRd en0).slotVal u = some (.Neutral h0 sp0) := hslotEq u ▸ hsv

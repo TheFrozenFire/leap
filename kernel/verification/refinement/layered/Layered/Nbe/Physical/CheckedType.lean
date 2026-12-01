@@ -368,6 +368,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
               have huEnv5 : UsableBy (G.handles.val v) (G5.handles.env env1) := by
                 rw [hp15.ghost.envOrigin hrep]; exact hEnvUs
               obtain ⟨G6, hp6, hv2R, hGv2⟩ := Inv.of_push_lamType hpUnd.inv hDR5 hrep5 hpush huD5 huEnv5 hFreeB
+                (hinv.closureOrigin.2.2.1 v dom env1 body (.inl hsv)).2
               have hp16 := hp15.trans hp6
               have hg16 := ((hp2.ghost.trans hp3.ghost hp2.ext).trans hpUnd.ghost (hp2.ext.trans hp3.ext)).trans
                 hp6.ghost (hp2.ext.trans hp3.ext |>.trans hpUnd.ext)
@@ -502,7 +503,7 @@ theorem checked_type_closure_step {W : World} {fs : Proof.Core.Functions}
       rename_i D σ
       have hDBel : D.Below en.d.val := by cases hbel with | lamType h1 _ => exact h1
       have hσBel : σ.Below en.d.val := by cases hbel with | lamType _ h2 => exact h2
-      obtain ⟨hDomUs, _, _⟩ := hinv.closureOrigin.2 v dom env1 body hsv
+      obtain ⟨hDomUs, _, _⟩ := hinv.closureOrigin.2.1 v dom env1 body hsv
       obtain ⟨⟨r0, en1⟩, hctD, hcall⟩ := bind_eq_ok hcall
       obtain ⟨G1, hp1, hctDOut⟩ := hc.checked_type hinv hDR hDBel (hDomUs Δ hallow) hctD
       cases r0 with

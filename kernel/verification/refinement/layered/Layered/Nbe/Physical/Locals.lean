@@ -414,6 +414,7 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun _ _ _ _ h' => by cases h')
       closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq
         (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h')
+        (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') (fun _ _ _ h' => by cases h')
       neuOrigin := hNeuOrigin'
       localHead := hLocalHead'
       frame := frame_mono hinv.frame hg

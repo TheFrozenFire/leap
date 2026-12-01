@@ -428,7 +428,7 @@ theorem value_type_step {W : World} {fs : Proof.Core.Functions}
         obtain ⟨D, hD, hscD, huD, hevD⟩ := hdomOut
         have hEnvOrig1 : G1.handles.env env1 = G.handles.env env1 := hp1.ghost.envOrigin henvR
         obtain ⟨G2, hp2, hv3R, hGv3⟩ := Inv.of_push_lamType hp1.inv hD (henvR.mono hp1.ext) hpush
-          huD (hEnvOrig1.symm ▸ hEnvUs) hFreeB
+          huD (hEnvOrig1.symm ▸ hEnvUs) hFreeB (hinv.closureOrigin.2.2.1 v d env1 body (.inl hsv)).2
         refine ⟨G2, hp1.trans hp2, .lamType D _ body, hv3R,
           fun k hk => .lamType (hscD k hk) (CVal.Below.lam_inv hk),
           by rw [hGv3]; exact LocalOrigin.Refines.refl _,

@@ -234,11 +234,7 @@ theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
       envsRead := envsRead_same_envs hinv.envsRead hx rfl
       envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) rfl
       valsClass := fun u h0 sp0 n ls c hsv hh => hinv.valsClass u h0 sp0 n ls c (hslotEq u ▸ hsv) hh
-      closureOrigin := ⟨fun u d0 env1 body hsv =>
-        closureOrigin_existing hinv.closureOrigin hinv.valsRead (.refl _ _)
-          (by rcases hsv with h1 | h1; exact .inl (hslotEq u ▸ h1); exact .inr (hslotEq u ▸ h1)),
-        fun u d0 env1 body hsv =>
-        closureOrigin_lamType_existing hinv.closureOrigin hinv.valsRead (.refl _ _) (hslotEq u ▸ hsv)⟩
+      closureOrigin := closureOrigin_same_slots hinv.closureOrigin hinv.valsRead (.refl _ _) hslotEq
       neuOrigin := fun u h0 sp0 vs hsv hsp =>
         neuOrigin_existing hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) (hslotEq u ▸ hsv) hsp
       localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl
@@ -391,7 +387,7 @@ theorem Inv.of_push_lamType {W G Δ} {en en' : nbe.Engine}
     (hpush : nbe.Engine.push en (.LamType d env1 b) = ok (v, en'))
     (hud : UsableBy oNew (G.handles.val d))
     (hue : UsableBy oNew (G.handles.env env1))
-    (hfree : HasFree W b → ∃ c, oNew = .dependent c) :
+    (hfree : HasFree W b → ∃ c, oNew = .dependent c) (hbW : ∃ N, Avoids W b N) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       ReadsVal (EngineRd en') v (.lamType D σ b) ∧
       G'.handles.val v = oNew := by
@@ -460,6 +456,7 @@ theorem Inv.of_push_lamType {W G Δ} {en en' : nbe.Engine}
           cases h'
           rw [hGv, hg.valOrigin hD, hg.envOrigin hrep]
           exact ⟨hud, hue, hfree⟩)
+        (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') (fun _ _ _ h' => by cases h'; exact hbW)
       neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen
         (fun _ _ _ h' _ => by cases h')
       localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
@@ -674,6 +671,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
         valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun _ _ _ _ h' => by cases h')
         closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq
           (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h')
+          (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') (fun _ _ _ h' => by cases h')
         neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen
           (fun h0 sp0 vs h' hsp0 => by
             cases h'

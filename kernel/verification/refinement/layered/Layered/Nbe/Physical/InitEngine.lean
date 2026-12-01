@@ -388,7 +388,8 @@ private theorem StoreInv.transport {W : World} {G G' : Ghost} {s s' : nbe.Store}
         exact hinv.closureOrigin.1 v d e1 b h',
       fun v d e1 b h => by
         rw [hGhan]
-        exact hinv.closureOrigin.2 v d e1 b (hslotEq v ▸ h)⟩
+        exact hinv.closureOrigin.2.1 v d e1 b (hslotEq v ▸ h),
+      hinv.closureOrigin.2.2.same_slots hslotEq⟩
     neuOrigin := fun v h sp vs hv hsp => by
       have hsp0 : SpineHandles R sp vs := by
         obtain ⟨nd, hnd, hlen, hargs⟩ := hsp
@@ -592,7 +593,11 @@ theorem storeInv_of_post_init {W : World} {s : nbe.Store} {env : env.Environment
     closureOrigin := ⟨fun v d e1 b h => by
         rcases h with h | h <;> (obtain ⟨_, hbad⟩ := hslotValOnly v _ h; cases hbad),
       fun v d e1 b h => by
-        obtain ⟨_, hbad⟩ := hslotValOnly v _ h; cases hbad⟩
+        (obtain ⟨_, hbad⟩ := hslotValOnly v _ h; cases hbad),
+      ⟨fun v d e1 b h => by
+        rcases h with h | h <;> (obtain ⟨_, hbad⟩ := hslotValOnly v _ h; cases hbad),
+      fun v d e1 b h => by
+        obtain ⟨_, hbad⟩ := hslotValOnly v _ h; cases hbad⟩⟩
     neuOrigin := fun v h sp vs hv _ => by
       obtain ⟨_, hbad⟩ := hslotValOnly v _ hv; cases hbad
     localHead := fun lid info hi => by rw [hpost.locals] at hi; simp at hi

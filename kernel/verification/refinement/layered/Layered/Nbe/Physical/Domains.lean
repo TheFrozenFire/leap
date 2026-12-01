@@ -221,7 +221,7 @@ theorem lam_domain_step {W : World} {fs : Proof.Core.Functions}
     cases hread with
     | lamType hsv' hD henvR =>
       rw [hsv] at hsv'; cases hsv'
-      obtain ⟨hDomUs, _, _⟩ := hinv.closureOrigin.2 v d env1 body hsv
+      obtain ⟨hDomUs, _, _⟩ := hinv.closureOrigin.2.1 v d env1 body hsv
       exact ⟨G, EnginePost.refl hinv, _, hD,
         fun _ hk => (CVal.Below.lamType_inv hk).1, hDomUs,
         fun _ _ _ => .domLamType⟩
@@ -593,7 +593,7 @@ theorem instantiate_step {W : World} {fs : Proof.Core.Functions}
     cases hpR with
     | lamType hsv' hD henvR =>
       rw [hsv] at hsv'; cases hsv'
-      obtain ⟨_, hEnvUs, hFreeB⟩ := hinv.closureOrigin.2 p d env1 body hsv
+      obtain ⟨_, hEnvUs, hFreeB⟩ := hinv.closureOrigin.2.1 p d env1 body hsv
       obtain ⟨⟨env2, self1⟩, hext, h⟩ := bind_eq_ok h
       obtain ⟨G1, hp1, henv2R, huEnv2⟩ :=
         hinv.of_extend henvR haR (hEnvUs Δ hallowP) hallowA hext

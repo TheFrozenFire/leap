@@ -1,4 +1,5 @@
 import Layered.Nbe.Physical.CacheOK
+import Layered.Nbe.WorldMono
 
 /-!
 # Physical Evaluator State Invariant (`Inv`) and Primitive Preservation
@@ -100,9 +101,22 @@ def ValsClassOK (W : World) (R : Rd) : Prop :=
   ∀ (v : nbe.V) (h : nbe.Head) (sp : U32) (n : U32) (ls : nbe.List) (c : nbe.Class),
     R.slotVal v = some (.Neutral h sp) → h = .Const n ls c → W.ClassFits n c
 
+/-- Every lambda/pi/lamType closure slot's source domain and body lie wholly in `W`. -/
+def ClosureWorldOK (W : World) (R : Rd) : Prop :=
+  (∀ (v : nbe.V) (d : U32) (env1 : nbe.EnvId) (body : U32),
+    (R.slotVal v = some (.Lam d env1 body) ∨ R.slotVal v = some (.Pi d env1 body)) →
+    (∃ N, Avoids W d N) ∧ ∃ N, Avoids W body N) ∧
+  (∀ (v d : nbe.V) (env1 : nbe.EnvId) (body : U32),
+    R.slotVal v = some (.LamType d env1 body) → ∃ N, Avoids W body N)
+
+theorem ClosureWorldOK.same_slots {W : World} {R R' : Rd} (h : ClosureWorldOK W R)
+    (hslot : ∀ u, R'.slotVal u = R.slotVal u) : ClosureWorldOK W R' :=
+  ⟨fun u d env1 body hsv => h.1 u d env1 body (by rw [hslot u] at hsv; exact hsv),
+    fun u d env1 body hsv => h.2 u d env1 body (by rw [hslot u] at hsv; exact hsv)⟩
+
 /-- Every lambda/pi/lamType closure slot in `R.s.vals` has origin at least as specific as its
-captured environment (and evaluated domain for `LamType`), and is context-dependent whenever
-its domain or body contains a `Free` variable. -/
+captured environment (and evaluated domain for `LamType`), is context-dependent whenever
+its domain or body contains a `Free` variable, and has its source terms in `W`. -/
 def ClosureOriginOK (W : World) (G : Ghost) (R : Rd) : Prop :=
   (∀ (v : nbe.V) (d : U32) (env1 : nbe.EnvId) (body : U32),
     (R.slotVal v = some (.Lam d env1 body) ∨ R.slotVal v = some (.Pi d env1 body)) →
@@ -113,7 +127,8 @@ def ClosureOriginOK (W : World) (G : Ghost) (R : Rd) : Prop :=
     R.slotVal v = some (.LamType d env1 body) →
     UsableBy (G.handles.val v) (G.handles.val d) ∧
     UsableBy (G.handles.val v) (G.handles.env env1) ∧
-    (HasFree W body → ∃ c, G.handles.val v = .dependent c))
+    (HasFree W body → ∃ c, G.handles.val v = .dependent c)) ∧
+  ClosureWorldOK W R
 
 /-- Every `LocalInfo` in `R.s.locals` has a readable closed type with usable origin, allocated head
 slot, and context-dependent origin matching `G.locals` at its slot. -/
@@ -223,9 +238,9 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
     (∀ s, W.known.nat_succ = some s → W.ReservedSafe W.known.nat_succ s)
   stringSchemaSupported :
-    nbe.string_schema.supported en.t en.env en.known = ok true →
-    (∀ e s, W.node e = some (.Str s) → W.StringTypeSchema e) ∧
-    (∀ ol, W.known.string_of_list = some ol → W.StringWrapper ol)
+    nbe.string_schema.supported en.t en.env en.known = ok true → ∀ W₀, WorldExtends W W₀ →
+    (∀ e s, W₀.node e = some (.Str s) → W₀.StringTypeSchema e) ∧
+      (∀ ol, W₀.known.string_of_list = some ol → W₀.StringWrapper ol)
   nonrecStructure : ∀ (vw : nbe.View) (n : U32),
     nbe.Engine.view en = ok vw →
     nbe.View.nonrec_structure vw n = ok true →
@@ -235,6 +250,16 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     fields.val ≤ 2 ^ 32
   srcLevelCell : ∀ l x, Leap.EndStatement.arenaCell en.t.u.levels l.val = some x → W.srcLevel l = some x
   srcLevelArenaWF : LevelArenaWF en.t.u.levels
+  nodeAvoids : ∀ (e : U32) (n : expr_ast.Node), W.node e = some n → ∃ N, Avoids W e N
+
+/-- A lambda or pi node's domain and body lie wholly in `W`. -/
+theorem WorldMatches.binder_avoids {W : World} {en : nbe.Engine} (hw : WorldMatches W en) {e d b : U32}
+    (hnd : W.node e = some (.Lam d b) ∨ W.node e = some (.Pi d b)) :
+    (∃ N, Avoids W d N) ∧ ∃ N, Avoids W b N := by
+  rcases hnd with hnd | hnd <;>
+  · obtain ⟨N, hN⟩ := hw.nodeAvoids e _ hnd
+    cases hN <;> simp_all
+    all_goals exact ⟨⟨_, ‹Avoids W d _›⟩, ⟨_, ‹Avoids W b _›⟩⟩
 
 theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
     (hw : WorldMatches W en)
@@ -350,6 +375,7 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
   ctorFieldsFitU32 := hw.ctorFieldsFitU32
   srcLevelCell := ht ▸ hw.srcLevelCell
   srcLevelArenaWF := ht ▸ hw.srcLevelArenaWF
+  nodeAvoids := hw.nodeAvoids
   knownReserved vw k what n hvw hkind hkn := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
         en.env en.context en.locals.deref en.known) := rfl
@@ -529,9 +555,9 @@ structure LocalsAndExtraOK (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) 
   openLocals : OpenLocalsOK W G Δ en
   native : NativeOK W (EngineRd en)
   rules : RulesOK W G (EngineRd en)
-  strSupported : en.string_expansion_supported = some true →
-    (∀ e s, W.node e = some (.Str s) → W.StringTypeSchema e) ∧
-    (∀ ol, W.known.string_of_list = some ol → W.StringWrapper ol)
+  strSupported : en.string_expansion_supported = some true → ∀ W₀, WorldExtends W W₀ →
+    (∀ e s, W₀.node e = some (.Str s) → W₀.StringTypeSchema e) ∧
+      (∀ ol, W₀.known.string_of_list = some ol → W₀.StringWrapper ol)
   valsStr : ValsStrOK W (EngineRd en)
   localInferClearable : TableClearable en.local_infer
   localInfer : LocalInferOK W G Δ en
@@ -1209,19 +1235,21 @@ theorem closureOrigin_lamType_existing {W G G' R}
     | sort hv | nat hv | str hv | neutral hv _ _ | lam hv _ | pi hv _ | unused hv =>
       rw [hsv] at hv; cases hv
   rw [huEq, hdEq, heEq]
-  exact hco.2 u d env1 body hsv
+  exact hco.2.1 u d env1 body hsv
+
+theorem closureOrigin_same_slots {W G G' R R'}
+    (hco : ClosureOriginOK W G R) (hvr : ValsReadOK R) (hg : GhostExtends G G' R)
+    (hslot : ∀ u, R'.slotVal u = R.slotVal u) :
+    ClosureOriginOK W G' R' :=
+  ⟨fun u d env1 body hsv => closureOrigin_existing hco hvr hg (by rw [hslot u] at hsv; exact hsv),
+    fun u d env1 body hsv => closureOrigin_lamType_existing hco hvr hg (by rw [hslot u] at hsv; exact hsv),
+    hco.2.2.same_slots hslot⟩
 
 theorem closureOrigin_same_vals {W G G' R R'}
     (hco : ClosureOriginOK W G R) (hvr : ValsReadOK R) (hg : GhostExtends G G' R)
     (hvals : R'.s.vals = R.s.vals) :
-    ClosureOriginOK W G' R' := by
-  refine ⟨fun u d env1 body hsv => ?_, fun u d env1 body hsv => ?_⟩
-  · have hsv0 : R.slotVal u = some (.Lam d env1 body) ∨ R.slotVal u = some (.Pi d env1 body) := by
-      simpa [Rd.slotVal, hvals] using hsv
-    exact closureOrigin_existing hco hvr hg hsv0
-  · have hsv0 : R.slotVal u = some (.LamType d env1 body) := by
-      simpa [Rd.slotVal, hvals] using hsv
-    exact closureOrigin_lamType_existing hco hvr hg hsv0
+    ClosureOriginOK W G' R' :=
+  closureOrigin_same_slots hco hvr hg (fun u => by simp [Rd.slotVal, hvals])
 
 theorem closureOrigin_push_one {W G G' R R'} {v : nbe.V} {slot : nbe.Slot}
     (hco : ClosureOriginOK W G R) (hvr : ValsReadOK R) (hg : GhostExtends G G' R)
@@ -1234,9 +1262,27 @@ theorem closureOrigin_push_one {W G G' R R'} {v : nbe.V} {slot : nbe.Slot}
     (hnewLT : ∀ d env1 body, slot.val = .LamType d env1 body →
       UsableBy (G'.handles.val v) (G'.handles.val d) ∧
       UsableBy (G'.handles.val v) (G'.handles.env env1) ∧
-      (HasFree W body → ∃ c, G'.handles.val v = .dependent c)) :
+      (HasFree W body → ∃ c, G'.handles.val v = .dependent c))
+    (hnewW : ∀ d env1 body, slot.val = .Lam d env1 body ∨ slot.val = .Pi d env1 body →
+      (∃ N, Avoids W d N) ∧ ∃ N, Avoids W body N)
+    (hnewWT : ∀ d env1 body, slot.val = .LamType d env1 body → ∃ N, Avoids W body N) :
     ClosureOriginOK W G' R' := by
-  refine ⟨fun u d env1 body hsv => ?_, fun u d env1 body hsv => ?_⟩
+  have hold : ∀ u, u.val < R.s.vals.val.length → R'.slotVal u = R.slotVal u := fun u hlt => by
+    unfold Rd.slotVal; rw [hvals, List.getElem?_append_left hlt]
+  have hnewSlot : ∀ u x, R'.slotVal u = some x → ¬ u.val < R.s.vals.val.length → slot.val = x := by
+    intro u x hsv hlt
+    unfold Rd.slotVal at hsv; rw [hvals] at hsv
+    cases hg0 : (R.s.vals.val ++ [slot])[u.val]? with
+    | none => simp [hg0] at hsv
+    | some sl =>
+      simp [hg0] at hsv
+      have hle := (List.getElem?_eq_some_iff.mp hg0).1
+      simp only [List.length_append, List.length_singleton] at hle
+      rw [show u.val = R.s.vals.val.length by omega, List.getElem?_append_right (Nat.le_refl _)] at hg0
+      simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hg0
+      subst hg0; exact hsv
+  refine ⟨fun u d env1 body hsv => ?_, fun u d env1 body hsv => ?_,
+    fun u d env1 body hsv => ?_, fun u d env1 body hsv => ?_⟩
   · by_cases hlt : u.val < R.s.vals.val.length
     · have hsv0 : R.slotVal u = some (.Lam d env1 body) ∨ R.slotVal u = some (.Pi d env1 body) := by
         rcases hsv with h1 | h1
@@ -1278,6 +1324,12 @@ theorem closureOrigin_push_one {W G G' R R'} {v : nbe.V} {slot : nbe.Slot}
         simp only [Nat.sub_self, List.getElem?_cons_zero, Option.some.injEq] at hg0
         subst hg0
         exact hnewLT d env1 body hsv
+  · by_cases hlt : u.val < R.s.vals.val.length
+    · exact hco.2.2.1 u d env1 body (by rw [hold u hlt] at hsv; exact hsv)
+    · exact hnewW d env1 body (hsv.imp (hnewSlot u _ · hlt) (hnewSlot u _ · hlt))
+  · by_cases hlt : u.val < R.s.vals.val.length
+    · exact hco.2.2.2 u d env1 body (by rw [hold u hlt] at hsv; exact hsv)
+    · exact hnewWT d env1 body (hnewSlot u _ hsv hlt)
 
 theorem neuOrigin_existing {G G' R R'}
     (hno : NeuOriginOK G R) (hvr : ValsReadOK R) (hlh : LocalHeadOK G R) (hx : StoreExtends R R')
@@ -1707,8 +1759,7 @@ theorem Inv.setWhnf {W G Δ} {en : nbe.Engine}
       envsRead := envsRead_same_envs hinv.envsRead hx rfl
       envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) rfl
       valsClass := fun u h0 sp0 n ls c hsv hh => hinv.valsClass u h0 sp0 n ls c (hslotEq u ▸ hsv) hh
-      closureOrigin := ⟨fun u d env1 body hsv => closureOrigin_existing hinv.closureOrigin hinv.valsRead (.refl _ _) (by rcases hsv with h1 | h1; exact .inl (hslotEq u ▸ h1); exact .inr (hslotEq u ▸ h1)),
-        fun u d env1 body hsv => closureOrigin_lamType_existing hinv.closureOrigin hinv.valsRead (.refl _ _) (hslotEq u ▸ hsv)⟩
+      closureOrigin := closureOrigin_same_slots hinv.closureOrigin hinv.valsRead (.refl _ _) hslotEq
       neuOrigin := fun u h0 sp0 vs hsv hsp =>
         neuOrigin_existing hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) (hslotEq u ▸ hsv) hsp
       localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl
@@ -1761,8 +1812,7 @@ theorem Inv.setRed {W G Δ} {en : nbe.Engine}
       envsRead := envsRead_same_envs hinv.envsRead hx rfl
       envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx (.refl _ _) rfl
       valsClass := fun u h0 sp0 n ls c hsv hh => hinv.valsClass u h0 sp0 n ls c (hslotEq u ▸ hsv) hh
-      closureOrigin := ⟨fun u d env1 body hsv => closureOrigin_existing hinv.closureOrigin hinv.valsRead (.refl _ _) (by rcases hsv with h1 | h1; exact .inl (hslotEq u ▸ h1); exact .inr (hslotEq u ▸ h1)),
-        fun u d env1 body hsv => closureOrigin_lamType_existing hinv.closureOrigin hinv.valsRead (.refl _ _) (hslotEq u ▸ hsv)⟩
+      closureOrigin := closureOrigin_same_slots hinv.closureOrigin hinv.valsRead (.refl _ _) hslotEq
       neuOrigin := fun u h0 sp0 vs hsv hsp =>
         neuOrigin_existing hinv.neuOrigin hinv.valsRead hinv.localHead hx (.refl _ _) (hslotEq u ▸ hsv) hsp
       localHead := localHead_mono hinv.localHead hx (.refl _ _) rfl
@@ -1874,7 +1924,7 @@ theorem Inv.of_sort {W G Δ} {en en' : nbe.Engine} {l : U32} {v : nbe.V} {u : Lv
         envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
         envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
         valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun _ _ _ _ h' => by cases h')
-        closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h')
+        closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h') (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') (fun _ _ _ h' => by cases h')
         neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen (fun _ _ _ h' => by cases h')
         localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
         frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -1954,7 +2004,7 @@ theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUin
         envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
         envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
         valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun _ _ _ _ h' => by cases h')
-        closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h')
+        closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h') (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') (fun _ _ _ h' => by cases h')
         neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen (fun _ _ _ h' => by cases h')
         localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
         frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -2049,7 +2099,7 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
         envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
         valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun n' ls' c' sp' h' => by
           cases h'; exact hfit)
-        closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h')
+        closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h') (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') (fun _ _ _ h' => by cases h')
         neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen (fun h0 sp0 vs h' hsp => by
           cases h'
           have hnil : vs = [] := hsp.functional (SpineHandles.zero (hx.spines _ _ hinv.cache.spines0))
@@ -2240,7 +2290,7 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
           envsRead := envsRead_same_envs hinv.envsRead hx (by rw [heq])
           envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
           valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun _ _ _ _ h' => by cases h')
-          closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h')
+          closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h') (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') (fun _ _ _ h' => by cases h')
           neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen (fun _ _ _ h' => by cases h')
           localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
           frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
@@ -2969,7 +3019,7 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
         envOrigin := envOrigin_same_envs hinv.envOrigin hinv.envsRead hx hg (by rw [heq])
         valsClass := valsClass_push_one hinv.valsClass hvalsEq (fun n' ls' c' sp0 h' => by
           cases h'; exact hcls n' ls' c' rfl)
-        closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h')
+        closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') hvLen (fun _ _ _ h' => by cases h') (fun _ _ _ h' => by rcases h' with h' | h' <;> cases h') (fun _ _ _ h' => by cases h')
         neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen (fun h0 sp0 vs h' hsp0 => by
           cases h'
           have hvsEq : vs = bvs ++ extra.val := hsp0.functional (hspH bvs hbvs)
@@ -3027,7 +3077,9 @@ private theorem Inv.of_push_closure {W G Δ} {en en' : nbe.Engine}
     (hclos : ∀ d env1 body, val = .Lam d env1 body ∨ val = .Pi d env1 body →
       UsableBy oNew (G.handles.env env1) ∧
       (HasFree W d → ∃ c, oNew = .dependent c) ∧
-      (HasFree W body → ∃ c, oNew = .dependent c)) :
+      (HasFree W body → ∃ c, oNew = .dependent c))
+    (hclosW : ∀ d env1 body, val = .Lam d env1 body ∨ val = .Pi d env1 body →
+      (∃ N, Avoids W d N) ∧ ∃ N, Avoids W body N) :
     ∃ G', EnginePost W G Δ en en' G' ∧
       ReadsVal (EngineRd en') v a ∧ G'.handles.val v = oNew := by
   obtain ⟨hvLen, hvalsEq, _, heq, hx, hcl1⟩ := push_spec hpush
@@ -3090,6 +3142,7 @@ private theorem Inv.of_push_closure {W G Δ} {en en' : nbe.Engine}
       closureOrigin := closureOrigin_push_one hinv.closureOrigin hinv.valsRead hg hvalsEq (fun d env1 body h' => by
         rw [hGv]
         exact hclos d env1 body h') hvLen (fun d env1 body h' => absurd h' (hnotLT d env1 body))
+        hclosW (fun d env1 body h' => absurd h' (hnotLT d env1 body))
       neuOrigin := neuOrigin_push_one hinv.neuOrigin hinv.valsRead hinv.localHead hx hg hvalsEq hvLen
         (fun h0 sp0 _ h' _ => absurd h' (hnotNeu _ _))
       localHead := localHead_mono hinv.localHead hx hg (by rw [heq])
@@ -3113,6 +3166,7 @@ theorem Inv.of_push_lam {W G Δ} {en en' : nbe.Engine}
   refine Inv.of_push_closure hinv hpush (by simp [nbe.Slot.whnfMemo])
     (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo])
     (.lam hslot (hrep.mono hx)) (fun _ _ h' => by cases h') (fun _ _ _ h' => by cases h') (fun _ h' => by cases h') (fun d' env' body' h' => ?_)
+    (fun d' env' body' h' => by rcases h' with h' | h' <;> cases h'; exact hinv.world.binder_avoids (.inl hnd))
   rcases h' with h' | h'
   · cases h'
     refine ⟨?_, fun hd => ⟨Δ.context, evalOrigin_has_free (.lamD hnd hd)⟩,
@@ -3138,6 +3192,7 @@ theorem Inv.of_push_pi {W G Δ} {en en' : nbe.Engine}
   refine Inv.of_push_closure hinv hpush (by simp [nbe.Slot.whnfMemo])
     (by simp [nbe.Slot.domainMemo, nbe.Val.usesDomainMemo])
     (.pi hslot (hrep.mono hx)) (fun _ _ h' => by cases h') (fun _ _ _ h' => by cases h') (fun _ h' => by cases h') (fun d' env' body' h' => ?_)
+    (fun d' env' body' h' => by rcases h' with h' | h' <;> cases h'; exact hinv.world.binder_avoids (.inr hnd))
   rcases h' with h' | h'
   · cases h'
   · cases h'

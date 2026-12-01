@@ -1642,7 +1642,7 @@ theorem Inv.of_string_expansion_supported {W G Δ} {en en' : nbe.Engine} {b : Bo
   | some sup =>
     rw [hcur] at h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨EnginePost.refl hinv, fun hb => hinv.extra.strSupported (hb ▸ hcur)⟩
+    exact ⟨EnginePost.refl hinv, fun hb => hinv.extra.strSupported (hb ▸ hcur) W (.refl W)⟩
   | none =>
     rw [hcur] at h
     obtain ⟨sup, hsup, h⟩ := bind_eq_ok h
@@ -1650,7 +1650,7 @@ theorem Inv.of_string_expansion_supported {W G Δ} {en en' : nbe.Engine} {b : Bo
     have hImp : sup = true →
         (∀ e s, W.node e = some (.Str s) → W.StringTypeSchema e) ∧
         (∀ ol, W.known.string_of_list = some ol → W.StringWrapper ol) := fun hb =>
-      hinv.world.stringSchemaSupported (hb ▸ hsup)
+      hinv.world.stringSchemaSupported (hb ▸ hsup) W (.refl W)
     refine ⟨⟨?_, .refl _, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, hImp⟩
     exact
       { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
@@ -1669,7 +1669,7 @@ theorem Inv.of_string_expansion_supported {W G Δ} {en en' : nbe.Engine} {b : Bo
         localEval := hinv.localEval
         trialEvals := hinv.trialEvals
         spinesPos := hinv.spinesPos
-        extra := { hinv.extra with strSupported := fun hs => hImp (Option.some.inj hs) } }
+        extra := { hinv.extra with strSupported := fun hs => hinv.world.stringSchemaSupported (Option.some.inj hs ▸ hsup) } }
 
 theorem Inv.of_string_parts {W G Δ} {en en' : nbe.Engine}
     {r : core.result.Result (U32 × U32 × U32 × U32 × U32) nbe.Failure}
