@@ -471,7 +471,7 @@ struct Slot {
 }
 
 /// The bit of a slot index that marks the declaration's slots.
-const LOCAL: usize = 1 << 40;
+pub(super) const LOCAL: usize = 1 << 40;
 
 impl Handles {
     /// The engine's variable `x` for Lean's free variable ID `id` from now on. Converted terms that mention `id` stand

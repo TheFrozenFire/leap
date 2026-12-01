@@ -225,6 +225,9 @@ impl<C: Core> Elab<C> {
         self.m.restore_realization(inner);
         super::lean_meta::restore_environment::<C>(&lean_environment, true);
         self.in_example = outer;
+        if !super::lean_meta::in_forwarded_command::<C>() {
+            self.freeze_diagnostics();
+        }
         super::lean_meta::forget_terms::<C>();
         self.scope = scope;
         self.new_entries.truncate(entries);
