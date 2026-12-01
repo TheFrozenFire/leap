@@ -455,7 +455,6 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
         env::select_constants_epoch(rt, env);
     }
     let exporting = rt.elab().replace_exporting(env::exporting(env));
-    let async_context = std::mem::replace(&mut rt.elab().async_context, env::async_context(env));
     let caller = super::messages::Caller::Core(state);
     let scope = (rt.host.message_scope != Some(caller)).then(|| super::messages::enter(rt, caller));
     let outer_frames = std::mem::take(&mut rt.host.exts.frames_epoch);
@@ -485,7 +484,6 @@ pub(super) fn with_core_rt<C: Core, T>(rt: &mut Rt<MetaHost<C>>, ctx: O, state: 
     rt.host.exts.frames_epoch = outer_frames;
     let messages = scope.map(|s| super::messages::leave(rt, s)).transpose();
     rt.elab().set_exporting(exporting);
-    rt.elab().async_context = async_context;
     super::boundary::decl_ngen_to_core(&mut rt.host, state);
     super::frame::give_macro_scope(state);
     rt.host.core_state.set(outer);
