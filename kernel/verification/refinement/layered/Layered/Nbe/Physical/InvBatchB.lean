@@ -246,7 +246,7 @@ theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos
-      extra := hinv.extra.mono hx (.refl _ _) }
+      extra := hinv.extra.mono hx (.refl _ _) (hvalsStr := .inr (fun u e hsv => hinv.extra.valsStr u e (hslotEq u ▸ hsv))) }
 
 theorem Inv.setInsts {W G Δ} {en : nbe.Engine}
     {l' : table.Lossy nbe.V 16#u32} {k : U64} {p a v : nbe.V} {vp va vr : CVal}
@@ -467,7 +467,8 @@ theorem Inv.of_push_lamType {W G Δ} {en en' : nbe.Engine}
       localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
       trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
       spinesPos := by rw [heq]; exact hinv.spinesPos
-      extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
+      extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) rfl
+        (.inr (valsStr_push_one hinv.extra.valsStr hvalsEq (fun _ h' => by cases h'))) }
 
 /-- `nbe.Engine.named` with an empty universe-level slice simply calls `nbe.Engine.constant`
 with list `0#u32`. -/
@@ -685,7 +686,8 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
         localEval := localEval_mono hinv.localEval hx hg hEq'.2.2.2.2.2.2.2.2.2.2.2.2.1
         trialEvals := trialEvals_mono hinv.trialEvals hx hg hEq'.2.2.2.2.2.2.2.2.2.2.2.2.2
         spinesPos := by rw [hEq'.1]; exact hinv.spinesPos
-        extra := hinv.extra.mono hx hg (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) }
+        extra := hinv.extra.mono hx hg (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) rfl
+          (.inr (valsStr_push_one hinv.extra.valsStr hvalsEq (fun _ h' => by cases h'))) }
 
 /-- `nbe.Engine.under` allocates a fresh rigid variable at depth `en.d`, increments `d` by 1,
 calls `f`, and decrements `d` back to `en.d` on both `Ok` and `Err` exits. -/

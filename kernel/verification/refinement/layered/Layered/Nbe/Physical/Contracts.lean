@@ -1,6 +1,7 @@
 import Layered.Nbe.Physical.CoreBodies
 import Layered.Nbe.Physical.Checkpoint
 import Layered.Nbe.Physical.InvBatchB
+import Layered.Nbe.Physical.InvBatchC1
 
 /-!
 # Route L Physical-Half Contracts on the 178-Component `Proof.Core` Block
@@ -1315,6 +1316,270 @@ def IsPropTypeInnerClosureSpec (W : World)
         ∃ B, Evidence W G'.locals ((G.handles.val c).join (G.handles.val x)) (.inst P vx B) ∧
           Evidence W G'.locals ((G.handles.val c).join (G.handles.val x)) (.isProp B b)
 
+/-! ### 4c. Batch C1 Component Contracts (`Locals`, `StringsNats`, `DeltaArith`, and `conv_types`) -/
+
+/-- Pin-`9f5a5d8b4d` hypothesis for the fallback `string_type` path (`nbe.rs:2975-2986`, D2):
+when `String` is known, its declaration has zero universe parameters and is safe (the Rust
+guard checking `check_constant(string, [])` on the fallback path is slated for the next re-pin). -/
+def PinD2StringFallback (W : World) : Prop :=
+  ∀ n, W.Known W.known.string n → ∃ d, W.decl n = some d ∧ d.params = [] ∧ d.Safe
+
+/-- Reserved-safe condition for `Nat.zero` and `Nat.succ` (discharged by
+`WorldMatches.authorizedNatReserved` at every `as_nat` / `nat_from_whnf` call site). -/
+def NatReservedOK (W : World) : Prop :=
+  (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
+  (∀ s, W.known.nat_succ = some s → W.ReservedSafe W.known.nat_succ s)
+
+def ConvTypesSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+    fn en x y = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true →
+          ∃ dir : Bool,
+            (dir = true → Evidence W G'.locals ((G.handles.val x).join (G.handles.val y)) (.conv ax ay)) ∧
+            (dir = false → Evidence W G'.locals ((G.handles.val x).join (G.handles.val y)) (.conv ay ax))
+
+def StringListLoopSpec (W : World)
+    (fn : core.iter.adapters.rev.Rev core.str.iter.Chars → nbe.Engine →
+      nbe.V → Bool → U32 → alloc.sync.Arc String → U32 → U32 → U32 → U32 →
+      nbe.V → nbe.V → nbe.V → nbe.V → nbe.V → nbe.V → Str → String →
+      Array U32 0#usize → Array U32 1#usize → Array U32 1#usize → Array U32 0#usize →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context →
+      Result (_root_.Sum (nbe.V × nbe.Engine) ((core.result.Result nbe.V nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {iter : core.iter.adapters.rev.Rev core.str.iter.Chars} {en : nbe.Engine}
+    {s : nbe.V} {check1 : Bool} {e : U32} {text : alloc.sync.Arc String}
+    {char_ nil cons of_nat : U32} {char_ty nil1 cons1 of_nat1 list cons2 : nbe.V}
+    {s1 : Str} {s2 : String}
+    {a : Array U32 0#usize} {a1 : Array U32 1#usize} {a2 : Array U32 1#usize} {a3 : Array U32 0#usize}
+    {e1 : env.Environment} {c : synthetic.Context} {s3 : Slice expr_ast.Node} {s4 : Slice scope_backend.Meta}
+    {e2 : env.Environment} {c1 : synthetic.Context} {s5 : Slice expr_ast.Node} {s6 : Slice scope_backend.Meta}
+    {e3 : env.Environment} {c2 : synthetic.Context} {s7 : Slice expr_ast.Node} {s8 : Slice scope_backend.Meta}
+    {e4 : env.Environment} {c3 : synthetic.Context} {s9 : Slice expr_ast.Node} {s10 : Slice scope_backend.Meta}
+    {e5 : env.Environment} {c4 : synthetic.Context} {s11 : Slice expr_ast.Node} {s12 : Slice scope_backend.Meta}
+    {e6 : env.Environment} {c5 : synthetic.Context} {s13 : Slice expr_ast.Node} {s14 : Slice scope_backend.Meta}
+    {e7 : env.Environment} {c6 : synthetic.Context}
+    {rem suf : List Char} {chC coC cnC c1Val lVal : CVal}
+    {out : _root_.Sum (nbe.V × nbe.Engine) ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)},
+    Inv W G Δ en → RevCharsRem iter rem →
+    W.Known W.known.char_ char_ → W.Known W.known.list_cons cons → W.Known W.known.char_of_nat of_nat →
+    W.Named char_ [] chC → W.Named cons [Lvl.zero] coC → W.Named of_nat [] cnC →
+    ReadsVal (EngineRd en) of_nat1 cnC → G.handles.val of_nat1 = .independent →
+    ReadsVal (EngineRd en) cons2 c1Val → Closed c1Val → G.handles.val cons2 = .independent →
+    Evidence W G.locals .independent (.apply coC chC c1Val) →
+    ReadsVal (EngineRd en) list lVal → Closed lVal → G.handles.val list = .independent →
+    (if check1 then ScopedEvidence W G .independent Δ.scope (.strList true suf lVal)
+     else Evidence W G.locals .independent (.strList false suf lVal)) →
+    fn iter en s check1 e text char_ nil cons of_nat char_ty nil1 cons1 of_nat1 list cons2 s1 s2
+      a a1 a2 a3 e1 c s3 s4 e2 c1 s5 s6 e3 c2 s7 s8 e4 c3 s9 s10 e5 c4 s11 s12 e6 c5 s13 s14 e7 c6 = ok out →
+    match out with
+    | .inl (vOut, en') =>
+      ∃ G' rVal, EnginePost W G Δ en en' G' ∧
+        ReadsVal (EngineRd en') vOut rVal ∧ Closed rVal ∧
+        G'.handles.val vOut = .independent ∧
+        (if check1 then ScopedEvidence W G' .independent Δ.scope (.strList true (rem ++ suf) rVal)
+         else Evidence W G'.locals .independent (.strList false (rem ++ suf) rVal))
+    | .inr (r, en') =>
+      ∃ G' err, r = .Err err ∧ EnginePost W G Δ en en' G'
+
+def StringListSpec (W : World)
+    (fn : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {s : nbe.V} {check1 : Bool} {e : U32}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) s (.str e) →
+    fn en s check1 = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok out =>
+        ∃ text vOut, W.node e = some (.Str text) ∧
+          ReadsVal (EngineRd en') out vOut ∧ Closed vOut ∧
+          G'.handles.val out = .independent ∧
+          (if check1 then ScopedEvidence W G' .independent Δ.scope (.strList true text.toList vOut)
+           else Evidence W G'.locals .independent (.strList false text.toList vOut))
+
+def AsNatSpec (W : World)
+    (fn : nbe.Engine → nbe.V →
+      Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {r : core.result.Result (Option num_bigint.biguint.BigUint) nbe.Failure},
+    Inv W G Δ en → NatReservedOK W →
+    ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
+    fn en v = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok none => True
+      | .Ok (some bu) => Evidence W G'.locals (G.handles.val v) (.asNat a bu.val)
+
+def NatFromWhnfLoopSpec (W : World)
+    (fn : nbe.Engine → nbe.V → U64 →
+      Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {succs : U64} {a : CVal}
+    {r : core.result.Result (Option num_bigint.biguint.BigUint) nbe.Failure},
+    Inv W G Δ en → NatReservedOK W →
+    ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
+    fn en v succs = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok none => True
+      | .Ok (some bu) =>
+        ∃ k, bu.val = k + succs.val ∧ Evidence W G'.locals (G.handles.val v) (.asNat a k)
+
+def DeltaStepSpec (W : World)
+    (fn : nbe.Engine → nbe.V → Result ((core.result.Result (Option nbe.V) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {r : core.result.Result (Option nbe.V) nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
+    fn en v = ok (r, en') →
+    StepResult W G Δ en en' v a r
+
+def DeltaStepClosureSpec (W : World)
+    (fn : (U32 × nbe.List × U32) → nbe.Engine →
+      Result ((core.result.Result (Option nbe.V) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {n : U32} {lvls : nbe.List} {sp : U32}
+    {us : List Lvl} {args : List CVal} {vs : List nbe.V}
+    {r : core.result.Result (Option nbe.V) nbe.Failure},
+    Inv W G Δ en → (EngineRd en).LvlsReads lvls us →
+    Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
+    (∀ a ∈ args, a.Below en.d.val) →
+    (∀ u ∈ vs, (G.handles.val u).Allows Δ) →
+    fn (n, lvls, sp) en = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok none => True
+      | .Ok (some out) =>
+        ∃ b, ReadsVal (EngineRd en') out b ∧
+          ScopedBy (CVal.neutral (.const n us .Definition) args).Below b ∧
+          UsableBy (LocalOrigin.joinList (vs.map G.handles.val)) (G'.handles.val out) ∧
+          Evidence W G'.locals (LocalOrigin.joinList (vs.map G.handles.val))
+            (.step (.neutral (.const n us .Definition) args) b)
+
+def DefinitionSpec (W : World)
+    (fn : nbe.Engine → U32 → nbe.List →
+      Result ((core.result.Result (Option nbe.V) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {n : U32} {lvls : nbe.List} {us : List Lvl}
+    {r : core.result.Result (Option nbe.V) nbe.Failure},
+    Inv W G Δ en → (EngineRd en).LvlsReads lvls us →
+    fn en n lvls = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok none => True
+      | .Ok (some out) =>
+        ∃ d value hints σ₀ h,
+          W.decl n = some d ∧ d.kind = .Definition value hints ∧ d.Safe ∧
+          d.params.length = us.length ∧ σ₀.IsRoot d.params us ∧
+          ReadsVal (EngineRd en') out h ∧ Closed h ∧
+          G'.handles.val out = .independent ∧
+          Evidence W G'.locals .independent (.eval σ₀ value h)
+
+def UnfoldBodySpec (W : World)
+    (fn : nbe.Engine → U32 → nbe.List → U32 →
+      Result ((core.result.Result (Option nbe.V) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {n : U32} {lvls : nbe.List} {sp : U32}
+    {us : List Lvl} {args : List CVal} {vs : List nbe.V}
+    {r : core.result.Result (Option nbe.V) nbe.Failure},
+    Inv W G Δ en → (EngineRd en).LvlsReads lvls us →
+    Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
+    (∀ a ∈ args, a.Below en.d.val) →
+    (∀ u ∈ vs, (G.handles.val u).Allows Δ) →
+    fn en n lvls sp = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok none => True
+      | .Ok (some out) =>
+        ∃ b, ReadsVal (EngineRd en') out b ∧
+          ScopedBy (CVal.neutral (.const n us .Definition) args).Below b ∧
+          UsableBy (LocalOrigin.joinList (vs.map G.handles.val)) (G'.handles.val out) ∧
+          Evidence W G'.locals (LocalOrigin.joinList (vs.map G.handles.val))
+            (.step (.neutral (.const n us .Definition) args) b)
+
+def NativeArithmeticSpec (W : World)
+    (fn : nbe.Engine → U32 → U32 → Bool →
+      Result ((core.result.Result (Option nbe.V) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {n sp : U32} {whnfFlag : Bool}
+    {us : List Lvl} {args : List CVal} {vs : List nbe.V}
+    {r : core.result.Result (Option nbe.V) nbe.Failure},
+    Inv W G Δ en →
+    Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
+    (∀ a ∈ args, a.Below en.d.val) →
+    W.ClassIs n .Definition → (∀ u ∈ vs, (G.handles.val u).Allows Δ) →
+    fn en n sp whnfFlag = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok none => True
+      | .Ok (some out) =>
+        ∃ b, ReadsVal (EngineRd en') out b ∧ Closed b ∧
+          G'.handles.val out = .independent ∧
+          Evidence W G'.locals (LocalOrigin.joinList (vs.map G.handles.val))
+            (.step (.neutral (.const n us .Definition) args) b)
+
+def IncrementOperandLoopSpec (W : World)
+    (fn : nbe.Engine → nbe.V → U32 → nbe.V → nbe.V →
+      alloc.vec.Vec (nbe.V × nbe.V) → Bool → U32 → env.Environment → synthetic.Context →
+      Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {root : nbe.V} {add : U32} {one cur : nbe.V}
+    {pending : alloc.vec.Vec (nbe.V × nbe.V)} {stamp_root : Bool} {i : U32}
+    {e1 : env.Environment} {c1 : synthetic.Context}
+    {origRoot : nbe.V} {aOrig aRoot aCur vOne : CVal}
+    {r : core.result.Result (Option num_bigint.biguint.BigUint) nbe.Failure},
+    Inv W G Δ en →
+    W.ClassIs add .Definition → W.natOp add = some .Add → W.authorized add →
+    ReadsVal (EngineRd en) one vOne → vOne.Below en.d.val → (G.handles.val one).Allows Δ →
+    Evidence W G.locals (G.handles.val one) (.asNat vOne 1) →
+    ReadsVal (EngineRd en) origRoot aOrig → aOrig.Below en.d.val → (G.handles.val origRoot).Allows Δ →
+    (∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp) →
+    ReadsVal (EngineRd en) root aRoot → aRoot.Below en.d.val → (G.handles.val root).Allows Δ →
+    ReadsVal (EngineRd en) cur aCur → aCur.Below en.d.val → (G.handles.val cur).Allows Δ →
+    ScopedBy aRoot.Below aCur → UsableBy (G.handles.val root) (G.handles.val cur) →
+    Evidence W G.locals (G.handles.val root) (.whnf aRoot aCur) →
+    PendingChain W G en add one vOne origRoot aOrig root aRoot pending.val.reverse →
+    fn en root add one cur pending stamp_root i e1 c1 = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok none => True
+      | .Ok (some bu) =>
+        Evidence W G'.locals ((G.handles.val origRoot).join (G.handles.val one)) (.asNat aOrig bu.val)
+
+def IncrementOperandSpec (W : World)
+    (fn : nbe.Engine → nbe.V → U32 → nbe.V →
+      Result ((core.result.Result (Option num_bigint.biguint.BigUint) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {root : nbe.V} {add : U32} {one : nbe.V}
+    {aRoot vOne : CVal}
+    {r : core.result.Result (Option num_bigint.biguint.BigUint) nbe.Failure},
+    Inv W G Δ en →
+    W.ClassIs add .Definition → W.natOp add = some .Add → W.authorized add →
+    ReadsVal (EngineRd en) one vOne → vOne.Below en.d.val → (G.handles.val one).Allows Δ →
+    Evidence W G.locals (G.handles.val one) (.asNat vOne 1) →
+    (∃ sl hd sp, en.s.vals.val[root.val]? = some sl ∧ sl.val = .Neutral hd sp) →
+    ReadsVal (EngineRd en) root aRoot → aRoot.Below en.d.val → (G.handles.val root).Allows Δ →
+    fn en root add one = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok none => True
+      | .Ok (some bu) =>
+        Evidence W G'.locals ((G.handles.val root).join (G.handles.val one)) (.asNat aRoot bu.val)
+
 /-! ### 5. Simultaneous `CoreContract` and Admissibility on `Proof.Core` -/
 
 /-- Contract for `scoped_eval` (called only from `eval_memo` on free-variable-free expressions). -/
@@ -1431,6 +1696,20 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   is_prop_type : IsPropTypeSpec W (Proof.Core.is_prop_type fs)
   is_prop_type_c : IsPropTypeClosureSpec W (Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFailure.call_once fs)
   is_prop_type_cc : IsPropTypeInnerClosureSpec W (Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs)
+  make_local : LocalSpec W (Proof.Core.make_local fs)
+  string_list_loop : StringListLoopSpec W (Proof.Core.string_list_loop fs)
+  string_list : StringListSpec W (Proof.Core.string_list fs)
+  as_nat : AsNatSpec W (Proof.Core.as_nat fs)
+  nat_from_whnf_loop : NatFromWhnfLoopSpec W (Proof.Core.nat_from_whnf_loop fs)
+  nat_from_whnf : AsNatSpec W (Proof.Core.nat_from_whnf fs)
+  delta_step : DeltaStepSpec W (Proof.Core.delta_step fs)
+  delta_step_c : DeltaStepClosureSpec W (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once fs)
+  definition : DefinitionSpec W (Proof.Core.definition fs)
+  unfold_body : UnfoldBodySpec W (Proof.Core.unfold_body fs)
+  native_arithmetic : NativeArithmeticSpec W (Proof.Core.native_arithmetic fs)
+  increment_operand_loop : IncrementOperandLoopSpec W (Proof.Core.increment_operand_loop fs)
+  increment_operand : IncrementOperandSpec W (Proof.Core.increment_operand fs)
+  conv_types : ConvTypesSpec W (Proof.Core.conv_types fs)
 
 private theorem EvalFnSpec_adm (W : World) : Lean.Order.admissible (EvalFnSpec W) := by
   unfold EvalFnSpec; admissible_call_eq_ok
@@ -1553,6 +1832,32 @@ private theorem IsPropTypeClosureSpec_adm (W : World) : Lean.Order.admissible (I
   unfold IsPropTypeClosureSpec; admissible_call_eq_ok
 private theorem IsPropTypeInnerClosureSpec_adm (W : World) : Lean.Order.admissible (IsPropTypeInnerClosureSpec W) := by
   unfold IsPropTypeInnerClosureSpec; admissible_call_eq_ok
+private theorem ConvTypesSpec_adm (W : World) : Lean.Order.admissible (ConvTypesSpec W) := by
+  unfold ConvTypesSpec; admissible_call_eq_ok
+private theorem StringListLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (StringListLoopSpec W) := by
+  unfold StringListLoopSpec; admissible_call_eq_ok
+private theorem StringListSpec_adm (W : World) : Lean.Order.admissible (StringListSpec W) := by
+  unfold StringListSpec; admissible_call_eq_ok
+private theorem AsNatSpec_adm (W : World) : Lean.Order.admissible (AsNatSpec W) := by
+  unfold AsNatSpec; admissible_call_eq_ok
+private theorem NatFromWhnfLoopSpec_adm (W : World) : Lean.Order.admissible (NatFromWhnfLoopSpec W) := by
+  unfold NatFromWhnfLoopSpec; admissible_call_eq_ok
+private theorem DeltaStepSpec_adm (W : World) : Lean.Order.admissible (DeltaStepSpec W) := by
+  unfold DeltaStepSpec; admissible_call_eq_ok
+private theorem DeltaStepClosureSpec_adm (W : World) : Lean.Order.admissible (DeltaStepClosureSpec W) := by
+  unfold DeltaStepClosureSpec; admissible_call_eq_ok
+private theorem DefinitionSpec_adm (W : World) : Lean.Order.admissible (DefinitionSpec W) := by
+  unfold DefinitionSpec; admissible_call_eq_ok
+private theorem UnfoldBodySpec_adm (W : World) : Lean.Order.admissible (UnfoldBodySpec W) := by
+  unfold UnfoldBodySpec; admissible_call_eq_ok
+private theorem NativeArithmeticSpec_adm (W : World) : Lean.Order.admissible (NativeArithmeticSpec W) := by
+  unfold NativeArithmeticSpec; admissible_call_eq_ok
+private theorem IncrementOperandLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (IncrementOperandLoopSpec W) := by
+  unfold IncrementOperandLoopSpec; admissible_call_eq_ok
+private theorem IncrementOperandSpec_adm (W : World) : Lean.Order.admissible (IncrementOperandSpec W) := by
+  unfold IncrementOperandSpec; admissible_call_eq_ok
 
 private structure CoreContractPart1 (W : World) (fs : Proof.Core.Functions) : Prop where
   eval : EvalFnSpec W (Proof.Core.eval fs)
@@ -1662,6 +1967,22 @@ private structure CoreContractPart5 (W : World) (fs : Proof.Core.Functions) : Pr
   is_prop_type : IsPropTypeSpec W (Proof.Core.is_prop_type fs)
   is_prop_type_c : IsPropTypeClosureSpec W (Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFailure.call_once fs)
   is_prop_type_cc : IsPropTypeInnerClosureSpec W (Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs)
+
+private structure CoreContractPart6 (W : World) (fs : Proof.Core.Functions) : Prop where
+  make_local : LocalSpec W (Proof.Core.make_local fs)
+  string_list_loop : StringListLoopSpec W (Proof.Core.string_list_loop fs)
+  string_list : StringListSpec W (Proof.Core.string_list fs)
+  as_nat : AsNatSpec W (Proof.Core.as_nat fs)
+  nat_from_whnf_loop : NatFromWhnfLoopSpec W (Proof.Core.nat_from_whnf_loop fs)
+  nat_from_whnf : AsNatSpec W (Proof.Core.nat_from_whnf fs)
+  delta_step : DeltaStepSpec W (Proof.Core.delta_step fs)
+  delta_step_c : DeltaStepClosureSpec W (Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once fs)
+  definition : DefinitionSpec W (Proof.Core.definition fs)
+  unfold_body : UnfoldBodySpec W (Proof.Core.unfold_body fs)
+  native_arithmetic : NativeArithmeticSpec W (Proof.Core.native_arithmetic fs)
+  increment_operand_loop : IncrementOperandLoopSpec W (Proof.Core.increment_operand_loop fs)
+  increment_operand : IncrementOperandSpec W (Proof.Core.increment_operand fs)
+  conv_types : ConvTypesSpec W (Proof.Core.conv_types fs)
 
 private theorem CoreContractPart1_adm (W : World) {c : Proof.Core.Functions → Prop}
     (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
@@ -1782,6 +2103,24 @@ private theorem CoreContractPart5_adm (W : World) {c : Proof.Core.Functions → 
     is_prop_type_c := Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFailure.call_once.admissible _ (IsPropTypeClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_c)
     is_prop_type_cc := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once.admissible _ (IsPropTypeInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_cc) }
 
+private theorem CoreContractPart6_adm (W : World) {c : Proof.Core.Functions → Prop}
+    (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
+    CoreContractPart6 W (Lean.Order.CCPO.csup hch) :=
+  { make_local := Proof.Core.make_local.admissible _ (LocalSpec_adm W) c hch (fun _ h => (hmem _ h).make_local)
+    string_list_loop := Proof.Core.string_list_loop.admissible _ (StringListLoopSpec_adm W) c hch (fun _ h => (hmem _ h).string_list_loop)
+    string_list := Proof.Core.string_list.admissible _ (StringListSpec_adm W) c hch (fun _ h => (hmem _ h).string_list)
+    as_nat := Proof.Core.as_nat.admissible _ (AsNatSpec_adm W) c hch (fun _ h => (hmem _ h).as_nat)
+    nat_from_whnf_loop := Proof.Core.nat_from_whnf_loop.admissible _ (NatFromWhnfLoopSpec_adm W) c hch (fun _ h => (hmem _ h).nat_from_whnf_loop)
+    nat_from_whnf := Proof.Core.nat_from_whnf.admissible _ (AsNatSpec_adm W) c hch (fun _ h => (hmem _ h).nat_from_whnf)
+    delta_step := Proof.Core.delta_step.admissible _ (DeltaStepSpec_adm W) c hch (fun _ h => (hmem _ h).delta_step)
+    delta_step_c := Proof.Core.delta_step.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultOptionVFailure.call_once.admissible _ (DeltaStepClosureSpec_adm W) c hch (fun _ h => (hmem _ h).delta_step_c)
+    definition := Proof.Core.definition.admissible _ (DefinitionSpec_adm W) c hch (fun _ h => (hmem _ h).definition)
+    unfold_body := Proof.Core.unfold_body.admissible _ (UnfoldBodySpec_adm W) c hch (fun _ h => (hmem _ h).unfold_body)
+    native_arithmetic := Proof.Core.native_arithmetic.admissible _ (NativeArithmeticSpec_adm W) c hch (fun _ h => (hmem _ h).native_arithmetic)
+    increment_operand_loop := Proof.Core.increment_operand_loop.admissible _ (IncrementOperandLoopSpec_adm W) c hch (fun _ h => (hmem _ h).increment_operand_loop)
+    increment_operand := Proof.Core.increment_operand.admissible _ (IncrementOperandSpec_adm W) c hch (fun _ h => (hmem _ h).increment_operand)
+    conv_types := Proof.Core.conv_types.admissible _ (ConvTypesSpec_adm W) c hch (fun _ h => (hmem _ h).conv_types) }
+
 theorem CoreContract_admissible (W : World) :
     Lean.Order.admissible (CoreContract W) := by
   intro c hch hmem
@@ -1790,6 +2129,7 @@ theorem CoreContract_admissible (W : World) :
   have p3 := CoreContractPart3_adm W hch hmem
   have p4 := CoreContractPart4_adm W hch hmem
   have p5 := CoreContractPart5_adm W hch hmem
+  have p6 := CoreContractPart6_adm W hch hmem
   exact
     { eval := p1.eval, eval_leaf := p1.eval_leaf, eval_memo := p1.eval_memo,
       eval_memo_c0 := p1.eval_memo_c0, eval_memo_c1 := p1.eval_memo_c1,
@@ -1836,6 +2176,14 @@ theorem CoreContract_admissible (W : World) :
       sort_level := p5.sort_level, type_level := p5.type_level,
       type_level_c := p5.type_level_c, type_level_cc := p5.type_level_cc,
       is_prop_type := p5.is_prop_type, is_prop_type_c := p5.is_prop_type_c,
-      is_prop_type_cc := p5.is_prop_type_cc }
+      is_prop_type_cc := p5.is_prop_type_cc,
+      make_local := p6.make_local, string_list_loop := p6.string_list_loop,
+      string_list := p6.string_list, as_nat := p6.as_nat,
+      nat_from_whnf_loop := p6.nat_from_whnf_loop, nat_from_whnf := p6.nat_from_whnf,
+      delta_step := p6.delta_step, delta_step_c := p6.delta_step_c,
+      definition := p6.definition, unfold_body := p6.unfold_body,
+      native_arithmetic := p6.native_arithmetic,
+      increment_operand_loop := p6.increment_operand_loop,
+      increment_operand := p6.increment_operand, conv_types := p6.conv_types }
 
 end Layered.Nbe.Physical

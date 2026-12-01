@@ -860,7 +860,8 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
               hinv0.extra.rules n rhs l v hmem
             exact ⟨d, us, σ₀, a0, hd, hx02.lvls hl, hlen, hroot, ha0.mono hx02, hcl,
               (hpost1.ghost.valOrigin ha0).trans hGv, Evidence.mono_locals hpost1.ghost.locals hev0⟩
-          strSupported := fun hsup => hpost1.inv.extra.strSupported (hstr1 ▸ hsup) } }
+          strSupported := fun hsup => hpost1.inv.extra.strSupported (hstr1 ▸ hsup)
+          valsStr := fun u e hsv => hinv0.extra.valsStr u e (hslotEq u ▸ hsv) } }
 
 /-! ### 5. `scoped_whnf_loop` Specification (`trial_evals` Drain) -/
 
