@@ -69,7 +69,7 @@ pub(crate) struct CommandElabSnapshot {
     refused_consts: Vec<Name>,
     declaration_options: rustc_hash::FxHashMap<Name, (crate::meta::Opts, super::lean_meta::ScopeOptions)>,
     extern_decls: rustc_hash::FxHashSet<Name>,
-    marked_meta: rustc_hash::FxHashSet<Name>,
+    marked_meta: super::MarkedMeta,
     module_macros: super::local_entries::LocalEntries<(u64, Option<Name>, std::rc::Rc<super::syntax_cmds::native_macro::NativeMacro>)>,
     macro_seq: u64,
     rec_eqn_infos: rustc_hash::FxHashMap<Name, std::rc::Rc<super::predef::fun_ind::RecEqnInfo>>,
@@ -125,6 +125,7 @@ pub(super) struct EnvSaved {
     compiled_groups: usize,
     inline_marks: usize,
     implemented_by: usize,
+    marked_meta: usize,
     effects: (usize, usize, usize, usize),
     realized: usize,
     eqn_thm_owner: im::HashMap<crate::name::Name, crate::name::Name>,
@@ -196,6 +197,7 @@ pub(super) struct EnvForward {
     compile_queue: Vec<super::CompileGroup>,
     inline_marks: Vec<(Name, u8, bool)>,
     implemented_by: Vec<(Name, Name)>,
+    marked_meta: Vec<Name>,
     effects: (Vec<crate::env::Const>, super::command::TaggedEntries, Vec<super::command::ParserEffect>, Vec<(super::command::HandlerCommand, super::command::HandlerScope)>),
     realized: Vec<(Name, bool, bool)>,
     realized_now: Vec<(Name, bool, bool)>,
@@ -294,6 +296,7 @@ impl<C: Core> Elab<C> {
             compiled_groups: self.compile_queue.len(),
             inline_marks: self.inline_marks.len(),
             implemented_by: self.implemented_by.len(),
+            marked_meta: self.marked_meta.len(),
             effects: (self.effects.consts.len(), self.effects.entries.len(), self.effects.parser.len(), self.effects.commands.len()),
             realized: self.realized_undo.len(),
             eqn_thm_owner: self.eqn_thm_owner.clone(),
@@ -316,6 +319,7 @@ impl<C: Core> Elab<C> {
             compile_queue: self.compile_queue[base.compiled_groups..].to_vec(),
             inline_marks: self.inline_marks[base.inline_marks..].to_vec(),
             implemented_by: self.implemented_by[base.implemented_by..].to_vec(),
+            marked_meta: self.marked_meta.since(base.marked_meta),
             effects: (
                 self.effects.consts[base.effects.0..].to_vec(),
                 self.effects.entries.since(base.effects.1),
@@ -339,6 +343,7 @@ impl<C: Core> Elab<C> {
         self.compile_queue.extend(f.compile_queue.iter().cloned());
         self.inline_marks.extend(f.inline_marks.iter().copied());
         self.implemented_by.extend(f.implemented_by.iter().copied());
+        self.marked_meta.extend(&f.marked_meta);
         self.effects.consts.extend(f.effects.0.iter().cloned());
         self.effects.entries.extend_tagged(&f.effects.1);
         self.effects.parser.extend(f.effects.2.iter().cloned());
@@ -390,6 +395,7 @@ impl<C: Core> Elab<C> {
         self.compile_queue.truncate(s.compiled_groups);
         self.inline_marks.truncate(s.inline_marks);
         self.implemented_by.truncate(s.implemented_by);
+        self.marked_meta.truncate(s.marked_meta);
         self.effects.consts.truncate(s.effects.0);
         self.effects.entries.truncate(s.effects.1);
         self.effects.parser.truncate(s.effects.2);
@@ -2339,5 +2345,42 @@ mod replay_tests {
             assert_eq!(el.m.kernel_pending, queue);
             assert_eq!(el.messages.iter().map(|m| m.text()).collect::<Vec<_>>(), ["current"]);
         }
+    }
+
+    #[test]
+    fn marked_meta_rolls_back_and_replays_with_env() {
+        use crate::{env::{Env, Store}, meta::Meta, record::{Record, Tag}};
+
+        let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let mark = |el: &mut Elab<Meta>, n: Name| {
+            if el.marked_meta.insert(n) {
+                el.effects.entries.push(Record::Tag(Tag::Meta, n));
+            }
+        };
+        let before = el.m.n("before_meta");
+        let rolled = el.m.n("rolled_meta");
+        let replayed = el.m.n("replayed_meta");
+        mark(&mut el, before);
+        let saved = el.save_elab();
+
+        // Rollback removes `rolled` from both `effects.entries` and `marked_meta` so re-marking emits its record.
+        mark(&mut el, rolled);
+        assert!(el.marked_meta.contains(&rolled));
+        el.restore_elab(&saved);
+        assert!(el.marked_meta.contains(&before));
+        assert!(!el.marked_meta.contains(&rolled));
+        let entries_before = el.effects.entries.len();
+        mark(&mut el, rolled);
+        assert_eq!(el.effects.entries.len(), entries_before + 1);
+        assert!(el.marked_meta.contains(&rolled));
+
+        // Forward/replay across `with_saved_tactic_state` preserves `rolled` and discards `replayed`.
+        el.with_saved_tactic_state(&saved, |el| {
+            assert!(!el.marked_meta.contains(&rolled));
+            mark(el, replayed);
+            assert!(el.marked_meta.contains(&replayed));
+        });
+        assert!(el.marked_meta.contains(&rolled));
+        assert!(!el.marked_meta.contains(&replayed));
     }
 }
