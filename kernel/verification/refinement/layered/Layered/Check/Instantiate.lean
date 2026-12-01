@@ -538,4 +538,234 @@ theorem inst_go_ok (ps us : Slice U32) (vals : List Lvl) :
     refine ⟨InstGrow.refl t, hok, hw, hc, fun raw hraw => ⟨raw, hraw, ?_⟩⟩
     exact RawLvlMap.refl_closed raw (hok.terms.poly e m raw hmc hraw (by simpa using hp))
 
+/-! ### Identity substitutions -/
+
+theorem raw_levels_in {nodes : Nat → Option expr_ast.Node} {P : U32 → Prop}
+    (hin : ∀ e n, nodes e = some n → NodeLevelsOK P n) :
+    ∀ {e : U32} {raw : RawTerm}, RawTermDenotes nodes e raw → raw.LevelsOK P := by
+  intro e raw h
+  induction h with
+  | bound _ => trivial
+  | free _ => trivial
+  | sort hc => exact hin _ _ hc
+  | const hc => exact hin _ _ hc
+  | app _ _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
+  | lam _ _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
+  | pi _ _ _ ih1 ih2 => exact ⟨ih1, ih2⟩
+  | letE _ _ _ _ ih1 ih2 ih3 => exact ⟨ih1, ih2, ih3⟩
+  | proj _ _ ih => exact ih
+  | natLit _ => trivial
+  | strLit _ => trivial
+
+/-- A substitution acting as the identity leaves every decodable term unchanged. -/
+theorem RawLvlMap.refl_id {levels : Nat → Option level_ast.Univ} {ps : List U32} {vals : List Lvl}
+    (hid : ∀ φ, substOf ps vals φ = φ) :
+    ∀ (t : RawTerm), t.LevelsOK (fun l => ∃ lv, LvlEval levels l lv) →
+      RawLvlMap (LevelSubst levels ps vals) t t
+  | .bound _, _ => .bound
+  | .free _, _ => .free
+  | .natLit _, _ => .natLit
+  | .strLit _, _ => .strLit
+  | .sort l, h => .sort (by
+      obtain ⟨lv, hlv⟩ := h
+      refine ⟨lv, hlv, ?_⟩
+      have : (fun φ => lv (substOf ps vals φ)) = lv := funext fun φ => by rw [hid]
+      rw [this]; exact hlv)
+  | .const _ ls, h => .const (by
+      induction ls with
+      | nil => exact .nil
+      | cons l ls ih =>
+        refine .cons ?_ (ih (fun x hx => h x (.tail _ hx)))
+        obtain ⟨lv, hlv⟩ := h l (.head _)
+        refine ⟨lv, hlv, ?_⟩
+        have : (fun φ => lv (substOf ps vals φ)) = lv := funext fun φ => by rw [hid]
+        rw [this]; exact hlv)
+  | .app f a, h => .app (refl_id hid f h.1) (refl_id hid a h.2)
+  | .lam f a, h => .lam (refl_id hid f h.1) (refl_id hid a h.2)
+  | .pi f a, h => .pi (refl_id hid f h.1) (refl_id hid a h.2)
+  | .letE t v b, h => .letE (refl_id hid t h.1) (refl_id hid v h.2.1) (refl_id hid b h.2.2)
+  | .proj _ _ s, h => .proj (refl_id hid s h)
+
+theorem substOf_params {ps : List U32} {vals : List Lvl}
+    (h : List.Forall₂ (fun p v => v = Lvl.param p) ps vals) (φ : Assign) : substOf ps vals φ = φ := by
+  funext q
+  unfold substOf
+  induction h with
+  | nil => rfl
+  | @cons p v ps vals hv _ ih =>
+    simp only [List.zip_cons_cons, List.find?_cons]
+    by_cases hpq : p = q
+    · subst hpq; subst hv; simp [Lvl.param]
+    · have : (p == q) = false := by simpa using hpq
+      simp only [this]
+      exact ih
+
+theorem substOf_nil (vals : List Lvl) (φ : Assign) : substOf [] vals φ = φ := by
+  funext q; rfl
+
+/-- In a store whose level arena is well formed, every term decodes with decodable levels. -/
+theorem raw_levels_eval {t : term.Terms} (hok : StoreOK t.u.levels t.scope)
+    (hw : LevelArenaWF t.u.levels) {e : U32} {raw : RawTerm}
+    (hraw : RawTermDenotes (arenaCell t.scope.nodes) e raw) :
+    raw.LevelsOK (fun l => ∃ lv, LvlEval (arenaCell t.u.levels) l lv) :=
+  RawTerm.LevelsOK.mono (fun l hl => lvlEval_exists hw _ l rfl hl) raw
+    (raw_levels_in (fun e n hn => hok.terms.levelsIn e n hn) hraw)
+
+private theorem slice_eq_u32 {a b : Slice U32} {r : Bool}
+    (h : StdModel.sliceEq core.cmp.PartialEqU32 a b = ok r) : r = true ↔ a.val = b.val := by
+  unfold StdModel.sliceEq at h
+  split at h
+  · rename_i hlen
+    have key : ∀ (xs ys : List U32), xs.length = ys.length →
+        ∀ r, List.allM (fun (p : U32 × U32) => core.cmp.PartialEqU32.eq p.1 p.2) (xs.zip ys) = ok r →
+          (r = true ↔ xs = ys) := by
+      intro xs
+      induction xs with
+      | nil => intro ys hl r hr; cases ys <;> simp at hl; cases Result.ok_injective hr; simp
+      | cons x xs ih =>
+        intro ys hl r hr
+        cases ys with
+        | nil => simp at hl
+        | cons y ys =>
+          simp only [List.zip_cons_cons, List.allM_cons] at hr
+          obtain ⟨b, hb, hr⟩ := bind_eq_ok hr
+          have hbv : b = decide (x = y) := by
+            simp [liftFun2, core.cmp.impls.PartialEqU32.eq] at hb
+            exact hb.symm
+          subst hbv
+          by_cases hxy : x = y
+          · simp only [hxy, decide_true, ↓reduceIte] at hr
+            rw [ih ys (by simpa using hl) r hr]
+            simp [hxy]
+          · simp only [hxy, decide_false, Bool.false_eq_true, ↓reduceIte] at hr
+            cases Result.ok_injective hr
+            simp [hxy]
+    exact key _ _ hlen r h
+  · rename_i hlen
+    cases Result.ok_injective h
+    exact ⟨fun h' => (by cases h'), fun he => absurd (congrArg List.length he) hlen⟩
+
+theorem vec_ne_u32 {v : alloc.vec.Vec U32} {sl : Slice U32} {b : Bool}
+    (h : alloc.vec.Vec.Insts.CoreCmpPartialEqShared0Slice.ne alloc.alloc.Global core.cmp.PartialEqU32 v sl
+      = ok b) : b = true ↔ v.val ≠ sl.val := by
+  unfold alloc.vec.Vec.Insts.CoreCmpPartialEqShared0Slice.ne at h
+  obtain ⟨eq, heq, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have := slice_eq_u32 heq
+  have hs : v.slice.val = v.val := rfl
+  rw [hs] at this
+  cases eq with
+  | true => have h1 := this.mp rfl; simp [h1]
+  | false =>
+    have h1 : ¬ v.val = sl.val := fun he => by have := this.mpr he; cases this
+    simp [h1]
+
+private theorem slice_index_eq' {α : Type} {s : Slice α} {i : Usize} {x : α}
+    (h : Slice.index_usize s i = ok x) : s.val[i.val]? = some x := by
+  unfold Slice.index_usize at h
+  cases hg : s[i]? with
+  | none => rw [hg] at h; exact absurd h (by simp)
+  | some y =>
+    rw [hg] at h
+    cases Result.ok_injective h
+    rfl
+
+theorem identity_loop_ok (params args : Slice U32) :
+    ∀ (source : verified_arena.Arena level_ast.Univ) (i : Usize),
+      verified_level_subst.identity_loop params args source i = ok (.inr ()) →
+      InMemoryArenaWF source →
+      ∀ k, i.val ≤ k → k < params.val.length → ∃ (hk : k < args.val.length),
+        ∃ (hp : k < params.val.length),
+          arenaCell source (args.val[k]'hk).val = some (.Param (params.val[k]'hp)) := by
+  partial_induct verified_level_subst.identity_loop
+  intro loop ih source i h hw k hik hk
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    simp only [lift, bind_ok] at h
+    obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
+    obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+    have hget2 := slice_index_eq' hi2
+    have hilt : i.val < args.val.length := (List.getElem?_eq_some_iff.mp hget2).1
+    cases sm with
+    | inl _ => cases Result.ok_injective h
+    | inr p =>
+      obtain ⟨a, i5⟩ := p
+      split at hsm
+      · cases Result.ok_injective hsm
+      · obtain ⟨u, hu, hsm⟩ := bind_eq_ok hsm
+        obtain ⟨s1, hs1, hsm⟩ := bind_eq_ok hsm
+        have hcell := arena_get hu hw
+        rw [cast_usize_val] at hcell
+        cases u with
+        | Param nm =>
+          obtain ⟨i6, hi6, hs1⟩ := bind_eq_ok hs1
+          have hget6 := slice_index_eq' hi6
+          split at hs1
+          · cases Result.ok_injective hs1; cases Result.ok_injective hsm
+          · rename_i heq
+            have hnm : nm = i6 := UScalar.eq_of_val_eq (by simpa using heq)
+            obtain ⟨i7, hi7, hs1⟩ := bind_eq_ok hs1
+            cases Result.ok_injective hs1
+            have hsm' := Result.ok_injective hsm
+            simp only [Sum.inr.injEq, Prod.mk.injEq] at hsm'
+            obtain ⟨rfl, rfl⟩ := hsm'
+            have hv7 : i7.val = i.val + 1 := by
+              have := UScalar.add_equiv i 1#usize
+              rw [hi7] at this
+              exact this.2.1
+            by_cases hki : k = i.val
+            · subst hki
+              have hplt : i.val < params.val.length := (List.getElem?_eq_some_iff.mp hget6).1
+              refine ⟨hilt, hplt, ?_⟩
+              rw [List.getElem?_eq_getElem hilt] at hget2
+              rw [List.getElem?_eq_getElem hplt] at hget6
+              rw [Option.some.inj hget2, hcell, Option.some.inj hget6, hnm]
+            · exact ih source i7 h hw k (by omega) hk
+        | _ => cases Result.ok_injective hs1; cases Result.ok_injective hsm
+  · rename_i hge
+    have : ¬ i.val < params.val.length := by simpa [Slice.len] using hge
+    omega
+
+theorem identity_ok {source : verified_arena.Arena level_ast.Univ} {params args : Slice U32}
+    (hw : InMemoryArenaWF source) (h : verified_level_subst.identity source params args = ok true) :
+    params.val.length = args.val.length ∧
+      ∀ k (hk : k < args.val.length) (hp : k < params.val.length),
+        arenaCell source (args.val[k]'hk).val = some (.Param (params.val[k]'hp)) := by
+  unfold verified_level_subst.identity at h
+  dsimp only at h
+  split at h
+  · cases Result.ok_injective h
+  · rename_i hne
+    have hlen : params.val.length = args.val.length := by simpa using hne
+    obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+    cases sm with
+    | inl _ => cases Result.ok_injective h
+    | inr u =>
+      cases u
+      refine ⟨hlen, fun k hk hp => ?_⟩
+      obtain ⟨_, _, hc⟩ := identity_loop_ok params args source 0#usize hsm hw k (Nat.zero_le _) hp
+      exact hc
+
+theorem params_of_identity {levels : Nat → Option level_ast.Univ} {ps us : List U32}
+    {vals : List Lvl} (hlen : ps.length = us.length)
+    (hcell : ∀ k (hk : k < us.length) (hp : k < ps.length), levels (us[k]'hk).val = some (.Param (ps[k]'hp)))
+    (hvals : List.Forall₂ (LvlEval levels) us vals) :
+    List.Forall₂ (fun p v => v = Lvl.param p) ps vals := by
+  induction hvals generalizing ps with
+  | nil => cases ps with
+    | nil => exact .nil
+    | cons _ _ => simp at hlen
+  | @cons u v us vs hu _ ih =>
+    cases ps with
+    | nil => simp at hlen
+    | cons p ps =>
+      refine .cons ?_ (ih (by simpa using hlen) (fun k hk hp => hcell (k + 1) (by simpa using hk) (by simpa using hp)))
+      have h0 := hcell 0 (by simp) (by simp)
+      simp only [List.getElem_cons_zero] at h0
+      cases hu with
+      | param hc => rw [h0] at hc; cases hc; rfl
+      | zero hc | succ hc _ | max hc _ _ | imax hc _ _ => rw [h0] at hc; cases hc
+
 end Layered.Check
