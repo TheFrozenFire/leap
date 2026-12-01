@@ -59,6 +59,23 @@ theorem lvlDenotes_zero_eq {ps : List U32} (hnd : ps.Nodup) {lv : Level ps.lengt
   change lv.eval ν = Level.zero.eval ν
   simpa [Lvl.zero, Level.eval_zero] using hev
 
+/-- When the returned engine has no ambient checker locals (`en'.locals.val = []`), `OpenLocalsOK`
+ensures `G'.locals Δ.context` is empty (even if the pooled store arena `en'.s.locals.val` still
+retains slots from earlier contexts), giving a `NoLocals` frame matching `ScopeFrame`. -/
+theorem noLocals_scopeFrame_of_empty_locals {W : World} {G' : Ghost} {Δ : Ctx} {en' : nbe.Engine}
+    (hinv' : Inv W G' Δ en') (hloc : en'.locals.val = []) :
+    ∃ Δ' : Ctx, NoLocals Δ' ∧ ScopeFrame G'.locals Δ Δ' := by
+  let Δ' : Ctx := { Δ with locals := fun _ => none }
+  have hcur : FrameCurrent Δ' G'.locals := by
+    intro lid
+    cases hgl : G'.locals Δ.context lid with
+    | none => rfl
+    | some l =>
+      obtain ⟨_, hget, _⟩ := hinv'.extra.openLocals lid l hgl
+      rw [hloc] at hget
+      cases hget
+  exact ⟨Δ', fun _ => rfl, hcur, rfl, rfl, rfl, rfl, rfl⟩
+
 /-- When the returned store has no materialized locals (`en'.s.locals.val = []`), `LocalsBackedOK`
 ensures `G'.locals` is empty at every context, giving a `NoLocals` frame matching `ScopeFrame`. -/
 theorem noLocals_scopeFrame_of_empty_store {W : World} {G' : Ghost} {Δ : Ctx} {en' : nbe.Engine}
@@ -285,7 +302,7 @@ private theorem cenvNames_empty_false' {W : World} {c : U32}
   CEnvNames.empty_cells h
 
 private theorem cenvRepOn_empty' {W : World} {L : LogicalWorld}
-    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     (P : Nat → Prop) :
     CEnvRepOn W L Γ ρ CEnv.empty L.ps L.hnodup 0 Level.param Fin.elim0 P := by
   refine ⟨fun _ _ hm => ?_, fun v => v.elim0, fun _ _ h => ?_, fun _ hi _ => (Nat.not_lt_zero _ hi).elim⟩
@@ -342,7 +359,7 @@ theorem declCertificate_metalean_sound {W : World} {g : GenContextC} {T : LocalT
       · exact (noLocals_cctxNames_false' hnl hctx).elim
       · exact (cenvNames_empty_false' hce).elim
       · exact .inl hct)
-  let ρ₀ : VarMap 0 := VarMap.empty
+  let ρ₀ : VarMap L.ζ L.ps.length 0 := VarMap.empty
   have hβ₀ : RigidDomBelow ρ₀.rigid 0 := fun _ h => (h rfl).elim
   have hσB : CEnv.empty.Below 0 := CEnv.Below.root
   obtain ⟨hτB, ty', T', hdenTy, hptTy, hTRep, htyT, huniqTy⟩ :=
@@ -427,7 +444,8 @@ theorem declCertificate_envWF {W : World} {g : GenContextC} {T : LocalTable}
 /-! ### 3. End-to-End Metalean Soundness for `check_typed` and `check_declaration` -/
 
 /-- **End-to-end Metalean soundness for `check.check_typed`:**
-when a safe declaration is accepted on an engine with empty store locals (`en'.s.locals.val = []`),
+when a safe declaration is accepted on an engine with no ambient checker locals
+(`en.locals.val = []`, even if the pooled store `en.s.locals` retains slots from earlier contexts),
 either every agreeing `LogicalWorld` obtains full closed `Metalean` typing + `EnvWF` extensions
 for `d.ty` (at `.sort .zero` for theorems) and `value`, or `DiagnosticFallback` occurred. -/
 theorem check_typed_metalean_sound {W : World} {g : GenContextC} {G : Ghost} {Δ : Ctx}
@@ -437,7 +455,7 @@ theorem check_typed_metalean_sound {W : World} {g : GenContextC} {G : Ghost} {Δ
     (hinv : Inv W G Δ en)
     (huns : Δ.unsafe_ = false)
     (h : check.check_typed en d value thm = Result.ok (.Ok (), en'))
-    (hlocEmpty : en'.s.locals.val = []) :
+    (hlocEmpty : en.locals.val = []) :
     (∃ G', EnginePost W G Δ en en' G' ∧
       ∀ (L : LogicalWorld),
         WorldAgreesC W g (DeclInputNames W d value) L →
@@ -463,7 +481,8 @@ theorem check_typed_metalean_sound {W : World} {g : GenContextC} {G : Ghost} {Δ
                 L.E[.nil] ⊢ v' ≡ v₂ : ty'))) ∨
     DiagnosticFallback en d value thm := by
   rcases check_typed_sound W hPinD2 hinv h with ⟨G', hp, hcert⟩ | hfb
-  · obtain ⟨Δ', hnl, hf⟩ := noLocals_scopeFrame_of_empty_store hp.inv hlocEmpty
+  · have hloc' : en'.locals.val = [] := by rw [hp.sameLocalsVec]; exact hlocEmpty
+    obtain ⟨Δ', hnl, hf⟩ := noLocals_scopeFrame_of_empty_locals hp.inv hloc'
     refine .inl ⟨G', hp, fun L hL hLps hLu => ?_⟩
     obtain ⟨lv, ty', hdenTy, hptTy, htySort, hthmLv, huniqTy, hval⟩ :=
       declCertificate_metalean_sound hkm hcert hf hnl huns L hL hLps hLu
@@ -475,8 +494,44 @@ theorem check_typed_metalean_sound {W : World} {g : GenContextC} {G : Ghost} {Δ
       EnvWF.snoc L.hE (.«opaque» hvTy ⟨lv, htySort⟩), huniqV⟩
   · exact .inr hfb
 
+private theorem invWithDepthAndBudget {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
+    (hinv : Inv W G Δ en) (dl : U32) (b : limits.Budget) :
+    Inv W G Δ { { en with depth_limit := dl } with budget := b } := by
+  have hx : StoreExtends (EngineRd en)
+      (EngineRd { { en with depth_limit := dl } with budget := b }) :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact
+    { world := hinv.world.of_same_static rfl rfl rfl rfl rfl rfl
+      levels := hinv.levels
+      clearable := hinv.clearable
+      localEvalClearable := hinv.localEvalClearable
+      cache := hinv.cache
+      valsRead := hinv.valsRead
+      envsRead := hinv.envsRead
+      envOrigin := hinv.envOrigin
+      valsClass := hinv.valsClass
+      closureOrigin := hinv.closureOrigin
+      neuOrigin := hinv.neuOrigin
+      localHead := hinv.localHead
+      frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
+      localEval := hinv.localEval
+      trialEvals := hinv.trialEvals
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
+
+private theorem vec_clone_u32_val' {v v' : alloc.vec.Vec U32}
+    (h : alloc.vec.CloneVec.clone core.clone.CloneU32 v = Result.ok v') : v'.val = v.val := by
+  unfold alloc.vec.CloneVec.clone at h
+  obtain ⟨s, hs, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  have hsp := Slice.clone_spec (s := v.slice) (clone := core.clone.CloneU32.clone) (fun _ _ => rfl)
+  rw [hs, WP.spec_ok] at hsp
+  exact (congrArg Slice.val hsp).symm
+
 /-- **End-to-end Metalean soundness for `check.check_declaration` (general `World`):**
-composes `check_declaration_sound` with `declCertificate_metalean_sound`. -/
+composes `check_typed_sound` with `declCertificate_metalean_sound`, discharging `NoLocals Δ'`
+unconditionally from `Engine::new`'s empty `en.locals.val = []` via `OpenLocalsOK` (so the pooled
+`store` may be reused across `quotient.declare` / `inductive` calls without `store'.locals = []`). -/
 theorem check_declaration_metalean_sound {W : World} {g : GenContextC} {G : Ghost}
     {t t' : term.Terms} {env1 : env.Environment} {context : synthetic.Context}
     {store store' : nbe.Store} {d : env.Decl} {value : Option U32} {thm : Bool}
@@ -490,8 +545,7 @@ theorem check_declaration_metalean_sound {W : World} {g : GenContextC} {G : Ghos
       nbe.Engine.new t (some b1) (some b2) env1 context store v d.unsafe_ d.partial = Result.ok en →
       WorldMatches W en)
     (huns : d.unsafe_ = false)
-    (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ()))
-    (hlocEmpty : store'.locals.val = []) :
+    (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ())) :
     (∀ (L : LogicalWorld),
       WorldAgreesC W g (DeclInputNames W d value) L →
       L.ps = d.params.val → L.unsafe_ = false →
@@ -515,20 +569,53 @@ theorem check_declaration_metalean_sound {W : World} {g : GenContextC} {G : Ghos
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v₂ →
               L.E[.nil] ⊢ v' ≡ v₂ : ty'))) ∨
     (∃ en0, DeclEngine t env1 context store d lim en0 ∧ DiagnosticFallback en0 d value thm) := by
-  obtain ⟨Δ, _, hΔps, hΔuns, _, hres⟩ := check_declaration_sound W hPinD2 hstore hfresh hw h
-  rcases hres with ⟨G', en', hinv', _, hen's, hcert⟩ | hfb
-  · have hloc' : en'.s.locals.val = [] := by rw [hen's]; exact hlocEmpty
-    obtain ⟨Δ', hnl, hf⟩ := noLocals_scopeFrame_of_empty_store hinv' hloc'
-    refine .inl (fun L hL hLps hLu => ?_)
-    obtain ⟨lv, ty', hdenTy, hptTy, htySort, hthmLv, huniqTy, hval⟩ :=
-      declCertificate_metalean_sound hkm hcert hf hnl (hΔuns.trans huns) L hL (hLps.trans hΔps.symm) hLu
-    refine ⟨lv, ty', hdenTy, hptTy, htySort, hthmLv,
-      EnvWF.snoc L.hE (.«axiom» ⟨lv, htySort⟩), huniqTy, fun v hv => ?_⟩
-    obtain ⟨v', hdenV, hptV, hvTy, huniqV⟩ := hval v hv
-    exact ⟨v', hdenV, hptV, hvTy,
-      EnvWF.snoc L.hE (.«def» ⟨lv, htySort⟩ hvTy),
-      EnvWF.snoc L.hE (.«opaque» hvTy ⟨lv, htySort⟩), huniqV⟩
-  · exact .inr hfb
+  unfold check.check_declaration at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨frozen, hfrozen, h⟩ := bind_eq_ok h
+  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+  obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
+  obtain ⟨v, hv, h⟩ := bind_eq_ok h
+  obtain ⟨en, hnew, h⟩ := bind_eq_ok h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  obtain ⟨en1, hlim, h⟩ := bind_eq_ok h
+  unfold nbe.Engine.limit_recursion at hlim
+  obtain ⟨dl, hdl, hlim⟩ := bind_eq_ok hlim
+  cases Result.ok_injective hlim
+  obtain ⟨b3, hb3, h⟩ := bind_eq_ok h
+  obtain ⟨⟨r, en2⟩, hct, h⟩ := bind_eq_ok h
+  obtain ⟨r1, hfin, h⟩ := bind_eq_ok h
+  obtain ⟨⟨t1, s1⟩, hparts, h⟩ := bind_eq_ok h
+  unfold nbe.Engine.into_parts at hparts
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hparts)
+  obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl, rfl⟩ : en2.t = t' ∧ en2.s = store' ∧ r2 = .Ok () := by
+    cases Result.ok_injective h; exact ⟨rfl, rfl, rfl⟩
+  have hr1 : r1 = .Ok () := by
+    cases r1 with
+    | Ok _ => rfl
+    | Err _ =>
+      obtain ⟨_, _, hr2⟩ := bind_eq_ok hr2
+      obtain ⟨_, _, hr2⟩ := bind_eq_ok hr2
+      cases Result.ok_injective hr2
+  subst hr1
+  have hr : r = .Ok () := by
+    unfold limits.Budget.finish at hfin
+    split at hfin
+    · exact Result.ok_injective hfin
+    · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
+      cases Result.ok_injective hfin
+  subst hr
+  obtain ⟨G1, hinv, _, _, _, _⟩ :=
+    engine_new_of_store_inv hstore hfresh hnew (hw _ _ _ _ _ hfrozen hb1 hb2 hv hnew)
+  have hinv1 := invWithDepthAndBudget hinv dl b3
+  have henLoc : en.locals.val = [] :=
+    (engine_new_frozen_fields hfrozen hb1 hb2 hnew).2.2.2.2.2.2
+  have hvEq : v.val = d.params.val := vec_clone_u32_val' hv
+  rcases check_typed_metalean_sound hPinD2 hkm hinv1 huns hct henLoc with ⟨_, _, hM⟩ | hfb
+  · exact .inl (fun L hL hLps hLu => hM L hL (hLps.trans hvEq.symm) hLu)
+  · exact .inr ⟨_, ⟨frozen, b1, b2, v, en, i, dl, b3, hfrozen, hb1, hb2, hv, hnew, hi, hdl, hb3, rfl⟩,
+      hfb⟩
 
 /-- **End-to-end Metalean soundness for `check.check_declaration` instantiated at `staticWorld`:**
 discharges `WorldMatches` automatically via `engineWorld_matches` + `Terms::frozen` base overlays. -/
@@ -554,8 +641,7 @@ theorem check_declaration_engineWorld_metalean_sound {g : GenContextC} {G : Ghos
     (hstore : StoreInv (staticWorld t env1 context kn) G store env1)
     (hfresh : ∀ lid, G.locals store.context.val lid = none)
     (huns : d.unsafe_ = false)
-    (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ()))
-    (hlocEmpty : store'.locals.val = []) :
+    (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ())) :
     let W := staticWorld t env1 context kn
     (∀ (L : LogicalWorld),
       WorldAgreesC W g (DeclInputNames W d value) L →
@@ -598,7 +684,7 @@ theorem check_declaration_engineWorld_metalean_sound {g : GenContextC} {G : Ghos
     rw [← hWeq]
     exact engineWorld_matches (ht ▸ hok) (ht ▸ hlw) hnb hmb (fun _ k m hm => hpin k m (ht ▸ hm))
       (ht ▸ henv ▸ hctx ▸ hE) hK (hWeq ▸ hNat)
-  exact check_declaration_metalean_sound hPinD2 hkm hstore hfresh hw huns h hlocEmpty
+  exact check_declaration_metalean_sound hPinD2 hkm hstore hfresh hw huns h
 
 /-- **Fresh-store corollary (`Store::default` + `check.check_declaration`):**
 eliminates `Ghost`, `StoreInv`, `WorldMatches`, and `Derives` completely from the statement. -/
@@ -623,8 +709,7 @@ theorem check_declaration_default_metalean_sound {g : GenContextC}
     (hPinD2 : PinD2StringFallback (staticWorld t env1 context kn))
     (hkm : GenKnownMatch (staticWorld t env1 context kn) g)
     (huns : d.unsafe_ = false)
-    (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ()))
-    (hlocEmpty : store'.locals.val = []) :
+    (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ())) :
     let W := staticWorld t env1 context kn
     (∀ (L : LogicalWorld),
       WorldAgreesC W g (DeclInputNames W d value) L →
@@ -650,7 +735,7 @@ theorem check_declaration_default_metalean_sound {g : GenContextC}
               L.E[.nil] ⊢ v' ≡ v₂ : ty'))) ∨
     (∃ en0, DeclEngine t env1 context store d lim en0 ∧ DiagnosticFallback en0 d value thm) :=
   check_declaration_engineWorld_metalean_sound hkn hok hlw hpin hE hdead hNat hPinD2 hkm
-    (store_default_inv hdef).1 (fun _ => rfl) huns h hlocEmpty
+    (store_default_inv hdef).1 (fun _ => rfl) huns h
 
 /-! ### 4. End-to-End Metalean Soundness for `quotient.declare` -/
 
@@ -753,7 +838,7 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       · exact (noLocals_cctxNames_false' hnl hctx).elim
       · exact (cenvNames_empty_false' hce).elim
       · exact hct)
-  let ρ₀ : VarMap 0 := VarMap.empty
+  let ρ₀ : VarMap L.ζ L.ps.length 0 := VarMap.empty
   have hβ₀ : RigidDomBelow ρ₀.rigid 0 := fun _ h => (h rfl).elim
   obtain ⟨hτB, ty', T', hdenTy, hptTy, hTRep, htyT, huniqTy⟩ :=
     hMInf.2 hΔuns L hL_inf (hLps.trans hΔps.symm) hLu

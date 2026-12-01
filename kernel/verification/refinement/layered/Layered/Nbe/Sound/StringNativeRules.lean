@@ -197,14 +197,14 @@ theorem applyArgs_head_typed {ζ : Sigs} {E : Env ζ}
 
 theorem repC_below_zero_any_rigid {W : World} {L : LogicalWorld}
     {m : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 m}
-    {ρ₁ ρ₂ : VarMap m} (hloc : ρ₁.loc = ρ₂.loc)
+    {ρ₁ ρ₂ : VarMap L.ζ L.ps.length m} (hloc : ρ₁.loc = ρ₂.loc)
     {v : CVal} {e : Expr L.ζ L.ps.length m}
     (hb : v.Below 0) (hr : RepC W L Γ ρ₁ v e) :
     RepC W L Γ ρ₂ v e :=
   repC_frame L 0 Γ ρ₁ ρ₂ v e hb hloc (fun _ h => by omega) hr
 
 private theorem repC_neutral_nil {W : World} {L : LogicalWorld} {m : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap m}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap L.ζ L.ps.length m}
     {h : CHead} {h' : Expr L.ζ L.ps.length m}
     (hh : CHeadRep W L Γ ρ h h') :
     RepC W L Γ ρ (.neutral h List.nil) h' := by
@@ -212,7 +212,7 @@ private theorem repC_neutral_nil {W : World} {L : LogicalWorld} {m : Nat}
     RepC.neutral (args := List.nil) (args' := List.nil) hh rfl (fun _ hi => by cases hi)
 
 private theorem repC_neutral_one {W : World} {L : LogicalWorld} {m : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap m}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap L.ζ L.ps.length m}
     {h : CHead} {a : CVal} {h' a' : Expr L.ζ L.ps.length m}
     (hh : CHeadRep W L Γ ρ h h') (ha : RepC W L Γ ρ a a') :
     RepC W L Γ ρ (.neutral h (a :: List.nil)) (.app h' a') := by
@@ -222,7 +222,7 @@ private theorem repC_neutral_one {W : World} {L : LogicalWorld} {m : Nat}
       subst hj0; exact ha)
 
 private theorem repC_neutral_three {W : World} {L : LogicalWorld} {m : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap m}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap L.ζ L.ps.length m}
     {h : CHead} {a b c : CVal} {h' a' b' c' : Expr L.ζ L.ps.length m}
     (hh : CHeadRep W L Γ ρ h h')
     (ha : RepC W L Γ ρ a a') (hb : RepC W L Γ ρ b b') (hc : RepC W L Γ ρ c c') :
@@ -365,7 +365,7 @@ private theorem derives_apply_const_cons {W : World} {Δ : Ctx}
   | _ => cases hf
 
 private theorem valScoped_const_closed {W : World} {L : LogicalWorld} {m : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap m}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap L.ζ L.ps.length m}
     {cn : Std.U32} {us : List Lvl} {cls : nbe.Class} {args : List CVal}
     (hus : ∀ u ∈ us, ∃ lv : Level L.ps.length, LvlDenotes L.ps u lv)
     (hargs : ∀ a ∈ args, ValScoped W L Γ ρ a) :
@@ -373,7 +373,7 @@ private theorem valScoped_const_closed {W : World} {L : LogicalWorld} {m : Nat}
   .neutral (.const hus) (fun _ hi => hargs _ (List.getElem_mem hi))
 
 private theorem cHeadRep_const_unique {W : World} {L : LogicalWorld} {m : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap m}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap L.ζ L.ps.length m}
     {cn : Std.U32} {us : List Lvl} {cls : nbe.Class} {e₁ e₂ : Expr L.ζ L.ps.length m}
     (h1 : CHeadRep W L Γ ρ (.const cn us cls) e₁)
     (h2 : CHeadRep W L Γ ρ (.const cn us cls) e₂) :
@@ -395,7 +395,7 @@ private theorem cHeadRep_const_unique {W : World} {L : LogicalWorld} {m : Nat}
       rw [hd1] at hd2; cases hd2; rfl
 
 private theorem strList_repC_unique {W : World} {L : LogicalWorld} {Δ : Ctx}
-    {m : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap m}
+    {m : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap L.ζ L.ps.length m}
     {check : Bool} {cs : List Char} {r : CVal} {e₁ e₂ : Expr L.ζ L.ps.length m}
     (hd : Derives W Δ (.strList check cs r))
     (h1 : RepC W L Γ ρ r e₁) (h2 : RepC W L Γ ρ r e₂) :
@@ -1173,11 +1173,11 @@ theorem sound_stepLocal {W : World} {g : GenContextC} {Δ : Ctx}
   cases hvB with
   | neutral _ hargsB =>
     cases heRep with
-    | @neutral _ _ _ args' hhRep hlen hargsRep =>
+    | @neutral _ _ h' args' hhRep hlen hargsRep =>
       cases hhRep with
-      | @loc _ _ _ _ x hγ _ =>
-        obtain ⟨_, _, hvalInfo⟩ := hloc lid ⟨i, ty, some value⟩ x hΔloc hγ
-        obtain ⟨hAvoids, k, mv, Ξ, φ, sub, v', hET, hfm, hden, hpt, hxeq⟩ := hvalInfo value rfl
+      | loc hγ _ _ =>
+        obtain ⟨_, _, hvalInfo⟩ := hloc lid ⟨i, ty, some value⟩ h' hΔloc hγ
+        obtain ⟨hAvoids, k, mv, Ξ, φ, sub, v', Tv, hET, hfm, hden, hpt, hxeq⟩ := hvalInfo value rfl
         have hLeval : WorldAgreesC W g (Form.inputNames W Δ (.eval CEnv.empty value h)) L :=
           hL.of_sub (fun z hz => by
             rcases hz with hz | hz | hz
@@ -1193,13 +1193,13 @@ theorem sound_stepLocal {W : World} {g : GenContextC} {Δ : Ctx}
             fun j _ hnav => absurd (hAvoids j) hnav⟩
         have hσB : CEnv.empty.Below dep :=
           .mk (fun _ hm => by cases hm)
-        have hv'Ty : L.E[Γ] ⊢ (v'{Level.param (ℓ := L.ps.length)}).subst sub : Γ.get x := by
+        have hv'Ty : L.E[Γ] ⊢ (v'{Level.param (ℓ := L.ps.length)}).subst sub : Tv := by
           simpa [Expr.instL_param] using hxeq.right
         obtain ⟨hhB, h₁', hh₁Rep, hv_h₁⟩ :=
           ihEval.2 L hLeval dep Γ ρ L.ps L.hnodup k Ξ φ Level.param sub v'
-            hΓ hρ hloc hσB hfm hσEmpty hden hpt ⟨Γ.get x, hv'Ty⟩
-        have hx_h₁ : L.E[Γ] ⊢ .var x ≡ h₁' : Γ.get x :=
-          hxeq.trans (by simpa [Expr.instL_param] using hv_h₁ (Γ.get x) hv'Ty)
+            hΓ hρ hloc hσB hfm hσEmpty hden hpt ⟨Tv, hv'Ty⟩
+        have hx_h₁ : L.E[Γ] ⊢ h' ≡ h₁' : Tv :=
+          hxeq.trans (by simpa [Expr.instL_param] using hv_h₁ Tv hv'Ty)
         have hAppHeadEq := Defeq.applyArgs_head_congr L.hE hΓ hx_h₁ hT₀
         have hfa : List.Forall₂ (RepC W L Γ ρ) args args' := by
           rw [List.forall₂_iff_get]

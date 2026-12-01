@@ -325,7 +325,7 @@ theorem sound_lamFull {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv}
     have hDEq : L.E[Γ] ⊢ d'.subst sub ≡ D' : .sort uD := by
       simpa using hDEq_raw (.sort uD) hdSort_instL
     -- 3. Move to `Γ' := Γ.snoc D'`, `Ξ' := Ξ.snocVar d'`, `ρ' := (ρ.restrictRigid k).extendRigid k`
-    let ρ₀ : VarMap n := ρ.restrictRigid k
+    let ρ₀ : VarMap L.ζ L.ps.length n := ρ.restrictRigid k
     have hρ₀ : RigidDomBelow ρ₀.rigid k := RigidDomBelow.restrict
     have hρ₀Eq : ∀ lvl < k, ρ.rigid lvl = ρ₀.rigid lvl := restrictRigid_agree ρ.rigid k
     have hDRep₀ : RepC W L Γ ρ₀ d D' := repC_frame L k Γ ρ ρ₀ d D' hdk rfl hρ₀Eq hDRep
@@ -626,9 +626,9 @@ private theorem strList_neutral_scoped_unique {W : World} {Δ : Ctx} {check : Bo
     {cs : List Char} {r : CVal} (h : Derives W Δ (.strList check cs r)) :
     (r.IsNeutral) ∧
     (∀ (L : LogicalWorld) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
-       (ρ : VarMap n), ValScoped W L Γ ρ r) ∧
+       (ρ : VarMap L.ζ L.ps.length n), ValScoped W L Γ ρ r) ∧
     (∀ (L : LogicalWorld) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
-       (ρ : VarMap n) (e₁ e₂ : Expr L.ζ L.ps.length n),
+       (ρ : VarMap L.ζ L.ps.length n) (e₁ e₂ : Expr L.ζ L.ps.length n),
        RepC W L Γ ρ r e₁ → RepC W L Γ ρ r e₂ → e₁ = e₂) := by
   have happly_neu : ∀ {n0 : Std.U32} {us0 : List Lvl} {cls0 : nbe.Class} {sp0 : List CVal}
       {a0 r0 : CVal},
@@ -648,7 +648,7 @@ private theorem strList_neutral_scoped_unique {W : World} {Δ : Ctx} {check : Bo
     | neutralApp =>
       cases hf; rfl
   have hconst_unique : ∀ (L : LogicalWorld) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
-      (ρ : VarMap n) {cn : Std.U32} {us : List Lvl} {cls : nbe.Class}
+      (ρ : VarMap L.ζ L.ps.length n) {cn : Std.U32} {us : List Lvl} {cls : nbe.Class}
       {h₁ h₂ : Expr L.ζ L.ps.length n},
       (∀ u ∈ us, u = Lvl.zero) →
       CHeadRep W L Γ ρ (.const cn us cls) h₁ →
@@ -746,7 +746,7 @@ private theorem strList_neutral_scoped_unique {W : World} {Δ : Ctx} {check : Bo
       subst hrEq
       -- `Ch` comes from `apply (.neutral (.const cn [] cCn) []) (.nat c'.toNat) Ch` (either `succLit` or `neutralApp`)
       have hChSc : ∀ (L : LogicalWorld) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
-          (ρ : VarMap n), ValScoped W L Γ ρ Ch := by
+          (ρ : VarMap L.ζ L.ps.length n), ValScoped W L Γ ρ Ch := by
         intro L n Γ ρ
         generalize hfn : CVal.neutral (.const cn List.nil cCn) List.nil = fn at ha2
         cases ha2 with
@@ -758,7 +758,7 @@ private theorem strList_neutral_scoped_unique {W : World} {Δ : Ctx} {check : Bo
           have hi0 : i = 0 := by simp at hi; omega
           subst hi0; exact .nat
       have hChUniq : ∀ (L : LogicalWorld) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n)
-          (ρ : VarMap n) (x y : Expr L.ζ L.ps.length n),
+          (ρ : VarMap L.ζ L.ps.length n) (x y : Expr L.ζ L.ps.length n),
           RepC W L Γ ρ Ch x → RepC W L Γ ρ Ch y → x = y := by
         intro L n Γ ρ x y hx hy
         generalize hfn : CVal.neutral (.const cn List.nil cCn) List.nil = fn at ha2
@@ -854,7 +854,7 @@ theorem sound_stringFull {W : World} {g : GenContextC} {Δ : Ctx}
     (∀ c, CValNames W.node τ c → CFootprint W g (Form.inputNames W Δ (.stringType .full (.str e) τ)) c) ∧
     (Δ.unsafe_ = false →
      ∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.stringType .full (.str e) τ)) L →
-       ∀ (d : Nat) {m : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 m) (ρ : VarMap m)
+       ∀ (d : Nat) {m : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 m) (ρ : VarMap L.ζ L.ps.length m)
          (s' : Expr L.ζ L.ps.length m),
          (L.E[Γ] ⊢ ok) →
          RigidDomBelow ρ.rigid d →
@@ -866,7 +866,7 @@ theorem sound_stringFull {W : World} {g : GenContextC} {Δ : Ctx}
     (Δ.unsafe_ = false →
      ∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.stringType .full (.str e) τ)) L →
        L.ps = Δ.params → L.unsafe_ = false →
-       ∀ {m : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 m) (ρ : VarMap m),
+       ∀ {m : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 m) (ρ : VarMap L.ζ L.ps.length m),
          (L.E[Γ] ⊢ ok) →
          LocalsOK W L Γ ρ Δ.locals →
          τ.Below 0 ∧
@@ -922,7 +922,7 @@ theorem sound_stringFull {W : World} {g : GenContextC} {Δ : Ctx}
   have mkStrT : ∀ (hu : Δ.unsafe_ = false) (L : LogicalWorld)
       (hL : WorldAgreesC W g (Form.inputNames W Δ (.stringType .full (.str e)
         (.neutral (.const n_str List.nil clsStr) List.nil))) L)
-      {m : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 m) (ρ : VarMap m),
+      {m : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 m) (ρ : VarMap L.ζ L.ps.length m),
       (L.E[Γ] ⊢ ok) →
       ∃ (strT : Expr L.ζ L.ps.length 0) (Tstr : Expr L.ζ L.ps.length m),
         RepC W L Γ ρ (.neutral (.const n_str List.nil clsStr) List.nil) strT.wkClosed ∧
@@ -942,7 +942,7 @@ theorem sound_stringFull {W : World} {g : GenContextC} {Δ : Ctx}
   have convActualStr : ∀ (hu : Δ.unsafe_ = false) (L : LogicalWorld)
       (hL : WorldAgreesC W g (Form.inputNames W Δ (.stringType .full (.str e)
         (.neutral (.const n_str List.nil clsStr) List.nil))) L)
-      (dep : Nat) {m : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 m) (ρ : VarMap m)
+      (dep : Nat) {m : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 m) (ρ : VarMap L.ζ L.ps.length m)
       (s' actual' : Expr L.ζ L.ps.length m),
       (L.E[Γ] ⊢ ok) → RigidDomBelow ρ.rigid dep → LocalsPartialOK W L Γ ρ Δ.locals →
       actualV.Below dep →
@@ -1046,7 +1046,7 @@ theorem sound_stringFull {W : World} {g : GenContextC} {Δ : Ctx}
         rcases hc with hc | hc; exact .ofKey (.inl hc); exact hfootCtor c hc)
     -- `ρ.rigid` may have entries ≥ 0; restrict `ρ` to `ρ₀ := ρ.restrictRigid 0` (`RigidDomBelow ρ₀.rigid 0`)
     -- since `ctorV`, `actualV`, and `τ` all have `.Below 0`!
-    let ρ₀ : VarMap m := ρ.restrictRigid 0
+    let ρ₀ : VarMap L.ζ L.ps.length m := ρ.restrictRigid 0
     have hρ₀ : RigidDomBelow ρ₀.rigid 0 := fun _ h => by simp [ρ₀, VarMap.restrictRigid, restrictRigid] at h
     have hloc₀ : LocalsOK W L Γ ρ₀ Δ.locals := hloc.restrictRigid (k := 0)
     have hctorSc₀ : ValScoped W L Γ ρ₀ (.neutral (.const ol List.nil clsOl) ([Lval])) :=

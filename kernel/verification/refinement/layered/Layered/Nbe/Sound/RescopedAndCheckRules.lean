@@ -216,7 +216,7 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
     (hKlam : ∀ c, CValNames W.node (.lam d σ b) c → K c)
     (hKneut : ∀ c, CValNames W.node (.neutral h args) c → K c)
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)
-    (dep : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap n)
+    (dep : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n)
     (e₁ e₂ T₁ T₂ : Expr L.ζ L.ps.length n)
     (hΓ : L.E[Γ] ⊢ ok) (hρ : RigidDomBelow ρ.rigid dep)
     (hloc : LocalsPartialOK W L Γ ρ Δ.locals)
@@ -342,7 +342,7 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
       hD₁dl'.trans (hdldtEq.trans (Defeq.retype L.hE hΓ hD₂dt'.symm hdldtEq.right))
     have hD₂dl' : L.E[Γ] ⊢ D₂ ≡ dl' : .sort uD₁ := hD₁D₂.symm.trans hD₁dl'
     -- Move to extended context `Γ' := Γ.snoc dl'` and `ρ' := (ρ.restrictRigid k).extendRigid k`
-    let ρ₀ : VarMap n := ρ.restrictRigid k
+    let ρ₀ : VarMap L.ζ L.ps.length n := ρ.restrictRigid k
     have hρ₀ : RigidDomBelow ρ₀.rigid k := RigidDomBelow.restrict
     have hρ₀Eq : ∀ lvl < k, ρ.rigid lvl = ρ₀.rigid lvl := restrictRigid_agree ρ.rigid k
     have hlamRep₀ : RepC W L Γ ρ₀ (.lam d σ b) (.lam D₁ B₁) :=

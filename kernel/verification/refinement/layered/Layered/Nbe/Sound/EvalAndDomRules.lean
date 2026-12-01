@@ -4,9 +4,7 @@ import Metalean.Checker.Value.SubstCongr
 /-!
 # Soundness Preservation — Evaluation, Spine Application, Domains, Heads, Levels & Props
 
-Proves `SoundnessMotive` preservation for 24 `Derives` constructors against the existing
-`Layered.Nbe.Motives` (zero edits to `Code`, `Judgments`, `Motives`, zero `sorry`,
-zero new axioms):
+Proves `SoundnessMotive` preservation for 24 `Derives` constructors against `Layered.Nbe.Motives`:
 - Evaluation & Spine Application: `bound`, `free`, `sort`, `nat`, `str`, `letE`, `proj`,
   `applySpineNil`, `applySpineCons`
 - Domains, ConstType & Inst: `domLam`, `domPi`, `domLamType`, `constType`, `instPi`
@@ -125,15 +123,15 @@ theorem sound_free {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e i : S
     cases hden with
     | @free _ _ _ _ _ fv v hnd' hφ =>
       rw [hLnd] at hnd'; cases hnd'
-      obtain ⟨x, hγx, hsubv⟩ := hfm i v hφ
-      have hγidx : ρ.loc l.index = some x := hidx ▸ hγx
-      obtain ⟨htyB0, htyRep, _⟩ := hlocOK lid l x hloc hγidx
+      have hγx : ρ.loc i.val = some (sub v) := hfm i v hφ
+      have hγidx : ρ.loc l.index = some (sub v) := hidx ▸ hγx
+      obtain ⟨htyB0, ⟨T, htyRep, hsubT⟩, _⟩ := hlocOK lid l (sub v) hloc hγidx
       have hcodeB : (l.code lid).Below d :=
         .neutral (.loc (htyB0.mono (Nat.zero_le d))) (fun _ hm => by cases hm)
-      have hcodeRep : RepC W L Γ ρ (l.code lid) (.var x) :=
-        .neutral (args' := []) (.loc hγidx htyRep) rfl (fun _ hi => by cases hi)
-      refine ⟨hcodeB, .var x, hcodeRep, fun T hT => ?_⟩
-      simpa [InstLevel.inst, Expr.subst, hsubv] using hT
+      have hcodeRep : RepC W L Γ ρ (l.code lid) (sub v) :=
+        .neutral (args' := []) (.loc hγidx htyRep hsubT) rfl (fun _ hi => by cases hi)
+      refine ⟨hcodeB, sub v, hcodeRep, fun T' hT => ?_⟩
+      simpa [InstLevel.inst, Expr.subst] using hT
     | _ => simp_all
 
 theorem sound_sort {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e j : Std.U32}
@@ -525,7 +523,7 @@ theorem sound_constType {W : World} {g : GenContextC} {Δ : Ctx}
     have h1 : L.E[.nil] ⊢ ty₀{lsFun} : .sort (u{lsFun}) := htySort.instLevel lsFun
     rw [Expr.subst_closed]
     simpa [Expr.wkClosed] using Defeq.wkClosed_defeq hΓ h1
-  let ρ₀ : VarMap n := ρ.restrictRigid 0
+  let ρ₀ : VarMap L.ζ L.ps.length n := ρ.restrictRigid 0
   have hρ₀ : RigidDomBelow ρ₀.rigid 0 := fun _ h => by
     simp [ρ₀, VarMap.restrictRigid, restrictRigid] at h
   obtain ⟨hTB, T', hTRep, hTEq⟩ :=
@@ -632,12 +630,12 @@ theorem sound_headLoc {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade}
   · cases hhB with
     | loc htyB =>
       cases hhRep with
-      | loc hγx htyRep => exact ⟨htyB, Γ.get _, htyRep, hΓ.var _⟩
+      | loc _ htyRep heT => exact ⟨htyB, _, htyRep, heT⟩
   · cases hhB with
     | loc htyB =>
       cases hsc with
-      | loc hγx htyRep =>
-        exact ⟨htyB, .var _, Γ.get _, .loc hγx htyRep, htyRep, hΓ.var _⟩
+      | loc hγe htyRep heT =>
+        exact ⟨htyB, _, _, .loc hγe htyRep heT, htyRep, heT⟩
 
 private theorem list_exists_lvlDenotes {ps : List Std.U32} {us : List Lvl}
     (hus : ∀ u ∈ us, ∃ lv : Level ps.length, LvlDenotes ps u lv) :

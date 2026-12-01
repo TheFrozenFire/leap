@@ -3,9 +3,8 @@ import Layered.Nbe.Sound.MetaleanHelpers
 /-!
 # Item 4 Part 2: Per-Rule Soundness Preservation (Basic, Pruned-Env, Absence, Safety-IO)
 
-Proves per-rule `SoundnessMotive` preservation theorems directly against the exact frozen
-`Layered.Nbe.Judgments` and `Layered.Nbe.Motives` at `db1a7b6e21` (zero edits to `Code`,
-`Judgments`, `Motives`; zero `sorry`; zero new axioms):
+Proves per-rule `SoundnessMotive` preservation theorems against `Layered.Nbe.Judgments`
+and `Layered.Nbe.Motives`:
 - `sound_app` (`Derives.app` → `MotiveEval`)
 - `sound_beta` (`Derives.beta` → `MotiveApply`)
 - `sound_stepDelta` (`Derives.stepDelta` → `MotiveStep`)

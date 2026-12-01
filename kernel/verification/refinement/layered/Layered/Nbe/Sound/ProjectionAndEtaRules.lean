@@ -566,7 +566,7 @@ theorem exprDenotes_cross_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
 /-- Mutual uniqueness of `CHeadRep` and `RepC` up to `Defeq` on well-typed terms in `L.E[Γ]`. -/
 theorem cHeadRep_and_repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)
-    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     (hΓ : L.E[Γ] ⊢ ok) :
     (∀ {h : CHead} {h₁' h₂' T₁ T₂ : Expr L.ζ L.ps.length n},
       CHeadRep W L Γ ρ h h₁' → CHeadRep W L Γ ρ h h₂' →
@@ -585,11 +585,12 @@ theorem cHeadRep_and_repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
     intro lvl ty x hβ _ _ h₂' T₁ T₂ hr2 h1 _
     cases hr2 with
     | rigid hβ2 _ => rw [hβ] at hβ2; cases hβ2; exact h1
-  have c_loc : ∀ {lid idx ty val x} (hγ : ρ.loc idx = some x) (hrep : RepC W L Γ ρ ty (Γ.get x)),
-      P_v ty (Γ.get x) hrep → P_h (.loc lid idx ty val) (.var x) (.loc hγ hrep) := by
-    intro lid idx ty val x hγ _ _ h₂' T₁ T₂ hr2 h1 _
+  have c_loc : ∀ {lid idx ty val e₀ T₀} (hγ : ρ.loc idx = some e₀) (hrep : RepC W L Γ ρ ty T₀)
+      (heT : L.E[Γ] ⊢ e₀ : T₀),
+      P_v ty T₀ hrep → P_h (.loc lid idx ty val) e₀ (.loc hγ hrep heT) := by
+    intro lid idx ty val e₀ T₀ hγ _ _ _ h₂' T₁ T₂ hr2 h1 _
     cases hr2 with
-    | loc hγ2 _ => rw [hγ] at hγ2; cases hγ2; exact h1
+    | loc hγ2 _ _ => rw [hγ] at hγ2; cases hγ2; exact h1
   have c_const : ∀ {cname us cls occ rc ls t}
       (hres : L.B.resolve cname = some occ) (hco : L.B.coord occ = some rc)
       (hls : List.Forall₂ (LvlDenotes L.ps) us ls) (hden : denoteCoord L.E L.B rc ls = some t),
@@ -718,7 +719,7 @@ theorem cHeadRep_and_repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
         (fun i hi1 hi2 Ta Tb hta htb =>
           ihArgs i (hlen₁ ▸ hi1) (hargs2 i (hlen₁ ▸ hi1)) hta htb)
         (fun Tf1 Tf2 hf1 hf2 => ihH hh2 hf1 hf2) h1 h2
-  have hfree_of_sound : ∀ {n' k₁ k₂ : Nat} {γ : Nat → Option (Var n')}
+  have hfree_of_sound : ∀ {n' k₁ k₂ : Nat} {γ : Nat → Option (Expr L.ζ L.ps.length n')}
       {φ₁ : Std.U32 → Option (Var k₁)} {φ₂ : Std.U32 → Option (Var k₂)}
       {sub₁ : Subst L.ζ L.ps.length k₁ n'} {sub₂ : Subst L.ζ L.ps.length k₂ n'}
       {Γ' : Metalean.Ctx L.ζ L.ps.length 0 n'},
@@ -726,10 +727,10 @@ theorem cHeadRep_and_repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
       ∀ fv v₁ v₂, φ₁ fv = some v₁ → φ₂ fv = some v₂ →
         sub₁ v₁ = sub₂ v₂ ∨ ∃ Tv, L.E[Γ'] ⊢ sub₁ v₁ ≡ sub₂ v₂ : Tv := by
     intro n' k₁ k₂ γ φ₁ φ₂ sub₁ sub₂ Γ' hfm₁ hfm₂ fv v₁ v₂ h1 h2
-    obtain ⟨x₁, hx₁, hs₁⟩ := hfm₁ fv v₁ h1
-    obtain ⟨x₂, hx₂, hs₂⟩ := hfm₂ fv v₂ h2
-    rw [hx₁] at hx₂; cases hx₂
-    exact .inl (hs₁.trans hs₂.symm)
+    have hx₁ := hfm₁ fv v₁ h1
+    have hx₂ := hfm₂ fv v₂ h2
+    rw [hx₁] at hx₂
+    exact .inl (Option.some.inj hx₂)
   have c_lam : ∀ {dom body σ ps₁ hnd₁ k₁ m₁} {Ξ₁ : LocalTele L.ζ ps₁.length k₁ m₁}
       {φ₁ : Std.U32 → Option (Var k₁)} {ls₁ sub₁ d₁ b₁}
       (vals₁ : Fin k₁ → CVal)
@@ -937,7 +938,7 @@ theorem cHeadRep_and_repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U3
 
 theorem cHeadRep_unique_defeq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)
-    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     (hΓ : L.E[Γ] ⊢ ok)
     {h : CHead} {h₁' h₂' T₁ T₂ : Expr L.ζ L.ps.length n}
     (hr1 : CHeadRep W L Γ ρ h h₁') (hr2 : CHeadRep W L Γ ρ h h₂')
@@ -947,7 +948,7 @@ theorem cHeadRep_unique_defeq {W : World} {g : GenContextC} {K : Std.U32 → Pro
 
 theorem repC_unique_defeq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)
-    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     (hΓ : L.E[Γ] ⊢ ok)
     {v : CVal} {e₁ e₂ T₁ T₂ : Expr L.ζ L.ps.length n}
     (hr1 : RepC W L Γ ρ v e₁) (hr2 : RepC W L Γ ρ v e₂)
@@ -2297,16 +2298,16 @@ theorem sound_structEta {W : World} {g : GenContextC} {Δ : Ctx}
             have hΓ_j : L.E[Γ_j] ⊢ ok := hsrcPreWF.appendCtxWF hΓ
             let D_j : Expr L.ζ L.ps.length (n + jLean.val) := D0.subst (Subst.liftN ps_raw jLean.val)
             -- Build `RepC` and `LocalsPartialOK` in `Γ_j` by iterated weakening!
-            let ρ_j : VarMap (n + jLean.val) :=
+            let ρ_j : VarMap L.ζ L.ps.length (n + jLean.val) :=
               { rigid := fun lvl => (ρ.rigid lvl).map (fun v => ⟨v.val, by omega⟩)
-                loc := fun idx => (ρ.loc idx).map (fun v => ⟨v.val, by omega⟩) }
+                loc := fun idx => (ρ.loc idx).map (fun e => e.wkN jLean.val) }
             have hρ_j : RigidDomBelow ρ_j.rigid dep := fun lvl hne => by
               apply hρ lvl
               intro hnone; apply hne; simp [ρ_j, hnone]
             have hWkN_both : ∀ {k0 : Nat} (Θ : Metalean.Ctx L.ζ L.ps.length n (n + k0)),
-                let ρk : VarMap (n + k0) :=
+                let ρk : VarMap L.ζ L.ps.length (n + k0) :=
                   { rigid := fun lvl => (ρ.rigid lvl).map (fun x => ⟨x.val, by omega⟩)
-                    loc := fun idx => (ρ.loc idx).map (fun x => ⟨x.val, by omega⟩) }
+                    loc := fun idx => (ρ.loc idx).map (fun e => e.wkN k0) }
                 LocalsPartialOK W L (Γ ++ Θ) ρk Δ.locals ∧
                 ∀ {v : CVal} {e : Expr L.ζ L.ps.length n},
                   RepC W L Γ ρ v e → RepC W L (Γ ++ Θ) ρk v (e.wkN k0) := by
@@ -2314,23 +2315,23 @@ theorem sound_structEta {W : World} {g : GenContextC} {Δ : Ctx}
               induction Θ using Tele.addInduction with
               | nil =>
                 have hρeq : ({ rigid := fun lvl => (ρ.rigid lvl).map (fun x : Var n => (⟨x.val, by omega⟩ : Var (n + 0)))
-                               loc := fun idx => (ρ.loc idx).map (fun x : Var n => (⟨x.val, by omega⟩ : Var (n + 0))) } : VarMap (n + 0)) = ρ := by
+                               loc := fun idx => (ρ.loc idx).map (fun e => e.wkN 0) } : VarMap L.ζ L.ps.length (n + 0)) = ρ := by
                   cases ρ with
                   | mk r l =>
                     congr 1
                     · funext lvl; dsimp only; cases r lvl <;> rfl
-                    · funext idx; dsimp only; cases l idx <;> rfl
-                refine ⟨by simpa [hρeq] using hloc, fun {v e} hr => ?_⟩
+                    · funext idx; dsimp only; cases l idx <;> simp [Expr.wkN]
+                refine ⟨hρeq.symm ▸ hloc, fun {v e} hr => ?_⟩
                 have hwk0 : e.wkN 0 = e := by simp [Expr.wkN]
                 rw [hρeq, hwk0]; exact hr
               | snoc k1 Θ1 t1 ihΘ =>
                 obtain ⟨hloc1, hrep1⟩ := ihΘ
-                let ρ1 : VarMap (n + k1) :=
+                let ρ1 : VarMap L.ζ L.ps.length (n + k1) :=
                   { rigid := fun lvl => (ρ.rigid lvl).map (fun x => ⟨x.val, by omega⟩)
-                    loc := fun idx => (ρ.loc idx).map (fun x => ⟨x.val, by omega⟩) }
+                    loc := fun idx => (ρ.loc idx).map (fun e => e.wkN k1) }
                 have hρeq : ρ1.wk =
                     ({ rigid := fun lvl => (ρ.rigid lvl).map (fun x : Var n => (⟨x.val, by omega⟩ : Var (n + (k1 + 1))))
-                       loc := fun idx => (ρ.loc idx).map (fun x : Var n => (⟨x.val, by omega⟩ : Var (n + (k1 + 1)))) } : VarMap (n + (k1 + 1))) := by
+                       loc := fun idx => (ρ.loc idx).map (fun e => e.wkN (k1 + 1)) } : VarMap L.ζ L.ps.length (n + (k1 + 1))) := by
                   simp only [VarMap.wk, ρ1]; congr 1
                   · funext lvl; cases ρ.rigid lvl <;> rfl
                   · funext idx; cases ρ.loc idx <;> rfl

@@ -161,7 +161,7 @@ theorem piBodyAt_step {nodes : Nat → Option expr_ast.Node} {root : Std.U32}
 /-! ### 2. `ProjFieldsPermAux` Congruence & Exact `RepC` Step for `.pi` -/
 
 private theorem projFieldsPermAux_none_congr {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {s : CVal} {owner : Std.U32} {prop : Bool} {Post : Expr L.ζ L.ps.length n → Prop}
     (hΓ : L.E[Γ] ⊢ ok)
     (hPostCongr : ∀ A B u, (L.E[Γ] ⊢ A ≡ B : .sort u) → Post A → Post B)
@@ -180,7 +180,7 @@ private theorem projFieldsPermAux_none_congr {W : World} {L : LogicalWorld} {n :
     exact hA D B' u' hApi
 
 private theorem projFieldsPermAux_zero_congr {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {s : CVal} {owner : Std.U32} {prop : Bool} {Post : Expr L.ζ L.ps.length n → Prop}
     (hΓ : L.E[Γ] ⊢ ok)
     (hPostCongr : ∀ A B u, (L.E[Γ] ⊢ A ≡ B : .sort u) → Post A → Post B)
@@ -273,7 +273,7 @@ a syntactic `Pi` node `L.nodes bT.val = some (.Pi d₂ b₂)`. Works uniformly f
 arguments (`a' : D₀`) and avoided fields (`Avoids W bT 0`, `B₀ = R_expr.wk`). -/
 private theorem repC_inst_pi_next {W : World} {g : GenContextC} {K : Std.U32 → Prop}
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)
-    {Δ : Ctx} {d n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {Δ : Ctx} {d n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {dT bT d₂ b₂ : Std.U32} {σT : CEnv} {a T' : CVal}
     {D₀ R_expr : Expr L.ζ L.ps.length n} {B₀ : Expr L.ζ L.ps.length (n + 1)}
     (hTRep : RepC W L Γ ρ (.pi dT σT bT) (.forallE D₀ B₀))
@@ -908,7 +908,7 @@ private theorem derives_constType_instMany_pi {W : World} {g : GenContextC} {K :
     {L : LogicalWorld} (hL : WorldAgreesC W g K L) {Δ : Ctx}
     {ctor : Std.U32} {cd : DeclInfo} {hnd : cd.params.Nodup}
     {us : List Lvl} {ls_L : List (Level L.ps.length)}
-    {k₁ k₂ n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {k₁ k₂ n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {Θ : Metalean.Ctx L.ζ cd.params.length 0 (k₁ + k₂)} {ret : Expr L.ζ cd.params.length (k₁ + k₂)}
     {T0 T1 : CVal} {pargs : List CVal} {pargs' : List (Expr L.ζ L.ps.length n)}
     (hdecl : W.decl ctor = some cd)
@@ -1929,7 +1929,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
     {ls : List Lvl} {cs : nbe.Class} {sargs : List CVal}
     {params : Std.Usize} {prop : Bool} {T0 T1 T2 P : CVal}
     {L : LogicalWorld} {dep m : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap m}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap L.ζ L.ps.length m}
     {s' : Expr L.ζ L.ps.length m}
     {occI occC : Occurrence} {lvList : List (Level L.ps.length)}
     {ι : IndSig} {η : Head L.ζ (.inductive ι)} {sSort : Fin ι.nsorts}
@@ -2862,7 +2862,7 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
     {s : CVal} {n : Std.U32} {i : Nat} {τ : CVal}
     {prop : Bool} {T1 T2 P : CVal}
     {L : LogicalWorld} {dep m : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap m}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap L.ζ L.ps.length m}
     {s' T1' : Expr L.ζ L.ps.length m}
     {occI : Occurrence}
     {ι : IndSig} {η : Head L.ζ (.inductive ι)} {sSort : Fin ι.nsorts}
