@@ -72,33 +72,40 @@ theorem NativeAuthorizedFrame.authorized_iff (hF : NativeAuthorizedFrame) {rows 
   have ha := hF en.t en'.t en.env en.context rows n ho.store ho.levels ho.env hxN hxL
   simp only [engineWorld, hname, henv, hctx, ha]
 
-/-- A term store write that extends the arenas keeps `OuterOK` and carries `Inv` to the world of the
-written engine, which extends the world of the original one. -/
-theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl} {G : Ghost} {Δ : Ctx}
-    {en : nbe.Engine} {t' : term.Terms} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+/-- A term store write that extends the arenas, together with appending checker locals, keeps
+`OuterOK` and carries `Inv` to the world of the written engine, which extends the world of the
+original one. -/
+theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {rows : U32 → Option env.Decl}
+    {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms} {lv : alloc.vec.Vec (U32 × Option U32)}
+    {lb : alloc.vec.Vec (U32 × U32)} {xs : List (U32 × Option U32)}
+    (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en) (hlv : lv.val = en.locals.val ++ xs)
     (hok : StoreOK t'.u.levels t'.scope) (hlw : LevelArenaWF t'.u.levels) (hinst : InstOK t')
     (hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
-    (hxM : ArenaExtends en.t.scope.«meta» t'.scope.«meta»)
-    (hpin : en.locals.val = [] →
+    (hmb : MetaOverlayOK { en with t := t', locals := lv, local_binders := lb })
+    (hpin : lv.val = [] →
       ∀ (k : Nat) (m : scope_backend.Meta), arenaCell t'.scope.«meta» k = some m → m.free.val = 0) :
-    Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
-      WorldExtends (engineWorld en) (engineWorld { en with t := t' }) := by
-  have hiff := hF.authorized_iff (en' := { en with t := t' }) ho hxN hxL rfl rfl
-  have hauth : NativeAuthorizedPersists en { en with t := t' } := fun n h => by
-    exact (hF en.t t' en.env en.context rows n ho.store ho.levels ho.env hxN hxL).trans h
-  have hX : WorldExtends (engineWorld en) (engineWorld { en with t := t' }) :=
+    Inv (engineWorld { en with t := t', locals := lv, local_binders := lb }) G Δ
+        { en with t := t', locals := lv, local_binders := lb } ∧
+      OuterOK rows { en with t := t', locals := lv, local_binders := lb } ∧
+      WorldExtends (engineWorld en) (engineWorld { en with t := t', locals := lv, local_binders := lb }) := by
+  have hiff := hF.authorized_iff (en' := { en with t := t', locals := lv, local_binders := lb }) ho hxN hxL
+    rfl rfl
+  have hauth : NativeAuthorizedPersists en { en with t := t', locals := lv, local_binders := lb } :=
+    fun n h => (hF en.t t' en.env en.context rows n ho.store ho.levels ho.env hxN hxL).trans h
+  have hX : WorldExtends (engineWorld en) (engineWorld { en with t := t', locals := lv, local_binders := lb }) :=
     engineWorld_extends hxN hxL rfl rfl hauth
-  have ho' : OuterOK rows { en with t := t' } :=
+  have ho' : OuterOK rows { en with t := t', locals := lv, local_binders := lb } :=
     { store := hok
       levels := hlw
       inst := hinst
       nodes := fun k x h => hxN _ _ (ho.nodes k x h)
-      metas := fun k x h => hxM _ _ (ho.metas k x h)
+      metas := hmb
       pin := hpin
       env := ho.env.grow hxN ho.levels.mem hlw.mem hxL
       known := ho.known
       pinD2 := fun n hn => by
-        have hd : (engineWorld { en with t := t' }).decl = (engineWorld en).decl := engineWorld_decl_env rfl
+        have hd : (engineWorld { en with t := t', locals := lv, local_binders := lb }).decl =
+            (engineWorld en).decl := engineWorld_decl_env rfl
         unfold World.Known at hn
         rw [hd] at hn ⊢
         exact ho.pinD2 n hn
@@ -109,11 +116,10 @@ theorem _root_.Layered.Nbe.Physical.Inv.term_step (hF : NativeAuthorizedFrame) {
           exact (hz z hz').mono_world hX
         · rw [hX.known] at hs' ⊢
           exact (hs s hs').mono_world hX }
-  have hwM : WorldMatches (engineWorld { en with t := t' }) en :=
+  have hwM : WorldMatches (engineWorld { en with t := t', locals := lv, local_binders := lb }) en :=
     engineWorld_matches_prefix ho'.world ho.store ho.levels ho.nodes ho.metas ho.pin ho.env hxN hxL
       rfl rfl rfl hauth
-  exact ⟨Inv.withLocals (hinv.mono_world hX hwM) t' en.locals en.local_binders [] (by simp) ho'.world,
-    ho', hX⟩
+  exact ⟨Inv.withLocals (hinv.mono_world hX hwM) t' lv lb xs hlv ho'.world, ho', hX⟩
 
 #print axioms Layered.Nbe.Physical.Inv.term_step
 
@@ -220,7 +226,8 @@ theorem _root_.Layered.Nbe.Physical.Inv.node_step (hF : NativeAuthorizedFrame) {
   have hpin : en.locals.val = [] →
       ∀ (k : Nat) (m : scope_backend.Meta), arenaCell t'.scope.«meta» k = some m → m.free.val = 0 :=
     fun hnil => node_noFree ho.store (ho.pin hnil) hr (fun v hv => hfree v hv hnil) h
-  obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho hok' hlw hinst hxN hxL hxM hpin
+  obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := [])
+    (by simp) hok' hlw hinst hxN hxL (fun k x h => hxM _ _ (ho.metas k x h)) hpin
   exact ⟨hinv', ho', hX, hxN, hxL, hxM, hraw⟩
 
 /-- Interning levels into an engine's terms. -/
@@ -233,7 +240,8 @@ theorem _root_.Layered.Nbe.Physical.Inv.level_step (hF : NativeAuthorizedFrame) 
   obtain ⟨hs, hok', hlw, hinst, hxL⟩ := h.ok ho.store ho.levels ho.inst
   have hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes := by rw [hs]; exact ArenaExtends.refl _
   have hxM : ArenaExtends en.t.scope.«meta» t'.scope.«meta» := by rw [hs]; exact ArenaExtends.refl _
-  obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho hok' hlw hinst hxN hxL hxM
+  obtain ⟨hinv', ho', hX⟩ := hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := [])
+    (by simp) hok' hlw hinst hxN hxL (fun k x h => hxM _ _ (ho.metas k x h))
     (fun hnil => by rw [hs]; exact ho.pin hnil)
   exact ⟨hinv', ho', hX, hs, hxL⟩
 
@@ -244,6 +252,18 @@ theorem _root_.Layered.Nbe.Physical.Inv.with_depths {W : World} {G : Ghost} {Δ 
     world := h.world.of_same_static rfl rfl rfl rfl rfl rfl
     frame := { h.frame with }
     extra := { h.extra with } }
+
+/-- Changing the engine's reduction budget keeps `Inv`. -/
+theorem _root_.Layered.Nbe.Physical.Inv.with_budget {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
+    (h : Inv W G Δ en) (b : limits.Budget) : Inv W G Δ { en with budget := b } :=
+  { h with
+    world := h.world.of_same_static rfl rfl rfl rfl rfl rfl
+    frame := { h.frame with }
+    extra := { h.extra with } }
+
+theorem OuterOK.with_budget {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en)
+    (b : limits.Budget) : OuterOK rows { en with budget := b } :=
+  { h with }
 
 theorem OuterOK.with_depths {rows : U32 → Option env.Decl} {en : nbe.Engine} (h : OuterOK rows en)
     (d depth : U32) : OuterOK rows { en with d := d, depth := depth } :=
