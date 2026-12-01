@@ -628,7 +628,13 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         let blocker = project_imports().find(|&j| !held.present[j]);
         let upstream = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]);
         let failure = recovery.failure(m);
-        let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, !lane.as_ref().expect("a lane").owned[k]));
+        // A module of another lane's: its checkpoint, waited for. A lane the zygote forked waits for none: the zygote forks
+        // it only once the imports of its module are published, so a missing one would never come.
+        let theirs = lane.as_ref().is_some_and(|lane| !lane.owned[k]);
+        let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, theirs && !recovery::in_lane()));
+        if theirs && cached.is_none() {
+            panic!("{m}: no checkpoint of it, which the module this lane builds imports");
+        }
         if let Some(row) = &cached {
             // A built module, or a stand-in, from its artifact.
             if failure.is_none_or(|f| f.restore.is_none()) {

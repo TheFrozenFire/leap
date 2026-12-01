@@ -225,9 +225,15 @@ impl Stripe {
         Install::Installed
     }
 
-    /// Withdraw module `k`'s checkpoint, which is not this build's, so that a lane builds and publishes it again.
+    /// Withdraw module `k`'s checkpoint, which is not this build's, and release its claim, so that any lane builds and
+    /// publishes it again: the lane that claimed it takes back its claims only when forked again, and other lanes would
+    /// wait for it meanwhile.
     fn unpublish(&self, k: usize) {
         fs::remove_dir_all(self.dir.join(k.to_string())).expect("withdraw a stale checkpoint");
+        match fs::remove_file(self.dir.join(format!("claim-{k}"))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("release module {k}'s claim: {e}"),
+            _ => {}
+        }
     }
 
     pub(super) fn report_restores(&self) {
@@ -960,6 +966,29 @@ mod tests {
         assert!(!admits(2, low, &[true, false, false], &none));
         assert!(!admits(1, low, &[true, false, false], &[2].into()));
         assert!(admits(2, ADMISSION_MARGIN, &[false, false, false], &[0, 1].into()));
+    }
+
+    /// A checkpoint withdrawn after its lane published it is free for any lane: the lane that built it does not take it
+    /// back when forked again, and another lane claims it.
+    #[test]
+    fn a_withdrawn_checkpoint_is_free_for_any_lane() {
+        let dir = std::env::temp_dir().join(format!("leap-withdraw-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let n = 2;
+        let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(), vec![(0, String::new())]],
+            stock: vec![usize::MAX; n], files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0,
+            unbuildable: Default::default(), sourceless: vec![false; n] };
+        let builder = Stripe::lane(dir.clone(), 0, 2);
+        assert!(builder.claim(0));
+        builder.publish(0, &serde_json::json!({"module": "M0"}));
+        builder.unpublish(0);
+        let again = Lane::new(&builder, &layout, &[true; 2], &[false; 2]);
+        assert!(again.queue.is_empty(), "the builder takes back no withdrawn module");
+        let other = Stripe::lane(dir.clone(), 1, 2);
+        let mut lane = Lane::new(&other, &layout, &[true; 2], &[false; 2]);
+        assert_eq!(lane.best(&other, |_| true).0, Some(0));
+        assert!(other.claim(0));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
 
