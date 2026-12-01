@@ -572,17 +572,17 @@ theorem sound_inferBound {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade}
     | _ => simp_all
 
 theorem sound_inferFree {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade}
-    {σ : CEnv} {e i : Std.U32} {l : LocalCode}
-    (hloc : Δ.locals i.val = some l) :
+    {σ : CEnv} {e : Std.U32} {lid : Nat} {l : LocalCode}
+    (hloc : Δ.locals lid = some l) :
     SoundnessMotive W g Δ (.infer gr σ e l.ty) := by
   have hfoot : ∀ c, CValNames W.node l.ty c →
       CFootprint W g (Form.inputNames W Δ (.infer .io σ e l.ty)) c := fun c hc =>
-    .ofKey (.inl ⟨i.val, l, hloc, .inl hc⟩)
+    .ofKey (.inl ⟨lid, l, hloc, .inl hc⟩)
   have hIO : MotiveInferIO W g Δ σ e l.ty :=
-    ⟨hfoot, fun hnl => by rw [hnl i.val] at hloc; cases hloc⟩
+    ⟨hfoot, fun hnl => by rw [hnl lid] at hloc; cases hloc⟩
   cases gr with
   | io => exact hIO
-  | full => exact ⟨hIO, fun hnl => by rw [hnl i.val] at hloc; cases hloc⟩
+  | full => exact ⟨hIO, fun hnl => by rw [hnl lid] at hloc; cases hloc⟩
 
 theorem sound_inferSort_io {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
     {e j : Std.U32} {u : Lvl}

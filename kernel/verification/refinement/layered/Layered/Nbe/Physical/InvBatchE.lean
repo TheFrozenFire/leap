@@ -562,9 +562,9 @@ theorem Inv.setSignature {W G Δ} {en : nbe.Engine}
             exact ⟨lid, info, hlid, hx.locals _ _ hinf, hidx, hty.mono hx, hval,
               hx.vals info.head _ hsv, hhd⟩
           localValues := fun idx v hv => by
-            obtain ⟨l, hgl, hr, hcl, hGv⟩ := hinv.extra.localValues idx v hv
-            exact ⟨l, hgl, hr.mono hx, hcl, hGv⟩
-          noOpenLocals := hinv.extra.noOpenLocals
+            obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := hinv.extra.localValues idx v hv
+            exact ⟨lid, l, hgl, hidx, hr.mono hx, hcl, hGv⟩
+          openLocals := hinv.extra.openLocals
           native := hinv.extra.native
           rules := fun n0 rhs l0 v hmem => by
             obtain ⟨d, us, σ₀, a, hd, hl, hlen, hroot, ha, hcl, hGv, hev⟩ :=

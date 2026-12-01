@@ -342,13 +342,15 @@ def NativeResult (W : World) (op : nbe.NatOp) (x y : Nat) (r : CVal) : Prop :=
 
 /-! ### 3. Checking Frame `Ctx` (with `unsafe_` and `partial_` per Item 1) -/
 
+/-- A materialized local: its `Free` index, closed type and optional value. `Ctx.locals` and
+`Ghost.locals` key it by its store slot `lid`. -/
 structure LocalCode where
-  id : Nat
+  index : Nat
   ty : CVal
   value : Option Std.U32
 
-def LocalCode.code (l : LocalCode) (index : Nat) : CVal :=
-  .neutral (.loc l.id index l.ty l.value) []
+def LocalCode.code (l : LocalCode) (lid : Nat) : CVal :=
+  .neutral (.loc lid l.index l.ty l.value) []
 
 /-- Checking frame `Ctx` (`Proof/Nbe/Judgments.lean:421` + Item 1 `(unsafe_, partial_)`). -/
 structure Ctx where
@@ -429,8 +431,8 @@ inductive Derives (W : World) : Ctx → Form → Prop
   /- Evaluation -/
   | bound {Δ σ e i v} : W.node e = some (.Bound i) → σ.cell i.val = some v →
       Derives W Δ (.eval σ e v)
-  | free {Δ σ e i l} : W.node e = some (.Free i) → Δ.locals i.val = some l →
-      Derives W Δ (.eval σ e (l.code i.val))
+  | free {Δ σ e i lid l} : W.node e = some (.Free i) → Δ.locals lid = some l → l.index = i.val →
+      Derives W Δ (.eval σ e (l.code lid))
   | sort {Δ σ e j u v} : W.node e = some (.«Sort» j) → W.level j = some u →
       v = .sort (u.under σ) → Derives W Δ (.eval σ e v)
   | const {Δ σ e n us ls c v} : W.node e = some (.Const n us) → W.args us = some ls →
@@ -514,7 +516,7 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.whnf v r)
   | stepLocal {Δ lid i ty value args h r} : Derives W Δ (.eval CEnv.empty value h) →
       Derives W Δ (.applySpine h args r) →
-      Δ.locals i = some ⟨lid, ty, some value⟩ →
+      Δ.locals lid = some ⟨i, ty, some value⟩ →
       Derives W Δ (.step (.neutral (.loc lid i ty (some value)) args) r)
   | stepProj {Δ owner field recv recv' g args r} :
       Derives W Δ (.whnf recv recv') → Derives W Δ (.project recv' owner field g) →
@@ -851,8 +853,8 @@ inductive Derives (W : World) : Ctx → Form → Prop
   /- Source inference (`inferConst` `.full` gated on `Δ.unsafe_ = false → d.Safe`; `inferNat` uses `ReservedSafe`) -/
   | inferBound {Δ g σ e i v τ} : W.node e = some (.Bound i) → σ.cell i.val = some v →
       Derives W Δ (.vtype .io v τ) → Derives W Δ (.infer g σ e τ)
-  | inferFree {Δ g σ e i l} : W.node e = some (.Free i) → Δ.locals i.val = some l →
-      Derives W Δ (.infer g σ e l.ty)
+  | inferFree {Δ g σ e i lid l} : W.node e = some (.Free i) → Δ.locals lid = some l →
+      l.index = i.val → Derives W Δ (.infer g σ e l.ty)
   | inferSort {Δ g σ e j u} : W.node e = some (.«Sort» j) → W.level j = some u →
       (g = .full → Δ.Allows (u.under σ) ∧ (σ.noSubst = true → W.LevelUsesOnly j Δ.params)) →
       Derives W Δ (.infer g σ e (.sort (u.under σ).succ))
@@ -1055,7 +1057,7 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
       Derives W { Δ with locals := L' } f := by
   induction h with
   | bound h1 h2 => intro _ _; exact .bound h1 h2
-  | free h1 h2 => intro _ hE; exact .free h1 (hE _ _ h2)
+  | free h1 h2 h3 => intro _ hE; exact .free h1 (hE _ _ h2) h3
   | sort h1 h2 h3 => intro _ _; exact .sort h1 h2 h3
   | const h1 h2 h3 h4 => intro _ _; exact .const h1 h2 h3 h4
   | nat h1 => intro _ _; exact .nat h1
@@ -1215,7 +1217,7 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | headConst h1 h2 h3 _ ih => intro _ hE; exact .headConst h1 h2 h3 (ih hE)
   | headProj _ _ ih1 ih2 => intro _ hE; exact .headProj (ih1 hE) (ih2 hE)
   | inferBound h1 h2 _ ih => intro _ hE; exact .inferBound h1 h2 (ih hE)
-  | inferFree h1 h2 => intro _ hE; exact .inferFree h1 (hE _ _ h2)
+  | inferFree h1 h2 h3 => intro _ hE; exact .inferFree h1 (hE _ _ h2) h3
   | inferSort h1 h2 h3 => intro _ _; exact .inferSort h1 h2 h3
   | inferConst h1 h2 h3 h4 h5 _ ih => intro _ hE; exact .inferConst h1 h2 h3 h4 h5 (ih hE)
   | inferNat h1 h2 h3 => intro _ _; exact .inferNat h1 h2 h3

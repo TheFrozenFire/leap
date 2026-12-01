@@ -148,9 +148,9 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
                   exact hscAS k ⟨hsc0 k CEnv.Below.root, hargsB⟩
               · intro Δ' hcur hΔ'
                 have hc' : Δ'.context = c0 := by rw [hGvDep] at hΔ'; exact hΔ'
-                have hlocΔ' : Δ'.locals info.index.val = some ⟨lid.val, ty, some value⟩ := by
-                  rw [hcur info.index.val, hc']
-                  exact hp12.ghost.locals c0 info.index.val _ (hvalOpt ▸ hloc0)
+                have hlocΔ' : Δ'.locals lid.val = some ⟨info.index.val, ty, some value⟩ := by
+                  rw [hcur lid.val, hc']
+                  exact hp12.ghost.locals c0 lid.val _ (hvalOpt ▸ hloc0)
                 have hev2 := Evidence.mono_locals hp2.ghost.locals hev0
                 have hder1 := hev2 Δ' hcur (hvalRefDep Δ' hc')
                 have hder2 := hasEv Δ' hcur (hjoinRef Δ' hΔ')

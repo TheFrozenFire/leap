@@ -265,10 +265,10 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
   | bound _ hcell =>
     intro c hc
     exact .ofKey (.inr (.inl (CEnvNames.of_cell hcell hc)))
-  | @free Δ σ e i l h1 hloc =>
+  | @free Δ σ e i lid l h1 hloc _ =>
     intro c hc
     cases l with
-    | mk lid lty lval =>
+    | mk idx lty lval =>
       cases hc with
       | neuHead hh =>
         cases hh with
@@ -677,7 +677,7 @@ theorem footprintClosed {W : World} {g : GenContextC} (hkm : GenKnownMatch W g) 
     intro c hc
     exact (ih c hc).of_sub (fun x hx => by
       rcases hx with hx | hx; exact .inl hx; exact .inr (.inl (CEnvNames.of_cell hcell hx)))
-  | inferFree _ hloc =>
+  | inferFree _ hloc _ =>
     intro c hc; exact .ofKey (.inl ⟨_, _, hloc, .inl hc⟩)
   | inferSort _ _ _ => intro c hc; cases hc
   | inferConst hnd _ _ _ _ _ ih =>

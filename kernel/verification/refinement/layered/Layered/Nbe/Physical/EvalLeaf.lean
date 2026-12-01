@@ -81,15 +81,15 @@ theorem eval_leaf_step {W : World} {fs : Proof.Core.Functions}
     cases r with
     | Err _ => trivial
     | Ok v =>
-      obtain ⟨l, hGl, hread, hcl, hGv⟩ := hloc
+      obtain ⟨lid, l, hGl, hidx, hread, hcl, hGv⟩ := hloc
       have hhf : HasFree W e := .free hndW
-      refine ⟨l.code i.val, hread, fun k _ => hcl k, ?_, ?_⟩
+      refine ⟨l.code lid, hread, fun k _ => hcl k, ?_, ?_⟩
       · rw [evalOrigin_has_free hhf, hGv]; exact LocalOrigin.Refines.refl _
       · rw [evalOrigin_has_free hhf]
         intro Δ' hcur hΔ'
-        have hloc' : Δ'.locals i.val = some l := by
-          rw [hcur i.val, hΔ']; exact hGl
-        exact .free hndW hloc'
+        have hloc' : Δ'.locals lid = some l := by
+          rw [hcur lid, hΔ']; exact hGl
+        exact .free hndW hloc' hidx
   | «Sort» l =>
     core_opaque dsimp only at h
     split at h

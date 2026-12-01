@@ -87,14 +87,14 @@ theorem export_level_frame :
     rw [ht2, ht1]
 
 /-- `Checker::infer_sort` (`check.rs:326-337`): a successful call certifies that `e` infers, in
-every frame of the checker's scope, to a type whose weak head is a sort; the checker's engine
-afterwards is a post-state of `Inv` except for its terms. -/
+every frame of the checker's scope that the source term's origin allows, to a type whose weak head
+is a sort; the checker's engine afterwards is a post-state of `Inv` except for its terms. -/
 theorem infer_sort_sound (W : World) (hPinD2 : PinD2StringFallback W)
     {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv W G Δ ck.en)
     (h : check.Checker.infer_sort ck e true = ok (.Ok l, ck')) :
     ∃ G' en1 t', EnginePost W G Δ ck.en en1 G' ∧ ck' = { ck with en := { en1 with t := t' } } ∧
-      ∃ τ u, ∀ Δ', ScopeFrame G'.locals Δ Δ' →
+      ∃ τ u, ∀ Δ', OFrame G'.locals Δ (evalOrigin W Δ G.handles nbe.ROOT e) Δ' →
         Derives W Δ' (.infer .full CEnv.empty e τ) ∧ Derives W Δ' (.whnf τ (.sort u)) := by
   have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W hPinD2
   have hSL : SortLevelSpec W nbe.Engine.sort_level := engine_sort_level_sound W hPinD2
@@ -138,11 +138,93 @@ theorem infer_sort_sound (W : World) (hPinD2 : PinD2StringFallback W)
       simp only at ht'
       obtain ⟨u, _, hwh⟩ := hslOut
       refine ⟨G2, en1, t', hp1.trans hp2, by rw [ht'], τ, u, fun Δ' hf => ⟨?_, ?_⟩⟩
-      · exact replay_mono (fun c i l h => hp2.ghost.locals c i l h)
-          (ScopedEvidence.replay hp1.inv.frame.scopeEntry hvEv' heA) Δ' hf
-      · exact Evidence.replay hwh (hvUs Δ heA) Δ' hf
+      · exact ScopedEvidence.oreplay hp1.inv.frame.scopeEntry hvEv' (.refl _)
+          (fun c i l h => hp2.ghost.locals c i l h) Δ' hf
+      · exact Evidence.oreplay hwh hvUs (fun _ _ _ h => h) Δ' hf
+
+private theorem le_sum_of_mem' : ∀ {l : List Nat} {c : Nat}, c ∈ l → c ≤ l.sum
+  | x :: xs, c, hc => by
+    simp only [List.sum_cons]
+    rcases List.mem_cons.mp hc with rfl | hc
+    · omega
+    · have := le_sum_of_mem' hc; omega
+
+/-- Some local context has no materialized locals: each materialized local is backed by its own
+store slot, whose head records its context. -/
+theorem Inv.exists_fresh_context {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
+    (hinv : Inv W G Δ en) : ∃ c, ∀ lid, G.locals c lid = none := by
+  let ctxs := en.s.locals.val.map (fun info =>
+    match G.handles.val info.head with
+    | .dependent c => c
+    | .independent => 0)
+  refine ⟨ctxs.sum + 1, fun lid => ?_⟩
+  cases h : G.locals (ctxs.sum + 1) lid with
+  | none => rfl
+  | some l =>
+    obtain ⟨_, info, _, hget, _, _, _, _, hhd⟩ := hinv.extra.localsBacked _ lid l h
+    change en.s.locals.val[lid]? = some info at hget
+    have hmem : ctxs.sum + 1 ∈ ctxs :=
+      List.mem_map.mpr ⟨info, List.mem_of_getElem? hget, by simp only [hhd]⟩
+    have := le_sum_of_mem' hmem
+    omega
+
+/-- `Checker::infer_sort` on a closed term: the certificate holds in a frame of the checker's
+scope with no locals at all. -/
+theorem infer_sort_closed_sound (W : World) (hPinD2 : PinD2StringFallback W)
+    {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
+    (hinv : Inv W G Δ ck.en) (hnf : ¬ HasFree W e)
+    (h : check.Checker.infer_sort ck e true = ok (.Ok l, ck')) :
+    ∃ G' en1 t', EnginePost W G Δ ck.en en1 G' ∧ ck' = { ck with en := { en1 with t := t' } } ∧
+      ∃ τ u, ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧ Δ0.depth = Δ.depth ∧
+        Δ0.params = Δ.params ∧ Δ0.scope = Δ.scope ∧ Δ0.unsafe_ = Δ.unsafe_ ∧
+        Δ0.partial_ = Δ.partial_ ∧
+        Derives W Δ0 (.infer .full CEnv.empty e τ) ∧ Derives W Δ0 (.whnf τ (.sort u)) := by
+  obtain ⟨G', en1, t', hp, hck, τ, u, hd⟩ := infer_sort_sound W hPinD2 hinv h
+  obtain ⟨c, hc⟩ := Inv.exists_fresh_context hp.inv
+  have hor : evalOrigin W Δ G.handles nbe.ROOT e = .independent := by
+    rw [evalOrigin_no_free hnf, hinv.cache.substRootsOrigin.1]
+  let Δ0 : Ctx := { Δ with context := c, locals := fun _ => none }
+  have hf : OFrame G'.locals Δ (evalOrigin W Δ G.handles nbe.ROOT e) Δ0 :=
+    ⟨fun i => (hc i).symm, rfl, rfl, rfl, rfl, by rw [hor]; trivial⟩
+  exact ⟨G', en1, t', hp, hck, τ, u, Δ0, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, hd Δ0 hf⟩
+
+/-- Growing the checker's terms and appending to its local context keeps `Inv`, given the world of
+the grown engine and that a local context without checker locals has no materialized locals. -/
+theorem Inv.withLocals {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
+    {lv : alloc.vec.Vec (U32 × Option U32)} {lb : alloc.vec.Vec (U32 × U32)}
+    {xs : List (U32 × Option U32)} (hinv : Inv W G Δ en)
+    (hw : WorldMatches W { en with t := t', locals := lv, local_binders := lb })
+    (hlv : lv.val = en.locals.val ++ xs)
+    (hfresh : en.locals.val = [] → ∀ lid, G.locals Δ.context lid = none) :
+    Inv W G Δ { en with t := t', locals := lv, local_binders := lb } where
+  world := hw
+  levels := hinv.levels
+  clearable := hinv.clearable
+  localEvalClearable := hinv.localEvalClearable
+  cache := hinv.cache
+  valsRead := hinv.valsRead
+  envsRead := hinv.envsRead
+  envOrigin := hinv.envOrigin
+  valsClass := hinv.valsClass
+  closureOrigin := hinv.closureOrigin
+  neuOrigin := hinv.neuOrigin
+  localHead := hinv.localHead
+  frame := { hinv.frame with }
+  localEval := hinv.localEval
+  trialEvals := hinv.trialEvals
+  spinesPos := hinv.spinesPos
+  extra := { hinv.extra with
+    openLocals := fun _ lid l hgl => by
+      by_cases h0 : en.locals.val = []
+      · rw [hfresh h0 lid] at hgl; cases hgl
+      · obtain ⟨ty, h1, h2⟩ := hinv.extra.openLocals h0 lid l hgl
+        refine ⟨ty, ?_, h2⟩
+        change lv.val[l.index]? = _
+        rw [hlv, List.getElem?_append_left (List.getElem?_eq_some_iff.mp h1).1]
+        exact h1 }
 
 #print axioms checker_with_safety_inv
 #print axioms infer_sort_sound
+#print axioms infer_sort_closed_sound
 
 end Layered.Check

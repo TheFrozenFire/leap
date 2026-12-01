@@ -10,9 +10,9 @@ Proves the `Proof.Core` step theorems for:
 
 Also provides the standalone `Inv.of_alloc_local` lemma showing that allocating a fresh
 `LocalInfo` at `id := en.s.locals.len`, pushing `Val.Neutral (Head.Local id) 0#u32`,
-recording it in `s.local_ids`, and extending `G.locals Δ.context i.val` from `none` to
-`some ⟨id.val, T, value⟩` preserves the full `Inv` (including `LocalHeadOK`, `LocalIdsOK`,
-`LocalsBackedOK`, `NeuOriginOK`, `ValsReadOK`, and `CacheOK`).
+recording it in `s.local_ids`, and extending `G.locals Δ.context` at the fresh slot `id.val` with
+`⟨i.val, T, value⟩` preserves the full `Inv` (including `LocalHeadOK`, `LocalIdsOK`,
+`LocalsBackedOK`, `OpenLocalsOK`, `NeuOriginOK`, `ValsReadOK`, and `CacheOK`).
 -/
 
 set_option autoImplicit false
@@ -83,8 +83,8 @@ private theorem slice_get_usize_eq {α : Type} {s : Slice α} {i : Usize} {o : O
 /-- Standalone preservation of `Inv` under fresh local allocation (as performed by
 `nbe.Engine.make_local` on a `local_ids` miss): pushes `Val.Neutral (Head.Local id) 0#u32`,
 appends `{ index := i, ty := val1, value, head := v }` to `s.locals`, records it in
-`s.local_ids`, and extends `G.locals Δ.context i.val` from `none` to
-`some ⟨id.val, T, value⟩`. -/
+`s.local_ids`, and extends `G.locals Δ.context` at the fresh slot `id.val` with
+`⟨i.val, T, value⟩`. -/
 theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
     {i ty : U32} {value : Option U32} {val1 v : nbe.V} {id : U32}
     {v1 : alloc.vec.Vec nbe.LocalInfo}
@@ -92,7 +92,8 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       rustc_hash.FxBuildHasher alloc.alloc.Global}
     {old : Option nbe.V} {T : CVal}
     (hinv : Inv W G Δ en)
-    (hNone : G.locals Δ.context i.val = none)
+    (hLocSlot : en.locals.val[i.val]? = some (ty, value))
+    (hTyEv : Evidence W G.locals (.dependent Δ.context) (.eval CEnv.empty ty T))
     (hTyR : ReadsVal (EngineRd en) val1 T)
     (hTyCl : Closed T)
     (hTyUs : UsableBy (.dependent Δ.context) (G.handles.val val1))
@@ -107,16 +108,24 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher
       self2.s.local_ids (en.s.context, i, ty, value) v = ok (old, hm)) :
     let en' : nbe.Engine := { self2 with s := { self2.s with locals := v1, local_ids := hm } }
-    let l : LocalCode := ⟨id.val, T, value⟩
+    let l : LocalCode := ⟨i.val, T, value⟩
     ∃ G', EnginePost W G Δ en en' G' ∧
-      G'.locals Δ.context i.val = some l ∧
-      ReadsVal (EngineRd en') v (l.code i.val) ∧
-      Closed (l.code i.val) ∧
+      G'.locals Δ.context id.val = some l ∧
+      ReadsVal (EngineRd en') v (l.code id.val) ∧
+      Closed (l.code id.val) ∧
       G'.handles.val v = .dependent Δ.context := by
   intro en' l
   obtain ⟨hvLen, hvalsEq, _, heq, hxPush, hclPush⟩ := push_spec hpush
   have hidVal : id.val = en.s.locals.val.length := by
     simpa [alloc.vec.Vec.len] using (nbe_id_spec hid).1
+  have hNone : G.locals Δ.context id.val = none := by
+    cases h0 : G.locals Δ.context id.val with
+    | none => rfl
+    | some l0 =>
+      obtain ⟨_, _, _, hget, _⟩ := hinv.extra.localsBacked Δ.context id.val l0 h0
+      change en.s.locals.val[id.val]? = _ at hget
+      have := (List.getElem?_eq_some_iff.mp hget).1
+      omega
   let info : nbe.LocalInfo := { index := i, ty := val1, value, head := v }
   have hv1Val : v1.val = en.s.locals.val ++ [info] := by
     have := vec_push_ok_val hv1
@@ -137,7 +146,7 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
         have hlt : k < en.s.locals.val.length := (List.getElem?_eq_some_iff.mp hli).1
         rw [List.getElem?_append_left hlt]; exact hli }
   let G' : Ghost :=
-    { locals := fun c j => if c = Δ.context ∧ j = i.val then some l else G.locals c j
+    { locals := fun c j => if c = Δ.context ∧ j = id.val then some l else G.locals c j
       scopes := G.scopes
       handles := { val := fun u => if u = v then .dependent Δ.context else G.handles.val u
                    env := G.handles.env
@@ -145,8 +154,8 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
   have hg : GhostExtends G G' (EngineRd en) :=
     { scopes := fun sc sc0 h0 => h0
       locals := fun c j l0 h0 => by
-        change (if c = Δ.context ∧ j = i.val then some l else G.locals c j) = some l0
-        have hne : ¬ (c = Δ.context ∧ j = i.val) := by
+        change (if c = Δ.context ∧ j = id.val then some l else G.locals c j) = some l0
+        have hne : ¬ (c = Δ.context ∧ j = id.val) := by
           rintro ⟨rfl, rfl⟩; rw [hNone] at h0; cases h0
         rw [ite_eq_right hne]; exact h0
       vals := fun u val hu => by
@@ -160,7 +169,7 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
       envs := fun _ _ _ => rfl
       spines := fun _ _ _ => rfl }
   have hGv : G'.handles.val v = .dependent Δ.context := by simp [G']
-  have hGlNew : G'.locals Δ.context i.val = some l := by simp [G']
+  have hGlNew : G'.locals Δ.context id.val = some l := by simp [G']
   have hSlotV : (EngineRd en').slotVal v = some (.Neutral (.Local id) 0#u32) := by
     change Option.map nbe.Slot.val (self2.s.vals.val[v.val]?) = _
     rw [hvalsEq, hvLen, List.getElem?_concat_length]
@@ -172,9 +181,9 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
     Reads.spine_zero (hx.spines 0 _ hinv.cache.spines0)
   have hSp0H : SpineHandles (EngineRd en') 0#u32 [] :=
     SpineHandles.zero (hx.spines 0 _ hinv.cache.spines0)
-  have hReadV : ReadsVal (EngineRd en') v (l.code i.val) :=
+  have hReadV : ReadsVal (EngineRd en') v (l.code id.val) :=
     .neutral hSlotV (.loc hLocId (hTyR.mono hx)) hSp0
-  have hClV : Closed (l.code i.val) := fun k => .neutral (.loc (hTyCl k)) (by simp)
+  have hClV : Closed (l.code id.val) := fun k => .neutral (.loc (hTyCl k)) (by simp)
   have hc' : CacheOK W G' (EngineRd en') :=
     hinv.cache.of_growth hx hg (by dsimp only [en']; rw [heq])
       (whnf_memo_push_blank hinv.cache hx hg hvalsEq (by rfl))
@@ -319,7 +328,7 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
           exact ⟨lid, li, T0, hx.locals _ _ hli, h1, h2, h3, hx.vals _ _ hsv, hT0.mono hx, hcl0,
             hg.locals _ _ _ hgl0, (hg.vals _ _ hsv).trans hGu⟩
       localsBacked := fun c j l0 hgl0 => by
-        change (if c = Δ.context ∧ j = i.val then some l else G.locals c j) = some l0 at hgl0
+        change (if c = Δ.context ∧ j = id.val then some l else G.locals c j) = some l0 at hgl0
         split at hgl0
         · rename_i hcj
           obtain ⟨rfl, rfl⟩ := hcj
@@ -330,9 +339,17 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
             (hg.vals _ _ hsv).trans hhd⟩
       localValues := fun idx u hget => by
         dsimp only [en'] at hget; rw [heq] at hget
-        obtain ⟨l0, hgl0, hr, hcl, hGu⟩ := hinv.extra.localValues idx u hget
-        exact ⟨l0, hg.locals _ _ _ hgl0, hr.mono hx, hcl, (hg.valOrigin hr).trans hGu⟩
-      noOpenLocals := by dsimp only [en']; rw [heq]; exact hinv.extra.noOpenLocals
+        obtain ⟨lid, l0, hgl0, hidx, hr, hcl, hGu⟩ := hinv.extra.localValues idx u hget
+        exact ⟨lid, l0, hg.locals _ _ _ hgl0, hidx, hr.mono hx, hcl, (hg.valOrigin hr).trans hGu⟩
+      openLocals := fun hne lid l0 hgl0 => by
+        have hlocEq : en'.locals = en.locals := by dsimp only [en']; rw [heq]
+        change (if Δ.context = Δ.context ∧ lid = id.val then some l else G.locals Δ.context lid)
+          = some l0 at hgl0
+        split at hgl0
+        · cases hgl0
+          exact ⟨ty, by rw [hlocEq]; exact hLocSlot, Evidence.mono_locals hg.locals hTyEv⟩
+        · obtain ⟨t0, h1, h2⟩ := hinv.extra.openLocals (by rwa [hlocEq] at hne) lid l0 hgl0
+          exact ⟨t0, by rw [hlocEq]; exact h1, Evidence.mono_locals hg.locals h2⟩
       native := fun n yes hmem ht => hinv.extra.native n yes (by dsimp only [en'] at hmem; rw [heq] at hmem; exact hmem) ht
       rules := fun n rhs lv u hmem => by
         dsimp only [en'] at hmem; rw [heq] at hmem
@@ -410,29 +427,74 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
 /-! ### 2. `make_local_step` and `local_step` -/
 
 theorem make_local_step {W : World} {fs : Proof.Core.Functions}
-    (_hc : CoreContract W fs) :
+    (hc : CoreContract W fs) :
     LocalSpec W (Proof.Core.make_local (Proof.Core.body fs)) := by
   rw [Proof.Core.make_local.eq_body]
   intro G Δ en en' i r hinv hcall
   core_opaque dsimp only [Proof.Core.make_local.body] at hcall
   simp only [lift, bind_ok] at hcall
   obtain ⟨o, ho, hcall⟩ := bind_eq_ok hcall
-  have hoNone : o = none := by
-    have hget := slice_get_usize_eq ho
-    have hemp : (alloc.vec.Vec.deref en.locals).val = [] := by
-      simpa [alloc.vec.Vec.deref, Slice.from_val] using hinv.extra.noOpenLocals
-    rw [hemp] at hget
-    exact hget
-  subst hoNone
+  have hget := slice_get_usize_eq ho
+  rw [cast_u32_usize_val] at hget
   obtain ⟨r0, hr0, hcall⟩ := bind_eq_ok hcall
-  have hr0Err : ∃ e, r0 = .Err e := by
+  cases o with
+  | none =>
     unfold core.option.Option.ok_or_else at hr0
     obtain ⟨e, _, hr0⟩ := bind_eq_ok hr0
-    exact ⟨e, (Result.ok_injective hr0).symm⟩
-  obtain ⟨e, rfl⟩ := hr0Err
-  obtain ⟨e1, _, hcall⟩ := bind_eq_ok hcall
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-  exact ⟨G, EnginePost.refl hinv, trivial⟩
+    cases Result.ok_injective hr0
+    obtain ⟨e1, _, hcall⟩ := bind_eq_ok hcall
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+    exact ⟨G, EnginePost.refl hinv, trivial⟩
+  | some p =>
+    obtain ⟨ty, value⟩ := p
+    unfold core.option.Option.ok_or_else at hr0
+    cases Result.ok_injective hr0
+    have hslot : en.locals.val[i.val]? = some (ty, value) := by
+      simpa [alloc.vec.Vec.deref, Slice.from_val] using hget.symm
+    obtain ⟨o1, ho1, hcall⟩ := bind_eq_ok hcall
+    have hSp0 : Reads (EngineRd en) .spine 0#u32 [] := Reads.spine_zero hinv.cache.spines0
+    cases o1 with
+    | some v =>
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+      obtain ⟨k0, hk0, hmem⟩ := hashmap_get_some_mem ⟨fun _ => rfl, eq_spec_tuple4_loc⟩ ho1
+      cases hk0
+      obtain ⟨lid, info, T, hinf, h1, h2, h3, hsv, hT, hcl, hgl, hGv⟩ :=
+        hinv.extra.localIds _ _ _ _ _ hmem
+      rw [hinv.frame.context] at hgl hGv
+      subst h3
+      have hR : ReadsVal (EngineRd en) info.head
+          (LocalCode.code ⟨info.index.val, T, info.value⟩ lid.val) := .neutral hsv (.loc hinf hT) hSp0
+      rw [h1, h2] at hR
+      exact ⟨G, EnginePost.refl hinv, lid.val, ⟨i.val, T, value⟩, hgl, rfl, hR,
+        fun k => .neutral (.loc (hcl k)) (by simp), hGv⟩
+    | none =>
+      obtain ⟨⟨r1, self1⟩, hev, hcall⟩ := bind_eq_ok hcall
+      obtain ⟨G1, hp1, hevOut⟩ := hc.eval hinv (envRep_root_id hinv.cache.substRoots)
+        CEnv.Below.root (by rw [hinv.cache.substRootsOrigin.1]; trivial) hev
+      cases r1 with
+      | Err e =>
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        exact ⟨G1, hp1, trivial⟩
+      | Ok val1 =>
+        obtain ⟨a, haR, haSc, haUs, haEv⟩ := hevOut
+        obtain ⟨id, hid, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨⟨v, self2⟩, hpush, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨v1, hv1, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨⟨old, hm⟩, hhm, hcall⟩ := bind_eq_ok hcall
+        obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
+        have hctx : self1.s.context = en.s.context :=
+          UScalar.eq_of_val_eq (hp1.inv.frame.context.trans hinv.frame.context.symm)
+        have hslot1 : self1.locals.val[i.val]? = some (ty, value) := by
+          rw [hp1.sameLocalsVec]; exact hslot
+        have hRef : (evalOrigin W Δ G1.handles nbe.ROOT ty).Refines (.dependent Δ.context) := by
+          unfold evalOrigin
+          split
+          · exact LocalOrigin.Refines.refl _
+          · rw [hp1.inv.cache.substRootsOrigin.1]; exact LocalOrigin.Refines.independent _
+        obtain ⟨G', hp2, hgl, hR, hCl, hGv⟩ := Inv.of_alloc_local hp1.inv hslot1
+          (fun Δ' hcur hal => haEv Δ' hcur (hRef Δ' hal)) haR (fun k => haSc k CEnv.Below.root)
+          (LocalOrigin.Refines.trans haUs hRef) hid hpush hv1 (by rw [hctx]; exact hhm)
+        exact ⟨G', hp1.trans hp2, id.val, _, hgl, rfl, hR, hCl, hGv⟩
 
 private theorem vec_resize_option_get
     {v v' : alloc.vec.Vec (Option nbe.V)} {n : Usize}
@@ -518,8 +580,8 @@ theorem local_step {W : World} {fs : Proof.Core.Functions}
       | none => simp at hs1
       | some v =>
         cases Result.ok_injective hs1
-        obtain ⟨l, hgl, hr, hcl, hGv⟩ := hinv.extra.localValues i.val v (hgetSpec v rfl)
-        exact ⟨G, EnginePost.refl hinv, l, hgl, hr, hcl, hGv⟩
+        obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := hinv.extra.localValues i.val v (hgetSpec v rfl)
+        exact ⟨G, EnginePost.refl hinv, lid, l, hgl, hidx, hr, hcl, hGv⟩
   | inl u =>
     obtain ⟨⟨r1, self1⟩, hml, hcall⟩ := bind_eq_ok hcall
     obtain ⟨G1, hp1, hmlPost⟩ := h.make_local hinv hml
@@ -528,7 +590,7 @@ theorem local_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       exact ⟨G1, hp1, trivial⟩
     | Ok val =>
-      obtain ⟨l, hgl, hr, hcl, hGv⟩ := hmlPost
+      obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := hmlPost
       have hcall' : (if self1.local_values.len ≤ UScalar.cast .Usize i then do
           let i2 ← UScalar.cast .Usize i + 1#usize
           let v ← alloc.vec.Vec.resize (core.option.Option.Insts.CoreCloneClone
@@ -549,19 +611,19 @@ theorem local_step {W : World} {fs : Proof.Core.Functions}
           intro k x hk
           rcases vec_index_mut_option_set hmut k x hk with ⟨rfl, rfl⟩ | hkOld
           · rw [cast_u32_usize_val]
-            exact ⟨l, hgl, hr, hcl, hGv⟩
+            exact ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩
           · exact hp1.inv.extra.localValues k x (vec_resize_option_get hvRes k x hkOld)
         have hp2 := Inv.setLocalValues hp1.inv hlv'
-        exact ⟨G1, hp1.trans hp2, l, hgl, hr, hcl, hGv⟩
+        exact ⟨G1, hp1.trans hp2, lid, l, hgl, hidx, hr, hcl, hGv⟩
       · obtain ⟨⟨cur, back⟩, hmut, hcall'⟩ := bind_eq_ok hcall'
         obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall')
         have hlv' : LocalValuesOK G1 Δ { self1 with local_values := back (some val) } := by
           intro k x hk
           rcases vec_index_mut_option_set hmut k x hk with ⟨rfl, rfl⟩ | hkOld
           · rw [cast_u32_usize_val]
-            exact ⟨l, hgl, hr, hcl, hGv⟩
+            exact ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩
           · exact hp1.inv.extra.localValues k x hkOld
         have hp2 := Inv.setLocalValues hp1.inv hlv'
-        exact ⟨G1, hp1.trans hp2, l, hgl, hr, hcl, hGv⟩
+        exact ⟨G1, hp1.trans hp2, lid, l, hgl, hidx, hr, hcl, hGv⟩
 
 end Layered.Nbe.Physical

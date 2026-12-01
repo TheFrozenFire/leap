@@ -2303,7 +2303,7 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
       exact ⟨G1, hp1, trivial⟩
     | Ok val =>
-      obtain ⟨l, hGl, hvalR, hclL, hGval⟩ := hlocOut
+      obtain ⟨lid, l, hGl, hidx, hvalR, hclL, hGval⟩ := hlocOut
       obtain ⟨G2, hp2, hvtOut⟩ := hc.value_type hp1.inv hvalR (hclL self1.d.val)
         (by rw [hGval]; rfl) hcall
       have hp12 := hp1.trans hp2
@@ -2321,12 +2321,12 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
         | false =>
           simp only [Bool.false_eq_true, ↓reduceIte]
           intro Δ' hcur hΔ'
-          exact .inferFree hndW (by rw [hcur, hΔ']; exact hp2.ghost.locals Δ.context i.val l hGl)
+          exact .inferFree hndW (by rw [hcur, hΔ']; exact hp2.ghost.locals Δ.context lid l hGl) hidx
         | true =>
           simp only [↓reduceIte]
           exact ⟨⟨Δ.params, Δ.unsafe_, Δ.partial_⟩, hp12.inv.frame.scopeEntry,
             fun Δ' hcur _ _ _ _ hΔ' =>
-              .inferFree hndW (by rw [hcur, hΔ']; exact hp2.ghost.locals Δ.context i.val l hGl)⟩
+              .inferFree hndW (by rw [hcur, hΔ']; exact hp2.ghost.locals Δ.context lid l hGl) hidx⟩
   | «Sort» l =>
     have hnf : ¬ HasFree W e := not_hasFree_of_leaf hndW trivial
     obtain ⟨⟨l1, self1⟩, himp, hcall⟩ := bind_eq_ok hcall

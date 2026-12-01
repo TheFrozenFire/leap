@@ -116,14 +116,14 @@ def ClosureOriginOK (W : World) (G : Ghost) (R : Rd) : Prop :=
     (HasFree W body → ∃ c, G.handles.val v = .dependent c))
 
 /-- Every `LocalInfo` in `R.s.locals` has a readable closed type with usable origin, allocated head
-slot, and context-dependent origin matching `G.locals`. -/
+slot, and context-dependent origin matching `G.locals` at its slot. -/
 def LocalHeadOK (G : Ghost) (R : Rd) : Prop :=
   ∀ (lid : U32) (info : nbe.LocalInfo), R.s.locals.val[lid.val]? = some info →
     ∃ c ty, ReadsVal R info.ty ty ∧ Closed ty ∧
       UsableBy (.dependent c) (G.handles.val info.ty) ∧
       R.slotVal info.head = some (.Neutral (.Local lid) 0#u32) ∧
       G.handles.val info.head = .dependent c ∧
-      G.locals c info.index.val = some ⟨lid.val, ty, info.value⟩
+      G.locals c lid.val = some ⟨info.index.val, ty, info.value⟩
 
 theorem LocalHeadOK.head_isSome {G R} (h : LocalHeadOK G R) :
     ∀ (lid : U32) (info : nbe.LocalInfo), R.s.locals.val[lid.val]? = some info →
@@ -420,24 +420,31 @@ def LocalIdsOK (G : Ghost) (R : Rd) : Prop :=
       info.index = idx ∧ info.value = val ∧ info.head = v ∧
       R.slotVal v = some (.Neutral (.Local lid) 0#u32) ∧
       ReadsVal R info.ty T ∧ Closed T ∧
-      G.locals ctx.val idx.val = some ⟨lid.val, T, val⟩ ∧
+      G.locals ctx.val lid.val = some ⟨idx.val, T, val⟩ ∧
       G.handles.val v = .dependent ctx.val
 
-/-- Neon N2: every live entry in `G.locals` is backed by an entry in `s.locals` at `l.id`,
+/-- Neon N2: every live entry in `G.locals` is backed by the entry in `s.locals` at its slot,
 so preserving `s.locals.len()` across a scoped reduction implies `G1.locals = G.locals`. -/
 def LocalsBackedOK (G : Ghost) (R : Rd) : Prop :=
-  ∀ (c i : Nat) (l : LocalCode), G.locals c i = some l →
-    ∃ (lid : U32) (info : nbe.LocalInfo),
-      lid.val = l.id ∧ R.s.locals.val[lid.val]? = some info ∧
-      info.index.val = i ∧ ReadsVal R info.ty l.ty ∧ info.value = l.value ∧
-      R.slotVal info.head = some (.Neutral (.Local lid) 0#u32) ∧
+  ∀ (c lid : Nat) (l : LocalCode), G.locals c lid = some l →
+    ∃ (lidU : U32) (info : nbe.LocalInfo),
+      lidU.val = lid ∧ R.s.locals.val[lid]? = some info ∧
+      info.index.val = l.index ∧ ReadsVal R info.ty l.ty ∧ info.value = l.value ∧
+      R.slotVal info.head = some (.Neutral (.Local lidU) 0#u32) ∧
       G.handles.val info.head = .dependent c
 
 /-- Every populated entry in `en.local_values` matches `G.locals Δ.context`. -/
 def LocalValuesOK (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop :=
   ∀ (i : Nat) (v : nbe.V), en.local_values.val[i]? = some (some v) →
-    ∃ l, G.locals Δ.context i = some l ∧ ReadsVal (EngineRd en) v (l.code i) ∧
-      Closed (l.code i) ∧ G.handles.val v = .dependent Δ.context
+    ∃ lid l, G.locals Δ.context lid = some l ∧ l.index = i ∧ ReadsVal (EngineRd en) v (l.code lid) ∧
+      Closed (l.code lid) ∧ G.handles.val v = .dependent Δ.context
+
+/-- Every local materialized in `Δ.context` comes from its `Free` index's entry in `en.locals`,
+whose source type evaluates to the local's type in `Δ.context`. -/
+def OpenLocalsOK (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop :=
+  ∀ (lid : Nat) (l : LocalCode), G.locals Δ.context lid = some l →
+    ∃ tyExpr, en.locals.val[l.index]? = some (tyExpr, l.value) ∧
+      Evidence W G.locals (.dependent Δ.context) (.eval CEnv.empty tyExpr l.ty)
 
 /-- Every `true` entry in `s.native` is authorized in `W`. -/
 def NativeOK (W : World) (R : Rd) : Prop :=
@@ -507,7 +514,7 @@ structure LocalsAndExtraOK (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) 
   localIds : LocalIdsOK G (EngineRd en)
   localsBacked : LocalsBackedOK G (EngineRd en)
   localValues : LocalValuesOK G Δ en
-  noOpenLocals : en.locals.val = []
+  openLocals : en.locals.val ≠ [] → OpenLocalsOK W G Δ en
   native : NativeOK W (EngineRd en)
   rules : RulesOK W G (EngineRd en)
   strSupported : en.string_expansion_supported = some true →
@@ -550,9 +557,13 @@ theorem LocalsAndExtraOK.mono {W G G' Δ} {en en' : nbe.Engine}
       hx.vals info.head _ hsv, (hg.vals info.head _ hsv).trans hhd⟩
   localValues i v hget := by
     rw [hlocv] at hget
-    obtain ⟨l, hgl, hr, hcl, hGv⟩ := h.localValues i v hget
-    exact ⟨l, hg.locals _ _ _ hgl, hr.mono hx, hcl, (hg.valOrigin hr).trans hGv⟩
-  noOpenLocals := by rw [hlocs]; exact h.noOpenLocals
+    obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := h.localValues i v hget
+    exact ⟨lid, l, hg.locals _ _ _ hgl, hidx, hr.mono hx, hcl, (hg.valOrigin hr).trans hGv⟩
+  openLocals hne lid l hgl := by
+    rw [hlocs] at hne
+    rw [hgloc] at hgl
+    obtain ⟨ty, h1, h2⟩ := h.openLocals hne lid l hgl
+    exact ⟨ty, by rw [hlocs]; exact h1, by rw [hgloc]; exact h2⟩
   native n yes hmem ht := h.native n yes (hnat ▸ hmem) ht
   rules n rhs l v hmem := by
     rw [hrules] at hmem
@@ -602,6 +613,7 @@ theorem locals_eq_of_same_len {G0 G1 : Ghost} {R0 R1 : Rd}
       rw [h1] at this; cases this
   | some l1 =>
     obtain ⟨lid, info, hlid, hinf1, hidx, hty1, hval, _, hhd1⟩ := hlb1 c i l1 h1
+    subst hlid
     have hlt : lid.val < R0.s.locals.val.length := by
       have := (List.getElem?_eq_some_iff.mp hinf1).1
       omega
@@ -616,11 +628,11 @@ theorem locals_eq_of_same_len {G0 G1 : Ghost} {R0 R1 : Rd}
       rw [hhd0] at h1'
       exact LocalOrigin.dependent.inj h1'
     have htyEq : ty0 = l1.ty := Reads.functional (hty0.mono hx) hty1
-    subst hcEq; subst htyEq; subst hidx
+    subst hcEq; subst htyEq
     cases l1 with
-    | mk id1 ty1 val1 =>
-      simp only at hlid hval
-      subst hlid; subst hval
+    | mk idx1 ty1 val1 =>
+      simp only at hidx hval
+      subst hidx; subst hval
       exact hgl0.symm
 
 /-- Full Route L physical evaluator invariant. -/

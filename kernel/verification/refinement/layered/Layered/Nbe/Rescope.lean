@@ -153,7 +153,7 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
     ∀ ps sc u p, RescopeOk W Δ f → Derives W (Δ.rescope ps sc u p) f := by
   induction h with
   | bound h1 h2 => intro _ _ _ _ _; exact .bound h1 h2
-  | free h1 h2 => intro _ _ _ _ _; exact .free h1 h2
+  | free h1 h2 h3 => intro _ _ _ _ _; exact .free h1 h2 h3
   | sort h1 h2 h3 => intro _ _ _ _ _; exact .sort h1 h2 h3
   | const h1 h2 h3 h4 => intro _ _ _ _ _; exact .const h1 h2 h3 h4
   | nat h1 => intro _ _ _ _ _; exact .nat h1
@@ -462,7 +462,7 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
       cases hm with
       | proj hr => exact .headProj (ihV ps sc u p ⟨hu, hr⟩) (ihP ps sc u p trivial)
   | inferBound h1 h2 _ ih => intro ps sc u p _; exact .inferBound h1 h2 (ih ps sc u p trivial)
-  | inferFree h1 h2 => intro _ _ _ _ _; exact .inferFree h1 h2
+  | inferFree h1 h2 h3 => intro _ _ _ _ _; exact .inferFree h1 h2 h3
   | @inferSort Δ g σ e j u0 h1 h2 hgate =>
     intro ps sc u p hok
     refine .inferSort h1 h2 ?_

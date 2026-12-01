@@ -1116,7 +1116,7 @@ theorem engine_new_of_store_inv {W : World} {G : Ghost}
       localIds := hsinv2.localIds
       localsBacked := hsinv2.localsBacked
       localValues := fun i v hget => by simp [alloc.vec.Vec.new] at hget
-      noOpenLocals := by simp [alloc.vec.Vec.new]
+      openLocals := fun h => absurd (by simp [alloc.vec.Vec.new]) h
       native := hsinv2.native
       rules := hsinv2.rules
       strSupported := fun h => by cases h
