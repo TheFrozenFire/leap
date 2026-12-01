@@ -1600,6 +1600,15 @@ fn cached_build(cache: &crate::build::user_cache::UserCache, out: &Path, hits: &
 /// The source of `LakeOptions`, the resolver of Lake workspaces (elab/lean-meta/LakeOptions.lean).
 const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 
+/// The source of `LeapServer`, the LSP request adapter (elab/lean-meta/LeapServer.lean).
+const LEAP_SERVER: &str = include_str!("../lean-meta/LeapServer.lean");
+
+/// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`).
+pub(crate) fn lsp_server_set(base: &Path) -> PathBuf {
+    let on = ("LEAP_TOOLCHAIN", base.display().to_string());
+    program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on])
+}
+
 /// The dependency set in `dir`, loaded once by this command: the sets a command reads other than the workspace's own
 /// (`.lake/leap/set`, which its build replaces), the toolchain's and those of `~/.cache/leap/sets`, are written once
 /// and never rewritten.
@@ -1952,13 +1961,80 @@ fn program_exit(out: &Path, root: &str, log: &Path) -> (i32, Vec<u8>) {
 
 /// Resolved workspace and dependency-set inputs for one open LSP document.
 pub(crate) struct LspWorkspaceSetup {
+    pub toolchain_dir: PathBuf,
     pub set_dir: PathBuf,
     pub file_path: PathBuf,
     pub module_name: String,
     pub module_settings: Option<String>,
     pub natives: Vec<(String, String)>,
     pub precompiled: Vec<String>,
+    pub src_search_path: String,
+    /// Canonical `file://` URIs of workspace `.lean` files transitively imported by this document.
+    pub import_closure: Vec<String>,
     pub startup_error: Option<String>,
+}
+
+fn default_lean_src_dirs() -> Vec<PathBuf> {
+    let mut dirs = Vec::new();
+    let mut push_lean_src = |root: &Path| {
+        let lean_src = root.join("src/lean");
+        let lake_src = lean_src.join("lake");
+        if lake_src.is_dir() && !dirs.contains(&lake_src) {
+            dirs.push(lake_src);
+        }
+        if lean_src.is_dir() && !dirs.contains(&lean_src) {
+            dirs.push(lean_src);
+        }
+    };
+    if let Some(root) = exe_root() {
+        push_lean_src(&root);
+    }
+    if let Ok(prefix) = try_toolchain_prefix() {
+        push_lean_src(&prefix);
+    }
+    if let Ok(existing) = std::env::var("LEAN_SRC_PATH") {
+        for p in std::env::split_paths(&existing) {
+            if !p.as_os_str().is_empty() && !dirs.contains(&p) {
+                dirs.push(p);
+            }
+        }
+    }
+    dirs
+}
+
+fn plan_src_search_path(plan: Option<&Plan>) -> String {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut seen: rustc_hash::FxHashSet<PathBuf> = Default::default();
+    if let Some(plan) = plan {
+        for m in &plan.modules {
+            let depth = m.name.split('.').count();
+            let mut root = m.file.as_path();
+            let mut ok = true;
+            for _ in 0..depth {
+                match root.parent() {
+                    Some(p) => root = p,
+                    None => {
+                        ok = false;
+                        break;
+                    }
+                }
+            }
+            if ok && !root.as_os_str().is_empty() {
+                let pb = root.to_path_buf();
+                if seen.insert(pb.clone()) {
+                    dirs.push(pb);
+                }
+            }
+        }
+    }
+    for d in default_lean_src_dirs() {
+        if seen.insert(d.clone()) {
+            dirs.push(d);
+        }
+    }
+    std::env::join_paths(dirs)
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
 }
 
 fn try_toolchain_prefix() -> Result<PathBuf, String> {
@@ -2083,12 +2159,15 @@ pub(crate) fn resolve_lsp_document(
         Ok(p) => p,
         Err(err) => {
             return LspWorkspaceSetup {
+                toolchain_dir: PathBuf::new(),
                 set_dir: PathBuf::new(),
                 module_name: standalone_module_name(&file_path),
                 file_path,
                 module_settings: None,
                 natives: Vec::new(),
                 precompiled: Vec::new(),
+                src_search_path: plan_src_search_path(None),
+                import_closure: Vec::new(),
                 startup_error: Some(err),
             };
         }
@@ -2098,12 +2177,15 @@ pub(crate) fn resolve_lsp_document(
         .or_else(|| if lake_mode { find_lake_workspace(workspace_dir) } else { None });
     let Some(ws_dir) = ws_root else {
         return LspWorkspaceSetup {
+            toolchain_dir: base_toolchain.clone(),
             set_dir: base_toolchain,
             module_name: standalone_module_name(&file_path),
             file_path,
             module_settings: None,
             natives: Vec::new(),
             precompiled: Vec::new(),
+            src_search_path: plan_src_search_path(None),
+            import_closure: Vec::new(),
             startup_error: None,
         };
     };
@@ -2113,12 +2195,15 @@ pub(crate) fn resolve_lsp_document(
         Ok(p) => p,
         Err(err) => {
             return LspWorkspaceSetup {
+                toolchain_dir: base_toolchain.clone(),
                 set_dir: base_toolchain,
                 module_name: standalone_module_name(&file_path),
                 file_path,
                 module_settings: None,
                 natives: Vec::new(),
                 precompiled: Vec::new(),
+                src_search_path: plan_src_search_path(None),
+                import_closure: Vec::new(),
                 startup_error: Some(err),
             };
         }
@@ -2126,12 +2211,15 @@ pub(crate) fn resolve_lsp_document(
     let state = ws_dir.join(".lake/leap");
     if let Err(e) = std::fs::create_dir_all(&state) {
         return LspWorkspaceSetup {
+            toolchain_dir: base_toolchain.clone(),
             set_dir: base_toolchain,
             module_name: standalone_module_name(&file_path),
             file_path,
             module_settings: None,
             natives: Vec::new(),
             precompiled: Vec::new(),
+            src_search_path: plan_src_search_path(None),
+            import_closure: Vec::new(),
             startup_error: Some(format!("{}: {e}", state.display())),
         };
     }
@@ -2159,12 +2247,15 @@ pub(crate) fn resolve_lsp_document(
         }
         Err(err) => {
             return LspWorkspaceSetup {
+                toolchain_dir: base_toolchain.clone(),
                 set_dir: base_toolchain,
                 module_name: rel_mod.unwrap_or_else(|| standalone_module_name(&file_path)),
                 file_path,
                 module_settings: None,
                 natives: Vec::new(),
                 precompiled: Vec::new(),
+                src_search_path: plan_src_search_path(None),
+                import_closure: Vec::new(),
                 startup_error: Some(err),
             };
         }
@@ -2191,31 +2282,45 @@ pub(crate) fn resolve_lsp_document(
 
     // Parse buffer imports to determine which workspace imports must be present in the set.
     let base_modules = valid_set_modules(&base_toolchain).unwrap_or_default();
-    let plan_names: rustc_hash::FxHashSet<&str> =
-        plan.modules.iter().map(|m| m.name.as_str()).collect();
+    let plan_by_name: rustc_hash::FxHashMap<&str, &crate::build::plan::Module> =
+        plan.modules.iter().map(|m| (m.name.as_str(), m)).collect();
     let needed_ws_imports: Vec<String> = match crate::build::plan::parse_imports(text) {
         Ok((_, imports)) => imports
             .into_iter()
             .map(|i| i.module)
-            .filter(|m| !base_modules.contains(m) && plan_names.contains(m.as_str()))
+            .filter(|m| !base_modules.contains(m) && plan_by_name.contains_key(m.as_str()))
             .collect(),
         Err(_) => Vec::new(),
     };
 
+    // Compute transitive workspace import closure as canonical `file://` URIs for stale-dependency tracking.
+    let mut import_closure = Vec::new();
+    let mut visited: rustc_hash::FxHashSet<String> = Default::default();
+    let mut queue: std::collections::VecDeque<String> = needed_ws_imports.iter().cloned().collect();
+    while let Some(mod_name) = queue.pop_front() {
+        if !visited.insert(mod_name.clone()) {
+            continue;
+        }
+        if let Some(pm) = plan_by_name.get(mod_name.as_str()) {
+            let dep_canon = pm.file.canonicalize().unwrap_or_else(|_| pm.file.clone());
+            import_closure.push(crate::lsp::protocol::path_to_uri(&dep_canon));
+            for imp in &pm.imports {
+                if !base_modules.contains(&imp.module) && plan_by_name.contains_key(imp.module.as_str()) {
+                    queue.push_back(imp.module.clone());
+                }
+            }
+        }
+    }
+
     let ws_set = ws.set();
+    let mut dep_build_error: Option<String> = None;
     let set_dir = if needed_ws_imports.is_empty() {
         base_toolchain
     } else {
-        let ws_has_all = valid_set_modules(&ws_set)
-            .is_some_and(|mods| needed_ws_imports.iter().all(|m| mods.contains(m)));
-        let should_build = match build_mode {
-            crate::lsp::protocol::DependencyBuildMode::Never => false,
-            crate::lsp::protocol::DependencyBuildMode::Once => !ws_has_all,
-            crate::lsp::protocol::DependencyBuildMode::Always => true,
-        };
+        let should_build = !matches!(build_mode, crate::lsp::protocol::DependencyBuildMode::Never);
         if should_build {
             // Build ONLY the imported modules (never the open file itself) via a child `leap` build
-            // or `Workspace::build` so any build failure cannot abort the watchdog process.
+            // so any build failure cannot abort the watchdog process.
             let mut cmd = Command::new(std::env::current_exe().expect("current exe"));
             cmd.arg("-d")
                 .arg(&ws.dir)
@@ -2232,11 +2337,25 @@ pub(crate) fn resolve_lsp_document(
                 use std::os::unix::process::CommandExt;
                 cmd.arg0("leap");
             }
-            if let Ok(out) = cmd.output()
-                && !out.status.success()
-            {
-                let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stdout);
-                let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stderr);
+            match cmd.output() {
+                Ok(out) if !out.status.success() => {
+                    let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stdout);
+                    let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stderr);
+                    let stdout_s = String::from_utf8_lossy(&out.stdout);
+                    let stderr_s = String::from_utf8_lossy(&out.stderr);
+                    let detail = if !stderr_s.trim().is_empty() {
+                        stderr_s.trim().to_owned()
+                    } else if !stdout_s.trim().is_empty() {
+                        stdout_s.trim().to_owned()
+                    } else {
+                        format!("dependency build exited with {}", out.status)
+                    };
+                    dep_build_error = Some(format!("Failed to build dependencies:\n{detail}"));
+                }
+                Err(e) => {
+                    dep_build_error = Some(format!("Failed to invoke dependency build: {e}"));
+                }
+                Ok(_) => {}
             }
         }
         if valid_set_modules(&ws_set).is_some() {
@@ -2258,14 +2377,18 @@ pub(crate) fn resolve_lsp_document(
         Vec::new()
     };
 
+    let src_search_path = plan_src_search_path(Some(&plan));
     LspWorkspaceSetup {
+        toolchain_dir: ws.base,
         set_dir,
         file_path,
         module_name,
         module_settings,
         natives,
         precompiled,
-        startup_error: None,
+        src_search_path,
+        import_closure,
+        startup_error: dep_build_error,
     }
 }
 

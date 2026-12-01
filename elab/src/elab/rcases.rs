@@ -59,8 +59,12 @@ impl<C: Core> Elab<C> {
         self.m.st_ref().names.last_str(n).unwrap_or("").to_string()
     }
 
-    /// Lean's `RCasesPatt.parse`.
+    /// Lean's `RCasesPatt.parse`. An identifier a macro spliced into a pattern (`⟨a, $h⟩` with `h : Ident`) is the
+    /// `rcasesPat.one` that Lean's `Coe Ident (TSyntax `rcasesPat)` makes of it when the quotation is elaborated.
     fn parse_pat(&mut self, s: &Syntax) -> R<Pat> {
+        if let Some(n) = s.ident_name() {
+            return Ok(Pat::One(n));
+        }
         match self.last_kind(s).as_str() {
             "rcasesPatLo" => {
                 let p = self.parse_pat(&s.arg(0))?;

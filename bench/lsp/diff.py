@@ -557,6 +557,656 @@ def run_workspace_edit_session(client: LspClient, file_path: Path) -> dict[str, 
     }
 
 
+def normalize_rpcrefs(val: Any) -> Any:
+    """Alpha-rename opaque `{"__rpcref": "<decimal>"}` handles deterministically for diffing."""
+    mapping: dict[str, str] = {}
+
+    def walk(x: Any) -> Any:
+        if isinstance(x, dict):
+            if list(x.keys()) == ["__rpcref"] and isinstance(x["__rpcref"], str):
+                ref = x["__rpcref"]
+                if ref not in mapping:
+                    mapping[ref] = f"ref#{len(mapping)}"
+                return {"__rpcref": mapping[ref]}
+            return {k: walk(v) for k, v in x.items()}
+        if isinstance(x, list):
+            return [walk(e) for e in x]
+        if isinstance(x, str):
+            return UNIQ_RE.sub(r"\1._", x)
+        return x
+
+    return walk(val)
+
+
+def find_first_rpcref(val: Any) -> dict[str, str] | None:
+    if isinstance(val, dict):
+        if list(val.keys()) == ["__rpcref"] and isinstance(val["__rpcref"], str):
+            return val
+        for v in val.values():
+            found = find_first_rpcref(v)
+            if found is not None:
+                return found
+    elif isinstance(val, list):
+        for e in val:
+            found = find_first_rpcref(e)
+            if found is not None:
+                return found
+    return None
+
+
+def find_first_info_rpcref(val: Any) -> dict[str, str] | None:
+    """Find the first `WithRpcRef InfoWithCtx` (`{"info": {"__rpcref": "..."}}`) inside a `CodeWithInfos`."""
+    if isinstance(val, dict):
+        info = val.get("info")
+        if isinstance(info, dict) and list(info.keys()) == ["__rpcref"] and isinstance(info["__rpcref"], str):
+            return info
+        for v in val.values():
+            found = find_first_info_rpcref(v)
+            if found is not None:
+                return found
+    elif isinstance(val, list):
+        for e in val:
+            found = find_first_info_rpcref(e)
+            if found is not None:
+                return found
+    return None
+
+
+def find_first_lazy_trace_rpcref(val: Any) -> dict[str, str] | None:
+    """Find the first `{"lazy": {"__rpcref": "..."}}` trace children ref inside an `InteractiveMessage`."""
+    if isinstance(val, dict):
+        lazy = val.get("lazy")
+        if isinstance(lazy, dict) and list(lazy.keys()) == ["__rpcref"] and isinstance(lazy["__rpcref"], str):
+            return lazy
+        for v in val.values():
+            found = find_first_lazy_trace_rpcref(v)
+            if found is not None:
+                return found
+    elif isinstance(val, list):
+        for e in val:
+            found = find_first_lazy_trace_rpcref(e)
+            if found is not None:
+                return found
+    return None
+
+
+def _pos_le(a: dict[str, int], b: dict[str, int]) -> bool:
+    return (a["line"], a["character"]) <= (b["line"], b["character"])
+
+
+def normalize_locations(links: Any, workspace_root: Path) -> Any:
+    if not isinstance(links, list):
+        return links
+    out = []
+    ws_uri = path_to_uri(workspace_root)
+    for link in links:
+        if not isinstance(link, dict):
+            out.append(link)
+            continue
+        item = dict(link)
+        uri = item.get("targetUri", "")
+        if isinstance(uri, str):
+            if uri.startswith(ws_uri):
+                item["targetUri"] = "<WS>" + uri[len(ws_uri):]
+            elif "/src/lean/" in uri:
+                item["targetUri"] = "<LEAN_SRC>/" + uri.split("/src/lean/", 1)[1]
+        # Stock's Watchdog replaces `targetRange` with `.ilean`'s `targetSelectionRange`, whereas
+        # FileWorker / leap return the full declaration range from `declRangeExt` as `targetRange`.
+        # Verify `targetRange` encloses `targetSelectionRange`, then compare exact URI, origin, and selection.
+        tr = item.get("targetRange")
+        tsr = item.get("targetSelectionRange")
+        if isinstance(tr, dict) and isinstance(tsr, dict):
+            if not (_pos_le(tr["start"], tsr["start"]) and _pos_le(tsr["end"], tr["end"])):
+                raise AssertionError(f"targetRange {tr} does not enclose targetSelectionRange {tsr}")
+            item["targetRange"] = tsr
+        out.append(item)
+    return out
+
+
+def run_interactive_session(client: LspClient, file_path: Path) -> dict[str, Any]:
+    init_res = client.initialize()
+    caps = init_res.get("capabilities", {})
+    for cap in ("hoverProvider", "definitionProvider", "declarationProvider", "typeDefinitionProvider"):
+        if not caps.get(cap):
+            raise AssertionError(f"[{client.label}] missing capability {cap}: {caps}")
+    rpc_prov = caps.get("experimental", {}).get("rpcProvider")
+    if not rpc_prov or rpc_prov.get("rpcWireFormat") != "v1":
+        raise AssertionError(f"[{client.label}] unexpected rpcProvider: {rpc_prov}")
+
+    uri = path_to_uri(file_path)
+    src = (
+        "import Std\n"
+        "\n"
+        "/-- Docstring for helper `addOne`. -/\n"
+        "def addOne (n : Nat) : Nat := n + 1\n"
+        "\n"
+        "theorem addOne_eq (k : Nat) : addOne k = k + 1 := by\n"
+        "  unfold addOne\n"
+        "  rfl\n"
+        "\n"
+        "def useStd : Nat := Nat.add (addOne 2) 3\n"
+        "\n"
+        "#check addOne\n"
+        "\n"
+        "set_option trace.Meta.Tactic.simp true in\n"
+        "theorem simp_trace (x : Nat) : x + 0 = x := by simp\n"
+    )
+    file_path.write_text(src, encoding="utf-8")
+    client.did_open(uri, src, version=1)
+    t_open = client.wait_for_diagnostics(uri, 1)
+
+    def pos_params(line: int, ch: int) -> dict[str, Any]:
+        return {"textDocument": {"uri": uri}, "position": {"line": line, "character": ch}}
+
+    # 1. Hover: local var, documented def, tactic ref
+    hover_local = client.request("textDocument/hover", pos_params(3, 30)).get("result")
+    hover_def = client.request("textDocument/hover", pos_params(6, 10)).get("result")
+
+    # 2. Go-to-definition / declaration / typeDefinition
+    def_import = normalize_locations(
+        client.request("textDocument/definition", pos_params(0, 8)).get("result"), file_path.parent
+    )
+    def_binder = normalize_locations(
+        client.request("textDocument/definition", pos_params(3, 30)).get("result"), file_path.parent
+    )
+    def_local = normalize_locations(
+        client.request("textDocument/definition", pos_params(6, 10)).get("result"), file_path.parent
+    )
+    def_core = normalize_locations(
+        client.request("textDocument/definition", pos_params(9, 22)).get("result"), file_path.parent
+    )
+    typedef_addone = normalize_locations(
+        client.request("textDocument/typeDefinition", pos_params(9, 30)).get("result"), file_path.parent
+    )
+
+    # 3. Plain goals & plain term goal
+    plain_goal_before = client.request("$/lean/plainGoal", pos_params(6, 2)).get("result")
+    plain_goal_after = client.request("$/lean/plainGoal", pos_params(6, 15)).get("result")
+    plain_term_goal = client.request("$/lean/plainTermGoal", pos_params(3, 30)).get("result")
+
+    # 4. RPC session: connect -> interactive goals, term goal, diagnostics, infoToInteractive, getGoToLocation -> keepAlive -> release
+    conn = client.request("$/lean/rpc/connect", {"uri": uri})
+    if "error" in conn or not isinstance(conn.get("result", {}).get("sessionId"), str):
+        raise AssertionError(f"[{client.label}] rpc/connect failed: {conn}")
+    sid = conn["result"]["sessionId"]
+
+    def rpc_call(method: str, params: Any, line: int = 6, ch: int = 2, session_id: str = sid) -> dict[str, Any]:
+        return client.request(
+            "$/lean/rpc/call",
+            {
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": ch},
+                "sessionId": session_id,
+                "method": method,
+                "params": params,
+            },
+        )
+
+    igoals_before = rpc_call("Lean.Widget.getInteractiveGoals", pos_params(6, 2), 6, 2)
+    igoals_after = rpc_call("Lean.Widget.getInteractiveGoals", pos_params(6, 15), 6, 15)
+    iterm_goal = rpc_call("Lean.Widget.getInteractiveTermGoal", pos_params(3, 30), 3, 30)
+    idiags = rpc_call("Lean.Widget.getInteractiveDiagnostics", {"lineRange": {"start": 10, "end": 12}}, 11, 0)
+
+    # Exercise infoToInteractive + getGoToLocation on a live `InfoWithCtx` rpcref returned by getInteractiveGoals
+    raw_ref = find_first_info_rpcref(igoals_before.get("result"))
+    if raw_ref is None:
+        raise AssertionError(f"[{client.label}] no InfoWithCtx rpcref in getInteractiveGoals: {igoals_before}")
+    popup_resp = rpc_call("Lean.Widget.InteractiveDiagnostics.infoToInteractive", raw_ref, 6, 2)
+    if "error" in popup_resp or popup_resp.get("result") is None:
+        raise AssertionError(f"[{client.label}] infoToInteractive failed: {popup_resp}")
+    popup_res = popup_resp.get("result")
+    goto_resp = rpc_call("Lean.Widget.getGoToLocation", {"kind": "definition", "info": raw_ref}, 6, 2)
+    if "error" in goto_resp:
+        raise AssertionError(f"[{client.label}] getGoToLocation failed: {goto_resp}")
+    goto_res = normalize_locations(goto_resp.get("result"), file_path.parent)
+    client.notify("$/lean/rpc/release", {"uri": uri, "sessionId": sid, "refs": [raw_ref]})
+
+    # Exercise highlightMatches on the `#check addOne` interactive diagnostic message
+    idiags_res = idiags.get("result") or []
+    if not idiags_res:
+        raise AssertionError(f"[{client.label}] expected #check interactive diagnostic, got {idiags}")
+    hl_resp = rpc_call(
+        "Lean.Widget.highlightMatches",
+        {"query": "addOne", "msg": idiags_res[0]["message"]},
+        11,
+        0,
+    )
+    if "error" in hl_resp or hl_resp.get("result") is None:
+        raise AssertionError(f"[{client.label}] highlightMatches failed: {hl_resp}")
+
+    # Exercise lazyTraceChildrenToInteractive on `simp_trace` (lines 13-14)
+    trace_diags = rpc_call(
+        "Lean.Widget.getInteractiveDiagnostics", {"lineRange": {"start": 13, "end": 15}}, 14, 0
+    ).get("result")
+    lazy_ref = find_first_lazy_trace_rpcref(trace_diags)
+    lazy_children = None
+    if lazy_ref is not None:
+        lazy_resp = rpc_call("Lean.Widget.lazyTraceChildrenToInteractive", lazy_ref, 14, 0)
+        if "error" in lazy_resp:
+            raise AssertionError(f"[{client.label}] lazyTraceChildrenToInteractive failed: {lazy_resp}")
+        lazy_children = lazy_resp.get("result")
+
+    client.notify("$/lean/rpc/keepAlive", {"uri": uri, "sessionId": sid})
+
+    # Verify invalid session returns -32900 (RpcNeedsReconnect)
+    bad_sess = rpc_call("Lean.Widget.getInteractiveGoals", pos_params(6, 2), 6, 2, session_id="999999999")
+    bad_code = bad_sess.get("error", {}).get("code")
+    if bad_code != -32900:
+        raise AssertionError(f"[{client.label}] expected -32900 for invalid RPC session, got {bad_sess}")
+
+    # Incremental edit at EOF: append a new theorem, verify BOTH reused prefix AND new bottom theorem answer queries
+    extra = "\ntheorem addOne_zero : addOne 0 = 1 := by\n  unfold addOne\n  rfl\n"
+    client.did_change(
+        uri,
+        2,
+        [{"range": {"start": {"line": 15, "character": 0}, "end": {"line": 15, "character": 0}}, "text": extra}],
+    )
+    t_v2 = client.wait_for_diagnostics(uri, 2)
+    v2_prefix_hover = client.request("textDocument/hover", pos_params(6, 10)).get("result")
+    v2_new_goal = client.request("$/lean/plainGoal", pos_params(17, 15)).get("result")
+
+    client.did_close(uri)
+    code = client.shutdown_and_exit()
+    if code != 0:
+        raise AssertionError(f"[{client.label}] server exited with code {code}")
+
+    return {
+        "open_ms": round(t_open * 1000, 1),
+        "v2_ms": round(t_v2 * 1000, 1),
+        "hover_local": hover_local,
+        "hover_def": hover_def,
+        "def_import": def_import,
+        "def_binder": def_binder,
+        "def_local": def_local,
+        "def_core": def_core,
+        "typedef_addone": typedef_addone,
+        "plain_goal_before": plain_goal_before,
+        "plain_goal_after": plain_goal_after,
+        "plain_term_goal": plain_term_goal,
+        "igoals_before": normalize_rpcrefs(igoals_before.get("result")),
+        "igoals_after": normalize_rpcrefs(igoals_after.get("result")),
+        "iterm_goal": normalize_rpcrefs(iterm_goal.get("result")),
+        "idiags": normalize_rpcrefs(idiags_res),
+        "highlight_matches": normalize_rpcrefs(hl_resp.get("result")),
+        "lazy_trace_nonempty": bool(lazy_children),
+        "popup": normalize_rpcrefs(popup_res),
+        "rpc_goto": goto_res,
+        "invalid_session_code": bad_code,
+        "v2_prefix_hover": v2_prefix_hover,
+        "v2_new_goal": v2_new_goal,
+    }
+
+
+def run_widgets_session(client: LspClient, file_path: Path) -> dict[str, Any]:
+    """M3 differential suite: OptionInfo hover, include_str, @[widget_module], #widget,
+    show_panel_widgets (local + erase), getWidgets, getWidgetSource, custom @[server_rpc_method]
+    (initial + edited body after didChange), and InteractiveDiagnostics.msgToInteractive."""
+    js_path = file_path.parent / "widget.js"
+    js_text = "export default function () { return 'leap-widget-ok'; }\n"
+    js_path.write_text(js_text, encoding="utf-8")
+
+    uri = path_to_uri(file_path)
+    v1 = (
+        "import Lean.Widget.UserWidget\n"               # 0
+        "import Lean.Widget.Commands\n"                 # 1
+        "import Lean.Widget.InteractiveDiagnostic\n"    # 2
+        "set_option pp.all false\n"                     # 3
+        "@[widget_module]\n"                            # 4
+        "def myWidget : Lean.Widget.Module where\n"     # 5
+        "  javascript := include_str \"widget.js\"\n"   # 6
+        "#widget myWidget with Lean.Json.mkObj [(\"k\", 42)]\n"  # 7
+        "show_panel_widgets [local myWidget]\n"         # 8
+        "def afterShow : Nat := 1\n"                    # 9
+        "show_panel_widgets [-myWidget]\n"              # 10
+        "def afterHide : Nat := 2\n"                    # 11
+        "@[server_rpc_method]\n"                        # 12
+        "def myRpc (n : Nat) : Lean.Server.RequestM (Lean.Server.RequestTask Nat) :=\n"  # 13
+        "  return .pure (n + 10)\n"                     # 14
+        "@[server_rpc_method]\n"                        # 15
+        "def mkMsgRef (_ : Unit) : Lean.Server.RequestM (Lean.Server.RequestTask (Lean.Server.WithRpcRef Lean.MessageData)) :=\n"  # 16
+        "  return .pure (← Lean.Server.WithRpcRef.mk (.ofFormat (.text \"hello from rpc\")))\n"  # 17
+    )
+    client.initialize(uri)
+    client.did_open(uri, v1, version=1)
+    t_open = client.wait_for_diagnostics(uri, 1)
+
+    def pos_params(line: int, ch: int) -> dict[str, Any]:
+        return {"textDocument": {"uri": uri}, "position": {"line": line, "character": ch}}
+
+    # 1. OptionInfo hover on `pp.all` (line 3, col 12)
+    hover_option = client.request("textDocument/hover", pos_params(3, 12)).get("result")
+
+    # 2. RPC connect
+    conn = client.request("$/lean/rpc/connect", {"uri": uri})
+    if "error" in conn or not isinstance(conn.get("result", {}).get("sessionId"), str):
+        raise AssertionError(f"[{client.label}] rpc/connect failed: {conn}")
+    sid = conn["result"]["sessionId"]
+
+    def rpc_call(method: str, params: Any, line: int, ch: int) -> dict[str, Any]:
+        return client.request(
+            "$/lean/rpc/call",
+            {
+                "textDocument": {"uri": uri},
+                "position": {"line": line, "character": ch},
+                "sessionId": sid,
+                "method": method,
+                "params": params,
+            },
+        )
+
+    # 3. getWidgets on `#widget` (line 7), `afterShow` (line 9), `afterHide` (line 11)
+    w_cmd = rpc_call("Lean.Widget.getWidgets", {"line": 7, "character": 0}, 7, 0)
+    if "error" in w_cmd:
+        raise AssertionError(f"[{client.label}] getWidgets(line 7) failed: {w_cmd}")
+    w_shown = rpc_call("Lean.Widget.getWidgets", {"line": 9, "character": 0}, 9, 0)
+    if "error" in w_shown:
+        raise AssertionError(f"[{client.label}] getWidgets(line 9) failed: {w_shown}")
+    w_hidden = rpc_call("Lean.Widget.getWidgets", {"line": 11, "character": 0}, 11, 0)
+    if "error" in w_hidden:
+        raise AssertionError(f"[{client.label}] getWidgets(line 11) failed: {w_hidden}")
+
+    # 4. getWidgetSource using the javascriptHash from getWidgets
+    widgets_list = (w_cmd.get("result") or {}).get("widgets") or []
+    if not widgets_list:
+        raise AssertionError(f"[{client.label}] expected widget on line 7, got {w_cmd}")
+    js_hash = widgets_list[0]["javascriptHash"]
+    w_src = rpc_call(
+        "Lean.Widget.getWidgetSource",
+        {"hash": js_hash, "pos": {"line": 7, "character": 0}},
+        7,
+        0,
+    )
+    if "error" in w_src:
+        raise AssertionError(f"[{client.label}] getWidgetSource failed: {w_src}")
+
+    # 5. Custom @[server_rpc_method] initial call
+    rpc_v1 = rpc_call("myRpc", 5, 14, 0)
+    if "error" in rpc_v1:
+        raise AssertionError(f"[{client.label}] myRpc v1 failed: {rpc_v1}")
+
+    # 6. msgToInteractive via custom RPC returning WithRpcRef MessageData
+    msg_ref_resp = rpc_call("mkMsgRef", {}, 17, 0)
+    if "error" in msg_ref_resp:
+        raise AssertionError(f"[{client.label}] mkMsgRef failed: {msg_ref_resp}")
+    msg_interactive = rpc_call(
+        "Lean.Widget.InteractiveDiagnostics.msgToInteractive",
+        {"msg": msg_ref_resp["result"], "indent": 0},
+        17,
+        0,
+    )
+    if "error" in msg_interactive:
+        raise AssertionError(f"[{client.label}] msgToInteractive failed: {msg_interactive}")
+
+    # 7. Edit custom @[server_rpc_method] body in-place (`n + 10` -> `n + 100`) and call again!
+    client.did_change(
+        uri,
+        2,
+        [{"range": {"start": {"line": 14, "character": 0}, "end": {"line": 15, "character": 0}},
+          "text": "  return .pure (n + 100)\n"}],
+    )
+    t_v2 = client.wait_for_diagnostics(uri, 2)
+    rpc_v2 = rpc_call("myRpc", 5, 14, 0)
+    if "error" in rpc_v2:
+        raise AssertionError(f"[{client.label}] myRpc v2 failed: {rpc_v2}")
+
+    client.did_close(uri)
+    code = client.shutdown_and_exit()
+    if code != 0:
+        raise AssertionError(f"[{client.label}] server exited with code {code}")
+
+    return {
+        "open_ms": round(t_open * 1000, 1),
+        "v2_ms": round(t_v2 * 1000, 1),
+        "hover_option": hover_option,
+        "widgets_cmd": normalize_rpcrefs(w_cmd.get("result")),
+        "widgets_shown": normalize_rpcrefs(w_shown.get("result")),
+        "widgets_hidden": normalize_rpcrefs(w_hidden.get("result")),
+        "widget_source": w_src.get("result"),
+        "rpc_v1": rpc_v1.get("result"),
+        "rpc_v2": rpc_v2.get("result"),
+        "msg_interactive": normalize_rpcrefs(msg_interactive.get("result")),
+    }
+
+
+def wait_for_diag_predicate(
+    client: LspClient, uri: str, pred: Any, timeout: float = 15.0
+) -> list[dict[str, Any]]:
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        with client._lock:
+            cur = list(client.diagnostics.by_uri.get(uri, []))
+        if pred(cur):
+            return cur
+        time.sleep(0.05)
+    with client._lock:
+        cur = list(client.diagnostics.by_uri.get(uri, []))
+    raise TimeoutError(f"[{client.label}] timed out waiting for diagnostic condition on {uri}; last={cur}")
+
+
+def run_stale_dep_session(client: LspClient, ws_dir: Path) -> dict[str, Any]:
+    """M3 differential suite: workspace dependency build on didOpen(once), watched-file stale-dep
+    sticky diagnostic (LSP + getInteractiveDiagnostics), sticky persistence across didChange,
+    Restart File (didClose + didOpen(once)) incremental dependency rebuild, and didSave stale-dep."""
+    lib_a = ws_dir / "M3Ws" / "LibA.lean"
+    lib_b = ws_dir / "M3Ws" / "LibB.lean"
+    uri_a = path_to_uri(lib_a)
+    uri_b = path_to_uri(lib_b)
+    text_b_v1 = "import M3Ws.LibA\ndef check : Nat := secret\n#check secret\n"
+    text_b_v2 = text_b_v1 + "-- edited\n"
+
+    # Reset LibA to v1 before starting this server's session
+    lib_a.write_text("def secret : Nat := 10\n", encoding="utf-8")
+    lib_b.write_text(text_b_v1, encoding="utf-8")
+
+    client.initialize(path_to_uri(ws_dir))
+    client.did_open(uri_b, text_b_v1, version=1, dependency_build_mode="once")
+    t_open = client.wait_for_diagnostics(uri_b, 1)
+    v1_diags = normalize_diagnostics(client.diagnostics.by_uri.get(uri_b, []), ws_dir)
+    # Give stock's async `$/lean/importClosure` worker->watchdog notification a brief moment to land.
+    time.sleep(0.5)
+
+    # Modify LibA on disk and notify watched-file change -> sticky diagnostic must appear on LibB
+    lib_a.write_text("def secret : String := \"updated\"\n", encoding="utf-8")
+    client.notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": uri_a, "type": 2}]})
+    has_stale = lambda ds: any("Restart File" in (d.get("message") or "") for d in ds)
+    stale_raw = wait_for_diag_predicate(client, uri_b, has_stale, timeout=15.0)
+    stale_diags = normalize_diagnostics(stale_raw, ws_dir)
+
+    # Verify sticky diagnostic also appears in getInteractiveDiagnostics
+    conn = client.request("$/lean/rpc/connect", {"uri": uri_b})
+    if "error" in conn or not isinstance(conn.get("result", {}).get("sessionId"), str):
+        raise AssertionError(f"[{client.label}] rpc/connect failed: {conn}")
+    sid = conn["result"]["sessionId"]
+    idiags_stale = client.request(
+        "$/lean/rpc/call",
+        {
+            "textDocument": {"uri": uri_b},
+            "position": {"line": 0, "character": 0},
+            "sessionId": sid,
+            "method": "Lean.Widget.getInteractiveDiagnostics",
+            "params": {},
+        },
+    )
+    if "error" in idiags_stale:
+        raise AssertionError(f"[{client.label}] getInteractiveDiagnostics failed: {idiags_stale}")
+    idiags_has_stale = any(
+        "Restart File" in json.dumps(d.get("message"))
+        for d in (idiags_stale.get("result") or [])
+    )
+
+    # Edit LibB: sticky diagnostic must persist across didChange
+    client.did_change(
+        uri_b,
+        2,
+        [{"range": {"start": {"line": 3, "character": 0}, "end": {"line": 3, "character": 0}}, "text": "-- edited\n"}],
+    )
+    client.wait_for_diagnostics(uri_b, 2)
+    after_edit_diags = normalize_diagnostics(client.diagnostics.by_uri.get(uri_b, []), ws_dir)
+
+    # Restart File (didClose + didOpen with dependencyBuildMode="once") -> rebuilds LibA, clears sticky, new type error!
+    client.did_close(uri_b)
+    client.did_open(uri_b, text_b_v2, version=1, dependency_build_mode="once")
+    t_restart = client.wait_for_diagnostics(uri_b, 1)
+    restarted_diags = normalize_diagnostics(client.diagnostics.by_uri.get(uri_b, []), ws_dir)
+    # Give stock's async `$/lean/importClosure` notification a brief moment to land after restart.
+    time.sleep(0.5)
+
+    # Now trigger stale-dep via didSave on LibA
+    lib_a.write_text("def secret : Nat := 99\n", encoding="utf-8")
+    client.did_save(uri_a)
+    didsave_raw = wait_for_diag_predicate(client, uri_b, has_stale, timeout=15.0)
+    didsave_has_stale = has_stale(didsave_raw)
+
+    client.did_close(uri_b)
+    code = client.shutdown_and_exit()
+    if code != 0:
+        raise AssertionError(f"[{client.label}] server exited with code {code}")
+
+    return {
+        "open_ms": round(t_open * 1000, 1),
+        "restart_ms": round(t_restart * 1000, 1),
+        "v1_diags": v1_diags,
+        "stale_diags": stale_diags,
+        "idiags_has_stale": idiags_has_stale,
+        "after_edit_diags": after_edit_diags,
+        "restarted_diags": restarted_diags,
+        "didsave_has_stale": didsave_has_stale,
+    }
+
+
+def run_features_session(client: LspClient, file_path: Path) -> dict[str, Any]:
+    """Post-M3 differential suite: completion + completionItem/resolve + import completion,
+    documentHighlight, documentSymbol, foldingRange, signatureHelp, semanticTokens (full & range),
+    inlayHint, and codeAction + codeAction/resolve."""
+    uri = path_to_uri(file_path)
+    src = (
+        "import Std\n"                                   # 0
+        "\n"                                             # 1
+        "namespace Demo\n"                               # 2
+        "/-- Adds two nats. -/\n"                        # 3
+        "def addTwo (x y : Nat) : Nat :=\n"              # 4
+        "  x + y + x\n"                                  # 5
+        "\n"                                             # 6
+        "def useAdd (n : Nat) : Nat :=\n"                # 7
+        "  addTwo n 1\n"                                 # 8
+        "\n"                                             # 9
+        "theorem todo : True := by\n"                    # 10
+        "  sorry\n"                                      # 11
+        "\n"                                             # 12
+        "def dotComplete (n : Nat) : Nat := n.su\n"      # 13
+        "def sigTest : Nat := Nat.add 1 \n"              # 14
+        "end Demo\n"                                     # 15
+    )
+    init = client.initialize(uri)
+    caps = init.get("capabilities") or {}
+    for cap in (
+        "completionProvider",
+        "documentHighlightProvider",
+        "documentSymbolProvider",
+        "foldingRangeProvider",
+        "semanticTokensProvider",
+        "codeActionProvider",
+        "inlayHintProvider",
+        "signatureHelpProvider",
+    ):
+        if not caps.get(cap):
+            raise AssertionError(f"[{client.label}] missing capability {cap}: {caps}")
+
+    client.did_open(uri, src, version=1)
+    t_open = client.wait_for_diagnostics(uri, 1)
+
+    def pos_params(line: int, ch: int) -> dict[str, Any]:
+        return {"textDocument": {"uri": uri}, "position": {"line": line, "character": ch}}
+
+    # 1. Completion (dot completion on `n.su`) + completionItem/resolve on `succ`
+    comp_resp = client.request("textDocument/completion", pos_params(13, 39))
+    if "error" in comp_resp:
+        raise AssertionError(f"[{client.label}] completion failed: {comp_resp}")
+    comp_items = (comp_resp.get("result") or {}).get("items") or []
+    comp_labels = sorted(it.get("label") for it in comp_items if isinstance(it, dict))
+    succ_item = next((it for it in comp_items if isinstance(it, dict) and it.get("label") == "succ"), None)
+    if succ_item is None:
+        raise AssertionError(f"[{client.label}] expected 'succ' in dot completions, got {comp_labels[:20]}")
+    resolved = client.request("completionItem/resolve", succ_item)
+    if "error" in resolved:
+        raise AssertionError(f"[{client.label}] completionItem/resolve failed: {resolved}")
+    resolved_detail = (resolved.get("result") or {}).get("detail")
+
+    # 2. Import completion on `import Std` (line 0, col 10)
+    imp_comp = client.request("textDocument/completion", pos_params(0, 10))
+    if "error" in imp_comp:
+        raise AssertionError(f"[{client.label}] import completion failed: {imp_comp}")
+    imp_items = (imp_comp.get("result") or {}).get("items") or []
+    imp_has_std = any(isinstance(it, dict) and it.get("label") == "Std" for it in imp_items)
+
+    # 3. DocumentHighlight on `x` (line 5, col 2) and `addTwo` (line 8, col 3)
+    hl_var = client.request("textDocument/documentHighlight", pos_params(5, 2)).get("result")
+    hl_def = client.request("textDocument/documentHighlight", pos_params(8, 3)).get("result")
+
+    # 4. DocumentSymbol
+    doc_sym = client.request("textDocument/documentSymbol", {"textDocument": {"uri": uri}}).get("result")
+
+    # 5. FoldingRange
+    folding = client.request("textDocument/foldingRange", {"textDocument": {"uri": uri}}).get("result")
+
+    # 6. SignatureHelp on `Nat.add 1 ` (line 14, col 31)
+    sig_help = client.request("textDocument/signatureHelp", pos_params(14, 31)).get("result")
+
+    # 7. SemanticTokens full & range
+    sem_full = client.request("textDocument/semanticTokens/full", {"textDocument": {"uri": uri}}).get("result")
+    sem_range = client.request(
+        "textDocument/semanticTokens/range",
+        {
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 10, "character": 0}, "end": {"line": 12, "character": 0}},
+        },
+    ).get("result")
+
+    # 8. InlayHint
+    inlay = client.request(
+        "textDocument/inlayHint",
+        {
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 0, "character": 0}, "end": {"line": 15, "character": 0}},
+        },
+    )
+    if "error" in inlay:
+        raise AssertionError(f"[{client.label}] inlayHint failed: {inlay}")
+
+    # 9. CodeAction (on `sorry` line 11)
+    ca_resp = client.request(
+        "textDocument/codeAction",
+        {
+            "textDocument": {"uri": uri},
+            "range": {"start": {"line": 11, "character": 2}, "end": {"line": 11, "character": 7}},
+            "context": {"diagnostics": []},
+        },
+    )
+    if "error" in ca_resp:
+        raise AssertionError(f"[{client.label}] codeAction failed: {ca_resp}")
+
+    client.did_close(uri)
+    code = client.shutdown_and_exit()
+    if code != 0:
+        raise AssertionError(f"[{client.label}] server exited with code {code}")
+
+    return {
+        "open_ms": round(t_open * 1000, 1),
+        "comp_labels": comp_labels,
+        "resolved_detail": resolved_detail,
+        "imp_has_std": imp_has_std,
+        "hl_var": hl_var,
+        "hl_def": hl_def,
+        "doc_sym": doc_sym,
+        "folding": folding,
+        "sig_help": sig_help,
+        "sem_full": sem_full,
+        "sem_range": sem_range,
+        "inlay": inlay.get("result"),
+        "code_actions": ca_resp.get("result"),
+    }
+
+
 def compare_diag_lists(stock: list[dict[str, Any]], leap: list[dict[str, Any]], context: str) -> list[str]:
     diffs: list[str] = []
     if len(stock) != len(leap):
@@ -578,7 +1228,11 @@ def main() -> int:
     ap = argparse.ArgumentParser(description="Differential LSP harness: stock Lean vs leap")
     ap.add_argument("--stock", required=True, help="Stock server command, e.g. 'lean --server' or 'lake serve --'")
     ap.add_argument("--leap", required=True, help="Leap server command, e.g. '/path/to/leap-elab serve'")
-    ap.add_argument("--suite", choices=["lifecycle", "diagnostics", "workspace"], default="lifecycle")
+    ap.add_argument(
+        "--suite",
+        choices=["lifecycle", "diagnostics", "interactive", "widgets", "features", "stale-dep", "workspace"],
+        default="lifecycle",
+    )
     ap.add_argument("--cwd", type=Path, help="Workspace directory (required for --suite workspace)")
     ap.add_argument("--file", type=Path, help="Target .lean file (required for --suite workspace)")
     ap.add_argument("--toolchain-dir", type=Path, help="If set, also verify bin/lean and bin/lake --version")
@@ -619,11 +1273,54 @@ def main() -> int:
         print(f"PASS workspace ({file_path.name})")
         return 0
 
+    if args.suite == "stale-dep":
+        with tempfile.TemporaryDirectory(prefix="leap-lsp-stale-") as tmp:
+            ws = Path(tmp) / "ws"
+            (ws / "M3Ws").mkdir(parents=True)
+            (ws / "lakefile.toml").write_text(
+                'name = "M3Ws"\ndefaultTargets = ["M3Ws"]\n\n[[lean_lib]]\nname = "M3Ws"\n',
+                encoding="utf-8",
+            )
+            (ws / "M3Ws.lean").write_text("import M3Ws.LibA\nimport M3Ws.LibB\n", encoding="utf-8")
+            (ws / "M3Ws" / "LibA.lean").write_text("def secret : Nat := 10\n", encoding="utf-8")
+            (ws / "M3Ws" / "LibB.lean").write_text(
+                "import M3Ws.LibA\ndef check : Nat := secret\n#check secret\n",
+                encoding="utf-8",
+            )
+            results: dict[str, dict[str, Any]] = {}
+            for label, cmd in [("stock", stock_cmd), ("leap", leap_cmd)]:
+                client = LspClient(cmd=cmd, cwd=ws, label=label, timeout=args.timeout)
+                try:
+                    client.start()
+                    results[label] = run_stale_dep_session(client, ws)
+                finally:
+                    client.close()
+            diffs: list[str] = []
+            for key in ("v1_diags", "stale_diags", "after_edit_diags", "restarted_diags"):
+                diffs.extend(compare_diag_lists(results["stock"][key], results["leap"][key], key))
+            for key in ("idiags_has_stale", "didsave_has_stale"):
+                if results["stock"][key] != results["leap"][key]:
+                    diffs.append(
+                        f"{key} differs: stock={results['stock'][key]} leap={results['leap'][key]}"
+                    )
+            print(json.dumps(results, indent=2))
+            if diffs:
+                print("\n".join(diffs), file=sys.stderr)
+                return 1
+            print("PASS stale-dep")
+            return 0
+
     with tempfile.TemporaryDirectory(prefix="leap-lsp-diff-") as tmp:
         cwd = Path(tmp)
         file_path = cwd / "Test.lean"
         file_path.write_text("", encoding="utf-8")
-        runner = run_lifecycle_session if args.suite == "lifecycle" else run_diagnostics_session
+        runner = {
+            "lifecycle": run_lifecycle_session,
+            "diagnostics": run_diagnostics_session,
+            "interactive": run_interactive_session,
+            "widgets": run_widgets_session,
+            "features": run_features_session,
+        }[args.suite]
         results = {}
         for label, cmd in [("stock", stock_cmd), ("leap", leap_cmd)]:
             client = LspClient(cmd=cmd, cwd=cwd, label=label, timeout=args.timeout)
@@ -640,9 +1337,79 @@ def main() -> int:
         diffs = []
         if args.suite == "lifecycle":
             diffs.extend(compare_diag_lists(results["stock"]["v1_diags"], results["leap"]["v1_diags"], "v1_diags"))
-        else:
+        elif args.suite == "diagnostics":
             for key in ("v1_diags", "v2_diags", "v3_diags", "v4_diags"):
                 diffs.extend(compare_diag_lists(results["stock"][key], results["leap"][key], key))
+        elif args.suite == "widgets":
+            for key in (
+                "hover_option",
+                "widgets_cmd",
+                "widgets_shown",
+                "widgets_hidden",
+                "widget_source",
+                "rpc_v1",
+                "rpc_v2",
+                "msg_interactive",
+            ):
+                if results["stock"][key] != results["leap"][key]:
+                    diffs.append(
+                        f"{key} differs:\n  stock: {json.dumps(results['stock'][key])}\n  leap:  {json.dumps(results['leap'][key])}"
+                    )
+        elif args.suite == "features":
+            stock_comp = set(results["stock"]["comp_labels"])
+            leap_comp = set(results["leap"]["comp_labels"])
+            # Leap's base snapshot eagerly realizes Nat's 3 reserved inductive helpers; every stock
+            # completion must appear and no other unexpected names may appear.
+            allowed_extra = {"ctorIdx", "ctorElimType", "noConfusionType"}
+            if not stock_comp.issubset(leap_comp) or not (leap_comp - stock_comp).issubset(allowed_extra):
+                diffs.append(
+                    f"comp_labels differs:\n  stock_only={sorted(stock_comp - leap_comp)}\n  leap_only={sorted(leap_comp - stock_comp)}"
+                )
+            for key in (
+                "resolved_detail",
+                "imp_has_std",
+                "hl_var",
+                "hl_def",
+                "doc_sym",
+                "folding",
+                "sig_help",
+                "sem_full",
+                "sem_range",
+                "inlay",
+                "code_actions",
+            ):
+                if results["stock"][key] != results["leap"][key]:
+                    diffs.append(
+                        f"{key} differs:\n  stock: {json.dumps(results['stock'][key])}\n  leap:  {json.dumps(results['leap'][key])}"
+                    )
+        else:
+            for key in (
+                "hover_local",
+                "hover_def",
+                "def_import",
+                "def_binder",
+                "def_local",
+                "def_core",
+                "typedef_addone",
+                "plain_goal_before",
+                "plain_goal_after",
+                "plain_term_goal",
+                "igoals_before",
+                "igoals_after",
+                "iterm_goal",
+                "idiags",
+                "highlight_matches",
+                "lazy_trace_nonempty",
+                "popup",
+                "rpc_goto",
+                "invalid_session_code",
+                "v2_prefix_hover",
+                "v2_new_goal",
+            ):
+                if results["stock"][key] != results["leap"][key]:
+                    diffs.append(
+                        f"{key} differs:\n  stock: {json.dumps(results['stock'][key])}\n  leap:  {json.dumps(results['leap'][key])}"
+                    )
         print(json.dumps(results, indent=2))
         if diffs:
             print("\n".join(diffs), file=sys.stderr)
