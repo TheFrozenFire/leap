@@ -1543,7 +1543,7 @@ impl<C: Core> Elab<C> {
 
     /// Default instance priorities, highest first.
     fn default_prios(&self) -> Vec<u32> {
-        let mut prios: Vec<u32> = self.m.info().default_instances.values().flatten().map(|&(_, p)| p).collect();
+        let mut prios: Vec<u32> = self.m.info().default_instances.values().flatten().map(|&(_, p, _)| p).collect();
         prios.sort_unstable();
         prios.dedup();
         prios.reverse();
