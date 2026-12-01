@@ -79,6 +79,10 @@ theorem engineWorld_decl_env {M F : nbe.Engine} (henv : F.env = M.env) :
   simp only [engineWorld]
   rw [view_decl_env (vw1 := engineView F) (vw2 := engineView M) henv]
 
+/-- Native arithmetic authorization answering yes on `M`'s term store still does on `F`'s. -/
+def NativeAuthorizedPersists (M F : nbe.Engine) : Prop :=
+  ∀ n, native.authorized M.t M.env M.context n = ok true → native.authorized F.t F.env F.context n = ok true
+
 /-- The world of a later engine `F` matches an earlier engine `M` whose term arenas it extends. -/
 theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env.Decl}
     (hwF : WorldMatches (engineWorld F) F)

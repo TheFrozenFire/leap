@@ -5,7 +5,8 @@ import Layered.Check.QuotientDeclare
 
 `native::authorized` compares declarations reached from a name with the embedded reference
 packages, reading the term store's node and level arenas. A positive answer reads only occupied
-cells, so it stays positive on any store whose arenas extend them.
+cells, so it stays positive on any store whose arenas extend them. `Match::level` replays on an
+extended store with the same answer.
 -/
 
 set_option autoImplicit false
