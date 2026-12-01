@@ -756,6 +756,10 @@ fn print_version(as_lake: bool) {
 }
 
 fn dispatch(args: &[String], as_lake: bool) -> i32 {
+    // The command line is never a lane of a build. A lane's variables here come from a lane whose Lean code started
+    // it, and the builds it starts (a program's `--run-main`, a file's build) would join that build's lanes.
+    // SAFETY: the command line's process has one thread here.
+    for v in crate::build::recovery::LANE_VARIABLES { unsafe { std::env::remove_var(v) }; }
     if args.is_empty() {
         print_leap_help();
         return 0;

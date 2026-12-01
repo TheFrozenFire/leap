@@ -185,10 +185,10 @@ fn example_lean_attribute_sees_the_example() {
     check_project(&[("CompPoly", include_str!("../fixtures/example_lean_attribute.lean"))]);
 }
 
-/// A sequential build's trace: the startup unit, then each module's stages, elaboration waiting for its imports'
-/// writes, on the main thread and the kernel worker.
+/// A one-lane build's trace: the startup unit, a lane-startup unit for each module's process, then each module's stages
+/// in its process, the importer's elaboration waiting for its import's restore from the artifact.
 #[test]
-fn sequential_trace_orders_modules_by_imports() {
+fn one_lane_trace_orders_modules_by_imports() {
     let project = fixture(&[
         ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/compiler_producer.lean")),
         ("CompPoly", include_str!("../fixtures/compiler_importer.lean")),
@@ -201,20 +201,24 @@ fn sequential_trace_orders_modules_by_imports() {
     assert!(units[0].get("perModule").is_none());
     assert!(units[0]["instructions"].as_u64().unwrap() > 0);
     let unit = |name: &str| units.iter().find(|u| u["unit"] == name).unwrap_or_else(|| panic!("{name}: {units:?}"));
+    assert_eq!(unit("lane-startup")["perModule"], true);
     assert_eq!(unit("CompPoly.Bivariate.Bytes/elaborate")["after"], serde_json::json!(["startup"]));
-    assert_eq!(unit("CompPoly/elaborate")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
-    assert_eq!(unit("CompPoly/check")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/write"]));
+    assert_eq!(unit("CompPoly/elaborate")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/restore"]));
+    assert_eq!(unit("CompPoly/check")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/restore"]));
     assert_eq!(unit("CompPoly/write")["after"], serde_json::json!(["CompPoly/elaborate", "CompPoly/check", "CompPoly/compile"]));
     for module in ["CompPoly.Bivariate.Bytes", "CompPoly"] {
-        assert_eq!(unit(&format!("{module}/elaborate"))["resource"], "main");
-        assert_eq!(unit(&format!("{module}/check"))["resource"], "kernel");
         assert!(unit(&format!("{module}/elaborate"))["instructions"].as_u64().unwrap() > 0);
         assert!(unit(&format!("{module}/check"))["instructions"].as_u64().unwrap() > 0);
         // Each unit also weighs its user and kernel cycles, the speed number's weight.
         assert!(unit(&format!("{module}/elaborate"))["cycles"].as_u64().unwrap() > 0);
         assert!(unit(&format!("{module}/check"))["cycles"].as_u64().unwrap() > 0);
     }
-    assert_eq!(units.len(), 9, "{units:?}");
+    let names: std::collections::HashSet<&str> = units.iter().filter_map(|u| u["unit"].as_str()).collect();
+    for u in &units {
+        for after in u["after"].as_array().into_iter().flatten() {
+            assert!(names.contains(after.as_str().unwrap()), "{} waits on {after}, which the trace lacks: {units:?}", u["unit"]);
+        }
+    }
 }
 
 /// Two sibling modules declare the same constant, as Lean lets modules outside each other's import closures do (and
@@ -755,4 +759,16 @@ fn a_restaged_kernel_worker_builds_what_one_that_never_restages_builds() {
         let path = PathBuf::from("artifacts").join(format!("{hash}.leap"));
         assert_eq!(std::fs::read(unrestaged.join(&path)).unwrap(), std::fs::read(restaged.join(path)).unwrap(), "{module}");
     }
+}
+
+/// A module sees the initializers of its import closure alone. In one lane, a module built after a sibling it does not
+/// import sees neither the option the sibling registers nor what the dependency modules the sibling imports register
+/// (a parser alias, an option, a simp set), and their importer sees them.
+#[test]
+fn a_sibling_module_s_initializers_do_not_leak() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/initializers_sibling_a.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/initializers_sibling_b.lean")),
+        ("CompPoly", include_str!("../fixtures/initializers_sibling_c.lean")),
+    ]);
 }

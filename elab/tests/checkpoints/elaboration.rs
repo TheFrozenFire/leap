@@ -494,3 +494,10 @@ fn deriving_instance_in_command_visible_to_body_deriving() {
 fn section_auto_param_anon_instance_keeps_meta_record() {
     check_project(&[("CompPoly", include_str!("../fixtures/section_auto_param_anon_instance.lean"))]);
 }
+
+/// `Nat` options beyond a machine word (`synthInstance.maxSize`, `maxHeartbeats`, `maxRecDepth`) are limits nothing
+/// reaches, as Lean's unbounded `Nat`s are.
+#[test]
+fn nat_options_beyond_u64() {
+    check_project(&[("CompPoly", include_str!("../fixtures/nat_options_beyond_u64.lean"))]);
+}
