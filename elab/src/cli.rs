@@ -1699,6 +1699,23 @@ fn build_standalone_file(
     if failed.is_empty() { 0 } else { 1 }
 }
 
+/// Write `.lake/leap/dependencies.txt` only when the kept external-dependency list changes.
+/// Leaves a missing file absent when `dependencies` is empty so `LakeOptions`' `keep.pathExists`
+/// observation stays valid in the plan cache on fresh workspaces with no external dependencies.
+fn write_kept_dependencies(path: &Path, dependencies: &[&crate::build::plan::Module]) {
+    let names: std::collections::BTreeSet<&str> = dependencies.iter().map(|m| m.name.as_str()).collect();
+    let lines: String = names.iter().map(|n| format!("{n}\n")).collect();
+    if lines.is_empty() && !path.exists() {
+        return;
+    }
+    if std::fs::read_to_string(path).is_ok_and(|text| text == lines) {
+        return;
+    }
+    let staging = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&staging, lines).unwrap_or_else(|e| fail(&format!("{}: {e}", staging.display())));
+    std::fs::rename(&staging, path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+}
+
 /// Match an executable target named `name` (handling Lean guillemet-escaped target names like `«cli-test»`).
 fn find_cached_exe_target<'a>(plan: &'a Plan, name: &str) -> Option<&'a crate::build::plan::Exe> {
     plan.targets.iter().find_map(|t| {
@@ -2290,13 +2307,7 @@ impl Workspace {
     /// [`Workspace::kept`] as the plan's dependency modules `dependencies`; written only when that changes it, as the
     /// plan cache observes the file.
     fn keep(&self, dependencies: &[&crate::build::plan::Module]) {
-        let path = self.kept();
-        let names: std::collections::BTreeSet<&str> = dependencies.iter().map(|m| m.name.as_str()).collect();
-        let lines: String = names.iter().map(|n| format!("{n}\n")).collect();
-        if std::fs::read_to_string(&path).is_ok_and(|text| text == lines) { return; }
-        let staging = path.with_extension(format!("tmp{}", std::process::id()));
-        std::fs::write(&staging, lines).unwrap_or_else(|e| fail(&format!("{}: {e}", staging.display())));
-        std::fs::rename(&staging, &path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+        write_kept_dependencies(&self.kept(), dependencies);
     }
 
     /// The set of the plan's modules outside the root package, the workspace's dependencies, over the base set, once
@@ -4586,5 +4597,29 @@ mod tests {
         assert_eq!(super::find_cached_exe_target(&plan, "«cli-test»"), Some(&exe));
         assert_eq!(super::find_cached_exe_target(&plan, "CliTest"), None);
         assert_eq!(super::find_cached_exe_target(&plan, "other"), None);
+    }
+
+    #[test]
+    fn write_kept_dependencies_avoids_creating_empty_file_when_missing() {
+        let dir = super::TempDir::new("leap-kept-deps");
+        let path = dir.path().join("dependencies.txt");
+        super::write_kept_dependencies(&path, &[]);
+        assert!(!path.exists(), "empty deps must not create dependencies.txt and invalidate plan cache");
+
+        let dep = crate::build::plan::Module {
+            name: "Dep.Basic".into(),
+            file: std::path::PathBuf::from("Dep/Basic.lean"),
+            package: Some("dep".into()),
+            module: false,
+            imports: Vec::new(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+        };
+        super::write_kept_dependencies(&path, &[&dep]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Dep.Basic\n");
+
+        super::write_kept_dependencies(&path, &[]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
     }
 }
