@@ -928,6 +928,7 @@ theorem kQuotCompatTypeExpr_denotes {ζ : Sigs} {E : Env ζ} {eqPos : Nat}
 theorem kQuoteStructProj_denotes {ζ : Sigs} {E : Env ζ} {ℓ k pos : Nat} {ι : IndSig}
     {η : Head ζ (.inductive ι)} {kI : KInductive} {I : Inductive ζ ι}
     {hs0 : 0 < ι.nsorts} {hc0 : 0 < ι.nctors ⟨0, hs0⟩}
+    (hns1 : ι.nsorts = 1)
     (hlu : ζ.lookup pos = some ⟨.inductive ι, η⟩)
     (hden : KInductive.Denotes E η kI I)
     (hst : I.IsStructure ⟨0, hs0⟩ ⟨0, hc0⟩)
@@ -974,11 +975,6 @@ theorem kQuoteStructProj_denotes {ζ : Sigs} {E : Env ζ} {ℓ k pos : Nat} {ι 
     have hequ' : ((I.ctors ⟨0, hs0⟩ ⟨0, hc0⟩).ordinary f).level{fun j => (⟦rls j⟧ : Level ℓ)} = ⟦rlu{rls}⟧ := by
       rw [← hequ, Level.mk_inst rls rlu]
     rw [hequ']
-    have hns1 : ι.nsorts = 1 := by
-      have hle : ∀ s : Fin ι.nsorts, s.val = 0 := fun s => congrArg Fin.val (hst.sort_unique s)
-      by_contra hne
-      have hge : 1 < ι.nsorts := by omega
-      exact absurd (hle ⟨1, hge⟩) (by simp)
     have hnc1 : ι.nctors ⟨0, hs0⟩ = 1 := by
       have hle : ∀ c : Fin (ι.nctors ⟨0, hs0⟩), c.val = 0 := fun c => congrArg Fin.val (hst.ctor_unique c)
       by_contra hne
@@ -990,7 +986,7 @@ theorem kQuoteStructProj_denotes {ζ : Sigs} {E : Env ζ} {ℓ k pos : Nat} {ι 
             (qps.map (·.lift 0 1) ++
               Array.ofFn fun i : Fin f.val =>
                 kQuoteStructProj pos kI fls (qps.map (·.lift 0 1)) i.val (.bvar 0)) 0))
-        (hst.projectionMotives η (fun j => ⟦rls j⟧) ps' f (.inl ⟨0, hs0⟩)) := by
+        (hst.projectionMotives η (fun j => ⟦rls j⟧) ps' f maj' (.inl ⟨0, hs0⟩)) := by
       rw [hst.projectionMotives_self, hst.projType_eq_projTypeWith]
       refine .lam (.ind hs0 hlu hls hdls hps hdps (by simp [Fin.eq_zero_of_isEmpty hst.no_indices])
         (fun i => hst.no_indices.elim i)) ?_
@@ -1034,8 +1030,8 @@ theorem kQuoteStructProj_denotes {ζ : Sigs} {E : Env ζ} {ℓ k pos : Nat} {ι 
         (kLamTele (Array.ofFn fun j : Fin kI.ctors[0][0].ordinary.size =>
           kI.ctors[0][0].ordinary[j].type.instSubst fls qps j.val)
           (.bvar (kI.ctors[0][0].ordinary.size - 1 - f.val)))
-        (hst.projectionCases η (fun j => ⟦rls j⟧) ps' f
-          (hst.projectionMotives η (fun j => ⟦rls j⟧) ps' f) (.inl ⟨0, hs0⟩) ⟨0, hc0⟩) := by
+        (hst.projectionCases η (fun j => ⟦rls j⟧) ps' f maj'
+          (hst.projectionMotives η (fun j => ⟦rls j⟧) ps' f maj') (.inl ⟨0, hs0⟩) ⟨0, hc0⟩) := by
       rw [hst.projectionCases_self]
       have htele : KTele.Denotes E ℓ k (k + (ι.ctors ⟨0, hs0⟩ ⟨0, hc0⟩).nfields)
           (Array.ofFn fun j : Fin kI.ctors[0][0].ordinary.size =>
@@ -1065,7 +1061,7 @@ theorem kQuoteStructProj_denotes {ζ : Sigs} {E : Env ζ} {ℓ k pos : Nat} {ι 
         cases t with
         | inr a => exact Fin.elim0 (a.cast hst.no_nested)
         | inl t =>
-          have ht := hst.sort_unique t
+          have ht : t = ⟨0, hs0⟩ := Fin.ext (by have := t.isLt; omega)
           subst ht
           simpa [IndSig.motiveIdx] using hmotive)
       (by
@@ -1079,7 +1075,7 @@ theorem kQuoteStructProj_denotes {ζ : Sigs} {E : Env ζ} {ℓ k pos : Nat} {ι 
         cases t with
         | inr a => exact Fin.elim0 (a.cast hst.no_nested)
         | inl t =>
-          have ht := hst.sort_unique t
+          have ht : t = ⟨0, hs0⟩ := Fin.ext (by have := t.isLt; omega)
           subst ht
           have hc' := hst.ctor_unique c'
           subst hc'

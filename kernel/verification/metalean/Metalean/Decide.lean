@@ -50,15 +50,16 @@ instance LargeElim.instDecidable : Decidable I.LargeElim := by
 instance IsStructure.instDecidable (s : Fin ι.nsorts) (c : Fin (ι.nctors s)) :
     Decidable (I.IsStructure s c) :=
   decidable_of_iff
-    ((∀ other : Fin ι.nsorts, other = s) ∧ (∀ other : Fin (ι.nctors s), other = c) ∧
-      (∀ _ : Fin (ι.nindices s), False) ∧ (∀ _ : Fin (ι.ctors s c).nrecFields, False) ∧
+    ((∀ other : Fin (ι.nctors s), other = c) ∧
+      (∀ _ : Fin (ι.nindices s), False) ∧
+      (∀ (s' : Fin ι.nsorts) (c' : Fin (ι.nctors s')), ∀ _ : Fin (ι.ctors s' c').nrecFields, False) ∧
       ι.nnested = 0 ∧
       ∀ f : Fin (ι.ctors s c).nfields,
         ((I.ctors s c).ordinary f).level ≤ Level.imax ((I.ctors s c).ordinary f).level I.level)
-    ⟨fun ⟨hs, hc, hi, hf, hn, hp⟩ =>
-      { sort_unique := hs, ctor_unique := hc, no_indices := ⟨hi⟩,
-        no_recursive := ⟨hf⟩, no_nested := hn, projectable := hp },
-      fun h => ⟨h.sort_unique, h.ctor_unique, h.no_indices.elim, h.no_recursive.elim,
+    ⟨fun ⟨hc, hi, hf, hn, hp⟩ =>
+      { ctor_unique := hc, no_indices := ⟨hi⟩,
+        no_recursive := fun s' c' => ⟨hf s' c'⟩, no_nested := hn, projectable := hp },
+      fun h => ⟨h.ctor_unique, h.no_indices.elim, fun s' c' => (h.no_recursive s' c').elim,
         h.no_nested, h.projectable⟩⟩
 
 instance RecAllowed.instDecidable {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ) (l : Level ℓ) :

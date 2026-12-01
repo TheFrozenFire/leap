@@ -489,11 +489,10 @@ theorem boxBlock_wf {ζ : Sigs} (E : Env ζ) : InductiveBlockWF E (boxBlock (ζ 
 
 /-- Universe-polymorphic `Box.{u} (A : Sort u) : Sort u` is a structure under `IsStructure.projectable`. -/
 theorem boxBlock_isStructure {ζ : Sigs} : (boxBlock (ζ := ζ)).IsStructure 0 0 where
-  sort_unique := fun ⟨0, _⟩ => rfl
   ctor_unique := fun ⟨0, _⟩ => rfl
   no_nested := rfl
   no_indices := inferInstanceAs (IsEmpty (Fin 0))
-  no_recursive := inferInstanceAs (IsEmpty (Fin 0))
+  no_recursive := fun ⟨0, _⟩ ⟨0, _⟩ => inferInstanceAs (IsEmpty (Fin 0))
   projectable
     | ⟨0, _⟩ => Level.le_imax_iff.mpr fun _ h => h
 
@@ -2096,7 +2095,7 @@ theorem boxWrap_structAuxIota :
           ((boxWrapEnv.get wrapHead).block.auxParams wrapHead 0 (fin1 (Level.param 0)) Fin.elim0)
           (f.cast (((boxWrapEnv.get wrapHead).block.auxSorts 0).ctorArity_eq 0).1.symm)
           (.var ⟨0, by decide⟩))
-        (fun f => boxWrapBox_isStructure.no_recursive.elim
+        (fun f => (boxWrapBox_isStructure.no_recursive _ _).elim
           (f.cast (((boxWrapEnv.get wrapHead).block.auxSorts 0).ctorArity_eq 0).2.symm)) :
       Inductive.motiveResult (boxWrapMotives (.inr 0)) Fin.elim0 (.var ⟨0, by decide⟩) :=
   WHRed.structAuxIota_defeq boxWrapBox_isStructure boxWrapEnv_wf boxWrapCtx_ok boxWrapRecTerm_typed
@@ -2123,7 +2122,7 @@ theorem boxWrap_structAuxIota_beta :
           ((boxWrapEnv.get wrapHead).block.auxParams wrapHead 0 (fin1 (Level.param 0)) Fin.elim0)
           (f.cast (((boxWrapEnv.get wrapHead).block.auxSorts 0).ctorArity_eq 0).1.symm)
           (.var ⟨0, by decide⟩))
-        (fun f => boxWrapBox_isStructure.no_recursive.elim
+        (fun f => (boxWrapBox_isStructure.no_recursive _ _).elim
           (f.cast (((boxWrapEnv.get wrapHead).block.auxSorts 0).ctorArity_eq 0).2.symm)) =
       ((boxWrapMinors (.inr 0) 0).app boxWrapProj).app
         (.recr wrapHead (.inl 0) (fin1 (Level.param 0)) (Level.param 0)

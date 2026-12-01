@@ -1363,6 +1363,272 @@ fn pinned_nat_add_authorizes_with_its_helper_under_a_copy_name() {
     assert!(crate::native::authorized(&receiver.t, &receiver.env, &crate::synthetic::Context::LIVE, receiver_add));
 }
 
+/// What a restage must keep of `input`: every name (key and display), level, node and declaration, and the views'
+/// copies, by handle.
+fn contents(input: &Input) -> (Vec<String>, Vec<String>, Vec<String>, Vec<String>, String) {
+    let names = (0..input.env.names().len()).map(|i| format!("{:?} {}", input.env.name_keys()[i], input.env.names()[i])).collect();
+    let levels = (0..input.t.u.levels.len()).map(|i| format!("{:?}", input.t.u.levels[i])).collect();
+    let nodes = (0..input.t.nodes.len()).map(|i| format!("{:?}", input.t.nodes[i])).collect();
+    let mut decls: Vec<String> = input.env.decls().iter().map(|(n, d)| format!("{n} {d:?}")).collect();
+    decls.sort();
+    (names, levels, nodes, decls, format!("{:?}", input.copies()))
+}
+
+/// Module `module`, over its imports already installed, with an axiom `display` of the type `Alias`.
+fn holds_alias(input: &mut Input, module: &Module<'_>, display: &str) -> Section {
+    let checkpoint = begin(input, module);
+    let alias = input.env.name("Alias");
+    let alias = input.visible_constant(alias);
+    let ty = input.t.constant(alias, &[]);
+    axiom(input, display, ty);
+    input
+        .commit_module_artifact(checkpoint, module, Provenance::Source)
+        .unwrap()
+}
+
+#[test]
+fn a_restaged_replay_is_the_replay() {
+    use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
+    let mut producer = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let f = foundation(&mut producer, &foundation_module);
+    let over_f = [Import { module: 1, hash: f.hash }; 2];
+    let dependent_module = module(2, "Dependent", &over_f);
+    let d = dependent(&mut producer, &dependent_module);
+    let over_d = [Import { module: 2, hash: d.hash }];
+    let holder = module(3, "Holder", &over_d);
+    let e = holds_alias(&mut producer, &holder, "AliasHolds");
+    let over_e = [Import { module: 3, hash: e.hash }];
+    let checked = module(4, "Checked", &over_e);
+    let modules = [(&foundation_module, &f), (&dependent_module, &d), (&holder, &e)];
+
+    // Every section replayed into one input.
+    let mut replay = input();
+    for (module, section) in modules {
+        import(&mut replay, module, section);
+    }
+    let installed = replay.count;
+    let before_check = contents(&replay);
+    let replayed = holds_alias(&mut replay, &checked, "AliasAgain");
+
+    // The same sections, with the input written as an image and loaded back after the first and after the second:
+    // the second image is written over the first's mapped rows and the second section's replayed ones.
+    // As a build does, every module is named before any section comes, and a loaded image names again those it lacks.
+    let files = [BootstrapImageFile::new(), BootstrapImageFile::new()];
+    let named = [&foundation_module, &dependent_module, &holder, &checked];
+    let mut restaged = input();
+    for module in named {
+        restaged.name_native_module(module.index, module.name).unwrap();
+    }
+    let mut sections = Vec::new();
+    for (i, (module, section)) in modules.into_iter().enumerate() {
+        assert_eq!(restaged.import_module_artifact(module, &section.bytes, section.hash).unwrap(), Provenance::Source);
+        sections.push((module.index, section.hash));
+        if let Some(file) = files.get(i) {
+            write_bootstrap(&restaged, &file.0, &sections, TOOLCHAIN).unwrap();
+            restaged = load_bootstrap_mapped(file.backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+            assert!(matches!(restaged.views.artifacts[&module.index].rows, InstalledRows::Mapped(_)));
+            for later in &named[i + 1..] {
+                restaged.name_native_module(later.index, later.name).unwrap();
+            }
+        }
+    }
+    assert!(matches!(restaged.views.artifacts[&holder.index].rows, InstalledRows::Owned { .. }));
+    assert_eq!(restaged.count, installed);
+    // The replay's contents, its theorem's identity included, are the restaged input's, before and after the check.
+    assert!(replay.env.decls().iter().any(|(_, d)| d.identity.is_some()));
+    assert_eq!(contents(&restaged), before_check);
+    let checkpoint = restaged.begin_module_artifact(&checked).unwrap();
+    let alias = restaged.env.name("Alias");
+    let alias = restaged.visible_constant(alias);
+    let ty = restaged.t.constant(alias, &[]);
+    axiom(&mut restaged, "AliasAgain", ty);
+    let restaged_section = restaged.commit_module_artifact(checkpoint, &checked, Provenance::Source).unwrap();
+    assert_eq!(restaged_section.bytes, replayed.bytes);
+    assert_eq!(restaged_section.hash, replayed.hash);
+    assert_eq!(restaged.count, replay.count);
+    assert_eq!(contents(&restaged), contents(&replay));
+    for name in ["Claim", "Claim.proof", "Alias", "AliasProof", "AliasHolds", "AliasAgain", "Witness", "Witness.intro", "Witness.rec"] {
+        let (a, b) = (replay.env.name(name), restaged.env.name(name));
+        let (a, b) = (replay.visible_constant(a), restaged.visible_constant(b));
+        assert_eq!(replay.declaration_identity(a).unwrap(), restaged.declaration_identity(b).unwrap(), "{name}");
+    }
+}
+
+#[test]
+fn a_restage_refuses_an_open_checkpoint_and_an_entered_module() {
+    use crate::snapshot::write_bootstrap;
+    let mut replay = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let mut producer = input();
+    let f = foundation(&mut producer, &foundation_module);
+    import(&mut replay, &foundation_module, &f);
+    let sections = [(foundation_module.index, f.hash)];
+    let file = BootstrapImageFile::new();
+    let checkpoint = replay.checkpoint().unwrap();
+    assert!(write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).is_err());
+    replay.enter_module(9, "Open", &[1]).unwrap();
+    assert!(write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).is_err());
+    replay.rollback(checkpoint).unwrap();
+    write_bootstrap(&replay, &file.0, &sections, TOOLCHAIN).unwrap();
+}
+
+/// Module `module`, over `Foundation`, with a theorem of display name `eagerReduce` (a builtin's): under its own name
+/// when nothing it sees declares the name, else under a fresh copy.
+fn eager_reduce(input: &mut Input, module: &Module<'_>) -> Section {
+    let checkpoint = begin(input, module);
+    let claim = input.env.name("Claim");
+    let claim = input.visible_constant(claim);
+    let ty = input.t.constant(claim, &[]);
+    let proof = input.env.name("Claim.proof");
+    let proof = input.visible_constant(proof);
+    let value = input.t.constant(proof, &[]);
+    let display = input.env.name(crate::nbe::EAGER_REDUCE_NAME);
+    let name = input.declaration_name(display);
+    input.declare(Declaration::Theorem { signature: Signature { name, params: vec![], ty }, value }).unwrap();
+    input.commit_module_artifact(checkpoint, module, Provenance::Source).unwrap()
+}
+
+/// The builtin `eagerReduce` a check in `module` (over its imports, installed) sees, by its spelling, once the module
+/// declares `eagerReduce` itself and then an axiom; and the module's commit, which a section relocating a builtin
+/// refuses.
+fn builtin_seen(input: &mut Input, module: &Module<'_>) -> (Option<String>, std::result::Result<Section, String>) {
+    let checkpoint = input.begin_module_artifact(module).unwrap();
+    let claim = input.env.name("Claim");
+    let claim = input.visible_constant(claim);
+    let ty = input.t.constant(claim, &[]);
+    let proof = input.env.name("Claim.proof");
+    let proof = input.visible_constant(proof);
+    let value = input.t.constant(proof, &[]);
+    let display = input.env.name(crate::nbe::EAGER_REDUCE_NAME);
+    let copy = input.declaration_name(display);
+    assert_ne!(copy, display, "a module not importing the builtin's owner mints a copy of its name");
+    input.declare(Declaration::Theorem { signature: Signature { name: copy, params: vec![], ty }, value }).unwrap();
+    let user = axiom(input, "user", ty);
+    let job = input.jobs.iter().find(|job| job.decl.name == user).unwrap();
+    let seen = job.context.get(crate::nbe::EAGER_REDUCE_NAME).map(|n| input.env.names()[n as usize].to_string());
+    (seen, input.commit_module_artifact(checkpoint, module, Provenance::Source).map_err(|e| e.to_string()))
+}
+
+/// `Owner` declares the builtin's name; `Minter`, checked over `Foundation` alone, mints a copy of it and routes its
+/// spelling to the copy, so it has no builtin `eagerReduce`. Over a replay restaged after each import, it routes alike
+/// and its commit has the same outcome as over the replay alone.
+#[test]
+fn a_restaged_replay_keeps_a_route_to_a_minted_copy() {
+    use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
+    let mut producer = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let f = foundation(&mut producer, &foundation_module);
+    let over_f = [Import { module: 1, hash: f.hash }];
+    let owner = module(2, "Owner", &over_f);
+    let o = eager_reduce(&mut producer, &owner);
+    let minter = module(3, "Minter", &over_f);
+    let modules = [(&foundation_module, &f), (&owner, &o)];
+
+    let mut replay = input();
+    for (module, section) in modules {
+        import(&mut replay, module, section);
+    }
+    replay.name_native_module(minter.index, minter.name).unwrap();
+    let (seen, replayed) = builtin_seen(&mut replay, &minter);
+    assert_eq!(seen, None, "the minter's spelling routes to its copy");
+
+    let named = [&foundation_module, &owner, &minter];
+    let mut restaged = input();
+    for module in named {
+        restaged.name_native_module(module.index, module.name).unwrap();
+    }
+    let files = [BootstrapImageFile::new(), BootstrapImageFile::new()];
+    let mut sections = Vec::new();
+    for (i, (module, section)) in modules.into_iter().enumerate() {
+        assert_eq!(restaged.import_module_artifact(module, &section.bytes, section.hash).unwrap(), Provenance::Source);
+        sections.push((module.index, section.hash));
+        write_bootstrap(&restaged, &files[i].0, &sections, TOOLCHAIN).unwrap();
+        restaged = load_bootstrap_mapped(files[i].backing(|_| {}), &sections, TOOLCHAIN, NonZeroUsize::MIN).unwrap();
+        for later in &named[i + 1..] {
+            restaged.name_native_module(later.index, later.name).unwrap();
+        }
+    }
+    let (restaged_seen, restaged_commit) = builtin_seen(&mut restaged, &minter);
+    assert_eq!(restaged_seen, seen);
+    assert!(replayed.as_ref().is_err_and(|e| e.contains("relocate a reserved or builtin declaration")), "{:?}", replayed.as_ref().err());
+    assert_eq!(restaged_commit.map(|s| (s.bytes, s.hash)), replayed.map(|s| (s.bytes, s.hash)));
+}
+
+/// A writer may name modules it has not installed (`bootstrap_layout_writable`); its image records the installed ones,
+/// and a reader takes exactly those (`bootstrap_layout_matches`). It refuses an expectation naming a module the image
+/// lacks or leaving out one it has, and a registry whose module holds fewer declaration rows than the image owns to it.
+#[test]
+fn a_reader_takes_exactly_the_modules_and_rows_an_image_records() {
+    use crate::flat::{BOOTSTRAP, Data, Image};
+    use crate::snapshot::{load_bootstrap_mapped, write_bootstrap};
+    let mut producer = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let f = foundation(&mut producer, &foundation_module);
+    let over_f = [Import { module: 1, hash: f.hash }; 2];
+    let dependent_module = module(2, "Dependent", &over_f);
+    let d = dependent(&mut producer, &dependent_module);
+    let later = module(3, "Later", &[]);
+    let mut writer = input();
+    for module in [&foundation_module, &dependent_module, &later] {
+        writer.name_native_module(module.index, module.name).unwrap();
+    }
+    for (module, section) in [(&foundation_module, &f), (&dependent_module, &d)] {
+        writer.import_module_artifact(module, &section.bytes, section.hash).unwrap();
+    }
+    let sections = [(1, f.hash), (2, d.hash)];
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&writer, &file.0, &sections, TOOLCHAIN).unwrap();
+    let load = |backing, sections: &[(u32, Digest)]| load_bootstrap_mapped(backing, sections, TOOLCHAIN, NonZeroUsize::MIN);
+    assert!(load(file.backing(|_| {}), &sections).is_ok());
+    assert!(load(file.backing(|_| {}), &[(1, f.hash), (2, d.hash), (3, d.hash)]).is_err(), "a module the image lacks");
+    assert!(load(file.backing(|_| {}), &sections[..1]).is_err(), "a module the image has, left out");
+    // `Dependent`'s declaration rows (`Alias`, `AliasProof`, 44 bytes each) end the registry, after their count.
+    let image = Image::load(file.backing(|_| {}), (0, 0)).unwrap();
+    let Data::Loaded(_, registry) = &image.sections[BOOTSTRAP - 1] else { panic!("a loaded registry") };
+    let count = registry.end - 2 * 44 - 4;
+    let short = file.backing(|bytes| bytes[count..count + 4].copy_from_slice(&1u32.to_le_bytes()));
+    assert!(load(short, &sections).is_err(), "a registry holding fewer rows than the image owns to the module");
+}
+
+/// A bootstrap image of `Foundation` and `Dependent` replayed, with its kernel ABI fingerprint zeroed (the header's word
+/// after the hash name): the format a restage writes, which an encoder change keeps or changes on purpose.
+#[test]
+fn a_bootstrap_image_has_its_golden_digest() {
+    use crate::snapshot::write_bootstrap;
+    let mut producer = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let f = foundation(&mut producer, &foundation_module);
+    let over_f = [Import { module: 1, hash: f.hash }; 2];
+    let dependent_module = module(2, "Dependent", &over_f);
+    let d = dependent(&mut producer, &dependent_module);
+    let mut replay = input();
+    for (module, section) in [(&foundation_module, &f), (&dependent_module, &d)] {
+        import(&mut replay, module, section);
+    }
+    let file = BootstrapImageFile::new();
+    write_bootstrap(&replay, &file.0, &[(1, f.hash), (2, d.hash)], TOOLCHAIN).unwrap();
+    let mut bytes = std::fs::read(&file.0).unwrap();
+    bytes[40..48].fill(0);
+    assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "0f69f208e72612cab3ae1544e40a43edb53fef18802b16439d673c3913f3cbc6");
+}
+
+/// The writer's layout check refuses an input with a module view entered, whatever else holds.
+#[test]
+fn an_entered_module_view_refuses_the_writers_layout() {
+    let mut producer = input();
+    let foundation_module = module(1, "Foundation", &[]);
+    let f = foundation(&mut producer, &foundation_module);
+    let mut replay = input();
+    import(&mut replay, &foundation_module, &f);
+    let sections = [(1, f.hash)];
+    let checkpoint = replay.checkpoint().unwrap();
+    assert!(replay.bootstrap_layout_writable(&sections), "an open checkpoint alone leaves the layout as it is");
+    replay.enter_module(9, "Open", &[1]).unwrap();
+    assert!(!replay.bootstrap_layout_writable(&sections));
+    replay.rollback(checkpoint).unwrap();
+}
+
 /// An import root's input declaring `text` as an axiom of type `ty`: under the name `Input::declaration_name` gives.
 fn root_axiom(input: &mut Input, text: &str, ty: Expr) -> (Name, Name, Result<()>) {
     let display = input.env.name(text);

@@ -441,16 +441,20 @@ mod tests {
             assert_eq!(project.aliases, replay.aliases);
             assert_eq!(instance_leaf(&project), instance_leaf(&replay));
         }
-        // A replacement is appended after its importer: record order still decides equal-name overrides.
+        // A replacement is loaded after its importers but takes the replaced module's place in their import order:
+        // equal-name entries follow the import order, the replacement's before its importers'.
         let replacement = modules.stand_in(a);
         records.push((replacement, serde_json::json!({"alias": ["x"], "target": ["replacement"]})));
         let (m, v) = records.last().unwrap();
         let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record");
         info.add_record(&mut st.names, &r, *m);
+        modules.current = Some(b);
         let visible = modules.visible(b);
         info.module_view(&st.names, &modules, &visible);
         let x = st.names.of("x");
-        assert_eq!(info.aliases[&x][0], st.names.of("replacement"));
+        let targets = info.alias_targets(x);
+        assert_eq!(targets[0], st.names.of("b"));
+        assert_eq!(targets.last(), Some(&st.names.of("replacement")));
         std::fs::remove_dir_all(cache).unwrap();
     }
 
@@ -665,6 +669,33 @@ mod tests {
         assert!(meta.adopt_const(&declaration, Exported::AsIs));
         assert_eq!(meta.env.index_of(name), Some(original));
         assert!(!meta.env.is_repeated(name));
+    }
+
+    /// A module holds the copy of a realization it adopted although its importer does not load the copy's own
+    /// module (Lean's import merged two independent realizations): the importer finds the name in the adopter.
+    #[test]
+    fn adopters_of_unloaded_copies_hold_them() {
+        use crate::core::Core;
+        let mut meta = crate::meta::Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let origin = meta.st.names.of("Origin");
+        let adopter = meta.st.names.of("Adopter");
+        let importer = meta.st.names.of("Importer");
+        let mut modules = Modules { current: None, closures: Default::default(), headers: Default::default(), server: Default::default(), by_module: Default::default(), names: vec![].into(),
+            by_name: FxHashMap::default().into(), imports: vec![].into(), is_module: vec![].into(),
+            of_const: vec![].into(), form: vec![].into(), axioms: FxHashMap::default().into(), adopted: FxHashMap::default().into() };
+        modules.add_module(origin, &[], true);
+        let a = modules.add_module(adopter, &[], true);
+        modules.add_module(importer, &[(a, true, false, false)], true);
+        meta.modules = Some(modules);
+        let name = meta.st.names.of("realized");
+        let declaration = Const { name, lparams: vec![], ty: meta.st.prop(), kind: Kind::Axiom, unsafe_: false };
+
+        meta.enter_module(origin);
+        meta.add_const(declaration.clone(), Exported::AsIs);
+        let i = meta.env.index_of(name).unwrap();
+        meta.modules.as_mut().unwrap().adopt(a, i, &declaration, Exported::AsIs);
+        meta.enter_module(importer);
+        assert_eq!(meta.module_holders(name), vec![adopter]);
     }
 
     /// A realization the module's environment has only behind a private import of its import is in no module of
@@ -947,8 +978,8 @@ pub struct Modules {
     /// The module the current declarations are of (`Meta::enter_module`).
     pub current: Option<u32>,
     closures: std::rc::Rc<std::cell::RefCell<im::HashMap<(u32, ImportAccess, bool), ModuleSet, rustc_hash::FxBuildHasher>>>,
-    /// Each module's `header_modules`, computed once.
-    headers: std::rc::Rc<std::cell::RefCell<im::HashMap<u32, std::rc::Rc<[u32]>, rustc_hash::FxBuildHasher>>>,
+    /// The last module's `header_modules`: the ones before it are not kept, as each holds its import closure.
+    headers: std::rc::Rc<std::cell::RefCell<Option<(u32, std::rc::Rc<[u32]>)>>>,
     /// The `module` files that import at the server level: `Elab.inServer` is set in their header-time options
     /// (`processHeaderCore`), or a program imports them at that level (`importModules (level := .server)`).
     server: crate::shared::Shared<rustc_hash::FxHashSet<u32>>,
@@ -1114,7 +1145,7 @@ impl Modules {
     /// all, meta), and whether it is a `module` file. Its index is returned.
     pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool, bool)], is_module: bool) -> u32 {
         std::rc::Rc::make_mut(&mut self.closures);
-        std::rc::Rc::make_mut(&mut self.headers);
+        self.headers = Default::default();
         let m = self.imports.len() as u32;
         assert!(self.by_name.insert(name, m).is_none(), "a second module of one name");
         self.names.push(name);
@@ -1126,7 +1157,7 @@ impl Modules {
     /// on: `m`'s constants and entries stay `m`'s, and no importer sees them. Its index is returned.
     pub fn stand_in(&mut self, m: u32) -> u32 {
         std::rc::Rc::make_mut(&mut self.closures).get_mut().retain(|_, closure| !closure.contains(m));
-        std::rc::Rc::make_mut(&mut self.headers).get_mut().retain(|_, order| !order.contains(&m));
+        self.headers = Default::default();
         let n = self.imports.len() as u32;
         let name = self.names[m as usize];
         self.names.push(name);
@@ -1241,7 +1272,7 @@ impl Modules {
     pub fn set_server_level(&mut self, m: u32, server: bool) {
         if self.server.contains(&m) == server { return; }
         if server { self.server.insert(m); } else { self.server.remove(&m); }
-        self.headers.borrow_mut().remove(&m);
+        self.headers = Default::default();
     }
     /// The modules Lean's `importModulesCore` loads for module `m`'s imports, at the level Lean's frontend imports
     /// at (`processHeaderCore`: private for a file that is not a `module`, else server when `Elab.inServer` is set,
@@ -1316,13 +1347,13 @@ impl Modules {
     /// The modules module `m`'s environment has, in the order Lean's import adds them and their entries
     /// (`importModulesCore`'s `header.modules`, `effective_imports`), `m` last.
     pub fn header_modules(&self, m: u32) -> std::rc::Rc<[u32]> {
-        if let Some(order) = self.headers.borrow().get(&m) {
+        if let Some((last, order)) = &*self.headers.borrow() && *last == m {
             return order.clone();
         }
         let mut order: Vec<u32> = self.effective_imports(m).iter().map(|e| e.module).collect();
         order.push(m);
         let order: std::rc::Rc<[u32]> = order.into();
-        self.headers.borrow_mut().insert(m, order.clone());
+        *self.headers.borrow_mut() = Some((m, order.clone()));
         order
     }
     /// The modules of `v` in module `m`'s `header_modules` order, each with whether `v` sees its private part.

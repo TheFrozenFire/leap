@@ -264,8 +264,27 @@ struct Watch {
     stopped: bool,
     /// The kernel's OOM kills when it was forked.
     oom_before: Option<u64>,
-    /// The pid of the kernel worker the zygote's forked for it, whose time counts with the lane's.
+    /// The pid of the kernel worker the zygote's forked for it, whose time counts with the lane's, and a pidfd of it,
+    /// which signals that worker and never a process that reuses its pid once it has ended.
     kernel: Option<u32>,
+    kernel_fd: Option<std::os::fd::OwnedFd>,
+}
+
+impl Watch {
+    /// End the lane's kernel worker: one whose lane ended before connecting to it would wait for that connection
+    /// forever, and keep the worker it was forked from from ending.
+    fn kill_kernel(&mut self) {
+        if let Some(fd) = self.kernel_fd.take() {
+            unsafe { libc::syscall(libc::SYS_pidfd_send_signal, std::os::fd::AsRawFd::as_raw_fd(&fd), libc::SIGKILL,
+                std::ptr::null::<libc::siginfo_t>(), 0) };
+        }
+    }
+}
+
+/// A pidfd of process `pid`, if it still runs.
+fn pidfd(pid: u32) -> Option<std::os::fd::OwnedFd> {
+    let fd = unsafe { libc::syscall(libc::SYS_pidfd_open, pid as libc::pid_t, 0) };
+    (fd >= 0).then(|| unsafe { std::os::fd::FromRawFd::from_raw_fd(fd as std::os::fd::RawFd) })
 }
 
 /// A lane process's exit status after the module it built: the zygote forks the lane again for its next one.
@@ -337,7 +356,8 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         let work = &works[i];
         for f in ["active.json", "panic.txt"] { remove_if_present(&work.join(f)).expect("clear a lane's position"); }
         fs::write(work.join("skips.json"), serde_json::to_vec(failures).expect("serialize skips")).expect("write a lane's skips");
-        *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), ..Watch::default() };
+        *watch = Watch { oom_before: oom_kills(), kernel: kernel.as_ref().map(|k| k.1), kernel_fd: kernel.as_ref().and_then(|k| pidfd(k.1)),
+            ..Watch::default() };
         super::memory::collapse_heap();
         match unsafe { libc::fork() } {
             -1 => panic!("fork a lane: {}", std::io::Error::last_os_error()),
@@ -376,9 +396,13 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     loop {
         // Between processes: install what the lanes published, then fork a lane for each ready module the memory admits.
         zygote.drain();
+        zygote.emit_progress();
         zygote.install();
         // The modules the user's cache has, the zygote publishes itself: only the modules to build fork a lane.
-        while zygote.publish_cached() { zygote.install(); }
+        while zygote.publish_cached() {
+            zygote.emit_progress();
+            zygote.install();
+        }
         while let Some(&i) = idle.first() {
             if !super::checkpoint::admits_another(running.len()) {
                 if !held_back { eprintln!("the build holds lanes back: memory is short"); }
@@ -392,6 +416,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         }
         // Every lane between processes with none ready, or ended for good: what is left unpublished, no lane can build.
         if running.is_empty() {
+            zygote.emit_progress();
             assert!(idle.is_empty() || zygote.done(), "no lane running and no module ready while some are unpublished");
             for i in idle { codes[i].get_or_insert(0); }
             recorder.save(None);
@@ -412,7 +437,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
                     w.since = cpu;
                 } else if !w.stopped && cpu - w.since >= MODULE_CPU_LIMIT {
                     unsafe { libc::kill(pid, libc::SIGKILL) };
-                    if let Some(kernel) = w.kernel { unsafe { libc::kill(kernel as libc::pid_t, libc::SIGKILL) }; }
+                    w.kill_kernel();
                     w.stopped = true;
                 }
             }
@@ -425,12 +450,18 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
             let err = std::io::Error::last_os_error();
             assert_eq!(err.kind(), std::io::ErrorKind::Interrupted, "wait for the lanes: {err}");
         }
-        while !running.is_empty() {
+        // Each lane by its pid: the zygote's other children (kernel workers it replaced) are their owner's to reap.
+        let ended: Vec<(libc::pid_t, libc::c_int)> = running.keys().filter_map(|&pid| {
             let mut status = 0;
-            let pid = unsafe { libc::waitpid(-1, &mut status, libc::WNOHANG) };
-            if pid < 0 { panic!("wait for the lanes: {}", std::io::Error::last_os_error()); }
-            if pid == 0 { break; }
+            match unsafe { libc::waitpid(pid, &mut status, libc::WNOHANG) } {
+                0 => None,
+                p if p < 0 => panic!("wait for lane {pid}: {}", std::io::Error::last_os_error()),
+                _ => Some((pid, status)),
+            }
+        }).collect();
+        for (pid, status) in ended {
             let (i, _) = running.remove(&pid).expect("a lane process");
+            watch[i].kill_kernel();
             let result = <ExitStatus as ExitStatusExt>::from_raw(status);
             let replay = replay_after(result, watch[i].stopped, watch[i].oom_before, &works[i].join("panic.txt"), &works[i].join("active.json"),
                 &mut failures[i], &lanes.root.join(i.to_string())).expect("supervise a lane");

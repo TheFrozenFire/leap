@@ -18,7 +18,7 @@ use crate::{
 use num_bigint::BigUint;
 use std::{
     fs::{self, File, OpenOptions},
-    io::{self, BufReader, BufWriter},
+    io::{self, BufReader, BufWriter, Seek, Write},
     num::NonZeroUsize,
     path::{Path, PathBuf},
     sync::Arc,
@@ -91,9 +91,8 @@ pub fn create(export: &Path) -> io::Result<PathBuf> {
 pub fn write(input: &Input, export: &Path) -> io::Result<()> {
     input.ensure_quiescent()?;
     let source = flat::identity(export)?;
-    let image = encode(input);
     let destination = path(export);
-    write_image(&image, &destination, source, || {
+    write_image(&destination, |w| encode(input, &[], source, w), || {
         if flat::identity(export)? != source {
             return Err(io::Error::other("export changed while snapshotting"));
         }
@@ -103,9 +102,8 @@ pub fn write(input: &Input, export: &Path) -> io::Result<()> {
 }
 
 fn write_image(
-    image: &Image,
     destination: &Path,
-    source: (u64, u64),
+    encode: impl FnOnce(BufWriter<File>) -> io::Result<BufWriter<File>>,
     before_rename: impl FnOnce() -> io::Result<()>,
 ) -> io::Result<()> {
     let mut temp = destination.as_os_str().to_os_string();
@@ -115,20 +113,32 @@ fn write_image(
         .write(true)
         .create_new(true)
         .open(&temp)?;
+    let mut staged = Staged { path: &temp, renamed: false };
     let result = (|| {
-        let mut writer = BufWriter::with_capacity(1 << 22, file);
-        image.write(&mut writer, source)?;
-        writer
+        encode(BufWriter::with_capacity(1 << 22, file))?
             .into_inner()
             .map_err(|e| e.into_error())?
             .sync_all()?;
         before_rename()?;
         fs::rename(&temp, destination)
     })();
-    if result.is_err() {
-        let _ = fs::remove_file(&temp);
-    }
+    staged.renamed = result.is_ok();
     result
+}
+
+/// The temporary file of a base being written, removed unless it was renamed into place: on an error and on a panic
+/// inside the encoder alike.
+struct Staged<'a> {
+    path: &'a Path,
+    renamed: bool,
+}
+
+impl Drop for Staged<'_> {
+    fn drop(&mut self) {
+        if !self.renamed {
+            let _ = fs::remove_file(self.path);
+        }
+    }
 }
 
 /// The bytes of a base file, for [`load_mapped`]: an 8-byte aligned mapping
@@ -170,9 +180,7 @@ pub fn write_bootstrap(
     input.ensure_quiescent()?;
     let registry = encode_bootstrap_registry(input, sections, toolchain)
         .map_err(|error| io::Error::other(error.to_string()))?;
-    let mut image = encode(input);
-    image.sections[BOOTSTRAP - 1] = Data::Bytes(Arc::new(registry));
-    write_image(&image, destination, BOOTSTRAP_SOURCE, || Ok(()))
+    write_image(destination, |w| encode(input, &registry, BOOTSTRAP_SOURCE, w), || Ok(()))
 }
 
 /// Load a recorded dependency replay from its immutable mapping and check its
@@ -454,12 +462,15 @@ impl Pools {
         [offset as u32, (offset >> 32) as u32, narrow(bytes.len())]
     }
 }
-fn encode(input: &Input) -> Image {
+/// Write `input` as a base to `w`, from `source`, with `bootstrap` as its replay registry (empty for an export's
+/// base): the one encoder of every base. Each section goes out as its records are made; until their sections come it
+/// holds only the pools, the tables' hashes, the declaration index and the hint index.
+fn encode<W: Write + Seek>(input: &Input, bootstrap: &[u8], source: (u64, u64), w: W) -> io::Result<W> {
+    let mut out = flat::Writer::new(w)?;
     let mut pool = Pools {
         words: Vec::new(),
         bytes: Vec::new(),
     };
-    let mut nodes = Vec::with_capacity(input.t.nodes.len() * 5);
     // The canonical free-variable node of each variable, so that a loaded
     // input interns locals onto the same nodes as the input it was saved from.
     let mut free_names = Vec::new();
@@ -491,25 +502,22 @@ fn encode(input: &Input) -> Image {
                 [10, a, b, c, 0]
             }
         };
-        nodes.extend_from_slice(&r);
+        out.u32s(NODES, &r)?;
     }
-    let mut meta = Vec::with_capacity(input.t.meta.len() * 3);
     for i in 0..input.t.meta.len() {
         let m = input.t.meta[i];
-        meta.extend_from_slice(&[
+        out.u64s(META, &[
             m.loose(),
             m.mask(),
             m.free as u64 | (m.polymorphic as u64) << 32,
-        ]);
+        ])?;
     }
-    let mut levels = Vec::with_capacity(input.t.u.levels.len() * 3);
     let mut level_hashes = Vec::new();
     for i in 0..input.t.u.levels.len() {
         let level = input.t.u.levels[i];
-        levels.extend_from_slice(&level_record(level));
+        out.u32s(LEVELS, &level_record(level))?;
         level_hashes.push(level.stable_hash());
     }
-    let mut names = Vec::with_capacity(input.env.names().len() * 8);
     let mut name_hashes = Vec::new();
     let mut display_hashes = Vec::new();
     for i in 0..input.env.names().len() {
@@ -520,7 +528,7 @@ fn encode(input: &Input) -> Image {
             NameKey::Num(pre, n) => (2, *pre, pool.bytes(&n.to_bytes_le())),
         };
         let display = pool.bytes(input.env.names()[i].as_bytes());
-        names.extend_from_slice(&[
+        out.u32s(NAMES, &[
             tag,
             pre,
             component[0],
@@ -529,11 +537,11 @@ fn encode(input: &Input) -> Image {
             display[0],
             display[1],
             display[2],
-        ]);
+        ])?;
         name_hashes.push(key.stable_hash());
         display_hashes.push(input.env.names()[i].stable_hash());
     }
-    let mut decls = Vec::with_capacity(input.env.decls().len() * 8);
+    let mut written = 0usize;
     let mut decl_index = vec![0; input.env.names().len()];
     let mut entries = input.env.decls().iter().collect::<Vec<_>>();
     entries.sort_by_key(|(name, _)| **name);
@@ -631,10 +639,9 @@ fn encode(input: &Input) -> Image {
                 payload.extend_from_slice(&[4, *induct, narrow(*params), narrow(*fields), *unsafe_ as u32]),
         }
         let (payload, n) = pool.words(&payload);
-        decl_index[*name as usize] = narrow(decls.len() / 8)
-            .checked_add(1)
-            .expect("declaration index exhausted");
-        decls.extend_from_slice(&[
+        written += 1;
+        decl_index[*name as usize] = narrow(written);
+        out.u32s(DECLS, &[
             *name,
             ps,
             nps,
@@ -643,10 +650,12 @@ fn encode(input: &Input) -> Image {
             d.unsafe_ as u32 | (d.partial as u32) << 1,
             payload,
             n,
-        ]);
+        ])?;
     }
+    out.u32s(WORDS, &pool.words)?;
+    out.put(BYTES, &pool.bytes)?;
     // Every hinted node, the base's and the input's own, under its key in the image written here.
-    let (node_count, name_count) = (narrow(nodes.len() / 5), narrow(names.len() / 8));
+    let (node_count, name_count) = (narrow(input.t.nodes.len()), narrow(input.env.names().len()));
     let mut ids: Vec<u32> = input.t.hints.packed.as_ref().map_or_else(Vec::new, |packed| packed.ids().collect());
     for (_, &head) in input.t.hints.heads.entries() {
         let mut next = Some(head);
@@ -661,38 +670,26 @@ fn encode(input: &Input) -> Image {
         (key, crate::verified_node_eq::fingerprint(node), id)
     }).collect();
     let (hint_directory, hints) = crate::hint_index::build(entries, crate::hint_index::keys(node_count, name_count));
-    fn u32s(v: Vec<u32>) -> Data {
-        Data::U32(Arc::new(v))
-    }
-    fn u64s(v: Vec<u64>) -> Data {
-        Data::U64(Arc::new(v))
-    }
-    Image {
-        count: input.count,
-        sections: vec![
-            u32s(nodes),
-            u64s(meta),
-            u32s(levels),
-            u32s(names),
-            u32s(decls),
-            u32s(pool.words),
-            Data::Bytes(Arc::new(pool.bytes)),
-            u32s(hints),
-            u32s(hint_directory),
-            u64s(table(&level_hashes)),
-            u64s(table(&name_hashes)),
-            u64s(table(&display_hashes)),
-            u32s(decl_index),
-            u32s(free_names),
-            Data::Bytes(Arc::default()),
-        ],
-    }
+    out.u32s(HINTS, &hints)?;
+    out.u32s(HINT_TABLE, &hint_directory)?;
+    out.u64s(LEVEL_TABLE, &table(&level_hashes))?;
+    out.u64s(NAME_TABLE, &table(&name_hashes))?;
+    out.u64s(DISPLAY_TABLE, &table(&display_hashes))?;
+    out.u32s(DECL_INDEX, &decl_index)?;
+    out.u32s(FREE_NAMES, &free_names)?;
+    out.put(BOOTSTRAP, bootstrap)?;
+    out.finish(input.count, source)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::sync::atomic::{AtomicUsize, Ordering};
+    /// `input` encoded into memory through the base writer, and loaded back.
+    fn encoded(input: &Input) -> Arc<Image> {
+        let bytes = encode(input, &[], (0, 0), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        Image::load(flat::owned(&bytes), (0, 0)).unwrap()
+    }
     struct Fixture(PathBuf);
     impl Fixture {
         fn new() -> Self {
@@ -733,6 +730,63 @@ mod tests {
         assert!(declared.is_err() || flushed.is_err(), "the ill-typed definition is rejected");
         assert!(write(&input, &fixture.0).is_err());
     }
+
+    /// The fixture's image with its kernel ABI fingerprint zeroed (the header's word after the hash name, which every
+    /// change to the kernel's sources changes): the format's golden bytes, which an encoder change keeps or changes on
+    /// purpose.
+    #[test]
+    fn the_fixture_image_has_its_golden_digest() {
+        let mut bytes = encode(&fixture(), b"registry", (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        bytes[40..48].fill(0);
+        assert_eq!(blake3::hash(&bytes).to_hex().as_str(), "ab17aa8775d90f3079bbe0daf1e3ca034591e9e579aa68fc9e4a2f7d2b3ca704");
+    }
+
+    /// An input loaded from an image encodes to the image's own bytes.
+    #[test]
+    fn a_loaded_image_encodes_to_its_own_bytes() {
+        let bytes = encode(&fixture(), b"registry", (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        let image = Image::load(flat::owned(&bytes), (3, 4)).unwrap();
+        let registry = image.bootstrap().to_vec();
+        let loaded = from_image(image, NonZeroUsize::MIN).unwrap();
+        assert_eq!(encode(&loaded, &registry, (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner(), bytes);
+    }
+
+    /// A base written into a sink that fails part way, or by an encoder that panics, leaves neither its temporary file
+    /// nor anything under its name.
+    #[test]
+    fn a_failed_write_leaves_no_file() {
+        let f = Fixture::new();
+        let dir = f.0.parent().unwrap();
+        let destination = dir.join("base");
+        let temp = dir.join(format!("base.{}.tmp", std::process::id()));
+        let failed = write_image(&destination, |mut w| {
+            w.write_all(&[0; 4096])?;
+            Err(io::Error::other("the sink failed"))
+        }, || Ok(()));
+        assert!(failed.is_err());
+        assert!(!destination.exists() && !temp.exists());
+        let panicked = std::panic::catch_unwind(|| write_image(&destination, |_| panic!("the encoder panicked"), || Ok(())));
+        assert!(panicked.is_err());
+        assert!(!destination.exists() && !temp.exists());
+    }
+
+    /// An empty section (here the registry) is written and loaded as one; a writer refuses a sink that is not empty, and
+    /// sections out of order.
+    #[test]
+    fn the_writer_takes_empty_sections_in_order_into_an_empty_sink() {
+        let bytes = encode(&fixture(), &[], (3, 4), io::Cursor::new(Vec::new())).unwrap().into_inner();
+        assert!(Image::load(flat::owned(&bytes), (3, 4)).unwrap().bootstrap().is_empty());
+        let mut used = io::Cursor::new(vec![1u8]);
+        used.set_position(1);
+        assert!(flat::Writer::new(used).is_err());
+        let out_of_order = std::panic::catch_unwind(|| {
+            let mut w = flat::Writer::new(io::Cursor::new(Vec::new())).unwrap();
+            w.u32s(LEVELS, &[0; 3]).unwrap();
+            let _ = w.u32s(NODES, &[0; 5]);
+        });
+        assert!(out_of_order.is_err());
+    }
+
     fn fixture() -> Input {
         let mut input = Input::new(NonZeroUsize::MIN);
         let prefix = input.env.name("test");
@@ -851,11 +905,11 @@ mod tests {
         input.t.freeze();
         assert_eq!(input.t.node(sort.clone()), first);
 
-        let mut loaded = from_image(Arc::new(encode(&input)), NonZeroUsize::MIN).unwrap();
+        let mut loaded = from_image(encoded(&input), NonZeroUsize::MIN).unwrap();
         assert_eq!(loaded.t.node(bound.clone()), second);
         assert_eq!(loaded.t.node(sort.clone()), first);
         let third = loaded.t.node(Node::Bound(0));
-        let mut reloaded = from_image(Arc::new(encode(&loaded)), NonZeroUsize::MIN).unwrap();
+        let mut reloaded = from_image(encoded(&loaded), NonZeroUsize::MIN).unwrap();
         assert_eq!(reloaded.t.node(sort.clone()), first);
         assert_eq!(reloaded.t.node(bound.clone()), second);
         assert_eq!(reloaded.t.node(Node::Bound(0)), third);
@@ -882,8 +936,8 @@ mod tests {
         input.t.node(Node::Bound((fingerprint(&sort) as u32).wrapping_sub(fingerprint(&Node::Bound(0)) as u32)));
         input.t.freeze();
         let nodes: Vec<Node> = (0..input.t.nodes.len()).map(|i| input.t.nodes[i].clone()).collect();
-        let mut loaded = from_image(Arc::new(encode(&input)), NonZeroUsize::MIN).unwrap();
-        let mut reloaded = from_image(Arc::new(encode(&loaded)), NonZeroUsize::MIN).unwrap();
+        let mut loaded = from_image(encoded(&input), NonZeroUsize::MIN).unwrap();
+        let mut reloaded = from_image(encoded(&loaded), NonZeroUsize::MIN).unwrap();
         let mut checked = 0;
         for n in nodes.into_iter().filter(|n| !matches!(n, Node::Free(_))) {
             let expected = input.t.node(n.clone());
@@ -897,7 +951,7 @@ mod tests {
     fn a_malformed_hint_index_is_a_miss() {
         let input = fixture();
         let nodes: Vec<Node> = (0..input.t.nodes.len()).map(|i| input.t.nodes[i].clone()).collect();
-        let mut image = encode(&input);
+        let mut image = Arc::try_unwrap(encoded(&input)).ok().expect("a fresh image");
         let keys = image.u32s(HINT_TABLE).len();
         let records = image.u32s(HINTS).len() / 2;
         // Offsets running backwards and past the records, and ids past the nodes.
@@ -914,7 +968,7 @@ mod tests {
         use crate::storage::PageCache;
 
         let original = fixture();
-        let mut input = from_image(Arc::new(encode(&original)), NonZeroUsize::MIN).unwrap();
+        let mut input = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
         let base_decl = input.env.name("decl5");
         let added_name = input.env.name("extension");
         let added_term = input.t.node(Node::Bound(9999));
@@ -966,7 +1020,7 @@ mod tests {
         let mut original = Input::new(NonZeroUsize::MIN);
         let s = Arc::new("x".repeat(65536));
         let id = original.t.node(Node::Str(s.clone())) as usize;
-        let mut input = from_image(Arc::new(encode(&original)), NonZeroUsize::MIN).unwrap();
+        let mut input = from_image(encoded(&original), NonZeroUsize::MIN).unwrap();
         assert_eq!(input.t.nodes[id], Node::Str(s.clone()));
         crate::parse::pages::trim(&mut input, s.len() / 2);
         assert_eq!(input.t.nodes.base().decoded_pages(), 0);
