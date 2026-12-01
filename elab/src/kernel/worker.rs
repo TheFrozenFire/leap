@@ -785,6 +785,7 @@ impl BuildKernel {
         new.retired.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
         *self = Self::Background(new);
         Ok(())
+    }
 
     /// A kernel of its own for import root `root` (a running Lean program's environment of its own imports,
     /// `Core::import_root`): a new worker over the dependencies' image `sources` has, with the sections of the build's
