@@ -22,6 +22,9 @@ pub(crate) fn url() -> String {
     std::env::var("LEAP_CACHE_URL").unwrap_or_else(|_| DEFAULT_URL.to_string()).trim_end_matches('/').to_string()
 }
 
+/// How long a server's answer that it has no archive of a key stands.
+const MISSING_FOR: std::time::Duration = std::time::Duration::from_secs(3600);
+
 /// The key of package `package` at revision `rev`, whose own manifest pins the packages `pinned` (name and revision),
 /// built over the base set `base` (its key) by this binary.
 pub(crate) fn key(base: &Hash, package: &str, rev: &str, pinned: &[(String, String)]) -> Hash {
@@ -64,16 +67,23 @@ pub(crate) enum Got {
 
 /// The server's archive of `key`, verified against its SHA-256 and unpacked into the user's cache `cache`
 /// (`~/.cache/leap`): each file written beside its place and renamed into it, a file the cache already has kept. Once
-/// unpacked, `downloads/KEY` in the cache records it, and a later `get` of the key downloads nothing.
+/// unpacked, `downloads/KEY` in the cache records it, and a later `get` of the key downloads nothing. A server without
+/// the archive is asked again only after [`MISSING_FOR`] (`downloads/KEY.missing`).
 pub(crate) fn get(key: &Hash, cache: &Path) -> Result<Got, String> {
     let url = format!("{}/{}", url(), archive_path(key));
     let marker = cache.join("downloads").join(crate::artifact::hex(key));
     if marker.exists() { return Ok(Got::Had); }
+    let missing = marker.with_extension("missing");
+    let recent = |m: std::fs::Metadata| m.modified().ok().and_then(|t| t.elapsed().ok()).is_some_and(|age| age < MISSING_FOR);
+    if std::fs::metadata(&missing).is_ok_and(recent) { return Ok(Got::Missing); }
     std::fs::create_dir_all(marker.parent().expect("the downloads' directory")).map_err(|e| format!("{}: {e}", cache.display()))?;
     let staging = tempdir(cache, "download")?;
     let result = (|| {
         let archive = staging.join("archive.tar.zst");
-        if !fetch(&url, &archive)? { return Ok(Got::Missing); }
+        if !fetch(&url, &archive)? {
+            std::fs::write(&missing, format!("{url}\n")).map_err(|e| format!("{}: {e}", missing.display()))?;
+            return Ok(Got::Missing);
+        }
         let sum = staging.join("archive.sha256");
         if !fetch(&format!("{url}.sha256"), &sum)? { return Err(format!("{url}.sha256: not on the server")); }
         let expected = std::fs::read_to_string(&sum).map_err(|e| format!("{}: {e}", sum.display()))?;
