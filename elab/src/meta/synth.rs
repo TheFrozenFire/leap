@@ -1249,7 +1249,7 @@ impl Meta {
         self.goto(&s.base, &cn.snap);
         let E::MVar(id) = self.st.get(cn.mvar) else { unreachable!() };
         let ty = self.mvars[id as usize].ty;
-        if cn.size >= self.opts.synth_max_size {
+        if cn.size as u64 >= self.opts.synth_max_size {
             self.trace_leaf(Class::Answer, |me| {
                 crate::md!["❌️ ", me.instantiate_mvars(ty), MsgData::Line,
                     format!("(size: {} ≥ {})", cn.size, me.opts.synth_max_size)]

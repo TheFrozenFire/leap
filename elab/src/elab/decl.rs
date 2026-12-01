@@ -2121,7 +2121,7 @@ impl<C: Core> Elab<C> {
             // The command's budget again, without what the proof spent.
             if let Some(command) = self.command_heartbeats.take() {
                 let spent = self.m.heartbeats() - self.m.hb_core_init();
-                let max = self.m.opts().max_heartbeats * 1000;
+                let max = self.m.opts().max_heartbeats.saturating_mul(1000);
                 self.m.replace_core_budget((command + spent, max));
             }
             self.async_proof = saved;

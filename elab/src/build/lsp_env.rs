@@ -589,7 +589,9 @@ impl LspSession {
             ));
         }
 
-        lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], images, false);
+        // The server's own module initializes at startup with stock `lean`'s, outside the file's import closure.
+        let startup = lean_meta::STOCK_STARTUP_ROOTS.iter().map(|r| r.to_string()).chain(["LeapServer".to_string()]).collect();
+        lean_meta::set_build_imports(&roots, startup, &layout.names[layout.deps..], images, false);
 
         let mut m = crate::load(snap.to_str().expect("UTF-8 snap path"));
         m.st.ex.back_persisted_terms(&work_dir).map_err(|e| (0, e.to_string()))?;
