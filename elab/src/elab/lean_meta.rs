@@ -3025,10 +3025,10 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
         for (i, f) in fields.into_iter().enumerate() { ctor_set(o, i, f); }
         o
     };
-    let region = compact_entries(rt, name, root);
-    // Its fields are the images' objects, persistent: only the shell goes.
-    dec(root);
-    Ok((stock, region?, StockImages { olean, parts: n }))
+    let region = compact_entries(rt, name, root)?;
+    // The shell lives with the images, whose objects its fields are: the module's entries before its artifact's.
+    mark_persistent(root);
+    Ok((stock, region, StockImages { olean, parts: n, entries: root }))
 }
 
 /// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its
@@ -3036,11 +3036,23 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
 pub struct StockImages {
     olean: &'static lean_rt::verified::Image,
     parts: usize,
+    /// The module's extension entries, laid out as its artifact holds them ([`export_stand_in_entries`]).
+    entries: O,
 }
 
 impl StockImages {
-    /// The records `TermElab.exportMeta` writes for the module `module`, the current one, whose constants are installed
-    /// and whose extension entries are not ([`stock_records`]), begun as its header begins it (`begin_module`).
+    /// Install the module `module`'s extension entries from the images, ahead of its artifact's: what Lean code computes
+    /// of its constants then (its records' simp keys) sees its reducibility and projections, as stock's did with the
+    /// module imported.
+    pub fn install_entries<C: Core>(&self, e: &mut Elab<C>, module: &str) -> Result<(), String> {
+        let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+        env::add_stand_in_entries(&mut meta.rt, module, self.entries);
+        Ok(())
+    }
+
+    /// The records `TermElab.exportMeta` writes for the module `module`, the current one, whose constants and entries
+    /// are installed ([`stock_records`], [`StockImages::install_entries`]), begun as its header begins it
+    /// (`begin_module`).
     pub fn records<C: Core>(&self, e: &mut Elab<C>, module: &str) -> Result<Vec<String>, String> {
         let name = crate::meta::discr::parse_name(&mut e.m.st().names, module);
         let mut meta = Meta::enter(e).ok_or("no meta layer")?;

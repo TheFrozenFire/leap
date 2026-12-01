@@ -1820,6 +1820,8 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
     let records = match records {
         Records::Lines(lines) => lines,
         Records::Stock(images) => {
+            images.install_entries(&mut cx.e, m)?;
+            cx.e.m.entries_changed();
             let mut lines = images.records(&mut cx.e, m)?;
             if let Some(dir) = std::env::var_os("LEAP_STOCK_RECORDS_DUMP") {
                 let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{m}.jsonl")), lines.iter().map(|l| format!("{l}\n")).collect::<String>());
