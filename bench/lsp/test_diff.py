@@ -7,9 +7,12 @@ from diff import (
     check_initialize_result,
     check_progress_invariants,
     compare_diag_lists,
+    find_first_rpcref,
     lsp_encode,
     lsp_read_message,
     normalize_diagnostics,
+    normalize_locations,
+    normalize_rpcrefs,
 )
 
 
@@ -49,6 +52,15 @@ class LspHarnessTests(unittest.TestCase):
             {"serverInfo": {"name": "Lean 4 Server", "version": "0.3.0"}, "capabilities": {"textDocumentSync": {"openClose": True, "change": 2}, "colorProvider": {}}},
             "test",
         )
+
+    def test_rpcref_and_location_normalization(self) -> None:
+        a = {"goals": [{"id": {"__rpcref": "101"}, "ctx": {"__rpcref": "202"}, "same": {"__rpcref": "101"}}]}
+        b = {"goals": [{"id": {"__rpcref": "999"}, "ctx": {"__rpcref": "888"}, "same": {"__rpcref": "999"}}]}
+        self.assertEqual(normalize_rpcrefs(a), normalize_rpcrefs(b))
+        self.assertEqual(find_first_rpcref(a), {"__rpcref": "101"})
+        ws = Path("/tmp/ws")
+        links = [{"targetUri": "file:///opt/lean/src/lean/Init/Prelude.lean"}]
+        self.assertEqual(normalize_locations(links, ws), [{"targetUri": "<LEAN_SRC>/Init/Prelude.lean"}])
 
 
 if __name__ == "__main__":

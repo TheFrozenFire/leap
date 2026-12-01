@@ -190,6 +190,13 @@ fn simp_discharges_hypotheses_before_instantiating_them() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_discharge_decide.lean"))]);
 }
 
+/// `simp`'s discharger tactic runs in the caller's `zetaDelta`, so that it unfolds the let variables simp's own steps
+/// leave folded.
+#[test]
+fn simp_discharger_tactic_runs_in_the_callers_zeta_delta() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_discharger_zeta_delta.lean"))]);
+}
+
 /// The equation lemma of an alternative an earlier one overlaps keeps `simpH`'s local-context order of the overlap
 /// hypothesis: the equation `injection` splits off the first discriminant comes after the second discriminant's.
 #[test]
