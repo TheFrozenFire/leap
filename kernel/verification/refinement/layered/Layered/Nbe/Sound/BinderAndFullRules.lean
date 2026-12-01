@@ -613,7 +613,9 @@ theorem sound_inferConst_full {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEn
     subst hlvEq
     rw [hdenCoord] at hden₂; cases hden₂
     exact htySub
-  | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+  | bound _ hnd₂ | free hnd₂ _ | sort hnd₂ _ | app hnd₂ _ _ | lam hnd₂ _ _
+  | pi hnd₂ _ _ | letE hnd₂ _ _ _ | natLit hnd₂ _ | strLit hnd₂ _
+  | proj hnd₂ _ _ _ _ _ _ _ _ _ _ => rw [hLnd] at hnd₂; cases hnd₂
 
 /-! ### 6. `stringFull` Fallback (`Derives.stringFull` → `MotiveStringType .full`, D2) -/
 

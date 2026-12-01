@@ -771,7 +771,23 @@ def RowReadsAsC (L : LogicalWorld) (d : DeclInfo) (occ : Occurrence) : Prop :=
              | .inl s, c => L.B.coord occC = some (.ctor η s c)
              | .inr a, c =>
                let aux := (L.E.get η).block.auxSorts a
-               L.B.coord occC = some (.ctor aux.head aux.sort (c.cast aux.nctors_eq.symm))) ∧
+               let c_aux := c.cast aux.nctors_eq.symm
+               L.B.coord occC = some (.ctor aux.head aux.sort c_aux) ∧
+               ∀ dec_aux, L.B.indDecor aux.head = some dec_aux →
+                 (∀ (j : Fin (ι.allCtorArity (.inr a) c)),
+                   ((dec.ctorPerm (.inr a) c).toMeta j).val =
+                     ((dec_aux.ctorPerm (.inl aux.sort) c_aux).toMeta ⟨j.val, by
+                       have hj := j.isLt; have h := aux.ctorArity_eq c
+                       dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields, c_aux] at hj h ⊢
+                       omega⟩).val) ∧
+                 (dec.srcFields (.inr a) c =
+                   (Metalean.Ctx.substN ((L.E.get η).block.auxParams η a Level.param .var)
+                     (aux.containerSig.allCtorArity (.inl aux.sort) c_aux)
+                     ((dec_aux.srcFields (.inl aux.sort) c_aux){(L.E.get η).block.auxLevels a Level.param})).castEnd
+                     (by
+                       have h := aux.ctorArity_eq c
+                       dsimp only [IndSig.allCtorArity, IndSig.allCtorNfields, IndSig.allCtorNrecFields, c_aux] at h ⊢
+                       omega))) ∧
             ExprDenotes L.E .all L.B L.nodes L.srcLevels d.params hnd .nil (fun _ => none) r.rhs rhs₀ ∧
             ExprProjTeleOK L.E L.B L.nodes r.rhs rhs₀ ∧
             (L.E[.nil] ⊢ rhs₀ : Leap.EndStatement.publicRuleRedexPiType L.E η ls l dec sSort c) ∧
@@ -812,6 +828,11 @@ structure WorldAgreesC (W : World) (g : GenContextC) (K : Std.U32 → Prop) (L :
       | none => L.B.support sp = none
   knownMatch : GenKnownMatch W g
   nodesAgree : ∀ e nd, W.node e = some nd → L.nodes e.val = some nd
+  nodesAgreeInv : ∀ e nd, L.nodes e.val = some nd → W.node e = some nd
+  ctorCoordKind : ∀ n d occ {ι} (η : Head L.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
+    (c : Fin (ι.nctors sSort)),
+    W.decl n = some d → L.B.resolve n = some occ → L.B.coord occ = some (.ctor η sSort c) →
+    ∃ ind np nf, d.kind = .Constructor ind np nf
   srcLevelsAgree : ∀ l u, W.srcLevel l = some u → L.srcLevels l.val = some u
   levelsAgree : ∀ l u, W.level l = some u → RawUnivEval L.srcLevels l u
   /-- Reserved-name shape guarantee (`builtins.rs:68-77`, `M4`): closed at `ℓ = 0`, covering `Nat`,
@@ -853,6 +874,34 @@ structure WorldAgreesC (W : World) (g : GenContextC) (K : Std.U32 → Prop) (L :
         ∃ bocc brc, L.B.resolve bname = some bocc ∧ L.B.coord bocc = some brc ∧
           denoteCoord L.E L.B brc List.nil = some r') ∧
       (L.E[.nil] ⊢ .app (.app h' a') b' ≡ r' : T)
+  /-- Pin-`9f5a5d8b4d` STOP-5 premise (`kernel/AGENTS.md:15`): for a `Prop`-level single-constructor
+  unindexed inductive, `canonicalProjMotive` is typed at the field's sort level once every
+  mentioned earlier ordinary field has `GenericProjOK`. Discharged globally by Metalean
+  strengthening or STOP-3 Option 1 at the next re-pin. -/
+  propProjMotiveOK : ∀ {ι : IndSig} (η : Head L.ζ (.inductive ι)) (sSort : Fin ι.nsorts)
+    (c : Fin (ι.nctors sSort)) (hi : IsEmpty (Fin (ι.nindices sSort)))
+    {ℓ : Nat} (ls : Fin ι.nlevels → Level ℓ)
+    (fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields),
+    (L.E.get η).block.level = .zero →
+    (∀ c' : Fin (ι.nctors sSort), c' = c) →
+    (match fieldIdx with
+     | .inl f =>
+       (∀ (j : Fin (ι.ctors sSort c).nfields) (_ : j.val < f.val),
+         ((((L.E.get η).block.ctors sSort c).ordinary f).type.mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
+         Metalean.Checker.Value.GenericProjOK L.E η (Head.here.map L.pre.sigs) sSort c hi ls
+           (((L.E.get η).block.ctors sSort c).ordinary j).level{ls} (.inl j)) →
+       L.E[(L.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
+         Metalean.Checker.Value.canonicalProjMotive L.E η (Head.here.map L.pre.sigs) sSort c hi ls
+           Subst.id (.inl f) : .sort (((L.E.get η).block.ctors sSort c).ordinary f).level{ls}
+     | .inr r =>
+       (∀ (j : Fin (ι.ctors sSort c).nfields),
+         ((Metalean.Checker.Value.recFieldBaseType L.E η sSort c r).mentions ⟨ι.nparams + j.val, by omega⟩ = true) →
+         Metalean.Checker.Value.GenericProjOK L.E η (Head.here.map L.pre.sigs) sSort c hi ls
+           (((L.E.get η).block.ctors sSort c).ordinary j).level{ls} (.inl j)) →
+       ∃ u_r : Level ℓ,
+         L.E[(L.E.get η).block.params{ls}.snoc (.ind η sSort ls Subst.id hi.elim)] ⊢
+           Metalean.Checker.Value.canonicalProjMotive L.E η (Head.here.map L.pre.sigs) sSort c hi ls
+             Subst.id (.inr r) : .sort u_r)
 
 /-! ### 4. Pure `Derives` Meta-Statements & Frame-Invariance Statements (Unproved Until Confirmed) -/
 
@@ -1664,56 +1713,59 @@ def MotiveEtaFields (W : World) (g : GenContextC) (Δ : Ctx)
          ∀ T, L.E[Γ] ⊢ applyArgs acc' projs : T →
            L.E[Γ] ⊢ applyArgs acc' projs ≡ r' : T)
 
-/-- Witness of `i - f` field-telescope peelings from `T'` to `R'` in `L.E[Γ]` for
-`projFields s owner prop f i T R`, allowing `projFieldsAvoids` to skip uninhabited/non-`Prop`
-fields without requiring `CHeadRep (.proj owner f s)` or an inhabitant of `D`. -/
-inductive ProjFieldsRel (W : World) (L : LogicalWorld) {n : Nat}
-    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
-    (s : CVal) (owner : Std.U32) (prop : Bool) :
-    Nat → Nat → Expr L.ζ L.ps.length n → Expr L.ζ L.ps.length n → Prop where
-  | done {i T'} : ProjFieldsRel W L Γ β s owner prop i i T' T'
-  | used {f i T' D B u p' R'} :
-      f < i →
-      (L.E[Γ] ⊢ T' ≡ .forallE D B : .sort u) →
-      (prop = true → L.E[Γ] ⊢ D : .sort .zero) →
-      CHeadRep W L Γ β (.proj owner f s) p' →
-      (L.E[Γ] ⊢ p' : D) →
-      ProjFieldsRel W L Γ β s owner prop (f + 1) i (B.subst (Subst.id.extend p')) R' →
-      ProjFieldsRel W L Γ β s owner prop f i T' R'
-  | skipped {f i T' D B₀ u uB R'} :
-      f < i →
-      (L.E[Γ] ⊢ T' ≡ .forallE D B₀.wk : .sort u) →
-      (L.E[Γ] ⊢ B₀ : .sort uB) →
-      ProjFieldsRel W L Γ β s owner prop (f + 1) i B₀ R' →
-      ProjFieldsRel W L Γ β s owner prop f i T' R'
+/-- Value `v` begins with at least `m` syntactic `Pi` binders whose outermost body sits at
+`PiBodyAt nodes root pos b`. Used by `MotiveProjFields` on `Prop`-level structures. -/
+def ValHasPisAt (nodes : Nat → Option expr_ast.Node) (root : Std.U32) :
+    Nat → Nat → CVal → Prop
+  | _, 0, _ => True
+  | pos, m + 1, .pi _ _ b => NodesHasPis nodes m b ∧ PiBodyAt nodes root pos b
+  | _, _ + 1, _ => False
 
-/-- Step-permission oracle for `projFields s owner prop f (f + rem)` starting at type `T'`:
-at each remaining step `rem = k + 1`, if `T' ≡ .forallE D B`,
-- used fields (satisfying `prop = true → D : .sort .zero`) project as `CHeadRep (.proj owner f s) p'`
-  with `p' : D` and continue at `B.subst (Subst.id.extend p')`;
-- skipped fields (`B = B₀.wk`, `B₀ : .sort uB`) continue at `B₀` without projecting field `f`. -/
+/-- Step-permission oracle (CPS form) for `projFields s owner prop f (f + rem)` starting at
+type `T'` with postcondition `Post`:
+- when `rem = 0`, requires `Post T'`;
+- when `pis = none` (non-`Prop` structure, where every field is unconditionally projectable),
+  each step `T' ≡ .forallE D B` provides `(prop = true → D : Prop)` and `p'` with
+  `CHeadRep (.proj owner f s) p'`, `p' : D`, and continuation at `B.subst (Subst.id.extend p')`;
+- when `pis = some (root, base, m)` (`Prop`-level structure with `m` remaining syntactic `Pi`s
+  from `root` starting at `base`), `m = 0` forbids `T' ≡ .forallE D B`, while `m + 1` handles both
+  used fields (guarded by `prop = true → D : Prop`) and avoided fields (`NodesAvoids b 0`,
+  continuing at `B₀` where `B = B₀.wk`). -/
 def ProjFieldsPermAux (W : World) (L : LogicalWorld) {n : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
-    (s : CVal) (owner : Std.U32) (prop hasPis : Bool) :
-    Nat → Nat → Expr L.ζ L.ps.length n → Prop
-  | 0, _, _ => True
-  | k + 1, f, T' =>
-      ∀ D B u, (L.E[Γ] ⊢ T' ≡ .forallE D B : .sort u) →
+    (s : CVal) (owner : Std.U32) (prop : Bool)
+    (Post : Expr L.ζ L.ps.length n → Prop) :
+    Option (Std.U32 × Nat × Nat) → Nat → Nat → Expr L.ζ L.ps.length n → Prop
+  | _, 0, _, T' => Post T'
+  | some (_, _, 0), _ + 1, _, T' =>
+      ∀ D B u, ¬ (L.E[Γ] ⊢ T' ≡ .forallE D B : .sort u)
+  | some (root, base, m + 1), k + 1, f, T' =>
+      ∀ D B, T' = .forallE D B →
+        (m = 0 → ∃ uT, L.E[Γ] ⊢ T' : .sort uT) ∧
+        (prop = true → ∃ uD, L.E[Γ] ⊢ D : .sort uD) ∧
         ((prop = true → L.E[Γ] ⊢ D : .sort .zero) →
-          ∃ p', CHeadRep W L Γ β (.proj owner f s) p' ∧ (L.E[Γ] ⊢ p' : D) ∧
-            ProjFieldsPermAux W L Γ β s owner prop hasPis k (f + 1) (B.subst (Subst.id.extend p'))) ∧
-        (hasPis = false →
-          (prop = true → L.E[Γ] ⊢ D : .sort .zero) ∧
-          ∃ p', CHeadRep W L Γ β (.proj owner f s) p' ∧ (L.E[Γ] ⊢ p' : D) ∧
-            ProjFieldsPermAux W L Γ β s owner prop hasPis k (f + 1) (B.subst (Subst.id.extend p'))) ∧
-        (hasPis = true → ∀ B₀ uB, B = B₀.wk → (L.E[Γ] ⊢ B₀ : .sort uB) →
-          ProjFieldsPermAux W L Γ β s owner prop hasPis k (f + 1) B₀)
+          (∃ p', CHeadRep W L Γ β (.proj owner f s) p' ∧ (L.E[Γ] ⊢ p' : D) ∧
+            ∀ fv', (L.E[Γ] ⊢ p' ≡ fv' : D) →
+              ProjFieldsPermAux W L Γ β s owner prop Post (some (root, base, m)) k (f + 1)
+                (B.subst (Subst.id.extend fv'))) ∨
+          ((∀ b, PiBodyAt L.nodes root (base + f) b → NodesAvoids L.nodes b 0) ∧
+            ∃ B₀, B = B₀.wk ∧ (m = 0 → ∃ uB, L.E[Γ] ⊢ B₀ : .sort uB) ∧
+              ProjFieldsPermAux W L Γ β s owner prop Post (some (root, base, m)) k (f + 1) B₀)) ∧
+        ((∃ b, PiBodyAt L.nodes root (base + f) b ∧ NodesAvoids L.nodes b 0) →
+          ∃ B₀, B = B₀.wk ∧ (m = 0 → ∃ uB, L.E[Γ] ⊢ B₀ : .sort uB) ∧
+            ProjFieldsPermAux W L Γ β s owner prop Post (some (root, base, m)) k (f + 1) B₀)
+  | none, k + 1, f, T' =>
+      ∀ D B u, (L.E[Γ] ⊢ T' ≡ .forallE D B : .sort u) →
+        ∃ p', CHeadRep W L Γ β (.proj owner f s) p' ∧ (L.E[Γ] ⊢ p' : D) ∧
+          ProjFieldsPermAux W L Γ β s owner prop Post none k (f + 1)
+            (B.subst (Subst.id.extend p'))
 
 def ProjFieldsPerm (W : World) (L : LogicalWorld) {n : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
-    (s : CVal) (owner : Std.U32) (prop hasPis : Bool)
+    (s : CVal) (owner : Std.U32) (prop : Bool)
+    (Post : Expr L.ζ L.ps.length n → Prop) (pis : Option (Std.U32 × Nat × Nat))
     (f i : Nat) (T' : Expr L.ζ L.ps.length n) : Prop :=
-  f ≤ i ∧ ProjFieldsPermAux W L Γ β s owner prop hasPis (i - f) f T'
+  f ≤ i ∧ ProjFieldsPermAux W L Γ β s owner prop Post pis (i - f) f T'
 
 /-- Auxiliary motive for `projFields`: advances the constructor field telescope from field `f` to
 field `i`, projecting only used fields and skipping unused fields (`M3(b)`). -/
@@ -1724,18 +1776,20 @@ def MotiveProjFields (W : World) (g : GenContextC) (Δ : Ctx)
    ∀ (L : LogicalWorld),
      WorldAgreesC W g (Form.inputNames W Δ (.projFields s owner prop f i T R)) L →
      ∀ (d : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
-       (T' : Expr L.ζ L.ps.length n) (hasPis : Bool),
+       (T' : Expr L.ζ L.ps.length n) (Post : Expr L.ζ L.ps.length n → Prop)
+       (pis : Option (Std.U32 × Nat × Nat)),
        (L.E[Γ] ⊢ ok) →
        RigidDomBelow β d →
        s.Below d → T.Below d →
-       (hasPis = true → ValHasPis L.nodes (i - f) T) →
+       (∃ s' st', RepC W L Γ β s s' ∧ (L.E[Γ] ⊢ s' : st')) →
+       (∀ A B u, (L.E[Γ] ⊢ A ≡ B : .sort u) → Post A → Post B) →
+       (∀ root base m, pis = some (root, base, m) → ValHasPisAt L.nodes root (base + f) m T) →
        RepC W L Γ β T T' →
-       (∃ uT, L.E[Γ] ⊢ T' : .sort uT) →
-       ProjFieldsPerm W L Γ β s owner prop hasPis f i T' →
+       ((pis = none ∨ ∃ root base, pis = some (root, base, 0)) → ∃ uT, L.E[Γ] ⊢ T' : .sort uT) →
+       ProjFieldsPerm W L Γ β s owner prop Post pis f i T' →
        R.Below d ∧
        ∃ R' : Expr L.ζ L.ps.length n,
-         RepC W L Γ β R R' ∧
-         ProjFieldsRel W L Γ β s owner prop f i T' R')
+         RepC W L Γ β R R' ∧ Post R')
 
 /-- Auxiliary motive for `etaConvFields` (`M1`): fieldwise projection conversion for `etaConv`. -/
 def MotiveEtaConvFields (W : World) (g : GenContextC) (Δ : Ctx)
@@ -1785,6 +1839,25 @@ def MotiveKCtor (W : World) (g : GenContextC) (Δ : Ctx)
 def MotiveIotaK (W : World) (g : GenContextC) (Δ : Ctx)
     (k : Bool) (induct : Std.U32) (np : Nat) (m m' : CVal) : Prop :=
   if k then MotiveKCtor W g Δ induct np m m' else MotiveWhnf W g Δ m m'
+
+/-- Auxiliary motive for `iotaEta`: same logical content as `MotiveWhnf`, keeping `induct` in
+`Form.inputNames` so `etaExpand` preserves footprint and world agreement from `structEta`. -/
+def MotiveIotaEta (W : World) (g : GenContextC) (Δ : Ctx)
+    (induct : Std.U32) (m m' : CVal) : Prop :=
+  (∀ c, CValNames W.node m' c → CFootprint W g (Form.inputNames W Δ (.iotaEta induct m m')) c) ∧
+  (NoLocals Δ →
+   ∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.iotaEta induct m m')) L →
+     ∀ (d : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
+       (e : Expr L.ζ L.ps.length n),
+       (L.E[Γ] ⊢ ok) →
+       RigidDomBelow β d →
+       m.Below d →
+       RepC W L Γ β m e →
+       (∃ T, L.E[Γ] ⊢ e : T) →
+       m'.Below d ∧
+       ∃ e' : Expr L.ζ L.ps.length n,
+         RepC W L Γ β m' e' ∧
+         ∀ T, L.E[Γ] ⊢ e : T → L.E[Γ] ⊢ e ≡ e' : T)
 
 /-! ### 7. Unified Motive Table (`SoundnessMotive`) -/
 
@@ -1840,7 +1913,7 @@ def SoundnessMotive (W : World) (g : GenContextC) (Δ : Ctx) (f : Form) : Prop :
   | .projFields s n prop f i T R => MotiveProjFields W g Δ s n prop f i T R
   -- Remaining internal iota/quot/etaConv helpers (M1/M2):
   | .iotaK k induct np m m' => MotiveIotaK W g Δ k induct np m m'
-  | .iotaEta _ m m' => MotiveWhnf W g Δ m m'
+  | .iotaEta induct m m' => MotiveIotaEta W g Δ induct m m'
   | .iotaLit m m' => MotiveWhnf W g Δ m m'
   | .kCtor induct np m k => MotiveKCtor W g Δ induct np m k
   | .etaConv x y => MotiveConv W g Δ x y

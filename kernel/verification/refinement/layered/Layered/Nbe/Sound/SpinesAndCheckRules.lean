@@ -1202,7 +1202,9 @@ theorem sound_spinesAbsent {W : World} {g : GenContextC} {Δ : Ctx}
             rw [hc, Subst.extend_castSucc, Subst.extend_castSucc]
           · exact .inr (by omega)))) hb1' hb2'
       exact ((((hda.trans hba).trans hmidEq).trans hbb.symm).trans hdb.symm).trans hxb_hyb
-    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+    | bound _ hnd₂ | free hnd₂ _ | sort hnd₂ _ | const hnd₂ _ _ _ _ | app hnd₂ _ _
+    | lam hnd₂ _ _ | letE hnd₂ _ _ _ | natLit hnd₂ _ | strLit hnd₂ _
+    | proj hnd₂ _ _ _ _ _ _ _ _ _ _ => rw [hLndPi] at hnd₂; cases hnd₂
 
 /-! ### 6. `checkValueLamSame` (`Derives.checkValueLamSame` → `MotiveCheckValue`) -/
 

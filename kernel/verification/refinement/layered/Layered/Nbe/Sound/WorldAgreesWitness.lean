@@ -463,6 +463,17 @@ theorem witness_worldAgreesC :
   knownMatch :=
     ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
   nodesAgree := fun _ _ h => h
+  nodesAgreeInv := fun _ _ h => h
+  ctorCoordKind := by
+    intro n d occ ι η sSort c _ _ hco
+    simp only [witnessLogicalWorld, witnessBinding, witnessCoord] at hco
+    split at hco
+    · cases hco
+    · split at hco
+      · cases hco
+      · split at hco
+        · cases hco
+        · cases hco
   srcLevelsAgree := fun _ _ h => h
   levelsAgree := by
     intro l u h
@@ -477,6 +488,25 @@ theorem witness_worldAgreesC :
      (fun _ _ h => by cases h),
      (fun _ h => by simp [Leap.EndStatement.litC, witnessLogicalWorld, witnessBinding] at h)⟩
   nativeSound := fun _ _ _ _ _ _ _ _ _ hauth => hauth.elim
+  propProjMotiveOK := by
+    intro ι η sSort c hi ℓ ls fieldIdx hlv0 _
+    cases η with
+    | there η2 =>
+      cases η2 with
+      | there η1 =>
+        cases η1 with
+        | there η0 =>
+          cases η0 with
+          | here =>
+            exfalso
+            have h1 : (Level.param (⟨0, by decide⟩ : Param 1)).eval (fun _ => 1) =
+                (Level.zero : Level 1).eval (fun _ => 1) := by
+              have hblk : (env3.get (Head.there (Head.there (Head.there Head.here)))).block.level =
+                  Level.param ⟨0, by decide⟩ := rfl
+              change (env3.get (Head.there (Head.there (Head.there Head.here)))).block.level = Level.zero at hlv0
+              rw [← hblk, hlv0]
+            simp at h1
+          | there η' => cases η'
 
 /-- Sanity check in `witnessLogicalWorld`: `D ≡ P : Prop` holds in `env3`. -/
 theorem witness_D_defeq_P :
