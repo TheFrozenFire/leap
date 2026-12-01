@@ -1685,19 +1685,21 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
             cx.e.m.add_const(eq, Exported::AsIs);
         }
     }
+    let meta = &mut cx.e.m;
+    meta.entries_changed();
     // Records made from stock's `.olean`, which Lean code makes with the module's constants installed.
     let records = match records {
         Records::Lines(lines) => lines,
         Records::Stock(images) => {
-            let lines = images.records(&mut cx.e, m)?;
+            let mut lines = images.records(&mut cx.e, m)?;
             if let Some(dir) = std::env::var_os("LEAP_STOCK_RECORDS_DUMP") {
                 let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{m}.jsonl")), lines.iter().map(|l| format!("{l}\n")).collect::<String>());
             }
+            lines.retain(|l| !l.starts_with("{\"stockRecordsTrace\""));
             lines
         }
     };
     let meta = &mut cx.e.m;
-    meta.entries_changed();
     // A recursive unsafe block may refer to safe declarations exported between its members.
     // Install the safe part in export order before the kernel checks those blocks.
     let (mut added, unsafe_defs): (Vec<_>, Vec<_>) = meta.env.since(first).partition(|c| !c.unsafe_);
