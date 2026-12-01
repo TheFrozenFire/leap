@@ -3008,12 +3008,14 @@ pub struct StockImages {
 }
 
 impl StockImages {
-    /// The records `TermElab.exportMeta` writes for the module `module`, the current one, whose constants are installed
-    /// and whose extension entries are not ([`stock_records`]), begun as its header begins it (`begin_module`).
-    pub fn records<C: Core>(&self, e: &mut Elab<C>, module: &str) -> Result<Vec<String>, String> {
+    /// The records `TermElab.exportMeta` writes for the module `module`, the current one, whose constants `consts` are
+    /// installed, bound for Lean code ([`env::bind_stand_in_constants`]), and whose extension entries are not ([`stock_records`]),
+    /// begun as its header begins it (`begin_module`).
+    pub fn records<C: Core>(&self, e: &mut Elab<C>, module: &str, consts: &[crate::name::Name]) -> Result<Vec<String>, String> {
         let name = crate::meta::discr::parse_name(&mut e.m.st().names, module);
         let mut meta = Meta::enter(e).ok_or("no meta layer")?;
         let rt = &mut meta.rt;
+        env::bind_stand_in_constants(rt, consts);
         let current = rt.elab().module;
         let env = env::environment(rt, current).map_err(|t| t.0)?;
         let n = self.parts;
