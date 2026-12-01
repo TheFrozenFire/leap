@@ -104,6 +104,7 @@ private theorem do_bind_pair_ok {α β γ : Type} {a : α} {b : β} {x : Result 
     {f : α → β → Result γ} (hx : x = ok (a, b)) :
     (do let (u, v) ← x; f u v) = f a b := by
   rw [hx, bind_ok]
+  rfl
 
 private theorem smallvec_with_capacity_val {A α : Type} {inst : smallvec.Array A α}
     {n : Usize} {sv : smallvec.SmallVec A α}
@@ -743,16 +744,16 @@ theorem eval_app_loop3_step {W : World} {fs : Proof.Core.Functions}
     rw [do_bind_ok hi2, do_bind_ok hi3, do_bind_pair_ok hev]
     cases r0 with
     | Err e0 =>
-      cases Result.ok_injective hs4; rw [do_bind_ok rfl]; exact h
+      cases Result.ok_injective hs4; rw [bind_ok]; exact h
     | Ok val =>
       obtain ⟨vals1, hpush, hs4⟩ := bind_eq_ok hs4
       cases Result.ok_injective hs4
-      rw [do_bind_ok hpush, do_bind_ok rfl]; exact h
+      rw [do_bind_ok hpush, bind_ok]; exact h
   · simp only [hgt, ↓reduceIte] at hs4 ⊢
     obtain ⟨s5, hs5, hs4⟩ := bind_eq_ok hs4
     obtain ⟨⟨v, self1⟩, hnas, hs4⟩ := bind_eq_ok hs4
     cases Result.ok_injective hs4
-    rw [do_bind_ok hs5, do_bind_pair_ok hnas, do_bind_ok rfl]; exact h
+    rw [do_bind_ok hs5, do_bind_pair_ok hnas, bind_ok]; exact h
 
 theorem eval_app_loop4_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -852,17 +853,17 @@ theorem eval_app_loop5_step {W : World} {fs : Proof.Core.Functions}
     rw [do_bind_ok hi2, do_bind_ok hi3, do_bind_pair_ok hev]
     cases r0 with
     | Err e0 =>
-      cases Result.ok_injective hs2; rw [do_bind_ok rfl]; exact h
+      cases Result.ok_injective hs2; rw [bind_ok]; exact h
     | Ok val =>
       obtain ⟨a, ha, hs2⟩ := bind_eq_ok hs2
       obtain ⟨k1, hk1, hs2⟩ := bind_eq_ok hs2
       cases Result.ok_injective hs2
-      rw [do_bind_ok ha, do_bind_ok hk1, do_bind_ok rfl]; exact h
+      rw [do_bind_ok ha, do_bind_ok hk1, bind_ok]; exact h
   · simp only [hgt, ↓reduceIte] at hs2 ⊢
     obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
     obtain ⟨⟨v1, self1⟩, hnas, hs2⟩ := bind_eq_ok hs2
     cases Result.ok_injective hs2
-    rw [do_bind_ok hs3, do_bind_pair_ok hnas, do_bind_ok rfl]; exact h
+    rw [do_bind_ok hs3, do_bind_pair_ok hnas, bind_ok]; exact h
 
 theorem eval_app_loop6_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -883,15 +884,15 @@ theorem eval_app_loop6_step {W : World} {fs : Proof.Core.Functions}
     rw [do_bind_ok hi2, do_bind_ok hi3, do_bind_pair_ok hev]
     cases r0 with
     | Err e0 =>
-      cases Result.ok_injective hs2; rw [do_bind_ok rfl]; exact h
+      cases Result.ok_injective hs2; rw [bind_ok]; exact h
     | Ok val =>
       obtain ⟨vals1, hpush, hs2⟩ := bind_eq_ok hs2
       cases Result.ok_injective hs2
-      rw [do_bind_ok hpush, do_bind_ok rfl]; exact h
+      rw [do_bind_ok hpush, bind_ok]; exact h
   · simp only [hgt, ↓reduceIte] at hs2 ⊢
     obtain ⟨⟨v, self1⟩, hnas, hs2⟩ := bind_eq_ok hs2
     cases Result.ok_injective hs2
-    rw [do_bind_pair_ok hnas, do_bind_ok rfl]; exact h
+    rw [do_bind_pair_ok hnas, bind_ok]; exact h
 
 /-! ### 5. Generic Outer Loop + 40 Instantiations (`eval_app_loop{0,1,2,7..13}` + inner loops) -/
 
@@ -1341,7 +1342,7 @@ private theorem eval_app_loop_other_finish {W : World} {fs : Proof.Core.Function
     | inl p => exact hcombine p.1 p.2 hrec
     | inr p => exact hcombine (.Ok p.1) p.2 hrec
 
-local macro "prove_eval_app_loop" bodyDef:ident loopFn:term hcTerm:term hself:term h0:term h1:term h2:term : tactic => `(tactic| (
+local macro "prove_eval_app_loop" wId:ident bodyDef:ident loopFn:term:max hcTerm:ident hself:term:max h0:term:max h1:term:max h2:term:max : tactic => `(tactic| (
   intro G Δ en env1 e head args f i e1 c σ vf out hinv hrep hallow hi hreadF hscF huF hfreeArgs h
   core_opaque dsimp only [$bodyDef:ident] at h
   by_cases hgt : i > 0#usize
@@ -1360,9 +1361,9 @@ local macro "prove_eval_app_loop" bodyDef:ident loopFn:term hcTerm:term hself:te
         obtain ⟨s2, hs2, hs⟩ := bind_eq_ok hs
         have hneutDispatch : ∀ (k : nbe.Known) (h1 : nbe.Head),
             s1 = .inl (k, h1) → k = en.known → hd = h1 →
-            (∀ x, NeutralApplication W ch base x) →
+            (∀ x, NeutralApplication $wId ch base x) →
             ∃ r0 e2, out = .inl (r0, e2) ∧
-              ∃ G', EvalAppResOk W G G' Δ en e2 env1 e args i σ (.neutral ch base) r0 := by
+              ∃ G', EvalAppResOk $wId G G' Δ en e2 env1 e args i σ (.neutral ch base) r0 := by
           rintro _ _ rfl rfl rfl hnaAll
           by_cases hleSp : i <= nbe.SPINE
           · simp only [hleSp, ↓reduceIte] at hs2
@@ -1388,7 +1389,7 @@ local macro "prove_eval_app_loop" bodyDef:ident loopFn:term hcTerm:term hself:te
           cases hd with
           | Const n lvls c1 =>
             cases hh with
-            | @const _ _ _ _ us hlvlsR =>
+            | @const _ _ _ us hlvlsR =>
               obtain ⟨s3, hs3, hs2a⟩ := bind_eq_ok hs2a
               cases c1 with
               | Constructor =>
@@ -1397,7 +1398,7 @@ local macro "prove_eval_app_loop" bodyDef:ident loopFn:term hcTerm:term hself:te
                 cases b with
                 | true =>
                   simp only [↓reduceIte] at hs3
-                  have hns : W.known.nat_succ = some n := by
+                  have hns : ($wId).known.nat_succ = some n := by
                     rw [← hinv.world.known]; exact (hbIff.mp rfl).symm
                   obtain ⟨i1, hi1, hs3⟩ := bind_eq_ok hs3
                   obtain ⟨i2, hi2, hs3⟩ := bind_eq_ok hs3
@@ -1440,9 +1441,9 @@ local macro "prove_eval_app_loop" bodyDef:ident loopFn:term hcTerm:term hself:te
                         hp1 hvalR hevVal hv2 hopt hbu hn1 hnat h
                 | false =>
                   cases Result.ok_injective hs3; cases Result.ok_injective hs2a
-                  have hnsNe : W.known.nat_succ ≠ some n := by
+                  have hnsNe : ($wId).known.nat_succ ≠ some n := by
                     intro heq; exact Bool.false_ne_true (hbIff.mpr (by rw [hinv.world.known]; exact heq.symm))
-                  have hcis : W.ClassIs n .Constructor := by
+                  have hcis : ($wId).ClassIs n .Constructor := by
                     rcases hinv.valsClass f (.Const n lvls .Constructor) 0#u32 n lvls .Constructor hsv rfl with
                       heq | hne
                     · exact ⟨heq.symm, fun h' => by cases h'⟩
@@ -1575,16 +1576,16 @@ private theorem inner0_adapter {W : World} {fs : Proof.Core.Functions}
     obtain ⟨⟨r0, self1⟩, hev, hs4⟩ := bind_eq_ok hs4
     rw [do_bind_ok hi2, do_bind_ok hi3, do_bind_pair_ok hev]
     cases r0 with
-    | Err e0 => cases Result.ok_injective hs4; rw [do_bind_ok rfl]; exact h
+    | Err e0 => cases Result.ok_injective hs4; rw [bind_ok]; exact h
     | Ok val =>
       obtain ⟨vals1, hpush, hs4⟩ := bind_eq_ok hs4
       cases Result.ok_injective hs4
-      rw [do_bind_ok hpush, do_bind_ok rfl]; exact h
+      rw [do_bind_ok hpush, bind_ok]; exact h
   · simp only [hgt, ↓reduceIte] at hs4 ⊢
     obtain ⟨s5, hs5, hs4⟩ := bind_eq_ok hs4
     obtain ⟨⟨v, self1⟩, hnas, hs4⟩ := bind_eq_ok hs4
     cases Result.ok_injective hs4
-    rw [do_bind_ok hs5, do_bind_pair_ok hnas, do_bind_ok rfl]; exact h
+    rw [do_bind_ok hs5, do_bind_pair_ok hnas, bind_ok]; exact h
 
 private theorem inner1_adapter {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) {selfFn} (hself : EvalAppInner1Spec W selfFn) :
@@ -1627,17 +1628,17 @@ private theorem inner1_adapter {W : World} {fs : Proof.Core.Functions}
     obtain ⟨⟨r0, self1⟩, hev, hs2⟩ := bind_eq_ok hs2
     rw [do_bind_ok hi2, do_bind_ok hi3, do_bind_pair_ok hev]
     cases r0 with
-    | Err e0 => cases Result.ok_injective hs2; rw [do_bind_ok rfl]; exact h
+    | Err e0 => cases Result.ok_injective hs2; rw [bind_ok]; exact h
     | Ok val =>
       obtain ⟨a, ha, hs2⟩ := bind_eq_ok hs2
       obtain ⟨k1, hk1, hs2⟩ := bind_eq_ok hs2
       cases Result.ok_injective hs2
-      rw [do_bind_ok ha, do_bind_ok hk1, do_bind_ok rfl]; exact h
+      rw [do_bind_ok ha, do_bind_ok hk1, bind_ok]; exact h
   · simp only [hgt, ↓reduceIte] at hs2 ⊢
     obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
     obtain ⟨⟨v1, self1⟩, hnas, hs2⟩ := bind_eq_ok hs2
     cases Result.ok_injective hs2
-    rw [do_bind_ok hs3, do_bind_pair_ok hnas, do_bind_ok rfl]; exact h
+    rw [do_bind_ok hs3, do_bind_pair_ok hnas, bind_ok]; exact h
 
 private theorem inner2_adapter {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) {selfFn} (hself : EvalAppInner2Spec W selfFn) :
@@ -1678,20 +1679,20 @@ private theorem inner2_adapter {W : World} {fs : Proof.Core.Functions}
     obtain ⟨⟨r0, self1⟩, hev, hs2⟩ := bind_eq_ok hs2
     rw [do_bind_ok hi2, do_bind_ok hi3, do_bind_pair_ok hev]
     cases r0 with
-    | Err e0 => cases Result.ok_injective hs2; rw [do_bind_ok rfl]; exact h
+    | Err e0 => cases Result.ok_injective hs2; rw [bind_ok]; exact h
     | Ok val =>
       obtain ⟨vals1, hpush, hs2⟩ := bind_eq_ok hs2
       cases Result.ok_injective hs2
-      rw [do_bind_ok hpush, do_bind_ok rfl]; exact h
+      rw [do_bind_ok hpush, bind_ok]; exact h
   · simp only [hgt, ↓reduceIte] at hs2 ⊢
     obtain ⟨⟨v, self1⟩, hnas, hs2⟩ := bind_eq_ok hs2
     cases Result.ok_injective hs2
-    rw [do_bind_pair_ok hnas, do_bind_ok rfl]; exact h
+    rw [do_bind_pair_ok hnas, bind_ok]; exact h
 
 theorem eval_app_loop0_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppLoopSpec W (Proof.Core.eval_app_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop0.eq_body]
-  prove_eval_app_loop Proof.Core.eval_app_loop0.body (Proof.Core.eval_app_loop0 fs) hc hc.eval_app_loop0 hc.eval_app_loop0_0 hc.eval_app_loop0_1 hc.eval_app_loop0_2
+  prove_eval_app_loop W Proof.Core.eval_app_loop0.body (Proof.Core.eval_app_loop0 fs) hc hc.eval_app_loop0 hc.eval_app_loop0_0 hc.eval_app_loop0_1 hc.eval_app_loop0_2
 theorem eval_app_loop0_loop0_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppInner0Spec W (Proof.Core.eval_app_loop0_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop0_loop0.eq_body]; unfold Proof.Core.eval_app_loop0_loop0.body
@@ -1708,7 +1709,7 @@ theorem eval_app_loop0_loop2_step {W : World} {fs : Proof.Core.Functions} (hc : 
 theorem eval_app_loop1_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppLoopSpec W (Proof.Core.eval_app_loop1 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop1.eq_body]
-  prove_eval_app_loop Proof.Core.eval_app_loop1.body (Proof.Core.eval_app_loop1 fs) hc hc.eval_app_loop1 hc.eval_app_loop1_0 hc.eval_app_loop1_1 hc.eval_app_loop1_2
+  prove_eval_app_loop W Proof.Core.eval_app_loop1.body (Proof.Core.eval_app_loop1 fs) hc hc.eval_app_loop1 hc.eval_app_loop1_0 hc.eval_app_loop1_1 hc.eval_app_loop1_2
 theorem eval_app_loop1_loop0_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppInner0Spec W (Proof.Core.eval_app_loop1_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop1_loop0.eq_body]; unfold Proof.Core.eval_app_loop1_loop0.body
@@ -1725,7 +1726,7 @@ theorem eval_app_loop1_loop2_step {W : World} {fs : Proof.Core.Functions} (hc : 
 theorem eval_app_loop2_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppLoopSpec W (Proof.Core.eval_app_loop2 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop2.eq_body]
-  prove_eval_app_loop Proof.Core.eval_app_loop2.body (Proof.Core.eval_app_loop2 fs) hc hc.eval_app_loop2 hc.eval_app_loop2_0 hc.eval_app_loop2_1 hc.eval_app_loop2_2
+  prove_eval_app_loop W Proof.Core.eval_app_loop2.body (Proof.Core.eval_app_loop2 fs) hc hc.eval_app_loop2 hc.eval_app_loop2_0 hc.eval_app_loop2_1 hc.eval_app_loop2_2
 theorem eval_app_loop2_loop0_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppInner0Spec W (Proof.Core.eval_app_loop2_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop2_loop0.eq_body]; unfold Proof.Core.eval_app_loop2_loop0.body
@@ -1742,7 +1743,7 @@ theorem eval_app_loop2_loop2_step {W : World} {fs : Proof.Core.Functions} (hc : 
 theorem eval_app_loop7_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppLoopSpec W (Proof.Core.eval_app_loop7 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop7.eq_body]
-  prove_eval_app_loop Proof.Core.eval_app_loop7.body (Proof.Core.eval_app_loop7 fs) hc hc.eval_app_loop7 hc.eval_app_loop7_0 hc.eval_app_loop7_1 hc.eval_app_loop7_2
+  prove_eval_app_loop W Proof.Core.eval_app_loop7.body (Proof.Core.eval_app_loop7 fs) hc hc.eval_app_loop7 hc.eval_app_loop7_0 hc.eval_app_loop7_1 hc.eval_app_loop7_2
 theorem eval_app_loop7_loop0_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppInner0Spec W (Proof.Core.eval_app_loop7_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop7_loop0.eq_body]; unfold Proof.Core.eval_app_loop7_loop0.body
@@ -1759,7 +1760,7 @@ theorem eval_app_loop7_loop2_step {W : World} {fs : Proof.Core.Functions} (hc : 
 theorem eval_app_loop8_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppLoopSpec W (Proof.Core.eval_app_loop8 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop8.eq_body]
-  prove_eval_app_loop Proof.Core.eval_app_loop8.body (Proof.Core.eval_app_loop8 fs) hc hc.eval_app_loop8 hc.eval_app_loop8_0 hc.eval_app_loop8_1 hc.eval_app_loop8_2
+  prove_eval_app_loop W Proof.Core.eval_app_loop8.body (Proof.Core.eval_app_loop8 fs) hc hc.eval_app_loop8 hc.eval_app_loop8_0 hc.eval_app_loop8_1 hc.eval_app_loop8_2
 theorem eval_app_loop8_loop0_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppInner0Spec W (Proof.Core.eval_app_loop8_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop8_loop0.eq_body]; unfold Proof.Core.eval_app_loop8_loop0.body
@@ -1776,7 +1777,7 @@ theorem eval_app_loop8_loop2_step {W : World} {fs : Proof.Core.Functions} (hc : 
 theorem eval_app_loop9_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppLoopSpec W (Proof.Core.eval_app_loop9 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop9.eq_body]
-  prove_eval_app_loop Proof.Core.eval_app_loop9.body (Proof.Core.eval_app_loop9 fs) hc hc.eval_app_loop9 hc.eval_app_loop9_0 hc.eval_app_loop9_1 hc.eval_app_loop9_2
+  prove_eval_app_loop W Proof.Core.eval_app_loop9.body (Proof.Core.eval_app_loop9 fs) hc hc.eval_app_loop9 hc.eval_app_loop9_0 hc.eval_app_loop9_1 hc.eval_app_loop9_2
 theorem eval_app_loop9_loop0_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppInner0Spec W (Proof.Core.eval_app_loop9_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop9_loop0.eq_body]; unfold Proof.Core.eval_app_loop9_loop0.body
@@ -1793,7 +1794,7 @@ theorem eval_app_loop9_loop2_step {W : World} {fs : Proof.Core.Functions} (hc : 
 theorem eval_app_loop10_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppLoopSpec W (Proof.Core.eval_app_loop10 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop10.eq_body]
-  prove_eval_app_loop Proof.Core.eval_app_loop10.body (Proof.Core.eval_app_loop10 fs) hc hc.eval_app_loop10 hc.eval_app_loop10_0 hc.eval_app_loop10_1 hc.eval_app_loop10_2
+  prove_eval_app_loop W Proof.Core.eval_app_loop10.body (Proof.Core.eval_app_loop10 fs) hc hc.eval_app_loop10 hc.eval_app_loop10_0 hc.eval_app_loop10_1 hc.eval_app_loop10_2
 theorem eval_app_loop10_loop0_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppInner0Spec W (Proof.Core.eval_app_loop10_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop10_loop0.eq_body]; unfold Proof.Core.eval_app_loop10_loop0.body
@@ -1810,7 +1811,7 @@ theorem eval_app_loop10_loop2_step {W : World} {fs : Proof.Core.Functions} (hc :
 theorem eval_app_loop11_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppLoopSpec W (Proof.Core.eval_app_loop11 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop11.eq_body]
-  prove_eval_app_loop Proof.Core.eval_app_loop11.body (Proof.Core.eval_app_loop11 fs) hc hc.eval_app_loop11 hc.eval_app_loop11_0 hc.eval_app_loop11_1 hc.eval_app_loop11_2
+  prove_eval_app_loop W Proof.Core.eval_app_loop11.body (Proof.Core.eval_app_loop11 fs) hc hc.eval_app_loop11 hc.eval_app_loop11_0 hc.eval_app_loop11_1 hc.eval_app_loop11_2
 theorem eval_app_loop11_loop0_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppInner0Spec W (Proof.Core.eval_app_loop11_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop11_loop0.eq_body]; unfold Proof.Core.eval_app_loop11_loop0.body
@@ -1827,7 +1828,7 @@ theorem eval_app_loop11_loop2_step {W : World} {fs : Proof.Core.Functions} (hc :
 theorem eval_app_loop12_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppLoopSpec W (Proof.Core.eval_app_loop12 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop12.eq_body]
-  prove_eval_app_loop Proof.Core.eval_app_loop12.body (Proof.Core.eval_app_loop12 fs) hc hc.eval_app_loop12 hc.eval_app_loop12_0 hc.eval_app_loop12_1 hc.eval_app_loop12_2
+  prove_eval_app_loop W Proof.Core.eval_app_loop12.body (Proof.Core.eval_app_loop12 fs) hc hc.eval_app_loop12 hc.eval_app_loop12_0 hc.eval_app_loop12_1 hc.eval_app_loop12_2
 theorem eval_app_loop12_loop0_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppInner0Spec W (Proof.Core.eval_app_loop12_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop12_loop0.eq_body]; unfold Proof.Core.eval_app_loop12_loop0.body
@@ -1844,7 +1845,7 @@ theorem eval_app_loop12_loop2_step {W : World} {fs : Proof.Core.Functions} (hc :
 theorem eval_app_loop13_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppLoopSpec W (Proof.Core.eval_app_loop13 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop13.eq_body]
-  prove_eval_app_loop Proof.Core.eval_app_loop13.body (Proof.Core.eval_app_loop13 fs) hc hc.eval_app_loop13 hc.eval_app_loop13_0 hc.eval_app_loop13_1 hc.eval_app_loop13_2
+  prove_eval_app_loop W Proof.Core.eval_app_loop13.body (Proof.Core.eval_app_loop13 fs) hc hc.eval_app_loop13 hc.eval_app_loop13_0 hc.eval_app_loop13_1 hc.eval_app_loop13_2
 theorem eval_app_loop13_loop0_step {W : World} {fs : Proof.Core.Functions} (hc : CoreContract W fs) :
     EvalAppInner0Spec W (Proof.Core.eval_app_loop13_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_app_loop13_loop0.eq_body]; unfold Proof.Core.eval_app_loop13_loop0.body
