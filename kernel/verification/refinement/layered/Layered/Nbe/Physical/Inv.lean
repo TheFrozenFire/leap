@@ -517,7 +517,7 @@ structure LocalsAndExtraOK (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) 
   localIds : LocalIdsOK G (EngineRd en)
   localsBacked : LocalsBackedOK G (EngineRd en)
   localValues : LocalValuesOK G Δ en
-  openLocals : en.locals.val ≠ [] → OpenLocalsOK W G Δ en
+  openLocals : OpenLocalsOK W G Δ en
   native : NativeOK W (EngineRd en)
   rules : RulesOK W G (EngineRd en)
   strSupported : en.string_expansion_supported = some true →
@@ -562,10 +562,9 @@ theorem LocalsAndExtraOK.mono {W G G' Δ} {en en' : nbe.Engine}
     rw [hlocv] at hget
     obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := h.localValues i v hget
     exact ⟨lid, l, hg.locals _ _ _ hgl, hidx, hr.mono hx, hcl, (hg.valOrigin hr).trans hGv⟩
-  openLocals hne lid l hgl := by
-    rw [hlocs] at hne
+  openLocals lid l hgl := by
     rw [hgloc] at hgl
-    obtain ⟨ty, h1, h2⟩ := h.openLocals hne lid l hgl
+    obtain ⟨ty, h1, h2⟩ := h.openLocals lid l hgl
     exact ⟨ty, by rw [hlocs]; exact h1, by rw [hgloc]; exact h2⟩
   native n yes hmem ht := h.native n yes (hnat ▸ hmem) ht
   rules n rhs l v hmem := by

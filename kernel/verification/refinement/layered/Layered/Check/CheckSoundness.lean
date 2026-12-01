@@ -482,7 +482,7 @@ theorem check_declaration_metalean_sound {W : World} {g : GenContextC} {G : Ghos
     {lim : limits.Limits}
     (hPinD2 : PinD2StringFallback W)
     (hkm : GenKnownMatch W g)
-    (hstore : StoreInv W G store env1)
+    (hstore : StoreInv W G store env1) (hfresh : ∀ lid, G.locals store.context.val lid = none)
     (hw : ∀ frozen b1 b2 v en, term.Terms.frozen t = Result.ok frozen →
       term.Frozen.impl.nodes frozen = Result.ok b1 → term.Frozen.impl.meta frozen = Result.ok b2 →
       alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = Result.ok v →
@@ -514,7 +514,7 @@ theorem check_declaration_metalean_sound {W : World} {g : GenContextC} {G : Ghos
               ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup .nil (fun _ => none) v v₂ →
               L.E[.nil] ⊢ v' ≡ v₂ : ty'))) ∨
     (∃ en0, DeclEngine t env1 context store d lim en0 ∧ DiagnosticFallback en0 d value thm) := by
-  obtain ⟨Δ, _, hΔps, hΔuns, _, hres⟩ := check_declaration_sound W hPinD2 hstore hw h
+  obtain ⟨Δ, _, hΔps, hΔuns, _, hres⟩ := check_declaration_sound W hPinD2 hstore hfresh hw h
   rcases hres with ⟨G', en', hinv', _, hen's, hcert⟩ | hfb
   · have hloc' : en'.s.locals.val = [] := by rw [hen's]; exact hlocEmpty
     obtain ⟨Δ', hnl, hf⟩ := noLocals_scopeFrame_of_empty_store hinv' hloc'
@@ -551,6 +551,7 @@ theorem check_declaration_engineWorld_metalean_sound {g : GenContextC} {G : Ghos
     (hPinD2 : PinD2StringFallback (staticWorld t env1 context kn))
     (hkm : GenKnownMatch (staticWorld t env1 context kn) g)
     (hstore : StoreInv (staticWorld t env1 context kn) G store env1)
+    (hfresh : ∀ lid, G.locals store.context.val lid = none)
     (huns : d.unsafe_ = false)
     (h : check.check_declaration t env1 context store d value thm lim = Result.ok (t', store', .Ok ()))
     (hlocEmpty : store'.locals.val = []) :
@@ -596,7 +597,7 @@ theorem check_declaration_engineWorld_metalean_sound {g : GenContextC} {G : Ghos
     rw [← hWeq]
     exact engineWorld_matches (ht ▸ hok) (ht ▸ hlw) hnb hmb (fun _ k m hm => hpin k m (ht ▸ hm))
       (ht ▸ henv ▸ hctx ▸ hE) hK (hWeq ▸ hNat)
-  exact check_declaration_metalean_sound hPinD2 hkm hstore hw huns h hlocEmpty
+  exact check_declaration_metalean_sound hPinD2 hkm hstore hfresh hw huns h hlocEmpty
 
 /-- **Fresh-store corollary (`Store::default` + `check.check_declaration`):**
 eliminates `Ghost`, `StoreInv`, `WorldMatches`, and `Derives` completely from the statement. -/
@@ -648,7 +649,7 @@ theorem check_declaration_default_metalean_sound {g : GenContextC}
               L.E[.nil] ⊢ v' ≡ v₂ : ty'))) ∨
     (∃ en0, DeclEngine t env1 context store d lim en0 ∧ DiagnosticFallback en0 d value thm) :=
   check_declaration_engineWorld_metalean_sound hkn hok hlw hpin hE hdead hNat hPinD2 hkm
-    (store_default_inv hdef).1 huns h hlocEmpty
+    (store_default_inv hdef).1 (fun _ => rfl) huns h hlocEmpty
 
 /-! ### 4. End-to-End Metalean Soundness for `quotient.declare` -/
 
