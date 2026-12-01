@@ -228,7 +228,7 @@ impl<C: Core> Elab<C> {
 
     /// `inductiveSyntaxToView` and `checkNoInductiveNameConflicts`. The range extension
     /// uses resolved names; conflict checking compares the underlying user names.
-    pub(in crate::elab) fn prepare_inductive_views(&mut self, cmds: &[Syntax], names: &[Name], structures: &[Option<Rc<StructureView>>], coinductive: bool) -> R<bool> {
+    pub(in crate::elab) fn prepare_inductive_views(&mut self, cmds: &[Syntax], names: &[Name], structures: &[Option<Rc<StructureView>>], coinductive: bool, inherit_meta: bool) -> R<bool> {
         let mut refs = Vec::new();
         let mut field_ranges = Vec::new();
         for ((cmd, &owner), structure) in cmds.iter().zip(names).zip(structures) {
@@ -264,7 +264,7 @@ impl<C: Core> Elab<C> {
                     self.lean_builtin_command("Leap.inductiveDeprecatedSyntax", "inductive syntax", false, &keyword.to_stx())?;
                 }
             }
-            if self.scope.meta || cmd.arg(0).has_atom("meta") {
+            if inherit_meta || cmd.arg(0).has_atom("meta") {
                 for decl in &refs[first..] {
                     self.mark_meta(decl.name);
                 }
