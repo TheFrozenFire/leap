@@ -36,10 +36,13 @@ theorem WorldAgreesC.mono {W : World} {g : GenContextC} {K₁ K₂ : Std.U32 →
   spellingsAgree := h.spellingsAgree
   knownMatch := h.knownMatch
   nodesAgree := h.nodesAgree
+  nodesAgreeInv := h.nodesAgreeInv
+  ctorCoordKind := h.ctorCoordKind
   srcLevelsAgree := h.srcLevelsAgree
   levelsAgree := h.levelsAgree
   reservedBuiltins := h.reservedBuiltins
   nativeSound := h.nativeSound
+  propProjMotiveOK := h.propProjMotiveOK
 
 theorem WorldAgreesC.of_sub {W : World} {g : GenContextC} {K₁ K₂ : Std.U32 → Prop} {L : LogicalWorld}
     (hsub : ∀ c, K₁ c → K₂ c) (h : WorldAgreesC W g K₂ L) :
@@ -70,10 +73,13 @@ theorem WorldAgreesC.withPs {W : World} {g : GenContextC} {K : Std.U32 → Prop}
   spellingsAgree := h.spellingsAgree
   knownMatch := h.knownMatch
   nodesAgree := h.nodesAgree
+  nodesAgreeInv := h.nodesAgreeInv
+  ctorCoordKind := h.ctorCoordKind
   srcLevelsAgree := h.srcLevelsAgree
   levelsAgree := h.levelsAgree
   reservedBuiltins := h.reservedBuiltins
   nativeSound := h.nativeSound
+  propProjMotiveOK := h.propProjMotiveOK
 
 /-- Every `LogicalWorld` embeds the canonical `PUnit` seed block via `L.pre`. -/
 theorem LogicalWorld.punitBlock (L : LogicalWorld) :
