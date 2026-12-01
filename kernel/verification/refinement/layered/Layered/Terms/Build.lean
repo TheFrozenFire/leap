@@ -315,8 +315,155 @@ theorem terms_node_spec {t t' : term.Terms} {node : expr_ast.Node} {i : U32}
       exact ⟨hw, hx, rfl, hf⟩
     · cases Result.ok_injective hc
 
+
+/-! ### Structural comparison (`verified_structural::same`) -/
+
+private theorem arena_index_cell {α : Type} {a : verified_arena.Arena α} {i : Usize} {x : α}
+    (hwf : InMemoryArenaWF a)
+    (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i = ok x) :
+    arenaCell a i.val = some x := by
+  unfold verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index at h
+  exact arena_get h hwf
+
+/-- The raw term a cell holding `l` decodes to, one constructor deep. -/
+def RawOfNode (nodes : Nat → Option expr_ast.Node) (l : expr_ast.Node) (ra : RawTerm) : Prop :=
+  match l with
+  | .Bound i => ra = .bound i.val
+  | .Free f => ra = .free f
+  | .«Sort» u => ra = .sort u
+  | .Const n us => ra = .const n (UniverseArgs.toList us)
+  | .App x y => ∃ rx ry, ra = .app rx ry ∧ RawTermDenotes nodes x rx ∧ RawTermDenotes nodes y ry
+  | .Lam x y => ∃ rx ry, ra = .lam rx ry ∧ RawTermDenotes nodes x rx ∧ RawTermDenotes nodes y ry
+  | .Pi x y => ∃ rx ry, ra = .pi rx ry ∧ RawTermDenotes nodes x rx ∧ RawTermDenotes nodes y ry
+  | .Let x y z => ∃ rx ry rz, ra = .letE rx ry rz ∧ RawTermDenotes nodes x rx ∧
+      RawTermDenotes nodes y ry ∧ RawTermDenotes nodes z rz
+  | .Proj n i x => ∃ rx, ra = .proj n i rx ∧ RawTermDenotes nodes x rx
+  | .Nat k => ra = .natLit k.val
+  | .Str t => ra = .strLit t
+
+theorem raw_inv {nodes : Nat → Option expr_ast.Node} {a : U32} {l : expr_ast.Node} {ra : RawTerm}
+    (hl : nodes a.val = some l) (h : RawTermDenotes nodes a ra) : RawOfNode nodes l ra := by
+  cases h with
+  | bound h1 => rw [hl] at h1; cases h1; rfl
+  | free h1 => rw [hl] at h1; cases h1; rfl
+  | sort h1 => rw [hl] at h1; cases h1; rfl
+  | const h1 => rw [hl] at h1; cases h1; rfl
+  | app h1 hx hy => rw [hl] at h1; cases h1; exact ⟨_, _, rfl, hx, hy⟩
+  | lam h1 hx hy => rw [hl] at h1; cases h1; exact ⟨_, _, rfl, hx, hy⟩
+  | pi h1 hx hy => rw [hl] at h1; cases h1; exact ⟨_, _, rfl, hx, hy⟩
+  | letE h1 hx hy hz => rw [hl] at h1; cases h1; exact ⟨_, _, _, rfl, hx, hy, hz⟩
+  | proj h1 hx => rw [hl] at h1; cases h1; exact ⟨_, rfl, hx⟩
+  | natLit h1 => rw [hl] at h1; cases h1; rfl
+  | strLit h1 => rw [hl] at h1; cases h1; rfl
+
+/-- Cells holding `NodeSame` nodes decode to the same raw term. -/
+theorem nodeSame_raw {nodes : Nat → Option expr_ast.Node} {a b : U32} {l r : expr_ast.Node}
+    {ra rb : RawTerm} (hl : nodes a.val = some l) (hr : nodes b.val = some r) (hs : NodeSame l r)
+    (hra : RawTermDenotes nodes a ra) (hrb : RawTermDenotes nodes b rb) : ra = rb := by
+  have ia := raw_inv hl hra
+  have ib := raw_inv hr hrb
+  cases l <;> cases r <;> simp only [NodeSame] at hs <;> simp only [RawOfNode] at ia ib
+  all_goals first
+    | (subst ia; subst ib; subst hs; rfl)
+    | (obtain ⟨rx, ry, rfl, hx, hy⟩ := ia
+       obtain ⟨ru, rv, rfl, hu, hv⟩ := ib
+       obtain ⟨rfl, rfl⟩ := hs
+       rw [hx.functional hu, hy.functional hv])
+    | (obtain ⟨rx, ry, rz, rfl, hx, hy, hz⟩ := ia
+       obtain ⟨ru, rv, rw, rfl, hu, hv, hw⟩ := ib
+       obtain ⟨rfl, rfl, rfl⟩ := hs
+       rw [hx.functional hu, hy.functional hv, hz.functional hw])
+    | (obtain ⟨rx, rfl, hx⟩ := ia
+       obtain ⟨ru, rfl, hu⟩ := ib
+       obtain ⟨rfl, rfl, rfl⟩ := hs
+       rw [hx.functional hu])
+    | (obtain ⟨rfl, hus⟩ := hs; subst ia; subst ib; rw [hus])
+    | (subst ia; subst ib; rw [hs])
+
+/-- `verified_structural::same` (`verified_structural.rs:7-22`): `true` means the two handles
+decode to the same raw term. -/
+theorem same_true (nodes : verified_arena.Arena expr_ast.Node) (hwf : InMemoryArenaWF nodes) :
+    ∀ (a b : U32) (r : Bool), verified_structural.same nodes a b = ok r → r = true →
+      ∀ ra rb, RawTermDenotes (arenaCell nodes) a ra → RawTermDenotes (arenaCell nodes) b rb →
+        ra = rb := by
+  partial_induct verified_structural.same
+  intro loop ih a b r h hr ra rb hra hrb
+  dsimp only at h
+  split at h
+  · rename_i hab
+    subst hab
+    exact hra.functional hrb
+  · simp only [lift, bind_ok] at h
+    replace h := bind_eq_ok h
+    obtain ⟨left, hleft, h⟩ := h
+    replace h := bind_eq_ok h
+    obtain ⟨right, hright, h⟩ := h
+    have hl := arena_index_cell hwf hleft
+    have hrc := arena_index_cell hwf hright
+    rw [cast_usize_val] at hl hrc
+    replace h := bind_eq_ok h
+    obtain ⟨s, hs, h⟩ := h
+    have key : (∃ x y u v, s = .inl (x, y, u, v) ∧
+        ((left = .App x y ∧ right = .App u v) ∨ (left = .Lam x y ∧ right = .Lam u v) ∨
+          (left = .Pi x y ∧ right = .Pi u v))) ∨
+      (∃ b, s = .inr b ∧ (b = true →
+        (∃ x y z u v w, left = .Let x y z ∧ right = .Let u v w ∧ loop x u = ok true ∧
+          loop y v = ok true ∧ loop z w = ok true) ∨
+        (∃ n i x m j y, left = .Proj n i x ∧ right = .Proj m j y ∧ n = m ∧ i = j ∧
+          loop x y = ok true) ∨
+        NodeSame left right)) := by
+      split at hs <;> (try split at hs)
+      all_goals first
+        | (cases Result.ok_injective hs; exact .inl ⟨_, _, _, _, rfl, by simp⟩)
+        | (obtain ⟨b1, hb1, hs⟩ := bind_eq_ok hs
+           cases Result.ok_injective hs
+           exact .inr ⟨_, rfl, fun hb => .inr (.inr (verified_node_eq_same_true (hb ▸ hb1)))⟩)
+        | (obtain ⟨c1, hc1, hs⟩ := bind_eq_ok hs
+           cases c1 with
+           | false => cases Result.ok_injective hs; exact .inr ⟨_, rfl, fun hb => by cases hb⟩
+           | true =>
+             obtain ⟨c2, hc2, hs⟩ := bind_eq_ok hs
+             cases c2 with
+             | false => cases Result.ok_injective hs; exact .inr ⟨_, rfl, fun hb => by cases hb⟩
+             | true =>
+               obtain ⟨c3, hc3, hs⟩ := bind_eq_ok hs
+               cases Result.ok_injective hs
+               exact .inr ⟨_, rfl, fun hb => .inl ⟨_, _, _, _, _, _, rfl, rfl, hc1, hc2, hb ▸ hc3⟩⟩)
+        | (split at hs
+           · rename_i hnm
+             split at hs
+             · rename_i hij
+               obtain ⟨c3, hc3, hs⟩ := bind_eq_ok hs
+               cases Result.ok_injective hs
+               simp only [core.cmp.impls.PartialEqU32.eq, decide_eq_true_eq] at hnm hij
+               exact .inr ⟨_, rfl, fun hb => .inr (.inl ⟨_, _, _, _, _, _, rfl, rfl, hnm, hij, hb ▸ hc3⟩)⟩
+             · cases Result.ok_injective hs; exact .inr ⟨_, rfl, fun hb => by cases hb⟩
+           · cases Result.ok_injective hs; exact .inr ⟨_, rfl, fun hb => by cases hb⟩)
+    rcases key with ⟨x, y, u, v, rfl, hk⟩ | ⟨b1, rfl, hb⟩
+    · obtain ⟨c1, hc1, h⟩ := bind_eq_ok h
+      cases c1 with
+      | false => cases Result.ok_injective h; cases hr
+      | true =>
+        subst hr
+        rcases hk with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩
+        all_goals
+          obtain ⟨rx, ry, rfl, hx, hy⟩ := raw_inv hl hra
+          obtain ⟨ru, rv, rfl, hu, hv⟩ := raw_inv hrc hrb
+          rw [ih _ _ _ hc1 rfl _ _ hx hu, ih _ _ _ h rfl _ _ hy hv]
+    · cases Result.ok_injective h
+      rcases hb hr with ⟨x, y, z, u, v, w, rfl, rfl, h1, h2, h3⟩ | ⟨n, i, x, m, j, y, rfl, rfl, rfl, rfl, h1⟩ |
+        hsame
+      · obtain ⟨rx, ry, rz, rfl, hx, hy, hz⟩ := raw_inv hl hra
+        obtain ⟨ru, rv, rw, rfl, hu, hv, hw⟩ := raw_inv hrc hrb
+        rw [ih _ _ _ h1 rfl _ _ hx hu, ih _ _ _ h2 rfl _ _ hy hv, ih _ _ _ h3 rfl _ _ hz hw]
+      · obtain ⟨rx, rfl, hx⟩ := raw_inv hl hra
+        obtain ⟨ru, rfl, hu⟩ := raw_inv hrc hrb
+        rw [ih _ _ _ h1 rfl _ _ hx hu]
+      · exact nodeSame_raw hl hrc hsame hra hrb
+
 #print axioms find_hinted_found
 #print axioms next_index_some
 #print axioms terms_node_spec
+#print axioms same_true
 
 end Layered.Terms
