@@ -153,8 +153,7 @@ pub type DefEqKey = (Expr, Expr, u64);
 /// Reuse those answers within the same metavariable state and local context.
 #[derive(Default)]
 pub struct LocalDefEqCache {
-    revision: (u64, usize),
-    values: FxHashMap<(DefEqKey, super::Ctx, u32), bool>,
+    values: FxHashMap<(DefEqKey, super::Ctx, u32), (u64, bool)>,
 }
 
 impl super::inst::Caches {
@@ -618,13 +617,14 @@ impl Meta {
     fn defeq_binding(&mut self, a: Expr, b: Expr) -> R<bool> {
         let key = (a, b, self.lctx, self.defeq_config_key(), self.depth);
         self.sync_reducibility();
-        if let Some(&(epoch, r, let_mvar)) = self.caches.binding.get(&key)
-            && epoch == self.assign_epoch
+        let state = self.state_id();
+        if self.can_unfold_custom.is_none()
+            && let Some(&(cached_state, r, let_mvar)) = self.caches.binding.get(&key)
+            && cached_state == state
         {
             self.whnf_let_mvar |= let_mvar;
             return Ok(r);
         }
-        let epoch = self.assign_epoch;
         let np = self.postponed.len();
         let outer = std::mem::replace(&mut self.whnf_let_mvar, false);
         let saved = self.lctx;
@@ -632,10 +632,12 @@ impl Meta {
         self.lctx = saved;
         let let_mvar = self.whnf_let_mvar;
         self.whnf_let_mvar |= outer;
-        if self.assign_epoch == epoch && self.postponed.len() == np
+        if self.can_unfold_custom.is_none()
+            && self.state_id() == state
+            && self.postponed.len() == np
             && let Ok(r) = r
         {
-            self.caches.binding.insert(key, (epoch, r, let_mvar));
+            self.caches.binding.insert(key, (state, r, let_mvar));
         }
         r
     }
@@ -1802,10 +1804,12 @@ impl Meta {
         if let Some(&r) = cached {
             return Ok(r);
         }
-        let revision = (self.assign_epoch, self.trail.len());
+        let state = self.state_id();
         let local_key = (key, self.lctx, self.depth);
-        let local = &self.caches.defeq_local;
-        if local.revision == revision && let Some(&r) = local.values.get(&local_key) {
+        if self.can_unfold_custom.is_none()
+            && let Some(&(cached_state, r)) = self.caches.defeq_local.values.get(&local_key)
+            && cached_state == state
+        {
             self.whnf_let_mvar = true;
             return Ok(r);
         }
@@ -1826,13 +1830,8 @@ impl Meta {
         let r = r?;
         if np == self.postponed.len() {
             if let_mvar {
-                if revision == (self.assign_epoch, self.trail.len()) {
-                    let local = &mut self.caches.defeq_local;
-                    if local.revision != revision {
-                        local.values.clear();
-                        local.revision = revision;
-                    }
-                    local.values.insert(local_key, r);
+                if self.can_unfold_custom.is_none() && self.state_id() == state {
+                    self.caches.defeq_local.values.insert(local_key, (state, r));
                 }
             } else if closed {
                 self.caches.defeq_closed.insert(key, r);
@@ -2893,6 +2892,55 @@ mod tests {
         m.restore(saved);
         m.assign(id, one);
         assert!(!m.defeq(lhs, rhs).unwrap());
+    }
+
+    #[test]
+    fn let_value_comparisons_survive_rolled_back_checkpoint() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let nat = m.st.cnst(m.k.nat, &[]);
+        let one_lv = m.st.lv.succ(Level(0));
+        let sort = m.st.sort(one_lv);
+        m.env.push(Const { name: m.k.nat, lparams: Vec::new(), ty: sort, kind: Kind::Axiom, unsafe_: false });
+        let f = m.n("f");
+        let ty = m.st.pi(Name::ANON, BI::Default, nat, nat);
+        m.env.push(Const { name: f, lparams: Vec::new(), ty, kind: Kind::Axiom, unsafe_: false });
+        let f = m.st.cnst(f, &[]);
+        let value = m.new_mvar(nat, MKind::Natural);
+        let E::MVar(id) = m.st.get(value) else { unreachable!() };
+        let other = m.new_mvar(nat, MKind::Natural);
+        let E::MVar(other_id) = m.st.get(other) else { unreachable!() };
+        let local = m.push_local(Name::ANON, nat, Some(value), BI::Default, false);
+        let zero = m.st.nat_lit(0);
+        let one = m.st.nat_lit(1);
+        let lhs = m.st.app(f, local);
+        let rhs = m.st.app(f, one);
+        let rhs_other = m.st.app(f, zero);
+        let saved = m.save();
+
+        m.assign(id, zero);
+        let state_before = m.state_id();
+        assert!(!m.defeq(lhs, rhs).unwrap());
+        assert_eq!(m.state_id(), state_before);
+
+        // A speculative checkpoint that assigns an unrelated metavariable, caches a different key, and rolls back
+        // must return to the same state_id and leave the outer defeq_local entry usable.
+        let epoch_before = m.assign_epoch;
+        let ok = m.checkpoint_defeq(true, |m| {
+            m.assign(other_id, one);
+            assert!(m.defeq(lhs, rhs_other).unwrap());
+            Ok(false)
+        }).unwrap();
+        assert!(!ok);
+        assert!(m.assign_epoch > epoch_before);
+        assert_eq!(m.state_id(), state_before);
+        let key = (m.defeq_key(lhs, rhs), m.lctx, m.depth);
+        assert_eq!(m.caches.defeq_local.values.get(&key), Some(&(state_before, false)));
+
+        // Rolling back past `id := zero` and assigning `id := one` must NOT reuse the old state_id.
+        m.restore(saved);
+        m.assign(id, one);
+        assert_ne!(m.state_id(), state_before);
+        assert!(m.defeq(lhs, rhs).unwrap());
     }
 
     #[test]

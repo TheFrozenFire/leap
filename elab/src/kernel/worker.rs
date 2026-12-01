@@ -97,6 +97,8 @@ pub struct SectionAt {
 pub struct KernelSources {
     pub image: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
     pub registered: Vec<(u32, String)>,
+    /// Each without its partial axioms, which grow with the build: an import root computes those of the sections it
+    /// takes (`Core::import_root`).
     pub imported: Vec<(NativeModule, SectionAt)>,
     /// The partial definitions the build's modules export as axioms, by module (`Artifacts::partial_axioms`).
     pub partial_axioms: Vec<(u32, WireName)>,
@@ -104,7 +106,7 @@ pub struct KernelSources {
 
 impl KernelSources {
     /// The imported sections in the closure of `imports`, in installation order.
-    fn closure(&self, imports: &[u32]) -> Vec<&(NativeModule, SectionAt)> {
+    pub(crate) fn closure(&self, imports: &[u32]) -> Vec<&(NativeModule, SectionAt)> {
         let mut wanted: rustc_hash::FxHashSet<u32> = imports.iter().copied().collect();
         let mut taken = vec![false; self.imported.len()];
         for (i, (module, _)) in self.imported.iter().enumerate().rev() {
@@ -728,14 +730,17 @@ impl BuildKernel {
     /// A kernel of its own for import root `root` (a running Lean program's environment of its own imports,
     /// `Core::import_root`): a new worker over the dependencies' image `sources` has, with the sections of the build's
     /// modules among the root's imports, which enters the root's view. Its declarations reach no module's section.
-    /// `own_from` is the environment's length when the root was made ([`Worker::own_from`]).
-    pub fn open_root(sources: &KernelSources, root: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, WireName)], own_from: usize) -> Result<Self, String> {
-        Self::open_root_with(Self::start, sources, root, name, imports, partial_axioms, own_from)
+    /// `imported` are the imported sections of the root's import closure, in installation order, with their partial
+    /// axioms. `own_from` is the environment's length when the root was made ([`Worker::own_from`]).
+    pub fn open_root(sources: &KernelSources, imported: &[(NativeModule, SectionAt)], root: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, WireName)], own_from: usize) -> Result<Self, String> {
+        Self::open_root_with(Self::start, sources, imported, root, name, imports, partial_axioms, own_from)
     }
 
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn open_root_with(
         start: impl FnOnce() -> Result<Self, String>,
         sources: &KernelSources,
+        imported: &[(NativeModule, SectionAt)],
         root: u32,
         name: &str,
         imports: &[u32],
@@ -760,7 +765,7 @@ impl BuildKernel {
             w.request(&Request::RegisterModule { index: *index, name: name.clone() });
             w.done()?;
         }
-        for (module, at) in sources.closure(imports) {
+        for (module, at) in imported {
             w.request(&Request::ImportSection(module.clone(), at.clone()));
             w.done()?;
         }
@@ -2670,6 +2675,7 @@ mod tests {
             BuildKernel::open_root_with(
                 || guard.start(),
                 &KernelSources::default(),
+                &[],
                 1,
                 "_leap_import_root_1",
                 &[],
