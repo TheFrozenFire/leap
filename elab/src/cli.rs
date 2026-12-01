@@ -1193,7 +1193,7 @@ fn prune_old_releases(home: &Path, keep_tag: &str) -> Result<(usize, u64), Strin
         }
         let path = entry.path();
         if path.is_dir() {
-            freed = freed.saturating_add(dir_size(&path));
+            freed = freed.saturating_add(freed_by(&[path.clone()]));
             std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             removed += 1;
         }
@@ -1376,26 +1376,42 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Recursively sum file sizes under `path` without following symlinks.
-fn dir_size(path: &Path) -> u64 {
-    let Ok(meta) = std::fs::symlink_metadata(path) else { return 0 };
-    if meta.file_type().is_symlink() {
-        return 0;
-    }
+/// A file: its identity (device and inode), its bytes on disk and its number of links.
+type DiskFile = ((u64, u64), u64, u64);
+
+/// The files under `path` (`path` itself when a file), without following symlinks: one row per link found.
+fn files_under(path: &Path, out: &mut Vec<DiskFile>) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return };
     if meta.is_file() {
-        return meta.len();
+        out.push(((meta.dev(), meta.ino()), meta.blocks() * 512, meta.nlink()));
+    } else if meta.is_dir() {
+        for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            files_under(&entry.path(), out);
+        }
     }
-    if !meta.is_dir() {
-        return 0;
-    }
-    let mut total = 0u64;
-    let Ok(entries) = std::fs::read_dir(path) else { return 0 };
-    for entry in entries.flatten() {
-        total = total.saturating_add(dir_size(&entry.path()));
-    }
-    total
 }
 
+/// Each file of `links` once, with its bytes on disk and whether `links` holds all of its links (so that removing
+/// them frees the file).
+fn on_disk(links: &[DiskFile]) -> rustc_hash::FxHashMap<(u64, u64), (u64, bool)> {
+    let mut found: rustc_hash::FxHashMap<(u64, u64), (u64, u64, u64)> = Default::default();
+    for &(id, bytes, nlink) in links {
+        found.entry(id).or_insert((bytes, nlink, 0)).2 += 1;
+    }
+    found.into_iter().map(|(id, (bytes, nlink, seen))| (id, (bytes, seen >= nlink))).collect()
+}
+
+/// The bytes on disk that removing everything under `paths` frees: those of the files all of whose links are there.
+fn freed_by(paths: &[PathBuf]) -> u64 {
+    let mut links = Vec::new();
+    for p in paths { files_under(p, &mut links); }
+    on_disk(&links).values().filter(|(_, all)| *all).map(|(bytes, _)| bytes).sum()
+}
+
+/// `leap cache status`: the cache's bytes on disk, each file counted once however many hard links it has, and for each
+/// entry the bytes removing it alone frees; files linked from several entries, or from outside the cache, are summed
+/// on a line of their own.
 fn cache_status(root: &Path) -> i32 {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
@@ -1404,8 +1420,8 @@ fn cache_status(root: &Path) -> i32 {
         return 0;
     }
     let mut entries: Vec<(String, u64)> = Vec::new();
+    let mut all = Vec::new();
     let mut toolchains = false;
-    let mut total = 0u64;
     if let Ok(rd) = std::fs::read_dir(root) {
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -1413,19 +1429,25 @@ fn cache_status(root: &Path) -> i32 {
                 toolchains = true;
                 continue;
             }
-            let bytes = dir_size(&entry.path());
-            total = total.saturating_add(bytes);
-            entries.push((name, bytes));
+            let mut links = Vec::new();
+            files_under(&entry.path(), &mut links);
+            entries.push((name, on_disk(&links).values().filter(|(_, own)| *own).map(|(bytes, _)| bytes).sum()));
+            all.extend(links);
         }
     }
+    let total: u64 = on_disk(&all).values().map(|(bytes, _)| bytes).sum();
+    let shared = total - entries.iter().map(|(_, bytes)| bytes).sum::<u64>();
     entries.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    if writeln!(out, "{} ({} cached)", root.display(), format_bytes(total)).is_err() {
+    if writeln!(out, "{} ({} on disk)", root.display(), format_bytes(total)).is_err() {
         return 0;
     }
     for (name, bytes) in entries {
         if writeln!(out, "  {:>9}  {name}", format_bytes(bytes)).is_err() {
             return 0;
         }
+    }
+    if shared > 0 {
+        let _ = writeln!(out, "  {:>9}  hard-linked from several entries or from projects", format_bytes(shared));
     }
     if toolchains {
         let _ = writeln!(out, "  (toolchains preserved by `leap cache clean`)");
@@ -1438,15 +1460,16 @@ fn clean_cache_dir(root: &Path) -> Result<u64, String> {
     if !root.is_dir() {
         return Ok(0);
     }
-    let mut freed = 0u64;
+    let mut removed = Vec::new();
     let rd = std::fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))?;
     for entry in rd {
         let entry = entry.map_err(|e| format!("{}: {e}", root.display()))?;
-        if entry.file_name() == "toolchains" {
-            continue;
+        if entry.file_name() != "toolchains" {
+            removed.push(entry.path());
         }
-        let path = entry.path();
-        freed = freed.saturating_add(dir_size(&path));
+    }
+    let freed = freed_by(&removed);
+    for path in removed {
         let meta = std::fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if meta.file_type().is_dir() {
             std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1735,6 +1758,8 @@ struct Workspace {
     /// Whether the last plan ([`Workspace::plan`]) came from the plan cache: what its resolver run observed, the
     /// dependency packages' checkouts among it, is unchanged.
     cached_plan: std::cell::Cell<bool>,
+    /// The plan cache's entry of the last plan, when it has one.
+    plan_entry: std::cell::RefCell<Option<PathBuf>>,
 }
 
 impl Workspace {
@@ -1744,7 +1769,7 @@ impl Workspace {
         use_toolchain(&base);
         let state = dir.join(".lake/leap");
         std::fs::create_dir_all(&state).unwrap_or_else(|e| fail(&format!("{}: {e}", state.display())));
-        Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false) }
+        Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default() }
     }
 
     /// Resolve `targets` into a build plan, distinguishing `unknown target` from other resolver failures.
@@ -1763,6 +1788,7 @@ impl Workspace {
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
         let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path) };
         self.cached_plan.set(cached.is_some());
+        *self.plan_entry.borrow_mut() = cached.is_some().then(|| entry.clone());
         if let Some(plan) = cached {
             log_progress(cfg, "Using cached workspace plan.");
             return Ok(plan);
@@ -1771,27 +1797,34 @@ impl Workspace {
         let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string(),
             self.kept().display().to_string()];
         args.extend(targets.iter().cloned());
-        let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &[]);
-        if code != 0 {
-            let text = String::from_utf8_lossy(&output);
-            if text.contains("unknown target `") {
-                return Err(PlanError::UnknownTarget);
+        // A run that changed the workspace (Lake cloned or updated a dependency) is not cached: the run after it, which
+        // finds the workspace as it left it, is, so that the next build takes the plan from the cache.
+        for again in [false, true] {
+            let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &[]);
+            if code != 0 {
+                let text = String::from_utf8_lossy(&output);
+                if text.contains("unknown target `") {
+                    return Err(PlanError::UnknownTarget);
+                }
+                return Err(PlanError::Failed(output));
             }
-            return Err(PlanError::Failed(output));
-        }
-        if !output.is_empty() && cfg.show_info() {
-            clear_any_transient();
-            match cfg.stream {
-                LogStream::Build => std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output"),
-                LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
+            if !output.is_empty() && cfg.show_info() && !again {
+                clear_any_transient();
+                match cfg.stream {
+                    LogStream::Build => std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output"),
+                    LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
+                }
             }
-        }
-        let plan = Plan::load(&path);
-        if let Some(observed) = observed {
+            let plan = Plan::load(&path);
+            let Some(observed) = observed else { return Ok(plan) };
             std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
-            plan_cache::store(&entry, &path, &plan, &observed);
+            if plan_cache::store(&entry, &path, &plan, &observed) {
+                *self.plan_entry.borrow_mut() = Some(entry);
+                return Ok(plan);
+            }
+            if again { return Ok(plan); }
         }
-        Ok(plan)
+        unreachable!("the second run returns")
     }
 
     /// The build plan of `targets` (`LakeOptions`' `plan`, run in the workspace's directory from the [`resolver`]),
@@ -2116,6 +2149,9 @@ impl Workspace {
         let staging = path.with_extension(format!("tmp{}", std::process::id()));
         std::fs::write(&staging, lines).unwrap_or_else(|e| fail(&format!("{}: {e}", staging.display())));
         std::fs::rename(&staging, &path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+        // The plan's resolver run read the list before it: the plan of the new list is the same plan, whose dependency
+        // modules the list now names.
+        if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry); }
     }
 
     /// The set of the plan's modules outside the root package, the workspace's dependencies, over the base set, once
@@ -3603,7 +3639,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         };
     }
     let ws = Workspace {
-        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false),
+        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(),
     };
 
     let rel_mod = file_path
@@ -3967,16 +4003,26 @@ mod tests {
         let tmp = super::TempDir::new("leap-cache-clean-test");
         let tc_file = tmp.path().join("toolchains/v4.35.0/modules.txt");
         let art_file = tmp.path().join("artifacts/aa/bb.leap");
-        let set_file = tmp.path().join("sets/xyz/modules.txt");
-        std::fs::create_dir_all(tc_file.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(art_file.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(set_file.parent().unwrap()).unwrap();
+        let kept_file = tmp.path().join("artifacts/aa/cc.leap");
+        let set_file = tmp.path().join("sets/xyz/bb.leap");
+        let other_file = tmp.path().join("snapshots/s/modules.txt");
+        for f in [&tc_file, &art_file, &set_file, &other_file] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        }
         std::fs::write(&tc_file, "Init 123\n").unwrap();
-        std::fs::write(&art_file, vec![0u8; 2048]).unwrap();
-        std::fs::write(&set_file, vec![0u8; 1024]).unwrap();
+        std::fs::write(&art_file, vec![1u8; 20000]).unwrap();
+        std::fs::write(&kept_file, vec![1u8; 20000]).unwrap();
+        std::fs::write(&other_file, vec![1u8; 1024]).unwrap();
+        // A set's link to an artifact, and a toolchain's link to another.
+        std::fs::hard_link(&art_file, &set_file).unwrap();
+        std::fs::remove_file(&tc_file).unwrap();
+        std::fs::hard_link(&kept_file, &tc_file).unwrap();
+        let disk = |f: &std::path::Path| { use std::os::unix::fs::MetadataExt; std::fs::metadata(f).unwrap().blocks() * 512 };
+        let expected = disk(&art_file) + disk(&other_file);
 
         let freed = super::clean_cache_dir(tmp.path()).unwrap();
-        assert_eq!(freed, 3072);
+        // The artifact once though linked twice; the file the toolchain links to is not freed.
+        assert_eq!(freed, expected);
         assert!(tc_file.is_file(), "toolchains must be preserved");
         assert!(!tmp.path().join("artifacts").exists());
         assert!(!tmp.path().join("sets").exists());
