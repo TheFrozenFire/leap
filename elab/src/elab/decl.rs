@@ -558,6 +558,7 @@ impl<C: Core> Elab<C> {
         // declarations are private to the realizing module, and two modules that realize them independently do not
         // both declare one public name.
         let exporting = self.replace_exporting(self.realization_exporting(owner, key));
+        let caller_exporting = std::mem::replace(&mut self.realization_caller_exporting, exporting);
         // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
@@ -581,6 +582,7 @@ impl<C: Core> Elab<C> {
         self.truncate_module_lists(self.aux_decls.len(), aux_lemmas, matchers);
         self.suppress_tactic_hygiene = suppressed;
         self.set_exporting(exporting);
+        self.realization_caller_exporting = caller_exporting;
         if fresh {
             self.note_realized(key);
             self.aux_name_idx += 1;

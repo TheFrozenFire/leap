@@ -186,7 +186,7 @@ impl<C: Core> Elab<C> {
             return Exported::AsIs;
         }
         let private = self.m.st_ref().names.is_private(c.name);
-        let original_view = private || self.async_proof;
+        let original_view = private || self.async_proof || !self.realization_caller_exporting;
         if proof_local {
             Exported::Absent
         } else if private && self.m.module_of(for_const).is_none() && self.m.contains_public(for_const) {

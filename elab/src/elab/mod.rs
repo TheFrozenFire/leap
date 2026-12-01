@@ -715,6 +715,10 @@ pub struct Elab<C: Core> {
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
+    /// Whether the environment that asked for the running realization exported (`realize_const`): one that does not (a
+    /// proof's, as a linter's `ContextInfo.runMetaM` in a tactic's saved context has) adds its reserved realizations
+    /// through their original constant info, as an asynchronous proof does.
+    pub(in crate::elab) realization_caller_exporting: bool,
     /// The command's heartbeat budget's start while an asynchronous proof runs on a budget of its own, which the command
     /// does not count, as the proof's task counts its heartbeats on its own thread (`wrapAsyncAsSnapshot`).
     pub(crate) command_heartbeats: Option<u64>,
@@ -994,6 +998,7 @@ impl<C: Core> Elab<C> {
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
+            realization_caller_exporting: true,
             command_heartbeats: None,
             arith_atom_zeta: None,
             in_example: false,
