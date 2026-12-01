@@ -4,15 +4,14 @@ import Metalean.Typing.Substitution
 import Metalean.Typing.Map
 
 /-!
-# Item 4 Part 1: Pure Pre-Lemmas on `Derives` and `RepC`
+# Pure Pre-Lemmas on `Derives` and `RepC`
 
-Proves the four pre-lemmas of Item 4 against the exact signed-off `Layered.Nbe.Judgments` and
-`Layered.Nbe.Motives` at `db1a7b6e21` (zero edits to `Code`/`Judgments`/`Motives`, zero `sorry`,
-zero new axioms):
+Proves the pure pre-lemmas on `Layered.Nbe.Judgments` and `Layered.Nbe.Motives`:
 1. `footprintClosed`: `GenKnownMatch W g → FootprintClosedProp W g` (pure induction on `Derives`).
 2. `scopeIndependentInfer`: `ScopeIndependentInferProp W` (pure `ANY_SCOPE` induction on `Derives`).
-3. `repC_frame`: `RepCFrameProp W` (frame invariance of `RepC` with respect to `β` below `d`).
+3. `repC_frame`: `RepCFrameProp W` (frame invariance of `RepC` with respect to `ρ.rigid` below `d`).
 4. `repC_wk`: `RepCWkProp W` (context weakening of `RepC` along `Γ ⟶ Γ.snoc D`).
+5. `repC_mono_loc`: monotonicity of `RepC` under extending `ρ.loc`.
 -/
 
 set_option autoImplicit false
@@ -1009,7 +1008,7 @@ theorem scopeIndependentInfer {W : World} : ScopeIndependentInferProp W := by
 /-! ### 3. Frame Invariance (`RepCFrameProp`) and Context Weakening (`RepCWkProp`) of `RepC` -/
 
 theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ₁ ρ₂ : VarMap n}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ₁ ρ₂ : VarMap L.ζ L.ps.length n}
     (hloc : ρ₁.loc = ρ₂.loc)
     (hagree : ∀ lvl < d, ρ₁.rigid lvl = ρ₂.rigid lvl) :
     (∀ {h e}, CHeadRep W L Γ ρ₁ h e → h.Below d → CHeadRep W L Γ ρ₂ h e) ∧
@@ -1026,9 +1025,9 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
       · intro lvl ty x hβ _ ih hb
         cases hb with
         | rigid hlt hty => exact .rigid (hagree lvl hlt ▸ hβ) (ih hty)
-      · intro lid idx ty val x hγ _ ih hb
+      · intro lid idx ty val e₀ T₀ hγ _ heT ih hb
         cases hb with
-        | loc hty => exact .loc (hloc ▸ hγ) (ih hty)
+        | loc hty => exact .loc (hloc ▸ hγ) (ih hty) heT
       · intro cname us cls occ rc ls t h1 h2 h3 h4 _
         exact .const h1 h2 h3 h4
       · intro ι η owner field recv recv' occ sSort c hi ls v ps_raw fieldIdx dec
@@ -1089,9 +1088,9 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
   · intro lvl ty x hβ _ ih hb
     cases hb with
     | rigid hlt hty => exact .rigid (hagree lvl hlt ▸ hβ) (ih hty)
-  · intro lid idx ty val x hγ _ ih hb
+  · intro lid idx ty val e₀ T₀ hγ _ heT ih hb
     cases hb with
-    | loc hty => exact .loc (hloc ▸ hγ) (ih hty)
+    | loc hty => exact .loc (hloc ▸ hγ) (ih hty) heT
   · intro cname us cls occ rc ls t h1 h2 h3 h4 _
     exact .const h1 h2 h3 h4
   · intro ι η owner field recv recv' occ sSort c hi ls v ps_raw fieldIdx dec
@@ -1204,11 +1203,7 @@ theorem repC_wk {W : World} : RepCWkProp W := by
   have hfm_wk : ∀ {k} {φ : Std.U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n},
       FreeMapSound ρ.loc φ sub → FreeMapSound ρ.wk.loc φ (fun w => (sub w).wk) := by
     intro k φ sub hfm fv w hφ
-    obtain ⟨x, hx, hsub⟩ := hfm fv w hφ
-    refine ⟨x.castSucc, by simp [VarMap.wk, hx], ?_⟩
-    dsimp only; rw [hsub]
-    change Expr.var (Ren.wkFrom n x) = Expr.var x.castSucc
-    congr 1; ext; simp [Ren.wkFrom, show x.val < n by omega]
+    simp [VarMap.wk, hfm fv w hφ]
   refine @RepC.rec W L n Γ ρ
     (fun h e _ => CHeadRep W L (Γ.snoc D) ρ.wk h e.wk)
     (fun v e _ => RepC W L (Γ.snoc D) ρ.wk v e.wk)
@@ -1221,14 +1216,8 @@ theorem repC_wk {W : World} : RepCWkProp W := by
     change CHeadRep W L (Γ.snoc D) ρ.wk (.rigid lvl ty) (.var (Ren.wkFrom n x))
     rw [hren]
     exact .rigid (by simp [VarMap.wk, hβ]) (hget ▸ ih)
-  · intro lid idx ty val x hγ _ ih
-    have hren : Ren.wkFrom n x = x.castSucc := by
-      ext; simp [Ren.wkFrom, show x.val < n by omega]
-    have hget : (Γ.snoc D).get x.castSucc = (Γ.get x).wk := by
-      simp [Ctx.get, show x.val ≠ n by omega]
-    change CHeadRep W L (Γ.snoc D) ρ.wk (.loc lid idx ty val) (.var (Ren.wkFrom n x))
-    rw [hren]
-    exact .loc (by simp [VarMap.wk, hγ]) (hget ▸ ih)
+  · intro lid idx ty val e₀ T₀ hγ _ heT ih
+    exact .loc (by simp [VarMap.wk, hγ]) ih (heT.wk D)
   · intro cname us cls occ rc ls t h1 h2 h3 h4
     exact CHeadRep.const h1 h2 h3 h4
   · intro ι η owner field recv recv' occ sSort c hi ls v ps_raw fieldIdx dec
@@ -1263,5 +1252,66 @@ theorem repC_wk {W : World} : RepCWkProp W := by
     rw [subst_lift_wk_eq] at h6'
     rw [Expr.wk, Expr.wkFrom_forallE (Nat.le_refl n), ← Expr.wk]
     exact RepC.lamType vals ihd h1 het (hfm_wk hfm) hcb h3 (fun i hi hs => ih i hi hs) h5 hp5 h6'
+
+/-- Monotonicity of `CHeadRep` and `RepC` under extending `ρ.loc` while keeping `ρ.rigid` fixed. -/
+theorem CHeadRep_mono_loc_and_RepC_mono_loc {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ₁ ρ₂ : VarMap L.ζ L.ps.length n}
+    (hrigid : ρ₁.rigid = ρ₂.rigid)
+    (hloc : ∀ idx e, ρ₁.loc idx = some e → ρ₂.loc idx = some e) :
+    (∀ {h e}, CHeadRep W L Γ ρ₁ h e → CHeadRep W L Γ ρ₂ h e) ∧
+    (∀ {v e}, RepC W L Γ ρ₁ v e → RepC W L Γ ρ₂ v e) := by
+  have hfm_mono : ∀ {k} {φ : Std.U32 → Option (Var k)} {sub : Subst L.ζ L.ps.length k n},
+      FreeMapSound ρ₁.loc φ sub → FreeMapSound ρ₂.loc φ sub := by
+    intro _ _ sub hfm fv w hφ
+    exact hloc fv.val (sub w) (hfm fv w hφ)
+  constructor
+  · intro h e hr
+    refine @CHeadRep.rec W L n Γ ρ₁
+      (fun h e _ => CHeadRep W L Γ ρ₂ h e)
+      (fun v e _ => RepC W L Γ ρ₂ v e)
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ h e hr
+    · intro lvl ty x hβ _ ih; exact .rigid (hrigid ▸ hβ) ih
+    · intro lid idx ty val e₀ T₀ hγ _ heT ih; exact .loc (hloc idx e₀ hγ) ih heT
+    · intro _ _ _ _ _ _ _ h1 h2 h3 h4; exact .const h1 h2 h3 h4
+    · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 hlt h5 _ h6 h7 h8 h9 ih
+      exact .proj h1 h2 h3 h4 hlt h5 ih h6 h7 h8 h9
+    · intro _ _ h1; exact .sort h1
+    · intro _ _ h1; exact .nat h1
+    · intro _ _ _ h1 h2; exact .str h1 h2
+    · intro _ _ _ _ _ hlen _ ihh iha; exact .neutral ihh hlen iha
+    · intro _ _ _ _ _ _ _ _ _ _ _ _ _ vals h1 h2 hfm hcb h3 _ h5 hp5 h6 hp6 ih
+      exact .lam vals h1 h2 (hfm_mono hfm) hcb h3 ih h5 hp5 h6 hp6
+    · intro _ _ _ _ _ _ _ _ _ _ _ _ _ vals h1 h2 hfm hcb h3 _ h5 hp5 h6 hp6 ih
+      exact .pi vals h1 h2 (hfm_mono hfm) hcb h3 ih h5 hp5 h6 hp6
+    · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ vals _ h1 h2 hfm hcb h3 _ h5 hp5 h6 ihd ih
+      exact .lamType vals ihd h1 h2 (hfm_mono hfm) hcb h3 ih h5 hp5 h6
+  · intro v e hr
+    refine @RepC.rec W L n Γ ρ₁
+      (fun h e _ => CHeadRep W L Γ ρ₂ h e)
+      (fun v e _ => RepC W L Γ ρ₂ v e)
+      ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr
+    · intro lvl ty x hβ _ ih; exact .rigid (hrigid ▸ hβ) ih
+    · intro lid idx ty val e₀ T₀ hγ _ heT ih; exact .loc (hloc idx e₀ hγ) ih heT
+    · intro _ _ _ _ _ _ _ h1 h2 h3 h4; exact .const h1 h2 h3 h4
+    · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ h1 h2 h3 h4 hlt h5 _ h6 h7 h8 h9 ih
+      exact .proj h1 h2 h3 h4 hlt h5 ih h6 h7 h8 h9
+    · intro _ _ h1; exact .sort h1
+    · intro _ _ h1; exact .nat h1
+    · intro _ _ _ h1 h2; exact .str h1 h2
+    · intro _ _ _ _ _ hlen _ ihh iha; exact .neutral ihh hlen iha
+    · intro _ _ _ _ _ _ _ _ _ _ _ _ _ vals h1 h2 hfm hcb h3 _ h5 hp5 h6 hp6 ih
+      exact .lam vals h1 h2 (hfm_mono hfm) hcb h3 ih h5 hp5 h6 hp6
+    · intro _ _ _ _ _ _ _ _ _ _ _ _ _ vals h1 h2 hfm hcb h3 _ h5 hp5 h6 hp6 ih
+      exact .pi vals h1 h2 (hfm_mono hfm) hcb h3 ih h5 hp5 h6 hp6
+    · intro _ _ _ _ _ _ _ _ _ _ _ _ _ _ vals _ h1 h2 hfm hcb h3 _ h5 hp5 h6 ihd ih
+      exact .lamType vals ihd h1 h2 (hfm_mono hfm) hcb h3 ih h5 hp5 h6
+
+theorem repC_mono_loc {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ₁ ρ₂ : VarMap L.ζ L.ps.length n}
+    (hrigid : ρ₁.rigid = ρ₂.rigid)
+    (hloc : ∀ idx e, ρ₁.loc idx = some e → ρ₂.loc idx = some e)
+    {v : CVal} {e : Expr L.ζ L.ps.length n}
+    (hr : RepC W L Γ ρ₁ v e) : RepC W L Γ ρ₂ v e :=
+  (CHeadRep_mono_loc_and_RepC_mono_loc hrigid hloc).2 hr
 
 end Layered.Nbe.Sound

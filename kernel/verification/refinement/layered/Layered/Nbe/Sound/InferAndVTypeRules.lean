@@ -201,7 +201,7 @@ private theorem tagRel_below {d : Nat} {fits : Std.U32 → nbe.Class → Prop} {
     · exact ih2 (fun a ha => hs a (List.mem_cons_of_mem _ ha)) b hm'
 
 private abbrev TagRelRepP (W : World) (L : LogicalWorld) {n : Nat}
-    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap n) :
+    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n) :
     (k : TagKind) → k.Code → k.Code → Prop
   | .val => fun (x y : CVal) => ∀ e, RepC W L Γ ρ x e → RepC W L Γ ρ y e
   | .head => fun (x y : CHead) => ∀ e, CHeadRep W L Γ ρ x e → CHeadRep W L Γ ρ y e
@@ -218,7 +218,7 @@ private abbrev TagRelRepP (W : World) (L : LogicalWorld) {n : Nat}
           ∀ e, RepC W L Γ ρ v₁ e → RepC W L Γ ρ v₂ e
 
 private theorem tagRel_repC {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {fits : Std.U32 → nbe.Class → Prop} {k : TagKind} {x y : k.Code}
     (h : TagRel fits k x y) : TagRelRepP W L Γ ρ k x y := by
   induction h with
@@ -291,7 +291,7 @@ private theorem tagRel_repC {W : World} {L : LogicalWorld} {n : Nat}
         hbDen hbpt hbTy
   | sort | nat | str | unused => exact fun _ hr => hr
   | rigid _ ih => intro e hr; cases hr with | rigid h1 h2 => exact .rigid h1 (ih _ h2)
-  | loc _ ih => intro e hr; cases hr with | loc h1 h2 => exact .loc h1 (ih _ h2)
+  | loc _ ih => intro e hr; cases hr with | loc h1 h2 h3 => exact .loc h1 (ih _ h2) h3
   | const _ _ => intro e hr; cases hr with | const h1 h2 h3 h4 => exact .const h1 h2 h3 h4
   | proj _ ih =>
     intro e hr
@@ -318,7 +318,7 @@ private theorem tagRel_repC {W : World} {L : LogicalWorld} {n : Nat}
     | succ i' => exact ih2 i'
 
 private theorem tagRel_cEnvRepOn {W : World} {L : LogicalWorld} {n k : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {fits : Std.U32 → nbe.Class → Prop} {σ₁ σ₂ : CEnv}
     {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup}
     {ls : Param ps₀.length → Level L.ps.length} {sub : Subst L.ζ L.ps.length k n}
@@ -340,7 +340,7 @@ private theorem tagRel_cEnvRepOn {W : World} {L : LogicalWorld} {n k : Nat}
       exact ⟨v₂, h2', hrep' _ hr1⟩
 
 private abbrev TagRelScopedP (W : World) (L : LogicalWorld) {n : Nat}
-    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap n) :
+    (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap L.ζ L.ps.length n) :
     (k : TagKind) → k.Code → k.Code → Prop
   | .val => fun (x y : CVal) => ValScoped W L Γ ρ x → ValScoped W L Γ ρ y
   | .head => fun (x y : CHead) => HeadScoped W L Γ ρ x → HeadScoped W L Γ ρ y
@@ -351,7 +351,7 @@ private abbrev TagRelScopedP (W : World) (L : LogicalWorld) {n : Nat}
   | .cells => fun _ _ => True
 
 private theorem tagRel_valScoped {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {fits : Std.U32 → nbe.Class → Prop} {k : TagKind} {x y : k.Code}
     (h : TagRel fits k x y) : TagRelScopedP W L Γ ρ k x y := by
   induction h with
@@ -386,7 +386,7 @@ private theorem tagRel_valScoped {W : World} {L : LogicalWorld} {n : Nat}
   | loc hd _ =>
     intro hs
     cases hs with
-    | loc hγ hty => exact .loc hγ (tagRel_repC hd _ hty)
+    | loc hγ hty heT => exact .loc hγ (tagRel_repC hd _ hty) heT
   | const _ _ => intro hs; cases hs with | const hu => exact .const hu
   | proj _ ih => intro hs; cases hs with | proj hr => exact .proj (ih hr)
   | nil => exact ⟨rfl, fun _ _ hi => by cases hi⟩
@@ -408,7 +408,7 @@ private theorem cEnvBelow_cell {k : Nat} {σ : CEnv} (hσ : σ.Below k) {i : Nat
     | some opt => simp [hget] at hc; subst hc; exact hcells v (List.mem_of_getElem? hget)
 
 private theorem cEnvRepOn_frame {W : World} {L : LogicalWorld} {n k d : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ₁ ρ₂ : VarMap n}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ₁ ρ₂ : VarMap L.ζ L.ps.length n}
     {σ : CEnv} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup}
     {ls : Param ps₀.length → Level L.ps.length} {sub : Subst L.ζ L.ps.length k n}
     {sup : Nat → Prop}
@@ -421,7 +421,7 @@ private theorem cEnvRepOn_frame {W : World} {L : LogicalWorld} {n k d : Nat}
 
 private theorem cEnvRepOn_wk_extendRigid {W : World} {L : LogicalWorld} {n k lvl : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {D : Expr L.ζ L.ps.length n}
-    {ρ : VarMap n} {σ : CEnv} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup}
+    {ρ : VarMap L.ζ L.ps.length n} {σ : CEnv} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup}
     {ls : Param ps₀.length → Level L.ps.length} {sub : Subst L.ζ L.ps.length k n}
     {sup : Nat → Prop}
     (hσB : σ.Below lvl)
@@ -498,7 +498,7 @@ private theorem litS_instL' {ζ : Sigs} {E : Env ζ} {pre : Metalean.Checker.Val
   exact ⟨ol{ls}, by simpa using litC_instL ls hol, l{ls}, litL_instL' ls hl, rfl⟩
 
 private theorem cEnvRepOn_of_agree_restricts {W : World} {L : LogicalWorld} {n k : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {σ σ' : CEnv} {e : Std.U32} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup}
     {ls : Param ps₀.length → Level L.ps.length} {sub : Subst L.ζ L.ps.length k n}
     (hagree : Agree W e σ' σ) (hres : σ'.Restricts σ)
@@ -584,34 +584,34 @@ theorem sound_inferFree {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade}
       CFootprint W g (Form.inputNames W Δ (.infer .io σ e l.ty)) c := fun c hc =>
     .ofKey (.inl ⟨lid, l, hloc, .inl hc⟩)
   have hIO : MotiveInferIO W g Δ σ e l.ty := by
-    refine ⟨hfoot, fun L hL d n Γ ρ ps₀ hnd₀ k m Ξ φ ls sub e' hΓ _ hlocOK _ hfm _ hden _ _ => ?_⟩
+    refine ⟨hfoot, fun L hL d n Γ ρ ps₀ hnd₀ k m Ξ φ ls sub e' _ _ hlocOK _ hfm _ hden _ _ => ?_⟩
     have hLnd := hL.nodesAgree e _ hnd
     cases hden with
     | @free _ _ _ _ _ fv v hnd' hφ =>
       rw [hLnd] at hnd'; cases hnd'
-      obtain ⟨x, hγx, hsubv⟩ := hfm i v hφ
-      have hγidx : ρ.loc l.index = some x := hidx ▸ hγx
-      obtain ⟨htyB0, htyRep, _⟩ := hlocOK lid l x hloc hγidx
-      refine ⟨htyB0.mono (Nat.zero_le d), Γ.get x, htyRep, ?_⟩
-      simpa [InstLevel.inst, Expr.subst, hsubv] using hΓ.var x
+      have hγx : ρ.loc i.val = some (sub v) := hfm i v hφ
+      have hγidx : ρ.loc l.index = some (sub v) := hidx ▸ hγx
+      obtain ⟨htyB0, ⟨T, htyRep, hsubT⟩, _⟩ := hlocOK lid l (sub v) hloc hγidx
+      refine ⟨htyB0.mono (Nat.zero_le d), T, htyRep, ?_⟩
+      simpa [InstLevel.inst, Expr.subst] using hsubT
     | _ => simp_all
   cases gr with
   | io => exact hIO
   | full =>
-    refine ⟨hIO, fun _ L hL _ _ d n k Γ ρ Ξ φ sub hΓ _ _ _ hlocOK _ _ hfm _ => ?_⟩
+    refine ⟨hIO, fun _ L hL _ _ d n k Γ ρ Ξ φ sub _ _ _ _ hlocOK _ _ hfm _ => ?_⟩
     have hLnd := hL.nodesAgree e _ hnd
-    obtain ⟨x, hγidx⟩ := hlocOK.1 lid l hloc
-    have hγi : ρ.loc i.val = some x := hidx ▸ hγidx
-    obtain ⟨v, hφ, hsubv⟩ := hfm.2 i x hγi
-    obtain ⟨htyB0, htyRep, _⟩ := hlocOK.2 lid l x hloc hγidx
-    refine ⟨htyB0.mono (Nat.zero_le d), .var v, Γ.get x,
-      .free hLnd hφ, .free hLnd, htyRep, by simpa [Expr.subst, hsubv] using hΓ.var x,
+    obtain ⟨eLoc, hγidx⟩ := hlocOK.1 lid l hloc
+    have hγi : ρ.loc i.val = some eLoc := hidx ▸ hγidx
+    obtain ⟨v, hφ, hsubv⟩ := hfm.2 i eLoc hγi
+    obtain ⟨htyB0, ⟨T, htyRep, heT⟩, _⟩ := hlocOK.2 lid l eLoc hloc hγidx
+    refine ⟨htyB0.mono (Nat.zero_le d), .var v, T,
+      .free hLnd hφ, .free hLnd, htyRep, by simpa [Expr.subst, hsubv] using heT,
       fun e₂ hd₂ => ?_⟩
     cases hd₂ with
     | @free _ _ _ _ _ fv₂ v₂ hnd2 hφ2 =>
       rw [hLnd] at hnd2; cases hnd2
       rw [hφ] at hφ2; cases hφ2
-      simpa [Expr.subst, hsubv] using hΓ.var x
+      simpa [Expr.subst, hsubv] using heT
     | _ => simp_all
 
 theorem sound_inferSort_io {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}

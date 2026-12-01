@@ -1289,7 +1289,7 @@ theorem sound_checkValueLamSame {W : World} {g : GenContextC} {Δ : Ctx}
       have hADEq : L.E[Γ] ⊢ a'.subst sub ≡ D' : .sort uA := by
         simpa using hADEq_raw (.sort uA) haSort_instL
       -- 3. Move to `Γ' := Γ.snoc D'`, `Ξ' := Ξ.snocVar a'`, `Ξ_t' := Ξ_t.snocVar a'`, `ρ' := (ρ.restrictRigid k).extendRigid k`
-      let ρ₀ : VarMap n := ρ.restrictRigid k
+      let ρ₀ : VarMap L.ζ L.ps.length n := ρ.restrictRigid k
       have hρ₀ : RigidDomBelow ρ₀.rigid k := RigidDomBelow.restrict
       have hρ₀Eq : ∀ lvl < k, ρ.rigid lvl = ρ₀.rigid lvl := restrictRigid_agree ρ.rigid k
       have hDRep₀ : RepC W L Γ ρ₀ dv D' := repC_frame L k Γ ρ ρ₀ dv D' hdvk rfl hρ₀Eq hDRep
@@ -1502,7 +1502,7 @@ theorem sound_checkValueLamDiff {W : World} {g : GenContextC} {Δ : Ctx}
         have hAB_eq : L.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : .sort uA_lv :=
           hADEq.trans (Defeq.retype L.hE hΓ hBD_eq.symm hADEq.right)
         -- 4. Move to `Γ' := Γ.snoc D'`, `Ξ' := Ξ.snocVar a'`, `Ξ_t' := Ξ_t.snocVar b'`
-        let ρ₀ : VarMap n := ρ.restrictRigid k
+        let ρ₀ : VarMap L.ζ L.ps.length n := ρ.restrictRigid k
         have hρ₀ : RigidDomBelow ρ₀.rigid k := RigidDomBelow.restrict
         have hρ₀Eq : ∀ lvl < k, ρ.rigid lvl = ρ₀.rigid lvl := restrictRigid_agree ρ.rigid k
         have hDRep₀ : RepC W L Γ ρ₀ dv D' := repC_frame L k Γ ρ ρ₀ dv D' hdvk rfl hρ₀Eq hDRep

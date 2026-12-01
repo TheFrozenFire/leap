@@ -240,7 +240,7 @@ private theorem applyArgs_head_transport {ζ : Sigs} {E : Env ζ} (hE : EnvWF E)
     exact (Defeq.retype hE hΓ happ.symm hfa2).symm
 
 private theorem cHeadRep_proj_congr {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {owner : Std.U32} {field : Nat} {sx sy : CVal} {h₁' h₂' T₁ T₂ : Expr L.ζ L.ps.length n}
     (hΓ : L.E[Γ] ⊢ ok)
     (hr1 : CHeadRep W L Γ ρ (.proj owner field sx) h₁')
@@ -286,7 +286,7 @@ private theorem cHeadRep_proj_congr {W : World} {L : LogicalWorld} {n : Nat}
       exact Defeq.retype L.hE hΓ hcongr h1
 
 private theorem cHeadRep_sameHead_defeq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
-    {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {hx hy : CHead} {h₁' h₂' T₁ T₂ : Expr L.ζ L.ps.length n}
     (hL : WorldAgreesC W g K L) (hΓ : L.E[Γ] ⊢ ok)
     (hsh : SameHead W hx hy)
@@ -329,20 +329,20 @@ private theorem cHeadRep_sameHead_defeq {W : World} {g : GenContextC} {K : Std.U
     | _ => cases hsh
 
 private theorem hfree_of_sound {ζ : Sigs} {E : Env ζ} {ℓ n k₁ k₂ : Nat}
-    {Γ : Metalean.Ctx ζ ℓ 0 n} {γ : Nat → Option (Var n)}
+    {Γ : Metalean.Ctx ζ ℓ 0 n} {γ : Nat → Option (Expr ζ ℓ n)}
     {φ₁ : Std.U32 → Option (Var k₁)} {φ₂ : Std.U32 → Option (Var k₂)}
     {sub₁ : Subst ζ ℓ k₁ n} {sub₂ : Subst ζ ℓ k₂ n}
     (h1 : FreeMapSound γ φ₁ sub₁) (h2 : FreeMapSound γ φ₂ sub₂) :
     ∀ fv v₁ v₂, φ₁ fv = some v₁ → φ₂ fv = some v₂ →
       sub₁ v₁ = sub₂ v₂ ∨ ∃ Tv, E[Γ] ⊢ sub₁ v₁ ≡ sub₂ v₂ : Tv := by
   intro fv v₁ v₂ hφ1 hφ2
-  obtain ⟨x₁, hγ1, heq1⟩ := h1 fv v₁ hφ1
-  obtain ⟨x₂, hγ2, heq2⟩ := h2 fv v₂ hφ2
-  rw [hγ1] at hγ2; cases hγ2
-  exact .inl (heq1.trans heq2.symm)
+  have hγ1 := h1 fv v₁ hφ1
+  have hγ2 := h2 fv v₂ hφ2
+  rw [hγ1] at hγ2
+  exact .inl (Option.some.inj hγ2)
 
 private theorem repC_sameClosure_defeq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
-    {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {x y : CVal} {e₁ e₂ T₁ T₂ : Expr L.ζ L.ps.length n}
     (hL : WorldAgreesC W g K L) (hΓ : L.E[Γ] ⊢ ok)
     (hsc : SameClosure W x y)
@@ -742,7 +742,7 @@ private theorem conv_pi_core {W : World} {g : GenContextC} {Δ : Ctx}
 
 /-- Any `RepC` of a `NatZeroV` value equals `(litN 0).wkClosed`. -/
 theorem natZeroV_repC_eq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
-    {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {L : LogicalWorld} {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {x : CVal} {e : Expr L.ζ L.ps.length n}
     (hL : WorldAgreesC W g K L) (hz : NatZeroV W x) (hr : RepC W L Γ ρ x e) :
     ∃ t : Expr L.ζ L.ps.length 0, litN L.E L.B 0 = some t ∧ e = t.wkClosed := by
@@ -793,7 +793,7 @@ theorem natZeroV_repC_eq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
 /-- Any `RepC` of a `NatPredV` value has the form `.app s.wkClosed p'` with `litC `Nat.succ [] = some s`
 and `RepC px p'`. -/
 theorem natPredV_repC_eq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
-    {L : LogicalWorld} {d n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {L : LogicalWorld} {d n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {x px : CVal} {e : Expr L.ζ L.ps.length n}
     (hL : WorldAgreesC W g K L) (hxB : x.Below d) (hp : NatPredV W x px) (hr : RepC W L Γ ρ x e) :
     px.Below d ∧ ∃ (s : Expr L.ζ L.ps.length 0) (p' : Expr L.ζ L.ps.length n),
@@ -861,7 +861,7 @@ theorem natPredV_repC_eq {W : World} {g : GenContextC} {K : Std.U32 → Prop}
 
 /-- `NatCtor W k c` transfers `RepC (.nat k) e` to `RepC c e`, `c.Below d`, and footprint. -/
 theorem natCtor_repC {W : World} {g : GenContextC} {K : Std.U32 → Prop}
-    {L : LogicalWorld} {d n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
+    {L : LogicalWorld} {d n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap L.ζ L.ps.length n}
     {k : Nat} {c : CVal} {e : Expr L.ζ L.ps.length n}
     (hL : WorldAgreesC W g K L) (hnc : NatCtor W k c) (hr : RepC W L Γ ρ (.nat k) e) :
     c.Below d ∧ RepC W L Γ ρ c e ∧ (∀ x, CValNames W.node c x → CFootprint W g K x) := by
