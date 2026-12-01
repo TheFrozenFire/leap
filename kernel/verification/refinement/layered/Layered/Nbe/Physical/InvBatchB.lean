@@ -696,6 +696,7 @@ theorem under_spec {T T2 : Type}
       inst.call_once f ({ en1 with d := d1 }, x) = ok (r0, en2) ∧
       (∀ G2, EnginePost W G1 Δ { en1 with d := d1 } en2 G2 →
         EnginePost W G Δ en en' G2 ∧
+        EngineRd en' = EngineRd en2 ∧
         match r0 with
         | .Ok v => r = .Ok v
         | .Err _ => ∃ e, r = .Err e) := by
@@ -779,11 +780,11 @@ theorem under_spec {T T2 : Type}
   cases r0 with
   | Ok v0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨hp2Full, rfl⟩
+    exact ⟨hp2Full, rfl, rfl⟩
   | Err e0 =>
     obtain ⟨f1, _, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    exact ⟨hp2Full, ⟨f1, rfl⟩⟩
+    exact ⟨hp2Full, rfl, ⟨f1, rfl⟩⟩
 
 /-! ### 4. Universe Level Construction (`term.Universes.succ` & `term.Universes.imax`) -/
 
