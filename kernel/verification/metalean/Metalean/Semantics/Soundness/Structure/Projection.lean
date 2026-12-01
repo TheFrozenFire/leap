@@ -32,7 +32,7 @@ theorem rawApps_append_no_recursive {k : Nat}
     (args' : Fin (ι.ctors s c).nrecFields → RawValue Γ₁) :
     rawApps F (Fin.append ns ns') (Fin.append args args') = rawApps F ns args := by
   revert ns' args'
-  rw [Fin.eq_zero_of_isEmpty hs.no_recursive]
+  rw [Fin.eq_zero_of_isEmpty (hs.no_recursive s c)]
   intro ns' args'
   rw [rawApps_append, rawApps_zero]
 
@@ -42,21 +42,15 @@ theorem RecTyping.structure_projection (hs : (E₂.get η).block.IsStructure s c
     (hmaj : E₂[Γ₁.as.ctx] ⊢ maj : .ind η s ls ps hs.indices)
     (f : Fin (ι.ctors s c).nfields) :
     RecTyping Γ₁ η (.inl s) ls ((((E₂.get η).block.ctors s c).ordinary f).level{ls})
-      ps (hs.projectionMotives η ls ps f)
-      (hs.projectionCases η ls ps f (hs.projectionMotives η ls ps f)) hs.indices maj := by
+      ps (hs.projectionMotives η ls ps f maj)
+      (hs.projectionCases η ls ps f maj (hs.projectionMotives η ls ps f maj)) hs.indices maj := by
   have hp := hs.projection_spec hB Γ₁.as.wf hps hmaj f
   exact {
     block := hB
     allowed := hs.recAllowed_field ls f
     param := hps
     motive := hp.motive
-    case := fun other ctor => by
-      cases other with
-      | inr a => exact Fin.elim0 (a.cast hs.no_nested)
-      | inl other =>
-        obtain rfl := hs.sort_unique other
-        obtain rfl := hs.ctor_unique ctor
-        exact hp.case
+    case := hp.case
     index := hs.no_indices.elim
     major := hmaj }
 
@@ -111,7 +105,7 @@ theorem RawSoundR.recr_structural
         (rawApps ((rawInterpret (piLimit E₂ ℓ) Γ₁ (mins (.inl s) c)).app _ σ.op ρ)
           (Fin.append (fun f => (Tm E₂ ℓ).map σ.op (Tm.label Γ₁.as
               (hs.projTerm_hasType h.block f Γ₁.as.wf h.param h.major)))
-            hs.no_recursive.elim)
+            (hs.no_recursive s c).elim)
           fun i => RawValue.proj ⟨η, s, c⟩ i ((rawInterpret (piLimit E₂ ℓ) Γ₁ maj).app _ σ.op ρ)) := by
   let hd := h.toRecDecl
   let gen := RecTyping.generic hd (.inl s)
@@ -145,7 +139,7 @@ theorem RawSoundR.recr_structural
       change sect.names (Fin.castAdd (ι.ctors s c).nrecFields f) =
         Fin.append (fun f => (Tm E₂ ℓ).map σ.op (Tm.label Γ₁.as
             (hs.projTerm_hasType h.block f Γ₁.as.wf h.param h.major)))
-          hs.no_recursive.elim (Fin.castAdd (ι.ctors s c).nrecFields f)
+          (hs.no_recursive s c).elim (Fin.castAdd (ι.ctors s c).nrecFields f)
       rw [Fin.append_left, sect.proj_name hs hvar hp f, op_comp, Functor.map_comp_apply, Tm.map_label]
       refine congrArg _ (Quotient.sound ⟨?_, ?_⟩) <;> dsimp only [Tm.Repr.ty, Tm.Repr.val]
       · rw [Inductive.IsStructure.projType_subst]
@@ -162,7 +156,7 @@ theorem RawSoundR.recr_structural
             funext (Inductive.recrSubst_param (s := .inl s) ps ms mins hs.indices maj),
           Inductive.recrSubst_major]
         exact hs.projTerm_hasType h.block f Γ₁.as.wf h.param h.major
-    | right f => exact hs.no_recursive.elim f
+    | right f => exact (hs.no_recursive s c).elim f
   · funext i
     change RawValue.proj ⟨η, s, c⟩ i ((RawValuation.pushFin (fun _ => ⊥) fun v =>
       (rawInterpret (piLimit E₂ ℓ) Γ₁ (Inductive.recrSubst (s := .inl s) ps ms mins hs.indices maj v)).app _ σ.op ρ)

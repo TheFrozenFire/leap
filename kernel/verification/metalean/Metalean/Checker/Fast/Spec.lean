@@ -657,6 +657,24 @@ theorem RedSpec.arg {G : FCtx} {ff a₁ a₂ : FExpr} :
   exact ⟨.app f a₂', .app hf hd₂,
     ht.symm.conv (.appDF ht₁ ht₂ hfty hc (ht₂.inst_congr hc))⟩
 
+theorem RedSpec.proj {G : FCtx} {pos s idx : Nat} {e₁ e₂ : FExpr} :
+    RedSpec F ℓ G e₁ e₂ →
+    RedSpec F ℓ G (.proj pos s idx e₁) (.proj pos s idx e₂) := by
+  intro h ζ E n Γ e₁' t hS hd he
+  have .proj (η := η) (ls' := ls') (ps' := ps') (f' := f') hstruct hη hs hidx hed := hd
+  rw [hstruct.projTerm_eq_recr] at he
+  have ⟨ps₁, _, _, is₁, _, _, hps₁, _, _, _, hmaj, _, _⟩ := he.recr_inv
+  have hind : is₁ = hstruct.indices := funext hstruct.no_indices.elim
+  rw [Inductive.sortType_inl, hind] at hmaj
+  have ⟨e₂', hd₂, hc⟩ := h hS hed hmaj.right
+  have hB := hS.wf.inductiveWF η
+  have hps : ∀ p, E[Γ] ⊢ ps' p : (E.get η).block.paramType (fun j => ⟦ls' j⟧) ps' p :=
+    fun p => hB.paramType_conv p hps₁
+  have hmaj' := Defeq.defeqDF (Defeq.indDF (is₂ := hstruct.indices) hps₁ hstruct.no_indices.elim) hc
+  have hc' := hstruct.projTerm_congr hB f' hps hmaj'
+  rw [← hstruct.projTerm_eq_recr] at he
+  exact ⟨_, .proj hstruct hη hs hidx hd₂, hc'.retype hS.wf hS.ctxWF he⟩
+
 theorem RedSpec.strLit {G : FCtx} {P : StrPos} {str : String} :
     RedSpec F ℓ G (.strLit P str) (FExpr.strLitExpand P str) :=
   fun {_ _ _ _ _ _} _ hd he => ⟨_, hd.ofStrLit, he⟩

@@ -205,7 +205,7 @@ theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E�
     have pfn (d : Fin (ι.nctors s)) := hsound.ctorTypeFnProperties η hI hblock s d ls
     have hindices : (fun i => ((E₂.get η).block.ctors s c).targetIndex ls ps₁ fds₁ i) =
         hs.indices := funext hs.no_indices.elim
-    have hrecursive : recFds₁ = hs.recursive := funext hs.no_recursive.elim
+    have hrecursive : recFds₁ = hs.recursive := funext (hs.no_recursive s c).elim
     have hctor : E₂[Γ₁.as.ctx] ⊢ .ctor η s c ls ps₁ fds₁ hs.recursive :
         .ind η s ls ps₁ hs.indices := by
       simpa [hindices, hrecursive] using ht
@@ -233,10 +233,10 @@ theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E�
         · congr 1
           simp [hindices, hrecursive]
         · exact Tm.proj_ctor_label hs hB ls ps₁ hT.param fds₁ hctor h₁.ordinary f
-      | right f => exact hs.no_recursive.elim f
+      | right f => exact (hs.no_recursive s c).elim f
     let vals : Fin (ι.ctors s c).nfields → Domain Γ₂ := fun f => hρ.eval (pf f).term.ideal
     let fields : Fin (CtorHead.mk η s c).arity → Domain Γ₂ :=
-      Fin.append vals hs.no_recursive.elim
+      Fin.append vals (hs.no_recursive s c).elim
     let names : Fin (CtorHead.mk η s c).arity → Tm_ Γ₂ :=
       fun i => (Tm E₂ ℓ).map σ.op (h₁.names i)
     let X : Domain Γ₂ := ctorIdeal ⟨η, s, c⟩ names fields
@@ -246,7 +246,7 @@ theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E�
       funext i
       cases i using Fin.addCases with
       | left f => simp only [fields, Fin.append_left]; rfl
-      | right f => exact hs.no_recursive.elim f
+      | right f => exact (hs.no_recursive s c).elim f
     let types := ctorFieldTypes (fun d => (pfn d).ideal) (fun p => Tm.label Γ₁.as (hT.param p))
       σ ρ fun p => (pps p).term.ideal σ ρ hρ
     rw [rawInterpret_ind_typed _ hT hB, hX]
@@ -288,7 +288,7 @@ theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E�
         (fun f => (Tm E₂ ℓ).map σ.op (Tm.label Γ₁.as (pf f).typed)) vals).1 = vals :=
       (congrArg (fun n => ((piLimit E₂ ℓ).telescope (types c) n _).1) hlabels).symm.trans
         (congrArg Prod.fst hd')
-    have hnr := Fin.eq_zero_of_isEmpty hs.no_recursive
+    have hnr := Fin.eq_zero_of_isEmpty (hs.no_recursive s c)
     have hdecode : ∀ (ns : Fin (ι.ctors s c).nrecFields → Tm_ Γ₂)
         (xs : Fin (ι.ctors s c).nrecFields → Domain Γ₂),
         ((piLimit E₂ ℓ).telescope (types c)
@@ -300,10 +300,8 @@ theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E�
     change ctorIdeal ⟨η, s, c⟩ names ((piLimit E₂ ℓ).telescope (types c) names fields).1 =
       ctorIdeal ⟨η, s, c⟩ names fields
     simp [names, CtorTyping.names, Fin.append_comp, fields, hdecode]
-  · have hns' (s' : Fin ι.nsorts) (c' : Fin (ι.nctors s')) :
-        ¬ (E₂.get η).block.IsStructure s' c' := by
+  · have hns_s (c' : Fin (ι.nctors s)) : ¬ (E₂.get η).block.IsStructure s c' := by
       intro hs'
-      obtain rfl := hs'.sort_unique s
       obtain rfl := hs'.ctor_unique c
       exact hs hs'
     have hrel' : ∀ {s' : Fin ι.nsorts} {ps' : Fin ι.nparams → Expr ζ₂ ℓ Γ₁.as.len}
@@ -311,7 +309,7 @@ theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E�
         (h'.code.map ((Tm E₂ ℓ).map σ.op)).rel = true :=
       fun h' => (IndCode.rel_map _ _).trans (h'.code_rel.trans hrel)
     rw [rawInterpret_ind_typed _ hT hB, RawFamily.ind_value, rawInterpret_ctor_typed _ h₁ hrel,
-      piLimit_rawExtend_indValue_of_nonstructural _ (hrel' hT) (hns' s)]
+      piLimit_rawExtend_indValue_of_nonstructural _ (hrel' hT) hns_s]
     refine (RawValue.indProjection_ctor ⟨η, s, c⟩ _ _).trans ?_
     congr 1
     funext i
@@ -336,7 +334,8 @@ theorem RawTyped.ctor (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E�
           conv_lhs at hfix =>
             arg 2
             rw [hrec, rawInterpret_ind_typed _ (IndTyping.ofTyping hB hty) hB, RawFamily.ind_value]
-          rwa [piLimit_rawExtend_indValue_of_nonstructural _ (hrel' _) (hns' _)] at hfix
+          rwa [piLimit_rawExtend_indValue_of_nonstructural _ (hrel' _)
+            (fun c' hs' => (hs'.no_recursive s c).elim f)] at hfix
 
 theorem RawJudgment.ctorDF (hsound : RawSound E₂ ℓ pre) (hI : InductiveBlockWF E₁ I)
     (hblock : (E₂.get η).block = I.map pre.sigs) (hB : InductiveWF E₂ η) :

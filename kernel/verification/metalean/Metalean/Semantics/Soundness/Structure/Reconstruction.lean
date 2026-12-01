@@ -52,7 +52,7 @@ theorem HasEquality.structure_eta_of_projections
     ordinary f := by
       simpa [Inductive.IsStructure.projType_eq] using
         hs.projTerm_hasType hB f Γ₁.as.wf (fun p => (pps p).typed) pmaj.typed
-    recursive := hs.no_recursive.elim }
+    recursive := (hs.no_recursive s c).elim }
   intro Γ₂ σ ρ hρ
   change (rawInterpret (piLimit E ℓ) Γ₁ (.ctor η s c ls ps
     (fun f => hs.projTerm η ls ps f maj) hs.recursive)).app _ σ.op ρ = _
@@ -70,7 +70,7 @@ theorem HasEquality.structure_eta_of_projections
       funext i
       cases i using Fin.addCases with
       | left f => simpa using hproj f σ ρ hρ
-      | right f => exact hs.no_recursive.elim f
+      | right f => exact (hs.no_recursive s c).elim f
     rw [heq]
     let hi := IndTyping.ofTyping hB (hs.indType fun p => (pps p).typed)
     let hg : hi.code.StructGuard c (Tm.label Γ₁.as pmaj.typed) := ⟨{
@@ -121,7 +121,7 @@ theorem RawTyped.structural_field_telescope
   have hnames : indNames (hg.pullback σ) = Fin.append
       (fun f => (Tm E ℓ).map σ.op (Tm.label Γ₁.as
         (hs.projTerm_hasType hB f Γ₁.as.wf hps pmaj.typed)))
-      hs.no_recursive.elim := by
+      (hs.no_recursive s c).elim := by
     funext i
     rw [← map_indNames hg σ (hg.pullback σ) i]
     cases i using Fin.addCases with
@@ -129,20 +129,20 @@ theorem RawTyped.structural_field_telescope
       change Fin (ι.ctors s c).nfields at f
       simp only [indNames, IndTyping.code, Fin.append_left]
       exact congrArg ((Tm E ℓ).map σ.op) (Tm.projOfCode_eq_proj hg w f)
-    | right f => exact hs.no_recursive.elim f
+    | right f => exact (hs.no_recursive s c).elim f
   have hargs : (fun i => projIdeal (hi.code.ctorHead c) i (hρ.eval pmaj.term.ideal)) =
       Fin.append (fun f => projIdeal ⟨η, s, c⟩ (Fin.castAdd _ f) (hρ.eval pmaj.term.ideal))
-        hs.no_recursive.elim := by
+        (hs.no_recursive s c).elim := by
     rw [← Fin.append_castAdd_natAdd (f := fun i => projIdeal (hi.code.ctorHead c) i (hρ.eval pmaj.term.ideal))]
     congr 1
-    exact funext hs.no_recursive.elim
+    exact funext (hs.no_recursive s c).elim
   rw [hnames, hargs] at hd
   have hdrop {k : Nat} (names : Fin k → Tm_ Γ₂) (args : Fin k → Domain Γ₂) :
       ∀ (ns : Fin (ι.ctors s c).nrecFields → Tm_ Γ₂)
         (xs : Fin (ι.ctors s c).nrecFields → Domain Γ₂),
         ((piLimit E ℓ).telescope (types c) (Fin.append names ns) (Fin.append args xs)).1 =
           Fin.append args xs → ((piLimit E ℓ).telescope (types c) names args).1 = args := by
-    rw [Fin.eq_zero_of_isEmpty hs.no_recursive]
+    rw [Fin.eq_zero_of_isEmpty (hs.no_recursive s c)]
     intro ns xs heq
     simpa using heq
   exact hdrop _ _ _ _ hd

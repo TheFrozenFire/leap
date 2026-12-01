@@ -257,7 +257,7 @@ partial def whnfCoreNode (G : FCtx) (cheapProj : Bool) :
     | ⟨.ctor pos₂ s₂ _ _ _ fds _, h₁⟩ =>
       if hsel : pos₂ = pos ∧ s₂ = s ∧ idx < fds.size then
         let ⟨fe₃, h₃⟩ ← whnfCore G cheapProj (fds[idx]'hsel.2.2)
-        pure ⟨fe₃, RedSpec.trans (RedSpec.frame (.proj pos s idx) h₁)
+        pure ⟨fe₃, RedSpec.trans (RedSpec.proj h₁)
           (RedSpec.trans (RedSpec.projCtor hsel.1 hsel.2.1 hsel.2.2) h₃)⟩
       else pure ⟨.proj pos s idx e₁, RedSpec.refl _⟩
     | _ => pure ⟨.proj pos s idx e₁, RedSpec.refl _⟩
@@ -1076,7 +1076,7 @@ partial def reduceProjCtor (G : FCtx) (pos s idx : Nat) {e₁ : FExpr} :
     Option {fe : FExpr // RedSpec F ℓ G (.proj pos s idx e₁) fe}
   | ⟨.ctor pos₂ s₂ _ _ _ fds _, h⟩ =>
     if hsel : pos₂ = pos ∧ s₂ = s ∧ idx < fds.size then
-      some ⟨fds[idx]'hsel.2.2, RedSpec.trans (RedSpec.frame (.proj pos s idx) h)
+      some ⟨fds[idx]'hsel.2.2, RedSpec.trans (RedSpec.proj h)
         (RedSpec.projCtor hsel.1 hsel.2.1 hsel.2.2)⟩
     else none
   | _ => none
@@ -1096,8 +1096,8 @@ partial def lazyDeltaProj (G : FCtx) (pos s idx : Nat) (e₁ e₂ : FExpr) :
     if let some ⟨f₁, hf₁⟩ ← reduceProjCore G pos s idx e₃ then
       if let some ⟨f₂, hf₂⟩ ← reduceProjCore G pos s idx e₄ then
         let ⟨h⟩ ← isDefEq G f₁ f₂
-        return ⟨h.ofRedSpec (RedSpec.trans (RedSpec.frame (.proj pos s idx) hr₁) hf₁)
-          (RedSpec.trans (RedSpec.frame (.proj pos s idx) hr₂) hf₂)⟩
+        return ⟨h.ofRedSpec (RedSpec.trans (RedSpec.proj hr₁) hf₁)
+          (RedSpec.trans (RedSpec.proj hr₂) hf₂)⟩
     let ⟨h⟩ ← isDefEq G e₃ e₄
     pure ⟨(h.ofRedSpec hr₁ hr₂).proj⟩
 
