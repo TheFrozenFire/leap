@@ -67,7 +67,8 @@ macro "qclose" : tactic => `(tactic|
 
 /-- Two concrete handles' raw terms, for the selected `expected` signature. -/
 private def SigOK (ck0 ck : check.Checker) (ty expected : U32) (T E : RawTerm) : Prop :=
-  Grown ck0 ck ∧ ck.en.locals.val ≠ [] ∧ StoreOK ck.en.t.u.levels ck.en.t.scope ∧ RawTermDenotes (arenaCell ck.en.t.scope.nodes) ty T ∧
+  Grown ck0 ck ∧ ck.en.locals.val ≠ [] ∧ ArenaExtends ck0.en.t.scope.nodes ck.en.t.scope.nodes ∧
+    ScopeOnly ck0.en.t ck.en.t ∧ StoreOK ck.en.t.u.levels ck.en.t.scope ∧ RawTermDenotes (arenaCell ck.en.t.scope.nodes) ty T ∧
     RawTermDenotes (arenaCell ck.en.t.scope.nodes) expected E
 
 /-- `check_quotient_type` (`quotient.rs:128-216`): on acceptance, the declared type is the canonical
@@ -77,13 +78,14 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
     (hty : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T)
     (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (.Ok (), ck')) :
     T = quotSigRaw kind quot mk eq u v ∧
-      ∃ ck6 l, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
+      ∃ ck6 l, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ ArenaExtends ck.en.t.scope.nodes ck6.en.t.scope.nodes ∧
+        ScopeOnly ck.en.t ck6.en.t ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
         RawTermDenotes (arenaCell ck6.en.t.scope.nodes) d.ty T ∧
         check.Checker.infer_sort ck6 d.ty true = ok (.Ok l, ck') := by
   unfold quotient.check_quotient_type at h
   simp only [lift, bind_ok] at h
-  have Q0 : QS ck.en.t ck.en.locals [(d.ty, T)] [] := by
-    refine ⟨hok, fun p hp => ?_, fun p hp => ?_⟩
+  have Q0 : QS ck.en.t ck.en.t ck.en.locals [(d.ty, T)] [] := by
+    refine ⟨hok, fun p hp => ?_, fun p hp => ?_, ArenaExtends.refl _, ScopeOnly.refl _⟩
     · cases hp with
       | head => exact hty
       | tail _ hp => cases hp
@@ -132,7 +134,7 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
       refine ⟨(gA.withT t3).trans gQ10,
           (fun hnil => by
             obtain ⟨_, _, _, hloc, _⟩ := Q10.vars (alpha, (x0, RawTerm.sort u)) (by qmem)
-            rw [hnil] at hloc; simp at hloc), Q10.ok, Q10.raws (d.ty, T) (by qmem), ?_⟩
+            rw [hnil] at hloc; simp at hloc), Q10.ext, Q10.scope, Q10.ok, Q10.raws (d.ty, T) (by qmem), ?_⟩
       have hE := Q10.raws _ (List.Mem.head _)
       simp only [quotSigRaw, hk, eq_self, ↓reduceIte]
       convert hE using 1
@@ -156,7 +158,7 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
         refine ⟨(gA.withT t3).trans gQ10,
           (fun hnil => by
             obtain ⟨_, _, _, hloc, _⟩ := Q10.vars (alpha, (x0, RawTerm.sort u)) (by qmem)
-            rw [hnil] at hloc; simp at hloc), Q10.ok, Q10.raws (d.ty, T) (by qmem), ?_⟩
+            rw [hnil] at hloc; simp at hloc), Q10.ext, Q10.scope, Q10.ok, Q10.raws (d.ty, T) (by qmem), ?_⟩
         have hE := Q10.raws _ (List.Mem.head _)
         simp only [quotSigRaw, hkt, ↓reduceIte]
         simp only [hk, eq_self, ↓reduceIte]
@@ -226,7 +228,7 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
             gR11).trans gR12).trans gR13).trans gR14,
           (fun hnil => by
             obtain ⟨_, _, _, hloc, _⟩ := R14.vars (alpha, (x0, RawTerm.sort u)) (by qmem)
-            rw [hnil] at hloc; simp at hloc), R14.ok, R14.raws (d.ty, T) (by qmem), ?_⟩
+            rw [hnil] at hloc; simp at hloc), R14.ext, R14.scope, R14.ok, R14.raws (d.ty, T) (by qmem), ?_⟩
           have hE := R14.raws _ (List.Mem.head _)
           have e8 : ck8.en.locals.val.length = ck7.en.locals.val.length := by rw [hl8]
           have e11 : ck11.en.locals.val.length = ck10.en.locals.val.length := by rw [hl11]
@@ -290,7 +292,7 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
             gR9).withT t7).trans gR11,
           (fun hnil => by
             obtain ⟨_, _, _, hloc, _⟩ := R11.vars (alpha, (x0, RawTerm.sort u)) (by qmem)
-            rw [hnil] at hloc; simp at hloc), R11.ok, R11.raws (d.ty, T) (by qmem), ?_⟩
+            rw [hnil] at hloc; simp at hloc), R11.ext, R11.scope, R11.ok, R11.raws (d.ty, T) (by qmem), ?_⟩
           have hE := R11.raws _ (List.Mem.head _)
           have e8 : ck8.en.locals.val.length = ck7.en.locals.val.length := by rw [hl8]
           have e10 : ck10.en.locals.val.length = ck9.en.locals.val.length := by rw [hl10]
@@ -299,7 +301,7 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
           simp only [quotSigRaw, hkt, hkc, hkl, ↓reduceIte]
           convert hE using 1
           qclose
-  obtain ⟨hg6, hne6, hok6, hT6, hE6⟩ := key
+  obtain ⟨hg6, hne6, hxk, hsk, hok6, hT6, hE6⟩ := key
   obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
   unfold term.Terms.same_structure at hb2
   obtain ⟨s6, hs6, hb2⟩ := bind_eq_ok hb2
@@ -313,7 +315,7 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
     cases r with
     | Ok l =>
       cases Result.ok_injective h
-      exact ⟨l, hg6, hne6, hok6, hT6, hinf⟩
+      exact ⟨l, hg6, hne6, hxk, hsk, hok6, hT6, hinf⟩
     | Err e => simp at h
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     simp at h
@@ -337,7 +339,7 @@ theorem check_quotient_type_sound (W : World) (hPinD2 : PinD2StringFallback W)
           Δ0.params = Δ.params ∧ Δ0.scope = Δ.scope ∧ Δ0.unsafe_ = Δ.unsafe_ ∧
           Δ0.partial_ = Δ.partial_ ∧
           Derives W Δ0 (.infer .full CEnv.empty d.ty τ) ∧ Derives W Δ0 (.whnf τ (.sort u'))) := by
-  obtain ⟨hT, ck6, l, hg, hne, -, -, hinf⟩ := check_quotient_type_sig hok hty h
+  obtain ⟨hT, ck6, l, hg, hne, -, -, -, -, hinf⟩ := check_quotient_type_sig hok hty h
   refine ⟨hT, ck6, hg, hne, fun hw hnf => ?_⟩
   obtain ⟨t6, lv, lb, xs, rfl, _⟩ := hg
   obtain ⟨_, _, _, _, _, τ, u', Δ0, hD⟩ :=

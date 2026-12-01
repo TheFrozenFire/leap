@@ -294,7 +294,7 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     have hTck : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T := by
       rw [hckt]
       exact hT.mono (fun i x hc => hxN i x (by rw [hckt0, hsc2]; exact hc))
-    obtain ⟨hTsig, ck6, l6, hg6, -, hok6, hT6, hinf⟩ := check_quotient_type_sig (hckt ▸ hokE) hTck hcqt
+    obtain ⟨hTsig, ck6, l6, hg6, -, hx6, hs6, hok6, hT6, hinf⟩ := check_quotient_type_sig (hckt ▸ hokE) hTck hcqt
     -- validate
     have hnmCell3 : arenaCell e3.names d.name.val = some nm := by
       rw [cast_usize_val] at hnmCell; exact hnx3 _ _ hnmCell
