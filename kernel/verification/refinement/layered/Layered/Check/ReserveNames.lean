@@ -221,9 +221,13 @@ theorem check_recursor_names_sound {inp : parse.Input} {recnames names : Slice U
         simp only [Bool.false_eq_true, ↓reduceIte] at h
         have hctor : ∀ c ∈ ctors.val, c.d.name ≠ y := by
           intro c hc heq
-          have := any_false (q := fun c : inductive.Ctor => decide (c.d.name = y)) (p0 := y) slice_pops
-            (fun _ => rfl) _ _ _ hany rfl c (by simpa [sliceRest] using hc)
-          simp [heq] at this
+          have := any_false (Q := fun c : inductive.Ctor => c.d.name ≠ y) (p0 := y) slice_pops
+            (fun x b p' hx => by
+              simp only [inductive.check_recursor_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0CtorBool.call_mut]
+                at hx
+              obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hx)
+              exact ⟨rfl, fun hb => of_decide_eq_false hb⟩) _ _ _ hany rfl c (by simpa [sliceRest] using hc)
+          exact this heq
         rcases List.mem_cons.mp hrn with rfl | hrn
         · exact ⟨hb, hy, hctor⟩
         · exact ih iter1 (by rw [hrest]; simp [hR] at hlen; omega) r h hr rn (by rw [hrest]; exact hrn)
