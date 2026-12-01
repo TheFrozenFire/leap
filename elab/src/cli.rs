@@ -581,7 +581,7 @@ impl Workspace {
 
     /// The workspace's dependency modules from the release server's cache into the user's cache, its packages'
     /// archives ([`Workspace::package_keys`]) tried in order until one is there, saying what came: `Unpacked` when an
-    /// archive came, `Had` when the user's cache had one, `Missing` when the server has none.
+    /// archive came, `Had` when the user's cache had one, `Missing` when the server has none or cannot be reached.
     fn fetch_dependencies(&self, plan: &Plan) -> crate::build::dependency_cache::Got {
         use crate::build::dependency_cache::Got;
         for (package, key) in self.package_keys(plan) {
@@ -592,7 +592,10 @@ impl Workspace {
                 }
                 Ok(Got::Had) => return Got::Had,
                 Ok(Got::Missing) => {}
-                Err(e) => println!("warning: the leap cache: {e}"),
+                Err(e) => {
+                    println!("warning: the leap cache: {e}");
+                    return Got::Missing;
+                }
             }
         }
         Got::Missing

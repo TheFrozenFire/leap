@@ -415,15 +415,16 @@ mod tests {
         let dir = Dir::new("stamps");
         let d = dir.path();
         std::fs::write(d.join("lakefile.lean"), "package r\n").unwrap();
+        std::fs::write(d.join("A.lean"), "def a := 1\n").unwrap();
         let mut o = Observed::default();
-        o.read.push(d.join("lakefile.lean"));
+        o.read.insert(d.join("lakefile.lean"));
         let p = plan(d);
         let mut recorded = snapshot(&o, &p, None).unwrap();
         recorded.read[0] = Content::Hash(String::from("recorded"));
         assert!(!snapshot(&o, &p, Some(&recorded)).unwrap().same(&recorded), "a file modified within the racy window is read");
         recorded.taken += 2 * RACY;
         assert!(snapshot(&o, &p, Some(&recorded)).unwrap().same(&recorded), "an unchanged stamp keeps what was recorded");
-        std::fs::write(d.join("lakefile.lean"), "package s\n").unwrap();
+        std::fs::write(d.join("lakefile.lean"), "package rs\n").unwrap();
         assert!(!snapshot(&o, &p, Some(&recorded)).unwrap().same(&recorded), "a changed stamp is read");
     }
 }
