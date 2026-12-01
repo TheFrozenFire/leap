@@ -25,5 +25,5 @@ Priority switch (Gregor, 11-29): once peak memory is reliably below stock (the t
 - Releases (Gregor, 12-01): publish as soon as a tag's build and cache are done and its nightly is clean; dogfooding is not a gate but feedback for the next release.
 - Infra builds event-driven remote-run and land (approved 12-01): submit returns a job ID, a host service owns the job, events go to a per-thread inbox with a webhook wake-up. Once step 2 lands, paused workers get its one-time hook setup on resume.
 - Skills are Gregor's to write: never edit one; propose the text to him instead.
-- With the next message to the Lean-package worker: point it at WORKER-RULES' new "## Jobs" section (submit plus one-time hook setup); the others have it.
-- Hard design questions go to a two-provider panel (coordinator skill); the memory panel (Fable, Neon) plans cold all-Mathlib below stock, output ~/code/leap-scratch/panel/memory/plan.md, then I assign it.
+- Memory plan (panel, 12-01): ~/code/leap-scratch/panel/memory/plan.md, target cold all-Mathlib peakMemory below stock (5.02 GiB) and total Pss at the peak below stock's too. Owners: Lean-package steps 0, 1, 4, 6, 8; meta step 3; the new artifacts-and-memory worker (Gemini) steps 2, 5, 7, with meta's step 3 in one or two format bumps.
+- With the next message to the Lean-package worker: nothing pending (told about Jobs).
