@@ -378,13 +378,15 @@ impl Meta {
     }
     /// The constant named `n` the current module's environment has, of a module in its whole import closure or the
     /// module itself (Lean's import loads them all, its realizations found there): the one it resolves `n` to when
-    /// that one, else the latest.
+    /// that one, else the one latest in its import order.
     pub fn loaded_copy(&self, n: Name) -> Option<usize> {
         let i = self.env.index_of(n)?;
         if self.loads_const(i) {
             return Some(i);
         }
-        self.env.copies(n)?.iter().rev().map(|&j| j as usize).find(|&j| self.loads_const(j))
+        let ms = self.modules.as_ref();
+        let ranked = |j: usize| ms.and_then(|ms| self.import_rank.get(ms.of_const(j) as usize)).map_or(0, |&r| r.wrapping_add(1));
+        self.env.copies(n)?.iter().map(|&j| j as usize).filter(|&j| self.loads_const(j)).max_by_key(|&j| ranked(j))
     }
     /// Whether the module loads module `m`'s data.
     pub(crate) fn loads_module_data(&self, m: u32) -> bool {
@@ -431,12 +433,15 @@ impl Meta {
             self.xcands.clear();
         }
         // Each name more than one module defines: the constant this module sees, through its own module or a module
-        // that adopted it (`Modules::seen_form`), never another module's. A copy it sees whole goes before one it sees as
-        // an axiom, as Lean's import keeps a theorem over its axiom view (`subsumesInfo`).
+        // that adopted it (`Modules::seen_form`), never another module's. Lean's import adds the modules in import order
+        // and a copy replaces an earlier one it subsumes: a copy seen whole replaces its axiom view (`subsumesInfo`),
+        // and of equal forms the one latest in the import order stands, whatever order the build loaded them in.
+        let ranked = |i: usize| self.import_rank.get(modules.of_const(i) as usize).map_or(0, |&r| r.wrapping_add(1));
         let repeated: Vec<usize> = self.env.repeated()
             .filter_map(|(_, is)| {
-                let latest = |whole: bool| is.iter().rev().map(|&i| i as usize)
-                    .find(|&i| modules.seen_form(&visible, i).is_some_and(|w| w || !whole));
+                let latest = |whole: bool| is.iter().map(|&i| i as usize)
+                    .filter(|&i| modules.seen_form(&visible, i).is_some_and(|w| w || !whole))
+                    .max_by_key(|&i| ranked(i));
                 latest(true).or_else(|| latest(false))
             })
             .collect();

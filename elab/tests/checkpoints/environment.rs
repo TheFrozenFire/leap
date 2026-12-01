@@ -39,6 +39,19 @@ fn entries_follow_the_import_order() {
     ]);
 }
 
+/// Of the copies of a name two imports declare, a module's environment holds the one later in its import order, as
+/// Lean's import replaces an earlier copy with a later one that subsumes it, not the one the build loaded later: the
+/// build loads `CMvEquiv` before `Bias`, and the two importers import them in the two orders.
+#[test]
+fn repeated_names_follow_the_import_order() {
+    check_project(&[
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/repeated_name_trivial.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/repeated_name_sorry.lean")),
+        ("CompPoly.Data.Option.Lemmas", include_str!("../fixtures/repeated_name_b_then_a.lean")),
+        ("CompPoly", include_str!("../fixtures/repeated_name_a_then_b.lean")),
+    ]);
+}
+
 /// Lean code's `importModules` is the environment of its imports alone: a constant of the importing module is neither
 /// found nor listed there, its extensions have their initial states without `loadExts` and the imported ones with it,
 /// and an import of the importing module itself is an error.
