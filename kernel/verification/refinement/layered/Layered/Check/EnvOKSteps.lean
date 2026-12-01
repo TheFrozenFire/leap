@@ -44,22 +44,23 @@ theorem resolve_grow {ev ev' : env.Environment} {ctx : synthetic.Context} {text 
 
 variable {t : term.Terms} {ev ev' : env.Environment} {ctx : synthetic.Context} {rows : U32 → Option env.Decl}
 
-/-- Interning a name keeps the environment invariant. -/
-theorem EnvOK.name (hE : EnvOK t ev ctx rows) {s : Str} {n : U32}
-    (h : env.Environment.name ev s = ok (n, ev')) : EnvOK t ev' ctx rows where
-  table := hE.table.kept (name_kept h)
+/-- Interning names, which keeps the rows, only adds names and cells, and maps each new answer to
+its own cell, keeps the environment invariant. -/
+theorem EnvOK.intern (hE : EnvOK t ev ctx rows) (hk : DeclsKept ev ev') (hg : NamesGrow ev ev')
+    (hkeep : NamesKeep ev ev') (hc : NewCells ev ev') : EnvOK t ev' ctx rows where
+  table := hE.table.kept hk
   tyClosed := hE.tyClosed
   valueClosed := hE.valueClosed
   rhsClosed := hE.rhsClosed
   resLevel := hE.resLevel
   ctorFields := hE.ctorFields
-  reservedSafe m d text hd hc ht := by
-    obtain ⟨-, hx⟩ := name_keep h hE.namesWF
+  reservedSafe m d text hd hc' ht := by
+    obtain ⟨-, hx⟩ := hkeep hE.namesWF
     obtain ⟨x, hx0⟩ := arenaCell_of_lt hE.namesWF (hE.rowsNamed m d hd)
-    obtain rfl := Option.some.inj (hc.symm.trans (hx _ _ hx0))
+    obtain rfl := Option.some.inj (hc'.symm.trans (hx _ _ hx0))
     exact hE.reservedSafe m d text hd hx0 ht
   reservedNamed text m ht hr := by
-    obtain ⟨-, hx⟩ := name_keep h hE.namesWF
+    obtain ⟨-, hx⟩ := hkeep hE.namesWF
     cases hl : ctx.live
     · rw [resolve_dead ev ev' ctx text hl] at hr
       exact hx _ _ (hE.reservedNamed text m ht hr)
@@ -70,9 +71,14 @@ theorem EnvOK.name (hE : EnvOK t ev ctx rows) {s : Str} {n : U32}
       · rw [resolve_live_get ev' ctx text hl] at hr
         obtain ⟨o, ho, hr⟩ := bind_eq_ok hr
         cases Result.ok_injective hr
-        exact name_cells h hE.namesWF text m ho hold
-  rowsNamed m d hd := Nat.lt_of_lt_of_le (hE.rowsNamed m d hd) (name_grow h).1
-  namesWF := (name_keep h hE.namesWF).1
+        exact hc hE.namesWF text m ho hold
+  rowsNamed m d hd := Nat.lt_of_lt_of_le (hE.rowsNamed m d hd) hg.1
+  namesWF := (hkeep hE.namesWF).1
+
+/-- Interning a name keeps the environment invariant. -/
+theorem EnvOK.name (hE : EnvOK t ev ctx rows) {s : Str} {n : U32}
+    (h : env.Environment.name ev s = ok (n, ev')) : EnvOK t ev' ctx rows :=
+  hE.intern (name_kept h) (name_grow h) (name_keep h) (name_cells h)
 
 /-- A larger term store keeps the environment invariant. -/
 theorem EnvOK.grow {t' : term.Terms} (hE : EnvOK t ev ctx rows)

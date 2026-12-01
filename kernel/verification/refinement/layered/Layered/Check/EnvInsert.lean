@@ -33,6 +33,34 @@ private theorem decls_mut_back {ev : env.Environment} {m : storage.Map U32 (allo
   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hmm)
   exact ⟨rfl, rfl, rfl, rfl, rfl⟩
 
+/-- Writing the row of `d` through `Environment::decls_mut` updates the rows at `d.name` and keeps
+the name tables. -/
+theorem decls_insert_rows {ev ev0 : env.Environment} {rows : U32 → Option env.Decl} {d : env.Decl}
+    {m1 m2 : storage.Map U32 (alloc.sync.Arc env.Decl)}
+    {back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment} (h : EnvRows ev rows)
+    (hdm : env.Environment.decls_mut ev0 = ok (m1, back)) (hdec : ev0.decls = ev.decls)
+    (hnm : ev0.names = ev.names) (hnmap : ev0.name_map = ev.name_map)
+    (hins : storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
+      core.clone.CloneU32 m1 d.name d = ok m2) :
+    EnvRows (back m2) (Function.update rows d.name (some d)) ∧ (back m2).names = ev.names ∧
+      (back m2).name_map = ev.name_map := by
+  obtain ⟨hm1, hdecls, hcache, hnames, hmap⟩ := decls_mut_back hdm m2
+  rw [hdec] at hm1
+  subst hm1
+  refine ⟨⟨fun n => ?_, fun n d' hn => ?_, fun c _ hc => ?_, fun c _ hc => ?_, fun c _ hc => ?_,
+    fun c _ hc => ?_⟩, hnames.trans hnm, hmap.trans hnmap⟩
+  · unfold lookupDeclInMap
+    rw [hdecls, map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32 (f := id) (fun _ => rfl)
+      lawfulEq_u32 hins n]
+    by_cases hn : n = d.name
+    · subst hn; simp only [id_eq, ↓reduceIte, Function.update_self]
+    · simp only [id_eq, hn, ↓reduceIte, Function.update_of_ne hn]
+      exact h.map n
+  · by_cases hnd : n = d.name
+    · subst hnd; simp at hn; rw [← hn]
+    · rw [Function.update_of_ne hnd] at hn; exact h.names n d' hn
+  all_goals (rw [hcache] at hc; cases hc)
+
 /-- An accepted `Environment::insert` of `d` writes the row of `d.name`, which was undeclared. -/
 theorem env_insert_rows {ev ev' : env.Environment} {rows : U32 → Option env.Decl} {d : env.Decl}
     (h : EnvRows ev rows) (hi : env.Environment.insert ev d = ok (.Ok (), ev')) :
@@ -63,41 +91,16 @@ theorem env_insert_rows {ev ev' : env.Environment} {rows : U32 → Option env.De
   cases b
   · simp only [Bool.false_eq_true, ↓reduceIte] at hi
     obtain ⟨sp, _, hi⟩ := bind_eq_ok hi
-    have finish : ∀ (ev0 : env.Environment) (m1 : storage.Map U32 (alloc.sync.Arc env.Decl))
-        (back : storage.Map U32 (alloc.sync.Arc env.Decl) → env.Environment) (m2 : storage.Map U32 (alloc.sync.Arc env.Decl)),
-        env.Environment.decls_mut ev0 = ok (m1, back) →
-        ev0.decls = ev.decls → ev0.names = ev.names → ev0.name_map = ev.name_map →
-        storage.Map.insert U32.Insts.CoreHashHash core.cmp.EqU32 U32.Insts.Leap_kernelStorageStableHash
-          core.clone.CloneU32 m1 d.name d = ok m2 →
-        EnvRows (back m2) (Function.update rows d.name (some d)) ∧ (back m2).names = ev.names ∧
-          (back m2).name_map = ev.name_map := by
-      intro ev0 m1 back m2 hdm hdec hnm hnmap hins
-      obtain ⟨hm1, hdecls, hcache, hnames, hmap⟩ := decls_mut_back hdm m2
-      rw [hdec] at hm1
-      subst hm1
-      refine ⟨⟨fun n => ?_, fun n d' hn => ?_, fun c _ hc => ?_, fun c _ hc => ?_, fun c _ hc => ?_,
-        fun c _ hc => ?_⟩, hnames.trans hnm, hmap.trans hnmap⟩
-      · unfold lookupDeclInMap
-        rw [hdecls, map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32 (f := id) (fun _ => rfl)
-          lawfulEq_u32 hins n]
-        by_cases hn : n = d.name
-        · subst hn; simp only [id_eq, ↓reduceIte, Function.update_self]
-        · simp only [id_eq, hn, ↓reduceIte, Function.update_of_ne hn]
-          exact h.map n
-      · by_cases hnd : n = d.name
-        · subst hnd; simp at hn; rw [← hn]
-        · rw [Function.update_of_ne hnd] at hn; exact h.names n d' hn
-      all_goals (rw [hcache] at hc; cases hc)
     split at hi
     · obtain ⟨i, _, hi⟩ := bind_eq_ok hi
       obtain ⟨⟨m1, back⟩, hdm, hi⟩ := bind_eq_ok hi
       obtain ⟨m2, hins, hi⟩ := bind_eq_ok hi
       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hi)
-      exact finish _ m1 back m2 hdm rfl rfl rfl hins
+      exact decls_insert_rows h hdm rfl rfl rfl hins
     · obtain ⟨⟨m1, back⟩, hdm, hi⟩ := bind_eq_ok hi
       obtain ⟨m2, hins, hi⟩ := bind_eq_ok hi
       obtain ⟨_, rfl⟩ := Prod.mk.inj (Result.ok_injective hi)
-      exact finish _ m1 back m2 hdm rfl rfl rfl hins
+      exact decls_insert_rows h hdm rfl rfl rfl hins
   · simp only [↓reduceIte] at hi
     iterate 6 obtain ⟨_, _, hi⟩ := bind_eq_ok hi
     cases (Prod.mk.inj (Result.ok_injective hi)).1
