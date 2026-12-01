@@ -8,9 +8,9 @@ import LeapRefinement.EndStatement.Calls
 `EnvRows ev rows` says that `rows` is the environment's declaration map and that the checking
 tables, when present, agree with it. `EnvOK t ev ctx rows` adds what installation guarantees of
 every row: its type, definition value and recursor right-hand sides are closed terms of the term
-store, an inductive's result level is in the level arena, constructor field counts fit `U32`, and a
-row a reserved name resolves to is safe. `KnownOK ev ctx known` says that each known constant is
-what its name resolves to.
+store, an inductive's result level is in the level arena, constructor field counts fit `U32`, a
+row a reserved name resolves to is safe, and every row is named in the name arena.
+`KnownOK ev ctx known` says that each known constant is what its name resolves to.
 -/
 
 set_option autoImplicit false
@@ -74,6 +74,7 @@ structure EnvOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context
     d.kind = .Constructor parent cparams fields → fields.val ≤ 2 ^ 32
   reservedSafe : ∀ text n d, text ∈ reservedTexts → synthetic.resolve ev ctx text = ok (some n) →
     rows n = some d → d.unsafe_ = false ∧ d.«partial» = false
+  rowsNamed : ∀ n d, rows n = some d → n.val < arenaLen ev.names
 
 /-- Each known constant's slot with the name it resolves (`nbe::Known::resolved`). -/
 def knownSlots (k : nbe.Known) : List (Option U32 × Str) :=

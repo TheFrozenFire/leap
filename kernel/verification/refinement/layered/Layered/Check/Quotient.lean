@@ -77,7 +77,8 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
     (hty : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T)
     (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (.Ok (), ck')) :
     T = quotSigRaw kind quot mk eq u v ∧
-      ∃ ck6 l, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧
+      ∃ ck6 l, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ StoreOK ck6.en.t.u.levels ck6.en.t.scope ∧
+        RawTermDenotes (arenaCell ck6.en.t.scope.nodes) d.ty T ∧
         check.Checker.infer_sort ck6 d.ty true = ok (.Ok l, ck') := by
   unfold quotient.check_quotient_type at h
   simp only [lift, bind_ok] at h
@@ -312,7 +313,7 @@ theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : 
     cases r with
     | Ok l =>
       cases Result.ok_injective h
-      exact ⟨l, hg6, hne6, hinf⟩
+      exact ⟨l, hg6, hne6, hok6, hT6, hinf⟩
     | Err e => simp at h
   · obtain ⟨_, _, h⟩ := bind_eq_ok h
     simp at h
@@ -336,7 +337,7 @@ theorem check_quotient_type_sound (W : World) (hPinD2 : PinD2StringFallback W)
           Δ0.params = Δ.params ∧ Δ0.scope = Δ.scope ∧ Δ0.unsafe_ = Δ.unsafe_ ∧
           Δ0.partial_ = Δ.partial_ ∧
           Derives W Δ0 (.infer .full CEnv.empty d.ty τ) ∧ Derives W Δ0 (.whnf τ (.sort u'))) := by
-  obtain ⟨hT, ck6, l, hg, hne, hinf⟩ := check_quotient_type_sig hok hty h
+  obtain ⟨hT, ck6, l, hg, hne, -, -, hinf⟩ := check_quotient_type_sig hok hty h
   refine ⟨hT, ck6, hg, hne, fun hw hnf => ?_⟩
   obtain ⟨t6, lv, lb, xs, rfl, _⟩ := hg
   obtain ⟨_, _, _, _, _, τ, u', Δ0, hD⟩ :=
