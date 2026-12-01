@@ -155,7 +155,7 @@ theorem _root_.Layered.Terms.StoreOK.mono_levels {L L' : verified_arena.Arena le
 
 /-! ### `subst_levels` -/
 
-private theorem universe_args_slice {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
+theorem universe_args_slice {us : expr_ast.universe_args.UniverseArgs} {sl : Slice U32}
     (h : expr_ast.universe_args.UniverseArgs.as_slice us = ok sl) : sl.val = UniverseArgs.toList us := by
   unfold expr_ast.universe_args.UniverseArgs.as_slice at h
   cases us with

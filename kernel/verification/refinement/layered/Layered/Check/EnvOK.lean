@@ -41,6 +41,7 @@ def NonrecRow : Option env.Decl → Prop
 /-- `rows` is the declaration map of `env`, and the checking tables agree with it. -/
 structure EnvRows (ev : env.Environment) (rows : U32 → Option env.Decl) : Prop where
   map : ∀ n, lookupDeclInMap ev.decls n = ok (rows n)
+  names : ∀ n d, rows n = some d → d.name = n
   dense : ∀ c ds, ev.checking_cache = some c → c.dense_decls = some ds →
     ∀ n : U32, (ds.val[n.val]?).join = rows n
   metaAbsent : ∀ c ms, ev.checking_cache = some c → c.decl_meta = some ms →
