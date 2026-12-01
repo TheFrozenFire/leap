@@ -1693,6 +1693,35 @@ fn build_standalone_file(
     if failed.is_empty() { 0 } else { 1 }
 }
 
+/// Restrict `plan.modules` to all external dependency modules (preserving the workspace's shared
+/// dependency set) plus the transitive import closure of `target_name`.
+fn restrict_plan_to_module(plan: &mut Plan, target_name: &str) {
+    let by_name: rustc_hash::FxHashMap<&str, usize> = plan
+        .modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), i))
+        .collect();
+    let Some(&root_idx) = by_name.get(target_name) else { return };
+    let mut keep: Vec<bool> = plan.modules.iter().map(|m| m.package != plan.root).collect();
+    let mut stack = vec![root_idx];
+    while let Some(i) = stack.pop() {
+        if keep[i] {
+            continue;
+        }
+        keep[i] = true;
+        for imp in &plan.modules[i].imports {
+            if let Some(&j) = by_name.get(imp.module.as_str())
+                && !keep[j]
+            {
+                stack.push(j);
+            }
+        }
+    }
+    let mut keep_iter = keep.into_iter();
+    plan.modules.retain(|_| keep_iter.next().unwrap_or(false));
+}
+
 fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: BuildCfg) -> i32 {
     let resolved = resolve_lean_file(file, workspace, workspace_explicit);
     if !resolved.is_file() {
@@ -1706,13 +1735,18 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
         let ws = Workspace::new(workspace.to_path_buf());
         let mut announced_resolving = false;
         if file_abs.starts_with(&ws_abs) {
-            if let Some(plan) = ws.try_cached_plan(&[], cfg)
+            if let Some(mut plan) = ws.try_cached_plan(&[], cfg)
                 && let Some(m) = plan.modules.iter().find(|m| {
                     std::fs::canonicalize(&m.file).unwrap_or_else(|_| m.file.clone()) == file_abs
                 })
             {
+                let target_name = m.name.clone();
+                restrict_plan_to_module(&mut plan, &target_name);
+                let plan_path = ws.state.join("plan.json");
+                let json = serde_json::to_string(&plan).expect("serialize targeted workspace plan");
+                std::fs::write(&plan_path, json).unwrap_or_else(|e| fail(&format!("{}: {e}", plan_path.display())));
                 log_progress(cfg, "Using cached workspace plan.");
-                return if ws.build(&plan, std::slice::from_ref(&m.name), cfg, true) { 1 } else { 0 };
+                return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, true) { 1 } else { 0 };
             }
             let file_spec = file_abs.display().to_string();
             match ws.try_plan_inner(std::slice::from_ref(&file_spec), cfg, &mut announced_resolving) {
@@ -4446,5 +4480,43 @@ mod tests {
         std::fs::write(tmp.path().join("built.json"), serde_json::to_vec(&valid).unwrap()).unwrap();
         std::fs::remove_file(&artifact_path).unwrap();
         assert_eq!(super::bundled_program_built(tmp.path()), None);
+    }
+
+    #[test]
+    fn restrict_plan_keeps_external_deps_and_target_closure_only() {
+        let mk = |name: &str, pkg: &str, imports: &[&str]| crate::build::plan::Module {
+            name: name.into(),
+            file: std::path::PathBuf::from(format!("{name}.lean")),
+            package: Some(pkg.into()),
+            module: false,
+            imports: imports
+                .iter()
+                .map(|m| crate::build::plan::Import {
+                    module: (*m).into(),
+                    import_all: false,
+                    is_exported: true,
+                    is_meta: false,
+                })
+                .collect(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+        };
+        let mut plan = super::Plan {
+            root: Some("foo".into()),
+            targets: Vec::new(),
+            modules: vec![
+                mk("Mathlib.Dep", "mathlib", &[]),
+                mk("Foo.Util", "foo", &[]),
+                mk("Foo.Basic", "foo", &["Foo.Util"]),
+                mk("Foo", "foo", &["Foo.Basic", "Mathlib.Dep"]),
+            ],
+            env: Vec::new(),
+            natives: Vec::new(),
+            custom_targets: Vec::new(),
+        };
+        super::restrict_plan_to_module(&mut plan, "Foo.Basic");
+        let names: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["Mathlib.Dep", "Foo.Util", "Foo.Basic"]);
     }
 }
