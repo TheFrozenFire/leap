@@ -21,7 +21,7 @@ use super::module_data::ModuleData;
 use super::layout::Layout;
 use super::recovery::{self, Phase, Recovery};
 use crate::name::Name;
-use rustc_hash::FxHashMap;
+use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::json;
 use std::io::Write;
 use std::path::Path;
@@ -333,6 +333,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     startup_phase("dependency module data", &mut phase);
     // The meta layer's images of the set's modules are made from their artifacts: the stack's builds, and the stand-ins
     // converted from stock's `.olean` files, whose entries and IR their artifacts hold.
+    // The set's modules converted from stock's `.olean` files (the mixing rule's, [`mixing`]).
+    let stock_deps: FxHashSet<String> = set.modules.iter().filter(|m| m.header.origin == crate::artifact::Origin::StandIn)
+        .map(|m| m.header.module.clone()).collect();
     let mut images: Vec<(String, crate::elab::lean_meta::DependencyImage)> = set.modules.iter().zip(&set_data).map(|(m, d)| {
         (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
             path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
@@ -728,8 +731,23 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                     recovery.enter(m, Phase::Olean);
                     let imports = layout.imports[k].iter().map(|(j, flags)| crate::parse::state::Import {
                         module: layout.names[*j].clone(), exported: flags.contains('p'), all: flags.contains('a') }).collect();
+                    // The modules of its import closure leap built itself, but the toolchain's ([`mixing`]).
+                    let leap_built: Vec<String> = {
+                        let mut seen = vec![false; layout.names.len()];
+                        let mut todo: Vec<usize> = layout.imports[k].iter().map(|&(j, _)| j).collect();
+                        let mut out = Vec::new();
+                        while let Some(j) = todo.pop() {
+                            if std::mem::replace(&mut seen[j], true) { continue; }
+                            todo.extend(layout.imports[j].iter().map(|&(i, _)| i));
+                            let n = &layout.names[j];
+                            let own = if j < layout.deps { !stock_deps.contains(n) } else { !held.on_stand_ins[j] };
+                            if own && !crate::elab::lean_meta::toolchain_module(n) { out.push(n.clone()); }
+                        }
+                        out
+                    };
                     let i0 = crate::instr::count_with_workers();
-                    let r = from_olean(&mut cx, m, k, &olean, &layout.files[k], imports, settings.as_deref().map(|raw| raw.get()), start, &mut stages);
+                    let r = from_olean(&mut cx, m, k, &olean, &layout.files[k], imports, settings.as_deref().map(|raw| raw.get()),
+                        &leap_built, start, &mut stages);
                     stages.stand_in += crate::instr::count_with_workers() - i0;
                     recovery.leave();
                     match r {
@@ -1713,11 +1731,13 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
 /// entries as stock's build of it holds them (`lean_meta::stock_module`), its imports `imports`, its source `file` and Lake's
 /// `settings` of it.
 fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &std::path::Path,
-    imports: Vec<crate::parse::state::Import>, settings: Option<&str>, start: usize, stages: &mut Stages) -> Result<(), String>
+    imports: Vec<crate::parse::state::Import>, settings: Option<&str>, leap_built: &[String], start: usize, stages: &mut Stages)
+    -> Result<(), String>
 {
     let stand_in_mod = enter_stand_in(cx, m, start);
     let files = crate::elab::lean_meta::StockFiles::of(olean)?;
     let (stock, entries, images) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod)?;
+    mixing(cx, &stock, leap_built)?;
     // The module starts as its header starts it ([`module`]), Lake's settings and its imports' initializers included:
     // what those register (simp, simproc and grind sets, options) is what its records' Lean code finds.
     let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
@@ -1741,6 +1761,32 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     let parse = crate::parse::state::Module { imports, entries: stock.parser };
     install_stand_in(cx, m, k, StandIn { consts, wf: stock.wf, structural: stock.structural, visibility: stock.visibility,
         records, parse, entries: Some(entries) }, stages)
+}
+
+/// The mixing rule: a module of stock's build stands in over imports leap built itself (`leap_built`, the toolchain's
+/// apart) only where the names it takes from them are the same declarations as stock's. An auxiliary declaration
+/// (`equiv::auxiliary`: `match_N`, `_proof_N`, …) leap built may be named apart from stock's, and the same name may
+/// denote another declaration of the same type, which the kernel accepts: a module that mentions one of theirs is not
+/// taken. Nor is one with compiled code, which may call their compiler's own functions (`_lambda_N`, …) by name.
+fn mixing(cx: &Cx, stock: &crate::elab::lean_meta::stock::StockModule, leap_built: &[String]) -> Result<(), String> {
+    let Some(first) = leap_built.first() else { return Ok(()) };
+    if stock.compiled {
+        return Err(format!("its compiled code may call functions of {first}, which leap built, by stock's names"));
+    }
+    let meta = &cx.e.m;
+    let modules = meta.modules.as_ref().expect("the build's modules");
+    let own: FxHashSet<Name> = stock.consts.iter().map(|c| c.name).collect();
+    let theirs: FxHashSet<&str> = leap_built.iter().map(String::as_str).collect();
+    for n in mentioned(&meta.st, &stock.consts) {
+        if own.contains(&n) || !super::equiv::auxiliary(&meta.st.names, n) { continue; }
+        let Some(i) = meta.env.index_of(n) else { continue };
+        let owner = meta.st.names.display(modules.name(modules.of_const(i)));
+        if theirs.contains(owner.as_str()) {
+            return Err(format!("it mentions {}, an auxiliary declaration of {owner}, which leap built: stock's may be another",
+                meta.st.names.display(n)));
+        }
+    }
+    Ok(())
 }
 
 /// Install the stand-in `s` of module `m` (the `k`-th), entered ([`enter_stand_in`]): its constants checked by the

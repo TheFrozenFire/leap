@@ -27,6 +27,8 @@ pub struct StockModule {
     pub visibility: serde_json::Value,
     pub wf: Vec<(Name, WfEqnInfo)>,
     pub structural: Vec<(Name, StructuralEqnInfo)>,
+    /// Whether it has compiled code (IR declarations).
+    pub compiled: bool,
 }
 
 /// A count the kernel bounds: a small natural number below 2^32.
@@ -228,7 +230,7 @@ pub(super) fn read<C: Core>(rt: &mut Rt<H<C>>, image: &Image, olean: usize, modu
     } else {
         serde_json::json!({"module": false})
     };
-    Ok(StockModule { consts, parser, visibility, wf, structural })
+    Ok(StockModule { consts, parser, visibility, wf, structural, compiled: false })
 }
 
 /// `consts` in an order the kernel admits them in: each unit after the module's own constants its members mention,

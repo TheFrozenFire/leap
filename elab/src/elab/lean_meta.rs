@@ -11,7 +11,7 @@ mod compiler_worker;
 mod diagnostics;
 mod do_handlers;
 mod env;
-pub(super) mod stock;
+pub(crate) mod stock;
 pub(super) use env::State as PreliminaryConstant;
 mod frame;
 mod image_index;
@@ -3015,10 +3015,15 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let mut meta = Meta::enter(e).ok_or("no meta layer")?;
     let rt = &mut meta.rt;
     let n = files.olean.len();
-    let stock = stock::read(rt, &olean, n, module)?;
+    let mut stock = stock::read(rt, &olean, n, module)?;
     // The entries of each part, as the parts' roots hold them, checked to be `ModuleData` by `stock::read`.
     let parts = [0, n.min(2) - 1, n - 1].map(|i| olean.root(i));
-    let fields = [parts[0], parts[1], parts[2], ir_root.unwrap_or(parts[2])]
+    let ir_data = ir_root.unwrap_or(parts[2]);
+    // SAFETY: checked to be a `ModuleData` (its IR's above, the `.olean`'s by `stock::read`).
+    let ir_view: Ref<'_, lean_rt::views::ModuleData> = unsafe { Ref::from_raw(ir_data).cast() };
+    stock.compiled = ir_view.entries().iter()
+        .any(|pair| lean_rt::name::name_string(pair.fst().raw()) == "Lean.IR.declMapExt" && pair.snd().len() > 0);
+    let fields = [parts[0], parts[1], parts[2], ir_data]
         .map(|r| unsafe { ctor_get(r, lean_rt::region::module_data::ENTRIES) });
     let root = unsafe {
         let o = alloc_ctor(0, fields.len(), 0);
@@ -3162,7 +3167,7 @@ fn core_module(name: &str) -> bool {
 
 /// Whether module `name` comes with the toolchain leap runs: Lean's own and the meta layer's (`LeapMeta`), whose code the
 /// environment's library compiles ahead.
-pub(self) fn toolchain_module(name: &str) -> bool {
+pub(crate) fn toolchain_module(name: &str) -> bool {
     core_module(name) || name.split('.').next() == Some("LeapMeta")
 }
 
