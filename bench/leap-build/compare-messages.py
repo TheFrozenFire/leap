@@ -12,8 +12,10 @@ trace (Lean core's, the toolchain's) gets none.
 `M.messages`) compared with its row of STOCK, a `stock` file. Messages compare as Lake logs them: severity, line, column
 and text, in order, except that consecutive messages at one position compare as a multiset: their order is the
 logging code's, which can be the hash order of internal names (a linter iterating a `HashSet` of free variables), and
-no equality of auxiliary numbering is asked. (Lake's log gives a message's start position only.) OUT gets one row per
-module: {module, messagesCompatible, firstMessageDifference}; a module STOCK has no row of is not compatible."""
+no equality of auxiliary numbering is asked. (Lake's log gives a message's start position only.) The messages at a
+position message-deviations.tsv records for the module (module, line:column, reason; the orchestrator adds its rows)
+are left out on both sides. OUT gets one row per module: {module, messagesCompatible, firstMessageDifference}; a module
+STOCK has no row of is not compatible."""
 import json, re, sys
 from pathlib import Path
 
@@ -49,6 +51,15 @@ def leap_messages(path):
             msgs.append(['info', None, None, line])
     return [(s, l, c, t.strip()) for s, l, c, t in msgs]
 
+def deviations(path=Path(__file__).with_name('message-deviations.tsv')):
+    """The positions message-deviations.tsv records, by module."""
+    out = {}
+    for line in path.read_text().splitlines():
+        module, position, _reason = line.split('\t', 2)
+        row, col = position.split(':')
+        out.setdefault(module, set()).add((int(row), int(col)))
+    return out
+
 def canonical(msgs):
     """`msgs` with each run of consecutive messages at one position sorted, which makes the run a multiset."""
     out, run = [], []
@@ -62,9 +73,11 @@ def canonical(msgs):
             run.append(m)
     return out + sorted(run)
 
-def difference(theirs, ours):
-    """The first difference of the messages `ours` from stock's `theirs`, None when they agree."""
-    a, b = canonical(theirs), canonical(ours)
+def difference(theirs, ours, deviated=frozenset()):
+    """The first difference of the messages `ours` from stock's `theirs` outside the positions `deviated`, None when they
+    agree."""
+    kept = lambda msgs: [m for m in msgs if (m[1], m[2]) not in deviated]
+    a, b = canonical(kept(theirs)), canonical(kept(ours))
     if a == b:
         return None
     show = lambda m: None if m is None else f'{m[0]}: {m[1]}:{m[2]}: {m[3][:300]}'
@@ -74,6 +87,7 @@ def difference(theirs, ours):
 
 def compare(stock_file, leap, out):
     theirs = {r['module']: stock_messages(r['messages']) for r in map(json.loads, Path(stock_file).read_text().splitlines())}
+    deviated = deviations()
     rows = {}
     for build in ('dependencies', 'build'):
         status = Path(leap) / '.lake/leap' / build / 'status.jsonl'
@@ -86,7 +100,8 @@ def compare(stock_file, leap, out):
             if r['status'] != 'built':
                 continue
             ours = leap_messages(messages)
-            diff = difference(theirs[module], ours) if module in theirs else 'stock has no messages of the module'
+            diff = difference(theirs[module], ours, deviated.get(module, set())) if module in theirs \
+                else 'stock has no messages of the module'
             f.write(json.dumps({'module': module, 'messagesCompatible': diff is None, 'firstMessageDifference': diff}) + '\n')
 
 if __name__ == '__main__':

@@ -22,6 +22,14 @@ class CompareMessagesTest(unittest.TestCase):
     def test_a_missing_message_at_one_position_differs(self):
         self.assertEqual(difference([h0, h1], [h1])['counts'], [2, 1])
 
+    def test_messages_at_a_deviated_position_are_left_out_on_both_sides(self):
+        self.assertIsNone(difference([h0, later], [h1, later], {(461, 4)}))
+        self.assertIsNone(difference([h0, h1, later], [h1, later], {(461, 4)}))
+        self.assertIsNotNone(difference([h0, later], [h0], {(461, 4)}))
+
+    def test_the_deviation_file_parses(self):
+        self.assertIsInstance(compare_messages.deviations(), dict)
+
 
 if __name__ == '__main__':
     unittest.main()
