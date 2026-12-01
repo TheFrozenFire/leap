@@ -33,7 +33,7 @@ def copy_checkpoints():
     return subprocess.Popen(['bash', '-c',
         f"ssh -F {shlex.quote(config)} {vm} test -e {shlex.quote(jobdir + '/checkpoints/key')}; case $? in "
         f"0) rsync -az --delay-updates --delete --timeout=120 --include='/[0-9]*/***' --include=/artifacts/ "
-        f"--include='/artifacts/*.leap' --exclude='*' -e {ssh} {src} {dst} && "
+        f"--include='/artifacts/*.leap' --include='/artifacts/*.oleap' --exclude='*' -e {ssh} {src} {dst} && "
         f"rsync -azc --timeout=120 --include=/key --exclude='*' -e {ssh} {src} {dst} ;; 1) ;; *) exit 1 ;; esac"],
         stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
 
