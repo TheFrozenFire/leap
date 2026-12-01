@@ -6,6 +6,6 @@ neither its option nor the `superscript` parser alias its import registers. -/
 set_option fixture.initializers.flag true in
 theorem b : True := trivial
 
-/-- error: parser 'superscript' was not found -/
+/-- error: parser `superscript` was not found -/
 #guard_msgs in
 syntax "fixture_sup" superscript(term) : term
