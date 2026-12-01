@@ -72,9 +72,25 @@ structure EnvOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context
     d.kind = .Inductive np ni ctors rec refl nst all res idx → res.val < arenaLen t.u.levels
   ctorFields : ∀ n d parent cparams fields, rows n = some d →
     d.kind = .Constructor parent cparams fields → fields.val ≤ 2 ^ 32
-  reservedSafe : ∀ text n d, text ∈ reservedTexts → synthetic.resolve ev ctx text = ok (some n) →
-    rows n = some d → d.unsafe_ = false ∧ d.«partial» = false
+  reservedSafe : ∀ n d text, rows n = some d → arenaCell ev.names n.val = some text → text ∈ reservedTexts →
+    d.unsafe_ = false ∧ d.«partial» = false
+  reservedNamed : ∀ text n, text ∈ reservedTexts → synthetic.resolve ev ctx text = ok (some n) →
+    arenaCell ev.names n.val = some text
   rowsNamed : ∀ n d, rows n = some d → n.val < arenaLen ev.names
+  namesWF : InMemoryArenaWF ev.names
+
+/-- A row that a reserved name resolves to is safe. -/
+theorem EnvOK.reservedResolved {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {rows : U32 → Option env.Decl} (h : EnvOK t ev ctx rows) {text : Str} {n : U32} {d : env.Decl}
+    (ht : text ∈ reservedTexts) (hr : synthetic.resolve ev ctx text = ok (some n)) (hd : rows n = some d) :
+    d.unsafe_ = false ∧ d.«partial» = false :=
+  h.reservedSafe n d text hd (h.reservedNamed text n ht hr) ht
+
+/-- Every position below the length of an in-memory arena holds a cell. -/
+theorem arenaCell_of_lt {α : Type} {a : verified_arena.Arena α} (hwf : InMemoryArenaWF a) {i : Nat}
+    (h : i < arenaLen a) : ∃ x, arenaCell a i = some x := by
+  rw [arenaCell_eq_append hwf]
+  exact ⟨_, List.getElem?_eq_getElem (by simp only [List.length_append, ← hwf.baseLen]; exact h)⟩
 
 /-- Each known constant's slot with the name it resolves (`nbe::Known::resolved`). -/
 def knownSlots (k : nbe.Known) : List (Option U32 × Str) :=
@@ -603,7 +619,7 @@ theorem engineWorld_knownReserved (h : EnvOK en.t en.env en.context rows)
   have hres := hK k what hmem.1
   obtain ⟨rfl, d, hr⟩ := view_known_rows h.table hres hkn
   exact ⟨rfl, declInfo d, by rw [engineWorld_decl_rows h.table, hr]; rfl,
-    h.reservedSafe what n d hmem.2 hres hr⟩
+    h.reservedResolved hmem.2 hres hr⟩
 
 theorem engineWorld_knownDecl (h : EnvRows en.env rows) (hK : KnownOK en.env en.context en.known) :
     ∀ (vw : nbe.View) (k : Option U32) (what : Str) (n : U32),

@@ -53,11 +53,26 @@ theorem EnvOK.name (hE : EnvOK t ev ctx rows) {s : Str} {n : U32}
   rhsClosed := hE.rhsClosed
   resLevel := hE.resLevel
   ctorFields := hE.ctorFields
-  reservedSafe text m d ht hr hd := by
-    rcases resolve_grow (name_grow h) hr with e | hge
-    · exact hE.reservedSafe text m d ht e hd
-    · have := hE.rowsNamed m d hd; omega
+  reservedSafe m d text hd hc ht := by
+    obtain ⟨-, hx⟩ := name_keep h hE.namesWF
+    obtain ⟨x, hx0⟩ := arenaCell_of_lt hE.namesWF (hE.rowsNamed m d hd)
+    obtain rfl := Option.some.inj (hc.symm.trans (hx _ _ hx0))
+    exact hE.reservedSafe m d text hd hx0 ht
+  reservedNamed text m ht hr := by
+    obtain ⟨-, hx⟩ := name_keep h hE.namesWF
+    cases hl : ctx.live
+    · rw [resolve_dead ev ev' ctx text hl] at hr
+      exact hx _ _ (hE.reservedNamed text m ht hr)
+    · by_cases hold : nameGet ev text = ok (some m)
+      · have hr0 : synthetic.resolve ev ctx text = ok (some m) := by
+          rw [resolve_live_get ev ctx text hl, hold, bind_ok]
+        exact hx _ _ (hE.reservedNamed text m ht hr0)
+      · rw [resolve_live_get ev' ctx text hl] at hr
+        obtain ⟨o, ho, hr⟩ := bind_eq_ok hr
+        cases Result.ok_injective hr
+        exact name_cells h hE.namesWF text m ho hold
   rowsNamed m d hd := Nat.lt_of_lt_of_le (hE.rowsNamed m d hd) (name_grow h).1
+  namesWF := (name_keep h hE.namesWF).1
 
 /-- A larger term store keeps the environment invariant. -/
 theorem EnvOK.grow {t' : term.Terms} (hE : EnvOK t ev ctx rows)
@@ -79,12 +94,14 @@ theorem EnvOK.grow {t' : term.Terms} (hE : EnvOK t ev ctx rows)
       (arenaLen_le_of_extends hlw hlw' hl)
   ctorFields := hE.ctorFields
   reservedSafe := hE.reservedSafe
+  reservedNamed := hE.reservedNamed
   rowsNamed := hE.rowsNamed
+  namesWF := hE.namesWF
 
 /-- The per-row content of the environment invariant for a row `d` about to be installed in `ev`:
-its terms are closed, its result level and field count are in range, it is safe when a reserved
-name resolves to it, and its name is in the arena. -/
-def RowOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (d : env.Decl) : Prop :=
+its terms are closed, its result level and field count are in range, it is safe when its name is
+reserved, and its name is in the arena. -/
+def RowOK (t : term.Terms) (ev : env.Environment) (d : env.Decl) : Prop :=
   TermClosed t d.ty ∧
   (∀ val hints, d.kind = .Definition val hints → TermClosed t val) ∧
   (∀ np ni nm nmin rules k ind r, d.kind = .Recursor np ni nm nmin rules k ind →
@@ -92,13 +109,13 @@ def RowOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (d :
   (∀ np ni ctors rec refl nst all res idx,
     d.kind = .Inductive np ni ctors rec refl nst all res idx → res.val < arenaLen t.u.levels) ∧
   (∀ parent cparams fields, d.kind = .Constructor parent cparams fields → fields.val ≤ 2 ^ 32) ∧
-  (∀ text, text ∈ reservedTexts → synthetic.resolve ev ctx text = ok (some d.name) →
+  (∀ text, arenaCell ev.names d.name.val = some text → text ∈ reservedTexts →
     d.unsafe_ = false ∧ d.«partial» = false) ∧
   d.name.val < arenaLen ev.names
 
 /-- Installing an admissible row keeps the environment invariant. -/
 theorem EnvOK.insert (hE : EnvOK t ev ctx rows) {d : env.Decl}
-    (h : env.Environment.insert ev d = ok (.Ok (), ev')) (hrow : RowOK t ev ctx d) :
+    (h : env.Environment.insert ev d = ok (.Ok (), ev')) (hrow : RowOK t ev d) :
     EnvOK t ev' ctx (Function.update rows d.name (some d)) := by
   obtain ⟨hty, hval, hrhs, hres, hfields, hsafe, hnamed⟩ := hrow
   obtain ⟨hnone, htab, hnames, hmap⟩ := env_insert_rows hE.table h
@@ -115,7 +132,7 @@ theorem EnvOK.insert (hE : EnvOK t ev ctx rows) {d : env.Decl}
   refine ⟨htab, fun n d' hn => ?_, fun n d' val hints hn hk' => ?_,
     fun n d' np ni nm nmin rules k' ind r hn hk' hm => ?_,
     fun n d' np ni ctors rec refl nst all res idx hn hk' => ?_, fun n d' parent cparams fields hn hk' => ?_,
-    fun text n d' ht hr hn => ?_, fun n d' hn => ?_⟩
+    fun n d' text hn hc ht => ?_, fun text n ht hr => ?_, fun n d' hn => ?_, hnames ▸ hE.namesWF⟩
   · rcases row n d' hn with ⟨-, rfl⟩ | e
     · exact hty
     · exact hE.tyClosed n d' e
@@ -131,10 +148,13 @@ theorem EnvOK.insert (hE : EnvOK t ev ctx rows) {d : env.Decl}
   · rcases row n d' hn with ⟨-, rfl⟩ | e
     · exact hfields parent cparams fields hk'
     · exact hE.ctorFields n d' parent cparams fields e hk'
-  · rw [hres'] at hr
+  · rw [hnames] at hc
     rcases row n d' hn with ⟨rfl, rfl⟩ | e
-    · exact hsafe text ht hr
-    · exact hE.reservedSafe text n d' ht hr e
+    · exact hsafe text hc ht
+    · exact hE.reservedSafe n d' text e hc ht
+  · rw [hres'] at hr
+    rw [hnames]
+    exact hE.reservedNamed text n ht hr
   · rw [hnames]
     rcases row n d' hn with ⟨rfl, -⟩ | e
     · exact hnamed
@@ -152,15 +172,12 @@ theorem EnvOK.insert_quot (hE : EnvOK t ev ctx rows) {d : env.Decl} {k : String}
     (fun _ _ _ => hsafe), hnamed⟩
 
 /-- An admissible row stays admissible after another row is installed. -/
-theorem RowOK.insert {d d0 : env.Decl} (hrow : RowOK t ev ctx d) (hE : EnvRows ev rows)
-    (h : env.Environment.insert ev d0 = ok (.Ok (), ev')) : RowOK t ev' ctx d := by
-  obtain ⟨-, -, hnames, hmap⟩ := env_insert_rows hE h
+theorem RowOK.insert {d d0 : env.Decl} (hrow : RowOK t ev d) (hE : EnvRows ev rows)
+    (h : env.Environment.insert ev d0 = ok (.Ok (), ev')) : RowOK t ev' d := by
+  obtain ⟨-, -, hnames, -⟩ := env_insert_rows hE h
   obtain ⟨h1, h2, h3, h4, h5, hsafe, hnamed⟩ := hrow
-  refine ⟨h1, h2, h3, h4, h5, fun text ht hr => hsafe text ht ?_, by rw [hnames]; exact hnamed⟩
-  have : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
-    unfold synthetic.resolve
-    simp only [env.Environment.impl.name_map, hmap]
-  rwa [this] at hr
+  exact ⟨h1, h2, h3, h4, h5, fun text hc ht => hsafe text (by rw [← hnames]; exact hc) ht,
+    by rw [hnames]; exact hnamed⟩
 
 theorem eq_ok_of_wp {α : Type} {r : Result α} {a : α}
     (h : r ⦃ fun x => a = x ⦄) : r = ok a := by
@@ -214,7 +231,7 @@ theorem declare_loop_envOK :
     ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input) (res : core.result.Result Unit
       (error_ast.Error error.Diagnostic) × parse.Input),
       inductive.declare_loop iter inp = ok res → res.1 = .Ok () →
-      ∀ rows, EnvOK t inp.env ctx rows → (∀ d ∈ iter.slice.val.drop iter.i, RowOK t inp.env ctx d) →
+      ∀ rows, EnvOK t inp.env ctx rows → (∀ d ∈ iter.slice.val.drop iter.i, RowOK t inp.env d) →
         EnvOK t res.2.env ctx ((iter.slice.val.drop iter.i).foldl
           (fun r d => Function.update r d.name (some d)) rows) := by
   partial_induct inductive.declare_loop
