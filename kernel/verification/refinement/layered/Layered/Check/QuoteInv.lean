@@ -24,9 +24,9 @@ namespace Layered.Check
 
 variable {rows : U32 → Option env.Decl}
 
-/-- What quoting keeps: `Inv` in the engine's own world, `OuterOK`, a store, ghost state and term
-arenas that only grow, a world that only grows, and the engine's environment, context, known
-constants, checker locals and binder depth. -/
+/-- What quoting and the checker's steps keep: `Inv` in the engine's own world, `OuterOK`, a store,
+ghost state, term arenas, world and checker locals that only grow, and the engine's environment,
+context, known constants and binder depth. -/
 structure QuotePost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (G' : Ghost) : Prop where
   inv : Inv (engineWorld en') G' Δ en'
@@ -35,32 +35,34 @@ structure QuotePost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en 
   ghost : GhostExtends G G' (EngineRd en)
   xN : ArenaExtends en.t.scope.nodes en'.t.scope.nodes
   xL : ArenaExtends en.t.u.levels en'.t.u.levels
-  xM : ArenaExtends en.t.scope.«meta» en'.t.scope.«meta»
   env : en'.env = en.env
   context : en'.context = en.context
   known : en'.known = en.known
-  locals : en'.locals = en.locals
+  locals : ∃ added, en'.locals.val = en.locals.val ++ added
   d : en'.d = en.d
   wx : WorldExtends (engineWorld en) (engineWorld en')
 
 theorem QuotePost.refl {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (hinv : Inv (engineWorld en) G Δ en)
     (ho : OuterOK rows en) : QuotePost rows G Δ en en G :=
-  ⟨hinv, ho, .refl _, .refl _ _, ArenaExtends.refl _, ArenaExtends.refl _, ArenaExtends.refl _,
-    rfl, rfl, rfl, rfl, rfl, WorldExtends.refl _⟩
+  ⟨hinv, ho, .refl _, .refl _ _, ArenaExtends.refl _, ArenaExtends.refl _,
+    rfl, rfl, rfl, ⟨[], by simp⟩, rfl, WorldExtends.refl _⟩
 
 theorem QuotePost.trans {G G1 G2 : Ghost} {Δ : Ctx} {en en1 en2 : nbe.Engine}
     (h1 : QuotePost rows G Δ en en1 G1) (h2 : QuotePost rows G1 Δ en1 en2 G2) :
-    QuotePost rows G Δ en en2 G2 :=
-  ⟨h2.inv, h2.outer, h1.ext.trans h2.ext, h1.ghost.trans h2.ghost h1.ext, h1.xN.trans h2.xN,
-    h1.xL.trans h2.xL, h1.xM.trans h2.xM, h2.env.trans h1.env, h2.context.trans h1.context,
-    h2.known.trans h1.known, h2.locals.trans h1.locals, h2.d.trans h1.d, h1.wx.trans h2.wx⟩
+    QuotePost rows G Δ en en2 G2 := by
+  refine ⟨h2.inv, h2.outer, h1.ext.trans h2.ext, h1.ghost.trans h2.ghost h1.ext, h1.xN.trans h2.xN,
+    h1.xL.trans h2.xL, h2.env.trans h1.env, h2.context.trans h1.context,
+    h2.known.trans h1.known, ?_, h2.d.trans h1.d, h1.wx.trans h2.wx⟩
+  obtain ⟨a1, h1l⟩ := h1.locals
+  obtain ⟨a2, h2l⟩ := h2.locals
+  exact ⟨a1 ++ a2, by rw [h2l, h1l, List.append_assoc]⟩
 
 /-- An engine call in the engine's world. -/
 theorem QuotePost.of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (ho : OuterOK rows en)
     (hp : EnginePost (engineWorld en) G Δ en en' G') : QuotePost rows G Δ en en' G' := by
   obtain ⟨ho', hW⟩ := ho.of_post hp
-  refine ⟨hW ▸ hp.inv, ho', hp.ext, hp.ghost, ?_, ?_, ?_, hp.sameEnv, hp.sameSynContext, hp.sameKnown,
-    hp.sameLocalsVec, hp.sameD, by rw [hW]; exact WorldExtends.refl _⟩ <;> rw [hp.sameT] <;>
+  refine ⟨hW ▸ hp.inv, ho', hp.ext, hp.ghost, ?_, ?_, hp.sameEnv, hp.sameSynContext, hp.sameKnown,
+    ⟨[], by rw [hp.sameLocalsVec]; simp⟩, hp.sameD, by rw [hW]; exact WorldExtends.refl _⟩ <;> rw [hp.sameT] <;>
     exact ArenaExtends.refl _
 
 /-- A term store write. -/
@@ -68,17 +70,16 @@ theorem QuotePost.of_terms {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.T
     (hinv : Inv (engineWorld { en with t := t' }) G Δ { en with t := t' })
     (ho : OuterOK rows { en with t := t' })
     (hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
-    (hxM : ArenaExtends en.t.scope.«meta» t'.scope.«meta»)
     (hX : WorldExtends (engineWorld en) (engineWorld { en with t := t' })) :
     QuotePost rows G Δ en { en with t := t' } G :=
-  ⟨hinv, ho, .refl _, .refl _ _, hxN, hxL, hxM, rfl, rfl, rfl, rfl, rfl, hX⟩
+  ⟨hinv, ho, .refl _, .refl _ _, hxN, hxL, rfl, rfl, rfl, ⟨[], by simp⟩, rfl, hX⟩
 
 /-- A run on an engine whose binder and recursion depths were set, followed by setting them again. -/
 theorem QuotePost.redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x y z w : U32}
     (h : QuotePost rows G Δ e0 en' G') (h0 : e0 = { en with d := x, depth := y }) (hw : w = en.d) :
     QuotePost rows G Δ en { en' with d := w, depth := z } G' := by
   subst h0 hw
-  exact ⟨h.inv.with_depths en.d z, h.outer.with_depths en.d z, h.ext, h.ghost, h.xN, h.xL, h.xM, h.env,
+  exact ⟨h.inv.with_depths en.d z, h.outer.with_depths en.d z, h.ext, h.ghost, h.xN, h.xL, h.env,
     h.context, h.known, h.locals, rfl, h.wx⟩
 
 /-- A quoted term lies in the written store. -/
@@ -179,7 +180,7 @@ theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en :
     (h : term.Terms.node en.t n = ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧ i.val < arenaLen t'.scope.nodes := by
   obtain ⟨hinv', ho', hX, hxN, hxL, hxM, hraw⟩ := hinv.node_step hF ho hr hfree h
-  refine ⟨QuotePost.of_terms hinv' ho' hxN hxL hxM hX, ?_⟩
+  refine ⟨QuotePost.of_terms hinv' ho' hxN hxL hX, ?_⟩
   obtain ⟨n0, hc⟩ : ∃ n0, arenaCell t'.scope.nodes i.val = some n0 := by cases hraw <;> exact ⟨_, ‹_›⟩
   exact arenaCell_some_lt ho'.store.terms.nodesWF hc
 
@@ -486,8 +487,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
         subst ht1
         obtain ⟨hinv1, ho1, hX1, hsc, hxL⟩ := hinv.level_step hF ho hls
         have hp1 : QuotePost rows G Δ en { en with t := t1 } G :=
-          QuotePost.of_terms hinv1 ho1 (by rw [hsc]; exact ArenaExtends.refl _) hxL
-            (by rw [hsc]; exact ArenaExtends.refl _) hX1
+          QuotePost.of_terms hinv1 ho1 (by rw [hsc]; exact ArenaExtends.refl _) hxL hX1
         unfold term.Terms.constant at hcst
         obtain ⟨ua, _, hcst⟩ := bind_eq_ok hcst
         obtain ⟨hp2, hlt⟩ := QuotePost.node hF hinv1 ho1 (n := .Const n ua) rfl (fun _ hv => by cases hv) hcst
@@ -530,8 +530,7 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
     subst ht1
     obtain ⟨hinv1, ho1, hX1, hsc, hxL⟩ := hinv.level_step hF ho hls
     have hp1 : QuotePost rows G Δ en { en with t := t1 } G :=
-      QuotePost.of_terms hinv1 ho1 (by rw [hsc]; exact ArenaExtends.refl _) hxL
-        (by rw [hsc]; exact ArenaExtends.refl _) hX1
+      QuotePost.of_terms hinv1 ho1 (by rw [hsc]; exact ArenaExtends.refl _) hxL hX1
     obtain ⟨hp2, hlt⟩ := QuotePost.node hF hinv1 ho1 (n := .«Sort» l1) rfl (fun _ hv => by cases hv) hn
     exact ⟨G, hp1.trans hp2, fun e he => by cases he; exact hlt⟩
   case Nat i =>
@@ -819,8 +818,7 @@ theorem infer_sort_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U
   obtain ⟨G1, en1, t1, hp1, hls1, rfl, τ, u, hlv, hce⟩ := infer_sort_sound (engineWorld ck.en) ho.pinD2 hinv h
   have hq1 := QuotePost.of_engine ho hp1
   obtain ⟨hinv1, ho1, hX1, hsc1, hxL1⟩ := hq1.inv.level_step hF hq1.outer hls1
-  have hq := hq1.trans (QuotePost.of_terms hinv1 ho1 (by rw [hsc1]; exact ArenaExtends.refl _) hxL1
-    (by rw [hsc1]; exact ArenaExtends.refl _) hX1)
+  have hq := hq1.trans (QuotePost.of_terms hinv1 ho1 (by rw [hsc1]; exact ArenaExtends.refl _) hxL1 hX1)
   have heA : (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e).Allows Δ :=
     evalOrigin_allows_of_env hrootA
   refine ⟨G1, hq, rfl, τ, u, hlv, ?_, ?_⟩
