@@ -10,6 +10,10 @@ use std::process::ExitStatus;
 use std::time::Duration;
 
 const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
+
+/// The environment variables that make a build process a lane of another build (its stripe, the shared checkpoint
+/// store, its recovery directory and its kernel worker), which a lane sets for itself and its Lean code reads.
+pub(crate) const LANE_VARIABLES: [&str; 4] = ["LEAP_BUILD_STRIPE", "LEAP_BUILD_CHECKPOINTS", RECOVERY, "LEAP_BUILD_KERNEL"];
 type Failures = BTreeMap<String, Failure>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
