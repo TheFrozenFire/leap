@@ -358,11 +358,15 @@ fn equations_of_exposed_definitions_are_proved_in_the_public_view() {
 }
 
 /// Cross-module `.eq_def` and `.fixpoint_induct` realizations for `partial_fixpoint` definitions
-/// with non-prefix fixed parameters and mutual cliques read `PartialFixpoint.eqnInfoExt`.
+/// with non-prefix fixed parameters and mutual cliques read `PartialFixpoint.eqnInfoExt`, in an importer the lanes
+/// build in a process of its own, from the defining module's artifact.
 #[test]
 fn imported_partial_fixpoint_eq_def_non_prefix_and_mutual() {
-    check_project(&[
+    let project = fixture(&[
         ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/pf_eq_def_a.lean")),
         ("CompPoly", include_str!("../fixtures/pf_eq_def_root.lean")),
     ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
+    assert_eq!(statuses(&out, &stderr).len(), 2, "{stderr}");
 }
