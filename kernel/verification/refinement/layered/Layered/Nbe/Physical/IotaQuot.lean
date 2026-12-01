@@ -1474,8 +1474,8 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
                                         cases hc
                                         refine ⟨G4, hp14, fun heq1 => ?_⟩
                                         subst heq1
-                                        obtain ⟨dir0, hd0T, hd0F⟩ := hconv0Post rfl
-                                        obtain ⟨dir1, hd1T, hd1F⟩ := hconv1Post rfl
+                                        have hConv0 := hconv0Post rfl
+                                        have hConv1 := hconv1Post rfl
                                         have hJoin0 : ((G1.handles.val v0).join (G1.handles.val arg0)).Refines o :=
                                           origin_join_refines_of_parts_iq hv0U2 harg0U2
                                         have hJoin1 : ((G3.handles.val v1).join (G3.handles.val arg1)).Refines o :=
@@ -1486,25 +1486,13 @@ theorem quot_step {W : World} {fs : Proof.Core.Functions}
                                           rw [List.getElem?_take_of_lt (by omega), List.getElem?_eq_getElem hlt1Args]
                                         intro Δ' hcur hallow
                                         have hConv1Der : Derives W Δ' (.convArgs [x1] [args[1]'hlt1Args]) := by
-                                          cases dir1 with
-                                          | true =>
-                                            exact .convArgsCons (dir := true)
-                                              (fun _ => hd1T rfl Δ' hcur (hJoin1 Δ' hallow))
-                                              (fun h => by cases h) .convArgsNil
-                                          | false =>
-                                            exact .convArgsCons (dir := false)
-                                              (fun h => by cases h)
-                                              (fun _ => hd1F rfl Δ' hcur (hJoin1 Δ' hallow)) .convArgsNil
+                                          rcases hConv1 Δ' hcur (hJoin1 Δ' hallow) with h1 | h1
+                                          · exact .convArgsCons (dir := true) (fun _ => h1) (fun h => by cases h) .convArgsNil
+                                          · exact .convArgsCons (dir := false) (fun h => by cases h) (fun _ => h1) .convArgsNil
                                         have hConv01Der : Derives W Δ' (.convArgs [x0, x1] [args[0]'hlt0Args, args[1]'hlt1Args]) := by
-                                          cases dir0 with
-                                          | true =>
-                                            exact .convArgsCons (dir := true)
-                                              (fun _ => ((hd0T rfl).mono_locals hp4.ghost.locals) Δ' hcur (hJoin0 Δ' hallow))
-                                              (fun h => by cases h) hConv1Der
-                                          | false =>
-                                            exact .convArgsCons (dir := false)
-                                              (fun h => by cases h)
-                                              (fun _ => ((hd0F rfl).mono_locals hp4.ghost.locals) Δ' hcur (hJoin0 Δ' hallow)) hConv1Der
+                                          rcases ConversionEvidence.mono_locals hp4.ghost.locals hConv0 Δ' hcur (hJoin0 Δ' hallow) with h0 | h0
+                                          · exact .convArgsCons (dir := true) (fun _ => h0) (fun h => by cases h) hConv1Der
+                                          · exact .convArgsCons (dir := false) (fun h => by cases h) (fun _ => h0) hConv1Der
                                         rw [husEq, hmusEq]
                                         exact .quotPositive hlPos hPre0 hPre1 hConv01Der
                               cases s4 with

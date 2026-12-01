@@ -890,7 +890,9 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
             obtain ⟨a0, ha0, hcl⟩ := hinv0.extra.closed v hv
             exact ⟨a0, ha0.mono hx02, hcl⟩
           unused0 := ⟨hx02.vals _ _ hinv0.extra.unused0.1,
-            (hpost1.ghost.vals _ _ hinv0.extra.unused0.1).trans hinv0.extra.unused0.2⟩ } }
+            (hpost1.ghost.vals _ _ hinv0.extra.unused0.1).trans hinv0.extra.unused0.2⟩
+          signatures := fun n sig hmem => by
+            rw [hs1] at hmem; exact hpost1.inv.extra.signatures n sig hmem } }
 
 /-! ### 5. `scoped_whnf_loop` Specification (`trial_evals` Drain) -/
 

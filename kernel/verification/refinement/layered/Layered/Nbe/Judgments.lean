@@ -274,6 +274,19 @@ def NatCtor (W : World) : Nat → CVal → Prop
   | k + 1, c => ∃ s, W.ReservedSafe W.known.nat_succ s ∧
       ∃ cls, W.ClassFits s cls ∧ c = .neutral (.const s [] cls) [.nat k]
 
+/-- Value recognized by `View.nat_zero` (`nbe.rs:1330-1340`): literal `0` or `Nat.zero`. -/
+def NatZeroV (W : World) : CVal → Prop
+  | .nat 0 => True
+  | .neutral (.const z _ .Constructor) [] => W.known.nat_zero = some z
+  | _ => False
+
+/-- Value and predecessor recognized by `View.has_nat_predecessor` / `nat_predecessor`
+(`nbe.rs:1342-1357`, `4774-4783`): positive literal `k + 1 ↦ k` or `Nat.succ a ↦ a`. -/
+def NatPredV (W : World) : CVal → CVal → Prop
+  | .nat (k + 1), r => r = .nat k
+  | .neutral (.const s _ .Constructor) [a], r => W.known.nat_succ = some s ∧ r = a
+  | _, _ => False
+
 /-- Successor constructor applied to a numeral literal (`nbe.rs:2548-2555`). -/
 def SuccLit (W : World) (h : CHead) (args : List CVal) (a : CVal) : Prop :=
   ∃ n us k, W.known.nat_succ = some n ∧ h = .const n us .Constructor ∧ args = [] ∧ a = .nat k
@@ -658,6 +671,15 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx) →
       (dirB = true → Derives W Δ (.conv bx by')) → (dirB = false → Derives W Δ (.conv by' bx)) →
       Derives W Δ (.conv (.lam d₁ σ₁ b₁) (.lam d₂ σ₂ b₂))
+  | convLamNested {Δ d₁ σ₁ b₁ d₂ σ₂ b₂ dx dy k bx by' dirD dirB} :
+      Derives W Δ (.dom (.lam d₁ σ₁ b₁) dx) → Derives W Δ (.dom (.lam d₂ σ₂ b₂) dy) →
+      (dirD = true → Derives W Δ (.conv dx dy)) → (dirD = false → Derives W Δ (.conv dy dx)) →
+      σ₁.Below k → σ₂.Below k → dx.Below k → dy.Below k →
+      Derives W Δ (.apply (.lam d₁ σ₁ b₁) (.rigidVar k dx) bx) →
+      Derives W Δ (.apply (.lam d₂ σ₂ b₂) (.rigidVar k dx) by') →
+      IsLam bx → IsLam by' →
+      (dirB = true → Derives W Δ (.conv bx by')) → (dirB = false → Derives W Δ (.conv by' bx)) →
+      Derives W Δ (.conv (.lam d₁ σ₁ b₁) (.lam d₂ σ₂ b₂))
   | bodiesTyped {Δ d₁ σ₁ b₁ d₂ σ₂ b₂ k dx ps₁ sc₁ u₁ p₁ t₁ ps₂ sc₂ u₂ p₂ t₂ dirT} :
       Derives W (Δ.rescope ps₁ sc₁ u₁ p₁) (.infer .full (σ₁.push (.rigidVar k dx)) b₁ t₁) →
       Derives W (Δ.rescope ps₂ sc₂ u₂ p₂) (.infer .full (σ₂.push (.rigidVar k dx)) b₂ t₂) →
@@ -679,6 +701,16 @@ inductive Derives (W : World) : Ctx → Form → Prop
       Derives W Δ (.conv x y)
   | convNeutral {Δ hx hy xs ys} : SameHead W hx hy → Derives W Δ (.spines hx xs ys) →
       Derives W Δ (.conv (.neutral hx xs) (.neutral hy ys))
+  | convProj {Δ n i sx sy xs ys dir} :
+      (dir = true → Derives W Δ (.conv sx sy)) → (dir = false → Derives W Δ (.conv sy sx)) →
+      Derives W Δ (.spines (.proj n i sx) xs ys) →
+      Derives W Δ (.conv (.neutral (.proj n i sx) xs) (.neutral (.proj n i sy) ys))
+  | convStrEq {Δ e₁ e₂ s} : W.node e₁ = some (.Str s) → W.node e₂ = some (.Str s) →
+      Derives W Δ (.conv (.str e₁) (.str e₂))
+  | convNatZero {Δ x y} : NatZeroV W x → NatZeroV W y → Derives W Δ (.conv x y)
+  | convNatPred {Δ x y px py dir} : NatPredV W x px → NatPredV W y py →
+      (dir = true → Derives W Δ (.conv px py)) → (dir = false → Derives W Δ (.conv py px)) →
+      Derives W Δ (.conv x y)
   | convProof {Δ x y tx ty dir} : ¬ IsTypeOrLit x → ¬ IsTypeOrLit y →
       Derives W Δ (.vtype .io x tx) → Derives W Δ (.isProp tx true) →
       Derives W Δ (.vtype .io y ty) →
@@ -764,8 +796,20 @@ inductive Derives (W : World) : Ctx → Form → Prop
   /- Structural congruence -/
   | congRefl {Δ x} : Derives W Δ (.cong x x)
   | congClosure {Δ x y} : SameClosure W x y → Derives W Δ (.cong x y)
+  | congConv {Δ x y dir} :
+      (dir = true → Derives W Δ (.conv x y)) → (dir = false → Derives W Δ (.conv y x)) →
+      Derives W Δ (.cong x y)
+  | congOfBody {Δ x y} : Derives W Δ (.congBody x y) → Derives W Δ (.cong x y)
   | congNeutral {Δ hx xs hy ys} : SameHead W hx hy → Derives W Δ (.congArgs xs ys) →
       Derives W Δ (.cong (.neutral hx xs) (.neutral hy ys))
+  | congPi {Δ d₁ σ₁ b₁ d₂ σ₂ b₂ dx dy k bx by' dirD dirB} :
+      Derives W Δ (.dom (.pi d₁ σ₁ b₁) dx) → Derives W Δ (.dom (.pi d₂ σ₂ b₂) dy) →
+      (dirD = true → Derives W Δ (.cong dx dy)) → (dirD = false → Derives W Δ (.cong dy dx)) →
+      σ₁.Below k → σ₂.Below k → dx.Below k → dy.Below k →
+      Derives W Δ (.inst (.pi d₁ σ₁ b₁) (.rigidVar k dx) bx) →
+      Derives W Δ (.inst (.pi d₂ σ₂ b₂) (.rigidVar k dx) by') →
+      (dirB = true → Derives W Δ (.cong bx by')) → (dirB = false → Derives W Δ (.cong by' bx)) →
+      Derives W Δ (.cong (.pi d₁ σ₁ b₁) (.pi d₂ σ₂ b₂))
   | congArgsNil {Δ} : Derives W Δ (.congArgs [] [])
   | congArgsCons {Δ x y xs ys dir} :
       (dir = true → Derives W Δ (.cong x y)) → (dir = false → Derives W Δ (.cong y x)) →
@@ -774,6 +818,10 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | congBodyClosure {Δ x y} : SameClosure W x y → Derives W Δ (.congBody x y)
   | congBodyNeutral {Δ hx xs hy ys} : SameHead W hx hy → Derives W Δ (.congArgs xs ys) →
       Derives W Δ (.congBody (.neutral hx xs) (.neutral hy ys))
+  | congBodyProj {Δ n i rx ry xs ys dir} :
+      (dir = true → Derives W Δ (.cong rx ry)) → (dir = false → Derives W Δ (.cong ry rx)) →
+      Derives W Δ (.congArgs xs ys) →
+      Derives W Δ (.congBody (.neutral (.proj n i rx) xs) (.neutral (.proj n i ry) ys))
   | congBodyLam {Δ d₁ σ₁ b₁ d₂ σ₂ b₂ dx dy k bx by' dirD dirB} :
       Derives W Δ (.dom (.lam d₁ σ₁ b₁) dx) → Derives W Δ (.dom (.lam d₂ σ₂ b₂) dy) →
       (dirD = true → Derives W Δ (.cong dx dy)) → (dirD = false → Derives W Δ (.cong dy dx)) →
@@ -1090,6 +1138,9 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
     intro _ hE; exact .convLam (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE) h5 h6 h7 h8
       (ih5 hE) (ih6 hE) (ih7 hE) (fun hd => ih8 hd hE) (fun hd => ih9 hd hE)
+  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hE; exact .convLamNested (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE) h5 h6 h7 h8
+      (ih5 hE) (ih6 hE) h11 h12 (fun hd => ih7 hd hE) (fun hd => ih8 hd hE)
   | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
     intro _ hE; exact .bodiesTyped (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE)
   | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
@@ -1099,6 +1150,12 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
     intro _ hE; exact .convPiUnused h1 h2 h3 h4 (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE)
       (ih5 hE) (ih6 hE) (fun hd => ih7 hd hE) (fun hd => ih8 hd hE)
   | convNeutral h1 _ ih => intro _ hE; exact .convNeutral h1 (ih hE)
+  | convProj _ _ _ ih1 ih2 ih3 =>
+    intro _ hE; exact .convProj (fun hd => ih1 hd hE) (fun hd => ih2 hd hE) (ih3 hE)
+  | convStrEq h1 h2 => intro _ _; exact .convStrEq h1 h2
+  | convNatZero h1 h2 => intro _ _; exact .convNatZero h1 h2
+  | convNatPred h1 h2 _ _ ih1 ih2 =>
+    intro _ hE; exact .convNatPred h1 h2 (fun hd => ih1 hd hE) (fun hd => ih2 hd hE)
   | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
     intro _ hE; exact .convProof h1 h2 (ih1 hE) (ih2 hE) (ih3 hE) (fun hd => ih4 hd hE) (fun hd => ih5 hd hE)
   | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
@@ -1132,12 +1189,19 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
     intro _ hE; exact .teleNext h1 (ih1 hE) h3 (ih2 hE) h5 h6 (ih3 hE) (ih4 hE)
   | congRefl => intro _ _; exact .congRefl
   | congClosure h1 => intro _ _; exact .congClosure h1
+  | congConv _ _ ih1 ih2 => intro _ hE; exact .congConv (fun hd => ih1 hd hE) (fun hd => ih2 hd hE)
+  | congOfBody _ ih => intro _ hE; exact .congOfBody (ih hE)
   | congNeutral h1 _ ih => intro _ hE; exact .congNeutral h1 (ih hE)
+  | congPi _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hE; exact .congPi (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE) h5 h6 h7 h8
+      (ih5 hE) (ih6 hE) (fun hd => ih7 hd hE) (fun hd => ih8 hd hE)
   | congArgsNil => intro _ _; exact .congArgsNil
   | congArgsCons _ _ _ ih1 ih2 ih3 => intro _ hE; exact .congArgsCons (fun hd => ih1 hd hE) (fun hd => ih2 hd hE) (ih3 hE)
   | congBodyRefl => intro _ _; exact .congBodyRefl
   | congBodyClosure h1 => intro _ _; exact .congBodyClosure h1
   | congBodyNeutral h1 _ ih => intro _ hE; exact .congBodyNeutral h1 (ih hE)
+  | congBodyProj _ _ _ ih1 ih2 ih3 =>
+    intro _ hE; exact .congBodyProj (fun hd => ih1 hd hE) (fun hd => ih2 hd hE) (ih3 hE)
   | congBodyLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro _ hE; exact .congBodyLam (ih1 hE) (ih2 hE) (fun hd => ih3 hd hE) (fun hd => ih4 hd hE) h5 h6 h7 h8
       (ih5 hE) (ih6 hE) (fun hd => ih7 hd hE) (fun hd => ih8 hd hE)

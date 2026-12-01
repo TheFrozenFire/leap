@@ -238,7 +238,8 @@ theorem Inv.setConstInfer {W G Δ} {en : nbe.Engine}
           closed := fun v0 hv0 => by
             obtain ⟨a0, ha0, hcl0⟩ := hinv.extra.closed v0 hv0
             exact ⟨a0, ha0.mono hx, hcl0⟩
-          unused0 := hinv.extra.unused0 } }
+          unused0 := hinv.extra.unused0
+          signatures := hinv.extra.signatures } }
 
 theorem Inv.setLocalInfer {W G Δ} {en : nbe.Engine}
     {t' : table.Table nbe.V} {k : U64} {root : nbe.EnvId} {e : U32}

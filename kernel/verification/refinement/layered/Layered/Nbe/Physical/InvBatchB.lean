@@ -469,7 +469,7 @@ theorem Inv.of_push_lamType {W G Δ} {en en' : nbe.Engine}
       spinesPos := by rw [heq]; exact hinv.spinesPos
       extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) rfl
         (.inr (valsStr_push_one hinv.extra.valsStr hvalsEq (fun _ h' => by cases h')))
-        (by rw [heq]) (by rw [heq]) (by rw [heq]) }
+        (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 /-- `nbe.Engine.named` with an empty universe-level slice simply calls `nbe.Engine.constant`
 with list `0#u32`. -/
@@ -689,7 +689,7 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
         spinesPos := by rw [hEq'.1]; exact hinv.spinesPos
         extra := hinv.extra.mono hx hg (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) rfl
           (.inr (valsStr_push_one hinv.extra.valsStr hvalsEq (fun _ h' => by cases h')))
-          (by rw [he1]) (by rw [he1]) (by rw [he1]) }
+          (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) }
 
 /-- `nbe.Engine.under` allocates a fresh rigid variable at depth `en.d`, increments `d` by 1,
 calls `f`, and decrements `d` back to `en.d` on both `Ok` and `Err` exits. -/
@@ -802,7 +802,7 @@ theorem under_spec {T T2 : Type}
 
 /-! ### 4. Universe Level Construction (`term.Universes.succ` & `term.Universes.imax`) -/
 
-private theorem Inv.of_univ_growth {W G Δ} {en : nbe.Engine} {u' : term.Universes}
+theorem Inv.of_univ_growth {W G Δ} {en : nbe.Engine} {u' : term.Universes}
     (hinv : Inv W G Δ en)
     (hw' : LevelArenaWF u'.levels)
     (hext : ArenaExtends en.s.u.levels u'.levels) :

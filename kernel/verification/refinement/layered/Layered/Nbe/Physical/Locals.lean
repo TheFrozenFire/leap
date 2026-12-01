@@ -361,7 +361,11 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
         dsimp only [en'] at hv0; rw [heq] at hv0
         obtain ⟨a0, ha0, hcl0⟩ := hinv.extra.closed v0 hv0
         exact ⟨a0, ha0.mono hx, hcl0⟩
-      unused0 := ⟨hx.vals _ _ hinv.extra.unused0.1, (hg.vals _ _ hinv.extra.unused0.1).trans hinv.extra.unused0.2⟩ }
+      unused0 := ⟨hx.vals _ _ hinv.extra.unused0.1, (hg.vals _ _ hinv.extra.unused0.1).trans hinv.extra.unused0.2⟩
+      signatures := fun n sig hmem => by
+        dsimp only [en'] at hmem; rw [heq] at hmem
+        obtain ⟨hp, ha⟩ := hinv.extra.signatures n sig hmem
+        exact ⟨fun i hi hb => Evidence.mono_locals hg.locals (hp i hi hb), ha⟩ }
   have hcl' : StoreClearable en'.s := by
     have hcl2 := hclPush hinv.clearable
     exact ⟨hcl2.imported, hcl2.frame_ids, hcl2.sparse_keys, hcl2.complete_envs, hcl2.list1,

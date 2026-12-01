@@ -281,14 +281,9 @@ private theorem scopedEv_mono_ghost {W G G' R o sc f} (hg : GhostExtends G G' R)
   h.mono hg.locals hg.scopes
 
 private theorem convTypes_to_ev {W T o₁ o₂ a b} (href : o₁.Refines o₂)
-    (h : ∃ dir : Bool, (dir = true → Evidence W T o₁ (.conv a b)) ∧
-      (dir = false → Evidence W T o₁ (.conv b a))) :
-    ConversionEvidence W T o₂ a b := by
-  obtain ⟨dir, hT, hF⟩ := h
-  intro Δ' hcur hΔ'
-  cases dir with
-  | true => exact .inl (hT rfl Δ' hcur (href Δ' hΔ'))
-  | false => exact .inr (hF rfl Δ' hcur (href Δ' hΔ'))
+    (h : ConversionEvidence W T o₁ a b) :
+    ConversionEvidence W T o₂ a b :=
+  fun Δ' hcur hΔ' => h Δ' hcur (href Δ' hΔ')
 
 private theorem fail_panic_ne_ok {α : Type} {x : α} (h : fail Error.panic = ok x) : False := by
   simp at h

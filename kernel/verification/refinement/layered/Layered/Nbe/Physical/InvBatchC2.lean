@@ -203,7 +203,8 @@ theorem Inv.setRules {W G Δ} {en : nbe.Engine}
           closed := fun v0 hv0 => by
             obtain ⟨a0, ha0, hcl0⟩ := hinv.extra.closed v0 hv0
             exact ⟨a0, ha0.mono hx, hcl0⟩
-          unused0 := hinv.extra.unused0 } }
+          unused0 := hinv.extra.unused0
+          signatures := hinv.extra.signatures } }
 
 /-! ### 2. `Range`, `Enumerate`, `Slice`, `SmallVec`, and `Iter.find` Helpers -/
 

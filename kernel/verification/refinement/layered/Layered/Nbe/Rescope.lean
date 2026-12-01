@@ -317,6 +317,12 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
       (fun hd => ih3 hd ps sc u p trivial) (fun hd => ih4 hd ps sc u p trivial) h5 h6 h7 h8
       (ih5 ps sc u p trivial) (ih6 ps sc u p trivial) (ih7 ps sc u p trivial)
       (fun hd => ih8 hd ps sc u p trivial) (fun hd => ih9 hd ps sc u p trivial)
+  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro ps sc u p _
+    exact .convLamNested (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
+      (fun hd => ih3 hd ps sc u p trivial) (fun hd => ih4 hd ps sc u p trivial) h5 h6 h7 h8
+      (ih5 ps sc u p trivial) (ih6 ps sc u p trivial) h11 h12
+      (fun hd => ih7 hd ps sc u p trivial) (fun hd => ih8 hd ps sc u p trivial)
   | bodiesTyped h1 h2 _ _ _ _ ih3 ih4 =>
     intro ps sc u p _
     exact .bodiesTyped (by simpa [Ctx.rescope] using h1) (by simpa [Ctx.rescope] using h2)
@@ -334,6 +340,15 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
       (ih5 ps sc u p trivial) (ih6 ps sc u p trivial)
       (fun hd => ih7 hd ps sc u p trivial) (fun hd => ih8 hd ps sc u p trivial)
   | convNeutral h1 _ ih => intro ps sc u p _; exact .convNeutral h1 (ih ps sc u p trivial)
+  | convProj _ _ _ ih1 ih2 ih3 =>
+    intro ps sc u p _
+    exact .convProj (fun hd => ih1 hd ps sc u p trivial) (fun hd => ih2 hd ps sc u p trivial)
+      (ih3 ps sc u p trivial)
+  | convStrEq h1 h2 => intro _ _ _ _ _; exact .convStrEq h1 h2
+  | convNatZero h1 h2 => intro _ _ _ _ _; exact .convNatZero h1 h2
+  | convNatPred h1 h2 _ _ ih1 ih2 =>
+    intro ps sc u p _
+    exact .convNatPred h1 h2 (fun hd => ih1 hd ps sc u p trivial) (fun hd => ih2 hd ps sc u p trivial)
   | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
     intro ps sc u p _
     exact .convProof h1 h2 (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) (ih3 ps sc u p trivial)
@@ -395,7 +410,17 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
       (ih3 ps sc u p trivial) (ih4 ps sc u p trivial)
   | congRefl => intro _ _ _ _ _; exact .congRefl
   | congClosure h1 => intro _ _ _ _ _; exact .congClosure h1
+  | congConv _ _ ih1 ih2 =>
+    intro ps sc u p _
+    exact .congConv (fun hd => ih1 hd ps sc u p trivial) (fun hd => ih2 hd ps sc u p trivial)
+  | congOfBody _ ih => intro ps sc u p _; exact .congOfBody (ih ps sc u p trivial)
   | congNeutral h1 _ ih => intro ps sc u p _; exact .congNeutral h1 (ih ps sc u p trivial)
+  | congPi _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro ps sc u p _
+    exact .congPi (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)
+      (fun hd => ih3 hd ps sc u p trivial) (fun hd => ih4 hd ps sc u p trivial) h5 h6 h7 h8
+      (ih5 ps sc u p trivial) (ih6 ps sc u p trivial)
+      (fun hd => ih7 hd ps sc u p trivial) (fun hd => ih8 hd ps sc u p trivial)
   | congArgsNil => intro _ _ _ _ _; exact .congArgsNil
   | congArgsCons _ _ _ ih1 ih2 ih3 =>
     intro ps sc u p _
@@ -403,6 +428,10 @@ theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
   | congBodyRefl => intro _ _ _ _ _; exact .congBodyRefl
   | congBodyClosure h1 => intro _ _ _ _ _; exact .congBodyClosure h1
   | congBodyNeutral h1 _ ih => intro ps sc u p _; exact .congBodyNeutral h1 (ih ps sc u p trivial)
+  | congBodyProj _ _ _ ih1 ih2 ih3 =>
+    intro ps sc u p _
+    exact .congBodyProj (fun hd => ih1 hd ps sc u p trivial) (fun hd => ih2 hd ps sc u p trivial)
+      (ih3 ps sc u p trivial)
   | congBodyLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
     intro ps sc u p _
     exact .congBodyLam (ih1 ps sc u p trivial) (ih2 ps sc u p trivial)

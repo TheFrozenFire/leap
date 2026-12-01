@@ -1359,9 +1359,7 @@ def ConvTypesSpec (W : World)
       | .Err _ => True
       | .Ok b =>
         b = true →
-          ∃ dir : Bool,
-            (dir = true → Evidence W G'.locals ((G.handles.val x).join (G.handles.val y)) (.conv ax ay)) ∧
-            (dir = false → Evidence W G'.locals ((G.handles.val x).join (G.handles.val y)) (.conv ay ax))
+          ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
 
 def StringListLoopSpec (W : World)
     (fn : core.iter.adapters.rev.Rev core.str.iter.Chars → nbe.Engine →
@@ -2334,6 +2332,630 @@ def InferCompoundLoop1Spec (W : World)
               Derives W Δ' (.infer .io σ eCur T0) →
               Derives W Δ' (.infer .io σ e τ))
 
+/-! ### 4f. Batch E Component Contracts (Congruence, Signatures/Spines, Binders/Eta/Unit, Main Conversion) -/
+
+/-- Symmetric congruence evidence (mirrors `ConversionEvidence` for `.cong`). -/
+def CongruenceEvidence (W : World) (T : LocalTable) (o : LocalOrigin) (a b : CVal) : Prop :=
+  ∀ Δ', FrameCurrent Δ' T → o.Allows Δ' → Derives W Δ' (.cong a b) ∨ Derives W Δ' (.cong b a)
+
+/-- Symmetric body-congruence evidence (mirrors `ConversionEvidence` for `.congBody`). -/
+def CongruenceBodyEvidence (W : World) (T : LocalTable) (o : LocalOrigin) (a b : CVal) : Prop :=
+  ∀ Δ', FrameCurrent Δ' T → o.Allows Δ' → Derives W Δ' (.congBody a b) ∨ Derives W Δ' (.congBody b a)
+
+theorem CongruenceEvidence.mono_locals {W T T' o a b} (hgrow : LocalTable.Grows T T')
+    (h : CongruenceEvidence W T o a b) : CongruenceEvidence W T' o a b := by
+  intro Δ' hcur hΔ
+  have hExt : LocalsExtends (T Δ'.context) Δ'.locals := fun i l hl => by
+    rw [hcur i]; exact hgrow Δ'.context i l hl
+  rcases h { Δ' with locals := T Δ'.context } (fun _ => rfl) (by cases o <;> exact hΔ) with h1 | h2
+  · exact .inl (h1.mono_locals hExt)
+  · exact .inr (h2.mono_locals hExt)
+
+theorem CongruenceBodyEvidence.mono_locals {W T T' o a b} (hgrow : LocalTable.Grows T T')
+    (h : CongruenceBodyEvidence W T o a b) : CongruenceBodyEvidence W T' o a b := by
+  intro Δ' hcur hΔ
+  have hExt : LocalsExtends (T Δ'.context) Δ'.locals := fun i l hl => by
+    rw [hcur i]; exact hgrow Δ'.context i l hl
+  rcases h { Δ' with locals := T Δ'.context } (fun _ => rfl) (by cases o <;> exact hΔ) with h1 | h2
+  · exact .inl (h1.mono_locals hExt)
+  · exact .inr (h2.mono_locals hExt)
+
+def CongruentSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V → U32 →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine × U32)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {budget budget' : U32} {ax ay : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+    fn en x y budget = ok (r, en', budget') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true → CongruenceEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+
+def CongruentBodySpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V → U32 →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine × U32)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {budget budget' : U32} {ax ay : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+    fn en x y budget = ok (r, en', budget') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true → CongruenceBodyEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+
+def CongruentStepLoopSpec (W : World)
+    (fn : core.ops.range.Range Usize → nbe.Engine → nbe.V → nbe.V → U32 →
+      nbe.Head → U32 → nbe.Head → U32 → nbe.Head → U32 → nbe.Head → U32 →
+      Usize → Usize → Usize →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context →
+      Result (_root_.Sum (nbe.Engine × U32) ((core.result.Result Bool nbe.Failure) × nbe.Engine × U32))) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range Usize} {en : nbe.Engine} {x y : nbe.V} {budget : U32}
+    {hx : nbe.Head} {sx : U32} {hy : nbe.Head} {sy : U32}
+    {hx1 : nbe.Head} {sx1 : U32} {hy1 : nbe.Head} {sy1 : U32}
+    {ax ay len : Usize}
+    {e : env.Environment} {c : synthetic.Context} {s : Slice expr_ast.Node}
+    {s1 : Slice scope_backend.Meta} {e1 : env.Environment} {c1 : synthetic.Context}
+    {xVs yVs : List nbe.V} {xs ys : List CVal} {o : LocalOrigin}
+    {out : _root_.Sum (nbe.Engine × U32) ((core.result.Result Bool nbe.Failure) × nbe.Engine × U32)},
+    Inv W G Δ en →
+    iter.start.val ≤ iter.«end».val →
+    iter.«end».val = xs.length → iter.«end».val = ys.length →
+    (∀ j < iter.«end».val, en.s.spine_args.val[ax.val + j]? = xVs[j]?) →
+    (∀ j < iter.«end».val, en.s.spine_args.val[ay.val + j]? = yVs[j]?) →
+    List.Forall₂ (ReadsVal (EngineRd en)) xVs xs →
+    List.Forall₂ (ReadsVal (EngineRd en)) yVs ys →
+    (∀ a ∈ xs, a.Below en.d.val) → (∀ b ∈ ys, b.Below en.d.val) →
+    o.Allows Δ →
+    (∀ u ∈ xVs, UsableBy o (G.handles.val u)) →
+    (∀ u ∈ yVs, UsableBy o (G.handles.val u)) →
+    fn iter en x y budget hx sx hy sy hx1 sx1 hy1 sy1 ax ay len e c s s1 e1 c1 = ok out →
+    (∀ en' budget', out = .inl (en', budget') →
+      ∃ G', EnginePost W G Δ en en' G' ∧
+        Evidence W G'.locals o (.congArgs (xs.drop iter.start.val) (ys.drop iter.start.val))) ∧
+    (∀ r en' budget', out = .inr (r, en', budget') →
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false))
+
+def CongruentStepClosureSpec (W : World)
+    (fn : nbe.Engine.congruent_step.closure → (nbe.Engine × nbe.V) →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine × nbe.Engine.congruent_step.closure)) : Prop :=
+  ∀ {G Δ} {isLam : Bool} {x y xv : nbe.V} {budget : U32} {en en' : nbe.Engine}
+    {c' : nbe.Engine.congruent_step.closure} {ax ay vx : CVal} {o : LocalOrigin}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay → ReadsVal (EngineRd en) xv vx →
+    (isLam = false → IsPi ax ∧ IsPi ay) →
+    ax.Below en.d.val → ay.Below en.d.val → vx.Below en.d.val →
+    o.Allows Δ →
+    UsableBy o (G.handles.val x) → UsableBy o (G.handles.val y) → UsableBy o (G.handles.val xv) →
+    fn (isLam, x, y, budget) (en, xv) = ok (r, en', c') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true →
+          if isLam then
+            ∃ bx by', Evidence W G'.locals o (.apply ax vx bx) ∧
+              Evidence W G'.locals o (.apply ay vx by') ∧
+              CongruenceBodyEvidence W G'.locals o bx by'
+          else
+            ∃ bx by', Evidence W G'.locals o (.inst ax vx bx) ∧
+              Evidence W G'.locals o (.inst ay vx by') ∧
+              CongruenceEvidence W G'.locals o bx by'
+
+def UnderCongruentStepSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.Engine.congruent_step.closure →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine × nbe.Engine.congruent_step.closure)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {dom x y : nbe.V} {isLam : Bool} {budget : U32}
+    {c' : nbe.Engine.congruent_step.closure} {D ax ay : CVal} {o : LocalOrigin}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) dom D → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    (isLam = false → IsPi ax ∧ IsPi ay) →
+    D.Below en.d.val → ax.Below en.d.val → ay.Below en.d.val →
+    o.Allows Δ →
+    UsableBy o (G.handles.val dom) → UsableBy o (G.handles.val x) → UsableBy o (G.handles.val y) →
+    fn en dom (isLam, x, y, budget) = ok (r, en', c') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true →
+          if isLam then
+            ∃ bx by', Evidence W G'.locals o (.apply ax (.rigidVar en.d.val D) bx) ∧
+              Evidence W G'.locals o (.apply ay (.rigidVar en.d.val D) by') ∧
+              CongruenceBodyEvidence W G'.locals o bx by'
+          else
+            ∃ bx by', Evidence W G'.locals o (.inst ax (.rigidVar en.d.val D) bx) ∧
+              Evidence W G'.locals o (.inst ay (.rigidVar en.d.val D) by') ∧
+              CongruenceEvidence W G'.locals o bx by'
+
+def TelescopeSignatureSpec (W : World)
+    (fn : nbe.Engine → nbe.V → U32 →
+      Result ((core.result.Result nbe.Signature nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {t : nbe.V} {k : U32} {T : CVal}
+    {r : core.result.Result nbe.Signature nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) t T → T.Below en.d.val →
+    (G.handles.val t).Allows Δ →
+    fn en t k = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok sig =>
+        ∀ j, j < 64 → sig.argument_props.val.testBit j = true →
+          k.val ≤ j ∧ Evidence W G'.locals (G.handles.val t) (.teleArg T k.val j)
+
+def TelescopeSignatureClosureSpec (W : World)
+    (fn : nbe.Engine.telescope_signature.closure → (nbe.Engine × nbe.V) →
+      Result ((core.result.Result nbe.Signature nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {p x : nbe.V} {k : U32} {en en' : nbe.Engine} {P vx : CVal} {o : LocalOrigin}
+    {r : core.result.Result nbe.Signature nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) p P → IsPi P → ReadsVal (EngineRd en) x vx →
+    P.Below en.d.val → vx.Below en.d.val →
+    o.Allows Δ → UsableBy o (G.handles.val p) → UsableBy o (G.handles.val x) →
+    k.val < 64 →
+    fn (p, k) (en, x) = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok sig =>
+        ∃ B, Evidence W G'.locals o (.inst P vx B) ∧
+          ∀ j, j < 64 → sig.argument_props.val.testBit j = true →
+            k.val + 1 ≤ j ∧ Evidence W G'.locals o (.teleArg B (k.val + 1) j)
+
+def DeclaredSignatureSpec (W : World)
+    (fn : nbe.Engine → U32 →
+      Result ((core.result.Result nbe.Signature nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {n : U32}
+    {r : core.result.Result nbe.Signature nbe.Failure},
+    Inv W G Δ en →
+    fn en n = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok sig =>
+        ∀ j, j < 64 → sig.argument_props.val.testBit j = true →
+          Evidence W G'.locals .independent (.sigArg n j)
+
+def SignatureSpec (W : World)
+    (fn : nbe.Engine → U32 →
+      Result ((core.result.Result nbe.Signature nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {n : U32}
+    {r : core.result.Result nbe.Signature nbe.Failure},
+    Inv W G Δ en →
+    fn en n = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok sig =>
+        (∀ j, j < 64 → sig.argument_props.val.testBit j = true →
+          Evidence W G'.locals .independent (.sigArg n j)) ∧
+        (∀ j, j < 64 → sig.absent.val.testBit j = true → AbsentArg W n j)
+
+def StaticProofSpec (W : World)
+    (fn : nbe.Engine → nbe.V →
+      Result ((core.result.Result (Option Bool) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V}
+    {r : core.result.Result (Option Bool) nbe.Failure},
+    Inv W G Δ en → fn en v = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G'
+
+def ProofIrrelevantSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V →
+      Result ((core.result.Result (Option Bool) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
+    {r : core.result.Result (Option Bool) nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+    fn en x y = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok opt =>
+        opt = some true →
+          ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+
+def ConvSpinesLoopSpec (W : World)
+    (fn : core.ops.range.Range Usize → nbe.Engine → nbe.V → nbe.V → U32 → U32 →
+      Usize → Usize → Usize → Usize → U64 →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context →
+      Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range Usize} {en : nbe.Engine} {x y : nbe.V}
+    {sx sy : U32} {ax lenx ay leny : Usize} {ignorable : U64}
+    {e1 : env.Environment} {c : synthetic.Context} {s : Slice expr_ast.Node}
+    {s1 : Slice scope_backend.Meta} {e2 : env.Environment} {c1 : synthetic.Context}
+    {hx : CHead} {xVs yVs : List nbe.V} {xs ys : List CVal} {o : LocalOrigin}
+    {out : _root_.Sum nbe.Engine ((core.result.Result Bool nbe.Failure) × nbe.Engine)},
+    Inv W G Δ en →
+    iter.start.val ≤ iter.«end».val →
+    iter.«end».val = xs.length → iter.«end».val = ys.length →
+    (∀ j < iter.«end».val, en.s.spine_args.val[ax.val + j]? = xVs[j]?) →
+    (∀ j < iter.«end».val, en.s.spine_args.val[ay.val + j]? = yVs[j]?) →
+    List.Forall₂ (ReadsVal (EngineRd en)) xVs xs →
+    List.Forall₂ (ReadsVal (EngineRd en)) yVs ys →
+    (∀ a ∈ xs, a.Below en.d.val) → (∀ b ∈ ys, b.Below en.d.val) →
+    o.Allows Δ →
+    (∀ u ∈ xVs, UsableBy o (G.handles.val u)) →
+    (∀ u ∈ yVs, UsableBy o (G.handles.val u)) →
+    (∀ j, j < 64 → ignorable.val.testBit j = true →
+      ∃ n us cls, hx = .const n us cls ∧
+        (Evidence W G.locals .independent (.sigArg n j) ∨ AbsentArg W n j)) →
+    fn iter en x y sx sy ax lenx ay leny ignorable e1 c s s1 e2 c1 = ok out →
+    (∀ en', out = .inl en' →
+      ∃ G', EnginePost W G Δ en en' G' ∧
+        ∀ Δ', LocalsExtends (G'.locals Δ'.context) Δ'.locals → o.Allows Δ' →
+          Derives W Δ' (.spines hx (xs.take iter.start.val) (ys.take iter.start.val)) →
+          Derives W Δ' (.spines hx xs ys)) ∧
+    (∀ r en', out = .inr (r, en') →
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false))
+
+def ConvSpinesSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {hx hy : CHead} {xs ys : List CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) x (.neutral hx xs) → ReadsVal (EngineRd en) y (.neutral hy ys) →
+    (CVal.neutral hx xs).Below en.d.val → (CVal.neutral hy ys).Below en.d.val →
+    (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+    fn en x y = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true → Evidence W G'.locals ((G.handles.val x).join (G.handles.val y)) (.spines hx xs ys)
+
+abbrev ProbeSpinesErrRet :=
+  (core.result.Result Bool nbe.Failure) × term.Terms × (Slice expr_ast.Node) ×
+  (Slice scope_backend.Meta) × env.Environment × synthetic.Context × nbe.Store ×
+  (alloc.vec.Vec U32) × (alloc.vec.Vec (U32 × (Option U32))) ×
+  (alloc.vec.Vec (U32 × U32)) × (table.Table nbe.V) × (table.Table nbe.V) ×
+  (alloc.vec.Vec (Option nbe.V)) × U32 × Bool × nbe.Known × (Option Bool) × Bool ×
+  U32 × U32 × U32 × limits.Budget × nbe.reduction.Admission × Bool × U32 ×
+  (alloc.vec.Vec nbe.reduction.Evaluation) × Bool
+
+def probeSpinesErrEngine (t : ProbeSpinesErrRet) : nbe.Engine :=
+  let (_, t1, s4, s5, e, c, s6, v3, v4, v5, t2, t3, v6, i2, b1, k, o, b2, i3, i4, i5, b3, a, b4, i6, v7, b5) := t
+  { t := t1, nodes := s4, «meta» := s5, env := e, context := c, s := s6,
+    params := v3, locals := v4, local_binders := v5, local_infer := t2, local_eval := t3,
+    local_values := v6, scope := i2, unsafe_ := b1, known := k,
+    string_expansion_supported := o, eager := b2, d := i3, depth := i4, depth_limit := i5,
+    budget := b3, admission := a, in_whnf := b4, first_trial_env := i6, trial_evals := v7,
+    probe := none, aborted := b5 }
+
+def ProbeSpinesLoopSpec (W : World)
+    (fn : core.ops.range.Range Usize → nbe.Engine → nbe.V → nbe.V → U32 → U32 →
+      Usize → Usize → Usize → Usize → U64 → Bool →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context →
+      Result (_root_.Sum (Bool × nbe.Engine) ProbeSpinesErrRet)) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range Usize} {en : nbe.Engine} {x y : nbe.V}
+    {sx sy : U32} {ax lenx ay leny : Usize} {ignorable : U64} {decided : Bool}
+    {e1 : env.Environment} {c : synthetic.Context} {s : Slice expr_ast.Node}
+    {s1 : Slice scope_backend.Meta} {e2 : env.Environment} {c1 : synthetic.Context}
+    {hx : CHead} {xVs yVs : List nbe.V} {xs ys : List CVal} {o : LocalOrigin}
+    {out : _root_.Sum (Bool × nbe.Engine) ProbeSpinesErrRet},
+    Inv W G Δ en →
+    iter.start.val ≤ iter.«end».val →
+    iter.«end».val = xs.length → iter.«end».val = ys.length →
+    (∀ j < iter.«end».val, en.s.spine_args.val[ax.val + j]? = xVs[j]?) →
+    (∀ j < iter.«end».val, en.s.spine_args.val[ay.val + j]? = yVs[j]?) →
+    List.Forall₂ (ReadsVal (EngineRd en)) xVs xs →
+    List.Forall₂ (ReadsVal (EngineRd en)) yVs ys →
+    (∀ a ∈ xs, a.Below en.d.val) → (∀ b ∈ ys, b.Below en.d.val) →
+    o.Allows Δ →
+    (∀ u ∈ xVs, UsableBy o (G.handles.val u)) →
+    (∀ u ∈ yVs, UsableBy o (G.handles.val u)) →
+    (∀ j, j < 64 → ignorable.val.testBit j = true →
+      ∃ n us cls, hx = .const n us cls ∧
+        (Evidence W G.locals .independent (.sigArg n j) ∨ AbsentArg W n j)) →
+    fn iter en x y sx sy ax lenx ay leny ignorable decided e1 c s s1 e2 c1 = ok out →
+    (∀ b en', out = .inl (b, en') →
+      ∃ G', EnginePost W G Δ en en' G' ∧
+        (b = true → decided = true ∧
+          ∀ Δ', LocalsExtends (G'.locals Δ'.context) Δ'.locals → o.Allows Δ' →
+            Derives W Δ' (.spines hx (xs.take iter.start.val) (ys.take iter.start.val)) →
+            Derives W Δ' (.spines hx xs ys))) ∧
+    (∀ t, out = .inr t →
+      ∃ G', EnginePost W G Δ en (probeSpinesErrEngine t) G' ∧ (∀ val, t.1 = .Ok val → val = false))
+
+def ConvPisLoopSpec (W : World)
+    (fn : nbe.V → nbe.V → nbe.Engine → U32 →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.V × nbe.V × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {v v1 v' v1' : nbe.V} {en en' : nbe.Engine} {i : U32} {ax ay : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) v ax → ReadsVal (EngineRd en) v1 ay →
+    IsPi ax → IsPi ay → ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val v).Allows Δ → (G.handles.val v1).Allows Δ →
+    fn v v1 en i = ok (r, v', v1', en') →
+    ∃ G', EnginePost W G Δ en { en' with d := en.d } G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true → ConversionEvidence W G'.locals ((G.handles.val v).join (G.handles.val v1)) ax ay
+
+def ConvPisClosureSpec (W : World)
+    (fn : nbe.Engine.conv_pis.closure → Unit →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine.conv_pis.closure ×
+        (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure) ×
+        (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure) ×
+        (nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure))) : Prop :=
+  ∀ {G Δ} {v v1 : nbe.V} {en : nbe.Engine} {i : U32} {ax ay : CVal}
+    {r : core.result.Result Bool nbe.Failure} {c' : nbe.Engine.conv_pis.closure}
+    {b0 b1 b2 : nbe.Engine.conv_pis.closure → nbe.Engine.conv_pis.closure},
+    Inv W G Δ en → ReadsVal (EngineRd en) v ax → ReadsVal (EngineRd en) v1 ay →
+    IsPi ax → IsPi ay → ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val v).Allows Δ → (G.handles.val v1).Allows Δ →
+    fn (v, v1, en, i) () = ok (r, c', b0, b1, b2) →
+    (∀ c1, (b2 c1).2.2.1 = c1.2.2.1) ∧
+    ∃ G', EnginePost W G Δ en { c'.2.2.1 with d := en.d } G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true → ConversionEvidence W G'.locals ((G.handles.val v).join (G.handles.val v1)) ax ay
+
+def ConvPisSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    IsPi ax → IsPi ay → ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+    fn en x y = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+
+def BodyTypeSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V →
+      Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {lam v : nbe.V} {d b : U32} {σ : CEnv} {a : CVal}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) lam (.lam d σ b) → ReadsVal (EngineRd en) v a →
+    (CVal.lam d σ b).Below en.d.val → a.Below en.d.val →
+    (G.handles.val lam).Allows Δ → (G.handles.val v).Allows Δ →
+    fn en lam v = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok ty =>
+        ∃ τ, ReadsVal (EngineRd en') ty τ ∧
+          ScopedBy (fun k => (CVal.lam d σ b).Below k ∧ a.Below k) τ ∧
+          UsableBy ((G.handles.val lam).join (G.handles.val v)) (G'.handles.val ty) ∧
+          ScopedEvidence W G' ((G.handles.val lam).join (G.handles.val v)) Δ.scope
+            (.infer .full (σ.push a) b τ)
+
+def ConvLambdasLoopSpec (W : World)
+    (fn : nbe.V → nbe.V → nbe.Engine → U32 →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.V × nbe.V × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {v v1 v' v1' : nbe.V} {en en' : nbe.Engine} {i : U32} {ax ay : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) v ax → ReadsVal (EngineRd en) v1 ay →
+    IsLam ax → IsLam ay → ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val v).Allows Δ → (G.handles.val v1).Allows Δ →
+    fn v v1 en i = ok (r, v', v1', en') →
+    ∃ G', EnginePost W G Δ en { en' with d := en.d } G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true → ConversionEvidence W G'.locals ((G.handles.val v).join (G.handles.val v1)) ax ay
+
+def ConvLambdasClosureSpec (W : World)
+    (fn : nbe.Engine.conv_lambdas.closure → Unit →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine.conv_lambdas.closure ×
+        (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure) ×
+        (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure) ×
+        (nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure))) : Prop :=
+  ∀ {G Δ} {v v1 : nbe.V} {en : nbe.Engine} {i : U32} {ax ay : CVal}
+    {r : core.result.Result Bool nbe.Failure} {c' : nbe.Engine.conv_lambdas.closure}
+    {b0 b1 b2 : nbe.Engine.conv_lambdas.closure → nbe.Engine.conv_lambdas.closure},
+    Inv W G Δ en → ReadsVal (EngineRd en) v ax → ReadsVal (EngineRd en) v1 ay →
+    IsLam ax → IsLam ay → ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val v).Allows Δ → (G.handles.val v1).Allows Δ →
+    fn (v, v1, en, i) () = ok (r, c', b0, b1, b2) →
+    (∀ c1, (b2 c1).2.2.1 = c1.2.2.1) ∧
+    ∃ G', EnginePost W G Δ en { c'.2.2.1 with d := en.d } G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true → ConversionEvidence W G'.locals ((G.handles.val v).join (G.handles.val v1)) ax ay
+
+def ConvLambdasSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    IsLam ax → IsLam ay → ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+    fn en x y = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+
+def ConvEtaClosureSpec (W : World)
+    (fn : nbe.Engine.conv_eta.closure → (nbe.Engine × nbe.V) →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {lam other xv : nbe.V} {en en' : nbe.Engine}
+    {d b : U32} {σ : CEnv} {h : CHead} {args : List CVal} {vx : CVal} {o : LocalOrigin}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) lam (.lam d σ b) →
+    ReadsVal (EngineRd en) other (.neutral h args) →
+    ReadsVal (EngineRd en) xv vx →
+    (CVal.lam d σ b).Below en.d.val → (CVal.neutral h args).Below en.d.val → vx.Below en.d.val →
+    o.Allows Δ →
+    UsableBy o (G.handles.val lam) → UsableBy o (G.handles.val other) → UsableBy o (G.handles.val xv) →
+    fn (lam, other) (en, xv) = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok bRes =>
+        bRes = true →
+          ∃ bl bo tl tb,
+            Evidence W G'.locals o (.apply (.lam d σ b) vx bl) ∧
+            Evidence W G'.locals o (.apply (.neutral h args) vx bo) ∧
+            ScopedEvidence W G' o Δ.scope (.infer .full (σ.push vx) b tl) ∧
+            ScopedEvidence W G' o Δ.scope (.vtype .full bo tb) ∧
+            ConversionEvidence W G'.locals o tl tb ∧
+            ConversionEvidence W G'.locals o bl bo
+
+def ConvEtaSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {lam other : nbe.V}
+    {d b : U32} {σ : CEnv} {h : CHead} {args : List CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) lam (.lam d σ b) →
+    ReadsVal (EngineRd en) other (.neutral h args) →
+    (CVal.lam d σ b).Below en.d.val → (CVal.neutral h args).Below en.d.val →
+    (G.handles.val lam).Allows Δ → (G.handles.val other).Allows Δ →
+    fn en lam other = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok bRes =>
+        bRes = true →
+          ConversionEvidence W G'.locals ((G.handles.val lam).join (G.handles.val other))
+            (.lam d σ b) (.neutral h args)
+
+def ConvStructureEtaLoopSpec (W : World)
+    (fn : core.ops.range.Range Usize → nbe.Engine → nbe.V → nbe.V → U32 → U32 → U32 →
+      Usize → Usize → nbe.V → nbe.V → Usize →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context →
+      Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range Usize} {en : nbe.Engine} {x y : nbe.V}
+    {c sp induct : U32} {params fields : Usize} {tx ty : nbe.V} {start : Usize}
+    {e : env.Environment} {c1 : synthetic.Context} {s : Slice expr_ast.Node}
+    {s1 : Slice scope_backend.Meta} {e1 : env.Environment} {c2 : synthetic.Context}
+    {s2 : Slice expr_ast.Node} {s3 : Slice scope_backend.Meta} {e2 : env.Environment}
+    {c3 : synthetic.Context} {s4 : Slice expr_ast.Node} {s5 : Slice scope_backend.Meta}
+    {e3 : env.Environment} {c4 : synthetic.Context}
+    {ax : CVal} {yVs : List nbe.V} {yargs : List CVal} {o : LocalOrigin}
+    {out : _root_.Sum nbe.Engine ((core.result.Result Bool nbe.Failure) × nbe.Engine)},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) x ax → ax.Below en.d.val →
+    iter.start.val ≤ fields.val → iter.«end» = fields →
+    params.val + fields.val = yargs.length →
+    (∀ j < fields.val, en.s.spine_args.val[start.val + params.val + j]? = yVs[params.val + j]?) →
+    List.Forall₂ (ReadsVal (EngineRd en)) yVs yargs →
+    (∀ a ∈ yargs, a.Below en.d.val) →
+    o.Allows Δ →
+    UsableBy o (G.handles.val x) →
+    (∀ u ∈ yVs, UsableBy o (G.handles.val u)) →
+    fn iter en x y c sp induct params fields tx ty start
+      e c1 s s1 e1 c2 s2 s3 e2 c3 s4 s5 e3 c4 = ok out →
+    (∀ en', out = .inl en' →
+      ∃ G', EnginePost W G Δ en en' G' ∧
+        Evidence W G'.locals o (.etaConvFields ax induct iter.start.val (yargs.drop (params.val + iter.start.val)))) ∧
+    (∀ r en', out = .inr (r, en') →
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false))
+
+def ConvStepSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V →
+      Result ((core.result.Result nbe.Step nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
+    {r : core.result.Result nbe.Step nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+    fn en x y = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok (.Done b) =>
+        b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+      | .Ok (.Next a b) =>
+        ∃ va vb, ReadsVal (EngineRd en') a va ∧ ReadsVal (EngineRd en') b vb ∧
+          va.Below en'.d.val ∧ vb.Below en'.d.val ∧
+          UsableBy ((G.handles.val x).join (G.handles.val y)) ((G'.handles.val a).join (G'.handles.val b)) ∧
+          ∀ Δ', LocalsExtends (G'.locals Δ'.context) Δ'.locals →
+            ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
+            (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
+            (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))
+
+def ConvClosureSpec (W : World)
+    (fn : nbe.Engine.conv.closure → nbe.Engine →
+      Result ((core.result.Result nbe.Step nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal}
+    {r : core.result.Result nbe.Step nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) x ax → ReadsVal (EngineRd en) y ay →
+    ax.Below en.d.val → ay.Below en.d.val →
+    (G.handles.val x).Allows Δ → (G.handles.val y).Allows Δ →
+    fn (x, y) en = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok (.Done b) =>
+        b = true → ConversionEvidence W G'.locals ((G.handles.val x).join (G.handles.val y)) ax ay
+      | .Ok (.Next a b) =>
+        ∃ va vb, ReadsVal (EngineRd en') a va ∧ ReadsVal (EngineRd en') b vb ∧
+          va.Below en'.d.val ∧ vb.Below en'.d.val ∧
+          UsableBy ((G.handles.val x).join (G.handles.val y)) ((G'.handles.val a).join (G'.handles.val b)) ∧
+          ∀ Δ', LocalsExtends (G'.locals Δ'.context) Δ'.locals →
+            ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
+            (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
+            (Derives W Δ' (.conv ax ay) ∨ Derives W Δ' (.conv ay ax))
+
+def ConvLoop0Spec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V → nbe.V → nbe.V →
+      smallvec.SmallVec (Array U64 4#usize) U64 → Usize →
+      env.Environment → synthetic.Context →
+      Result (_root_.Sum (nbe.Engine × nbe.V × nbe.V ×
+        (smallvec.SmallVec (Array U64 4#usize) U64) × Bool)
+        ((core.result.Result Bool nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {en : nbe.Engine} {x y x1 y1 : nbe.V}
+    {visited : smallvec.SmallVec (Array U64 4#usize) U64} {eager : Usize}
+    {e : env.Environment} {c : synthetic.Context} {ax1 ay1 : CVal}
+    {out : _root_.Sum (nbe.Engine × nbe.V × nbe.V ×
+      (smallvec.SmallVec (Array U64 4#usize) U64) × Bool)
+      ((core.result.Result Bool nbe.Failure) × nbe.Engine)},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) x1 ax1 → ReadsVal (EngineRd en) y1 ay1 →
+    ax1.Below en.d.val → ay1.Below en.d.val →
+    (G.handles.val x1).Allows Δ → (G.handles.val y1).Allows Δ →
+    eager.val = (if en.eager then 1 else 0) →
+    (∀ key ∈ visited.data.val,
+      ∃ (vx vy : nbe.V) (va vb : CVal),
+        key.val = vx.val * 2 ^ 32 + vy.val ∧
+        ReadsVal (EngineRd en) vx va ∧ ReadsVal (EngineRd en) vy vb ∧
+        UsableBy ((G.handles.val vx).join (G.handles.val vy))
+          ((G.handles.val x1).join (G.handles.val y1)) ∧
+        ∀ Δ', LocalsExtends (G.locals Δ'.context) Δ'.locals →
+          ((G.handles.val vx).join (G.handles.val vy)).Allows Δ' →
+          (Derives W Δ' (.conv ax1 ay1) ∨ Derives W Δ' (.conv ay1 ax1)) →
+          (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va))) →
+    fn en x y x1 y1 visited eager e c = ok out →
+    (∀ en' xf yf visited' verdict, out = .inl (en', xf, yf, visited', verdict) →
+      ∃ G', EnginePost W G Δ en en' G' ∧
+        (verdict = true →
+          ConversionEvidence W G'.locals ((G.handles.val x1).join (G.handles.val y1)) ax1 ay1 ∧
+          ∀ key ∈ visited'.data.val,
+            ∃ (vx vy : nbe.V) (va vb : CVal),
+              key.val = vx.val * 2 ^ 32 + vy.val ∧
+              ReadsVal (EngineRd en') vx va ∧ ReadsVal (EngineRd en') vy vb ∧
+              ConversionEvidence W G'.locals ((G'.handles.val vx).join (G'.handles.val vy)) va vb)) ∧
+    (∀ r en', out = .inr (r, en') →
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ val, r = .Ok val → val = false))
+
 /-! ### 5. Simultaneous `CoreContract` and Admissibility on `Proof.Core` -/
 
 /-- Contract for `scoped_eval` (called only from `eval_memo` on free-variable-free expressions). -/
@@ -2495,6 +3117,40 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   infer_compound_c2 : UnderInferFullClosureSpec W (Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once fs)
   infer_compound_c4 : InferCompoundClosure4Spec W (Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once fs)
   check_argument : CheckArgumentSpec W (Proof.Core.check_argument fs)
+  under_congruent_step : UnderCongruentStepSpec W (Proof.Core.under01Boolcongruent_stepclosure fs)
+  congruent : CongruentSpec W (Proof.Core.congruent fs)
+  congruent_body : CongruentBodySpec W (Proof.Core.congruent_body fs)
+  congruent_step_loop : CongruentStepLoopSpec W (Proof.Core.congruent_step_loop fs)
+  congruent_step : CongruentBodySpec W (Proof.Core.congruent_step fs)
+  congruent_step_c : CongruentStepClosureSpec W (Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFailure.call_once fs)
+  telescope_signature_c : TelescopeSignatureClosureSpec W (Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFailure.call_once fs)
+  telescope_signature : TelescopeSignatureSpec W (Proof.Core.telescope_signature fs)
+  declared_signature : DeclaredSignatureSpec W (Proof.Core.declared_signature fs)
+  signature : SignatureSpec W (Proof.Core.signature fs)
+  static_proof : StaticProofSpec W (Proof.Core.static_proof fs)
+  proof_irrelevant : ProofIrrelevantSpec W (Proof.Core.proof_irrelevant fs)
+  conv_spines_loop : ConvSpinesLoopSpec W (Proof.Core.conv_spines_loop fs)
+  conv_spines : ConvSpinesSpec W (Proof.Core.conv_spines fs)
+  probe_spines_loop : ProbeSpinesLoopSpec W (Proof.Core.probe_spines_loop fs)
+  probe_spines : ConvSpinesSpec W (Proof.Core.probe_spines fs)
+  conv_pis_loop : ConvPisLoopSpec W (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop fs)
+  conv_pis_c : ConvPisClosureSpec W (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut fs)
+  conv_pis : ConvPisSpec W (Proof.Core.conv_pis fs)
+  body_type : BodyTypeSpec W (Proof.Core.body_type fs)
+  conv_lambdas_loop : ConvLambdasLoopSpec W (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop fs)
+  conv_lambdas_c : ConvLambdasClosureSpec W (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut fs)
+  conv_lambdas : ConvLambdasSpec W (Proof.Core.conv_lambdas fs)
+  conv_eta_c : ConvEtaClosureSpec W (Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once fs)
+  conv_eta : ConvEtaSpec W (Proof.Core.conv_eta fs)
+  conv_structure_eta_loop : ConvStructureEtaLoopSpec W (Proof.Core.conv_structure_eta_loop fs)
+  conv_structure_eta : ConvTypesSpec W (Proof.Core.conv_structure_eta fs)
+  conv_unit : ConvTypesSpec W (Proof.Core.conv_unit fs)
+  conv_cold : ConvStepSpec W (Proof.Core.conv_cold fs)
+  conv_delta : ConvStepSpec W (Proof.Core.conv_delta fs)
+  conv_step : ConvStepSpec W (Proof.Core.conv_step fs)
+  conv_c : ConvClosureSpec W (Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFailure.call_once fs)
+  conv_loop0 : ConvLoop0Spec W (Proof.Core.conv_loop0 fs)
+  conv : ConvTypesSpec W (Proof.Core.conv fs)
 
 private theorem EvalFnSpec_adm (W : World) : Lean.Order.admissible (EvalFnSpec W) := by
   unfold EvalFnSpec; admissible_call_eq_ok
@@ -2706,6 +3362,87 @@ private theorem InferCompoundLoop0Spec_adm (W : World) :
 private theorem InferCompoundLoop1Spec_adm (W : World) :
     @Lean.Order.admissible _ (by mk_ccpo) (InferCompoundLoop1Spec W) := by
   unfold InferCompoundLoop1Spec; admissible_call_eq_ok
+private theorem CongruentSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (CongruentSpec W) := by
+  unfold CongruentSpec; admissible_call_eq_ok
+private theorem CongruentBodySpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (CongruentBodySpec W) := by
+  unfold CongruentBodySpec; admissible_call_eq_ok
+private theorem CongruentStepLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (CongruentStepLoopSpec W) := by
+  unfold CongruentStepLoopSpec; admissible_call_eq_ok
+private theorem CongruentStepClosureSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (CongruentStepClosureSpec W) := by
+  unfold CongruentStepClosureSpec; admissible_call_eq_ok
+private theorem UnderCongruentStepSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (UnderCongruentStepSpec W) := by
+  unfold UnderCongruentStepSpec; admissible_call_eq_ok
+private theorem TelescopeSignatureSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (TelescopeSignatureSpec W) := by
+  unfold TelescopeSignatureSpec; admissible_call_eq_ok
+private theorem TelescopeSignatureClosureSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (TelescopeSignatureClosureSpec W) := by
+  unfold TelescopeSignatureClosureSpec; admissible_call_eq_ok
+private theorem DeclaredSignatureSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (DeclaredSignatureSpec W) := by
+  unfold DeclaredSignatureSpec; admissible_call_eq_ok
+private theorem SignatureSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (SignatureSpec W) := by
+  unfold SignatureSpec; admissible_call_eq_ok
+private theorem StaticProofSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (StaticProofSpec W) := by
+  unfold StaticProofSpec; admissible_call_eq_ok
+private theorem ProofIrrelevantSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ProofIrrelevantSpec W) := by
+  unfold ProofIrrelevantSpec; admissible_call_eq_ok
+private theorem ConvSpinesLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvSpinesLoopSpec W) := by
+  unfold ConvSpinesLoopSpec; admissible_call_eq_ok
+private theorem ConvSpinesSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvSpinesSpec W) := by
+  unfold ConvSpinesSpec; admissible_call_eq_ok
+private theorem ProbeSpinesLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ProbeSpinesLoopSpec W) := by
+  unfold ProbeSpinesLoopSpec; admissible_call_eq_ok
+private theorem ConvPisLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvPisLoopSpec W) := by
+  unfold ConvPisLoopSpec; admissible_call_eq_ok
+private theorem ConvPisClosureSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvPisClosureSpec W) := by
+  unfold ConvPisClosureSpec; admissible_call_eq_ok
+private theorem ConvPisSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvPisSpec W) := by
+  unfold ConvPisSpec; admissible_call_eq_ok
+private theorem BodyTypeSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (BodyTypeSpec W) := by
+  unfold BodyTypeSpec; admissible_call_eq_ok
+private theorem ConvLambdasLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvLambdasLoopSpec W) := by
+  unfold ConvLambdasLoopSpec; admissible_call_eq_ok
+private theorem ConvLambdasClosureSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvLambdasClosureSpec W) := by
+  unfold ConvLambdasClosureSpec; admissible_call_eq_ok
+private theorem ConvLambdasSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvLambdasSpec W) := by
+  unfold ConvLambdasSpec; admissible_call_eq_ok
+private theorem ConvEtaClosureSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvEtaClosureSpec W) := by
+  unfold ConvEtaClosureSpec; admissible_call_eq_ok
+private theorem ConvEtaSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvEtaSpec W) := by
+  unfold ConvEtaSpec; admissible_call_eq_ok
+private theorem ConvStructureEtaLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvStructureEtaLoopSpec W) := by
+  unfold ConvStructureEtaLoopSpec; admissible_call_eq_ok
+private theorem ConvStepSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvStepSpec W) := by
+  unfold ConvStepSpec; admissible_call_eq_ok
+private theorem ConvClosureSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvClosureSpec W) := by
+  unfold ConvClosureSpec; admissible_call_eq_ok
+private theorem ConvLoop0Spec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConvLoop0Spec W) := by
+  unfold ConvLoop0Spec; admissible_call_eq_ok
 
 private structure CoreContractPart1 (W : World) (fs : Proof.Core.Functions) : Prop where
   eval : EvalFnSpec W (Proof.Core.eval fs)
@@ -2866,6 +3603,44 @@ private structure CoreContractPart8 (W : World) (fs : Proof.Core.Functions) : Pr
   infer_compound_c2 : UnderInferFullClosureSpec W (Proof.Core.infer_compound.closure_2.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultVFailure.call_once fs)
   infer_compound_c4 : InferCompoundClosure4Spec W (Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once fs)
   check_argument : CheckArgumentSpec W (Proof.Core.check_argument fs)
+
+private structure CoreContractPart9 (W : World) (fs : Proof.Core.Functions) : Prop where
+  under_congruent_step : UnderCongruentStepSpec W (Proof.Core.under01Boolcongruent_stepclosure fs)
+  congruent : CongruentSpec W (Proof.Core.congruent fs)
+  congruent_body : CongruentBodySpec W (Proof.Core.congruent_body fs)
+  congruent_step_loop : CongruentStepLoopSpec W (Proof.Core.congruent_step_loop fs)
+  congruent_step : CongruentBodySpec W (Proof.Core.congruent_step fs)
+  congruent_step_c : CongruentStepClosureSpec W (Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFailure.call_once fs)
+  telescope_signature_c : TelescopeSignatureClosureSpec W (Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFailure.call_once fs)
+  telescope_signature : TelescopeSignatureSpec W (Proof.Core.telescope_signature fs)
+  declared_signature : DeclaredSignatureSpec W (Proof.Core.declared_signature fs)
+  signature : SignatureSpec W (Proof.Core.signature fs)
+  static_proof : StaticProofSpec W (Proof.Core.static_proof fs)
+  proof_irrelevant : ProofIrrelevantSpec W (Proof.Core.proof_irrelevant fs)
+  conv_spines_loop : ConvSpinesLoopSpec W (Proof.Core.conv_spines_loop fs)
+  conv_spines : ConvSpinesSpec W (Proof.Core.conv_spines fs)
+  probe_spines_loop : ProbeSpinesLoopSpec W (Proof.Core.probe_spines_loop fs)
+  probe_spines : ConvSpinesSpec W (Proof.Core.probe_spines fs)
+
+private structure CoreContractPart10 (W : World) (fs : Proof.Core.Functions) : Prop where
+  conv_pis_loop : ConvPisLoopSpec W (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop fs)
+  conv_pis_c : ConvPisClosureSpec W (Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut fs)
+  conv_pis : ConvPisSpec W (Proof.Core.conv_pis fs)
+  body_type : BodyTypeSpec W (Proof.Core.body_type fs)
+  conv_lambdas_loop : ConvLambdasLoopSpec W (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop fs)
+  conv_lambdas_c : ConvLambdasClosureSpec W (Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut fs)
+  conv_lambdas : ConvLambdasSpec W (Proof.Core.conv_lambdas fs)
+  conv_eta_c : ConvEtaClosureSpec W (Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once fs)
+  conv_eta : ConvEtaSpec W (Proof.Core.conv_eta fs)
+  conv_structure_eta_loop : ConvStructureEtaLoopSpec W (Proof.Core.conv_structure_eta_loop fs)
+  conv_structure_eta : ConvTypesSpec W (Proof.Core.conv_structure_eta fs)
+  conv_unit : ConvTypesSpec W (Proof.Core.conv_unit fs)
+  conv_cold : ConvStepSpec W (Proof.Core.conv_cold fs)
+  conv_delta : ConvStepSpec W (Proof.Core.conv_delta fs)
+  conv_step : ConvStepSpec W (Proof.Core.conv_step fs)
+  conv_c : ConvClosureSpec W (Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFailure.call_once fs)
+  conv_loop0 : ConvLoop0Spec W (Proof.Core.conv_loop0 fs)
+  conv : ConvTypesSpec W (Proof.Core.conv fs)
 
 private theorem CoreContractPart1_adm (W : World) {c : Proof.Core.Functions → Prop}
     (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
@@ -3043,6 +3818,48 @@ private theorem CoreContractPart8_adm (W : World) {c : Proof.Core.Functions → 
     infer_compound_c4 := Proof.Core.infer_compound.closure_4.Insts.CoreOpsFunctionFnOncePairMut5EngineVResultU32Failure.call_once.admissible _ (InferCompoundClosure4Spec_adm W) c hch (fun _ h => (hmem _ h).infer_compound_c4)
     check_argument := Proof.Core.check_argument.admissible _ (CheckArgumentSpec_adm W) c hch (fun _ h => (hmem _ h).check_argument) }
 
+private theorem CoreContractPart9_adm (W : World) {c : Proof.Core.Functions → Prop}
+    (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
+    CoreContractPart9 W (Lean.Order.CCPO.csup hch) :=
+  { under_congruent_step := Proof.Core.under01Boolcongruent_stepclosure.admissible _ (UnderCongruentStepSpec_adm W) c hch (fun _ h => (hmem _ h).under_congruent_step)
+    congruent := Proof.Core.congruent.admissible _ (CongruentSpec_adm W) c hch (fun _ h => (hmem _ h).congruent)
+    congruent_body := Proof.Core.congruent_body.admissible _ (CongruentBodySpec_adm W) c hch (fun _ h => (hmem _ h).congruent_body)
+    congruent_step_loop := Proof.Core.congruent_step_loop.admissible _ (CongruentStepLoopSpec_adm W) c hch (fun _ h => (hmem _ h).congruent_step_loop)
+    congruent_step := Proof.Core.congruent_step.admissible _ (CongruentBodySpec_adm W) c hch (fun _ h => (hmem _ h).congruent_step)
+    congruent_step_c := Proof.Core.congruent_step.closure.Insts.CoreOpsFunctionFnOncePairMut6EngineVResultBoolFailure.call_once.admissible _ (CongruentStepClosureSpec_adm W) c hch (fun _ h => (hmem _ h).congruent_step_c)
+    telescope_signature_c := Proof.Core.telescope_signature.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultSignatureFailure.call_once.admissible _ (TelescopeSignatureClosureSpec_adm W) c hch (fun _ h => (hmem _ h).telescope_signature_c)
+    telescope_signature := Proof.Core.telescope_signature.admissible _ (TelescopeSignatureSpec_adm W) c hch (fun _ h => (hmem _ h).telescope_signature)
+    declared_signature := Proof.Core.declared_signature.admissible _ (DeclaredSignatureSpec_adm W) c hch (fun _ h => (hmem _ h).declared_signature)
+    signature := Proof.Core.signature.admissible _ (SignatureSpec_adm W) c hch (fun _ h => (hmem _ h).signature)
+    static_proof := Proof.Core.static_proof.admissible _ (StaticProofSpec_adm W) c hch (fun _ h => (hmem _ h).static_proof)
+    proof_irrelevant := Proof.Core.proof_irrelevant.admissible _ (ProofIrrelevantSpec_adm W) c hch (fun _ h => (hmem _ h).proof_irrelevant)
+    conv_spines_loop := Proof.Core.conv_spines_loop.admissible _ (ConvSpinesLoopSpec_adm W) c hch (fun _ h => (hmem _ h).conv_spines_loop)
+    conv_spines := Proof.Core.conv_spines.admissible _ (ConvSpinesSpec_adm W) c hch (fun _ h => (hmem _ h).conv_spines)
+    probe_spines_loop := Proof.Core.probe_spines_loop.admissible _ (ProbeSpinesLoopSpec_adm W) c hch (fun _ h => (hmem _ h).probe_spines_loop)
+    probe_spines := Proof.Core.probe_spines.admissible _ (ConvSpinesSpec_adm W) c hch (fun _ h => (hmem _ h).probe_spines) }
+
+private theorem CoreContractPart10_adm (W : World) {c : Proof.Core.Functions → Prop}
+    (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
+    CoreContractPart10 W (Lean.Order.CCPO.csup hch) :=
+  { conv_pis_loop := Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop.admissible _ (ConvPisLoopSpec_adm W) c hch (fun _ h => (hmem _ h).conv_pis_loop)
+    conv_pis_c := Proof.Core.conv_pis.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut.admissible _ (ConvPisClosureSpec_adm W) c hch (fun _ h => (hmem _ h).conv_pis_c)
+    conv_pis := Proof.Core.conv_pis.admissible _ (ConvPisSpec_adm W) c hch (fun _ h => (hmem _ h).conv_pis)
+    body_type := Proof.Core.body_type.admissible _ (BodyTypeSpec_adm W) c hch (fun _ h => (hmem _ h).body_type)
+    conv_lambdas_loop := Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut_loop.admissible _ (ConvLambdasLoopSpec_adm W) c hch (fun _ h => (hmem _ h).conv_lambdas_loop)
+    conv_lambdas_c := Proof.Core.conv_lambdas.closure.Insts.CoreOpsFunctionFnMutTupleResultBoolFailure.call_mut.admissible _ (ConvLambdasClosureSpec_adm W) c hch (fun _ h => (hmem _ h).conv_lambdas_c)
+    conv_lambdas := Proof.Core.conv_lambdas.admissible _ (ConvLambdasSpec_adm W) c hch (fun _ h => (hmem _ h).conv_lambdas)
+    conv_eta_c := Proof.Core.conv_eta.closure.Insts.CoreOpsFunctionFnOncePairMut4EngineVResultBoolFailure.call_once.admissible _ (ConvEtaClosureSpec_adm W) c hch (fun _ h => (hmem _ h).conv_eta_c)
+    conv_eta := Proof.Core.conv_eta.admissible _ (ConvEtaSpec_adm W) c hch (fun _ h => (hmem _ h).conv_eta)
+    conv_structure_eta_loop := Proof.Core.conv_structure_eta_loop.admissible _ (ConvStructureEtaLoopSpec_adm W) c hch (fun _ h => (hmem _ h).conv_structure_eta_loop)
+    conv_structure_eta := Proof.Core.conv_structure_eta.admissible _ (ConvTypesSpec_adm W) c hch (fun _ h => (hmem _ h).conv_structure_eta)
+    conv_unit := Proof.Core.conv_unit.admissible _ (ConvTypesSpec_adm W) c hch (fun _ h => (hmem _ h).conv_unit)
+    conv_cold := Proof.Core.conv_cold.admissible _ (ConvStepSpec_adm W) c hch (fun _ h => (hmem _ h).conv_cold)
+    conv_delta := Proof.Core.conv_delta.admissible _ (ConvStepSpec_adm W) c hch (fun _ h => (hmem _ h).conv_delta)
+    conv_step := Proof.Core.conv_step.admissible _ (ConvStepSpec_adm W) c hch (fun _ h => (hmem _ h).conv_step)
+    conv_c := Proof.Core.conv.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultStepFailure.call_once.admissible _ (ConvClosureSpec_adm W) c hch (fun _ h => (hmem _ h).conv_c)
+    conv_loop0 := Proof.Core.conv_loop0.admissible _ (ConvLoop0Spec_adm W) c hch (fun _ h => (hmem _ h).conv_loop0)
+    conv := Proof.Core.conv.admissible _ (ConvTypesSpec_adm W) c hch (fun _ h => (hmem _ h).conv) }
+
 theorem CoreContract_admissible (W : World) :
     Lean.Order.admissible (CoreContract W) := by
   intro c hch hmem
@@ -3054,6 +3871,8 @@ theorem CoreContract_admissible (W : World) :
   have p6 := CoreContractPart6_adm W hch hmem
   have p7 := CoreContractPart7_adm W hch hmem
   have p8 := CoreContractPart8_adm W hch hmem
+  have p9 := CoreContractPart9_adm W hch hmem
+  have p10 := CoreContractPart10_adm W hch hmem
   exact
     { eval := p1.eval, eval_leaf := p1.eval_leaf, eval_memo := p1.eval_memo,
       eval_memo_c0 := p1.eval_memo_c0, eval_memo_c1 := p1.eval_memo_c1,
@@ -3130,6 +3949,24 @@ theorem CoreContract_admissible (W : World) :
       infer_compound_loop1 := p8.infer_compound_loop1,
       infer_compound := p8.infer_compound, infer_compound_c := p8.infer_compound_c,
       infer_compound_c2 := p8.infer_compound_c2, infer_compound_c4 := p8.infer_compound_c4,
-      check_argument := p8.check_argument }
+      check_argument := p8.check_argument,
+      under_congruent_step := p9.under_congruent_step, congruent := p9.congruent,
+      congruent_body := p9.congruent_body, congruent_step_loop := p9.congruent_step_loop,
+      congruent_step := p9.congruent_step, congruent_step_c := p9.congruent_step_c,
+      telescope_signature_c := p9.telescope_signature_c,
+      telescope_signature := p9.telescope_signature,
+      declared_signature := p9.declared_signature, signature := p9.signature,
+      static_proof := p9.static_proof, proof_irrelevant := p9.proof_irrelevant,
+      conv_spines_loop := p9.conv_spines_loop, conv_spines := p9.conv_spines,
+      probe_spines_loop := p9.probe_spines_loop, probe_spines := p9.probe_spines,
+      conv_pis_loop := p10.conv_pis_loop, conv_pis_c := p10.conv_pis_c,
+      conv_pis := p10.conv_pis, body_type := p10.body_type,
+      conv_lambdas_loop := p10.conv_lambdas_loop, conv_lambdas_c := p10.conv_lambdas_c,
+      conv_lambdas := p10.conv_lambdas, conv_eta_c := p10.conv_eta_c,
+      conv_eta := p10.conv_eta, conv_structure_eta_loop := p10.conv_structure_eta_loop,
+      conv_structure_eta := p10.conv_structure_eta, conv_unit := p10.conv_unit,
+      conv_cold := p10.conv_cold, conv_delta := p10.conv_delta,
+      conv_step := p10.conv_step, conv_c := p10.conv_c,
+      conv_loop0 := p10.conv_loop0, conv := p10.conv }
 
 end Layered.Nbe.Physical

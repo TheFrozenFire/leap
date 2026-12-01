@@ -381,16 +381,11 @@ theorem k_constructor_step {W : World} {fs : Proof.Core.Functions}
                                     ((G5.handles.val val4).join (G5.handles.val tyW)).Refines
                                       (G.handles.val major) :=
                                   origin_join_refines_of_parts hctU0 hty'U5
-                                obtain ⟨dir, hdirT, hdirF⟩ := hconvPost rfl
-                                cases dir with
-                                | true =>
-                                  exact .kCtor (dir := true) h1 h2 hiEq (hforBvs.length_eq ▸ hparamsLe) hdi hdiKind
-                                    hHead ⟨cCls, hFitsC, rfl⟩ h3 h4
-                                    (fun _ => hdirT rfl Δ' hcur (hConvRef Δ' hallow)) (fun h => by cases h)
-                                | false =>
-                                  exact .kCtor (dir := false) h1 h2 hiEq (hforBvs.length_eq ▸ hparamsLe) hdi hdiKind
-                                    hHead ⟨cCls, hFitsC, rfl⟩ h3 h4
-                                    (fun h => by cases h) (fun _ => hdirF rfl Δ' hcur (hConvRef Δ' hallow))
+                                rcases hconvPost rfl Δ' hcur (hConvRef Δ' hallow) with hdirT | hdirF
+                                · exact .kCtor (dir := true) h1 h2 hiEq (hforBvs.length_eq ▸ hparamsLe) hdi hdiKind
+                                    hHead ⟨cCls, hFitsC, rfl⟩ h3 h4 (fun _ => hdirT) (fun h => by cases h)
+                                · exact .kCtor (dir := false) h1 h2 hiEq (hforBvs.length_eq ▸ hparamsLe) hdi hdiKind
+                                    hHead ⟨cCls, hFitsC, rfl⟩ h3 h4 (fun h => by cases h) (fun _ => hdirF)
                     | _ =>
                       rw [hkind] at h
                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -1760,17 +1755,11 @@ theorem constructor_of_family_loop_step {W : World} {fs : Proof.Core.Functions}
               list_take_drop_cons hlt (hforE.length_eq ▸ hEndE)]
           have hJoinRef : ((G.handles.val caV).join (G.handles.val eaV)).Refines o :=
             origin_join_refines_of_parts (hcU caV hcaMem) (heU eaV heaMem)
-          obtain ⟨dir, hdirT, hdirF⟩ := hconvPost rfl
+          have hConv1 := hconvPost rfl
           refine ⟨G2, hp12, fun Δ' hcur hallow => ?_⟩
-          cases dir with
-          | true =>
-            exact .convArgsCons (dir := true)
-              (fun _ => ((hdirT rfl).mono_locals hp2.ghost.locals) Δ' hcur (hJoinRef Δ' hallow))
-              (fun h => by cases h) (hEvRest Δ' hcur hallow)
-          | false =>
-            exact .convArgsCons (dir := false) (fun h => by cases h)
-              (fun _ => ((hdirF rfl).mono_locals hp2.ghost.locals) Δ' hcur (hJoinRef Δ' hallow))
-              (hEvRest Δ' hcur hallow)
+          rcases ConversionEvidence.mono_locals hp2.ghost.locals hConv1 Δ' hcur (hJoinRef Δ' hallow) with hdirT | hdirF
+          · exact .convArgsCons (dir := true) (fun _ => hdirT) (fun h => by cases h) (hEvRest Δ' hcur hallow)
+          · exact .convArgsCons (dir := false) (fun h => by cases h) (fun _ => hdirF) (hEvRest Δ' hcur hallow)
         · obtain ⟨G2, hp2, hfalse⟩ := hrec.2 res en' hc
           exact ⟨G2, hp1.trans hp2, hfalse⟩
 
@@ -2000,17 +1989,11 @@ theorem same_family_instance_loop_step {W : World} {fs : Proof.Core.Functions}
               list_take_drop_cons hlt (hforE.length_eq ▸ hEndE)]
           have hJoinRef : ((G.handles.val aV).join (G.handles.val eV)).Refines o :=
             origin_join_refines_of_parts (haU aV haMem) (heU eV heMem)
-          obtain ⟨dir, hdirT, hdirF⟩ := hconvPost rfl
+          have hConv1 := hconvPost rfl
           refine ⟨G2, hp12, fun Δ' hcur hallow => ?_⟩
-          cases dir with
-          | true =>
-            exact .convArgsCons (dir := true)
-              (fun _ => ((hdirT rfl).mono_locals hp2.ghost.locals) Δ' hcur (hJoinRef Δ' hallow))
-              (fun h => by cases h) (hEvRest Δ' hcur hallow)
-          | false =>
-            exact .convArgsCons (dir := false) (fun h => by cases h)
-              (fun _ => ((hdirF rfl).mono_locals hp2.ghost.locals) Δ' hcur (hJoinRef Δ' hallow))
-              (hEvRest Δ' hcur hallow)
+          rcases ConversionEvidence.mono_locals hp2.ghost.locals hConv1 Δ' hcur (hJoinRef Δ' hallow) with hdirT | hdirF
+          · exact .convArgsCons (dir := true) (fun _ => hdirT) (fun h => by cases h) (hEvRest Δ' hcur hallow)
+          · exact .convArgsCons (dir := false) (fun h => by cases h) (fun _ => hdirF) (hEvRest Δ' hcur hallow)
         · obtain ⟨G2, hp2, hfalse⟩ := hrec.2 res en' hc
           exact ⟨G2, hp1.trans hp2, hfalse⟩
 

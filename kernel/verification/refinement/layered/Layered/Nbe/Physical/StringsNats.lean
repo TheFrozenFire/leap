@@ -638,8 +638,8 @@ theorem string_type_step {W : World} {fs : Proof.Core.Functions}
                     | true =>
                       obtain ⟨⟨old, hm⟩, hhm, hcall⟩ := bind_eq_ok hcall
                       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hcall)
-                      obtain ⟨dir, hDirT, hDirF⟩ := hconvPost rfl
-                      rw [hActO, hStrO7, LocalOrigin.join_independent_left] at hDirT hDirF
+                      have hConvEv := hconvPost rfl
+                      rw [hActO, hStrO7, LocalOrigin.join_independent_left] at hConvEv
                       obtain ⟨dStr, hdStr, hdParams, hdSafe⟩ := hPinD2 strName hKnStr
                       have hFullEv : ScopedEvidence W G8 .independent Δ.scope
                           (.stringType .full (.str e) (.neutral (.const strName [] cStr) [])) := by
@@ -651,12 +651,15 @@ theorem string_type_step {W : World} {fs : Proof.Core.Functions}
                         have hinfoEq : info2 = info := Option.some.inj (hinfo2.symm.trans hinfo)
                         subst hinfoEq
                         refine ⟨info2, hinfo2, fun Δ' hcur hp hsc hu hpa hal => ?_⟩
-                        exact .stringFull (dir := dir) hWNode hKnStr hNmStr hdStr hdParams (fun _ => hdSafe)
-                          (hListDer Δ' hcur hp hsc hu hpa hal) hKnOl hNmOl
-                          (Evidence.mono_locals (hp7.trans hp8).ghost.locals hCtorEv Δ' hcur trivial)
-                          (hActDer Δ' hcur hp hsc hu hpa hal)
-                          (fun hdt => hDirT hdt Δ' hcur trivial)
-                          (fun hdf => hDirF hdf Δ' hcur trivial)
+                        rcases hConvEv Δ' hcur trivial with hdt | hdf
+                        · exact .stringFull (dir := true) hWNode hKnStr hNmStr hdStr hdParams (fun _ => hdSafe)
+                            (hListDer Δ' hcur hp hsc hu hpa hal) hKnOl hNmOl
+                            (Evidence.mono_locals (hp7.trans hp8).ghost.locals hCtorEv Δ' hcur trivial)
+                            (hActDer Δ' hcur hp hsc hu hpa hal) (fun _ => hdt) (fun h => by cases h)
+                        · exact .stringFull (dir := false) hWNode hKnStr hNmStr hdStr hdParams (fun _ => hdSafe)
+                            (hListDer Δ' hcur hp hsc hu hpa hal) hKnOl hNmOl
+                            (Evidence.mono_locals (hp7.trans hp8).ghost.locals hCtorEv Δ' hcur trivial)
+                            (hActDer Δ' hcur hp hsc hu hpa hal) (fun h => by cases h) (fun _ => hdf)
                       have hStrEvIns : ScopedEvidence W G8 .independent self8.scope.val
                           (.stringType .full (.str e) (.neutral (.const strName [] (W.cls strName)) [])) := by
                         rw [hp8.inv.frame.scope, ← hcStrW]

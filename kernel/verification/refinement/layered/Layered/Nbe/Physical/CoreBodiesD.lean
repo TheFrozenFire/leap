@@ -3,7 +3,7 @@ import Layered.CoreBlock
 /-!
 # Pre-Reduced `Proof.Core` Component Bodies for Batch D
 
-Invokes `core_component_body` once for each of the 23 Batch D components:
+Invokes `core_component_body` once for each of the 22 Batch D components:
 - `spine_type` (2): `spine_type_loop`, `spine_type`
 - `checked_type` (6): `checked_head_type`, `checked_type`, `checked_type.closure`,
   `checked_type.closure.closure`, `checked_type.closure.closure_1`,

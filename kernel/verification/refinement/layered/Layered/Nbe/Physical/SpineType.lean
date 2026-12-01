@@ -379,11 +379,7 @@ theorem spine_type_loop_step {W : World} {fs : Proof.Core.Functions}
                   · obtain ⟨info, hinfo, hder⟩ := hevTa.mono hp4.ghost.locals hp4.ghost.scopes
                     exact ⟨info, hinfo, fun Δ' hcur hp' hsc' hu' hpa' hΔ' =>
                       hder Δ' hcur hp' hsc' hu' hpa' (haUs2 Δ' hΔ')⟩
-                  · obtain ⟨dir, hdirT, hdirF⟩ := hconvOut rfl
-                    intro Δ' hcur hΔ'
-                    cases dir with
-                    | true => exact .inl (hdirT rfl Δ' hcur (hjoinRef Δ' hΔ'))
-                    | false => exact .inr (hdirF rfl Δ' hcur (hjoinRef Δ' hΔ'))
+                  · exact fun Δ' hcur hΔ' => hconvOut rfl Δ' hcur (hjoinRef Δ' hΔ')
                 | false =>
                   simp only [Bool.false_eq_true, ↓reduceIte] at hs6
                   obtain ⟨i1, hi1, hs6⟩ := bind_eq_ok hs6
