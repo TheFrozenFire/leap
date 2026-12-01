@@ -1459,7 +1459,7 @@ impl Core for Meta {
         std::mem::replace(&mut self.recursion_depth, depth)
     }
     fn replace_core_budget(&mut self, budget: (u64, u64)) -> (u64, u64) {
-        let outer = (self.hb.core_init, self.opts.max_heartbeats * 1000);
+        let outer = (self.hb.core_init, self.opts.max_heartbeats.saturating_mul(1000));
         self.hb.core_init = budget.0;
         self.opts.max_heartbeats = budget.1 / 1000;
         outer

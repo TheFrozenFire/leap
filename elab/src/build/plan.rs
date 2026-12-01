@@ -50,7 +50,7 @@ pub struct Target {
 }
 
 /// An executable target: its root module and its file's path (relative to the workspace, as Lake writes it).
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Exe {
     pub root: String,
     pub file: PathBuf,

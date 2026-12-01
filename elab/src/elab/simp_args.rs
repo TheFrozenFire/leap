@@ -3,7 +3,7 @@
 //! `SimpTheorems.erase`), the hypotheses of `*` last. The results per argument are what the unused-argument linter and
 //! `simp?` read.
 use super::Elab;
-use super::simp::{LocalThm, SimpCtx};
+use super::simp::{LocalProof, LocalThm, SimpCtx};
 use super::simp_stats::{Origin, OriginId};
 use crate::core::Core;
 use crate::expr::{E, Expr};
@@ -436,14 +436,38 @@ impl<C: Core> Elab<C> {
 
     /// `uneraseSimpEntry` then `addSimpEntry`: a theorem no longer erased, added (`addSimpTheorem`, the forward
     /// theorem of a `←` one erased if present: `eraseFwdIfBwd`); a declaration to unfold.
+    /// Lean's `BEq SimpTheorem`: two local simp theorems match when their proof terms are equal (`Expr.eqv`).
+    fn local_proof_eq(&self, a: LocalProof, b: LocalProof) -> bool {
+        match (a, b) {
+            (LocalProof::Const(x), LocalProof::Const(y)) => x == y,
+            (LocalProof::ConstPre(x, i, r), LocalProof::ConstPre(y, j, s)) => x == y && i == j && r == s,
+            (LocalProof::Eqn1(x), LocalProof::Eqn1(y)) => x == y,
+            (LocalProof::Term(x, _), LocalProof::Term(y, _)) => self.m.st_ref().expr_eqv(x, y),
+            _ => false,
+        }
+    }
+
     pub(crate) fn apply_simp_entry(&mut self, ctx: &mut SimpCtx, e: SimpEntry) {
         ctx.overlay_version += 1;
         match e {
             SimpEntry::Thm(thm) => {
                 self.note_added_origin(ctx, &thm.origin);
-                let i = ctx.local.len() as u32;
-                if thm.post { ctx.local_post.insert(&thm.keys, i) } else { ctx.local_pre.insert(&thm.keys, i) }
-                ctx.local.push(thm);
+                // Lean's `DiscrTree.insertVal` with `BEq SimpTheorem` (`e₁.proof == e₂.proof`, issue #2155):
+                // if this leaf already holds a theorem with the same proof, replace it in place rather than
+                // keeping a duplicate entry with a stale origin (e.g. `simp_all [h]` where `[h]` adds `.stx`
+                // and `SimpAll.initEntries` then replaces it with `.fvar h`).
+                let scope_start = ctx.local_scope_start;
+                if let Some(slot) = ctx.local[scope_start..].iter_mut().find(|prev| {
+                    prev.post == thm.post
+                        && self.local_proof_eq(prev.proof, thm.proof)
+                        && prev.keys == thm.keys
+                }) {
+                    *slot = thm;
+                } else {
+                    let i = ctx.local.len() as u32;
+                    if thm.post { ctx.local_post.insert(&thm.keys, i) } else { ctx.local_pre.insert(&thm.keys, i) }
+                    ctx.local.push(thm);
+                }
             }
             SimpEntry::ToUnfold(n) => {
                 ctx.unfold.insert(n);
