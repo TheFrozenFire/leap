@@ -1,12 +1,11 @@
 import Layered.Terms.MetaExact
 
 /-!
-# Term Metadata (`scope_backend.rs`: `Meta::free`)
+# Term Metadata (`scope_backend.rs`: `Storage::meta_of`)
 
-Every term cell carries metadata computed by `Storage::meta_of` when the cell is created. Its
-`free` field is one more than the largest free variable of the term the cell decodes to (`0` for a
-closed one); `abstract_range`, `abstract_free` and `has_free` short-circuit on it. `ArenasOK`
-states that every cell decodes and that its `free` field is exact; `Terms::node` keeps it.
+Every term cell carries metadata computed by `Storage::meta_of` when the cell is created.
+`ArenasOK` states that every cell decodes and that its metadata is exact (`MetaExact`) for the
+term it decodes to; `Terms::node` keeps it.
 -/
 
 set_option autoImplicit false
@@ -17,15 +16,21 @@ open Leap.Refinement.Terms
 namespace Layered.Terms
 
 /-- The node and metadata arenas: in memory and in step, every node cell decodes, and its
-metadata's `free` field is exact. -/
+metadata is exact for its decoding. -/
 structure ArenasOK (nodes : verified_arena.Arena expr_ast.Node)
     (metas : verified_arena.Arena scope_backend.Meta) : Prop where
   nodesWF : InMemoryArenaWF nodes
   metasWF : InMemoryArenaWF metas
   len : arenaLen metas = arenaLen nodes
   decodes : ∀ e : U32, e.val < arenaLen nodes → ∃ raw, RawTermDenotes (arenaCell nodes) e raw
-  free : ∀ (e : U32) (m : scope_backend.Meta) (raw : RawTerm), arenaCell metas e.val = some m →
-    RawTermDenotes (arenaCell nodes) e raw → m.free.val = raw.freeBound
+  exact : ∀ (e : U32) (m : scope_backend.Meta) (raw : RawTerm), arenaCell metas e.val = some m →
+    RawTermDenotes (arenaCell nodes) e raw → MetaExact m raw
+
+theorem ArenasOK.free {nodes : verified_arena.Arena expr_ast.Node}
+    {metas : verified_arena.Arena scope_backend.Meta} (h : ArenasOK nodes metas) :
+    ∀ (e : U32) (m : scope_backend.Meta) (raw : RawTerm), arenaCell metas e.val = some m →
+      RawTermDenotes (arenaCell nodes) e raw → m.free.val = raw.freeBound :=
+  fun e m raw hm hr => (h.exact e m raw hm hr).free
 
 /-- `ArenasOK` for a term storage. -/
 def TermStoreOK (s : scope_backend.Storage) : Prop := ArenasOK s.nodes s.«meta»
@@ -33,49 +38,42 @@ def TermStoreOK (s : scope_backend.Storage) : Prop := ArenasOK s.nodes s.«meta�
 theorem TermStoreOK.wf {s : scope_backend.Storage} (h : TermStoreOK s) : StorageWF s :=
   ⟨h.nodesWF, h.metasWF, h.len⟩
 
-/-! ### Metadata constructors keep `free` -/
+/-! ### Default and leaf metadata -/
 
-theorem meta_new_free {l mk : U64} {f : U32} {p : Bool} {m : scope_backend.Meta}
-    (h : scope_backend.Meta.new l mk f p = ok m) : m.free = f := by
-  unfold scope_backend.Meta.new at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  split at h
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h; rfl
-  · obtain ⟨_, _, h⟩ := bind_eq_ok h
-    cases Result.ok_injective h; rfl
-
-theorem meta_combine_free {a b : scope_backend.Meta} {binder : Bool} {f : U32}
-    {m : scope_backend.Meta} (h : scope_backend.Meta.combine a b binder f = ok m) : m.free = f := by
-  unfold scope_backend.Meta.combine at h
-  obtain ⟨s, hs, h⟩ := bind_eq_ok h
-  cases s with
-  | inl _ =>
-    cases binder <;>
-    · obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      obtain ⟨_, _, h⟩ := bind_eq_ok h
-      exact meta_new_free h
-  | inr m' =>
-    cases Result.ok_injective h
-    split at hs
-    · split at hs
-      · split at hs
-        · iterate 6 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-          cases Result.ok_injective hs; rfl
-        · iterate 5 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
-          cases Result.ok_injective hs; rfl
-      · cases Result.ok_injective hs
-    · cases Result.ok_injective hs
-
-theorem meta_default_free {m : scope_backend.Meta}
-    (h : scope_backend.Meta.Insts.CoreDefaultDefault.default = ok m) : m.free.val = 0 := by
+theorem meta_default_spec {m : scope_backend.Meta}
+    (h : scope_backend.Meta.Insts.CoreDefaultDefault.default = ok m) :
+    m.support_or_bound.val = 0 ∧ m.short_bound = 0#u16 ∧ m.key_support = .Closed ∧ m.free.val = 0 := by
   unfold scope_backend.Meta.Insts.CoreDefaultDefault.default at h
+  obtain ⟨_, hks, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h; rfl
+  cases Result.ok_injective h
+  unfold scope_backend.KeySupport.Insts.CoreDefaultDefault.default at hks
+  cases Result.ok_injective hks
+  exact ⟨rfl, rfl, rfl, rfl⟩
+
+/-- Default metadata with free bound `fv` is exact for a closed term without loose indices. -/
+theorem exact_of_default {m : scope_backend.Meta} {raw : RawTerm}
+    (hd : scope_backend.Meta.Insts.CoreDefaultDefault.default = ok m)
+    (hl : raw.looseBound = 0) (ho : ∀ i, ¬ raw.Occurs i) (fv : U32) (hf : fv.val = raw.freeBound) :
+    MetaExact { m with free := fv } raw := by
+  obtain ⟨hsob, hsb, hks, _⟩ := meta_default_spec hd
+  have hne : (0#u16 : U16) ≠ core.num.U16.MAX := fun he => by
+    have := congrArg UScalar.val he
+    rw [u16max_val] at this
+    cases this
+  refine ⟨hf, fun _ => ?_, fun he => absurd (hsb ▸ he) hne, fun _ => fun _ i => ?_, ?_, ?_⟩
+  · change m.short_bound.val = _; rw [hsb, hl]; rfl
+  · change (i < 64 ∧ m.support_or_bound.val.testBit i = true) ↔ _
+    rw [hsob, Nat.zero_testBit]
+    exact ⟨fun h => (by cases h.2), fun h => absurd h (ho i)⟩
+  · change m.key_support = .Closed ↔ m.short_bound = 0#u16
+    exact ⟨fun _ => hsb, fun _ => hks⟩
+  · change m.key_support = .Masked → _
+    rw [hks]; intro h; cases h
+
+theorem MetaExact.withPoly {m : scope_backend.Meta} {raw : RawTerm} (h : MetaExact m raw) (p : Bool) :
+    MetaExact { m with polymorphic := p } raw :=
+  ⟨h.free, h.sbound, h.lbound, h.mask, h.closed, h.masked⟩
 
 private theorem max_free_val {a b c : U32} (h : verified_metadata.max_free a b = ok c) :
     c.val = max a.val b.val := by
@@ -99,25 +97,33 @@ private theorem meta_child {s : scope_backend.Storage} {a : U32} {m : scope_back
   have := arena_index_cell hok.metasWF h
   rwa [cast_usize_val] at this
 
-/-- `Storage::meta_of` (`scope_backend.rs:368-402`): the `free` field of a new cell's metadata is
-the free bound of the term the node decodes to over the existing cells. -/
-theorem meta_of_free {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
+/-- `Storage::meta_of` (`scope_backend.rs:368-402`): a new cell's metadata is exact for the term
+the node decodes to over the existing cells. -/
+theorem meta_of_exact {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
     {m : scope_backend.Meta} {raw : RawTerm} (hok : TermStoreOK s)
     (h : scope_backend.Storage.meta_of s node leaf = ok (some m))
-    (hr : RawOfNode (arenaCell s.nodes) node raw) : m.free.val = raw.freeBound := by
+    (hr : RawOfNode (arenaCell s.nodes) node raw) : MetaExact m raw := by
   unfold scope_backend.Storage.meta_of at h
   cases node <;> simp only [RawOfNode] at hr
   case Bound i =>
     subst hr
-    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨lo, hlo, h⟩ := bind_eq_ok h
+    have hlv : lo.val = (RawTerm.bound i.val).looseBound := variable_bound_val hlo
     split at h
-    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    · rename_i hi
+      have hi' : i.val < 64 := hi
+      obtain ⟨mk, hmk, h⟩ := bind_eq_ok h
       obtain ⟨m', hm', h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      rw [meta_new_free hm']; rfl
+      refine meta_new_exact hm' hlv (fun _ k => ?_) rfl
+      rw [u64_shl_one hi' hmk, Nat.testBit_two_pow]
+      simp only [RawTerm.Occurs, decide_eq_true_eq]
+      constructor
+      · exact fun h => h.2
+      · intro h; exact ⟨by omega, h⟩
     · obtain ⟨m', hm', h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      rw [meta_new_free hm']; rfl
+      exact meta_new_exact hm' hlv (MaskP.all _) rfl
   case Free i =>
     subst hr
     simp only [lift, bind_ok] at h
@@ -125,6 +131,9 @@ theorem meta_of_free {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : 
     · rename_i val hval
       obtain ⟨m', hm', h⟩ := bind_eq_ok h
       cases Result.ok_injective h
+      refine exact_of_default hm' ?_ ?_ val ?_
+      · rfl
+      · intro _ h; exact h
       have := U32.checked_add_bv_spec i 1#u32
       rw [hval] at this
       obtain ⟨_, hv, _⟩ := this
@@ -137,7 +146,10 @@ theorem meta_of_free {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : 
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
     obtain ⟨m', hm', h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    rw [meta_combine_free hm', max_free_val hi, hok.free _ _ _ (meta_child hok ha1) ha,
+    refine meta_combine_exact hm' (hok.exact _ _ _ (meta_child hok ha1) ha)
+      (hok.exact _ _ _ (meta_child hok hb1) hb) (by simp [RawTerm.looseBound])
+      (fun _ => by simp [RawTerm.Occurs]) ?_
+    rw [max_free_val hi, hok.free _ _ _ (meta_child hok ha1) ha,
       hok.free _ _ _ (meta_child hok hb1) hb]
     rfl
   case Lam a b =>
@@ -147,7 +159,10 @@ theorem meta_of_free {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : 
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
     obtain ⟨m', hm', h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    rw [meta_combine_free hm', max_free_val hi, hok.free _ _ _ (meta_child hok ha1) ha,
+    refine meta_combine_exact hm' (hok.exact _ _ _ (meta_child hok ha1) ha)
+      (hok.exact _ _ _ (meta_child hok hb1) hb) (by simp [RawTerm.looseBound])
+      (fun _ => by simp [RawTerm.Occurs]) ?_
+    rw [max_free_val hi, hok.free _ _ _ (meta_child hok ha1) ha,
       hok.free _ _ _ (meta_child hok hb1) hb]
     rfl
   case Pi a b =>
@@ -157,7 +172,10 @@ theorem meta_of_free {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : 
     obtain ⟨i, hi, h⟩ := bind_eq_ok h
     obtain ⟨m', hm', h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    rw [meta_combine_free hm', max_free_val hi, hok.free _ _ _ (meta_child hok ha1) ha,
+    refine meta_combine_exact hm' (hok.exact _ _ _ (meta_child hok ha1) ha)
+      (hok.exact _ _ _ (meta_child hok hb1) hb) (by simp [RawTerm.looseBound])
+      (fun _ => by simp [RawTerm.Occurs]) ?_
+    rw [max_free_val hi, hok.free _ _ _ (meta_child hok ha1) ha,
       hok.free _ _ _ (meta_child hok hb1) hb]
     rfl
   case Let a v b =>
@@ -165,50 +183,75 @@ theorem meta_of_free {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : 
     obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
     obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
     obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
-    iterate 10 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    have ea := hok.exact _ _ _ (meta_child hok ha1) ha
+    have ev := hok.exact _ _ _ (meta_child hok hv1) hv
+    have eb := hok.exact _ _ _ (meta_child hok hb1) hb
+    obtain ⟨i, hi, h⟩ := bind_eq_ok h
+    obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    obtain ⟨i3, hi3, h⟩ := bind_eq_ok h
+    obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
+    obtain ⟨i5, hi5, h⟩ := bind_eq_ok h
+    obtain ⟨i6, hi6, h⟩ := bind_eq_ok h
+    obtain ⟨i7, hi7, h⟩ := bind_eq_ok h
+    obtain ⟨i8, hi8, h⟩ := bind_eq_ok h
+    obtain ⟨i9, hi9, h⟩ := bind_eq_ok h
     obtain ⟨i10, hi10, h⟩ := bind_eq_ok h
     obtain ⟨i11, hi11, h⟩ := bind_eq_ok h
-    have hfree : i11.val = (RawTerm.letE ra rv rb).freeBound := by
-      rw [max_free_val hi11, max_free_val hi10, hok.free _ _ _ (meta_child hok ha1) ha,
-        hok.free _ _ _ (meta_child hok hv1) hv, hok.free _ _ _ (meta_child hok hb1) hb]
+    have hl : i3.val = (RawTerm.letE ra rv rb).looseBound := by
+      rw [let_bound_val hi3, ea.loose_ok hi, ev.loose_ok hi1, eb.loose_ok hi2]
       rfl
-    rw [← hfree]
+    have hmk : MaskP i9 (RawTerm.letE ra rv rb).Occurs :=
+      (union_maskP hi9 (union_maskP hi6 (ea.mask_ok hi4) (ev.mask_ok hi5))
+        (under_maskP hi8 (eb.mask_ok hi7))).congr (fun _ => by simp [RawTerm.Occurs, or_assoc])
+    have hfree : i11.val = (RawTerm.letE ra rv rb).freeBound := by
+      rw [max_free_val hi11, max_free_val hi10, ea.free, ev.free, eb.free]
+      rfl
     split at h
     · obtain ⟨m', hm', h⟩ := bind_eq_ok h
-      cases Result.ok_injective h; rw [meta_new_free hm']
+      cases Result.ok_injective h; exact meta_new_exact hm' hl hmk hfree
     · split at h
       · obtain ⟨m', hm', h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; rw [meta_new_free hm']
+        cases Result.ok_injective h; exact meta_new_exact hm' hl hmk hfree
       · obtain ⟨m', hm', h⟩ := bind_eq_ok h
-        cases Result.ok_injective h; rw [meta_new_free hm']
+        cases Result.ok_injective h; exact meta_new_exact hm' hl hmk hfree
   case Proj n i a =>
     obtain ⟨ra, rfl, ha⟩ := hr
     obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    rw [hok.free _ _ _ (meta_child hok ha1) ha]
-    rfl
+    exact (hok.exact _ _ _ (meta_child hok ha1) ha).congr rfl rfl (fun _ => Iff.rfl)
   case Nat k =>
     subst hr
     obtain ⟨m', hm', h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    rw [meta_default_free hm']; rfl
+    refine exact_of_default hm' ?_ ?_ _ ?_
+    · rfl
+    · intro _ h; exact h
+    · exact (meta_default_spec hm').2.2.2
   case Str t =>
     subst hr
     obtain ⟨m', hm', h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    rw [meta_default_free hm']; rfl
+    refine exact_of_default hm' ?_ ?_ _ ?_
+    · rfl
+    · intro _ h; exact h
+    · exact (meta_default_spec hm').2.2.2
   case «Sort» l =>
     subst hr
     obtain ⟨m', hm', h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    have := meta_default_free hm'
-    exact this
+    refine (exact_of_default hm' ?_ ?_ _ ?_).withPoly leaf
+    · rfl
+    · intro _ h; exact h
+    · exact (meta_default_spec hm').2.2.2
   case Const n us =>
     subst hr
     obtain ⟨m', hm', h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    have := meta_default_free hm'
-    exact this
+    refine (exact_of_default hm' ?_ ?_ _ ?_).withPoly leaf
+    · rfl
+    · intro _ h; exact h
+    · exact (meta_default_spec hm').2.2.2
 
 /-! ### `ArenasOK` is kept by `Terms::node` -/
 
@@ -254,7 +297,7 @@ theorem push_ok {nodes nodes' : verified_arena.Arena expr_ast.Node}
     {m : scope_backend.Meta} {len : Usize} (hok : ArenasOK nodes metas)
     (hlen : verified_arena.Arena.len nodes = ok len)
     (hcb : NodeChildrenBefore node len.val)
-    (hm : ∀ raw, RawOfNode (arenaCell nodes) node raw → m.free.val = raw.freeBound)
+    (hm : ∀ raw, RawOfNode (arenaCell nodes) node raw → MetaExact m raw)
     (hn : verified_arena.Arena.push nodes node = ok nodes')
     (hmeta : verified_arena.Arena.push metas m = ok metas') :
     ArenasOK nodes' metas' ∧ ArenaExtends nodes nodes' ∧ arenaCell nodes' len.val = some node := by
@@ -294,9 +337,9 @@ theorem push_ok {nodes nodes' : verified_arena.Arena expr_ast.Node}
         rw [hok.len, ← hl] at this; exact this
       obtain ⟨raw0, h0⟩ := hdec0 e hlt
       rw [hraw.functional (h0.mono hx)]
-      exact hok.free e mt raw0 hmt h0
+      exact hok.exact e mt raw0 hmt h0
 
-#print axioms meta_of_free
+#print axioms meta_of_exact
 #print axioms push_ok
 
 theorem free_variable_ok {s s' : scope_backend.Storage} {var i : U32} (hok : TermStoreOK s)
@@ -344,10 +387,13 @@ theorem free_variable_ok {s s' : scope_backend.Storage} {var i : U32} (hok : Ter
         obtain ⟨c, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         have hfree : ∀ raw, RawOfNode (arenaCell s.nodes) (.Free var) raw →
-            ({ m with free := val } : scope_backend.Meta).free.val = raw.freeBound := by
+            MetaExact { m with free := val } raw := by
           intro raw hr
           simp only [RawOfNode] at hr
           subst hr
+          refine exact_of_default hm ?_ ?_ val ?_
+          · rfl
+          · intro _ h; exact h
           have := U32.checked_add_bv_spec var 1#u32
           rw [hval] at this
           obtain ⟨_, hv, _⟩ := this
@@ -396,7 +442,7 @@ theorem storage_node_ok {s s' : scope_backend.Storage} {node : expr_ast.Node} {l
           | some m =>
             obtain ⟨a, ha, h⟩ := bind_eq_ok h
             obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-            obtain ⟨hok', _, _⟩ := push_ok hok hlen hcb (fun raw hr => meta_of_free hok ho1 hr) ha ha1
+            obtain ⟨hok', _, _⟩ := push_ok hok hlen hcb (fun raw hr => meta_of_exact hok ho1 hr) ha ha1
             split at h
             · obtain ⟨_, _, h⟩ := bind_eq_ok h
               obtain ⟨_, _, h⟩ := bind_eq_ok h

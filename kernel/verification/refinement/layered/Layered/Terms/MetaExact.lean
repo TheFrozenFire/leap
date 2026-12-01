@@ -122,7 +122,7 @@ theorem u64_shl_one {a : U32} {z : U64} (ha : a.val < 64)
   rw [show UScalar.size UScalarTy.U64 = 2 ^ 64 by simp [U64.size, U64.numBits]]
   exact Nat.pow_lt_pow_right (by norm_num) ha
 
-theorem u16_sat_sub_val (b x : U16) (hx : x.val ≤ b.val) :
+theorem u16_sat_sub_val (b x : U16) :
     (core.num.U16.saturating_sub b x).val = b.val - x.val := by
   change (BitVec.ofNat 16 (max 0 (b.val - x.val))).toNat = _
   rw [BitVec.toNat_ofNat]
@@ -307,5 +307,146 @@ theorem meta_new_exact {l mk : U64} {f : U32} {p : Bool} {m : scope_backend.Meta
       exact this.resolve_left hge
     exact ⟨hf, fun h' => absurd rfl h', fun _ => hl, fun h' => absurd rfl h', hc,
       fun hk => absurd hall (hm hk)⟩
+
+/-! ### Scope arithmetic -/
+
+theorem scope_join_val {a b z : U64} (h : verified_scope.scope_join a b = ok z) :
+    z.val = max a.val b.val := by
+  unfold verified_scope.scope_join at h
+  split at h
+  · rename_i hab; cases Result.ok_injective h; have : b.val ≤ a.val := hab; omega
+  · rename_i hab; cases Result.ok_injective h; have : ¬ b.val ≤ a.val := hab; omega
+
+theorem binder_bound_val {d b z : U64} (h : verified_scope.binder_bound d b = ok z) :
+    z.val = max d.val (b.val - 1) := by
+  unfold verified_scope.binder_bound at h
+  split at h
+  · rename_i hb
+    rw [scope_join_val h, hb]; rfl
+  · rename_i hb
+    obtain ⟨o, ho, h⟩ := bind_eq_ok h
+    have hbv : b.val ≠ 0 := fun h0 => hb (UScalar.eq_of_val_eq (by rw [h0]; rfl))
+    have hov : o.val = b.val - 1 := by
+      have h1v : (1#u64 : U64).val = 1 := rfl
+      have := UScalar.sub_equiv b 1#u64
+      rw [ho] at this
+      obtain ⟨_, h2, _⟩ := this
+      omega
+    rw [scope_join_val h, hov]
+
+theorem let_bound_val {d v b z : U64} (h : verified_scope.let_bound d v b = ok z) :
+    z.val = max d.val (max v.val (b.val - 1)) := by
+  unfold verified_scope.let_bound at h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
+  rw [scope_join_val h, binder_bound_val hi]
+
+theorem variable_bound_val {i : U32} {z : U64} (h : verified_scope.variable_bound i = ok z) :
+    z.val = i.val + 1 := by
+  unfold verified_scope.variable_bound at h
+  simp only [lift, bind_ok] at h
+  have hc : (UScalar.cast .U64 i).val = i.val := by
+    change (BitVec.setWidth 64 i.bv).toNat = i.bv.toNat
+    rw [BitVec.toNat_setWidth]
+    exact Nat.mod_eq_of_lt (Nat.lt_of_lt_of_le i.bv.isLt (by norm_num))
+  have := UScalar.add_equiv (UScalar.cast .U64 i) 1#u64
+  rw [h] at this
+  rw [this.2.1, hc]
+  rfl
+
+/-! ### `Meta::combine` -/
+
+private theorem bne_max {x : U16} (h : (x != core.num.U16.MAX) = true) : x ≠ core.num.U16.MAX := by
+  simpa using h
+
+private theorem u16_ne_max_lt {x : U16} (h : x ≠ core.num.U16.MAX) : x.val < 65535 := by
+  have hb := x.hBounds
+  simp only [UScalarTy.numBits] at hb
+  have : x.val ≠ 65535 := fun hv => h (UScalar.eq_of_val_eq (by rw [hv, u16max_val]))
+  omega
+
+/-- `Meta::combine` (`scope_backend.rs:83-110`): combining exact metadata of the two children is
+exact for the parent, with the body one binder deeper when `binder`. -/
+theorem meta_combine_exact {a b : scope_backend.Meta} {binder : Bool} {f : U32}
+    {m : scope_backend.Meta} {ra rb R : RawTerm}
+    (h : scope_backend.Meta.combine a b binder f = ok m) (ha : MetaExact a ra) (hb : MetaExact b rb)
+    (hl : R.looseBound = max ra.looseBound (rb.looseBound - (if binder then 1 else 0)))
+    (ho : ∀ i, R.Occurs i ↔ ra.Occurs i ∨ rb.Occurs (i + (if binder then 1 else 0)))
+    (hf : f.val = R.freeBound) : MetaExact m R := by
+  unfold scope_backend.Meta.combine at h
+  obtain ⟨sm, hs, h⟩ := bind_eq_ok h
+  cases sm with
+  | inl _ =>
+    cases binder with
+    | true =>
+      obtain ⟨i, hi, h⟩ := bind_eq_ok h
+      obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+      obtain ⟨lo, hlo, h⟩ := bind_eq_ok h
+      refine meta_new_exact h ?_ (MaskP.all _) hf
+      rw [binder_bound_val hlo, ha.loose_ok hi, hb.loose_ok hi1, hl]
+      rfl
+    | false =>
+      obtain ⟨i, hi, h⟩ := bind_eq_ok h
+      obtain ⟨i1, hi1, h⟩ := bind_eq_ok h
+      obtain ⟨lo, hlo, h⟩ := bind_eq_ok h
+      refine meta_new_exact h ?_ (MaskP.all _) hf
+      rw [scope_join_val hlo, ha.loose_ok hi, hb.loose_ok hi1, hl]
+      rfl
+  | inr m' =>
+    cases Result.ok_injective h
+    split at hs
+    · rename_i hsa
+      have hsa' := bne_max hsa
+      split at hs
+      · rename_i hsb
+        have hsb' := bne_max hsb
+        simp only [lift, bind_ok] at hs
+        have hav := ha.sbound hsa'
+        have hbv := hb.sbound hsb'
+        have hal := u16_ne_max_lt hsa'
+        have hbl := u16_ne_max_lt hsb'
+        split at hs
+        · rename_i hbin
+          subst hbin
+          obtain ⟨rm, hrm, hs⟩ := bind_eq_ok hs
+          obtain ⟨ks, hks, hs⟩ := bind_eq_ok hs
+          cases Result.ok_injective hs
+          obtain ⟨hc, hm⟩ := classify_spec hks
+          have hsbv : (core.cmp.impls.OrdU16.max a.short_bound
+              (core.num.U16.saturating_sub b.short_bound
+                (core.convert.num.FromU16Bool.from true))).val = R.looseBound := by
+            rw [u16_max_val, u16_sat_sub_val, bool_to_u16_true, hav, hbv, hl]
+            rfl
+          have hne : core.cmp.impls.OrdU16.max a.short_bound
+              (core.num.U16.saturating_sub b.short_bound
+                (core.convert.num.FromU16Bool.from true)) ≠ core.num.U16.MAX := fun he => by
+            have := congrArg UScalar.val he
+            rw [u16_max_val, u16_sat_sub_val, bool_to_u16_true, u16max_val] at this
+            omega
+          refine ⟨hf, fun _ => hsbv, fun he => absurd he hne, fun _ => ?_, hc,
+            fun hk => ⟨hne, hm hk⟩⟩
+          exact ((ha.mask hsa').or (under_maskP hrm (hb.mask hsb'))).congr
+            (fun i => by rw [ho]; rfl)
+        · rename_i hbin
+          simp only [Bool.not_eq_true] at hbin
+          subst hbin
+          obtain ⟨ks, hks, hs⟩ := bind_eq_ok hs
+          cases Result.ok_injective hs
+          obtain ⟨hc, hm⟩ := classify_spec hks
+          have hsbv : (core.cmp.impls.OrdU16.max a.short_bound
+              (core.num.U16.saturating_sub b.short_bound
+                (core.convert.num.FromU16Bool.from false))).val = R.looseBound := by
+            rw [u16_max_val, u16_sat_sub_val, bool_to_u16_false, hav, hbv, hl]
+            rfl
+          have hne : core.cmp.impls.OrdU16.max a.short_bound
+              (core.num.U16.saturating_sub b.short_bound
+                (core.convert.num.FromU16Bool.from false)) ≠ core.num.U16.MAX := fun he => by
+            have := congrArg UScalar.val he
+            rw [u16_max_val, u16_sat_sub_val, bool_to_u16_false, u16max_val] at this
+            omega
+          refine ⟨hf, fun _ => hsbv, fun he => absurd he hne, fun _ => ?_, hc,
+            fun hk => ⟨hne, hm hk⟩⟩
+          exact ((ha.mask hsa').or (hb.mask hsb')).congr (fun i => by rw [ho]; rfl)
+      · simp at hs
+    · simp at hs
 
 end Layered.Terms
