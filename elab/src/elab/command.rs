@@ -620,7 +620,7 @@ impl<C: Core> Elab<C> {
         if stx.node_kind() == Some(self.k.in_cmd) {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
-            let r = self.elab_command_core(&stx.args()[0], &syntax.arg(0)).and_then(|_| {
+            let r = self.elab_nested_command(&stx.args()[0]).and_then(|_| {
                 self.end_local_scope(1);
                 let before = self.scope.local_attrs_len();
                 self.elab_nested_command(&stx.args()[2])?;
@@ -888,7 +888,7 @@ impl<C: Core> Elab<C> {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
             let rest = Syntax::node(c.kind(), vec![c.arg(0), Syntax::node(c.arg(1).kind(), cmds[n..].to_vec()), c.arg(2)]);
-            let r = cmds[..n].iter().chain(std::iter::once(&rest)).try_for_each(|p| self.elab_command_core(&p.to_stx(), p));
+            let r = cmds[..n].iter().chain(std::iter::once(&rest)).try_for_each(|p| self.elab_nested_command(&p.to_stx()));
             let ended = self.end_scopes(None);
             return r.and(ended);
         }

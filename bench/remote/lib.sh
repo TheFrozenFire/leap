@@ -539,7 +539,7 @@ stop_idle() {
 
 # worker_vms: the workers' own VMs (WORKER-RULES.md's 'VMs:' line), one per line.
 worker_vms() {
-  grep -m1 '^VMs:' "$HOME/code/leap-scratch/handoff/WORKER-RULES.md" | grep -o 'bx_[0-9a-z]*'
+  grep -m1 '^VMs:' "$HOME/code/leap/agents/WORKER-RULES.md" | grep -o 'bx_[0-9a-z]*'
 }
 
 # busy_sample: whether each worker VM and each VM of $IDLE_STOP is busy now (vm-busy.sh), one line of $R/busy.log
