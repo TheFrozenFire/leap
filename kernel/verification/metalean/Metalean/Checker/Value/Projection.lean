@@ -247,11 +247,17 @@ theorem wf {ζ : Sigs} (E : Env ζ) : EntryWF E (.inductive (block (ζ := ζ))) 
 
 theorem isStructure {ζ : Sigs} :
     (block (ζ := ζ)).IsStructure ⟨0, Nat.zero_lt_one⟩ ⟨0, Nat.zero_lt_one⟩ where
-  sort_unique s := by cases s with | mk sv hs => change sv < 1 at hs; exact Fin.ext (by simp; omega)
   ctor_unique c := by cases c with | mk cv hc => change cv < 1 at hc; exact Fin.ext (by simp; omega)
   no_nested := rfl
   no_indices := ⟨fun i => Fin.elim0 i⟩
-  no_recursive := ⟨fun r => Fin.elim0 r⟩
+  no_recursive s c := by
+    cases s with | mk sv hs =>
+    cases c with | mk cv hc =>
+    have hsv : sv = 0 := by change sv < 1 at hs; omega
+    subst hsv
+    have hcv : cv = 0 := by change cv < 1 at hc; omega
+    subst hcv
+    exact ⟨fun r => Fin.elim0 r⟩
   projectable f := Fin.elim0 f
 
 def type {ζ : Sigs} {ℓ n : Nat} (ηU : Head ζ (.inductive sig)) (v : Level ℓ) : Expr ζ ℓ n :=

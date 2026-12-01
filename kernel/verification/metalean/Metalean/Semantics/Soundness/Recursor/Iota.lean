@@ -525,7 +525,7 @@ theorem RawSoundR.iota (h : RecData Γ₁ η ls l ps ms mins)
       have hm := gen.major
       rwa [hi] at hm
     rw [← Tm.label_eq_var hvar rfl]
-    have hrec : inst.recFds = hs.recursive := funext hs.no_recursive.elim
+    have hrec : inst.recFds = hs.recursive := funext (hs.no_recursive _ _).elim
     have hmaj : E₂[Γ₁.as.ctx] ⊢ .ctor η s c ls ps inst.fds hs.recursive :
         .ind η s ls ps hs.indices := by
       have hm := hr.major
@@ -538,7 +538,7 @@ theorem RawSoundR.iota (h : RecData Γ₁ η ls l ps ms mins)
       funext i
       dsimp only [allCtorHead, CtorHead.arity, CtorHead.sig] at i
       cases i using Fin.addCases with
-      | right f => exact hs.no_recursive.elim f
+      | right f => exact (hs.no_recursive _ _).elim f
       | left f =>
         change sect.names (Fin.castAdd (ι.ctors s c).nrecFields f) = _
         rw [sect.proj_name hs hvar ⟨msect, rfl⟩ f,
@@ -1353,7 +1353,7 @@ theorem RawSoundR.auxIota
       dsimp only [Inductive.sortType, I, aux] at hm ⊢
       rwa [hi] at hm
     rw [← Tm.label_eq_var hvar rfl]
-    have hrec : inst.toCtorInstance.recFds = hs.recursive := funext hs.no_recursive.elim
+    have hrec : inst.toCtorInstance.recFds = hs.recursive := funext (hs.no_recursive _ _).elim
     have hmaj : E₂[Γ₁.as.ctx] ⊢
         .ctor aux.head aux.sort c' (I.auxLevels a ls) (I.auxParams η a ls ps)
           inst.toCtorInstance.fds hs.recursive :
@@ -1373,7 +1373,7 @@ theorem RawSoundR.auxIota
       funext i
       dsimp only [allCtorHead, CtorHead.arity, CtorHead.sig] at i
       cases i using Fin.addCases with
-      | right f => exact hs.no_recursive.elim f
+      | right f => exact (hs.no_recursive _ _).elim f
       | left f =>
         change sect.names (Fin.castAdd (allCtorHead E₂ η (.inr a) ca).sig.nrecFields f) = _
         rw [CoherentShape.CtorSection.proj_name_aux sect hs hvar ⟨msect, rfl⟩ f,
