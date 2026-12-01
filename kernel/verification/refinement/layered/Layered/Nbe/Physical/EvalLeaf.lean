@@ -76,7 +76,7 @@ theorem eval_leaf_step {W : World} {fs : Proof.Core.Functions}
   have hndW : W.node e = some nd := hinv.world.node vw e nd hvw hnd
   cases nd with
   | Free i =>
-    obtain ⟨G', hpost, hloc⟩ := hc.2.2.2.2.2.2.2.2.1 hinv h
+    obtain ⟨G', hpost, hloc⟩ := hc.local_ hinv h
     refine ⟨G', hpost, ?_⟩
     cases r with
     | Err _ => trivial

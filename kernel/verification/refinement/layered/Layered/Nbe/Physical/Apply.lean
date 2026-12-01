@@ -257,7 +257,7 @@ theorem apply_step {W : World} {fs : Proof.Core.Functions}
     cases hreadF with
     | @lam _ _ _ _ σ hv hσ =>
       rw [hsv] at hv; cases hv
-      obtain ⟨hlamUs, hlamFree⟩ := hinv.closureOrigin f d env1 body (.inl hsv)
+      obtain ⟨hlamUs, _, hlamFree⟩ := hinv.closureOrigin f d env1 body (.inl hsv)
       obtain ⟨⟨env2, self1⟩, hext, h⟩ := bind_eq_ok h
       obtain ⟨G1, hp1, hσ2, hGenv2⟩ := Inv.of_extend hinv hσ hreadA (hlamUs Δ hallowF) hallowA hext
       have hfa := LocalOrigin.join_allows_refines hallowF hallowA
@@ -276,7 +276,7 @@ theorem apply_step {W : World} {fs : Proof.Core.Functions}
           hlamUs1 hlamFree1 hGenv2'
       have hallowEnv2 : (G1.handles.env env2).Allows Δ :=
         hGenv2 Δ (LocalOrigin.join_allows_refines (hlamUs Δ hallowF) hallowA).1
-      obtain ⟨G2, hp2, hevOut⟩ := hc.1 hp1.inv hσ2 hallowEnv2 h
+      obtain ⟨G2, hp2, hevOut⟩ := hc.eval hp1.inv hσ2 hallowEnv2 h
       have hp12 := hp1.trans hp2
       cases r with
       | Err e0 => exact ⟨G2, hp12, trivial⟩

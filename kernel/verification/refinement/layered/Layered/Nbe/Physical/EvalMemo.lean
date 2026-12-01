@@ -31,7 +31,7 @@ theorem eval_memo_closure_step {W : World} {fs : Proof.Core.Functions}
   rw [Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.eq_body]
   intro G Δ en en' c σ r hinv hrep hallow h
   core_opaque dsimp only [Proof.Core.eval_memo.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.body] at h
-  exact hc.2.2.2.2.2.2.1 hinv hrep hallow h
+  exact hc.eval_compound hinv hrep hallow h
 
 theorem eval_memo_closure1_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -41,7 +41,7 @@ theorem eval_memo_closure1_step {W : World} {fs : Proof.Core.Functions}
   rw [Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.eq_body]
   intro G Δ en en' c σ r hinv hrep hallow h
   core_opaque dsimp only [Proof.Core.eval_memo.closure_1.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.body] at h
-  exact hc.2.2.2.2.2.2.1 hinv hrep hallow h
+  exact hc.eval_compound hinv hrep hallow h
 
 theorem eval_memo_closure2_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
@@ -51,7 +51,7 @@ theorem eval_memo_closure2_step {W : World} {fs : Proof.Core.Functions}
   rw [Proof.Core.eval_memo.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.eq_body]
   intro G Δ en en' c σ r hinv hrep hallow h
   core_opaque dsimp only [Proof.Core.eval_memo.closure_2.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.body] at h
-  exact hc.2.2.2.2.2.2.1 hinv hrep hallow h
+  exact hc.eval_compound hinv hrep hallow h
 
 /-- Physical-gate step theorem for `nbe.Engine.eval_memo` on `Proof.Core`. -/
 theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
@@ -74,7 +74,7 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
       · exact ⟨G, hp, trivial⟩
       · have hp1 : EnginePost W G Δ en { en with depth := d1 } G :=
           hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
-        obtain ⟨G2, hp2, hres⟩ := hc.2.2.2.1 hinv1 hrep hallow hcall
+        obtain ⟨G2, hp2, hres⟩ := hc.eval_memo_c0 hinv1 hrep hallow hcall
         have hp3 : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
           hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
         refine ⟨G2, (hp1.trans hp2).trans hp3, ?_⟩
@@ -115,7 +115,7 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
           · exact ⟨G, hp, trivial⟩
           · have hp1 : EnginePost W G Δ en { en with depth := d1 } G :=
               hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
-            obtain ⟨G2, hp2, hres⟩ := hc.2.2.2.2.1 hinv1 hrootRep hrootAllow hcall
+            obtain ⟨G2, hp2, hres⟩ := hc.eval_memo_c1 hinv1 hrootRep hrootAllow hcall
             have hp3 : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
               hp2.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp2.inv.trialEvals
             refine ⟨G2, (hp1.trans hp2).trans hp3, ?_⟩
@@ -155,7 +155,7 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
       change (if keyEnv ≥ self1.first_trial_env then _ else _) = ok (r, en') at h
       split at h
       · -- `keyEnv >= first_trial_env`: delegate to `scoped_eval`
-        obtain ⟨G2, hp2, hscOut⟩ := hc.2.2.2.2.2.2.2.1 hp1.inv hkeyRep hKeyAllow h
+        obtain ⟨G2, hp2, hscOut⟩ := hc.scoped_eval hp1.inv hkeyRep hnf hKeyAllow h
         refine ⟨G2, hp1.trans hp2, ?_⟩
         cases r with
         | Err _ => trivial
@@ -197,7 +197,7 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
             · exact ⟨G1, hp, trivial⟩
             · have hpA : EnginePost W G1 Δ self1 { self1 with depth := d1 } G1 :=
                 hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
-              obtain ⟨G2, hpB, hres⟩ := hc.2.2.2.2.2.1 hinv1 hkeyRep hKeyAllow hcall
+              obtain ⟨G2, hpB, hres⟩ := hc.eval_memo_c2 hinv1 hkeyRep hKeyAllow hcall
               have hpC : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
                 hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
               refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩

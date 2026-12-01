@@ -96,7 +96,7 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
             hinv.neuOrigin.of_local hsv hinfo hheadOrig hbvs
           have hc0Eq : Δ.context = c0 := by rw [hGvDep] at hallow; exact hallow
           obtain ⟨⟨r0, en1⟩, heval, h⟩ := bind_eq_ok h
-          obtain ⟨G1, hp1, hevOut⟩ := hc.1 hinv (envRep_root_id hinv.cache.substRoots)
+          obtain ⟨G1, hp1, hevOut⟩ := hc.eval hinv (envRep_root_id hinv.cache.substRoots)
             (by rw [hinv.cache.substRootsOrigin.1]; trivial) heval
           cases r0 with
           | Err e0 =>
@@ -118,7 +118,7 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨⟨r1, en2⟩, has, h⟩ := bind_eq_ok h
             obtain ⟨r2, hr2, h⟩ := bind_eq_ok h
             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-            obtain ⟨G2, hp2, hasOut⟩ := hc.2.2.2.2.2.2.2.2.2.2.1 hp1.inv hvalR
+            obtain ⟨G2, hp2, hasOut⟩ := hc.apply_spine hp1.inv hvalR
               (hspR.mono hp1.ext) (hbvs.mono hp1.ext) hvalAllow
               (fun u hu => hargsUs1 u hu Δ hallow) has
             have hp12 := hp1.trans hp2
@@ -158,7 +158,7 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
         have hrecvUs : UsableBy (G.handles.val v) (G.handles.val recv) := hheadUs
         have hrecvAllow : (G.handles.val recv).Allows Δ := hheadAllow
         obtain ⟨⟨r0, en1⟩, hwh, h0⟩ := bind_eq_ok h
-        obtain ⟨G1, hp1, hwhOut⟩ := hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+        obtain ⟨G1, hp1, hwhOut⟩ := hc.whnf
           hinv hrecvR hrecvAllow hwh
         cases r0 with
         | Err e0 =>
@@ -195,7 +195,7 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
               · exact (Sum.inl.inj (Result.ok_injective hs1)).symm
             subst en1'
             obtain ⟨⟨r1, en2⟩, hproj, h3⟩ := bind_eq_ok h2
-            obtain ⟨G2, hp2, hprojOut⟩ := hc.2.2.2.2.2.2.2.2.2.2.2.1 hp1.inv hvalR
+            obtain ⟨G2, hp2, hprojOut⟩ := hc.project hp1.inv hvalR
               (huW Δ hrecvAllow) hproj
             have hp12 := hp1.trans hp2
             cases r1 with
@@ -233,7 +233,7 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
                   rw [forall₂_valOrigin_eq hp12.ghost hforB u hu]
                   exact hargUs u hu
                 obtain ⟨⟨r2, en3⟩, has, h5⟩ := bind_eq_ok h4
-                obtain ⟨G3, hp3, hasOut⟩ := hc.2.2.2.2.2.2.2.2.2.2.1 hp2.inv hval1R
+                obtain ⟨G3, hp3, hasOut⟩ := hc.apply_spine hp2.inv hval1R
                   (hspR.mono hp12.ext) (hbvs.mono hp12.ext) (hval1Us Δ hallow)
                   (fun u hu => hargsUs2 u hu Δ hallow) has
                 have hp13 := hp12.trans hp3
@@ -286,28 +286,28 @@ theorem step_closure_step {W : World} {fs : Proof.Core.Functions}
             · exact ⟨heq.symm, fun h' => by cases h'⟩
             · cases hne
           unfold StepResult; rw [hGvConst]
-          exact hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 hinv hlvls hspR hbvs hcis hargsAllow h
+          exact hc.unfold hinv hlvls hspR hbvs hcis hargsAllow h
         | Recursor =>
           have hcis : W.ClassIs n .Recursor := by
             rcases hfit with heq | hne
             · exact ⟨heq.symm, fun h' => by cases h'⟩
             · cases hne
           unfold StepResult; rw [hGvConst]
-          exact hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 hinv hlvls hspR hbvs hcis hargsAllow h
+          exact hc.iota hinv hlvls hspR hbvs hcis hargsAllow h
         | QuotLift =>
           have hcis : W.ClassIs n .QuotLift := by
             rcases hfit with heq | hne
             · exact ⟨heq.symm, fun h' => by cases h'⟩
             · cases hne
           unfold StepResult; rw [hGvConst]
-          exact hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 hinv hlvls hspR hbvs (.inl rfl) hcis hargsAllow h
+          exact hc.quot hinv hlvls hspR hbvs (.inl rfl) hcis hargsAllow h
         | QuotInd =>
           have hcis : W.ClassIs n .QuotInd := by
             rcases hfit with heq | hne
             · exact ⟨heq.symm, fun h' => by cases h'⟩
             · cases hne
           unfold StepResult; rw [hGvConst]
-          exact hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1 hinv hlvls hspR hbvs (.inr rfl) hcis hargsAllow h
+          exact hc.quot hinv hlvls hspR hbvs (.inr rfl) hcis hargsAllow h
         | Opaque | Inductive | Constructor | QuotMk =>
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
           exact ⟨G, EnginePost.refl hinv, trivial⟩
@@ -348,7 +348,7 @@ theorem step_step {W : World} {fs : Proof.Core.Functions}
           · exact ⟨G, hp, trivial⟩
           · have hpA : EnginePost W G Δ self1 { self1 with depth := d1 } G :=
               hp1.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hp1.inv.trialEvals
-            obtain ⟨G2, hpB, hres⟩ := hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+            obtain ⟨G2, hpB, hres⟩ := hc.step_c
               hinv1 (hp1.ext.vals v _ hsv) (hread.mono hp1.ext) hallow hcall
             have hpC : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
               hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals

@@ -243,7 +243,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                           obtain ⟨⟨r2, self3⟩, hct, h⟩ := bind_eq_ok h
                           have hsRead2 : ReadsVal (EngineRd en) s (.neutral (.const c us .Constructor) args) :=
                             Reads.neutral hsv (.const hlvls) hspR
-                          obtain ⟨G3, hp2, hctOut⟩ := hc.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+                          obtain ⟨G3, hp2, hctOut⟩ := hc.checked_type
                             hinv hsRead2 hallow hct
                           cases r2 with
                           | Err e0 =>
@@ -254,7 +254,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                             have hsOrig3 : G3.handles.val s = G.handles.val s :=
                               hp2.ghost.vals s _ hsv
                             obtain ⟨⟨r3, self4⟩, hpt, h⟩ := bind_eq_ok h
-                            obtain ⟨G4, hp3, hptOut⟩ := hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+                            obtain ⟨G4, hp3, hptOut⟩ := hc.projection_type
                               hp2.inv (hsRead2.mono hp2.ext) hval2R
                               (hsOrig3 ▸ hallow) (hval2Us Δ hallow) hpt
                             have hp13 := hp2.trans hp3
@@ -373,7 +373,7 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
     | str hv =>
       rw [hsv] at hv; cases hv
       obtain ⟨⟨r0, self1⟩, hsc, hs1⟩ := bind_eq_ok hs1
-      obtain ⟨G1, hp1, hscOut⟩ := hc.2.2.2.2.2.2.2.2.2.2.2.2.1 hinv (.str hsv) hsc
+      obtain ⟨G1, hp1, hscOut⟩ := hc.string_constructor hinv (.str hsv) hsc
       cases r0 with
       | Err e0 =>
         cases Result.ok_injective hs1
@@ -392,7 +392,7 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
         | some c =>
           obtain ⟨vc, hcRead, hclC, hGc, hscEv⟩ := hscOut
           obtain ⟨⟨r1, self2⟩, hwh, hs1⟩ := bind_eq_ok hs1
-          obtain ⟨G2, hp2, hwhOut⟩ := hc.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.2.1
+          obtain ⟨G2, hp2, hwhOut⟩ := hc.whnf
             hp1.inv hcRead (by rw [hGc]; trivial) hwh
           have hp12 := hp1.trans hp2
           cases r1 with
