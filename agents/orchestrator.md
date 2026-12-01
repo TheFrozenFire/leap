@@ -25,3 +25,4 @@ Priority switch (Gregor, 11-29): once peak memory is reliably below stock (the t
 - To send infra after v0.1.1: validation's fixtures part makes a new fixture's missing stock export only after the tests run, so each validation flags the newest fixture as newly failing once (1201-0100 diamond_realizations…, 1201-0401 zygote_leaves_constants…); make it generate missing exports first.
 - Releases (Gregor, 12-01): publish as soon as a tag's build and cache are done and its nightly is clean; dogfooding is not a gate but feedback for the next release.
 - Infra builds event-driven remote-run and land (approved 12-01): submit returns a job ID, a host service owns the job, events go to a per-thread inbox with a webhook wake-up. Once step 2 lands, paused workers get its one-time hook setup on resume.
+- Skills are Gregor's to write: never edit one; propose the text to him instead.
