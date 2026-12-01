@@ -69,7 +69,7 @@ pub(crate) enum Got {
 /// (`~/.cache/leap`): each file written beside its place and renamed into it, a file the cache already has kept. Once
 /// unpacked, `downloads/KEY` in the cache records it, and a later `get` of the key downloads nothing. A server without
 /// the archive is asked again only after [`MISSING_FOR`] (`downloads/KEY.missing`).
-pub(crate) fn get(key: &Hash, cache: &Path) -> Result<Got, String> {
+pub(crate) fn get(key: &Hash, cache: &Path, downloading: impl FnOnce()) -> Result<Got, String> {
     let url = format!("{}/{}", url(), archive_path(key));
     let marker = cache.join("downloads").join(crate::artifact::hex(key));
     if marker.exists() { return Ok(Got::Had); }
@@ -79,13 +79,15 @@ pub(crate) fn get(key: &Hash, cache: &Path) -> Result<Got, String> {
     std::fs::create_dir_all(marker.parent().expect("the downloads' directory")).map_err(|e| format!("{}: {e}", cache.display()))?;
     let staging = tempdir(cache, "download")?;
     let result = (|| {
-        let archive = staging.join("archive.tar.zst");
-        if !fetch(&url, &archive)? {
+        // The SHA-256 first, small: an archive the server lacks is known before anything large downloads.
+        let sum = staging.join("archive.sha256");
+        if !fetch(&format!("{url}.sha256"), &sum, false)? {
             std::fs::write(&missing, format!("{url}\n")).map_err(|e| format!("{}: {e}", missing.display()))?;
             return Ok(Got::Missing);
         }
-        let sum = staging.join("archive.sha256");
-        if !fetch(&format!("{url}.sha256"), &sum)? { return Err(format!("{url}.sha256: not on the server")); }
+        downloading();
+        let archive = staging.join("archive.tar.zst");
+        if !fetch(&url, &archive, std::io::IsTerminal::is_terminal(&std::io::stderr()))? { return Err(format!("{url}: not on the server")); }
         let expected = std::fs::read_to_string(&sum).map_err(|e| format!("{}: {e}", sum.display()))?;
         let expected = expected.split_whitespace().next().unwrap_or_default().to_ascii_lowercase();
         let actual = sha256(&archive)?;
@@ -99,11 +101,13 @@ pub(crate) fn get(key: &Hash, cache: &Path) -> Result<Got, String> {
     result
 }
 
-/// `url` into `to` with curl: false when the server has none (404).
-fn fetch(url: &str, to: &Path) -> Result<bool, String> {
-    let out = std::process::Command::new("curl")
-        .args(["--silent", "--show-error", "--location", "--retry", "2", "--write-out", "%{http_code}", "--output"])
-        .arg(to).arg(url).output().map_err(|e| format!("curl: {e}"))?;
+/// `url` into `to` with curl: false when the server has none (404). With `progress`, curl's progress bar on standard
+/// error.
+fn fetch(url: &str, to: &Path, progress: bool) -> Result<bool, String> {
+    let mut curl = std::process::Command::new("curl");
+    curl.args([if progress { "--progress-bar" } else { "--silent" }, "--show-error", "--location", "--retry", "2", "--write-out", "%{http_code}", "--output"]);
+    if progress { curl.stderr(std::process::Stdio::inherit()); }
+    let out = curl.arg(to).arg(url).output().map_err(|e| format!("curl: {e}"))?;
     let code = String::from_utf8_lossy(&out.stdout).trim().to_string();
     match code.as_str() {
         "200" if out.status.success() => Ok(true),

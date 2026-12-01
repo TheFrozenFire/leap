@@ -1112,6 +1112,7 @@ fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::H
     let el = rt.elab();
     let (saved, lctx, depth) = (el.m.save(), el.m.lctx(), el.m.mctx_depth());
     let pending = el.pending.clone();
+    let pending_diagnostics = std::mem::take(&mut el.pending_diagnostics);
     let mut names = super::handles::Handles::default();
     swap(&mut rt.host.hs, &mut names);
     let mut fresh = Sync::new(rt.host.sync.f);
@@ -1120,6 +1121,7 @@ fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::H
     fresh.level_indices = rt.host.sync.level_indices.isolated();
     let outer = std::mem::replace(&mut rt.host.sync, fresh);
     let result = initial(rt, &[]).and_then(|base| { drop(base); f(rt) });
+    super::messages::freeze(rt);
     rt.host.sync.end_declaration();
     rt.host.sync = outer;
     swap(&mut rt.host.hs, &mut names);
@@ -1130,6 +1132,7 @@ fn isolate<C: Core, T>(rt: &mut Rt<MetaHost<C>>, swap: fn(&mut super::handles::H
     while el.m.mctx_depth() > depth { el.m.exit_depth(); }
     el.m.set_lctx(lctx);
     el.pending = pending;
+    el.pending_diagnostics = pending_diagnostics;
     result
 }
 
@@ -2016,6 +2019,9 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     }
     for (k, v, _) in assigns {
         let Some(&j) = rt.host.hs.mvar_bindings().get(&NameKey(k)) else {
+            if super::info::is_fvar_only_mvar(k) {
+                continue;
+            }
             return trap(format!("assignment of unknown metavariable {}", name_string(k)));
         };
         let ctx = rt.elab().m.mdecl(j).lctx;

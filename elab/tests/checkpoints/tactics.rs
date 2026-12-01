@@ -507,3 +507,17 @@ fn wf_param_marks_left_by_preprocessing() {
 fn unchanged_hypotheses_and_macro_patterns() {
     check_project(&[("CompPoly", include_str!("../fixtures/unchanged_hypothesis_tactics.lean"))]);
 }
+
+/// `change ... at h` wraps the reverted goal in `replaceTargetDefEq`'s `@id` checkpoint so `instantiateMVars`
+/// does not beta-reduce away the changed hypothesis type before `decreasing_by` collects its local context.
+#[test]
+fn change_local_decl_preserves_type_for_decreasing_by() {
+    check_project(&[("CompPoly", include_str!("../fixtures/change_local_decl_wf_decreasing.lean"))]);
+}
+
+/// Passing a local hypothesis explicitly to `simp_all [h]` replaces its `.stx` entry with `.fvar h`
+/// (`DiscrTree.insertVal` + `BEq SimpTheorem`) so `h` does not self-simplify to `True` and get cleared.
+#[test]
+fn simp_all_explicit_local_hyp_does_not_self_simplify() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_all_local_hyp_arg.lean"))]);
+}

@@ -360,3 +360,37 @@ impl SetModuleData {
 pub(crate) fn renames(data: &[SetModuleData], names: &mut crate::name::Names) -> Vec<Vec<(crate::name::Name, crate::name::Name)>> {
     data.iter().map(|d| d.renames.iter().map(|(stock, ours)| (crate::info::name(names, stock), crate::info::name(names, ours))).collect()).collect()
 }
+
+pub(super) fn is_toolchain_module(name: &str) -> bool {
+    matches!(name, "Init" | "Std" | "Lean" | "Lake")
+        || name.starts_with("Init.")
+        || name.starts_with("Std.")
+        || name.starts_with("Lean.")
+        || name.starts_with("Lake.")
+}
+
+/// Find the largest non-toolchain prefix length `i` (after `Lean`) where a subsequent module was
+/// built over `modules[..i]` (its `base` equals the BLAKE3 hash of `0..i`), stopping at
+/// `stop_at` (inclusive of checking `stop_at`'s own `base`, if provided).
+pub(super) fn find_base_split<'a>(
+    modules: impl IntoIterator<Item = (&'a str, Hash, Hash)>,
+    stop_at: Option<&str>,
+) -> Option<usize> {
+    let mut split: Option<usize> = None;
+    let mut seen_lean = false;
+    let mut hasher = blake3::Hasher::new();
+    for (i, (module, hash, base)) in modules.into_iter().enumerate() {
+        let prefix_hash: Hash = *hasher.finalize().as_bytes();
+        if i > 0 && seen_lean && !is_toolchain_module(module) && base == prefix_hash {
+            split = Some(i);
+        }
+        if stop_at.is_some_and(|t| module == t) {
+            break;
+        }
+        if module == "Lean" {
+            seen_lean = true;
+        }
+        hasher.update(&hash);
+    }
+    split
+}

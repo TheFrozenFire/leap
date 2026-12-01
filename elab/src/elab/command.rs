@@ -3043,17 +3043,8 @@ impl<C: Core> Elab<C> {
             let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars, first_new));
             self.m.set_lctx(lctx);
             r?;
-            let made: Vec<super::decl::AuxDecl> = self.aux_decls.drain_from(before).collect();
             // The tactic defaults' syntax definitions and the auxiliary theorems their tactics made (`mkAuxTheorem`).
-            for a in made {
-                let kind = a.const_kind(a.value);
-                let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: a.unsafe_ };
-                if let Some(axiom) = a.kernel_replacement {
-                    self.publish_decl(c, a.exported, Some(*axiom))?;
-                } else {
-                    self.add_derived(c, a.exported, &[])?;
-                }
-            }
+            self.publish_aux_decls_from(before)?;
             let mut vars = std::mem::take(&mut self.scope.vars);
             self.variable_uids(&mut vars[first_new..]);
             self.scope.var_uids.extend(vars[first_new..].iter().map(|v| v.uid));
@@ -3243,6 +3234,7 @@ impl<C: Core> Elab<C> {
         self.file_namespaces.clear();
         self.new_namespaces.clear();
         self.new_entries.clear();
+        self.marked_meta.clear();
         for c in cmds {
             self.scope_command(c)?;
         }

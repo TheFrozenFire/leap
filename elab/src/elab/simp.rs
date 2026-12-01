@@ -322,6 +322,9 @@ pub struct SimpCtx {
     pub local: Vec<LocalThm>,
     pub local_pre: Trie,
     pub local_post: Trie,
+    /// Prefix of `local` owned by an outer contextual-simp scope, which an inner `with_new_lemmas`
+    /// scope must not mutate in place before truncating back to `local_scope_start`.
+    pub(crate) local_scope_start: usize,
     pub cfg: SimpCfg,
     pub(super) user_config: Option<super::lean_meta::LeanSimpOptions>,
     /// The ground evaluator unfolds closed definitions after its own rewrites and simprocs.
@@ -443,6 +446,7 @@ impl SimpCtx {
             local: Vec::new(),
             local_pre: Trie::new(),
             local_post: Trie::new(),
+            local_scope_start: 0,
             cfg,
             user_config: None,
             seval: false,
@@ -2449,6 +2453,7 @@ impl<C: Core> Elab<C> {
             return out;
         }
         let start = ctx.local.len();
+        let saved_scope = std::mem::replace(&mut ctx.local_scope_start, start);
         let cache = std::mem::take(&mut ctx.cache);
         let mut r = Ok(());
         for &x in xs {
@@ -2466,6 +2471,7 @@ impl<C: Core> Elab<C> {
             ctx.local_post.pop(&keys, i as u32);
         }
         ctx.local.truncate(start);
+        ctx.local_scope_start = saved_scope;
         ctx.overlay_version += 1;
         ctx.cache = cache;
         out
