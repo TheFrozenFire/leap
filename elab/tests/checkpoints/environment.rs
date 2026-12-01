@@ -586,29 +586,36 @@ fn kernel_check_exception() {
     check_project(&[("CompPoly", include_str!("../fixtures/kernel_check_exception.lean"))]);
 }
 
-/// Each lakefile elaborates with its own declarations, including Lake's generated `_package`.
-#[test]
-fn frontend_lakefiles_check_in_separate_environments() {
+/// `leap` as an install under `root` has it: `ROOT/bin/leap`, and a home whose user cache holds the toolchain set this
+/// checkout's revision reads (and the host's native objects); with Lean's toolchains' `ELAN_HOME`.
+fn leap_install(root: &std::path::Path) -> (PathBuf, PathBuf, PathBuf) {
     use std::{fs, os::unix::fs::symlink};
-    let fixture = Project::temporary("lakefiles");
-    let root = &fixture.0;
     let home = PathBuf::from(std::env::var_os("HOME").unwrap());
     let elan = std::env::var_os("ELAN_HOME").map_or_else(|| home.join(".elan"), PathBuf::from);
-    let toolchain = "leanprover--lean4---v4.35.0";
     let key_script = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../bench/remote/leapmeta-key.py");
     let key = Command::new("python3").args(["-B", key_script.to_str().unwrap(), "dir", "HEAD"]).output().unwrap();
     assert!(key.status.success(), "{}", String::from_utf8_lossy(&key.stderr));
     let set = scratch().join("deps/leap").join(String::from_utf8_lossy(&key.stdout).trim());
     assert!(set.join("modules.txt").is_file(), "{}", set.display());
-
     let leap = root.join("bin/leap");
     fs::create_dir(leap.parent().unwrap()).unwrap();
     symlink(env!("CARGO_BIN_EXE_leap-elab"), &leap).unwrap();
     let leap_home = root.join("home");
     let cache = leap_home.join(".cache/leap");
     fs::create_dir_all(cache.join("toolchains")).unwrap();
-    symlink(set, cache.join("toolchains").join(toolchain)).unwrap();
+    symlink(set, cache.join("toolchains").join("leanprover--lean4---v4.35.0")).unwrap();
     symlink(home.join(".cache/leap/native"), cache.join("native")).unwrap();
+    (leap, leap_home, elan)
+}
+
+/// Each lakefile elaborates with its own declarations, including Lake's generated `_package`.
+#[test]
+fn frontend_lakefiles_check_in_separate_environments() {
+    use std::fs;
+    let fixture = Project::temporary("lakefiles");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let toolchain = "leanprover--lean4---v4.35.0";
 
     for (name, bin) in [("stock", elan.join("toolchains").join(toolchain).join("bin/lake")), ("leap", leap)] {
         let workspace = root.join(name);
@@ -665,4 +672,32 @@ fn exported_axioms_in_stocks_walk_order() {
         ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/exported_axioms_order_a.lean")),
         ("CompPoly", include_str!("../fixtures/exported_axioms_order_root.lean")),
     ]);
+}
+
+/// `leap exe` runs a program that imports Lean and whose imports' initializers run a task before its `main` runs: the
+/// task begins and ends with no elaborator.
+#[test]
+fn leap_exe_runs_a_program_whose_initializer_runs_a_task() {
+    use std::fs;
+    let fixture = Project::temporary("exe");
+    let root = &fixture.0;
+    let (leap, leap_home, elan) = leap_install(root);
+    let workspace = root.join("workspace");
+    fs::create_dir_all(&workspace).unwrap();
+    for (path, source) in [
+        ("lean-toolchain", "leanprover/lean4:v4.35.0\n"),
+        ("lakefile.lean", "import Lake\nopen Lake DSL\n\npackage prog\n\nlean_lib Prog\n\nlean_exe prog where\n  root := `Main\n"),
+        // `IO.Process.output` reads the child's output in a task it waits for, as Mathlib's `Cache.IO` does in one.
+        ("Prog.lean", "initialize answer : Nat ← do\n  let out ← IO.Process.output { cmd := \"echo\", args := #[\"41\"] }\n  return out.stdout.trimAscii.toString.toNat!\n"),
+        ("Main.lean", "import Lean\nimport Prog\n\ndef main : IO Unit :=\n  IO.println s!\"task said {answer + 1}\"\n"),
+    ] {
+        fs::write(workspace.join(path), source).unwrap();
+    }
+    let mut command = Command::new(leap);
+    command.env("HOME", &leap_home).env("ELAN_HOME", &elan).env("LEAP_BUILD_CACHE", run_cache())
+        .current_dir(&workspace).args(["exe", "prog"]).env("LAKE_NO_CACHE", "1")
+        .env("LEAP_BUILD_LANES", "1").env_remove("LEAN_PATH").env_remove("LEAP_LEAN_PATH");
+    let output = run_fixture_command(&mut command);
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(output.status.success() && stdout.contains("task said 42"), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
 }
