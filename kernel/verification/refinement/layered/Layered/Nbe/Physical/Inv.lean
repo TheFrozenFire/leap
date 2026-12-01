@@ -161,7 +161,7 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     scope_backend.Meta.impl.short_bound m = ok sb → sb = 0#u16 → ∀ i, Avoids W e i
   metaPolymorphic : ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
     nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
-    m.polymorphic = false → TermMonomorphic W e
+    m.polymorphic = false → ¬ HasFree W e → TermMonomorphic W e
   metaKeySupportClosed : ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
     nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
     m.key_support = .Closed → ∀ i, Avoids W e i
@@ -200,10 +200,13 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     W.ReservedSafe k n
   knownDecl : ∀ (vw : nbe.View) (k : Option U32) (what : Str) (n : U32),
     nbe.Engine.view en = ok vw →
-    (k = en.known.string ∨ k = en.known.string_of_list ∨ k = en.known.char_ ∨
-     k = en.known.char_of_nat ∨ k = en.known.list ∨ k = en.known.list_nil ∨
-     k = en.known.list_cons ∨ k = en.known.nat ∨ k = en.known.nat_zero ∨
-     k = en.known.nat_succ ∨ k = en.known.bool_true ∨ k = en.known.bool_false) →
+    (k = en.known.string ∧ what = toStr "String" ∨
+     k = en.known.string_of_list ∧ what = toStr "String.ofList" ∨
+     k = en.known.char_ ∧ what = toStr "Char" ∨
+     k = en.known.char_of_nat ∧ what = toStr "Char.ofNat" ∨
+     k = en.known.list ∧ what = toStr "List" ∨
+     k = en.known.list_nil ∧ what = toStr "List.nil" ∨
+     k = en.known.list_cons ∧ what = toStr "List.cons") →
     nbe.View.impl.known vw k what = ok (.Ok n) →
     W.Known k n
   natOpMatch : ∀ (vw : nbe.View) (n : U32) (s : Str) (op : nbe.NatOp),
@@ -211,7 +214,7 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     nbe.View.name vw n = ok s →
     nbe.nat_op s = ok (some op) →
     W.natOp n = some op
-  nativeAuthorized : ∀ (n : U32),
+  nativeAuthorized : ∀ (n : U32) (op : nbe.NatOp), W.natOp n = some op →
     native.authorized en.t en.env en.context n = ok true →
     W.authorized n
   authorizedNatReserved : ∀ (n : U32),
@@ -290,14 +293,14 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
         (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
       unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
     exact hw.metaShortBound _ e m sb hvw0 (hEq ▸ hm) hsb h0
-  metaPolymorphic vw e m hvw hm hp := by
+  metaPolymorphic vw e m hvw hm hp hnf := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
         en.env en.context en.locals.deref en.known) := rfl
     obtain ⟨htv, _, _, hmv, _, _, _, _⟩ := view_spec hvw
     have hEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
         (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
       unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
-    exact hw.metaPolymorphic _ e m hvw0 (hEq ▸ hm) hp
+    exact hw.metaPolymorphic _ e m hvw0 (hEq ▸ hm) hp hnf
   metaKeySupportClosed vw e m hvw hm hks := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
         en.env en.context en.locals.deref en.known) := rfl
@@ -367,9 +370,9 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
       unfold nbe.View.name
       rw [henvV, henv]
     exact hw.natOpMatch _ n s op hvw0 (hEq ▸ hnm) hop
-  nativeAuthorized n hauth := by
+  nativeAuthorized n op hop hauth := by
     rw [ht, henv, hctx] at hauth
-    exact hw.nativeAuthorized n hauth
+    exact hw.nativeAuthorized n op hop hauth
   authorizedNatReserved := hw.authorizedNatReserved
   stringSchemaSupported hsup := by
     rw [ht, henv, hknown] at hsup

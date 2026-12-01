@@ -900,6 +900,19 @@ def
   {T : Type _} (A : Type _) : Unit → alloc.sync.Arc T → Result T :=
   fun _ x => Std.Result.ok x
 
+/-- [alloc::sync::{alloc::sync::Arc<T>}::make_mut]: `Arc T` is `T`, so the mutable reference is the
+value itself and writing it back replaces the shared value.
+    Source: '/rustc/library/alloc/src/sync.rs', lines 2646:4-2646:46
+    Name pattern: [alloc::sync::{alloc::sync::Arc<@T>}::make_mut]
+    Visibility: public -/
+@[rust_fun "alloc::sync::{alloc::sync::Arc<@T>}::make_mut"]
+def alloc.sync.Arc.make_mut
+  {T : Type _} {A : Type _} (corecloneCloneToUninitInst :
+  core.clone.CloneToUninit T) (coreallocAllocatorCloneInst :
+  core.alloc.AllocatorClone A) :
+  alloc.sync.Arc T → Result (T × (T → alloc.sync.Arc T)) :=
+  fun x => Std.Result.ok (x, fun y => y)
+
 /-- [alloc::sync::{impl core::fmt::Display for alloc::sync::Arc<T>}::fmt]:
     Source: '/rustc/library/alloc/src/sync.rs', lines 3884:4-3884:60
     Name pattern: [alloc::sync::{core::fmt::Display<alloc::sync::Arc<@T>>}::fmt]

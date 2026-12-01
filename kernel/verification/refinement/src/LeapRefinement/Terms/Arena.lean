@@ -66,7 +66,7 @@ private theorem tail_index_no_wrap (i n : Usize) (hi : n.val ≤ i.val) :
 
 /-! ### Exact specifications of `verified_arena.Arena` operations and `arenaCell` bridge -/
 
-private theorem arena_try_get_eq_append {α : Type} {a : verified_arena.Arena α} (i : Usize)
+theorem arena_try_get_eq_append {α : Type} {a : verified_arena.Arena α} (i : Usize)
     (hw : InMemoryArenaWF a) :
     verified_arena.Arena.try_get a i = ok ((a.base.values.val ++ a.tail.val)[i.val]?) := by
   unfold verified_arena.Arena.try_get storage.Base.get_with_tail

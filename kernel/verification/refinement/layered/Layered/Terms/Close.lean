@@ -14,6 +14,8 @@ open Leap.Refinement.Terms
 
 namespace Layered.Terms
 
+variable {L : verified_arena.Arena level_ast.Univ}
+
 local notation "SI" => scope_backend.Storage.Insts.Leap_kernelScope_storeStore
 
 theorem RawTerm.close_of_freeBound_le {v : U32} :
@@ -48,7 +50,7 @@ theorem RawTerm.close_of_freeBound_le {v : U32} :
   | .natLit _, _, _ => rfl
   | .strLit _, _, _ => rfl
 
-theorem may_contain_false {s : scope_backend.Storage} {e target v : U32} (hok : StoreOK s)
+theorem may_contain_false {s : scope_backend.Storage} {e target v : U32} (hok : StoreOK L s)
     (ht : arenaCell s.nodes target.val = some (.Free v))
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.may_contain_atom s e target =
       ok false) (d : Nat) :
@@ -70,7 +72,7 @@ theorem may_contain_false {s : scope_backend.Storage} {e target v : U32} (hok : 
     have := hle; simp only [gt_iff_lt, not_lt] at this; exact this
   omega
 
-theorem cached_abstract_some {s : scope_backend.Storage} {e target d r v : U32} (hok : StoreOK s)
+theorem cached_abstract_some {s : scope_backend.Storage} {e target d r v : U32} (hok : StoreOK L s)
     (ht : arenaCell s.nodes target.val = some (.Free v))
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.cached_abstract s e target d =
       ok (some r)) :
@@ -85,11 +87,11 @@ theorem cached_abstract_some {s : scope_backend.Storage} {e target d r v : U32} 
   exact h3
 
 theorem save_abstract_ok {s s' : scope_backend.Storage} {e target d r v : U32} {raw : RawTerm}
-    (hok : StoreOK s) (ht : arenaCell s.nodes target.val = some (.Free v))
+    (hok : StoreOK L s) (ht : arenaCell s.nodes target.val = some (.Free v))
     (he : RawTermDenotes (arenaCell s.nodes) e raw)
     (hr : RawTermDenotes (arenaCell s.nodes) r (raw.close v d.val))
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract s e target d r =
-      ok s') : StoreOK s' ∧ s'.nodes = s.nodes := by
+      ok s') : StoreOK L s' ∧ s'.nodes = s.nodes := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
@@ -100,22 +102,27 @@ theorem save_abstract_ok {s s' : scope_backend.Storage} {e target d r v : U32} {
   · exact hok.abstracts e' t' d' r' hold
 
 /-- `intern` of a non-rigid shape builds the node through `Storage::node`. -/
+theorem make_node_levels {sh : scope_store.Shape} {node : expr_ast.Node} {P : U32 → Prop}
+    (h : scope_backend.make_node sh = ok (some node)) : NodeLevelsOK P node := by
+  unfold scope_backend.make_node at h
+  split at h <;> (try split at h) <;> cases Result.ok_injective h <;> trivial
+
 theorem intern_ok {s s' : scope_backend.Storage} {sh : scope_store.Shape} {r : U32}
-    {node : expr_ast.Node} {raw : RawTerm} (hok : StoreOK s)
+    {node : expr_ast.Node} {raw : RawTerm} (hok : StoreOK L s)
     (hmk : scope_backend.make_node sh = ok (some node))
     (hraw : RawOfNode (arenaCell s.nodes) node raw)
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern s sh = ok (some r, s')) :
-    StoreOK s' ∧ ArenaExtends s.nodes s'.nodes ∧ RawTermDenotes (arenaCell s'.nodes) r raw := by
+    StoreOK L s' ∧ ArenaExtends s.nodes s'.nodes ∧ RawTermDenotes (arenaCell s'.nodes) r raw := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.intern at h
   split at h
   · simp [scope_backend.make_node] at hmk
   · rw [hmk] at h
     simp only [bind_ok] at h
-    obtain ⟨hst, hx⟩ := storage_node_store_ok hok h
+    obtain ⟨hst, hx⟩ := storage_node_store_ok hok (fun _ => make_node_levels hmk) (make_node_levels hmk) h
     obtain ⟨_, _, hf⟩ := storage_node_spec hok.terms.wf h
     exact ⟨hst, hx, found_raw hf (hraw.mono hx)⟩
 
-theorem shape_cell {s : scope_backend.Storage} {e : U32} {sh : scope_store.Shape} (hok : StoreOK s)
+theorem shape_cell {s : scope_backend.Storage} {e : U32} {sh : scope_store.Shape} (hok : StoreOK L s)
     (h : scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape s e = ok sh) :
     ∃ n, arenaCell s.nodes e.val = some n ∧ verified_metadata.shape n e = ok sh := by
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.shape at h
@@ -249,13 +256,13 @@ theorem intern_none {s s' : scope_backend.Storage} {sh : scope_store.Shape}
     | some _ => exact storage_node_none h
 
 /-- What the rebuild step of `close_atom` establishes for its outcome. -/
-@[reducible] def CloseStep (v depth : U32) (store : scope_backend.Storage) (e : U32) :
+@[reducible] def CloseStep (L : verified_arena.Arena level_ast.Univ) (v depth : U32) (store : scope_backend.Storage) (e : U32) :
     _root_.Sum (scope_backend.Storage × scope_store.Shape) (Option U32 × scope_backend.Storage) →
       Prop
-  | .inr p => StoreOK p.2 ∧ ArenaExtends store.nodes p.2.nodes ∧
+  | .inr p => StoreOK L p.2 ∧ ArenaExtends store.nodes p.2.nodes ∧
       ∀ r, p.1 = some r → ∀ raw, RawTermDenotes (arenaCell store.nodes) e raw →
         RawTermDenotes (arenaCell p.2.nodes) r (raw.close v depth.val)
-  | .inl p => StoreOK p.1 ∧ ArenaExtends store.nodes p.1.nodes ∧
+  | .inl p => StoreOK L p.1 ∧ ArenaExtends store.nodes p.1.nodes ∧
       ∀ raw, RawTermDenotes (arenaCell store.nodes) e raw → ∃ node,
         scope_backend.make_node p.2 = ok (some node) ∧
         RawOfNode (arenaCell p.1.nodes) node (raw.close v depth.val)
@@ -263,8 +270,8 @@ theorem intern_none {s s' : scope_backend.Storage} {sh : scope_store.Shape}
 theorem close_atom_ok (target v : U32) :
     ∀ (store : scope_backend.Storage) (e depth : U32) (out : Option U32 × scope_backend.Storage),
       verified_scope_engine.close_atom SI store e target depth = ok out →
-      StoreOK store → arenaCell store.nodes target.val = some (.Free v) →
-      StoreOK out.2 ∧ ArenaExtends store.nodes out.2.nodes ∧
+      StoreOK L store → arenaCell store.nodes target.val = some (.Free v) →
+      StoreOK L out.2 ∧ ArenaExtends store.nodes out.2.nodes ∧
         ∀ r, out.1 = some r → ∀ raw, RawTermDenotes (arenaCell store.nodes) e raw →
           RawTermDenotes (arenaCell out.2.nodes) r (raw.close v depth.val) := by
   partial_induct verified_scope_engine.close_atom
@@ -289,7 +296,7 @@ theorem close_atom_ok (target v : U32) :
       obtain ⟨n, hcell, hshape⟩ := shape_cell hok hsh
       obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
       -- What the rebuild step establishes.
-      have key : CloseStep v depth store e sm := by
+      have key : CloseStep L v depth store e sm := by
         have hn := meta_shape_inv hshape
         split at hsm
         · -- Bound

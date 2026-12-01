@@ -16,9 +16,9 @@ namespace Layered.Terms
 
 /-- `Terms::node` keeps `StoreOK` and returns a handle decoding to the expected raw term. -/
 theorem terms_node_store_ok {t t' : term.Terms} {node : expr_ast.Node} {i : U32} {r : RawTerm}
-    (hok : StoreOK t.scope) (hr : RawOfNode (arenaCell t.scope.nodes) node r)
+    (hok : StoreOK t.u.levels t.scope) (hr : RawOfNode (arenaCell t.scope.nodes) node r)
     (h : term.Terms.node t node = ok (i, t')) :
-    StoreOK t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
+    StoreOK t'.u.levels t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
       RawTermDenotes (arenaCell t'.scope.nodes) i r := by
   obtain ⟨_, hx, hu, hraw⟩ := node_raw hok.terms.wf hr h
   refine ⟨?_, hx, hu, hraw⟩
@@ -32,17 +32,21 @@ theorem terms_node_store_ok {t t' : term.Terms} {node : expr_ast.Node} {i : U32}
     simp only [core.option.Option.expect] at hi'
     cases Result.ok_injective hi'
     unfold scope_backend.Storage.construct at hc
-    obtain ⟨_, _, hc⟩ := bind_eq_ok hc
-    obtain ⟨b, _, hc⟩ := bind_eq_ok hc
+    obtain ⟨len, hlen, hc⟩ := bind_eq_ok hc
+    obtain ⟨b, hb, hc⟩ := bind_eq_ok hc
     split at hc
-    · obtain ⟨leaf, _, hc⟩ := bind_eq_ok hc
-      exact (storage_node_store_ok hok hc).1
+    · rename_i hbt
+      obtain ⟨leaf, hleaf, hc⟩ := bind_eq_ok hc
+      have hin := levels_before_true (hbt ▸ hb)
+      rw [arena_len_spec hlen] at hin
+      exact (storage_node_store_ok hok (fun hf => parameters_false hok.terms.levelsWF (hf ▸ hleaf))
+        hin hc).1
     · cases Result.ok_injective hc
 
 /-- `Terms::abstract_free` (`term.rs:273-278`). -/
-theorem abstract_free_ok {t t' : term.Terms} {e var depth r : U32} (hok : StoreOK t.scope)
+theorem abstract_free_ok {t t' : term.Terms} {e var depth r : U32} (hok : StoreOK t.u.levels t.scope)
     (h : term.Terms.abstract_free t e var depth = ok (r, t')) :
-    StoreOK t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
+    StoreOK t'.u.levels t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
       ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw →
         RawTermDenotes (arenaCell t'.scope.nodes) r (raw.close var depth.val) := by
   unfold term.Terms.abstract_free at h

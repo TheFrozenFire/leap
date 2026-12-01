@@ -147,7 +147,7 @@ private theorem byteArray_toList_loop_eq (b : ByteArray) (i : Nat) (acc : List U
     simp only [List.drop_eq_nil_of_le hge, List.append_nil]
 termination_by b.size - i
 
-private theorem byteArray_toList_eq_data_toList (b : ByteArray) :
+theorem byteArray_toList_eq_data_toList (b : ByteArray) :
     b.toList = b.data.toList := by
   simpa [ByteArray.toList] using byteArray_toList_loop_eq b 0 []
 
