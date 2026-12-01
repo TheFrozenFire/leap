@@ -9,7 +9,7 @@ use super::checkpoint;
 use super::deps::DependencySet;
 use super::driver::{
     self, CommandParser, Cx, SET_DATA, SET_PARTIAL_AXIOMS, Stages, apply_parser_effects,
-    deps_snapshot, enter_module, install_dependencies, lean_exception, message,
+    deps_snapshot_with_progress, enter_module, install_dependencies, lean_exception, message,
     prepare_dependencies, submit_declarations, visible_renames,
 };
 use super::layout::Layout;
@@ -486,6 +486,7 @@ impl LspSession {
     pub(crate) fn open(
         config: SessionConfig,
         file_map: &FileMap,
+        on_progress: &mut dyn FnMut(&str),
     ) -> Result<Self, (usize, String)> {
         let text = file_map.text();
         let (is_module, direct_imports) = plan::parse_imports(text)?;
@@ -545,7 +546,7 @@ impl LspSession {
         let mut roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
 
         let snap = deps_dir.join("snap");
-        let deps_lease = deps_snapshot(&base, &snap, &base.dir);
+        let deps_lease = deps_snapshot_with_progress(&base, &snap, &base.dir, on_progress);
         let base_key = base.key();
         let partial_axioms = bincode::deserialize(
             &std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).map_err(|e| (0, e.to_string()))?,
@@ -590,7 +591,7 @@ impl LspSession {
         let toolchain_base = std::env::var_os("LEAP_TOOLCHAIN")
             .map(PathBuf::from)
             .unwrap_or_else(crate::cli::toolchain_set);
-        let server_set_dir = crate::cli::lsp_server_set(&toolchain_base);
+        let server_set_dir = crate::cli::lsp_server_set_with_progress(&toolchain_base, on_progress);
         let server_set = DependencySet::load(&server_set_dir);
         if let Some(srv_mod) = server_set.modules.iter().find(|m| m.header.module == "LeapServer") {
             let a = srv_mod.open();
@@ -1408,7 +1409,7 @@ impl LspSession {
             .ok_or_else(|| "initParams unavailable".to_owned())?
             .borrow()
             .raw();
-        self.cx.e.lean_meta_lsp_rpc_connect(init_raw)
+        self.cx.e.lean_meta_lsp_rpc_connect(fresh_rpc_session_id(), init_raw)
     }
 
     pub(crate) fn rpc_keep_alive(&mut self, params_json: &str) -> Result<(), String> {
@@ -1567,10 +1568,49 @@ fn messages_to_interactive_diags(
     out
 }
 
+/// Generate a non-zero, non-repeating 64-bit RPC session ID using OS entropy so session IDs
+/// never collide across open files, Restart File, or Server Restart (matching stock
+/// `RpcSession.new`, without altering `IO.getRandomBytes`'s determinism for file builds).
+fn fresh_rpc_session_id() -> u64 {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut buf = [0u8; 8];
+    let mut id = if std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut buf))
+        .is_ok()
+    {
+        u64::from_le_bytes(buf)
+    } else {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
+        nanos.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ ((std::process::id() as u64) << 32)
+            ^ seq
+    };
+    if id == 0 {
+        id = seq.max(1);
+    }
+    id
+}
+
 #[cfg(test)]
 mod tests {
-    use super::find_base_split;
+    use super::{find_base_split, fresh_rpc_session_id};
     use crate::artifact::Hash;
+
+    #[test]
+    fn fresh_rpc_session_ids_are_nonzero_and_distinct() {
+        let a = fresh_rpc_session_id();
+        let b = fresh_rpc_session_id();
+        let c = fresh_rpc_session_id();
+        assert_ne!(a, 0);
+        assert_ne!(b, 0);
+        assert_ne!(c, 0);
+        assert_ne!(a, b);
+        assert_ne!(b, c);
+        assert_ne!(a, c);
+    }
 
     fn hash_of(label: &str) -> Hash {
         *blake3::hash(label.as_bytes()).as_bytes()

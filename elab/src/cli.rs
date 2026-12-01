@@ -2843,8 +2843,12 @@ const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 /// The source of `LeapServer`, the LSP request adapter (elab/lean-meta/LeapServer.lean).
 const LEAP_SERVER: &str = include_str!("../lean-meta/LeapServer.lean");
 
-/// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`).
-pub(crate) fn lsp_server_set(base: &Path) -> PathBuf {
+/// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`),
+/// emitting a progress line when the one-time build is needed.
+pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn FnMut(&str)) -> PathBuf {
+    if !program_set_cached(base, "lsp-server", LEAP_SERVER) {
+        on_progress("Preparing language server runtime (one-time)...");
+    }
     let on = ("LEAP_TOOLCHAIN", base.display().to_string());
     program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on])
 }
@@ -3359,11 +3363,18 @@ fn standalone_module_name(file_path: &Path) -> String {
     }
 }
 
-fn try_workspace_plan(ws: &Workspace, targets: &[String]) -> Result<Plan, String> {
+fn try_workspace_plan_with_progress(
+    ws: &Workspace,
+    targets: &[String],
+    on_progress: &mut dyn FnMut(&str),
+) -> Result<Plan, String> {
     let path = ws.state.join("plan.json");
     let _ = std::fs::remove_file(&path);
     let leap = std::env::current_exe().map_err(|e| e.to_string())?;
     let on = ("LEAP_TOOLCHAIN", ws.base.display().to_string());
+    if !program_set_cached(&ws.base, "resolver", LAKE_OPTIONS) {
+        on_progress("Preparing workspace resolver (one-time)...");
+    }
     let resolver = resolver(&ws.base, std::slice::from_ref(&on));
     let githash = resolver_githash(&resolver);
     let entry = ws
@@ -3373,6 +3384,7 @@ fn try_workspace_plan(ws: &Workspace, targets: &[String]) -> Result<Plan, String
     if let Some(plan) = plan_cache::lookup(&entry, &path) {
         return Ok(plan);
     }
+    on_progress("Resolving workspace...");
     let mut args = vec![
         String::from("plan"),
         path.display().to_string(),
@@ -3406,14 +3418,104 @@ fn try_workspace_plan(ws: &Workspace, targets: &[String]) -> Result<Plan, String
     Ok(plan)
 }
 
-/// Resolve dependency set, module name, Lake module settings, and natives for an open LSP document.
+/// Run a child `leap build --no-ansi` for LSP dependencies, streaming stdout/stderr lines to
+/// `on_progress` as they arrive and killing the child process group if `is_cancelled()` fires.
+fn run_lsp_dep_build(
+    cmd: &mut Command,
+    on_progress: &mut dyn FnMut(&str),
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+
+    prepare_managed_child(cmd);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to invoke dependency build: {e}"))?;
+    let pgid = child.id() as i32;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, rx) = mpsc::channel::<(bool, String)>();
+
+    let spawn_reader = |stream: Option<Box<dyn std::io::Read + Send>>, is_err: bool, tx: mpsc::Sender<(bool, String)>| {
+        stream.map(|s| {
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(s);
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    if tx.send((is_err, std::mem::take(&mut line))).is_err() {
+                        break;
+                    }
+                }
+            })
+        })
+    };
+    let h_out = spawn_reader(stdout.map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), false, tx.clone());
+    let h_err = spawn_reader(stderr.map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), true, tx);
+
+    let mut out_buf = String::new();
+    let mut err_buf = String::new();
+    let mut cancelled = false;
+    loop {
+        if is_cancelled() {
+            cancelled = true;
+            #[cfg(unix)]
+            if pgid > 0 {
+                unsafe { libc::kill(-pgid, libc::SIGKILL); }
+            }
+            let _ = child.kill();
+            break;
+        }
+        match rx.recv_timeout(std::time::Duration::from_millis(25)) {
+            Ok((is_err, line)) => {
+                if is_err {
+                    err_buf.push_str(&line);
+                } else {
+                    out_buf.push_str(&line);
+                }
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    on_progress(trimmed);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let status = child.wait().map_err(|e| format!("Failed to wait for dependency build: {e}"))?;
+    if let Some(h) = h_out { let _ = h.join(); }
+    if let Some(h) = h_err { let _ = h.join(); }
+    if cancelled {
+        return Ok(());
+    }
+    if !status.success() {
+        if std::env::var_os("LEAP_VERBOSE").is_some() {
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), out_buf.as_bytes());
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), err_buf.as_bytes());
+        }
+        let detail = if !err_buf.trim().is_empty() {
+            err_buf.trim().to_owned()
+        } else if !out_buf.trim().is_empty() {
+            out_buf.trim().to_owned()
+        } else {
+            format!("dependency build exited with {status}")
+        };
+        return Err(format!("Failed to build dependencies:\n{detail}"));
+    }
+    Ok(())
+}
+
+/// Resolve dependency set, module name, Lake module settings, and natives for an open LSP document,
+/// streaming setup/build progress lines to `on_progress`.
 /// Never exits the process; returns any fatal setup error inside `LspWorkspaceSetup::startup_error`.
-pub(crate) fn resolve_lsp_document(
+pub(crate) fn resolve_lsp_document_with_progress(
     uri: &str,
     text: &str,
     workspace_dir: &Path,
     lake_mode: bool,
     build_mode: crate::lsp::protocol::DependencyBuildMode,
+    on_progress: &mut dyn FnMut(&str),
+    is_cancelled: &dyn Fn() -> bool,
 ) -> LspWorkspaceSetup {
     let file_path = crate::lsp::protocol::uri_to_path(uri)
         .unwrap_or_else(|| workspace_dir.join("_untitled.lean"));
@@ -3498,7 +3600,7 @@ pub(crate) fn resolve_lsp_document(
         .ok()
         .map(module_of)
         .filter(|m| !m.is_empty());
-    let plan = match try_workspace_plan(&ws, &[]) {
+    let plan = match try_workspace_plan_with_progress(&ws, &[], on_progress) {
         Ok(p) => {
             let file_canon = file_path.canonicalize().unwrap_or_else(|_| file_path.clone());
             let found = p.modules.iter().any(|m| {
@@ -3506,7 +3608,7 @@ pub(crate) fn resolve_lsp_document(
             });
             if !found
                 && let Some(m) = &rel_mod
-                && let Ok(targeted) = try_workspace_plan(&ws, std::slice::from_ref(m))
+                && let Ok(targeted) = try_workspace_plan_with_progress(&ws, std::slice::from_ref(m), on_progress)
             {
                 targeted
             } else {
@@ -3588,8 +3690,9 @@ pub(crate) fn resolve_lsp_document(
     } else {
         let should_build = !matches!(build_mode, crate::lsp::protocol::DependencyBuildMode::Never);
         if should_build {
+            on_progress("Building dependencies...");
             // Build ONLY the imported modules (never the open file itself) via a child `leap` build
-            // so any build failure cannot abort the watchdog process.
+            // so any build failure cannot abort the worker process and progress streams live.
             let mut cmd = Command::new(std::env::current_exe().expect("current exe"));
             cmd.arg("-d")
                 .arg(&ws.dir)
@@ -3607,27 +3710,8 @@ pub(crate) fn resolve_lsp_document(
                 use std::os::unix::process::CommandExt;
                 cmd.arg0("leap");
             }
-            match cmd.output() {
-                Ok(out) if !out.status.success() => {
-                    if std::env::var_os("LEAP_VERBOSE").is_some() {
-                        let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stdout);
-                        let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stderr);
-                    }
-                    let stdout_s = String::from_utf8_lossy(&out.stdout);
-                    let stderr_s = String::from_utf8_lossy(&out.stderr);
-                    let detail = if !stderr_s.trim().is_empty() {
-                        stderr_s.trim().to_owned()
-                    } else if !stdout_s.trim().is_empty() {
-                        stdout_s.trim().to_owned()
-                    } else {
-                        format!("dependency build exited with {}", out.status)
-                    };
-                    dep_build_error = Some(format!("Failed to build dependencies:\n{detail}"));
-                }
-                Err(e) => {
-                    dep_build_error = Some(format!("Failed to invoke dependency build: {e}"));
-                }
-                Ok(_) => {}
+            if let Err(err) = run_lsp_dep_build(&mut cmd, on_progress, is_cancelled) {
+                dep_build_error = Some(err);
             }
         }
         if valid_set_modules(&ws_set).is_some() {

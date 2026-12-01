@@ -228,10 +228,13 @@ private def parseJsonParam [FromJson α] (paramsJson : String) : Except RequestE
   | .error e => .error (.invalidParams s!"Invalid JSON: {e}")
   | .ok j => Server.parseRequestParams α j
 
-def rpcConnect (initParams : InitializeParams) : IO String := do
+def rpcConnect (newId : UInt64) (initParams : InitializeParams) : IO String := do
   expireRpcSessions
   let wireFormat := initParams.capabilities.rpcWireFormat
-  let (newId, newSesh) ← RpcSession.new wireFormat
+  let newSesh : RpcSession := {
+    objects := { wireFormat }
+    expireTime := (← IO.monoMsNow) + RpcSession.keepAliveTimeMs
+  }
   let newSeshRef ← IO.mkRef newSesh
   rpcSessionsRef.modify (·.insert newId newSeshRef)
   let resp : Lsp.RpcConnected := { sessionId := newId }

@@ -866,14 +866,25 @@ pub(super) const SET_DATA: &str = "set-data.json";
 pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
 
 pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, source: &Path) -> super::cache::Lease {
+    deps_snapshot_with_progress(set, snap, source, &mut |_| {})
+}
+
+pub(crate) fn deps_snapshot_with_progress(
+    set: &super::deps::DependencySet,
+    snap: &Path,
+    source: &Path,
+    on_phase: &mut dyn FnMut(&str),
+) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
     let key = super::cache::dependency_set(&set.key());
     let mut lease = super::cache::Lease::acquire(source, &key);
     startup_phase("cache retention", &mut phase);
     lease.prepare_snapshot(|temp| {
+        on_phase("Preparing startup snapshot (loading dependencies)...");
         let view = temp.join("view");
         let (export, meta) = set.view(&view);
         startup_phase("cache dependency view", &mut phase);
+        on_phase("Preparing startup snapshot (ingesting declarations)...");
         let (mut st, env, modules, table, dups, partial_definitions) = crate::ingest::build(&export, temp);
         startup_phase("cache export ingest", &mut phase);
         let mut partial_axioms = Vec::new();
@@ -897,8 +908,10 @@ pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, sourc
         std::fs::write(temp.join(SET_PARTIAL_AXIOMS), bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"))
             .expect("write the set's partial axiom exports");
         let env_names = st.names.len() as u32;
+        on_phase("Preparing startup snapshot (ingesting metadata)...");
         let info = crate::info::Info::load(&mut st.names, &meta);
         startup_phase("cache metadata ingest", &mut phase);
+        on_phase("Preparing startup snapshot (writing cache)...");
         let stamp = crate::env::save(temp, &st, &env, env_names, &export, &modules, &table, &dups).expect("save the dependencies' snapshot");
         info.save(temp, stamp).expect("save the dependencies' elaboration data");
         // What a build takes of the set's modules' data at startup, read once here (`SET_DATA`).

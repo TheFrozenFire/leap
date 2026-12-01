@@ -14,7 +14,7 @@ use crate::lsp::protocol::*;
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::thread;
@@ -198,6 +198,36 @@ impl WorkerIo {
         self.write_msg(&Message::notification(
             "textDocument/publishDiagnostics",
             serde_json::to_value(params).expect("serialize PublishDiagnosticsParams"),
+        ))
+    }
+
+    fn emit_setup_progress(&self, version: i64, file_map: &FileMap, message: &str) -> io::Result<()> {
+        let diag = LeanDiagnostic {
+            range: Range {
+                start: Position { line: 0, character: 0 },
+                end: Position { line: 1, character: 0 },
+            },
+            full_range: Some(Range {
+                start: Position { line: 0, character: 0 },
+                end: file_map.end_position(),
+            }),
+            severity: Some(DiagnosticSeverity::Information as u8),
+            is_silent: None,
+            code: None,
+            source: Some("Lean 4".into()),
+            message: message.to_owned(),
+            tags: None,
+            lean_tags: None,
+        };
+        let params = PublishDiagnosticsParams {
+            uri: self.uri.clone(),
+            version: Some(version),
+            is_incremental: self.incremental_diagnostic_support.then_some(false),
+            diagnostics: vec![diag],
+        };
+        self.write_msg(&Message::notification(
+            "textDocument/publishDiagnostics",
+            serde_json::to_value(params).expect("serialize setup progress diagnostic"),
         ))
     }
 
@@ -409,17 +439,59 @@ pub fn run(_args: &[String]) -> i32 {
         Ok(())
     };
 
-    // Emit initial processing range immediately so client sees progress while loading deps.
-    let _ = io_out.emit_progress(
-        version,
-        vec![LeanFileProgressProcessingInfo {
-            range: Range { start: Position { line: 0, character: 0 }, end: file_map.end_position() },
-            kind: LeanFileProgressKind::Processing as u8,
-        }],
-    );
+    // Resolve workspace setup (and rebuild stale dependencies when requested) inside the worker,
+    // streaming progress diagnostics to the editor just like stock `FileWorker.lean:setupImports`.
+    let mut emitted_setup_progress = false;
+    let setup = {
+        let exiting_ref = &exiting;
+        let is_cancelled = || exiting_ref.load(Ordering::Acquire);
+        let mut on_progress = |line: &str| {
+            emitted_setup_progress = true;
+            let _ = io_out.emit_setup_progress(version, &file_map, line);
+        };
+        crate::cli::resolve_lsp_document_with_progress(
+            &init.uri,
+            &init.text,
+            Path::new(&init.workspace_dir),
+            init.lake_mode,
+            init.dependency_build_mode,
+            &mut on_progress,
+            &is_cancelled,
+        )
+    };
+    if exiting.load(Ordering::Acquire) {
+        return 0;
+    }
+
+    if !setup.toolchain_dir.as_os_str().is_empty() {
+        // SAFETY: only the stdin reader thread is alive here, and it does not read environment variables.
+        unsafe {
+            std::env::set_var("LEAP_TOOLCHAIN", &setup.toolchain_dir);
+            std::env::remove_var("LEAP_LEAN_PATH");
+        }
+    }
+    if !setup.src_search_path.is_empty() {
+        // SAFETY: only the stdin reader thread is alive here, and it does not read environment variables.
+        unsafe {
+            std::env::set_var("LEAN_SRC_PATH", &setup.src_search_path);
+        }
+    }
+
+    let setup_notif = WorkerSetupParams {
+        uri: init.uri.clone(),
+        module_name: setup.module_name.clone(),
+        src_search_path: setup.src_search_path,
+        import_closure: setup.import_closure,
+        workspace_modules: setup.workspace_modules,
+    };
+    let _ = io_out.write_msg(&Message::notification(
+        "$/leap/workerSetup",
+        serde_json::to_value(setup_notif).expect("serialize WorkerSetupParams"),
+    ));
+    let module_name = setup.module_name;
 
     // Open incremental session (or enter fatal-header recovery mode if header/imports failed).
-    let mut session: Option<LspSession> = if let Some(err) = init.startup_error {
+    let mut session: Option<LspSession> = if let Some(err) = setup.startup_error {
         let diag = fatal_header_diagnostic(&file_map, 0, err);
         let _ = io_out.emit_diagnostics(version, vec![diag], false);
         let _ = io_out.emit_progress(
@@ -429,24 +501,38 @@ pub fn run(_args: &[String]) -> i32 {
                 kind: LeanFileProgressKind::FatalError as u8,
             }],
         );
-        let _ = io_out.emit_module_refs_failure(version, &init.module_name);
+        let _ = io_out.emit_module_refs_failure(version, &module_name);
         processed_version = version;
         None
     } else {
         let config = SessionConfig {
-            set_dir: PathBuf::from(&init.set_dir),
+            set_dir: setup.set_dir,
             uri: init.uri.clone(),
-            file_path: PathBuf::from(&init.file_path),
-            module_name: init.module_name.clone(),
-            settings: init.module_settings.clone(),
-            natives: init.natives.iter().map(|(k, v)| (k.clone(), PathBuf::from(v))).collect(),
-            precompiled: init.precompiled.clone(),
+            file_path: setup.file_path,
+            module_name: module_name.clone(),
+            settings: setup.module_settings,
+            natives: setup.natives.iter().map(|(k, v)| (k.clone(), PathBuf::from(v))).collect(),
+            precompiled: setup.precompiled,
             silent_diagnostic_support: init.silent_diagnostic_support,
             init_params_json: init.init_params_json.clone(),
             has_widgets: init.has_widgets,
         };
-        match LspSession::open(config, &file_map) {
-            Ok(s) => Some(s),
+        let opened = {
+            let mut on_progress = |line: &str| {
+                emitted_setup_progress = true;
+                let _ = io_out.emit_setup_progress(version, &file_map, line);
+            };
+            LspSession::open(config, &file_map, &mut on_progress)
+        };
+        match opened {
+            Ok(s) => {
+                // Clear any transient setup/build/snapshot progress diagnostics before elaboration
+                // starts (matching stock `FileWorker.lean:406`).
+                if emitted_setup_progress {
+                    let _ = io_out.emit_diagnostics(version, Vec::new(), false);
+                }
+                Some(s)
+            }
             Err((pos, err)) => {
                 let diag = fatal_header_diagnostic(&file_map, pos, err);
                 let _ = io_out.emit_diagnostics(version, vec![diag], false);
@@ -457,7 +543,7 @@ pub fn run(_args: &[String]) -> i32 {
                         kind: LeanFileProgressKind::FatalError as u8,
                     }],
                 );
-                let _ = io_out.emit_module_refs_failure(version, &init.module_name);
+                let _ = io_out.emit_module_refs_failure(version, &module_name);
                 processed_version = version;
                 None
             }
@@ -600,7 +686,7 @@ pub fn run(_args: &[String]) -> i32 {
                                 if stats_enabled || std::env::var_os("LEAP_VERBOSE").is_some() {
                                     eprintln!("leap-lsp: collect_module_refs failed: {err}");
                                 }
-                                if io_out.emit_module_refs_failure(version, &init.module_name).is_err() {
+                                if io_out.emit_module_refs_failure(version, &module_name).is_err() {
                                     return 1;
                                 }
                             }
@@ -620,7 +706,7 @@ pub fn run(_args: &[String]) -> i32 {
                     }
                 }
                 ElaborateOutcome::FatalHeader => {
-                    let _ = io_out.emit_module_refs_failure(version, &init.module_name);
+                    let _ = io_out.emit_module_refs_failure(version, &module_name);
                     processed_version = version;
                     if flush_waiters(&io_out, &mut waiters, processed_version).is_err() {
                         return 1;

@@ -200,8 +200,8 @@ pub(crate) fn build_document<C: Core>(
     )
 }
 
-pub(crate) fn rpc_connect<C: Core>(rt: &mut Rt<H<C>>, init_params: O) -> Result<String, String> {
-    let out = call_io(rt, "LeapServer.rpcConnect", &[Arg::Obj(init_params)])?;
+pub(crate) fn rpc_connect<C: Core>(rt: &mut Rt<H<C>>, session_id: u64, init_params: O) -> Result<String, String> {
+    let out = call_io(rt, "LeapServer.rpcConnect", &[Arg::Scalar(session_id), Arg::Obj(init_params)])?;
     Ok(out.borrow().str().to_owned())
 }
 
