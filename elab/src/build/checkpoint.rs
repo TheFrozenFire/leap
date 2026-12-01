@@ -119,8 +119,22 @@ impl Stripe {
 /// would make of it (its header and manifest the build's): the instructions it took (reading, the kernel section, the
 /// rest), or none when it is another's.
 pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate::artifact::Hash) -> Option<[u64; 3]> {
+    let store = cx.artifacts.dir.clone();
+    restore_artifact_from(cx, &store, k, module, hash, true)
+}
+
+/// Like [`restore_artifact`], reading the artifact from `store` and optionally skipping
+/// `lean_meta::install_module_entries` when `module` is already mapped as a dependency image in `lean-rt`.
+pub(super) fn restore_artifact_from(
+    cx: &mut Cx,
+    store: &Path,
+    k: usize,
+    module: &str,
+    hash: &crate::artifact::Hash,
+    load_entries: bool,
+) -> Option<[u64; 3]> {
     // An artifact the build did not make comes from another process's store, often another machine's.
-    let artifact = Artifact::open(&cx.artifacts.dir, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
     artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
     if artifact.header != cx.artifacts.header(k, artifact.header.origin)
         || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return None; }
@@ -131,7 +145,9 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     }
     let t0 = crate::instr::count_with_workers();
     super::driver::enter_module(cx, module);
-    crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact).expect("read module entries");
+    if load_entries {
+        crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact).expect("read module entries");
+    }
     let meta = &mut cx.e.m;
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
