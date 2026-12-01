@@ -3008,12 +3008,18 @@ pub struct StockImages {
 
 impl StockImages {
     /// The records `TermElab.exportMeta` writes for the module `module`, the current one, whose constants are installed
-    /// and whose extension entries are not ([`stock_records`]).
+    /// and whose extension entries are not ([`stock_records`]), with its imports' initializers run.
     pub fn records<C: Core>(&self, e: &mut Elab<C>, module: &str) -> Result<Vec<String>, String> {
         let name = crate::meta::discr::parse_name(&mut e.m.st().names, module);
         let mut meta = Meta::enter(e).ok_or("no meta layer")?;
         let rt = &mut meta.rt;
         let current = rt.elab().module;
+        // The imports' initializers, as the module's header runs them: what they register (simp, simproc and grind
+        // sets, extensions) is what the records' Lean code finds.
+        match env::run_initializers(rt, current).map_err(|t| t.0)? {
+            Ok(()) => {}
+            Err(e) => return env::io_error_trap(rt, e, "the imports' initializers").map_err(|t| t.0),
+        }
         let env = env::environment(rt, current).map_err(|t| t.0)?;
         let n = self.parts;
         let levels = [self.olean.root(0), self.olean.root(n.min(2) - 1), self.olean.root(n - 1)];
