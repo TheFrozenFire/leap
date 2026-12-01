@@ -756,3 +756,22 @@ fn a_restaged_kernel_worker_builds_what_one_that_never_restages_builds() {
         assert_eq!(std::fs::read(unrestaged.join(&path)).unwrap(), std::fs::read(restaged.join(path)).unwrap(), "{module}");
     }
 }
+
+/// A module sees the initializers of its import closure alone: the dependency set's modules it does not import
+/// registered none of their options and simp sets for it.
+#[test]
+fn initializers_of_unimported_dependencies_do_not_run() {
+    check_project(&[("CompPoly", include_str!("../fixtures/initializers_unimported_dependency.lean"))]);
+}
+
+/// In one lane, each module's process starts from the dependencies alone: a module built after a sibling it does not
+/// import sees neither the option the sibling registers nor the parser alias the sibling's import registers, and their
+/// importer sees both.
+#[test]
+fn a_sibling_module_s_initializers_do_not_leak() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/initializers_sibling_a.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/initializers_sibling_b.lean")),
+        ("CompPoly", include_str!("../fixtures/initializers_sibling_c.lean")),
+    ]);
+}
