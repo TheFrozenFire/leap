@@ -5140,4 +5140,297 @@ def canonIRClosures (decls : Array IR.Decl) (eligible : Array Name) : Array IR.D
       canonIRDecl (.fdecl f xs ty b info)
     | d => canonIRDecl d
 
+/-! ## Records of a module known from its stock `.olean`
+
+`stockModuleRecords` makes the records of a module that leap did not build: those `TermElab.exportMeta` writes for it,
+in its order, from the module's data at each olean level, as an environment that imports the module answers them. The
+lane's environment has the module's imports, their initializers run, and the module's constants, without any of its
+extension entries: each extension's entries of the module are read from its data at their imported entry type, and
+every lookup of a declaration of the module goes to them, as stock's lookups of an imported module do. -/
+
+def optName : Option Name → Json
+  | some n => nameToJson n
+  | none => Json.null
+
+/-- Extension `ext`'s entries in module data `d`, the extension found by its name or, a private extension, by its
+user name. -/
+unsafe def stockEntries (α : Type) (d : ModuleData) (ext : Name) : Array α :=
+  match d.entries.find? fun (n, _) => n == ext || privateToUserName n == ext with
+  | some (_, es) => es.map fun e => unsafeCast e
+  | none => #[]
+
+/-- A module known from its stock `.olean`: the lane's environment, and the module's data imported without
+`import all` (the exported level) and at the server level (the private one, as `importModules` reads it). -/
+structure StockModule where
+  env : Environment
+  exported : ModuleData
+  server : ModuleData
+
+namespace StockModule
+
+/-- Whether tag extension `ext` (a `TagDeclarationExtension` or a `TagAttribute`'s) tags the module's `n`. -/
+unsafe def tagged (m : StockModule) (ext n : Name) : Bool :=
+  (stockEntries Name m.exported ext).binSearchContains n Name.quickLt
+
+/-- Map extension `ext`'s (a `MapDeclarationExtension`'s) value of the module's `n`. -/
+unsafe def find? {α} [Inhabited α] (m : StockModule) (ext n : Name) : Option α :=
+  ((stockEntries (Name × α) m.exported ext).binSearch (n, default) fun a b => Name.quickLt a.1 b.1).map (·.2)
+
+/-- `getStructureInfo?`: the module's structure, or one of its imports'. -/
+unsafe def structureInfo? (m : StockModule) (n : Name) : Option StructureInfo :=
+  (stockEntries StructureInfo m.exported `Lean.structureExt).binSearch { structName := n } StructureInfo.lt
+    <|> getStructureInfo? m.env n
+
+/-- `getStructureResolutionOrder`: the C3 linearization `computeStructureResolutionOrder (relaxed := true)` makes. -/
+unsafe def resolutionOrder (m : StockModule) (n : Name) : StateM (Std.HashMap Name (Array Name)) (Array Name) := do
+  if let some order := (← get)[n]? then return order
+  let parents := ((m.structureInfo? n).map (·.parentInfo)).getD #[] |>.map (·.structName)
+  let parentOrders ← parents.mapM m.resolutionOrder
+  let mut resOrders := (#[parents] ++ parentOrders).filter (!·.isEmpty)
+  let mut order := #[n]
+  while !resOrders.isEmpty do
+    let name := select resOrders
+    order := order.push name
+    resOrders := resOrders.map (·.filter (· != name)) |>.filter (!·.isEmpty)
+  modify (·.insert n order)
+  return order
+where
+  /-- `mergeStructureResolutionOrders.selectParent`'s parent. -/
+  select (resOrders : Array (Array Name)) : Name := Id.run do
+    for n' in [0:resOrders.size] do
+      let hi := resOrders.size - n'
+      for i in [0:hi] do
+        let parent := resOrders[i]![0]!
+        let consistent (r : Array Name) := (r.extract 1 r.size).all (· != parent)
+        if (resOrders.extract 0 i).all consistent && (resOrders.extract (i + 1) hi).all consistent then
+          return parent
+    return resOrders[0]![0]!
+
+end StockModule
+
+/-- `TermElab.emitConstant` of the module's constant `n`. -/
+unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) → IO Unit) (n : Name) : CoreM Unit := do
+  let j := nameToJson n
+  let status := (m.find? (α := ReducibilityStatus) reducibilityCoreExt.name n).getD .semireducible
+  if status != .semireducible then
+    emit [("reducibility", j), ("status", reducibilityToString status), ("scope", Json.null)]
+  if let some info := (stockEntries StructureInfo m.exported `Lean.structureExt).binSearch { structName := n } StructureInfo.lt then
+    let env := m.env
+    let fields := info.fieldNames.filterMap fun f =>
+      info.fieldInfo.binSearch { fieldName := f, projFn := default, subobject? := none, binderInfo := default }
+        StructureFieldInfo.lt |>.map fun fi =>
+      Json.mkObj [("name", nameToJson f), ("projFn", nameToJson fi.projFn),
+        ("subobject", optName fi.subobject?), ("binderInfo", binderInfoToString fi.binderInfo),
+        ("default", optName (getDefaultFnForField? env n f)),
+        ("inheritedDefault", optName ((getEffectiveDefaultFnForField? env n f).filter
+          (some · != getDefaultFnForField? env n f))),
+        ("autoParam", optName (getAutoParamFnForField? env n f))]
+    let parents := info.parentInfo.map fun p => Json.mkObj [("structName", nameToJson p.structName),
+      ("subobject", p.subobject), ("projFn", nameToJson p.projFn)]
+    let order := (m.resolutionOrder n).run' {}
+    emit [("structure", j), ("fieldNames", Json.arr (info.fieldNames.map nameToJson)),
+      ("fields", Json.arr fields), ("parents", Json.arr parents),
+      ("resolutionOrder", Json.arr (order.map nameToJson))]
+  if let some p := m.find? (α := AuxParentProjectionInfo) auxParentProjInfoExt.name n then
+    emit [("auxParentProjection", j), ("nparams", p.numParams), ("fromClass", p.fromClass)]
+  if let some p := m.find? (α := ProjectionFunctionInfo) projectionFnInfoExt.name n then
+    emit [("projection", j), ("ctor", nameToJson p.ctorName), ("nparams", p.numParams),
+      ("i", p.i), ("fromClass", p.fromClass)]
+  let matcher := (stockEntries Match.Extension.Entry m.exported Match.Extension.extension.name).find? (·.name == n)
+  if let some m := matcher.map (·.info) then
+    let overlaps := (m.overlaps.map.toArray.qsort (·.1 < ·.1)).map fun (i, s) =>
+      Json.arr #[i, Json.arr ((s.toArray.qsort (· < ·)).map toJson)]
+    emit [("matcher", j), ("numParams", m.numParams), ("numDiscrs", m.numDiscrs),
+      ("altNumParams", toJson m.altNumParams),
+      ("altInfos", Json.arr (m.altInfos.map fun a => Json.mkObj [("numFields", a.numFields),
+        ("numOverlaps", a.numOverlaps), ("hasUnitThunk", a.hasUnitThunk)])),
+      ("uElimPos", toJson m.uElimPos?),
+      ("discrInfos", Json.arr (m.discrInfos.map fun d => Json.mkObj [("hName", optName d.hName?)])),
+      ("overlaps", Json.arr overlaps)]
+  if let some s := m.find? (α := SparseCasesOnInfo) `Lean.Meta.sparseCasesOnInfoExt n then
+    emit [("sparseCasesOn", j), ("indName", nameToJson s.indName), ("majorPos", s.majorPos),
+      ("arity", s.arity), ("ctors", Json.arr (s.insterestingCtors.map nameToJson))]
+  else if m.tagged `Lean.sparseCasesOnExt n then emit [("ctorElim", j)]
+  if m.tagged Elab.Term.elabAsElim.ext.name n then emit [("elabAsElim", j)]
+  if m.tagged Elab.Term.elabWithoutExpectedTypeAttr.ext.name n then emit [("elabWithoutExpectedType", j)]
+  if m.tagged Meta.coeDeclAttr.ext.name n then emit [("coeDecl", j)]
+  if m.tagged protectedExt.name n then emit [("protected", j)]
+  if m.tagged defeqAttr.ext.name n then emit [("defeq", j)]
+  if m.tagged backwardDefeqAttr.ext.name n then emit [("backwardDefeq", j)]
+  if m.tagged auxRecExt.name n || n == ``Eq.ndrec || n == ``Eq.ndrec_symm || n == ``Eq.ndrecOn then
+    emit [("auxRecursor", j)]
+  if m.tagged Meta.matcherLikeExt.name n then emit [("matcherLike", j)]
+  if m.tagged `Lean.metaExt n then emit [("meta", j)]
+  if m.tagged noncomputableExt.name n then emit [("noncomputable", j)]
+  if m.tagged matchPatternAttr.ext.name n then emit [("matchPattern", j)]
+  if let some info := m.find? (α := NoConfusionInfo) noConfusionExt.name n then
+    emit <| ("noConfusion", j) :: match info with
+      | .regular arity lhs rhs => [("arity", toJson arity), ("lhs", toJson lhs), ("rhs", toJson rhs)]
+      | .perCtor arity fields => [("arity", toJson arity), ("fields", toJson fields)]
+  if let some info := m.find? (α := Structural.EqnInfo) Structural.eqnInfoExt.name n then
+    emit [("structuralRec", j), ("recArgPos", info.recArgPos)]
+  if (m.find? (α := WF.EqnInfo) WF.eqnInfoExt.name n).isSome then emit [("wfRec", j)]
+  if (m.find? (α := PartialFixpoint.EqnInfo) PartialFixpoint.eqnInfoExt.name n).isSome then emit [("partialFixpoint", j)]
+  -- A theorem whose statement has `no_index` annotations, which the kernel export drops: the keys of the simp
+  -- theorems `simp [n]` and `simp [← n]` make of it.
+  if let some (.thmInfo t) := m.env.find? n then
+    if (t.type.find? DiscrTree.hasNoindexAnnotation).isSome then
+      for inv in [false, true] do
+        let thms? ← try some <$> (mkSimpTheoremFromConst n (inv := inv)).run' catch _ => pure none
+        if let some thms := thms? then
+          emit [("noIndex", j), ("inv", toJson inv),
+            ("keys", Json.arr (thms.map fun t => toJson (t.keys.map keyToString)))]
+
+/-- The records `TermElab.exportMeta` writes for module `mod`, known from its stock `.olean` data `levels` (exported,
+server and private), in its order: the module's entries, of its simp and simproc sets, of its `grind` attributes, its
+constants', its aliases and its namespaces. `env` is the lane's environment with the module's imports and constants. -/
+unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (mod : Name) : IO (Array String) := do
+  let m : StockModule := { env, exported := levels[0]!, server := levels[2]! }
+  let out ← IO.mkRef (#[] : Array String)
+  let emit (fields : List (String × Json)) : IO Unit := out.modify (·.push (record fields))
+  let d := m.exported
+  let scopedIn (α : Type) (ext : Name) : Array (ScopedEnvExtension.Entry α) := stockEntries _ d ext
+  -- `emitModuleEntries`.
+  for (decl, thms) in stockEntries (Name × Array Name) d `eqnsAttribute do
+    emit [("eqns", nameToJson decl), ("thms", Json.arr (thms.map nameToJson))]
+  for e in stockEntries ExtraModUse d extraModUses.name do
+    emit [("extraModUse", nameToJson e.module), ("exported", toJson e.isExported), ("meta", toJson e.isMeta)]
+  for e in stockEntries IndirectModUse d indirectModUseExt.name do
+    emit [("indirectModUse", nameToJson e.declName), ("kind", Json.str e.kind)]
+  let rangeJson (r : DeclarationRange) : Json :=
+    toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]
+  for (decl, r) in stockEntries (Name × DeclarationRanges) m.server declRangeExt.name do
+    emit [("declRanges", nameToJson decl), ("range", rangeJson r.range), ("selection", rangeJson r.selectionRange)]
+  for e in scopedIn InstanceEntry instanceExtension.ext.name do
+    let (scope, e) := scopeOf e
+    let some n := e.globalName? | continue
+    let cls := match (e.keys[0]? : Option DiscrTree.Key) with | some (.const c _) => nameToJson c | _ => Json.null
+    emit [("instance", nameToJson n), ("class", cls), ("priority", e.priority),
+      ("synthOrder", toJson e.synthOrder), ("scope", scope),
+      ("keys", toJson (e.keys.map keyToString))]
+  for e in stockEntries DefaultInstanceEntry d defaultInstanceExtension.name do
+    emit [("defaultInstance", nameToJson e.instanceName), ("class", nameToJson e.className),
+      ("priority", e.priority)]
+  for e in stockEntries ClassEntry d classExtension.name do
+    emit [("class", nameToJson e.name), ("outParams", toJson e.outParams),
+      ("outLevelParams", toJson e.outLevelParams)]
+  for e in scopedIn (Name × ReducibilityStatus) reducibilityExtraExt.ext.name do
+    let (scope, (n, status)) := scopeOf e
+    emit [("reducibility", nameToJson n), ("status", reducibilityToString status), ("scope", scope)]
+  for e in scopedIn (Name × CoeFnInfo) coeExt.ext.name do
+    let (scope, (n, info)) := scopeOf e
+    let type := match info.type with | .coe => "coe" | .coeFun => "coeFun" | .coeSort => "coeSort"
+    emit [("coe", nameToJson n), ("type", type), ("numArgs", info.numArgs),
+      ("coercee", info.coercee), ("scope", scope)]
+  for e in scopedIn UnificationHintEntry unificationHintExtension.ext.name do
+    let (scope, e) := scopeOf e
+    emit [("unificationHint", nameToJson e.val), ("scope", scope),
+      ("keys", toJson (e.keys.map keyToString))]
+  for e in stockEntries DeprecatedArgEntry d deprecatedArgExt.name do
+    emit [("deprecatedArg", nameToJson e.declName), ("oldArg", nameToJson e.oldArg),
+      ("newArg", optName e.newArg?)]
+  for e in scopedIn CustomEliminator customEliminatorExt.ext.name do
+    let (scope, e) := scopeOf e
+    emit [("customEliminator", nameToJson e.elimName), ("induction", toJson e.induction),
+      ("typeNames", Json.arr (e.typeNames.map nameToJson)), ("scope", scope)]
+  for e in scopedIn Ext.ExtTheorem Ext.extExtension.ext.name do
+    let (scope, e) := scopeOf e
+    emit [("ext", nameToJson e.declName), ("priority", e.priority),
+      ("keys", toJson (e.keys.map keyToString)), ("scope", scope)]
+  for e in scopedIn SimpCongrTheorem congrExtension.ext.name do
+    let (scope, e) := scopeOf e
+    emit [("congr", nameToJson e.theoremName), ("fun", nameToJson e.funName),
+      ("hyps", toJson e.hypothesesPos), ("priority", e.priority), ("scope", scope)]
+  for (n, kinds) in stockEntries (Name × Array CongrArgKind) d congrKindsExt.name do
+    let kinds := kinds.map fun k => match k with
+      | .fixed => "fixed"
+      | .fixedNoParam => "fixedNoParam"
+      | .eq => "eq"
+      | .cast => "cast"
+      | .heq => "heq"
+      | .subsingletonInst => "subsingletonInst"
+    emit [("congrKinds", nameToJson n), ("kinds", toJson kinds)]
+  for n in stockEntries Name d recExt.name do
+    emit [("recursive", nameToJson n)]
+  for (n, info) in stockEntries (Name × FunIndInfo) d funIndInfoExt.name do
+    let params := info.params.map fun k => match k with
+      | .dropped => "dropped"
+      | .param => "param"
+      | .target => "target"
+    emit [("funIndInfo", nameToJson n), ("funName", nameToJson info.funName),
+      ("levelMask", toJson info.levelMask), ("params", toJson params)]
+  for e in scopedIn (Name × Array DiscrTree.Key) Rfl.reflExt.ext.name do
+    let (scope, (decl, keys)) := scopeOf e
+    emit [("refl", nameToJson decl), ("keys", toJson (keys.map keyToString)), ("scope", scope)]
+  for e in scopedIn (Name × Array DiscrTree.Key) Monotonicity.monotoneExt.ext.name do
+    let (scope, (decl, keys)) := scopeOf e
+    emit [("partialFixpointMonotone", nameToJson decl), ("keys", toJson (keys.map keyToString)), ("scope", scope)]
+  let keyed := (scopedIn KeyedDeclsAttribute.OLeanEntry Term.termElabAttribute.ext.ext.name).map (("termElab", ·))
+    |>.append ((scopedIn KeyedDeclsAttribute.OLeanEntry macroAttribute.ext.ext.name).map (("macro", ·)))
+  for (kind, e) in keyed do
+    let (scope, e) := scopeOf e
+    emit [(kind, nameToJson e.key), ("decl", nameToJson e.declName), ("scope", scope)]
+  -- `emitSimpEntries`.
+  let sets := (← simpExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+  let normCast := #[(`Lean.Meta.NormCast.normCastExt.up, NormCast.normCastExt.up),
+    (`Lean.Meta.NormCast.normCastExt.down, NormCast.normCastExt.down),
+    (`Lean.Meta.NormCast.normCastExt.squash, NormCast.normCastExt.squash)]
+  let grindNorm := #[(`Lean.Meta.Grind.normExt, Grind.normExt)]
+  for (attr, ext) in sets ++ normCast ++ grindNorm do
+    for e in scopedIn SimpEntry ext.ext.name do
+      let (scope, e) := scopeOf e
+      match e with
+      | .thm t =>
+        let (n, inv) := match t.origin with
+          | .decl n _ inv => (nameToJson n, inv)
+          | _ => (Json.null, false)
+        let proof := match t.proof with
+          | .const p _ => nameToJson p
+          | _ => Json.null
+        emit [("simp", nameToJson attr), ("thm", n), ("proof", proof),
+          ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("inv", toJson inv),
+          ("keys", toJson (t.keys.map keyToString)), ("priority", t.priority), ("post", toJson t.post),
+          ("perm", toJson t.perm), ("rfl", toJson t.rfl), ("scope", scope)]
+      | .toUnfold n => emit [("simp", nameToJson attr), ("unfold", nameToJson n), ("scope", scope)]
+      | .toUnfoldThms n thms =>
+        emit [("simp", nameToJson attr), ("unfoldThms", nameToJson n),
+          ("thms", Json.arr (thms.map nameToJson)), ("scope", scope)]
+  let procs := (← Simp.simprocExtensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+  for (attr, ext) in procs do
+    for e in scopedIn Simp.SimprocOLeanEntry ext.ext.name do
+      let (scope, e) := scopeOf e
+      emit [("simproc", nameToJson e.declName), ("set", nameToJson attr), ("post", toJson e.post),
+        ("keys", toJson (e.keys.map keyToString)), ("scope", scope)]
+  -- `emitGrindEntries`.
+  let exts := (← Grind.extensionMapRef.get).toArray.qsort (fun a b => Name.lt a.1 b.1)
+  for (attr, ext) in exts do
+    for e in scopedIn Grind.Entry ext.ext.name do
+      let (scope, e) := scopeOf e
+      let a := nameToJson attr
+      match e with
+      | .cases n eager => emit [("grind", a), ("cases", nameToJson n), ("eager", toJson eager), ("scope", scope)]
+      | .ext n => emit [("grind", a), ("ext", nameToJson n), ("scope", scope)]
+      | .funCC n => emit [("grind", a), ("funCC", nameToJson n), ("scope", scope)]
+      | .inj t => emit [("grind", a), ("inj", originDecl t.origin), ("proof", proofConst t.proof),
+          ("symbols", Json.arr (t.symbols.toArray.map headJson)), ("levelParams", Json.arr (t.levelParams.map nameToJson)),
+          ("scope", scope)]
+      | .ematch t => emit [("grind", a), ("ematch", originDecl t.origin), ("proof", proofConst t.proof),
+          ("kind", t.kind.toAttributeCore),
+          ("minIndexable", toJson t.minIndexable), ("numParams", t.numParams),
+          ("patterns", Json.arr (t.patterns.toArray.map exprJson)), ("symbols", Json.arr (t.symbols.toArray.map headJson)),
+          ("levelParams", Json.arr (t.levelParams.map nameToJson)), ("cnstrs", Json.arr (t.cnstrs.toArray.map cnstrJson)),
+          ("scope", scope)]
+  for e in scopedIn Grind.SymbolPriorityEntry `Lean.Meta.Grind.symbolPrioExt do
+    let (scope, e) := scopeOf e
+    emit [("grindSymbolPrio", nameToJson e.declName), ("prio", e.prio), ("scope", scope)]
+  -- `emitConstant` of each constant, then the aliases and namespaces.
+  let constants : CoreM Unit := d.constNames.forM (stockConstantRecords m emit)
+  discard <| constants.toIO { fileName := "<stock records>", fileMap := default, options := {}, maxHeartbeats := 0 } { env }
+  for (a, t) in stockEntries AliasEntry d aliasExtension.name do
+    emit [("alias", nameToJson a), ("target", nameToJson t)]
+  for n in stockEntries Name d `Lean.namespacesExt do
+    unless n.isAnonymous do
+      emit [("namespace", nameToJson n)]
+  out.get
+
 end Leap

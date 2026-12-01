@@ -2998,6 +2998,21 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     Ok((stock, region?))
 }
 
+/// The records `TermElab.exportMeta` writes for `module`, known from its stock `.olean` data `levels` (exported, server
+/// and private `ModuleData`, borrowed), made by LeapMeta's `stockModuleRecords` in the lane's environment `env`
+/// (borrowed), which has the module's imports, their initializers run, and the module's constants.
+pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [O; 3], module: crate::name::Name) -> lean_rt::interp::R<Vec<String>> {
+    let f = fun(rt, "Leap.stockModuleRecords");
+    let levels = lean_rt::prims::array::mk_array(&levels.map(|l| { inc(l); l }));
+    let name = syntax::lean_name_owned(&mut rt.host, module);
+    let out = rt.call_borrowing(f, &[env as u64, levels as u64, name.borrow().raw() as u64, bx(0) as u64]);
+    dec(levels);
+    let out = env::est_value(rt, out? as O, "a stock module's records")?;
+    let lines = unsafe { (0..array_size(out)).map(|i| str_ref(array_get(out, i)).to_owned()).collect() };
+    dec(out);
+    Ok(lines)
+}
+
 /// The objects reachable from `root` as a compacted region at `module`'s preferred address.
 fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, root: O) -> Result<lean_rt::region::Compacted, String> {
     let hash = blake3::hash(module.as_bytes());
