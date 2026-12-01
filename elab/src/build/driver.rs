@@ -344,6 +344,26 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     });
     drop(plan);
     pexport.omit_empty_dependencies(&layout.names[..layout.deps]);
+    // For plan builds without parser bootstrap (`leap build`, `leap lean`), cache the pure-Rust
+    // dependency parser base BEFORE interning per-build module names so `lake serve` reuses it
+    // directly across every file in the workspace without rebuilding `Parsers::new` + `dependencies`.
+    let shared_base_ps = (matches!(inputs, super::Inputs::Plan { .. }) && bootstrap.is_none() && !toolchain).then(|| {
+        let first_base_parser_name = m.st.names.len();
+        let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[]);
+        let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
+        crate::parse::cache::load(&base_parser_cache, &mut m.st.names).unwrap_or_else(|| {
+            let mut tables = crate::parse::parsers::Plain {
+                names: &mut m.st.names,
+                ex: &m.st.ex,
+                env: &m.env,
+                ns: &crate::parse::parsers::TopScope,
+            };
+            let mut src = crate::parse::parsers::Src::new(&mut tables, None);
+            let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
+            ps.dependencies(&pexport);
+            crate::parse::cache::save(&base_parser_cache, &m.st.names, first_base_parser_name, ps)
+        })
+    });
     for k in layout.deps..layout.names.len() {
         // A module name as `Name.toString` writes it (`elab.«13407»`).
         let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
@@ -400,23 +420,29 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     // The import plan's readers are the modules a process builds: a sequential build's, in order; a lane's process
     // builds one module, and plans it before it does (below).
     if lanes.is_none() { crate::elab::lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32)); }
-    let plan = bincode::serialize(&(&parser_prefixes, &boot_key)).expect("parser import plan");
-    let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
-    drop(plan);
-    drop(runtime);
-    let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
-    let cached = (!toolchain).then(|| crate::parse::cache::load(&parser_cache, &mut e.m.st.names)).flatten();
-    let restored = cached.is_some();
-    let ps = cached.unwrap_or_else(|| {
-        let st = &mut e.m.st;
-        if toolchain { return crate::parse::parsers::Parsers::empty(&mut st.names); }
-        let boot = parser_boot.as_ref().map(|(ex, env)| (ex, env));
-        let mut tables = crate::parse::parsers::Plain { names: &mut st.names, ex: &st.ex, env: &e.m.env, ns: &crate::parse::parsers::TopScope };
-        let mut src = crate::parse::parsers::Src::new(&mut tables, boot);
-        let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
-        ps.dependencies(&pexport);
-        ps
-    });
+    let (parser_cache, restored, ps) = if let Some(ps) = shared_base_ps {
+        drop(runtime);
+        (None, false, ps)
+    } else {
+        let plan = bincode::serialize(&(&parser_prefixes, &boot_key)).expect("parser import plan");
+        let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
+        drop(plan);
+        drop(runtime);
+        let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
+        let cached = (!toolchain).then(|| crate::parse::cache::load(&parser_cache, &mut e.m.st.names)).flatten();
+        let restored = cached.is_some();
+        let ps = cached.unwrap_or_else(|| {
+            let st = &mut e.m.st;
+            if toolchain { return crate::parse::parsers::Parsers::empty(&mut st.names); }
+            let boot = parser_boot.as_ref().map(|(ex, env)| (ex, env));
+            let mut tables = crate::parse::parsers::Plain { names: &mut st.names, ex: &st.ex, env: &e.m.env, ns: &crate::parse::parsers::TopScope };
+            let mut src = crate::parse::parsers::Src::new(&mut tables, boot);
+            let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
+            ps.dependencies(&pexport);
+            ps
+        });
+        (Some(parser_cache), restored, ps)
+    };
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, reference, set_renamed, renamed: FxHashMap::default(),
         out: out.to_path_buf(), artifacts };
@@ -429,7 +455,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
     }
-    if !toolchain && !restored {
+    if let Some(parser_cache) = parser_cache && !toolchain && !restored {
         cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st.names, first_parser_name, cx.ps);
     }
     drop(parser_prefixes);
