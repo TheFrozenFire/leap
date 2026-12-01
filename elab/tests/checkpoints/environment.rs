@@ -727,3 +727,32 @@ fn leap_exe_runs_a_program_whose_initializer_runs_a_task() {
     let stdout = String::from_utf8_lossy(&output.stdout);
     assert!(output.status.success() && stdout.contains("task said 42"), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
 }
+
+/// A lanes build whose kernel worker restages after every module it installs (`LEAP_KERNEL_RESTAGE_BYTES`) builds
+/// what a build that never restages builds, artifact for artifact: the importer's lane takes its kernel worker from a
+/// worker that maps an image of its imports.
+#[test]
+fn a_restaged_kernel_worker_builds_what_one_that_never_restages_builds() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/lanes_split_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/lanes_split_b.lean")),
+        ("CompPoly", include_str!("../fixtures/checkpoint_duplicate_importer.lean")),
+    ]);
+    let build = |name: &str, bytes: &str| {
+        let out = project.0.join(name);
+        let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into()), ("LEAP_KERNEL_RESTAGE_BYTES", bytes.into())]);
+        assert_eq!(statuses(&out, &stderr).len(), 3);
+        (out, stderr)
+    };
+    let (restaged, stderr) = build("restaged", "1");
+    assert!(stderr.lines().any(|l| l.starts_with("kernel restage 1: ")), "{stderr}");
+    assert!(!stderr.contains("skipped"), "{stderr}");
+    let (unrestaged, stderr) = build("unrestaged", "18446744073709551615");
+    assert!(!stderr.contains("kernel restage"), "{stderr}");
+    let hashes = artifacts(&restaged);
+    assert_eq!(artifacts(&unrestaged), hashes);
+    for (module, hash) in hashes {
+        let path = PathBuf::from("artifacts").join(format!("{hash}.leap"));
+        assert_eq!(std::fs::read(unrestaged.join(&path)).unwrap(), std::fs::read(restaged.join(path)).unwrap(), "{module}");
+    }
+}

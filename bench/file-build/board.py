@@ -124,11 +124,15 @@ for p in projects:
         count(('Lean core elaborators on the meta layer (inclusive)', 'share of elaboration (%)'), p, 100 * core / max(elaborate, 1))
     memory_path = f'{out}/{p}/memory.json'
     leap_memory = json.load(open(memory_path)) if os.path.exists(memory_path) else {}
-    # The build's peak memory: its cgroup's anonymous memory and the page cache it read, from cold caches, at the
-    # instant their sum peaked (memory.json's peakMemory, stock's measured the same way).
+    # The build's RAM: its cgroup's peak anonymous memory (memory.json's peakCgroup), and as a second check its process
+    # tree's peak PSS (peakPss), stock's measured the same way on the same machine. Its peak memory with the page cache
+    # it read from cold caches (peakMemory, and that cache at the instant: peakMemoryFile) is a diagnostic.
     for name, memory in [('leap', leap_memory), ('stock lake build', stock_memory.get(p, {}))]:
-        if memory.get('peakMemory') is not None:
-            count(('memory (GiB)', f'{name} peak memory'), p, memory['peakMemory'])
+        for key, row in (('peakCgroup', 'peak anonymous memory'), ('peakPss', 'peak PSS'),
+                         ('peakMemory', 'peak memory with page cache (diagnostic)'),
+                         ('peakMemoryFile', 'page cache at that peak (diagnostic)')):
+            if memory.get(key) is not None:
+                count(('memory (GiB)', f'{name} {row}'), p, memory[key])
     # A module's memory: its process's and workers' private dirty memory, which pages shared with the zygote and other
     # lanes do not change.
     measured = [s['memory'] for s in statuses if s.get('memory', {}).get('growth') is not None

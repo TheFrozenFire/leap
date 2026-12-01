@@ -620,7 +620,7 @@ impl<C: Core> Elab<C> {
         if stx.node_kind() == Some(self.k.in_cmd) {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
-            let r = self.elab_command_core(&stx.args()[0], &syntax.arg(0)).and_then(|_| {
+            let r = self.elab_nested_command(&stx.args()[0]).and_then(|_| {
                 self.end_local_scope(1);
                 let before = self.scope.local_attrs_len();
                 self.elab_nested_command(&stx.args()[2])?;
@@ -888,7 +888,7 @@ impl<C: Core> Elab<C> {
             let ns = self.scope.ns;
             self.push_scope(Name::ANON, ns)?;
             let rest = Syntax::node(c.kind(), vec![c.arg(0), Syntax::node(c.arg(1).kind(), cmds[n..].to_vec()), c.arg(2)]);
-            let r = cmds[..n].iter().chain(std::iter::once(&rest)).try_for_each(|p| self.elab_command_core(&p.to_stx(), p));
+            let r = cmds[..n].iter().chain(std::iter::once(&rest)).try_for_each(|p| self.elab_nested_command(&p.to_stx()));
             let ended = self.end_scopes(None);
             return r.and(ended);
         }
@@ -907,7 +907,7 @@ impl<C: Core> Elab<C> {
         let inductives = [self.k.inductive, self.k.class_inductive, self.k.coinductive, self.k.structure];
         // `elabMutualInductive`, outside a declaration's quotation context.
         if !cmds.is_empty() && cmds.iter().all(|d| d.kind() == self.k.declaration && inductives.contains(&d.arg(1).kind())) {
-            return self.with_exporting(self.scope.public, |me| me.file_inductives(&cmds));
+            return self.with_exporting(self.scope.public, |me| me.file_inductives(&cmds, true));
         }
         if cmds.is_empty() || !cmds.iter().all(|d| d.kind() == self.k.declaration && defs.contains(&d.arg(1).kind())) {
             return err("invalid mutual block: either all elements of the block must be inductive/structure declarations, or they must all be definitions/theorems/abbrevs");
@@ -1319,7 +1319,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `elabInductives` for one `inductive` or `structure` command of a file.
     fn file_inductive(&mut self, c: &Syntax) -> R<()> {
-        self.with_exporting(!self.decl_private(&c.arg(0)), |me| me.file_inductives(std::slice::from_ref(c)))
+        self.with_exporting(!self.decl_private(&c.arg(0)), |me| me.file_inductives(std::slice::from_ref(c), false))
     }
 
     /// Lean's `elabInductives` for the `inductive` and `structure` commands `cmds` of a file (one, or a `mutual`
@@ -1327,16 +1327,16 @@ impl<C: Core> Elab<C> {
     /// their constructors and recursors; then the block's constructions, each type's attributes and the deriving
     /// handlers. A block with a `coinductive` command declares flat inductive types instead and defines its predicates
     /// from them (`elab_coinductive`).
-    fn file_inductives(&mut self, cmds: &[Syntax]) -> R<()> {
+    fn file_inductives(&mut self, cmds: &[Syntax], in_mutual: bool) -> R<()> {
         let command_view = self.exporting();
         let generator = (self.aux_name_base, self.aux_name_idx, self.aux_name_parents.clone());
-        let result = self.file_inductive_block(cmds, command_view);
+        let result = self.file_inductive_block(cmds, command_view, in_mutual);
         (self.aux_name_base, self.aux_name_idx, self.aux_name_parents) = generator;
         self.set_exporting(command_view);
         result
     }
 
-    fn file_inductive_block(&mut self, cmds: &[Syntax], command_view: bool) -> R<()> {
+    fn file_inductive_block(&mut self, cmds: &[Syntax], command_view: bool, in_mutual: bool) -> R<()> {
         let mut names = Vec::new();
         let mut attrs: Vec<Vec<Syntax>> = Vec::new();
         let mods = cmds[0].arg(0);
@@ -1363,7 +1363,11 @@ impl<C: Core> Elab<C> {
         let structures = cmds.iter().zip(&names).map(|(cmd, &name)| {
             (cmd.arg(1).kind() == self.k.structure).then(|| self.structure_view(cmd, name)).transpose()
         }).collect::<R<Vec<_>>>()?;
-        if !self.prepare_inductive_views(cmds, &names, &structures, coinductive)? {
+        // Stock `elabDeclaration` inherits `(← getScope).isMeta` for single `inductive`/`structure`
+        // declarations, whereas `elabMutualInductive` elaborates element modifiers without inheriting
+        // `scope.isMeta` (`Lean/Elab/MutualInductive.lean`).
+        let inherit_meta = !in_mutual && self.scope.meta;
+        if !self.prepare_inductive_views(cmds, &names, &structures, coinductive, inherit_meta)? {
             return Ok(());
         }
         for c in cmds {
@@ -1439,7 +1443,7 @@ impl<C: Core> Elab<C> {
             }
             self.elab_inductives(&views, &vars, unsafe_ && !coinductive)
         })();
-        r.and_then(|block| self.declare_inductive_block(cmds, &ds, users, names, attrs, block, &views[0].d, private, coinductive, command_view, command_lctx, before_aux))
+        r.and_then(|block| self.declare_inductive_block(cmds, &ds, users, names, attrs, block, &views[0].d, private, coinductive, command_view, inherit_meta, command_lctx, before_aux))
     }
 
     /// `elabInductiveViews` after the views' elaboration: the block `block` declared through the kernel, its
@@ -1448,7 +1452,7 @@ impl<C: Core> Elab<C> {
     fn declare_inductive_block(
         &mut self, cmds: &[Syntax], ds: &[Syntax], users: Vec<Name>, names: Vec<Name>, attrs: Vec<Vec<Syntax>>,
         block: super::inductive::InductiveBlock, view_ref: &Syntax, private: bool, coinductive: bool, command_view: bool,
-        command_lctx: crate::meta::Ctx, before_aux: usize,
+        inherit_meta: bool, command_lctx: crate::meta::Ctx, before_aux: usize,
     ) -> R<()> {
         let name = names[0];
         let super::inductive::InductiveBlock { constants: block, mut structures, structure_parameters, section_lctx } = block;
@@ -1489,7 +1493,7 @@ impl<C: Core> Elab<C> {
         }
         // `elabInductiveViews` compiles the types before their constructions; a `meta` type and its constructors are
         // `meta` (`inductiveSyntaxToView`, `structureSyntaxToView`).
-        if cmds.iter().any(|c| c.arg(0).has_atom("meta")) || self.scope.meta {
+        if cmds.iter().any(|c| c.arg(0).has_atom("meta")) || inherit_meta {
             for k in &block {
                 if matches!(k.kind, crate::env::Kind::Induct { .. } | crate::env::Kind::Ctor { .. }) {
                     self.mark_meta(k.name);

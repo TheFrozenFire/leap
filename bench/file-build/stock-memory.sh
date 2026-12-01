@@ -8,7 +8,7 @@
 # the peak of its anonymous memory plus the page cache it read (bench/cgroup-anon-peak.py: peakMemory, with its two
 # parts). Stock's parallel peak varies with the jobs' schedule, so
 # the build runs ROUNDS times (2), each from a fresh copy of the project: memory.json and memory-samples.jsonl are the
-# round with the lower peakMemory, and memory.json's `rounds` has every round's peaks. A stored memory.json of this
+# round with the lower peakCgroup, and memory.json's `rounds` has every round's peaks. A stored memory.json of this
 # measurement (its `jobs` and `rounds`, by the same sampler: `sampler`, the sampler script's SHA-256) is kept.
 set -euo pipefail
 here=$(cd "$(dirname "$0")" && pwd)
@@ -46,7 +46,7 @@ for i in $(seq "$rounds"); do
     "$round/memory.json" > "$round/measured.json"
   rm -rf "$build"
 done
-chosen=$(for i in $(seq "$rounds"); do echo "$(jq .peakMemory "$tmp/round-$i/measured.json") $i"; done | sort -n | head -1 | cut -d' ' -f2)
+chosen=$(for i in $(seq "$rounds"); do echo "$(jq .peakCgroup "$tmp/round-$i/measured.json") $i"; done | sort -n | head -1 | cut -d' ' -f2)
 jq -s --argjson j "$jobs" --argjson k "$((chosen - 1))" --arg s "$sampler" \
   '.[$k] + {jobs: $j, sampler: $s, rounds: [.[] | {exitCode, peakPss, peakCgroup, peakMemory, peakMemoryAnon, peakMemoryFile, peakMemoryMillis}]}' \
   $(for i in $(seq "$rounds"); do echo "$tmp/round-$i/measured.json"; done) > "$tmp/memory.json"

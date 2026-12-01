@@ -1,40 +1,138 @@
 #!/usr/bin/env bash
-# bench/gate/queue.sh GATE SHA OUT: the CI's queue, which a candidate's bench/gate/gate.sh runs through the host's main
-# checkout (~/code/leap), so that a change of it (the slot count, the order) applies to every waiting CI at once, while
-# the CI itself (GATE: the candidate's gate.sh, its shards and verdict) stays the candidate's. Two CIs run at a time,
-# each taking a gate slot ($R/gate-slot.K) for its whole run; the others wait in arrival order (a ticket in
-# $R/gate-queue, its name the asking time): a CI takes a free slot only when its ticket is the oldest of a live
-# process's. Then GATE runs with the slot's lock held (inherited), GATE_SLOT, GATE_ASKED and GATE_STARTED set.
+# bench/gate/queue.sh GATE SHA OUT: the CI's merge queue, which a candidate's bench/gate/gate.sh runs through the host's
+# main checkout (~/code/leap), so that a change of it applies to every waiting CI at once. Each CI waiting for a gate
+# slot ($R/gate-slot.K, two) holds a ticket in $R/gate-queue (its name the asking time; it names SHA and OUT). When a slot
+# is free, the CI whose ticket is the oldest of a live process's leads a batch: it takes every waiting ticket, merges their
+# candidates one after another onto origin/main (a candidate that conflicts with those before it is left out, with a
+# verdict saying so) and runs one CI on that merge, with the batch's own bench/gate/gate.sh (the merged gate). When it
+# passes, each candidate passes; when it fails, the batch is halved and each half run again, down to single candidates,
+# so that a failing candidate gets its own verdict and the others pass. A batch of one runs the CI on its candidate as is.
+# Each candidate's OUT then holds the verdict of the run that decided it (verdict.txt names the batch) and its exit status
+# is that run's: land reads it as from a CI of its own. Batches are lines of $R/batches.jsonl: the candidates, the runs
+# (their candidates, merge, pass) and when.
 set -euo pipefail
-gate=$1
-shift
+gate=$1 sha=$2 out=$(realpath -m "$3")
 R=$HOME/code/leap-scratch/remote
-GATE_ASKED=$(date +%s)
-slot=
-mkdir -p "$R/gate-queue"
-ticket=$R/gate-queue/$(date +%s%N).$$
-: > "$ticket"
-trap 'rm -f "$ticket"' EXIT
-# The oldest ticket of a live process: a CI's own, or an earlier one's that is still waiting (a dead one's is dropped).
-first() {
+repo=$HOME/code/leap
+Q=$R/gate-queue
+mkdir -p "$Q" "$out"
+ticket=$Q/$(date +%s%N).$$
+printf '%s %s %s\n' "$sha" "$out" "$(date +%s)" > "$ticket"
+trap 'rm -f "$ticket" "$ticket".*' EXIT
+# The oldest ticket of a live process (a dead one's is dropped), and the live tickets no batch has taken.
+live() {
   local t pid
-  for t in $(ls "$R/gate-queue" | sort -n); do
+  for t in $(ls "$Q" | grep -E '^[0-9]+\.[0-9]+$' | sort -n); do
     pid=${t##*.}
-    if kill -0 "$pid" 2> /dev/null; then echo "$R/gate-queue/$t"; return; fi
-    rm -f "$R/gate-queue/$t"
+    if kill -0 "$pid" 2> /dev/null; then echo "$Q/$t"; else rm -f "$Q/$t" "$Q/$t".*; fi
   done
 }
-while [ -z "$slot" ]; do
-  if [ "$(first)" = "$ticket" ]; then
+# A rider's wait: done when the leader wrote its status; a leader that died takes its batch with it, so the rider
+# waits for a slot again.
+taken() {
+  [ -e "$ticket.batch" ] || return 1
+  local leader
+  leader=$(cut -d' ' -f2 "$ticket.batch")
+  kill -0 "$leader" 2> /dev/null && return 0
+  rm -f "$ticket.batch"
+  return 1
+}
+while :; do
+  if [ -e "$ticket.status" ]; then
+    cat "$out/verdict.txt" 2> /dev/null || true
+    exit "$(cat "$ticket.status")"
+  fi
+  if ! taken && [ "$(live | while read -r t; do [ -e "$t.batch" ] || { echo "$t"; break; }; done)" = "$ticket" ]; then
+    slot=
     for k in 0 1; do
       exec {fd}>> "$R/gate-slot.$k"
       if flock -n "$fd"; then slot=$k; break; fi
       exec {fd}>&-
     done
+    [ -z "$slot" ] || break
   fi
-  [ -n "$slot" ] || sleep 10
+  sleep 10
 done
-rm -f "$ticket"
-trap - EXIT
-export GATE_SLOT=$slot GATE_ASKED GATE_STARTED=$(date +%s)
-exec bash "$gate" "$@"
+# The leader: every waiting ticket rides this batch, its own first.
+batch=$(date -u +%m%d-%H%M%S)-$$
+riders=()
+while read -r t; do
+  [ -e "$t.batch" ] && continue
+  echo "$batch $$" > "$t.batch"
+  riders+=("$t")
+done < <(live)
+started=$(date +%s)
+asked=$(for t in "${riders[@]}"; do cut -d' ' -f3 "$t"; done | sort -n | head -1)
+bdir=$HOME/code/leap-scratch/gates/batch-$batch
+mkdir -p "$bdir"
+tree=$(mktemp -d /tmp/batch.XXXXXX)
+git -C "$repo" fetch -q origin
+git -C "$repo" worktree add -q --detach "$tree" origin/main
+trap 'git -C "$repo" worktree remove --force "$tree"; rm -f "$ticket" "$ticket".*' EXIT
+runs=$(mktemp)
+# finish T STATUS DIR: rider T's verdict is DIR's (or, without DIR, its own OUT's already) and its status STATUS.
+finish() {
+  local t=$1 status=$2 dir=${3:-} rout
+  rout=$(cut -d' ' -f2 "$t")
+  [ -z "$dir" ] || { [ "$dir" = "$rout" ] || cp -a "$dir/." "$rout/"; }
+  echo "$status" > "$t.status.tmp" && mv "$t.status.tmp" "$t.status"
+}
+# run T...: the CI on the candidates T, merged onto origin/main in order (one candidate: its own SHA), into its own
+# directory; prints the directory, returns the CI's status.
+run() {
+  local head dir n=$# status=0 t
+  dir=$bdir/run-$(($(wc -l < "$runs") + 1))
+  mkdir -p "$dir"
+  if [ "$n" = 1 ]; then
+    head=$(cut -d' ' -f1 "$1")
+  else
+    git -C "$tree" merge --abort > /dev/null 2>&1 || true
+    git -C "$tree" checkout -q -f --detach origin/main
+    for t in "$@"; do git -C "$tree" merge -q --no-edit -m "batch $batch: $(cut -d' ' -f1 "$t")" "$(cut -d' ' -f1 "$t")" > /dev/null; done
+    head=$(git -C "$tree" rev-parse HEAD)
+  fi
+  GATE_SLOT=$slot GATE_ASKED=$asked GATE_STARTED=$(date +%s) bash "$(git -C "$tree" rev-parse --show-toplevel)/bench/gate/gate.sh" "$head" "$dir" \
+    > "$dir.log" 2>&1 || status=$?
+  printf 'batch %s: %s candidates (%s)\n' "$batch" "$n" "$(for t in "$@"; do cut -c1-12 "$t"; done | paste -sd' ')" >> "$dir/verdict.txt"
+  jq -nc --arg dir "$dir" --arg head "$head" --argjson pass "$([ "$status" = 0 ] && echo true || echo false)" \
+    --args '{dir: $dir, head: $head, pass: $pass, candidates: $ARGS.positional}' $(for t in "$@"; do cut -d' ' -f1 "$t"; done) >> "$runs"
+  echo "$dir"
+  return "$status"
+}
+# decide T...: runs the CI on the candidates T and gives each its verdict, halving a failing run of several.
+decide() {
+  local dir status=0 half t
+  dir=$(run "$@") || status=$?
+  if [ "$status" = 0 ] || [ $# = 1 ]; then
+    for t in "$@"; do finish "$t" "$status" "$dir"; done
+    return
+  fi
+  half=$((($# + 1) / 2))
+  decide "${@:1:$half}"
+  decide "${@:$((half + 1))}"
+}
+# The candidates that merge onto origin/main together, in arrival order; one that conflicts with those before it is
+# left out, its verdict saying so.
+git -C "$tree" checkout -q --detach origin/main
+merging=()
+for t in "${riders[@]}"; do
+  c=$(cut -d' ' -f1 "$t")
+  if git -C "$tree" merge -q --no-edit -m "batch $batch: $c" "$c" > /dev/null 2>&1; then
+    merging+=("$t")
+  else
+    files=$(git -C "$tree" diff --name-only --diff-filter=U | paste -sd' ')
+    git -C "$tree" merge --abort
+    rout=$(cut -d' ' -f2 "$t")
+    printf 'gate FAILS at %s: it conflicts with the merge queue batch %s (main and the candidates before it) in: %s\n' \
+      "$(echo "$c" | cut -c1-12)" "$batch" "$files" > "$rout/verdict.txt"
+    finish "$t" 1
+  fi
+done
+[ ${#merging[@]} = 0 ] || decide "${merging[@]}"
+jq -nc --arg batch "$batch" --argjson asked "$asked" --argjson started "$started" --argjson ended "$(date +%s)" \
+  --slurpfile runs "$runs" --args \
+  '{batch: $batch, asked: $asked, started: $started, ended: $ended, candidates: $ARGS.positional, runs: $runs}' \
+  $(for t in "${riders[@]}"; do cut -d' ' -f1 "$t"; done) >> "$R/batches.jsonl"
+rm -f "$runs"
+cat "$out/verdict.txt"
+exit "$(cat "$ticket.status")"
