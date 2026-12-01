@@ -8,6 +8,7 @@
 pub mod file_map;
 pub mod jsonrpc;
 pub mod protocol;
+pub mod refs;
 pub mod watchdog;
 pub mod worker;
 

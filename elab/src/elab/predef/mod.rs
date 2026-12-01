@@ -17,7 +17,7 @@ mod eqns;
 pub(super) use eqns::EquationViews;
 mod args_packer;
 pub(in crate::elab) mod decreasing;
-mod fixed_params;
+pub(in crate::elab) mod fixed_params;
 mod fixpoint_induct;
 pub(super) mod fun_ind;
 mod guess_lex;

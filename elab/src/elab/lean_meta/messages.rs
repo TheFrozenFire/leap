@@ -418,6 +418,10 @@ pub(in crate::elab) struct LeanMessage {
     message: env::State,
     environment: std::cell::Cell<Option<Rc<LiveEnvironment>>>,
 }
+
+impl LeanMessage {
+    pub(crate) fn raw(&self) -> O { self.message.0 }
+}
 #[derive(Clone)]
 pub(in crate::elab) struct LeanMessageLog(env::State);
 /// The snapshot tasks Lean code logged (`Core.State.snapshotTasks`, `logSnapshotTask`), reported after the messages of

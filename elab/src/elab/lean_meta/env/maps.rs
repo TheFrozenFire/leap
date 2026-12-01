@@ -139,14 +139,7 @@ fn aliases<C: Core>(rt: &mut Rt<H<C>>, name: O, skip_protected: bool) -> Obj {
     let key = super::native_name(&mut rt.host, name);
     let targets: Vec<crate::name::Name> = {
         let info = rt.elab().m.info();
-        match info.aliases.get(&key) {
-            Some(es) => es
-                .iter()
-                .copied()
-                .filter(|t| !skip_protected || !info.protected.contains(t))
-                .collect(),
-            None => Vec::new(),
-        }
+        info.alias_targets(key).into_iter().filter(|t| !skip_protected || !info.protected.contains(t)).collect()
     };
     let mut list = bx(0);
     for t in targets.into_iter().rev() {
