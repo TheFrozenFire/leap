@@ -46,10 +46,10 @@ theorem slice_pops {α : Type} : NextPops (core.slice.iter.IteratorSliceIter.nex
   fun _ _ _ h => slice_next_rest h
 
 theorem map_pops {I T U F : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
-    (hit : NextPops it.next rest) {f : core.ops.function.FnMut F T U} {g : T → U}
-    (hg : ∀ (c : F) x, ∃ c', f.call_mut c x = ok (g x, c')) :
+    (hit : NextPops it.next rest) {f : core.ops.function.FnMut F T U} {g : F → T → U}
+    (hg : ∀ (c : F) x y c', f.call_mut c x = ok (y, c') → y = g c x ∧ c' = c) :
     NextPops (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next it f)
-      (fun m => (rest m.iter).map g) := by
+      (fun m => (rest m.iter).map (g m.f)) := by
   intro m m' o h
   unfold core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next at h
   simp only [StdModel.mapIterator, StdModel.mapNext] at h
@@ -66,8 +66,7 @@ theorem map_pops {I T U F : Type} {it : core.iter.traits.iterator.Iterator I T} 
     obtain ⟨⟨y, f1⟩, hy, h⟩ := bind_eq_ok h
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases Result.ok_injective h
-    obtain ⟨c', hc'⟩ := hg m.f x
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hy.symm.trans hc'))
+    obtain ⟨rfl, rfl⟩ := hg _ _ _ _ hy
     simp [hrest, hs]
 
 theorem chain_pops {A B T : Type} {a : core.iter.traits.iterator.Iterator A T}
@@ -217,5 +216,48 @@ theorem iterToList_spec {I T : Type} {it : core.iter.traits.iterator.Iterator I 
     simp only [List.tail_cons] at hrest
     rw [ih _ _ _ h, hrest]
     simp
+
+/-- The minimum of a `U32` iterator is at most the starting candidate and every remaining element. -/
+theorem minLoop_le {I : Type} {it : core.iter.traits.iterator.Iterator I U32} {rest : I → List U32}
+    (hit : NextPops it.next rest) :
+    ∀ (self : I) (best r : U32), StdModel.minLoop it (Shared0A.Insts.CoreCmpOrd core.cmp.OrdU32) self best =
+      ok r → r.val ≤ best.val ∧ ∀ y ∈ rest self, r.val ≤ y.val := by
+  partial_induct StdModel.minLoop
+  intro loop ih self best r h
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases hr : rest self with
+  | nil =>
+    rw [hr] at ho; subst ho
+    cases Result.ok_injective h
+    simp
+  | cons y ys =>
+    rw [hr] at ho hrest
+    simp only [List.head?_cons] at ho
+    subst ho
+    simp only [List.tail_cons] at hrest
+    dsimp only at h
+    simp only [Shared0A.Insts.CoreCmpOrd.cmp, liftFun2, bind_ok] at h
+    obtain ⟨h1, h2⟩ := ih _ _ _ h
+    rw [hrest] at h2
+    by_cases hc : compare best.val y.val = .gt
+    · simp only [hc, ↓reduceIte] at h1
+      have : y.val < best.val := Nat.compare_eq_gt.mp hc
+      refine ⟨by omega, fun z hz => ?_⟩
+      rcases List.mem_cons.mp hz with rfl | hz
+      · exact h1
+      · exact h2 z hz
+    · simp only [hc, ↓reduceIte] at h1
+      have : best.val ≤ y.val := by
+        rcases Nat.lt_trichotomy best.val y.val with h | h | h
+        · omega
+        · omega
+        · exact absurd (Nat.compare_eq_gt.mpr h) hc
+      refine ⟨h1, fun z hz => ?_⟩
+      rcases List.mem_cons.mp hz with rfl | hz
+      · omega
+      · exact h2 z hz
 
 end Layered.Check

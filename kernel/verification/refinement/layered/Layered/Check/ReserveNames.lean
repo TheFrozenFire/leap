@@ -63,9 +63,16 @@ private theorem reserve_names_pops :
         (core.iter.traits.iterator.IteratorSliceIter inductive.Rec)
         inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0RecU32))
       reserveRest :=
-  chain_pops (chain_pops (map_pops slice_pops (g := fun i : inductive.Ind => i.d.name) fun _ _ => ⟨(), rfl⟩)
-    (map_pops slice_pops (g := fun i : inductive.Ctor => i.d.name) fun _ _ => ⟨(), rfl⟩))
-    (map_pops slice_pops (g := fun i : inductive.Rec => i.d.name) fun _ _ => ⟨(), rfl⟩)
+  chain_pops (chain_pops
+    (map_pops (f := inductive.reserve_names.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32) slice_pops
+      (g := fun _ (i : inductive.Ind) => i.d.name) fun _ _ _ _ hc =>
+        ⟨(Prod.mk.inj (Result.ok_injective hc)).1.symm, (Prod.mk.inj (Result.ok_injective hc)).2.symm⟩)
+    (map_pops (f := inductive.reserve_names.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0CtorU32) slice_pops
+      (g := fun _ (i : inductive.Ctor) => i.d.name) fun _ _ _ _ hc =>
+        ⟨(Prod.mk.inj (Result.ok_injective hc)).1.symm, (Prod.mk.inj (Result.ok_injective hc)).2.symm⟩))
+    (map_pops (f := inductive.reserve_names.closure_2.Insts.CoreOpsFunctionFnMutTupleShared0RecU32) slice_pops
+      (g := fun _ (i : inductive.Rec) => i.d.name) fun _ _ _ _ hc =>
+        ⟨(Prod.mk.inj (Result.ok_injective hc)).1.symm, (Prod.mk.inj (Result.ok_injective hc)).2.symm⟩)
 
 private theorem reserve_names_loop_ok :
     ∀ (iter : core.iter.adapters.chain.Chain (core.iter.adapters.chain.Chain

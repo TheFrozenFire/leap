@@ -130,8 +130,11 @@ theorem ind_app_some {ck ck' : check.Checker} {e : U32} {inds : Slice inductive.
         alloc.vec.FromIteratorVec.from_iter at hnames
       simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at hnames
       obtain ⟨l, hl, hnames⟩ := bind_eq_ok hnames
-      have hl' := iterToList_spec (map_pops slice_pops (g := fun x : inductive.Ind => x.d.name)
-        (fun _ _ => ⟨(), rfl⟩)) _ _ _ hl
+      have hl' := iterToList_spec (map_pops
+        (f := inductive.ind_app.closure_1.Insts.CoreOpsFunctionFnMutTupleShared0IndU32) slice_pops
+        (g := fun _ (x : inductive.Ind) => x.d.name)
+        (fun _ _ _ _ hc => ⟨(Prod.mk.inj (Result.ok_injective hc)).1.symm,
+          (Prod.mk.inj (Result.ok_injective hc)).2.symm⟩)) _ _ _ hl
       split at hnames
       · cases Result.ok_injective hnames
         rw [alloc.vec.Vec.from_val, hl']
