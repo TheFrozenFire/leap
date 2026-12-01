@@ -3043,11 +3043,8 @@ pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [O; 3], 
     // environment the conversion changed traps.
     let saved = rt.elab().m.save();
     let stamp = { let e = rt.elab(); (e.m.environment_stamp(), e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len()) };
-    // The module's constants, installed after its header, are bound at a later constants epoch than its environment's.
-    let env = env::at_newest_epoch(rt, env);
     let base = state::record_base(rt);
     let out = base.and_then(|_| rt.call_borrowing(f, &[env as u64, levels as u64, name.borrow().raw() as u64, bx(0) as u64]));
-    dec(env);
     rt.host.sync.clear();
     let e = rt.elab();
     e.m.restore(saved);
