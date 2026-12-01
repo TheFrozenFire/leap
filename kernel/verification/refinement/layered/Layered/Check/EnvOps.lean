@@ -37,6 +37,7 @@ theorem EnvRows.restore {ev ev' : env.Environment} {rows : U32 → Option env.De
   metaAbsent c _ e := by rw [hc] at e; cases e
   metaClass c _ e := by rw [hc] at e; cases e
   metaNonrec c _ e := by rw [hc] at e; cases e
+  metaPresent c _ e := by rw [hc] at e; cases e
 
 /-- `Input::with_saved_decls`: an accepted step runs on the input with its declarations held, and
 afterwards the declarations are the saved ones while the names and terms are the step's. -/

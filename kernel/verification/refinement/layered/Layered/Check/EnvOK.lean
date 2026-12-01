@@ -50,6 +50,8 @@ structure EnvRows (ev : env.Environment) (rows : U32 → Option env.Decl) : Prop
     ∀ (n : U32) m, ms.val[n.val]? = some m → codeClass m.«class» = classOf ((rows n).map declInfo)
   metaNonrec : ∀ c ms, ev.checking_cache = some c → c.decl_meta = some ms →
     ∀ (n : U32) m, ms.val[n.val]? = some m → (((m.flags &&& 2#u8) != 0#u8) = true ↔ NonrecRow (rows n))
+  metaPresent : ∀ c ms, ev.checking_cache = some c → c.decl_meta = some ms →
+    ∀ (n : U32) m, ms.val[n.val]? = some m → (((m.flags &&& 1#u8) != 0#u8) = true ↔ (rows n).isSome)
 
 /-- Term `e` of the store is closed: it reads a raw term with no free variable. -/
 def TermClosed (t : term.Terms) (e : U32) : Prop :=
@@ -423,6 +425,56 @@ theorem view_class_rows (h : EnvRows en.env rows) {vw : nbe.View} {n : U32} {c :
         all_goals first
           | rfl
           | (unfold codeClass; split <;> first | rfl | (exfalso; simp_all))
+
+/-- `Environment::contains_decl` answers whether the name has a row. -/
+theorem contains_decl_rows {ev : env.Environment} (h : EnvRows ev rows) {n : U32} {b : Bool}
+    (hc : env.Environment.contains_decl ev n = ok b) : b = true ↔ (rows n).isSome := by
+  have mapBranch : ∀ b', storage.Map.contains_key U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash U32.Insts.CoreHashHash core.cmp.EqU32
+      U32.Insts.Leap_kernelStorageStableHash (core.borrow.Borrow.Blanket U32)
+      (alloc.sync.Arc.deref ev.decls) n = ok b' → (b' = true ↔ (rows n).isSome) := by
+    intro b' hb
+    have hm := h.map n
+    unfold lookupDeclInMap at hm
+    unfold storage.Map.contains_key at hb
+    simp only [alloc.sync.Arc.deref] at hb
+    obtain ⟨o, ho, hb⟩ := bind_eq_ok hb
+    rw [hm] at ho
+    cases Result.ok_injective ho
+    cases hrn : rows n with
+    | none => rw [hrn] at hb; cases Result.ok_injective hb; simp
+    | some _ => rw [hrn] at hb; cases Result.ok_injective hb; simp
+  unfold env.Environment.contains_decl env.Environment.impl.checking_cache at hc
+  cases hcc : ev.checking_cache with
+  | none =>
+    simp only [hcc, core.option.Option.as_deref, core.option.Option.and_then, lift, bind_ok] at hc
+    exact mapBranch b hc
+  | some cc =>
+    simp only [hcc, core.option.Option.and_then, bind_ok,
+      env.Environment.contains_decl.closure.Insts.CoreOpsFunctionFnOnceTupleShared0CheckingCacheOptionShared1SliceDeclMeta.call_once,
+      core.option.Option.as_deref] at hc
+    cases hms : (alloc.sync.Arc.deref cc).decl_meta with
+    | none =>
+      simp only [hms, lift, bind_ok] at hc
+      exact mapBranch b hc
+    | some ms =>
+      simp only [hms, bind_ok, lift] at hc
+      have hg : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice env.DeclMeta)
+          (alloc.vec.Vec.deref ms) (UScalar.cast UScalarTy.Usize n) = ok (ms.val[n.val]?) := by
+        unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice core.slice.index.Usize.get
+        simp [alloc.vec.Vec.deref, Slice.from_val]
+      rw [hg, bind_ok] at hc
+      rcases hx : ms.val[n.val]? with _ | m
+      · rw [hx] at hc
+        simp only [core.option.Option.is_some_and] at hc
+        cases Result.ok_injective hc
+        simp [h.metaAbsent cc ms hcc hms n hx]
+      · rw [hx] at hc
+        simp only [core.option.Option.is_some_and,
+          env.Environment.contains_decl.closure_1.Insts.CoreOpsFunctionFnOnceTupleShared0DeclMetaBool.call_once,
+          lift, bind_ok] at hc
+        cases Result.ok_injective hc
+        exact h.metaPresent cc ms hcc hms n m hx
 
 /-- `View::nonrec_structure` answers for the row. -/
 theorem view_nonrec_rows (h : EnvRows en.env rows) {vw : nbe.View} {n : U32}

@@ -48,7 +48,7 @@ theorem decls_insert_rows {ev ev0 : env.Environment} {rows : U32 → Option env.
   rw [hdec] at hm1
   subst hm1
   refine ⟨⟨fun n => ?_, fun n d' hn => ?_, fun c _ hc => ?_, fun c _ hc => ?_, fun c _ hc => ?_,
-    fun c _ hc => ?_⟩, hnames.trans hnm, hmap.trans hnmap⟩
+    fun c _ hc => ?_, fun c _ hc => ?_⟩, hnames.trans hnm, hmap.trans hnmap⟩
   · unfold lookupDeclInMap
     rw [hdecls, map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32 (f := id) (fun _ => rfl)
       lawfulEq_u32 hins n]

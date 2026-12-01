@@ -46,6 +46,10 @@ theorem EnvRows.kept {ev ev' : env.Environment} {rows : U32 → Option env.Decl}
     rcases hk.2 with e | e
     · rw [e] at hc; exact h.metaNonrec c ms hc hm
     · rw [e] at hc; cases hc
+  metaPresent c ms hc hm := by
+    rcases hk.2 with e | e
+    · rw [e] at hc; exact h.metaPresent c ms hc hm
+    · rw [e] at hc; cases hc
 
 private theorem name_map_mut_kept {ev : env.Environment} {m : storage.Map (alloc.sync.Arc Str) U32}
     {back : storage.Map (alloc.sync.Arc Str) U32 → env.Environment}

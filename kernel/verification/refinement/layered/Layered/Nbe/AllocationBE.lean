@@ -518,12 +518,13 @@ def VarsTableOK (R : Rd) : Prop :=
   ∀ k v lv ty, table.pack lv ty = ok k → TableHas R.s.vars k v →
     R.slotVal v = some (.Neutral (.Var lv ty) 0#u32)
 
-/-- Every entry `(k, v)` in `s.heads` caches a `Val.Neutral (.Const n ls c) 0#u32` whose class `c`
-matches `nbe.View.class` on `R.environment`. -/
+/-- Every entry `(k, v)` in `s.heads` caches a `Val.Neutral (.Const n ls c) 0#u32` for a name `n`
+declared in `R.environment`, whose class `c` matches `nbe.View.class` on `R.environment`. -/
 def HeadsTableOK (R : Rd) : Prop :=
   ∀ k v n ls, table.pack n ls = ok k → TableHas R.s.heads k v →
     ∃ c, R.slotVal v = some (.Neutral (.Const n ls c) 0#u32) ∧
-      (∀ vw, vw.env = R.environment → nbe.View.class vw n = ok c)
+      (∀ vw, vw.env = R.environment → nbe.View.class vw n = ok c) ∧
+      env.Environment.contains_decl R.environment n = ok true
 
 /-- Every entry `(b, v)` in `s.nat_ids` caches a `Val.Nat i` reading as `b.val`. -/
 def NatIdsOK (R : Rd) : Prop :=
@@ -592,8 +593,8 @@ theorem HeadsTableOK.mono {R R' : Rd} (h : HeadsTableOK R) (hext : StoreExtends 
     (henv : R'.environment = R.environment)
     (ht : ∀ k v, TableHas R'.s.heads k v → TableHas R.s.heads k v) : HeadsTableOK R' := by
   intro k v n ls hp hk
-  obtain ⟨c, hv, hc⟩ := h k v n ls hp (ht k v hk)
-  exact ⟨c, hext.vals v _ hv, fun vw hvw => hc vw (hvw.trans henv)⟩
+  obtain ⟨c, hv, hc, hd⟩ := h k v n ls hp (ht k v hk)
+  exact ⟨c, hext.vals v _ hv, fun vw hvw => hc vw (hvw.trans henv), by rw [henv]; exact hd⟩
 
 theorem NatIdsOK.mono {R R' : Rd} (h : NatIdsOK R) (hext : StoreExtends R R')
     (hm : ∀ b v, (b, v) ∈ R'.s.nat_ids.contents.entries → (b, v) ∈ R.s.nat_ids.contents.entries) :
@@ -1052,10 +1053,10 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
   cases o with
   | some v0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    obtain ⟨c, hslot, hc⟩ := hok key v0 n ls hkey (table_get_has' ho)
+    obtain ⟨c, hslot, hc, -⟩ := hok key v0 n ls hkey (table_get_has' ho)
     exact ⟨⟨c, hslot, hc⟩, .refl _, hcl, hok, rfl, rfl, rfl, rfl⟩
   | none =>
-    obtain ⟨declared, _, h⟩ := bind_eq_ok h
+    obtain ⟨declared, hdeclared, h⟩ := bind_eq_ok h
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
     obtain ⟨c, hc, h⟩ := bind_eq_ok h
     obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
@@ -1066,8 +1067,11 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
     have hcl1' := hcl1 hcl
     have hmeta : e1.env = e.env ∧ e1.t = e.t ∧ e1.nodes = e.nodes ∧ e1.locals = e.locals := by
       rw [he1]; exact ⟨rfl, rfl, rfl, rfl⟩
-    split at h
-    · obtain ⟨t', ht', h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases declared with
+    | true =>
+      simp only [↓reduceIte] at h
+      obtain ⟨t', ht', h⟩ := bind_eq_ok h
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       have hext2 : StoreExtends (EngineRd e1) (EngineRd { e1 with s := { e1.s with heads := t' } }) :=
         StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
@@ -1081,12 +1085,14 @@ theorem constant_spec {e e' : nbe.Engine} {n : Std.U32} {ls : nbe.List} {v : nbe
         · have hval : n'.val * 2 ^ 32 + ls'.val = n.val * 2 ^ 32 + ls.val :=
             (pack_val hpk).symm.trans (pack_val hkey)
           obtain ⟨rfl, rfl⟩ := pack_inj hval
-          exact ⟨c, hslot, fun vw' h' => hcAll vw' (h'.trans hmeta.1)⟩
+          exact ⟨c, hslot, fun vw' h' => hcAll vw' (h'.trans hmeta.1), hmeta.1 ▸ hdeclared⟩
         · have hold' : TableHas e.s.heads k w := by rw [he1] at hold; exact hold
-          obtain ⟨c', hsw, hc'⟩ := hok k w n' ls' hpk hold'
-          exact ⟨c', hext.vals w _ hsw, fun vw' h' => hc' vw' (h'.trans hmeta.1)⟩
+          obtain ⟨c', hsw, hc', hd'⟩ := hok k w n' ls' hpk hold'
+          exact ⟨c', hext.vals w _ hsw, fun vw' h' => hc' vw' (h'.trans hmeta.1), hmeta.1 ▸ hd'⟩
       exact ⟨⟨c, hslot, hcAll⟩, hext, hcl', hok', hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
-    · obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    | false =>
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
       have hok' : HeadsTableOK (EngineRd e1) :=
         hok.mono hext1 hmeta.1 (fun k w hhas => by rw [he1] at hhas; exact hhas)
       exact ⟨⟨c, hslot, hcAll⟩, hext1, hcl1', hok', hmeta.1, hmeta.2.1, hmeta.2.2.1, hmeta.2.2.2⟩
