@@ -540,17 +540,17 @@ theorem engineWorld_indResLevel (h : EnvOK en.t en.env ctx rows) (hw : LevelAren
     ∀ (n : U32) (d : DeclInfo) (np ni : Usize) (ctors : alloc.vec.Vec U32)
       (rec refl : Bool) (nst : Usize) (all : alloc.vec.Vec U32) (resLvl : U32) (idx : U32),
       (engineWorld en).decl n = some d → d.kind = .Inductive np ni ctors rec refl nst all resLvl idx →
-      ((engineWorld en).level resLvl).isSome := by
+      resLvl.val < arenaLen en.t.u.levels ∧ ((engineWorld en).level resLvl).isSome := by
   intro n d np ni ctors rec refl nst all resLvl idx hd hk
   obtain ⟨d', hr, rfl⟩ := engineWorld_decl_some h.table hd
   have hlt := h.resLevel n d' np ni ctors rec refl nst all resLvl idx hr hk
   obtain ⟨u, hu⟩ := lvlEval_exists hw _ resLvl rfl hlt
-  rw [engineWorld_level.mpr hu]; rfl
+  exact ⟨hlt, by rw [engineWorld_level.mpr hu]; rfl⟩
 
 theorem not_hasFree_of_closed {e : U32} (hc : TermClosed en.t e) : ¬ HasFree (engineWorld en) e := by
   obtain ⟨raw, hr, h0⟩ := hc
   intro hf
-  have := hasFree_raw (W := engineWorld en) (nodes := arenaCell en.t.scope.nodes) (fun _ => rfl) hf hr
+  have := hasFree_raw (W := engineWorld en) (nodes := arenaCell en.t.scope.nodes) (fun _ _ h => h) hf hr
   omega
 
 theorem engineWorld_declNoFree (h : EnvOK en.t en.env ctx rows) :

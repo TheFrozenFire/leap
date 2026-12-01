@@ -115,7 +115,7 @@ theorem closedClean_no_occ {N : Nat → Option expr_ast.Node} {names : List U32}
     rw [hc] at hn; cases hn
     cases ho with | strLit h => exact hcl h
 
-private theorem contains_val {names : Slice U32} {x : U32} {b : Bool}
+theorem contains_val {names : Slice U32} {x : U32} {b : Bool}
     (h : core.slice.Slice.contains core.cmp.PartialEqU32 names x = ok b) : b = decide (x ∈ names.val) := by
   rw [Leap.Refinement.Levels.slice_contains_u32_spec] at h
   exact (Result.ok_injective h).symm

@@ -46,10 +46,10 @@ theorem slice_pops {α : Type} : NextPops (core.slice.iter.IteratorSliceIter.nex
   fun _ _ _ h => slice_next_rest h
 
 theorem map_pops {I T U F : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
-    (hit : NextPops it.next rest) {f : core.ops.function.FnMut F T U} {g : T → U}
-    (hg : ∀ (c : F) x, ∃ c', f.call_mut c x = ok (g x, c')) :
+    (hit : NextPops it.next rest) {f : core.ops.function.FnMut F T U} {g : F → T → U}
+    (hg : ∀ (c : F) x y c', f.call_mut c x = ok (y, c') → y = g c x ∧ c' = c) :
     NextPops (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next it f)
-      (fun m => (rest m.iter).map g) := by
+      (fun m => (rest m.iter).map (g m.f)) := by
   intro m m' o h
   unfold core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next at h
   simp only [StdModel.mapIterator, StdModel.mapNext] at h
@@ -66,8 +66,7 @@ theorem map_pops {I T U F : Type} {it : core.iter.traits.iterator.Iterator I T} 
     obtain ⟨⟨y, f1⟩, hy, h⟩ := bind_eq_ok h
     simp only [Aeneas.Std.uncurry_apply_pair] at h
     cases Result.ok_injective h
-    obtain ⟨c', hc'⟩ := hg m.f x
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hy.symm.trans hc'))
+    obtain ⟨rfl, rfl⟩ := hg _ _ _ _ hy
     simp [hrest, hs]
 
 theorem chain_pops {A B T : Type} {a : core.iter.traits.iterator.Iterator A T}
@@ -113,13 +112,13 @@ theorem chain_pops {A B T : Type} {a : core.iter.traits.iterator.Iterator A T}
     simp only [hf, Option.map_none, Option.getD_none, List.nil_append]
     exact ⟨ho2, hr2⟩
 
-/-- `any` with a predicate that keeps its state `p0` and decides `q` returns `false` only when no
-remaining element satisfies `q`. -/
+/-- `any` with a predicate that keeps its state `p0`, and answers `false` only on elements
+satisfying `Q`, returns `false` only when every remaining element satisfies `Q`. -/
 theorem any_false {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
-    (hit : NextPops it.next rest) {pred : core.ops.function.FnMut P T Bool} {q : T → Bool} {p0 : P}
-    (hq : ∀ x, pred.call_mut p0 x = ok (q x, p0)) :
+    (hit : NextPops it.next rest) {pred : core.ops.function.FnMut P T Bool} {Q : T → Prop} {p0 : P}
+    (hq : ∀ x b p', pred.call_mut p0 x = ok (b, p') → p' = p0 ∧ (b = false → Q x)) :
     ∀ (self : I) (p : P) (r : I), StdModel.any it pred self p = ok (false, r) → p = p0 →
-      ∀ x ∈ rest self, q x = false := by
+      ∀ x ∈ rest self, Q x := by
   partial_induct StdModel.any
   intro loop ih self p r h hp x hx
   subst hp
@@ -135,15 +134,130 @@ theorem any_false {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {
     subst ho
     simp only [List.tail_cons] at hrest
     dsimp only at h
-    rw [hq y] at h
-    simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at h
-    cases hqy : q y with
-    | true => rw [hqy] at h; simp at h
+    obtain ⟨⟨keep, p1⟩, hk, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, hQ⟩ := hq y keep p1 hk
+    cases keep with
+    | true => simp [Aeneas.Std.uncurry_apply_pair] at h
     | false =>
-      rw [hqy] at h
-      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
       rcases List.mem_cons.mp hx with rfl | hx
-      · exact hqy
+      · exact hQ rfl
       · exact ih _ _ _ h rfl x (by rw [hrest]; exact hx)
+
+/-- `position` with a predicate that keeps its state `p0`, and answers `true` only on elements
+satisfying `Q`, finds an index `k` (offset by `start`) of a remaining element satisfying `Q`. -/
+theorem position_some {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
+    (hit : NextPops it.next rest) {pred : core.ops.function.FnMut P T Bool} {Q : T → Prop} {p0 : P}
+    (hq : ∀ x b p', pred.call_mut p0 x = ok (b, p') → p' = p0 ∧ (b = true → Q x)) :
+    ∀ (self : I) (p : P) (start : Usize) (k : Usize) (r : I),
+      StdModel.positionLoop it pred self p start = ok (some k, r) → p = p0 →
+      ∃ x, start.val ≤ k.val ∧ (rest self)[k.val - start.val]? = some x ∧ Q x := by
+  partial_induct StdModel.positionLoop
+  intro loop ih self p start k r h hp
+  subst hp
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases hr : rest self with
+  | nil =>
+    rw [hr] at ho; subst ho
+    simp at h
+  | cons y ys =>
+    rw [hr] at ho hrest
+    simp only [List.head?_cons] at ho
+    subst ho
+    simp only [List.tail_cons] at hrest
+    dsimp only at h
+    obtain ⟨⟨keep, p1⟩, hk, h⟩ := bind_eq_ok h
+    obtain ⟨rfl, hQ⟩ := hq y keep p1 hk
+    cases keep with
+    | true =>
+      simp only [Aeneas.Std.uncurry_apply_pair, ↓reduceIte] at h
+      obtain ⟨hk1, -⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases hk1
+      exact ⟨y, le_refl _, by simp, hQ rfl⟩
+    | false =>
+      simp only [Aeneas.Std.uncurry_apply_pair, Bool.false_eq_true, ↓reduceIte] at h
+      obtain ⟨s1, hs1, h⟩ := bind_eq_ok h
+      have hs1' : s1.val = start.val + 1 := by
+        have hadd : UScalar.add start 1#usize = ok s1 := hs1
+        unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
+        split at hadd
+        · cases Result.ok_injective hadd; rfl
+        · simp at hadd
+      obtain ⟨x, hle, hx, hQx⟩ := ih _ _ _ _ _ h rfl
+      rw [hrest, hs1'] at *
+      refine ⟨x, by omega, ?_, hQx⟩
+      have : k.val - start.val = (k.val - (start.val + 1)) + 1 := by omega
+      rw [this]
+      simpa using hx
+
+/-- Collecting an iterator into a vector gathers its remaining elements in order. -/
+theorem iterToList_spec {I T : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
+    (hit : NextPops it.next rest) :
+    ∀ (self : I) (acc : List T) (l : List T),
+      alloc.vec.FromIteratorVec.iterToList it self acc = ok l → l = acc.reverse ++ rest self := by
+  partial_induct alloc.vec.FromIteratorVec.iterToList
+  intro loop ih self acc l h
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases hr : rest self with
+  | nil =>
+    rw [hr] at ho; subst ho
+    cases Result.ok_injective h
+    simp
+  | cons y ys =>
+    rw [hr] at ho hrest
+    simp only [List.head?_cons] at ho
+    subst ho
+    simp only [List.tail_cons] at hrest
+    rw [ih _ _ _ h, hrest]
+    simp
+
+/-- The minimum of a `U32` iterator is at most the starting candidate and every remaining element. -/
+theorem minLoop_le {I : Type} {it : core.iter.traits.iterator.Iterator I U32} {rest : I → List U32}
+    (hit : NextPops it.next rest) :
+    ∀ (self : I) (best r : U32), StdModel.minLoop it (Shared0A.Insts.CoreCmpOrd core.cmp.OrdU32) self best =
+      ok r → r.val ≤ best.val ∧ ∀ y ∈ rest self, r.val ≤ y.val := by
+  partial_induct StdModel.minLoop
+  intro loop ih self best r h
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases hr : rest self with
+  | nil =>
+    rw [hr] at ho; subst ho
+    cases Result.ok_injective h
+    simp
+  | cons y ys =>
+    rw [hr] at ho hrest
+    simp only [List.head?_cons] at ho
+    subst ho
+    simp only [List.tail_cons] at hrest
+    dsimp only at h
+    simp only [Shared0A.Insts.CoreCmpOrd.cmp, liftFun2, bind_ok] at h
+    obtain ⟨h1, h2⟩ := ih _ _ _ h
+    rw [hrest] at h2
+    by_cases hc : compare best.val y.val = .gt
+    · simp only [hc, ↓reduceIte] at h1
+      have : y.val < best.val := Nat.compare_eq_gt.mp hc
+      refine ⟨by omega, fun z hz => ?_⟩
+      rcases List.mem_cons.mp hz with rfl | hz
+      · exact h1
+      · exact h2 z hz
+    · simp only [hc, ↓reduceIte] at h1
+      have : best.val ≤ y.val := by
+        rcases Nat.lt_trichotomy best.val y.val with h | h | h
+        · omega
+        · omega
+        · exact absurd (Nat.compare_eq_gt.mpr h) hc
+      refine ⟨h1, fun z hz => ?_⟩
+      rcases List.mem_cons.mp hz with rfl | hz
+      · omega
+      · exact h2 z hz
 
 end Layered.Check

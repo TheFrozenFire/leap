@@ -95,7 +95,7 @@ theorem save_abstract_ok {s s' : scope_backend.Storage} {e target d r v : U32} {
   unfold scope_backend.Storage.Insts.Leap_kernelScope_storeStore.save_abstract at h
   obtain ⟨c, hc, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
-  refine ⟨⟨hok.terms, ⟨hok.freeNames.sound, hok.freeNames.complete⟩, ?_⟩, rfl⟩
+  refine ⟨⟨hok.terms, ⟨hok.freeNames.sound, hok.freeNames.complete⟩, ?_, hok.substs, hok.blocks, hok.values⟩, rfl⟩
   intro e' t' d' r' hh
   rcases cache_insert_has hc hh with ⟨rfl, rfl, rfl, rfl⟩ | hold
   · exact ⟨v, raw, ht, he, hr⟩

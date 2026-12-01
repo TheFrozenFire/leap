@@ -152,6 +152,9 @@ theorem _root_.Layered.Terms.StoreOK.mono_levels {L L' : verified_arena.Arena le
         · exact fun l hl => by have := this l hl; omega }
   freeNames := h.freeNames
   abstracts := h.abstracts
+  substs := h.substs
+  blocks := h.blocks
+  values := h.values
 
 /-! ### `subst_levels` -/
 

@@ -639,33 +639,44 @@ private theorem of_list_shape_lam (hn : InMemoryArenaWF en.t.scope.nodes) {d : e
     | _ => cases Result.ok_injective h
   | _ => cases Result.ok_injective h
 
-private theorem w_typeOne {l a : U32} (hla : arenaCell en.t.u.levels l.val = some (.Succ a))
-    (ha : arenaCell en.t.u.levels a.val = some .Zero) : (engineWorld en).level l = some Lvl.zero.succ :=
-  engineWorld_level.mpr (.succ hla (.zero ha))
+variable {F : nbe.Engine}
 
-private theorem w_dom {e u : U32} (h : DomRaw en.t e u) : (engineWorld en).SchemaDomain e u := by
+private theorem w_typeOne (hxL : ArenaExtends en.t.u.levels F.t.u.levels) {l a : U32}
+    (hla : arenaCell en.t.u.levels l.val = some (.Succ a))
+    (ha : arenaCell en.t.u.levels a.val = some .Zero) : (engineWorld F).level l = some Lvl.zero.succ :=
+  engineWorld_level.mpr (.succ (hxL _ _ hla) (.zero (hxL _ _ ha)))
+
+private theorem w_dom (hxN : ArenaExtends en.t.scope.nodes F.t.scope.nodes)
+    (hxL : ArenaExtends en.t.u.levels F.t.u.levels) {e u : U32} (h : DomRaw en.t e u) :
+    (engineWorld F).SchemaDomain e u := by
   obtain ⟨l, a, he, hla, hap⟩ := h
-  exact ⟨l, he, engineWorld_level.mpr (.succ hla (.param hap))⟩
+  exact ⟨l, hxN _ _ he, engineWorld_level.mpr (.succ (hxL _ _ hla) (.param (hxL _ _ hap)))⟩
 
-private theorem w_listTy {c e u i : U32} (h : ListTyRaw en.t c e u i) :
-    (engineWorld en).SchemaListType c e u i.val := by
+private theorem w_listTy (hxN : ArenaExtends en.t.scope.nodes F.t.scope.nodes)
+    (hxL : ArenaExtends en.t.u.levels F.t.u.levels) {c e u i : U32} (h : ListTyRaw en.t c e u i) :
+    (engineWorld F).SchemaListType c e u i.val := by
   obtain ⟨f, a, ls, l0, he, hf, hls, hl0, ha⟩ := h
-  refine ⟨f, a, ls, Lvl.param u, i, he, hf, ?_, rfl, ha, rfl⟩
+  refine ⟨f, a, ls, Lvl.param u, i, hxN _ _ he, hxN _ _ hf, ?_, rfl, hxN _ _ ha, rfl⟩
   unfold World.args; rw [hls]
-  simp [engineWorld_level.mpr (LvlEval.param hl0)]
+  simp [engineWorld_level.mpr (LvlEval.param (hxL _ _ hl0))]
 
-private theorem w_mono {c e : U32} (h : ConstMonoRaw en.t c e) :
-    ∃ us, (engineWorld en).node e = some (.Const c us) ∧ (engineWorld en).args us = some [] := by
+private theorem w_mono (hxN : ArenaExtends en.t.scope.nodes F.t.scope.nodes) {c e : U32}
+    (h : ConstMonoRaw en.t c e) :
+    ∃ us, (engineWorld F).node e = some (.Const c us) ∧ (engineWorld F).args us = some [] := by
   obtain ⟨ls, he, hls⟩ := h
-  refine ⟨ls, he, ?_⟩
+  refine ⟨ls, hxN _ _ he, ?_⟩
   unfold World.args; rw [hls]; rfl
 
-/-- `WorldMatches.stringSchemaSupported` for the engine world. -/
+/-- `WorldMatches.stringSchemaSupported`: an accepted schema check on engine `en` speaks for the
+world of every engine `F` that extends `en`'s term arenas over the same environment and known
+constants. -/
 theorem engineWorld_stringSchemaSupported (h : EnvRows en.env rows)
-    (hn : InMemoryArenaWF en.t.scope.nodes) (hl : LevelArenaWF en.t.u.levels) :
+    (hn : InMemoryArenaWF en.t.scope.nodes) (hl : LevelArenaWF en.t.u.levels)
+    (hxN : ArenaExtends en.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends en.t.u.levels F.t.u.levels)
+    (henv : F.env = en.env) (hkn : F.known = en.known) :
     nbe.string_schema.supported en.t en.env en.known = ok true →
-    (∀ e s, (engineWorld en).node e = some (.Str s) → (engineWorld en).StringTypeSchema e) ∧
-    (∀ ol, (engineWorld en).known.string_of_list = some ol → (engineWorld en).StringWrapper ol) := by
+    (∀ e s, (engineWorld F).node e = some (.Str s) → (engineWorld F).StringTypeSchema e) ∧
+    (∀ ol, (engineWorld F).known.string_of_list = some ol → (engineWorld F).StringWrapper ol) := by
   intro hs
   unfold nbe.string_schema.supported at hs
   obtain ⟨bs, hbs, hs⟩ := bind_eq_ok hs
@@ -695,8 +706,8 @@ theorem engineWorld_stringSchemaSupported (h : EnvRows en.env rows)
   obtain ⟨nNat, kNat, rNat⟩ := slot_row i7
   obtain ⟨nZero, kZero, rZero⟩ := slot_row i8
   obtain ⟨nSucc, kSucc, rSucc⟩ := slot_row i9
-  have dec : ∀ {n : U32} {d : env.Decl}, rows n = some d → (engineWorld en).decl n = some (declInfo d) :=
-    fun hr => by rw [engineWorld_decl_rows h, hr]; rfl
+  have dec : ∀ {n : U32} {d : env.Decl}, rows n = some d → (engineWorld F).decl n = some (declInfo d) :=
+    fun hr => by rw [engineWorld_decl_rows (en := F) (henv ▸ h), hr]; rfl
   have safe : ∀ d ∈ [dStr, dOfList, dChar, dOfNat, dList, dNil, dCons, dNat, dZero, dSucc],
       (declInfo d).Safe := fun d hd => hsafe d hd
   have nList' := h.names _ _ rList
@@ -712,14 +723,15 @@ theorem engineWorld_stringSchemaSupported (h : EnvRows en.env rows)
     rw [← this]; exact i1
   subst hof
   obtain ⟨value, hints, dom, body, hkind, hlam⟩ := of_list_shape_lam hn hs
+  have kn : (engineWorld F).known = en.known := hkn
   refine ⟨fun e s he => ⟨⟨s, he⟩, nStr, nOfList, nChar, nOfNat, nList, nNil, nCons, nNat, nZero, nSucc,
     declInfo dStr, declInfo dOfList, declInfo dChar, declInfo dOfNat, declInfo dList, declInfo dNil,
     declInfo dCons, declInfo dNat, declInfo dZero, declInfo dSucc,
-    kStr, dec rStr, safe _ (by simp), kOfList, dec rOfList, safe _ (by simp),
-    kChar, dec rChar, safe _ (by simp), kOfNat, dec rOfNat, safe _ (by simp),
-    kList, dec rList, safe _ (by simp), kNil, dec rNil, safe _ (by simp),
-    kCons, dec rCons, safe _ (by simp), kNat, dec rNat, safe _ (by simp),
-    kZero, dec rZero, safe _ (by simp), kSucc, dec rSucc, safe _ (by simp), ?_⟩, ?_⟩
+    kn ▸ kStr, dec rStr, safe _ (by simp), kn ▸ kOfList, dec rOfList, safe _ (by simp),
+    kn ▸ kChar, dec rChar, safe _ (by simp), kn ▸ kOfNat, dec rOfNat, safe _ (by simp),
+    kn ▸ kList, dec rList, safe _ (by simp), kn ▸ kNil, dec rNil, safe _ (by simp),
+    kn ▸ kCons, dec rCons, safe _ (by simp), kn ▸ kNat, dec rNat, safe _ (by simp),
+    kn ▸ kZero, dec rZero, safe _ (by simp), kn ▸ kSucc, dec rSucc, safe _ (by simp), ?_⟩, ?_⟩
   · obtain ⟨pStr, lS, aS, hS, hlS, haS⟩ := cStr
     obtain ⟨pOL, a, bb, hpi, ⟨f, ch, ls, l0, hap, hf, hls, hl0, hch⟩, hbb⟩ := cOfList
     obtain ⟨pCh, lC, aC, hC, hlC, haC⟩ := cChar
@@ -727,27 +739,28 @@ theorem engineWorld_stringSchemaSupported (h : EnvRows en.env rows)
     obtain ⟨u, pL, aL, bL, hL, dL1, dL2⟩ := cList
     obtain ⟨u1, pN, aN, bN, hN, dN1, lN⟩ := cNil
     obtain ⟨u2, pC, a1, b1, a2, b2, a3, b3, hC1, dC1, hC2, hC3, hC4, lC1, lC2⟩ := cCons
-    obtain ⟨usCh, hchW, hchA⟩ := w_mono hch
-    obtain ⟨usStr, hbW, hbA⟩ := w_mono hbb
-    obtain ⟨usNat, haW', haA'⟩ := w_mono ha'
-    obtain ⟨usCh', hbW', hbA'⟩ := w_mono hb''
+    obtain ⟨usCh, hchW, hchA⟩ := w_mono hxN hch
+    obtain ⟨usStr, hbW, hbA⟩ := w_mono hxN hbb
+    obtain ⟨usNat, haW', haA'⟩ := w_mono hxN ha'
+    obtain ⟨usCh', hbW', hbA'⟩ := w_mono hxN hb''
     rw [nChar'] at hchW hbW'
     rw [nStr'] at hbW
     rw [nNat'] at haW'
     rw [nList'] at hf lN lC1 lC2
-    refine ⟨⟨pStr, lS, hS, w_typeOne hlS haS⟩, ⟨pOL, a, bb, f, ch, ls, usCh, usStr, hpi, hap, hf, ?_,
-      hchW, hchA, hbW, hbA⟩, ⟨pCh, lC, hC, w_typeOne hlC haC⟩,
-      ⟨pON, a', b', usNat, usCh', hpi', haW', haA', hbW', hbA'⟩,
-      ⟨u, pL, aL, bL, hL, w_dom dL1, w_dom dL2⟩,
-      ⟨u1, pN, aN, bN, hN, w_dom dN1, w_listTy lN⟩,
-      ⟨u2, pC, a1, b1, a2, b2, a3, b3, hC1, w_dom dC1, hC2, hC3, hC4, w_listTy lC1, w_listTy lC2⟩⟩
+    refine ⟨⟨pStr, lS, hxN _ _ hS, w_typeOne hxL hlS haS⟩, ⟨pOL, a, bb, f, ch, ls, usCh, usStr, hxN _ _ hpi,
+      hxN _ _ hap, hxN _ _ hf, ?_, hchW, hchA, hbW, hbA⟩, ⟨pCh, lC, hxN _ _ hC, w_typeOne hxL hlC haC⟩,
+      ⟨pON, a', b', usNat, usCh', hxN _ _ hpi', haW', haA', hbW', hbA'⟩,
+      ⟨u, pL, aL, bL, hxN _ _ hL, w_dom hxN hxL dL1, w_dom hxN hxL dL2⟩,
+      ⟨u1, pN, aN, bN, hxN _ _ hN, w_dom hxN hxL dN1, w_listTy hxN hxL lN⟩,
+      ⟨u2, pC, a1, b1, a2, b2, a3, b3, hxN _ _ hC1, w_dom hxN hxL dC1, hxN _ _ hC2, hxN _ _ hC3, hxN _ _ hC4,
+        w_listTy hxN hxL lC1, w_listTy hxN hxL lC2⟩⟩
     unfold World.args; rw [hls]
-    simp [engineWorld_level.mpr (LvlEval.zero hl0)]
+    simp [engineWorld_level.mpr (LvlEval.zero (hxL _ _ hl0))]
   · intro ol hol
     have hol' : ol = nOfList := by
-      have : en.known.string_of_list = some ol := hol
+      have : en.known.string_of_list = some ol := kn ▸ hol
       rw [kOfList] at this; exact (Option.some.inj this).symm
     subst hol'
-    exact ⟨hol, declInfo dOfList, value, hints, dom, body, dec rOfList, hkind, safe _ (by simp), hlam⟩
+    exact ⟨hol, declInfo dOfList, value, hints, dom, body, dec rOfList, hkind, safe _ (by simp), hxN _ _ hlam⟩
 
 end Layered.Check

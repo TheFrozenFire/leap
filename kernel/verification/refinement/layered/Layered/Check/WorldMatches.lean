@@ -35,15 +35,17 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
   decl := engineWorld_decl
   cls := engineWorld_cls hE.table
   known := rfl
-  metaHasFree := world_metaHasFree (fun _ => rfl) hok.terms hmb hpin
-  metaHasFreeTrue := world_metaHasFreeTrue (fun _ => rfl) hok.terms hmb
-  metaShortBound := world_metaShortBound (fun _ => rfl) hok.terms hmb
-  metaPolymorphic := world_metaPolymorphic (fun _ => rfl) hok.terms hmb (engineWorld_srcLevels hlw.mem)
-    (fun _ => rfl)
-  metaKeySupportClosed := world_metaKeySupportClosed (fun _ => rfl) hok.terms hmb
-  metaKeySupportMasked := world_metaKeySupportMasked (fun _ => rfl) hok.terms hmb
-  metaMask := world_metaMask (fun _ => rfl) hok.terms hmb
-  metaShortBoundLe := world_metaShortBoundLe (fun _ => rfl) hok.terms hmb
+  metaHasFree := world_metaHasFree (fun _ _ h => h) hok.terms hmb
+    (fun vw e n hvw hn => arenaCell_some_lt hok.terms.nodesWF (engineWorld_node hok.terms.nodesWF hnb vw e n hvw hn))
+    hpin
+  metaHasFreeTrue := world_metaHasFreeTrue (fun _ _ h => h) hok.terms hmb
+  metaShortBound := world_metaShortBound (fun _ _ h => h) hok.terms hmb
+  metaPolymorphic := world_metaPolymorphic (fun _ _ h => h) hok.terms hmb (fun _ _ => engineWorld_level.mpr)
+    (fun _ _ h => h)
+  metaKeySupportClosed := world_metaKeySupportClosed (fun _ _ h => h) hok.terms hmb
+  metaKeySupportMasked := world_metaKeySupportMasked (fun _ _ h => h) hok.terms hmb
+  metaMask := world_metaMask (fun _ _ h => h) hok.terms hmb
+  metaShortBoundLe := world_metaShortBoundLe (fun _ _ h => h) hok.terms hmb
   levelZero := engineWorld_levelZero hlw
   levelDefined := engineWorld_levelDefined hok hlw
   argsDefined := engineWorld_argsDefined hok hlw
@@ -60,9 +62,10 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
     · cases hop
   authorizedNatReserved := hNat
   stringSchemaSupported := engineWorld_stringSchemaSupported hE.table hok.terms.nodesWF hlw
+    (ArenaExtends.refl _) (ArenaExtends.refl _) rfl rfl
   nonrecStructure := engineWorld_nonrecStructure hE.table
   ctorFieldsFitU32 := engineWorld_ctorFieldsFitU32 hE
-  srcLevelCell := fun _ => rfl
+  srcLevelCell := fun _ _ h => h
   srcLevelArenaWF := hlw
 
 #print axioms engineWorld_matches

@@ -103,7 +103,7 @@ private theorem usize_cast_u32 {i : Usize} (h : i.val < 2 ^ 32) : (UScalar.cast 
   simp only [UScalar.cast_val_eq, UScalarTy.U32_numBits_eq]
   exact Nat.mod_eq_of_lt h
 
-private theorem slice_u32_ne_false {a b : Slice U32}
+theorem slice_u32_ne_false {a b : Slice U32}
     (h : core.cmp.impls.PartialEqShared.ne (Slice.Insts.CoreCmpPartialEqSlice core.cmp.PartialEqU32) a b =
       ok false) : a.val = b.val := by
   simp only [core.cmp.impls.PartialEqShared.ne, core.cmp.PartialEq.ne.default] at h

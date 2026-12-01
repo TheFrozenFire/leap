@@ -153,7 +153,8 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     nbe.Engine.view en = ok vw → nbe.View.class vw n = ok c → c = W.cls n
   known : en.known = W.known
   metaHasFree : ∀ (vw : nbe.View) (e : U32) (b : Bool),
-    nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok b → b = false → ¬ HasFree W e
+    nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok b → b = false →
+    ((∃ m, nbe.View.impl.meta vw e = ok m) ∨ ∃ n, nbe.View.node vw e = ok n) → ¬ HasFree W e
   metaHasFreeTrue : ∀ (vw : nbe.View) (e : U32),
     nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok true → HasFree W e
   metaShortBound : ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (sb : U16),
@@ -183,7 +184,7 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
   indResLevel : ∀ (n : U32) (d : DeclInfo) (np ni : Usize) (ctors : alloc.vec.Vec U32)
       (rec refl : Bool) (nst : Usize) (all : alloc.vec.Vec U32) (resLvl : U32) (idx : U32),
     W.decl n = some d → d.kind = .Inductive np ni ctors rec refl nst all resLvl idx →
-    (W.level resLvl).isSome
+    resLvl.val < Leap.EndStatement.arenaLen en.t.u.levels ∧ (W.level resLvl).isSome
   declNoFree : ∀ (n : U32) (d : DeclInfo), W.decl n = some d →
     ¬ HasFree W d.ty ∧
     (∀ val hints, d.kind = .Definition val hints → ¬ HasFree W val) ∧
@@ -232,7 +233,7 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
   ctorFieldsFitU32 : ∀ (c : U32) (cd : DeclInfo) (parent : U32) (cparams fields : Usize),
     W.decl c = some cd → cd.kind = .Constructor parent cparams fields →
     fields.val ≤ 2 ^ 32
-  srcLevelCell : ∀ l, W.srcLevel l = Leap.EndStatement.arenaCell en.t.u.levels l.val
+  srcLevelCell : ∀ l x, Leap.EndStatement.arenaCell en.t.u.levels l.val = some x → W.srcLevel l = some x
   srcLevelArenaWF : LevelArenaWF en.t.u.levels
 
 theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
@@ -263,7 +264,7 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
     obtain ⟨_, _, _, _, henvV, _, _, _⟩ := view_spec hvw
     exact hw.cls _ n c hvw0 (by rw [view_class_env_only (henvV.trans henv).symm]; exact hc)
   known := hknown.trans hw.known
-  metaHasFree vw e b hvw hhf hfalse := by
+  metaHasFree vw e b hvw hhf hfalse hread := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
         en.env en.context en.locals.deref en.known) := rfl
     obtain ⟨htv, _, _, hmv, _, _, hlv, _⟩ := view_spec hvw
@@ -273,7 +274,15 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
         (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
       unfold nbe.View.has_free nbe.View.free nbe.View.impl.meta
       rw [hlvEq, hmv, hmeta, htv, ht]
-    exact hw.metaHasFree _ e b hvw0 (hEq ▸ hhf) hfalse
+    have hmEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
+      unfold nbe.View.impl.meta
+      rw [hmv, hmeta, htv, ht]
+    obtain ⟨_, _, hnv, _, _, _, _, _⟩ := view_spec hvw
+    have hnEq : nbe.View.node vw e = nbe.View.node
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e :=
+      view_node_eq_of_fields (hnv.trans hnodes) (htv.trans ht)
+    exact hw.metaHasFree _ e b hvw0 (hEq ▸ hhf) hfalse (by rw [← hmEq, ← hnEq]; exact hread)
   metaHasFreeTrue vw e hvw hhf := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
         en.env en.context en.locals.deref en.known) := rfl
@@ -336,7 +345,7 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
   levelZero := hw.levelZero
   levelDefined := hw.levelDefined
   argsDefined := hw.argsDefined
-  indResLevel := hw.indResLevel
+  indResLevel := ht ▸ hw.indResLevel
   declNoFree := hw.declNoFree
   ctorFieldsFitU32 := hw.ctorFieldsFitU32
   srcLevelCell := ht ▸ hw.srcLevelCell
@@ -517,7 +526,7 @@ structure LocalsAndExtraOK (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) 
   localIds : LocalIdsOK G (EngineRd en)
   localsBacked : LocalsBackedOK G (EngineRd en)
   localValues : LocalValuesOK G Δ en
-  openLocals : en.locals.val ≠ [] → OpenLocalsOK W G Δ en
+  openLocals : OpenLocalsOK W G Δ en
   native : NativeOK W (EngineRd en)
   rules : RulesOK W G (EngineRd en)
   strSupported : en.string_expansion_supported = some true →
@@ -562,10 +571,9 @@ theorem LocalsAndExtraOK.mono {W G G' Δ} {en en' : nbe.Engine}
     rw [hlocv] at hget
     obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := h.localValues i v hget
     exact ⟨lid, l, hg.locals _ _ _ hgl, hidx, hr.mono hx, hcl, (hg.valOrigin hr).trans hGv⟩
-  openLocals hne lid l hgl := by
-    rw [hlocs] at hne
+  openLocals lid l hgl := by
     rw [hgloc] at hgl
-    obtain ⟨ty, h1, h2⟩ := h.openLocals hne lid l hgl
+    obtain ⟨ty, h1, h2⟩ := h.openLocals lid l hgl
     exact ⟨ty, by rw [hlocs]; exact h1, by rw [hgloc]; exact h2⟩
   native n yes hmem ht := h.native n yes (hnat ▸ hmem) ht
   rules n rhs l v hmem := by

@@ -1566,7 +1566,7 @@ theorem check_telescope_sound (W : World) (hPinD2 : PinD2StringFallback W)
       · cases Result.ok_injective hs
       · rename_i hb1F
         have hnf : ¬ HasFree W ty :=
-          hinv.world.metaHasFree vw ty b1 hvw hb1 (by simpa using hb1F)
+          hinv.world.metaHasFree vw ty b1 hvw hb1 (by simpa using hb1F) (.inr ⟨_, hn⟩)
         have hoI : evalOrigin W Δ G.handles nbe.ROOT ty = .independent := by
           rw [evalOrigin_no_free hnf, hrootI]
         obtain ⟨scope, hscope, hs⟩ := bind_eq_ok hs

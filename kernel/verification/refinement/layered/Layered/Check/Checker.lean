@@ -43,7 +43,7 @@ theorem checker_with_safety_grown_inv {W : World} {G : Ghost} {t : term.Terms}
   have hlocNone : G.locals en.s.context.val = (fun _ => none) := by
     funext i
     exact hstore.localsContextBound en.s.context.val i (by rw [hctxEq]; omega)
-  exact ⟨G', _, fun t' lv lb hw => hgrown t' lv lb (fun _ lid => by rw [hlocNone]) hw, hsinv',
+  exact ⟨G', _, fun t' lv lb hw => hgrown t' lv lb (fun lid => by rw [hlocNone]) hw, hsinv',
     fun _ => by rw [hGloc], rfl, rfl, rfl, rfl, hlocNone, rfl⟩
 
 /-- `Checker::with_safety` (`check.rs:160-177`): from `StoreInv`, the checker's engine satisfies

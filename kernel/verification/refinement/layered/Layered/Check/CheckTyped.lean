@@ -394,7 +394,7 @@ theorem check_declaration_sound (W : World) (hPinD2 : PinD2StringFallback W)
     {G : Ghost} {t t' : term.Terms} {env1 : env.Environment} {context : synthetic.Context}
     {store store' : nbe.Store} {d : env.Decl} {value : Option U32} {thm : Bool}
     {lim : limits.Limits}
-    (hstore : StoreInv W G store env1)
+    (hstore : StoreInv W G store env1) (hfresh : ∀ lid, G.locals store.context.val lid = none)
     (hw : ∀ frozen b1 b2 v en, term.Terms.frozen t = ok frozen →
       term.Frozen.impl.nodes frozen = ok b1 → term.Frozen.impl.meta frozen = ok b2 →
       alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = ok v →
@@ -443,7 +443,7 @@ theorem check_declaration_sound (W : World) (hPinD2 : PinD2StringFallback W)
     · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       cases Result.ok_injective hfin
   subst hr
-  obtain ⟨G1, hinv, _, _, _, _⟩ := engine_new_of_store_inv hstore hnew (hw _ _ _ _ _ hfrozen hb1 hb2 hv hnew)
+  obtain ⟨G1, hinv, _, _, _, _⟩ := engine_new_of_store_inv hstore hfresh hnew (hw _ _ _ _ _ hfrozen hb1 hb2 hv hnew)
   have hinv1 := Inv.withBudget (Inv.withDepthLimit hinv dl) b3
   let Δ0 : Ctx :=
     { depth := 0, context := en.s.context.val, params := v.val, scope := en.scope.val,

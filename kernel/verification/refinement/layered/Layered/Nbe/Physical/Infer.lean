@@ -2853,8 +2853,9 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
             | Ok v => exact hres
         | false =>
           simp only [Bool.false_eq_true, not_false_eq_true, ↓reduceIte] at hcall
-          have hnf : ¬ HasFree W e := hp1.inv.world.metaHasFree vw1 e false hvw1 hhasF rfl
           obtain ⟨⟨r1, self2⟩, hfk, hcall⟩ := bind_eq_ok hcall
+          have hnf : ¬ HasFree W e :=
+            hp1.inv.world.metaHasFree vw1 e false hvw1 hhasF rfl (.inl (fast_key_env_meta hfk hvw1))
           obtain ⟨G2, hp2, hfkOut⟩ := fast_key_env_spec W hp1.inv (hrep.mono hp1.ext) hnf hallow hfk
           have hp12 := hp1.trans hp2
           cases r1 with

@@ -341,14 +341,14 @@ theorem Inv.of_alloc_local {W G Δ} {en self2 : nbe.Engine}
         dsimp only [en'] at hget; rw [heq] at hget
         obtain ⟨lid, l0, hgl0, hidx, hr, hcl, hGu⟩ := hinv.extra.localValues idx u hget
         exact ⟨lid, l0, hg.locals _ _ _ hgl0, hidx, hr.mono hx, hcl, (hg.valOrigin hr).trans hGu⟩
-      openLocals := fun hne lid l0 hgl0 => by
+      openLocals := fun lid l0 hgl0 => by
         have hlocEq : en'.locals = en.locals := by dsimp only [en']; rw [heq]
         change (if Δ.context = Δ.context ∧ lid = id.val then some l else G.locals Δ.context lid)
           = some l0 at hgl0
         split at hgl0
         · cases hgl0
           exact ⟨ty, by rw [hlocEq]; exact hLocSlot, Evidence.mono_locals hg.locals hTyEv⟩
-        · obtain ⟨t0, h1, h2⟩ := hinv.extra.openLocals (by rwa [hlocEq] at hne) lid l0 hgl0
+        · obtain ⟨t0, h1, h2⟩ := hinv.extra.openLocals lid l0 hgl0
           exact ⟨t0, by rw [hlocEq]; exact h1, Evidence.mono_locals hg.locals h2⟩
       native := fun n yes hmem ht => hinv.extra.native n yes (by dsimp only [en'] at hmem; rw [heq] at hmem; exact hmem) ht
       rules := fun n rhs lv u hmem => by

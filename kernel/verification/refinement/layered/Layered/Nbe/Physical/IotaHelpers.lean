@@ -668,16 +668,15 @@ theorem structure_eta_step {W : World} {fs : Proof.Core.Functions}
                                 simp only [Bool.false_eq_true, ↓reduceIte] at hs2
                                 obtain ⟨b2, hb2, hs2⟩ := bind_eq_ok hs2
                                 obtain ⟨s3, hs3, hs2⟩ := bind_eq_ok hs2
-                                have hresLv : ∃ lv, W.level res = some lv := by
-                                  have hsome := hp3.inv.world.indResLevel i di params ni ctors rec refl nst all res idx hdi hdiKind
-                                  exact Option.isSome_iff_exists.mp hsome
-                                obtain ⟨lv, hlv⟩ := hresLv
+                                obtain ⟨hreslt, hsome⟩ :=
+                                  hp3.inv.world.indResLevel i di params ni ctors rec refl nst all res idx hdi hdiKind
+                                obtain ⟨lv, hlv⟩ := Option.isSome_iff_exists.mp hsome
                                 cases b2 with
                                 | true =>
                                   simp only [↓reduceIte] at hs3
                                   cases Result.ok_injective hs3
                                   cases Result.ok_injective hs2
-                                  have hpos : lv.Positive := terms_positive_sound hp3.inv hlv hb2
+                                  have hpos : lv.Positive := terms_positive_sound hp3.inv hreslt hlv hb2
                                   exact ⟨(fun _ _ hc => by cases hc),
                                     fun _ => .inr ⟨lv, hlv, fun φ => hpos _⟩⟩
                                 | false =>
@@ -688,7 +687,7 @@ theorem structure_eta_step {W : World} {fs : Proof.Core.Functions}
                                     simp only [↓reduceIte] at hs3
                                     cases Result.ok_injective hs3
                                     cases Result.ok_injective hs2
-                                    have hpos := positive_instance_sound hp3.inv hlv
+                                    have hpos := positive_instance_sound hp3.inv hreslt hlv
                                       (lvlsReads_mono hlvls hp3.ext) hb3
                                     refine ⟨(fun _ _ hc => by cases hc), fun _ => .inr ⟨lv, hlv, ?_⟩⟩
                                     simpa [hdiParams, alloc.vec.Vec.deref] using hpos
