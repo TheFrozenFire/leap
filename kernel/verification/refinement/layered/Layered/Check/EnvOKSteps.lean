@@ -162,7 +162,7 @@ theorem RowOK.insert {d d0 : env.Decl} (hrow : RowOK t ev ctx d) (hE : EnvRows e
     simp only [env.Environment.impl.name_map, hmap]
   rwa [this] at hr
 
-private theorem eq_ok_of_wp {α : Type} {r : Result α} {a : α}
+theorem eq_ok_of_wp {α : Type} {r : Result α} {a : α}
     (h : r ⦃ fun x => a = x ⦄) : r = ok a := by
   cases r with
   | ret x =>
@@ -170,6 +170,14 @@ private theorem eq_ok_of_wp {α : Type} {r : Result α} {a : α}
     subst hx; rfl
   | vis e k => exact ((WP.spec_vis e k).mp h).elim
   | div => exact (WP.spec_div.mp h).elim
+
+theorem vec_clone_ok {α : Type} {inst : core.clone.Clone α} (hcl : ∀ x : α, inst.clone x = ok x)
+    (v : alloc.vec.Vec α) : alloc.vec.CloneVec.clone inst v = ok v := by
+  have hsp := Slice.clone_spec (s := v.slice) (clone := inst.clone) (fun x _ => hcl x)
+  have hs : Slice.clone inst.clone v.slice = ok v.slice := eq_ok_of_wp hsp
+  unfold alloc.vec.CloneVec.clone
+  rw [hs]
+  simp
 
 theorem decl_clone_eq {d d' : env.Decl} (h : env.Decl.Insts.CoreCloneClone.clone d = ok d') : d' = d := by
   have hvec : ∀ {α : Type} {inst : core.clone.Clone α}, (∀ x : α, inst.clone x = ok x) →
