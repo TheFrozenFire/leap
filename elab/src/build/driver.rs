@@ -800,10 +800,14 @@ fn compare_ir(
 }
 
 fn startup_phase(name: &str, start: &mut u64) {
-    let end = crate::instr::raw();
-    let (anon, file) = resident();
-    eprintln!("startup {name}: {:.3} G instructions, {} MiB anonymous and {} MiB file-backed resident",
-        (end - *start) as f64 / 1e9, anon >> 20, file >> 20);
+    if std::env::var_os("LEAP_LOG_STARTUP").is_some()
+        || std::env::var_os("LEAP_VERBOSE").is_some()
+    {
+        let end = crate::instr::raw();
+        let (anon, file) = resident();
+        eprintln!("startup {name}: {:.3} G instructions, {} MiB anonymous and {} MiB file-backed resident",
+            (end - *start) as f64 / 1e9, anon >> 20, file >> 20);
+    }
     *start = crate::instr::raw();
 }
 

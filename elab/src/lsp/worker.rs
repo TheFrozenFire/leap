@@ -597,7 +597,9 @@ pub fn run(_args: &[String]) -> i32 {
                                 }
                             }
                             Err(err) => {
-                                eprintln!("leap-lsp: collect_module_refs failed: {err}");
+                                if stats_enabled || std::env::var_os("LEAP_VERBOSE").is_some() {
+                                    eprintln!("leap-lsp: collect_module_refs failed: {err}");
+                                }
                                 if io_out.emit_module_refs_failure(version, &init.module_name).is_err() {
                                     return 1;
                                 }

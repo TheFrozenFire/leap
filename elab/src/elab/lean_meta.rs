@@ -1645,8 +1645,8 @@ impl<C: Core> Meta<C> {
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
             let failed = rt.run_inits();
-            eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
-            if std::env::var_os("LEAP_TRACE_META").is_some() {
+            if std::env::var_os("LEAP_TRACE_META").is_some() || std::env::var_os("LEAP_VERBOSE").is_some() {
+                eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
                 for f in &failed {
                     eprintln!("[init] failed: {f}");
                 }
@@ -3359,7 +3359,9 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
         });
         if same { rt.export(f, g); } else { differing.push(name_string(s)); }
     }
-    if !differing.is_empty() {
+    if !differing.is_empty()
+        && (std::env::var_os("LEAP_TRACE_META").is_some() || std::env::var_os("LEAP_VERBOSE").is_some())
+    {
         eprintln!("[toolchain] {} stock names not run as ours, their calling conventions differing: {}", differing.len(), differing.iter().take(10).cloned().collect::<Vec<_>>().join(" "));
     }
 }

@@ -166,6 +166,33 @@ fn is_toolchain_module(name: &str) -> bool {
         || name.starts_with("Lake.")
 }
 
+/// Find the largest non-toolchain prefix length `i` (after `Lean`) where a subsequent module was
+/// built over `modules[..i]` (its `base` equals the BLAKE3 hash of `0..i`), stopping at
+/// `target_module` (inclusive of checking `target_module`'s own `base`, so opening the very first
+/// module built over a dependency base `0..D` still reuses the `0..D` snapshot).
+fn find_base_split<'a>(
+    modules: impl IntoIterator<Item = (&'a str, Hash, Hash)>,
+    target_module: &str,
+) -> Option<usize> {
+    let mut split: Option<usize> = None;
+    let mut seen_lean = false;
+    let mut hasher = blake3::Hasher::new();
+    for (i, (module, hash, base)) in modules.into_iter().enumerate() {
+        let prefix_hash: Hash = *hasher.finalize().as_bytes();
+        if i > 0 && seen_lean && !is_toolchain_module(module) && base == prefix_hash {
+            split = Some(i);
+        }
+        if module == target_module {
+            break;
+        }
+        if module == "Lean" {
+            seen_lean = true;
+        }
+        hasher.update(&hash);
+    }
+    split
+}
+
 /// Partition `set` into `(base, extra_restorable)` where `base` is the largest non-root prefix
 /// whose key matches the `header.base` of modules built over it (excluding `target_module`),
 /// and `extra_restorable` is the strict transitive import closure of `direct_imports` in the suffix.
@@ -195,22 +222,10 @@ fn partition_dependency_set(
     // built over `set.modules[..prefix_len]` (i.e. their `header.base` equals the running BLAKE3
     // hash of `0..prefix_len`), keeping all of Lean core (`Init`/`Std`/`Lean`/`Lake`) in `base` so
     // builtin parser initializers are always present and the full toolchain snapshot is reused.
-    let mut split: Option<usize> = None;
-    let mut seen_lean = false;
-    let mut hasher = blake3::Hasher::new();
-    for (i, m) in set.modules.iter().enumerate() {
-        if m.header.module == target_module {
-            break;
-        }
-        let prefix_hash: Hash = *hasher.finalize().as_bytes();
-        if i > 0 && seen_lean && !is_toolchain_module(&m.header.module) && m.header.base == prefix_hash {
-            split = Some(i);
-        }
-        if m.header.module == "Lean" {
-            seen_lean = true;
-        }
-        hasher.update(&m.hash);
-    }
+    let split = find_base_split(
+        set.modules.iter().map(|m| (m.header.module.as_str(), m.hash, m.header.base)),
+        target_module,
+    );
 
     let prefix_len = match split {
         Some(i) => i,
@@ -1540,8 +1555,59 @@ fn messages_to_interactive_diags(
             has_widgets,
         ) {
             Ok(diag) => out.push(diag),
-            Err(err) => eprintln!("leap-lsp: msg_to_interactive_diag failed: {err}"),
+            Err(err) => {
+                if std::env::var_os("LEAP_VERBOSE").is_some()
+                    || std::env::var_os("LEAP_LSP_STATS").is_some()
+                {
+                    eprintln!("leap-lsp: msg_to_interactive_diag failed: {err}");
+                }
+            }
         }
     }
     out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::find_base_split;
+    use crate::artifact::Hash;
+
+    fn hash_of(label: &str) -> Hash {
+        *blake3::hash(label.as_bytes()).as_bytes()
+    }
+
+    fn prefix_hash(hashes: &[Hash]) -> Hash {
+        let mut h = blake3::Hasher::new();
+        for x in hashes {
+            h.update(x);
+        }
+        *h.finalize().as_bytes()
+    }
+
+    #[test]
+    fn find_base_split_reuses_dep_base_for_first_root_module() {
+        let h_init = hash_of("Init");
+        let h_lean = hash_of("Lean");
+        let h_math = hash_of("Mathlib.Foo");
+        let h_root1 = hash_of("Clean.First");
+        let h_root2 = hash_of("Clean.Second");
+
+        let tc_base = prefix_hash(&[h_init, h_lean]);
+        let dep_base = prefix_hash(&[h_init, h_lean, h_math]);
+        let mods = vec![
+            ("Init", h_init, [0u8; 32]),
+            ("Lean", h_lean, [0u8; 32]),
+            ("Mathlib.Foo", h_math, tc_base),
+            ("Clean.First", h_root1, dep_base),
+            ("Clean.Second", h_root2, dep_base),
+        ];
+
+        // Opening the first root module (`Clean.First` at index 3) must still split at index 3
+        // (`0..D`) so it shares the dependency snapshot with `Clean.Second` instead of falling
+        // back to `0..T` (index 2).
+        assert_eq!(find_base_split(mods.iter().copied(), "Clean.First"), Some(3));
+        assert_eq!(find_base_split(mods.iter().copied(), "Clean.Second"), Some(3));
+        assert_eq!(find_base_split(mods.iter().copied(), "Mathlib.Foo"), Some(2));
+        assert_eq!(find_base_split(mods.iter().copied(), "Clean.NewFile"), Some(3));
+    }
 }

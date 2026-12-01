@@ -900,6 +900,10 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let (workspace, _) = opts.workspace_dir();
             let workspace = std::path::absolute(&workspace).expect("the workspace's directory");
             validate_workspace_dir(&workspace);
+            if opts.verbosity == Verbosity::Verbose {
+                // SAFETY: `serve` has not spawned any threads yet.
+                unsafe { std::env::set_var("LEAP_VERBOSE", "1"); }
+            }
             let _ = std::env::set_current_dir(&workspace);
             crate::lsp::serve(&after_dd, true)
         }
@@ -1272,7 +1276,7 @@ fn run_self_update(args: &[String], leading: &CliOptions) -> i32 {
 }
 
 /// Non-intrusive, zero-latency check for a newer release: reads `~/.cache/leap/latest-check.json` and prints
-/// a one-line hint on interactive stderr when a newer release is known, refreshing the cache asynchronously
+/// a one-line hint on interactive stdout when a newer release is known, refreshing the cache asynchronously
 /// at most once per day. Skipped in `lake` mode, non-TTY output, quiet/offline runs, dev builds, and when
 /// `LEAP_NO_UPDATE_CHECK` is set.
 fn maybe_hint_update(as_lake: bool, quiet: bool, offline: bool) {
@@ -1281,7 +1285,7 @@ fn maybe_hint_update(as_lake: bool, quiet: bool, offline: bool) {
         || quiet
         || offline
         || std::env::var_os("LEAP_NO_UPDATE_CHECK").is_some()
-        || !std::io::stderr().is_terminal()
+        || !std::io::stdout().is_terminal()
     {
         return;
     }
@@ -1300,7 +1304,7 @@ fn maybe_hint_update(as_lake: bool, quiet: bool, offline: bool) {
         if let Some(latest) = val["latest"].as_str()
             && is_newer_release(latest, &current)
         {
-            eprintln!("note: leap {latest} is available (you have {current}); run `leap update` to upgrade");
+            println!("note: leap {latest} is available (you have {current}); run `leap update` to upgrade");
         }
     }
     if needs_refresh {
@@ -3252,7 +3256,7 @@ fn try_workspace_plan(ws: &Workspace, targets: &[String]) -> Result<Plan, String
         &ws.dir,
         &[on, ("LEAN_GITHASH", githash)],
     );
-    if !output.is_empty() {
+    if !output.is_empty() && std::env::var_os("LEAP_VERBOSE").is_some() {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), &output);
     }
     if code != 0 {
@@ -3472,8 +3476,10 @@ pub(crate) fn resolve_lsp_document(
             }
             match cmd.output() {
                 Ok(out) if !out.status.success() => {
-                    let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stdout);
-                    let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stderr);
+                    if std::env::var_os("LEAP_VERBOSE").is_some() {
+                        let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stdout);
+                        let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stderr);
+                    }
                     let stdout_s = String::from_utf8_lossy(&out.stdout);
                     let stderr_s = String::from_utf8_lossy(&out.stderr);
                     let detail = if !stderr_s.trim().is_empty() {
