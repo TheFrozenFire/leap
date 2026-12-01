@@ -141,6 +141,8 @@ pub struct LayeredMap<K, V> {
     base: Rc<rustc_hash::FxHashMap<K, V>>,
     changes: im::HashMap<K, Option<Rc<V>>, rustc_hash::FxBuildHasher>,
     len: usize,
+    /// Set in a forked lane so updates always go into `changes` instead of mutating `base` in place.
+    frozen: bool,
 }
 
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> Default for LayeredMap<K, V> {
@@ -149,7 +151,7 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> Default for LayeredMap<K, V> {
 
 impl<K: Clone + Eq + std::hash::Hash, V: Clone> From<rustc_hash::FxHashMap<K, V>> for LayeredMap<K, V> {
     fn from(base: rustc_hash::FxHashMap<K, V>) -> Self {
-        Self { len: base.len(), base: Rc::new(base), changes: Default::default() }
+        Self { len: base.len(), base: Rc::new(base), changes: Default::default(), frozen: false }
     }
 }
 
@@ -159,6 +161,11 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
         assert!(self.changes.is_empty());
         let base = Rc::get_mut(&mut self.base).expect("unshared imported metadata");
         base.reserve(base.len());
+    }
+
+    /// Freeze `base` for a forked lane so writes go into `changes` without touching inherited zygote pages.
+    pub fn freeze_for_lane(&mut self) {
+        self.frozen = true;
     }
 
     #[inline]
@@ -171,7 +178,7 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
     pub fn contains_key(&self, key: &K) -> bool { self.get(key).is_some() }
 
     pub fn insert(&mut self, key: K, value: V) -> Option<V> {
-        if self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
+        if !self.frozen && self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
             let old = base.insert(key, value);
             self.len += usize::from(old.is_none());
             return old;
@@ -183,7 +190,7 @@ impl<K: Clone + Eq + std::hash::Hash, V: Clone> LayeredMap<K, V> {
     }
 
     pub fn remove(&mut self, key: &K) -> Option<V> {
-        if self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
+        if !self.frozen && self.changes.is_empty() && let Some(base) = Rc::get_mut(&mut self.base) {
             let old = base.remove(key);
             self.len -= usize::from(old.is_some());
             return old;
@@ -247,6 +254,23 @@ mod tests {
         assert_eq!(restored[&2], vec![21]);
         let decoded: rustc_hash::FxHashMap<i32, Vec<i32>> = bincode::deserialize(&bincode::serialize(&current).unwrap()).unwrap();
         assert_eq!(decoded, [(1, vec![11]), (2, vec![21])].into_iter().collect());
+    }
+
+    #[test]
+    fn frozen_layered_map_isolates_writes_when_unshared() {
+        let mut map = LayeredMap::from([(1, 10), (2, 20)].into_iter().collect::<rustc_hash::FxHashMap<_, _>>());
+        let base_ptr = Rc::as_ptr(&map.base);
+        map.freeze_for_lane();
+        assert_eq!(map.insert(1, 11), Some(10));
+        assert_eq!(map.insert(3, 30), None);
+        assert_eq!(map.remove(&2), Some(20));
+        assert_eq!(Rc::as_ptr(&map.base), base_ptr);
+        assert_eq!(map.base.get(&1), Some(&10));
+        assert_eq!(map.base.get(&2), Some(&20));
+        assert_eq!(map.base.get(&3), None);
+        assert_eq!(map.get(&1), Some(&11));
+        assert_eq!(map.get(&2), None);
+        assert_eq!(map.get(&3), Some(&30));
     }
 
     #[test]

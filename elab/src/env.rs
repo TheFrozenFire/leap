@@ -599,9 +599,19 @@ struct LocalMeta {
 struct LocalConstants {
     prefix: ConstantPrefix,
     meta: Vec<LocalMeta>,
+    /// In a forked lane, slots below this index belong to the zygote: lazy decodes go into
+    /// `lane_decoded` instead of writing into inherited `OnceLock` pages.
+    lane_from: Option<usize>,
+    lane_decoded: std::cell::RefCell<rustc_hash::FxHashMap<usize, *const Const>>,
+    lane_owned: std::cell::RefCell<Vec<Box<Const>>>,
 }
 
 impl LocalConstants {
+    fn layer_for_lane(&mut self) {
+        assert!(self.lane_from.is_none(), "a lane forked from a lane");
+        self.lane_from = Some(self.prefix.len);
+    }
+
     fn reserve_slot(&mut self) -> usize {
         let index = self.prefix.len;
         if index % CONSTANT_CHUNK == 0 {
@@ -645,7 +655,20 @@ impl LocalConstants {
 
     #[cold]
     #[inline(never)]
-    fn decode_lazy<'a>(&self, index: usize, slot: &'a OnceLock<Box<Const>>, mapped: &[Rc<MappedModule>], st: &Store) -> &'a Const {
+    fn decode_lazy<'a>(&'a self, index: usize, slot: &'a OnceLock<Box<Const>>, mapped: &[Rc<MappedModule>], st: &Store) -> &'a Const {
+        if let Some(from) = self.lane_from && index < from {
+            if let Some(&ptr) = self.lane_decoded.borrow().get(&index) {
+                // SAFETY: `Box<Const>` stays owned by `self.lane_owned` for the lifetime of `&self`.
+                return unsafe { &*ptr };
+            }
+            let (mod_idx, const_idx) = self.meta[index].source;
+            assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
+            let boxed = Box::new(mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st));
+            let ptr: *const Const = &*boxed;
+            self.lane_owned.borrow_mut().push(boxed);
+            self.lane_decoded.borrow_mut().insert(index, ptr);
+            return unsafe { &*ptr };
+        }
         let (mod_idx, const_idx) = self.meta[index].source;
         assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
         slot.get_or_init(|| Box::new(mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st))).as_ref()
@@ -797,10 +820,18 @@ impl Env {
             kernel_only: Default::default() }
     }
 
+    pub(crate) fn layer_for_lane(&mut self) {
+        self.consts.layer_for_lane();
+    }
+
     pub(crate) fn add_mapped_module(&mut self, module: MappedModule) -> u32 {
         let idx = u32::try_from(self.mapped.len()).expect("mapped module count fits in u32");
         self.mapped.push(Rc::new(module));
         idx
+    }
+
+    pub(crate) fn mapped_count(&self) -> usize {
+        self.mapped.len()
     }
 
     pub(crate) fn decode_mapped_const(&self, mod_idx: u32, const_idx: u32, st: &Store) -> Const {

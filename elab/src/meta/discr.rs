@@ -250,7 +250,7 @@ pub(crate) enum SimpMatch {
 /// A simp theorem tree can contain mapped imports, new entries in that set, and
 /// local arguments. Walk their shared paths together, in insertion order at a leaf.
 pub(crate) struct SimpMatchTree<'a> {
-    pub mapped: Option<FlatTrie<'static>>,
+    pub mapped: Option<FlatTrie<'a>>,
     pub added: Option<&'a Trie>,
     pub local: Option<&'a Trie>,
     pub added_from: u32,
@@ -664,6 +664,111 @@ impl Trie {
             out.vals.extend_from_slice(&node.vals);
         }
         (start, self.nodes.len() as u32)
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.nodes.len() <= 1 && self.nodes.front().is_none_or(|n| n.vals.is_empty() && n.star.is_none() && n.children.is_empty())
+    }
+
+    pub fn node_count(&self) -> usize {
+        self.nodes.len()
+    }
+}
+
+/// Flatten `flat` and `added` (whose values are offset by `added_from`) into one contiguous [`FlatTrie`] in `out`,
+/// preserving child and leaf value order without constructing an intermediate persistent [`Trie`].
+pub fn flatten_merged(flat: Option<FlatTrie<'_>>, added: Option<&Trie>, added_from: u32, out: &mut FlatArrays) -> (u32, u32) {
+    let added = added.filter(|a| !a.is_empty());
+    match (flat, added) {
+        (None, None) => Trie::new().flatten(out),
+        (None, Some(a)) => {
+            assert_eq!(added_from, 0, "added_from without a mapped base");
+            a.flatten(out)
+        }
+        (Some(f), None) => {
+            let start = out.nodes.len() as u32;
+            for n in f.nodes {
+                let vals_start = out.vals.len() as u32;
+                out.vals.extend_from_slice(&f.vals[n.vals_start as usize..(n.vals_start + n.vals_len) as usize]);
+                let kids_start = out.kids.len() as u32;
+                out.kids.extend_from_slice(&f.kids[n.kids_start as usize..(n.kids_start + n.kids_len) as usize]);
+                let table_start = out.table.len() as u32;
+                if n.table_len > 0 {
+                    out.table.extend(f.table[n.table_start as usize..(n.table_start + n.table_len) as usize].iter().map(|&s| {
+                        if s == 0 { 0 } else { (s - 1 - n.kids_start) + kids_start + 1 }
+                    }));
+                }
+                out.nodes.push(FlatNode {
+                    vals_start, vals_len: n.vals_len, star: n.star, kids_start, kids_len: n.kids_len, table_start, table_len: n.table_len,
+                });
+            }
+            (start, f.nodes.len() as u32)
+        }
+        (Some(f), Some(a)) => {
+            let start = out.nodes.len() as u32;
+            let mut queue: Vec<(Option<u32>, Option<u32>)> = vec![(Some(0), Some(0))];
+            let mut cursor = 0;
+            let mut merged_kids: Vec<(KeyRec, u32)> = Vec::new();
+            while cursor < queue.len() {
+                let (fn_opt, an_opt) = queue[cursor];
+                cursor += 1;
+                let vals_start = out.vals.len() as u32;
+                if let Some(fn_id) = fn_opt {
+                    out.vals.extend_from_slice(f.vals(fn_id));
+                }
+                if let Some(an_id) = an_opt {
+                    out.vals.extend(a.vals(an_id).iter().map(|&v| added_from + v));
+                }
+                let vals_len = out.vals.len() as u32 - vals_start;
+                let f_star = fn_opt.and_then(|n| f.star(n));
+                let a_star = an_opt.and_then(|n| a.star(n));
+                let star = if f_star.is_some() || a_star.is_some() {
+                    let id = queue.len() as u32;
+                    queue.push((f_star, a_star));
+                    id
+                } else {
+                    u32::MAX
+                };
+                merged_kids.clear();
+                if let Some(fn_id) = fn_opt {
+                    let fx = &f.nodes[fn_id as usize];
+                    for kd in &f.kids[fx.kids_start as usize..(fx.kids_start + fx.kids_len) as usize] {
+                        let a_child = an_opt.and_then(|an_id| a.child(an_id, Key::of_rec(kd.key)));
+                        let id = queue.len() as u32;
+                        queue.push((Some(kd.node), a_child));
+                        merged_kids.push((kd.key, id));
+                    }
+                }
+                if let Some(an_id) = an_opt {
+                    for (k, a_child) in a.children(an_id) {
+                        if fn_opt.is_some_and(|fn_id| f.child(fn_id, k).is_some()) {
+                            continue;
+                        }
+                        let id = queue.len() as u32;
+                        queue.push((None, Some(a_child)));
+                        merged_kids.push((k.rec(), id));
+                    }
+                }
+                let kids_start = out.kids.len() as u32;
+                out.kids.extend(merged_kids.iter().map(|&(key, node)| Kid { key, node }));
+                let kids_len = merged_kids.len() as u32;
+                let table_start = out.table.len() as u32;
+                let table_len = if merged_kids.len() >= INDEX_MIN { (2 * merged_kids.len()).next_power_of_two() as u32 } else { 0 };
+                if table_len > 0 {
+                    out.table.resize(out.table.len() + table_len as usize, 0);
+                    let t = &mut out.table[table_start as usize..];
+                    for (j, &(k, _)) in merged_kids.iter().enumerate() {
+                        let mut i = k.slot(table_len);
+                        while t[i] != 0 {
+                            i = (i + 1) & (table_len as usize - 1);
+                        }
+                        t[i] = kids_start + j as u32 + 1;
+                    }
+                }
+                out.nodes.push(FlatNode { vals_start, vals_len, star, kids_start, kids_len, table_start, table_len });
+            }
+            (start, queue.len() as u32)
+        }
     }
 }
 
@@ -1217,6 +1322,43 @@ mod tests {
         branch.pop(&keys(0), 1000);
         assert_eq!(branch.vals(leaf(&branch, 0)), &[0]);
         assert_eq!(restored.vals(leaf(&restored, 0)), &[0, 1000]);
+    }
+
+    #[test]
+    fn flatten_merged_combines_flat_and_added_tries() {
+        let mut base = Trie::new();
+        for i in 0..40 {
+            base.insert(&[Key::Const(Name(i), 1), Key::Star], i);
+        }
+        base.insert(&[Key::Star, Key::Lit(7)], 99);
+        let mut a1 = FlatArrays::default();
+        let (s1, l1) = base.flatten(&mut a1);
+        let flat1 = FlatTrie { nodes: &a1.nodes[s1 as usize..(s1 + l1) as usize], vals: &a1.vals, kids: &a1.kids, table: &a1.table };
+
+        let mut added = Trie::new();
+        // Overlap existing key (0), add new keys (40..60), overlap star path.
+        added.insert(&[Key::Const(Name(0), 1), Key::Star], 0);
+        for i in 40..60 {
+            added.insert(&[Key::Const(Name(i), 1), Key::Star], i - 39);
+        }
+        added.insert(&[Key::Star, Key::Lit(7)], 25);
+
+        let mut a2 = FlatArrays::default();
+        let (s2, l2) = flatten_merged(Some(flat1), Some(&added), 100, &mut a2);
+        let merged = FlatTrie { nodes: &a2.nodes[s2 as usize..(s2 + l2) as usize], vals: &a2.vals, kids: &a2.kids, table: &a2.table };
+
+        // Overlap leaf has flat value then offset added value.
+        let leaf0 = merged.star(merged.child(0, Key::Const(Name(0), 1)).unwrap()).unwrap();
+        assert_eq!(merged.vals(leaf0), &[0, 100]);
+        // Existing-only leaf preserved.
+        let leaf39 = merged.star(merged.child(0, Key::Const(Name(39), 1)).unwrap()).unwrap();
+        assert_eq!(merged.vals(leaf39), &[39]);
+        // New-only leaf offset by added_from.
+        let leaf59 = merged.star(merged.child(0, Key::Const(Name(59), 1)).unwrap()).unwrap();
+        assert_eq!(merged.vals(leaf59), &[120]);
+        // Star path merged.
+        let star_lit = merged.child(merged.star(0).unwrap(), Key::Lit(7)).unwrap();
+        assert_eq!(merged.vals(star_lit), &[99, 125]);
     }
 }
 

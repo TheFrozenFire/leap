@@ -106,6 +106,44 @@ struct ModuleNames {
     images: Vec<Option<usize>>,
 }
 
+/// Interned persistent extension names for compact per-module entry tables (`Exts::module_entries`).
+#[derive(Default)]
+struct ExtNames {
+    ids: FxHashMap<Box<str>, u16>,
+    names: Vec<Box<str>>,
+}
+
+impl ExtNames {
+    fn intern(&mut self, name: &str) -> u16 {
+        if let Some(&id) = self.ids.get(name) {
+            return id;
+        }
+        let id = u16::try_from(self.names.len()).expect("extension name id fits in u16");
+        let owned: Box<str> = name.into();
+        self.ids.insert(owned.clone(), id);
+        self.names.push(owned);
+        id
+    }
+
+    #[inline]
+    fn get(&self, name: &str) -> Option<u16> {
+        self.ids.get(name).copied()
+    }
+
+    #[inline]
+    fn name(&self, id: u16) -> &str {
+        &self.names[id as usize]
+    }
+}
+
+/// Sorted `(ext_id, entries_array)` slice for one olean level of a build module.
+type ModuleEntryPart = Box<[(u16, O)]>;
+
+#[inline]
+fn lookup_entry_part(part: &[(u16, O)], id: u16) -> Option<O> {
+    part.binary_search_by_key(&id, |&(k, _)| k).ok().map(|i| part[i].1)
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 enum ImportSource {
     Image(usize, bool),
@@ -754,8 +792,10 @@ pub struct Exts {
     /// each made and the module's extension states before it, which Lean code that goes back to an earlier
     /// environment goes back to.
     forwarded: Vec<Forwarded>,
+    /// Interned extension names used as keys in `module_entries`.
+    ext_names: ExtNames,
     /// The entries a build module exports at each olean level, or the entries of a stand-in's olean parts.
-    module_entries: FxHashMap<ModuleId, [FxHashMap<String, O>; 3]>,
+    module_entries: FxHashMap<ModuleId, [ModuleEntryPart; 3]>,
     /// The entries each build module's `.ir` holds, by extension name.
     module_ir_entries: FxHashMap<String, FxHashMap<String, O>>,
     /// Unmapped `Section::Ir` sections for installed build modules, mapped lazily on first IR access.
@@ -3847,9 +3887,10 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R
                     let text = rt.elab().m.st_ref().names.display(m);
                     let mut entries = Vec::new();
                     if let Some(parts) = rt.host.exts.module_names.ids.get(text.as_str()).and_then(|id| rt.host.exts.module_entries.get(id)) {
-                        let mut exts: Vec<(&String, &O)> = parts[OLeanLevel::declaration(private) as usize].iter().collect();
-                        exts.sort();
-                        for (ext, &es) in exts {
+                        let mut exts: Vec<(&str, O)> = parts[OLeanLevel::declaration(private) as usize].iter()
+                            .map(|&(ext_id, es)| (rt.host.exts.ext_names.name(ext_id), es)).collect();
+                        exts.sort_unstable_by(|a, b| a.0.cmp(b.0));
+                        for (ext, es) in exts {
                             inc(es);
                             entries.push(mk(0, &[lean_rt::images::mk_name(ext), es], 0));
                         }
@@ -4100,7 +4141,10 @@ fn ensure_import_layers<C: Core>(rt: &mut Rt<H<C>>) {
 /// The entries build module `module` exports to extension `name` at the private level or the exported one
 /// (borrowed).
 fn module_entries<C: Core>(rt: &mut Rt<H<C>>, module: ModuleId, private: bool, name: &str) -> O {
-    if let Some(&es) = rt.host.exts.module_entries.get(&module).and_then(|parts| parts[OLeanLevel::declaration(private) as usize].get(name)) {
+    if let Some(ext_id) = rt.host.exts.ext_names.get(name)
+        && let Some(es) = rt.host.exts.module_entries.get(&module)
+            .and_then(|parts| lookup_entry_part(&parts[OLeanLevel::declaration(private) as usize], ext_id))
+    {
         return es;
     }
     if name == "Lean.IR.declMapExt" {
@@ -5031,7 +5075,9 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
         let mut states = FxHashMap::default();
         states.insert(0, (state, scoped));
         rt.host.exts.scoped_imports.insert(i, ScopedImports { descr, template, insert, states, finalized: FxHashMap::default(), published_layer: None, lifetime: lifetimes::ScopedPlan::default() });
-        lifetimes::plan_scoped(rt, i, p)?;
+        if !crate::build::recovery::in_lane() {
+            lifetimes::plan_scoped(rt, i, p)?;
+        }
     }
     // A module without entries of the extension leaves its state as it is: states are kept by the sequence of the
     // sources with entries (an entry key), which layer chains differing only in other modules share.
@@ -5068,6 +5114,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
     let (descr, insert) = (imports.descr, imports.insert);
     inc(state);
     inc(scoped);
+    let in_lane = crate::build::recovery::in_lane();
     for next in pending.into_iter().rev() {
         let (_, entries, depth) = rt.host.exts.entry_sources[next - 1];
         for k in 0..unsafe { array_size(entries) } {
@@ -5088,7 +5135,7 @@ fn scoped_state<C: Core>(rt: &mut Rt<H<C>>, p: O, descr: O, ctx: O, target: usiz
                 scoped = helper(rt, insert, &[scoped, ns, beta])?;
             }
         }
-        if next == key || rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth) {
+        if next == key || (!in_lane && rt.host.exts.scoped_imports[&i].lifetime.checkpoint(next, depth)) {
             inc(state);
             inc(scoped);
             rt.host.exts.scoped_imports.get_mut(&i).expect("scoped imports").states.insert(next, (state, scoped));
@@ -5223,6 +5270,8 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
         }
         let mut st = rt.host.exts.dependency_states[&(target, i)];
         inc(st);
+        let in_lane = crate::build::recovery::in_lane();
+        let final_layer = pending.first().copied();
         for layer in pending.into_iter().rev() {
             let ImportSource::Entries(module, private) = rt.host.exts.imports.node(layer).1 else { unreachable!("a build module's entries") };
             let es = module_entries(rt, module, private, &name);
@@ -5233,8 +5282,10 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
                 inc(add_entry);
                 st = rt.apply(add_entry, &[st, e])?;
             }
-            inc(st);
-            rt.host.exts.dependency_states.insert((layer, i), st);
+            if !in_lane || Some(layer) == final_layer {
+                inc(st);
+                rt.host.exts.dependency_states.insert((layer, i), st);
+            }
         }
         st
     };
@@ -5848,14 +5899,18 @@ pub fn ir_difference<C: Core>(
         let private = Images::index_entries(unsafe { ctor_get(olean[2].root, lean_rt::region::module_data::ENTRIES) });
         for attr in [BUILTIN_INIT, EXPORT, EXTERN] {
             if let Some(&a) = private.get(attr) { stock.insert(attr.to_owned(), a); }
-            if let Some(&a) = rt.host.exts.module_names.ids.get(module).and_then(|id| rt.host.exts.module_entries.get(id)).and_then(|p| p[2].get(attr)) {
+            if let Some(ext_id) = rt.host.exts.ext_names.get(attr)
+                && let Some(a) = rt.host.exts.module_names.ids.get(module)
+                    .and_then(|id| rt.host.exts.module_entries.get(id))
+                    .and_then(|p| lookup_entry_part(&p[2], ext_id))
+            {
                 ours.insert(attr.to_owned(), a);
             }
         }
     } else if let Some(private) = rt.host.exts.module_names.ids.get(module).and_then(|id| rt.host.exts.module_entries.get(id)).map(|p| &p[2]) {
         // Legacy module: `Section::Ir` holds `Lean.IR.declMapExt`, while other private entries live in `Section::Entries`.
-        for (k, &a) in private {
-            ours.entry(k.clone()).or_insert(a);
+        for &(ext_id, a) in private.iter() {
+            ours.entry(rt.host.exts.ext_names.name(ext_id).to_owned()).or_insert(a);
         }
     }
     let entries = |m: &FxHashMap<String, O>, k: &str| -> Vec<O> {
@@ -6001,9 +6056,11 @@ pub fn ir_difference<C: Core>(
             let consts = unsafe { ctor_get(level.root, lean_rt::region::module_data::CONST_NAMES) };
             protected[1].extend(array(consts).map(NameKey));
         }
-        if let Some(levels) = rt.host.exts.module_names.ids.get(module).and_then(|id| rt.host.exts.module_entries.get(id)) {
+        if let Some(ext_id) = rt.host.exts.ext_names.get(ir)
+            && let Some(levels) = rt.host.exts.module_names.ids.get(module).and_then(|id| rt.host.exts.module_entries.get(id))
+        {
             for level in levels {
-                if let Some(&ds) = level.get(ir) {
+                if let Some(ds) = lookup_entry_part(level, ext_id) {
                     protected[0].extend(array(ds).map(decl_name));
                 }
             }
@@ -6155,7 +6212,24 @@ fn add_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, content
 }
 
 fn index_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, pending_ir: Option<PendingModuleIr>) {
-    let parts = [0, 1, 2].map(|k| Images::index_entries(unsafe { ctor_get(root, k) }));
+    let parts = [0, 1, 2].map(|k| {
+        let raw = unsafe { ctor_get(root, k) };
+        let n = unsafe { array_size(raw) };
+        if n == 0 {
+            return Box::new([]) as ModuleEntryPart;
+        }
+        let mut entries: Vec<(u16, O)> = Vec::with_capacity(n);
+        for j in 0..n {
+            let pair = unsafe { array_get(raw, j) };
+            let name = lean_rt::name::name_string(unsafe { ctor_get(pair, 0) });
+            let ext_id = rt.host.exts.ext_names.intern(&name);
+            entries.push((ext_id, unsafe { ctor_get(pair, 1) }));
+        }
+        // Stable sort + dedup keeps the first entry per extension name, matching `Images::index_entries`.
+        entries.sort_by_key(|&(ext_id, _)| ext_id);
+        entries.dedup_by_key(|&mut (ext_id, _)| ext_id);
+        entries.into_boxed_slice()
+    });
     let id = rt.host.exts.intern_module(module);
     rt.host.exts.module_entries.insert(id, parts);
     if let Some(pending) = pending_ir {
@@ -6182,7 +6256,10 @@ fn index_module_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, root: O, pendi
 /// `name` (borrowed), when it has any: its private declarations' with the others'.
 fn module_private_entries<C: Core>(rt: &mut Rt<H<C>>, module: &str, name: &str) -> Option<O> {
     let id = rt.host.exts.module_names.ids.get(module)?;
-    if let Some(&es) = rt.host.exts.module_entries.get(id)?[OLeanLevel::Private as usize].get(name) {
+    if let Some(ext_id) = rt.host.exts.ext_names.get(name)
+        && let Some(es) = rt.host.exts.module_entries.get(id)
+            .and_then(|parts| lookup_entry_part(&parts[OLeanLevel::Private as usize], ext_id))
+    {
         return Some(es);
     }
     if name == "Lean.IR.declMapExt" {
@@ -6459,8 +6536,10 @@ fn header_entries<C: Core>(rt: &mut Rt<H<C>>, module: Name, name: &str, part: im
             Src::Build(n) => {
                 let text = rt.elab().m.st_ref().names.display(n);
                 match part {
-                    Some(part) => rt.host.exts.module_names.ids.get(text.as_str()).and_then(|id| rt.host.exts.module_entries.get(id))
-                        .and_then(|entries| entries[part as usize].get(name)).copied()
+                    Some(part) => rt.host.exts.ext_names.get(name)
+                        .and_then(|ext_id| rt.host.exts.module_names.ids.get(text.as_str())
+                            .and_then(|id| rt.host.exts.module_entries.get(id))
+                            .and_then(|entries| lookup_entry_part(&entries[part as usize], ext_id)))
                         .or_else(|| (name == "Lean.IR.declMapExt").then(|| module_ir_entries(rt, &text, name)).flatten()),
                     None => module_ir_entries(rt, &text, &name),
                 }
@@ -8744,9 +8823,10 @@ mod import_tests {
                 }
                 assert!(rt.host.exts.scoped_imports[&i].states.len() < 12);
                 let extension = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
+                let ext_id = rt.host.exts.ext_names.intern(&extension);
                 let module = rt.host.exts.intern_module("ImportTest.project");
                 rt.host.exts.module_entries.insert(module,
-                    [FxHashMap::from_iter([(extension, b)]), FxHashMap::default(), FxHashMap::default()]);
+                    [Box::from([(ext_id, b)]), Box::from([]), Box::from([])]);
                 let project = rt.host.exts.imports.extend(second, ImportSource::Entries(module, false));
                 let got = scoped_state(rt, p, descr, ctx, project, |_, m, _| Ok(unsafe { array_get(dependency_entries, m) })).unwrap();
                 let dependency = rt.host.exts.dependency_states[&(second, i)];

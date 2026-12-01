@@ -1538,6 +1538,7 @@ fn fork_worker(name: &str) -> Result<Forked, String> {
             if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0 || unsafe { libc::getppid() } != main {
                 unsafe { libc::_exit(1) };
             }
+            crate::build::recovery::after_fork_allocator();
             crate::instr::after_fork();
             crate::build::recovery::yield_to_zygote();
             // The parent's channel is its client's alone.
