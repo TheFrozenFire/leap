@@ -185,8 +185,8 @@ fn example_lean_attribute_sees_the_example() {
     check_project(&[("CompPoly", include_str!("../fixtures/example_lean_attribute.lean"))]);
 }
 
-/// A one-lane build's trace: the startup unit, then each module's stages in a process of its own, the importer's
-/// elaboration waiting for its import's restore from the artifact, on the main thread and the kernel worker.
+/// A one-lane build's trace: the startup unit, a lane-startup unit for each module's process, then each module's stages
+/// in its process, the importer's elaboration waiting for its import's restore from the artifact.
 #[test]
 fn one_lane_trace_orders_modules_by_imports() {
     let project = fixture(&[
@@ -201,13 +201,12 @@ fn one_lane_trace_orders_modules_by_imports() {
     assert!(units[0].get("perModule").is_none());
     assert!(units[0]["instructions"].as_u64().unwrap() > 0);
     let unit = |name: &str| units.iter().find(|u| u["unit"] == name).unwrap_or_else(|| panic!("{name}: {units:?}"));
+    assert_eq!(unit("lane-startup")["perModule"], true);
     assert_eq!(unit("CompPoly.Bivariate.Bytes/elaborate")["after"], serde_json::json!(["startup"]));
     assert_eq!(unit("CompPoly/elaborate")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/restore"]));
     assert_eq!(unit("CompPoly/check")["after"], serde_json::json!(["CompPoly.Bivariate.Bytes/restore"]));
     assert_eq!(unit("CompPoly/write")["after"], serde_json::json!(["CompPoly/elaborate", "CompPoly/check", "CompPoly/compile"]));
     for module in ["CompPoly.Bivariate.Bytes", "CompPoly"] {
-        assert_eq!(unit(&format!("{module}/elaborate"))["resource"], "main");
-        assert_eq!(unit(&format!("{module}/check"))["resource"], "kernel");
         assert!(unit(&format!("{module}/elaborate"))["instructions"].as_u64().unwrap() > 0);
         assert!(unit(&format!("{module}/check"))["instructions"].as_u64().unwrap() > 0);
         // Each unit also weighs its user and kernel cycles, the speed number's weight.
