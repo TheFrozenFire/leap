@@ -521,3 +521,10 @@ fn change_local_decl_preserves_type_for_decreasing_by() {
 fn simp_all_explicit_local_hyp_does_not_self_simplify() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_all_local_hyp_arg.lean"))]);
 }
+
+/// `simp`'s congruence through an instance argument synthesizes the new instance in the caller's `zetaDelta`, which
+/// unfolds a let variable simp's own configuration does not.
+#[test]
+fn simp_congruence_instances_in_the_callers_zeta_delta() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_congr_instance_caller_zeta.lean"))]);
+}

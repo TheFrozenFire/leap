@@ -10,6 +10,10 @@ use std::process::ExitStatus;
 use std::time::Duration;
 
 const RECOVERY: &str = "LEAP_BUILD_RECOVERY";
+
+/// The environment variables that make a build process a lane of another build (its stripe, the shared checkpoint
+/// store, its recovery directory and its kernel worker), which a lane sets for itself and its Lean code reads.
+pub(crate) const LANE_VARIABLES: [&str; 4] = ["LEAP_BUILD_STRIPE", "LEAP_BUILD_CHECKPOINTS", RECOVERY, "LEAP_BUILD_KERNEL"];
 type Failures = BTreeMap<String, Failure>;
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -68,9 +72,11 @@ pub(crate) fn supervise(args: &[String]) -> i32 {
     if std::env::var_os("LEAP_BUILD_STRIPE").is_some() {
         return supervise_worker(args, out);
     }
-    // A dependency run's checkpoint store (`LEAP_BUILD_CHECKPOINTS`) is the lanes', however many there are.
-    let lanes = lanes::count(args);
-    if lanes > 1 || std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_some() { lanes::run(args, out, lanes) } else { supervise_worker(args, out) }
+    // A build of more than one module runs in lanes, however many there are, so that each module's process starts from
+    // the dependencies alone, as a `lean` process does: no module sees another's initializers or global state. A
+    // dependency run's checkpoint store (`LEAP_BUILD_CHECKPOINTS`) is the lanes' too.
+    let (lanes, modules) = lanes::plan(args);
+    if modules > 1 || std::env::var_os("LEAP_BUILD_CHECKPOINTS").is_some() { lanes::run(args, out, lanes) } else { supervise_worker(args, out) }
 }
 
 /// Build in a worker process the supervisor restarts after a crash.
@@ -549,20 +555,20 @@ mod lanes {
     /// of Pss with a process per module, 1.2 GiB a lane, and its heaviest module's working set is 2.3 GiB more.
     const LANE_MEMORY: u64 = 1536 << 20;
 
-    /// How many lanes build: `LEAP_BUILD_LANES` when set, otherwise as many as the cores, the available memory and the
-    /// modules to build allow, up to [`MAX_LANES`].
-    pub(super) fn count(args: &[String]) -> usize {
-        if let Ok(lanes) = std::env::var("LEAP_BUILD_LANES") {
-            return lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes");
-        }
+    /// How many lanes build and how many modules: `LEAP_BUILD_LANES` lanes when set, otherwise as many as the cores, the
+    /// available memory and the modules to build allow, up to [`MAX_LANES`].
+    pub(super) fn plan(args: &[String]) -> (usize, usize) {
         let (inputs, rest) = super::super::Inputs::parse(args);
         let (_, layout) = inputs.layout();
         let modules = layout.closure(&super::super::targets(&rest[1..]).only).into_iter().filter(|&taken| taken).count();
+        if let Ok(lanes) = std::env::var("LEAP_BUILD_LANES") {
+            return (lanes.parse().expect("LEAP_BUILD_LANES: a number of lanes"), modules);
+        }
         let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
         let meminfo = fs::read_to_string("/proc/meminfo").expect("read /proc/meminfo");
         let available = meminfo.lines().find_map(|l| l.strip_prefix("MemAvailable:")?.split_whitespace().next()?.parse::<u64>().ok())
             .expect("MemAvailable") * 1024;
-        MAX_LANES.min(cores).min((available / LANE_MEMORY) as usize).min(modules).max(1)
+        (MAX_LANES.min(cores).min((available / LANE_MEMORY) as usize).min(modules).max(1), modules)
     }
 
     /// Returns the build's exit code.

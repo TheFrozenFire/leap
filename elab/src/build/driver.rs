@@ -306,10 +306,10 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     };
     // A running program may import any module of its set at run time (`Lean.importModules`): its run maps them all, and
     // runs at start the initializers of its static imports alone.
-    let roots = if run_main.is_some() {
-        crate::elab::lean_meta::set_program_roots(static_roots);
-        layout.names[..full_deps].to_vec()
-    } else { static_roots };
+    let (roots, startup_roots) = if run_main.is_some() {
+        crate::elab::lean_meta::set_running_program();
+        (layout.names[..full_deps].to_vec(), static_roots)
+    } else { (static_roots, crate::elab::lean_meta::STOCK_STARTUP_ROOTS.map(String::from).to_vec()) };
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
     startup_phase("input plan", &mut phase);
@@ -350,7 +350,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             },
         ));
     }
-    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[full_deps..], images, parser_bootstrap.is_some() || toolchain);
+    crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images, parser_bootstrap.is_some() || toolchain);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
@@ -569,6 +569,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         crate::elab::lean_meta::freeze_import_layers();
         crate::elab::lean_meta::note_file_mappings();
         crate::elab::lean_meta::build_image_caches(&mut cx.e);
+        crate::elab::lean_meta::assert_initializers_pending(&mut cx.e);
         let shared = (crate::instr::count_with_workers() - startup, crate::instr::cycles_with_workers() - startup_cycles);
         let cached = cache.as_ref().map(|cache| super::checkpoint::CacheInputs { cache, base, set_hashes: &set_hashes, settings: &settings });
         let mut zygote = super::checkpoint::Zygote::new(&mut cx, &layout, &selected, lanes, &mut held, cached);

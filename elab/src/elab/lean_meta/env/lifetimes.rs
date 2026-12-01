@@ -402,7 +402,7 @@ mod tests {
                 ((*module).into(), chain)
             }).collect::<Vec<_>>();
             rt.host.exts.import_plan = plan_views(&mut rt.host.exts.imports, planned);
-            let table = image_entry_table(rt, i, &name).unwrap();
+            let table = image_entry_table(rt, &name).unwrap();
             let mut saved: Vec<(State, State)> = Vec::new();
             for (module, order, arrays) in &views {
                 rt.host.exts.advance_import_plan(module);

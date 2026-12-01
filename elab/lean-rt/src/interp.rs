@@ -461,6 +461,7 @@ pub struct SharedImports<H: Host> {
     reduced: FxHashMap<u32, u32>,
     exported: FxHashMap<u32, u32>,
     inits: FxHashMap<u32, u32>,
+    uninitialized: FxHashMap<u32, u32>,
     key: Option<blake3::Hash>,
 }
 
@@ -857,6 +858,10 @@ pub struct Rt<H: Host> {
     pub(crate) exported_original: FxHashMap<u32, u32>,
     /// Initializers: a nullary declaration's value is computed by the `IO` action of its `[init]` function.
     pub inits: FxHashMap<u32, u32>,
+    /// The regular `[init]` initializers of declarations whose module's initialization waits for an import
+    /// ([`Rt::run_pending_init`]): until then, reading the declaration fails, as stock's interpreter refuses an
+    /// uninitialized `[init]` declaration.
+    pub uninitialized: FxHashMap<u32, u32>,
     pub(crate) stack: Stack,
     /// By function id, how a call from IR runs it, once known.
     entry: Vec<Entry<H>>,
@@ -910,7 +915,7 @@ pub struct Rt<H: Host> {
 
 impl<H: Host> Rt<H> {
     pub fn new(host: H) -> Self {
-        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
+        Rt { name_prefixes: Vec::new(), registered_suffixes: Default::default(), fns: Functions::new(), signature_errors: Vec::new(), imported_names: Default::default(), by_name: Default::default(), prims: ByText(FxHashMap::default()), overrides: ByText(FxHashMap::default()), specialized: ByText(FxHashMap::default()), reduced_original: FxHashMap::default(), exported_original: FxHashMap::default(), inits: FxHashMap::default(), uninitialized: FxHashMap::default(), stack: Stack::new(), entry: Vec::new(), host, externs_reached: Default::default(), trace: false, check_ownership: false, trace_frames: false, profile: None, meter: None, categories: None, inline_bodies: FxHashMap::default(), frames: Vec::new(), trapped_frames: Vec::new(), initializing: 0, init_order: Vec::new(), init_origins: Vec::new(), io: Default::default(), tasks: crate::tasks::Tasks::new(), background_tasks: Vec::new(), native: None, prepared: None, taken: Default::default(), learning: None, directory_key: None }
     }
 
     /// Share the immutable import directory with a runtime loaded from the same images.
@@ -978,6 +983,7 @@ impl<H: Host> Rt<H> {
             reduced: self.reduced_original.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
             exported: self.exported_original.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
             inits: self.inits.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
+            uninitialized: self.uninitialized.iter().filter(|entry| only_imported(*entry)).map(|(&a, &b)| (a, b)).collect(),
             key: self.directory_key,
         }
     }
@@ -991,6 +997,7 @@ impl<H: Host> Rt<H> {
         self.reduced_original = shared.reduced;
         self.exported_original = shared.exported;
         self.inits = shared.inits;
+        self.uninitialized = shared.uninitialized;
         self.directory_key = shared.key;
     }
 
@@ -1761,7 +1768,7 @@ impl<H: Host> Rt<H> {
             Kind::Missing => {
                 // A declaration with an initializer (`[init]`, as `initialize` makes) is its initializer's value,
                 // whatever its IR: the compiler makes it an `extern` without entries.
-                if args.is_empty() && self.inits.contains_key(&f) {
+                if args.is_empty() && (self.inits.contains_key(&f) || self.uninitialized.contains_key(&f)) {
                     return self.constant(f);
                 }
                 if fun.head.is_none() && H::resolve(self, f)? {
@@ -1844,6 +1851,20 @@ impl<H: Host> Rt<H> {
         failed
     }
 
+    /// Whether nullary declaration `f` holds its value: its initializer or body ran.
+    pub fn has_value(&self, f: u32) -> bool {
+        matches!(self.entry[f as usize], Entry::Const(_) | Entry::ConstShared(_))
+    }
+
+    /// Run the initializer of `f`, a declaration whose module's initialization waited for an import: its value is its
+    /// `[init]` initializer's from now on ([`Rt::uninitialized`]).
+    pub fn run_pending_init(&mut self, f: u32) -> R<Result<(), O>> {
+        if let Some(init) = self.uninitialized.remove(&f) {
+            self.inits.insert(f, init);
+        }
+        self.run_init(f)
+    }
+
     /// Run initializer `f` of the image order (`init_order`'s entries): a declaration's initializer, whose value the
     /// declaration then holds, or an `IO Unit` one. `Err`: the `IO.Error` it threw, owned.
     pub fn run_init(&mut self, f: u32) -> R<Result<(), O>> {
@@ -1885,7 +1906,7 @@ impl<H: Host> Rt<H> {
     /// A constant a call computes from its code (`Kind::Ir`, nullary, without an initializer), not computed yet.
     pub(crate) fn computable(&self, f: u32) -> bool {
         let fun = &self.fns[f as usize];
-        matches!(fun.kind, Kind::Ir) && !fun.host && !self.is_constant(f) && !self.inits.contains_key(&f)
+        matches!(fun.kind, Kind::Ir) && !fun.host && !self.is_constant(f) && !self.inits.contains_key(&f) && !self.uninitialized.contains_key(&f)
             && fun.head.as_ref().is_some_and(|h| h.params.is_empty() && (fun.native.is_some() || !h.is_extern()))
     }
 
@@ -1900,6 +1921,9 @@ impl<H: Host> Rt<H> {
             Entry::Const(v) => return Ok(Ok(v)),
             Entry::ConstShared(v) => { inc(v as O); return Ok(Ok(v)); }
             _ => {}
+        }
+        if self.uninitialized.contains_key(&f) {
+            return trap(format!("cannot evaluate `[init]` declaration '{}' in the same module", name_string(self.fns[f as usize].name)));
         }
         let mut v = if let Some(&init) = self.inits.get(&f) {
             self.initializing += 1;

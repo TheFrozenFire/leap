@@ -756,6 +756,10 @@ fn print_version(as_lake: bool) {
 }
 
 fn dispatch(args: &[String], as_lake: bool) -> i32 {
+    // The command line is never a lane of a build. A lane's variables here come from a lane whose Lean code started
+    // it, and the builds it starts (a program's `--run-main`, a file's build) would join that build's lanes.
+    // SAFETY: the command line's process has one thread here.
+    for v in crate::build::recovery::LANE_VARIABLES { unsafe { std::env::remove_var(v) }; }
     if args.is_empty() {
         print_leap_help();
         return 0;
@@ -3362,6 +3366,11 @@ fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str
 fn quiet_build(build: &mut Command, out: &Path, log: &Path) {
     check_received_signal();
     prepare_managed_child(build);
+    // An internal helper build (`program_set`, `run_main`) can be invoked from inside an outer build
+    // (for example `options::resolve` -> `lake_options` during a checkpointed dependency run); isolate it
+    // from any outer build's lane/checkpoint/recovery variables so it never joins the outer build's store.
+    for v in crate::build::recovery::LANE_VARIABLES { build.env_remove(v); }
+    build.env("LEAP_BUILD_LANES", "1");
     let log_file = std::fs::File::create(log).unwrap_or_else(|e| fail(&format!("{}: {e}", log.display())));
     let mut child = build
         .stdout(log_file.try_clone().expect("the build's log"))
