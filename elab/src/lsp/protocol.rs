@@ -324,6 +324,8 @@ pub struct WorkerInitParams {
     pub uri: String,
     pub version: i64,
     pub text: String,
+    pub workspace_dir: String,
+    pub lake_mode: bool,
     pub dependency_build_mode: DependencyBuildMode,
     pub incremental_diagnostic_support: bool,
     pub silent_diagnostic_support: bool,
@@ -331,17 +333,20 @@ pub struct WorkerInitParams {
     pub has_widgets: bool,
     #[serde(default)]
     pub init_params_json: String,
-    pub set_dir: String,
-    pub file_path: String,
+}
+
+/// Internal file worker -> watchdog notification (`$/leap/workerSetup`) reporting resolved
+/// workspace module metadata and transitive import closure once setup finishes.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct WorkerSetupParams {
+    pub uri: String,
     pub module_name: String,
+    pub src_search_path: String,
     #[serde(default)]
-    pub module_settings: Option<String>,
+    pub import_closure: Vec<String>,
     #[serde(default)]
-    pub natives: Vec<(String, String)>,
-    #[serde(default)]
-    pub precompiled: Vec<String>,
-    #[serde(default)]
-    pub startup_error: Option<String>,
+    pub workspace_modules: Vec<crate::lsp::refs::WorkspaceModuleInfo>,
 }
 
 /// Internal file worker -> watchdog notification (`$/leap/headerChanged`) requesting a restart

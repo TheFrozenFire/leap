@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """touched.py PID OUT: until process PID exits, every second, the resident pages each lane of its build (a process
-forked from it that is not a kernel worker) maps from each file, from /proc/LANE/pagemap: module artifacts (`.oleap`) by
+forked from it that is not a kernel worker) maps from each file, from /proc/LANE/pagemap: module artifacts (`.leap`) by
 section (constants, records, entries, module, kernel) and whether they are the dependency set's or the build's own,
 other files by kind. OUT (jsonl) gets each lane's last sample before it exited: {pid, samples, bytes: {kind: n}}."""
 import json, os, struct, sys, time
@@ -37,7 +37,7 @@ def directory(path):
 
 
 def kind(path):
-    if path.endswith('.oleap') or path.endswith('.leap'):
+    if path.endswith(('.leap', '.oleap')):
         return 'artifact (dependencies)' if '/deps/' in path else 'artifact (own)'
     for k in ('.olean', '.ir', '.so', 'term-index', 'nodes.bin', 'name_', 'kernel.image', 'consts.bin', '.leap-terms'):
         if k in path:

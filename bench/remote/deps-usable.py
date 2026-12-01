@@ -43,7 +43,9 @@ def main():
             module, hash_ = entry.split(' ')
             if module not in listed or module in toolchain:
                 continue
-            with open(set_dir / 'artifacts' / f'{hash_}.oleap', 'rb') as f:
+            # An artifact's file is HASH.leap or HASH.oleap (the format's extension).
+            artifact = next(p for p in (set_dir / 'artifacts' / f'{hash_}{ext}' for ext in ('.leap', '.oleap')) if p.exists())
+            with open(artifact, 'rb') as f:
                 head = f.read(ORIGIN_AT + 1)
             if head[:8] != MAGIC:
                 unusable.append(f'{project} {module} not-an-artifact')

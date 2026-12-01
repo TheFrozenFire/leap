@@ -798,10 +798,14 @@ fn compare_ir(
 }
 
 fn startup_phase(name: &str, start: &mut u64) {
-    let end = crate::instr::raw();
-    let (anon, file) = resident();
-    eprintln!("startup {name}: {:.3} G instructions, {} MiB anonymous and {} MiB file-backed resident",
-        (end - *start) as f64 / 1e9, anon >> 20, file >> 20);
+    if std::env::var_os("LEAP_LOG_STARTUP").is_some()
+        || std::env::var_os("LEAP_VERBOSE").is_some()
+    {
+        let end = crate::instr::raw();
+        let (anon, file) = resident();
+        eprintln!("startup {name}: {:.3} G instructions, {} MiB anonymous and {} MiB file-backed resident",
+            (end - *start) as f64 / 1e9, anon >> 20, file >> 20);
+    }
     *start = crate::instr::raw();
 }
 
@@ -860,12 +864,22 @@ pub(super) const SET_DATA: &str = "set-data.json";
 pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
 
 pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, source: &Path) -> super::cache::Lease {
+    deps_snapshot_with_progress(set, snap, source, &mut |_| {})
+}
+
+pub(crate) fn deps_snapshot_with_progress(
+    set: &super::deps::DependencySet,
+    snap: &Path,
+    source: &Path,
+    on_phase: &mut dyn FnMut(&str),
+) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
     let key = super::cache::dependency_set(&set.key());
     let mut lease = super::cache::Lease::acquire(source, &key);
     startup_phase("cache retention", &mut phase);
     lease.prepare_snapshot(|temp| {
         use crate::artifact::Section;
+        on_phase("Preparing startup snapshot (loading dependencies)...");
         let (set_data, visibility_lines, raw_partial_axioms) = set.snapshot_module_data();
         startup_phase("cache module data", &mut phase);
         let mut st = crate::env::Store::empty();
@@ -901,6 +915,7 @@ pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, sourc
         let mut module_recs: Vec<crate::env::ModuleRec> = Vec::with_capacity(set.modules.len());
         let mut wf_map: FxHashMap<Name, (u32, u32, u32)> = FxHashMap::default();
         let mut structural_map: FxHashMap<Name, (u32, u32, u32)> = FxHashMap::default();
+        on_phase("Preparing startup snapshot (indexing declarations and metadata)...");
         for (k, module) in set.modules.iter().enumerate() {
             let a = module.open();
             let (const_off, const_len, _) = a.place(Section::Constants).unwrap_or_else(|e| panic!("{}: {e}", module.header.module));
@@ -948,6 +963,7 @@ pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, sourc
         let visibility_jsonl: String = visibility_lines.into_iter().map(|l| l + "\n").collect();
         let export_format = format!("leap-artifact-{}\n", crate::artifact::hex(&crate::artifact::toolchain()));
         let env_names = st.names.len() as u32;
+        on_phase("Preparing startup snapshot (writing cache)...");
         let fallback_artifacts = set.dir.join("artifacts");
         let spec = crate::env::LazyDepsSpec {
             fallback_artifacts_dir: &fallback_artifacts,

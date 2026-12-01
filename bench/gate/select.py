@@ -114,7 +114,8 @@ def core_graph():
     graph = {}
     for line in (ours / 'modules.txt').read_text().splitlines():
         module, digest = line.split(' ')
-        b = (ours / 'artifacts' / f'{digest}.oleap').read_bytes()[:1 << 16]
+        # An artifact's file is DIGEST.leap or DIGEST.oleap (the format's extension).
+        b = next(p for p in (ours / 'artifacts' / f'{digest}{ext}' for ext in ('.leap', '.oleap')) if p.exists()).read_bytes()[:1 << 16]
 
         def text(at):
             n = struct.unpack_from('<I', b, at)[0]
