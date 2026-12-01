@@ -2162,15 +2162,6 @@ fn installed<C: Core>(rt: &mut Rt<H<C>>, names: impl IntoIterator<Item = Name>) 
     names.into_iter().map(|n| (n, env.index_of(n).map(|i| i as u32))).collect()
 }
 
-/// Bind the current module's constants `names`, which native code installed outside any command (a stand-in's), at a
-/// new constants epoch: Lean code's environments from then on see them.
-pub fn bind_stand_in_constants<C: Core>(rt: &mut Rt<H<C>>, names: &[Name]) {
-    let module = rt.elab().module;
-    let current = rt.host.exts.current_epoch;
-    let names = installed(rt, names.iter().copied());
-    rt.host.exts.enter_constants_epoch(module, current, &names);
-}
-
 /// A binding `retract_binding` discarded: its installation leaves the module, or the earlier installation the
 /// environment keeps (its native index position, when it has one) is the module's constant of the name again.
 enum Retracted {

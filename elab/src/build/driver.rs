@@ -1544,6 +1544,7 @@ fn enter_stand_in(cx: &mut Cx, m: &str, start: usize) -> u32 {
     let ours = modules.index(name).expect("a project module");
     let stand_in_mod = modules.stand_in(ours);
     modules.current = Some(stand_in_mod);
+    meta.enter_stand_in_view();
     meta.entries_changed();
     stand_in_mod
 }
@@ -1691,8 +1692,7 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
     let records = match records {
         Records::Lines(lines) => lines,
         Records::Stock(images) => {
-            let consts: Vec<Name> = cx.e.m.env.since(first).map(|c| c.name).collect();
-            let mut lines = images.records(&mut cx.e, m, &consts)?;
+            let mut lines = images.records(&mut cx.e, m)?;
             if let Some(dir) = std::env::var_os("LEAP_STOCK_RECORDS_DUMP") {
                 let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{m}.jsonl")), lines.iter().map(|l| format!("{l}\n")).collect::<String>());
             }
