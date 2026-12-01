@@ -3471,7 +3471,7 @@ mod tests {
         for name in [a, b] { linked.install_head(name, None, Kind::Ir, false); }
         linked.fns.finish_imports();
         let imported = &linked.fns[first as usize] as *const _;
-        linked.imported_names = crate::load::FunctionIndex::new(&linked.fns);
+        linked.imported_names = crate::load::FunctionIndex::new_prefix(&linked.fns, linked.fns.len());
         assert_eq!(linked.fun_id(a), first);
         assert_eq!(linked.fun_id(b), second);
         let c = mk_name("Cache.third");
