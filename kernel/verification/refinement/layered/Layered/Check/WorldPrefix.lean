@@ -93,9 +93,7 @@ theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env
     (hE : EnvOK M.t M.env M.context rows)
     (hxN : ArenaExtends M.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
     (henv : F.env = M.env) (hctx : F.context = M.context) (hkn : F.known = M.known)
-    (hauth : ∀ n, native.authorized M.t M.env M.context n = ok true →
-      native.authorized F.t F.env F.context n = ok true)
- :
+    (hauth : NativeAuthorizedPersists M F) :
     WorldMatches (engineWorld F) M where
   srcLevels := ⟨hlw.mem, fun _ _ h => engineWorld_level.mpr (LvlEval.mono hxL h),
     fun _ _ hlt h => LvlEval.of_extends hxL hlw (engineWorld_level.mp h) hlt⟩

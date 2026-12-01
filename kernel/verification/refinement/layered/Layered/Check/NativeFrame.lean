@@ -110,4 +110,6 @@ theorem level_frame (t' : term.Terms) (hwL' : InMemoryArenaWF t'.u.levels) :
         obtain ⟨hact2, hrep2⟩ := hrec _ _ _ _ h hact
         exact ⟨hact2, hrep2⟩
 
+#print axioms level_frame
+
 end Layered.Check

@@ -25,13 +25,13 @@ open Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
 
-/-- `Engine::infer_term` leaves the terms, checker locals, environment, context and known constants
-of the engine unchanged. -/
+/-- An accepting `Engine::infer_term` leaves the terms, checker locals, environment, context and
+known constants of the engine unchanged. -/
 def InferTermFrame : Prop :=
-  ∀ (en en' : nbe.Engine) (c : Bool) (e : U32) (r : core.result.Result nbe.V (error_ast.Error error.Diagnostic)),
-    nbe.Engine.infer_term en c e = ok (r, en') →
-    en'.t = en.t ∧ en'.locals = en.locals ∧ en'.local_binders = en.local_binders ∧ en'.env = en.env ∧
-      en'.context = en.context ∧ en'.known = en.known
+  ∀ (en en' : nbe.Engine) (c : Bool) (e : U32) (v : nbe.V),
+    nbe.Engine.infer_term en c e = ok (.Ok v, en') →
+    en'.t = en.t ∧ en'.locals = en.locals ∧ en'.env = en.env ∧ en'.context = en.context ∧
+      en'.known = en.known
 
 theorem ExposeStep.mono {a b : verified_arena.Arena expr_ast.Node} {la lb : verified_arena.Arena level_ast.Univ}
     {rows : U32 → Option env.Decl} {raw raw' : RawTerm}
@@ -45,20 +45,21 @@ theorem ExposeStep.mono {a b : verified_arena.Arena expr_ast.Node} {la lb : veri
       h6.imp (fun _ _ hv => hv.mono hl), h7, ?_, h9.mono (fun _ _ hs => hs.mono hl), h10⟩)
     exact h8.mono hn
 
-/-- How `positive` walks a field type from `raw` to the residual `raw'`, binding the checker locals
-`xs` in order: head contractions, and Π peels whose domains avoid the block, are independent of the
-earlier fields, and bind the next local. -/
+/-- How `positive` walks a field type from `raw` to the residual `raw'`, binding checker locals in
+order: head contractions, and Π peels whose domains avoid the block and are independent of the
+earlier fields, each binding the next local `x` at the domain `A1` stripped of gadget annotations. -/
 inductive PosSteps (nodes : Nat → Option expr_ast.Node) (levels : Nat → Option level_ast.Univ)
     (rows : U32 → Option env.Decl) (Avoid Indep : RawTerm → Prop) :
-    RawTerm → List U32 → RawTerm → Prop
+    RawTerm → List (U32 × RawTerm) → RawTerm → Prop
   | refl {r : RawTerm} : PosSteps nodes levels rows Avoid Indep r [] r
-  | expose {r r1 r' : RawTerm} {xs : List U32} : ExposeStep nodes levels rows r r1 →
-      PosSteps nodes levels rows Avoid Indep r1 xs r' → PosSteps nodes levels rows Avoid Indep r xs r'
-  | peel {A B r' : RawTerm} {x : U32} {xs : List U32} : Avoid A → Indep A →
-      PosSteps nodes levels rows Avoid Indep (B.substOne (.free x) 0) xs r' →
-      PosSteps nodes levels rows Avoid Indep (.pi A B) (x :: xs) r'
+  | expose {r r1 r' : RawTerm} {ps : List (U32 × RawTerm)} : ExposeStep nodes levels rows r r1 →
+      PosSteps nodes levels rows Avoid Indep r1 ps r' → PosSteps nodes levels rows Avoid Indep r ps r'
+  | peel {A A1 B r' : RawTerm} {x : U32} {ps : List (U32 × RawTerm)} : Avoid A → Indep A →
+      (∃ unary binary, Unannotates unary binary A A1) →
+      PosSteps nodes levels rows Avoid Indep (B.substOne (.free x) 0) ps r' →
+      PosSteps nodes levels rows Avoid Indep (.pi A B) ((x, A1) :: ps) r'
 
-/-- `Checker::checked_local` (`check.rs:240-243`) under `InferTermFrame`: a successful call
+/-- `Checker::checked_local` (`check.rs:240-243`) under `InferTermFrame`: an accepted call
 appends the local `(ty, none)` and returns a fresh `Free` node for it. -/
 theorem checked_local_ok (hframe : InferTermFrame) {ck ck' : check.Checker} {ty r : U32}
     {binder : Option U32} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
@@ -70,10 +71,10 @@ theorem checked_local_ok (hframe : InferTermFrame) {ck ck' : check.Checker} {ty 
       ck'.gadgets = ck.gadgets := by
   unfold check.Checker.checked_local at h
   obtain ⟨⟨rr, en1⟩, hi, h⟩ := bind_eq_ok h
-  obtain ⟨ht, hl, _, henv, hctx, hkn⟩ := hframe _ _ _ _ _ hi
   cases rr with
   | Err _ => cases (Prod.mk.inj (Result.ok_injective h)).1
   | Ok _ =>
+    obtain ⟨ht, hl, henv, hctx, hkn⟩ := hframe _ _ _ _ _ hi
     obtain ⟨⟨i, self1⟩, hloc, h⟩ := bind_eq_ok h
     obtain ⟨hri, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
     cases hri
@@ -88,15 +89,20 @@ theorem checked_local_ok (hframe : InferTermFrame) {ck ck' : check.Checker} {ty 
     · change ArenaExtends ck.en.t.scope.nodes t'.scope.nodes; rw [← ht]; exact hxt
     · change ScopeOnly ck.en.t t'; rw [← ht]; exact hsc
 
-/-- What an accepting `positive` certifies about the walk from `raw`, read in the final checker
-`ck'`: a clean residual for `none`, and for `some (e', xs')` a residual `e'` that applies a block
-member to the parameters and to indices avoiding the block. -/
-def PosOutcome (ck' : check.Checker) (rows : U32 → Option env.Decl) (Avoid Indep : RawTerm → Prop)
-    (inds : Slice inductive.Ind) (params levels : Slice U32) (raw : RawTerm)
+/-- What an accepting `positive` started in checker `c` with handles `xs` certifies about the walk
+from `raw`, read in the final checker `ck'`: the peeled locals are the next ones after `c`'s, a
+clean residual for `none`, and for `some (e', xs')` the handles `xs'` extending `xs` by the peeled
+locals and a residual `e'` that applies a block member to the parameters and to indices avoiding the
+block. -/
+def PosOutcome (c ck' : check.Checker) (rows : U32 → Option env.Decl) (Avoid Indep : RawTerm → Prop)
+    (inds : Slice inductive.Ind) (params levels : Slice U32) (raw : RawTerm) (xs : alloc.vec.Vec U32)
     (o : Option (U32 × alloc.vec.Vec U32)) : Prop :=
-  ∃ raw' vs, PosSteps (arenaCell ck'.en.t.scope.nodes) (arenaCell ck'.en.t.u.levels) rows Avoid Indep raw vs raw' ∧
+  ∃ raw' ps, PosSteps (arenaCell ck'.en.t.scope.nodes) (arenaCell ck'.en.t.u.levels) rows Avoid Indep raw ps raw' ∧
+    (∀ k (hk : k < ps.length), (ps[k]'hk).1.val = c.en.locals.val.length + k) ∧
     (o = none → Avoid raw' ∧ Indep raw') ∧
     (∀ e' xs', o = some (e', xs') → RawTermDenotes (arenaCell ck'.en.t.scope.nodes) e' raw' ∧ Indep raw' ∧
+      xs'.val.take xs.val.length = xs.val ∧
+      List.Forall₂ (VarOK ck'.en.t.scope.nodes ck'.en.locals) (xs'.val.drop xs.val.length) ps ∧
       ∃ (i : Nat) (ind : inductive.Ind), inds.val[i]? = some ind ∧
         (RawTerm.spine raw').1 = .const ind.d.name levels.val ∧
         (RawTerm.spine raw').2.length = params.val.length + ind.indices.val ∧
@@ -104,13 +110,14 @@ def PosOutcome (ck' : check.Checker) (rows : U32 → Option env.Decl) (Avoid Ind
           ((RawTerm.spine raw').2.take params.val.length) ∧
         ∀ r ∈ (RawTerm.spine raw').2.drop params.val.length, Avoid r)
 
-/-- The checker state `positive` keeps: the term store invariants, the environment, and arenas that
-only grow. -/
+/-- The checker state `positive` keeps: the term store invariants, the environment, context and known
+constants, arenas that only grow, and checker locals that are only appended to. -/
 def PosState (c ck' : check.Checker) (rows : U32 → Option env.Decl) : Prop :=
   StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧ LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t ∧
     EnvOK ck'.en.t ck'.en.env ck'.en.context rows ∧
     ArenaExtends c.en.t.scope.nodes ck'.en.t.scope.nodes ∧ ArenaExtends c.en.t.u.levels ck'.en.t.u.levels ∧
-    ck'.en.env = c.en.env ∧ ck'.en.context = c.en.context
+    ck'.en.env = c.en.env ∧ ck'.en.context = c.en.context ∧ ck'.en.known = c.en.known ∧
+    ∃ added, ck'.en.locals.val = c.en.locals.val ++ added
 
 macro "pos_err" hs:ident h:ident hro:ident : tactic => `(tactic| (
   unwind $hs:ident
@@ -134,14 +141,14 @@ theorem positive_loop_ok (hframe : InferTermFrame) (rows : U32 → Option env.De
       EnvOK c.en.t ev cx rows → ArenaExtends nodes0 c.en.t.scope.nodes →
       ∀ raw, RawTermDenotes (arenaCell c.en.t.scope.nodes) e raw →
         PosState c ck' rows ∧
-        PosOutcome ck' rows
+        PosOutcome c ck' rows
           (fun a => ¬ Occ (alloc.vec.Vec.deref names).val
             (inductive.literal_has_occ ev cx (Array.to_slice term.NAT_LITERAL_NAMES)
               (alloc.vec.Vec.deref names) = ok true)
             (inductive.literal_has_occ ev cx (Array.to_slice term.STRING_LITERAL_NAMES)
               (alloc.vec.Vec.deref names) = ok true) a)
           (fun a => ∀ x ∈ earlier.val, ∀ i, arenaCell nodes0 x.val = some (.Free i) → ¬ FreeIn i a)
-          inds params levels raw o := by
+          inds params levels raw xs o := by
   partial_induct inductive.positive_loop
   intro loop ih c e xs r ck' h o hro hev hcx hok hlw hinst hE hx0 raw hr
   dsimp only at h
@@ -173,9 +180,9 @@ theorem positive_loop_ok (hframe : InferTermFrame) (rows : U32 → Option env.De
           have havoid := has_occ_false hok.terms.nodesWF hr hocc
           rw [hev, hcx] at havoid
           have hind := independent_sound hok.terms hr hri
-          refine ⟨⟨hok, hlw, hinst, by rw [hev, hcx]; exact hE, ArenaExtends.refl _, ArenaExtends.refl _, rfl, rfl⟩,
-            raw, [], .refl, fun _ => ⟨havoid, fun x hx i hi => hind x hx i (hx0 _ _ hi)⟩,
-            fun _ _ hs => by cases hs⟩
+          refine ⟨⟨hok, hlw, hinst, by rw [hev, hcx]; exact hE, ArenaExtends.refl _, ArenaExtends.refl _, rfl, rfl,
+            rfl, [], by simp⟩, raw, [], .refl, fun k hk => absurd hk (by simp),
+            fun _ => ⟨havoid, fun x hx i hi => hind x hx i (hx0 _ _ hi)⟩, fun _ _ hs => by cases hs⟩
   | inl _ =>
     simp only at h
     obtain ⟨⟨o1, ck1⟩, hexp, h⟩ := bind_eq_ok h
@@ -184,6 +191,8 @@ theorem positive_loop_ok (hframe : InferTermFrame) (rows : U32 → Option env.De
       expose_head_ok (ctx := cx) (rows := rows) hok hlw hinst (by rw [hev]; exact hE) hr hexp
     have henv1 : ck1.en.env = c.en.env := by rw [hck1]
     have hctx1 : ck1.en.context = c.en.context := by rw [hck1]
+    have hkn1 : ck1.en.known = c.en.known := by rw [hck1]
+    have hloc1 : ck1.en.locals = c.en.locals := by rw [hck1]
     have hE1 : EnvOK ck1.en.t ev cx rows := hE.grow hx1 hlw.mem hlw1.mem hl1
     have hr1 : RawTermDenotes (arenaCell ck1.en.t.scope.nodes) e raw := hr.mono hx1
     have hx01 : ArenaExtends nodes0 ck1.en.t.scope.nodes := hx0.trans hx1
@@ -202,10 +211,13 @@ theorem positive_loop_ok (hframe : InferTermFrame) (rows : U32 → Option env.De
       | Ok _ =>
         cases Result.ok_injective hs2
         simp only [Aeneas.Std.uncurry_apply_pair] at h
-        obtain ⟨⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx⟩, raw', vs, hsteps, hnone, hsome⟩ :=
+        obtain ⟨⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, added, hadded⟩,
+            raw', ps, hsteps, hfresh, hnone, hsome⟩ :=
           ih _ _ _ _ _ h o hro (henv1.trans hev) (hctx1.trans hcx) hok1 hlw1 hinst1 hE1 hx01 raw1 hraw1
-        exact ⟨⟨hsok, hslw, hsinst, hsE, hx1.trans hsx, hl1.trans hsl, hsenv.trans henv1, hsctx.trans hctx1⟩,
-          raw', vs, .expose (hstep.mono hsx hsl) hsteps, hnone, hsome⟩
+        refine ⟨⟨hsok, hslw, hsinst, hsE, hx1.trans hsx, hl1.trans hsl, hsenv.trans henv1, hsctx.trans hctx1,
+          hskn.trans hkn1, added, by rw [hadded]; change ck1.en.locals.val ++ _ = _; rw [hloc1]⟩,
+          raw', ps, .expose (hstep.mono hsx hsl) hsteps, fun k hk => ?_, hnone, hsome⟩
+        rw [hfresh k hk]; change ck1.en.locals.val.length + k = _; rw [hloc1]
     | none =>
       simp only at hs2
       unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs2
@@ -237,7 +249,8 @@ theorem positive_loop_ok (hframe : InferTermFrame) (rows : U32 → Option env.De
             simp only at hs2
             obtain ⟨⟨a1, ckg⟩, hun, hs2⟩ := bind_eq_ok hs2
             simp only [Aeneas.Std.uncurry_apply_pair] at hs2
-            obtain ⟨g, rfl, -⟩ := unannotated_ok hok1.terms.nodesWF hun
+            obtain ⟨g, rfl, hunr⟩ := unannotated_ok hok1.terms.nodesWF hun
+            obtain ⟨A1, hA1, hUn⟩ := hunr ra hra
             obtain ⟨⟨r1, ck2⟩, hcl, hs2⟩ := bind_eq_ok hs2
             simp only [Aeneas.Std.uncurry_apply_pair] at hs2
             cases r1 with
@@ -247,9 +260,10 @@ theorem positive_loop_ok (hframe : InferTermFrame) (rows : U32 → Option env.De
               obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
               cases hro
             | Ok val =>
-              obtain ⟨x, -, -, hok2, hx2, hsc2, hcellv, henv2, hctx2, -, -⟩ :=
+              obtain ⟨x, hxlen, hloc2, hok2, hx2, hsc2, hcellv, henv2, hctx2, hkn2, -⟩ :=
                 checked_local_ok hframe (ck := { ck1 with gadgets := some g }) hok1 hcl
-              obtain ⟨xs1, -, hs2⟩ := bind_eq_ok hs2
+              obtain ⟨xs1, hpush, hs2⟩ := bind_eq_ok hs2
+              have hxs1 := Layered.Nbe.vec_push hpush
               obtain ⟨⟨e1, t3⟩, hsub, hs2⟩ := bind_eq_ok hs2
               simp only [Aeneas.Std.uncurry_apply_pair] at hs2
               cases Result.ok_injective hs2
@@ -267,12 +281,44 @@ theorem positive_loop_ok (hframe : InferTermFrame) (rows : U32 → Option env.De
               have havoidA := has_occ_false hok1.terms.nodesWF hra hb1
               rw [henv1, hctx1, hev, hcx] at havoidA
               have hindA := independent_sound hok1.terms hra hri
-              obtain ⟨⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx⟩, raw', vs, hsteps, hnone, hsome⟩ :=
+              obtain ⟨⟨hsok, hslw, hsinst, hsE, hsx, hsl, hsenv, hsctx, hskn, added, hadded⟩,
+                  raw', ps, hsteps, hfresh, hnone, hsome⟩ :=
                 ih _ _ _ _ _ h o hro (henv2.trans (henv1.trans hev)) (hctx2.trans (hctx1.trans hcx)) hok3 hlw3
                   hinst3 hE3 (hx01.trans hx13) _ hsubraw
-              exact ⟨⟨hsok, hslw, hsinst, hsE, hx1.trans (hx13.trans hsx), hl1.trans (hl13.trans hsl),
-                hsenv.trans (henv2.trans henv1), hsctx.trans (hctx2.trans hctx1)⟩,
-                raw', x :: vs, .peel havoidA (fun y hy i hi => hindA y hy i (hx01 _ _ hi)) hsteps, hnone, hsome⟩
+              have hlocs : ck'.en.locals.val = c.en.locals.val ++ ((a1, none) :: added) := by
+                rw [hadded]; change ck2.en.locals.val ++ _ = _; rw [hloc2]
+                change (ck1.en.locals.val ++ _) ++ _ = _; rw [hloc1]; simp
+              have hxv : x.val = c.en.locals.val.length := by rw [hxlen]; change ck1.en.locals.val.length = _; rw [hloc1]
+              have hl3 : (({ ck2 with en := { ck2.en with t := t3 } } : check.Checker).en.locals.val.length) =
+                  c.en.locals.val.length + 1 := by
+                change ck2.en.locals.val.length = _; rw [hloc2]; change (ck1.en.locals.val ++ _).length = _
+                rw [hloc1]; simp
+              have hxf : ArenaExtends ck2.en.t.scope.nodes ck'.en.t.scope.nodes := hx3.trans hsx
+              refine ⟨⟨hsok, hslw, hsinst, hsE, hx1.trans (hx13.trans hsx), hl1.trans (hl13.trans hsl),
+                hsenv.trans (henv2.trans henv1), hsctx.trans (hctx2.trans hctx1),
+                hskn.trans (hkn2.trans hkn1), _, hlocs⟩,
+                raw', (x, A1) :: ps, .peel havoidA (fun y hy i hi => hindA y hy i (hx01 _ _ hi)) ⟨_, _, hUn⟩ hsteps,
+                fun k hk => ?_, hnone, fun e' xs' hs => ?_⟩
+              · cases k with
+                | zero => exact hxv
+                | succ k =>
+                  have := hfresh k (by simpa using hk)
+                  rw [hl3] at this
+                  simp only [List.getElem_cons_succ]
+                  omega
+              · obtain ⟨h1, h2, htake, hfor, h5⟩ := hsome e' xs' hs
+                rw [hxs1] at htake hfor
+                have hdecomp : xs'.val = xs.val ++ ([val] ++ xs'.val.drop (xs.val ++ [val]).length) := by
+                  conv_lhs => rw [← List.take_append_drop (xs.val ++ [val]).length xs'.val]
+                  rw [htake, List.append_assoc]
+                refine ⟨h1, h2, ?_, ?_, h5⟩
+                · rw [hdecomp, List.take_left]
+                · have hsplit : xs'.val.drop xs.val.length = val :: xs'.val.drop (xs.val ++ [val]).length := by
+                    conv_lhs => rw [hdecomp]
+                    rw [List.drop_left]; rfl
+                  rw [hsplit]
+                  refine .cons ⟨a1, none, hxf _ _ hcellv, ?_, hA1.mono (hx13.trans hsx)⟩ hfor
+                  rw [hlocs, hxv]; simp
       · -- any other head: an application of a block member
         obtain ⟨⟨o2, ck3⟩, hia, hs3⟩ := bind_eq_ok hs2
         clear hs2
@@ -302,10 +348,12 @@ theorem positive_loop_ok (hframe : InferTermFrame) (rows : U32 → Option env.De
             have hnsEq : ns = alloc.vec.Vec.deref names :=
               Slice.ext _ _ (by rw [hns]; simp [alloc.vec.Vec.deref, hnames])
             rw [hnsEq, henv1, hctx1, hev, hcx] at havoid
-            refine ⟨⟨hok1, hlw1, hinst1, by rw [henv1, hctx1, hev, hcx]; exact hE1, hx1, hl1, henv1, hctx1⟩,
-              raw, [], .refl, fun hn => by simp at hn, fun e' xs' hs => ?_⟩
+            refine ⟨⟨hok1, hlw1, hinst1, by rw [henv1, hctx1, hev, hcx]; exact hE1, hx1, hl1, henv1, hctx1, hkn1,
+              [], by rw [hloc1]; simp⟩, raw, [], .refl, fun k hk => absurd hk (by simp), fun hn => by simp at hn,
+              fun e' xs' hs => ?_⟩
             cases hs
-            exact ⟨hr1, fun y hy j hj => hind' y hy j (hx01 _ _ hj), i.val, ind, hind, hhead, hlen, hpar, havoid⟩
+            exact ⟨hr1, fun y hy j hj => hind' y hy j (hx01 _ _ hj), by simp, by simp, i.val, ind, hind, hhead,
+              hlen, hpar, havoid⟩
 
 /-- `inductive::positive` (`inductive.rs:241-289`). -/
 theorem positive_ok (hframe : InferTermFrame) {rows : U32 → Option env.Decl} {ck ck' : check.Checker} {e : U32}
@@ -318,14 +366,14 @@ theorem positive_ok (hframe : InferTermFrame) {rows : U32 → Option env.Decl} {
     (hE : EnvOK ck.en.t ck.en.env ck.en.context rows) {raw : RawTerm}
     (hr : RawTermDenotes (arenaCell ck.en.t.scope.nodes) e raw) :
     PosState ck ck' rows ∧ ∃ names : alloc.vec.Vec U32, names.val = inds.val.map (·.d.name) ∧
-      PosOutcome ck' rows
+      PosOutcome ck ck' rows
         (fun a => ¬ Occ (alloc.vec.Vec.deref names).val
           (inductive.literal_has_occ ck.en.env ck.en.context (Array.to_slice term.NAT_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true)
           (inductive.literal_has_occ ck.en.env ck.en.context (Array.to_slice term.STRING_LITERAL_NAMES)
             (alloc.vec.Vec.deref names) = ok true) a)
         (fun a => ∀ x ∈ earlier.val, ∀ i, arenaCell ck.en.t.scope.nodes x.val = some (.Free i) → ¬ FreeIn i a)
-        inds params levels raw o := by
+        inds params levels raw xs o := by
   unfold inductive.positive at h
   simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.map.default, bind_ok] at h
   obtain ⟨names, hnames, h⟩ := bind_eq_ok h
