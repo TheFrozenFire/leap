@@ -142,9 +142,6 @@ pub struct Version<P> {
     pub declared: IdSet,
     /// The names it has seen (`Handles::renamed`).
     pub renamed: super::handles::Renames,
-    /// The elaborator's pending synthetic metavariables at this version and the term state they are of: Lean's
-    /// `Term.State` goes back with the context it restores (`SavedState.restore`).
-    pub pending: (usize, super::boundary::NativeTermState),
 }
 
 impl<P: Clone> Version<P> {
@@ -163,7 +160,7 @@ impl<P: Clone> Version<P> {
     fn retained(&self) -> Self {
         Version { obj: self.obj.clone(), point: self.point.clone(), seq: self.seq, mvars: self.mvars, open: self.open.clone(),
             lmvars: self.lmvars.clone(), lopen: self.lopen.clone(), llog: self.llog, depth: self.depth,
-            declared: self.declared.clone(), renamed: self.renamed.clone(), pending: self.pending.clone() }
+            declared: self.declared.clone(), renamed: self.renamed.clone() }
     }
 }
 
@@ -455,8 +452,7 @@ impl<C: Core> Sync<C> {
         let mut s = Sync::new(self.f);
         let fork = |v: &Version<C::Point>| {
             Version { obj: v.obj.clone(), point: v.point.clone(), seq: v.seq, mvars: v.mvars, open: v.open.clone(), lmvars: v.lmvars.clone(),
-                lopen: v.lopen.clone(), llog: 0, depth: v.depth, declared: v.declared.clone(), renamed: v.renamed.clone(),
-                pending: v.pending.clone() }
+                lopen: v.lopen.clone(), llog: 0, depth: v.depth, declared: v.declared.clone(), renamed: v.renamed.clone() }
         };
         s.versions = self.versions.iter().map(fork).collect();
         s.held = self.held.iter().map(|(&k, v)| (k, fork(v))).collect();
@@ -600,7 +596,7 @@ impl<C: Core> Sync<C> {
 }
 
 /// Whether Lean code holds the context `obj` besides the version's reference.
-fn held(obj: O) -> bool {
+pub(super) fn held(obj: O) -> bool {
     !is_scalar(obj) && unsafe { ref_count(obj) != 1 }
 }
 
@@ -1215,12 +1211,11 @@ pub fn callback_context<C: Core>(rt: &mut Rt<MetaHost<C>>, roots: &[Expr]) -> R<
     let base = base.into_obj();
     let point = rt.elab().m.point();
     let n = rt.elab().m.num_mvars();
-    let pending = pending_of(rt);
     let obj = last.context().to_owned();
     let sync = &mut rt.host.sync;
     sync.depth = depth;
     sync.record(Version { obj: Some(base), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(),
-        lopen: IdSet::default(), llog: 0, depth, declared: IdSet::default(), renamed: rt.host.hs.renames(), pending });
+        lopen: IdSet::default(), llog: 0, depth, declared: IdSet::default(), renamed: rt.host.hs.renames() });
     rt.host.sync.versions.push(last);
     rt.host.sync.scanned_revision = None;
     let r = hand_over(rt, obj, roots)?;
@@ -1342,8 +1337,7 @@ pub(super) fn record_base<C: Core>(rt: &mut Rt<MetaHost<C>>) -> R<Obj<lean::Meta
     let point = rt.elab().m.point();
     // A version that declares nothing: the write-back adds what Lean's terms reach.
     let retained = m.clone();
-    let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), llog: 0, depth, declared: IdSet::default(), renamed: rt.host.hs.renames(), pending });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open: IdSet::default(), lmvars: IdSet::default(), lopen: IdSet::default(), llog: 0, depth, declared: IdSet::default(), renamed: rt.host.hs.renames() });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }
@@ -1659,13 +1653,8 @@ fn set_depth<C: Core>(rt: &mut Rt<MetaHost<C>>, d: usize) {
     }
 }
 
-/// The elaborator's pending synthetic metavariables and the term state they are of, for a version.
-fn pending_of<C: Core>(rt: &mut Rt<MetaHost<C>>) -> (usize, super::boundary::NativeTermState) {
-    (rt.host.term_states.current, super::boundary::NativeTermState::capture(rt.elab()))
-}
-
-/// Restore a version's engine state, depth and names, including after an interrupted synchronization, and the
-/// pending synthetic metavariables of its term state. The later versions leave the path.
+/// Restore a version's engine state, depth and names, including after an interrupted synchronization.
+/// The later versions leave the path.
 pub fn restore_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
     rt.host.sync.release_above(i + 1);
     enter_version(rt, i);
@@ -1690,17 +1679,17 @@ fn restore_held<C: Core>(rt: &mut Rt<MetaHost<C>>, v: Version<C::Point>) {
     enter_version(rt, i);
 }
 
-/// Bring the engine, the term state, the depth and the names to version `i`, the last of the path.
+/// Bring the engine, the depth and the names to version `i`, the last of the path.
+/// `MetavarContext` restores (`Meta.setMCtx`, `Meta.SavedState.restore`, `base_of`) do not touch
+/// `Term.State`: native term state follows Lean's `Term.State` versions in `boundary::TermStates`.
 fn enter_version<C: Core>(rt: &mut Rt<MetaHost<C>>, i: usize) {
     let v = &rt.host.sync.versions[i];
     let (point, depth, renamed) = (v.point.clone().expect("a live synchronized context"), v.depth, v.renamed.clone());
-    let (owner, pending) = v.pending.clone();
     if rt.elab().m.goto_point(&point) {
         // The trail holds its state again: a point on it restores it without replaying.
         let point = rt.elab().m.point();
         rt.host.sync.versions[i].point = Some(point);
     }
-    super::boundary::restore_term_state(rt, owner, pending);
     set_depth(rt, depth);
     rt.host.hs.rename_to(&renamed);
     rt.host.sync.scanned_revision = None;
@@ -2060,8 +2049,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     let mvars = rt.elab().m.num_mvars();
     declared.insert_range(made_from as u32, mvars as u32);
     let renamed = rt.host.hs.renames();
-    let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: Some(unsafe { Ref::from_raw(m).cast::<lean::MetavarContext>() }.to_owned()), point: Some(point), seq: 0, mvars, open, lmvars, lopen, llog, depth, declared, renamed, pending });
+    rt.host.sync.record(Version { obj: Some(unsafe { Ref::from_raw(m).cast::<lean::MetavarContext>() }.to_owned()), point: Some(point), seq: 0, mvars, open, lmvars, lopen, llog, depth, declared, renamed });
     rt.host.sync.scanned_revision = None;
     Ok(())
 }
@@ -2099,8 +2087,7 @@ fn record_now<C: Core>(rt: &mut Rt<MetaHost<C>>, c: Ref<lean::MetavarContext>) -
     let point = rt.elab().m.point();
     let retained = c.to_owned();
     let renamed = rt.host.hs.renames();
-    let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed, pending });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed });
     rt.host.sync.scanned_revision = None;
     Ok(())
 }
@@ -2134,21 +2121,10 @@ pub fn write_back<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext
             sync.level_indices.reserve(levels, lcounter, |i| el.m.undone_lmvar(i)))
     };
     let r = write_back_go(rt, m, roots)?;
-    // A version stands for the engine's term state as well (restoring a context Lean saved brings back the pending
-    // synthetic metavariables it was saved with): a call that changed only the term state gives the caller a context
-    // of its own.
-    let current = rt.host.term_states.current;
-    let (el, sync) = rt.host.elab_and_sync();
-    let last = sync.versions.last().expect("synchronized context");
-    let changed = last.raw() != r.borrow().raw();
-    let pending_changed = last.pending.0 != current || !last.pending.1.holds(el);
-    let r = if changed || pending_changed {
-        let new = if changed { r } else { r.into_mut().into_obj() };
-        record_now(rt, new.borrow())?;
-        new
-    } else {
-        r
-    };
+    let last = rt.host.sync.versions.last().expect("synchronized context");
+    if last.raw() != r.borrow().raw() {
+        record_now(rt, r.borrow())?;
+    }
     if let Some(t) = t { rt.host.sync_instr += crate::instr::count() - t; }
     Ok(r)
 }
@@ -2267,8 +2243,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     let point = rt.elab().m.point();
     let retained = m.clone();
     let renamed = rt.host.hs.renames();
-    let pending = pending_of(rt);
-    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed, pending });
+    rt.host.sync.record(Version { obj: Some(retained), point: Some(point), seq: 0, mvars: n, open, lmvars, lopen, llog, depth, declared, renamed });
     rt.host.sync.scanned_revision = None;
     Ok(m)
 }

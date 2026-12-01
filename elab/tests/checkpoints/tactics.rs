@@ -521,3 +521,11 @@ fn change_local_decl_preserves_type_for_decreasing_by() {
 fn simp_all_explicit_local_hyp_does_not_self_simplify() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_all_local_hyp_arg.lean"))]);
 }
+
+/// Postponed `by` tactic blocks inside `Term.withSynthesize` follow `Term.State` rather than `MetavarContext`:
+/// `Meta.setMCtx` rollbacks (even after `MetavarContext` version collection) keep pending tactics intact, while
+/// `Term.SavedState.restore` rolls them back.
+#[test]
+fn grw_rule_tactic_block_runs_after_unification() {
+    check_project(&[("CompPoly", include_str!("../fixtures/grw_by_after_unification.lean"))]);
+}

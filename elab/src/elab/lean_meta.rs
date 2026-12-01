@@ -2182,7 +2182,7 @@ impl<C: Core> Meta<C> {
         let env0 = env::State::retain(spec.borrow().env().raw());
         let roots = rt.host.term_states.roots();
         let r = rt.call(rt.host.fns.run_term, &[spec.into_raw() as u64, elab_fn as u64, stx as u64, expected as u64, bx(0) as u64]);
-        rt.host.term_states.end_roots(roots);
+        boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))? as O;
         let r: Obj<lean_rt::views::EstOut<Any, Any, lean_rt::views::FrameOut<Any>>> = unsafe { Obj::from_raw(r).cast() };
         let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
@@ -2229,7 +2229,7 @@ impl<C: Core> Meta<C> {
         let roots = rt.host.term_states.roots();
         let recover = rt.elab().tactic_recover as u64;
         let r = rt.call(rt.host.fns.run_tactic, &[spec.into_raw() as u64, tac as u64, elaborator as u64, stx.into_raw() as u64, gl as u64, recover, bx(0) as u64]);
-        rt.host.term_states.end_roots(roots);
+        boundary::end_term_state_roots(rt, roots);
         let r = r.map_err(|Trap(t)| crate::meta::Ex::error(format!("meta layer: {t} (in {})", rt.trap_frames())))? as O;
         let r: Obj<lean_rt::views::EstOut<Any, Any, lean_rt::views::FrameOut<Any>>> = unsafe { Obj::from_raw(r).cast() };
         let ran = frame::finish(rt, &env0, r, epoch0).map_err(tr)?;
