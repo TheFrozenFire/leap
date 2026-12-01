@@ -297,4 +297,253 @@ theorem TagRel.mono_world (hX : WorldExtends W W') {k : TagKind} {a b : k.Code}
     (h : TagRel W.ClassFits k a b) : TagRel W'.ClassFits k a b :=
   h.mono (fun _ _ hc => hc.mono_world hX)
 
+
+/-- Transport a side condition of a derivation rule to an extended world. -/
+macro "wm" hX:term:max h:term:max : tactic => `(tactic| first
+  | exact $h
+  | exact WorldExtends.node $hX _ _ $h
+  | exact WorldExtends.decl $hX _ _ $h
+  | exact WorldExtends.level $hX _ _ $h
+  | exact WorldExtends.natOp $hX _ _ $h
+  | exact WorldExtends.authorized $hX _ $h
+  | exact World.args_mono $hX $h
+  | exact ($h).mono_world $hX
+  | (rw [WorldExtends.known $hX]; exact $h)
+  | (rw [WorldExtends.known $hX]; exact ($h).mono_world $hX)
+  | exact TagRel.mono_world $hX $h)
+
+/-- `Derives` is monotone in the world: a derivation stays valid in every extension. -/
+theorem Derives.mono_world {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ f) :
+    ∀ {W' : World}, WorldExtends W W' → Derives W' Δ f := by
+  induction h with
+  | bound h1 h2 => intro _ hX; exact .bound (by wm hX h1) (by wm hX h2)
+  | free h1 h2 h3 => intro _ hX; exact .free (by wm hX h1) (by wm hX h2) (by wm hX h3)
+  | sort h1 h2 h3 => intro _ hX; exact .sort (by wm hX h1) (by wm hX h2) (by wm hX h3)
+  | const h1 h2 h3 h4 => intro _ hX; exact .const (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4)
+  | nat h1 => intro _ hX; exact .nat (by wm hX h1)
+  | str h1 => intro _ hX; exact .str (by wm hX h1)
+  | lam h1 h2 h3 => intro _ hX; exact .lam (by wm hX h1) (by wm hX h2) (by wm hX h3)
+  | pi h1 h2 h3 => intro _ hX; exact .pi (by wm hX h1) (by wm hX h2) (by wm hX h3)
+  | app h1 _ _ _ ih1 ih2 ih3 => intro _ hX; exact .app (by wm hX h1) (ih1 hX) (ih2 hX) (ih3 hX)
+  | letE h1 _ _ ih1 ih2 => intro _ hX; exact .letE (by wm hX h1) (ih1 hX) (ih2 hX)
+  | proj h1 _ _ ih1 ih2 => intro _ hX; exact .proj (by wm hX h1) (ih1 hX) (ih2 hX)
+  | beta _ ih => intro _ hX; exact .beta (ih hX)
+  | succLit h1 => intro _ hX; exact .succLit (by wm hX h1)
+  | neutralApp h1 => intro _ hX; exact .neutralApp (by wm hX h1)
+  | applySpineNil => intro _ hX; exact .applySpineNil
+  | applySpineCons _ _ ih1 ih2 => intro _ hX; exact .applySpineCons (ih1 hX) (ih2 hX)
+  | ctorProjNever h1 h2 h3 h4 h5 => intro _ hX; exact .ctorProjNever (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5)
+  | ctorProjChecked h1 h2 h3 h4 _ _ ih1 ih2 => intro _ hX; exact .ctorProjChecked (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (ih1 hX) (ih2 hX)
+  | neutralProj h1 => intro _ hX; exact .neutralProj (by wm hX h1)
+  | strProj _ _ _ ih1 ih2 ih3 => intro _ hX; exact .strProj (ih1 hX) (ih2 hX) (ih3 hX)
+  | strNil h1 h2 h3 h4 h5 h6 h7 _ _ ih1 ih2 =>
+    intro _ hX; exact .strNil (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5) (by wm hX h6) (by wm hX h7) (ih1 hX) (fun hc => ih2 hc hX)
+  | strCons _ h2 h3 h4 h5 h6 h7 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    intro _ hX; exact .strCons (ih1 hX) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5) (by wm hX h6) (by wm hX h7) (ih2 hX) (ih3 hX) (ih4 hX) (ih5 hX) (fun hc => ih6 hc hX)
+  | strCtor h1 _ h3 h4 _ ih1 ih2 => intro _ hX; exact .strCtor (by wm hX h1) (ih1 hX) (by wm hX h3) (by wm hX h4) (ih2 hX)
+  | stringIO h1 h2 => intro _ hX; exact .stringIO (by wm hX h1) (by wm hX h2)
+  | stringFullSchema h1 h2 h3 => intro _ hX; exact .stringFullSchema (by wm hX h1) (by wm hX h2) (by wm hX h3)
+  | stringFull h1 h2 h3 h4 h5 h6 _ h8 h9 _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hX; exact .stringFull (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5) (by wm hX h6) (ih1 hX) (by wm hX h8) (by wm hX h9) (ih2 hX) (ih3 hX) (fun hd => ih4 hd hX) (fun hd => ih5 hd hX)
+  | asNatLit _ ih => intro _ hX; exact .asNatLit (ih hX)
+  | asNatZero _ h2 ih => intro _ hX; exact .asNatZero (ih hX) (by wm hX h2)
+  | asNatSucc _ h2 _ ih1 ih2 => intro _ hX; exact .asNatSucc (ih1 hX) (by wm hX h2) (ih2 hX)
+  | whnfRefl => intro _ hX; exact .whnfRefl
+  | whnfStep _ _ ih1 ih2 => intro _ hX; exact .whnfStep (ih1 hX) (ih2 hX)
+  | stepLocal _ _ h3 ih1 ih2 => intro _ hX; exact .stepLocal (ih1 hX) (ih2 hX) (by wm hX h3)
+  | stepProj _ _ _ ih1 ih2 ih3 => intro _ hX; exact .stepProj (ih1 hX) (ih2 hX) (ih3 hX)
+  | stepNative h1 h2 h3 _ _ h6 ih1 ih2 => intro _ hX; exact .stepNative (by wm hX h1) (by wm hX h2) (by wm hX h3) (ih1 hX) (ih2 hX) (by wm hX h6)
+  | stepDelta h1 h2 h3 h4 h5 _ _ ih1 ih2 => intro _ hX; exact .stepDelta (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5) (ih1 hX) (ih2 hX)
+  | stepIota h1 h2 h3 h4 _ _ _ _ h9 h10 h11 h12 h13 _ h15 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
+    intro _ hX; exact .stepIota (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (ih1 hX) (ih2 hX) (ih3 hX) (ih4 hX) (by wm hX h9) (by wm hX h10) (by wm hX h11) (by wm hX h12) (by wm hX h13) (ih5 hX) (by wm hX h15) (ih6 hX) (ih7 hX)
+  | stepQuot h1 h2 h3 _ _ h6 _ _ h9 ih1 ih2 ih3 ih4 =>
+    intro _ hX; exact .stepQuot (by wm hX h1) (by wm hX h2) (by wm hX h3) (ih1 hX) (ih2 hX) (by wm hX h6) (ih3 hX) (ih4 hX) (by wm hX h9)
+  | iotaPlain => intro _ hX; exact .iotaPlain
+  | iotaKLike _ ih => intro _ hX; exact .iotaKLike (ih hX)
+  | etaSame => intro _ hX; exact .etaSame
+  | etaExpand h1 _ ih => intro _ hX; exact .etaExpand (by wm hX h1) (ih hX)
+  | litSame => intro _ hX; exact .litSame
+  | litNat h1 => intro _ hX; exact .litNat (by wm hX h1)
+  | litStr _ _ ih1 ih2 => intro _ hX; exact .litStr (ih1 hX) (ih2 hX)
+  | checkK => intro _ hX; exact .checkK
+  | checkPositive _ _ _ h4 h5 h6 h7 _ h9 _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hX; exact .checkPositive (ih1 hX) (ih2 hX) (ih3 hX) (by wm hX h4) (by wm hX h5) (by wm hX h6) (by wm hX h7) (ih4 hX) (by wm hX h9) (ih5 hX)
+  | checkFamily _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hX; exact .checkFamily (ih1 hX) (ih2 hX) (ih3 hX) (ih4 hX) (ih5 hX)
+  | quotPositive h1 h2 h3 _ ih => intro _ hX; exact .quotPositive (by wm hX h1) (by wm hX h2) (by wm hX h3) (ih hX)
+  | quotFamily _ _ _ ih1 ih2 ih3 => intro _ hX; exact .quotFamily (ih1 hX) (ih2 hX) (ih3 hX)
+  | kCtor _ _ h3 h4 h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    intro _ hX; exact .kCtor (ih1 hX) (ih2 hX) (by wm hX h3) (by wm hX h4) (by wm hX h5) (by wm hX h6) (by wm hX h7) (by wm hX h8) (ih3 hX) (ih4 hX) (fun hd => ih5 hd hX) (fun hd => ih6 hd hX)
+  | structEta h1 h2 _ _ _ h6 h7 h8 h9 h10 h11 h12 h13 _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hX; exact .structEta (by wm hX h1) (by wm hX h2) (ih1 hX) (ih2 hX) (ih3 hX) (by wm hX h6) (by wm hX h7) (h8.imp id (fun ⟨lv, hl, hp⟩ => ⟨lv, hX.level _ _ hl, hp⟩)) (by wm hX h9) (by wm hX h10) (by wm hX h11) (by wm hX h12) (by wm hX h13) (ih4 hX) (ih5 hX)
+  | etaNotProp _ ih => intro _ hX; exact .etaNotProp (ih hX)
+  | etaProofOnly _ _ ih1 ih2 => intro _ hX; exact .etaProofOnly (ih1 hX) (ih2 hX)
+  | etaFieldsDone => intro _ hX; exact .etaFieldsDone
+  | etaFieldsNext h1 _ _ _ ih1 ih2 ih3 => intro _ hX; exact .etaFieldsNext (by wm hX h1) (ih1 hX) (ih2 hX) (ih3 hX)
+  | proofOnly h1 h2 h3 h4 _ _ _ ih1 ih2 ih3 => intro _ hX; exact .proofOnly (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (ih1 hX) (ih2 hX) (ih3 hX)
+  | fieldsEnd _ h2 ih => intro _ hX; exact .fieldsEnd (ih hX) (by wm hX h2)
+  | fieldsStep _ h2 _ _ h5 h6 _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hX; exact .fieldsStep (ih1 hX) (by wm hX h2) (ih2 hX) (ih3 hX) (by wm hX h5) (by wm hX h6) (ih4 hX) (ih5 hX)
+  | instManyNil => intro _ hX; exact .instManyNil
+  | instManyCons _ h2 _ _ ih1 ih2 ih3 => intro _ hX; exact .instManyCons (ih1 hX) (by wm hX h2) (ih2 hX) (ih3 hX)
+  | majorPremise _ _ _ h4 _ ih1 ih2 ih3 ih4 => intro _ hX; exact .majorPremise (ih1 hX) (ih2 hX) (ih3 hX) (by wm hX h4) (ih4 hX)
+  | sameFamily _ _ h3 _ ih1 ih2 ih3 => intro _ hX; exact .sameFamily (ih1 hX) (ih2 hX) (by wm hX h3) (ih3 hX)
+  | convArgsNil => intro _ hX; exact .convArgsNil
+  | convArgsCons _ _ _ ih1 ih2 ih3 =>
+    intro _ hX; exact .convArgsCons (fun hd => ih1 hd hX) (fun hd => ih2 hd hX) (ih3 hX)
+  | convRefl => intro _ hX; exact .convRefl
+  | convCong _ ih => intro _ hX; exact .convCong (ih hX)
+  | convStepL _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convStepL (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
+  | convStepR _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convStepR (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
+  | convWhnfL _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convWhnfL (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
+  | convWhnfR _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convWhnfR (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
+  | convLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 =>
+    intro _ hX; exact .convLam (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (by wm hX h5) (by wm hX h6) (by wm hX h7) (by wm hX h8)
+      (ih5 hX) (ih6 hX) (ih7 hX) (fun hd => ih8 hd hX) (fun hd => ih9 hd hX)
+  | convLamNested _ _ _ _ h5 h6 h7 h8 _ _ h11 h12 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hX; exact .convLamNested (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (by wm hX h5) (by wm hX h6) (by wm hX h7) (by wm hX h8)
+      (ih5 hX) (ih6 hX) (by wm hX h11) (by wm hX h12) (fun hd => ih7 hd hX) (fun hd => ih8 hd hX)
+  | bodiesTyped _ _ _ _ ih1 ih2 ih3 ih4 =>
+    intro _ hX; exact .bodiesTyped (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX)
+  | convPi h1 h2 _ _ _ _ h7 h8 h9 h10 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hX; exact .convPi (by wm hX h1) (by wm hX h2) (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (by wm hX h7) (by wm hX h8) (by wm hX h9) (by wm hX h10)
+      (ih5 hX) (ih6 hX) (fun hd => ih7 hd hX) (fun hd => ih8 hd hX)
+  | convPiUnused h1 h2 h3 h4 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hX; exact .convPiUnused (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX)
+      (ih5 hX) (ih6 hX) (fun hd => ih7 hd hX) (fun hd => ih8 hd hX)
+  | convNeutral h1 _ ih => intro _ hX; exact .convNeutral (by wm hX h1) (ih hX)
+  | convProj _ _ _ ih1 ih2 ih3 =>
+    intro _ hX; exact .convProj (fun hd => ih1 hd hX) (fun hd => ih2 hd hX) (ih3 hX)
+  | convStrEq h1 h2 => intro _ hX; exact .convStrEq (by wm hX h1) (by wm hX h2)
+  | convNatZero h1 h2 => intro _ hX; exact .convNatZero (by wm hX h1) (by wm hX h2)
+  | convNatPred h1 h2 _ _ ih1 ih2 =>
+    intro _ hX; exact .convNatPred (by wm hX h1) (by wm hX h2) (fun hd => ih1 hd hX) (fun hd => ih2 hd hX)
+  | convProof h1 h2 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hX; exact .convProof (by wm hX h1) (by wm hX h2) (ih1 hX) (ih2 hX) (ih3 hX) (fun hd => ih4 hd hX) (fun hd => ih5 hd hX)
+  | convEta _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+    intro _ hX; exact .convEta (ih1 hX) (ih2 hX) (by wm hX h3) (ih3 hX) (ih4 hX) (fun hd => ih5 hd hX) (fun hd => ih6 hd hX)
+      (by wm hX h8) (by wm hX h9) (by wm hX h10) (by wm hX h11) (by wm hX h12) (ih7 hX) (ih8 hX) (ih9 hX) (ih10 hX)
+      (fun hd => ih11 hd hX) (fun hd => ih12 hd hX) (fun hd => ih13 hd hX) (fun hd => ih14 hd hX)
+  | convEtaR _ _ h3 _ _ _ _ h8 h9 h10 h11 h12 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 ih9 ih10 ih11 ih12 ih13 ih14 =>
+    intro _ hX; exact .convEtaR (ih1 hX) (ih2 hX) (by wm hX h3) (ih3 hX) (ih4 hX) (fun hd => ih5 hd hX) (fun hd => ih6 hd hX)
+      (by wm hX h8) (by wm hX h9) (by wm hX h10) (by wm hX h11) (by wm hX h12) (ih7 hX) (ih8 hX) (ih9 hX) (ih10 hX)
+      (fun hd => ih11 hd hX) (fun hd => ih12 hd hX) (fun hd => ih13 hd hX) (fun hd => ih14 hd hX)
+  | convNatL h1 _ ih => intro _ hX; exact .convNatL (by wm hX h1) (ih hX)
+  | convNatR h1 _ ih => intro _ hX; exact .convNatR (by wm hX h1) (ih hX)
+  | convStrL _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convStrL (ih1 hX) (ih2 hX) (ih3 hX)
+  | convStrR _ _ _ ih1 ih2 ih3 => intro _ hX; exact .convStrR (ih1 hX) (ih2 hX) (ih3 hX)
+  | convStructEta _ ih => intro _ hX; exact .convStructEta (ih hX)
+  | convStructEtaR _ ih => intro _ hX; exact .convStructEtaR (ih hX)
+  | convUnit h1 h2 _ _ h5 h6 h7 h8 h9 h10 h11 _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hX; exact .convUnit (by wm hX h1) (by wm hX h2) (ih1 hX) (ih2 hX) (by wm hX h5) (by wm hX h6) (by wm hX h7) (by wm hX h8) (by wm hX h9) (by wm hX h10) (by wm hX h11) (ih3 hX) (fun hd => ih4 hd hX) (fun hd => ih5 hd hX)
+  | etaConv h1 h2 h3 h4 h5 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hX; exact .etaConv (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5) (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (ih5 hX)
+  | etaConvFieldsNil => intro _ hX; exact .etaConvFieldsNil
+  | etaConvFieldsCons _ _ _ _ ih1 ih2 ih3 ih4 =>
+    intro _ hX; exact .etaConvFieldsCons (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX) (ih4 hX)
+  | spinesNil => intro _ hX; exact .spinesNil
+  | spinesApp _ _ _ ih1 ih2 ih3 => intro _ hX; exact .spinesApp (ih1 hX) (fun hd => ih2 hd hX) (fun hd => ih3 hd hX)
+  | spinesProof _ h2 _ ih1 ih2 => intro _ hX; exact .spinesProof (ih1 hX) (by wm hX h2) (ih2 hX)
+  | spinesAbsent _ h2 h3 ih => intro _ hX; exact .spinesAbsent (ih hX) (by wm hX h2) (by wm hX h3)
+  | sigArg h1 _ _ ih1 ih2 => intro _ hX; exact .sigArg (by wm hX h1) (ih1 hX) (ih2 hX)
+  | teleHere _ h2 _ _ h5 ih1 ih2 ih3 => intro _ hX; exact .teleHere (ih1 hX) (by wm hX h2) (ih2 hX) (ih3 hX) (by wm hX h5)
+  | teleNext h1 _ h3 _ h5 h6 _ _ ih1 ih2 ih3 ih4 =>
+    intro _ hX; exact .teleNext (by wm hX h1) (ih1 hX) (by wm hX h3) (ih2 hX) (by wm hX h5) (by wm hX h6) (ih3 hX) (ih4 hX)
+  | congRefl => intro _ hX; exact .congRefl
+  | congClosure h1 => intro _ hX; exact .congClosure (by wm hX h1)
+  | congConv _ _ ih1 ih2 => intro _ hX; exact .congConv (fun hd => ih1 hd hX) (fun hd => ih2 hd hX)
+  | congOfBody _ ih => intro _ hX; exact .congOfBody (ih hX)
+  | congNeutral h1 _ ih => intro _ hX; exact .congNeutral (by wm hX h1) (ih hX)
+  | congPi _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hX; exact .congPi (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (by wm hX h5) (by wm hX h6) (by wm hX h7) (by wm hX h8)
+      (ih5 hX) (ih6 hX) (fun hd => ih7 hd hX) (fun hd => ih8 hd hX)
+  | congArgsNil => intro _ hX; exact .congArgsNil
+  | congArgsCons _ _ _ ih1 ih2 ih3 => intro _ hX; exact .congArgsCons (fun hd => ih1 hd hX) (fun hd => ih2 hd hX) (ih3 hX)
+  | congBodyRefl => intro _ hX; exact .congBodyRefl
+  | congBodyClosure h1 => intro _ hX; exact .congBodyClosure (by wm hX h1)
+  | congBodyNeutral h1 _ ih => intro _ hX; exact .congBodyNeutral (by wm hX h1) (ih hX)
+  | congBodyProj _ _ _ ih1 ih2 ih3 =>
+    intro _ hX; exact .congBodyProj (fun hd => ih1 hd hX) (fun hd => ih2 hd hX) (ih3 hX)
+  | congBodyLam _ _ _ _ h5 h6 h7 h8 _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hX; exact .congBodyLam (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX) (by wm hX h5) (by wm hX h6) (by wm hX h7) (by wm hX h8)
+      (ih5 hX) (ih6 hX) (fun hd => ih7 hd hX) (fun hd => ih8 hd hX)
+  | congBodyPi _ ih => intro _ hX; exact .congBodyPi (ih hX)
+  | domLam _ ih => intro _ hX; exact .domLam (ih hX)
+  | domPi _ ih => intro _ hX; exact .domPi (ih hX)
+  | domLamType => intro _ hX; exact .domLamType
+  | constType h1 h2 h3 _ ih => intro _ hX; exact .constType (by wm hX h1) (by wm hX h2) (by wm hX h3) (ih hX)
+  | headRigid => intro _ hX; exact .headRigid
+  | headLoc => intro _ hX; exact .headLoc
+  | headConst h1 h2 h3 _ ih => intro _ hX; exact .headConst (by wm hX h1) (by wm hX h2) (by wm hX h3) (ih hX)
+  | headProj _ _ ih1 ih2 => intro _ hX; exact .headProj (ih1 hX) (ih2 hX)
+  | inferBound h1 h2 _ ih => intro _ hX; exact .inferBound (by wm hX h1) (by wm hX h2) (ih hX)
+  | inferFree h1 h2 h3 => intro _ hX; exact .inferFree (by wm hX h1) (by wm hX h2) (by wm hX h3)
+  | inferSort h1 h2 h3 => intro _ hX; exact .inferSort (by wm hX h1) (by wm hX h2) (fun hg => ⟨(h3 hg).1, fun hs => ((h3 hg).2 hs).mono_world hX⟩)
+  | inferConst h1 h2 h3 h4 h5 _ ih => intro _ hX; exact .inferConst (by wm hX h1) (by wm hX h2) (by wm hX h3) (by wm hX h4) (fun hg => ⟨(h5 hg).1, (h5 hg).2.1, fun hs j hj => ((h5 hg).2.2 hs j hj).mono_world hX⟩) (ih hX)
+  | inferNat h1 h2 h3 => intro _ hX; exact .inferNat (by wm hX h1) (by wm hX h2) (by wm hX h3)
+  | inferStr h1 _ ih => intro _ hX; exact .inferStr (by wm hX h1) (ih hX)
+  | appIOUses h1 _ _ h4 _ _ ih1 ih2 ih3 ih4 => intro _ hX; exact .appIOUses (by wm hX h1) (ih1 hX) (ih2 hX) (by wm hX h4) (ih3 hX) (ih4 hX)
+  | appIOAvoids h1 _ _ h4 h5 _ ih1 ih2 ih3 => intro _ hX; exact .appIOAvoids (by wm hX h1) (ih1 hX) (ih2 hX) (by wm hX h4) (by wm hX h5) (ih3 hX)
+  | appFullUses h1 _ _ h4 _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hX; exact .appFullUses (by wm hX h1) (ih1 hX) (ih2 hX) (by wm hX h4) (ih3 hX) (ih4 hX) (fun hd => ih5 hd hX) (fun hd => ih6 hd hX) (ih7 hX) (ih8 hX)
+  | appFullAvoids h1 _ _ h4 _ _ _ _ h9 _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
+    intro _ hX; exact .appFullAvoids (by wm hX h1) (ih1 hX) (ih2 hX) (by wm hX h4) (ih3 hX) (ih4 hX) (fun hd => ih5 hd hX) (fun hd => ih6 hd hX) (by wm hX h9) (ih7 hX)
+  | appFullLamClosed h1 h2 _ _ _ h6 h7 _ _ _ _ h12 ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
+    intro _ hX; exact .appFullLamClosed (by wm hX h1) (by wm hX h2) (ih1 hX) (ih2 hX) (ih3 hX) (by wm hX h6) (by wm hX h7) (ih4 hX) (ih5 hX) (fun hd => ih6 hd hX) (fun hd => ih7 hd hX) (by wm hX h12)
+  | inferAgree h1 h2 _ ih => intro _ hX; exact .inferAgree (by wm hX h1) (by wm hX h2) (ih hX)
+  | lamIO h1 _ h3 h4 ih => intro _ hX; exact .lamIO (by wm hX h1) (ih hX) (by wm hX h3) (by wm hX h4)
+  | lamFull h1 _ _ _ h5 h6 _ h8 h9 ih1 ih2 ih3 ih4 =>
+    intro _ hX; exact .lamFull (by wm hX h1) (ih1 hX) (ih2 hX) (ih3 hX) (by wm hX h5) (by wm hX h6) (ih4 hX) (by wm hX h8) (by wm hX h9)
+  | inferPi h1 _ _ _ h5 h6 _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hX; exact .inferPi (by wm hX h1) (ih1 hX) (ih2 hX) (ih3 hX) (by wm hX h5) (by wm hX h6) (ih4 hX) (ih5 hX)
+  | letIO h1 _ _ ih1 ih2 => intro _ hX; exact .letIO (by wm hX h1) (ih1 hX) (ih2 hX)
+  | letFull h1 _ _ _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hX; exact .letFull (by wm hX h1) (ih1 hX) (ih2 hX) (ih3 hX) (ih4 hX) (fun hd => ih5 hd hX) (fun hd => ih6 hd hX) (ih7 hX) (ih8 hX)
+  | inferProj h1 _ _ _ ih1 ih2 ih3 => intro _ hX; exact .inferProj (by wm hX h1) (ih1 hX) (ih2 hX) (ih3 hX)
+  | ioOfFull _ ih => intro _ hX; exact .ioOfFull (ih hX)
+  | vSortIO => intro _ hX; exact .vSortIO
+  | vSortFull h1 => intro _ hX; exact .vSortFull (by wm hX h1)
+  | vNat h1 h2 => intro _ hX; exact .vNat (by wm hX h1) (by wm hX h2)
+  | vStr _ ih => intro _ hX; exact .vStr (ih hX)
+  | vLamIO _ ih => intro _ hX; exact .vLamIO (ih hX)
+  | vLamFull _ _ _ h4 h5 _ ih1 ih2 ih3 ih4 => intro _ hX; exact .vLamFull (ih1 hX) (ih2 hX) (ih3 hX) (by wm hX h4) (by wm hX h5) (ih4 hX)
+  | vPiIO h1 _ ih => intro _ hX; exact .vPiIO (by wm hX h1) (ih hX)
+  | vPiFull _ _ _ h4 h5 _ _ ih1 ih2 ih3 ih4 ih5 => intro _ hX; exact .vPiFull (ih1 hX) (ih2 hX) (ih3 hX) (by wm hX h4) (by wm hX h5) (ih4 hX) (ih5 hX)
+  | vLamTypeFull _ _ h3 h4 _ _ _ ih1 ih2 ih3 ih4 ih5 => intro _ hX; exact .vLamTypeFull (ih1 hX) (ih2 hX) (by wm hX h3) (by wm hX h4) (ih3 hX) (ih4 hX) (ih5 hX)
+  | vNeutral _ _ ih1 ih2 => intro _ hX; exact .vNeutral (ih1 hX) (ih2 hX)
+  | vtypeVariant h1 _ ih => intro _ hX; exact .vtypeVariant (by wm hX h1) (ih hX)
+  | vtypeIOOfFull _ ih => intro _ hX; exact .vtypeIOOfFull (ih hX)
+  | spineNil => intro _ hX; exact .spineNil
+  | spineAppIO _ h2 _ _ ih1 ih2 ih3 => intro _ hX; exact .spineAppIO (ih1 hX) (by wm hX h2) (ih2 hX) (ih3 hX)
+  | spineAppFull _ h2 _ _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
+    intro _ hX; exact .spineAppFull (ih1 hX) (by wm hX h2) (ih2 hX) (ih3 hX) (fun hd => ih4 hd hX) (fun hd => ih5 hd hX) (ih6 hX) (ih7 hX)
+  | instPi _ ih => intro _ hX; exact .instPi (ih hX)
+  | instLamType _ ih => intro _ hX; exact .instLamType (ih hX)
+  | levelSort _ ih => intro _ hX; exact .levelSort (ih hX)
+  | levelPi _ h2 _ _ h5 h6 _ _ ih1 ih2 ih3 ih4 ih5 =>
+    intro _ hX; exact .levelPi (ih1 hX) (by wm hX h2) (ih2 hX) (ih3 hX) (by wm hX h5) (by wm hX h6) (ih4 hX) (ih5 hX)
+  | levelNeutral _ _ _ ih1 ih2 ih3 => intro _ hX; exact .levelNeutral (ih1 hX) (ih2 hX) (ih3 hX)
+  | propSort _ ih => intro _ hX; exact .propSort (ih hX)
+  | propPi _ h2 _ h4 h5 _ _ ih1 ih2 ih3 ih4 => intro _ hX; exact .propPi (ih1 hX) (by wm hX h2) (ih2 hX) (by wm hX h4) (by wm hX h5) (ih3 hX) (ih4 hX)
+  | propYes _ _ _ h4 ih1 ih2 ih3 => intro _ hX; exact .propYes (ih1 hX) (ih2 hX) (ih3 hX) (by wm hX h4)
+  | propNo _ _ _ h4 ih1 ih2 ih3 => intro _ hX; exact .propNo (ih1 hX) (ih2 hX) (ih3 hX) (by wm hX h4)
+  | propGuardSkip => intro _ hX; exact .propGuardSkip
+  | propGuardCheck _ ih => intro _ hX; exact .propGuardCheck (ih hX)
+  | projPropIO => intro _ hX; exact .projPropIO
+  | projPropDeclared h1 => intro _ hX; exact .projPropDeclared (by wm hX h1)
+  | projPropCheck h1 _ ih => intro _ hX; exact .projPropCheck (by wm hX h1) (ih hX)
+  | projType _ h2 h3 h4 h5 _ _ _ _ _ h11 _ _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 ih8 =>
+    intro _ hX; exact .projType (ih1 hX) (by wm hX h2) (by wm hX h3) (by wm hX h4) (by wm hX h5) (ih2 hX) (ih3 hX) (ih4 hX) (ih5 hX) (ih6 hX) (by wm hX h11) (ih7 hX) (ih8 hX)
+  | projFieldsDone => intro _ hX; exact .projFieldsDone
+  | projFieldsUses h1 _ h3 _ _ _ _ _ ih1 ih2 ih3 ih4 ih5 ih6 =>
+    intro _ hX; exact .projFieldsUses (by wm hX h1) (ih1 hX) (by wm hX h3) (fun hp => ih2 hp hX) (fun hp => ih3 hp hX) (ih4 hX) (ih5 hX) (ih6 hX)
+  | projFieldsAvoids h1 _ h3 h4 _ _ ih1 ih2 ih3 => intro _ hX; exact .projFieldsAvoids (by wm hX h1) (ih1 hX) (by wm hX h3) (by wm hX h4) (ih2 hX) (ih3 hX)
+  | checkValueBase _ _ _ _ ih1 ih2 ih3 ih4 =>
+    intro _ hX; exact .checkValueBase (ih1 hX) (ih2 hX) (fun hd => ih3 hd hX) (fun hd => ih4 hd hX)
+  | checkValueLamSame h1 h2 _ h4 h5 _ ih1 ih2 => intro _ hX; exact .checkValueLamSame (by wm hX h1) (by wm hX h2) (ih1 hX) (by wm hX h4) (by wm hX h5) (ih2 hX)
+  | checkValueLamDiff h1 h2 h3 _ _ _ _ _ _ h10 h11 _ ih1 ih2 ih3 ih4 ih5 ih6 ih7 =>
+    intro _ hX; exact .checkValueLamDiff (by wm hX h1) (by wm hX h2) (by wm hX h3) (ih1 hX) (ih2 hX) (ih3 hX) (ih4 hX) (fun hd => ih5 hd hX) (fun hd => ih6 hd hX) (by wm hX h10) (by wm hX h11) (ih7 hX)
+
+#print axioms Derives.mono_world
+
 end Layered.Nbe
