@@ -113,4 +113,37 @@ theorem chain_pops {A B T : Type} {a : core.iter.traits.iterator.Iterator A T}
     simp only [hf, Option.map_none, Option.getD_none, List.nil_append]
     exact ⟨ho2, hr2⟩
 
+/-- `any` with a predicate that keeps its state `p0` and decides `q` returns `false` only when no
+remaining element satisfies `q`. -/
+theorem any_false {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
+    (hit : NextPops it.next rest) {pred : core.ops.function.FnMut P T Bool} {q : T → Bool} {p0 : P}
+    (hq : ∀ x, pred.call_mut p0 x = ok (q x, p0)) :
+    ∀ (self : I) (p : P) (r : I), StdModel.any it pred self p = ok (false, r) → p = p0 →
+      ∀ x ∈ rest self, q x = false := by
+  partial_induct StdModel.any
+  intro loop ih self p r h hp x hx
+  subst hp
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases hr : rest self with
+  | nil => rw [hr] at hx; cases hx
+  | cons y ys =>
+    rw [hr] at ho hrest hx
+    simp only [List.head?_cons] at ho
+    subst ho
+    simp only [List.tail_cons] at hrest
+    dsimp only at h
+    rw [hq y] at h
+    simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at h
+    cases hqy : q y with
+    | true => rw [hqy] at h; simp at h
+    | false =>
+      rw [hqy] at h
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact hqy
+      · exact ih _ _ _ h rfl x (by rw [hrest]; exact hx)
+
 end Layered.Check

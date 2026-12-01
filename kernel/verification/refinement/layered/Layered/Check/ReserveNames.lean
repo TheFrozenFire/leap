@@ -164,6 +164,76 @@ theorem reserve_names_sound {inp : parse.Input} {inds : Slice inductive.Ind} {ct
   · unwind h
     all_goals (cases Result.ok_injective h)
 
+/-- `inductive::check_recursor_names` (`inductive.rs:803-818`): every reserved recursor name of an
+accepted block is untaken, not one of the block's types, and not a constructor's name. -/
+theorem check_recursor_names_sound {inp : parse.Input} {recnames names : Slice U32}
+    {ctors : Slice inductive.Ctor}
+    (h : inductive.check_recursor_names inp recnames names ctors = ok (.Ok ())) :
+    ∀ rn ∈ recnames.val, env.Environment.taken inp.env rn = ok false ∧ rn ∉ names.val ∧
+      ∀ c ∈ ctors.val, c.d.name ≠ rn := by
+  have loop : ∀ (iter : core.slice.iter.Iter U32) r,
+      inductive.check_recursor_names_loop names ctors iter inp = ok r → r = .Ok () →
+      ∀ rn ∈ sliceRest iter, env.Environment.taken inp.env rn = ok false ∧ rn ∉ names.val ∧
+        ∀ c ∈ ctors.val, c.d.name ≠ rn := by
+    intro iter
+    induction hlen : (sliceRest iter).length generalizing iter with
+    | zero =>
+      intro r _ _ rn hrn
+      rw [List.length_eq_zero_iff.mp hlen] at hrn
+      cases hrn
+    | succ k ih =>
+      intro r h hr rn hrn
+      unfold inductive.check_recursor_names_loop at h
+      obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
+      obtain ⟨ho, hrest⟩ := slice_next_rest hn
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      cases hR : sliceRest iter with
+      | nil => rw [hR] at hlen; cases hlen
+      | cons y ys =>
+        rw [hR] at ho hrest hrn
+        simp only [List.head?_cons] at ho
+        subst ho
+        simp only [List.tail_cons] at hrest
+        dsimp only at h
+        obtain ⟨b, hb, h⟩ := bind_eq_ok h
+        cases b with
+        | true =>
+          simp only [↓reduceIte] at h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h; cases hr
+        | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        rw [Leap.Refinement.Levels.slice_contains_u32_spec, bind_ok] at h
+        by_cases hy : y ∈ names.val
+        · simp only [hy, decide_true, ↓reduceIte] at h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h; cases hr
+        simp only [hy, decide_false, Bool.false_eq_true, ↓reduceIte] at h
+        simp only [core.slice.Slice.iter, bind_ok] at h
+        obtain ⟨⟨b2, it2⟩, hany, h⟩ := bind_eq_ok h
+        simp only [Aeneas.Std.uncurry_apply_pair] at h
+        cases b2 with
+        | true =>
+          simp only [↓reduceIte] at h
+          obtain ⟨_, _, h⟩ := bind_eq_ok h
+          cases Result.ok_injective h; cases hr
+        | false =>
+        simp only [Bool.false_eq_true, ↓reduceIte] at h
+        have hctor : ∀ c ∈ ctors.val, c.d.name ≠ y := by
+          intro c hc heq
+          have := any_false (q := fun c : inductive.Ctor => decide (c.d.name = y)) (p0 := y) slice_pops
+            (fun _ => rfl) _ _ _ hany rfl c (by simpa [sliceRest] using hc)
+          simp [heq] at this
+        rcases List.mem_cons.mp hrn with rfl | hrn
+        · exact ⟨hb, hy, hctor⟩
+        · exact ih iter1 (by rw [hrest]; simp [hR] at hlen; omega) r h hr rn (by rw [hrest]; exact hrn)
+  unfold inductive.check_recursor_names
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h
+  simp only [bind_ok] at h
+  intro rn hrn
+  exact loop _ _ h rfl rn (by simpa [sliceRest] using hrn)
+
 #print axioms reserve_names_sound
+#print axioms check_recursor_names_sound
 
 end Layered.Check
