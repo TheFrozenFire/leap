@@ -1539,37 +1539,24 @@ fn build_imported<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Imported> {
 
 /// The `ModuleData` of build module `m` at the level imported (private or exported): its imports, constants and the
 /// entries it exports to extensions without records, owned by the cache and its importing headers. Like an artifact
-/// image's ([`artifact_module_data`]), an external object whose `ConstantInfo`s are made on first projection
-/// ([`module_data_field`]); the names of its constants, and so which it has, are decided here.
+/// image's ([`artifact_module_data`]), an external object whose fields are materialized lazily on first projection
+/// ([`module_data_field`]), avoiding eager constant decoding and IR loading when building `EnvironmentHeader`.
 fn build_module_data<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<State> {
     if let Some(d) = rt.host.exts.build_data.get(&(m.0, private)) {
         return Ok(d.clone());
     }
-    let (is_module, imports) = rt.elab().m.module_imports(m).expect("a build module's imports");
-    let imports: Vec<O> = imports.iter().map(|&(i, public, all, meta)| {
-        let i = lean_name(&mut rt.host, i);
-        import_obj(i, all, public, meta)
-    }).collect();
-    let names = part_constant_names(rt, m, private)?;
-    let text = rt.elab().m.st_ref().names.display(m);
-    let mut entries = Vec::new();
-    if let Some(parts) = rt.host.exts.module_names.ids.get(text.as_str()).and_then(|id| rt.host.exts.module_entries.get(id)) {
-        let mut exts: Vec<(&String, &O)> = parts[OLeanLevel::declaration(private) as usize].iter().collect();
-        exts.sort();
-        for (ext, &es) in exts {
-            inc(es);
-            entries.push(mk(0, &[lean_rt::images::mk_name(ext), es], 0));
-        }
-    }
-    let arr = lean_rt::prims::array::mk_array;
-    // `ModuleData`: imports, constNames, constants (made on first projection), extraConstNames, entries; isModule.
-    // The view owns the root for the rest of the process, as the cache owns the external object.
-    let root = mk(0, &[arr(&imports), names, arr(&[]), arr(&[]), arr(&entries)], 1);
+    let is_module = rt.elab().m.module_is_module(m).expect("a build module's isModule flag");
+    let empty = empty_array_literal();
+    // `ModuleData`: imports, constNames, constants, extraConstNames, entries (all materialized lazily); isModule.
+    let root = mk(0, &[empty, empty, empty, empty, empty], 1);
     unsafe { *ctor_scalar(root, 5, 0) = is_module as u8 };
     let d = State(module_data_external(rt, ModuleDataSource::Build(m), private, root));
     rt.host.exts.build_data.insert((m.0, private), d.clone());
-    // A module Lake precompiles runs from its native code in its importers.
-    if let (Some(decls), Some(&content)) = (module_ir_entries(rt, &text, "Lean.IR.declMapExt"), rt.host.exts.module_entries_content.get(&text)) {
+    // A module Lake precompiles runs from its native code in its importers; skip loading Section::Ir otherwise.
+    let text = rt.elab().m.st_ref().names.display(m);
+    if super::precompiled::is_precompiled(&text)
+        && let (Some(decls), Some(&content)) = (module_ir_entries(rt, &text, "Lean.IR.declMapExt"), rt.host.exts.module_entries_content.get(&text))
+    {
         let n = super::syntax::lean_name_owned(&mut rt.host, m);
         let exports = super::precompiled::exports(module_private_entries(rt, &text, "Lean.exportAttr"));
         super::precompiled::load(rt, &text, n.borrow(), unsafe { Ref::from_raw(decls).cast() }, &exports, content);
@@ -3840,15 +3827,35 @@ pub(super) fn module_data_field<C: Core>(rt: &mut Rt<H<C>>, o: O, i: usize) -> R
     let arr = lean_rt::prims::array::mk_array;
     let image = match source {
         ModuleDataSource::Image(image) => image,
-        ModuleDataSource::Build(_) => {
+        ModuleDataSource::Build(m) => {
             let field = match i {
+                lean_rt::region::module_data::IMPORTS => {
+                    let (_, imports) = rt.elab().m.module_imports(m).expect("a build module's imports");
+                    let imports: Vec<O> = imports.iter().map(|&(i, public, all, meta)| {
+                        let i = lean_name(&mut rt.host, i);
+                        import_obj(i, all, public, meta)
+                    }).collect();
+                    arr(&imports)
+                }
+                lean_rt::region::module_data::CONST_NAMES => part_constant_names(rt, m, private)?,
                 lean_rt::region::module_data::CONSTANTS => {
-                    let ModuleDataSource::Build(m) = source else { unreachable!("a build module's view") };
-                    let names = unsafe { ctor_get(root, lean_rt::region::module_data::CONST_NAMES) };
+                    let names = module_data_field(rt, o, lean_rt::region::module_data::CONST_NAMES)?;
                     part_constant_infos(rt, m, private, names)
                 }
-                lean_rt::region::module_data::IMPORTS | lean_rt::region::module_data::CONST_NAMES
-                | lean_rt::region::module_data::EXTRA_CONST_NAMES | lean_rt::region::module_data::ENTRIES => unsafe { ctor_get(root, i) },
+                lean_rt::region::module_data::EXTRA_CONST_NAMES => empty_array_literal(),
+                lean_rt::region::module_data::ENTRIES => {
+                    let text = rt.elab().m.st_ref().names.display(m);
+                    let mut entries = Vec::new();
+                    if let Some(parts) = rt.host.exts.module_names.ids.get(text.as_str()).and_then(|id| rt.host.exts.module_entries.get(id)) {
+                        let mut exts: Vec<(&String, &O)> = parts[OLeanLevel::declaration(private) as usize].iter().collect();
+                        exts.sort();
+                        for (ext, &es) in exts {
+                            inc(es);
+                            entries.push(mk(0, &[lean_rt::images::mk_name(ext), es], 0));
+                        }
+                    }
+                    arr(&entries)
+                }
                 _ => return Err(Trap(format!("ModuleData field {i}"))),
             };
             mark_persistent(field);
@@ -3888,9 +3895,10 @@ fn image_module<C: Core>(rt: &mut Rt<H<C>>, image: usize) -> Name {
 }
 
 /// `ModuleData.constNames` of module `m`'s part of level `private`: its constants as the part holds them, whoever
-/// reads it ([`Core::module_part_constants`]), in `mkModuleData`'s order (`Leap.moduleDataOrder`). Owned.
+/// reads it ([`Core::module_part_constant_names`]), in `mkModuleData`'s order (`Leap.moduleDataOrder`), without
+/// decoding any constant bodies or types. Owned.
 fn part_constant_names<C: Core>(rt: &mut Rt<H<C>>, m: Name, private: bool) -> R<O> {
-    let names: Vec<O> = rt.elab().m.module_part_constants(m, private).iter().map(|c| lean_name(&mut rt.host, c.name)).collect();
+    let names: Vec<O> = rt.elab().m.module_part_constant_names(m, private).into_iter().map(|n| lean_name(&mut rt.host, n)).collect();
     let f = rt.find_str("Leap.moduleDataOrder").expect("Leap.moduleDataOrder");
     Ok(rt.call(f, &[lean_rt::prims::array::mk_array(&names) as u64, private as u64])? as O)
 }

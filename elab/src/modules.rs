@@ -1485,6 +1485,11 @@ impl Modules {
         };
         Some(if self.is_module[m as usize] { form } else { Exported::AsIs })
     }
+    /// Whether module `m`'s `.olean` part of level `private` holds constant `i`, without decoding the constant.
+    pub fn has_part_constant(&self, m: u32, i: usize, private: bool) -> bool {
+        if private || !self.is_module[m as usize] { return true; }
+        matches!(self.exported_form(m, i), Some(Exported::AsIs | Exported::Axiom))
+    }
     /// Module `m`'s constant `i`, `c`, as its `.olean` part of level `private` holds it: itself at the private level;
     /// at an exported one, as the module exports it (its axiom form, or nothing for a private declaration).
     pub fn part_constant<'a>(&'a self, m: u32, i: usize, c: &'a Const, private: bool) -> Option<&'a Const> {
