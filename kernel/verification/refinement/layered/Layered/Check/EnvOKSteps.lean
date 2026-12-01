@@ -81,15 +81,28 @@ theorem EnvOK.grow {t' : term.Terms} (hE : EnvOK t ev ctx rows)
   reservedSafe := hE.reservedSafe
   rowsNamed := hE.rowsNamed
 
-/-- Installing a closed, safe quotient primitive under a name of the arena keeps the environment
-invariant. -/
-theorem EnvOK.insert_quot (hE : EnvOK t ev ctx rows) {d : env.Decl} {k : String}
-    (h : env.Environment.insert ev d = ok (.Ok (), ev')) (hk : d.kind = .Quot k)
-    (hty : TermClosed t d.ty) (hsafe : d.unsafe_ = false ∧ d.«partial» = false)
-    (hnamed : d.name.val < arenaLen ev.names) :
+/-- The per-row content of the environment invariant for a row `d` about to be installed in `ev`:
+its terms are closed, its result level and field count are in range, it is safe when a reserved
+name resolves to it, and its name is in the arena. -/
+def RowOK (t : term.Terms) (ev : env.Environment) (ctx : synthetic.Context) (d : env.Decl) : Prop :=
+  TermClosed t d.ty ∧
+  (∀ val hints, d.kind = .Definition val hints → TermClosed t val) ∧
+  (∀ np ni nm nmin rules k ind r, d.kind = .Recursor np ni nm nmin rules k ind →
+    r ∈ rules.val → TermClosed t r.rhs) ∧
+  (∀ np ni ctors rec refl nst all res idx,
+    d.kind = .Inductive np ni ctors rec refl nst all res idx → res.val < arenaLen t.u.levels) ∧
+  (∀ parent cparams fields, d.kind = .Constructor parent cparams fields → fields.val ≤ 2 ^ 32) ∧
+  (∀ text, text ∈ reservedTexts → synthetic.resolve ev ctx text = ok (some d.name) →
+    d.unsafe_ = false ∧ d.«partial» = false) ∧
+  d.name.val < arenaLen ev.names
+
+/-- Installing an admissible row keeps the environment invariant. -/
+theorem EnvOK.insert (hE : EnvOK t ev ctx rows) {d : env.Decl}
+    (h : env.Environment.insert ev d = ok (.Ok (), ev')) (hrow : RowOK t ev ctx d) :
     EnvOK t ev' ctx (Function.update rows d.name (some d)) := by
+  obtain ⟨hty, hval, hrhs, hres, hfields, hsafe, hnamed⟩ := hrow
   obtain ⟨hnone, htab, hnames, hmap⟩ := env_insert_rows hE.table h
-  have hres : ∀ text, synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
+  have hres' : ∀ text, synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
     intro text
     unfold synthetic.resolve
     simp only [env.Environment.impl.name_map, hmap]
@@ -99,31 +112,133 @@ theorem EnvOK.insert_quot (hE : EnvOK t ev ctx rows) {d : env.Decl} {k : String}
     by_cases e : n = d.name
     · subst e; simp at hn; exact .inl ⟨rfl, hn.symm⟩
     · rw [Function.update_of_ne e] at hn; exact .inr hn
-  refine ⟨htab, fun n d' hn => ?_, fun n d' val hints hn hk' => ?_, fun n d' np ni nm nmin rules k' ind r hn hk' hm => ?_,
+  refine ⟨htab, fun n d' hn => ?_, fun n d' val hints hn hk' => ?_,
+    fun n d' np ni nm nmin rules k' ind r hn hk' hm => ?_,
     fun n d' np ni ctors rec refl nst all res idx hn hk' => ?_, fun n d' parent cparams fields hn hk' => ?_,
     fun text n d' ht hr hn => ?_, fun n d' hn => ?_⟩
   · rcases row n d' hn with ⟨-, rfl⟩ | e
     · exact hty
     · exact hE.tyClosed n d' e
   · rcases row n d' hn with ⟨-, rfl⟩ | e
-    · rw [hk] at hk'; cases hk'
+    · exact hval val hints hk'
     · exact hE.valueClosed n d' val hints e hk'
   · rcases row n d' hn with ⟨-, rfl⟩ | e
-    · rw [hk] at hk'; cases hk'
+    · exact hrhs np ni nm nmin rules k' ind r hk' hm
     · exact hE.rhsClosed n d' np ni nm nmin rules k' ind r e hk' hm
   · rcases row n d' hn with ⟨-, rfl⟩ | e
-    · rw [hk] at hk'; cases hk'
+    · exact hres np ni ctors rec refl nst all res idx hk'
     · exact hE.resLevel n d' np ni ctors rec refl nst all res idx e hk'
   · rcases row n d' hn with ⟨-, rfl⟩ | e
-    · rw [hk] at hk'; cases hk'
+    · exact hfields parent cparams fields hk'
     · exact hE.ctorFields n d' parent cparams fields e hk'
-  · rw [hres] at hr
-    rcases row n d' hn with ⟨-, rfl⟩ | e
-    · exact hsafe
+  · rw [hres'] at hr
+    rcases row n d' hn with ⟨rfl, rfl⟩ | e
+    · exact hsafe text ht hr
     · exact hE.reservedSafe text n d' ht hr e
   · rw [hnames]
     rcases row n d' hn with ⟨rfl, -⟩ | e
     · exact hnamed
     · exact hE.rowsNamed n d' e
+
+/-- Installing a closed, safe quotient primitive under a name of the arena keeps the environment
+invariant. -/
+theorem EnvOK.insert_quot (hE : EnvOK t ev ctx rows) {d : env.Decl} {k : String}
+    (h : env.Environment.insert ev d = ok (.Ok (), ev')) (hk : d.kind = .Quot k)
+    (hty : TermClosed t d.ty) (hsafe : d.unsafe_ = false ∧ d.«partial» = false)
+    (hnamed : d.name.val < arenaLen ev.names) :
+    EnvOK t ev' ctx (Function.update rows d.name (some d)) :=
+  hE.insert h ⟨hty, (fun _ _ e => by rw [hk] at e; cases e), (fun _ _ _ _ _ _ _ _ e => by rw [hk] at e; cases e),
+    (fun _ _ _ _ _ _ _ _ _ e => by rw [hk] at e; cases e), (fun _ _ _ e => by rw [hk] at e; cases e),
+    (fun _ _ _ => hsafe), hnamed⟩
+
+/-- An admissible row stays admissible after another row is installed. -/
+theorem RowOK.insert {d d0 : env.Decl} (hrow : RowOK t ev ctx d) (hE : EnvRows ev rows)
+    (h : env.Environment.insert ev d0 = ok (.Ok (), ev')) : RowOK t ev' ctx d := by
+  obtain ⟨-, -, hnames, hmap⟩ := env_insert_rows hE h
+  obtain ⟨h1, h2, h3, h4, h5, hsafe, hnamed⟩ := hrow
+  refine ⟨h1, h2, h3, h4, h5, fun text ht hr => hsafe text ht ?_, by rw [hnames]; exact hnamed⟩
+  have : synthetic.resolve ev' ctx text = synthetic.resolve ev ctx text := by
+    unfold synthetic.resolve
+    simp only [env.Environment.impl.name_map, hmap]
+  rwa [this] at hr
+
+private theorem eq_ok_of_wp {α : Type} {r : Result α} {a : α}
+    (h : r ⦃ fun x => a = x ⦄) : r = ok a := by
+  cases r with
+  | ret x =>
+    have hx : a = x := (WP.spec_ok _).mp h
+    subst hx; rfl
+  | vis e k => exact ((WP.spec_vis e k).mp h).elim
+  | div => exact (WP.spec_div.mp h).elim
+
+theorem decl_clone_eq {d d' : env.Decl} (h : env.Decl.Insts.CoreCloneClone.clone d = ok d') : d' = d := by
+  have hvec : ∀ {α : Type} {inst : core.clone.Clone α}, (∀ x : α, inst.clone x = ok x) →
+      ∀ (v : alloc.vec.Vec α), alloc.vec.CloneVec.clone inst v = ok v := by
+    intro α inst hcl v
+    have hsp := Slice.clone_spec (s := v.slice) (clone := inst.clone) (fun x _ => hcl x)
+    have hs : Slice.clone inst.clone v.slice = ok v.slice := eq_ok_of_wp hsp
+    unfold alloc.vec.CloneVec.clone
+    rw [hs]
+    simp
+  have hu32 : ∀ v : alloc.vec.Vec U32, alloc.vec.CloneVec.clone core.clone.CloneU32 v = ok v :=
+    hvec (fun _ => rfl)
+  have hrule : ∀ v : alloc.vec.Vec env.Rule, alloc.vec.CloneVec.clone env.Rule.Insts.CoreCloneClone v = ok v :=
+    hvec (fun r => by cases r; simp [env.Rule.Insts.CoreCloneClone.clone, lift])
+  have hkind : ∀ k : env.Kind, env.Kind.Insts.CoreCloneClone.clone k = ok k := by
+    intro k
+    cases k with
+    | Definition a hints =>
+      cases hints <;> simp [env.Kind.Insts.CoreCloneClone.clone, env.Hints.Insts.CoreCloneClone.clone, lift]
+    | Inductive a b c e f g i j l => simp [env.Kind.Insts.CoreCloneClone.clone, hu32, lift]
+    | Recursor a b c e f g i => simp [env.Kind.Insts.CoreCloneClone.clone, hrule, lift]
+    | _ => simp [env.Kind.Insts.CoreCloneClone.clone, alloc.string.String.Insts.CoreCloneClone.clone, lift]
+  unfold env.Decl.Insts.CoreCloneClone.clone at h
+  simp only [lift, bind_ok, hu32, hkind] at h
+  cases d with
+  | mk nm ps ty kd uns par ident =>
+    cases ident <;>
+    · simp [core.option.Option.Insts.CoreCloneClone.clone] at h
+      cases h; rfl
+
+/-- `inductive::declare` (`inductive.rs:3014-3019`) installs its rows in order; admissible rows keep
+the environment invariant. -/
+theorem declare_loop_envOK :
+    ∀ (iter : core.slice.iter.Iter env.Decl) (inp : parse.Input) (res : core.result.Result Unit
+      (error_ast.Error error.Diagnostic) × parse.Input),
+      inductive.declare_loop iter inp = ok res → res.1 = .Ok () →
+      ∀ rows, EnvOK t inp.env ctx rows → (∀ d ∈ iter.slice.val.drop iter.i, RowOK t inp.env ctx d) →
+        EnvOK t res.2.env ctx ((iter.slice.val.drop iter.i).foldl
+          (fun r d => Function.update r d.name (some d)) rows) := by
+  partial_induct inductive.declare_loop
+  intro loop ih iter inp res h hok rows hE hrows
+  obtain ⟨⟨o, iter1⟩, hnext, h⟩ := bind_eq_ok h
+  unfold core.slice.iter.IteratorSliceIter.next at hnext
+  split at hnext
+  next hlt =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    have hlt' : iter.i < iter.slice.val.length := by simpa [Slice.len] using hlt
+    have hdrop : iter.slice.val.drop iter.i =
+        iter.slice.val[iter.i] :: iter.slice.val.drop (iter.i + 1) :=
+      (List.cons_getElem_drop_succ (h := hlt')).symm
+    obtain ⟨d1, hd1, h⟩ := bind_eq_ok h
+    have := decl_clone_eq hd1
+    subst this
+    obtain ⟨⟨r, e⟩, hins, h⟩ := bind_eq_ok h
+    cases r with
+    | Err _ => cases Result.ok_injective h; cases hok
+    | Ok _ =>
+      have hrow := hrows _ (by rw [hdrop]; exact .head _)
+      have hE' := hE.insert hins hrow
+      rw [hdrop, List.foldl_cons]
+      refine ih _ { inp with env := e } res h hok _ hE' (fun d hd => ?_)
+      exact (hrows d (by rw [hdrop]; exact .tail _ hd)).insert hE.table hins
+  next hnlt =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hnext)
+    cases Result.ok_injective h
+    have hge : iter.slice.val.length ≤ iter.i := by
+      have : ¬ iter.i < iter.slice.val.length := by simpa [Slice.len] using hnlt
+      omega
+    simp [List.drop_eq_nil_of_le hge]
+    exact hE
 
 end Layered.Check
