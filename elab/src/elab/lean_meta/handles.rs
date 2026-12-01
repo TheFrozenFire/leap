@@ -128,18 +128,12 @@ impl Drop for Renames {
     }
 }
 
-/// Names the native engine exposed in this Lean task, for context writeback: each with the synchronized version it
-/// was exposed in (`Sync::seq`), whose descendants it is written back to.
+/// Names first exposed by the native engine in this Lean task, for context writeback.
 #[derive(Default)]
 pub(super) struct NamedLevels {
     pub(super) log: Vec<u32>,
-    pub(super) exposed_in: Vec<u64>,
-    /// Each named universe metavariable's version of its last exposure; `LEAN` for one Lean declared.
-    pub(super) seen: FxHashMap<u32, u64>,
+    pub(super) seen: FxHashSet<u32>,
 }
-
-/// A universe metavariable Lean's context declared itself, which no write-back declares.
-pub(super) const LEAN: u64 = u64::MAX;
 
 /// The active Lean context's bindings are materialized in hash maps. A saved context holds the
 /// persistent history, so a task switch only changes the names since the two contexts diverged.
@@ -457,8 +451,7 @@ impl Handles {
         crate::shared::clear_map(&mut self.lmvar_name);
         crate::shared::clear_map(&mut self.metavariable_names.levels);
         crate::shared::clear_vec(&mut self.named_levels.log);
-        crate::shared::clear_vec(&mut self.named_levels.exposed_in);
-        crate::shared::clear_map(&mut self.named_levels.seen);
+        crate::shared::clear_set(&mut self.named_levels.seen);
         self.metavariable_names.history = Renames::default();
         crate::shared::clear_map(&mut self.metavariable_names.retired_exprs);
         crate::shared::clear_map(&mut self.metavariable_names.retired_levels);
@@ -999,13 +992,8 @@ pub fn mvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj<lean_rt::views::Na
 }
 /// The Lean name of the engine's universe metavariable `i`, as [`fvar_name`].
 pub fn lmvar_name<C: Core>(h: &mut MetaHost<C>, i: u32) -> Obj {
-    // Exposed again on a branch that does not descend from its last exposure's version, it is logged for this one.
-    let at = h.sync.current_seq();
-    let logged = h.hs.named_levels.seen.get(&i).copied();
-    if logged.is_none_or(|last| last != LEAN && last != at && !h.sync.on_path(last)) {
-        h.hs.named_levels.seen.insert(i, at);
+    if h.hs.named_levels.seen.insert(i) {
         h.hs.named_levels.log.push(i);
-        h.hs.named_levels.exposed_in.push(at);
     }
     let name = var_name(&mut h.hs.lmvar_name, &mut h.hs.metavariable_names.levels, &mut h.hs.generated_names[2], &mut h.hs.generated_prefixes[2], "_leap_lmvar", i);
     unsafe { Ref::from_raw(name) }.to_owned()
@@ -1774,7 +1762,7 @@ pub fn to_level<C: Core>(h: &mut MetaHost<C>, o: Ref) -> R<Level> {
                 let LNode::MVar(m) = h.elab_held().m.st_ref().lv.get(l) else { unreachable!("a universe metavariable") };
                 h.hs.retain_variable_name(f(0));
                 h.hs.lmvar_name.insert(m, f(0).raw());
-                h.hs.named_levels.seen.insert(m, LEAN);
+                h.hs.named_levels.seen.insert(m);
                 h.hs.bind_lean_mvar(f(0).raw(), m, true);
                 l
             }
