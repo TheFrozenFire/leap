@@ -71,6 +71,7 @@ Delegated threads don't show up in every worker's thread search, so address them
 - Mathlib from source: thread:delegated-task:command%3Amcp%3A85b67c49-6848-42be-a3ae-98c7091f793e%3Adelegate-task%3A5d01e2a2-fc10-4c1d-a9e2-cd06ab29135a
 - the Lean package: thread:delegated-task:command%3Amcp%3A606ea925-4daf-46c8-91a3-41a56e5f4392%3Adelegate-task%3A47a2b5de-f347-48d5-b0d1-5ec3aab93d2d
 - module artifacts: thread:delegated-task:command%3Amcp%3A606ea925-4daf-46c8-91a3-41a56e5f4392%3Adelegate-task%3A77fe49e2-9c3d-4590-9e39-3aac8bf5ab6e (paused 2026-11-30 for usage limits; ask the orchestrator for anything urgent)
+- module artifacts and memory (Gemini 4 Neon, the memory plan's steps 2, 5, 7; on bx_kaxc9swc): thread:delegated-task:command%3Amcp%3Ab9099e6c-f58f-4296-9c82-5e65c6a4affa%3Adelegate-task%3A9fe577a1-5223-47fc-a672-f4c92cd5f98f
 - LLVM backend (native tier): thread:delegated-task:command%3Amcp%3A09ada4f1-b73d-4c3c-a997-9304601cb402%3Adelegate-task%3A7771967a-fb8c-41b9-83b4-21ac2c5ffdb3 (paused 2026-11-30 for usage limits; ask the orchestrator for anything urgent)
 - infra (Boat VM pool, land, validation lane): thread:delegated-task:command%3Amcp%3Ab667ea6c-5a23-458e-903d-2170cc9f63cb%3Adelegate-task%3A8d8dfe71-881a-45f8-b5c5-64d5be98292b
 - orchestrator (Leap main): 5599ed93-b4a1-48b8-8747-8840d73bf56a
