@@ -4,6 +4,7 @@
 //! resolves workspace plans & dependency sets, spawns and supervises one isolated
 //! `leap-elab lsp-worker` child process per open file, handles header-change worker restarts,
 //! routes notifications/requests/cancellations, and enforces clean LSP `shutdown`/`exit`.
+use crate::lsp::file_map::FileMap;
 use crate::lsp::jsonrpc::{self, ErrorCode, Message, RequestId};
 use crate::lsp::protocol::*;
 use crate::lsp::refs::{
@@ -17,7 +18,6 @@ use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use std::fs::File;
 use std::io::{self, BufReader, BufWriter};
-use std::path::Path;
 use std::process::{Child, ChildStdin, Command, Stdio};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::thread;
@@ -52,6 +52,12 @@ impl WorkerHandle {
         }
         let _ = self.child.kill();
         let _ = self.child.wait();
+    }
+
+    /// Terminate the worker process in the background so `didClose` / Restart File never stalls
+    /// the watchdog event loop waiting for the old process to exit.
+    fn terminate_async(self) {
+        thread::spawn(move || self.terminate());
     }
 }
 
@@ -140,26 +146,35 @@ impl Watchdog {
     ) -> io::Result<()> {
         if let Some(old) = self.workers.remove(&uri) {
             if !preserve_waiters {
-                self.fail_pending_for_uri(&uri, ErrorCode::WorkerExited, "File worker restarted.");
+                self.fail_pending_for_uri(
+                    &uri,
+                    ErrorCode::ContentModified,
+                    &format!("The file worker for {uri} has been restarted."),
+                );
             }
-            old.terminate();
+            old.terminate_async();
         }
         let generation = self.next_gen;
         self.next_gen += 1;
 
-        let setup = crate::cli::resolve_lsp_document(
-            &uri,
-            &text,
-            Path::new(&self.workspace_dir),
-            self.lake_mode,
-            dependency_build_mode,
-        );
-        self.refs.register_worker(
-            &uri,
-            &setup.module_name,
-            &setup.src_search_path,
-            &setup.workspace_modules,
-        );
+        // Immediately advertise processing progress for the entire file (matching stock
+        // `Watchdog.lean:startFileWorker`), so the editor shows activity at once while the worker
+        // resolves workspace setup, rebuilds stale dependencies, or prepares a startup snapshot.
+        let end_pos = FileMap::new(&text).end_position();
+        let init_progress = LeanFileProgressParams {
+            text_document: VersionedTextDocumentIdentifier {
+                uri: uri.clone(),
+                version: Some(version),
+            },
+            processing: vec![LeanFileProgressProcessingInfo {
+                range: Range { start: Position { line: 0, character: 0 }, end: end_pos },
+                kind: LeanFileProgressKind::Processing as u8,
+            }],
+        };
+        let _ = self.write_client(&Message::notification(
+            "$/lean/fileProgress",
+            serde_json::to_value(init_progress).expect("serialize LeanFileProgressParams"),
+        ));
 
         let exe = std::env::current_exe()?;
         let parent = unsafe { libc::getpid() };
@@ -168,13 +183,6 @@ impl Watchdog {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        if !setup.toolchain_dir.as_os_str().is_empty() {
-            cmd.env("LEAP_TOOLCHAIN", &setup.toolchain_dir);
-            cmd.env_remove("LEAP_LEAN_PATH");
-        }
-        if !setup.src_search_path.is_empty() {
-            cmd.env("LEAN_SRC_PATH", &setup.src_search_path);
-        }
         #[cfg(target_os = "linux")]
         {
             use std::os::unix::process::CommandExt;
@@ -228,18 +236,13 @@ impl Watchdog {
             uri: uri.clone(),
             version,
             text,
+            workspace_dir: self.workspace_dir.clone(),
+            lake_mode: self.lake_mode,
             dependency_build_mode,
             incremental_diagnostic_support: self.incremental_diagnostic_support,
             silent_diagnostic_support: self.silent_diagnostic_support,
             has_widgets: self.has_widgets,
             init_params_json: self.init_params_json.clone(),
-            set_dir: setup.set_dir.display().to_string(),
-            file_path: setup.file_path.display().to_string(),
-            module_name: setup.module_name,
-            module_settings: setup.module_settings,
-            natives: setup.natives,
-            precompiled: setup.precompiled,
-            startup_error: setup.startup_error,
         };
         let init_msg = Message::notification(
             "$/leap/workerInit",
@@ -260,7 +263,6 @@ impl Watchdog {
             }
         }
 
-        self.import_data.update(&uri, setup.import_closure);
         self.workers.insert(uri, handle);
         Ok(())
     }
@@ -317,6 +319,14 @@ impl Watchdog {
     }
 
     fn close_all_workers(&mut self) {
+        let uris: Vec<String> = self.workers.keys().cloned().collect();
+        for uri in &uris {
+            self.fail_pending_for_uri(
+                uri,
+                ErrorCode::ContentModified,
+                &format!("The file worker for {uri} has been terminated."),
+            );
+        }
         let workers: Vec<WorkerHandle> = self.workers.drain().map(|(_, w)| w).collect();
         for w in workers {
             w.terminate();
@@ -378,13 +388,21 @@ impl Watchdog {
                     let uri = close.text_document.uri;
                     self.import_data.erase(&uri);
                     self.refs.remove_worker(&uri);
-                    if let Some(worker) = self.workers.remove(&uri) {
-                        self.fail_pending_for_uri(&uri, ErrorCode::WorkerExited, "Document closed.");
-                        worker.terminate();
+                    let removed = self.workers.remove(&uri);
+                    let closed_version = removed.as_ref().map(|w| w.latest_version);
+                    if removed.is_some() {
+                        // Match stock `Watchdog.lean:terminateFileWorker`: fail pending requests
+                        // with `ContentModified` (-32801) rather than `WorkerExited` (-32901),
+                        // so `lean4-infoview` retries cleanly instead of poisoning its RPC session.
+                        self.fail_pending_for_uri(
+                            &uri,
+                            ErrorCode::ContentModified,
+                            &format!("The file worker for {uri} has been terminated."),
+                        );
                     }
                     let clear = PublishDiagnosticsParams {
                         uri,
-                        version: None,
+                        version: closed_version,
                         is_incremental: self.incremental_diagnostic_support.then_some(false),
                         diagnostics: Vec::new(),
                     };
@@ -392,6 +410,9 @@ impl Watchdog {
                         "textDocument/publishDiagnostics",
                         serde_json::to_value(clear).expect("serialize clear diagnostics"),
                     ))?;
+                    if let Some(worker) = removed {
+                        worker.terminate_async();
+                    }
                 }
             }
             "$/cancelRequest" => {
@@ -601,10 +622,13 @@ impl Watchdog {
             return Ok(false);
         };
         let Some(worker) = self.workers.get_mut(&uri) else {
+            // Match stock `Watchdog.lean:forwardRequestToWorker`: clients (including VS Code and
+            // infoview timers) can send requests right after `didClose` or before `didOpen`; reply
+            // with `ContentModified` (-32801) so the client retries instead of showing an error.
             self.write_client(&Message::error(
                 id,
-                ErrorCode::InvalidParams,
-                format!("Cannot find file worker for '{uri}'"),
+                ErrorCode::ContentModified,
+                format!("Cannot process request to closed file '{uri}'"),
             ))?;
             return Ok(false);
         };
@@ -822,6 +846,20 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
             Event::WorkerMsg { uri, generation, msg } => {
                 let is_current = wd.workers.get(&uri).is_some_and(|w| w.generation == generation);
                 if !is_current {
+                    continue;
+                }
+                if let Message::Notification { ref method, ref params } = msg
+                    && method == "$/leap/workerSetup"
+                {
+                    if let Ok(setup) = serde_json::from_value::<WorkerSetupParams>(params.clone()) {
+                        wd.refs.register_worker(
+                            &setup.uri,
+                            &setup.module_name,
+                            &setup.src_search_path,
+                            &setup.workspace_modules,
+                        );
+                        wd.import_data.update(&setup.uri, setup.import_closure);
+                    }
                     continue;
                 }
                 if let Message::Notification { ref method, ref params } = msg
