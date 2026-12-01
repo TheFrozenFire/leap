@@ -57,6 +57,63 @@ theorem ensure_sort_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U3
         have := (Prod.mk.inj (Result.ok_injective h)).1
         cases this
 
+include hF in
+/-- `Checker::local` (`check.rs`): appending a checker local writes its free variable; the engine
+invariant moves to the world of the written engine. -/
+theorem checker_local_inv {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {ty r : U32}
+    {val binder : Option U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en) (hmeta : ck.en.«meta».val = [])
+    (h : check.Checker.local ck ty val binder = ok (r, ck')) :
+    ∃ x : U32, x.val = ck.en.locals.val.length ∧ ck'.en.locals.val = ck.en.locals.val ++ [(ty, val)] ∧
+      ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧ ScopeOnly ck.en.t ck'.en.t ∧
+      arenaCell ck'.en.t.scope.nodes r.val = some (.Free x) ∧
+      ck' = { ck with en := { ck.en with t := ck'.en.t, locals := ck'.en.locals, local_binders := ck'.en.local_binders } } ∧
+      Inv (engineWorld ck'.en) G Δ ck'.en ∧ OuterOK rows ck'.en ∧ ck'.en.«meta».val = [] := by
+  have hsc := checker_local_scope h
+  obtain ⟨x, t', lv, lb, rfl, hx, hlv, hst, hxt, hu, hcell⟩ := checker_local_ok ho.store h
+  obtain ⟨hinv', ho', -⟩ := hinv.term_step hF ho hlv hst (by rw [hu]; exact ho.levels)
+    (ho.inst.scope_grow hsc hxt) hxt (by rw [hu]; exact ArenaExtends.refl _)
+    (fun k y hk => by
+      change ck.en.«meta».val[k]? = some y at hk
+      rw [hmeta] at hk
+      simp at hk)
+    (fun hnil => by rw [hlv] at hnil; simp at hnil)
+  exact ⟨x, hx, hlv, hxt, hsc, hcell, rfl, hinv', ho', hmeta⟩
+
+/-- `Terms::max` (`term.rs`) interns the maximum of two levels. -/
+theorem terms_max_ok {t t' : term.Terms} {a b i : U32} {u v : Lvl} (hw : LevelArenaWF t.u.levels)
+    (ha : LvlEval (arenaCell t.u.levels) a u) (hb : LvlEval (arenaCell t.u.levels) b v)
+    (h : term.Terms.max t a b = ok (i, t')) :
+    t' = { t with u := t'.u } ∧ LevelArenaWF t'.u.levels ∧ ArenaExtends t.u.levels t'.u.levels ∧
+      LvlEval (arenaCell t'.u.levels) i (u.max v) := by
+  unfold term.Terms.max at h
+  obtain ⟨⟨i0, u0⟩, hu, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  unfold term.Universes.max at hu
+  obtain ⟨⟨o, a1, mp⟩, hmm, hu⟩ := bind_eq_ok hu
+  obtain ⟨i1, hexp, hu⟩ := bind_eq_ok hu
+  cases Result.ok_injective hu
+  cases o with
+  | none => simp [core.option.Option.expect] at hexp
+  | some idx =>
+    simp only [core.option.Option.expect] at hexp
+    cases Result.ok_injective hexp
+    obtain ⟨hw', hx, he⟩ := make_max_lvlEval hw ha hb hmm
+    exact ⟨rfl, hw', hx, he⟩
+
+include hF in
+/-- Interning levels only: the term scope is unchanged and the level arena only grows. -/
+theorem _root_.Layered.Nbe.Physical.Inv.levels_step {G : Ghost} {Δ : Ctx} {en : nbe.Engine}
+    {t' : term.Terms} (hinv : Inv (engineWorld en) G Δ en) (ho : OuterOK rows en)
+    (hs : t'.scope = en.t.scope) (hw : LevelArenaWF t'.u.levels)
+    (hx : ArenaExtends en.t.u.levels t'.u.levels) (hinst : InstOK t') :
+    Inv (engineWorld { en with t := t' }) G Δ { en with t := t' } ∧ OuterOK rows { en with t := t' } ∧
+      WorldExtends (engineWorld en) (engineWorld { en with t := t' }) := by
+  have hok : StoreOK t'.u.levels t'.scope := by rw [hs]; exact ho.store.mono_levels hx hw.mem
+  exact hinv.term_step hF ho (lv := en.locals) (lb := en.local_binders) (xs := []) (by simp) hok hw hinst
+    (by rw [hs]; exact ArenaExtends.refl _) hx
+    (fun k y hk => by rw [hs]; exact ho.metas k y hk) (fun hnil => by rw [hs]; exact ho.pin hnil)
+
 #print axioms ensure_sort_ok
 
 end Layered.Check

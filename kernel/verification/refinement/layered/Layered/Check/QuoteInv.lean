@@ -812,17 +812,18 @@ theorem infer_sort_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U
     (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
     (h : check.Checker.infer_sort ck e true = ok (.Ok l, ck')) :
     ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧ ∃ τ u,
+      LvlEval (arenaCell ck'.en.t.u.levels) l u ∧
       Replays (engineWorld ck'.en) G'.locals Δ (.infer .full CEnv.empty e τ) ∧
       Replays (engineWorld ck'.en) G'.locals Δ (.whnf τ (.sort u)) := by
   have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
-  obtain ⟨G1, en1, t1, hp1, hls1, rfl, τ, u, hce⟩ := infer_sort_sound (engineWorld ck.en) ho.pinD2 hinv h
+  obtain ⟨G1, en1, t1, hp1, hls1, rfl, τ, u, hlv, hce⟩ := infer_sort_sound (engineWorld ck.en) ho.pinD2 hinv h
   have hq1 := QuotePost.of_engine ho hp1
   obtain ⟨hinv1, ho1, hX1, hsc1, hxL1⟩ := hq1.inv.level_step hF hq1.outer hls1
   have hq := hq1.trans (QuotePost.of_terms hinv1 ho1 (by rw [hsc1]; exact ArenaExtends.refl _) hxL1
     (by rw [hsc1]; exact ArenaExtends.refl _) hX1)
   have heA : (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e).Allows Δ :=
     evalOrigin_allows_of_env hrootA
-  refine ⟨G1, hq, rfl, τ, u, ?_, ?_⟩
+  refine ⟨G1, hq, rfl, τ, u, hlv, ?_, ?_⟩
   · exact (Replays.of_frames (fun Δ' hf => (hce Δ' hf).1) heA).mono hq.wx (fun _ _ _ h => h)
   · exact (Replays.of_frames (fun Δ' hf => (hce Δ' hf).2) heA).mono hq.wx (fun _ _ _ h => h)
 
@@ -845,14 +846,14 @@ theorem certify_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
       have := (Prod.mk.inj (Result.ok_injective h)).1
       cases this
     | Ok l1 =>
-      obtain ⟨G1, hq1, hck1, τe, ue, hre1, hre2⟩ := infer_sort_post hF hinv ho hs1
+      obtain ⟨G1, hq1, hck1, τe, ue, -, hre1, hre2⟩ := infer_sort_post hF hinv ho hs1
       obtain ⟨⟨r1, ck2⟩, hs2, h⟩ := bind_eq_ok h
       cases r1 with
       | Err _ =>
         have := (Prod.mk.inj (Result.ok_injective h)).1
         cases this
       | Ok l2 =>
-        obtain ⟨G2, hq2, hck2, τw, uw, hrw1, hrw2⟩ := infer_sort_post hF hq1.inv hq1.outer hs2
+        obtain ⟨G2, hq2, hck2, τw, uw, -, hrw1, hrw2⟩ := infer_sort_post hF hq1.inv hq1.outer hs2
         obtain ⟨⟨r2, ck3⟩, hd, h⟩ := bind_eq_ok h
         cases r2 with
         | Err _ =>
