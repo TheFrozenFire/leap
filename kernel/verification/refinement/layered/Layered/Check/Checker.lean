@@ -1,4 +1,5 @@
 import Layered.Check.CheckTyped
+import Layered.Check.Instantiate
 
 /-!
 # The Term-Level Checker (`check.rs`: `Checker`)
@@ -60,61 +61,62 @@ theorem checker_with_safety_inv {W : World} {G : Ghost} {t : term.Terms}
   obtain ⟨G', Δ, hgrown, rest⟩ := checker_with_safety_grown_inv hstore h
   exact ⟨G', Δ, hgrown ck.en.t ck.en.locals ck.en.local_binders hw, rest⟩
 
-/-- `Engine::export_level` (`nbe.rs`) writes only the engine's terms. -/
+/-- `Engine::export_level` (`nbe.rs`) writes only the engine's terms, by interning levels. -/
 theorem export_level_frame :
     ∀ (self : nbe.Engine) (l : U32) (out : U32 × nbe.Engine),
-      nbe.Engine.export_level self l = ok out → ∃ t', out.2 = { self with t := t' } := by
+      nbe.Engine.export_level self l = ok out → ∃ t', out.2 = { self with t := t' } ∧ LevelSteps self.t t' := by
   partial_induct nbe.Engine.export_level
   intro loop ih self l out h
   obtain ⟨i, _, h⟩ := bind_eq_ok h
   obtain ⟨u, _, h⟩ := bind_eq_ok h
   cases u with
   | Zero =>
-    obtain ⟨⟨i1, t⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i1, t⟩, hl, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨t, rfl⟩
+    exact ⟨t, rfl, .step .refl hl⟩
   | Param _ =>
-    obtain ⟨⟨i1, t⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨⟨i1, t⟩, hl, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    exact ⟨t, rfl⟩
+    exact ⟨t, rfl, .step .refl hl⟩
   | Succ a =>
     obtain ⟨⟨i1, self1⟩, h1, h⟩ := bind_eq_ok h
-    obtain ⟨t1, ht1⟩ := ih _ _ _ h1
-    obtain ⟨⟨i2, t⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨t1, ht1, hs1⟩ := ih _ _ _ h1
+    obtain ⟨⟨i2, t⟩, hl, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    refine ⟨t, ?_⟩
     simp only at ht1
-    rw [ht1]
+    subst ht1
+    exact ⟨t, rfl, .step hs1 hl⟩
   | Max a b =>
     obtain ⟨⟨i1, self1⟩, h1, h⟩ := bind_eq_ok h
-    obtain ⟨t1, ht1⟩ := ih _ _ _ h1
+    obtain ⟨t1, ht1, hs1⟩ := ih _ _ _ h1
     obtain ⟨⟨i2, self2⟩, h2, h⟩ := bind_eq_ok h
-    obtain ⟨t2, ht2⟩ := ih _ _ _ h2
-    obtain ⟨⟨i3, t⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨t2, ht2, hs2⟩ := ih _ _ _ h2
+    obtain ⟨⟨i3, t⟩, hl, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    refine ⟨t, ?_⟩
     simp only at ht1 ht2
-    rw [ht2, ht1]
+    subst ht1 ht2
+    exact ⟨t, rfl, .step (hs1.trans hs2) hl⟩
   | IMax a b =>
     obtain ⟨⟨i1, self1⟩, h1, h⟩ := bind_eq_ok h
-    obtain ⟨t1, ht1⟩ := ih _ _ _ h1
+    obtain ⟨t1, ht1, hs1⟩ := ih _ _ _ h1
     obtain ⟨⟨i2, self2⟩, h2, h⟩ := bind_eq_ok h
-    obtain ⟨t2, ht2⟩ := ih _ _ _ h2
-    obtain ⟨⟨i3, t⟩, _, h⟩ := bind_eq_ok h
+    obtain ⟨t2, ht2, hs2⟩ := ih _ _ _ h2
+    obtain ⟨⟨i3, t⟩, hl, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
-    refine ⟨t, ?_⟩
     simp only at ht1 ht2
-    rw [ht2, ht1]
+    subst ht1 ht2
+    exact ⟨t, rfl, .step (hs1.trans hs2) hl⟩
 
 /-- `Checker::infer_sort` (`check.rs:326-337`): a successful call certifies that `e` infers, in
 every frame of the checker's scope that the source term's origin allows, to a type whose weak head
-is a sort; the checker's engine afterwards is a post-state of `Inv` except for its terms. -/
+is a sort; the checker's engine afterwards is a post-state of `Inv` except for its terms, which
+intern levels. -/
 theorem infer_sort_sound (W : World) (hPinD2 : PinD2StringFallback W)
     {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv W G Δ ck.en)
     (h : check.Checker.infer_sort ck e true = ok (.Ok l, ck')) :
-    ∃ G' en1 t', EnginePost W G Δ ck.en en1 G' ∧ ck' = { ck with en := { en1 with t := t' } } ∧
-      ∃ τ u, ∀ Δ', OFrame G'.locals Δ (evalOrigin W Δ G.handles nbe.ROOT e) Δ' →
+    ∃ G' en1 t', EnginePost W G Δ ck.en en1 G' ∧ LevelSteps en1.t t' ∧
+      ck' = { ck with en := { en1 with t := t' } } ∧ ∃ τ u, ∀ Δ', OFrame G'.locals Δ (evalOrigin W Δ G.handles nbe.ROOT e) Δ' →
         Derives W Δ' (.infer .full CEnv.empty e τ) ∧ Derives W Δ' (.whnf τ (.sort u)) := by
   have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W hPinD2
   have hSL : SortLevelSpec W nbe.Engine.sort_level := engine_sort_level_sound W hPinD2
@@ -154,10 +156,10 @@ theorem infer_sort_sound (W : World) (hPinD2 : PinD2StringFallback W)
       cases Result.ok_injective hme
       obtain ⟨⟨i, e1⟩, hex, h⟩ := bind_eq_ok h
       cases Result.ok_injective h
-      obtain ⟨t', ht'⟩ := export_level_frame _ _ _ hex
+      obtain ⟨t', ht', hls⟩ := export_level_frame _ _ _ hex
       simp only at ht'
       obtain ⟨u, _, hwh⟩ := hslOut
-      refine ⟨G2, en1, t', hp1.trans hp2, by rw [ht'], τ, u, fun Δ' hf => ⟨?_, ?_⟩⟩
+      refine ⟨G2, en1, t', hp1.trans hp2, hls, by rw [ht'], τ, u, fun Δ' hf => ⟨?_, ?_⟩⟩
       · exact ScopedEvidence.oreplay hp1.inv.frame.scopeEntry hvEv' (.refl _)
           (fun c i l h => hp2.ghost.locals c i l h) Δ' hf
       · exact Evidence.oreplay hwh hvUs (fun _ _ _ h => h) Δ' hf
@@ -194,19 +196,19 @@ theorem infer_sort_closed_sound (W : World) (hPinD2 : PinD2StringFallback W)
     {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
     (hinv : Inv W G Δ ck.en) (hnf : ¬ HasFree W e)
     (h : check.Checker.infer_sort ck e true = ok (.Ok l, ck')) :
-    ∃ G' en1 t', EnginePost W G Δ ck.en en1 G' ∧ ck' = { ck with en := { en1 with t := t' } } ∧
-      ∃ τ u, ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧ Δ0.depth = Δ.depth ∧
+    ∃ G' en1 t', EnginePost W G Δ ck.en en1 G' ∧ LevelSteps en1.t t' ∧
+      ck' = { ck with en := { en1 with t := t' } } ∧ ∃ τ u, ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧ Δ0.depth = Δ.depth ∧
         Δ0.params = Δ.params ∧ Δ0.scope = Δ.scope ∧ Δ0.unsafe_ = Δ.unsafe_ ∧
         Δ0.partial_ = Δ.partial_ ∧
         Derives W Δ0 (.infer .full CEnv.empty e τ) ∧ Derives W Δ0 (.whnf τ (.sort u)) := by
-  obtain ⟨G', en1, t', hp, hck, τ, u, hd⟩ := infer_sort_sound W hPinD2 hinv h
+  obtain ⟨G', en1, t', hp, hls, hck, τ, u, hd⟩ := infer_sort_sound W hPinD2 hinv h
   obtain ⟨c, hc⟩ := Inv.exists_fresh_context hp.inv
   have hor : evalOrigin W Δ G.handles nbe.ROOT e = .independent := by
     rw [evalOrigin_no_free hnf, hinv.cache.substRootsOrigin.1]
   let Δ0 : Ctx := { Δ with context := c, locals := fun _ => none }
   have hf : OFrame G'.locals Δ (evalOrigin W Δ G.handles nbe.ROOT e) Δ0 :=
     ⟨fun i => (hc i).symm, rfl, rfl, rfl, rfl, by rw [hor]; trivial⟩
-  exact ⟨G', en1, t', hp, hck, τ, u, Δ0, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, hd Δ0 hf⟩
+  exact ⟨G', en1, t', hp, hls, hck, τ, u, Δ0, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, hd Δ0 hf⟩
 
 #print axioms checker_with_safety_inv
 #print axioms infer_sort_sound

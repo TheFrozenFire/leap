@@ -1068,6 +1068,29 @@ theorem terms_level_ok {t t' : term.Terms} {n : level_ast.Univ} {r : U32}
   obtain ⟨hw', hx, hc⟩ := universes_level_spec hw hu
   exact ⟨rfl, hok.mono_levels hx hw'.mem, hw', hinst.level_grow hx, hx, hc⟩
 
+/-- `t'` is `t` after interning a sequence of levels. -/
+inductive LevelSteps (t : term.Terms) : term.Terms → Prop where
+  | refl : LevelSteps t t
+  | step {t1 t2 : term.Terms} {n : level_ast.Univ} {r : U32} :
+      LevelSteps t t1 → term.Terms.level t1 n = ok (r, t2) → LevelSteps t t2
+
+theorem LevelSteps.trans {a b c : term.Terms} (h1 : LevelSteps a b) (h2 : LevelSteps b c) : LevelSteps a c := by
+  induction h2 with
+  | refl => exact h1
+  | step _ hl ih => exact .step ih hl
+
+/-- Interning levels keeps the term scope and the store invariants, and only extends the levels. -/
+theorem LevelSteps.ok {t t' : term.Terms} (h : LevelSteps t t') (hok : StoreOK t.u.levels t.scope)
+    (hw : LevelArenaWF t.u.levels) (hinst : InstOK t) :
+    t'.scope = t.scope ∧ StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
+      ArenaExtends t.u.levels t'.u.levels := by
+  induction h with
+  | refl => exact ⟨rfl, hok, hw, hinst, ArenaExtends.refl _⟩
+  | step _ hl ih =>
+    obtain ⟨hs, hok1, hw1, hi1, hx1⟩ := ih
+    obtain ⟨ht2, hok2, hw2, hi2, hx2, -⟩ := terms_level_ok hok1 hw1 hi1 hl
+    exact ⟨by rw [ht2]; exact hs, hok2, hw2, hi2, hx1.trans hx2⟩
+
 #print axioms instantiate_levels_ok
 
 end Layered.Check

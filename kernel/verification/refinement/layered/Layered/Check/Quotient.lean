@@ -342,7 +342,7 @@ theorem check_quotient_type_sound (W : World) (hPinD2 : PinD2StringFallback W)
   obtain ⟨hT, ck6, l, hg, hne, -, -, -, -, hinf⟩ := check_quotient_type_sig hok hty h
   refine ⟨hT, ck6, hg, hne, fun hw hnf => ?_⟩
   obtain ⟨t6, lv, lb, xs, rfl, _⟩ := hg
-  obtain ⟨_, _, _, _, _, τ, u', Δ0, hD⟩ :=
+  obtain ⟨_, _, _, _, _, _, τ, u', Δ0, hD⟩ :=
     infer_sort_closed_sound W hPinD2 (hgrown t6 lv lb hw) hnf hinf
   exact ⟨τ, u', Δ0, hD⟩
 

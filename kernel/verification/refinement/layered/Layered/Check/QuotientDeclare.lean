@@ -46,22 +46,32 @@ theorem check_closed_ok {inp : parse.Input} {n root : U32}
     obtain ⟨_, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
 
-/-- `builtins::validate` (`builtins.rs:68-77`) accepts a declaration with a quotient name only when
-it is safe. -/
+/-- The quotient names have no reserved shape. -/
+theorem reserved_shape_quot {x : Str}
+    (hx : x = toStr "Quot" ∨ x = toStr "Quot.mk" ∨ x = toStr "Quot.lift" ∨ x = toStr "Quot.ind") :
+    builtins.reserved_shape x = ok none := by
+  unfold builtins.reserved_shape
+  simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok]
+  rcases hx with rfl | rfl | rfl | rfl <;>
+    simp (disch := (rw [U32.max_eq]; decide)) [toStr_eq_iff]
+
+/-- `builtins::validate` (`builtins.rs:68-77`) accepts a quotient declaration with a quotient name
+only when it is safe, and leaves the terms unchanged. -/
 theorem validate_quotient_safe {t t' : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
-    {d : env.Decl} {nm : alloc.sync.Arc Str}
+    {d : env.Decl} {nm : alloc.sync.Arc Str} {k : String}
     (hname : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index ev.names
       (UScalar.cast .Usize d.name) = ok nm)
-    (hq : builtins.quotient_name nm = ok true)
+    (hq : builtins.quotient_name nm = ok true) (hs : builtins.reserved_shape nm = ok none)
+    (hk : d.kind = .Quot k)
     (h : builtins.validate t ev ctx d = ok (.Ok (), t')) :
-    d.unsafe_ = false ∧ d.«partial» = false := by
+    d.unsafe_ = false ∧ d.«partial» = false ∧ t' = t := by
   unfold builtins.validate at h
-  simp only [env.Environment.impl.names, lift, bind_ok, hname, alloc.sync.Arc.as_ref, hq] at h
-  obtain ⟨shape, _, h⟩ := bind_eq_ok h
-  simp only [↓reduceIte, bind_ok] at h
+  simp only [env.Environment.impl.names, lift, bind_ok, hname, alloc.sync.Arc.as_ref, hq, hs,
+    ↓reduceIte] at h
   cases hu : d.unsafe_
   · cases hp : d.«partial»
-    · exact ⟨rfl, rfl⟩
+    · simp only [hu, hp, hk, Bool.false_eq_true, ↓reduceIte, bind_ok] at h
+      exact ⟨rfl, rfl, (Prod.mk.inj (Result.ok_injective h)).2.symm⟩
     · simp only [hu, hp, Bool.false_eq_true, ↓reduceIte] at h
       obtain ⟨_, _, h⟩ := bind_eq_ok h
       obtain ⟨_, _, h⟩ := bind_eq_ok h

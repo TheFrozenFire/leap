@@ -218,12 +218,20 @@ private theorem ind_fits : "ind".toByteArray.size ≤ U32.max := by
   have := Char.utf8Size_le_four 'd'
   omega
 
-private theorem ctor_fits : "ctor".toByteArray.size ≤ U32.max := by
+theorem ctor_fits : "ctor".toByteArray.size ≤ U32.max := by
   rw [String.size_toByteArray, u32_max_eq,
     show "ctor" = (((("".push 'c').push 't').push 'o').push 'r') from rfl]
   simp only [String.utf8ByteSize_push, String.utf8ByteSize_empty]
   have := Char.utf8Size_le_four 'c'; have := Char.utf8Size_le_four 't'
   have := Char.utf8Size_le_four 'o'; have := Char.utf8Size_le_four 'r'
+  omega
+
+theorem type_fits : "type".toByteArray.size ≤ U32.max := by
+  rw [String.size_toByteArray, u32_max_eq,
+    show "type" = (((("".push 't').push 'y').push 'p').push 'e') from rfl]
+  simp only [String.utf8ByteSize_push, String.utf8ByteSize_empty]
+  have := Char.utf8Size_le_four 't'; have := Char.utf8Size_le_four 'y'
+  have := Char.utf8Size_le_four 'p'; have := Char.utf8Size_le_four 'e'
   omega
 
 /-- A `String` converts to `Str` its bytes, so conversion is injective on texts that fit. -/
@@ -254,6 +262,22 @@ theorem strOfString_eq_toStr {a b : String} {x : Str} (hx : StdModel.strOfString
         simp only [Slice.from_val, toStrOfLe]
         exact List.map_congr_left (fun _ _ => UScalar.eq_of_val_eq rfl))
   · simp at hx
+
+/-- Literal conversion is injective on texts that fit. -/
+theorem toStr_eq_iff {a b : String} (ha : a.toByteArray.size ≤ U32.max) (hb : b.toByteArray.size ≤ U32.max) :
+    toStr a = toStr b ↔ a = b := by
+  obtain ⟨x, hx⟩ : ∃ x, StdModel.strOfString a = ok x := by
+    unfold StdModel.strOfString
+    dsimp only
+    split
+    · exact ⟨_, rfl⟩
+    · rename_i hh
+      have hp := Slice.property (toStr a)
+      rw [toStr_eq a ha] at hp
+      simp only [toStrOfLe, Slice.from_val, List.length_map] at hp hh
+      exact absurd hp hh
+  rw [← (strOfString_eq_toStr hx ha).mpr rfl]
+  exact strOfString_eq_toStr hx hb
 
 private theorem str_eq_val {a b : Str} :
     Str.Insts.CoreCmpPartialEqStr.eq a b = ok (decide (a = b)) := by
