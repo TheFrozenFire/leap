@@ -471,3 +471,10 @@ fn lean_command_elaborates_parser_declaration() {
         ("CompPoly", include_str!("../fixtures/tagged_region_root.lean")),
     ]);
 }
+
+/// Unifying a `let`-bound structure through a projection chain must reuse `defeq_local` across
+/// rolled-back speculative checkpoints instead of re-evaluating the chain exponentially.
+#[test]
+fn let_subalgebra_tc_stays_within_stock_budget() {
+    check_project(&[("CompPoly", include_str!("../fixtures/let_subalgebra_tc_budget.lean"))]);
+}
