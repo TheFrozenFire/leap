@@ -1,7 +1,7 @@
 import Layered.Nbe.Physical.CoreBodies
 import Layered.Nbe.Physical.Checkpoint
 import Layered.Nbe.Physical.InvBatchB
-import Layered.Nbe.Physical.InvBatchC1
+import Layered.Nbe.Physical.InvBatchC2
 
 /-!
 # Route L Physical-Half Contracts on the 178-Component `Proof.Core` Block
@@ -1580,6 +1580,342 @@ def IncrementOperandSpec (W : World)
       | .Ok (some bu) =>
         Evidence W G'.locals ((G.handles.val root).join (G.handles.val one)) (.asNat aRoot bu.val)
 
+/-! ### 4d. Batch C2 Component Contracts (`IotaHelpers`, `IotaQuot`) -/
+
+def KConstructorSpec (W : World)
+    (fn : nbe.Engine → U32 → Usize → nbe.V →
+      Result ((core.result.Result (Option nbe.V) nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {induct : U32} {params : Usize} {major : nbe.V}
+    {m : CVal} {r : core.result.Result (Option nbe.V) nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) major m → m.Below en.d.val →
+    (G.handles.val major).Allows Δ →
+    fn en induct params major = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok none => True
+      | .Ok (some c) =>
+        ∃ vc, ReadsVal (EngineRd en') c vc ∧ ScopedBy m.Below vc ∧
+          UsableBy (G.handles.val major) (G'.handles.val c) ∧
+          Evidence W G'.locals (G.handles.val major) (.kCtor induct params.val m vc)
+
+def StructureEtaLoopSpec (W : World)
+    (fn : core.ops.range.Range Usize → nbe.Engine → U32 → nbe.V →
+      smallvec.SmallVec (Array nbe.V 16#usize) nbe.V →
+      Result (_root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V 16#usize) nbe.V))
+        ((core.result.Result nbe.V nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range Usize} {en : nbe.Engine}
+    {induct : U32} {major : nbe.V}
+    {ctor_args : smallvec.SmallVec (Array nbe.V 16#usize) nbe.V}
+    {m : CVal}
+    {out : _root_.Sum (nbe.Engine × (smallvec.SmallVec (Array nbe.V 16#usize) nbe.V))
+      ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)},
+    Inv W G Δ en → ReadsVal (EngineRd en) major m → m.Below en.d.val →
+    (G.handles.val major).Allows Δ →
+    iter.start.val ≤ iter.«end».val → iter.«end».val ≤ 2 ^ 32 →
+    fn iter en induct major ctor_args = ok out →
+    (∀ res en', out = _root_.Sum.inr (res, en') →
+      ∃ G' err, res = core.result.Result.Err err ∧ EnginePost W G Δ en en' G') ∧
+    (∀ en' ctor_args', out = _root_.Sum.inl (en', ctor_args') →
+      ∃ G' projVs projVals, EnginePost W G Δ en en' G' ∧
+        ctor_args'.data.val = ctor_args.data.val ++ projVs ∧
+        List.Forall₂ (ReadsVal (EngineRd en')) projVs projVals ∧
+        projVals.length = iter.«end».val - iter.start.val ∧
+        (∀ v ∈ projVs, UsableBy (G.handles.val major) (G'.handles.val v)) ∧
+        (∀ a ∈ projVals, ScopedBy m.Below a) ∧
+        (∀ (j : Nat) (hj : j < projVals.length),
+          Evidence W G'.locals (G.handles.val major)
+            (.project m induct (iter.start.val + j) (projVals[j]'hj))))
+
+def StructureEtaSpec (W : World)
+    (fn : nbe.Engine → U32 → nbe.V → Bool →
+      Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {induct : U32} {major : nbe.V} {singleRule : Bool}
+    {m : CVal} {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) major m → m.Below en.d.val →
+    (G.handles.val major).Allows Δ →
+    fn en induct major singleRule = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok out =>
+        ∃ b, ReadsVal (EngineRd en') out b ∧ ScopedBy m.Below b ∧
+          UsableBy (G.handles.val major) (G'.handles.val out) ∧
+          (b = m ∨ Evidence W G'.locals (G.handles.val major) (.structEta induct m b))
+
+def ProofOnlyLoopPost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
+    (o : LocalOrigin) (T : CVal) (rem : List CVal)
+    (r : core.result.Result Bool nbe.Failure) : Prop :=
+  ∃ G', EnginePost W G Δ en en' G' ∧
+    match r with
+    | .Err _ => True
+    | .Ok false => True
+    | .Ok true =>
+      ∃ Tf, Evidence W G'.locals o (.instMany T rem Tf) ∧
+        Evidence W G'.locals o (.fieldsProofs Tf)
+
+def ProofOnlyLoopSpec (W : World)
+    (fn : core.ops.range.Range Usize → nbe.Engine → U32 → nbe.List → U32 → Usize →
+      alloc.vec.Vec U32 → U32 → alloc.vec.Vec U32 → U32 → Usize → Usize → Bool → Bool →
+      Usize → alloc.vec.Vec U32 → U32 → U32 → Bool → Bool → Option (alloc.sync.Arc env.Identity) →
+      nbe.V → Usize → Slice expr_ast.Node → Slice scope_backend.Meta →
+      env.Environment → synthetic.Context → env.Environment → synthetic.Context →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Result (_root_.Sum ((core.result.Result Bool nbe.Failure) × nbe.Engine)
+        ((core.result.Result Bool nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range Usize} {en : nbe.Engine}
+    {induct : U32} {ls : nbe.List} {sp : U32} {params : Usize}
+    {ctors : alloc.vec.Vec U32} {i : U32} {v : alloc.vec.Vec U32} {i1 : U32}
+    {params1 i2 : Usize} {b b1 : Bool} {i3 : Usize} {v1 : alloc.vec.Vec U32}
+    {i4 i5 : U32} {b2 b3 : Bool} {oId : Option (alloc.sync.Arc env.Identity)}
+    {ty : nbe.V} {start : Usize}
+    {s : Slice expr_ast.Node} {s1 : Slice scope_backend.Meta}
+    {e : env.Environment} {c : synthetic.Context}
+    {e1 : env.Environment} {c1 : synthetic.Context}
+    {s2 : Slice expr_ast.Node} {s3 : Slice scope_backend.Meta}
+    {e2 : env.Environment} {c2 : synthetic.Context}
+    {bvs : List nbe.V} {targs : List CVal} {T : CVal} {o : LocalOrigin}
+    {out : _root_.Sum ((core.result.Result Bool nbe.Failure) × nbe.Engine)
+      ((core.result.Result Bool nbe.Failure) × nbe.Engine)},
+    Inv W G Δ en →
+    iter.start.val ≤ iter.«end».val →
+    iter.«end».val ≤ bvs.length →
+    (∀ j < iter.«end».val, en.s.spine_args.val[start.val + j]? = bvs[j]?) →
+    List.Forall₂ (ReadsVal (EngineRd en)) bvs targs →
+    (∀ a ∈ targs, a.Below en.d.val) →
+    ReadsVal (EngineRd en) ty T → T.Below en.d.val →
+    o.Allows Δ → UsableBy o (G.handles.val ty) →
+    (∀ u ∈ bvs, UsableBy o (G.handles.val u)) →
+    fn iter en induct ls sp params ctors i v i1 params1 i2 b b1 i3 v1 i4 i5 b2 b3 oId ty start
+      s s1 e c e1 c1 s2 s3 e2 c2 = ok out →
+    (∀ res en', out = _root_.Sum.inl (res, en') →
+      ProofOnlyLoopPost W G Δ en en' o T ((targs.take iter.«end».val).drop iter.start.val) res) ∧
+    (∀ res en', out = _root_.Sum.inr (res, en') →
+      ProofOnlyLoopPost W G Δ en en' o T ((targs.take iter.«end».val).drop iter.start.val) res)
+
+def ProofOnlySpec (W : World)
+    (fn : nbe.Engine → U32 → nbe.List → U32 →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {induct : U32} {ls : nbe.List} {sp : U32}
+    {us : List Lvl} {bvs : List nbe.V} {targs : List CVal} {o : LocalOrigin}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → (EngineRd en).LvlsReads ls us →
+    Reads (EngineRd en) .spine sp targs → SpineHandles (EngineRd en) sp bvs →
+    (∀ a ∈ targs, a.Below en.d.val) →
+    (∀ d params ni ctors rec refl nst all res idx, W.decl induct = some d →
+      d.kind = .Inductive params ni ctors rec refl nst all res idx → params.val ≤ targs.length) →
+    o.Allows Δ → (∀ u ∈ bvs, UsableBy o (G.handles.val u)) →
+    fn en induct ls sp = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok false => True
+      | .Ok true => Evidence W G'.locals o (.proofOnly induct us targs)
+
+def FieldsAreProofsSpec (W : World)
+    (fn : nbe.Engine → nbe.V →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {ty : nbe.V} {T : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) ty T → T.Below en.d.val →
+    (G.handles.val ty).Allows Δ →
+    fn en ty = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok false => True
+      | .Ok true => Evidence W G'.locals (G.handles.val ty) (.fieldsProofs T)
+
+def FieldsAreProofsClosureSpec (W : World)
+    (fn : nbe.Engine.fields_are_proofs.closure → (nbe.Engine × nbe.V) →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {p x : nbe.V} {P a : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) p P → IsPi P → P.Below en.d.val →
+    ReadsVal (EngineRd en) x a → a.Below en.d.val →
+    (G.handles.val p).Allows Δ → (G.handles.val x).Allows Δ →
+    fn p (en, x) = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok false => True
+      | .Ok true =>
+        ∃ B, Evidence W G'.locals ((G.handles.val p).join (G.handles.val x)) (.inst P a B) ∧
+          Evidence W G'.locals ((G.handles.val p).join (G.handles.val x)) (.fieldsProofs B)
+
+def MajorPremiseLoopPost (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
+    (o : LocalOrigin) (T : CVal) (rem : List CVal)
+    (r : core.result.Result nbe.V nbe.Failure) : Prop :=
+  ∃ G', EnginePost W G Δ en en' G' ∧
+    match r with
+    | .Err _ => True
+    | .Ok dom =>
+      ∃ Tf P D, ReadsVal (EngineRd en') dom D ∧
+        ScopedBy (fun k => T.Below k ∧ ∀ a ∈ rem, a.Below k) D ∧
+        UsableBy o (G'.handles.val dom) ∧
+        Evidence W G'.locals o (.instMany T rem Tf) ∧
+        Evidence W G'.locals o (.whnf Tf P) ∧ IsPi P ∧
+        Evidence W G'.locals o (.dom P D)
+
+def MajorPremiseLoopSpec (W : World)
+    (fn : Slice nbe.V → core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter nbe.V) →
+      nbe.Engine → U32 → nbe.List → nbe.V →
+      Result (_root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
+        ((core.result.Result nbe.V nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {«prefix» : Slice nbe.V}
+    {iter : core.iter.adapters.enumerate.Enumerate (core.slice.iter.Iter nbe.V)}
+    {en : nbe.Engine} {n : U32} {levels : nbe.List} {ty : nbe.V}
+    {us : List Lvl} {preVals : List CVal} {T : CVal} {o : LocalOrigin}
+    {out : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)
+      ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)},
+    Inv W G Δ en → (EngineRd en).LvlsReads levels us →
+    iter.iter.slice.val = «prefix».val → iter.count.val = iter.iter.i →
+    iter.iter.i ≤ «prefix».val.length →
+    List.Forall₂ (ReadsVal (EngineRd en)) «prefix».val preVals →
+    (∀ a ∈ preVals, a.Below en.d.val) →
+    ReadsVal (EngineRd en) ty T → T.Below en.d.val →
+    o.Allows Δ → UsableBy o (G.handles.val ty) →
+    (∀ u ∈ «prefix».val, UsableBy o (G.handles.val u)) →
+    fn «prefix» iter en n levels ty = ok out →
+    (∀ res en', out = _root_.Sum.inl (res, en') →
+      MajorPremiseLoopPost W G Δ en en' o T (preVals.drop iter.iter.i) res) ∧
+    (∀ res en', out = _root_.Sum.inr (res, en') →
+      MajorPremiseLoopPost W G Δ en en' o T (preVals.drop iter.iter.i) res)
+
+def MajorPremiseSpec (W : World)
+    (fn : nbe.Engine → U32 → nbe.List → Slice nbe.V →
+      Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.List} {«prefix» : Slice nbe.V}
+    {us : List Lvl} {preVals : List CVal} {o : LocalOrigin}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → (EngineRd en).LvlsReads levels us →
+    List.Forall₂ (ReadsVal (EngineRd en)) «prefix».val preVals →
+    (∀ a ∈ preVals, a.Below en.d.val) →
+    o.Allows Δ → (∀ u ∈ «prefix».val, UsableBy o (G.handles.val u)) →
+    fn en n levels «prefix» = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok dom =>
+        ∃ D, ReadsVal (EngineRd en') dom D ∧
+          ScopedBy (fun k => ∀ a ∈ preVals, a.Below k) D ∧
+          UsableBy o (G'.handles.val dom) ∧
+          Evidence W G'.locals o (.majorPremise n us preVals D)
+
+def ConstructorOfFamilyLoopSpec (W : World)
+    (fn : core.ops.range.Range Usize → nbe.Engine → U32 → nbe.List → U32 → Usize →
+      nbe.V → nbe.V → U32 → nbe.List → U32 → Usize → Usize →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range Usize} {en : nbe.Engine}
+    {induct : U32} {levels : nbe.List} {sp : U32} {params : Usize}
+    {expected expected1 : nbe.V} {en_ : U32} {el : nbe.List} {esp : U32} {cs es : Usize}
+    {s : Slice expr_ast.Node} {s1 : Slice scope_backend.Meta}
+    {e : env.Environment} {c : synthetic.Context}
+    {s2 : Slice expr_ast.Node} {s3 : Slice scope_backend.Meta}
+    {e1 : env.Environment} {c1 : synthetic.Context}
+    {cVs eVs : List nbe.V} {cArgs eArgs : List CVal} {o : LocalOrigin}
+    {out : _root_.Sum nbe.Engine ((core.result.Result Bool nbe.Failure) × nbe.Engine)},
+    Inv W G Δ en →
+    iter.start.val ≤ iter.«end».val →
+    iter.«end».val ≤ cVs.length → iter.«end».val ≤ eVs.length →
+    (∀ j < iter.«end».val, en.s.spine_args.val[cs.val + j]? = cVs[j]?) →
+    (∀ j < iter.«end».val, en.s.spine_args.val[es.val + j]? = eVs[j]?) →
+    List.Forall₂ (ReadsVal (EngineRd en)) cVs cArgs →
+    List.Forall₂ (ReadsVal (EngineRd en)) eVs eArgs →
+    (∀ a ∈ cArgs, a.Below en.d.val) → (∀ a ∈ eArgs, a.Below en.d.val) →
+    o.Allows Δ →
+    (∀ u ∈ cVs, UsableBy o (G.handles.val u)) → (∀ u ∈ eVs, UsableBy o (G.handles.val u)) →
+    fn iter en induct levels sp params expected expected1 en_ el esp cs es
+      s s1 e c s2 s3 e1 c1 = ok out →
+    (∀ en', out = _root_.Sum.inl en' →
+      ∃ G', EnginePost W G Δ en en' G' ∧
+        Evidence W G'.locals o
+          (.convArgs ((cArgs.take iter.«end».val).drop iter.start.val)
+            ((eArgs.take iter.«end».val).drop iter.start.val))) ∧
+    (∀ res en', out = _root_.Sum.inr (res, en') →
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ b, res = .Ok b → b = false))
+
+def ConstructorOfFamilySpec (W : World)
+    (fn : nbe.Engine → U32 → nbe.List → U32 → Usize → nbe.V →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {induct : U32} {levels : nbe.List} {sp : U32}
+    {params : Usize} {expected : nbe.V}
+    {us : List Lvl} {cVs : List nbe.V} {cArgs : List CVal} {E : CVal} {o : LocalOrigin}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → (EngineRd en).LvlsReads levels us →
+    Reads (EngineRd en) .spine sp cArgs → SpineHandles (EngineRd en) sp cVs →
+    params.val ≤ cArgs.length → (∀ a ∈ cArgs, a.Below en.d.val) →
+    ReadsVal (EngineRd en) expected E → E.Below en.d.val →
+    o.Allows Δ → UsableBy o (G.handles.val expected) →
+    (∀ u ∈ cVs, UsableBy o (G.handles.val u)) →
+    fn en induct levels sp params expected = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok false => True
+      | .Ok true =>
+        ∃ cls iargs,
+          Evidence W G'.locals o (.whnf E (.neutral (.const induct us cls) iargs)) ∧
+          params.val ≤ iargs.length ∧
+          Evidence W G'.locals o (.convArgs (cArgs.take params.val) (iargs.take params.val))
+
+def SameFamilyLoopSpec (W : World)
+    (fn : core.ops.range.Range Usize → nbe.Engine → nbe.V → nbe.V → nbe.V → nbe.V →
+      U32 → nbe.List → U32 → U32 → nbe.List → U32 → Usize → Usize → Usize →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Slice expr_ast.Node → Slice scope_backend.Meta → env.Environment → synthetic.Context →
+      Result (_root_.Sum nbe.Engine ((core.result.Result Bool nbe.Failure) × nbe.Engine))) : Prop :=
+  ∀ {G Δ} {iter : core.ops.range.Range Usize} {en : nbe.Engine}
+    {actual expected actual1 expected1 : nbe.V}
+    {an : U32} {al : nbe.List} {asp en_ : U32} {el : nbe.List} {esp : U32}
+    {as_ es len : Usize}
+    {s : Slice expr_ast.Node} {s1 : Slice scope_backend.Meta}
+    {e : env.Environment} {c : synthetic.Context}
+    {s2 : Slice expr_ast.Node} {s3 : Slice scope_backend.Meta}
+    {e1 : env.Environment} {c1 : synthetic.Context}
+    {s4 : Slice expr_ast.Node} {s5 : Slice scope_backend.Meta}
+    {e2 : env.Environment} {c2 : synthetic.Context}
+    {aVs eVs : List nbe.V} {aArgs eArgs : List CVal} {o : LocalOrigin}
+    {out : _root_.Sum nbe.Engine ((core.result.Result Bool nbe.Failure) × nbe.Engine)},
+    Inv W G Δ en →
+    iter.start.val ≤ iter.«end».val →
+    iter.«end».val ≤ aVs.length → iter.«end».val ≤ eVs.length →
+    (∀ j < iter.«end».val, en.s.spine_args.val[as_.val + j]? = aVs[j]?) →
+    (∀ j < iter.«end».val, en.s.spine_args.val[es.val + j]? = eVs[j]?) →
+    List.Forall₂ (ReadsVal (EngineRd en)) aVs aArgs →
+    List.Forall₂ (ReadsVal (EngineRd en)) eVs eArgs →
+    (∀ a ∈ aArgs, a.Below en.d.val) → (∀ a ∈ eArgs, a.Below en.d.val) →
+    o.Allows Δ →
+    (∀ u ∈ aVs, UsableBy o (G.handles.val u)) → (∀ u ∈ eVs, UsableBy o (G.handles.val u)) →
+    fn iter en actual expected actual1 expected1 an al asp en_ el esp as_ es len
+      s s1 e c s2 s3 e1 c1 s4 s5 e2 c2 = ok out →
+    (∀ en', out = _root_.Sum.inl en' →
+      ∃ G', EnginePost W G Δ en en' G' ∧
+        Evidence W G'.locals o
+          (.convArgs ((aArgs.take iter.«end».val).drop iter.start.val)
+            ((eArgs.take iter.«end».val).drop iter.start.val))) ∧
+    (∀ res en', out = _root_.Sum.inr (res, en') →
+      ∃ G', EnginePost W G Δ en en' G' ∧ (∀ b, res = .Ok b → b = false))
+
+def SameFamilySpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V →
+      Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {actual expected : nbe.V}
+    {A E : CVal} {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en →
+    ReadsVal (EngineRd en) actual A → A.Below en.d.val → (G.handles.val actual).Allows Δ →
+    ReadsVal (EngineRd en) expected E → E.Below en.d.val → (G.handles.val expected).Allows Δ →
+    fn en actual expected = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok false => True
+      | .Ok true =>
+        Evidence W G'.locals ((G.handles.val actual).join (G.handles.val expected)) (.sameFamily A E)
+
 /-! ### 5. Simultaneous `CoreContract` and Admissibility on `Proof.Core` -/
 
 /-- Contract for `scoped_eval` (called only from `eval_memo` on free-variable-free expressions). -/
@@ -1710,6 +2046,19 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   increment_operand_loop : IncrementOperandLoopSpec W (Proof.Core.increment_operand_loop fs)
   increment_operand : IncrementOperandSpec W (Proof.Core.increment_operand fs)
   conv_types : ConvTypesSpec W (Proof.Core.conv_types fs)
+  k_constructor : KConstructorSpec W (Proof.Core.k_constructor fs)
+  structure_eta_loop : StructureEtaLoopSpec W (Proof.Core.structure_eta_loop fs)
+  structure_eta : StructureEtaSpec W (Proof.Core.structure_eta fs)
+  proof_only_structure_loop : ProofOnlyLoopSpec W (Proof.Core.proof_only_structure_loop fs)
+  proof_only_structure : ProofOnlySpec W (Proof.Core.proof_only_structure fs)
+  fields_are_proofs : FieldsAreProofsSpec W (Proof.Core.fields_are_proofs fs)
+  fields_are_proofs_c : FieldsAreProofsClosureSpec W (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs)
+  major_premise_loop : MajorPremiseLoopSpec W (Proof.Core.major_premise_loop fs)
+  major_premise : MajorPremiseSpec W (Proof.Core.major_premise fs)
+  constructor_of_family_loop : ConstructorOfFamilyLoopSpec W (Proof.Core.constructor_of_family_loop fs)
+  constructor_of_family : ConstructorOfFamilySpec W (Proof.Core.constructor_of_family fs)
+  same_family_instance_loop : SameFamilyLoopSpec W (Proof.Core.same_family_instance_loop fs)
+  same_family_instance : SameFamilySpec W (Proof.Core.same_family_instance fs)
 
 private theorem EvalFnSpec_adm (W : World) : Lean.Order.admissible (EvalFnSpec W) := by
   unfold EvalFnSpec; admissible_call_eq_ok
@@ -1858,6 +2207,35 @@ private theorem IncrementOperandLoopSpec_adm (W : World) :
   unfold IncrementOperandLoopSpec; admissible_call_eq_ok
 private theorem IncrementOperandSpec_adm (W : World) : Lean.Order.admissible (IncrementOperandSpec W) := by
   unfold IncrementOperandSpec; admissible_call_eq_ok
+private theorem KConstructorSpec_adm (W : World) : Lean.Order.admissible (KConstructorSpec W) := by
+  unfold KConstructorSpec; admissible_call_eq_ok
+private theorem StructureEtaLoopSpec_adm (W : World) : Lean.Order.admissible (StructureEtaLoopSpec W) := by
+  unfold StructureEtaLoopSpec; admissible_call_eq_ok
+private theorem StructureEtaSpec_adm (W : World) : Lean.Order.admissible (StructureEtaSpec W) := by
+  unfold StructureEtaSpec; admissible_call_eq_ok
+private theorem ProofOnlyLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ProofOnlyLoopSpec W) := by
+  unfold ProofOnlyLoopSpec; admissible_call_eq_ok
+private theorem ProofOnlySpec_adm (W : World) : Lean.Order.admissible (ProofOnlySpec W) := by
+  unfold ProofOnlySpec; admissible_call_eq_ok
+private theorem FieldsAreProofsSpec_adm (W : World) : Lean.Order.admissible (FieldsAreProofsSpec W) := by
+  unfold FieldsAreProofsSpec; admissible_call_eq_ok
+private theorem FieldsAreProofsClosureSpec_adm (W : World) : Lean.Order.admissible (FieldsAreProofsClosureSpec W) := by
+  unfold FieldsAreProofsClosureSpec; admissible_call_eq_ok
+private theorem MajorPremiseLoopSpec_adm (W : World) : Lean.Order.admissible (MajorPremiseLoopSpec W) := by
+  unfold MajorPremiseLoopSpec; admissible_call_eq_ok
+private theorem MajorPremiseSpec_adm (W : World) : Lean.Order.admissible (MajorPremiseSpec W) := by
+  unfold MajorPremiseSpec; admissible_call_eq_ok
+private theorem ConstructorOfFamilyLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (ConstructorOfFamilyLoopSpec W) := by
+  unfold ConstructorOfFamilyLoopSpec; admissible_call_eq_ok
+private theorem ConstructorOfFamilySpec_adm (W : World) : Lean.Order.admissible (ConstructorOfFamilySpec W) := by
+  unfold ConstructorOfFamilySpec; admissible_call_eq_ok
+private theorem SameFamilyLoopSpec_adm (W : World) :
+    @Lean.Order.admissible _ (by mk_ccpo) (SameFamilyLoopSpec W) := by
+  unfold SameFamilyLoopSpec; admissible_call_eq_ok
+private theorem SameFamilySpec_adm (W : World) : Lean.Order.admissible (SameFamilySpec W) := by
+  unfold SameFamilySpec; admissible_call_eq_ok
 
 private structure CoreContractPart1 (W : World) (fs : Proof.Core.Functions) : Prop where
   eval : EvalFnSpec W (Proof.Core.eval fs)
@@ -1983,6 +2361,21 @@ private structure CoreContractPart6 (W : World) (fs : Proof.Core.Functions) : Pr
   increment_operand_loop : IncrementOperandLoopSpec W (Proof.Core.increment_operand_loop fs)
   increment_operand : IncrementOperandSpec W (Proof.Core.increment_operand fs)
   conv_types : ConvTypesSpec W (Proof.Core.conv_types fs)
+
+private structure CoreContractPart7 (W : World) (fs : Proof.Core.Functions) : Prop where
+  k_constructor : KConstructorSpec W (Proof.Core.k_constructor fs)
+  structure_eta_loop : StructureEtaLoopSpec W (Proof.Core.structure_eta_loop fs)
+  structure_eta : StructureEtaSpec W (Proof.Core.structure_eta fs)
+  proof_only_structure_loop : ProofOnlyLoopSpec W (Proof.Core.proof_only_structure_loop fs)
+  proof_only_structure : ProofOnlySpec W (Proof.Core.proof_only_structure fs)
+  fields_are_proofs : FieldsAreProofsSpec W (Proof.Core.fields_are_proofs fs)
+  fields_are_proofs_c : FieldsAreProofsClosureSpec W (Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs)
+  major_premise_loop : MajorPremiseLoopSpec W (Proof.Core.major_premise_loop fs)
+  major_premise : MajorPremiseSpec W (Proof.Core.major_premise fs)
+  constructor_of_family_loop : ConstructorOfFamilyLoopSpec W (Proof.Core.constructor_of_family_loop fs)
+  constructor_of_family : ConstructorOfFamilySpec W (Proof.Core.constructor_of_family fs)
+  same_family_instance_loop : SameFamilyLoopSpec W (Proof.Core.same_family_instance_loop fs)
+  same_family_instance : SameFamilySpec W (Proof.Core.same_family_instance fs)
 
 private theorem CoreContractPart1_adm (W : World) {c : Proof.Core.Functions → Prop}
     (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
@@ -2121,6 +2514,23 @@ private theorem CoreContractPart6_adm (W : World) {c : Proof.Core.Functions → 
     increment_operand := Proof.Core.increment_operand.admissible _ (IncrementOperandSpec_adm W) c hch (fun _ h => (hmem _ h).increment_operand)
     conv_types := Proof.Core.conv_types.admissible _ (ConvTypesSpec_adm W) c hch (fun _ h => (hmem _ h).conv_types) }
 
+private theorem CoreContractPart7_adm (W : World) {c : Proof.Core.Functions → Prop}
+    (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
+    CoreContractPart7 W (Lean.Order.CCPO.csup hch) :=
+  { k_constructor := Proof.Core.k_constructor.admissible _ (KConstructorSpec_adm W) c hch (fun _ h => (hmem _ h).k_constructor)
+    structure_eta_loop := Proof.Core.structure_eta_loop.admissible _ (StructureEtaLoopSpec_adm W) c hch (fun _ h => (hmem _ h).structure_eta_loop)
+    structure_eta := Proof.Core.structure_eta.admissible _ (StructureEtaSpec_adm W) c hch (fun _ h => (hmem _ h).structure_eta)
+    proof_only_structure_loop := Proof.Core.proof_only_structure_loop.admissible _ (ProofOnlyLoopSpec_adm W) c hch (fun _ h => (hmem _ h).proof_only_structure_loop)
+    proof_only_structure := Proof.Core.proof_only_structure.admissible _ (ProofOnlySpec_adm W) c hch (fun _ h => (hmem _ h).proof_only_structure)
+    fields_are_proofs := Proof.Core.fields_are_proofs.admissible _ (FieldsAreProofsSpec_adm W) c hch (fun _ h => (hmem _ h).fields_are_proofs)
+    fields_are_proofs_c := Proof.Core.fields_are_proofs.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once.admissible _ (FieldsAreProofsClosureSpec_adm W) c hch (fun _ h => (hmem _ h).fields_are_proofs_c)
+    major_premise_loop := Proof.Core.major_premise_loop.admissible _ (MajorPremiseLoopSpec_adm W) c hch (fun _ h => (hmem _ h).major_premise_loop)
+    major_premise := Proof.Core.major_premise.admissible _ (MajorPremiseSpec_adm W) c hch (fun _ h => (hmem _ h).major_premise)
+    constructor_of_family_loop := Proof.Core.constructor_of_family_loop.admissible _ (ConstructorOfFamilyLoopSpec_adm W) c hch (fun _ h => (hmem _ h).constructor_of_family_loop)
+    constructor_of_family := Proof.Core.constructor_of_family.admissible _ (ConstructorOfFamilySpec_adm W) c hch (fun _ h => (hmem _ h).constructor_of_family)
+    same_family_instance_loop := Proof.Core.same_family_instance_loop.admissible _ (SameFamilyLoopSpec_adm W) c hch (fun _ h => (hmem _ h).same_family_instance_loop)
+    same_family_instance := Proof.Core.same_family_instance.admissible _ (SameFamilySpec_adm W) c hch (fun _ h => (hmem _ h).same_family_instance) }
+
 theorem CoreContract_admissible (W : World) :
     Lean.Order.admissible (CoreContract W) := by
   intro c hch hmem
@@ -2130,6 +2540,7 @@ theorem CoreContract_admissible (W : World) :
   have p4 := CoreContractPart4_adm W hch hmem
   have p5 := CoreContractPart5_adm W hch hmem
   have p6 := CoreContractPart6_adm W hch hmem
+  have p7 := CoreContractPart7_adm W hch hmem
   exact
     { eval := p1.eval, eval_leaf := p1.eval_leaf, eval_memo := p1.eval_memo,
       eval_memo_c0 := p1.eval_memo_c0, eval_memo_c1 := p1.eval_memo_c1,
@@ -2184,6 +2595,17 @@ theorem CoreContract_admissible (W : World) :
       definition := p6.definition, unfold_body := p6.unfold_body,
       native_arithmetic := p6.native_arithmetic,
       increment_operand_loop := p6.increment_operand_loop,
-      increment_operand := p6.increment_operand, conv_types := p6.conv_types }
+      increment_operand := p6.increment_operand, conv_types := p6.conv_types,
+      k_constructor := p7.k_constructor, structure_eta_loop := p7.structure_eta_loop,
+      structure_eta := p7.structure_eta,
+      proof_only_structure_loop := p7.proof_only_structure_loop,
+      proof_only_structure := p7.proof_only_structure,
+      fields_are_proofs := p7.fields_are_proofs,
+      fields_are_proofs_c := p7.fields_are_proofs_c,
+      major_premise_loop := p7.major_premise_loop, major_premise := p7.major_premise,
+      constructor_of_family_loop := p7.constructor_of_family_loop,
+      constructor_of_family := p7.constructor_of_family,
+      same_family_instance_loop := p7.same_family_instance_loop,
+      same_family_instance := p7.same_family_instance }
 
 end Layered.Nbe.Physical

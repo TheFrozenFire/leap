@@ -222,6 +222,13 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     nbe.string_schema.supported en.t en.env en.known = ok true →
     (∀ e s, W.node e = some (.Str s) → W.StringTypeSchema e) ∧
     (∀ ol, W.known.string_of_list = some ol → W.StringWrapper ol)
+  nonrecStructure : ∀ (vw : nbe.View) (n : U32),
+    nbe.Engine.view en = ok vw →
+    nbe.View.nonrec_structure vw n = ok true →
+    NonrecStructure W n
+  ctorFieldsFitU32 : ∀ (c : U32) (cd : DeclInfo) (parent : U32) (cparams fields : Usize),
+    W.decl c = some cd → cd.kind = .Constructor parent cparams fields →
+    fields.val ≤ 2 ^ 32
 
 theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
     (hw : WorldMatches W en)
@@ -326,6 +333,7 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
   argsDefined := hw.argsDefined
   indResLevel := hw.indResLevel
   declNoFree := hw.declNoFree
+  ctorFieldsFitU32 := hw.ctorFieldsFitU32
   knownReserved vw k what n hvw hkind hkn := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
         en.env en.context en.locals.deref en.known) := rfl
@@ -362,6 +370,15 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
   stringSchemaSupported hsup := by
     rw [ht, henv, hknown] at hsup
     exact hw.stringSchemaSupported hsup
+  nonrecStructure vw n hvw hnr := by
+    have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
+        en.env en.context en.locals.deref en.known) := rfl
+    obtain ⟨_, _, _, _, henvV, _, _, _⟩ := view_spec hvw
+    have hEq : nbe.View.nonrec_structure vw n = nbe.View.nonrec_structure
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) n := by
+      unfold nbe.View.nonrec_structure
+      rw [henvV, henv]
+    exact hw.nonrecStructure _ n hvw0 (hEq ▸ hnr)
 
 /-- Agreement between the checking frame `Δ` and the engine's current scope/context fields. -/
 structure FrameOK (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop where
