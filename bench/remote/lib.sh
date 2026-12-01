@@ -664,13 +664,69 @@ lease_key_release() {
   LEASE_KEY_FD=
 }
 
+# lease_holders ID...: a line per live lease of the VMs ID... (leases.log): the VM and slot, the lease's role, since when,
+# and its holder's command.
+lease_holders() {
+  local t id slot role pid
+  awk -v ids=" $* " '$2 == "lease" && index(ids, " " $3 " ") {p = $NF; sub(/^pid=/, "", p); live[p] = $1 " " $3 " " $4 " " $5}
+    $2 == "release" {p = $NF; sub(/^pid=/, "", p); delete live[p]}
+    END {for (p in live) print live[p], p}' "$R/leases.log" | sort -n |
+    while read -r t id slot role pid; do
+      kill -0 "$pid" 2> /dev/null || continue
+      echo "$id (slot $slot): a $role lease since $(date -u -d "@$t" '+%H:%M') UTC, $(ps -o args= -p "$pid" | cut -c1-200)"
+    done
+}
+
+# lease_wait WHAT WHY ID...: a waiting lease's report, on its first round and every 10 minutes: how long it has waited
+# for WHAT, why, and what holds each of the VMs ID.... A submitted job (REMOTE_JOB) keeps the report in JOB/waiting, in
+# state `waiting`, and its thread gets a `waiting` event once it has waited 10 minutes. It uses the calling lease's since,
+# wait_said, wait_told and waited.
+lease_wait() {
+  local what=$1 why=$2 id holders vms report
+  shift 2
+  waited=1
+  [ -z "$wait_said" ] || [ $((SECONDS - wait_said)) -ge 600 ] || return 0
+  wait_said=$SECONDS
+  holders=$(lease_holders "$@")
+  vms=$(for id in "$@"; do
+    if grep -q "^$id " <<< "$holders"; then
+      grep "^$id " <<< "$holders"
+    elif [ -e "$R/stopped/$id" ]; then
+      echo "$id: stopped while idle"
+    else
+      echo "$id: no live lease of record"
+    fi
+  done)
+  report="waited $(((SECONDS - since) / 60)) min for $what: $why"
+  say "$report"
+  sed 's/^/remote:   /' <<< "$vms" >&2
+  [ -n "${REMOTE_JOB:-}" ] || return 0
+  printf '%s\n%s\n' "$report" "$vms" > "$REMOTE_JOB/waiting"
+  job_state waiting
+  if [ -z "$wait_told" ] && [ $((SECONDS - since)) -ge 600 ]; then
+    wait_told=1
+    job_event "$REMOTE_JOB" "${REMOTE_JOB##*/}.waiting" "$(jq -n --arg job "${REMOTE_JOB##*/}" --arg reason "$report" \
+      --arg vms "$vms" --arg command "$(tr '\0' ' ' < "$REMOTE_JOB/argv")" --arg dir "$REMOTE_JOB" \
+      '{job: $job, state: "waiting", reason: $reason, vms: ($vms | split("\n")), command: $command, jobDirectory: $dir}')"
+  fi
+}
+
+# priority_commands ROLE: the commands of the live priority leases waiting for a VM of ROLE, separated by "; ".
+priority_commands() {
+  local f
+  for f in "$R/priority/$1".*; do
+    [ -e "$f" ] || continue
+    ps -o args= -p "${f##*.}" | cut -c1-200
+  done | paste -sd';' | sed 's/;/; /g'
+}
+
 # The slots of a worker's own VM (REMOTE_VM): its jobs of different checkouts run side by side.
 OWN_SLOTS="1 2 3 4 5 6 7 8"
 
 # lease_own KEY: lease a slot of the caller's own VM REMOTE_VM, outside the pool, for KEY, waiting while KEY holds one
 # there already (lease's lock for KEY) or all its slots are leased. Sets what lease sets.
 lease_own() {
-  local key=$1 slot waited=
+  local key=$1 slot waited= since=$SECONDS wait_said= wait_told=
   mkdir -p "$R/lock/checkout"
   exec {LEASE_KEY_FD}>> "$R/lock/checkout/$REMOTE_VM.$key"
   flock "$LEASE_KEY_FD"
@@ -680,11 +736,12 @@ lease_own() {
       if flock -n "$LEASE_FD"; then
         LEASED=$REMOTE_VM LEASE_SLOT=$slot
         lease_log lease "$REMOTE_VM" "$slot" own "$key"
+        [ -z "${REMOTE_JOB:-}" ] || rm -f "$REMOTE_JOB/waiting"
         return 0
       fi
       exec {LEASE_FD}>&-
     done
-    [ -n "$waited" ] || { say "all slots of $REMOTE_VM are leased; waiting"; waited=1; }
+    lease_wait "a slot of your VM $REMOTE_VM" "all its slots are leased" "$REMOTE_VM"
     sleep 10
   done
 }
@@ -696,7 +753,7 @@ lease_own() {
 # rewriting the other's tree. Sets LEASED (the VM's id) and LEASE_SLOT (one of vm_slots), and keeps the slot's lock
 # on descriptor LEASE_FD and the VM's lock for KEY (lock/checkout/ID.KEY) on LEASE_KEY_FD until the process exits.
 lease() {
-  local role=$1 key=$2 home id ids waited= mark= since=$SECONDS
+  local role=$1 key=$2 home id ids waited= mark= since=$SECONDS wait_said= wait_told=
   LEASE_KEY_FD=
   # A compile check runs on a host slot whatever VM the job's other runs use.
   [ -z "${REMOTE_VM:-}" ] || [ "$role" = check ] || { lease_own "$key"; return; }
@@ -716,12 +773,12 @@ lease() {
     writer=$R/priority/writer-$role.$$
     touch "$writer"
   fi
-  local held_until held=
+  local held_until
   while :; do
     # A role held to save spend ($R/held/ROLE: the epoch until which its leases wait; the infra agent writes it).
     held_until=$(cat "$R/held/$role" 2>/dev/null || echo 0)
     if [ "$(date +%s)" -lt "$held_until" ]; then
-      [ -n "$held" ] || { say "the pool's $role VMs are held until $(date -u -d "@$held_until" '+%H:%M') UTC to save spend; waiting"; held=1; }
+      lease_wait "a $role VM" "the pool's $role VMs are held until $(date -u -d "@$held_until" '+%H:%M') UTC to save spend" $(pool "$role")
       sleep 60
       continue
     fi
@@ -732,7 +789,7 @@ lease() {
       touch "$mark"
     fi
     if [ -z "$mark" ] && priority_waiting "$role"; then
-      [ -n "$waited" ] || { say "a priority job waits for a $role VM; waiting"; waited=1; }
+      lease_wait "a $role VM" "priority jobs get the role's next free VM first: $(priority_commands "$role")" $(pool "$role")
       sleep 10
       continue
     fi
@@ -796,6 +853,7 @@ lease() {
             LEASED=$id LEASE_SLOT=$slot
             rm -f ${mark:+"$mark"} ${writer:+"$writer"}
             is_host "$id" || lease_log lease "$id" "$slot" "$role" "$key"
+            [ -z "${REMOTE_JOB:-}" ] || rm -f "$REMOTE_JOB/waiting"
             [ -z "$waited" ] || say "waited $((SECONDS - since)) s for a $role VM"
             return 0
           fi
@@ -804,7 +862,7 @@ lease() {
       done
       lease_key_release
     done
-    [ -n "$waited" ] || { say "all $role VMs are leased; waiting"; waited=1; }
+    lease_wait "a $role VM" "all are leased" $(pool "$role")
     sleep 10
   done
 }
@@ -1189,6 +1247,18 @@ SH
 
 # job_state STATE: a submitted job's state (remote-job), when this remote-run runs one (REMOTE_JOB).
 job_state() { [ -z "${REMOTE_JOB:-}" ] || echo "$1" > "$REMOTE_JOB/state"; }
+
+# job_event JOB NAME JSON: an event of the submitted job JOB, the JSON object JSON, to its thread's inbox as NAME.json,
+# and a wake-up through the thread's webhook.
+job_event() {
+  local thread inbox hook
+  thread=$(cat "$1/thread")
+  inbox=$R/jobs/inbox/$thread
+  mkdir -p "$inbox"
+  printf '%s\n' "$3" > "$inbox/.$2.json" && mv "$inbox/.$2.json" "$inbox/$2.json"
+  hook=$HOME/.config/leap-jobs/hooks/$thread
+  [ ! -s "$hook" ] || curl -sS -m 30 -o /dev/null -X POST "$(cat "$hook")" || true
+}
 
 # job_tree JOB: the submitted job JOB's checkout at its path, made again (a worktree of its repository at the job's
 # commit, with the job's snapshot of its changed files and its deletions) when the caller removed it, so that the job

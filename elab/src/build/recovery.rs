@@ -211,7 +211,7 @@ fn replay_after(result: ExitStatus, timed_out: bool, oom_before: Option<u64>, pa
         (Some(libc::SIGABRT), _) | (None, Some(101)) if panic_file.exists() => Cause::Panic(fs::read_to_string(panic_file)?),
         (Some(sig @ (libc::SIGSEGV | libc::SIGBUS | libc::SIGABRT | libc::SIGFPE | libc::SIGILL)), _) => Cause::Signal(sig),
         _ => {
-            if !result.success() { eprintln!("file build worker terminated: {result}"); }
+            if !result.success() && code != NEXT_MODULE { eprintln!("file build worker terminated: {result}"); }
             return Ok(Some(code));
         }
     }};

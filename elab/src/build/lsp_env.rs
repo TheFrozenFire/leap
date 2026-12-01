@@ -545,8 +545,12 @@ impl LspSession {
         let order: Vec<usize> = (layout.deps..layout.names.len()).collect();
         let mut roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
 
+        // Use the user's shared content-addressed snapshot cache (`~/.cache/leap/snapshots`, unless
+        // `LEAP_BUILD_CACHE` overrides it) so `lake serve` reuses the dependency snapshot and kernel
+        // bootstrap image already built by `leap build` instead of re-ingesting into `projects/`.
+        let cache_source = crate::elab::lean_meta::cache_dir();
         let snap = deps_dir.join("snap");
-        let deps_lease = deps_snapshot_with_progress(&base, &snap, &base.dir, on_progress);
+        let deps_lease = deps_snapshot_with_progress(&base, &snap, &cache_source, on_progress);
         let base_key = base.key();
         let partial_axioms = bincode::deserialize(
             &std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).map_err(|e| (0, e.to_string()))?,
@@ -636,7 +640,7 @@ impl LspSession {
         // both `plan_cache` and `parser_cache` have finished loading/saving.
         let first_export_name = m.st.names.len();
         let parse_path = base.dir.join(super::deps::BUILTIN_PARSER);
-        let export_plan = bincode::serialize(&("lsp-v2", base_key)).expect("lsp parser plan");
+        let export_plan = bincode::serialize(&("plan-v1", base_key)).expect("lsp parser plan");
         let export_key = super::cache::parser_plan(&parse_path, &export_plan);
         let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
         let mut pexport =
@@ -655,31 +659,30 @@ impl LspSession {
             });
         pexport.omit_empty_dependencies(&layout.names[..layout.deps]);
 
-        let mut e = crate::elab::Elab::new(m);
-        for data in &set_data {
-            e.restore_recursion(&data.recursion);
-        }
-        drop(set_data);
-        let first_parser_name = e.m.st.names.len();
-        let runtime = lean_meta::cache_inputs::<crate::meta::Meta>();
-
-        let parser_key = super::cache::parsers(export_key.as_bytes(), b"lsp-v2", &runtime);
-        let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
-        let cached_ps = crate::parse::cache::load(&parser_cache, &mut e.m.st.names);
-        let restored_ps = cached_ps.is_some();
-        let ps = cached_ps.unwrap_or_else(|| {
-            let st = &mut e.m.st;
+        // Load/save the pure-Rust base dependency parsers BEFORE `Elab::new` and before interning
+        // per-file module names, keyed identically to `driver.rs` (`plan-base-v1`) with no per-file
+        // runtime fingerprint so `leap build` and every open file over `base_key` share it.
+        let first_base_parser_name = m.st.names.len();
+        let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[]);
+        let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
+        let ps = crate::parse::cache::load(&base_parser_cache, &mut m.st.names).unwrap_or_else(|| {
             let mut tables = crate::parse::parsers::Plain {
-                names: &mut st.names,
-                ex: &st.ex,
-                env: &e.m.env,
+                names: &mut m.st.names,
+                ex: &m.st.ex,
+                env: &m.env,
                 ns: &crate::parse::parsers::TopScope,
             };
             let mut src = Src::new(&mut tables, None);
             let mut ps = Parsers::new(&mut src, &pexport);
             ps.dependencies(&pexport);
-            ps
+            crate::parse::cache::save(&base_parser_cache, &m.st.names, first_base_parser_name, ps)
         });
+
+        let mut e = crate::elab::Elab::new(m);
+        for data in &set_data {
+            e.restore_recursion(&data.recursion);
+        }
+        drop(set_data);
 
         let mut cx = Cx {
             e,
@@ -697,19 +700,6 @@ impl LspSession {
             let aliases = lean_meta::parser::registered_aliases(&mut cx.e)
                 .map_err(|e| (0, format!("startup parser aliases: {e}")))?;
             cx.ps.import_aliases(aliases);
-            let mut src = Src::new(&mut cx.e, None);
-            if restored_ps {
-                crate::parse::cache::bind(&mut cx.ps, &mut src);
-            }
-            if !restored_ps {
-                drop(src);
-                cx.ps = crate::parse::cache::save(
-                    &parser_cache,
-                    &cx.e.m.st.names,
-                    first_parser_name,
-                    cx.ps,
-                );
-            }
         }
 
         // Only after all `base_key`-shared `NameDelta` caches are loaded/saved may we intern
@@ -733,7 +723,7 @@ impl LspSession {
 
         let kernel_lease = kernel_worker
             .is_ok()
-            .then(|| prepare_dependencies(&mut cx, &base, &base.dir));
+            .then(|| prepare_dependencies(&mut cx, &base, &cache_source));
         cx.unloaded = match kernel_worker {
             Ok(kernel) => {
                 cx.e.m.kernel = Some(kernel);
