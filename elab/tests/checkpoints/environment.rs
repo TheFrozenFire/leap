@@ -734,9 +734,9 @@ fn leap_exe_runs_a_program_whose_initializer_runs_a_task() {
 #[test]
 fn a_restaged_kernel_worker_builds_what_one_that_never_restages_builds() {
     let project = fixture(&[
-        ("CompPoly.Data.Bytes.Bias", include_str!("fixtures/lanes_split_a.lean")),
-        ("CompPoly.Data.Classes.LawfulBEq", include_str!("fixtures/lanes_split_b.lean")),
-        ("CompPoly", include_str!("fixtures/checkpoint_duplicate_importer.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/lanes_split_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/lanes_split_b.lean")),
+        ("CompPoly", include_str!("../fixtures/checkpoint_duplicate_importer.lean")),
     ]);
     let build = |name: &str, bytes: &str| {
         let out = project.0.join(name);
