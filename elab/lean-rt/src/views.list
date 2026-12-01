@@ -96,3 +96,8 @@ Lean.Import
 Lean.Elab.WF.EqnInfo as WfEqnInfo
 Lean.Elab.Structural.EqnInfo as StructuralEqnInfo
 Lean.Parser.ParserExtension.OLeanEntry as ParserOLeanEntry
+Lean.ReducibilityHints
+Lean.ScopedEnvExtension.Entry as ScopedEntry
+Lean.Elab.FixedParamPerms
+Lean.DefinitionSafety
+Lean.RecursorRule

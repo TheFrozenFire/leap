@@ -11,6 +11,7 @@ mod compiler_worker;
 mod diagnostics;
 mod do_handlers;
 mod env;
+pub(super) mod stock;
 pub(super) use env::State as PreliminaryConstant;
 mod frame;
 mod image_index;

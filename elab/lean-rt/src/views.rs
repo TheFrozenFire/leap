@@ -3427,7 +3427,7 @@ pub enum DefinitionVal {}
 impl Shape for DefinitionVal {
     fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
-            Ctor::Heap { tag: 0, objs: 4, size } if size >= 41 => { todo.push::<ConstantVal>(o, 0); todo.push::<Expr>(o, 1); todo.push::<Any>(o, 2); todo.push::<List<Name>>(o, 3); Ok(()) }
+            Ctor::Heap { tag: 0, objs: 4, size } if size >= 41 => { todo.push::<ConstantVal>(o, 0); todo.push::<Expr>(o, 1); todo.push::<ReducibilityHints>(o, 2); todo.push::<List<Name>>(o, 3); Ok(()) }
             c => Err(format!("a Lean.DefinitionVal: {c}")),
         }
     }
@@ -3442,7 +3442,7 @@ impl<'a> Ref<'a, DefinitionVal> {
     pub fn value(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 4, 1) } }
     /// `hints : Lean.ReducibilityHints`
     #[inline(always)]
-    pub fn hints(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 4, 2) } }
+    pub fn hints(self) -> Ref<'a, ReducibilityHints> { unsafe { self.obj_field(0, 4, 2) } }
     /// `safety : Lean.DefinitionSafety`
     #[inline(always)]
     pub fn safety(self) -> u8 { unsafe { self.scalar_at(0, 4, 4, 0) } }
@@ -3453,7 +3453,7 @@ impl<'a> Ref<'a, DefinitionVal> {
 
 impl Obj<DefinitionVal> {
     /// `Lean.DefinitionVal.mk`
-    pub fn new(to_constant_val: Obj<ConstantVal>, value: Obj<Expr>, hints: Obj<Any>, safety: u8, all: Obj<List<Name>>) -> Self {
+    pub fn new(to_constant_val: Obj<ConstantVal>, value: Obj<Expr>, hints: Obj<ReducibilityHints>, safety: u8, all: Obj<List<Name>>) -> Self {
         let mut o = Obj::ctor::<4>(0, [to_constant_val.erase(), value.erase(), hints.erase(), all.erase()], 1);
         o.set_scalar_field(4, 0, safety);
         unsafe { o.cast() }
@@ -3481,9 +3481,9 @@ impl DefinitionValMut {
     pub fn set_value(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(1, v.erase()) } }
     /// `hints : Lean.ReducibilityHints`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_hints(&mut self) -> Obj<Any> { unsafe { self.0.take_field(2).cast() } }
+    pub fn take_hints(&mut self) -> Obj<ReducibilityHints> { unsafe { self.0.take_field(2).cast() } }
     #[inline(always)]
-    pub fn set_hints(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(2, v.erase()) } }
+    pub fn set_hints(&mut self, v: Obj<ReducibilityHints>) { unsafe { self.0.set_field(2, v.erase()) } }
     #[inline(always)]
     pub fn set_safety(&mut self, v: u8) { unsafe { self.0.set_scalar_at(4, 0, v) } }
     /// `all : List Lean.Name`, a boxed 0 left in its place.
@@ -3879,7 +3879,7 @@ pub enum RecursorVal {}
 impl Shape for RecursorVal {
     fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
-            Ctor::Heap { tag: 0, objs: 7, size } if size >= 66 => { todo.push::<ConstantVal>(o, 0); todo.push::<List<Name>>(o, 1); todo.push::<Nat>(o, 2); todo.push::<Nat>(o, 3); todo.push::<Nat>(o, 4); todo.push::<Nat>(o, 5); todo.push::<List<Any>>(o, 6); Ok(()) }
+            Ctor::Heap { tag: 0, objs: 7, size } if size >= 66 => { todo.push::<ConstantVal>(o, 0); todo.push::<List<Name>>(o, 1); todo.push::<Nat>(o, 2); todo.push::<Nat>(o, 3); todo.push::<Nat>(o, 4); todo.push::<Nat>(o, 5); todo.push::<List<RecursorRule>>(o, 6); Ok(()) }
             c => Err(format!("a Lean.RecursorVal: {c}")),
         }
     }
@@ -3906,7 +3906,7 @@ impl<'a> Ref<'a, RecursorVal> {
     pub fn num_minors(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 7, 5) } }
     /// `rules : List Lean.RecursorRule`
     #[inline(always)]
-    pub fn rules(self) -> Ref<'a, List<Any>> { unsafe { self.obj_field(0, 7, 6) } }
+    pub fn rules(self) -> Ref<'a, List<RecursorRule>> { unsafe { self.obj_field(0, 7, 6) } }
     /// `k : Bool`
     #[inline(always)]
     pub fn k(self) -> bool { unsafe { self.scalar_at(0, 7, 7, 0) } }
@@ -3917,7 +3917,7 @@ impl<'a> Ref<'a, RecursorVal> {
 
 impl Obj<RecursorVal> {
     /// `Lean.RecursorVal.mk`
-    pub fn new(to_constant_val: Obj<ConstantVal>, all: Obj<List<Name>>, num_params: Obj<Nat>, num_indices: Obj<Nat>, num_motives: Obj<Nat>, num_minors: Obj<Nat>, rules: Obj<List<Any>>, k: bool, is_unsafe: bool) -> Self {
+    pub fn new(to_constant_val: Obj<ConstantVal>, all: Obj<List<Name>>, num_params: Obj<Nat>, num_indices: Obj<Nat>, num_motives: Obj<Nat>, num_minors: Obj<Nat>, rules: Obj<List<RecursorRule>>, k: bool, is_unsafe: bool) -> Self {
         let mut o = Obj::ctor::<7>(0, [to_constant_val.erase(), all.erase(), num_params.erase(), num_indices.erase(), num_motives.erase(), num_minors.erase(), rules.erase()], 2);
         o.set_scalar_field(7, 0, k);
         o.set_scalar_field(7, 1, is_unsafe);
@@ -3966,9 +3966,9 @@ impl RecursorValMut {
     pub fn set_num_minors(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(5, v.erase()) } }
     /// `rules : List Lean.RecursorRule`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_rules(&mut self) -> Obj<List<Any>> { unsafe { self.0.take_field(6).cast() } }
+    pub fn take_rules(&mut self) -> Obj<List<RecursorRule>> { unsafe { self.0.take_field(6).cast() } }
     #[inline(always)]
-    pub fn set_rules(&mut self, v: Obj<List<Any>>) { unsafe { self.0.set_field(6, v.erase()) } }
+    pub fn set_rules(&mut self, v: Obj<List<RecursorRule>>) { unsafe { self.0.set_field(6, v.erase()) } }
     #[inline(always)]
     pub fn set_k(&mut self, v: bool) { unsafe { self.0.set_scalar_at(7, 0, v) } }
     #[inline(always)]
@@ -10749,7 +10749,7 @@ pub enum WfEqnInfo {}
 impl Shape for WfEqnInfo {
     fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
-            Ctor::Heap { tag: 0, objs: 8, size } if size >= 72 => { todo.push::<Name>(o, 0); todo.push::<List<Name>>(o, 1); todo.push::<Expr>(o, 2); todo.push::<Expr>(o, 3); todo.push::<Array<Name>>(o, 4); todo.push::<Name>(o, 5); todo.push::<Array<Array<Name>>>(o, 6); todo.push::<Any>(o, 7); Ok(()) }
+            Ctor::Heap { tag: 0, objs: 8, size } if size >= 72 => { todo.push::<Name>(o, 0); todo.push::<List<Name>>(o, 1); todo.push::<Expr>(o, 2); todo.push::<Expr>(o, 3); todo.push::<Array<Name>>(o, 4); todo.push::<Name>(o, 5); todo.push::<Array<Array<Name>>>(o, 6); todo.push::<ElabFixedParamPerms>(o, 7); Ok(()) }
             c => Err(format!("a Lean.Elab.WF.EqnInfo: {c}")),
         }
     }
@@ -10779,12 +10779,12 @@ impl<'a> Ref<'a, WfEqnInfo> {
     pub fn args_packer(self) -> Ref<'a, Array<Array<Name>>> { unsafe { self.obj_field(0, 8, 6) } }
     /// `fixed_param_perms : Lean.Elab.FixedParamPerms`
     #[inline(always)]
-    pub fn fixed_param_perms(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 8, 7) } }
+    pub fn fixed_param_perms(self) -> Ref<'a, ElabFixedParamPerms> { unsafe { self.obj_field(0, 8, 7) } }
 }
 
 impl Obj<WfEqnInfo> {
     /// `Lean.Elab.WF.EqnInfo.mk`
-    pub fn new(decl_name: Obj<Name>, level_params: Obj<List<Name>>, type_: Obj<Expr>, value: Obj<Expr>, decl_names: Obj<Array<Name>>, decl_name_non_rec: Obj<Name>, args_packer: Obj<Array<Array<Name>>>, fixed_param_perms: Obj<Any>) -> Self {
+    pub fn new(decl_name: Obj<Name>, level_params: Obj<List<Name>>, type_: Obj<Expr>, value: Obj<Expr>, decl_names: Obj<Array<Name>>, decl_name_non_rec: Obj<Name>, args_packer: Obj<Array<Array<Name>>>, fixed_param_perms: Obj<ElabFixedParamPerms>) -> Self {
         let mut o = Obj::ctor::<8>(0, [decl_name.erase(), level_params.erase(), type_.erase(), value.erase(), decl_names.erase(), decl_name_non_rec.erase(), args_packer.erase(), fixed_param_perms.erase()], 0);
         unsafe { o.cast() }
     }
@@ -10836,9 +10836,9 @@ impl WfEqnInfoMut {
     pub fn set_args_packer(&mut self, v: Obj<Array<Array<Name>>>) { unsafe { self.0.set_field(6, v.erase()) } }
     /// `fixed_param_perms : Lean.Elab.FixedParamPerms`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_fixed_param_perms(&mut self) -> Obj<Any> { unsafe { self.0.take_field(7).cast() } }
+    pub fn take_fixed_param_perms(&mut self) -> Obj<ElabFixedParamPerms> { unsafe { self.0.take_field(7).cast() } }
     #[inline(always)]
-    pub fn set_fixed_param_perms(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(7, v.erase()) } }
+    pub fn set_fixed_param_perms(&mut self, v: Obj<ElabFixedParamPerms>) { unsafe { self.0.set_field(7, v.erase()) } }
 }
 
 impl Obj<WfEqnInfo> {
@@ -10852,7 +10852,7 @@ pub enum StructuralEqnInfo {}
 impl Shape for StructuralEqnInfo {
     fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
         match Ctor::of(o) {
-            Ctor::Heap { tag: 0, objs: 7, size } if size >= 64 => { todo.push::<Name>(o, 0); todo.push::<List<Name>>(o, 1); todo.push::<Expr>(o, 2); todo.push::<Expr>(o, 3); todo.push::<Nat>(o, 4); todo.push::<Array<Name>>(o, 5); todo.push::<Any>(o, 6); Ok(()) }
+            Ctor::Heap { tag: 0, objs: 7, size } if size >= 64 => { todo.push::<Name>(o, 0); todo.push::<List<Name>>(o, 1); todo.push::<Expr>(o, 2); todo.push::<Expr>(o, 3); todo.push::<Nat>(o, 4); todo.push::<Array<Name>>(o, 5); todo.push::<ElabFixedParamPerms>(o, 6); Ok(()) }
             c => Err(format!("a Lean.Elab.Structural.EqnInfo: {c}")),
         }
     }
@@ -10879,12 +10879,12 @@ impl<'a> Ref<'a, StructuralEqnInfo> {
     pub fn decl_names(self) -> Ref<'a, Array<Name>> { unsafe { self.obj_field(0, 7, 5) } }
     /// `fixed_param_perms : Lean.Elab.FixedParamPerms`
     #[inline(always)]
-    pub fn fixed_param_perms(self) -> Ref<'a, Any> { unsafe { self.obj_field(0, 7, 6) } }
+    pub fn fixed_param_perms(self) -> Ref<'a, ElabFixedParamPerms> { unsafe { self.obj_field(0, 7, 6) } }
 }
 
 impl Obj<StructuralEqnInfo> {
     /// `Lean.Elab.Structural.EqnInfo.mk`
-    pub fn new(decl_name: Obj<Name>, level_params: Obj<List<Name>>, type_: Obj<Expr>, value: Obj<Expr>, rec_arg_pos: Obj<Nat>, decl_names: Obj<Array<Name>>, fixed_param_perms: Obj<Any>) -> Self {
+    pub fn new(decl_name: Obj<Name>, level_params: Obj<List<Name>>, type_: Obj<Expr>, value: Obj<Expr>, rec_arg_pos: Obj<Nat>, decl_names: Obj<Array<Name>>, fixed_param_perms: Obj<ElabFixedParamPerms>) -> Self {
         let mut o = Obj::ctor::<7>(0, [decl_name.erase(), level_params.erase(), type_.erase(), value.erase(), rec_arg_pos.erase(), decl_names.erase(), fixed_param_perms.erase()], 0);
         unsafe { o.cast() }
     }
@@ -10931,9 +10931,9 @@ impl StructuralEqnInfoMut {
     pub fn set_decl_names(&mut self, v: Obj<Array<Name>>) { unsafe { self.0.set_field(5, v.erase()) } }
     /// `fixed_param_perms : Lean.Elab.FixedParamPerms`, a boxed 0 left in its place.
     #[inline(always)]
-    pub fn take_fixed_param_perms(&mut self) -> Obj<Any> { unsafe { self.0.take_field(6).cast() } }
+    pub fn take_fixed_param_perms(&mut self) -> Obj<ElabFixedParamPerms> { unsafe { self.0.take_field(6).cast() } }
     #[inline(always)]
-    pub fn set_fixed_param_perms(&mut self, v: Obj<Any>) { unsafe { self.0.set_field(6, v.erase()) } }
+    pub fn set_fixed_param_perms(&mut self, v: Obj<ElabFixedParamPerms>) { unsafe { self.0.set_field(6, v.erase()) } }
 }
 
 impl Obj<StructuralEqnInfo> {
@@ -11195,6 +11195,434 @@ impl Obj<ParserOLeanEntry> {
     }
 }
 
+/// `Lean.ReducibilityHints`
+pub enum ReducibilityHints {}
+
+impl Shape for ReducibilityHints {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(0) => Ok(()),
+            Ctor::Scalar(1) => Ok(()),
+            Ctor::Heap { tag: 2, objs: 0, size } if size >= 12 => { Ok(()) }
+            c => Err(format!("a Lean.ReducibilityHints: {c}")),
+        }
+    }
+}
+
+/// A `Lean.ReducibilityHints` by its constructor.
+pub enum ReducibilityHintsView<'a> {
+    Opaque,
+    Abbrev,
+    Regular(ReducibilityHintsRegular<'a>),
+}
+
+impl<'a> Clone for ReducibilityHintsView<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for ReducibilityHintsView<'a> {}
+
+/// A `Lean.ReducibilityHints.regular`.
+pub struct ReducibilityHintsRegular<'a>(Ref<'a, ReducibilityHints>);
+
+impl<'a> Clone for ReducibilityHintsRegular<'a> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a> Copy for ReducibilityHintsRegular<'a> {}
+
+impl<'a> ReducibilityHintsRegular<'a> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, ReducibilityHints> { self.0 }
+    /// `field0 : UInt32`
+    #[inline(always)]
+    pub fn field0(self) -> u32 { unsafe { self.0.scalar_at(2, 0, 0, 0) } }
+}
+
+impl<'a> Ref<'a, ReducibilityHints> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> ReducibilityHintsView<'a> {
+        match self.obj_tag() {
+            0 => ReducibilityHintsView::Opaque,
+            1 => ReducibilityHintsView::Abbrev,
+            2 => ReducibilityHintsView::Regular(ReducibilityHintsRegular(self)),
+            t => unreachable!("a Lean.ReducibilityHints of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<ReducibilityHints> {
+    /// `Lean.ReducibilityHints.opaque`
+    pub fn opaque() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `Lean.ReducibilityHints.abbrev`
+    pub fn abbrev() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Lean.ReducibilityHints.regular`
+    pub fn regular(field0: u32) -> Self {
+        let mut o = Obj::ctor::<0>(2, [], 4);
+        o.set_scalar_field(0, 0, field0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.ReducibilityHints`, owned and exclusive, by its constructor.
+pub enum ReducibilityHintsMut {
+    Opaque,
+    Abbrev,
+    Regular(ReducibilityHintsRegularMut),
+}
+
+/// A `Lean.ReducibilityHints.regular`, owned and exclusive: its fields are taken and set in place.
+pub struct ReducibilityHintsRegularMut(Obj<ReducibilityHints>);
+
+impl ReducibilityHintsRegularMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ReducibilityHints> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ReducibilityHints> { self.0 }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: u32) { unsafe { self.0.set_scalar_at(0, 0, v) } }
+}
+
+impl Obj<ReducibilityHints> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ReducibilityHintsMut {
+        match self.borrow().obj_tag() {
+            0 => { drop(self); ReducibilityHintsMut::Opaque }
+            1 => { drop(self); ReducibilityHintsMut::Abbrev }
+            2 => ReducibilityHintsMut::Regular(ReducibilityHintsRegularMut(self.unshared_obj())),
+            t => unreachable!("a Lean.ReducibilityHints of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.ScopedEnvExtension.Entry`
+pub struct ScopedEntry<T0>(PhantomData<fn() -> (T0, )>);
+
+impl<T0: Shape> Shape for ScopedEntry<T0> {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 1, size } if size >= 16 => { todo.push::<T0>(o, 0); Ok(()) }
+            Ctor::Heap { tag: 1, objs: 2, size } if size >= 24 => { todo.push::<Name>(o, 0); todo.push::<T0>(o, 1); Ok(()) }
+            c => Err(format!("a Lean.ScopedEnvExtension.Entry: {c}")),
+        }
+    }
+}
+
+/// A `Lean.ScopedEnvExtension.Entry` by its constructor.
+pub enum ScopedEntryView<'a, T0> {
+    Global(ScopedEntryGlobal<'a, T0>),
+    Scoped(ScopedEntryScoped<'a, T0>),
+}
+
+impl<'a, T0> Clone for ScopedEntryView<'a, T0> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a, T0> Copy for ScopedEntryView<'a, T0> {}
+
+/// A `Lean.ScopedEnvExtension.Entry.global`.
+pub struct ScopedEntryGlobal<'a, T0>(Ref<'a, ScopedEntry<T0>>);
+
+impl<'a, T0> Clone for ScopedEntryGlobal<'a, T0> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a, T0> Copy for ScopedEntryGlobal<'a, T0> {}
+
+impl<'a, T0> ScopedEntryGlobal<'a, T0> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, ScopedEntry<T0>> { self.0 }
+    /// `field0 : α`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, T0> { unsafe { self.0.obj_field(0, 1, 0) } }
+}
+
+/// A `Lean.ScopedEnvExtension.Entry.scoped`.
+pub struct ScopedEntryScoped<'a, T0>(Ref<'a, ScopedEntry<T0>>);
+
+impl<'a, T0> Clone for ScopedEntryScoped<'a, T0> {
+    #[inline(always)]
+    fn clone(&self) -> Self { *self }
+}
+
+impl<'a, T0> Copy for ScopedEntryScoped<'a, T0> {}
+
+impl<'a, T0> ScopedEntryScoped<'a, T0> {
+    #[inline(always)]
+    pub fn this(self) -> Ref<'a, ScopedEntry<T0>> { self.0 }
+    /// `field0 : Lean.Name`
+    #[inline(always)]
+    pub fn field0(self) -> Ref<'a, Name> { unsafe { self.0.obj_field(1, 2, 0) } }
+    /// `field1 : α`
+    #[inline(always)]
+    pub fn field1(self) -> Ref<'a, T0> { unsafe { self.0.obj_field(1, 2, 1) } }
+}
+
+impl<'a, T0> Ref<'a, ScopedEntry<T0>> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> ScopedEntryView<'a, T0> {
+        match self.obj_tag() {
+            0 => ScopedEntryView::Global(ScopedEntryGlobal(self)),
+            1 => ScopedEntryView::Scoped(ScopedEntryScoped(self)),
+            t => unreachable!("a Lean.ScopedEnvExtension.Entry of constructor index {t}"),
+        }
+    }
+}
+
+impl<T0> Obj<ScopedEntry<T0>> {
+    /// `Lean.ScopedEnvExtension.Entry.global`
+    pub fn global(field0: Obj<T0>) -> Self {
+        let mut o = Obj::ctor::<1>(0, [field0.erase()], 0);
+        unsafe { o.cast() }
+    }
+    /// `Lean.ScopedEnvExtension.Entry.scoped`
+    pub fn scoped(field0: Obj<Name>, field1: Obj<T0>) -> Self {
+        let mut o = Obj::ctor::<2>(1, [field0.erase(), field1.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.ScopedEnvExtension.Entry`, owned and exclusive, by its constructor.
+pub enum ScopedEntryMut<T0> {
+    Global(ScopedEntryGlobalMut<T0>),
+    Scoped(ScopedEntryScopedMut<T0>),
+}
+
+/// A `Lean.ScopedEnvExtension.Entry.global`, owned and exclusive: its fields are taken and set in place.
+pub struct ScopedEntryGlobalMut<T0>(Obj<ScopedEntry<T0>>);
+
+impl<T0> ScopedEntryGlobalMut<T0> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ScopedEntry<T0>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ScopedEntry<T0>> { self.0 }
+    /// `field0 : α`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<T0> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<T0>) { unsafe { self.0.set_field(0, v.erase()) } }
+}
+
+/// A `Lean.ScopedEnvExtension.Entry.scoped`, owned and exclusive: its fields are taken and set in place.
+pub struct ScopedEntryScopedMut<T0>(Obj<ScopedEntry<T0>>);
+
+impl<T0> ScopedEntryScopedMut<T0> {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ScopedEntry<T0>> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ScopedEntry<T0>> { self.0 }
+    /// `field0 : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field0(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_field0(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `field1 : α`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_field1(&mut self) -> Obj<T0> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_field1(&mut self, v: Obj<T0>) { unsafe { self.0.set_field(1, v.erase()) } }
+}
+
+impl<T0> Obj<ScopedEntry<T0>> {
+    /// The value by its constructor, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ScopedEntryMut<T0> {
+        match self.borrow().obj_tag() {
+            0 => ScopedEntryMut::Global(ScopedEntryGlobalMut(self.unshared_obj())),
+            1 => ScopedEntryMut::Scoped(ScopedEntryScopedMut(self.unshared_obj())),
+            t => unreachable!("a Lean.ScopedEnvExtension.Entry of constructor index {t}"),
+        }
+    }
+}
+
+/// `Lean.Elab.FixedParamPerms`
+pub enum ElabFixedParamPerms {}
+
+impl Shape for ElabFixedParamPerms {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 32 => { todo.push::<Nat>(o, 0); todo.push::<Array<Array<Opt<Nat>>>>(o, 1); todo.push::<Array<Array<Array<Nat>>>>(o, 2); Ok(()) }
+            c => Err(format!("a Lean.Elab.FixedParamPerms: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, ElabFixedParamPerms> {
+    /// `num_fixed : Nat`
+    #[inline(always)]
+    pub fn num_fixed(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `perms : Array Lean.Elab.FixedParamPerm`
+    #[inline(always)]
+    pub fn perms(self) -> Ref<'a, Array<Array<Opt<Nat>>>> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `rev_deps : Array (Array (Array Nat))`
+    #[inline(always)]
+    pub fn rev_deps(self) -> Ref<'a, Array<Array<Array<Nat>>>> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<ElabFixedParamPerms> {
+    /// `Lean.Elab.FixedParamPerms.mk`
+    pub fn new(num_fixed: Obj<Nat>, perms: Obj<Array<Array<Opt<Nat>>>>, rev_deps: Obj<Array<Array<Array<Nat>>>>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [num_fixed.erase(), perms.erase(), rev_deps.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.Elab.FixedParamPerms.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct ElabFixedParamPermsMut(Obj<ElabFixedParamPerms>);
+
+impl ElabFixedParamPermsMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, ElabFixedParamPerms> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<ElabFixedParamPerms> { self.0 }
+    /// `num_fixed : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_num_fixed(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_num_fixed(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `perms : Array Lean.Elab.FixedParamPerm`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_perms(&mut self) -> Obj<Array<Array<Opt<Nat>>>> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_perms(&mut self, v: Obj<Array<Array<Opt<Nat>>>>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `rev_deps : Array (Array (Array Nat))`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_rev_deps(&mut self) -> Obj<Array<Array<Array<Nat>>>> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_rev_deps(&mut self, v: Obj<Array<Array<Array<Nat>>>>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<ElabFixedParamPerms> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> ElabFixedParamPermsMut { ElabFixedParamPermsMut(self.unshared_obj()) }
+}
+
+/// `Lean.DefinitionSafety`
+pub enum DefinitionSafety {}
+
+impl Shape for DefinitionSafety {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(0) => Ok(()),
+            Ctor::Scalar(1) => Ok(()),
+            Ctor::Scalar(2) => Ok(()),
+            c => Err(format!("a Lean.DefinitionSafety: {c}")),
+        }
+    }
+}
+
+/// A `Lean.DefinitionSafety` by its constructor.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum DefinitionSafetyView {
+    Unsafe,
+    Safe,
+    Partial,
+}
+
+impl<'a> Ref<'a, DefinitionSafety> {
+    /// The value by its constructor.
+    #[inline(always)]
+    pub fn view(self) -> DefinitionSafetyView {
+        match self.obj_tag() {
+            0 => DefinitionSafetyView::Unsafe,
+            1 => DefinitionSafetyView::Safe,
+            2 => DefinitionSafetyView::Partial,
+            t => unreachable!("a Lean.DefinitionSafety of constructor index {t}"),
+        }
+    }
+}
+
+impl Obj<DefinitionSafety> {
+    /// `Lean.DefinitionSafety.unsafe`
+    pub fn unsafe_() -> Self {
+        unsafe { Obj::scalar(0).cast() }
+    }
+    /// `Lean.DefinitionSafety.safe`
+    pub fn safe() -> Self {
+        unsafe { Obj::scalar(1).cast() }
+    }
+    /// `Lean.DefinitionSafety.partial`
+    pub fn partial() -> Self {
+        unsafe { Obj::scalar(2).cast() }
+    }
+}
+
+/// `Lean.RecursorRule`
+pub enum RecursorRule {}
+
+impl Shape for RecursorRule {
+    fn shape(o: crate::obj::O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 3, size } if size >= 32 => { todo.push::<Name>(o, 0); todo.push::<Nat>(o, 1); todo.push::<Expr>(o, 2); Ok(()) }
+            c => Err(format!("a Lean.RecursorRule: {c}")),
+        }
+    }
+}
+
+impl<'a> Ref<'a, RecursorRule> {
+    /// `ctor : Lean.Name`
+    #[inline(always)]
+    pub fn ctor(self) -> Ref<'a, Name> { unsafe { self.obj_field(0, 3, 0) } }
+    /// `nfields : Nat`
+    #[inline(always)]
+    pub fn nfields(self) -> Ref<'a, Nat> { unsafe { self.obj_field(0, 3, 1) } }
+    /// `rhs : Lean.Expr`
+    #[inline(always)]
+    pub fn rhs(self) -> Ref<'a, Expr> { unsafe { self.obj_field(0, 3, 2) } }
+}
+
+impl Obj<RecursorRule> {
+    /// `Lean.RecursorRule.mk`
+    pub fn new(ctor: Obj<Name>, nfields: Obj<Nat>, rhs: Obj<Expr>) -> Self {
+        let mut o = Obj::ctor::<3>(0, [ctor.erase(), nfields.erase(), rhs.erase()], 0);
+        unsafe { o.cast() }
+    }
+}
+
+/// A `Lean.RecursorRule.mk`, owned and exclusive: its fields are taken and set in place.
+pub struct RecursorRuleMut(Obj<RecursorRule>);
+
+impl RecursorRuleMut {
+    /// The value, borrowed.
+    #[inline(always)]
+    pub fn get(&self) -> Ref<'_, RecursorRule> { self.0.borrow() }
+    #[inline(always)]
+    pub fn into_obj(self) -> Obj<RecursorRule> { self.0 }
+    /// `ctor : Lean.Name`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_ctor(&mut self) -> Obj<Name> { unsafe { self.0.take_field(0).cast() } }
+    #[inline(always)]
+    pub fn set_ctor(&mut self, v: Obj<Name>) { unsafe { self.0.set_field(0, v.erase()) } }
+    /// `nfields : Nat`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_nfields(&mut self) -> Obj<Nat> { unsafe { self.0.take_field(1).cast() } }
+    #[inline(always)]
+    pub fn set_nfields(&mut self, v: Obj<Nat>) { unsafe { self.0.set_field(1, v.erase()) } }
+    /// `rhs : Lean.Expr`, a boxed 0 left in its place.
+    #[inline(always)]
+    pub fn take_rhs(&mut self) -> Obj<Expr> { unsafe { self.0.take_field(2).cast() } }
+    #[inline(always)]
+    pub fn set_rhs(&mut self, v: Obj<Expr>) { unsafe { self.0.set_field(2, v.erase()) } }
+}
+
+impl Obj<RecursorRule> {
+    /// The value, exclusive: itself when it is, else a copy sharing its fields.
+    pub fn into_mut(self) -> RecursorRuleMut { RecursorRuleMut(self.unshared_obj()) }
+}
+
 /// The constructors these views read, as every compiled use must build them.
 pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Name.anonymous._impl", cidx: 0, size: 0, usize: 0, ssize: 0 },
@@ -11380,4 +11808,14 @@ pub const LAYOUTS: &[Layout] = &[
     Layout { name: "Lean.Parser.ParserExtension.OLeanEntry.kind", cidx: 1, size: 1, usize: 0, ssize: 0 },
     Layout { name: "Lean.Parser.ParserExtension.OLeanEntry.category", cidx: 2, size: 2, usize: 0, ssize: 1 },
     Layout { name: "Lean.Parser.ParserExtension.OLeanEntry.parser", cidx: 3, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.ReducibilityHints.opaque", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.ReducibilityHints.abbrev", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.ReducibilityHints.regular", cidx: 2, size: 0, usize: 0, ssize: 4 },
+    Layout { name: "Lean.ScopedEnvExtension.Entry.global", cidx: 0, size: 1, usize: 0, ssize: 0 },
+    Layout { name: "Lean.ScopedEnvExtension.Entry.scoped", cidx: 1, size: 2, usize: 0, ssize: 0 },
+    Layout { name: "Lean.Elab.FixedParamPerms.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
+    Layout { name: "Lean.DefinitionSafety.unsafe", cidx: 0, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.DefinitionSafety.safe", cidx: 1, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.DefinitionSafety.partial", cidx: 2, size: 0, usize: 0, ssize: 0 },
+    Layout { name: "Lean.RecursorRule.mk", cidx: 0, size: 3, usize: 0, ssize: 0 },
 ];
