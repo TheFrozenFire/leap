@@ -193,3 +193,93 @@ fn zygote_leaves_constants_no_process_computed() {
     let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
     assert_eq!(statuses(&out, &stderr).len(), 4, "{stderr}");
 }
+
+/// Closing a kernel worker's stdin at a request boundary (e.g. when a `--run-main` program exits)
+/// ends the worker quietly without writing `kernel worker read: io error: failed to fill whole buffer`
+/// to stderr.
+#[test]
+fn kernel_worker_clean_eof_produces_no_stderr() {
+    use std::io::Read;
+    use std::process::Stdio;
+
+    let bin = env!("CARGO_BIN_EXE_leap-elab");
+    for i in 0..40 {
+        let mut child = Command::new(bin)
+            .arg("kernel-worker")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
+            .expect("spawn kernel-worker");
+        let stdin = child.stdin.take().unwrap();
+        let mut stdout = child.stdout.take().unwrap();
+        // Wait for the worker's startup ready response so it is blocked reading its first request.
+        let mut header = [0u8; 4];
+        stdout.read_exact(&mut header).expect("worker ready response");
+        // Drop stdin abruptly without sending `Quit`, simulating process exit.
+        drop(stdin);
+        let output = child.wait_with_output().expect("wait kernel-worker");
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        assert!(output.status.success(), "iter {i}: status={:?} stderr={stderr}", output.status);
+        assert!(stderr.is_empty(), "iter {i}: unexpected worker stderr: {stderr}");
+    }
+}
+
+/// A `--run-main` program that opens an import root (`mkEmptyEnvironment`, as `docparse/run_test.lean`
+/// does) shuts down its root kernel cleanly and never leaks kernel-worker diagnostics into `M.run`.
+#[test]
+fn run_main_import_root_clean_exit_repeated() {
+    let source = r#"import Lean
+open Lean
+
+def main : List String → IO UInt32
+  | ["exit"] => do
+    let env ← mkEmptyEnvironment
+    let ctx : Core.Context := { fileName := "<empty>", fileMap := default }
+    let _ ← (addDecl (.axiomDecl { name := `leapP, levelParams := [], type := .sort 0, isUnsafe := false })).toIO ctx { env }
+    IO.print "All input consumed."
+    IO.Process.exit 0
+  | _ => do
+    let env ← mkEmptyEnvironment
+    let ctx : Core.Context := { fileName := "<empty>", fileMap := default }
+    let _ ← (addDecl (.axiomDecl { name := `leapP, levelParams := [], type := .sort 0, isUnsafe := false })).toIO ctx { env }
+    IO.print "All input consumed."
+    return 0
+"#;
+    let project = fixture(&[("AeneasMeta", source)]);
+    let scratch = scratch();
+    let dependencies = scratch.join(format!("verif-elab/{}-env", project.1));
+    let lean_path = std::fs::read_to_string(dependencies.join("lean-path.txt"))
+        .expect("file-build test data; run cargo test through bench/remote/remote-run");
+    let meta = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("lean-meta/.lake/build/lib/lean");
+    let bin = env!("CARGO_BIN_EXE_leap-elab");
+
+    for (i, arg) in (0..12).map(|i| (i, if i % 2 == 0 { "normal" } else { "exit" })) {
+        let out = project.0.join(format!("out-{i}"));
+        let mut command = Command::new(bin);
+        command
+            .arg("build")
+            .arg(&project.0)
+            .arg(scratch.join(format!("deps/{}", project.1)))
+            .arg(project.0.join("export"))
+            .arg(project.0.join("meta"))
+            .arg(project.0.join("parse.jsonl"))
+            .arg(&out)
+            .arg("AeneasMeta")
+            .arg("--run-main")
+            .arg(arg)
+            .env("LEAP_LEAN_PATH", format!("{}:{}", lean_path.trim(), meta.display()))
+            .env("LEAP_BUILD_CACHE", run_cache())
+            .env("LEAP_BUILD_LANES", "1");
+        let output = run_fixture_command(&mut command);
+        assert!(
+            output.status.success(),
+            "iter {i} ({arg}): build failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        let run_out = std::fs::read_to_string(out.join("AeneasMeta.run")).expect("AeneasMeta.run");
+        let run_exit = std::fs::read_to_string(out.join("AeneasMeta.run-exit")).expect("AeneasMeta.run-exit");
+        assert_eq!(run_exit.trim(), "0", "iter {i} ({arg}): exit={run_exit}");
+        assert_eq!(run_out, "All input consumed.", "iter {i} ({arg}): output={run_out:?}");
+    }
+}
