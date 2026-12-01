@@ -3039,17 +3039,20 @@ pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [O; 3], 
     if !rt.host.sync.versions.is_empty() {
         return lean_rt::interp::trap("a stock module's records inside a native frame");
     }
-    let saved = (rt.elab().m.save(), rt.elab().m.environment_checkpoint());
-    let lens = { let e = rt.elab(); (e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len()) };
+    // The records read the environment and change nothing in it: the frame's metavariables are undone, and an
+    // environment the conversion changed traps.
+    let saved = rt.elab().m.save();
+    let stamp = { let e = rt.elab(); (e.m.environment_stamp(), e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len()) };
     let base = state::record_base(rt);
     let out = base.and_then(|_| rt.call_borrowing(f, &[env as u64, levels as u64, name.borrow().raw() as u64, bx(0) as u64]));
     rt.host.sync.clear();
     let e = rt.elab();
-    e.aux_decls.truncate(lens.0);
-    e.compile_queue.truncate(lens.1);
-    e.new_entries.truncate(lens.2);
-    e.m.restore_environment(&saved.1);
-    e.m.restore(saved.0);
+    e.m.restore(saved);
+    let after = (e.m.environment_stamp(), e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len());
+    if after != stamp {
+        dec(levels);
+        return lean_rt::interp::trap(format!("a stock module's records changed the environment: {stamp:?} to {after:?}"));
+    }
     dec(levels);
     let out = env::est_value(rt, out? as O, "a stock module's records")?;
     let lines = unsafe { (0..array_size(out)).map(|i| str_ref(array_get(out, i)).to_owned()).collect() };
