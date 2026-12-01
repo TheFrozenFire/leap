@@ -486,3 +486,10 @@ fn let_subalgebra_tc_stays_within_stock_budget() {
 fn deriving_instance_in_command_visible_to_body_deriving() {
     check_project(&[("CompPoly", include_str!("../fixtures/deriving_in_cmd.lean"))]);
 }
+
+/// `Nat` options beyond a machine word (`synthInstance.maxSize`, `maxHeartbeats`, `maxRecDepth`) are limits nothing
+/// reaches, as Lean's unbounded `Nat`s are.
+#[test]
+fn nat_options_beyond_u64() {
+    check_project(&[("CompPoly", include_str!("../fixtures/nat_options_beyond_u64.lean"))]);
+}
