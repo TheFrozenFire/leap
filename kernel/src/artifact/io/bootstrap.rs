@@ -15,7 +15,7 @@ pub(crate) fn encode_bootstrap_registry(
     sections: &[(u32, Digest)],
     toolchain: Digest,
 ) -> Result<Vec<u8>> {
-    if !input.bootstrap_layout_matches(sections) {
+    if !input.bootstrap_layout_writable(sections) {
         return Err(
             "kernel bootstrap image must contain exactly the requested modules in replay order"
                 .into(),
