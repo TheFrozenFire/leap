@@ -2853,7 +2853,7 @@ def ConvStructureEtaLoopSpec (W : World)
     {out : _root_.Sum nbe.Engine ((core.result.Result Bool nbe.Failure) × nbe.Engine)},
     Inv W G Δ en →
     ReadsVal (EngineRd en) x ax → ax.Below en.d.val →
-    iter.start.val ≤ fields.val → iter.«end» = fields →
+    iter.start.val ≤ fields.val → iter.«end» = fields → fields.val ≤ 2 ^ 32 →
     params.val + fields.val = yargs.length →
     (∀ j < fields.val, en.s.spine_args.val[start.val + params.val + j]? = yVs[params.val + j]?) →
     List.Forall₂ (ReadsVal (EngineRd en)) yVs yargs →
@@ -2886,7 +2886,8 @@ def ConvStepSpec (W : World)
       | .Ok (.Next a b) =>
         ∃ va vb, ReadsVal (EngineRd en') a va ∧ ReadsVal (EngineRd en') b vb ∧
           va.Below en'.d.val ∧ vb.Below en'.d.val ∧
-          UsableBy ((G.handles.val x).join (G.handles.val y)) ((G'.handles.val a).join (G'.handles.val b)) ∧
+          UsableBy ((G.handles.val x).join (G.handles.val y)) (G'.handles.val a) ∧
+          UsableBy ((G.handles.val x).join (G.handles.val y)) (G'.handles.val b) ∧
           ∀ Δ', LocalsExtends (G'.locals Δ'.context) Δ'.locals →
             ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
             (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
@@ -2909,7 +2910,8 @@ def ConvClosureSpec (W : World)
       | .Ok (.Next a b) =>
         ∃ va vb, ReadsVal (EngineRd en') a va ∧ ReadsVal (EngineRd en') b vb ∧
           va.Below en'.d.val ∧ vb.Below en'.d.val ∧
-          UsableBy ((G.handles.val x).join (G.handles.val y)) ((G'.handles.val a).join (G'.handles.val b)) ∧
+          UsableBy ((G.handles.val x).join (G.handles.val y)) (G'.handles.val a) ∧
+          UsableBy ((G.handles.val x).join (G.handles.val y)) (G'.handles.val b) ∧
           ∀ Δ', LocalsExtends (G'.locals Δ'.context) Δ'.locals →
             ((G.handles.val x).join (G.handles.val y)).Allows Δ' →
             (Derives W Δ' (.conv va vb) ∨ Derives W Δ' (.conv vb va)) →
@@ -2932,7 +2934,6 @@ def ConvLoop0Spec (W : World)
     ReadsVal (EngineRd en) x1 ax1 → ReadsVal (EngineRd en) y1 ay1 →
     ax1.Below en.d.val → ay1.Below en.d.val →
     (G.handles.val x1).Allows Δ → (G.handles.val y1).Allows Δ →
-    eager.val = (if en.eager then 1 else 0) →
     (∀ key ∈ visited.data.val,
       ∃ (vx vy : nbe.V) (va vb : CVal),
         key.val = vx.val * 2 ^ 32 + vy.val ∧
