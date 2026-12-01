@@ -32,11 +32,15 @@ theorem terms_node_store_ok {t t' : term.Terms} {node : expr_ast.Node} {i : U32}
     simp only [core.option.Option.expect] at hi'
     cases Result.ok_injective hi'
     unfold scope_backend.Storage.construct at hc
-    obtain ⟨_, _, hc⟩ := bind_eq_ok hc
-    obtain ⟨b, _, hc⟩ := bind_eq_ok hc
+    obtain ⟨len, hlen, hc⟩ := bind_eq_ok hc
+    obtain ⟨b, hb, hc⟩ := bind_eq_ok hc
     split at hc
-    · obtain ⟨leaf, hleaf, hc⟩ := bind_eq_ok hc
-      exact (storage_node_store_ok hok (fun hf => parameters_false hok.terms.levelsWF (hf ▸ hleaf)) hc).1
+    · rename_i hbt
+      obtain ⟨leaf, hleaf, hc⟩ := bind_eq_ok hc
+      have hin := levels_before_true (hbt ▸ hb)
+      rw [arena_len_spec hlen] at hin
+      exact (storage_node_store_ok hok (fun hf => parameters_false hok.terms.levelsWF (hf ▸ hleaf))
+        hin hc).1
     · cases Result.ok_injective hc
 
 /-- `Terms::abstract_free` (`term.rs:273-278`). -/

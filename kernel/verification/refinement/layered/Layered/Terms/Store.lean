@@ -219,9 +219,10 @@ theorem storage_node_store_ok {L : verified_arena.Arena level_ast.Univ}
     {s s' : scope_backend.Storage} {node : expr_ast.Node}
     {leaf uh : Bool} {i : U32} (hok : StoreOK L s)
     (hleaf : leaf = false → NodeLevelsOK (LevelClosedA (arenaCell L)) node)
+    (hin : NodeLevelsOK (fun l => l.val < arenaLen L) node)
     (h : scope_backend.Storage.node s node leaf uh = ok (some i, s')) :
     StoreOK L s' ∧ ArenaExtends s.nodes s'.nodes := by
-  obtain ⟨hterms, hx⟩ := storage_node_ok hok.terms hleaf h
+  obtain ⟨hterms, hx⟩ := storage_node_ok hok.terms hleaf hin h
   unfold scope_backend.Storage.node at h
   split at h
   · exact free_variable_store_ok hok h

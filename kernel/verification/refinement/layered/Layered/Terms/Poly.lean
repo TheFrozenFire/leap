@@ -228,4 +228,76 @@ theorem parameters_false {node : expr_ast.Node} {source : verified_arena.Arena l
       exact hall l (by simpa using hl')
   | _ => trivial
 
+theorem levels_before_loop_lt (length : Usize) (levels : Slice U32) :
+    ∀ (i : Usize), verified_leaf_scope.levels_before_loop length levels i = ok (.inr ()) →
+      ∀ l ∈ levels.val.drop i.val, l.val < length.val := by
+  partial_induct verified_leaf_scope.levels_before_loop
+  intro loop ih i h
+  dsimp only at h
+  split at h
+  · rename_i hlt
+    have hlt' : i.val < levels.val.length := by simpa [Slice.len] using hlt
+    obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+    simp only [lift, bind_ok] at h
+    split at h
+    · cases Result.ok_injective h
+    · rename_i hge
+      have hi2lt : i2.val < length.val := by
+        have : ¬ (UScalar.cast .Usize i2).val ≥ length.val := hge
+        rw [cast_usize_val] at this
+        omega
+      obtain ⟨i4, hi4, h⟩ := bind_eq_ok h
+      have hv4 : i4.val = i.val + 1 := by
+        have := UScalar.add_equiv i 1#usize
+        rw [hi4] at this
+        exact this.2.1
+      have hget := slice_index_eq hi2
+      intro l hl
+      rw [List.drop_eq_getElem_cons hlt'] at hl
+      rcases List.mem_cons.mp hl with rfl | hl
+      · rw [List.getElem?_eq_getElem hlt'] at hget
+        cases Option.some.inj hget
+        exact hi2lt
+      · exact ih i4 h l (by rw [hv4]; exact hl)
+  · rename_i hge
+    cases Result.ok_injective h
+    intro l hl
+    rw [List.drop_eq_nil_of_le (by simp [Slice.len] at hge; omega)] at hl
+    cases hl
+
+/-- `verified_leaf_scope::levels_before` (`verified_leaf_scope.rs:7-36`): every level of an
+accepted leaf is below `length`. -/
+theorem levels_before_true {node : expr_ast.Node} {length : Usize}
+    (h : verified_leaf_scope.levels_before node length = ok true) :
+    NodeLevelsOK (fun l => l.val < length.val) node := by
+  unfold verified_leaf_scope.levels_before at h
+  cases node with
+  | «Sort» index =>
+    simp only [lift, bind_ok] at h
+    have := Result.ok_injective h
+    simp only [decide_eq_true_eq] at this
+    change index.val < length.val
+    rw [← cast_usize_val index]; exact this
+  | Const n indices =>
+    obtain ⟨levels, hl, h⟩ := bind_eq_ok h
+    obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
+    cases sm with
+    | inl _ => cases Result.ok_injective h
+    | inr u =>
+      cases u
+      have hall := levels_before_loop_lt length levels 0#usize hsm
+      have hlv : levels.val = UniverseArgs.toList indices := by
+        unfold expr_ast.universe_args.UniverseArgs.as_slice at hl
+        cases indices with
+        | none => cases Result.ok_injective hl; exact empty_slice_val
+        | some v =>
+          simp only [lift, bind_ok] at hl
+          unfold alloc.vec.Vec.as_slice at hl
+          cases Result.ok_injective hl
+          rfl
+      intro l hl'
+      rw [← hlv] at hl'
+      exact hall l (by simpa using hl')
+  | _ => trivial
+
 end Layered.Terms
