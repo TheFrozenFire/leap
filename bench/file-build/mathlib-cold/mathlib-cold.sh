@@ -173,6 +173,20 @@ mapfile -t targets < "$work/targets.txt"
   "${sandbox[@]}" "$project" build "${targets[@]}" > "$out/build.out" 2>&1 || status=$?
 printf '%s\n' "$status" > "$out/build.exit"
 tail -n 15 "$out/build.out"
+state=$project/.lake/leap
+# The build's log, plan and parts' status rows and messages, kept before the executable checks, whose `leap exe` runs
+# write their own plan and builds (a later build over the cached dependency set removes the dependencies part's).
+for name in build.log plan.json; do
+  if [ -f "$state/$name" ]; then cp "$state/$name" "$out/"; fi
+done
+for part in dependencies build; do
+  if [ -f "$state/$part/status.jsonl" ]; then
+    kept=$out/.lake/leap/$part
+    mkdir -p "$kept"
+    cp "$state/$part/status.jsonl" "$kept/"
+    find "$state/$part" -maxdepth 1 -type f -name '*.messages' -exec cp -t "$kept" {} +
+  fi
+done
 # The workspace's executable checks (bench/gate/exe-checks/REFERENCE.tsv: an executable, an input file under
 # bench/gate/exe-checks/REFERENCE/, and stock's output for it), after a build that succeeded: `leap exe` in the same
 # sandbox, from the inputs' directory, each output against stock's in OUT/exe-checks.jsonl.
@@ -185,7 +199,6 @@ if [ "$status" = 0 ] && [ -f "$checks" ]; then
       '{exe: $exe, input: $input, expected: $expected, actual: $actual, same: ($expected == $actual)}' >> "$out/exe-checks.jsonl"
   done < "$checks"
 fi
-state=$project/.lake/leap
 if [ -s "$state/set/modules.txt" ]; then
   retained=$out/.lake
   mkdir -p "$retained"
@@ -193,17 +206,6 @@ if [ -s "$state/set/modules.txt" ]; then
   mv -T "$state/set" "$retained/set"
   printf '%s\n' "$retained/set" > "$out/artifact-set.txt"
 fi
-for name in build.log plan.json; do
-  if [ -f "$state/$name" ]; then cp "$state/$name" "$out/"; fi
-done
-for part in dependencies build; do
-  if [ -f "$state/$part/status.jsonl" ]; then
-    kept=$out/.lake/leap/$part
-    mkdir -p "$kept"
-    cp "$state/$part/status.jsonl" "$kept/"
-    find "$state/$part" -maxdepth 1 -type f -name '*.messages' -exec cp -t "$kept" {} +
-  fi
-done
 if [ -d "$out/.lake/leap" ]; then
   python3 - "$sources" "$out" "$base/modules.txt" "${modules:+closure}" "$scope_sources" <<'PY'
 from collections import Counter
