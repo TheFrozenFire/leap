@@ -443,7 +443,7 @@ pub trait SeesEntry {
     fn sees_entry(&self, module: u32, origin: Name) -> bool;
 }
 
-/// No index, in the links of simp records.
+/// No index, ending a chain of links (simp records', namespace modules').
 const NO_LINK: u32 = u32::MAX;
 
 /// A theorem record of a [`SimpSet`]: the record, the chain of records with its proof at its keys it is in (an index
@@ -1141,6 +1141,7 @@ pub struct UnificationHintEntry {
     pub name: Name,
     pub scope: Option<Name>,
     pub keys: Vec<crate::meta::discr::Key>,
+    pub module: u32,
 }
 
 /// The active unification-hint state of a Lean environment.
@@ -1177,6 +1178,36 @@ impl UnificationHints {
     }
 }
 
+/// The order Lean's import adds module entries to the current module's environment: the builtin ones first, then each
+/// import's in the module's import order, its own last. Leap loads entries in another order (the build's), so an
+/// extension whose winner or tie order follows insertion orders them by this.
+#[derive(Clone, Default)]
+pub struct EntryRank {
+    current: Option<u32>,
+    rank: std::sync::Arc<[u32]>,
+}
+
+impl EntryRank {
+    /// The position of module `m`'s entries.
+    pub fn of(&self, m: u32) -> u32 {
+        // A module the current one does not load (one a stand-in replaced) comes before every loaded one.
+        match self.rank.get(m as usize) {
+            _ if m == ALWAYS => 0,
+            _ if Some(m) == self.current => u32::MAX,
+            Some(&r) if r != u32::MAX => r + 1,
+            _ => 0,
+        }
+    }
+    /// Whether `other` is this order.
+    pub fn same(&self, other: &Self) -> bool {
+        self.current == other.current && std::sync::Arc::ptr_eq(&self.rank, &other.rank)
+    }
+    /// `items`, in load order, stably sorted into the order the import adds them.
+    pub fn sort<T>(&self, items: &mut [T], module: impl Fn(&T) -> u32) {
+        items.sort_by_key(|x| self.of(module(x)));
+    }
+}
+
 #[derive(Default, serde::Serialize, serde::Deserialize)]
 pub struct Info {
     /// The module view this one materializes ([`Info::module_view`]), by its visible modules: the view fields hold its
@@ -1210,9 +1241,12 @@ pub struct Info {
     /// The entries modules added, with the module of each, in load order.
     added: crate::shared::AppendVec<(u32, Added)>,
     /// The modules that declared each namespace (their namespace entries among `added`), indexed up to
-    /// `namespace_indexed` on use.
+    /// `namespace_indexed` on use: each namespace's latest link in `namespace_links`.
     #[serde(skip)]
-    namespace_modules: SharedMap<Name, crate::shared::Shared<Vec<u32>>>,
+    namespace_heads: SharedMap<Name, u32>,
+    /// Links of a module that declared a namespace and the namespace's earlier link ([`NO_LINK`] for none).
+    #[serde(skip)]
+    namespace_links: crate::shared::AppendVec<(u32, u32)>,
     #[serde(skip)]
     namespace_indexed: usize,
     /// Sources in record load order, including replacement modules.
@@ -1228,7 +1262,9 @@ pub struct Info {
     inst_private: (usize, std::rc::Rc<Vec<u64>>),
     /// Visible registrations in each namespace, in the order the import view added them.
     pub(crate) scoped_instances: SharedMap<Name, im::Vector<u32>>,
-    pub default_instances: SharedMap<Name, Vec<(Name, u32)>>,
+    /// Lean's `defaultInstanceExtension`: each class's default instances with their priorities and modules, in load
+    /// order; `Meta::default_instances` orders them as the current module's import adds them.
+    pub default_instances: SharedMap<Name, Vec<(Name, u32, u32)>>,
     pub classes: crate::shared::LayeredMap<Name, ClassInfo>,
     pub structures: crate::shared::LayeredMap<Name, StructInfo>,
     pub aux_parent_projections: crate::shared::LayeredMap<Name, (u32, bool)>,
@@ -1245,7 +1281,9 @@ pub struct Info {
     pub elab_without_expected_type: crate::shared::Shared<FxHashSet<Name>>,
     pub coes: SharedMap<Name, CoeInfo>,
     pub coe_decls: crate::shared::Shared<FxHashSet<Name>>,
-    pub aliases: SharedMap<Name, Vec<Name>>,
+    /// Lean's `aliasExtension`: each alias's targets with their modules, the latest loaded first; `Meta::alias_targets`
+    /// orders them as the current module's import adds them.
+    pub aliases: SharedMap<Name, Vec<(Name, u32)>>,
     pub protected: crate::shared::Shared<FxHashSet<Name>>,
     pub namespaces: crate::name::NameSet,
     /// Declarations tagged by Lean’s `Meta.recExt`, including packed functions and recursive theorems.
@@ -1257,23 +1295,27 @@ pub struct Info {
     /// The attributes each module gave declarations of other modules (Lean's `indirectModUseExt` entries): the
     /// module, the declaration and the attribute.
     pub indirect_mod_uses: crate::shared::Shared<FxHashSet<(u32, Name, String)>>,
-    /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
-    /// eliminator by whether it is for `induction` and the head constants of the targets' types,
-    /// later entries replacing earlier ones. Scoped entries are left out.
-    pub custom_eliminators: SharedMap<(bool, Vec<Name>), Name>,
-    /// `@[ext]` theorems (Lean's `extExtension`), in import order.
-    pub ext_theorems: im::Vector<ExtEntry>,
-    /// `@[refl]` lemmas (Lean's `reflExt`) with the discrimination tree keys of their relation, in
-    /// import order.
-    pub refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
+    /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): by whether it is for
+    /// `induction` and the head constants of the targets' types, the eliminators the modules seen registered, each
+    /// with its module, in load order. Lean's entry is the one latest in the current module's import order
+    /// (`custom_eliminator`), which load order need not follow. Scoped entries are left out.
+    pub custom_eliminators: SharedMap<(bool, Vec<Name>), Vec<(u32, Name)>>,
+    /// The current module view's entry order (`EntryRank`).
+    #[serde(skip)]
+    pub entry_rank: EntryRank,
+    /// `@[ext]` theorems (Lean's `extExtension`) with their modules, in load order.
+    pub ext_theorems: im::Vector<(ExtEntry, u32)>,
+    /// `@[refl]` lemmas (Lean's `reflExt`) with the discrimination tree keys of their relation and their modules, in
+    /// load order.
+    pub refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>, u32)>,
     /// `@[partial_fixpoint_monotone]` theorems (Lean's `monotoneExt`) with the discrimination tree keys of the body
-    /// of the function they prove monotone, in import order.
-    pub monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
+    /// of the function they prove monotone, and their modules, in load order.
+    pub monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>, u32)>,
     /// The entries from Lean's `unificationHintExtension`.
     pub unification_hints: UnificationHints,
-    /// `@[congr]` theorems (Lean's `congrExtension`) by the function they are for, in the order
-    /// simp tries them: higher priority first, among equal ones the later first.
-    pub congr_thms: SharedMap<Name, Vec<CongrThm>>,
+    /// `@[congr]` theorems (Lean's `congrExtension`) by the function they are for, with their modules, in load order;
+    /// `Meta::congr_theorems` orders them as simp tries them.
+    pub congr_thms: SharedMap<Name, Vec<(CongrThm, u32)>>,
     /// The discrimination tree keys of the simp theorems `simp [c]` (`simp [← c]` when the flag
     /// is set) makes of a theorem whose statement has `no_index` annotations, which the
     /// environment export drops; one per theorem in `preprocess` order.
@@ -1324,6 +1366,33 @@ pub fn name(names: &mut Names, v: &Value) -> Name {
 }
 
 impl Info {
+    /// Lean's `getDefaultInstances`: `class`'s default instances with their priorities, in the order the import added them.
+    pub fn default_instances_of(&self, class: Name) -> Vec<(Name, u32)> {
+        let Some(defs) = self.default_instances.get(&class) else { return Vec::new() };
+        let mut defs = defs.clone();
+        self.entry_rank.sort(&mut defs, |&(_, _, m)| m);
+        defs.into_iter().map(|(n, p, _)| (n, p)).collect()
+    }
+    /// The targets of alias `n`, the latest the import added first (`addAliasEntry`).
+    pub fn alias_targets(&self, n: Name) -> Vec<Name> {
+        let Some(ts) = self.aliases.get(&n) else { return Vec::new() };
+        let mut ts = ts.clone();
+        ts.sort_by_key(|&(_, m)| std::cmp::Reverse(self.entry_rank.of(m)));
+        ts.into_iter().map(|(t, _)| t).collect()
+    }
+    /// `fun`'s `@[congr]` theorems in the order simp tries them (`addSimpCongrTheoremEntry`): higher priority first,
+    /// among equal ones the one the import added later first.
+    pub fn congr_theorems(&self, fun: Name) -> Option<Vec<CongrThm>> {
+        let thms = self.congr_thms.get(&fun)?;
+        let mut thms: Vec<_> = thms.iter().rev().cloned().collect();
+        thms.sort_by_key(|(t, m)| (std::cmp::Reverse(t.prio), std::cmp::Reverse(self.entry_rank.of(*m))));
+        Some(thms.into_iter().map(|(t, _)| t).collect())
+    }
+    /// Lean's `getCustomEliminator?` entry for `key`: the one the import added last.
+    pub fn custom_eliminator(&self, induction: bool, key: Vec<Name>) -> Option<Name> {
+        let es = self.custom_eliminators.get(&(induction, key))?;
+        es.iter().max_by_key(|&&(m, _)| self.entry_rank.of(m)).map(|&(_, c)| c)
+    }
     /// Write the data to `elab.bin` and `simp.bin` in `dir`, after the stamp of the snapshot whose name table
     /// holds its names and the fingerprint of the types it is written as.
     pub fn save(&self, dir: &std::path::Path, stamp: u64) -> std::io::Result<()> {
@@ -1357,16 +1426,16 @@ impl Info {
 #[derive(Clone, Default, serde::Serialize, serde::Deserialize)]
 struct View {
     red: Reducibility,
-    default_instances: SharedMap<Name, Vec<(Name, u32)>>,
-    custom_eliminators: SharedMap<(bool, Vec<Name>), Name>,
-    ext_theorems: im::Vector<ExtEntry>,
-    congr_thms: SharedMap<Name, Vec<CongrThm>>,
-    refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
-    monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
+    default_instances: SharedMap<Name, Vec<(Name, u32, u32)>>,
+    custom_eliminators: SharedMap<(bool, Vec<Name>), Vec<(u32, Name)>>,
+    ext_theorems: im::Vector<(ExtEntry, u32)>,
+    congr_thms: SharedMap<Name, Vec<(CongrThm, u32)>>,
+    refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>, u32)>,
+    monotone_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>, u32)>,
     unification_hints: UnificationHints,
     match_patterns: crate::name::NameSet,
     coes: SharedMap<Name, CoeInfo>,
-    aliases: SharedMap<Name, Vec<Name>>,
+    aliases: SharedMap<Name, Vec<(Name, u32)>>,
     namespaces: crate::name::NameSet,
     eqns: SharedMap<Name, Vec<Name>>,
     scoped_instances: SharedMap<Name, im::Vector<u32>>,
@@ -1516,10 +1585,17 @@ fn project_prefix(parent: u64, module: Name, private: bool, added: usize, instan
 }
 
 impl Info {
-    /// The modules whose entries declare namespace `n` (`namespacesExt`'s imported entries), in load order.
-    pub fn namespace_modules(&mut self, n: Name) -> &[u32] {
+    /// The modules whose entries declare namespace `n` (`namespacesExt`'s imported entries), latest first.
+    pub fn namespace_modules(&mut self, n: Name) -> impl Iterator<Item = u32> + '_ {
         self.index_namespaces();
-        self.namespace_modules.get(&n).map_or(&[], |ms| ms.as_slice())
+        let links = &self.namespace_links;
+        let mut link = self.namespace_heads.get(&n).copied().unwrap_or(NO_LINK);
+        std::iter::from_fn(move || {
+            if link == NO_LINK { return None; }
+            let (m, earlier) = links[link as usize];
+            link = earlier;
+            Some(m)
+        })
     }
 
     /// Index the namespace entries added so far for [`Info::namespace_modules`]. A lanes build's zygote indexes them
@@ -1527,7 +1603,9 @@ impl Info {
     pub fn index_namespaces(&mut self) {
         for i in self.namespace_indexed..self.added.len() {
             if let (m, Added::Namespace(x)) = &self.added[i] {
-                self.namespace_modules.entry(*x).or_default().push(*m);
+                let link = u32::try_from(self.namespace_links.len()).expect("namespace links below 2^32");
+                let earlier = self.namespace_heads.insert(*x, link).unwrap_or(NO_LINK);
+                self.namespace_links.push((*m, earlier));
             }
         }
         self.namespace_indexed = self.added.len();
@@ -1570,6 +1648,7 @@ impl Info {
     /// distinguish a module still being elaborated from its completed import state.
     pub fn module_view(&mut self, names: &Names, modules: &crate::modules::Modules, visible: &crate::modules::ModuleSet) {
         self.view = Some(visible.identity());
+        self.entry_rank = EntryRank { current: modules.current, rank: modules.current.map_or_else(Vec::new, |m| modules.import_rank(m)).into() };
         let mut views = std::mem::take(&mut self.views);
         views.index(self);
         if let Some(module) = modules.current && views.advance(module) {
@@ -1756,7 +1835,7 @@ impl Info {
             // the imported index again.
             if shared_red && matches!(a, Added::Red(..)) { continue; }
             if private || !matches!(a, Added::DefaultInstance { inst, .. } if names.is_private(*inst)) {
-                self.apply(a.clone());
+                self.apply(m, a.clone());
             }
         }
         for i in instances.iter() {
@@ -1858,22 +1937,20 @@ mod tests {
         info.added.push((10, Added::Namespace(n)));
         info.added.push((11, Added::Namespace(other)));
         let encoded = bincode::serialize(&info).unwrap();
-        let original = info.namespace_modules(n).as_ptr();
-        assert_eq!(info.namespace_modules(n), &[10]);
+        let modules = |info: &mut Info, n| info.namespace_modules(n).collect::<Vec<_>>();
+        assert_eq!(modules(&mut info, n), [10]);
         assert_eq!(bincode::serialize(&info).unwrap(), encoded);
         let mut saved = info.clone();
         let mut branch = info.clone();
-        assert_eq!(saved.namespace_modules(n).as_ptr(), original);
-        assert_eq!(branch.namespace_modules(n).as_ptr(), original);
         branch.added.push((12, Added::Namespace(n)));
         saved.added.push((13, Added::Namespace(n)));
-        assert_eq!(branch.namespace_modules(n), &[10, 12]);
-        assert_eq!(saved.namespace_modules(n), &[10, 13]);
-        assert_eq!(info.namespace_modules(n), &[10]);
-        assert_eq!(branch.namespace_modules(other).as_ptr(), info.namespace_modules(other).as_ptr());
+        assert_eq!(modules(&mut branch, n), [12, 10]);
+        assert_eq!(modules(&mut saved, n), [13, 10]);
+        assert_eq!(modules(&mut info, n), [10]);
+        assert_eq!(modules(&mut branch, other), [11]);
         let mut restored: Info = bincode::deserialize(&bincode::serialize(&branch).unwrap()).unwrap();
-        assert_eq!(restored.namespace_modules(n), &[10, 12]);
-        assert_eq!(restored.namespace_modules(other), &[11]);
+        assert_eq!(modules(&mut restored, n), [12, 10]);
+        assert_eq!(modules(&mut restored, other), [11]);
     }
 
     #[test]

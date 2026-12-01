@@ -1,11 +1,11 @@
 //! A Lake build plan, as `leap-lake-options plan` (elab/lean-meta/LakeOptions.lean) writes it from Lake's own workspace:
 //! the targets, and the workspace modules they take in import order, each with its source file, package, header and
 //! effective options.
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use std::path::{Path, PathBuf};
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Plan {
     /// The workspace's root package.
     pub root: Option<String>,
@@ -20,7 +20,7 @@ pub struct Plan {
 }
 
 /// A library that takes more than its modules ([`Plan::natives`]), with its planned modules.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Natives {
     pub package: String,
     pub library: String,
@@ -28,7 +28,7 @@ pub struct Natives {
 }
 
 /// A target as Lake's command line resolves its name.
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Target {
     pub target: String,
     pub modules: Vec<String>,
@@ -36,13 +36,13 @@ pub struct Target {
 }
 
 /// An executable target: its root module and its file's path (relative to the workspace, as Lake writes it).
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Exe {
     pub root: String,
     pub file: PathBuf,
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Serialize)]
 pub struct Module {
     pub name: String,
     pub file: PathBuf,
@@ -56,7 +56,7 @@ pub struct Module {
 }
 
 /// Lean's `Import`.
-#[derive(Deserialize, Debug)]
+#[derive(Deserialize, Serialize, Debug, Clone)]
 #[serde(rename_all = "camelCase")]
 pub struct Import {
     pub module: String,
@@ -89,6 +89,11 @@ impl Plan {
     pub fn load(path: &Path) -> Plan {
         let text = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
         serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{}: a Lake build plan: {e}", path.display()))
+    }
+
+    /// The modules of the workspace's other packages, in the plan's order.
+    pub fn dependencies(&self) -> Vec<&Module> {
+        self.modules.iter().filter(|m| m.package != self.root).collect()
     }
 
     /// Each module's Lake settings, as the meta layer reads a module's (`lean_meta::begin_module`): its options, its

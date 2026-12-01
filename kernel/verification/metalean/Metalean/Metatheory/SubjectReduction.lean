@@ -345,7 +345,7 @@ theorem Inductive.IsStructure.projTerm_ctor_defeq
     .ofDefEq (Defeq.indDF hps fun i => h.no_indices.elim i)
   have hmaj₂ := hind.conv hmaj.right
   have hctor' := Defeq.retype hE hΓ hctor hmaj₂
-  obtain rfl : recFds = h.recursive := funext h.no_recursive.elim
+  obtain rfl : recFds = h.recursive := funext (h.no_recursive s c).elim
   have hfields cur : E[Γ] ⊢ fds cur :
       Inductive.IsStructure.projTypeWith (E.get η).block ls ps cur fun previous =>
         fds (previous.castLE cur.isLt.le) := by
@@ -555,7 +555,8 @@ theorem WHRed.structAuxIota_defeq
         (fun f => hs.projTerm ((E.get η).block.auxSorts a).head
           ((E.get η).block.auxLevels a ls) ((E.get η).block.auxParams η a ls ps)
           (f.cast (((E.get η).block.auxSorts a).ctorArity_eq c).1.symm) maj)
-        (fun f => hs.no_recursive.elim
+        (fun f => (hs.no_recursive ((E.get η).block.auxSorts a).sort
+            (c.cast ((E.get η).block.auxSorts a).nctors_eq.symm)).elim
           (f.cast (((E.get η).block.auxSorts a).ctorArity_eq c).2.symm)) := by
   intro hE hΓ hrec
   let I := (E.get η).block

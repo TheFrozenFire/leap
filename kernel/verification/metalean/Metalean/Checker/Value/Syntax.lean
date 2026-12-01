@@ -1133,7 +1133,7 @@ theorem KInductive.isStructure_sound {ζ : Sigs} {E : Env ζ} {ι : IndSig}
     {η : Head ζ (.inductive ι)} {kI : KInductive} {I : Inductive ζ ι}
     (hden : KInductive.Denotes E η kI I) (his : kI.isStructure = true) :
     ∃ (hs : 0 < ι.nsorts) (hc : 0 < ι.nctors ⟨0, hs⟩),
-      I.IsStructure ⟨0, hs⟩ ⟨0, hc⟩ := by
+      ι.nsorts = 1 ∧ I.IsStructure ⟨0, hs⟩ ⟨0, hc⟩ := by
   unfold KInductive.isStructure at his
   split at his; swap; exact absurd his (by decide)
   split at his; swap; exact absurd his (by decide)
@@ -1155,12 +1155,16 @@ theorem KInductive.isStructure_sound {ζ : Sigs} {E : Env ζ} {ι : IndSig}
   have hcden := hden.ctors ⟨0, hs⟩ ⟨0, hc⟩
   have hnr : (ι.ctors ⟨0, hs⟩ ⟨0, hc⟩).nrecFields = 0 := by
     rw [← hcden.recursiveSize]; exact his.1
-  refine ⟨hs, hc, {
-    sort_unique := fun s' => Fin.ext (by have := s'.isLt; omega)
+  refine ⟨hs, hc, hns, {
     ctor_unique := fun c' => Fin.ext (by have := c'.isLt; omega)
     no_nested := hnn
     no_indices := ⟨fun i => absurd i.isLt (by omega)⟩
-    no_recursive := ⟨fun r => absurd r.isLt (by omega)⟩
+    no_recursive := fun s' c' => by
+      have hs' : s' = ⟨0, hs⟩ := Fin.ext (by have := s'.isLt; omega)
+      subst hs'
+      have hc' : c' = ⟨0, hc⟩ := Fin.ext (by have := c'.isLt; omega)
+      subst hc'
+      exact ⟨fun r => absurd r.isLt (by omega)⟩
     projectable := fun f => by
       have hf := his.2 f.val (by rw [hcden.ordinarySize]; exact f.isLt)
       obtain ⟨rlf, hrlf, heqf⟩ := (hcden.ordinary f).level

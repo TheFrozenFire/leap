@@ -1,0 +1,1 @@
+theorem dupThm : True := sorry

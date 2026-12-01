@@ -800,11 +800,12 @@ impl<C: Core> Elab<C> {
         self.m.set_lctx(goal.lctx);
         let old = self.m.fdecl(h).ty;
         let mut subst = FVarSubst::default();
-        if t == old {
+        // Lean's `Expr.equal`: binder names and annotations count, terms stored apart do not.
+        if self.m.st_ref().expr_equal(t, old, true) {
             return Ok((subst, g));
         }
         let ty = self.m.instantiate_mvars(t);
-        if ty == old {
+        if self.m.st_ref().expr_equal(ty, old, true) {
             return Ok((subst, g));
         }
         let cache_type = ty == self.m.instantiate_mvars(old);
@@ -1089,7 +1090,9 @@ impl<C: Core> Elab<C> {
             let mut found = false;
             for &(e, _, _) in &args {
                 let e = self.m.instantiate_mvars(e);
-                let a = self.m.with_transparency(T::Reducible, |m| m.kabstract(t, e, &Occurrences::All))?;
+                // `generalizeHyp`: a hypothesis is reverted when its type has an occurrence at the generalization's
+                // transparency, `instances`.
+                let a = self.m.with_transparency(T::Instances, |m| m.kabstract(t, e, &Occurrences::All))?;
                 found |= self.m.st_ref().ex.lbr(a) > 0;
             }
             if found {

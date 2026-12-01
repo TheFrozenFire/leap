@@ -387,6 +387,9 @@ pub struct Elab<C: Core> {
     pub scope: Scope,
     /// Command-line options used to import the environment.
     pub project_options: Vec<(String, String)>,
+    /// The position where the top-level command being elaborated begins (`Command.Context.cmdPos`, `doElab`'s
+    /// `beginPos`): its first token's, the whitespace before it being the previous command's trailing whitespace.
+    pub command_pos: u32,
     /// The namespaces this file's `namespace` and `section` commands registered.
     pub file_namespaces: rustc_hash::FxHashSet<Name>,
     /// The namespaces the current command registered that importers do not know yet.
@@ -821,6 +824,7 @@ impl<C: Core> Elab<C> {
             k,
             scope: Scope::default(),
             project_options: Vec::new(),
+            command_pos: 0,
             scopes: Vec::new(),
             scope_generation: 0,
             parser_scopes: 0,
@@ -1539,7 +1543,7 @@ impl<C: Core> Elab<C> {
 
     /// Default instance priorities, highest first.
     fn default_prios(&self) -> Vec<u32> {
-        let mut prios: Vec<u32> = self.m.info().default_instances.values().flatten().map(|&(_, p)| p).collect();
+        let mut prios: Vec<u32> = self.m.info().default_instances.values().flatten().map(|&(_, p, _)| p).collect();
         prios.sort_unstable();
         prios.dedup();
         prios.reverse();

@@ -314,7 +314,14 @@ impl<C: Core> Elab<C> {
         if self.m.find(names[0]).is_some() {
             return Ok(names);
         }
-        self.realize_const(m, names[0], |me| me.match_congr_eqns_realize(m, mi, names))
+        // `genMatchCongrEqns` works with `etaStruct := .none`, as `getEquationsFor` does: a structure discriminant
+        // stays a variable that `casesOnStuckLHS` splits, not projections of it.
+        self.realize_const(m, names[0], |me| {
+            let eta = me.m.enter_eta_struct(false);
+            let r = me.match_congr_eqns_realize(m, mi, names);
+            me.m.exit_eta_struct(eta);
+            r
+        })
     }
 
     /// `genMatchCongrEqns`'s realization: the equations `names` of the matcher `m`.

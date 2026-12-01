@@ -53,7 +53,7 @@ theorem fieldsOf_ctorResult (hlevel : model.toModel.level ≠ 0) (s : Fin ι.nso
   exact funext (Fin.append_right vps vfds)
 
 theorem ctorResult_of_mem_sortValue {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
-    (hsort : ∀ other : Fin ι.nsorts, other = s) (hctor : ∀ other : Fin (ι.nctors s), other = c)
+    (hctor : ∀ other : Fin (ι.nctors s), other = c)
     (hrec : IsEmpty (Fin (ι.ctors s c).nrecFields)) (vps : Slots ι.nparams)
     (vis : Slots (ι.nindices s)) (vrecFds : Slots (ι.ctors s c).nrecFields) {vmaj : ZFSet}
     (hmem : vmaj ∈ model.toModel.sortValue s vps vis) :
@@ -68,7 +68,11 @@ theorem ctorResult_of_mem_sortValue {s : Fin ι.nsorts} {c : Fin (ι.nctors s)}
   have hentry := mem_fibre.mp (propGet_mem hcarrier : raw ∈ carrier)
   rw [InductiveModel.block, ← indSet_unfold (model.mapsTo vps)] at hentry
   have ⟨s₁, c₁, vargs, hargs, hentryEq⟩ := mem_indOp.mp hentry
-  obtain rfl := (hsort s₁).symm
+  have hkey : (model.codeOf s₁ c₁).targetIndex vps vargs = sortKey s.val (encode vis) := by
+    simpa [entry_eq] using congrArg fst hentryEq
+  rw [model.codeOf_targetIndex] at hkey
+  have hs₁ : s₁ = s := Fin.ext (congrArg Prod.fst (sortKey_injective hkey))
+  subst s₁
   obtain rfl := (hctor c₁).symm
   have hrawEq : raw = entryValue (tagOf s c) vargs := by
     have h := congrArg snd hentryEq
@@ -177,8 +181,8 @@ theorem projTerm_denotes_field
     let vps := (ε₂[γ₁]⟦ps₁ ·⟧)
     let major := ε₂[γ₁]⟦maj₁⟧
     let vfds := model.fieldsOf s c vps vis major
-    have ⟨hfields, hrebuild⟩ := model.ctorResult_of_mem_sortValue hstruct.sort_unique
-      hstruct.ctor_unique hstruct.no_recursive vps vis hstruct.recursive hmajMem₁
+    have ⟨hfields, hrebuild⟩ := model.ctorResult_of_mem_sortValue
+      hstruct.ctor_unique (hstruct.no_recursive s c) vps vis hstruct.recursive hmajMem₁
     have htyped : vfds f ∈ ε₂[γ₁]⟦hstruct.projType η ls ps₁ f maj₁⟧ ∧
         ε₂[γ₁]⟦hstruct.projType η ls ps₁ f maj₁⟧ ∈
           S_ (((I.ctors s c).ordinary f).level{ls}.eval ![]) := by
@@ -190,12 +194,12 @@ theorem projTerm_denotes_field
           simpa [vfds, vps, major] using ih (prior.castLE f.isLt.le) prior.isLt)
       simpa using h
     let u := (((I.map total.sigs).ctors s c).ordinary f).level{ls}
-    let mot := hstruct.projectionMotives η ls ps₁ f
+    let mot := hstruct.projectionMotives η ls ps₁ f maj₁
     let vms := (ε₂[γ₁]⟦mot ·⟧)
-    let vmins := (ε₂[γ₁]⟦hstruct.projectionCases η ls ps₁ f mot · ·⟧)
+    let vmins := (ε₂[γ₁]⟦hstruct.projectionCases η ls ps₁ f maj₁ mot · ·⟧)
     have hmotive : [zf|$(vms (.inl s)) vis... major] = ε₂[γ₁]⟦hstruct.projType η ls ps₁ f maj₁⟧ := by
       rw [Aczel.apps_of_zero (Fin.eq_zero_of_isEmpty hstruct.no_indices)]
-      change Aczel.app ε₂[γ₁]⟦hstruct.projectionMotives η ls ps₁ f (.inl s)⟧ major = _
+      change Aczel.app ε₂[γ₁]⟦hstruct.projectionMotives η ls ps₁ f maj₁ (.inl s)⟧ major = _
       rw [hstruct.projectionMotives_self, Expr.denote,
         show ε₂[γ₁]⟦.ind η s ls ps₁ hstruct.indices⟧ = model.toModel.sortValue s vps vis from by
           rw [Expr.denote, hsorts₂]
@@ -205,7 +209,7 @@ theorem projTerm_denotes_field
     have hord := (model.ctors s c).source.ordinary.realizes.mapInst total hatoms
     simp at hord
     have hcase : [zf|$(vmins (.inl s) c) vfds...] = vfds f := by
-      change Aczel.apps ε₂[γ₁]⟦hstruct.projectionCases η ls ps₁ f mot (.inl s) c⟧ vfds = _
+      change Aczel.apps ε₂[γ₁]⟦hstruct.projectionCases η ls ps₁ f maj₁ mot (.inl s) c⟧ vfds = _
       rw [hstruct.projectionCases_self]
       have hden := hord.denotes_fold_subst Expr.lam Aczel.lam (fun _ _ _ => rfl)
         (fun _ _ _ h => Aczel.lam_congr h) ps₁ γ₁ vps hvps rfl
@@ -218,10 +222,10 @@ theorem projTerm_denotes_field
       exact (congrArg (fun fn => Aczel.apps fn vfds) hden).trans hbeta
     let args := model.ctorArgs s c vps vfds hstruct.recursive
     have hargs := (model.ctorArgs_mem s c vps vfds hfields hstruct.recursive
-      hstruct.no_recursive.elim).1
+      (hstruct.no_recursive s c).elim).1
     have hargs : args ∈ (model.codeOf s c).argSet ∅ vps :=
       CtorCode.argSet_mem_of_support _ vps args hargs
-        (fun point => hstruct.no_recursive.elim point.field)
+        (fun point => (hstruct.no_recursive s c).elim point.field)
     have htarget : (model.codeOf s c).targetIndex vps args = sortKey s.val (encode vis) := by
       rw [model.codeOf_targetIndex]
       exact congrArg (sortKey s.val) (congrArg encode (funext hstruct.no_indices.elim))
@@ -232,9 +236,9 @@ theorem projTerm_denotes_field
         (vmins (.inl s) c) args = vfds f := by
       dsimp only [args, ctorArgs]
       rw [(model.codeOf s c).applyMinor_pack (model.toModel.block vps) ∅
-        model.toModel.level vps vfds hstruct.recursive hstruct.no_recursive.elim,
-        Aczel.apps_of_zero (Fin.eq_zero_of_isEmpty hstruct.no_recursive),
-        Aczel.apps_of_zero (Fin.eq_zero_of_isEmpty hstruct.no_recursive), hcase]
+        model.toModel.level vps vfds hstruct.recursive (hstruct.no_recursive s c).elim,
+        Aczel.apps_of_zero (Fin.eq_zero_of_isEmpty (hstruct.no_recursive s c)),
+        Aczel.apps_of_zero (Fin.eq_zero_of_isEmpty (hstruct.no_recursive s c)), hcase]
     have hiota := recGraph_iota_of_empty (model.mapsTo vps)
       (motive := model.recrCaseMotive vps (fun t => vms (.inl t)))
       (minors := fun t c => vmins (.inl t) c) hargs
@@ -298,8 +302,8 @@ theorem etaStructRuleSound
       model.projTerm_denotes_field hdecl hrule hE hB pre hatoms hsorts hrecr hlevel
         hstruct vis f (model.paramsReachable pre hatoms hps)
         hmajMem
-    simpa [hfields] using (model.ctorResult_of_mem_sortValue hstruct.sort_unique hstruct.ctor_unique
-      hstruct.no_recursive vps vis _ hmajMem).2
+    simpa [hfields] using (model.ctorResult_of_mem_sortValue hstruct.ctor_unique
+      (hstruct.no_recursive s c) vps vis _ hmajMem).2
   exact ⟨hrebuild, hrebuild.symm ▸ hmaj.mem⟩
 
 end

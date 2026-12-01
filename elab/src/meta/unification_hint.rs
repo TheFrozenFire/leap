@@ -20,6 +20,9 @@ pub(super) struct Index {
     generation: Option<u64>,
     trie: Trie,
     names: Rc<Vec<Name>>,
+    /// Each name's position in the order the import added its hint (`EntryRank`), the scope's own last.
+    ranks: Rc<Vec<u32>>,
+    rank: crate::info::EntryRank,
     entries: im::Vector<UnificationHintEntry>,
     scope: UnificationHintScopes,
     overlay: Option<Rc<Overlay>>,
@@ -28,20 +31,22 @@ pub(super) struct Index {
 
 impl Index {
     fn new(
-        generation: u64, entries: &im::Vector<UnificationHintEntry>, scope: &UnificationHintScopes,
-        overlay: Option<Rc<Overlay>>, names_table: &mut crate::name::Names,
+        generation: u64, entries: &im::Vector<UnificationHintEntry>, rank: &crate::info::EntryRank,
+        scope: &UnificationHintScopes, overlay: Option<Rc<Overlay>>, names_table: &mut crate::name::Names,
         big_lits: &mut Shared<FxHashMap<num_bigint::BigUint, u32>>,
     ) -> Self {
         let mut index = Self {
-            generation: Some(generation), entries: entries.clone(), scope: scope.clone(), overlay: overlay.clone(),
+            generation: Some(generation), entries: entries.clone(), rank: rank.clone(), scope: scope.clone(), overlay: overlay.clone(),
             ..Self::default()
         };
         let mut seen = FxHashSet::default();
         let names = Rc::get_mut(&mut index.names).unwrap();
-        let mut insert = |name: Name, keys: &[Key]| {
+        let ranks = Rc::get_mut(&mut index.ranks).unwrap();
+        let mut insert = |name: Name, keys: &[Key], r: u32| {
             if seen.insert((name, keys.to_vec())) {
                 index.trie.insert(keys, names.len() as u32);
                 names.push(name);
+                ranks.push(r);
             }
         };
         let mut active = FxHashSet::default();
@@ -63,7 +68,7 @@ impl Index {
             active.extend(base.active.iter().copied());
             for (name, keys) in &base.entries {
                 let keys: Vec<_> = keys.iter().map(|key| parse_key(names_table, big_lits, key)).collect();
-                insert(*name, &keys);
+                insert(*name, &keys, u32::MAX);
             }
         }
         let mut scoped: FxHashMap<Name, Vec<&UnificationHintEntry>> = FxHashMap::default();
@@ -77,12 +82,12 @@ impl Index {
                     scoped.entry(ns).or_default().push(entry);
                     if !active.contains(&ns) { continue; }
                 }
-                if i >= start { insert(entry.name, &entry.keys); }
+                if i >= start { insert(entry.name, &entry.keys, rank.of(entry.module)); }
             }
             match event.map(|event| &event.action) {
                 Some(UnificationHintAction::Open(ns)) if active.insert(*ns) => {
                     for entry in scoped.get(ns).into_iter().flatten() {
-                        insert(entry.name, &entry.keys);
+                        insert(entry.name, &entry.keys, rank.of(entry.module));
                     }
                 }
                 _ => {}
@@ -146,6 +151,7 @@ impl Meta {
                 _ => false,
             };
             if self.hint_index.entries.ptr_eq(entries)
+                && self.hint_index.rank.same(&self.info.entry_rank)
                 && self.hint_index.scope == self.unification_hint_scope
                 && same_overlay
                 && Shared::ptr_eq(&self.hint_index.big_lits, &self.info.big_lits)
@@ -153,8 +159,8 @@ impl Meta {
                 self.hint_index.generation = Some(self.environment_generation);
             } else {
                 self.hint_index = Index::new(
-                    self.environment_generation, entries, &self.unification_hint_scope, self.hint_overlay.clone(),
-                    &mut self.st.names, &mut self.info.big_lits,
+                    self.environment_generation, entries, &self.info.entry_rank, &self.unification_hint_scope,
+                    self.hint_overlay.clone(), &mut self.st.names, &mut self.info.big_lits,
                 );
             }
         }
@@ -162,8 +168,9 @@ impl Meta {
             return Ok(false);
         }
         let trie = self.hint_index.trie.clone();
-        let names = self.hint_index.names.clone();
-        let matches = self.with_hint_discr_config(|m| m.dt_get_match(&trie, t))?;
+        let (names, ranks) = (self.hint_index.names.clone(), self.hint_index.ranks.clone());
+        let mut matches = self.with_hint_discr_config(|m| m.dt_get_match(&trie, t))?;
+        matches.sort_by_key(|&i| ranks[i as usize]);
         for i in matches {
             let name = names[i as usize];
             if self.checkpoint_defeq(true, |m| m.try_unification_hint(name, t, s))? {

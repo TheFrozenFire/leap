@@ -71,7 +71,7 @@ impl Info {
                 _ => false,
             };
             if sees(m, private_name) {
-                self.apply(a);
+                self.apply(m, a);
             }
         }
         self.set_instance_view(names, &sees);
@@ -82,26 +82,21 @@ impl Info {
             }
         }
     }
-    /// Take up an entry a module added into the maps a declaration seeing it consults.
-    pub(super) fn apply(&mut self, a: Added) {
+    /// Take up an entry module `m` added into the maps a declaration seeing it consults.
+    pub(super) fn apply(&mut self, m: u32, a: Added) {
         match a {
             Added::Red(n, r) => {
                 self.red.insert(n, r);
             }
             Added::ScopedRed { name, status, scope } => self.red.add_extra(Some(scope), name, status),
-            Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio)),
+            Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio, m)),
             Added::CustomEliminator { induction, types, elim } => {
-                self.custom_eliminators.insert((induction, types), elim);
+                self.custom_eliminators.entry((induction, types)).or_default().push((m, elim));
             }
-            Added::Ext(e) => self.ext_theorems.push_back(e),
-            Added::Congr { fun, thm } => {
-                // `addSimpCongrTheoremEntry`'s insertion: before the first of no higher priority.
-                let es = self.congr_thms.entry(fun).or_default();
-                let at = es.iter().position(|e| thm.prio >= e.prio).unwrap_or(es.len());
-                es.insert(at, thm);
-            }
-            Added::Refl(n, keys) => self.refl_lemmas.push_back((n, keys)),
-            Added::Monotone(n, keys) => self.monotone_lemmas.push_back((n, keys)),
+            Added::Ext(e) => self.ext_theorems.push_back((e, m)),
+            Added::Congr { fun, thm } => self.congr_thms.entry(fun).or_default().push((thm, m)),
+            Added::Refl(n, keys) => self.refl_lemmas.push_back((n, keys, m)),
+            Added::Monotone(n, keys) => self.monotone_lemmas.push_back((n, keys, m)),
             Added::UnificationHint(entry) => self.unification_hints.push(entry),
             Added::MatchPattern(n) => {
                 self.match_patterns.insert(n);
@@ -112,8 +107,8 @@ impl Info {
             Added::Alias(a, t) => {
                 // As Lean's `addAliasEntry`: a new target goes first.
                 let ts = self.aliases.entry(a).or_default();
-                if !ts.contains(&t) {
-                    ts.insert(0, t);
+                if !ts.iter().any(|&(x, _)| x == t) {
+                    ts.insert(0, (t, m));
                 }
             }
             Added::Namespace(n) => {
@@ -242,7 +237,7 @@ impl Info {
         self.apply_record(names, r, module, None);
         for i in added..self.added.len() {
             let a = self.added[i].1.clone();
-            self.apply(a);
+            self.apply(module, a);
         }
         self.instances.len() > instances
     }
@@ -376,7 +371,7 @@ impl Info {
             }
             Record::UnificationHint { name, keys: ks, scope } => {
                 let keys = keys(names, &mut self.big_lits, ks);
-                let entry = UnificationHintEntry { name: *name, scope: *scope, keys };
+                let entry = UnificationHintEntry { name: *name, scope: *scope, keys, module };
                 self.added.push((module, Added::UnificationHint(entry)));
             }
             Record::Eqns { name, thms } => self.added.push((module, Added::Eqns(*name, thms.clone()))),
@@ -773,7 +768,8 @@ impl Clone for Info {
             instances: self.instances.clone(),
             inst_keys: self.inst_keys.clone(),
             added: self.added.clone(),
-            namespace_modules: self.namespace_modules.clone(),
+            namespace_heads: self.namespace_heads.clone(),
+            namespace_links: self.namespace_links.clone(),
             namespace_indexed: self.namespace_indexed,
             source_order: self.source_order.clone(),
             inst_trie: self.inst_trie.clone(),
@@ -803,6 +799,7 @@ impl Clone for Info {
             extra_mod_uses: self.extra_mod_uses.clone(),
             indirect_mod_uses: self.indirect_mod_uses.clone(),
             custom_eliminators: self.custom_eliminators.clone(),
+            entry_rank: self.entry_rank.clone(),
             ext_theorems: self.ext_theorems.clone(),
             refl_lemmas: self.refl_lemmas.clone(),
             monotone_lemmas: self.monotone_lemmas.clone(),
@@ -885,10 +882,10 @@ mod lifetime_tests {
     #[test]
     fn expired_dependency_views_preserve_saved_metadata() {
         let mut expired = View::default();
-        expired.aliases.insert(Name(1), vec![Name(2)]);
+        expired.aliases.insert(Name(1), vec![(Name(2), 0)]);
         let saved = expired.aliases.clone();
         let mut live = View::default();
-        live.aliases.insert(Name(1), vec![Name(3)]);
+        live.aliases.insert(Name(1), vec![(Name(3), 0)]);
         let mut views = Views {
             layers: vec![Some(Box::default()), Some(Box::new(expired)), Some(Box::new(live)), Some(Box::default()), Some(Box::default())],
             bases: FxHashMap::from_iter([(37, 1), (41, 2), (43, 3), (47, 4)]),
@@ -905,7 +902,7 @@ mod lifetime_tests {
         views.advance(12);
         assert!(!views.bases.contains_key(&37));
         assert!(views.layers[1].is_none());
-        assert_eq!(views.layers[views.bases[&41]].as_ref().unwrap().aliases[&Name(1)], vec![Name(3)]);
-        assert_eq!(saved[&Name(1)], vec![Name(2)]);
+        assert_eq!(views.layers[views.bases[&41]].as_ref().unwrap().aliases[&Name(1)], vec![(Name(3), 0)]);
+        assert_eq!(saved[&Name(1)], vec![(Name(2), 0)]);
     }
 }

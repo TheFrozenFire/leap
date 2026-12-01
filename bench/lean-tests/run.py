@@ -364,6 +364,9 @@ def run_package(d, name, env):
         copy = Path(tmp) / name
         shutil.copytree(pile_dir(d) / name, copy, symlinks=True)
         shutil.rmtree(copy / '.lake', ignore_errors=True)
+        # Lean's in-tree tests/pkg/* carry relative `../../../build/release/stage*` toolchains (or none);
+        # point the copied package at the v4.35.0 toolchain this lane tests.
+        (copy / 'lean-toolchain').write_text('leanprover/lean4:v4.35.0\n')
         # with_env.sh exports `$TEST_VARS`, CMake's test environment: a variable of the lane's own (an empty one would
         # make it `export`, which prints the environment).
         env = dict(env, TEST_DIR=str(SRC / 'tests'), TEST_VARS='LEAN_TESTS_LANE=1')

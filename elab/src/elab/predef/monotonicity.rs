@@ -179,12 +179,15 @@ impl<C: Core> Elab<C> {
             let x = self.m.push_local(fv, fd, None, BI::Default, false);
             let e1 = self.m.st().instantiate1(e, x);
             let mut trie = crate::meta::discr::Trie::new();
-            for (i, (_, keys)) in self.m.info().monotone_lemmas.iter().enumerate() {
+            for (i, (_, keys, _)) in self.m.info().monotone_lemmas.iter().enumerate() {
                 trie.insert(keys, i as u32);
             }
             let r = self.m.dt_get_match(&trie, e1);
             self.m.set_lctx(saved);
-            r?.into_iter().map(|i| self.m.info().monotone_lemmas[i as usize].0).collect::<Vec<_>>()
+            let mut hits = r?;
+            let info = self.m.info();
+            info.entry_rank.sort(&mut hits, |&i| info.monotone_lemmas[i as usize].2);
+            hits.into_iter().map(|i| info.monotone_lemmas[i as usize].0).collect::<Vec<_>>()
         };
         for thm in &thms {
             let s = self.save_elab();

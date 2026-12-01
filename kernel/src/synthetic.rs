@@ -50,6 +50,15 @@ fn position(text: &str) -> Option<usize> {
     SPELLINGS.binary_search(&text).ok()
 }
 
+/// Whether the kernel recognizes a declaration of name `n` by its spelling, so that an import root's input never
+/// declares it at its exact key: a spelling a context resolves ([`SPELLINGS`]) or a name an artifact cannot relocate
+/// ([`crate::builtins::fixed_artifact_name`]: the reserved shapes and quotients, literal support, the named reductions).
+pub(crate) fn is_protected(env: &Environment, n: Name) -> bool {
+    env.names().try_get(n as usize).is_some_and(|text| {
+        crate::builtins::fixed_artifact_name(text.as_ref()) || position(text.as_ref()).is_some()
+    })
+}
+
 /// Whether installing declaration `n` can change how a spelling resolves: it is spelled as one. A spelling resolves
 /// only to the declaration spelled exactly so, never to a copy, and the routes of the module views have their own
 /// generation (`Input::context`).
@@ -147,5 +156,39 @@ mod tests {
     #[test]
     fn spellings_are_sorted_and_distinct() {
         assert!(super::SPELLINGS.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    /// The names `fixed_artifact_name` accepts today, which the protected names are with the context spellings: 141
+    /// in all. Each protected recursor's inductive is protected too.
+    const FIXED_ARTIFACT_NAMES: [&str; 45] = [
+        "False", "True", "True.intro", "Eq", "Eq.refl", "Nat", "Nat.zero", "Nat.succ", "Bool", "Bool.false", "Bool.true",
+        "Nonempty", "Nonempty.intro", "Iff", "Iff.intro", "propext", "Classical.choice", "Quot", "Quot.mk", "Quot.lift",
+        "Quot.ind", "Quot.sound", "Lean.trustCompiler", "String", "String.ofList", "Char", "Char.ofNat", "List",
+        "List.nil", "List.cons", "Nat.add", "Nat.sub", "Nat.mul", "Nat.pow", "Nat.div", "Nat.mod", "Nat.gcd", "Nat.beq",
+        "Nat.ble", "Nat.land", "Nat.lor", "Nat.xor", "Nat.shiftLeft", "Nat.shiftRight", "eagerReduce",
+    ];
+
+    #[test]
+    fn protected_names_are_the_spellings_and_the_fixed_artifact_names() {
+        use super::*;
+        let fixed = FIXED_ARTIFACT_NAMES;
+        assert_eq!(fixed.iter().collect::<rustc_hash::FxHashSet<_>>().len(), fixed.len());
+        assert!(fixed.iter().all(|name| crate::builtins::fixed_artifact_name(name)));
+        assert!(SPELLINGS.iter().all(|s| crate::builtins::fixed_artifact_name(s) == fixed.contains(s)));
+        let protected: rustc_hash::FxHashSet<&str> = SPELLINGS.iter().copied().chain(fixed).collect();
+        assert_eq!(protected.len(), 141);
+        let mut env = Environment::new();
+        for &text in &protected {
+            let n = env.name(text);
+            assert!(is_protected(&env, n), "{text}");
+            let recursor = text.rsplit_once('.').filter(|(_, last)| *last == "rec" || last.strip_prefix("rec_").is_some_and(|k| k.parse::<u32>().is_ok()));
+            if let Some((parent, _)) = recursor {
+                assert!(protected.contains(parent), "{text}");
+            }
+        }
+        for text in ["Nat.foo", "leapX", "Bool.rec.x"] {
+            let n = env.name(text);
+            assert!(!is_protected(&env, n), "{text}");
+        }
     }
 }

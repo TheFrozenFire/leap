@@ -1607,7 +1607,7 @@ impl<C: Core> Elab<C> {
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
         let thms = match &ctx.congr_view {
             Some(view) => view.get(&c).cloned(),
-            None => self.m.info().congr_thms.get(&c).map(|thms| std::rc::Rc::<[_]>::from(thms.clone())),
+            None => self.m.info().congr_theorems(c).map(std::rc::Rc::<[_]>::from),
         };
         let Some(thms) = thms else { return Ok(None) };
         for t in thms.iter() {
@@ -3243,12 +3243,13 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// Lean's `synthesizeArgs`: instances synthesized, propositions discharged.
+    /// Lean's `synthesizeArgs`: instances synthesized, propositions discharged. A hypothesis is discharged at its type
+    /// as `inferType` gives it, the metavariables of the arguments unified before it not instantiated: `simpUsingDecide`
+    /// takes no term with metavariables, so the discharger decides its parts once its visit instantiated them.
     fn synthesize_args(&mut self, ctx: &mut SimpCtx, ms: &[Expr], bis: &[BI], label: &ThmLabel) -> R<bool> {
         let skip_assigned_instances = self.m.opts().skip_assigned_instances;
         for (&x, &bi) in ms.iter().zip(bis) {
             let ty = self.m.infer(x)?;
-            let ty = self.m.instantiate_mvars(ty);
             if !skip_assigned_instances && bi == BI::Inst && !self.synth_arg_traced(ctx, x, ty, label)? {
                 return Ok(false);
             }
@@ -3482,11 +3483,14 @@ impl<C: Core> Elab<C> {
             return Ok(None);
         }
         if let Some(tac) = ctx.disch.clone() {
-            // Lean's `tacticToDischarge`: the tactic on a goal of the side condition.
+            // Lean's `tacticToDischarge`: the tactic on a goal of the side condition, in the caller's `zetaDelta`
+            // (`caller_zeta`), as simp gives only its own steps its configuration.
             let tag = self.m.n("simp.discharger");
             let g = self.m.new_mvar_named(ty, crate::meta::MKind::SyntheticOpaque, tag);
             let mut gs = vec![self.mvar_id(g)];
             let lctx = self.m.lctx();
+            let (on, set) = self.caller_zeta(ctx);
+            let zeta = self.m.enter_zeta_delta(on, set);
             // `Term.runTactic`'s `withInfoHole`: the run's info trees are the goal's hole's, which no tree has, so that
             // what the discharger's tactics record (their unused simp arguments, say) is not the command's; its
             // messages are.
@@ -3495,6 +3499,7 @@ impl<C: Core> Elab<C> {
                 me.prune(gs);
                 if gs.is_empty() { Ok(()) } else { err("discharger: unsolved goals") }
             })));
+            self.m.exit_zeta_delta(zeta);
             self.m.set_lctx(lctx);
             // A proof that still has metavariables is no discharge.
             let proof = self.m.instantiate_mvars(g);
@@ -5034,7 +5039,9 @@ impl<C: Core> Elab<C> {
                     let x2 = self.m.fvar_id(x2);
                     let t = self.m.instantiate_mvars(r.expr);
                     let t = self.fsub_apply(&sub, t);
-                    if t != self.m.fdecl(x2).ty {
+                    // `replaceLocalDeclDefEq`'s `Expr.equal`.
+                    let old = self.m.fdecl(x2).ty;
+                    if !self.m.st_ref().expr_equal(t, old, true) {
                         self.goal_type(cur);
                         let (s2, g2) = self.replace_local_defeq(cur, x2, t)?;
                         for v in sub.values_mut() {
@@ -5486,7 +5493,8 @@ impl<C: Core> Elab<C> {
                 goals.remove(0);
                 return Ok(());
             }
-            if t2 != t {
+            // Lean's `typeNew != type`: `Expr.eqv`, which binder names and annotations do not change.
+            if !self.m.st_ref().expr_eqv(t2, t) {
                 progress = true;
                 g = self.replace_local_defeq(g, x, t2)?.1;
             }
@@ -5530,7 +5538,8 @@ impl<C: Core> Elab<C> {
             goals.remove(0);
             return Ok(true);
         }
-        if t2 == t {
+        // Lean's `target != targetNew`: `Expr.eqv`.
+        if self.m.st_ref().expr_eqv(t2, t) {
             return Ok(false);
         }
         // `replaceTargetDefEq`: the new goal under `mkExpectedTypeHint` for the old target.

@@ -1,0 +1,795 @@
+//! Per-file LSP worker process (`leap-elab lsp-worker`).
+//!
+//! Runs a dedicated stdin reader thread that tracks the newest document version and answers
+//! lightweight requests (`textDocument/documentColor`) immediately, while the main thread
+//! owns the `LspSession` (incremental elaborator + command snapshots + kernel worker) and
+//! cooperatively cancels stale elaborations whenever a newer `didChange` arrives.
+use crate::build::lsp_env::{
+    CooperativeAction, ElaborateEvent, ElaborateOutcome, LspSession, SessionConfig,
+    fatal_header_diagnostic,
+};
+use crate::lsp::file_map::FileMap;
+use crate::lsp::jsonrpc::{self, ErrorCode, Message, RequestId};
+use crate::lsp::protocol::*;
+use serde_json::{Value, json};
+use std::fs::File;
+use std::io::{self, BufReader, BufWriter};
+use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, mpsc};
+use std::thread;
+
+enum WorkerEvent {
+    DidChange(DidChangeTextDocumentParams),
+    WaitForDiagnostics { id: RequestId, version: i64 },
+    StaleDependency,
+    RpcKeepAlive(String),
+    RpcRelease(String),
+    Request { id: RequestId, method: String, params_json: String },
+    Cancel(RequestId),
+    Exit,
+}
+
+fn send_server_envelope(io_out: &WorkerIo, id: RequestId, raw: Result<String, String>) -> io::Result<()> {
+    match raw {
+        Ok(json_str) => match serde_json::from_str::<Value>(&json_str) {
+            Ok(Value::Object(mut map)) => {
+                if let Some(ok_val) = map.remove("ok") {
+                    io_out.write_msg(&Message::response(id, ok_val))
+                } else if let Some(Value::Object(err)) = map.remove("error") {
+                    let code = err
+                        .get("code")
+                        .and_then(Value::as_i64)
+                        .unwrap_or(ErrorCode::InternalError as i64) as i32;
+                    let msg = err
+                        .get("message")
+                        .and_then(Value::as_str)
+                        .unwrap_or("request error")
+                        .to_owned();
+                    io_out.write_msg(&Message::ResponseError { id, code, message: msg, data: None })
+                } else {
+                    io_out.write_msg(&Message::error(
+                        id,
+                        ErrorCode::InternalError,
+                        format!("malformed server response: {json_str}"),
+                    ))
+                }
+            }
+            Ok(_) | Err(_) => io_out.write_msg(&Message::error(
+                id,
+                ErrorCode::InternalError,
+                format!("invalid server response JSON: {json_str}"),
+            )),
+        },
+        Err(e) => io_out.write_msg(&Message::error(id, ErrorCode::InternalError, e)),
+    }
+}
+
+/// Check whether a queued interactive request can be answered cooperatively using snapshots
+/// elaborated up to `elaborated_end` bytes (so queries above a slow tactic do not starve).
+fn request_ready_at(method: &str, params_json: &str, file_map: &FileMap, elaborated_end: usize) -> bool {
+    if method == "$/lean/rpc/connect" {
+        return true;
+    }
+    if matches!(
+        method,
+        "textDocument/documentHighlight"
+            | "textDocument/documentSymbol"
+            | "textDocument/foldingRange"
+            | "textDocument/semanticTokens/full"
+            | "textDocument/semanticTokens/range"
+            | "textDocument/inlayHint"
+            | "textDocument/codeAction"
+            | "codeAction/resolve"
+            | "completionItem/resolve"
+    ) {
+        return false;
+    }
+    let Ok(val) = serde_json::from_str::<Value>(params_json) else {
+        return false;
+    };
+    let Some(pos_val) = val.get("position") else {
+        return false;
+    };
+    let Ok(pos) = serde_json::from_value::<Position>(pos_val.clone()) else {
+        return false;
+    };
+    file_map.lsp_to_utf8(pos) < elaborated_end
+}
+
+/// Neutral LSP response when the file header failed to import/parse, so VS Code does not spam
+/// `-32603 InternalError` popups on background editor queries while the user fixes imports.
+fn empty_response_for_header_error(method: &str) -> Option<Value> {
+    match method {
+        "textDocument/documentSymbol"
+        | "textDocument/foldingRange"
+        | "textDocument/inlayHint"
+        | "textDocument/codeAction"
+        | "textDocument/documentHighlight"
+        | "textDocument/references"
+        | "textDocument/definition"
+        | "textDocument/typeDefinition"
+        | "textDocument/declaration"
+        | "textDocument/completion" => Some(json!([])),
+        "textDocument/semanticTokens/full" | "textDocument/semanticTokens/range" => {
+            Some(json!({ "data": [] }))
+        }
+        "textDocument/hover"
+        | "textDocument/signatureHelp"
+        | "textDocument/prepareRename"
+        | "textDocument/prepareCallHierarchy"
+        | "$/lean/prepareModuleHierarchy"
+        | "$/lean/plainGoal"
+        | "$/lean/plainTermGoal" => Some(Value::Null),
+        _ => None,
+    }
+}
+
+fn dispatch_worker_request(
+    session: Option<&mut LspSession>,
+    io_out: &WorkerIo,
+    id: RequestId,
+    method: &str,
+    params_json: &str,
+) -> io::Result<()> {
+    let Some(sess) = session else {
+        if let Some(empty) = empty_response_for_header_error(method) {
+            return io_out.write_msg(&Message::response(id, empty));
+        }
+        return io_out.write_msg(&Message::error(
+            id,
+            ErrorCode::InternalError,
+            "File session unavailable (header error).",
+        ));
+    };
+    let raw = sess.dispatch_request(method, params_json);
+    send_server_envelope(io_out, id, raw)
+}
+
+struct WorkerIo {
+    out: Arc<Mutex<BufWriter<File>>>,
+    uri: String,
+    incremental_diagnostic_support: bool,
+    /// Sticky diagnostics (e.g. `$/lean/staleDependency`), preserved across edits until worker restart.
+    sticky_diags: Vec<LeanDiagnostic>,
+    /// Accumulated non-sticky diagnostics for the current version.
+    accumulated_diags: Vec<LeanDiagnostic>,
+}
+
+impl WorkerIo {
+    fn write_msg(&self, msg: &Message) -> io::Result<()> {
+        let mut guard = self.out.lock().expect("stdout lock");
+        jsonrpc::write_message(&mut *guard, msg)
+    }
+
+    fn emit_progress(&self, version: i64, processing: Vec<LeanFileProgressProcessingInfo>) -> io::Result<()> {
+        let params = LeanFileProgressParams {
+            text_document: VersionedTextDocumentIdentifier {
+                uri: self.uri.clone(),
+                version: Some(version),
+            },
+            processing,
+        };
+        self.write_msg(&Message::notification(
+            "$/lean/fileProgress",
+            serde_json::to_value(params).expect("serialize LeanFileProgressParams"),
+        ))
+    }
+
+    fn emit_diagnostics(&mut self, version: i64, diagnostics: Vec<LeanDiagnostic>, incremental: bool) -> io::Result<()> {
+        if !incremental {
+            self.accumulated_diags = diagnostics.clone();
+        } else {
+            self.accumulated_diags.extend(diagnostics.iter().cloned());
+        }
+        let (payload, is_inc) = if self.incremental_diagnostic_support && incremental {
+            (diagnostics, Some(true))
+        } else {
+            let mut full = self.sticky_diags.clone();
+            full.extend(self.accumulated_diags.iter().cloned());
+            (full, self.incremental_diagnostic_support.then_some(false))
+        };
+        let params = PublishDiagnosticsParams {
+            uri: self.uri.clone(),
+            version: Some(version),
+            is_incremental: is_inc,
+            diagnostics: payload,
+        };
+        self.write_msg(&Message::notification(
+            "textDocument/publishDiagnostics",
+            serde_json::to_value(params).expect("serialize PublishDiagnosticsParams"),
+        ))
+    }
+
+    fn emit_module_refs_json(&self, json_str: &str) -> io::Result<()> {
+        if let Ok(val) = serde_json::from_str::<Value>(json_str) {
+            return self.write_msg(&Message::notification("$/leap/moduleRefs", val));
+        }
+        Ok(())
+    }
+
+    fn emit_module_refs_failure(&self, version: i64, module: &str) -> io::Result<()> {
+        self.write_msg(&Message::notification(
+            "$/leap/moduleRefs",
+            json!({
+                "version": version,
+                "module": module,
+                "isSetupFailure": true,
+                "directImports": [],
+                "references": [],
+                "decls": {}
+            }),
+        ))
+    }
+
+    fn append_sticky_diagnostic(&mut self, version: i64, diagnostic: LeanDiagnostic) -> io::Result<()> {
+        self.sticky_diags.retain(|d| d.message != diagnostic.message);
+        self.sticky_diags.push(diagnostic);
+        let mut full = self.sticky_diags.clone();
+        full.extend(self.accumulated_diags.iter().cloned());
+        let params = PublishDiagnosticsParams {
+            uri: self.uri.clone(),
+            version: Some(version),
+            is_incremental: self.incremental_diagnostic_support.then_some(false),
+            diagnostics: full,
+        };
+        self.write_msg(&Message::notification(
+            "textDocument/publishDiagnostics",
+            serde_json::to_value(params).expect("serialize PublishDiagnosticsParams"),
+        ))
+    }
+}
+
+pub fn run(_args: &[String]) -> i32 {
+    lean_rt::obj::prepare_file_build_allocator();
+
+    let protocol_out = match crate::lsp::take_protocol_stdout() {
+        Ok(w) => Arc::new(Mutex::new(w)),
+        Err(e) => {
+            eprintln!("leap-lsp-worker: failed to detach protocol stdout: {e}");
+            return 1;
+        }
+    };
+    let mut stdin = BufReader::new(io::stdin());
+
+    let init: WorkerInitParams = match jsonrpc::read_message(&mut stdin) {
+        Ok(Some(Message::Notification { method, params })) if method == "$/leap/workerInit" => {
+            match serde_json::from_value(params) {
+                Ok(p) => p,
+                Err(e) => {
+                    eprintln!("leap-lsp-worker: invalid workerInit params: {e}");
+                    return 1;
+                }
+            }
+        }
+        Ok(None) => return 0,
+        _ => return 1,
+    };
+
+    let latest_version = Arc::new(AtomicI64::new(init.version));
+    let exiting = Arc::new(AtomicBool::new(false));
+    let (tx, rx) = mpsc::channel::<WorkerEvent>();
+
+    // Dedicated stdin reader thread so `didChange` preempts in-flight elaboration immediately
+    // and `textDocument/documentColor` never blocks on elaboration.
+    let reader_latest = latest_version.clone();
+    let reader_exiting = exiting.clone();
+    let reader_out = protocol_out.clone();
+    thread::spawn(move || {
+        loop {
+            match jsonrpc::read_message(&mut stdin) {
+                Ok(Some(Message::Notification { method, params })) => match method.as_str() {
+                    "exit" => {
+                        reader_exiting.store(true, Ordering::Release);
+                        crate::lsp::set_cancelled(true);
+                        let _ = tx.send(WorkerEvent::Exit);
+                        break;
+                    }
+                    "textDocument/didChange" => {
+                        if let Ok(change) = serde_json::from_value::<DidChangeTextDocumentParams>(params) {
+                            let next_v = change
+                                .text_document
+                                .version
+                                .unwrap_or_else(|| reader_latest.load(Ordering::Acquire) + 1);
+                            reader_latest.store(next_v, Ordering::Release);
+                            crate::lsp::set_cancelled(true);
+                            if tx.send(WorkerEvent::DidChange(change)).is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    "$/cancelRequest" => {
+                        if let Ok(cancel) = serde_json::from_value::<CancelParams>(params) {
+                            let _ = tx.send(WorkerEvent::Cancel(cancel.id));
+                        }
+                    }
+                    "$/lean/staleDependency" => {
+                        let _ = tx.send(WorkerEvent::StaleDependency);
+                    }
+                    "$/lean/rpc/keepAlive" => {
+                        let _ = tx.send(WorkerEvent::RpcKeepAlive(params.to_string()));
+                    }
+                    "$/lean/rpc/release" => {
+                        let _ = tx.send(WorkerEvent::RpcRelease(params.to_string()));
+                    }
+                    "textDocument/didSave" => {}
+                    _ => {}
+                },
+                Ok(Some(Message::Request { id, method, params })) => match method.as_str() {
+                    "textDocument/documentColor" => {
+                        let mut guard = reader_out.lock().expect("stdout lock");
+                        let _ = jsonrpc::write_message(&mut *guard, &Message::response(id, Value::Array(Vec::new())));
+                    }
+                    "textDocument/waitForDiagnostics" => {
+                        match serde_json::from_value::<WaitForDiagnosticsParams>(params) {
+                            Ok(wait) => {
+                                if tx.send(WorkerEvent::WaitForDiagnostics { id, version: wait.version }).is_err() {
+                                    break;
+                                }
+                            }
+                            Err(e) => {
+                                let mut guard = reader_out.lock().expect("stdout lock");
+                                let _ = jsonrpc::write_message(
+                                    &mut *guard,
+                                    &Message::error(id, ErrorCode::InvalidParams, format!("invalid waitForDiagnostics params: {e}")),
+                                );
+                            }
+                        }
+                    }
+                    "textDocument/hover"
+                    | "textDocument/definition"
+                    | "textDocument/declaration"
+                    | "textDocument/typeDefinition"
+                    | "textDocument/completion"
+                    | "completionItem/resolve"
+                    | "textDocument/documentHighlight"
+                    | "textDocument/documentSymbol"
+                    | "textDocument/foldingRange"
+                    | "textDocument/signatureHelp"
+                    | "textDocument/semanticTokens/full"
+                    | "textDocument/semanticTokens/range"
+                    | "textDocument/inlayHint"
+                    | "textDocument/codeAction"
+                    | "codeAction/resolve"
+                    | "$/lean/plainGoal"
+                    | "$/lean/plainTermGoal"
+                    | "$/lean/rpc/connect"
+                    | "$/lean/rpc/call" => {
+                        if tx
+                            .send(WorkerEvent::Request { id, method, params_json: params.to_string() })
+                            .is_err()
+                        {
+                            break;
+                        }
+                    }
+                    _ => {
+                        let mut guard = reader_out.lock().expect("stdout lock");
+                        let _ = jsonrpc::write_message(
+                            &mut *guard,
+                            &Message::error(id, ErrorCode::MethodNotFound, format!("No request handler found for '{method}'")),
+                        );
+                    }
+                },
+                Ok(Some(_)) => {}
+                Ok(None) | Err(_) => {
+                    reader_exiting.store(true, Ordering::Release);
+                    crate::lsp::set_cancelled(true);
+                    let _ = tx.send(WorkerEvent::Exit);
+                    break;
+                }
+            }
+        }
+    });
+
+    let mut io_out = WorkerIo {
+        out: protocol_out,
+        uri: init.uri.clone(),
+        incremental_diagnostic_support: init.incremental_diagnostic_support,
+        sticky_diags: Vec::new(),
+        accumulated_diags: Vec::new(),
+    };
+    let mut file_map = FileMap::new(&init.text);
+    let mut version = init.version;
+    let mut processed_version: i64 = -1;
+    let mut waiters: Vec<(RequestId, i64)> = Vec::new();
+    let mut pending_requests: Vec<(RequestId, String, String)> = Vec::new();
+    let mut deferred_events: Vec<WorkerEvent> = Vec::new();
+    let stats_enabled = std::env::var_os("LEAP_LSP_STATS").is_some();
+
+    let flush_waiters = |io_out: &WorkerIo, waiters: &mut Vec<(RequestId, i64)>, processed: i64| -> io::Result<()> {
+        let mut remaining = Vec::new();
+        for (id, target) in waiters.drain(..) {
+            if target <= processed {
+                io_out.write_msg(&Message::response(id, json!({})))?;
+            } else {
+                remaining.push((id, target));
+            }
+        }
+        *waiters = remaining;
+        Ok(())
+    };
+
+    // Emit initial processing range immediately so client sees progress while loading deps.
+    let _ = io_out.emit_progress(
+        version,
+        vec![LeanFileProgressProcessingInfo {
+            range: Range { start: Position { line: 0, character: 0 }, end: file_map.end_position() },
+            kind: LeanFileProgressKind::Processing as u8,
+        }],
+    );
+
+    // Open incremental session (or enter fatal-header recovery mode if header/imports failed).
+    let mut session: Option<LspSession> = if let Some(err) = init.startup_error {
+        let diag = fatal_header_diagnostic(&file_map, 0, err);
+        let _ = io_out.emit_diagnostics(version, vec![diag], false);
+        let _ = io_out.emit_progress(
+            version,
+            vec![LeanFileProgressProcessingInfo {
+                range: Range { start: Position { line: 0, character: 0 }, end: file_map.end_position() },
+                kind: LeanFileProgressKind::FatalError as u8,
+            }],
+        );
+        let _ = io_out.emit_module_refs_failure(version, &init.module_name);
+        processed_version = version;
+        None
+    } else {
+        let config = SessionConfig {
+            set_dir: PathBuf::from(&init.set_dir),
+            uri: init.uri.clone(),
+            file_path: PathBuf::from(&init.file_path),
+            module_name: init.module_name.clone(),
+            settings: init.module_settings.clone(),
+            natives: init.natives.iter().map(|(k, v)| (k.clone(), PathBuf::from(v))).collect(),
+            precompiled: init.precompiled.clone(),
+            silent_diagnostic_support: init.silent_diagnostic_support,
+            init_params_json: init.init_params_json.clone(),
+            has_widgets: init.has_widgets,
+        };
+        match LspSession::open(config, &file_map) {
+            Ok(s) => Some(s),
+            Err((pos, err)) => {
+                let diag = fatal_header_diagnostic(&file_map, pos, err);
+                let _ = io_out.emit_diagnostics(version, vec![diag], false);
+                let _ = io_out.emit_progress(
+                    version,
+                    vec![LeanFileProgressProcessingInfo {
+                        range: Range { start: Position { line: 0, character: 0 }, end: file_map.end_position() },
+                        kind: LeanFileProgressKind::FatalError as u8,
+                    }],
+                );
+                let _ = io_out.emit_module_refs_failure(version, &init.module_name);
+                processed_version = version;
+                None
+            }
+        }
+    };
+
+    let mut need_elaborate = session.is_some();
+    let mut is_initial = true;
+
+    loop {
+        if need_elaborate {
+            if latest_version.load(Ordering::Acquire) > version || exiting.load(Ordering::Acquire) {
+                need_elaborate = false;
+            } else {
+                crate::lsp::set_cancelled(false);
+                if latest_version.load(Ordering::Acquire) > version || exiting.load(Ordering::Acquire) {
+                    crate::lsp::set_cancelled(true);
+                    need_elaborate = false;
+                }
+            }
+        }
+
+        if need_elaborate {
+            let outcome = if let Some(sess) = session.as_mut() {
+                let my_version = version;
+                let latest_ref = &latest_version;
+                let exiting_ref = &exiting;
+                let is_cancelled = || {
+                    latest_ref.load(Ordering::Acquire) > my_version || exiting_ref.load(Ordering::Acquire)
+                };
+                let out_for_coop = io_out.out.clone();
+                let mut coop_notifications: std::collections::VecDeque<CooperativeAction> =
+                    std::collections::VecDeque::new();
+                sess.elaborate(
+                    &file_map,
+                    my_version,
+                    is_initial,
+                    &is_cancelled,
+                    |ev| match ev {
+                        ElaborateEvent::Progress { start_byte, end_byte } => {
+                            let range = Range {
+                                start: file_map.utf8_to_lsp(start_byte),
+                                end: file_map.utf8_to_lsp(end_byte),
+                            };
+                            let _ = io_out.emit_progress(
+                                my_version,
+                                vec![LeanFileProgressProcessingInfo {
+                                    range,
+                                    kind: LeanFileProgressKind::Processing as u8,
+                                }],
+                            );
+                        }
+                        ElaborateEvent::Diagnostics { diagnostics, is_incremental } => {
+                            let _ = io_out.emit_diagnostics(my_version, diagnostics, is_incremental);
+                        }
+                        ElaborateEvent::Fatal { diagnostics } => {
+                            let _ = io_out.emit_diagnostics(my_version, diagnostics, false);
+                            let _ = io_out.emit_progress(
+                                my_version,
+                                vec![LeanFileProgressProcessingInfo {
+                                    range: Range { start: Position { line: 0, character: 0 }, end: file_map.end_position() },
+                                    kind: LeanFileProgressKind::FatalError as u8,
+                                }],
+                            );
+                        }
+                    },
+                    |elaborated_end| {
+                        while let Ok(ev) = rx.try_recv() {
+                            match ev {
+                                WorkerEvent::RpcKeepAlive(p) => {
+                                    coop_notifications.push_back(CooperativeAction::RpcKeepAlive(p));
+                                }
+                                WorkerEvent::RpcRelease(p) => {
+                                    coop_notifications.push_back(CooperativeAction::RpcRelease(p));
+                                }
+                                WorkerEvent::Request { id, method, params_json } => {
+                                    pending_requests.push((id, method, params_json));
+                                }
+                                WorkerEvent::Cancel(cancel_id) => {
+                                    if let Some(idx) = pending_requests.iter().position(|(id, _, _)| *id == cancel_id) {
+                                        let (id, _, _) = pending_requests.remove(idx);
+                                        let mut guard = out_for_coop.lock().expect("stdout lock");
+                                        let _ = jsonrpc::write_message(
+                                            &mut *guard,
+                                            &Message::error(id, ErrorCode::RequestCancelled, ""),
+                                        );
+                                    } else {
+                                        deferred_events.push(WorkerEvent::Cancel(cancel_id));
+                                    }
+                                }
+                                other => deferred_events.push(other),
+                            }
+                        }
+                        if let Some(act) = coop_notifications.pop_front() {
+                            return Some(act);
+                        }
+                        if let Some(idx) = pending_requests
+                            .iter()
+                            .position(|(_, m, p)| request_ready_at(m, p, &file_map, elaborated_end))
+                        {
+                            let (id, method, params_json) = pending_requests.remove(idx);
+                            return Some(CooperativeAction::Request { id, method, params_json });
+                        }
+                        None
+                    },
+                    |id, raw| {
+                        let tmp = WorkerIo {
+                            out: out_for_coop.clone(),
+                            uri: String::new(),
+                            incremental_diagnostic_support: false,
+                            sticky_diags: Vec::new(),
+                            accumulated_diags: Vec::new(),
+                        };
+                        let _ = send_server_envelope(&tmp, id, raw);
+                    },
+                )
+            } else {
+                ElaborateOutcome::HeaderChanged
+            };
+
+            is_initial = false;
+            need_elaborate = false;
+
+            match outcome {
+                ElaborateOutcome::Done { reused_commands, elaborated_commands, kernel_resubmitted } => {
+                    if stats_enabled {
+                        eprintln!(
+                            "leap-lsp-stats: uri={} version={} reused={} elaborated={} kernel_resubmitted={}",
+                            io_out.uri, version, reused_commands, elaborated_commands, kernel_resubmitted
+                        );
+                    }
+                    if let Some(sess) = session.as_mut() {
+                        match sess.collect_module_refs() {
+                            Ok(refs_json) => {
+                                if io_out.emit_module_refs_json(&refs_json).is_err() {
+                                    return 1;
+                                }
+                            }
+                            Err(err) => {
+                                eprintln!("leap-lsp: collect_module_refs failed: {err}");
+                                if io_out.emit_module_refs_failure(version, &init.module_name).is_err() {
+                                    return 1;
+                                }
+                            }
+                        }
+                    }
+                    if io_out.emit_progress(version, Vec::new()).is_err() {
+                        return 1;
+                    }
+                    processed_version = version;
+                    if flush_waiters(&io_out, &mut waiters, processed_version).is_err() {
+                        return 1;
+                    }
+                    for (id, method, params_json) in pending_requests.drain(..) {
+                        if dispatch_worker_request(session.as_mut(), &io_out, id, &method, &params_json).is_err() {
+                            return 1;
+                        }
+                    }
+                }
+                ElaborateOutcome::FatalHeader => {
+                    let _ = io_out.emit_module_refs_failure(version, &init.module_name);
+                    processed_version = version;
+                    if flush_waiters(&io_out, &mut waiters, processed_version).is_err() {
+                        return 1;
+                    }
+                    for (id, method, params_json) in pending_requests.drain(..) {
+                        if dispatch_worker_request(session.as_mut(), &io_out, id, &method, &params_json).is_err() {
+                            return 1;
+                        }
+                    }
+                }
+                ElaborateOutcome::HeaderChanged => {
+                    let params = HeaderChangedParams {
+                        uri: io_out.uri.clone(),
+                        version,
+                        text: file_map.text().to_owned(),
+                    };
+                    let _ = io_out.write_msg(&Message::notification(
+                        "$/leap/headerChanged",
+                        serde_json::to_value(params).expect("serialize HeaderChangedParams"),
+                    ));
+                    return 0;
+                }
+                ElaborateOutcome::Cancelled => {}
+            }
+        }
+
+        // Drain any events deferred during cooperative elaboration; otherwise block for the next event.
+        let mut events = if !deferred_events.is_empty() {
+            std::mem::take(&mut deferred_events)
+        } else {
+            match rx.recv() {
+                Ok(ev) => vec![ev],
+                Err(_) => return 0,
+            }
+        };
+        while let Ok(ev) = rx.try_recv() {
+            events.push(ev);
+        }
+
+        let mut restart_for_header = false;
+        for ev in events {
+            match ev {
+                WorkerEvent::Exit => return 0,
+                WorkerEvent::DidChange(change) => {
+                    if let Some(v) = change.text_document.version {
+                        version = v;
+                    }
+                    if !change.content_changes.is_empty() {
+                        file_map.apply_changes(&change.content_changes);
+                        // Fail any queued document-dependent requests with ContentModified (-32801).
+                        let mut keep_reqs = Vec::new();
+                        for (id, method, params_json) in pending_requests.drain(..) {
+                            if method == "$/lean/rpc/connect" {
+                                keep_reqs.push((id, method, params_json));
+                            } else {
+                                let _ = io_out.write_msg(&Message::error(
+                                    id,
+                                    ErrorCode::ContentModified,
+                                    "File changed.",
+                                ));
+                            }
+                        }
+                        pending_requests = keep_reqs;
+                        if session.is_none() {
+                            restart_for_header = true;
+                        } else {
+                            need_elaborate = true;
+                        }
+                    } else if version > processed_version && !need_elaborate && !restart_for_header {
+                        processed_version = version;
+                        let _ = flush_waiters(&io_out, &mut waiters, processed_version);
+                    }
+                }
+                WorkerEvent::WaitForDiagnostics { id, version: target } => {
+                    if target <= processed_version && !need_elaborate && !restart_for_header {
+                        if io_out.write_msg(&Message::response(id, json!({}))).is_err() {
+                            return 1;
+                        }
+                    } else {
+                        waiters.push((id, target));
+                    }
+                }
+                WorkerEvent::StaleDependency => {
+                    let diag = LeanDiagnostic {
+                        range: Range {
+                            start: Position { line: 0, character: 0 },
+                            end: Position { line: 1, character: 0 },
+                        },
+                        full_range: Some(Range {
+                            start: Position { line: 0, character: 0 },
+                            end: file_map.end_position(),
+                        }),
+                        severity: Some(DiagnosticSeverity::Information as u8),
+                        is_silent: None,
+                        code: None,
+                        source: Some("Lean 4".into()),
+                        message: STALE_DEPENDENCY_MESSAGE.to_owned(),
+                        tags: None,
+                        lean_tags: None,
+                    };
+                    if let Some(sess) = session.as_mut() {
+                        sess.add_sticky_diagnostic(STALE_DEPENDENCY_MESSAGE.to_owned());
+                    }
+                    if io_out.append_sticky_diagnostic(version, diag).is_err() {
+                        return 1;
+                    }
+                }
+                WorkerEvent::RpcKeepAlive(params_json) => {
+                    if let Some(sess) = session.as_mut() {
+                        let _ = sess.rpc_keep_alive(&params_json);
+                    }
+                }
+                WorkerEvent::RpcRelease(params_json) => {
+                    if let Some(sess) = session.as_mut() {
+                        let _ = sess.rpc_release(&params_json);
+                    }
+                }
+                WorkerEvent::Request { id, method, params_json } => {
+                    if method == "$/lean/rpc/connect"
+                        || (!need_elaborate && !restart_for_header && processed_version >= version)
+                    {
+                        if dispatch_worker_request(session.as_mut(), &io_out, id, &method, &params_json).is_err() {
+                            return 1;
+                        }
+                    } else {
+                        pending_requests.push((id, method, params_json));
+                    }
+                }
+                WorkerEvent::Cancel(cancel_id) => {
+                    if let Some(idx) = waiters.iter().position(|(id, _)| *id == cancel_id) {
+                        let (id, _) = waiters.remove(idx);
+                        let _ = io_out.write_msg(&Message::error(id, ErrorCode::RequestCancelled, ""));
+                    } else if let Some(idx) = pending_requests.iter().position(|(id, _, _)| *id == cancel_id) {
+                        let (id, _, _) = pending_requests.remove(idx);
+                        let _ = io_out.write_msg(&Message::error(id, ErrorCode::RequestCancelled, ""));
+                    }
+                }
+            }
+        }
+        if restart_for_header {
+            let params = HeaderChangedParams {
+                uri: io_out.uri.clone(),
+                version,
+                text: file_map.text().to_owned(),
+            };
+            let _ = io_out.write_msg(&Message::notification(
+                "$/leap/headerChanged",
+                serde_json::to_value(params).expect("serialize HeaderChangedParams"),
+            ));
+            return 0;
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::empty_response_for_header_error;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn header_error_returns_neutral_responses_for_editor_queries() {
+        assert_eq!(empty_response_for_header_error("textDocument/documentSymbol"), Some(json!([])));
+        assert_eq!(empty_response_for_header_error("textDocument/codeAction"), Some(json!([])));
+        assert_eq!(empty_response_for_header_error("textDocument/foldingRange"), Some(json!([])));
+        assert_eq!(empty_response_for_header_error("textDocument/inlayHint"), Some(json!([])));
+        assert_eq!(
+            empty_response_for_header_error("textDocument/semanticTokens/full"),
+            Some(json!({ "data": [] }))
+        );
+        assert_eq!(empty_response_for_header_error("textDocument/hover"), Some(Value::Null));
+        assert_eq!(empty_response_for_header_error("$/lean/plainGoal"), Some(Value::Null));
+        assert_eq!(empty_response_for_header_error("$/lean/rpc/call"), None);
+    }
+}

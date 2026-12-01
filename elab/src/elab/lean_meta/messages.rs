@@ -418,6 +418,10 @@ pub(in crate::elab) struct LeanMessage {
     message: env::State,
     environment: std::cell::Cell<Option<Rc<LiveEnvironment>>>,
 }
+
+impl LeanMessage {
+    pub(crate) fn raw(&self) -> O { self.message.0 }
+}
 #[derive(Clone)]
 pub(in crate::elab) struct LeanMessageLog(env::State);
 /// The snapshot tasks Lean code logged (`Core.State.snapshotTasks`, `logSnapshotTask`), reported after the messages of
@@ -742,8 +746,83 @@ fn render<C: Core>(
         0 => Severity::Information, 1 => Severity::Warning, 2 => Severity::Error,
         _ => return Err(Trap("invalid MessageSeverity".into())),
     };
+    let flags = unsafe { extract_message_flags(message) };
     let lean = Some(LeanMessage { message: env::State::retain(message), environment: Some(environment.clone()).into() });
-    Ok(Rc::new(Message { severity, line, column, end, name, silent, text: Default::default(), lean, reported }))
+    Ok(Rc::new(Message { severity, line, column, end, name, silent, flags, text: Default::default(), lean, reported }))
+}
+
+/// Compare a Lean `Name` object against dot-separated string components (outermost first).
+unsafe fn lean_name_matches(mut o: O, parts: &[&str]) -> bool {
+    for &part in parts.iter().rev() {
+        if is_scalar(o) || unsafe { tag(o) } != 1 {
+            return false;
+        }
+        let s = unsafe { str_ref(ctor_get(o, 1)) };
+        if s != part {
+            return false;
+        }
+        o = unsafe { ctor_get(o, 0) };
+    }
+    is_scalar(o)
+}
+
+/// Extract `keepFullRange` and `MessageData` diagnostic tags (`Tactic.unsolvedGoals`,
+/// `goalsAccomplished`, `Lean.Linter.deprecatedAttr`, `linter.unusedVariables`) from a `Lean.Message`.
+unsafe fn extract_message_flags(message: O) -> crate::elab::log::MessageFlags {
+    use crate::elab::log::MessageFlags;
+    if is_scalar(message) {
+        return MessageFlags::default();
+    }
+    let keep_full_range = unsafe { *(ctor_scalar(message, 5, 0) as *const u8) != 0 };
+    let mut flags = MessageFlags { keep_full_range, ..Default::default() };
+    let mut stack = vec![unsafe { ctor_get(message, 4) }];
+    let mut steps = 0usize;
+    while let Some(node) = stack.pop() {
+        if is_scalar(node) || steps >= 4096 {
+            continue;
+        }
+        steps += 1;
+        match unsafe { tag(node) } {
+            // ofWidget(wi, d), withContext(ctx, d), withNamingContext(nctx, d), nest(n, d), ofOriginatingSyntax(stx, d)
+            2 | 3 | 4 | 5 | 11 => stack.push(unsafe { ctor_get(node, 1) }),
+            // group(d)
+            6 => stack.push(unsafe { ctor_get(node, 0) }),
+            // compose(d1, d2)
+            7 => {
+                stack.push(unsafe { ctor_get(node, 1) });
+                stack.push(unsafe { ctor_get(node, 0) });
+            }
+            // tagged(name, d)
+            8 => {
+                let name = unsafe { ctor_get(node, 0) };
+                if unsafe { lean_name_matches(name, &["Tactic", "unsolvedGoals"]) } {
+                    flags.unsolved_goals = true;
+                } else if unsafe { lean_name_matches(name, &["goalsAccomplished"]) } {
+                    flags.goals_accomplished = true;
+                } else if unsafe { lean_name_matches(name, &["Lean", "Linter", "deprecatedAttr"]) } {
+                    flags.deprecated = true;
+                } else if unsafe { lean_name_matches(name, &["linter", "unusedVariables"]) } {
+                    flags.unused_variable = true;
+                } else if unsafe { lean_name_matches(name, &["hasSorry"]) } {
+                    flags.has_sorry = true;
+                }
+                stack.push(unsafe { ctor_get(node, 1) });
+            }
+            // trace(data, header, children)
+            9 => {
+                stack.push(unsafe { ctor_get(node, 1) });
+                let children = unsafe { ctor_get(node, 2) };
+                if !is_scalar(children) {
+                    let n = unsafe { array_size(children) };
+                    for i in 0..n {
+                        stack.push(unsafe { array_get(children, i) });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+    flags
 }
 
 /// Format the texts of the native log's messages that have none yet (`Leap.messageText`), as Lean formats a logged

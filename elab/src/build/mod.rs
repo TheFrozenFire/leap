@@ -1,8 +1,9 @@
 //! File builds (bench/file-build.md): our stack builds every module of a project from its source, over the dependency
 //! set of the project's dependencies and our own outputs of its imports. A build of the file-build boards compares
 //! each module's output with stock's (the equivalence check); `leap build`'s builds a Lake plan with no stock input.
-mod artifacts;
+pub(crate) mod artifacts;
 pub(crate) mod deps;
+pub(crate) mod dependency_cache;
 pub(crate) mod cache;
 mod checkpoint;
 pub(crate) mod compare_artifacts;
@@ -11,6 +12,7 @@ pub mod equiv;
 #[cfg(test)]
 mod format_fixtures;
 pub mod layout;
+pub(crate) mod lsp_env;
 pub(crate) mod module_data;
 pub(crate) mod memory;
 mod options;

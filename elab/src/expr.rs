@@ -1331,7 +1331,8 @@ const INDEX_BITS: u32 = 26;
 /// index, instead of keeping the old copy of every page an insert writes.
 struct PersistedIndex {
     /// A one-bit filter of every term's hash, which most lookups of terms not in the index stop at before trying each
-    /// run's: its bits are only ever set, a few pages a lane copies.
+    /// run's: its bits are only ever set, a few pages a lane copies. Empty until the first term: a store that persists
+    /// none, such as a placeholder swapped in while another is read, zeroes no filter.
     bits: Box<[u64]>,
     closed: Vec<Run>,
     open: Run,
@@ -1339,7 +1340,7 @@ struct PersistedIndex {
 
 impl PersistedIndex {
     fn new(from: usize) -> PersistedIndex {
-        PersistedIndex { bits: vec![0; (1 << INDEX_BITS) / 64].into_boxed_slice(), closed: Vec::new(), open: Run::new(from, OPEN_BITS) }
+        PersistedIndex { bits: Box::default(), closed: Vec::new(), open: Run::new(from, OPEN_BITS) }
     }
     /// The position in the persistent segment of a term of this index equal to `n` (hash `h`).
     #[inline]
@@ -1350,7 +1351,7 @@ impl PersistedIndex {
     #[inline]
     fn may_hold(&self, h: u32) -> bool {
         let b = (h >> (32 - INDEX_BITS)) as usize;
-        self.bits[b >> 6] & (1 << (b & 63)) != 0
+        self.bits.get(b >> 6).is_some_and(|w| w & (1 << (b & 63)) != 0)
     }
     /// The position of a term of the closed runs equal to `n`, else the open run's, else the slot where the open run
     /// takes it.
@@ -1367,6 +1368,7 @@ impl PersistedIndex {
         self.open.table.insert(slot, h, idx - from as u32, hashes);
         self.open.note(h);
         let b = (h >> (32 - INDEX_BITS)) as usize;
+        if self.bits.is_empty() { self.bits = vec![0; (1 << INDEX_BITS) / 64].into_boxed_slice(); }
         self.bits[b >> 6] |= 1 << (b & 63);
         if self.open.table.len < OPEN_RUN { return; }
         let next = Run::new(persisted.len(), OPEN_BITS);
@@ -1382,7 +1384,8 @@ impl PersistedIndex {
 }
 
 /// The terms at positions from `from` of the persistent segment that a run of a [`PersistedIndex`] holds: hash slots
-/// (positions relative to `from`) and a one-bit filter of their hashes, which most lookups of other terms stop at.
+/// (positions relative to `from`) and a one-bit filter of their hashes, which most lookups of other terms stop at, empty
+/// until the run's first term.
 struct Run {
     from: usize,
     table: LocalTable,
@@ -1392,7 +1395,7 @@ struct Run {
 
 impl Run {
     fn new(from: usize, bits: u32) -> Run {
-        Run { from, table: LocalTable::new(), bits: vec![0; (1 << bits) / 64].into_boxed_slice(), shift: 32 - bits }
+        Run { from, table: LocalTable::new(), bits: Box::default(), shift: 32 - bits }
     }
     /// The closed run of the terms at positions `from..to`, its table two-thirds full and its filter of eight bits per
     /// term.
@@ -1408,10 +1411,11 @@ impl Run {
     #[inline]
     fn may_hold(&self, h: u32) -> bool {
         let b = (h >> self.shift) as usize;
-        self.bits[b >> 6] & (1 << (b & 63)) != 0
+        self.bits.get(b >> 6).is_some_and(|w| w & (1 << (b & 63)) != 0)
     }
     fn note(&mut self, h: u32) {
         let b = (h >> self.shift) as usize;
+        if self.bits.is_empty() { self.bits = vec![0; (1usize << (32 - self.shift)) / 64].into_boxed_slice(); }
         self.bits[b >> 6] |= 1 << (b & 63);
     }
     /// The position in the persistent segment of a term of this run equal to `n` (hash `h`).

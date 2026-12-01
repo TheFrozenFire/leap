@@ -5,7 +5,8 @@ of Lean core (OUT/core: Init and Std, then Lean and Lake) built, compatible with
 of each Mathlib shard and project (OUT/NAME/build, OUT/NAME/comparison: the cold `leap build`'s status and the
 comparison's with stock) built, compatible and with stock's messages; every test of the Lean test suite stock passes (OUT/tests) passing. A
 shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
-deviations: bench/lean-tests/deviations.tsv for the Lean tests and bench/file-build/ir-deviations.tsv for Lean core's IR."""
+deviations: bench/lean-tests/deviations.tsv for the Lean tests, bench/file-build/ir-deviations.tsv for Lean core's IR, and
+bench/leap-build/message-deviations.tsv for the projects' messages (applied by compare-messages.py, whose rows this reads)."""
 import json, sys
 from pathlib import Path
 
@@ -45,7 +46,8 @@ def core(out, failures):
 
 def cold(out, name, failures):
     """A cold `leap build` shard (Mathlib's or a project's): its build's audit (OUT/NAME/build/summary.json, its counts
-    and coverage) and its comparison with stock (OUT/NAME/comparison/status.jsonl, and messages.jsonl: each module's
+    and coverage), its executables' checks against stock's outputs (OUT/NAME/build/exe-checks.jsonl), and its
+    comparison with stock (OUT/NAME/comparison/status.jsonl, and messages.jsonl: each module's
     errors, warnings and infos)."""
     d = out / name
     summary = json.loads((d / 'build/summary.json').read_text()) if (d / 'build/summary.json').is_file() else None
@@ -59,6 +61,9 @@ def cold(out, name, failures):
         failures.append((name, '', f"{summary['cached']} modules came from a cache"))
     for root in summary.get('roots', []):
         failures.append((name, root['module'], f"failed ({root.get('stage')}), blocking {root.get('blocks')}: {first_line(root.get('reason'))}"))
+    for r in rows(d / 'build/exe-checks.jsonl') or []:
+        if not r['same']:
+            failures.append((name, f"{r['exe']} {r['input']}", f"leap exe printed {r['actual']!r}, stock {r['expected']!r}"))
     compared = rows(d / 'comparison/status.jsonl')
     if compared is None:
         failures.append((name, '', 'no comparison with stock'))

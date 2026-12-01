@@ -193,6 +193,7 @@ pub struct HandlerScope {
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
 /// opened the current one (`Name::ANON` for an anonymous section), and the scope it replaced.
+#[derive(Clone)]
 pub struct OuterScope {
     pub header: Name,
     pub saved: Scope,
@@ -860,7 +861,7 @@ impl<C: Core> Elab<C> {
         }
         self.def_deriving(c, name)?;
         self.after_compile_ranges.push((name, source.clone()));
-        self.log_goals_accomplished_fork();
+        self.log_goals_accomplished_fork(std::slice::from_ref(c), &[name], &[false]);
         Ok(())
     }
 
@@ -974,7 +975,7 @@ impl<C: Core> Elab<C> {
                         me.after_compile_ranges.push((name, source.clone()));
                     }
                 }
-                me.log_goals_accomplished_fork();
+                me.log_goals_accomplished_fork(&cmds, &names, examples);
                 Ok(())
             })
         })
@@ -2663,13 +2664,22 @@ impl<C: Core> Elab<C> {
     /// Lean's `init_quot` command (`environment::add_quot` in `src/kernel/quot.cpp`): declares `Quot`, `Quot.mk`,
     /// `Quot.lift`, and `Quot.ind`.
     fn elab_init_quot(&mut self) -> R<()> {
+        for c in self.quotient_primitives()? {
+            self.add_derived(c, crate::modules::Exported::AsIs, &[])?;
+        }
+        Ok(())
+    }
+
+    /// The quotient primitives `environment::add_quot` adds (`Quot`, `Quot.mk`, `Quot.lift`, `Quot.ind`): none when the
+    /// module sees them already, and an error when it sees another constant of one of their names.
+    pub(in crate::elab) fn quotient_primitives(&mut self) -> R<Vec<crate::env::Const>> {
         use crate::env::{Const, Kind};
         use crate::expr::BI;
         use crate::level::LevelStore;
         let quot = self.m.n("Quot");
         // The kernel's `quotInit`: the module sees the quotient primitives already.
         if self.m.sees_name(quot) && self.m.env().get(quot).is_some_and(|c| matches!(c.kind, Kind::Quot(_))) {
-            return Ok(());
+            return Ok(Vec::new());
         }
         let quot_mk = self.m.n("Quot.mk");
         let quot_lift = self.m.n("Quot.lift");
@@ -2778,10 +2788,7 @@ impl<C: Core> Elab<C> {
             ])
         })();
         self.m.set_lctx(lctx);
-        for c in build? {
-            self.add_derived(c, crate::modules::Exported::AsIs, &[])?;
-        }
-        Ok(())
+        build
     }
 
     /// Lean's `gen_injective_theorems% T` command (`Lean/Elab/GenInjective.lean`).

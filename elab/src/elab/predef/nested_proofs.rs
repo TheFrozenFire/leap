@@ -5,13 +5,70 @@ use crate::expr::{E, Expr};
 use crate::meta::R;
 use crate::name::Name;
 
+/// `abstractNestedProofs`' cache of the terms it visited, which Lean keys by the terms themselves: a subterm the value
+/// shares is visited once. The store can hold one term under two ids (a copy made before an equal one was persisted,
+/// and terms built over each), so a term its id misses is looked up by its structure.
+#[derive(Default)]
+struct AnpMemo {
+    by_id: rustc_hash::FxHashMap<Expr, Expr>,
+    by_shape: rustc_hash::FxHashMap<u64, Vec<Expr>>,
+    shapes: rustc_hash::FxHashMap<Expr, u64>,
+}
+
+impl AnpMemo {
+    fn get(&mut self, st: &crate::env::Store, e: Expr) -> Option<Expr> {
+        if let Some(&r) = self.by_id.get(&e) {
+            return Some(r);
+        }
+        let h = shape_hash(st, e, &mut self.shapes);
+        let k = self.by_shape.get(&h)?.iter().copied().find(|&k| st.expr_equal(k, e, true))?;
+        let r = self.by_id[&k];
+        self.by_id.insert(e, r);
+        Some(r)
+    }
+    fn insert(&mut self, st: &crate::env::Store, e: Expr, r: Expr) {
+        let h = shape_hash(st, e, &mut self.shapes);
+        self.by_shape.entry(h).or_default().push(e);
+        self.by_id.insert(e, r);
+    }
+}
+
+/// A hash of `e`'s structure, the same for any copy of it: of its nodes' kinds, names and children, leaving out the
+/// levels, metadata and literals that a copy may hold under other ids too (`expr_equal` tells candidates apart).
+fn shape_hash(st: &crate::env::Store, e: Expr, shapes: &mut rustc_hash::FxHashMap<Expr, u64>) -> u64 {
+    use std::hash::{BuildHasher, Hash, Hasher};
+    if let Some(&h) = shapes.get(&e) {
+        return h;
+    }
+    let mut s = rustc_hash::FxBuildHasher.build_hasher();
+    match st.get(e) {
+        E::BVar(i) => (0u8, i).hash(&mut s),
+        E::FVar(i) => (1u8, i).hash(&mut s),
+        E::MVar(i) => (2u8, i).hash(&mut s),
+        E::Sort(_) => 3u8.hash(&mut s),
+        E::Const(n, _) => (4u8, n).hash(&mut s),
+        E::App(f, a) => (5u8, shape_hash(st, f, shapes), shape_hash(st, a, shapes)).hash(&mut s),
+        E::Lam(n, bi, d, b) => (6u8, n, bi, shape_hash(st, d, shapes), shape_hash(st, b, shapes)).hash(&mut s),
+        E::Pi(n, bi, d, b) => (7u8, n, bi, shape_hash(st, d, shapes), shape_hash(st, b, shapes)).hash(&mut s),
+        E::Let(n, t, v, b, nd) => (8u8, n, nd, shape_hash(st, t, shapes), shape_hash(st, v, shapes), shape_hash(st, b, shapes)).hash(&mut s),
+        E::Nat(v) => (9u8, v).hash(&mut s),
+        E::BigNat(_) => 10u8.hash(&mut s),
+        E::Str(_) => 11u8.hash(&mut s),
+        E::Proj(n, _, x) => (12u8, n, shape_hash(st, x, shapes)).hash(&mut s),
+        E::MData(_, x) => (13u8, shape_hash(st, x, shapes)).hash(&mut s),
+    }
+    let h = s.finish();
+    shapes.insert(e, h);
+    h
+}
+
 impl<C: Core> Elab<C> {
     /// Lean's `Meta.abstractNestedProofs` with auxiliary theorems named after `base` (`withDeclNameForAuxNaming`).
     pub(super) fn abstract_nested_proofs(&mut self, e: Expr, base: Name, cache: bool) -> R<Expr> {
         if self.m.is_proof(e)? {
             return Ok(e);
         }
-        let mut memo = rustc_hash::FxHashMap::default();
+        let mut memo = AnpMemo::default();
         self.anp_visit(e, base, cache, &mut memo)
     }
 
@@ -39,11 +96,11 @@ impl<C: Core> Elab<C> {
         Ok(!self.is_atomic_expr(f) || args2.iter().any(|&a| !self.is_atomic_expr(a)))
     }
 
-    fn anp_visit(&mut self, e: Expr, base: Name, cache: bool, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
+    fn anp_visit(&mut self, e: Expr, base: Name, cache: bool, memo: &mut AnpMemo) -> R<Expr> {
         if self.is_atomic_expr(e) {
             return Ok(e);
         }
-        if let Some(&r) = memo.get(&e) {
+        if let Some(r) = memo.get(self.m.st_ref(), e) {
             return Ok(r);
         }
         let r = if self.is_non_trivial_proof(e)? && !self.has_sorry(e) {
@@ -119,7 +176,7 @@ impl<C: Core> Elab<C> {
                 _ => e,
             }
         };
-        memo.insert(e, r);
+        memo.insert(self.m.st_ref(), e, r);
         Ok(r)
     }
 
@@ -131,8 +188,8 @@ impl<C: Core> Elab<C> {
         xs: &[Expr],
         base: Name,
         cache: bool,
-        memo: &mut rustc_hash::FxHashMap<Expr, Expr>,
-        k: impl FnOnce(&mut Self, &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr>,
+        memo: &mut AnpMemo,
+        k: impl FnOnce(&mut Self, &mut AnpMemo) -> R<Expr>,
     ) -> R<Expr> {
         let mut visited = Vec::with_capacity(xs.len());
         for &x in xs {
@@ -170,7 +227,7 @@ impl<C: Core> Elab<C> {
     }
 
     /// Lean's `abstractProof` with `postprocessType` the nested-proof visit.
-    fn abstract_proof(&mut self, proof: Expr, base: Name, cache: bool, memo: &mut rustc_hash::FxHashMap<Expr, Expr>) -> R<Expr> {
+    fn abstract_proof(&mut self, proof: Expr, base: Name, cache: bool, memo: &mut AnpMemo) -> R<Expr> {
         let ty = self.m.infer(proof)?;
         let ty = self.m.instantiate_mvars(ty);
         let ty = self.beta_reduce(ty);
@@ -268,7 +325,13 @@ fn beta_reduce_store(st: &mut crate::env::Store, e: Expr) -> Expr {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{env::{Env, Store}, expr::BI, meta::Meta};
+    use crate::{env::{Const, Env, Kind, Store}, expr::BI, meta::Meta};
+
+    fn axiom(e: &mut Elab<Meta>, name: &str, ty: Expr) -> Expr {
+        let name = e.m.n(name);
+        e.m.env.push(Const { name, lparams: vec![], ty, kind: Kind::Axiom, unsafe_: false });
+        e.m.st.cnst(name, &[])
+    }
 
     #[test]
     fn closure_abstracts_one_parameter_across_level_segments() {
@@ -315,5 +378,33 @@ mod tests {
         let value = e.m.st.lam(name, BI::Default, domain, body);
         let expected = e.m.st.lam(name, BI::Default, prop, body);
         assert_eq!(e.abstract_nested_proofs(value, Name::ANON, false).unwrap(), expected);
+    }
+
+    /// A proof the store holds under two ids (made in the declaration, and its persisted copy) is one proof to Lean,
+    /// whose cache is keyed by the term: it becomes one auxiliary theorem.
+    #[test]
+    fn a_proof_under_two_store_ids_is_abstracted_once() {
+        let mut e = Elab::new(Meta::new(Store::empty(), Env::new(vec![]), Default::default()));
+        let prop = e.m.st.prop();
+        let p_ty = axiom(&mut e, "P", prop);
+        let p = axiom(&mut e, "p", p_ty);
+        let imp = e.m.st.pi(Name::ANON, BI::Default, p_ty, p_ty);
+        let h = axiom(&mut e, "h", imp);
+        let one = e.m.st.lv.of_nat(1);
+        let ty = e.m.st.sort(one);
+        let q = axiom(&mut e, "Q", ty);
+        let k_ty = e.m.st.pi(Name::ANON, BI::Default, p_ty, q);
+        let k_ty = e.m.st.pi(Name::ANON, BI::Default, p_ty, k_ty);
+        let k = axiom(&mut e, "k", k_ty);
+        let hp = e.m.st.app(h, p);
+        let proof = e.m.st.app(h, hp);
+        let copy = e.m.st.persist(proof).unwrap();
+        assert_ne!(proof, copy);
+        let value = e.m.st.apps(k, &[proof, copy]);
+        let base = e.m.n("D");
+        let r = e.abstract_nested_proofs(value, base, false).unwrap();
+        let (_, args) = e.m.st_ref().app_args(r);
+        assert_eq!(args[0], args[1]);
+        assert_eq!(e.module_aux_lemmas.len(), 1);
     }
 }

@@ -539,6 +539,11 @@ impl<C: Core> Elab<C> {
         r
     }
 
+    /// Whether `owner`'s realization keyed on `key` runs in an exporting environment (see `realize_const`).
+    pub(in crate::elab) fn realization_exporting(&self, owner: Name, key: Name) -> bool {
+        self.m.module_of(owner).is_none() && !self.m.st_ref().names.is_private(key)
+    }
+
     /// Lean's `realizeConst` keyed on `key`: `realize` runs with a declaration name generator of its own under `key`,
     /// re-privatized under this module when private (`withDeclNameForAuxNaming`) and the context's options; unless the branch has `key` already (`realizes`), it
     /// runs on a branch (`wrapAsyncAsSnapshot`), which forks the caller's generator (`mkChild`), its index moving past
@@ -548,8 +553,11 @@ impl<C: Core> Elab<C> {
         // A realization starts outside the enclosing equation generator's local override.
         let suppressed = std::mem::take(&mut self.suppress_tactic_hygiene);
         // Its environment is the one the declaration enabled realizations in (`enableRealizationsForConst`), public
-        // for a public declaration, whatever scope asks for it.
-        let exporting = self.replace_exporting(!self.m.st_ref().names.is_private(key));
+        // for a public declaration of this module, whatever scope asks for it. An imported declaration's realizations
+        // run in the environment after import (`importRealizationCtx?`), which exports nothing: their auxiliary
+        // declarations are private to the realizing module, and two modules that realize them independently do not
+        // both declare one public name.
+        let exporting = self.replace_exporting(self.realization_exporting(owner, key));
         // The realization's additions to the module-local caches (`matcherExt`, `sparseCasesOnCacheExt`,
         // `auxLemmasExt`: `asyncMode := .local`) stay in its environment branch.
         let (matchers, aux_lemmas) = (self.module_matchers.len(), self.module_aux_lemmas.len());
@@ -2102,10 +2110,54 @@ impl<C: Core> Elab<C> {
     /// `n` constants added outside any declaration's name generator under `Elab.async`, each `addDecl` checking
     /// in a task and forking the command's generator.
     /// Lean's `logGoalsAccomplishedSnapshotTask` after `elabMutualDef` succeeds, on the command's name generator: in
-    /// the language server (`Elab.inServer`) a task (`Term.wrapAsyncAsSnapshot`), whose `mkChild` forks the generator.
-    pub(in crate::elab) fn log_goals_accomplished_fork(&mut self) {
-        if self.m.opts().in_server {
-            self.aux_name_idx += 1;
+    /// the language server (`Elab.inServer`) a task (`Term.wrapAsyncAsSnapshot`), whose `mkChild` forks the generator
+    /// and logs a silent `goalsAccomplished` message for each theorem or `Prop`-typed example when the mutual block
+    /// is error- and `sorry`-free.
+    pub(in crate::elab) fn log_goals_accomplished_fork(&mut self, commands: &[Syntax], names: &[Name], examples: &[bool]) {
+        if !self.m.opts().in_server {
+            return;
+        }
+        self.aux_name_idx += 1;
+        let log_has_err_or_sorry = |log: &super::log::MessageLog| -> bool {
+            log.has_errors()
+                || log.iter().any(|m| m.severity == super::log::Severity::Error || m.flags.has_sorry)
+        };
+        if self.has_errors().unwrap_or(false)
+            || log_has_err_or_sorry(&self.messages)
+            || self.task_logs.iter().any(log_has_err_or_sorry)
+        {
+            return;
+        }
+        let any_const_sorry = names.iter().any(|&name| {
+            let Some(c) = self.m.find(name) else { return false };
+            let ty = c.ty;
+            let val = c.value();
+            self.has_sorry(ty) || val.is_some_and(|v| self.has_sorry(v))
+        });
+        if any_const_sorry {
+            return;
+        }
+        for ((cmd, &name), &is_example) in commands.iter().zip(names).zip(examples) {
+            let is_theorem = !is_example && cmd.arg(1).kind() == self.k.theorem;
+            let is_prop_example = is_example
+                && self.m.find(name).map(|c| c.ty).is_some_and(|ty| self.m.is_prop(ty).unwrap_or(false));
+            if !is_theorem && !is_prop_example {
+                continue;
+            }
+            let decl_stx = cmd.arg(1);
+            let reference = if decl_stx.head_pos().is_some() {
+                decl_stx
+            } else if cmd.head_pos().is_some() {
+                cmd.clone()
+            } else {
+                self.get_ref().clone()
+            };
+            let _ = self.emit_silent_tagged_message(
+                &reference,
+                super::log::Severity::Information,
+                "goalsAccomplished",
+                "Goals accomplished!",
+            );
         }
     }
 

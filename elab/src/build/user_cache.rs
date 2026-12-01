@@ -21,6 +21,8 @@ pub(crate) struct Entry {
     pub(crate) artifact: Hash,
     /// The module's messages, as its build wrote them (`M.messages`).
     pub(crate) messages: String,
+    /// The files its elaboration read, which the lookup found unchanged.
+    pub(crate) reads: Vec<PathBuf>,
 }
 
 impl UserCache {
@@ -73,11 +75,13 @@ impl UserCache {
         // An artifact the store no longer has (pruned) leaves the module to build.
         let stored = crate::artifact::path(&self.store, &artifact);
         if !stored.is_file() { return None; }
+        let mut reads = Vec::new();
         for read in entry["reads"].as_array().expect("an index entry's reads") {
             let [file, hash] = [0, 1].map(|i| read[i].as_str().expect("a read file and its hash"));
             if std::fs::read(file).map_or(true, |bytes| blake3::hash(&bytes).to_hex().as_str() != hash) { return None; }
+            reads.push(PathBuf::from(file));
         }
-        Some(Entry { artifact, messages: entry["messages"].as_str().expect("an index entry's messages").to_owned() })
+        Some(Entry { artifact, messages: entry["messages"].as_str().expect("an index entry's messages").to_owned(), reads })
     }
 
     /// The store's artifact `artifact` in the build's store `build` as well.

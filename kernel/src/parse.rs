@@ -282,6 +282,12 @@ pub struct Input {
     views: views::ModuleViews,
     /// Value fingerprints computed so far (`declaration::fingerprint_of`).
     pub(crate) fingerprints: crate::declaration::Fingerprints,
+    /// Whether this input checks the declarations a running Lean program adds to an environment of its own imports
+    /// (an import root, [`Input::new_root`]), fixed when it is made: it publishes nothing, and it
+    /// declares a name the kernel recognizes by its spelling under a copy of its own.
+    root: bool,
+    /// The module index of an import root's own view, once entered ([`Input::enter_root_view`]).
+    root_view: Option<u32>,
 }
 /// Definition records sharing an `all` list of several names, which Lean
 /// adds as one unsafe or partial mutual block. Members follow each other
@@ -323,9 +329,43 @@ impl Drop for Input {
     }
 }
 impl Input {
+    /// An import root's input without declarations (`root`), for a root of no imports.
+    pub fn new_root(threads: NonZeroUsize) -> Self {
+        Self::new(threads).into_root()
+    }
+    /// Whether this is an import root's input (`root`).
+    pub(crate) fn is_root(&self) -> bool {
+        self.root
+    }
+    /// Whether the current view is an import root's own (not a section's being replayed).
+    pub(crate) fn in_root_view(&self) -> bool {
+        self.root_view.is_some_and(|m| self.current_module_is(m))
+    }
+    /// This input as an import root's (`root`): only [`Input::new_root`] and
+    /// [`crate::snapshot::load_bootstrap_mapped_root`] make one.
+    pub(crate) fn into_root(mut self) -> Self {
+        self.root = true;
+        self
+    }
+    /// Refuse reading an export into an import root's input: the readers install declarations as a module's, outside the
+    /// root's view and its naming.
+    pub(crate) fn ensure_reads(&self) -> Result<()> {
+        if self.root {
+            return Err("an import root's kernel input reads no export".into());
+        }
+        Ok(())
+    }
+    /// Refuse publication from an import root's input: its declarations belong to no module's section or snapshot.
+    pub(crate) fn ensure_publishes(&self) -> Result<()> {
+        if self.root {
+            return Err("an import root's kernel input publishes nothing".into());
+        }
+        Ok(())
+    }
     /// A reader a snapshot may be taken of: no check pending, no transaction or mutual block open, and no failed check
     /// outside a transaction, whose rejected declarations the reader still holds.
     pub(crate) fn ensure_quiescent(&self) -> std::io::Result<()> {
+        self.ensure_publishes().map_err(|e| std::io::Error::other(e.to_string()))?;
         if self.jobs.is_empty() && self.pending.is_empty() && self.transaction.is_none() && self.clique.is_none()
             && !self.transaction_failed
         {
@@ -372,6 +412,8 @@ impl Input {
             clique: None,
             views: views::ModuleViews::default(),
             fingerprints: Default::default(),
+            root: false,
+            root_view: None,
         }
     }
     #[inline]
@@ -513,6 +555,7 @@ impl Input {
         self.env.drop_intern_for_checking();
     }
     fn read_inner(&mut self, input: impl Read + Send, size: Option<u64>, drop_ingest: bool) -> Result<()> {
+        self.ensure_reads()?;
         if let Some(size) = size {
             // Real exports spend ~54–56 bytes per expression record (Init 54.1, Mathlib 55.3).
             let nodes = usize::try_from(size / 54).unwrap_or(usize::MAX);
@@ -624,9 +667,15 @@ impl Input {
     }
     fn commit_inner(&mut self, record: Record<'_>) -> Result<()> {
         if let Some(v) = self.commit_term(record)? {
-            let cp = self.t.checkpoint();
-            self.record(v)?;
-            self.t.rewind(cp);
+            // The record's scratch expressions go and its levels stay: the rows it installs keep levels it interned
+            // (an inductive's result and index levels), and terms of the export's own records.
+            let (nodes, _) = self.t.checkpoint();
+            self.env.log_writes();
+            let r = self.record(v);
+            let written = self.env.take_writes();
+            r?;
+            self.t.rewind_nodes(nodes);
+            self.check_kept_handles(&written, nodes);
         }
         Ok(())
     }
@@ -1019,6 +1068,7 @@ impl Input {
     /// Add a declaration record (anything but a name, universe or
     /// expression record).
     pub(crate) fn record(&mut self, v: Value<'_>) -> Result<()> {
+        self.ensure_reads()?;
         if !v.is_object() {
             return Err("export record must be an object".into());
         }
@@ -1054,6 +1104,32 @@ impl Input {
     /// A package's intermediate NbE values may refer to its temporary terms
     /// and auxiliary declarations. Only declarations and syntax escape the
     /// check, so a subsequent package must start with a fresh store.
+    /// Assert that the rows named `written`, which a record wrote, hold no expression at or above `nodes`, where its
+    /// rewind cut the expressions, and no level beyond the level store: everything an installed row names outlives
+    /// the record. A term's children precede it, so its root handle bounds them. A name the record wrote and then
+    /// removed (an omitted recursor) has no row.
+    fn check_kept_handles(&self, written: &[Name], nodes: usize) {
+        let levels = self.t.u.levels.len();
+        for &n in written {
+            let Ok(d) = self.env.get(n) else { continue };
+            let mut exprs = vec![d.ty];
+            let mut kept_levels = Vec::new();
+            match &d.kind {
+                Kind::Definition { value, .. } => exprs.push(*value),
+                Kind::Recursor { rules, .. } => exprs.extend(rules.iter().map(|r| r.rhs)),
+                Kind::Inductive { result, index, .. } => kept_levels.extend([*result, *index]),
+                Kind::Axiom | Kind::Opaque | Kind::Constructor { .. } | Kind::Quot(_) => {}
+            }
+            if let Some(Identity::Body { value, .. }) = d.identity.as_deref() {
+                exprs.push(*value);
+            }
+            assert!(
+                exprs.iter().all(|&e| (e as usize) < nodes) && kept_levels.iter().all(|&l| (l as usize) < levels),
+                "the row of {} holds a term or level its record's rewind discards",
+                self.env.names()[n as usize]
+            );
+        }
+    }
     pub(crate) fn finish_package(&mut self, result: Result<()>) -> Result<()> {
         self.checks = Store::default();
         result?;
@@ -3726,6 +3802,19 @@ mod tests {
         input.flush().unwrap();
         assert_eq!(input.stores.len(), 1);
         assert!(input.env.get(name).is_ok());
+    }
+
+    /// A row a record wrote that names a term its rewind discards fails the check after the rewind.
+    #[test]
+    #[should_panic(expected = "the row of A holds a term or level its record's rewind discards")]
+    fn a_written_row_naming_a_discarded_term_fails_the_kept_handle_check() {
+        let mut input = Input::new(NonZeroUsize::MIN);
+        let (nodes, _) = input.t.checkpoint();
+        let five = (0..5).fold(0, |l, _| input.t.succ(l));
+        let ty = input.t.node(Node::Sort(five));
+        let a = input.env.name("A");
+        input.env.insert(Decl { name: a, params: vec![], ty, kind: Kind::Axiom, unsafe_: false, partial: false, identity: None }).unwrap();
+        input.check_kept_handles(&[a], nodes);
     }
 
     #[test]
