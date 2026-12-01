@@ -2385,6 +2385,100 @@ pub fn prepare_environment<C: Core>(e: &mut Elab<C>) {
     let _ = env::environment(&mut meta.rt, module);
 }
 
+/// Read an imported `partial_fixpoint` / `inductive_fixpoint` / `coinductive_fixpoint` clique's
+/// `EqnInfo` directly from `Lean.Elab.PartialFixpoint.eqnInfoExt`.
+pub fn partial_fixpoint_eqn_info<C: Core>(
+    e: &mut Elab<C>,
+    c: crate::name::Name,
+) -> Option<crate::elab::predef::partial_fixpoint::EqnInfo> {
+    use crate::elab::predef::fixed_params::FixedParamPerms;
+    use crate::elab::predef::partial_fixpoint::{EqnInfo, FixpointType};
+    let mut meta = Meta::enter(e)?;
+    let rt = &mut meta.rt;
+    let first = env::imported_partial_fixpoint_entry(rt, c)?;
+    let nat_usize = |o: O| -> Option<usize> {
+        if is_scalar(o) { Some(unbx(o)) } else { None }
+    };
+    let (lparams, decl_names, non_rec, perms, types) = unsafe {
+        let info = first.0;
+        // PartialFixpoint.EqnInfo fields:
+        // 0: declName, 1: levelParams, 2: type, 3: value,
+        // 4: declNames, 5: declNameNonRec, 6: fixedParamPerms, 7: fixpointType
+        let mut lparams = Vec::new();
+        let mut lp = ctor_get(info, 1);
+        while !is_scalar(lp) {
+            lparams.push(syntax::native_name(&mut rt.host, ctor_get(lp, 0)));
+            lp = ctor_get(lp, 1);
+        }
+        let dn_arr = ctor_get(info, 4);
+        let mut decl_names = Vec::with_capacity(array_size(dn_arr));
+        for i in 0..array_size(dn_arr) {
+            decl_names.push(syntax::native_name(&mut rt.host, array_get(dn_arr, i)));
+        }
+        let non_rec = syntax::native_name(&mut rt.host, ctor_get(info, 5));
+        let fp = ctor_get(info, 6);
+        let num_fixed = nat_usize(ctor_get(fp, 0))?;
+        let perms_arr = ctor_get(fp, 1);
+        let mut perms_vec = Vec::with_capacity(array_size(perms_arr));
+        for i in 0..array_size(perms_arr) {
+            let p = array_get(perms_arr, i);
+            let mut row = Vec::with_capacity(array_size(p));
+            for j in 0..array_size(p) {
+                let opt = array_get(p, j);
+                if is_scalar(opt) {
+                    row.push(None);
+                } else {
+                    row.push(Some(nat_usize(ctor_get(opt, 0))?));
+                }
+            }
+            perms_vec.push(row);
+        }
+        let rd_arr = ctor_get(fp, 2);
+        let mut rev_deps = Vec::with_capacity(array_size(rd_arr));
+        for i in 0..array_size(rd_arr) {
+            let ds = array_get(rd_arr, i);
+            let mut drow = Vec::with_capacity(array_size(ds));
+            for j in 0..array_size(ds) {
+                let d = array_get(ds, j);
+                let mut items = Vec::with_capacity(array_size(d));
+                for k in 0..array_size(d) {
+                    items.push(nat_usize(array_get(d, k))?);
+                }
+                drow.push(items);
+            }
+            rev_deps.push(drow);
+        }
+        let ft_arr = ctor_get(info, 7);
+        let mut types = Vec::with_capacity(array_size(ft_arr));
+        for i in 0..array_size(ft_arr) {
+            let tag = unbx(array_get(ft_arr, i));
+            types.push(match tag {
+                0 => FixpointType::Partial,
+                1 => FixpointType::Coinductive,
+                _ => FixpointType::Inductive,
+            });
+        }
+        (lparams, decl_names, non_rec, FixedParamPerms { num_fixed, perms: perms_vec, rev_deps }, types)
+    };
+    let mut fun_types = Vec::with_capacity(decl_names.len());
+    let mut values = Vec::with_capacity(decl_names.len());
+    for &d in &decl_names {
+        let entry = if d == c {
+            env::State::retain(first.0)
+        } else {
+            env::imported_partial_fixpoint_entry(rt, d)?
+        };
+        let (ty_o, val_o) = unsafe { (ctor_get(entry.0, 2), ctor_get(entry.0, 3)) };
+        let ty = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(ty_o) }).ok()?;
+        let val = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(val_o) }).ok()?;
+        let ty = rt.elab().m.st().persist(ty).expect("the persistent segment is full");
+        let val = rt.elab().m.st().persist(val).expect("the persistent segment is full");
+        fun_types.push(ty);
+        values.push(val);
+    }
+    Some(EqnInfo { decl_names, non_rec, perms, types, fun_types, values, lparams })
+}
+
 /// The file build's remaining readers of shared dependency import folds.
 pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item = u32>) {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
@@ -4162,6 +4256,13 @@ impl<C: Core> Elab<C> {
             return Err("meta layer unavailable".into());
         };
         lsp_server::handle_json_request(&mut meta.rt, fn_name, doc, init_params, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_collect_module_refs(&mut self, doc: O) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::collect_module_refs(&mut meta.rt, doc)
     }
 
     /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes

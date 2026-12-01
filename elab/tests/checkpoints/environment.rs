@@ -26,6 +26,32 @@ fn import_env_takes_declarations_of_its_own() {
     check_project(&[("CompPoly", include_str!("../fixtures/import_env_replay.lean"))]);
 }
 
+/// Of the entries two imports make for one key (a custom eliminator, a default instance, an alias, an ext theorem), a
+/// module sees them in its import order, as Lean's import adds them, not in the order the build loaded them: the build
+/// loads `Bivariate.CMvEquiv` (B) before `Data.Bytes.Bias` (A), which the module imports first, so B's come later.
+#[test]
+fn entries_follow_the_import_order() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/entries_order_base.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/entries_order_b.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/entries_order_a.lean")),
+        ("CompPoly", include_str!("../fixtures/entries_import_order.lean")),
+    ]);
+}
+
+/// Of the copies of a name two imports declare, a module's environment holds the one later in its import order, as
+/// Lean's import replaces an earlier copy with a later one that subsumes it, not the one the build loaded later: the
+/// build loads `CMvEquiv` before `Bias`, and the two importers import them in the two orders.
+#[test]
+fn repeated_names_follow_the_import_order() {
+    check_project(&[
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/repeated_name_trivial.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/repeated_name_sorry.lean")),
+        ("CompPoly.Data.Option.Lemmas", include_str!("../fixtures/repeated_name_b_then_a.lean")),
+        ("CompPoly", include_str!("../fixtures/repeated_name_a_then_b.lean")),
+    ]);
+}
+
 /// Lean code's `importModules` is the environment of its imports alone: a constant of the importing module is neither
 /// found nor listed there, its extensions have their initial states without `loadExts` and the imported ones with it,
 /// and an import of the importing module itself is an error.

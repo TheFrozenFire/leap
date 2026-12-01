@@ -307,3 +307,8 @@ pub(crate) fn handle_json_request<C: Core>(
     )?;
     Ok(out.borrow().str().to_owned())
 }
+
+pub(crate) fn collect_module_refs<C: Core>(rt: &mut Rt<H<C>>, doc: O) -> Result<String, String> {
+    let out = call_io(rt, "LeapServer.collectModuleRefs", &[Arg::Obj(doc)])?;
+    Ok(out.borrow().str().to_owned())
+}

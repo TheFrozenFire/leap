@@ -91,6 +91,11 @@ impl Plan {
         serde_json::from_slice(&text).unwrap_or_else(|e| panic!("{}: a Lake build plan: {e}", path.display()))
     }
 
+    /// The modules of the workspace's other packages, in the plan's order.
+    pub fn dependencies(&self) -> Vec<&Module> {
+        self.modules.iter().filter(|m| m.package != self.root).collect()
+    }
+
     /// Each module's Lake settings, as the meta layer reads a module's (`lean_meta::begin_module`): its options, its
     /// package and whether Lake precompiles it.
     pub fn settings(&self) -> std::collections::HashMap<String, Box<RawValue>> {

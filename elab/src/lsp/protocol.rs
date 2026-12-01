@@ -73,6 +73,10 @@ pub struct ServerCapabilities {
     pub definition_provider: bool,
     pub declaration_provider: bool,
     pub type_definition_provider: bool,
+    pub references_provider: bool,
+    pub call_hierarchy_provider: bool,
+    pub rename_provider: Value,
+    pub workspace_symbol_provider: bool,
     pub document_highlight_provider: bool,
     pub document_symbol_provider: bool,
     pub folding_range_provider: bool,
@@ -115,6 +119,10 @@ pub fn m1_initialize_result() -> InitializeResult {
             definition_provider: true,
             declaration_provider: true,
             type_definition_provider: true,
+            references_provider: true,
+            call_hierarchy_provider: true,
+            rename_provider: serde_json::json!({ "prepareProvider": true }),
+            workspace_symbol_provider: true,
             document_highlight_provider: true,
             document_symbol_provider: true,
             folding_range_provider: true,
@@ -146,6 +154,7 @@ pub fn m1_initialize_result() -> InitializeResult {
             }),
             color_provider: serde_json::json!({}),
             experimental: serde_json::json!({
+                "moduleHierarchyProvider": {},
                 "rpcProvider": {
                     "rpcWireFormat": "v1",
                     "highlightMatchesProvider": {}

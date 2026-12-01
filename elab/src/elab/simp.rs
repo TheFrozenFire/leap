@@ -1607,7 +1607,7 @@ impl<C: Core> Elab<C> {
         let Some(c) = self.m.st_ref().const_name(f) else { return Ok(None) };
         let thms = match &ctx.congr_view {
             Some(view) => view.get(&c).cloned(),
-            None => self.m.info().congr_thms.get(&c).map(|thms| std::rc::Rc::<[_]>::from(thms.clone())),
+            None => self.m.info().congr_theorems(c).map(std::rc::Rc::<[_]>::from),
         };
         let Some(thms) = thms else { return Ok(None) };
         for t in thms.iter() {

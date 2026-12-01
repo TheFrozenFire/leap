@@ -6,6 +6,13 @@
 //! routes notifications/requests/cancellations, and enforces clean LSP `shutdown`/`exit`.
 use crate::lsp::jsonrpc::{self, ErrorCode, Message, RequestId};
 use crate::lsp::protocol::*;
+use crate::lsp::refs::{
+    CallHierarchyIncomingCallsParams, CallHierarchyOutgoingCallsParams,
+    CallHierarchyPrepareParams, LeanModuleHierarchyImportedByParams,
+    LeanModuleHierarchyImportsParams, LeanPrepareModuleHierarchyParams,
+    ModuleRefsNotification, PrepareRenameParams, ReferenceIndex, ReferenceParams,
+    RenameParams, WaitForILeansParams, WorkspaceSymbolParams,
+};
 use rustc_hash::{FxHashMap, FxHashSet};
 use serde_json::{Value, json};
 use std::fs::File;
@@ -106,7 +113,9 @@ struct Watchdog {
     tx: Sender<Event>,
     workers: FxHashMap<String, WorkerHandle>,
     import_data: ImportData,
+    refs: ReferenceIndex,
     pending_requests: FxHashMap<RequestId, PendingRequest>,
+    pending_wait_for_ileans: Vec<(RequestId, String, i64)>,
     next_gen: u64,
     incremental_diagnostic_support: bool,
     silent_diagnostic_support: bool,
@@ -144,6 +153,12 @@ impl Watchdog {
             Path::new(&self.workspace_dir),
             self.lake_mode,
             dependency_build_mode,
+        );
+        self.refs.register_worker(
+            &uri,
+            &setup.module_name,
+            &setup.src_search_path,
+            &setup.workspace_modules,
         );
 
         let exe = std::env::current_exe()?;
@@ -275,6 +290,30 @@ impl Watchdog {
             self.pending_requests.remove(&id);
             let _ = self.write_client(&Message::error(id, code, reason));
         }
+        let mut keep = Vec::new();
+        let drained: Vec<_> = self.pending_wait_for_ileans.drain(..).collect();
+        for (id, req_uri, target) in drained {
+            if req_uri == uri {
+                let _ = self.write_client(&Message::error(id, code, reason));
+            } else {
+                keep.push((id, req_uri, target));
+            }
+        }
+        self.pending_wait_for_ileans = keep;
+    }
+
+    fn flush_wait_for_ileans(&mut self, uri: &str, finalized: i64) -> io::Result<()> {
+        let mut keep = Vec::new();
+        let drained: Vec<_> = self.pending_wait_for_ileans.drain(..).collect();
+        for (id, req_uri, target) in drained {
+            if req_uri == uri && target <= finalized {
+                self.write_client(&Message::response(id, json!({})))?;
+            } else {
+                keep.push((id, req_uri, target));
+            }
+        }
+        self.pending_wait_for_ileans = keep;
+        Ok(())
     }
 
     fn close_all_workers(&mut self) {
@@ -283,7 +322,9 @@ impl Watchdog {
             w.terminate();
         }
         self.import_data.clear();
+        self.refs.clear();
         self.pending_requests.clear();
+        self.pending_wait_for_ileans.clear();
     }
 
     fn handle_client_notification(&mut self, method: String, params: Value) -> io::Result<bool> {
@@ -336,6 +377,7 @@ impl Watchdog {
                 if let Ok(close) = serde_json::from_value::<DidCloseTextDocumentParams>(params) {
                     let uri = close.text_document.uri;
                     self.import_data.erase(&uri);
+                    self.refs.remove_worker(&uri);
                     if let Some(worker) = self.workers.remove(&uri) {
                         self.fail_pending_for_uri(&uri, ErrorCode::WorkerExited, "Document closed.");
                         worker.terminate();
@@ -353,11 +395,15 @@ impl Watchdog {
                 }
             }
             "$/cancelRequest" => {
-                if let Ok(cancel) = serde_json::from_value::<CancelParams>(params.clone())
-                    && let Some(uri) = self.pending_requests.get(&cancel.id).map(|r| r.uri.clone())
-                    && let Some(worker) = self.workers.get_mut(&uri)
-                {
-                    let _ = worker.send(&Message::notification(method, params));
+                if let Ok(cancel) = serde_json::from_value::<CancelParams>(params.clone()) {
+                    if let Some(pos) = self.pending_wait_for_ileans.iter().position(|(id, _, _)| *id == cancel.id) {
+                        let (id, _, _) = self.pending_wait_for_ileans.remove(pos);
+                        let _ = self.write_client(&Message::error(id, ErrorCode::RequestCancelled, ""));
+                    } else if let Some(uri) = self.pending_requests.get(&cancel.id).map(|r| r.uri.clone())
+                        && let Some(worker) = self.workers.get_mut(&uri)
+                    {
+                        let _ = worker.send(&Message::notification(method, params));
+                    }
                 }
             }
             "workspace/didChangeWatchedFiles" => {
@@ -382,6 +428,161 @@ impl Watchdog {
             self.close_all_workers();
             self.write_client(&Message::response(id, Value::Null))?;
             return Ok(true);
+        }
+        match method.as_str() {
+            "textDocument/references" => {
+                match serde_json::from_value::<ReferenceParams>(params) {
+                    Ok(p) => {
+                        let res = self.refs.handle_references(p);
+                        self.write_client(&Message::response(id, res))?;
+                    }
+                    Err(e) => {
+                        self.write_client(&Message::error(id, ErrorCode::InvalidParams, e.to_string()))?;
+                    }
+                }
+                return Ok(false);
+            }
+            "textDocument/prepareRename" => {
+                match serde_json::from_value::<PrepareRenameParams>(params) {
+                    Ok(p) => {
+                        let res = self.refs.handle_prepare_rename(p);
+                        self.write_client(&Message::response(id, res))?;
+                    }
+                    Err(e) => {
+                        self.write_client(&Message::error(id, ErrorCode::InvalidParams, e.to_string()))?;
+                    }
+                }
+                return Ok(false);
+            }
+            "textDocument/rename" => {
+                match serde_json::from_value::<RenameParams>(params) {
+                    Ok(p) => match self.refs.handle_rename(p) {
+                        Ok(res) => self.write_client(&Message::response(id, res))?,
+                        Err(msg) => self.write_client(&Message::error(id, ErrorCode::InternalError, msg))?,
+                    },
+                    Err(e) => {
+                        self.write_client(&Message::error(id, ErrorCode::InvalidParams, e.to_string()))?;
+                    }
+                }
+                return Ok(false);
+            }
+            "textDocument/prepareCallHierarchy" => {
+                match serde_json::from_value::<CallHierarchyPrepareParams>(params) {
+                    Ok(p) => {
+                        let res = self.refs.handle_prepare_call_hierarchy(p);
+                        self.write_client(&Message::response(id, res))?;
+                    }
+                    Err(e) => {
+                        self.write_client(&Message::error(id, ErrorCode::InvalidParams, e.to_string()))?;
+                    }
+                }
+                return Ok(false);
+            }
+            "callHierarchy/incomingCalls" => {
+                match serde_json::from_value::<CallHierarchyIncomingCallsParams>(params) {
+                    Ok(p) => {
+                        let res = self.refs.handle_call_hierarchy_incoming(p);
+                        self.write_client(&Message::response(id, res))?;
+                    }
+                    Err(e) => {
+                        self.write_client(&Message::error(id, ErrorCode::InvalidParams, e.to_string()))?;
+                    }
+                }
+                return Ok(false);
+            }
+            "callHierarchy/outgoingCalls" => {
+                match serde_json::from_value::<CallHierarchyOutgoingCallsParams>(params) {
+                    Ok(p) => {
+                        let res = self.refs.handle_call_hierarchy_outgoing(p);
+                        self.write_client(&Message::response(id, res))?;
+                    }
+                    Err(e) => {
+                        self.write_client(&Message::error(id, ErrorCode::InvalidParams, e.to_string()))?;
+                    }
+                }
+                return Ok(false);
+            }
+            "$/lean/prepareModuleHierarchy" => {
+                match serde_json::from_value::<LeanPrepareModuleHierarchyParams>(params) {
+                    Ok(p) => {
+                        let res = self.refs.handle_prepare_module_hierarchy(p);
+                        self.write_client(&Message::response(id, res))?;
+                    }
+                    Err(e) => {
+                        self.write_client(&Message::error(id, ErrorCode::InvalidParams, e.to_string()))?;
+                    }
+                }
+                return Ok(false);
+            }
+            "$/lean/moduleHierarchy/imports" => {
+                match serde_json::from_value::<LeanModuleHierarchyImportsParams>(params) {
+                    Ok(p) => {
+                        let res = self.refs.handle_module_hierarchy_imports(p);
+                        self.write_client(&Message::response(id, res))?;
+                    }
+                    Err(e) => {
+                        self.write_client(&Message::error(id, ErrorCode::InvalidParams, e.to_string()))?;
+                    }
+                }
+                return Ok(false);
+            }
+            "$/lean/moduleHierarchy/importedBy" => {
+                match serde_json::from_value::<LeanModuleHierarchyImportedByParams>(params) {
+                    Ok(p) => {
+                        let res = self.refs.handle_module_hierarchy_imported_by(p);
+                        self.write_client(&Message::response(id, res))?;
+                    }
+                    Err(e) => {
+                        self.write_client(&Message::error(id, ErrorCode::InvalidParams, e.to_string()))?;
+                    }
+                }
+                return Ok(false);
+            }
+            "workspace/symbol" => {
+                match serde_json::from_value::<WorkspaceSymbolParams>(params) {
+                    Ok(p) => {
+                        let res = self.refs.handle_workspace_symbol(p);
+                        self.write_client(&Message::response(id, res))?;
+                    }
+                    Err(e) => {
+                        self.write_client(&Message::error(id, ErrorCode::InvalidParams, e.to_string()))?;
+                    }
+                }
+                return Ok(false);
+            }
+            "$/lean/waitForILeans" => {
+                let p = if params.is_null() {
+                    WaitForILeansParams::default()
+                } else {
+                    match serde_json::from_value::<WaitForILeansParams>(params) {
+                        Ok(p) => p,
+                        Err(e) => {
+                            self.write_client(&Message::error(id, ErrorCode::InvalidParams, e.to_string()))?;
+                            return Ok(false);
+                        }
+                    }
+                };
+                match (p.uri, p.version) {
+                    (Some(uri), Some(target)) => {
+                        if !self.workers.contains_key(&uri) {
+                            self.write_client(&Message::error(
+                                id,
+                                ErrorCode::ContentModified,
+                                format!("Cannot process '$/lean/waitForILeans' request to closed file '{uri}'"),
+                            ))?;
+                        } else if self.refs.finalized_version(&uri).is_some_and(|v| v >= target) {
+                            self.write_client(&Message::response(id, json!({})))?;
+                        } else {
+                            self.pending_wait_for_ileans.push((id, uri, target));
+                        }
+                    }
+                    _ => {
+                        self.write_client(&Message::response(id, json!({})))?;
+                    }
+                }
+                return Ok(false);
+            }
+            _ => {}
         }
         if !is_supported_worker_request(&method) {
             self.write_client(&Message::error(
@@ -553,7 +754,9 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
         tx,
         workers: FxHashMap::default(),
         import_data: ImportData::default(),
+        refs: ReferenceIndex::default(),
         pending_requests: FxHashMap::default(),
+        pending_wait_for_ileans: Vec::new(),
         next_gen: 1,
         incremental_diagnostic_support: lean_caps.incremental_diagnostic_support,
         silent_diagnostic_support: lean_caps.silent_diagnostic_support,
@@ -635,6 +838,19 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
                     }
                     continue;
                 }
+                if let Message::Notification { ref method, ref params } = msg
+                    && method == "$/leap/moduleRefs"
+                {
+                    if let Ok(payload) = serde_json::from_value::<ModuleRefsNotification>(params.clone()) {
+                        let ver = payload.version;
+                        wd.refs.update_worker_refs(&uri, payload);
+                        if wd.flush_wait_for_ileans(&uri, ver).is_err() {
+                            wd.close_all_workers();
+                            return 1;
+                        }
+                    }
+                    continue;
+                }
                 match &msg {
                     Message::Response { id, .. } | Message::ResponseError { id, .. } => {
                         wd.pending_requests.remove(id);
@@ -648,6 +864,7 @@ pub fn run(_args: &[String], lake_mode: bool) -> i32 {
             }
             Event::WorkerEof { uri, generation } => {
                 if wd.workers.get(&uri).is_some_and(|w| w.generation == generation) {
+                    wd.refs.remove_worker(&uri);
                     if let Some(mut w) = wd.workers.remove(&uri) {
                         let _ = w.child.wait();
                     }
