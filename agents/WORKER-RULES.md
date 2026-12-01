@@ -53,6 +53,12 @@ Every worker has a Boat VM of its own, stopped after 30 idle minutes (no lease, 
 
 VMs: Mathlib bx_zaughzk4, Lean package bx_sz236e6j, meta bx_3thpeqdh, LLVM bx_7u5428kh (xlarge); language server (the elaborator's while it is paused) bx_chr52z2c, defeq/TC bx_drn752kk, artifacts bx_kaxc9swc, infra bx_782972vt (large).
 
+## Jobs
+
+Run your long remote-run jobs as submitted jobs: `REMOTE_VM=<your VM> ~/code/leap/bench/remote/remote-run submit CMD…` prints a job ID and returns at once. The host runs the job as a unit of its own over a snapshot of your checkout (its commit, uncommitted and untracked files), so you keep working, and may edit or even remove the checkout: the job's outputs come back into it. `remote-run status|logs [-f]|wait|cancel ID` and `remote-run list` show and control jobs. When a job ends, an event file lands in `~/code/leap-scratch/remote/jobs/inbox/$T3CODE_THREAD_ID/` and your thread is woken: don't hold a background wait on a submitted job, act when you are woken. `remote-run CMD` without `submit` still runs inline, for scripts that need the result.
+
+One-time setup, so that the end of your jobs wakes you: create a webhook task bound to your own thread (`schedule_task` with `schedule: {type: "webhook"}` and `bindToCurrentThread: true`) whose prompt is "A remote-run job of yours ended. Read each file in ~/code/leap-scratch/remote/jobs/inbox/<your T3CODE_THREAD_ID>/ (one JSON event per job: job, state, exit, command, directory, jobDirectory, stderrTail), delete each one once read, and act on it." Then save its webhook URL where the host finds it: `mkdir -p ~/.config/leap-jobs/hooks && (umask 077 && printf '%s\n' 'URL' > ~/.config/leap-jobs/hooks/"$T3CODE_THREAD_ID")`. Several jobs ending together give one wake-up and one file each.
+
 ## Worker threads
 
 Delegated threads don't show up in every worker's thread search, so address them by these IDs with `t3_thread_send`:

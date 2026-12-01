@@ -1686,10 +1686,9 @@ impl Workspace {
         self.state.join("set")
     }
 
-    /// Where leap writes the launcher executable for `exe`: under `.lake/leap/` (never overwriting stock Lake's
-    /// `.lake/build/bin/<exe>`).
+    /// Where Lake places the executable for `exe` (typically `.lake/build/bin/<name>`), relative to the workspace.
     fn exe_path(&self, exe: &crate::build::plan::Exe) -> PathBuf {
-        leap_exe_path(&self.dir, &self.state, &exe.file, &exe.root)
+        exe_output_path(&self.dir, &exe.file)
     }
 
     /// The executable `exe`'s file: a program executable (`crate::launch`) that runs the root's `main` from the
@@ -1704,16 +1703,8 @@ impl Workspace {
     }
 }
 
-fn leap_exe_path(ws_dir: &Path, state: &Path, exe_file: &Path, root: &str) -> PathBuf {
-    let rel = exe_file.strip_prefix(ws_dir).unwrap_or(exe_file);
-    if let Ok(under_build) = rel.strip_prefix(".lake/build") {
-        return state.join(under_build);
-    }
-    let name = exe_file
-        .file_name()
-        .map(PathBuf::from)
-        .unwrap_or_else(|| PathBuf::from(root));
-    state.join("bin").join(name)
+fn exe_output_path(ws_dir: &Path, exe_file: &Path) -> PathBuf {
+    ws_dir.join(exe_file)
 }
 
 fn write_log_line(stream: LogStream, line: &str) {
@@ -3146,20 +3137,19 @@ mod tests {
     }
 
     #[test]
-    fn leap_exe_path_stays_under_leap_dir() {
+    fn exe_path_uses_lake_output_location() {
         let ws = std::path::Path::new("/work/hello");
-        let state = ws.join(".lake/leap");
         assert_eq!(
-            super::leap_exe_path(ws, &state, std::path::Path::new(".lake/build/bin/hello"), "Main"),
-            state.join("bin/hello")
+            super::exe_output_path(ws, std::path::Path::new(".lake/build/bin/hello")),
+            std::path::PathBuf::from("/work/hello/.lake/build/bin/hello")
         );
         assert_eq!(
-            super::leap_exe_path(ws, &state, std::path::Path::new("/work/hello/.lake/build/bin/hello"), "Main"),
-            state.join("bin/hello")
+            super::exe_output_path(ws, std::path::Path::new("/work/hello/.lake/build/bin/hello")),
+            std::path::PathBuf::from("/work/hello/.lake/build/bin/hello")
         );
         assert_eq!(
-            super::leap_exe_path(ws, &state, std::path::Path::new("custom/out/tool"), "Main"),
-            state.join("bin/tool")
+            super::exe_output_path(ws, std::path::Path::new("custom/out/tool")),
+            std::path::PathBuf::from("/work/hello/custom/out/tool")
         );
     }
 
