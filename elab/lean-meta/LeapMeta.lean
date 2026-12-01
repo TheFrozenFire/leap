@@ -5316,8 +5316,9 @@ constants', its aliases and its namespaces. `exportMeta` imports outside the mod
 private level's. `env` is the lane's environment with the module's imports and constants. -/
 unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (mod : Name) : IO (Array String) := do
   let data := levels[2]!
-  let m : StockModule := { env, data, names := data.constNames.foldl (·.insert ·) {},
-    constants := data.constNames.zip data.constants |>.foldl (fun c (n, i) => c.insert n i) {} }
+  let names := data.constNames.foldl (·.insert ·) {}
+  let constants := data.constNames.zip data.constants |>.foldl (fun c (n, i) => c.insert n i) {}
+  let m : StockModule := { env, data, names, constants }
   let out ← IO.mkRef (#[] : Array String)
   let emit (fields : List (String × Json)) : IO Unit := out.modify (·.push (record fields))
   let d := m.data
