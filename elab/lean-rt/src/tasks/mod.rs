@@ -33,6 +33,10 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 static COMPLETION_GENERATION: AtomicU64 = AtomicU64::new(0);
 static COMPLETION_WAIT: LazyLock<(Mutex<()>, Condvar)> = LazyLock::new(|| (Mutex::new(()), Condvar::new()));
 static NEXT_RUNTIME_ID: AtomicUsize = AtomicUsize::new(1);
+/// The process each runtime runs in, by identity, while it lives. A task of a runtime of another process (the one a
+/// lane was forked from, whose threads the fork did not copy) or of one that ended completes in no thread of this
+/// process.
+static RUNTIMES: LazyLock<Mutex<rustc_hash::FxHashMap<usize, u32>>> = LazyLock::new(Default::default);
 const FAILED_ACTION: usize = 1;
 
 /// Wake schedulers that have a waiter or dependent of a task completed on another runtime.
@@ -127,6 +131,7 @@ impl Tasks {
         let mut tasks = Self::default();
         tasks.id = NEXT_RUNTIME_ID.fetch_add(1, Ordering::Relaxed);
         assert!(tasks.id < usize::MAX / 4, "runtime identity exhausted");
+        RUNTIMES.lock().unwrap().insert(tasks.id, std::process::id());
         tasks
     }
     pub fn owner_id(&self) -> usize { self.id }
@@ -432,9 +437,30 @@ fn process_shared_completions<H: Host>(rt: &mut Rt<H>, force: bool) -> R<bool> {
     Ok(changed)
 }
 
+impl Drop for Tasks {
+    fn drop(&mut self) {
+        RUNTIMES.lock().unwrap().remove(&self.id);
+    }
+}
+
+/// Whether a task this runtime waits on is pending on another thread of this process, which may complete it: one of
+/// another runtime made in this process, or one of this runtime without an action, a promise another thread may
+/// resolve. A task of this runtime with an action waits on its source, which is among the tasks waited on: in a lane
+/// forked from the zygote, that source can be a task of another of the zygote's runtimes, whose thread the fork did
+/// not copy.
 fn shared_pending<H: Host>(rt: &Rt<H>) -> bool {
-    rt.tasks.waiters.keys().chain(rt.tasks.dependents.keys())
-        .any(|&address| unsafe { task_has_foreign_observer(address as O) })
+    let runtimes = RUNTIMES.lock().unwrap();
+    let here = std::process::id();
+    rt.tasks.waiters.keys().chain(rt.tasks.dependents.keys()).any(|&address| unsafe {
+        let task = address as O;
+        let owner = task_owner(task);
+        task_has_foreign_observer(task)
+            && if owner == rt.tasks.id {
+                is_scalar(task_action(task))
+            } else {
+                owner == ESCAPED_CONTEXT || runtimes.get(&owner) == Some(&here)
+            }
+    })
 }
 
 // Tasks.
@@ -1002,3 +1028,42 @@ crate::prim! {
 }
 
 pub(crate) use sync::{condvar_new, condvar_notify_all, condvar_notify_one, condvar_wait, mutex_lock, mutex_new, mutex_try_lock, mutex_unlock, recmutex_lock, recmutex_try_lock, recmutex_unlock, shared_read, shared_try_read, shared_try_write, shared_unlock_read, shared_unlock_write, shared_write};
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct NoHost;
+    impl Host for NoHost {
+        fn can_hold_local_handles(&self) -> bool { false }
+        fn ext_tag(_: &mut Rt<Self>, _: O) -> R<usize> { unreachable!() }
+        fn ext_proj(_: &mut Rt<Self>, _: O, _: usize) -> R<O> { unreachable!() }
+        fn ext_sproj(_: &mut Rt<Self>, _: O, _: usize, _: usize) -> R<u64> { unreachable!() }
+    }
+
+    /// A lane forked from the zygote waits on a task of a runtime whose thread the fork did not copy; a runtime that
+    /// ended stands in for it.
+    #[test]
+    fn waiting_on_a_task_no_thread_can_complete_fails() {
+        let task = {
+            let mut ended = Rt::new(NoHost);
+            // The promise stays unresolved: it is never released.
+            let promise = new_promise(&mut ended);
+            let task = unsafe { *cell_val(promise) };
+            inc(task);
+            task
+        };
+        let mut rt = Rt::new(NoHost);
+        assert!(task_value(&mut rt, unsafe { Obj::from_raw(task) }).is_err());
+    }
+
+    /// A pending task of the waiting runtime that has an action and that another runtime observes completes only
+    /// when its source does: with nothing else waited on, nothing completes it.
+    #[test]
+    fn waiting_on_an_observed_task_of_this_runtime_with_an_action_fails() {
+        let mut rt = Rt::new(NoHost);
+        let task = pending_task(&mut rt, unsafe { Obj::from_raw(mk_string("action")) }).into_raw();
+        unsafe { task_observe(task) };
+        assert!(task_value(&mut rt, unsafe { Obj::from_raw(task) }).is_err());
+    }
+}

@@ -942,7 +942,8 @@ impl<C: Core> Elab<C> {
                     // `elabAppFn`'s `addTermInfo` for the function the identifier resolved to.
                     let component = (!fields.is_empty()).then_some(IdentComponent { index: 0, fields: Some(fields.len()) });
                     me.check_term_deprecation(id, fe, component, true)?;
-                    me.add_term_info(id, fe, expected, None, super::info_tree::Elaborator::Anonymous, false);
+                    let info_stx = me.ident_component_syntax(id, component);
+                    me.add_term_info(&info_stx, fe, expected, None, super::info_tree::Elaborator::Anonymous, false);
                     let e = me.elab_app_lvals(fe, lv, named2, args2, expected, explicit, ellipsis)?;
                     if overloaded { me.ensure_has_type(expected, e) } else { Ok(e) }
                 })?;
@@ -1128,6 +1129,71 @@ impl<C: Core> Elab<C> {
         Ok(lv)
     }
 
+    /// Slice a dotted identifier `stx` to the sub-span for `component` (mirrors `Lean.Syntax.identComponents`).
+    fn ident_component_syntax(&mut self, stx: &Syntax, component: Option<IdentComponent>) -> Syntax {
+        let Some(comp) = component else { return stx.clone() };
+        let crate::syntax::Node::Ident(name, _) = &*stx.0 else { return stx.clone() };
+        let crate::syntax::Info::Orig { lead, pos, end, trail } = stx.1 else { return stx.clone() };
+        let (p, e) = (pos as usize, end as usize);
+        let Some(raw) = self.file_text.get(p..e) else { return stx.clone() };
+        // Split `raw` on `.` outside guillemets `«...»`, matching `Lean.Syntax.splitNameLit`.
+        let mut raw_comps: Vec<(usize, usize)> = Vec::new();
+        let mut cur_start = 0usize;
+        let mut in_guillemet = false;
+        for (idx, ch) in raw.char_indices() {
+            match ch {
+                '«' => in_guillemet = true,
+                '»' => in_guillemet = false,
+                '.' if !in_guillemet => {
+                    raw_comps.push((cur_start, idx));
+                    cur_start = idx + 1;
+                }
+                _ => {}
+            }
+        }
+        raw_comps.push((cur_start, raw.len()));
+        let grouped: Vec<(usize, usize)> = if let Some(n_fields) = comp.fields {
+            if n_fields >= raw_comps.len() {
+                return stx.clone();
+            }
+            let n_prefix = raw_comps.len() - n_fields;
+            let prefix = (raw_comps[0].0, raw_comps[n_prefix - 1].1);
+            std::iter::once(prefix)
+                .chain(raw_comps[n_prefix..].iter().copied())
+                .collect()
+        } else {
+            raw_comps
+        };
+        let Some(&(off_s, off_e)) = grouped.get(comp.index) else { return stx.clone() };
+        let erased = self.m.st().names.erase_macro_scopes(*name);
+        let parts = self.m.st().names.parts(erased);
+        let sub_name = if let Some(n_fields) = comp.fields {
+            if n_fields >= parts.len() {
+                return stx.clone();
+            }
+            let n_prefix = parts.len() - n_fields;
+            if comp.index == 0 {
+                parts[..n_prefix]
+                    .iter()
+                    .fold(Name::ANON, |acc, &part| self.m.st().names.mk(acc, part))
+            } else if let Some(&part) = parts.get(n_prefix + comp.index - 1) {
+                self.m.st().names.mk(Name::ANON, part)
+            } else {
+                return stx.clone();
+            }
+        } else if let Some(&part) = parts.get(comp.index) {
+            self.m.st().names.mk(Name::ANON, part)
+        } else {
+            return stx.clone();
+        };
+        let sub_pos = (p + off_s) as u32;
+        let sub_end = (p + off_e) as u32;
+        let sub_lead = if off_s == 0 { lead } else { sub_pos };
+        let sub_trail = if off_e == raw.len() { trail } else { sub_end };
+        let info = crate::syntax::Info::Orig { lead: sub_lead, pos: sub_pos, end: sub_end, trail: sub_trail };
+        Syntax::with_info(crate::syntax::Node::Ident(sub_name, Vec::new()), info)
+    }
+
     /// `addProjTermInfo`: the projection's field `stx`, as an `identProj` node, elaborated to `e`.
     fn add_proj_term_info(&mut self, stx: &Syntax, e: Expr) {
         let node = Syntax::node(self.k.ident_proj, vec![stx.clone()]);
@@ -1193,7 +1259,8 @@ impl<C: Core> Elab<C> {
                     }
                     let pf = self.with_ref(reference, |me| me.mk_const(fi.proj_fn, &levels))?;
                     self.check_term_deprecation(reference, pf, component, false)?;
-                    self.add_proj_term_info(reference, pf);
+                    let proj_stx = self.ident_component_syntax(reference, component);
+                    self.add_proj_term_info(&proj_stx, pf);
                     let np = match self.m.const_kind(base_s) {
                         Some(crate::env::Kind::Induct { nparams, .. }) => *nparams,
                         _ => 0,
@@ -1214,7 +1281,8 @@ impl<C: Core> Elab<C> {
                     let f3 = if base_s != s { self.mk_base_projections(base_s, s, f)? } else { f };
                     let pf = self.with_ref(reference, |me| me.mk_const(c, &levels))?;
                     self.check_term_deprecation(reference, pf, component, false)?;
-                    self.add_proj_term_info(reference, pf);
+                    let proj_stx = self.ident_component_syntax(reference, component);
+                    self.add_proj_term_info(&proj_stx, pf);
                     if last {
                         let (args2, named2) = self.add_lval_arg(base_s, f3, args.clone(), named.clone(), pf, explicit)?;
                         return self.elab_app_args(pf, named2, args2, expected, explicit, ellipsis, true);

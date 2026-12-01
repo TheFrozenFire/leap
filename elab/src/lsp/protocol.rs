@@ -68,7 +68,24 @@ pub struct TextDocumentSyncOptions {
 #[serde(rename_all = "camelCase")]
 pub struct ServerCapabilities {
     pub text_document_sync: TextDocumentSyncOptions,
+    pub completion_provider: Value,
+    pub hover_provider: bool,
+    pub definition_provider: bool,
+    pub declaration_provider: bool,
+    pub type_definition_provider: bool,
+    pub references_provider: bool,
+    pub call_hierarchy_provider: bool,
+    pub rename_provider: Value,
+    pub workspace_symbol_provider: bool,
+    pub document_highlight_provider: bool,
+    pub document_symbol_provider: bool,
+    pub folding_range_provider: bool,
+    pub semantic_tokens_provider: Value,
+    pub code_action_provider: Value,
+    pub inlay_hint_provider: Value,
+    pub signature_help_provider: Value,
     pub color_provider: Value,
+    pub experimental: Value,
 }
 
 #[derive(Clone, Debug, Serialize)]
@@ -94,7 +111,55 @@ pub fn m1_initialize_result() -> InitializeResult {
                 will_save_wait_until: false,
                 save: SaveOptions { include_text: true },
             },
+            completion_provider: serde_json::json!({
+                "triggerCharacters": ["."],
+                "resolveProvider": true
+            }),
+            hover_provider: true,
+            definition_provider: true,
+            declaration_provider: true,
+            type_definition_provider: true,
+            references_provider: true,
+            call_hierarchy_provider: true,
+            rename_provider: serde_json::json!({ "prepareProvider": true }),
+            workspace_symbol_provider: true,
+            document_highlight_provider: true,
+            document_symbol_provider: true,
+            folding_range_provider: true,
+            semantic_tokens_provider: serde_json::json!({
+                "legend": {
+                    "tokenTypes": [
+                        "keyword", "variable", "property", "function", "namespace", "type", "class",
+                        "enum", "interface", "struct", "typeParameter", "parameter", "enumMember",
+                        "event", "method", "macro", "modifier", "comment", "string", "number",
+                        "regexp", "operator", "decorator", "leanSorryLike"
+                    ],
+                    "tokenModifiers": [
+                        "declaration", "definition", "readonly", "static", "deprecated", "abstract",
+                        "async", "modification", "documentation", "defaultLibrary"
+                    ]
+                },
+                "full": true,
+                "range": true
+            }),
+            code_action_provider: serde_json::json!({
+                "resolveProvider": true,
+                "codeActionKinds": ["quickfix", "refactor", "source.organizeImports"]
+            }),
+            inlay_hint_provider: serde_json::json!({
+                "resolveProvider": false
+            }),
+            signature_help_provider: serde_json::json!({
+                "triggerCharacters": [" "]
+            }),
             color_provider: serde_json::json!({}),
+            experimental: serde_json::json!({
+                "moduleHierarchyProvider": {},
+                "rpcProvider": {
+                    "rpcWireFormat": "v1",
+                    "highlightMatchesProvider": {}
+                }
+            }),
         },
         server_info: ServerInfo {
             name: "Lean 4 Server".into(),
@@ -262,6 +327,10 @@ pub struct WorkerInitParams {
     pub dependency_build_mode: DependencyBuildMode,
     pub incremental_diagnostic_support: bool,
     pub silent_diagnostic_support: bool,
+    #[serde(default)]
+    pub has_widgets: bool,
+    #[serde(default)]
+    pub init_params_json: String,
     pub set_dir: String,
     pub file_path: String,
     pub module_name: String,
@@ -285,12 +354,80 @@ pub struct HeaderChangedParams {
     pub text: String,
 }
 
+/// Watchdog -> file worker notification (`$/lean/staleDependency`).
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LeanStaleDependencyParams {
+    pub stale_dependency: String,
+}
+
+/// LSP `FileEvent` inside `workspace/didChangeWatchedFiles`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct FileEvent {
+    pub uri: String,
+    #[serde(rename = "type")]
+    pub kind: u8,
+}
+
+/// LSP `DidChangeWatchedFilesParams`.
+#[derive(Clone, Debug, Serialize, Deserialize)]
+pub struct DidChangeWatchedFilesParams {
+    pub changes: Vec<FileEvent>,
+}
+
+/// Exact stock Lean message for stale imported dependencies (`FileWorker.lean:handleStaleDependency`).
+pub const STALE_DEPENDENCY_MESSAGE: &str =
+    "Imports are out of date and should be rebuilt; use the \"Restart File\" command in your editor.";
+
 /// Extract the target document URI from an LSP request's params, if any.
 pub fn extract_uri(params: &Value) -> Option<&str> {
     if let Some(uri) = params.get("uri").and_then(Value::as_str) {
         return Some(uri);
     }
-    params.get("textDocument").and_then(|td| td.get("uri")).and_then(Value::as_str)
+    if let Some(uri) = params.get("textDocument").and_then(|td| td.get("uri")).and_then(Value::as_str) {
+        return Some(uri);
+    }
+    // `completionItem/resolve` serializes `ResolvableCompletionItemData` as `[uri, line, char, ...]`,
+    // while `codeAction/resolve` nests `{ "params": { "textDocument": { "uri": ... } } }` in `data`.
+    if let Some(data) = params.get("data") {
+        if let Some(uri) = data.as_array().and_then(|arr| arr.first()).and_then(Value::as_str) {
+            return Some(uri);
+        }
+        if let Some(uri) = data.get("uri").and_then(Value::as_str) {
+            return Some(uri);
+        }
+        if let Some(uri) = data.get("params").and_then(extract_uri) {
+            return Some(uri);
+        }
+    }
+    None
+}
+
+/// Convert an absolute filesystem path to a `file://` URI (percent-encoding reserved bytes).
+pub fn path_to_uri(path: &std::path::Path) -> String {
+    let abs = std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf());
+    let s = abs.to_string_lossy();
+    let mut out = String::with_capacity(7 + s.len());
+    out.push_str("file://");
+    for &b in s.as_bytes() {
+        if b.is_ascii_alphanumeric() || matches!(b, b'/' | b'-' | b'_' | b'.' | b'~' | b':') {
+            out.push(b as char);
+        } else {
+            use std::fmt::Write;
+            let _ = write!(out, "%{b:02X}");
+        }
+    }
+    out
+}
+
+/// Normalize a `file://` URI by canonicalizing its target filesystem path when possible.
+pub fn canonical_uri(uri: &str) -> String {
+    if let Some(p) = uri_to_path(uri) {
+        let canon = p.canonicalize().unwrap_or(p);
+        path_to_uri(&canon)
+    } else {
+        uri.to_owned()
+    }
 }
 
 /// Convert a `file://` URI to a local filesystem path (percent-decoding UTF-8 bytes).
@@ -332,5 +469,24 @@ mod tests {
         assert_eq!(uri_to_path("file:///home/agent/Foo%20Bar/Baz.lean"), Some(PathBuf::from("/home/agent/Foo Bar/Baz.lean")));
         assert_eq!(uri_to_path("file://localhost/tmp/Test.lean"), Some(PathBuf::from("/tmp/Test.lean")));
         assert_eq!(uri_to_path("untitled:Untitled-1"), None);
+    }
+
+    #[test]
+    fn path_to_uri_round_trips_spaces_and_unicode() {
+        let p = PathBuf::from("/tmp/dir with space/αβγ.lean");
+        let u = path_to_uri(&p);
+        assert!(u.starts_with("file:///tmp/dir%20with%20space/"));
+        assert_eq!(uri_to_path(&u), Some(p));
+    }
+
+    #[test]
+    fn extract_uri_handles_completion_and_code_action_resolve() {
+        let ci = serde_json::json!({ "label": "succ", "data": ["file:///tmp/A.lean", 3, 5] });
+        assert_eq!(extract_uri(&ci), Some("file:///tmp/A.lean"));
+        let ca = serde_json::json!({
+            "title": "Add import",
+            "data": { "params": { "textDocument": { "uri": "file:///tmp/B.lean" } } }
+        });
+        assert_eq!(extract_uri(&ca), Some("file:///tmp/B.lean"));
     }
 }

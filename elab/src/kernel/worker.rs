@@ -267,6 +267,101 @@ fn receive<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> Result<T, Strin
     bincode::deserialize_from(r).map_err(|e| format!("kernel worker read: {e}"))
 }
 
+/// Read the next framed message from `r`, returning `Ok(None)` on a clean EOF before any byte of the
+/// next message (normal shutdown when the client closes the stream without sending `Quit`).
+fn receive_next<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> Result<Option<T>, String> {
+    let mut first = [0u8; 1];
+    loop {
+        match r.read(&mut first) {
+            Ok(0) => return Ok(None),
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("kernel worker read: {e}")),
+        }
+    }
+    let mut chained = std::io::Read::chain(&first[..], r);
+    receive(&mut chained).map(Some)
+}
+
+/// Optional stderr fd for spawned kernel workers (`--run-main` redirects fd 2 to the program's output
+/// file, so kernel workers inherit this saved build-stderr fd instead of polluting program output).
+static WORKER_STDERR_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+pub(crate) fn set_worker_stderr_fd(fd: std::os::fd::RawFd) {
+    WORKER_STDERR_FD.store(fd, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn worker_stderr() -> Stdio {
+    use std::os::fd::FromRawFd;
+    let saved = WORKER_STDERR_FD.load(std::sync::atomic::Ordering::Relaxed);
+    if saved >= 0 {
+        let dup = unsafe { libc::fcntl(saved, libc::F_DUPFD_CLOEXEC, 3) };
+        if dup >= 0 {
+            return Stdio::from(unsafe { std::fs::File::from_raw_fd(dup) });
+        }
+    }
+    Stdio::inherit()
+}
+
+/// Spawns kernel workers from a dedicated thread that lives as long as its owner (`RootKernels`), so
+/// Linux `PR_SET_PDEATHSIG` ties each root worker to the module's lifetime rather than to whatever
+/// transient task thread triggered the root's first realization.
+pub(crate) struct WorkerSpawner {
+    pid: u32,
+    tx: Option<std::sync::mpsc::Sender<std::sync::mpsc::Sender<Result<BuildKernel, String>>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl WorkerSpawner {
+    pub(crate) fn new() -> Result<Self, String> {
+        Self::with_exe(None)
+    }
+
+    fn with_exe(exe: Option<std::path::PathBuf>) -> Result<Self, String> {
+        let (tx, rx) = std::sync::mpsc::channel::<std::sync::mpsc::Sender<Result<BuildKernel, String>>>();
+        let thread = std::thread::Builder::new()
+            .name("kernel-spawner".into())
+            .spawn(move || {
+                while let Ok(reply) = rx.recv() {
+                    let started = match &exe {
+                        Some(path) => BuildKernel::start_bin(path),
+                        None => BuildKernel::start(),
+                    };
+                    let _ = reply.send(started);
+                }
+            })
+            .map_err(|e| format!("start kernel spawner thread: {e}"))?;
+        Ok(Self { pid: std::process::id(), tx: Some(tx), thread: Some(thread) })
+    }
+
+    pub(crate) fn start(&mut self) -> Result<BuildKernel, String> {
+        if self.pid != std::process::id() {
+            // After `fork()`, the parent's spawner thread no longer exists in this process.
+            self.tx = None;
+            self.thread = None;
+            *self = Self::new()?;
+        }
+        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+        self.tx
+            .as_ref()
+            .expect("live kernel spawner")
+            .send(reply_tx)
+            .map_err(|_| "kernel spawner stopped".to_string())?;
+        reply_rx.recv().map_err(|_| "kernel spawner closed".to_string())?
+    }
+}
+
+impl Drop for WorkerSpawner {
+    fn drop(&mut self) {
+        self.tx = None;
+        if self.pid == std::process::id()
+            && let Some(thread) = self.thread.take()
+        {
+            let _ = thread.join();
+        }
+    }
+}
+
 pub enum BuildKernel {
     Background(Worker),
     #[cfg(test)]
@@ -275,10 +370,15 @@ pub enum BuildKernel {
 
 impl BuildKernel {
     pub fn start() -> Result<Self, String> {
+        let exe = std::env::current_exe().map_err(|e| e.to_string())?;
+        Self::start_bin(&exe)
+    }
+
+    pub fn start_bin(exe: &std::path::Path) -> Result<Self, String> {
         use std::os::unix::process::CommandExt;
         let parent = unsafe { libc::getpid() };
-        let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-        command.arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        let mut command = Command::new(exe);
+        command.arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(worker_stderr());
         // The child stays in the caller's cgroup and cannot outlive the thread that owns its pipe.
         unsafe { command.pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 { return Err(std::io::Error::last_os_error()) }
@@ -633,7 +733,21 @@ impl BuildKernel {
     /// `imported` are the imported sections of the root's import closure, in installation order, with their partial
     /// axioms. `own_from` is the environment's length when the root was made ([`Worker::own_from`]).
     pub fn open_root(sources: &KernelSources, imported: &[(NativeModule, SectionAt)], root: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, WireName)], own_from: usize) -> Result<Self, String> {
-        let mut kernel = Self::start()?;
+        Self::open_root_with(Self::start, sources, imported, root, name, imports, partial_axioms, own_from)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_root_with(
+        start: impl FnOnce() -> Result<Self, String>,
+        sources: &KernelSources,
+        imported: &[(NativeModule, SectionAt)],
+        root: u32,
+        name: &str,
+        imports: &[u32],
+        partial_axioms: &[(u32, WireName)],
+        own_from: usize,
+    ) -> Result<Self, String> {
+        let mut kernel = start()?;
         let Self::Background(w) = &mut kernel else { unreachable!("a started kernel is a worker") };
         w.own_from = own_from;
         if imports.is_empty() {
@@ -1193,17 +1307,37 @@ fn unchecked<'a>(cs: &[&'a Const], confirmed: impl Fn(&Const) -> bool) -> Vec<&'
     cs.iter().copied().filter(|c| !confirmed(c) || block(c).is_some_and(|b| needed.contains(&b))).collect()
 }
 
+fn is_eof_err(err: &str) -> bool {
+    err.contains("failed to fill whole buffer") || err.contains("unexpected end of file")
+}
+
 impl Drop for Worker {
     fn drop(&mut self) {
+        if let Some(child) = &mut self.child
+            && child.try_wait().ok().flatten().is_some()
+        {
+            return;
+        }
         let mut shutdown = || -> Result<(), String> {
-            if self.pending.is_some() { self.read_done()??; }
+            if self.pending.is_some() {
+                match self.read_done() {
+                    Ok(Ok(_)) | Ok(Err(_)) => {}
+                    Err(e) if is_eof_err(&e) => return Ok(()),
+                    Err(e) => return Err(e),
+                }
+            }
             send(&mut self.input, &Request::Quit)?;
-            self.read_done()??;
-            Ok(())
+            match self.read_done() {
+                Ok(Ok(_)) | Ok(Err(_)) => Ok(()),
+                Err(e) if is_eof_err(&e) => Ok(()),
+                Err(e) => Err(e),
+            }
         };
         let failed = std::thread::panicking() || shutdown().is_err();
         if let Some(child) = &mut self.child {
-            if failed { let _ = child.kill(); }
+            if failed && child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill();
+            }
             let _ = child.wait();
         }
     }
@@ -1239,21 +1373,24 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     }
     let pid = || Ok(std::process::id().to_le_bytes().to_vec());
     send(&mut output, &done(start, pid()))?;
-    while let Some(name) = requests(&mut kernel, &mut input, &mut output, start)? {
-        match fork_worker(&name)? {
-            // The forked worker serves its client from the kernel as it was, its counters from zero.
-            Forked::Child(stream) => {
-                FORKED.store(true, std::sync::atomic::Ordering::Relaxed);
-                crate::instr::cycles_with_threads();
-                start = crate::instr::count_with_threads();
-                input = Box::new(BufReader::new(stream.try_clone().map_err(|e| e.to_string())?));
-                output = Box::new(BufWriter::new(stream));
-                send(&mut output, &done(start, pid()))?;
-            }
-            Forked::Parent(pid) => send(&mut output, &done(start, Ok(pid.to_le_bytes().to_vec())))?,
+    loop {
+        match requests(&mut kernel, &mut input, &mut output, start)? {
+            Stop::Fork(name) => match fork_worker(&name)? {
+                // The forked worker serves its client from the kernel as it was, its counters from zero.
+                Forked::Child(stream) => {
+                    FORKED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    crate::instr::cycles_with_threads();
+                    start = crate::instr::count_with_threads();
+                    input = Box::new(BufReader::new(stream.try_clone().map_err(|e| e.to_string())?));
+                    output = Box::new(BufWriter::new(stream));
+                    send(&mut output, &done(start, pid()))?;
+                }
+                Forked::Parent(pid) => send(&mut output, &done(start, Ok(pid.to_le_bytes().to_vec())))?,
+            },
+            Stop::Quit => return send(&mut output, &done(start, Ok(Vec::new()))),
+            Stop::Closed => return Ok(()),
         }
     }
-    send(&mut output, &done(start, Ok(Vec::new())))
 }
 
 /// Whether this worker is one a worker forked for a client (`Request::Fork`): it serves that client's process and ends
@@ -1306,8 +1443,15 @@ fn fork_worker(name: &str) -> Result<Forked, String> {
     }
 }
 
-/// Serve requests until `Quit`, or until a `Fork`, whose socket name it answers.
-fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<Option<String>, String> {
+#[derive(Debug, PartialEq, Eq)]
+enum Stop {
+    Fork(String),
+    Quit,
+    Closed,
+}
+
+/// Serve requests until `Quit`, clean EOF between requests (`Closed`), or a `Fork`, whose socket name it answers.
+fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<Stop, String> {
     let mut initial = Store::empty();
     // The decoder's zero level and empty level list survive request-local arena resets.
     initial.lv.checkpoint();
@@ -1317,7 +1461,9 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
     // An import root's view, once entered: the checkpoint it lasts in, never committed.
     let mut root: Option<leap_kernel::parse::Checkpoint> = None;
     loop {
-        let request = receive(input)?;
+        let Some(request) = receive_next(input)? else {
+            return Ok(Stop::Closed);
+        };
         // A cancellation is its check's: one signalled after the check ended is the next request's to forget.
         CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
         if settles(&request) { tentative.settle(kernel)?; }
@@ -1399,9 +1545,9 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             }
             Request::Fork(name) => {
                 if module.0.is_some() { return Err("forking a kernel worker inside a module".into()); }
-                return Ok(Some(name));
+                return Ok(Stop::Fork(name));
             }
-            Request::Quit => return Ok(None),
+            Request::Quit => return Ok(Stop::Quit),
         };
         let report = kernel.take_report().filter(|_| result.is_err());
         reset_request_terms(kernel, store.as_mut().unwrap());
@@ -2478,5 +2624,81 @@ mod tests {
         }
         assert!(output.is_empty());
         assert_eq!(kernel.input.count(), 3);
+    }
+
+    #[test]
+    fn requests_exits_cleanly_on_eof_between_requests() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let ax = Const { name: st.names.of("eof_ax"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let mut input = Vec::new();
+        send(&mut input, &check(Writer::transport(&st, &[&ax]))).unwrap();
+        // Close the input stream at a request boundary without sending `Request::Quit`.
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        let stop = requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        assert_eq!(stop, Stop::Closed);
+        let mut out_slice = output.as_slice();
+        let Response { result, .. } = receive(&mut out_slice).unwrap();
+        assert!(result.is_ok());
+        assert!(out_slice.is_empty());
+    }
+
+    #[test]
+    fn requests_rejects_truncated_request_frame() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let ax = Const { name: st.names.of("trunc_ax"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let mut input = Vec::new();
+        send(&mut input, &check(Writer::transport(&st, &[&ax]))).unwrap();
+        input.truncate(2);
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        let err = requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap_err();
+        assert!(err.contains("kernel worker read"), "{err}");
+    }
+
+    #[test]
+    fn worker_spawner_keeps_root_kernel_alive_after_task_thread_exits() {
+        // Locate the compiled `leap-elab` binary next to `target/<profile>/deps/<test-bin>`.
+        let bin = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent()?.parent().map(|d| d.join("leap-elab")))
+            .filter(|p| p.is_file());
+        let Some(bin) = bin else { return };
+
+        let spawner = std::sync::Arc::new(std::sync::Mutex::new(WorkerSpawner::with_exe(Some(bin)).unwrap()));
+        let spawner_task = std::sync::Arc::clone(&spawner);
+        // Open an import root from a short-lived task thread, then let that thread exit.
+        let mut root_kernel = std::thread::spawn(move || {
+            let mut guard = spawner_task.lock().unwrap();
+            BuildKernel::open_root_with(
+                || guard.start(),
+                &KernelSources::default(),
+                &[],
+                1,
+                "_leap_import_root_1",
+                &[],
+                &[],
+                0,
+            )
+            .unwrap()
+        })
+        .join()
+        .unwrap();
+
+        // Give the kernel time to deliver `PR_SET_PDEATHSIG` if the worker had been tied to the exited task thread.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        // The root kernel must still be alive and handle requests from another thread.
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let ax = Const { name: st.names.of("after_task_exit"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let mut env = Env::new(Vec::new());
+        env.push(ax.clone());
+        root_kernel.check(&st, &env, &[&ax]).unwrap();
+        assert!(root_kernel.declared(&st, ax.name));
+        drop(root_kernel);
+        drop(spawner);
     }
 }

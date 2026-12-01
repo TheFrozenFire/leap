@@ -441,16 +441,20 @@ mod tests {
             assert_eq!(project.aliases, replay.aliases);
             assert_eq!(instance_leaf(&project), instance_leaf(&replay));
         }
-        // A replacement is appended after its importer: record order still decides equal-name overrides.
+        // A replacement is loaded after its importers but takes the replaced module's place in their import order:
+        // equal-name entries follow the import order, the replacement's before its importers'.
         let replacement = modules.stand_in(a);
         records.push((replacement, serde_json::json!({"alias": ["x"], "target": ["replacement"]})));
         let (m, v) = records.last().unwrap();
         let r = crate::record::Record::from_value(&mut st.names, &v).expect("a record");
         info.add_record(&mut st.names, &r, *m);
+        modules.current = Some(b);
         let visible = modules.visible(b);
         info.module_view(&st.names, &modules, &visible);
         let x = st.names.of("x");
-        assert_eq!(info.aliases[&x][0], st.names.of("replacement"));
+        let targets = info.alias_targets(x);
+        assert_eq!(targets[0], st.names.of("b"));
+        assert_eq!(targets.last(), Some(&st.names.of("replacement")));
         std::fs::remove_dir_all(cache).unwrap();
     }
 

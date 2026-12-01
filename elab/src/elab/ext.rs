@@ -108,8 +108,11 @@ impl<C: Core> Elab<C> {
         // active namespaces, then the scope's local ones, as `extExtension`'s state adds them), stably sorted by
         // priority, reversed, without the erased ones.
         let scope = &self.scope;
-        let theorems: Vec<(crate::name::Name, u32, &[crate::meta::discr::Key])> = self.m.info().ext_theorems.iter()
-            .filter(|e| e.scope.is_none_or(|ns| scope.active.contains(&ns)))
+        let info = self.m.info();
+        let mut global: Vec<&(crate::info::ExtEntry, u32)> = info.ext_theorems.iter()
+            .filter(|(e, _)| e.scope.is_none_or(|ns| scope.active.contains(&ns))).collect();
+        info.entry_rank.sort(&mut global, |&&(_, m)| m);
+        let theorems: Vec<(crate::name::Name, u32, &[crate::meta::discr::Key])> = global.into_iter().map(|(e, _)| e)
             .chain(scope.local_ext.iter())
             .filter(|e| !scope.ext_erased(e.name))
             .map(|e| (e.name, e.prio, e.keys.as_slice())).collect();

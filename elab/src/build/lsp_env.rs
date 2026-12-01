@@ -34,6 +34,8 @@ use std::rc::Rc;
 pub(crate) struct SessionConfig {
     /// Dependency set directory containing the file's imports (`.lake/leap/set` or toolchain set).
     pub set_dir: PathBuf,
+    /// Document URI (`file:///...` or `untitled:...`).
+    pub uri: String,
     /// Absolute path of the open file (or synthetic path for untitled buffers).
     pub file_path: PathBuf,
     /// Lean module name for this file (e.g. `CompPoly.Fields.BabyBear.Basic` or `_untitled`).
@@ -46,6 +48,10 @@ pub(crate) struct SessionConfig {
     pub precompiled: Vec<String>,
     /// Whether the LSP client supports `isSilent` diagnostics.
     pub silent_diagnostic_support: bool,
+    /// Raw `InitializeParams` JSON forwarded from the client (for `LeapServer`).
+    pub init_params_json: String,
+    /// Whether the client advertises `initializationOptions.hasWidgets`.
+    pub has_widgets: bool,
 }
 
 /// Events streamed by `LspSession::elaborate` back to the worker loop.
@@ -53,6 +59,13 @@ pub(crate) enum ElaborateEvent {
     Progress { start_byte: usize, end_byte: usize },
     Diagnostics { diagnostics: Vec<LeanDiagnostic>, is_incremental: bool },
     Fatal { diagnostics: Vec<LeanDiagnostic> },
+}
+
+/// Interactive work serviced cooperatively between commands during `LspSession::elaborate`.
+pub(crate) enum CooperativeAction {
+    Request { id: crate::lsp::jsonrpc::RequestId, method: String, params_json: String },
+    RpcKeepAlive(String),
+    RpcRelease(String),
 }
 
 /// Result of elaborating a document version.
@@ -85,6 +98,10 @@ struct CommandSnapshot {
     consts_len: usize,
     /// Diagnostics emitted by this command (or header diagnostics for snapshot 0).
     diagnostics: Vec<LeanDiagnostic>,
+    /// Frozen `LeapServer.SnapInput` (`stx`, `endPos`, `env`, `infoTrees`) for interactive queries.
+    snap_input: Option<lean_rt::obj::Obj>,
+    /// Cached `Widget.InteractiveDiagnostic` objects for this command (preserves RPC identity across edits below).
+    interactive_diags: Vec<lean_rt::obj::Obj>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -118,8 +135,16 @@ pub(crate) struct LspSession {
     header_key: ParsedHeaderKey,
     header_end: usize,
     last_text: String,
+    uri: String,
+    module_name: String,
+    doc_version: i64,
     file_path_str: String,
     silent_diagnostic_support: bool,
+    has_widgets: bool,
+    init_params_obj: Option<lean_rt::obj::Obj>,
+    lean_file_map: Option<lean_rt::obj::Obj>,
+    sticky_messages: Vec<String>,
+    cached_doc: Option<lean_rt::obj::Obj>,
     /// Temporary working directory (persisted terms backing file + snap link), cleaned up on drop.
     work_dir: PathBuf,
     /// Cache leases kept alive for the session's lifetime.
@@ -502,7 +527,7 @@ impl LspSession {
 
         let kernel_worker = crate::kernel::worker::BuildKernel::start();
         let order: Vec<usize> = (layout.deps..layout.names.len()).collect();
-        let roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
+        let mut roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
 
         let snap = deps_dir.join("snap");
         let deps_lease = deps_snapshot(&base, &snap, &base.dir);
@@ -525,7 +550,7 @@ impl LspSession {
         )
         .map_err(|e| (0, e.to_string()))?;
 
-        let images = base
+        let mut images: Vec<(String, lean_meta::DependencyImage)> = base
             .modules
             .iter()
             .zip(&set_data)
@@ -543,6 +568,35 @@ impl LspSession {
                 )
             })
             .collect();
+
+        // Load `LeapServer` (cached 1-module adapter over the toolchain base) into `lean-rt`'s
+        // function table so stock's hover/definition/goal/RPC handlers are initialized and callable
+        // without altering the user file's Lean environment imports.
+        let toolchain_base = std::env::var_os("LEAP_TOOLCHAIN")
+            .map(PathBuf::from)
+            .unwrap_or_else(crate::cli::toolchain_set);
+        let server_set_dir = crate::cli::lsp_server_set(&toolchain_base);
+        let server_set = DependencySet::load(&server_set_dir);
+        if let Some(srv_mod) = server_set.modules.iter().find(|m| m.header.module == "LeapServer") {
+            let a = srv_mod.open();
+            let srv_data: super::deps::SetModuleData = serde_json::from_slice(
+                a.section(crate::artifact::Section::Module)
+                    .map_err(|e| (0, format!("LeapServer module data: {e}")))?,
+            )
+            .map_err(|e| (0, format!("LeapServer module data json: {e}")))?;
+            roots.push("LeapServer".into());
+            images.push((
+                "LeapServer".into(),
+                lean_meta::DependencyImage {
+                    path: srv_mod.path.clone(),
+                    hash: srv_mod.hash,
+                    header: srv_mod.header.clone(),
+                    directory: srv_mod.directory.clone(),
+                    is_module: srv_data.is_module(),
+                },
+            ));
+        }
+
         lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], images, false);
 
         let mut m = crate::load(snap.to_str().expect("UTF-8 snap path"));
@@ -555,27 +609,18 @@ impl LspSession {
                 .map(|(k, pairs)| (k as u32, pairs))
                 .collect();
         let set_renamed = visible_renames(&set_renames, |_| true);
-        let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
-        for k in layout.deps..layout.names.len() {
-            let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
-            let imports: Vec<(u32, bool, bool, bool)> = layout.imports[k]
-                .iter()
-                .map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m')))
-                .collect();
-            modules.add_module(name, &imports, layout.module[k]);
-        }
+        let modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
         m.modules = Some(modules);
         m.info.cache_views(&snap);
-        m.info.plan_views(
-            m.modules.as_ref().expect("session modules"),
-            order.iter().map(|&k| k as u32),
-        );
 
         // Key cached parser export and parser tables by `base_key` alone so every open file in the
         // workspace shares them without per-file cache proliferation.
+        // INVARIANT: both caches serialize a `NameDelta` relative to `m.st.names.len()`, so NO
+        // per-file names (`layout.names[layout.deps..]`) may be interned into `m.st.names` until
+        // both `plan_cache` and `parser_cache` have finished loading/saving.
         let first_export_name = m.st.names.len();
         let parse_path = base.dir.join(super::deps::BUILTIN_PARSER);
-        let export_plan = bincode::serialize(&("lsp", base_key)).expect("lsp parser plan");
+        let export_plan = bincode::serialize(&("lsp-v2", base_key)).expect("lsp parser plan");
         let export_key = super::cache::parser_plan(&parse_path, &export_plan);
         let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
         let mut pexport =
@@ -601,9 +646,8 @@ impl LspSession {
         drop(set_data);
         let first_parser_name = e.m.st.names.len();
         let runtime = lean_meta::cache_inputs::<crate::meta::Meta>();
-        lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32));
 
-        let parser_key = super::cache::parsers(export_key.as_bytes(), b"lsp", &runtime);
+        let parser_key = super::cache::parsers(export_key.as_bytes(), b"lsp-v2", &runtime);
         let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
         let cached_ps = crate::parse::cache::load(&parser_cache, &mut e.m.st.names);
         let restored_ps = cached_ps.is_some();
@@ -651,6 +695,25 @@ impl LspSession {
                 );
             }
         }
+
+        // Only after all `base_key`-shared `NameDelta` caches are loaded/saved may we intern
+        // per-file module names into `cx.e.m.st.names`.
+        {
+            let modules = cx.e.m.modules.as_mut().expect("session modules");
+            for k in layout.deps..layout.names.len() {
+                let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, &layout.names[k]);
+                let imports: Vec<(u32, bool, bool, bool)> = layout.imports[k]
+                    .iter()
+                    .map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m')))
+                    .collect();
+                modules.add_module(name, &imports, layout.module[k]);
+            }
+        }
+        cx.e.m.info.plan_views(
+            cx.e.m.modules.as_ref().expect("session modules"),
+            order.iter().map(|&k| k as u32),
+        );
+        lean_meta::plan_imports(&cx.e, order.iter().map(|&k| k as u32));
 
         let kernel_lease = kernel_worker
             .is_ok()
@@ -748,6 +811,28 @@ impl LspSession {
             config.silent_diagnostic_support,
         ));
 
+        let init_params_obj = cx.e.lean_meta_lsp_parse_init_params(&config.init_params_json).ok();
+        let lean_file_map = cx.e.lean_meta_lsp_mk_file_map(text).ok();
+        let header_stx = header.to_syntax();
+        let header_trees = build_header_info_trees(&mut cx.e, &header_stx);
+        let header_snap_input = (|| {
+            let stx_obj = cx.e.lean_meta_lsp_syntax_to_lean(&header_stx).ok()?;
+            let env_obj = cx.e.lean_meta_lsp_env_snapshot().ok()?;
+            cx.e.lean_meta_lsp_mk_snap_input(stx_obj.borrow().raw(), header_end, env_obj.borrow().raw(), &header_trees).ok()
+        })();
+        let header_interactive_diags = lean_file_map
+            .as_ref()
+            .map(|fm| {
+                messages_to_interactive_diags(
+                    &mut cx.e,
+                    fm.borrow().raw(),
+                    &hdr_msgs,
+                    file_map,
+                    config.has_widgets,
+                )
+            })
+            .unwrap_or_default();
+
         let aliases = cx.ps.alias_info.clone();
         let snap0 = CommandSnapshot {
             raw_end: header_end,
@@ -760,6 +845,8 @@ impl LspSession {
             registered_parser_decls_len: 0,
             consts_len: 0,
             diagnostics: header_diags,
+            snap_input: header_snap_input,
+            interactive_diags: header_interactive_diags,
         };
 
         Ok(LspSession {
@@ -774,8 +861,16 @@ impl LspSession {
             header_key,
             header_end,
             last_text: text.to_owned(),
+            uri: config.uri,
+            module_name: config.module_name,
+            doc_version: 0,
             file_path_str,
             silent_diagnostic_support: config.silent_diagnostic_support,
+            has_widgets: config.has_widgets,
+            init_params_obj,
+            lean_file_map,
+            sticky_messages: Vec::new(),
+            cached_doc: None,
             work_dir,
             _deps_lease: deps_lease,
             _kernel_lease: kernel_lease,
@@ -789,10 +884,11 @@ impl LspSession {
         debug_assert!(keep < self.snapshots.len());
         let dropped_cmds = self.snapshots.len() - 1 > keep;
         self.snapshots.truncate(keep + 1);
+        self.cached_doc = None;
         let snap = &self.snapshots[keep];
 
-        self.cx.e.reset();
         self.cx.e.restore_command_snapshot(&snap.elab);
+        self.cx.e.reset();
         lean_meta::restore_frontend_linters(&mut self.cx.e, &snap.linters);
 
         for decl in self.registered_parser_decls.drain(snap.registered_parser_decls_len..) {
@@ -828,15 +924,25 @@ impl LspSession {
     }
 
     /// Incrementally elaborate `file_map` from the first changed command onward, streaming
-    /// progress and diagnostic events through `emit`.
+    /// progress and diagnostic events through `emit` and cooperatively servicing ready requests
+    /// between commands via `poll_action` / `send_response`.
+    #[allow(clippy::too_many_arguments)]
     pub(crate) fn elaborate(
         &mut self,
         file_map: &FileMap,
+        version: i64,
         is_initial: bool,
         is_cancelled: &dyn Fn() -> bool,
         mut emit: impl FnMut(ElaborateEvent),
+        mut poll_action: impl FnMut(usize) -> Option<CooperativeAction>,
+        mut send_response: impl FnMut(crate::lsp::jsonrpc::RequestId, Result<String, String>),
     ) -> ElaborateOutcome {
         let new_text = file_map.text();
+        self.doc_version = version;
+        if !is_initial || self.lean_file_map.is_none() {
+            self.lean_file_map = self.cx.e.lean_meta_lsp_mk_file_map(new_text).ok();
+        }
+        self.cached_doc = None;
 
         // 1. Check header for changes or parse errors.
         match plan::parse_imports(new_text) {
@@ -859,7 +965,7 @@ impl LspSession {
             0
         } else {
             let diff_pos = first_diff_pos(&self.last_text, new_text).unwrap_or(new_text.len());
-            if diff_pos < self.header_end {
+            if diff_pos <= self.header_end {
                 // Whitespace/comment change inside header (same imports): re-parse header cleanly
                 // to update `header_end` and roll back to post-header snapshot 0.
                 match self.rollback_to(0, new_text, false) {
@@ -884,12 +990,13 @@ impl LspSession {
                 self.snapshots[0].file_mark = self.fe.file.mark();
                 0
             } else {
-                // Keep all commands whose trailing whitespace ended at or before `diff_pos` AND
-                // whose last token ended strictly before `diff_pos`.
+                // Keep all commands whose trailing whitespace ended strictly before `diff_pos`
+                // (so appending comments/whitespace right at `raw_end` reparses that command's
+                // trailing trivia cleanly instead of seeing raw comment text at `has_leading`).
                 let mut keep = 0usize;
                 for i in 1..self.snapshots.len() {
                     let s = &self.snapshots[i];
-                    if s.raw_end <= diff_pos && s.token_end < diff_pos {
+                    if s.raw_end < diff_pos && s.token_end < diff_pos {
                         keep = i;
                     } else {
                         break;
@@ -1002,6 +1109,7 @@ impl LspSession {
             self.cx.e.suppress_elab_errors = stx.has_missing()
                 && self.cx.e.scope_option("showPartialSyntaxErrors").as_deref() != Some("true");
 
+            let mut cmd_info_trees: Vec<crate::elab::info_tree::LeanTree> = Vec::new();
             let cmd = crate::elab::command::HandlerCommand::Elaborate(stx.clone());
             let mut todo = std::collections::VecDeque::from([(
                 cmd,
@@ -1056,8 +1164,11 @@ impl LspSession {
                 let last_handler = todo.is_empty() && self.cx.e.effects.commands.is_empty();
                 if last_handler {
                     self.cx.e.complete_command_info(0, &top_ref);
-                    if let Err(x) = self.cx.e.lean_meta_frontend_linters(&top_ref) {
-                        let _ = self.cx.e.with_ref(&top_ref, |e| e.log_exception(&x));
+                    match self.cx.e.lean_meta_frontend_linters_with_trees(&top_ref) {
+                        Ok(trees) => cmd_info_trees = trees,
+                        Err(x) => {
+                            let _ = self.cx.e.with_ref(&top_ref, |e| e.log_exception(&x));
+                        }
                     }
                     let (elab_msgs, _) = self.cx.e.take_command_messages();
                     cmd_msgs.extend(elab_msgs);
@@ -1134,6 +1245,34 @@ impl LspSession {
                 });
             }
 
+            let snap_input = (|| {
+                let stx_obj = self.cx.e.lean_meta_lsp_syntax_to_lean(&top_ref).ok()?;
+                let env_obj = self.cx.e.lean_meta_lsp_env_snapshot().ok()?;
+                self.cx
+                    .e
+                    .lean_meta_lsp_mk_snap_input(
+                        stx_obj.borrow().raw(),
+                        cmd_raw_end,
+                        env_obj.borrow().raw(),
+                        &cmd_info_trees,
+                    )
+                    .ok()
+            })();
+            let interactive_diags = self
+                .lean_file_map
+                .as_ref()
+                .map(|fm| {
+                    messages_to_interactive_diags(
+                        &mut self.cx.e,
+                        fm.borrow().raw(),
+                        &cmd_msgs,
+                        file_map,
+                        self.has_widgets,
+                    )
+                })
+                .unwrap_or_default();
+
+            self.cx.e.reset();
             let snap = CommandSnapshot {
                 raw_end: cmd_raw_end,
                 token_end: cmd_token_end,
@@ -1145,9 +1284,32 @@ impl LspSession {
                 registered_parser_decls_len: self.registered_parser_decls.len(),
                 consts_len: self.consts.len(),
                 diagnostics: cmd_diags,
+                snap_input,
+                interactive_diags,
             };
             self.snapshots.push(snap);
+            self.cached_doc = None;
             elaborated_commands += 1;
+
+            if !is_cancelled() {
+                while let Some(action) = poll_action(cmd_raw_end) {
+                    match action {
+                        CooperativeAction::RpcKeepAlive(p) => {
+                            let _ = self.rpc_keep_alive(&p);
+                        }
+                        CooperativeAction::RpcRelease(p) => {
+                            let _ = self.rpc_release(&p);
+                        }
+                        CooperativeAction::Request { id, method, params_json } => {
+                            let res = self.dispatch_request(&method, &params_json);
+                            send_response(id, res);
+                        }
+                    }
+                    if is_cancelled() {
+                        break;
+                    }
+                }
+            }
 
             if terminal {
                 break;
@@ -1161,4 +1323,225 @@ impl LspSession {
             kernel_resubmitted,
         }
     }
+
+    pub(crate) fn add_sticky_diagnostic(&mut self, msg: String) {
+        self.sticky_messages.retain(|m| m != &msg);
+        self.sticky_messages.push(msg);
+        self.cached_doc = None;
+    }
+
+    fn ensure_document(&mut self) -> Result<(lean_rt::obj::O, lean_rt::obj::O), String> {
+        let init_raw = self
+            .init_params_obj
+            .as_ref()
+            .ok_or_else(|| "initParams unavailable".to_owned())?
+            .borrow()
+            .raw();
+        if let Some(doc) = &self.cached_doc {
+            return Ok((doc.borrow().raw(), init_raw));
+        }
+        let fm_raw = self
+            .lean_file_map
+            .as_ref()
+            .ok_or_else(|| "fileMap unavailable".to_owned())?
+            .borrow()
+            .raw();
+        let header_raw = self
+            .snapshots
+            .first()
+            .and_then(|s| s.snap_input.as_ref())
+            .ok_or_else(|| "header snapshot unavailable".to_owned())?
+            .borrow()
+            .raw();
+        let snaps: Vec<lean_rt::obj::O> = self
+            .snapshots
+            .iter()
+            .skip(1)
+            .filter_map(|s| s.snap_input.as_ref().map(|o| o.borrow().raw()))
+            .collect();
+        let diags: Vec<lean_rt::obj::O> = self
+            .snapshots
+            .iter()
+            .flat_map(|s| s.interactive_diags.iter().map(|o| o.borrow().raw()))
+            .collect();
+        let sticky_objs: Vec<lean_rt::obj::Obj> = self
+            .sticky_messages
+            .iter()
+            .filter_map(|m| self.cx.e.lean_meta_lsp_mk_sticky_diag(fm_raw, m).ok())
+            .collect();
+        let sticky_raws: Vec<lean_rt::obj::O> =
+            sticky_objs.iter().map(|o| o.borrow().raw()).collect();
+        let doc = self.cx.e.lean_meta_lsp_build_document(
+            &self.uri,
+            &self.module_name,
+            self.doc_version,
+            fm_raw,
+            header_raw,
+            &snaps,
+            &diags,
+            &sticky_raws,
+        )?;
+        let doc_raw = doc.borrow().raw();
+        self.cached_doc = Some(doc);
+        Ok((doc_raw, init_raw))
+    }
+
+    pub(crate) fn rpc_connect(&mut self) -> Result<String, String> {
+        let init_raw = self
+            .init_params_obj
+            .as_ref()
+            .ok_or_else(|| "initParams unavailable".to_owned())?
+            .borrow()
+            .raw();
+        self.cx.e.lean_meta_lsp_rpc_connect(init_raw)
+    }
+
+    pub(crate) fn rpc_keep_alive(&mut self, params_json: &str) -> Result<(), String> {
+        self.cx.e.lean_meta_lsp_rpc_keep_alive(params_json)
+    }
+
+    pub(crate) fn rpc_release(&mut self, params_json: &str) -> Result<(), String> {
+        self.cx.e.lean_meta_lsp_rpc_release(params_json)
+    }
+
+    pub(crate) fn handle_hover(&mut self, params_json: &str) -> Result<String, String> {
+        let (doc, init) = self.ensure_document()?;
+        self.cx.e.lean_meta_lsp_hover(doc, init, params_json)
+    }
+
+    pub(crate) fn handle_definition(&mut self, kind: usize, params_json: &str) -> Result<String, String> {
+        let (doc, init) = self.ensure_document()?;
+        self.cx.e.lean_meta_lsp_definition(doc, init, kind, params_json)
+    }
+
+    pub(crate) fn handle_plain_goal(&mut self, params_json: &str) -> Result<String, String> {
+        let (doc, init) = self.ensure_document()?;
+        self.cx.e.lean_meta_lsp_plain_goal(doc, init, params_json)
+    }
+
+    pub(crate) fn handle_plain_term_goal(&mut self, params_json: &str) -> Result<String, String> {
+        let (doc, init) = self.ensure_document()?;
+        self.cx.e.lean_meta_lsp_plain_term_goal(doc, init, params_json)
+    }
+
+    pub(crate) fn handle_rpc_call(&mut self, params_json: &str) -> Result<String, String> {
+        let (doc, init) = self.ensure_document()?;
+        self.cx.e.lean_meta_lsp_rpc_call(doc, init, params_json)
+    }
+
+    pub(crate) fn handle_lean_request(&mut self, fn_name: &str, params_json: &str) -> Result<String, String> {
+        let (doc, init) = self.ensure_document()?;
+        self.cx.e.lean_meta_lsp_request(fn_name, doc, init, params_json)
+    }
+
+    pub(crate) fn collect_module_refs(&mut self) -> Result<String, String> {
+        let (doc, _) = self.ensure_document()?;
+        self.cx.e.lean_meta_lsp_collect_module_refs(doc)
+    }
+
+    pub(crate) fn dispatch_request(&mut self, method: &str, params_json: &str) -> Result<String, String> {
+        match method {
+            "$/lean/rpc/connect" => self.rpc_connect(),
+            "textDocument/hover" => self.handle_hover(params_json),
+            "textDocument/declaration" => self.handle_definition(0, params_json),
+            "textDocument/definition" => self.handle_definition(1, params_json),
+            "textDocument/typeDefinition" => self.handle_definition(2, params_json),
+            "$/lean/plainGoal" => self.handle_plain_goal(params_json),
+            "$/lean/plainTermGoal" => self.handle_plain_term_goal(params_json),
+            "$/lean/rpc/call" => self.handle_rpc_call(params_json),
+            "textDocument/completion" => self.handle_lean_request("LeapServer.handleCompletion", params_json),
+            "completionItem/resolve" => self.handle_lean_request("LeapServer.handleCompletionItemResolve", params_json),
+            "textDocument/documentHighlight" => self.handle_lean_request("LeapServer.handleDocumentHighlight", params_json),
+            "textDocument/documentSymbol" => self.handle_lean_request("LeapServer.handleDocumentSymbol", params_json),
+            "textDocument/foldingRange" => self.handle_lean_request("LeapServer.handleFoldingRange", params_json),
+            "textDocument/signatureHelp" => self.handle_lean_request("LeapServer.handleSignatureHelp", params_json),
+            "textDocument/semanticTokens/full" => self.handle_lean_request("LeapServer.handleSemanticTokensFull", params_json),
+            "textDocument/semanticTokens/range" => self.handle_lean_request("LeapServer.handleSemanticTokensRange", params_json),
+            "textDocument/inlayHint" => self.handle_lean_request("LeapServer.handleInlayHints", params_json),
+            "textDocument/codeAction" => self.handle_lean_request("LeapServer.handleCodeAction", params_json),
+            "codeAction/resolve" => self.handle_lean_request("LeapServer.handleCodeActionResolve", params_json),
+            _ => Err(format!("No request handler found for '{method}'")),
+        }
+    }
+}
+
+fn collect_import_nodes(
+    stx: &crate::syntax::Syntax,
+    import_kind: Name,
+    out: &mut Vec<crate::syntax::Syntax>,
+) {
+    if stx.kind() == import_kind {
+        out.push(stx.clone());
+        return;
+    }
+    for child in stx.args() {
+        collect_import_nodes(child, import_kind, out);
+    }
+}
+
+/// Build `InfoTree` nodes for header `import` commands so `GoTo.locationLinksFromImport` resolves
+/// go-to-definition on imported module names.
+fn build_header_info_trees(
+    e: &mut crate::elab::Elab<crate::meta::Meta>,
+    header_stx: &crate::syntax::Syntax,
+) -> Vec<crate::elab::info_tree::LeanTree> {
+    use crate::elab::info_tree::{Context, Elaborator, Info, Tree};
+    let import_kind = e.m.n("Lean.Parser.Module.import");
+    let mut imports = Vec::new();
+    collect_import_nodes(header_stx, import_kind, &mut imports);
+    if imports.is_empty() {
+        return Vec::new();
+    }
+    let import_elab = e.m.n("import");
+    let children: Vec<Tree> = imports
+        .into_iter()
+        .map(|stx| {
+            Tree::Node(
+                Info::Command { elaborator: Elaborator::Decl(import_elab), stx },
+                Vec::new(),
+            )
+        })
+        .collect();
+    let root = Tree::Context(
+        Context::Command,
+        Box::new(Tree::Node(
+            Info::Command { elaborator: Elaborator::Anonymous, stx: header_stx.clone() },
+            children,
+        )),
+    );
+    let empty_holes = crate::elab::info_tree::InfoAssignment::default();
+    match e.lean_meta_info_trees(&[root], &empty_holes) {
+        Some(Ok(trees)) => trees,
+        _ => Vec::new(),
+    }
+}
+
+fn messages_to_interactive_diags(
+    e: &mut crate::elab::Elab<crate::meta::Meta>,
+    lean_file_map: lean_rt::obj::O,
+    msgs: &[Rc<LogMessage>],
+    file_map: &FileMap,
+    has_widgets: bool,
+) -> Vec<lean_rt::obj::Obj> {
+    let mut out = Vec::new();
+    for m in msgs {
+        if m.reported {
+            continue;
+        }
+        let start_byte = file_map.lsp_to_utf8(file_map.lean_pos_to_lsp(m.line, m.column));
+        let end_byte = m
+            .end
+            .map(|(el, ec)| file_map.lsp_to_utf8(file_map.lean_pos_to_lsp(el, ec)));
+        match e.lean_meta_lsp_msg_to_interactive_diag(
+            lean_file_map,
+            m,
+            start_byte,
+            end_byte,
+            has_widgets,
+        ) {
+            Ok(diag) => out.push(diag),
+            Err(err) => eprintln!("leap-lsp: msg_to_interactive_diag failed: {err}"),
+        }
+    }
+    out
 }

@@ -376,9 +376,13 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
     loop {
         // Between processes: install what the lanes published, then fork a lane for each ready module the memory admits.
         zygote.drain();
+        zygote.emit_progress();
         zygote.install();
         // The modules the user's cache has, the zygote publishes itself: only the modules to build fork a lane.
-        while zygote.publish_cached() { zygote.install(); }
+        while zygote.publish_cached() {
+            zygote.emit_progress();
+            zygote.install();
+        }
         while let Some(&i) = idle.first() {
             if !super::checkpoint::admits_another(running.len()) {
                 if !held_back { eprintln!("the build holds lanes back: memory is short"); }
@@ -392,6 +396,7 @@ pub(super) fn fork_lanes(lanes: &Lanes, out: &Path, startup: (u64, u64), zygote:
         }
         // Every lane between processes with none ready, or ended for good: what is left unpublished, no lane can build.
         if running.is_empty() {
+            zygote.emit_progress();
             assert!(idle.is_empty() || zygote.done(), "no lane running and no module ready while some are unpublished");
             for i in idle { codes[i].get_or_insert(0); }
             recorder.save(None);

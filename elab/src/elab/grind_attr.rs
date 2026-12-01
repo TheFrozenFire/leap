@@ -45,7 +45,7 @@ impl<C: Core> Elab<C> {
             }
             ["ext"] => {
                 // `validateExtAttr`: an `[ext]` theorem or a structure.
-                let ext_thm = self.new_entries.iter().any(|r| matches!(r, crate::record::Record::Ext { name, .. } if *name == decl)) || self.m.info().ext_theorems.iter().any(|e| e.name == decl);
+                let ext_thm = self.new_entries.iter().any(|r| matches!(r, crate::record::Record::Ext { name, .. } if *name == decl)) || self.m.info().ext_theorems.iter().any(|(e, _)| e.name == decl);
                 if !ext_thm && !self.m.info().structures.contains_key(&decl) {
                     return err(format!("invalid `[grind ext]`, `{}` is neither tagged with `[ext]` nor is a structure", self.m.st_ref().names.display(decl)));
                 }

@@ -29,6 +29,7 @@ mod kernel_exception;
 mod layers;
 mod lend;
 use lend::Lend;
+mod lsp_server;
 pub(in crate::elab) use kernel_exception::log_refusal as log_kernel_refusal;
 mod meters;
 mod match_message;
@@ -651,6 +652,9 @@ impl<C: Core> Host for MetaHost<C> {
         mark_persistent(decl);
         rt.add_decl(decl);
         rt.refuse_signature_errors();
+        if !is_scalar(d) {
+            rt.host.exts.resolved_ir.insert(f, decl as usize);
+        }
         Ok(true)
     }
     fn ext_tag(rt: &mut Rt<Self>, o: O) -> lean_rt::interp::R<usize> {
@@ -2381,6 +2385,100 @@ pub fn prepare_environment<C: Core>(e: &mut Elab<C>) {
     let _ = env::environment(&mut meta.rt, module);
 }
 
+/// Read an imported `partial_fixpoint` / `inductive_fixpoint` / `coinductive_fixpoint` clique's
+/// `EqnInfo` directly from `Lean.Elab.PartialFixpoint.eqnInfoExt`.
+pub fn partial_fixpoint_eqn_info<C: Core>(
+    e: &mut Elab<C>,
+    c: crate::name::Name,
+) -> Option<crate::elab::predef::partial_fixpoint::EqnInfo> {
+    use crate::elab::predef::fixed_params::FixedParamPerms;
+    use crate::elab::predef::partial_fixpoint::{EqnInfo, FixpointType};
+    let mut meta = Meta::enter(e)?;
+    let rt = &mut meta.rt;
+    let first = env::imported_partial_fixpoint_entry(rt, c)?;
+    let nat_usize = |o: O| -> Option<usize> {
+        if is_scalar(o) { Some(unbx(o)) } else { None }
+    };
+    let (lparams, decl_names, non_rec, perms, types) = unsafe {
+        let info = first.0;
+        // PartialFixpoint.EqnInfo fields:
+        // 0: declName, 1: levelParams, 2: type, 3: value,
+        // 4: declNames, 5: declNameNonRec, 6: fixedParamPerms, 7: fixpointType
+        let mut lparams = Vec::new();
+        let mut lp = ctor_get(info, 1);
+        while !is_scalar(lp) {
+            lparams.push(syntax::native_name(&mut rt.host, ctor_get(lp, 0)));
+            lp = ctor_get(lp, 1);
+        }
+        let dn_arr = ctor_get(info, 4);
+        let mut decl_names = Vec::with_capacity(array_size(dn_arr));
+        for i in 0..array_size(dn_arr) {
+            decl_names.push(syntax::native_name(&mut rt.host, array_get(dn_arr, i)));
+        }
+        let non_rec = syntax::native_name(&mut rt.host, ctor_get(info, 5));
+        let fp = ctor_get(info, 6);
+        let num_fixed = nat_usize(ctor_get(fp, 0))?;
+        let perms_arr = ctor_get(fp, 1);
+        let mut perms_vec = Vec::with_capacity(array_size(perms_arr));
+        for i in 0..array_size(perms_arr) {
+            let p = array_get(perms_arr, i);
+            let mut row = Vec::with_capacity(array_size(p));
+            for j in 0..array_size(p) {
+                let opt = array_get(p, j);
+                if is_scalar(opt) {
+                    row.push(None);
+                } else {
+                    row.push(Some(nat_usize(ctor_get(opt, 0))?));
+                }
+            }
+            perms_vec.push(row);
+        }
+        let rd_arr = ctor_get(fp, 2);
+        let mut rev_deps = Vec::with_capacity(array_size(rd_arr));
+        for i in 0..array_size(rd_arr) {
+            let ds = array_get(rd_arr, i);
+            let mut drow = Vec::with_capacity(array_size(ds));
+            for j in 0..array_size(ds) {
+                let d = array_get(ds, j);
+                let mut items = Vec::with_capacity(array_size(d));
+                for k in 0..array_size(d) {
+                    items.push(nat_usize(array_get(d, k))?);
+                }
+                drow.push(items);
+            }
+            rev_deps.push(drow);
+        }
+        let ft_arr = ctor_get(info, 7);
+        let mut types = Vec::with_capacity(array_size(ft_arr));
+        for i in 0..array_size(ft_arr) {
+            let tag = unbx(array_get(ft_arr, i));
+            types.push(match tag {
+                0 => FixpointType::Partial,
+                1 => FixpointType::Coinductive,
+                _ => FixpointType::Inductive,
+            });
+        }
+        (lparams, decl_names, non_rec, FixedParamPerms { num_fixed, perms: perms_vec, rev_deps }, types)
+    };
+    let mut fun_types = Vec::with_capacity(decl_names.len());
+    let mut values = Vec::with_capacity(decl_names.len());
+    for &d in &decl_names {
+        let entry = if d == c {
+            env::State::retain(first.0)
+        } else {
+            env::imported_partial_fixpoint_entry(rt, d)?
+        };
+        let (ty_o, val_o) = unsafe { (ctor_get(entry.0, 2), ctor_get(entry.0, 3)) };
+        let ty = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(ty_o) }).ok()?;
+        let val = handles::to_expr(&mut rt.host, unsafe { Ref::from_raw(val_o) }).ok()?;
+        let ty = rt.elab().m.st().persist(ty).expect("the persistent segment is full");
+        let val = rt.elab().m.st().persist(val).expect("the persistent segment is full");
+        fun_types.push(ty);
+        values.push(val);
+    }
+    Some(EqnInfo { decl_names, non_rec, perms, types, fun_types, values, lparams })
+}
+
 /// The file build's remaining readers of shared dependency import folds.
 pub fn plan_imports(e: &Elab<crate::meta::Meta>, targets: impl IntoIterator<Item = u32>) {
     let Some(mut meta) = Meta::<crate::meta::Meta>::enter_alone() else { return };
@@ -3912,12 +4010,23 @@ impl<C: Core> Elab<C> {
 
     /// Run stock's command linters on the info trees collected by the file frontend.
     pub(crate) fn lean_meta_frontend_linters(&mut self, stx: &crate::syntax::Syntax) -> R<()> {
+        let _ = self.lean_meta_frontend_linters_with_trees(stx)?;
+        Ok(())
+    }
+
+    /// Run stock's command linters and also return the converted frozen Lean `InfoTree`s for the LSP
+    /// snapshot cache (avoiding any second conversion).
+    pub(crate) fn lean_meta_frontend_linters_with_trees(
+        &mut self,
+        stx: &crate::syntax::Syntax,
+    ) -> R<Vec<crate::elab::info_tree::LeanTree>> {
         // The frontend's trees stay the elaborator's; the conversion reads them while the elaborator is the runtime's.
         let (trees, holes) = (std::mem::take(&mut self.info.trees), std::mem::take(&mut self.info.assignment));
         let Some(mut meta) = Meta::enter(self) else {
             (self.info.trees, self.info.assignment) = (trees, holes);
-            return Ok(());
+            return Ok(Vec::new());
         };
+        let mut kept_trees: Vec<crate::elab::info_tree::LeanTree> = Vec::new();
         let result = (|| {
             let (start, started) = (crate::instr::count(), std::time::Instant::now());
             let converted = info::convert(&mut meta.rt, &trees, &holes);
@@ -3927,11 +4036,12 @@ impl<C: Core> Elab<C> {
             let el = meta.rt.elab();
             (el.info.trees, el.info.assignment) = (trees, holes);
             let trees = converted.map_err(|Trap(t)| format!("linter info trees: {t}"))?;
-            let trees: Vec<O> = trees.iter().map(|tree| {
+            let raw_trees: Vec<O> = trees.iter().map(|tree| {
                 inc(tree.0);
                 tree.0
             }).collect();
-            let array = lean_rt::prims::array::mk_array(&trees);
+            kept_trees = trees;
+            let array = lean_rt::prims::array::mk_array(&raw_trees);
             let stx = syntax::to_lean(&mut meta.rt.host, stx);
             inc(stx);
             let f = fun(&mut meta.rt, "Leap.runFrontendLinters");
@@ -3942,10 +4052,217 @@ impl<C: Core> Elab<C> {
         })();
         drop(meta);
         match result {
-            Ok(Some(records)) => self.take_records(records),
+            Ok(Some(records)) => {
+                self.take_records(records)?;
+                Ok(kept_trees)
+            }
             Ok(None) => err("unsupported frontend linter command"),
             Err(message) => err(message),
         }
+    }
+
+    pub(crate) fn lean_meta_lsp_env_snapshot(&mut self) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        let module = meta.rt.elab().module;
+        let state = env::lsp_snapshot_environment(&mut meta.rt, module).map_err(|Trap(t)| t)?;
+        Ok(state.into_obj())
+    }
+
+    pub(crate) fn lean_meta_lsp_syntax_to_lean(&mut self, stx: &crate::syntax::Syntax) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        let raw = syntax::to_lean(&mut meta.rt.host, stx);
+        Ok(unsafe { lean_rt::obj::Obj::from_raw(raw) })
+    }
+
+    pub(crate) fn lean_meta_lsp_mk_file_map(&mut self, src: &str) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::mk_file_map(&mut meta.rt, src)
+    }
+
+    pub(crate) fn lean_meta_lsp_parse_init_params(&mut self, json: &str) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::parse_init_params(&mut meta.rt, json)
+    }
+
+    pub(crate) fn lean_meta_lsp_msg_to_interactive_diag(
+        &mut self,
+        file_map: O,
+        msg: &crate::elab::log::Message,
+        start_byte: usize,
+        end_byte: Option<usize>,
+        has_widgets: bool,
+    ) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        if let Some(lm) = &msg.lean {
+            return lsp_server::msg_to_interactive_diag(&mut meta.rt, file_map, lm.raw(), has_widgets);
+        }
+        // Materialize a `Lean.Message` for native-only diagnostics (parse errors, kernel refusals, etc.).
+        let rt = &mut meta.rt;
+        let opts = options::caller(rt).map_err(|Trap(t)| t)?;
+        let sev = bx(msg.severity as usize) as u64;
+        let text_obj = mk_string(msg.text());
+        let f = rt.find_str("Leap.nativeTextMessage").expect("Leap.nativeTextMessage");
+        let stop_obj = match end_byte {
+            Some(stop) => env::some(bx(stop)),
+            None => bx(0),
+        };
+        let m = env::State(
+            rt.call(f, &[bx(start_byte) as u64, stop_obj as u64, sev, text_obj as u64, opts, bx(0) as u64])
+                .map_err(|Trap(t)| t)? as O,
+        );
+        if msg.silent {
+            unsafe { *(lean_rt::obj::ctor_scalar(m.0, 5, 2) as *mut u8) = 1; }
+        }
+        lsp_server::msg_to_interactive_diag(rt, file_map, m.0, has_widgets)
+    }
+
+    pub(crate) fn lean_meta_lsp_mk_snap_input(
+        &mut self,
+        stx: O,
+        end_pos: usize,
+        env_obj: O,
+        trees: &[crate::elab::info_tree::LeanTree],
+    ) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::mk_snap_input(&mut meta.rt, stx, end_pos, env_obj, trees)
+    }
+
+    pub(crate) fn lean_meta_lsp_mk_sticky_diag(
+        &mut self,
+        file_map: O,
+        msg: &str,
+    ) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::mk_sticky_diag(&mut meta.rt, file_map, msg)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn lean_meta_lsp_build_document(
+        &mut self,
+        uri: &str,
+        mod_name: &str,
+        version: i64,
+        file_map: O,
+        header: O,
+        snaps: &[O],
+        diags: &[O],
+        sticky_diags: &[O],
+    ) -> Result<lean_rt::obj::Obj, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::build_document(
+            &mut meta.rt,
+            uri,
+            mod_name,
+            version,
+            file_map,
+            header,
+            snaps,
+            diags,
+            sticky_diags,
+        )
+    }
+
+    pub(crate) fn lean_meta_lsp_rpc_connect(&mut self, init_params: O) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::rpc_connect(&mut meta.rt, init_params)
+    }
+
+    pub(crate) fn lean_meta_lsp_rpc_keep_alive(&mut self, params_json: &str) -> Result<(), String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::rpc_keep_alive(&mut meta.rt, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_rpc_release(&mut self, params_json: &str) -> Result<(), String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::rpc_release(&mut meta.rt, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_hover(&mut self, doc: O, init_params: O, params_json: &str) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::handle_hover(&mut meta.rt, doc, init_params, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_definition(
+        &mut self,
+        doc: O,
+        init_params: O,
+        kind: usize,
+        params_json: &str,
+    ) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::handle_definition(&mut meta.rt, doc, init_params, kind, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_plain_goal(&mut self, doc: O, init_params: O, params_json: &str) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::handle_plain_goal(&mut meta.rt, doc, init_params, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_plain_term_goal(
+        &mut self,
+        doc: O,
+        init_params: O,
+        params_json: &str,
+    ) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::handle_plain_term_goal(&mut meta.rt, doc, init_params, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_rpc_call(&mut self, doc: O, init_params: O, params_json: &str) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::handle_rpc_call(&mut meta.rt, doc, init_params, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_request(
+        &mut self,
+        fn_name: &str,
+        doc: O,
+        init_params: O,
+        params_json: &str,
+    ) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::handle_json_request(&mut meta.rt, fn_name, doc, init_params, params_json)
+    }
+
+    pub(crate) fn lean_meta_lsp_collect_module_refs(&mut self, doc: O) -> Result<String, String> {
+        let Some(mut meta) = Meta::enter(self) else {
+            return Err("meta layer unavailable".into());
+        };
+        lsp_server::collect_module_refs(&mut meta.rt, doc)
     }
 
     /// The current declaration's info trees `ts` as Lean's (`info::convert`), which outlive it, with the holes
