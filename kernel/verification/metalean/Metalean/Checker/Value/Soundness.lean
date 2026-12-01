@@ -2106,7 +2106,7 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
       rename_i hstCond
       simp only [Bool.and_eq_true, beq_iff_eq] at hstCond
       obtain ⟨⟨⟨hist, hs0eq⟩, _⟩, _⟩ := hstCond
-      obtain ⟨hs0, hc0, hstS⟩ := KInductive.isStructure_sound hden hist
+      obtain ⟨hs0, hc0, hns1, hstS⟩ := KInductive.isStructure_sound hden hist
       have hs_eq : s₀ = ⟨0, hs0⟩ := Fin.ext hs0eq
       subst hs_eq
       have hct0 : 0 < kI.ctors.size := by rw [hden.ctorsSize]; exact hs0
@@ -2131,7 +2131,7 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
             (hstS.projTerm η (fun j => ⟦rls j⟧) ps' f maj') := by
         intro f
         simp only [projs, Array.getElem_ofFn]
-        exact .neutral (sp' := []) (.structProj hs0 hstS f.isLt hlu hls hdls hps hdps hdmaj) rfl
+        exact .neutral (sp' := []) (.structProj hs0 hns1 hstS f.isLt hlu hls hdls hps hdps hdmaj) rfl
           (fun _ hi => absurd hi (by simp))
       obtain ⟨hs₃, e1, he1, hdef1⟩ := array_foldlM_apply_sound hE ih hst hΓ hminRep hprojsSz hprojsRep hr1
       obtain ⟨hs₄, r', hr', hdefr'⟩ := foldrSpineM_apply_sound hE ih hs₃ hΓ he1 hlen hsp hfold
@@ -2140,7 +2140,7 @@ private theorem whnf_recr_primary_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E 
         intro T hT
         have h2 := WHRed.structIota_defeq hstS hE hΓ hT
         have hnr0 : (ι.ctors ⟨0, hs0⟩ ⟨0, hc0⟩).nrecFields = 0 :=
-          Fin.eq_zero_of_isEmpty hstS.no_recursive
+          Fin.eq_zero_of_isEmpty (hstS.no_recursive _ _)
         have hiota_eq : (E.get η).block.iotaRhs η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' ⟨0, hs0⟩ ⟨0, hc0⟩
             (fun f => hstS.projTerm η (fun j => ⟦rls j⟧) ps' f maj') hstS.recursive =
             (mins' (.inl ⟨0, hs0⟩) ⟨0, hc0⟩).apps
@@ -2856,7 +2856,7 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
         simp only [hstCond, ↓reduceIte] at hw
         simp only [Bool.and_eq_true, beq_iff_eq] at hstCond
         obtain ⟨⟨⟨hist, hsort0⟩, _⟩, _⟩ := hstCond
-        obtain ⟨hs0, hc0, hstS⟩ := KInductive.isStructure_sound hkIa_den hist
+        obtain ⟨hs0, hc0, hns1, hstS⟩ := KInductive.isStructure_sound hkIa_den hist
         have hauxSortEq : aux.sort = ⟨0, hs0⟩ := Fin.ext (by rw [← hauxden.sortEq, hsort0])
         have hc0_aux : 0 < ι.auxNctors a := by rw [← aux.nctors_eq, hauxSortEq]; exact hc0
         let c₀ : Fin (ι.auxNctors a) := ⟨0, hc0_aux⟩
@@ -2885,7 +2885,7 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
           rw [hkcAden.ordinarySize, hcsigEq]; exact harity_eq.1
         have hnr0 : (ι.auxCtors a c₀).ctorNrecFields = 0 := by
           rw [← harity_eq.2, ← hcsigEq]
-          exact Fin.eq_zero_of_isEmpty hstS.no_recursive
+          exact Fin.eq_zero_of_isEmpty (hstS.no_recursive _ _)
         obtain ⟨vauxPs, s₃, hvp, hw⟩ := storeM_bind_eq_some hw
         obtain ⟨ihs, s₄, hihs, hw⟩ := storeM_bind_eq_some hw
         obtain ⟨r1, s₅, hr1, hw⟩ := storeM_bind_eq_some hw
@@ -2908,7 +2908,7 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
             Val.Rep E Γ (projs[f.val]'(hprojsSz.symm ▸ f.isLt)) (projExprs f) := by
           intro f
           simp only [projs, projExprs, Array.getElem_ofFn]
-          exact .neutral (sp' := []) (.structProj hs0 hstS (by rw [← hkcAden.ordinarySize, hnfEq]; exact f.isLt)
+          exact .neutral (sp' := []) (.structProj hs0 hns1 hstS (by rw [← hkcAden.ordinarySize, hnfEq]; exact f.isLt)
             hauxden.containerLookup (by simp [hauxden.levelsSize])
             (envRep_inst_levels hauxden.levelsSize hrlsAux hls hdls)
             hvauxPsSz hrauxPs hdmaj) rfl (fun _ hi => absurd hi (by simp))
@@ -3241,7 +3241,7 @@ private theorem whnf_recr_aux_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : En
             E[Γ] ⊢ .recr η (.inr a) (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' is' maj' ≡ e2 : T := by
           intro T hT
           have h2 := WHRed.structAuxIota_defeq (c := c₀) hst_a hE hΓ hT
-          have hrecEq : (fun f => hst_a.no_recursive.elim (f.cast harity_eq.2.symm)) = rec0 :=
+          have hrecEq : (fun f => (hst_a.no_recursive _ _).elim (f.cast harity_eq.2.symm)) = rec0 :=
             funext fun f => absurd f.isLt (by omega)
           rw [hrecEq] at h2
           have hiota_eq : (E.get η).block.auxIotaRhs η (fun j => ⟦rls j⟧) ⟦rl⟧ ps' ms' mins' a c₀ trueProjs rec0 =
@@ -4052,7 +4052,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                         exact h1.trans (hdefr' T h1.right)
                       obtain ⟨r, hr, hdefr⟩ := ih.whnf hs₂ hΓ hctx hr' ⟨T0, (hstep1 T0 hT0).right⟩ hw
                       exact ⟨r, hr, fun T hT => (hstep1 T hT).trans (hdefr T (hstep1 T hT).right)⟩
-      | @structProj pos s f ι η hs c hstS hf fls vps vmaj rls ps' maj' hlu hls hdls hps hdps hdmaj =>
+      | @structProj pos s f ι η hs hns1 c hstS hf fls vps vmaj rls ps' maj' hlu hls hdls hps hdps hdmaj =>
         dsimp only at hw
         obtain ⟨majV, s₁, hmajW, hw⟩ := storeM_bind_eq_some hw
         have hs₁ := ih.whnf_inv hst hmajW
@@ -4084,7 +4084,7 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
         obtain ⟨hspCLen, hf_lt_k⟩ := hcond
         have hcden := hden.ctors ⟨s, hs⟩ ⟨0, hc'⟩
         have hnp : kI.params.size = ι.nparams := by have := hden.params.size; omega
-        have hnr0 : (ι.ctors ⟨s, hs⟩ ⟨0, hc'⟩).nrecFields = 0 := Fin.eq_zero_of_isEmpty hstS.no_recursive
+        have hnr0 : (ι.ctors ⟨s, hs⟩ ⟨0, hc'⟩).nrecFields = 0 := Fin.eq_zero_of_isEmpty (hstS.no_recursive _ _)
         have hspCLen' : spC.length = ι.nparams + (ι.ctors ⟨s, hs⟩ ⟨0, hc'⟩).nfields + (ι.ctors ⟨s, hs⟩ ⟨0, hc'⟩).nrecFields := by
           rw [hspCLen, hnp, hcden.ordinarySize, hnr0, Nat.add_zero]
         obtain ⟨rls₂, ps₂', fds', rec', _, _, _, hdfds', _, hrmajCtor⟩ := hctorSat hspCLen'
@@ -4097,11 +4097,17 @@ private theorem whnf_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
             E[Γ] ⊢ applySpine (hstS.projTerm η (fun j => ⟦rls j⟧) ps' ⟨f, hf⟩ maj') sp' ≡ r' : T := fun T hT => by
           have hhead : ∀ {Th'}, E[Γ] ⊢ hstS.projTerm η (fun j => ⟦rls j⟧) ps' ⟨f, hf⟩ maj' : Th' →
               E[Γ] ⊢ hstS.projTerm η (fun j => ⟦rls j⟧) ps' ⟨f, hf⟩ maj' ≡ fds' ⟨f, hf⟩ : Th' := fun h => by
-            rw [hstS.projTerm_eq_recr] at h
-            have h1 := (Frame.recr η (.inl ⟨s, hs⟩) _ _ _ _ _ _).plug_defeq hE hΓ
-              (fun hm => (hdefmaj _ hm).trans (hrmajCtor _ (hdefmaj _ hm).right)) h
-            dsimp only [Frame.plug, applySpine] at h1
-            rw [← hstS.projTerm_eq_recr, ← hstS.projTerm_eq_recr] at h1
+            have hr := h
+            rw [hstS.projTerm_eq_recr] at hr
+            have ⟨ps₁, _, _, is₁, _, _, hps₁, _, _, _, hmaj, _, _⟩ := hr.recr_inv
+            have hind : is₁ = hstS.indices := funext hstS.no_indices.elim
+            rw [Inductive.sortType_inl, hind] at hmaj
+            have hB := hE.inductiveWF η
+            have hps' : ∀ p, E[Γ] ⊢ ps' p : (E.get η).block.paramType (fun j => ⟦rls j⟧) ps' p :=
+              fun p => hB.paramType_conv p hps₁
+            have hmajEq := (hdefmaj _ hmaj.right).trans (hrmajCtor _ (hdefmaj _ hmaj.right).right)
+            have hmajEq' := Defeq.defeqDF (Defeq.indDF (is₂ := hstS.indices) hps₁ hstS.no_indices.elim) hmajEq
+            have h1 := (hstS.projTerm_congr hB ⟨f, hf⟩ hps' hmajEq').retype hE hΓ h
             exact h1.trans (hstS.projTerm_ctor_defeq ⟨f, hf⟩ hE hΓ h1.right)
           have h1 := applySpine_head_defeq hE hΓ hhead hT
           exact h1.trans (hdefr' T h1.right)
@@ -4839,7 +4845,7 @@ private theorem inferVal_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
         have hdefT' := hdefT _ (by rw [hsub]; exact hu)
         rw [hsub] at hdefT'
         exact hfoldSpine hs₁ hT ((TypeEq.ofDefEq hdefT').conv hheadTy') hfold
-      | @structProj pos s f ι η hs c hstS hf fls vps vmaj rls ps' maj' hlu hls hdls hps hdps hdmaj =>
+      | @structProj pos s f ι η hs hns1 c hstS hf fls vps vmaj rls ps' maj' hlu hls hdls hps hdps hdmaj =>
         obtain ⟨kI, hkI, hden⟩ := hkE.getInd_of_lookup hlu
         have hs_lt : s < kI.ctors.size := by rw [hden.ctorsSize]; exact hs
         have h0lt : 0 < ι.nctors ⟨s, hs⟩ := Nat.lt_of_le_of_lt (Nat.zero_le _) c.isLt
@@ -4865,7 +4871,7 @@ private theorem inferVal_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ}
               (hstS.projTerm η (fun j => ⟦rls j⟧) ps' (i.castLE hf.le) maj') := by
           intro i
           simp only [prevProjs, Array.getElem_ofFn]
-          exact .neutral (sp' := []) (.structProj hs hstS (Nat.lt_trans i.isLt hf) hlu hls hdls hps hdps hdmaj) rfl
+          exact .neutral (sp' := []) (.structProj hs hns1 hstS (Nat.lt_trans i.isLt hf) hlu hls hdls hps hdps hdmaj) rfl
             (fun _ hi => absurd hi (by simp))
         have hρp := EnvRep.of_reverse_append hls hdls hps hdps hprevSz hprevRep
         have hfdDen : KExpr.Denotes E ι.nlevels (ι.nparams + f)
@@ -6387,9 +6393,9 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                 hmatchDef.1 hkh₁ hkh₂
                               rw [← hHeq]; exact hht₁
                             | _ => simp at hmatchDef
-                          | @structProj _ _ _ _ η₁ hs₁ _ hst₁ hf₁ _ _ _ _ _ _ hlu₁ hls₁ hdls₁ hps₁ hdps₁ hdmaj₁ =>
+                          | @structProj _ _ _ _ η₁ hs₁ _ _ hst₁ hf₁ _ _ _ _ _ _ hlu₁ hls₁ hdls₁ hps₁ hdps₁ hdmaj₁ =>
                             cases hhd₂ with
-                            | structProj hs₂ hst₂ hf₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ hdmaj₂ =>
+                            | structProj hs₂ _ hst₂ hf₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ hdmaj₂ =>
                               dsimp only at hmatchDef
                               split at hmatchDef
                               · rename_i hc
@@ -6509,7 +6515,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                 exact canonicalProjTerm_coherent hE hΓ hOK₁ hOK₂ hht₁ hht₂
                                   (fun h₁ h₂ => ih.conv hs3 hΓ hctx hdmaj₁ hdmaj₂ h₁ h₂ hmatchDef)
                               · simp at hmatchDef
-                            | @structProj p₂ s₂ f₂ ι₂ η₂ hs₂ c₂ hst₂ hf₂ _ _ _ _ _ _ hlu₂ _ _ _ _ hdmaj₂ =>
+                            | @structProj p₂ s₂ f₂ ι₂ η₂ hs₂ _ c₂ hst₂ hf₂ _ _ _ _ _ _ hlu₂ _ _ _ _ hdmaj₂ =>
                               cases fieldIdx₁ with
                               | inr _ =>
                                 simp only [Sum.map_inr] at hfi₁; subst hfi₁; simp at hmatchDef
@@ -6643,7 +6649,7 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                                   obtain ⟨T₂', ht₂'_rep, hr₂_T₂'⟩ := ih.inferVal hs5 hΓ hctx hr₂ ⟨T₂, ht₂'⟩ hi₂
                                                   obtain ⟨rT₁, hrT₁, hdefT₁⟩ := ih.whnf hs6 hΓ hctx ht₁'_rep ⟨_, hr₁_T₁'.regular.choose_spec⟩ hwt₁
                                                   obtain ⟨ι, η, hlu, hden⟩ := hkE.getInd hkI
-                                                  obtain ⟨hs0, hc0, hstStruct⟩ := KInductive.isStructure_sound hden hist
+                                                  obtain ⟨hs0, hc0, hns1, hstStruct⟩ := KInductive.isStructure_sound hden hist
                                                   have hnp : kI.params.size = ι.nparams := by have := hden.params.size; omega
                                                   obtain ⟨rls, ps', hls, hdls, hdps, _, hrT₁Ind⟩ :=
                                                     indHead_unindexed_inv hE hΓ hlu hs0 hstStruct.no_indices hrT₁ (by omega)
@@ -6686,12 +6692,12 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                                       have hrep1 : Val.Rep E Γ (.neutral (.structProj pos 0 f.val fls (Array.mk spT.reverse) w₁) [])
                                                           (hstStruct.projTerm η (fun j => ⟦rls j⟧) ps' f r₁) :=
                                                         .neutral (sp' := [])
-                                                          (.structProj hs0 hstStruct f.isLt hlu hls hdls hvpsSz hdps hr₁)
+                                                          (.structProj hs0 hns1 hstStruct f.isLt hlu hls hdls hvpsSz hdps hr₁)
                                                           rfl (fun _ hi => absurd hi (by simp))
                                                       have hrep2 : Val.Rep E Γ (.neutral (.structProj pos 0 f.val fls (Array.mk spT.reverse) w₂) [])
                                                           (hstStruct.projTerm η (fun j => ⟦rls j⟧) ps' f r₂) :=
                                                         .neutral (sp' := [])
-                                                          (.structProj hs0 hstStruct f.isLt hlu hls hdls hvpsSz hdps hr₂)
+                                                          (.structProj hs0 hns1 hstStruct f.isLt hlu hls hdls hvpsSz hdps hr₂)
                                                           rfl (fun _ hi => absurd hi (by simp))
                                                       have hflt : f.val < (kI.ctors[0][0]).ordinary.size := by rw [hcden.ordinarySize]; exact f.isLt
                                                       obtain ⟨sa, _, hsa, _, hcf⟩ := hprojsConv f.val (by simp [hflt]) (by simp [hflt])
@@ -6707,10 +6713,10 @@ private theorem conv_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
                                                       .ind η ⟨0, hs0⟩ (fun j => ⟦rls j⟧) ps' hstStruct.indices := by
                                                     have hctor := Defeq.ctorDF
                                                       (recFds₁ := hstStruct.recursive) (recFds₂ := hstStruct.recursive)
-                                                      (recFieldLevels := hstStruct.no_recursive.elim)
-                                                      hpsu hfds_eq hstStruct.no_recursive.elim
+                                                      (recFieldLevels := (hstStruct.no_recursive _ _).elim)
+                                                      hpsu hfds_eq (hstStruct.no_recursive _ _).elim
                                                       (fun f => hB.ordinaryFieldExpr_congr _ _ f hpsu (fun g _ => hfds_eq g))
-                                                      hstStruct.no_recursive.elim
+                                                      (hstStruct.no_recursive _ _).elim
                                                       (Defeq.indDF hpsu hstStruct.no_indices.elim)
                                                     have hindEq : ((E.get η).block.ctors ⟨0, hs0⟩ ⟨0, hc0⟩).targetIndex
                                                         (fun j => ⟦rls j⟧) ps' (hstStruct.projTerm η (fun j => ⟦rls j⟧) ps' · r₁) =
@@ -7284,13 +7290,13 @@ private theorem quote_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
     | head hkh =>
       obtain ⟨rfl, rfl⟩ := storeM_pure_eq_some hH
       exact hfinish hst (.head hkh) (fun _ ht => ht)
-    | @structProj _ s _ ι η hs c hstStruct hf _ vps vmaj _ _ _ hlu hls hdls hps hdps hdmaj =>
+    | @structProj _ s _ ι η hs hns1 c hstStruct hf _ vps vmaj _ _ _ hlu hls hdls hps hdps hdmaj =>
       obtain ⟨kI, hkI, hden⟩ := hkE.getInd_of_lookup hlu
       simp only [hkI] at hH
       obtain ⟨qps, s1, hqps, hH⟩ := storeM_bind_eq_some hH
       obtain ⟨qmaj, s2, hqmaj, hH⟩ := storeM_bind_eq_some hH
       obtain ⟨rfl, rfl⟩ := storeM_pure_eq_some hH
-      have hsz_s : s = 0 := congrArg Fin.val (hstStruct.sort_unique ⟨0, by omega⟩).symm
+      have hsz_s : s = 0 := by omega
       subst hsz_s
       have hnc : 0 < ι.nctors ⟨0, hs⟩ := Nat.lt_of_le_of_lt (Nat.zero_le c.val) c.isLt
       have hc0 : c = ⟨0, hnc⟩ := (hstStruct.ctor_unique ⟨0, hnc⟩).symm
@@ -7300,7 +7306,7 @@ private theorem quote_step {ζ : Sigs} {kE : KEnv} {ka : KAccel} {E : Env ζ} {�
       obtain ⟨hqpsSz, hs1, rps, hrps, hdefps⟩ := quote_array_sound ih hst hΓ hctx hps hdps (fun p => ⟨_, (hps0 p).right⟩) hqps
       have hs2 := ih.quote_inv hs1 hqmaj
       obtain ⟨rmaj, hrmaj, hdefmaj⟩ := ih.quote hs1 hΓ hctx hdmaj ⟨_, hmaj0.right⟩ hqmaj
-      refine hfinish hs2 (kQuoteStructProj_denotes hlu hden hstStruct hls hdls hqpsSz hrps ⟨_, hf⟩ hrmaj) (fun Th hTh => ?_)
+      refine hfinish hs2 (kQuoteStructProj_denotes hns1 hlu hden hstStruct hls hdls hqpsSz hrps ⟨_, hf⟩ hrmaj) (fun Th hTh => ?_)
       rw [hstStruct.projTerm_eq_recr] at hTh
       have ⟨ps₁, _, _, is₁, maj₁, _, hps₁, _, _, _, hmaj₁, _, _⟩ := Defeq.recr_inv hTh
       have hps₂ := fun p => (hps₁ p).trans (hdefps p _ (hps₁ p).right)

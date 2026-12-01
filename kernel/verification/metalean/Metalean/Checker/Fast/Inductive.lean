@@ -156,13 +156,12 @@ def FLevel.projectable (nlevels : Nat) (flevel ilevel : FLevel) : Bool :=
   | _, _ => false
 
 def FInductive.isStructure (nlevels : Nat) (fI : FInductive) (s c : Nat) : Bool :=
-  fI.ctors.size == 1 &&
+  fI.ctors.all (·.all (·.recursive.size == 0)) &&
   (match fI.ctors[s]? with
     | some row =>
       row.size == 1 &&
       (match row[c]? with
         | some fctor =>
-          fctor.recursive.size == 0 &&
           fctor.ordinary.all fun fd => FLevel.projectable nlevels fd.level fI.level
         | none => false)
     | none => false) &&
@@ -714,15 +713,15 @@ theorem FInductive.Denotes.isStructure (s : Fin ι.nsorts) (c : Fin (ι.nctors s
   simp only [FInductive.isStructure, Bool.and_eq_true, beq_iff_eq,
     Array.getElem?_eq_getElem (hI.ctorsLt s), Array.getElem?_eq_getElem (hI.ctorLt s c),
     Array.getElem?_eq_getElem (hI.indicesLt s), Array.all_eq_true] at h
-  have ⟨⟨hsorts, ⟨hrow, ⟨hrec, hproj⟩⟩⟩, hind⟩ := h
-  have hnsorts := hI.ctorsSize
+  have ⟨⟨hnoRec, ⟨hrow, hproj⟩⟩, hind⟩ := h
   have hnctors := hI.ctorsRow s
   have hnind := hI.indicesRow s
-  refine ⟨fun s' => Fin.ext (by omega), fun c' => Fin.ext (by omega), hI.noNested,
-    ⟨fun i => ?_⟩, ⟨fun fr => ?_⟩, fun f => ?_⟩
+  refine ⟨fun c' => Fin.ext (by omega), hI.noNested,
+    ⟨fun i => ?_⟩, fun s' c' => ⟨fun fr => ?_⟩, fun f => ?_⟩
   · have := i.isLt
     omega
-  · have := (hI.ctors s c).recursiveLt fr
+  · have hrc := hnoRec s'.val (hI.ctorsLt s') c'.val (hI.ctorLt s' c')
+    have := (hI.ctors s' c').recursiveLt fr
     omega
   · have ⟨il, hil, hil'⟩ := hI.level
     have ⟨fl, hfl, hfl'⟩ := ((hI.ctors s c).ordinary f).level
@@ -766,8 +765,8 @@ theorem FCtor.Denotes.rebuildTerm {fctor : FCtor}
     omega
   have hfds := FExpr.Denotes.projFields (ls' := ls') (ps' := ps') hη hstruct he hc.ordinarySize
   exact .ctor hus hps.size hfds.size
-    (by simp; exact (Fin.eq_zero_of_isEmpty hstruct.no_recursive).symm)
-    hη rfl hc0 hus' hps.denotes hfds.denotes (fun fr => hstruct.no_recursive.elim fr)
+    (by simp; exact (Fin.eq_zero_of_isEmpty (hstruct.no_recursive s c)).symm)
+    hη rfl hc0 hus' hps.denotes hfds.denotes (fun fr => (hstruct.no_recursive s c).elim fr)
 
 end ProjectionLemmas
 
