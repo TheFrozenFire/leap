@@ -180,7 +180,10 @@ theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
     (heu : LvlEval (arenaCell ck.en.t.u.levels) eu ueq)
     (h : quotient.check_eq ck eq eu eqi eqc = ok (.Ok (), ck')) :
     TI = eqTypeRaw eu ∧
-      RawLvlMap (LevelSubst (arenaCell ck'.en.t.u.levels) eqc.params.val [ueq]) TC (eqReflRaw eq eu) := by
+      RawLvlMap (LevelSubst (arenaCell ck'.en.t.u.levels) eqc.params.val [ueq]) TC (eqReflRaw eq eu) ∧
+      Grown ck ck' ∧ ArenaExtends ck.en.t.scope.nodes ck'.en.t.scope.nodes ∧
+      ArenaExtends ck.en.t.u.levels ck'.en.t.u.levels ∧ StoreOK ck'.en.t.u.levels ck'.en.t.scope ∧
+      LevelArenaWF ck'.en.t.u.levels ∧ InstOK ck'.en.t := by
   unfold quotient.check_eq at h
   simp only [lift, bind_ok] at h
   have Q0 : QS ck.en.t ck.en.locals [(eqi.ty, TI), (eqc.ty, TC)] [] := by
@@ -200,17 +203,17 @@ theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
   have S2 := S1.trans (terms_node_scope h2)
   have E2 := E1.trans (terms_node_store_ok (node := .Sort 0#u32) (r := .sort 0#u32) Q1.ok rfl h2).2.1
   obtain ⟨⟨a, ck1⟩, h3, h⟩ := bind_eq_ok h
-  obtain ⟨x0, hx0, hl1, Q3, _, e3⟩ := qs_local (ck := { ck with en := { ck.en with t := t1 } }) Q2 (by qmem) h3
+  obtain ⟨x0, hx0, hl1, Q3, G3, e3⟩ := qs_local (ck := { ck with en := { ck.en with t := t1 } }) Q2 (by qmem) h3
   have S3 := S2.trans (checker_local_scope h3)
   have E3 := E2.trans e3
   obtain ⟨⟨x, ck2⟩, h4, h⟩ := bind_eq_ok h
-  obtain ⟨x1, hx1, hl2, Q4, _, e4⟩ := qs_local (ck := ck1) Q3 (by qmem) h4
+  obtain ⟨x1, hx1, hl2, Q4, G4, e4⟩ := qs_local (ck := ck1) Q3 (by qmem) h4
   have S4 := S3.trans (checker_local_scope h4)
   obtain ⟨⟨y, ck3⟩, h5, h⟩ := bind_eq_ok h
-  obtain ⟨x2, hx2, hl3, Q5, _, e5⟩ := qs_local (ck := ck2) Q4 (by qmem) h5
+  obtain ⟨x2, hx2, hl3, Q5, G5, e5⟩ := qs_local (ck := ck2) Q4 (by qmem) h5
   have S5 := S4.trans (checker_local_scope h5)
   obtain ⟨⟨expEq, ck4⟩, h6, h⟩ := bind_eq_ok h
-  obtain ⟨hl4, Q6, _, e6⟩ := qs_bind (ck := ck3)
+  obtain ⟨hl4, Q6, G6, e6⟩ := qs_bind (ck := ck3)
     (xs := [(x0, .sort eu), (x1, .free x0), (x2, .free x0)]) Q5
     (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) (.cons (by qmem) .nil)))
     (by simp) (by qmem) h6
@@ -243,7 +246,7 @@ theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
     have E9 := (E6.trans (constant_store_ok Q6.ok h8).2.1).trans
       (apps_store_ok Q8.ok (Q8.raws _ (List.Mem.head _)) hargs h9).2.1
     obtain ⟨⟨expC, ck5⟩, h10, h⟩ := bind_eq_ok h
-    obtain ⟨_, Q10, _, e10⟩ := qs_bind (ck := { ck4 with en := { ck4.en with t := t3 } })
+    obtain ⟨_, Q10, G10, e10⟩ := qs_bind (ck := { ck4 with en := { ck4.en with t := t3 } })
       (xs := [(x0, .sort eu), (x1, .free x0)]) Q9
       (by simp only [to_slice_make_val]; exact .cons (by qmem) (.cons (by qmem) .nil)) (by simp)
       (by qmem) h10
@@ -254,7 +257,7 @@ theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
     obtain ⟨⟨actual, t4⟩, h11, h⟩ := bind_eq_ok h
     have hvals : List.Forall₂ (LvlEval (arenaCell ck5.en.t.u.levels)) (Array.to_slice (Array.make 1#usize [eu])).val [ueq] := by
       rw [to_slice_make_val, hu5]; exact .cons heu .nil
-    obtain ⟨hx11, hxl11, hok11, hw11, _, hr11⟩ := instantiate_levels_ok Q10.ok (by rw [hu5]; exact hw)
+    obtain ⟨hx11, hxl11, hok11, hw11, hi11, hr11⟩ := instantiate_levels_ok Q10.ok (by rw [hu5]; exact hw)
       hvals (hinst.scope_grow S10 E10) h11
     obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
     split at h
@@ -267,7 +270,9 @@ theorem check_eq_sound {ck ck' : check.Checker} {eq eu : U32} {eqi eqc : env.Dec
         unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs7
         cases Result.ok_injective hs7
         exact hb1) hb1t _ _ ((Q10.raws _ (List.Mem.head _)).mono hx11) hraw'
-      refine ⟨?_, ?_⟩
+      have G : Grown ck ck5 :=
+        ((((((Grown.refl ck).withT t1).trans G3).trans G4).trans G5).trans G6 |>.withT t3).trans G10
+      refine ⟨?_, ?_, G.withT t4, E10.trans hx11, by rw [← hu5]; exact hxl11, hok11, hw11, hi11⟩
       · simp only at hTI
         rw [← hTI]; unfold eqTypeRaw; qclose
       · have hp : (alloc.vec.Vec.deref eqc.params).val = eqc.params.val := by

@@ -1054,4 +1054,6 @@ theorem abstract_free_scope {t t' : term.Terms} {e var depth r : U32}
     cases Result.ok_injective h
     exact (terms_node_scope hnode).trans rfl
 
+#print axioms instantiate_levels_ok
+
 end Layered.Check

@@ -200,10 +200,13 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     W.ReservedSafe k n
   knownDecl : ∀ (vw : nbe.View) (k : Option U32) (what : Str) (n : U32),
     nbe.Engine.view en = ok vw →
-    (k = en.known.string ∨ k = en.known.string_of_list ∨ k = en.known.char_ ∨
-     k = en.known.char_of_nat ∨ k = en.known.list ∨ k = en.known.list_nil ∨
-     k = en.known.list_cons ∨ k = en.known.nat ∨ k = en.known.nat_zero ∨
-     k = en.known.nat_succ ∨ k = en.known.bool_true ∨ k = en.known.bool_false) →
+    (k = en.known.string ∧ what = toStr "String" ∨
+     k = en.known.string_of_list ∧ what = toStr "String.ofList" ∨
+     k = en.known.char_ ∧ what = toStr "Char" ∨
+     k = en.known.char_of_nat ∧ what = toStr "Char.ofNat" ∨
+     k = en.known.list ∧ what = toStr "List" ∨
+     k = en.known.list_nil ∧ what = toStr "List.nil" ∨
+     k = en.known.list_cons ∧ what = toStr "List.cons") →
     nbe.View.impl.known vw k what = ok (.Ok n) →
     W.Known k n
   natOpMatch : ∀ (vw : nbe.View) (n : U32) (s : Str) (op : nbe.NatOp),
