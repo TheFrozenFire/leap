@@ -319,7 +319,8 @@ impl Workspace {
         let cached = plan_cache::lookup(&entry, &path);
         self.cached_plan.set(cached.is_some());
         if let Some(plan) = cached { return plan; }
-        let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string()];
+        let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string(),
+            self.kept().display().to_string()];
         args.extend(targets.iter().cloned());
         let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &[]);
         std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output");
@@ -368,6 +369,7 @@ impl Workspace {
         } else if first.exists() {
             std::fs::remove_dir_all(&first).expect("remove the earlier build");
         }
+        if base.is_some() { self.keep(&dependencies); }
         let base = base.unwrap_or_else(|| self.base.clone());
         let out = self.state.join("build");
         self.run(plan, &base, &out, modules, &plan.modules.iter().collect::<Vec<_>>());
@@ -501,6 +503,28 @@ impl Workspace {
             modules.push((m.header.module.clone(), m.hash));
         }
         modules
+    }
+
+    /// `.lake/leap/dependencies.txt`: the modules of other packages the workspace's plans took, a name a line, which
+    /// each later plan takes as well (`LakeOptions`' `plan`), so that the set of them, which the workspace's own modules
+    /// build over ([`Workspace::dependency_set`]), stays the same when the targets change.
+    fn kept(&self) -> PathBuf {
+        self.state.join("dependencies.txt")
+    }
+
+    /// [`Workspace::kept`] with the plan's dependency modules `dependencies` added; written only when that adds one, as
+    /// the plan cache observes the file.
+    fn keep(&self, dependencies: &[&crate::build::plan::Module]) {
+        let path = self.kept();
+        let text = std::fs::read_to_string(&path).unwrap_or_default();
+        let mut names: std::collections::BTreeSet<&str> = text.lines().collect();
+        let before = names.len();
+        names.extend(dependencies.iter().map(|m| m.name.as_str()));
+        if names.len() == before { return; }
+        let lines: String = names.iter().map(|n| format!("{n}\n")).collect();
+        let staging = path.with_extension(format!("tmp{}", std::process::id()));
+        std::fs::write(&staging, lines).unwrap_or_else(|e| fail(&format!("{}: {e}", staging.display())));
+        std::fs::rename(&staging, &path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
     }
 
     /// The set of the plan's modules outside the root package, the workspace's dependencies, over the base set, once
@@ -1185,6 +1209,7 @@ fn try_workspace_plan(ws: &Workspace, targets: &[String]) -> Result<Plan, String
         String::from("plan"),
         path.display().to_string(),
         ws.prefix.display().to_string(),
+        ws.kept().display().to_string(),
     ];
     args.extend(targets.iter().cloned());
     let (code, observed, output) = run_main(

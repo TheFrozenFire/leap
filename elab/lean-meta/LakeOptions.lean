@@ -97,38 +97,26 @@ partial def visit (ws : Workspace) (frontend : OptionDecls) (mod : Lake.Module)
     -- Lake compiles and loads the module natively (`precompileModules` on its library or package).
     ("precompile", toJson mod.shouldPrecompile)])
 
-/-- The modules of the root package's libraries and its executables' roots: every module a target of it can take. -/
-def rootModules (ws : Workspace) : IO (Array Lake.Module) := do
-  let mut mods := ws.root.leanExes.map (·.root)
-  for lib in ws.root.leanLibs do
-    mods := mods ++ (← try lib.getModuleArray catch _ => pure #[])
-  return mods
-
 /-- The build plan of the Lake targets `specs` (`resolveTargets`), written to the file `out`: the root package, the
 targets' rows, the rows of their modules and of the workspace modules those import, directly or not, in import order
-(`visit`), then those of the other packages' modules that any module of the root package imports (`rootModules`), so
-that the plan's modules of other packages, which the workspace's own modules build over, are the same whatever the
-targets; and `natives`: the libraries of the planned modules that take more than them (`hasNatives`), with their
-modules. A root package module whose header does not parse adds nothing (its build reports it). -/
-unsafe def plan (ws : Workspace) (out : System.FilePath) (specs : List String) : IO Unit := do
+(`visit`), then those of the other packages' modules the file `keep` lists, a name a line, that are still in the
+workspace (the modules of other packages earlier plans of the workspace took, so that the workspace's own modules,
+which build over the set of the plan's modules of other packages, keep it when the targets change); and `natives`: the
+libraries of the planned modules that take more than them (`hasNatives`), with their modules. A missing `keep` lists
+nothing. -/
+unsafe def plan (ws : Workspace) (out keep : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
   let targets ← resolveTargets ws specs
+  let kept ← if (← keep.pathExists) then IO.FS.lines keep else pure #[]
   let visitAll : StateT (NameSet × Array Json) IO Unit := do
     for (_, mods) in targets do
       for mod in mods do
         visit ws frontend mod {}
+    for name in kept do
+      let some mod := ws.findModule? name.toName | continue
+      unless mod.pkg.baseName == ws.root.baseName do
+        try visit ws frontend mod {} catch _ => pure ()
   let (_, done, rows) ← visitAll.run ({}, #[])
-  let root := toJson ws.root.id?
-  let visitRoot : StateT (NameSet × Array Json) IO Unit := do
-    for mod in ← rootModules ws do
-      try visit ws frontend mod {} catch _ => pure ()
-  let (_, _, all) ← visitRoot.run (done, rows)
-  let others := (all.extract rows.size all.size).filter fun row => (row.getObjVal? "package").toOption != some root
-  let done := others.foldl (init := done) fun done row =>
-    match (row.getObjValAs? Name "name").toOption with
-    | some name => done.insert name
-    | none => done
-  let rows := rows ++ others
   -- The environment Lake runs the workspace's programs in (`lake exe`, `lake env`): each variable set, or unset.
   let env := ws.augmentedEnvVars.map fun (name, value) => Json.arr #[toJson name, toJson value]
   -- The planned modules' libraries that take more than their modules (`hasNatives`), with those modules.
@@ -172,11 +160,12 @@ unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit 
   IO.FS.writeFile out (Json.arr rows).compress
 
 /-- `leap-lake-options options TARGETS PREFIX`: the options of the modules the file TARGETS lists (`options`);
-`leap-lake-options plan OUT PREFIX TARGET…`: the build plan of the Lake targets in the file OUT (`plan`);
+`leap-lake-options plan OUT PREFIX KEEP TARGET…`: the build plan of the Lake targets in the file OUT, with the other
+packages' modules the file KEEP lists (`plan`);
 `leap-lake-options natives LIBRARIES OUT PREFIX`: the native inputs of the libraries the file LIBRARIES lists, built,
 in the file OUT (`natives`). PREFIX is the toolchain's installation. -/
 unsafe def main : List String → IO Unit
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
-  | "plan" :: out :: installPath :: specs => do plan (← loadWorkspaceHere installPath) out specs
+  | "plan" :: out :: installPath :: keep :: specs => do plan (← loadWorkspaceHere installPath) out keep specs
   | ["natives", libraries, out, installPath] => do natives (← loadWorkspaceHere installPath) libraries out
-  | _ => throw <| IO.userError "expected `options TARGETS PREFIX`, `plan OUT PREFIX TARGET…` or `natives LIBRARIES OUT PREFIX`"
+  | _ => throw <| IO.userError "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…` or `natives LIBRARIES OUT PREFIX`"
