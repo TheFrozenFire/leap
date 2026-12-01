@@ -5,7 +5,8 @@ of Lean core (OUT/core: Init and Std, then Lean and Lake) built, compatible with
 of each Mathlib shard and project (OUT/NAME/build, OUT/NAME/comparison: the cold `leap build`'s status and the
 comparison's with stock) built, compatible and with stock's messages; every test of the Lean test suite stock passes (OUT/tests) passing. A
 shard whose results are missing or cover less than its plan fails the gate too. The only exceptions are the recorded
-deviations: bench/lean-tests/deviations.tsv for the Lean tests and bench/file-build/ir-deviations.tsv for Lean core's IR."""
+deviations: bench/lean-tests/deviations.tsv for the Lean tests, bench/file-build/ir-deviations.tsv for Lean core's IR, and
+bench/leap-build/message-deviations.tsv for the projects' messages (applied by compare-messages.py, whose rows this reads)."""
 import json, sys
 from pathlib import Path
 

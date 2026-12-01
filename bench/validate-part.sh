@@ -260,15 +260,22 @@ PY
       }
       suite ${1:+--exact} "$@"
       (cd "$tree/elab" && cargo test --release --lib --bins --target-dir target/fixtures -- ${1:+--exact} "$@") >> "$out/fixtures.log" 2>&1 || true
+      # A test stops at its first missing export, so a fixture of N modules asks for one more each round: the rounds go
+      # on while a round asks for an export not tried yet. One that asks only for exports already tried (stock could not
+      # make them) ends them, and those tests' failures stand.
       seen=0
-      for round in 1 2 3; do
+      tried=$d/stock-tried.txt
+      : > "$tried"
+      while :; do
         new=$(tail -n +$((seen + 1)) "$requests")
         seen=$(wc -l < "$requests")
         [ -n "$new" ] || break
+        fresh=$(comm -23 <(echo "$new" | python3 -c 'import json, sys; [print(json.loads(l)["key"]) for l in sys.stdin]' | sort -u) <(sort -u "$tried"))
+        [ -n "$fresh" ] || break
+        echo "$fresh" >> "$tried"
         python3 -B "$tree/bench/file-build/fixture-stock.py" "$requests" "$s/fixture-stock" >> "$d/stock.log" 2>&1 || true
         mkdir -p "$out/fixture-stock"
-        echo "$new" | python3 -c 'import json, sys; [print(json.loads(l)["key"]) for l in sys.stdin]' | sort -u |
-          while read -r key; do [ ! -d "$s/fixture-stock/$key" ] || cp -a "$s/fixture-stock/$key" "$out/fixture-stock/"; done
+        echo "$fresh" | while read -r key; do [ ! -d "$s/fixture-stock/$key" ] || cp -a "$s/fixture-stock/$key" "$out/fixture-stock/"; done
         mapfile -t again < <(echo "$new" | python3 -c 'import json, sys; [print(json.loads(l)["test"]) for l in sys.stdin]' | sort -u)
         suite --exact "${again[@]}"
       done

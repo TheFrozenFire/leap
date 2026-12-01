@@ -309,8 +309,7 @@ impl Meta {
         self.lassign.truncate(nl);
         self.undone.0.forget_from(nm as u32);
         self.undone.1.forget_from(nl as u32);
-        self.assign_epoch += 1;
-        self.undo_epoch += 1;
+        self.bump_epoch();
         self.local.keys.insert(n, r.clone());
         r
     }

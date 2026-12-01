@@ -13,7 +13,7 @@ from pathlib import Path
 
 HOME = Path.home()
 R = HOME / 'code/leap-scratch/remote'
-RULES = HOME / 'code/leap-scratch/handoff/WORKER-RULES.md'
+RULES = HOME / 'code/leap/agents/WORKER-RULES.md'
 OUT = HOME / 'code/leap-scratch/spend'
 SITE = HOME / 'sites/leap/current'
 

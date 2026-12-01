@@ -1,0 +1,1 @@
+MathFin.Choice.Performance.KellyNumeraire	461:4	Mathlib's flexible-tactic linter names one of the hypotheses `simp at h0 h1` modifies, the first its HashSet of FVarIds yields: hash order over internal `_uniq` numbering, which compatibility does not cover.

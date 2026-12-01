@@ -539,7 +539,7 @@ stop_idle() {
 
 # worker_vms: the workers' own VMs (WORKER-RULES.md's 'VMs:' line), one per line.
 worker_vms() {
-  grep -m1 '^VMs:' "$HOME/code/leap-scratch/handoff/WORKER-RULES.md" | grep -o 'bx_[0-9a-z]*'
+  grep -m1 '^VMs:' "$HOME/code/leap/agents/WORKER-RULES.md" | grep -o 'bx_[0-9a-z]*'
 }
 
 # busy_sample: whether each worker VM and each VM of $IDLE_STOP is busy now (vm-busy.sh), one line of $R/busy.log
@@ -1185,4 +1185,23 @@ SH
   read -r bad outs <<< "$r"
   [ "$bad" = 0 ] || say "$id: removed $bad cache artifacts whose content does not match their names"
   [ "$outs" = 0 ] || say "$id: removed $outs build outputs of $project that differ from their .hash; Lake builds them again"
+}
+
+# job_state STATE: a submitted job's state (remote-job), when this remote-run runs one (REMOTE_JOB).
+job_state() { [ -z "${REMOTE_JOB:-}" ] || echo "$1" > "$REMOTE_JOB/state"; }
+
+# job_tree JOB: the submitted job JOB's checkout at its path, made again (a worktree of its repository at the job's
+# commit, with the job's snapshot of its changed files and its deletions) when the caller removed it, so that the job
+# runs and its outputs come back as if it had not.
+job_tree() {
+  local J=$1 top repo
+  top=$(cat "$J/top")
+  repo=$(cat "$J/repo")
+  [ ! -e "$top/.git" ] || return 0
+  say "$top is gone; making it again from the job's commit and snapshot"
+  # From /: the caller's directory may be the one that is gone.
+  (cd / && git --git-dir="$repo" worktree prune &&
+    git --git-dir="$repo" worktree add -q -f --detach "$top" "$(cat "$J/sha")" &&
+    { [ ! -s "$J/changed" ] || rsync -a --from0 --files-from="$J/changed" "$J/snapshot/" "$top/"; } &&
+    { [ ! -s "$J/deleted" ] || (cd "$top" && xargs -0 rm -f < "$J/deleted"); })
 }
