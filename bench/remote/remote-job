@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
-# remote-job submit CMD... | status ID | logs ID [-f] | wait ID | cancel ID | list: remote-run's jobs, which the host owns
-# rather than the caller's shell (remote-run hands it these subcommands).
+# remote-job submit CMD... | submit-land | status ID | logs ID [-f] | wait ID | cancel ID | list: remote-run's jobs and
+# landings, which the host owns rather than the caller's shell (remote-run and land hand it these subcommands).
 #   submit  records the job in $R/jobs/ID (the caller's environment, directory and commit, and its checkout's uncommitted
 #           and untracked files as a snapshot), starts it as the systemd user unit leap-job-ID (job-run.sh: remote-run
 #           CMD over that snapshot), prints ID and returns. The caller may exit, edit its checkout or remove it: the job
 #           runs what was submitted, and its outputs come back to the checkout (made again from the snapshot if it is
 #           gone).
+#   submit-land  the same for `land` of the caller's checkout (land submit): it runs in that checkout, which it merges
+#           and pushes; the event says whether it is on main (`landed`) or why it was refused.
 #   status  the job's state (queued, syncing, running, collecting, then done or failed with its exit status, or
 #           cancelled), its command, directory, VM and times.
 #   logs    its stdout and stderr so far (-f: and then as they come, until it ends).
@@ -25,9 +27,11 @@ job_dir() {
 }
 ended() { [ -e "$1/exit" ] || [ -e "$1/cancelled" ]; }
 case ${1:-} in
-  submit)
+  submit|submit-land)
+    kind=remote-run
+    [ "$1" = submit ] || kind=land
     shift
-    [ $# -gt 0 ] || { echo "usage: remote-run submit CMD..." >&2; exit 2; }
+    [ "$kind" = land ] || [ $# -gt 0 ] || { echo "usage: remote-run submit CMD..." >&2; exit 2; }
     # The job's end goes to the submitting agent's T3 thread, which T3 names in the agent's environment.
     [ -n "${T3CODE_THREAD_ID:-}" ] || { echo "remote-run submit: no T3 thread to send the job's end to (T3CODE_THREAD_ID is unset); submit from an agent's shell, or run the command inline with remote-run CMD" >&2; exit 2; }
     cwd=$(pwd -P)
@@ -41,6 +45,7 @@ case ${1:-} in
     printf '%s\n' "$cwd" > "$J/cwd"
     printf '%s\n' "$top" > "$J/top"
     printf '%s\n' "$T3CODE_THREAD_ID" > "$J/thread"
+    echo "$kind" > "$J/kind"
     git -C "$top" rev-parse HEAD > "$J/sha"
     realpath "$(git -C "$top" rev-parse --git-common-dir)" > "$J/repo"
     # The checkout's state beyond its commit, as remote-run syncs it: changed and untracked files (copied), and deleted
