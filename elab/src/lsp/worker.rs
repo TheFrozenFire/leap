@@ -170,6 +170,27 @@ impl WorkerIo {
         ))
     }
 
+    fn emit_module_refs_json(&self, json_str: &str) -> io::Result<()> {
+        if let Ok(val) = serde_json::from_str::<Value>(json_str) {
+            return self.write_msg(&Message::notification("$/leap/moduleRefs", val));
+        }
+        Ok(())
+    }
+
+    fn emit_module_refs_failure(&self, version: i64, module: &str) -> io::Result<()> {
+        self.write_msg(&Message::notification(
+            "$/leap/moduleRefs",
+            json!({
+                "version": version,
+                "module": module,
+                "isSetupFailure": true,
+                "directImports": [],
+                "references": [],
+                "decls": {}
+            }),
+        ))
+    }
+
     fn append_sticky_diagnostic(&mut self, version: i64, diagnostic: LeanDiagnostic) -> io::Result<()> {
         self.sticky_diags.retain(|d| d.message != diagnostic.message);
         self.sticky_diags.push(diagnostic);
@@ -377,6 +398,7 @@ pub fn run(_args: &[String]) -> i32 {
                 kind: LeanFileProgressKind::FatalError as u8,
             }],
         );
+        let _ = io_out.emit_module_refs_failure(version, &init.module_name);
         processed_version = version;
         None
     } else {
@@ -404,6 +426,7 @@ pub fn run(_args: &[String]) -> i32 {
                         kind: LeanFileProgressKind::FatalError as u8,
                     }],
                 );
+                let _ = io_out.emit_module_refs_failure(version, &init.module_name);
                 processed_version = version;
                 None
             }
@@ -535,6 +558,21 @@ pub fn run(_args: &[String]) -> i32 {
                             io_out.uri, version, reused_commands, elaborated_commands, kernel_resubmitted
                         );
                     }
+                    if let Some(sess) = session.as_mut() {
+                        match sess.collect_module_refs() {
+                            Ok(refs_json) => {
+                                if io_out.emit_module_refs_json(&refs_json).is_err() {
+                                    return 1;
+                                }
+                            }
+                            Err(err) => {
+                                eprintln!("leap-lsp: collect_module_refs failed: {err}");
+                                if io_out.emit_module_refs_failure(version, &init.module_name).is_err() {
+                                    return 1;
+                                }
+                            }
+                        }
+                    }
                     if io_out.emit_progress(version, Vec::new()).is_err() {
                         return 1;
                     }
@@ -549,6 +587,7 @@ pub fn run(_args: &[String]) -> i32 {
                     }
                 }
                 ElaborateOutcome::FatalHeader => {
+                    let _ = io_out.emit_module_refs_failure(version, &init.module_name);
                     processed_version = version;
                     if flush_waiters(&io_out, &mut waiters, processed_version).is_err() {
                         return 1;

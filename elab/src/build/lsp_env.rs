@@ -1434,6 +1434,11 @@ impl LspSession {
         self.cx.e.lean_meta_lsp_request(fn_name, doc, init, params_json)
     }
 
+    pub(crate) fn collect_module_refs(&mut self) -> Result<String, String> {
+        let (doc, _) = self.ensure_document()?;
+        self.cx.e.lean_meta_lsp_collect_module_refs(doc)
+    }
+
     pub(crate) fn dispatch_request(&mut self, method: &str, params_json: &str) -> Result<String, String> {
         match method {
             "$/lean/rpc/connect" => self.rpc_connect(),
