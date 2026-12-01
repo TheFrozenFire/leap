@@ -63,7 +63,7 @@ private theorem array_index_mut_prefix {data : Array U32 8#usize} {m : Usize} {s
     exact take_setSlice_zero _ _ (by rw [hs', array8_len]; exact hm)
   · simp at h
 
-private theorem usize_add_one {i i' : Usize} (h : i + 1#usize = ok i') : i'.val = i.val + 1 := by
+theorem usize_add_one {i i' : Usize} (h : i + 1#usize = ok i') : i'.val = i.val + 1 := by
   have hadd : UScalar.add i 1#usize = ok i' := h
   unfold UScalar.add UScalar.tryMk UScalar.tryMkOpt at hadd
   split at hadd
