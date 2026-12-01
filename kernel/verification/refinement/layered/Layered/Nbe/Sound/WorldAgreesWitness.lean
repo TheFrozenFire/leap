@@ -541,4 +541,7 @@ theorem witness_D_defeq_P :
     rwa [hvarInst] at hb
   exact hD_unfold.trans (hApp.trans hBeta)
 
+#print axioms witness_worldAgreesC
+#print axioms witness_D_defeq_P
+
 end Layered.Nbe.Witness
