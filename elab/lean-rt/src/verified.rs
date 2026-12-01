@@ -245,6 +245,152 @@ fn relocate(part: &mut Part, earlier: &[Part]) {
     part.pointers = Vec::new();
 }
 
+/// What a value is, read from its word: a boxed scalar, or an object of a constructor tag, object fields and size.
+#[derive(Debug)]
+pub enum Ctor {
+    Scalar(usize),
+    Heap { tag: u8, objs: usize, size: usize },
+    /// An object of another kind (an array, a string, ...): its tag.
+    Other(u8),
+}
+
+impl Ctor {
+    /// The value `o` of a verified image, as a constructor's.
+    pub fn of(o: O) -> Ctor {
+        if crate::obj::is_scalar(o) { return Ctor::Scalar(crate::obj::unbx(o)); }
+        // SAFETY: a verified image's pointers are to whole objects of it.
+        let h = unsafe { &*o };
+        if h.tag <= MAX_CTOR_TAG { Ctor::Heap { tag: h.tag, objs: h.other as usize, size: h.cs_sz as usize } } else { Ctor::Other(h.tag) }
+    }
+}
+
+impl std::fmt::Display for Ctor {
+    fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
+        match self {
+            Ctor::Scalar(n) => write!(f, "the scalar {n}"),
+            Ctor::Heap { tag, objs, size } => write!(f, "constructor {tag} of {objs} fields in {size} bytes"),
+            Ctor::Other(t) => write!(f, "an object of tag {t}"),
+        }
+    }
+}
+
+/// A Lean type whose values a verified image's objects are checked to be built as (the views' types, generated with
+/// their layouts, and Lean core's containers): each constructor's tag, fields and size, so that reading one through its
+/// view stays within it. The check of a value queues its object fields' ([`Shapes`]).
+pub trait Shape {
+    fn shape(o: O, todo: &mut Shapes) -> Result<(), String>;
+}
+
+/// The values still to check, each with its type's check, and those checked (a value shared by several holders, at
+/// one type, is checked once).
+#[derive(Default)]
+pub struct Shapes {
+    todo: Vec<(O, fn(O, &mut Shapes) -> Result<(), String>)>,
+    seen: rustc_hash::FxHashSet<(usize, usize)>,
+}
+
+impl Shapes {
+    /// Queue object field `i` of the checked constructor `o` for a check as a `T`.
+    pub fn push<T: Shape>(&mut self, o: O, i: usize) {
+        // SAFETY: `o` is a constructor checked to hold more than `i` object fields.
+        let f = unsafe { crate::obj::ctor_get(o, i) };
+        self.queue::<T>(f);
+    }
+
+    fn queue<T: Shape>(&mut self, f: O) {
+        let check = T::shape as fn(O, &mut Shapes) -> Result<(), String>;
+        if self.seen.insert((f as usize, check as usize)) { self.todo.push((f, check)); }
+    }
+
+    /// Check that the value `o` of a verified image is a `T`, and so are the values it holds, as far as their types are
+    /// known.
+    pub fn check<T: Shape>(o: O) -> Result<(), String> {
+        let mut shapes = Shapes::default();
+        shapes.queue::<T>(o);
+        while let Some((o, check)) = shapes.todo.pop() { check(o, &mut shapes)?; }
+        Ok(())
+    }
+}
+
+/// A value of a type the views do not know: not checked, and not read through a view.
+impl Shape for crate::obj::Any {
+    fn shape(_: O, _: &mut Shapes) -> Result<(), String> { Ok(()) }
+}
+
+impl<T: Shape> Shape for crate::view::Array<T> {
+    fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
+        if !matches!(Ctor::of(o), Ctor::Other(ARRAY)) { return Err(format!("an array: {}", Ctor::of(o))); }
+        // SAFETY: a verified array's elements are within it.
+        for i in 0..unsafe { crate::obj::array_size(o) } { todo.queue::<T>(unsafe { crate::obj::array_get(o, i) }); }
+        Ok(())
+    }
+}
+
+impl<T: Shape> Shape for crate::view::List<T> {
+    fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(0) => Ok(()),
+            Ctor::Heap { tag: 1, objs: 2, size } if size >= 24 => {
+                todo.push::<T>(o, 0);
+                todo.push::<crate::view::List<T>>(o, 1);
+                Ok(())
+            }
+            c => Err(format!("a list: {c}")),
+        }
+    }
+}
+
+impl<T: Shape> Shape for crate::view::Opt<T> {
+    fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(0) => Ok(()),
+            Ctor::Heap { tag: 1, objs: 1, size } if size >= 16 => { todo.push::<T>(o, 0); Ok(()) }
+            c => Err(format!("an option: {c}")),
+        }
+    }
+}
+
+impl<A: Shape, B: Shape> Shape for crate::view::Prod<A, B> {
+    fn shape(o: O, todo: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Heap { tag: 0, objs: 2, size } if size >= 24 => { todo.push::<A>(o, 0); todo.push::<B>(o, 1); Ok(()) }
+            c => Err(format!("a pair: {c}")),
+        }
+    }
+}
+
+impl Shape for crate::view::Nat {
+    fn shape(o: O, _: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(_) | Ctor::Other(MPZ) => Ok(()),
+            c => Err(format!("a natural number: {c}")),
+        }
+    }
+}
+
+impl Shape for crate::view::Str {
+    fn shape(o: O, _: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Other(STRING) => Ok(()),
+            c => Err(format!("a string: {c}")),
+        }
+    }
+}
+
+impl Shape for crate::view::Bool {
+    fn shape(o: O, _: &mut Shapes) -> Result<(), String> {
+        match Ctor::of(o) {
+            Ctor::Scalar(0 | 1) => Ok(()),
+            c => Err(format!("a Bool: {c}")),
+        }
+    }
+}
+
+/// An image holds no mutable cell.
+impl<T> Shape for crate::view::StRef<T> {
+    fn shape(o: O, _: &mut Shapes) -> Result<(), String> { Err(format!("a reference: {}", Ctor::of(o))) }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -379,7 +525,14 @@ mod tests {
                     parts.push((part, u64::from_str_radix(hash.trim(), 16).unwrap()));
                 }
                 let files: Vec<(&Path, u64)> = parts.iter().map(|(p, h)| (p.as_path(), *h)).collect();
-                if let Err(e) = Image::read(&files, &TOOLCHAIN) { refused.push(e.0); }
+                match Image::read(&files, &TOOLCHAIN) {
+                    Err(e) => refused.push(e.0),
+                    Ok(image) => for i in 0..files.len() {
+                        if let Err(e) = Shapes::check::<crate::views::ModuleData>(image.root(i)) {
+                            refused.push(format!("{}: {e}", files[i].0.display()));
+                        }
+                    },
+                }
                 let ir: Vec<_> = ["ir.sig", "ir"].iter().map(|ext| path.with_extension(ext)).filter(|p| p.exists())
                     .map(|p| { let h = std::fs::read_to_string(format!("{}.hash", p.display())).unwrap(); (p, u64::from_str_radix(h.trim(), 16).unwrap()) }).collect();
                 let files: Vec<(&Path, u64)> = ir.iter().map(|(p, h)| (p.as_path(), *h)).collect();
