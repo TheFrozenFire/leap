@@ -70,9 +70,9 @@ def AbstractOK (s : scope_backend.Storage) : Prop :=
     arenaCell s.nodes t.val = some (.Free v) ∧ RawTermDenotes (arenaCell s.nodes) e raw ∧
     RawTermDenotes (arenaCell s.nodes) r (raw.close v d.val)
 
-/-- The term store invariant. -/
-structure StoreOK (s : scope_backend.Storage) : Prop where
-  terms : TermStoreOK s
+/-- The term store invariant over the level arena `L`. -/
+structure StoreOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backend.Storage) : Prop where
+  terms : TermStoreOK L s
   freeNames : FreeNamesOK s
   abstracts : AbstractOK s
 
@@ -126,9 +126,10 @@ theorem cache_insert_other {c c' : verified_cache.Cache} {a b d v a' b' d' v' : 
   rw [hc, KernelModel.FiniteMap.lookup_put_other _ _ _ _ hkk]
   exact hl
 
-theorem free_variable_store_ok {s s' : scope_backend.Storage} {var i : U32} (hok : StoreOK s)
+theorem free_variable_store_ok {L : verified_arena.Arena level_ast.Univ}
+    {s s' : scope_backend.Storage} {var i : U32} (hok : StoreOK L s)
     (h : scope_backend.Storage.free_variable s var = ok (some i, s')) :
-    StoreOK s' ∧ ArenaExtends s.nodes s'.nodes := by
+    StoreOK L s' ∧ ArenaExtends s.nodes s'.nodes := by
   obtain ⟨hterms, hx⟩ := free_variable_ok hok.terms h
   unfold scope_backend.Storage.free_variable at h
   obtain ⟨o, ho, h⟩ := bind_eq_ok h
@@ -214,11 +215,13 @@ theorem free_variable_store_ok {s s' : scope_backend.Storage} {var i : U32} (hok
             exact hnone e he
     · cases Result.ok_injective h
 
-theorem storage_node_store_ok {s s' : scope_backend.Storage} {node : expr_ast.Node}
-    {leaf uh : Bool} {i : U32} (hok : StoreOK s)
+theorem storage_node_store_ok {L : verified_arena.Arena level_ast.Univ}
+    {s s' : scope_backend.Storage} {node : expr_ast.Node}
+    {leaf uh : Bool} {i : U32} (hok : StoreOK L s)
+    (hleaf : leaf = false → NodeLevelsOK (LevelClosedA (arenaCell L)) node)
     (h : scope_backend.Storage.node s node leaf uh = ok (some i, s')) :
-    StoreOK s' ∧ ArenaExtends s.nodes s'.nodes := by
-  obtain ⟨hterms, hx⟩ := storage_node_ok hok.terms h
+    StoreOK L s' ∧ ArenaExtends s.nodes s'.nodes := by
+  obtain ⟨hterms, hx⟩ := storage_node_ok hok.terms hleaf h
   unfold scope_backend.Storage.node at h
   split at h
   · exact free_variable_store_ok hok h

@@ -1592,7 +1592,7 @@ theorem check_telescope_sound (W : World) (hPinD2 : PinD2StringFallback W)
               | false =>
                 simp only [hp0, Bool.false_eq_true, ↓reduceIte] at hscope
                 exact .inl ⟨(Result.ok_injective hscope).symm, hinv.frame.unsafe_.symm.trans hu,
-                  hinv.world.metaPolymorphic vw ty m' hvw hm' hp0⟩
+                  hinv.world.metaPolymorphic vw ty m' hvw hm' hp0 hnf⟩
             · exact .inr (Result.ok_injective hscope).symm
         have hscNe0 : scope ≠ 0#u32 := by
           rcases hscopeSpec with ⟨rfl, _, _⟩ | rfl

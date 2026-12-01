@@ -67,13 +67,13 @@ macro "qclose" : tactic => `(tactic|
 
 /-- Two concrete handles' raw terms, for the selected `expected` signature. -/
 private def SigOK (ck0 ck : check.Checker) (ty expected : U32) (T E : RawTerm) : Prop :=
-  Grown ck0 ck ∧ ck.en.locals.val ≠ [] ∧ StoreOK ck.en.t.scope ∧ RawTermDenotes (arenaCell ck.en.t.scope.nodes) ty T ∧
+  Grown ck0 ck ∧ ck.en.locals.val ≠ [] ∧ StoreOK ck.en.t.u.levels ck.en.t.scope ∧ RawTermDenotes (arenaCell ck.en.t.scope.nodes) ty T ∧
     RawTermDenotes (arenaCell ck.en.t.scope.nodes) expected E
 
 /-- `check_quotient_type` (`quotient.rs:128-216`): on acceptance, the declared type is the canonical
 quotient signature, and acceptance is the type's `infer_sort` succeeding on the checker that built it. -/
 theorem check_quotient_type_sig {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
-    {quot mk eq u v : U32} {T : RawTerm} (hok : StoreOK ck.en.t.scope)
+    {quot mk eq u v : U32} {T : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hty : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T)
     (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (.Ok (), ck')) :
     T = quotSigRaw kind quot mk eq u v ∧
@@ -323,7 +323,7 @@ signature, and, in the world of the engine that checked it, the type infers to a
 of the checker's scope with no locals. -/
 theorem check_quotient_type_sound (W : World) (hPinD2 : PinD2StringFallback W)
     {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {d : env.Decl} {kind : Str}
-    {quot mk eq u v : U32} {T : RawTerm} (hok : StoreOK ck.en.t.scope)
+    {quot mk eq u v : U32} {T : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hty : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T)
     (hgrown : ∀ (t' : term.Terms) (lv : alloc.vec.Vec (U32 × Option U32))
         (lb : alloc.vec.Vec (U32 × U32)),

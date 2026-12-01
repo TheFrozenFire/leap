@@ -161,7 +161,7 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     scope_backend.Meta.impl.short_bound m = ok sb → sb = 0#u16 → ∀ i, Avoids W e i
   metaPolymorphic : ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
     nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
-    m.polymorphic = false → TermMonomorphic W e
+    m.polymorphic = false → ¬ HasFree W e → TermMonomorphic W e
   metaKeySupportClosed : ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
     nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
     m.key_support = .Closed → ∀ i, Avoids W e i
@@ -290,14 +290,14 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
         (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
       unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
     exact hw.metaShortBound _ e m sb hvw0 (hEq ▸ hm) hsb h0
-  metaPolymorphic vw e m hvw hm hp := by
+  metaPolymorphic vw e m hvw hm hp hnf := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
         en.env en.context en.locals.deref en.known) := rfl
     obtain ⟨htv, _, _, hmv, _, _, _, _⟩ := view_spec hvw
     have hEq : nbe.View.impl.meta vw e = nbe.View.impl.meta
         (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) e := by
       unfold nbe.View.impl.meta; rw [hmv, hmeta, htv, ht]
-    exact hw.metaPolymorphic _ e m hvw0 (hEq ▸ hm) hp
+    exact hw.metaPolymorphic _ e m hvw0 (hEq ▸ hm) hp hnf
   metaKeySupportClosed vw e m hvw hm hks := by
     have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
         en.env en.context en.locals.deref en.known) := rfl

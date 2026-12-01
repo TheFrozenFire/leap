@@ -2804,7 +2804,7 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
         have hscopeSpec :
             (check1 = false → scopeV = 0#u32) ∧
             (check1 = true →
-              (scopeV = nbe.ANY_SCOPE ∧ Δ.unsafe_ = false ∧ TermMonomorphic W e) ∨
+              (scopeV = nbe.ANY_SCOPE ∧ Δ.unsafe_ = false ∧ (¬ HasFree W e → TermMonomorphic W e)) ∨
               (scopeV = self1.scope ∧ scopeV.val = Δ.scope ∧ scopeV.val ≠ 0 ∧ scopeV.val ≠ anyScope)) := by
           cases check1 with
           | false =>
@@ -2962,7 +2962,7 @@ theorem infer_step {W : World} {fs : Proof.Core.Functions}
                     simp only [↓reduceIte] at hevτ
                     rcases hscopeSpec.2 rfl with ⟨rfl, hunsafe, hmono⟩ | ⟨_, hscVal, hne0, hneAny⟩
                     · exact ⟨fun h0 => absurd h0 (by unfold nbe.ANY_SCOPE; decide),
-                        fun _ => scopedEvidence_to_anyScope hp3.inv hunsafe hmono hevτ,
+                        fun _ => scopedEvidence_to_anyScope hp3.inv hunsafe (hmono hnf) hevτ,
                         fun _ ha => absurd rfl ha⟩
                     · exact ⟨fun h0 => absurd h0 hne0, fun ha => absurd ha hneAny,
                         fun _ _ => hscVal.symm ▸ hevτ⟩

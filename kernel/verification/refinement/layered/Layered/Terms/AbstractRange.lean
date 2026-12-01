@@ -204,7 +204,7 @@ private theorem range_insert {lo hi : U32} {nodes : verified_arena.Arena expr_as
 
 private theorem range_finish {lo hi : U32} {t0 t t' : term.Terms} {cache cache' : RangeMap}
     {e d r : U32} {old : Option U32} {node : expr_ast.Node} {raw0 : RawTerm}
-    (hok : StoreOK t.scope) (hc : RangeCacheOK lo hi t.scope.nodes cache)
+    (hok : StoreOK t.u.levels t.scope) (hc : RangeCacheOK lo hi t.scope.nodes cache)
     (hx : ArenaExtends t0.scope.nodes t.scope.nodes)
     (hraw0 : RawTermDenotes (arenaCell t0.scope.nodes) e raw0)
     (hn : RawOfNode (arenaCell t.scope.nodes) node (raw0.absRange lo.val (hi.val + 1) d.val))
@@ -212,7 +212,7 @@ private theorem range_finish {lo hi : U32} {t0 t t' : term.Terms} {cache cache' 
     (hins : std.collections.hash.map.HashMap.insert (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32)
       (Pair.Insts.CoreHashHash U32.Insts.CoreHashHash U32.Insts.CoreHashHash)
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher cache (e, d) r = ok (old, cache')) :
-    StoreOK t'.scope ∧ ArenaExtends t0.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
+    StoreOK t'.u.levels t'.scope ∧ ArenaExtends t0.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
       RangeCacheOK lo hi t'.scope.nodes cache' ∧
       ∀ raw, RawTermDenotes (arenaCell t0.scope.nodes) e raw →
         RawTermDenotes (arenaCell t'.scope.nodes) r (raw.absRange lo.val (hi.val + 1) d.val) := by
@@ -232,8 +232,8 @@ result denotes the range abstraction of its input at the current depth. -/
 theorem abstract_range_go_ok (p : U32 × U32) :
     ∀ (t : term.Terms) (e depth : U32) (cache : RangeMap) (out : U32 × term.Terms × RangeMap),
       term.Terms.abstract_range.go t e p depth cache = ok out →
-      StoreOK t.scope → RangeCacheOK p.1 p.2 t.scope.nodes cache →
-      StoreOK out.2.1.scope ∧ ArenaExtends t.scope.nodes out.2.1.scope.nodes ∧ out.2.1.u = t.u ∧
+      StoreOK t.u.levels t.scope → RangeCacheOK p.1 p.2 t.scope.nodes cache →
+      StoreOK out.2.1.u.levels out.2.1.scope ∧ ArenaExtends t.scope.nodes out.2.1.scope.nodes ∧ out.2.1.u = t.u ∧
         RangeCacheOK p.1 p.2 out.2.1.scope.nodes out.2.2 ∧
         ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw →
           RawTermDenotes (arenaCell out.2.1.scope.nodes) out.1 (raw.absRange p.1.val (p.2.val + 1) depth.val) := by
@@ -393,9 +393,9 @@ theorem abstract_range_go_ok (p : U32 × U32) :
         exact hraw0
 
 /-- `Terms::abstract_range` (`term.rs:282-323`). -/
-theorem abstract_range_ok {t t' : term.Terms} {e lo hi r : U32} (hok : StoreOK t.scope)
+theorem abstract_range_ok {t t' : term.Terms} {e lo hi r : U32} (hok : StoreOK t.u.levels t.scope)
     (h : term.Terms.abstract_range t e lo hi = ok (r, t')) :
-    StoreOK t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
+    StoreOK t'.u.levels t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
       ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw →
         RawTermDenotes (arenaCell t'.scope.nodes) r (raw.absRange lo.val (hi.val + 1) 0) := by
   unfold term.Terms.abstract_range at h

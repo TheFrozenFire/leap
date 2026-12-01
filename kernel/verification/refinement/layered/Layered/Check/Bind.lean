@@ -64,10 +64,10 @@ theorem bind_loop1_ok (self : check.Checker) (e : env.Environment) (c : syntheti
       (out : term.Terms × U32),
       check.Checker.bind_loop1 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3 i4
         v4 o1 b4 body lambda = ok out →
-      iter.iter.i = 0 → StoreOK t.scope →
+      iter.iter.i = 0 → StoreOK t.u.levels t.scope →
       ∀ xs, List.Forall₂ (VarOK t.scope.nodes v1) iter.iter.slice.val xs →
       ∀ rb, RawTermDenotes (arenaCell t.scope.nodes) body rb →
-      StoreOK out.1.scope ∧ ArenaExtends t.scope.nodes out.1.scope.nodes ∧ out.1.u = t.u ∧
+      StoreOK out.1.u.levels out.1.scope ∧ ArenaExtends t.scope.nodes out.1.scope.nodes ∧ out.1.u = t.u ∧
         RawTermDenotes (arenaCell out.1.scope.nodes) out.2 (bindRaw lambda xs rb) := by
   partial_induct check.Checker.bind_loop1
   intro loop ih iter t body out h hi0 hok xs hfor rb hrb
@@ -185,10 +185,10 @@ theorem bind_loop0_ok (self : check.Checker) (e : env.Environment) (c : syntheti
       (out : term.Terms × U32),
       check.Checker.bind_loop0 self iter t e c s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3 i4
         v4 o1 b4 o2 body lambda first last first1 last1 lo = ok out →
-      iter.iter.start = lo → lo.val ≤ iter.iter.«end».val → StoreOK t.scope →
+      iter.iter.start = lo → lo.val ≤ iter.iter.«end».val → StoreOK t.u.levels t.scope →
       ∀ xs, xs.length = iter.iter.«end».val - lo.val → RangeVarsOK t.scope.nodes v1 lo.val xs →
       ∀ S, RawTermDenotes (arenaCell t.scope.nodes) body (S.absRange lo.val iter.iter.«end».val 0) →
-      StoreOK out.1.scope ∧ ArenaExtends t.scope.nodes out.1.scope.nodes ∧ out.1.u = t.u ∧
+      StoreOK out.1.u.levels out.1.scope ∧ ArenaExtends t.scope.nodes out.1.scope.nodes ∧ out.1.u = t.u ∧
         RawTermDenotes (arenaCell out.1.scope.nodes) out.2 (bindRaw lambda xs S) := by
   partial_induct check.Checker.bind_loop0
   intro loop ih iter t body out h hst hle hok xs hlen hxs S hrb
@@ -213,7 +213,7 @@ theorem bind_loop0_ok (self : check.Checker) (e : env.Environment) (c : syntheti
     rw [hloc] at hix'
     cases hix'
     obtain ⟨⟨t3, ty1⟩, hty1, h⟩ := bind_eq_ok h
-    have key : StoreOK t3.scope ∧ ArenaExtends t.scope.nodes t3.scope.nodes ∧ t3.u = t.u ∧
+    have key : StoreOK t3.u.levels t3.scope ∧ ArenaExtends t.scope.nodes t3.scope.nodes ∧ t3.u = t.u ∧
         RawTermDenotes (arenaCell t3.scope.nodes) ty1
           ((xs[xs.length - 1]'(by omega)).2.absRange lo.val i5.val 0) := by
       split at hty1
@@ -281,7 +281,7 @@ theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.
     (b1 : Bool) (i1 i2 i3 : U32) (b2 : limits.Budget) (a : nbe.reduction.Admission) (b3 : Bool)
     (i4 : U32) (v4 : alloc.vec.Vec nbe.reduction.Evaluation) (o1 : Option U32) (b4 : Bool)
     (o2 : Option inductive.Gadgets) (L : alloc.vec.Vec (U32 × Option U32))
-    (xs : List (U32 × RawTerm)) (hok : StoreOK t.scope)
+    (xs : List (U32 × RawTerm)) (hok : StoreOK t.u.levels t.scope)
     (hfor : List.Forall₂ (VarOK t.scope.nodes L) vars.val xs) :
     ∀ (i5 : Usize),
       check.Checker.consecutive_loop self vars t s v v1 v2 t1 t2 v3 i b k o b1 i1 i2 i3 b2 a b3 i4
@@ -345,12 +345,12 @@ theorem consecutive_loop_ok (self : check.Checker) (vars : Slice U32) (t : term.
 /-- `Checker::bind` (`check.rs:266-302`): both the consecutive fast path and the general path build
 `bindRaw`. -/
 theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U32} {lambda : Bool}
-    {xs : List (U32 × RawTerm)} {rb : RawTerm} (hok : StoreOK ck.en.t.scope)
+    {xs : List (U32 × RawTerm)} {rb : RawTerm} (hok : StoreOK ck.en.t.u.levels ck.en.t.scope)
     (hfor : List.Forall₂ (VarOK ck.en.t.scope.nodes ck.en.locals) vars.val xs)
     (hsmall : vars.val.length < 2 ^ 32)
     (hrb : RawTermDenotes (arenaCell ck.en.t.scope.nodes) body rb)
     (h : check.Checker.bind ck vars body lambda = ok (r, ck')) :
-    ∃ t' : term.Terms, ck' = { ck with en := { ck.en with t := t' } } ∧ StoreOK t'.scope ∧
+    ∃ t' : term.Terms, ck' = { ck with en := { ck.en with t := t' } } ∧ StoreOK t'.u.levels t'.scope ∧
       ArenaExtends ck.en.t.scope.nodes t'.scope.nodes ∧ t'.u = ck.en.t.u ∧
       RawTermDenotes (arenaCell t'.scope.nodes) r (bindRaw lambda xs rb) := by
   have hlen : vars.val.length = xs.length := hfor.length_eq
@@ -363,7 +363,7 @@ theorem checker_bind_ok {ck ck' : check.Checker} {vars : Slice U32} {body r : U3
   cases Result.ok_injective ho1
   obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
   have key : ∀ p : U32 × check.Checker, sm = .inr p →
-      ∃ t' : term.Terms, p.2 = { ck with en := { ck.en with t := t' } } ∧ StoreOK t'.scope ∧
+      ∃ t' : term.Terms, p.2 = { ck with en := { ck.en with t := t' } } ∧ StoreOK t'.u.levels t'.scope ∧
         ArenaExtends ck.en.t.scope.nodes t'.scope.nodes ∧ t'.u = ck.en.t.u ∧
         RawTermDenotes (arenaCell t'.scope.nodes) p.1 (bindRaw lambda xs rb) := by
     intro p hp

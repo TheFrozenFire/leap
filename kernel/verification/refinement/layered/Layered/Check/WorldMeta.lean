@@ -180,7 +180,7 @@ def MetaOverlayOK (en : nbe.Engine) : Prop :=
   ∀ k x, en.«meta».val[k]? = some x → arenaCell en.t.scope.«meta» k = some x
 
 /-- A metadata read through the engine's view is exact for the term the handle decodes to. -/
-theorem view_meta_exact {en : nbe.Engine} (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en)
+theorem view_meta_exact {en : nbe.Engine} (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en)
     {vw : nbe.View} {e : U32} {m : scope_backend.Meta} (hvw : nbe.Engine.view en = ok vw)
     (hm : nbe.View.impl.meta vw e = ok m) :
     arenaCell en.t.scope.«meta» e.val = some m ∧
@@ -212,7 +212,7 @@ theorem view_meta_exact {en : nbe.Engine} (hok : TermStoreOK en.t.scope) (hmb : 
 variable {en : nbe.Engine}
 
 theorem world_metaShortBound (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
-    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (sb : U16),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
       scope_backend.Meta.impl.short_bound m = ok sb → sb = 0#u16 → ∀ i, Avoids W e i := by
@@ -227,7 +227,7 @@ theorem world_metaShortBound (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.
   exact avoids_of_raw hW hraw i (fun ho => by have := RawTerm.occurs_lt raw i ho; simp at hl; omega)
 
 theorem world_metaKeySupportClosed (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
-    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
       m.key_support = .Closed → ∀ i, Avoids W e i := by
@@ -236,7 +236,7 @@ theorem world_metaKeySupportClosed (hW : ∀ e : U32, W.node e = arenaCell en.t.
   exact world_metaShortBound hW hok hmb vw e m m.short_bound hvw hm rfl (hex.closed.mp hks)
 
 theorem world_metaKeySupportMasked (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
-    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
       m.key_support = .Masked → ∀ i, ¬ Avoids W e i →
@@ -250,7 +250,7 @@ theorem world_metaKeySupportMasked (hW : ∀ e : U32, W.node e = arenaCell en.t.
   exact (hex.mask hsb hsob i).mpr hocc
 
 theorem world_metaMask (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
-    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (bits : U64),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
       scope_backend.Meta.mask m = ok bits → bits ≠ scope_backend.ALL_VARIABLES →
@@ -263,7 +263,7 @@ theorem world_metaMask (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes 
     fun hav => by by_contra hno; exact hav (avoids_of_raw hW hraw i hno)⟩
 
 theorem world_metaShortBoundLe (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
-    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (sb : U16),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
       scope_backend.Meta.impl.short_bound m = ok sb → sb ≤ 64#u16 →
@@ -291,7 +291,7 @@ private theorem view_free {vw : nbe.View} {e i : U32} (h : nbe.View.free vw e = 
 /-- `metaHasFree` on pin `9f5a5d8b4d`, where `has_free` is `false` whenever the engine has no
 locals: for such engines it needs every metadata cell's free bound to be `0`. -/
 theorem world_metaHasFree (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
-    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en)
+    (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en)
     (hpin : en.locals.val = [] →
       ∀ (k : Nat) (m : scope_backend.Meta), arenaCell en.t.scope.«meta» k = some m → m.free.val = 0) :
     ∀ (vw : nbe.View) (e : U32) (b : Bool),
@@ -335,7 +335,7 @@ theorem world_metaHasFree (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nod
     exact hpos
 
 theorem world_metaHasFreeTrue (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
-    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en) :
     ∀ (vw : nbe.View) (e : U32),
       nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok true → HasFree W e := by
   intro vw e hvw hhf
@@ -352,5 +352,102 @@ theorem world_metaHasFreeTrue (hW : ∀ e : U32, W.node e = arenaCell en.t.scope
     have hpos : 0 < m.free.val := by simpa using (Result.ok_injective hhf).symm
     rw [hex.free] at hpos
     exact hasFree_of_raw hW hraw hpos
+
+/-! ### Polymorphism -/
+
+theorem closed_eval {levels : Nat → Option level_ast.Univ} :
+    ∀ {l : U32}, LevelClosedA levels l → ∃ u, LvlEval levels l u ∧ Lvl.AllowedIn [] u := by
+  intro l h
+  induction h with
+  | zero hc => exact ⟨_, .zero hc, fun _ _ _ => rfl⟩
+  | succ hc _ ih =>
+    obtain ⟨u, hu, ha⟩ := ih
+    exact ⟨_, .succ hc hu, fun φ₁ φ₂ hag => by simp [Lvl.succ, ha φ₁ φ₂ hag]⟩
+  | max hc _ _ iha ihb =>
+    obtain ⟨u, hu, hau⟩ := iha
+    obtain ⟨v, hv, hav⟩ := ihb
+    exact ⟨_, .max hc hu hv, fun φ₁ φ₂ hag => by simp [Lvl.max, hau φ₁ φ₂ hag, hav φ₁ φ₂ hag]⟩
+  | imax hc _ _ iha ihb =>
+    obtain ⟨u, hu, hau⟩ := iha
+    obtain ⟨v, hv, hav⟩ := ihb
+    exact ⟨_, .imax hc hu hv, fun φ₁ φ₂ hag => by simp [Lvl.imax, hau φ₁ φ₂ hag, hav φ₁ φ₂ hag]⟩
+
+theorem closed_usesOnly {levels : Nat → Option level_ast.Univ}
+    (hsrc : ∀ l : U32, W.srcLevel l = levels l.val) :
+    ∀ {l : U32}, LevelClosedA levels l → W.LevelUsesOnly l [] := by
+  intro l h
+  induction h with
+  | zero hc => exact .zero (by rw [hsrc]; exact hc)
+  | succ hc _ ih => exact .succ (by rw [hsrc]; exact hc) ih
+  | max hc _ _ iha ihb => exact .max (by rw [hsrc]; exact hc) iha ihb
+  | imax hc _ _ iha ihb => exact .imax (by rw [hsrc]; exact hc) iha ihb
+
+private theorem level_of_closed {levels : Nat → Option level_ast.Univ}
+    (hlv : ∀ l u, W.level l = some u ↔ LvlEval levels l u) {l : U32} (h : LevelClosedA levels l) :
+    ∃ u, W.level l = some u ∧ Lvl.AllowedIn [] u := by
+  obtain ⟨u, hu, ha⟩ := closed_eval h
+  exact ⟨u, (hlv l u).mpr hu, ha⟩
+
+private theorem mapM_closed {levels : Nat → Option level_ast.Univ}
+    (hlv : ∀ l u, W.level l = some u ↔ LvlEval levels l u) :
+    ∀ (xs : List U32), (∀ l ∈ xs, LevelClosedA levels l) →
+      ∃ ls, xs.mapM W.level = some ls ∧ ∀ u ∈ ls, Lvl.AllowedIn [] u
+  | [], _ => ⟨[], rfl, fun _ h => by cases h⟩
+  | x :: xs, h => by
+    obtain ⟨u, hu, ha⟩ := level_of_closed hlv (h x (.head _))
+    obtain ⟨ls, hls, hall⟩ := mapM_closed hlv xs (fun l hl => h l (.tail _ hl))
+    refine ⟨u :: ls, by simp [List.mapM_cons, hu, hls], fun v hv => ?_⟩
+    rcases List.mem_cons.mp hv with rfl | hv
+    · exact ha
+    · exact hall v hv
+
+theorem mono_of_raw {levels : Nat → Option level_ast.Univ}
+    (hW : ∀ e : U32, W.node e = nodes e.val)
+    (hlv : ∀ l u, W.level l = some u ↔ LvlEval levels l u)
+    (hsrc : ∀ l : U32, W.srcLevel l = levels l.val) :
+    ∀ {e : U32} {raw : RawTerm}, RawTermDenotes nodes e raw →
+      raw.LevelsOK (LevelClosedA levels) → raw.freeBound = 0 → TermMonomorphic W e := by
+  intro e raw h
+  induction h with
+  | bound hc => intro _ _; exact .bound (by rw [hW]; exact hc)
+  | free hc => intro _ hf; simp [RawTerm.freeBound] at hf
+  | sort hc =>
+    intro hl _
+    obtain ⟨u, hu, ha⟩ := level_of_closed hlv hl
+    exact .sort (by rw [hW]; exact hc) hu ha (closed_usesOnly hsrc hl)
+  | @const e nm us hc =>
+    intro hl _
+    obtain ⟨ls, hls, hall⟩ := mapM_closed hlv _ hl
+    exact .const (by rw [hW]; exact hc) hls hall (fun j hj => closed_usesOnly hsrc (hl j hj))
+  | app hc _ _ ihf iha =>
+    intro hl hf; simp only [RawTerm.freeBound] at hf
+    exact .app (by rw [hW]; exact hc) (ihf hl.1 (by omega)) (iha hl.2 (by omega))
+  | lam hc _ _ iht ihb =>
+    intro hl hf; simp only [RawTerm.freeBound] at hf
+    exact .lam (by rw [hW]; exact hc) (iht hl.1 (by omega)) (ihb hl.2 (by omega))
+  | pi hc _ _ iht ihb =>
+    intro hl hf; simp only [RawTerm.freeBound] at hf
+    exact .pi (by rw [hW]; exact hc) (iht hl.1 (by omega)) (ihb hl.2 (by omega))
+  | letE hc _ _ _ iht ihv ihb =>
+    intro hl hf; simp only [RawTerm.freeBound] at hf
+    exact .letE (by rw [hW]; exact hc) (iht hl.1 (by omega)) (ihv hl.2.1 (by omega))
+      (ihb hl.2.2 (by omega))
+  | proj hc _ ihs => intro hl hf; exact .proj (by rw [hW]; exact hc) (ihs hl hf)
+  | natLit hc => intro _ _; exact .nat (by rw [hW]; exact hc)
+  | strLit hc => intro _ _; exact .str (by rw [hW]; exact hc)
+
+theorem world_metaPolymorphic (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
+    (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en)
+    (hS : SourceLevelsMatch W en.t)
+    (hsrc : ∀ l : U32, W.srcLevel l = arenaCell en.t.u.levels l.val) :
+    ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
+      nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
+      m.polymorphic = false → ¬ HasFree W e → TermMonomorphic W e := by
+  intro vw e m hvw hm hp hnf
+  obtain ⟨hcell, raw, hraw, _⟩ := view_meta_exact hok hmb hvw hm
+  have hfb : raw.freeBound = 0 := by
+    by_contra hne
+    exact hnf (hasFree_of_raw hW hraw (by omega))
+  exact mono_of_raw hW hS.2 hsrc hraw (hok.poly e m raw hcell hraw hp) hfb
 
 end Layered.Check

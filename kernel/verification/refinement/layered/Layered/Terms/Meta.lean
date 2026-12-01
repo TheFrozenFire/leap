@@ -1,11 +1,12 @@
-import Layered.Terms.MetaExact
+import Layered.Terms.Poly
 
 /-!
 # Term Metadata (`scope_backend.rs`: `Storage::meta_of`)
 
 Every term cell carries metadata computed by `Storage::meta_of` when the cell is created.
-`ArenasOK` states that every cell decodes and that its metadata is exact (`MetaExact`) for the
-term it decodes to; `Terms::node` keeps it.
+`ArenasOK L` states that every cell decodes, that its metadata is exact (`MetaExact`) for the term it
+decodes to, and that a cell not marked polymorphic mentions only levels closed in the level arena
+`L`; `Terms::node` keeps it.
 -/
 
 set_option autoImplicit false
@@ -15,27 +16,35 @@ open Leap.Refinement.Terms
 
 namespace Layered.Terms
 
-/-- The node and metadata arenas: in memory and in step, every node cell decodes, and its
-metadata is exact for its decoding. -/
-structure ArenasOK (nodes : verified_arena.Arena expr_ast.Node)
+/-- The node and metadata arenas over the level arena `L`: in memory and in step, every node cell
+decodes, its metadata is exact for its decoding, and a cell not marked polymorphic mentions only
+closed levels. -/
+structure ArenasOK (L : verified_arena.Arena level_ast.Univ) (nodes : verified_arena.Arena expr_ast.Node)
     (metas : verified_arena.Arena scope_backend.Meta) : Prop where
+  levelsWF : InMemoryArenaWF L
   nodesWF : InMemoryArenaWF nodes
   metasWF : InMemoryArenaWF metas
   len : arenaLen metas = arenaLen nodes
   decodes : ∀ e : U32, e.val < arenaLen nodes → ∃ raw, RawTermDenotes (arenaCell nodes) e raw
   exact : ∀ (e : U32) (m : scope_backend.Meta) (raw : RawTerm), arenaCell metas e.val = some m →
     RawTermDenotes (arenaCell nodes) e raw → MetaExact m raw
+  poly : ∀ (e : U32) (m : scope_backend.Meta) (raw : RawTerm), arenaCell metas e.val = some m →
+    RawTermDenotes (arenaCell nodes) e raw → m.polymorphic = false →
+    raw.LevelsOK (LevelClosedA (arenaCell L))
 
-theorem ArenasOK.free {nodes : verified_arena.Arena expr_ast.Node}
-    {metas : verified_arena.Arena scope_backend.Meta} (h : ArenasOK nodes metas) :
+theorem ArenasOK.free {L : verified_arena.Arena level_ast.Univ}
+    {nodes : verified_arena.Arena expr_ast.Node}
+    {metas : verified_arena.Arena scope_backend.Meta} (h : ArenasOK L nodes metas) :
     ∀ (e : U32) (m : scope_backend.Meta) (raw : RawTerm), arenaCell metas e.val = some m →
       RawTermDenotes (arenaCell nodes) e raw → m.free.val = raw.freeBound :=
   fun e m raw hm hr => (h.exact e m raw hm hr).free
 
-/-- `ArenasOK` for a term storage. -/
-def TermStoreOK (s : scope_backend.Storage) : Prop := ArenasOK s.nodes s.«meta»
+/-- `ArenasOK` for a term storage over the level arena `L`. -/
+def TermStoreOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backend.Storage) : Prop :=
+  ArenasOK L s.nodes s.«meta»
 
-theorem TermStoreOK.wf {s : scope_backend.Storage} (h : TermStoreOK s) : StorageWF s :=
+theorem TermStoreOK.wf {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    (h : TermStoreOK L s) : StorageWF s :=
   ⟨h.nodesWF, h.metasWF, h.len⟩
 
 /-! ### Default and leaf metadata -/
@@ -88,8 +97,8 @@ private theorem max_free_val {a b c : U32} (h : verified_metadata.max_free a b =
     have : ¬ b.val ≤ a.val := hab
     exact (Nat.max_eq_right (by omega)).symm
 
-private theorem meta_child {s : scope_backend.Storage} {a : U32} {m : scope_backend.Meta}
-    (hok : TermStoreOK s)
+private theorem meta_child {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    {a : U32} {m : scope_backend.Meta} (hok : TermStoreOK L s)
     (h : scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call s a =
       ok m) : arenaCell s.«meta» a.val = some m := by
   unfold scope_backend.Storage.meta_of.closure.Insts.CoreOpsFunctionFnTupleShared1U32Meta.call at h
@@ -99,8 +108,9 @@ private theorem meta_child {s : scope_backend.Storage} {a : U32} {m : scope_back
 
 /-- `Storage::meta_of` (`scope_backend.rs:368-402`): a new cell's metadata is exact for the term
 the node decodes to over the existing cells. -/
-theorem meta_of_exact {s : scope_backend.Storage} {node : expr_ast.Node} {leaf : Bool}
-    {m : scope_backend.Meta} {raw : RawTerm} (hok : TermStoreOK s)
+theorem meta_of_exact {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    {node : expr_ast.Node} {leaf : Bool}
+    {m : scope_backend.Meta} {raw : RawTerm} (hok : TermStoreOK L s)
     (h : scope_backend.Storage.meta_of s node leaf = ok (some m))
     (hr : RawOfNode (arenaCell s.nodes) node raw) : MetaExact m raw := by
   unfold scope_backend.Storage.meta_of at h
@@ -253,6 +263,121 @@ theorem meta_of_exact {s : scope_backend.Storage} {node : expr_ast.Node} {leaf :
     · intro _ h; exact h
     · exact (meta_default_spec hm').2.2.2
 
+theorem meta_new_poly {l mk : U64} {f : U32} {p : Bool} {m : scope_backend.Meta}
+    (h : scope_backend.Meta.new l mk f p = ok m) : m.polymorphic = p := by
+  unfold scope_backend.Meta.new at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h; rfl
+  · obtain ⟨_, _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h; rfl
+
+theorem meta_combine_poly {a b : scope_backend.Meta} {binder : Bool} {f : U32}
+    {m : scope_backend.Meta} (h : scope_backend.Meta.combine a b binder f = ok m) :
+    m.polymorphic = (a.polymorphic || b.polymorphic) := by
+  unfold scope_backend.Meta.combine at h
+  obtain ⟨sm, hs, h⟩ := bind_eq_ok h
+  cases sm with
+  | inl _ =>
+    cases binder <;>
+    · obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      obtain ⟨_, _, h⟩ := bind_eq_ok h
+      exact meta_new_poly h
+  | inr m' =>
+    cases Result.ok_injective h
+    split at hs
+    · split at hs
+      · split at hs
+        · iterate 6 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+          cases Result.ok_injective hs; rfl
+        · iterate 5 obtain ⟨_, _, hs⟩ := bind_eq_ok hs
+          cases Result.ok_injective hs; rfl
+      · cases Result.ok_injective hs
+    · cases Result.ok_injective hs
+
+/-- `Storage::meta_of`: a new cell not marked polymorphic mentions only closed levels, given that
+the caller marks a leaf mentioning an open level as polymorphic. -/
+theorem meta_of_poly {L : verified_arena.Arena level_ast.Univ} {s : scope_backend.Storage}
+    {node : expr_ast.Node} {leaf : Bool} {m : scope_backend.Meta} {raw : RawTerm}
+    (hok : TermStoreOK L s)
+    (hleaf : leaf = false → NodeLevelsOK (LevelClosedA (arenaCell L)) node)
+    (h : scope_backend.Storage.meta_of s node leaf = ok (some m))
+    (hr : RawOfNode (arenaCell s.nodes) node raw) :
+    m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L)) := by
+  intro hp
+  unfold scope_backend.Storage.meta_of at h
+  cases node <;> simp only [RawOfNode] at hr
+  case Bound i => subst hr; trivial
+  case Free i => subst hr; trivial
+  case Nat k => subst hr; trivial
+  case Str t => subst hr; trivial
+  case «Sort» l =>
+    subst hr
+    obtain ⟨m', _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact hleaf hp
+  case Const n us =>
+    subst hr
+    obtain ⟨m', _, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact hleaf hp
+  case App a b =>
+    obtain ⟨ra, rb, rfl, ha, hb⟩ := hr
+    obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨m', hm', h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rw [meta_combine_poly hm', Bool.or_eq_false_iff] at hp
+    exact ⟨hok.poly _ _ _ (meta_child hok ha1) ha hp.1, hok.poly _ _ _ (meta_child hok hb1) hb hp.2⟩
+  case Lam a b =>
+    obtain ⟨ra, rb, rfl, ha, hb⟩ := hr
+    obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨m', hm', h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rw [meta_combine_poly hm', Bool.or_eq_false_iff] at hp
+    exact ⟨hok.poly _ _ _ (meta_child hok ha1) ha hp.1, hok.poly _ _ _ (meta_child hok hb1) hb hp.2⟩
+  case Pi a b =>
+    obtain ⟨ra, rb, rfl, ha, hb⟩ := hr
+    obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    obtain ⟨_, _, h⟩ := bind_eq_ok h
+    obtain ⟨m', hm', h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    rw [meta_combine_poly hm', Bool.or_eq_false_iff] at hp
+    exact ⟨hok.poly _ _ _ (meta_child hok ha1) ha hp.1, hok.poly _ _ _ (meta_child hok hb1) hb hp.2⟩
+  case Let a v b =>
+    obtain ⟨ra, rv, rb, rfl, ha, hv, hb⟩ := hr
+    obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+    obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
+    obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+    iterate 12 obtain ⟨_, _, h⟩ := bind_eq_ok h
+    split at h
+    · obtain ⟨m', hm', h⟩ := bind_eq_ok h
+      cases Result.ok_injective h; rw [meta_new_poly hm'] at hp; cases hp
+    · rename_i ha0
+      split at h
+      · obtain ⟨m', hm', h⟩ := bind_eq_ok h
+        cases Result.ok_injective h; rw [meta_new_poly hm'] at hp; cases hp
+      · rename_i hv0
+        obtain ⟨m', hm', h⟩ := bind_eq_ok h
+        cases Result.ok_injective h
+        rw [meta_new_poly hm'] at hp
+        exact ⟨hok.poly _ _ _ (meta_child hok ha1) ha (by simpa using ha0),
+          hok.poly _ _ _ (meta_child hok hv1) hv (by simpa using hv0),
+          hok.poly _ _ _ (meta_child hok hb1) hb hp⟩
+  case Proj n i a =>
+    obtain ⟨ra, rfl, ha⟩ := hr
+    obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    exact hok.poly _ _ ra (meta_child hok ha1) ha hp
+
 /-! ### `ArenasOK` is kept by `Terms::node` -/
 
 theorem rawOfNode_exists {nodes : Nat → Option expr_ast.Node} {node : expr_ast.Node} {len : Nat}
@@ -292,15 +417,17 @@ theorem rawOfNode_back {a b : verified_arena.Arena expr_ast.Node} {node : expr_a
 
 /-- Pushing a node whose children precede it, with metadata exact for its decoding, keeps
 `ArenasOK`. -/
-theorem push_ok {nodes nodes' : verified_arena.Arena expr_ast.Node}
+theorem push_ok {L : verified_arena.Arena level_ast.Univ}
+    {nodes nodes' : verified_arena.Arena expr_ast.Node}
     {metas metas' : verified_arena.Arena scope_backend.Meta} {node : expr_ast.Node}
-    {m : scope_backend.Meta} {len : Usize} (hok : ArenasOK nodes metas)
+    {m : scope_backend.Meta} {len : Usize} (hok : ArenasOK L nodes metas)
     (hlen : verified_arena.Arena.len nodes = ok len)
     (hcb : NodeChildrenBefore node len.val)
-    (hm : ∀ raw, RawOfNode (arenaCell nodes) node raw → MetaExact m raw)
+    (hm : ∀ raw, RawOfNode (arenaCell nodes) node raw → MetaExact m raw ∧
+      (m.polymorphic = false → raw.LevelsOK (LevelClosedA (arenaCell L))))
     (hn : verified_arena.Arena.push nodes node = ok nodes')
     (hmeta : verified_arena.Arena.push metas m = ok metas') :
-    ArenasOK nodes' metas' ∧ ArenaExtends nodes nodes' ∧ arenaCell nodes' len.val = some node := by
+    ArenasOK L nodes' metas' ∧ ArenaExtends nodes nodes' ∧ arenaCell nodes' len.val = some node := by
   have hl := arena_len_spec hlen
   have hb : arenaLen nodes + 1 ≤ Usize.max + 1 := by
     have := len.hBounds
@@ -315,7 +442,7 @@ theorem push_ok {nodes nodes' : verified_arena.Arena expr_ast.Node}
   have hdec0 : ∀ e : U32, e.val < len.val → ∃ raw, RawTermDenotes (arenaCell nodes) e raw :=
     fun e he => hok.decodes e (by rw [← hl]; exact he)
   have hcell : arenaCell nodes' len.val = some node := hc
-  refine ⟨⟨hw, hw1, by rw [hl1', hl', hok.len], ?_, ?_⟩, hx, hcell⟩
+  refine ⟨⟨hok.levelsWF, hw, hw1, by rw [hl1', hl', hok.len], ?_, ?_, ?_⟩, hx, hcell⟩
   · intro e he
     by_cases heq : e.val = len.val
     · obtain ⟨raw, hraw⟩ := rawOfNode_exists hcb hdec0
@@ -330,7 +457,7 @@ theorem push_ok {nodes nodes' : verified_arena.Arena expr_ast.Node}
     · rw [heq, hc1] at hmt
       cases hmt
       have hr := raw_inv (heq ▸ hcell) hraw
-      exact hm raw (rawOfNode_back hx hcb hdec0 hr)
+      exact (hm raw (rawOfNode_back hx hcb hdec0 hr)).1
     · rw [hother1 _ heq] at hmt
       have hlt : e.val < len.val := by
         have := arenaCell_some_lt hok.metasWF hmt
@@ -338,13 +465,27 @@ theorem push_ok {nodes nodes' : verified_arena.Arena expr_ast.Node}
       obtain ⟨raw0, h0⟩ := hdec0 e hlt
       rw [hraw.functional (h0.mono hx)]
       exact hok.exact e mt raw0 hmt h0
+  · intro e mt raw hmt hraw
+    by_cases heq : e.val = len.val
+    · rw [heq, hc1] at hmt
+      cases hmt
+      have hr := raw_inv (heq ▸ hcell) hraw
+      exact (hm raw (rawOfNode_back hx hcb hdec0 hr)).2
+    · rw [hother1 _ heq] at hmt
+      have hlt : e.val < len.val := by
+        have := arenaCell_some_lt hok.metasWF hmt
+        rw [hok.len, ← hl] at this; exact this
+      obtain ⟨raw0, h0⟩ := hdec0 e hlt
+      rw [hraw.functional (h0.mono hx)]
+      exact hok.poly e mt raw0 hmt h0
 
 #print axioms meta_of_exact
 #print axioms push_ok
 
-theorem free_variable_ok {s s' : scope_backend.Storage} {var i : U32} (hok : TermStoreOK s)
+theorem free_variable_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
+    {var i : U32} (hok : TermStoreOK L s)
     (h : scope_backend.Storage.free_variable s var = ok (some i, s')) :
-    TermStoreOK s' ∧ ArenaExtends s.nodes s'.nodes := by
+    TermStoreOK L s' ∧ ArenaExtends s.nodes s'.nodes := by
   obtain ⟨_, hx, _⟩ := free_variable_spec hok.wf h
   unfold scope_backend.Storage.free_variable at h
   obtain ⟨o, _, h⟩ := bind_eq_ok h
@@ -387,10 +528,13 @@ theorem free_variable_ok {s s' : scope_backend.Storage} {var i : U32} (hok : Ter
         obtain ⟨c, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
         have hfree : ∀ raw, RawOfNode (arenaCell s.nodes) (.Free var) raw →
-            MetaExact { m with free := val } raw := by
+            MetaExact { m with free := val } raw ∧
+              (({ m with free := val } : scope_backend.Meta).polymorphic = false →
+                raw.LevelsOK (LevelClosedA (arenaCell L))) := by
           intro raw hr
           simp only [RawOfNode] at hr
           subst hr
+          refine ⟨?_, fun _ => trivial⟩
           refine exact_of_default hm ?_ ?_ val ?_
           · rfl
           · intro _ h; exact h
@@ -402,10 +546,11 @@ theorem free_variable_ok {s s' : scope_backend.Storage} {var i : U32} (hok : Ter
         exact ⟨hok', hx⟩
     · cases Result.ok_injective h
 
-theorem storage_node_ok {s s' : scope_backend.Storage} {node : expr_ast.Node} {leaf uh : Bool}
-    {i : U32} (hok : TermStoreOK s)
+theorem storage_node_ok {L : verified_arena.Arena level_ast.Univ} {s s' : scope_backend.Storage}
+    {node : expr_ast.Node} {leaf uh : Bool} {i : U32} (hok : TermStoreOK L s)
+    (hleaf : leaf = false → NodeLevelsOK (LevelClosedA (arenaCell L)) node)
     (h : scope_backend.Storage.node s node leaf uh = ok (some i, s')) :
-    TermStoreOK s' ∧ ArenaExtends s.nodes s'.nodes := by
+    TermStoreOK L s' ∧ ArenaExtends s.nodes s'.nodes := by
   obtain ⟨_, hx, _⟩ := storage_node_spec hok.wf h
   unfold scope_backend.Storage.node at h
   split at h
@@ -442,7 +587,7 @@ theorem storage_node_ok {s s' : scope_backend.Storage} {node : expr_ast.Node} {l
           | some m =>
             obtain ⟨a, ha, h⟩ := bind_eq_ok h
             obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-            obtain ⟨hok', _, _⟩ := push_ok hok hlen hcb (fun raw hr => meta_of_exact hok ho1 hr) ha ha1
+            obtain ⟨hok', _, _⟩ := push_ok hok hlen hcb (fun raw hr => ⟨meta_of_exact hok ho1 hr, meta_of_poly hok hleaf ho1 hr⟩) ha ha1
             split at h
             · obtain ⟨_, _, h⟩ := bind_eq_ok h
               obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -454,9 +599,9 @@ theorem storage_node_ok {s s' : scope_backend.Storage} {node : expr_ast.Node} {l
 
 /-- `Terms::node` keeps `TermStoreOK`, and the new handle decodes to the expected raw term. -/
 theorem terms_node_ok {t t' : term.Terms} {node : expr_ast.Node} {i : U32} {r : RawTerm}
-    (hok : TermStoreOK t.scope) (hr : RawOfNode (arenaCell t.scope.nodes) node r)
+    (hok : TermStoreOK t.u.levels t.scope) (hr : RawOfNode (arenaCell t.scope.nodes) node r)
     (h : term.Terms.node t node = ok (i, t')) :
-    TermStoreOK t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
+    TermStoreOK t'.u.levels t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
       RawTermDenotes (arenaCell t'.scope.nodes) i r := by
   obtain ⟨_, hx, hu, hraw⟩ := node_raw hok.wf hr h
   refine ⟨?_, hx, hu, hraw⟩
@@ -473,8 +618,8 @@ theorem terms_node_ok {t t' : term.Terms} {node : expr_ast.Node} {i : U32} {r : 
     obtain ⟨_, _, hc⟩ := bind_eq_ok hc
     obtain ⟨b, _, hc⟩ := bind_eq_ok hc
     split at hc
-    · obtain ⟨leaf, _, hc⟩ := bind_eq_ok hc
-      exact (storage_node_ok hok hc).1
+    · obtain ⟨leaf, hleaf, hc⟩ := bind_eq_ok hc
+      exact (storage_node_ok hok (fun hf => parameters_false hok.levelsWF (hf ▸ hleaf)) hc).1
     · cases Result.ok_injective hc
 
 #print axioms terms_node_ok

@@ -18,13 +18,13 @@ namespace Layered.Check
 /-- A term store with decoded handles `rs` and local-variable handles `vs`. -/
 structure QS (t : term.Terms) (locals : alloc.vec.Vec (U32 × Option U32))
     (rs : List (U32 × RawTerm)) (vs : List (U32 × (U32 × RawTerm))) : Prop where
-  ok : StoreOK t.scope
+  ok : StoreOK t.u.levels t.scope
   raws : ∀ p ∈ rs, RawTermDenotes (arenaCell t.scope.nodes) p.1 p.2
   vars : ∀ p ∈ vs, VarOK t.scope.nodes locals p.1 p.2
 
 theorem QS.extend {t t' : term.Terms} {locals : alloc.vec.Vec (U32 × Option U32)}
     {rs : List (U32 × RawTerm)} {vs : List (U32 × (U32 × RawTerm))} {i : U32} {r : RawTerm}
-    (hq : QS t locals rs vs) (hok : StoreOK t'.scope) (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
+    (hq : QS t locals rs vs) (hok : StoreOK t'.u.levels t'.scope) (hx : ArenaExtends t.scope.nodes t'.scope.nodes)
     (hr : RawTermDenotes (arenaCell t'.scope.nodes) i r) : QS t' locals ((i, r) :: rs) vs where
   ok := hok
   raws := fun p hp => by
