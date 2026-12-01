@@ -53,22 +53,125 @@ unsafe def options (ws : Workspace) (targets : String) : IO Unit := do
       ("precompile", toJson mod.shouldPrecompile)])
   IO.println (Json.mkObj rows.toList).compress
 
+/-- Resolve one target name within package `pkg` (executable, library, custom target, or module). -/
+def resolveTargetInPkg (pkg : Package) (spec : String) (name : Name)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  let row (mods : Array Lake.Module) (exe : Json) :=
+    (Json.mkObj [("target", name.toString), ("modules", toJson (mods.map (·.name))), ("exe", exe)], mods)
+  if let some exe := pkg.findLeanExe? name then
+    return (#[row #[exe.root] (Json.mkObj [("root", toJson exe.root.name), ("file", toJson exe.file.toString)])], #[])
+  if let some lib := pkg.findLeanLib? name then
+    return (#[row (← lib.getModuleArray) Json.null], #[])
+  if let some decl := pkg.findTargetDecl? name then
+    if decl.kind.isAnonymous then
+      return (#[row #[] Json.null], #[(pkg.baseName, decl.name)])
+  if let some mod := pkg.findTargetModule? name then
+    return (#[row #[mod] Json.null], #[])
+  throw <| IO.userError s!"unknown target `{spec}` in {pkg.dir}"
+
+/-- Resolve a package's default targets. -/
+def resolvePkgDefaults (pkg : Package) : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  let mut rows := #[]
+  let mut custom := #[]
+  for name in pkg.defaultTargets do
+    let (r, c) ← resolveTargetInPkg pkg name.toString name
+    rows := rows ++ r
+    custom := custom ++ c
+  return (rows, custom)
+
+/-- Resolve a package specifier (`""` means root package). -/
+def resolvePkgSpec (ws : Workspace) (pkgSpec : String) : IO Package := do
+  if pkgSpec.isEmpty then
+    return ws.root
+  let name := stringToLegalOrSimpleName pkgSpec
+  if let some pkg := ws.findPackageByName? name then
+    return pkg
+  throw <| IO.userError s!"unknown package `{pkgSpec}` in {ws.dir}"
+
+/-- Resolve a target name across the workspace (exe, lib, custom target, package defaults, or module). -/
+def resolveTargetInWs (ws : Workspace) (spec : String) (name : Name)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  let row (mods : Array Lake.Module) (exe : Json) :=
+    (Json.mkObj [("target", name.toString), ("modules", toJson (mods.map (·.name))), ("exe", exe)], mods)
+  if let some exe := ws.findLeanExe? name then
+    return (#[row #[exe.root] (Json.mkObj [("root", toJson exe.root.name), ("file", toJson exe.file.toString)])], #[])
+  if let some lib := ws.findLeanLib? name then
+    return (#[row (← lib.getModuleArray) Json.null], #[])
+  if let some ⟨pkg, decl⟩ := ws.findTargetDecl? name then
+    if decl.kind.isAnonymous then
+      return (#[row #[] Json.null], #[(pkg.baseName, decl.name)])
+  if let some pkg := ws.findPackageByName? name then
+    return (← resolvePkgDefaults pkg)
+  if let some mod := ws.findTargetModule? name then
+    return (#[row #[mod] Json.null], #[])
+  throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+
+/-- Resolve one CLI target spec following `Lake/CLI/Build.lean` (`+Mod`, `.lean` file paths, `@pkg[/target]`,
+`pkg/target`, executables, libraries, custom targets, packages, or modules). -/
+def resolveSpec (ws : Workspace) (spec : String)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  let modRow (mod : Lake.Module) :=
+    (#[((Json.mkObj [("target", mod.name.toString), ("modules", toJson #[mod.name]), ("exe", Json.null)]), #[mod])], #[])
+  if spec.startsWith "+" then
+    let modName := (spec.drop 1).toString.toName
+    if let some mod := ws.findTargetModule? modName then
+      return modRow mod
+    throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+  if spec.startsWith "@" then
+    let rest := (spec.drop 1).toString
+    match rest.splitOn "/" with
+    | [pkgSpec] =>
+      let pkg ← resolvePkgSpec ws pkgSpec
+      return (← resolvePkgDefaults pkg)
+    | [pkgSpec, targetSpec] =>
+      let pkg ← resolvePkgSpec ws pkgSpec
+      if targetSpec.isEmpty then
+        return (← resolvePkgDefaults pkg)
+      if targetSpec.startsWith "+" then
+        let modName := (targetSpec.drop 1).toString.toName
+        if let some mod := pkg.findTargetModule? modName then
+          return modRow mod
+        throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+      return (← resolveTargetInPkg pkg spec (stringToLegalOrSimpleName targetSpec))
+    | _ =>
+      throw <| IO.userError s!"invalid target spec `{spec}`"
+  -- Existing file path (e.g. `Main.lean`, `src/Foo/Bar.lean`, `/abs/path/Foo.lean`).
+  if let some path ← resolvePath? spec then
+    if !(← path.isDir) then
+      if let some mod := ws.findModuleBySrc? path then
+        return modRow mod
+  -- `pkg/target` form when not a file path.
+  match spec.splitOn "/" with
+  | [pkgSpec, targetSpec] =>
+    if let some pkg := (if pkgSpec.isEmpty then some ws.root else ws.findPackageByName? (stringToLegalOrSimpleName pkgSpec)) then
+      if targetSpec.isEmpty then
+        return (← resolvePkgDefaults pkg)
+      if targetSpec.startsWith "+" then
+        let modName := (targetSpec.drop 1).toString.toName
+        if let some mod := pkg.findTargetModule? modName then
+          return modRow mod
+        throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+      return (← resolveTargetInPkg pkg spec (stringToLegalOrSimpleName targetSpec))
+    throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+  | [_] =>
+    return (← resolveTargetInWs ws spec (stringToLegalOrSimpleName spec))
+  | _ =>
+    throw <| IO.userError s!"unknown target `{spec}` in {ws.dir}"
+
 /-- The Lake targets `specs` (the root package's default targets when there are none), as `lake build` resolves a
-target's name: an executable (its root module, and its file), a library (its modules: roots and globs), or a module.
-Each with its JSON row: its `target`, its `modules`, and `exe`, its root and file, for an executable. -/
-def resolveTargets (ws : Workspace) (specs : List String) : IO (Array (Json × Array Lake.Module)) := do
-  -- A target's name as Lake's command line reads it (`lake exe testfloat-check`).
-  let names := if specs.isEmpty then ws.root.defaultTargets.toList else specs.map stringToLegalOrSimpleName
-  names.toArray.mapM fun name => do
-    let row (mods : Array Lake.Module) (exe : Json) :=
-      (Json.mkObj [("target", name.toString), ("modules", toJson (mods.map (·.name))), ("exe", exe)], mods)
-    if let some exe := ws.findLeanExe? name then
-      return row #[exe.root] (Json.mkObj [("root", toJson exe.root.name), ("file", toJson exe.file.toString)])
-    if let some lib := ws.findLeanLib? name then
-      return row (← lib.getModuleArray) Json.null
-    if let some mod := ws.findTargetModule? name then
-      return row #[mod] Json.null
-    throw <| IO.userError s!"unknown target `{name}` in {ws.dir}"
+target spec: an executable (its root module, and its file), a library (its modules: roots and globs), a custom Lake
+`target`, a `.lean` source file path, or a module. -/
+def resolveTargets (ws : Workspace) (specs : List String)
+    : IO (Array (Json × Array Lake.Module) × Array (Name × Name)) := do
+  if specs.isEmpty then
+    return (← resolvePkgDefaults ws.root)
+  let mut rows := #[]
+  let mut custom := #[]
+  for spec in specs do
+    let (r, c) ← resolveSpec ws spec
+    rows := rows ++ r
+    custom := custom ++ c
+  return (rows, custom)
 
 /-- Whether building library `lib` takes more than its modules: targets it needs first (`needs`, `extraDepTargets`,
 its package's) or what its modules' native code links (`moreLinkObjs`, `moreLinkLibs`, its package's `extern_lib`s). -/
@@ -78,16 +181,25 @@ def hasNatives (lib : LeanLib) : Bool :=
 
 /-- The build plan's rows of `mod` and the workspace modules it imports, directly or not, that `done` lacks, in
 import order: each module's name, source file, package, header as Lake's build reads it (`Lean.parseImports'`: whether
-it is a module of the module system and its imports, those of the toolchain included) and options. A module is in
-`done` once its row is in `rows`; `visiting` holds those whose imports are being visited, an import cycle. -/
+it is a module of the module system and its imports, those of the toolchain included), Lake-level warnings (such as
+importing a `requiresModuleSystem` package without `module`), and options. A module is in `done` once its row is in
+`rows`; `visiting` holds those whose imports are being visited, an import cycle. -/
 partial def visit (ws : Workspace) (frontend : OptionDecls) (mod : Lake.Module)
     (visiting : NameSet) : StateT (NameSet × Array Json) IO Unit := do
   if (← get).1.contains mod.name then return
   if visiting.contains mod.name then
     throw <| IO.userError s!"import cycle at {mod.name}"
   let header ← Lean.parseImports' (← IO.FS.readFile mod.leanFile) mod.leanFile.toString
+  let mut warnings : Array String := #[]
   for imp in header.imports do
     if let some dep := ws.findModule? imp.module then
+      if !header.isModule && !mod.allowNonModules && dep.requiresModuleSystem then
+        let msg :=
+          if mod.pkg.keyName == dep.pkg.keyName then
+            s!"warning: {mod.relLeanFile}: missing `module` header as required by the `requiresModuleSystem` option"
+          else
+            s!"warning: {mod.relLeanFile}: imports `{imp.module}` from package `{dep.pkg.prettyName}`, which is designed for use with the module system; consider adding `module` to the start of this file"
+        warnings := warnings.push msg
       visit ws frontend dep (visiting.insert mod.name)
   let file ← IO.FS.realPath mod.leanFile
   modify fun (done, rows) => (done.insert mod.name, rows.push <| Json.mkObj [
@@ -95,18 +207,19 @@ partial def visit (ws : Workspace) (frontend : OptionDecls) (mod : Lake.Module)
     ("module", toJson header.isModule), ("imports", toJson header.imports),
     ("settings", settingsJ frontend mod),
     -- Lake compiles and loads the module natively (`precompileModules` on its library or package).
-    ("precompile", toJson mod.shouldPrecompile)])
+    ("precompile", toJson mod.shouldPrecompile),
+    ("warnings", toJson warnings)])
 
 /-- The build plan of the Lake targets `specs` (`resolveTargets`), written to the file `out`: the root package, the
 targets' rows, the rows of their modules and of the workspace modules those import, directly or not, in import order
 (`visit`), then those of the other packages' modules the file `keep` lists, a name a line, that are still in the
 workspace (the modules of other packages earlier plans of the workspace took, so that the workspace's own modules,
-which build over the set of the plan's modules of other packages, keep it when the targets change); and `natives`: the
-libraries of the planned modules that take more than them (`hasNatives`), with their modules. A missing `keep` lists
-nothing. -/
+which build over the set of the plan's modules of other packages, keep it when the targets change); `natives`: the
+libraries of the planned modules that take more than them (`hasNatives`), with their modules; and `customTargets`:
+custom Lake `target` declarations requested directly. A missing `keep` lists nothing. -/
 unsafe def plan (ws : Workspace) (out keep : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
-  let targets ← resolveTargets ws specs
+  let (targets, custom) ← resolveTargets ws specs
   let kept ← if (← keep.pathExists) then IO.FS.lines keep else pure #[]
   let visitAll : StateT (NameSet × Array Json) IO Unit := do
     for (_, mods) in targets do
@@ -129,8 +242,24 @@ unsafe def plan (ws : Workspace) (out keep : System.FilePath) (specs : List Stri
     | none => libs := libs.push (mod.lib, #[name])
   let natives := libs.map fun (lib, mods) => Json.mkObj [("package", toJson lib.pkg.baseName),
     ("library", toJson lib.name), ("modules", toJson mods)]
+  let customTargets := custom.map fun (pkg, target) => Json.mkObj [("package", toJson pkg), ("target", toJson target)]
   IO.FS.writeFile out (Json.mkObj [("root", toJson ws.root.id?), ("targets", Json.arr (targets.map (·.1))),
-    ("modules", Json.arr rows), ("env", Json.arr env), ("natives", Json.arr natives)]).compress
+    ("modules", Json.arr rows), ("env", Json.arr env), ("natives", Json.arr natives),
+    ("customTargets", Json.arr customTargets)]).compress
+
+/-- Build custom Lake `target` declarations listed in `targetsFile` (one `PACKAGE TARGET` line each). -/
+unsafe def customTargets (ws : Workspace) (targetsFile : System.FilePath) : IO Unit := do
+  let specs ← (← IO.FS.lines targetsFile).mapM fun line => do
+    let [pkg, target] := line.splitOn " " | throw <| IO.userError s!"{targetsFile}: a line is a package and a target"
+    let some p := ws.packages.find? (·.baseName.toString == pkg) | throw <| IO.userError s!"no package {pkg} in {ws.dir}"
+    let some decl := p.findTargetDecl? target.toName | throw <| IO.userError s!"no target {target} in package {pkg}"
+    unless decl.kind.isAnonymous do
+      throw <| IO.userError s!"{target} in package {pkg} is not a custom target"
+    return (p, decl.name)
+  let _ ← ws.runBuild do
+    let jobs ← specs.mapM fun (pkg, name) => withCurrPackage pkg do
+      return (← (pkg.target name).fetch).toOpaque
+    return Job.mixArray jobs
 
 /-- The libraries the file `libraries` lists, a line `PACKAGE LIBRARY` each: each one's extra dependency targets built
 (its `extraDep` facet: `needs`, `extraDepTargets`, its package's), and what its precompiled modules' native code links
@@ -163,9 +292,12 @@ unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit 
 `leap-lake-options plan OUT PREFIX KEEP TARGET…`: the build plan of the Lake targets in the file OUT, with the other
 packages' modules the file KEEP lists (`plan`);
 `leap-lake-options natives LIBRARIES OUT PREFIX`: the native inputs of the libraries the file LIBRARIES lists, built,
-in the file OUT (`natives`). PREFIX is the toolchain's installation. -/
+in the file OUT (`natives`);
+`leap-lake-options custom-targets TARGETS PREFIX`: run custom Lake targets listed in TARGETS (`customTargets`).
+PREFIX is the toolchain's installation. -/
 unsafe def main : List String → IO Unit
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
   | "plan" :: out :: installPath :: keep :: specs => do plan (← loadWorkspaceHere installPath) out keep specs
   | ["natives", libraries, out, installPath] => do natives (← loadWorkspaceHere installPath) libraries out
-  | _ => throw <| IO.userError "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…` or `natives LIBRARIES OUT PREFIX`"
+  | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
+  | _ => throw <| IO.userError "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…`, `natives LIBRARIES OUT PREFIX` or `custom-targets TARGETS PREFIX`"
