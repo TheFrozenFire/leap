@@ -1,10 +1,12 @@
 import Layered.Nbe.Physical.Contracts
+import Layered.Nbe.Physical.KeyEnv
 
 /-!
 # Physical-Gate Proof 2: `eval_memo` + Closures (`Proof.Core.eval_memo*`)
 
-Proves `eval_memo_step` (parameterized by `FastKeyEnvSpec W`) and its three
-guarded-call closures (`closure`, `closure_1`, `closure_2`) on `Proof.Core`:
+Proves `eval_memo_step` (unconditionally discharging `fast_key_env` via
+`fast_key_env_spec`) and its three guarded-call closures (`closure`,
+`closure_1`, `closure_2`) on `Proof.Core`:
 - `has_free = true, short_bound ≠ 0` → `guarded closure`,
 - `has_free = true, short_bound = 0` → `View.root_of` + `local_eval` cache hit/miss + `Derives.eval_agree`,
 - `has_free = false` → `fast_key_env` + `scoped_eval` or `s.eval` cache hit/miss + `Derives.eval_agree`,
@@ -55,7 +57,7 @@ theorem eval_memo_closure2_step {W : World} {fs : Proof.Core.Functions}
 
 /-- Physical-gate step theorem for `nbe.Engine.eval_memo` on `Proof.Core`. -/
 theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
-    (hc : CoreContract W fs) (hfast : FastKeyEnvSpec W) :
+    (hc : CoreContract W fs) :
     EvalFnSpec W (Proof.Core.eval_memo (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_memo.eq_body]
   intro G Δ en en' env1 e σ r hinv hrep hallow h
@@ -143,7 +145,7 @@ theorem eval_memo_step {W : World} {fs : Proof.Core.Functions}
     simp only [Bool.false_eq_true, ↓reduceIte] at h
     have hnf : ¬ HasFree W e := hinv.world.metaHasFree vw e false hvw hb rfl
     obtain ⟨⟨r0, self1⟩, hfk, h⟩ := bind_eq_ok h
-    obtain ⟨G1, hp1, hfkOut⟩ := hfast hinv hrep hnf hallow hfk
+    obtain ⟨G1, hp1, hfkOut⟩ := fast_key_env_spec W hinv hrep hnf hallow hfk
     cases r0 with
     | Err e1 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)

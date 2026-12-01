@@ -107,6 +107,7 @@ theorem batch_a1_eval_app_loops_steps {W : World} {fs : Proof.Core.Functions}
 
 #print axioms CoreContract_admissible
 #print axioms physical_gate_six_steps
+#print axioms fast_key_env_spec
 #print axioms batch_a1_eval_core_steps
 #print axioms batch_a1_eval_app_loops_steps
 #print axioms eval_term_spec

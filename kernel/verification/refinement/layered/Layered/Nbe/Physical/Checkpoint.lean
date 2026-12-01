@@ -195,6 +195,8 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
     cp.envs = en.s.envs ∧
     cp.frame_values = alloc.vec.Vec.len en.s.frame_values ∧
     cp.frame_ids = en.s.frame_ids ∧
+    cp.exact_vars = en.s.exact_vars ∧
+    cp.sparse_envs = en.s.sparse_envs ∧
     cp.sparse_keys = en.s.sparse_keys ∧
     cp.complete_envs = en.s.complete_envs ∧
     cp.nats = alloc.vec.Vec.len en.s.nats ∧
@@ -230,8 +232,8 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
   obtain ⟨v, hv, h⟩ := bind_eq_ok h
   obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
   obtain ⟨ei, hei, h⟩ := bind_eq_ok h
-  obtain ⟨hm, _, h⟩ := bind_eq_ok h
-  obtain ⟨hm1, _, h⟩ := bind_eq_ok h
+  obtain ⟨hm, hhm, h⟩ := bind_eq_ok h
+  obtain ⟨hm1, hhm1, h⟩ := bind_eq_ok h
   obtain ⟨t, ht, h⟩ := bind_eq_ok h
   obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
   obtain ⟨hm2, hhm2, h⟩ := bind_eq_ok h
@@ -270,7 +272,10 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
     table_clone_eq (cp := BuiltinCopy Unit) clone_builtin_id x
   exact
     ⟨vec_clone_id clone_slot_id hv, rfl, rfl, vec_clone_id clone_envNode_id hv1, rfl,
-     env_index_clone_id hei, table_clone_id clone_envId_id ht, table_clone_id clone_builtin_id ht1,
+     env_index_clone_id hei,
+     hashmap_clone_id clone_u32_id (vec_clone_eq clone_u32_id) hhm,
+     hashmap_clone_id clone_builtin_id clone_envId_id hhm1,
+     table_clone_id clone_envId_id ht, table_clone_id clone_builtin_id ht1,
      rfl, hashmap_clone_id clone_arc_biguint_id clone_v_id hhm2, rfl, rfl,
      neu_index_clone_id hni, table_clone_id clone_v_id ht2, table_clone_id clone_v_id ht3,
      table_clone_id clone_v_id ht4, env_index_clone_id hei1, table_clone_id clone_u32_id ht5,
@@ -365,7 +370,8 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
     (hev : Evidence W G1.locals (G1.handles.val input) (.whnf a b))
     (hrest : nbe.reduction.ReductionCheckpoint.restore cp en1' input out = ok en2) :
     EnginePost W G Δ en0 en2 G1 ∧ ReadsVal (EngineRd en2) out b := by
-  obtain ⟨hcpVals, hcpSpines, hcpSpineArgs, hcpEnvs, hcpFv, hcpFids, hcpSpKeys, hcpCompEnvs,
+  obtain ⟨hcpVals, hcpSpines, hcpSpineArgs, hcpEnvs, hcpFv, hcpFids, hcpExVars, hcpSpEnvs,
+    hcpSpKeys, hcpCompEnvs,
     hcpNats, hcpNatIds, hcpSubsts, hcpLocals, hcpNeus, hcpHeads, hcpVars, hcpSorts, hcpExt,
     hcpSubIds, hcpLits, hcpSubLev, hcpSubList, hcpEval, hcpConsts, hcpConstInf, hcpConstSubL,
     hcpCt, hcpUnf, hcpInf, hcpTypes, hcpChecked, hcpStr, hcpProps, hcpEq, hcpUneq, hcpIncong, _,
@@ -394,7 +400,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
   have hniR : NeuIndexReady ni := neu_index_match_capacity_spec (hcpNeus ▸ hinv0.clearable.neus) hni
   obtain ⟨htEvalCl, htEvalSub⟩ := table_match_capacity_spec (hcpEval ▸ hinv0.clearable.eval) htEval
   obtain ⟨heiExtR, heiExtSub⟩ := env_index_match_capacity_spec (hcpExt ▸ hinv0.clearable.extended) heiExt
-  obtain ⟨heiFidsR, _⟩ := env_index_match_capacity_spec (hcpFids ▸ hinv0.clearable.frame_ids) heiFids
+  obtain ⟨heiFidsR, heiFidsSub⟩ := env_index_match_capacity_spec (hcpFids ▸ hinv0.clearable.frame_ids) heiFids
   have hspEq : vSpines = en0.s.spines :=
     vec_truncate_eq_of_prefix (fun i x hx => by rw [hs1]; exact hpost1.ext.spines i x hx) (hcpSpines ▸ hvSpines)
   have hspaEq : vSpineArgs = en0.s.spine_args :=
@@ -733,6 +739,12 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
         substRootsOrigin := (hinv0.cache.substRoots_mono hx02 hpost1.ghost hsubsEq).2
         scopes := fun key sc hlk => by
           rw [hs1] at hlk; exact hpost1.inv.cache.scopes key sc hlk
+        keyEnv := hinv0.cache.keyEnv.mono hx02 hpost1.ghost
+          (fun _ _ h => hcpExVars ▸ h)
+          (fun f hf => hcpFids ▸ heiFidsSub f hf)
+          (fun _ _ h => .inl h)
+          (fun _ _ _ h => hcpSpEnvs ▸ h)
+          (fun _ _ h => hcpSpKeys ▸ h)
         lists0 := by rw [hs1]; exact hpost1.inv.cache.lists0
         spines0 := by rw [hspEq]; exact hinv0.cache.spines0 }
   refine ⟨⟨?_, hx02, hpost1.ghost,

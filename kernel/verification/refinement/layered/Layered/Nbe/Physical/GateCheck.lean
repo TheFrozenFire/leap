@@ -26,7 +26,7 @@ block, all 14 components spanning the 6 gate functions (`eval_leaf`, `eval_memo`
 `apply`, `project`, `step` + `step.closure`, `whnf` + `observe_whnf` + `whnf_walk` +
 `whnf_walk_loop0` + `scoped_whnf`) satisfy their step obligations on `Proof.Core.body fs`. -/
 theorem physical_gate_six_steps {W : World} {fs : Proof.Core.Functions}
-    (hc : CoreContract W fs) (hfk : FastKeyEnvSpec W) :
+    (hc : CoreContract W fs) :
     EvalFnSpec W (Proof.Core.eval_leaf (Proof.Core.body fs)) ∧
     EvalFnSpec W (Proof.Core.eval_memo (Proof.Core.body fs)) ∧
     EvalClosureSpec W
@@ -51,7 +51,7 @@ theorem physical_gate_six_steps {W : World} {fs : Proof.Core.Functions}
     NeutralWhnfSpec W
       (Proof.Core.Kernel.nbe.reduction.Engine.scoped_whnf (Proof.Core.body fs)) :=
   ⟨eval_leaf_step hc,
-   eval_memo_step hc hfk,
+   eval_memo_step hc,
    eval_memo_closure_step hc,
    eval_memo_closure1_step hc,
    eval_memo_closure2_step hc,

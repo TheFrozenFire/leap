@@ -65,43 +65,6 @@ theorem Derives.applySpine_neutral_append {W : World} {Δ : Ctx} {ch : CHead}
     rw [List.append_assoc, List.singleton_append] at htail
     exact .applySpineCons hstep htail
 
-theorem origin_join_refines {a b o : LocalOrigin}
-    (ha : a.Refines o) (hb : b.Refines o) :
-    (a.join b).Refines o := by
-  intro Δ' hΔ'
-  exact (LocalOrigin.join_allows_refines (ha Δ' hΔ') (hb Δ' hΔ')).1
-
-theorem origin_joinList_allows {Δ : Ctx} {os : List LocalOrigin}
-    (hall : ∀ y ∈ os, y.Allows Δ) : (LocalOrigin.joinList os).Allows Δ := by
-  induction os with
-  | nil => trivial
-  | cons x xs ih =>
-    exact (LocalOrigin.join_allows_refines (hall x (List.mem_cons_self ..))
-      (ih (fun y hy => hall y (List.mem_cons_of_mem _ hy)))).1
-
-theorem origin_joinList_refines {os : List LocalOrigin} {o : LocalOrigin}
-    (hos : ∀ x ∈ os, x.Refines o) :
-    (LocalOrigin.joinList os).Refines o := by
-  induction os with
-  | nil => exact LocalOrigin.Refines.independent o
-  | cons x xs ih =>
-    exact origin_join_refines (hos x (List.mem_cons_self ..))
-      (ih (fun y hy => hos y (List.mem_cons_of_mem _ hy)))
-
-theorem origin_mem_joinList_refines {Δ : Ctx} {x : LocalOrigin} {os : List LocalOrigin}
-    (hx : x ∈ os) (hall : ∀ y ∈ os, y.Allows Δ) :
-    x.Refines (LocalOrigin.joinList os) := by
-  induction os with
-  | nil => cases hx
-  | cons y ys ih =>
-    have hy : y.Allows Δ := hall y (List.mem_cons_self ..)
-    have hys : (LocalOrigin.joinList ys).Allows Δ :=
-      origin_joinList_allows (fun z hz => hall z (List.mem_cons_of_mem _ hz))
-    have hsplit := LocalOrigin.join_allows_refines hy hys
-    rcases List.mem_cons.mp hx with rfl | hx'
-    · exact hsplit.2.1
-    · exact (ih hx' (fun z hz => hall z (List.mem_cons_of_mem _ hz))).trans hsplit.2.2
-
 private theorem slice_index_usize_eq' {α : Type} {s : Slice α} {i : Usize} {x : α}
     (h : Slice.index_usize s i = ok x) : s.val[i.val]? = some x := by
   have hlt : i.val < s.val.length := by
