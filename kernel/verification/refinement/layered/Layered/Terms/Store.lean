@@ -70,11 +70,47 @@ def AbstractOK (s : scope_backend.Storage) : Prop :=
     arenaCell s.nodes t.val = some (.Free v) ∧ RawTermDenotes (arenaCell s.nodes) e raw ∧
     RawTermDenotes (arenaCell s.nodes) r (raw.close v d.val)
 
+/-- Every `subst_cache` entry `(e, v, d) ↦ r` substitutes `v` for the loose variable `d` of `e`. -/
+def SubstOK (s : scope_backend.Storage) : Prop :=
+  ∀ e v d r, CacheHas s.subst_cache e v d r → ∃ te tv, RawTermDenotes (arenaCell s.nodes) e te ∧
+    RawTermDenotes (arenaCell s.nodes) v tv ∧ RawTermDenotes (arenaCell s.nodes) r (te.substOne tv d.val)
+
+/-- Every `block_cache` entry `(e, 0, d) ↦ r` substitutes the current arguments from depth `d`. -/
+def BlockOK (s : scope_backend.Storage) : Prop :=
+  ∀ e d r, CacheHas s.block_cache e 0#u32 d r → ∃ t args, RawTermDenotes (arenaCell s.nodes) e t ∧
+    List.Forall₂ (RawTermDenotes (arenaCell s.nodes)) s.values.val args ∧
+    RawTermDenotes (arenaCell s.nodes) r (t.substBlock args d.val)
+
+/-- The substitution arguments are terms of the store. -/
+def ValuesOK (s : scope_backend.Storage) : Prop :=
+  ∀ h ∈ s.values.val, ∃ r, RawTermDenotes (arenaCell s.nodes) h r
+
 /-- The term store invariant over the level arena `L`. -/
 structure StoreOK (L : verified_arena.Arena level_ast.Univ) (s : scope_backend.Storage) : Prop where
   terms : TermStoreOK L s
   freeNames : FreeNamesOK s
   abstracts : AbstractOK s
+  substs : SubstOK s
+  blocks : BlockOK s
+  values : ValuesOK s
+
+theorem SubstOK.mono {s s' : scope_backend.Storage} (h : SubstOK s) (hx : ArenaExtends s.nodes s'.nodes)
+    (hc : s'.subst_cache = s.subst_cache) : SubstOK s' := fun e v d r hh => by
+  rw [hc] at hh
+  obtain ⟨te, tv, h1, h2, h3⟩ := h e v d r hh
+  exact ⟨te, tv, h1.mono hx, h2.mono hx, h3.mono hx⟩
+
+theorem BlockOK.mono {s s' : scope_backend.Storage} (h : BlockOK s) (hx : ArenaExtends s.nodes s'.nodes)
+    (hc : s'.block_cache = s.block_cache) (hv : s'.values = s.values) : BlockOK s' := fun e d r hh => by
+  rw [hc] at hh
+  obtain ⟨t, args, h1, h2, h3⟩ := h e d r hh
+  exact ⟨t, args, h1.mono hx, by rw [hv]; exact h2.imp (fun _ _ hr => hr.mono hx), h3.mono hx⟩
+
+theorem ValuesOK.mono {s s' : scope_backend.Storage} (h : ValuesOK s) (hx : ArenaExtends s.nodes s'.nodes)
+    (hv : s'.values = s.values) : ValuesOK s' := fun x hx' => by
+  rw [hv] at hx'
+  obtain ⟨r, hr⟩ := h x hx'
+  exact ⟨r, hr.mono hx⟩
 
 theorem AbstractOK.mono {s s' : scope_backend.Storage} (h : AbstractOK s)
     (hx : ArenaExtends s.nodes s'.nodes) (hc : s'.abstract_cache = s.abstract_cache) :
@@ -197,7 +233,8 @@ theorem free_variable_store_ok {L : verified_arena.Arena level_ast.Univ}
           omega
         obtain ⟨_, _, _, hcnew, hother⟩ := arena_push_spec hok.terms.nodesWF hb ha
         have hv1 : i.val = arenaLen s.nodes := by rw [next_index_some ho2, hl]
-        refine ⟨⟨hterms, ⟨?_, ?_⟩, hok.abstracts.mono hx rfl⟩, hx⟩
+        refine ⟨⟨hterms, ⟨?_, ?_⟩, hok.abstracts.mono hx rfl, hok.substs.mono hx rfl, hok.blocks.mono hx rfl rfl,
+          hok.values.mono hx rfl⟩, hx⟩
         · intro v idx hh
           rcases cache_insert_has hc hh with ⟨rfl, _, _, rfl⟩ | hold
           · rw [hv1]; exact hcnew
@@ -283,10 +320,12 @@ theorem storage_node_store_ok {L : verified_arena.Arena level_ast.Univ}
               obtain ⟨th, _, h⟩ := bind_eq_ok h
               cases Result.ok_injective h
               have := hfn { s with nodes := a, «meta» := a1, hints := th } rfl rfl rfl
-              exact ⟨⟨hterms, this.1, this.2⟩, hx⟩
+              exact ⟨⟨hterms, this.1, this.2, hok.substs.mono hx rfl, hok.blocks.mono hx rfl rfl,
+                hok.values.mono hx rfl⟩, hx⟩
             · cases Result.ok_injective h
               have := hfn { s with nodes := a, «meta» := a1 } rfl rfl rfl
-              exact ⟨⟨hterms, this.1, this.2⟩, hx⟩
+              exact ⟨⟨hterms, this.1, this.2, hok.substs.mono hx rfl, hok.blocks.mono hx rfl rfl,
+                hok.values.mono hx rfl⟩, hx⟩
     · cases Result.ok_injective h
 
 #print axioms storage_node_store_ok
