@@ -12,7 +12,7 @@ curl -fsSL https://leap.mitscha-baude.at/install.sh | sh
 
 This installs the latest release into `~/.leap` and puts `leap` on your PATH (open a new shell afterwards). To install a specific release: `curl -fsSL https://leap.mitscha-baude.at/install.sh | sh -s -- v0.1.0`.
 
-Requirements: Linux on x86_64 with AVX2 (x86-64-v3), `git`, a C compiler (`cc`) and `nm`. You don't need Lean, elan or Rust: the release brings everything leap reads, including its own build of Lean core and the LLVM tools it compiles native code with. A release is about 730 MB compressed (about 2.5 GB unpacked).
+Requirements: Linux on x86_64 with AVX2 (x86-64-v3), `git`, a C compiler (`cc`) and `nm`. You don't need Lean, elan or Rust: the release brings everything leap reads, including its own build of Lean core and the LLVM tools it compiles native code with. A release is about 730 MB compressed (about 2.5 GB unpacked); a Mathlib project's first build downloads Mathlib's prebuilt dependencies (about 840 MB), and `~/.cache/leap` then takes about 14 GB.
 
 ## Use
 
@@ -82,7 +82,7 @@ Both are being worked on: the targets are memory below stock everywhere, then 5Ã
 ## Not yet
 
 - macOS and other platforms; Lean versions other than 4.35.
-- Prebuilt dependencies: there is no binary cache yet, so the first build of a Mathlib project builds Mathlib from source (about 50 minutes on 8 cores).
+- Prebuilt dependencies exist only for Mathlib's v4.35.0 (56a005855e, what `lake new NAME math` picks for this toolchain) and the packages below it: a project on another Mathlib builds it from source on its first build (about 50 minutes on 8 cores).
 - Mixing with stock: leap writes its own module artifacts, not `.olean` files, so stock Lean and Lake can't use what leap built. Using leap means using it for the project's whole build.
 - Lake commands other than building and running executables, such as `lake env`, `lake test` and `lake script`.
 
