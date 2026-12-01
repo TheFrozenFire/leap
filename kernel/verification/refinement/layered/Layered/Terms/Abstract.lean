@@ -67,7 +67,7 @@ theorem abstract_free_ok {t t' : term.Terms} {e var depth r : U32} (hok : StoreO
     obtain ⟨⟨target, t1⟩, hnode, h⟩ := bind_eq_ok h
     obtain ⟨hok1, hx1, hu1, _⟩ := terms_node_store_ok (node := .Free var) (r := .free var) hok rfl hnode
     have hcellT : arenaCell t1.scope.nodes target.val = some (.Free var) := by
-      obtain ⟨_, _, _, hf⟩ := terms_node_spec hok.terms.wf hnode
+      obtain ⟨_, _, _, hf, -⟩ := terms_node_spec hok.terms.wf hnode
       obtain ⟨old, hc, hs⟩ := hf
       cases old <;> simp only [NodeSame] at hs
       subst hs; exact hc

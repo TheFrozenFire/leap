@@ -119,7 +119,7 @@ theorem intern_ok {s s' : scope_backend.Storage} {sh : scope_store.Shape} {r : U
   · rw [hmk] at h
     simp only [bind_ok] at h
     obtain ⟨hst, hx⟩ := storage_node_store_ok hok (fun _ => make_node_levels hmk) (make_node_levels hmk) h
-    obtain ⟨_, _, hf⟩ := storage_node_spec hok.terms.wf h
+    obtain ⟨_, _, hf, -⟩ := storage_node_spec hok.terms.wf h
     exact ⟨hst, hx, found_raw hf (hraw.mono hx)⟩
 
 theorem shape_cell {s : scope_backend.Storage} {e : U32} {sh : scope_store.Shape} (hok : StoreOK L s)

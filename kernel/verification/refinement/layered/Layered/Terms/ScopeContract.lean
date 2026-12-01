@@ -82,7 +82,7 @@ theorem store_intern {s s' : scope_backend.Storage} {sh : scope_store.Shape} {o 
       | some i =>
         obtain ⟨hst, hx⟩ :=
           storage_node_store_ok hok (fun _ => make_node_levels hmo) (make_node_levels hmo) h
-        obtain ⟨_, _, hf⟩ := storage_node_spec hok.terms.wf h
+        obtain ⟨_, _, hf, -⟩ := storage_node_spec hok.terms.wf h
         refine ⟨hst, hx, storage_node_values h, fun r hr node' hmk => ?_⟩
         cases hr
         rw [hmo] at hmk

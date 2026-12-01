@@ -61,7 +61,7 @@ theorem checker_local_ok {ck ck' : check.Checker} {ty : U32} {val binder : Optio
       StoreOK t'.u.levels t'.scope ∧ ArenaExtends ck.en.t.scope.nodes t'.scope.nodes ∧ t'.u = ck.en.t.u ∧
         arenaCell t'.scope.nodes r.val = some (.Free i) := fun hn => by
     obtain ⟨hok1, hx1, hu1, _⟩ := terms_node_store_ok (node := .Free i) (r := .free i) hok rfl hn
-    obtain ⟨_, _, _, ⟨old, hc, hs⟩⟩ := terms_node_spec hok.terms.wf hn
+    obtain ⟨_, _, _, ⟨old, hc, hs⟩, -⟩ := terms_node_spec hok.terms.wf hn
     cases old <;> simp only [NodeSame] at hs
     subst hs
     exact ⟨hok1, hx1, hu1, hc⟩

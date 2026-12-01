@@ -54,7 +54,7 @@ theorem node_raw {t t' : term.Terms} {n : expr_ast.Node} {i : U32} {r : RawTerm}
     (h : term.Terms.node t n = ok (i, t')) :
     StorageWF t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
       RawTermDenotes (arenaCell t'.scope.nodes) i r := by
-  obtain ⟨hw, hx, hu, hf⟩ := terms_node_spec hwf h
+  obtain ⟨hw, hx, hu, hf, -⟩ := terms_node_spec hwf h
   exact ⟨hw, hx, hu, found_raw hf (hr.mono hx)⟩
 
 theorem app_raw {t t' : term.Terms} {f a i : U32} {rf ra : RawTerm} (hwf : StorageWF t.scope)

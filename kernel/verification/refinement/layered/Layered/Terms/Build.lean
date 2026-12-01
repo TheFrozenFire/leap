@@ -156,7 +156,7 @@ private theorem push_both {s : scope_backend.Storage} {node : expr_ast.Node}
     (ha : verified_arena.Arena.push s.nodes node = ok a)
     (ha1 : verified_arena.Arena.push s.«meta» m = ok a1) :
     InMemoryArenaWF a ∧ InMemoryArenaWF a1 ∧ arenaLen a1 = arenaLen a ∧ ArenaExtends s.nodes a ∧
-      arenaCell a len.val = some node := by
+      arenaCell a len.val = some node ∧ ArenaExtends s.«meta» a1 ∧ arenaLen a = len.val + 1 := by
   have hl := arena_len_spec hlen
   have hb : arenaLen s.nodes + 1 ≤ Usize.max + 1 := by
     have := len.hBounds
@@ -165,13 +165,14 @@ private theorem push_both {s : scope_backend.Storage} {node : expr_ast.Node}
       simp [Usize.max, Usize.numBits]
     omega
   obtain ⟨hw, hx, hl', hc, _⟩ := arena_push_spec hwf.nodes hb ha
-  obtain ⟨hw1, _, hl1', _, _⟩ := arena_push_spec hwf.metaWF (by rw [hwf.len]; exact hb) ha1
-  exact ⟨hw, hw1, by rw [hl1', hl', hwf.len], hx, by rw [hl]; exact hc⟩
+  obtain ⟨hw1, hx1, hl1', _, _⟩ := arena_push_spec hwf.metaWF (by rw [hwf.len]; exact hb) ha1
+  exact ⟨hw, hw1, by rw [hl1', hl', hwf.len], hx, by rw [hl]; exact hc, hx1, by rw [hl', hl]⟩
 
 theorem free_variable_spec {s s' : scope_backend.Storage} {var i : U32}
     (hwf : StorageWF s)
     (h : scope_backend.Storage.free_variable s var = ok (some i, s')) :
-    StorageWF s' ∧ ArenaExtends s.nodes s'.nodes ∧ arenaCell s'.nodes i.val = some (.Free var) := by
+    StorageWF s' ∧ ArenaExtends s.nodes s'.nodes ∧ arenaCell s'.nodes i.val = some (.Free var) ∧
+      ArenaExtends s.«meta» s'.«meta» ∧ (∀ k, arenaLen s.nodes ≤ k → k < arenaLen s'.nodes → k = i.val) := by
   unfold scope_backend.Storage.free_variable at h
   obtain ⟨o, _, h⟩ := bind_eq_ok h
   obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
@@ -208,7 +209,7 @@ theorem free_variable_spec {s s' : scope_backend.Storage} {var i : U32}
     obtain ⟨hp, idx, hidx, hcell⟩ := hhit _ rfl
     cases hp
     cases hidx
-    exact ⟨hwf, ArenaExtends.refl _, hcell⟩
+    exact ⟨hwf, ArenaExtends.refl _, hcell, ArenaExtends.refl _, fun k h1 h2 => absurd h2 (by omega)⟩
   | inl _ =>
     simp only [lift, bind_ok] at h
     split at h
@@ -222,9 +223,12 @@ theorem free_variable_spec {s s' : scope_backend.Storage} {var i : U32}
         obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
         obtain ⟨c, _, h⟩ := bind_eq_ok h
         cases Result.ok_injective h
-        obtain ⟨hw, hw1, hl, hx, hc⟩ := push_both hwf hlen ha ha1
-        refine ⟨⟨hw, hw1, hl⟩, hx, ?_⟩
-        rw [next_index_some ho2]; exact hc
+        obtain ⟨hw, hw1, hl, hx, hc, hxm, hla⟩ := push_both hwf hlen ha ha1
+        have hlv := arena_len_spec hlen
+        refine ⟨⟨hw, hw1, hl⟩, hx, ?_, hxm, fun k h1 h2 => ?_⟩
+        · rw [next_index_some ho2]; exact hc
+        · change k < arenaLen a at h2
+          rw [next_index_some ho2]; omega
     · cases Result.ok_injective h
 
 /-- `Storage::node` (`scope_backend.rs`): a returned index holds a node structurally equal to the
@@ -232,12 +236,13 @@ requested one, the node arena only grows, and `StorageWF` is kept. -/
 theorem storage_node_spec {s s' : scope_backend.Storage} {node : expr_ast.Node} {leaf uh : Bool}
     {i : U32} (hwf : StorageWF s)
     (h : scope_backend.Storage.node s node leaf uh = ok (some i, s')) :
-    StorageWF s' ∧ ArenaExtends s.nodes s'.nodes ∧ Found s'.nodes node i := by
+    StorageWF s' ∧ ArenaExtends s.nodes s'.nodes ∧ Found s'.nodes node i ∧
+      ArenaExtends s.«meta» s'.«meta» ∧ (∀ k, arenaLen s.nodes ≤ k → k < arenaLen s'.nodes → k = i.val) := by
   unfold scope_backend.Storage.node at h
   split at h
   · rename_i var
-    obtain ⟨hw, hx, hc⟩ := free_variable_spec hwf h
-    exact ⟨hw, hx, _, hc, NodeSame.refl _⟩
+    obtain ⟨hw, hx, hc, hxm, hnew⟩ := free_variable_spec hwf h
+    exact ⟨hw, hx, ⟨_, hc, NodeSame.refl _⟩, hxm, hnew⟩
   · obtain ⟨len, hlen, h⟩ := bind_eq_ok h
     obtain ⟨b, _, h⟩ := bind_eq_ok h
     split at h
@@ -262,7 +267,7 @@ theorem storage_node_spec {s s' : scope_backend.Storage} {node : expr_ast.Node} 
         simp only at hp1 hp2
         obtain rfl : i = id := Option.some.inj hp1
         subst hp2
-        exact ⟨hwf, ArenaExtends.refl _, hf⟩
+        exact ⟨hwf, ArenaExtends.refl _, hf, ArenaExtends.refl _, fun k h1 h2 => absurd h2 (by omega)⟩
       | inl _ =>
         obtain ⟨o, ho, h⟩ := bind_eq_ok h
         cases o with
@@ -274,7 +279,10 @@ theorem storage_node_spec {s s' : scope_backend.Storage} {node : expr_ast.Node} 
           | some m =>
             obtain ⟨a, ha, h⟩ := bind_eq_ok h
             obtain ⟨a1, ha1, h⟩ := bind_eq_ok h
-            obtain ⟨hw, hw1, hl, hx, hc⟩ := push_both hwf hlen ha ha1
+            obtain ⟨hw, hw1, hl, hx, hc, hxm, hla⟩ := push_both hwf hlen ha ha1
+            have hlv := arena_len_spec hlen
+            have hnew : ∀ k, arenaLen s.nodes ≤ k → k < arenaLen a → k = val.val := fun k h1 h2 => by
+              rw [next_index_some ho]; omega
             have hcell : arenaCell a i.val = some node := by
               split at h
               · obtain ⟨_, _, h⟩ := bind_eq_ok h
@@ -287,16 +295,17 @@ theorem storage_node_spec {s s' : scope_backend.Storage} {node : expr_ast.Node} 
             · obtain ⟨_, _, h⟩ := bind_eq_ok h
               obtain ⟨_, _, h⟩ := bind_eq_ok h
               cases Result.ok_injective h
-              exact ⟨⟨hw, hw1, hl⟩, hx, node, hcell, NodeSame.refl _⟩
+              exact ⟨⟨hw, hw1, hl⟩, hx, ⟨node, hcell, NodeSame.refl _⟩, hxm, hnew⟩
             · cases Result.ok_injective h
-              exact ⟨⟨hw, hw1, hl⟩, hx, node, hcell, NodeSame.refl _⟩
+              exact ⟨⟨hw, hw1, hl⟩, hx, ⟨node, hcell, NodeSame.refl _⟩, hxm, hnew⟩
     · cases Result.ok_injective h
 
 /-- `Terms::node` (`term.rs:182-186`). -/
 theorem terms_node_spec {t t' : term.Terms} {node : expr_ast.Node} {i : U32}
     (hwf : StorageWF t.scope) (h : term.Terms.node t node = ok (i, t')) :
     StorageWF t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
-      Found t'.scope.nodes node i := by
+      Found t'.scope.nodes node i ∧ ArenaExtends t.scope.«meta» t'.scope.«meta» ∧
+      (∀ k, arenaLen t.scope.nodes ≤ k → k < arenaLen t'.scope.nodes → k = i.val) := by
   unfold term.Terms.node at h
   obtain ⟨⟨o, s⟩, hc, h⟩ := bind_eq_ok h
   obtain ⟨i', hi', h⟩ := bind_eq_ok h
@@ -311,8 +320,8 @@ theorem terms_node_spec {t t' : term.Terms} {node : expr_ast.Node} {i : U32}
     obtain ⟨b, _, hc⟩ := bind_eq_ok hc
     split at hc
     · obtain ⟨leaf, _, hc⟩ := bind_eq_ok hc
-      obtain ⟨hw, hx, hf⟩ := storage_node_spec hwf hc
-      exact ⟨hw, hx, rfl, hf⟩
+      obtain ⟨hw, hx, hf, hxm, hnew⟩ := storage_node_spec hwf hc
+      exact ⟨hw, hx, rfl, hf, hxm, hnew⟩
     · cases Result.ok_injective hc
 
 
