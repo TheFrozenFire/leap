@@ -639,6 +639,7 @@ pub struct ZetaTrackSaved {
     transient: FxHashMap<defeq::DefEqKey, bool>,
     memo: Box<[(u32, u32, u64, Transparency)]>,
     infer_memo: Box<[(u32, u32, u64, bool)]>,
+    synth: synth::Answers,
 }
 
 /// A custom unfolding predicate on definitions (`Meta::can_unfold_custom`), which the engine lends itself to for the
@@ -766,7 +767,7 @@ pub struct Opts {
     pub max_heartbeats: u64,
     pub synth_max_heartbeats: u64,
     /// `synthInstance.maxSize`: the largest answer instance search keeps, in instances.
-    pub synth_max_size: u32,
+    pub synth_max_size: u64,
     /// `hygiene`
     pub hygiene: bool,
     /// `tactic.skipAssignedInstances`
@@ -939,6 +940,13 @@ impl Default for Opts {
     }
 }
 
+/// A `Nat` option's value, at most `u64::MAX`: Lean's `Nat` has no bound, and a limit no count reaches is the same
+/// limit.
+fn nat_option(name: &str, value: &str) -> u64 {
+    assert!(!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()), "{name}: number expected");
+    value.parse().unwrap_or(u64::MAX)
+}
+
 impl Opts {
     /// Reader options that can change unification or reduction under the same Meta configuration.
     pub(crate) fn defeq_options_key(&self) -> u8 {
@@ -1020,11 +1028,11 @@ impl Opts {
             "showInferredTerminationBy" => self.show_inferred_termination_by = on,
             "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
-            "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
-            "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
-            "synthInstance.maxSize" => self.synth_max_size = value.parse().expect("synthInstance.maxSize: number expected"),
-            "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
-            "maxUniverseOffset" => self.max_universe_offset = value.parse().expect("maxUniverseOffset: number expected"),
+            "maxHeartbeats" => self.max_heartbeats = nat_option(name, value),
+            "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = nat_option(name, value),
+            "synthInstance.maxSize" => self.synth_max_size = nat_option(name, value),
+            "maxRecDepth" => self.max_rec_depth = nat_option(name, value).min(u32::MAX as u64) as u32,
+            "maxUniverseOffset" => self.max_universe_offset = nat_option(name, value),
             "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
             "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
             "structure.strictResolutionOrder" => self.strict_resolution_order = on,
@@ -3475,7 +3483,8 @@ impl Meta {
         self.caches.ticks = ticks;
         let on = std::mem::replace(&mut self.zeta_delta, on);
         let set = std::mem::replace(&mut self.zeta_delta_set, set);
-        // Lean's `withZetaDeltaSet` runs a nonempty set on fresh caches (`withFreshCache`), the transient one included.
+        // Lean's `withZetaDeltaSet` runs a nonempty set on fresh caches (`withFreshCache`), the transient one included;
+        // the `synthInstance` answers of a set are keyed by it instead (`synth_cache_flags`).
         let transient = (!self.zeta_delta_set.is_empty()).then(|| std::mem::take(&mut self.dq.transient));
         ZetaSaved { on, set, keep, held: cur, transient }
     }
@@ -3647,7 +3656,8 @@ impl Meta {
         self.next_zeta_tracking_id += 1;
         let outer = self.zeta_tracked.replace(ZetaTracking { id: self.next_zeta_tracking_id, fvars: FxHashSet::default() });
         let transient = std::mem::take(&mut self.dq.transient);
-        ZetaTrackSaved { outer, caches, transient, memo, infer_memo }
+        let synth = std::mem::take(&mut self.synth.cache);
+        ZetaTrackSaved { outer, caches, transient, memo, infer_memo, synth }
     }
     /// The let variables `whnf` unfolded since `enter_zeta_tracking`. An enclosing tracking's set is as it was
     /// (`withResetZetaDeltaFVarIds`).
@@ -3659,6 +3669,7 @@ impl Meta {
         self.whnf_memo = saved.memo;
         self.infer_memo = saved.infer_memo;
         self.dq.transient = saved.transient;
+        self.synth.cache = saved.synth;
         tracking.map(|t| t.fvars).unwrap_or_default()
     }
     /// Run `f` with the current local context restored afterwards.

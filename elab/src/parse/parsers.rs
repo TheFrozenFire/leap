@@ -866,6 +866,8 @@ impl Parsers {
         // the other children have taken theirs. Keep the completed scopes for the files that use them.
         let mut live = FxHashMap::default();
         live.insert(0, self.builtin.clone());
+        // By layer: whether its scope went through a module not all of whose entries read.
+        let mut tainted = vec![false];
         if let Some(prefix) = finished.get(&0) {
             self.bases.insert(prefix.to_vec(), self.builtin.clone());
         }
@@ -876,9 +878,13 @@ impl Parsers {
             } else {
                 live[&parent].clone()
             };
-            self.apply_module(src, export, &mut scope, module);
+            // A module whose entries do not all read before any module is built (a parser alias or Lean-written parser
+            // its imports' initializers provide) is read again, with its importers' bases, after a module's header ran
+            // them: a failure here is not kept.
+            let complete = self.apply_module(src, export, &mut scope, module, Failures::Retry);
             let layer = index + 1;
-            if let Some(prefix) = finished.get(&layer) {
+            tainted.push(tainted[parent] || !complete);
+            if !tainted[layer] && let Some(prefix) = finished.get(&layer) {
                 self.bases.insert(prefix.to_vec(), scope.clone());
             }
             if children[layer] != 0 { live.insert(layer, scope); }
@@ -929,7 +935,7 @@ impl Parsers {
         if layer != checkpoint {
             let mut scope = self.checkpoint(checkpoint).clone();
             for module in &order[from..matched] {
-                self.apply_module(src, export, &mut scope, module.as_ref());
+                self.apply_module(src, export, &mut scope, module.as_ref(), Failures::Keep);
             }
             self.layers[layer] = Some(Box::new(scope));
         }
@@ -938,7 +944,7 @@ impl Parsers {
         let mut scope = self.checkpoint(layer).clone();
         for module in &order[matched..] {
             let module = module.as_ref();
-            self.apply_module(src, export, &mut scope, module);
+            self.apply_module(src, export, &mut scope, module, Failures::Keep);
             let next = self.layers.len();
             self.scopes.insert((layer, module.to_owned()), next);
             self.layers.push(None);
@@ -948,20 +954,25 @@ impl Parsers {
         layer
     }
 
-    fn apply_module(&mut self, src: &mut Src, export: &Export, scope: &mut Scope, module: &str) {
-        for (ns, entry) in self.module_entries(src, export, scope, module).iter() {
+    /// Apply module `module`'s entries to `scope`: whether all of them read.
+    fn apply_module(&mut self, src: &mut Src, export: &Export, scope: &mut Scope, module: &str, failures: Failures) -> bool {
+        let (entries, complete) = self.module_entries(src, export, scope, module, failures);
+        for (ns, entry) in entries.iter() {
             match ns {
                 None => scope.apply(entry),
                 Some(ns) => scope.scoped.entry(*ns).or_default().push_back(entry.clone()),
             }
         }
+        complete
     }
 
-    /// A module's entries, with the namespace each scoped one is scoped to, read once.
-    fn module_entries(&mut self, src: &mut Src, export: &Export, scope: &Scope, m: &str) -> Rc<Vec<(Option<Name>, Scoped)>> {
+    /// A module's entries, with the namespace each scoped one is scoped to, read once, and whether all of them read:
+    /// with [`Failures::Retry`], a module not all of whose entries read is read again the next time.
+    fn module_entries(&mut self, src: &mut Src, export: &Export, scope: &Scope, m: &str, failures: Failures) -> (Rc<Vec<(Option<Name>, Scoped)>>, bool) {
         if let Some(es) = self.modules.get(m) {
-            return es.clone();
+            return (es.clone(), true);
         }
+        let mut complete = true;
         let mut out = Vec::new();
         // The categories syntax may refer to: those in scope, and those the module declares before.
         let mut cats: FxHashSet<Name> = scope.cats.keys().copied().collect();
@@ -973,12 +984,15 @@ impl Parsers {
                     }
                     out.push((*ns, x))
                 }
-                Err(err) => self.failures.push((Name::ANON, format!("{m}: {err}"))),
+                Err(err) => {
+                    complete = false;
+                    if failures == Failures::Keep { self.failures.push((Name::ANON, format!("{m}: {err}"))); }
+                }
             }
         }
         let out = Rc::new(out);
-        self.modules.insert(m.to_string(), out.clone());
-        out
+        if complete || failures == Failures::Keep { self.modules.insert(m.to_string(), out.clone()); }
+        (out, complete)
     }
 
     /// An entry with its parser read (`ParserExtension.OLeanEntry.toEntry`), the categories in scope being
@@ -1071,6 +1085,16 @@ pub fn remove_parser(scope: &mut Scope, cat: Name, decl: Name) {
     t.trailing_parsers.retain(|x| x.0 != p);
 }
 
+/// What reading a module's parser entries does with an entry that does not read.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Failures {
+    /// Record it, and keep the module's other entries for good.
+    Keep,
+    /// Read the module again the next time: before a module's header ran its imports' initializers, which may provide
+    /// what the entry reads.
+    Retry,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1133,3 +1157,4 @@ mod tests {
         assert!(parsers.layers[c].is_none());
     }
 }
+

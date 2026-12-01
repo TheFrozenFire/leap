@@ -227,6 +227,8 @@ impl Meta {
         // Whether synthPending may nest further depends on the option as well as the depth.
         toks.push(self.opts.max_synth_pending_depth as u32);
         toks.push(self.cfg.bits());
+        // Whether a let variable of the context unfolds.
+        toks.push(self.zeta_delta as u32);
         toks.push(self.opts.synth_options_key() as u32);
         // Of the open namespaces only those with scoped instances change answers.
         let scoped = &self.xcache.scoped;

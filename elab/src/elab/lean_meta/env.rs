@@ -722,7 +722,7 @@ pub struct Exts {
     /// Entry chains containing build-module entries; dependency chains stay shared across module views.
     project_entry_keys: rustc_hash::FxHashSet<usize>,
     class_extension: Option<O>,
-    image_entry_tables: FxHashMap<usize, ImageEntryTable>,
+    image_entry_tables: FxHashMap<String, ImageEntryTable>,
     /// The `ModuleData` objects Lean code gets for artifact images ([`artifact_module_data`]): each view's image, level
     /// and fields made so far, and the object of each image and level.
     module_data_views: Vec<ModuleDataView>,
@@ -3764,17 +3764,16 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usiz
     owners.iter().filter_map(|m| header.by_native_module.get(m).copied()).min()
 }
 
-/// Build the import caches that depend only on the images: each persistent extension's image entry table.
-/// The build's zygote builds them before it forks, so that the processes it forks for the modules inherit
-/// them instead of each building its own. Per-module IR entries (`ir_entries`) stay lazy so unused IR
-/// sections are never faulted into the page cache.
+/// Build the import caches that depend only on the images: by name, the image entry table of each
+/// extension the images hold entries of. The build's zygote builds them before it forks, so that
+/// the processes it forks for the modules inherit them instead of each building its own. Per-module
+/// IR entries (`ir_entries`) stay lazy so unused IR sections are never faulted into the page cache.
 pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
-    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let pexts = State::reference_value(r);
-    for k in 0..unsafe { array_size(pexts.0) } {
-        let p = unsafe { array_get(pexts.0, k) };
-        let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-        image_entry_table(rt, ext_idx(unsafe { ctor_get(p, 0) }), &name)?;
+    // By name, for every extension the images hold entries of: one a module's header registers is registered only
+    // in the lane that builds the module, at an index of its own.
+    let names: Vec<String> = rt.host.im.entry_directory().map_err(|e| Trap(e.to_string()))?.keys().map(|n| n.to_string()).collect();
+    for name in names {
+        image_entry_table(rt, &name)?;
     }
     Ok(())
 }
@@ -4016,8 +4015,8 @@ pub(super) fn module_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
 }
 
 /// Build the indexed public/private views of an extension from its immutable sparse directory.
-fn image_entry_table<C: Core>(rt: &mut Rt<H<C>>, extension: usize, name: &str) -> R<ImageEntryTable> {
-    let slot = rt.host.exts.image_entry_tables.entry(extension);
+fn image_entry_table<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<ImageEntryTable> {
+    let slot = rt.host.exts.image_entry_tables.entry(name.to_string());
     match slot {
         std::collections::hash_map::Entry::Occupied(e) => Ok(e.get().clone()),
         std::collections::hash_map::Entry::Vacant(e) => {
@@ -5168,7 +5167,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
         | "Lean.Elab.PartialFixpoint.eqnInfoExt");
     let key = (rt.host.exts.dependency_layer, i);
     let scoped = scoped_descr(rt, i)?;
-    let image_table = image_entry_table(rt, i, &name)?;
+    let image_table = image_entry_table(rt, &name)?;
     if from_records {
         inc(p);
         if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, 0)) { dec(old); }
@@ -6326,7 +6325,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, module: Name, ext: O) -> R<O> {
         };
         (text.clone(), es)
     }).collect();
-    let image_table = image_entry_table(rt, i, &name)?;
+    let image_table = image_entry_table(rt, &name)?;
     let ir_images = &sources.ir_images;
     let present: Vec<usize> = match ir_images {
         Some(images) => image_table.present().iter().copied().chain(images.iter().copied()).collect(),
@@ -7150,30 +7149,31 @@ fn eval_const_in<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<u64> {
     };
     Ok(mk(1, &[v], 0) as u64)
 }
-/// The regular `[init]` initializers, in import order, of `images`, the images a running program did not import at its
-/// start (`MetaHost::pending_inits`): an import at run time runs them, once, as `runInitAttrs` does, which counts a
-/// module as run (`Leap.markModInitsRun`) when it reaches it. `Err`: the `IO.Error` the first failing one threw, which
-/// ends the import and leaves the images after it pending.
-fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, images: &[usize]) -> R<Result<(), O>> {
-    let mut reached = Vec::new();
-    let mut result = Ok(());
-    'images: for &i in images {
-        let inits = rt.host.pending_inits.remove(&i).expect("an image's pending initializers");
-        let name = rt.host.im.modules()[i].name;
-        inc(name);
-        reached.push(name);
-        for f in inits {
-            if let Err(e) = rt.run_init(f)? {
-                result = Err(e);
-                break 'images;
-            }
-        }
-    }
-    let names = State(lean_rt::prims::array::mk_array(&reached));
+/// `runInitAttrForMod` for image `image`, imported as `import` (an `EffectiveImport`, borrowed) into `env` (borrowed)
+/// under the options `opts` (borrowed): its regular `[init]` initializers that wait for an import
+/// (`MetaHost::pending_inits`), on the first import that reaches it, those of the import's phases (`Leap.initsToRun`),
+/// in declaration order. The image counts as run from then on (`Leap.markModInitsRun`), as stock counts a module
+/// (`interpretedModInits`): an initializer the phases left out never runs, its declaration uninitialized. `Err`: the
+/// `IO.Error` the first failing one threw, which ends the import.
+fn run_image_initializers<C: Core>(rt: &mut Rt<H<C>>, image: usize, env: O, opts: O, import: O) -> R<Result<(), O>> {
+    let Some(inits) = rt.host.pending_inits.remove(&image) else { return Ok(Ok(())) };
+    let name = rt.host.im.modules()[image].name;
+    inc(name);
+    let names = State(lean_rt::prims::array::mk_array(&[name]));
     let f = super::fun(rt, "Leap.markModInitsRun");
     let out = rt.call_borrowing(f, &[names.0 as u64, bx(0) as u64])? as O;
     dec(est_value(rt, out, "the imported modules' initializers")?);
-    Ok(result)
+    let decls: Vec<O> = inits.iter().map(|&f| { let n = rt.fns[f as usize].name; inc(n); n }).collect();
+    let decls = State(lean_rt::prims::array::mk_array(&decls));
+    let g = super::fun(rt, "Leap.initsToRun");
+    let runs = State(rt.call_borrowing(g, &[env as u64, opts as u64, import as u64, decls.0 as u64])? as O);
+    for (k, f) in inits.into_iter().enumerate() {
+        if unbx(unsafe { array_get(runs.0, k) }) == 0 { continue; }
+        if let Err(e) = rt.run_pending_init(f)? {
+            return Ok(Err(e));
+        }
+    }
+    Ok(Ok(()))
 }
 
 /// Whether `n` has a regular `[init]` initializer in `env` (borrowed): `getRegularInitFnNameFor?`.
@@ -7185,21 +7185,20 @@ fn regular_init_fn<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<bool> {
     dec(init);
     Ok(some)
 }
-/// Lean's `runInitAttrs` on module `module`'s environment: the regular initializers of the images among its imports that
-/// a running program did not import at its start ([`run_image_initializers`]), then those of the build's modules it
-/// imports (`Leap.runModuleInits`, each `[init]` declaration at most once in the process); the other images ran theirs
-/// when the runtime started, as their native code does. What the initializers register (extensions, attributes) is in
-/// the states computed afterwards. `Err`: the `IO.Error` an initializer threw, owned, as `importModules`' error.
+/// Lean's `runInitAttrs` on module `module`'s environment: `runInitAttrForMod` for each module of its import closure
+/// in import order, an image's regular initializers that wait for an import ([`run_image_initializers`]) or a build
+/// module's (`Leap.runModuleInits`, each `[init]` declaration at most once in the process); the images of the startup
+/// roots' closure ran theirs when the runtime started (`STARTUP_ROOTS`), as stock's executable runs those of the
+/// modules it links. What the initializers register (extensions, attributes) is in the states computed afterwards.
+/// `Err`: the `IO.Error` an initializer threw, owned, as `importModules`' error.
 pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<(), O>> {
     let env_root = environment(rt, module)?;
     let (header, srcs) = {
         let i = imported(rt, module)?;
         (i.header.0, i.srcs.clone())
     };
-    let images: Vec<usize> = srcs.iter().filter_map(|(src, _)| match src { Src::Image(i) => Some(*i as usize), Src::Build(_) => None })
-        .filter(|i| rt.host.pending_inits.contains_key(i)).collect();
-    let builds = srcs.iter().any(|(s, _)| matches!(s, Src::Build(_)));
-    if images.is_empty() && !builds {
+    let waiting = |rt: &Rt<H<C>>, src: &Src| match src { Src::Image(i) => rt.host.pending_inits.contains_key(&(*i as usize)), Src::Build(_) => true };
+    if !srcs.iter().any(|(src, _)| waiting(rt, src)) {
         return Ok(Ok(()));
     }
     let f = rt.host.fns.run_module_inits;
@@ -7208,14 +7207,17 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
     let registered = registered_extensions(rt)?;
     rt.initializing += 1;
     let r = (|| {
-        if let Err(e) = run_image_initializers(rt, &images)? {
-            return Ok(Err(e));
-        }
         for (k, (src, _)) in srcs.iter().enumerate() {
-            if !matches!(src, Src::Build(_)) {
+            if !waiting(rt, src) {
                 continue;
             }
             let m = unsafe { array_get(modules, k) };
+            if let Src::Image(i) = src {
+                if let Err(e) = run_image_initializers(rt, *i as usize, env_root.0, opts, m)? {
+                    return Ok(Err(e));
+                }
+                continue;
+            }
             inc(opts);
             let out = rt.call(f, &[env_root.argument(rt, f, 0), opts as u64, m as u64, bx(k) as u64, bx(0) as u64])? as O;
             // `EST.Out.ok ()` or `EST.Out.error e`.
@@ -7254,6 +7256,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
         if j == i { dec(*s); }
         j != i
     });
+    rt.host.exts.imported_states.retain(|&(_, j), _| j != i);
     forget_states(rt);
     rt.host.exts.realizations.finish_initializers(module);
     r
@@ -7295,6 +7298,7 @@ fn run_init_in<C: Core>(rt: &mut Rt<H<C>>, env: O, decl: O, init: O) -> R<u64> {
             }
             fs[k] = f;
         }
+        rt.uninitialized.remove(&fs[0]);
         rt.inits.insert(fs[0], fs[1]);
         rt.init_order.push(fs[0]);
         Ok(match rt.run_inits().pop() {

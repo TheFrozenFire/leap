@@ -1587,7 +1587,7 @@ impl Meta {
             return true;
         }
         let now = self.heartbeats();
-        if self.opts.max_heartbeats != 0 && now.saturating_sub(self.hb.core_init) > self.opts.max_heartbeats * 1000 {
+        if self.opts.max_heartbeats != 0 && now.saturating_sub(self.hb.core_init) > self.opts.max_heartbeats.saturating_mul(1000) {
             self.hb.timeout = Some(super::Timeout::Core);
             return true;
         }
@@ -1596,7 +1596,7 @@ impl Meta {
     /// The typeclass budget (`synthInstance.maxHeartbeats`) of a running search, which Lean checks between its steps.
     pub(crate) fn over_synth_budget(&mut self) -> bool {
         let Some(s) = self.hb.synth_init else { return false };
-        if self.opts.synth_max_heartbeats != 0 && self.heartbeats().saturating_sub(s) > self.opts.synth_max_heartbeats * 1000 {
+        if self.opts.synth_max_heartbeats != 0 && self.heartbeats().saturating_sub(s) > self.opts.synth_max_heartbeats.saturating_mul(1000) {
             self.hb.timeout = Some(super::Timeout::Synth);
             return true;
         }
