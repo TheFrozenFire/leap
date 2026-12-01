@@ -1260,10 +1260,11 @@ pub struct Info {
     /// The attributes each module gave declarations of other modules (Lean's `indirectModUseExt` entries): the
     /// module, the declaration and the attribute.
     pub indirect_mod_uses: crate::shared::Shared<FxHashSet<(u32, Name, String)>>,
-    /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): the
-    /// eliminator by whether it is for `induction` and the head constants of the targets' types,
-    /// later entries replacing earlier ones. Scoped entries are left out.
-    pub custom_eliminators: SharedMap<(bool, Vec<Name>), Name>,
+    /// `@[induction_eliminator]` and `@[cases_eliminator]` (Lean's `customEliminatorExt`): by whether it is for
+    /// `induction` and the head constants of the targets' types, the eliminators the modules seen registered, each
+    /// with its module, in load order. Lean's entry is the one latest in the current module's import order
+    /// (`custom_eliminator`), which load order need not follow. Scoped entries are left out.
+    pub custom_eliminators: SharedMap<(bool, Vec<Name>), Vec<(u32, Name)>>,
     /// `@[ext]` theorems (Lean's `extExtension`), in import order.
     pub ext_theorems: im::Vector<ExtEntry>,
     /// `@[refl]` lemmas (Lean's `reflExt`) with the discrimination tree keys of their relation, in
@@ -1361,7 +1362,7 @@ impl Info {
 struct View {
     red: Reducibility,
     default_instances: SharedMap<Name, Vec<(Name, u32)>>,
-    custom_eliminators: SharedMap<(bool, Vec<Name>), Name>,
+    custom_eliminators: SharedMap<(bool, Vec<Name>), Vec<(u32, Name)>>,
     ext_theorems: im::Vector<ExtEntry>,
     congr_thms: SharedMap<Name, Vec<CongrThm>>,
     refl_lemmas: im::Vector<(Name, Vec<crate::meta::discr::Key>)>,
@@ -1768,7 +1769,7 @@ impl Info {
             // the imported index again.
             if shared_red && matches!(a, Added::Red(..)) { continue; }
             if private || !matches!(a, Added::DefaultInstance { inst, .. } if names.is_private(*inst)) {
-                self.apply(a.clone());
+                self.apply(m, a.clone());
             }
         }
         for i in instances.iter() {

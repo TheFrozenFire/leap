@@ -71,7 +71,7 @@ impl Info {
                 _ => false,
             };
             if sees(m, private_name) {
-                self.apply(a);
+                self.apply(m, a);
             }
         }
         self.set_instance_view(names, &sees);
@@ -82,8 +82,8 @@ impl Info {
             }
         }
     }
-    /// Take up an entry a module added into the maps a declaration seeing it consults.
-    pub(super) fn apply(&mut self, a: Added) {
+    /// Take up an entry module `m` added into the maps a declaration seeing it consults.
+    pub(super) fn apply(&mut self, m: u32, a: Added) {
         match a {
             Added::Red(n, r) => {
                 self.red.insert(n, r);
@@ -91,7 +91,7 @@ impl Info {
             Added::ScopedRed { name, status, scope } => self.red.add_extra(Some(scope), name, status),
             Added::DefaultInstance { class, inst, prio } => self.default_instances.entry(class).or_default().push((inst, prio)),
             Added::CustomEliminator { induction, types, elim } => {
-                self.custom_eliminators.insert((induction, types), elim);
+                self.custom_eliminators.entry((induction, types)).or_default().push((m, elim));
             }
             Added::Ext(e) => self.ext_theorems.push_back(e),
             Added::Congr { fun, thm } => {
@@ -242,7 +242,7 @@ impl Info {
         self.apply_record(names, r, module, None);
         for i in added..self.added.len() {
             let a = self.added[i].1.clone();
-            self.apply(a);
+            self.apply(module, a);
         }
         self.instances.len() > instances
     }

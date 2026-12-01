@@ -26,6 +26,18 @@ fn import_env_takes_declarations_of_its_own() {
     check_project(&[("CompPoly", include_str!("../fixtures/import_env_replay.lean"))]);
 }
 
+/// Of the entries two imports make for one key, a module sees the one later in its import order, as Lean's import
+/// adds them, not the one the build loaded later: the build loads `Bivariate.Bytes` (eliminator B) before
+/// `Data.Bytes.Bias` (eliminator A), which the module imports first, so `cases` takes eliminator B.
+#[test]
+fn custom_eliminators_follow_the_import_order() {
+    check_project(&[
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/custom_eliminator_b.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/custom_eliminator_a.lean")),
+        ("CompPoly", include_str!("../fixtures/custom_eliminator_import_order.lean")),
+    ]);
+}
+
 /// Lean code's `importModules` is the environment of its imports alone: a constant of the importing module is neither
 /// found nor listed there, its extensions have their initial states without `loadExts` and the imported ones with it,
 /// and an import of the importing module itself is an error.
