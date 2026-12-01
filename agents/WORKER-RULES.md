@@ -4,7 +4,7 @@ leap (`~/code/leap`, zksecurity/leap, push to `main`) is a fast Lean 4.35 stack 
 
 ## What to optimize
 
-Gregor's targets: peak memory below stock's, leap building all Lean code end to end, and builds 5× faster than stock in wall time (full builds on the same machine, as the dashboard's wall-time chart shows; the instruction span is a diagnostic, not the target), with speed the lowest priority of the three for now.
+Gregor's targets: peak memory below stock's (what matters is how much RAM the build uses: the measure is peak anonymous memory of the whole build, cgroup anon, against stock's `lake build` on the same machine, with total Pss at the peak as the second check; the page-cache part of peakMemory is not a target), leap building all Lean code end to end, and builds 5× faster than stock in wall time (full builds on the same machine, as the dashboard's wall-time chart shows; the instruction span is a diagnostic, not the target), with speed the lowest priority of the three for now.
 The milestone is met: `leap build` builds all of Mathlib and CompPoly, CompStark and the Aeneas library from fresh checkouts and an empty cache, end to end with no stock contribution (no stock binary runs and no stock artifact is read; the toolchain itself is leap-built), and every module matches stock on declarations. v0.1.0 is tagged (51feaef7be, 11-30, a clean full nightly on a commit that passed the CI). Stock is only the outside reference.
 
 The goal is a correct and complete Lean 4.35 elaborator, not passing the boards: the boards and failing modules only point at what to work on next. The unit of work is a whole Lean component, ported in full: an attribute, a command, a tactic, a piece of `simp`, structure elaboration, the equation compiler, and so on.

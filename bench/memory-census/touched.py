@@ -37,7 +37,7 @@ def directory(path):
 
 
 def kind(path):
-    if path.endswith('.leap'):
+    if path.endswith(('.leap', '.oleap')):
         return 'artifact (dependencies)' if '/deps/' in path else 'artifact (own)'
     for k in ('.olean', '.ir', '.so', 'term-index', 'nodes.bin', 'name_', 'kernel.image', 'consts.bin', '.leap-terms'):
         if k in path:

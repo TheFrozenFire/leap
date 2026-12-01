@@ -118,6 +118,7 @@ class LspClient:
     _stderr_thread: threading.Thread | None = field(default=None, init=False)
     stderr_lines: list[str] = field(default_factory=list, init=False)
     diagnostics: DiagnosticAccumulator = field(default_factory=DiagnosticAccumulator, init=False)
+    diag_events: list[dict[str, Any]] = field(default_factory=list, init=False)
     progress_events: list[dict[str, Any]] = field(default_factory=list, init=False)
     server_requests: list[dict[str, Any]] = field(default_factory=list, init=False)
     other_notifications: list[dict[str, Any]] = field(default_factory=list, init=False)
@@ -174,6 +175,7 @@ class LspClient:
                     if method == "textDocument/publishDiagnostics" and isinstance(params, dict):
                         with self._lock:
                             self.diagnostics.apply(params)
+                            self.diag_events.append(params)
                     elif method == "$/lean/fileProgress" and isinstance(params, dict):
                         with self._lock:
                             self.progress_events.append(params)
@@ -187,7 +189,7 @@ class LspClient:
                     q.put({"__eof__": True})
                 self._pending.clear()
 
-    def request(self, method: str, params: Any = None, timeout: float | None = None) -> dict[str, Any]:
+    def request_async(self, method: str, params: Any = None) -> tuple[int, queue.Queue]:
         with self._lock:
             req_id = self._next_id
             self._next_id += 1
@@ -197,6 +199,9 @@ class LspClient:
         if params is not None:
             msg["params"] = params
         self._send_raw(msg)
+        return req_id, q
+
+    def await_response(self, method: str, req_id: int, q: queue.Queue, timeout: float | None = None) -> dict[str, Any]:
         try:
             resp = q.get(timeout=timeout or self.timeout)
         except queue.Empty as exc:
@@ -210,6 +215,10 @@ class LspClient:
                 f"[{self.label}] server closed stdout while waiting for {method}\nstderr:\n{stderr_tail}"
             )
         return resp
+
+    def request(self, method: str, params: Any = None, timeout: float | None = None) -> dict[str, Any]:
+        req_id, q = self.request_async(method, params)
+        return self.await_response(method, req_id, q, timeout=timeout)
 
     def notify(self, method: str, params: Any = None) -> None:
         msg: dict[str, Any] = {"jsonrpc": "2.0", "method": method}
@@ -1074,6 +1083,174 @@ def run_stale_dep_session(client: LspClient, ws_dir: Path) -> dict[str, Any]:
     }
 
 
+def run_restart_session(cmd: list[str], ws_dir: Path, label: str, timeout: float) -> dict[str, Any]:
+    """Differential suite for server restart, Restart File (both orders), in-flight & closed-file
+    error codes, old-session RPC calls, immediate Restart File progress/diagnostic clearing,
+    and clean stderr."""
+    dep_path = ws_dir / "RestartWs" / "Dep.lean"
+    main_path = ws_dir / "RestartWs" / "Main.lean"
+    lakefile = ws_dir / "lakefile.toml"
+    uri_dep = path_to_uri(dep_path)
+    uri_main = path_to_uri(main_path)
+    main_text = "import RestartWs.Dep\n\ntheorem checkAnswer : answer = 42 := by\n  rfl\n"
+
+    # Reset workspace state before running this server.
+    lakefile.write_text(
+        'name = "RestartWs"\ndefaultTargets = ["RestartWs"]\n\n[[lean_lib]]\nname = "RestartWs"\n',
+        encoding="utf-8",
+    )
+    dep_path.write_text("def answer : Nat := 42\n", encoding="utf-8")
+    main_path.write_text(main_text, encoding="utf-8")
+
+    def start_client() -> LspClient:
+        c = LspClient(cmd=cmd, cwd=ws_dir, label=label, timeout=timeout)
+        c.start()
+        c.initialize(path_to_uri(ws_dir))
+        return c
+
+    def rpc_connect(c: LspClient) -> str:
+        resp = c.request("$/lean/rpc/connect", {"uri": uri_main})
+        if "error" in resp or not isinstance(resp.get("result", {}).get("sessionId"), str):
+            raise AssertionError(f"[{label}] rpc/connect failed: {resp}")
+        return resp["result"]["sessionId"]
+
+    def rpc_goals(c: LspClient, sid: str) -> dict[str, Any]:
+        return c.request(
+            "$/lean/rpc/call",
+            {
+                "textDocument": {"uri": uri_main},
+                "position": {"line": 3, "character": 2},
+                "sessionId": sid,
+                "method": "Lean.Widget.getInteractiveGoals",
+                "params": {
+                    "textDocument": {"uri": uri_main},
+                    "position": {"line": 3, "character": 2},
+                },
+            },
+        )
+
+    def goals_ok(resp: dict[str, Any]) -> bool:
+        return "error" not in resp and isinstance((resp.get("result") or {}).get("goals"), list) and len(resp["result"]["goals"]) > 0
+
+    all_stderr: list[str] = []
+
+    # 1. Initial server session
+    c1 = start_client()
+    try:
+        c1.did_open(uri_main, main_text, version=1, dependency_build_mode="once")
+        c1.wait_for_diagnostics(uri_main, 1)
+        sid1 = rpc_connect(c1)
+        init_goals_ok = goals_ok(rpc_goals(c1, sid1))
+        c1.did_close(uri_main)
+        if c1.shutdown_and_exit() != 0:
+            raise AssertionError(f"[{label}] server 1 non-zero exit")
+    finally:
+        c1.close()
+        all_stderr.extend(c1.stderr_lines)
+
+    # 2. Order A: Lakefile change -> Server Restart -> Restart File (with stale dep + in-flight + closed-file + old-session RPC)
+    lakefile.write_text(lakefile.read_text(encoding="utf-8") + "\n# touched\n", encoding="utf-8")
+    c2 = start_client()
+    try:
+        c2.did_open(uri_main, main_text, version=1, dependency_build_mode="once")
+        c2.wait_for_diagnostics(uri_main, 1)
+        # Calling RPC with old server's session ID must return RpcNeedsReconnect (-32900)
+        old_after_server_restart = rpc_goals(c2, sid1).get("error", {}).get("code")
+        sid2 = rpc_connect(c2)
+        sid_changed_server_restart = sid2 != sid1
+        after_server_restart_ok = goals_ok(rpc_goals(c2, sid2))
+        time.sleep(0.5)
+
+        # Modify Dep.lean and trigger stale-dependency diagnostic
+        dep_path.write_text("def answer : Nat := 42\n-- changed for rebuild\n", encoding="utf-8")
+        c2.notify("workspace/didChangeWatchedFiles", {"changes": [{"uri": uri_dep, "type": 2}]})
+        has_stale = lambda ds: any("Restart File" in (d.get("message") or "") for d in ds)
+        wait_for_diag_predicate(c2, uri_main, has_stale, timeout=15.0)
+
+        # Start an in-flight request that will be pending when didClose arrives (exact infoview race)
+        with c2._lock:
+            prog_mark = len(c2.progress_events)
+            diag_mark = len(c2.diag_events)
+        inflight_id, inflight_q = c2.request_async(
+            "textDocument/waitForDiagnostics", {"uri": uri_main, "version": 9999}
+        )
+        time.sleep(0.05)
+
+        # Restart File step 1: didClose -> in-flight request must fail with ContentModified (-32801)
+        c2.did_close(uri_main)
+        inflight_resp = c2.await_response("textDocument/waitForDiagnostics", inflight_id, inflight_q)
+        inflight_code = inflight_resp.get("error", {}).get("code")
+
+        # Request arriving while file is closed (between didClose and didOpen) must return ContentModified (-32801)
+        closed_file_code = rpc_goals(c2, sid2).get("error", {}).get("code")
+
+        # Restart File step 2: didOpen with dependencyBuildMode="once"
+        c2.did_open(uri_main, main_text, version=1, dependency_build_mode="once")
+        c2.wait_for_diagnostics(uri_main, 1)
+
+        with c2._lock:
+            restart_progs = [e for e in c2.progress_events[prog_mark:] if e.get("textDocument", {}).get("uri") == uri_main]
+            restart_diags = [e for e in c2.diag_events[diag_mark:] if e.get("uri") == uri_main]
+
+        saw_cleared_stale = any(len(e.get("diagnostics", [])) == 0 for e in restart_diags)
+        saw_processing_before_done = (
+            len(restart_progs) >= 2
+            and any(len(e.get("processing", [])) > 0 for e in restart_progs[:-1])
+            and len(restart_progs[-1].get("processing", [])) == 0
+        )
+
+        # Old RPC session ID from before Restart File must return RpcNeedsReconnect (-32900)
+        old_after_restart_file = rpc_goals(c2, sid2).get("error", {}).get("code")
+        sid3 = rpc_connect(c2)
+        sid_changed_restart_file = sid3 != sid2
+        after_restart_file_ok = goals_ok(rpc_goals(c2, sid3))
+
+        # 3. Order B (reverse): Restart File first, then Server Restart
+        c2.did_close(uri_main)
+        c2.did_open(uri_main, main_text, version=1, dependency_build_mode="once")
+        c2.wait_for_diagnostics(uri_main, 1)
+        sid4 = rpc_connect(c2)
+        rev_restart_file_ok = goals_ok(rpc_goals(c2, sid4))
+        c2.did_close(uri_main)
+        if c2.shutdown_and_exit() != 0:
+            raise AssertionError(f"[{label}] server 2 non-zero exit")
+    finally:
+        c2.close()
+        all_stderr.extend(c2.stderr_lines)
+
+    c3 = start_client()
+    try:
+        c3.did_open(uri_main, main_text, version=1, dependency_build_mode="once")
+        c3.wait_for_diagnostics(uri_main, 1)
+        old_after_rev_server = rpc_goals(c3, sid4).get("error", {}).get("code")
+        sid5 = rpc_connect(c3)
+        rev_server_restart_ok = goals_ok(rpc_goals(c3, sid5))
+        c3.did_close(uri_main)
+        if c3.shutdown_and_exit() != 0:
+            raise AssertionError(f"[{label}] server 3 non-zero exit")
+    finally:
+        c3.close()
+        all_stderr.extend(c3.stderr_lines)
+
+    return {
+        "init_goals_ok": init_goals_ok,
+        "old_after_server_restart": old_after_server_restart,
+        "sid_changed_server_restart": sid_changed_server_restart,
+        "after_server_restart_ok": after_server_restart_ok,
+        "inflight_code": inflight_code,
+        "closed_file_code": closed_file_code,
+        "saw_cleared_stale": saw_cleared_stale,
+        "saw_processing_before_done": saw_processing_before_done,
+        "old_after_restart_file": old_after_restart_file,
+        "sid_changed_restart_file": sid_changed_restart_file,
+        "after_restart_file_ok": after_restart_file_ok,
+        "rev_restart_file_ok": rev_restart_file_ok,
+        "old_after_rev_server": old_after_rev_server,
+        "rev_server_restart_ok": rev_server_restart_ok,
+        "stderr_lines": all_stderr,
+    }
+
+
 def run_features_session(client: LspClient, file_path: Path) -> dict[str, Any]:
     """Post-M3 differential suite: completion + completionItem/resolve + import completion,
     documentHighlight, documentSymbol, foldingRange, signatureHelp, semanticTokens (full & range),
@@ -1473,7 +1650,17 @@ def main() -> int:
     ap.add_argument("--leap", required=True, help="Leap server command, e.g. '/path/to/leap-elab serve'")
     ap.add_argument(
         "--suite",
-        choices=["lifecycle", "diagnostics", "interactive", "widgets", "features", "refs", "stale-dep", "workspace"],
+        choices=[
+            "lifecycle",
+            "diagnostics",
+            "interactive",
+            "widgets",
+            "features",
+            "refs",
+            "stale-dep",
+            "restart",
+            "workspace",
+        ],
         default="lifecycle",
     )
     ap.add_argument("--cwd", type=Path, help="Workspace directory (required for --suite workspace)")
@@ -1551,6 +1738,44 @@ def main() -> int:
                 print("\n".join(diffs), file=sys.stderr)
                 return 1
             print("PASS stale-dep")
+            return 0
+
+    if args.suite == "restart":
+        with tempfile.TemporaryDirectory(prefix="leap-lsp-restart-") as tmp:
+            ws = Path(tmp) / "ws"
+            (ws / "RestartWs").mkdir(parents=True)
+            (ws / "RestartWs.lean").write_text("import RestartWs.Main\n", encoding="utf-8")
+            results: dict[str, dict[str, Any]] = {}
+            for label, cmd in [("stock", stock_cmd), ("leap", leap_cmd)]:
+                results[label] = run_restart_session(cmd, ws, label, args.timeout)
+            diffs: list[str] = []
+            for key in (
+                "init_goals_ok",
+                "old_after_server_restart",
+                "sid_changed_server_restart",
+                "after_server_restart_ok",
+                "inflight_code",
+                "closed_file_code",
+                "saw_cleared_stale",
+                "saw_processing_before_done",
+                "old_after_restart_file",
+                "sid_changed_restart_file",
+                "after_restart_file_ok",
+                "rev_restart_file_ok",
+                "old_after_rev_server",
+                "rev_server_restart_ok",
+            ):
+                if results["stock"][key] != results["leap"][key]:
+                    diffs.append(
+                        f"{key} differs: stock={results['stock'][key]} leap={results['leap'][key]}"
+                    )
+            if results["leap"]["stderr_lines"]:
+                diffs.append(f"leap printed unexpected stderr lines: {results['leap']['stderr_lines']!r}")
+            print(json.dumps(results, indent=2))
+            if diffs:
+                print("\n".join(diffs), file=sys.stderr)
+                return 1
+            print("PASS restart")
             return 0
 
     if args.suite == "refs":

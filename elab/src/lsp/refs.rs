@@ -26,7 +26,8 @@ pub struct RawImportInfo {
 }
 
 /// Workspace module metadata supplied by the Lake `Plan` for unopened modules.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub struct WorkspaceModuleInfo {
     pub name: String,
     pub uri: String,

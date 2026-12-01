@@ -11,6 +11,8 @@ while IFS= read -r -d '' kv; do
   case ${kv%%=*} in PWD|OLDPWD|SHLVL|_|INVOCATION_ID|JOURNAL_STREAM|SYSTEMD_EXEC_PID) continue ;; esac
   export "$kv" 2> /dev/null || true
 done < "$J/env"
+# A caller's temporary directory may not outlive it (an agent harness's, removed on its restart).
+[ -d "${TMPDIR:-/tmp}" ] || export TMPDIR=/tmp
 mapfile -d '' argv < "$J/argv"
 cwd=$(cat "$J/cwd")
 kind=$(cat "$J/kind")

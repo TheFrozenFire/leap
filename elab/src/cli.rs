@@ -217,6 +217,15 @@ enum LogStream {
     Other,
 }
 
+/// Terminal ANSI output mode (matching Lake's `--ansi` / `--no-ansi`).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+enum AnsiMode {
+    #[default]
+    Auto,
+    Ansi,
+    NoAnsi,
+}
+
 /// Resolved per-build logging and execution settings derived from [`CliOptions`].
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 struct BuildCfg {
@@ -227,10 +236,20 @@ struct BuildCfg {
     jobs: Option<usize>,
     reconfigure: bool,
     no_cache: bool,
+    use_ansi: bool,
 }
 
 impl BuildCfg {
     fn new(stream: LogStream, opts: &CliOptions) -> Self {
+        use std::io::IsTerminal;
+        let use_ansi = match opts.ansi {
+            AnsiMode::Ansi => true,
+            AnsiMode::NoAnsi => false,
+            AnsiMode::Auto => match stream {
+                LogStream::Build => std::io::stdout().is_terminal(),
+                LogStream::Other => std::io::stderr().is_terminal(),
+            },
+        };
         Self {
             stream,
             verbosity: opts.verbosity,
@@ -239,6 +258,7 @@ impl BuildCfg {
             jobs: opts.jobs,
             reconfigure: opts.reconfigure,
             no_cache: opts.no_cache || opts.offline,
+            use_ansi,
         }
     }
 
@@ -269,6 +289,7 @@ struct CliOptions {
     reconfigure: bool,
     no_cache: bool,
     offline: bool,
+    ansi: AnsiMode,
 }
 
 impl Default for CliOptions {
@@ -284,6 +305,7 @@ impl Default for CliOptions {
             reconfigure: false,
             no_cache: false,
             offline: false,
+            ansi: AnsiMode::Auto,
         }
     }
 }
@@ -404,8 +426,16 @@ impl CliOptions {
                     no_val(i)?;
                     self.offline = true;
                 }
+                "--ansi" => {
+                    no_val(i)?;
+                    self.ansi = AnsiMode::Ansi;
+                }
+                "--no-ansi" => {
+                    no_val(i)?;
+                    self.ansi = AnsiMode::NoAnsi;
+                }
                 // Standard Lake flags whose semantics leap already satisfies or treats as benign no-ops.
-                "--allow-empty" | "--keep-toolchain" | "--ansi" | "--no-ansi" | "--old" | "--rehash" | "--fail-fast" => {
+                "--allow-empty" | "--keep-toolchain" | "--old" | "--rehash" | "--fail-fast" => {
                     no_val(i)?;
                 }
                 _ => return Err(format!("unknown option `{arg}` (run `leap --help` for usage)")),
@@ -606,6 +636,7 @@ fn cleanup_temp_dirs() {
 }
 
 fn exit_clean(code: i32) -> ! {
+    clear_any_transient();
     cleanup_temp_dirs();
     std::process::exit(code)
 }
@@ -900,6 +931,10 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let (workspace, _) = opts.workspace_dir();
             let workspace = std::path::absolute(&workspace).expect("the workspace's directory");
             validate_workspace_dir(&workspace);
+            if opts.verbosity == Verbosity::Verbose {
+                // SAFETY: `serve` has not spawned any threads yet.
+                unsafe { std::env::set_var("LEAP_VERBOSE", "1"); }
+            }
             let _ = std::env::set_current_dir(&workspace);
             crate::lsp::serve(&after_dd, true)
         }
@@ -1272,7 +1307,7 @@ fn run_self_update(args: &[String], leading: &CliOptions) -> i32 {
 }
 
 /// Non-intrusive, zero-latency check for a newer release: reads `~/.cache/leap/latest-check.json` and prints
-/// a one-line hint on interactive stderr when a newer release is known, refreshing the cache asynchronously
+/// a one-line hint on interactive stdout when a newer release is known, refreshing the cache asynchronously
 /// at most once per day. Skipped in `lake` mode, non-TTY output, quiet/offline runs, dev builds, and when
 /// `LEAP_NO_UPDATE_CHECK` is set.
 fn maybe_hint_update(as_lake: bool, quiet: bool, offline: bool) {
@@ -1281,7 +1316,7 @@ fn maybe_hint_update(as_lake: bool, quiet: bool, offline: bool) {
         || quiet
         || offline
         || std::env::var_os("LEAP_NO_UPDATE_CHECK").is_some()
-        || !std::io::stderr().is_terminal()
+        || !std::io::stdout().is_terminal()
     {
         return;
     }
@@ -1300,7 +1335,7 @@ fn maybe_hint_update(as_lake: bool, quiet: bool, offline: bool) {
         if let Some(latest) = val["latest"].as_str()
             && is_newer_release(latest, &current)
         {
-            eprintln!("note: leap {latest} is available (you have {current}); run `leap update` to upgrade");
+            println!("note: leap {latest} is available (you have {current}); run `leap update` to upgrade");
         }
     }
     if needs_refresh {
@@ -1448,11 +1483,13 @@ fn cache_workspace(workspace: &Path) -> Workspace {
 }
 
 fn fail(message: &str) -> ! {
+    clear_any_transient();
     eprintln!("error: {message}");
     exit_clean(1)
 }
 
 fn fail_usage(message: &str) -> ! {
+    clear_any_transient();
     eprintln!("error: {message}");
     exit_clean(2)
 }
@@ -1717,7 +1754,7 @@ impl Workspace {
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
         let leap = std::env::current_exe().expect("this executable");
         if !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
-            log_line(cfg, "Preparing workspace resolver (one-time)...");
+            log_progress(cfg, "Preparing workspace resolver (one-time)...");
         }
         let resolver = resolver(&self.base, &[]);
         // The resolver's githash ([`resolver_githash`]) is this process's: the plan cache observes it as the run does.
@@ -1727,10 +1764,10 @@ impl Workspace {
         let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path) };
         self.cached_plan.set(cached.is_some());
         if let Some(plan) = cached {
-            log_line(cfg, "Using cached workspace plan.");
+            log_progress(cfg, "Using cached workspace plan.");
             return Ok(plan);
         }
-        log_line(cfg, "Resolving workspace...");
+        log_progress(cfg, "Resolving workspace...");
         let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string(),
             self.kept().display().to_string()];
         args.extend(targets.iter().cloned());
@@ -1743,6 +1780,7 @@ impl Workspace {
             return Err(PlanError::Failed(output));
         }
         if !output.is_empty() && cfg.show_info() {
+            clear_any_transient();
             match cfg.stream {
                 LogStream::Build => std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output"),
                 LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
@@ -1808,7 +1846,7 @@ impl Workspace {
             let pkgs = format_dep_packages(&dependencies);
             let n = dependencies.len();
             let noun = if n == 1 { "module" } else { "modules" };
-            log_line(
+            log_progress(
                 cfg,
                 &format!("Building dependency set ({n} {noun}{pkgs}; one-time build, cached across projects)..."),
             );
@@ -1820,7 +1858,7 @@ impl Workspace {
             if !dependencies.is_empty() {
                 let n = dependencies.len();
                 let noun = if n == 1 { "module" } else { "modules" };
-                log_line(cfg, &format!("Dependencies cached ({n} {noun})."));
+                log_progress(cfg, &format!("Dependencies cached ({n} {noun})."));
             }
             if first.exists() {
                 std::fs::remove_dir_all(&first).expect("remove the earlier build");
@@ -1870,14 +1908,14 @@ impl Workspace {
             if !is_deps && !unbuilt.is_empty() {
                 let n = unbuilt.len();
                 let noun = if n == 1 { "module" } else { "modules" };
-                log_line(cfg, &format!("Workspace modules up to date ({n} {noun} cached)."));
+                log_progress(cfg, &format!("Workspace modules up to date ({n} {noun} cached)."));
             }
             report_build_rows(&self.dir, plan, out, cfg, is_deps)
         } else {
             if !is_deps {
                 let n = unbuilt.len();
                 let noun = if n == 1 { "module" } else { "modules" };
-                log_line(cfg, &format!("Building workspace ({n} {noun})..."));
+                log_progress(cfg, &format!("Building workspace ({n} {noun})..."));
             }
             let mut build = Command::new(std::env::current_exe().expect("this executable"));
             let targets: Vec<&str> = modules.iter().filter(|m| !present.contains(m.as_str())).map(String::as_str).collect();
@@ -1938,7 +1976,7 @@ impl Workspace {
                 })));
         std::fs::write(&list, &lines).unwrap_or_else(|e| fail(&format!("{}: {e}", list.display())));
         if !unchanged {
-            log_line(cfg, "Building native libraries...");
+            log_progress(cfg, "Building native libraries...");
             self.build_natives(&list, &built, cfg);
         }
         self.link_natives_of(plan, &built, &path);
@@ -2047,6 +2085,10 @@ impl Workspace {
             if !manifest.iter().all(|i| i.module == m.header.module || hashes.get(&i.module) == Some(&i.hash)) { continue; }
             let to = crate::artifact::path(&store, &m.hash);
             if !to.exists() {
+                if let Some(parent) = to.parent() {
+                    std::fs::create_dir_all(parent)
+                        .unwrap_or_else(|e| fail(&format!("{}: {e}", parent.display())));
+                }
                 std::fs::hard_link(&m.path, &to).or_else(|_| std::fs::copy(&m.path, &to).map(drop))
                     .unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
             }
@@ -2254,31 +2296,95 @@ fn exe_output_path(ws_dir: &Path, exe_file: &Path) -> PathBuf {
     ws_dir.join(exe_file)
 }
 
-fn write_log_line(stream: LogStream, line: &str) {
-    use std::io::Write;
+/// Which stream currently holds an unterminated ANSI transient progress line (`0 = none`, `1 = stdout`, `2 = stderr`).
+static TRANSIENT_STREAM: std::sync::atomic::AtomicU8 = std::sync::atomic::AtomicU8::new(0);
+
+const ANSI_CLEAR_LINE: &str = "\x1B[2K\r";
+
+fn stream_code(stream: LogStream) -> u8 {
     match stream {
+        LogStream::Build => 1,
+        LogStream::Other => 2,
+    }
+}
+
+fn clear_transient_on(stream: LogStream, w: &mut dyn std::io::Write) {
+    let code = stream_code(stream);
+    if TRANSIENT_STREAM
+        .compare_exchange(
+            code,
+            0,
+            std::sync::atomic::Ordering::AcqRel,
+            std::sync::atomic::Ordering::Acquire,
+        )
+        .is_ok()
+    {
+        let _ = w.write_all(ANSI_CLEAR_LINE.as_bytes());
+    }
+}
+
+fn clear_any_transient() {
+    use std::io::Write;
+    let prev = TRANSIENT_STREAM.swap(0, std::sync::atomic::Ordering::AcqRel);
+    match prev {
+        1 => {
+            let mut out = std::io::stdout().lock();
+            let _ = out.write_all(ANSI_CLEAR_LINE.as_bytes());
+            let _ = out.flush();
+        }
+        2 => {
+            let mut err = std::io::stderr().lock();
+            let _ = err.write_all(ANSI_CLEAR_LINE.as_bytes());
+            let _ = err.flush();
+        }
+        _ => {}
+    }
+}
+
+fn chalk_ansi(code: &str, text: &str) -> String {
+    format!("\x1B[{code}m{text}\x1B[m")
+}
+
+fn write_log_line(cfg: BuildCfg, line: &str, transient: bool) {
+    use std::io::Write;
+    let mut write_to = |w: &mut dyn Write| {
+        if cfg.use_ansi && transient {
+            let _ = write!(w, "{ANSI_CLEAR_LINE}{line}");
+            TRANSIENT_STREAM.store(stream_code(cfg.stream), std::sync::atomic::Ordering::Release);
+        } else {
+            clear_transient_on(cfg.stream, w);
+            let _ = writeln!(w, "{line}");
+        }
+        let _ = w.flush();
+    };
+    match cfg.stream {
         LogStream::Build => {
             let mut out = std::io::stdout().lock();
-            let _ = writeln!(out, "{line}");
-            let _ = out.flush();
+            write_to(&mut out);
         }
         LogStream::Other => {
             let mut err = std::io::stderr().lock();
-            let _ = writeln!(err, "{line}");
-            let _ = err.flush();
+            write_to(&mut err);
         }
     }
 }
 
 fn log_line(cfg: BuildCfg, line: &str) {
     if cfg.show_info() {
-        write_log_line(cfg.stream, line);
+        write_log_line(cfg, line, false);
+    }
+}
+
+/// Ephemeral build-phase status banner: replaced in place on a TTY, plain line otherwise.
+fn log_progress(cfg: BuildCfg, line: &str) {
+    if cfg.show_info() {
+        write_log_line(cfg, line, true);
     }
 }
 
 fn log_warn(cfg: BuildCfg, line: &str) {
     if cfg.out_level <= LogLevel::Warning {
-        write_log_line(cfg.stream, line);
+        write_log_line(cfg, line, false);
     }
 }
 
@@ -2427,7 +2533,8 @@ fn emit_status_row(
     let row_failed = status != Some("built") || has_error || log_failed;
     let has_output = row_failed || max_lv.is_some_and(|lv| lv >= cfg.out_level);
     let cached = row["cached"] == true;
-    let show_cached = is_deps || cfg.is_verbose();
+    let show_cached = cfg.is_verbose();
+    let _ = is_deps;
     let show_job = has_output || (cfg.show_progress() && (!cached || show_cached));
     if !show_job {
         return None;
@@ -2456,14 +2563,21 @@ fn emit_status_row(
         LogStream::Other => Box::new(std::io::stderr().lock()),
     };
     let failed = row_failed.then(|| m.to_owned());
-    let written = match status {
-        // A module the user's cache had: summed up after the build ([`Workspace::run`]), listed when verbose.
-        Some("built") if cached && !has_output => if cfg.is_verbose() { writeln!(w, "{icon} {progress} Cached {m}") } else { Ok(()) },
-        Some("built") if cached && !has_error => writeln!(w, "{icon} {progress} Replayed {m}"),
-        Some("built") if !has_error => writeln!(w, "{icon} {progress} Built {m}{elapsed}"),
-        _ => writeln!(w, "✖ {progress} Building {m}{elapsed}"),
+    let header = match status {
+        Some("built") if cached && !has_output => format!("{icon} {progress} Cached {m}"),
+        Some("built") if cached && !has_error => format!("{icon} {progress} Replayed {m}"),
+        Some("built") if !has_error => format!("{icon} {progress} Built {m}{elapsed}"),
+        _ => format!("✖ {progress} Building {m}{elapsed}"),
     };
-    written.expect("write the build's log");
+    let styled_header = format_status_header(&header, cfg.use_ansi, row_failed, has_output, max_lv);
+    if cfg.use_ansi && !has_output {
+        write!(w, "{ANSI_CLEAR_LINE}{styled_header}").expect("write the build's log");
+        TRANSIENT_STREAM.store(stream_code(cfg.stream), std::sync::atomic::Ordering::Release);
+        let _ = w.flush();
+        return failed;
+    }
+    clear_transient_on(cfg.stream, &mut *w);
+    writeln!(w, "{styled_header}").expect("write the build's log");
     if has_output {
         let min_msg_lv = if row_failed { LogLevel::Trace } else { cfg.out_level };
         for (severity, line) in &lines {
@@ -2478,6 +2592,31 @@ fn emit_status_row(
     }
     let _ = w.flush();
     failed
+}
+
+fn format_status_header(
+    header: &str,
+    use_ansi: bool,
+    row_failed: bool,
+    has_output: bool,
+    max_lv: Option<LogLevel>,
+) -> String {
+    if !use_ansi {
+        return header.to_owned();
+    }
+    let color = if row_failed {
+        "1;31"
+    } else if has_output {
+        match max_lv {
+            Some(LogLevel::Error) => "1;31",
+            Some(LogLevel::Warning) => "1;33",
+            Some(LogLevel::Info | LogLevel::Trace) => "1;34",
+            None => "1;31",
+        }
+    } else {
+        "1;32"
+    };
+    chalk_ansi(color, header)
 }
 
 /// Emit all rows already present in `out/status.jsonl` (used for the `cached_build` fast path).
@@ -2589,7 +2728,7 @@ fn run_build_streaming(
         }
         if seen == 0 && !startup_noted && started.elapsed() >= std::time::Duration::from_secs(2) {
             startup_noted = true;
-            log_line(cfg, "Loading toolchain and dependency snapshot...");
+            log_progress(cfg, "Loading toolchain and dependency snapshot...");
         }
         match child.try_wait().expect("poll the build") {
             Some(status) => break status,
@@ -2615,6 +2754,7 @@ fn finish_report(failed: &[String], cfg: BuildCfg) -> bool {
         LogStream::Build => Box::new(std::io::stdout().lock()),
         LogStream::Other => Box::new(std::io::stderr().lock()),
     };
+    clear_transient_on(cfg.stream, &mut *w);
     if failed.is_empty() {
         if cfg.stream == LogStream::Build && cfg.show_progress() {
             writeln!(w, "Build completed successfully.").expect("write the build's log");
@@ -2714,8 +2854,12 @@ const LAKE_OPTIONS: &str = include_str!("../lean-meta/LakeOptions.lean");
 /// The source of `LeapServer`, the LSP request adapter (elab/lean-meta/LeapServer.lean).
 const LEAP_SERVER: &str = include_str!("../lean-meta/LeapServer.lean");
 
-/// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`).
-pub(crate) fn lsp_server_set(base: &Path) -> PathBuf {
+/// The cached dependency set of `LeapServer` built once over `base` (`~/.cache/leap/lsp-server/KEY`),
+/// emitting a progress line when the one-time build is needed.
+pub(crate) fn lsp_server_set_with_progress(base: &Path, on_progress: &mut dyn FnMut(&str)) -> PathBuf {
+    if !program_set_cached(base, "lsp-server", LEAP_SERVER) {
+        on_progress("Preparing language server runtime (one-time)...");
+    }
     let on = ("LEAP_TOOLCHAIN", base.display().to_string());
     program_set(base, "lsp-server", "LeapServer", LEAP_SERVER, &[on])
 }
@@ -3230,11 +3374,18 @@ fn standalone_module_name(file_path: &Path) -> String {
     }
 }
 
-fn try_workspace_plan(ws: &Workspace, targets: &[String]) -> Result<Plan, String> {
+fn try_workspace_plan_with_progress(
+    ws: &Workspace,
+    targets: &[String],
+    on_progress: &mut dyn FnMut(&str),
+) -> Result<Plan, String> {
     let path = ws.state.join("plan.json");
     let _ = std::fs::remove_file(&path);
     let leap = std::env::current_exe().map_err(|e| e.to_string())?;
     let on = ("LEAP_TOOLCHAIN", ws.base.display().to_string());
+    if !program_set_cached(&ws.base, "resolver", LAKE_OPTIONS) {
+        on_progress("Preparing workspace resolver (one-time)...");
+    }
     let resolver = resolver(&ws.base, std::slice::from_ref(&on));
     let githash = resolver_githash(&resolver);
     let entry = ws
@@ -3244,6 +3395,7 @@ fn try_workspace_plan(ws: &Workspace, targets: &[String]) -> Result<Plan, String
     if let Some(plan) = plan_cache::lookup(&entry, &path) {
         return Ok(plan);
     }
+    on_progress("Resolving workspace...");
     let mut args = vec![
         String::from("plan"),
         path.display().to_string(),
@@ -3259,7 +3411,7 @@ fn try_workspace_plan(ws: &Workspace, targets: &[String]) -> Result<Plan, String
         &ws.dir,
         &[on, ("LEAN_GITHASH", githash)],
     );
-    if !output.is_empty() {
+    if !output.is_empty() && std::env::var_os("LEAP_VERBOSE").is_some() {
         let _ = std::io::Write::write_all(&mut std::io::stderr(), &output);
     }
     if code != 0 {
@@ -3277,14 +3429,104 @@ fn try_workspace_plan(ws: &Workspace, targets: &[String]) -> Result<Plan, String
     Ok(plan)
 }
 
-/// Resolve dependency set, module name, Lake module settings, and natives for an open LSP document.
+/// Run a child `leap build --no-ansi` for LSP dependencies, streaming stdout/stderr lines to
+/// `on_progress` as they arrive and killing the child process group if `is_cancelled()` fires.
+fn run_lsp_dep_build(
+    cmd: &mut Command,
+    on_progress: &mut dyn FnMut(&str),
+    is_cancelled: &dyn Fn() -> bool,
+) -> Result<(), String> {
+    use std::io::{BufRead, BufReader};
+    use std::sync::mpsc;
+
+    prepare_managed_child(cmd);
+    let mut child = cmd
+        .spawn()
+        .map_err(|e| format!("Failed to invoke dependency build: {e}"))?;
+    let pgid = child.id() as i32;
+    let stdout = child.stdout.take();
+    let stderr = child.stderr.take();
+    let (tx, rx) = mpsc::channel::<(bool, String)>();
+
+    let spawn_reader = |stream: Option<Box<dyn std::io::Read + Send>>, is_err: bool, tx: mpsc::Sender<(bool, String)>| {
+        stream.map(|s| {
+            std::thread::spawn(move || {
+                let mut reader = BufReader::new(s);
+                let mut line = String::new();
+                while reader.read_line(&mut line).unwrap_or(0) > 0 {
+                    if tx.send((is_err, std::mem::take(&mut line))).is_err() {
+                        break;
+                    }
+                }
+            })
+        })
+    };
+    let h_out = spawn_reader(stdout.map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), false, tx.clone());
+    let h_err = spawn_reader(stderr.map(|s| Box::new(s) as Box<dyn std::io::Read + Send>), true, tx);
+
+    let mut out_buf = String::new();
+    let mut err_buf = String::new();
+    let mut cancelled = false;
+    loop {
+        if is_cancelled() {
+            cancelled = true;
+            #[cfg(unix)]
+            if pgid > 0 {
+                unsafe { libc::kill(-pgid, libc::SIGKILL); }
+            }
+            let _ = child.kill();
+            break;
+        }
+        match rx.recv_timeout(std::time::Duration::from_millis(25)) {
+            Ok((is_err, line)) => {
+                if is_err {
+                    err_buf.push_str(&line);
+                } else {
+                    out_buf.push_str(&line);
+                }
+                let trimmed = line.trim();
+                if !trimmed.is_empty() {
+                    on_progress(trimmed);
+                }
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let status = child.wait().map_err(|e| format!("Failed to wait for dependency build: {e}"))?;
+    if let Some(h) = h_out { let _ = h.join(); }
+    if let Some(h) = h_err { let _ = h.join(); }
+    if cancelled {
+        return Ok(());
+    }
+    if !status.success() {
+        if std::env::var_os("LEAP_VERBOSE").is_some() {
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), out_buf.as_bytes());
+            let _ = std::io::Write::write_all(&mut std::io::stderr(), err_buf.as_bytes());
+        }
+        let detail = if !err_buf.trim().is_empty() {
+            err_buf.trim().to_owned()
+        } else if !out_buf.trim().is_empty() {
+            out_buf.trim().to_owned()
+        } else {
+            format!("dependency build exited with {status}")
+        };
+        return Err(format!("Failed to build dependencies:\n{detail}"));
+    }
+    Ok(())
+}
+
+/// Resolve dependency set, module name, Lake module settings, and natives for an open LSP document,
+/// streaming setup/build progress lines to `on_progress`.
 /// Never exits the process; returns any fatal setup error inside `LspWorkspaceSetup::startup_error`.
-pub(crate) fn resolve_lsp_document(
+pub(crate) fn resolve_lsp_document_with_progress(
     uri: &str,
     text: &str,
     workspace_dir: &Path,
     lake_mode: bool,
     build_mode: crate::lsp::protocol::DependencyBuildMode,
+    on_progress: &mut dyn FnMut(&str),
+    is_cancelled: &dyn Fn() -> bool,
 ) -> LspWorkspaceSetup {
     let file_path = crate::lsp::protocol::uri_to_path(uri)
         .unwrap_or_else(|| workspace_dir.join("_untitled.lean"));
@@ -3369,7 +3611,7 @@ pub(crate) fn resolve_lsp_document(
         .ok()
         .map(module_of)
         .filter(|m| !m.is_empty());
-    let plan = match try_workspace_plan(&ws, &[]) {
+    let plan = match try_workspace_plan_with_progress(&ws, &[], on_progress) {
         Ok(p) => {
             let file_canon = file_path.canonicalize().unwrap_or_else(|_| file_path.clone());
             let found = p.modules.iter().any(|m| {
@@ -3377,7 +3619,7 @@ pub(crate) fn resolve_lsp_document(
             });
             if !found
                 && let Some(m) = &rel_mod
-                && let Ok(targeted) = try_workspace_plan(&ws, std::slice::from_ref(m))
+                && let Ok(targeted) = try_workspace_plan_with_progress(&ws, std::slice::from_ref(m), on_progress)
             {
                 targeted
             } else {
@@ -3459,12 +3701,14 @@ pub(crate) fn resolve_lsp_document(
     } else {
         let should_build = !matches!(build_mode, crate::lsp::protocol::DependencyBuildMode::Never);
         if should_build {
+            on_progress("Building dependencies...");
             // Build ONLY the imported modules (never the open file itself) via a child `leap` build
-            // so any build failure cannot abort the watchdog process.
+            // so any build failure cannot abort the worker process and progress streams live.
             let mut cmd = Command::new(std::env::current_exe().expect("current exe"));
             cmd.arg("-d")
                 .arg(&ws.dir)
                 .arg("build")
+                .arg("--no-ansi")
                 .args(&needed_ws_imports)
                 .env("LEAP_TOOLCHAIN", &ws.base)
                 .env_remove("LEAP_LEAN_PATH")
@@ -3477,25 +3721,8 @@ pub(crate) fn resolve_lsp_document(
                 use std::os::unix::process::CommandExt;
                 cmd.arg0("leap");
             }
-            match cmd.output() {
-                Ok(out) if !out.status.success() => {
-                    let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stdout);
-                    let _ = std::io::Write::write_all(&mut std::io::stderr(), &out.stderr);
-                    let stdout_s = String::from_utf8_lossy(&out.stdout);
-                    let stderr_s = String::from_utf8_lossy(&out.stderr);
-                    let detail = if !stderr_s.trim().is_empty() {
-                        stderr_s.trim().to_owned()
-                    } else if !stdout_s.trim().is_empty() {
-                        stdout_s.trim().to_owned()
-                    } else {
-                        format!("dependency build exited with {}", out.status)
-                    };
-                    dep_build_error = Some(format!("Failed to build dependencies:\n{detail}"));
-                }
-                Err(e) => {
-                    dep_build_error = Some(format!("Failed to invoke dependency build: {e}"));
-                }
-                Ok(_) => {}
+            if let Err(err) = run_lsp_dep_build(&mut cmd, on_progress, is_cancelled) {
+                dep_build_error = Some(err);
             }
         }
         if valid_set_modules(&ws_set).is_some() {
@@ -3816,5 +4043,36 @@ mod tests {
         assert_eq!(freed, 512);
         assert!(!r0.exists());
         assert!(r1.exists());
+    }
+
+    #[test]
+    fn ansi_mode_options_and_status_headers() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+        let mut opts = super::CliOptions::default();
+        assert_eq!(opts.ansi, super::AnsiMode::Auto);
+        let mut i = 0;
+        let args = s(&["--ansi"]);
+        opts.parse_all(&args, &mut i).unwrap();
+        assert_eq!(opts.ansi, super::AnsiMode::Ansi);
+        assert!(super::BuildCfg::new(super::LogStream::Build, &opts).use_ansi);
+
+        let mut i = 0;
+        let args = s(&["--no-ansi"]);
+        opts.parse_all(&args, &mut i).unwrap();
+        assert_eq!(opts.ansi, super::AnsiMode::NoAnsi);
+        assert!(!super::BuildCfg::new(super::LogStream::Build, &opts).use_ansi);
+
+        // Non-ANSI emits plain text with no escape sequences.
+        let plain = super::format_status_header("✔ [1/2] Built Foo (1.2s)", false, false, false, None);
+        assert_eq!(plain, "✔ [1/2] Built Foo (1.2s)");
+        assert!(!plain.contains('\x1B'));
+
+        // ANSI styles clean rows green, warnings yellow, info blue, errors red.
+        let green = super::format_status_header("✔ [1/2] Built Foo (1.2s)", true, false, false, None);
+        assert_eq!(green, "\x1B[1;32m✔ [1/2] Built Foo (1.2s)\x1B[m");
+        let warn = super::format_status_header("⚠ [1/2] Built Foo (1.2s)", true, false, true, Some(super::LogLevel::Warning));
+        assert_eq!(warn, "\x1B[1;33m⚠ [1/2] Built Foo (1.2s)\x1B[m");
+        let err = super::format_status_header("✖ [1/2] Building Foo", true, true, true, Some(super::LogLevel::Error));
+        assert_eq!(err, "\x1B[1;31m✖ [1/2] Building Foo\x1B[m");
     }
 }
