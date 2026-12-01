@@ -565,15 +565,9 @@ impl<C: Core> Elab<C> {
         // A private constant's auxiliary declarations are named under the realizing module, as Lean re-privatizes the
         // prefix: two modules that realize it independently declare distinct auxiliaries, which an importer of both takes.
         let base = if self.m.st_ref().names.is_private(key) { self.mk_private_name(key) } else { key };
-        // It runs in a context of its own, as Lean's `realizeAndReport` runs `realize` in a fresh `MetaM`: the caller's
-        // local context, with its hypotheses and their instances (a linter's `ContextInfo.runMetaM` in a goal's), is
-        // not the realization's.
-        let caller = self.m.lctx();
-        self.m.set_lctx(crate::meta::Ctx(0));
         self.realization_depth += 1;
         let r = self.in_task_log(|me| me.with_realization_quot_context(|me| me.with_aux_name_base(base, realize)));
         self.realization_depth -= 1;
-        self.m.set_lctx(caller);
         if fresh && r.is_ok() {
             self.memoize_realization(key, start);
             let made = self.realized_by[&key].consts.clone();
