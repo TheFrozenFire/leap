@@ -1378,12 +1378,17 @@ pub(super) fn snapshot_command_context<C: Core>(rt: &mut Rt<H<C>>) -> R<LeanCont
 }
 
 /// The trees `ts` of the current declaration as Lean's, their holes, also those of the trees Lean code recorded,
-/// filled in by the trees `holes` assigns.
+/// filled in by the trees `holes` assigns. Lean's trees are the objects its elaborator made; making them anew is the
+/// boundary's work, which counts no heartbeats, the engine's terms it makes neither.
 pub(super) fn convert<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment) -> R<Vec<LeanTree>> {
+    let beats = rt.elab().m.heartbeats();
     let empty = call(rt, rt.host.info_fns.empty_mctx, &[bx(0) as u64])?;
     let mctx = unsafe { copy_ctor(empty) };
     dec(empty);
-    convert_with(rt, ts, holes, mctx, false)
+    let r = convert_with(rt, ts, holes, mctx, false);
+    rt.elab().m.heartbeats();
+    lean_rt::obj::set_heartbeats(beats);
+    r
 }
 
 fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment, mctx: O, live: bool) -> R<Vec<LeanTree>> {
