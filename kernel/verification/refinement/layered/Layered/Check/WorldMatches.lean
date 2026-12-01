@@ -6,9 +6,9 @@ import Layered.Check.WorldMeta
 
 An engine whose term store is well formed, whose node and metadata overlays agree with the store,
 and whose environment and known constants satisfy `EnvOK` and `KnownOK` matches `engineWorld en`.
-`hNat` is the one fact the extracted code does not establish: an authorized native operation's
-`Nat.zero` and `Nat.succ` are safe rows (`native::matches` reaches them only through the embedded
-reference packages).
+`hNat` is the one fact the extracted code does not establish: an authorized native arithmetic
+operation's `Nat.zero` and `Nat.succ` are safe rows (`native::matches` reaches them only through the
+embedded reference packages).
 -/
 
 set_option autoImplicit false
@@ -52,7 +52,12 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
   knownReserved := engineWorld_knownReserved hE hK
   knownDecl := engineWorld_knownDecl hE.table hK
   natOpMatch := engineWorld_natOp
-  nativeAuthorized := fun _ h => h
+  nativeAuthorized := fun n op hop h => by
+    refine ⟨?_, h⟩
+    simp only [engineWorld] at hop
+    split at hop
+    · rename_i hex; exact hex
+    · cases hop
   authorizedNatReserved := hNat
   stringSchemaSupported := engineWorld_stringSchemaSupported hE.table hok.terms.nodesWF hlw
   nonrecStructure := engineWorld_nonrecStructure hE.table

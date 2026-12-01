@@ -1239,7 +1239,7 @@ theorem native_arithmetic_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨⟨_, hm1⟩, hins, hhmAuth⟩ := bind_eq_ok hhmAuth
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hhmAuth)
           have hauthYes : yes = true → W.authorized n := fun hy =>
-            hinv.world.nativeAuthorized n (hy ▸ hyes)
+            hinv.world.nativeAuthorized n op hOp (hy ▸ hyes)
           exact ⟨Inv.setNative hinv (hashmap_insert_mem_u32 hins) hauthYes, hauthYes⟩
       obtain ⟨hpAuth, hAuthOfTrue⟩ := hAuthPost
       cases authorized with

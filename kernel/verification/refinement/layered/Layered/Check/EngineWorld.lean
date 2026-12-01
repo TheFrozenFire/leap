@@ -39,7 +39,8 @@ noncomputable def engineWorld (en : nbe.Engine) : World := by
     known := en.known
     natOp := fun n => if h : ∃ op s, nbe.View.name (engineView en) n = ok s ∧ nbe.nat_op s = ok (some op)
       then some h.choose else none
-    authorized := fun n => native.authorized en.t en.env en.context n = ok true }
+    authorized := fun n => (∃ op s, nbe.View.name (engineView en) n = ok s ∧ nbe.nat_op s = ok (some op)) ∧
+      native.authorized en.t en.env en.context n = ok true }
 
 variable {en : nbe.Engine}
 

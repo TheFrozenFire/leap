@@ -214,7 +214,7 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     nbe.View.name vw n = ok s →
     nbe.nat_op s = ok (some op) →
     W.natOp n = some op
-  nativeAuthorized : ∀ (n : U32),
+  nativeAuthorized : ∀ (n : U32) (op : nbe.NatOp), W.natOp n = some op →
     native.authorized en.t en.env en.context n = ok true →
     W.authorized n
   authorizedNatReserved : ∀ (n : U32),
@@ -370,9 +370,9 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
       unfold nbe.View.name
       rw [henvV, henv]
     exact hw.natOpMatch _ n s op hvw0 (hEq ▸ hnm) hop
-  nativeAuthorized n hauth := by
+  nativeAuthorized n op hop hauth := by
     rw [ht, henv, hctx] at hauth
-    exact hw.nativeAuthorized n hauth
+    exact hw.nativeAuthorized n op hop hauth
   authorizedNatReserved := hw.authorizedNatReserved
   stringSchemaSupported hsup := by
     rw [ht, henv, hknown] at hsup
