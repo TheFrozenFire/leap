@@ -2969,9 +2969,11 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
         let files: Vec<(&std::path::Path, u64)> = files.iter().map(|(p, h)| (p.as_path(), *h)).collect();
         Image::read(&files, &STOCK_TOOLCHAIN).map_err(|r| r.0)
     };
-    let olean = read(&files.olean)?;
-    let ir = if files.ir.is_empty() { None } else { Some(read(&files.ir)?) };
-    let ir_root = match &ir {
+    // The images live as long as the process, as a mapped image does: their objects are persistent, which the runtime
+    // never frees, and caches of persistent objects (names, converted terms) are keyed by their addresses.
+    let olean: &'static Image = Box::leak(Box::new(read(&files.olean)?));
+    let ir: Option<&'static Image> = if files.ir.is_empty() { None } else { Some(Box::leak(Box::new(read(&files.ir)?))) };
+    let ir_root = match ir {
         Some(ir) => {
             let root = ir.root(files.ir.len() - 1);
             Shapes::check::<lean_rt::views::ModuleData>(root).map_err(|e| format!("its IR: {e}"))?;
@@ -2995,14 +2997,13 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let region = compact_entries(rt, name, root);
     // Its fields are the images' objects, persistent: only the shell goes.
     dec(root);
-    Ok((stock, region?, StockImages { olean, _ir: ir, parts: n }))
+    Ok((stock, region?, StockImages { olean, parts: n }))
 }
 
 /// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its
 /// constants are installed ([`StockImages::records`]).
 pub struct StockImages {
-    olean: lean_rt::verified::Image,
-    _ir: Option<lean_rt::verified::Image>,
+    olean: &'static lean_rt::verified::Image,
     parts: usize,
 }
 

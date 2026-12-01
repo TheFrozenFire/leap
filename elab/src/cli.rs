@@ -2062,6 +2062,11 @@ impl Workspace {
         } else {
             let oleans = self.stock_oleans(modules);
             if oleans.is_empty() { return; }
+            // Each conversion is checked by leap's kernel and kept in the user's cache: the first build over existing
+            // `.olean` files takes a while once.
+            let n = oleans.len();
+            let noun = if n == 1 { "module" } else { "modules" };
+            log_progress(cfg, &format!("Converting {n} {noun} from stock .olean files (each checked by leap's kernel; one-time, cached across projects)..."));
             for row in plan["modules"].as_array_mut().expect("the plan's modules") {
                 if let Some(olean) = row["name"].as_str().and_then(|m| oleans.get(m)) { row["olean"] = serde_json::json!(olean); }
             }
