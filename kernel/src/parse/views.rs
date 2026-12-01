@@ -745,6 +745,14 @@ impl Input {
     pub fn repeated(&self, n: Name) -> bool {
         self.views.copies.contains_key(&n) || self.views.local.contains_key(&n)
     }
+    /// The installed copies of each display name that has them, by display name, and the display names in the order
+    /// they got their first copy: what tests compare across a load.
+    #[cfg(test)]
+    pub(crate) fn copies(&self) -> (Vec<(Name, Vec<Name>)>, Vec<Name>) {
+        let mut copies: Vec<(Name, Vec<Name>)> = self.views.copies.iter().map(|(&d, c)| (d, c.clone())).collect();
+        copies.sort();
+        (copies, self.views.repeated.clone())
+    }
     /// Changes whenever the current view's resolution of some display name changes.
     pub fn view_generation(&self) -> u64 {
         self.views.generation

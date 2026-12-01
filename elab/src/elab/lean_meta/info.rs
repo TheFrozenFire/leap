@@ -106,6 +106,9 @@ impl Fns {
     }
 }
 
+/// A tactic's projected metavariable context, as Lean's.
+pub(super) type Projection = (Rc<Metavariables>, Obj<MetavarContext>);
+
 /// One conversion: its materialized objects, each map holding one reference.
 pub struct Conv {
     /// `_uniq`, the prefix of the names the conversion gives the engine's free variables, metavariables and
@@ -127,7 +130,7 @@ pub struct Conv {
     tactic_history: History,
     tactic_contexts: FxHashMap<TacticVersion, usize>,
     pending_contexts: Vec<(TacticVersion, TacticRoots, Obj)>,
-    last_projection: Option<(Rc<Metavariables>, Obj<MetavarContext>)>,
+    last_projection: Option<Projection>,
     /// Children of a tactic use its after context, up to another tactic or command context.
     tactic_roots: Option<TacticRoots>,
     stxs: FxHashMap<(usize, crate::syntax::Info), O>,
@@ -1396,10 +1399,23 @@ fn convert_with<C: Core>(rt: &mut Rt<H<C>>, ts: &[Tree], holes: &InfoAssignment,
     inc(uniq);
     let base = |kind: u64| (1u64 << 62) | (kind << 60) | ((epoch as u64 & ((1 << 28) - 1)) << 32);
     let ngen = lean_rt::name::mk_name_num(lean_rt::name::mk_name_str(bx(0), "_leap_info_uniq"), epoch);
-    let outer = rt.host.info_conv.replace(Box::new(Conv::new([uniq, uniq, uniq, ngen], [base(0), base(1), base(2)], env, mctx, live, false)));
+    let mut conv = Box::new(Conv::new([uniq, uniq, uniq, ngen], [base(0), base(1), base(2)], env, mctx, live, false));
+    // A live conversion continues the declaration's last tactic context and projection history: it names the
+    // variables by their handles, so each context shares the unchanged entries of the one before, as Lean's tactic
+    // infos share its one context, and the terms' and local contexts' references stay those of the declaration's
+    // terms and contexts (the history reindexes the assignment trail when it changed).
+    if live {
+        conv.last_projection = rt.host.info_projection.take();
+        conv.tactic_history = std::mem::take(&mut rt.host.info_history);
+    }
+    let outer = rt.host.info_conv.replace(conv);
     let r = convert_all(rt, ts, holes).and_then(|ts| {
         with_conv(rt, |c, rt| {
             c.finish_tactics(rt)?;
+            if live {
+                rt.host.info_projection = c.last_projection.take();
+                rt.host.info_history = std::mem::take(&mut c.tactic_history);
+            }
             if !live { c.declare(rt)?; }
             Ok(ts)
         })

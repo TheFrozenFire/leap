@@ -1,0 +1,124 @@
+#!/usr/bin/env bash
+# remote-job submit CMD... | submit-land | status ID | logs ID [-f] | wait ID | cancel ID | list: remote-run's jobs and
+# landings, which the host owns rather than the caller's shell (remote-run and land hand it these subcommands).
+#   submit  records the job in $R/jobs/ID (the caller's environment, directory and commit, and its checkout's uncommitted
+#           and untracked files as a snapshot), starts it as the systemd user unit leap-job-ID (job-run.sh: remote-run
+#           CMD over that snapshot), prints ID and returns. The caller may exit, edit its checkout or remove it: the job
+#           runs what was submitted, and its outputs come back to the checkout (made again from the snapshot if it is
+#           gone).
+#   submit-land  the same for `land` of the caller's checkout (land submit): it runs in that checkout, which it merges
+#           and pushes; the event says whether it is on main (`landed`) or why it was refused.
+#   status  the job's state (queued, syncing, running, collecting, then done or failed with its exit status, or
+#           cancelled), its command, directory, VM and times.
+#   logs    its stdout and stderr so far (-f: and then as they come, until it ends).
+#   wait    streams its stdout and stderr (to stdout and stderr) until it ends, then exits with its exit status: a script
+#           that needs the result inline submits and waits, with the output and status remote-run CMD gives.
+#   cancel  stops it (remote-run's own stop: the job on the VM ends, its lease is released).
+#   list    the jobs, newest first.
+#   gc      removes ended jobs and inbox events more than a week old (validate-watch runs it).
+# When a job ends, an event (job, state, exit status, command, where its outputs are) is written to the submitting
+# agent's thread's inbox, $R/jobs/inbox/THREAD/ (THREAD: T3CODE_THREAD_ID at submit, which T3 sets for its agents), one
+# file per event, and the thread's webhook (~/.config/leap-jobs/hooks/THREAD) gets a wake-up.
+set -euo pipefail
+source "$(dirname "$(readlink -f "$0")")/lib.sh"
+jobs=$R/jobs
+job_dir() {
+  [[ ${1:-} =~ ^[0-9]{4}-[0-9]{6}-[0-9a-f]{4}$ ]] && [ -d "$jobs/$1" ] || { echo "remote-job: no job ${1:-}" >&2; exit 2; }
+  echo "$jobs/$1"
+}
+ended() { [ -e "$1/exit" ] || [ -e "$1/cancelled" ]; }
+case ${1:-} in
+  submit|submit-land)
+    kind=remote-run
+    [ "$1" = submit ] || kind=land
+    shift
+    [ "$kind" = land ] || [ $# -gt 0 ] || { echo "usage: remote-run submit CMD..." >&2; exit 2; }
+    # The job's end goes to the submitting agent's T3 thread, which T3 names in the agent's environment.
+    [ -n "${T3CODE_THREAD_ID:-}" ] || { echo "remote-run submit: no T3 thread to send the job's end to (T3CODE_THREAD_ID is unset); submit from an agent's shell, or run the command inline with remote-run CMD" >&2; exit 2; }
+    cwd=$(pwd -P)
+    top=$(git -C "$cwd" rev-parse --show-toplevel)
+    id=$(date -u +%m%d-%H%M%S)-$(printf %04x $((RANDOM % 65536)))
+    J=$jobs/$id
+    mkdir -p "$J/snapshot"
+    chmod 700 "$J"
+    printf '%s\0' "$@" > "$J/argv"
+    env -0 > "$J/env"
+    printf '%s\n' "$cwd" > "$J/cwd"
+    printf '%s\n' "$top" > "$J/top"
+    printf '%s\n' "$T3CODE_THREAD_ID" > "$J/thread"
+    echo "$kind" > "$J/kind"
+    git -C "$top" rev-parse HEAD > "$J/sha"
+    realpath "$(git -C "$top" rev-parse --git-common-dir)" > "$J/repo"
+    # The checkout's state beyond its commit, as remote-run syncs it: changed and untracked files (copied), and deleted
+    # ones (listed).
+    : > "$J/changed"; : > "$J/deleted"
+    (cd "$top" && { git diff --name-only --no-renames -z HEAD; git ls-files -o --exclude-standard -z; } | while IFS= read -r -d '' f; do
+      if [ -e "$f" ] || [ -L "$f" ]; then printf '%s\0' "$f" >> "$J/changed"; else printf '%s\0' "$f" >> "$J/deleted"; fi
+    done)
+    [ ! -s "$J/changed" ] || rsync -a --from0 --files-from="$J/changed" "$top/" "$J/snapshot/"
+    # remote-run's scripts as they are now: the job runs them even when the checkout's change meanwhile.
+    cp -r "$REMOTE_DIR" "$J/remote"
+    echo queued > "$J/state"
+    date +%s > "$J/submitted"
+    systemd-run --user --unit="leap-job-$id" --collect -q -p WorkingDirectory=/ -E HOME="$HOME" -E PATH="$PATH" \
+      bash "$J/remote/job-run.sh" "$J"
+    echo "$id"
+    ;;
+  status)
+    J=$(job_dir "${2:-}")
+    state=$(cat "$J/state")
+    ended "$J" || systemctl --user is-active -q "leap-job-${2}" || state="lost (its unit ended without a status)"
+    printf 'job %s: %s%s\n' "$2" "$state" "$([ -e "$J/exit" ] && echo ", exit $(cat "$J/exit")")"
+    printf 'command: %s\n' "$(tr '\0' ' ' < "$J/argv")"
+    printf 'directory: %s at %s\n' "$(cat "$J/cwd")" "$(cut -c1-12 "$J/sha")"
+    [ ! -e "$J/vm" ] || printf 'slot: %s\n' "$(cat "$J/vm")"
+    printf 'submitted: %s' "$(date -d "@$(cat "$J/submitted")" '+%F %T')"
+    [ ! -e "$J/ended" ] || printf ', ended: %s' "$(date -d "@$(cat "$J/ended")" '+%F %T')"
+    echo
+    ;;
+  logs)
+    J=$(job_dir "${2:-}")
+    if [ "${3:-}" = -f ]; then exec "$0" wait "$2"; fi
+    cat "$J/out" 2> /dev/null || true
+    cat "$J/err" >&2 2> /dev/null || true
+    ;;
+  wait)
+    J=$(job_dir "${2:-}")
+    touch "$J/out" "$J/err" 2> /dev/null || true
+    tail -n +1 -F "$J/out" 2> /dev/null &
+    t1=$!
+    tail -n +1 -F "$J/err" >&2 2> /dev/null &
+    t2=$!
+    trap 'kill $t1 $t2 2> /dev/null' EXIT
+    until ended "$J"; do
+      systemctl --user is-active -q "leap-job-$2" || [ -e "$J/exit" ] || { sleep 2; ended "$J" || { echo "remote-job: job $2's unit ended without a status" >&2; exit 255; }; }
+      sleep 2
+    done
+    sleep 1
+    [ ! -e "$J/cancelled" ] || exit 130
+    exit "$(cat "$J/exit")"
+    ;;
+  cancel)
+    J=$(job_dir "${2:-}")
+    ended "$J" && { echo "remote-job: job $2 has ended" >&2; exit 1; }
+    touch "$J/cancelled"
+    systemctl --user stop "leap-job-$2"
+    echo cancelled > "$J/state"
+    date +%s > "$J/ended"
+    ;;
+  list)
+    for J in $(ls -d "$jobs"/[0-9]*-* 2> /dev/null | sort -r); do
+      id=${J##*/}
+      printf '%s  %-10s %s  %s\n' "$id" "$(cat "$J/state")$([ -e "$J/exit" ] && echo " $(cat "$J/exit")")" \
+        "$(cat "$J/cwd")" "$(tr '\0' ' ' < "$J/argv" | cut -c1-80)"
+    done
+    ;;
+  gc)
+    # Ended jobs and inbox events more than a week old (watch-main's).
+    find "$jobs" -mindepth 1 -maxdepth 1 -name '[0-9]*-*' -type d | while read -r J; do
+      if ended "$J" && [ -n "$(find "$J/ended" -mtime +7 2> /dev/null)" ]; then rm -rf "$J"; fi
+    done
+    find "$jobs/inbox" -type f -name '*.json' -mtime +7 -delete 2> /dev/null || true
+    ;;
+  *) echo "usage: remote-run submit CMD... | status ID | logs ID [-f] | wait ID | cancel ID | list" >&2; exit 2 ;;
+esac

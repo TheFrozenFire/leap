@@ -43,7 +43,7 @@ struct Compared { compatible: bool, first_difference: Option<String>, ir_compati
 
 /// The stages of a module's build, with their user instructions.
 #[derive(Default)]
-struct Stages {
+pub(super) struct Stages {
     load: u64,
     parse: u64,
     elaborate: u64,
@@ -126,6 +126,12 @@ impl Trace {
             self.write(&record);
         }
     }
+}
+
+/// The build process's CPU time with its native compiler tools'.
+fn main_cpu_times() -> [u64; 2] {
+    let (own, tools) = (crate::instr::cpu_times(), crate::instr::tools_cpu_times());
+    [own[0] + tools[0], own[1] + tools[1]]
 }
 
 fn meta_instructions() -> [u64; 2] {
@@ -436,6 +442,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             cx.e.m.root_kernels.sources.registered.push((k as u32, layout.names[k].clone()));
         }
     }
+    let top_out = out;
     let lane_out;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
@@ -521,13 +528,14 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         if profiling { profile_module(m, true); }
         if stripe.is_some() && built_module.is_none() { crate::elab::lean_meta::plan_imports(&cx.e, [k as u32]); }
         built_module = Some(m.clone());
+        let wall_start = std::time::Instant::now();
         let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
         let parts_start = InstructionParts::now();
         let kernel_start = crate::instr::background();
-        let cpu_start = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
-        let cycles_start = [crate::instr::cycles_with_threads(), crate::instr::background_cycles()];
+        let cpu_start = (main_cpu_times(), crate::instr::background_cpu_times());
+        let cycles_start = [crate::instr::cycles_with_threads() + crate::instr::tools_cycles(), crate::instr::background_cycles()];
         let mut stages = Stages::default();
         let start = cx.e.m.env.len();
         // Whether the module came from the user's cache.
@@ -570,6 +578,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             if let Some(entry) = restored {
                 if !entry.messages.is_empty() {
                     std::fs::write(cx.out.join(format!("{m}.messages")), &entry.messages).expect("module messages");
+                    if top_out != cx.out {
+                        let _ = std::fs::write(top_out.join(format!("{m}.messages")), &entry.messages);
+                    }
                 }
                 from_cache = true;
                 Status::Built { compared: None }
@@ -586,6 +597,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                 let messages = if msgs.is_empty() { String::new() } else { msgs.join("\n") + "\n" };
                 if !messages.is_empty() {
                     std::fs::write(cx.out.join(format!("{m}.messages")), &messages).expect("module messages");
+                    if top_out != cx.out {
+                        let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
+                    }
                 }
                 if let (Some(cache), Some(key), Status::Built { .. }) = (&cache, &key, &s) {
                     cache.record(key, &cx.artifacts.hash(k), &messages, &reads, &cx.artifacts.dir);
@@ -697,11 +711,13 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             line["memory"]["terms"] = json!({"total": cx.e.m.st.ex.len(), "persistent": cx.e.m.st.ex.persisted_len(), "local": cx.e.m.st.ex.local_len(), "constants": cx.e.m.env.len(), "names": cx.e.m.st.names.len()});
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
         }
+        line["elapsedMs"] = json!(wall_start.elapsed().as_millis() as u64);
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
+        status.flush().expect("flush status");
         let imports: Vec<String> = project_imports().map(|j| format!("{}/{}", layout.names[j], if installed[j] { "restore" } else { "write" })).collect();
         let (main_start, kernel_cpu_start) = cpu_start;
-        let (main_end, kernel_end) = (crate::instr::cpu_times(), crate::instr::background_cpu_times());
-        let cycles_end = [crate::instr::cycles_with_threads(), crate::instr::background_cycles()];
+        let (main_end, kernel_end) = (main_cpu_times(), crate::instr::background_cpu_times());
+        let cycles_end = [crate::instr::cycles_with_threads() + crate::instr::tools_cycles(), crate::instr::background_cycles()];
         trace.module(m, &imports, &line["instructions"], crate::instr::background() - kernel_start,
                      std::array::from_fn(|i| main_end[i].saturating_sub(main_start[i])),
                      std::array::from_fn(|i| kernel_end[i].saturating_sub(kernel_cpu_start[i])),
@@ -784,10 +800,14 @@ fn compare_ir(
 }
 
 fn startup_phase(name: &str, start: &mut u64) {
-    let end = crate::instr::raw();
-    let (anon, file) = resident();
-    eprintln!("startup {name}: {:.3} G instructions, {} MiB anonymous and {} MiB file-backed resident",
-        (end - *start) as f64 / 1e9, anon >> 20, file >> 20);
+    if std::env::var_os("LEAP_LOG_STARTUP").is_some()
+        || std::env::var_os("LEAP_VERBOSE").is_some()
+    {
+        let end = crate::instr::raw();
+        let (anon, file) = resident();
+        eprintln!("startup {name}: {:.3} G instructions, {} MiB anonymous and {} MiB file-backed resident",
+            (end - *start) as f64 / 1e9, anon >> 20, file >> 20);
+    }
     *start = crate::instr::raw();
 }
 
@@ -841,19 +861,30 @@ fn profile_command(module: &str, line: usize, entering: bool) {
 /// the snapshot holds it.
 /// The dependency snapshot's file of what a build takes of the set's modules' data ([`super::deps::SetModuleData`]),
 /// in the set's order.
-const SET_DATA: &str = "set-data.json";
+pub(super) const SET_DATA: &str = "set-data.json";
 /// Sparse export forms from the dependency set, indexed before same-named declarations are merged.
-const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
+pub(super) const SET_PARTIAL_AXIOMS: &str = "partial-axioms.bin";
 
 pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, source: &Path) -> super::cache::Lease {
+    deps_snapshot_with_progress(set, snap, source, &mut |_| {})
+}
+
+pub(crate) fn deps_snapshot_with_progress(
+    set: &super::deps::DependencySet,
+    snap: &Path,
+    source: &Path,
+    on_phase: &mut dyn FnMut(&str),
+) -> super::cache::Lease {
     let mut phase = crate::instr::raw();
     let key = super::cache::dependency_set(&set.key());
     let mut lease = super::cache::Lease::acquire(source, &key);
     startup_phase("cache retention", &mut phase);
     lease.prepare_snapshot(|temp| {
+        on_phase("Preparing startup snapshot (loading dependencies)...");
         let view = temp.join("view");
         let (export, meta) = set.view(&view);
         startup_phase("cache dependency view", &mut phase);
+        on_phase("Preparing startup snapshot (ingesting declarations)...");
         let (mut st, env, modules, table, dups, partial_definitions) = crate::ingest::build(&export, temp);
         startup_phase("cache export ingest", &mut phase);
         let mut partial_axioms = Vec::new();
@@ -877,8 +908,10 @@ pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, sourc
         std::fs::write(temp.join(SET_PARTIAL_AXIOMS), bincode::serialize(&partial_axioms).expect("the set's partial axiom exports"))
             .expect("write the set's partial axiom exports");
         let env_names = st.names.len() as u32;
+        on_phase("Preparing startup snapshot (ingesting metadata)...");
         let info = crate::info::Info::load(&mut st.names, &meta);
         startup_phase("cache metadata ingest", &mut phase);
+        on_phase("Preparing startup snapshot (writing cache)...");
         let stamp = crate::env::save(temp, &st, &env, env_names, &export, &modules, &table, &dups).expect("save the dependencies' snapshot");
         info.save(temp, stamp).expect("save the dependencies' elaboration data");
         // What a build takes of the set's modules' data at startup, read once here (`SET_DATA`).
@@ -902,7 +935,7 @@ pub(crate) fn deps_snapshot(set: &super::deps::DependencySet, snap: &Path, sourc
 /// The dependencies' kernel image: the replay of their dependency set's kernel sections in order, which
 /// [`install_dependencies`] maps. The image is kept in the build cache for this kernel, keyed by the sections' hashes in
 /// order; when missing, a kernel worker of its own makes it. Lanes share it from the process they are forked from.
-fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &Path) -> DependencyImage {
+pub(super) fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &Path) -> DependencyImage {
     use crate::artifact::Section;
     // The kernel's ABI, as the name of its base for an export says it.
     let abi = leap_kernel::snapshot::path(Path::new("")).to_string_lossy().trim_start_matches(".kernelbase-").to_string();
@@ -928,13 +961,13 @@ fn prepare_dependencies(cx: &mut Cx, set: &super::deps::DependencySet, source: &
 }
 
 /// The dependencies' kernel image in the build cache and the kernel sections it replays.
-struct DependencyImage {
+pub(super) struct DependencyImage {
     lease: super::cache::Lease,
     sections: Vec<(u32, crate::artifact::Hash)>,
 }
 
 /// Install the dependencies in the build's kernel from their image ([`prepare_dependencies`]).
-fn install_dependencies(cx: &mut Cx, image: &DependencyImage) {
+pub(super) fn install_dependencies(cx: &mut Cx, image: &DependencyImage) {
     let path = image.lease.path.join("kernel.image");
     cx.e.m.kernel.as_mut().expect("the build's kernel").load_bootstrap_image(&path, image.sections.clone())
         .unwrap_or_else(|e| panic!("loading the dependencies' kernel image: {e}"));
@@ -989,11 +1022,11 @@ pub(super) struct Cx {
     pub(super) parser_boot: Option<(crate::expr::Exprs, crate::env::Env)>,
     pub(super) export: crate::parse::state::Export,
     /// Why the kernel did not load, if it did not.
-    unloaded: Option<String>,
+    pub(super) unloaded: Option<String>,
     /// Stock's build of the project's modules, which a file build compares its own with; none for a plan's build.
     pub(super) reference: Option<Reference>,
     /// The dependency set's checked pairs of stock and own auxiliary declarations, agreed across its modules.
-    set_renamed: FxHashMap<Name, Name>,
+    pub(super) set_renamed: FxHashMap<Name, Name>,
     /// Checked pairs of stock and own auxiliary declarations, by defining project module.
     pub(super) renamed: FxHashMap<u32, Vec<(Name, Name)>>,
     pub(super) out: std::path::PathBuf,
@@ -1402,7 +1435,7 @@ fn module_records(elab: &crate::elab::Elab<crate::meta::Meta>, records: Vec<crat
 
 /// Send the completed command's declarations while the next command elaborates. The module transaction
 /// accepts them together, or discards its suffix before stock's stand-in replaces a failed build.
-fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {
+pub(super) fn submit_declarations(m: &mut crate::meta::Meta, unloaded: &Option<String>, stages: &mut Stages) -> Result<(), String> {
     m.select_kernel_branch();
     if m.kernel_pending.is_empty() && !m.kernel.as_ref().is_some_and(|kernel| kernel.has_parked()) { return Ok(()) }
     let i0 = crate::instr::count_with_workers();
@@ -1579,7 +1612,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
 /// and the importers' entries, which outlive the command (the hook is dropped after it) and which the driver leaves
 /// alone meanwhile. It keeps the effects it applied in the command, after the state they started from, so that those
 /// of the environment layers Lean code drops leave it: the state goes back to that start and takes the others again.
-struct CommandParser {
+pub(super) struct CommandParser {
     fe: *mut crate::parse::module::Frontend,
     ps: *mut crate::parse::parsers::Parsers,
     entries: *mut Vec<(Option<Name>, crate::parse::state::Entry)>,
@@ -1597,6 +1630,16 @@ struct ParserJournal {
 }
 
 impl CommandParser {
+    pub(super) fn new(
+        fe: &mut crate::parse::module::Frontend,
+        ps: &mut crate::parse::parsers::Parsers,
+        entries: &mut Vec<(Option<Name>, crate::parse::state::Entry)>,
+        boot: Option<(*const crate::expr::Exprs, *const crate::env::Env)>,
+        aliases: std::rc::Rc<FxHashMap<Name, crate::parse::parsers::AliasInfo>>,
+        text: std::rc::Rc<str>,
+    ) -> Self {
+        Self { fe, ps, entries, boot, aliases, text, journal: None }
+    }
     fn run(&mut self, e: &mut crate::elab::Elab<crate::meta::Meta>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
         // The frontend, the tables and the entries outlive the command, and the driver leaves them alone meanwhile.
         let (fe, ps, entries) = unsafe { (&mut *self.fe, &mut *self.ps, &mut *self.entries) };
@@ -1640,7 +1683,7 @@ impl crate::elab::ParserFrontend<crate::meta::Meta> for CommandParser {
 
 /// The parser state changes `effects` of a command applied to the frontend `fe`: what importers see (the global and
 /// scoped entries) added to `parser_entries`.
-fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate::parse::parsers::Parsers, src: &mut crate::parse::parsers::Src, parser_entries: &mut Vec<(Option<crate::name::Name>, crate::parse::state::Entry)>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
+pub(super) fn apply_parser_effects(fe: &mut crate::parse::module::Frontend, ps: &mut crate::parse::parsers::Parsers, src: &mut crate::parse::parsers::Src, parser_entries: &mut Vec<(Option<crate::name::Name>, crate::parse::state::Entry)>, effects: Vec<crate::elab::command::ParserEffect>) -> Result<(), String> {
     use crate::elab::command::ParserEffect;
     for p in effects {
         match p {
@@ -1711,7 +1754,7 @@ fn decode_lossy_utf8(b: &[u8]) -> String {
 
 /// The exception `x` a command ends with as Lean has it: a spent heartbeat budget, which a step that cannot fail
 /// (`whnf`) met first, is Lean's `checkSystem "whnf"`.
-fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> crate::meta::Ex {
+pub(super) fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> crate::meta::Ex {
     match x {
         crate::meta::Ex::Error(s) if e.m.hb.timeout.is_some() && !s.formatted().is_some_and(|s| s.starts_with("(deterministic) timeout")) => e.m.limit_error("whnf"),
         x => x,
@@ -1719,7 +1762,7 @@ fn lean_exception(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::
 }
 
 /// An elaboration error as the board shows it.
-fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> String {
+pub(super) fn message(e: &mut crate::elab::Elab<crate::meta::Meta>, x: crate::meta::Ex) -> String {
     use crate::meta::Ex;
     if crate::stack::take_exceeded() {
         return "declined: recursion depth".to_string();
@@ -1890,7 +1933,7 @@ fn store_artifact(cx: &mut Cx, k: usize, origin: crate::artifact::Origin, consts
     let at = crate::kernel::worker::SectionAt { path: artifact.path.clone(), offset: offset as u64, len: len as u64, hash: kernel_hash };
     let native = cx.artifacts.native(k, cx.e.m.modules.as_ref().expect("the build's modules"));
     let sources = &mut cx.e.m.root_kernels.sources;
-    sources.imported.push((native, at));
+    sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
     sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     Ok(artifact)
 }
@@ -1955,13 +1998,29 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
             std::path::absolute(&exe).expect("an absolute path").display().to_string()
         }
     };
+    // Close any open root kernel workers and join their spawner thread before forking so neither
+    // open pipes nor extra threads cross `fork()`.
+    cx.e.m.root_kernels.close_workers();
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    let parent = unsafe { libc::getpid() };
     match unsafe { libc::fork() } {
         -1 => panic!("fork the run of {m}'s main: {}", std::io::Error::last_os_error()),
         0 => {
+            #[cfg(target_os = "linux")]
+            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0
+                || unsafe { libc::getppid() } != parent
+            {
+                unsafe { libc::_exit(1) }
+            }
+            // Save the build's stderr before redirecting fd 1/2 into `output`, so any kernel worker
+            // spawned by the running program writes diagnostics to the build log, never into `M.run`.
+            let build_stderr = unsafe { libc::fcntl(2, libc::F_DUPFD_CLOEXEC, 3) };
             unsafe {
                 libc::dup2(output.as_raw_fd(), 1);
                 libc::dup2(output.as_raw_fd(), 2);
+            }
+            if build_stderr >= 0 {
+                crate::kernel::worker::set_worker_stderr_fd(build_stderr);
             }
             let code = match crate::elab::lean_meta::run_main(&mut cx.e, args, &app_path, &cx.out.join(format!("{m}.observed"))) {
                 Ok(code) => code as i32,
@@ -1970,6 +2029,7 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
                     1
                 }
             };
+            cx.e.m.root_kernels.close();
             let _ = (std::io::stdout().flush(), std::io::stderr().flush());
             unsafe { libc::_exit(code) }
         }

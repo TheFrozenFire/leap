@@ -1158,12 +1158,11 @@ impl<C: Core> Elab<C> {
                 }
             }
         }
-        if !key.is_empty()
-            && let Some(&c) = self.m.info().custom_eliminators.get(&(induction, key))
-        {
-            return Ok(Some(self.const_fresh(c)));
+        if key.is_empty() {
+            return Ok(None);
         }
-        Ok(None)
+        let found = self.m.info().custom_eliminator(induction, key);
+        Ok(found.map(|c| self.const_fresh(c)))
     }
 
     /// Lean's `mkConstWithFreshMVarLevels`.

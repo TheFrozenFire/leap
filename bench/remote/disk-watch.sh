@@ -10,7 +10,7 @@ source "$(dirname "$(readlink -f "$0")")/lib.sh"
 LOW=25 CLEAR=10 REPEAT=7200
 hook=$(cat "$HOME/.config/leap-disk-watch/webhook")
 mkdir -p "$R/disk-watch"
-vms_line=$(grep -m1 '^VMs:' "$HOME/code/leap-scratch/handoff/WORKER-RULES.md")
+vms_line=$(grep -m1 '^VMs:' "$HOME/code/leap/agents/WORKER-RULES.md")
 owner() {
   if awk -v id="$1" '$1 == id {f = 1} END {exit !f}' "$R/pool.tsv"; then echo pool
   elif grep -qx "$1" "$IDLE_STOP" && ! grep -q "$1" <<< "$vms_line"; then echo kernel

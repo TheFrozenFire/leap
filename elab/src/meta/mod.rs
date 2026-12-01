@@ -1606,6 +1606,11 @@ pub struct Meta {
     pub undone: (Undone, Undone),
     /// Changes whenever an assignment is made or undone (not when one is replaced by an equivalent one).
     assign_epoch: u64,
+    /// Identity of the current metavariable state (parallel to `trail`, length `trail.len() + 1`):
+    /// every state-changing trail push gets a fresh monotonic ID, and restoring the trail restores
+    /// the exact prior state ID so caches survive failed speculative checkpoints.
+    state_ids: Vec<u64>,
+    next_state_id: u64,
     /// Results of `instantiate_mvars` by term, with the assignment and undo epochs they were computed in.
     imv_memo: Box<[(u32, u32, u64, u64)]>,
     /// Changes on every change of the assignments other than a new assignment: undoing, overwriting, or a
@@ -1828,6 +1833,8 @@ impl Meta {
             points: Vec::new(),
             undone: Default::default(),
             assign_epoch: 1,
+            state_ids: vec![1],
+            next_state_id: 1,
             // These integer tables also use epoch zero for empty entries.
             imv_memo: unsafe { Box::new_zeroed_slice(1 << IMV_MEMO_BITS).assume_init() },
             undo_epoch: 1,
@@ -1906,6 +1913,9 @@ impl Meta {
         crate::shared::clear_vec(&mut self.lmvars);
         crate::shared::clear_vec(&mut self.lassign);
         crate::shared::clear_vec(&mut self.trail);
+        crate::shared::clear_vec(&mut self.state_ids);
+        self.next_state_id += 1;
+        self.state_ids.push(self.next_state_id);
         self.diagnostic_versions = Default::default();
         self.points.clear();
         self.undone = Default::default();
@@ -2680,6 +2690,22 @@ impl Meta {
     pub fn is_delayed(&self, m: u32) -> bool {
         self.dassign.contains_key(&m)
     }
+    #[inline]
+    pub(crate) fn state_id(&self) -> u64 {
+        debug_assert_eq!(self.state_ids.len(), self.trail.len() + 1);
+        *self.state_ids.last().unwrap()
+    }
+    #[inline]
+    fn push_trail(&mut self, undo: Undo, changes_state: bool) {
+        self.trail.push(undo);
+        let next = if changes_state {
+            self.next_state_id += 1;
+            self.next_state_id
+        } else {
+            *self.state_ids.last().unwrap()
+        };
+        self.state_ids.push(next);
+    }
     pub fn assign(&mut self, m: u32, v: Expr) {
         debug_assert!(self.massign[m as usize].is_none());
         if self.massign[m as usize].is_some() {
@@ -2688,7 +2714,7 @@ impl Meta {
         self.assign_epoch += 1;
         self.massign[m as usize] = Some(v);
         self.track_fvar_assignment(m, Some(v));
-        self.trail.push(Undo::Assign(m));
+        self.push_trail(Undo::Assign(m), true);
         self.mark_m(m);
     }
     /// Set an assignment from Lean's metavariable context, preserving overwritten values on rollback.
@@ -2701,7 +2727,7 @@ impl Meta {
                 self.undo_epoch += 1;
                 self.massign[m as usize] = Some(v);
                 self.track_fvar_assignment(m, Some(v));
-                self.trail.push(Undo::SetAssignment(m, old));
+                self.push_trail(Undo::SetAssignment(m, old), true);
                 self.mark_m(m);
             }
         }
@@ -2722,13 +2748,17 @@ impl Meta {
     pub fn bump_epoch(&mut self) {
         self.assign_epoch += 1;
         self.undo_epoch += 1;
+        for id in &mut self.state_ids {
+            self.next_state_id += 1;
+            *id = self.next_state_id;
+        }
     }
     /// Replace an assignment by an equivalent one (path compression).
     pub fn reassign_pub(&mut self, m: u32, v: Expr) {
         let old = self.massign[m as usize].unwrap();
         self.massign[m as usize] = Some(v);
         self.track_fvar_assignment(m, Some(v));
-        self.trail.push(Undo::Reassign(m, old));
+        self.push_trail(Undo::Reassign(m, old), false);
         self.mark_m(m);
     }
     #[inline]
@@ -2746,13 +2776,13 @@ impl Meta {
         }
         self.assign_epoch += 1;
         let old = self.dassign.insert(m, Delayed { fvars, pending });
-        self.trail.push(Undo::Delayed(m, old.map(Box::new)));
+        self.push_trail(Undo::Delayed(m, old.map(Box::new)), true);
         self.mark_m(m);
     }
     pub fn set_kind(&mut self, m: u32, k: MKind) {
         let old = self.mvars[m as usize].kind;
         self.mvars[m as usize].kind = k;
-        self.trail.push(Undo::Kind(m, old));
+        self.push_trail(Undo::Kind(m, old), true);
         self.mark_m(m);
     }
     /// Lean's `setMVarUserName` binds the tag even if another goal shadowed this goal under the same name.
@@ -2760,7 +2790,7 @@ impl Meta {
         let old = self.mvars[m as usize].user_name;
         if old != name {
             self.mvars[m as usize].user_name = name;
-            self.trail.push(Undo::UserName(m, old));
+            self.push_trail(Undo::UserName(m, old), false);
             self.mark_m(m);
             if !old.is_anon() {
                 self.user_names.remove(&old);
@@ -2773,7 +2803,7 @@ impl Meta {
     /// Declare universe metavariable `m` anew at `depth` (where it is assignable).
     pub fn redeclare_lmvar(&mut self, m: u32, depth: u32) {
         let old = std::mem::replace(&mut self.lmvars[m as usize].depth, depth);
-        self.trail.push(Undo::LRedeclare(m, old));
+        self.push_trail(Undo::LRedeclare(m, old), true);
         self.assign_epoch += 1;
         self.undo_epoch += 1;
         self.mark_l(m);
@@ -2791,7 +2821,7 @@ impl Meta {
                 self.user_names.insert(user_name, m);
             }
         }
-        self.trail.push(Undo::Redeclare(m, Box::new(old)));
+        self.push_trail(Undo::Redeclare(m, Box::new(old)), true);
         self.assign_epoch += 1;
         self.undo_epoch += 1;
         self.mark_m(m);
@@ -2803,7 +2833,7 @@ impl Meta {
         }
         let old = self.mvars[m as usize].clone();
         self.mvars[m as usize].num_scope_args = n;
-        self.trail.push(Undo::Redeclare(m, Box::new(old)));
+        self.push_trail(Undo::Redeclare(m, Box::new(old)), true);
         self.assign_epoch += 1;
         self.undo_epoch += 1;
         self.mark_m(m);
@@ -2824,7 +2854,7 @@ impl Meta {
         if old.is_some() { self.undo_epoch += 1; }
         self.assign_epoch += 1;
         self.lassign[m as usize] = value;
-        self.trail.push(Undo::LAssign(m, old));
+        self.push_trail(Undo::LAssign(m, old), true);
         self.mark_l(m);
     }
     pub fn is_lassignable(&self, m: u32) -> bool {
@@ -3041,6 +3071,7 @@ impl Meta {
                 }
             }
         }
+        self.state_ids.truncate(self.trail.len() + 1);
         if let Some(rollback) = diagnostic_rollback {
             rollback.finish(&mut self.diagnostic_versions, self.trail.len());
         }
@@ -3053,6 +3084,8 @@ impl Meta {
             self.caches.diagnostic_whnf.clear();
             self.caches.unfold.clear();
             self.caches.matcher.clear();
+            self.caches.clear_defeq_per_call();
+            self.caches.binding.clear();
             self.whnf_memo = empty_whnf_memo();
         }
         self.user_names = s.user_names;
@@ -3295,7 +3328,7 @@ impl Meta {
                     let v2 = self.instantiate_level(v);
                     if v2 != v {
                         self.lassign[m as usize] = Some(v2);
-                        self.trail.push(Undo::LReassign(m, v));
+                        self.push_trail(Undo::LReassign(m, v), false);
                         self.mark_l(m);
                     }
                     v2
@@ -3618,7 +3651,8 @@ impl Meta {
         if let Some(t) = &mut self.zeta_tracked
             && t.fvars.insert(x)
         {
-            self.trail.push(Undo::Zeta(t.id, x));
+            let id = t.id;
+            self.push_trail(Undo::Zeta(id, x), false);
         }
     }
     /// Whether the running zeta-delta tracking has seen `whnf` unfold the let variable `x`.

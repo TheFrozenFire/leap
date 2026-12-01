@@ -45,6 +45,70 @@ theorem WorldAgreesC.of_sub {W : World} {g : GenContextC} {K₁ K₂ : Std.U32 �
     WorldAgreesC W g K₁ L :=
   h.mono (fun _ hk => .ofKey (hsub _ hk))
 
+/-- Change `L.ps` (and `L.unsafe_`, `L.partial_`) preserving `WorldAgreesC` (`M4`). -/
+def LogicalWorld.withPs (L : LogicalWorld) (ps' : List Std.U32) (hnd' : ps'.Nodup)
+    (u' p' : Bool) : LogicalWorld where
+  ζ := L.ζ
+  E := L.E
+  hE := L.hE
+  pre := L.pre
+  B := L.B
+  nodes := L.nodes
+  srcLevels := L.srcLevels
+  ps := ps'
+  hnodup := hnd'
+  unsafe_ := u'
+  partial_ := p'
+
+theorem WorldAgreesC.withPs {W : World} {g : GenContextC} {K : Std.U32 → Prop} {L : LogicalWorld}
+    (h : WorldAgreesC W g K L) (ps' : List Std.U32) (hnd' : ps'.Nodup) (u' p' : Bool) :
+    WorldAgreesC W g K (L.withPs ps' hnd' u' p') where
+  declSound := h.declSound
+  resolvesSafeFoot := h.resolvesSafeFoot
+  spellingsAgree := h.spellingsAgree
+  knownMatch := h.knownMatch
+  nodesAgree := h.nodesAgree
+  srcLevelsAgree := h.srcLevelsAgree
+  levelsAgree := h.levelsAgree
+  reservedBuiltins := h.reservedBuiltins
+  nativeSound := h.nativeSound
+
+/-- Every `LogicalWorld` embeds the canonical `PUnit` seed block via `L.pre`. -/
+theorem LogicalWorld.punitBlock (L : LogicalWorld) :
+    (L.E.get (Head.here.map L.pre.sigs)).block = Metalean.Checker.Value.PUnit.block := by
+  have hget := Env.get_map L.pre (Head.here : Head Metalean.Checker.Value.punitSigs
+    (.inductive Metalean.Checker.Value.PUnit.sig))
+  have h1 : (L.E.get (Head.here.map L.pre.sigs)).block =
+      (Metalean.Checker.Value.punitEnv.get Head.here).block.map L.pre.sigs := by
+    cases he : Metalean.Checker.Value.punitEnv.get Head.here
+    rw [he] at hget
+    exact congrArg Entry.block hget
+  rw [h1]
+  have hp : (Metalean.Checker.Value.punitEnv.get Head.here).block =
+      Metalean.Checker.Value.PUnit.block := by
+    simp only [Metalean.Checker.Value.punitEnv, Env.get, Entry.map, Entry.block, Inductive.map,
+      Metalean.Checker.Value.PUnit.block]
+    congr 1
+    · funext s₀ c₀
+      cases s₀ with | mk sv hs => cases c₀ with | mk cv hc =>
+      have : sv = 0 := by omega
+      have : cv = 0 := by omega
+      subst_vars
+      simp only [Metalean.Checker.Value.PUnit.ctorDecl, Ctor.map]
+      congr 1 <;> (funext f; exact f.elim0)
+    · funext a; exact a.elim0
+  rw [hp]
+  simp only [Inductive.map, Metalean.Checker.Value.PUnit.block]
+  congr 1
+  · funext s₀ c₀
+    cases s₀ with | mk sv hs => cases c₀ with | mk cv hc =>
+    have : sv = 0 := by omega
+    have : cv = 0 := by omega
+    subst_vars
+    simp only [Metalean.Checker.Value.PUnit.ctorDecl, Ctor.map]
+    congr 1 <;> (funext f; exact f.elim0)
+  · funext a; exact a.elim0
+
 theorem NoLocals.rescope {Δ : Ctx} {ps sc u pa} (h : NoLocals Δ) :
     NoLocals (Δ.rescope ps sc u pa) := h
 
@@ -301,7 +365,7 @@ theorem CEnvRepOn.mono {W : World} {L : LogicalWorld} {n : Nat}
     {sup₁ sup₂ : Nat → Prop} (himp : ∀ i, sup₂ i → sup₁ i)
     (h : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub sup₁) :
     CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub sup₂ :=
-  ⟨h.1, h.2.1, fun i hi hs => h.2.2 i hi (himp i hs)⟩
+  ⟨h.1, h.2.1, h.2.2.1, fun i hi hs => h.2.2.2 i hi (himp i hs)⟩
 
 theorem CEnvRepOn.root {W : World} {L : LogicalWorld} {n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
@@ -309,7 +373,9 @@ theorem CEnvRepOn.root {W : World} {L : LogicalWorld} {n : Nat}
     (hlen : ls.length = ps₀.length) (hden : List.Forall₂ (LvlDenotes L.ps) us ls)
     (sup : Nat → Prop) :
     CEnvRepOn W L Γ β (CEnv.root ps₀ us) ps₀ hnd₀ 0 (fun i => ls[i.val]'(by omega)) Fin.elim0 sup :=
-  ⟨SubstDenotesC.root hnd₀ hlen hden, fun v => Fin.elim0 v, fun _ hi _ => by cases hi⟩
+  ⟨SubstDenotesC.root hnd₀ hlen hden, fun v => Fin.elim0 v,
+   fun j v hc => by simp [CEnv.root, CEnv.cell, CEnv.cells] at hc,
+   fun _ hi _ => by cases hi⟩
 
 theorem CEnvRepOn.of_isRoot {W : World} {L : LogicalWorld} {n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
@@ -318,9 +384,14 @@ theorem CEnvRepOn.of_isRoot {W : World} {L : LogicalWorld} {n : Nat}
     (hlen : ls.length = ps₀.length) (hden : List.Forall₂ (LvlDenotes L.ps) us ls)
     (sup : Nat → Prop) :
     CEnvRepOn W L Γ β σ ps₀ hnd₀ 0 (fun i => ls[i.val]'(by omega)) Fin.elim0 sup := by
-  refine ⟨?_, fun v => Fin.elim0 v, fun _ hi _ => by cases hi⟩
-  rw [hr.2]
-  exact SubstDenotesC.root hnd₀ hlen hden
+  refine ⟨?_, fun v => Fin.elim0 v, ?_, fun _ hi _ => by cases hi⟩
+  · rw [hr.2]
+    exact SubstDenotesC.root hnd₀ hlen hden
+  · intro j v hc
+    cases σ with | mk s cs =>
+    have hnil : cs = [] := hr.1
+    subst hnil
+    simp [CEnv.cell, CEnv.cells] at hc
 
 theorem CEnvRepOn.push {W : World} {L : LogicalWorld} {n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
@@ -330,11 +401,15 @@ theorem CEnvRepOn.push {W : World} {L : LogicalWorld} {n : Nat}
     (hσ : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => sup (i + 1)))
     (ha : RepC W L Γ β a a') (hty : ∃ T, L.E[Γ] ⊢ a' : T) :
     CEnvRepOn W L Γ β (σ.push a) ps₀ hnd₀ (k + 1) ls (sub.extend a') sup := by
-  refine ⟨hσ.1, ?_, ?_⟩
+  refine ⟨hσ.1, ?_, ?_, ?_⟩
   · intro v
     cases v using Fin.lastCases with
     | last => simpa [Subst.extend] using hty
     | cast w => simpa [Subst.extend] using hσ.2.1 w
+  · intro j v hc
+    cases j with
+    | zero => exact Nat.zero_lt_succ k
+    | succ j' => exact Nat.succ_lt_succ (hσ.2.2.1 j' v hc)
   · intro i hi hs
     cases i with
     | zero =>
@@ -343,7 +418,7 @@ theorem CEnvRepOn.push {W : World} {L : LogicalWorld} {n : Nat}
       rw [hidx, Subst.extend_last]
       exact ha
     | succ j =>
-      obtain ⟨v, hcell, hrep⟩ := hσ.2.2 j (Nat.lt_of_succ_lt_succ hi) hs
+      obtain ⟨v, hcell, hrep⟩ := hσ.2.2.2 j (Nat.lt_of_succ_lt_succ hi) hs
       refine ⟨v, hcell, ?_⟩
       have hidx : (⟨k + 1 - 1 - (j + 1), by omega⟩ : Fin (k + 1)) =
           Fin.castSucc ⟨k - 1 - j, by omega⟩ := by ext; simp; omega
@@ -359,16 +434,20 @@ theorem CEnvRepOn.push_unused {W : World} {L : LogicalWorld} {n : Nat}
     (hσ : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => sup (i + 1)))
     (hty : ∃ T, L.E[Γ] ⊢ a' : T) :
     CEnvRepOn W L Γ β (σ.push a) ps₀ hnd₀ (k + 1) ls (sub.extend a') sup := by
-  refine ⟨hσ.1, ?_, ?_⟩
+  refine ⟨hσ.1, ?_, ?_, ?_⟩
   · intro v
     cases v using Fin.lastCases with
     | last => simpa [Subst.extend] using hty
     | cast w => simpa [Subst.extend] using hσ.2.1 w
+  · intro j v hc
+    cases j with
+    | zero => exact Nat.zero_lt_succ k
+    | succ j' => exact Nat.succ_lt_succ (hσ.2.2.1 j' v hc)
   · intro i hi hs
     cases i with
     | zero => exact (h0 hs).elim
     | succ j =>
-      obtain ⟨v, hcell, hrep⟩ := hσ.2.2 j (Nat.lt_of_succ_lt_succ hi) hs
+      obtain ⟨v, hcell, hrep⟩ := hσ.2.2.2 j (Nat.lt_of_succ_lt_succ hi) hs
       refine ⟨v, hcell, ?_⟩
       have hidx : (⟨k + 1 - 1 - (j + 1), by omega⟩ : Fin (k + 1)) =
           Fin.castSucc ⟨k - 1 - j, by omega⟩ := by ext; simp; omega
@@ -413,8 +492,8 @@ theorem CEnvRepOn.wk_snoc_rigid {W : World} {L : LogicalWorld} {n : Nat}
   rw [hlift]
   have hσw : CEnvRepOn W L (Γ.snoc D) (extendRigid β lvl) σ ps₀ hnd₀ k ls (fun v => (sub v).wk)
       (fun i => sup (i + 1)) := by
-    refine ⟨hσ.1, fun v => let ⟨T, hT⟩ := hσ.2.1 v; ⟨T.wk, Defeq.wk D hT⟩, fun i hi hs => ?_⟩
-    obtain ⟨v, hcell, hrep⟩ := hσ.2.2 i hi hs
+    refine ⟨hσ.1, fun v => let ⟨T, hT⟩ := hσ.2.1 v; ⟨T.wk, Defeq.wk D hT⟩, hσ.2.2.1, fun i hi hs => ?_⟩
+    obtain ⟨v, hcell, hrep⟩ := hσ.2.2.2 i hi hs
     have hvB : v.Below lvl := by
       cases hσB with
       | @mk s cs hc =>
@@ -466,6 +545,54 @@ theorem Defeq.not_lam_sort {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean
     (h : E[Γ] ⊢ .lam D B : .sort u) : False := by
   have ⟨_, _, hteq⟩ := h.lam_inv hΓ
   exact TypeEq_sort_ne_forallE hE hΓ hteq
+
+open CoherentShape Presheaf in
+theorem TypeEq.quot_head_eq {ζ : Sigs} {E : Env ζ} {ℓ n : Nat} {Γ : Metalean.Ctx ζ ℓ 0 n}
+    {η₁ η₂ : Head ζ .quot} {u₁ u₂ : Level ℓ} {α₁ α₂ r₁ r₂ : Expr ζ ℓ n}
+    (hE : EnvWF E) (hΓ : E[Γ] ⊢ ok)
+    (h : E[Γ] ⊢ .quot η₁ u₁ α₁ r₁ ≡ .quot η₂ u₂ α₂ r₂ typ) : η₁ = η₂ := by
+  have ⟨_, hl⟩ := h.left
+  have ⟨_, hr⟩ := h.right
+  have h₁ := QuotTyping.ofTyping ⟨Γ, hΓ⟩ hl
+  have h₂ := QuotTyping.ofTyping ⟨Γ, hΓ⟩ hr
+  have heq := h.rawInterpret_eq hΓ hE
+  rw [rawInterpret_quot _ h₁, rawInterpret_quot _ h₂, RawFamily.quot_value,
+    RawFamily.quot_value, QuotCode.map_hom_id, QuotCode.map_hom_id] at heq
+  have hcode : h₁.code η₁ = h₂.code η₂ := quotAtom_le_iff.mp (by simpa using heq.le)
+  exact congrArg QuotCode.η hcode
+
+theorem PropProjTelescopeOK.instLevel {ζ : Sigs} {E : Env ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
+    {ι : IndSig} {η : Head ζ (.inductive ι)} {sSort : Fin ι.nsorts} {c : Fin (ι.nctors sSort)}
+    {hi : IsEmpty (Fin (ι.nindices sSort))} {ℓ₁ ℓ₂ : Nat} {ls : Fin ι.nlevels → Level ℓ₁}
+    {dec : IndBlockDecor E η} {field : Nat}
+    (lsFun : Param ℓ₁ → Level ℓ₂)
+    (h : PropProjTelescopeOK E (pre := pre) η sSort c hi ls dec field) :
+    PropProjTelescopeOK E (pre := pre) η sSort c hi (fun i => (ls i){lsFun}) dec field := by
+  intro j hjf hjt hused
+  obtain ⟨v_j, hGP⟩ := h j hjf hjt hused
+  exact ⟨v_j{lsFun}, hGP.instL lsFun⟩
+
+theorem ExprProjTeleOK.instL {ζ : Sigs} {E : Env ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {ℓ₁ ℓ₂ n : Nat}
+    {e : Std.U32} {e' : Expr ζ ℓ₁ n} (lsFun : Param ℓ₁ → Level ℓ₂)
+    (h : ExprProjTeleOK E B nodes e e') :
+    ExprProjTeleOK E B nodes e (e'{lsFun}) := by
+  induction h with
+  | bound h => exact .bound h
+  | free h => exact .free h
+  | sort h => exact .sort h
+  | const h => exact .const h
+  | natLit h => exact .natLit h
+  | strLit h => exact .strLit h
+  | app h _ _ ih1 ih2 => exact .app h (ih1 lsFun) (ih2 lsFun)
+  | lam h _ _ ih1 ih2 => exact .lam h (ih1 lsFun) (ih2 lsFun)
+  | pi h _ _ ih1 ih2 => exact .pi h (ih1 lsFun) (ih2 lsFun)
+  | letE h _ _ _ ih1 ih2 ih3 => exact .letE h (ih1 lsFun) (ih2 lsFun) (ih3 lsFun)
+  | proj h hres hco hdec hc hlt hfi _ hpt ih =>
+    rw [Metalean.Checker.Value.canonicalProjTerm_instL]
+    exact .proj h hres hco hdec hc hlt hfi (ih lsFun) (PropProjTelescopeOK.instLevel lsFun hpt)
 
 @[simp] theorem applyArgs_nil {ζ : Sigs} {ℓ n : Nat} (h : Expr ζ ℓ n) :
     applyArgs h List.nil = h := rfl
@@ -1252,5 +1379,48 @@ theorem exprDenotes_snocVar_conv {L : LogicalWorld} {k m : Nat}
       rw [h1'] at hs
       exact defeq_snocConv_append hd Δ hs
   exact hgen hden rfl ⟨.nil, rfl, rfl⟩
+
+/-- Inversion of `ExprProjTeleOK` on a `.Proj` node without dependent-elimination unification
+on `canonicalProjTerm`'s motive lambda. -/
+theorem ExprProjTeleOK.proj_inv {ζ : Sigs} {E : Env ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as}
+    {B : BindingTable E pre} {nodes : Nat → Option expr_ast.Node}
+    {ι : IndSig} {η : Head ζ (.inductive ι)} {ℓ n : Nat}
+    {e owner idx s : Std.U32} {s' : Expr ζ ℓ n}
+    {occ : Occurrence} {sSort : Fin ι.nsorts} {c : Fin (ι.nctors sSort)}
+    {hi : IsEmpty (Fin (ι.nindices sSort))}
+    {ls : Fin ι.nlevels → Level ℓ} {v : Level ℓ}
+    {ps_raw : Fin ι.nparams → Expr ζ ℓ n}
+    {fieldIdx : Fin (ι.ctors sSort c).nfields ⊕ Fin (ι.ctors sSort c).nrecFields}
+    {dec : IndBlockDecor E η}
+    (hnd : nodes e.val = some (.Proj owner idx s))
+    (hres : B.resolve owner = some occ)
+    (hco : B.coord occ = some (.ind η sSort))
+    (hdec : B.indDecor η = some dec)
+    (hc : ∀ c' : Fin (ι.nctors sSort), c' = c)
+    (hpt : ExprProjTeleOK E B nodes e
+      (Metalean.Checker.Value.canonicalProjTerm E η (Head.here.map pre.sigs)
+        sSort c hi ls v ps_raw fieldIdx s')) :
+    ExprProjTeleOK E B nodes s s' ∧
+    PropProjTelescopeOK E (pre := pre) η sSort c hi ls dec idx.val := by
+  generalize ht : Metalean.Checker.Value.canonicalProjTerm E η (Head.here.map pre.sigs)
+      sSort c hi ls v ps_raw fieldIdx s' = t at hpt
+  cases hpt with
+  | @proj ι₂ η₂ _ _ _ _ _ _ s₂' occ₂ sSort₂ c₂ hi₂ ls₂ v₂ ps₂ fieldIdx₂ dec₂
+      hnd₂ hres₂ hco₂ hdec₂ _ _ _ hs₂ hpt₂ =>
+    rw [hnd] at hnd₂; cases hnd₂
+    rw [hres] at hres₂; cases hres₂
+    rw [hco] at hco₂; cases hco₂
+    rw [hdec] at hdec₂; cases hdec₂
+    obtain rfl : c = c₂ := (hc c₂).symm
+    obtain rfl : hi = hi₂ := Subsingleton.elim hi hi₂
+    simp only [Metalean.Checker.Value.canonicalProjTerm, Metalean.Checker.Value.derivedProjTerm,
+      Expr.recr.injEq, heq_eq_eq, true_and] at ht
+    obtain ⟨hls, _, _, _, _, hs'⟩ := ht
+    subst hls; subst hs'
+    exact ⟨hs₂, hpt₂⟩
+  | bound hnd₂ | free hnd₂ | sort hnd₂ | const hnd₂ | natLit hnd₂ | strLit hnd₂
+  | app hnd₂ _ _ | lam hnd₂ _ _ | pi hnd₂ _ _ | letE hnd₂ _ _ _ =>
+    rw [hnd] at hnd₂; cases hnd₂
 
 end Layered.Nbe.Sound

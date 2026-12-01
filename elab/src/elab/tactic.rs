@@ -1695,7 +1695,10 @@ impl<C: Core> Elab<C> {
             None => None,
         };
         let e = match resolved {
-            Some(e) => e,
+            Some(e) => {
+                self.add_term_info(stx, e, None, None, super::info_tree::Elaborator::Anonymous, false);
+                e
+            }
             None => return self.elab_tactic_term(stx, None, postpone),
         };
         Ok(self.m.instantiate_mvars(e))

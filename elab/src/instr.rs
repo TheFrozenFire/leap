@@ -15,6 +15,8 @@ thread_local! {
     static BACKGROUND_CPU: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
     static UNCHARGED: Cell<u64> = const { Cell::new(0) };
     static TOOLS: Cell<u64> = const { Cell::new(0) };
+    static TOOLS_CYCLES: Cell<u64> = const { Cell::new(0) };
+    static TOOLS_CPU: Cell<[u64; 2]> = const { Cell::new([0; 2]) };
     static CYCLES_THREADS: Cell<i32> = const { Cell::new(-2) };
     static BACKGROUND_CYCLES: Cell<u64> = const { Cell::new(0) };
 }
@@ -31,9 +33,10 @@ pub fn after_fork() {
         if fd.get() >= 0 { unsafe { libc::close(fd.get()); } }
         fd.set(-2);
     }
-    for total in [&EXCLUDED, &BACKGROUND, &UNCHARGED, &TOOLS, &BACKGROUND_CYCLES] { total.set(0); }
+    for total in [&EXCLUDED, &BACKGROUND, &UNCHARGED, &TOOLS, &TOOLS_CYCLES, &BACKGROUND_CYCLES] { total.set(0); }
     EXCLUDING.set(0);
     BACKGROUND_CPU.set([0; 2]);
+    TOOLS_CPU.set([0; 2]);
 }
 
 #[derive(Clone, Copy)]
@@ -115,8 +118,8 @@ pub fn background_cycles() -> u64 { BACKGROUND_CYCLES.get() }
 
 pub fn set_background_cycles(value: u64) { BACKGROUND_CYCLES.set(value); }
 
-/// The cycles of the build thread, its checker threads and its separate kernel process.
-pub fn cycles_with_workers() -> u64 { cycles_with_threads() + background_cycles() }
+/// The cycles of the build thread, its checker threads, its separate kernel process and the native compiler's tools.
+pub fn cycles_with_workers() -> u64 { cycles_with_threads() + background_cycles() + tools_cycles() }
 
 /// Inherited instruction and cycle counters, including children that exec. Open them before starting any workers.
 /// Sampling after joining them includes work performed by all of their descendants. Each takes one of the processor's
@@ -143,10 +146,15 @@ impl Drop for ProcessTree {
 /// instruction counts, which `trace.jsonl` records per unit and the speed number does not use. They take no hardware
 /// counter: the build's instruction counters already use most of the processor's, and an event more makes the kernel
 /// time-share them, which undercounts the instructions.
-pub fn cpu_times() -> [u64; 2] {
+pub fn cpu_times() -> [u64; 2] { rusage(libc::RUSAGE_SELF) }
+
+/// The user and kernel CPU time of this process's children that ended and were waited for, in nanoseconds.
+fn children_cpu_times() -> [u64; 2] { rusage(libc::RUSAGE_CHILDREN) }
+
+fn rusage(who: libc::c_int) -> [u64; 2] {
     let mut usage: libc::rusage = unsafe { std::mem::zeroed() };
     // SAFETY: getrusage writes the struct it is given.
-    if unsafe { libc::getrusage(libc::RUSAGE_SELF, &mut usage) } != 0 {
+    if unsafe { libc::getrusage(who, &mut usage) } != 0 {
         return [0; 2];
     }
     let nanos = |t: libc::timeval| t.tv_sec as u64 * 1_000_000_000 + t.tv_usec as u64 * 1_000;
@@ -168,7 +176,28 @@ pub fn set_background(value: u64) { BACKGROUND.set(value); }
 /// total, do not replace it.
 pub fn tools() -> u64 { TOOLS.get() }
 
-pub fn add_tools(value: u64) { TOOLS.set(TOOLS.get() + value); }
+/// User and kernel cycles of the native compiler's tools this thread ran, as [`tools`] counts their instructions.
+pub fn tools_cycles() -> u64 { TOOLS_CYCLES.get() }
+
+/// User and kernel CPU time of the native compiler's tools this thread ran, in nanoseconds, as [`tools`] counts their
+/// instructions.
+pub fn tools_cpu_times() -> [u64; 2] { TOOLS_CPU.get() }
+
+/// Run `f`, which runs the native compiler's tools, charging their work to this thread's totals: their instructions
+/// ([`tools`]), cycles ([`tools_cycles`]) and CPU time ([`tools_cpu_times`]), each without this thread's own. Returns
+/// `f`'s result and its tools' instructions.
+pub fn charged_tools<T>(f: impl FnOnce() -> T) -> (T, u64) {
+    let tree = ProcessTree::start();
+    let (own, own_cycles, children) = (raw(), cycles_with_threads(), children_cpu_times());
+    let r = f();
+    let instructions = tree.count().unwrap_or(0).saturating_sub(raw() - own);
+    let cycles = tree.cycles().unwrap_or(0).saturating_sub(cycles_with_threads() - own_cycles);
+    let (after, before) = (children_cpu_times(), TOOLS_CPU.get());
+    TOOLS.set(TOOLS.get() + instructions);
+    TOOLS_CYCLES.set(TOOLS_CYCLES.get() + cycles);
+    TOOLS_CPU.set(std::array::from_fn(|i| before[i] + after[i].saturating_sub(children[i])));
+    (r, instructions)
+}
 
 /// The build thread, its checker threads, its separate kernel process and the native compiler's tools, without
 /// [`uncharged`] spans.

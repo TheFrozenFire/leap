@@ -9,7 +9,7 @@
 # free (host-disk.sh), warns when the plan's compute runs low (budget_warn), updates the progress dashboard
 # (dashboard/collect.py, which also follows the kernel-proof branch) and measures stock's baselines again when stale
 # (stock_baselines) and writes the day's Boat spend per VM and role (spend); every minute it keeps the pool's VMs'
-# lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled for 30 minutes (stop_idle;
+# lifetimes long (pool_keepalive) and stops the pool's and the kernel team's VMs that idled (stop_idle;
 # a lease or vm-wake resumes one); every five minutes it records whether each worker and kernel VM is busy
 # (busy_sample, for the spend table's idle hours); and it keeps main's artifact toolchain set published (leap_set). Runs
 # as the user service validate-watch.
@@ -77,7 +77,7 @@ main() {
   source "$repo/bench/remote/lib.sh"
   while :; do
     n=$((n + 1))
-    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; }
+    [ $((n % 10)) != 1 ] || { budget_warn; "$REMOTE_DIR/host-disk.sh" || true; python3 -B "$repo/bench/dashboard/collect.py" > /dev/null || true; stock_baselines; spend; "$REMOTE_DIR/remote-job" gc || true; }
     pool_keepalive
     stop_idle
     [ $((n % 5)) != 3 ] || busy_sample &

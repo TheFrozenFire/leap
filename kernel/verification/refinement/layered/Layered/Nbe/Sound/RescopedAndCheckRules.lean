@@ -128,15 +128,15 @@ theorem sound_bodiesTyped {W : World} {g : GenContextC} {Δ : Ctx}
     · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl hx))))))
   -- Unpack both lambda representations
   cases hlam1 with
-  | @lam _ _ _ ps₁₀ hnd₁₀ len₁ m₁ Ξ₁ ls₁ sub₁ d₁' b₁' vals₁ hsub₁ henv₁ hcells₁ hreps₁ _ hb₁Den =>
+  | @lam _ _ _ ps₁₀ hnd₁₀ len₁ m₁ Ξ₁ ls₁ sub₁ d₁' b₁' vals₁ hsub₁ henv₁ hcb₁ hcells₁ hreps₁ _ _ hb₁Den hb₁pt =>
     cases hlam2 with
-    | @lam _ _ _ ps₂₀ hnd₂₀ len₂ m₂ Ξ₂ ls₂ sub₂ d₂' b₂' vals₂ hsub₂ henv₂ hcells₂ hreps₂ _ hb₂Den =>
+    | @lam _ _ _ ps₂₀ hnd₂₀ len₂ m₂ Ξ₂ ls₂ sub₂ d₂' b₂' vals₂ hsub₂ henv₂ hcb₂ hcells₂ hreps₂ _ _ hb₂Den hb₂pt =>
       have hσ₁Rep : CEnvRepOn W L Γ β σ₁ ps₁₀ hnd₁₀ len₁ ls₁ sub₁
           (fun i => ¬ Avoids W d₁ i ∨ ¬ Avoids W b₁ (i + 1)) :=
-        ⟨hsub₁, henv₁, fun i hi hs => ⟨vals₁ ⟨i, hi⟩, hcells₁ i hi hs, hreps₁ i hi hs⟩⟩
+        ⟨hsub₁, henv₁, hcb₁, fun i hi hs => ⟨vals₁ ⟨i, hi⟩, hcells₁ i hi hs, hreps₁ i hi hs⟩⟩
       have hσ₂Rep : CEnvRepOn W L Γ β σ₂ ps₂₀ hnd₂₀ len₂ ls₂ sub₂
           (fun i => ¬ Avoids W d₂ i ∨ ¬ Avoids W b₂ (i + 1)) :=
-        ⟨hsub₂, henv₂, fun i hi hs => ⟨vals₂ ⟨i, hi⟩, hcells₂ i hi hs, hreps₂ i hi hs⟩⟩
+        ⟨hsub₂, henv₂, hcb₂, fun i hi hs => ⟨vals₂ ⟨i, hi⟩, hcells₂ i hi hs, hreps₂ i hi hs⟩⟩
       obtain ⟨TB₁₀, hB₁Ty, _⟩ := Defeq.lam_inv hTy1 hΓ
       obtain ⟨TB₂₀, hB₂Ty, _⟩ := Defeq.lam_inv hTy2 hΓ
       have hΓ' : L.E[Γ.snoc D'] ⊢ ok := hΓ.snoc ⟨uD, hD1'.right⟩
@@ -157,10 +157,10 @@ theorem sound_bodiesTyped {W : World} {g : GenContextC} {Δ : Ctx}
         CEnvRepOn.wk_snoc_rigid hΓ' hσ₂B hdxB hdxRep (hσ₂Rep.mono (fun _ hi => .inr hi))
       obtain ⟨ht₁B, TB₁, hTB₁Rep, hB₁TB₁⟩ :=
         ih1.1.2 hnl1 L hL1 (k + 1) (Γ.snoc D') (extendRigid β k) ps₁₀ hnd₁₀ (len₁ + 1) (Ξ₁.snocVar d₁') ls₁ sub₁.lift b₁'
-          hΓ' hβ' hσ₁'B hσ₁'Rep hb₁Den ⟨TB₁₀, hB₁Ty'⟩
+          hΓ' hβ' hσ₁'B hσ₁'Rep hb₁Den hb₁pt ⟨TB₁₀, hB₁Ty'⟩
       obtain ⟨ht₂B, TB₂, hTB₂Rep, hB₂TB₂⟩ :=
         ih2.1.2 hnl2 L hL2 (k + 1) (Γ.snoc D') (extendRigid β k) ps₂₀ hnd₂₀ (len₂ + 1) (Ξ₂.snocVar d₂') ls₂ sub₂.lift b₂'
-          hΓ' hβ' hσ₂'B hσ₂'Rep hb₂Den ⟨TB₂₀, hB₂Ty'⟩
+          hΓ' hβ' hσ₂'B hσ₂'Rep hb₂Den hb₂pt ⟨TB₂₀, hB₂Ty'⟩
       have ⟨uT₁, hTB₁Sort⟩ := hB₁TB₁.regular
       have ⟨uT₂, hTB₂Sort⟩ := hB₂TB₂.regular
       have hTBeq : L.E[Γ.snoc D'] ⊢ TB₁ ≡ TB₂ : .sort uT₁ := by
@@ -298,10 +298,10 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
     fun c hc => (ihTB.1.1 c hc).mono (fun z hz => by rcases hz with hz | hz; exact .ofKey (hKctx z hz); exact hfootBo z hz)
   -- Unpack lambda representation
   cases hlamRep with
-  | @lam _ _ _ ps₀ hnd₀ len m₀ Ξ₀ ls sub d' b' vals hsub henv hcells hreps hdDen hbDen =>
+  | @lam _ _ _ ps₀ hnd₀ len m₀ Ξ₀ ls sub d' b' vals hsub henv hcb hcells hreps hdDen hdpt hbDen hbpt =>
     have hσRep : CEnvRepOn W L Γ β σ ps₀ hnd₀ len ls sub
         (fun i => ¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) :=
-      ⟨hsub, henv, fun i hi hs => ⟨vals ⟨i, hi⟩, hcells i hi hs, hreps i hi hs⟩⟩
+      ⟨hsub, henv, hcb, fun i hi hs => ⟨vals ⟨i, hi⟩, hcells i hi hs, hreps i hi hs⟩⟩
     set D₁ := (d'{ls}).subst sub
     set B₁ := (b'{ls}).subst sub.lift
     obtain ⟨TB₁, hB₁Ty, hT₁Eq⟩ := Defeq.lam_inv he₁ hΓ
@@ -319,7 +319,7 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
     have ⟨⟨uD₂, hD₂Sort⟩, ⟨uB₂, hB₂Sort⟩⟩ := Defeq.forallE_inv htPeq'.right
     -- Domains `dl'` and `dt'`
     obtain ⟨hdlB, dl', hdlRep, hD₁dl⟩ :=
-      ihDomL.2 hnl L hLDomL dep Γ β D₁ B₁ hΓ hβ hlamB (.inr (RepC.lam vals hsub henv hcells hreps hdDen hbDen)) ⟨uD₁, hD₁Sort⟩
+      ihDomL.2 hnl L hLDomL dep Γ β D₁ B₁ hΓ hβ hlamB (.inr (RepC.lam vals hsub henv hcb hcells hreps hdDen hdpt hbDen hbpt)) ⟨uD₁, hD₁Sort⟩
     have hD₁dl' := hD₁dl uD₁ hD₁Sort
     obtain ⟨hdtB, dt', hdtRep, hD₂dt⟩ :=
       ihDomP.2 hnl L hLDomP dep Γ β D₂ B₂ hΓ hβ hPB (.inl hPRep) ⟨uD₂, hD₂Sort⟩
@@ -344,7 +344,7 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
     have hβ₀Eq : ∀ lvl < k, β lvl = β₀ lvl := restrictRigid_agree β k
     have hlamRep₀ : RepC W L Γ β₀ (.lam d σ b) (.lam D₁ B₁) :=
       repC_frame L k Γ β β₀ (.lam d σ b) (.lam D₁ B₁) (CVal.Below.lam hσk) hβ₀Eq
-        (RepC.lam vals hsub henv hcells hreps hdDen hbDen)
+        (RepC.lam vals hsub henv hcb hcells hreps hdDen hdpt hbDen hbpt)
     have hneutRep₀ : RepC W L Γ β₀ (.neutral h args) e₂ :=
       repC_frame L k Γ β β₀ (.neutral h args) e₂ hneutk hβ₀Eq hneutRep
     have hdlRep₀ : RepC W L Γ β₀ dl dl' :=
@@ -391,8 +391,8 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
     have hboEq' := hboEq B₂ happO_ty
     -- Rescoped `.infer .full` for `tl` (invoked via `.1.2` = `MotiveInferIO`!)
     have hσRep₀ : CEnvRepOn W L Γ β₀ σ ps₀ hnd₀ len ls sub (fun i => ¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) := by
-      refine ⟨hσRep.1, hσRep.2.1, fun i hi hs => ?_⟩
-      obtain ⟨v, hcell, hvRep⟩ := hσRep.2.2 i hi hs
+      refine ⟨hσRep.1, hσRep.2.1, hσRep.2.2.1, fun i hi hs => ?_⟩
+      obtain ⟨v, hcell, hvRep⟩ := hσRep.2.2.2 i hi hs
       have hvB : v.Below k := by
         cases hσk with
         | @mk s cs hc =>
@@ -406,7 +406,7 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
       CEnvRepOn.wk_snoc_rigid hΓ' hσk hdlk hdlRep₀ (hσRep₀.mono (fun _ hi => .inr hi))
     obtain ⟨htlB, tl', htlRep, hB₁tl'⟩ :=
       ihTL.1.2 hnl L hLTL (k + 1) Γ' β' ps₀ hnd₀ (len + 1) (Ξ₀.snocVar d') ls sub.lift b'
-        hΓ' hβ' ((hσk.mono (Nat.le_succ k)).push hrvB) hσ'Rep hbDen ⟨TB₁, Defeq.snocConv hD₁dl' hB₁Ty⟩
+        hΓ' hβ' ((hσk.mono (Nat.le_succ k)).push hrvB) hσ'Rep hbDen hbpt ⟨TB₁, Defeq.snocConv hD₁dl' hB₁Ty⟩
     -- Rescoped `.vtype .full` for `tb` (invoked via `.1.2` = `MotiveVTypeIO`!)
     obtain ⟨htbB, tb', htbRep, hboTb'⟩ :=
       ihTB.1.2 hnl L hLTB (k + 1) Γ' β' bo' hΓ' hβ' hboB hboRep ⟨B₂, hboEq'.right⟩
@@ -526,7 +526,7 @@ theorem sound_checkValueBase {W : World} {g : GenContextC} {Δ : Ctx}
     (ihC1 : dir = true → SoundnessMotive W g Δ (.conv vt tv))
     (ihC2 : dir = false → SoundnessMotive W g Δ (.conv tv vt)) :
     SoundnessMotive W g Δ (.checkValue allSame σ v t) := by
-  intro hnl hu L hL hps hLu dep n k mt Γ β Ξ Ξ_t sub t' u hΓ hctx hsubEq hβ hσB hσid hσ htDen htTy
+  intro hnl hu L hL hps hLu dep n k mt Γ β Ξ Ξ_t sub t' u hΓ hctx hsubEq hβ hσB hσid hσ htDen htpt htTy
   have hLInf : WorldAgreesC W g (Form.inputNames W Δ (.infer .full σ v vt)) L :=
     hL.of_sub (fun c hc => by
       rcases hc with hc | hc | hc
@@ -557,12 +557,12 @@ theorem sound_checkValueBase {W : World} {g : GenContextC} {Δ : Ctx}
     hσ.mono (fun _ hi => .inl hi)
   have hσT : CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub (fun i => ¬ Avoids W t i) :=
     hσ.mono (fun _ hi => .inr hi)
-  obtain ⟨hvtB, v', vt', hvDen, hvtRep, hvTy, hvAlt⟩ :=
+  obtain ⟨hvtB, v', vt', hvDen, hvpt, hvtRep, hvTy, hvAlt⟩ :=
     ihInf.2 hnl hu L hLInf hps hLu dep Γ β Ξ sub hΓ hctx hsubEq hβ hσB hσid hσV
   have htTy_instL : L.E[Γ] ⊢ Expr.subst sub (t'{Level.param (ℓ := L.ps.length)}) : .sort u := by
     simpa using htTy
   obtain ⟨htvB, tv', htvRep, htEq⟩ :=
-    ihEv.2 hnl L hLEv dep Γ β L.ps L.hnodup k Ξ_t Level.param sub t' hΓ hβ hσB hσT htDen ⟨.sort u, htTy_instL⟩
+    ihEv.2 hnl L hLEv dep Γ β L.ps L.hnodup k Ξ_t Level.param sub t' hΓ hβ hσB hσT htDen htpt ⟨.sort u, htTy_instL⟩
   have htEq' : L.E[Γ] ⊢ t'.subst sub ≡ tv' : .sort u := by simpa using htEq (.sort u) htTy_instL
   have ⟨uVt, hvtSort⟩ := hvTy.regular
   have hvtTvEq : L.E[Γ] ⊢ vt' ≡ tv' : .sort u := by
@@ -585,6 +585,6 @@ theorem sound_checkValueBase {W : World} {g : GenContextC} {Δ : Ctx}
           · exact hfootVt c hc)
       exact (ihC2 hdir hnl L hLC dep Γ β tv' vt' (.sort u) (.sort uVt) hΓ hβ htvB hvtB htvRep hvtRep htEq'.right hvtSort).symm
   have hvtT : L.E[Γ] ⊢ vt' ≡ t'.subst sub : .sort u := hvtTvEq.trans htEq'.symm
-  exact ⟨v', hvDen, Defeq.defeqDF hvtT hvTy, fun v₂ hv₂ => Defeq.defeqDF hvtT (hvAlt v₂ hv₂)⟩
+  exact ⟨v', hvDen, hvpt, Defeq.defeqDF hvtT hvTy, fun v₂ hv₂ => Defeq.defeqDF hvtT (hvAlt v₂ hv₂)⟩
 
 end Layered.Nbe.Sound

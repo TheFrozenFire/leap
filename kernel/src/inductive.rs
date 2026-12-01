@@ -1926,7 +1926,7 @@ fn declare_supplied(input: &mut Input, recs: &[Rec], generated: &[Decl]) {
 }
 /// Replace a declaration of the environment by one of the same name.
 fn replace(input: &mut Input, d: Decl) {
-    input.env.decls_mut().insert(d.name, std::sync::Arc::new(d));
+    input.env.put(std::sync::Arc::new(d));
 }
 
 /// Check a supplied recursor against the generated one of its name.
@@ -3038,6 +3038,87 @@ mod tests {
     fn rejected(source: &str, message: &str) {
         let error = check(source).unwrap_err().to_string();
         assert!(error.contains(message), "{error}");
+    }
+
+    const META: &str = r#"{"meta":{"exporter":{"name":"lean4export","version":"3.1.0"},"format":{"version":"3.1.0"},"lean":{"githash":"5045d0056413266e57c625dcd7c365b10e377c52","version":"4.34.1"}}}"#;
+
+    /// The level `l` of `input` as a tree of parameter names, for comparing levels across interning orders.
+    fn shape(input: &Input, l: Level) -> String {
+        let levels = &input.t.u.levels;
+        assert!((l as usize) < levels.len(), "level handle {l} beyond the level store's {}", levels.len());
+        match levels[l as usize] {
+            crate::term::Univ::Zero => "0".into(),
+            crate::term::Univ::Param(n) => input.env.names()[n as usize].to_string(),
+            crate::term::Univ::Succ(a) => format!("({} + 1)", shape(input, a)),
+            crate::term::Univ::Max(a, b) => format!("max {} {}", shape(input, a), shape(input, b)),
+            crate::term::Univ::IMax(a, b) => format!("imax {} {}", shape(input, a), shape(input, b)),
+        }
+    }
+
+    /// An exported inductive's installed result level is a level of the store after its record: `I.{u, v} : Wrap.{u, v}`
+    /// with `Wrap.{a, b} := Sort (max a b)` has the result `max u v`, which no record interned before `I`'s, and a level
+    /// record after it takes the next free handle.
+    #[test]
+    fn an_exported_inductives_result_level_outlives_its_record() {
+        let source = [META,
+            r#"{"in":1,"str":{"pre":0,"str":"Wrap"}}"#, r#"{"in":2,"str":{"pre":0,"str":"a"}}"#, r#"{"in":3,"str":{"pre":0,"str":"b"}}"#,
+            r#"{"in":4,"str":{"pre":0,"str":"I"}}"#, r#"{"in":5,"str":{"pre":0,"str":"u"}}"#, r#"{"in":6,"str":{"pre":0,"str":"v"}}"#,
+            r#"{"in":7,"str":{"pre":4,"str":"mk"}}"#, r#"{"in":8,"str":{"pre":4,"str":"rec"}}"#, r#"{"in":9,"str":{"pre":0,"str":"w"}}"#,
+            r#"{"in":10,"str":{"pre":0,"str":"motive"}}"#, r#"{"in":11,"str":{"pre":0,"str":"t"}}"#, r#"{"in":12,"str":{"pre":0,"str":"h"}}"#,
+            r#"{"il":1,"param":2}"#, r#"{"il":2,"param":3}"#, r#"{"il":3,"max":[1,2]}"#, r#"{"il":4,"succ":3}"#,
+            r#"{"il":5,"param":5}"#, r#"{"il":6,"param":6}"#, r#"{"il":7,"param":9}"#,
+            r#"{"ie":0,"sort":4}"#, r#"{"ie":1,"sort":3}"#,
+            r#"{"def":{"all":[1],"hints":"abbrev","levelParams":[2,3],"name":1,"safety":"safe","type":0,"value":1}}"#,
+            r#"{"ie":2,"const":{"name":1,"us":[5,6]}}"#, r#"{"ie":3,"const":{"name":4,"us":[5,6]}}"#,
+            r#"{"ie":4,"sort":7}"#, r#"{"ie":5,"forallE":{"name":11,"type":3,"body":4,"binderInfo":"default"}}"#,
+            r#"{"ie":6,"const":{"name":7,"us":[5,6]}}"#, r#"{"bvar":0,"ie":7}"#, r#"{"ie":8,"app":{"fn":7,"arg":6}}"#,
+            r#"{"bvar":2,"ie":9}"#, r#"{"bvar":0,"ie":10}"#, r#"{"ie":11,"app":{"fn":9,"arg":10}}"#,
+            r#"{"ie":12,"forallE":{"name":11,"type":3,"body":11,"binderInfo":"default"}}"#,
+            r#"{"ie":13,"forallE":{"name":12,"type":8,"body":12,"binderInfo":"default"}}"#,
+            r#"{"ie":14,"forallE":{"name":10,"type":5,"body":13,"binderInfo":"implicit"}}"#,
+            r#"{"ie":15,"lam":{"name":12,"type":8,"body":10,"binderInfo":"default"}}"#,
+            r#"{"ie":16,"lam":{"name":10,"type":5,"body":15,"binderInfo":"implicit"}}"#,
+            r#"{"inductive":{"ctors":[{"cidx":0,"induct":4,"isUnsafe":false,"levelParams":[5,6],"name":7,"numFields":0,"numParams":0,"type":3}],"recs":[{"all":[4],"isUnsafe":false,"k":false,"levelParams":[9,5,6],"name":8,"numIndices":0,"numMinors":1,"numMotives":1,"numParams":0,"rules":[{"ctor":7,"nfields":0,"rhs":16}],"type":14}],"types":[{"all":[4],"ctors":[7],"isRec":false,"isReflexive":false,"isUnsafe":false,"levelParams":[5,6],"name":4,"numIndices":0,"numNested":0,"numParams":0,"type":2}]}}"#,
+            r#"{"il":8,"succ":0}"#,
+        ].join("\n") + "\n";
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(source.as_bytes(), None).unwrap();
+        let i = input.env.name_map()["I"];
+        let Kind::Inductive { result, .. } = input.env.get(i).unwrap().kind else { panic!("I is an inductive") };
+        assert_eq!(shape(&input, result), "max u v");
+    }
+
+    /// An exported inductive's installed index level is a level of the store after its record: `J.{u, v} : Sort u →
+    /// Sort v → Prop` has the index level `max (u + 1) (v + 1)`, which no record interned.
+    #[test]
+    fn an_exported_inductives_index_level_outlives_its_record() {
+        let source = [META,
+            r#"{"in":1,"str":{"pre":0,"str":"J"}}"#, r#"{"in":2,"str":{"pre":0,"str":"u"}}"#, r#"{"in":3,"str":{"pre":0,"str":"v"}}"#,
+            r#"{"in":4,"str":{"pre":0,"str":"x"}}"#, r#"{"in":5,"str":{"pre":0,"str":"y"}}"#, r#"{"in":6,"str":{"pre":1,"str":"rec"}}"#,
+            r#"{"in":7,"str":{"pre":0,"str":"w"}}"#, r#"{"in":8,"str":{"pre":0,"str":"motive"}}"#, r#"{"in":9,"str":{"pre":0,"str":"t"}}"#,
+            r#"{"il":1,"param":2}"#, r#"{"il":2,"param":3}"#, r#"{"il":3,"param":7}"#,
+            r#"{"ie":0,"sort":1}"#, r#"{"ie":1,"sort":2}"#, r#"{"ie":2,"sort":0}"#,
+            r#"{"ie":3,"forallE":{"name":5,"type":1,"body":2,"binderInfo":"default"}}"#,
+            r#"{"ie":4,"forallE":{"name":4,"type":0,"body":3,"binderInfo":"default"}}"#,
+            r#"{"ie":5,"const":{"name":1,"us":[1,2]}}"#, r#"{"bvar":1,"ie":6}"#, r#"{"bvar":0,"ie":7}"#,
+            r#"{"ie":8,"app":{"fn":5,"arg":6}}"#, r#"{"ie":9,"app":{"fn":8,"arg":7}}"#, r#"{"ie":10,"sort":3}"#,
+            r#"{"ie":11,"forallE":{"name":9,"type":9,"body":10,"binderInfo":"default"}}"#,
+            r#"{"ie":12,"forallE":{"name":5,"type":1,"body":11,"binderInfo":"default"}}"#,
+            r#"{"ie":13,"forallE":{"name":4,"type":0,"body":12,"binderInfo":"default"}}"#,
+            r#"{"bvar":3,"ie":14}"#, r#"{"bvar":2,"ie":15}"#, r#"{"ie":16,"app":{"fn":14,"arg":15}}"#,
+            r#"{"ie":17,"app":{"fn":16,"arg":6}}"#, r#"{"ie":18,"app":{"fn":17,"arg":7}}"#,
+            r#"{"ie":19,"forallE":{"name":9,"type":9,"body":18,"binderInfo":"default"}}"#,
+            r#"{"ie":20,"forallE":{"name":5,"type":1,"body":19,"binderInfo":"default"}}"#,
+            r#"{"ie":21,"forallE":{"name":4,"type":0,"body":20,"binderInfo":"default"}}"#,
+            r#"{"ie":22,"forallE":{"name":8,"type":13,"body":21,"binderInfo":"implicit"}}"#,
+            r#"{"inductive":{"ctors":[],"recs":[{"all":[1],"isUnsafe":false,"k":false,"levelParams":[7,2,3],"name":6,"numIndices":2,"numMinors":0,"numMotives":1,"numParams":0,"rules":[],"type":22}],"types":[{"all":[1],"ctors":[],"isRec":false,"isReflexive":false,"isUnsafe":false,"levelParams":[2,3],"name":1,"numIndices":2,"numNested":0,"numParams":0,"type":4}]}}"#,
+            r#"{"il":4,"succ":0}"#,
+        ].join("\n") + "\n";
+        let mut input = Input::new(NonZeroUsize::MIN);
+        input.read(source.as_bytes(), None).unwrap();
+        let j = input.env.name_map()["J"];
+        let Kind::Inductive { index, .. } = input.env.get(j).unwrap().kind else { panic!("J is an inductive") };
+        assert_eq!(shape(&input, index), "max (u + 1) (v + 1)");
     }
 
     #[test]

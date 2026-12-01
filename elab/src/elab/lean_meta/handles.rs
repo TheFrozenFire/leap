@@ -253,6 +253,12 @@ struct Aliases {
     levels: FxHashMap<u32, u32>,
 }
 
+impl Aliases {
+    fn is_empty(&self) -> bool {
+        self.exprs.is_empty() && self.levels.is_empty()
+    }
+}
+
 /// Name aliases and conversions of external handles for one synchronized context and native metavariable state.
 struct ScopedAliases {
     key: (Option<u64>, u64),
@@ -1416,6 +1422,8 @@ fn scoped_aliases<C: Core>(h: &mut MetaHost<C>) -> std::rc::Rc<Aliases> {
 /// during conversion; a handle can have been constructed before Lean rebound a name.
 fn remap_external_expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Expr {
     if !h.hs.rebound_names || !h.elab_held().m.st_ref().ex.has_any_mvar(e) { return e; }
+    // The context's aliases are some of the declaration's: none, without scoping them to the context.
+    if h.hs.aliases().is_empty() { return e; }
     let aliases = scoped_aliases(h);
     if let Some(&r) = h.hs.scoped_aliases.as_ref().expect("scoped aliases initialized").exprs.get(&e) { return r; }
     if aliases.exprs.is_empty() && aliases.levels.is_empty() { return e; }
@@ -1438,6 +1446,7 @@ fn remap_external_expr<C: Core>(h: &mut MetaHost<C>, e: Expr) -> Expr {
 
 fn remap_external_level<C: Core>(h: &mut MetaHost<C>, l: Level) -> Level {
     if !h.hs.rebound_names || !h.elab_held().m.st_ref().lv.has_mvar(l) { return l; }
+    if h.hs.aliases().levels.is_empty() { return l; }
     let aliases = scoped_aliases(h);
     if let Some(&r) = h.hs.scoped_aliases.as_ref().expect("scoped aliases initialized").levels.get(&l) { return r; }
     let r = remap_level(&mut h.elab_held().m.st().lv, l, &aliases.levels);

@@ -5,7 +5,8 @@
 # (cpus.txt). Compares passes.txt with the previous run's (beside OUT, at the closest ancestor of OUT's revision, named
 # in OUT/previous), writes the items it lost to OUT/newly-failing.txt (an rc-check, interp or fixture item followed by
 # its report, indented; an rc-check, rc-check-interp or heap-check report is new unless the previous run reported on that
-# project too, and a fixture test that fails is new when the previous run did not run it) and, when the previous run read another generation of the shared data, OUT/generation-changed.txt, and
+# project too, a fixture test that fails is new when the previous run did not run it, and one this revision no longer has
+# is gone, not lost) and, when the previous run read another generation of the shared data, OUT/generation-changed.txt, and
 # prints the changes and the headline numbers. Removes the bulky outputs; the term and verification gates'
 # gate.jsonl (each line's verdict and reason) and elab.jsonl (its instructions), each verification part's corpus.jsonl
 # (the lines the gate's indices name, which passes.py reads again later) and each project's file-build
@@ -92,6 +93,11 @@ if runs:
             if (d / 'fixtures' / 'results.jsonl').exists() else []
         ran = {r['test'] for r in tests(prev)}
         before |= {f'fixture {r["test"]}' for r in tests(out) if r['test'] not in ran}
+        # A test this revision no longer has (the fixtures part's list of its tests) was removed, not lost.
+        listed = out / 'fixtures' / 'tests.txt'
+        if listed.exists() and listed.stat().st_size:
+            have = set(listed.read_text().split())
+            before = {x for x in before if not x.startswith('fixture ') or x[len('fixture '):] in have}
     # The selfhost part's Lean-test sample follows the latest daily Lean-test run, and its core modules the guard set: a
     # sample test or core module this run did not run is not lost (when the toolchain did not build, none ran, and all
     # are).

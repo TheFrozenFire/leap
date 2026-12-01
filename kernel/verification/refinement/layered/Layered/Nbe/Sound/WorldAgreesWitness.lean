@@ -1,4 +1,5 @@
 import Layered.Nbe.Motives
+import Metalean.Typing.InstLevel
 
 /-!
 # Concrete Non-Vacuity Witness for `WorldAgreesC`
@@ -209,6 +210,7 @@ def witnessWorld : World where
 def witnessGen : GenContextC where
   resolve _ := none
   domainOnly _ _ := rfl
+  injective _ _ _ h := by cases h
 
 def witnessKeys (n : Std.U32) : Prop := n = 1#u32 ∨ n = 2#u32 ∨ n = 3#u32
 
@@ -274,9 +276,9 @@ def witnessLogicalWorld : LogicalWorld where
 
 /-! ### 3. Concrete Non-Vacuity Proof of `WorldAgreesC` -/
 
-private theorem denoteCoord_const_nil {k : ConstKind} (η : Head sig3 (.const k 0)) :
-    denoteCoord env3 witnessBinding (.const k 0 η) (List.nil : List (Level 0)) =
-      some (.const η ls0) := by
+private theorem denoteCoord_const_nil {ℓ : Nat} {k : ConstKind} (η : Head sig3 (.const k 0)) :
+    denoteCoord env3 witnessBinding (.const k 0 η) (List.nil : List (Level ℓ)) =
+      some (.const η fun i => i.elim0) := by
   simp only [denoteCoord, Leap.EndStatement.listToFinFun, List.length_nil, ↓reduceDIte,
     Option.map_some, Option.some.injEq]
   congr 1; funext i; exact i.elim0
@@ -286,15 +288,27 @@ private theorem denote_prop :
       (fun _ => none) 0#u32 (.sort .zero) :=
   .sort rfl ⟨.zero, .zero rfl, rfl⟩
 
+private theorem projTele_prop :
+    ExprProjTeleOK env3 witnessBinding witnessNodes 0#u32 (.sort .zero : Expr sig3 0 0) :=
+  .sort rfl
+
 private theorem denote_idPropTy :
     ExprDenotes env3 .all witnessBinding witnessNodes witnessSrcLevels List.nil .nil .nil
       (fun _ => none) 2#u32 (idPropTy sig3) :=
   .pi rfl denote_prop (.sort rfl ⟨.zero, .zero rfl, rfl⟩)
 
+private theorem projTele_idPropTy :
+    ExprProjTeleOK env3 witnessBinding witnessNodes 2#u32 (idPropTy sig3) :=
+  .pi rfl projTele_prop (.sort rfl)
+
 private theorem denote_idPropVal :
     ExprDenotes env3 .all witnessBinding witnessNodes witnessSrcLevels List.nil .nil .nil
       (fun _ => none) 3#u32 (idPropVal sig3) :=
   .lam rfl denote_prop (.bound (by decide : (0#u32).val < 1) rfl)
+
+private theorem projTele_idPropVal :
+    ExprProjTeleOK env3 witnessBinding witnessNodes 3#u32 (idPropVal sig3) :=
+  .lam rfl projTele_prop (.bound rfl)
 
 private theorem denote_dVal :
     ExprDenotes env3 .all witnessBinding witnessNodes witnessSrcLevels List.nil .nil .nil
@@ -313,14 +327,23 @@ private theorem denote_dVal :
       (denoteCoord_const_nil headP3)
   exact .app rfl h5 h4
 
+private theorem projTele_dVal :
+    ExprProjTeleOK env3 witnessBinding witnessNodes 6#u32 dVal3 :=
+  .app rfl (.const rfl) (.const rfl)
+
 private theorem rowReads_P : RowReadsAsC witnessLogicalWorld declP occP := by
   refine ⟨.const .axiom 0 headP3, .nil, .sort .zero, Level.zero.succ,
     by simp [witnessLogicalWorld, witnessBinding, witnessCoord, occP, occId, occD],
-    denote_prop, .sortDF, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro ls hlen
+    denote_prop, projTele_prop, .sortDF, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro ℓ ls hlen
     have hnil : ls = List.nil := List.eq_nil_of_length_eq_zero hlen
     subst hnil
-    exact ⟨.const headP3 ls0, denoteCoord_const_nil headP3, env3_P_ty⟩
+    refine ⟨.const headP3 (fun i => i.elim0), denoteCoord_const_nil headP3, ?_⟩
+    let lf : Param declP.params.length → Level ℓ := fun i => ([] : List (Level ℓ))[i.val]'(by omega)
+    have hinst := env3_P_ty.instLevel lf
+    have heq : (Expr.const (n := 0) headP3 ls0).instL lf = .const headP3 (fun i => i.elim0) := by
+      simp only [Expr.instL]; congr 1; funext i; exact i.elim0
+    exact heq ▸ hinst
   · intro _ _ hk; cases hk
   · intro _ _ _ _ _ _ _ _ _ hk; cases hk
   · intro _ _ _ hk; cases hk
@@ -330,15 +353,20 @@ private theorem rowReads_P : RowReadsAsC witnessLogicalWorld declP occP := by
 private theorem rowReads_idProp : RowReadsAsC witnessLogicalWorld declId occId := by
   refine ⟨.const .def 0 headId3, .nil, idPropTy sig3, Level.zero.succ.imax Level.zero.succ,
     by simp [witnessLogicalWorld, witnessBinding, witnessCoord, occP, occId, occD],
-    denote_idPropTy, .forallEDF .sortDF .sortDF .sortDF, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro ls hlen
+    denote_idPropTy, projTele_idPropTy, .forallEDF .sortDF .sortDF .sortDF, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro ℓ ls hlen
     have hnil : ls = List.nil := List.eq_nil_of_length_eq_zero hlen
     subst hnil
-    exact ⟨.const headId3 ls0, denoteCoord_const_nil headId3, env3_idProp_ty⟩
+    refine ⟨.const headId3 (fun i => i.elim0), denoteCoord_const_nil headId3, ?_⟩
+    let lf : Param declId.params.length → Level ℓ := fun i => ([] : List (Level ℓ))[i.val]'(by omega)
+    have hinst := env3_idProp_ty.instLevel lf
+    have heq : (Expr.const (n := 0) headId3 ls0).instL lf = .const headId3 (fun i => i.elim0) := by
+      simp only [Expr.instL]; congr 1; funext i; exact i.elim0
+    exact heq ▸ hinst
   · intro val hints hk _
     cases hk
-    refine ⟨idPropVal sig3, denote_idPropVal, env3_idProp_val_ty, ?_⟩
-    intro ls hlen t lsFun hden
+    refine ⟨idPropVal sig3, denote_idPropVal, projTele_idPropVal, env3_idProp_val_ty, ?_⟩
+    intro ℓ ls hlen t lsFun hden
     have hnil : ls = List.nil := List.eq_nil_of_length_eq_zero hlen
     subst hnil
     dsimp only [witnessLogicalWorld] at hden
@@ -349,7 +377,10 @@ private theorem rowReads_idProp : RowReadsAsC witnessLogicalWorld declId occId :
       (by rw [env3_idProp_constType]; exact .forallEDF .sortDF .sortDF .sortDF)
       (by rw [env3_idProp_constType, env3_idProp_defValue]; exact env3_idProp_val_ty)
     rw [env3_idProp_constType, env3_idProp_defValue] at hdelta
-    exact hdelta
+    have hinst := hdelta.instLevel lsFun
+    have heq : (Expr.const (n := 0) headId3 ls0).instL lsFun = .const headId3 (fun i => i.elim0) := by
+      simp only [Expr.instL]; congr 1; funext i; exact i.elim0
+    exact heq ▸ hinst
   · intro _ _ _ _ _ _ _ _ _ hk; cases hk
   · intro _ _ _ hk; cases hk
   · intro _ _ _ _ _ _ _ hk; cases hk
@@ -358,15 +389,20 @@ private theorem rowReads_idProp : RowReadsAsC witnessLogicalWorld declId occId :
 private theorem rowReads_D : RowReadsAsC witnessLogicalWorld declD occD := by
   refine ⟨.const .def 0 headD3, .nil, .sort .zero, Level.zero.succ,
     by simp [witnessLogicalWorld, witnessBinding, witnessCoord, occP, occId, occD],
-    denote_prop, .sortDF, ?_, ?_, ?_, ?_, ?_, ?_⟩
-  · intro ls hlen
+    denote_prop, projTele_prop, .sortDF, ?_, ?_, ?_, ?_, ?_, ?_⟩
+  · intro ℓ ls hlen
     have hnil : ls = List.nil := List.eq_nil_of_length_eq_zero hlen
     subst hnil
-    exact ⟨.const headD3 ls0, denoteCoord_const_nil headD3, env3_D_ty⟩
+    refine ⟨.const headD3 (fun i => i.elim0), denoteCoord_const_nil headD3, ?_⟩
+    let lf : Param declD.params.length → Level ℓ := fun i => ([] : List (Level ℓ))[i.val]'(by omega)
+    have hinst := env3_D_ty.instLevel lf
+    have heq : (Expr.const (n := 0) headD3 ls0).instL lf = .const headD3 (fun i => i.elim0) := by
+      simp only [Expr.instL]; congr 1; funext i; exact i.elim0
+    exact heq ▸ hinst
   · intro val hints hk _
     cases hk
-    refine ⟨dVal3, denote_dVal, env3_dVal_ty, ?_⟩
-    intro ls hlen t lsFun hden
+    refine ⟨dVal3, denote_dVal, projTele_dVal, env3_dVal_ty, ?_⟩
+    intro ℓ ls hlen t lsFun hden
     have hnil : ls = List.nil := List.eq_nil_of_length_eq_zero hlen
     subst hnil
     dsimp only [witnessLogicalWorld] at hden
@@ -377,18 +413,10 @@ private theorem rowReads_D : RowReadsAsC witnessLogicalWorld declD occD := by
       (by rw [env3_D_constType]; exact .sortDF)
       (by rw [env3_D_constType, env3_D_defValue]; exact env3_dVal_ty)
     rw [env3_D_constType, env3_D_defValue] at hdelta
-    have hfun : lsFun = ls0 := funext fun i => i.elim0
-    have hdValInst : dVal3.instL lsFun = dVal3 := by
-      rw [hfun]
-      simp only [dVal3, Expr.instL]
-      congr 1 <;> (congr 1; funext i; exact i.elim0)
-    change env3[(Metalean.Ctx.nil : Metalean.Ctx sig3 0 0 0)] ⊢
-      .const headD3 ls0 ≡ dVal3.instL lsFun : (Expr.sort .zero).instL lsFun
-    rw [hdValInst, hfun]
-    change env3[(Metalean.Ctx.nil : Metalean.Ctx sig3 0 0 0)] ⊢
-      .const headD3 ls0 ≡ dVal3 : .sort (Level.inst ls0 .zero)
-    rw [level_inst_zero]
-    exact hdelta
+    have hinst := hdelta.instLevel lsFun
+    have heq : (Expr.const (n := 0) headD3 ls0).instL lsFun = .const headD3 (fun i => i.elim0) := by
+      simp only [Expr.instL]; congr 1; funext i; exact i.elim0
+    exact heq ▸ hinst
   · intro _ _ _ _ _ _ _ _ _ hk; cases hk
   · intro _ _ _ hk; cases hk
   · intro _ _ _ _ _ _ _ hk; cases hk
@@ -433,8 +461,12 @@ theorem witness_worldAgreesC :
     · subst h0; simp only [↓reduceIte, Option.some.injEq] at h; subst h; exact .zero rfl
     · simp [h0] at h
   reservedBuiltins :=
-    ⟨(fun _ _ h => by cases h), (fun _ _ h => by cases h)⟩
-  nativeSound := fun _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hauth _ _ _ _ _ => hauth.elim
+    ⟨(fun _ _ h => by cases h),
+     (fun _ _ h => by cases h),
+     (fun _ _ h => by cases h),
+     (fun _ _ h => by cases h),
+     (fun _ h => by simp [Leap.EndStatement.litC, witnessLogicalWorld, witnessBinding] at h)⟩
+  nativeSound := fun _ _ _ _ _ _ _ _ _ _ _ _ _ hauth => hauth.elim
 
 /-- Sanity check in `witnessLogicalWorld`: `D ≡ P : Prop` holds in `env3`. -/
 theorem witness_D_defeq_P :

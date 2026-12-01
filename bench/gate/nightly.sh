@@ -11,6 +11,8 @@
 #   core-tests   all of Init and Std from source and Lean and Lake over them with IR, then every Lean test
 #                (shard-core-tests.sh over full lists)
 #   verus        the kernel's Verus gate (shard-verus.sh): OUT/verus
+#   mathlib-NAME each Lake project of bench/gate/nightly-lake.txt (its name, workspace and default targets: the projects
+#                without Mathlib that build clean against stock), cold from source in its workspace, compared with stock
 set -euo pipefail
 sha=$(git -C "$HOME/code/leap" rev-parse --verify "$1^{commit}")
 mkdir -p "$2"
@@ -64,6 +66,11 @@ shard core-tests bench/gate/shard-core-tests.sh "$out" &
 pids+=($!)
 shard verus bench/gate/shard-verus.sh "$out" &
 pids+=($!)
+while read -r name workspace targets; do
+  printf '%s\n' $targets > "bench/gate/nightly-$name.txt"
+  shard "mathlib-$name" bench/gate/shard-mathlib.sh "$out/mathlib-$name" "bench/gate/nightly-$name.txt" "$workspace" &
+  pids+=($!)
+done < bench/gate/nightly-lake.txt
 wait "${pids[@]}"
 cp bench/gate/tests.txt "$out/tests.txt"
 status=0

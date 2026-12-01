@@ -113,29 +113,35 @@ theorem sound_lam {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv} {e d 
     | lamDom hd => exact .ofKey (.inr (.inr (.lamDom hnd hd)))
     | lamEnv hσ => exact .ofKey (.inr (.inl (cEnvNames_of_restricts hres hσ)))
     | lamBody hb => exact .ofKey (.inr (.inr (.lamBody hnd hb)))
-  refine ⟨hfoot, fun _ L hL dep n Γ β ps₀ hnd₀ k m Ξ ls sub e' _ _ hσB hσ hden _ => ?_⟩
+  refine ⟨hfoot, fun _ L hL dep n Γ β ps₀ hnd₀ k m Ξ ls sub e' _ _ hσB hσ hden hpt _ => ?_⟩
   have hLnd := hL.nodesAgree e _ hnd
   cases hden with
   | @lam _ _ _ _ _ _ _ d' b' hnd' hdDen hbDen =>
     rw [hLnd] at hnd'; cases hnd'
-    let vals : Fin k → CVal := fun i => (σ'.cell i.val).getD .unused
-    have hsubst' : SubstDenotesC ps₀ L.ps σ'.subst ls := by
-      rw [← hagree.1]; exact hσ.1
-    have hcell : ∀ i (hi : i < k), (¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) →
-        σ'.cell i = some (vals ⟨i, hi⟩) := by
-      intro i hi hor
-      obtain ⟨v, hv, _⟩ := hσ.2.2 i hi (avoids_lam_iff hnd hor)
-      have hv' : σ'.cell i = some v := (hagree.2 i (avoids_lam_iff hnd hor)).symm.trans hv
-      simp [vals, hv']
-    have hreps : ∀ i (hi : i < k), (¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) →
-        RepC W L Γ β (vals ⟨i, hi⟩) (sub ⟨k - 1 - i, by omega⟩) := by
-      intro i hi hor
-      obtain ⟨v, hv, hrep⟩ := hσ.2.2 i hi (avoids_lam_iff hnd hor)
-      have hv' : σ'.cell i = some v := (hagree.2 i (avoids_lam_iff hnd hor)).symm.trans hv
-      simpa [vals, hv'] using hrep
-    refine ⟨.lam (cEnvBelow_of_restricts hres hσB), .lam ((d'{ls}).subst sub) ((b'{ls}).subst sub.lift),
-      .lam vals hsubst' hσ.2.1 hcell hreps hdDen hbDen, fun T hT => ?_⟩
-    exact hT
+    cases hpt with
+    | lam hnd'' hdpt hbpt =>
+      rw [hLnd] at hnd''; cases hnd''
+      let vals : Fin k → CVal := fun i => (σ'.cell i.val).getD .unused
+      have hsubst' : SubstDenotesC ps₀ L.ps σ'.subst ls := by
+        rw [← hagree.1]; exact hσ.1
+      have hcb' : ∀ j v, σ'.cell j = some v → j < k :=
+        fun j v hc => hσ.2.2.1 j v (hres.2 j v hc)
+      have hcell : ∀ i (hi : i < k), (¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) →
+          σ'.cell i = some (vals ⟨i, hi⟩) := by
+        intro i hi hor
+        obtain ⟨v, hv, _⟩ := hσ.2.2.2 i hi (avoids_lam_iff hnd hor)
+        have hv' : σ'.cell i = some v := (hagree.2 i (avoids_lam_iff hnd hor)).symm.trans hv
+        simp [vals, hv']
+      have hreps : ∀ i (hi : i < k), (¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) →
+          RepC W L Γ β (vals ⟨i, hi⟩) (sub ⟨k - 1 - i, by omega⟩) := by
+        intro i hi hor
+        obtain ⟨v, hv, hrep⟩ := hσ.2.2.2 i hi (avoids_lam_iff hnd hor)
+        have hv' : σ'.cell i = some v := (hagree.2 i (avoids_lam_iff hnd hor)).symm.trans hv
+        simpa [vals, hv'] using hrep
+      refine ⟨.lam (cEnvBelow_of_restricts hres hσB), .lam ((d'{ls}).subst sub) ((b'{ls}).subst sub.lift),
+        .lam vals hsubst' hσ.2.1 hcb' hcell hreps hdDen hdpt hbDen hbpt, fun T hT => ?_⟩
+      exact hT
+    | _ => simp_all
   | _ => simp_all
 
 /-! ### 2. `pi` (`Derives.pi` → `MotiveEval`, pruned env under actual `Ξ`) -/
@@ -152,29 +158,35 @@ theorem sound_pi {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv} {e d b
     | piDom hd => exact .ofKey (.inr (.inr (.piDom hnd hd)))
     | piEnv hσ => exact .ofKey (.inr (.inl (cEnvNames_of_restricts hres hσ)))
     | piBody hb => exact .ofKey (.inr (.inr (.piBody hnd hb)))
-  refine ⟨hfoot, fun _ L hL dep n Γ β ps₀ hnd₀ k m Ξ ls sub e' _ _ hσB hσ hden _ => ?_⟩
+  refine ⟨hfoot, fun _ L hL dep n Γ β ps₀ hnd₀ k m Ξ ls sub e' _ _ hσB hσ hden hpt _ => ?_⟩
   have hLnd := hL.nodesAgree e _ hnd
   cases hden with
   | @pi _ _ _ _ _ _ _ d' b' hnd' hdDen hbDen =>
     rw [hLnd] at hnd'; cases hnd'
-    let vals : Fin k → CVal := fun i => (σ'.cell i.val).getD .unused
-    have hsubst' : SubstDenotesC ps₀ L.ps σ'.subst ls := by
-      rw [← hagree.1]; exact hσ.1
-    have hcell : ∀ i (hi : i < k), (¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) →
-        σ'.cell i = some (vals ⟨i, hi⟩) := by
-      intro i hi hor
-      obtain ⟨v, hv, _⟩ := hσ.2.2 i hi (avoids_pi_iff hnd hor)
-      have hv' : σ'.cell i = some v := (hagree.2 i (avoids_pi_iff hnd hor)).symm.trans hv
-      simp [vals, hv']
-    have hreps : ∀ i (hi : i < k), (¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) →
-        RepC W L Γ β (vals ⟨i, hi⟩) (sub ⟨k - 1 - i, by omega⟩) := by
-      intro i hi hor
-      obtain ⟨v, hv, hrep⟩ := hσ.2.2 i hi (avoids_pi_iff hnd hor)
-      have hv' : σ'.cell i = some v := (hagree.2 i (avoids_pi_iff hnd hor)).symm.trans hv
-      simpa [vals, hv'] using hrep
-    refine ⟨.pi (cEnvBelow_of_restricts hres hσB), .forallE ((d'{ls}).subst sub) ((b'{ls}).subst sub.lift),
-      .pi vals hsubst' hσ.2.1 hcell hreps hdDen hbDen, fun T hT => ?_⟩
-    exact hT
+    cases hpt with
+    | pi hnd'' hdpt hbpt =>
+      rw [hLnd] at hnd''; cases hnd''
+      let vals : Fin k → CVal := fun i => (σ'.cell i.val).getD .unused
+      have hsubst' : SubstDenotesC ps₀ L.ps σ'.subst ls := by
+        rw [← hagree.1]; exact hσ.1
+      have hcb' : ∀ j v, σ'.cell j = some v → j < k :=
+        fun j v hc => hσ.2.2.1 j v (hres.2 j v hc)
+      have hcell : ∀ i (hi : i < k), (¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) →
+          σ'.cell i = some (vals ⟨i, hi⟩) := by
+        intro i hi hor
+        obtain ⟨v, hv, _⟩ := hσ.2.2.2 i hi (avoids_pi_iff hnd hor)
+        have hv' : σ'.cell i = some v := (hagree.2 i (avoids_pi_iff hnd hor)).symm.trans hv
+        simp [vals, hv']
+      have hreps : ∀ i (hi : i < k), (¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) →
+          RepC W L Γ β (vals ⟨i, hi⟩) (sub ⟨k - 1 - i, by omega⟩) := by
+        intro i hi hor
+        obtain ⟨v, hv, hrep⟩ := hσ.2.2.2 i hi (avoids_pi_iff hnd hor)
+        have hv' : σ'.cell i = some v := (hagree.2 i (avoids_pi_iff hnd hor)).symm.trans hv
+        simpa [vals, hv'] using hrep
+      refine ⟨.pi (cEnvBelow_of_restricts hres hσB), .forallE ((d'{ls}).subst sub) ((b'{ls}).subst sub.lift),
+        .pi vals hsubst' hσ.2.1 hcb' hcell hreps hdDen hdpt hbDen hbpt, fun T hT => ?_⟩
+      exact hT
+    | _ => simp_all
   | _ => simp_all
 
 /-! ### 3. `lamFull` (`Derives.lamFull` → `MotiveInferFull`, both `.io` and `.full`) -/
@@ -206,54 +218,60 @@ theorem sound_lamFull {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv}
     | lamTypeEnv hσ => exact .ofKey (.inr (.inl (cEnvNames_of_restricts hres hσ)))
     | lamTypeBody hb => exact .ofKey (.inr (.inr (.lamBody hnd hb)))
   have hIO : MotiveInferIO W g Δ σ e (.lamType d σ' body) := by
-    refine ⟨hfoot, fun hnl L hL dep n Γ β ps₀ hnd₀ len m Ξ ls sub e' hΓ hβ hσB hσ hden hty => ?_⟩
+    refine ⟨hfoot, fun hnl L hL dep n Γ β ps₀ hnd₀ len m Ξ ls sub e' hΓ hβ hσB hσ hden hpt hty => ?_⟩
     have hLnd := hL.nodesAgree e _ hnd
     cases hden with
     | @lam _ _ _ _ _ _ _ d' b' hnd' hdDen hbDen =>
       rw [hLnd] at hnd'; cases hnd'
-      obtain ⟨T₀, hT₀⟩ := hty
-      simp only [InstLevel.inst] at hT₀
-      obtain ⟨B₀, hbTy, hT₀Eq⟩ := Defeq.lam_inv hT₀ hΓ
-      have ⟨_, hPiTy⟩ := hT₀Eq.right
-      have ⟨⟨uD, hDSort⟩, ⟨uB, hBSort⟩⟩ := Defeq.forallE_inv hPiTy
-      have hLEv : WorldAgreesC W g (Form.inputNames W Δ (.eval σ dom d)) L :=
-        hL.of_sub (fun y hy => by
-          rcases hy with hy | hy | hy
-          · exact .inl hy
-          · exact .inr (.inl hy)
-          · exact .inr (.inr (.lamDom hnd hy)))
-      have hσD : CEnvRepOn W L Γ β σ ps₀ hnd₀ len ls sub (fun i => ¬ Avoids W dom i) :=
-        hσ.mono (fun _ hi hav => hi (avoids_lam_dom hnd hav))
-      obtain ⟨hdB, D', hDRep, hDEq⟩ :=
-        ihDomEv.2 hnl L hLEv dep Γ β ps₀ hnd₀ len Ξ ls sub d' hΓ hβ hσB hσD hdDen ⟨.sort uD, hDSort⟩
-      have hDEq' := hDEq (.sort uD) hDSort
-      have hbTy' : L.E[Γ.snoc D'] ⊢ (b'{ls}).subst sub.lift : B₀ :=
-        Defeq.snocConv hDEq' hbTy
-      have hBSort' : L.E[Γ.snoc D'] ⊢ B₀ : .sort uB :=
-        Defeq.snocConv hDEq' hBSort
-      let vals : Fin len → CVal := fun i => (σ'.cell i.val).getD .unused
-      have hsubst' : SubstDenotesC ps₀ L.ps σ'.subst ls := by
-        rw [← hagree.1]; exact hσ.1
-      have hcell : ∀ i (hi : i < len), ¬ Avoids W body (i + 1) →
-          σ'.cell i = some (vals ⟨i, hi⟩) := by
-        intro i hi hb
-        obtain ⟨v, hv, _⟩ := hσ.2.2 i hi (avoids_lam_iff hnd (.inr hb))
-        have hv' : σ'.cell i = some v := (hagree.2 i (avoids_lam_iff hnd (.inr hb))).symm.trans hv
-        simp [vals, hv']
-      have hreps : ∀ i (hi : i < len), ¬ Avoids W body (i + 1) →
-          RepC W L Γ β (vals ⟨i, hi⟩) (sub ⟨len - 1 - i, by omega⟩) := by
-        intro i hi hb
-        obtain ⟨v, hv, hrep⟩ := hσ.2.2 i hi (avoids_lam_iff hnd (.inr hb))
-        have hv' : σ'.cell i = some v := (hagree.2 i (avoids_lam_iff hnd (.inr hb))).symm.trans hv
-        simpa [vals, hv'] using hrep
-      have hlamTyRep : RepC W L Γ β (.lamType d σ' body) (.forallE D' B₀) :=
-        .lamType vals hDRep hsubst' hσ.2.1 hcell hreps hbDen hbTy'
-      have hPiEq : L.E[Γ] ⊢ .forallE ((d'{ls}).subst sub) B₀ ≡ .forallE D' B₀ : .sort (uD.imax uB) :=
-        Defeq.forallEDF hDEq' hBSort hBSort'
-      have hlamTy : L.E[Γ] ⊢ .lam ((d'{ls}).subst sub) ((b'{ls}).subst sub.lift) : .forallE D' B₀ :=
-        Defeq.defeqDF hPiEq (hT₀Eq.conv hT₀)
-      refine ⟨.lamType hdB (cEnvBelow_of_restricts hres hσB), .forallE D' B₀, hlamTyRep, ?_⟩
-      simpa [InstLevel.inst, Expr.subst] using hlamTy
+      cases hpt with
+      | lam hnd'' hdpt hbpt =>
+        rw [hLnd] at hnd''; cases hnd''
+        obtain ⟨T₀, hT₀⟩ := hty
+        simp only [InstLevel.inst] at hT₀
+        obtain ⟨B₀, hbTy, hT₀Eq⟩ := Defeq.lam_inv hT₀ hΓ
+        have ⟨_, hPiTy⟩ := hT₀Eq.right
+        have ⟨⟨uD, hDSort⟩, ⟨uB, hBSort⟩⟩ := Defeq.forallE_inv hPiTy
+        have hLEv : WorldAgreesC W g (Form.inputNames W Δ (.eval σ dom d)) L :=
+          hL.of_sub (fun y hy => by
+            rcases hy with hy | hy | hy
+            · exact .inl hy
+            · exact .inr (.inl hy)
+            · exact .inr (.inr (.lamDom hnd hy)))
+        have hσD : CEnvRepOn W L Γ β σ ps₀ hnd₀ len ls sub (fun i => ¬ Avoids W dom i) :=
+          hσ.mono (fun _ hi hav => hi (avoids_lam_dom hnd hav))
+        obtain ⟨hdB, D', hDRep, hDEq⟩ :=
+          ihDomEv.2 hnl L hLEv dep Γ β ps₀ hnd₀ len Ξ ls sub d' hΓ hβ hσB hσD hdDen hdpt ⟨.sort uD, hDSort⟩
+        have hDEq' := hDEq (.sort uD) hDSort
+        have hbTy' : L.E[Γ.snoc D'] ⊢ (b'{ls}).subst sub.lift : B₀ :=
+          Defeq.snocConv hDEq' hbTy
+        have hBSort' : L.E[Γ.snoc D'] ⊢ B₀ : .sort uB :=
+          Defeq.snocConv hDEq' hBSort
+        let vals : Fin len → CVal := fun i => (σ'.cell i.val).getD .unused
+        have hsubst' : SubstDenotesC ps₀ L.ps σ'.subst ls := by
+          rw [← hagree.1]; exact hσ.1
+        have hcb' : ∀ j v, σ'.cell j = some v → j < len :=
+          fun j v hc => hσ.2.2.1 j v (hres.2 j v hc)
+        have hcell : ∀ i (hi : i < len), ¬ Avoids W body (i + 1) →
+            σ'.cell i = some (vals ⟨i, hi⟩) := by
+          intro i hi hb
+          obtain ⟨v, hv, _⟩ := hσ.2.2.2 i hi (avoids_lam_iff hnd (.inr hb))
+          have hv' : σ'.cell i = some v := (hagree.2 i (avoids_lam_iff hnd (.inr hb))).symm.trans hv
+          simp [vals, hv']
+        have hreps : ∀ i (hi : i < len), ¬ Avoids W body (i + 1) →
+            RepC W L Γ β (vals ⟨i, hi⟩) (sub ⟨len - 1 - i, by omega⟩) := by
+          intro i hi hb
+          obtain ⟨v, hv, hrep⟩ := hσ.2.2.2 i hi (avoids_lam_iff hnd (.inr hb))
+          have hv' : σ'.cell i = some v := (hagree.2 i (avoids_lam_iff hnd (.inr hb))).symm.trans hv
+          simpa [vals, hv'] using hrep
+        have hlamTyRep : RepC W L Γ β (.lamType d σ' body) (.forallE D' B₀) :=
+          .lamType vals hDRep hsubst' hσ.2.1 hcb' hcell hreps hbDen hbpt hbTy'
+        have hPiEq : L.E[Γ] ⊢ .forallE ((d'{ls}).subst sub) B₀ ≡ .forallE D' B₀ : .sort (uD.imax uB) :=
+          Defeq.forallEDF hDEq' hBSort hBSort'
+        have hlamTy : L.E[Γ] ⊢ .lam ((d'{ls}).subst sub) ((b'{ls}).subst sub.lift) : .forallE D' B₀ :=
+          Defeq.defeqDF hPiEq (hT₀Eq.conv hT₀)
+        refine ⟨.lamType hdB (cEnvBelow_of_restricts hres hσB), .forallE D' B₀, hlamTyRep, ?_⟩
+        simpa [InstLevel.inst, Expr.subst] using hlamTy
+      | _ => simp_all
     | _ => simp_all
   refine ⟨hIO, fun hnl hu L hL hps hLu dep n len Γ β Ξ sub hΓ hctx hsubEq hβ hσB hσid hσ => ?_⟩
   have hLDomInf : WorldAgreesC W g (Form.inputNames W Δ (.infer .full σ dom dt)) L :=
@@ -290,7 +308,7 @@ theorem sound_lamFull {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv}
   have hσD : CEnvRepOn W L Γ β σ L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W dom i) :=
     hσ.mono (fun _ hi hav => hi (avoids_lam_dom hnd hav))
   -- 1. Infer domain `dom` under `Ξ`
-  obtain ⟨hdtB, d', dt', hdDen, hdtRep, hdTy, hdAlt⟩ :=
+  obtain ⟨hdtB, d', dt', hdDen, hdpt, hdtRep, hdTy, hdAlt⟩ :=
     ihDomInf.2 hnl hu L hLDomInf hps hLu dep Γ β Ξ sub hΓ hctx hsubEq hβ hσB hσid hσD
   have ⟨uDt, hdtSort⟩ := hdTy.regular
   obtain ⟨_, S', hSRep, hdtSEq⟩ :=
@@ -302,7 +320,7 @@ theorem sound_lamFull {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv}
     have hdSort_instL : L.E[Γ] ⊢ Expr.subst sub (d'{Level.param (ℓ := L.ps.length)}) : .sort uD := by
       simpa using hdSort
     obtain ⟨hdB, D', hDRep, hDEq_raw⟩ :=
-      ihDomEv.2 hnl L hLDomEv dep Γ β L.ps L.hnodup len Ξ Level.param sub d' hΓ hβ hσB hσD hdDen
+      ihDomEv.2 hnl L hLDomEv dep Γ β L.ps L.hnodup len Ξ Level.param sub d' hΓ hβ hσB hσD hdDen hdpt
         ⟨.sort uD, hdSort_instL⟩
     have hDEq : L.E[Γ] ⊢ d'.subst sub ≡ D' : .sort uD := by
       simpa using hDEq_raw (.sort uD) hdSort_instL
@@ -313,8 +331,8 @@ theorem sound_lamFull {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv}
     have hDRep₀ : RepC W L Γ β₀ d D' := repC_frame L k Γ β β₀ d D' hdk hβ₀Eq hDRep
     have hσRep₀ : CEnvRepOn W L Γ β₀ σ L.ps L.hnodup len Level.param sub
         (fun i => ¬ Avoids W body (i + 1)) := by
-      refine ⟨hσ.1, hσ.2.1, fun i hi hs => ?_⟩
-      obtain ⟨v, hcell, hvRep⟩ := hσ.2.2 i hi (avoids_lam_iff hnd (.inr hs))
+      refine ⟨hσ.1, hσ.2.1, hσ.2.2.1, fun i hi hs => ?_⟩
+      obtain ⟨v, hcell, hvRep⟩ := hσ.2.2.2 i hi (avoids_lam_iff hnd (.inr hs))
       have hvB : v.Below k := by
         cases hσk with
         | @mk s cs hc =>
@@ -341,7 +359,7 @@ theorem sound_lamFull {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv}
     have hsubEq' : SubstEquiv L.E Γ' sub.lift (Ξ.snocVar d').letSubst :=
       substEquiv_lift hsubEq
     -- 4. Infer body under `(Ξ.snocVar d', Γ', sub.lift)`
-    obtain ⟨_, b', B₀, hbDen, _, hbTy, hbAlt⟩ :=
+    obtain ⟨_, b', B₀, hbDen, hbpt, _, hbTy, hbAlt⟩ :=
       ihBodyInf.2 hnl hu L hLBody hps hLu (k + 1) Γ' β' (Ξ.snocVar d') sub.lift
         hΓ' hctx' hsubEq' hβ' hσ'B hσid hσ'Rep
     -- 5. Assemble `RepC (.lamType d σ' body) (.forallE D' B₀)` and typing
@@ -350,20 +368,22 @@ theorem sound_lamFull {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv}
     let vals : Fin len → CVal := fun i => (σ'.cell i.val).getD .unused
     have hsubst' : SubstDenotesC L.ps L.ps σ'.subst Level.param := by
       rw [← hagree.1]; exact hσ.1
+    have hcb' : ∀ j v, σ'.cell j = some v → j < len :=
+      fun j v hc => hσ.2.2.1 j v (hres.2 j v hc)
     have hcell : ∀ i (hi : i < len), ¬ Avoids W body (i + 1) →
         σ'.cell i = some (vals ⟨i, hi⟩) := by
       intro i hi hb
-      obtain ⟨v, hv, _⟩ := hσ.2.2 i hi (avoids_lam_iff hnd (.inr hb))
+      obtain ⟨v, hv, _⟩ := hσ.2.2.2 i hi (avoids_lam_iff hnd (.inr hb))
       have hv' : σ'.cell i = some v := (hagree.2 i (avoids_lam_iff hnd (.inr hb))).symm.trans hv
       simp [vals, hv']
     have hreps : ∀ i (hi : i < len), ¬ Avoids W body (i + 1) →
         RepC W L Γ β (vals ⟨i, hi⟩) (sub ⟨len - 1 - i, by omega⟩) := by
       intro i hi hb
-      obtain ⟨v, hv, hrep⟩ := hσ.2.2 i hi (avoids_lam_iff hnd (.inr hb))
+      obtain ⟨v, hv, hrep⟩ := hσ.2.2.2 i hi (avoids_lam_iff hnd (.inr hb))
       have hv' : σ'.cell i = some v := (hagree.2 i (avoids_lam_iff hnd (.inr hb))).symm.trans hv
       simpa [vals, hv'] using hrep
     have hlamTyRep : RepC W L Γ β (.lamType d σ' body) (.forallE D' B₀) :=
-      .lamType vals hDRep hsubst' hσ.2.1 hcell hreps hbDen hbTy_instL
+      .lamType vals hDRep hsubst' hσ.2.1 hcb' hcell hreps hbDen hbpt hbTy_instL
     have ⟨uB, hB₀Sort⟩ := hbTy.regular
     have hbTy_d' : L.E[Γ.snoc (d'.subst sub)] ⊢ b'.subst sub.lift : B₀ :=
       Defeq.snocConv hDEq.symm hbTy
@@ -376,7 +396,8 @@ theorem sound_lamFull {W : World} {g : GenContextC} {Δ : Ctx} {σ σ' : CEnv}
     have hlamTyped : L.E[Γ] ⊢ (Expr.lam d' b').subst sub : .forallE D' B₀ :=
       Defeq.defeqDF hPiEq hlamTyped_d'
     refine ⟨.lamType hdB (cEnvBelow_of_restricts hres hσB), .lam d' b', .forallE D' B₀,
-      .lam (hL.nodesAgree e _ hnd) hdDen hbDen, hlamTyRep, hlamTyped, ?_⟩
+      .lam (hL.nodesAgree e _ hnd) hdDen hbDen,
+      .lam (hL.nodesAgree e _ hnd) hdpt hbpt, hlamTyRep, hlamTyped, ?_⟩
     -- 6. Alternate-reading agreement for `ExprDenotes`
     intro e₂ he₂
     have hLnd := hL.nodesAgree e _ hnd
@@ -415,7 +436,7 @@ theorem sound_inferSort_full {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv
       CFootprint W g (Form.inputNames W Δ (.infer .io σ e (.sort (u.under σ).succ))) c :=
     fun _ hc => by cases hc
   have hIO : MotiveInferIO W g Δ σ e (.sort (u.under σ).succ) := by
-    refine ⟨hfoot, fun _ L hL dep n Γ β ps₀ hnd₀ k m Ξ ls sub e' hΓ _ _ hσ hden _ => ?_⟩
+    refine ⟨hfoot, fun _ L hL dep n Γ β ps₀ hnd₀ k m Ξ ls sub e' hΓ _ _ hσ hden _ _ => ?_⟩
     have hLnd := hL.nodesAgree e _ hnd
     cases hden with
     | @sort _ _ _ _ _ _ lv hnd' huden =>
@@ -444,7 +465,7 @@ theorem sound_inferSort_full {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv
         Level.eval ν (⟦r⟧ : Level L.ps.length) + 1 := rfl
     simp only [Lvl.succ, h1, h2]
   refine ⟨.sort, .sort ⟦r⟧, .sort (Level.succ (⟦r⟧ : Level L.ps.length)),
-    .sort (hL.nodesAgree e _ hnd) ⟨r, hr, rfl⟩, .sort hlvSucc, Defeq.sortDF, ?_⟩
+    .sort (hL.nodesAgree e _ hnd) ⟨r, hr, rfl⟩, .sort (hL.nodesAgree e _ hnd), .sort hlvSucc, Defeq.sortDF, ?_⟩
   intro e₂ he₂
   have hLnd := hL.nodesAgree e _ hnd
   cases he₂ with
@@ -474,7 +495,7 @@ theorem sound_inferConst_full {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEn
     fun c hc => (ihCT.1 c hc).of_sub (fun x hx => by
       rcases hx with hx | rfl; exact .inl hx; exact .inr (.inr (.const hnd)))
   have hIO : MotiveInferIO W g Δ σ e T := by
-    refine ⟨hfoot, fun hnl L hL dep m Γ β ps₀ hnd₀ k m' Ξ lsFun sub e' hΓ _ _ hσ hden _ => ?_⟩
+    refine ⟨hfoot, fun hnl L hL dep m Γ β ps₀ hnd₀ k m' Ξ lsFun sub e' hΓ _ _ hσ hden _ _ => ?_⟩
     have hLnd := hL.nodesAgree e _ hnd
     cases hden with
     | @const _ _ _ _ _ _ _ ls₀ occ rc t hnd' hres hcoord huden hdenCoord =>
@@ -522,7 +543,7 @@ theorem sound_inferConst_full {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEn
   have hfootN : CFootprint W g (Form.inputNames W Δ (.infer .full σ e T)) n :=
     .ofKey (.inr (.inr (.const hnd)))
   obtain ⟨occ, hres⟩ := hL.resolvesSafeFoot n d hfootN hdecl hsafe
-  obtain ⟨rc, _, _, _, hcoord, _, _, hdenAll, _, _, _, _, _⟩ := hL.declSound n d occ hdecl hres
+  obtain ⟨rc, _, _, _, hcoord, _, _, _, hdenAll, _, _, _, _, _⟩ := hL.declSound n d occ hdecl hres
   -- Build `lvList : List (Level L.ps.length)` from `huses` + `hargs`
   have hbuild : ∀ (xs : List Std.U32) (ys : List Lvl),
       xs.mapM W.level = some ys →
@@ -569,7 +590,7 @@ theorem sound_inferConst_full {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEn
     rw [Expr.wkClosed_subst]
     exact hty
   refine ⟨hT0.mono (Nat.zero_le dep), t.wkClosed, T',
-    .const (hL.nodesAgree e _ hnd) hres hcoord hUList hdenCoord, hTRep, htySub, ?_⟩
+    .const (hL.nodesAgree e _ hnd) hres hcoord hUList hdenCoord, .const (hL.nodesAgree e _ hnd), hTRep, htySub, ?_⟩
   intro e₂ he₂
   have hLnd := hL.nodesAgree e _ hnd
   cases he₂ with
@@ -907,7 +928,7 @@ theorem sound_stringFull {W : World} {g : GenContextC} {Δ : Ctx}
     have hs := hstrSafe hu
     simp only [hgn, hstrDecl, hs.1, hs.2, and_self, ↓reduceIte] at hsp
     obtain ⟨occ, hres, _⟩ := hsp
-    obtain ⟨rc, _, ty₀, _, hcoord, _, _, hdenAll, _, _, _, _, _⟩ := hL.declSound n_str d_str occ hstrDecl hres
+    obtain ⟨rc, _, ty₀, _, hcoord, _, _, _, hdenAll, _, _, _, _, _⟩ := hL.declSound n_str d_str occ hstrDecl hres
     obtain ⟨strT, hden, hty⟩ := hdenAll List.nil (by simp [hstrParams])
     exact ⟨strT, _,
       RepC.neutral (args' := List.nil) (.const hres hcoord .nil hden) rfl (fun _ hi => by cases hi),

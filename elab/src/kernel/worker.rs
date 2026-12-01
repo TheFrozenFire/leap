@@ -97,6 +97,8 @@ pub struct SectionAt {
 pub struct KernelSources {
     pub image: Option<(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>)>,
     pub registered: Vec<(u32, String)>,
+    /// Each without its partial axioms, which grow with the build: an import root computes those of the sections it
+    /// takes (`Core::import_root`).
     pub imported: Vec<(NativeModule, SectionAt)>,
     /// The partial definitions the build's modules export as axioms, by module (`Artifacts::partial_axioms`).
     pub partial_axioms: Vec<(u32, WireName)>,
@@ -104,7 +106,7 @@ pub struct KernelSources {
 
 impl KernelSources {
     /// The imported sections in the closure of `imports`, in installation order.
-    fn closure(&self, imports: &[u32]) -> Vec<&(NativeModule, SectionAt)> {
+    pub(crate) fn closure(&self, imports: &[u32]) -> Vec<&(NativeModule, SectionAt)> {
         let mut wanted: rustc_hash::FxHashSet<u32> = imports.iter().copied().collect();
         let mut taken = vec![false; self.imported.len()];
         for (i, (module, _)) in self.imported.iter().enumerate().rev() {
@@ -157,6 +159,11 @@ enum Request {
     /// Fork a worker of this kernel for another client, which connects to the abstract unix socket of the name: outside
     /// any module. Answers the forked worker's pid.
     Fork(String),
+    /// Write this kernel's input as a dependency image at the path, of the sections `(index, hash)` it installed, in
+    /// order: outside any module ([`BuildKernel::restage`]).
+    WriteImage(std::path::PathBuf, Vec<(u32, crate::artifact::Hash)>),
+    /// Answer, then end once every worker forked from this one has ended ([`BuildKernel::restage`]).
+    Retire,
     Quit,
 }
 
@@ -265,6 +272,101 @@ fn receive<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> Result<T, Strin
     bincode::deserialize_from(r).map_err(|e| format!("kernel worker read: {e}"))
 }
 
+/// Read the next framed message from `r`, returning `Ok(None)` on a clean EOF before any byte of the
+/// next message (normal shutdown when the client closes the stream without sending `Quit`).
+fn receive_next<T: serde::de::DeserializeOwned>(r: &mut impl Read) -> Result<Option<T>, String> {
+    let mut first = [0u8; 1];
+    loop {
+        match r.read(&mut first) {
+            Ok(0) => return Ok(None),
+            Ok(_) => break,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => return Err(format!("kernel worker read: {e}")),
+        }
+    }
+    let mut chained = std::io::Read::chain(&first[..], r);
+    receive(&mut chained).map(Some)
+}
+
+/// Optional stderr fd for spawned kernel workers (`--run-main` redirects fd 2 to the program's output
+/// file, so kernel workers inherit this saved build-stderr fd instead of polluting program output).
+static WORKER_STDERR_FD: std::sync::atomic::AtomicI32 = std::sync::atomic::AtomicI32::new(-1);
+
+pub(crate) fn set_worker_stderr_fd(fd: std::os::fd::RawFd) {
+    WORKER_STDERR_FD.store(fd, std::sync::atomic::Ordering::Relaxed);
+}
+
+fn worker_stderr() -> Stdio {
+    use std::os::fd::FromRawFd;
+    let saved = WORKER_STDERR_FD.load(std::sync::atomic::Ordering::Relaxed);
+    if saved >= 0 {
+        let dup = unsafe { libc::fcntl(saved, libc::F_DUPFD_CLOEXEC, 3) };
+        if dup >= 0 {
+            return Stdio::from(unsafe { std::fs::File::from_raw_fd(dup) });
+        }
+    }
+    Stdio::inherit()
+}
+
+/// Spawns kernel workers from a dedicated thread that lives as long as its owner (`RootKernels`), so
+/// Linux `PR_SET_PDEATHSIG` ties each root worker to the module's lifetime rather than to whatever
+/// transient task thread triggered the root's first realization.
+pub(crate) struct WorkerSpawner {
+    pid: u32,
+    tx: Option<std::sync::mpsc::Sender<std::sync::mpsc::Sender<Result<BuildKernel, String>>>>,
+    thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl WorkerSpawner {
+    pub(crate) fn new() -> Result<Self, String> {
+        Self::with_exe(None)
+    }
+
+    fn with_exe(exe: Option<std::path::PathBuf>) -> Result<Self, String> {
+        let (tx, rx) = std::sync::mpsc::channel::<std::sync::mpsc::Sender<Result<BuildKernel, String>>>();
+        let thread = std::thread::Builder::new()
+            .name("kernel-spawner".into())
+            .spawn(move || {
+                while let Ok(reply) = rx.recv() {
+                    let started = match &exe {
+                        Some(path) => BuildKernel::start_bin(path),
+                        None => BuildKernel::start(),
+                    };
+                    let _ = reply.send(started);
+                }
+            })
+            .map_err(|e| format!("start kernel spawner thread: {e}"))?;
+        Ok(Self { pid: std::process::id(), tx: Some(tx), thread: Some(thread) })
+    }
+
+    pub(crate) fn start(&mut self) -> Result<BuildKernel, String> {
+        if self.pid != std::process::id() {
+            // After `fork()`, the parent's spawner thread no longer exists in this process.
+            self.tx = None;
+            self.thread = None;
+            *self = Self::new()?;
+        }
+        let (reply_tx, reply_rx) = std::sync::mpsc::channel();
+        self.tx
+            .as_ref()
+            .expect("live kernel spawner")
+            .send(reply_tx)
+            .map_err(|_| "kernel spawner stopped".to_string())?;
+        reply_rx.recv().map_err(|_| "kernel spawner closed".to_string())?
+    }
+}
+
+impl Drop for WorkerSpawner {
+    fn drop(&mut self) {
+        self.tx = None;
+        if self.pid == std::process::id()
+            && let Some(thread) = self.thread.take()
+        {
+            let _ = thread.join();
+        }
+    }
+}
+
 pub enum BuildKernel {
     Background(Worker),
     #[cfg(test)]
@@ -273,10 +375,16 @@ pub enum BuildKernel {
 
 impl BuildKernel {
     pub fn start() -> Result<Self, String> {
+        // This process's own binary, which a worker started mid-build (a restage's) runs even if the file at its path was
+        // replaced since the build began: the worker and the build always agree on the kernel and the format.
+        Self::start_bin(std::path::Path::new("/proc/self/exe"))
+    }
+
+    pub fn start_bin(exe: &std::path::Path) -> Result<Self, String> {
         use std::os::unix::process::CommandExt;
         let parent = unsafe { libc::getpid() };
-        let mut command = Command::new(std::env::current_exe().map_err(|e| e.to_string())?);
-        command.arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(Stdio::inherit());
+        let mut command = Command::new(exe);
+        command.arg0(std::fs::canonicalize(exe).map_err(|e| e.to_string())?).arg("kernel-worker").stdin(Stdio::piped()).stdout(Stdio::piped()).stderr(worker_stderr());
         // The child stays in the caller's cgroup and cannot outlive the thread that owns its pipe.
         unsafe { command.pre_exec(move || {
             if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 { return Err(std::io::Error::last_os_error()) }
@@ -579,7 +687,9 @@ impl BuildKernel {
             Self::Background(w) => {
                 w.finish()?;
                 w.request(&Request::RegisterModule { index, name: name.into() });
-                w.done().map(|_| ())
+                w.done()?;
+                w.registered.push((index, name.into()));
+                Ok(())
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -591,8 +701,12 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
+                let (index, hash, len) = (module.index, section.hash, section.len);
                 w.request(&Request::ImportSection(module, section));
-                w.done().map(|_| ())
+                w.done()?;
+                w.installed.push((index, hash));
+                w.replayed += len;
+                Ok(())
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
@@ -617,20 +731,83 @@ impl BuildKernel {
         match self {
             Self::Background(w) => {
                 w.finish()?;
-                w.request(&Request::LoadBootstrapImage(path.to_path_buf(), sections));
-                w.done().map(|_| ())
+                w.request(&Request::LoadBootstrapImage(path.to_path_buf(), sections.clone()));
+                w.done()?;
+                w.installed = sections;
+                w.replayed = 0;
+                Ok(())
             }
             #[cfg(test)]
             Self::Local(_) => unreachable!("file builds use the kernel process"),
         }
     }
 
+    /// The bytes of the kernel sections this kernel replayed since it loaded its image.
+    pub fn replayed_since_image(&self) -> u64 {
+        match self {
+            Self::Background(w) => w.replayed,
+            #[cfg(test)]
+            Self::Local(_) => unreachable!("file builds use the kernel process"),
+        }
+    }
+
+    /// Replace this kernel's worker by a new one that maps an image of everything the worker installed, written at
+    /// `image`: the worker a build would start with if its dependency set held the modules installed so far, so that
+    /// their replayed sections leave the heap. The new worker knows the same modules; the image is unlinked once it is
+    /// mapped; the old worker ends once the workers forked from it have. Outside any module, with no check pending; a
+    /// failure keeps the old worker.
+    pub fn restage(&mut self, image: &std::path::Path) -> Result<(), String> {
+        let Self::Background(old) = self else { unreachable!("file builds use the kernel process") };
+        old.finish()?;
+        assert!(old.pending.is_none() && old.deferred_failure.is_none() && old.refused.is_empty() && old.refused_before.is_empty()
+            && old.branch.is_none() && old.revision.is_none(), "restaging a kernel worker that checks declarations");
+        old.request(&Request::WriteImage(image.to_path_buf(), old.installed.clone()));
+        let replacement = old.done().and_then(|_| {
+            let mut new = Self::start()?;
+            new.load_bootstrap_image(image, old.installed.clone())?;
+            let installed: rustc_hash::FxHashSet<u32> = old.installed.iter().map(|&(k, _)| k).collect();
+            for (index, name) in &old.registered {
+                if !installed.contains(index) { new.register_module(*index, name)?; }
+            }
+            Ok(new)
+        });
+        // The workers map it, and the file goes once they end.
+        let _ = std::fs::remove_file(image);
+        let Self::Background(mut new) = replacement? else { unreachable!("a started kernel worker") };
+        old.request(&Request::Retire);
+        old.done()?;
+        old.ended = true;
+        new.registered = std::mem::take(&mut old.registered);
+        new.retired = std::mem::take(&mut old.retired);
+        new.earlier = old.earlier + old.reported;
+        new.charge();
+        new.retired.extend(old.child.take());
+        new.retired.retain_mut(|child| matches!(child.try_wait(), Ok(None)));
+        *self = Self::Background(new);
+        Ok(())
+    }
+
     /// A kernel of its own for import root `root` (a running Lean program's environment of its own imports,
     /// `Core::import_root`): a new worker over the dependencies' image `sources` has, with the sections of the build's
     /// modules among the root's imports, which enters the root's view. Its declarations reach no module's section.
-    /// `own_from` is the environment's length when the root was made ([`Worker::own_from`]).
-    pub fn open_root(sources: &KernelSources, root: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, WireName)], own_from: usize) -> Result<Self, String> {
-        let mut kernel = Self::start()?;
+    /// `imported` are the imported sections of the root's import closure, in installation order, with their partial
+    /// axioms. `own_from` is the environment's length when the root was made ([`Worker::own_from`]).
+    pub fn open_root(sources: &KernelSources, imported: &[(NativeModule, SectionAt)], root: u32, name: &str, imports: &[u32], partial_axioms: &[(u32, WireName)], own_from: usize) -> Result<Self, String> {
+        Self::open_root_with(Self::start, sources, imported, root, name, imports, partial_axioms, own_from)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn open_root_with(
+        start: impl FnOnce() -> Result<Self, String>,
+        sources: &KernelSources,
+        imported: &[(NativeModule, SectionAt)],
+        root: u32,
+        name: &str,
+        imports: &[u32],
+        partial_axioms: &[(u32, WireName)],
+        own_from: usize,
+    ) -> Result<Self, String> {
+        let mut kernel = start()?;
         let Self::Background(w) = &mut kernel else { unreachable!("a started kernel is a worker") };
         w.own_from = own_from;
         if imports.is_empty() {
@@ -648,7 +825,7 @@ impl BuildKernel {
             w.request(&Request::RegisterModule { index: *index, name: name.clone() });
             w.done()?;
         }
-        for (module, at) in sources.closure(imports) {
+        for (module, at) in imported {
             w.request(&Request::ImportSection(module.clone(), at.clone()));
             w.done()?;
         }
@@ -780,6 +957,36 @@ pub struct Worker {
     refused_before: rustc_hash::FxHashMap<Name, (String, Fallback, Option<Const>)>,
     /// Bounded checks of asynchronously published declarations, by their installation index.
     limits: rustc_hash::FxHashMap<usize, CheckLimit>,
+    /// The sections the worker installed, `(index, hash)` in replay order, which an image of it records
+    /// ([`BuildKernel::restage`]), and the bytes of those it replayed since it loaded its image.
+    installed: Vec<(u32, crate::artifact::Hash)>,
+    replayed: u64,
+    /// The build's modules the worker knows by index ([`BuildKernel::register_module`]).
+    registered: Vec<(u32, String)>,
+    /// The workers this one replaced ([`BuildKernel::restage`]), each ending once the workers forked from it have.
+    retired: Vec<Child>,
+    /// Whether the worker was told to end ([`Request::Retire`]), so that dropping it sends nothing.
+    ended: bool,
+    /// The worker's latest totals (instructions, cycles, CPU times), and those of the workers it replaced, which the
+    /// process's background counters are the sum of.
+    reported: Totals,
+    earlier: Totals,
+}
+
+/// A kernel worker's instructions, cycles and user and system CPU times since it started.
+#[derive(Clone, Copy, Default)]
+struct Totals {
+    instructions: u64,
+    cycles: u64,
+    cpu: [u64; 2],
+}
+
+impl std::ops::Add for Totals {
+    type Output = Totals;
+    fn add(self, o: Totals) -> Totals {
+        Totals { instructions: self.instructions + o.instructions, cycles: self.cycles + o.cycles,
+            cpu: [self.cpu[0] + o.cpu[0], self.cpu[1] + o.cpu[1]] }
+    }
 }
 
 /// A constant the kernel checked: the elaborator's environment's constant at a position, as itself (modules that do
@@ -924,6 +1131,8 @@ impl Worker {
         let mut worker = Worker {
             output: BufReader::new(output), input: BufWriter::new(input), fd, pid: 0, child, pending: None, deferred_failure: None,
             kept: Kept::default(), branch: None, revision: None, own_from: 0, report: None, refused: Vec::new(), refused_before: Default::default(), limits: Default::default(),
+            installed: Vec::new(), replayed: 0, registered: Vec::new(), retired: Vec::new(), ended: false,
+            reported: Totals::default(), earlier: Totals::default(),
         };
         let pid = worker.read_done()??;
         worker.pid = u32::from_le_bytes(pid.try_into().map_err(|_| "a kernel worker's pid".to_string())?) as libc::pid_t;
@@ -961,13 +1170,19 @@ impl Worker {
     /// The outer result covers the protocol. The inner result is the kernel's check.
     fn read_done(&mut self) -> Result<Result<Vec<u8>, String>, String> {
         let Response { result, report, instructions, cpu, cycles } = receive(&mut self.output)?;
-        crate::instr::set_background(instructions);
-        crate::instr::set_background_cycles(cycles);
-        crate::instr::set_background_cpu_times(cpu);
+        self.reported = Totals { instructions, cycles, cpu };
+        self.charge();
         // The last refusal's exception stays until it is taken: an `addAsAxiom` checked after the refusal does not
         // clear it.
         if report.is_some() { self.report = report; }
         Ok(result)
+    }
+    /// Set the process's background counters to this worker's totals and its predecessors'.
+    fn charge(&self) {
+        let total = self.earlier + self.reported;
+        crate::instr::set_background(total.instructions);
+        crate::instr::set_background_cycles(total.cycles);
+        crate::instr::set_background_cpu_times(total.cpu);
     }
     fn finish(&mut self) -> Result<(), String> {
         if let Some(error) = &self.deferred_failure { return Err(error.clone()); }
@@ -1167,7 +1382,8 @@ impl Kept {
 /// Whether the worker makes its open layers part of the module before `request`: at the module's boundaries.
 fn settles(request: &Request) -> bool {
     matches!(request, Request::RegisterModule { .. } | Request::ImportSection(..) | Request::WriteBootstrapImage(..) | Request::LoadBootstrapImage(..)
-        | Request::LoadRootImage(..) | Request::NewRoot | Request::EnterRoot { .. } | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(_) | Request::Quit)
+        | Request::LoadRootImage(..) | Request::NewRoot | Request::EnterRoot { .. } | Request::BeginModule(_) | Request::CommitModule(_) | Request::RollbackModule | Request::Fork(_)
+        | Request::WriteImage(..) | Request::Retire | Request::Quit)
 }
 
 /// Keep unconfirmed declarations, retaining a whole inductive block when any of its members is needed by the
@@ -1190,17 +1406,43 @@ fn unchecked<'a>(cs: &[&'a Const], confirmed: impl Fn(&Const) -> bool) -> Vec<&'
     cs.iter().copied().filter(|c| !confirmed(c) || block(c).is_some_and(|b| needed.contains(&b))).collect()
 }
 
+fn is_eof_err(err: &str) -> bool {
+    err.contains("failed to fill whole buffer") || err.contains("unexpected end of file")
+}
+
 impl Drop for Worker {
     fn drop(&mut self) {
+        // A panic ends the build: its retired workers end with it rather than wait for their forked workers.
+        for child in &mut self.retired {
+            if std::thread::panicking() { let _ = child.kill(); }
+            let _ = child.wait();
+        }
+        if self.ended { return; }
+        if let Some(child) = &mut self.child
+            && child.try_wait().ok().flatten().is_some()
+        {
+            return;
+        }
         let mut shutdown = || -> Result<(), String> {
-            if self.pending.is_some() { self.read_done()??; }
+            if self.pending.is_some() {
+                match self.read_done() {
+                    Ok(Ok(_)) | Ok(Err(_)) => {}
+                    Err(e) if is_eof_err(&e) => return Ok(()),
+                    Err(e) => return Err(e),
+                }
+            }
             send(&mut self.input, &Request::Quit)?;
-            self.read_done()??;
-            Ok(())
+            match self.read_done() {
+                Ok(Ok(_)) | Ok(Err(_)) => Ok(()),
+                Err(e) if is_eof_err(&e) => Ok(()),
+                Err(e) => Err(e),
+            }
         };
         let failed = std::thread::panicking() || shutdown().is_err();
         if let Some(child) = &mut self.child {
-            if failed { let _ = child.kill(); }
+            if failed && child.try_wait().ok().flatten().is_none() {
+                let _ = child.kill();
+            }
             let _ = child.wait();
         }
     }
@@ -1236,21 +1478,28 @@ fn run(input: Box<dyn Read>, output: Box<dyn Write>) -> Result<(), String> {
     }
     let pid = || Ok(std::process::id().to_le_bytes().to_vec());
     send(&mut output, &done(start, pid()))?;
-    while let Some(name) = requests(&mut kernel, &mut input, &mut output, start)? {
-        match fork_worker(&name)? {
-            // The forked worker serves its client from the kernel as it was, its counters from zero.
-            Forked::Child(stream) => {
-                FORKED.store(true, std::sync::atomic::Ordering::Relaxed);
-                crate::instr::cycles_with_threads();
-                start = crate::instr::count_with_threads();
-                input = Box::new(BufReader::new(stream.try_clone().map_err(|e| e.to_string())?));
-                output = Box::new(BufWriter::new(stream));
-                send(&mut output, &done(start, pid()))?;
+    loop {
+        match requests(&mut kernel, &mut input, &mut output, start)? {
+            Stop::Fork(name) => match fork_worker(&name)? {
+                // The forked worker serves its client from the kernel as it was, its counters from zero.
+                Forked::Child(stream) => {
+                    FORKED.store(true, std::sync::atomic::Ordering::Relaxed);
+                    crate::instr::cycles_with_threads();
+                    start = crate::instr::count_with_threads();
+                    input = Box::new(BufReader::new(stream.try_clone().map_err(|e| e.to_string())?));
+                    output = Box::new(BufWriter::new(stream));
+                    send(&mut output, &done(start, pid()))?;
+                }
+                Forked::Parent(pid) => send(&mut output, &done(start, Ok(pid.to_le_bytes().to_vec())))?,
+            },
+            Stop::Quit => return send(&mut output, &done(start, Ok(Vec::new()))),
+            Stop::Retire => {
+                wait_forked();
+                return Ok(());
             }
-            Forked::Parent(pid) => send(&mut output, &done(start, Ok(pid.to_le_bytes().to_vec())))?,
+            Stop::Closed => return Ok(()),
         }
     }
-    send(&mut output, &done(start, Ok(Vec::new())))
 }
 
 /// Whether this worker is one a worker forked for a client (`Request::Fork`): it serves that client's process and ends
@@ -1303,18 +1552,35 @@ fn fork_worker(name: &str) -> Result<Forked, String> {
     }
 }
 
-/// Serve requests until `Quit`, or until a `Fork`, whose socket name it answers.
-fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<Option<String>, String> {
+#[derive(Debug, PartialEq, Eq)]
+enum Stop {
+    Fork(String),
+    Quit,
+    Retire,
+    Closed,
+}
+
+/// Wait until every worker forked from this one has ended: they end with it (`PR_SET_PDEATHSIG`).
+fn wait_forked() {
+    while unsafe { libc::wait(std::ptr::null_mut()) } > 0 || std::io::Error::last_os_error().raw_os_error() == Some(libc::EINTR) {}
+}
+
+/// Serve requests until `Quit`, `Retire` (answered), clean EOF between requests (`Closed`), or a `Fork`, whose socket
+/// name it answers.
+fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write, start: u64) -> Result<Stop, String> {
     let mut initial = Store::empty();
     // The decoder's zero level and empty level list survive request-local arena resets.
     initial.lv.checkpoint();
     let mut store = Some(initial);
     let mut module = ModuleTransaction(None);
     let mut tentative = Tentative(Vec::new());
+    let mut retiring = false;
     // An import root's view, once entered: the checkpoint it lasts in, never committed.
     let mut root: Option<leap_kernel::parse::Checkpoint> = None;
     loop {
-        let request = receive(input)?;
+        let Some(request) = receive_next(input)? else {
+            return Ok(Stop::Closed);
+        };
         // A cancellation is its check's: one signalled after the check ended is the next request's to forget.
         CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
         if settles(&request) { tentative.settle(kernel)?; }
@@ -1396,9 +1662,16 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
             }
             Request::Fork(name) => {
                 if module.0.is_some() { return Err("forking a kernel worker inside a module".into()); }
-                return Ok(Some(name));
+                return Ok(Stop::Fork(name));
             }
-            Request::Quit => return Ok(None),
+            Request::WriteImage(path, sections) => if module.0.is_some() {
+                Err("restaging a kernel worker inside a module".into())
+            } else {
+                leap_kernel::snapshot::write_bootstrap(&kernel.input, &path, &sections, crate::artifact::toolchain())
+                    .map(|()| Vec::new()).map_err(|e| format!("{}: {e}", path.display()))
+            },
+            Request::Retire => { retiring = true; Ok(Vec::new()) }
+            Request::Quit => return Ok(Stop::Quit),
         };
         let report = kernel.take_report().filter(|_| result.is_err());
         reset_request_terms(kernel, store.as_mut().unwrap());
@@ -1407,6 +1680,7 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
         }
         send(output, &Response { result, report, instructions: crate::instr::count_with_threads() - start, cpu: crate::instr::cpu_times(), cycles: crate::instr::cycles_with_threads() })?;
         CANCEL.store(false, std::sync::atomic::Ordering::Relaxed);
+        if retiring { return Ok(Stop::Retire); }
     }
 }
 
@@ -2475,5 +2749,81 @@ mod tests {
         }
         assert!(output.is_empty());
         assert_eq!(kernel.input.count(), 3);
+    }
+
+    #[test]
+    fn requests_exits_cleanly_on_eof_between_requests() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let ax = Const { name: st.names.of("eof_ax"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let mut input = Vec::new();
+        send(&mut input, &check(Writer::transport(&st, &[&ax]))).unwrap();
+        // Close the input stream at a request boundary without sending `Request::Quit`.
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        let stop = requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap();
+        assert_eq!(stop, Stop::Closed);
+        let mut out_slice = output.as_slice();
+        let Response { result, .. } = receive(&mut out_slice).unwrap();
+        assert!(result.is_ok());
+        assert!(out_slice.is_empty());
+    }
+
+    #[test]
+    fn requests_rejects_truncated_request_frame() {
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let ax = Const { name: st.names.of("trunc_ax"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let mut input = Vec::new();
+        send(&mut input, &check(Writer::transport(&st, &[&ax]))).unwrap();
+        input.truncate(2);
+        let mut kernel = Kernel { input: leap_kernel::parse::Input::new(std::num::NonZeroUsize::MIN), to: super::super::ToKernel::new() };
+        let mut output = Vec::new();
+        let err = requests(&mut kernel, &mut input.as_slice(), &mut output, crate::instr::count_with_threads()).unwrap_err();
+        assert!(err.contains("kernel worker read"), "{err}");
+    }
+
+    #[test]
+    fn worker_spawner_keeps_root_kernel_alive_after_task_thread_exits() {
+        // Locate the compiled `leap-elab` binary next to `target/<profile>/deps/<test-bin>`.
+        let bin = std::env::current_exe()
+            .ok()
+            .and_then(|p| p.parent()?.parent().map(|d| d.join("leap-elab")))
+            .filter(|p| p.is_file());
+        let Some(bin) = bin else { return };
+
+        let spawner = std::sync::Arc::new(std::sync::Mutex::new(WorkerSpawner::with_exe(Some(bin)).unwrap()));
+        let spawner_task = std::sync::Arc::clone(&spawner);
+        // Open an import root from a short-lived task thread, then let that thread exit.
+        let mut root_kernel = std::thread::spawn(move || {
+            let mut guard = spawner_task.lock().unwrap();
+            BuildKernel::open_root_with(
+                || guard.start(),
+                &KernelSources::default(),
+                &[],
+                1,
+                "_leap_import_root_1",
+                &[],
+                &[],
+                0,
+            )
+            .unwrap()
+        })
+        .join()
+        .unwrap();
+
+        // Give the kernel time to deliver `PR_SET_PDEATHSIG` if the worker had been tied to the exited task thread.
+        std::thread::sleep(std::time::Duration::from_millis(50));
+
+        // The root kernel must still be alive and handle requests from another thread.
+        let mut st = Store::empty();
+        let prop = st.prop();
+        let ax = Const { name: st.names.of("after_task_exit"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let mut env = Env::new(Vec::new());
+        env.push(ax.clone());
+        root_kernel.check(&st, &env, &[&ax]).unwrap();
+        assert!(root_kernel.declared(&st, ax.name));
+        drop(root_kernel);
+        drop(spawner);
     }
 }

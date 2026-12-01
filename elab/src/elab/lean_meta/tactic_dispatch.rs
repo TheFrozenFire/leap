@@ -197,10 +197,12 @@ impl<C: Core> Elab<C> {
         let Some(mut meta) = Meta::enter(self) else {
             // Standalone native elaboration gets the imported entries from its metadata.
             let mut trie = crate::meta::discr::Trie::new();
-            for (i, (_, keys)) in self.m.info().refl_lemmas.iter().enumerate() {
+            for (i, (_, keys, _)) in self.m.info().refl_lemmas.iter().enumerate() {
                 trie.insert(keys, i as u32);
             }
-            let hits = self.m.dt_get_match(&trie, rel)?;
+            let mut hits = self.m.dt_get_match(&trie, rel)?;
+            let info = self.m.info();
+            info.entry_rank.sort(&mut hits, |&i| info.refl_lemmas[i as usize].2);
             return Ok(hits.into_iter().map(|i| self.m.info().refl_lemmas[i as usize].0).collect());
         };
         let rt = &mut meta.rt;

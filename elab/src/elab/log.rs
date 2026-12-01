@@ -14,7 +14,17 @@ impl Severity {
     }
 }
 
-pub(super) struct Message {
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub(crate) struct MessageFlags {
+    pub keep_full_range: bool,
+    pub deprecated: bool,
+    pub unused_variable: bool,
+    pub unsolved_goals: bool,
+    pub goals_accomplished: bool,
+    pub has_sorry: bool,
+}
+
+pub(crate) struct Message {
     pub severity: Severity,
     pub line: usize,
     pub column: usize,
@@ -24,6 +34,8 @@ pub(super) struct Message {
     pub name: Option<String>,
     /// `isSilent`: the message is left out of the module's messages, as Lean's `reportMessages` leaves it out.
     pub silent: bool,
+    /// Diagnostic metadata extracted from `Lean.Message` (`keepFullRange` and `MessageData` tags).
+    pub flags: MessageFlags,
     /// The text: a Lean message's is formatted when the message is first read (`Elab::render_message_texts`).
     pub text: std::cell::OnceCell<String>,
     pub lean: Option<LeanMessage>,
@@ -250,6 +262,59 @@ impl<C: Core> Elab<C> {
     pub(crate) fn log_parse_error(&mut self, pos: u32, end: Option<u32>, text: String) -> R<()> {
         let reference = Syntax::with_info(crate::syntax::Node::Atom("".into()), crate::syntax::Info::Synth { pos, end: end.unwrap_or(pos), canonical: false });
         self.emit_range(&reference, pos, end, Severity::Error, text.into(), None)
+    }
+
+    /// Drain the command's rendered structured messages (including snapshot tasks and exponent warnings)
+    /// for LSP diagnostic streaming.
+    pub(crate) fn take_command_messages(&mut self) -> (Vec<Rc<Message>>, Vec<String>) {
+        let refused = self.log_refused_exponents();
+        let reported = match self.messages.snapshot_tasks.take() {
+            Some(tasks) => self.report_snapshot_tasks(tasks),
+            None => Ok(()),
+        };
+        self.render_message_texts();
+        let mut extra_errors = Vec::new();
+        if let Err(e) = reported {
+            extra_errors.push(format!("snapshot tasks: {e}"));
+        }
+        if let Err(e) = refused {
+            extra_errors.push(format!("exponent warnings: {e:?}"));
+        }
+        let messages = std::mem::take(&mut self.messages);
+        let out: Vec<Rc<Message>> = messages.iter().filter(|m| !m.reported).cloned().collect();
+        (out, extra_errors)
+    }
+
+    /// Report kernel refusals and return the rendered structured messages for LSP diagnostics.
+    pub(crate) fn report_kernel_refusals_messages(
+        &mut self,
+        refusals: Vec<crate::kernel::worker::Refusal>,
+        consts: &mut Vec<crate::env::Const>,
+    ) -> R<Vec<Rc<Message>>> {
+        let mut out = Vec::new();
+        for r in refusals {
+            let name = r.name(self.m.st());
+            let suppressed = self.suppressed_decls.contains(&name);
+            if suppressed {
+                if let Some(i) = consts.iter().position(|c| c.name == name) {
+                    self.refusal_fallback(&r, name, consts, i);
+                }
+                continue;
+            }
+            let reference = self.decl_refs.get(&name).cloned().unwrap_or_else(|| self.get_ref().clone());
+            let outer = std::mem::take(&mut self.messages);
+            let logged = match &r.report {
+                Some(rep) => super::lean_meta::log_kernel_refusal(self, &reference, rep),
+                None => self.log_at(&reference, Severity::Error, format!("(kernel) {}", r.message).into()),
+            };
+            self.render_message_texts();
+            let kernel_messages = std::mem::replace(&mut self.messages, outer);
+            logged?;
+            out.extend(kernel_messages.iter().filter(|m| !m.reported).cloned());
+            let Some(i) = consts.iter().position(|c| c.name == name) else { continue };
+            self.refusal_fallback(&r, name, consts, i);
+        }
+        Ok(out)
     }
 
     /// The end of the command: the messages of its snapshot tasks after its own (stock's frontend reports a

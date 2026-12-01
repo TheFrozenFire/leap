@@ -64,55 +64,59 @@ theorem sound_app {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e f a : 
         · exact .inl hy
         · exact .inr (.inl hy)
         · exact .inr (.inr (.appR hnd hy)))
-  refine ⟨hfoot, fun hnl L hL d n Γ β ps₀ hnd₀ k m Ξ ls sub e' hΓ hβ hσB hσ hden hty => ?_⟩
+  refine ⟨hfoot, fun hnl L hL d n Γ β ps₀ hnd₀ k m Ξ ls sub e' hΓ hβ hσB hσ hden hpt hty => ?_⟩
   have hLnd := hL.nodesAgree e _ hnd
   cases hden with
   | @app _ _ _ _ _ _ _ f' a' hnd' hfden haden =>
     rw [hLnd] at hnd'; cases hnd'
-    have hLF : WorldAgreesC W g (Form.inputNames W Δ (.eval σ f F)) L :=
-      hL.of_sub (fun y hy => by
-        rcases hy with hy | hy | hy
-        · exact .inl hy
-        · exact .inr (.inl hy)
-        · exact .inr (.inr (.appL hnd hy)))
-    have hLA : WorldAgreesC W g (Form.inputNames W Δ (.eval σ a A)) L :=
-      hL.of_sub (fun y hy => by
-        rcases hy with hy | hy | hy
-        · exact .inl hy
-        · exact .inr (.inl hy)
-        · exact .inr (.inr (.appR hnd hy)))
-    have hLR : WorldAgreesC W g (Form.inputNames W Δ (.apply F A R)) L := by
-      refine hL.mono ?_
-      rintro x (hx | hx | hx)
-      · exact .ofKey (.inl hx)
-      · exact (ihF.1 x hx).of_sub (fun y hy => by
+    cases hpt with
+    | app hnd'' hfpt hapt =>
+      rw [hLnd] at hnd''; cases hnd''
+      have hLF : WorldAgreesC W g (Form.inputNames W Δ (.eval σ f F)) L :=
+        hL.of_sub (fun y hy => by
           rcases hy with hy | hy | hy
           · exact .inl hy
           · exact .inr (.inl hy)
           · exact .inr (.inr (.appL hnd hy)))
-      · exact (ihA.1 x hx).of_sub (fun y hy => by
+      have hLA : WorldAgreesC W g (Form.inputNames W Δ (.eval σ a A)) L :=
+        hL.of_sub (fun y hy => by
           rcases hy with hy | hy | hy
           · exact .inl hy
           · exact .inr (.inl hy)
           · exact .inr (.inr (.appR hnd hy)))
-    obtain ⟨T₀, hT₀⟩ := hty
-    simp only [Expr.instL_app, Expr.subst] at hT₀
-    obtain ⟨t₁, t', hfty, haty, _⟩ := Defeq.app_inv hT₀
-    have hσF : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W f i) :=
-      hσ.mono (fun _ hi hav => hi (Avoids.app_left hnd hav))
-    have hσA : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W a i) :=
-      hσ.mono (fun _ hi hav => hi (Avoids.app_right hnd hav))
-    obtain ⟨hFB, F', hFrep, hFeq⟩ := ihF.2 hnl L hLF d Γ β ps₀ hnd₀ k Ξ ls sub _ hΓ hβ hσB hσF hfden ⟨_, hfty⟩
-    obtain ⟨hAB, A', hArep, hAeq⟩ := ihA.2 hnl L hLA d Γ β ps₀ hnd₀ k Ξ ls sub _ hΓ hβ hσB hσA haden ⟨_, haty⟩
-    have hFeq' := hFeq _ hfty
-    have hAeq' := hAeq _ haty
-    have happEq : L.E[Γ] ⊢ .app ((f'{ls}).subst sub) ((a'{ls}).subst sub) ≡ .app F' A' : t'.inst _ :=
-      Defeq.app_typed_congr hFeq' hAeq'
-    obtain ⟨hRB, R', hRrep, hReq⟩ := ihR.2 hnl L hLR d Γ β F' A' hΓ hβ hFB hAB hFrep hArep ⟨_, happEq.right⟩
-    refine ⟨hRB, R', hRrep, fun T hT => ?_⟩
-    simp only [Expr.instL_app, Expr.subst] at hT ⊢
-    have h1 := Defeq.retype L.hE hΓ happEq hT
-    exact h1.trans (hReq T h1.right)
+      have hLR : WorldAgreesC W g (Form.inputNames W Δ (.apply F A R)) L := by
+        refine hL.mono ?_
+        rintro x (hx | hx | hx)
+        · exact .ofKey (.inl hx)
+        · exact (ihF.1 x hx).of_sub (fun y hy => by
+            rcases hy with hy | hy | hy
+            · exact .inl hy
+            · exact .inr (.inl hy)
+            · exact .inr (.inr (.appL hnd hy)))
+        · exact (ihA.1 x hx).of_sub (fun y hy => by
+            rcases hy with hy | hy | hy
+            · exact .inl hy
+            · exact .inr (.inl hy)
+            · exact .inr (.inr (.appR hnd hy)))
+      obtain ⟨T₀, hT₀⟩ := hty
+      simp only [Expr.instL_app, Expr.subst] at hT₀
+      obtain ⟨t₁, t', hfty, haty, _⟩ := Defeq.app_inv hT₀
+      have hσF : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W f i) :=
+        hσ.mono (fun _ hi hav => hi (Avoids.app_left hnd hav))
+      have hσA : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W a i) :=
+        hσ.mono (fun _ hi hav => hi (Avoids.app_right hnd hav))
+      obtain ⟨hFB, F', hFrep, hFeq⟩ := ihF.2 hnl L hLF d Γ β ps₀ hnd₀ k Ξ ls sub _ hΓ hβ hσB hσF hfden hfpt ⟨_, hfty⟩
+      obtain ⟨hAB, A', hArep, hAeq⟩ := ihA.2 hnl L hLA d Γ β ps₀ hnd₀ k Ξ ls sub _ hΓ hβ hσB hσA haden hapt ⟨_, haty⟩
+      have hFeq' := hFeq _ hfty
+      have hAeq' := hAeq _ haty
+      have happEq : L.E[Γ] ⊢ .app ((f'{ls}).subst sub) ((a'{ls}).subst sub) ≡ .app F' A' : t'.inst _ :=
+        Defeq.app_typed_congr hFeq' hAeq'
+      obtain ⟨hRB, R', hRrep, hReq⟩ := ihR.2 hnl L hLR d Γ β F' A' hΓ hβ hFB hAB hFrep hArep ⟨_, happEq.right⟩
+      refine ⟨hRB, R', hRrep, fun T hT => ?_⟩
+      simp only [Expr.instL_app, Expr.subst] at hT ⊢
+      have h1 := Defeq.retype L.hE hΓ happEq hT
+      exact h1.trans (hReq T h1.right)
+    | _ => simp_all
   | _ => simp_all
 
 /-! ### 2. `beta` (`Derives.beta` → `MotiveApply`) -/
@@ -133,7 +137,7 @@ theorem sound_beta {W : World} {g : GenContextC} {Δ : Ctx} {d : Std.U32} {σ : 
     · exact .inr (.inl (.lamBody hx))
   refine ⟨hfoot, fun hnl L hL dep n Γ β f' a' hΓ hβ hfB haB hfRep haRep hty => ?_⟩
   cases hfRep with
-  | @lam _ _ _ ps₀ hnd₀ k m Ξ ls sub d' b' vals hsub hET hcell hvals hdDen hbDen =>
+  | @lam _ _ _ ps₀ hnd₀ k m Ξ ls sub d' b' vals hsub hET hcb hcell hvals hdDen _ hbDen hbpt =>
     have hL' : WorldAgreesC W g (Form.inputNames W Δ (.eval (σ.push a) b r)) L :=
       hL.of_sub (fun x hx => by
         rcases hx with hx | hx | hx
@@ -151,11 +155,11 @@ theorem sound_beta {W : World} {g : GenContextC} {Δ : Ctx} {d : Std.U32} {σ : 
       rw [Expr.subst_lift_inst] at hbeta
       obtain ⟨_, _, _, haTy, _⟩ := Defeq.app_inv hT₀
       have hσRep : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W b (i + 1)) :=
-        ⟨hsub, hET, fun i hi hs => ⟨vals ⟨i, hi⟩, hcell i hi (.inr hs), hvals i hi (.inr hs)⟩⟩
+        ⟨hsub, hET, hcb, fun i hi hs => ⟨vals ⟨i, hi⟩, hcell i hi (.inr hs), hvals i hi (.inr hs)⟩⟩
       have hpushRep := hσRep.push (sup := fun i => ¬ Avoids W b i) haRep ⟨_, haTy⟩
       obtain ⟨hrB, r', hrRep, hrEq⟩ :=
         ih.2 hnl L hL' dep Γ β ps₀ hnd₀ (k + 1) (Ξ.snocVar d') ls (sub.extend a') b' hΓ hβ (hσB.push haB)
-          hpushRep hbDen ⟨T₀, hbeta.right⟩
+          hpushRep hbDen hbpt ⟨T₀, hbeta.right⟩
       refine ⟨hrB, r', hrRep, fun T hT => ?_⟩
       have hb' := WHRed.beta_defeq L.hE hΓ hT
       rw [Expr.subst_lift_inst] at hb'
@@ -191,9 +195,9 @@ theorem sound_stepDelta {W : World} {g : GenContextC} {Δ : Ctx} {cname : Std.U3
     | @const _ _ _ occ rc ls t hres hcoord hlsDen hden =>
       cases hvB with
       | neutral _ hargsB =>
-        obtain ⟨rc', hnd, ty₀, u₀, hcoord', _, _, _, hdef, _, _, _, _⟩ := hL.declSound cname d occ hdecl hres
+        obtain ⟨rc', hnd, ty₀, u₀, hcoord', _, _, _, _, hdef, _, _, _, _⟩ := hL.declSound cname d occ hdecl hres
         rw [hcoord] at hcoord'; cases hcoord'
-        obtain ⟨v₀, hv₀Den, hv₀Ty, hdeltaEq⟩ := hdef value hints hkind hsafe
+        obtain ⟨v₀, hv₀Den, hv₀pt, hv₀Ty, hdeltaEq⟩ := hdef value hints hkind hsafe
         have hlsLen : ls.length = d.params.length := by rw [← hlsDen.length_eq, hlen]
         let lsFun : Param d.params.length → Level L.ps.length := fun i => ls[i.val]'(by omega)
         have hdelta := hdeltaEq ls hlsLen t hden
@@ -233,7 +237,7 @@ theorem sound_stepDelta {W : World} {g : GenContextC} {Δ : Ctx} {cname : Std.U3
           rw [hsub0]; exact hdeltaW.right
         obtain ⟨hhB, hVal, hhRep, hhEq⟩ :=
           ihE.2 hnl L hLE dep Γ β d.params hnd 0 .nil lsFun Fin.elim0 v₀
-            hΓ hβ (CEnv.Below.of_isRoot hroot) (CEnvRepOn.of_isRoot hnd hroot hlsLen hlsDen _) hv₀Den ⟨_, hv0Ty'⟩
+            hΓ hβ (CEnv.Below.of_isRoot hroot) (CEnvRepOn.of_isRoot hnd hroot hlsLen hlsDen _) hv₀Den hv₀pt ⟨_, hv0Ty'⟩
         have hth : L.E[Γ] ⊢ t.wkClosed ≡ hVal : (ty₀{lsFun}).wkClosed := by
           have h1 := hhEq _ hv0Ty'
           rw [hsub0] at h1
@@ -290,7 +294,7 @@ theorem sound_const {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e n : 
     cases hx with
     | neuHead hh => cases hh; exact .ofKey (.inr (.inr (.const hnd)))
     | neuSpine hm _ => cases hm
-  refine ⟨hfoot, fun _ L hL dep m Γ β ps₀ hnd₀ k m' Ξ lsFun sub e' hΓ _ _ hσ hden _ => ?_⟩
+  refine ⟨hfoot, fun _ L hL dep m Γ β ps₀ hnd₀ k m' Ξ lsFun sub e' hΓ _ _ hσ hden _ _ => ?_⟩
   have hLnd := hL.nodesAgree e _ hnd
   cases hden with
   | @const _ _ _ _ _ _ _ ls₀ occ rc t hnd' hres hcoord huden hdenCoord =>
@@ -342,7 +346,7 @@ theorem sound_const {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e n : 
 theorem sound_neutralProj {W : World} {g : GenContextC} {Δ : Ctx} {s : CVal} {n : Std.U32}
     {i : Nat} (_h : ProjStuck W s n i) :
     SoundnessMotive W g Δ (.project s n i (.neutral (.proj n i s) List.nil)) := by
-  refine ⟨fun c hc => ?_, fun _ L _ dep m Γ β p' _ _ hsB hpRep _ => ?_⟩
+  refine ⟨fun c hc => ?_, fun _ L _ dep m Γ β _ _ hsB => ⟨fun _ _ _ => .neutral (.proj hsB) (fun _ ha => by cases ha), fun p' hpRep _ => ?_⟩⟩
   · cases hc with
     | neuHead hh =>
       cases hh with
@@ -370,7 +374,7 @@ theorem sound_instLamType {W : World} {g : GenContextC} {Δ : Ctx} {dom : CVal} 
     · exact .inr (.inl (.lamTypeBody hx))
   refine ⟨hfoot, fun hnl L hL dep n Γ β D B u hΓ hβ hpB haB hpRep hPiTy => ⟨fun a' haTy haOr => ?_, fun _ _ _ h => by cases h⟩⟩
   cases hpRep with
-  | @lamType _ _ _ ps₀ hnd₀ k m' Ξ' ls sub _ b' _ vals _ hsub hET hcell hvals hbDen hbTy =>
+  | @lamType _ _ _ ps₀ hnd₀ k m' Ξ' ls sub _ b' _ vals _ hsub hET hcb hcell hvals hbDen hbpt hbTy =>
     cases hpB with
     | lamType _ hσB =>
       have hL' : WorldAgreesC W g (Form.inputNames W Δ (.infer .io (σ.push a) body τ)) L :=
@@ -382,7 +386,7 @@ theorem sound_instLamType {W : World} {g : GenContextC} {Δ : Ctx} {dom : CVal} 
             · exact .inr (.inl (.lamTypeEnv hx))
           · exact .inr (.inl (.lamTypeBody hx)))
       have hσRep : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W body (i + 1)) :=
-        ⟨hsub, hET, fun i hi hs => ⟨vals ⟨i, hi⟩, hcell i hi hs, hvals i hi hs⟩⟩
+        ⟨hsub, hET, hcb, fun i hi hs => ⟨vals ⟨i, hi⟩, hcell i hi hs, hvals i hi hs⟩⟩
       have hpushRep : CEnvRepOn W L Γ β (σ.push a) ps₀ hnd₀ (k + 1) ls (sub.extend a')
           (fun i => ¬ Avoids W body i) := by
         rcases haOr with haRep | ⟨_, hav⟩
@@ -393,7 +397,7 @@ theorem sound_instLamType {W : World} {g : GenContextC} {Δ : Ctx} {dom : CVal} 
       rw [Expr.subst_lift_inst] at hbInst
       obtain ⟨hτB, R, hRRep, hbR⟩ :=
         ih.2 hnl L hL' dep Γ β ps₀ hnd₀ (k + 1) Ξ' ls (sub.extend a') b' hΓ hβ (hσB.push haB)
-          hpushRep hbDen ⟨B.inst a', hbInst⟩
+          hpushRep hbDen hbpt ⟨B.inst a', hbInst⟩
       refine ⟨hτB, R, hRRep, fun u' hBu' => ?_⟩
       have hteq := Defeq.uniqTy L.hE hΓ hbInst hbR
       obtain ⟨uR, hEq⟩ := hteq.sort_uniq L.hE hΓ
@@ -440,60 +444,64 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
     · exact hfootP x hx
     · exact hfootA x hx
   have hIO : MotiveInferIO W g Δ σ e τ := by
-    refine ⟨hfoot, fun hnl L hL dep n Γ β ps₀ hnd₀ k m Ξ ls sub e' hΓ hβ hσB hσ hden hty => ?_⟩
+    refine ⟨hfoot, fun hnl L hL dep n Γ β ps₀ hnd₀ k m Ξ ls sub e' hΓ hβ hσB hσ hden hpt hty => ?_⟩
     have hLnd := hL.nodesAgree e _ hnd
     cases hden with
     | @app _ _ _ _ _ _ _ f' a' hnd' hfden haden =>
       rw [hLnd] at hnd'; cases hnd'
-      obtain ⟨U₀, hU₀⟩ := hty
-      simp only [Expr.instL_app, Expr.subst] at hU₀
-      obtain ⟨t₁, t', hfty, haty, _⟩ := Defeq.app_inv hU₀
-      have hLF : WorldAgreesC W g (Form.inputNames W Δ (.infer .io σ f T)) L :=
-        hL.of_sub (fun y hy => by
-          rcases hy with hy | hy | hy; exact .inl hy; exact .inr (.inl hy); exact .inr (.inr (.appL hnd hy)))
-      have hLA : WorldAgreesC W g (Form.inputNames W Δ (.eval σ a A)) L :=
-        hL.of_sub (fun y hy => by
-          rcases hy with hy | hy | hy; exact .inl hy; exact .inr (.inl hy); exact .inr (.inr (.appR hnd hy)))
-      have hLW : WorldAgreesC W g (Form.inputNames W Δ (.whnf T P)) L :=
-        hL.mono (fun x hx => by rcases hx with hx | hx; exact .ofKey (.inl hx); exact hfootF x hx)
-      have hLI : WorldAgreesC W g (Form.inputNames W Δ (.inst P A τ)) L :=
-        hL.mono (fun x hx => by
-          rcases hx with hx | hx | hx
-          · exact .ofKey (.inl hx)
-          · exact hfootP x hx
-          · exact hfootA x hx)
-      have hσF : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W f i) :=
-        hσ.mono (fun _ hi hav => hi (Avoids.app_left hnd hav))
-      have hσA : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W a i) :=
-        hσ.mono (fun _ hi hav => hi (Avoids.app_right hnd hav))
-      obtain ⟨hTB, T', hTRep, hfT'⟩ :=
-        ihF.1.2 hnl L hLF dep Γ β ps₀ hnd₀ k Ξ ls sub _ hΓ hβ hσB hσF hfden ⟨_, hfty⟩
-      have ⟨uT, hTuT⟩ := hfT'.regular
-      obtain ⟨hPB, P', hPRep, hTPEq⟩ :=
-        ihW.2 hnl L hLW dep Γ β T' hΓ hβ hTB hTRep ⟨.sort uT, hTuT⟩
-      have hTPEq' := hTPEq _ hTuT
-      have hfP' : L.E[Γ] ⊢ (f'{ls}).subst sub : P' := Defeq.defeqDF hTPEq' hfT'
-      -- `IsPi P` forces `P' = .forallE D₀ B₀` by inversion on `hPRep`
-      have hPform : ∃ D₀ B₀, P' = .forallE D₀ B₀ := by
-        cases P <;> simp [IsPi] at _hpi <;> cases hPRep <;> exact ⟨_, _, rfl⟩
-      obtain ⟨D₀, B₀, rfl⟩ := hPform
-      have hteqPi := Defeq.uniqTy L.hE hΓ hfty hfP'
-      have ⟨hDeq, _⟩ := hteqPi.forallE_inj L.hE hΓ
-      have haD₀ : L.E[Γ] ⊢ (a'{ls}).subst sub : D₀ := hDeq.conv haty
-      obtain ⟨hAB, A', hARep, haAEq⟩ :=
-        ihEv.2 hnl L hLA dep Γ β ps₀ hnd₀ k Ξ ls sub _ hΓ hβ hσB hσA haden ⟨D₀, haD₀⟩
-      have haAEq' := haAEq D₀ haD₀
-      obtain ⟨hτB, R, hRRep, hBR⟩ :=
-        (ihI.2 hnl L hLI dep Γ β D₀ B₀ uT hΓ hβ hPB hAB hPRep hTPEq'.right).1 A' haAEq'.right (.inl hARep)
-      have ⟨⟨_, hD₀u⟩, ⟨_, hB₀u⟩⟩ := Defeq.forallE_inv hTPEq'.right
-      have hBR' := hBR _ (hB₀u.inst_congr haAEq'.right)
-      have happ1 : L.E[Γ] ⊢ .app ((f'{ls}).subst sub) ((a'{ls}).subst sub) : B₀.inst ((a'{ls}).subst sub) :=
-        Defeq.appDF hD₀u hB₀u hfP' haD₀ (hB₀u.inst_congr haD₀)
-      have hinstEq : L.E[Γ] ⊢ B₀.inst ((a'{ls}).subst sub) ≡ B₀.inst A' : .sort _ :=
-        hB₀u.inst_congr haAEq'
-      refine ⟨hτB, R, hRRep, ?_⟩
-      simp only [Expr.instL_app, Expr.subst]
-      exact Defeq.defeqDF (hinstEq.trans hBR') happ1
+      cases hpt with
+      | app hnd'' hfpt hapt =>
+        rw [hLnd] at hnd''; cases hnd''
+        obtain ⟨U₀, hU₀⟩ := hty
+        simp only [Expr.instL_app, Expr.subst] at hU₀
+        obtain ⟨t₁, t', hfty, haty, _⟩ := Defeq.app_inv hU₀
+        have hLF : WorldAgreesC W g (Form.inputNames W Δ (.infer .io σ f T)) L :=
+          hL.of_sub (fun y hy => by
+            rcases hy with hy | hy | hy; exact .inl hy; exact .inr (.inl hy); exact .inr (.inr (.appL hnd hy)))
+        have hLA : WorldAgreesC W g (Form.inputNames W Δ (.eval σ a A)) L :=
+          hL.of_sub (fun y hy => by
+            rcases hy with hy | hy | hy; exact .inl hy; exact .inr (.inl hy); exact .inr (.inr (.appR hnd hy)))
+        have hLW : WorldAgreesC W g (Form.inputNames W Δ (.whnf T P)) L :=
+          hL.mono (fun x hx => by rcases hx with hx | hx; exact .ofKey (.inl hx); exact hfootF x hx)
+        have hLI : WorldAgreesC W g (Form.inputNames W Δ (.inst P A τ)) L :=
+          hL.mono (fun x hx => by
+            rcases hx with hx | hx | hx
+            · exact .ofKey (.inl hx)
+            · exact hfootP x hx
+            · exact hfootA x hx)
+        have hσF : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W f i) :=
+          hσ.mono (fun _ hi hav => hi (Avoids.app_left hnd hav))
+        have hσA : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W a i) :=
+          hσ.mono (fun _ hi hav => hi (Avoids.app_right hnd hav))
+        obtain ⟨hTB, T', hTRep, hfT'⟩ :=
+          ihF.1.2 hnl L hLF dep Γ β ps₀ hnd₀ k Ξ ls sub _ hΓ hβ hσB hσF hfden hfpt ⟨_, hfty⟩
+        have ⟨uT, hTuT⟩ := hfT'.regular
+        obtain ⟨hPB, P', hPRep, hTPEq⟩ :=
+          ihW.2 hnl L hLW dep Γ β T' hΓ hβ hTB hTRep ⟨.sort uT, hTuT⟩
+        have hTPEq' := hTPEq _ hTuT
+        have hfP' : L.E[Γ] ⊢ (f'{ls}).subst sub : P' := Defeq.defeqDF hTPEq' hfT'
+        -- `IsPi P` forces `P' = .forallE D₀ B₀` by inversion on `hPRep`
+        have hPform : ∃ D₀ B₀, P' = .forallE D₀ B₀ := by
+          cases P <;> simp [IsPi] at _hpi <;> cases hPRep <;> exact ⟨_, _, rfl⟩
+        obtain ⟨D₀, B₀, rfl⟩ := hPform
+        have hteqPi := Defeq.uniqTy L.hE hΓ hfty hfP'
+        have ⟨hDeq, _⟩ := hteqPi.forallE_inj L.hE hΓ
+        have haD₀ : L.E[Γ] ⊢ (a'{ls}).subst sub : D₀ := hDeq.conv haty
+        obtain ⟨hAB, A', hARep, haAEq⟩ :=
+          ihEv.2 hnl L hLA dep Γ β ps₀ hnd₀ k Ξ ls sub _ hΓ hβ hσB hσA haden hapt ⟨D₀, haD₀⟩
+        have haAEq' := haAEq D₀ haD₀
+        obtain ⟨hτB, R, hRRep, hBR⟩ :=
+          (ihI.2 hnl L hLI dep Γ β D₀ B₀ uT hΓ hβ hPB hAB hPRep hTPEq'.right).1 A' haAEq'.right (.inl hARep)
+        have ⟨⟨_, hD₀u⟩, ⟨_, hB₀u⟩⟩ := Defeq.forallE_inv hTPEq'.right
+        have hBR' := hBR _ (hB₀u.inst_congr haAEq'.right)
+        have happ1 : L.E[Γ] ⊢ .app ((f'{ls}).subst sub) ((a'{ls}).subst sub) : B₀.inst ((a'{ls}).subst sub) :=
+          Defeq.appDF hD₀u hB₀u hfP' haD₀ (hB₀u.inst_congr haD₀)
+        have hinstEq : L.E[Γ] ⊢ B₀.inst ((a'{ls}).subst sub) ≡ B₀.inst A' : .sort _ :=
+          hB₀u.inst_congr haAEq'
+        refine ⟨hτB, R, hRRep, ?_⟩
+        simp only [Expr.instL_app, Expr.subst]
+        exact Defeq.defeqDF (hinstEq.trans hBR') happ1
+      | _ => simp_all
     | _ => simp_all
   refine ⟨hIO, fun hnl hu L hL hps hLu dep n k Γ β Ξ sub hΓ hctx hsubEq hβ hσB hσid hσ => ?_⟩
   have hLF : WorldAgreesC W g (Form.inputNames W Δ (.infer .full σ f T)) L :=
@@ -516,7 +524,7 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
     hσ.mono (fun _ hi hav => hi (Avoids.app_left hnd hav))
   have hσA : CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub (fun i => ¬ Avoids W a i) :=
     hσ.mono (fun _ hi hav => hi (Avoids.app_right hnd hav))
-  obtain ⟨hTB, f', T', hfDen, hTRep, hfTy, hfAlt⟩ :=
+  obtain ⟨hTB, f', T', hfDen, hfpt, hTRep, hfTy, hfAlt⟩ :=
     ihF.2 hnl hu L hLF hps hLu dep Γ β Ξ sub hΓ hctx hsubEq hβ hσB hσid hσF
   have ⟨uT, hTuT⟩ := hfTy.regular
   obtain ⟨hPB, P', hPRep, hTPEq⟩ :=
@@ -530,7 +538,7 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
   obtain ⟨hDB, D', hDRep, hDEq⟩ :=
     ihD.2 hnl L hLD dep Γ β D₀ B₀ hΓ hβ hPB (.inl hPRep) ⟨uD₀, hD₀Ty⟩
   have hDEq' := hDEq uD₀ hD₀Ty
-  obtain ⟨htaB, a', ta', haDen, htaRep, haTy, haAlt⟩ :=
+  obtain ⟨htaB, a', ta', haDen, hapt, htaRep, haTy, haAlt⟩ :=
     ihA.2 hnl hu L hLA hps hLu dep Γ β Ξ sub hΓ hctx hsubEq hβ hσB hσid hσA
   have ⟨uTa, htaSort⟩ := haTy.regular
   have hDtaEq : L.E[Γ] ⊢ D' ≡ ta' : .sort uD₀ := by
@@ -548,7 +556,7 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
   have haD₀ : L.E[Γ] ⊢ a'.subst sub : D₀ := Defeq.defeqDF hD₀taEq.symm haTy
   have haD₀_instL : L.E[Γ] ⊢ Expr.subst sub (a'{Level.param (ℓ := L.ps.length)}) : D₀ := by simpa using haD₀
   obtain ⟨hAB, A', hARep, haAEq⟩ :=
-    ihEv.2 hnl L hLEv dep Γ β L.ps L.hnodup k Ξ Level.param sub a' hΓ hβ hσB hσA haDen ⟨D₀, haD₀_instL⟩
+    ihEv.2 hnl L hLEv dep Γ β L.ps L.hnodup k Ξ Level.param sub a' hΓ hβ hσB hσA haDen hapt ⟨D₀, haD₀_instL⟩
   have haAEq' : L.E[Γ] ⊢ a'.subst sub ≡ A' : D₀ := by simpa using haAEq D₀ haD₀_instL
   obtain ⟨hτB, R, hRRep, hBR⟩ :=
     (ihI.2 hnl L hLI dep Γ β D₀ B₀ uT hΓ hβ hPB hAB hPRep hTPEq'.right).1 A' haAEq'.right (.inl hARep)
@@ -559,7 +567,8 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
     hB₀Ty.inst_congr haAEq'
   have happR : L.E[Γ] ⊢ (Expr.app f' a').subst sub : R :=
     Defeq.defeqDF (hinstEq.trans hBR') happTy
-  refine ⟨hτB, .app f' a', R, .app (hL.nodesAgree e _ hnd) hfDen haDen, hRRep, happR, ?_⟩
+  refine ⟨hτB, .app f' a', R, .app (hL.nodesAgree e _ hnd) hfDen haDen,
+    .app (hL.nodesAgree e _ hnd) hfpt hapt, hRRep, happR, ?_⟩
   intro e₂ he₂
   have hLnd := hL.nodesAgree e _ hnd
   cases he₂ with
@@ -600,7 +609,7 @@ theorem sound_inferConst_io {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
     intro c hc
     exact (ihCT.1 c hc).of_sub (fun x hx => by
       rcases hx with hx | rfl; exact .inl hx; exact .inr (.inr (.const hnd)))
-  refine ⟨hfoot, fun hnl L hL dep m Γ β ps₀ hnd₀ k m' Ξ lsFun sub e' hΓ _ _ hσ hden _ => ?_⟩
+  refine ⟨hfoot, fun hnl L hL dep m Γ β ps₀ hnd₀ k m' Ξ lsFun sub e' hΓ _ _ hσ hden _ _ => ?_⟩
   have hLnd := hL.nodesAgree e _ hnd
   cases hden with
   | @const _ _ _ _ _ _ _ ls₀ occ rc t hnd' hres hcoord huden hdenCoord =>

@@ -82,7 +82,7 @@ impl<C: Core> Elab<C> {
             return self.try_unresolve(n0, scopes, n1, filter).or_else(|| self.try_unresolve(n0, scopes, rooted, filter));
         }
         // `getRevAliases`: the aliases that stand for `n0`.
-        let mut aliases: Vec<Name> = self.m.info().aliases.iter().filter(|(_, ts)| ts.contains(&n0)).map(|(&a, _)| a).collect();
+        let mut aliases: Vec<Name> = self.m.info().aliases.iter().filter(|(_, ts)| ts.iter().any(|&(t, _)| t == n0)).map(|(&a, _)| a).collect();
         if !allow_horiz_aliases {
             let n1_prefix = self.m.st_ref().names.prefix(n1);
             aliases.retain(|&a| {
@@ -504,7 +504,7 @@ impl<C: Core> GlobalNames for Elab<C> {
         self.m.info().protected.contains(&n)
     }
     fn alias_targets(&self, n: Name) -> Vec<Name> {
-        self.m.info().aliases.get(&n).cloned().unwrap_or_default()
+        self.m.info().alias_targets(n)
     }
     fn private_modules(&self) -> Vec<Name> {
         if self.module_file && self.exporting() && !self.m.opts().private_in_public {
@@ -547,7 +547,7 @@ impl GlobalNames for EnvNames<'_> {
         self.info.is_some_and(|i| i.protected.contains(&n))
     }
     fn alias_targets(&self, n: Name) -> Vec<Name> {
-        self.info.and_then(|i| i.aliases.get(&n).cloned()).unwrap_or_default()
+        self.info.map_or_else(Vec::new, |i| i.alias_targets(n))
     }
     fn private_modules(&self) -> Vec<Name> {
         self.private_modules.clone()
