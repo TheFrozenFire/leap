@@ -536,7 +536,7 @@ theorem sound_appFullUses {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv}
   obtain ⟨D₀, B₀, rfl⟩ := hPform
   have ⟨⟨uD₀, hD₀Ty⟩, ⟨uB₀, hB₀Ty⟩⟩ := Defeq.forallE_inv hTPEq'.right
   obtain ⟨hDB, D', hDRep, hDEq⟩ :=
-    ihD.2 hnl L hLD dep Γ β D₀ B₀ hΓ hβ hPB (.inl hPRep) ⟨uD₀, hD₀Ty⟩
+    ihD.2.1 hnl L hLD dep Γ β D₀ B₀ hΓ hβ hPB (.inl hPRep) ⟨uD₀, hD₀Ty⟩
   have hDEq' := hDEq uD₀ hD₀Ty
   obtain ⟨htaB, a', ta', haDen, hapt, htaRep, haTy, haAlt⟩ :=
     ihA.2 hnl hu L hLA hps hLu dep Γ β Ξ sub hΓ hctx hsubEq hβ hσB hσid hσA

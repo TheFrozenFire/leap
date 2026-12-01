@@ -405,25 +405,28 @@ theorem sound_domLam {W : World} {g : GenContextC} {Δ : Ctx}
     · exact .inl hx
     · exact .inr (.lamEnv hx)
     · exact .inr (.lamDom hx)
-  refine ⟨hfoot, fun hnl L hL d n Γ β D₀ B₀ hΓ hβ hvB hrep hDty => ?_⟩
-  have hL' : WorldAgreesC W g (Form.inputNames W Δ (.eval σ dom D)) L :=
-    hL.of_sub (fun x hx => by
-      rcases hx with hx | hx | hx
-      · exact .inl hx
-      · exact .inr (.lamEnv hx)
-      · exact .inr (.lamDom hx))
-  cases hvB with
-  | lam hσB =>
-    rcases hrep with hrep | hrep
-    · cases hrep
-    · cases hrep with
-      | @lam _ _ _ ps₀ hnd₀ k m Ξ ls sub d' b' vals hsub hET hcb hcell hvals hdDen hdpt _ _ =>
-        have hσRep : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W dom i) :=
-          ⟨hsub, hET, hcb, fun i hi hs => ⟨vals ⟨i, hi⟩, hcell i hi (.inl hs), hvals i hi (.inl hs)⟩⟩
-        obtain ⟨u0, hu0⟩ := hDty
-        obtain ⟨hDB, D', hDRep, hDEq⟩ :=
-          ih.2 hnl L hL' d Γ β ps₀ hnd₀ k Ξ ls sub d' hΓ hβ hσB hσRep hdDen hdpt ⟨.sort u0, hu0⟩
-        exact ⟨hDB, D', hDRep, fun u hu => hDEq (.sort u) hu⟩
+  refine ⟨hfoot, ⟨fun hnl L hL d n Γ β D₀ B₀ hΓ hβ hvB hrep hDty => ?_, ?_⟩⟩
+  · have hL' : WorldAgreesC W g (Form.inputNames W Δ (.eval σ dom D)) L :=
+      hL.of_sub (fun x hx => by
+        rcases hx with hx | hx | hx
+        · exact .inl hx
+        · exact .inr (.lamEnv hx)
+        · exact .inr (.lamDom hx))
+    cases hvB with
+    | lam hσB =>
+      rcases hrep with hrep | hrep
+      · cases hrep
+      · cases hrep with
+        | @lam _ _ _ ps₀ hnd₀ k m Ξ ls sub d' b' vals hsub hET hcb hcell hvals hdDen hdpt _ _ =>
+          have hσRep : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W dom i) :=
+            ⟨hsub, hET, hcb, fun i hi hs => ⟨vals ⟨i, hi⟩, hcell i hi (.inl hs), hvals i hi (.inl hs)⟩⟩
+          obtain ⟨u0, hu0⟩ := hDty
+          obtain ⟨hDB, D', hDRep, hDEq⟩ :=
+            ih.2 hnl L hL' d Γ β ps₀ hnd₀ k Ξ ls sub d' hΓ hβ hσB hσRep hdDen hdpt ⟨.sort u0, hu0⟩
+          exact ⟨hDB, D', hDRep, fun u hu => hDEq (.sort u) hu⟩
+  · intro dom' σ' body' hor
+    rcases hor with h | h <;> cases h
+    exact ih
 
 theorem sound_domPi {W : World} {g : GenContextC} {Δ : Ctx}
     {dom : Std.U32} {σ : CEnv} {body : Std.U32} {D : CVal}
@@ -437,31 +440,34 @@ theorem sound_domPi {W : World} {g : GenContextC} {Δ : Ctx}
     · exact .inl hx
     · exact .inr (.piEnv hx)
     · exact .inr (.piDom hx)
-  refine ⟨hfoot, fun hnl L hL d n Γ β D₀ B₀ hΓ hβ hvB hrep hDty => ?_⟩
-  have hL' : WorldAgreesC W g (Form.inputNames W Δ (.eval σ dom D)) L :=
-    hL.of_sub (fun x hx => by
-      rcases hx with hx | hx | hx
-      · exact .inl hx
-      · exact .inr (.piEnv hx)
-      · exact .inr (.piDom hx))
-  cases hvB with
-  | pi hσB =>
-    rcases hrep with hrep | hrep
-    · cases hrep with
-      | @pi _ _ _ ps₀ hnd₀ k m Ξ ls sub d' b' vals hsub hET hcb hcell hvals hdDen hdpt _ _ =>
-        have hσRep : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W dom i) :=
-          ⟨hsub, hET, hcb, fun i hi hs => ⟨vals ⟨i, hi⟩, hcell i hi (.inl hs), hvals i hi (.inl hs)⟩⟩
-        obtain ⟨u0, hu0⟩ := hDty
-        obtain ⟨hDB, D', hDRep, hDEq⟩ :=
-          ih.2 hnl L hL' d Γ β ps₀ hnd₀ k Ξ ls sub d' hΓ hβ hσB hσRep hdDen hdpt ⟨.sort u0, hu0⟩
-        exact ⟨hDB, D', hDRep, fun u hu => hDEq (.sort u) hu⟩
-    · cases hrep
+  refine ⟨hfoot, ⟨fun hnl L hL d n Γ β D₀ B₀ hΓ hβ hvB hrep hDty => ?_, ?_⟩⟩
+  · have hL' : WorldAgreesC W g (Form.inputNames W Δ (.eval σ dom D)) L :=
+      hL.of_sub (fun x hx => by
+        rcases hx with hx | hx | hx
+        · exact .inl hx
+        · exact .inr (.piEnv hx)
+        · exact .inr (.piDom hx))
+    cases hvB with
+    | pi hσB =>
+      rcases hrep with hrep | hrep
+      · cases hrep with
+        | @pi _ _ _ ps₀ hnd₀ k m Ξ ls sub d' b' vals hsub hET hcb hcell hvals hdDen hdpt _ _ =>
+          have hσRep : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => ¬ Avoids W dom i) :=
+            ⟨hsub, hET, hcb, fun i hi hs => ⟨vals ⟨i, hi⟩, hcell i hi (.inl hs), hvals i hi (.inl hs)⟩⟩
+          obtain ⟨u0, hu0⟩ := hDty
+          obtain ⟨hDB, D', hDRep, hDEq⟩ :=
+            ih.2 hnl L hL' d Γ β ps₀ hnd₀ k Ξ ls sub d' hΓ hβ hσB hσRep hdDen hdpt ⟨.sort u0, hu0⟩
+          exact ⟨hDB, D', hDRep, fun u hu => hDEq (.sort u) hu⟩
+      · cases hrep
+  · intro dom' σ' body' hor
+    rcases hor with h | h <;> cases h
+    exact ih
 
 theorem sound_domLamType {W : World} {g : GenContextC} {Δ : Ctx}
     {D : CVal} {σ : CEnv} {body : Std.U32} :
     SoundnessMotive W g Δ (.dom (.lamType D σ body) D) := by
   refine ⟨fun _ hc => .ofKey (.inr (.lamTypeDom hc)),
-    fun _ _ _ d n Γ β D₀ B₀ _ _ hvB hrep _ => ?_⟩
+    ⟨fun _ _ _ d n Γ β D₀ B₀ _ _ hvB hrep _ => ?_, fun _ _ _ hor => by rcases hor with h | h <;> cases h⟩⟩
   cases hvB with
   | lamType hDB _ =>
     rcases hrep with hrep | hrep
@@ -773,7 +779,7 @@ theorem sound_levelPi {W : World} {g : GenContextC} {Δ : Ctx}
   obtain ⟨D₀, B₀, rfl⟩ := hPiShape
   obtain ⟨⟨uD₀, hD₀Ty⟩, ⟨uB₀, hB₀Ty⟩⟩ := Defeq.forallE_inv hTPEq'.right
   obtain ⟨hDBd, D', hDRep, hD₀Eq⟩ :=
-    ihDom.2 hnl L hLdom d Γ β D₀ B₀ hΓ hβ hPBd (.inl hPRep) ⟨uD₀, hD₀Ty⟩
+    ihDom.2.1 hnl L hLdom d Γ β D₀ B₀ hΓ hβ hPBd (.inl hPRep) ⟨uD₀, hD₀Ty⟩
   have hD₀Eq' := hD₀Eq uD₀ hD₀Ty
   obtain ⟨lv₁, hlv₁, hD'lv₁⟩ :=
     ihLv1 hnl L hLlv1 d Γ β D' hΓ hβ hDBd hDRep ⟨uD₀, hD₀Eq'.right⟩
@@ -912,7 +918,7 @@ theorem sound_propPi {W : World} {g : GenContextC} {Δ : Ctx}
   obtain ⟨D₀, B₀, rfl⟩ := hPiShape
   obtain ⟨⟨uD₀, hD₀Ty⟩, ⟨uB₀, hB₀Ty⟩⟩ := Defeq.forallE_inv hTPEq'.right
   obtain ⟨_, D', hDRep, hD₀Eq⟩ :=
-    ihDom.2 hnl L hLdom d Γ β D₀ B₀ hΓ hβ hPBd (.inl hPRep) ⟨uD₀, hD₀Ty⟩
+    ihDom.2.1 hnl L hLdom d Γ β D₀ B₀ hΓ hβ hPBd (.inl hPRep) ⟨uD₀, hD₀Ty⟩
   have hD₀Eq' := hD₀Eq uD₀ hD₀Ty
   let βr := restrictRigid β k
   let β' := extendRigid βr k

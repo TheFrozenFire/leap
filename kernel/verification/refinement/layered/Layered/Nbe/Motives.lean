@@ -448,6 +448,19 @@ inductive PiBodyAt (nodes : Nat → Option expr_ast.Node) : Std.U32 → Nat → 
   | succ {e d b k r} : nodes e.val = some (.Pi d b) → PiBodyAt nodes b k r →
       PiBodyAt nodes e (k + 1) r
 
+/-- Pure-`nodes` witness that AST node `e` begins with at least `k` nested `Node.Pi` binders. -/
+inductive NodesHasPis (nodes : Nat → Option expr_ast.Node) : Nat → Std.U32 → Prop where
+  | zero {e} : NodesHasPis nodes 0 e
+  | succ {k e d b} : nodes e.val = some (.Pi d b) → NodesHasPis nodes k b →
+      NodesHasPis nodes (k + 1) e
+
+/-- Value `v` begins with at least `k` syntactic `Pi` binders (zero is vacuous; `k + 1` requires
+`v = .pi _ _ b` with `NodesHasPis nodes k b`). -/
+def ValHasPis (nodes : Nat → Option expr_ast.Node) : Nat → CVal → Prop
+  | 0, _ => True
+  | k + 1, .pi _ _ b => NodesHasPis nodes k b
+  | _ + 1, _ => False
+
 /-- Pure-`nodes` analogue of `Avoids` (world-independent). -/
 inductive NodesAvoids (nodes : Nat → Option expr_ast.Node) : Std.U32 → Nat → Prop where
   | bound {e j i} : nodes e.val = some (.Bound j) → j.val ≠ i → NodesAvoids nodes e i
@@ -639,6 +652,7 @@ mutual
     | lamType {dom σ body k m' sub D b B} {Ξ' : LocalTele L.ζ L.ps.length (k + 1) m'} :
         ValScoped W L Γ β dom →
         RepC W L Γ β dom D →
+        (∃ uD, L.E[Γ] ⊢ D : .sort uD) →
         σ.noSubst = true →
         CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub
           (fun i => ¬ Avoids W body (i + 1)) →
@@ -1108,7 +1122,9 @@ def MotiveApplySpine (W : World) (g : GenContextC) (Δ : Ctx) (f : CVal) (args :
          ∀ T, L.E[Γ] ⊢ applyArgs f' args' : T →
            L.E[Γ] ⊢ applyArgs f' args' ≡ r' : T)
 
-/-- Auxiliary motive for `dom` (binder domain extraction). -/
+/-- Auxiliary motive for `dom` (binder domain extraction). Also carries `MotiveEval` on the
+syntactic domain when `v` is a `.lam` or `.pi` closure (used by `vLamFull`/`vPiFull` before
+the body has been checked). -/
 def MotiveDom (W : World) (g : GenContextC) (Δ : Ctx) (v D : CVal) : Prop :=
   (∀ c, CValNames W.node D c → CFootprint W g (Form.inputNames W Δ (.dom v D)) c) ∧
   (NoLocals Δ →
@@ -1123,7 +1139,8 @@ def MotiveDom (W : World) (g : GenContextC) (Δ : Ctx) (v D : CVal) : Prop :=
        D.Below d ∧
        ∃ D' : Expr L.ζ L.ps.length n,
          RepC W L Γ β D D' ∧
-         ∀ u, L.E[Γ] ⊢ D₀ : .sort u → L.E[Γ] ⊢ D₀ ≡ D' : .sort u)
+         ∀ u, L.E[Γ] ⊢ D₀ : .sort u → L.E[Γ] ⊢ D₀ ≡ D' : .sort u) ∧
+  (∀ dom σ body, (v = .lam dom σ body ∨ v = .pi dom σ body) → MotiveEval W g Δ σ dom D)
 
 /-- Auxiliary motive for `inst` (codomain instantiation of `.pi` or `.lamType`, including `.unused`
 when `PiAvoids W p` — with companion relaxation for uninhabited skipped domains in `.pi`). -/
@@ -1254,8 +1271,7 @@ def MotiveSpine (W : World) (g : GenContextC) (Δ : Ctx) (gr : Grade)
        (c' T' : Expr L.ζ L.ps.length n) (args' : List (Expr L.ζ L.ps.length n)),
        (L.E[Γ] ⊢ ok) →
        RigidDomBelow β d →
-       base.Below d → T.Below d → (∀ a ∈ args, a.Below d) →
-       RepC W L Γ β base c' →
+       T.Below d → (∀ a ∈ args, a.Below d) →
        RepC W L Γ β T T' →
        List.Forall₂ (RepC W L Γ β) args args' →
        (L.E[Γ] ⊢ c' : T') →
@@ -1270,9 +1286,8 @@ def MotiveSpine (W : World) (g : GenContextC) (Δ : Ctx) (gr : Grade)
        (c' T' : Expr L.ζ L.ps.length n),
        (L.E[Γ] ⊢ ok) →
        RigidDomBelow β d →
-       base.Below d → T.Below d → (∀ a ∈ args, a.Below d) →
+       T.Below d → (∀ a ∈ args, a.Below d) →
        (∀ a ∈ args, ValScoped W L Γ β a) →
-       RepC W L Γ β base c' →
        RepC W L Γ β T T' →
        (L.E[Γ] ⊢ c' : T') →
        τ.Below d ∧
@@ -1464,21 +1479,28 @@ def MotiveSigArg (W : World) (g : GenContextC) (Δ : Ctx) (cname : Std.U32) (k :
       L.E[Γ] ⊢ D : .sort .zero
 
 /-- Auxiliary motive for `teleArg`: stepping `k - j` binders into a Π-type `T` reaches a domain
-in `Prop` (`.sort .zero`). -/
+in `Prop` (`.sort .zero`), polymorphic in the target level instantiation `ls` and context `Γ₂` so
+`sigArg` can transport a `d.params`-scoped declaration type to any caller `L`. -/
 def MotiveTeleArg (W : World) (g : GenContextC) (Δ : Ctx) (T : CVal) (j k : Nat) : Prop :=
   NoLocals Δ →
   ∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.teleArg T j k)) L →
     ∀ (d : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
-      (f' T' : Expr L.ζ L.ps.length n) (pre : List (Expr L.ζ L.ps.length n))
-      (D : Expr L.ζ L.ps.length n) (B : Expr L.ζ L.ps.length (n + 1)),
+      (T' : Expr L.ζ L.ps.length n) (uT : Level L.ps.length),
       (L.E[Γ] ⊢ ok) →
       RigidDomBelow β d →
       T.Below d →
       RepC W L Γ β T T' →
-      (L.E[Γ] ⊢ f' : T') →
-      j + pre.length = k →
-      (L.E[Γ] ⊢ applyArgs f' pre : .forallE D B) →
-      L.E[Γ] ⊢ D : .sort .zero
+      (L.E[Γ] ⊢ T' : .sort uT) →
+      ∀ {ℓ₂ m : Nat} (ls : Param L.ps.length → Level ℓ₂)
+        (Γ₂ : Metalean.Ctx L.ζ ℓ₂ 0 m) (σ : Subst L.ζ ℓ₂ n m)
+        (f₂ : Expr L.ζ ℓ₂ m) (pre : List (Expr L.ζ ℓ₂ m))
+        (D : Expr L.ζ ℓ₂ m) (B : Expr L.ζ ℓ₂ (m + 1)),
+        (L.E[Γ₂] ⊢ ok) →
+        (L.E[Γ₂] ⊢ σ ⊣ Γ{ls}) →
+        (L.E[Γ₂] ⊢ f₂ : (T'{ls}).subst σ) →
+        j + pre.length = k →
+        (L.E[Γ₂] ⊢ applyArgs f₂ pre : .forallE D B) →
+        L.E[Γ₂] ⊢ D : .sort .zero
 
 /-- Auxiliary motive for `asNat`: a typed value `v` reduces in `L` to the named numeral `litN k`. -/
 def MotiveAsNat (W : World) (g : GenContextC) (Δ : Ctx) (v : CVal) (k : Nat) : Prop :=
@@ -1556,8 +1578,9 @@ def MotiveProjProp (W : World) (g : GenContextC) (Δ : Ctx) (gr : Grade) (st : C
       (∃ u, L.E[Γ] ⊢ st' : .sort u) →
       prop = false → ¬ (L.E[Γ] ⊢ st' : .sort .zero)
 
-/-- Auxiliary motive for `fieldsProofs`: every Π-binder domain in `T`'s telescope is a
-proposition (`D : .sort .zero`). -/
+/-- Auxiliary motive for `fieldsProofs`: every Π-binder domain in `T`'s syntactic Π-telescope is a
+proposition (`D : .sort .zero`). Guarded by `ValHasPis L.nodes (args'.length + 1) T` so `fieldsEnd`
+cannot be vacuously bypassed by `whnfRefl` on an unfolded definition alias. -/
 def MotiveFieldsProofs (W : World) (g : GenContextC) (Δ : Ctx) (T : CVal) : Prop :=
   NoLocals Δ →
   ∀ (L : LogicalWorld), WorldAgreesC W g (Form.inputNames W Δ (.fieldsProofs T)) L →
@@ -1567,6 +1590,7 @@ def MotiveFieldsProofs (W : World) (g : GenContextC) (Δ : Ctx) (T : CVal) : Pro
       (L.E[Γ] ⊢ ok) →
       RigidDomBelow β d →
       T.Below d →
+      ValHasPis L.nodes (args'.length + 1) T →
       RepC W L Γ β T T' →
       (L.E[Γ] ⊢ f' : T') →
       (L.E[Γ] ⊢ applyArgs f' args' : .forallE D B) →
@@ -1591,6 +1615,7 @@ def MotiveProofOnly (W : World) (g : GenContextC) (Δ : Ctx)
       W.decl induct = some indD →
       indD.kind = .Inductive np ni ctors rec refl nst all res idx →
       ctors.val[0]? = some ctor →
+      (∃ cd, W.decl ctor = some cd ∧ NodesHasPis L.nodes (np.val + fargs'.length + 1) cd.ty) →
       L.B.resolve ctor = some occ →
       L.B.coord occ = some rc →
       List.Forall₂ (LvlDenotes L.ps) us ls →

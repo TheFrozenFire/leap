@@ -1423,4 +1423,402 @@ theorem ExprProjTeleOK.proj_inv {ζ : Sigs} {E : Env ζ}
   | app hnd₂ _ _ | lam hnd₂ _ _ | pi hnd₂ _ _ | letE hnd₂ _ _ _ =>
     rw [hnd] at hnd₂; cases hnd₂
 
+/-! ### 9. Syntactic Π-Chain (`NodesHasPis` / `ValHasPis`) and `Below 0` Substitution -/
+
+theorem NodesHasPis.mono {nodes : Nat → Option expr_ast.Node} {k₁ k₂ : Nat} {e : Std.U32}
+    (hle : k₁ ≤ k₂) (h : NodesHasPis nodes k₂ e) : NodesHasPis nodes k₁ e := by
+  induction k₁ generalizing k₂ e with
+  | zero => exact .zero
+  | succ k₁ ih =>
+    cases h with
+    | zero => omega
+    | succ hnd hb => exact .succ hnd (ih (Nat.le_of_succ_le_succ hle) hb)
+
+private theorem ctx_lam_ne_forallE {ζ : Sigs} {ℓ a b : Nat}
+    (Δ : Metalean.Ctx ζ ℓ a b) (body : Expr ζ ℓ b)
+    (hbody : ∀ D B, body ≠ .forallE D B) (D : Expr ζ ℓ a) (B : Expr ζ ℓ (a + 1)) :
+    Δ.lam body ≠ .forallE D B := by
+  induction Δ with
+  | nil => exact hbody D B
+  | snoc _ t ih => exact ih (.lam t body) (fun _ _ h => by cases h)
+
+private theorem denoteCoord_ne_forallE {ζ : Sigs} {E : Env ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {ℓ : Nat} {rc : RoleCoord (ζ := ζ)} {us : List (Level ℓ)}
+    {D : Expr ζ ℓ 0} {B' : Expr ζ ℓ 1}
+    (h : denoteCoord E B rc us = some (.forallE D B')) : False := by
+  cases rc with
+  | const _ nl η =>
+    simp only [denoteCoord, Option.map_eq_some_iff] at h
+    obtain ⟨_, _, heq⟩ := h; cases heq
+  | ind η s =>
+    simp only [denoteCoord, Option.map_eq_some_iff] at h
+    obtain ⟨ls, _, heq⟩ := h
+    exact ctx_lam_ne_forallE _ _ (fun _ _ hc => by cases hc) D B' heq
+  | ctor η s c =>
+    simp only [denoteCoord, Bind.bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq] at h
+    obtain ⟨d, _, ls, _, heq⟩ := h
+    exact ctx_lam_ne_forallE _ _ (fun _ _ hc => by cases hc) D B' heq
+  | recr η s =>
+    simp only [denoteCoord, Bind.bind, Option.bind_eq_some_iff, Pure.pure] at h
+    obtain ⟨d, _, hrest⟩ := h
+    by_cases hop : d.onlyProp = true
+    · simp only [hop, ↓reduceIte, Option.bind_eq_some_iff, Option.some.injEq] at hrest
+      obtain ⟨ls, _, heq⟩ := hrest
+      exact ctx_lam_ne_forallE _ _ (fun _ _ hc => by cases hc) D B' heq
+    · simp only [hop, Bool.false_eq_true, ↓reduceIte] at hrest
+      cases us with
+      | nil => cases hrest
+      | cons l rest =>
+        simp only [Option.bind_eq_some_iff, Option.some.injEq] at hrest
+        obtain ⟨ls, _, heq⟩ := hrest
+        exact ctx_lam_ne_forallE _ _ (fun _ _ hc => by cases hc) D B' heq
+  | quotTy η =>
+    cases us with
+    | nil => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+    | cons u rest =>
+      cases rest with
+      | cons _ _ => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+      | nil =>
+        simp only [denoteCoord, Metalean.Checker.Value.quotHeadSpec, Option.map_some,
+          Option.some.injEq] at h
+        exact ctx_lam_ne_forallE _ _ (fun _ _ hc => by cases hc) D B' h
+  | quotMk η =>
+    cases us with
+    | nil => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+    | cons u rest =>
+      cases rest with
+      | cons _ _ => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+      | nil =>
+        simp only [denoteCoord, Metalean.Checker.Value.quotHeadSpec, Option.map_some,
+          Option.some.injEq] at h
+        exact ctx_lam_ne_forallE _ _ (fun _ _ hc => by cases hc) D B' h
+  | quotLift η =>
+    cases us with
+    | nil => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+    | cons u rest =>
+      cases rest with
+      | nil => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+      | cons v rest2 =>
+        cases rest2 with
+        | cons _ _ => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+        | nil =>
+          simp only [denoteCoord, Metalean.Checker.Value.quotHeadSpec, Option.map_some,
+            Option.some.injEq] at h
+          exact ctx_lam_ne_forallE _ _ (fun _ _ hc => by cases hc) D B' h
+  | quotInd η =>
+    cases us with
+    | nil => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+    | cons u rest =>
+      cases rest with
+      | cons _ _ => simp [denoteCoord, Metalean.Checker.Value.quotHeadSpec] at h
+      | nil =>
+        simp only [denoteCoord, Metalean.Checker.Value.quotHeadSpec, Option.map_some,
+          Option.some.injEq] at h
+        exact ctx_lam_ne_forallE _ _ (fun _ _ hc => by cases hc) D B' h
+
+private theorem litC_ne_forallE {ζ : Sigs} {E : Env ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {ℓ : Nat} {k : Lean.Name} {us : List (Level ℓ)} {D : Expr ζ ℓ 0} {B' : Expr ζ ℓ 1}
+    (h : litC E B k us = some (.forallE D B')) : False := by
+  unfold litC at h
+  simp only [Bind.bind, Option.bind_eq_some_iff] at h
+  obtain ⟨rc, _, hden⟩ := h
+  exact denoteCoord_ne_forallE hden
+
+private theorem litN_ne_forallE {ζ : Sigs} {E : Env ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {ℓ : Nat} {k : Nat} {D : Expr ζ ℓ 0} {B' : Expr ζ ℓ 1}
+    (h : litN E B k = some (.forallE D B')) : False := by
+  cases k with
+  | zero => exact litC_ne_forallE h
+  | succ k' =>
+    simp only [litN, Bind.bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq] at h
+    obtain ⟨_, _, _, _, heq⟩ := h; cases heq
+
+private theorem litS_ne_forallE {ζ : Sigs} {E : Env ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {ℓ : Nat} {s : String} {D : Expr ζ ℓ 0} {B' : Expr ζ ℓ 1}
+    (h : litS E B s = some (.forallE D B')) : False := by
+  simp only [litS, Bind.bind, Option.bind_eq_some_iff, Pure.pure, Option.some.injEq] at h
+  obtain ⟨_, _, _, _, heq⟩ := h; cases heq
+
+private theorem wkClosed_eq_forallE {ζ : Sigs} {ℓ n : Nat}
+    {t : Expr ζ ℓ 0} {D : Expr ζ ℓ n} {B' : Expr ζ ℓ (n + 1)}
+    (h : (t.wkClosed : Expr ζ ℓ n) = .forallE D B') : ∃ D0 B0, t = .forallE D0 B0 := by
+  rw [← Expr.subst_closed (σ := Fin.elim0) t] at h
+  cases t with
+  | forallE D0 B0 => exact ⟨D0, B0, rfl⟩
+  | var v => exact v.elim0
+  | sort _ | const _ _ | app _ _ | lam _ _ | letE _ _ _ | ind _ _ _ _ _ | ctor _ _ _ _ _ _ _
+  | recr _ _ _ _ _ _ _ _ | quot _ _ _ | quotMk _ _ _ _ | quotLift _ _ _ _ _ _ _
+  | quotInd _ _ _ _ _ _ =>
+    simp [Expr.subst] at h
+
+theorem exprDenotes_pi_node {ζ : Sigs} {E : Env ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
+    {ps : List Std.U32} {hnd : ps.Nodup} {k m : Nat}
+    {Ξ : LocalTele ζ ps.length k m} {φ : Std.U32 → Option (Var k)}
+    {e : Std.U32} {D : Expr ζ ps.length k} {B' : Expr ζ ps.length (k + 1)}
+    (hden : ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e (.forallE D B')) :
+    ∃ d b, nodes e.val = some (.Pi d b) ∧
+      ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ d D ∧
+      ExprDenotes E .all B nodes srcLevels ps hnd (Ξ.snocVar D) (Leap.EndStatement.liftFree φ) b B' := by
+  generalize hr : (Expr.forallE D B') = r at hden
+  cases hden with
+  | pi hndP hd hb =>
+    cases hr
+    exact ⟨_, _, hndP, hd, hb⟩
+  | const _ _ _ _ hdc =>
+    obtain ⟨D0, B0, rfl⟩ := wkClosed_eq_forallE hr.symm
+    exact absurd hdc denoteCoord_ne_forallE
+  | natLit _ hln =>
+    obtain ⟨D0, B0, rfl⟩ := wkClosed_eq_forallE hr.symm
+    exact absurd hln litN_ne_forallE
+  | strLit _ hls =>
+    obtain ⟨D0, B0, rfl⟩ := wkClosed_eq_forallE hr.symm
+    exact absurd hls litS_ne_forallE
+  | proj _ _ _ _ _ _ _ _ _ _ _ =>
+    simp [Metalean.Checker.Value.canonicalProjTerm, Metalean.Checker.Value.derivedProjTerm] at hr
+  | bound _ _ | free _ _ | sort _ _ | app _ _ _ | lam _ _ _ | letE _ _ _ _ =>
+    cases hr
+
+theorem exprDenotes_nodesHasPis_of_pi {ζ : Sigs} {E : Env ζ}
+    {pre : Metalean.Checker.Value.punitEnv.as ⟶ E.as} {B : BindingTable E pre}
+    {nodes : Nat → Option expr_ast.Node} {srcLevels : Nat → Option level_ast.Univ}
+    {ps : List Std.U32} {hnd : ps.Nodup} {k b : Nat}
+    (Δ : Metalean.Ctx ζ ps.length k b) (ret : Expr ζ ps.length b) :
+    ∀ {m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : Std.U32 → Option (Var k)} {e : Std.U32},
+      ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e (Δ.pi ret) →
+      NodesHasPis nodes (b - k) e := by
+  have hgen : ∀ {b : Nat} (Δ : Metalean.Ctx ζ ps.length k b) (ret : Expr ζ ps.length b) (r : Nat),
+      (∀ {m' : Nat} {Ξ' : LocalTele ζ ps.length b m'} {φ' : Std.U32 → Option (Var b)} {e' : Std.U32},
+        ExprDenotes E .all B nodes srcLevels ps hnd Ξ' φ' e' ret → NodesHasPis nodes r e') →
+      ∀ {m : Nat} {Ξ : LocalTele ζ ps.length k m} {φ : Std.U32 → Option (Var k)} {e : Std.U32},
+        ExprDenotes E .all B nodes srcLevels ps hnd Ξ φ e (Δ.pi ret) →
+        NodesHasPis nodes ((b - k) + r) e := by
+    intro b Δ
+    induction Δ with
+    | nil =>
+      intro ret r hret _ _ _ _ hden
+      simpa using hret hden
+    | @snoc n Δ₀ t ih =>
+      intro ret r hret m Ξ φ e hden
+      have hle : k ≤ n := Δ₀.le
+      have h1 := ih (.forallE t ret) (r + 1) (fun {_ _ _ _} hd => by
+        obtain ⟨d, b_nd, hndP, _, hb⟩ := exprDenotes_pi_node hd
+        exact .succ hndP (hret hb)) hden
+      have hEq : (n - k) + (r + 1) = (n + 1 - k) + r := by omega
+      exact hEq ▸ h1
+  intro m Ξ φ e hden
+  simpa using hgen Δ ret 0 (fun _ => .zero) hden
+
+theorem derives_eval_pi_L {W : World} {g : GenContextC} {K : Std.U32 → Prop}
+    {L : LogicalWorld} {Δ : Ctx} {σ : CEnv} {e d b : Std.U32} {v : CVal}
+    (hL : WorldAgreesC W g K L) (hnd : L.nodes e.val = some (.Pi d b))
+    (hev : Derives W Δ (.eval σ e v)) :
+    ∃ σ', v = .pi d σ' b := by
+  generalize hf : Form.eval σ e v = f at hev
+  cases hev with
+  | pi hndW _ _ =>
+    cases hf
+    have hL' := hL.nodesAgree _ _ hndW
+    rw [hnd] at hL'; cases hL'
+    exact ⟨_, rfl⟩
+  | bound hndW _ | free hndW _ | sort hndW _ _ | const hndW _ _ _
+  | nat hndW | str hndW | lam hndW _ _ | app hndW _ _ _ | letE hndW _ _ | proj hndW _ _ =>
+    cases hf
+    have hL' := hL.nodesAgree _ _ hndW
+    rw [hnd] at hL'; cases hL'
+  | _ => cases hf
+
+theorem derives_whnf_pi {W : World} {Δ : Ctx} {d b : Std.U32} {σ : CEnv} {P : CVal}
+    (hwh : Derives W Δ (.whnf (.pi d σ b) P)) : P = .pi d σ b := by
+  generalize hf : Form.whnf (.pi d σ b) P = f at hwh
+  cases hwh with
+  | whnfRefl => cases hf; rfl
+  | whnfStep hstep _ =>
+    cases hf
+    generalize hfs : Form.step (.pi d σ b) _ = fs at hstep
+    cases hstep <;> cases hfs
+  | _ => cases hf
+
+theorem derives_inst_pi_L {W : World} {g : GenContextC} {K : Std.U32 → Prop}
+    {L : LogicalWorld} {Δ : Ctx} {d b : Std.U32} {σ : CEnv} {a τ : CVal} {k : Nat}
+    (hL : WorldAgreesC W g K L) (hpis : NodesHasPis L.nodes k b)
+    (hinst : Derives W Δ (.inst (.pi d σ b) a τ)) :
+    ValHasPis L.nodes k τ := by
+  cases k with
+  | zero => trivial
+  | succ k' =>
+    cases hpis with
+    | succ hndP hb =>
+      generalize hf : Form.inst (.pi d σ b) a τ = f at hinst
+      cases hinst with
+      | instPi hev =>
+        cases hf
+        obtain ⟨σ', rfl⟩ := derives_eval_pi_L hL hndP hev
+        exact hb
+      | _ => cases hf
+
+theorem derives_constType_hasPis {W : World} {g : GenContextC} {K : Std.U32 → Prop}
+    {L : LogicalWorld} {Δ : Ctx} {cname : Std.U32} {us : List Lvl} {T : CVal}
+    {cd : DeclInfo} {k : Nat}
+    (hL : WorldAgreesC W g K L) (hdecl : W.decl cname = some cd)
+    (hpis : NodesHasPis L.nodes k cd.ty) (hCT : Derives W Δ (.constType cname us T)) :
+    ValHasPis L.nodes k T := by
+  cases k with
+  | zero => trivial
+  | succ k' =>
+    cases hpis with
+    | succ hndP hb =>
+      generalize hf : Form.constType cname us T = f at hCT
+      cases hCT with
+      | constType hdecl' _ _ hev =>
+        cases hf
+        rw [hdecl] at hdecl'; cases hdecl'
+        obtain ⟨σ', rfl⟩ := derives_eval_pi_L hL hndP hev
+        exact hb
+      | _ => cases hf
+
+theorem derives_instMany_hasPis {W : World} {g : GenContextC} {K : Std.U32 → Prop}
+    {L : LogicalWorld} {Δ : Ctx} {T R : CVal} {xs : List CVal} {k : Nat}
+    (hL : WorldAgreesC W g K L)
+    (hIM : Derives W Δ (.instMany T xs R))
+    (hpis : ValHasPis L.nodes (xs.length + k) T) :
+    ValHasPis L.nodes k R := by
+  induction xs generalizing T with
+  | nil =>
+    generalize hf : Form.instMany T List.nil R = f at hIM
+    cases hIM with
+    | instManyNil => cases hf; simpa using hpis
+    | _ => cases hf
+  | cons a rest ih =>
+    generalize hf : Form.instMany T (a :: rest) R = f at hIM
+    cases hIM with
+    | instManyCons hwh _ hinst hrest =>
+      cases hf
+      have hlen : (a :: rest).length + k = (rest.length + k) + 1 := by simp; omega
+      rw [hlen] at hpis
+      cases T with
+      | pi d σ b =>
+        have hPeq := derives_whnf_pi hwh
+        subst hPeq
+        exact ih hrest (derives_inst_pi_L hL hpis hinst)
+      | sort _ | nat _ | str _ | neutral _ _ | lam _ _ _ | lamType _ _ _ | unused =>
+        cases hpis
+    | _ => cases hf
+
+private theorem applyArgs_subst {ζ : Sigs} {ℓ n m : Nat}
+    (h : Expr ζ ℓ n) (args : List (Expr ζ ℓ n)) (sub : Subst ζ ℓ n m) :
+    (applyArgs h args).subst sub = applyArgs (h.subst sub) (args.map (Expr.subst sub)) := by
+  induction args generalizing h with
+  | nil => rfl
+  | cons a rest ih => simpa [applyArgs, Expr.subst] using ih (.app h a)
+
+private theorem wkClosed_subst_eq {ζ : Sigs} {ℓ n m : Nat}
+    (t : Expr ζ ℓ 0) (sub : Subst ζ ℓ n m) :
+    (t.wkClosed : Expr ζ ℓ n).subst sub = (t.wkClosed : Expr ζ ℓ m) := by
+  rw [← Expr.subst_closed (σ := Fin.elim0) t, Expr.subst_subst, Expr.subst_closed]
+
+private theorem subst_comp_lift_eq {ζ : Sigs} {ℓ k n m : Nat}
+    (sub₀ : Subst ζ ℓ k n) (sub : Subst ζ ℓ n m) :
+    Subst.comp sub₀.lift sub.lift = (Subst.comp sub₀ sub).lift := by
+  funext v
+  cases v using Fin.lastCases with
+  | last => simp [Subst.comp, Subst.lift_last, Expr.subst]
+  | cast w =>
+    simp only [Subst.comp, Subst.lift_castSucc]
+    rw [Expr.wk, Expr.wkFrom, Expr.rename_subst, Expr.wk, Expr.wkFrom, Expr.subst_rename]
+    congr 1; funext u
+    simp [Subst.precomp, Subst.lift_castSucc, Subst.rename, Ren.wkFrom, u.isLt, Expr.wk, Expr.wkFrom]
+
+private theorem cenv_below_cell {k : Nat} {σ : CEnv} (hσ : σ.Below k) {i : Nat} {v : CVal}
+    (hc : σ.cell i = some v) : v.Below k := by
+  cases hσ with
+  | @mk s cells hcells =>
+    simp only [CEnv.cell, CEnv.cells] at hc
+    cases hget : cells[i]? with
+    | none => simp [hget] at hc
+    | some opt =>
+      simp [hget] at hc
+      subst hc
+      exact hcells v (List.mem_of_getElem? hget)
+
+/-- Substituting a well-typed `SubstWF` into a `RepC` value with `v.Below 0` (no rigid variables)
+preserves `RepC` for ANY target rigid assignment `β₂` (used by `sound_appFullLamClosed`). -/
+theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
+    {n m : Nat} {Γ₁ : Metalean.Ctx L.ζ L.ps.length 0 n} {Γ₂ : Metalean.Ctx L.ζ L.ps.length 0 m}
+    {β₁ : Nat → Option (Var n)} {β₂ : Nat → Option (Var m)}
+    {sub : Subst L.ζ L.ps.length n m} (hsub : L.E[Γ₂] ⊢ sub ⊣ Γ₁)
+    {v : CVal} {e : Expr L.ζ L.ps.length n}
+    (hb : v.Below 0) (hr : RepC W L Γ₁ β₁ v e) :
+    RepC W L Γ₂ β₂ v (e.subst sub) := by
+  have hLSR : LocalSubstRen L.E Γ₁ Γ₂ sub := fun w => .typed (hsub w)
+  refine (@RepC.rec W L n Γ₁ β₁
+    (fun h e _ => h.Below 0 → CHeadRep W L Γ₂ β₂ h (e.subst sub))
+    (fun v e _ => v.Below 0 → RepC W L Γ₂ β₂ v (e.subst sub))
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr) hb
+  · intro lvl ty x _ _ _ hbh
+    cases hbh with | rigid hlt _ => omega
+  · intro cname us cls occ rc ls t h1 h2 h3 h4 _
+    rw [wkClosed_subst_eq]
+    exact CHeadRep.const h1 h2 h3 h4
+  · intro ι η owner field recv recv' occ sSort c hi ls v_l ps_raw fieldIdx dec
+      h1 h2 h3 h4 hlt h5 _ h6 h7 h8 h9 ih hbh
+    cases hbh with
+    | proj hbr =>
+      rw [Metalean.Checker.Value.canonicalProjTerm_subst]
+      have h6' : L.E[Γ₂] ⊢ recv'.subst sub : .ind η sSort ls (fun p => (ps_raw p).subst sub) hi.elim := by
+        have hs := h6.substitution hsub
+        have hind : (fun i => (hi.elim i : Expr L.ζ L.ps.length n).subst sub) = hi.elim :=
+          funext fun i => hi.elim i
+        simpa [Expr.subst, hind] using hs
+      exact .proj h1 h2 h3 h4 hlt h5 (ih hbr) h6' h7 h8 h9
+  · intro u lv h1 _; exact .sort h1
+  · intro k t h1 _; rw [wkClosed_subst_eq]; exact RepC.nat h1
+  · intro e s t h1 h2 _; rw [wkClosed_subst_eq]; exact RepC.str h1 h2
+  · intro h args h' args' _ hlen _ ihh iha hbv
+    cases hbv with
+    | neutral hbh hba =>
+      rw [applyArgs_subst]
+      refine .neutral (ihh hbh) (by simpa using hlen) (fun i hi => ?_)
+      simpa using iha i hi (hba _ (List.getElem_mem hi))
+  · intro dom body σ ps₀ hnd₀ k m₀ Ξ ls sub₀ d' b vals h1 h2 hcb h3 _ h5 hp5 h6 hp6 ih hbv
+    cases hbv with
+    | lam hσ =>
+      have het : Metalean.Checker.Value.EnvTyped L.E Γ₂ (Subst.comp sub₀ sub) := fun w =>
+        let ⟨T, hT⟩ := h2 w; ⟨T.subst sub, hT.substitution hsub⟩
+      simp only [Expr.subst, Expr.subst_subst, subst_comp_lift_eq]
+      exact RepC.lam vals h1 het hcb h3 (fun i hi hs => by
+        simpa [Subst.comp] using ih i hi hs (cenv_below_cell hσ (h3 i hi hs))) h5 hp5 h6 hp6
+  · intro dom body σ ps₀ hnd₀ k m₀ Ξ ls sub₀ d' b vals h1 h2 hcb h3 _ h5 hp5 h6 hp6 ih hbv
+    cases hbv with
+    | pi hσ =>
+      have het : Metalean.Checker.Value.EnvTyped L.E Γ₂ (Subst.comp sub₀ sub) := fun w =>
+        let ⟨T, hT⟩ := h2 w; ⟨T.subst sub, hT.substitution hsub⟩
+      simp only [Expr.subst, Expr.subst_subst, subst_comp_lift_eq]
+      exact RepC.pi vals h1 het hcb h3 (fun i hi hs => by
+        simpa [Subst.comp] using ih i hi hs (cenv_below_cell hσ (h3 i hi hs))) h5 hp5 h6 hp6
+  · intro dom body σ ps₀ hnd₀ k m' Ξ' ls sub₀ D₀ b B vals _ h1 h2 hcb h3 _ h5 hp5 h6 ihd ih hbv
+    cases hbv with
+    | lamType hd hσ =>
+      have het : Metalean.Checker.Value.EnvTyped L.E Γ₂ (Subst.comp sub₀ sub) := fun w =>
+        let ⟨T, hT⟩ := h2 w; ⟨T.subst sub, hT.substitution hsub⟩
+      have h6' : L.E[Γ₂.snoc (D₀.subst sub)] ⊢ (b{ls}).subst (Subst.comp sub₀ sub).lift : B.subst sub.lift := by
+        simpa [Expr.subst_subst, subst_comp_lift_eq] using localSubstRen hLSR.lift h6
+      simp only [Expr.subst]
+      exact RepC.lamType vals (ihd hd) h1 het hcb h3 (fun i hi hs => by
+        simpa [Subst.comp] using ih i hi hs (cenv_below_cell hσ (h3 i hi hs))) h5 hp5 h6'
+
+theorem repC_inst_of_below_zero {W : World} {L : LogicalWorld}
+    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {D a' : Expr L.ζ L.ps.length n}
+    {β₁ : Nat → Option (Var (n + 1))} {β₂ : Nat → Option (Var n)}
+    (hΓ : L.E[Γ] ⊢ ok) (ha' : L.E[Γ] ⊢ a' : D)
+    {v : CVal} {e : Expr L.ζ L.ps.length (n + 1)}
+    (hb : v.Below 0) (hr : RepC W L (Γ.snoc D) β₁ v e) :
+    RepC W L Γ β₂ v (e.inst a') :=
+  repC_subst_of_below_zero (SubstWF.inst hΓ ha') hb hr
+
 end Layered.Nbe.Sound
