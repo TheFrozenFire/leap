@@ -158,39 +158,11 @@ impl Drop for LspSession {
     }
 }
 
-fn is_toolchain_module(name: &str) -> bool {
-    matches!(name, "Init" | "Std" | "Lean" | "Lake")
-        || name.starts_with("Init.")
-        || name.starts_with("Std.")
-        || name.starts_with("Lean.")
-        || name.starts_with("Lake.")
-}
-
-/// Find the largest non-toolchain prefix length `i` (after `Lean`) where a subsequent module was
-/// built over `modules[..i]` (its `base` equals the BLAKE3 hash of `0..i`), stopping at
-/// `target_module` (inclusive of checking `target_module`'s own `base`, so opening the very first
-/// module built over a dependency base `0..D` still reuses the `0..D` snapshot).
 fn find_base_split<'a>(
     modules: impl IntoIterator<Item = (&'a str, Hash, Hash)>,
     target_module: &str,
 ) -> Option<usize> {
-    let mut split: Option<usize> = None;
-    let mut seen_lean = false;
-    let mut hasher = blake3::Hasher::new();
-    for (i, (module, hash, base)) in modules.into_iter().enumerate() {
-        let prefix_hash: Hash = *hasher.finalize().as_bytes();
-        if i > 0 && seen_lean && !is_toolchain_module(module) && base == prefix_hash {
-            split = Some(i);
-        }
-        if module == target_module {
-            break;
-        }
-        if module == "Lean" {
-            seen_lean = true;
-        }
-        hasher.update(&hash);
-    }
-    split
+    super::deps::find_base_split(modules, Some(target_module))
 }
 
 /// Partition `set` into `(base, extra_restorable)` where `base` is the largest non-root prefix
