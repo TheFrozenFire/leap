@@ -835,4 +835,17 @@ theorem engine_new_for_context_check_telescope_sound {W : World} {g : GenContext
     have h := huniq e₂ hden₂
     rwa [wkClosed_zero, wkClosed_zero] at h⟩
 
+#print axioms nbe_eval_sound
+#print axioms nbe_whnf_sound
+#print axioms nbe_infer_full_sound
+#print axioms nbe_infer_io_sound
+#print axioms nbe_conv_sound
+#print axioms nbe_conv_types_sound
+#print axioms nbe_check_telescope_sound
+#print axioms nbe_check_value_sound
+#print axioms engine_new_infer_full_sound
+#print axioms engine_new_check_telescope_sound
+#print axioms engine_new_for_context_infer_full_sound
+#print axioms engine_new_for_context_check_telescope_sound
+
 end Layered.Nbe
