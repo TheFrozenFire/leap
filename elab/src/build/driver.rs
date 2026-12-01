@@ -1971,13 +1971,22 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
             std::path::absolute(&exe).expect("an absolute path").display().to_string()
         }
     };
+    // Close any open root kernel workers and join their spawner thread before forking so neither
+    // open pipes nor extra threads cross `fork()`.
+    cx.e.m.root_kernels.close_workers();
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
     match unsafe { libc::fork() } {
         -1 => panic!("fork the run of {m}'s main: {}", std::io::Error::last_os_error()),
         0 => {
+            // Save the build's stderr before redirecting fd 1/2 into `output`, so any kernel worker
+            // spawned by the running program writes diagnostics to the build log, never into `M.run`.
+            let build_stderr = unsafe { libc::fcntl(2, libc::F_DUPFD_CLOEXEC, 3) };
             unsafe {
                 libc::dup2(output.as_raw_fd(), 1);
                 libc::dup2(output.as_raw_fd(), 2);
+            }
+            if build_stderr >= 0 {
+                crate::kernel::worker::set_worker_stderr_fd(build_stderr);
             }
             let code = match crate::elab::lean_meta::run_main(&mut cx.e, args, &app_path, &cx.out.join(format!("{m}.observed"))) {
                 Ok(code) => code as i32,
@@ -1986,6 +1995,7 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
                     1
                 }
             };
+            cx.e.m.root_kernels.close();
             let _ = (std::io::stdout().flush(), std::io::stderr().flush());
             unsafe { libc::_exit(code) }
         }
