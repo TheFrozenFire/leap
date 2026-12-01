@@ -3,7 +3,7 @@
 //! names, levels and terms its constants mention, numbered from the file's start, each before its first use, then
 //! the constants. A definition's, theorem's or opaque's mutual block (`all`) is not kept in the environment and is
 //! written empty, and a partial definition is written unsafe; metadata is dropped, as the export drops it.
-use crate::env::{Const, Hints, Kind, Store};
+use crate::env::{Const, Env, Hints, Kind, Store};
 use crate::expr::{E, Expr, BI};
 use crate::level::{LNode, Level, LevelStore};
 use crate::name::{Name, Part};
@@ -11,6 +11,7 @@ use rustc_hash::FxHashMap;
 
 pub struct Writer<'a> {
     st: &'a Store,
+    env: Option<&'a Env>,
     out: Vec<u8>,
     names: FxHashMap<Name, u64>,
     levels: FxHashMap<Level, u64>,
@@ -78,6 +79,7 @@ impl<'a> Writer<'a> {
     pub fn new(st: &'a Store) -> Writer<'a> {
         let mut w = Writer {
             st,
+            env: None,
             out: Vec::new(),
             names: FxHashMap::default(),
             levels: FxHashMap::default(),
@@ -90,10 +92,26 @@ impl<'a> Writer<'a> {
         w
     }
 
+    fn with_env(st: &'a Store, env: &'a Env) -> Writer<'a> {
+        let mut w = Self::new(st);
+        w.env = Some(env);
+        w
+    }
+
     /// The output of the constants `cs`: a constant of an inductive block comes with the block, written where its
     /// first type is.
     pub fn module(st: &'a Store, cs: &[&Const], structural: &FxHashMap<Name, crate::env::StructuralEqnInfo>) -> Vec<u8> {
         let mut w = Writer::new(st);
+        w.constants(cs, |_| {});
+        for c in cs {
+            if let Some(info) = structural.get(&c.name) { w.structural_eqn(c.name, info); }
+        }
+        w.out
+    }
+
+    /// Like [`Writer::module`], resolving lazy theorem proofs through `env` if any constant in `cs` is lazy.
+    pub fn module_in(st: &'a Store, env: &'a Env, cs: &[&Const], structural: &FxHashMap<Name, crate::env::StructuralEqnInfo>) -> Vec<u8> {
+        let mut w = Writer::with_env(st, env);
         w.constants(cs, |_| {});
         for c in cs {
             if let Some(info) = structural.get(&c.name) { w.structural_eqn(c.name, info); }
@@ -133,9 +151,26 @@ impl<'a> Writer<'a> {
         w.out
     }
 
+    /// Like [`Writer::transport`], resolving lazy theorem proofs through `env`.
+    pub fn transport_in(st: &'a Store, env: &'a Env, cs: &[&Const]) -> Vec<u8> {
+        let mut w = Writer::with_env(st, env);
+        w.metadata = true;
+        w.constants(cs, |_| {});
+        w.out
+    }
+
     /// The transport and the declarations in the order its reader reconstructs them.
     pub fn transport_ordered<'b>(st: &'a Store, cs: &[&'b Const]) -> (Vec<u8>, Vec<&'b Const>) {
         let mut w = Writer::new(st);
+        w.metadata = true;
+        let mut ordered = Vec::new();
+        w.constants(cs, |c| ordered.push(c));
+        (w.out, ordered)
+    }
+
+    /// Like [`Writer::transport_ordered`], resolving lazy theorem proofs through `env`.
+    pub fn transport_ordered_in<'b>(st: &'a Store, env: &'a Env, cs: &[&'b Const]) -> (Vec<u8>, Vec<&'b Const>) {
+        let mut w = Writer::with_env(st, env);
         w.metadata = true;
         let mut ordered = Vec::new();
         w.constants(cs, |c| ordered.push(c));
@@ -495,7 +530,11 @@ impl<'a> Writer<'a> {
                 self.bool(c.unsafe_);
             }
             Kind::Thm { value, .. } => {
-                let value = self.expr(value.expect_ready());
+                let expr = match self.env {
+                    Some(env) => env.thm_value(self.st, value),
+                    None => value.expect_ready(),
+                };
+                let value = self.expr(expr);
                 let all = self.names_of(c.all());
                 self.out.push(33);
                 self.raw(&head);

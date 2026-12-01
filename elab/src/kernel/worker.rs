@@ -458,7 +458,7 @@ impl BuildKernel {
                     return Ok(());
                 }
                 let budget = Budget { candidates: candidates.len(), heartbeats: limits.heartbeats, max_rec_depth: limits.max_rec_depth };
-                w.request(&Request::Tentative(Writer::transport(st, &batch), mutual, budget));
+                w.request(&Request::Tentative(Writer::transport_in(st, env.env, &batch), mutual, budget));
                 w.done_unless(limits.cancelled)?;
                 w.kept.remove_replayed(env, &pending);
                 w.kept.add_layer(env, &batch);
@@ -492,7 +492,7 @@ impl BuildKernel {
                 batch.extend_from_slice(staged);
                 let prefix = batch.len();
                 batch.extend_from_slice(candidates);
-                w.request(&Request::Probe(Writer::transport(st, &batch), prefix, mutual));
+                w.request(&Request::Probe(Writer::transport_in(st, env.env, &batch), prefix, mutual));
                 w.done().map(|_| ())
             }
             #[cfg(test)]
@@ -1114,7 +1114,7 @@ impl Worker {
         let cs: Vec<&Const> = cs.iter().zip(&forms).map(|(&c, f)| f.as_ref().unwrap_or(c)).collect();
         let cs = self.kept.unchecked(&cs, env);
         if cs.is_empty() { return Ok(()) }
-        let (packet, written) = Writer::transport_ordered(st, &cs);
+        let (packet, written) = Writer::transport_ordered_in(st, env.env, &cs);
         let batch = written.iter().map(|c| (c.name, self.kept.key(env, c), name(st, c.name))).collect();
         let budgets = written.iter().map(|c| match self.kept.key(env, c) {
             Some(Confirmed::At(index) | Confirmed::Held(index)) => self.limits.get(&index).copied().unwrap_or_default(),

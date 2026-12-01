@@ -1849,7 +1849,8 @@ fn encode_constant_info<C: Core>(h: &mut H<C>, c: &Const) -> O {
 }
 
 pub(super) fn preliminary_constant<C: Core>(rt: &mut Rt<H<C>>, c: &Const) -> R<State> {
-    let (ty, value) = super::info::preliminary_terms(rt, c.ty, c.ready_value())?;
+    let val = { let m = &rt.elab().m; m.env().value(m.st_ref(), c) };
+    let (ty, value) = super::info::preliminary_terms(rt, c.ty, val)?;
     Ok(State(encode_constant_terms(&mut rt.host, c, ty.into_object(), value.map(State::into_object))))
 }
 
@@ -3411,7 +3412,14 @@ lean_rt::prim! {
 }
 /// The `ConstantVal` of a `ConstantInfo` (borrowed).
 fn constant_val(ci: O) -> O {
-    unsafe { ctor_get(ctor_get(ci, 0), 0) }
+    unsafe {
+        let val = ctor_get(ci, 0);
+        if !is_scalar(val) && tag(val) == EXTERNAL {
+            *((val as *const u8).add(lean_rt::layout::EXTERNAL_FIELDS as usize) as *const O)
+        } else {
+            ctor_get(val, 0)
+        }
+    }
 }
 /// `findConstVal? (env) (n)` (both borrowed): an `Option ConstantVal`.
 pub(super) fn find_const_val_in<C: Core>(rt: &mut Rt<H<C>>, env: O, name: O) -> R<O> {
