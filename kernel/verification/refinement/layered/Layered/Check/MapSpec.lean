@@ -15,68 +15,76 @@ open Aeneas Aeneas.Std Result Kernel KernelModel Leap.Refinement.Fixpoint
 
 namespace Layered.Check
 
-variable {K V : Type} [DecidableEq K]
+variable {K Q V : Type} [DecidableEq Q]
 
 /-- Rust equality that agrees with Lean equality. -/
-def LawfulEq (E : core.cmp.Eq K) : Prop := ∀ a b, E.partialEqInst.eq a b = ok (decide (a = b))
+def LawfulEq {T : Type} [DecidableEq T] (E : core.cmp.Eq T) : Prop :=
+  ∀ a b, E.partialEqInst.eq a b = ok (decide (a = b))
 
-theorem search_find {B : core.borrow.Borrow K K} (hB : ∀ x, B.borrow x = ok x) {E : core.cmp.Eq K}
-    (hE : LawfulEq E) (q : K) :
-    ∀ l : List (K × V), FiniteMap.search B E q l = ok (l.find? (fun p => decide (p.1 = q)))
+theorem search_find {B : core.borrow.Borrow K Q} {f : K → Q} (hB : ∀ x, B.borrow x = ok (f x))
+    {E : core.cmp.Eq Q} (hE : LawfulEq E) (q : Q) :
+    ∀ l : List (K × V), FiniteMap.search B E q l = ok (l.find? (fun p => decide (f p.1 = q)))
   | [] => rfl
   | p :: ps => by
-    simp only [FiniteMap.search, hB, hE p.1 q, bind_ok, List.find?_cons]
-    by_cases h : p.1 = q
+    simp only [FiniteMap.search, hB, hE (f p.1) q, bind_ok, List.find?_cons]
+    by_cases h : f p.1 = q
     · simp [h]
     · simp [h, search_find hB hE q ps]
 
-private theorem find_put (m : FiniteMap K V) (k q : K) (v : V) :
-    (m.put k v).entries.find? (fun p => decide (p.1 = q)) =
-      if q = k then some (k, v) else m.entries.find? (fun p => decide (p.1 = q)) := by
+private theorem find_put (f : K → Q) (m : FiniteMap K V) (k : K) (q : Q) (v : V) :
+    (m.put k v).entries.find? (fun p => decide (f p.1 = q)) =
+      if q = f k then some (k, v) else m.entries.find? (fun p => decide (f p.1 = q)) := by
   simp only [FiniteMap.put, FiniteMap.erase, List.find?_cons]
-  by_cases h : q = k
+  by_cases h : q = f k
   · subst h; simp
-  · have hkq : ¬ k = q := fun e => h e.symm
+  · have hkq : ¬ f k = q := fun e => h e.symm
     simp only [hkq, decide_false, h, ↓reduceIte]
     rw [List.find?_filter]
     congr 1
     funext p
-    by_cases hp : p.1 = q
-    · simp [hp, h]
+    by_cases hp : f p.1 = q
+    · have : p.1 ≠ k := fun e => hkq (e ▸ hp)
+      simp [hp, this]
     · simp [hp]
 
-private theorem find_erase (m : FiniteMap K V) (k q : K) (hq : q ≠ k) :
-    (m.erase k).entries.find? (fun p => decide (p.1 = q)) = m.entries.find? (fun p => decide (p.1 = q)) := by
+private theorem find_erase (f : K → Q) (m : FiniteMap K V) (k : K) (q : Q) (hq : q ≠ f k) :
+    (m.erase k).entries.find? (fun p => decide (f p.1 = q)) =
+      m.entries.find? (fun p => decide (f p.1 = q)) := by
   simp only [FiniteMap.erase]
   rw [List.find?_filter]
   congr 1
   funext p
-  by_cases hp : p.1 = q
-  · simp [hp, hq]
+  by_cases hp : f p.1 = q
+  · have : p.1 ≠ k := fun e => hq (e ▸ hp).symm
+    simp [hp, this]
   · simp [hp]
 
 section
-variable {S A Hs : Type} (E : core.cmp.Eq K) (H : core.hash.Hash K) (build : core.hash.BuildHasher S Hs)
+variable {S A Hs : Type} (build : core.hash.BuildHasher S Hs)
 
-theorem hashmap_get (hE : LawfulEq E) (m : std.collections.hash.map.HashMap K V S A) (q : K) :
-    std.collections.hash.map.HashMap.get E H build (core.borrow.Borrow.Blanket K) H E m q =
-      ok ((m.contents.entries.find? (fun p => decide (p.1 = q))).map Prod.snd) := by
-  simp only [std.collections.hash.map.HashMap.get, search_find (B := core.borrow.Borrow.Blanket K) (fun _ => rfl) hE, bind_ok]
+theorem hashmap_get (E : core.cmp.Eq K) (H : core.hash.Hash K) {B : core.borrow.Borrow K Q} {f : K → Q}
+    (hB : ∀ x, B.borrow x = ok (f x)) (H1 : core.hash.Hash Q) {E1 : core.cmp.Eq Q} (hE : LawfulEq E1)
+    (m : std.collections.hash.map.HashMap K V S A) (q : Q) :
+    std.collections.hash.map.HashMap.get E H build B H1 E1 m q =
+      ok ((m.contents.entries.find? (fun p => decide (f p.1 = q))).map Prod.snd) := by
+  simp only [std.collections.hash.map.HashMap.get, search_find hB hE, bind_ok]
 
-theorem hashset_contains (hE : LawfulEq E) (st : std.collections.hash.set.HashSet K S A) (q : K) :
-    std.collections.hash.set.HashSet.contains E H build (core.borrow.Borrow.Blanket K) H E st q =
-      ok ((st.map.contents.entries.find? (fun p => decide (p.1 = q))).isSome) := by
-  simp only [std.collections.hash.set.HashSet.contains, search_find (B := core.borrow.Borrow.Blanket K) (fun _ => rfl) hE, bind_ok]
+theorem hashset_contains (E : core.cmp.Eq K) (H : core.hash.Hash K) {B : core.borrow.Borrow K Q}
+    {f : K → Q} (hB : ∀ x, B.borrow x = ok (f x)) (H1 : core.hash.Hash Q) {E1 : core.cmp.Eq Q}
+    (hE : LawfulEq E1) (st : std.collections.hash.set.HashSet K S A) (q : Q) :
+    std.collections.hash.set.HashSet.contains E H build B H1 E1 st q =
+      ok ((st.map.contents.entries.find? (fun p => decide (f p.1 = q))).isSome) := by
+  simp only [std.collections.hash.set.HashSet.contains, search_find hB hE, bind_ok]
 
-theorem hashmap_insert (hE : LawfulEq E) {m m' : std.collections.hash.map.HashMap K V S A} {k : K} {v : V}
-    {old : Option V} (h : std.collections.hash.map.HashMap.insert E H build m k v = ok (old, m')) (q : K) :
-    m'.contents.entries.find? (fun p => decide (p.1 = q)) =
-      if q = k then some (k, v) else m.contents.entries.find? (fun p => decide (p.1 = q)) := by
+theorem hashmap_insert [DecidableEq K] (E : core.cmp.Eq K) (H : core.hash.Hash K) (hE : LawfulEq E)
+    {m m' : std.collections.hash.map.HashMap K V S A} {k : K} {v : V}
+    {old : Option V} (h : std.collections.hash.map.HashMap.insert E H build m k v = ok (old, m')) :
+    m'.contents = m.contents.put k v := by
   unfold std.collections.hash.map.HashMap.insert at h
-  rw [search_find (B := ⟨fun k => ok k⟩) (fun _ => rfl) hE] at h
+  rw [search_find (B := ⟨fun k => ok k⟩) (f := id) (fun _ => rfl) hE] at h
   simp only [bind_ok] at h
-  generalize hf : List.find? (fun p => decide (p.1 = k)) m.contents.entries = f at h
-  have hkey : ∀ p, f = some p → p.1 = k := fun p hp => by
+  generalize hf : List.find? (fun p => decide (id p.1 = k)) m.contents.entries = fo at h
+  have hkey : ∀ p, fo = some p → p.1 = k := fun p hp => by
     subst hf; simpa using List.find?_some hp
   obtain ⟨m1, hm1, h⟩ := bind_eq_ok h
   cases (Prod.mk.inj (Result.ok_injective h)).2
@@ -87,23 +95,21 @@ theorem hashmap_insert (hE : LawfulEq E) {m m' : std.collections.hash.map.HashMa
     by_cases hc : (m.contents.put key v).entries.length ≤ Usize.max
     · simp only [hc, ↓reduceDIte] at hw; cases Result.ok_injective hw; rfl
     · simp only [hc, ↓reduceDIte] at hw; simp at hw
-  cases f with
-  | none =>
-    rw [hput _ hm1]
-    exact find_put _ k q v
+  cases fo with
+  | none => exact hput _ hm1
   | some p =>
     have e := hput _ hm1
     simp only at e
     rw [e, hkey p rfl]
-    exact find_put _ k q v
 
-theorem hashset_remove (hE : LawfulEq E) {st st' : std.collections.hash.set.HashSet K S A} {k : K} {b : Bool}
+theorem hashset_remove [DecidableEq K] (E : core.cmp.Eq K) (H : core.hash.Hash K) (hE : LawfulEq E) (f : K → Q)
+    {st st' : std.collections.hash.set.HashSet K S A} {k : K} {b : Bool}
     (h : std.collections.hash.set.HashSet.remove E H build (core.borrow.Borrow.Blanket K) H E st k = ok (b, st'))
-    (q : K) (hq : q ≠ k) :
-    st'.map.contents.entries.find? (fun p => decide (p.1 = q)) =
-      st.map.contents.entries.find? (fun p => decide (p.1 = q)) := by
+    (q : Q) (hq : q ≠ f k) :
+    st'.map.contents.entries.find? (fun p => decide (f p.1 = q)) =
+      st.map.contents.entries.find? (fun p => decide (f p.1 = q)) := by
   unfold std.collections.hash.set.HashSet.remove std.collections.hash.map.HashMap.remove at h
-  rw [search_find (B := core.borrow.Borrow.Blanket K) (fun _ => rfl) hE] at h
+  rw [search_find (B := core.borrow.Borrow.Blanket K) (f := id) (fun _ => rfl) hE] at h
   simp only [bind_ok] at h
   split at h
   · simp only [bind_ok] at h
@@ -113,7 +119,7 @@ theorem hashset_remove (hE : LawfulEq E) {st st' : std.collections.hash.set.Hash
     cases (Prod.mk.inj (Result.ok_injective h)).2
     have hk' : k' = k := by simpa using List.find?_some hfound
     subst hk'
-    exact find_erase _ _ q hq
+    exact find_erase f _ _ q hq
 
 end
 
@@ -176,52 +182,53 @@ theorem get_base_flat {K V Q : Type} (H : core.hash.Hash K) (E : core.cmp.Eq K) 
     | inr o1 => rfl
 
 section
-variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K)
+variable (H : core.hash.Hash K) (E : core.cmp.Eq K) (S : storage.StableHash K) (H1 : core.hash.Hash Q)
+  (E1 : core.cmp.Eq Q) (S1 : storage.StableHash Q) {B : core.borrow.Borrow K Q} {f : K → Q}
 
-private theorem map_get_congr (hE : LawfulEq E) {m m' : storage.Map K V} (q : K)
-    (hl : m'.«local».contents.entries.find? (fun p => decide (p.1 = q)) =
-      m.«local».contents.entries.find? (fun p => decide (p.1 = q)))
-    (hr : m'.removed.map.contents.entries.find? (fun p => decide (p.1 = q)) =
-      m.removed.map.contents.entries.find? (fun p => decide (p.1 = q)))
+private theorem map_get_congr (hB : ∀ x, B.borrow x = ok (f x)) (hE1 : LawfulEq E1)
+    {m m' : storage.Map K V} (q : Q)
+    (hl : m'.«local».contents.entries.find? (fun p => decide (f p.1 = q)) =
+      m.«local».contents.entries.find? (fun p => decide (f p.1 = q)))
+    (hr : m'.removed.map.contents.entries.find? (fun p => decide (f p.1 = q)) =
+      m.removed.map.contents.entries.find? (fun p => decide (f p.1 = q)))
     (hf : m'.flat = m.flat) :
-    storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m' q =
-      storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m q := by
+    storage.Map.get H E S H1 E1 S1 B m' q = storage.Map.get H E S H1 E1 S1 B m q := by
   unfold storage.Map.get
-  rw [hashmap_get E H _ hE, hashmap_get E H _ hE, hl, bind_ok, bind_ok, hf, hashset_contains E H _ hE,
-    hashset_contains E H _ hE, hr, get_base_flat H E S H E S _ hf q]
+  rw [hashmap_get _ E H hB H1 hE1, hashmap_get _ E H hB H1 hE1, hl, bind_ok, bind_ok, hf,
+    hashset_contains _ E H hB H1 hE1, hashset_contains _ E H hB H1 hE1, hr, get_base_flat H E S H1 E1 S1 _ hf q]
 
-private theorem map_get_local (hE : LawfulEq E) {m : storage.Map K V} {k : K} {v : V}
-    (hl : m.«local».contents.entries.find? (fun p => decide (p.1 = k)) = some (k, v)) :
-    storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m k = ok (some v) := by
+private theorem map_get_local (hB : ∀ x, B.borrow x = ok (f x)) (hE1 : LawfulEq E1)
+    {m : storage.Map K V} {k : K} {v : V}
+    (hl : m.«local».contents.entries.find? (fun p => decide (f p.1 = f k)) = some (k, v)) :
+    storage.Map.get H E S H1 E1 S1 B m (f k) = ok (some v) := by
   unfold storage.Map.get
-  rw [hashmap_get E H _ hE, hl, bind_ok]
+  rw [hashmap_get _ E H hB H1 hE1, hl, bind_ok]
   rfl
 
 /-- A lookup after `Map::insert` returns the inserted value at its key and the earlier lookup
 elsewhere. -/
-theorem map_get_insert (C : core.clone.Clone K) (hE : LawfulEq E) {m m' : storage.Map K V} {k : K} {v : V}
-    (h : storage.Map.insert H E S C m k v = ok m') (q : K) :
-    storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m' q =
-      if q = k then ok (some v) else storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m q := by
-  have finish : ∀ m'' : storage.Map K V,
-      (∀ q, m''.«local».contents.entries.find? (fun p => decide (p.1 = q)) =
-        if q = k then some (k, v) else m.«local».contents.entries.find? (fun p => decide (p.1 = q))) →
-      (∀ q, q ≠ k → m''.removed.map.contents.entries.find? (fun p => decide (p.1 = q)) =
-        m.removed.map.contents.entries.find? (fun p => decide (p.1 = q))) →
+theorem map_get_insert [DecidableEq K] (C : core.clone.Clone K) (hE : LawfulEq E) (hB : ∀ x, B.borrow x = ok (f x))
+    (hE1 : LawfulEq E1) {m m' : storage.Map K V} {k : K} {v : V}
+    (h : storage.Map.insert H E S C m k v = ok m') (q : Q) :
+    storage.Map.get H E S H1 E1 S1 B m' q =
+      if q = f k then ok (some v) else storage.Map.get H E S H1 E1 S1 B m q := by
+  have finish : ∀ m'' : storage.Map K V, m''.«local».contents = m.«local».contents.put k v →
+      (∀ q, q ≠ f k → m''.removed.map.contents.entries.find? (fun p => decide (f p.1 = q)) =
+        m.removed.map.contents.entries.find? (fun p => decide (f p.1 = q))) →
       m''.flat = m.flat →
-      storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m'' q =
-        if q = k then ok (some v) else storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m q := by
+      storage.Map.get H E S H1 E1 S1 B m'' q =
+        if q = f k then ok (some v) else storage.Map.get H E S H1 E1 S1 B m q := by
     intro m'' hl hr hf
-    by_cases hq : q = k
+    by_cases hq : q = f k
     · subst hq
       simp only [↓reduceIte]
-      exact map_get_local H E S hE (by rw [hl q]; simp)
+      exact map_get_local H E S H1 E1 S1 hB hE1 (by rw [hl, find_put]; simp)
     · simp only [hq, ↓reduceIte]
-      exact map_get_congr H E S hE q (by rw [hl q]; simp [hq]) (hr q hq) hf
+      exact map_get_congr H E S H1 E1 S1 hB hE1 q (by rw [hl, find_put]; simp [hq]) (hr q hq) hf
   unfold storage.Map.insert at h
   obtain ⟨sm, hsm, h⟩ := bind_eq_ok h
-  have branchB : sm = Sum.inl () → storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m' q =
-      if q = k then ok (some v) else storage.Map.get H E S H E S (core.borrow.Borrow.Blanket K) m q := by
+  have branchB : sm = Sum.inl () → storage.Map.get H E S H1 E1 S1 B m' q =
+      if q = f k then ok (some v) else storage.Map.get H E S H1 E1 S1 B m q := by
     intro hs
     subst hs
     simp only at h
@@ -230,8 +237,8 @@ theorem map_get_insert (C : core.clone.Clone K) (hE : LawfulEq E) {m m' : storag
     obtain ⟨uk, huk, h⟩ := bind_eq_ok h
     obtain ⟨⟨removed, hs⟩, hrem, h⟩ := bind_eq_ok h
     obtain ⟨⟨old, hm⟩, hins, h⟩ := bind_eq_ok h
-    have hl := hashmap_insert E H _ hE hins
-    have hr := fun q hq => hashset_remove E H _ hE hrem q hq
+    have hl := hashmap_insert _ E H hE hins
+    have hr := fun q hq => hashset_remove _ E H hE f hrem q hq
     cases uk with
     | none =>
       cases Result.ok_injective h
@@ -257,7 +264,7 @@ theorem map_get_insert (C : core.clone.Clone K) (hE : LawfulEq E) {m m' : storag
       obtain ⟨⟨old, hm⟩, hins, hsm⟩ := bind_eq_ok hsm
       cases Result.ok_injective hsm
       cases Result.ok_injective h
-      exact finish _ (hashmap_insert E H _ hE hins) (fun _ _ => rfl) hflat.symm
+      exact finish _ (hashmap_insert _ E H hE hins) (fun _ _ => rfl) hflat.symm
 
 end
 

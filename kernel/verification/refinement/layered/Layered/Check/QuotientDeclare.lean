@@ -1,5 +1,6 @@
 import Layered.Check.WorldMatches
 import Layered.Check.CheckEq
+import Layered.Check.EnvNames
 
 /-!
 # Declaring a Quotient Primitive
@@ -179,5 +180,151 @@ theorem not_hasFree_of_matches {W : World} {en : nbe.Engine} (hw : WorldMatches 
   have := hasFree_raw_of_agree (nodes := arenaCell en.t.scope.nodes)
     (fun e' n hn => hw.node (engineView en) e' n rfl (view_node_cell hwf hnb hn)) hf hr
   omega
+
+/-! ### Engines a checker starts -/
+
+/-- `Engine::new` (`nbe.rs:1406-1468`) without overlays keeps the term store, environment and
+context it is given, starts with no locals, and reads its known constants from the environment. -/
+theorem engine_new_fields {t : term.Terms} {ev : env.Environment} {ctx : synthetic.Context}
+    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool} {en : nbe.Engine}
+    (h : nbe.Engine.new t none none ev ctx s params unsafe_ partial_ = ok en) :
+    en.t = t ∧ en.env = ev ∧ en.context = ctx ∧ nbe.Known.new ev ctx = ok en.known ∧
+      en.nodes.val = [] ∧ en.«meta».val = [] ∧ en.locals.val = [] := by
+  unfold nbe.Engine.new at h
+  rcases hls : s.last_scope with ⟨v, b, b1, scope⟩
+  rw [hls] at h
+  dsimp only at h
+  obtain ⟨s1, hs1, hA⟩ := bind_eq_ok h
+  obtain ⟨p, hs2, hB⟩ := bind_eq_ok hA
+  rcases p with ⟨nodes1, meta1, env2, context1, s2, scope1⟩
+  have hfix : nodes1 = none ∧ meta1 = none ∧ env2 = ev ∧ context1 = ctx := by
+    cases s1 with
+    | inl _ =>
+      iterate 8 obtain ⟨_, _, hs2⟩ := bind_eq_ok hs2
+      have e := Result.ok_injective hs2
+      simp only [Prod.mk.injEq] at e
+      obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
+      exact ⟨rfl, rfl, rfl, rfl⟩
+    | inr t1 =>
+      cases Result.ok_injective hs2
+      split at hs1
+      · obtain ⟨y, hy, hs1⟩ := bind_eq_ok hs1
+        rcases y with _ | y
+        · cases Result.ok_injective hs1
+        · cases Result.ok_injective hs1
+          split at hy
+          · obtain ⟨z, hz, hy⟩ := bind_eq_ok hy
+            rcases z with _ | z
+            · cases Result.ok_injective hy
+            · cases Result.ok_injective hy
+              split at hz
+              · obtain ⟨b2, _, hz⟩ := bind_eq_ok hz
+                split at hz
+                · have e := Result.ok_injective hz
+                  simp only [Sum.inr.injEq, Prod.mk.injEq] at e
+                  obtain ⟨rfl, rfl, rfl, rfl, -⟩ := e
+                  exact ⟨rfl, rfl, rfl, rfl⟩
+                · cases Result.ok_injective hz
+              · cases Result.ok_injective hz
+          · cases Result.ok_injective hy
+      · cases Result.ok_injective hs1
+  obtain ⟨hn1, hm1, he2, hc1⟩ := hfix
+  subst hn1 hm1 he2 hc1
+  obtain ⟨kn, hkn, hrest⟩ := bind_eq_ok hB
+  simp only [lift, bind_ok, core.option.Option.map_or] at hrest
+  iterate 3 obtain ⟨_, _, hrest⟩ := bind_eq_ok hrest
+  cases Result.ok_injective hrest
+  exact ⟨rfl, rfl, rfl, hkn, by simp [Std.Array.empty], by simp [Std.Array.empty], rfl⟩
+
+private theorem bsa_ok {T : Type} (cmp : T → T → Result Ordering) (hc : ∀ a b, ∃ o, cmp a b = ok o)
+    (xs : List T) (target : T) :
+    ∀ fuel lo hi, lo ≤ hi → ∃ r, StdModel.binarySearchAux cmp xs target fuel lo hi = ok r ∧
+      (∀ i, r = .Ok i → i ≤ hi) ∧ (∀ i, r = .Err i → i ≤ hi) := by
+  intro fuel
+  induction fuel with
+  | zero => intro lo hi hle; exact ⟨.Err lo, rfl, (fun _ h => by cases h), (fun _ h => by cases h; exact hle)⟩
+  | succ fuel ih =>
+    intro lo hi hle
+    unfold StdModel.binarySearchAux
+    by_cases hge : lo ≥ hi
+    · simp only [hge, ↓reduceIte]
+      exact ⟨.Err lo, rfl, (fun _ h => by cases h), (fun _ h => by cases h; exact hle)⟩
+    · simp only [hge, ↓reduceIte]
+      have hmid : lo + (hi - lo) / 2 < hi := by omega
+      cases xs[lo + (hi - lo) / 2]? with
+      | none => exact ⟨.Err lo, rfl, (fun _ h => by cases h), (fun _ h => by cases h; exact hle)⟩
+      | some v =>
+        obtain ⟨o, ho⟩ := hc v target
+        simp only [ho, bind_ok]
+        cases o with
+        | eq => exact ⟨.Ok _, rfl, (fun _ h => by cases h; omega), (fun _ h => by cases h)⟩
+        | lt =>
+          obtain ⟨r, hr, h1, h2⟩ := ih (lo + (hi - lo) / 2 + 1) hi (by omega)
+          exact ⟨r, hr, h1, h2⟩
+        | gt =>
+          obtain ⟨r, hr, h1, h2⟩ := ih lo (lo + (hi - lo) / 2) (by omega)
+          exact ⟨r, hr, fun i h => by have := h1 i h; omega, fun i h => by have := h2 i h; omega⟩
+
+/-- `synthetic::position` (`synthetic.rs`) always answers. -/
+theorem position_ok (text : Str) : ∃ r, synthetic.position text = ok r := by
+  unfold synthetic.position
+  simp only [lift, bind_ok, core.slice.Slice.binary_search]
+  obtain ⟨r, hr, h1, h2⟩ := bsa_ok (Shared0A.Insts.CoreCmpOrd.cmp Str.Insts.CoreCmpOrd) (fun a b => ⟨_, rfl⟩)
+    (Array.to_slice synthetic.SPELLINGS).val text ((Array.to_slice synthetic.SPELLINGS).val.length + 1) 0
+    (Array.to_slice synthetic.SPELLINGS).val.length (Nat.zero_le _)
+  have hlen : (Array.to_slice synthetic.SPELLINGS).val.length = 120 := by
+    simp [Array.val_to_slice, synthetic.SPELLINGS, Array.make]
+  simp only [hr, bind_ok]
+  have hb : ∀ i, i ≤ 120 → i < 2 ^ UScalarTy.Usize.numBits := fun i hi => by
+    have : 128 ≤ 2 ^ UScalarTy.Usize.numBits := by
+      simp only [UScalarTy.Usize_numBits_eq]
+      have := System.Platform.numBits_eq
+      rcases this with h | h <;> rw [h] <;> norm_num
+    omega
+  cases r with
+  | Ok i =>
+    have := hb i (by have := h1 i rfl; omega)
+    simp only [this, ↓reduceDIte, bind_ok]
+    exact ⟨_, rfl⟩
+  | Err i =>
+    have := hb i (by have := h2 i rfl; omega)
+    simp only [this, ↓reduceDIte, bind_ok]
+    exact ⟨_, rfl⟩
+
+/-- A live context's known constants are what their names resolve to. -/
+private theorem resolve_live (ev : env.Environment) (text : Str) :
+    synthetic.resolve ev synthetic.Context.LIVE text =
+      synthetic.known.closure.Insts.CoreOpsFunctionFnTupleShared1StrOptionU32.call ev text := by
+  obtain ⟨r, hr⟩ := position_ok text
+  unfold synthetic.resolve
+  rw [hr, bind_ok]
+  simp only [synthetic.Context.LIVE, ↓reduceIte]
+  rfl
+
+theorem knownOK_live {ev : env.Environment} {known : nbe.Known}
+    (h : nbe.Known.new ev synthetic.Context.LIVE = ok known) : KnownOK ev synthetic.Context.LIVE known := by
+  unfold nbe.Known.new synthetic.known at h
+  simp only [synthetic.Context.LIVE, ↓reduceIte] at h
+  unfold nbe.Known.resolved at h
+  obtain ⟨o0, h0, h⟩ := bind_eq_ok h
+  obtain ⟨o1, h1, h⟩ := bind_eq_ok h
+  obtain ⟨o2, h2, h⟩ := bind_eq_ok h
+  obtain ⟨o3, h3, h⟩ := bind_eq_ok h
+  obtain ⟨o4, h4, h⟩ := bind_eq_ok h
+  obtain ⟨o5, h5, h⟩ := bind_eq_ok h
+  obtain ⟨o6, h6, h⟩ := bind_eq_ok h
+  obtain ⟨o7, h7, h⟩ := bind_eq_ok h
+  obtain ⟨o8, h8, h⟩ := bind_eq_ok h
+  obtain ⟨o9, h9, h⟩ := bind_eq_ok h
+  obtain ⟨o10, h10, h⟩ := bind_eq_ok h
+  obtain ⟨o11, h11, h⟩ := bind_eq_ok h
+  obtain ⟨o12, _, h⟩ := bind_eq_ok h
+  obtain ⟨o13, _, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  intro slot text hmem
+  simp only [knownSlots, List.mem_cons, Prod.mk.injEq, List.not_mem_nil, or_false] at hmem
+  rcases hmem with ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ |
+    ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ | ⟨rfl, rfl⟩ <;>
+    rw [resolve_live] <;> assumption
 
 end Layered.Check

@@ -78,10 +78,11 @@ theorem env_insert_rows {ev ev' : env.Environment} {rows : U32 → Option env.De
       refine ⟨⟨fun n => ?_, fun n d' hn => ?_, fun c _ hc => ?_, fun c _ hc => ?_, fun c _ hc => ?_,
         fun c _ hc => ?_⟩, hnames.trans hnm, hmap.trans hnmap⟩
       · unfold lookupDeclInMap
-        rw [hdecls, map_get_insert _ _ _ core.clone.CloneU32 lawfulEq_u32 hins n]
+        rw [hdecls, map_get_insert _ _ _ _ _ _ core.clone.CloneU32 lawfulEq_u32 (f := id) (fun _ => rfl)
+          lawfulEq_u32 hins n]
         by_cases hn : n = d.name
-        · subst hn; simp
-        · simp only [hn, ↓reduceIte, Function.update_of_ne hn]
+        · subst hn; simp only [id_eq, ↓reduceIte, Function.update_self]
+        · simp only [id_eq, hn, ↓reduceIte, Function.update_of_ne hn]
           exact h.map n
       · by_cases hnd : n = d.name
         · subst hnd; simp at hn; rw [← hn]
