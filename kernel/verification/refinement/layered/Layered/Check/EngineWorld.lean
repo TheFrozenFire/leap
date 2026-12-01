@@ -58,7 +58,7 @@ theorem engineWorld_level {l : U32} {u : Lvl} :
 
 theorem engineWorld_srcLevels (hw : InMemoryArenaWF en.t.u.levels) :
     SourceLevelsMatch (engineWorld en) en.t :=
-  ⟨hw, fun _ _ => engineWorld_level⟩
+  ⟨hw, fun _ _ => engineWorld_level.mpr, fun _ _ _ => engineWorld_level.mp⟩
 
 /-- The engine's node overlay agrees with its term arena. -/
 def NodeOverlayOK (en : nbe.Engine) : Prop :=

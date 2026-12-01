@@ -766,11 +766,11 @@ theorem Inv.of_terms_level_eq_zero {W G Δ} {en : nbe.Engine} {n : U32} {d : Dec
     (h : universe.Terms.level_eq en.t resLvl 0#u32 = ok b) :
     ProjectionOwnerSort W n b := by
   unfold universe.Terms.level_eq term.Universes.level_eq at h
-  have hresSome := hinv.world.indResLevel n d np ni ctors rec refl nst all resLvl idx hd hkind
+  obtain ⟨hreslt, hresSome⟩ := hinv.world.indResLevel n d np ni ctors rec refl nst all resLvl idx hd hkind
   obtain ⟨u, hu⟩ := Option.isSome_iff_exists.mp hresSome
-  have huEval : LvlEval (arenaCell en.t.u.levels) resLvl u := (hinv.world.srcLevels.2 resLvl u).mp hu
+  have huEval : LvlEval (arenaCell en.t.u.levels) resLvl u := hinv.world.srcLevels.2.2 resLvl u hreslt hu
   have h0Eval : LvlEval (arenaCell en.t.u.levels) 0#u32 Lvl.zero :=
-    (hinv.world.srcLevels.2 0#u32 Lvl.zero).mp hinv.world.levelZero
+    .zero hinv.world.srcLevelArenaWF.zeroAt0
   refine ⟨d, np, ni, ctors, rec, refl, nst, all, resLvl, idx, u, hd, hkind, hu, ?_⟩
   cases b with
   | true =>

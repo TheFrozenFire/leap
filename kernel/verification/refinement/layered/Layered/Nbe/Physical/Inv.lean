@@ -183,7 +183,7 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
   indResLevel : ∀ (n : U32) (d : DeclInfo) (np ni : Usize) (ctors : alloc.vec.Vec U32)
       (rec refl : Bool) (nst : Usize) (all : alloc.vec.Vec U32) (resLvl : U32) (idx : U32),
     W.decl n = some d → d.kind = .Inductive np ni ctors rec refl nst all resLvl idx →
-    (W.level resLvl).isSome
+    resLvl.val < Leap.EndStatement.arenaLen en.t.u.levels ∧ (W.level resLvl).isSome
   declNoFree : ∀ (n : U32) (d : DeclInfo), W.decl n = some d →
     ¬ HasFree W d.ty ∧
     (∀ val hints, d.kind = .Definition val hints → ¬ HasFree W val) ∧
@@ -232,7 +232,7 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
   ctorFieldsFitU32 : ∀ (c : U32) (cd : DeclInfo) (parent : U32) (cparams fields : Usize),
     W.decl c = some cd → cd.kind = .Constructor parent cparams fields →
     fields.val ≤ 2 ^ 32
-  srcLevelCell : ∀ l, W.srcLevel l = Leap.EndStatement.arenaCell en.t.u.levels l.val
+  srcLevelCell : ∀ l x, Leap.EndStatement.arenaCell en.t.u.levels l.val = some x → W.srcLevel l = some x
   srcLevelArenaWF : LevelArenaWF en.t.u.levels
 
 theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
@@ -336,7 +336,7 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
   levelZero := hw.levelZero
   levelDefined := hw.levelDefined
   argsDefined := hw.argsDefined
-  indResLevel := hw.indResLevel
+  indResLevel := ht ▸ hw.indResLevel
   declNoFree := hw.declNoFree
   ctorFieldsFitU32 := hw.ctorFieldsFitU32
   srcLevelCell := ht ▸ hw.srcLevelCell

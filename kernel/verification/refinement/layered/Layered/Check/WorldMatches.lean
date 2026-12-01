@@ -38,7 +38,7 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
   metaHasFree := world_metaHasFree (fun _ => rfl) hok.terms hmb hpin
   metaHasFreeTrue := world_metaHasFreeTrue (fun _ => rfl) hok.terms hmb
   metaShortBound := world_metaShortBound (fun _ => rfl) hok.terms hmb
-  metaPolymorphic := world_metaPolymorphic (fun _ => rfl) hok.terms hmb (engineWorld_srcLevels hlw.mem)
+  metaPolymorphic := world_metaPolymorphic (fun _ => rfl) hok.terms hmb (fun _ _ => engineWorld_level)
     (fun _ => rfl)
   metaKeySupportClosed := world_metaKeySupportClosed (fun _ => rfl) hok.terms hmb
   metaKeySupportMasked := world_metaKeySupportMasked (fun _ => rfl) hok.terms hmb
@@ -62,7 +62,7 @@ theorem engineWorld_matches {en : nbe.Engine} {rows : U32 → Option env.Decl}
   stringSchemaSupported := engineWorld_stringSchemaSupported hE.table hok.terms.nodesWF hlw
   nonrecStructure := engineWorld_nonrecStructure hE.table
   ctorFieldsFitU32 := engineWorld_ctorFieldsFitU32 hE
-  srcLevelCell := fun _ => rfl
+  srcLevelCell := fun _ _ h => h
   srcLevelArenaWF := hlw
 
 #print axioms engineWorld_matches

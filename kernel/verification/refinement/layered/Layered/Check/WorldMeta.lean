@@ -438,7 +438,7 @@ theorem mono_of_raw {levels : Nat → Option level_ast.Univ}
 
 theorem world_metaPolymorphic (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en)
-    (hS : SourceLevelsMatch W en.t)
+    (hlv : ∀ l u, W.level l = some u ↔ LvlEval (arenaCell en.t.u.levels) l u)
     (hsrc : ∀ l : U32, W.srcLevel l = arenaCell en.t.u.levels l.val) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
@@ -448,6 +448,6 @@ theorem world_metaPolymorphic (hW : ∀ e : U32, W.node e = arenaCell en.t.scope
   have hfb : raw.freeBound = 0 := by
     by_contra hne
     exact hnf (hasFree_of_raw hW hraw (by omega))
-  exact mono_of_raw hW hS.2 hsrc hraw (hok.poly e m raw hcell hraw hp) hfb
+  exact mono_of_raw hW hlv hsrc hraw (hok.poly e m raw hcell hraw hp) hfb
 
 end Layered.Check

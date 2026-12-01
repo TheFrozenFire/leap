@@ -597,10 +597,10 @@ theorem universes_positive_sound {W G Δ} {en : nbe.Engine} {l : U32} {u : Lvl}
   exact definitely_positive_lvlEval hinv.levels.mem hl h
 
 theorem terms_positive_sound {W G Δ} {en : nbe.Engine} {l : U32} {u : Lvl}
-    (hinv : Inv W G Δ en) (hl : W.level l = some u)
+    (hinv : Inv W G Δ en) (hlt : l.val < arenaLen en.t.u.levels) (hl : W.level l = some u)
     (h : term.Terms.positive en.t l = ok true) : u.Positive := by
   unfold term.Terms.positive term.Universes.positive at h
-  exact definitely_positive_lvlEval hinv.world.srcLevels.1 ((hinv.world.srcLevels.2 l u).mp hl) h
+  exact definitely_positive_lvlEval hinv.world.srcLevels.1 (hinv.world.srcLevels.2.2 l u hlt hl) h
 
 private theorem lvl_positive_under {u : Lvl} {σ : CEnv} (h : u.Positive) :
     (u.under σ).Positive := fun φ => h (σ.subst φ)
@@ -765,7 +765,8 @@ private theorem positive_under_sound {W G Δ} {en : nbe.Engine}
 
 theorem positive_instance_sound {W G Δ} {en : nbe.Engine}
     {l : U32} {params : Slice U32} {ls : nbe.List} {lv : Lvl} {us : List Lvl}
-    (hinv : Inv W G Δ en) (hlv : W.level l = some lv) (hls : (EngineRd en).LvlsReads ls us)
+    (hinv : Inv W G Δ en) (hlt : l.val < arenaLen en.t.u.levels) (hlv : W.level l = some lv)
+    (hls : (EngineRd en).LvlsReads ls us)
     (h : nbe.Engine.positive_instance en l params ls = ok true) :
     (lv.under (CEnv.root params.val us)).Positive := by
   unfold nbe.Engine.positive_instance at h
@@ -779,14 +780,14 @@ theorem positive_instance_sound {W G Δ} {en : nbe.Engine}
     exact congrArg Slice.val hsp.symm
   by_cases hne : (Slice.len params != alloc.vec.Vec.len args) = true
   · simp only [hne, ↓reduceIte] at h
-    exact lvl_positive_under (terms_positive_sound hinv hlv h)
+    exact lvl_positive_under (terms_positive_sound hinv hlt hlv h)
   · simp only [hne, Bool.false_eq_true, ↓reduceIte] at h
     have hlen : params.val.length = (alloc.vec.Vec.deref args).val.length := by
       have : params.val.length = args.val.length := by simpa [bne_iff_ne] using hne
       simpa [alloc.vec.Vec.deref] using this
     have hfor' : List.Forall₂ (EngineRd en).LvlReads (alloc.vec.Vec.deref args).val us := by
       simpa [alloc.vec.Vec.deref, hargsVal] using hfor
-    exact positive_under_sound hinv hlen hfor' ((hinv.world.srcLevels.2 l lv).mp hlv) h
+    exact positive_under_sound hinv hlen hfor' (hinv.world.srcLevels.2.2 l lv hlt hlv) h
 
 /-! ### 6. `Inv.of_nat_constructor` and `Inv.of_major_function_expected` -/
 
