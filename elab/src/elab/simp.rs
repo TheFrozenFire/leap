@@ -5035,7 +5035,9 @@ impl<C: Core> Elab<C> {
                     let x2 = self.m.fvar_id(x2);
                     let t = self.m.instantiate_mvars(r.expr);
                     let t = self.fsub_apply(&sub, t);
-                    if t != self.m.fdecl(x2).ty {
+                    // `replaceLocalDeclDefEq`'s `Expr.equal`.
+                    let old = self.m.fdecl(x2).ty;
+                    if !self.m.st_ref().expr_equal(t, old, true) {
                         self.goal_type(cur);
                         let (s2, g2) = self.replace_local_defeq(cur, x2, t)?;
                         for v in sub.values_mut() {
@@ -5487,7 +5489,8 @@ impl<C: Core> Elab<C> {
                 goals.remove(0);
                 return Ok(());
             }
-            if t2 != t {
+            // Lean's `typeNew != type`: `Expr.eqv`, which binder names and annotations do not change.
+            if !self.m.st_ref().expr_eqv(t2, t) {
                 progress = true;
                 g = self.replace_local_defeq(g, x, t2)?.1;
             }
@@ -5531,7 +5534,8 @@ impl<C: Core> Elab<C> {
             goals.remove(0);
             return Ok(true);
         }
-        if t2 == t {
+        // Lean's `target != targetNew`: `Expr.eqv`.
+        if self.m.st_ref().expr_eqv(t2, t) {
             return Ok(false);
         }
         // `replaceTargetDefEq`: the new goal under `mkExpectedTypeHint` for the old target.

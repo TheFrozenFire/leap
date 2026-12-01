@@ -486,3 +486,10 @@ fn conv_cbv_shares_handles_once() {
 fn grind_attribute_applications_in_one_command() {
     check_project(&[("CompPoly", include_str!("../fixtures/grind_attr_one_command.lean"))]);
 }
+
+/// `simp` and `dsimp` at a hypothesis they leave as it was make no progress, and a macro's `obtain` pattern takes the
+/// macro's identifier.
+#[test]
+fn unchanged_hypotheses_and_macro_patterns() {
+    check_project(&[("CompPoly", include_str!("../fixtures/unchanged_hypothesis_tactics.lean"))]);
+}
