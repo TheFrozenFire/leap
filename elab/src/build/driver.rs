@@ -1587,12 +1587,15 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, file: &st
     imports: Vec<crate::parse::state::Import>, settings: Option<&str>, start: usize, stages: &mut Stages) -> Result<(), String>
 {
     let stand_in_mod = enter_stand_in(cx, m, start);
-    // The module starts as its header starts it, Lake's settings and its imports' initializers included: what those
-    // register (simp, simproc and grind sets, options) is what its records' Lean code finds.
-    let text = std::fs::read_to_string(file).map_err(|e| format!("{}: {e}", file.display()))?;
-    crate::elab::lean_meta::begin_module(&mut cx.e, &file.display().to_string(), &text, settings)?;
     let files = crate::elab::lean_meta::StockFiles::of(olean)?;
     let (stock, entries, images) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod)?;
+    // The module starts as its header starts it ([`module`]), Lake's settings and its imports' initializers included:
+    // what those register (simp, simproc and grind sets, options) is what its records' Lean code finds.
+    let file = file.canonicalize().unwrap_or_else(|_| file.to_path_buf());
+    let text = std::fs::read(&file).map(|b| crlf_to_lf(decode_lossy_utf8(&b))).map_err(|e| format!("{}: {e}", file.display()))?;
+    let name = crate::meta::discr::parse_name(&mut cx.e.m.st.names, m);
+    cx.e.new_file(name, stock.visibility["module"] == true);
+    crate::elab::lean_meta::begin_module(&mut cx.e, &file.to_string_lossy(), &text, settings)?;
     let records = Records::Stock(images);
     let st = &mut cx.e.m.st;
     let persist = |st: &mut crate::env::Store, e: crate::expr::Expr| st.persist(e).expect("the persistent segment is full");
