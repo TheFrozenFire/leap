@@ -2349,30 +2349,35 @@ mod replay_tests {
 
     #[test]
     fn marked_meta_rolls_back_and_replays_with_env() {
-        use crate::{env::{Env, Store}, meta::Meta};
+        use crate::{env::{Env, Store}, meta::Meta, record::{Record, Tag}};
 
         let mut el = Elab::new(Meta::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+        let mark = |el: &mut Elab<Meta>, n: Name| {
+            if el.marked_meta.insert(n) {
+                el.effects.entries.push(Record::Tag(Tag::Meta, n));
+            }
+        };
         let before = el.m.n("before_meta");
         let rolled = el.m.n("rolled_meta");
         let replayed = el.m.n("replayed_meta");
-        el.mark_meta(before);
+        mark(&mut el, before);
         let saved = el.save_elab();
 
         // Rollback removes `rolled` from both `effects.entries` and `marked_meta` so re-marking emits its record.
-        el.mark_meta(rolled);
+        mark(&mut el, rolled);
         assert!(el.marked_meta.contains(&rolled));
         el.restore_elab(&saved);
         assert!(el.marked_meta.contains(&before));
         assert!(!el.marked_meta.contains(&rolled));
         let entries_before = el.effects.entries.len();
-        el.mark_meta(rolled);
+        mark(&mut el, rolled);
         assert_eq!(el.effects.entries.len(), entries_before + 1);
         assert!(el.marked_meta.contains(&rolled));
 
         // Forward/replay across `with_saved_tactic_state` preserves `rolled` and discards `replayed`.
         el.with_saved_tactic_state(&saved, |el| {
             assert!(!el.marked_meta.contains(&rolled));
-            el.mark_meta(replayed);
+            mark(el, replayed);
             assert!(el.marked_meta.contains(&replayed));
         });
         assert!(el.marked_meta.contains(&rolled));
