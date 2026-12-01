@@ -19,6 +19,7 @@ public import Lean.Elab.PreDefinition.Structural.Eqns
 public import Lean.Meta.Tactic.Cbv.CbvSimproc
 import all Lean.Meta.Tactic.Cbv.Main
 import all Lean.Meta.Eqns
+import all Lean.Meta.Tactic.Simp.SimpTheorems
 public import Lean.Meta.Tactic.Cbv.Opaque
 public import Lean.Meta.Tactic.Cbv.CbvEvalExt
 
@@ -5165,6 +5166,8 @@ structure StockModule where
   env : Environment
   data : ModuleData
   names : NameSet
+  /-- The module's constants as its data has them: their terms keep the metadata (`no_index`) the lane's store drops. -/
+  constants : Std.HashMap Name ConstantInfo
 
 namespace StockModule
 
@@ -5220,6 +5223,19 @@ where
     return resOrders[0]![0]!
 
 end StockModule
+
+/-- The keys of the simp theorems `mkSimpTheoremFromConst n (inv := inv)` makes of the theorem `t`, from its statement
+`t.type` (the auxiliary lemmas' statements are the ones `preprocess` makes of it). -/
+def stockSimpKeys (n : Name) (t : TheoremVal) (inv : Bool) : MetaM (Array (Array DiscrTree.Key)) :=
+  withSimpGlobalConfig do
+    let val := mkConst n (t.levelParams.map mkLevelParam)
+    unless (← isProp t.type) do
+      throwError "Invalid simp theorem: Expected a proposition, but found{indentExpr t.type}"
+    if inv || (← shouldPreprocess t.type) then
+      (← preprocess val t.type inv (isGlobal := true)).toArray.mapM fun (_, type) =>
+        return (← mkSimpTheoremKeys type (noIndexAtArgs := false)).1
+    else
+      return #[(← mkSimpTheoremKeys t.type (noIndexAtArgs := false)).1]
 
 /-- `TermElab.emitConstant` of the module's constant `n`. -/
 unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) → IO Unit) (n : Name) : CoreM Unit := do
@@ -5285,14 +5301,14 @@ unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) 
   if (m.find? (α := WF.EqnInfo) WF.eqnInfoExt.name n).isSome then emit [("wfRec", j)]
   if (m.find? (α := PartialFixpoint.EqnInfo) PartialFixpoint.eqnInfoExt.name n).isSome then emit [("partialFixpoint", j)]
   -- A theorem whose statement has `no_index` annotations, which the kernel export drops: the keys of the simp
-  -- theorems `simp [n]` and `simp [← n]` make of it.
-  if let some (.thmInfo t) := m.env.find? n then
+  -- theorems `simp [n]` and `simp [← n]` make of it, from its statement as the module's data has it.
+  if let some (.thmInfo t) := m.constants[n]? then
     if (t.type.find? DiscrTree.hasNoindexAnnotation).isSome then
       for inv in [false, true] do
-        let thms? ← try some <$> (mkSimpTheoremFromConst n (inv := inv)).run' catch _ => pure none
-        if let some thms := thms? then
+        let keys? ← try some <$> (stockSimpKeys n t inv).run' catch _ => pure none
+        if let some keys := keys? then
           emit [("noIndex", j), ("inv", toJson inv),
-            ("keys", Json.arr (thms.map fun t => toJson (t.keys.map keyToString)))]
+            ("keys", Json.arr (keys.map fun ks => toJson (ks.map keyToString)))]
 
 /-- The records `TermElab.exportMeta` writes for module `mod`, known from its stock `.olean` data `levels` (exported,
 server and private), in its order: the module's entries, of its simp and simproc sets, of its `grind` attributes, its
@@ -5300,7 +5316,8 @@ constants', its aliases and its namespaces. `exportMeta` imports outside the mod
 private level's. `env` is the lane's environment with the module's imports and constants. -/
 unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (mod : Name) : IO (Array String) := do
   let data := levels[2]!
-  let m : StockModule := { env, data, names := data.constNames.foldl (·.insert ·) {} }
+  let m : StockModule := { env, data, names := data.constNames.foldl (·.insert ·) {},
+    constants := data.constNames.zip data.constants |>.foldl (fun c (n, i) => c.insert n i) {} }
   let out ← IO.mkRef (#[] : Array String)
   let emit (fields : List (String × Json)) : IO Unit := out.modify (·.push (record fields))
   let d := m.data
