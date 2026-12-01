@@ -1,0 +1,149 @@
+import Layered.Check.Unwind
+import Kernel
+
+/-!
+# Iterators
+
+An iterator's `next` pops the head of the sequence it still yields. Slice iterators yield the rest
+of their slice; mapping applies the closure's function to each element; chaining yields the first
+iterator's elements, then the second's.
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Leap.Refinement.Fixpoint
+
+namespace Layered.Check
+
+/-- `next` pops the head of the remaining sequence `rest`. -/
+def NextPops {I T : Type} (next : I → Result (Option T × I)) (rest : I → List T) : Prop :=
+  ∀ x x' o, next x = ok (o, x') → o = (rest x).head? ∧ rest x' = (rest x).tail
+
+/-- The remaining elements of a slice iterator. -/
+def sliceRest {α : Type} (it : core.slice.iter.Iter α) : List α := it.slice.val.drop it.i
+
+theorem slice_next_rest {α : Type} {it it' : core.slice.iter.Iter α} {o : Option α}
+    (h : core.slice.iter.IteratorSliceIter.next it = ok (o, it')) :
+    o = (sliceRest it).head? ∧ sliceRest it' = (sliceRest it).tail := by
+  unfold core.slice.iter.IteratorSliceIter.next at h
+  split at h
+  next hlt =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hlt' : it.i < it.slice.val.length := by simpa [Slice.len] using hlt
+    have hdrop : it.slice.val.drop it.i = it.slice.val[it.i] :: it.slice.val.drop (it.i + 1) :=
+      (List.cons_getElem_drop_succ (h := hlt')).symm
+    simp only [sliceRest, hdrop, List.head?_cons, List.tail_cons]
+    constructor <;> first | rfl | trivial
+  next hnlt =>
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    have hge : it.slice.val.length ≤ it.i := by
+      have : ¬ it.i < it.slice.val.length := by simpa [Slice.len] using hnlt
+      omega
+    simp only [sliceRest, List.drop_eq_nil_of_le hge, List.head?_nil, List.tail_nil]
+    constructor <;> trivial
+
+theorem slice_pops {α : Type} : NextPops (core.slice.iter.IteratorSliceIter.next (T := α)) sliceRest :=
+  fun _ _ _ h => slice_next_rest h
+
+theorem map_pops {I T U F : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
+    (hit : NextPops it.next rest) {f : core.ops.function.FnMut F T U} {g : T → U}
+    (hg : ∀ (c : F) x, ∃ c', f.call_mut c x = ok (g x, c')) :
+    NextPops (core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next it f)
+      (fun m => (rest m.iter).map g) := by
+  intro m m' o h
+  unfold core.iter.adapters.map.Map.Insts.CoreIterTraitsIteratorIterator.next at h
+  simp only [StdModel.mapIterator, StdModel.mapNext] at h
+  obtain ⟨⟨item, it1⟩, hn, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  rcases hs : rest m.iter with _ | ⟨x, xs⟩
+  · rw [hs] at ho hrest; subst ho
+    simp only [List.head?_nil] at h
+    cases Result.ok_injective h
+    simp [hrest, hs]
+  · rw [hs] at ho hrest; subst ho
+    simp only [List.head?_cons] at h
+    obtain ⟨⟨y, f1⟩, hy, h⟩ := bind_eq_ok h
+    simp only [Aeneas.Std.uncurry_apply_pair] at h
+    cases Result.ok_injective h
+    obtain ⟨c', hc'⟩ := hg m.f x
+    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective (hy.symm.trans hc'))
+    simp [hrest, hs]
+
+theorem chain_pops {A B T : Type} {a : core.iter.traits.iterator.Iterator A T}
+    {b : core.iter.traits.iterator.Iterator B T} {ra : A → List T} {rb : B → List T}
+    (ha : NextPops a.next ra) (hb : NextPops b.next rb) :
+    NextPops (core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next a b)
+      (fun c => (c.first.map ra).getD [] ++ rb c.second) := by
+  intro c c' o h
+  unfold core.iter.adapters.chain.Chain.Insts.CoreIterTraitsIteratorIterator.next at h
+  simp only [StdModel.chainIterator, StdModel.chainNext] at h
+  cases hf : c.first with
+  | some m =>
+    rw [hf] at h
+    obtain ⟨⟨item, first⟩, hfi, h⟩ := bind_eq_ok h
+    obtain ⟨ho1, hr1⟩ := ha _ _ _ hfi
+    cases item with
+    | none =>
+      obtain ⟨⟨item2, second⟩, hse, h⟩ := bind_eq_ok h
+      cases Result.ok_injective h
+      obtain ⟨ho2, hr2⟩ := hb _ _ _ hse
+      have hnil : ra m = [] := by
+        cases hm : ra m with
+        | nil => rfl
+        | cons _ _ => rw [hm] at ho1; cases ho1
+      simp only [hf, hnil, Option.map_some, Option.getD_some, List.nil_append, Option.map_none,
+        Option.getD_none]
+      exact ⟨ho2, hr2⟩
+    | some x =>
+      cases Result.ok_injective h
+      cases hm : ra m with
+      | nil => rw [hm] at ho1; cases ho1
+      | cons y ys =>
+        rw [hm] at ho1 hr1
+        simp only [List.head?_cons, Option.some.injEq] at ho1
+        simp only [List.tail_cons] at hr1
+        subst ho1
+        simp [hm, hr1, hf]
+  | none =>
+    rw [hf] at h
+    obtain ⟨⟨item2, second⟩, hse, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    obtain ⟨ho2, hr2⟩ := hb _ _ _ hse
+    simp only [hf, Option.map_none, Option.getD_none, List.nil_append]
+    exact ⟨ho2, hr2⟩
+
+/-- `any` with a predicate that keeps its state `p0` and decides `q` returns `false` only when no
+remaining element satisfies `q`. -/
+theorem any_false {I P T : Type} {it : core.iter.traits.iterator.Iterator I T} {rest : I → List T}
+    (hit : NextPops it.next rest) {pred : core.ops.function.FnMut P T Bool} {q : T → Bool} {p0 : P}
+    (hq : ∀ x, pred.call_mut p0 x = ok (q x, p0)) :
+    ∀ (self : I) (p : P) (r : I), StdModel.any it pred self p = ok (false, r) → p = p0 →
+      ∀ x ∈ rest self, q x = false := by
+  partial_induct StdModel.any
+  intro loop ih self p r h hp x hx
+  subst hp
+  beta_reduce at h
+  obtain ⟨⟨item, self1⟩, hn, h⟩ := bind_eq_ok h
+  obtain ⟨ho, hrest⟩ := hit _ _ _ hn
+  simp only [Aeneas.Std.uncurry_apply_pair] at h
+  cases hr : rest self with
+  | nil => rw [hr] at hx; cases hx
+  | cons y ys =>
+    rw [hr] at ho hrest hx
+    simp only [List.head?_cons] at ho
+    subst ho
+    simp only [List.tail_cons] at hrest
+    dsimp only at h
+    rw [hq y] at h
+    simp only [bind_ok, Aeneas.Std.uncurry_apply_pair] at h
+    cases hqy : q y with
+    | true => rw [hqy] at h; simp at h
+    | false =>
+      rw [hqy] at h
+      simp only [Bool.false_eq_true, ↓reduceIte] at h
+      rcases List.mem_cons.mp hx with rfl | hx
+      · exact hqy
+      · exact ih _ _ _ h rfl x (by rw [hrest]; exact hx)
+
+end Layered.Check

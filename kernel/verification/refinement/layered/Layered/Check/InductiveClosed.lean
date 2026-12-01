@@ -1,4 +1,5 @@
 import Layered.Check.EnvOKSteps
+import Layered.Check.Iter
 
 /-!
 # Closed Inductive Blocks
@@ -14,29 +15,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms Leap.Refinement.Levels Layered.Terms Layered.Nbe Layered.Nbe.Physical
 
 namespace Layered.Check
-
-/-- The remaining elements of a slice iterator. -/
-def sliceRest {α : Type} (it : core.slice.iter.Iter α) : List α := it.slice.val.drop it.i
-
-theorem slice_next_rest {α : Type} {it it' : core.slice.iter.Iter α} {o : Option α}
-    (h : core.slice.iter.IteratorSliceIter.next it = ok (o, it')) :
-    o = (sliceRest it).head? ∧ sliceRest it' = (sliceRest it).tail := by
-  unfold core.slice.iter.IteratorSliceIter.next at h
-  split at h
-  next hlt =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    have hlt' : it.i < it.slice.val.length := by simpa [Slice.len] using hlt
-    have hdrop : it.slice.val.drop it.i = it.slice.val[it.i] :: it.slice.val.drop (it.i + 1) :=
-      (List.cons_getElem_drop_succ (h := hlt')).symm
-    simp only [sliceRest, hdrop, List.head?_cons, List.tail_cons]
-    constructor <;> first | rfl | trivial
-  next hnlt =>
-    obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-    have hge : it.slice.val.length ≤ it.i := by
-      have : ¬ it.i < it.slice.val.length := by simpa [Slice.len] using hnlt
-      omega
-    simp only [sliceRest, List.drop_eq_nil_of_le hge, List.head?_nil, List.tail_nil]
-    constructor <;> trivial
 
 /-- The inductive and constructor iterators `check_block_closed` chains. -/
 abbrev IndRows := core.iter.adapters.map.Map (core.slice.iter.Iter inductive.Ind)

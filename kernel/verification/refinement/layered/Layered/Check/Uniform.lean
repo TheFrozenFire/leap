@@ -54,10 +54,6 @@ inductive Uniform (names levels : List U32) (np : Nat) (natOK strOK : Prop) : Na
 
 /-! ### The seen set -/
 
-/-- Membership in a hash set. -/
-def SetMem {K S A : Type} (st : std.collections.hash.set.HashSet K S A) (k : K) : Prop :=
-  k ∈ st.map.contents.entries.map Prod.fst
-
 theorem lawfulEq_pair_u32 : LawfulEq (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32) := by
   intro a b
   obtain ⟨a1, a2⟩ := a
@@ -71,27 +67,6 @@ theorem lawfulEq_pair_u32 : LawfulEq (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.c
     by_cases h2 : a2 = b2 <;> simp [liftFun2, core.cmp.impls.PartialEqU32.eq, h2]
   · simp [h1]
 
-private theorem withContents_ok {K V S A : Type} {m m' : std.collections.hash.map.HashMap K V S A}
-    {c : KernelModel.FiniteMap K V} (h : KernelModel.withContents m c = ok m') : m'.contents = c := by
-  unfold KernelModel.withContents at h
-  split at h
-  · cases Result.ok_injective h; rfl
-  · simp at h
-
-private theorem put_mem {K V : Type} (m : KernelModel.FiniteMap K V) (k q : K) (v : V) :
-    q ∈ (m.put k v).entries.map Prod.fst ↔ q = k ∨ q ∈ m.entries.map Prod.fst := by
-  simp only [KernelModel.FiniteMap.put, KernelModel.FiniteMap.erase, List.map_cons, List.mem_cons,
-    List.mem_map, List.mem_filter]
-  constructor
-  · rintro (rfl | ⟨p, ⟨hp, _⟩, rfl⟩)
-    · exact .inl rfl
-    · exact .inr ⟨p, hp, rfl⟩
-  · rintro (rfl | ⟨p, hp, rfl⟩)
-    · exact .inl rfl
-    · by_cases hpk : p.1 = k
-      · exact .inl hpk
-      · exact .inr ⟨p, ⟨hp, by simpa using hpk⟩, rfl⟩
-
 /-- Inserting into the seen set reports whether the key was absent, and adds it. -/
 theorem seen_insert {seen seen' : std.collections.hash.set.HashSet (U32 × U32) rustc_hash.FxBuildHasher
       alloc.alloc.Global} {k : U32 × U32} {b : Bool}
@@ -99,30 +74,8 @@ theorem seen_insert {seen seen' : std.collections.hash.set.HashSet (U32 × U32) 
       (Pair.Insts.CoreHashHash U32.Insts.CoreHashHash U32.Insts.CoreHashHash)
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher seen k = ok (b, seen')) :
     (b = true → ¬ SetMem seen k) ∧ (b = false → SetMem seen k) ∧
-      ∀ q, SetMem seen' q ↔ q = k ∨ SetMem seen q := by
-  unfold std.collections.hash.set.HashSet.insert std.collections.hash.map.HashMap.insert at h
-  rw [search_find (B := ⟨fun k => ok k⟩) (f := id) (fun _ => rfl) lawfulEq_pair_u32] at h
-  have hmem : SetMem seen k ↔
-      (List.find? (fun p => decide (id p.1 = k)) seen.map.contents.entries).isSome := by
-    simp [SetMem, List.find?_isSome]
-  generalize hf : List.find? (fun p => decide (id p.1 = k)) seen.map.contents.entries = fo at h hmem
-  obtain ⟨⟨old, m1⟩, hm1, h⟩ := bind_eq_ok h
-  simp only [Aeneas.Std.uncurry_apply_pair] at h
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
-  simp only [bind_ok] at hm1
-  obtain ⟨m2, hw, hm1⟩ := bind_eq_ok hm1
-  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hm1)
-  have hc := withContents_ok hw
-  cases fo with
-  | none =>
-    refine ⟨fun _ hk => by simpa using hmem.mp hk, fun hb => by simp at hb, fun q => ?_⟩
-    simp only [SetMem, hc]
-    exact put_mem _ _ _ _
-  | some p =>
-    have hp : p.1 = k := by simpa using List.find?_some hf
-    refine ⟨fun hb => by simp at hb, fun _ => hmem.mpr rfl, fun q => ?_⟩
-    simp only [SetMem, hc, hp]
-    exact put_mem _ _ _ _
+      ∀ q, SetMem seen' q ↔ q = k ∨ SetMem seen q :=
+  hashset_insert_mem _ _ _ lawfulEq_pair_u32 h
 
 /-! ### The walk -/
 
