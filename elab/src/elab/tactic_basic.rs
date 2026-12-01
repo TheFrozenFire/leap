@@ -693,16 +693,7 @@ impl<C: Core> Elab<C> {
         let suffix = self.m.n(label);
         let holes = self.collect_goal_holes(t, mark, tag, suffix, false)?;
         match hyp {
-            None => {
-                let target = self.m.instantiate_mvars(target);
-                if target != t {
-                    let ng = self.new_goal_of(g, t);
-                    let u = self.m.get_level(target)?;
-                    let value = self.mk_const_app("id", &[u], &[target, ng]);
-                    self.m.assign(g, value);
-                    goals[0] = self.mvar_id(ng);
-                }
-            }
+            None => goals[0] = self.replace_target_def_eq(g, t)?,
             Some(h) => goals[0] = self.change_local_decl(g, h, t)?,
         }
         goals.splice(1..1, holes);
@@ -783,9 +774,7 @@ impl<C: Core> Elab<C> {
             E::Let(n, _, v, b, nondep) => self.m.st().mk(E::Let(n, t, v, b, nondep)),
             _ => return err("changeLocalDecl: unexpected auxiliary target"),
         };
-        let ng = self.new_goal_of(g, nt);
-        self.m.assign(g2, ng);
-        let ng = self.mvar_id(ng);
+        let ng = self.replace_target_def_eq(g2, nt)?;
         let names: Vec<Name> = reverted.iter().map(|&x| self.m.local_name(lctx0, x)).collect();
         Ok(self.intro_n(ng, reverted.len(), &names, false, true)?.1)
     }

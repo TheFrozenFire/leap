@@ -362,6 +362,55 @@ struct AuxRegistration {
     suspended: Option<decl::AuxRestore>,
 }
 
+/// The module's declarations marked `meta` (Lean's `markMeta`), with an insertion log so environment
+/// checkpoints (`save_env`/`restore_env`/`env_forward`/`replay_env`, `with_discarded_environment`) can
+/// roll back and replay marks in sync with `effects.entries`.
+#[derive(Default, Clone)]
+pub struct MarkedMeta {
+    set: rustc_hash::FxHashSet<Name>,
+    log: Vec<Name>,
+}
+
+impl MarkedMeta {
+    pub fn insert(&mut self, n: Name) -> bool {
+        if self.set.insert(n) {
+            self.log.push(n);
+            true
+        } else {
+            false
+        }
+    }
+
+    pub fn contains(&self, n: &Name) -> bool {
+        self.set.contains(n)
+    }
+
+    pub fn len(&self) -> usize {
+        self.log.len()
+    }
+
+    pub fn clear(&mut self) {
+        self.set.clear();
+        self.log.clear();
+    }
+
+    pub fn truncate(&mut self, len: usize) {
+        for n in self.log.drain(len.min(self.log.len())..) {
+            self.set.remove(&n);
+        }
+    }
+
+    pub fn since(&self, len: usize) -> Vec<Name> {
+        self.log[len.min(self.log.len())..].to_vec()
+    }
+
+    pub fn extend(&mut self, names: &[Name]) {
+        for &n in names {
+            self.insert(n);
+        }
+    }
+}
+
 pub struct Elab<C: Core> {
     /// The lifetime of native term and local-context indices, advanced by `reset`.
     reset_generation: u64,
@@ -555,7 +604,7 @@ pub struct Elab<C: Core> {
     /// definitions are compiled.
     pub implemented_by: Vec<(Name, Name)>,
     /// The module's declarations marked `meta` (Lean's `markMeta`).
-    pub marked_meta: rustc_hash::FxHashSet<Name>,
+    pub marked_meta: MarkedMeta,
     /// The `extraModUses` entries `recordExtraModUseFromDecl` makes, by module, declaration, `isMeta` and the exporting
     /// view: they depend on the module's imports only.
     /// `isBuiltinSimproc`'s answers: Lean's builtin simproc declarations, fixed once its initializers ran.

@@ -68,7 +68,10 @@ enum Diagnostic {
     Pending(Rc<Captured>),
     Ready(env::State),
     /// An exception's `MessageData` Lean code threw, with the live environment it was thrown in, in which it is
-    /// formatted, as Lean's message keeps its environment value.
+    /// formatted, as Lean's message keeps its environment value. `LiveThrown` holds the raw Lean object while the
+    /// current declaration's handles are live and only copies out declaration-local handles if the exception is
+    /// observed or survives to declaration teardown (`freeze`).
+    LiveThrown(env::State, Rc<LiveEnvironment>),
     Thrown(env::State, Rc<LiveEnvironment>),
     Invalid(String),
 }
@@ -157,6 +160,9 @@ impl Captures {
 
     fn record(&mut self, msg: &StructuredMessage) {
         self.has_live();
+        if self.0.len() == self.0.capacity() && self.0.len() >= 64 {
+            self.0.retain(|m| m.strong_count() > 0);
+        }
         self.0.push(Rc::downgrade(&msg.0));
     }
 }
@@ -260,7 +266,7 @@ impl StructuredMessage {
 
     /// Whether the message is Lean code's `MessageData`, formatted in the context of the message that shows it.
     fn is_lean_data(&self) -> bool {
-        matches!(&*self.0.borrow(), Diagnostic::Ready(_) | Diagnostic::Thrown(..))
+        matches!(&*self.0.borrow(), Diagnostic::Ready(_) | Diagnostic::LiveThrown(..) | Diagnostic::Thrown(..))
     }
 
     pub(super) fn needs_reader(&self) -> bool {
@@ -273,16 +279,20 @@ impl StructuredMessage {
     }
 
     /// The `MessageData` (borrowed) of an exception Lean code threw, in the live environment it was thrown in.
+    /// Kept live without copying declaration-local handles so discarded backtracking exceptions (`first`, `try`,
+    /// `repeat'`) pay O(1); materialized into `Thrown` only if observed or surviving declaration teardown.
     pub(super) fn thrown<C: Core>(rt: &mut Rt<MetaHost<C>>, data: Ref<'_>) -> RuntimeResult<Self> {
-        let data = env::State(env::retain_value(rt, data)?.into_raw());
+        let data = env::State::retain(data.raw());
         let environment = Rc::new(LiveEnvironment::capture(&mut rt.host.exts));
-        Ok(Self(Rc::new(std::cell::RefCell::new(Diagnostic::Thrown(data, environment)))))
+        let msg = Self(Rc::new(std::cell::RefCell::new(Diagnostic::LiveThrown(data, environment))));
+        rt.elab().pending_diagnostics.record(&msg);
+        Ok(msg)
     }
 
     /// The live environment a thrown exception's message is formatted in.
     pub(super) fn environment(&self) -> Option<Rc<LiveEnvironment>> {
         match &*self.0.borrow() {
-            Diagnostic::Thrown(_, environment) => Some(environment.clone()),
+            Diagnostic::LiveThrown(_, environment) | Diagnostic::Thrown(_, environment) => Some(environment.clone()),
             _ => None,
         }
     }
@@ -339,6 +349,15 @@ impl StructuredMessage {
     }
 
     fn materialize<C: Core>(&self, rt: &mut Rt<MetaHost<C>>) -> RuntimeResult<()> {
+        let live_thrown = match &*self.0.borrow() {
+            Diagnostic::LiveThrown(data, environment) => Some((data.clone(), environment.clone())),
+            _ => None,
+        };
+        if let Some((data, environment)) = live_thrown {
+            let owned = env::State(env::retain_value(rt, data.ref_handle())?.into_raw());
+            *self.0.borrow_mut() = Diagnostic::Thrown(owned, environment);
+            return Ok(());
+        }
         let deferred = match &*self.0.borrow() {
             Diagnostic::Deferred(deferred) => deferred.clone(),
             _ => return Ok(()),
@@ -398,7 +417,7 @@ impl StructuredMessage {
         }
         self.materialize(rt)?;
         let pending = match &*self.0.borrow() {
-            Diagnostic::Native(..) | Diagnostic::Deferred(_) => unreachable!("materialized diagnostic"),
+            Diagnostic::Native(..) | Diagnostic::Deferred(_) | Diagnostic::LiveThrown(..) => unreachable!("materialized diagnostic"),
             Diagnostic::Ready(data) | Diagnostic::Thrown(data, _) => return Ok(data.clone()),
             Diagnostic::Pending(pending) => pending.clone(),
             Diagnostic::Invalid(error) => return Err(Trap(error.clone())),
@@ -1229,6 +1248,78 @@ mod tests {
             drop(meta);
             assert_eq!(el.command_logged_errors(), ["warning", "term failed"]);
             assert_eq!(el.take_module_messages(), ["2:2-2:3: error: warning", "2:2-2:3: error: term failed"]);
+        }).unwrap().join().unwrap();
+    }
+
+    #[test]
+    #[ignore = "requires LEAP_LEAN_PATH with LeapMeta"]
+    fn thrown_message_stays_live_until_observed_or_frozen() {
+        std::thread::Builder::new().stack_size(crate::stack::STACK_BYTES).spawn(|| {
+            use crate::expr::BI;
+            type Native = crate::meta::Meta;
+            set_imports(&["Lean".into()]);
+            let mut el = Elab::new(Native::new(Store::empty(), Env::new(Vec::new()), Default::default()));
+            el.scope.options.push(("pp.raw".into(), "true".into()));
+            diagnostic_file(&mut el, "Thrown.lean", "test").unwrap();
+
+            let prop = el.m.st.prop();
+            let local_x_name = el.m.n("local_x");
+            let local_x = el.m.push_local(local_x_name, prop, None, BI::Default, false);
+
+            let (surviving, from_isolated, expected_surviving, expected_isolated) = {
+                let mut meta = Meta::enter(&mut el).unwrap();
+                let rt = &mut meta.rt;
+                let of_expr = fun(rt, "Lean.MessageData.ofExpr");
+
+                let x_handle = handles::expr(&mut rt.host, local_x);
+                assert_eq!(unsafe { handles::handle_kind(x_handle.borrow().raw()) }, handles::K_EXPR);
+                assert_ne!(unsafe { external_data(x_handle.borrow().raw()) } & handles::LOCAL, 0);
+                let x_msg_data = env::State(rt.call_borrowing(of_expr, &[x_handle.borrow().raw() as u64]).unwrap() as O);
+
+                // A discarded backtracking exception stays LiveThrown without copying and is pruned on drop.
+                let discarded = StructuredMessage::thrown(rt, x_msg_data.ref_handle()).unwrap();
+                assert!(matches!(&*discarded.0.borrow(), Diagnostic::LiveThrown(..)));
+                assert!(rt.elab().pending_diagnostics.has_live());
+                drop(discarded);
+                assert!(!rt.elab().pending_diagnostics.has_live());
+
+                // A surviving exception stays LiveThrown until observed or frozen at declaration teardown.
+                let surviving = StructuredMessage::thrown(rt, x_msg_data.ref_handle()).unwrap();
+                assert!(matches!(&*surviving.0.borrow(), Diagnostic::LiveThrown(..)));
+
+                // Formatting a second copy while live gives the baseline expected output.
+                let observed_live = StructuredMessage::thrown(rt, x_msg_data.ref_handle()).unwrap();
+                let expected_surviving = observed_live.text(rt);
+                assert!(matches!(&*observed_live.0.borrow(), Diagnostic::Thrown(..)));
+                assert!(matches!(&*surviving.0.borrow(), Diagnostic::LiveThrown(..)));
+
+                // A thrown exception escaping `state::isolated` is materialized before `isolated`'s handles die.
+                let (from_isolated, expected_isolated) = state::isolated(rt, |rt| {
+                    let p = rt.elab().m.st.prop();
+                    let inner_mvar = rt.elab().m.new_mvar(p, crate::meta::MKind::Natural);
+                    let m_handle = handles::expr(&mut rt.host, inner_mvar);
+                    assert_ne!(unsafe { external_data(m_handle.borrow().raw()) } & handles::LOCAL, 0);
+                    let m_msg_data = env::State(rt.call_borrowing(of_expr, &[m_handle.borrow().raw() as u64])? as O);
+                    let msg = StructuredMessage::thrown(rt, m_msg_data.ref_handle())?;
+                    assert!(matches!(&*msg.0.borrow(), Diagnostic::LiveThrown(..)));
+                    let expected = StructuredMessage::thrown(rt, m_msg_data.ref_handle())?.text(rt);
+                    Ok((msg, expected))
+                }).unwrap();
+                assert!(matches!(&*from_isolated.0.borrow(), Diagnostic::Thrown(..)));
+                assert!(matches!(&*surviving.0.borrow(), Diagnostic::LiveThrown(..)));
+                (surviving, from_isolated, expected_surviving, expected_isolated)
+            };
+
+            // Declaration teardown freezes surviving LiveThrown diagnostics before `m.reset()` / `hs.end_declaration()`.
+            el.reset();
+            assert!(matches!(&*surviving.0.borrow(), Diagnostic::Thrown(..)));
+
+            let mut meta = Meta::enter(&mut el).unwrap();
+            let rt = &mut meta.rt;
+            assert_eq!(surviving.text(rt), expected_surviving);
+            assert_eq!(from_isolated.text(rt), expected_isolated);
+            assert!(!expected_surviving.is_empty());
+            assert!(!expected_isolated.is_empty());
         }).unwrap().join().unwrap();
     }
 }
