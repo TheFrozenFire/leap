@@ -24,14 +24,12 @@ inductive FFrame where
   | recr (pos s : Nat) (ls : Array FLevel) (l : FLevel) (ps ms mins is : Array FExpr)
   | quotLift (pos : Nat) (l₁ l₂ : FLevel) (α r β f h : FExpr)
   | quotInd (pos : Nat) (l : FLevel) (α r β f : FExpr)
-  | proj (pos s idx : Nat)
 
 def FFrame.plug (e : FExpr) : FFrame → FExpr
   | .app a => .app e a
   | .recr pos s ls l ps ms mins is => .recr pos s ls l ps ms mins is e
   | .quotLift pos l₁ l₂ α r β f h => .quotLift pos l₁ l₂ α r β f h e
   | .quotInd pos l α r β f => .quotInd pos l α r β f e
-  | .proj pos s idx => .proj pos s idx e
 
 judgement FWHRed : FExpr → FExpr → Prop where
 
@@ -104,13 +102,6 @@ theorem FFrame.denotes {K : FFrame} {e₁ e₂ : FExpr} {e₁' : Expr ζ ℓ n} 
   | quotInd pos l α r β f =>
     have .quotInd hη hl hα hr hβ hf ha := h
     exact ⟨.quotInd _ _ _ _ _ _, _, by rfl, ha, fun h₂ => .quotInd hη hl hα hr hβ hf h₂⟩
-  | proj pos s idx =>
-    have .proj hstruct hη hs hidx he := h
-    rw [Inductive.IsStructure.projTerm_eq_recr]
-    exact ⟨.recr _ _ _ _ _ _ _ _, _, rfl, he, fun h₂ => by
-      change FExpr.Denotes ⟨ζ, E⟩ 0 _ (Expr.recr _ _ _ _ _ _ _ _ _)
-      rw [← Inductive.IsStructure.projTerm_eq_recr]
-      exact .proj hstruct hη hs hidx h₂⟩
 
 theorem FWHRed.denotes {e₁ e₂ : FExpr} {e₁' : Expr ζ ℓ n} :
     FEnv.Denotes F E →

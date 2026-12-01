@@ -1619,6 +1619,246 @@ def testZeroBadIhTargetRejected : Bool :=
     (fun kE => !checkNestedConsistency 200 kE kTPropBadIh)
 #guard testZeroBadIhTargetRejected
 
+/-- Helper for Part B probe assertions: checks `checkDeclRes`, `checkGeneralInductive`, and
+`checkNestedConsistencyRes` on `kI` after precursor declarations `pre`. -/
+def checkZeroProbe (fuel : Nat) (pre : List KDecl) (kI : KInductive)
+    (expectDecl : Except Bool Unit → Bool)
+    (expectGeneral : Bool)
+    (expectNested : Except Bool Unit → Bool) : Bool :=
+  match baseEnv?.bind (checkDecls fuel · pre) with
+  | none => false
+  | some kE =>
+    let dr := match checkDeclRes fuel kE (KDecl.«inductive» kI) with
+      | .ok _ => .ok ()
+      | .error b => .error b
+    expectDecl dr &&
+      (checkGeneralInductive fuel kE kI == expectGeneral) &&
+      expectNested (checkNestedConsistencyRes fuel kE kI)
+
+def isOkUnit : Except Bool Unit → Bool | .ok () => true | _ => false
+def isRejectedUnit : Except Bool Unit → Bool | .error false => true | _ => false
+def isDeclinedUnit : Except Bool Unit → Bool | .error true => true | _ => false
+
+/-- Part B probe P1 (spec row 11 exact): load-bearing `targetNoHere` at `Prop`:
+`StampPP (A : Prop) : Prop → Prop | mk : StampPP A A` (pos 9), then
+`T : Prop | node : StampPP T False → T` (pos 10) is definitely rejected (`.error false`),
+whereas the control replacing constructor index `A` with `True` is accepted. -/
+def kStampPP : KInductive := {
+  nlevels := 0, params := #[.sort lZero], indices := #[#[.sort lZero]], level := lZero,
+  ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[.bvar 0] }]],
+  auxSorts := #[]
+}
+
+def kStampPPCtrl : KInductive := {
+  kStampPP with
+  ctors := #[#[{ ordinary := #[], recursive := #[], targetIndices := #[trueTy] }]]
+}
+
+def kTStampPP : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lZero,
+  ctors := #[#[{
+    ordinary := #[],
+    recursive := #[{ target := .inr 0, tele := #[], indices := #[.ind 0 0 #[] #[] #[]] }],
+    targetIndices := #[]
+  }]],
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 1, levels := #[], params := #[.ind 10 0 #[] #[] #[]],
+    ctors := #[{ ctorNfields := 0, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] }]
+  }]
+}
+
+def testZeroTargetNoHerePinned : Bool :=
+  checkZeroProbe 300 (KDecl.«inductive» kStampPP :: List.nil) kTStampPP isRejectedUnit true isRejectedUnit &&
+  checkZeroProbe 300 (KDecl.«inductive» kStampPPCtrl :: List.nil) kTStampPP isOkUnit true isOkUnit
+#guard testZeroTargetNoHerePinned
+
+/-- Part B probe P2a/P2b: rank failures (self-loop and 2-cycle) on `BRoseP` when `RoseP` omits
+either the head `(M8)` slot or the tail `(M8)` slot are declined (`.error true`), not rejected. -/
+def kRosePWithSlots (pos : Array Nat) (tgt : Array (Sum Nat Nat)) : KInductive := {
+  kRoseP with
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 0, levels := #[],
+    params := #[.ind 10 0 #[] #[.bvar 0] #[]],
+    ctors := #[
+      { ctorNfields := 0, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] },
+      { ctorNfields := 1, ctorNrecFields := 1,
+        ihFieldPos := pos, ihTarget := tgt,
+        ihTele := pos.map (fun _ => #[]), ihIndices := pos.map (fun _ => #[]) }
+    ]
+  }]
+}
+
+def testZeroRankFailureDeclined : Bool :=
+  checkZeroProbe 300 (KDecl.«inductive» kListP :: KDecl.«inductive» (kRosePWithSlots #[1] #[.inr 0]) :: List.nil)
+    kBRoseP isDeclinedUnit true isDeclinedUnit &&
+  checkZeroProbe 300 (KDecl.«inductive» kListP :: KDecl.«inductive» (kRosePWithSlots #[0] #[.inl 0]) :: List.nil)
+    kBRoseP isDeclinedUnit true isDeclinedUnit
+#guard testZeroRankFailureDeclined
+
+/-- Part B probe P3: `ContP (X : Prop) : Type | mk : ((X → Prop) → Prop) → ContP X` under
+`CP : Prop | mk : ContP CP → CP` is definitely rejected (`.error false`). -/
+def kContP1 : KInductive := {
+  nlevels := 0, params := #[.sort lZero], indices := #[#[]], level := lOne,
+  ctors := #[#[{
+    ordinary := #[{ type := .forallE (.forallE (.bvar 0) (.sort lZero)) (.sort lZero), level := lOne }],
+    recursive := #[], targetIndices := #[]
+  }]],
+  auxSorts := #[]
+}
+
+def kCP : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lZero,
+  ctors := #[#[{ ordinary := #[], recursive := #[{ target := .inr 0, tele := #[], indices := #[] }], targetIndices := #[] }]],
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 0, levels := #[], params := #[.ind 10 0 #[] #[] #[]],
+    ctors := #[{ ctorNfields := 1, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] }]
+  }]
+}
+
+def testZeroContRejected : Bool :=
+  checkZeroProbe 300 (KDecl.«inductive» kContP1 :: List.nil) kCP isRejectedUnit true isRejectedUnit
+#guard testZeroContRejected
+
+/-- Part B probe P4: `NegS.{u} (P : Sort u) : Sort u | mk : (P → False) → NegS P` under
+`TS.{u} : Sort u | mk : NegS.{u} TS.{u} → TS.{u}` is definitely rejected (`.error false`). -/
+def kNegS : KInductive := {
+  nlevels := 1, params := #[.sort (.param 0)], indices := #[#[]], level := .param 0,
+  ctors := #[#[{
+    ordinary := #[{ type := .forallE (.bvar 0) (.ind 0 0 #[] #[] #[]), level := lZero }],
+    recursive := #[], targetIndices := #[]
+  }]],
+  auxSorts := #[]
+}
+
+def kTS : KInductive := {
+  nlevels := 1, params := #[], indices := #[#[]], level := .param 0,
+  ctors := #[#[{ ordinary := #[], recursive := #[{ target := .inr 0, tele := #[], indices := #[] }], targetIndices := #[] }]],
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 0, levels := #[.param 0], params := #[.ind 10 0 #[.param 0] #[] #[]],
+    ctors := #[{ ctorNfields := 1, ctorNrecFields := 0, ihFieldPos := #[], ihTarget := #[], ihTele := #[], ihIndices := #[] }]
+  }]
+}
+
+def testZeroSortNegRejected : Bool :=
+  checkZeroProbe 300 (KDecl.«inductive» kNegS :: List.nil) kTS isRejectedUnit true isRejectedUnit
+#guard testZeroSortNegRejected
+
+/-- Part B probe P7: function-typed child `(Nat → A)` with non-empty IH telescope `[Nat]` at
+`Prop` (with IH slot advertised and with IH slot omitted) and `Type` control. -/
+def kFunBox (l : FLevel) : KInductive := {
+  nlevels := 0, params := #[.sort l], indices := #[#[]], level := l,
+  ctors := #[#[{
+    ordinary := #[{ type := .forallE natTy (.bvar 1), level := l }],
+    recursive := #[], targetIndices := #[]
+  }]],
+  auxSorts := #[]
+}
+
+def kTF (l : FLevel) (ihPos : Array Nat) : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := l,
+  ctors := #[#[
+    { ordinary := #[], recursive := #[], targetIndices := #[] },
+    { ordinary := #[], recursive := #[{ target := .inr 0, tele := #[], indices := #[] }], targetIndices := #[] }
+  ]],
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 0, levels := #[], params := #[.ind 10 0 #[] #[] #[]],
+    ctors := #[{
+      ctorNfields := 1, ctorNrecFields := 0,
+      ihFieldPos := ihPos, ihTarget := ihPos.map (fun _ => .inl 0),
+      ihTele := ihPos.map (fun _ => #[natTy]), ihIndices := ihPos.map (fun _ => #[])
+    }]
+  }]
+}
+
+def testZeroFunBoxIhTeleAccepted : Bool :=
+  checkZeroProbe 300 (KDecl.«inductive» (kFunBox lZero) :: List.nil) (kTF lZero #[0]) isOkUnit true isOkUnit &&
+  checkZeroProbe 300 (KDecl.«inductive» (kFunBox lZero) :: List.nil) (kTF lZero #[]) isOkUnit true isOkUnit &&
+  checkZeroProbe 300 (KDecl.«inductive» (kFunBox lOne) :: List.nil) (kTF lOne #[0]) isOkUnit true isOkUnit
+#guard testZeroFunBoxIhTeleAccepted
+
+/-- Part B probe P8: β-specialised dependent function child `FunVec (fun n => T n)` with indexed
+primary `T : Nat → Sort l`, non-empty IH telescope `[Nat]`, and IH index `#0`, at `Prop` and `Type`. -/
+def kFunVec (l : FLevel) : KInductive := {
+  nlevels := 0, params := #[.forallE natTy (.sort l)], indices := #[#[]], level := l,
+  ctors := #[#[{
+    ordinary := #[{ type := .forallE natTy (.app (.bvar 1) (.bvar 0)), level := l }],
+    recursive := #[], targetIndices := #[]
+  }]],
+  auxSorts := #[]
+}
+
+def kT8 (l : FLevel) : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[natTy]], level := l,
+  ctors := #[#[{
+    ordinary := #[{ type := natTy, level := lOne }],
+    recursive := #[{ target := .inr 0, tele := #[], indices := #[] }],
+    targetIndices := #[.bvar 0]
+  }]],
+  auxSorts := #[{
+    containerPos := 9, sort := 0, nindices := 0, levels := #[],
+    params := #[.lam natTy (.ind 10 0 #[] #[] #[.bvar 0])],
+    ctors := #[{
+      ctorNfields := 1, ctorNrecFields := 0,
+      ihFieldPos := #[0], ihTarget := #[.inl 0],
+      ihTele := #[#[natTy]], ihIndices := #[#[.bvar 0]]
+    }]
+  }]
+}
+
+def testZeroFunVecDependentIhAccepted : Bool :=
+  checkZeroProbe 300 (KDecl.«inductive» (kFunVec lZero) :: List.nil) (kT8 lZero) isOkUnit true isOkUnit &&
+  checkZeroProbe 300 (KDecl.«inductive» (kFunVec lOne) :: List.nil) (kT8 lOne) isOkUnit true isOkUnit
+#guard testZeroFunVecDependentIhAccepted
+
+/-- Part B earlier-mutual test (Neon's nit): earlier mutual `Prop` container block
+`(A, B) (X : Prop) : Prop` (`A.mk : B X → A X`, `B.mk : X → B X`, pos 9), followed by
+`TMutAB : Prop | mk : A (B TMutAB) → TMutAB` (pos 10) with aux sorts `A (B TMutAB)`,
+`B (B TMutAB)`, and `B TMutAB`, exercising cross-sort mutual recursion + 2-step rank drop at `Prop`. -/
+def kMutABP : KInductive := {
+  nlevels := 0, params := #[.sort lZero], indices := #[#[], #[]], level := lZero,
+  ctors := #[
+    #[{ ordinary := #[], recursive := #[{ target := .inl 1, tele := #[], indices := #[] }], targetIndices := #[] }],
+    #[{ ordinary := #[{ type := .bvar 0, level := lZero }], recursive := #[], targetIndices := #[] }]
+  ],
+  auxSorts := #[]
+}
+
+def kTMutABP : KInductive := {
+  nlevels := 0, params := #[], indices := #[#[]], level := lZero,
+  ctors := #[#[{
+    ordinary := #[],
+    recursive := #[{ target := .inr 0, tele := #[], indices := #[] }],
+    targetIndices := #[]
+  }]],
+  auxSorts := #[
+    -- aux 0: A (B TMutABP)
+    { containerPos := 9, sort := 0, nindices := 0, levels := #[],
+      params := #[.ind 9 1 #[] #[.ind 10 0 #[] #[] #[]] #[]],
+      ctors := #[{
+        ctorNfields := 0, ctorNrecFields := 1,
+        ihFieldPos := #[0], ihTarget := #[.inr 1], ihTele := #[#[]], ihIndices := #[#[]]
+      }] },
+    -- aux 1: B (B TMutABP)
+    { containerPos := 9, sort := 1, nindices := 0, levels := #[],
+      params := #[.ind 9 1 #[] #[.ind 10 0 #[] #[] #[]] #[]],
+      ctors := #[{
+        ctorNfields := 1, ctorNrecFields := 0,
+        ihFieldPos := #[0], ihTarget := #[.inr 2], ihTele := #[#[]], ihIndices := #[#[]]
+      }] },
+    -- aux 2: B TMutABP
+    { containerPos := 9, sort := 1, nindices := 0, levels := #[],
+      params := #[.ind 10 0 #[] #[] #[]],
+      ctors := #[{
+        ctorNfields := 1, ctorNrecFields := 0,
+        ihFieldPos := #[0], ihTarget := #[.inl 0], ihTele := #[#[]], ihIndices := #[#[]]
+      }] }
+  ]
+}
+
+def testZeroEarlierMutualABTAccepted : Bool :=
+  checkZeroProbe 300 (KDecl.«inductive» kMutABP :: List.nil) kTMutABP isOkUnit true isOkUnit
+#guard testZeroEarlierMutualABTAccepted
+
 /-! ### Stage 3 Memoisation Cache Test -/
 
 /-- Verifies that `convM` populates and hits `equalCache` (including symmetrically and at
