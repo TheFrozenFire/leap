@@ -72,6 +72,7 @@ case ${1:-} in
     printf 'command: %s\n' "$(tr '\0' ' ' < "$J/argv")"
     printf 'directory: %s at %s\n' "$(cat "$J/cwd")" "$(cut -c1-12 "$J/sha")"
     [ ! -e "$J/vm" ] || printf 'slot: %s\n' "$(cat "$J/vm")"
+    [ "$state" != waiting ] || [ ! -e "$J/waiting" ] || cat "$J/waiting"
     printf 'submitted: %s' "$(date -d "@$(cat "$J/submitted")" '+%F %T')"
     [ ! -e "$J/ended" ] || printf ', ended: %s' "$(date -d "@$(cat "$J/ended")" '+%F %T')"
     echo
