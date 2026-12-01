@@ -79,15 +79,15 @@ theorem scoped_eval_closure_step {W : World} {fs : Proof.Core.Functions}
       (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once
         (Proof.Core.body fs)) := by
   rw [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once.eq_body]
-  intro G Δ en en' c σ r hinv hrep hallow h
+  intro G Δ en en' c σ r hinv hrep hbel hallow h
   core_opaque dsimp only [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once.body] at h
-  exact hc.eval_compound hinv hrep hallow h
+  exact hc.eval_compound hinv hrep hbel hallow h
 
 theorem scoped_eval_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     ScopedEvalSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval (Proof.Core.body fs)) := by
   rw [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.eq_body]
-  intro G Δ en en' env1 e σ r hinv hrep hnf hallow h
+  intro G Δ en en' env1 e σ r hinv hrep hbel hnf hallow h
   core_opaque dsimp only [Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.body] at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   simp only [lift, bind_ok] at h
@@ -136,7 +136,7 @@ theorem scoped_eval_step {W : World} {fs : Proof.Core.Functions}
       · exact ⟨G, hp, trivial⟩
       · have hpA : EnginePost W G Δ en { en with depth := d1 } G :=
           hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hinv.trialEvals
-        obtain ⟨G2, hpB, hres⟩ := hc.scoped_eval_c hinv1 hrep hallow hcall
+        obtain ⟨G2, hpB, hres⟩ := hc.scoped_eval_c hinv1 hrep hbel hallow hcall
         have hpC : EnginePost W G2 Δ en2 { en2 with depth := d2 } G2 :=
           hpB.inv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl hpB.inv.trialEvals
         refine ⟨G2, (hpA.trans hpB).trans hpC, ?_⟩
@@ -175,7 +175,7 @@ theorem eval_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     EvalFnSpec W (Proof.Core.eval (Proof.Core.body fs)) := by
   rw [Proof.Core.eval.eq_body]
-  intro G Δ en en' env1 e σ r hinv hrep hallow h
+  intro G Δ en en' env1 e σ r hinv hrep hbel hallow h
   core_opaque dsimp only [Proof.Core.eval.body] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   obtain ⟨nd, hnd, h⟩ := bind_eq_ok h
@@ -195,21 +195,21 @@ theorem eval_step {W : World} {fs : Proof.Core.Functions}
         exact hinv.envOrigin env1 σ i.val v hrep hcell
       · exact fun _ _ _ => .bound hndW hcellA
   | App _ _ | Lam _ _ | Pi _ _ | Let _ _ _ | Proj _ _ _ =>
-    exact hc.eval_memo hinv hrep hallow h
+    exact hc.eval_memo hinv hrep hbel hallow h
   | Free _ | «Sort» _ | Const _ _ | Nat _ | Str _ =>
-    exact hc.eval_leaf hinv hrep hallow h
+    exact hc.eval_leaf hinv hrep hbel hallow h
 
 theorem eval_compound_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     EvalFnSpec W (Proof.Core.eval_compound (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_compound.eq_body]
-  intro G Δ en en' env1 e σ r hinv hrep hallow h
+  intro G Δ en en' env1 e σ r hinv hrep hbel hallow h
   core_opaque dsimp only [Proof.Core.eval_compound.body] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   obtain ⟨nd, hnd, h⟩ := bind_eq_ok h
   have hndW : W.node e = some nd := hinv.world.node vw e nd hvw hnd
   cases nd with
-  | App _ _ => exact hc.eval_app hinv hrep hallow h
+  | App _ _ => exact hc.eval_app hinv hrep hbel hallow h
   | Lam d b =>
     obtain ⟨⟨v1, self1⟩, hpush, h⟩ := bind_eq_ok h
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -229,10 +229,10 @@ theorem eval_compound_step {W : World} {fs : Proof.Core.Functions}
       by rw [hGv1, hevOrig1]; exact LocalOrigin.Refines.refl _,
       fun _ _ _ => .pi hndW ⟨rfl, fun _ _ => rfl⟩ (CEnv.Restricts.refl σ)⟩
   | Let t val body =>
-    exact hc.eval_let hinv hrep hallow hndW h
+    exact hc.eval_let hinv hrep hbel hallow hndW h
   | Proj n1 i s =>
     obtain ⟨⟨r1, self1⟩, hev, h⟩ := bind_eq_ok h
-    obtain ⟨G1, hp1, hevOut⟩ := hc.eval hinv hrep hallow hev
+    obtain ⟨G1, hp1, hevOut⟩ := hc.eval hinv hrep hbel hallow hev
     cases r1 with
     | Err e0 =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -248,7 +248,7 @@ theorem eval_compound_step {W : World} {fs : Proof.Core.Functions}
         huS.trans hrefS
       have hvalAllow : (G1.handles.val val).Allows Δ :=
         huVal Δ (evalOrigin_allows_of_env hallow)
-      obtain ⟨G2, hp2, hprojOut⟩ := hc.project hp1.inv hvalR hvalAllow h
+      obtain ⟨G2, hp2, hprojOut⟩ := hc.project hp1.inv hvalR (hp1.sameD.symm ▸ hscS _ hbel) hvalAllow h
       have hp12 := hp1.trans hp2
       refine ⟨G2, hp12, ?_⟩
       cases r with
@@ -269,10 +269,10 @@ theorem eval_let_loop_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     EvalLetLoopSpec W (Proof.Core.eval_let_loop (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_let_loop.eq_body]
-  intro G Δ en en' env1 e t val body σ r hinv hrep hallow hndW h
+  intro G Δ en en' env1 e t val body σ r hinv hrep hbel hallow hndW h
   core_opaque dsimp only [Proof.Core.eval_let_loop.body] at h
   obtain ⟨⟨r1, self1⟩, hev1, h⟩ := bind_eq_ok h
-  obtain ⟨G1, hp1, hev1Out⟩ := hc.eval hinv hrep hallow hev1
+  obtain ⟨G1, hp1, hev1Out⟩ := hc.eval hinv hrep hbel hallow hev1
   cases r1 with
   | Err e0 =>
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
@@ -313,11 +313,13 @@ theorem eval_let_loop_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
     obtain ⟨ndB, hndB, h⟩ := bind_eq_ok h
     have hndBW : W.node body = some ndB := hp2.inv.world.node vw body ndB hvw hndB
+    have hbel2 : (σ.push aVal).Below self2.d.val :=
+      hp12.sameD.symm ▸ CEnv.Below.push hbel (hscV _ hbel)
     have hbodyRes : EvalResult W G2 Δ self2 en' env2 body (σ.push aVal) r := by
       cases ndB with
-      | Let t' v1 b1 => exact hc.eval_let_loop hp2.inv hrep2 henv2Allow hndBW h
+      | Let t' v1 b1 => exact hc.eval_let_loop hp2.inv hrep2 hbel2 henv2Allow hndBW h
       | Bound _ | Free _ | «Sort» _ | Const _ _ | App _ _ | Lam _ _ | Pi _ _ | Nat _ | Str _ | Proj _ _ _ =>
-        exact hc.eval hp2.inv hrep2 henv2Allow h
+        exact hc.eval hp2.inv hrep2 hbel2 henv2Allow h
     obtain ⟨G3, hp3, hbodyOut⟩ := hbodyRes
     have hp13 := hp12.trans hp3
     refine ⟨G3, hp13, ?_⟩
@@ -341,8 +343,8 @@ theorem eval_let_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     EvalLetSpec W (Proof.Core.eval_let (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_let.eq_body]
-  intro G Δ en en' env1 e t val body σ r hinv hrep hallow hndW h
+  intro G Δ en en' env1 e t val body σ r hinv hrep hbel hallow hndW h
   core_opaque dsimp only [Proof.Core.eval_let.body] at h
-  exact hc.eval_let_loop hinv hrep hallow hndW h
+  exact hc.eval_let_loop hinv hrep hbel hallow hndW h
 
 end Layered.Nbe.Physical

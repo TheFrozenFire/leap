@@ -69,7 +69,7 @@ theorem eval_leaf_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     EvalFnSpec W (Proof.Core.eval_leaf (Proof.Core.body fs)) := by
   rw [Proof.Core.eval_leaf.eq_body]
-  intro G Δ en en' env1 e σ r hinv hrep hallow h
+  intro G Δ en en' env1 e σ r hinv hrep _hbel hallow h
   core_opaque dsimp only [Proof.Core.eval_leaf.body] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   obtain ⟨nd, hnd, h⟩ := bind_eq_ok h

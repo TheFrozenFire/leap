@@ -396,7 +396,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     ApplyManyLoopSpec W (Proof.Core.apply_many_loop (Proof.Core.body fs)) := by
   rw [Proof.Core.apply_many_loop.eq_body]
-  intro G Δ en en' args f i e1 c1 vf argCodes r hinv hreadF hargs hi hallowF hallowArgs h
+  intro G Δ en en' args f i e1 c1 vf argCodes r hinv hreadF hargs hi hbelF hbelArgs hallowF hallowArgs h
   core_opaque dsimp only [Proof.Core.apply_many_loop.body] at h
   have hlenEq : (Slice.len args).val = args.val.length := rfl
   have hargsLen : argCodes.length = args.val.length := (List.Forall₂.length_eq hargs).symm
@@ -514,7 +514,11 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
                         rw [forall₂_valOrigin_eq hp1.ghost hargs u (List.mem_of_mem_drop huDrop)]
                         exact hallowArgs u huDrop
                       obtain ⟨G2, hp2, hrecOut⟩ := hc.apply_many_loop hp1.inv hf1R hargs1
-                        (by omega) (by rw [hGf1]; trivial) hdrop1Allow h
+                        (by omega) CVal.Below.nat
+                        (fun a ha => hp1.sameD.symm ▸ hbelArgs a (by
+                          rw [drop_eq_cons_of_getElem? hgetA]
+                          exact List.mem_cons_of_mem _ (hi2Val ▸ ha)))
+                        (by rw [hGf1]; trivial) hdrop1Allow h
                       refine ⟨G2, hp1.trans hp2, ?_⟩
                       cases r with
                       | Err _ => trivial
@@ -567,7 +571,7 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
       cases hreadF with
       | @lam _ _ _ _ σ1 hv hσ1 =>
         rw [hsv] at hv; cases hv
-        obtain ⟨hlamUs, _, hlamFree⟩ := hinv.closureOrigin f d env1 body (.inl hsv)
+        obtain ⟨hlamUs, _, hlamFree⟩ := hinv.closureOrigin.1 f d env1 body (.inl hsv)
         obtain ⟨⟨⟨env2, body1, next⟩, self1⟩, hent, hs⟩ := bind_eq_ok hs
         obtain ⟨hnextGt, hnextLe, G1, σ', hp1, hrep', huEnv', hbel', hfree', hder'⟩ :=
           enter_lams_spec (d := d) hinv hσ1 hargs hilt hoAllow (hlamUs.trans hoSplit.2.1) hargUsO hent
@@ -582,8 +586,13 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
             have hcΔ' : Δ'.context = c := by rw [hfc] at hF'; exact hF'
             change Δ'.context = Δ.context; omega
           · simp only [hfb, ↓reduceIte]; exact huEnv'
+        have hbelσ' : σ'.Below self1.d.val :=
+          hp1.sameD.symm ▸ hbel' en.d.val (CVal.Below.lam_inv hbelF) (fun a ha =>
+            hbelArgs a (by
+              rw [drop_split_take_drop argCodes i.val next.val (by omega)]
+              exact List.mem_append_left _ ha))
         obtain ⟨⟨r1, self2⟩, hev, hs⟩ := bind_eq_ok hs
-        obtain ⟨G2, hp2, hevOut⟩ := hc.eval hp1.inv hrep' (huEnv' Δ hoAllow) hev
+        obtain ⟨G2, hp2, hevOut⟩ := hc.eval hp1.inv hrep' hbelσ' (huEnv' Δ hoAllow) hev
         have hp12 := hp1.trans hp2
         cases r1 with
         | Err e0 =>
@@ -607,7 +616,11 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
             rw [forall₂_valOrigin_eq hp12.ghost hargs u (List.mem_of_mem_drop huDrop)]
             exact hallowArgs u huDrop
           obtain ⟨G3, hp3, hrecOut⟩ := hc.apply_many_loop hp2.inv hvalR hargs2
-            hnextLe (huValO Δ hoAllow) hdrop2Allow h
+            hnextLe (hp2.sameD.symm ▸ hscVal _ hbelσ')
+            (fun a ha => hp12.sameD.symm ▸ hbelArgs a (by
+              rw [drop_split_take_drop argCodes i.val next.val (by omega)]
+              exact List.mem_append_right _ ha))
+            (huValO Δ hoAllow) hdrop2Allow h
           refine ⟨G3, hp12.trans hp3, ?_⟩
           cases r with
           | Err _ => trivial
@@ -646,8 +659,10 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
       obtain ⟨a_i, hgetA, hv2R⟩ := forall₂_getElem_some' hargs hgetV2
       have hv2Mem : v2 ∈ args.val.drop i.val := by
         rw [drop_eq_cons_of_getElem? hgetV2]; exact List.mem_cons_self ..
+      have hbelAi : a_i.Below en.d.val :=
+        hbelArgs a_i (by rw [drop_eq_cons_of_getElem? hgetA]; exact List.mem_cons_self ..)
       obtain ⟨⟨r1, self1⟩, happ, hs⟩ := bind_eq_ok hs
-      obtain ⟨G1, hp1, happOut⟩ := hc.apply hinv hreadF hv2R hallowF (hallowArgs v2 hv2Mem) happ
+      obtain ⟨G1, hp1, happOut⟩ := hc.apply hinv hreadF hv2R hbelF hbelAi hallowF (hallowArgs v2 hv2Mem) happ
       cases r1 with
       | Err e0 =>
         cases Result.ok_injective hs
@@ -671,7 +686,11 @@ theorem apply_many_loop_step {W : World} {fs : Proof.Core.Functions}
           rw [forall₂_valOrigin_eq hp1.ghost hargs u (List.mem_of_mem_drop huDrop)]
           exact hallowArgs u huDrop
         obtain ⟨G2, hp2, hrecOut⟩ := hc.apply_many_loop hp1.inv hvalR hargs1
-          (by omega) (huValO Δ hoAllow) hdrop1Allow h
+          (by omega) (hp1.sameD.symm ▸ hscVal _ ⟨hbelF, hbelAi⟩)
+          (fun a ha => hp1.sameD.symm ▸ hbelArgs a (by
+            rw [drop_eq_cons_of_getElem? hgetA]
+            exact List.mem_cons_of_mem _ (hi2Val ▸ ha)))
+          (huValO Δ hoAllow) hdrop1Allow h
         refine ⟨G2, hp1.trans hp2, ?_⟩
         cases r with
         | Err _ => trivial
@@ -712,17 +731,17 @@ theorem apply_many_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     ApplyManySpec W (Proof.Core.apply_many (Proof.Core.body fs)) := by
   rw [Proof.Core.apply_many.eq_body]
-  intro G Δ en en' f args vf argCodes r hinv hreadF hargs hallowF hallowArgs h
+  intro G Δ en en' f args vf argCodes r hinv hreadF hargs hbelF hbelArgs hallowF hallowArgs h
   core_opaque dsimp only [Proof.Core.apply_many.body] at h
-  have hres := hc.apply_many_loop hinv hreadF hargs (Nat.zero_le _) hallowF
-    (by simpa using hallowArgs) h
+  have hres := hc.apply_many_loop hinv hreadF hargs (Nat.zero_le _) hbelF
+    (by simpa using hbelArgs) hallowF (by simpa using hallowArgs) h
   simpa using hres
 
 theorem apply_spine_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     ApplySpineSpec W (Proof.Core.apply_spine (Proof.Core.body fs)) := by
   rw [Proof.Core.apply_spine.eq_body]
-  intro G Δ en en' f sp vf args bvs r hinv hreadF hspR hbvs hallowF hallowBvs h
+  intro G Δ en en' f sp vf args bvs r hinv hreadF hspR hbvs hbelF hbelArgs hallowF hallowBvs h
   core_opaque dsimp only [Proof.Core.apply_spine.body] at h
   by_cases hsp0 : sp = 0#u32
   · subst hsp0
@@ -758,7 +777,7 @@ theorem apply_spine_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨bvs', hbvs', hforB⟩ := SpineHandles.of_reads hspR
     have hbvsEq : bvs' = bvs := hbvs'.functional hbvs
     subst hbvsEq
-    have hres := hc.apply_many hinv hreadF (hsl1Val.symm ▸ hforB) hallowF
+    have hres := hc.apply_many hinv hreadF (hsl1Val.symm ▸ hforB) hbelF hbelArgs hallowF
       (fun u hu => hallowBvs u (hsl1Val ▸ hu)) h
     simpa [hsl1Val] using hres
 

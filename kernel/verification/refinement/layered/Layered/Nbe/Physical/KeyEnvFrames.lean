@@ -698,7 +698,7 @@ theorem intern_frame_spec {W G Δ} {en en' : nbe.Engine} {env1 f : nbe.EnvId}
         trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
         spinesPos := hinv.spinesPos }
     refine ⟨G, σ.sparseWindow (maskIndices 64 m.val) 0 fnd.len.val, fnd,
-      ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+      ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
       hfRep.mono hx, hfndGet, hfsNe, hnotDense, hlen64, hmEq, rfl, ?_, ?_, hfu.trans hcapRef⟩
     · refine ⟨rfl, fun i a hc => ?_⟩
       rw [CEnv.sparseWindow_cell] at hc
@@ -915,7 +915,7 @@ theorem intern_frame_spec {W G Δ} {en en' : nbe.Engine} {env1 f : nbe.EnvId}
         (hinv.cache.constSubstLists.mono hx (fun _ _ h => h))
         (hinv.cache.substLevels.mono hx rfl) (hinv.cache.substLists.mono hx rfl)
         ⟨hinv.cache.extended.mono hx (fun _ h => h), hinv.cache.extendedOrigin_mono hx hg (fun _ h => h)⟩
-        hch1 (hinv.cache.substRoots_mono hx hg rfl) rfl hkey1
+        hch1 (hinv.cache.substRoots_mono hx hg rfl) rfl hkey1 rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
     have henvsRead1 : EnvsReadOK (EngineRd en1) := by
       refine ⟨fun e0 nd he0 => ?_, ?_⟩
       · simp only [Rd.envAt, Option.map_eq_some_iff] at he0
@@ -1000,7 +1000,7 @@ theorem intern_frame_spec {W G Δ} {en en' : nbe.Engine} {env1 f : nbe.EnvId}
         trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl
         spinesPos := hinv.spinesPos }
     refine ⟨G', σ.sparseWindow (maskIndices 64 m.val) 0 i4.val, newNode,
-      ⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
+      ⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩,
       hrepNew, hnewGet, hstartNe, hstartNotDense, hi4Le64, rfl, rfl, ?_, ?_, hGi2 ▸ hcapRef⟩
     · refine ⟨rfl, fun i a hc => ?_⟩
       rw [CEnv.sparseWindow_cell] at hc
@@ -1843,7 +1843,7 @@ theorem Inv.setPruned {W G Δ} {en : nbe.Engine} {env1 f : nbe.EnvId}
       (hinv.cache.constSubstLists.mono hx (fun _ _ h => h))
       (hinv.cache.substLevels.mono hx rfl) (hinv.cache.substLists.mono hx rfl)
       ⟨hinv.cache.extended.mono hx (fun _ h => h), hinv.cache.extendedOrigin_mono hx (.refl _ _) (fun _ h => h)⟩
-      hch' (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl hkey'
+      hch' (hinv.cache.substRoots_mono hx (.refl _ _) rfl) rfl hkey' rfl (hinv.cache.substIds.mono hx (fun _ _ h => h))
   have henvsRead' : EnvsReadOK (EngineRd en') := by
     refine ⟨fun e0 nd he0 => ?_, ?_⟩
     · rw [henvAtEq] at he0
@@ -1879,7 +1879,7 @@ theorem Inv.setPruned {W G Δ} {en : nbe.Engine} {env1 f : nbe.EnvId}
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
       spinesPos := hinv.spinesPos }
-  exact ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+  exact ⟨hinv', hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem array_index_range_to_val_k {α : Type} {n : Usize} {a : Array α n} {e : Usize} {sl : Slice α}
     (h : core.array.Array.index (core.ops.index.IndexSlice

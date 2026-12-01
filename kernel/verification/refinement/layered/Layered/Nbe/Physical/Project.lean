@@ -76,6 +76,7 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
     {G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32} {vs : CVal}
     {r : core.result.Result nbe.V nbe.Failure}
     (hinv : Inv W G Δ en) (hread : ReadsVal (EngineRd en) s vs)
+    (hbel : vs.Below en.d.val)
     (hallow : (G.handles.val s).Allows Δ)
     (h : (do
       let v2 ← nbe.Engine.view en
@@ -244,18 +245,19 @@ private theorem project_stage2 {W : World} {fs : Proof.Core.Functions}
                           have hsRead2 : ReadsVal (EngineRd en) s (.neutral (.const c us .Constructor) args) :=
                             Reads.neutral hsv (.const hlvls) hspR
                           obtain ⟨G3, hp2, hctOut⟩ := hc.checked_type
-                            hinv hsRead2 hallow hct
+                            hinv hsRead2 hbel hallow hct
                           cases r2 with
                           | Err e0 =>
                             obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
                             exact ⟨G3, hp2, trivial⟩
                           | Ok val2 =>
-                            obtain ⟨τA, hval2R, _, hval2Us, hscEv⟩ := hctOut
+                            obtain ⟨τA, hval2R, hscA, hval2Us, hscEv⟩ := hctOut
                             have hsOrig3 : G3.handles.val s = G.handles.val s :=
                               hp2.ghost.vals s _ hsv
                             obtain ⟨⟨r3, self4⟩, hpt, h⟩ := bind_eq_ok h
                             obtain ⟨G4, hp3, hptOut⟩ := hc.projection_type
                               hp2.inv (hsRead2.mono hp2.ext) hval2R
+                              (hp2.sameD.symm ▸ hbel) (hp2.sameD.symm ▸ hscA _ hbel)
                               (hsOrig3 ▸ hallow) (hval2Us Δ hallow) hpt
                             have hp13 := hp2.trans hp3
                             cases r3 with
@@ -361,7 +363,7 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     ProjectSpec W (Proof.Core.project (Proof.Core.body fs)) := by
   rw [Proof.Core.project.eq_body]
-  intro G Δ en en' s n i vs r hinv hread hallow h
+  intro G Δ en en' s n i vs r hinv hread hbel hallow h
   core_opaque dsimp only [Proof.Core.project.body] at h
   obtain ⟨vw, hvw, h⟩ := bind_eq_ok h
   obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
@@ -393,7 +395,7 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨vc, hcRead, hclC, hGc, hscEv⟩ := hscOut
           obtain ⟨⟨r1, self2⟩, hwh, hs1⟩ := bind_eq_ok hs1
           obtain ⟨G2, hp2, hwhOut⟩ := hc.whnf
-            hp1.inv hcRead (by rw [hGc]; trivial) hwh
+            hp1.inv hcRead (hclC _) (by rw [hGc]; trivial) hwh
           have hp12 := hp1.trans hp2
           cases r1 with
           | Err e0 =>
@@ -405,7 +407,7 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
             obtain ⟨vc', hval1R, hscW, huW, hwhEv⟩ := hwhOut
             have hval1Allow : (G2.handles.val val1).Allows Δ := by
               rw [hGc] at huW; exact huW Δ trivial
-            obtain ⟨G3, hp3, hst2⟩ := project_stage2 hc hp2.inv hval1R hval1Allow h
+            obtain ⟨G3, hp3, hst2⟩ := project_stage2 hc hp2.inv hval1R (hscW _ (hclC _)) hval1Allow h
             refine ⟨G3, hp12.trans hp3, ?_⟩
             cases r with
             | Err _ => trivial
@@ -425,6 +427,6 @@ theorem project_step {W : World} {fs : Proof.Core.Functions}
       rw [hsv] at hv; cases hv
   | «Sort» _ | Nat _ | Neutral _ _ | Lam _ _ _ | Pi _ _ _ | LamType _ _ _ | Unused =>
     cases Result.ok_injective hs1
-    exact project_stage2 hc hinv hread hallow h
+    exact project_stage2 hc hinv hread hbel hallow h
 
 end Layered.Nbe.Physical

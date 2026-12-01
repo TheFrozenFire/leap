@@ -124,7 +124,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     WhnfWalkLoop0Spec W (Proof.Core.whnf_walk_loop0 (Proof.Core.body fs)) := by
   rw [Proof.Core.whnf_walk_loop0.eq_body]
-  intro G Δ en v0 cur trail e1 c1 slot hd sp aCur out hinv hget hneu hread hallow htrail h
+  intro G Δ en v0 cur trail e1 c1 slot hd sp aCur out hinv hget hneu hread hbel hallow htrail h
   core_opaque dsimp only [Proof.Core.whnf_walk_loop0.body] at h
   simp only [lift, bind_ok] at h
   obtain ⟨s, hs, h1⟩ := bind_eq_ok h
@@ -164,7 +164,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
   · -- Cache miss: call `Proof.Core.step fs en cur true`
     simp only [hhit, Bool.false_eq_true, ↓reduceIte] at hs1
     obtain ⟨⟨r0, self1⟩, hstep, hs1⟩ := bind_eq_ok hs1
-    obtain ⟨G1, hp1, hstepOut⟩ := hc.step hinv hread hallow hstep
+    obtain ⟨G1, hp1, hstepOut⟩ := hc.step hinv hread hbel hallow hstep
     cases r0 with
     | Err e2 =>
       have hs1Eq : s1 = .inr (.inr (.Err e2, self1)) := (Result.ok_injective hs1).symm
@@ -239,7 +239,7 @@ theorem whnf_walk_loop0_step {W : World} {fs : Proof.Core.Functions}
               exact ⟨sl1, hd, sp, aCur, hget1, hneu1, hread.mono hp1.ext, hsc1,
                 hcurOrig1.symm ▸ hu1, hcurOrig1.symm ▸ hwhnf1⟩
           obtain ⟨hrecErr, hrecOk⟩ := hc.whnf_walk_loop0
-            hp1.inv hgetR1 hslR1Val hb1R (hu1 Δ hallow) htrail1 h2
+            hp1.inv hgetR1 hslR1Val hb1R (hp1.sameD.symm ▸ hsc1 _ hbel) (hu1 Δ hallow) htrail1 h2
           constructor
           · intro res en' hout
             obtain ⟨G2, err, rfl, hp2⟩ := hrecErr res en' hout
@@ -281,7 +281,7 @@ theorem whnf_walk_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     NeutralWhnfSpec W (Proof.Core.whnf_walk (Proof.Core.body fs)) := by
   rw [Proof.Core.whnf_walk.eq_body]
-  intro G Δ en en' v slot hd sp a r hinv hget hneu hread hallow h
+  intro G Δ en en' v slot hd sp a r hinv hget hneu hread hbel hallow h
   core_opaque dsimp only [Proof.Core.whnf_walk.body] at h
   obtain ⟨trail, hnew, h1⟩ := bind_eq_ok h
   have htrEmpty : trail.data.val = [] := by
@@ -290,7 +290,7 @@ theorem whnf_walk_step {W : World} {fs : Proof.Core.Functions}
     rfl
   obtain ⟨s, hloop0, h2⟩ := bind_eq_ok h1
   obtain ⟨hErr, hOk⟩ := hc.whnf_walk_loop0
-    hinv hget hneu hread hallow (fun _ hmem => by rw [htrEmpty] at hmem; cases hmem) hloop0
+    hinv hget hneu hread hbel hallow (fun _ hmem => by rw [htrEmpty] at hmem; cases hmem) hloop0
   cases s with
   | inr p =>
     obtain ⟨res, e1⟩ := p
@@ -319,7 +319,7 @@ theorem scoped_whnf_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     NeutralWhnfSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_whnf (Proof.Core.body fs)) := by
   rw [Proof.Core.Kernel.nbe.reduction.Engine.scoped_whnf.eq_body]
-  intro G Δ en en' v slot hd sp a r hinv hget hneu hread hallow h
+  intro G Δ en en' v slot hd sp a r hinv hget hneu hread hbel hallow h
   core_opaque dsimp only [Proof.Core.Kernel.nbe.reduction.Engine.scoped_whnf.body] at h
   obtain ⟨cp, hcp, h1⟩ := bind_eq_ok h
   obtain ⟨i1, _, h2⟩ := bind_eq_ok h1
@@ -334,7 +334,7 @@ theorem scoped_whnf_step {W : World} {fs : Proof.Core.Functions}
     hinv.of_control rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl htrial1
   obtain ⟨⟨result, self1⟩, hwalk, h5⟩ := bind_eq_ok h4
   obtain ⟨G1, hpWalk, hwalkOut⟩ := hc.whnf_walk
-    hpPrep.inv hget hneu hread hallow hwalk
+    hpPrep.inv hget hneu hread hbel hallow hwalk
   have hp01 : EnginePost W G Δ en self1 G1 := hpPrep.trans hpWalk
   obtain ⟨b, _, h6⟩ := bind_eq_ok h5
   obtain ⟨adm, _, h7⟩ := bind_eq_ok h6
@@ -409,7 +409,7 @@ theorem scoped_whnf_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨hpRest, hbOut2⟩ := checkpoint_restore_spec
             (en1' := { self1 with admission := adm, first_trial_env := nbe.NONE, trial_evals := v2 })
             hinv hcp hp01
-            ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hv2Empty⟩
+            ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hv2Empty⟩
             hget hneu hread houtLt hbOut hsc (hvOrig1.symm ▸ hu) (hvOrig1.symm ▸ hev) hrest
           exact ⟨G1, hpRest, bOut, hbOut2, hsc, hu, hev⟩
         · cases Result.ok_injective hs1
@@ -420,7 +420,7 @@ theorem observe_whnf_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     ObserveWhnfSpec W (Proof.Core.observe_whnf (Proof.Core.body fs)) := by
   rw [Proof.Core.observe_whnf.eq_body]
-  intro G Δ en en' v nm start slot hd sp a r hinv hget hneu hread hallow h
+  intro G Δ en en' v nm start slot hd sp a r hinv hget hneu hread hbel hallow h
   core_opaque dsimp only [Proof.Core.observe_whnf.body] at h
   obtain ⟨b, _, h1⟩ := bind_eq_ok h
   obtain ⟨s, hs, h2⟩ := bind_eq_ok h1
@@ -429,7 +429,7 @@ theorem observe_whnf_step {W : World} {fs : Proof.Core.Functions}
     obtain ⟨⟨result, self1⟩, hwalk, h3⟩ := bind_eq_ok h2
     obtain ⟨b1, _, h4⟩ := bind_eq_ok h3
     obtain ⟨G1, hp1, hwalkOut⟩ := hc.whnf_walk
-      hinv hget hneu hread hallow hwalk
+      hinv hget hneu hread hbel hallow hwalk
     cases b1 with
     | false =>
       obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h4)
@@ -476,14 +476,14 @@ theorem observe_whnf_step {W : World} {fs : Proof.Core.Functions}
               · cases Result.ok_injective hs2
           · cases Result.ok_injective hs1
       · cases Result.ok_injective hs
-    exact hc.scoped_whnf hinv hget hneu hread hallow hscoped
+    exact hc.scoped_whnf hinv hget hneu hread hbel hallow hscoped
 
 /-- Physical-gate step theorem for `nbe.Engine.whnf` on `Proof.Core`. -/
 theorem whnf_step {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     WhnfSpec W (Proof.Core.whnf (Proof.Core.body fs)) := by
   rw [Proof.Core.whnf.eq_body]
-  intro G Δ en en' v a r hinv hread hallow h
+  intro G Δ en en' v a r hinv hread hbel hallow h
   core_opaque dsimp only [Proof.Core.whnf.body] at h
   obtain ⟨vw, hvw, h1⟩ := bind_eq_ok h
   obtain ⟨v2, hv2, h2⟩ := bind_eq_ok h1
@@ -519,7 +519,7 @@ theorem whnf_step {W : World} {fs : Proof.Core.Functions}
     · simp only [hhit, Bool.false_eq_true, ↓reduceIte] at h4
       by_cases hin : en.in_whnf = true
       · simp only [hin, ↓reduceIte] at h4
-        exact hc.whnf_walk hinv hget hslVal hread hallow h4
+        exact hc.whnf_walk hinv hget hslVal hread hbel hallow h4
       · simp only [hin, Bool.false_eq_true, ↓reduceIte] at h4
         have hinvT : Inv W G Δ { en with in_whnf := true } :=
           (hinv.of_control (en' := { en with in_whnf := true })
@@ -532,7 +532,7 @@ theorem whnf_step {W : World} {fs : Proof.Core.Functions}
           obtain ⟨⟨res, self1⟩, hwk, hret⟩ := bind_eq_ok hcall
           obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
           exact whnf_in_whnf_toggle hinv
-            (hc.whnf_walk hinvT hget hslVal hread hallow hwk)
+            (hc.whnf_walk hinvT hget hslVal hread hbel hallow hwk)
         split at h4
         · split at h4
           · obtain ⟨v3, _, h4⟩ := bind_eq_ok h4
@@ -546,7 +546,7 @@ theorem whnf_step {W : World} {fs : Proof.Core.Functions}
                   obtain ⟨⟨res, self1⟩, hobs, hret⟩ := bind_eq_ok h4
                   obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hret)
                   exact whnf_in_whnf_toggle hinv
-                    (hc.observe_whnf hinvT hget hslVal hread hallow hobs)
+                    (hc.observe_whnf hinvT hget hslVal hread hbel hallow hobs)
                 | Opaque | Inductive | Constructor | Recursor | QuotMk | QuotLift | QuotInd =>
                   exact hwalkTail h4
               | Var _ _ | Local _ | Proj _ _ _ => exact hwalkTail h4

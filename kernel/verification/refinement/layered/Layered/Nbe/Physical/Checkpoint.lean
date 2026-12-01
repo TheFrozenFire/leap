@@ -359,6 +359,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
     (hen1' : en1'.s = en1.s ∧ en1'.env = en1.env ∧ en1'.t = en1.t ∧ en1'.nodes = en1.nodes ∧
              en1'.«meta» = en1.«meta» ∧ en1'.known = en1.known ∧ en1'.locals = en1.locals ∧
              en1'.params = en1.params ∧ en1'.scope = en1.scope ∧ en1'.unsafe_ = en1.unsafe_ ∧
+             en1'.context = en1.context ∧ en1'.d = en1.d ∧
              en1'.trial_evals.val = [])
     (hgetIn : en0.s.vals.val[input.val]? = some slot)
     (hneuIn : slot.val = .Neutral hd sp)
@@ -376,7 +377,7 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
     hcpSubIds, hcpLits, hcpSubLev, hcpSubList, hcpEval, hcpConsts, hcpConstInf, hcpConstSubL,
     hcpCt, hcpUnf, hcpInf, hcpTypes, hcpChecked, hcpStr, hcpProps, hcpEq, hcpUneq, hcpIncong, _,
     hcpLocEval⟩ := checkpoint_new_spec hcp
-  obtain ⟨hs1, henv1, ht1, hnodes1, hmeta1, hknown1, hlocs1, hpar1, hsc1, huns1, htrial1⟩ := hen1'
+  obtain ⟨hs1, henv1, ht1, hnodes1, hmeta1, hknown1, hlocs1, hpar1, hsc1, huns1, hctx1, hd1, htrial1⟩ := hen1'
   unfold nbe.reduction.ReductionCheckpoint.restore at hrest
   obtain ⟨ni, hni, hrest⟩ := bind_eq_ok hrest
   obtain ⟨tEval, htEval, hrest⟩ := bind_eq_ok hrest
@@ -745,17 +746,23 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           (fun _ _ h => .inl h)
           (fun _ _ _ h => hcpSpEnvs ▸ h)
           (fun _ _ h => hcpSpKeys ▸ h)
+        levelEqs := fun a' b' r' hlk => by
+          rw [hs1] at hlk
+          obtain ⟨u, v, hu, hv, ht, hf⟩ := hpost1.inv.cache.levelEqs a' b' r' hlk
+          exact ⟨u, v, by simpa [Rd.LvlReads, hs1] using hu, by simpa [Rd.LvlReads, hs1] using hv, ht, hf⟩
+        substIds := hinv0.cache.substIds.mono hx02 (fun _ _ h => hcpSubIds ▸ h)
         lists0 := by rw [hs1]; exact hpost1.inv.cache.lists0
         spines0 := by rw [hspEq]; exact hinv0.cache.spines0 }
   refine ⟨⟨?_, hx02, hpost1.ghost,
     henv1.trans hpost1.sameEnv, ht1.trans hpost1.sameT, hnodes1.trans hpost1.sameNodes,
     hmeta1.trans hpost1.sameMeta, hknown1.trans hpost1.sameKnown, hlocs1.trans hpost1.sameLocalsVec,
     by rw [hs1]; exact hpost1.sameContext, hpar1.trans hpost1.sameParams,
-    hsc1.trans hpost1.sameScope, huns1.trans hpost1.sameUnsafe⟩, hbOut0.mono hx02⟩
+    hsc1.trans hpost1.sameScope, huns1.trans hpost1.sameUnsafe,
+    hctx1.trans hpost1.sameSynContext, hd1.trans hpost1.sameD⟩, hbOut0.mono hx02⟩
   exact
     { world := hinv0.world.of_same_static (ht1.trans hpost1.sameT) (hnodes1.trans hpost1.sameNodes)
         (hmeta1.trans hpost1.sameMeta) (henv1.trans hpost1.sameEnv) (hknown1.trans hpost1.sameKnown)
-        (hlocs1.trans hpost1.sameLocalsVec)
+        (hlocs1.trans hpost1.sameLocalsVec) (hctx1.trans hpost1.sameSynContext)
       levels := by rw [hs1]; exact hpost1.inv.levels
       clearable := hcl2
       localEvalClearable := hcpLocEval ▸ hinv0.localEvalClearable
@@ -772,9 +779,12 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
       envOrigin := envOrigin_same_envs hinv0.envOrigin hinv0.envsRead hx02 hpost1.ghost rfl
       valsClass := fun u h0 sp0 n ls c hsv hh =>
         hinv0.valsClass u h0 sp0 n ls c (hslotEq u ▸ hsv) hh
-      closureOrigin := fun u d env1 body hsv =>
+      closureOrigin := ⟨fun u d env1 body hsv =>
         closureOrigin_existing hinv0.closureOrigin hinv0.valsRead hpost1.ghost
-          (by rcases hsv with h1 | h1; exact .inl (hslotEq u ▸ h1); exact .inr (hslotEq u ▸ h1))
+          (by rcases hsv with h1 | h1; exact .inl (hslotEq u ▸ h1); exact .inr (hslotEq u ▸ h1)),
+        fun u d env1 body hsv =>
+        closureOrigin_lamType_existing hinv0.closureOrigin hinv0.valsRead hpost1.ghost
+          (hslotEq u ▸ hsv)⟩
       neuOrigin := fun u h0 sp0 vs hsv hsp =>
         -- Every neutral in `en2` has the exact same slot and spine as in `en0`!
         have hsv0 : (EngineRd en0).slotVal u = some (.Neutral h0 sp0) := hslotEq u ▸ hsv

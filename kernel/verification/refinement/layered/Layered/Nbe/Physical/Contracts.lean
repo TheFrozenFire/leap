@@ -1,5 +1,6 @@
 import Layered.Nbe.Physical.CoreBodies
 import Layered.Nbe.Physical.Checkpoint
+import Layered.Nbe.Physical.InvBatchB
 
 /-!
 # Route L Physical-Half Contracts on the 178-Component `Proof.Core` Block
@@ -313,7 +314,8 @@ def EvalFnSpec (W : World)
     (fn : nbe.Engine → nbe.EnvId → U32 → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
     {r : core.result.Result nbe.V nbe.Failure},
-    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → (G.handles.env env1).Allows Δ →
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
+    (G.handles.env env1).Allows Δ →
     fn en env1 e = ok (r, en') →
     EvalResult W G Δ en en' env1 e σ r
 
@@ -321,7 +323,8 @@ def EvalClosureSpec (W : World)
     (fn : (nbe.EnvId × U32) → nbe.Engine → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {c : nbe.EnvId × U32} {σ : CEnv}
     {r : core.result.Result nbe.V nbe.Failure},
-    Inv W G Δ en → EnvRep (EngineRd en) c.1 σ → (G.handles.env c.1).Allows Δ →
+    Inv W G Δ en → EnvRep (EngineRd en) c.1 σ → σ.Below en.d.val →
+    (G.handles.env c.1).Allows Δ →
     fn c en = ok (r, en') →
     EvalResult W G Δ en en' c.1 c.2 σ r
 
@@ -342,6 +345,7 @@ def ApplySpec (W : World)
   ∀ {G Δ} {en en' : nbe.Engine} {f a : nbe.V} {vf va : CVal}
     {r : core.result.Result nbe.V nbe.Failure},
     Inv W G Δ en → ReadsVal (EngineRd en) f vf → ReadsVal (EngineRd en) a va →
+    vf.Below en.d.val → va.Below en.d.val →
     (G.handles.val f).Allows Δ → (G.handles.val a).Allows Δ →
     fn en f a = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
@@ -359,6 +363,7 @@ def ApplySpineSpec (W : World)
     {args : List CVal} {vs : List nbe.V} {r : core.result.Result nbe.V nbe.Failure},
     Inv W G Δ en → ReadsVal (EngineRd en) f vf →
     Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
+    vf.Below en.d.val → (∀ a ∈ args, a.Below en.d.val) →
     (G.handles.val f).Allows Δ → (∀ u ∈ vs, (G.handles.val u).Allows Δ) →
     fn en f sp = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
@@ -375,7 +380,7 @@ def ProjectSpec (W : World)
     (fn : nbe.Engine → nbe.V → U32 → U32 → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32} {vs : CVal}
     {r : core.result.Result nbe.V nbe.Failure},
-    Inv W G Δ en → ReadsVal (EngineRd en) s vs → (G.handles.val s).Allows Δ →
+    Inv W G Δ en → ReadsVal (EngineRd en) s vs → vs.Below en.d.val → (G.handles.val s).Allows Δ →
     fn en s n i = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
@@ -403,7 +408,7 @@ def CheckedTypeSpec (W : World)
     (fn : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
     {r : core.result.Result nbe.V nbe.Failure},
-    Inv W G Δ en → ReadsVal (EngineRd en) v a → (G.handles.val v).Allows Δ →
+    Inv W G Δ en → ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
     fn en v = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
@@ -419,6 +424,7 @@ def ProjTypeSpec (W : World)
   ∀ {G Δ} {en en' : nbe.Engine} {s st : nbe.V} {n i : U32} {check : Bool}
     {a A : CVal} {r : core.result.Result nbe.V nbe.Failure},
     Inv W G Δ en → ReadsVal (EngineRd en) s a → ReadsVal (EngineRd en) st A →
+    a.Below en.d.val → A.Below en.d.val →
     (G.handles.val s).Allows Δ → (G.handles.val st).Allows Δ →
     fn en s st n i check = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
@@ -446,7 +452,7 @@ def StepSpec (W : World)
     (fn : nbe.Engine → nbe.V → Bool → Result ((core.result.Result (Option nbe.V) nbe.Failure) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {whnfFlag : Bool} {a : CVal}
     {r : core.result.Result (Option nbe.V) nbe.Failure},
-    Inv W G Δ en → ReadsVal (EngineRd en) v a → (G.handles.val v).Allows Δ →
+    Inv W G Δ en → ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
     fn en v whnfFlag = ok (r, en') →
     StepResult W G Δ en en' v a r
 
@@ -456,7 +462,7 @@ def StepClosureSpec (W : World)
   ∀ {G Δ} {en en' : nbe.Engine} {hd : nbe.Head} {sp : U32} {v : nbe.V} {whnfFlag : Bool}
     {a : CVal} {r : core.result.Result (Option nbe.V) nbe.Failure},
     Inv W G Δ en → (EngineRd en).slotVal v = some (.Neutral hd sp) →
-    ReadsVal (EngineRd en) v a → (G.handles.val v).Allows Δ →
+    ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
     fn (hd, sp, v, whnfFlag) en = ok (r, en') →
     StepResult W G Δ en en' v a r
 
@@ -468,6 +474,7 @@ def UnfoldSpec (W : World)
     {r : core.result.Result (Option nbe.V) nbe.Failure},
     Inv W G Δ en → (EngineRd en).LvlsReads lvls us →
     Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
+    (∀ a ∈ args, a.Below en.d.val) →
     W.ClassIs n .Definition → (∀ u ∈ vs, (G.handles.val u).Allows Δ) →
     fn en n lvls sp whnfFlag = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
@@ -489,6 +496,7 @@ def IotaSpec (W : World)
     {r : core.result.Result (Option nbe.V) nbe.Failure},
     Inv W G Δ en → (EngineRd en).LvlsReads lvls us →
     Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
+    (∀ a ∈ args, a.Below en.d.val) →
     W.ClassIs n .Recursor → (∀ u ∈ vs, (G.handles.val u).Allows Δ) →
     fn en n lvls sp = ok (r, en') →
     ∃ G', EnginePost W G Δ en en' G' ∧
@@ -510,6 +518,7 @@ def QuotSpec (W : World)
     {r : core.result.Result (Option nbe.V) nbe.Failure},
     Inv W G Δ en → (EngineRd en).LvlsReads lvls us →
     Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
+    (∀ a ∈ args, a.Below en.d.val) →
     (c = .QuotLift ∨ c = .QuotInd) → W.ClassIs n c →
     (∀ u ∈ vs, (G.handles.val u).Allows Δ) →
     fn en n lvls sp = ok (r, en') →
@@ -538,7 +547,7 @@ def WhnfSpec (W : World)
     (fn : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
     {r : core.result.Result nbe.V nbe.Failure},
-    Inv W G Δ en → ReadsVal (EngineRd en) v a → (G.handles.val v).Allows Δ →
+    Inv W G Δ en → ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
     fn en v = ok (r, en') →
     WhnfResult W G Δ en en' v a r
 
@@ -547,7 +556,7 @@ def NeutralWhnfSpec (W : World)
   ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {slot : nbe.Slot} {hd : nbe.Head} {sp : U32}
     {a : CVal} {r : core.result.Result nbe.V nbe.Failure},
     Inv W G Δ en → en.s.vals.val[v.val]? = some slot → slot.val = .Neutral hd sp →
-    ReadsVal (EngineRd en) v a → (G.handles.val v).Allows Δ →
+    ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
     fn en v = ok (r, en') →
     WhnfResult W G Δ en en' v a r
 
@@ -558,7 +567,7 @@ def ObserveWhnfSpec (W : World)
     {slot : nbe.Slot} {hd : nbe.Head} {sp : U32}
     {a : CVal} {r : core.result.Result nbe.V nbe.Failure},
     Inv W G Δ en → en.s.vals.val[v.val]? = some slot → slot.val = .Neutral hd sp →
-    ReadsVal (EngineRd en) v a → (G.handles.val v).Allows Δ →
+    ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
     fn en v nm start = ok (r, en') →
     WhnfResult W G Δ en en' v a r
 
@@ -582,7 +591,7 @@ def WhnfWalkLoop0Spec (W : World)
     {out : _root_.Sum (nbe.Engine × nbe.V × smallvec.SmallVec (Array nbe.V 8#usize) nbe.V × U32)
       ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)},
     Inv W G Δ en → en.s.vals.val[cur.val]? = some slot → slot.val = .Neutral hd sp →
-    ReadsVal (EngineRd en) cur aCur → (G.handles.val cur).Allows Δ →
+    ReadsVal (EngineRd en) cur aCur → aCur.Below en.d.val → (G.handles.val cur).Allows Δ →
     TrailOK W G en cur aCur trail.data.val →
     fn en v0 cur trail e1 c1 = ok out →
     (∀ res en', out = _root_.Sum.inr (res, en') →
@@ -601,7 +610,8 @@ def EvalLetLoopSpec (W : World)
       Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e t val body : U32} {σ : CEnv}
     {r : core.result.Result nbe.V nbe.Failure},
-    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → (G.handles.env env1).Allows Δ →
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
+    (G.handles.env env1).Allows Δ →
     W.node e = some (.Let t val body) →
     fn val en env1 body = ok (r, en') →
     EvalResult W G Δ en en' env1 e σ r
@@ -611,7 +621,8 @@ def EvalLetSpec (W : World)
       Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e t val body : U32} {σ : CEnv}
     {r : core.result.Result nbe.V nbe.Failure},
-    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → (G.handles.env env1).Allows Δ →
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
+    (G.handles.env env1).Allows Δ →
     W.node e = some (.Let t val body) →
     fn en env1 val body = ok (r, en') →
     EvalResult W G Δ en en' env1 e σ r
@@ -625,6 +636,7 @@ def ApplyManyLoopSpec (W : World)
     Inv W G Δ en → ReadsVal (EngineRd en) f vf →
     List.Forall₂ (ReadsVal (EngineRd en)) args.val argCodes →
     i.val ≤ args.val.length →
+    vf.Below en.d.val → (∀ a ∈ argCodes.drop i.val, a.Below en.d.val) →
     (G.handles.val f).Allows Δ →
     (∀ u ∈ args.val.drop i.val, (G.handles.val u).Allows Δ) →
     fn args en f i e1 c1 = ok (r, en') →
@@ -647,6 +659,7 @@ def ApplyManySpec (W : World)
     {vf : CVal} {argCodes : List CVal} {r : core.result.Result nbe.V nbe.Failure},
     Inv W G Δ en → ReadsVal (EngineRd en) f vf →
     List.Forall₂ (ReadsVal (EngineRd en)) args.val argCodes →
+    vf.Below en.d.val → (∀ a ∈ argCodes, a.Below en.d.val) →
     (G.handles.val f).Allows Δ →
     (∀ u ∈ args.val, (G.handles.val u).Allows Δ) →
     fn en f args = ok (r, en') →
@@ -689,6 +702,7 @@ def EvalLamArgsLoopSpec (W : World)
     {body : U32} {σ_arg σ_lam : CEnv} {o : LocalOrigin}
     {r : core.result.Result (nbe.EnvId × U32 × Usize) nbe.Failure},
     Inv W G Δ en → EnvRep (EngineRd en) env1 σ_arg → EnvRep (EngineRd en) lenv σ_lam →
+    σ_arg.Below en.d.val → σ_lam.Below en.d.val →
     i.val ≤ args.val.length →
     o.Allows Δ →
     UsableBy o (G.handles.env env1) →
@@ -704,6 +718,7 @@ def EvalLamArgsSpec (W : World)
     {body : U32} {σ_arg σ_lam : CEnv} {o : LocalOrigin}
     {r : core.result.Result (nbe.EnvId × U32 × Usize) nbe.Failure},
     Inv W G Δ en → EnvRep (EngineRd en) env1 σ_arg → EnvRep (EngineRd en) lenv σ_lam →
+    σ_arg.Below en.d.val → σ_lam.Below en.d.val →
     i.val ≤ args.val.length →
     o.Allows Δ →
     UsableBy o (G.handles.env env1) →
@@ -732,6 +747,7 @@ def EvalAppNeutralPre (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine)
     (preVs : List nbe.V) (preVals : List CVal) : Prop :=
   Inv W G Δ en ∧
   EnvRep (EngineRd en) env1 σ ∧
+  σ.Below en.d.val ∧
   (G.handles.env env1).Allows Δ ∧
   i.val ≤ args.val.length ∧
   (∀ a ∈ args.val.take i.val, HasFree W a → HasFree W e) ∧
@@ -774,7 +790,8 @@ def EvalAppLoopSpec (W : World)
     {f : nbe.V} {i : Usize} {e1 : env.Environment} {c1 : synthetic.Context}
     {σ : CEnv} {vf : CVal}
     {out : _root_.Sum ((core.result.Result nbe.V nbe.Failure) × nbe.Engine) (nbe.V × nbe.Engine)},
-    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → (G.handles.env env1).Allows Δ →
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
+    (G.handles.env env1).Allows Δ →
     i.val ≤ args.val.length →
     ReadsVal (EngineRd en) f vf → ScopedBy σ.Below vf →
     UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val f) →
@@ -886,7 +903,8 @@ def EvalAppLoop4Spec (W : World)
     {s2 : Slice expr_ast.Node} {s3 : Slice scope_backend.Meta}
     {e3 : env.Environment} {c3 : synthetic.Context}
     {σ : CEnv} {vf : CVal} {r : core.result.Result nbe.V nbe.Failure},
-    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → (G.handles.env env1).Allows Δ →
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
+    (G.handles.env env1).Allows Δ →
     i.val ≤ args.val.length →
     ReadsVal (EngineRd en) f vf → ScopedBy σ.Below vf →
     UsableBy (evalOrigin W Δ G.handles env1 e) (G.handles.val f) →
@@ -933,6 +951,370 @@ def EvalAppLoop6Spec (W : World)
     fn en env1 e head args n lvls cls n1 lvls1 cls1 i vals c0 i1 e1 c1 s0 s1 e2 c2 = ok (r, en') →
     EvalAppNeutralPost W G Δ en en' env1 e args i σ ch base preVals r
 
+/-! ### 4b. Batch B Component Contracts (`Domains`, `ValueType`, `SortProp`, and Forward Callees) -/
+
+/-- Semantic code represented by an `nbe.Ty` (either an evaluated value or a delayed term). -/
+inductive TyCode where
+  | val (a : CVal)
+  | term (σ : CEnv) (e : U32)
+
+def TyCode.Below (k : Nat) : TyCode → Prop
+  | .val a => a.Below k
+  | .term σ _ => σ.Below k
+
+inductive TyRep (R : Rd) : nbe.Ty → TyCode → Prop where
+  | val {v a} : ReadsVal R v a → TyRep R (.Value v) (.val a)
+  | term {env1 e σ} : EnvRep R env1 σ → TyRep R (.Term env1 e) (.term σ e)
+
+noncomputable def tyOrigin (W : World) (Δ : Ctx) (H : Handles) : nbe.Ty → LocalOrigin
+  | .Value v => H.val v
+  | .Term env1 e => evalOrigin W Δ H env1 e
+
+def tyAllows (H : Handles) (Δ : Ctx) : nbe.Ty → Prop
+  | .Value v => (H.val v).Allows Δ
+  | .Term env1 _ => (H.env env1).Allows Δ
+
+def TyEvalEv (W : World) (L : LocalTable) (o : LocalOrigin) : TyCode → CVal → Prop
+  | .val a, b => b = a
+  | .term σ e, b => Evidence W L o (.eval σ e b)
+
+/-- Representation of an `nbe.Pi` handle as a `CVal` satisfying `IsPi P` at origin `o`. -/
+def PiRep (W : World) (G : Ghost) (R : Rd) (pi : nbe.Pi) (P : CVal) (o : LocalOrigin) : Prop :=
+  match pi with
+  | .Term env1 d b =>
+    ∃ σ, EnvRep R env1 σ ∧ P = .pi d σ b ∧
+      UsableBy o (G.handles.env env1) ∧
+      (HasFree W d → ∃ c, o = .dependent c) ∧
+      (HasFree W b → ∃ c, o = .dependent c)
+  | .Closure p env1 b =>
+    ∃ d σ, R.slotVal p = some (.Pi d env1 b) ∧ ReadsVal R p P ∧
+      P = .pi d σ b ∧ EnvRep R env1 σ ∧ UsableBy o (G.handles.val p)
+  | .Value p =>
+    ∃ d D env1 σ b, R.slotVal p = some (.LamType d env1 b) ∧ ReadsVal R p P ∧
+      P = .lamType D σ b ∧ EnvRep R env1 σ ∧ UsableBy o (G.handles.val p)
+
+theorem PiRep.isPi {W G R pi P o} (h : PiRep W G R pi P o) : IsPi P := by
+  cases pi with
+  | Term env1 d b => obtain ⟨_, _, rfl, _⟩ := h; trivial
+  | Closure p env1 b => obtain ⟨_, _, _, _, rfl, _⟩ := h; trivial
+  | Value p => obtain ⟨_, _, _, _, _, _, _, rfl, _⟩ := h; trivial
+
+def LamDomainSpec (W : World)
+    (fn : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) v a →
+    ((∃ d σ b, a = .lam d σ b) ∨ IsPi a) →
+    a.Below en.d.val → (G.handles.val v).Allows Δ →
+    fn en v = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok d =>
+        ∃ D, ReadsVal (EngineRd en') d D ∧ ScopedBy a.Below D ∧
+          UsableBy (G.handles.val v) (G'.handles.val d) ∧
+          Evidence W G'.locals (G.handles.val v) (.dom a D)
+
+def TyValueSpec (W : World)
+    (fn : nbe.Engine → nbe.Ty → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {t : nbe.Ty} {tc : TyCode}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → TyRep (EngineRd en) t tc → tc.Below en.d.val → tyAllows G.handles Δ t →
+    fn en t = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok v =>
+        ∃ b, ReadsVal (EngineRd en') v b ∧ ScopedBy (fun k => tc.Below k) b ∧
+          UsableBy (tyOrigin W Δ G.handles t) (G'.handles.val v) ∧
+          TyEvalEv W G'.locals (tyOrigin W Δ G.handles t) tc b
+
+def TyPiSpec (W : World)
+    (fn : nbe.Engine → nbe.Ty → Result ((core.result.Result nbe.Pi nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {t : nbe.Ty} {tc : TyCode}
+    {r : core.result.Result nbe.Pi nbe.Failure},
+    Inv W G Δ en → TyRep (EngineRd en) t tc → tc.Below en.d.val → tyAllows G.handles Δ t →
+    fn en t = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok pi =>
+        ∃ T0 P, PiRep W G' (EngineRd en') pi P (tyOrigin W Δ G.handles t) ∧
+          ScopedBy (fun k => tc.Below k) P ∧
+          TyEvalEv W G'.locals (tyOrigin W Δ G.handles t) tc T0 ∧
+          Evidence W G'.locals (tyOrigin W Δ G.handles t) (.whnf T0 P)
+
+def PiDomainSpec (W : World)
+    (fn : nbe.Engine → nbe.Pi → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {pi : nbe.Pi} {P : CVal} {o : LocalOrigin}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → PiRep W G (EngineRd en) pi P o → P.Below en.d.val → o.Allows Δ →
+    fn en pi = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok d =>
+        ∃ D, ReadsVal (EngineRd en') d D ∧ ScopedBy P.Below D ∧
+          UsableBy o (G'.handles.val d) ∧
+          Evidence W G'.locals o (.dom P D)
+
+def PiApplySpec (W : World)
+    (fn : nbe.Engine → nbe.Pi → nbe.V → Result ((core.result.Result nbe.Ty nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {pi : nbe.Pi} {a : nbe.V} {P va : CVal} {o : LocalOrigin}
+    {r : core.result.Result nbe.Ty nbe.Failure},
+    Inv W G Δ en → PiRep W G (EngineRd en) pi P o → ReadsVal (EngineRd en) a va →
+    P.Below en.d.val → va.Below en.d.val → o.Allows Δ → (G.handles.val a).Allows Δ →
+    fn en pi a = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok ty =>
+        ∃ tc, TyRep (EngineRd en') ty tc ∧
+          (∀ k, P.Below k → va.Below k → tc.Below k) ∧
+          UsableBy (o.join (G.handles.val a)) (tyOrigin W Δ G'.handles ty) ∧
+          tyAllows G'.handles Δ ty ∧
+          (∀ T, TyEvalEv W G'.locals (o.join (G.handles.val a)) tc T →
+            Evidence W G'.locals (o.join (G.handles.val a)) (.inst P va T))
+
+def InstantiateSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {p a : nbe.V} {vp va : CVal}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) p vp → IsPi vp → ReadsVal (EngineRd en) a va →
+    vp.Below en.d.val → va.Below en.d.val →
+    (G.handles.val p).Allows Δ → (G.handles.val a).Allows Δ →
+    fn en p a = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok out =>
+        ∃ τ, ReadsVal (EngineRd en') out τ ∧
+          ScopedBy (fun k => vp.Below k ∧ va.Below k) τ ∧
+          UsableBy ((G.handles.val p).join (G.handles.val a)) (G'.handles.val out) ∧
+          Evidence W G'.locals ((G.handles.val p).join (G.handles.val a)) (.inst vp va τ)
+
+def ConstTypeSpec (W : World)
+    (fn : nbe.Engine → U32 → nbe.List → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.List} {us : List Lvl}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → (EngineRd en).LvlsReads levels us →
+    fn en n levels = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok v =>
+        ∃ T, ReadsVal (EngineRd en') v T ∧ Closed T ∧ G'.handles.val v = .independent ∧
+          Evidence W G'.locals .independent (.constType n us T)
+
+def HeadTypeSpec (W : World)
+    (fn : nbe.Engine → nbe.Head → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {h : nbe.Head} {ch : CHead}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → Reads (EngineRd en) .head h ch →
+    (CVal.neutral ch []).Below en.d.val →
+    (headOrigin G (EngineRd en) h).Allows Δ →
+    fn en h = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok t =>
+        ∃ T, ReadsVal (EngineRd en') t T ∧ ScopedBy (CVal.neutral ch []).Below T ∧
+          UsableBy (headOrigin G (EngineRd en) h) (G'.handles.val t) ∧
+          Evidence W G'.locals (headOrigin G (EngineRd en) h) (.headTy .io ch T)
+
+def ValueTypeSpec (W : World)
+    (fn : nbe.Engine → nbe.V → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {v : nbe.V} {a : CVal}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) v a → a.Below en.d.val → (G.handles.val v).Allows Δ →
+    fn en v = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy a.Below τ ∧
+          UsableBy (G.handles.val v) (G'.handles.val t) ∧
+          Evidence W G'.locals (G.handles.val v) (.vtype .io a τ)
+
+def SpineTypeSpec (W : World)
+    (fn : nbe.Engine → nbe.Head → U32 → Bool → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {h : nbe.Head} {sp : U32} {check : Bool}
+    {ch : CHead} {args : List CVal} {vs : List nbe.V} {o : LocalOrigin}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → Reads (EngineRd en) .head h ch →
+    Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
+    (CVal.neutral ch args).Below en.d.val →
+    o.Allows Δ → UsableBy o (headOrigin G (EngineRd en) h) →
+    (∀ u ∈ vs, UsableBy o (G.handles.val u)) →
+    fn en h sp check = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy (CVal.neutral ch args).Below τ ∧
+          UsableBy o (G'.handles.val t) ∧
+          (if check then ScopedEvidence W G' o Δ.scope (.vtype .full (.neutral ch args) τ)
+           else Evidence W G'.locals o (.vtype .io (.neutral ch args) τ))
+
+def ValueTypeClosureSpec (W : World)
+    (fn : (nbe.Head × U32) → nbe.Engine → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {h : nbe.Head} {sp : U32}
+    {ch : CHead} {args : List CVal} {vs : List nbe.V} {o : LocalOrigin}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → Reads (EngineRd en) .head h ch →
+    Reads (EngineRd en) .spine sp args → SpineHandles (EngineRd en) sp vs →
+    (CVal.neutral ch args).Below en.d.val →
+    o.Allows Δ → UsableBy o (headOrigin G (EngineRd en) h) →
+    (∀ u ∈ vs, UsableBy o (G.handles.val u)) →
+    fn (h, sp) en = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy (CVal.neutral ch args).Below τ ∧
+          UsableBy o (G'.handles.val t) ∧
+          Evidence W G'.locals o (.vtype .io (.neutral ch args) τ)
+
+def StringTypeSpec (W : World)
+    (fn : nbe.Engine → nbe.V → Bool → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {s : nbe.V} {check : Bool} {e : U32}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) s (.str e) →
+    fn en s check = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ Closed τ ∧ G'.handles.val t = .independent ∧
+          (if check then ScopedEvidence W G' .independent Δ.scope (.stringType .full (.str e) τ)
+           else Evidence W G'.locals .independent (.stringType .io (.str e) τ))
+
+def InferSpec (W : World)
+    (fn : nbe.Engine → Bool → nbe.EnvId → U32 → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {check : Bool} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
+    {r : core.result.Result nbe.V nbe.Failure},
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
+    (G.handles.env env1).Allows Δ →
+    fn en check env1 e = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok t =>
+        ∃ τ, ReadsVal (EngineRd en') t τ ∧ ScopedBy σ.Below τ ∧
+          UsableBy (evalOrigin W Δ G.handles env1 e) (G'.handles.val t) ∧
+          (if check then ScopedEvidence W G' (evalOrigin W Δ G.handles env1 e) Δ.scope (.infer .full σ e τ)
+           else Evidence W G'.locals (evalOrigin W Δ G.handles env1 e) (.infer .io σ e τ))
+
+def SortLevelResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
+    (t : nbe.V) (a : CVal) (r : core.result.Result U32 nbe.Failure) : Prop :=
+  ∃ G', EnginePost W G Δ en en' G' ∧
+    match r with
+    | .Err _ => True
+    | .Ok l =>
+      ∃ u, (EngineRd en').LvlReads l u ∧ Evidence W G'.locals (G.handles.val t) (.whnf a (.sort u))
+
+def SortLevelSpec (W : World)
+    (fn : nbe.Engine → nbe.V → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {t : nbe.V} {a : CVal}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) t a → a.Below en.d.val → (G.handles.val t).Allows Δ →
+    fn en t = ok (r, en') →
+    SortLevelResult W G Δ en en' t a r
+
+def ValueSortLevelSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {ty source : nbe.V} {a : CVal}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) ty a → a.Below en.d.val → (G.handles.val ty).Allows Δ →
+    fn en ty source = ok (r, en') →
+    SortLevelResult W G Δ en en' ty a r
+
+def SourceSortLevelSpec (W : World)
+    (fn : nbe.Engine → nbe.V → nbe.EnvId → U32 → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {t : nbe.V} {env1 : nbe.EnvId} {source : U32} {a : CVal}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) t a → a.Below en.d.val → (G.handles.val t).Allows Δ →
+    fn en t env1 source = ok (r, en') →
+    SortLevelResult W G Δ en en' t a r
+
+def TypeLevelResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
+    (ty : nbe.V) (a : CVal) (r : core.result.Result U32 nbe.Failure) : Prop :=
+  ∃ G', EnginePost W G Δ en en' G' ∧
+    match r with
+    | .Err _ => True
+    | .Ok l =>
+      ∃ u, (EngineRd en').LvlReads l u ∧ Evidence W G'.locals (G.handles.val ty) (.level a u)
+
+def TypeLevelSpec (W : World)
+    (fn : nbe.Engine → nbe.V → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {ty : nbe.V} {a : CVal}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) ty a → a.Below en.d.val → (G.handles.val ty).Allows Δ →
+    fn en ty = ok (r, en') →
+    TypeLevelResult W G Δ en en' ty a r
+
+def TypeLevelClosureSpec (W : World)
+    (fn : nbe.V → nbe.Engine → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {ty : nbe.V} {a : CVal}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) ty a → a.Below en.d.val → (G.handles.val ty).Allows Δ →
+    fn ty en = ok (r, en') →
+    TypeLevelResult W G Δ en en' ty a r
+
+def TypeLevelInnerClosureSpec (W : World)
+    (fn : nbe.V → (nbe.Engine × nbe.V) → Result ((core.result.Result U32 nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {c x : nbe.V} {P vx : CVal}
+    {r : core.result.Result U32 nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) c P → IsPi P → ReadsVal (EngineRd en) x vx →
+    P.Below en.d.val → vx.Below en.d.val →
+    (G.handles.val c).Allows Δ → (G.handles.val x).Allows Δ →
+    fn c (en, x) = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok l =>
+        ∃ B u, Evidence W G'.locals ((G.handles.val c).join (G.handles.val x)) (.inst P vx B) ∧
+          (EngineRd en').LvlReads l u ∧
+          Evidence W G'.locals ((G.handles.val c).join (G.handles.val x)) (.level B u)
+
+def IsPropResult (W : World) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
+    (ty : nbe.V) (a : CVal) (r : core.result.Result Bool nbe.Failure) : Prop :=
+  ∃ G', EnginePost W G Δ en en' G' ∧
+    match r with
+    | .Err _ => True
+    | .Ok b => Evidence W G'.locals (G.handles.val ty) (.isProp a b)
+
+def IsPropTypeSpec (W : World)
+    (fn : nbe.Engine → nbe.V → Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {ty : nbe.V} {a : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) ty a → a.Below en.d.val → (G.handles.val ty).Allows Δ →
+    fn en ty = ok (r, en') →
+    IsPropResult W G Δ en en' ty a r
+
+def IsPropTypeClosureSpec (W : World)
+    (fn : nbe.V → nbe.Engine → Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {ty : nbe.V} {a : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) ty a → a.Below en.d.val → (G.handles.val ty).Allows Δ →
+    fn ty en = ok (r, en') →
+    IsPropResult W G Δ en en' ty a r
+
+def IsPropTypeInnerClosureSpec (W : World)
+    (fn : nbe.V → (nbe.Engine × nbe.V) → Result ((core.result.Result Bool nbe.Failure) × nbe.Engine)) : Prop :=
+  ∀ {G Δ} {en en' : nbe.Engine} {c x : nbe.V} {P vx : CVal}
+    {r : core.result.Result Bool nbe.Failure},
+    Inv W G Δ en → ReadsVal (EngineRd en) c P → IsPi P → ReadsVal (EngineRd en) x vx →
+    P.Below en.d.val → vx.Below en.d.val →
+    (G.handles.val c).Allows Δ → (G.handles.val x).Allows Δ →
+    fn c (en, x) = ok (r, en') →
+    ∃ G', EnginePost W G Δ en en' G' ∧
+      match r with
+      | .Err _ => True
+      | .Ok b =>
+        ∃ B, Evidence W G'.locals ((G.handles.val c).join (G.handles.val x)) (.inst P vx B) ∧
+          Evidence W G'.locals ((G.handles.val c).join (G.handles.val x)) (.isProp B b)
+
 /-! ### 5. Simultaneous `CoreContract` and Admissibility on `Proof.Core` -/
 
 /-- Contract for `scoped_eval` (called only from `eval_memo` on free-variable-free expressions). -/
@@ -941,7 +1323,8 @@ def ScopedEvalSpec (W : World)
       Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=
   ∀ {G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {e : U32} {σ : CEnv}
     {r : core.result.Result nbe.V nbe.Failure},
-    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → ¬ HasFree W e → (G.handles.env env1).Allows Δ →
+    Inv W G Δ en → EnvRep (EngineRd en) env1 σ → σ.Below en.d.val →
+    ¬ HasFree W e → (G.handles.env env1).Allows Δ →
     fn en env1 e = ok (r, en') →
     EvalResult W G Δ en en' env1 e σ r
 
@@ -1026,6 +1409,28 @@ structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   whnf_walk : NeutralWhnfSpec W (Proof.Core.whnf_walk fs)
   whnf_walk_loop0 : WhnfWalkLoop0Spec W (Proof.Core.whnf_walk_loop0 fs)
   scoped_whnf : NeutralWhnfSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_whnf fs)
+  lam_domain : LamDomainSpec W (Proof.Core.lam_domain fs)
+  ty_value : TyValueSpec W (Proof.Core.ty_value fs)
+  ty_pi : TyPiSpec W (Proof.Core.ty_pi fs)
+  pi_domain : PiDomainSpec W (Proof.Core.pi_domain fs)
+  pi_apply : PiApplySpec W (Proof.Core.pi_apply fs)
+  instantiate : InstantiateSpec W (Proof.Core.instantiate fs)
+  const_type : ConstTypeSpec W (Proof.Core.const_type fs)
+  head_type : HeadTypeSpec W (Proof.Core.head_type fs)
+  value_type : ValueTypeSpec W (Proof.Core.value_type fs)
+  value_type_c : ValueTypeClosureSpec W (Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs)
+  spine_type : SpineTypeSpec W (Proof.Core.spine_type fs)
+  string_type : StringTypeSpec W (Proof.Core.string_type fs)
+  infer : InferSpec W (Proof.Core.infer fs)
+  value_sort_level : ValueSortLevelSpec W (Proof.Core.value_sort_level fs)
+  source_sort_level : SourceSortLevelSpec W (Proof.Core.source_sort_level fs)
+  sort_level : SortLevelSpec W (Proof.Core.sort_level fs)
+  type_level : TypeLevelSpec W (Proof.Core.type_level fs)
+  type_level_c : TypeLevelClosureSpec W (Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once fs)
+  type_level_cc : TypeLevelInnerClosureSpec W (Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once fs)
+  is_prop_type : IsPropTypeSpec W (Proof.Core.is_prop_type fs)
+  is_prop_type_c : IsPropTypeClosureSpec W (Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFailure.call_once fs)
+  is_prop_type_cc : IsPropTypeInnerClosureSpec W (Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs)
 
 private theorem EvalFnSpec_adm (W : World) : Lean.Order.admissible (EvalFnSpec W) := by
   unfold EvalFnSpec; admissible_call_eq_ok
@@ -1104,6 +1509,50 @@ private theorem NeutralWhnfSpec_adm (W : World) : Lean.Order.admissible (Neutral
   unfold NeutralWhnfSpec; admissible_call_eq_ok
 private theorem WhnfWalkLoop0Spec_adm (W : World) : Lean.Order.admissible (WhnfWalkLoop0Spec W) := by
   unfold WhnfWalkLoop0Spec; admissible_call_eq_ok
+private theorem LamDomainSpec_adm (W : World) : Lean.Order.admissible (LamDomainSpec W) := by
+  unfold LamDomainSpec; admissible_call_eq_ok
+private theorem TyValueSpec_adm (W : World) : Lean.Order.admissible (TyValueSpec W) := by
+  unfold TyValueSpec; admissible_call_eq_ok
+private theorem TyPiSpec_adm (W : World) : Lean.Order.admissible (TyPiSpec W) := by
+  unfold TyPiSpec; admissible_call_eq_ok
+private theorem PiDomainSpec_adm (W : World) : Lean.Order.admissible (PiDomainSpec W) := by
+  unfold PiDomainSpec; admissible_call_eq_ok
+private theorem PiApplySpec_adm (W : World) : Lean.Order.admissible (PiApplySpec W) := by
+  unfold PiApplySpec; admissible_call_eq_ok
+private theorem InstantiateSpec_adm (W : World) : Lean.Order.admissible (InstantiateSpec W) := by
+  unfold InstantiateSpec; admissible_call_eq_ok
+private theorem ConstTypeSpec_adm (W : World) : Lean.Order.admissible (ConstTypeSpec W) := by
+  unfold ConstTypeSpec; admissible_call_eq_ok
+private theorem HeadTypeSpec_adm (W : World) : Lean.Order.admissible (HeadTypeSpec W) := by
+  unfold HeadTypeSpec; admissible_call_eq_ok
+private theorem ValueTypeSpec_adm (W : World) : Lean.Order.admissible (ValueTypeSpec W) := by
+  unfold ValueTypeSpec; admissible_call_eq_ok
+private theorem ValueTypeClosureSpec_adm (W : World) : Lean.Order.admissible (ValueTypeClosureSpec W) := by
+  unfold ValueTypeClosureSpec; admissible_call_eq_ok
+private theorem SpineTypeSpec_adm (W : World) : Lean.Order.admissible (SpineTypeSpec W) := by
+  unfold SpineTypeSpec; admissible_call_eq_ok
+private theorem StringTypeSpec_adm (W : World) : Lean.Order.admissible (StringTypeSpec W) := by
+  unfold StringTypeSpec; admissible_call_eq_ok
+private theorem InferSpec_adm (W : World) : Lean.Order.admissible (InferSpec W) := by
+  unfold InferSpec; admissible_call_eq_ok
+private theorem ValueSortLevelSpec_adm (W : World) : Lean.Order.admissible (ValueSortLevelSpec W) := by
+  unfold ValueSortLevelSpec; admissible_call_eq_ok
+private theorem SourceSortLevelSpec_adm (W : World) : Lean.Order.admissible (SourceSortLevelSpec W) := by
+  unfold SourceSortLevelSpec; admissible_call_eq_ok
+private theorem SortLevelSpec_adm (W : World) : Lean.Order.admissible (SortLevelSpec W) := by
+  unfold SortLevelSpec; admissible_call_eq_ok
+private theorem TypeLevelSpec_adm (W : World) : Lean.Order.admissible (TypeLevelSpec W) := by
+  unfold TypeLevelSpec; admissible_call_eq_ok
+private theorem TypeLevelClosureSpec_adm (W : World) : Lean.Order.admissible (TypeLevelClosureSpec W) := by
+  unfold TypeLevelClosureSpec; admissible_call_eq_ok
+private theorem TypeLevelInnerClosureSpec_adm (W : World) : Lean.Order.admissible (TypeLevelInnerClosureSpec W) := by
+  unfold TypeLevelInnerClosureSpec; admissible_call_eq_ok
+private theorem IsPropTypeSpec_adm (W : World) : Lean.Order.admissible (IsPropTypeSpec W) := by
+  unfold IsPropTypeSpec; admissible_call_eq_ok
+private theorem IsPropTypeClosureSpec_adm (W : World) : Lean.Order.admissible (IsPropTypeClosureSpec W) := by
+  unfold IsPropTypeClosureSpec; admissible_call_eq_ok
+private theorem IsPropTypeInnerClosureSpec_adm (W : World) : Lean.Order.admissible (IsPropTypeInnerClosureSpec W) := by
+  unfold IsPropTypeInnerClosureSpec; admissible_call_eq_ok
 
 private structure CoreContractPart1 (W : World) (fs : Proof.Core.Functions) : Prop where
   eval : EvalFnSpec W (Proof.Core.eval fs)
@@ -1189,6 +1638,30 @@ private structure CoreContractPart4 (W : World) (fs : Proof.Core.Functions) : Pr
   whnf_walk : NeutralWhnfSpec W (Proof.Core.whnf_walk fs)
   whnf_walk_loop0 : WhnfWalkLoop0Spec W (Proof.Core.whnf_walk_loop0 fs)
   scoped_whnf : NeutralWhnfSpec W (Proof.Core.Kernel.nbe.reduction.Engine.scoped_whnf fs)
+
+private structure CoreContractPart5 (W : World) (fs : Proof.Core.Functions) : Prop where
+  lam_domain : LamDomainSpec W (Proof.Core.lam_domain fs)
+  ty_value : TyValueSpec W (Proof.Core.ty_value fs)
+  ty_pi : TyPiSpec W (Proof.Core.ty_pi fs)
+  pi_domain : PiDomainSpec W (Proof.Core.pi_domain fs)
+  pi_apply : PiApplySpec W (Proof.Core.pi_apply fs)
+  instantiate : InstantiateSpec W (Proof.Core.instantiate fs)
+  const_type : ConstTypeSpec W (Proof.Core.const_type fs)
+  head_type : HeadTypeSpec W (Proof.Core.head_type fs)
+  value_type : ValueTypeSpec W (Proof.Core.value_type fs)
+  value_type_c : ValueTypeClosureSpec W (Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once fs)
+  spine_type : SpineTypeSpec W (Proof.Core.spine_type fs)
+  string_type : StringTypeSpec W (Proof.Core.string_type fs)
+  infer : InferSpec W (Proof.Core.infer fs)
+  value_sort_level : ValueSortLevelSpec W (Proof.Core.value_sort_level fs)
+  source_sort_level : SourceSortLevelSpec W (Proof.Core.source_sort_level fs)
+  sort_level : SortLevelSpec W (Proof.Core.sort_level fs)
+  type_level : TypeLevelSpec W (Proof.Core.type_level fs)
+  type_level_c : TypeLevelClosureSpec W (Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once fs)
+  type_level_cc : TypeLevelInnerClosureSpec W (Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once fs)
+  is_prop_type : IsPropTypeSpec W (Proof.Core.is_prop_type fs)
+  is_prop_type_c : IsPropTypeClosureSpec W (Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFailure.call_once fs)
+  is_prop_type_cc : IsPropTypeInnerClosureSpec W (Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once fs)
 
 private theorem CoreContractPart1_adm (W : World) {c : Proof.Core.Functions → Prop}
     (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
@@ -1283,6 +1756,32 @@ private theorem CoreContractPart4_adm (W : World) {c : Proof.Core.Functions → 
     whnf_walk_loop0 := Proof.Core.whnf_walk_loop0.admissible _ (WhnfWalkLoop0Spec_adm W) c hch (fun _ h => (hmem _ h).whnf_walk_loop0)
     scoped_whnf := Proof.Core.Kernel.nbe.reduction.Engine.scoped_whnf.admissible _ (NeutralWhnfSpec_adm W) c hch (fun _ h => (hmem _ h).scoped_whnf) }
 
+private theorem CoreContractPart5_adm (W : World) {c : Proof.Core.Functions → Prop}
+    (hch : Lean.Order.chain c) (hmem : ∀ fs, c fs → CoreContract W fs) :
+    CoreContractPart5 W (Lean.Order.CCPO.csup hch) :=
+  { lam_domain := Proof.Core.lam_domain.admissible _ (LamDomainSpec_adm W) c hch (fun _ h => (hmem _ h).lam_domain)
+    ty_value := Proof.Core.ty_value.admissible _ (TyValueSpec_adm W) c hch (fun _ h => (hmem _ h).ty_value)
+    ty_pi := Proof.Core.ty_pi.admissible _ (TyPiSpec_adm W) c hch (fun _ h => (hmem _ h).ty_pi)
+    pi_domain := Proof.Core.pi_domain.admissible _ (PiDomainSpec_adm W) c hch (fun _ h => (hmem _ h).pi_domain)
+    pi_apply := Proof.Core.pi_apply.admissible _ (PiApplySpec_adm W) c hch (fun _ h => (hmem _ h).pi_apply)
+    instantiate := Proof.Core.instantiate.admissible _ (InstantiateSpec_adm W) c hch (fun _ h => (hmem _ h).instantiate)
+    const_type := Proof.Core.const_type.admissible _ (ConstTypeSpec_adm W) c hch (fun _ h => (hmem _ h).const_type)
+    head_type := Proof.Core.head_type.admissible _ (HeadTypeSpec_adm W) c hch (fun _ h => (hmem _ h).head_type)
+    value_type := Proof.Core.value_type.admissible _ (ValueTypeSpec_adm W) c hch (fun _ h => (hmem _ h).value_type)
+    value_type_c := Proof.Core.value_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut4EngineResultVFailure.call_once.admissible _ (ValueTypeClosureSpec_adm W) c hch (fun _ h => (hmem _ h).value_type_c)
+    spine_type := Proof.Core.spine_type.admissible _ (SpineTypeSpec_adm W) c hch (fun _ h => (hmem _ h).spine_type)
+    string_type := Proof.Core.string_type.admissible _ (StringTypeSpec_adm W) c hch (fun _ h => (hmem _ h).string_type)
+    infer := Proof.Core.infer.admissible _ (InferSpec_adm W) c hch (fun _ h => (hmem _ h).infer)
+    value_sort_level := Proof.Core.value_sort_level.admissible _ (ValueSortLevelSpec_adm W) c hch (fun _ h => (hmem _ h).value_sort_level)
+    source_sort_level := Proof.Core.source_sort_level.admissible _ (SourceSortLevelSpec_adm W) c hch (fun _ h => (hmem _ h).source_sort_level)
+    sort_level := Proof.Core.sort_level.admissible _ (SortLevelSpec_adm W) c hch (fun _ h => (hmem _ h).sort_level)
+    type_level := Proof.Core.type_level.admissible _ (TypeLevelSpec_adm W) c hch (fun _ h => (hmem _ h).type_level)
+    type_level_c := Proof.Core.type_level.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultU32Failure.call_once.admissible _ (TypeLevelClosureSpec_adm W) c hch (fun _ h => (hmem _ h).type_level_c)
+    type_level_cc := Proof.Core.type_level.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultU32Failure.call_once.admissible _ (TypeLevelInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).type_level_cc)
+    is_prop_type := Proof.Core.is_prop_type.admissible _ (IsPropTypeSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type)
+    is_prop_type_c := Proof.Core.is_prop_type.closure.Insts.CoreOpsFunctionFnOnceTupleMut3EngineResultBoolFailure.call_once.admissible _ (IsPropTypeClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_c)
+    is_prop_type_cc := Proof.Core.is_prop_type.closure.closure.Insts.CoreOpsFunctionFnOncePairMut3EngineVResultBoolFailure.call_once.admissible _ (IsPropTypeInnerClosureSpec_adm W) c hch (fun _ h => (hmem _ h).is_prop_type_cc) }
+
 theorem CoreContract_admissible (W : World) :
     Lean.Order.admissible (CoreContract W) := by
   intro c hch hmem
@@ -1290,6 +1789,7 @@ theorem CoreContract_admissible (W : World) :
   have p2 := CoreContractPart2_adm W hch hmem
   have p3 := CoreContractPart3_adm W hch hmem
   have p4 := CoreContractPart4_adm W hch hmem
+  have p5 := CoreContractPart5_adm W hch hmem
   exact
     { eval := p1.eval, eval_leaf := p1.eval_leaf, eval_memo := p1.eval_memo,
       eval_memo_c0 := p1.eval_memo_c0, eval_memo_c1 := p1.eval_memo_c1,
@@ -1326,6 +1826,16 @@ theorem CoreContract_admissible (W : World) :
       projection_type := p4.projection_type, step := p4.step, step_c := p4.step_c,
       unfold := p4.unfold, iota := p4.iota, quot := p4.quot, whnf := p4.whnf,
       observe_whnf := p4.observe_whnf, whnf_walk := p4.whnf_walk,
-      whnf_walk_loop0 := p4.whnf_walk_loop0, scoped_whnf := p4.scoped_whnf }
+      whnf_walk_loop0 := p4.whnf_walk_loop0, scoped_whnf := p4.scoped_whnf,
+      lam_domain := p5.lam_domain, ty_value := p5.ty_value, ty_pi := p5.ty_pi,
+      pi_domain := p5.pi_domain, pi_apply := p5.pi_apply, instantiate := p5.instantiate,
+      const_type := p5.const_type, head_type := p5.head_type, value_type := p5.value_type,
+      value_type_c := p5.value_type_c, spine_type := p5.spine_type,
+      string_type := p5.string_type, infer := p5.infer,
+      value_sort_level := p5.value_sort_level, source_sort_level := p5.source_sort_level,
+      sort_level := p5.sort_level, type_level := p5.type_level,
+      type_level_c := p5.type_level_c, type_level_cc := p5.type_level_cc,
+      is_prop_type := p5.is_prop_type, is_prop_type_c := p5.is_prop_type_c,
+      is_prop_type_cc := p5.is_prop_type_cc }
 
 end Layered.Nbe.Physical

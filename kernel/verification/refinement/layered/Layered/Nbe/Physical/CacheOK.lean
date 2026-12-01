@@ -788,6 +788,39 @@ theorem KeyEnvCacheOK.mono_same {W G G'} {R R' : Rd}
     (fun _ _ _ h => hspEnvs ▸ h)
     (fun _ _ h => hspKeys ▸ h)
 
+/-- Every cached level equality result in `R.s.level_eqs` is sound for `true` and complete
+against `0#u32` (level zero) for `false`. -/
+def LevelEqsOK (R : Rd) : Prop :=
+  ∀ (a b : U32) (r : Bool), ((a, b), r) ∈ R.s.level_eqs.contents.entries →
+    ∃ u v, R.LvlReads a u ∧ R.LvlReads b v ∧
+      (r = true → u = v) ∧ (r = false → (a = 0#u32 ∨ b = 0#u32) → u ≠ v)
+
+theorem LevelEqsOK.mono {R R' : Rd} (h : LevelEqsOK R) (hx : StoreExtends R R')
+    (hsub : ∀ a b r, ((a, b), r) ∈ R'.s.level_eqs.contents.entries →
+      ((a, b), r) ∈ R.s.level_eqs.contents.entries) : LevelEqsOK R' := by
+  intro a b r hm
+  obtain ⟨u, v, hu, hv, ht, hf⟩ := h a b r (hsub a b r hm)
+  exact ⟨u, v, hx.lvl hu, hx.lvl hv, ht, hf⟩
+
+/-- Every cached substitution root index in `R.s.subst_ids` resolves to a valid `nbe.Subst`
+entry matching the packed declaration's `params` and `levels`. -/
+def SubstIdsOK (W : World) (R : Rd) : Prop :=
+  ∀ (k : U64) (s1 : U32), TableHas R.s.subst_ids k s1 →
+    ∃ (n : U32) (ls : nbe.List) (d : DeclInfo) (sb : nbe.Subst),
+      k.val = n.val * 2 ^ 32 + ls.val ∧
+      s1 ≠ nbe.NONE ∧
+      W.decl n = some d ∧
+      R.s.substs.val[s1.val]? = some sb ∧
+      sb.params.val = d.params ∧
+      sb.levels = ls
+
+theorem SubstIdsOK.mono {W : World} {R R' : Rd} (h : SubstIdsOK W R) (hx : StoreExtends R R')
+    (hsub : ∀ k s1, TableHas R'.s.subst_ids k s1 → TableHas R.s.subst_ids k s1) :
+    SubstIdsOK W R' := by
+  intro k s1 hk
+  obtain ⟨n, ls, d, sb, hkVal, hne, hd, hsb, hp, hl⟩ := h k s1 (hsub k s1 hk)
+  exact ⟨n, ls, d, sb, hkVal, hne, hd, hx.substs _ _ hsb, hp, hl⟩
+
 /-! ### 5. The Store Cache Invariant `CacheOK` (Pin `9f5a5d8b4d`) -/
 
 /-- Full store cache soundness invariant for pin `9f5a5d8b4d`'s `nbe.Store`:
@@ -894,6 +927,8 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
     (key, sc) ∈ R.s.scopes.contents.entries →
     G.scopes sc.val = some ⟨key.1.val, key.2.1, key.2.2⟩
   keyEnv : KeyEnvCacheOK W G R
+  levelEqs : LevelEqsOK R
+  substIds : SubstIdsOK W R
   lists0 : R.s.lists.val[0]? = some emptyU32Slice
   spines0 : R.s.spines.val[0]? = some { start := 0#u32, len := 0#u32 }
 
@@ -954,7 +989,9 @@ theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
     (hsroots : SubstRootsOK R' ∧ G'.handles.env nbe.ROOT = .independent ∧
       ∀ (idx : Nat) (sb : nbe.Subst), R'.s.substs.val[idx]? = some sb → G'.handles.env sb.root = .independent)
     (hscopes : R'.s.scopes = R.s.scopes)
-    (hkeyEnv : KeyEnvCacheOK W G' R') :
+    (hkeyEnv : KeyEnvCacheOK W G' R')
+    (hleq : R'.s.level_eqs = R.s.level_eqs)
+    (hsids : SubstIdsOK W R') :
     CacheOK W G' R' where
   propVal hne := by
     rw [hprop] at hne ⊢
@@ -1041,6 +1078,8 @@ theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
     rw [hscopes] at hlk
     exact hg.scopes _ _ (hc.scopes key sc hlk)
   keyEnv := hkeyEnv
+  levelEqs := hc.levelEqs.mono hx (fun _ _ _ hm => hleq ▸ hm)
+  substIds := hsids
   lists0 := hx.lists _ _ hc.lists0
   spines0 := hx.spines _ _ hc.spines0
 
@@ -1156,7 +1195,9 @@ theorem CacheOK.of_cache_only {W G} {s s' : nbe.Store} {env : env.Environment}
       ∃ (sub e : U32) (f : Assign → Assign) (a : CVal),
         k.val = sub.val * 2 ^ 32 + e.val ∧ (⟨s', env⟩ : Rd).SubstReads sub f ∧
         ReadsVal ⟨s', env⟩ v a ∧ Closed a ∧ G.handles.val v = .independent ∧
-        ∀ σ, σ.subst = f → Evidence W G.locals .independent (.eval σ e a)) :
+        ∀ σ, σ.subst = f → Evidence W G.locals .independent (.eval σ e a))
+    (hleq : s'.level_eqs = s.level_eqs := by rfl)
+    (hsids : s'.subst_ids = s.subst_ids := by rfl) :
     CacheOK W G ⟨s', env⟩ where
   propVal := hpropVal
   whnf v slot hget hne := by
@@ -1251,6 +1292,8 @@ theorem CacheOK.of_cache_only {W G} {s s' : nbe.Store} {env : env.Environment}
     rw [hsubs] at hsb; exact hc.substRootsOrigin.2 idx sb hsb⟩
   scopes key sc hlk := by rw [hscopes] at hlk; exact hc.scopes key sc hlk
   keyEnv := hkeyEnv
+  levelEqs := hc.levelEqs.mono hx (fun _ _ _ hm => hleq ▸ hm)
+  substIds := hc.substIds.mono hx (fun _ _ hk => hsids ▸ hk)
   lists0 := hx.lists _ _ hc.lists0
   spines0 := hx.spines _ _ hc.spines0
 
@@ -1397,6 +1440,7 @@ theorem CacheOK.setWhnf {W G} {s : nbe.Store} {env : env.Environment}
     ⟨hc.extended.mono hx (fun _ h => h), hc.extendedOrigin_mono hx (.refl _ _) (fun _ h => h)⟩
     hc.envChain (hc.substRoots_mono hx (.refl _ _) rfl) rfl
     (hc.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
+    rfl (hc.substIds.mono hx (fun _ _ h => h))
   · intro u sl hgetU hne
     rw [alloc.vec.Vec.set_val_eq] at hgetU
     by_cases heq : u.val = i.val
@@ -1462,6 +1506,7 @@ theorem CacheOK.setRed {W G} {s : nbe.Store} {env : env.Environment}
     ⟨hc.extended.mono hx (fun _ h => h), hc.extendedOrigin_mono hx (.refl _ _) (fun _ h => h)⟩
     hc.envChain (hc.substRoots_mono hx (.refl _ _) rfl) rfl
     (hc.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
+    rfl (hc.substIds.mono hx (fun _ _ h => h))
   · intro u sl hgetU hne
     rw [alloc.vec.Vec.set_val_eq] at hgetU
     by_cases heq : u.val = i.val
@@ -1570,5 +1615,316 @@ theorem CacheOK.setConstSubstLists {W G} {s : nbe.Store} {env : env.Environment}
       ⟨env0, e0, σ0, a0, h0, henv0.mono hx, ha0.mono hx, h1, h2, h3⟩)
     (fun k' u hk' => let ⟨sub0, e0, f0, a0, h0, hsub0, ha0, h1, h2, h3⟩ := hc.consts k' u hk'
       ⟨sub0, e0, f0, a0, h0, hx.subst hsub0, ha0.mono hx, h1, h2, h3⟩)
+
+/-- Stamping `whnf_or_domain := D` on a `Lam` or `Pi` slot `v` preserves `CacheOK`. -/
+theorem CacheOK.setDomain {W G} {s : nbe.Store} {env : env.Environment}
+    {v d : nbe.V} {slot : nbe.Slot} {a D : CVal}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hget : s.vals.val[v.val]? = some slot)
+    (hdomSlot : slot.val.usesDomainMemo = true)
+    (ha : ReadsVal ⟨s, env⟩ v a)
+    (hD : ReadsVal ⟨s, env⟩ d D)
+    (hsc : ScopedBy a.Below D)
+    (hu : UsableBy (G.handles.val v) (G.handles.val d))
+    (hev : Evidence W G.locals (G.handles.val v) (.dom a D)) :
+    let i := UScalar.cast .Usize v
+    CacheOK W G ⟨{ s with vals := s.vals.set i { slot with whnf_or_domain := d } }, env⟩ := by
+  intro i
+  have hiVal : i.val = v.val := cast_u32_usize_val v
+  have hgetI : s.vals.val[i.val]? = some slot := hiVal ▸ hget
+  have hx := StoreExtends.set_whnf (env := env) (w := d) hgetI
+  have hlt : i.val < s.vals.val.length := (List.getElem?_eq_some_iff.mp hgetI).1
+  refine hc.of_growth hx (.refl _ _) rfl ?_ ?_ ?_ rfl
+    (fun _ _ h => h) (fun _ _ h => h) rfl (fun _ _ h => h) (fun _ _ h => h) rfl rfl rfl rfl
+    (fun _ _ h => h)
+    ⟨hc.sorts.mono hx (fun _ _ h => h), hc.sortsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.vars.mono hx (fun _ _ h => h), hc.varsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.heads.mono hx rfl (fun _ _ h => h), hc.headsOrigin_mono hx (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.literals.mono hx (fun _ _ h => h), hc.literalsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
+    ⟨hc.natIds.mono hx (fun _ _ h => h), hc.natIdsOrigin_mono (.refl _ _) (fun _ _ h => h)⟩
+    (hc.listTables.mono hx (fun _ _ h => h) (fun _ _ h => h) (fun _ _ h => h))
+    (hc.imported.mono hx rfl) (hc.constLists.mono hx rfl)
+    (hc.constSubstLists.mono hx (fun _ _ h => h))
+    (hc.substLevels.mono hx rfl) (hc.substLists.mono hx rfl)
+    ⟨hc.extended.mono hx (fun _ h => h), hc.extendedOrigin_mono hx (.refl _ _) (fun _ h => h)⟩
+    hc.envChain (hc.substRoots_mono hx (.refl _ _) rfl) rfl
+    (hc.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl)
+    rfl (hc.substIds.mono hx (fun _ _ h => h))
+  · intro u sl hgetU hne
+    rw [alloc.vec.Vec.set_val_eq] at hgetU
+    by_cases heq : u.val = i.val
+    · rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
+      have hm : ({ slot with whnf_or_domain := d } : nbe.Slot).whnfMemo = nbe.NONE := by
+        cases hv : slot.val <;> simp [nbe.Slot.whnfMemo, nbe.Val.usesDomainMemo, hv] at hdomSlot ⊢
+      exact absurd hm hne
+    · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
+      obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hc.whnf u sl hgetU hne
+      exact ⟨a0, b0, ha0.mono hx, hb0.mono hx, h1, h2, h3⟩
+  · intro u sl hgetU hne
+    rw [alloc.vec.Vec.set_val_eq] at hgetU
+    by_cases heq : u.val = i.val
+    · have huv : u = v := UScalar.eq_of_val_eq (heq.trans hiVal)
+      subst huv
+      rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
+      have hm : ({ slot with whnf_or_domain := d } : nbe.Slot).domainMemo = d := by
+        simp [nbe.Slot.domainMemo, hdomSlot]
+      rw [hm]
+      exact ⟨a, D, ha.mono hx, hD.mono hx, hsc, hu, hev⟩
+    · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
+      obtain ⟨a0, D0, ha0, hD0, h1, h2, h3⟩ := hc.domain u sl hgetU hne
+      exact ⟨a0, D0, ha0.mono hx, hD0.mono hx, h1, h2, h3⟩
+  · intro u sl hgetU hne hst
+    rw [alloc.vec.Vec.set_val_eq] at hgetU
+    by_cases heq : u.val = i.val
+    · rw [heq, List.getElem?_set_self hlt] at hgetU; cases hgetU
+      have hgetV : s.vals.val[u.val]? = some slot := by rw [heq]; exact hgetI
+      obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hc.red u slot hgetV hne hst
+      exact ⟨a0, b0, ha0.mono hx, hb0.mono hx, h1, h2, h3⟩
+    · rw [List.getElem?_set_ne (Ne.symm heq)] at hgetU
+      obtain ⟨a0, b0, ha0, hb0, h1, h2, h3⟩ := hc.red u sl hgetU hne hst
+      exact ⟨a0, b0, ha0.mono hx, hb0.mono hx, h1, h2, h3⟩
+
+/-- Transport `CacheOK` when all arenas and non-Batch-B tables are unchanged, allowing
+updates to `types`, `const_types`, `insts`, or `level_eqs`. -/
+theorem CacheOK.of_cache_batchB {W G} {s s' : nbe.Store} {env : env.Environment}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hx : StoreExtends ⟨s, env⟩ ⟨s', env⟩)
+    (hprop : s'.prop_val = s.prop_val) (hvals : s'.vals = s.vals)
+    (hprops : s'.props = s.props) (heval : s'.eval = s.eval) (hconsts : s'.consts = s.consts)
+    (hchecked : s'.checked = s.checked) (hinfer : s'.infer = s.infer)
+    (hunf : s'.unfolded = s.unfolded) (heq : s'.equal = s.equal)
+    (hstr : s'.string_types = s.string_types)
+    (hsorts : s'.sorts = s.sorts) (hvars : s'.vars = s.vars) (hheads : s'.heads = s.heads)
+    (hlits : s'.literals = s.literals) (hnats : s'.nat_ids = s.nat_ids)
+    (hl1 : s'.list1 = s.list1) (hl2 : s'.list2 = s.list2) (hlids : s'.list_ids = s.list_ids)
+    (himp : s'.imported = s.imported) (hclists : s'.const_lists = s.const_lists)
+    (hcslists : s'.const_subst_lists = s.const_subst_lists)
+    (hslev : s'.subst_levels = s.subst_levels) (hslist : s'.subst_lists = s.subst_lists)
+    (hext : s'.extended = s.extended) (henvs : s'.envs = s.envs)
+    (hsubs : s'.substs = s.substs) (hscopes : s'.scopes = s.scopes)
+    (hsids : s'.subst_ids = s.subst_ids)
+    (hexact : s'.exact_vars = s.exact_vars) (hfids : s'.frame_ids = s.frame_ids)
+    (hspEnvs : s'.sparse_envs = s.sparse_envs) (hspKeys : s'.sparse_keys = s.sparse_keys)
+    (htypes : ∀ (v t : nbe.V), (v, t) ∈ s'.types.contents.entries →
+      ∃ a τ, ReadsVal ⟨s', env⟩ v a ∧ ReadsVal ⟨s', env⟩ t τ ∧ ScopedBy a.Below τ ∧
+        UsableBy (G.handles.val v) (G.handles.val t) ∧
+        Evidence W G.locals (G.handles.val v) (.vtype .io a τ))
+    (hct : ∀ (n : U32) (l : nbe.List) (t : nbe.V), ((n, l), t) ∈ s'.const_types.contents.entries →
+      ∃ us τ, (⟨s', env⟩ : Rd).LvlsReads l us ∧ ReadsVal ⟨s', env⟩ t τ ∧ Closed τ ∧
+        G.handles.val t = .independent ∧ Evidence W G.locals .independent (.constType n us τ))
+    (hinsts : ∀ (k : U64) (v : nbe.V), LossyHas s'.insts k v →
+      ∃ (p a : nbe.V) (vp va vr : CVal), k.val = p.val * 2 ^ 32 + a.val ∧
+        ReadsVal ⟨s', env⟩ p vp ∧ ReadsVal ⟨s', env⟩ a va ∧ ReadsVal ⟨s', env⟩ v vr ∧
+        ScopedBy (fun lvl => vp.Below lvl ∧ va.Below lvl) vr ∧
+        UsableBy ((G.handles.val p).join (G.handles.val a)) (G.handles.val v) ∧
+        Evidence W G.locals ((G.handles.val p).join (G.handles.val a)) (.inst vp va vr))
+    (hleq : LevelEqsOK ⟨s', env⟩) :
+    CacheOK W G ⟨s', env⟩ where
+  propVal hne := by
+    rw [hprop] at hne ⊢
+    obtain ⟨hr, ho⟩ := hc.propVal hne
+    exact ⟨hr.mono hx, ho⟩
+  whnf v slot hget hne := by
+    rw [hvals] at hget
+    obtain ⟨a, b, ha, hb, h1, h2, h3⟩ := hc.whnf v slot hget hne
+    exact ⟨a, b, ha.mono hx, hb.mono hx, h1, h2, h3⟩
+  domain v slot hget hne := by
+    rw [hvals] at hget
+    obtain ⟨a, D, ha, hD, h1, h2, h3⟩ := hc.domain v slot hget hne
+    exact ⟨a, D, ha.mono hx, hD.mono hx, h1, h2, h3⟩
+  red v slot hget hne hst := by
+    rw [hvals] at hget
+    obtain ⟨a, b, ha, hb, h1, h2, h3⟩ := hc.red v slot hget hne hst
+    exact ⟨a, b, ha.mono hx, hb.mono hx, h1, h2, h3⟩
+  props v b hlk := by
+    rw [hprops] at hlk
+    obtain ⟨a, ha, hev⟩ := hc.props v b hlk
+    exact ⟨a, ha.mono hx, hev⟩
+  eval k v hk := by
+    rw [heval] at hk
+    obtain ⟨envId, e, σ, a, h0, henv, ha, h1, h2, h3⟩ := hc.eval k v hk
+    exact ⟨envId, e, σ, a, h0, henv.mono hx, ha.mono hx, h1, h2, h3⟩
+  consts k v hk := by
+    rw [hconsts] at hk
+    obtain ⟨sub, e, f, a, h0, hsub, ha, h1, h2, h3⟩ := hc.consts k v hk
+    exact ⟨sub, e, f, a, h0, hx.subst hsub, ha.mono hx, h1, h2, h3⟩
+  types := htypes
+  checked k t hk := by
+    rw [hchecked] at hk
+    obtain ⟨sc, v, a, τ, h0, ha, hτ, h1, h2, h3⟩ := hc.checked k t hk
+    exact ⟨sc, v, a, τ, h0, ha.mono hx, hτ.mono hx, h1, h2, h3⟩
+  infer k entry hk := by
+    rw [hinfer] at hk
+    obtain ⟨envId, e, σ, τ, h0, henv, hτ, h1, h2, h3⟩ := hc.infer k entry hk
+    exact ⟨envId, e, σ, τ, h0, henv.mono hx, hτ.mono hx, h1, h2, h3⟩
+  constTypes := hct
+  unfolded n l v hlk := by
+    rw [hunf] at hlk
+    obtain ⟨us, d, val, hints, a, σ₀, hl, hd, hk, hsafe, hlen, ha, h1, h2, hroot, h3⟩ := hc.unfolded n l v hlk
+    exact ⟨us, d, val, hints, a, σ₀, hx.lvls hl, hd, hk, hsafe, hlen, ha.mono hx, h1, h2, hroot, h3⟩
+  equal idx tbl htbl k u hk := by
+    rw [heq] at htbl
+    obtain ⟨x, y, a, b, h0, ha, hb, h1⟩ := hc.equal idx tbl htbl k u hk
+    exact ⟨x, y, a, b, h0, ha.mono hx, hb.mono hx, h1⟩
+  stringTypes sc e t hlk := by
+    rw [hstr] at hlk
+    obtain ⟨τ, hτ, h1, h2, h3⟩ := hc.stringTypes sc e t hlk
+    exact ⟨τ, hτ.mono hx, h1, h2, h3⟩
+  insts := hinsts
+  sorts := hc.sorts.mono hx (fun _ _ hk => hsorts ▸ hk)
+  sortsOrigin k v hk := hc.sortsOrigin k v (hsorts ▸ hk)
+  vars := hc.vars.mono hx (fun _ _ hk => hvars ▸ hk)
+  varsOrigin k v hk := by
+    obtain ⟨l, ty, hkVal, hvS, htyS, hu⟩ := hc.varsOrigin k v (hvars ▸ hk)
+    obtain ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp hvS
+    obtain ⟨xt, hxt⟩ := Option.isSome_iff_exists.mp htyS
+    exact ⟨l, ty, hkVal, by simp [hx.vals v xv hxv], by simp [hx.vals ty xt hxt], hu⟩
+  heads := hc.heads.mono hx rfl (fun _ _ hk => hheads ▸ hk)
+  headsOrigin k v hk := by
+    obtain ⟨hvS, ho⟩ := hc.headsOrigin k v (hheads ▸ hk)
+    obtain ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp hvS
+    exact ⟨by simp [hx.vals v xv hxv], ho⟩
+  literals := hc.literals.mono hx (fun _ _ hk => hlits ▸ hk)
+  literalsOrigin e v hk := hc.literalsOrigin e v (hlits ▸ hk)
+  natIds := hc.natIds.mono hx (fun _ _ hk => hnats ▸ hk)
+  natIdsOrigin b v hk := hc.natIdsOrigin b v (hnats ▸ hk)
+  listTables := hc.listTables.mono hx (fun _ _ hk => hl1 ▸ hk) (fun _ _ hk => hl2 ▸ hk) (fun _ _ hk => hlids ▸ hk)
+  imported := hc.imported.mono hx himp
+  constLists := hc.constLists.mono hx hclists
+  constSubstLists := hc.constSubstLists.mono hx (fun _ _ hk => hcslists ▸ hk)
+  substLevels := hc.substLevels.mono hx hslev
+  substLists := hc.substLists.mono hx hslist
+  extended := hc.extended.mono hx (fun _ hk => hext ▸ hk)
+  extendedOrigin e hk := by
+    rw [hext] at hk
+    obtain ⟨node, hnd, hpS, hvS, hu⟩ := hc.extendedOrigin e hk
+    obtain ⟨xp, hxp⟩ := Option.isSome_iff_exists.mp hpS
+    obtain ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp hvS
+    exact ⟨node, hx.envs e node hnd, by simp [hx.envs _ xp hxp], by simp [hx.vals _ xv hxv], hu⟩
+  envChain := hc.envChain.mono_same_envs henvs
+  substRoots := by
+    obtain ⟨hroot, hsr⟩ := hc.substRoots
+    exact ⟨by obtain ⟨rn, hrn, h1, h2, h3⟩ := hroot; exact ⟨rn, hx.envs _ _ hrn, h1, h2, h3⟩,
+      fun idx sb hsb => by
+        rw [hsubs] at hsb
+        obtain ⟨rn, hrn, h1, h2, h3⟩ := hsr idx sb hsb
+        exact ⟨rn, hx.envs _ _ hrn, h1, h2, h3⟩⟩
+  substRootsOrigin := ⟨hc.substRootsOrigin.1, fun idx sb hsb => by
+    rw [hsubs] at hsb; exact hc.substRootsOrigin.2 idx sb hsb⟩
+  scopes key sc hlk := by rw [hscopes] at hlk; exact hc.scopes key sc hlk
+  keyEnv := hc.keyEnv.mono_same hx (.refl _ _) hexact hfids henvs hspEnvs hspKeys
+  levelEqs := hleq
+  substIds := hc.substIds.mono hx (fun _ _ hk => hsids ▸ hk)
+  lists0 := hx.lists _ _ hc.lists0
+  spines0 := hx.spines _ _ hc.spines0
+
+/-- Inserting a proven instantiation into `s.insts`. -/
+theorem CacheOK.setInsts {W G} {s : nbe.Store} {env : env.Environment}
+    {l' : table.Lossy nbe.V 16#u32} {k : U64} {p a v : nbe.V} {vp va vr : CVal}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ k' v', LossyHas l' k' v' → LossyHas s.insts k' v' ∨ (k' = k ∧ v' = v))
+    (hkVal : k.val = p.val * 2 ^ 32 + a.val)
+    (hp : ReadsVal ⟨s, env⟩ p vp) (ha : ReadsVal ⟨s, env⟩ a va) (hv : ReadsVal ⟨s, env⟩ v vr)
+    (hsc : ScopedBy (fun lvl => vp.Below lvl ∧ va.Below lvl) vr)
+    (hu : UsableBy ((G.handles.val p).join (G.handles.val a)) (G.handles.val v))
+    (hev : Evidence W G.locals ((G.handles.val p).join (G.handles.val a)) (.inst vp va vr)) :
+    CacheOK W G ⟨{ s with insts := l' }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with insts := l' }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact hc.of_cache_batchB hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    (fun v' t' hlk => let ⟨a0, τ0, ha0, hτ0, h1, h2, h3⟩ := hc.types v' t' hlk
+      ⟨a0, τ0, ha0.mono hx, hτ0.mono hx, h1, h2, h3⟩)
+    (fun n' ls' t' hlk => let ⟨us0, τ0, hl0, hτ0, h1, h2, h3⟩ := hc.constTypes n' ls' t' hlk
+      ⟨us0, τ0, hx.lvls hl0, hτ0.mono hx, h1, h2, h3⟩)
+    (fun k' v' hk' => by
+      rcases hins k' v' hk' with hold | ⟨rfl, rfl⟩
+      · obtain ⟨p0, a0, vp0, va0, vr0, h0, hp0, ha0, hv0, h1, h2, h3⟩ := hc.insts k' v' hold
+        exact ⟨p0, a0, vp0, va0, vr0, h0, hp0.mono hx, ha0.mono hx, hv0.mono hx, h1, h2, h3⟩
+      · exact ⟨p, a, vp, va, vr, hkVal, hp.mono hx, ha.mono hx, hv.mono hx, hsc, hu, hev⟩)
+    (hc.levelEqs.mono hx (fun _ _ _ h => h))
+
+/-- Inserting a proven constant type into `s.const_types`. -/
+theorem CacheOK.setConstTypes {W G} {s : nbe.Store} {env : env.Environment}
+    {m' : std.collections.hash.map.HashMap (U32 × nbe.List) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {n : U32} {l : nbe.List} {t : nbe.V} {us : List Lvl} {τ : CVal}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ k' t', (k', t') ∈ m'.contents.entries →
+      (k' = (n, l) ∧ t' = t) ∨ (k', t') ∈ s.const_types.contents.entries)
+    (hl : (⟨s, env⟩ : Rd).LvlsReads l us)
+    (hτ : ReadsVal ⟨s, env⟩ t τ) (hcl : Closed τ)
+    (ho : G.handles.val t = .independent)
+    (hev : Evidence W G.locals .independent (.constType n us τ)) :
+    CacheOK W G ⟨{ s with const_types := m' }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with const_types := m' }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact hc.of_cache_batchB hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    (fun v' t' hlk => let ⟨a0, τ0, ha0, hτ0, h1, h2, h3⟩ := hc.types v' t' hlk
+      ⟨a0, τ0, ha0.mono hx, hτ0.mono hx, h1, h2, h3⟩)
+    (fun n' ls' t' hlk => by
+      rcases hins (n', ls') t' hlk with ⟨heq, rfl⟩ | hold
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+        exact ⟨us, τ, hx.lvls hl, hτ.mono hx, hcl, ho, hev⟩
+      · obtain ⟨us0, τ0, hl0, hτ0, h1, h2, h3⟩ := hc.constTypes n' ls' t' hold
+        exact ⟨us0, τ0, hx.lvls hl0, hτ0.mono hx, h1, h2, h3⟩)
+    (fun k' v' hk' => let ⟨p0, a0, vp0, va0, vr0, h0, hp0, ha0, hv0, h1, h2, h3⟩ := hc.insts k' v' hk'
+      ⟨p0, a0, vp0, va0, vr0, h0, hp0.mono hx, ha0.mono hx, hv0.mono hx, h1, h2, h3⟩)
+    (hc.levelEqs.mono hx (fun _ _ _ h => h))
+
+/-- Inserting a proven IO value type into `s.types`. -/
+theorem CacheOK.setTypes {W G} {s : nbe.Store} {env : env.Environment}
+    {m' : std.collections.hash.map.HashMap nbe.V nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {v t : nbe.V} {a τ : CVal}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ v' t', (v', t') ∈ m'.contents.entries →
+      (v' = v ∧ t' = t) ∨ (v', t') ∈ s.types.contents.entries)
+    (ha : ReadsVal ⟨s, env⟩ v a) (hτ : ReadsVal ⟨s, env⟩ t τ)
+    (hsc : ScopedBy a.Below τ)
+    (hu : UsableBy (G.handles.val v) (G.handles.val t))
+    (hev : Evidence W G.locals (G.handles.val v) (.vtype .io a τ)) :
+    CacheOK W G ⟨{ s with types := m' }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with types := m' }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact hc.of_cache_batchB hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    (fun v' t' hlk => by
+      rcases hins v' t' hlk with ⟨rfl, rfl⟩ | hold
+      · exact ⟨a, τ, ha.mono hx, hτ.mono hx, hsc, hu, hev⟩
+      · obtain ⟨a0, τ0, ha0, hτ0, h1, h2, h3⟩ := hc.types v' t' hold
+        exact ⟨a0, τ0, ha0.mono hx, hτ0.mono hx, h1, h2, h3⟩)
+    (fun n' ls' t' hlk => let ⟨us0, τ0, hl0, hτ0, h1, h2, h3⟩ := hc.constTypes n' ls' t' hlk
+      ⟨us0, τ0, hx.lvls hl0, hτ0.mono hx, h1, h2, h3⟩)
+    (fun k' v' hk' => let ⟨p0, a0, vp0, va0, vr0, h0, hp0, ha0, hv0, h1, h2, h3⟩ := hc.insts k' v' hk'
+      ⟨p0, a0, vp0, va0, vr0, h0, hp0.mono hx, ha0.mono hx, hv0.mono hx, h1, h2, h3⟩)
+    (hc.levelEqs.mono hx (fun _ _ _ h => h))
+
+/-- Inserting a proven level equality verdict into `s.level_eqs`. -/
+theorem CacheOK.setLevelEqs {W G} {s : nbe.Store} {env : env.Environment}
+    {m' : std.collections.hash.map.HashMap (U32 × U32) Bool rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {a b : U32} {r : Bool} {u v : Lvl}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ k' r', (k', r') ∈ m'.contents.entries →
+      (k' = (a, b) ∧ r' = r) ∨ (k', r') ∈ s.level_eqs.contents.entries)
+    (hu : (⟨s, env⟩ : Rd).LvlReads a u) (hv : (⟨s, env⟩ : Rd).LvlReads b v)
+    (ht : r = true → u = v)
+    (hf : r = false → (a = 0#u32 ∨ b = 0#u32) → u ≠ v) :
+    CacheOK W G ⟨{ s with level_eqs := m' }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with level_eqs := m' }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  exact hc.of_cache_batchB hx rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+    (fun v' t' hlk => let ⟨a0, τ0, ha0, hτ0, h1, h2, h3⟩ := hc.types v' t' hlk
+      ⟨a0, τ0, ha0.mono hx, hτ0.mono hx, h1, h2, h3⟩)
+    (fun n' ls' t' hlk => let ⟨us0, τ0, hl0, hτ0, h1, h2, h3⟩ := hc.constTypes n' ls' t' hlk
+      ⟨us0, τ0, hx.lvls hl0, hτ0.mono hx, h1, h2, h3⟩)
+    (fun k' v' hk' => let ⟨p0, a0, vp0, va0, vr0, h0, hp0, ha0, hv0, h1, h2, h3⟩ := hc.insts k' v' hk'
+      ⟨p0, a0, vp0, va0, vr0, h0, hp0.mono hx, ha0.mono hx, hv0.mono hx, h1, h2, h3⟩)
+    (fun a' b' r' hlk => by
+      rcases hins (a', b') r' hlk with ⟨heq, rfl⟩ | hold
+      · obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+        exact ⟨u, v, hx.lvl hu, hx.lvl hv, ht, hf⟩
+      · obtain ⟨u0, v0, hu0, hv0, ht0, hf0⟩ := hc.levelEqs a' b' r' hold
+        exact ⟨u0, v0, hx.lvl hu0, hx.lvl hv0, ht0, hf0⟩)
 
 end Layered.Nbe.Physical
