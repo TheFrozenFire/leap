@@ -1573,7 +1573,13 @@ impl Workspace {
         let files: Vec<PathBuf> = dependencies.iter().map(|m| m.file.clone())
             .chain(entries.iter().flat_map(|(_, _, e)| e.reads.iter().cloned())).collect();
         let stamps: Option<Vec<_>> = crate::build::par::map(&files, |f| crate::build::plan_cache::stamp(f)).into_iter().collect();
-        let modules: Vec<(String, crate::artifact::Hash)> = entries.into_iter().map(|(m, _, entry)| (m, entry.artifact)).collect();
+        // In canonical order (`artifact::canonical_order`), whatever order the plan took them in: a set of the same
+        // modules is the same set, with the same cache entries (its snapshot and kernel image), in every workspace.
+        let index: rustc_hash::FxHashMap<&str, usize> = dependencies.iter().enumerate().map(|(k, m)| (m.name.as_str(), k)).collect();
+        let order = crate::artifact::canonical_order(&(0..dependencies.len()).collect::<Vec<_>>(),
+            &|k| dependencies[k].imports.iter().filter_map(|i| index.get(i.module.as_str()).copied()).collect(),
+            &|k| dependencies[k].name.clone());
+        let modules: Vec<(String, crate::artifact::Hash)> = order.into_iter().map(|k| (entries[k].0.clone(), entries[k].2.artifact)).collect();
         let mut key = blake3::Hasher::new();
         for hash in base.modules.iter().map(|m| &m.hash).chain(modules.iter().map(|(_, h)| h)) { key.update(hash); }
         let dir = crate::elab::lean_meta::cache_dir().join("sets").join(key.finalize().to_hex().as_str());
