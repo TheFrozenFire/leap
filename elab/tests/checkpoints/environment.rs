@@ -783,7 +783,7 @@ open Lean Elab Command in
   unless hasSymm do
     throwError \"materialized theorem proof missing Eq.symm: {proof}\"
   -- Add a renamed theorem using the materialized proof so the kernel also checks it.
-  addDecl <| .thmDecl {
+  liftCoreM <| addDecl <| .thmDecl {
     name := `lazy_proof_thm_copy
     levelParams := val.levelParams
     type := val.type

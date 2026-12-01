@@ -1001,6 +1001,9 @@ impl Exprs {
     pub fn is_base(&self, e: Expr) -> bool {
         e.0 < self.base_len
     }
+    pub(crate) fn is_persisted(&self, e: Expr) -> bool {
+        e.0 >= self.persist_start()
+    }
     #[inline]
     pub fn lbr(&self, e: Expr) -> u32 {
         self.properties(e).lbr()

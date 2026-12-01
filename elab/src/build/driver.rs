@@ -393,7 +393,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     drop(plan);
     drop(runtime);
     let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
-    let cached = (!toolchain).then(|| crate::parse::cache::load(&parser_cache, &mut e.m.st.names)).flatten();
+    let cached = (!toolchain).then(|| crate::parse::cache::load(&parser_cache, &mut e.m.st)).flatten();
     let restored = cached.is_some();
     let ps = cached.unwrap_or_else(|| {
         let st = &mut e.m.st;
@@ -418,7 +418,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
     }
     if !toolchain && !restored {
-        cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st.names, first_parser_name, cx.ps);
+        cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st, first_parser_name, cx.ps);
     }
     drop(parser_prefixes);
     startup_phase("parser binding", &mut phase);

@@ -648,7 +648,7 @@ impl LspSession {
 
         let parser_key = super::cache::parsers(export_key.as_bytes(), b"lsp-v2", &runtime);
         let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
-        let cached_ps = crate::parse::cache::load(&parser_cache, &mut e.m.st.names);
+        let cached_ps = crate::parse::cache::load(&parser_cache, &mut e.m.st);
         let restored_ps = cached_ps.is_some();
         let ps = cached_ps.unwrap_or_else(|| {
             let st = &mut e.m.st;
@@ -687,7 +687,7 @@ impl LspSession {
                 drop(src);
                 cx.ps = crate::parse::cache::save(
                     &parser_cache,
-                    &cx.e.m.st.names,
+                    &cx.e.m.st,
                     first_parser_name,
                     cx.ps,
                 );

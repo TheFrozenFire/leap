@@ -375,7 +375,7 @@ pub(super) fn parser_plan(export: &Path, plan: &[u8]) -> String {
 }
 
 pub(super) fn parsers(export: &[u8], plan: &[u8], runtime: &[[u8; 32]]) -> String {
-    let mut key = Key::new(b"dependency parsers with runtime aliases");
+    let mut key = Key::new(b"dependency parsers with persisted exprs");
     key.bytes(blake3::hash(export).as_bytes());
     key.bytes(plan);
     for fingerprint in runtime { key.bytes(fingerprint); }
