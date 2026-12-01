@@ -827,12 +827,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let ws = Workspace::new(workspace);
             let plan = ws.plan(&targets, cfg);
             let modules = plan_modules(&plan);
-            let failed = ws.build(&plan, &modules, cfg, true);
-            if !failed {
-                for exe in plan.targets.iter().filter_map(|t| t.exe.as_ref()) {
-                    ws.launcher(exe);
-                }
-            }
+            let failed = ws.build_with_exes(&plan, &modules, cfg, true, true);
             maybe_hint_update(as_lake, opts.verbosity == Verbosity::Quiet, opts.offline);
             if failed { 1 } else { 0 }
         }
@@ -874,10 +869,21 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             check_lean_toolchain(&workspace);
             let cfg = BuildCfg::new(LogStream::Other, &opts);
             let ws = Workspace::new(workspace);
-            let plan = ws.plan(std::slice::from_ref(name), cfg);
-            let Some(exe) = plan.targets[0].exe.as_ref() else { fail(&format!("`{name}` is not an executable")) };
-            if ws.build(&plan, &[exe.root.clone()], cfg, true) { return 1; }
-            ws.launcher(exe);
+            let (plan, exe) = if let Some(mut cached) = ws.try_cached_plan(&[], cfg)
+                && let Some(exe) = find_cached_exe_target(&cached, name).cloned()
+            {
+                restrict_plan_to_module(&mut cached, &exe.root);
+                let plan_path = ws.state.join("plan.json");
+                let json = serde_json::to_string(&cached).expect("serialize exe workspace plan");
+                std::fs::write(&plan_path, json).unwrap_or_else(|e| fail(&format!("{}: {e}", plan_path.display())));
+                (cached, exe)
+            } else {
+                let plan = ws.plan(std::slice::from_ref(name), cfg);
+                let Some(exe) = plan.targets[0].exe.clone() else { fail(&format!("`{name}` is not an executable")) };
+                (plan, exe)
+            };
+            if ws.build(&plan, std::slice::from_ref(&exe.root), cfg, true) { return 1; }
+            ws.launcher(&exe);
             // As `lake exe` runs it: in the workspace's augmented environment.
             for (name, value) in &plan.env {
                 // SAFETY: the command line's process has one thread; what it starts inherits the environment.
@@ -888,7 +894,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     }
                 }
             }
-            crate::launch::run_program(&ws.exe_path(exe), rest)
+            crate::launch::run_program(&ws.exe_path(&exe), rest)
         }
         "cache" => {
             if let Err(e) = opts.parse_leading(args, &mut i) {
@@ -1693,6 +1699,15 @@ fn build_standalone_file(
     if failed.is_empty() { 0 } else { 1 }
 }
 
+/// Match an executable target named `name` (handling Lean guillemet-escaped target names like `«cli-test»`).
+fn find_cached_exe_target<'a>(plan: &'a Plan, name: &str) -> Option<&'a crate::build::plan::Exe> {
+    plan.targets.iter().find_map(|t| {
+        let exe = t.exe.as_ref()?;
+        let unescaped = t.target.trim_start_matches('«').trim_end_matches('»');
+        (t.target == name || unescaped == name).then_some(exe)
+    })
+}
+
 /// Restrict `plan.modules` to all external dependency modules (preserving the workspace's shared
 /// dependency set) plus the transitive import closure of `target_name`.
 fn restrict_plan_to_module(plan: &mut Plan, target_name: &str) {
@@ -1971,6 +1986,10 @@ impl Workspace {
     /// `update_set` is true, updates the workspace's set with what this and earlier builds built.
     /// Streams Lake-style progress as modules finish and returns whether any module failed.
     fn build(&self, plan: &Plan, modules: &[String], cfg: BuildCfg, update_set: bool) -> bool {
+        self.build_with_exes(plan, modules, cfg, update_set, false)
+    }
+
+    fn build_with_exes(&self, plan: &Plan, modules: &[String], cfg: BuildCfg, update_set: bool, link_exes: bool) -> bool {
         self.natives(plan, cfg);
         self.custom_targets(plan, cfg);
         if modules.is_empty() {
@@ -2028,6 +2047,18 @@ impl Workspace {
             let base_set = load_set(&base);
             let made = self.with_earlier(&base_set, &out, built_modules(&out));
             crate::build::deps::DependencySet::update(&self.set(), &base_set, &out.join("artifacts"), &made, &base.join("head.jsonl"));
+        }
+        if failed.is_empty() && link_exes {
+            for target in &plan.targets {
+                if let Some(exe) = &target.exe {
+                    self.launcher(exe);
+                    if cfg.show_info() {
+                        let name = target.target.trim_start_matches('«').trim_end_matches('»');
+                        let line = format_status_header(&format!("✔ Built {name}"), cfg.use_ansi, false, false, None);
+                        log_line(cfg, &line);
+                    }
+                }
+            }
         }
         finish_report(&failed, cfg)
     }
@@ -4524,5 +4555,36 @@ mod tests {
         super::restrict_plan_to_module(&mut plan, "Foo.Basic");
         let names: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(names, vec!["Mathlib.Dep", "Foo.Util", "Foo.Basic"]);
+    }
+
+    #[test]
+    fn find_cached_exe_target_matches_plain_and_escaped_names() {
+        let exe = crate::build::plan::Exe {
+            root: "Main".into(),
+            file: std::path::PathBuf::from(".lake/build/bin/cli-test"),
+        };
+        let plan = super::Plan {
+            root: Some("cli-test".into()),
+            targets: vec![
+                crate::build::plan::Target {
+                    target: "CliTest".into(),
+                    modules: vec!["CliTest".into()],
+                    exe: None,
+                },
+                crate::build::plan::Target {
+                    target: "«cli-test»".into(),
+                    modules: vec!["Main".into()],
+                    exe: Some(exe.clone()),
+                },
+            ],
+            modules: Vec::new(),
+            env: Vec::new(),
+            natives: Vec::new(),
+            custom_targets: Vec::new(),
+        };
+        assert_eq!(super::find_cached_exe_target(&plan, "cli-test"), Some(&exe));
+        assert_eq!(super::find_cached_exe_target(&plan, "«cli-test»"), Some(&exe));
+        assert_eq!(super::find_cached_exe_target(&plan, "CliTest"), None);
+        assert_eq!(super::find_cached_exe_target(&plan, "other"), None);
     }
 }
