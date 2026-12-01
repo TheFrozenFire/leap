@@ -266,6 +266,12 @@ def setMessage (log : MessageLog) (i : Nat) (m : Message) : MessageLog :=
 def markModInitsRun (modules : Array Name) : IO Unit :=
   interpretedModInits.modify fun s => modules.foldl (·.insert ·) s
 
+/-- Which of the regular initializers `decls` of the import `mod` run when a module imports it: `runInitAttrForMod`'s
+phase test. -/
+def initsToRun (env : Environment) (opts : Options) (mod : EffectiveImport) (decls : Array Name) : Array Bool :=
+  let initRuntime := Elab.inServer.get opts || mod.irPhases != .runtime
+  decls.map fun decl => initRuntime || getIRPhases env decl != .runtime
+
 /-- Start runtime imports with the toolchain search path and the modules whose image initializers have run. -/
 def initRuntime (initializedModules : Array Name) : IO Unit := do
   -- The host points IO.appPath at the installed toolchain, including during a stage-0 build.
