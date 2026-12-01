@@ -159,8 +159,12 @@ ready_paths() {
 # direct address, decides.
 vm_up() {
   local id=$1 role=$2 state
-  [ ! -e "$R/stopped/$id" ] || vm_resume "$id" || return 1
+  # A VM stopped while idle (its marker), or stopped outside the pool's own stops (by hand, or by Boat), is resumed.
   state=$(vm_state "$id") || return 1
+  if [ -e "$R/stopped/$id" ] || [ "$state" = stopped ]; then
+    vm_resume "$id" || return 1
+    state=$(vm_state "$id") || return 1
+  fi
   case $state in ready|idle|running) ;; *) say "$id does not run (state $state)"; return 1 ;; esac
   vm_ssh_config "$id" || return 1
   # A VM whose disk lost its seed (the leap clone, the toolchains, the shared data with Mathlib's build) is no use to a

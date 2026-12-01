@@ -827,12 +827,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             let ws = Workspace::new(workspace);
             let plan = ws.plan(&targets, cfg);
             let modules = plan_modules(&plan);
-            let failed = ws.build(&plan, &modules, cfg, true);
-            if !failed {
-                for exe in plan.targets.iter().filter_map(|t| t.exe.as_ref()) {
-                    ws.launcher(exe);
-                }
-            }
+            let failed = ws.build_with_exes(&plan, &modules, cfg, true, true);
             maybe_hint_update(as_lake, opts.verbosity == Verbosity::Quiet, opts.offline);
             if failed { 1 } else { 0 }
         }
@@ -874,10 +869,21 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             check_lean_toolchain(&workspace);
             let cfg = BuildCfg::new(LogStream::Other, &opts);
             let ws = Workspace::new(workspace);
-            let plan = ws.plan(std::slice::from_ref(name), cfg);
-            let Some(exe) = plan.targets[0].exe.as_ref() else { fail(&format!("`{name}` is not an executable")) };
-            if ws.build(&plan, &[exe.root.clone()], cfg, true) { return 1; }
-            ws.launcher(exe);
+            let (plan, exe) = if let Some(mut cached) = ws.try_cached_plan(&[], cfg)
+                && let Some(exe) = find_cached_exe_target(&cached, name).cloned()
+            {
+                restrict_plan_to_module(&mut cached, &exe.root);
+                let plan_path = ws.state.join("plan.json");
+                let json = serde_json::to_string(&cached).expect("serialize exe workspace plan");
+                std::fs::write(&plan_path, json).unwrap_or_else(|e| fail(&format!("{}: {e}", plan_path.display())));
+                (cached, exe)
+            } else {
+                let plan = ws.plan(std::slice::from_ref(name), cfg);
+                let Some(exe) = plan.targets[0].exe.clone() else { fail(&format!("`{name}` is not an executable")) };
+                (plan, exe)
+            };
+            if ws.build(&plan, std::slice::from_ref(&exe.root), cfg, true) { return 1; }
+            ws.launcher(&exe);
             // As `lake exe` runs it: in the workspace's augmented environment.
             for (name, value) in &plan.env {
                 // SAFETY: the command line's process has one thread; what it starts inherits the environment.
@@ -888,7 +894,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     }
                 }
             }
-            crate::launch::run_program(&ws.exe_path(exe), rest)
+            crate::launch::run_program(&ws.exe_path(&exe), rest)
         }
         "cache" => {
             if let Err(e) = opts.parse_leading(args, &mut i) {
@@ -1273,7 +1279,7 @@ fn prune_old_releases(home: &Path, keep_tag: &str) -> Result<(usize, u64), Strin
         }
         let path = entry.path();
         if path.is_dir() {
-            freed = freed.saturating_add(dir_size(&path));
+            freed = freed.saturating_add(freed_by(&[path.clone()]));
             std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
             removed += 1;
         }
@@ -1456,26 +1462,42 @@ fn format_bytes(bytes: u64) -> String {
     }
 }
 
-/// Recursively sum file sizes under `path` without following symlinks.
-fn dir_size(path: &Path) -> u64 {
-    let Ok(meta) = std::fs::symlink_metadata(path) else { return 0 };
-    if meta.file_type().is_symlink() {
-        return 0;
-    }
+/// A file: its identity (device and inode), its bytes on disk and its number of links.
+type DiskFile = ((u64, u64), u64, u64);
+
+/// The files under `path` (`path` itself when a file), without following symlinks: one row per link found.
+fn files_under(path: &Path, out: &mut Vec<DiskFile>) {
+    use std::os::unix::fs::MetadataExt;
+    let Ok(meta) = std::fs::symlink_metadata(path) else { return };
     if meta.is_file() {
-        return meta.len();
+        out.push(((meta.dev(), meta.ino()), meta.blocks() * 512, meta.nlink()));
+    } else if meta.is_dir() {
+        for entry in std::fs::read_dir(path).into_iter().flatten().flatten() {
+            files_under(&entry.path(), out);
+        }
     }
-    if !meta.is_dir() {
-        return 0;
-    }
-    let mut total = 0u64;
-    let Ok(entries) = std::fs::read_dir(path) else { return 0 };
-    for entry in entries.flatten() {
-        total = total.saturating_add(dir_size(&entry.path()));
-    }
-    total
 }
 
+/// Each file of `links` once, with its bytes on disk and whether `links` holds all of its links (so that removing
+/// them frees the file).
+fn on_disk(links: &[DiskFile]) -> rustc_hash::FxHashMap<(u64, u64), (u64, bool)> {
+    let mut found: rustc_hash::FxHashMap<(u64, u64), (u64, u64, u64)> = Default::default();
+    for &(id, bytes, nlink) in links {
+        found.entry(id).or_insert((bytes, nlink, 0)).2 += 1;
+    }
+    found.into_iter().map(|(id, (bytes, nlink, seen))| (id, (bytes, seen >= nlink))).collect()
+}
+
+/// The bytes on disk that removing everything under `paths` frees: those of the files all of whose links are there.
+fn freed_by(paths: &[PathBuf]) -> u64 {
+    let mut links = Vec::new();
+    for p in paths { files_under(p, &mut links); }
+    on_disk(&links).values().filter(|(_, all)| *all).map(|(bytes, _)| bytes).sum()
+}
+
+/// `leap cache status`: the cache's bytes on disk, each file counted once however many hard links it has, and for each
+/// entry the bytes removing it alone frees; files linked from several entries, or from outside the cache, are summed
+/// on a line of their own.
 fn cache_status(root: &Path) -> i32 {
     use std::io::Write;
     let mut out = std::io::stdout().lock();
@@ -1484,8 +1506,8 @@ fn cache_status(root: &Path) -> i32 {
         return 0;
     }
     let mut entries: Vec<(String, u64)> = Vec::new();
+    let mut all = Vec::new();
     let mut toolchains = false;
-    let mut total = 0u64;
     if let Ok(rd) = std::fs::read_dir(root) {
         for entry in rd.flatten() {
             let name = entry.file_name().to_string_lossy().into_owned();
@@ -1493,19 +1515,25 @@ fn cache_status(root: &Path) -> i32 {
                 toolchains = true;
                 continue;
             }
-            let bytes = dir_size(&entry.path());
-            total = total.saturating_add(bytes);
-            entries.push((name, bytes));
+            let mut links = Vec::new();
+            files_under(&entry.path(), &mut links);
+            entries.push((name, on_disk(&links).values().filter(|(_, own)| *own).map(|(bytes, _)| bytes).sum()));
+            all.extend(links);
         }
     }
+    let total: u64 = on_disk(&all).values().map(|(bytes, _)| bytes).sum();
+    let shared = total - entries.iter().map(|(_, bytes)| bytes).sum::<u64>();
     entries.sort_by(|a, b| b.1.cmp(&a.1).then(a.0.cmp(&b.0)));
-    if writeln!(out, "{} ({} cached)", root.display(), format_bytes(total)).is_err() {
+    if writeln!(out, "{} ({} on disk)", root.display(), format_bytes(total)).is_err() {
         return 0;
     }
     for (name, bytes) in entries {
         if writeln!(out, "  {:>9}  {name}", format_bytes(bytes)).is_err() {
             return 0;
         }
+    }
+    if shared > 0 {
+        let _ = writeln!(out, "  {:>9}  hard-linked from several entries or from projects", format_bytes(shared));
     }
     if toolchains {
         let _ = writeln!(out, "  (toolchains preserved by `leap cache clean`)");
@@ -1518,15 +1546,16 @@ fn clean_cache_dir(root: &Path) -> Result<u64, String> {
     if !root.is_dir() {
         return Ok(0);
     }
-    let mut freed = 0u64;
+    let mut removed = Vec::new();
     let rd = std::fs::read_dir(root).map_err(|e| format!("{}: {e}", root.display()))?;
     for entry in rd {
         let entry = entry.map_err(|e| format!("{}: {e}", root.display()))?;
-        if entry.file_name() == "toolchains" {
-            continue;
+        if entry.file_name() != "toolchains" {
+            removed.push(entry.path());
         }
-        let path = entry.path();
-        freed = freed.saturating_add(dir_size(&path));
+    }
+    let freed = freed_by(&removed);
+    for path in removed {
         let meta = std::fs::symlink_metadata(&path).map_err(|e| format!("{}: {e}", path.display()))?;
         if meta.file_type().is_dir() {
             std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
@@ -1691,6 +1720,33 @@ fn build_standalone_file(
         false,
     );
     if failed.is_empty() { 0 } else { 1 }
+}
+
+/// Write `.lake/leap/dependencies.txt` only when the kept external-dependency list changes: whether it wrote it.
+/// Leaves a missing file absent when `dependencies` is empty so `LakeOptions`' `keep.pathExists`
+/// observation stays valid in the plan cache on fresh workspaces with no external dependencies.
+fn write_kept_dependencies(path: &Path, dependencies: &[&crate::build::plan::Module]) -> bool {
+    let names: std::collections::BTreeSet<&str> = dependencies.iter().map(|m| m.name.as_str()).collect();
+    let lines: String = names.iter().map(|n| format!("{n}\n")).collect();
+    if lines.is_empty() && !path.exists() {
+        return false;
+    }
+    if std::fs::read_to_string(path).is_ok_and(|text| text == lines) {
+        return false;
+    }
+    let staging = path.with_extension(format!("tmp{}", std::process::id()));
+    std::fs::write(&staging, lines).unwrap_or_else(|e| fail(&format!("{}: {e}", staging.display())));
+    std::fs::rename(&staging, path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+    true
+}
+
+/// Match an executable target named `name` (handling Lean guillemet-escaped target names like `«cli-test»`).
+fn find_cached_exe_target<'a>(plan: &'a Plan, name: &str) -> Option<&'a crate::build::plan::Exe> {
+    plan.targets.iter().find_map(|t| {
+        let exe = t.exe.as_ref()?;
+        let unescaped = t.target.trim_start_matches('«').trim_end_matches('»');
+        (t.target == name || unescaped == name).then_some(exe)
+    })
 }
 
 /// Restrict `plan.modules` to all external dependency modules (preserving the workspace's shared
@@ -1858,6 +1914,8 @@ struct Workspace {
     /// Whether the last plan ([`Workspace::plan`]) came from the plan cache: what its resolver run observed, the
     /// dependency packages' checkouts among it, is unchanged.
     cached_plan: std::cell::Cell<bool>,
+    /// The plan cache's entry of the last plan, when it has one.
+    plan_entry: std::cell::RefCell<Option<PathBuf>>,
 }
 
 impl Workspace {
@@ -1867,7 +1925,7 @@ impl Workspace {
         use_toolchain(&base);
         let state = dir.join(".lake/leap");
         std::fs::create_dir_all(&state).unwrap_or_else(|e| fail(&format!("{}: {e}", state.display())));
-        Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false) }
+        Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default() }
     }
 
     /// Look up an already-cached plan for `targets` without invoking the resolver or logging progress.
@@ -1903,6 +1961,7 @@ impl Workspace {
         let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
         let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path) };
         self.cached_plan.set(cached.is_some());
+        *self.plan_entry.borrow_mut() = cached.is_some().then(|| entry.clone());
         if let Some(plan) = cached {
             if !*announced_resolving {
                 log_progress(cfg, "Using cached workspace plan.");
@@ -1916,27 +1975,34 @@ impl Workspace {
         let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string(),
             self.kept().display().to_string()];
         args.extend(targets.iter().cloned());
-        let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &[]);
-        if code != 0 {
-            let text = String::from_utf8_lossy(&output);
-            if text.contains("unknown target `") {
-                return Err(PlanError::UnknownTarget);
+        // A run that changed the workspace (Lake cloned or updated a dependency) is not cached: the run after it, which
+        // finds the workspace as it left it, is, so that the next build takes the plan from the cache.
+        for again in [false, true] {
+            let (code, observed, output) = run_main(&resolver, "LakeOptions", &args, &leap, &self.dir, &[]);
+            if code != 0 {
+                let text = String::from_utf8_lossy(&output);
+                if text.contains("unknown target `") {
+                    return Err(PlanError::UnknownTarget);
+                }
+                return Err(PlanError::Failed(output));
             }
-            return Err(PlanError::Failed(output));
-        }
-        if !output.is_empty() && cfg.show_info() {
-            clear_any_transient();
-            match cfg.stream {
-                LogStream::Build => std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output"),
-                LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
+            if !output.is_empty() && cfg.show_info() && !again {
+                clear_any_transient();
+                match cfg.stream {
+                    LogStream::Build => std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the resolver's output"),
+                    LogStream::Other => std::io::Write::write_all(&mut std::io::stderr(), &output).expect("print the resolver's output"),
+                }
             }
-        }
-        let plan = Plan::load(&path);
-        if let Some(observed) = observed {
+            let plan = Plan::load(&path);
+            let Some(observed) = observed else { return Ok(plan) };
             std::fs::create_dir_all(entry.parent().expect("the plans' directory")).expect("create the plans' directory");
-            plan_cache::store(&entry, &path, &plan, &observed);
+            if plan_cache::store(&entry, &path, &plan, &observed) {
+                *self.plan_entry.borrow_mut() = Some(entry);
+                return Ok(plan);
+            }
+            if again { return Ok(plan); }
         }
-        Ok(plan)
+        unreachable!("the second run returns")
     }
 
     /// The build plan of `targets` (`LakeOptions`' `plan`, run in the workspace's directory from the [`resolver`]),
@@ -1971,6 +2037,10 @@ impl Workspace {
     /// `update_set` is true, updates the workspace's set with what this and earlier builds built.
     /// Streams Lake-style progress as modules finish and returns whether any module failed.
     fn build(&self, plan: &Plan, modules: &[String], cfg: BuildCfg, update_set: bool) -> bool {
+        self.build_with_exes(plan, modules, cfg, update_set, false)
+    }
+
+    fn build_with_exes(&self, plan: &Plan, modules: &[String], cfg: BuildCfg, update_set: bool, link_exes: bool) -> bool {
         self.natives(plan, cfg);
         self.custom_targets(plan, cfg);
         if modules.is_empty() {
@@ -2028,6 +2098,18 @@ impl Workspace {
             let base_set = load_set(&base);
             let made = self.with_earlier(&base_set, &out, built_modules(&out));
             crate::build::deps::DependencySet::update(&self.set(), &base_set, &out.join("artifacts"), &made, &base.join("head.jsonl"));
+        }
+        if failed.is_empty() && link_exes {
+            for target in &plan.targets {
+                if let Some(exe) = &target.exe {
+                    self.launcher(exe);
+                    if cfg.show_info() {
+                        let name = target.target.trim_start_matches('«').trim_end_matches('»');
+                        let line = format_status_header(&format!("✔ Built {name}"), cfg.use_ansi, false, false, None);
+                        log_line(cfg, &line);
+                    }
+                }
+            }
         }
         finish_report(&failed, cfg)
     }
@@ -2259,13 +2341,11 @@ impl Workspace {
     /// [`Workspace::kept`] as the plan's dependency modules `dependencies`; written only when that changes it, as the
     /// plan cache observes the file.
     fn keep(&self, dependencies: &[&crate::build::plan::Module]) {
-        let path = self.kept();
-        let names: std::collections::BTreeSet<&str> = dependencies.iter().map(|m| m.name.as_str()).collect();
-        let lines: String = names.iter().map(|n| format!("{n}\n")).collect();
-        if std::fs::read_to_string(&path).is_ok_and(|text| text == lines) { return; }
-        let staging = path.with_extension(format!("tmp{}", std::process::id()));
-        std::fs::write(&staging, lines).unwrap_or_else(|e| fail(&format!("{}: {e}", staging.display())));
-        std::fs::rename(&staging, &path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
+        if write_kept_dependencies(&self.kept(), dependencies) {
+            // The plan's resolver run read the list before it: the plan of the new list is the same plan, whose
+            // dependency modules the list now names.
+            if let Some(entry) = self.plan_entry.borrow().as_ref() { plan_cache::refresh(entry); }
+        }
     }
 
     /// The set of the plan's modules outside the root package, the workspace's dependencies, over the base set, once
@@ -3969,7 +4049,7 @@ pub(crate) fn resolve_lsp_document_with_progress(
         };
     }
     let ws = Workspace {
-        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false),
+        dir: ws_dir.clone(), prefix, base: base_toolchain.clone(), state, cached_plan: std::cell::Cell::new(false), plan_entry: Default::default(),
     };
 
     let rel_mod = file_path
@@ -4334,16 +4414,26 @@ mod tests {
         let tmp = super::TempDir::new("leap-cache-clean-test");
         let tc_file = tmp.path().join("toolchains/v4.35.0/modules.txt");
         let art_file = tmp.path().join("artifacts/aa/bb.leap");
-        let set_file = tmp.path().join("sets/xyz/modules.txt");
-        std::fs::create_dir_all(tc_file.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(art_file.parent().unwrap()).unwrap();
-        std::fs::create_dir_all(set_file.parent().unwrap()).unwrap();
+        let kept_file = tmp.path().join("artifacts/aa/cc.leap");
+        let set_file = tmp.path().join("sets/xyz/bb.leap");
+        let other_file = tmp.path().join("snapshots/s/modules.txt");
+        for f in [&tc_file, &art_file, &set_file, &other_file] {
+            std::fs::create_dir_all(f.parent().unwrap()).unwrap();
+        }
         std::fs::write(&tc_file, "Init 123\n").unwrap();
-        std::fs::write(&art_file, vec![0u8; 2048]).unwrap();
-        std::fs::write(&set_file, vec![0u8; 1024]).unwrap();
+        std::fs::write(&art_file, vec![1u8; 20000]).unwrap();
+        std::fs::write(&kept_file, vec![1u8; 20000]).unwrap();
+        std::fs::write(&other_file, vec![1u8; 1024]).unwrap();
+        // A set's link to an artifact, and a toolchain's link to another.
+        std::fs::hard_link(&art_file, &set_file).unwrap();
+        std::fs::remove_file(&tc_file).unwrap();
+        std::fs::hard_link(&kept_file, &tc_file).unwrap();
+        let disk = |f: &std::path::Path| { use std::os::unix::fs::MetadataExt; std::fs::metadata(f).unwrap().blocks() * 512 };
+        let expected = disk(&art_file) + disk(&other_file);
 
         let freed = super::clean_cache_dir(tmp.path()).unwrap();
-        assert_eq!(freed, 3072);
+        // The artifact once though linked twice; the file the toolchain links to is not freed.
+        assert_eq!(freed, expected);
         assert!(tc_file.is_file(), "toolchains must be preserved");
         assert!(!tmp.path().join("artifacts").exists());
         assert!(!tmp.path().join("sets").exists());
@@ -4524,5 +4614,60 @@ mod tests {
         super::restrict_plan_to_module(&mut plan, "Foo.Basic");
         let names: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
         assert_eq!(names, vec!["Mathlib.Dep", "Foo.Util", "Foo.Basic"]);
+    }
+
+    #[test]
+    fn find_cached_exe_target_matches_plain_and_escaped_names() {
+        let exe = crate::build::plan::Exe {
+            root: "Main".into(),
+            file: std::path::PathBuf::from(".lake/build/bin/cli-test"),
+        };
+        let plan = super::Plan {
+            root: Some("cli-test".into()),
+            targets: vec![
+                crate::build::plan::Target {
+                    target: "CliTest".into(),
+                    modules: vec!["CliTest".into()],
+                    exe: None,
+                },
+                crate::build::plan::Target {
+                    target: "«cli-test»".into(),
+                    modules: vec!["Main".into()],
+                    exe: Some(exe.clone()),
+                },
+            ],
+            modules: Vec::new(),
+            env: Vec::new(),
+            natives: Vec::new(),
+            custom_targets: Vec::new(),
+        };
+        assert_eq!(super::find_cached_exe_target(&plan, "cli-test"), Some(&exe));
+        assert_eq!(super::find_cached_exe_target(&plan, "«cli-test»"), Some(&exe));
+        assert_eq!(super::find_cached_exe_target(&plan, "CliTest"), None);
+        assert_eq!(super::find_cached_exe_target(&plan, "other"), None);
+    }
+
+    #[test]
+    fn write_kept_dependencies_avoids_creating_empty_file_when_missing() {
+        let dir = super::TempDir::new("leap-kept-deps");
+        let path = dir.path().join("dependencies.txt");
+        super::write_kept_dependencies(&path, &[]);
+        assert!(!path.exists(), "empty deps must not create dependencies.txt and invalidate plan cache");
+
+        let dep = crate::build::plan::Module {
+            name: "Dep.Basic".into(),
+            file: std::path::PathBuf::from("Dep/Basic.lean"),
+            package: Some("dep".into()),
+            module: false,
+            imports: Vec::new(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+        };
+        super::write_kept_dependencies(&path, &[&dep]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "Dep.Basic\n");
+
+        super::write_kept_dependencies(&path, &[]);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), "");
     }
 }

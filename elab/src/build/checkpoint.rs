@@ -119,8 +119,22 @@ impl Stripe {
 /// would make of it (its header and manifest the build's): the instructions it took (reading, the kernel section, the
 /// rest), or none when it is another's.
 pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate::artifact::Hash) -> Option<[u64; 3]> {
+    let store = cx.artifacts.dir.clone();
+    restore_artifact_from(cx, &store, k, module, hash, true)
+}
+
+/// Like [`restore_artifact`], reading the artifact from `store` and optionally skipping
+/// `lean_meta::install_module_entries` when `module` is already mapped as a dependency image in `lean-rt`.
+pub(super) fn restore_artifact_from(
+    cx: &mut Cx,
+    store: &Path,
+    k: usize,
+    module: &str,
+    hash: &crate::artifact::Hash,
+    load_entries: bool,
+) -> Option<[u64; 3]> {
     // An artifact the build did not make comes from another process's store, often another machine's.
-    let artifact = Artifact::open(&cx.artifacts.dir, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let artifact = Artifact::open(store, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
     artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
     if artifact.header != cx.artifacts.header(k, artifact.header.origin)
         || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return None; }
@@ -131,7 +145,9 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     }
     let t0 = crate::instr::count_with_workers();
     super::driver::enter_module(cx, module);
-    crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact).expect("read module entries");
+    if load_entries {
+        crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact).expect("read module entries");
+    }
     let meta = &mut cx.e.m;
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
     let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
@@ -209,9 +225,15 @@ impl Stripe {
         Install::Installed
     }
 
-    /// Withdraw module `k`'s checkpoint, which is not this build's, so that a lane builds and publishes it again.
+    /// Withdraw module `k`'s checkpoint, which is not this build's, and release its claim, so that any lane builds and
+    /// publishes it again: the lane that claimed it takes back its claims only when forked again, and other lanes would
+    /// wait for it meanwhile.
     fn unpublish(&self, k: usize) {
         fs::remove_dir_all(self.dir.join(k.to_string())).expect("withdraw a stale checkpoint");
+        match fs::remove_file(self.dir.join(format!("claim-{k}"))) {
+            Err(e) if e.kind() != std::io::ErrorKind::NotFound => panic!("release module {k}'s claim: {e}"),
+            _ => {}
+        }
     }
 
     pub(super) fn report_restores(&self) {
@@ -944,6 +966,29 @@ mod tests {
         assert!(!admits(2, low, &[true, false, false], &none));
         assert!(!admits(1, low, &[true, false, false], &[2].into()));
         assert!(admits(2, ADMISSION_MARGIN, &[false, false, false], &[0, 1].into()));
+    }
+
+    /// A checkpoint withdrawn after its lane published it is free for any lane: the lane that built it does not take it
+    /// back when forked again, and another lane claims it.
+    #[test]
+    fn a_withdrawn_checkpoint_is_free_for_any_lane() {
+        let dir = std::env::temp_dir().join(format!("leap-withdraw-{}", std::process::id()));
+        fs::create_dir_all(&dir).unwrap();
+        let n = 2;
+        let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(), vec![(0, String::new())]],
+            stock: vec![usize::MAX; n], files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0,
+            unbuildable: Default::default(), sourceless: vec![false; n] };
+        let builder = Stripe::lane(dir.clone(), 0, 2);
+        assert!(builder.claim(0));
+        builder.publish(0, &serde_json::json!({"module": "M0"}));
+        builder.unpublish(0);
+        let again = Lane::new(&builder, &layout, &[true; 2], &[false; 2]);
+        assert!(again.queue.is_empty(), "the builder takes back no withdrawn module");
+        let other = Stripe::lane(dir.clone(), 1, 2);
+        let mut lane = Lane::new(&other, &layout, &[true; 2], &[false; 2]);
+        assert_eq!(lane.best(&other, |_| true).0, Some(0));
+        assert!(other.claim(0));
+        fs::remove_dir_all(&dir).unwrap();
     }
 }
 

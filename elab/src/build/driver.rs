@@ -212,7 +212,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     eprintln!("kernel base loaded: {:.3} G instructions (setup)", kernel_setup as f64 / 1e9);
     let mut phase = crate::instr::raw();
     // A probe builds its module from source, over the set below it.
-    let (set, layout) = match inputs {
+    let (mut set, mut layout) = match inputs {
         super::Inputs::Stock { project, deps, export, .. } if crate::tactic_dump::enabled() => {
             let set = super::deps::DependencySet::load(deps).within(export).without(&only[0]);
             let layout = Layout::probe(&set, export, project);
@@ -220,6 +220,46 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         }
         _ => inputs.layout(),
     };
+    // When running a program (`--run-main` over `Inputs::Plan`), split `set` into its already-cached
+    // base dependency prefix (`toolchain` or shared dependency set) and the small suffix of program
+    // modules built over that base. Reusing the base snapshot, kernel image, and parser caches and
+    // restoring the suffix from its artifacts avoids rebuilding a full snapshot per executable or edit.
+    let mut program_extra: Vec<(super::deps::Module, bool)> = Vec::new();
+    let program_extra_store = set.dir.join("artifacts");
+    if run_main.is_some()
+        && matches!(inputs, super::Inputs::Plan { .. })
+        && lanes.is_none()
+        && parser_bootstrap.is_none()
+        && !toolchain
+        && kernel_worker.is_ok()
+        && let Some(split) = super::deps::find_base_split(
+            set.modules.iter().map(|m| (m.header.module.as_str(), m.hash, m.header.base)),
+            None,
+        )
+        && split > 0
+        && split < set.modules.len()
+    {
+        let base_key = super::deps::DependencySet::key_of(set.modules[..split].iter().map(|m| &m.hash));
+        if set.modules[split..]
+            .iter()
+            .all(|m| m.header.base == base_key && m.header.origin == crate::artifact::Origin::Built)
+        {
+            let suffix = set.modules.split_off(split);
+            for (idx, m) in suffix.into_iter().enumerate() {
+                let a = m.open();
+                let data: super::deps::SetModuleData = serde_json::from_slice(
+                    a.section(crate::artifact::Section::Module)
+                        .unwrap_or_else(|e| panic!("{}: {e}", m.header.module)),
+                )
+                .expect("program module data");
+                let is_mod = data.is_module();
+                layout.module[split + idx] = is_mod;
+                program_extra.push((m, is_mod));
+            }
+            layout.deps = split;
+        }
+    }
+    let full_deps = layout.deps + program_extra.len();
     startup_phase("dependency set", &mut phase);
     // What the build's own dependency caches are kept by: the stock export a file build compares with, or the user's
     // shared content-addressed snapshot cache for plan builds (`leap build`, `leap lean`, `lake serve`).
@@ -233,11 +273,11 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     // The modules of the build this process holds: a lane's process inherits those its zygote installed.
     let mut held = super::checkpoint::Held::new(layout.names.len());
     let (order, mut lane) = stripe.as_ref().map_or_else(
-        || ((layout.deps..layout.names.len()).filter(|&k| selected[k]).collect(), None),
+        || ((full_deps..layout.names.len()).filter(|&k| selected[k]).collect(), None),
         |stripe| { let (order, lane) = stripe.plan(&layout, &selected, &held.present); (order, Some(lane)) },
     );
     if stripe.is_some() && order.is_empty() { return None; }
-    let targets: Vec<_> = (layout.deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
+    let targets: Vec<_> = (full_deps..layout.names.len()).filter(|&k| selected[k]).map(|k| layout.names[k].as_str()).collect();
     let deps = out.join("deps");
     std::fs::create_dir_all(&deps).expect("create OUT/deps");
     let mut settings = match inputs {
@@ -253,12 +293,22 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     crate::elab::lean_meta::precompiled::set_precompiled(settings.iter()
         .filter(|(_, row)| serde_json::from_str::<Precompile>(row.get()).expect("a resolved module's precompile flag").precompile)
         .map(|(m, _)| m.clone()));
-    let static_roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
+    let static_roots: Vec<String> = if program_extra.is_empty() {
+        layout.roots(&order).into_iter().map(str::to_owned).collect()
+    } else {
+        let mut imported = vec![false; full_deps];
+        for &k in &order {
+            for &(j, _) in &layout.imports[k] {
+                if j < full_deps { imported[j] = true; }
+            }
+        }
+        (0..full_deps).filter(|&j| imported[j]).map(|j| layout.names[j].clone()).collect()
+    };
     // A running program may import any module of its set at run time (`Lean.importModules`): its run maps them all, and
     // runs at start the initializers of its static imports alone.
     let roots = if run_main.is_some() {
         crate::elab::lean_meta::set_program_roots(static_roots);
-        layout.names[..layout.deps].to_vec()
+        layout.names[..full_deps].to_vec()
     } else { static_roots };
     std::fs::write(deps.join("roots.txt"), roots.iter().map(|n| format!("{n}\n")).collect::<String>()).expect("write roots.txt");
     // The meta layer imports the dependencies alone; the project's modules are the build's own.
@@ -282,13 +332,25 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
     startup_phase("dependency module data", &mut phase);
     // The meta layer's images of the set's modules the stack built are made from their artifacts.
-    let images = set.modules.iter().zip(&set_data).filter(|(m, _)| m.header.origin == crate::artifact::Origin::Built).map(|(m, d)| {
+    let mut images: Vec<(String, crate::elab::lean_meta::DependencyImage)> = set.modules.iter().zip(&set_data).filter(|(m, _)| m.header.origin == crate::artifact::Origin::Built).map(|(m, d)| {
         (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
             path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
         })
     }).collect();
-    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], images, parser_bootstrap.is_some() || toolchain);
+    for (m, is_mod) in &program_extra {
+        images.push((
+            m.header.module.clone(),
+            crate::elab::lean_meta::DependencyImage {
+                path: m.path.clone(),
+                hash: m.hash,
+                header: m.header.clone(),
+                directory: m.directory.clone(),
+                is_module: *is_mod,
+            },
+        ));
+    }
+    crate::elab::lean_meta::set_build_imports(&roots, &layout.names[full_deps..], images, parser_bootstrap.is_some() || toolchain);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;
@@ -373,8 +435,15 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     }
     m.modules = Some(modules);
     m.info.cache_views(&snap);
-    m.info.plan_views(m.modules.as_ref().expect("the build's modules"),
-        order.iter().map(|&k| k as u32));
+    let planned_modules: Vec<u32> = if program_extra.is_empty() {
+        order.iter().map(|&k| k as u32).collect()
+    } else {
+        (layout.deps..full_deps)
+            .chain(order.iter().copied())
+            .map(|k| k as u32)
+            .collect()
+    };
+    m.info.plan_views(m.modules.as_ref().expect("the build's modules"), planned_modules.iter().copied());
     startup_phase("module visibility", &mut phase);
     let parser_prefixes = {
         let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
@@ -419,7 +488,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     startup_phase("Lean runtime load", &mut phase);
     // The import plan's readers are the modules a process builds: a sequential build's, in order; a lane's process
     // builds one module, and plans it before it does (below).
-    if lanes.is_none() { crate::elab::lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32)); }
+    if lanes.is_none() { crate::elab::lean_meta::plan_imports(&e, planned_modules.iter().copied()); }
     let (parser_cache, restored, ps) = if let Some(ps) = shared_base_ps {
         drop(runtime);
         (None, false, ps)
@@ -478,6 +547,21 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             kernel.register_module(k as u32, &layout.names[k]).expect("register a module of the build");
             cx.e.m.root_kernels.sources.registered.push((k as u32, layout.names[k].clone()));
         }
+    }
+    // Restore any split-off program suffix modules over the cached base snapshot.
+    for (idx, (dep_mod, _)) in program_extra.iter().enumerate() {
+        let k = layout.deps + idx;
+        super::checkpoint::restore_artifact_from(
+            &mut cx,
+            &program_extra_store,
+            k,
+            &dep_mod.header.module,
+            &dep_mod.hash,
+            false,
+        )
+        .unwrap_or_else(|| panic!("{}: failed to restore program module from dependency set", dep_mod.header.module));
+        held.present[k] = true;
+        cx.e.reset();
     }
     let top_out = out;
     let lane_out;
@@ -544,7 +628,13 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         let blocker = project_imports().find(|&j| !held.present[j]);
         let upstream = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]);
         let failure = recovery.failure(m);
-        let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, !lane.as_ref().expect("a lane").owned[k]));
+        // A module of another lane's: its checkpoint, waited for. A lane the zygote forked waits for none: the zygote forks
+        // it only once the imports of its module are published, so a missing one would never come.
+        let theirs = lane.as_ref().is_some_and(|lane| !lane.owned[k]);
+        let cached = stripe.as_ref().and_then(|stripe| stripe.load(k, theirs && !recovery::in_lane()));
+        if theirs && cached.is_none() {
+            panic!("{m}: no checkpoint of it, which the module this lane builds imports");
+        }
         if let Some(row) = &cached {
             // A built module, or a stand-in, from its artifact.
             if failure.is_none_or(|f| f.restore.is_none()) {
