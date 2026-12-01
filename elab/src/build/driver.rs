@@ -442,6 +442,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             cx.e.m.root_kernels.sources.registered.push((k as u32, layout.names[k].clone()));
         }
     }
+    let top_out = out;
     let lane_out;
     let out: &Path = if let Some(lanes) = lanes {
         assert!(memory.is_none(), "the lanes' parent forks before starting a sampler");
@@ -527,6 +528,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         if profiling { profile_module(m, true); }
         if stripe.is_some() && built_module.is_none() { crate::elab::lean_meta::plan_imports(&cx.e, [k as u32]); }
         built_module = Some(m.clone());
+        let wall_start = std::time::Instant::now();
         let memory_before = memory.as_ref().expect("the build's sampler").begin_module(m);
         let meta_start = meta_instructions();
         let module_start = crate::instr::count_with_workers();
@@ -576,6 +578,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             if let Some(entry) = restored {
                 if !entry.messages.is_empty() {
                     std::fs::write(cx.out.join(format!("{m}.messages")), &entry.messages).expect("module messages");
+                    if top_out != cx.out {
+                        let _ = std::fs::write(top_out.join(format!("{m}.messages")), &entry.messages);
+                    }
                 }
                 from_cache = true;
                 Status::Built { compared: None }
@@ -592,6 +597,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                 let messages = if msgs.is_empty() { String::new() } else { msgs.join("\n") + "\n" };
                 if !messages.is_empty() {
                     std::fs::write(cx.out.join(format!("{m}.messages")), &messages).expect("module messages");
+                    if top_out != cx.out {
+                        let _ = std::fs::write(top_out.join(format!("{m}.messages")), &messages);
+                    }
                 }
                 if let (Some(cache), Some(key), Status::Built { .. }) = (&cache, &key, &s) {
                     cache.record(key, &cx.artifacts.hash(k), &messages, &reads, &cx.artifacts.dir);
@@ -703,7 +711,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             line["memory"]["terms"] = json!({"total": cx.e.m.st.ex.len(), "persistent": cx.e.m.st.ex.persisted_len(), "local": cx.e.m.st.ex.local_len(), "constants": cx.e.m.env.len(), "names": cx.e.m.st.names.len()});
             line["memory"]["meta"] = crate::elab::lean_meta::memory_counts::<crate::meta::Meta>();
         }
+        line["elapsedMs"] = json!(wall_start.elapsed().as_millis() as u64);
         std::io::Write::write_all(&mut status, format!("{line}\n").as_bytes()).expect("write status");
+        status.flush().expect("flush status");
         let imports: Vec<String> = project_imports().map(|j| format!("{}/{}", layout.names[j], if installed[j] { "restore" } else { "write" })).collect();
         let (main_start, kernel_cpu_start) = cpu_start;
         let (main_end, kernel_end) = (main_cpu_times(), crate::instr::background_cpu_times());
@@ -1975,9 +1985,16 @@ fn run_module_main(cx: &mut Cx, m: &str, args: &[String], app: &App) {
     // open pipes nor extra threads cross `fork()`.
     cx.e.m.root_kernels.close_workers();
     let _ = (std::io::stdout().flush(), std::io::stderr().flush());
+    let parent = unsafe { libc::getpid() };
     match unsafe { libc::fork() } {
         -1 => panic!("fork the run of {m}'s main: {}", std::io::Error::last_os_error()),
         0 => {
+            #[cfg(target_os = "linux")]
+            if unsafe { libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) } != 0
+                || unsafe { libc::getppid() } != parent
+            {
+                unsafe { libc::_exit(1) }
+            }
             // Save the build's stderr before redirecting fd 1/2 into `output`, so any kernel worker
             // spawned by the running program writes diagnostics to the build log, never into `M.run`.
             let build_stderr = unsafe { libc::fcntl(2, libc::F_DUPFD_CLOEXEC, 3) };
