@@ -1,0 +1,356 @@
+import Layered.Terms.Meta
+import Layered.Nbe.Physical.Inv
+
+/-!
+# Worlds over the Term Arena: Metadata Fields
+
+For a world whose nodes are the engine's term arena, the metadata fields of `WorldMatches` follow
+from the exact metadata of the term store (`ArenasOK`): loose indices give `Avoids`, the free
+bound gives `HasFree`.
+-/
+
+set_option autoImplicit false
+
+open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
+open Leap.Refinement.Terms Layered.Terms Layered.Nbe Layered.Nbe.Physical
+
+namespace Layered.Check
+
+variable {W : World} {nodes : Nat → Option expr_ast.Node}
+
+theorem avoids_of_raw (hW : ∀ e : U32, W.node e = nodes e.val) :
+    ∀ {e : U32} {raw : RawTerm}, RawTermDenotes nodes e raw → ∀ i, ¬ raw.Occurs i → Avoids W e i := by
+  intro e raw h
+  induction h with
+  | bound hc => intro i hi; exact .bound (by rw [hW]; exact hc) (fun h => hi h)
+  | free hc => intro i _; exact .free (by rw [hW]; exact hc)
+  | sort hc => intro i _; exact .sort (by rw [hW]; exact hc)
+  | const hc => intro i _; exact .const (by rw [hW]; exact hc)
+  | app hc _ _ ihf iha =>
+    intro i hi
+    exact .app (by rw [hW]; exact hc) (ihf i (fun h => hi (.inl h))) (iha i (fun h => hi (.inr h)))
+  | lam hc _ _ iht ihb =>
+    intro i hi
+    exact .lam (by rw [hW]; exact hc) (iht i (fun h => hi (.inl h))) (ihb (i + 1) (fun h => hi (.inr h)))
+  | pi hc _ _ iht ihb =>
+    intro i hi
+    exact .pi (by rw [hW]; exact hc) (iht i (fun h => hi (.inl h))) (ihb (i + 1) (fun h => hi (.inr h)))
+  | letE hc _ _ _ iht ihv ihb =>
+    intro i hi
+    exact .letE (by rw [hW]; exact hc) (iht i (fun h => hi (.inl h)))
+      (ihv i (fun h => hi (.inr (.inl h)))) (ihb (i + 1) (fun h => hi (.inr (.inr h))))
+  | proj hc _ ihs => intro i hi; exact .proj (by rw [hW]; exact hc) (ihs i hi)
+  | natLit hc => intro i _; exact .nat (by rw [hW]; exact hc)
+  | strLit hc => intro i _; exact .str (by rw [hW]; exact hc)
+
+theorem not_occurs_of_avoids (hW : ∀ e : U32, W.node e = nodes e.val) :
+    ∀ {e : U32} {i : Nat}, Avoids W e i → ∀ {raw : RawTerm}, RawTermDenotes nodes e raw →
+      ¬ raw.Occurs i := by
+  intro e i h
+  induction h with
+  | bound hc hne =>
+    intro raw hr
+    rw [hW] at hc
+    have := raw_inv hc hr; simp only [RawOfNode] at this; subst this
+    exact hne
+  | free hc => intro raw hr; rw [hW] at hc; have := raw_inv hc hr; simp only [RawOfNode] at this; subst this; exact id
+  | sort hc => intro raw hr; rw [hW] at hc; have := raw_inv hc hr; simp only [RawOfNode] at this; subst this; exact id
+  | const hc => intro raw hr; rw [hW] at hc; have := raw_inv hc hr; simp only [RawOfNode] at this; subst this; exact id
+  | nat hc => intro raw hr; rw [hW] at hc; have := raw_inv hc hr; simp only [RawOfNode] at this; subst this; exact id
+  | str hc => intro raw hr; rw [hW] at hc; have := raw_inv hc hr; simp only [RawOfNode] at this; subst this; exact id
+  | app hc _ _ ihf iha =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rf, ra, rfl, hf, ha⟩ := raw_inv hc hr
+    rintro (h | h)
+    · exact ihf hf h
+    · exact iha ha h
+  | lam hc _ _ iht ihb =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rt, rb, rfl, ht, hb⟩ := raw_inv hc hr
+    rintro (h | h)
+    · exact iht ht h
+    · exact ihb hb h
+  | pi hc _ _ iht ihb =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rt, rb, rfl, ht, hb⟩ := raw_inv hc hr
+    rintro (h | h)
+    · exact iht ht h
+    · exact ihb hb h
+  | letE hc _ _ _ iht ihv ihb =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rt, rv, rb, rfl, ht, hv, hb⟩ := raw_inv hc hr
+    rintro (h | h | h)
+    · exact iht ht h
+    · exact ihv hv h
+    · exact ihb hb h
+  | proj hc _ ihs =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rs, rfl, hs⟩ := raw_inv hc hr
+    exact fun h => ihs hs h
+
+theorem hasFree_raw (hW : ∀ e : U32, W.node e = nodes e.val) :
+    ∀ {e : U32}, HasFree W e → ∀ {raw : RawTerm}, RawTermDenotes nodes e raw → 0 < raw.freeBound := by
+  intro e h
+  induction h with
+  | free hc =>
+    intro raw hr; rw [hW] at hc
+    have := raw_inv hc hr; simp only [RawOfNode] at this; subst this
+    simp [RawTerm.freeBound]
+  | appL hc _ ih =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rf, ra, rfl, hf, _⟩ := raw_inv hc hr
+    have := ih hf; simp only [RawTerm.freeBound]; omega
+  | appR hc _ ih =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rf, ra, rfl, _, ha⟩ := raw_inv hc hr
+    have := ih ha; simp only [RawTerm.freeBound]; omega
+  | lamD hc _ ih =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rt, rb, rfl, ht, _⟩ := raw_inv hc hr
+    have := ih ht; simp only [RawTerm.freeBound]; omega
+  | lamB hc _ ih =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rt, rb, rfl, _, hb⟩ := raw_inv hc hr
+    have := ih hb; simp only [RawTerm.freeBound]; omega
+  | piD hc _ ih =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rt, rb, rfl, ht, _⟩ := raw_inv hc hr
+    have := ih ht; simp only [RawTerm.freeBound]; omega
+  | piB hc _ ih =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rt, rb, rfl, _, hb⟩ := raw_inv hc hr
+    have := ih hb; simp only [RawTerm.freeBound]; omega
+  | letT hc _ ih =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rt, rv, rb, rfl, ht, _, _⟩ := raw_inv hc hr
+    have := ih ht; simp only [RawTerm.freeBound]; omega
+  | letV hc _ ih =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rt, rv, rb, rfl, _, hv, _⟩ := raw_inv hc hr
+    have := ih hv; simp only [RawTerm.freeBound]; omega
+  | letB hc _ ih =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rt, rv, rb, rfl, _, _, hb⟩ := raw_inv hc hr
+    have := ih hb; simp only [RawTerm.freeBound]; omega
+  | proj hc _ ih =>
+    intro raw hr; rw [hW] at hc
+    obtain ⟨rs, rfl, hs⟩ := raw_inv hc hr
+    exact ih (raw := rs) hs
+
+theorem hasFree_of_raw (hW : ∀ e : U32, W.node e = nodes e.val) :
+    ∀ {e : U32} {raw : RawTerm}, RawTermDenotes nodes e raw → 0 < raw.freeBound → HasFree W e := by
+  intro e raw h
+  induction h with
+  | free hc => intro _; exact .free (by rw [hW]; exact hc)
+  | @app _ _ _ rf _ hc _ _ ihf iha =>
+    intro hp; simp only [RawTerm.freeBound] at hp
+    by_cases h0 : 0 < rf.freeBound
+    · exact .appL (by rw [hW]; exact hc) (ihf h0)
+    · exact .appR (by rw [hW]; exact hc) (iha (by omega))
+  | @lam _ _ _ rt _ hc _ _ iht ihb =>
+    intro hp; simp only [RawTerm.freeBound] at hp
+    by_cases h0 : 0 < rt.freeBound
+    · exact .lamD (by rw [hW]; exact hc) (iht h0)
+    · exact .lamB (by rw [hW]; exact hc) (ihb (by omega))
+  | @pi _ _ _ rt _ hc _ _ iht ihb =>
+    intro hp; simp only [RawTerm.freeBound] at hp
+    by_cases h0 : 0 < rt.freeBound
+    · exact .piD (by rw [hW]; exact hc) (iht h0)
+    · exact .piB (by rw [hW]; exact hc) (ihb (by omega))
+  | @letE _ _ _ _ rt rv _ hc _ _ _ iht ihv ihb =>
+    intro hp; simp only [RawTerm.freeBound] at hp
+    by_cases h0 : 0 < rt.freeBound
+    · exact .letT (by rw [hW]; exact hc) (iht h0)
+    · by_cases h1 : 0 < rv.freeBound
+      · exact .letV (by rw [hW]; exact hc) (ihv h1)
+      · exact .letB (by rw [hW]; exact hc) (ihb (by omega))
+  | proj hc _ ihs => intro hp; exact .proj (by rw [hW]; exact hc) (ihs hp)
+  | _ => intro hp; simp [RawTerm.freeBound] at hp
+
+private theorem slice_get_eq {α : Type} {s : Slice α} {i : Usize} {o : Option α}
+    (h : core.slice.Slice.get (core.slice.index.SliceIndexUsizeSlice α) s i = ok o) :
+    o = s.val[i.val]? := by
+  unfold core.slice.Slice.get core.slice.index.SliceIndexUsizeSlice at h
+  dsimp only at h
+  unfold core.slice.index.Usize.get at h
+  exact (Result.ok_injective h).symm
+
+/-- The engine's metadata overlay agrees with its term arena. -/
+def MetaOverlayOK (en : nbe.Engine) : Prop :=
+  ∀ k x, en.«meta».val[k]? = some x → arenaCell en.t.scope.«meta» k = some x
+
+/-- A metadata read through the engine's view is exact for the term the handle decodes to. -/
+theorem view_meta_exact {en : nbe.Engine} (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en)
+    {vw : nbe.View} {e : U32} {m : scope_backend.Meta} (hvw : nbe.Engine.view en = ok vw)
+    (hm : nbe.View.impl.meta vw e = ok m) :
+    arenaCell en.t.scope.«meta» e.val = some m ∧
+      ∃ raw, RawTermDenotes (arenaCell en.t.scope.nodes) e raw ∧ MetaExact m raw := by
+  unfold nbe.Engine.view at hvw
+  cases Result.ok_injective hvw
+  unfold nbe.View.impl.meta at hm
+  simp only [lift, bind_ok] at hm
+  obtain ⟨o, ho, hm⟩ := bind_eq_ok hm
+  have ho' := slice_get_eq ho
+  rw [cast_usize_val] at ho'
+  have hcell : arenaCell en.t.scope.«meta» e.val = some m := by
+    cases o with
+    | none =>
+      obtain ⟨s, hs, hm⟩ := bind_eq_ok hm
+      unfold term.Terms.Insts.CoreOpsDerefDerefStorage.deref at hs
+      cases Result.ok_injective hs
+      have := arena_index_cell hok.metasWF hm
+      rwa [cast_usize_val] at this
+    | some x =>
+      cases Result.ok_injective hm
+      exact hmb _ _ ho'.symm
+  refine ⟨hcell, ?_⟩
+  have hlt : e.val < arenaLen en.t.scope.nodes := by
+    rw [← hok.len]; exact arenaCell_some_lt hok.metasWF hcell
+  obtain ⟨raw, hraw⟩ := hok.decodes e hlt
+  exact ⟨raw, hraw, hok.exact e m raw hcell hraw⟩
+
+variable {en : nbe.Engine}
+
+theorem world_metaShortBound (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
+    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (sb : U16),
+      nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
+      scope_backend.Meta.impl.short_bound m = ok sb → sb = 0#u16 → ∀ i, Avoids W e i := by
+  intro vw e m sb hvw hm hsb h0 i
+  unfold scope_backend.Meta.impl.short_bound at hsb
+  cases Result.ok_injective hsb
+  obtain ⟨_, raw, hraw, hex⟩ := view_meta_exact hok hmb hvw hm
+  have hne : m.short_bound ≠ core.num.U16.MAX := by
+    rw [h0]; intro he; have := congrArg UScalar.val he; rw [u16max_val] at this; cases this
+  have hl := hex.sbound hne
+  rw [h0] at hl
+  exact avoids_of_raw hW hraw i (fun ho => by have := RawTerm.occurs_lt raw i ho; simp at hl; omega)
+
+theorem world_metaKeySupportClosed (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
+    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
+      nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
+      m.key_support = .Closed → ∀ i, Avoids W e i := by
+  intro vw e m hvw hm hks
+  obtain ⟨_, raw, hraw, hex⟩ := view_meta_exact hok hmb hvw hm
+  exact world_metaShortBound hW hok hmb vw e m m.short_bound hvw hm rfl (hex.closed.mp hks)
+
+theorem world_metaKeySupportMasked (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
+    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
+      nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
+      m.key_support = .Masked → ∀ i, ¬ Avoids W e i →
+        i < 64 ∧ m.support_or_bound.val.testBit i = true := by
+  intro vw e m hvw hm hks i hav
+  obtain ⟨_, raw, hraw, hex⟩ := view_meta_exact hok hmb hvw hm
+  obtain ⟨hsb, hsob⟩ := hex.masked hks
+  have hocc : raw.Occurs i := by
+    by_contra hno
+    exact hav (avoids_of_raw hW hraw i hno)
+  exact (hex.mask hsb hsob i).mpr hocc
+
+theorem world_metaMask (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
+    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (bits : U64),
+      nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
+      scope_backend.Meta.mask m = ok bits → bits ≠ scope_backend.ALL_VARIABLES →
+      ∀ i, (i < 64 ∧ bits.val.testBit i = true) ↔ ¬ Avoids W e i := by
+  intro vw e m bits hvw hm hbits hne i
+  obtain ⟨_, raw, hraw, hex⟩ := view_meta_exact hok hmb hvw hm
+  have hmk := hex.mask_ok hbits hne i
+  rw [hmk]
+  exact ⟨fun ho hav => not_occurs_of_avoids hW hav hraw ho,
+    fun hav => by by_contra hno; exact hav (avoids_of_raw hW hraw i hno)⟩
+
+theorem world_metaShortBoundLe (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
+    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta) (sb : U16),
+      nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
+      scope_backend.Meta.impl.short_bound m = ok sb → sb ≤ 64#u16 →
+      ∀ i, ¬ Avoids W e i → i < 64 := by
+  intro vw e m sb hvw hm hsb hle i hav
+  unfold scope_backend.Meta.impl.short_bound at hsb
+  cases Result.ok_injective hsb
+  obtain ⟨_, raw, hraw, hex⟩ := view_meta_exact hok hmb hvw hm
+  have hle' : m.short_bound.val ≤ 64 := hle
+  have hne : m.short_bound ≠ core.num.U16.MAX := fun he => by
+    rw [he, u16max_val] at hle'; omega
+  have hocc : raw.Occurs i := by
+    by_contra hno
+    exact hav (avoids_of_raw hW hraw i hno)
+  have := RawTerm.occurs_lt raw i hocc
+  rw [← hex.sbound hne] at this
+  omega
+
+private theorem view_free {vw : nbe.View} {e i : U32} (h : nbe.View.free vw e = ok i) :
+    ∃ m, nbe.View.impl.meta vw e = ok m ∧ i = m.free := by
+  unfold nbe.View.free at h
+  obtain ⟨m, hm, h⟩ := bind_eq_ok h
+  exact ⟨m, hm, (Result.ok_injective h).symm⟩
+
+/-- `metaHasFree` on pin `9f5a5d8b4d`, where `has_free` is `false` whenever the engine has no
+locals: for such engines it needs every metadata cell's free bound to be `0`. -/
+theorem world_metaHasFree (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
+    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en)
+    (hpin : en.locals.val = [] →
+      ∀ (k : Nat) (m : scope_backend.Meta), arenaCell en.t.scope.«meta» k = some m → m.free.val = 0) :
+    ∀ (vw : nbe.View) (e : U32) (b : Bool),
+      nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok b → b = false → ¬ HasFree W e := by
+  intro vw e b hvw hhf hb hfree
+  have hvw' := hvw
+  unfold nbe.Engine.view at hvw'
+  cases Result.ok_injective hvw'
+  unfold nbe.View.has_free at hhf
+  obtain ⟨emp, hemp, hhf⟩ := bind_eq_ok hhf
+  have hnode : ∃ n, W.node e = some n := by cases hfree <;> exact ⟨_, ‹_›⟩
+  obtain ⟨n, hn⟩ := hnode
+  rw [hW] at hn
+  have hlt : e.val < arenaLen en.t.scope.nodes := arenaCell_some_lt hok.nodesWF hn
+  obtain ⟨raw, hraw⟩ := hok.decodes e hlt
+  have hpos := hasFree_raw hW hfree hraw
+  split at hhf
+  · rename_i hE
+    have hnil : en.locals.val = [] := by
+      unfold core.slice.Slice.is_empty at hemp
+      cases Result.ok_injective hemp
+      simpa [alloc.vec.Vec.deref, Slice.from_val] using hE
+    have hmlt : e.val < arenaLen en.t.scope.«meta» := by rw [hok.len]; exact hlt
+    obtain ⟨m, hm⟩ : ∃ m, arenaCell en.t.scope.«meta» e.val = some m := by
+      rw [arenaCell_eq_append hok.metasWF]
+      refine ⟨_, List.getElem?_eq_getElem ?_⟩
+      unfold arenaLen at hmlt
+      simp only [List.length_append, ← hok.metasWF.baseLen]
+      exact hmlt
+    have := hpin hnil e.val m hm
+    rw [hok.free e m raw hm hraw] at this
+    omega
+  · obtain ⟨i, hi, hhf⟩ := bind_eq_ok hhf
+    cases Result.ok_injective hhf
+    obtain ⟨m, hm, rfl⟩ := view_free hi
+    obtain ⟨hcell, _⟩ := view_meta_exact hok hmb rfl hm
+    have h0 : ¬ (0#u32 < m.free) := by simpa using hb
+    apply h0
+    change 0 < m.free.val
+    rw [hok.free e m raw hcell hraw]
+    exact hpos
+
+theorem world_metaHasFreeTrue (hW : ∀ e : U32, W.node e = arenaCell en.t.scope.nodes e.val)
+    (hok : TermStoreOK en.t.scope) (hmb : MetaOverlayOK en) :
+    ∀ (vw : nbe.View) (e : U32),
+      nbe.Engine.view en = ok vw → nbe.View.has_free vw e = ok true → HasFree W e := by
+  intro vw e hvw hhf
+  have hvw' := hvw
+  unfold nbe.Engine.view at hvw'
+  cases Result.ok_injective hvw'
+  unfold nbe.View.has_free at hhf
+  obtain ⟨emp, _, hhf⟩ := bind_eq_ok hhf
+  split at hhf
+  · cases Result.ok_injective hhf
+  · obtain ⟨i, hi, hhf⟩ := bind_eq_ok hhf
+    obtain ⟨m, hm, rfl⟩ := view_free hi
+    obtain ⟨hcell, raw, hraw, hex⟩ := view_meta_exact hok hmb rfl hm
+    have hpos : 0 < m.free.val := by simpa using (Result.ok_injective hhf).symm
+    rw [hex.free] at hpos
+    exact hasFree_of_raw hW hraw hpos
+
+end Layered.Check
