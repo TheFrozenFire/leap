@@ -6,7 +6,7 @@ import Layered.Nbe.Physical.EvalApp
 /-!
 # Batch A1 Summary & Axiom Verification
 
-Verifies all 55 Batch A1 `Proof.Core` step theorems (`scoped_eval` + closure, `eval`,
+Verifies all 56 Batch A1 `Proof.Core` step theorems (`scoped_eval` + closure, `eval`,
 `eval_compound`, `eval_let` + loop, `apply_many` + loop, `apply_spine`,
 `eval_lam_args` + loop, `eval_app` + `eval_app_loop0..13` + 30 inner loops) together
 with the 14 physical-gate components (`GateCheck`) and standalone `eval_term_spec` /

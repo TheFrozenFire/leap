@@ -885,8 +885,9 @@ structure CacheOK (W : World) (G : Ghost) (R : Rd) : Prop where
     ∀ (k : U64) (u : Unit), TableHas tbl k u →
       ∃ (x y : nbe.V) (a b : CVal), k.val = x.val * 2 ^ 32 + y.val ∧ ReadsVal R x a ∧ ReadsVal R y b ∧
         ConversionEvidence W G.locals ((G.handles.val x).join (G.handles.val y)) a b
-  stringTypes : ∀ (sc e : U32) (t : nbe.V), ((sc, e), t) ∈ R.s.string_types.contents.entries →
-    ∃ τ, ReadsVal R t τ ∧ Closed τ ∧ G.handles.val t = .independent ∧
+  stringTypes : ∀ (e sc : U32) (t : nbe.V), ((e, sc), t) ∈ R.s.string_types.contents.entries →
+    ∃ n τ, W.Known W.known.string n ∧ τ = .neutral (.const n [] (W.cls n)) [] ∧
+      ReadsVal R t τ ∧ Closed τ ∧ G.handles.val t = .independent ∧
       ScopedEvidence W G .independent sc.val (.stringType .full (.str e) τ)
   insts : ∀ (k : U64) (v : nbe.V), LossyHas R.s.insts k v →
     ∃ (p a : nbe.V) (vp va vr : CVal), k.val = p.val * 2 ^ 32 + a.val ∧
@@ -1044,10 +1045,10 @@ theorem CacheOK.of_growth {W : World} {G G' : Ghost} {R R' : Rd}
     obtain ⟨x, y, a, b, hkVal, ha, hb, hev⟩ := hc.equal idx tbl htbl k u hk
     exact ⟨x, y, a, b, hkVal, ha.mono hx, hb.mono hx,
       by rw [hg.valOrigin ha, hg.valOrigin hb]; exact ConversionEvidence.mono_locals hg.locals hev⟩
-  stringTypes sc e t hlk := by
+  stringTypes e sc t hlk := by
     rw [hstr] at hlk
-    obtain ⟨τ, hτ, hcl, ho, hev⟩ := hc.stringTypes sc e t hlk
-    exact ⟨τ, hτ.mono hx, hcl, (hg.valOrigin hτ).trans ho, hev.mono hg.locals hg.scopes⟩
+    obtain ⟨n, τ, hkn, hτEq, hτ, hcl, ho, hev⟩ := hc.stringTypes e sc t hlk
+    exact ⟨n, τ, hkn, hτEq, hτ.mono hx, hcl, (hg.valOrigin hτ).trans ho, hev.mono hg.locals hg.scopes⟩
   insts k v hk := by
     obtain ⟨p, a, vp, va, vr, hkVal, hp, ha, hr, hsc, hu, hev⟩ := hc.insts k v (hinsts k v hk)
     exact ⟨p, a, vp, va, vr, hkVal, hp.mono hx, ha.mono hx, hr.mono hx, hsc,
@@ -1239,10 +1240,10 @@ theorem CacheOK.of_cache_only {W G} {s s' : nbe.Store} {env : env.Environment}
     rw [heq] at htbl
     obtain ⟨x, y, a, b, h0, ha, hb, h1⟩ := hc.equal idx tbl htbl k u hk
     exact ⟨x, y, a, b, h0, ha.mono hx, hb.mono hx, h1⟩
-  stringTypes sc e t hlk := by
+  stringTypes e sc t hlk := by
     rw [hstr] at hlk
-    obtain ⟨τ, hτ, h1, h2, h3⟩ := hc.stringTypes sc e t hlk
-    exact ⟨τ, hτ.mono hx, h1, h2, h3⟩
+    obtain ⟨n, τ, hkn, hτEq, hτ, h1, h2, h3⟩ := hc.stringTypes e sc t hlk
+    exact ⟨n, τ, hkn, hτEq, hτ.mono hx, h1, h2, h3⟩
   insts k v hk := by
     rw [hinsts] at hk
     obtain ⟨p, a, vp, va, vr, h0, hp, ha, hr, h1, h2, h3⟩ := hc.insts k v hk
@@ -1766,10 +1767,10 @@ theorem CacheOK.of_cache_batchB {W G} {s s' : nbe.Store} {env : env.Environment}
     rw [heq] at htbl
     obtain ⟨x, y, a, b, h0, ha, hb, h1⟩ := hc.equal idx tbl htbl k u hk
     exact ⟨x, y, a, b, h0, ha.mono hx, hb.mono hx, h1⟩
-  stringTypes sc e t hlk := by
+  stringTypes e sc t hlk := by
     rw [hstr] at hlk
-    obtain ⟨τ, hτ, h1, h2, h3⟩ := hc.stringTypes sc e t hlk
-    exact ⟨τ, hτ.mono hx, h1, h2, h3⟩
+    obtain ⟨n, τ, hkn, hτEq, hτ, h1, h2, h3⟩ := hc.stringTypes e sc t hlk
+    exact ⟨n, τ, hkn, hτEq, hτ.mono hx, h1, h2, h3⟩
   insts := hinsts
   sorts := hc.sorts.mono hx (fun _ _ hk => hsorts ▸ hk)
   sortsOrigin k v hk := hc.sortsOrigin k v (hsorts ▸ hk)
@@ -1926,5 +1927,180 @@ theorem CacheOK.setLevelEqs {W G} {s : nbe.Store} {env : env.Environment}
         exact ⟨u, v, hx.lvl hu, hx.lvl hv, ht, hf⟩
       · obtain ⟨u0, v0, hu0, hv0, ht0, hf0⟩ := hc.levelEqs a' b' r' hold
         exact ⟨u0, v0, hx.lvl hu0, hx.lvl hv0, ht0, hf0⟩)
+
+/-- Inserting a proven unfolded definition body into `s.unfolded`. -/
+theorem CacheOK.setUnfolded {W G} {s : nbe.Store} {env : env.Environment}
+    {m' : std.collections.hash.map.HashMap (U32 × nbe.List) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {n : U32} {l : nbe.List} {v : nbe.V} {us : List Lvl} {d : DeclInfo} {val : U32}
+    {hints : Kernel.env.Hints} {a : CVal} {σ₀ : CEnv}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ k' v', (k', v') ∈ m'.contents.entries →
+      (k' = (n, l) ∧ v' = v) ∨ (k', v') ∈ s.unfolded.contents.entries)
+    (hl : (⟨s, env⟩ : Rd).LvlsReads l us) (hd : W.decl n = some d)
+    (hkind : d.kind = .Definition val hints) (hsafe : d.Safe) (hlen : d.params.length = us.length)
+    (ha : ReadsVal ⟨s, env⟩ v a) (hcl : Closed a) (ho : G.handles.val v = .independent)
+    (hroot : σ₀.IsRoot d.params us)
+    (hev : Evidence W G.locals .independent (.eval σ₀ val a)) :
+    CacheOK W G ⟨{ s with unfolded := m' }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with unfolded := m' }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine
+    { propVal := fun hne => let ⟨h1, h2⟩ := hc.propVal hne; ⟨h1.mono hx, h2⟩
+      whnf := fun v0 sl hget hne => let ⟨a0, b0, h1, h2, h3, h4, h5⟩ := hc.whnf v0 sl hget hne
+        ⟨a0, b0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      domain := fun v0 sl hget hne => let ⟨a0, D0, h1, h2, h3, h4, h5⟩ := hc.domain v0 sl hget hne
+        ⟨a0, D0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      red := fun v0 sl hget h1 h2 => let ⟨a0, b0, h3, h4, h5, h6, h7⟩ := hc.red v0 sl hget h1 h2
+        ⟨a0, b0, h3.mono hx, h4.mono hx, h5, h6, h7⟩
+      props := fun v0 b hlk => let ⟨a0, h1, h2⟩ := hc.props v0 b hlk; ⟨a0, h1.mono hx, h2⟩
+      eval := fun k v0 hk => let ⟨e0, ex0, σ0, a0, h1, h2, h3, h4, h5, h6⟩ := hc.eval k v0 hk
+        ⟨e0, ex0, σ0, a0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      consts := fun k v0 hk => let ⟨sub, ex0, f, a0, h1, h2, h3, h4, h5, h6⟩ := hc.consts k v0 hk
+        ⟨sub, ex0, f, a0, h1, hx.subst h2, h3.mono hx, h4, h5, h6⟩
+      types := fun v0 t0 hlk => let ⟨a0, τ0, h1, h2, h3, h4, h5⟩ := hc.types v0 t0 hlk
+        ⟨a0, τ0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      checked := fun k t0 hk => let ⟨sc, v0, a0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.checked k t0 hk
+        ⟨sc, v0, a0, τ0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      infer := fun k ent hk => let ⟨e0, ex0, σ0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.infer k ent hk
+        ⟨e0, ex0, σ0, τ0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      constTypes := fun n0 l0 t0 hlk => let ⟨us0, τ0, h1, h2, h3, h4, h5⟩ := hc.constTypes n0 l0 t0 hlk
+        ⟨us0, τ0, hx.lvls h1, h2.mono hx, h3, h4, h5⟩
+      unfolded := fun n0 l0 v0 hlk => by
+        rcases hins (n0, l0) v0 hlk with ⟨heq, rfl⟩ | hold
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+          exact ⟨us, d, val, hints, a, σ₀, hx.lvls hl, hd, hkind, hsafe, hlen, ha.mono hx, hcl, ho, hroot, hev⟩
+        · obtain ⟨us0, d0, val0, hi0, a0, σ0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hc.unfolded n0 l0 v0 hold
+          exact ⟨us0, d0, val0, hi0, a0, σ0, hx.lvls h1, h2, h3, h4, h5, h6.mono hx, h7, h8, h9, h10⟩
+      equal := fun idx tbl htbl k u hk => let ⟨x, y, a0, b0, h1, h2, h3, h4⟩ := hc.equal idx tbl htbl k u hk
+        ⟨x, y, a0, b0, h1, h2.mono hx, h3.mono hx, h4⟩
+      stringTypes := fun e0 sc0 t0 hlk => let ⟨n0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.stringTypes e0 sc0 t0 hlk
+        ⟨n0, τ0, h1, h2, h3.mono hx, h4, h5, h6⟩
+      insts := fun k v0 hk => let ⟨p, a0, vp, va, vr, h1, h2, h3, h4, h5, h6, h7⟩ := hc.insts k v0 hk
+        ⟨p, a0, vp, va, vr, h1, h2.mono hx, h3.mono hx, h4.mono hx, h5, h6, h7⟩
+      sorts := hc.sorts.mono hx (fun _ _ hk => hk)
+      sortsOrigin := hc.sortsOrigin
+      vars := hc.vars.mono hx (fun _ _ hk => hk)
+      varsOrigin := fun k v0 hk => let ⟨l0, ty0, h1, h2, h3, h4⟩ := hc.varsOrigin k v0 hk
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h2
+        let ⟨xt, hxt⟩ := Option.isSome_iff_exists.mp h3
+        ⟨l0, ty0, h1, by simp [hx.vals v0 xv hxv], by simp [hx.vals ty0 xt hxt], h4⟩
+      heads := hc.heads.mono hx rfl (fun _ _ hk => hk)
+      headsOrigin := fun k v0 hk => let ⟨h1, h2⟩ := hc.headsOrigin k v0 hk
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h1
+        ⟨by simp [hx.vals v0 xv hxv], h2⟩
+      literals := hc.literals.mono hx (fun _ _ hk => hk)
+      literalsOrigin := hc.literalsOrigin
+      natIds := hc.natIds.mono hx (fun _ _ hk => hk)
+      natIdsOrigin := hc.natIdsOrigin
+      listTables := hc.listTables.mono hx (fun _ _ hk => hk) (fun _ _ hk => hk) (fun _ _ hk => hk)
+      imported := hc.imported.mono hx rfl
+      constLists := hc.constLists.mono hx rfl
+      constSubstLists := hc.constSubstLists.mono hx (fun _ _ hk => hk)
+      substLevels := hc.substLevels.mono hx rfl
+      substLists := hc.substLists.mono hx rfl
+      extended := hc.extended.mono hx (fun _ hk => hk)
+      extendedOrigin := fun e0 hk => let ⟨nd, h1, h2, h3, h4⟩ := hc.extendedOrigin e0 hk
+        let ⟨xp, hxp⟩ := Option.isSome_iff_exists.mp h2
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h3
+        ⟨nd, hx.envs e0 nd h1, by simp [hx.envs _ xp hxp], by simp [hx.vals _ xv hxv], h4⟩
+      envChain := hc.envChain.mono_same_envs rfl
+      substRoots := by
+        obtain ⟨⟨rn, hrn, h1, h2, h3⟩, hsr⟩ := hc.substRoots
+        exact ⟨⟨rn, hx.envs _ _ hrn, h1, h2, h3⟩, fun idx sb hsb =>
+          let ⟨rn0, hrn0, a1, a2, a3⟩ := hsr idx sb hsb; ⟨rn0, hx.envs _ _ hrn0, a1, a2, a3⟩⟩
+      substRootsOrigin := hc.substRootsOrigin
+      scopes := hc.scopes
+      keyEnv := hc.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl
+      levelEqs := hc.levelEqs.mono hx (fun _ _ _ h => h)
+      substIds := hc.substIds.mono hx (fun _ _ hk => hk)
+      lists0 := hx.lists _ _ hc.lists0
+      spines0 := hx.spines _ _ hc.spines0 }
+
+/-- Inserting a checked string literal type into `s.string_types`. -/
+theorem CacheOK.setStringTypes {W G} {s : nbe.Store} {env : env.Environment}
+    {m' : std.collections.hash.map.HashMap (U32 × U32) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
+    {e sc n : U32} {t : nbe.V} {τ : CVal}
+    (hc : CacheOK W G ⟨s, env⟩)
+    (hins : ∀ k' t', (k', t') ∈ m'.contents.entries →
+      (k' = (e, sc) ∧ t' = t) ∨ (k', t') ∈ s.string_types.contents.entries)
+    (hkn : W.Known W.known.string n)
+    (hτEq : τ = .neutral (.const n [] (W.cls n)) [])
+    (hτ : ReadsVal ⟨s, env⟩ t τ) (hcl : Closed τ) (ho : G.handles.val t = .independent)
+    (hev : ScopedEvidence W G .independent sc.val (.stringType .full (.str e) τ)) :
+    CacheOK W G ⟨{ s with string_types := m' }, env⟩ := by
+  have hx : StoreExtends ⟨s, env⟩ ⟨{ s with string_types := m' }, env⟩ :=
+    StoreExtends.of_same_arenas rfl rfl rfl rfl rfl rfl rfl rfl rfl rfl
+  refine
+    { propVal := fun hne => let ⟨h1, h2⟩ := hc.propVal hne; ⟨h1.mono hx, h2⟩
+      whnf := fun v0 sl hget hne => let ⟨a0, b0, h1, h2, h3, h4, h5⟩ := hc.whnf v0 sl hget hne
+        ⟨a0, b0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      domain := fun v0 sl hget hne => let ⟨a0, D0, h1, h2, h3, h4, h5⟩ := hc.domain v0 sl hget hne
+        ⟨a0, D0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      red := fun v0 sl hget h1 h2 => let ⟨a0, b0, h3, h4, h5, h6, h7⟩ := hc.red v0 sl hget h1 h2
+        ⟨a0, b0, h3.mono hx, h4.mono hx, h5, h6, h7⟩
+      props := fun v0 b hlk => let ⟨a0, h1, h2⟩ := hc.props v0 b hlk; ⟨a0, h1.mono hx, h2⟩
+      eval := fun k v0 hk => let ⟨e0, ex0, σ0, a0, h1, h2, h3, h4, h5, h6⟩ := hc.eval k v0 hk
+        ⟨e0, ex0, σ0, a0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      consts := fun k v0 hk => let ⟨sub, ex0, f, a0, h1, h2, h3, h4, h5, h6⟩ := hc.consts k v0 hk
+        ⟨sub, ex0, f, a0, h1, hx.subst h2, h3.mono hx, h4, h5, h6⟩
+      types := fun v0 t0 hlk => let ⟨a0, τ0, h1, h2, h3, h4, h5⟩ := hc.types v0 t0 hlk
+        ⟨a0, τ0, h1.mono hx, h2.mono hx, h3, h4, h5⟩
+      checked := fun k t0 hk => let ⟨sc0, v0, a0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.checked k t0 hk
+        ⟨sc0, v0, a0, τ0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      infer := fun k ent hk => let ⟨e0, ex0, σ0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.infer k ent hk
+        ⟨e0, ex0, σ0, τ0, h1, h2.mono hx, h3.mono hx, h4, h5, h6⟩
+      constTypes := fun n0 l0 t0 hlk => let ⟨us0, τ0, h1, h2, h3, h4, h5⟩ := hc.constTypes n0 l0 t0 hlk
+        ⟨us0, τ0, hx.lvls h1, h2.mono hx, h3, h4, h5⟩
+      unfolded := fun n0 l0 v0 hlk =>
+        let ⟨us0, d0, val0, hi0, a0, σ0, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10⟩ := hc.unfolded n0 l0 v0 hlk
+        ⟨us0, d0, val0, hi0, a0, σ0, hx.lvls h1, h2, h3, h4, h5, h6.mono hx, h7, h8, h9, h10⟩
+      equal := fun idx tbl htbl k u hk => let ⟨x, y, a0, b0, h1, h2, h3, h4⟩ := hc.equal idx tbl htbl k u hk
+        ⟨x, y, a0, b0, h1, h2.mono hx, h3.mono hx, h4⟩
+      stringTypes := fun e0 sc0 t0 hlk => by
+        rcases hins (e0, sc0) t0 hlk with ⟨heq, rfl⟩ | hold
+        · obtain ⟨rfl, rfl⟩ := Prod.mk.inj heq
+          exact ⟨n, τ, hkn, hτEq, hτ.mono hx, hcl, ho, hev⟩
+        · obtain ⟨n0, τ0, h1, h2, h3, h4, h5, h6⟩ := hc.stringTypes e0 sc0 t0 hold
+          exact ⟨n0, τ0, h1, h2, h3.mono hx, h4, h5, h6⟩
+      insts := fun k v0 hk => let ⟨p, a0, vp, va, vr, h1, h2, h3, h4, h5, h6, h7⟩ := hc.insts k v0 hk
+        ⟨p, a0, vp, va, vr, h1, h2.mono hx, h3.mono hx, h4.mono hx, h5, h6, h7⟩
+      sorts := hc.sorts.mono hx (fun _ _ hk => hk)
+      sortsOrigin := hc.sortsOrigin
+      vars := hc.vars.mono hx (fun _ _ hk => hk)
+      varsOrigin := fun k v0 hk => let ⟨l0, ty0, h1, h2, h3, h4⟩ := hc.varsOrigin k v0 hk
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h2
+        let ⟨xt, hxt⟩ := Option.isSome_iff_exists.mp h3
+        ⟨l0, ty0, h1, by simp [hx.vals v0 xv hxv], by simp [hx.vals ty0 xt hxt], h4⟩
+      heads := hc.heads.mono hx rfl (fun _ _ hk => hk)
+      headsOrigin := fun k v0 hk => let ⟨h1, h2⟩ := hc.headsOrigin k v0 hk
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h1
+        ⟨by simp [hx.vals v0 xv hxv], h2⟩
+      literals := hc.literals.mono hx (fun _ _ hk => hk)
+      literalsOrigin := hc.literalsOrigin
+      natIds := hc.natIds.mono hx (fun _ _ hk => hk)
+      natIdsOrigin := hc.natIdsOrigin
+      listTables := hc.listTables.mono hx (fun _ _ hk => hk) (fun _ _ hk => hk) (fun _ _ hk => hk)
+      imported := hc.imported.mono hx rfl
+      constLists := hc.constLists.mono hx rfl
+      constSubstLists := hc.constSubstLists.mono hx (fun _ _ hk => hk)
+      substLevels := hc.substLevels.mono hx rfl
+      substLists := hc.substLists.mono hx rfl
+      extended := hc.extended.mono hx (fun _ hk => hk)
+      extendedOrigin := fun e0 hk => let ⟨nd, h1, h2, h3, h4⟩ := hc.extendedOrigin e0 hk
+        let ⟨xp, hxp⟩ := Option.isSome_iff_exists.mp h2
+        let ⟨xv, hxv⟩ := Option.isSome_iff_exists.mp h3
+        ⟨nd, hx.envs e0 nd h1, by simp [hx.envs _ xp hxp], by simp [hx.vals _ xv hxv], h4⟩
+      envChain := hc.envChain.mono_same_envs rfl
+      substRoots := by
+        obtain ⟨⟨rn, hrn, h1, h2, h3⟩, hsr⟩ := hc.substRoots
+        exact ⟨⟨rn, hx.envs _ _ hrn, h1, h2, h3⟩, fun idx sb hsb =>
+          let ⟨rn0, hrn0, a1, a2, a3⟩ := hsr idx sb hsb; ⟨rn0, hx.envs _ _ hrn0, a1, a2, a3⟩⟩
+      substRootsOrigin := hc.substRootsOrigin
+      scopes := hc.scopes
+      keyEnv := hc.keyEnv.mono_same hx (.refl _ _) rfl rfl rfl rfl rfl
+      levelEqs := hc.levelEqs.mono hx (fun _ _ _ h => h)
+      substIds := hc.substIds.mono hx (fun _ _ hk => hk)
+      lists0 := hx.lists _ _ hc.lists0
+      spines0 := hx.spines _ _ hc.spines0 }
 
 end Layered.Nbe.Physical

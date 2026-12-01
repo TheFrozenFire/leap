@@ -11,7 +11,7 @@ and `Motives.lean` (D1, D2, M1–M3):
 - `sound_lamFull` (`Derives.lamFull` → `MotiveInferFull`, both `.io` and `.full`, preserving
   `CtxEquiv` + `SubstEquiv` under `Ξ.snocVar d'`)
 - `sound_inferSort_full` (`Derives.inferSort` `.full` → `MotiveInferFull`, both `.io` and `.full`,
-  exercising D1's `σ.subst = id → W.LevelUsesOnly j Δ.params`)
+  exercising D1's `σ.noSubst = true → W.LevelUsesOnly j Δ.params`)
 - `sound_inferConst_full` (`Derives.inferConst` `.full` → `MotiveInferFull`, both `.io` and `.full`,
   exercising D1 + safety gate)
 - `sound_stringFull` (`Derives.stringFull` → footprint closure, full unconditional `.full` half of

@@ -1249,8 +1249,8 @@ private theorem derives_rescope_aux {W : World} {Δ : Ctx} {f : Form}
   | majorPremise _ _ _ h4 _ ih1 ih2 ih3 ih4 =>
     intro ps sc u p _
     exact .majorPremise (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) (ih3 ps sc u p trivial) h4 (ih4 ps sc u p trivial)
-  | sameFamily _ _ h3 h4 h5 h6 _ ih1 ih2 ih3 =>
-    intro ps sc u p _; exact .sameFamily (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) h3 h4 h5 h6 (ih3 ps sc u p trivial)
+  | sameFamily _ _ h3 _ ih1 ih2 ih3 =>
+    intro ps sc u p _; exact .sameFamily (ih1 ps sc u p trivial) (ih2 ps sc u p trivial) h3 (ih3 ps sc u p trivial)
   | convArgsNil => intro _ _ _ _ _; exact .convArgsNil
   | convArgsCons _ _ _ ih1 ih2 ih3 =>
     intro ps sc u p _

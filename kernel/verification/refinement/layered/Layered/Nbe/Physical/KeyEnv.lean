@@ -1079,7 +1079,8 @@ private theorem exact_vars_loop0_spec {W G Δ} {self : nbe.Engine} {e1 : U32}
             frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
             localEval := localEval_mono hinv.localEval hx1 (.refl _ _) rfl
             trialEvals := trialEvals_mono hinv.trialEvals hx1 (.refl _ _) rfl
-            spinesPos := hinv.spinesPos }
+            spinesPos := hinv.spinesPos
+            extra := hinv.extra.mono hx1 (.refl _ _) }
         have hp1 : EnginePost W G Δ { self with s } en1 G :=
           ⟨hinv1, hx1, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
         obtain ⟨hp2, h2e, h2v, h2fv, h2fi, h2se, h2sk, h2ce⟩ := ih todo sNew s' hinv1 h
@@ -1259,7 +1260,8 @@ private theorem complete_env_loop1_spec {W G Δ} {self : nbe.Engine} :
         frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
         localEval := localEval_mono hinv.localEval hx1 (.refl _ _) rfl
         trialEvals := trialEvals_mono hinv.trialEvals hx1 (.refl _ _) rfl
-        spinesPos := hinv.spinesPos }
+        spinesPos := hinv.spinesPos
+        extra := hinv.extra.mono hx1 (.refl _ _) }
     have hp1 : EnginePost W G Δ { self with s } en1 G :=
       ⟨hinv1, hx1, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
     exact hp1.trans (ih todo1 s1 s' hinv1 h)
@@ -1353,7 +1355,8 @@ private theorem inv_push_frame_value {W G Δ} {en : nbe.Engine} {v : nbe.V}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
   exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- `nbe.Engine.sparse_frame` appends a non-dense sparse frame node representing `σNew`,
@@ -1574,7 +1577,8 @@ private theorem sparse_frame_spec {W G Δ} {en en' : nbe.Engine}
       frame := frame_mono hinv.frame hg rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx hg rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx hg }
   exact ⟨⟨hinv1, hx, hg, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩, hGi1, hnewGet⟩
 
 private theorem prune_sparse_loop0_loop0_spec {values : Slice (U32 × nbe.V)}
@@ -2652,7 +2656,8 @@ private theorem inv_insert_sparse_key {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
   exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem inv_insert_sparse_env {W G Δ} {en : nbe.Engine}
@@ -2735,7 +2740,8 @@ private theorem inv_insert_sparse_env {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
   exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 private theorem inv_set_sparse_bytes {W G Δ} {en : nbe.Engine} {sb : Usize}
@@ -2776,7 +2782,8 @@ private theorem inv_set_sparse_bytes {W G Δ} {en : nbe.Engine} {sb : Usize}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
   exact ⟨hinv1, hx, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
 
 /-- Non-inline postcondition for `sparse_key_loop1`. -/

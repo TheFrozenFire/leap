@@ -209,6 +209,7 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
     cp.sorts = en.s.sorts ∧
     cp.extended = en.s.extended ∧
     cp.subst_ids = en.s.subst_ids ∧
+    cp.local_ids = en.s.local_ids ∧
     cp.literals = en.s.literals ∧
     cp.subst_levels = en.s.subst_levels ∧
     cp.subst_lists = en.s.subst_lists ∧
@@ -218,6 +219,7 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
     cp.const_subst_lists = en.s.const_subst_lists ∧
     cp.const_types = en.s.const_types ∧
     cp.unfolded = en.s.unfolded ∧
+    cp.rules = en.s.rules ∧
     cp.infer = en.s.infer ∧
     cp.types = en.s.types ∧
     cp.checked = en.s.checked ∧
@@ -227,7 +229,8 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
     cp.unequal = en.s.unequal ∧
     cp.incongruent = en.s.incongruent ∧
     cp.local_infer = en.local_infer ∧
-    cp.local_eval = en.local_eval := by
+    cp.local_eval = en.local_eval ∧
+    cp.local_values = en.local_values := by
   unfold nbe.reduction.ReductionCheckpoint.new at h
   obtain ⟨v, hv, h⟩ := bind_eq_ok h
   obtain ⟨v1, hv1, h⟩ := bind_eq_ok h
@@ -243,7 +246,7 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
   obtain ⟨t4, ht4, h⟩ := bind_eq_ok h
   obtain ⟨ei1, hei1, h⟩ := bind_eq_ok h
   obtain ⟨t5, ht5, h⟩ := bind_eq_ok h
-  obtain ⟨hm3, _, h⟩ := bind_eq_ok h
+  obtain ⟨hm3, hhm3, h⟩ := bind_eq_ok h
   obtain ⟨hm4, hhm4, h⟩ := bind_eq_ok h
   obtain ⟨t6, ht6, h⟩ := bind_eq_ok h
   obtain ⟨t7, ht7, h⟩ := bind_eq_ok h
@@ -253,7 +256,7 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
   obtain ⟨t11, ht11, h⟩ := bind_eq_ok h
   obtain ⟨hm5, hhm5, h⟩ := bind_eq_ok h
   obtain ⟨hm6, hhm6, h⟩ := bind_eq_ok h
-  obtain ⟨hm7, _, h⟩ := bind_eq_ok h
+  obtain ⟨hm7, hhm7, h⟩ := bind_eq_ok h
   obtain ⟨t12, ht12, h⟩ := bind_eq_ok h
   obtain ⟨hm8, hhm8, h⟩ := bind_eq_ok h
   obtain ⟨t13, ht13, h⟩ := bind_eq_ok h
@@ -265,11 +268,13 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
   obtain ⟨a2, ha2, h⟩ := bind_eq_ok h
   obtain ⟨t14, ht14, h⟩ := bind_eq_ok h
   obtain ⟨t15, ht15, h⟩ := bind_eq_ok h
-  obtain ⟨v3, _, h⟩ := bind_eq_ok h
+  obtain ⟨v3, hv3, h⟩ := bind_eq_ok h
   cases Result.ok_injective h
   have htabUnit : ∀ x : table.Table Unit,
       (table.Table.Insts.CoreCloneClone (BuiltinClone Unit) (BuiltinCopy Unit)).clone x = ok x := fun x =>
     table_clone_eq (cp := BuiltinCopy Unit) clone_builtin_id x
+  have hcloneOptV : ∀ x : Option nbe.V, (core.option.Option.Insts.CoreCloneClone nbe.V.Insts.CoreCloneClone).clone x = ok x := by
+    intro x; cases x <;> simp [core.option.Option.Insts.CoreCloneClone.clone, nbe.V.Insts.CoreCloneClone.clone]
   exact
     ⟨vec_clone_id clone_slot_id hv, rfl, rfl, vec_clone_id clone_envNode_id hv1, rfl,
      env_index_clone_id hei,
@@ -279,16 +284,19 @@ theorem checkpoint_new_spec {en : nbe.Engine} {cp : nbe.reduction.ReductionCheck
      rfl, hashmap_clone_id clone_arc_biguint_id clone_v_id hhm2, rfl, rfl,
      neu_index_clone_id hni, table_clone_id clone_v_id ht2, table_clone_id clone_v_id ht3,
      table_clone_id clone_v_id ht4, env_index_clone_id hei1, table_clone_id clone_u32_id ht5,
+     hashmap_clone_id clone_builtin_id clone_v_id hhm3,
      hashmap_clone_id clone_u32_id clone_v_id hhm4, table_clone_id clone_u32_id ht6,
      table_clone_id clone_list_id ht7, table_clone_id clone_v_id ht8, table_clone_id clone_v_id ht9,
      table_clone_id clone_builtin_id ht10, table_clone_id clone_list_id ht11,
      hashmap_clone_id clone_builtin_id clone_v_id hhm5,
      hashmap_clone_id clone_builtin_id clone_v_id hhm6,
+     hashmap_clone_id clone_builtin_id clone_v_id hhm7,
      table_clone_id clone_builtin_id ht12, hashmap_clone_id clone_v_id clone_v_id hhm8,
      table_clone_id clone_v_id ht13, hashmap_clone_id clone_builtin_id clone_v_id hhm9,
      hashmap_clone_id clone_v_id clone_bool_id hhm10,
      array_clone_id htabUnit ha, array_clone_id htabUnit ha1, array_clone_id htabUnit ha2,
-     table_clone_id clone_v_id ht14, table_clone_id clone_v_id ht15⟩
+     table_clone_id clone_v_id ht14, table_clone_id clone_v_id ht15,
+     vec_clone_id hcloneOptV hv3⟩
 
 /-! ### 3. `match_capacity` Specifications (`Table`, `NeuIndex`, `EnvIndex`) -/
 
@@ -360,11 +368,13 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
              en1'.«meta» = en1.«meta» ∧ en1'.known = en1.known ∧ en1'.locals = en1.locals ∧
              en1'.params = en1.params ∧ en1'.scope = en1.scope ∧ en1'.unsafe_ = en1.unsafe_ ∧
              en1'.context = en1.context ∧ en1'.d = en1.d ∧
+             en1'.string_expansion_supported = en1.string_expansion_supported ∧
              en1'.trial_evals.val = [])
     (hgetIn : en0.s.vals.val[input.val]? = some slot)
     (hneuIn : slot.val = .Neutral hd sp)
     (haIn : ReadsVal (EngineRd en0) input a)
     (houtLt : out.val < cp.vals.val.length)
+    (hlocLen : en1.s.locals.val.length = cp.locals.val)
     (hbOut : ReadsVal (EngineRd en1) out b)
     (hsc : ScopedBy a.Below b)
     (hu : UsableBy (G1.handles.val input) (G1.handles.val out))
@@ -374,10 +384,10 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
   obtain ⟨hcpVals, hcpSpines, hcpSpineArgs, hcpEnvs, hcpFv, hcpFids, hcpExVars, hcpSpEnvs,
     hcpSpKeys, hcpCompEnvs,
     hcpNats, hcpNatIds, hcpSubsts, hcpLocals, hcpNeus, hcpHeads, hcpVars, hcpSorts, hcpExt,
-    hcpSubIds, hcpLits, hcpSubLev, hcpSubList, hcpEval, hcpConsts, hcpConstInf, hcpConstSubL,
-    hcpCt, hcpUnf, hcpInf, hcpTypes, hcpChecked, hcpStr, hcpProps, hcpEq, hcpUneq, hcpIncong, _,
-    hcpLocEval⟩ := checkpoint_new_spec hcp
-  obtain ⟨hs1, henv1, ht1, hnodes1, hmeta1, hknown1, hlocs1, hpar1, hsc1, huns1, hctx1, hd1, htrial1⟩ := hen1'
+    hcpSubIds, hcpLocIds, hcpLits, hcpSubLev, hcpSubList, hcpEval, hcpConsts, hcpConstInf, hcpConstSubL,
+    hcpCt, hcpUnf, hcpRules, hcpInf, hcpTypes, hcpChecked, hcpStr, hcpProps, hcpEq, hcpUneq, hcpIncong, _,
+    hcpLocEval, hcpLocVals⟩ := checkpoint_new_spec hcp
+  obtain ⟨hs1, henv1, ht1, hnodes1, hmeta1, hknown1, hlocs1, hpar1, hsc1, huns1, hctx1, hd1, hstr1, htrial1⟩ := hen1'
   unfold nbe.reduction.ReductionCheckpoint.restore at hrest
   obtain ⟨ni, hni, hrest⟩ := bind_eq_ok hrest
   obtain ⟨tEval, htEval, hrest⟩ := bind_eq_ok hrest
@@ -699,10 +709,10 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
           obtain ⟨x, y, a0, b0, h0, ha0, hb0, h1⟩ := hinv0.cache.equal idx tbl htbl k u hk
           exact ⟨x, y, a0, b0, h0, ha0.mono hx02, hb0.mono hx02,
             by rw [hpost1.ghost.valOrigin ha0, hpost1.ghost.valOrigin hb0]; exact ConversionEvidence.mono_locals hpost1.ghost.locals h1⟩
-        stringTypes := fun sc e t0 hlk => by
+        stringTypes := fun e sc t0 hlk => by
           rw [hcpStr] at hlk
-          obtain ⟨τ, hτ, h1, h2, h3⟩ := hinv0.cache.stringTypes sc e t0 hlk
-          exact ⟨τ, hτ.mono hx02, h1, (hpost1.ghost.valOrigin hτ).trans h2, h3.mono hpost1.ghost.locals hpost1.ghost.scopes⟩
+          obtain ⟨n, τ, hkn, hτEq, hτ, h1, h2, h3⟩ := hinv0.cache.stringTypes e sc t0 hlk
+          exact ⟨n, τ, hkn, hτEq, hτ.mono hx02, h1, (hpost1.ghost.valOrigin hτ).trans h2, h3.mono hpost1.ghost.locals hpost1.ghost.scopes⟩
         insts := fun k u hk => False.elim (hinstEmpty k u hk)
         sorts := hinv0.cache.sorts.mono hx02 (fun _ _ hk => hcpSorts ▸ hk)
         sortsOrigin := hinv0.cache.sortsOrigin_mono hpost1.ghost (fun _ _ hk => hcpSorts ▸ hk)
@@ -818,7 +828,39 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
         (hsc1.trans hpost1.sameScope) (huns1.trans hpost1.sameUnsafe)
       localEval := localEval_mono hinv0.localEval hx02 hpost1.ghost hcpLocEval
       trialEvals := fun entry hmem => by rw [htrial1] at hmem; cases hmem
-      spinesPos := fun idx nd hget hzero => hinv0.spinesPos idx nd (by rw [hspEq] at hget; exact hget) hzero }
+      spinesPos := fun idx nd hget hzero => hinv0.spinesPos idx nd (by rw [hspEq] at hget; exact hget) hzero
+      extra :=
+        have hlocLen0 : en1.s.locals.val.length = en0.s.locals.val.length := by
+          simpa [hcpLocals, alloc.vec.Vec.len] using hlocLen
+        have hGloc : G1.locals = G.locals :=
+          locals_eq_of_same_len hinv0.localHead hpost1.inv.extra.localsBacked
+            hpost1.ext hpost1.ghost hlocLen0
+        { localIds := fun ctx idx ty val v hmem => by
+            rw [hcpLocIds] at hmem
+            obtain ⟨lid, info, T, hinf, h1, h2, h3, hsv, hT, hcl, hgl, hGv⟩ :=
+              hinv0.extra.localIds ctx idx ty val v hmem
+            exact ⟨lid, info, T, hx02.locals _ _ hinf, h1, h2, h3, hx02.vals v _ hsv, hT.mono hx02,
+              hcl, hpost1.ghost.locals _ _ _ hgl, (hpost1.ghost.vals v _ hsv).trans hGv⟩
+          localsBacked := fun c i l hgl => by
+            rw [hGloc] at hgl
+            obtain ⟨lid, info, hlid, hinf, hidx, hty, hval, hsv, hhd⟩ :=
+              hinv0.extra.localsBacked c i l hgl
+            exact ⟨lid, info, hlid, hx02.locals _ _ hinf, hidx, hty.mono hx02, hval,
+              hx02.vals info.head _ hsv, (hpost1.ghost.vals info.head _ hsv).trans hhd⟩
+          localValues := fun i v hget => by
+            rw [hcpLocVals] at hget
+            obtain ⟨l, hgl, hr, hcl, hGv⟩ := hinv0.extra.localValues i v hget
+            exact ⟨l, hpost1.ghost.locals _ _ _ hgl, hr.mono hx02, hcl,
+              (hpost1.ghost.valOrigin hr).trans hGv⟩
+          noOpenLocals := by rw [hlocs1.trans hpost1.sameLocalsVec]; exact hinv0.extra.noOpenLocals
+          native := fun n yes hmem ht => hpost1.inv.extra.native n yes (by rw [hs1] at hmem; exact hmem) ht
+          rules := fun n rhs l v hmem => by
+            rw [hcpRules] at hmem
+            obtain ⟨d, us, σ₀, a0, hd, hl, hlen, hroot, ha0, hcl, hGv, hev0⟩ :=
+              hinv0.extra.rules n rhs l v hmem
+            exact ⟨d, us, σ₀, a0, hd, hx02.lvls hl, hlen, hroot, ha0.mono hx02, hcl,
+              (hpost1.ghost.valOrigin ha0).trans hGv, Evidence.mono_locals hpost1.ghost.locals hev0⟩
+          strSupported := fun hsup => hpost1.inv.extra.strSupported (hstr1 ▸ hsup) } }
 
 /-! ### 5. `scoped_whnf_loop` Specification (`trial_evals` Drain) -/
 

@@ -296,7 +296,7 @@ def ProjStuck (W : World) (s : CVal) (n : Std.U32) (i : Nat) : Prop :=
       ∃ d, W.decl c = some d ∧
         ∀ n' p f, d.kind = .Constructor n' p f → n' ≠ n ∨ args.length ≠ p.val + f.val ∨ f.val ≤ i
   | .neutral _ _ => True
-  | .str _ => W.StringUnsupported
+  | .str _ => True
   | _ => False
 
 /-- Structure eta typing grade at pin `9f5a5d8b4d`: `.full` when the major head is a projection,
@@ -496,9 +496,9 @@ inductive Derives (W : World) : Ctx → Form → Prop
       (dir = true → Derives W Δ (.conv actual τ)) → (dir = false → Derives W Δ (.conv τ actual)) →
       Derives W Δ (.stringType .full (.str e) τ)
   | asNatLit {Δ v k} : Derives W Δ (.whnf v (.nat k)) → Derives W Δ (.asNat v k)
-  | asNatZero {Δ v z c} : Derives W Δ (.whnf v (.neutral (.const z [] c) [])) →
+  | asNatZero {Δ v z us c} : Derives W Δ (.whnf v (.neutral (.const z us c) [])) →
       W.ReservedSafe W.known.nat_zero z → Derives W Δ (.asNat v 0)
-  | asNatSucc {Δ v s c a k} : Derives W Δ (.whnf v (.neutral (.const s [] c) [a])) →
+  | asNatSucc {Δ v s us c a k} : Derives W Δ (.whnf v (.neutral (.const s us c) [a])) →
       W.ReservedSafe W.known.nat_succ s → Derives W Δ (.asNat a k) → Derives W Δ (.asNat v (k + 1))
   /- Weak head reduction (`WhnfEnd` and `DefinitionDeclines` deleted per Item 1) -/
   | whnfRefl {Δ v} : Derives W Δ (.whnf v v)
@@ -630,11 +630,10 @@ inductive Derives (W : World) : Ctx → Form → Prop
   | majorPremise {Δ n us pre T0 T P D} : Derives W Δ (.constType n us T0) →
       Derives W Δ (.instMany T0 pre T) → Derives W Δ (.whnf T P) → IsPi P →
       Derives W Δ (.dom P D) → Derives W Δ (.majorPremise n us pre D)
-  | sameFamily {Δ actual expected i ls c1 c2 aargs eargs d np ni ctors rec refl nst all res idx} :
+  | sameFamily {Δ actual expected i ls c1 c2 aargs eargs} :
       Derives W Δ (.whnf actual (.neutral (.const i ls c1) aargs)) →
       Derives W Δ (.whnf expected (.neutral (.const i ls c2) eargs)) →
-      W.decl i = some d → d.kind = .Inductive np ni ctors rec refl nst all res idx →
-      aargs.length = np.val + ni.val → eargs.length = np.val + ni.val →
+      aargs.length = eargs.length →
       Derives W Δ (.convArgs aargs eargs) → Derives W Δ (.sameFamily actual expected)
   | convArgsNil {Δ} : Derives W Δ (.convArgs [] [])
   | convArgsCons {Δ x y xs ys dir} :
@@ -1072,7 +1071,7 @@ theorem Derives.mono_locals {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ 
   | instManyNil => intro _ _; exact .instManyNil
   | instManyCons _ h2 _ _ ih1 ih2 ih3 => intro _ hE; exact .instManyCons (ih1 hE) h2 (ih2 hE) (ih3 hE)
   | majorPremise _ _ _ h4 _ ih1 ih2 ih3 ih4 => intro _ hE; exact .majorPremise (ih1 hE) (ih2 hE) (ih3 hE) h4 (ih4 hE)
-  | sameFamily _ _ h3 h4 h5 h6 _ ih1 ih2 ih3 => intro _ hE; exact .sameFamily (ih1 hE) (ih2 hE) h3 h4 h5 h6 (ih3 hE)
+  | sameFamily _ _ h3 _ ih1 ih2 ih3 => intro _ hE; exact .sameFamily (ih1 hE) (ih2 hE) h3 (ih3 hE)
   | convArgsNil => intro _ _; exact .convArgsNil
   | convArgsCons _ _ _ ih1 ih2 ih3 =>
     intro _ hE; exact .convArgsCons (fun hd => ih1 hd hE) (fun hd => ih2 hd hE) (ih3 hE)

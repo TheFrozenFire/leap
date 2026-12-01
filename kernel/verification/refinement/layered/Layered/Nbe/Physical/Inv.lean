@@ -185,7 +185,10 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
     W.decl n = some d → d.kind = .Inductive np ni ctors rec refl nst all resLvl idx →
     (W.level resLvl).isSome
   declNoFree : ∀ (n : U32) (d : DeclInfo), W.decl n = some d →
-    ¬ HasFree W d.ty ∧ ∀ val hints, d.kind = .Definition val hints → ¬ HasFree W val
+    ¬ HasFree W d.ty ∧
+    (∀ val hints, d.kind = .Definition val hints → ¬ HasFree W val) ∧
+    (∀ np ni nm nmin rules k ind r, d.kind = .Recursor np ni nm nmin rules k ind →
+      r ∈ rules.val → ¬ HasFree W r.rhs)
   knownReserved : ∀ (vw : nbe.View) (k : Option U32) (what : Str) (n : U32),
     nbe.Engine.view en = ok vw →
     (k = en.known.nat ∧ what = toStr "Nat" ∨
@@ -195,6 +198,30 @@ structure WorldMatches (W : World) (en : nbe.Engine) : Prop where
      k = en.known.bool_false ∧ what = toStr "Bool.false") →
     nbe.View.impl.known vw k what = ok (.Ok n) →
     W.ReservedSafe k n
+  knownDecl : ∀ (vw : nbe.View) (k : Option U32) (what : Str) (n : U32),
+    nbe.Engine.view en = ok vw →
+    (k = en.known.string ∨ k = en.known.string_of_list ∨ k = en.known.char_ ∨
+     k = en.known.char_of_nat ∨ k = en.known.list ∨ k = en.known.list_nil ∨
+     k = en.known.list_cons ∨ k = en.known.nat ∨ k = en.known.nat_zero ∨
+     k = en.known.nat_succ ∨ k = en.known.bool_true ∨ k = en.known.bool_false) →
+    nbe.View.impl.known vw k what = ok (.Ok n) →
+    W.Known k n
+  natOpMatch : ∀ (vw : nbe.View) (n : U32) (s : Str) (op : nbe.NatOp),
+    nbe.Engine.view en = ok vw →
+    nbe.View.name vw n = ok s →
+    nbe.nat_op s = ok (some op) →
+    W.natOp n = some op
+  nativeAuthorized : ∀ (n : U32),
+    native.authorized en.t en.env en.context n = ok true →
+    W.authorized n
+  authorizedNatReserved : ∀ (n : U32),
+    W.authorized n →
+    (∀ z, W.known.nat_zero = some z → W.ReservedSafe W.known.nat_zero z) ∧
+    (∀ s, W.known.nat_succ = some s → W.ReservedSafe W.known.nat_succ s)
+  stringSchemaSupported :
+    nbe.string_schema.supported en.t en.env en.known = ok true →
+    (∀ e s, W.node e = some (.Str s) → W.StringTypeSchema e) ∧
+    (∀ ol, W.known.string_of_list = some ol → W.StringWrapper ol)
 
 theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
     (hw : WorldMatches W en)
@@ -309,6 +336,32 @@ theorem WorldMatches.of_same_static {W : World} {en en' : nbe.Engine}
       rw [henvV, henv, hctxV, hctx]
     rw [hknown] at hkind
     exact hw.knownReserved _ k what n hvw0 hkind (hEq ▸ hkn)
+  knownDecl vw k what n hvw hkind hkn := by
+    have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
+        en.env en.context en.locals.deref en.known) := rfl
+    obtain ⟨_, _, _, _, henvV, hctxV, _, _⟩ := view_spec hvw
+    have hEq : nbe.View.impl.known vw k what = nbe.View.impl.known
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) k what := by
+      unfold nbe.View.impl.known nbe.View.decl
+      rw [henvV, henv, hctxV, hctx]
+    rw [hknown] at hkind
+    exact hw.knownDecl _ k what n hvw0 hkind (hEq ▸ hkn)
+  natOpMatch vw n s op hvw hnm hop := by
+    have hvw0 : nbe.Engine.view en = ok (nbe.View.mk en.t en.s en.nodes en.«meta»
+        en.env en.context en.locals.deref en.known) := rfl
+    obtain ⟨_, _, _, _, henvV, _, _, _⟩ := view_spec hvw
+    have hEq : nbe.View.name vw n = nbe.View.name
+        (nbe.View.mk en.t en.s en.nodes en.«meta» en.env en.context en.locals.deref en.known) n := by
+      unfold nbe.View.name
+      rw [henvV, henv]
+    exact hw.natOpMatch _ n s op hvw0 (hEq ▸ hnm) hop
+  nativeAuthorized n hauth := by
+    rw [ht, henv, hctx] at hauth
+    exact hw.nativeAuthorized n hauth
+  authorizedNatReserved := hw.authorizedNatReserved
+  stringSchemaSupported hsup := by
+    rw [ht, henv, hknown] at hsup
+    exact hw.stringSchemaSupported hsup
 
 /-- Agreement between the checking frame `Δ` and the engine's current scope/context fields. -/
 structure FrameOK (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop where
@@ -335,6 +388,133 @@ def TrialEvalsOK (W : World) (G : Ghost) (en : nbe.Engine) : Prop :=
       ScopedBy σ.Below a ∧ UsableBy (G.handles.env entry.env) (G.handles.val entry.value) ∧
       Evidence W G.locals (G.handles.env entry.env) (.eval σ entry.expr a)
 
+/-- Every entry in `s.local_ids` corresponds to a live `LocalInfo`, ghost entry, and dependent head. -/
+def LocalIdsOK (G : Ghost) (R : Rd) : Prop :=
+  ∀ (ctx idx ty : U32) (val : Option U32) (v : nbe.V),
+    ((ctx, idx, ty, val), v) ∈ R.s.local_ids.contents.entries →
+    ∃ (lid : U32) (info : nbe.LocalInfo) (T : CVal),
+      R.s.locals.val[lid.val]? = some info ∧
+      info.index = idx ∧ info.value = val ∧ info.head = v ∧
+      R.slotVal v = some (.Neutral (.Local lid) 0#u32) ∧
+      ReadsVal R info.ty T ∧ Closed T ∧
+      G.locals ctx.val idx.val = some ⟨lid.val, T, val⟩ ∧
+      G.handles.val v = .dependent ctx.val
+
+/-- Neon N2: every live entry in `G.locals` is backed by an entry in `s.locals` at `l.id`,
+so preserving `s.locals.len()` across a scoped reduction implies `G1.locals = G.locals`. -/
+def LocalsBackedOK (G : Ghost) (R : Rd) : Prop :=
+  ∀ (c i : Nat) (l : LocalCode), G.locals c i = some l →
+    ∃ (lid : U32) (info : nbe.LocalInfo),
+      lid.val = l.id ∧ R.s.locals.val[lid.val]? = some info ∧
+      info.index.val = i ∧ ReadsVal R info.ty l.ty ∧ info.value = l.value ∧
+      R.slotVal info.head = some (.Neutral (.Local lid) 0#u32) ∧
+      G.handles.val info.head = .dependent c
+
+/-- Every populated entry in `en.local_values` matches `G.locals Δ.context`. -/
+def LocalValuesOK (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop :=
+  ∀ (i : Nat) (v : nbe.V), en.local_values.val[i]? = some (some v) →
+    ∃ l, G.locals Δ.context i = some l ∧ ReadsVal (EngineRd en) v (l.code i) ∧
+      Closed (l.code i) ∧ G.handles.val v = .dependent Δ.context
+
+/-- Every `true` entry in `s.native` is authorized in `W`. -/
+def NativeOK (W : World) (R : Rd) : Prop :=
+  ∀ (n : U32) (yes : Bool), (n, yes) ∈ R.s.native.contents.entries →
+    yes = true → W.authorized n
+
+/-- Every entry in `s.rules` is a closed, independent evaluation of a recursor rule RHS. -/
+def RulesOK (W : World) (G : Ghost) (R : Rd) : Prop :=
+  ∀ (n rhs l : U32) (v : nbe.V), ((n, rhs, l), v) ∈ R.s.rules.contents.entries →
+    ∃ (d : DeclInfo) (us : List Lvl) (σ₀ : CEnv) (a : CVal),
+      W.decl n = some d ∧ R.LvlsReads l us ∧ d.params.length = us.length ∧
+      σ₀.IsRoot d.params us ∧ ReadsVal R v a ∧ Closed a ∧
+      G.handles.val v = .independent ∧
+      Evidence W G.locals .independent (.eval σ₀ rhs a)
+
+/-- Bundled Batch C+ store/engine invariants (Neon N2 locals-backing, `local_ids`, `local_values`,
+M1/M2 empty `en.locals`, `native`, `rules`, and cached `string_expansion_supported`). -/
+structure LocalsAndExtraOK (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop where
+  localIds : LocalIdsOK G (EngineRd en)
+  localsBacked : LocalsBackedOK G (EngineRd en)
+  localValues : LocalValuesOK G Δ en
+  noOpenLocals : en.locals.val = []
+  native : NativeOK W (EngineRd en)
+  rules : RulesOK W G (EngineRd en)
+  strSupported : en.string_expansion_supported = some true →
+    (∀ e s, W.node e = some (.Str s) → W.StringTypeSchema e) ∧
+    (∀ ol, W.known.string_of_list = some ol → W.StringWrapper ol)
+
+theorem LocalsAndExtraOK.mono {W G G' Δ} {en en' : nbe.Engine}
+    (h : LocalsAndExtraOK W G Δ en)
+    (hx : StoreExtends (EngineRd en) (EngineRd en'))
+    (hg : GhostExtends G G' (EngineRd en))
+    (hlids : en'.s.local_ids = en.s.local_ids := by rfl)
+    (hlocv : en'.local_values = en.local_values := by rfl)
+    (hlocs : en'.locals = en.locals := by rfl)
+    (hnat : en'.s.native = en.s.native := by rfl)
+    (hrules : en'.s.rules = en.s.rules := by rfl)
+    (hstr : en'.string_expansion_supported = en.string_expansion_supported := by rfl)
+    (hgloc : G'.locals = G.locals := by rfl) :
+    LocalsAndExtraOK W G' Δ en' where
+  localIds ctx idx ty val v hmem := by
+    rw [hlids] at hmem
+    obtain ⟨lid, info, T, hinf, h1, h2, h3, hsv, hT, hcl, hgl, hGv⟩ := h.localIds ctx idx ty val v hmem
+    exact ⟨lid, info, T, hx.locals _ _ hinf, h1, h2, h3, hx.vals v _ hsv, hT.mono hx, hcl,
+      hg.locals _ _ _ hgl, (hg.vals v _ hsv).trans hGv⟩
+  localsBacked c i l hgl := by
+    rw [hgloc] at hgl
+    obtain ⟨lid, info, hlid, hinf, hidx, hty, hval, hsv, hhd⟩ := h.localsBacked c i l hgl
+    exact ⟨lid, info, hlid, hx.locals _ _ hinf, hidx, hty.mono hx, hval,
+      hx.vals info.head _ hsv, (hg.vals info.head _ hsv).trans hhd⟩
+  localValues i v hget := by
+    rw [hlocv] at hget
+    obtain ⟨l, hgl, hr, hcl, hGv⟩ := h.localValues i v hget
+    exact ⟨l, hg.locals _ _ _ hgl, hr.mono hx, hcl, (hg.valOrigin hr).trans hGv⟩
+  noOpenLocals := by rw [hlocs]; exact h.noOpenLocals
+  native n yes hmem ht := h.native n yes (hnat ▸ hmem) ht
+  rules n rhs l v hmem := by
+    rw [hrules] at hmem
+    obtain ⟨d, us, σ₀, a, hd, hl, hlen, hroot, ha, hcl, hGv, hev⟩ := h.rules n rhs l v hmem
+    exact ⟨d, us, σ₀, a, hd, hx.lvls hl, hlen, hroot, ha.mono hx, hcl,
+      (hg.valOrigin ha).trans hGv, Evidence.mono_locals hg.locals hev⟩
+  strSupported hsup := h.strSupported (hstr ▸ hsup)
+
+/-- Neon N2: if `s.locals.len()` did not grow across an extension, `G1.locals = G0.locals`. -/
+theorem locals_eq_of_same_len {G0 G1 : Ghost} {R0 R1 : Rd}
+    (hlh0 : LocalHeadOK G0 R0) (hlb1 : LocalsBackedOK G1 R1)
+    (hx : StoreExtends R0 R1) (hg : GhostExtends G0 G1 R0)
+    (hlen : R1.s.locals.val.length = R0.s.locals.val.length) :
+    G1.locals = G0.locals := by
+  funext c i
+  cases h1 : G1.locals c i with
+  | none =>
+    cases h0 : G0.locals c i with
+    | none => rfl
+    | some l0 =>
+      have := hg.locals c i l0 h0
+      rw [h1] at this; cases this
+  | some l1 =>
+    obtain ⟨lid, info, hlid, hinf1, hidx, hty1, hval, _, hhd1⟩ := hlb1 c i l1 h1
+    have hlt : lid.val < R0.s.locals.val.length := by
+      have := (List.getElem?_eq_some_iff.mp hinf1).1
+      omega
+    have hinf0' : R0.s.locals.val[lid.val]? = some (R0.s.locals.val[lid.val]'hlt) :=
+      List.getElem?_eq_getElem hlt
+    have hinfoEq : R0.s.locals.val[lid.val]'hlt = info :=
+      Option.some.inj ((hx.locals lid.val _ hinf0').symm.trans hinf1)
+    have hinf0 : R0.s.locals.val[lid.val]? = some info := hinfoEq ▸ hinf0'
+    obtain ⟨c0, ty0, hty0, _, _, hsv0, hhd0, hgl0⟩ := hlh0 lid info hinf0
+    have hcEq : c0 = c := by
+      have h1' := (hg.vals info.head _ hsv0).symm.trans hhd1
+      rw [hhd0] at h1'
+      exact LocalOrigin.dependent.inj h1'
+    have htyEq : ty0 = l1.ty := Reads.functional (hty0.mono hx) hty1
+    subst hcEq; subst htyEq; subst hidx
+    cases l1 with
+    | mk id1 ty1 val1 =>
+      simp only at hlid hval
+      subst hlid; subst hval
+      exact hgl0.symm
+
 /-- Full Route L physical evaluator invariant. -/
 structure Inv (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop where
   world : WorldMatches W en
@@ -357,6 +537,7 @@ structure Inv (W : World) (G : Ghost) (Δ : Ctx) (en : nbe.Engine) : Prop where
   empty-spine `Nat.succ` without reading the spine node. -/
   spinesPos : ∀ (idx : Nat) (nd : nbe.Spine),
     en.s.spines.val[idx]? = some nd → nd.len = 0#u32 → idx = 0
+  extra : LocalsAndExtraOK W G Δ en
 
 theorem Inv.spine_nonempty_of_ne_zero {W G Δ en sp args}
     (hinv : Inv W G Δ en) (hsp : Reads (EngineRd en) .spine sp args) (hne : sp ≠ 0#u32) :
@@ -1124,7 +1305,9 @@ theorem Inv.of_control {W G Δ} {en en' : nbe.Engine}
     (huns : en'.unsafe_ = en.unsafe_) (hle : en'.local_eval = en.local_eval)
     (htrial : TrialEvalsOK W G en')
     (hctx : en'.context = en.context := by rfl)
-    (hd : en'.d = en.d := by rfl) :
+    (hd : en'.d = en.d := by rfl)
+    (hlocv : en'.local_values = en.local_values := by rfl)
+    (hstr : en'.string_expansion_supported = en.string_expansion_supported := by rfl) :
     EnginePost W G Δ en en' G := by
   have hRd : EngineRd en' = EngineRd en := by
     unfold EngineRd; rw [hs, henv]
@@ -1146,7 +1329,9 @@ theorem Inv.of_control {W G Δ} {en en' : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) (by rw [hs]) hpar hsc huns
       localEval := localEval_mono hinv.localEval (by rw [hRd]; exact .refl _) (.refl _ _) hle
       trialEvals := htrial
-      spinesPos := hs ▸ hinv.spinesPos }
+      spinesPos := hs ▸ hinv.spinesPos
+      extra := hinv.extra.mono (by rw [hRd]; exact .refl _) (.refl _ _)
+        (by rw [hs]) hlocv hlocs (by rw [hs]) (by rw [hs]) hstr }
 
 theorem Inv.setPropVal {W G Δ} {en : nbe.Engine} {v : nbe.V}
     (hinv : Inv W G Δ en)
@@ -1172,7 +1357,8 @@ theorem Inv.setPropVal {W G Δ} {en : nbe.Engine} {v : nbe.V}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 theorem Inv.setConsts {W G Δ} {en : nbe.Engine}
     {t' : table.Table nbe.V} {k : U64} {sub e : U32} {v : nbe.V}
@@ -1206,7 +1392,8 @@ theorem Inv.setConsts {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 theorem Inv.setConstSubstLists {W G Δ} {en : nbe.Engine}
     {t' : table.Table nbe.List} {k : U64} {sub e : U32} {ls : nbe.List}
@@ -1239,7 +1426,8 @@ theorem Inv.setConstSubstLists {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 theorem Inv.setEval {W G Δ} {en : nbe.Engine}
     {t' : table.Table nbe.V} {k : U64} {envId : nbe.EnvId} {e : U32} {v : nbe.V}
@@ -1273,7 +1461,8 @@ theorem Inv.setEval {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 theorem Inv.setLocalEval {W G Δ} {en : nbe.Engine}
     {t' : table.Table nbe.V} {k : U64} {root : nbe.EnvId} {e : U32} {v : nbe.V}
@@ -1308,7 +1497,8 @@ theorem Inv.setLocalEval {W G Δ} {en : nbe.Engine}
         · exact ⟨root, e, σ, a, hkVal, hroot, hv, hsc, hu, hev⟩
         · exact hinv.localEval k' v' hold
       trialEvals := hinv.trialEvals
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono (.refl _) (.refl _ _) }
 
 theorem Inv.setWhnf {W G Δ} {en : nbe.Engine}
     {v w : nbe.V} {slot : nbe.Slot} {h : nbe.Head} {sp : U32} {a b : CVal}
@@ -1361,7 +1551,8 @@ theorem Inv.setWhnf {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 theorem Inv.setRed {W G Δ} {en : nbe.Engine}
     {v : nbe.V} {r : U32} {slot : nbe.Slot}
@@ -1414,7 +1605,8 @@ theorem Inv.setRed {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 theorem Inv.setProps {W G Δ} {en : nbe.Engine}
     {m' : std.collections.hash.map.HashMap nbe.V Bool rustc_hash.FxBuildHasher alloc.alloc.Global}
@@ -1444,7 +1636,8 @@ theorem Inv.setProps {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 /-! ### 7. `Inv` Preservation for Outside-`Core` Primitives -/
 
@@ -1523,7 +1716,8 @@ theorem Inv.of_sort {W G Δ} {en en' : nbe.Engine} {l : U32} {v : nbe.V} {u : Lv
         frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
         trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
-        spinesPos := by rw [heq]; exact hinv.spinesPos }
+        spinesPos := by rw [heq]; exact hinv.spinesPos
+        extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUint} {v : nbe.V}
     (hinv : Inv W G Δ en) (h : nbe.Engine.nat en n = ok (v, en')) :
@@ -1600,7 +1794,8 @@ theorem Inv.of_nat {W G Δ} {en en' : nbe.Engine} {n : num_bigint.biguint.BigUin
         frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
         trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
-        spinesPos := by rw [heq]; exact hinv.spinesPos }
+        spinesPos := by rw [heq]; exact hinv.spinesPos
+        extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.List}
     {v : nbe.V} {us : List Lvl}
@@ -1696,7 +1891,8 @@ theorem Inv.of_constant {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe.L
         frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
         trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
-        spinesPos := by rw [heq]; exact hinv.spinesPos }
+        spinesPos := by rw [heq]; exact hinv.spinesPos
+        extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
     (hinv : Inv W G Δ en)
@@ -1787,7 +1983,8 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
            frame := frame_mono hp1.inv.frame (.refl _ _) rfl rfl rfl rfl
            localEval := localEval_mono hp1.inv.localEval hx2 (.refl _ _) rfl
            trialEvals := trialEvals_mono hp1.inv.trialEvals hx2 (.refl _ _) rfl
-           spinesPos := hp1.inv.spinesPos },
+           spinesPos := hp1.inv.spinesPos
+           extra := hp1.inv.extra.mono hx2 (.refl _ _) },
          hx2, .refl _ _, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
       exact ⟨G1, .nat k.val, hp1.trans hp2, hr1.mono hx2, .inl ⟨k, hWnode, rfl⟩, hgo1⟩
     | Str s =>
@@ -1879,7 +2076,8 @@ theorem Inv.of_literal {W G Δ} {en en' : nbe.Engine} {id : U32} {v : nbe.V}
           frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
           localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
           trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
-          spinesPos := by rw [heq]; exact hinv.spinesPos }
+          spinesPos := by rw [heq]; exact hinv.spinesPos
+          extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
     | _ =>
       rcases hnd with ⟨_, hn⟩ | ⟨_, hn⟩ <;> rw [hWnode] at hn <;> cases hn
 
@@ -1946,7 +2144,8 @@ theorem Inv.of_import_level {W G Δ} {en en' : nbe.Engine} {l r : U32} {u : Lvl}
       frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
-      spinesPos := by rw [heq]; exact hinv.spinesPos }
+      spinesPos := by rw [heq]; exact hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_const_levels {W G Δ} {en en' : nbe.Engine} {id n : U32}
     {tus : expr_ast.universe_args.UniverseArgs} {r : nbe.List} {ls : List Lvl}
@@ -2009,7 +2208,8 @@ theorem Inv.of_const_levels {W G Δ} {en en' : nbe.Engine} {id n : U32}
       frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
-      spinesPos := by rw [heq]; exact hinv.spinesPos }
+      spinesPos := by rw [heq]; exact hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_subst_level {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l r : U32}
     {σ : CEnv} {u : Lvl}
@@ -2075,7 +2275,8 @@ theorem Inv.of_subst_level {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l 
       frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
-      spinesPos := by rw [heq]; exact hinv.spinesPos }
+      spinesPos := by rw [heq]; exact hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_subst_list {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l r : nbe.List}
     {σ : CEnv} {us : List Lvl}
@@ -2138,7 +2339,8 @@ theorem Inv.of_subst_list {W G Δ} {en en' : nbe.Engine} {env1 : nbe.EnvId} {l r
       frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
-      spinesPos := by rw [heq]; exact hinv.spinesPos }
+      spinesPos := by rw [heq]; exact hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_never_zero {W G Δ} {en en' : nbe.Engine} {n : U32}
     {res : core.result.Result Bool nbe.Failure}
@@ -2316,7 +2518,8 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
         frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
         trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
-        spinesPos := by rw [heq]; exact hinv.spinesPos }
+        spinesPos := by rw [heq]; exact hinv.spinesPos
+        extra := hinv.extra.mono hx (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
   · -- Cache miss: freshly allocated `e'`!
     let oNew := (G.handles.env parent).join (G.handles.val val)
     let G' := G.withEnv e' oNew
@@ -2413,7 +2616,8 @@ theorem Inv.of_extend {W G Δ} {en en' : nbe.Engine} {parent e' : nbe.EnvId} {va
         frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
         trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
-        spinesPos := by rw [heq]; exact hinv.spinesPos }
+        spinesPos := by rw [heq]; exact hinv.spinesPos
+        extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
     {head : nbe.Head} {prefix_sp : U32} {extra : Slice nbe.V} {v : nbe.V}
@@ -2503,7 +2707,8 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
         frame := frame_mono hinv.frame (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         localEval := localEval_mono hinv.localEval hx (.refl _ _) (by rw [heq])
         trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) (by rw [heq])
-        spinesPos := fun idx nd hget hzero => hinv.spinesPos idx nd (hspPos idx nd hget hzero) hzero }
+        spinesPos := fun idx nd hget hzero => hinv.spinesPos idx nd (hspPos idx nd hget hzero) hzero
+        extra := hinv.extra.mono hx (.refl _ _) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
   · -- Cache miss: freshly allocated `v`!
     let oNew :=
       ((headOrigin G (EngineRd en) head).join (LocalOrigin.joinList (bvs.map G.handles.val))).join
@@ -2587,7 +2792,8 @@ theorem Inv.of_neutral_apply_slice {W G Δ} {en en' : nbe.Engine}
         frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
         localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
         trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
-        spinesPos := fun idx nd hget hzero => hinv.spinesPos idx nd (hspPos idx nd hget hzero) hzero }
+        spinesPos := fun idx nd hget hzero => hinv.spinesPos idx nd (hspPos idx nd hget hzero) hzero
+        extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_neutral_proj {W G Δ} {en en' : nbe.Engine} {s : nbe.V} {n i : U32}
     {v : nbe.V} {recv : CVal}
@@ -2691,7 +2897,8 @@ private theorem Inv.of_push_closure {W G Δ} {en en' : nbe.Engine}
       frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
       trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
-      spinesPos := by rw [heq]; exact hinv.spinesPos }
+      spinesPos := by rw [heq]; exact hinv.spinesPos
+      extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 theorem Inv.of_push_lam {W G Δ} {en en' : nbe.Engine}
     {e d b : U32} {env1 : nbe.EnvId} {v : nbe.V} {σ : CEnv}

@@ -399,7 +399,7 @@ def StringCtorSpec (W : World)
     ∃ G', EnginePost W G Δ en en' G' ∧
       match r with
       | .Err _ => True
-      | .Ok none => W.StringUnsupported
+      | .Ok none => True
       | .Ok (some c) =>
         ∃ vc, ReadsVal (EngineRd en') c vc ∧ Closed vc ∧ G'.handles.val c = .independent ∧
           Evidence W G'.locals .independent (.strCtor (.str e) vc)
@@ -1328,8 +1328,8 @@ def ScopedEvalSpec (W : World)
     fn en env1 e = ok (r, en') →
     EvalResult W G Δ en en' env1 e σ r
 
-/-- Combined contract for the physical-gate + Batch A1 `Proof.Core` components plus
-their direct in-block callees. Every component satisfies uniform `EnginePost` on both
+/-- Combined contract for the `Proof.Core` components covered across physical gate + Batches A–C
+plus their direct in-block callees. Every component satisfies uniform `EnginePost` on both
 `Ok` and `Err` exits. -/
 structure CoreContract (W : World) (fs : Proof.Core.Functions) : Prop where
   eval : EvalFnSpec W (Proof.Core.eval fs)

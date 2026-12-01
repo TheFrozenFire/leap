@@ -405,12 +405,14 @@ theorem scoped_whnf_step {W : World} {fs : Proof.Core.Functions}
           have hv2Empty := vec_clear_val hv2Clear
           have houtLt : out.val < cp.vals.val.length := by
             simpa [UScalar.lt_equiv, cast_u32_usize_val, alloc.vec.Vec.len] using hlt
+          have hlocLen : self1.s.locals.val.length = cp.locals.val := by
+            simpa [alloc.vec.Vec.len] using congrArg UScalar.val hlocEq
           have hvOrig1 : G1.handles.val v = G.handles.val v := hp01.ghost.valOrigin hread
           obtain ⟨hpRest, hbOut2⟩ := checkpoint_restore_spec
             (en1' := { self1 with admission := adm, first_trial_env := nbe.NONE, trial_evals := v2 })
             hinv hcp hp01
-            ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hv2Empty⟩
-            hget hneu hread houtLt hbOut hsc (hvOrig1.symm ▸ hu) (hvOrig1.symm ▸ hev) hrest
+            ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, rfl, hv2Empty⟩
+            hget hneu hread houtLt hlocLen hbOut hsc (hvOrig1.symm ▸ hu) (hvOrig1.symm ▸ hev) hrest
           exact ⟨G1, hpRest, bOut, hbOut2, hsc, hu, hev⟩
         · cases Result.ok_injective hs1
       · cases Result.ok_injective hs1

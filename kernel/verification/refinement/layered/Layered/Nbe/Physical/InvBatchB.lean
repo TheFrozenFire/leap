@@ -245,7 +245,8 @@ theorem Inv.setDomain {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 theorem Inv.setInsts {W G Δ} {en : nbe.Engine}
     {l' : table.Lossy nbe.V 16#u32} {k : U64} {p a v : nbe.V} {vp va vr : CVal}
@@ -280,7 +281,8 @@ theorem Inv.setInsts {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 theorem Inv.setConstTypes {W G Δ} {en : nbe.Engine}
     {m' : std.collections.hash.map.HashMap (U32 × nbe.List) nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
@@ -311,7 +313,8 @@ theorem Inv.setConstTypes {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 theorem Inv.setTypes {W G Δ} {en : nbe.Engine}
     {m' : std.collections.hash.map.HashMap nbe.V nbe.V rustc_hash.FxBuildHasher alloc.alloc.Global}
@@ -343,7 +346,8 @@ theorem Inv.setTypes {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 theorem Inv.setLevelEqs {W G Δ} {en : nbe.Engine}
     {m' : std.collections.hash.map.HashMap (U32 × U32) Bool rustc_hash.FxBuildHasher alloc.alloc.Global}
@@ -374,7 +378,8 @@ theorem Inv.setLevelEqs {W G Δ} {en : nbe.Engine}
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 /-! ### 3. `push_lamType`, `named_empty`, `fresh`, `under` -/
 
@@ -461,7 +466,8 @@ theorem Inv.of_push_lamType {W G Δ} {en en' : nbe.Engine}
       frame := frame_mono hinv.frame hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq])
       localEval := localEval_mono hinv.localEval hx hg (by rw [heq])
       trialEvals := trialEvals_mono hinv.trialEvals hx hg (by rw [heq])
-      spinesPos := by rw [heq]; exact hinv.spinesPos }
+      spinesPos := by rw [heq]; exact hinv.spinesPos
+      extra := hinv.extra.mono hx hg (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) (by rw [heq]) }
 
 /-- `nbe.Engine.named` with an empty universe-level slice simply calls `nbe.Engine.constant`
 with list `0#u32`. -/
@@ -546,7 +552,8 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
         frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
         localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
         trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-        spinesPos := hinv.spinesPos }
+        spinesPos := hinv.spinesPos
+        extra := hinv.extra.mono hx (.refl _ _) }
   | Vacant slot =>
     obtain ⟨⟨v1, e1⟩, hpush, h⟩ := bind_eq_ok h
     obtain ⟨t1, ht1, h⟩ := bind_eq_ok h
@@ -677,7 +684,8 @@ theorem Inv.of_fresh {W G Δ} {en en' : nbe.Engine} {lv : U32} {ty v : nbe.V} {D
           hEq'.2.2.2.2.2.2.2.2.2.2.1 hEq'.2.2.2.2.2.2.2.2.2.2.2.1
         localEval := localEval_mono hinv.localEval hx hg hEq'.2.2.2.2.2.2.2.2.2.2.2.2.1
         trialEvals := trialEvals_mono hinv.trialEvals hx hg hEq'.2.2.2.2.2.2.2.2.2.2.2.2.2
-        spinesPos := by rw [hEq'.1]; exact hinv.spinesPos }
+        spinesPos := by rw [hEq'.1]; exact hinv.spinesPos
+        extra := hinv.extra.mono hx hg (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) (by rw [he1]) }
 
 /-- `nbe.Engine.under` allocates a fresh rigid variable at depth `en.d`, increments `d` by 1,
 calls `f`, and decrements `d` back to `en.d` on both `Ok` and `Err` exits. -/
@@ -730,7 +738,8 @@ theorem under_spec {T T2 : Type}
       frame := frame_mono hp1.inv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := hp1.inv.localEval
       trialEvals := hp1.inv.trialEvals
-      spinesPos := hp1.inv.spinesPos }
+      spinesPos := hp1.inv.spinesPos
+      extra := hp1.inv.extra.mono (.refl _) (.refl _ _) }
   refine ⟨G1, self1, x, d1, r0, self2, hp1, hxRead, hGx, hd1Val, hinv1d, hcall, fun G2 hp2 => ?_⟩
   have hd2Eq : d2 = en.d := by
     have hsub : self2.d - 1#u32 = ok d2 := hd2
@@ -760,7 +769,8 @@ theorem under_spec {T T2 : Type}
         frame := frame_mono hp2.inv.frame (.refl _ _) rfl rfl rfl rfl
         localEval := hp2.inv.localEval
         trialEvals := hp2.inv.trialEvals
-        spinesPos := hp2.inv.spinesPos }
+        spinesPos := hp2.inv.spinesPos
+        extra := hp2.inv.extra.mono (.refl _) (.refl _ _) }
     exact
       { inv := hinv2d
         ext := hp1.ext.trans hp2.ext
@@ -842,7 +852,8 @@ private theorem Inv.of_univ_growth {W G Δ} {en : nbe.Engine} {u' : term.Univers
       frame := frame_mono hinv.frame (.refl _ _) rfl rfl rfl rfl
       localEval := localEval_mono hinv.localEval hx (.refl _ _) rfl
       trialEvals := trialEvals_mono hinv.trialEvals hx (.refl _ _) rfl
-      spinesPos := hinv.spinesPos }
+      spinesPos := hinv.spinesPos
+      extra := hinv.extra.mono hx (.refl _ _) }
 
 theorem Inv.of_univ_succ {W G Δ} {en : nbe.Engine} {l l' : U32} {u' : term.Universes} {ul : Lvl}
     (hinv : Inv W G Δ en) (hl : (EngineRd en).LvlReads l ul)
@@ -1317,7 +1328,8 @@ theorem Inv.of_subst_root {W G Δ} {en en' : nbe.Engine} {n : U32} {levels : nbe
             frame := frame_mono hinv.frame hg rfl rfl rfl rfl
             localEval := localEval_mono hinv.localEval hx hg rfl
             trialEvals := trialEvals_mono hinv.trialEvals hx hg rfl
-            spinesPos := hinv.spinesPos }
+            spinesPos := hinv.spinesPos
+            extra := hinv.extra.mono hx hg }
 
 /-! ### 6. `level_eq` Soundness (`true → u = v`) and Zero-Completeness (`false → u ≠ 0`) -/
 
