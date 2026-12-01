@@ -1652,8 +1652,8 @@ def checkConstDecl (fuel : Nat) (kE : KEnv) (nlevels : Nat) (ty val : KExpr)
   (checkConstDeclRes fuel kE nlevels ty val requireProp ka).isOk
 
 /-- Exhaustion- and decline-aware declaration checker returning `.error true` on fuel exhaustion
-or a declined unsupported class (such as a nested block failing `1 ≤ L`, or a `NoRec` decline),
-and `.error false` on definite rejection. -/
+or a declined unsupported class (such as a zero-capable nested block failing zero-rank discovery,
+or a `NoRec` decline), and `.error false` on definite rejection. -/
 def checkDeclRes (fuel : Nat) (kE : KEnv) (d : KDecl) (ka : KAccel := {}) : Except Bool KEnv :=
   match d with
   | .«axiom» nlevels ty =>

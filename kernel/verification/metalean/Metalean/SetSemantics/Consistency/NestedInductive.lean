@@ -18,8 +18,10 @@ import Metalean.Typing.Map
 /-!
 # Set-theoretic consistency model for nested inductive blocks
 
-Constructs `Env.Model (E₀.snoc (.inductive I))` for a genuinely nested inductive block `I`
-(`ι.nnested ≠ 0`) certified by `I.NestedSupported E₀`, using:
+Constructs the positive-level per-slice fixed-point model (for ground valuations with
+`I.level{ls}.eval ![] ≥ 1`) of a genuinely nested inductive block `I` (`ι.nnested ≠ 0`) certified
+by `I.NestedSupported₀ E₀` (assembled with `NestedZero` into `Env.Model (E₀.snoc (.inductive I))`
+in `NestedModel`), using:
 - parameter-independent constructor packing (`entryValue (tagOf s c) (packFin vfds (tuple vrecFds))`)
 - direct well-founded rank induction for monotonicity of container fibres
 - a single `WType`-bounded universe set `W ∈ U_ level`
