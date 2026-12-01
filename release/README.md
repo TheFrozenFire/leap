@@ -12,15 +12,17 @@ curl -fsSL https://leap.mitscha-baude.at/install.sh | sh
 
 This installs the latest release into `~/.leap` and puts `leap` on your PATH (open a new shell afterwards). To install a specific release: `curl -fsSL https://leap.mitscha-baude.at/install.sh | sh -s -- v0.1.0`.
 
-Requirements: Linux on x86_64 with AVX2 (x86-64-v3), `git`, a C compiler (`cc`) and `nm`. You don't need Lean, elan or Rust: the release brings everything leap reads, including its own build of Lean core and the LLVM tools it compiles native code with. A release is about 730 MB.
+Requirements: Linux on x86_64 with AVX2 (x86-64-v3), `git`, a C compiler (`cc`) and `nm`. You don't need Lean, elan or Rust: the release brings everything leap reads, including its own build of Lean core and the LLVM tools it compiles native code with. A release is about 730 MB compressed (about 2.5 GB unpacked); a Mathlib project's first build downloads Mathlib's prebuilt dependencies (about 840 MB), and `~/.cache/leap` then takes about 14 GB.
 
 ## Use
 
 In a project whose `lean-toolchain` is `leanprover/lean4:v4.35.0`:
 
-- `leap build [TARGET…]`: builds the targets (the default targets when none is named), as `lake build` does. Dependencies, Mathlib included, are built from source on first use and kept in `~/.cache/leap`. Messages print as Lake prints them, and the exit status is 1 when a module fails.
+- `leap build [TARGET…]`: builds the targets (the default targets when none is named), as `lake build` does. Targets can be library/executable names, custom Lake targets, module names, or `.lean` file paths. Dependencies, Mathlib included, are built from source on first use and kept in `~/.cache/leap`. Messages print as Lake prints them, and the exit status is 1 when a module fails.
 - `leap exe NAME [ARG…]`: builds the executable NAME and runs it with the arguments.
-- `leap lean FILE`: builds the module whose source is FILE and prints its messages.
+- `leap lean FILE`: builds a workspace module or standalone `.lean` file and prints its messages.
+- `leap update` (alias `leap self-update`): installs the latest release, updates the `elan` `leap` toolchain link, and reports the version change (`--check` checks without installing, `--prune` removes older releases, `leap update vX.Y.Z` installs a specific release).
+- `leap cache status` / `leap cache clean`: inspect or clear cached build data under `~/.cache/leap` (keeping installed toolchains).
 - `leap -d DIR …`: runs the command in the project at DIR instead of the current directory.
 
 Keep `lean-toolchain` as it is. leap reads the project's lakefile and manifest the way Lake does.
@@ -59,6 +61,8 @@ elan override unset
 
 Then run `Lean 4: Restart Server` in VS Code.
 
+Because `elan` links `leap` to `~/.leap/current`, `elan update` does not update leap; run `leap update` instead (then `Lean 4: Restart Server` if VS Code is open).
+
 ## What works
 
 - Builds of real projects from a clean checkout and an empty cache, with nothing from stock Lean: all of Mathlib, CompPoly, CompStark, the Aeneas library, Clean and veil. Their declarations, public interfaces, environment extension entries and messages match stock Lean's; proofs are checked by leap's own kernel.
@@ -78,10 +82,10 @@ Both are being worked on: the targets are memory below stock everywhere, then 5�
 ## Not yet
 
 - macOS and other platforms; Lean versions other than 4.35.
-- Prebuilt dependencies: there is no binary cache yet, so the first build of a Mathlib project builds Mathlib from source (about 50 minutes on 8 cores).
+- Prebuilt dependencies exist only for Mathlib's v4.35.0 (56a005855e, what `lake new NAME math` picks for this toolchain) and the packages below it: a project on another Mathlib builds it from source on its first build (about 50 minutes on 8 cores).
 - Mixing with stock: leap writes its own module artifacts, not `.olean` files, so stock Lean and Lake can't use what leap built. Using leap means using it for the project's whole build.
 - Lake commands other than building and running executables, such as `lake env`, `lake test` and `lake script`.
 
 ## Releases and upgrades
 
-Each release records its artifact format in `metadata.json` next to its tarball. Artifacts built by a release with a different format are rebuilt on first use. To uninstall, delete `~/.leap`, `~/.cache/leap` and the PATH line the installer added to your shell profile.
+Run `leap update` (or `leap update --prune` to also remove older versions from `~/.leap/releases`) to upgrade to the latest release in place; your `elan` `leap` toolchain link and editor setup stay connected. Each release records its artifact format in `metadata.json` next to its tarball. Artifacts built by a release with a different format are rebuilt on first use. To uninstall, delete `~/.leap`, `~/.cache/leap` and the PATH line the installer added to your shell profile.

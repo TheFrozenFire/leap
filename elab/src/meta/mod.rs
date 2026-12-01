@@ -1508,8 +1508,6 @@ pub struct Meta {
     /// Lean's MetavarContext.userNames, including assigned metavariables.
     user_names: MVarNames,
     pub massign: Vec<Option<Expr>>,
-    /// Metavariables whose current assignment contains a local variable, shared with tactic bookmarks.
-    fvar_assignments: im::HashSet<u32, rustc_hash::FxBuildHasher>,
     pub dassign: FxHashMap<u32, Delayed>,
     pub lmvars: Vec<LMVarDecl>,
     pub lassign: Vec<Option<Level>>,
@@ -1777,7 +1775,6 @@ impl Meta {
             mvars: Vec::new(),
             user_names: Default::default(),
             massign: Vec::new(),
-            fvar_assignments: Default::default(),
             dassign: FxHashMap::default(),
             lmvars: Vec::new(),
             lassign: Vec::new(),
@@ -1909,7 +1906,6 @@ impl Meta {
         crate::shared::clear_vec(&mut self.mvars);
         self.user_names = Default::default();
         crate::shared::clear_vec(&mut self.massign);
-        self.fvar_assignments.clear();
         crate::shared::clear_map(&mut self.dassign);
         crate::shared::clear_vec(&mut self.lmvars);
         crate::shared::clear_vec(&mut self.lassign);
@@ -2714,7 +2710,6 @@ impl Meta {
         }
         self.assign_epoch += 1;
         self.massign[m as usize] = Some(v);
-        self.track_fvar_assignment(m, Some(v));
         self.push_trail(Undo::Assign(m), true);
         self.mark_m(m);
     }
@@ -2727,7 +2722,6 @@ impl Meta {
                 self.assign_epoch += 1;
                 self.undo_epoch += 1;
                 self.massign[m as usize] = Some(v);
-                self.track_fvar_assignment(m, Some(v));
                 self.push_trail(Undo::SetAssignment(m, old), true);
                 self.mark_m(m);
             }
@@ -2758,18 +2752,8 @@ impl Meta {
     pub fn reassign_pub(&mut self, m: u32, v: Expr) {
         let old = self.massign[m as usize].unwrap();
         self.massign[m as usize] = Some(v);
-        self.track_fvar_assignment(m, Some(v));
         self.push_trail(Undo::Reassign(m, old), false);
         self.mark_m(m);
-    }
-    #[inline]
-    fn track_fvar_assignment(&mut self, m: u32, value: Option<Expr>) {
-        let has_fvar = value.is_some_and(|value| self.st.ex.has_fvar(value));
-        if has_fvar && !self.fvar_assignments.contains(&m) {
-            self.fvar_assignments.insert(m);
-        } else if !has_fvar && self.fvar_assignments.contains(&m) {
-            self.fvar_assignments.remove(&m);
-        }
     }
     pub fn assign_delayed(&mut self, m: u32, fvars: Vec<u32>, pending: u32) {
         if self.dassign.contains_key(&m) {
@@ -3034,7 +3018,6 @@ impl Meta {
                 }
                 Undo::Assign(m) => {
                     self.massign[m as usize] = None;
-                    self.track_fvar_assignment(m, None);
                     self.mark_m(m);
                 }
                 Undo::LAssign(m, old) => {
@@ -3055,7 +3038,6 @@ impl Meta {
                 }
                 Undo::Reassign(m, v) | Undo::SetAssignment(m, v) => {
                     self.massign[m as usize] = Some(v);
-                    self.track_fvar_assignment(m, Some(v));
                     self.mark_m(m);
                 }
                 Undo::LReassign(m, l) => {

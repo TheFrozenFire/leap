@@ -369,7 +369,8 @@ pub(super) fn dependency_set(set: &crate::artifact::Hash) -> String {
 /// Parsed stock parser entries and their visible dependency prefixes, before project entries are replaced.
 pub(super) fn parser_plan(export: &Path, plan: &[u8]) -> String {
     let mut key = Key::new(b"parser import plan");
-    key.bytes(&lean_rt::region::file_identity(&std::fs::metadata(export).expect("parser export")));
+    let symlink = std::fs::symlink_metadata(export).expect("parser export").is_symlink();
+    key.file(export, symlink);
     key.bytes(plan);
     key.finish()
 }
@@ -647,10 +648,17 @@ mod tests {
         assert_ne!(first, parsers(b"first", b"module A", &[[2; 32]]));
         let prepared = parser_plan(&source, b"module A");
         assert_ne!(prepared, parser_plan(&source, b"module B"));
+        let copied = dir.join("source-copy");
+        std::fs::copy(&source, &copied).unwrap();
+        assert_eq!(prepared, parser_plan(&copied, b"module A"), "identical copied parser exports share their import plan");
         std::thread::sleep(std::time::Duration::from_millis(10));
         std::fs::write(&source, b"four!").unwrap();
         std::fs::File::options().write(true).open(&source).unwrap().set_modified(time).unwrap();
         assert_ne!(prepared, parser_plan(&source, b"module A"), "rewritten parser exports invalidate their import plan");
+        if std::env::var_os(RUN_CACHE).is_none() {
+            let user = crate::elab::lean_meta::cache_dir();
+            assert_eq!(project_cache(&user).0, project_cache(&user.join("sets/example")).0);
+        }
         std::fs::remove_dir_all(dir).unwrap();
     }
 }

@@ -9,7 +9,7 @@ use super::checkpoint;
 use super::deps::DependencySet;
 use super::driver::{
     self, CommandParser, Cx, SET_DATA, SET_PARTIAL_AXIOMS, Stages, apply_parser_effects,
-    deps_snapshot, enter_module, install_dependencies, lean_exception, message,
+    deps_snapshot_with_progress, enter_module, install_dependencies, lean_exception, message,
     prepare_dependencies, submit_declarations, visible_renames,
 };
 use super::layout::Layout;
@@ -158,12 +158,11 @@ impl Drop for LspSession {
     }
 }
 
-fn is_toolchain_module(name: &str) -> bool {
-    matches!(name, "Init" | "Std" | "Lean" | "Lake")
-        || name.starts_with("Init.")
-        || name.starts_with("Std.")
-        || name.starts_with("Lean.")
-        || name.starts_with("Lake.")
+fn find_base_split<'a>(
+    modules: impl IntoIterator<Item = (&'a str, Hash, Hash)>,
+    target_module: &str,
+) -> Option<usize> {
+    super::deps::find_base_split(modules, Some(target_module))
 }
 
 /// Partition `set` into `(base, extra_restorable)` where `base` is the largest non-root prefix
@@ -195,22 +194,10 @@ fn partition_dependency_set(
     // built over `set.modules[..prefix_len]` (i.e. their `header.base` equals the running BLAKE3
     // hash of `0..prefix_len`), keeping all of Lean core (`Init`/`Std`/`Lean`/`Lake`) in `base` so
     // builtin parser initializers are always present and the full toolchain snapshot is reused.
-    let mut split: Option<usize> = None;
-    let mut seen_lean = false;
-    let mut hasher = blake3::Hasher::new();
-    for (i, m) in set.modules.iter().enumerate() {
-        if m.header.module == target_module {
-            break;
-        }
-        let prefix_hash: Hash = *hasher.finalize().as_bytes();
-        if i > 0 && seen_lean && !is_toolchain_module(&m.header.module) && m.header.base == prefix_hash {
-            split = Some(i);
-        }
-        if m.header.module == "Lean" {
-            seen_lean = true;
-        }
-        hasher.update(&m.hash);
-    }
+    let split = find_base_split(
+        set.modules.iter().map(|m| (m.header.module.as_str(), m.hash, m.header.base)),
+        target_module,
+    );
 
     let prefix_len = match split {
         Some(i) => i,
@@ -471,6 +458,7 @@ impl LspSession {
     pub(crate) fn open(
         config: SessionConfig,
         file_map: &FileMap,
+        on_progress: &mut dyn FnMut(&str),
     ) -> Result<Self, (usize, String)> {
         let text = file_map.text();
         let (is_module, direct_imports) = plan::parse_imports(text)?;
@@ -529,8 +517,12 @@ impl LspSession {
         let order: Vec<usize> = (layout.deps..layout.names.len()).collect();
         let mut roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
 
+        // Use the user's shared content-addressed snapshot cache (`~/.cache/leap/snapshots`, unless
+        // `LEAP_BUILD_CACHE` overrides it) so `lake serve` reuses the dependency snapshot and kernel
+        // bootstrap image already built by `leap build` instead of re-ingesting into `projects/`.
+        let cache_source = crate::elab::lean_meta::cache_dir();
         let snap = deps_dir.join("snap");
-        let deps_lease = deps_snapshot(&base, &snap, &base.dir);
+        let deps_lease = deps_snapshot_with_progress(&base, &snap, &cache_source, on_progress);
         let base_key = base.key();
         let partial_axioms = bincode::deserialize(
             &std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).map_err(|e| (0, e.to_string()))?,
@@ -575,7 +567,7 @@ impl LspSession {
         let toolchain_base = std::env::var_os("LEAP_TOOLCHAIN")
             .map(PathBuf::from)
             .unwrap_or_else(crate::cli::toolchain_set);
-        let server_set_dir = crate::cli::lsp_server_set(&toolchain_base);
+        let server_set_dir = crate::cli::lsp_server_set_with_progress(&toolchain_base, on_progress);
         let server_set = DependencySet::load(&server_set_dir);
         if let Some(srv_mod) = server_set.modules.iter().find(|m| m.header.module == "LeapServer") {
             let a = srv_mod.open();
@@ -620,7 +612,7 @@ impl LspSession {
         // both `plan_cache` and `parser_cache` have finished loading/saving.
         let first_export_name = m.st.names.len();
         let parse_path = base.dir.join(super::deps::BUILTIN_PARSER);
-        let export_plan = bincode::serialize(&("lsp-v2", base_key)).expect("lsp parser plan");
+        let export_plan = bincode::serialize(&("plan-v1", base_key)).expect("lsp parser plan");
         let export_key = super::cache::parser_plan(&parse_path, &export_plan);
         let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
         let mut pexport =
@@ -639,31 +631,30 @@ impl LspSession {
             });
         pexport.omit_empty_dependencies(&layout.names[..layout.deps]);
 
-        let mut e = crate::elab::Elab::new(m);
-        for data in &set_data {
-            e.restore_recursion(&data.recursion);
-        }
-        drop(set_data);
-        let first_parser_name = e.m.st.names.len();
-        let runtime = lean_meta::cache_inputs::<crate::meta::Meta>();
-
-        let parser_key = super::cache::parsers(export_key.as_bytes(), b"lsp-v2", &runtime);
-        let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
-        let cached_ps = crate::parse::cache::load(&parser_cache, &mut e.m.st.names);
-        let restored_ps = cached_ps.is_some();
-        let ps = cached_ps.unwrap_or_else(|| {
-            let st = &mut e.m.st;
+        // Load/save the pure-Rust base dependency parsers BEFORE `Elab::new` and before interning
+        // per-file module names, keyed identically to `driver.rs` (`plan-base-v1`) with no per-file
+        // runtime fingerprint so `leap build` and every open file over `base_key` share it.
+        let first_base_parser_name = m.st.names.len();
+        let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[]);
+        let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
+        let ps = crate::parse::cache::load(&base_parser_cache, &mut m.st.names).unwrap_or_else(|| {
             let mut tables = crate::parse::parsers::Plain {
-                names: &mut st.names,
-                ex: &st.ex,
-                env: &e.m.env,
+                names: &mut m.st.names,
+                ex: &m.st.ex,
+                env: &m.env,
                 ns: &crate::parse::parsers::TopScope,
             };
             let mut src = Src::new(&mut tables, None);
             let mut ps = Parsers::new(&mut src, &pexport);
             ps.dependencies(&pexport);
-            ps
+            crate::parse::cache::save(&base_parser_cache, &m.st.names, first_base_parser_name, ps)
         });
+
+        let mut e = crate::elab::Elab::new(m);
+        for data in &set_data {
+            e.restore_recursion(&data.recursion);
+        }
+        drop(set_data);
 
         let mut cx = Cx {
             e,
@@ -681,19 +672,6 @@ impl LspSession {
             let aliases = lean_meta::parser::registered_aliases(&mut cx.e)
                 .map_err(|e| (0, format!("startup parser aliases: {e}")))?;
             cx.ps.import_aliases(aliases);
-            let mut src = Src::new(&mut cx.e, None);
-            if restored_ps {
-                crate::parse::cache::bind(&mut cx.ps, &mut src);
-            }
-            if !restored_ps {
-                drop(src);
-                cx.ps = crate::parse::cache::save(
-                    &parser_cache,
-                    &cx.e.m.st.names,
-                    first_parser_name,
-                    cx.ps,
-                );
-            }
         }
 
         // Only after all `base_key`-shared `NameDelta` caches are loaded/saved may we intern
@@ -717,7 +695,7 @@ impl LspSession {
 
         let kernel_lease = kernel_worker
             .is_ok()
-            .then(|| prepare_dependencies(&mut cx, &base, &base.dir));
+            .then(|| prepare_dependencies(&mut cx, &base, &cache_source));
         cx.unloaded = match kernel_worker {
             Ok(kernel) => {
                 cx.e.m.kernel = Some(kernel);
@@ -1393,7 +1371,7 @@ impl LspSession {
             .ok_or_else(|| "initParams unavailable".to_owned())?
             .borrow()
             .raw();
-        self.cx.e.lean_meta_lsp_rpc_connect(init_raw)
+        self.cx.e.lean_meta_lsp_rpc_connect(fresh_rpc_session_id(), init_raw)
     }
 
     pub(crate) fn rpc_keep_alive(&mut self, params_json: &str) -> Result<(), String> {
@@ -1540,8 +1518,98 @@ fn messages_to_interactive_diags(
             has_widgets,
         ) {
             Ok(diag) => out.push(diag),
-            Err(err) => eprintln!("leap-lsp: msg_to_interactive_diag failed: {err}"),
+            Err(err) => {
+                if std::env::var_os("LEAP_VERBOSE").is_some()
+                    || std::env::var_os("LEAP_LSP_STATS").is_some()
+                {
+                    eprintln!("leap-lsp: msg_to_interactive_diag failed: {err}");
+                }
+            }
         }
     }
     out
+}
+
+/// Generate a non-zero, non-repeating 64-bit RPC session ID using OS entropy so session IDs
+/// never collide across open files, Restart File, or Server Restart (matching stock
+/// `RpcSession.new`, without altering `IO.getRandomBytes`'s determinism for file builds).
+fn fresh_rpc_session_id() -> u64 {
+    static COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let seq = COUNTER.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    let mut buf = [0u8; 8];
+    let mut id = if std::fs::File::open("/dev/urandom")
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut buf))
+        .is_ok()
+    {
+        u64::from_le_bytes(buf)
+    } else {
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |d| d.as_nanos() as u64);
+        nanos.wrapping_mul(0x9E37_79B9_7F4A_7C15)
+            ^ ((std::process::id() as u64) << 32)
+            ^ seq
+    };
+    if id == 0 {
+        id = seq.max(1);
+    }
+    id
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{find_base_split, fresh_rpc_session_id};
+    use crate::artifact::Hash;
+
+    #[test]
+    fn fresh_rpc_session_ids_are_nonzero_and_distinct() {
+        let a = fresh_rpc_session_id();
+        let b = fresh_rpc_session_id();
+        let c = fresh_rpc_session_id();
+        assert_ne!(a, 0);
+        assert_ne!(b, 0);
+        assert_ne!(c, 0);
+        assert_ne!(a, b);
+        assert_ne!(b, c);
+        assert_ne!(a, c);
+    }
+
+    fn hash_of(label: &str) -> Hash {
+        *blake3::hash(label.as_bytes()).as_bytes()
+    }
+
+    fn prefix_hash(hashes: &[Hash]) -> Hash {
+        let mut h = blake3::Hasher::new();
+        for x in hashes {
+            h.update(x);
+        }
+        *h.finalize().as_bytes()
+    }
+
+    #[test]
+    fn find_base_split_reuses_dep_base_for_first_root_module() {
+        let h_init = hash_of("Init");
+        let h_lean = hash_of("Lean");
+        let h_math = hash_of("Mathlib.Foo");
+        let h_root1 = hash_of("Clean.First");
+        let h_root2 = hash_of("Clean.Second");
+
+        let tc_base = prefix_hash(&[h_init, h_lean]);
+        let dep_base = prefix_hash(&[h_init, h_lean, h_math]);
+        let mods = vec![
+            ("Init", h_init, [0u8; 32]),
+            ("Lean", h_lean, [0u8; 32]),
+            ("Mathlib.Foo", h_math, tc_base),
+            ("Clean.First", h_root1, dep_base),
+            ("Clean.Second", h_root2, dep_base),
+        ];
+
+        // Opening the first root module (`Clean.First` at index 3) must still split at index 3
+        // (`0..D`) so it shares the dependency snapshot with `Clean.Second` instead of falling
+        // back to `0..T` (index 2).
+        assert_eq!(find_base_split(mods.iter().copied(), "Clean.First"), Some(3));
+        assert_eq!(find_base_split(mods.iter().copied(), "Clean.Second"), Some(3));
+        assert_eq!(find_base_split(mods.iter().copied(), "Mathlib.Foo"), Some(2));
+        assert_eq!(find_base_split(mods.iter().copied(), "Clean.NewFile"), Some(3));
+    }
 }

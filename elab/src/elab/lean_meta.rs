@@ -214,6 +214,12 @@ pub struct MetaHost<C: Core> {
     info_conv: Option<Box<info::Conv>>,
     /// Metavariable contexts made by info tree conversion, while Lean code can still read them.
     frozen_mctxs: info::FrozenContexts,
+    /// The declaration's last tactic context handed to Lean code's info trees and its projection history, which the
+    /// next live conversion continues.
+    info_projection: Option<info::Projection>,
+    info_history: crate::meta::projection::History,
+    /// Lazy imported-declaration index for fast LSP `textDocument/completion`.
+    completion_index: Option<lsp_server::CompletionIndex>,
     /// The `[deprecated_arg]` entries of the declarations whose applications named arguments so far in the module.
     pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
     /// The Lean terms info tree conversions made of the module's lasting terms (`Store::is_lasting`: stable, without
@@ -1350,6 +1356,9 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         info_epoch: 0,
         info_conv: None,
         frozen_mctxs: Default::default(),
+        info_projection: None,
+        info_history: Default::default(),
+        completion_index: None,
         deprecated_args: FxHashMap::default(),
         info_lasting_exprs: FxHashMap::default(),
         linter_instructions: [0; 2],
@@ -1435,6 +1444,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         options::register(rt);
         syntax::register(rt);
         instances::register(rt);
+        lsp_server::register(rt);
         grind::register(rt);
         parser::register(rt);
         trie::register(rt);
@@ -1645,8 +1655,8 @@ impl<C: Core> Meta<C> {
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
             let failed = rt.run_inits();
-            eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
-            if std::env::var_os("LEAP_TRACE_META").is_some() {
+            if std::env::var_os("LEAP_TRACE_META").is_some() || std::env::var_os("LEAP_VERBOSE").is_some() {
+                eprintln!("meta layer: ran {n} initializers in {:?}, {} failed", t.elapsed(), failed.len());
                 for f in &failed {
                     eprintln!("[init] failed: {f}");
                 }
@@ -2793,6 +2803,8 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     let Some(mut meta) = Meta::enter(e) else { return };
     let rt = &mut meta.rt;
     rt.host.frozen_mctxs.clear();
+    rt.host.info_projection = None;
+    rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
     for &(r, ref val) in &saved.refs {
@@ -2830,6 +2842,8 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     }
     let rt = &mut meta.rt;
     rt.host.frozen_mctxs.clear();
+    rt.host.info_projection = None;
+    rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
     for (_, o) in rt.host.info_lasting_exprs.drain() {
@@ -3359,7 +3373,9 @@ fn alias_stock_names<C: Core>(rt: &mut Rt<MetaHost<C>>, path: &str) {
         });
         if same { rt.export(f, g); } else { differing.push(name_string(s)); }
     }
-    if !differing.is_empty() {
+    if !differing.is_empty()
+        && (std::env::var_os("LEAP_TRACE_META").is_some() || std::env::var_os("LEAP_VERBOSE").is_some())
+    {
         eprintln!("[toolchain] {} stock names not run as ours, their calling conventions differing: {}", differing.len(), differing.iter().take(10).cloned().collect::<Vec<_>>().join(" "));
     }
 }
@@ -3476,6 +3492,8 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
         m.rt.host.frozen_mctxs.forget_tactics();
+        m.rt.host.info_projection = None;
+        m.rt.host.info_history = Default::default();
         m.rt.host.term_states.clear();
         m.rt.host.macro_stacks.clear();
     }
@@ -4178,11 +4196,11 @@ impl<C: Core> Elab<C> {
         )
     }
 
-    pub(crate) fn lean_meta_lsp_rpc_connect(&mut self, init_params: O) -> Result<String, String> {
+    pub(crate) fn lean_meta_lsp_rpc_connect(&mut self, session_id: u64, init_params: O) -> Result<String, String> {
         let Some(mut meta) = Meta::enter(self) else {
             return Err("meta layer unavailable".into());
         };
-        lsp_server::rpc_connect(&mut meta.rt, init_params)
+        lsp_server::rpc_connect(&mut meta.rt, session_id, init_params)
     }
 
     pub(crate) fn lean_meta_lsp_rpc_keep_alive(&mut self, params_json: &str) -> Result<(), String> {

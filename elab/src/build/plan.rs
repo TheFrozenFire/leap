@@ -17,6 +17,16 @@ pub struct Plan {
     /// The libraries of the planned modules that take more than their modules: targets they need built first (`needs`,
     /// `extraDepTargets`) or objects their modules' native code links (`moreLinkObjs`, `moreLinkLibs`, `extern_lib`).
     pub natives: Vec<Natives>,
+    /// Custom Lake `target` declarations requested directly (e.g. `leap build auditModules`).
+    #[serde(default, rename = "customTargets")]
+    pub custom_targets: Vec<CustomTarget>,
+}
+
+/// A custom Lake `target` declaration ([`Plan::custom_targets`]).
+#[derive(Deserialize, Serialize, Debug, Clone, PartialEq, Eq)]
+pub struct CustomTarget {
+    pub package: String,
+    pub target: String,
 }
 
 /// A library that takes more than its modules ([`Plan::natives`]), with its planned modules.
@@ -36,7 +46,7 @@ pub struct Target {
 }
 
 /// An executable target: its root module and its file's path (relative to the workspace, as Lake writes it).
-#[derive(Deserialize, Serialize)]
+#[derive(Deserialize, Serialize, Clone, Debug, PartialEq, Eq)]
 pub struct Exe {
     pub root: String,
     pub file: PathBuf,
@@ -53,6 +63,9 @@ pub struct Module {
     pub imports: Vec<Import>,
     pub settings: Box<RawValue>,
     pub precompile: bool,
+    /// Lake-level warnings for this module (e.g. importing a `requiresModuleSystem` package without `module`).
+    #[serde(default)]
+    pub warnings: Vec<String>,
 }
 
 /// Lean's `Import`.

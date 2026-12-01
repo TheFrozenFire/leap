@@ -46,8 +46,8 @@ fi
 if [ "$role" = worker-xl ] && [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && { [ "$3" = mathlib ] || [ "$3" = compstark-deps ]; }; then
   role=deps
 fi
-# The daily parts' long xlarge builds (lean, mathlib-all) take the VMs of role daily-xl (the pool's worker-xl VM that
-# serves no validation), so that they hold back neither validation nor the mathlib part.
+# The daily parts' long xlarge builds (lean, mathlib-all) take the VMs of role daily-xl (two of the gate VMs, which the
+# CI's two slots never use all of), so that they hold back neither validation, the mathlib part nor workers' jobs.
 if [ "$role" = worker-xl ] && [ $# -ge 3 ] && [ "${1##*/}" = deps-part.sh ] && { [ "$3" = lean ] || [ "$3" = mathlib-all ]; }; then
   role=daily-xl
 fi
@@ -347,7 +347,7 @@ fi
 if [ -n "${REMOTE_DEPS_CHECKPOINT:-}" ]; then
   mkdir -p "$REMOTE_DEPS_CHECKPOINT"
   vm_ssh "$id" "mkdir -p $J/checkpoints"
-  vm_rsync "$id" -az --include='/key' --include='/[0-9]*/***' --include='/artifacts/' --include='/artifacts/*.leap' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
+  vm_rsync "$id" -az --include='/key' --include='/[0-9]*/***' --include='/artifacts/' --include='/artifacts/*.leap' --include='/artifacts/*.oleap' --exclude='*' "$REMOTE_DEPS_CHECKPOINT/" "$id:$J/checkpoints/"
 fi
 # On an own VM that several workers share (serial-vms.txt), their jobs run one at a time, so that two memory-heavy
 # builds do not meet at the VM's memory cap; the job's log says when it waits for the other one.

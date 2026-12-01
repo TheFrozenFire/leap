@@ -84,8 +84,16 @@ def files_board(out):
             'geomean': number(speed.get('geomean of stock over ours', {}).get(p, '')),
             'span': number(speed.get('8-core span (G)', {}).get(p, '')),
             'stockSpan': number(speed.get('stock 8-core span (G)', {}).get(p, '')),
-            'peakMemory': number(memory.get('leap peak memory', {}).get(p, '')),
-            'stockPeakMemory': number(memory.get('stock lake build peak memory', {}).get(p, '')),
+            # RAM: the build cgroup's peak anonymous memory, the headline, and its process tree's peak PSS, the second
+            # check, leap's and stock's; the peak with the page cache read (and that cache) is a diagnostic.
+            'peakAnon': number(memory.get('leap peak anonymous memory', {}).get(p, '')),
+            'stockPeakAnon': number(memory.get('stock lake build peak anonymous memory', {}).get(p, '')),
+            'peakPss': number(memory.get('leap peak PSS', {}).get(p, '')),
+            'stockPeakPss': number(memory.get('stock lake build peak PSS', {}).get(p, '')),
+            'peakMemory': number(memory.get('leap peak memory with page cache (diagnostic)', {}).get(p, '')),
+            'stockPeakMemory': number(memory.get('stock lake build peak memory with page cache (diagnostic)', {}).get(p, '')),
+            'pageCache': number(memory.get('leap page cache at that peak (diagnostic)', {}).get(p, '')),
+            'stockPageCache': number(memory.get('stock lake build page cache at that peak (diagnostic)', {}).get(p, '')),
         }
         result[p] = {k: v for k, v in r.items() if v is not None}
     cycles(out, result)
@@ -177,14 +185,16 @@ def guards(out, sha):
                 modules[m] = [sum(row['instructions'][k] for k in STAGES), stock[m]]
         r = {'modules': modules}
         memory = json.loads(text(d / 'memory.json') or '{}')
-        if type(memory.get('peakMemory')) is int:
-            r['peakMemory'] = memory['peakMemory']
+        for key, name in (('peakCgroup', 'peakAnon'), ('peakPss', 'peakPss'), ('peakMemory', 'peakMemory')):
+            if type(memory.get(key)) is int:
+                r[name] = memory[key]
         if (d / 'trace.jsonl').is_file():
             r['span'] = span.span(span.read(d / 'trace.jsonl'))
         stock_memory = json.loads(text(SCRATCH / 'baseline-run/guard-memory' / f'{p}.json') or '{}')
         if sorted(stock_memory.get('targets', [])) == sorted(targets.get(p, ())):
-            if 'peakMemory' in stock_memory:
-                r['stockPeakMemory'] = stock_memory['peakMemory']
+            for key, name in (('peakCgroup', 'stockPeakAnon'), ('peakPss', 'stockPeakPss'), ('peakMemory', 'stockPeakMemory')):
+                if key in stock_memory:
+                    r[name] = stock_memory[key]
         result[p] = r
     return result
 
