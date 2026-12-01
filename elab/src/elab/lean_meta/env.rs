@@ -2185,12 +2185,6 @@ fn with_epoch<C: Core>(rt: &mut Rt<H<C>>, env: O, epoch: usize) -> O {
     with_env_constants(&mut rt.host.exts, rt.tasks.owner_id(), env, consts)
 }
 
-/// `env` (borrowed) at the newest constants epoch, owned: it sees every constant bound so far.
-pub(super) fn at_newest_epoch<C: Core>(rt: &mut Rt<H<C>>, env: O) -> O {
-    let epoch = rt.host.exts.epoch();
-    with_epoch(rt, env, epoch)
-}
-
 fn with_env_constants(exts: &mut Exts, owner: usize, env: O, consts: O) -> O {
     with_env_kernel(exts, owner, env, |kernel| replace_field(kernel, 0, consts))
 }
