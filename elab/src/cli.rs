@@ -554,13 +554,11 @@ pub fn lake_main(args: &[String]) -> i32 {
     }
 }
 
-/// The installation of [`TOOLCHAIN`] in elan's directory (`ELAN_HOME`, `~/.elan`): the toolchain prefix Lake is
-/// given, of which leap runs and reads nothing.
+/// The installation of [`TOOLCHAIN`] in elan's directory (`ELAN_HOME`, `~/.elan`), or the release's bundled
+/// `elan/toolchains/<name>` directory beside the binary: the toolchain prefix Lake is given, of which leap runs and
+/// reads nothing.
 pub(crate) fn toolchain_prefix() -> PathBuf {
-    let elan = std::env::var_os("ELAN_HOME").map_or_else(|| PathBuf::from(std::env::var_os("HOME").expect("HOME")).join(".elan"), PathBuf::from);
-    let prefix = elan.join("toolchains").join(toolchain_name());
-    if !prefix.is_dir() { fail(&format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display())); }
-    prefix
+    try_toolchain_prefix().unwrap_or_else(|e| fail(&e))
 }
 
 /// elan's directory name of [`TOOLCHAIN`] (`leanprover/lean4:v4.35.0` is `leanprover--lean4---v4.35.0`).
@@ -568,15 +566,12 @@ fn toolchain_name() -> String {
     TOOLCHAIN.replace(':', "---").replace('/', "--")
 }
 
-/// The toolchain's base dependency set, installed for leap: `~/.cache/leap/toolchains/NAME`, NAME [`toolchain_name`],
-/// resolved once (the installation may be a link to a published set), so that what this command and the processes it
-/// starts read stays that set while the installation is relinked.
+/// The toolchain's base dependency set, installed for leap (`LEAP_TOOLCHAIN`, the release's bundled `toolchain/`
+/// beside the binary, or `~/.cache/leap/toolchains/NAME`, NAME [`toolchain_name`]), resolved once (the installation
+/// may be a link to a published set), so that what this command and the processes it starts read stays that set while
+/// the installation is relinked.
 pub(crate) fn toolchain_set() -> PathBuf {
-    let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(toolchain_name());
-    if !base.join("modules.txt").is_file() { fail(&format!("no base dependency set for {TOOLCHAIN} at {}", base.display())); }
-    let set = std::fs::canonicalize(&base).unwrap_or_else(|e| fail(&format!("{}: {e}", base.display())));
-    crate::build::deps::toolchain_programs(&set).unwrap_or_else(|e| fail(&e));
-    set
+    try_toolchain_set().unwrap_or_else(|e| fail(&e))
 }
 
 /// Make the toolchain set `set` the one every build and program this process starts runs on (`LEAP_TOOLCHAIN`): its
@@ -2038,13 +2033,20 @@ fn plan_src_search_path(plan: Option<&Plan>) -> String {
 }
 
 fn try_toolchain_prefix() -> Result<PathBuf, String> {
+    let name = toolchain_name();
     let elan = std::env::var_os("ELAN_HOME")
         .map_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".elan"), PathBuf::from);
-    let prefix = elan.join("toolchains").join(toolchain_name());
-    if !prefix.is_dir() {
-        return Err(format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display()));
+    let prefix = elan.join("toolchains").join(&name);
+    if prefix.is_dir() {
+        return Ok(prefix);
     }
-    Ok(prefix)
+    if let Some(root) = exe_root() {
+        let bundled = root.join("elan/toolchains").join(&name);
+        if bundled.is_dir() {
+            return Ok(bundled);
+        }
+    }
+    Err(format!("toolchain {TOOLCHAIN} is not installed at {}", prefix.display()))
 }
 
 fn try_toolchain_set() -> Result<PathBuf, String> {
@@ -2054,6 +2056,14 @@ fn try_toolchain_set() -> Result<PathBuf, String> {
         let set = std::fs::canonicalize(&env_set).map_err(|e| format!("{}: {e}", env_set.display()))?;
         crate::build::deps::toolchain_programs(&set)?;
         return Ok(set);
+    }
+    if let Some(root) = exe_root() {
+        let bundled = root.join("toolchain");
+        if bundled.join("modules.txt").is_file() {
+            let set = std::fs::canonicalize(&bundled).map_err(|e| format!("{}: {e}", bundled.display()))?;
+            crate::build::deps::toolchain_programs(&set)?;
+            return Ok(set);
+        }
     }
     let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(toolchain_name());
     if !base.join("modules.txt").is_file() {

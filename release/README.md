@@ -25,6 +25,40 @@ In a project whose `lean-toolchain` is `leanprover/lean4:v4.35.0`:
 
 Keep `lean-toolchain` as it is. leap reads the project's lakefile and manifest the way Lake does.
 
+## Editor
+
+leap ships `lean` and `lake` entry points and a Lean 4.35 language server that works with the standard VS Code extension (`leanprover.lean4` / `vscode-lean4`) and other LSP clients.
+
+1. **Link leap as an elan toolchain.** If `elan` is installed when you run `install.sh`, the installer links `~/.leap/current` as the `leap` toolchain automatically. If you installed `elan` later or unpacked a release tarball manually, link it once:
+
+   ```sh
+   elan toolchain link leap ~/.leap/current
+   ```
+
+2. **Build the project once with leap** so leap's module artifacts for the project's imports are ready:
+
+   ```sh
+   leap build
+   ```
+
+3. **Switch the project to the `leap` toolchain** without modifying `lean-toolchain`:
+
+   ```sh
+   elan override set leap
+   ```
+
+   (Alternatively, you can write `leap` in `lean-toolchain`.)
+
+4. **Open the project in VS Code** with the `leanprover.lean4` extension installed. If VS Code was already open on the project, run `Lean 4: Restart Server` from the command palette. Diagnostics, file progress, Infoview goals/widgets, hover, go-to-definition (including Lean core sources), completions, symbols, references, rename and incremental re-elaboration run on leap.
+
+To switch a project back to stock Lean:
+
+```sh
+elan override unset
+```
+
+Then run `Lean 4: Restart Server` in VS Code.
+
 ## What works
 
 - Builds of real projects from a clean checkout and an empty cache, with nothing from stock Lean: all of Mathlib, CompPoly, CompStark, the Aeneas library, Clean and veil. Their declarations, public interfaces, environment extension entries and messages match stock Lean's; proofs are checked by leap's own kernel.
@@ -43,7 +77,6 @@ Both are being worked on: the targets are memory below stock everywhere, then 5Ã
 
 ## Not yet
 
-- Editor support: there is no language server yet, so VS Code and other editors still need stock Lean. A server that works with the existing vscode-lean4 extension is in progress.
 - macOS and other platforms; Lean versions other than 4.35.
 - Prebuilt dependencies: there is no binary cache yet, so the first build of a Mathlib project builds Mathlib from source (about 50 minutes on 8 cores).
 - Mixing with stock: leap writes its own module artifacts, not `.olean` files, so stock Lean and Lake can't use what leap built. Using leap means using it for the project's whole build.
