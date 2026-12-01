@@ -3722,8 +3722,8 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usiz
 }
 
 /// Build the import caches that depend only on the images: each image's IR entries and, by name, the image entry table
-/// of each extension the images hold entries of. The build's zygote builds them before it forks, so that the processes it forks for the modules
-/// inherit them instead of each building its own.
+/// of each extension the images hold entries of. The build's zygote builds them before it forks, so that the processes
+/// it forks for the modules inherit them instead of each building its own.
 pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     for m in 0..rt.host.im.modules().len() {
         ir_entries(rt, m, "");
