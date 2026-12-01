@@ -21,13 +21,13 @@ theorem batch_a1_eval_core_steps {W : World} {fs : Proof.Core.Functions}
     (hc : CoreContract W fs) :
     ScopedEvalSpec W
       (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval (Proof.Core.body fs)) ∧
-    ScopedEvalClosureSpec W
+    EvalClosureSpec W
       (Proof.Core.Kernel.nbe.reduction.Engine.scoped_eval.closure.Insts.CoreOpsFunctionFnOnceTupleMut5EngineResultVFailure.call_once
         (Proof.Core.body fs)) ∧
     EvalFnSpec W (Proof.Core.eval (Proof.Core.body fs)) ∧
     EvalFnSpec W (Proof.Core.eval_compound (Proof.Core.body fs)) ∧
     EvalLetLoopSpec W (Proof.Core.eval_let_loop (Proof.Core.body fs)) ∧
-    EvalFnSpec W (Proof.Core.eval_let (Proof.Core.body fs)) ∧
+    EvalLetSpec W (Proof.Core.eval_let (Proof.Core.body fs)) ∧
     ApplyManyLoopSpec W (Proof.Core.apply_many_loop (Proof.Core.body fs)) ∧
     ApplyManySpec W (Proof.Core.apply_many (Proof.Core.body fs)) ∧
     ApplySpineSpec W (Proof.Core.apply_spine (Proof.Core.body fs)) ∧
