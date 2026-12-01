@@ -161,6 +161,34 @@ Remove .lake/leap and .lake/build."
     );
 }
 
+fn print_env_help() {
+    println!(
+        "\
+Usage: lake env [OPTIONS] <cmd> [args...]
+
+Run a command in the workspace environment (with leap's toolchain on PATH).
+`lake env lean FILE` elaborates FILE with leap."
+    );
+}
+
+fn print_lean_shim_help() {
+    println!(
+        "\
+Usage: lean [OPTIONS] [FILE]
+
+Leap Lean toolchain shim (Lean {LEAN_VERSION_TAG}).
+
+Options:
+  -v, --version         Print version information
+  -h, --help            Print this help message
+  --print-prefix        Print the toolchain prefix directory
+  --print-libdir        Print the toolchain Lean library directory
+  --server [ARGS...]    Run the Lean language server
+  --worker [ARGS...]    Run a Lean language server file worker
+  --run FILE [ARG...]   Elaborate and run FILE"
+    );
+}
+
 /// Diagnostic and output log level, ordered from least to most severe (`Lake.LogLevel`).
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Debug)]
 enum LogLevel {
@@ -757,7 +785,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
     let cmd = args[i].as_str();
     i += 1;
 
-    if as_lake && !matches!(cmd, "build" | "exe" | "exec" | "lean" | "serve" | "clean" | "help") {
+    if as_lake && !matches!(cmd, "build" | "exe" | "exec" | "lean" | "serve" | "clean" | "env" | "help") {
         // Matches vscode-lean4's `lake.ts` SubCommandNotFound check.
         eprintln!("error: unknown command '{cmd}'");
         return 1;
@@ -773,6 +801,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 Some("cache") => print_cache_help(),
                 Some("serve") => print_serve_help(),
                 Some("clean") => print_clean_help(),
+                Some("env") => print_env_help(),
                 _ => print_leap_help(),
             }
             0
@@ -937,6 +966,57 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
             }
             let _ = std::env::set_current_dir(&workspace);
             crate::lsp::serve(&after_dd, true)
+        }
+        "env" => {
+            let mut rest = &args[i..];
+            if rest.first().is_some_and(|a| a == "--help" || a == "-h") || opts.wants_help {
+                print_env_help();
+                return 0;
+            }
+            if rest.first().is_some_and(|a| a == "--") {
+                rest = &rest[1..];
+            }
+            let Some((prog, prog_args)) = rest.split_first() else {
+                fail_usage("expected a command after `env` (run `lake env --help` for usage)");
+            };
+            let (workspace, workspace_explicit) = opts.workspace_dir();
+            let workspace = std::path::absolute(&workspace).expect("the workspace's directory");
+            validate_workspace_dir(&workspace);
+            if prog == "lean" {
+                let is_shim_flag = prog_args.first().is_some_and(|a| {
+                    matches!(
+                        a.as_str(),
+                        "--version" | "-v" | "--help" | "-h" | "--print-prefix" | "--print-libdir" | "--server" | "--worker" | "--run"
+                    )
+                });
+                if is_shim_flag || prog_args.is_empty() {
+                    return lean_main(prog_args);
+                }
+                if prog_args.len() == 1 && !prog_args[0].starts_with('-') {
+                    let cfg = BuildCfg::new(LogStream::Other, &opts);
+                    return run_leap_lean(&workspace, workspace_explicit, &prog_args[0], cfg);
+                }
+            }
+            let mut path_entries: Vec<PathBuf> = Vec::new();
+            if let Ok(exe) = std::env::current_exe()
+                && let Some(dir) = exe.parent()
+            {
+                path_entries.push(dir.to_path_buf());
+            }
+            let bin_dir = workspace.join(".lake/build/bin");
+            if bin_dir.is_dir() {
+                path_entries.push(bin_dir);
+            }
+            if let Some(existing) = std::env::var_os("PATH") {
+                path_entries.extend(std::env::split_paths(&existing));
+            }
+            let joined_path = std::env::join_paths(path_entries).unwrap_or_default();
+            let status = std::process::Command::new(prog)
+                .args(prog_args)
+                .env("PATH", joined_path)
+                .status()
+                .unwrap_or_else(|e| fail(&format!("{prog}: {e}")));
+            status.code().unwrap_or(1)
         }
         "clean" => {
             let (positionals, after_dd) = match opts.parse_all(args, &mut i) {
@@ -3135,11 +3215,42 @@ fn cxx_runtime(objects: &[PathBuf]) -> Vec<&'static str> {
 
 /// Entry point when invoked under the name `lean`:
 /// - `lean --version` / `-v`: version string matching `vscode-lean4`'s `leanVersionRegex`
+/// - `lean --help` / `-h`: usage summary (exit 0)
 /// - `lean --print-prefix` / `--print-libdir`: toolchain directory queries
 /// - `lean --server [ARGS...]`: LSP coordinator
 /// - `lean --worker [ARGS...]`: LSP file worker
 /// - `lean --run FILE [ARG…]`: builds and runs FILE over the base set (for Lake target helpers)
+/// - `lean FILE`: elaborates FILE via leap
 pub fn lean_main(args: &[String]) -> i32 {
+    if let Some(pos) = args.iter().position(|a| a == "--server") {
+        let mut rest = Vec::with_capacity(args.len() - 1);
+        rest.extend_from_slice(&args[..pos]);
+        rest.extend_from_slice(&args[pos + 1..]);
+        return crate::lsp::serve(&rest, false);
+    }
+    if let Some(pos) = args.iter().position(|a| a == "--worker") {
+        let mut rest = Vec::with_capacity(args.len() - 1);
+        rest.extend_from_slice(&args[..pos]);
+        rest.extend_from_slice(&args[pos + 1..]);
+        return crate::lsp::worker(&rest);
+    }
+    if let [run, file, rest @ ..] = args
+        && run == "--run"
+    {
+        let source = std::fs::read_to_string(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
+        let module = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_else(|| fail(&format!("{file}: not a Lean file"))).to_string();
+        let base = toolchain_set();
+        use_toolchain(&base);
+        let set = program_set(&base, "lean-run", &module, &source, &[]);
+        let leap = std::env::current_exe().expect("this executable");
+        let (code, _, output) = run_main(&set, &module, rest, &leap, &std::env::current_dir().expect("the current directory"), &[]);
+        std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the program's output");
+        return code;
+    }
+    if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
+        print_lean_shim_help();
+        return 0;
+    }
     if args.iter().any(|a| a == "--version" || a == "-v") {
         println!("Lean (version {LEAN_VERSION_TAG}, x86_64-unknown-linux-gnu, commit {LEAP_COMMIT}, leap)");
         return 0;
@@ -3154,29 +3265,15 @@ pub fn lean_main(args: &[String]) -> i32 {
         println!("{}", prefix.join("lib/lean").display());
         return 0;
     }
-    if let Some(pos) = args.iter().position(|a| a == "--server") {
-        let mut rest = Vec::with_capacity(args.len() - 1);
-        rest.extend_from_slice(&args[..pos]);
-        rest.extend_from_slice(&args[pos + 1..]);
-        return crate::lsp::serve(&rest, false);
+    if let [file] = args
+        && !file.starts_with('-')
+    {
+        let workspace = std::env::current_dir().expect("cwd");
+        let opts = CliOptions::default();
+        let cfg = BuildCfg::new(LogStream::Other, &opts);
+        return run_leap_lean(&workspace, false, file, cfg);
     }
-    if let Some(pos) = args.iter().position(|a| a == "--worker") {
-        let mut rest = Vec::with_capacity(args.len() - 1);
-        rest.extend_from_slice(&args[..pos]);
-        rest.extend_from_slice(&args[pos + 1..]);
-        return crate::lsp::worker(&rest);
-    }
-    let [run, file, rest @ ..] = args else { fail("expected `--server`, `--version`, `--print-prefix`, `--print-libdir` or `--run FILE [ARG…]`") };
-    if run != "--run" { fail("expected `--server`, `--version`, `--print-prefix`, `--print-libdir` or `--run FILE [ARG…]`"); }
-    let source = std::fs::read_to_string(file).unwrap_or_else(|e| fail(&format!("{file}: {e}")));
-    let module = Path::new(file).file_stem().and_then(|s| s.to_str()).unwrap_or_else(|| fail(&format!("{file}: not a Lean file"))).to_string();
-    let base = toolchain_set();
-    use_toolchain(&base);
-    let set = program_set(&base, "lean-run", &module, &source, &[]);
-    let leap = std::env::current_exe().expect("this executable");
-    let (code, _, output) = run_main(&set, &module, rest, &leap, &std::env::current_dir().expect("the current directory"), &[]);
-    std::io::Write::write_all(&mut std::io::stdout(), &output).expect("print the program's output");
-    code
+    fail("expected `--server`, `--version`, `--help`, `--print-prefix`, `--print-libdir`, `--run FILE [ARG…]`, or `FILE`")
 }
 
 /// The program's exit status and its output (`--run-main`'s OUT/ROOT.run-exit and OUT/ROOT.run).
@@ -4068,5 +4165,17 @@ mod tests {
         assert_eq!(warn, "\x1B[1;33m⚠ [1/2] Built Foo (1.2s)\x1B[m");
         let err = super::format_status_header("✖ [1/2] Building Foo", true, true, true, Some(super::LogLevel::Error));
         assert_eq!(err, "\x1B[1;31m✖ [1/2] Building Foo\x1B[m");
+    }
+
+    #[test]
+    fn lean_shim_help_and_lake_env_dispatch() {
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+        assert_eq!(super::lean_main(&s(&["--help"])), 0);
+        assert_eq!(super::lean_main(&s(&["-h"])), 0);
+        assert_eq!(super::lean_main(&s(&["--version"])), 0);
+        assert_eq!(super::lake_main(&s(&["env", "--help"])), 0);
+        assert_eq!(super::lake_main(&s(&["env", "lean", "--help"])), 0);
+        assert_eq!(super::lake_main(&s(&["env", "lean", "--version"])), 0);
+        assert_eq!(super::lake_main(&s(&["env", "true"])), 0);
     }
 }
