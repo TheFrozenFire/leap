@@ -175,18 +175,18 @@ theorem rawInterpret_structure_projection_of_previous
         funext fun i => (hn i).symm
       have hvals : (fun i => RawValue.proj (CtorHead.mk η s c) i
           ((rawInterpret (piLimit E₂ ℓ) Γ₁ maj).app _ σ₁.op ρ)) =
-          Fin.append (fun i => (args i).val) hs.no_recursive.elim := by
+          Fin.append (fun i => (args i).val) (hs.no_recursive s c).elim := by
         funext i
         cases i using Fin.addCases with
         | left i =>
           rw [Fin.append_left]
           rfl
-        | right i => exact hs.no_recursive.elim i
+        | right i => exact (hs.no_recursive s c).elim i
       have hb := RawFamily.ctxLam_openBeta _ rfl hΔ pfields (Nat.lt_succ_self _)
         (rawInterpret (piLimit E₂ ℓ) (CtxCat.extendTele Γ₁ _ hΔ) (Expr.boundVars Γ₁.as.len (ι.ctors s c).nfields 0 f))
         (rawInterpret_isFinitary _ _ _) (RawInterpretationProperties.var _ _).ideal
         σ₂ ρ (fun i => (args i).val) hadm
-      rw [← rawInterpret_ctxLam, ← hs.projectionCases_self (η := η) (ls := ls) (ps := ps) (f := f) (ms := hs.projectionMotives η ls ps f)] at hb
+      rw [← rawInterpret_ctxLam, ← hs.projectionCases_self (η := η) (ls := ls) (ps := ps) (f := f) (maj := maj) (ms := hs.projectionMotives η ls ps f maj)] at hb
       rw [show σ₂ ≫ RawCtx.toCtx.map (RawCtx.Hom.teleProjection hΔ) = σ₁ from hover] at hb
       simp [Expr.boundVars, RawFamily.lookup] at hb
       have he := RawSoundR.recr_structural hsoundF hE₀ hI₀ hη hs h hrel
