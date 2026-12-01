@@ -486,3 +486,11 @@ fn let_subalgebra_tc_stays_within_stock_budget() {
 fn deriving_instance_in_command_visible_to_body_deriving() {
     check_project(&[("CompPoly", include_str!("../fixtures/deriving_in_cmd.lean"))]);
 }
+
+/// Rolling back speculative environment checkpoints (`mk_instance_name`, `with_discarded_environment`) must also
+/// roll back `marked_meta` so re-declaring an auto-param `_auto_N` on the real declaration still emits its
+/// `meta` record.
+#[test]
+fn section_auto_param_anon_instance_keeps_meta_record() {
+    check_project(&[("CompPoly", include_str!("../fixtures/section_auto_param_anon_instance.lean"))]);
+}

@@ -1322,16 +1322,20 @@ impl<C: Core> Elab<C> {
                                 let b = self.single_binder(id, bi, Some(t));
                                 let mut vars = self.scope.vars.clone();
                                 self.add_variable(&mut vars, &b)?;
+                                let saved = self.save_elab();
+                                let before = self.aux_decls.len();
                                 let lctx = self.m.lctx();
                                 let r = self.with_command_aux_names(|me| me.elab_section_vars(&vars, vars.len()));
                                 self.m.set_lctx(lctx);
                                 if let Err(e) = r {
+                                    self.restore_elab(&saved);
                                     let cause = match e {
                                         crate::meta::Ex::Error(msg) => MsgData::Captured(msg),
                                         _ => self.ex_text(&e).into(),
                                     };
                                     return self.with_ref(binder, |me| me.throw_msg(error(cause)));
                                 }
+                                self.publish_aux_decls_from(before)?;
                             }
                             new_rev.push(self.single_binder(id, bi, ty.as_ref()));
                         }
@@ -1360,6 +1364,22 @@ impl<C: Core> Elab<C> {
         let r = self.section_var_types_core(vars);
         self.set_exporting(exporting);
         r
+    }
+
+    /// Publish the auxiliary declarations queued since `before` (`aux_decls[before..]`) into the command's
+    /// environment, as `runTermElabM` does for `variable`, `example`, and `replaceBinderAnnotation`.
+    pub(super) fn publish_aux_decls_from(&mut self, before: usize) -> R<()> {
+        let made: Vec<AuxDecl> = self.aux_decls.drain_from(before).collect();
+        for a in made {
+            let kind = a.const_kind(a.value);
+            let c = crate::env::Const { name: a.name, lparams: a.lparams, ty: a.ty, kind, unsafe_: a.unsafe_ };
+            if let Some(axiom) = a.kernel_replacement {
+                self.publish_decl(c, a.exported, Some(*axiom))?;
+            } else {
+                self.add_derived(c, a.exported, &[])?;
+            }
+        }
+        Ok(())
     }
 
     /// `f` on the command's declaration name generator (prefix `_private.M.0`), where a command names auxiliary
