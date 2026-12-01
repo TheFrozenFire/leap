@@ -751,7 +751,7 @@ def RowReadsAsC (L : LogicalWorld) (d : DeclInfo) (occ : Occurrence) : Prop :=
         nmin.val = Fin.sum ι.nctors + Fin.sum ι.auxNctors ∧
         (k = true →
           (∀ ν, (L.E.get η).block.level.eval ν = 0) ∧
-          ι.nsorts = 1 ∧ ι.nnested = 0 ∧ dec.onlyProp = true ∧
+          ι.nsorts = 1 ∧ ι.nnested = 0 ∧
           ∃ (h0 : 0 < ι.nsorts), ι.nctors ⟨0, h0⟩ = 1 ∧
             ∃ (hc0 : 0 < ι.nctors ⟨0, h0⟩), ι.allCtorArity (.inl ⟨0, h0⟩) ⟨0, hc0⟩ = 0) ∧
         let ls : Fin ι.nlevels → Level d.params.length := fun j =>
@@ -795,6 +795,7 @@ def RowDeclSoundC (L : LogicalWorld) (W : World) : Prop :=
 and `L.partial_` (`M4`). -/
 structure WorldAgreesC (W : World) (g : GenContextC) (K : Std.U32 → Prop) (L : LogicalWorld) : Prop where
   declSound : RowDeclSoundC L W
+  resolveSafe : ∀ n occ, L.B.resolve n = some occ → ∃ d, W.decl n = some d ∧ d.Safe
   resolvesSafeFoot : ∀ n d,
     CFootprint W g K n → W.decl n = some d → d.Safe →
     ∃ occ, L.B.resolve n = some occ
@@ -838,18 +839,17 @@ structure WorldAgreesC (W : World) (g : GenContextC) (K : Std.U32 → Prop) (L :
         (L.E[.nil] ⊢ ofL : .forallE A strT.wk))
   /-- Native arithmetic soundness closed at `ℓ = 0, Γ = .nil` (`M4`), so `WorldAgreesC` is
   completely invariant under `L.ps`. -/
-  nativeSound : ∀ cname op x y r occ rc (h' a' b' T : Expr L.ζ 0 0),
+  nativeSound : ∀ cname op x y r occ rc,
     W.ClassIs cname .Definition → W.natOp cname = some op → W.authorized cname →
     NativeResult W op x y r →
     L.B.resolve cname = some occ →
     L.B.coord occ = some rc →
-    denoteCoord L.E L.B rc List.nil = some h' →
-    litN L.E L.B x = some a' →
-    litN L.E L.B y = some b' →
-    (L.E[.nil] ⊢ .app (.app h' a') b' : T) →
-    ∃ r' : Expr L.ζ 0 0,
+    ∃ (h' a' b' T r' : Expr L.ζ 0 0),
+      denoteCoord L.E L.B rc List.nil = some h' ∧
+      litN L.E L.B x = some a' ∧
+      litN L.E L.B y = some b' ∧
       (∀ z, r = .nat z → litN L.E L.B z = some r') ∧
-      (∀ bname, r = .neutral (.const bname List.nil .Constructor) List.nil →
+      (∀ bname cls, r = .neutral (.const bname List.nil cls) List.nil →
         ∃ bocc brc, L.B.resolve bname = some bocc ∧ L.B.coord bocc = some brc ∧
           denoteCoord L.E L.B brc List.nil = some r') ∧
       (L.E[.nil] ⊢ .app (.app h' a') b' ≡ r' : T)
@@ -1694,22 +1694,26 @@ at each remaining step `rem = k + 1`, if `T' ≡ .forallE D B`,
 - skipped fields (`B = B₀.wk`, `B₀ : .sort uB`) continue at `B₀` without projecting field `f`. -/
 def ProjFieldsPermAux (W : World) (L : LogicalWorld) {n : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
-    (s : CVal) (owner : Std.U32) (prop : Bool) :
+    (s : CVal) (owner : Std.U32) (prop hasPis : Bool) :
     Nat → Nat → Expr L.ζ L.ps.length n → Prop
   | 0, _, _ => True
   | k + 1, f, T' =>
       ∀ D B u, (L.E[Γ] ⊢ T' ≡ .forallE D B : .sort u) →
         ((prop = true → L.E[Γ] ⊢ D : .sort .zero) →
           ∃ p', CHeadRep W L Γ β (.proj owner f s) p' ∧ (L.E[Γ] ⊢ p' : D) ∧
-            ProjFieldsPermAux W L Γ β s owner prop k (f + 1) (B.subst (Subst.id.extend p'))) ∧
-        (∀ B₀ uB, B = B₀.wk → (L.E[Γ] ⊢ B₀ : .sort uB) →
-          ProjFieldsPermAux W L Γ β s owner prop k (f + 1) B₀)
+            ProjFieldsPermAux W L Γ β s owner prop hasPis k (f + 1) (B.subst (Subst.id.extend p'))) ∧
+        (hasPis = false →
+          (prop = true → L.E[Γ] ⊢ D : .sort .zero) ∧
+          ∃ p', CHeadRep W L Γ β (.proj owner f s) p' ∧ (L.E[Γ] ⊢ p' : D) ∧
+            ProjFieldsPermAux W L Γ β s owner prop hasPis k (f + 1) (B.subst (Subst.id.extend p'))) ∧
+        (hasPis = true → ∀ B₀ uB, B = B₀.wk → (L.E[Γ] ⊢ B₀ : .sort uB) →
+          ProjFieldsPermAux W L Γ β s owner prop hasPis k (f + 1) B₀)
 
 def ProjFieldsPerm (W : World) (L : LogicalWorld) {n : Nat}
     (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
-    (s : CVal) (owner : Std.U32) (prop : Bool)
+    (s : CVal) (owner : Std.U32) (prop hasPis : Bool)
     (f i : Nat) (T' : Expr L.ζ L.ps.length n) : Prop :=
-  f ≤ i ∧ ProjFieldsPermAux W L Γ β s owner prop (i - f) f T'
+  f ≤ i ∧ ProjFieldsPermAux W L Γ β s owner prop hasPis (i - f) f T'
 
 /-- Auxiliary motive for `projFields`: advances the constructor field telescope from field `f` to
 field `i`, projecting only used fields and skipping unused fields (`M3(b)`). -/
@@ -1720,13 +1724,14 @@ def MotiveProjFields (W : World) (g : GenContextC) (Δ : Ctx)
    ∀ (L : LogicalWorld),
      WorldAgreesC W g (Form.inputNames W Δ (.projFields s owner prop f i T R)) L →
      ∀ (d : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
-       (T' : Expr L.ζ L.ps.length n),
+       (T' : Expr L.ζ L.ps.length n) (hasPis : Bool),
        (L.E[Γ] ⊢ ok) →
        RigidDomBelow β d →
        s.Below d → T.Below d →
+       (hasPis = true → ValHasPis L.nodes (i - f) T) →
        RepC W L Γ β T T' →
        (∃ uT, L.E[Γ] ⊢ T' : .sort uT) →
-       ProjFieldsPerm W L Γ β s owner prop f i T' →
+       ProjFieldsPerm W L Γ β s owner prop hasPis f i T' →
        R.Below d ∧
        ∃ R' : Expr L.ζ L.ps.length n,
          RepC W L Γ β R R' ∧
@@ -1765,6 +1770,10 @@ def MotiveKCtor (W : World) (g : GenContextC) (Δ : Ctx)
        (L.E[Γ] ⊢ ok) →
        RigidDomBelow β d →
        m.Below d →
+       (∀ indD inp ini ctors rec refl nst all res idx,
+         W.decl induct = some indD →
+         indD.kind = .Inductive inp ini ctors rec refl nst all res idx →
+         np = inp.val) →
        RepC W L Γ β m e →
        (∃ T, (L.E[Γ] ⊢ e : T) ∧ (L.E[Γ] ⊢ T : .sort .zero)) →
        k.Below d ∧

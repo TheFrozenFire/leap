@@ -1268,7 +1268,7 @@ theorem sound_projFieldsDone {W : World} {g : GenContextC} {Δ : Ctx}
     {s : CVal} {n : Std.U32} {prop : Bool} {i : Nat} {T : CVal} :
     SoundnessMotive W g Δ (.projFields s n prop i i T T) := by
   refine ⟨fun c hc => .ofKey (.inr (.inr (.inr hc))), ?_⟩
-  intro _ L _ d _ Γ β T' _ _ _ hTB hTRep _ _
+  intro _ L _ d _ Γ β T' _ _ _ _ hTB _ hTRep _ _
   exact ⟨hTB, T', hTRep, .done⟩
 
 theorem sound_propGuardSkip {W : World} {g : GenContextC} {Δ : Ctx} {D : CVal} :

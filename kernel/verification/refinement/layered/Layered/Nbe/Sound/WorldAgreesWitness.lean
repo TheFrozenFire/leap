@@ -439,6 +439,16 @@ theorem witness_worldAgreesC :
         · subst h3; simp only [h1, h2, ↓reduceIte, Option.some.injEq] at hdecl; subst hdecl
           simp [witnessLogicalWorld, witnessBinding] at hres; subst hres; exact rowReads_D
         · simp [h1, h2, h3] at hdecl
+  resolveSafe := by
+    intro n occ hres
+    simp only [witnessLogicalWorld, witnessBinding] at hres
+    by_cases h1 : n = 1#u32
+    · exact ⟨declP, by simp [witnessWorld, witnessDecl, h1], rfl, rfl⟩
+    · by_cases h2 : n = 2#u32
+      · exact ⟨declId, by simp [witnessWorld, witnessDecl, h2], rfl, rfl⟩
+      · by_cases h3 : n = 3#u32
+        · exact ⟨declD, by simp [witnessWorld, witnessDecl, h3], rfl, rfl⟩
+        · simp [h1, h2, h3] at hres
   resolvesSafeFoot := by
     intro n d _ hdecl _
     unfold witnessWorld witnessDecl at hdecl
@@ -466,7 +476,7 @@ theorem witness_worldAgreesC :
      (fun _ _ h => by cases h),
      (fun _ _ h => by cases h),
      (fun _ h => by simp [Leap.EndStatement.litC, witnessLogicalWorld, witnessBinding] at h)⟩
-  nativeSound := fun _ _ _ _ _ _ _ _ _ _ _ _ _ hauth => hauth.elim
+  nativeSound := fun _ _ _ _ _ _ _ _ _ hauth => hauth.elim
 
 /-- Sanity check in `witnessLogicalWorld`: `D ≡ P : Prop` holds in `env3`. -/
 theorem witness_D_defeq_P :

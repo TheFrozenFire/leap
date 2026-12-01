@@ -31,6 +31,7 @@ theorem WorldAgreesC.mono {W : World} {g : GenContextC} {K₁ K₂ : Std.U32 →
     (hsub : ∀ c, K₁ c → CFootprint W g K₂ c) (h : WorldAgreesC W g K₂ L) :
     WorldAgreesC W g K₁ L where
   declSound := h.declSound
+  resolveSafe := h.resolveSafe
   resolvesSafeFoot := fun n d hfoot hd hs => h.resolvesSafeFoot n d (hfoot.mono hsub) hd hs
   spellingsAgree := h.spellingsAgree
   knownMatch := h.knownMatch
@@ -64,6 +65,7 @@ theorem WorldAgreesC.withPs {W : World} {g : GenContextC} {K : Std.U32 → Prop}
     (h : WorldAgreesC W g K L) (ps' : List Std.U32) (hnd' : ps'.Nodup) (u' p' : Bool) :
     WorldAgreesC W g K (L.withPs ps' hnd' u' p') where
   declSound := h.declSound
+  resolveSafe := h.resolveSafe
   resolvesSafeFoot := h.resolvesSafeFoot
   spellingsAgree := h.spellingsAgree
   knownMatch := h.knownMatch
