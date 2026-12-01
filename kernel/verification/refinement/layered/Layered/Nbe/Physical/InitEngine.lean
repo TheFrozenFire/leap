@@ -856,18 +856,18 @@ private theorem storeInv_insert_scope {W : World} {G : Ghost} {s : nbe.Store} {e
     (fun _ => ⟨hnextNeAny, by simp [G', s']⟩),
     by simp [G']⟩
 
-/-- Constructing an `nbe.Engine` via `Engine::new` over any valid `StoreInv W G s env`
-and static `WorldMatches W en` yields a full `Inv W G' Δ en` inhabitant (and preserves
-`StoreInv W G' en.s env`). -/
-theorem engine_new_of_store_inv {W : World} {G : Ghost}
+/-- Constructing an `nbe.Engine` via `Engine::new` over any valid `StoreInv W G s env` yields
+`Inv W G' Δ` for the engine and for every engine that replaces its terms and its local context,
+given the static `WorldMatches` of that engine and, for a non-empty local context, that the store's
+context has no materialized locals (and preserves `StoreInv W G' en.s env`). -/
+theorem engine_new_of_store_inv_grown {W : World} {G : Ghost}
     {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
     {meta_ : Option (storage.Base scope_backend.Meta)}
     {env : env.Environment} {context : synthetic.Context}
     {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
     {en : nbe.Engine}
     (hinv : StoreInv W G s env)
-    (hnew : nbe.Engine.new t nodes meta_ env context s params unsafe_ partial_ = ok en)
-    (hw : WorldMatches W en) :
+    (hnew : nbe.Engine.new t nodes meta_ env context s params unsafe_ partial_ = ok en) :
     ∃ G',
       let Δ : Ctx :=
         { depth := 0
@@ -877,7 +877,11 @@ theorem engine_new_of_store_inv {W : World} {G : Ghost}
           unsafe_ := unsafe_
           partial_ := partial_
           locals := G.locals en.s.context.val }
-      Inv W G' Δ en ∧
+      (∀ (t' : term.Terms) (lv : alloc.vec.Vec (U32 × Option U32))
+          (lb : alloc.vec.Vec (U32 × U32)),
+        (lv.val ≠ [] → ∀ lid, G.locals en.s.context.val lid = none) →
+        WorldMatches W { en with t := t', locals := lv, local_binders := lb } →
+        Inv W G' Δ { en with t := t', locals := lv, local_binders := lb }) ∧
       StoreInv W G' en.s env ∧
       G'.locals = G.locals ∧
       en.s.context = s.context ∧
@@ -1086,7 +1090,7 @@ theorem engine_new_of_store_inv {W : World} {G : Ghost}
   obtain ⟨G', rfl, hctxEq, hsinv2, hGloc, hscNe0, hscNeAny, hscEntry⟩ := hStore
   have ht1Clear : TableClearable t1 := TableClearable.default ht1
   have ht1Empty : ∀ k v, ¬ TableHas t1 k v := table_default_empty ht1
-  refine ⟨G', ?_, hsinv2, hGloc, hctxEq, rfl⟩
+  refine ⟨G', fun t' lv lb hfresh hw => ?_, hsinv2, hGloc, hctxEq, rfl⟩
   refine {
     world := hw
     levels := hsinv2.levels
@@ -1116,7 +1120,10 @@ theorem engine_new_of_store_inv {W : World} {G : Ghost}
       localIds := hsinv2.localIds
       localsBacked := hsinv2.localsBacked
       localValues := fun i v hget => by simp [alloc.vec.Vec.new] at hget
-      openLocals := fun h => absurd (by simp [alloc.vec.Vec.new]) h
+      openLocals := fun hne lid l hgl => by
+        rw [hGloc] at hgl
+        rw [hfresh hne lid] at hgl
+        cases hgl
       native := hsinv2.native
       rules := hsinv2.rules
       strSupported := fun h => by cases h
@@ -1129,6 +1136,50 @@ theorem engine_new_of_store_inv {W : World} {G : Ghost}
       signatures := hsinv2.signatures
     }
   }
+
+/-- `engine_new_of_store_inv_grown` for the constructed engine itself. -/
+theorem engine_new_of_store_inv {W : World} {G : Ghost}
+    {t : term.Terms} {nodes : Option (storage.Base expr_ast.Node)}
+    {meta_ : Option (storage.Base scope_backend.Meta)}
+    {env : env.Environment} {context : synthetic.Context}
+    {s : nbe.Store} {params : alloc.vec.Vec U32} {unsafe_ partial_ : Bool}
+    {en : nbe.Engine}
+    (hinv : StoreInv W G s env)
+    (hnew : nbe.Engine.new t nodes meta_ env context s params unsafe_ partial_ = ok en)
+    (hw : WorldMatches W en) :
+    ∃ G',
+      let Δ : Ctx :=
+        { depth := 0
+          context := en.s.context.val
+          params := params.val
+          scope := en.scope.val
+          unsafe_ := unsafe_
+          partial_ := partial_
+          locals := G.locals en.s.context.val }
+      Inv W G' Δ en ∧
+      StoreInv W G' en.s env ∧
+      G'.locals = G.locals ∧
+      en.s.context = s.context ∧
+      en.d = 0#u32 := by
+  obtain ⟨G', hgrown, hsinv, hGloc, hctx, hd⟩ := engine_new_of_store_inv_grown hinv hnew
+  have hempty : en.locals.val = [] := by
+    unfold nbe.Engine.new at hnew
+    rcases hls : s.last_scope with ⟨v, b, b1, scope⟩
+    rw [hls] at hnew
+    dsimp only at hnew
+    obtain ⟨s1, _, hnew⟩ := bind_eq_ok hnew
+    obtain ⟨⟨nodes1, meta1, env2, context1, s2, scope1⟩, _, hnew⟩ := bind_eq_ok hnew
+    obtain ⟨known, _, hnew⟩ := bind_eq_ok hnew
+    simp only [lift, bind_ok] at hnew
+    obtain ⟨s4, _, hnew⟩ := bind_eq_ok hnew
+    obtain ⟨s6, _, hnew⟩ := bind_eq_ok hnew
+    obtain ⟨adm, _, hnew⟩ := bind_eq_ok hnew
+    obtain ⟨t1, _, hnew⟩ := bind_eq_ok hnew
+    obtain ⟨bud, _, hnew⟩ := bind_eq_ok hnew
+    cases Result.ok_injective hnew
+    simp [alloc.vec.Vec.new]
+  exact ⟨G', hgrown en.t en.locals en.local_binders (fun h => absurd hempty h) hw, hsinv, hGloc,
+    hctx, hd⟩
 
 /-! ### 4. Direct Initial-Engine Corollaries (`Store::default` and `Store::for_context`) -/
 

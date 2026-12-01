@@ -17,6 +17,34 @@ open Layered.Nbe Layered.Nbe.Physical Leap.EndStatement Leap.Refinement.Levels
 
 namespace Layered.Check
 
+/-- `Checker::with_safety` (`check.rs:160-177`): from `StoreInv`, every engine that replaces the
+checker engine's terms and local context satisfies `Inv`, given its world, in a root frame at
+depth `0` with the checker's parameters and safety and no opened locals; the store keeps
+`StoreInv`. -/
+theorem checker_with_safety_grown_inv {W : World} {G : Ghost} {t : term.Terms}
+    {env1 : env.Environment} {context : synthetic.Context} {store : nbe.Store}
+    {params : alloc.vec.Vec U32} {unsafe_ : Bool} {ck : check.Checker}
+    (hstore : StoreInv W G store env1)
+    (h : check.Checker.with_safety t env1 context store params unsafe_ = ok ck) :
+    ∃ G' Δ, (∀ (t' : term.Terms) (lv : alloc.vec.Vec (U32 × Option U32))
+          (lb : alloc.vec.Vec (U32 × U32)),
+        WorldMatches W { ck.en with t := t', locals := lv, local_binders := lb } →
+        Inv W G' Δ { ck.en with t := t', locals := lv, local_binders := lb }) ∧
+      StoreInv W G' ck.en.s env1 ∧ FrameCurrent Δ G'.locals ∧
+      Δ.depth = 0 ∧ Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧ Δ.partial_ = false ∧
+      Δ.locals = (fun _ => none) ∧ ck.gadgets = none := by
+  unfold check.Checker.with_safety at h
+  obtain ⟨store1, hnlc, h⟩ := bind_eq_ok h
+  obtain ⟨en, hnew, h⟩ := bind_eq_ok h
+  cases Result.ok_injective h
+  obtain ⟨hinv1, hctx1, _⟩ := store_new_local_context_inv hstore hnlc
+  obtain ⟨G', hgrown, hsinv', hGloc, hctxEq, _⟩ := engine_new_of_store_inv_grown hinv1 hnew
+  have hlocNone : G.locals en.s.context.val = (fun _ => none) := by
+    funext i
+    exact hstore.localsContextBound en.s.context.val i (by rw [hctxEq]; omega)
+  exact ⟨G', _, fun t' lv lb hw => hgrown t' lv lb (fun _ lid => by rw [hlocNone]) hw, hsinv',
+    fun _ => by rw [hGloc], rfl, rfl, rfl, rfl, hlocNone, rfl⟩
+
 /-- `Checker::with_safety` (`check.rs:160-177`): from `StoreInv`, the checker's engine satisfies
 `Inv` in a root frame at depth `0` with the checker's parameters and safety, no opened locals, and
 keeps `StoreInv`. -/
@@ -29,16 +57,8 @@ theorem checker_with_safety_inv {W : World} {G : Ghost} {t : term.Terms}
     ∃ G' Δ, Inv W G' Δ ck.en ∧ StoreInv W G' ck.en.s env1 ∧ FrameCurrent Δ G'.locals ∧
       Δ.depth = 0 ∧ Δ.params = params.val ∧ Δ.unsafe_ = unsafe_ ∧ Δ.partial_ = false ∧
       Δ.locals = (fun _ => none) ∧ ck.gadgets = none := by
-  unfold check.Checker.with_safety at h
-  obtain ⟨store1, hnlc, h⟩ := bind_eq_ok h
-  obtain ⟨en, hnew, h⟩ := bind_eq_ok h
-  cases Result.ok_injective h
-  obtain ⟨hinv1, hctx1, _⟩ := store_new_local_context_inv hstore hnlc
-  obtain ⟨G', hinv, hsinv', hGloc, hctxEq, _⟩ := engine_new_of_store_inv hinv1 hnew hw
-  have hlocNone : G.locals en.s.context.val = (fun _ => none) := by
-    funext i
-    exact hstore.localsContextBound en.s.context.val i (by rw [hctxEq]; omega)
-  exact ⟨G', _, hinv, hsinv', fun _ => by rw [hGloc], rfl, rfl, rfl, rfl, hlocNone, rfl⟩
+  obtain ⟨G', Δ, hgrown, rest⟩ := checker_with_safety_grown_inv hstore h
+  exact ⟨G', Δ, hgrown ck.en.t ck.en.locals ck.en.local_binders hw, rest⟩
 
 /-- `Engine::export_level` (`nbe.rs`) writes only the engine's terms. -/
 theorem export_level_frame :
@@ -187,41 +207,6 @@ theorem infer_sort_closed_sound (W : World) (hPinD2 : PinD2StringFallback W)
   have hf : OFrame G'.locals Δ (evalOrigin W Δ G.handles nbe.ROOT e) Δ0 :=
     ⟨fun i => (hc i).symm, rfl, rfl, rfl, rfl, by rw [hor]; trivial⟩
   exact ⟨G', en1, t', hp, hck, τ, u, Δ0, fun _ => rfl, rfl, rfl, rfl, rfl, rfl, hd Δ0 hf⟩
-
-/-- Growing the checker's terms and appending to its local context keeps `Inv`, given the world of
-the grown engine and that a local context without checker locals has no materialized locals. -/
-theorem Inv.withLocals {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
-    {lv : alloc.vec.Vec (U32 × Option U32)} {lb : alloc.vec.Vec (U32 × U32)}
-    {xs : List (U32 × Option U32)} (hinv : Inv W G Δ en)
-    (hw : WorldMatches W { en with t := t', locals := lv, local_binders := lb })
-    (hlv : lv.val = en.locals.val ++ xs)
-    (hfresh : en.locals.val = [] → ∀ lid, G.locals Δ.context lid = none) :
-    Inv W G Δ { en with t := t', locals := lv, local_binders := lb } where
-  world := hw
-  levels := hinv.levels
-  clearable := hinv.clearable
-  localEvalClearable := hinv.localEvalClearable
-  cache := hinv.cache
-  valsRead := hinv.valsRead
-  envsRead := hinv.envsRead
-  envOrigin := hinv.envOrigin
-  valsClass := hinv.valsClass
-  closureOrigin := hinv.closureOrigin
-  neuOrigin := hinv.neuOrigin
-  localHead := hinv.localHead
-  frame := { hinv.frame with }
-  localEval := hinv.localEval
-  trialEvals := hinv.trialEvals
-  spinesPos := hinv.spinesPos
-  extra := { hinv.extra with
-    openLocals := fun _ lid l hgl => by
-      by_cases h0 : en.locals.val = []
-      · rw [hfresh h0 lid] at hgl; cases hgl
-      · obtain ⟨ty, h1, h2⟩ := hinv.extra.openLocals h0 lid l hgl
-        refine ⟨ty, ?_, h2⟩
-        change lv.val[l.index]? = _
-        rw [hlv, List.getElem?_append_left (List.getElem?_eq_some_iff.mp h1).1]
-        exact h1 }
 
 #print axioms checker_with_safety_inv
 #print axioms infer_sort_sound

@@ -1,4 +1,4 @@
-import Layered.Terms.Builders
+import Layered.Terms.MetaExact
 
 /-!
 # Term Metadata (`scope_backend.rs`: `Meta::free`)
@@ -15,14 +15,6 @@ open Aeneas Aeneas.Std Result Kernel Leap.EndStatement Leap.Refinement.Fixpoint
 open Leap.Refinement.Terms
 
 namespace Layered.Terms
-
-/-- One more than the largest free variable of a raw term, `0` if it has none. -/
-def _root_.Leap.Refinement.Terms.RawTerm.freeBound : RawTerm → Nat
-  | .free fv => fv.val + 1
-  | .app f a | .lam f a | .pi f a => max f.freeBound a.freeBound
-  | .letE t v b => max t.freeBound (max v.freeBound b.freeBound)
-  | .proj _ _ s => s.freeBound
-  | _ => 0
 
 /-- The node and metadata arenas: in memory and in step, every node cell decodes, and its
 metadata's `free` field is exact. -/
