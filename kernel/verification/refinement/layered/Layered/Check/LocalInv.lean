@@ -32,4 +32,6 @@ theorem Inv.withLocals {W : World} {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (h :
         rw [hlv, List.getElem?_append_left hlt]
         exact hget } }
 
+#print axioms Inv.withLocals
+
 end Layered.Check

@@ -387,23 +387,23 @@ theorem closed_eval {levels : Nat → Option level_ast.Univ} :
     exact ⟨_, .imax hc hu hv, fun φ₁ φ₂ hag => by simp [Lvl.imax, hau φ₁ φ₂ hag, hav φ₁ φ₂ hag]⟩
 
 theorem closed_usesOnly {levels : Nat → Option level_ast.Univ}
-    (hsrc : ∀ l : U32, W.srcLevel l = levels l.val) :
+    (hsrc : ∀ (l : U32) x, levels l.val = some x → W.srcLevel l = some x) :
     ∀ {l : U32}, LevelClosedA levels l → W.LevelUsesOnly l [] := by
   intro l h
   induction h with
-  | zero hc => exact .zero (by rw [hsrc]; exact hc)
-  | succ hc _ ih => exact .succ (by rw [hsrc]; exact hc) ih
-  | max hc _ _ iha ihb => exact .max (by rw [hsrc]; exact hc) iha ihb
-  | imax hc _ _ iha ihb => exact .imax (by rw [hsrc]; exact hc) iha ihb
+  | zero hc => exact .zero (hsrc _ _ hc)
+  | succ hc _ ih => exact .succ (hsrc _ _ hc) ih
+  | max hc _ _ iha ihb => exact .max (hsrc _ _ hc) iha ihb
+  | imax hc _ _ iha ihb => exact .imax (hsrc _ _ hc) iha ihb
 
 private theorem level_of_closed {levels : Nat → Option level_ast.Univ}
-    (hlv : ∀ l u, W.level l = some u ↔ LvlEval levels l u) {l : U32} (h : LevelClosedA levels l) :
+    (hlv : ∀ l u, LvlEval levels l u → W.level l = some u) {l : U32} (h : LevelClosedA levels l) :
     ∃ u, W.level l = some u ∧ Lvl.AllowedIn [] u := by
   obtain ⟨u, hu, ha⟩ := closed_eval h
-  exact ⟨u, (hlv l u).mpr hu, ha⟩
+  exact ⟨u, hlv l u hu, ha⟩
 
 private theorem mapM_closed {levels : Nat → Option level_ast.Univ}
-    (hlv : ∀ l u, W.level l = some u ↔ LvlEval levels l u) :
+    (hlv : ∀ l u, LvlEval levels l u → W.level l = some u) :
     ∀ (xs : List U32), (∀ l ∈ xs, LevelClosedA levels l) →
       ∃ ls, xs.mapM W.level = some ls ∧ ∀ u ∈ ls, Lvl.AllowedIn [] u
   | [], _ => ⟨[], rfl, fun _ h => by cases h⟩
@@ -417,8 +417,8 @@ private theorem mapM_closed {levels : Nat → Option level_ast.Univ}
 
 theorem mono_of_raw {levels : Nat → Option level_ast.Univ}
     (hW : ∀ (e : U32) x, nodes e.val = some x → W.node e = some x)
-    (hlv : ∀ l u, W.level l = some u ↔ LvlEval levels l u)
-    (hsrc : ∀ l : U32, W.srcLevel l = levels l.val) :
+    (hlv : ∀ l u, LvlEval levels l u → W.level l = some u)
+    (hsrc : ∀ (l : U32) x, levels l.val = some x → W.srcLevel l = some x) :
     ∀ {e : U32} {raw : RawTerm}, RawTermDenotes nodes e raw →
       raw.LevelsOK (LevelClosedA levels) → raw.freeBound = 0 → TermMonomorphic W e := by
   intro e raw h
@@ -452,8 +452,8 @@ theorem mono_of_raw {levels : Nat → Option level_ast.Univ}
 
 theorem world_metaPolymorphic (hW : ∀ (e : U32) x, arenaCell en.t.scope.nodes e.val = some x → W.node e = some x)
     (hok : TermStoreOK en.t.u.levels en.t.scope) (hmb : MetaOverlayOK en)
-    (hlv : ∀ l u, W.level l = some u ↔ LvlEval (arenaCell en.t.u.levels) l u)
-    (hsrc : ∀ l : U32, W.srcLevel l = arenaCell en.t.u.levels l.val) :
+    (hlv : ∀ l u, LvlEval (arenaCell en.t.u.levels) l u → W.level l = some u)
+    (hsrc : ∀ (l : U32) x, arenaCell en.t.u.levels l.val = some x → W.srcLevel l = some x) :
     ∀ (vw : nbe.View) (e : U32) (m : scope_backend.Meta),
       nbe.Engine.view en = ok vw → nbe.View.impl.meta vw e = ok m →
       m.polymorphic = false → ¬ HasFree W e → TermMonomorphic W e := by
