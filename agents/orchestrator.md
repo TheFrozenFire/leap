@@ -25,4 +25,4 @@ Priority switch (Gregor, 11-29): once peak memory is reliably below stock (the t
 - Releases (Gregor, 12-01): publish as soon as a tag's build and cache are done and its nightly is clean; dogfooding is not a gate but feedback for the next release.
 - Infra builds event-driven remote-run and land (approved 12-01): submit returns a job ID, a host service owns the job, events go to a per-thread inbox with a webhook wake-up. Once step 2 lands, paused workers get its one-time hook setup on resume.
 - Skills are Gregor's to write: never edit one; propose the text to him instead.
-- With the next message to meta, the Mathlib and the Lean-package workers: point them at WORKER-RULES' new "## Jobs" section (submit plus one-time hook setup); the language-server worker has it.
+- With the next message to meta and the Lean-package worker: point them at WORKER-RULES' new "## Jobs" section (submit plus one-time hook setup); the language-server and Mathlib workers have it.
