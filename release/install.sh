@@ -10,7 +10,7 @@
 # `lake build` does.
 # leap needs Linux on x86_64 with AVX2 (x86-64-v3), git, a C compiler (`cc`, for projects with C code) and `nm`.
 set -eu
-url=https://leap.mitscha-baude.at
+url=${LEAP_RELEASE_URL:-https://leap.mitscha-baude.at}
 home=${LEAP_HOME:-$HOME/.leap}
 toolchain=leanprover--lean4---v4.35.0
 
@@ -28,6 +28,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 echo "Downloading leap $tag"
 curl -fSL --progress-bar -o "$tmp/$name.tar.gz" "$url/releases/$tag/$name.tar.gz"
+echo "Verifying and extracting leap $tag..."
 curl -fsSL -o "$tmp/SHA256SUMS" "$url/releases/$tag/SHA256SUMS"
 (cd "$tmp" && sha256sum -c --quiet SHA256SUMS) || fail "the download does not match the release's SHA256SUMS"
 
