@@ -1518,9 +1518,15 @@ struct StandIn {
     wf: Vec<(Name, crate::env::WfEqnInfo)>,
     structural: Vec<(Name, crate::env::StructuralEqnInfo)>,
     visibility: serde_json::Value,
-    records: Vec<String>,
+    records: Records,
     parse: crate::parse::state::Module,
     entries: Option<lean_rt::region::Compacted>,
+}
+
+/// A stand-in's records: stock's lines, or those its `.olean` gives once its constants are installed.
+enum Records {
+    Lines(Vec<String>),
+    Stock(crate::elab::lean_meta::StockImages),
 }
 
 /// Enter module `m` as a stand-in for ours: stock's records, not those of a failed build of it (whose auxiliary
@@ -1570,7 +1576,7 @@ fn stand_in(cx: &mut Cx, m: &str, k: usize, stock: usize, visibility: &str, star
     }).collect();
     let entries = crate::elab::lean_meta::export_stand_in_entries(&mut cx.e, m)?;
     install_stand_in(cx, m, k, StandIn { consts, wf: wf.into_iter().collect(), structural: structural.into_iter().collect(),
-        visibility, records: lines, parse, entries }, stages)
+        visibility, records: Records::Lines(lines), parse, entries }, stages)
 }
 
 /// Module `m` (the `k`-th) from its `.olean` of stock's build at `olean`, which Lake's build takes as up to date, as a
@@ -1581,8 +1587,8 @@ fn from_olean(cx: &mut Cx, m: &str, k: usize, olean: &std::path::Path, imports: 
 {
     let stand_in_mod = enter_stand_in(cx, m, start);
     let files = crate::elab::lean_meta::StockFiles::of(olean)?;
-    let (stock, entries) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod)?;
-    let records = Vec::new();
+    let (stock, entries, images) = crate::elab::lean_meta::stock_module(&mut cx.e, m, &files, stand_in_mod)?;
+    let records = Records::Stock(images);
     let st = &mut cx.e.m.st;
     let persist = |st: &mut crate::env::Store, e: crate::expr::Expr| st.persist(e).expect("the persistent segment is full");
     let consts = stock.consts.into_iter().map(|mut c| {
@@ -1671,6 +1677,17 @@ fn install_stand_in(cx: &mut Cx, m: &str, k: usize, s: StandIn, stages: &mut Sta
             cx.e.m.add_const(eq, Exported::AsIs);
         }
     }
+    // Records made from stock's `.olean`, which Lean code makes with the module's constants installed.
+    let records = match records {
+        Records::Lines(lines) => lines,
+        Records::Stock(images) => {
+            let lines = images.records(&mut cx.e, m)?;
+            if let Some(dir) = std::env::var_os("LEAP_STOCK_RECORDS_DUMP") {
+                let _ = std::fs::write(std::path::Path::new(&dir).join(format!("{m}.jsonl")), lines.iter().map(|l| format!("{l}\n")).collect::<String>());
+            }
+            lines
+        }
+    };
     let meta = &mut cx.e.m;
     meta.entries_changed();
     // A recursive unsafe block may refer to safe declarations exported between its members.

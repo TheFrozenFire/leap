@@ -2962,7 +2962,7 @@ const STOCK_TOOLCHAIN: lean_rt::verified::Toolchain<'static> =
 /// `module`-th of the build: what `LeapExport` exports of it ([`stock::StockModule`]) and its extension entries
 /// compacted for its artifact, laid out as [`export_stand_in_entries`] lays out a stand-in's.
 pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, module: u32)
-    -> Result<(stock::StockModule, lean_rt::region::Compacted), String>
+    -> Result<(stock::StockModule, lean_rt::region::Compacted, StockImages), String>
 {
     use lean_rt::verified::{Image, Shapes};
     let read = |files: &[(std::path::PathBuf, u64)]| {
@@ -2995,7 +2995,30 @@ pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, mo
     let region = compact_entries(rt, name, root);
     // Its fields are the images' objects, persistent: only the shell goes.
     dec(root);
-    Ok((stock, region?))
+    Ok((stock, region?, StockImages { olean, _ir: ir, parts: n }))
+}
+
+/// The verified images of a module of stock's build ([`stock_module`]), which its records are made from once its
+/// constants are installed ([`StockImages::records`]).
+pub struct StockImages {
+    olean: lean_rt::verified::Image,
+    _ir: Option<lean_rt::verified::Image>,
+    parts: usize,
+}
+
+impl StockImages {
+    /// The records `TermElab.exportMeta` writes for the module `module`, the current one, whose constants are installed
+    /// and whose extension entries are not ([`stock_records`]).
+    pub fn records<C: Core>(&self, e: &mut Elab<C>, module: &str) -> Result<Vec<String>, String> {
+        let name = crate::meta::discr::parse_name(&mut e.m.st().names, module);
+        let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+        let rt = &mut meta.rt;
+        let current = rt.elab().module;
+        let env = env::environment(rt, current).map_err(|t| t.0)?;
+        let n = self.parts;
+        let levels = [self.olean.root(0), self.olean.root(n.min(2) - 1), self.olean.root(n - 1)];
+        stock_records(rt, env.0, levels, name).map_err(|t| format!("its records: {}", t.0))
+    }
 }
 
 /// The records `TermElab.exportMeta` writes for `module`, known from its stock `.olean` data `levels` (exported, server
