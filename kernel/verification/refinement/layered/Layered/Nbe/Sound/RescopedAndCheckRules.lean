@@ -319,10 +319,10 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
     have ⟨⟨uD₂, hD₂Sort⟩, ⟨uB₂, hB₂Sort⟩⟩ := Defeq.forallE_inv htPeq'.right
     -- Domains `dl'` and `dt'`
     obtain ⟨hdlB, dl', hdlRep, hD₁dl⟩ :=
-      ihDomL.2 hnl L hLDomL dep Γ β D₁ B₁ hΓ hβ hlamB (.inr (RepC.lam vals hsub henv hcb hcells hreps hdDen hdpt hbDen hbpt)) ⟨uD₁, hD₁Sort⟩
+      ihDomL.2.1 hnl L hLDomL dep Γ β D₁ B₁ hΓ hβ hlamB (.inr (RepC.lam vals hsub henv hcb hcells hreps hdDen hdpt hbDen hbpt)) ⟨uD₁, hD₁Sort⟩
     have hD₁dl' := hD₁dl uD₁ hD₁Sort
     obtain ⟨hdtB, dt', hdtRep, hD₂dt⟩ :=
-      ihDomP.2 hnl L hLDomP dep Γ β D₂ B₂ hΓ hβ hPB (.inl hPRep) ⟨uD₂, hD₂Sort⟩
+      ihDomP.2.1 hnl L hLDomP dep Γ β D₂ B₂ hΓ hβ hPB (.inl hPRep) ⟨uD₂, hD₂Sort⟩
     have hD₂dt' := hD₂dt uD₂ hD₂Sort
     have hdldtEq : L.E[Γ] ⊢ dl' ≡ dt' : .sort uD₁ := by
       cases hdir : dirD with
