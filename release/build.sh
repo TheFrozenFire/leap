@@ -9,6 +9,7 @@
 #                     then an elan toolchain)
 #   bin/leap-elab     the binary (cargo's `measure` profile: fat LTO, x86-64-v3), with leap-launch beside it
 #   bin/native/       the toolchain's native library, built for this binary over SET (`leap-elab native-env`)
+#   programs/         pre-built helper program artifacts (`LakeOptions` resolver and `LeapServer` LSP adapter)
 #   toolchain/        SET, which the installation links as leap's toolchain set (~/.cache/leap/toolchains/NAME)
 #   sysroot/          the LLVM tools leap compiles native code with (opt, llc, rust-lld and their libLLVM), laid out as
 #                     rustc's sysroot, which libexec/rustc reports to leap
@@ -93,6 +94,11 @@ PATH=$(printf '%s' "$PATH" | tr ':' '\n' | grep -vxF "$here" | paste -sd:)
 exec rustc "$@"
 RUSTC
 chmod +x "$root/libexec/rustc"
+
+# Pre-build `LakeOptions` (workspace resolver) and `LeapServer` (LSP adapter) over this release's toolchain so
+# first-run `leap build` and `lake serve` materialize their sets without compiling from source.
+LEAP_TOOLCHAIN=$root/toolchain ELAN_HOME=$root/elan PATH=$root/libexec:$PATH \
+  "$root/bin/leap-elab" bundle-programs "$root/programs"
 
 python3 - "$root/metadata.json" "$tag" "$revision" "$set" <<'META'
 import json, sys

@@ -1693,6 +1693,35 @@ fn build_standalone_file(
     if failed.is_empty() { 0 } else { 1 }
 }
 
+/// Restrict `plan.modules` to all external dependency modules (preserving the workspace's shared
+/// dependency set) plus the transitive import closure of `target_name`.
+fn restrict_plan_to_module(plan: &mut Plan, target_name: &str) {
+    let by_name: rustc_hash::FxHashMap<&str, usize> = plan
+        .modules
+        .iter()
+        .enumerate()
+        .map(|(i, m)| (m.name.as_str(), i))
+        .collect();
+    let Some(&root_idx) = by_name.get(target_name) else { return };
+    let mut keep: Vec<bool> = plan.modules.iter().map(|m| m.package != plan.root).collect();
+    let mut stack = vec![root_idx];
+    while let Some(i) = stack.pop() {
+        if keep[i] {
+            continue;
+        }
+        keep[i] = true;
+        for imp in &plan.modules[i].imports {
+            if let Some(&j) = by_name.get(imp.module.as_str())
+                && !keep[j]
+            {
+                stack.push(j);
+            }
+        }
+    }
+    let mut keep_iter = keep.into_iter();
+    plan.modules.retain(|_| keep_iter.next().unwrap_or(false));
+}
+
 fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: BuildCfg) -> i32 {
     let resolved = resolve_lean_file(file, workspace, workspace_explicit);
     if !resolved.is_file() {
@@ -1704,9 +1733,23 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
     if has_lakefile(workspace) {
         check_lean_toolchain(workspace);
         let ws = Workspace::new(workspace.to_path_buf());
+        let mut announced_resolving = false;
         if file_abs.starts_with(&ws_abs) {
+            if let Some(mut plan) = ws.try_cached_plan(&[], cfg)
+                && let Some(m) = plan.modules.iter().find(|m| {
+                    std::fs::canonicalize(&m.file).unwrap_or_else(|_| m.file.clone()) == file_abs
+                })
+            {
+                let target_name = m.name.clone();
+                restrict_plan_to_module(&mut plan, &target_name);
+                let plan_path = ws.state.join("plan.json");
+                let json = serde_json::to_string(&plan).expect("serialize targeted workspace plan");
+                std::fs::write(&plan_path, json).unwrap_or_else(|e| fail(&format!("{}: {e}", plan_path.display())));
+                log_progress(cfg, "Using cached workspace plan.");
+                return if ws.build(&plan, std::slice::from_ref(&target_name), cfg, true) { 1 } else { 0 };
+            }
             let file_spec = file_abs.display().to_string();
-            match ws.try_plan(std::slice::from_ref(&file_spec), cfg) {
+            match ws.try_plan_inner(std::slice::from_ref(&file_spec), cfg, &mut announced_resolving) {
                 Ok(plan) => {
                     let modules = plan_modules(&plan);
                     return if ws.build(&plan, &modules, cfg, true) { 1 } else { 0 };
@@ -1741,7 +1784,7 @@ fn run_leap_lean(workspace: &Path, workspace_explicit: bool, file: &str, cfg: Bu
         if ws_imports.is_empty() {
             return build_standalone_file(&ws.base, &file_abs, &ws.dir, is_module, &imports, cfg);
         }
-        let mut plan = ws.plan(&ws_imports, cfg);
+        let mut plan = ws.plan_with_state(&ws_imports, cfg, &mut announced_resolving);
         let synth_name = cli_standalone_module_name(&file_abs, &plan.modules);
         plan.modules.push(crate::build::plan::Module {
             name: synth_name.clone(),
@@ -1827,8 +1870,25 @@ impl Workspace {
         Workspace { dir, prefix, base, state, cached_plan: std::cell::Cell::new(false) }
     }
 
+    /// Look up an already-cached plan for `targets` without invoking the resolver or logging progress.
+    fn try_cached_plan(&self, targets: &[String], cfg: BuildCfg) -> Option<Plan> {
+        if cfg.reconfigure || !program_set_cached(&self.base, "resolver", LAKE_OPTIONS) {
+            return None;
+        }
+        let path = self.state.join("plan.json");
+        let leap = std::env::current_exe().expect("this executable");
+        let resolver = resolver(&self.base, &[]);
+        // SAFETY: the command line's process has one thread; what it starts inherits the environment.
+        unsafe { std::env::set_var("LEAN_GITHASH", resolver_githash(&resolver)); }
+        let entry = self.state.join("plans").join(plan_cache::key(&resolver, &leap, &self.dir, &self.prefix, targets));
+        let cached = plan_cache::lookup(&entry, &path);
+        self.cached_plan.set(cached.is_some());
+        cached
+    }
+
     /// Resolve `targets` into a build plan, distinguishing `unknown target` from other resolver failures.
-    fn try_plan(&self, targets: &[String], cfg: BuildCfg) -> Result<Plan, PlanError> {
+    /// `announced_resolving` ensures `"Resolving workspace..."` is logged at most once across fallback attempts.
+    fn try_plan_inner(&self, targets: &[String], cfg: BuildCfg, announced_resolving: &mut bool) -> Result<Plan, PlanError> {
         let path = self.state.join("plan.json");
         let _ = std::fs::remove_file(&path);
         // Lake's resolver is a program of leap's own, run as leap-elab (`IO.appPath`).
@@ -1844,10 +1904,15 @@ impl Workspace {
         let cached = if cfg.reconfigure { None } else { plan_cache::lookup(&entry, &path) };
         self.cached_plan.set(cached.is_some());
         if let Some(plan) = cached {
-            log_progress(cfg, "Using cached workspace plan.");
+            if !*announced_resolving {
+                log_progress(cfg, "Using cached workspace plan.");
+            }
             return Ok(plan);
         }
-        log_progress(cfg, "Resolving workspace...");
+        if !*announced_resolving {
+            log_progress(cfg, "Resolving workspace...");
+            *announced_resolving = true;
+        }
         let mut args = vec![String::from("plan"), path.display().to_string(), self.prefix.display().to_string(),
             self.kept().display().to_string()];
         args.extend(targets.iter().cloned());
@@ -1878,7 +1943,12 @@ impl Workspace {
     /// written to `.lake/leap/plan.json`: the cached plan of the same inputs while what its run observed holds
     /// (`build::plan_cache`), `.lake/leap/plans`.
     fn plan(&self, targets: &[String], cfg: BuildCfg) -> Plan {
-        match self.try_plan(targets, cfg) {
+        let mut announced = false;
+        self.plan_with_state(targets, cfg, &mut announced)
+    }
+
+    fn plan_with_state(&self, targets: &[String], cfg: BuildCfg, announced_resolving: &mut bool) -> Plan {
+        match self.try_plan_inner(targets, cfg, announced_resolving) {
             Ok(plan) => plan,
             Err(PlanError::UnknownTarget) => {
                 let target_list = targets.join(", ");
@@ -3012,6 +3082,54 @@ pub fn lake_options_command(args: &[String]) -> i32 {
     0
 }
 
+/// `bundle-programs DIR`: build leap's built-in helper programs (`LakeOptions` resolver and `LeapServer` LSP adapter)
+/// over the active toolchain set and copy their module artifacts and manifests into `DIR/<kind>/<key>/` for release
+/// tarballs so first-run `leap build` and `lake serve` do not compile them from source.
+pub fn bundle_programs_command(args: &[String]) -> i32 {
+    let [out] = args else { fail("expected `bundle-programs DIR`") };
+    let out = std::path::absolute(out).expect("bundle-programs output directory");
+    let base = std::env::var_os("LEAP_TOOLCHAIN").map_or_else(toolchain_set, PathBuf::from);
+    use_toolchain(&base);
+    let base_set = load_set(&base);
+    let on = ("LEAP_TOOLCHAIN", base.display().to_string());
+    let programs = [
+        ("resolver", "LakeOptions", LAKE_OPTIONS),
+        ("lsp-server", "LeapServer", LEAP_SERVER),
+    ];
+    for (kind, module, source) in programs {
+        let set_dir = program_set(&base, kind, module, source, std::slice::from_ref(&on));
+        let built_set = crate::build::deps::DependencySet::load(&set_dir);
+        let key = program_set_key(&base_set, source);
+        let dest = out.join(kind).join(key);
+        let store = dest.join("artifacts");
+        std::fs::create_dir_all(&store)
+            .unwrap_or_else(|e| fail(&format!("{}: {e}", store.display())));
+        let mut modules = Vec::new();
+        for m in &built_set.modules[base_set.modules.len()..] {
+            let to = crate::artifact::path(&store, &m.hash);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent)
+                    .unwrap_or_else(|e| fail(&format!("{}: {e}", parent.display())));
+            }
+            std::fs::copy(&m.path, &to)
+                .unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
+            modules.push((m.header.module.clone(), crate::artifact::hex(&m.hash)));
+        }
+        assert!(!modules.is_empty(), "bundle-programs built no modules for {module}");
+        let manifest = BundledProgramManifest {
+            format: crate::artifact::hex(&crate::artifact::toolchain()),
+            modules,
+        };
+        let manifest_path = dest.join("built.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_vec(&manifest).expect("serialize bundled program manifest"),
+        )
+        .unwrap_or_else(|e| fail(&format!("{}: {e}", manifest_path.display())));
+    }
+    0
+}
+
 /// The source of stock's elaboration-data exporter (bench/term-elab/TermElab.lean), whose `meta` mode writes what each
 /// module gives its importers.
 const TERM_ELAB: &str = include_str!("../../bench/term-elab/TermElab.lean");
@@ -3034,26 +3152,99 @@ pub fn meta_export(args: &[String]) -> i32 {
     code
 }
 
-fn program_set_dir(base: &Path, kind: &str, source: &str) -> (std::rc::Rc<crate::build::deps::DependencySet>, PathBuf) {
-    let base_set = load_set(base);
+fn program_set_key(base_set: &crate::build::deps::DependencySet, source: &str) -> String {
     let mut key = blake3::Hasher::new();
     key.update(&base_set.key());
     key.update(source.as_bytes());
-    let dir = crate::elab::lean_meta::cache_dir().join(kind).join(&key.finalize().to_hex()[..32]);
+    key.finalize().to_hex()[..32].to_owned()
+}
+
+fn program_set_dir(base: &Path, kind: &str, source: &str) -> (std::rc::Rc<crate::build::deps::DependencySet>, PathBuf) {
+    let base_set = load_set(base);
+    let key = program_set_key(&base_set, source);
+    let dir = crate::elab::lean_meta::cache_dir().join(kind).join(key);
     (base_set, dir)
 }
 
-fn program_set_cached(base: &Path, kind: &str, source: &str) -> bool {
-    let (_, dir) = program_set_dir(base, kind, source);
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BundledProgramManifest {
+    format: String,
+    modules: Vec<(String, String)>,
+}
+
+fn bundled_program_built(bundled: &Path) -> Option<Vec<(String, crate::artifact::Hash)>> {
+    let bytes = std::fs::read(bundled.join("built.json")).ok()?;
+    let manifest: BundledProgramManifest = serde_json::from_slice(&bytes).ok()?;
+    if manifest.format != crate::artifact::hex(&crate::artifact::toolchain()) || manifest.modules.is_empty() {
+        return None;
+    }
+    let store = bundled.join("artifacts");
+    let mut built = Vec::with_capacity(manifest.modules.len());
+    for (module, hex) in manifest.modules {
+        let hash = crate::artifact::of_hex(&hex).ok()?;
+        if !crate::artifact::path(&store, &hash).is_file() {
+            return None;
+        }
+        built.push((module, hash));
+    }
+    Some(built)
+}
+
+fn materialize_bundled_program(
+    bundled: &Path,
+    base: &Path,
+    base_set: &crate::build::deps::DependencySet,
+    dir: &Path,
+) -> bool {
+    let Some(built) = bundled_program_built(bundled) else {
+        return false;
+    };
+    let work = dir.with_extension(format!("{}.tmp", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    if std::fs::create_dir_all(&work).is_err() {
+        return false;
+    }
+    crate::build::deps::DependencySet::write(
+        &work.join("set"),
+        base_set,
+        &bundled.join("artifacts"),
+        &built,
+        &base.join("head.jsonl"),
+    );
+    if let Some(parent) = dir.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::rename(&work, dir).is_err() {
+        let _ = std::fs::remove_dir_all(&work);
+    }
     dir.join("set/modules.txt").is_file()
+}
+
+fn program_set_cached(base: &Path, kind: &str, source: &str) -> bool {
+    let (base_set, dir) = program_set_dir(base, kind, source);
+    if dir.join("set/modules.txt").is_file() {
+        return true;
+    }
+    let key = program_set_key(&base_set, source);
+    exe_root()
+        .map(|root| root.join("programs").join(kind).join(key))
+        .is_some_and(|bundled| bundled_program_built(&bundled).is_some())
 }
 
 /// The set of the base set `base` and leap's build of the program module `module`, of source `source`, over it, with the
 /// environment variables `env` and no stock file (`LEAP_LEAN_PATH`): made once per base set and source, in
-/// `~/.cache/leap/KIND/KEY`.
+/// `~/.cache/leap/KIND/KEY`. When a release bundles the pre-built module artifact under `<root>/programs/KIND/KEY`,
+/// materializes the set directly without elaborating from source.
 fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str, String)]) -> PathBuf {
     let (base_set, dir) = program_set_dir(base, kind, source);
     if dir.join("set/modules.txt").is_file() { return dir.join("set"); }
+    let key = program_set_key(&base_set, source);
+    if let Some(root) = exe_root() {
+        let bundled = root.join("programs").join(kind).join(key);
+        if materialize_bundled_program(&bundled, base, &base_set, &dir) {
+            return dir.join("set");
+        }
+    }
     // Built beside its place and renamed into it, so that a program's set exists only complete.
     let work = dir.with_extension(format!("{}.tmp", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
@@ -3613,6 +3804,84 @@ fn run_lsp_dep_build(
     Ok(())
 }
 
+/// Return `true` when `.lake/leap/set` already holds up-to-date artifacts for every module in
+/// `visited` (the transitive workspace import closure of an open LSP file) matching the current
+/// dependency set and `UserCache` entries for their sources, settings, and imports.
+fn ws_imports_up_to_date(
+    ws: &Workspace,
+    plan: &Plan,
+    visited: &rustc_hash::FxHashSet<String>,
+) -> bool {
+    if !plan.natives.is_empty() && !ws.state.join("natives.json").is_file() {
+        return false;
+    }
+    let ws_set_dir = ws.set();
+    let Ok(format) = std::fs::read_to_string(ws_set_dir.join("format")) else {
+        return false;
+    };
+    if format.trim() != crate::artifact::hex(&crate::artifact::toolchain()) {
+        return false;
+    }
+    let Ok(manifest) = std::fs::read_to_string(ws_set_dir.join("modules.txt")) else {
+        return false;
+    };
+    let mut ws_entries: Vec<(&str, crate::artifact::Hash)> = Vec::new();
+    for line in manifest.lines() {
+        let Some((module, hex)) = line.split_once(' ') else {
+            return false;
+        };
+        let Ok(hash) = crate::artifact::of_hex(hex) else {
+            return false;
+        };
+        ws_entries.push((module, hash));
+    }
+    let base_dir = if plan.dependencies().is_empty() {
+        ws.base.clone()
+    } else {
+        match ws.dependency_set(plan) {
+            Some(dir) => dir,
+            None => return false,
+        }
+    };
+    let base_set = load_set(&base_dir);
+    let n = base_set.modules.len();
+    if ws_entries.len() < n
+        || ws_entries[..n]
+            .iter()
+            .zip(&base_set.modules)
+            .any(|((name, hash), b)| *name != b.header.module || *hash != b.hash)
+    {
+        return false;
+    }
+    let ws_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
+        ws_entries.into_iter().collect();
+    let store = ws_set_dir.join("artifacts");
+    for m in visited {
+        let Some(hash) = ws_hashes.get(m.as_str()) else {
+            return false;
+        };
+        if !crate::artifact::path(&store, hash).is_file() {
+            return false;
+        }
+    }
+    let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
+    let needed_own: Vec<&crate::build::plan::Module> = plan
+        .modules
+        .iter()
+        .filter(|m| visited.contains(&m.name) && !base_names.contains(m.name.as_str()))
+        .collect();
+    if needed_own.is_empty() {
+        return true;
+    }
+    let cache = crate::build::user_cache::UserCache::open();
+    let settings = plan.settings();
+    let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings) else {
+        return false;
+    };
+    hits.iter()
+        .all(|(name, entry)| ws_hashes.get(name.as_str()) == Some(&entry.artifact))
+}
+
 /// Resolve dependency set, module name, Lake module settings, and natives for an open LSP document,
 /// streaming setup/build progress lines to `on_progress`.
 /// Never exits the process; returns any fatal setup error inside `LspWorkspaceSetup::startup_error`.
@@ -3796,7 +4065,8 @@ pub(crate) fn resolve_lsp_document_with_progress(
     let set_dir = if needed_ws_imports.is_empty() {
         base_toolchain
     } else {
-        let should_build = !matches!(build_mode, crate::lsp::protocol::DependencyBuildMode::Never);
+        let should_build = !matches!(build_mode, crate::lsp::protocol::DependencyBuildMode::Never)
+            && !ws_imports_up_to_date(&ws, &plan, &visited);
         if should_build {
             on_progress("Building dependencies...");
             // Build ONLY the imported modules (never the open file itself) via a child `leap` build
@@ -4183,5 +4453,76 @@ mod tests {
         assert_eq!(super::lake_main(&s(&["env", "lean", "--help"])), 0);
         assert_eq!(super::lake_main(&s(&["env", "lean", "--version"])), 0);
         assert_eq!(super::lake_main(&s(&["env", "true"])), 0);
+    }
+
+    #[test]
+    fn bundled_program_manifest_validation() {
+        let tmp = super::TempDir::new("leap-bundled-program");
+        let hash = [0xabu8; 32];
+        let hex = crate::artifact::hex(&hash);
+        let artifact_path = crate::artifact::path(&tmp.path().join("artifacts"), &hash);
+        std::fs::create_dir_all(artifact_path.parent().unwrap()).unwrap();
+        std::fs::write(&artifact_path, b"placeholder").unwrap();
+
+        let valid = super::BundledProgramManifest {
+            format: crate::artifact::hex(&crate::artifact::toolchain()),
+            modules: vec![("LeapServer".into(), hex.clone())],
+        };
+        std::fs::write(tmp.path().join("built.json"), serde_json::to_vec(&valid).unwrap()).unwrap();
+        assert_eq!(
+            super::bundled_program_built(tmp.path()),
+            Some(vec![("LeapServer".into(), hash)])
+        );
+
+        // Wrong artifact format is rejected.
+        let wrong_fmt = super::BundledProgramManifest {
+            format: "0000".into(),
+            modules: vec![("LeapServer".into(), hex)],
+        };
+        std::fs::write(tmp.path().join("built.json"), serde_json::to_vec(&wrong_fmt).unwrap()).unwrap();
+        assert_eq!(super::bundled_program_built(tmp.path()), None);
+
+        // Missing artifact file is rejected even with matching format.
+        std::fs::write(tmp.path().join("built.json"), serde_json::to_vec(&valid).unwrap()).unwrap();
+        std::fs::remove_file(&artifact_path).unwrap();
+        assert_eq!(super::bundled_program_built(tmp.path()), None);
+    }
+
+    #[test]
+    fn restrict_plan_keeps_external_deps_and_target_closure_only() {
+        let mk = |name: &str, pkg: &str, imports: &[&str]| crate::build::plan::Module {
+            name: name.into(),
+            file: std::path::PathBuf::from(format!("{name}.lean")),
+            package: Some(pkg.into()),
+            module: false,
+            imports: imports
+                .iter()
+                .map(|m| crate::build::plan::Import {
+                    module: (*m).into(),
+                    import_all: false,
+                    is_exported: true,
+                    is_meta: false,
+                })
+                .collect(),
+            settings: serde_json::value::RawValue::from_string("[]".into()).unwrap(),
+            precompile: false,
+            warnings: Vec::new(),
+        };
+        let mut plan = super::Plan {
+            root: Some("foo".into()),
+            targets: Vec::new(),
+            modules: vec![
+                mk("Mathlib.Dep", "mathlib", &[]),
+                mk("Foo.Util", "foo", &[]),
+                mk("Foo.Basic", "foo", &["Foo.Util"]),
+                mk("Foo", "foo", &["Foo.Basic", "Mathlib.Dep"]),
+            ],
+            env: Vec::new(),
+            natives: Vec::new(),
+            custom_targets: Vec::new(),
+        };
+        super::restrict_plan_to_module(&mut plan, "Foo.Basic");
+        let names: Vec<&str> = plan.modules.iter().map(|m| m.name.as_str()).collect();
+        assert_eq!(names, vec!["Mathlib.Dep", "Foo.Util", "Foo.Basic"]);
     }
 }
