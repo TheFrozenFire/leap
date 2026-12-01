@@ -161,14 +161,14 @@ theorem piBodyAt_step {nodes : Nat → Option expr_ast.Node} {root : Std.U32}
 /-! ### 2. `ProjFieldsPermAux` Congruence & Exact `RepC` Step for `.pi` -/
 
 private theorem projFieldsPermAux_none_congr {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
     {s : CVal} {owner : Std.U32} {prop : Bool} {Post : Expr L.ζ L.ps.length n → Prop}
     (hΓ : L.E[Γ] ⊢ ok)
     (hPostCongr : ∀ A B u, (L.E[Γ] ⊢ A ≡ B : .sort u) → Post A → Post B)
     {k f : Nat} {A B : Expr L.ζ L.ps.length n} {u : Level L.ps.length}
     (hAB : L.E[Γ] ⊢ A ≡ B : .sort u)
-    (hA : ProjFieldsPermAux W L Γ β s owner prop Post none k f A) :
-    ProjFieldsPermAux W L Γ β s owner prop Post none k f B := by
+    (hA : ProjFieldsPermAux W L Γ ρ s owner prop Post none k f A) :
+    ProjFieldsPermAux W L Γ ρ s owner prop Post none k f B := by
   cases k with
   | zero => exact hPostCongr A B u hAB hA
   | succ k' =>
@@ -180,14 +180,14 @@ private theorem projFieldsPermAux_none_congr {W : World} {L : LogicalWorld} {n :
     exact hA D B' u' hApi
 
 private theorem projFieldsPermAux_zero_congr {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
     {s : CVal} {owner : Std.U32} {prop : Bool} {Post : Expr L.ζ L.ps.length n → Prop}
     (hΓ : L.E[Γ] ⊢ ok)
     (hPostCongr : ∀ A B u, (L.E[Γ] ⊢ A ≡ B : .sort u) → Post A → Post B)
     {root : Std.U32} {base k f : Nat} {A B : Expr L.ζ L.ps.length n} {u : Level L.ps.length}
     (hAB : L.E[Γ] ⊢ A ≡ B : .sort u)
-    (hA : ProjFieldsPermAux W L Γ β s owner prop Post (some (root, base, 0)) k f A) :
-    ProjFieldsPermAux W L Γ β s owner prop Post (some (root, base, 0)) k f B := by
+    (hA : ProjFieldsPermAux W L Γ ρ s owner prop Post (some (root, base, 0)) k f A) :
+    ProjFieldsPermAux W L Γ ρ s owner prop Post (some (root, base, 0)) k f B := by
   cases k with
   | zero => exact hPostCongr A B u hAB hA
   | succ k' =>
@@ -273,17 +273,17 @@ a syntactic `Pi` node `L.nodes bT.val = some (.Pi d₂ b₂)`. Works uniformly f
 arguments (`a' : D₀`) and avoided fields (`Avoids W bT 0`, `B₀ = R_expr.wk`). -/
 private theorem repC_inst_pi_next {W : World} {g : GenContextC} {K : Std.U32 → Prop}
     {L : LogicalWorld} (hL : WorldAgreesC W g K L)
-    {Δ : Ctx} {d n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {Δ : Ctx} {d n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
     {dT bT d₂ b₂ : Std.U32} {σT : CEnv} {a T' : CVal}
     {D₀ R_expr : Expr L.ζ L.ps.length n} {B₀ : Expr L.ζ L.ps.length (n + 1)}
-    (hTRep : RepC W L Γ β (.pi dT σT bT) (.forallE D₀ B₀))
+    (hTRep : RepC W L Γ ρ (.pi dT σT bT) (.forallE D₀ B₀))
     (hndB : L.nodes bT.val = some (.Pi d₂ b₂))
     (hdInst : Derives W Δ (.inst (.pi dT σT bT) a T'))
     (hσTB : σT.Below d) (haB : a.Below d)
-    (hval : (∃ a', (L.E[Γ] ⊢ a' : D₀) ∧ RepC W L Γ β a a' ∧
+    (hval : (∃ a', (L.E[Γ] ⊢ a' : D₀) ∧ RepC W L Γ ρ a a' ∧
               R_expr = B₀.subst (Subst.id.extend a')) ∨
             (Avoids W bT 0 ∧ B₀ = R_expr.wk)) :
-    ∃ σT', T' = .pi d₂ σT' b₂ ∧ T'.Below d ∧ RepC W L Γ β T' R_expr := by
+    ∃ σT', T' = .pi d₂ σT' b₂ ∧ T'.Below d ∧ RepC W L Γ ρ T' R_expr := by
   generalize hf : Form.inst (.pi dT σT bT) a T' = form at hdInst
   cases hdInst with
   | instPi hev =>
@@ -297,15 +297,11 @@ private theorem repC_inst_pi_next {W : World} {g : GenContextC} {K : Std.U32 →
       rename_i σT'
       have hT'B : (CVal.pi d₂ σT' b₂).Below d := .pi (cenv_below_restricts_push hσTB haB hRes)
       cases hTRep with
-      | @pi _ _ _ ps₁ hnd₁ k₁ m₁ Ξ₁ ls₁ sub₁ d₁ b₁ vals₁ hs₁ hET₁ hcb₁ hcell₁ hrep₁ _ _ hb₁ hbpt₁ =>
+      | @pi _ _ _ ps₁ hnd₁ k₁ m₁ Ξ₁ φ₁ ls₁ sub₁ d₁ b₁ vals₁ hs₁ hET₁ hfm₁ hcb₁ hcell₁ hrep₁ _ _ hb₁ hbpt₁ =>
         cases hb₁ with
         | @pi _ _ _ _ _ _ _ d₂' b₂' hndB' hd₂ hb₂ =>
           rw [hndB] at hndB'; cases hndB'
           obtain ⟨hd₂pt, hb₂pt⟩ := exprProjTeleOK_pi_inv hndB hbpt₁
-          have hφ' : Leap.EndStatement.liftFree (n := k₁ + 1) (fun _ => (none : Option (Var (k₁ + 1)))) =
-              (fun _ => (none : Option (Var (k₁ + 2)))) := by
-            funext x; simp [Leap.EndStatement.liftFree]
-          rw [hφ'] at hb₂
           have hs' : SubstDenotesC ps₁ L.ps σT'.subst ls₁ := by
             have hsubEq : σT'.subst = σT.subst := by
               have h1 := hRes.1
@@ -351,7 +347,7 @@ private theorem repC_inst_pi_next {W : World} {g : GenContextC} {K : Std.U32 →
                 exact hcell₁ j (by omega) (Or.inr hnav_bT)
             have hrep' : ∀ i (hi : i < k₁ + 1),
                 (¬ Avoids W d₂ i ∨ ¬ Avoids W b₂ (i + 1)) →
-                RepC W L Γ β (vals_next ⟨i, hi⟩) (sub_next ⟨k₁ + 1 - 1 - i, by omega⟩) := by
+                RepC W L Γ ρ (vals_next ⟨i, hi⟩) (sub_next ⟨k₁ + 1 - 1 - i, by omega⟩) := by
               intro i hi hnav
               have hnav_bT : ¬ Avoids W bT i := fun hav => by
                 cases hav with
@@ -382,7 +378,7 @@ private theorem repC_inst_pi_next {W : World} {g : GenContextC} {K : Std.U32 →
                 subst_comp_lift_extend, subst_comp_lift_lift_extend, sub_next]
             refine ⟨σT', rfl, hT'B, ?_⟩
             rw [hR_eq]
-            exact RepC.pi vals_next hs' hET' hcb' hcell' hrep' hd₂ hd₂pt hb₂ hb₂pt
+            exact RepC.pi vals_next hs' hET' (FreeMapSound.extend a' hfm₁) hcb' hcell' hrep' hd₂ hd₂pt hb₂ hb₂pt
           · let sub_next : Subst L.ζ L.ps.length (k₁ + 1) n := sub₁.extend (.sort .zero)
             have hET' : Metalean.Checker.Value.EnvTyped L.E Γ sub_next := fun v => by
               cases v using Fin.lastCases with
@@ -410,7 +406,7 @@ private theorem repC_inst_pi_next {W : World} {g : GenContextC} {K : Std.U32 →
                 exact hcell₁ j (by omega) (Or.inr hnav_bT)
             have hrep' : ∀ i (hi : i < k₁ + 1),
                 (¬ Avoids W d₂ i ∨ ¬ Avoids W b₂ (i + 1)) →
-                RepC W L Γ β (vals_next ⟨i, hi⟩) (sub_next ⟨k₁ + 1 - 1 - i, by omega⟩) := by
+                RepC W L Γ ρ (vals_next ⟨i, hi⟩) (sub_next ⟨k₁ + 1 - 1 - i, by omega⟩) := by
               intro i hi hnav
               have hnav_bT : ¬ Avoids W bT i := fun hav => by
                 cases hav with
@@ -438,7 +434,7 @@ private theorem repC_inst_pi_next {W : World} {g : GenContextC} {K : Std.U32 →
                 subst_comp_lift_extend, subst_comp_lift_lift_extend, sub_next]
             refine ⟨σT', rfl, hT'B, ?_⟩
             rw [hR_eq]
-            exact RepC.pi vals_next hs' hET' hcb' hcell' hrep' hd₂ hd₂pt hb₂ hb₂pt
+            exact RepC.pi vals_next hs' hET' (FreeMapSound.extend (.sort .zero) hfm₁) hcb' hcell' hrep' hd₂ hd₂pt hb₂ hb₂pt
         | bound _ hnd' | free hnd' _ | sort hnd' _ | const hnd' _ _ _ _
         | natLit hnd' _ | strLit hnd' _ | app hnd' _ _ | lam hnd' _ _
         | letE hnd' _ _ _ | proj hnd' _ _ _ _ _ _ _ _ _ _ =>
@@ -507,20 +503,20 @@ theorem sound_projFieldsUses {W : World} {g : GenContextC} {Δ : Ctx}
     · exact .ofKey (.inr (.inr (.inl rfl)))
     · exact cFootprint_bind hfoot_inst (ihInst.1 x hx)
   refine ⟨fun c hc => cFootprint_bind hfoot_rest (ihRest.1 c hc), ?_⟩
-  intro hnl L hL dep _ Γ β T₀' Post pis hΓ hβ hsB hTB hsTyped hPostCongr hValPis hTRep hTSort hperm
+  intro L hL dep _ Γ ρ T₀' Post pis hΓ hρ hloc hsB hTB hsTyped hPostCongr hValPis hTRep hTSort hperm
   have hLw := hL.of_sub hfoot_w
   have hLdom := hL.mono hfoot_dom
   have hLproj := hL.of_sub hfoot_proj
   have hLinst := hL.mono hfoot_inst
   have hLrest := hL.mono hfoot_rest
   have hsubEq : i - f = (i - (f + 1)) + 1 := by omega
-  have hpermAux : ProjFieldsPermAux W L Γ β s n prop Post pis ((i - (f + 1)) + 1) f T₀' :=
+  have hpermAux : ProjFieldsPermAux W L Γ ρ s n prop Post pis ((i - (f + 1)) + 1) f T₀' :=
     hsubEq ▸ hperm.2
   cases pis with
   | none =>
     obtain ⟨uT, hT₀Sort⟩ := hTSort (Or.inl rfl)
     obtain ⟨hPB, P', hPRep, hTP⟩ :=
-      ihWhnf.2 hnl L hLw dep Γ β T₀' hΓ hβ hTB hTRep ⟨.sort uT, hT₀Sort⟩
+      ihWhnf.2 L hLw dep Γ ρ T₀' hΓ hρ hloc hTB hTRep ⟨.sort uT, hT₀Sort⟩
     have hTP' := hTP (.sort uT) hT₀Sort
     obtain ⟨D₀, B₀, rfl⟩ : ∃ D₀ B₀, P' = .forallE D₀ B₀ := by
       cases P with
@@ -528,11 +524,11 @@ theorem sound_projFieldsUses {W : World} {g : GenContextC} {Δ : Ctx}
       | sort _ | nat _ | str _ | neutral _ _ | lam _ _ _ | unused => cases hIsPi
     obtain ⟨p', hp'Rep, hp'Ty, hCont⟩ := hpermAux D₀ B₀ uT hTP'
     obtain ⟨hfvB, fv', hfv'Rep, hp'fv'⟩ :=
-      (ihProj.2 hnl L hLproj dep Γ β hΓ hβ hsB).2 p' hp'Rep ⟨D₀, hp'Ty⟩
+      (ihProj.2 L hLproj dep Γ ρ hΓ hρ hloc hsB).2 p' hp'Rep ⟨D₀, hp'Ty⟩
     have hp'fv'Eq := hp'fv' D₀ hp'Ty
     have ⟨⟨_, _⟩, ⟨uB, hB₀Sort⟩⟩ := Defeq.forallE_inv hTP'.right
     obtain ⟨hT'B, T₁', hT₁Rep, hBT₁⟩ :=
-      (ihInst.2 hnl L hLinst dep Γ β D₀ B₀ uT hΓ hβ hPB hfvB hPRep hTP'.right).1
+      (ihInst.2 L hLinst dep Γ ρ D₀ B₀ uT hΓ hρ hloc hPB hfvB hPRep hTP'.right).1
         fv' hp'fv'Eq.right (Or.inl hfv'Rep)
     have hB_fv_sort : L.E[Γ] ⊢ B₀.subst (Subst.id.extend fv') : .sort uB := by
       simpa [Expr.inst] using hB₀Sort.substitution (SubstWF.inst hΓ hp'fv'Eq.right)
@@ -542,9 +538,9 @@ theorem sound_projFieldsUses {W : World} {g : GenContextC} {Δ : Ctx}
       exact (CtxWF.teleWF (hΓ.snoc ⟨_, hp'Ty.regular.choose_spec⟩)).substitution_congr hsubEq' hB₀Sort
     have hB_T₁ : L.E[Γ] ⊢ B₀.subst (Subst.id.extend p') ≡ T₁' : .sort uB :=
       hB_p_fv.trans (hBT₁ uB hB_fv_sort)
-    have hCont' : ProjFieldsPermAux W L Γ β s n prop Post none (i - (f + 1)) (f + 1) T₁' :=
+    have hCont' : ProjFieldsPermAux W L Γ ρ s n prop Post none (i - (f + 1)) (f + 1) T₁' :=
       projFieldsPermAux_none_congr hΓ hPostCongr hB_T₁ hCont
-    exact ihRest.2 hnl L hLrest dep Γ β T₁' Post none hΓ hβ hsB hT'B hsTyped hPostCongr
+    exact ihRest.2 L hLrest dep Γ ρ T₁' Post none hΓ hρ hloc hsB hT'B hsTyped hPostCongr
       (fun _ _ _ h => by cases h) hT₁Rep (fun _ => ⟨uB, hB_T₁.right⟩) ⟨by omega, hCont'⟩
   | some pinfo =>
     rcases pinfo with ⟨root, base, m⟩
@@ -552,7 +548,7 @@ theorem sound_projFieldsUses {W : World} {g : GenContextC} {Δ : Ctx}
     | zero =>
       obtain ⟨uT, hT₀Sort⟩ := hTSort (Or.inr ⟨root, base, rfl⟩)
       obtain ⟨_, P', hPRep, hTP⟩ :=
-        ihWhnf.2 hnl L hLw dep Γ β T₀' hΓ hβ hTB hTRep ⟨.sort uT, hT₀Sort⟩
+        ihWhnf.2 L hLw dep Γ ρ T₀' hΓ hρ hloc hTB hTRep ⟨.sort uT, hT₀Sort⟩
       have hTP' := hTP (.sort uT) hT₀Sort
       obtain ⟨D₀, B₀, rfl⟩ : ∃ D₀ B₀, P' = .forallE D₀ B₀ := by
         cases P with
@@ -573,10 +569,10 @@ theorem sound_projFieldsUses {W : World} {g : GenContextC} {Δ : Ctx}
           obtain ⟨uD, hD₀Sort⟩ := hDomSort hp
           have hLguard := hL.mono (hfoot_guard hp)
           obtain ⟨hDB, D', hD'Rep, hDD'⟩ :=
-            (ihDom hp).2.1 hnl L hLdom dep Γ β D₀ B₀ hΓ hβ hTB (Or.inl hTRep) ⟨uD, hD₀Sort⟩
+            (ihDom hp).2.1 L hLdom dep Γ ρ D₀ B₀ hΓ hρ hloc hTB (Or.inl hTRep) ⟨uD, hD₀Sort⟩
           have hDD'' := hDD' uD hD₀Sort
           have hD'Prop : L.E[Γ] ⊢ D' : .sort .zero :=
-            ihGuard hp hp hnl L hLguard dep Γ β D' hΓ hβ hDB hD'Rep ⟨uD, hDD''.right⟩
+            ihGuard hp hp L hLguard dep Γ ρ D' hΓ hρ hloc hDB hD'Rep ⟨uD, hDD''.right⟩
           have huD0 : uD = .zero :=
             TypeEq.sort_inj L.hE hΓ (Defeq.uniqTy L.hE hΓ hDD''.right hD'Prop)
           exact huD0 ▸ hD₀Sort
@@ -584,7 +580,7 @@ theorem sound_projFieldsUses {W : World} {g : GenContextC} {Δ : Ctx}
         have hσTB : σT.Below dep := by cases hTB with | pi h => exact h
         rcases hstep with ⟨p', hp'Rep, hp'Ty, hContFn⟩ | ⟨hAllAv, B₁, hB₀Wk, hB₁SortFn, hCont⟩
         · obtain ⟨hfvB, fv', hfv'Rep, hp'fv'⟩ :=
-            (ihProj.2 hnl L hLproj dep Γ β hΓ hβ hsB).2 p' hp'Rep ⟨D₀, hp'Ty⟩
+            (ihProj.2 L hLproj dep Γ ρ hΓ hρ hloc hsB).2 p' hp'Rep ⟨D₀, hp'Ty⟩
           have hp'fv'Eq := hp'fv' D₀ hp'Ty
           have hCont := hContFn fv' hp'fv'Eq
           cases m' with
@@ -594,11 +590,11 @@ theorem sound_projFieldsUses {W : World} {g : GenContextC} {Δ : Ctx}
             have hB_fv_sort : L.E[Γ] ⊢ B₀.subst (Subst.id.extend fv') : .sort uB := by
               simpa [Expr.inst] using hB₀Sort.substitution (SubstWF.inst hΓ hp'fv'Eq.right)
             obtain ⟨hT'B, T₁', hT₁Rep, hBT₁⟩ :=
-              (ihInst.2 hnl L hLinst dep Γ β D₀ B₀ uT hΓ hβ hTB hfvB hTRep hT₀Sort).1
+              (ihInst.2 L hLinst dep Γ ρ D₀ B₀ uT hΓ hρ hloc hTB hfvB hTRep hT₀Sort).1
                 fv' hp'fv'Eq.right (Or.inl hfv'Rep)
             have hBT₁' := hBT₁ uB hB_fv_sort
             have hCont' := projFieldsPermAux_zero_congr hΓ hPostCongr hBT₁' hCont
-            exact ihRest.2 hnl L hLrest dep Γ β T₁' Post (some (root, base, 0)) hΓ hβ hsB hT'B
+            exact ihRest.2 L hLrest dep Γ ρ T₁' Post (some (root, base, 0)) hΓ hρ hloc hsB hT'B
               hsTyped hPostCongr (fun _ _ _ h => by cases h; trivial) hT₁Rep
               (fun _ => ⟨uB, hBT₁'.right⟩) ⟨by omega, hCont'⟩
           | succ m'' =>
@@ -613,11 +609,11 @@ theorem sound_projFieldsUses {W : World} {g : GenContextC} {Δ : Ctx}
                 exact ⟨hNodesB₂, by
                   have h1 : base + (f + 1) = (base + f) + 1 := by omega
                   rw [h1]; exact piBodyAt_step hBodyAt hndB⟩
-              exact ihRest.2 hnl L hLrest dep Γ β (B₀.subst (Subst.id.extend fv')) Post
-                (some (root, base, m'' + 1)) hΓ hβ hsB hT'B hsTyped hPostCongr hValPis' hT'Rep
+              exact ihRest.2 L hLrest dep Γ ρ (B₀.subst (Subst.id.extend fv')) Post
+                (some (root, base, m'' + 1)) hΓ hρ hloc hsB hT'B hsTyped hPostCongr hValPis' hT'Rep
                 (fun h => by rcases h with h | ⟨_, _, h⟩ <;> cases h) ⟨by omega, hCont⟩
         · obtain ⟨s', st', hs'Rep, hs'Ty⟩ := hsTyped
-          have hfvB : fv.Below dep := (ihProj.2 hnl L hLproj dep Γ β hΓ hβ hsB).1 s' hs'Rep ⟨st', hs'Ty⟩
+          have hfvB : fv.Below dep := (ihProj.2 L hLproj dep Γ ρ hΓ hρ hloc hsB).1 s' hs'Rep ⟨st', hs'Ty⟩
           have hNodesAv : NodesAvoids L.nodes bT 0 := hAllAv bT hBodyAt
           have hav0 : Avoids W bT 0 := avoids_of_nodesAvoids hL hNodesAv
           cases m' with
@@ -625,10 +621,10 @@ theorem sound_projFieldsUses {W : World} {g : GenContextC} {Δ : Ctx}
             obtain ⟨uT, hT₀Sort⟩ := hm0Sort rfl
             obtain ⟨uB₁, hB₁Sort⟩ := hB₁SortFn rfl
             obtain ⟨hT'B, T₁', hT₁Rep, hB₁T₁⟩ :=
-              (ihInst.2 hnl L hLinst dep Γ β D₀ B₀ uT hΓ hβ hTB hfvB hTRep hT₀Sort).2
+              (ihInst.2 L hLinst dep Γ ρ D₀ B₀ uT hΓ hρ hloc hTB hfvB hTRep hT₀Sort).2
                 dT σT bT rfl hav0 B₁ uB₁ hB₀Wk hB₁Sort
             have hCont' := projFieldsPermAux_zero_congr hΓ hPostCongr hB₁T₁ hCont
-            exact ihRest.2 hnl L hLrest dep Γ β T₁' Post (some (root, base, 0)) hΓ hβ hsB hT'B
+            exact ihRest.2 L hLrest dep Γ ρ T₁' Post (some (root, base, 0)) hΓ hρ hloc hsB hT'B
               ⟨s', st', hs'Rep, hs'Ty⟩ hPostCongr (fun _ _ _ h => by cases h; trivial)
               hT₁Rep (fun _ => ⟨uB₁, hB₁T₁.right⟩) ⟨by omega, hCont'⟩
           | succ m'' =>
@@ -642,8 +638,8 @@ theorem sound_projFieldsUses {W : World} {g : GenContextC} {Δ : Ctx}
                 exact ⟨hNodesB₂, by
                   have h1 : base + (f + 1) = (base + f) + 1 := by omega
                   rw [h1]; exact piBodyAt_step hBodyAt hndB⟩
-              exact ihRest.2 hnl L hLrest dep Γ β B₁ Post (some (root, base, m'' + 1))
-                hΓ hβ hsB hT'B ⟨s', st', hs'Rep, hs'Ty⟩ hPostCongr hValPis' hT'Rep
+              exact ihRest.2 L hLrest dep Γ ρ B₁ Post (some (root, base, m'' + 1))
+                hΓ hρ hloc hsB hT'B ⟨s', st', hs'Rep, hs'Ty⟩ hPostCongr hValPis' hT'Rep
                 (fun h => by rcases h with h | ⟨_, _, h⟩ <;> cases h) ⟨by omega, hCont⟩
       | sort _ | nat _ | str _ | neutral _ _ | lam _ _ _ | lamType _ _ _ | unused =>
         cases hVP
@@ -681,18 +677,18 @@ theorem sound_projFieldsAvoids {W : World} {g : GenContextC} {Δ : Ctx}
     · exact .ofKey (.inr (.inr (.inl rfl)))
     · exact cFootprint_bind hfoot_inst (ihInst.1 x hx)
   refine ⟨fun c hc => cFootprint_bind hfoot_rest (ihRest.1 c hc), ?_⟩
-  intro hnl L hL dep _ Γ β T₀' Post pis hΓ hβ hsB hTB hsTyped hPostCongr hValPis hTRep hTSort hperm
+  intro L hL dep _ Γ ρ T₀' Post pis hΓ hρ hloc hsB hTB hsTyped hPostCongr hValPis hTRep hTSort hperm
   have hLw := hL.of_sub hfoot_w
   have hLinst := hL.mono hfoot_inst
   have hLrest := hL.mono hfoot_rest
   have hsubEq : i - f = (i - (f + 1)) + 1 := by omega
-  have hpermAux : ProjFieldsPermAux W L Γ β s n prop Post pis ((i - (f + 1)) + 1) f T₀' :=
+  have hpermAux : ProjFieldsPermAux W L Γ ρ s n prop Post pis ((i - (f + 1)) + 1) f T₀' :=
     hsubEq ▸ hperm.2
   cases pis with
   | none =>
     obtain ⟨uT, hT₀Sort⟩ := hTSort (Or.inl rfl)
     obtain ⟨hPB, P', hPRep, hTP⟩ :=
-      ihWhnf.2 hnl L hLw dep Γ β T₀' hΓ hβ hTB hTRep ⟨.sort uT, hT₀Sort⟩
+      ihWhnf.2 L hLw dep Γ ρ T₀' hΓ hρ hloc hTB hTRep ⟨.sort uT, hT₀Sort⟩
     have hTP' := hTP (.sort uT) hT₀Sort
     obtain ⟨D₀, B₀, rfl⟩ : ∃ D₀ B₀, P' = .forallE D₀ B₀ := by
       cases P with
@@ -701,13 +697,13 @@ theorem sound_projFieldsAvoids {W : World} {g : GenContextC} {Δ : Ctx}
     obtain ⟨p', _, hp'Ty, hCont⟩ := hpermAux D₀ B₀ uT hTP'
     have ⟨⟨_, _⟩, ⟨uB, hB₀Sort⟩⟩ := Defeq.forallE_inv hTP'.right
     obtain ⟨hT'B, T₁', hT₁Rep, hBT₁⟩ :=
-      (ihInst.2 hnl L hLinst dep Γ β D₀ B₀ uT hΓ hβ hPB .unused hPRep hTP'.right).1
+      (ihInst.2 L hLinst dep Γ ρ D₀ B₀ uT hΓ hρ hloc hPB .unused hPRep hTP'.right).1
         p' hp'Ty (Or.inr ⟨rfl, hAv⟩)
     have hB_p_sort : L.E[Γ] ⊢ B₀.subst (Subst.id.extend p') : .sort uB := by
       simpa [Expr.inst] using hB₀Sort.substitution (SubstWF.inst hΓ hp'Ty)
     have hBT₁' := hBT₁ uB hB_p_sort
     have hCont' := projFieldsPermAux_none_congr hΓ hPostCongr hBT₁' hCont
-    exact ihRest.2 hnl L hLrest dep Γ β T₁' Post none hΓ hβ hsB hT'B hsTyped hPostCongr
+    exact ihRest.2 L hLrest dep Γ ρ T₁' Post none hΓ hρ hloc hsB hT'B hsTyped hPostCongr
       (fun _ _ _ h => by cases h) hT₁Rep (fun _ => ⟨uB, hBT₁'.right⟩) ⟨by omega, hCont'⟩
   | some pinfo =>
     rcases pinfo with ⟨root, base, m⟩
@@ -715,7 +711,7 @@ theorem sound_projFieldsAvoids {W : World} {g : GenContextC} {Δ : Ctx}
     | zero =>
       obtain ⟨uT, hT₀Sort⟩ := hTSort (Or.inr ⟨root, base, rfl⟩)
       obtain ⟨_, P', hPRep, hTP⟩ :=
-        ihWhnf.2 hnl L hLw dep Γ β T₀' hΓ hβ hTB hTRep ⟨.sort uT, hT₀Sort⟩
+        ihWhnf.2 L hLw dep Γ ρ T₀' hΓ hρ hloc hTB hTRep ⟨.sort uT, hT₀Sort⟩
       have hTP' := hTP (.sort uT) hT₀Sort
       obtain ⟨D₀, B₀, rfl⟩ : ∃ D₀ B₀, P' = .forallE D₀ B₀ := by
         cases P with
@@ -740,10 +736,10 @@ theorem sound_projFieldsAvoids {W : World} {g : GenContextC} {Δ : Ctx}
           obtain ⟨uT, hT₀Sort⟩ := hm0Sort rfl
           obtain ⟨uB₁, hB₁Sort⟩ := hB₁SortFn rfl
           obtain ⟨hT'B, T₁', hT₁Rep, hB₁T₁⟩ :=
-            (ihInst.2 hnl L hLinst dep Γ β D₀ B₀ uT hΓ hβ hTB .unused hTRep hT₀Sort).2
+            (ihInst.2 L hLinst dep Γ ρ D₀ B₀ uT hΓ hρ hloc hTB .unused hTRep hT₀Sort).2
               dT σT bT rfl hAv B₁ uB₁ hB₀Wk hB₁Sort
           have hCont' := projFieldsPermAux_zero_congr hΓ hPostCongr hB₁T₁ hCont
-          exact ihRest.2 hnl L hLrest dep Γ β T₁' Post (some (root, base, 0)) hΓ hβ hsB hT'B
+          exact ihRest.2 L hLrest dep Γ ρ T₁' Post (some (root, base, 0)) hΓ hρ hloc hsB hT'B
             hsTyped hPostCongr (fun _ _ _ h => by cases h; trivial) hT₁Rep
             (fun _ => ⟨uB₁, hB₁T₁.right⟩) ⟨by omega, hCont'⟩
         | succ m'' =>
@@ -757,8 +753,8 @@ theorem sound_projFieldsAvoids {W : World} {g : GenContextC} {Δ : Ctx}
               exact ⟨hNodesB₂, by
                 have h1 : base + (f + 1) = (base + f) + 1 := by omega
                 rw [h1]; exact piBodyAt_step hBodyAt hndB⟩
-            exact ihRest.2 hnl L hLrest dep Γ β B₁ Post (some (root, base, m'' + 1))
-              hΓ hβ hsB hT'B hsTyped hPostCongr hValPis' hT'Rep
+            exact ihRest.2 L hLrest dep Γ ρ B₁ Post (some (root, base, m'' + 1))
+              hΓ hρ hloc hsB hT'B hsTyped hPostCongr hValPis' hT'Rep
               (fun h => by rcases h with h | ⟨_, _, h⟩ <;> cases h) ⟨by omega, hCont⟩
       | sort _ | nat _ | str _ | neutral _ _ | lam _ _ _ | lamType _ _ _ | unused =>
         cases hVP
@@ -912,7 +908,7 @@ private theorem derives_constType_instMany_pi {W : World} {g : GenContextC} {K :
     {L : LogicalWorld} (hL : WorldAgreesC W g K L) {Δ : Ctx}
     {ctor : Std.U32} {cd : DeclInfo} {hnd : cd.params.Nodup}
     {us : List Lvl} {ls_L : List (Level L.ps.length)}
-    {k₁ k₂ n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {k₁ k₂ n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
     {Θ : Metalean.Ctx L.ζ cd.params.length 0 (k₁ + k₂)} {ret : Expr L.ζ cd.params.length (k₁ + k₂)}
     {T0 T1 : CVal} {pargs : List CVal} {pargs' : List (Expr L.ζ L.ps.length n)}
     (hdecl : W.decl ctor = some cd)
@@ -922,7 +918,7 @@ private theorem derives_constType_instMany_pi {W : World} {g : GenContextC} {K :
     (hdCT : Derives W Δ (.constType ctor us T0))
     (hdIM : Derives W Δ (.instMany T0 pargs T1))
     (hpLen : pargs.length = k₁)
-    (hpRep : List.Forall₂ (RepC W L Γ β) pargs pargs')
+    (hpRep : List.Forall₂ (RepC W L Γ ρ) pargs pargs')
     (hpTy : ∀ j (hj : j < pargs'.length), ∃ U, L.E[Γ] ⊢ pargs'[j]'hj : U)
     (hk₂ : 0 < k₂) :
     ∀ (hlenLs : ls_L.length = cd.params.length),
@@ -930,7 +926,7 @@ private theorem derives_constType_instMany_pi {W : World} {g : GenContextC} {K :
     let psSub : Subst L.ζ L.ps.length k₁ n := fun v => pargs'[v.val]'(by
       have := List.Forall₂.length_eq hpRep; omega)
     ValHasPisAt L.nodes cd.ty k₁ k₂ T1 ∧
-    RepC W L Γ β T1 ((tailPi (Θ{lsFun}) (ret{lsFun}) k₁ (Nat.zero_le k₁) (by omega)).subst psSub) := by
+    RepC W L Γ ρ T1 ((tailPi (Θ{lsFun}) (ret{lsFun}) k₁ (Nat.zero_le k₁) (by omega)).subst psSub) := by
   intro hlenLs lsFun psSub
   generalize hfCT : Form.constType ctor us T0 = fCT at hdCT
   cases hdCT with
@@ -939,7 +935,7 @@ private theorem derives_constType_instMany_pi {W : World} {g : GenContextC} {K :
     rw [hdecl] at hdecl'; cases hdecl'
     rename_i σ₀
     have hSubDen : SubstDenotesC cd.params L.ps σ₀.subst lsFun := by
-      have hrep := CEnvRepOn.of_isRoot (W := W) (L := L) (Γ := Γ) (β := β) hnd hroot hlenLs hls (fun _ => True)
+      have hrep := CEnvRepOn.of_isRoot (W := W) (L := L) (Γ := Γ) (ρ := ρ) hnd hroot hlenLs hls (fun _ => True)
       exact hrep.1
     have hNodesAll : NodesHasPis L.nodes (k₁ + k₂) cd.ty := by
       simpa using exprDenotes_nodesHasPis_of_pi Θ ret hden
@@ -950,7 +946,7 @@ private theorem derives_constType_instMany_pi {W : World} {g : GenContextC} {K :
         (Ξ_cur : LocalTele L.ζ cd.params.length p p)
         (σ_cur : CEnv) (sub_cur : Subst L.ζ L.ps.length p n) (vals_cur : Fin p → CVal),
         (hxsLen : xs.length = k₁ - p) →
-        (hxsRep : List.Forall₂ (RepC W L Γ β) xs xs') →
+        (hxsRep : List.Forall₂ (RepC W L Γ ρ) xs xs') →
         (∀ j (hj : j < xs'.length), ∃ U, L.E[Γ] ⊢ xs'[j]'hj : U) →
         (∀ j (hj : j < p), sub_cur ⟨j, hj⟩ = pargs'[j]'(by have := List.Forall₂.length_eq hpRep; omega)) →
         (∀ j (hj : j < xs'.length), xs'[j]'hj = pargs'[p + j]'(by
@@ -959,7 +955,7 @@ private theorem derives_constType_instMany_pi {W : World} {g : GenContextC} {K :
         SubstDenotesC cd.params L.ps σ_cur.subst lsFun →
         (∀ j v, σ_cur.cell j = some v → j < p) →
         (∀ i (hi : i < p), ¬ Avoids W e_cur i → σ_cur.cell i = some (vals_cur ⟨i, hi⟩)) →
-        (∀ i (hi : i < p), RepC W L Γ β (vals_cur ⟨i, hi⟩) (sub_cur ⟨p - 1 - i, by omega⟩)) →
+        (∀ i (hi : i < p), RepC W L Γ ρ (vals_cur ⟨i, hi⟩) (sub_cur ⟨p - 1 - i, by omega⟩)) →
         (p = 0 → e_cur = cd.ty) →
         (∀ q, p = q + 1 → PiBodyAt L.nodes cd.ty q e_cur) →
         ExprDenotes L.E .all L.B L.nodes L.srcLevels cd.params hnd Ξ_cur (fun _ => none)
@@ -968,7 +964,7 @@ private theorem derives_constType_instMany_pi {W : World} {g : GenContextC} {K :
         Derives W Δ (.eval σ_cur e_cur T_cur) →
         Derives W Δ (.instMany T_cur xs T1) →
         ValHasPisAt L.nodes cd.ty k₁ k₂ T1 ∧
-        RepC W L Γ β T1 ((tailPi (Θ{lsFun}) (ret{lsFun}) k₁ (Nat.zero_le k₁) (by omega)).subst psSub) := by
+        RepC W L Γ ρ T1 ((tailPi (Θ{lsFun}) (ret{lsFun}) k₁ (Nat.zero_le k₁) (by omega)).subst psSub) := by
       intro p hp xs
       induction xs generalizing p with
       | nil =>
@@ -1057,8 +1053,8 @@ private theorem derives_constType_instMany_pi {W : World} {g : GenContextC} {K :
                 | bound hw _ | free hw | sort hw | const hw | nat hw | str hw | app hw _ _
                 | lam hw _ _ | letE hw _ _ _ | proj hw _ => rw [hndW] at hw; cases hw
               rw [← hAgree.2 i hnav_e]; exact hcell i hi hnav_e
-            exact RepC.pi vals_cur hs' hET hcb' hcell' (fun i hi _ => hrep i hi)
-              hdDen hdpt hbDen hbpt
+            exact RepC.pi vals_cur hs' hET FreeMapSound.empty hcb' hcell' (fun i hi _ => hrep i hi)
+              hdDen hdpt (by rwa [hφ']) hbpt
           | bound hndW _ | free hndW _ | sort hndW _ _ | const hndW _ _ _
           | nat hndW | str hndW | lam hndW _ _ | app hndW _ _ _ | letE hndW _ _ | proj hndW _ _ =>
             cases hfev
@@ -1933,7 +1929,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
     {ls : List Lvl} {cs : nbe.Class} {sargs : List CVal}
     {params : Std.Usize} {prop : Bool} {T0 T1 T2 P : CVal}
     {L : LogicalWorld} {dep m : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {β : Nat → Option (Var m)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap m}
     {s' : Expr L.ζ L.ps.length m}
     {occI occC : Occurrence} {lvList : List (Level L.ps.length)}
     {ι : IndSig} {η : Head L.ζ (.inductive ι)} {sSort : Fin ι.nsorts}
@@ -1945,17 +1941,17 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
     {ctor : Std.U32} {cd : DeclInfo} {hndC : cd.params.Nodup}
     {ty₀ : Expr L.ζ cd.params.length 0}
     {T1' : Expr L.ζ L.ps.length m} {uSt : Level L.ps.length}
-    (hnl : NoLocals Δ)
     (hL : WorldAgreesC W g (Form.inputNames W Δ (.projType gr s st n i τ)) L)
     (hLpp : WorldAgreesC W g (Form.inputNames W Δ (.projProp gr (.neutral (.const n ls cs) sargs) prop)) L)
     (hLpf : WorldAgreesC W g (Form.inputNames W Δ (.projFields s n prop 0 i T1 T2)) L)
     (hLw2 : WorldAgreesC W g (Form.inputNames W Δ (.whnf T2 P)) L)
     (hLdom : WorldAgreesC W g (Form.inputNames W Δ (.dom P τ)) L)
     (hLguard : WorldAgreesC W g (Form.inputNames W Δ (.propGuard prop τ)) L)
-    (hΓ : L.E[Γ] ⊢ ok) (hβ : RigidDomBelow β dep)
+    (hΓ : L.E[Γ] ⊢ ok) (hρ : RigidDomBelow ρ.rigid dep)
+    (hloc : LocalsPartialOK W L Γ ρ Δ.locals)
     (hsB : s.Below dep) (hneuB : (CVal.neutral (.const n ls cs) sargs).Below dep)
     (hT1B : T1.Below dep)
-    (hsRep : RepC W L Γ β s s')
+    (hsRep : RepC W L Γ ρ s s')
     (hs_ind : L.E[Γ] ⊢ s' : .ind η sSort lsFun ps_raw hi.elim)
     (hneuSort : L.E[Γ] ⊢ applyArgs (Metalean.Checker.Value.indHeadSpec L.E η sSort lsFun).term.wkClosed sargs' : .sort uSt)
     (hneuBeta : L.E[Γ] ⊢ applyArgs (Metalean.Checker.Value.indHeadSpec L.E η sSort lsFun).term.wkClosed sargs' ≡
@@ -1968,11 +1964,11 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
     (hlsI : List.Forall₂ (LvlDenotes L.ps) ls lvList)
     (hlsFun : Leap.EndStatement.listToFinFun lvList ι.nlevels = some lsFun)
     (hlenSargs : sargs.length = sargs'.length)
-    (hsargsRep : ∀ j (hj : j < sargs.length), RepC W L Γ β (sargs[j]'hj) (sargs'[j]'(hlenSargs ▸ hj)))
+    (hsargsRep : ∀ j (hj : j < sargs.length), RepC W L Γ ρ (sargs[j]'hj) (sargs'[j]'(hlenSargs ▸ hj)))
     (hnpEq : params.val = ι.nparams)
     (hidxLen2 : sargs.length = params.val)
     (htakeEq : sargs.take params.val = sargs)
-    (hsargsRepTake : List.Forall₂ (RepC W L Γ β) (sargs.take params.val) sargs')
+    (hsargsRepTake : List.Forall₂ (RepC W L Γ ρ) (sargs.take params.val) sargs')
     (hps_raw_eq : ps_raw = fun p : Fin ι.nparams => sargs'[p.val]'(by omega))
     (hsargsTyF : ∀ j (hj : j < sargs'.length), ∃ U, L.E[Γ] ⊢ sargs'[j]'hj : U)
     (hc_uniq : ∀ c' : Fin (ι.nctors sSort), c' = c)
@@ -2007,7 +2003,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
               PiBodyAt L.nodes cd.ty (ι₂.nparams + f) b →
               SrcFieldUsed dec₂ sSort₂ c₂ f →
               ¬ NodesAvoids L.nodes b 0))
-    (hT1Rep : RepC W L Γ β T1 T1')
+    (hT1Rep : RepC W L Γ ρ T1 T1')
     (hT1_eq : L.E[Γ] ⊢ T1' ≡
       (((dec.srcFields (.inl sSort) c){lsFun}).pi
         (Metalean.Checker.Value.ctorHeadSpec L.E η sSort c lsFun (dec.ctorPerm (.inl sSort) c)
@@ -2023,11 +2019,11 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
     (hIsPi : IsPi P)
     (ihDom : SoundnessMotive W g Δ (.dom P τ))
     (ihGuard : SoundnessMotive W g Δ (.propGuard prop τ))
-    (hIO_proj : gr = .io → ∃ p' U, CHeadRep W L Γ β (.proj n i s) p' ∧ L.E[Γ] ⊢ p' : U) :
+    (hIO_proj : gr = .io → ∃ p' U, CHeadRep W L Γ ρ (.proj n i s) p' ∧ L.E[Γ] ⊢ p' : U) :
     τ.Below dep ∧
     ∃ (p' τ' : Expr L.ζ L.ps.length m),
-      CHeadRep W L Γ β (.proj n i s) p' ∧
-      RepC W L Γ β τ τ' ∧
+      CHeadRep W L Γ ρ (.proj n i s) p' ∧
+      RepC W L Γ ρ τ τ' ∧
       L.E[Γ] ⊢ p' : τ' := by
   let arity := ι.allCtorArity (.inl sSort) c
   let perm := dec.ctorPerm (.inl sSort) c
@@ -2043,8 +2039,8 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
       | true => exact Or.inl rfl
       | false =>
         exfalso
-        have hnotProp := ihPP rfl hnl L hLpp dep Γ β (applyArgs HI.term.wkClosed sargs')
-          hΓ hβ hneuB (.neutral (.const hresI hcoI hlsI (by simp [denoteCoord, hlsFun, HI]))
+        have hnotProp := ihPP rfl L hLpp dep Γ ρ (applyArgs HI.term.wkClosed sargs')
+          hΓ hρ hloc hneuB (.neutral (.const hresI hcoI hlsI (by simp [denoteCoord, hlsFun, HI]))
             hlenSargs hsargsRep) ⟨uSt, hneuSort⟩ hp
         have hindZero : L.E[Γ] ⊢ .ind η sSort lsFun ps_raw hi.elim : .sort .zero := by
           have h := Defeq.indDF (E := L.E) (Γ := Γ) (η := η) (s := sSort) (ls := lsFun)
@@ -2115,17 +2111,17 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
     have hPostT1 : Post0 T1' := by
       refine ⟨hT1_ind.left, fun D B u hPi => ?_⟩
       exact TypeEq_ind_ne_forallE L.hE hΓ (hT1_ind.symm.trans (.ofDefEq hPi))
-    have hPerm0 : ProjFieldsPerm W L Γ β s n prop Post0 (some (cd.ty, ι.nparams, 0)) 0 i T1' := by
+    have hPerm0 : ProjFieldsPerm W L Γ ρ s n prop Post0 (some (cd.ty, ι.nparams, 0)) 0 i T1' := by
       refine ⟨Nat.zero_le i, ?_⟩
       cases i with
       | zero => exact hPostT1
       | succ _ => exact hPostT1.2
     obtain ⟨hT2B, T2', hT2Rep, ⟨⟨uT2, hT2Sort⟩, hNoPi⟩⟩ :=
-      ihPF.2 hnl L hLpf dep Γ β T1' Post0 (some (cd.ty, ι.nparams, 0)) hΓ hβ hsB hT1B
+      ihPF.2 L hLpf dep Γ ρ T1' Post0 (some (cd.ty, ι.nparams, 0)) hΓ hρ hloc hsB hT1B
         ⟨s', _, hsRep, hs_ind⟩ hPost0Congr
         (fun _ _ _ h => by cases h; trivial) hT1Rep (fun _ => hT1_ind.left) hPerm0
     obtain ⟨_, P', hPRep, hT2P⟩ :=
-      ihWhnf2.2 hnl L hLw2 dep Γ β T2' hΓ hβ hT2B hT2Rep ⟨.sort uT2, hT2Sort⟩
+      ihWhnf2.2 L hLw2 dep Γ ρ T2' hΓ hρ hloc hT2B hT2Rep ⟨.sort uT2, hT2Sort⟩
     obtain ⟨D_P, B_P, rfl⟩ : ∃ D_P B_P, P' = .forallE D_P B_P := by
       cases P with
       | pi _ _ _ | lamType _ _ _ => cases hPRep; exact ⟨_, _, rfl⟩
@@ -2159,7 +2155,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
       cast_expr_instL_pt hLvEq ret₀ lsFun lsFunC (fun j => hlsFunGet j)
     let ΘL : Metalean.Ctx L.ζ L.ps.length 0 (ι.nparams + arity) := Θ₀{lsFun}
     let retL : Expr L.ζ L.ps.length (ι.nparams + arity) := ret₀{lsFun}
-    have hT1RepExact : RepC W L Γ β T1
+    have hT1RepExact : RepC W L Γ ρ T1
         ((tailPi ΘL retL ι.nparams (Nat.zero_le _) (by omega)).subst ps_raw) := by
       have h1 : (tailPi (Θc{lsFunC}) (retc{lsFunC}) ι.nparams (Nat.zero_le _) (by omega)).subst
             (fun v : Fin ι.nparams => sargs'[v.val]'(by omega)) =
@@ -2571,7 +2567,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
           Post (.ind η sSort lsFun ps_raw hi.elim)),
         ∀ (rem : Nat) (f : Nat) (_ : i - f = rem) (hfi : f ≤ i) (hfa : f ≤ arity)
           (sub : Subst L.ζ L.ps.length (ι.nparams + f) m) (hSt : State f hfa sub),
-          ProjFieldsPermAux W L Γ β s n prop Post (some (cd.ty, ι.nparams, arity - f)) rem f
+          ProjFieldsPermAux W L Γ ρ s n prop Post (some (cd.ty, ι.nparams, arity - f)) rem f
             ((tailPi ΘL retL (ι.nparams + f) (by omega) (by omega)).subst sub) := by
       intro Post hTermLt hTermGe rem
       induction rem with
@@ -2603,7 +2599,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
               (tailPi ΘL retL (ι.nparams + f + 1) (by omega) (by omega)).mentions (Fin.last (ι.nparams + f)) = false →
               ∃ T_next, B_f = T_next.wk ∧
                 (arity - 1 - f = 0 → ∃ uN, L.E[Γ] ⊢ T_next : .sort uN) ∧
-                ProjFieldsPermAux W L Γ β s n prop Post (some (cd.ty, ι.nparams, arity - 1 - f)) rem' (f + 1) T_next := by
+                ProjFieldsPermAux W L Γ ρ s n prop Post (some (cd.ty, ι.nparams, arity - 1 - f)) rem' (f + 1) T_next := by
             intro hnotUsed hTailM
             refine ⟨(tailPi ΘL retL (ι.nparams + f + 1) (by omega) (by omega)).subst (sub.extend (.sort .zero)),
               subst_extend_wk_of_not_mentions _ hTailM sub (.sort .zero), ?_, ?_⟩
@@ -2695,7 +2691,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
               obtain ⟨v_f, hGP_f⟩ := hGP_f
               let p_f := Metalean.Checker.Value.canonicalProjTerm L.E η (Head.here.map L.pre.sigs)
                 sSort c hi lsFun v_f ps_raw (splitFields (perm.toMeta ⟨f, hlt⟩)) s'
-              have hp_f_rep : CHeadRep W L Γ β (.proj n f s) p_f :=
+              have hp_f_rep : CHeadRep W L Γ ρ (.proj n f s) p_f :=
                 CHeadRep.proj hresI hcoI hdec hc_uniq hlt rfl hsRep hs_ind (fun _ => trivial) hGP_f
                   (hState_pt (Nat.le_of_lt hlt) hSt)
               have hp_f_motive : L.E[Γ] ⊢ p_f :
@@ -2751,14 +2747,14 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
         ∀ D B, (A = .forallE D B ∨ ∃ u, L.E[Γ] ⊢ A ≡ .forallE D B : .sort u) →
           (∃ uD, L.E[Γ] ⊢ D : .sort uD) ∧
           ((prop = true → L.E[Γ] ⊢ D : .sort .zero) →
-            ∃ p', CHeadRep W L Γ β (.proj n i s) p' ∧ L.E[Γ] ⊢ p' : D)
+            ∃ p', CHeadRep W L Γ ρ (.proj n i s) p' ∧ L.E[Γ] ⊢ p' : D)
       have hPostCongr : ∀ A B u, (L.E[Γ] ⊢ A ≡ B : .sort u) → PostLt A → PostLt B := by
         intro A B u hAB hPA D B' hB
         rcases hB with rfl | ⟨u', hBpi⟩
         · exact hPA D B' (Or.inr ⟨u, hAB⟩)
         · have huEq : u = u' := TypeEq.sort_inj L.hE hΓ (Defeq.uniqTy L.hE hΓ hAB.right hBpi.left)
           exact hPA D B' (Or.inr ⟨u', (huEq ▸ hAB).trans hBpi⟩)
-      have hPerm : ProjFieldsPerm W L Γ β s n prop PostLt (some (cd.ty, ι.nparams, arity)) 0 i
+      have hPerm : ProjFieldsPerm W L Γ ρ s n prop PostLt (some (cd.ty, ι.nparams, arity)) 0 i
           ((tailPi ΘL retL ι.nparams (Nat.zero_le _) (by omega)).subst ps_raw) := by
         refine ⟨Nat.zero_le i, ?_⟩
         have h1 := hBuildPerm PostLt (fun hf sub hSt => by
@@ -2802,7 +2798,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
           (fun hf => by omega) i 0 (by omega) (Nat.zero_le i) (Nat.zero_le arity) ps_raw hSt0
         simpa [Nat.sub_zero] using h1
       obtain ⟨hT2B, T2', hT2Rep, hPostT2⟩ :=
-        ihPF.2 hnl L hLpf dep Γ β _ PostLt (some (cd.ty, ι.nparams, arity)) hΓ hβ hsB hT1B
+        ihPF.2 L hLpf dep Γ ρ _ PostLt (some (cd.ty, ι.nparams, arity)) hΓ hρ hloc hsB hT1B
           ⟨s', _, hsRep, hs_ind⟩ hPostCongr
           (fun r₀ b₀ m₀ h => by cases h; simpa using hVP1)
           hT1RepExact
@@ -2817,11 +2813,11 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
       obtain ⟨D₂, B₂, rfl⟩ : ∃ D₂ B₂, T2' = .forallE D₂ B₂ := by cases hT2Rep; exact ⟨_, _, rfl⟩
       obtain ⟨⟨uD, hD₂Sort⟩, hMkProj⟩ := hPostT2 D₂ B₂ (Or.inl rfl)
       obtain ⟨hτB, τ', hτRep, hD₂τ⟩ :=
-        ihDom.2.1 hnl L hLdom dep Γ β D₂ B₂ hΓ hβ hT2B (Or.inl hT2Rep) ⟨uD, hD₂Sort⟩
+        ihDom.2.1 L hLdom dep Γ ρ D₂ B₂ hΓ hρ hloc hT2B (Or.inl hT2Rep) ⟨uD, hD₂Sort⟩
       have hD₂τ' := hD₂τ uD hD₂Sort
       have hPropD₂ : prop = true → L.E[Γ] ⊢ D₂ : .sort .zero := by
         intro hp
-        have hτ0 := ihGuard hp hnl L hLguard dep Γ β τ' hΓ hβ hτB hτRep ⟨uD, hD₂τ'.right⟩
+        have hτ0 := ihGuard hp L hLguard dep Γ ρ τ' hΓ hρ hloc hτB hτRep ⟨uD, hD₂τ'.right⟩
         have hu0 : uD = .zero := TypeEq.sort_inj L.hE hΓ (Defeq.uniqTy L.hE hΓ hD₂τ'.right hτ0)
         exact hu0 ▸ hD₂Sort
       obtain ⟨p_i, hp_i_rep, hp_i_D⟩ := hMkProj hPropD₂
@@ -2834,7 +2830,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
         refine ⟨⟨u, hAB.right⟩, fun D B' u' hBpi => ?_⟩
         have huEq : u = u' := TypeEq.sort_inj L.hE hΓ (Defeq.uniqTy L.hE hΓ hAB.right hBpi.left)
         exact hNoPi D B' u' ((huEq ▸ hAB).trans hBpi)
-      have hPerm : ProjFieldsPerm W L Γ β s n prop PostGe (some (cd.ty, ι.nparams, arity)) 0 i
+      have hPerm : ProjFieldsPerm W L Γ ρ s n prop PostGe (some (cd.ty, ι.nparams, arity)) 0 i
           ((tailPi ΘL retL ι.nparams (Nat.zero_le _) (by omega)).subst ps_raw) := by
         refine ⟨Nat.zero_le i, ?_⟩
         have h1 := hBuildPerm PostGe (fun hf => by omega) (fun _ => by
@@ -2844,7 +2840,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
           i 0 (by omega) (Nat.zero_le i) (Nat.zero_le arity) ps_raw hSt0
         simpa [Nat.sub_zero] using h1
       obtain ⟨hT2B, T2', hT2Rep, ⟨⟨uT2, hT2Sort⟩, hNoPi⟩⟩ :=
-        ihPF.2 hnl L hLpf dep Γ β _ PostGe (some (cd.ty, ι.nparams, arity)) hΓ hβ hsB hT1B
+        ihPF.2 L hLpf dep Γ ρ _ PostGe (some (cd.ty, ι.nparams, arity)) hΓ hρ hloc hsB hT1B
           ⟨s', _, hsRep, hs_ind⟩ hPostCongr
           (fun r₀ b₀ m₀ h => by cases h; simpa using hVP1)
           hT1RepExact
@@ -2854,7 +2850,7 @@ private theorem sound_projType_prop {W : World} {g : GenContextC} {Δ : Ctx}
             · injection h with h'; have h0 : arity = 0 := congrArg (·.2.2) h'; omega)
           hPerm
       obtain ⟨_, P', hPRep, hT2P⟩ :=
-        ihWhnf2.2 hnl L hLw2 dep Γ β T2' hΓ hβ hT2B hT2Rep ⟨.sort uT2, hT2Sort⟩
+        ihWhnf2.2 L hLw2 dep Γ ρ T2' hΓ hρ hloc hT2B hT2Rep ⟨.sort uT2, hT2Sort⟩
       obtain ⟨D_P, B_P, rfl⟩ : ∃ D_P B_P, P' = .forallE D_P B_P := by
         cases P with
         | pi _ _ _ | lamType _ _ _ => cases hPRep; exact ⟨_, _, rfl⟩
@@ -2866,7 +2862,7 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
     {s : CVal} {n : Std.U32} {i : Nat} {τ : CVal}
     {prop : Bool} {T1 T2 P : CVal}
     {L : LogicalWorld} {dep m : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {β : Nat → Option (Var m)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 m} {ρ : VarMap m}
     {s' T1' : Expr L.ζ L.ps.length m}
     {occI : Occurrence}
     {ι : IndSig} {η : Head L.ζ (.inductive ι)} {sSort : Fin ι.nsorts}
@@ -2874,13 +2870,13 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
     {hi : IsEmpty (Fin (ι.nindices sSort))}
     {lsFun : Fin ι.nlevels → Level L.ps.length}
     {ps_raw : Fin ι.nparams → Expr L.ζ L.ps.length m}
-    (hnl : NoLocals Δ)
     (hLpf : WorldAgreesC W g (Form.inputNames W Δ (.projFields s n prop 0 i T1 T2)) L)
     (hLw2 : WorldAgreesC W g (Form.inputNames W Δ (.whnf T2 P)) L)
     (hLdom : WorldAgreesC W g (Form.inputNames W Δ (.dom P τ)) L)
-    (hΓ : L.E[Γ] ⊢ ok) (hβ : RigidDomBelow β dep)
+    (hΓ : L.E[Γ] ⊢ ok) (hρ : RigidDomBelow ρ.rigid dep)
+    (hloc : LocalsPartialOK W L Γ ρ Δ.locals)
     (hsB : s.Below dep) (hT1B : T1.Below dep)
-    (hsRep : RepC W L Γ β s s')
+    (hsRep : RepC W L Γ ρ s s')
     (hs_ind : L.E[Γ] ⊢ s' : .ind η sSort lsFun ps_raw hi.elim)
     (hps_raw : ∀ p, L.E[Γ] ⊢ ps_raw p : (L.E.get η).block.paramType lsFun ps_raw p)
     (hΓpOk : L.E[(L.E.get η).block.params{lsFun}] ⊢ ok)
@@ -2903,7 +2899,7 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
           (L.E[(L.E.get η).block.params ++ ((L.E.get η).block.ctors s' c').ordinaryTele] ⊢
             Metalean.Checker.Value.recFieldBaseType L.E η s' c' r : .sort u) ∧
           u ≤ (L.E.get η).block.level))
-    (hT1Rep : RepC W L Γ β T1 T1')
+    (hT1Rep : RepC W L Γ ρ T1 T1')
     (hT1_eq : L.E[Γ] ⊢ T1' ≡
       (((dec.srcFields (.inl sSort) c){lsFun}).pi
         (Metalean.Checker.Value.ctorHeadSpec L.E η sSort c lsFun (dec.ctorPerm (.inl sSort) c)
@@ -2915,8 +2911,8 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
     (ihDom : SoundnessMotive W g Δ (.dom P τ)) :
     τ.Below dep ∧
     ∃ (p' τ' : Expr L.ζ L.ps.length m),
-      CHeadRep W L Γ β (.proj n i s) p' ∧
-      RepC W L Γ β τ τ' ∧
+      CHeadRep W L Γ ρ (.proj n i s) p' ∧
+      RepC W L Γ ρ τ τ' ∧
       L.E[Γ] ⊢ p' : τ' := by
   let arity := ι.allCtorArity (.inl sSort) c
   let perm := dec.ctorPerm (.inl sSort) c
@@ -3009,7 +3005,7 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
   let projs_all : Fin arity → Expr L.ζ L.ps.length m := fun j =>
     Metalean.Checker.Value.canonicalProjTerm L.E η (Head.here.map L.pre.sigs) sSort c hi lsFun
       (hGP_all j).choose ps_raw (splitFields (perm.toMeta j)) s'
-  have hprojs_rep : ∀ (j : Fin arity), CHeadRep W L Γ β (.proj n j.val s) (projs_all j) := fun j =>
+  have hprojs_rep : ∀ (j : Fin arity), CHeadRep W L Γ ρ (.proj n j.val s) (projs_all j) := fun j =>
     CHeadRep.proj hresI hcoI hdec hc_uniq j.isLt rfl hsRep hs_ind (fun _ => trivial)
       (hGP_all j).choose_spec (fun q _ hqt _ => hGP_all ⟨q, hqt⟩)
   -- Build `hxs_wf : L.E[Γ] ⊢ Fin.append ps_raw projs_all ⊣ (params{lsFun} ++ srcF)`!
@@ -3278,7 +3274,7 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
   have hBuildNP : ∀ (rem : Nat) (f : Nat) (_ : i - f = rem) (hfi : f ≤ i) (hfa : f ≤ arity)
       (T_f : Expr L.ζ L.ps.length m),
       (L.E[Γ] ⊢ T_f ≡ (tailPi ΘL HC.ret (ι.nparams + f) (by omega) (by omega)).subst (subAt f hfa) typ) →
-      ProjFieldsPermAux W L Γ β s n prop PostNP none rem f T_f := by
+      ProjFieldsPermAux W L Γ ρ s n prop PostNP none rem f T_f := by
     intro rem
     induction rem with
     | zero =>
@@ -3343,10 +3339,10 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
       exact h1.trans (tailPi_eq_pi srcF HC.ret)
     have hsub0 : subAt 0 (Nat.zero_le arity) = ps_raw := funext fun p => by simp [subAt]
     simpa [htail0, hsub0] using hT1_eq
-  have hPermNP : ProjFieldsPerm W L Γ β s n prop PostNP none 0 i T1' :=
+  have hPermNP : ProjFieldsPerm W L Γ ρ s n prop PostNP none 0 i T1' :=
     ⟨Nat.zero_le i, hBuildNP i 0 (by omega) (Nat.zero_le i) (Nat.zero_le arity) T1' hT1_tail⟩
   obtain ⟨hT2B, T2', hT2Rep, hPostT2⟩ :=
-    ihPF.2 hnl L hLpf dep Γ β T1' PostNP none hΓ hβ hsB hT1B
+    ihPF.2 L hLpf dep Γ ρ T1' PostNP none hΓ hρ hloc hsB hT1B
       ⟨s', _, hsRep, hs_ind⟩ hPostNPCongr (fun _ _ _ h => by cases h)
       hT1Rep (fun _ => hT1_eq.left) hPermNP
   dsimp only [PostNP] at hPostT2
@@ -3354,7 +3350,7 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
   · rename_i hiLt
     obtain ⟨⟨uT2, hT2Sort⟩, hProjOfPi⟩ := hPostT2
     obtain ⟨hPB, P', hPRep, hT2P⟩ :=
-      ihWhnf2.2 hnl L hLw2 dep Γ β T2' hΓ hβ hT2B hT2Rep ⟨.sort uT2, hT2Sort⟩
+      ihWhnf2.2 L hLw2 dep Γ ρ T2' hΓ hρ hloc hT2B hT2Rep ⟨.sort uT2, hT2Sort⟩
     obtain ⟨D_P, B_P, rfl⟩ : ∃ D_P B_P, P' = .forallE D_P B_P := by
       cases P with
       | pi _ _ _ | lamType _ _ _ => cases hPRep; exact ⟨_, _, rfl⟩
@@ -3363,13 +3359,13 @@ private theorem sound_projType_nonprop {W : World} {g : GenContextC} {Δ : Ctx}
     have hp_DP : L.E[Γ] ⊢ projs_all ⟨i, hiLt⟩ : D_P := hProjOfPi D_P B_P uT2 hT2P'
     have ⟨⟨uD, hDP_sort⟩, _⟩ := Defeq.forallE_inv hT2P'.right
     obtain ⟨hτB, τ', hτRep, hDP_τ⟩ :=
-      ihDom.2.1 hnl L hLdom dep Γ β D_P B_P hΓ hβ hPB (Or.inl hPRep) ⟨uD, hDP_sort⟩
+      ihDom.2.1 L hLdom dep Γ ρ D_P B_P hΓ hρ hloc hPB (Or.inl hPRep) ⟨uD, hDP_sort⟩
     exact ⟨hτB, projs_all ⟨i, hiLt⟩, τ', hprojs_rep ⟨i, hiLt⟩, hτRep,
       Defeq.defeqDF (hDP_τ uD hDP_sort) hp_DP⟩
   · rename_i hiGe
     obtain ⟨⟨uT2, hT2Sort⟩, hNoPi⟩ := hPostT2
     obtain ⟨_, P', hPRep, hT2P⟩ :=
-      ihWhnf2.2 hnl L hLw2 dep Γ β T2' hΓ hβ hT2B hT2Rep ⟨.sort uT2, hT2Sort⟩
+      ihWhnf2.2 L hLw2 dep Γ ρ T2' hΓ hρ hloc hT2B hT2Rep ⟨.sort uT2, hT2Sort⟩
     obtain ⟨D_P, B_P, rfl⟩ : ∃ D_P B_P, P' = .forallE D_P B_P := by
       cases P with
       | pi _ _ _ | lamType _ _ _ => cases hPRep; exact ⟨_, _, rfl⟩
@@ -3449,7 +3445,7 @@ theorem sound_projType {W : World} {g : GenContextC} {Δ : Ctx}
     · exact .ofKey (.inl hx)
     · exact cFootprint_bind hfoot_dom (ihDom.1 x hx)
   refine ⟨fun x hx => cFootprint_bind hfoot_dom (ihDom.1 x hx), ?_⟩
-  intro hnl L hL dep m Γ β s' st' hΓ hβ hsB hstB hsRep hstRep hs_st hIO_proj
+  intro L hL dep m Γ ρ s' st' hΓ hρ hloc hsB hstB hsRep hstRep hs_st hIO_proj
   have hLw1 := hL.of_sub hfoot_w1
   have hLpp := hL.mono hfoot_pp
   have hLct := hL.mono hfoot_ct
@@ -3460,7 +3456,7 @@ theorem sound_projType {W : World} {g : GenContextC} {Δ : Ctx}
   have hLguard := hL.mono hfoot_guard
   have ⟨uSt, hst'Sort⟩ := hs_st.regular
   obtain ⟨hneuB, neu', hneuRep, hst_neu⟩ :=
-    ihWhnf1.2 hnl L hLw1 dep Γ β st' hΓ hβ hstB hstRep ⟨.sort uSt, hst'Sort⟩
+    ihWhnf1.2 L hLw1 dep Γ ρ st' hΓ hρ hloc hstB hstRep ⟨.sort uSt, hst'Sort⟩
   have hst_neu' := hst_neu (.sort uSt) hst'Sort
   have hs_neu : L.E[Γ] ⊢ s' : neu' := Defeq.defeqDF hst_neu' hs_st
   cases hneuRep with
@@ -3542,7 +3538,7 @@ theorem sound_projType {W : World} {g : GenContextC} {Δ : Ctx}
           exact ⟨hOk1.snoc ⟨uD, ht₁⟩, B', hb'⟩
       have hHC_wf := Metalean.Checker.Value.ctorHeadSpec_wf L.hE (hlamOk htC'Ty).1 hTeleMatch
       have hHC_ty : L.E[Γ] ⊢ HC.term.wkClosed : HC.type.wkClosed := HC.term_hasType hHC_wf.1 hHC_wf.2
-      have hsargsRepF : List.Forall₂ (RepC W L Γ β) sargs sargs' := by
+      have hsargsRepF : List.Forall₂ (RepC W L Γ ρ) sargs sargs' := by
         rw [List.forall₂_iff_get]
         exact ⟨hlenSargs, fun j hj1 _ => hsargsRep j hj1⟩
       have hsargsTyF : ∀ j (hj : j < sargs'.length), ∃ U, L.E[Γ] ⊢ sargs'[j]'hj : U := fun j hj =>
@@ -3618,23 +3614,23 @@ theorem sound_projType {W : World} {g : GenContextC} {Δ : Ctx}
         rw [applyArgs_eq_apps_pt HC.term.wkClosed sargs' hsargsLen]
         exact hpiApps _ _ ps_raw hΓpOk hFdsPi (hHC_type_eq ▸ hHC_ty) hps_wf
       obtain ⟨hT0B, T0', hT0Rep, hT0Ty⟩ :=
-        ihCT.2 hnl L hLct Γ β occC (.ctor η sSort c) lvList HC.term hΓ hresC hcoC' hlsI hdenC
+        ihCT.2 L hLct Γ ρ occC (.ctor η sSort c) lvList HC.term hΓ hloc hresC hcoC' hlsI hdenC
       have hsargsB : ∀ a ∈ sargs.take params.val, a.Below dep := fun a ha => by
         cases hneuB with | neutral _ h => exact h a (List.mem_of_mem_take ha)
-      have hsargsRepTake : List.Forall₂ (RepC W L Γ β) (sargs.take params.val) sargs' := by
+      have hsargsRepTake : List.Forall₂ (RepC W L Γ ρ) (sargs.take params.val) sargs' := by
         rw [htakeEq]; exact hsargsRepF
       obtain ⟨hT1B, T1', hT1Rep, hT1_ty⟩ :=
-        ihIM.2 hnl L hLim dep Γ β HC.term.wkClosed T0' sargs' hΓ hβ
+        ihIM.2 L hLim dep Γ ρ HC.term.wkClosed T0' sargs' hΓ hρ hloc
           (hT0B.mono (Nat.zero_le dep)) hsargsB hT0Rep hsargsRepTake hT0Ty ⟨_, hHC_pargs_ty⟩
       have hT1_eq : L.E[Γ] ⊢ T1' ≡ (srcF.pi HC.ret).subst ps_raw typ :=
         Defeq.uniqTy L.hE hΓ hT1_ty hHC_pargs_ty
       by_cases hlv0 : (L.E.get η).block.level = .zero
-      · exact sound_projType_prop hnl hL hLpp hLpf hLw2 hLdom hLguard hΓ hβ hsB hneuB hT1B
+      · exact sound_projType_prop hL hLpp hLpf hLw2 hLdom hLguard hΓ hρ hloc hsB hneuB hT1B
           hsRep hs_ind hst_neu'.right hneuBeta hps_raw hps_wf hresI hcoI hdec hlsI hlsFun
           hlenSargs hsargsRep hnpEq hidxLen.2 htakeEq hsargsRepTake rfl hsargsTyF hc_uniq
           hresC hcoC' hdeclC htyDen htyPT hlvLenC hTeleMatch0 hTeleMatch hctorInfo
           hT1Rep hT1_eq hlv0 ihPP hdCT hdIM hdPF ihPF hdWhnf2 ihWhnf2 hIsPi ihDom ihGuard hIO_proj
-      · exact sound_projType_nonprop hnl hLpf hLw2 hLdom hΓ hβ hsB hT1B hsRep hs_ind
+      · exact sound_projType_nonprop hLpf hLw2 hLdom hΓ hρ hloc hsB hT1B hsRep hs_ind
           hps_raw hΓpOk hresI hcoI hdec hc_uniq hTeleMatch hHC_wf hLevelLe
           hT1Rep hT1_eq hlv0 ihPF ihWhnf2 hIsPi ihDom
 
