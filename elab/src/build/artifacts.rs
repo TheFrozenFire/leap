@@ -123,14 +123,16 @@ impl Artifacts {
         let imports = self.direct[k].iter().map(|&(j, _)| {
             (j as u32, self.kernel[j].unwrap_or_else(|| panic!("{} imports {}, which the kernel does not have", self.names[k], self.names[j])))
         }).collect();
-        let partial_axioms = if self.partial_axioms.is_empty() {
-            Vec::new()
-        } else {
-            let current = modules.index(modules.name(k as u32)).expect("known module");
-            seen_as_axioms(&self.partial_axioms, modules, &modules.visible(current))
-        };
+        let partial_axioms = module_partial_axioms(&self.partial_axioms, modules, k as u32);
         NativeModule { index: k as u32, name: self.names[k].clone(), imports, partial_axioms }
     }
+}
+
+/// The exported partial axioms `all` the build's module `k` sees as axioms.
+pub(crate) fn module_partial_axioms(all: &[(u32, WireName)], modules: &crate::modules::Modules, k: u32) -> Vec<(u32, WireName)> {
+    if all.is_empty() { return Vec::new(); }
+    let current = modules.index(modules.name(k)).expect("known module");
+    seen_as_axioms(all, modules, &modules.visible(current))
 }
 
 /// The exported partial axioms `all` a module of view `view` sees as axioms: those of the modules it sees, but not

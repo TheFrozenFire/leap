@@ -978,8 +978,8 @@ pub struct Modules {
     /// The module the current declarations are of (`Meta::enter_module`).
     pub current: Option<u32>,
     closures: std::rc::Rc<std::cell::RefCell<im::HashMap<(u32, ImportAccess, bool), ModuleSet, rustc_hash::FxBuildHasher>>>,
-    /// Each module's `header_modules`, computed once.
-    headers: std::rc::Rc<std::cell::RefCell<im::HashMap<u32, std::rc::Rc<[u32]>, rustc_hash::FxBuildHasher>>>,
+    /// The last module's `header_modules`: the ones before it are not kept, as each holds its import closure.
+    headers: std::rc::Rc<std::cell::RefCell<Option<(u32, std::rc::Rc<[u32]>)>>>,
     /// The `module` files that import at the server level: `Elab.inServer` is set in their header-time options
     /// (`processHeaderCore`), or a program imports them at that level (`importModules (level := .server)`).
     server: crate::shared::Shared<rustc_hash::FxHashSet<u32>>,
@@ -1145,7 +1145,7 @@ impl Modules {
     /// all, meta), and whether it is a `module` file. Its index is returned.
     pub fn add_module(&mut self, name: Name, imports: &[(u32, bool, bool, bool)], is_module: bool) -> u32 {
         std::rc::Rc::make_mut(&mut self.closures);
-        std::rc::Rc::make_mut(&mut self.headers);
+        self.headers = Default::default();
         let m = self.imports.len() as u32;
         assert!(self.by_name.insert(name, m).is_none(), "a second module of one name");
         self.names.push(name);
@@ -1157,7 +1157,7 @@ impl Modules {
     /// on: `m`'s constants and entries stay `m`'s, and no importer sees them. Its index is returned.
     pub fn stand_in(&mut self, m: u32) -> u32 {
         std::rc::Rc::make_mut(&mut self.closures).get_mut().retain(|_, closure| !closure.contains(m));
-        std::rc::Rc::make_mut(&mut self.headers).get_mut().retain(|_, order| !order.contains(&m));
+        self.headers = Default::default();
         let n = self.imports.len() as u32;
         let name = self.names[m as usize];
         self.names.push(name);
@@ -1272,7 +1272,7 @@ impl Modules {
     pub fn set_server_level(&mut self, m: u32, server: bool) {
         if self.server.contains(&m) == server { return; }
         if server { self.server.insert(m); } else { self.server.remove(&m); }
-        self.headers.borrow_mut().remove(&m);
+        self.headers = Default::default();
     }
     /// The modules Lean's `importModulesCore` loads for module `m`'s imports, at the level Lean's frontend imports
     /// at (`processHeaderCore`: private for a file that is not a `module`, else server when `Elab.inServer` is set,
@@ -1347,13 +1347,13 @@ impl Modules {
     /// The modules module `m`'s environment has, in the order Lean's import adds them and their entries
     /// (`importModulesCore`'s `header.modules`, `effective_imports`), `m` last.
     pub fn header_modules(&self, m: u32) -> std::rc::Rc<[u32]> {
-        if let Some(order) = self.headers.borrow().get(&m) {
+        if let Some((last, order)) = &*self.headers.borrow() && *last == m {
             return order.clone();
         }
         let mut order: Vec<u32> = self.effective_imports(m).iter().map(|e| e.module).collect();
         order.push(m);
         let order: std::rc::Rc<[u32]> = order.into();
-        self.headers.borrow_mut().insert(m, order.clone());
+        *self.headers.borrow_mut() = Some((m, order.clone()));
         order
     }
     /// The modules of `v` in module `m`'s `header_modules` order, each with whether `v` sees its private part.
