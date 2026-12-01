@@ -421,6 +421,16 @@ impl Fns {
 }
 
 impl<C: Core> Sync<C> {
+    /// The current version's `seq`; `handles::LEAN` outside any.
+    pub(super) fn current_seq(&self) -> u64 {
+        self.versions.last().map_or(super::handles::LEAN, |v| v.seq)
+    }
+
+    /// Whether the version `seq` is the current one or one it descends from: the path holds versions by `seq`.
+    pub(super) fn on_path(&self, seq: u64) -> bool {
+        self.versions.binary_search_by_key(&seq, |v| v.seq).is_ok()
+    }
+
     pub(super) fn memory_counts(&self) -> serde_json::Value {
         serde_json::json!({"versions": self.versions.len(), "heldVersions": self.held.len(), "localContexts": self.lctx_of.len(),
             "convertedContexts": self.converted.len(), "contextSteps": self.converted_step.len(), "instanceArrays": self.insts_of.len()})
@@ -1478,16 +1488,26 @@ pub(super) fn expr_decl(user_name: O, lctx: O, insts: O, ty: O, kind: u8, num_sc
     }
 }
 
-/// Declare the universe metavariables named since the version `v` describes, at indices from the context's universe
-/// counter `counter`, and write the assignments of `check`, its open ones assigned since, and of those named.
-fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, v: (IdSet, IdSet, usize), mut check: Vec<u32>, counter: &mut usize,
-    written: &mut LevelWrites) -> R<(Obj<lean::MetavarContext>, IdSet, IdSet, usize)> {
+/// Declare the universe metavariables `reached` and those named since the version `v` describes on the current path,
+/// at indices from the context's universe counter `counter`, and write the assignments of `check`, its open ones
+/// assigned since, and of those declared.
+fn add_levels<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>, v: (IdSet, IdSet, usize), reached: Vec<u32>, mut check: Vec<u32>,
+    counter: &mut usize, written: &mut LevelWrites) -> R<(Obj<lean::MetavarContext>, IdSet, IdSet, usize)> {
     let (mut m, (mut lmvars, mut lopen, mut llog)) = (m, v);
+    let mut reached = reached.into_iter();
     // Assigned values may name further universe metavariables, which the log then lists.
     loop {
-        while llog < rt.host.hs.named_levels.log.len() {
-            let i = rt.host.hs.named_levels.log[llog];
-            llog += 1;
+        while let Some(i) = reached.next().or_else(|| {
+            // A universe metavariable exposed on a branch the current context does not descend from is not one its
+            // terms can mention.
+            let levels = &rt.host.hs.named_levels;
+            while llog < levels.log.len() {
+                let (i, at) = (levels.log[llog], levels.exposed_in[llog]);
+                llog += 1;
+                if at == super::handles::LEAN || rt.host.sync.on_path(at) { return Some(i); }
+            }
+            None
+        }) {
             if lmvars.insert(i) {
                 let depth = rt.elab().m.lmvar_depth(i);
                 let index = rt.host.sync.level_indices.declare(i, counter);
@@ -1890,7 +1910,7 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
         };
         rt.host.hs.retain_variable_name(unsafe { Ref::from_raw(k) });
         rt.host.hs.lmvar_name.insert(j, k);
-        rt.host.hs.named_levels.seen.insert(j);
+        rt.host.hs.named_levels.seen.insert(j, super::handles::LEAN);
         rt.host.sync.level_indices.set(j, index);
         rt.host.hs.bind_lean_mvar(k, j, true);
         lmvars.insert(j);
@@ -2195,7 +2215,9 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     // out of the returned term, a metavariable type, or its local context.
     let mut universe: Vec<_> = universe.into_iter().collect();
     universe.sort_unstable();
-    for i in universe { super::handles::lmvar_name(&mut rt.host, i); }
+    for &i in &universe { super::handles::lmvar_name(&mut rt.host, i); }
+    let reached: Vec<u32> = universe.into_iter().filter(|i| !rt.host.sync.versions[top].lmvars.contains(i)).collect();
+    levels_new |= !reached.is_empty();
     levels_new |= rt.host.hs.named_levels.log.len() > rt.host.sync.versions[top].llog;
     // Lean's own metavariables the engine has no declaration of (`meta::UNDECLARED`) keep Lean's.
     let mut decls: Vec<u32> = reach.iter().copied()
@@ -2250,7 +2272,7 @@ fn write_back_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: Obj<lean::MetavarContext>
     } else {
         (m, lv, lfresh)
     };
-    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv, lfresh, &mut lcounter, &mut written)?;
+    let (m, lmvars, lopen, llog) = add_levels(rt, m, lv, reached, lfresh, &mut lcounter, &mut written)?;
     if extends_version {
         let x = LevelExtension { base, l_decls: m.borrow().l_decls().to_owned().erase(), l_assignment: m.borrow().l_assignment().to_owned().erase(),
             lmvars: lmvars.clone(), lopen: lopen.clone(), llog, lcounter, declared: written.declared, assigned: written.assigned };
