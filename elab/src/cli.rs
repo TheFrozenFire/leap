@@ -4507,9 +4507,11 @@ mod tests {
         std::os::unix::fs::symlink("releases/v0.1.1", tmp.path().join("current")).unwrap();
 
         assert_eq!(super::installed_release_tag(tmp.path()), Some("v0.1.1".into()));
+        // What the old release occupies on disk: its file's blocks, whatever the filesystem's block size.
+        let on_disk = { use std::os::unix::fs::MetadataExt; std::fs::metadata(r0.join("bin")).unwrap().blocks() * 512 };
         let (removed, freed) = super::prune_old_releases(tmp.path(), "v0.1.1").unwrap();
         assert_eq!(removed, 1);
-        assert_eq!(freed, 512);
+        assert_eq!(freed, on_disk);
         assert!(!r0.exists());
         assert!(r1.exists());
     }
