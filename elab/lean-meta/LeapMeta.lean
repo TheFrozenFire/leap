@@ -5307,7 +5307,11 @@ unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) 
   if let some (.thmInfo t) := m.constants[n]? then
     if (t.type.find? DiscrTree.hasNoindexAnnotation).isSome then
       for inv in [false, true] do
-        let keys? ← try some <$> (stockSimpKeys t inv).run' catch _ => pure none
+        let keys? ← try some <$> (stockSimpKeys t inv).run' catch e => do
+          -- A theorem stock's `mkSimpTheoremFromConst` refuses has no record; `LEAP_STOCK_RECORDS_TRACE` says why ours did.
+          if (← IO.getEnv "LEAP_STOCK_RECORDS_TRACE").isSome then
+            emit [("stockRecordsTrace", Json.str s!"{n} inv {inv}: {← e.toMessageData.toString}")]
+          pure none
         if let some keys := keys? then
           emit [("noIndex", j), ("inv", toJson inv),
             ("keys", Json.arr (keys.map fun ks => toJson (ks.map keyToString)))]
