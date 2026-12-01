@@ -329,16 +329,15 @@ theorem check_quotient_type_sound (W : World) (hPinD2 : PinD2StringFallback W)
         (lb : alloc.vec.Vec (U32 × U32)),
       WorldMatches W { ck.en with t := t', locals := lv, local_binders := lb } →
       Inv W G Δ { ck.en with t := t', locals := lv, local_binders := lb })
-    (hnf : ¬ HasFree W d.ty)
     (h : quotient.check_quotient_type ck d kind quot mk eq u v = ok (.Ok (), ck')) :
     T = quotSigRaw kind quot mk eq u v ∧
-      ∃ ck6, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ (WorldMatches W ck6.en →
+      ∃ ck6, Grown ck ck6 ∧ ck6.en.locals.val ≠ [] ∧ (WorldMatches W ck6.en → ¬ HasFree W d.ty →
         ∃ τ u', ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧ Δ0.depth = Δ.depth ∧
           Δ0.params = Δ.params ∧ Δ0.scope = Δ.scope ∧ Δ0.unsafe_ = Δ.unsafe_ ∧
           Δ0.partial_ = Δ.partial_ ∧
           Derives W Δ0 (.infer .full CEnv.empty d.ty τ) ∧ Derives W Δ0 (.whnf τ (.sort u'))) := by
   obtain ⟨hT, ck6, l, hg, hne, hinf⟩ := check_quotient_type_sig hok hty h
-  refine ⟨hT, ck6, hg, hne, fun hw => ?_⟩
+  refine ⟨hT, ck6, hg, hne, fun hw hnf => ?_⟩
   obtain ⟨t6, lv, lb, xs, rfl, _⟩ := hg
   obtain ⟨_, _, _, _, _, τ, u', Δ0, hD⟩ :=
     infer_sort_closed_sound W hPinD2 (hgrown t6 lv lb hw) hnf hinf

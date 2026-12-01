@@ -778,7 +778,7 @@ theorem forall2_lvl_functional {levels : Nat → Option level_ast.Univ} :
 
 /-- The terms' instantiation memo substitutes the levels of its keys for the recorded instance. -/
 def InstOK (t : term.Terms) : Prop :=
-  ∀ vals, List.Forall₂ (LvlEval (arenaCell t.u.levels)) t.instance_levels.val vals →
+  ∃ vals, List.Forall₂ (LvlEval (arenaCell t.u.levels)) t.instance_levels.val vals ∧
     CacheInst t t.instance_params.val vals t.instantiated
 
 private theorem extend_val {v v' : alloc.vec.Vec U32} {sl : Slice U32}
@@ -864,18 +864,15 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
           intro c1 v1 v3 out hc1 hv1 hv3 hgo
           obtain ⟨hg, hok', hw', hc', hr'⟩ := inst_go_ok ps us vals _ e c1 out hgo hok hw hvals
             (cache_empty _ _ _ hc1)
-          refine ⟨hg.1, hg.2.1, hok', hw', fun vals' hv' => ?_, hr'⟩
-          have hpar : out.2.1.instance_params.val = ps.val := by rw [hg.2.2.2.1]; exact hv1
-          have hlev : out.2.1.instance_levels.val = us.val := by rw [hg.2.2.2.2]; exact hv3
-          have heq : vals' = vals := by
-            change List.Forall₂ _ out.2.1.instance_levels.val vals' at hv'
-            rw [hlev] at hv'
-            exact forall2_lvl_functional hv'
-              (hvals.imp (fun _ _ h => h.mono (fun i x hx => hg.2.1 i x hx)))
-          subst heq
-          change CacheInst out.2.1 out.2.1.instance_params.val vals' out.2.2
-          rw [hpar]
-          exact hc'
+          refine ⟨hg.1, hg.2.1, hok', hw', ⟨vals, ?_, ?_⟩, hr'⟩
+          · have hlev : out.2.1.instance_levels.val = us.val := by rw [hg.2.2.2.2]; exact hv3
+            change List.Forall₂ _ out.2.1.instance_levels.val vals
+            rw [hlev]
+            exact hvals.imp (fun _ _ h => h.mono (fun i x hx => hg.2.1 i x hx))
+          · have hpar : out.2.1.instance_params.val = ps.val := by rw [hg.2.2.2.1]; exact hv1
+            change CacheInst out.2.1 out.2.1.instance_params.val vals out.2.2
+            rw [hpar]
+            exact hc'
         split at h
         · rename_i hb2t
           obtain ⟨c1, hc1, h⟩ := bind_eq_ok h
@@ -911,25 +908,24 @@ theorem instantiate_levels_ok {t t' : term.Terms} {e r : U32} {ps us : Slice U32
             have hlev : t.instance_levels.val = us.val := by
               have := (vec_ne_u32 hb3).not.mp hb3f; simpa using this
             have hc0 : CacheInst { t with instantiated := hm1 } ps.val vals t.instantiated := by
-              have := hinst vals (by rw [hlev]; exact hvals)
+              obtain ⟨vals0, hv0, this⟩ := hinst
+              have heq : vals0 = vals := forall2_lvl_functional (by rw [hlev] at hv0; exact hv0) hvals
+              subst heq
               rw [hpar] at this
               exact this
             obtain ⟨hg, hok', hw', hc', hr'⟩ :=
               inst_go_ok ps us vals _ e t.instantiated _ hgo hok hw hvals hc0
-            refine ⟨hg.1, hg.2.1, hok', hw', fun vals' hv' => ?_, hr'⟩
-            have heq : vals' = vals := by
-              change List.Forall₂ _ self1.instance_levels.val vals' at hv'
-              rw [hg.2.2.2.2] at hv'
-              change List.Forall₂ _ t.instance_levels.val vals' at hv'
-              rw [hlev] at hv'
-              exact forall2_lvl_functional hv'
-                (hvals.imp (fun _ _ h => h.mono (fun i x hx => hg.2.1 i x hx)))
-            subst heq
-            change CacheInst self1 self1.instance_params.val vals' cache1
-            rw [hg.2.2.2.1]
-            change CacheInst self1 t.instance_params.val vals' cache1
-            rw [hpar]
-            exact hc'
+            refine ⟨hg.1, hg.2.1, hok', hw', ⟨vals, ?_, ?_⟩, hr'⟩
+            · change List.Forall₂ _ self1.instance_levels.val vals
+              rw [hg.2.2.2.2]
+              change List.Forall₂ _ t.instance_levels.val vals
+              rw [hlev]
+              exact hvals.imp (fun _ _ h => h.mono (fun i x hx => hg.2.1 i x hx))
+            · change CacheInst self1 self1.instance_params.val vals cache1
+              rw [hg.2.2.2.1]
+              change CacheInst self1 t.instance_params.val vals cache1
+              rw [hpar]
+              exact hc'
     · rename_i hp
       cases Result.ok_injective h
       exact ⟨ArenaExtends.refl _, ArenaExtends.refl _, hok, hw, hinst, fun raw hraw =>
@@ -950,8 +946,14 @@ theorem ScopeOnly.trans {a b c : term.Terms} (h1 : ScopeOnly a b) (h2 : ScopeOnl
 theorem InstOK.scope_grow {t t' : term.Terms} (h : InstOK t) (hs : ScopeOnly t t')
     (hx : ArenaExtends t.scope.nodes t'.scope.nodes) : InstOK t' := by
   rw [hs]
-  intro vals hv
-  exact (h vals hv).mono hx (ArenaExtends.refl _)
+  obtain ⟨vals, hv, hc⟩ := h
+  exact ⟨vals, hv, hc.mono hx (ArenaExtends.refl _)⟩
+
+/-- Adding levels keeps the instantiation memo. -/
+theorem InstOK.level_grow {t : term.Terms} {u : term.Universes} (h : InstOK t)
+    (hx : ArenaExtends t.u.levels u.levels) : InstOK { t with u := u } := by
+  obtain ⟨vals, hv, hc⟩ := h
+  exact ⟨vals, hv.imp (fun _ _ h => h.mono (fun i x hc => hx i x hc)), hc.mono (ArenaExtends.refl _) hx⟩
 
 theorem terms_node_scope {t t' : term.Terms} {n : expr_ast.Node} {i : U32}
     (h : term.Terms.node t n = ok (i, t')) : ScopeOnly t t' := terms_node_shape h
@@ -1053,6 +1055,18 @@ theorem abstract_free_scope {t t' : term.Terms} {e var depth r : U32}
     obtain ⟨i, _, h⟩ := bind_eq_ok h
     cases Result.ok_injective h
     exact (terms_node_scope hnode).trans rfl
+
+/-- `Terms::level` interns one level node, keeping the store invariant and the instantiation memo. -/
+theorem terms_level_ok {t t' : term.Terms} {n : level_ast.Univ} {r : U32}
+    (hok : StoreOK t.u.levels t.scope) (hw : LevelArenaWF t.u.levels) (hinst : InstOK t)
+    (h : term.Terms.level t n = ok (r, t')) :
+    t' = { t with u := t'.u } ∧ StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧
+      ArenaExtends t.u.levels t'.u.levels ∧ arenaCell t'.u.levels r.val = some n := by
+  unfold term.Terms.level at h
+  obtain ⟨⟨i, u⟩, hu, h⟩ := bind_eq_ok h
+  obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+  obtain ⟨hw', hx, hc⟩ := universes_level_spec hw hu
+  exact ⟨rfl, hok.mono_levels hx hw'.mem, hw', hinst.level_grow hx, hx, hc⟩
 
 #print axioms instantiate_levels_ok
 
