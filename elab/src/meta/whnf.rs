@@ -1320,7 +1320,7 @@ impl Meta {
             }
         }
         let (k, r, ep, t) = self.whnf_memo[slot];
-        if !variant && k == e.0 && t == self.transparency && ep == self.assign_epoch {
+        if !variant && k == e.0 && t == self.transparency && ep == self.state_id() {
             // A syntactically metavariable-free term reaches this memo through a let value. Its callers must
             // retain that dependency rather than putting their result in the permanent cache.
             self.whnf_let_mvar |= use_cache;
@@ -1344,7 +1344,7 @@ impl Meta {
                 self.caches.whnf.insert((e, self.transparency, bits), r);
             }
         } else if !variant {
-            self.whnf_memo[slot] = (e.0, r.0, self.assign_epoch, self.transparency);
+            self.whnf_memo[slot] = (e.0, r.0, self.state_id(), self.transparency);
         }
         Ok(r)
     }

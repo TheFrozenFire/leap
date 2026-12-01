@@ -169,7 +169,7 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     let native = cx.artifacts.native(k, modules);
     meta.kernel.as_mut().expect("checkpoint imports use the kernel").import_section(native.clone(), at.clone())
         .unwrap_or_else(|e| panic!("{module}: installing its kernel section: {e}"));
-    meta.root_kernels.sources.imported.push((native, at));
+    meta.root_kernels.sources.imported.push((crate::kernel::worker::NativeModule { partial_axioms: Vec::new(), ..native }, at));
     meta.root_kernels.sources.partial_axioms = cx.artifacts.partial_axioms().to_vec();
     cx.artifacts.set_kernel(k, kernel_hash);
     let meta = &mut cx.e.m;
@@ -274,6 +274,9 @@ pub(super) struct Zygote<'a> {
     trace: fs::File,
     /// The kernel workers it forked.
     kernels: usize,
+    /// The lanes' root, where its kernel images are written ([`Zygote::restage_kernel`]), and how many it wrote.
+    root: std::path::PathBuf,
+    restages: usize,
     /// The modules whose processes' learned functions it took.
     learned: rustc_hash::FxHashSet<String>,
     /// The modules whose processes' parser reports it read.
@@ -298,7 +301,8 @@ impl<'a> Zygote<'a> {
         let progress = fs::File::options().create(true).write(true).append(true)
             .open(cx.out.join("progress.jsonl")).expect("the build's progress stream");
         let n = layout.names.len();
-        Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, learned: Default::default(), cache,
+        Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
+            learned: Default::default(), cache,
             uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), progress, reported: vec![false; n] }
     }
 
@@ -412,10 +416,33 @@ impl<'a> Zygote<'a> {
         if installed {
             self.cx.e.m.st.ex.release_file_pages();
             crate::elab::lean_meta::note_file_mappings();
+            self.restage_kernel();
         }
         self.cx.e.m.info.index_namespaces();
         self.absorb_learned();
         self.absorb_parser_reports();
+    }
+
+    /// Once the kernel sections its kernel worker replayed since its image pass [`restage_threshold`], replace the
+    /// worker by one that maps an image of all it installed ([`crate::kernel::worker::BuildKernel::restage`]): the
+    /// lanes forked after take their kernel workers from it. A restage that fails leaves the worker as it was.
+    fn restage_kernel(&mut self) {
+        let Some(kernel) = self.cx.e.m.kernel.as_mut() else { return };
+        let replayed = kernel.replayed_since_image();
+        if replayed < restage_threshold() { return; }
+        self.restages += 1;
+        let image = self.root.join(format!("kernel-{}.image", self.restages));
+        let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
+        match kernel.restage(&image) {
+            Ok(()) => {
+                let unit = serde_json::json!({"unit": format!("kernel-restage-{}", self.restages), "module": null, "stage": "restore",
+                    "instructions": crate::instr::count_with_workers() - start.0, "cycles": crate::instr::cycles_with_workers() - start.1,
+                    "after": [], "resource": "zygote"});
+                std::io::Write::write_all(&mut self.trace, format!("{unit}\n").as_bytes()).expect("write the zygote's trace");
+                eprintln!("kernel restage {}: {} MiB of sections replayed since the last image", self.restages, replayed >> 20);
+            }
+            Err(e) => eprintln!("kernel restage {} skipped: {e}", self.restages),
+        }
     }
 
     /// Read the parser declarations the processes that finished since read ([`save_parser_report`]), so that the
@@ -925,4 +952,11 @@ pub(super) fn save_parser_report(dir: &Path, module: &str, report: &str) {
     fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
     let (path, tmp) = (dir.join(format!("{module}.parsers")), dir.join(format!("{module}.parsers.tmp")));
     fs::write(&tmp, report).and_then(|_| fs::rename(&tmp, &path)).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+}
+
+/// The bytes of kernel sections a zygote's kernel worker replays before it restages ([`Zygote::restage_kernel`]):
+/// `LEAP_KERNEL_RESTAGE_BYTES`, which `bench/restage-check.sh` and the fixture build tests set small to restage every few
+/// modules, or by default 64 MiB.
+fn restage_threshold() -> u64 {
+    std::env::var("LEAP_KERNEL_RESTAGE_BYTES").map_or(64 << 20, |v| v.parse().expect("LEAP_KERNEL_RESTAGE_BYTES is a number of bytes"))
 }

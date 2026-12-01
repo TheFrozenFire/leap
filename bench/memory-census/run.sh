@@ -18,7 +18,7 @@ first=$(awk -v p="$p" '$1 == p {print $2; exit}' "$tree/bench/file-build/guards.
 LEAP_BUILD_LANES=1 "${args[@]}" "$work/warm" "$first" > "$dest/warm.log" 2>&1
 echo "CPU $(awk -F ': ' '/model name/ {print $2; exit}' /proc/cpuinfo), $(nproc) cores, $(awk '/MemTotal/ {printf "%.0f", $2/1048576}' /proc/meminfo) GiB" > "$dest/machine.txt"
 start=$(date +%s)
-LEAP_BUILD_LANES=$lanes "${args[@]}" "$work/b" > "$dest/build.log" 2>&1 & build=$!
+LEAP_LOG_STARTUP=1 LEAP_BUILD_LANES=$lanes "${args[@]}" "$work/b" > "$dest/build.log" 2>&1 & build=$!
 # The zygote's pages its lanes copy, by page map (root reads the page frames).
 sudo -n python3 -B "$tree/bench/memory-census/cow.py" "$build" "$dest/cow.jsonl" & cow=$!
 python3 -B "$tree/bench/memory-census/census.py" "$build" "$dest/census.jsonl"

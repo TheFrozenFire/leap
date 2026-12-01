@@ -471,3 +471,18 @@ fn lean_command_elaborates_parser_declaration() {
         ("CompPoly", include_str!("../fixtures/tagged_region_root.lean")),
     ]);
 }
+
+/// Unifying a `let`-bound structure through a projection chain must reuse `defeq_local` across
+/// rolled-back speculative checkpoints instead of re-evaluating the chain exponentially.
+#[test]
+fn let_subalgebra_tc_stays_within_stock_budget() {
+    check_project(&[("CompPoly", include_str!("../fixtures/let_subalgebra_tc_budget.lean"))]);
+}
+
+/// `cmd₁ in cmd₂` and `mutual` preambles run their inner commands with nested deriving handlers so
+/// instances derived in `cmd₁` (e.g. `deriving instance Repr for ModuleDoc in inductive … deriving Repr`)
+/// are visible to `cmd₂` and its deriving handlers.
+#[test]
+fn deriving_instance_in_command_visible_to_body_deriving() {
+    check_project(&[("CompPoly", include_str!("../fixtures/deriving_in_cmd.lean"))]);
+}
