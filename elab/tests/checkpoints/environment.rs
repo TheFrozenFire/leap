@@ -757,16 +757,9 @@ fn a_restaged_kernel_worker_builds_what_one_that_never_restages_builds() {
     }
 }
 
-/// A module sees the initializers of its import closure alone: the dependency set's modules it does not import
-/// registered none of their options and simp sets for it.
-#[test]
-fn initializers_of_unimported_dependencies_do_not_run() {
-    check_project(&[("CompPoly", include_str!("../fixtures/initializers_unimported_dependency.lean"))]);
-}
-
-/// In one lane, each module's process starts from the dependencies alone: a module built after a sibling it does not
-/// import sees neither the option the sibling registers nor the parser alias the sibling's import registers, and their
-/// importer sees both.
+/// A module sees the initializers of its import closure alone. In one lane, a module built after a sibling it does not
+/// import sees neither the option the sibling registers nor what the dependency modules the sibling imports register
+/// (a parser alias, an option, a simp set), and their importer sees them.
 #[test]
 fn a_sibling_module_s_initializers_do_not_leak() {
     check_project(&[
