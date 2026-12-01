@@ -5224,16 +5224,18 @@ where
 
 end StockModule
 
-/-- The keys of the simp theorems `mkSimpTheoremFromConst n (inv := inv)` makes of the theorem `t`, from its statement
+/-- The keys of the simp theorems `mkSimpTheoremFromConst t.name (inv := inv)` makes of the theorem `t`, from its statement
 `t.type` (the auxiliary lemmas' statements are the ones `preprocess` makes of it). -/
-def stockSimpKeys (n : Name) (t : TheoremVal) (inv : Bool) : MetaM (Array (Array DiscrTree.Key)) :=
+def stockSimpKeys (t : TheoremVal) (inv : Bool) : MetaM (Array (Array DiscrTree.Key)) :=
   withSimpGlobalConfig do
-    let val := mkConst n (t.levelParams.map mkLevelParam)
     unless (← isProp t.type) do
       throwError "Invalid simp theorem: Expected a proposition, but found{indentExpr t.type}"
     if inv || (← shouldPreprocess t.type) then
-      (← preprocess val t.type inv (isGlobal := true)).toArray.mapM fun (_, type) =>
-        return (← mkSimpTheoremKeys type (noIndexAtArgs := false)).1
+      -- The keys are the statement's: a hypothesis of it stands for the theorem, which the environment may lack (a
+      -- private auxiliary lemma of the module's).
+      withLocalDeclD `h t.type fun h => do
+        (← preprocess h t.type inv (isGlobal := true)).toArray.mapM fun (_, type) =>
+          return (← mkSimpTheoremKeys type (noIndexAtArgs := false)).1
     else
       return #[(← mkSimpTheoremKeys t.type (noIndexAtArgs := false)).1]
 
@@ -5305,7 +5307,7 @@ unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) 
   if let some (.thmInfo t) := m.constants[n]? then
     if (t.type.find? DiscrTree.hasNoindexAnnotation).isSome then
       for inv in [false, true] do
-        let keys? ← try some <$> (stockSimpKeys n t inv).run' catch _ => pure none
+        let keys? ← try some <$> (stockSimpKeys t inv).run' catch _ => pure none
         if let some keys := keys? then
           emit [("noIndex", j), ("inv", toJson inv),
             ("keys", Json.arr (keys.map fun ks => toJson (ks.map keyToString)))]
