@@ -7039,6 +7039,7 @@ pub fn run_initializers<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<Result<()
         if j == i { dec(*s); }
         j != i
     });
+    rt.host.exts.imported_states.retain(|&(_, j), _| j != i);
     forget_states(rt);
     rt.host.exts.realizations.finish_initializers(module);
     r

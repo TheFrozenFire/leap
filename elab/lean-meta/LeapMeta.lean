@@ -4583,9 +4583,6 @@ def substituteInfoTrees (ts : Array Elab.InfoTree) (ids : Array MVarId) (vals : 
   let a : PersistentHashMap MVarId Elab.InfoTree := (ids.zip vals).foldl (fun m (i, t) => m.insert i t) {}
   ts.map (·.substitute a)
 
-/-- Every linter registered: the meta layer runs the initializers of all the build's modules. -/
-initialize allLintersRef : IO.Ref (Array Command.Linter) ← IO.mkRef #[]
-
 /-- Apply the ambiguous-open linter to an identifier and its resolved namespaces. -/
 def lintOpenNamespace : Command.CommandElab := fun stx => do
   Linter.checkAmbiguousOpen ⟨stx[0]⟩ (stx[1].getArgs.toList.map Syntax.getId)
@@ -4645,19 +4642,11 @@ def runHeaderChecks (env : Environment) (opts : Options) (header : Syntax) : IO 
   let messages := checkModuleNamePortability env.mainModule inputCtx header.startPos messages
   commitMessages initial messages
 
-/-- Lean's linters for elaborating a module whose environment is `env`, as a `lean` process elaborating it has
-them: Lean's own (builtin) ones and those its imports declare. -/
-def scopeLinters (env : Environment) : IO Unit := do
+/-- The file frontend's linter state at the start of a module's elaboration, as a `lean` process starts it. -/
+def resetFrontendLinters (_ : Unit) : IO Unit := do
   frontendLintCommands.set #[]
   frontendLinterStates.set none
   frontendCodeQualityEntryTasks.set #[]
-  let all ← allLintersRef.get
-  let all := all ++ (← Command.lintersRef.get).filter fun l => !all.any (·.name == l.name)
-  allLintersRef.set all
-  let core (m : Name) := [`Lean, `Init, `Std].contains m.getRoot
-  Command.lintersRef.set <| all.filter fun l => match privateModule? l.name with
-    | some m => core m || (env.getModuleIdx? m).isSome
-    | none => core l.name || env.contains l.name
 
 /-- The trees of `s`'s info state and `s` with them replaced by `ts`. -/
 def commandInfoTrees (s : Command.State) : Array Elab.InfoTree := s.infoState.trees.toArray

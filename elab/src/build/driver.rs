@@ -306,7 +306,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     };
     // A running program may import any module of its set at run time (`Lean.importModules`): its run maps them all, and
     // runs at start the initializers of its static imports alone.
-    let (roots, startup) = if run_main.is_some() {
+    let (roots, startup_roots) = if run_main.is_some() {
         crate::elab::lean_meta::set_running_program();
         (layout.names[..full_deps].to_vec(), static_roots)
     } else { (static_roots, crate::elab::lean_meta::STOCK_STARTUP_ROOTS.map(String::from).to_vec()) };
@@ -350,7 +350,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
             },
         ));
     }
-    crate::elab::lean_meta::set_build_imports(&roots, startup, &layout.names[full_deps..], images, parser_bootstrap.is_some() || toolchain);
+    crate::elab::lean_meta::set_build_imports(&roots, startup_roots, &layout.names[full_deps..], images, parser_bootstrap.is_some() || toolchain);
     eprintln!("dependency snapshot prepared: {:.3} G instructions", (crate::instr::count_with_workers() - dependency_start) as f64 / 1e9);
     let i0 = crate::instr::raw();
     phase = i0;

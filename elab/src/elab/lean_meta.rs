@@ -2879,13 +2879,12 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
             Err(e) => env::io_error_trap(rt, e, "the imports' initializers"),
         })
         .and_then(|()| env::environment(rt, module))
-        // The linters of the module's imports (`Leap.scopeLinters`).
         .and_then(|env| {
             options::apply_module(rt, &env)?;
-            let env = options::install_package(rt, env)?;
-            rt.call(rt.host.info_fns.scope_linters, &[env.into_object() as u64, bx(0) as u64])
+            drop(options::install_package(rt, env)?);
+            rt.call(rt.host.info_fns.reset_frontend_linters, &[bx(0) as u64, bx(0) as u64])
         })
-        .and_then(|out| env::est_value(rt, out as O, "the module's linters").map(dec))
+        .and_then(|out| env::est_value(rt, out as O, "the frontend's linter state").map(dec))
         .map_err(|Trap(t)| format!("meta layer: {t}"));
     r
 }
