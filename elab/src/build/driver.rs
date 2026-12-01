@@ -565,7 +565,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                 cache_key(&layout, &base, &set_hashes, k, settings.as_deref().map_or("", |raw| raw.get()), |j| cx.artifacts.artifact(j))
             });
             let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
-                let entry = cache.lookup(key)?;
+                let entry = cache.lookup(key, &layout.files[k])?;
                 cache.fetch(&entry.artifact, &cx.artifacts.dir);
                 Some(entry)
             });
@@ -602,7 +602,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                     }
                 }
                 if let (Some(cache), Some(key), Status::Built { .. }) = (&cache, &key, &s) {
-                    cache.record(key, &cx.artifacts.hash(k), &messages, &reads, &cx.artifacts.dir);
+                    cache.record(key, &cx.artifacts.hash(k), &messages, &reads, &layout.files[k], &cx.artifacts.dir);
                 }
                 // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
                 if let Some(args) = run_main && only.first().is_some_and(|t| t == m)

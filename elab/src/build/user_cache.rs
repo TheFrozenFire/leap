@@ -61,8 +61,10 @@ impl UserCache {
         &self.store
     }
 
-    /// The entry of `key`, when the store has its artifact and the files the module read are unchanged.
-    pub(crate) fn lookup(&self, key: &Hash) -> Option<Entry> {
+    /// The entry of `key`, when the store has its artifact and the files the module read are unchanged: those its entry
+    /// names relative to the directory of the module's source `source`, as [`UserCache::record`] keeps them, so that an
+    /// entry another machine's build made serves a checkout of the same package anywhere.
+    pub(crate) fn lookup(&self, key: &Hash, source: &Path) -> Option<Entry> {
         let path = self.index.join(crate::artifact::hex(key));
         let text = match std::fs::read_to_string(&path) {
             Ok(text) => text,
@@ -78,8 +80,9 @@ impl UserCache {
         let mut reads = Vec::new();
         for read in entry["reads"].as_array().expect("an index entry's reads") {
             let [file, hash] = [0, 1].map(|i| read[i].as_str().expect("a read file and its hash"));
-            if std::fs::read(file).map_or(true, |bytes| blake3::hash(&bytes).to_hex().as_str() != hash) { return None; }
-            reads.push(PathBuf::from(file));
+            let file = source.parent().expect("a source's directory").join(file);
+            if std::fs::read(&file).map_or(true, |bytes| blake3::hash(&bytes).to_hex().as_str() != hash) { return None; }
+            reads.push(file);
         }
         Some(Entry { artifact, messages: entry["messages"].as_str().expect("an index entry's messages").to_owned(), reads })
     }
@@ -90,19 +93,30 @@ impl UserCache {
     }
 
     /// Record the artifact `artifact` of the build's store `build` as `key`'s, with the module's messages `messages` and
-    /// the files `reads` its elaboration read.
-    pub(super) fn record(&self, key: &Hash, artifact: &Hash, messages: &str, reads: &[PathBuf], build: &Path) {
+    /// the files `reads` its elaboration read, each relative to the directory of the module's source `source`.
+    pub(super) fn record(&self, key: &Hash, artifact: &Hash, messages: &str, reads: &[PathBuf], source: &Path, build: &Path) {
         link(&crate::artifact::path(build, artifact), &crate::artifact::path(&self.store, artifact));
         let path = self.index.join(crate::artifact::hex(key));
         let staging = path.with_extension(format!("{}.tmp", std::process::id()));
+        let dir = source.parent().expect("a source's directory");
         let reads: Vec<[String; 2]> = reads.iter().filter_map(|file| {
             let bytes = std::fs::read(file).ok()?;
-            Some([file.display().to_string(), blake3::hash(&bytes).to_hex().to_string()])
+            Some([relative(dir, file).display().to_string(), blake3::hash(&bytes).to_hex().to_string()])
         }).collect();
         let entry = serde_json::json!({"artifact": crate::artifact::hex(artifact), "messages": messages, "reads": reads});
         std::fs::write(&staging, entry.to_string()).unwrap_or_else(|e| panic!("{}: {e}", staging.display()));
         std::fs::rename(&staging, &path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
     }
+}
+
+/// `path` (absolute) relative to the directory `dir` (absolute): `..` for each of `dir`'s components past their common
+/// prefix, then the rest of `path`.
+fn relative(dir: &Path, path: &Path) -> PathBuf {
+    let (a, b): (Vec<_>, Vec<_>) = (dir.components().collect(), path.components().collect());
+    let common = a.iter().zip(&b).take_while(|(x, y)| x == y).count();
+    let mut out: PathBuf = std::iter::repeat_n(std::path::Component::ParentDir, a.len() - common).collect();
+    out.extend(&b[common..]);
+    out
 }
 
 /// `to` as a hard link to `from`, or a copy across filesystems, unless it exists; a copy is written beside its place and
@@ -141,11 +155,36 @@ mod tests {
         std::fs::write(&file, b"an artifact").unwrap();
         let (base, imports) = ([1; 32], [[2; 32]]);
         let other = UserCache::key_of("another build", &base, "M", b"def x := 1", "[]", &imports);
-        cache.record(&other, &artifact, "", &[], &build);
-        assert!(cache.lookup(&other).is_some());
+        cache.record(&other, &artifact, "", &[], &root.join("M.lean"), &build);
+        assert!(cache.lookup(&other, &root.join("M.lean")).is_some());
         let own = UserCache::key(&base, "M", b"def x := 1", "[]", &imports);
         assert_eq!(own, UserCache::key_of(env!("LEAP_BUILD_ID"), &base, "M", b"def x := 1", "[]", &imports));
-        assert!(cache.lookup(&own).is_none(), "another binary's entry serves this one");
+        assert!(cache.lookup(&own, &root.join("M.lean")).is_none(), "another binary's entry serves this one");
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    /// A module's read files are kept relative to its source: the entry serves a checkout of the package elsewhere,
+    /// with the files there, and misses when one of them changed.
+    #[test]
+    fn reads_follow_the_checkout() {
+        let root = std::env::temp_dir().join(format!("leap-user-cache-reads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        let cache = UserCache { store: root.join("artifacts"), index: root.join("index") };
+        let build = root.join("build");
+        for dir in [&cache.store, &cache.index, &build, &root.join("a/pkg/Src"), &root.join("a/pkg/js"), &root.join("b/pkg/Src"), &root.join("b/pkg/js")] {
+            std::fs::create_dir_all(dir).unwrap();
+        }
+        let artifact = *blake3::hash(b"an artifact").as_bytes();
+        let file = crate::artifact::path(&build, &artifact);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"an artifact").unwrap();
+        for side in ["a", "b"] { std::fs::write(root.join(side).join("pkg/js/widget.js"), "widget").unwrap(); }
+        let key = [3; 32];
+        cache.record(&key, &artifact, "", &[root.join("a/pkg/js/widget.js")], &root.join("a/pkg/Src/M.lean"), &build);
+        let entry = cache.lookup(&key, &root.join("b/pkg/Src/M.lean")).expect("the entry from the other checkout");
+        assert_eq!(entry.reads, [root.join("b/pkg/Src/../js/widget.js")]);
+        std::fs::write(root.join("b/pkg/js/widget.js"), "changed").unwrap();
+        assert!(cache.lookup(&key, &root.join("b/pkg/Src/M.lean")).is_none(), "a changed read file");
         std::fs::remove_dir_all(&root).unwrap();
     }
 }

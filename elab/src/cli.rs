@@ -1826,7 +1826,7 @@ impl Workspace {
                 std::fs::remove_dir_all(&first).expect("remove the earlier build");
             }
         }
-        if base.is_some() { self.keep(&dependencies); }
+        if base.is_some() || dependencies.is_empty() { self.keep(&dependencies); }
         let base = base.unwrap_or_else(|| self.base.clone());
         let out = self.state.join("build");
         let all_wanted: Vec<&crate::build::plan::Module> = plan.modules.iter().collect();
@@ -1893,7 +1893,7 @@ impl Workspace {
             if let Some(j) = cfg.jobs {
                 build.env("LEAP_BUILD_LANES", j.to_string());
             }
-            run_build_streaming(
+            let failed = run_build_streaming(
                 build.current_dir(&self.dir).stdin(Stdio::null()),
                 out,
                 &out.with_extension("log"),
@@ -1902,7 +1902,14 @@ impl Workspace {
                 unbuilt.len(),
                 cfg,
                 is_deps,
-            )
+            );
+            // The modules the build took from the user's cache, which it lists only when verbose.
+            let cached = std::fs::read_to_string(out.join("status.jsonl")).map_or(0, |text| text.lines().filter(|l| l.contains("\"cached\":true")).count());
+            if cached > 0 && !cfg.is_verbose() {
+                let built = unbuilt.len().saturating_sub(cached);
+                log_line(cfg, &format!("{cached} {} cached, {built} built", if cached == 1 { "module" } else { "modules" }));
+            }
+            failed
         }
     }
 
@@ -2049,23 +2056,21 @@ impl Workspace {
         modules
     }
 
-    /// `.lake/leap/dependencies.txt`: the modules of other packages the workspace's plans took, a name a line, which
-    /// each later plan takes as well (`LakeOptions`' `plan`), so that the set of them, which the workspace's own modules
-    /// build over ([`Workspace::dependency_set`]), stays the same when the targets change.
+    /// `.lake/leap/dependencies.txt`: the modules of other packages the workspace's last plan took, a name a line, which
+    /// each later plan takes as well while a module of the root package still imports them (`LakeOptions`' `plan`), so
+    /// that the set of them, which the workspace's own modules build over ([`Workspace::dependency_set`]), stays the
+    /// same when the targets change and follows the root package's imports.
     fn kept(&self) -> PathBuf {
         self.state.join("dependencies.txt")
     }
 
-    /// [`Workspace::kept`] with the plan's dependency modules `dependencies` added; written only when that adds one, as
-    /// the plan cache observes the file.
+    /// [`Workspace::kept`] as the plan's dependency modules `dependencies`; written only when that changes it, as the
+    /// plan cache observes the file.
     fn keep(&self, dependencies: &[&crate::build::plan::Module]) {
         let path = self.kept();
-        let text = std::fs::read_to_string(&path).unwrap_or_default();
-        let mut names: std::collections::BTreeSet<&str> = text.lines().collect();
-        let before = names.len();
-        names.extend(dependencies.iter().map(|m| m.name.as_str()));
-        if names.len() == before { return; }
+        let names: std::collections::BTreeSet<&str> = dependencies.iter().map(|m| m.name.as_str()).collect();
         let lines: String = names.iter().map(|n| format!("{n}\n")).collect();
+        if std::fs::read_to_string(&path).is_ok_and(|text| text == lines) { return; }
         let staging = path.with_extension(format!("tmp{}", std::process::id()));
         std::fs::write(&staging, lines).unwrap_or_else(|e| fail(&format!("{}: {e}", staging.display())));
         std::fs::rename(&staging, &path).unwrap_or_else(|e| fail(&format!("{}: {e}", path.display())));
@@ -2159,7 +2164,8 @@ impl Workspace {
     fn fetch_dependencies(&self, plan: &Plan, cfg: BuildCfg) -> crate::build::dependency_cache::Got {
         use crate::build::dependency_cache::Got;
         for (package, key) in self.package_keys(plan) {
-            match crate::build::dependency_cache::get(&key, &crate::elab::lean_meta::cache_dir()) {
+            let downloading = || log_line(cfg, &format!("Downloading {package} from the leap cache..."));
+            match crate::build::dependency_cache::get(&key, &crate::elab::lean_meta::cache_dir(), downloading) {
                 Ok(Got::Unpacked { bytes, files }) => {
                     log_line(cfg, &format!("downloaded {package} ({} modules, {} MB) from the leap cache", files / 2, bytes / 1_000_000));
                     return Got::Unpacked { bytes, files };
@@ -2451,7 +2457,8 @@ fn emit_status_row(
     };
     let failed = row_failed.then(|| m.to_owned());
     let written = match status {
-        Some("built") if cached && !has_output => writeln!(w, "{icon} {progress} Cached {m}"),
+        // A module the user's cache had: summed up after the build ([`Workspace::run`]), listed when verbose.
+        Some("built") if cached && !has_output => if cfg.is_verbose() { writeln!(w, "{icon} {progress} Cached {m}") } else { Ok(()) },
         Some("built") if cached && !has_error => writeln!(w, "{icon} {progress} Replayed {m}"),
         Some("built") if !has_error => writeln!(w, "{icon} {progress} Built {m}{elapsed}"),
         _ => writeln!(w, "✖ {progress} Building {m}{elapsed}"),
@@ -2674,7 +2681,7 @@ fn cached_entries(cache: &crate::build::user_cache::UserCache, base: &crate::bui
         let source = std::fs::read(&m.file).ok()?;
         let imports: Vec<crate::artifact::Hash> = m.imports.iter().map(|i| hashes.get(i.module.as_str()).copied()).collect::<Option<_>>()?;
         let module_key = crate::build::user_cache::UserCache::key(&key, &m.name, &source, settings[&m.name].get(), &imports);
-        let entry = cache.lookup(&module_key)?;
+        let entry = cache.lookup(&module_key, &m.file)?;
         hashes.insert(&m.name, entry.artifact);
         entries.push((m.name.clone(), module_key, entry));
     }
