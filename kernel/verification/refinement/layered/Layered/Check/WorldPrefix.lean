@@ -1,12 +1,14 @@
 import Layered.Check.WorldMatches
+import Layered.Nbe.WorldMono
 
 /-!
 # A Later Engine's World Matches an Earlier Engine
 
 When engine `F`'s term arenas extend engine `M`'s and both share their environment, context and
 known constants, the world of `F` matches `M`: every read through `M`'s view agrees with `F`'s
-arenas. Native arithmetic authorization, which reads whole declarations through the term store, is a
-premise: it must keep a positive answer on the extended store.
+arenas, and the world of `F` extends the world of `M`. Native arithmetic authorization, which reads
+whole declarations through the term store, is a premise: it must keep a positive answer on the
+extended store.
 -/
 
 set_option autoImplicit false
@@ -83,6 +85,31 @@ theorem engineWorld_decl_env {M F : nbe.Engine} (henv : F.env = M.env) :
 def NativeAuthorizedPersists (M F : nbe.Engine) : Prop :=
   ∀ n, native.authorized M.t M.env M.context n = ok true → native.authorized F.t F.env F.context n = ok true
 
+/-- The world of an engine whose term arenas extend `M`'s, over the same environment and known
+constants, extends the world of `M`. -/
+theorem engineWorld_extends {M F : nbe.Engine}
+    (hxN : ArenaExtends M.t.scope.nodes F.t.scope.nodes) (hxL : ArenaExtends M.t.u.levels F.t.u.levels)
+    (henv : F.env = M.env) (hkn : F.known = M.known) (hauth : NativeAuthorizedPersists M F) :
+    WorldExtends (engineWorld M) (engineWorld F) where
+  node _ _ h := hxN _ _ h
+  srcLevel _ _ h := hxL _ _ h
+  level _ _ h := engineWorld_level.mpr (LvlEval.mono hxL (engineWorld_level.mp h))
+  decl _ _ h := by rw [engineWorld_decl_env henv]; exact h
+  known := hkn
+  natOp n op h := by
+    have hname : nbe.View.name (engineView F) = nbe.View.name (engineView M) :=
+      funext fun _ => view_name_env (show (engineView F).env = (engineView M).env from henv)
+    have hop : (engineWorld F).natOp = (engineWorld M).natOp := by
+      funext n; simp only [engineWorld]; rw [hname]
+    rw [hop]; exact h
+  authorized n h := by
+    have hname : nbe.View.name (engineView F) = nbe.View.name (engineView M) :=
+      funext fun _ => view_name_env (show (engineView F).env = (engineView M).env from henv)
+    simp only [engineWorld, hname] at h ⊢
+    exact ⟨h.1, hauth n h.2⟩
+
+#print axioms engineWorld_extends
+
 /-- The world of a later engine `F` matches an earlier engine `M` whose term arenas it extends. -/
 theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env.Decl}
     (hwF : WorldMatches (engineWorld F) F)
@@ -137,14 +164,17 @@ theorem engineWorld_matches_prefix {M F : nbe.Engine} {rows : U32 → Option env
     exact hwF.natOpMatch (engineView F) n s op rfl (by rw [view_name_env (show (engineView F).env = (engineView M).env from henv)]; exact hname) hop
   nativeAuthorized n op hop h := hwF.nativeAuthorized n op hop (hauth n h)
   authorizedNatReserved := hwF.authorizedNatReserved
-  stringSchemaSupported := engineWorld_stringSchemaSupported hE.table hok.terms.nodesWF hlw hxN hxL henv hkn
+  stringSchemaSupported hs W₀ hX := engineWorld_stringSchemaSupported hE.table hok.terms.nodesWF hlw hs W₀
+    ((engineWorld_extends hxN hxL henv hkn hauth).trans hX)
   nonrecStructure vw n hvw h := by
     rw [view_eq hvw] at h
     exact hwF.nonrecStructure (engineView F) n rfl (by rw [view_nonrec_env (show (engineView F).env = (engineView M).env from henv)]; exact h)
   ctorFieldsFitU32 := hwF.ctorFieldsFitU32
   srcLevelCell _ _ h := hxL _ _ h
   srcLevelArenaWF := hlw
+  nodeAvoids := hwF.nodeAvoids
 
 #print axioms engineWorld_matches_prefix
+
 
 end Layered.Check

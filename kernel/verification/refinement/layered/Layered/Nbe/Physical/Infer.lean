@@ -1318,6 +1318,7 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
                               rw [hp17.ghost.envOrigin hrep]; exact hEnvUs
                             obtain ⟨G8, hp8, _, _⟩ := Inv.of_push_lamType hp7.inv hDR7 (hrep.mono hp17.ext)
                               hpush huD7 hEnvUs7 (evalOrigin_hasFree_dep hhfBody)
+                              (hp7.inv.world.binder_avoids (.inl hn1W)).2
                             exact .inr ⟨G8, .Err f8, self8, rfl, hp17.trans hp8, trivial⟩
                         | true =>
                           obtain ⟨ta, htaEv, hconvEv⟩ := hr7Out
@@ -1669,7 +1670,7 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
           have hEnvUs2 : UsableBy (evalOrigin W Δ G.handles env1 e) (G2.handles.env env1) := by
             rw [hp12.ghost.envOrigin hrep]; exact hEnvUs
           obtain ⟨G3, hp3, hv1R, hGv1⟩ := Inv.of_push_lamType hp2.inv hDR (hrep.mono hp12.ext)
-            hpush huDO hEnvUs2 (evalOrigin_hasFree_dep hhfBody)
+            hpush huDO hEnvUs2 (evalOrigin_hasFree_dep hhfBody) (hp2.inv.world.binder_avoids (.inl hndW)).2
           refine ⟨G3, hp12.trans hp3, .lamType D σ body, hv1R,
             fun k hk => .lamType (hscD k hk) hk, by rw [hGv1]; exact LocalOrigin.Refines.refl _, ?_⟩
           intro Δ' hcur hΔ'
@@ -1716,6 +1717,7 @@ theorem infer_compound_step {W : World} {fs : Proof.Core.Functions}
               rw [hp13.ghost.envOrigin hrep]; exact hEnvUs
             obtain ⟨G4, hp4, hv1R, hGv1⟩ := Inv.of_push_lamType hp23.inv (hDR.mono hp23.ext)
               (hrep.mono hp13.ext) hpush huD3 hEnvUs3 (evalOrigin_hasFree_dep hhfBody)
+              (hp23.inv.world.binder_avoids (.inl hndW)).2
             have hp14 := hp13.trans hp4
             obtain ⟨dt, u, hdtEv, hwhDt⟩ := hdomChk rfl
             have hg14 : GhostExtends G1 G4 (EngineRd self1) :=

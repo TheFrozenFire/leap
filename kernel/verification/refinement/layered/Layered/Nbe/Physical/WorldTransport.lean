@@ -1,12 +1,14 @@
 import Layered.Nbe.WorldMono
-import Layered.Nbe.Physical.Inv
+import Layered.Nbe.Physical.InitEngine
 
 /-!
 # Engine Invariants under World Extension
 
 The evidence an engine store keeps is a set of derivations over the world; derivations stay valid in
 every extension of the world, and so do the store tables that read the world's nodes, levels and
-declarations.
+declarations. Closure slots carry source terms that lie wholly in the world, so their free variables
+are the same in every extension; hence `Inv` and `StoreInv` hold in every extension that the engine
+still matches.
 -/
 
 set_option autoImplicit false
@@ -194,5 +196,147 @@ theorem CacheOK.mono_world (hX : WorldExtends W W') (h : CacheOK W G R) : CacheO
     constSubstLists := ConstSubstListsOK.mono_world hX h.constSubstLists
     keyEnv := KeyEnvCacheOK.mono_world hX h.keyEnv
     substIds := SubstIdsOK.mono_world hX h.substIds }
+
+/-- A term avoiding some index lies wholly in `W`, so it has the same free variables in the extension. -/
+theorem HasFree.of_world (hX : WorldExtends W W') {e : U32} {N : Nat} (hN : Avoids W e N) :
+    HasFree W' e → HasFree W e := by
+  induction hN with
+  | free hn => intro _; exact .free hn
+  | bound hn _ | sort hn | const hn | nat hn | str hn =>
+    intro h'; have hn' := hX.node _ _ hn
+    cases h' <;> simp_all
+  | app hn _ _ iha ihb =>
+    intro h'; have hn' := hX.node _ _ hn
+    cases h' <;> simp_all
+    all_goals first | exact .appL hn ‹_› | exact .appR hn ‹_›
+  | lam hn _ _ iha ihb =>
+    intro h'; have hn' := hX.node _ _ hn
+    cases h' <;> simp_all
+    all_goals first | exact .lamD hn ‹_› | exact .lamB hn ‹_›
+  | pi hn _ _ iha ihb =>
+    intro h'; have hn' := hX.node _ _ hn
+    cases h' <;> simp_all
+    all_goals first | exact .piD hn ‹_› | exact .piB hn ‹_›
+  | letE hn _ _ _ iht ihv ihb =>
+    intro h'; have hn' := hX.node _ _ hn
+    cases h' <;> simp_all
+    all_goals first | exact .letT hn ‹_› | exact .letV hn ‹_› | exact .letB hn ‹_›
+  | proj hn _ ihs =>
+    intro h'; have hn' := hX.node _ _ hn
+    cases h' <;> simp_all
+    exact .proj hn ‹_›
+
+theorem ClosureWorldOK.mono_world (hX : WorldExtends W W') (h : ClosureWorldOK W R) : ClosureWorldOK W' R :=
+  ⟨fun v d env1 body hsv => by
+    obtain ⟨⟨N, hN⟩, ⟨M, hM⟩⟩ := h.1 v d env1 body hsv
+    exact ⟨⟨N, hN.mono_world hX⟩, ⟨M, hM.mono_world hX⟩⟩,
+   fun v d env1 body hsv => by
+    obtain ⟨N, hN⟩ := h.2 v d env1 body hsv
+    exact ⟨N, hN.mono_world hX⟩⟩
+
+theorem ClosureOriginOK.mono_world (hX : WorldExtends W W') (h : ClosureOriginOK W G R) :
+    ClosureOriginOK W' G R :=
+  ⟨fun v d env1 body hsv => by
+    obtain ⟨hu, hd, hb⟩ := h.1 v d env1 body hsv
+    obtain ⟨⟨N, hN⟩, ⟨M, hM⟩⟩ := h.2.2.1 v d env1 body hsv
+    exact ⟨hu, fun hf => hd (HasFree.of_world hX hN hf), fun hf => hb (HasFree.of_world hX hM hf)⟩,
+   fun v d env1 body hsv => by
+    obtain ⟨hud, hue, hb⟩ := h.2.1 v d env1 body hsv
+    obtain ⟨M, hM⟩ := h.2.2.2 v d env1 body hsv
+    exact ⟨hud, hue, fun hf => hb (HasFree.of_world hX hM hf)⟩,
+   h.2.2.mono_world hX⟩
+
+theorem ValsClassOK.mono_world (hX : WorldExtends W W') (h : ValsClassOK W R) : ValsClassOK W' R :=
+  fun v hd sp n ls c hsv hh => (h v hd sp n ls c hsv hh).mono_world hX
+
+theorem ValsStrOK.mono_world (hX : WorldExtends W W') (h : ValsStrOK W R) : ValsStrOK W' R :=
+  fun v e hsv => by
+    obtain ⟨s, hs⟩ := h v e hsv
+    exact ⟨s, hX.node _ _ hs⟩
+
+theorem NativeOK.mono_world (hX : WorldExtends W W') (h : NativeOK W R) : NativeOK W' R :=
+  fun n yes hmem hy => hX.authorized n (h n yes hmem hy)
+
+theorem RulesOK.mono_world (hX : WorldExtends W W') (h : RulesOK W G R) : RulesOK W' G R :=
+  fun n rhs l v hmem => by
+    obtain ⟨d, us, σ₀, a, h1, h2, h3, h4, h5, h6, h7, h8⟩ := h n rhs l v hmem
+    exact ⟨d, us, σ₀, a, hX.decl _ _ h1, h2, h3, h4, h5, h6, h7, h8.mono_world hX⟩
+
+theorem ConstInferOK.mono_world (hX : WorldExtends W W') (h : ConstInferOK W G R) : ConstInferOK W' G R :=
+  fun k entry hk => by
+    obtain ⟨sub, e, n, us, ls, f, d, τ, h1, h2, h3, h4, h5, h6, h7, h8, h9, h10, h11, h12, h13⟩ :=
+      h k entry hk
+    refine ⟨sub, e, n, us, ls, f, d, τ, h1, hX.node _ _ h2, World.args_mono hX h3, h4, h5,
+      fun hs => (h6 hs).mono_world hX, hX.decl _ _ h7, h8, h9, h10, h11, h12.mono_world hX, ?_⟩
+    intro hne
+    obtain ⟨info, i1, i2, i3, i4⟩ := h13 hne
+    exact ⟨info, i1, i2, i3, fun hs j hj => (i4 hs j hj).mono_world hX⟩
+
+theorem SignaturesOK.mono_world (hX : WorldExtends W W') (h : SignaturesOK W G R) : SignaturesOK W' G R :=
+  fun n sig hmem =>
+    ⟨fun i hi hb => ((h n sig hmem).1 i hi hb).mono_world hX,
+      fun i hi hb => ((h n sig hmem).2 i hi hb).mono_world hX⟩
+
+variable {Δ : Ctx} {en : nbe.Engine}
+
+theorem LocalEvalOK.mono_world (hX : WorldExtends W W') (h : LocalEvalOK W G Δ en) : LocalEvalOK W' G Δ en :=
+  fun k v hk => by
+    obtain ⟨root, e, σ, a, h1, h2, h3, h4, h5, h6⟩ := h k v hk
+    exact ⟨root, e, σ, a, h1, h2, h3, h4, h5, h6.mono_world hX⟩
+
+theorem TrialEvalsOK.mono_world (hX : WorldExtends W W') (h : TrialEvalsOK W G en) : TrialEvalsOK W' G en :=
+  fun entry hmem hne => by
+    obtain ⟨σ, a, h1, h2, h3, h4, h5⟩ := h entry hmem hne
+    exact ⟨σ, a, h1, h2, h3, h4, h5.mono_world hX⟩
+
+theorem OpenLocalsOK.mono_world (hX : WorldExtends W W') (h : OpenLocalsOK W G Δ en) : OpenLocalsOK W' G Δ en :=
+  fun lid l hl => by
+    obtain ⟨ty, h1, h2⟩ := h lid l hl
+    exact ⟨ty, h1, h2.mono_world hX⟩
+
+theorem LocalInferOK.mono_world (hX : WorldExtends W W') (h : LocalInferOK W G Δ en) : LocalInferOK W' G Δ en :=
+  fun k v hk => by
+    obtain ⟨root, e, σ, τ, h1, h2, h3, h4, h5, h6⟩ := h k v hk
+    exact ⟨root, e, σ, τ, h1, h2, h3, h4, h5, h6.mono_world hX⟩
+
+theorem LocalsAndExtraOK.mono_world (hX : WorldExtends W W') (h : LocalsAndExtraOK W G Δ en) :
+    LocalsAndExtraOK W' G Δ en :=
+  { h with
+    openLocals := h.openLocals.mono_world hX
+    native := h.native.mono_world hX
+    rules := h.rules.mono_world hX
+    valsStr := h.valsStr.mono_world hX
+    localInfer := h.localInfer.mono_world hX
+    constInfer := h.constInfer.mono_world hX
+    signatures := h.signatures.mono_world hX
+    strSupported := fun hs W₀ hX₀ => h.strSupported hs W₀ (hX.trans hX₀) }
+
+/-- The engine invariant holds in every extension of its world that the engine still matches. -/
+theorem Inv.mono_world (hX : WorldExtends W W') (hw : WorldMatches W' en) (h : Inv W G Δ en) :
+    Inv W' G Δ en :=
+  { h with
+    world := hw
+    cache := h.cache.mono_world hX
+    valsClass := h.valsClass.mono_world hX
+    closureOrigin := h.closureOrigin.mono_world hX
+    localEval := h.localEval.mono_world hX
+    trialEvals := h.trialEvals.mono_world hX
+    extra := h.extra.mono_world hX }
+
+/-- The store invariant holds in every extension of its world. -/
+theorem StoreInv.mono_world (hX : WorldExtends W W') {s : nbe.Store} {env : env.Environment}
+    (h : StoreInv W G s env) : StoreInv W' G s env :=
+  { h with
+    cache := h.cache.mono_world hX
+    valsClass := h.valsClass.mono_world hX
+    closureOrigin := h.closureOrigin.mono_world hX
+    native := h.native.mono_world hX
+    rules := h.rules.mono_world hX
+    valsStr := h.valsStr.mono_world hX
+    constInfer := h.constInfer.mono_world hX
+    signatures := h.signatures.mono_world hX }
+
+#print axioms Inv.mono_world
+#print axioms StoreInv.mono_world
 
 end Layered.Nbe.Physical
