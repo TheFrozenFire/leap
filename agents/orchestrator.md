@@ -1,6 +1,5 @@
 # Orchestrator practices (Leap main)
 
-- After every context compaction, reload the coordinator skill (the harness does not reliably re-include it) and re-read WORKER-RULES.md and this file.
 
 - Workers are never idle: they work on the next item while jobs run. Make worker changes (model or provider switch, reprioritization, reassignment) immediately: stop the current run, reconfigure, resend the task. Don't wait for a quiet moment. When switching provider, cancel queued runs that still carry the old provider.
 - Agents work like a human team: a worker that needs something (a VM, a review, a fix in someone else's area) messages the owner directly instead of waiting to be noticed. Prefer a direct agent action over building automation for it.
