@@ -165,8 +165,8 @@ theorem derives_sound {W : World} {g : GenContextC} {Δ : Ctx} {f : Form}
   | headConst h1 h2 h3 _ ih => exact sound_headConst h1 h2 h3 ih
   | headProj _ _ ih1 ih2 => exact sound_headProj ih1 ih2
   | inferBound h1 h2 _ ih => exact sound_inferBound h1 h2 ih
-  | inferFree _ h2 _ =>
-    exact sound_inferFree h2
+  | inferFree h1 h2 h3 =>
+    exact sound_inferFree h1 h2 h3
   | @inferSort _ gr _ _ _ _ h1 h2 h3 =>
     cases gr with
     | io => exact sound_inferSort_io h1 h2

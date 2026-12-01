@@ -48,7 +48,7 @@ theorem sound_iotaPlain {W : World} {g : GenContextC} {Δ : Ctx}
     SoundnessMotive W g Δ (.iotaK false induct np m m) := by
   change MotiveWhnf W g Δ m m
   refine ⟨fun c hc => .ofKey (.inr hc), ?_⟩
-  intro _ _ _ _ _ _ _ e _ _ hmB hr _
+  intro _ _ _ _ _ _ e _ _ _ hmB hr _
   exact ⟨hmB, e, hr, fun _ h => h⟩
 
 theorem sound_iotaKLike {W : World} {g : GenContextC} {Δ : Ctx}
@@ -61,7 +61,7 @@ theorem sound_etaSame {W : World} {g : GenContextC} {Δ : Ctx}
     {induct : Std.U32} {m : CVal} :
     SoundnessMotive W g Δ (.iotaEta induct m m) := by
   refine ⟨fun c hc => .ofKey (.inr (.inr hc)), ?_⟩
-  intro _ _ _ _ _ _ _ e _ _ hmB hr _
+  intro _ _ _ _ _ _ e _ _ _ hmB hr _
   exact ⟨hmB, e, hr, fun _ h => h⟩
 
 theorem sound_etaExpand {W : World} {g : GenContextC} {Δ : Ctx}
@@ -74,7 +74,7 @@ theorem sound_litSame {W : World} {g : GenContextC} {Δ : Ctx} {m : CVal} :
     SoundnessMotive W g Δ (.iotaLit m m) := by
   change MotiveWhnf W g Δ m m
   refine ⟨fun c hc => .ofKey (.inr hc), ?_⟩
-  intro _ _ _ _ _ _ _ e _ _ hmB hr _
+  intro _ _ _ _ _ _ e _ _ _ hmB hr _
   exact ⟨hmB, e, hr, fun _ h => h⟩
 
 theorem sound_litNat {W : World} {g : GenContextC} {Δ : Ctx} {k : Nat} {c : CVal}
@@ -96,7 +96,7 @@ theorem sound_litNat {W : World} {g : GenContextC} {Δ : Ctx} {k : Nat} {c : CVa
         | const => exact .ofSpelling ⟨`Nat.succ, by simp [fixedSpellings], hkm.nat_succ ▸ hs⟩
       | neuSpine hm hv =>
         simp only [List.mem_singleton] at hm; subst hm; cases hv
-  · intro _ L hL dep _ Γ β e _ _ _ hr _
+  · intro L hL dep _ Γ ρ e _ _ _ _ hr _
     obtain ⟨hcB, hrc, _⟩ := natCtor_repC (d := dep) hL hnc hr
     exact ⟨hcB, e, hrc, fun _ h => h⟩
 
@@ -112,14 +112,14 @@ theorem sound_litStr {W : World} {g : GenContextC} {Δ : Ctx} {e : Std.U32} {c c
     · exact .ofKey (.inl hx)
     · exact ihStr.1 x hx
   refine ⟨fun x hx => cFootprint_bind hfoot_w (ihW.1 x hx), ?_⟩
-  intro hnl L hL dep _ Γ β e₀ hΓ hβ hsB hr hTy
+  intro L hL dep _ Γ ρ e₀ hΓ hρ hloc hsB hr hTy
   have hLstr : WorldAgreesC W g (Form.inputNames W Δ (.strCtor (.str e) c)) L := hL
   have hLw := hL.mono hfoot_w
-  obtain ⟨hcB, c₀', hc₀Rep, hceEq⟩ := ihStr.2 hnl L hLstr dep Γ β e₀ hΓ hβ hr hTy
+  obtain ⟨hcB, c₀', hc₀Rep, hceEq⟩ := ihStr.2 L hLstr dep Γ ρ e₀ hΓ hρ hloc hr hTy
   obtain ⟨T₀, hT₀⟩ := hTy
   have hc₀Ty : L.E[Γ] ⊢ c₀' : T₀ := (hceEq T₀ hT₀).right
   obtain ⟨hc'B, c₁', hc₁Rep, hcEq⟩ :=
-    ihW.2 hnl L hLw dep Γ β c₀' hΓ hβ (hcB.mono (Nat.zero_le dep)) hc₀Rep ⟨T₀, hc₀Ty⟩
+    ihW.2 L hLw dep Γ ρ c₀' hΓ hρ hloc (hcB.mono (Nat.zero_le dep)) hc₀Rep ⟨T₀, hc₀Ty⟩
   refine ⟨hc'B, c₁', hc₁Rep, fun T hT => (hceEq T hT).trans (hcEq T (hceEq T hT).right)⟩
 
 /-! ### 2. 7 Footprint-Only Rules (`checkK`, `checkPositive`, `checkFamily`, `quotPositive`, `quotFamily`, `majorPremise`, `sameFamily`) -/
@@ -268,13 +268,13 @@ theorem sound_kCtor {W : World} {g : GenContextC} {Δ : Ctx}
     · exact cFootprint_bind hfoot_w (ihWhnf.1 x hx)
     · exact cFootprint_bind hfoot_vt2 (ihVT2.1 x hx)
   refine ⟨fun x hx => cFootprint_bind hfoot_as (ihAS.1 x hx), ?_⟩
-  intro hnl L hL dep n Γ β m' hΓ hβ hmB hnpFn hmRep ⟨T₀, hmT₀, hT₀Prop⟩
+  intro L hL dep n Γ ρ m' hΓ hρ hloc hmB hnpFn hmRep ⟨T₀, hmT₀, hT₀Prop⟩
   have hnpEq0 : np = inp.val := hnpFn id inp ini ctors rec refl nst all res idx hdecl hkind
   have hLvt1 := hL.of_sub hfoot_vt1
   have hLw := hL.mono hfoot_w
   have hLas := hL.mono hfoot_as
   have hLvt2 := hL.mono hfoot_vt2
-  obtain ⟨htyB, ty', htyRep, hm_ty⟩ := ihVT1.2 hnl L hLvt1 dep Γ β m' hΓ hβ hmB hmRep ⟨T₀, hmT₀⟩
+  obtain ⟨htyB, ty', htyRep, hm_ty⟩ := ihVT1.2 L hLvt1 dep Γ ρ m' hΓ hρ hloc hmB hmRep ⟨T₀, hmT₀⟩
   have hT₀_ty : L.E[Γ] ⊢ T₀ ≡ ty' typ := Defeq.uniqTy L.hE hΓ hmT₀ hm_ty
   have htyProp : L.E[Γ] ⊢ ty' : .sort .zero := by
     have ⟨uTy, htyS⟩ := hT₀_ty.right
@@ -283,7 +283,7 @@ theorem sound_kCtor {W : World} {g : GenContextC} {Δ : Ctx}
       ((Defeq.uniqTy L.hE hΓ hDef.right htyS).symm.trans (Defeq.uniqTy L.hE hΓ hDef.left hT₀Prop))
     exact hu0 ▸ htyS
   obtain ⟨hneuB, neu', hneuRep, hty_neu⟩ :=
-    ihWhnf.2 hnl L hLw dep Γ β ty' hΓ hβ htyB htyRep ⟨.sort .zero, htyProp⟩
+    ihWhnf.2 L hLw dep Γ ρ ty' hΓ hρ hloc htyB htyRep ⟨.sort .zero, htyProp⟩
   have hty_neu' := hty_neu (.sort .zero) htyProp
   have hm_neu : L.E[Γ] ⊢ m' : neu' := Defeq.defeqDF hty_neu' hm_ty
   cases hneuRep with
@@ -421,7 +421,7 @@ theorem sound_kCtor {W : World} {g : GenContextC} {Δ : Ctx}
       have hdenC : denoteCoord L.E L.B (.ctor η sSort c_idx) lvList = some HC.term := by
         simp [denoteCoord, hdec, hlsFun, HC, perm]
       obtain ⟨clsC, _, rfl⟩ := hnamed
-      have hccRep : RepC W L Γ β (.neutral (.const ctor ls clsC) List.nil) HC.term.wkClosed :=
+      have hccRep : RepC W L Γ ρ (.neutral (.const ctor ls clsC) List.nil) HC.term.wkClosed :=
         .neutral (args' := List.nil) (.const hresC hcoC' hlsI hdenC) rfl (fun _ hi0 => by cases hi0)
       -- Type `applyArgs HC.term.wkClosed pargs'` using `RowReadsAsC` on `ctor`!
       obtain ⟨cd, hdeclC, _⟩ := hL.resolveSafe ctor occC hresC
@@ -534,36 +534,36 @@ theorem sound_kCtor {W : World} {g : GenContextC} {Δ : Ctx}
             rw [hinstSub] at happ
             simpa [Expr.apps_last] using happ
         exact ⟨_, hstep _ _ ps_raw hΓpOk hFdsPi hHC_ty hpsSubstWF⟩
-      have hpargsRep : List.Forall₂ (RepC W L Γ β) (targs.take np) pargs' := by
+      have hpargsRep : List.Forall₂ (RepC W L Γ ρ) (targs.take np) pargs' := by
         rw [List.forall₂_iff_get]
         refine ⟨by simp [pargs', hlenTargs], fun q hq1 _ => ?_⟩
         simp only [pargs', List.get_eq_getElem, List.getElem_take]
         exact htargsRep q (by simp at hq1; omega)
       obtain ⟨hcB, c', hc'Rep, hcpEq⟩ :=
-        ihAS.2 hnl L hLas dep Γ β HC.term.wkClosed pargs' hΓ hβ
+        ihAS.2 L hLas dep Γ ρ HC.term.wkClosed pargs' hΓ hρ hloc
           (.neutral .const (fun _ h => by cases h))
           (fun a ha => by cases hneuB with | neutral _ h => exact h a (List.mem_of_mem_take ha))
           hccRep hpargsRep hHC_pargs_ty
       obtain ⟨T_cp, hT_cp⟩ := hHC_pargs_ty
       have hc'Ty0 : L.E[Γ] ⊢ c' : T_cp := (hcpEq T_cp hT_cp).right
       obtain ⟨hctB, ct', hct'Rep, hc'_ct⟩ :=
-        ihVT2.2 hnl L hLvt2 dep Γ β c' hΓ hβ hcB hc'Rep ⟨T_cp, hc'Ty0⟩
+        ihVT2.2 L hLvt2 dep Γ ρ c' hΓ hρ hloc hcB hc'Rep ⟨T_cp, hc'Ty0⟩
       have ⟨uCt, hct'Sort⟩ := hc'_ct.regular
       let indVal' : Expr L.ζ L.ps.length n := applyArgs HI.term.wkClosed targs'
       have hct_neu : L.E[Γ] ⊢ ct' ≡ indVal' : .sort .zero := by
         cases hdir : dir with
         | true =>
           have hLc := hL.mono hfoot_conv1
-          have hconv := ihConvT hdir hnl L hLc dep Γ β ct' indVal' (.sort uCt) (.sort .zero)
-            hΓ hβ hctB hneuB hct'Rep (.neutral (.const hresI hcoI hlsI (by simp [denoteCoord, hlsFun, HI]))
+          have hconv := ihConvT hdir L hLc dep Γ ρ ct' indVal' (.sort uCt) (.sort .zero)
+            hΓ hρ hloc hctB hneuB hct'Rep (.neutral (.const hresI hcoI hlsI (by simp [denoteCoord, hlsFun, HI]))
               hlenTargs htargsRep) hct'Sort hty_neu'.right
           have hu0 : uCt = .zero := TypeEq.sort_inj L.hE hΓ
             (Defeq.uniqTy L.hE hΓ hconv.right hty_neu'.right)
           exact hu0 ▸ hconv
         | false =>
           have hLc := hL.mono hfoot_conv2
-          exact (ihConvF hdir hnl L hLc dep Γ β indVal' ct' (.sort .zero) (.sort uCt)
-            hΓ hβ hneuB hctB (.neutral (.const hresI hcoI hlsI (by simp [denoteCoord, hlsFun, HI]))
+          exact (ihConvF hdir L hLc dep Γ ρ indVal' ct' (.sort .zero) (.sort uCt)
+            hΓ hρ hloc hneuB hctB (.neutral (.const hresI hcoI hlsI (by simp [denoteCoord, hlsFun, HI]))
               hlenTargs htargsRep) hct'Rep hty_neu'.right hct'Sort).symm
       have hc'_neu : L.E[Γ] ⊢ c' : indVal' := Defeq.defeqDF hct_neu hc'_ct
       have hm_c' : L.E[Γ] ⊢ m' ≡ c' : indVal' := Defeq.proofIrrel hty_neu'.right hm_neu hc'_neu
@@ -635,7 +635,7 @@ theorem sound_stepQuot {W : World} {g : GenContextC} {Δ : Ctx}
     · exact cFootprint_bind hfoot_app (ihApp.1 x hx)
     · exact .ofKey (.inr (.neuSpine (List.mem_of_mem_drop hv) hvn))
   refine ⟨fun x hx => cFootprint_bind hfoot_sp (ihSpine.1 x hx), ?_⟩
-  intro hnl L hL dep m Γ β e' hΓ hβ hneuB hneuRep ⟨T₀, he'Ty⟩
+  intro L hL dep m Γ ρ e' hΓ hρ hloc hneuB hneuRep ⟨T₀, he'Ty⟩
   have hLw := hL.of_sub hfoot_w
   have hLapp := hL.mono hfoot_app
   have hLsp := hL.mono hfoot_sp
@@ -661,7 +661,7 @@ theorem sound_stepQuot {W : World} {g : GenContextC} {Δ : Ctx}
       -- Prove `L.E[Γ] ⊢ applyArgs tN.wkClosed (args'.take (quotMajor c + 1)) ≡ .app f' rep' : T_sat`
       -- and obtain `rep'`, `RepC rep rep'`, `rep.Below dep` in both `.QuotLift` and `.QuotInd` arms!
       have hredex : ∃ (rep' : Expr L.ζ L.ps.length m),
-          rep.Below dep ∧ RepC W L Γ β rep rep' ∧
+          rep.Below dep ∧ RepC W L Γ ρ rep rep' ∧
           L.E[Γ] ⊢ applyArgs tN.wkClosed (args'.take (quotMajor c + 1)) ≡
             .app (args'[3]'(by omega)) rep' : T_sat := by
         rcases hcKind with rfl | rfl
@@ -710,12 +710,12 @@ theorem sound_stepQuot {W : World} {g : GenContextC} {Δ : Ctx}
                 rw [hbodyL] at hbetaL
                 obtain ⟨α₁, r₁, β₁, f₁, h₁, maj₁, hα, hr, hβ', hf', hh', hmaj', _⟩ :=
                   Defeq.quotLift_prem hbetaL.right
-                have hm0Rep : RepC W L Γ β m0 (xs ⟨5, by decide⟩) := by
+                have hm0Rep : RepC W L Γ ρ m0 (xs ⟨5, by decide⟩) := by
                   have h5 := hargsRep 5 (by simpa [quotMajor] using hmajLt)
                   have hm05 : args[5]'(by simpa [quotMajor] using hmajLt) = m0 := hm0Eq
                   simpa [xs, hm05] using h5
                 obtain ⟨hmkB, mk', hmkRep, hm0_mk⟩ :=
-                  ihWhnf.2 hnl L hLw dep Γ β (xs ⟨5, by decide⟩) hΓ hβ (hargsB m0 hm0Mem) hm0Rep
+                  ihWhnf.2 L hLw dep Γ ρ (xs ⟨5, by decide⟩) hΓ hρ hloc (hargsB m0 hm0Mem) hm0Rep
                     ⟨_, hmaj'.right⟩
                 have hm0_mk' := hm0_mk _ hmaj'.right
                 cases hmkRep with
@@ -782,7 +782,7 @@ theorem sound_stepQuot {W : World} {g : GenContextC} {Δ : Ctx}
                         have hiota := WHRed.quotIota_defeq L.hE hΓ hlhsEq.right
                         have hrepB : rep.Below dep := by
                           cases hmkB with | neutral _ h => exact h rep (by simp)
-                        have hrepRep : RepC W L Γ β rep (ys ⟨2, by decide⟩) := by
+                        have hrepRep : RepC W L Γ ρ rep (ys ⟨2, by decide⟩) := by
                           have := hmkArgsRep 2 (by simp)
                           simpa [ys] using this
                         refine ⟨ys ⟨2, by decide⟩, hrepB, hrepRep, ?_⟩
@@ -830,12 +830,12 @@ theorem sound_stepQuot {W : World} {g : GenContextC} {Δ : Ctx}
               rw [hbodyI] at hbetaI
               obtain ⟨α₁, r₁, β₁, f₁, maj₁, hα, hr, hβ', hf', hmaj', hresI, _⟩ :=
                 Defeq.quotInd_prem hbetaI.right
-              have hm0Rep : RepC W L Γ β m0 (xs ⟨4, by decide⟩) := by
+              have hm0Rep : RepC W L Γ ρ m0 (xs ⟨4, by decide⟩) := by
                 have h4 := hargsRep 4 (by simpa [quotMajor] using hmajLt)
                 have hm04 : args[4]'(by simpa [quotMajor] using hmajLt) = m0 := hm0Eq
                 simpa [xs, hm04] using h4
               obtain ⟨hmkB, mk', hmkRep, hm0_mk⟩ :=
-                ihWhnf.2 hnl L hLw dep Γ β (xs ⟨4, by decide⟩) hΓ hβ (hargsB m0 hm0Mem) hm0Rep
+                ihWhnf.2 L hLw dep Γ ρ (xs ⟨4, by decide⟩) hΓ hρ hloc (hargsB m0 hm0Mem) hm0Rep
                   ⟨_, hmaj'.right⟩
               have hm0_mk' := hm0_mk _ hmaj'.right
               cases hmkRep with
@@ -911,7 +911,7 @@ theorem sound_stepQuot {W : World} {g : GenContextC} {Δ : Ctx}
                       have hiota := WHRed.quotIndIota_defeq L.hE hΓ hlhsEq.right
                       have hrepB : rep.Below dep := by
                         cases hmkB with | neutral _ h => exact h rep (by simp)
-                      have hrepRep : RepC W L Γ β rep (ys ⟨2, by decide⟩) := by
+                      have hrepRep : RepC W L Γ ρ rep (ys ⟨2, by decide⟩) := by
                         have := hmkArgsRep 2 (by simp)
                         simpa [ys] using this
                       refine ⟨ys ⟨2, by decide⟩, hrepB, hrepRep, ?_⟩
@@ -921,22 +921,22 @@ theorem sound_stepQuot {W : World} {g : GenContextC} {Δ : Ctx}
                       rw [happs]
                       exact (hbetaI.trans hlhsEq).trans hiota
       obtain ⟨rep', hrepB, hrepRep, hsatEq⟩ := hredex
-      have hfRep : RepC W L Γ β f (args'[3]'(by omega)) := by
+      have hfRep : RepC W L Γ ρ f (args'[3]'(by omega)) := by
         have := hargsRep 3 hfLt
         simpa [hfEq] using this
       obtain ⟨hr1B, r1', hr1Rep, happEq⟩ :=
-        ihApp.2 hnl L hLapp dep Γ β (args'[3]'(by omega)) rep' hΓ hβ (hargsB f hfMem) hrepB
+        ihApp.2 L hLapp dep Γ ρ (args'[3]'(by omega)) rep' hΓ hρ hloc (hargsB f hfMem) hrepB
           hfRep hrepRep ⟨T_sat, hsatEq.right⟩
       have hheadEq : L.E[Γ] ⊢ applyArgs tN.wkClosed (args'.take (quotMajor c + 1)) ≡ r1' : T_sat :=
         hsatEq.trans (happEq T_sat hsatEq.right)
-      have hdropRep : List.Forall₂ (RepC W L Γ β) (args.drop (quotMajor c + 1)) (args'.drop (quotMajor c + 1)) := by
+      have hdropRep : List.Forall₂ (RepC W L Γ ρ) (args.drop (quotMajor c + 1)) (args'.drop (quotMajor c + 1)) := by
         rw [List.forall₂_iff_get]
         refine ⟨by simp [hlenArgs], fun j hj1 _ => ?_⟩
         simp only [List.get_eq_getElem, List.getElem_drop]
         exact hargsRep (quotMajor c + 1 + j) (by simp at hj1; omega)
       have hspineHead := Defeq.applyArgs_head_congr L.hE hΓ hheadEq he'Split
       obtain ⟨hrB, r', hrRep, hspEq⟩ :=
-        ihSpine.2 hnl L hLsp dep Γ β r1' (args'.drop (quotMajor c + 1)) hΓ hβ hr1B
+        ihSpine.2 L hLsp dep Γ ρ r1' (args'.drop (quotMajor c + 1)) hΓ hρ hloc hr1B
           (fun a ha => hargsB a (List.mem_of_mem_drop ha)) hr1Rep hdropRep ⟨T₀, hspineHead.right⟩
       refine ⟨hrB, r', hrRep, fun T hT => ?_⟩
       have hTsplit : L.E[Γ] ⊢ applyArgs (applyArgs tN.wkClosed (args'.take (quotMajor c + 1)))
@@ -1908,7 +1908,7 @@ theorem sound_stepIota {W : World} {g : GenContextC} {Δ : Ctx}
       · exact hfoot_cargs v (List.mem_of_mem_drop hv) x hvn
       · exact .ofKey (.inr (.neuSpine (List.mem_of_mem_drop hv) hvn))
   refine ⟨fun x hx => cFootprint_bind hfoot_spine (ihSpine.1 x hx), ?_⟩
-  intro hnl L hL dep m Γ β e' hΓ hβ hneuB hneuRep ⟨T₀, he'Ty⟩
+  intro L hL dep m Γ ρ e' hΓ hρ hloc hneuB hneuRep ⟨T₀, he'Ty⟩
   have hLeta := hL.mono hfoot_eta
   have hLwhnf := hL.mono hfoot_whnf
   have hLlit := hL.mono hfoot_lit
@@ -2074,11 +2074,11 @@ theorem sound_stepIota {W : World} {g : GenContextC} {Δ : Ctx}
         rw [htyEq] at hv
         exact hv
       -- Chain `ihIotaK`, `ihIotaEta`, `ihWhnf`, `ihIotaLit` on `maj_rec`!
-      have hm0Rep : RepC W L Γ β m0 maj_rec := by
+      have hm0Rep : RepC W L Γ ρ m0 maj_rec := by
         have h := hargsRep (np.val + nm.val + nmin.val + ni.val) hmajLt
         have hidxEq : ι.casesEnd + ι.allNindices sSort = np.val + nm.val + nmin.val + ni.val := by omega
         simpa [maj_rec, hidxEq, hm0Eq] using h
-      have hstepK : m1.Below dep ∧ ∃ m1', RepC W L Γ β m1 m1' ∧
+      have hstepK : m1.Below dep ∧ ∃ m1', RepC W L Γ ρ m1 m1' ∧
           L.E[Γ] ⊢ maj_rec ≡ m1' : (L.E.get η).block.sortType η sSort (ls₀{lsFun_d}) ps_rec is_rec := by
         cases k with
         | false =>
@@ -2088,7 +2088,7 @@ theorem sound_stepIota {W : World} {g : GenContextC} {Δ : Ctx}
               · exact .ofKey (.inl hx)
               · exact hfoot_m0 x hx
           obtain ⟨hm1B, m1', hm1Rep, hm1Eq⟩ :=
-            ihIotaK.2 hnl L hLk dep Γ β maj_rec hΓ hβ (hargsB m0 hm0Mem) hm0Rep ⟨_, hmajTy⟩
+            ihIotaK.2 L hLk dep Γ ρ maj_rec hΓ hρ hloc (hargsB m0 hm0Mem) hm0Rep ⟨_, hmajTy⟩
           exact ⟨hm1B, m1', hm1Rep, hm1Eq _ hmajTy⟩
         | true =>
           have hLk : WorldAgreesC W g (Form.inputNames W Δ (.kCtor induct np.val m0 m1)) L :=
@@ -2122,18 +2122,18 @@ theorem sound_stepIota {W : World} {g : GenContextC} {Δ : Ctx}
                 rw [hblkLevel0] at h1; exact h1
               exact hu0 ▸ hM
             obtain ⟨hm1B, m1', hm1Rep, hm1Eq⟩ :=
-              ihIotaK.2 hnl L hLk dep Γ β maj_rec hΓ hβ (hargsB m0 hm0Mem) hnpInd hm0Rep
+              ihIotaK.2 L hLk dep Γ ρ maj_rec hΓ hρ hloc (hargsB m0 hm0Mem) hnpInd hm0Rep
                 ⟨_, hmajTy, hmajSort0⟩
             exact ⟨hm1B, m1', hm1Rep, hm1Eq _ hmajTy⟩
       obtain ⟨hm1B, m1', hm1Rep, hmaj_m1⟩ := hstepK
       obtain ⟨hm2B, m2', hm2Rep, hm1_m2⟩ :=
-        ihIotaEta.2 hnl L hLeta dep Γ β m1' hΓ hβ hm1B hm1Rep ⟨_, hmaj_m1.right⟩
+        ihIotaEta.2 L hLeta dep Γ ρ m1' hΓ hρ hloc hm1B hm1Rep ⟨_, hmaj_m1.right⟩
       have hmaj_m2 := hmaj_m1.trans (hm1_m2 _ hmaj_m1.right)
       obtain ⟨hm3B, m3', hm3Rep, hm2_m3⟩ :=
-        ihWhnf.2 hnl L hLwhnf dep Γ β m2' hΓ hβ hm2B hm2Rep ⟨_, hmaj_m2.right⟩
+        ihWhnf.2 L hLwhnf dep Γ ρ m2' hΓ hρ hloc hm2B hm2Rep ⟨_, hmaj_m2.right⟩
       have hmaj_m3 := hmaj_m2.trans (hm2_m3 _ hmaj_m2.right)
       obtain ⟨hctorB, ctorApp', hctorRep, hm3_ctor⟩ :=
-        ihIotaLit.2 hnl L hLlit dep Γ β m3' hΓ hβ hm3B hm3Rep ⟨_, hmaj_m3.right⟩
+        ihIotaLit.2 L hLlit dep Γ ρ m3' hΓ hρ hloc hm3B hm3Rep ⟨_, hmaj_m3.right⟩
       have hmaj_ctor : L.E[Γ] ⊢ maj_rec ≡ ctorApp' :
           (L.E.get η).block.sortType η sSort (ls₀{lsFun_d}) ps_rec is_rec :=
         hmaj_m3.trans (hm3_ctor _ hmaj_m3.right)
@@ -2247,8 +2247,8 @@ theorem sound_stepIota {W : World} {g : GenContextC} {Δ : Ctx}
             rw [subst_closed_elim0_iq]
             exact (hrhsPiTy.instLevel lsFun_d).wkClosed
           obtain ⟨hrhsB, rhs', hrhsRep, hrhsEq⟩ :=
-            ihEval.2 hnl L hLeval dep Γ β d.params hndN 0 .nil lsFun_d Fin.elim0 rhs₀
-              hΓ hβ (CEnv.Below.of_isRoot hroot) (CEnvRepOn.of_isRoot hndN hroot hlvNLen hlsN _)
+            ihEval.2 L hLeval dep Γ ρ d.params hndN 0 .nil (fun _ => none) lsFun_d Fin.elim0 rhs₀
+              hΓ hρ hloc (CEnv.Below.of_isRoot hroot) FreeMapSound.empty (CEnvRepOn.of_isRoot hndN hroot hlvNLen hlsN _)
               hrhsDen hrhsPT ⟨_, hrhsTy0⟩
           have hrhsEq' : L.E[Γ] ⊢ (rhs₀{lsFun_d}).wkClosed ≡ rhs' :
               ((Leap.EndStatement.publicRuleRedexPiType L.E η ls₀ l₀ dec sSort c_rule){lsFun_d}).wkClosed := by
@@ -2297,25 +2297,25 @@ theorem sound_stepIota {W : World} {g : GenContextC} {Δ : Ctx}
             · exact hargsB a (List.mem_of_mem_take ha)
             · exact hcargsB a (List.mem_of_mem_drop ha)
             · exact hargsB a (List.mem_of_mem_drop ha)
-          have hfullRep : List.Forall₂ (RepC W L Γ β)
+          have hfullRep : List.Forall₂ (RepC W L Γ ρ)
               (args.take (np.val + nm.val + nmin.val) ++
                 cargs.drop (cargs.length - rule.nfields.val) ++
                 args.drop (np.val + nm.val + nmin.val + ni.val + 1)) fullArgs' := by
-            have h1 : List.Forall₂ (RepC W L Γ β)
+            have h1 : List.Forall₂ (RepC W L Γ ρ)
                 (args.take (np.val + nm.val + nmin.val))
                 (args'.take (np.val + nm.val + nmin.val)) := by
               rw [List.forall₂_iff_get]
               refine ⟨by simp [hlenArgs], fun j hj1 _ => ?_⟩
               simp only [List.get_eq_getElem, List.getElem_take]
               exact hargsRep j (by simp at hj1; omega)
-            have h2 : List.Forall₂ (RepC W L Γ β)
+            have h2 : List.Forall₂ (RepC W L Γ ρ)
                 (cargs.drop (cargs.length - rule.nfields.val))
                 (cargs'.drop (cargs'.length - rule.nfields.val)) := by
               rw [List.forall₂_iff_get]
               refine ⟨by simp [hlenCargs], fun j hj1 _ => ?_⟩
               simp only [List.get_eq_getElem, List.getElem_drop, hlenCargs]
               exact hcargsRep (cargs'.length - rule.nfields.val + j) (by simp at hj1; omega)
-            have h3 : List.Forall₂ (RepC W L Γ β)
+            have h3 : List.Forall₂ (RepC W L Γ ρ)
                 (args.drop (np.val + nm.val + nmin.val + ni.val + 1))
                 (args'.drop (np.val + nm.val + nmin.val + ni.val + 1)) := by
               rw [List.forall₂_iff_get]
@@ -2323,15 +2323,15 @@ theorem sound_stepIota {W : World} {g : GenContextC} {Δ : Ctx}
               simp only [List.get_eq_getElem, List.getElem_drop]
               exact hargsRep (np.val + nm.val + nmin.val + ni.val + 1 + j) (by simp at hj1; omega)
             have appendF2 : ∀ {l₁ l₂ : List CVal} {r₁ r₂ : List (Expr L.ζ L.ps.length m)},
-                List.Forall₂ (RepC W L Γ β) l₁ r₁ → List.Forall₂ (RepC W L Γ β) l₂ r₂ →
-                List.Forall₂ (RepC W L Γ β) (l₁ ++ l₂) (r₁ ++ r₂) := by
+                List.Forall₂ (RepC W L Γ ρ) l₁ r₁ → List.Forall₂ (RepC W L Γ ρ) l₂ r₂ →
+                List.Forall₂ (RepC W L Γ ρ) (l₁ ++ l₂) (r₁ ++ r₂) := by
               intro l₁ l₂ r₁ r₂ ha hb
               induction ha with
               | nil => exact hb
               | cons h _ ih => exact .cons h ih
             exact appendF2 (appendF2 h1 h2) h3
           obtain ⟨hrB, r', hrRep, hspEq⟩ :=
-            ihSpine.2 hnl L hLsp dep Γ β rhs' fullArgs' hΓ hβ hrhsB hfullB hrhsRep hfullRep ⟨T₀, hfullHead.right⟩
+            ihSpine.2 L hLsp dep Γ ρ rhs' fullArgs' hΓ hρ hloc hrhsB hfullB hrhsRep hfullRep ⟨T₀, hfullHead.right⟩
           refine ⟨hrB, r', hrRep, fun T hT => ?_⟩
           rw [htN_eq] at hT ⊢
           have hTsplit : L.E[Γ] ⊢ applyArgs (applyArgs (HR₀.instL lsFun_d).term.wkClosed

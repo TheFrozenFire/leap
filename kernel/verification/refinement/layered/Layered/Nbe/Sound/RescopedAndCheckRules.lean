@@ -76,9 +76,7 @@ theorem sound_bodiesTyped {W : World} {g : GenContextC} {Δ : Ctx}
     (ihC1 : dirT = true → SoundnessMotive W g Δ (.conv t₁ t₂))
     (ihC2 : dirT = false → SoundnessMotive W g Δ (.conv t₂ t₁)) :
     SoundnessMotive W g Δ (.bodiesTyped d₁ σ₁ b₁ d₂ σ₂ b₂ k dx) := by
-  intro hnl L hL n Γ β D₁ D₂ D' B₁ B₂ T₁ T₂ uD hΓ hβ hσ₁B hσ₂B hdxB hlam1 hlam2 hdxRep hTy1 hTy2 hD12 hD1'
-  have hnl1 : NoLocals (Δ.rescope ps₁ sc₁ u₁ p₁) := hnl
-  have hnl2 : NoLocals (Δ.rescope ps₂ sc₂ u₂ p₂) := hnl
+  intro L hL n Γ ρ D₁ D₂ D' B₁ B₂ T₁ T₂ uD hΓ hρ hloc hσ₁B hσ₂B hdxB hlam1 hlam2 hdxRep hTy1 hTy2 hD12 hD1'
   -- Footprint inclusions into `Form.inputNames W Δ (.bodiesTyped ...)`
   have hL1 : WorldAgreesC W g (Form.inputNames W (Δ.rescope ps₁ sc₁ u₁ p₁)
       (.infer .io (σ₁.push (.rigidVar k dx)) b₁ t₁)) L := by
@@ -128,13 +126,13 @@ theorem sound_bodiesTyped {W : World} {g : GenContextC} {Δ : Ctx}
     · exact .inr (.inr (.inr (.inr (.inr (.inr (.inl hx))))))
   -- Unpack both lambda representations
   cases hlam1 with
-  | @lam _ _ _ ps₁₀ hnd₁₀ len₁ m₁ Ξ₁ ls₁ sub₁ d₁' b₁' vals₁ hsub₁ henv₁ hcb₁ hcells₁ hreps₁ _ _ hb₁Den hb₁pt =>
+  | @lam _ _ _ ps₁₀ hnd₁₀ len₁ m₁ Ξ₁ φ₁ ls₁ sub₁ d₁' b₁' vals₁ hsub₁ henv₁ hfm₁ hcb₁ hcells₁ hreps₁ _ _ hb₁Den hb₁pt =>
     cases hlam2 with
-    | @lam _ _ _ ps₂₀ hnd₂₀ len₂ m₂ Ξ₂ ls₂ sub₂ d₂' b₂' vals₂ hsub₂ henv₂ hcb₂ hcells₂ hreps₂ _ _ hb₂Den hb₂pt =>
-      have hσ₁Rep : CEnvRepOn W L Γ β σ₁ ps₁₀ hnd₁₀ len₁ ls₁ sub₁
+    | @lam _ _ _ ps₂₀ hnd₂₀ len₂ m₂ Ξ₂ φ₂ ls₂ sub₂ d₂' b₂' vals₂ hsub₂ henv₂ hfm₂ hcb₂ hcells₂ hreps₂ _ _ hb₂Den hb₂pt =>
+      have hσ₁Rep : CEnvRepOn W L Γ ρ σ₁ ps₁₀ hnd₁₀ len₁ ls₁ sub₁
           (fun i => ¬ Avoids W d₁ i ∨ ¬ Avoids W b₁ (i + 1)) :=
         ⟨hsub₁, henv₁, hcb₁, fun i hi hs => ⟨vals₁ ⟨i, hi⟩, hcells₁ i hi hs, hreps₁ i hi hs⟩⟩
-      have hσ₂Rep : CEnvRepOn W L Γ β σ₂ ps₂₀ hnd₂₀ len₂ ls₂ sub₂
+      have hσ₂Rep : CEnvRepOn W L Γ ρ σ₂ ps₂₀ hnd₂₀ len₂ ls₂ sub₂
           (fun i => ¬ Avoids W d₂ i ∨ ¬ Avoids W b₂ (i + 1)) :=
         ⟨hsub₂, henv₂, hcb₂, fun i hi hs => ⟨vals₂ ⟨i, hi⟩, hcells₂ i hi hs, hreps₂ i hi hs⟩⟩
       obtain ⟨TB₁₀, hB₁Ty, _⟩ := Defeq.lam_inv hTy1 hΓ
@@ -143,24 +141,27 @@ theorem sound_bodiesTyped {W : World} {g : GenContextC} {Δ : Ctx}
       have hB₁Ty' : L.E[Γ.snoc D'] ⊢ (b₁'{ls₁}).subst sub₁.lift : TB₁₀ := Defeq.snocConv hD1' hB₁Ty
       have hB₂Ty' : L.E[Γ.snoc D'] ⊢ (b₂'{ls₂}).subst sub₂.lift : TB₂₀ :=
         Defeq.snocConv (hD12.symm.trans hD1') hB₂Ty
-      have hβ' : RigidDomBelow (extendRigid β k) (k + 1) := hβ.extend
+      have hρ' : RigidDomBelow (ρ.extendRigid k).rigid (k + 1) := hρ.extend
+      have hloc' : LocalsPartialOK W L (Γ.snoc D') (ρ.extendRigid k) Δ.locals := hloc.extendRigid
       have hrvB : (CVal.rigidVar k dx).Below (k + 1) := CVal.Below.rigidVar hdxB
       have hσ₁'B : (σ₁.push (.rigidVar k dx)).Below (k + 1) :=
         (hσ₁B.mono (Nat.le_succ k)).push hrvB
       have hσ₂'B : (σ₂.push (.rigidVar k dx)).Below (k + 1) :=
         (hσ₂B.mono (Nat.le_succ k)).push hrvB
-      have hσ₁'Rep : CEnvRepOn W L (Γ.snoc D') (extendRigid β k) (σ₁.push (.rigidVar k dx))
+      have hσ₁'Rep : CEnvRepOn W L (Γ.snoc D') (ρ.extendRigid k) (σ₁.push (.rigidVar k dx))
           ps₁₀ hnd₁₀ (len₁ + 1) ls₁ sub₁.lift (fun i => ¬ Avoids W b₁ i) :=
         CEnvRepOn.wk_snoc_rigid hΓ' hσ₁B hdxB hdxRep (hσ₁Rep.mono (fun _ hi => .inr hi))
-      have hσ₂'Rep : CEnvRepOn W L (Γ.snoc D') (extendRigid β k) (σ₂.push (.rigidVar k dx))
+      have hσ₂'Rep : CEnvRepOn W L (Γ.snoc D') (ρ.extendRigid k) (σ₂.push (.rigidVar k dx))
           ps₂₀ hnd₂₀ (len₂ + 1) ls₂ sub₂.lift (fun i => ¬ Avoids W b₂ i) :=
         CEnvRepOn.wk_snoc_rigid hΓ' hσ₂B hdxB hdxRep (hσ₂Rep.mono (fun _ hi => .inr hi))
       obtain ⟨ht₁B, TB₁, hTB₁Rep, hB₁TB₁⟩ :=
-        ih1.1.2 hnl1 L hL1 (k + 1) (Γ.snoc D') (extendRigid β k) ps₁₀ hnd₁₀ (len₁ + 1) (Ξ₁.snocVar d₁') ls₁ sub₁.lift b₁'
-          hΓ' hβ' hσ₁'B hσ₁'Rep hb₁Den hb₁pt ⟨TB₁₀, hB₁Ty'⟩
+        ih1.1.2 L hL1 (k + 1) (Γ.snoc D') (ρ.extendRigid k) ps₁₀ hnd₁₀ (len₁ + 1) (Ξ₁.snocVar d₁')
+          (Leap.EndStatement.liftFree φ₁) ls₁ sub₁.lift b₁'
+          hΓ' hρ' hloc' hσ₁'B hfm₁.lift hσ₁'Rep hb₁Den hb₁pt ⟨TB₁₀, hB₁Ty'⟩
       obtain ⟨ht₂B, TB₂, hTB₂Rep, hB₂TB₂⟩ :=
-        ih2.1.2 hnl2 L hL2 (k + 1) (Γ.snoc D') (extendRigid β k) ps₂₀ hnd₂₀ (len₂ + 1) (Ξ₂.snocVar d₂') ls₂ sub₂.lift b₂'
-          hΓ' hβ' hσ₂'B hσ₂'Rep hb₂Den hb₂pt ⟨TB₂₀, hB₂Ty'⟩
+        ih2.1.2 L hL2 (k + 1) (Γ.snoc D') (ρ.extendRigid k) ps₂₀ hnd₂₀ (len₂ + 1) (Ξ₂.snocVar d₂')
+          (Leap.EndStatement.liftFree φ₂) ls₂ sub₂.lift b₂'
+          hΓ' hρ' hloc' hσ₂'B hfm₂.lift hσ₂'Rep hb₂Den hb₂pt ⟨TB₂₀, hB₂Ty'⟩
       have ⟨uT₁, hTB₁Sort⟩ := hB₁TB₁.regular
       have ⟨uT₂, hTB₂Sort⟩ := hB₂TB₂.regular
       have hTBeq : L.E[Γ.snoc D'] ⊢ TB₁ ≡ TB₂ : .sort uT₁ := by
@@ -172,8 +173,8 @@ theorem sound_bodiesTyped {W : World} {g : GenContextC} {Δ : Ctx}
               · exact .ofKey (.inl hc)
               · exact hfoot1 c hc
               · exact hfoot2 c hc)
-          exact ihC1 hdir hnl L hLC (k + 1) (Γ.snoc D') (extendRigid β k) TB₁ TB₂
-            (.sort uT₁) (.sort uT₂) hΓ' hβ' ht₁B ht₂B hTB₁Rep hTB₂Rep hTB₁Sort hTB₂Sort
+          exact ihC1 hdir L hLC (k + 1) (Γ.snoc D') (ρ.extendRigid k) TB₁ TB₂
+            (.sort uT₁) (.sort uT₂) hΓ' hρ' hloc' ht₁B ht₂B hTB₁Rep hTB₂Rep hTB₁Sort hTB₂Sort
         | false =>
           have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv t₂ t₁)) L :=
             hL.mono (fun c hc => by
@@ -181,8 +182,8 @@ theorem sound_bodiesTyped {W : World} {g : GenContextC} {Δ : Ctx}
               · exact .ofKey (.inl hc)
               · exact hfoot2 c hc
               · exact hfoot1 c hc)
-          have hsym := ihC2 hdir hnl L hLC (k + 1) (Γ.snoc D') (extendRigid β k) TB₂ TB₁
-            (.sort uT₂) (.sort uT₁) hΓ' hβ' ht₂B ht₁B hTB₂Rep hTB₁Rep hTB₂Sort hTB₁Sort
+          have hsym := ihC2 hdir L hLC (k + 1) (Γ.snoc D') (ρ.extendRigid k) TB₂ TB₁
+            (.sort uT₂) (.sort uT₁) hΓ' hρ' hloc' ht₂B ht₁B hTB₂Rep hTB₁Rep hTB₂Sort hTB₁Sort
           exact Defeq.retype L.hE hΓ' hsym.symm hTB₁Sort
       exact ⟨uT₁, TB₁, TB₂, hB₁TB₁, hB₂TB₂, hTBeq⟩
 
@@ -214,12 +215,13 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
     (hKctx : ∀ c, CCtxNames W.node Δ c → K c)
     (hKlam : ∀ c, CValNames W.node (.lam d σ b) c → K c)
     (hKneut : ∀ c, CValNames W.node (.neutral h args) c → K c)
-    (hnl : NoLocals Δ) {L : LogicalWorld} (hL : WorldAgreesC W g K L)
-    (dep : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (β : Nat → Option (Var n))
+    {L : LogicalWorld} (hL : WorldAgreesC W g K L)
+    (dep : Nat) {n : Nat} (Γ : Metalean.Ctx L.ζ L.ps.length 0 n) (ρ : VarMap n)
     (e₁ e₂ T₁ T₂ : Expr L.ζ L.ps.length n)
-    (hΓ : L.E[Γ] ⊢ ok) (hβ : RigidDomBelow β dep)
+    (hΓ : L.E[Γ] ⊢ ok) (hρ : RigidDomBelow ρ.rigid dep)
+    (hloc : LocalsPartialOK W L Γ ρ Δ.locals)
     (hlamB : (CVal.lam d σ b).Below dep) (hneutB : (CVal.neutral h args).Below dep)
-    (hlamRep : RepC W L Γ β (.lam d σ b) e₁) (hneutRep : RepC W L Γ β (.neutral h args) e₂)
+    (hlamRep : RepC W L Γ ρ (.lam d σ b) e₁) (hneutRep : RepC W L Γ ρ (.neutral h args) e₂)
     (he₁ : L.E[Γ] ⊢ e₁ : T₁) (he₂ : L.E[Γ] ⊢ e₂ : T₂) :
     L.E[Γ] ⊢ e₁ ≡ e₂ : T₁ := by
   -- Footprint closure helpers into `CFootprint W g K`
@@ -298,8 +300,8 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
     fun c hc => (ihTB.1.1 c hc).mono (fun z hz => by rcases hz with hz | hz; exact .ofKey (hKctx z hz); exact hfootBo z hz)
   -- Unpack lambda representation
   cases hlamRep with
-  | @lam _ _ _ ps₀ hnd₀ len m₀ Ξ₀ ls sub d' b' vals hsub henv hcb hcells hreps hdDen hdpt hbDen hbpt =>
-    have hσRep : CEnvRepOn W L Γ β σ ps₀ hnd₀ len ls sub
+  | @lam _ _ _ ps₀ hnd₀ len m₀ Ξ₀ φ ls sub d' b' vals hsub henv hfm hcb hcells hreps hdDen hdpt hbDen hbpt =>
+    have hσRep : CEnvRepOn W L Γ ρ σ ps₀ hnd₀ len ls sub
         (fun i => ¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) :=
       ⟨hsub, henv, hcb, fun i hi hs => ⟨vals ⟨i, hi⟩, hcells i hi hs, hreps i hi hs⟩⟩
     set D₁ := (d'{ls}).subst sub
@@ -308,9 +310,9 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
     have ⟨_, hPi₁⟩ := hT₁Eq.right
     have ⟨⟨uD₁, hD₁Sort⟩, ⟨_, hTB₁Sort⟩⟩ := Defeq.forallE_inv hPi₁
     -- Type the neutral operand and whnf its type to `P' = .forallE D₂ B₂`
-    obtain ⟨htB, t', htRep, he₂t'⟩ := ihVT.2 hnl L hLVT dep Γ β e₂ hΓ hβ hneutB hneutRep ⟨T₂, he₂⟩
+    obtain ⟨htB, t', htRep, he₂t'⟩ := ihVT.2 L hLVT dep Γ ρ e₂ hΓ hρ hloc hneutB hneutRep ⟨T₂, he₂⟩
     have ⟨ut, ht'Sort⟩ := he₂t'.regular
-    obtain ⟨hPB, P', hPRep, htPeq⟩ := ihW.2 hnl L hLW dep Γ β t' hΓ hβ htB htRep ⟨.sort ut, ht'Sort⟩
+    obtain ⟨hPB, P', hPRep, htPeq⟩ := ihW.2 L hLW dep Γ ρ t' hΓ hρ hloc htB htRep ⟨.sort ut, ht'Sort⟩
     have htPeq' := htPeq (.sort ut) ht'Sort
     have he₂P' : L.E[Γ] ⊢ e₂ : P' := Defeq.defeqDF htPeq' he₂t'
     have hPform : ∃ D₂ B₂, P' = .forallE D₂ B₂ := by
@@ -319,53 +321,55 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
     have ⟨⟨uD₂, hD₂Sort⟩, ⟨uB₂, hB₂Sort⟩⟩ := Defeq.forallE_inv htPeq'.right
     -- Domains `dl'` and `dt'`
     obtain ⟨hdlB, dl', hdlRep, hD₁dl⟩ :=
-      ihDomL.2.1 hnl L hLDomL dep Γ β D₁ B₁ hΓ hβ hlamB (.inr (RepC.lam vals hsub henv hcb hcells hreps hdDen hdpt hbDen hbpt)) ⟨uD₁, hD₁Sort⟩
+      ihDomL.2.1 L hLDomL dep Γ ρ D₁ B₁ hΓ hρ hloc hlamB
+        (.inr (RepC.lam vals hsub henv hfm hcb hcells hreps hdDen hdpt hbDen hbpt)) ⟨uD₁, hD₁Sort⟩
     have hD₁dl' := hD₁dl uD₁ hD₁Sort
     obtain ⟨hdtB, dt', hdtRep, hD₂dt⟩ :=
-      ihDomP.2.1 hnl L hLDomP dep Γ β D₂ B₂ hΓ hβ hPB (.inl hPRep) ⟨uD₂, hD₂Sort⟩
+      ihDomP.2.1 L hLDomP dep Γ ρ D₂ B₂ hΓ hρ hloc hPB (.inl hPRep) ⟨uD₂, hD₂Sort⟩
     have hD₂dt' := hD₂dt uD₂ hD₂Sort
     have hdldtEq : L.E[Γ] ⊢ dl' ≡ dt' : .sort uD₁ := by
       cases hdir : dirD with
       | true =>
         have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv dl dt)) L :=
           hL.mono (fun c hc => by rcases hc with hc | hc | hc; exact .ofKey (hKctx c hc); exact hfootDl c hc; exact hfootDt c hc)
-        exact ihCD1 hdir hnl L hLC dep Γ β dl' dt' (.sort uD₁) (.sort uD₂) hΓ hβ hdlB hdtB hdlRep hdtRep hD₁dl'.right hD₂dt'.right
+        exact ihCD1 hdir L hLC dep Γ ρ dl' dt' (.sort uD₁) (.sort uD₂) hΓ hρ hloc hdlB hdtB hdlRep hdtRep hD₁dl'.right hD₂dt'.right
       | false =>
         have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv dt dl)) L :=
           hL.mono (fun c hc => by rcases hc with hc | hc | hc; exact .ofKey (hKctx c hc); exact hfootDt c hc; exact hfootDl c hc)
-        have hsym := ihCD2 hdir hnl L hLC dep Γ β dt' dl' (.sort uD₂) (.sort uD₁) hΓ hβ hdtB hdlB hdtRep hdlRep hD₂dt'.right hD₁dl'.right
+        have hsym := ihCD2 hdir L hLC dep Γ ρ dt' dl' (.sort uD₂) (.sort uD₁) hΓ hρ hloc hdtB hdlB hdtRep hdlRep hD₂dt'.right hD₁dl'.right
         exact Defeq.retype L.hE hΓ hsym.symm hD₁dl'.right
     have hD₁D₂ : L.E[Γ] ⊢ D₁ ≡ D₂ : .sort uD₁ :=
       hD₁dl'.trans (hdldtEq.trans (Defeq.retype L.hE hΓ hD₂dt'.symm hdldtEq.right))
     have hD₂dl' : L.E[Γ] ⊢ D₂ ≡ dl' : .sort uD₁ := hD₁D₂.symm.trans hD₁dl'
-    -- Move to extended context `Γ' := Γ.snoc dl'` and `β' := extendRigid (restrictRigid β k) k`
-    let β₀ : Nat → Option (Var n) := restrictRigid β k
-    have hβ₀ : RigidDomBelow β₀ k := RigidDomBelow.restrict
-    have hβ₀Eq : ∀ lvl < k, β lvl = β₀ lvl := restrictRigid_agree β k
-    have hlamRep₀ : RepC W L Γ β₀ (.lam d σ b) (.lam D₁ B₁) :=
-      repC_frame L k Γ β β₀ (.lam d σ b) (.lam D₁ B₁) (CVal.Below.lam hσk) hβ₀Eq
-        (RepC.lam vals hsub henv hcb hcells hreps hdDen hdpt hbDen hbpt)
-    have hneutRep₀ : RepC W L Γ β₀ (.neutral h args) e₂ :=
-      repC_frame L k Γ β β₀ (.neutral h args) e₂ hneutk hβ₀Eq hneutRep
-    have hdlRep₀ : RepC W L Γ β₀ dl dl' :=
-      repC_frame L k Γ β β₀ dl dl' hdlk hβ₀Eq hdlRep
+    -- Move to extended context `Γ' := Γ.snoc dl'` and `ρ' := (ρ.restrictRigid k).extendRigid k`
+    let ρ₀ : VarMap n := ρ.restrictRigid k
+    have hρ₀ : RigidDomBelow ρ₀.rigid k := RigidDomBelow.restrict
+    have hρ₀Eq : ∀ lvl < k, ρ.rigid lvl = ρ₀.rigid lvl := restrictRigid_agree ρ.rigid k
+    have hlamRep₀ : RepC W L Γ ρ₀ (.lam d σ b) (.lam D₁ B₁) :=
+      repC_frame L k Γ ρ ρ₀ (.lam d σ b) (.lam D₁ B₁) (CVal.Below.lam hσk) rfl hρ₀Eq
+        (RepC.lam vals hsub henv hfm hcb hcells hreps hdDen hdpt hbDen hbpt)
+    have hneutRep₀ : RepC W L Γ ρ₀ (.neutral h args) e₂ :=
+      repC_frame L k Γ ρ ρ₀ (.neutral h args) e₂ hneutk rfl hρ₀Eq hneutRep
+    have hdlRep₀ : RepC W L Γ ρ₀ dl dl' :=
+      repC_frame L k Γ ρ ρ₀ dl dl' hdlk rfl hρ₀Eq hdlRep
     let Γ' := Γ.snoc dl'
-    let β' := extendRigid β₀ k
+    let ρ' := ρ₀.extendRigid k
     have hΓ' : L.E[Γ'] ⊢ ok := hΓ.snoc ⟨uD₁, hD₁dl'.right⟩
-    have hβ' : RigidDomBelow β' (k + 1) := hβ₀.extend
+    have hρ' : RigidDomBelow ρ'.rigid (k + 1) := hρ₀.extend
+    have hloc' : LocalsPartialOK W L Γ' ρ' Δ.locals := (hloc.restrictRigid (k := k)).extendRigid
     have hrvB : (CVal.rigidVar k dl).Below (k + 1) := CVal.Below.rigidVar hdlk
-    have hlamRep' : RepC W L Γ' β' (.lam d σ b) (Expr.lam D₁ B₁).wk :=
+    have hlamRep' : RepC W L Γ' ρ' (.lam d σ b) (Expr.lam D₁ B₁).wk :=
       hlamRep₀.wk_extendRigid (CVal.Below.lam hσk)
-    have hneutRep' : RepC W L Γ' β' (.neutral h args) e₂.wk :=
+    have hneutRep' : RepC W L Γ' ρ' (.neutral h args) e₂.wk :=
       hneutRep₀.wk_extendRigid hneutk
-    have hrvRep' : RepC W L Γ' β' (.rigidVar k dl) (.var (Fin.last n)) :=
+    have hrvRep' : RepC W L Γ' ρ' (.rigidVar k dl) (.var (Fin.last n)) :=
       RepC.rigidVar hdlk hdlRep₀
     -- Evaluate both applications in `Γ'`
     have hbetaL : L.E[Γ'] ⊢ .app (Expr.lam D₁ B₁).wk (.var (Fin.last n)) ≡ B₁ : TB₁ :=
       Defeq.beta_wk_last hΓ hD₁dl' hB₁Ty
     obtain ⟨hblB, bl', hblRep, hblEq⟩ :=
-      ihAppL.2 hnl L hLAppL (k + 1) Γ' β' (Expr.lam D₁ B₁).wk (.var (Fin.last n))
-        hΓ' hβ' ((CVal.Below.lam hσk).mono (Nat.le_succ k)) hrvB hlamRep' hrvRep' ⟨TB₁, hbetaL.left⟩
+      ihAppL.2 L hLAppL (k + 1) Γ' ρ' (Expr.lam D₁ B₁).wk (.var (Fin.last n))
+        hΓ' hρ' hloc' ((CVal.Below.lam hσk).mono (Nat.le_succ k)) hrvB hlamRep' hrvRep' ⟨TB₁, hbetaL.left⟩
     have hblEq' := hblEq TB₁ hbetaL.left
     -- Type `.app e₂.wk (.var (Fin.last n)) : B₂` in `Γ'`
     have he₂w : L.E[Γ'] ⊢ e₂.wk : .forallE D₂.wk (B₂.wkFrom n) := by
@@ -386,11 +390,11 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
       have h1 := Defeq.appDF hD₂w hB₂w he₂w hvarD₂ hinstB₂
       rwa [Expr.inst_wkFrom_last] at h1
     obtain ⟨hboB, bo', hboRep, hboEq⟩ :=
-      ihAppO.2 hnl L hLAppO (k + 1) Γ' β' e₂.wk (.var (Fin.last n))
-        hΓ' hβ' (hneutk.mono (Nat.le_succ k)) hrvB hneutRep' hrvRep' ⟨B₂, happO_ty⟩
+      ihAppO.2 L hLAppO (k + 1) Γ' ρ' e₂.wk (.var (Fin.last n))
+        hΓ' hρ' hloc' (hneutk.mono (Nat.le_succ k)) hrvB hneutRep' hrvRep' ⟨B₂, happO_ty⟩
     have hboEq' := hboEq B₂ happO_ty
     -- Rescoped `.infer .full` for `tl` (invoked via `.1.2` = `MotiveInferIO`!)
-    have hσRep₀ : CEnvRepOn W L Γ β₀ σ ps₀ hnd₀ len ls sub (fun i => ¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) := by
+    have hσRep₀ : CEnvRepOn W L Γ ρ₀ σ ps₀ hnd₀ len ls sub (fun i => ¬ Avoids W d i ∨ ¬ Avoids W b (i + 1)) := by
       refine ⟨hσRep.1, hσRep.2.1, hσRep.2.2.1, fun i hi hs => ?_⟩
       obtain ⟨v, hcell, hvRep⟩ := hσRep.2.2.2 i hi hs
       have hvB : v.Below k := by
@@ -400,16 +404,17 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
           cases hget : cs[i]? with
           | none => simp [hget] at hcell
           | some opt => simp [hget] at hcell; subst hcell; exact hc v (List.mem_of_getElem? hget)
-      exact ⟨v, hcell, repC_frame L k Γ β β₀ v _ hvB hβ₀Eq hvRep⟩
-    have hσ'Rep : CEnvRepOn W L Γ' β' (σ.push (.rigidVar k dl)) ps₀ hnd₀ (len + 1) ls sub.lift
+      exact ⟨v, hcell, repC_frame L k Γ ρ ρ₀ v _ hvB rfl hρ₀Eq hvRep⟩
+    have hσ'Rep : CEnvRepOn W L Γ' ρ' (σ.push (.rigidVar k dl)) ps₀ hnd₀ (len + 1) ls sub.lift
         (fun i => ¬ Avoids W b i) :=
       CEnvRepOn.wk_snoc_rigid hΓ' hσk hdlk hdlRep₀ (hσRep₀.mono (fun _ hi => .inr hi))
     obtain ⟨htlB, tl', htlRep, hB₁tl'⟩ :=
-      ihTL.1.2 hnl L hLTL (k + 1) Γ' β' ps₀ hnd₀ (len + 1) (Ξ₀.snocVar d') ls sub.lift b'
-        hΓ' hβ' ((hσk.mono (Nat.le_succ k)).push hrvB) hσ'Rep hbDen hbpt ⟨TB₁, Defeq.snocConv hD₁dl' hB₁Ty⟩
+      ihTL.1.2 L hLTL (k + 1) Γ' ρ' ps₀ hnd₀ (len + 1) (Ξ₀.snocVar d') (Leap.EndStatement.liftFree φ)
+        ls sub.lift b' hΓ' hρ' hloc' ((hσk.mono (Nat.le_succ k)).push hrvB) hfm.lift hσ'Rep hbDen hbpt
+        ⟨TB₁, Defeq.snocConv hD₁dl' hB₁Ty⟩
     -- Rescoped `.vtype .full` for `tb` (invoked via `.1.2` = `MotiveVTypeIO`!)
     obtain ⟨htbB, tb', htbRep, hboTb'⟩ :=
-      ihTB.1.2 hnl L hLTB (k + 1) Γ' β' bo' hΓ' hβ' hboB hboRep ⟨B₂, hboEq'.right⟩
+      ihTB.1.2 L hLTB (k + 1) Γ' ρ' bo' hΓ' hρ' hloc' hboB hboRep ⟨B₂, hboEq'.right⟩
     have ⟨uTl, htl'Sort⟩ := hB₁tl'.regular
     have ⟨uTb, htb'Sort⟩ := hboTb'.regular
     -- `tl' ≡ tb'` via `ihCT1`/`ihCT2`
@@ -418,11 +423,11 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
       | true =>
         have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv tl tb)) L :=
           hL.mono (fun c hc => by rcases hc with hc | hc | hc; exact .ofKey (hKctx c hc); exact hfootTl c hc; exact hfootTb c hc)
-        exact ihCT1 hdir hnl L hLC (k + 1) Γ' β' tl' tb' (.sort uTl) (.sort uTb) hΓ' hβ' htlB htbB htlRep htbRep htl'Sort htb'Sort
+        exact ihCT1 hdir L hLC (k + 1) Γ' ρ' tl' tb' (.sort uTl) (.sort uTb) hΓ' hρ' hloc' htlB htbB htlRep htbRep htl'Sort htb'Sort
       | false =>
         have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv tb tl)) L :=
           hL.mono (fun c hc => by rcases hc with hc | hc | hc; exact .ofKey (hKctx c hc); exact hfootTb c hc; exact hfootTl c hc)
-        have hsym := ihCT2 hdir hnl L hLC (k + 1) Γ' β' tb' tl' (.sort uTb) (.sort uTl) hΓ' hβ' htbB htlB htbRep htlRep htb'Sort htl'Sort
+        have hsym := ihCT2 hdir L hLC (k + 1) Γ' ρ' tb' tl' (.sort uTb) (.sort uTl) hΓ' hρ' hloc' htbB htlB htbRep htlRep htb'Sort htl'Sort
         exact Defeq.retype L.hE hΓ' hsym.symm htl'Sort
     -- `bl' ≡ bo'` via `ihCB1`/`ihCB2`
     have hblboEq : L.E[Γ'] ⊢ bl' ≡ bo' : TB₁ := by
@@ -430,11 +435,11 @@ private theorem sound_convEta_core {W : World} {g : GenContextC} {Δ : Ctx}
       | true =>
         have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv bl bo)) L :=
           hL.mono (fun c hc => by rcases hc with hc | hc | hc; exact .ofKey (hKctx c hc); exact hfootBl c hc; exact hfootBo c hc)
-        exact ihCB1 hdir hnl L hLC (k + 1) Γ' β' bl' bo' TB₁ B₂ hΓ' hβ' hblB hboB hblRep hboRep hblEq'.right hboEq'.right
+        exact ihCB1 hdir L hLC (k + 1) Γ' ρ' bl' bo' TB₁ B₂ hΓ' hρ' hloc' hblB hboB hblRep hboRep hblEq'.right hboEq'.right
       | false =>
         have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv bo bl)) L :=
           hL.mono (fun c hc => by rcases hc with hc | hc | hc; exact .ofKey (hKctx c hc); exact hfootBo c hc; exact hfootBl c hc)
-        have hsym := ihCB2 hdir hnl L hLC (k + 1) Γ' β' bo' bl' B₂ TB₁ hΓ' hβ' hboB hblB hboRep hblRep hboEq'.right hblEq'.right
+        have hsym := ihCB2 hdir L hLC (k + 1) Γ' ρ' bo' bl' B₂ TB₁ hΓ' hρ' hloc' hboB hblB hboRep hblRep hboEq'.right hblEq'.right
         exact Defeq.retype L.hE hΓ' hsym.symm hblEq'.right
     -- Chain `B₁ ≡ .app e₂.wk (.var (Fin.last n)) : TB₁` in `Γ.snoc D₁`
     have hboApp_TB₁ : L.E[Γ'] ⊢ bo' ≡ .app e₂.wk (.var (Fin.last n)) : TB₁ :=
@@ -482,11 +487,11 @@ theorem sound_convEta {W : World} {g : GenContextC} {Δ : Ctx}
     (ihCB1 : dirB = true → SoundnessMotive W g Δ (.conv bl bo))
     (ihCB2 : dirB = false → SoundnessMotive W g Δ (.conv bo bl)) :
     SoundnessMotive W g Δ (.conv (.lam d σ b) (.neutral h args)) := by
-  intro hnl L hL dep n Γ β e₁ e₂ T₁ T₂ hΓ hβ hlamB hneutB hlamRep hneutRep he₁ he₂
+  intro L hL dep n Γ ρ e₁ e₂ T₁ T₂ hΓ hρ hloc hlamB hneutB hlamRep hneutRep he₁ he₂
   exact sound_convEta_core ihVT ihW hpi ihDomL ihDomP ihCD1 ihCD2
     hσk hneutk hPk hdlk hdtk ihAppL ihAppO ihTL ihTB ihCT1 ihCT2 ihCB1 ihCB2
     (fun _ hc => .inl hc) (fun _ hc => .inr (.inl hc)) (fun _ hc => .inr (.inr hc))
-    hnl hL dep Γ β e₁ e₂ T₁ T₂ hΓ hβ hlamB hneutB hlamRep hneutRep he₁ he₂
+    hL dep Γ ρ e₁ e₂ T₁ T₂ hΓ hρ hloc hlamB hneutB hlamRep hneutRep he₁ he₂
 
 theorem sound_convEtaR {W : World} {g : GenContextC} {Δ : Ctx}
     {d : Std.U32} {σ : CEnv} {b : Std.U32} {h : CHead} {args : List CVal}
@@ -510,11 +515,11 @@ theorem sound_convEtaR {W : World} {g : GenContextC} {Δ : Ctx}
     (ihCB1 : dirB = true → SoundnessMotive W g Δ (.conv bl bo))
     (ihCB2 : dirB = false → SoundnessMotive W g Δ (.conv bo bl)) :
     SoundnessMotive W g Δ (.conv (.neutral h args) (.lam d σ b)) := by
-  intro hnl L hL dep n Γ β e₁ e₂ T₁ T₂ hΓ hβ hneutB hlamB hneutRep hlamRep he₁ he₂
+  intro L hL dep n Γ ρ e₁ e₂ T₁ T₂ hΓ hρ hloc hneutB hlamB hneutRep hlamRep he₁ he₂
   have heq := sound_convEta_core ihVT ihW hpi ihDomL ihDomP ihCD1 ihCD2
     hσk hneutk hPk hdlk hdtk ihAppL ihAppO ihTL ihTB ihCT1 ihCT2 ihCB1 ihCB2
     (fun _ hc => .inl hc) (fun _ hc => .inr (.inr hc)) (fun _ hc => .inr (.inl hc))
-    hnl hL dep Γ β e₂ e₁ T₂ T₁ hΓ hβ hlamB hneutB hlamRep hneutRep he₂ he₁
+    hL dep Γ ρ e₂ e₁ T₂ T₁ hΓ hρ hloc hlamB hneutB hlamRep hneutRep he₂ he₁
   exact Defeq.retype L.hE hΓ heq.symm he₁
 
 /-! ### 3. `checkValueBase` (`Derives.checkValueBase` → `MotiveCheckValue`) -/
@@ -526,7 +531,7 @@ theorem sound_checkValueBase {W : World} {g : GenContextC} {Δ : Ctx}
     (ihC1 : dir = true → SoundnessMotive W g Δ (.conv vt tv))
     (ihC2 : dir = false → SoundnessMotive W g Δ (.conv tv vt)) :
     SoundnessMotive W g Δ (.checkValue allSame σ v t) := by
-  intro hnl hu L hL hps hLu dep n k mt Γ β Ξ Ξ_t sub t' u hΓ hctx hsubEq hβ hσB hσid hσ htDen htpt htTy
+  intro hu L hL hps hLu dep n k mt Γ ρ Ξ Ξ_t φ sub t' u hΓ hctx hsubEq hρ hloc hσB hσid hfm hσ htDen htpt htTy
   have hLInf : WorldAgreesC W g (Form.inputNames W Δ (.infer .full σ v vt)) L :=
     hL.of_sub (fun c hc => by
       rcases hc with hc | hc | hc
@@ -553,16 +558,16 @@ theorem sound_checkValueBase {W : World} {g : GenContextC} {Δ : Ctx}
       · exact .inl hz
       · exact .inr (.inl hz)
       · exact .inr (.inr (.inr hz)))
-  have hσV : CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub (fun i => ¬ Avoids W v i) :=
+  have hσV : CEnvRepOn W L Γ ρ σ L.ps L.hnodup k Level.param sub (fun i => ¬ Avoids W v i) :=
     hσ.mono (fun _ hi => .inl hi)
-  have hσT : CEnvRepOn W L Γ β σ L.ps L.hnodup k Level.param sub (fun i => ¬ Avoids W t i) :=
+  have hσT : CEnvRepOn W L Γ ρ σ L.ps L.hnodup k Level.param sub (fun i => ¬ Avoids W t i) :=
     hσ.mono (fun _ hi => .inr hi)
   obtain ⟨hvtB, v', vt', hvDen, hvpt, hvtRep, hvTy, hvAlt⟩ :=
-    ihInf.2 hnl hu L hLInf hps hLu dep Γ β Ξ sub hΓ hctx hsubEq hβ hσB hσid hσV
+    ihInf.2 hu L hLInf hps hLu dep Γ ρ Ξ φ sub hΓ hctx hsubEq hρ hloc hσB hσid hfm hσV
   have htTy_instL : L.E[Γ] ⊢ Expr.subst sub (t'{Level.param (ℓ := L.ps.length)}) : .sort u := by
     simpa using htTy
   obtain ⟨htvB, tv', htvRep, htEq⟩ :=
-    ihEv.2 hnl L hLEv dep Γ β L.ps L.hnodup k Ξ_t Level.param sub t' hΓ hβ hσB hσT htDen htpt ⟨.sort u, htTy_instL⟩
+    ihEv.2 L hLEv dep Γ ρ L.ps L.hnodup k Ξ_t φ Level.param sub t' hΓ hρ hloc.2 hσB hfm.1 hσT htDen htpt ⟨.sort u, htTy_instL⟩
   have htEq' : L.E[Γ] ⊢ t'.subst sub ≡ tv' : .sort u := by simpa using htEq (.sort u) htTy_instL
   have ⟨uVt, hvtSort⟩ := hvTy.regular
   have hvtTvEq : L.E[Γ] ⊢ vt' ≡ tv' : .sort u := by
@@ -574,7 +579,7 @@ theorem sound_checkValueBase {W : World} {g : GenContextC} {Δ : Ctx}
           · exact .ofKey (.inl hc)
           · exact hfootVt c hc
           · exact hfootTv c hc)
-      have h1 := ihC1 hdir hnl L hLC dep Γ β vt' tv' (.sort uVt) (.sort u) hΓ hβ hvtB htvB hvtRep htvRep hvtSort htEq'.right
+      have h1 := ihC1 hdir L hLC dep Γ ρ vt' tv' (.sort uVt) (.sort u) hΓ hρ hloc.2 hvtB htvB hvtRep htvRep hvtSort htEq'.right
       exact Defeq.retype L.hE hΓ h1 (Defeq.retype L.hE hΓ h1.symm htEq'.right).right
     | false =>
       have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv tv vt)) L :=
@@ -583,7 +588,7 @@ theorem sound_checkValueBase {W : World} {g : GenContextC} {Δ : Ctx}
           · exact .ofKey (.inl hc)
           · exact hfootTv c hc
           · exact hfootVt c hc)
-      exact (ihC2 hdir hnl L hLC dep Γ β tv' vt' (.sort u) (.sort uVt) hΓ hβ htvB hvtB htvRep hvtRep htEq'.right hvtSort).symm
+      exact (ihC2 hdir L hLC dep Γ ρ tv' vt' (.sort u) (.sort uVt) hΓ hρ hloc.2 htvB hvtB htvRep hvtRep htEq'.right hvtSort).symm
   have hvtT : L.E[Γ] ⊢ vt' ≡ t'.subst sub : .sort u := hvtTvEq.trans htEq'.symm
   exact ⟨v', hvDen, hvpt, Defeq.defeqDF hvtT hvTy, fun v₂ hv₂ => Defeq.defeqDF hvtT (hvAlt v₂ hv₂)⟩
 

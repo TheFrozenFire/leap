@@ -285,9 +285,9 @@ private theorem cenvNames_empty_false' {W : World} {c : U32}
   CEnvNames.empty_cells h
 
 private theorem cenvRepOn_empty' {W : World} {L : LogicalWorld}
-    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
     (P : Nat → Prop) :
-    CEnvRepOn W L Γ β CEnv.empty L.ps L.hnodup 0 Level.param Fin.elim0 P := by
+    CEnvRepOn W L Γ ρ CEnv.empty L.ps L.hnodup 0 Level.param Fin.elim0 P := by
   refine ⟨fun _ _ hm => ?_, fun v => v.elim0, fun _ _ h => ?_, fun _ hi _ => (Nat.not_lt_zero _ hi).elim⟩
   · intro i; dsimp only [CEnv.empty, CEnv.subst]; rw [Level.eval_param]; exact hm i
   · simp [CEnv.empty, CEnv.cell, CEnv.cells] at h
@@ -342,20 +342,21 @@ theorem declCertificate_metalean_sound {W : World} {g : GenContextC} {T : LocalT
       · exact (noLocals_cctxNames_false' hnl hctx).elim
       · exact (cenvNames_empty_false' hce).elim
       · exact .inl hct)
-  let β₀ : Nat → Option (Var 0) := fun _ => none
-  have hβ₀ : RigidDomBelow β₀ 0 := fun _ h => (h rfl).elim
+  let ρ₀ : VarMap 0 := VarMap.empty
+  have hβ₀ : RigidDomBelow ρ₀.rigid 0 := fun _ h => (h rfl).elim
   have hσB : CEnv.empty.Below 0 := CEnv.Below.root
   obtain ⟨hτB, ty', T', hdenTy, hptTy, hTRep, htyT, huniqTy⟩ :=
-    hMInf.2 hnl huns' L hL_inf (hLps.trans hps'.symm) hLu
-      0 .nil β₀ .nil Fin.elim0 .nil CtxEquiv.nil (fun v => v.elim0)
-      hβ₀ hσB rfl (cenvRepOn_empty' _)
+    hMInf.2 huns' L hL_inf (hLps.trans hps'.symm) hLu
+      0 .nil ρ₀ .nil (fun _ => none) Fin.elim0 .nil CtxEquiv.nil (fun v => v.elim0)
+      hβ₀ (LocalsOK.of_noLocals hnl) hσB rfl FreeMapAgrees.empty (cenvRepOn_empty' _)
   have hL_wh : WorldAgreesC W g (Form.inputNames W Δ' (.whnf τ (.sort u))) L :=
     hL_inf.mono (fun c hc => by
       rcases hc with hctx | hcv
       · exact (noLocals_cctxNames_false' hnl hctx).elim
       · exact hMInf.1.1 c hcv)
   obtain ⟨uT, hTsort⟩ := htyT.regular
-  obtain ⟨_, s', hsRep, hsEq⟩ := hMWh.2 hnl L hL_wh 0 .nil β₀ T' .nil hβ₀ hτB hTRep ⟨.sort uT, hTsort⟩
+  obtain ⟨_, s', hsRep, hsEq⟩ :=
+    hMWh.2 L hL_wh 0 .nil ρ₀ T' .nil hβ₀ (LocalsPartialOK.of_noLocals hnl) hτB hTRep ⟨.sort uT, hTsort⟩
   cases hsRep with
   | @sort _ lv hlv =>
     have hTsEq := hsEq (.sort uT) hTsort
@@ -381,9 +382,9 @@ theorem declCertificate_metalean_sound {W : World} {g : GenContextC} {T : LocalT
         · exact .inr ⟨v, hv, hcv⟩
         · exact .inl hct)
     obtain ⟨v', hdenV, hptV, hvTy, huniqV⟩ :=
-      hMCV hnl huns' L hL_cv (hLps.trans hps'.symm) hLu
-        0 .nil β₀ .nil .nil Fin.elim0 ty' lv .nil CtxEquiv.nil (fun w => w.elim0)
-        hβ₀ hσB rfl (cenvRepOn_empty' _) hdenTy hptTy (by rwa [subst_elim0_zero'])
+      hMCV huns' L hL_cv (hLps.trans hps'.symm) hLu
+        0 .nil ρ₀ .nil .nil (fun _ => none) Fin.elim0 ty' lv .nil CtxEquiv.nil (fun w => w.elim0)
+        hβ₀ (LocalsOK.of_noLocals hnl) hσB rfl FreeMapAgrees.empty (cenvRepOn_empty' _) hdenTy hptTy (by rwa [subst_elim0_zero'])
     rw [subst_elim0_zero', subst_elim0_zero'] at hvTy
     refine ⟨v', hdenV, hptV, hvTy, fun v₂ hden₂ => ?_⟩
     have h := huniqV v₂ hden₂
@@ -752,12 +753,12 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       · exact (noLocals_cctxNames_false' hnl hctx).elim
       · exact (cenvNames_empty_false' hce).elim
       · exact hct)
-  let β₀ : Nat → Option (Var 0) := fun _ => none
-  have hβ₀ : RigidDomBelow β₀ 0 := fun _ h => (h rfl).elim
+  let ρ₀ : VarMap 0 := VarMap.empty
+  have hβ₀ : RigidDomBelow ρ₀.rigid 0 := fun _ h => (h rfl).elim
   obtain ⟨hτB, ty', T', hdenTy, hptTy, hTRep, htyT, huniqTy⟩ :=
-    hMInf.2 hnl hΔuns L hL_inf (hLps.trans hΔps.symm) hLu
-      0 .nil β₀ .nil Fin.elim0 .nil CtxEquiv.nil (fun w => w.elim0)
-      hβ₀ CEnv.Below.root rfl (cenvRepOn_empty' _)
+    hMInf.2 hΔuns L hL_inf (hLps.trans hΔps.symm) hLu
+      0 .nil ρ₀ .nil (fun _ => none) Fin.elim0 .nil CtxEquiv.nil (fun w => w.elim0)
+      hβ₀ (LocalsOK.of_noLocals hnl) CEnv.Below.root rfl FreeMapAgrees.empty (cenvRepOn_empty' _)
   have hL_wh : WorldAgreesC (engineWorld ck6.en) g
       (Form.inputNames (engineWorld ck6.en) Δ0 (.whnf τ (.sort u'))) L :=
     hL_inf.mono (fun c hc => by
@@ -765,7 +766,8 @@ theorem quotient_declare_metalean_sound {inp inp' : parse.Input} {d : env.Decl} 
       · exact (noLocals_cctxNames_false' hnl hctx).elim
       · exact hMInf.1.1 c hcv)
   obtain ⟨uT, hTsort⟩ := htyT.regular
-  obtain ⟨_, s', hsRep, hsEq⟩ := hMWh.2 hnl L hL_wh 0 .nil β₀ T' .nil hβ₀ hτB hTRep ⟨.sort uT, hTsort⟩
+  obtain ⟨_, s', hsRep, hsEq⟩ :=
+    hMWh.2 L hL_wh 0 .nil ρ₀ T' .nil hβ₀ (LocalsPartialOK.of_noLocals hnl) hτB hTRep ⟨.sort uT, hTsort⟩
   cases hsRep with
   | @sort _ lv hlv =>
     have hTsEq := hsEq (.sort uT) hTsort

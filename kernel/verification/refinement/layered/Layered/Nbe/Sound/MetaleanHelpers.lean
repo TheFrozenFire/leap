@@ -120,6 +120,192 @@ theorem LogicalWorld.punitBlock (L : LogicalWorld) :
 theorem NoLocals.rescope {Δ : Ctx} {ps sc u pa} (h : NoLocals Δ) :
     NoLocals (Δ.rescope ps sc u pa) := h
 
+/-! ### 1b. `FreeMapSound`, `FreeMapAgrees`, `LocalsPartialOK`, and `LocalsOK` Helpers -/
+
+theorem FreeMapSound.empty {ζ : Sigs} {ℓ k n : Nat}
+    {γ : Nat → Option (Var n)} {sub : Subst ζ ℓ k n} :
+    FreeMapSound γ (fun _ => none) sub :=
+  fun _ _ h => by cases h
+
+theorem FreeMapAgrees.empty {ζ : Sigs} {ℓ k n : Nat} {sub : Subst ζ ℓ k n} :
+    FreeMapAgrees (fun _ : Nat => (none : Option (Var n))) (fun _ => none) sub :=
+  ⟨FreeMapSound.empty, fun _ _ h => by cases h⟩
+
+theorem FreeMapSound.wk {ζ : Sigs} {ℓ k n : Nat}
+    {γ : Nat → Option (Var n)} {φ : Std.U32 → Option (Var k)} {sub : Subst ζ ℓ k n}
+    (h : FreeMapSound γ φ sub) :
+    FreeMapSound (fun i => (γ i).map Fin.castSucc) φ (fun w => (sub w).wk) := by
+  intro fv v hφ
+  obtain ⟨x, hx, hsub⟩ := h fv v hφ
+  refine ⟨x.castSucc, by simp [hx], ?_⟩
+  dsimp only; rw [hsub]
+  change Expr.var (Ren.wkFrom n x) = Expr.var x.castSucc
+  congr 1; ext; simp [Ren.wkFrom, show x.val < n by omega]
+
+theorem FreeMapAgrees.wk {ζ : Sigs} {ℓ k n : Nat}
+    {γ : Nat → Option (Var n)} {φ : Std.U32 → Option (Var k)} {sub : Subst ζ ℓ k n}
+    (h : FreeMapAgrees γ φ sub) :
+    FreeMapAgrees (fun i => (γ i).map Fin.castSucc) φ (fun w => (sub w).wk) := by
+  refine ⟨h.1.wk, fun fv y hy => ?_⟩
+  cases hγ : γ fv.val with
+  | none => simp [hγ] at hy
+  | some x =>
+    simp [hγ] at hy; subst hy
+    obtain ⟨v, hφ, hsub⟩ := h.2 fv x hγ
+    refine ⟨v, hφ, ?_⟩
+    dsimp only; rw [hsub]
+    change Expr.var (Ren.wkFrom n x) = Expr.var x.castSucc
+    congr 1; ext; simp [Ren.wkFrom, show x.val < n by omega]
+
+theorem FreeMapSound.lift {ζ : Sigs} {ℓ k n : Nat}
+    {γ : Nat → Option (Var n)} {φ : Std.U32 → Option (Var k)} {sub : Subst ζ ℓ k n}
+    (h : FreeMapSound γ φ sub) :
+    FreeMapSound (fun i => (γ i).map Fin.castSucc) (Leap.EndStatement.liftFree φ) sub.lift := by
+  intro fv v hφ
+  unfold Leap.EndStatement.liftFree at hφ
+  cases hφ0 : φ fv with
+  | none => simp [hφ0] at hφ
+  | some w =>
+    simp [hφ0] at hφ; subst hφ
+    obtain ⟨x, hx, hsub⟩ := h fv w hφ0
+    refine ⟨x.castSucc, by simp [hx], ?_⟩
+    rw [Subst.lift_castSucc, hsub]
+    change Expr.var (Ren.wkFrom n x) = Expr.var x.castSucc
+    congr 1; ext; simp [Ren.wkFrom, show x.val < n by omega]
+
+theorem FreeMapAgrees.lift {ζ : Sigs} {ℓ k n : Nat}
+    {γ : Nat → Option (Var n)} {φ : Std.U32 → Option (Var k)} {sub : Subst ζ ℓ k n}
+    (h : FreeMapAgrees γ φ sub) :
+    FreeMapAgrees (fun i => (γ i).map Fin.castSucc) (Leap.EndStatement.liftFree φ) sub.lift := by
+  refine ⟨h.1.lift, fun fv y hy => ?_⟩
+  cases hγ : γ fv.val with
+  | none => simp [hγ] at hy
+  | some x =>
+    simp [hγ] at hy; subst hy
+    obtain ⟨w, hφ, hsub⟩ := h.2 fv x hγ
+    refine ⟨w.castSucc, by simp [Leap.EndStatement.liftFree, hφ], ?_⟩
+    rw [Subst.lift_castSucc, hsub]
+    change Expr.var (Ren.wkFrom n x) = Expr.var x.castSucc
+    congr 1; ext; simp [Ren.wkFrom, show x.val < n by omega]
+
+theorem FreeMapSound.extend {ζ : Sigs} {ℓ k n : Nat}
+    {γ : Nat → Option (Var n)} {φ : Std.U32 → Option (Var k)} {sub : Subst ζ ℓ k n}
+    (a' : Expr ζ ℓ n) (h : FreeMapSound γ φ sub) :
+    FreeMapSound γ (Leap.EndStatement.liftFree φ) (sub.extend a') := by
+  intro fv v hφ
+  unfold Leap.EndStatement.liftFree at hφ
+  cases hφ0 : φ fv with
+  | none => simp [hφ0] at hφ
+  | some w =>
+    simp [hφ0] at hφ; subst hφ
+    obtain ⟨x, hx, hsub⟩ := h fv w hφ0
+    exact ⟨x, hx, by rw [Subst.extend_castSucc, hsub]⟩
+
+theorem FreeMapAgrees.extend {ζ : Sigs} {ℓ k n : Nat}
+    {γ : Nat → Option (Var n)} {φ : Std.U32 → Option (Var k)} {sub : Subst ζ ℓ k n}
+    (a' : Expr ζ ℓ n) (h : FreeMapAgrees γ φ sub) :
+    FreeMapAgrees γ (Leap.EndStatement.liftFree φ) (sub.extend a') := by
+  refine ⟨h.1.extend a', fun fv x hx => ?_⟩
+  obtain ⟨w, hφ, hsub⟩ := h.2 fv x hx
+  exact ⟨w.castSucc, by simp [Leap.EndStatement.liftFree, hφ], by rw [Subst.extend_castSucc, hsub]⟩
+
+theorem LocalsPartialOK.of_noLocals {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n} {Δ : Ctx}
+    (hnl : NoLocals Δ) : LocalsPartialOK W L Γ ρ Δ.locals :=
+  fun lid _ _ h => by rw [hnl lid] at h; cases h
+
+theorem LocalsOK.of_noLocals {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n} {Δ : Ctx}
+    (hnl : NoLocals Δ) : LocalsOK W L Γ ρ Δ.locals :=
+  ⟨fun lid _ h => (by rw [hnl lid] at h; cases h), LocalsPartialOK.of_noLocals hnl⟩
+
+theorem LocalsPartialOK.of_empty_loc {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {Lmap : Nat → Option LocalCode} :
+    LocalsPartialOK W L Γ (VarMap.ofRigid β) Lmap :=
+  fun _ _ _ _ h => by cases h
+
+theorem LocalsPartialOK.withRigid {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ₁ ρ₂ : VarMap n}
+    {Lmap : Nat → Option LocalCode}
+    (h : LocalsPartialOK W L Γ ρ₁ Lmap) (heq : ρ₁.loc = ρ₂.loc) :
+    LocalsPartialOK W L Γ ρ₂ Lmap := by
+  intro lid l x hL hx
+  obtain ⟨hb0, hrep, hval⟩ := h lid l x hL (heq.symm ▸ hx)
+  refine ⟨hb0, Sound.repC_frame L 0 Γ ρ₁ ρ₂ l.ty (Γ.get x) hb0 heq (fun _ hlt => by omega) hrep,
+    fun eVal he => ?_⟩
+  obtain ⟨hav, k, m, Ξ, φ, sub, v', het, hfm, hden, hpt, hxeq⟩ := hval eVal he
+  exact ⟨hav, k, m, Ξ, φ, sub, v', het, heq ▸ hfm, hden, hpt, hxeq⟩
+
+theorem LocalsOK.withRigid {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ₁ ρ₂ : VarMap n}
+    {Lmap : Nat → Option LocalCode}
+    (h : LocalsOK W L Γ ρ₁ Lmap) (heq : ρ₁.loc = ρ₂.loc) :
+    LocalsOK W L Γ ρ₂ Lmap :=
+  ⟨fun lid l hL => heq ▸ h.1 lid l hL, h.2.withRigid heq⟩
+
+theorem LocalsPartialOK.wk {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {D : Expr L.ζ L.ps.length n}
+    {ρ : VarMap n} {Lmap : Nat → Option LocalCode}
+    (h : LocalsPartialOK W L Γ ρ Lmap) :
+    LocalsPartialOK W L (Γ.snoc D) ρ.wk Lmap := by
+  intro lid l y hL hy
+  simp only [VarMap.wk] at hy
+  cases hx : ρ.loc l.index with
+  | none => simp [hx] at hy
+  | some x =>
+    simp [hx] at hy; subst hy
+    obtain ⟨hb0, hrep, hval⟩ := h lid l x hL hx
+    have hget : (Γ.snoc D).get x.castSucc = (Γ.get x).wk := by
+      simp [Ctx.get, show x.val ≠ n by omega]
+    refine ⟨hb0, hget ▸ Sound.repC_wk L Γ D ρ l.ty (Γ.get x) hrep, fun eVal he => ?_⟩
+    obtain ⟨hav, k, m, Ξ, φ, sub, v', het, hfm, hden, hpt, hxeq⟩ := hval eVal he
+    have het' : Metalean.Checker.Value.EnvTyped L.E (Γ.snoc D) (fun w => (sub w).wk) := fun w =>
+      let ⟨T, hT⟩ := het w; ⟨T.wk, Defeq.wk D hT⟩
+    have hxeq' : L.E[Γ.snoc D] ⊢ .var x.castSucc ≡ v'.subst (fun w => (sub w).wk) : (Γ.snoc D).get x.castSucc := by
+      have hvar : (Expr.var (ζ := L.ζ) (ℓ := L.ps.length) x).wk = .var x.castSucc := by
+        simp [Expr.wk, Expr.wkFrom]
+      have hsub_wk : (v'.subst sub).wk = v'.subst (fun w => (sub w).wk) := by
+        rw [Expr.wk, Expr.wkFrom, Expr.subst_rename]; rfl
+      rw [hget, ← hvar, ← hsub_wk]
+      exact Defeq.wk D hxeq
+    exact ⟨hav, k, m, Ξ, φ, (fun w => (sub w).wk), v', het', hfm.wk, hden, hpt, hxeq'⟩
+
+theorem LocalsOK.wk {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {D : Expr L.ζ L.ps.length n}
+    {ρ : VarMap n} {Lmap : Nat → Option LocalCode}
+    (h : LocalsOK W L Γ ρ Lmap) :
+    LocalsOK W L (Γ.snoc D) ρ.wk Lmap :=
+  ⟨fun lid l hL => let ⟨x, hx⟩ := h.1 lid l hL; ⟨x.castSucc, by simp [VarMap.wk, hx]⟩, h.2.wk⟩
+
+theorem LocalsPartialOK.extendRigid {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {D : Expr L.ζ L.ps.length n}
+    {ρ : VarMap n} {k : Nat} {Lmap : Nat → Option LocalCode}
+    (h : LocalsPartialOK W L Γ ρ Lmap) :
+    LocalsPartialOK W L (Γ.snoc D) (ρ.extendRigid k) Lmap :=
+  (h.wk (D := D)).withRigid rfl
+
+theorem LocalsOK.extendRigid {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {D : Expr L.ζ L.ps.length n}
+    {ρ : VarMap n} {k : Nat} {Lmap : Nat → Option LocalCode}
+    (h : LocalsOK W L Γ ρ Lmap) :
+    LocalsOK W L (Γ.snoc D) (ρ.extendRigid k) Lmap :=
+  (h.wk (D := D)).withRigid rfl
+
+theorem LocalsPartialOK.restrictRigid {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n} {k : Nat}
+    {Lmap : Nat → Option LocalCode}
+    (h : LocalsPartialOK W L Γ ρ Lmap) :
+    LocalsPartialOK W L Γ (ρ.restrictRigid k) Lmap :=
+  h.withRigid rfl
+
+theorem LocalsOK.restrictRigid {W : World} {L : LogicalWorld} {n : Nat}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n} {k : Nat}
+    {Lmap : Nat → Option LocalCode}
+    (h : LocalsOK W L Γ ρ Lmap) :
+    LocalsOK W L Γ (ρ.restrictRigid k) Lmap :=
+  h.withRigid rfl
+
 /-! ### 2. `Below`, `RigidDomBelow`, and `extendRigid` -/
 
 theorem CHead_and_CVal_Below_mono {d₁ d₂ : Nat} (hle : d₁ ≤ d₂) :
@@ -367,31 +553,31 @@ theorem SubstDenotesC.root {ps₀ ps : List Std.U32} (hnd₀ : ps₀.Nodup)
 /-! ### 4. `CEnvRepOn` and `RepC` Helpers -/
 
 theorem CEnvRepOn.mono {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
     {σ : CEnv} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup} {k : Nat}
     {ls : Param ps₀.length → Level L.ps.length} {sub : Subst L.ζ L.ps.length k n}
     {sup₁ sup₂ : Nat → Prop} (himp : ∀ i, sup₂ i → sup₁ i)
-    (h : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub sup₁) :
-    CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub sup₂ :=
+    (h : CEnvRepOn W L Γ ρ σ ps₀ hnd₀ k ls sub sup₁) :
+    CEnvRepOn W L Γ ρ σ ps₀ hnd₀ k ls sub sup₂ :=
   ⟨h.1, h.2.1, h.2.2.1, fun i hi hs => h.2.2.2 i hi (himp i hs)⟩
 
 theorem CEnvRepOn.root {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
     {ps₀ : List Std.U32} (hnd₀ : ps₀.Nodup) {us : List Lvl} {ls : List (Level L.ps.length)}
     (hlen : ls.length = ps₀.length) (hden : List.Forall₂ (LvlDenotes L.ps) us ls)
     (sup : Nat → Prop) :
-    CEnvRepOn W L Γ β (CEnv.root ps₀ us) ps₀ hnd₀ 0 (fun i => ls[i.val]'(by omega)) Fin.elim0 sup :=
+    CEnvRepOn W L Γ ρ (CEnv.root ps₀ us) ps₀ hnd₀ 0 (fun i => ls[i.val]'(by omega)) Fin.elim0 sup :=
   ⟨SubstDenotesC.root hnd₀ hlen hden, fun v => Fin.elim0 v,
    fun j v hc => by simp [CEnv.root, CEnv.cell, CEnv.cells] at hc,
    fun _ hi _ => by cases hi⟩
 
 theorem CEnvRepOn.of_isRoot {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
     {σ : CEnv} {ps₀ : List Std.U32} (hnd₀ : ps₀.Nodup) {us : List Lvl}
     {ls : List (Level L.ps.length)} (hr : σ.IsRoot ps₀ us)
     (hlen : ls.length = ps₀.length) (hden : List.Forall₂ (LvlDenotes L.ps) us ls)
     (sup : Nat → Prop) :
-    CEnvRepOn W L Γ β σ ps₀ hnd₀ 0 (fun i => ls[i.val]'(by omega)) Fin.elim0 sup := by
+    CEnvRepOn W L Γ ρ σ ps₀ hnd₀ 0 (fun i => ls[i.val]'(by omega)) Fin.elim0 sup := by
   refine ⟨?_, fun v => Fin.elim0 v, ?_, fun _ hi _ => by cases hi⟩
   · rw [hr.2]
     exact SubstDenotesC.root hnd₀ hlen hden
@@ -402,13 +588,13 @@ theorem CEnvRepOn.of_isRoot {W : World} {L : LogicalWorld} {n : Nat}
     simp [CEnv.cell, CEnv.cells] at hc
 
 theorem CEnvRepOn.push {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
     {σ : CEnv} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup} {k : Nat}
     {ls : Param ps₀.length → Level L.ps.length} {sub : Subst L.ζ L.ps.length k n}
     {sup : Nat → Prop} {a : CVal} {a' : Expr L.ζ L.ps.length n}
-    (hσ : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => sup (i + 1)))
-    (ha : RepC W L Γ β a a') (hty : ∃ T, L.E[Γ] ⊢ a' : T) :
-    CEnvRepOn W L Γ β (σ.push a) ps₀ hnd₀ (k + 1) ls (sub.extend a') sup := by
+    (hσ : CEnvRepOn W L Γ ρ σ ps₀ hnd₀ k ls sub (fun i => sup (i + 1)))
+    (ha : RepC W L Γ ρ a a') (hty : ∃ T, L.E[Γ] ⊢ a' : T) :
+    CEnvRepOn W L Γ ρ (σ.push a) ps₀ hnd₀ (k + 1) ls (sub.extend a') sup := by
   refine ⟨hσ.1, ?_, ?_, ?_⟩
   · intro v
     cases v using Fin.lastCases with
@@ -434,14 +620,14 @@ theorem CEnvRepOn.push {W : World} {L : LogicalWorld} {n : Nat}
       exact hrep
 
 theorem CEnvRepOn.push_unused {W : World} {L : LogicalWorld} {n : Nat}
-    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {β : Nat → Option (Var n)}
+    {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {ρ : VarMap n}
     {σ : CEnv} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup} {k : Nat}
     {ls : Param ps₀.length → Level L.ps.length} {sub : Subst L.ζ L.ps.length k n}
     {sup : Nat → Prop} {a : CVal} {a' : Expr L.ζ L.ps.length n}
     (h0 : ¬ sup 0)
-    (hσ : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => sup (i + 1)))
+    (hσ : CEnvRepOn W L Γ ρ σ ps₀ hnd₀ k ls sub (fun i => sup (i + 1)))
     (hty : ∃ T, L.E[Γ] ⊢ a' : T) :
-    CEnvRepOn W L Γ β (σ.push a) ps₀ hnd₀ (k + 1) ls (sub.extend a') sup := by
+    CEnvRepOn W L Γ ρ (σ.push a) ps₀ hnd₀ (k + 1) ls (sub.extend a') sup := by
   refine ⟨hσ.1, ?_, ?_, ?_⟩
   · intro v
     cases v using Fin.lastCases with
@@ -464,31 +650,31 @@ theorem CEnvRepOn.push_unused {W : World} {L : LogicalWorld} {n : Nat}
 
 theorem RepC.wk_extendRigid {W : World} {L : LogicalWorld} {n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {D : Expr L.ζ L.ps.length n}
-    {β : Nat → Option (Var n)} {k : Nat} {v : CVal} {e : Expr L.ζ L.ps.length n}
-    (hb : v.Below k) (hr : RepC W L Γ β v e) :
-    RepC W L (Γ.snoc D) (extendRigid β k) v e.wk :=
-  Sound.repC_frame L k (Γ.snoc D) (fun lvl => (β lvl).map Fin.castSucc) (extendRigid β k) v e.wk
-    hb (extendRigid_agree_map β k) (Sound.repC_wk L Γ D β v e hr)
+    {ρ : VarMap n} {k : Nat} {v : CVal} {e : Expr L.ζ L.ps.length n}
+    (hb : v.Below k) (hr : RepC W L Γ ρ v e) :
+    RepC W L (Γ.snoc D) (ρ.extendRigid k) v e.wk :=
+  Sound.repC_frame L k (Γ.snoc D) ρ.wk (ρ.extendRigid k) v e.wk
+    hb rfl (extendRigid_agree_map ρ.rigid k) (Sound.repC_wk L Γ D ρ v e hr)
 
 theorem RepC.rigidVar {W : World} {L : LogicalWorld} {n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {D : Expr L.ζ L.ps.length n}
-    {β : Nat → Option (Var n)} {k : Nat} {dx : CVal}
-    (hdxB : dx.Below k) (hdx : RepC W L Γ β dx D) :
-    RepC W L (Γ.snoc D) (extendRigid β k) (.rigidVar k dx) (.var (Fin.last n)) := by
+    {ρ : VarMap n} {k : Nat} {dx : CVal}
+    (hdxB : dx.Below k) (hdx : RepC W L Γ ρ dx D) :
+    RepC W L (Γ.snoc D) (ρ.extendRigid k) (.rigidVar k dx) (.var (Fin.last n)) := by
   have hget : (Γ.snoc D).get (Fin.last n) = D.wk := by simp [Ctx.get]
-  have hr : RepC W L (Γ.snoc D) (extendRigid β k) dx ((Γ.snoc D).get (Fin.last n)) := by
+  have hr : RepC W L (Γ.snoc D) (ρ.extendRigid k) dx ((Γ.snoc D).get (Fin.last n)) := by
     rw [hget]; exact hdx.wk_extendRigid hdxB
-  exact RepC.neutral (args' := List.nil) (.rigid (by simp [extendRigid]) hr) rfl (fun _ hi => by cases hi)
+  exact RepC.neutral (args' := List.nil) (.rigid (by simp [VarMap.extendRigid, extendRigid]) hr) rfl (fun _ hi => by cases hi)
 
 theorem CEnvRepOn.wk_snoc_rigid {W : World} {L : LogicalWorld} {n : Nat}
     {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {D : Expr L.ζ L.ps.length n}
-    {β : Nat → Option (Var n)} {σ : CEnv} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup} {k : Nat}
+    {ρ : VarMap n} {σ : CEnv} {ps₀ : List Std.U32} {hnd₀ : ps₀.Nodup} {k : Nat}
     {ls : Param ps₀.length → Level L.ps.length} {sub : Subst L.ζ L.ps.length k n}
     {sup : Nat → Prop} {lvl : Nat} {dx : CVal}
     (hΓ : L.E[Γ.snoc D] ⊢ ok)
-    (hσB : σ.Below lvl) (hdxB : dx.Below lvl) (hdx : RepC W L Γ β dx D)
-    (hσ : CEnvRepOn W L Γ β σ ps₀ hnd₀ k ls sub (fun i => sup (i + 1))) :
-    CEnvRepOn W L (Γ.snoc D) (extendRigid β lvl) (σ.push (.rigidVar lvl dx)) ps₀ hnd₀ (k + 1) ls
+    (hσB : σ.Below lvl) (hdxB : dx.Below lvl) (hdx : RepC W L Γ ρ dx D)
+    (hσ : CEnvRepOn W L Γ ρ σ ps₀ hnd₀ k ls sub (fun i => sup (i + 1))) :
+    CEnvRepOn W L (Γ.snoc D) (ρ.extendRigid lvl) (σ.push (.rigidVar lvl dx)) ps₀ hnd₀ (k + 1) ls
       sub.lift sup := by
   have hlift : sub.lift = Subst.extend (fun v => (sub v).wk) (.var (Fin.last n)) := by
     funext v
@@ -498,7 +684,7 @@ theorem CEnvRepOn.wk_snoc_rigid {W : World} {L : LogicalWorld} {n : Nat}
       have hw : (w.castSucc : Fin (k + 1)).val < k := w.isLt
       simp [Subst.lift]
   rw [hlift]
-  have hσw : CEnvRepOn W L (Γ.snoc D) (extendRigid β lvl) σ ps₀ hnd₀ k ls (fun v => (sub v).wk)
+  have hσw : CEnvRepOn W L (Γ.snoc D) (ρ.extendRigid lvl) σ ps₀ hnd₀ k ls (fun v => (sub v).wk)
       (fun i => sup (i + 1)) := by
     refine ⟨hσ.1, fun v => let ⟨T, hT⟩ := hσ.2.1 v; ⟨T.wk, Defeq.wk D hT⟩, hσ.2.2.1, fun i hi hs => ?_⟩
     obtain ⟨v, hcell, hrep⟩ := hσ.2.2.2 i hi hs
@@ -1755,21 +1941,37 @@ private theorem cenv_below_cell {k : Nat} {σ : CEnv} (hσ : σ.Below k) {i : Na
       exact hcells v (List.mem_of_getElem? hget)
 
 /-- Substituting a well-typed `SubstWF` into a `RepC` value with `v.Below 0` (no rigid variables)
-preserves `RepC` for ANY target rigid assignment `β₂` (used by `sound_appFullLamClosed`). -/
+preserves `RepC` for any target assignment `ρ₂` matching `ρ₁.loc` under `sub` (used by
+`sound_appFullLamClosed`). -/
 theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
     {n m : Nat} {Γ₁ : Metalean.Ctx L.ζ L.ps.length 0 n} {Γ₂ : Metalean.Ctx L.ζ L.ps.length 0 m}
-    {β₁ : Nat → Option (Var n)} {β₂ : Nat → Option (Var m)}
+    {ρ₁ : VarMap n} {ρ₂ : VarMap m}
     {sub : Subst L.ζ L.ps.length n m} (hsub : L.E[Γ₂] ⊢ sub ⊣ Γ₁)
+    (hlocSub : ∀ idx x, ρ₁.loc idx = some x →
+      ∃ y, ρ₂.loc idx = some y ∧ sub x = .var y ∧ (Γ₁.get x).subst sub = Γ₂.get y)
     {v : CVal} {e : Expr L.ζ L.ps.length n}
-    (hb : v.Below 0) (hr : RepC W L Γ₁ β₁ v e) :
-    RepC W L Γ₂ β₂ v (e.subst sub) := by
+    (hb : v.Below 0) (hr : RepC W L Γ₁ ρ₁ v e) :
+    RepC W L Γ₂ ρ₂ v (e.subst sub) := by
   have hLSR : LocalSubstRen L.E Γ₁ Γ₂ sub := fun w => .typed (hsub w)
-  refine (@RepC.rec W L n Γ₁ β₁
-    (fun h e _ => h.Below 0 → CHeadRep W L Γ₂ β₂ h (e.subst sub))
-    (fun v e _ => v.Below 0 → RepC W L Γ₂ β₂ v (e.subst sub))
-    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr) hb
+  have hfm_comp : ∀ {k} {φ : Std.U32 → Option (Var k)} {sub₀ : Subst L.ζ L.ps.length k n},
+      FreeMapSound ρ₁.loc φ sub₀ → FreeMapSound ρ₂.loc φ (Subst.comp sub₀ sub) := by
+    intro k φ sub₀ hfm fv w hφ
+    obtain ⟨x, hx, hsub0⟩ := hfm fv w hφ
+    obtain ⟨y, hy, hsubx, _⟩ := hlocSub fv.val x hx
+    exact ⟨y, hy, by simp [Subst.comp, hsub0, hsubx]⟩
+  refine (@RepC.rec W L n Γ₁ ρ₁
+    (fun h e _ => h.Below 0 → CHeadRep W L Γ₂ ρ₂ h (e.subst sub))
+    (fun v e _ => v.Below 0 → RepC W L Γ₂ ρ₂ v (e.subst sub))
+    ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ ?_ v e hr) hb
   · intro lvl ty x _ _ _ hbh
     cases hbh with | rigid hlt _ => omega
+  · intro lid idx ty val x hγ _ ih hbh
+    cases hbh with
+    | loc hty =>
+      obtain ⟨y, hy, hsubx, hget⟩ := hlocSub idx x hγ
+      change CHeadRep W L Γ₂ ρ₂ (.loc lid idx ty val) (sub x)
+      rw [hsubx]
+      exact .loc hy (hget ▸ ih hty)
   · intro cname us cls occ rc ls t h1 h2 h3 h4 _
     rw [wkClosed_subst_eq]
     exact CHeadRep.const h1 h2 h3 h4
@@ -1793,23 +1995,23 @@ theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
       rw [applyArgs_subst]
       refine .neutral (ihh hbh) (by simpa using hlen) (fun i hi => ?_)
       simpa using iha i hi (hba _ (List.getElem_mem hi))
-  · intro dom body σ ps₀ hnd₀ k m₀ Ξ ls sub₀ d' b vals h1 h2 hcb h3 _ h5 hp5 h6 hp6 ih hbv
+  · intro dom body σ ps₀ hnd₀ k m₀ Ξ φ ls sub₀ d' b vals h1 h2 hfm hcb h3 _ h5 hp5 h6 hp6 ih hbv
     cases hbv with
     | lam hσ =>
       have het : Metalean.Checker.Value.EnvTyped L.E Γ₂ (Subst.comp sub₀ sub) := fun w =>
         let ⟨T, hT⟩ := h2 w; ⟨T.subst sub, hT.substitution hsub⟩
       simp only [Expr.subst, Expr.subst_subst, subst_comp_lift_eq]
-      exact RepC.lam vals h1 het hcb h3 (fun i hi hs => by
+      exact RepC.lam vals h1 het (hfm_comp hfm) hcb h3 (fun i hi hs => by
         simpa [Subst.comp] using ih i hi hs (cenv_below_cell hσ (h3 i hi hs))) h5 hp5 h6 hp6
-  · intro dom body σ ps₀ hnd₀ k m₀ Ξ ls sub₀ d' b vals h1 h2 hcb h3 _ h5 hp5 h6 hp6 ih hbv
+  · intro dom body σ ps₀ hnd₀ k m₀ Ξ φ ls sub₀ d' b vals h1 h2 hfm hcb h3 _ h5 hp5 h6 hp6 ih hbv
     cases hbv with
     | pi hσ =>
       have het : Metalean.Checker.Value.EnvTyped L.E Γ₂ (Subst.comp sub₀ sub) := fun w =>
         let ⟨T, hT⟩ := h2 w; ⟨T.subst sub, hT.substitution hsub⟩
       simp only [Expr.subst, Expr.subst_subst, subst_comp_lift_eq]
-      exact RepC.pi vals h1 het hcb h3 (fun i hi hs => by
+      exact RepC.pi vals h1 het (hfm_comp hfm) hcb h3 (fun i hi hs => by
         simpa [Subst.comp] using ih i hi hs (cenv_below_cell hσ (h3 i hi hs))) h5 hp5 h6 hp6
-  · intro dom body σ ps₀ hnd₀ k m' Ξ' ls sub₀ D₀ b B vals _ h1 h2 hcb h3 _ h5 hp5 h6 ihd ih hbv
+  · intro dom body σ ps₀ hnd₀ k m' Ξ' φ ls sub₀ D₀ b B vals _ h1 h2 hfm hcb h3 _ h5 hp5 h6 ihd ih hbv
     cases hbv with
     | lamType hd hσ =>
       have het : Metalean.Checker.Value.EnvTyped L.E Γ₂ (Subst.comp sub₀ sub) := fun w =>
@@ -1817,16 +2019,28 @@ theorem repC_subst_of_below_zero {W : World} {L : LogicalWorld}
       have h6' : L.E[Γ₂.snoc (D₀.subst sub)] ⊢ (b{ls}).subst (Subst.comp sub₀ sub).lift : B.subst sub.lift := by
         simpa [Expr.subst_subst, subst_comp_lift_eq] using localSubstRen hLSR.lift h6
       simp only [Expr.subst]
-      exact RepC.lamType vals (ihd hd) h1 het hcb h3 (fun i hi hs => by
+      exact RepC.lamType vals (ihd hd) h1 het (hfm_comp hfm) hcb h3 (fun i hi hs => by
         simpa [Subst.comp] using ih i hi hs (cenv_below_cell hσ (h3 i hi hs))) h5 hp5 h6'
 
 theorem repC_inst_of_below_zero {W : World} {L : LogicalWorld}
     {n : Nat} {Γ : Metalean.Ctx L.ζ L.ps.length 0 n} {D a' : Expr L.ζ L.ps.length n}
-    {β₁ : Nat → Option (Var (n + 1))} {β₂ : Nat → Option (Var n)}
+    {ρ₁ : VarMap (n + 1)} {ρ₂ : VarMap n}
+    (hloc : ρ₁.loc = ρ₂.wk.loc)
     (hΓ : L.E[Γ] ⊢ ok) (ha' : L.E[Γ] ⊢ a' : D)
     {v : CVal} {e : Expr L.ζ L.ps.length (n + 1)}
-    (hb : v.Below 0) (hr : RepC W L (Γ.snoc D) β₁ v e) :
-    RepC W L Γ β₂ v (e.inst a') :=
-  repC_subst_of_below_zero (SubstWF.inst hΓ ha') hb hr
+    (hb : v.Below 0) (hr : RepC W L (Γ.snoc D) ρ₁ v e) :
+    RepC W L Γ ρ₂ v (e.inst a') := by
+  refine repC_subst_of_below_zero (SubstWF.inst hΓ ha') (fun idx x hx => ?_) hb hr
+  rw [hloc] at hx
+  simp only [VarMap.wk] at hx
+  cases hy : ρ₂.loc idx with
+  | none => simp [hy] at hx
+  | some y =>
+    simp [hy] at hx; subst hx
+    have hget : (Γ.snoc D).get y.castSucc = (Γ.get y).wk := by
+      simp [Ctx.get, show y.val ≠ n by omega]
+    refine ⟨y, rfl, by simp [Subst.extend, Subst.id], ?_⟩
+    rw [hget]
+    exact Expr.inst_wk (Γ.get y) a'
 
 end Layered.Nbe.Sound
