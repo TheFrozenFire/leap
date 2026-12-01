@@ -339,8 +339,9 @@ def LocalSpec (W : World)
       match r with
       | .Err _ => True
       | .Ok v =>
-        ∃ l, G'.locals Δ.context i.val = some l ∧ ReadsVal (EngineRd en') v (l.code i.val) ∧
-          Closed (l.code i.val) ∧ G'.handles.val v = .dependent Δ.context
+        ∃ lid l, G'.locals Δ.context lid = some l ∧ l.index = i.val ∧
+          ReadsVal (EngineRd en') v (l.code lid) ∧ Closed (l.code lid) ∧
+          G'.handles.val v = .dependent Δ.context
 
 def ApplySpec (W : World)
     (fn : nbe.Engine → nbe.V → nbe.V → Result ((core.result.Result nbe.V nbe.Failure) × nbe.Engine)) : Prop :=

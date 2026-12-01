@@ -4,7 +4,8 @@ import Layered.Terms.Abstract
 # Abstracting a Range of Free Variables (`term.rs`: `abstract_range`)
 
 `abstract_range e lo hi` replaces each free variable `i` with `lo ≤ i ≤ hi` by de Bruijn index
-`depth + (hi - i)`, memoising per call on `(e, depth)`.
+`depth + (hi - i)`, memoising per call on `(e, depth)`. Its raw effect is `RawTerm.absRange` on the
+half-open range `[lo, hi + 1)`.
 -/
 
 set_option autoImplicit false
@@ -14,9 +15,10 @@ open Leap.Refinement.Terms
 
 namespace Layered.Terms
 
-/-- The raw effect of `abstract_range` at binder depth `d`. -/
-def _root_.Leap.Refinement.Terms.RawTerm.absRange (lo hi : U32) (d : Nat) : RawTerm → RawTerm
-  | .free i => if lo.val ≤ i.val ∧ i.val ≤ hi.val then .bound (d + (hi.val - i.val)) else .free i
+/-- Abstraction of the free variables in `[lo, hi)` at binder depth `d`: the last one becomes the
+innermost index. -/
+def _root_.Leap.Refinement.Terms.RawTerm.absRange (lo hi : Nat) (d : Nat) : RawTerm → RawTerm
+  | .free i => if lo ≤ i.val ∧ i.val < hi then .bound (d + (hi - 1 - i.val)) else .free i
   | .app f a => .app (f.absRange lo hi d) (a.absRange lo hi d)
   | .lam t b => .lam (t.absRange lo hi d) (b.absRange lo hi (d + 1))
   | .pi t b => .pi (t.absRange lo hi d) (b.absRange lo hi (d + 1))
@@ -24,8 +26,8 @@ def _root_.Leap.Refinement.Terms.RawTerm.absRange (lo hi : U32) (d : Nat) : RawT
   | .proj n i s => .proj n i (s.absRange lo hi d)
   | t => t
 
-theorem RawTerm.absRange_of_freeBound_le {lo hi : U32} :
-    ∀ {t : RawTerm} (d : Nat), t.freeBound ≤ lo.val → t.absRange lo hi d = t
+theorem RawTerm.absRange_of_freeBound_le {lo hi : Nat} :
+    ∀ {t : RawTerm} (d : Nat), t.freeBound ≤ lo → t.absRange lo hi d = t
   | .free w, _, h => by
     simp only [RawTerm.freeBound] at h
     simp only [RawTerm.absRange, ite_eq_right_iff]
@@ -34,21 +36,21 @@ theorem RawTerm.absRange_of_freeBound_le {lo hi : U32} :
     omega
   | .app f a, d, h => by
     simp only [RawTerm.freeBound] at h
-    simp only [RawTerm.absRange, absRange_of_freeBound_le d (by omega : f.freeBound ≤ lo.val),
-      absRange_of_freeBound_le d (by omega : a.freeBound ≤ lo.val)]
+    simp only [RawTerm.absRange, absRange_of_freeBound_le d (by omega : f.freeBound ≤ lo),
+      absRange_of_freeBound_le d (by omega : a.freeBound ≤ lo)]
   | .lam f a, d, h => by
     simp only [RawTerm.freeBound] at h
-    simp only [RawTerm.absRange, absRange_of_freeBound_le d (by omega : f.freeBound ≤ lo.val),
-      absRange_of_freeBound_le (d + 1) (by omega : a.freeBound ≤ lo.val)]
+    simp only [RawTerm.absRange, absRange_of_freeBound_le d (by omega : f.freeBound ≤ lo),
+      absRange_of_freeBound_le (d + 1) (by omega : a.freeBound ≤ lo)]
   | .pi f a, d, h => by
     simp only [RawTerm.freeBound] at h
-    simp only [RawTerm.absRange, absRange_of_freeBound_le d (by omega : f.freeBound ≤ lo.val),
-      absRange_of_freeBound_le (d + 1) (by omega : a.freeBound ≤ lo.val)]
+    simp only [RawTerm.absRange, absRange_of_freeBound_le d (by omega : f.freeBound ≤ lo),
+      absRange_of_freeBound_le (d + 1) (by omega : a.freeBound ≤ lo)]
   | .letE f x a, d, h => by
     simp only [RawTerm.freeBound] at h
-    simp only [RawTerm.absRange, absRange_of_freeBound_le d (by omega : f.freeBound ≤ lo.val),
-      absRange_of_freeBound_le d (by omega : x.freeBound ≤ lo.val),
-      absRange_of_freeBound_le (d + 1) (by omega : a.freeBound ≤ lo.val)]
+    simp only [RawTerm.absRange, absRange_of_freeBound_le d (by omega : f.freeBound ≤ lo),
+      absRange_of_freeBound_le d (by omega : x.freeBound ≤ lo),
+      absRange_of_freeBound_le (d + 1) (by omega : a.freeBound ≤ lo)]
   | .proj n i s, d, h => by
     simp only [RawTerm.freeBound] at h
     simp only [RawTerm.absRange, absRange_of_freeBound_le d h]
@@ -57,6 +59,62 @@ theorem RawTerm.absRange_of_freeBound_le {lo hi : U32} :
   | .const _ _, _, _ => rfl
   | .natLit _, _, _ => rfl
   | .strLit _, _, _ => rfl
+
+theorem RawTerm.absRange_empty (lo : Nat) : ∀ (t : RawTerm) (d : Nat), t.absRange lo lo d = t
+  | .free w, _ => by
+    simp only [RawTerm.absRange, ite_eq_right_iff]
+    intro h'
+    exfalso
+    omega
+  | .app f a, d => by simp only [RawTerm.absRange, absRange_empty lo f d, absRange_empty lo a d]
+  | .lam f a, d => by simp only [RawTerm.absRange, absRange_empty lo f d, absRange_empty lo a (d + 1)]
+  | .pi f a, d => by simp only [RawTerm.absRange, absRange_empty lo f d, absRange_empty lo a (d + 1)]
+  | .letE f x a, d => by
+    simp only [RawTerm.absRange, absRange_empty lo f d, absRange_empty lo x d,
+      absRange_empty lo a (d + 1)]
+  | .proj n i s, d => by simp only [RawTerm.absRange, absRange_empty lo s d]
+  | .bound _, _ => rfl
+  | .sort _, _ => rfl
+  | .const _ _, _ => rfl
+  | .natLit _, _ => rfl
+  | .strLit _, _ => rfl
+
+/-- Closing the variable `m` just above a range `[lo, m)` and then abstracting the range one binder
+deeper is abstracting `[lo, m + 1)`. -/
+theorem RawTerm.absRange_close {lo m : Nat} {x : U32} (hx : x.val = m) (hlo : lo ≤ m) :
+    ∀ (t : RawTerm) (d : Nat), (t.close x d).absRange lo m (d + 1) = t.absRange lo (m + 1) d
+  | .free w, d => by
+    by_cases hw : w = x
+    · subst hw
+      simp only [RawTerm.close, ↓reduceIte, RawTerm.absRange,
+        show lo ≤ w.val ∧ w.val < m + 1 from ⟨by omega, by omega⟩]
+      (try simp only [and_self, ↓reduceIte, RawTerm.bound.injEq])
+      omega
+    · have hwv : w.val ≠ m := fun h => hw (UScalar.eq_of_val_eq (by omega))
+      by_cases hc : lo ≤ w.val ∧ w.val < m
+      · simp only [RawTerm.close, hw, ↓reduceIte, RawTerm.absRange, hc,
+          show lo ≤ w.val ∧ w.val < m + 1 from ⟨hc.1, by omega⟩]
+        (try simp only [and_self, ↓reduceIte, RawTerm.bound.injEq])
+        omega
+      · simp only [RawTerm.close, hw, ↓reduceIte, RawTerm.absRange, hc,
+          show ¬(lo ≤ w.val ∧ w.val < m + 1) from by omega]
+  | .app f a, d => by
+    simp only [RawTerm.close, RawTerm.absRange, absRange_close hx hlo f d, absRange_close hx hlo a d]
+  | .lam f a, d => by
+    simp only [RawTerm.close, RawTerm.absRange, absRange_close hx hlo f d,
+      absRange_close hx hlo a (d + 1)]
+  | .pi f a, d => by
+    simp only [RawTerm.close, RawTerm.absRange, absRange_close hx hlo f d,
+      absRange_close hx hlo a (d + 1)]
+  | .letE f y a, d => by
+    simp only [RawTerm.close, RawTerm.absRange, absRange_close hx hlo f d,
+      absRange_close hx hlo y d, absRange_close hx hlo a (d + 1)]
+  | .proj n i s, d => by simp only [RawTerm.close, RawTerm.absRange, absRange_close hx hlo s d]
+  | .bound _, _ => rfl
+  | .sort _, _ => rfl
+  | .const _ _, _ => rfl
+  | .natLit _, _ => rfl
+  | .strLit _, _ => rfl
 
 theorem node_clone (n : expr_ast.Node) : expr_ast.Node.Insts.CoreCloneClone.clone n = ok n := by
   cases n with
@@ -82,7 +140,7 @@ def RangeCacheOK (lo hi : U32) (nodes : verified_arena.Arena expr_ast.Node)
     (cache : std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher
       alloc.alloc.Global) : Prop :=
   ∀ e d r, cache.contents.lookup (e, d) = some r → ∃ raw,
-    RawTermDenotes (arenaCell nodes) e raw ∧ RawTermDenotes (arenaCell nodes) r (raw.absRange lo hi d.val)
+    RawTermDenotes (arenaCell nodes) e raw ∧ RawTermDenotes (arenaCell nodes) r (raw.absRange lo.val (hi.val + 1) d.val)
 
 theorem RangeCacheOK.mono {lo hi : U32} {a b : verified_arena.Arena expr_ast.Node}
     {cache : std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher
@@ -110,7 +168,7 @@ private theorem range_insert {lo hi : U32} {nodes : verified_arena.Arena expr_as
     {cache cache' : std.collections.hash.map.HashMap (U32 × U32) U32 rustc_hash.FxBuildHasher
       alloc.alloc.Global} {e d r : U32} {old : Option U32} {raw : RawTerm}
     (hc : RangeCacheOK lo hi nodes cache) (he : RawTermDenotes (arenaCell nodes) e raw)
-    (hr : RawTermDenotes (arenaCell nodes) r (raw.absRange lo hi d.val))
+    (hr : RawTermDenotes (arenaCell nodes) r (raw.absRange lo.val (hi.val + 1) d.val))
     (h : std.collections.hash.map.HashMap.insert (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32)
       (Pair.Insts.CoreHashHash U32.Insts.CoreHashHash U32.Insts.CoreHashHash)
       rustc_hash.FxBuildHasher.Insts.CoreHashBuildHasherFxHasher cache (e, d) r = ok (old, cache')) :
@@ -149,7 +207,7 @@ private theorem range_finish {lo hi : U32} {t0 t t' : term.Terms} {cache cache' 
     (hok : StoreOK t.scope) (hc : RangeCacheOK lo hi t.scope.nodes cache)
     (hx : ArenaExtends t0.scope.nodes t.scope.nodes)
     (hraw0 : RawTermDenotes (arenaCell t0.scope.nodes) e raw0)
-    (hn : RawOfNode (arenaCell t.scope.nodes) node (raw0.absRange lo hi d.val))
+    (hn : RawOfNode (arenaCell t.scope.nodes) node (raw0.absRange lo.val (hi.val + 1) d.val))
     (hnode : term.Terms.node t node = ok (r, t'))
     (hins : std.collections.hash.map.HashMap.insert (Pair.Insts.CoreCmpEq core.cmp.EqU32 core.cmp.EqU32)
       (Pair.Insts.CoreHashHash U32.Insts.CoreHashHash U32.Insts.CoreHashHash)
@@ -157,7 +215,7 @@ private theorem range_finish {lo hi : U32} {t0 t t' : term.Terms} {cache cache' 
     StoreOK t'.scope ∧ ArenaExtends t0.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
       RangeCacheOK lo hi t'.scope.nodes cache' ∧
       ∀ raw, RawTermDenotes (arenaCell t0.scope.nodes) e raw →
-        RawTermDenotes (arenaCell t'.scope.nodes) r (raw.absRange lo hi d.val) := by
+        RawTermDenotes (arenaCell t'.scope.nodes) r (raw.absRange lo.val (hi.val + 1) d.val) := by
   obtain ⟨hok', hx', hu, hr⟩ := terms_node_store_ok hok hn hnode
   have hx2 := hx.trans hx'
   refine ⟨hok', hx2, hu, range_insert (hc.mono hx') (hraw0.mono hx2) hr hins, fun raw hraw => ?_⟩
@@ -178,7 +236,7 @@ theorem abstract_range_go_ok (p : U32 × U32) :
       StoreOK out.2.1.scope ∧ ArenaExtends t.scope.nodes out.2.1.scope.nodes ∧ out.2.1.u = t.u ∧
         RangeCacheOK p.1 p.2 out.2.1.scope.nodes out.2.2 ∧
         ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw →
-          RawTermDenotes (arenaCell out.2.1.scope.nodes) out.1 (raw.absRange p.1 p.2 depth.val) := by
+          RawTermDenotes (arenaCell out.2.1.scope.nodes) out.1 (raw.absRange p.1.val (p.2.val + 1) depth.val) := by
   partial_induct term.Terms.abstract_range.go
   intro go ih t e depth cache out h hok hc
   obtain ⟨lo, hi⟩ := p
@@ -241,15 +299,19 @@ theorem abstract_range_go_ok (p : U32 × U32) :
             rw [hi4] at this
             exact this.2.1
           have hnr : RawOfNode (arenaCell t.scope.nodes) (.Bound i4)
-              ((RawTerm.free i2).absRange lo hi depth.val) := by
-            simp only [RawOfNode, RawTerm.absRange, hlo, hle2', and_self, ↓reduceIte, hv4, hv3]
+              ((RawTerm.free i2).absRange lo.val (hi.val + 1) depth.val) := by
+            simp only [RawOfNode, RawTerm.absRange,
+              show lo.val ≤ i2.val ∧ i2.val < hi.val + 1 from ⟨hlo, by omega⟩]
+            (try simp only [and_self, ↓reduceIte, RawTerm.bound.injEq])
+            omega
           exact range_finish hok hc (ArenaExtends.refl _) hraw0 hnr hnode hins
         · rename_i hgt2
           have hgt2' : ¬ i2.val ≤ hi.val := hgt2
           cases Result.ok_injective h
           refine ⟨hok, ArenaExtends.refl _, rfl, hc, fun raw hraw => ?_⟩
           rw [hraw.functional hraw0]
-          simp only [RawTerm.absRange, hgt2', and_false, ↓reduceIte]
+          simp only [RawTerm.absRange,
+            show ¬(lo.val ≤ i2.val ∧ i2.val < hi.val + 1) from by omega, ↓reduceIte]
           exact hraw0
       | App a b =>
         obtain ⟨⟨i2, t1, cache1⟩, h1, h⟩ := bind_eq_ok h
@@ -335,7 +397,7 @@ theorem abstract_range_ok {t t' : term.Terms} {e lo hi r : U32} (hok : StoreOK t
     (h : term.Terms.abstract_range t e lo hi = ok (r, t')) :
     StoreOK t'.scope ∧ ArenaExtends t.scope.nodes t'.scope.nodes ∧ t'.u = t.u ∧
       ∀ raw, RawTermDenotes (arenaCell t.scope.nodes) e raw →
-        RawTermDenotes (arenaCell t'.scope.nodes) r (raw.absRange lo hi 0) := by
+        RawTermDenotes (arenaCell t'.scope.nodes) r (raw.absRange lo.val (hi.val + 1) 0) := by
   unfold term.Terms.abstract_range at h
   obtain ⟨hm, hhm, h⟩ := bind_eq_ok h
   obtain ⟨⟨i, t1, c⟩, hgo, h⟩ := bind_eq_ok h

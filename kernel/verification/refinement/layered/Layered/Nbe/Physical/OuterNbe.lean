@@ -29,7 +29,7 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
     ∀ c : Nat, Derives W { Δ with context := c } f := by
   induction h with
   | bound h1 h2 => intro c; exact .bound h1 h2
-  | free h1 h2 => intro c; exact .free h1 h2
+  | free h1 h2 h3 => intro c; exact .free h1 h2 h3
   | sort h1 h2 h3 => intro c; exact .sort h1 h2 h3
   | const h1 h2 h3 h4 => intro c; exact .const h1 h2 h3 h4
   | nat h1 => intro c; exact .nat h1
@@ -189,7 +189,7 @@ theorem Derives.with_context {W : World} {Δ : Ctx} {f : Form} (h : Derives W Δ
   | headConst h1 h2 h3 _ ih => intro c; exact .headConst h1 h2 h3 (ih c)
   | headProj _ _ ih1 ih2 => intro c; exact .headProj (ih1 c) (ih2 c)
   | inferBound h1 h2 _ ih => intro c; exact .inferBound h1 h2 (ih c)
-  | inferFree h1 h2 => intro c; exact .inferFree h1 h2
+  | inferFree h1 h2 h3 => intro c; exact .inferFree h1 h2 h3
   | inferSort h1 h2 h3 => intro c; exact .inferSort h1 h2 h3
   | inferConst h1 h2 h3 h4 h5 _ ih => intro c; exact .inferConst h1 h2 h3 h4 h5 (ih c)
   | inferNat h1 h2 h3 => intro c; exact .inferNat h1 h2 h3

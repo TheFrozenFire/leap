@@ -856,10 +856,14 @@ theorem checkpoint_restore_spec {W G G1 Δ} {en0 en1 en1' en2 : nbe.Engine}
               hx02.vals info.head _ hsv, (hpost1.ghost.vals info.head _ hsv).trans hhd⟩
           localValues := fun i v hget => by
             rw [hcpLocVals] at hget
-            obtain ⟨l, hgl, hr, hcl, hGv⟩ := hinv0.extra.localValues i v hget
-            exact ⟨l, hpost1.ghost.locals _ _ _ hgl, hr.mono hx02, hcl,
+            obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := hinv0.extra.localValues i v hget
+            exact ⟨lid, l, hpost1.ghost.locals _ _ _ hgl, hidx, hr.mono hx02, hcl,
               (hpost1.ghost.valOrigin hr).trans hGv⟩
-          noOpenLocals := by rw [hlocs1.trans hpost1.sameLocalsVec]; exact hinv0.extra.noOpenLocals
+          openLocals := fun hne lid l hgl => by
+            have hL := hlocs1.trans hpost1.sameLocalsVec
+            rw [hL] at hne ⊢
+            rw [hGloc] at hgl ⊢
+            exact hinv0.extra.openLocals hne lid l hgl
           native := fun n yes hmem ht => hpost1.inv.extra.native n yes (by rw [hs1] at hmem; exact hmem) ht
           rules := fun n rhs l v hmem => by
             rw [hcpRules] at hmem

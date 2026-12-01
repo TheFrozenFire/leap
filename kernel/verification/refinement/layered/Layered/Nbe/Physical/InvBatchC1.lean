@@ -205,9 +205,9 @@ theorem Inv.setNative {W G Δ} {en : nbe.Engine}
               hinv.extra.localsBacked c i l hgl
             exact ⟨lid, info, hlid, hx.locals _ _ hinf, hidx, hty.mono hx, hval, hx.vals info.head _ hsv, hhd⟩
           localValues := fun i v hget => by
-            obtain ⟨l, hgl, hr, hcl, hGv⟩ := hinv.extra.localValues i v hget
-            exact ⟨l, hgl, hr.mono hx, hcl, hGv⟩
-          noOpenLocals := hinv.extra.noOpenLocals
+            obtain ⟨lid, l, hgl, hidx, hr, hcl, hGv⟩ := hinv.extra.localValues i v hget
+            exact ⟨lid, l, hgl, hidx, hr.mono hx, hcl, hGv⟩
+          openLocals := hinv.extra.openLocals
           native := fun n' y' hmem hy => by
             rcases hins n' y' hmem with ⟨rfl, rfl⟩ | hold
             · exact hauth hy
@@ -287,9 +287,9 @@ theorem Inv.setClosed {W G Δ} {en : nbe.Engine} {c' : alloc.vec.Vec (Option Boo
               hinv.extra.localsBacked c i l0 hgl
             exact ⟨lid, info, hlid, hx.locals _ _ hinf, hidx, hty.mono hx, hval, hx.vals info.head _ hsv, hhd⟩
           localValues := fun i v0 hget => by
-            obtain ⟨l0, hgl, hr, hcl0, hGv⟩ := hinv.extra.localValues i v0 hget
-            exact ⟨l0, hgl, hr.mono hx, hcl0, hGv⟩
-          noOpenLocals := hinv.extra.noOpenLocals
+            obtain ⟨lid, l0, hgl, hidx, hr, hcl0, hGv⟩ := hinv.extra.localValues i v0 hget
+            exact ⟨lid, l0, hgl, hidx, hr.mono hx, hcl0, hGv⟩
+          openLocals := hinv.extra.openLocals
           native := hinv.extra.native
           rules := fun n0 rhs l v0 hmem => by
             obtain ⟨d, us, σ₀, a, hd, hl, hlen, hroot, ha, hcl0, hGv, hev⟩ :=

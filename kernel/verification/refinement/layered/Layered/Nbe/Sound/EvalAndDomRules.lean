@@ -107,13 +107,13 @@ theorem sound_bound {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e i : 
   | _ => simp_all
 
 theorem sound_free {W : World} {g : GenContextC} {Δ : Ctx} {σ : CEnv} {e i : Std.U32}
-    {l : LocalCode}
+    {lid : Nat} {l : LocalCode}
     (_hnd : W.node e = some (.Free i))
-    (hloc : Δ.locals i.val = some l) :
-    SoundnessMotive W g Δ (.eval σ e (l.code i.val)) := by
-  refine ⟨fun c hc => ?_, fun hnl => by rw [hnl i.val] at hloc; cases hloc⟩
+    (hloc : Δ.locals lid = some l) (_hidx : l.index = i.val) :
+    SoundnessMotive W g Δ (.eval σ e (l.code lid)) := by
+  refine ⟨fun c hc => ?_, fun hnl => by rw [hnl lid] at hloc; cases hloc⟩
   cases l with
-  | mk lid lty lval =>
+  | mk idx lty lval =>
     cases hc with
     | neuHead hh =>
       cases hh with

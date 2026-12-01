@@ -185,9 +185,9 @@ theorem Derives.eval_agree {W : World} {Δ : Ctx} :
     cases heq
     rw [hag.2 _ (avoids_bound_false hn)] at hc
     exact .bound hn hc
-  | free hn hl =>
+  | free hn hl hi =>
     intro σ₁ σ₂ e v heq _ _
-    cases heq; exact .free hn hl
+    cases heq; exact .free hn hl hi
   | @sort _ σ _ _ u _ hn hl hv =>
     intro σ₁ σ₂ e v heq hag _
     cases heq

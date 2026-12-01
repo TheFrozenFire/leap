@@ -178,9 +178,9 @@ theorem Inv.setRules {W G Δ} {en : nbe.Engine}
               hinv.extra.localsBacked c i l0 hgl
             exact ⟨lid, info, hlid, hx.locals _ _ hinf, hidx, hty.mono hx, hval, hx.vals info.head _ hsv, hhd⟩
           localValues := fun i v0 hget => by
-            obtain ⟨l0, hgl, hr, hcl0, hGv⟩ := hinv.extra.localValues i v0 hget
-            exact ⟨l0, hgl, hr.mono hx, hcl0, hGv⟩
-          noOpenLocals := hinv.extra.noOpenLocals
+            obtain ⟨lid, l0, hgl, hidx, hr, hcl0, hGv⟩ := hinv.extra.localValues i v0 hget
+            exact ⟨lid, l0, hgl, hidx, hr.mono hx, hcl0, hGv⟩
+          openLocals := hinv.extra.openLocals
           native := hinv.extra.native
           rules := fun n' rhs' l' v' hmem => by
             rcases hins (n', rhs', l') v' hmem with ⟨hkEq, rfl⟩ | hold
