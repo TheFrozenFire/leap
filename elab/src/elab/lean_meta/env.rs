@@ -577,6 +577,13 @@ pub struct Exts {
     /// The name each such evaluation ran under, by its function and its environment's own declarations (persistent, so
     /// their addresses are theirs): another evaluation of them reuses the scope its functions were installed under.
     eval_scoped: rustc_hash::FxHashMap<(u32, Vec<usize>), O>,
+    /// The persistent IR declaration pointer last installed into `rt.fns[f]` by `Host::resolve` from an environment's
+    /// `find_ir_decl` (not from an imported module image). When an LSP edit rolls back and recompiles an in-file
+    /// declaration, its new IR pointer differs, so `load_reachable` scopes the updated IR instead of running stale IR.
+    pub(super) resolved_ir: rustc_hash::FxHashMap<u32, usize>,
+    /// Extension versions created by `lsp_snapshot_environment`: frozen per-command snapshots whose absent
+    /// non-record-taking extensions read `import_state` instead of leaking later commands' live `base` states.
+    frozen_lsp_versions: FxHashSet<usize>,
     version_scopes: Vec<usize>,
     /// The record-log revisions each version's states hold the module's records through (`sync_version`).
     version_records: Vec<Marks>,
@@ -907,6 +914,7 @@ impl Exts {
             for version in dead {
                 self.versions[version - 1] = self.empty_version.clone();
                 self.checked_views.remove(&version);
+                self.frozen_lsp_versions.remove(&version);
                 self.version_undo.retain(|u| u.version != version);
                 self.free_versions.push(version);
             }
@@ -972,6 +980,29 @@ fn opaque(what: usize) -> O {
     let o = unsafe { alloc_external(K_OPAQUE, what) };
     mark_persistent(o);
     o
+}
+
+/// Freeze the current module's `Environment` for an LSP command snapshot so later commands'
+/// mutations to `PersistentEnvExtension`s (`userRpcProcedures`, `moduleRegistry`, `panelWidgetsExt`,
+/// etc.) never leak backwards into earlier snapshots.
+pub fn lsp_snapshot_environment<C: Core>(rt: &mut Rt<H<C>>, module: Name) -> R<State> {
+    let base = environment(rt, module)?;
+    let pinned = PinnedStates {
+        states: rt.host.exts.base.clone(),
+        applied: rt.host.exts.applied.clone(),
+        scope_log: rt.host.exts.scope_log.len(),
+        scope_seen: rt.host.exts.scope_seen.clone(),
+    };
+    let (caught_up, marks) = caught_up_pins(rt, &pinned)?;
+    let extensions = rt.host.exts.push_marked_version(caught_up, 0, marks);
+    let v = exts_version(extensions)?;
+    sync_version(rt, v)?;
+    rt.host.exts.version_records[v - 1] = Marks::through(usize::MAX);
+    rt.host.exts.frozen_lsp_versions.insert(v);
+    let frozen = with_env_kernel(&mut rt.host.exts, rt.tasks.owner_id(), base.0, |kernel| {
+        replace_field(kernel, 3, extensions)
+    });
+    Ok(State(frozen))
 }
 
 /// The environment of module `module`, retained independently of the current epoch's lookup cache.
@@ -4361,6 +4392,15 @@ impl<C: Core> crate::elab::Elab<C> {
 /// The state of extension `ext` (an `EnvExtension`, borrowed) in environment `env`, when it has been built.
 pub(super) fn built_state<C: Core>(rt: &mut Rt<H<C>>, ext: O, env: O) -> R<Option<State>> {
     let version = exts_version(env_exts(env)?)?;
+    if !rt.host.exts.frozen_lsp_versions.is_empty() && rt.host.exts.frozen_lsp_versions.contains(&version) {
+        let i = ext_idx(ext);
+        if let Some(s) = rt.host.exts.versions[version - 1].get(&i) {
+            return Ok(Some(s.clone()));
+        }
+        if record_taker(rt, i)?.is_none() {
+            return Ok(rt.host.exts.import_states.get(&i).cloned());
+        }
+    }
     sync_version(rt, version)?;
     if version != 0 && let Some(s) = realize::version_state(rt, version, ext_idx(ext)) {
         return Ok(Some(State::retain(s)));
@@ -4731,6 +4771,15 @@ fn state_of<C: Core>(rt: &mut Rt<H<C>>, ext: O, version: usize) -> R<(State, boo
             return state_of(rt, ext, viewed);
         }
         return import_state(rt, ext).map(|s| (s, true));
+    }
+    if !rt.host.exts.frozen_lsp_versions.is_empty() && rt.host.exts.frozen_lsp_versions.contains(&version) {
+        let i = ext_idx(ext);
+        if let Some(s) = rt.host.exts.versions[version - 1].get(&i) {
+            return Ok((s.clone(), true));
+        }
+        if record_taker(rt, i)?.is_none() {
+            return import_state(rt, ext).map(|s| (s, true));
+        }
     }
     sync_version(rt, version)?;
     let scope = realize::extension_scope(rt, version);
@@ -6787,7 +6836,17 @@ fn load_reachable<C: Core>(rt: &mut Rt<H<C>>, env: O, n: O) -> R<O> {
             continue;
         }
         let loaded = match find(rt, env, m)? {
-            Some(d) if env != module_env && build_ir_decl(rt, m).is_none() && find(rt, module_env, m)?.map(dec).is_none() => {
+            Some(d)
+                if (env != module_env
+                    && build_ir_decl(rt, m).is_none()
+                    && find(rt, module_env, m)?.map(dec).is_none())
+                    || rt
+                        .host
+                        .exts
+                        .resolved_ir
+                        .get(&f)
+                        .is_some_and(|&prev| prev != d as usize) =>
+            {
                 own.push(d);
                 true
             }
