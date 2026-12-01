@@ -5322,12 +5322,14 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
   let out ← IO.mkRef (#[] : Array String)
   let emit (fields : List (String × Json)) : IO Unit := out.modify (·.push (record fields))
   let d := m.data
+  -- `LEAP_STOCK_RECORDS_TRACE`: `stockRecordsTrace` lines first, the sets the records see and the extensions the
+  -- module's data has entries of.
   if (← IO.getEnv "LEAP_STOCK_RECORDS_TRACE").isSome then
     let names {α} (xs : Array (Name × α)) (ext : α → Name) := xs.toList.map fun (a, e) => s!"{a}:{ext e}"
-    IO.eprintln s!"[stock records] {mod}: simp sets {names (← simpExtensionMapRef.get).toArray (·.ext.name)}"
-    IO.eprintln s!"[stock records] {mod}: simproc sets {names (← Simp.simprocExtensionMapRef.get).toArray (·.ext.name)}"
-    IO.eprintln s!"[stock records] {mod}: grind sets {names (← Grind.extensionMapRef.get).toArray (·.ext.name)}"
-    IO.eprintln s!"[stock records] {mod}: entries of {d.entries.toList.filterMap fun (n, es) => if es.isEmpty then none else some n}"
+    emit [("stockRecordsTrace", Json.str s!"{mod}: simp sets {names (← simpExtensionMapRef.get).toArray (·.ext.name)}")]
+    emit [("stockRecordsTrace", Json.str s!"{mod}: simproc sets {names (← Simp.simprocExtensionMapRef.get).toArray (·.ext.name)}")]
+    emit [("stockRecordsTrace", Json.str s!"{mod}: grind sets {names (← Grind.extensionMapRef.get).toArray (·.ext.name)}")]
+    emit [("stockRecordsTrace", Json.str s!"{mod}: entries of {d.entries.toList.filterMap fun (n, es) => if es.isEmpty then none else some n}")]
   let scopedIn (α : Type) (ext : Name) : Array (ScopedEnvExtension.Entry α) := stockEntries _ d ext
   -- `emitModuleEntries`.
   for (decl, thms) in stockEntries (Name × Array Name) d `eqnsAttribute do

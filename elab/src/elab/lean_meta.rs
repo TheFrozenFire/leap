@@ -3034,7 +3034,22 @@ pub fn stock_records<C: Core>(rt: &mut Rt<MetaHost<C>>, env: O, levels: [O; 3], 
     let f = fun(rt, "Leap.stockModuleRecords");
     let levels = lean_rt::prims::array::mk_array(&levels.map(|l| { inc(l); l }));
     let name = syntax::lean_name_owned(&mut rt.host, module);
-    let out = rt.call_borrowing(f, &[env as u64, levels as u64, name.borrow().raw() as u64, bx(0) as u64]);
+    // The simp keys of `no_index` theorems run Lean's `MetaM`, whose contexts extend a frame's base: one of its own,
+    // which the engine leaves as it was. A stock module's conversion runs outside any frame.
+    if !rt.host.sync.versions.is_empty() {
+        return lean_rt::interp::trap("a stock module's records inside a native frame");
+    }
+    let saved = (rt.elab().m.save(), rt.elab().m.environment_checkpoint());
+    let lens = { let e = rt.elab(); (e.aux_decls.len(), e.compile_queue.len(), e.new_entries.len()) };
+    let base = state::record_base(rt);
+    let out = base.and_then(|_| rt.call_borrowing(f, &[env as u64, levels as u64, name.borrow().raw() as u64, bx(0) as u64]));
+    rt.host.sync.clear();
+    let e = rt.elab();
+    e.aux_decls.truncate(lens.0);
+    e.compile_queue.truncate(lens.1);
+    e.new_entries.truncate(lens.2);
+    e.m.restore_environment(&saved.1);
+    e.m.restore(saved.0);
     dec(levels);
     let out = env::est_value(rt, out? as O, "a stock module's records")?;
     let lines = unsafe { (0..array_size(out)).map(|i| str_ref(array_get(out, i)).to_owned()).collect() };
