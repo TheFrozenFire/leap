@@ -1845,6 +1845,11 @@ impl<H: Host> Rt<H> {
         failed
     }
 
+    /// Whether nullary declaration `f` holds its value: its initializer or body ran.
+    pub fn has_value(&self, f: u32) -> bool {
+        matches!(self.entry[f as usize], Entry::Const(_) | Entry::ConstShared(_))
+    }
+
     /// Run the initializer of `f`, a declaration whose module's initialization waited for an import: its value is its
     /// `[init]` initializer's from now on ([`Rt::uninitialized`]).
     pub fn run_pending_init(&mut self, f: u32) -> R<Result<(), O>> {

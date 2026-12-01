@@ -722,7 +722,7 @@ pub struct Exts {
     /// Entry chains containing build-module entries; dependency chains stay shared across module views.
     project_entry_keys: rustc_hash::FxHashSet<usize>,
     class_extension: Option<O>,
-    image_entry_tables: FxHashMap<usize, ImageEntryTable>,
+    image_entry_tables: FxHashMap<String, ImageEntryTable>,
     /// The `ModuleData` objects Lean code gets for artifact images ([`artifact_module_data`]): each view's image, level
     /// and fields made so far, and the object of each image and level.
     module_data_views: Vec<ModuleDataView>,
@@ -3721,19 +3721,18 @@ fn build_ir_owner<C: Core>(rt: &mut Rt<H<C>>, module: Name, n: O) -> Option<usiz
     owners.iter().filter_map(|m| header.by_native_module.get(m).copied()).min()
 }
 
-/// Build the import caches that depend only on the images: each image's IR entries and each persistent extension's
-/// image entry table. The build's zygote builds them before it forks, so that the processes it forks for the modules
+/// Build the import caches that depend only on the images: each image's IR entries and, by name, the image entry table
+/// of each extension the images hold entries of. The build's zygote builds them before it forks, so that the processes it forks for the modules
 /// inherit them instead of each building its own.
 pub fn build_image_caches<C: Core>(rt: &mut Rt<H<C>>) -> R<()> {
     for m in 0..rt.host.im.modules().len() {
         ir_entries(rt, m, "");
     }
-    let r = rt.call(rt.host.fns.pexts_ref, &[])? as O;
-    let pexts = State::reference_value(r);
-    for k in 0..unsafe { array_size(pexts.0) } {
-        let p = unsafe { array_get(pexts.0, k) };
-        let name = lean_rt::name::name_string(unsafe { ctor_get(p, 1) });
-        image_entry_table(rt, ext_idx(unsafe { ctor_get(p, 0) }), &name)?;
+    // By name, for every extension the images hold entries of: one a module's header registers is registered only
+    // in the lane that builds the module, at an index of its own.
+    let names: Vec<String> = rt.host.im.entry_directory().map_err(|e| Trap(e.to_string()))?.keys().map(|n| n.to_string()).collect();
+    for name in names {
+        image_entry_table(rt, &name)?;
     }
     Ok(())
 }
@@ -3954,8 +3953,8 @@ pub(super) fn module_const2modidx<C: Core>(rt: &mut Rt<H<C>>) -> R<State> {
 }
 
 /// Build the indexed public/private views of an extension from its immutable sparse directory.
-fn image_entry_table<C: Core>(rt: &mut Rt<H<C>>, extension: usize, name: &str) -> R<ImageEntryTable> {
-    let slot = rt.host.exts.image_entry_tables.entry(extension);
+fn image_entry_table<C: Core>(rt: &mut Rt<H<C>>, name: &str) -> R<ImageEntryTable> {
+    let slot = rt.host.exts.image_entry_tables.entry(name.to_string());
     match slot {
         std::collections::hash_map::Entry::Occupied(e) => Ok(e.get().clone()),
         std::collections::hash_map::Entry::Vacant(e) => {
@@ -5100,7 +5099,7 @@ fn build_state<C: Core>(rt: &mut Rt<H<C>>, ext: O) -> R<ImportState> {
         | "Lean.Elab.PartialFixpoint.eqnInfoExt");
     let key = (rt.host.exts.dependency_layer, i);
     let scoped = scoped_descr(rt, i)?;
-    let image_table = image_entry_table(rt, i, &name)?;
+    let image_table = image_entry_table(rt, &name)?;
     if from_records {
         inc(p);
         if let Some((old, _)) = rt.host.exts.applied.insert(i, (p, 0)) { dec(old); }
@@ -6109,7 +6108,7 @@ fn ir_state<C: Core>(rt: &mut Rt<H<C>>, module: Name, ext: O) -> R<O> {
         };
         (text.clone(), es)
     }).collect();
-    let image_table = image_entry_table(rt, i, &name)?;
+    let image_table = image_entry_table(rt, &name)?;
     let ir_images = &sources.ir_images;
     let present: Vec<usize> = match ir_images {
         Some(images) => image_table.present().iter().copied().chain(images.iter().copied()).collect(),

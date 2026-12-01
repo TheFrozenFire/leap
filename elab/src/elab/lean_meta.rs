@@ -342,6 +342,8 @@ pub struct MetaHost<C: Core> {
     /// image index: the first import that reaches the image (a module's header, an `importModules` with `loadExts`)
     /// runs them (`env::run_initializers`), as Lean's `runInitAttrs` does at import.
     pending_inits: FxHashMap<usize, Vec<u32>>,
+    /// How many initializers waited for an import when the runtime started.
+    pending_at_start: usize,
     /// Trace-free `FrameOptions` by scope options. The cache retains keys and values.
     frame_options: Vec<(O, O)>,
     /// `Leap.keptKeyedConfig` by configuration key, owned.
@@ -1418,6 +1420,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         native_lib: None,
         native_stale: Vec::new(),
         pending_inits: FxHashMap::default(),
+        pending_at_start: 0,
         frame_options: Vec::new(),
         keyed_configs: FxHashMap::default(),
         section_vars: None,
@@ -1666,6 +1669,7 @@ impl<C: Core> Meta<C> {
                         rt.host.pending_inits.entry(image).or_default().push(f);
                     }
                 }
+                rt.host.pending_at_start = rt.host.pending_inits.values().map(Vec::len).sum();
             }
             let t = std::time::Instant::now();
             let n = rt.init_order.len();
@@ -2555,6 +2559,19 @@ thread_local! {
 
 /// Build the meta layer's import caches that depend only on the images (`env::build_image_caches`): in the build's
 /// zygote, before it forks.
+/// The zygote's check before it forks the build's lanes: no initializer of an image outside the startup roots' closure
+/// ran, and none of their declarations holds a value, so that each lane's module sees the initializers of its own
+/// imports alone.
+pub fn assert_initializers_pending<C: Core>(e: &mut Elab<C>) {
+    let Some(meta) = Meta::enter(e) else { return };
+    let rt = &meta.rt;
+    let pending: usize = rt.host.pending_inits.values().map(Vec::len).sum();
+    assert_eq!(pending, rt.host.pending_at_start, "the zygote ran a dependency's initializer");
+    if let Some(&f) = rt.uninitialized.keys().find(|&&f| rt.has_value(f)) {
+        panic!("the zygote initialized the dependency's declaration {}", lean_rt::name::name_string(rt.fns[f as usize].name));
+    }
+}
+
 pub fn build_image_caches<C: Core>(e: &mut Elab<C>) {
     let Some(mut meta) = Meta::enter(e) else { return };
     env::build_image_caches(&mut meta.rt).unwrap_or_else(|e| panic!("the images' import caches: {}", e.0));
