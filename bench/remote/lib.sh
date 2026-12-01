@@ -1201,7 +1201,7 @@ job_tree() {
   say "$top is gone; making it again from the job's commit and snapshot"
   # From /: the caller's directory may be the one that is gone.
   (cd / && git --git-dir="$repo" worktree prune &&
-    git --git-dir="$repo" worktree add -q -f --detach "$top" "$(cat "$J/sha")") &&
+    git --git-dir="$repo" worktree add -q -f --detach "$top" "$(cat "$J/sha")" &&
     { [ ! -s "$J/changed" ] || rsync -a --from0 --files-from="$J/changed" "$J/snapshot/" "$top/"; } &&
-    { [ ! -s "$J/deleted" ] || (cd "$top" && xargs -0 rm -f < "$J/deleted"); }
+    { [ ! -s "$J/deleted" ] || (cd "$top" && xargs -0 rm -f < "$J/deleted"); })
 }

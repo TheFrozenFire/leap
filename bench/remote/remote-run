@@ -417,8 +417,9 @@ if [ "$status" != 0 ] && [ -z "${REMOTE_VM:-}" ] && vm_ssh "$id" "grep -qs 'No s
   status=255
 fi
 job_state collecting
-# A submitted job's checkout, made again if the caller removed it meanwhile: its outputs come back into it.
-[ -z "${REMOTE_JOB:-}" ] || job_tree "$REMOTE_JOB"
+# A submitted job's checkout, made again if the caller removed it meanwhile: its outputs come back into it. From /,
+# since the directory this runs in may be the one that was removed (the copy-back's paths are absolute).
+[ -z "${REMOTE_JOB:-}" ] || { cd / && job_tree "$REMOTE_JOB"; }
 outs=$(mktemp)
 tmps+=("$outs")
 [ "$role" = kernel ] || native_objects_put "$id" "$J/marker"
