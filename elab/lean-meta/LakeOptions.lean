@@ -210,24 +210,51 @@ partial def visit (ws : Workspace) (frontend : OptionDecls) (mod : Lake.Module)
     ("precompile", toJson mod.shouldPrecompile),
     ("warnings", toJson warnings)])
 
+/-- The modules of the root package's libraries and its executables' roots: every module a target of it can take. -/
+def rootModules (ws : Workspace) : IO (Array Lake.Module) := do
+  let mut mods := ws.root.leanExes.map (·.root)
+  for lib in ws.root.leanLibs do
+    mods := mods ++ (← try lib.getModuleArray catch _ => pure #[])
+  return mods
+
+/-- The modules of other packages that a module of the root package imports, directly or not (a module whose header
+does not parse adds nothing). -/
+def rootImports (ws : Workspace) : IO NameSet := do
+  let mut seen : NameSet := {}
+  let mut out : NameSet := {}
+  let mut todo := (← rootModules ws).toList
+  while true do
+    let mod :: rest := todo | break
+    todo := rest
+    if seen.contains mod.name then continue
+    seen := seen.insert mod.name
+    unless mod.pkg.baseName == ws.root.baseName do out := out.insert mod.name
+    let header ← try some <$> Lean.parseImports' (← IO.FS.readFile mod.leanFile) mod.leanFile.toString catch _ => pure none
+    for imp in header.map (·.imports) |>.getD #[] do
+      if let some dep := ws.findModule? imp.module then
+        unless seen.contains dep.name do todo := dep :: todo
+  return out
+
 /-- The build plan of the Lake targets `specs` (`resolveTargets`), written to the file `out`: the root package, the
 targets' rows, the rows of their modules and of the workspace modules those import, directly or not, in import order
-(`visit`), then those of the other packages' modules the file `keep` lists, a name a line, that are still in the
-workspace (the modules of other packages earlier plans of the workspace took, so that the workspace's own modules,
-which build over the set of the plan's modules of other packages, keep it when the targets change); `natives`: the
+(`visit`), then those of the other packages' modules the file `keep` lists, a name a line, that a module of the root
+package still imports (`rootImports`: the modules of other packages earlier plans of the workspace took, so that the
+workspace's own modules, which build over the set of the plan's modules of other packages, keep it when the targets
+change, and lose those no module imports any more); `natives`: the
 libraries of the planned modules that take more than them (`hasNatives`), with their modules; and `customTargets`:
 custom Lake `target` declarations requested directly. A missing `keep` lists nothing. -/
 unsafe def plan (ws : Workspace) (out keep : System.FilePath) (specs : List String) : IO Unit := do
   let frontend ← getOptionDecls
   let (targets, custom) ← resolveTargets ws specs
   let kept ← if (← keep.pathExists) then IO.FS.lines keep else pure #[]
+  let imported ← if kept.isEmpty then pure {} else rootImports ws
   let visitAll : StateT (NameSet × Array Json) IO Unit := do
     for (_, mods) in targets do
       for mod in mods do
         visit ws frontend mod {}
     for name in kept do
       let some mod := ws.findModule? name.toName | continue
-      unless mod.pkg.baseName == ws.root.baseName do
+      unless mod.pkg.baseName == ws.root.baseName || !imported.contains mod.name do
         try visit ws frontend mod {} catch _ => pure ()
   let (_, done, rows) ← visitAll.run ({}, #[])
   -- The environment Lake runs the workspace's programs in (`lake exe`, `lake env`): each variable set, or unset.

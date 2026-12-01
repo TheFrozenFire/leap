@@ -218,6 +218,8 @@ pub struct MetaHost<C: Core> {
     /// next live conversion continues.
     info_projection: Option<info::Projection>,
     info_history: crate::meta::projection::History,
+    /// Lazy imported-declaration index for fast LSP `textDocument/completion`.
+    completion_index: Option<lsp_server::CompletionIndex>,
     /// The `[deprecated_arg]` entries of the declarations whose applications named arguments so far in the module.
     pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
     /// The Lean terms info tree conversions made of the module's lasting terms (`Store::is_lasting`: stable, without
@@ -1356,6 +1358,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         frozen_mctxs: Default::default(),
         info_projection: None,
         info_history: Default::default(),
+        completion_index: None,
         deprecated_args: FxHashMap::default(),
         info_lasting_exprs: FxHashMap::default(),
         linter_instructions: [0; 2],
@@ -1441,6 +1444,7 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         options::register(rt);
         syntax::register(rt);
         instances::register(rt);
+        lsp_server::register(rt);
         grind::register(rt);
         parser::register(rt);
         trie::register(rt);

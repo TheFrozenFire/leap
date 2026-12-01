@@ -2016,6 +2016,9 @@ fn sync_go<C: Core>(rt: &mut Rt<MetaHost<C>>, m: O) -> R<()> {
     }
     for (k, v, _) in assigns {
         let Some(&j) = rt.host.hs.mvar_bindings().get(&NameKey(k)) else {
+            if super::info::is_fvar_only_mvar(k) {
+                continue;
+            }
             return trap(format!("assignment of unknown metavariable {}", name_string(k)));
         };
         let ctx = rt.elab().m.mdecl(j).lctx;

@@ -362,7 +362,7 @@ impl<'a> Zygote<'a> {
             let entries = super::par::map(&ready.iter().zip(&imports).collect::<Vec<_>>(), |&(&k, imports)| {
                 let settings = c.settings.get(&layout.names[k]).map_or("", |raw| raw.get());
                 let artifact = |j| imports.iter().find(|&&(i, _)| i == j).and_then(|&(_, hash)| hash);
-                super::driver::cache_key(layout, &c.base, c.set_hashes, k, settings, artifact).and_then(|key| c.cache.lookup(&key))
+                super::driver::cache_key(layout, &c.base, c.set_hashes, k, settings, artifact).and_then(|key| c.cache.lookup(&key, &layout.files[k]))
             });
             for (k, entry) in ready.into_iter().zip(entries) {
                 let Some(entry) = entry else {
