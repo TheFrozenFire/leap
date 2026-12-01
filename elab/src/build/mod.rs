@@ -114,6 +114,17 @@ pub fn targets(rest: &[String]) -> Targets<'_> {
             "--header-references" => { t.header_references = true; i += 1; }
             "--startup-only" => { t.startup_only = true; i += 1; }
             "--app-path" => { t.app_path = Some(std::path::Path::new(&rest[i + 1])); i += 2; }
+            "--targets-file" => {
+                let text = std::fs::read_to_string(&rest[i + 1])
+                    .unwrap_or_else(|e| panic!("{}: {e}", rest[i + 1]));
+                for line in text.lines() {
+                    let line = line.trim();
+                    if !line.is_empty() {
+                        t.only.push(line.to_owned());
+                    }
+                }
+                i += 2;
+            }
             "--run-main" => { t.run_main = Some(&rest[i + 1..]); break; }
             _ => { t.only.push(rest[i].clone()); i += 1; }
         }
