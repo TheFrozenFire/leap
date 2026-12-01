@@ -766,7 +766,7 @@ pub struct Opts {
     pub max_heartbeats: u64,
     pub synth_max_heartbeats: u64,
     /// `synthInstance.maxSize`: the largest answer instance search keeps, in instances.
-    pub synth_max_size: u32,
+    pub synth_max_size: u64,
     /// `hygiene`
     pub hygiene: bool,
     /// `tactic.skipAssignedInstances`
@@ -939,6 +939,13 @@ impl Default for Opts {
     }
 }
 
+/// A `Nat` option's value, at most `u64::MAX`: Lean's `Nat` has no bound, and a limit no count reaches is the same
+/// limit.
+fn nat_option(name: &str, value: &str) -> u64 {
+    assert!(!value.is_empty() && value.bytes().all(|b| b.is_ascii_digit()), "{name}: number expected");
+    value.parse().unwrap_or(u64::MAX)
+}
+
 impl Opts {
     /// Reader options that can change unification or reduction under the same Meta configuration.
     pub(crate) fn defeq_options_key(&self) -> u8 {
@@ -1020,11 +1027,11 @@ impl Opts {
             "showInferredTerminationBy" => self.show_inferred_termination_by = on,
             "backward.eqns.deepRecursiveSplit" => self.deep_recursive_split = on,
             "backward.defeqAttrib.useBackward" => self.defeq_use_backward = on,
-            "maxHeartbeats" => self.max_heartbeats = value.parse().expect("maxHeartbeats: number expected"),
-            "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = value.parse().expect("synthInstance.maxHeartbeats: number expected"),
-            "synthInstance.maxSize" => self.synth_max_size = value.parse().expect("synthInstance.maxSize: number expected"),
-            "maxRecDepth" => self.max_rec_depth = value.parse().expect("maxRecDepth: number expected"),
-            "maxUniverseOffset" => self.max_universe_offset = value.parse().expect("maxUniverseOffset: number expected"),
+            "maxHeartbeats" => self.max_heartbeats = nat_option(name, value),
+            "synthInstance.maxHeartbeats" => self.synth_max_heartbeats = nat_option(name, value),
+            "synthInstance.maxSize" => self.synth_max_size = nat_option(name, value),
+            "maxRecDepth" => self.max_rec_depth = nat_option(name, value).min(u32::MAX as u64) as u32,
+            "maxUniverseOffset" => self.max_universe_offset = nat_option(name, value),
             "bootstrap.inductiveCheckResultingUniverse" => self.inductive_check_resulting_universe = on,
             "inductive.autoPromoteIndices" => self.inductive_auto_promote_indices = on,
             "structure.strictResolutionOrder" => self.strict_resolution_order = on,
