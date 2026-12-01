@@ -2078,6 +2078,10 @@ impl Workspace {
             if !manifest.iter().all(|i| i.module == m.header.module || hashes.get(&i.module) == Some(&i.hash)) { continue; }
             let to = crate::artifact::path(&store, &m.hash);
             if !to.exists() {
+                if let Some(parent) = to.parent() {
+                    std::fs::create_dir_all(parent)
+                        .unwrap_or_else(|e| fail(&format!("{}: {e}", parent.display())));
+                }
                 std::fs::hard_link(&m.path, &to).or_else(|_| std::fs::copy(&m.path, &to).map(drop))
                     .unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
             }
@@ -2523,7 +2527,8 @@ fn emit_status_row(
     let row_failed = status != Some("built") || has_error || log_failed;
     let has_output = row_failed || max_lv.is_some_and(|lv| lv >= cfg.out_level);
     let cached = row["cached"] == true;
-    let show_cached = is_deps || cfg.is_verbose();
+    let show_cached = cfg.is_verbose();
+    let _ = is_deps;
     let show_job = has_output || (cfg.show_progress() && (!cached || show_cached));
     if !show_job {
         return None;
