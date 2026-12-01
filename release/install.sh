@@ -67,9 +67,13 @@ fi
 case ${SHELL:-} in *fish) now="fish_add_path $home/bin" ;; *) now=$line ;; esac
 
 # A release with `lean` and `lake` is an elan toolchain: linked as `leap`, so that editors run leap's language server
-# in a project whose lean-toolchain says `leap`.
-if command -v elan > /dev/null && [ -x "$home/current/bin/lean" ]; then
-  elan toolchain link leap "$home/current" > /dev/null
+# in a project whose active elan toolchain is `leap`.
+elan=$(command -v elan 2> /dev/null || true)
+if [ -z "$elan" ] && [ -x "${ELAN_HOME:-$HOME/.elan}/bin/elan" ]; then
+  elan="${ELAN_HOME:-$HOME/.elan}/bin/elan"
+fi
+if [ -n "$elan" ] && [ -x "$home/current/bin/lean" ]; then
+  "$elan" toolchain link leap "$home/current" > /dev/null
   echo "Linked it as the elan toolchain \`leap\`: \`elan override set leap\` in a project makes its editor use leap."
 fi
 echo "Installed leap $tag in $home/releases/$tag: \`leap build\` in a Lean 4.35 project builds it."

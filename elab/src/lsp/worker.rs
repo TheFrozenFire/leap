@@ -97,6 +97,34 @@ fn request_ready_at(method: &str, params_json: &str, file_map: &FileMap, elabora
     file_map.lsp_to_utf8(pos) < elaborated_end
 }
 
+/// Neutral LSP response when the file header failed to import/parse, so VS Code does not spam
+/// `-32603 InternalError` popups on background editor queries while the user fixes imports.
+fn empty_response_for_header_error(method: &str) -> Option<Value> {
+    match method {
+        "textDocument/documentSymbol"
+        | "textDocument/foldingRange"
+        | "textDocument/inlayHint"
+        | "textDocument/codeAction"
+        | "textDocument/documentHighlight"
+        | "textDocument/references"
+        | "textDocument/definition"
+        | "textDocument/typeDefinition"
+        | "textDocument/declaration"
+        | "textDocument/completion" => Some(json!([])),
+        "textDocument/semanticTokens/full" | "textDocument/semanticTokens/range" => {
+            Some(json!({ "data": [] }))
+        }
+        "textDocument/hover"
+        | "textDocument/signatureHelp"
+        | "textDocument/prepareRename"
+        | "textDocument/prepareCallHierarchy"
+        | "$/lean/prepareModuleHierarchy"
+        | "$/lean/plainGoal"
+        | "$/lean/plainTermGoal" => Some(Value::Null),
+        _ => None,
+    }
+}
+
 fn dispatch_worker_request(
     session: Option<&mut LspSession>,
     io_out: &WorkerIo,
@@ -105,6 +133,9 @@ fn dispatch_worker_request(
     params_json: &str,
 ) -> io::Result<()> {
     let Some(sess) = session else {
+        if let Some(empty) = empty_response_for_header_error(method) {
+            return io_out.write_msg(&Message::response(id, empty));
+        }
         return io_out.write_msg(&Message::error(
             id,
             ErrorCode::InternalError,
@@ -739,5 +770,26 @@ pub fn run(_args: &[String]) -> i32 {
             ));
             return 0;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::empty_response_for_header_error;
+    use serde_json::{Value, json};
+
+    #[test]
+    fn header_error_returns_neutral_responses_for_editor_queries() {
+        assert_eq!(empty_response_for_header_error("textDocument/documentSymbol"), Some(json!([])));
+        assert_eq!(empty_response_for_header_error("textDocument/codeAction"), Some(json!([])));
+        assert_eq!(empty_response_for_header_error("textDocument/foldingRange"), Some(json!([])));
+        assert_eq!(empty_response_for_header_error("textDocument/inlayHint"), Some(json!([])));
+        assert_eq!(
+            empty_response_for_header_error("textDocument/semanticTokens/full"),
+            Some(json!({ "data": [] }))
+        );
+        assert_eq!(empty_response_for_header_error("textDocument/hover"), Some(Value::Null));
+        assert_eq!(empty_response_for_header_error("$/lean/plainGoal"), Some(Value::Null));
+        assert_eq!(empty_response_for_header_error("$/lean/rpc/call"), None);
     }
 }
