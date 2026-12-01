@@ -1161,17 +1161,7 @@ impl<C: Core> Elab<C> {
         if key.is_empty() {
             return Ok(None);
         }
-        // The entry latest in the current module's import order, its own entries last and a module's later entry
-        // after its earlier one; the builtin ones first.
-        let engine = self.m.engine();
-        let current = engine.modules.as_ref().and_then(|ms| ms.current);
-        let rank = |m: u32| match m {
-            _ if Some(m) == current => u32::MAX,
-            crate::info::ALWAYS => 0,
-            _ => engine.import_rank.get(m as usize).map_or(0, |&r| r.saturating_add(1)),
-        };
-        let found = engine.info.custom_eliminators.get(&(induction, key))
-            .and_then(|es| es.iter().max_by_key(|&&(m, _)| rank(m)).map(|&(_, c)| c));
+        let found = self.m.info().custom_eliminator(induction, key);
         Ok(found.map(|c| self.const_fresh(c)))
     }
 

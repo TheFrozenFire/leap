@@ -96,7 +96,7 @@ impl<C: Core> Elab<C> {
     pub(super) fn erase_ext(&mut self, decl: Name, ident: &Syntax) -> R<()> {
         let active = &self.scope.active;
         let in_force = !self.scope.ext_erased(decl)
-            && (self.m.info().ext_theorems.iter().any(|e| e.name == decl && e.scope.is_none_or(|ns| active.contains(&ns)))
+            && (self.m.info().ext_theorems.iter().any(|(e, _)| e.name == decl && e.scope.is_none_or(|ns| active.contains(&ns)))
                 || self.scope.local_ext.iter().any(|e| e.name == decl));
         if !in_force {
             return self.throw_msg(crate::md![

@@ -105,11 +105,11 @@ impl Meta {
     /// Lean's `getDefaultInstances`: the default instances of `class` with their priorities, oldest first; in the
     /// public scope only those the public environment has, so that a privately imported one does not leak into it.
     pub fn default_instances(&self, class: Name) -> Vec<(Name, u32)> {
-        let Some(defs) = self.info.default_instances.get(&class) else { return Vec::new() };
+        let defs = self.info.default_instances_of(class);
         if self.public_scope() {
-            defs.iter().filter(|&&(n, _)| self.contains_public(n)).copied().collect()
+            defs.into_iter().filter(|&(n, _)| self.contains_public(n)).collect()
         } else {
-            defs.clone()
+            defs
         }
     }
     /// Lean's `contains` in the public environment: an axiom export exists even without an exposed body. A

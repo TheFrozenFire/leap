@@ -26,15 +26,16 @@ fn import_env_takes_declarations_of_its_own() {
     check_project(&[("CompPoly", include_str!("../fixtures/import_env_replay.lean"))]);
 }
 
-/// Of the entries two imports make for one key, a module sees the one later in its import order, as Lean's import
-/// adds them, not the one the build loaded later: the build loads `Bivariate.Bytes` (eliminator B) before
-/// `Data.Bytes.Bias` (eliminator A), which the module imports first, so `cases` takes eliminator B.
+/// Of the entries two imports make for one key (a custom eliminator, a default instance, an alias, an ext theorem), a
+/// module sees them in its import order, as Lean's import adds them, not in the order the build loaded them: the build
+/// loads `Bivariate.CMvEquiv` (B) before `Data.Bytes.Bias` (A), which the module imports first, so B's come later.
 #[test]
-fn custom_eliminators_follow_the_import_order() {
+fn entries_follow_the_import_order() {
     check_project(&[
-        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/custom_eliminator_b.lean")),
-        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/custom_eliminator_a.lean")),
-        ("CompPoly", include_str!("../fixtures/custom_eliminator_import_order.lean")),
+        ("CompPoly.Bivariate.Bytes", include_str!("../fixtures/entries_order_base.lean")),
+        ("CompPoly.Bivariate.CMvEquiv", include_str!("../fixtures/entries_order_b.lean")),
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/entries_order_a.lean")),
+        ("CompPoly", include_str!("../fixtures/entries_import_order.lean")),
     ]);
 }
 
