@@ -5159,27 +5159,40 @@ unsafe def stockEntries (α : Type) (d : ModuleData) (ext : Name) : Array α :=
   | some (_, es) => es.map fun e => unsafeCast e
   | none => #[]
 
-/-- A module known from its stock `.olean`: the lane's environment, and the module's data imported without
-`import all` (the exported level) and at the server level (the private one, as `importModules` reads it). -/
+/-- A module known from its stock `.olean`: the lane's environment, and the module's data at the private level, which
+an environment that imports it outside the module system holds, and its constants' names. -/
 structure StockModule where
   env : Environment
-  exported : ModuleData
-  server : ModuleData
+  data : ModuleData
+  names : NameSet
 
 namespace StockModule
 
 /-- Whether tag extension `ext` (a `TagDeclarationExtension` or a `TagAttribute`'s) tags the module's `n`. -/
 unsafe def tagged (m : StockModule) (ext n : Name) : Bool :=
-  (stockEntries Name m.exported ext).binSearchContains n Name.quickLt
+  (stockEntries Name m.data ext).binSearchContains n Name.quickLt
 
 /-- Map extension `ext`'s (a `MapDeclarationExtension`'s) value of the module's `n`. -/
 unsafe def find? {α} [Inhabited α] (m : StockModule) (ext n : Name) : Option α :=
-  ((stockEntries (Name × α) m.exported ext).binSearch (n, default) fun a b => Name.quickLt a.1 b.1).map (·.2)
+  ((stockEntries (Name × α) m.data ext).binSearch (n, default) fun a b => Name.quickLt a.1 b.1).map (·.2)
 
 /-- `getStructureInfo?`: the module's structure, or one of its imports'. -/
 unsafe def structureInfo? (m : StockModule) (n : Name) : Option StructureInfo :=
-  (stockEntries StructureInfo m.exported `Lean.structureExt).binSearch { structName := n } StructureInfo.lt
+  (stockEntries StructureInfo m.data `Lean.structureExt).binSearch { structName := n } StructureInfo.lt
     <|> getStructureInfo? m.env n
+
+/-- Whether the module or its imports have the constant `n`. -/
+def contains (m : StockModule) (n : Name) : Bool :=
+  m.names.contains n || m.env.contains n
+
+/-- `getFnForFieldUsing?`: the auxiliary definition `mkName` names for the structure's field, when it exists. -/
+unsafe def fnForField? (m : StockModule) (mkName : Name → Name) (structName fieldName : Name) : Option Name :=
+  let field := (m.structureInfo? structName).bind fun info =>
+    info.fieldInfo.binSearch { fieldName, projFn := default, subobject? := none, binderInfo := default } StructureFieldInfo.lt
+  let defFn := match field with
+    | some fi => mkName fi.projFn
+    | none => mkName (structName ++ fieldName)
+  if m.contains defFn then some defFn else none
 
 /-- `getStructureResolutionOrder`: the C3 linearization `computeStructureResolutionOrder (relaxed := true)` makes. -/
 unsafe def resolutionOrder (m : StockModule) (n : Name) : StateM (Std.HashMap Name (Array Name)) (Array Name) := do
@@ -5214,17 +5227,17 @@ unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) 
   let status := (m.find? (α := ReducibilityStatus) reducibilityCoreExt.name n).getD .semireducible
   if status != .semireducible then
     emit [("reducibility", j), ("status", reducibilityToString status), ("scope", Json.null)]
-  if let some info := (stockEntries StructureInfo m.exported `Lean.structureExt).binSearch { structName := n } StructureInfo.lt then
-    let env := m.env
+  if let some info := (stockEntries StructureInfo m.data `Lean.structureExt).binSearch { structName := n } StructureInfo.lt then
+    let default? f := m.fnForField? mkDefaultFnOfProjFn n f
     let fields := info.fieldNames.filterMap fun f =>
       info.fieldInfo.binSearch { fieldName := f, projFn := default, subobject? := none, binderInfo := default }
         StructureFieldInfo.lt |>.map fun fi =>
       Json.mkObj [("name", nameToJson f), ("projFn", nameToJson fi.projFn),
         ("subobject", optName fi.subobject?), ("binderInfo", binderInfoToString fi.binderInfo),
-        ("default", optName (getDefaultFnForField? env n f)),
-        ("inheritedDefault", optName ((getEffectiveDefaultFnForField? env n f).filter
-          (some · != getDefaultFnForField? env n f))),
-        ("autoParam", optName (getAutoParamFnForField? env n f))]
+        ("default", optName (default? f)),
+        ("inheritedDefault", optName (((default? f) <|> m.fnForField? mkInheritedDefaultFnOfProjFn n f).filter
+          (some · != default? f))),
+        ("autoParam", optName (m.fnForField? mkAutoParamFnOfProjFn n f))]
     let parents := info.parentInfo.map fun p => Json.mkObj [("structName", nameToJson p.structName),
       ("subobject", p.subobject), ("projFn", nameToJson p.projFn)]
     let order := (m.resolutionOrder n).run' {}
@@ -5236,7 +5249,7 @@ unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) 
   if let some p := m.find? (α := ProjectionFunctionInfo) projectionFnInfoExt.name n then
     emit [("projection", j), ("ctor", nameToJson p.ctorName), ("nparams", p.numParams),
       ("i", p.i), ("fromClass", p.fromClass)]
-  let matcher := (stockEntries Match.Extension.Entry m.exported Match.Extension.extension.name).find? (·.name == n)
+  let matcher := (stockEntries Match.Extension.Entry m.data Match.Extension.extension.name).find? (·.name == n)
   if let some m := matcher.map (·.info) then
     let overlaps := (m.overlaps.map.toArray.qsort (·.1 < ·.1)).map fun (i, s) =>
       Json.arr #[i, Json.arr ((s.toArray.qsort (· < ·)).map toJson)]
@@ -5283,12 +5296,14 @@ unsafe def stockConstantRecords (m : StockModule) (emit : List (String × Json) 
 
 /-- The records `TermElab.exportMeta` writes for module `mod`, known from its stock `.olean` data `levels` (exported,
 server and private), in its order: the module's entries, of its simp and simproc sets, of its `grind` attributes, its
-constants', its aliases and its namespaces. `env` is the lane's environment with the module's imports and constants. -/
+constants', its aliases and its namespaces. `exportMeta` imports outside the module system, so the module's data is the
+private level's. `env` is the lane's environment with the module's imports and constants. -/
 unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (mod : Name) : IO (Array String) := do
-  let m : StockModule := { env, exported := levels[0]!, server := levels[2]! }
+  let data := levels[2]!
+  let m : StockModule := { env, data, names := data.constNames.foldl (·.insert ·) {} }
   let out ← IO.mkRef (#[] : Array String)
   let emit (fields : List (String × Json)) : IO Unit := out.modify (·.push (record fields))
-  let d := m.exported
+  let d := m.data
   let scopedIn (α : Type) (ext : Name) : Array (ScopedEnvExtension.Entry α) := stockEntries _ d ext
   -- `emitModuleEntries`.
   for (decl, thms) in stockEntries (Name × Array Name) d `eqnsAttribute do
@@ -5299,7 +5314,7 @@ unsafe def stockModuleRecords (env : Environment) (levels : Array ModuleData) (m
     emit [("indirectModUse", nameToJson e.declName), ("kind", Json.str e.kind)]
   let rangeJson (r : DeclarationRange) : Json :=
     toJson [r.pos.line, r.pos.column, r.charUtf16, r.endPos.line, r.endPos.column, r.endCharUtf16]
-  for (decl, r) in stockEntries (Name × DeclarationRanges) m.server declRangeExt.name do
+  for (decl, r) in stockEntries (Name × DeclarationRanges) d declRangeExt.name do
     emit [("declRanges", nameToJson decl), ("range", rangeJson r.range), ("selection", rangeJson r.selectionRange)]
   for e in scopedIn InstanceEntry instanceExtension.ext.name do
     let (scope, e) := scopeOf e
