@@ -571,7 +571,6 @@ impl LspSession {
             .modules
             .iter()
             .zip(&set_data)
-            .filter(|(m, _)| m.header.origin == crate::artifact::Origin::Built)
             .map(|(m, d)| {
                 (
                     m.header.module.clone(),

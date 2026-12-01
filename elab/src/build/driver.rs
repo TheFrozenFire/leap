@@ -279,8 +279,9 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         .expect("the set's module data");
     assert_eq!(set_data.len(), set.modules.len(), "the dependency snapshot's module data is the set's");
     startup_phase("dependency module data", &mut phase);
-    // The meta layer's images of the set's modules the stack built are made from their artifacts.
-    let images = set.modules.iter().zip(&set_data).filter(|(m, _)| m.header.origin == crate::artifact::Origin::Built).map(|(m, d)| {
+    // The meta layer's images of the set's modules are made from their artifacts: the stack's builds, and the stand-ins
+    // converted from stock's `.olean` files, whose entries and IR their artifacts hold.
+    let images = set.modules.iter().zip(&set_data).map(|(m, d)| {
         (m.header.module.clone(), crate::elab::lean_meta::DependencyImage {
             path: m.path.clone(), hash: m.hash, header: m.header.clone(), directory: m.directory.clone(),
             is_module: d.is_module(),
