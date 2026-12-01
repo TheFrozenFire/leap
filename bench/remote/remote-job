@@ -14,8 +14,8 @@
 #   cancel  stops it (remote-run's own stop: the job on the VM ends, its lease is released).
 #   list    the jobs, newest first.
 # When a job ends, an event (job, state, exit status, command, where its outputs are) is written to the submitting
-# thread's inbox, $R/jobs/inbox/THREAD/ (the thread is REMOTE_THREAD at submit), and the thread's webhook
-# (~/.config/leap-jobs/hooks/THREAD) gets a wake-up.
+# agent's thread's inbox, $R/jobs/inbox/THREAD/ (THREAD: T3CODE_THREAD_ID at submit, which T3 sets for its agents), one
+# file per event, and the thread's webhook (~/.config/leap-jobs/hooks/THREAD) gets a wake-up.
 set -euo pipefail
 source "$(dirname "$(readlink -f "$0")")/lib.sh"
 jobs=$R/jobs
@@ -28,6 +28,8 @@ case ${1:-} in
   submit)
     shift
     [ $# -gt 0 ] || { echo "usage: remote-run submit CMD..." >&2; exit 2; }
+    # The job's end goes to the submitting agent's T3 thread, which T3 names in the agent's environment.
+    [ -n "${T3CODE_THREAD_ID:-}" ] || { echo "remote-run submit: no T3 thread to send the job's end to (T3CODE_THREAD_ID is unset); submit from an agent's shell, or run the command inline with remote-run CMD" >&2; exit 2; }
     cwd=$(pwd -P)
     top=$(git -C "$cwd" rev-parse --show-toplevel)
     id=$(date -u +%m%d-%H%M%S)-$(printf %04x $((RANDOM % 65536)))
@@ -38,6 +40,7 @@ case ${1:-} in
     env -0 > "$J/env"
     printf '%s\n' "$cwd" > "$J/cwd"
     printf '%s\n' "$top" > "$J/top"
+    printf '%s\n' "$T3CODE_THREAD_ID" > "$J/thread"
     git -C "$top" rev-parse HEAD > "$J/sha"
     realpath "$(git -C "$top" rev-parse --git-common-dir)" > "$J/repo"
     # The checkout's state beyond its commit, as remote-run syncs it: changed and untracked files (copied), and deleted

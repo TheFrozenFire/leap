@@ -29,8 +29,7 @@ fi
 before=$(cat "$J/state")
 echo "$state" > "$J/state"
 # The event: to the submitting thread's inbox (one file per event), and a wake-up through its webhook.
-thread=${REMOTE_THREAD:-}
-[ -n "$thread" ] || exit 0
+thread=$(cat "$J/thread")
 inbox=$R/jobs/inbox/$thread
 mkdir -p "$inbox"
 jq -n --arg job "$id" --arg state "$state" --arg before "$before" --arg exit "$status" \
