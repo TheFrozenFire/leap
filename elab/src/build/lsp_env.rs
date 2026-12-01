@@ -373,6 +373,7 @@ fn build_session_layout(
         module: module_flags,
         deps,
         unbuildable: FxHashMap::default(),
+        oleans: vec![None; sourceless.len()],
         sourceless,
     })
 }

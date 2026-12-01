@@ -919,7 +919,7 @@ mod tests {
         let stripe = Stripe::lane(dir.clone(), 0, 1);
         let n = 3;
         let layout = Layout { names: (0..n).map(|k| format!("M{k}")).collect(), imports: vec![Vec::new(); n], stock: vec![usize::MAX; n],
-            files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0, unbuildable: Default::default(), sourceless: vec![false; n] };
+            files: vec![PathBuf::new(); n], module: vec![false; n], deps: 0, unbuildable: Default::default(), sourceless: vec![false; n], oleans: vec![None; n] };
         let mut lane = Lane::new(&stripe, &layout, &[true; 3], &[false; 3]);
         lane.publish(&stripe, 1, &serde_json::json!({"module": "M1"}));
         assert!(lane.is_published(1));

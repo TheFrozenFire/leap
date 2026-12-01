@@ -288,16 +288,39 @@ unsafe def natives (ws : Workspace) (libraries out : System.FilePath) : IO Unit 
     return Job.collectArray jobs "natives"
   IO.FS.writeFile out (Json.arr rows).compress
 
+/-- `x` with the jobs it starts kept from the build's monitor, which would count an out-of-date module's job as the
+build's failure. -/
+def unmonitored (x : FetchM α) : FetchM α := .ofFn fun fetch pkg? stack store ctx log => do
+  x.toFn fetch pkg? stack store { ctx with registeredJobs := ← mkJobQueue } log
+
+/-- The modules the file `modules` lists whose `.olean` files Lake's build would take as they are: its no-build check of
+each module's artifacts against its source, its imports' artifacts, its options and the toolchain, whose githash is
+`githash` (stock Lean's, which the traces of stock's builds hold; the workspace is loaded under this program's, so that
+its configuration caches are its own). Written to the file `out`: a JSON object, by module, of its `.olean`'s path. -/
+unsafe def stock (ws : Workspace) (modules out : System.FilePath) (githash : String) : IO Unit := do
+  let ws := { ws with lakeEnv := { ws.lakeEnv with githashOverride := githash } }
+  let mods := (← IO.FS.lines modules).filterMap (ws.findModule? ·.toName)
+  let rows ← ws.runBuild (cfg := { noBuild := true, verbosity := .quiet }) do
+    let jobs ← mods.mapM fun mod => unmonitored do return (← mod.leanArts.fetch).mapResult (sync := true) fun
+      | .ok _ s => .ok (some (mod.name.toString, mod.oleanFile.toString)) { s with log := {} }
+      -- Out of date, or an import is: Lake would build it.
+      | .error _ s => .ok none { s with log := {}, wantsRebuild := false }
+    return Job.collectArray jobs "stock"
+  IO.FS.writeFile out (Json.mkObj (rows.toList.filterMap id |>.map fun (m, f) => (m, toJson f))).compress
+
 /-- `leap-lake-options options TARGETS PREFIX`: the options of the modules the file TARGETS lists (`options`);
 `leap-lake-options plan OUT PREFIX KEEP TARGET…`: the build plan of the Lake targets in the file OUT, with the other
 packages' modules the file KEEP lists (`plan`);
 `leap-lake-options natives LIBRARIES OUT PREFIX`: the native inputs of the libraries the file LIBRARIES lists, built,
 in the file OUT (`natives`);
-`leap-lake-options custom-targets TARGETS PREFIX`: run custom Lake targets listed in TARGETS (`customTargets`).
-PREFIX is the toolchain's installation. -/
+`leap-lake-options custom-targets TARGETS PREFIX`: run custom Lake targets listed in TARGETS (`customTargets`);
+`leap-lake-options stock MODULES OUT PREFIX GITHASH`: the modules the file MODULES lists whose `.olean` files are up to
+date for stock Lean of GITHASH, with their paths, in the file OUT (`stock`). PREFIX is the toolchain's installation. -/
 unsafe def main : List String → IO Unit
   | ["options", targetList, installPath] => do options (← loadWorkspaceHere installPath) targetList
   | "plan" :: out :: installPath :: keep :: specs => do plan (← loadWorkspaceHere installPath) out keep specs
   | ["natives", libraries, out, installPath] => do natives (← loadWorkspaceHere installPath) libraries out
   | ["custom-targets", targetsFile, installPath] => do customTargets (← loadWorkspaceHere installPath) targetsFile
-  | _ => throw <| IO.userError "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…`, `natives LIBRARIES OUT PREFIX` or `custom-targets TARGETS PREFIX`"
+  | ["stock", modules, out, installPath, githash] => do stock (← loadWorkspaceHere installPath) modules out githash
+  | _ => throw <| IO.userError
+      "expected `options TARGETS PREFIX`, `plan OUT PREFIX KEEP TARGET…`, `natives LIBRARIES OUT PREFIX`, `custom-targets TARGETS PREFIX` or `stock MODULES OUT PREFIX GITHASH`"

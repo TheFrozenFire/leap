@@ -105,6 +105,16 @@ impl UserCache {
     }
 }
 
+/// Whether the artifact of `entry` is leap's own build over leap's own builds: not a stand-in of stock's build of the
+/// module, and none in its import closure (its manifest's `stand_in` marks).
+pub(crate) fn leap_built(cache: &UserCache, entry: &Entry) -> bool {
+    let path = crate::artifact::path(cache.store(), &entry.artifact);
+    crate::artifact::Artifact::map(&path, &entry.artifact).and_then(|a| {
+        let own = a.header.origin != crate::artifact::Origin::StandIn;
+        Ok(own && a.manifest()?.iter().all(|i| !i.stand_in))
+    }).unwrap_or(false)
+}
+
 /// `to` as a hard link to `from`, or a copy across filesystems, unless it exists; a copy is written beside its place and
 /// renamed into it.
 fn link(from: &Path, to: &Path) {

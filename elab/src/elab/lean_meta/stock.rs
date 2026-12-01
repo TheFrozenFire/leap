@@ -231,23 +231,36 @@ pub(super) fn read<C: Core>(rt: &mut Rt<H<C>>, image: &Image, olean: usize, modu
     Ok(StockModule { consts, parser, visibility, wf, structural })
 }
 
-/// `consts` in an order the kernel admits them in: each after the module's own constants it mentions, an inductive
-/// block's types and constructors together (the first of the block in its place, all of them before anything that
-/// mentions one), a recursor after its block. A `.olean` holds its constants in the order of a hash map.
+/// `consts` in an order the kernel admits them in: each unit after the module's own constants its members mention,
+/// where a unit is a constant alone, or a block admitted together: an inductive block's types and constructors, a
+/// mutual block of definitions (`all`), the recursors of one inductive block. Within a unit, types come first, then
+/// constructors, then the rest. A `.olean` holds its constants in the order of a hash map.
 fn order(st: &crate::env::Store, consts: Vec<Const>) -> Result<Vec<Const>, String> {
     let index: FxHashMap<Name, usize> = consts.iter().enumerate().map(|(i, c)| (c.name, i)).collect();
-    // Each constant's unit: an inductive type's and its constructors' is the block's first type.
+    // Each constant's unit, by the lowest index among the members.
     let mut unit: Vec<usize> = (0..consts.len()).collect();
+    let mut join = |unit: &mut Vec<usize>, members: &[usize]| {
+        let Some(&first) = members.iter().min() else { return };
+        for &j in members { unit[j] = first; }
+    };
+    let mut recursors: FxHashMap<Vec<Name>, Vec<usize>> = FxHashMap::default();
     for (i, c) in consts.iter().enumerate() {
-        if let Kind::Induct { all, ctors, .. } = &c.kind {
-            let first = all.iter().filter_map(|n| index.get(n)).copied().min().unwrap_or(i);
-            for n in all.iter().chain(ctors) {
-                if let Some(&j) = index.get(n) { unit[j] = first; }
-            }
-        }
+        let block: Vec<usize> = match &c.kind {
+            Kind::Induct { all, ctors, .. } => all.iter().chain(ctors).filter_map(|n| index.get(n)).copied().collect(),
+            Kind::Def { all: Block::Mutual(all), .. } | Kind::Thm { all: Block::Mutual(all), .. }
+            | Kind::Opaque { all: Block::Mutual(all), .. } => all.iter().filter_map(|n| index.get(n)).copied().collect(),
+            Kind::Rec { all, .. } => { recursors.entry(all.clone()).or_default().push(i); continue }
+            _ => continue,
+        };
+        join(&mut unit, &block);
     }
+    for rs in recursors.values() { join(&mut unit, rs); }
+    // A unit's members joined through several blocks: each takes the unit its first member found.
+    for i in 0..unit.len() { let mut u = unit[i]; while unit[u] != u { u = unit[u]; } unit[i] = u; }
     let mut members: Vec<Vec<usize>> = vec![Vec::new(); consts.len()];
     for i in 0..consts.len() { members[unit[i]].push(i); }
+    let rank = |c: &Const| match c.kind { Kind::Induct { .. } => 0, Kind::Ctor { .. } => 1, _ => 2 };
+    for m in &mut members { m.sort_by_key(|&i| rank(&consts[i])); }
     // The units each unit waits for: those of the module's constants its members mention.
     let mut waits: Vec<FxHashSet<usize>> = vec![FxHashSet::default(); consts.len()];
     for (i, c) in consts.iter().enumerate() {

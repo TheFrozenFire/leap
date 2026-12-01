@@ -2919,6 +2919,85 @@ pub fn export_stand_in_entries<C: Core>(e: &mut Elab<C>, module: &str) -> Result
     compact_entries(rt, module, root.0).map(Some)
 }
 
+/// The files of a module of stock's build, each with the hash its build's trace recorded: its `.olean` parts (exported,
+/// server, private; one outside the module system) and its `.ir.sig` and `.ir` (none when it has no IR).
+pub struct StockFiles {
+    pub olean: Vec<(std::path::PathBuf, u64)>,
+    pub ir: Vec<(std::path::PathBuf, u64)>,
+}
+
+impl StockFiles {
+    /// The files of the module whose `.olean` is `olean`, as the build's trace beside it (`.trace`) lists its outputs:
+    /// each `HASH.EXT` is the file of extension `EXT` beside the `.olean`, which must hash to `HASH`.
+    pub fn of(olean: &std::path::Path) -> Result<StockFiles, String> {
+        let base = olean.with_extension("");
+        let trace = base.with_extension("trace");
+        let text = std::fs::read_to_string(&trace).map_err(|e| format!("{}: {e}", trace.display()))?;
+        let json: serde_json::Value = serde_json::from_str(&text).map_err(|e| format!("{}: {e}", trace.display()))?;
+        let outputs = &json["outputs"];
+        let file = |v: &serde_json::Value| -> Result<(std::path::PathBuf, u64), String> {
+            let s = v.as_str().ok_or_else(|| format!("{}: an output that is not a file's hash", trace.display()))?;
+            let (hash, ext) = s.split_once('.').ok_or_else(|| format!("{}: output {s}", trace.display()))?;
+            let hash = u64::from_str_radix(hash, 16).map_err(|_| format!("{}: output {s}", trace.display()))?;
+            Ok((std::path::PathBuf::from(format!("{}.{ext}", base.display())), hash))
+        };
+        let olean = match &outputs["o"] {
+            serde_json::Value::Array(parts) if (1..=3).contains(&parts.len()) => parts.iter().map(file).collect::<Result<Vec<_>, _>>()?,
+            v @ serde_json::Value::String(_) => vec![file(v)?],
+            _ => return Err(format!("{}: no `.olean` outputs", trace.display())),
+        };
+        let ir = match (&outputs["rs"], &outputs["r"]) {
+            (serde_json::Value::Null, serde_json::Value::Null) => Vec::new(),
+            (sig, ir) => vec![file(sig)?, file(ir)?],
+        };
+        Ok(StockFiles { olean, ir })
+    }
+}
+
+/// The toolchain whose stock files a build takes.
+const STOCK_TOOLCHAIN: lean_rt::verified::Toolchain<'static> =
+    lean_rt::verified::Toolchain { version: "4.35.0", githash: "eb6cafb7290e8bd5f2937522d8d804f58f02bafc" };
+
+/// A module of stock's build from its files `files`, read as files leap does not trust (`lean_rt::verified`), the
+/// `module`-th of the build: what `LeapExport` exports of it ([`stock::StockModule`]) and its extension entries
+/// compacted for its artifact, laid out as [`export_stand_in_entries`] lays out a stand-in's.
+pub fn stock_module<C: Core>(e: &mut Elab<C>, name: &str, files: &StockFiles, module: u32)
+    -> Result<(stock::StockModule, lean_rt::region::Compacted), String>
+{
+    use lean_rt::verified::{Image, Shapes};
+    let read = |files: &[(std::path::PathBuf, u64)]| {
+        let files: Vec<(&std::path::Path, u64)> = files.iter().map(|(p, h)| (p.as_path(), *h)).collect();
+        Image::read(&files, &STOCK_TOOLCHAIN).map_err(|r| r.0)
+    };
+    let olean = read(&files.olean)?;
+    let ir = if files.ir.is_empty() { None } else { Some(read(&files.ir)?) };
+    let ir_root = match &ir {
+        Some(ir) => {
+            let root = ir.root(files.ir.len() - 1);
+            Shapes::check::<lean_rt::views::ModuleData>(root).map_err(|e| format!("its IR: {e}"))?;
+            Some(root)
+        }
+        None => None,
+    };
+    let mut meta = Meta::enter(e).ok_or("no meta layer")?;
+    let rt = &mut meta.rt;
+    let n = files.olean.len();
+    let stock = stock::read(rt, &olean, n, module)?;
+    // The entries of each part, as the parts' roots hold them, checked to be `ModuleData` by `stock::read`.
+    let parts = [0, n.min(2) - 1, n - 1].map(|i| olean.root(i));
+    let fields = [parts[0], parts[1], parts[2], ir_root.unwrap_or(parts[2])]
+        .map(|r| unsafe { ctor_get(r, lean_rt::region::module_data::ENTRIES) });
+    let root = unsafe {
+        let o = alloc_ctor(0, fields.len(), 0);
+        for (i, f) in fields.into_iter().enumerate() { ctor_set(o, i, f); }
+        o
+    };
+    let region = compact_entries(rt, name, root);
+    // Its fields are the images' objects, persistent: only the shell goes.
+    dec(root);
+    Ok((stock, region?))
+}
+
 /// The objects reachable from `root` as a compacted region at `module`'s preferred address.
 fn compact_entries<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, root: O) -> Result<lean_rt::region::Compacted, String> {
     let hash = blake3::hash(module.as_bytes());
