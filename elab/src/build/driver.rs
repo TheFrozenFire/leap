@@ -221,10 +221,12 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         _ => inputs.layout(),
     };
     startup_phase("dependency set", &mut phase);
-    // What the build's own dependency caches are kept by: the stock export a file build compares with, or the set.
+    // What the build's own dependency caches are kept by: the stock export a file build compares with, or the user's
+    // shared content-addressed snapshot cache for plan builds (`leap build`, `leap lean`, `lake serve`).
+    let user_cache_source = crate::elab::lean_meta::cache_dir();
     let cache_source = match inputs {
         super::Inputs::Stock { export, .. } => export.as_path(),
-        super::Inputs::Plan { deps, .. } => deps.as_path(),
+        super::Inputs::Plan { .. } => user_cache_source.as_path(),
     };
     let selected = layout.closure(only);
     let mut stripe = Stripe::from_env();
@@ -298,25 +300,22 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         .filter(|(_, pairs)| !pairs.is_empty()).map(|(k, pairs)| (k as u32, pairs)).collect();
     let set_renamed = visible_renames(&set_renames, |_| true);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
-    for k in layout.deps..layout.names.len() {
-        // A module name as `Name.toString` writes it (`elab.«13407»`).
-        let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
-        let imports: Vec<(u32, bool, bool, bool)> =
-            layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
-        modules.add_module(name, &imports, layout.module[k]);
-    }
-    m.modules = Some(modules);
-    m.info.cache_views(&snap);
-    m.info.plan_views(m.modules.as_ref().expect("the build's modules"),
-        order.iter().map(|&k| k as u32));
-    startup_phase("module visibility", &mut phase);
+    // Load/save the dependency parser export BEFORE interning per-build module names into `m.st.names` so
+    // `Inputs::Plan` builds (`leap build`, `leap lean`) and `lake serve` share the exact same `NameDelta` and
+    // `parser-plan-*.bin` cache entry for a given dependency set.
     let first_export_name = m.st.names.len();
     let bootstrap = parser_bootstrap.map(super::deps::DependencySet::load);
     let bootstrap_parser = bootstrap.as_ref().map(|set| set.dir.join(super::deps::BUILTIN_PARSER));
     let boot_key = bootstrap.as_ref().zip(bootstrap_parser.as_ref()).map(|(set, parser)| {
         super::cache::parser_plan(parser, &set.key())
     });
-    let plan = bincode::serialize(&(&layout.names, &layout.imports, layout.deps, set.key(), &boot_key)).expect("parser module plan");
+    let plan = match inputs {
+        super::Inputs::Plan { .. } if boot_key.is_none() => {
+            bincode::serialize(&("plan-v1", set.key())).expect("parser module plan")
+        }
+        _ => bincode::serialize(&(&layout.names, &layout.imports, layout.deps, set.key(), &boot_key))
+            .expect("parser module plan"),
+    };
     // The builtin state: stock's parser export's, with the project's modules a file build compares with; the
     // set's for a plan's.
     let parse = match inputs {
@@ -345,6 +344,38 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     });
     drop(plan);
     pexport.omit_empty_dependencies(&layout.names[..layout.deps]);
+    // For plan builds without parser bootstrap (`leap build`, `leap lean`), cache the pure-Rust
+    // dependency parser base BEFORE interning per-build module names so `lake serve` reuses it
+    // directly across every file in the workspace without rebuilding `Parsers::new` + `dependencies`.
+    let shared_base_ps = (matches!(inputs, super::Inputs::Plan { .. }) && bootstrap.is_none() && !toolchain).then(|| {
+        let first_base_parser_name = m.st.names.len();
+        let base_parser_key = super::cache::parsers(export_key.as_bytes(), b"plan-base-v1", &[]);
+        let base_parser_cache = snap.join(format!("parsers-base-{base_parser_key}.bin"));
+        crate::parse::cache::load(&base_parser_cache, &mut m.st.names).unwrap_or_else(|| {
+            let mut tables = crate::parse::parsers::Plain {
+                names: &mut m.st.names,
+                ex: &m.st.ex,
+                env: &m.env,
+                ns: &crate::parse::parsers::TopScope,
+            };
+            let mut src = crate::parse::parsers::Src::new(&mut tables, None);
+            let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
+            ps.dependencies(&pexport);
+            crate::parse::cache::save(&base_parser_cache, &m.st.names, first_base_parser_name, ps)
+        })
+    });
+    for k in layout.deps..layout.names.len() {
+        // A module name as `Name.toString` writes it (`elab.«13407»`).
+        let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
+        let imports: Vec<(u32, bool, bool, bool)> =
+            layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
+        modules.add_module(name, &imports, layout.module[k]);
+    }
+    m.modules = Some(modules);
+    m.info.cache_views(&snap);
+    m.info.plan_views(m.modules.as_ref().expect("the build's modules"),
+        order.iter().map(|&k| k as u32));
+    startup_phase("module visibility", &mut phase);
     let parser_prefixes = {
         let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
         // Warm each distinct parser prefix once, in first-use order. Module names borrow from the
@@ -389,23 +420,29 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     // The import plan's readers are the modules a process builds: a sequential build's, in order; a lane's process
     // builds one module, and plans it before it does (below).
     if lanes.is_none() { crate::elab::lean_meta::plan_imports(&e, order.iter().map(|&k| k as u32)); }
-    let plan = bincode::serialize(&(&parser_prefixes, &boot_key)).expect("parser import plan");
-    let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
-    drop(plan);
-    drop(runtime);
-    let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
-    let cached = (!toolchain).then(|| crate::parse::cache::load(&parser_cache, &mut e.m.st.names)).flatten();
-    let restored = cached.is_some();
-    let ps = cached.unwrap_or_else(|| {
-        let st = &mut e.m.st;
-        if toolchain { return crate::parse::parsers::Parsers::empty(&mut st.names); }
-        let boot = parser_boot.as_ref().map(|(ex, env)| (ex, env));
-        let mut tables = crate::parse::parsers::Plain { names: &mut st.names, ex: &st.ex, env: &e.m.env, ns: &crate::parse::parsers::TopScope };
-        let mut src = crate::parse::parsers::Src::new(&mut tables, boot);
-        let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
-        ps.dependencies(&pexport);
-        ps
-    });
+    let (parser_cache, restored, ps) = if let Some(ps) = shared_base_ps {
+        drop(runtime);
+        (None, false, ps)
+    } else {
+        let plan = bincode::serialize(&(&parser_prefixes, &boot_key)).expect("parser import plan");
+        let parser_key = super::cache::parsers(export_key.as_bytes(), &plan, &runtime);
+        drop(plan);
+        drop(runtime);
+        let parser_cache = snap.join(format!("parsers-{parser_key}.bin"));
+        let cached = (!toolchain).then(|| crate::parse::cache::load(&parser_cache, &mut e.m.st.names)).flatten();
+        let restored = cached.is_some();
+        let ps = cached.unwrap_or_else(|| {
+            let st = &mut e.m.st;
+            if toolchain { return crate::parse::parsers::Parsers::empty(&mut st.names); }
+            let boot = parser_boot.as_ref().map(|(ex, env)| (ex, env));
+            let mut tables = crate::parse::parsers::Plain { names: &mut st.names, ex: &st.ex, env: &e.m.env, ns: &crate::parse::parsers::TopScope };
+            let mut src = crate::parse::parsers::Src::new(&mut tables, boot);
+            let mut ps = crate::parse::parsers::Parsers::new(&mut src, &pexport);
+            ps.dependencies(&pexport);
+            ps
+        });
+        (Some(parser_cache), restored, ps)
+    };
     startup_phase("parser tables", &mut phase);
     let mut cx = Cx { e, ps, parser_boot, export: pexport, unloaded: None, reference, set_renamed, renamed: FxHashMap::default(),
         out: out.to_path_buf(), artifacts };
@@ -418,7 +455,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         if restored { crate::parse::cache::bind(&mut cx.ps, &mut src); }
         cx.ps.warm(&mut src, &cx.export, &parser_prefixes);
     }
-    if !toolchain && !restored {
+    if let Some(parser_cache) = parser_cache && !toolchain && !restored {
         cx.ps = crate::parse::cache::save(&parser_cache, &cx.e.m.st.names, first_parser_name, cx.ps);
     }
     drop(parser_prefixes);
@@ -565,7 +602,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                 cache_key(&layout, &base, &set_hashes, k, settings.as_deref().map_or("", |raw| raw.get()), |j| cx.artifacts.artifact(j))
             });
             let hit = cache.as_ref().zip(key.as_ref()).and_then(|(cache, key)| {
-                let entry = cache.lookup(key)?;
+                let entry = cache.lookup(key, &layout.files[k])?;
                 cache.fetch(&entry.artifact, &cx.artifacts.dir);
                 Some(entry)
             });
@@ -602,7 +639,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
                     }
                 }
                 if let (Some(cache), Some(key), Status::Built { .. }) = (&cache, &key, &s) {
-                    cache.record(key, &cx.artifacts.hash(k), &messages, &reads, &cx.artifacts.dir);
+                    cache.record(key, &cx.artifacts.hash(k), &messages, &reads, &layout.files[k], &cx.artifacts.dir);
                 }
                 // `--run-main`: the elaborated module's `main`, before a stand-in replaces the module.
                 if let Some(args) = run_main && only.first().is_some_and(|t| t == m)
