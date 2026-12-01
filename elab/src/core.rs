@@ -717,9 +717,15 @@ impl Core for Meta {
         modules.set_server_level(r, server);
         let visible = modules.visible(r);
         let (view, order) = (modules.view(&visible), modules.import_order(r, &visible));
-        let partial_axioms = crate::build::artifacts::seen_as_axioms(&self.root_kernels.sources.partial_axioms, modules, &visible);
+        let sources = &self.root_kernels.sources;
+        let partial_axioms = crate::build::artifacts::seen_as_axioms(&sources.partial_axioms, modules, &visible);
+        let imports: Vec<u32> = imports.iter().map(|&(i, ..)| i).collect();
+        let sections = sources.closure(&imports).into_iter().map(|(module, at)| {
+            let partial_axioms = crate::build::artifacts::module_partial_axioms(&sources.partial_axioms, modules, module.index);
+            (crate::kernel::worker::NativeModule { partial_axioms, ..module.clone() }, at.clone())
+        }).collect();
         self.root_kernels.add_root(r, crate::meta::realize::Root {
-            name: self.st.names.display(root), imports: imports.iter().map(|&(i, ..)| i).collect(), partial_axioms, own_from: self.env.len(),
+            name: self.st.names.display(root), imports, partial_axioms, sections, own_from: self.env.len(),
         });
         Ok(ImportRoot { environment: self.import_root_environment(root), view, order })
     }
