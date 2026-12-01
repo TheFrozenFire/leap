@@ -297,34 +297,58 @@ impl<C: Core> Elab<C> {
     }
 
 
-    /// The last step of `WF.preprocess`: leftover `wfParam` applications removed.
+    /// The last step of `WF.preprocess`: leftover `wfParam` applications removed, by Lean's `Core.transform` with a
+    /// `pre` step that replaces `wfParam a b…` by `a b…` and goes on into the replacement's subterms, not into the
+    /// replacement itself: of `wfParam (wfParam x)`, which `paramMatcher` makes of a match arm's variable when it pushes
+    /// into one match twice, `wfParam x` stays.
     pub(super) fn erase_wf_param(&mut self, e: Expr) -> Expr {
         let wp = self.m.n("wfParam");
         if !self.mentions_any(e, &[wp]) {
             return e;
         }
-        self.m.st().replace(e, &mut |st, x, _| {
-            let (f, args) = st.app_args(x);
-            if st.const_name(f) == Some(wp) && args.len() >= 2 {
-                let inner = erase_wf_param_store(st, args[1], wp);
-                let rest: Vec<Expr> = args[2..].iter().map(|&a| erase_wf_param_store(st, a, wp)).collect();
-                Some(st.apps(inner, &rest))
-            } else {
-                None
-            }
-        })
+        erase_wf_param_visit(self.m.st(), e, wp, &mut rustc_hash::FxHashMap::default())
     }
 }
 
-fn erase_wf_param_store(st: &mut crate::env::Store, e: Expr, wp: crate::name::Name) -> Expr {
-    st.replace(e, &mut |st, x, _| {
-        let (f, args) = st.app_args(x);
-        if st.const_name(f) == Some(wp) && args.len() >= 2 {
-            let inner = erase_wf_param_store(st, args[1], wp);
-            let rest: Vec<Expr> = args[2..].iter().map(|&a| erase_wf_param_store(st, a, wp)).collect();
-            Some(st.apps(inner, &rest))
-        } else {
-            None
+fn erase_wf_param_visit(st: &mut crate::env::Store, e: Expr, wp: crate::name::Name, cache: &mut rustc_hash::FxHashMap<Expr, Expr>) -> Expr {
+    if let Some(&r) = cache.get(&e) {
+        return r;
+    }
+    let (f, args) = st.app_args(e);
+    let e2 = if st.const_name(f) == Some(wp) && args.len() >= 2 { st.apps(args[1], &args[2..]) } else { e };
+    let r = match st.get(e2) {
+        E::App(..) => {
+            let (f, args) = st.app_args(e2);
+            let f = erase_wf_param_visit(st, f, wp, cache);
+            let args: Vec<Expr> = args.iter().map(|&a| erase_wf_param_visit(st, a, wp, cache)).collect();
+            st.apps(f, &args)
         }
-    })
+        E::Lam(n, bi, d, b) => {
+            let d = erase_wf_param_visit(st, d, wp, cache);
+            let b = erase_wf_param_visit(st, b, wp, cache);
+            st.lam(n, bi, d, b)
+        }
+        E::Pi(n, bi, d, b) => {
+            let d = erase_wf_param_visit(st, d, wp, cache);
+            let b = erase_wf_param_visit(st, b, wp, cache);
+            st.pi(n, bi, d, b)
+        }
+        E::Let(n, t, v, b, nd) => {
+            let t = erase_wf_param_visit(st, t, wp, cache);
+            let v = erase_wf_param_visit(st, v, wp, cache);
+            let b = erase_wf_param_visit(st, b, wp, cache);
+            st.mk(E::Let(n, t, v, b, nd))
+        }
+        E::MData(kv, b) => {
+            let b = erase_wf_param_visit(st, b, wp, cache);
+            st.mdata(kv, b)
+        }
+        E::Proj(s, i, b) => {
+            let b = erase_wf_param_visit(st, b, wp, cache);
+            st.mk(E::Proj(s, i, b))
+        }
+        _ => e2,
+    };
+    cache.insert(e, r);
+    r
 }

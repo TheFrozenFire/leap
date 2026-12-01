@@ -493,3 +493,10 @@ fn conv_cbv_shares_handles_once() {
 fn grind_attribute_applications_in_one_command() {
     check_project(&[("CompPoly", include_str!("../fixtures/grind_attr_one_command.lean"))]);
 }
+
+/// `WF.preprocess` leaves the marks its cleanup leaves: a match pushed into twice keeps one `wfParam` on its arm's
+/// variables, which a `decreasing_by` proof sees and unfolds.
+#[test]
+fn wf_param_marks_left_by_preprocessing() {
+    check_project(&[("CompPoly", include_str!("../fixtures/wf_param_pushed_twice.lean"))]);
+}
