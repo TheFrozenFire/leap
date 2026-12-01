@@ -124,6 +124,7 @@ public import Metalean.Meta.Judgement
 public import Metalean.Meta.ZF
 public import Metalean.Metatheory.Conversion
 public import Metalean.Metatheory.Injectivity
+public import Metalean.Metatheory.MutualEtaTest
 public import Metalean.Metatheory.NestedExamples
 public import Metalean.Metatheory.SubjectReduction
 public import Metalean.Metatheory.Unique
@@ -227,6 +228,8 @@ public import Metalean.SetSemantics.Consistency.Inductive
 public import Metalean.SetSemantics.Consistency.Main
 public import Metalean.SetSemantics.Consistency.NestedInductive
 public import Metalean.SetSemantics.Consistency.NestedModel
+public import Metalean.SetSemantics.Consistency.NestedZero
+public import Metalean.SetSemantics.Consistency.PropInd
 public import Metalean.SetSemantics.Consistency.RelativeSoundness
 public import Metalean.SetSemantics.Denotation
 public import Metalean.SetSemantics.Environment.Inductive.Constructor

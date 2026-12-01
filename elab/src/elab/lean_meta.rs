@@ -288,8 +288,9 @@ pub struct MetaHost<C: Core> {
     /// The Lean attribute running whose realizations for declarations the current command hides must be native.
     adds_native: Option<String>,
     /// The tasks running (`Host::task_begin`), each with the declaration's auxiliary declarations, cached lemmas and
-    /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks.
-    tasks: Vec<TaskMark>,
+    /// name generator as it began, and the parent's heartbeat budgets for scheduled tasks; none for a task begun with
+    /// no elaborator (one an initializer starts).
+    tasks: Vec<Option<TaskMark>>,
     /// The environments of the `evalConst`s running, innermost last: where the IR of a function the runtime lacks
     /// is found (`Host::resolve`).
     /// The snapshot task of what each realization of the module logged, by the constant it realized, which a request
@@ -404,7 +405,7 @@ impl<C: Core> Drop for TaskElaboration<C> {
 
 /// The host's state of the native calls running in a task (`MetaHost`'s fields of the same names).
 struct TaskCalls<C: Core> {
-    tasks: Vec<TaskMark>,
+    tasks: Vec<Option<TaskMark>>,
     core_depth: u32,
     simp_runs: Vec<simp::ActiveRun>,
     parsing: parser::Parsing<C>,
@@ -587,16 +588,21 @@ impl<C: Core> Host for MetaHost<C> {
     /// first successful task's state): it stays, and leaves with that environment when the caller keeps another
     /// (`forget_unseen`). The auxiliary declarations, lemmas and matchers only the native elaborator holds are the
     /// task's copy's.
+    /// A task begun with no elaborator (the runtime's initializers, a program's before its `main`) has none of these.
     fn task_begin(rt: &mut Rt<Self>, isolated: bool) {
+        if !rt.host.has_elab() {
+            rt.host.tasks.push(None);
+            return;
+        }
         let e = rt.elab();
         let hb = isolated.then(|| e.m.enter_task_heartbeats());
         let mark = (e.mark_task_entries(), e.aux_name_idx, e.aux_name_parents.clone(), hb);
         e.aux_name_parents.push(e.aux_name_idx);
         e.aux_name_idx = 1;
-        rt.host.tasks.push(mark);
+        rt.host.tasks.push(Some(mark));
     }
     fn task_end(rt: &mut Rt<Self>) {
-        let (mark, idx, parents, hb) = rt.host.tasks.pop().expect("a task began");
+        let Some((mark, idx, parents, hb)) = rt.host.tasks.pop().expect("a task began") else { return };
         let [decls, lemmas, matchers] = mark.positions();
         drop(mark);
         let made: Vec<crate::name::Name> = {
@@ -2548,7 +2554,7 @@ pub fn save_learned(dir: &std::path::Path, module: &str) {
     // Only a declaration in a file mapped at the fork is the zygote's object at the same address.
     let learned: Vec<_> = INHERITED.with(|m| {
         let m = m.borrow();
-        meta.rt.learned().into_iter().map(|(n, a)| (n, if in_ranges(&m, a) { a } else { 0 })).collect()
+        meta.rt.learned().into_iter().map(|(n, a, c)| (n, if in_ranges(&m, a) { a } else { 0 }, c)).collect()
     });
     let bytes = bincode::serialize(&learned).expect("encode what a process learned");
     std::fs::create_dir_all(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display()));
