@@ -1263,7 +1263,8 @@ mod tests {
             diagnostic_file(&mut el, "Thrown.lean", "test").unwrap();
 
             let prop = el.m.st.prop();
-            let local_x = el.m.push_local(el.m.n("local_x"), prop, None, BI::Default, false);
+            let local_x_name = el.m.n("local_x");
+            let local_x = el.m.push_local(local_x_name, prop, None, BI::Default, false);
 
             let (surviving, from_isolated, expected_surviving, expected_isolated) = {
                 let mut meta = Meta::enter(&mut el).unwrap();
