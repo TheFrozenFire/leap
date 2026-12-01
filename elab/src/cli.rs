@@ -50,6 +50,7 @@ Commands:
   build [OPTIONS] [TARGET...]   Build targets (or default targets) and their imports
   exe NAME [ARG...]             Build and run an executable target (alias: exec)
   lean [OPTIONS] FILE           Build a workspace or standalone Lean file
+  update [OPTIONS] [TAG]        Update leap to the latest release (alias: self-update)
   cache <get|status|clean>      Manage leap's dependency and build caches
   serve [-- ARGS...]            Run the Lean language server
   clean                         Remove .lake/leap and .lake/build
@@ -81,6 +82,23 @@ Subcommands:
   clean               Clear cached build data under ~/.cache/leap (keeps toolchains)
   key                 Print the dependency cache archive keys for this workspace
   pack DIR            Pack cached dependency modules into DIR"
+    );
+}
+
+fn print_update_help() {
+    println!(
+        "\
+Usage: leap update [OPTIONS] [TAG]
+       leap self-update [OPTIONS] [TAG]
+
+Update leap to the latest published release (or a specific TAG like v0.1.1),
+keeping the elan `leap` toolchain link and editor setup up to date.
+
+Options:
+  --check             Check for a newer release without installing
+  --force             Reinstall even if already on the target version
+  --prune             Remove older releases from ~/.leap/releases
+  -h, --help          Print this help message"
     );
 }
 
@@ -690,6 +708,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
     }
     if opts.wants_version && i == args.len() {
         print_version(as_lake);
+        maybe_hint_update(as_lake, opts.verbosity == Verbosity::Quiet, opts.offline);
         return 0;
     }
     if i == args.len() {
@@ -719,6 +738,7 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                 Some("build") => print_build_help(),
                 Some("exe" | "exec") => print_exe_help(),
                 Some("lean") => print_lean_help(),
+                Some("update" | "self-update") => print_update_help(),
                 Some("cache") => print_cache_help(),
                 Some("serve") => print_serve_help(),
                 Some("clean") => print_clean_help(),
@@ -753,8 +773,10 @@ fn dispatch(args: &[String], as_lake: bool) -> i32 {
                     ws.launcher(exe);
                 }
             }
+            maybe_hint_update(as_lake, opts.verbosity == Verbosity::Quiet, opts.offline);
             if failed { 1 } else { 0 }
         }
+        "update" | "self-update" => run_self_update(&args[i..], &opts),
         "exe" | "exec" => {
             if let Err(e) = opts.parse_leading(args, &mut i) {
                 fail_usage(&e);
@@ -958,6 +980,348 @@ fn dependencies_label(modules: &[&crate::build::plan::Module]) -> String {
         [] => String::from("no dependencies"),
         [(p, _)] => p.to_string(),
         [(p, _), rest @ ..] => format!("{p} and its {} dependencies", rest.len()),
+    }
+}
+
+const DEFAULT_RELEASE_URL: &str = "https://leap.mitscha-baude.at";
+const UPDATE_CHECK_INTERVAL_SECS: u64 = 24 * 60 * 60;
+
+fn leap_home() -> PathBuf {
+    if let Some(h) = std::env::var_os("LEAP_HOME")
+        && !h.is_empty()
+    {
+        return PathBuf::from(h);
+    }
+    PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".leap")
+}
+
+fn release_url() -> String {
+    match std::env::var("LEAP_RELEASE_URL") {
+        Ok(u) if !u.trim().is_empty() => u.trim().trim_end_matches('/').to_owned(),
+        _ => DEFAULT_RELEASE_URL.to_owned(),
+    }
+}
+
+fn is_valid_release_tag(tag: &str) -> bool {
+    let mut chars = tag.chars();
+    matches!(chars.next(), Some('v'))
+        && chars.next().is_some_and(|c| c.is_ascii_digit())
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'-' | b'_'))
+}
+
+/// Parse a release tag like `v0.1.1` or `v0.2.0-rc1` for ordering.
+/// Stable releases sort after prereleases of the same `(major, minor, patch)`.
+fn parse_semver(tag: &str) -> Option<(u64, u64, u64, bool, String)> {
+    let rest = tag.strip_prefix('v')?;
+    let (core, pre) = match rest.split_once('-') {
+        Some((c, p)) => (c, p.to_owned()),
+        None => (rest, String::new()),
+    };
+    let mut parts = core.split('.');
+    let major: u64 = parts.next()?.parse().ok()?;
+    let minor: u64 = parts.next()?.parse().ok()?;
+    let patch: u64 = parts.next()?.parse().ok()?;
+    if parts.next().is_some() {
+        return None;
+    }
+    Some((major, minor, patch, pre.is_empty(), pre))
+}
+
+fn is_newer_release(candidate: &str, current: &str) -> bool {
+    match (parse_semver(candidate), parse_semver(current)) {
+        (Some(c), Some(cur)) => c > cur,
+        _ => false,
+    }
+}
+
+/// Currently installed release tag: `$LEAP_HOME/current/metadata.json`'s `tag`, else `$LEAP_HOME/current`
+/// symlink target basename, else compiled `LEAP_VERSION` when it is a release tag.
+fn installed_release_tag(home: &Path) -> Option<String> {
+    let meta_path = home.join("current/metadata.json");
+    if let Ok(text) = std::fs::read_to_string(&meta_path)
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
+        && let Some(tag) = val["tag"].as_str()
+        && is_valid_release_tag(tag)
+    {
+        return Some(tag.to_owned());
+    }
+    if let Ok(target) = std::fs::read_link(home.join("current"))
+        && let Some(name) = target.file_name().and_then(|s| s.to_str())
+        && is_valid_release_tag(name)
+    {
+        return Some(name.to_owned());
+    }
+    if is_valid_release_tag(LEAP_VERSION) {
+        return Some(LEAP_VERSION.to_owned());
+    }
+    None
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct UpdateArgs {
+    help: bool,
+    check: bool,
+    force: bool,
+    prune: bool,
+    tag: Option<String>,
+}
+
+fn parse_update_args(args: &[String]) -> Result<UpdateArgs, String> {
+    let mut out = UpdateArgs { help: false, check: false, force: false, prune: false, tag: None };
+    for arg in args {
+        match arg.as_str() {
+            "-h" | "--help" => out.help = true,
+            "--check" => out.check = true,
+            "--force" => out.force = true,
+            "--prune" => out.prune = true,
+            s if s.starts_with('-') => {
+                return Err(format!("unknown option `{s}` for `leap update` (run `leap update --help` for usage)"));
+            }
+            tag => {
+                if out.tag.is_some() {
+                    return Err("expected at most one release TAG for `leap update`".to_owned());
+                }
+                if !is_valid_release_tag(tag) {
+                    return Err(format!("invalid release tag `{tag}` (expected e.g. `v0.1.1`)"));
+                }
+                out.tag = Some(tag.to_owned());
+            }
+        }
+    }
+    Ok(out)
+}
+
+fn unix_now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs())
+}
+
+fn latest_check_path() -> PathBuf {
+    crate::elab::lean_meta::cache_dir().join("latest-check.json")
+}
+
+fn write_latest_check(latest: &str) {
+    let path = latest_check_path();
+    let Some(parent) = path.parent() else { return };
+    if std::fs::create_dir_all(parent).is_err() {
+        return;
+    }
+    let body = serde_json::json!({ "checked_at": unix_now_secs(), "latest": latest }).to_string();
+    let tmp = path.with_extension(format!("json.tmp.{}", std::process::id()));
+    if std::fs::write(&tmp, body).is_ok() {
+        let _ = std::fs::rename(&tmp, &path);
+    }
+}
+
+fn fetch_latest_tag(url: &str) -> Result<String, String> {
+    let latest_url = format!("{url}/latest");
+    let out = Command::new("curl")
+        .args(["-fsSL", "--max-time", "15", &latest_url])
+        .stdin(Stdio::null())
+        .output()
+        .map_err(|e| format!("failed to run `curl`: {e}"))?;
+    if !out.status.success() {
+        let err = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+        return Err(if err.is_empty() {
+            format!("failed to fetch {latest_url} ({})", out.status)
+        } else {
+            format!("failed to fetch {latest_url}: {err}")
+        });
+    }
+    let tag = String::from_utf8_lossy(&out.stdout).trim().to_owned();
+    if !is_valid_release_tag(&tag) {
+        return Err(format!("unexpected release tag `{tag}` from {latest_url}"));
+    }
+    write_latest_check(&tag);
+    Ok(tag)
+}
+
+/// Remove older release directories under `$LEAP_HOME/releases/` except `keep_tag`.
+/// Returns `(count_removed, bytes_freed)`.
+fn prune_old_releases(home: &Path, keep_tag: &str) -> Result<(usize, u64), String> {
+    let releases = home.join("releases");
+    if !releases.is_dir() {
+        return Ok((0, 0));
+    }
+    let mut removed = 0usize;
+    let mut freed = 0u64;
+    let rd = std::fs::read_dir(&releases).map_err(|e| format!("{}: {e}", releases.display()))?;
+    for entry in rd {
+        let entry = entry.map_err(|e| format!("{}: {e}", releases.display()))?;
+        let name = entry.file_name();
+        let name_str = name.to_string_lossy();
+        if name_str == keep_tag || !is_valid_release_tag(&name_str) {
+            continue;
+        }
+        let path = entry.path();
+        if path.is_dir() {
+            freed = freed.saturating_add(dir_size(&path));
+            std::fs::remove_dir_all(&path).map_err(|e| format!("{}: {e}", path.display()))?;
+            removed += 1;
+        }
+    }
+    Ok((removed, freed))
+}
+
+fn elan_leap_linked() -> bool {
+    let elan = std::env::var_os("ELAN_HOME")
+        .map_or_else(|| PathBuf::from(std::env::var_os("HOME").unwrap_or_default()).join(".elan"), PathBuf::from);
+    elan.join("toolchains/leap").exists()
+}
+
+fn run_self_update(args: &[String], leading: &CliOptions) -> i32 {
+    let mut parsed = match parse_update_args(args) {
+        Ok(p) => p,
+        Err(e) => fail_usage(&e),
+    };
+    if leading.wants_help || parsed.help {
+        print_update_help();
+        return 0;
+    }
+    let url = release_url();
+    let home = leap_home();
+    let current = installed_release_tag(&home);
+    let target = match parsed.tag.take() {
+        Some(tag) => tag,
+        None => match fetch_latest_tag(&url) {
+            Ok(tag) => tag,
+            Err(e) => fail(&e),
+        },
+    };
+
+    if parsed.check {
+        match current.as_deref() {
+            Some(cur) if cur == target => println!("leap is up to date ({cur})."),
+            Some(cur) if is_newer_release(&target, cur) => {
+                println!("leap {target} is available (currently {cur}). Run `leap update` to upgrade.");
+            }
+            Some(cur) => println!("Installed leap {cur} (target release: {target})."),
+            None => println!("Latest leap release is {target}. Run `leap update` to install."),
+        }
+        return 0;
+    }
+
+    if !parsed.force && current.as_deref() == Some(target.as_str()) {
+        println!("leap is already up to date ({target}).");
+        if parsed.prune {
+            match prune_old_releases(&home, &target) {
+                Ok((0, _)) => println!("No older releases to remove in {}.", home.join("releases").display()),
+                Ok((n, bytes)) => {
+                    let noun = if n == 1 { "release" } else { "releases" };
+                    println!("Pruned {n} older {noun} ({}).", format_bytes(bytes));
+                }
+                Err(e) => fail(&e),
+            }
+        }
+        return 0;
+    }
+
+    // Delegate the install step to the site's idempotent `install.sh` so download, SHA256 verification,
+    // layout, toolchain symlink, and `elan toolchain link leap` stay in one place.
+    let tmp = TempDir::new("leap-update");
+    let script = tmp.path().join("install.sh");
+    let install_url = format!("{url}/install.sh");
+    let dl = Command::new("curl")
+        .args(["-fsSL", "--max-time", "30", "-o"])
+        .arg(&script)
+        .arg(&install_url)
+        .stdin(Stdio::null())
+        .status()
+        .unwrap_or_else(|e| fail(&format!("failed to run `curl`: {e}")));
+    if !dl.success() {
+        fail(&format!("failed to download {install_url} ({dl})"));
+    }
+
+    let status = Command::new("sh")
+        .arg(&script)
+        .arg(&target)
+        .env("LEAP_HOME", &home)
+        .env("LEAP_RELEASE_URL", &url)
+        .stdin(Stdio::null())
+        .status()
+        .unwrap_or_else(|e| fail(&format!("failed to run installer: {e}")));
+    if !status.success() {
+        fail(&format!("update to {target} failed ({status})"));
+    }
+
+    match current.as_deref() {
+        Some(old) if old == target => println!("Reinstalled leap {target}."),
+        Some(old) if is_newer_release(&target, old) => println!("Updated leap from {old} to {target}."),
+        Some(old) => println!("Switched leap from {old} to {target}."),
+        None => println!("Installed leap {target}."),
+    }
+
+    if parsed.prune {
+        match prune_old_releases(&home, &target) {
+            Ok((0, _)) => {}
+            Ok((n, bytes)) => {
+                let noun = if n == 1 { "release" } else { "releases" };
+                println!("Pruned {n} older {noun} ({}).", format_bytes(bytes));
+            }
+            Err(e) => eprintln!("warning: could not prune older releases: {e}"),
+        }
+    }
+
+    if elan_leap_linked() {
+        println!("If VS Code is open, run \"Lean 4: Restart Server\" to pick up {target}.");
+    }
+    0
+}
+
+/// Non-intrusive, zero-latency check for a newer release: reads `~/.cache/leap/latest-check.json` and prints
+/// a one-line hint on interactive stderr when a newer release is known, refreshing the cache asynchronously
+/// at most once per day. Skipped in `lake` mode, non-TTY output, quiet/offline runs, dev builds, and when
+/// `LEAP_NO_UPDATE_CHECK` is set.
+fn maybe_hint_update(as_lake: bool, quiet: bool, offline: bool) {
+    use std::io::IsTerminal;
+    if as_lake
+        || quiet
+        || offline
+        || std::env::var_os("LEAP_NO_UPDATE_CHECK").is_some()
+        || !std::io::stderr().is_terminal()
+    {
+        return;
+    }
+    let home = leap_home();
+    let Some(current) = installed_release_tag(&home) else { return };
+    let path = latest_check_path();
+    let now = unix_now_secs();
+    let mut needs_refresh = true;
+    if let Ok(text) = std::fs::read_to_string(&path)
+        && let Ok(val) = serde_json::from_str::<serde_json::Value>(&text)
+    {
+        let checked_at = val["checked_at"].as_u64().unwrap_or(0);
+        if now.saturating_sub(checked_at) < UPDATE_CHECK_INTERVAL_SECS {
+            needs_refresh = false;
+        }
+        if let Some(latest) = val["latest"].as_str()
+            && is_newer_release(latest, &current)
+        {
+            eprintln!("note: leap {latest} is available (you have {current}); run `leap update` to upgrade");
+        }
+    }
+    if needs_refresh {
+        let Some(parent) = path.parent() else { return };
+        let _ = std::fs::create_dir_all(parent);
+        let url = format!("{}/latest", release_url());
+        let tmp = path.with_extension(format!("json.bg.{}", std::process::id()));
+        // Detached best-effort refresh: never blocks the current command.
+        let _ = Command::new("sh")
+            .args([
+                "-c",
+                "tag=$(curl -fsSL --max-time 3 \"$1\" 2>/dev/null | tr -d '\\r\\n') && case \"$tag\" in v[0-9]*) printf '{\"checked_at\":%s,\"latest\":\"%s\"}\\n' \"$(date +%s)\" \"$tag\" > \"$2\" && mv -f \"$2\" \"$3\" ;; esac",
+                "sh",
+            ])
+            .arg(&url)
+            .arg(&tmp)
+            .arg(&path)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
     }
 }
 
@@ -3397,5 +3761,47 @@ mod tests {
         assert_eq!(new_plan.custom_targets.len(), 1);
         assert_eq!(new_plan.custom_targets[0].target, "auditModules");
         assert_eq!(new_plan.modules[0].warnings, vec!["warning: M.lean: test"]);
+    }
+
+    #[test]
+    fn self_update_version_helpers_and_prune() {
+        assert!(super::is_valid_release_tag("v0.1.0"));
+        assert!(super::is_valid_release_tag("v0.1.1-rc1"));
+        assert!(!super::is_valid_release_tag("0.1.0"));
+        assert!(!super::is_valid_release_tag("dev"));
+        assert!(!super::is_valid_release_tag("v0.1.0;rm -rf /"));
+
+        assert!(super::is_newer_release("v0.1.1", "v0.1.0"));
+        assert!(super::is_newer_release("v0.2.0", "v0.1.9"));
+        assert!(super::is_newer_release("v0.1.1", "v0.1.1-rc1"));
+        assert!(!super::is_newer_release("v0.1.0", "v0.1.0"));
+        assert!(!super::is_newer_release("v0.1.0", "v0.1.1"));
+
+        let s = |v: &[&str]| v.iter().map(|x| (*x).to_owned()).collect::<Vec<_>>();
+        let parsed = super::parse_update_args(&s(&["--check", "--prune", "v0.1.2"])).unwrap();
+        assert_eq!(
+            parsed,
+            super::UpdateArgs { help: false, check: true, force: false, prune: true, tag: Some("v0.1.2".into()) }
+        );
+        assert!(super::parse_update_args(&s(&["--bogus"])).is_err());
+        assert!(super::parse_update_args(&s(&["not-a-tag"])).is_err());
+        assert!(super::parse_update_args(&s(&["v0.1.0", "v0.1.1"])).is_err());
+
+        let tmp = super::TempDir::new("leap-update-unit");
+        let r0 = tmp.path().join("releases/v0.1.0");
+        let r1 = tmp.path().join("releases/v0.1.1");
+        std::fs::create_dir_all(&r0).unwrap();
+        std::fs::create_dir_all(&r1).unwrap();
+        std::fs::write(r0.join("bin"), vec![0u8; 512]).unwrap();
+        std::fs::write(r1.join("metadata.json"), r#"{"tag":"v0.1.1"}"#).unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink("releases/v0.1.1", tmp.path().join("current")).unwrap();
+
+        assert_eq!(super::installed_release_tag(tmp.path()), Some("v0.1.1".into()));
+        let (removed, freed) = super::prune_old_releases(tmp.path(), "v0.1.1").unwrap();
+        assert_eq!(removed, 1);
+        assert_eq!(freed, 512);
+        assert!(!r0.exists());
+        assert!(r1.exists());
     }
 }

@@ -21,6 +21,7 @@ In a project whose `lean-toolchain` is `leanprover/lean4:v4.35.0`:
 - `leap build [TARGET…]`: builds the targets (the default targets when none is named), as `lake build` does. Targets can be library/executable names, custom Lake targets, module names, or `.lean` file paths. Dependencies, Mathlib included, are built from source on first use and kept in `~/.cache/leap`. Messages print as Lake prints them, and the exit status is 1 when a module fails.
 - `leap exe NAME [ARG…]`: builds the executable NAME and runs it with the arguments.
 - `leap lean FILE`: builds a workspace module or standalone `.lean` file and prints its messages.
+- `leap update` (alias `leap self-update`): installs the latest release, updates the `elan` `leap` toolchain link, and reports the version change (`--check` checks without installing, `--prune` removes older releases, `leap update vX.Y.Z` installs a specific release).
 - `leap cache status` / `leap cache clean`: inspect or clear cached build data under `~/.cache/leap` (keeping installed toolchains).
 - `leap -d DIR …`: runs the command in the project at DIR instead of the current directory.
 
@@ -60,6 +61,8 @@ elan override unset
 
 Then run `Lean 4: Restart Server` in VS Code.
 
+Because `elan` links `leap` to `~/.leap/current`, `elan update` does not update leap; run `leap update` instead (then `Lean 4: Restart Server` if VS Code is open).
+
 ## What works
 
 - Builds of real projects from a clean checkout and an empty cache, with nothing from stock Lean: all of Mathlib, CompPoly, CompStark, the Aeneas library, Clean and veil. Their declarations, public interfaces, environment extension entries and messages match stock Lean's; proofs are checked by leap's own kernel.
@@ -85,4 +88,4 @@ Both are being worked on: the targets are memory below stock everywhere, then 5�
 
 ## Releases and upgrades
 
-Each release records its artifact format in `metadata.json` next to its tarball. Artifacts built by a release with a different format are rebuilt on first use. To uninstall, delete `~/.leap`, `~/.cache/leap` and the PATH line the installer added to your shell profile.
+Run `leap update` (or `leap update --prune` to also remove older versions from `~/.leap/releases`) to upgrade to the latest release in place; your `elan` `leap` toolchain link and editor setup stay connected. Each release records its artifact format in `metadata.json` next to its tarball. Artifacts built by a release with a different format are rebuilt on first use. To uninstall, delete `~/.leap`, `~/.cache/leap` and the PATH line the installer added to your shell profile.

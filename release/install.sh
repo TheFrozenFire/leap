@@ -10,7 +10,7 @@
 # `lake build` does.
 # leap needs Linux on x86_64 with AVX2 (x86-64-v3), git, a C compiler (`cc`, for projects with C code) and `nm`.
 set -eu
-url=https://leap.mitscha-baude.at
+url=${LEAP_RELEASE_URL:-https://leap.mitscha-baude.at}
 home=${LEAP_HOME:-$HOME/.leap}
 toolchain=leanprover--lean4---v4.35.0
 
