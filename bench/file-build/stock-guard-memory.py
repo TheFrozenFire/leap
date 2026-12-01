@@ -10,13 +10,13 @@ validation's guard-closure memory (validate-part.sh's perf parts).
 A measurement is a cold `lake build` of P's guard modules (with the project modules they import) against warm
 dependencies, as stock-memory.sh builds the whole project: as users run it, at the parallelism of leap's file builds (on
 CPUs 0-7 with Lean's thread count at 8, lake's parallel jobs and each lean's threads), in ROUNDS rounds from fresh copies
-(stock's parallel peak varies with the jobs' schedule; the stored peaks are the round with the lower peakMemory, and
+(stock's parallel peak varies with the jobs' schedule; the stored peaks are the round with the lower peakCgroup, and
 `rounds` has every round's), measured both ways ours is (validate-part.sh's file_build):
 the peak PSS of the build's process tree, file-backed pages such as mapped .olean files included, sampled every 250 ms
 by `leap-elab measure-memory` as leap's file build samples its own (peakPss); the peak anonymous memory of the
 build's cgroup, sampled every 10 ms by bench/cgroup-anon-peak.py (peakCgroup); and the peak of that anonymous memory
 plus the page cache the build read from cold caches, dropped before each round (the build is its VM's only job):
-peakMemory, the measure leap's builds are compared on."""
+peakMemory, a diagnostic. leap's builds are compared on peakCgroup, and on peakPss as the second check."""
 import hashlib, json, os, shutil, subprocess, sys, tempfile
 from pathlib import Path
 
@@ -49,7 +49,7 @@ ROUNDS, JOBS = 2, 8
 
 def measure(out, p):
     rounds = [measure_round(out, p, i) for i in range(ROUNDS)]
-    best = min(rounds, key=lambda r: r['peakMemory'])
+    best = min(rounds, key=lambda r: r['peakCgroup'])
     project, mods = CHECKOUT[p], targets(p)
     cpu = next(l.split(':', 1)[1].strip() for l in Path('/proc/cpuinfo').read_text().splitlines() if l.startswith('model name'))
     result = {'key': key(p), 'targets': mods, **best, 'jobs': JOBS, 'rounds': rounds,
