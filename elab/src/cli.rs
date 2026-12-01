@@ -572,11 +572,7 @@ fn toolchain_name() -> String {
 /// resolved once (the installation may be a link to a published set), so that what this command and the processes it
 /// starts read stays that set while the installation is relinked.
 pub(crate) fn toolchain_set() -> PathBuf {
-    let base = crate::elab::lean_meta::cache_dir().join("toolchains").join(toolchain_name());
-    if !base.join("modules.txt").is_file() { fail(&format!("no base dependency set for {TOOLCHAIN} at {}", base.display())); }
-    let set = std::fs::canonicalize(&base).unwrap_or_else(|e| fail(&format!("{}: {e}", base.display())));
-    crate::build::deps::toolchain_programs(&set).unwrap_or_else(|e| fail(&e));
-    set
+    try_toolchain_set().unwrap_or_else(|e| fail(&e))
 }
 
 /// Make the toolchain set `set` the one every build and program this process starts runs on (`LEAP_TOOLCHAIN`): its
@@ -1971,6 +1967,8 @@ pub(crate) struct LspWorkspaceSetup {
     pub src_search_path: String,
     /// Canonical `file://` URIs of workspace `.lean` files transitively imported by this document.
     pub import_closure: Vec<String>,
+    /// Workspace modules from the Lake `Plan` (for module hierarchy of unopened workspace files).
+    pub workspace_modules: Vec<crate::lsp::refs::WorkspaceModuleInfo>,
     pub startup_error: Option<String>,
 }
 
@@ -2091,11 +2089,15 @@ fn valid_set_modules(dir: &Path) -> Option<rustc_hash::FxHashSet<String>> {
 }
 
 fn standalone_module_name(file_path: &Path) -> String {
-    file_path
+    match file_path
         .file_stem()
         .and_then(|s| s.to_str())
         .filter(|s| !s.is_empty() && s.chars().all(|c| c.is_alphanumeric() || c == '_'))
-        .map_or_else(|| "_untitled".to_owned(), str::to_owned)
+    {
+        Some(s) if matches!(s, "Init" | "Std" | "Lean" | "Lake") => format!("_standalone_{s}"),
+        Some(s) => s.to_owned(),
+        None => "_untitled".to_owned(),
+    }
 }
 
 fn try_workspace_plan(ws: &Workspace, targets: &[String]) -> Result<Plan, String> {
@@ -2168,6 +2170,7 @@ pub(crate) fn resolve_lsp_document(
                 precompiled: Vec::new(),
                 src_search_path: plan_src_search_path(None),
                 import_closure: Vec::new(),
+                workspace_modules: Vec::new(),
                 startup_error: Some(err),
             };
         }
@@ -2186,6 +2189,7 @@ pub(crate) fn resolve_lsp_document(
             precompiled: Vec::new(),
             src_search_path: plan_src_search_path(None),
             import_closure: Vec::new(),
+            workspace_modules: Vec::new(),
             startup_error: None,
         };
     };
@@ -2204,6 +2208,7 @@ pub(crate) fn resolve_lsp_document(
                 precompiled: Vec::new(),
                 src_search_path: plan_src_search_path(None),
                 import_closure: Vec::new(),
+                workspace_modules: Vec::new(),
                 startup_error: Some(err),
             };
         }
@@ -2220,6 +2225,7 @@ pub(crate) fn resolve_lsp_document(
             precompiled: Vec::new(),
             src_search_path: plan_src_search_path(None),
             import_closure: Vec::new(),
+            workspace_modules: Vec::new(),
             startup_error: Some(format!("{}: {e}", state.display())),
         };
     }
@@ -2256,6 +2262,7 @@ pub(crate) fn resolve_lsp_document(
                 precompiled: Vec::new(),
                 src_search_path: plan_src_search_path(None),
                 import_closure: Vec::new(),
+                workspace_modules: Vec::new(),
                 startup_error: Some(err),
             };
         }
@@ -2378,6 +2385,18 @@ pub(crate) fn resolve_lsp_document(
     };
 
     let src_search_path = plan_src_search_path(Some(&plan));
+    let workspace_modules: Vec<crate::lsp::refs::WorkspaceModuleInfo> = plan
+        .modules
+        .iter()
+        .map(|m| {
+            let canon = m.file.canonicalize().unwrap_or_else(|_| m.file.clone());
+            crate::lsp::refs::WorkspaceModuleInfo {
+                name: m.name.clone(),
+                uri: crate::lsp::protocol::path_to_uri(&canon),
+                direct_imports: crate::lsp::refs::explicit_imports_from_plan(&m.imports),
+            }
+        })
+        .collect();
     LspWorkspaceSetup {
         toolchain_dir: ws.base,
         set_dir,
@@ -2388,6 +2407,7 @@ pub(crate) fn resolve_lsp_document(
         precompiled,
         src_search_path,
         import_closure,
+        workspace_modules,
         startup_error: dep_build_error,
     }
 }

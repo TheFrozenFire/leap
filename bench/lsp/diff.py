@@ -1207,6 +1207,249 @@ def run_features_session(client: LspClient, file_path: Path) -> dict[str, Any]:
     }
 
 
+def _norm_ws_uri(uri: str, ws: Path) -> str:
+    ws_uri = path_to_uri(ws)
+    if uri.startswith(ws_uri):
+        return "<WS>" + uri[len(ws_uri):]
+    if "/src/lean/" in uri:
+        return "<LEAN_SRC>/" + uri.split("/src/lean/", 1)[1]
+    return uri
+
+
+def _norm_refs_obj(val: Any, ws: Path) -> Any:
+    if isinstance(val, dict):
+        out = {}
+        for k, v in val.items():
+            nk = _norm_ws_uri(k, ws) if isinstance(k, str) and k.startswith("file://") else k
+            if k == "uri" and isinstance(v, str):
+                out[nk] = _norm_ws_uri(v, ws)
+            else:
+                out[nk] = _norm_refs_obj(v, ws)
+        return out
+    if isinstance(val, list):
+        return [_norm_refs_obj(x, ws) for x in val]
+    return val
+
+
+def _sort_locations(locs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    return sorted(
+        locs,
+        key=lambda x: (
+            x["uri"],
+            x["range"]["start"]["line"],
+            x["range"]["start"]["character"],
+            x["range"]["end"]["line"],
+            x["range"]["end"]["character"],
+        ),
+    )
+
+
+def run_refs_session(client: LspClient, ws: Path) -> dict[str, Any]:
+    init_res = client.initialize(root_uri=path_to_uri(ws))
+    caps = init_res.get("capabilities", {})
+    for cap in ("referencesProvider", "callHierarchyProvider", "workspaceSymbolProvider"):
+        if not caps.get(cap):
+            raise AssertionError(f"[{client.label}] missing capability {cap}: {caps}")
+    if not caps.get("renameProvider", {}).get("prepareProvider"):
+        raise AssertionError(f"[{client.label}] missing renameProvider.prepareProvider: {caps}")
+    if caps.get("experimental", {}).get("moduleHierarchyProvider") is None:
+        raise AssertionError(f"[{client.label}] missing experimental.moduleHierarchyProvider: {caps}")
+
+    lib_a = ws / "RefsWs" / "LibA.lean"
+    lib_b = ws / "RefsWs" / "LibB.lean"
+    root_f = ws / "RefsWs.lean"
+    uri_a = path_to_uri(lib_a)
+    uri_b = path_to_uri(lib_b)
+    uri_r = path_to_uri(root_f)
+
+    # Open LibA, LibB, and RefsWs with dependencyBuildMode="once" so imports are built cleanly.
+    client.did_open(uri_a, lib_a.read_text(encoding="utf-8"), version=1, dependency_build_mode="once")
+    client.wait_for_diagnostics(uri_a, 1)
+    w_a = client.request("$/lean/waitForILeans", {"uri": uri_a, "version": 1})
+    if "error" in w_a:
+        raise AssertionError(f"[{client.label}] waitForILeans LibA failed: {w_a}")
+
+    client.did_open(uri_b, lib_b.read_text(encoding="utf-8"), version=1, dependency_build_mode="once")
+    client.wait_for_diagnostics(uri_b, 1)
+    w_b = client.request("$/lean/waitForILeans", {"uri": uri_b, "version": 1})
+    if "error" in w_b:
+        raise AssertionError(f"[{client.label}] waitForILeans LibB failed: {w_b}")
+
+    client.did_open(uri_r, root_f.read_text(encoding="utf-8"), version=1, dependency_build_mode="once")
+    client.wait_for_diagnostics(uri_r, 1)
+    w_r = client.request("$/lean/waitForILeans", {"uri": uri_r, "version": 1})
+    if "error" in w_r:
+        raise AssertionError(f"[{client.label}] waitForILeans RefsWs failed: {w_r}")
+
+    # 1. References: local fvar `x` in LibA (line 2, col 12), cross-file `helper` (LibA line 2 col 5 & LibB line 2 col 32)
+    refs_local_inc = _sort_locations(
+        _norm_refs_obj(
+            client.request(
+                "textDocument/references",
+                {
+                    "textDocument": {"uri": uri_a},
+                    "position": {"line": 2, "character": 12},
+                    "context": {"includeDeclaration": True},
+                },
+            ).get("result", []),
+            ws,
+        )
+    )
+    refs_local_noinc = _sort_locations(
+        _norm_refs_obj(
+            client.request(
+                "textDocument/references",
+                {
+                    "textDocument": {"uri": uri_a},
+                    "position": {"line": 2, "character": 12},
+                    "context": {"includeDeclaration": False},
+                },
+            ).get("result", []),
+            ws,
+        )
+    )
+    refs_helper_inc = _sort_locations(
+        _norm_refs_obj(
+            client.request(
+                "textDocument/references",
+                {
+                    "textDocument": {"uri": uri_b},
+                    "position": {"line": 2, "character": 32},
+                    "context": {"includeDeclaration": True},
+                },
+            ).get("result", []),
+            ws,
+        )
+    )
+    refs_helper_noinc = _sort_locations(
+        _norm_refs_obj(
+            client.request(
+                "textDocument/references",
+                {
+                    "textDocument": {"uri": uri_a},
+                    "position": {"line": 2, "character": 5},
+                    "context": {"includeDeclaration": False},
+                },
+            ).get("result", []),
+            ws,
+        )
+    )
+
+    # 2. prepareRename & rename (cross-file + local + invalid name error)
+    prep_rename = client.request(
+        "textDocument/prepareRename",
+        {"textDocument": {"uri": uri_b}, "position": {"line": 2, "character": 32}},
+    ).get("result")
+    rename_cross = _norm_refs_obj(
+        client.request(
+            "textDocument/rename",
+            {"textDocument": {"uri": uri_b}, "position": {"line": 2, "character": 32}, "newName": "helperNew"},
+        ).get("result"),
+        ws,
+    )
+    rename_local = _norm_refs_obj(
+        client.request(
+            "textDocument/rename",
+            {"textDocument": {"uri": uri_b}, "position": {"line": 2, "character": 12}, "newName": "arg"},
+        ).get("result"),
+        ws,
+    )
+    rename_bad = client.request(
+        "textDocument/rename",
+        {"textDocument": {"uri": uri_b}, "position": {"line": 2, "character": 32}, "newName": "bad name"},
+    )
+    rename_bad_is_err = "error" in rename_bad
+
+    # 3. CallHierarchy: prepare on `helper` & `caller`, incoming on `helper` & `caller`, outgoing on `caller`
+    ch_helper_raw = client.request(
+        "textDocument/prepareCallHierarchy",
+        {"textDocument": {"uri": uri_a}, "position": {"line": 2, "character": 5}},
+    ).get("result", [])
+    ch_caller_raw = client.request(
+        "textDocument/prepareCallHierarchy",
+        {"textDocument": {"uri": uri_b}, "position": {"line": 2, "character": 5}},
+    ).get("result", [])
+    ch_helper_in = (
+        client.request("callHierarchy/incomingCalls", {"item": ch_helper_raw[0]}).get("result", [])
+        if ch_helper_raw
+        else []
+    )
+    ch_caller_in = (
+        client.request("callHierarchy/incomingCalls", {"item": ch_caller_raw[0]}).get("result", [])
+        if ch_caller_raw
+        else []
+    )
+    ch_caller_out = (
+        client.request("callHierarchy/outgoingCalls", {"item": ch_caller_raw[0]}).get("result", [])
+        if ch_caller_raw
+        else []
+    )
+
+    # 4. ModuleHierarchy: prepare, imports, importedBy
+    mh_lib_b = client.request("$/lean/prepareModuleHierarchy", {"textDocument": {"uri": uri_b}}).get("result")
+    mh_lib_a = client.request("$/lean/prepareModuleHierarchy", {"textDocument": {"uri": uri_a}}).get("result")
+    mh_b_imports = (
+        client.request("$/lean/moduleHierarchy/imports", {"module": mh_lib_b}).get("result", [])
+        if mh_lib_b
+        else []
+    )
+    mh_a_imports = (
+        client.request("$/lean/moduleHierarchy/imports", {"module": mh_lib_a}).get("result", [])
+        if mh_lib_a
+        else []
+    )
+    mh_a_imported_by = (
+        client.request("$/lean/moduleHierarchy/importedBy", {"module": mh_lib_a}).get("result", [])
+        if mh_lib_a
+        else []
+    )
+
+    # 5. workspace/symbol
+    ws_empty = client.request("workspace/symbol", {"query": ""}).get("result", [])
+    ws_helper = [
+        s
+        for s in _norm_refs_obj(client.request("workspace/symbol", {"query": "helper"}).get("result", []), ws)
+        if s["location"]["uri"].startswith("<WS>")
+    ]
+    ws_top = [
+        s
+        for s in _norm_refs_obj(client.request("workspace/symbol", {"query": "topCal"}).get("result", []), ws)
+        if s["location"]["uri"].startswith("<WS>")
+    ]
+
+    client.did_close(uri_r)
+    client.did_close(uri_b)
+    client.did_close(uri_a)
+    code = client.shutdown_and_exit()
+    if code != 0:
+        raise AssertionError(f"[{client.label}] server exited with code {code}")
+
+    return {
+        "refs_local_inc": refs_local_inc,
+        "refs_local_noinc": refs_local_noinc,
+        "refs_helper_inc": refs_helper_inc,
+        "refs_helper_noinc": refs_helper_noinc,
+        "prep_rename": prep_rename,
+        "rename_cross": rename_cross,
+        "rename_local": rename_local,
+        "rename_bad_is_err": rename_bad_is_err,
+        "ch_helper": _norm_refs_obj(ch_helper_raw, ws),
+        "ch_helper_in": _norm_refs_obj(ch_helper_in, ws),
+        "ch_caller": _norm_refs_obj(ch_caller_raw, ws),
+        "ch_caller_in": _norm_refs_obj(ch_caller_in, ws),
+        "ch_caller_out": [
+            c for c in _norm_refs_obj(ch_caller_out, ws) if c["to"]["uri"].startswith("<WS>")
+        ],
+        "mh_lib_b": _norm_refs_obj(mh_lib_b, ws),
+        "mh_b_imports": _norm_refs_obj(mh_b_imports, ws),
+        "mh_a_imports": _norm_refs_obj(mh_a_imports, ws),
+        "mh_a_imported_by": _norm_refs_obj(mh_a_imported_by, ws),
+        "ws_empty": ws_empty,
+        "ws_helper": ws_helper,
+        "ws_top": ws_top,
+    }
+
+
 def compare_diag_lists(stock: list[dict[str, Any]], leap: list[dict[str, Any]], context: str) -> list[str]:
     diffs: list[str] = []
     if len(stock) != len(leap):
@@ -1230,7 +1473,7 @@ def main() -> int:
     ap.add_argument("--leap", required=True, help="Leap server command, e.g. '/path/to/leap-elab serve'")
     ap.add_argument(
         "--suite",
-        choices=["lifecycle", "diagnostics", "interactive", "widgets", "features", "stale-dep", "workspace"],
+        choices=["lifecycle", "diagnostics", "interactive", "widgets", "features", "refs", "stale-dep", "workspace"],
         default="lifecycle",
     )
     ap.add_argument("--cwd", type=Path, help="Workspace directory (required for --suite workspace)")
@@ -1308,6 +1551,69 @@ def main() -> int:
                 print("\n".join(diffs), file=sys.stderr)
                 return 1
             print("PASS stale-dep")
+            return 0
+
+    if args.suite == "refs":
+        with tempfile.TemporaryDirectory(prefix="leap-lsp-refs-") as tmp:
+            ws = Path(tmp) / "ws"
+            (ws / "RefsWs").mkdir(parents=True)
+            (ws / "lakefile.toml").write_text(
+                'name = "RefsWs"\ndefaultTargets = ["RefsWs"]\n\n[[lean_lib]]\nname = "RefsWs"\n',
+                encoding="utf-8",
+            )
+            (ws / "RefsWs.lean").write_text("import RefsWs.LibA\nimport RefsWs.LibB\n", encoding="utf-8")
+            (ws / "RefsWs" / "LibA.lean").write_text(
+                "import Std\n\n"
+                "def helper (x : Nat) : Nat := x + 1\n\n"
+                "private def privHelper (y : Nat) : Nat := helper y + y\n",
+                encoding="utf-8",
+            )
+            (ws / "RefsWs" / "LibB.lean").write_text(
+                "import RefsWs.LibA\n\n"
+                "def caller (a : Nat) : Nat := helper a + helper (a + 1)\n\n"
+                "def topCaller (z : Nat) : Nat := caller z\n",
+                encoding="utf-8",
+            )
+            results: dict[str, dict[str, Any]] = {}
+            for label, cmd in [("stock", stock_cmd), ("leap", leap_cmd)]:
+                client = LspClient(cmd=cmd, cwd=ws, label=label, timeout=args.timeout)
+                try:
+                    client.start()
+                    results[label] = run_refs_session(client, ws)
+                finally:
+                    client.close()
+            diffs: list[str] = []
+            for key in (
+                "refs_local_inc",
+                "refs_local_noinc",
+                "refs_helper_inc",
+                "refs_helper_noinc",
+                "prep_rename",
+                "rename_cross",
+                "rename_local",
+                "rename_bad_is_err",
+                "ch_helper",
+                "ch_helper_in",
+                "ch_caller",
+                "ch_caller_in",
+                "ch_caller_out",
+                "mh_lib_b",
+                "mh_b_imports",
+                "mh_a_imports",
+                "mh_a_imported_by",
+                "ws_empty",
+                "ws_helper",
+                "ws_top",
+            ):
+                if results["stock"][key] != results["leap"][key]:
+                    diffs.append(
+                        f"{key} differs:\n  stock: {json.dumps(results['stock'][key])}\n  leap:  {json.dumps(results['leap'][key])}"
+                    )
+            print(json.dumps(results, indent=2))
+            if diffs:
+                print("\n".join(diffs), file=sys.stderr)
+                return 1
+            print("PASS refs")
             return 0
 
     with tempfile.TemporaryDirectory(prefix="leap-lsp-diff-") as tmp:

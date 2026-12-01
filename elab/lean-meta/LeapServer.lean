@@ -9,6 +9,7 @@ import Lean.Server.Completion.ImportCompletion
 import Lean.Server.FileWorker.RequestHandling
 import Lean.Server.FileWorker.WidgetRequests
 import Lean.Server.GoTo
+import Lean.Server.References
 import Lean.Server.Rpc.RequestHandling
 import Lean.Widget.UserWidget
 
@@ -57,14 +58,14 @@ def parseInitParams (jsonStr : String) : IO InitializeParams := do
 private def combineInfoTrees (fileMap : FileMap) (env : Environment) (stx : Syntax)
     (trees : Array Elab.InfoTree) : Elab.InfoTree :=
   let defaultCtx : Elab.CommandContextInfo := {
-    env, fileMap, mctx := {}, currNamespace := .anonymous, openDecls := [], options := {}, ngen := {}
+    env, cmdEnv? := some env, fileMap, mctx := {}, currNamespace := .anonymous, openDecls := [], options := {}, ngen := {}
   }
   if h : trees.size = 1 then
     match trees[0] with
-    | .context (.commandCtx cc) t => Elab.InfoTree.context (.commandCtx { cc with env }) t
+    | .context (.commandCtx cc) t => Elab.InfoTree.context (.commandCtx { cc with env, cmdEnv? := some env }) t
     | t => Elab.InfoTree.context (.commandCtx defaultCtx) t
   else
-    let cc := trees.findSome? (fun | .context (.commandCtx cc) _ => some { cc with env } | _ => none) |>.getD defaultCtx
+    let cc := trees.findSome? (fun | .context (.commandCtx cc) _ => some { cc with env, cmdEnv? := some env } | _ => none) |>.getD defaultCtx
     let inner := Elab.InfoTree.node
       (Elab.Info.ofCommandInfo { elaborator := .anonymous, stx })
       (trees.foldl (init := .empty) (·.push ·))
@@ -389,5 +390,56 @@ def handleCodeActionResolve (doc : EditableDocument) (initParams : InitializePar
   match parseJsonParam (α := CodeAction) paramsJson with
   | .error e => return encodeErr e.code e.message
   | .ok p => runRequestJson doc initParams (Server.handleCodeActionResolve p)
+
+private def serializeRefLoc (loc : Lsp.RefInfo.Location) : Json :=
+  Json.mkObj [
+    ("startLine", toJson loc.startPosLine),
+    ("startChar", toJson loc.startPosCharacter),
+    ("endLine", toJson loc.endPosLine),
+    ("endChar", toJson loc.endPosCharacter),
+    ("parentDecl", match loc.parentDecl? with | some s => toJson s | none => Json.null)
+  ]
+
+private def serializeRefEntry (ident : Lsp.RefIdent) (info : Lsp.RefInfo) : Json :=
+  let identJson := match ident with
+    | .const m n => Json.mkObj [("kind", "c"), ("m", toJson m), ("n", toJson n)]
+    | .fvar m i  => Json.mkObj [("kind", "f"), ("m", toJson m), ("i", toJson i)]
+  Json.mkObj [
+    ("ident", identJson),
+    ("definition", match info.definition? with | some l => serializeRefLoc l | none => Json.null),
+    ("usages", Json.arr (info.usages.map serializeRefLoc))
+  ]
+
+def collectModuleRefs (doc : EditableDocument) : IO String := do
+  let mut trees : Array Elab.InfoTree := #[]
+  if let some t := doc.initSnap.metaSnap.get.infoTree? then
+    trees := trees.push t
+  let mut cur? := doc.initSnap.result?.bind fun r =>
+    r.processedSnap.get.result?.map fun pr => pr.firstCmdSnap.get
+  while let some snap := cur? do
+    if let some t := snap.elabSnap.infoTreeSnap.get.infoTree? then
+      trees := trees.push t
+    cur? := snap.nextCmdSnap?.map (·.get)
+  let (references, decls) ← findModuleRefs doc.meta.text trees (localVars := true) |>.toLspModuleRefs
+  let directImports := collectImports ⟨doc.initSnap.stx⟩
+  let importsJson := directImports.map fun i =>
+    Json.mkObj [
+      ("module", toJson i.module),
+      ("isPrivate", toJson i.isPrivate),
+      ("isAll", toJson i.isAll),
+      ("isMeta", toJson i.isMeta)
+    ]
+  let mut refEntries : Array Json := #[]
+  for (ident, info) in references do
+    refEntries := refEntries.push (serializeRefEntry ident info)
+  let payload := Json.mkObj [
+    ("version", toJson doc.meta.version),
+    ("module", toJson doc.meta.mod.toString),
+    ("isSetupFailure", toJson false),
+    ("directImports", Json.arr importsJson),
+    ("references", Json.arr refEntries),
+    ("decls", toJson decls)
+  ]
+  return payload.compress
 
 end LeapServer
