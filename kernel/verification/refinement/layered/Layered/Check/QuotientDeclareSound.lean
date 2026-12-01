@@ -4,10 +4,9 @@ import Layered.Check.EnvOKSteps
 # Declaring a Quotient Primitive Is Sound
 
 An accepted `quotient::declare` (`quotient.rs:16-96`) installs a safe primitive whose type, in the
-input's term store, is the canonical quotient signature for its kind; the environment invariant
-holds of the new environment; `Eq` has its canonical type; and in every world matching the engine
-that checked the type, given the store invariant of the input's checking store, the type infers to
-a sort.
+input's term store, is the canonical quotient signature for its kind, and the environment invariant
+holds of the new environment. In every world matching the engine that checked the type, given the
+store invariant of the input's checking store, the type infers to a sort.
 -/
 
 set_option autoImplicit false
@@ -58,7 +57,11 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     (h : quotient.declare inp d kind = ok (.Ok (), inp')) :
     (∃ quot mk eq u v : U32, RawTermDenotes (arenaCell inp.t.scope.nodes) d.ty (quotSigRaw kind quot mk eq u v)) ∧
       d.unsafe_ = false ∧ d.«partial» = false ∧
-      EnvOK inp.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) := by
+      EnvOK inp.t inp'.env synthetic.Context.LIVE (Function.update rows d.name (some d)) ∧
+      ∃ (e3 : env.Environment) (ck6 : check.Checker), ∀ (W : World) (G : Ghost),
+        StoreInv W G inp.checks e3 → PinD2StringFallback W → WorldMatches W ck6.en →
+        ∃ τ u', ∃ Δ0 : Ctx, (∀ i, Δ0.locals i = none) ∧
+          Derives W Δ0 (.infer .full CEnv.empty d.ty τ) ∧ Derives W Δ0 (.whnf τ (.sort u')) := by
   unfold quotient.declare at h
   obtain ⟨r0, hr0, h1⟩ := bind_eq_ok h
   cases r0 with
@@ -282,23 +285,36 @@ theorem quotient_declare_sound {inp inp' : parse.Input} {d : env.Decl} {kind : S
     obtain ⟨TC, hTC⟩ := hraw hr4
     unfold check.Checker.into_parts nbe.Engine.into_parts at hip1
     obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective hip1)
-    obtain ⟨-, -, -, hxN, -, hokE, hwE, hiE⟩ := check_eq_sound (hckt0 ▸ hok2) (hckt0 ▸ hw2) (hckt0 ▸ hi2) hTI hTC
+    obtain ⟨-, -, hgE, hxN, -, hokE, hwE, hiE⟩ := check_eq_sound (hckt0 ▸ hok2) (hckt0 ▸ hw2) (hckt0 ▸ hi2) hTI hTC
       (by rw [hckt0]; exact LvlEval.param hcell2) hce
     cases take_terms ht5
     cases take_store hs6
-    obtain ⟨hckt, -, -, -, -, -, -⟩ := checker_new_fields hck
+    obtain ⟨hckt, -, -, -, hckn, -, -⟩ := checker_new_fields hck
     obtain ⟨T, hT, hT0⟩ := hclosed
     have hTck : RawTermDenotes (arenaCell ck.en.t.scope.nodes) d.ty T := by
       rw [hckt]
       exact hT.mono (fun i x hc => hxN i x (by rw [hckt0, hsc2]; exact hc))
-    obtain ⟨hTsig, -⟩ := check_quotient_type_sig (hckt ▸ hokE) hTck hcqt
+    obtain ⟨hTsig, ck6, l6, hg6, -, hok6, hT6, hinf⟩ := check_quotient_type_sig (hckt ▸ hokE) hTck hcqt
     -- validate
     have hnmCell3 : arenaCell e3.names d.name.val = some nm := by
       rw [cast_usize_val] at hnmCell; exact hnx3 _ _ hnmCell
     have hsafe := validate_quotient_safe (arena_index_of_cell hnw3 (by rw [cast_usize_val]; exact hnmCell3))
       hq hval
-    refine ⟨⟨quot, mk, eq, u, v, hTsig ▸ hT⟩, hsafe.1, hsafe.2, ?_⟩
-    exact hE3.insert_quot hins hk ⟨T, hT, hT0⟩ hsafe (arenaCell_some_lt hnw3 hnmCell3)
+    refine ⟨⟨quot, mk, eq, u, v, hTsig ▸ hT⟩, hsafe.1, hsafe.2,
+      hE3.insert_quot hins hk ⟨T, hT, hT0⟩ hsafe (arenaCell_some_lt hnw3 hnmCell3), e3, ck6, ?_⟩
+    intro W G hstore hPinD2 hw
+    obtain ⟨G1, Δ1, -, hstore1, -⟩ := checker_with_safety_grown_inv hstore heqck
+    have hs5 : eqck1.en.s = eqck.en.s := by obtain ⟨_, _, _, _, rfl, _⟩ := hgE; rfl
+    obtain ⟨G2, Δ2, hgrown, -, -, -, -, -, -, hloc2, -⟩ :=
+      checker_with_safety_grown_inv (hs5 ▸ hstore1) hck
+    obtain ⟨t6', lv, lb, xs, hck6, _⟩ := hg6
+    subst hck6
+    have hnb : NodeOverlayOK { ck with en := { ck.en with t := t6', locals := lv, local_binders := lb } }.en :=
+      fun k x hx => by simp [hckn] at hx
+    have hnf := not_hasFree_of_matches hw hok6.terms.nodesWF hnb ⟨T, hT6, hT0⟩
+    obtain ⟨_, _, _, _, -, τ, u', Δ0, hl0, -, -, -, -, -, hd1, hd2⟩ :=
+      infer_sort_closed_sound W hPinD2 (hgrown t6' lv lb hw) hnf hinf
+    exact ⟨τ, u', Δ0, hl0, hd1, hd2⟩
   | _ =>
     obtain ⟨_, _, h20⟩ := bind_eq_ok h20
     cases (Prod.mk.inj (Result.ok_injective h20)).1
