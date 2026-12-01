@@ -6,5 +6,5 @@ register_option fixture.initializers.flag : Bool := {
   descr := "an option a fixture module registers"
 }
 
-syntax:arg term:max noWs superscript(term) : term
+syntax:arg term:max superscript(term) : term
 macro_rules | `($a:term $b:superscript) => `($a ^ $b)
