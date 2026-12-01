@@ -3732,7 +3732,7 @@ mod tests {
 
         let tmp = super::TempDir::new("leap-cache-clean-test");
         let tc_file = tmp.path().join("toolchains/v4.35.0/modules.txt");
-        let art_file = tmp.path().join("artifacts/aa/bb.leap");
+        let art_file = tmp.path().join("artifacts/aa/bb.oleap");
         let set_file = tmp.path().join("sets/xyz/modules.txt");
         std::fs::create_dir_all(tc_file.parent().unwrap()).unwrap();
         std::fs::create_dir_all(art_file.parent().unwrap()).unwrap();
