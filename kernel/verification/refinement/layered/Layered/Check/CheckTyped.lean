@@ -80,10 +80,14 @@ def DeclCertificate (W : World) (T : LocalTable) (Δ : Ctx) (d : env.Decl) (valu
     (∀ v, value = some v → ∀ Δ', ScopeFrame T Δ Δ' →
       Derives W Δ' (.checkValue true CEnv.empty v d.ty))
 
-/-- The accepting re-check after `check_value` failed with a pending diagnostic. -/
-def DiagnosticFallback (d : env.Decl) (value : Option U32) : Prop :=
-  ∃ v e2 pending e3, value = some v ∧
-    nbe.Engine.check_value e2 v d.ty = ok (.Err (.Diagnostic pending), e3)
+/-- The accepting re-check of `check_typed` on engine `en`: after checking the type of `d` (and,
+for a theorem, that its level is zero), `check_value` failed with a pending diagnostic. -/
+def DiagnosticFallback (en : nbe.Engine) (d : env.Decl) (value : Option U32) (thm : Bool) : Prop :=
+  ∃ v l en1 en2 pending e3, value = some v ∧
+    nbe.Engine.check_decl_type en d.ty = ok (.Ok l, en1) ∧
+    (thm = true → nbe.Engine.is_level_zero en1 l = ok (true, en2)) ∧
+    (thm = false → en2 = en1) ∧
+    nbe.Engine.check_value en2 v d.ty = ok (.Err (.Diagnostic pending), e3)
 
 theorem replay_mono_and {W : World} {T T' : LocalTable} {Δ : Ctx} {f g : Form}
     (hg : LocalTable.Grows T T')
@@ -123,12 +127,13 @@ theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
     {G : Ghost} {Δ : Ctx} {en en' : nbe.Engine} {d : env.Decl} {value : Option U32} {thm : Bool}
     (hinv : Inv W G Δ en) (h : check.check_typed en d value thm = ok (.Ok (), en')) :
     (∃ G', EnginePost W G Δ en en' G' ∧ DeclCertificate W G'.locals Δ d value thm) ∨
-      DiagnosticFallback d value := by
+      DiagnosticFallback en d value thm := by
   have hEval : EvalFnSpec W nbe.Engine.eval := engine_eval_sound W hPinD2
   have hInfer : InferSpec W nbe.Engine.infer := engine_infer_sound W hPinD2
   have hConv : ConvTypesSpec W nbe.Engine.conv_types := engine_conv_types_sound W hPinD2
   unfold check.check_typed at h
   obtain ⟨⟨r0, en1⟩, hdt, h⟩ := bind_eq_ok h
+  have hdt0 := hdt
   unfold nbe.Engine.check_decl_type at hdt
   obtain ⟨⟨rt, ent⟩, htel, hdt⟩ := bind_eq_ok hdt
   obtain ⟨G1, hp1, htelOut⟩ := check_telescope_sound W hPinD2 hinv htel
@@ -156,23 +161,28 @@ theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
     obtain ⟨s, hs, h⟩ := bind_eq_ok h
     -- The theorem check.
     have hS : ∀ en2, s = .inl en2 → ∃ G2, EnginePost W G Δ en en2 G2 ∧
-        LocalTable.Grows G1.locals G2.locals ∧ (thm = true → u = Lvl.zero) := by
+        LocalTable.Grows G1.locals G2.locals ∧ (thm = true → u = Lvl.zero) ∧
+        (thm = true → nbe.Engine.is_level_zero en1 l = ok (true, en2)) ∧
+        (thm = false → en2 = en1) := by
       intro en2 hsEq
       subst hsEq
       cases thm with
       | false =>
         cases Result.ok_injective hs
-        exact ⟨G1, hp1, fun _ _ _ h' => h', fun hc => by cases hc⟩
+        exact ⟨G1, hp1, fun _ _ _ h' => h', fun hc => (by cases hc), fun hc => (by cases hc),
+          fun _ => rfl⟩
       | true =>
         simp only [↓reduceIte] at hs
         obtain ⟨⟨b, en2'⟩, hlz, hs⟩ := bind_eq_ok hs
+        have hlz0 := hlz
         unfold nbe.Engine.is_level_zero at hlz
         have h0R : (EngineRd en1).LvlReads 0#u32 Lvl.zero := LvlEval.zero_of_wf hp1.inv.levels
         obtain ⟨hp2, hbeq, _⟩ := Inv.of_level_eq hp1.inv hlR h0R hlz
         cases b with
         | true =>
           cases Result.ok_injective hs
-          exact ⟨G1, hp1.trans hp2, fun _ _ _ h' => h', fun _ => hbeq rfl⟩
+          exact ⟨G1, hp1.trans hp2, fun _ _ _ h' => h', fun _ => hbeq rfl, fun _ => hlz0,
+            fun hc => (by cases hc)⟩
         | false =>
           obtain ⟨_, _, hs⟩ := bind_eq_ok hs
           cases Result.ok_injective hs
@@ -193,7 +203,7 @@ theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
       cases Result.ok_injective h
       exact absurd rfl hp
     | inl en2 =>
-      obtain ⟨G2, hp2, hg12, hthm⟩ := hS en2 rfl
+      obtain ⟨G2, hp2, hg12, hthm, hlz2, heq2⟩ := hS en2 rfl
       cases value with
       | none =>
         cases Result.ok_injective h
@@ -224,7 +234,7 @@ theorem check_typed_sound (W : World) (hPinD2 : PinD2StringFallback W)
         | Err f =>
           obtain ⟨e, rfl⟩ := verdict_err hcdv
           cases f with
-          | Diagnostic pending => exact .inr ⟨v, en2, pending, en3', rfl, hcv⟩
+          | Diagnostic pending => exact .inr ⟨v, l, _, en2, pending, en3', rfl, hdt0, hlz2, heq2, hcv⟩
           | Error e0 =>
             have hen3 := verdict_error_engine hcdv
             subst hen3
@@ -365,8 +375,18 @@ private theorem vec_clone_u32_val {v v' : alloc.vec.Vec U32}
   rw [hs, WP.spec_ok] at hsp
   exact (congrArg Slice.val hsp).symm
 
+/-- The engine `check_declaration` checks declaration `d` on (`check.rs:16-38`). -/
+def DeclEngine (t : term.Terms) (env1 : env.Environment) (context : synthetic.Context)
+    (store : nbe.Store) (d : env.Decl) (lim : limits.Limits) (en0 : nbe.Engine) : Prop :=
+  ∃ frozen b1 b2 v en i dl b3, term.Terms.frozen t = ok frozen ∧
+    term.Frozen.impl.nodes frozen = ok b1 ∧ term.Frozen.impl.meta frozen = ok b2 ∧
+    alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = ok v ∧
+    nbe.Engine.new t (some b1) (some b2) env1 context store v d.unsafe_ d.partial = ok en ∧
+    limits.Limits.impl.max_rec_depth lim = ok i ∧ limits.recursion_limit i nbe.DEPTH_LIMIT = ok dl ∧
+    limits.Budget.from lim = ok b3 ∧ en0 = { { en with depth_limit := dl } with budget := b3 }
+
 /-- `check_declaration` (`check.rs:16-53`): over a store satisfying `StoreInv` and an engine world
-`W` matching every engine over `t`, `env` and `context`, an accepted declaration has a certificate
+`W` matching the engine it builds, an accepted declaration has a certificate
 in the root frame of its checking scope (depth `0`, its universe parameters and safety), unless it
 was accepted by the standard-path re-check after a pending diagnostic. The returned store and terms
 are an engine's that satisfies `Inv` for the certificate's ghost. -/
@@ -375,28 +395,31 @@ theorem check_declaration_sound (W : World) (hPinD2 : PinD2StringFallback W)
     {store store' : nbe.Store} {d : env.Decl} {value : Option U32} {thm : Bool}
     {lim : limits.Limits}
     (hstore : StoreInv W G store env1)
-    (hw : ∀ nodes meta_ s ps u p en,
-      nbe.Engine.new t nodes meta_ env1 context s ps u p = ok en → WorldMatches W en)
+    (hw : ∀ frozen b1 b2 v en, term.Terms.frozen t = ok frozen →
+      term.Frozen.impl.nodes frozen = ok b1 → term.Frozen.impl.meta frozen = ok b2 →
+      alloc.vec.CloneVec.clone core.clone.CloneU32 d.params = ok v →
+      nbe.Engine.new t (some b1) (some b2) env1 context store v d.unsafe_ d.partial = ok en →
+      WorldMatches W en)
     (h : check.check_declaration t env1 context store d value thm lim = ok (t', store', .Ok ())) :
     ∃ Δ : Ctx, Δ.depth = 0 ∧ Δ.params = d.params.val ∧ Δ.unsafe_ = d.unsafe_ ∧
       Δ.partial_ = d.partial ∧
       ((∃ G' en', Inv W G' Δ en' ∧ en'.t = t' ∧ en'.s = store' ∧
           DeclCertificate W G'.locals Δ d value thm) ∨
-        DiagnosticFallback d value) := by
+        ∃ en0, DeclEngine t env1 context store d lim en0 ∧ DiagnosticFallback en0 d value thm) := by
   unfold check.check_declaration at h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
   obtain ⟨_, _, h⟩ := bind_eq_ok h
-  obtain ⟨frozen, _, h⟩ := bind_eq_ok h
-  obtain ⟨b1, _, h⟩ := bind_eq_ok h
-  obtain ⟨b2, _, h⟩ := bind_eq_ok h
+  obtain ⟨frozen, hfrozen, h⟩ := bind_eq_ok h
+  obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+  obtain ⟨b2, hb2, h⟩ := bind_eq_ok h
   obtain ⟨v, hv, h⟩ := bind_eq_ok h
   obtain ⟨en, hnew, h⟩ := bind_eq_ok h
-  obtain ⟨i, _, h⟩ := bind_eq_ok h
+  obtain ⟨i, hi, h⟩ := bind_eq_ok h
   obtain ⟨en1, hlim, h⟩ := bind_eq_ok h
   unfold nbe.Engine.limit_recursion at hlim
-  obtain ⟨dl, _, hlim⟩ := bind_eq_ok hlim
+  obtain ⟨dl, hdl, hlim⟩ := bind_eq_ok hlim
   cases Result.ok_injective hlim
-  obtain ⟨b3, _, h⟩ := bind_eq_ok h
+  obtain ⟨b3, hb3, h⟩ := bind_eq_ok h
   obtain ⟨⟨r, en2⟩, hct, h⟩ := bind_eq_ok h
   obtain ⟨r1, hfin, h⟩ := bind_eq_ok h
   obtain ⟨⟨t1, s1⟩, hparts, h⟩ := bind_eq_ok h
@@ -420,7 +443,7 @@ theorem check_declaration_sound (W : World) (hPinD2 : PinD2StringFallback W)
     · obtain ⟨_, _, hfin⟩ := bind_eq_ok hfin
       cases Result.ok_injective hfin
   subst hr
-  obtain ⟨G1, hinv, _, _, _, _⟩ := engine_new_of_store_inv hstore hnew (hw _ _ _ _ _ _ _ hnew)
+  obtain ⟨G1, hinv, _, _, _, _⟩ := engine_new_of_store_inv hstore hnew (hw _ _ _ _ _ hfrozen hb1 hb2 hv hnew)
   have hinv1 := Inv.withBudget (Inv.withDepthLimit hinv dl) b3
   let Δ0 : Ctx :=
     { depth := 0, context := en.s.context.val, params := v.val, scope := en.scope.val,
@@ -428,7 +451,8 @@ theorem check_declaration_sound (W : World) (hPinD2 : PinD2StringFallback W)
   refine ⟨Δ0, rfl, vec_clone_u32_val hv, rfl, rfl, ?_⟩
   rcases check_typed_sound W hPinD2 hinv1 hct with ⟨G2, hp, hcert⟩ | hfb
   · exact .inl ⟨G2, en2, hp.inv, rfl, rfl, hcert⟩
-  · exact .inr hfb
+  · exact .inr ⟨_, ⟨frozen, b1, b2, v, en, i, dl, b3, hfrozen, hb1, hb2, hv, hnew, hi, hdl, hb3, rfl⟩,
+      hfb⟩
 
 #print axioms check_typed_sound
 #print axioms check_declaration_sound
