@@ -545,8 +545,12 @@ impl LspSession {
         let order: Vec<usize> = (layout.deps..layout.names.len()).collect();
         let mut roots: Vec<String> = layout.roots(&order).into_iter().map(str::to_owned).collect();
 
+        // Use the user's shared content-addressed snapshot cache (`~/.cache/leap/snapshots`, unless
+        // `LEAP_BUILD_CACHE` overrides it) so `lake serve` reuses the dependency snapshot and kernel
+        // bootstrap image already built by `leap build` instead of re-ingesting into `projects/`.
+        let cache_source = crate::elab::lean_meta::cache_dir();
         let snap = deps_dir.join("snap");
-        let deps_lease = deps_snapshot_with_progress(&base, &snap, &base.dir, on_progress);
+        let deps_lease = deps_snapshot_with_progress(&base, &snap, &cache_source, on_progress);
         let base_key = base.key();
         let partial_axioms = bincode::deserialize(
             &std::fs::read(snap.join(SET_PARTIAL_AXIOMS)).map_err(|e| (0, e.to_string()))?,
@@ -636,7 +640,7 @@ impl LspSession {
         // both `plan_cache` and `parser_cache` have finished loading/saving.
         let first_export_name = m.st.names.len();
         let parse_path = base.dir.join(super::deps::BUILTIN_PARSER);
-        let export_plan = bincode::serialize(&("lsp-v2", base_key)).expect("lsp parser plan");
+        let export_plan = bincode::serialize(&("plan-v1", base_key)).expect("lsp parser plan");
         let export_key = super::cache::parser_plan(&parse_path, &export_plan);
         let plan_cache = snap.join(format!("parser-plan-{export_key}.bin"));
         let mut pexport =
@@ -733,7 +737,7 @@ impl LspSession {
 
         let kernel_lease = kernel_worker
             .is_ok()
-            .then(|| prepare_dependencies(&mut cx, &base, &base.dir));
+            .then(|| prepare_dependencies(&mut cx, &base, &cache_source));
         cx.unloaded = match kernel_worker {
             Ok(kernel) => {
                 cx.e.m.kernel = Some(kernel);

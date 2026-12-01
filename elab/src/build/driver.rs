@@ -221,10 +221,12 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         _ => inputs.layout(),
     };
     startup_phase("dependency set", &mut phase);
-    // What the build's own dependency caches are kept by: the stock export a file build compares with, or the set.
+    // What the build's own dependency caches are kept by: the stock export a file build compares with, or the user's
+    // shared content-addressed snapshot cache for plan builds (`leap build`, `leap lean`, `lake serve`).
+    let user_cache_source = crate::elab::lean_meta::cache_dir();
     let cache_source = match inputs {
         super::Inputs::Stock { export, .. } => export.as_path(),
-        super::Inputs::Plan { deps, .. } => deps.as_path(),
+        super::Inputs::Plan { .. } => user_cache_source.as_path(),
     };
     let selected = layout.closure(only);
     let mut stripe = Stripe::from_env();
@@ -298,25 +300,22 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         .filter(|(_, pairs)| !pairs.is_empty()).map(|(k, pairs)| (k as u32, pairs)).collect();
     let set_renamed = visible_renames(&set_renames, |_| true);
     let mut modules = crate::modules::Modules::load_cached(&snap, &mut m.st.names, &m.env);
-    for k in layout.deps..layout.names.len() {
-        // A module name as `Name.toString` writes it (`elab.«13407»`).
-        let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
-        let imports: Vec<(u32, bool, bool, bool)> =
-            layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
-        modules.add_module(name, &imports, layout.module[k]);
-    }
-    m.modules = Some(modules);
-    m.info.cache_views(&snap);
-    m.info.plan_views(m.modules.as_ref().expect("the build's modules"),
-        order.iter().map(|&k| k as u32));
-    startup_phase("module visibility", &mut phase);
+    // Load/save the dependency parser export BEFORE interning per-build module names into `m.st.names` so
+    // `Inputs::Plan` builds (`leap build`, `leap lean`) and `lake serve` share the exact same `NameDelta` and
+    // `parser-plan-*.bin` cache entry for a given dependency set.
     let first_export_name = m.st.names.len();
     let bootstrap = parser_bootstrap.map(super::deps::DependencySet::load);
     let bootstrap_parser = bootstrap.as_ref().map(|set| set.dir.join(super::deps::BUILTIN_PARSER));
     let boot_key = bootstrap.as_ref().zip(bootstrap_parser.as_ref()).map(|(set, parser)| {
         super::cache::parser_plan(parser, &set.key())
     });
-    let plan = bincode::serialize(&(&layout.names, &layout.imports, layout.deps, set.key(), &boot_key)).expect("parser module plan");
+    let plan = match inputs {
+        super::Inputs::Plan { .. } if boot_key.is_none() => {
+            bincode::serialize(&("plan-v1", set.key())).expect("parser module plan")
+        }
+        _ => bincode::serialize(&(&layout.names, &layout.imports, layout.deps, set.key(), &boot_key))
+            .expect("parser module plan"),
+    };
     // The builtin state: stock's parser export's, with the project's modules a file build compares with; the
     // set's for a plan's.
     let parse = match inputs {
@@ -345,6 +344,18 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
     });
     drop(plan);
     pexport.omit_empty_dependencies(&layout.names[..layout.deps]);
+    for k in layout.deps..layout.names.len() {
+        // A module name as `Name.toString` writes it (`elab.«13407»`).
+        let name = crate::meta::discr::parse_name(&mut m.st.names, &layout.names[k]);
+        let imports: Vec<(u32, bool, bool, bool)> =
+            layout.imports[k].iter().map(|(j, f)| (*j as u32, f.contains('p'), f.contains('a'), f.contains('m'))).collect();
+        modules.add_module(name, &imports, layout.module[k]);
+    }
+    m.modules = Some(modules);
+    m.info.cache_views(&snap);
+    m.info.plan_views(m.modules.as_ref().expect("the build's modules"),
+        order.iter().map(|&k| k as u32));
+    startup_phase("module visibility", &mut phase);
     let parser_prefixes = {
         let dependency_names: rustc_hash::FxHashSet<&str> = layout.names[..layout.deps].iter().map(String::as_str).collect();
         // Warm each distinct parser prefix once, in first-use order. Module names borrow from the

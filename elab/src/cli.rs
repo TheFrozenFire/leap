@@ -3607,6 +3607,84 @@ fn run_lsp_dep_build(
     Ok(())
 }
 
+/// Return `true` when `.lake/leap/set` already holds up-to-date artifacts for every module in
+/// `visited` (the transitive workspace import closure of an open LSP file) matching the current
+/// dependency set and `UserCache` entries for their sources, settings, and imports.
+fn ws_imports_up_to_date(
+    ws: &Workspace,
+    plan: &Plan,
+    visited: &rustc_hash::FxHashSet<String>,
+) -> bool {
+    if !plan.natives.is_empty() && !ws.state.join("natives.json").is_file() {
+        return false;
+    }
+    let ws_set_dir = ws.set();
+    let Ok(format) = std::fs::read_to_string(ws_set_dir.join("format")) else {
+        return false;
+    };
+    if format.trim() != crate::artifact::hex(&crate::artifact::toolchain()) {
+        return false;
+    }
+    let Ok(manifest) = std::fs::read_to_string(ws_set_dir.join("modules.txt")) else {
+        return false;
+    };
+    let mut ws_entries: Vec<(&str, crate::artifact::Hash)> = Vec::new();
+    for line in manifest.lines() {
+        let Some((module, hex)) = line.split_once(' ') else {
+            return false;
+        };
+        let Ok(hash) = crate::artifact::of_hex(hex) else {
+            return false;
+        };
+        ws_entries.push((module, hash));
+    }
+    let base_dir = if plan.dependencies().is_empty() {
+        ws.base.clone()
+    } else {
+        match ws.dependency_set(plan) {
+            Some(dir) => dir,
+            None => return false,
+        }
+    };
+    let base_set = load_set(&base_dir);
+    let n = base_set.modules.len();
+    if ws_entries.len() < n
+        || ws_entries[..n]
+            .iter()
+            .zip(&base_set.modules)
+            .any(|((name, hash), b)| *name != b.header.module || *hash != b.hash)
+    {
+        return false;
+    }
+    let ws_hashes: rustc_hash::FxHashMap<&str, crate::artifact::Hash> =
+        ws_entries.into_iter().collect();
+    let store = ws_set_dir.join("artifacts");
+    for m in visited {
+        let Some(hash) = ws_hashes.get(m.as_str()) else {
+            return false;
+        };
+        if !crate::artifact::path(&store, hash).is_file() {
+            return false;
+        }
+    }
+    let base_names: rustc_hash::FxHashSet<&str> = base_set.names().collect();
+    let needed_own: Vec<&crate::build::plan::Module> = plan
+        .modules
+        .iter()
+        .filter(|m| visited.contains(&m.name) && !base_names.contains(m.name.as_str()))
+        .collect();
+    if needed_own.is_empty() {
+        return true;
+    }
+    let cache = crate::build::user_cache::UserCache::open();
+    let settings = plan.settings();
+    let Some(hits) = cached_artifacts(&cache, &base_set, &needed_own, &settings) else {
+        return false;
+    };
+    hits.iter()
+        .all(|(name, entry)| ws_hashes.get(name.as_str()) == Some(&entry.artifact))
+}
+
 /// Resolve dependency set, module name, Lake module settings, and natives for an open LSP document,
 /// streaming setup/build progress lines to `on_progress`.
 /// Never exits the process; returns any fatal setup error inside `LspWorkspaceSetup::startup_error`.
@@ -3790,7 +3868,8 @@ pub(crate) fn resolve_lsp_document_with_progress(
     let set_dir = if needed_ws_imports.is_empty() {
         base_toolchain
     } else {
-        let should_build = !matches!(build_mode, crate::lsp::protocol::DependencyBuildMode::Never);
+        let should_build = !matches!(build_mode, crate::lsp::protocol::DependencyBuildMode::Never)
+            && !ws_imports_up_to_date(&ws, &plan, &visited);
         if should_build {
             on_progress("Building dependencies...");
             // Build ONLY the imported modules (never the open file itself) via a child `leap` build
