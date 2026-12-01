@@ -33,7 +33,22 @@ if [ -n "$toolchain" ]; then
     exit 1
   fi
 fi
-python3 -B bench/file-build/dependencies.py "$w" "${args[@]}" 2>&1 | tee "$out/$part/log" || status=$?
+# The build is stopped when its log gets no line for an hour: a hang (workers asleep, which the build's CPU watchdog does
+# not see) would otherwise hold the VM until the lane's runtime limit. It stays in the job's process group, which
+# stopping the job stops.
+tree() { local p; for p in $(ps -o pid= --ppid "$1"); do tree "$p"; done; echo "$1"; }
+PYTHONUNBUFFERED=1 python3 -B bench/file-build/dependencies.py "$w" "${args[@]}" > >(tee "$out/$part/log") 2>&1 &
+build=$!
+while kill -0 "$build" 2> /dev/null; do
+  sleep 60
+  if [ $(($(date +%s) - $(stat -c %Y "$out/$part/log"))) -ge 3600 ]; then
+    echo "deps-part.sh: the build wrote nothing for an hour; stopping it" | tee -a "$out/$part/log" >&2
+    kill -TERM $(tree "$build") 2> /dev/null
+    sleep 30
+    kill -KILL $(tree "$build") 2> /dev/null
+  fi
+done
+wait "$build" || status=$?
 # Only a whole set: one has its module list and its format.
 if [ -s "$w/set/modules.txt" ] && [ -s "$w/set/format" ]; then
   [ -z "$toolchain" ] || printf '%s\n' "$toolchain" > "$w/set/toolchain"
