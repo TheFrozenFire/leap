@@ -214,6 +214,10 @@ pub struct MetaHost<C: Core> {
     info_conv: Option<Box<info::Conv>>,
     /// Metavariable contexts made by info tree conversion, while Lean code can still read them.
     frozen_mctxs: info::FrozenContexts,
+    /// The declaration's last tactic context handed to Lean code's info trees and its projection history, which the
+    /// next live conversion continues.
+    info_projection: Option<info::Projection>,
+    info_history: crate::meta::projection::History,
     /// The `[deprecated_arg]` entries of the declarations whose applications named arguments so far in the module.
     pub(in crate::elab) deprecated_args: FxHashMap<crate::name::Name, Vec<(crate::name::Name, Option<crate::name::Name>)>>,
     /// The Lean terms info tree conversions made of the module's lasting terms (`Store::is_lasting`: stable, without
@@ -1350,6 +1354,8 @@ fn load_rt<C: Core>(images: Images, shared: Option<lean_rt::interp::SharedImport
         info_epoch: 0,
         info_conv: None,
         frozen_mctxs: Default::default(),
+        info_projection: None,
+        info_history: Default::default(),
         deprecated_args: FxHashMap::default(),
         info_lasting_exprs: FxHashMap::default(),
         linter_instructions: [0; 2],
@@ -2793,6 +2799,8 @@ pub(crate) fn restore_frontend_linters<C: Core>(e: &mut Elab<C>, saved: &Fronten
     let Some(mut meta) = Meta::enter(e) else { return };
     let rt = &mut meta.rt;
     rt.host.frozen_mctxs.clear();
+    rt.host.info_projection = None;
+    rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
     for &(r, ref val) in &saved.refs {
@@ -2830,6 +2838,8 @@ pub fn begin_module<C: Core>(e: &mut Elab<C>, file: &str, text: &str, settings: 
     }
     let rt = &mut meta.rt;
     rt.host.frozen_mctxs.clear();
+    rt.host.info_projection = None;
+    rt.host.info_history = Default::default();
     rt.host.deprecated_args.clear();
     rt.host.realization_snapshots.clear();
     for (_, o) in rt.host.info_lasting_exprs.drain() {
@@ -3478,6 +3488,8 @@ pub fn forget_terms<C: Core>() {
         m.rt.host.hs.end_declaration();
         m.rt.host.sync.end_declaration();
         m.rt.host.frozen_mctxs.forget_tactics();
+        m.rt.host.info_projection = None;
+        m.rt.host.info_history = Default::default();
         m.rt.host.term_states.clear();
         m.rt.host.macro_stacks.clear();
     }
