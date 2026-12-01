@@ -242,6 +242,10 @@ PY
       # The suite's temporary files (its fixture projects, and its run cache of a dependency snapshot per fixture module
       # set, tens of GB) in a directory of its own, removed when the part ends or is stopped (run_part's limit), and
       # before it starts after a part that was killed outright.
+      # The tests this revision has (the fixture suite's and the unit tests'): a test the previous run had and this
+      # one lacks was removed, not lost (validate-board.sh).
+      (cd "$tree/elab" && cargo test --release -q --test checkpoints --lib --bins --target-dir target/fixtures -- --list) 2> /dev/null |
+        sed -n 's/: test$//p' | sort -u > "$d/tests.txt"
       tmp=/tmp/leap-fixtures-part
       rm -rf "$tmp"
       mkdir "$tmp"
