@@ -177,3 +177,19 @@ fn compiled_code_is_independent_of_earlier_runs() {
 fn nested_commands_have_their_own_heartbeat_budget() {
     check_project(&[("CompPoly", include_str!("../fixtures/nested_command_heartbeats.lean"))]);
 }
+
+/// The zygote computes only the constants a module's process computed: a closed term of a function the process only
+/// prepared (`pick`'s `loop ()`, which never terminates) stays uncomputed, as Lean's interpreter computes a constant at
+/// its first use.
+#[test]
+fn zygote_leaves_constants_no_process_computed() {
+    let project = fixture(&[
+        ("CompPoly.Data.Bytes.Bias", include_str!("../fixtures/uncomputed_constant_a.lean")),
+        ("CompPoly.Data.Classes.LawfulBEq", include_str!("../fixtures/uncomputed_constant_b.lean")),
+        ("CompPoly.Multilinear.TransformEquiv", include_str!("../fixtures/uncomputed_constant_c.lean")),
+        ("CompPoly", include_str!("../fixtures/uncomputed_constant_root.lean")),
+    ]);
+    let out = project.0.join("out");
+    let stderr = run_build(&project, &out, "CompPoly", &[("LEAP_BUILD_LANES", "2".into())]);
+    assert_eq!(statuses(&out, &stderr).len(), 4, "{stderr}");
+}

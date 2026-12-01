@@ -357,7 +357,7 @@ noncomputable def ofStructure (hstruct : (E.get η).block.IsStructure s₀ c₀)
   fds f := hstruct.projTerm η ls ps₂ f maj
   recFds := hstruct.recursive
   typed := ⟨fun f => hstruct.projType_eq η ls ps₂ f maj ▸
-    hstruct.projTerm_hasType h.block f Γ₂.as.wf h.param hmaj, hstruct.no_recursive.elim⟩
+    hstruct.projTerm_hasType h.block f Γ₂.as.wf h.param hmaj, (hstruct.no_recursive _ _).elim⟩
 
 end CtorInstance
 

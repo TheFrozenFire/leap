@@ -26,7 +26,7 @@ variable (F : CodeAssignment E ℓ)
 noncomputable def indNames {code : IndCode Γ₁} {c : Fin code.toIndHead.nctors}
     {n : Tm_ Γ₁} (hg : code.StructGuard c n) :
     Fin (code.ctorHead c).arity → Tm_ Γ₁ :=
-  Fin.append (Tm.projOfCode hg) hg.witness.struct.no_recursive.elim
+  Fin.append (Tm.projOfCode hg) (hg.witness.struct.no_recursive _ _).elim
 
 noncomputable def indBody {code : IndCode Γ₁} {c : Fin code.toIndHead.nctors}
     {n : Tm_ Γ₁} (T : Domain Γ₁) (X : Domain Γ₁) (hg : code.StructGuard c n) :
@@ -44,7 +44,7 @@ theorem map_indNames (hg : code.StructGuard c n) (σ : Γ₂ ⟶ Γ₁)
   refine Fin.addCases (fun f => ?_) (fun f => ?_) i
   · rw [indNames, indNames, Fin.append_left, Fin.append_left]
     exact Tm.map_projOfCode hg σ f hg'
-  · exact hg.witness.struct.no_recursive.elim f
+  · exact (hg.witness.struct.no_recursive _ _).elim f
 
 theorem pullback_indBody (T X : Domain Γ₁) (hg : code.StructGuard c n) (σ : Γ₂ ⟶ Γ₁)
     (hg' : (code.map ((Tm E ℓ).map σ.op)).StructGuard c

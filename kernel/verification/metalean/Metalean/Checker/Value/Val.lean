@@ -401,7 +401,7 @@ inductive VHead.Rep {ζ : Sigs} (E : Env ζ) {ℓ n : Nat} (Γ : Ctx ζ ℓ 0 n)
       KHead.Denotes E ℓ h H →
       VHead.Rep E Γ (.head h) H.term.wkClosed
   | structProj {pos s f : Nat} {ι : IndSig} {η : Head ζ (.inductive ι)}
-      (hs : s < ι.nsorts) {c : Fin (ι.nctors ⟨s, hs⟩)}
+      (hs : s < ι.nsorts) (hns1 : ι.nsorts = 1) {c : Fin (ι.nctors ⟨s, hs⟩)}
       (hst : (E.get η).block.IsStructure ⟨s, hs⟩ c)
       (hf : f < (ι.ctors ⟨s, hs⟩ c).nfields)
       {fls : Array FLevel} {vps : Array Val} {vmaj : Val}
@@ -575,9 +575,9 @@ theorem VHead.Rep.wkLE {ζ : Sigs} {E : Env ζ} {ℓ n p : Nat} {Γ : Ctx ζ ℓ
   | .head hd => by
     rw [Expr.wkClosed_wkLE]
     exact .head hd
-  | .structProj hs hst hf hlu hls hdls hps hdps hdmaj => by
+  | .structProj hs hns1 hst hf hlu hls hdls hps hdps hdmaj => by
     rw [Expr.wkLE_projTerm]
-    exact .structProj hs hst hf hlu hls hdls hps
+    exact .structProj hs hns1 hst hf hlu hls hdls hps
       (fun i => Val.Rep.wkLE hnp Δ (hdps i)) (Val.Rep.wkLE hnp Δ hdmaj)
   | .natLit hlu => by
     simpa only [Expr.wkLE, Expr.natLit_rename] using VHead.Rep.natLit hlu
@@ -1075,8 +1075,8 @@ theorem VHead.Rep.coherent {ζ : Sigs} {E : Env ζ} {ℓ : Nat} (hE : EnvWF E) :
     rw [hd₁.unique hd₂] at ht₁ ⊢
     exact ht₁
   | .structProj pos s f fls vps vmaj, n, Γ, h₁, h₂, T₁, T₂, hΓ, hr₁, hr₂, ht₁, ht₂ => by
-    cases hr₁ with | structProj hs₁ hst₁ hf₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ hdmaj₁ =>
-    cases hr₂ with | structProj hs₂ hst₂ hf₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ hdmaj₂ =>
+    cases hr₁ with | structProj hs₁ _ hst₁ hf₁ hlu₁ hls₁ hdls₁ hps₁ hdps₁ hdmaj₁ =>
+    cases hr₂ with | structProj hs₂ _ hst₂ hf₂ hlu₂ hls₂ hdls₂ hps₂ hdps₂ hdmaj₂ =>
     have hpair := Option.some.inj (hlu₁.symm.trans hlu₂)
     cases hpair
     obtain rfl := hst₁.ctor_unique ‹Fin _›

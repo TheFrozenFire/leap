@@ -62,11 +62,10 @@ Scope:
 - Non-inductive entries (`.def`, `.opaque`, `.quot`, and `.axiom`) satisfy `True` here;
   axiom-freedom (`¬ IsAxiom entry`) is required separately by `Env.Model.extend` and `Con`.
 - An ordinary inductive block (`ι.nnested = 0`) requires `I.SetSmall E`.
-- A genuinely nested inductive block (`ι.nnested ≠ 0`) requires `I.NestedSupported E`, which
-  demands `1 ≤ I.level` under every valuation; nothing is claimed for nested blocks that can
-  live at level zero (e.g. `Prop` or `Sort u`). -/
+- A genuinely nested inductive block (`ι.nnested ≠ 0`) requires `I.NestedSupported₀ E`, which
+  covers both positive-level and vanishing-level (`Prop`, `Sort u`, `imax`) nested blocks. -/
 @[expose] def Entry.SetSupported {ζ : Sigs} {sig : Sig} (E : Env ζ) : Entry ζ sig → Prop
-  | .inductive (ι := ι) I => I.SetSmall E ∨ (ι.nnested ≠ 0 ∧ I.NestedSupported E)
+  | .inductive (ι := ι) I => I.SetSmall E ∨ (ι.nnested ≠ 0 ∧ I.NestedSupported₀ E)
   | _ => True
 
 inductive Env.Prefix.ForallEnv (p : ∀ {ζ sig}, Env ζ → Entry ζ sig → Prop) :

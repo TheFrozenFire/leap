@@ -75,14 +75,15 @@ structure Projection
   type : E[Γ] ⊢ h.projType η ls ps f maj :
     .sort (((E.get η).block.ctors s c).ordinary f).level{ls}
   result : E[Γ] ⊢ Inductive.motiveResult
-        (h.projectionMotives η ls ps f (.inl s)) h.indices maj ≡
+        (h.projectionMotives η ls ps f maj (.inl s)) h.indices maj ≡
       h.projType η ls ps f maj :
         .sort (((E.get η).block.ctors s c).ordinary f).level{ls}
   term : E[Γ] ⊢ h.projTerm η ls ps f maj : h.projType η ls ps f maj
-  case : E[Γ] ⊢ h.projectionCases η ls ps f
-        (h.projectionMotives η ls ps f) (.inl s) c :
-    E.allCaseFnType η ls ps (h.projectionMotives η ls ps f) (.inl s) c
-  motive (other : ι.SortIdx) : E[Γ] ⊢ h.projectionMotives η ls ps f other :
+  case (other : ι.SortIdx) (otherCtor : Fin (ι.allNctors other)) :
+    E[Γ] ⊢ h.projectionCases η ls ps f maj
+        (h.projectionMotives η ls ps f maj) other otherCtor :
+    E.allCaseFnType η ls ps (h.projectionMotives η ls ps f maj) other otherCtor
+  motive (other : ι.SortIdx) : E[Γ] ⊢ h.projectionMotives η ls ps f maj other :
       E.allMotiveType η ls ps (((E.get η).block.ctors s c).ordinary f).level{ls} other
   iota (fds : Fin (ι.ctors s c).nfields → Expr ζ ℓ n)
       (heq : maj = .ctor η s c ls ps fds h.recursive)
@@ -106,7 +107,7 @@ theorem indices_eq {α : Sort _} (g : Fin (ι.nindices s) → α) : g = h.indice
 
 theorem recursive_eq {α : Sort _} (g : Fin (ι.ctors s c).nrecFields → α) :
     g = h.recursive :=
-  funext h.no_recursive.elim
+  funext (h.no_recursive s c).elim
 
 theorem indType :
     (∀ p, E[Γ] ⊢ ps p : (E.get η).block.paramType ls ps p) →
@@ -142,12 +143,13 @@ theorem projection_spec {n : Nat} {Γ : Ctx ζ ℓ 0 n} {ps : Fin ι.nparams →
     (f : Fin (ι.ctors s c).nfields) :
     Projection E Γ h η ls ps f maj := by
   have hni := Fin.eq_zero_of_isEmpty h.no_indices
-  have hnr := Fin.eq_zero_of_isEmpty h.no_recursive
+  have hnr := Fin.eq_zero_of_isEmpty (h.no_recursive s c)
   let u := (((E.get η).block.ctors s c).ordinary f).level{ls}
-  let ms := h.projectionMotives η ls ps f
-  let mins := h.projectionCases η ls ps f ms
-  have hmsDef : ms = h.projectionMotives η ls ps f := rfl
-  have hminsDef : mins = h.projectionCases η ls ps f ms := rfl
+  have himax : Level.imax u u = u := Level.ext fun ν => by simp [Level.eval_imax, Nat.imax_self]
+  let ms := h.projectionMotives η ls ps f maj
+  let mins := h.projectionCases η ls ps f maj ms
+  have hmsDef : ms = h.projectionMotives η ls ps f maj := rfl
+  have hminsDef : mins = h.projectionCases η ls ps f maj ms := rfl
   have hbody {m : Nat} {Δ : Ctx ζ ℓ 0 m} {qs : Fin ι.nparams → Expr ζ ℓ m}
       {t : Expr ζ ℓ m} (hΔ : E[Δ] ⊢ ok)
       (hqs : ∀ p, E[Δ] ⊢ qs p : (E.get η).block.paramType ls qs p)
@@ -165,10 +167,10 @@ theorem projection_spec {n : Nat} {Γ : Ctx ζ ℓ 0 n} {ps : Fin ι.nparams →
         h.projType η ls (fun p => (qs p).wk) f (.var (Fin.last m)) : .sort u :=
     hbody (hΔ.snoc ⟨_, h.indType hqs⟩) (h.wkParams hqs) (h.varMajor hΔ hqs)
   have hbeta {m : Nat} {Δ : Ctx ζ ℓ 0 m} {qs : Fin ι.nparams → Expr ζ ℓ m}
-      {t : Expr ζ ℓ m} (hΔ : E[Δ] ⊢ ok)
+      {maj' t : Expr ζ ℓ m} (hΔ : E[Δ] ⊢ ok)
       (hqs : ∀ p, E[Δ] ⊢ qs p : (E.get η).block.paramType ls qs p)
       (ht : E[Δ] ⊢ t : .ind η s ls qs h.indices) :
-      E[Δ] ⊢ .app (h.projectionMotives η ls qs f (.inl s)) t ≡
+      E[Δ] ⊢ .app (h.projectionMotives η ls qs f maj' (.inl s)) t ≡
         h.projType η ls qs f t : .sort u := by
     rw [h.projectionMotives_self]
     have hb := Defeq.beta (h.indType hqs) .sortDF (hsnoc hΔ hqs) ht
@@ -194,6 +196,7 @@ theorem projection_spec {n : Nat} {Γ : Ctx ζ ℓ 0 n} {ps : Fin ι.nparams →
       (prior.castLT (prior.isLt.trans f.isLt))).iota gds rfl hgds
     rw [projType_eq_projTypeWith] at hp
     exact hp
+  have hT : E[Γ] ⊢ h.projType η ls ps f maj : .sort u := hbody hΓ hps hmaj
   have hmotive : E[Γ] ⊢ ms (.inl s) : E.allMotiveType η ls ps u (.inl s) := by
     rw [hmsDef, Env.allMotiveType_inl, h.projectionMotives_self, h.motiveType_self]
     exact .lamDF (h.indType hps) .sortDF .sortDF (hsnoc hΓ hps) (hsnoc hΓ hps)
@@ -201,8 +204,21 @@ theorem projection_spec {n : Nat} {Γ : Ctx ζ ℓ 0 n} {ps : Fin ι.nparams →
     cases target with
     | inr a => exact Fin.elim0 (a.cast h.no_nested)
     | inl target =>
-      obtain rfl := h.sort_unique target
-      exact hmotive
+      by_cases ht : target = s
+      · subst ht; exact hmotive
+      · rw [hmsDef, h.projectionMotives_other η ls ps f maj ht, Env.allMotiveType_inl, Inductive.motiveType]
+        have hΔm := hB.allMotiveTele (.inl target) hΓ hps
+        have hTwk : E[Γ ++ (E.get η).block.motiveTele η ls ps target] ⊢
+            (h.projType η ls ps f maj).wkN (ι.nindices target + 1) : .sort u := by
+          simpa using hT.wkN (k := ι.nindices target + 1) (Δ := (E.get η).block.motiveTele η ls ps target)
+        have hTwk2 : E[(Γ ++ (E.get η).block.motiveTele η ls ps target).snoc
+            ((h.projType η ls ps f maj).wkN (ι.nindices target + 1))] ⊢
+            ((h.projType η ls ps f maj).wkN (ι.nindices target + 1)).wk : .sort u :=
+          hTwk.wk _
+        have hArr : E[Γ ++ (E.get η).block.motiveTele η ls ps target] ⊢
+            siblingMotiveBody (h.projType η ls ps f maj) (ι.nindices target + 1) : .sort u := by
+          simpa [siblingMotiveBody, himax] using Defeq.forallEDF hTwk hTwk2 hTwk2
+        exact Ctx.lam_congr (hΔm.appendCtxWF hΓ) hArr
   have hfieldsTele := hB.ordinaryFieldTele s c hps
   have hΓcase := (hB.allCaseTele (.inl s) c hΓ hps hms).appendCtxWF hΓ
   have hcaseParams := (InductiveWF.caseParams_congr s c (ms := ms) · hps)
@@ -223,13 +239,15 @@ theorem projection_spec {n : Nat} {Γ : Ctx ζ ℓ 0 n} {ps : Fin ι.nparams →
     exact .ctorDF (recFieldLevels := fun _ => .zero)
       (fun p => (hcaseParams p).left)
       (fun current => (hcaseOrdinary current).left)
-      h.no_recursive.elim
+      (h.no_recursive s c).elim
       (fun current => hB.ordinaryFieldExpr s c current hcaseParams hcaseOrdinary)
-      h.no_recursive.elim
+      (h.no_recursive s c).elim
       (.indDF (fun p => (hcaseParams p).left) h.no_indices.elim)
   have hcaseMotive : (((ms (.inl s)).wkN (ι.ctors s c).nfields).wkN
         (ι.ctors s c).nrecFields).wkN (ι.ctors s c).nrecFields =
-      h.projectionMotives η ls ((ι.ctors s c).caseParams ps) f (.inl s) := by
+      h.projectionMotives η ls ((ι.ctors s c).caseParams ps) f
+        (((maj.wkN (ι.ctors s c).nfields).wkN (ι.ctors s c).nrecFields).wkN (ι.ctors s c).nrecFields)
+        (.inl s) := by
     simp only [hmsDef, h.projectionMotives_wkN]
     rfl
   have hcaseBeta : E[Γ ++ (E.get η).block.caseTele η ls ps ms s c] ⊢
@@ -241,17 +259,199 @@ theorem projection_spec {n : Nat} {Γ : Ctx ζ ℓ 0 n} {ps : Fin ι.nparams →
       Expr.apps_eq_self_of_zero hni, hcaseRec]
     exact (hbeta hΓcase hcaseParams hcaseMajor).trans
       (hiotaType hΓcase hcaseParams hcaseMajor hcaseOrdinary)
-  have hcase : E[Γ] ⊢ mins (.inl s) c : E.allCaseFnType η ls ps ms (.inl s) c :=
-    Ctx.lam_congr hΓcase (.defeqDF hcaseBeta.symm (hcaseOrdinary f))
+  have hcase : E[Γ] ⊢ mins (.inl s) c : E.allCaseFnType η ls ps ms (.inl s) c := by
+    rw [hminsDef]
+    simp only [projectionCases, ↓reduceDIte]
+    exact Ctx.lam_congr hΓcase (.defeqDF hcaseBeta.symm (hcaseOrdinary f))
   have hmins : ∀ target targetCtor, E[Γ] ⊢ mins target targetCtor :
       E.allCaseFnType η ls ps ms target targetCtor :=
     fun target targetCtor => by
       cases target with
       | inr a => exact Fin.elim0 (a.cast h.no_nested)
       | inl target =>
-        obtain rfl := h.sort_unique target
-        obtain rfl := h.ctor_unique targetCtor
-        exact hcase
+        by_cases ht : target = s
+        · subst ht
+          obtain rfl := h.ctor_unique targetCtor
+          exact hcase
+        · rw [hminsDef, h.projectionCases_other η ls ps ms f maj ht targetCtor, Env.allCaseFnType_inl,
+            Inductive.caseFnType]
+          have hΔc := hB.allCaseTele (.inl target) targetCtor hΓ hps hms
+          have hΓc := hΔc.appendCtxWF hΓ
+          let nf := (ι.ctors target targetCtor).nfields
+          let nr := (ι.ctors target targetCtor).nrecFields
+          let Tc := (((h.projType η ls ps f maj).wkN nf).wkN nr).wkN nr
+          have hTc : E[Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor] ⊢ Tc : .sort u := by
+            have h1 := ((hT.wkN (Δ := ((E.get η).block.ctors target targetCtor).ordinaryFieldTele η ls ps)).wkN
+              (Δ := ((E.get η).block.ctors target targetCtor).recursiveFieldTeleAux (E.get η).block η ls
+                (fun i => (ps i).wkN nf) (Expr.boundVars n nf 0) nr (le_refl _))).wkN
+              (Δ := ((E.get η).block.ctors target targetCtor).ihTele η ls ps ms)
+            simpa [Inductive.caseTele, Ctor.fieldTele, Tele.append_assoc, Tc, nf, nr] using h1
+          have hTcWk : E[(Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor).snoc Tc] ⊢
+              Tc.wk : .sort u :=
+            hTc.wk Tc
+          have hvar : E[(Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor).snoc Tc] ⊢
+              .var (Fin.last _) : Tc.wk := by
+            have hΓc' : E[(Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor).snoc Tc] ⊢ ok :=
+              hΓc.snoc ⟨_, hTc⟩
+            simpa [Ctx.get_last, Expr.wk] using hΓc'.var (Fin.last _)
+          have hid : E[Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor] ⊢
+              siblingCaseBody (h.projType η ls ps f maj) nf nr : .forallE Tc Tc.wk :=
+            Defeq.lamDF hTc hTcWk hTcWk hvar hvar
+          have hcpT := (InductiveWF.caseParams_congr target targetCtor (ms := ms) · hps)
+          have hcoT := (hB.caseOrdinary_typed target targetCtor (ms := ms) · hps)
+          have hσord := Ctor.forall_ordinarySubst le_rfl hcpT hcoT
+          have hidxT : ∀ i : Fin (ι.nindices target),
+              E[Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor] ⊢
+                ((E.get η).block.ctors target targetCtor).targetIndex ls
+                  ((ι.ctors target targetCtor).caseParams ps) (ι.ctors target targetCtor).caseOrdinary i :
+                (E.get η).block.indexType ls target ((ι.ctors target targetCtor).caseParams ps)
+                  (((E.get η).block.ctors target targetCtor).targetIndex ls
+                    ((ι.ctors target targetCtor).caseParams ps) (ι.ctors target targetCtor).caseOrdinary) i :=
+            fun i => hB.targetIndex target targetCtor i hσord
+          have hctorT : E[Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor] ⊢
+              .ctor η target targetCtor ls ((ι.ctors target targetCtor).caseParams ps)
+                (ι.ctors target targetCtor).caseOrdinary (ι.ctors target targetCtor).caseRecursive :
+              .ind η target ls ((ι.ctors target targetCtor).caseParams ps)
+                (((E.get η).block.ctors target targetCtor).targetIndex ls
+                  ((ι.ctors target targetCtor).caseParams ps) (ι.ctors target targetCtor).caseOrdinary) :=
+            .ctorDF (recFieldLevels := fun _ => .zero)
+              (fun p => (hcpT p).left)
+              (fun current => (hcoT current).left)
+              (h.no_recursive target targetCtor).elim
+              (fun current => hB.ordinaryFieldExpr target targetCtor current hcpT hcoT)
+              (h.no_recursive target targetCtor).elim
+              (.indDF (fun p => (hcpT p).left) hidxT)
+          have hΔmT := hB.allMotiveTele (.inl target) hΓc hcpT
+          have hTcM : E[(Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor) ++
+              (E.get η).block.motiveTele η ls ((ι.ctors target targetCtor).caseParams ps) target] ⊢
+              siblingMotiveBody Tc (ι.nindices target + 1) : .sort u := by
+            have hw1 : E[(Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor) ++
+                (E.get η).block.motiveTele η ls ((ι.ctors target targetCtor).caseParams ps) target] ⊢
+                Tc.wkN (ι.nindices target + 1) : .sort u := by
+              simpa using hTc.wkN (k := ι.nindices target + 1) (Δ := (E.get η).block.motiveTele η ls
+                ((ι.ctors target targetCtor).caseParams ps) target)
+            have hw2 : E[((Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor) ++
+                (E.get η).block.motiveTele η ls ((ι.ctors target targetCtor).caseParams ps) target).snoc
+                (Tc.wkN (ι.nindices target + 1))] ⊢
+                (Tc.wkN (ι.nindices target + 1)).wk : .sort u :=
+              hw1.wk _
+            simpa [siblingMotiveBody, himax] using Defeq.forallEDF hw1 hw2 hw2
+          let xsT : Fin (ι.nindices target + 1) → Expr ζ ℓ (n + nf + nr + nr) :=
+            Fin.snoc
+              (((E.get η).block.ctors target targetCtor).targetIndex ls
+                ((ι.ctors target targetCtor).caseParams ps) (ι.ctors target targetCtor).caseOrdinary)
+              (.ctor η target targetCtor ls ((ι.ctors target targetCtor).caseParams ps)
+                (ι.ctors target targetCtor).caseOrdinary (ι.ctors target targetCtor).caseRecursive)
+          have hxsT : ∀ p : Fin (ι.nindices target + 1),
+              E[Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor] ⊢ xsT p :
+                (((E.get η).block.motiveTele η ls ((ι.ctors target targetCtor).caseParams ps) target).entry
+                  (by omega) (by omega)).subst
+                  (Fin.append Subst.id fun prev : Fin p.val => xsT (prev.castLE p.isLt.le)) := by
+            intro p
+            refine Fin.lastCases ?_ ?_ p
+            · simp only [Inductive.motiveTele, Ctx.entry, Fin.val_last, ↓reduceDIte]
+              have hxsLast : xsT (Fin.last (ι.nindices target)) =
+                  .ctor η target targetCtor ls ((ι.ctors target targetCtor).caseParams ps)
+                    (ι.ctors target targetCtor).caseOrdinary (ι.ctors target targetCtor).caseRecursive :=
+                Fin.snoc_last _ _
+              rw [hxsLast]
+              have hsubInd : (Expr.ind η target ls
+                  (fun q => (((ι.ctors target targetCtor).caseParams ps) q).wkN (ι.nindices target))
+                  (fun i => .var ⟨n + nf + nr + nr + i.val, by omega⟩)).subst
+                  (Fin.append Subst.id fun prev : Fin (ι.nindices target) =>
+                    xsT (prev.castLE (Nat.le_succ _))) =
+                  .ind η target ls ((ι.ctors target targetCtor).caseParams ps)
+                    (((E.get η).block.ctors target targetCtor).targetIndex ls
+                      ((ι.ctors target targetCtor).caseParams ps) (ι.ctors target targetCtor).caseOrdinary) := by
+                simp only [Expr.subst]
+                congr 1
+                · funext q
+                  rw [Expr.wkN_eq_rename, Expr.rename_subst]
+                  have hc : Subst.precomp (Fin.append Subst.id fun prev : Fin (ι.nindices target) =>
+                      xsT (prev.castLE (Nat.le_succ _))) (Ren.wkN (ι.nindices target)) = Subst.id := by
+                    funext v; simp [Subst.precomp, Ren.wkN, Fin.append_left]
+                  rw [hc, Expr.subst_id]
+                · funext i
+                  have hv : (⟨n + nf + nr + nr + i.val, by omega⟩ : Fin (n + nf + nr + nr + ι.nindices target)) =
+                      Fin.natAdd (n + nf + nr + nr) i := rfl
+                  rw [hv, Fin.append_right]
+                  change xsT i.castSucc = _
+                  simp only [xsT, Fin.snoc_castSucc]
+              rw [hsubInd]
+              exact hctorT
+            · intro i
+              simp only [Inductive.motiveTele, Ctx.entry, Fin.val_castSucc,
+                Nat.add_left_cancel_iff, i.isLt.ne, ↓reduceDIte]
+              have hxsCast : xsT i.castSucc =
+                  ((E.get η).block.ctors target targetCtor).targetIndex ls
+                    ((ι.ctors target targetCtor).caseParams ps) (ι.ctors target targetCtor).caseOrdinary i :=
+                Fin.snoc_castSucc _ _ i
+              rw [hxsCast]
+              have hidxEnt : ((E.get η).block.indexTele ls target ((ι.ctors target targetCtor).caseParams ps)).entry
+                  (p := n + nf + nr + nr + i.val) (by omega) (by omega) =
+                  (((E.get η).block.indices target).proj i){ls}.subst
+                    (Fin.append (fun p => (((ι.ctors target targetCtor).caseParams ps) p).wkN i.val)
+                      (Expr.boundVars (n + nf + nr + nr) i.val 0)) := by
+                unfold Inductive.indexTele
+                rw [Ctx.entry_substN _ _ _ i.val (by omega) (by omega) (by omega) (by omega),
+                  ← Ctx.entry_instL, Subst.liftN_eq_append, Ctx.proj_eq_entry]
+              rw [hidxEnt, Expr.subst_subst]
+              have hsubIdx : Subst.comp
+                  (Fin.append (fun p => (((ι.ctors target targetCtor).caseParams ps) p).wkN i.val)
+                    (Expr.boundVars (n + nf + nr + nr) i.val 0))
+                  (Fin.append Subst.id fun prev : Fin i.val => xsT (prev.castLE i.castSucc.isLt.le)) =
+                  Fin.append ((ι.ctors target targetCtor).caseParams ps)
+                    (fun prev : Fin i.val =>
+                      ((E.get η).block.ctors target targetCtor).targetIndex ls
+                        ((ι.ctors target targetCtor).caseParams ps) (ι.ctors target targetCtor).caseOrdinary
+                        (prev.castLE i.isLt.le)) := by
+                funext v
+                cases v using Fin.addCases with
+                | left p =>
+                  simp only [Subst.comp, Fin.append_left]
+                  rw [Expr.wkN_eq_rename, Expr.rename_subst]
+                  have hc : Subst.precomp
+                      (Fin.append Subst.id fun prev : Fin i.val => xsT (prev.castLE i.castSucc.isLt.le))
+                      (Ren.wkN i.val) = Subst.id := by
+                    funext w; simp [Subst.precomp, Ren.wkN, Fin.append_left]
+                  rw [hc, Expr.subst_id]
+                | right prev =>
+                  simp only [Subst.comp, Fin.append_right, Expr.boundVars, Expr.subst,
+                    Fin.castAdd_zero, Fin.cast_refl, id_eq]
+                  rw [Fin.append_right]
+                  change xsT (prev.castLE i.isLt.le).castSucc = _
+                  simp only [xsT, Fin.snoc_castSucc]
+              rw [hsubIdx]
+              exact hidxT i
+          have hcaseMotiveOther :
+              (((ms (.inl target)).wkN nf).wkN nr).wkN nr =
+                Ctx.lam (siblingMotiveBody Tc (ι.nindices target + 1))
+                  ((E.get η).block.motiveTele η ls ((ι.ctors target targetCtor).caseParams ps) target) := by
+            rw [hmsDef, h.projectionMotives_wkN, h.projectionMotives_wkN, h.projectionMotives_wkN,
+              h.projectionMotives_other η ls _ f _ ht]
+            congr 1
+            have hTcEq : h.projType η ls
+                (fun param => (((ps param).wkN nf).wkN nr).wkN nr) f (((maj.wkN nf).wkN nr).wkN nr) = Tc := by
+              simp only [Tc, Expr.wkN_eq_subst, projType_subst]
+            rw [hTcEq]
+          have hcaseBetaOther :
+              E[Γ ++ (E.get η).block.caseTele η ls ps ms target targetCtor] ⊢
+                (E.get η).block.caseType η ls ps ms target targetCtor ≡ .forallE Tc Tc.wk : .sort u := by
+            rw [Inductive.caseType, Inductive.motiveResult, hcaseMotiveOther]
+            have happs :
+                ((Ctx.lam (siblingMotiveBody Tc (ι.nindices target + 1))
+                  ((E.get η).block.motiveTele η ls ((ι.ctors target targetCtor).caseParams ps) target)).apps
+                  (((E.get η).block.ctors target targetCtor).targetIndex ls
+                    ((ι.ctors target targetCtor).caseParams ps) (ι.ctors target targetCtor).caseOrdinary)).app
+                  (.ctor η target targetCtor ls ((ι.ctors target targetCtor).caseParams ps)
+                    (ι.ctors target targetCtor).caseOrdinary (ι.ctors target targetCtor).caseRecursive) =
+                (Ctx.lam (siblingMotiveBody Tc (ι.nindices target + 1))
+                  ((E.get η).block.motiveTele η ls ((ι.ctors target targetCtor).caseParams ps) target)).apps xsT := by
+              rw [Expr.apps_last]
+              simp [xsT]
+            rw [happs]
+            simpa [siblingMotiveBody_subst_append] using Ctx.lam_applyFamily hΓc hΔmT hxsT hTcM
+          exact Ctx.lam_congr hΓc (.defeqDF hcaseBetaOther.symm hid)
   have hresult : E[Γ] ⊢ Inductive.motiveResult (ms (.inl s)) h.indices maj ≡
         h.projType η ls ps f maj : .sort u := by
     rw [Inductive.motiveResult, hmsDef, Expr.apps_eq_self_of_zero hni]
@@ -266,7 +466,7 @@ theorem projection_spec {n : Nat} {Γ : Ctx ζ ℓ 0 n} {ps : Fin ι.nparams →
       (fun p => (hps p).left) (fun target => (hms target).left)
       (fun target targetCtor => (hmins target targetCtor).left)
       h.no_indices.elim hmaj.left hresultTy)
-  refine ⟨hresult.right, hresult, hterm, hcase, hms, ?_⟩
+  refine ⟨hresult.right, hresult, hterm, hmins, hms, ?_⟩
   intro fds rfl hfields
   have htargetIdx : (fun i =>
       ((E.get η).block.ctors s c).targetIndex ls ps fds i) = h.indices :=
@@ -305,7 +505,7 @@ theorem projection_spec {n : Nat} {Γ : Ctx ζ ℓ 0 n} {ps : Fin ι.nparams →
   have htypeToOrd := htypeIota.trans (hiotaType hΓ hps hmaj hfields)
   have hiota := Defeq.iota (h.recAllowed_field ls f) hps hms hmins
     (fun current => by simpa [projTypeWith] using hfields current)
-    h.no_recursive.elim htypeToOrd.left hlhs
+    (h.no_recursive s c).elim htypeToOrd.left hlhs
     (.defeqDF htypeToOrd.symm hrhsEq.left)
   rw [h.projTerm_eq_recr, ← htargetIdx]
   exact .defeqDF htypeIota (hiota.trans (.defeqDF htypeToOrd.symm hrhsEq))
@@ -401,10 +601,10 @@ theorem rebuildTerm_hasType (is : Fin (ι.nindices s) → Expr ζ ℓ n) :
     exact hf
   have hrebuild := Defeq.ctorDF
     (recFds₁ := h.recursive) (recFds₂ := h.recursive)
-    (recFieldLevels := h.no_recursive.elim)
-    hps hfields h.no_recursive.elim
+    (recFieldLevels := (h.no_recursive s c).elim)
+    hps hfields (h.no_recursive s c).elim
     (fun f => hB.ordinaryFieldExpr s c f hps hfields)
-    h.no_recursive.elim
+    (h.no_recursive s c).elim
     (Defeq.indDF hps h.no_indices.elim)
   have hindices : ((E.get η).block.ctors s c).targetIndex ls ps
       (h.projTerm η ls ps · maj) = is :=

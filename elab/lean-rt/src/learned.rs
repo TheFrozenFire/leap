@@ -33,8 +33,9 @@ pub(crate) fn note_decoded(decl: O) {
     if LEARNING.load(Ordering::Relaxed) { DECODED.lock().unwrap().push(decl as usize); }
 }
 
-/// A function a process learned: its encoded name, and the address of the declaration it added (0 for none).
-pub type Learned = (Vec<u8>, usize);
+/// A function a process learned: its encoded name, the address of the declaration it added (0 for none), and whether
+/// it computed the function's value (a constant).
+pub type Learned = (Vec<u8>, usize, bool);
 
 impl<H: Host> Rt<H> {
     /// Start recording what this process learns: call right after the fork.
@@ -64,19 +65,22 @@ impl<H: Host> Rt<H> {
     /// it computed (address 0).
     pub fn learned(&self) -> Vec<Learned> {
         let Some(l) = &self.learning else { return Vec::new() };
+        let computed: rustc_hash::FxHashSet<u32> = l.computed.iter().copied().collect();
         let mut seen = rustc_hash::FxHashSet::default();
         let mut out = Vec::new();
         for &(f, d) in &l.decls {
             let name = encode_name(self.fns[f as usize].name);
-            if seen.insert(name.clone()) { out.push((name, d as usize)); }
+            if seen.insert(name.clone()) { out.push((name, d as usize, computed.contains(&f))); }
         }
-        let functions = l.coded.iter().filter(|&&f| self.preparable(f)).chain(&l.computed).map(|&f| self.fns[f as usize].name);
+        for &f in l.coded.iter().filter(|&&f| self.preparable(f)).chain(&l.computed) {
+            let name = encode_name(self.fns[f as usize].name);
+            if seen.insert(name.clone()) { out.push((name, 0, computed.contains(&f))); }
+        }
         // A declaration's first field is its name, in both of its constructors.
         let decoded: Vec<usize> = std::mem::take(&mut *DECODED.lock().unwrap());
-        let signatures = decoded.iter().map(|&d| unsafe { ctor_get(d as O, 0) });
-        for n in functions.chain(signatures) {
-            let name = encode_name(n);
-            if seen.insert(name.clone()) { out.push((name, 0)); }
+        for &d in &decoded {
+            let name = encode_name(unsafe { ctor_get(d as O, 0) });
+            if seen.insert(name.clone()) { out.push((name, 0, false)); }
         }
         out
     }
@@ -90,11 +94,12 @@ impl<H: Host> Rt<H> {
     /// Take what forked processes learned: add each declaration at an address `inherited` passes (memory this process
     /// mapped before the fork, so the same object there) whose name is the one learned, decode each function's
     /// signature, prepare the code of each function with a declaration and no code yet, and compute each constant
-    /// without an initializer (as stock's module initialization computes them all): one that fails is left to the
-    /// processes, as before. Returns the declarations added and the functions prepared.
+    /// without an initializer that a process computed: one that fails is left to the processes, as before. A constant
+    /// no process computed stays uncomputed, as Lean's interpreter computes a constant at its first use: a closed term
+    /// of a function never called may not terminate. Returns the declarations added and the functions prepared.
     pub fn absorb(&mut self, learned: &[Learned], inherited: &mut dyn FnMut(O) -> bool) -> (usize, usize) {
         let (mut added, mut prepared) = (0, 0);
-        for (name, addr) in learned {
+        for (name, addr, computed) in learned {
             let d = *addr as O;
             let f = if *addr != 0 && inherited(d) && unsafe { tag(d) <= 1 && crate::native::encoded_is(name.as_ptr(), ctor_get(d, 0)) } {
                 let f = self.fun_id(unsafe { ctor_get(d, 0) });
@@ -116,7 +121,7 @@ impl<H: Host> Rt<H> {
                 self.code_of(f);
                 prepared += 1;
             }
-            if self.computable(f) {
+            if *computed && self.computable(f) {
                 // A constant's value is persistent, or shared with a reference for each use.
                 if let Ok(v) = self.constant(f) { self.release_constant_use(f, v); }
             }

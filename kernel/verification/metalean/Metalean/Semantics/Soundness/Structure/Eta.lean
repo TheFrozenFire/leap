@@ -52,7 +52,7 @@ theorem structure_projection_properties
     have hresult := (hs.projection_spec hB Γ.as.wf hps pmaj.typed f).result
     have hp : RawInterpretationProperties Γ (hs.projTerm η ls ps f maj) ∧
         HasFixedness Γ (hs.projTerm η ls ps f maj)
-          (Inductive.motiveResult (hs.projectionMotives η ls ps f (.inl s)) hs.indices maj) := by
+          (Inductive.motiveResult (hs.projectionMotives η ls ps f maj (.inl s)) hs.indices maj) := by
       rw [hs.projTerm_eq_recr]
       cases hrel : Level.rel (((E₂.get η).block.ctors s c).ordinary f).level{ls} with
       | false =>
