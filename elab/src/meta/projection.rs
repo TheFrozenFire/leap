@@ -534,4 +534,93 @@ mod tests {
         assert_eq!(project(&live_with_local1).fvar_assignments.get(&live_id), Some(&local1));
         assert!(project(&initial).fvar_assignments.is_empty());
     }
+
+    #[test]
+    fn incremental_fvar_history_matches_fresh_and_shares_across_syncs() {
+        let mut m = Meta::new(Store::empty(), Env::new(Vec::new()), Default::default());
+        let prop = m.st.prop();
+        let local1 = m.push_local_raw(crate::name::Name::ANON, prop, None, crate::expr::BI::Default);
+        let local2 = m.push_local_raw(crate::name::Name::ANON, prop, None, crate::expr::BI::Default);
+        let mut ids = Vec::new();
+        for _ in 0..8 {
+            let mv = m.new_mvar(prop, MKind::Natural);
+            let E::MVar(id) = m.st.get(mv) else { unreachable!() };
+            ids.push(id);
+        }
+
+        let mut inc = History::default();
+        let check_all = |m: &mut Meta, inc: &mut History, versions: &[TacticVersion]| {
+            let mut fresh = History::default();
+            for v in versions {
+                let got = v.project(m, inc, vec![], &[]).fvar_assignments;
+                let expected = v.project(m, &mut fresh, vec![], &[]).fvar_assignments;
+                assert_eq!(got, expected);
+            }
+        };
+
+        let mut versions = vec![TacticVersion::capture(&mut m)];
+        m.assign(ids[0], local1);
+        let v1 = TacticVersion::capture(&mut m);
+        versions.push(v1.clone());
+        let map_v1 = v1.project(&mut m, &mut inc, vec![], &[]).fvar_assignments;
+        assert_eq!(map_v1.get(&ids[0]), Some(&local1));
+
+        // Non-fvar assignments must preserve `im::OrdMap` pointer identity across syncs.
+        m.assign(ids[1], prop);
+        let one = m.st.lv.succ(Level(0));
+        let sort1 = m.st.sort(one);
+        m.set_assignment(ids[1], sort1);
+        let v2 = TacticVersion::capture(&mut m);
+        versions.push(v2.clone());
+        let map_v2 = v2.project(&mut m, &mut inc, vec![], &[]).fvar_assignments;
+        assert!(map_v1.ptr_eq(&map_v2));
+
+        // Multiple mutations to the same mvar in one sync window (fvar -> fvar2 -> non-fvar, and non-fvar -> fvar).
+        let cp1 = m.save();
+        m.assign(ids[2], local1);
+        let v_mid = TacticVersion::capture(&mut m);
+        versions.push(v_mid);
+        m.set_assignment(ids[2], local2);
+        m.reassign_pub(ids[2], prop);
+        m.assign(ids[3], prop);
+        m.set_assignment(ids[3], local2);
+        let v3 = TacticVersion::capture(&mut m);
+        versions.push(v3);
+        check_all(&mut m, &mut inc, &versions);
+
+        // Shallow rollback, advance, then deeper rollback across already-synced prefix.
+        let cp2 = m.save();
+        m.assign(ids[4], local1);
+        let p_branch = m.point();
+        versions.push(TacticVersion::capture(&mut m));
+        check_all(&mut m, &mut inc, &versions);
+
+        m.restore(cp2);
+        m.assign(ids[5], local2);
+        versions.push(TacticVersion::capture(&mut m));
+        check_all(&mut m, &mut inc, &versions);
+
+        m.restore(cp1);
+        m.assign(ids[2], local2);
+        versions.push(TacticVersion::capture(&mut m));
+        check_all(&mut m, &mut inc, &versions);
+
+        // World switch via `goto_point` (rollback + replay) stays in sync.
+        m.goto_point(&p_branch);
+        versions.push(TacticVersion::capture(&mut m));
+        check_all(&mut m, &mut inc, &versions);
+
+        // External invalidation (`bump_epoch`) and full `reset` rebuild cleanly.
+        m.bump_epoch();
+        check_all(&mut m, &mut inc, &versions);
+
+        m.reset();
+        let prop = m.st.prop();
+        let local3 = m.push_local_raw(crate::name::Name::ANON, prop, None, crate::expr::BI::Default);
+        let mv = m.new_mvar(prop, MKind::Natural);
+        let E::MVar(new_id) = m.st.get(mv) else { unreachable!() };
+        m.assign(new_id, local3);
+        let after_reset = TacticVersion::capture(&mut m);
+        check_all(&mut m, &mut inc, &[after_reset]);
+    }
 }

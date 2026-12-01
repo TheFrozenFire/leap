@@ -2700,6 +2700,10 @@ impl Meta {
         *self.state_ids.last().unwrap()
     }
     #[inline]
+    pub(super) fn root_state_id(&self) -> u64 {
+        self.state_ids[0]
+    }
+    #[inline]
     fn push_trail(&mut self, undo: Undo, changes_state: bool) {
         self.trail.push(undo);
         let next = if changes_state {
@@ -2906,10 +2910,14 @@ impl Meta {
             Undo::LAssign(m, Some(_)) | Undo::LReassign(m, _) | Undo::LRedeclare(m, _) => m >= s.lmvars,
         })
     }
+    /// The lowest point the trail went down to since `(undo_epoch, trail_len)`.
+    pub(super) fn unchanged_trail_prefix(&self, undo_epoch: u64, trail_len: usize) -> usize {
+        let first = self.undo_floors.partition_point(|&(e, _)| e <= undo_epoch);
+        self.undo_floors.get(first).map_or(trail_len, |&(_, t)| t.min(trail_len)).min(self.trail.len())
+    }
     /// The lowest point the trail went down to since `s` was saved.
     fn floor_since(&self, s: &Saved) -> usize {
-        let first = self.undo_floors.partition_point(|&(e, _)| e <= s.undo);
-        self.undo_floors.get(first).map_or(s.trail, |&(_, t)| t.min(s.trail)).min(self.trail.len())
+        self.unchanged_trail_prefix(s.undo, s.trail)
     }
     /// The current state as a point.
     pub fn point(&mut self) -> Rc<Point> {
