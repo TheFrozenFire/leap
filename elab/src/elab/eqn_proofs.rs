@@ -166,9 +166,6 @@ impl<C: Core> Elab<C> {
     /// through `allRealizations`. Non-reserved realizations made in an asynchronous proof stay on that proof branch.
     pub(super) fn realized_export(&mut self, for_const: Name, c: &Const, lean_reserved: bool) -> Exported {
         let async_proof = self.async_proof || self.async_context;
-        if std::env::var_os("LEAP_DEBUG_REALIZED_EXPORT").is_some() {
-            eprintln!("[realized_export] {} for {} module_file {} async_proof {} async_context {} exporting {}", self.m.st_ref().names.display(c.name), self.m.st_ref().names.display(for_const), self.module_file, self.async_proof, self.async_context, self.exporting());
-        }
         if !self.module_file && !async_proof {
             return Exported::AsIs;
         }
