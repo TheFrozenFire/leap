@@ -25,8 +25,8 @@ namespace Layered.Check
 variable {rows : U32 → Option env.Decl}
 
 /-- What quoting keeps: `Inv` in the engine's own world, `OuterOK`, a store, ghost state and term
-arenas that only grow, and the engine's environment, context, known constants, checker locals and
-binder depth. -/
+arenas that only grow, a world that only grows, and the engine's environment, context, known
+constants, checker locals and binder depth. -/
 structure QuotePost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en en' : nbe.Engine)
     (G' : Ghost) : Prop where
   inv : Inv (engineWorld en') G' Δ en'
@@ -41,34 +41,37 @@ structure QuotePost (rows : U32 → Option env.Decl) (G : Ghost) (Δ : Ctx) (en 
   known : en'.known = en.known
   locals : en'.locals = en.locals
   d : en'.d = en.d
+  wx : WorldExtends (engineWorld en) (engineWorld en')
 
 theorem QuotePost.refl {G : Ghost} {Δ : Ctx} {en : nbe.Engine} (hinv : Inv (engineWorld en) G Δ en)
     (ho : OuterOK rows en) : QuotePost rows G Δ en en G :=
   ⟨hinv, ho, .refl _, .refl _ _, ArenaExtends.refl _, ArenaExtends.refl _, ArenaExtends.refl _,
-    rfl, rfl, rfl, rfl, rfl⟩
+    rfl, rfl, rfl, rfl, rfl, WorldExtends.refl _⟩
 
 theorem QuotePost.trans {G G1 G2 : Ghost} {Δ : Ctx} {en en1 en2 : nbe.Engine}
     (h1 : QuotePost rows G Δ en en1 G1) (h2 : QuotePost rows G1 Δ en1 en2 G2) :
     QuotePost rows G Δ en en2 G2 :=
   ⟨h2.inv, h2.outer, h1.ext.trans h2.ext, h1.ghost.trans h2.ghost h1.ext, h1.xN.trans h2.xN,
     h1.xL.trans h2.xL, h1.xM.trans h2.xM, h2.env.trans h1.env, h2.context.trans h1.context,
-    h2.known.trans h1.known, h2.locals.trans h1.locals, h2.d.trans h1.d⟩
+    h2.known.trans h1.known, h2.locals.trans h1.locals, h2.d.trans h1.d, h1.wx.trans h2.wx⟩
 
 /-- An engine call in the engine's world. -/
 theorem QuotePost.of_engine {G G' : Ghost} {Δ : Ctx} {en en' : nbe.Engine} (ho : OuterOK rows en)
     (hp : EnginePost (engineWorld en) G Δ en en' G') : QuotePost rows G Δ en en' G' := by
   obtain ⟨ho', hW⟩ := ho.of_post hp
   refine ⟨hW ▸ hp.inv, ho', hp.ext, hp.ghost, ?_, ?_, ?_, hp.sameEnv, hp.sameSynContext, hp.sameKnown,
-    hp.sameLocalsVec, hp.sameD⟩ <;> rw [hp.sameT] <;> exact ArenaExtends.refl _
+    hp.sameLocalsVec, hp.sameD, by rw [hW]; exact WorldExtends.refl _⟩ <;> rw [hp.sameT] <;>
+    exact ArenaExtends.refl _
 
 /-- A term store write. -/
 theorem QuotePost.of_terms {G : Ghost} {Δ : Ctx} {en : nbe.Engine} {t' : term.Terms}
     (hinv : Inv (engineWorld { en with t := t' }) G Δ { en with t := t' })
     (ho : OuterOK rows { en with t := t' })
     (hxN : ArenaExtends en.t.scope.nodes t'.scope.nodes) (hxL : ArenaExtends en.t.u.levels t'.u.levels)
-    (hxM : ArenaExtends en.t.scope.«meta» t'.scope.«meta») :
+    (hxM : ArenaExtends en.t.scope.«meta» t'.scope.«meta»)
+    (hX : WorldExtends (engineWorld en) (engineWorld { en with t := t' })) :
     QuotePost rows G Δ en { en with t := t' } G :=
-  ⟨hinv, ho, .refl _, .refl _ _, hxN, hxL, hxM, rfl, rfl, rfl, rfl, rfl⟩
+  ⟨hinv, ho, .refl _, .refl _ _, hxN, hxL, hxM, rfl, rfl, rfl, rfl, rfl, hX⟩
 
 /-- A run on an engine whose binder and recursion depths were set, followed by setting them again. -/
 theorem QuotePost.redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x y z w : U32}
@@ -76,7 +79,7 @@ theorem QuotePost.redepth {G G' : Ghost} {Δ : Ctx} {en e0 en' : nbe.Engine} {x 
     QuotePost rows G Δ en { en' with d := w, depth := z } G' := by
   subst h0 hw
   exact ⟨h.inv.with_depths en.d z, h.outer.with_depths en.d z, h.ext, h.ghost, h.xN, h.xL, h.xM, h.env,
-    h.context, h.known, h.locals, rfl⟩
+    h.context, h.known, h.locals, rfl, h.wx⟩
 
 /-- A quoted term lies in the written store. -/
 def QuoteOut (r : core.result.Result U32 nbe.Failure) (en' : nbe.Engine) : Prop :=
@@ -175,8 +178,8 @@ theorem QuotePost.node (hF : NativeAuthorizedFrame) {G : Ghost} {Δ : Ctx} {en :
     (hr : RawOfNode (arenaCell en.t.scope.nodes) n r) (hfree : ∀ v, n = .Free v → en.locals.val ≠ [])
     (h : term.Terms.node en.t n = ok (i, t')) :
     QuotePost rows G Δ en { en with t := t' } G ∧ i.val < arenaLen t'.scope.nodes := by
-  obtain ⟨hinv', ho', -, hxN, hxL, hxM, hraw⟩ := hinv.node_step hF ho hr hfree h
-  refine ⟨QuotePost.of_terms hinv' ho' hxN hxL hxM, ?_⟩
+  obtain ⟨hinv', ho', hX, hxN, hxL, hxM, hraw⟩ := hinv.node_step hF ho hr hfree h
+  refine ⟨QuotePost.of_terms hinv' ho' hxN hxL hxM hX, ?_⟩
   obtain ⟨n0, hc⟩ : ∃ n0, arenaCell t'.scope.nodes i.val = some n0 := by cases hraw <;> exact ⟨_, ‹_›⟩
   exact arenaCell_some_lt ho'.store.terms.nodesWF hc
 
@@ -481,10 +484,10 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
         obtain ⟨t1, ht1, hls⟩ := quote_loop0_frame _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ hl0
         simp only at ht1
         subst ht1
-        obtain ⟨hinv1, ho1, -, hsc, hxL⟩ := hinv.level_step hF ho hls
+        obtain ⟨hinv1, ho1, hX1, hsc, hxL⟩ := hinv.level_step hF ho hls
         have hp1 : QuotePost rows G Δ en { en with t := t1 } G :=
           QuotePost.of_terms hinv1 ho1 (by rw [hsc]; exact ArenaExtends.refl _) hxL
-            (by rw [hsc]; exact ArenaExtends.refl _)
+            (by rw [hsc]; exact ArenaExtends.refl _) hX1
         unfold term.Terms.constant at hcst
         obtain ⟨ua, _, hcst⟩ := bind_eq_ok hcst
         obtain ⟨hp2, hlt⟩ := QuotePost.node hF hinv1 ho1 (n := .Const n ua) rfl (fun _ hv => by cases hv) hcst
@@ -525,10 +528,10 @@ theorem quote_call_step (fs : Proof.Quote.Functions) (hc : QuoteContract rows fs
     obtain ⟨t1, ht1, hls⟩ := export_level_frame _ _ _ hex
     simp only at ht1
     subst ht1
-    obtain ⟨hinv1, ho1, -, hsc, hxL⟩ := hinv.level_step hF ho hls
+    obtain ⟨hinv1, ho1, hX1, hsc, hxL⟩ := hinv.level_step hF ho hls
     have hp1 : QuotePost rows G Δ en { en with t := t1 } G :=
       QuotePost.of_terms hinv1 ho1 (by rw [hsc]; exact ArenaExtends.refl _) hxL
-        (by rw [hsc]; exact ArenaExtends.refl _)
+        (by rw [hsc]; exact ArenaExtends.refl _) hX1
     obtain ⟨hp2, hlt⟩ := QuotePost.node hF hinv1 ho1 (n := .«Sort» l1) rfl (fun _ hv => by cases hv) hn
     exact ⟨G, hp1.trans hp2, fun e he => by cases he; exact hlt⟩
   case Nat i =>
@@ -679,5 +682,285 @@ theorem quote_inv : QuoteSpec rows nbe.Engine.quote :=
   Proof.Quote.quote.eq_functions ▸ (quote_contract hF).quote
 
 #print axioms quote_inv
+
+/-! ### Certificates of the checker's weak head normal forms -/
+
+/-- A judgment that holds in every current frame of `Δ`'s context under the local table `T`, with
+`Δ`'s parameters, scope and safety. -/
+def Replays (W : World) (T : LocalTable) (Δ : Ctx) (f : Form) : Prop :=
+  ∀ Δ', OFrame T Δ (.dependent Δ.context) Δ' → Derives W Δ' f
+
+/-- Conversion in every current frame of `Δ`'s context under `T`. -/
+def ConvReplays (W : World) (T : LocalTable) (Δ : Ctx) (a b : CVal) : Prop :=
+  ∀ Δ', OFrame T Δ (.dependent Δ.context) Δ' → Derives W Δ' (.conv a b) ∨ Derives W Δ' (.conv b a)
+
+theorem LocalOrigin.refines_dep {o : LocalOrigin} {Δ : Ctx} (h : o.Allows Δ) :
+    o.Refines (.dependent Δ.context) := by
+  intro Δ' h'
+  cases o with
+  | independent => trivial
+  | dependent c => exact Eq.trans h' h
+
+theorem OFrame.weaken {T : LocalTable} {Δ Δ' : Ctx} {o o' : LocalOrigin} (h : OFrame T Δ o Δ')
+    (href : o'.Refines o) : OFrame T Δ o' Δ' :=
+  ⟨h.1, h.2.1, h.2.2.1, h.2.2.2.1, h.2.2.2.2.1, href _ h.2.2.2.2.2⟩
+
+theorem Replays.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {f : Form} (h : Replays W T Δ f)
+    (hX : WorldExtends W W') (hg : LocalTable.Grows T T') : Replays W' T' Δ f := fun Δ' hf => by
+  obtain ⟨hs, he⟩ := OFrame.shrink hg hf
+  exact ((h _ hs).mono_locals he).mono_world hX
+
+theorem ConvReplays.mono {W W' : World} {T T' : LocalTable} {Δ : Ctx} {a b : CVal}
+    (h : ConvReplays W T Δ a b) (hX : WorldExtends W W') (hg : LocalTable.Grows T T') :
+    ConvReplays W' T' Δ a b := fun Δ' hf => by
+  obtain ⟨hs, he⟩ := OFrame.shrink hg hf
+  exact (h _ hs).imp (fun d => (d.mono_locals he).mono_world hX) (fun d => (d.mono_locals he).mono_world hX)
+
+theorem Replays.of_frames {W : World} {T : LocalTable} {Δ : Ctx} {o : LocalOrigin} {f : Form}
+    (h : ∀ Δ', OFrame T Δ o Δ' → Derives W Δ' f) (ho : o.Allows Δ) : Replays W T Δ f :=
+  fun Δ' hf => h Δ' (OFrame.weaken hf (LocalOrigin.refines_dep ho))
+
+theorem Evidence.replays {W : World} {T : LocalTable} {o : LocalOrigin} {Δ : Ctx} {f : Form}
+    (h : Evidence W T o f) (ho : o.Allows Δ) : Replays W T Δ f :=
+  Evidence.oreplay h (LocalOrigin.refines_dep ho) (fun _ _ _ h => h)
+
+theorem ConversionEvidence.replays {W : World} {T : LocalTable} {o : LocalOrigin} {Δ : Ctx} {a b : CVal}
+    (h : ConversionEvidence W T o a b) (ho : o.Allows Δ) : ConvReplays W T Δ a b :=
+  fun Δ' hf => h Δ' hf.1 (LocalOrigin.refines_dep ho Δ' hf.2.2.2.2.2)
+
+/-- What `Checker::certify` establishes for a term and its reduct: both are types, they evaluate to
+values that convert. -/
+def WhnfCert (W : World) (T : LocalTable) (Δ : Ctx) (e w : U32) : Prop :=
+  ∃ τe ue τw uw a b, Replays W T Δ (.infer .full CEnv.empty e τe) ∧ Replays W T Δ (.whnf τe (.sort ue)) ∧
+    Replays W T Δ (.infer .full CEnv.empty w τw) ∧ Replays W T Δ (.whnf τw (.sort uw)) ∧
+    Replays W T Δ (.eval CEnv.empty e a) ∧ Replays W T Δ (.eval CEnv.empty w b) ∧ ConvReplays W T Δ a b
+
+theorem eval_term_ok (W : World) (hPinD2 : PinD2StringFallback W) {G : Ghost} {Δ : Ctx}
+    {en en' : nbe.Engine} {e : U32} {v : nbe.V} (hinv : Inv W G Δ en)
+    (h : nbe.Engine.eval_term en e = ok (.Ok v, en')) :
+    ∃ G' a, EnginePost W G Δ en en' G' ∧ ReadsVal (EngineRd en') v a ∧ (∀ k, a.Below k) ∧
+      (G'.handles.val v).Allows Δ ∧ Replays W G'.locals Δ (.eval CEnv.empty e a) := by
+  unfold nbe.Engine.eval_term at h
+  obtain ⟨⟨r0, en1⟩, hev, h⟩ := bind_eq_ok h
+  have hroot : EnvRep (EngineRd en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
+  have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
+  obtain ⟨G1, hp1, hout⟩ := engine_eval_sound W hPinD2 hinv hroot CEnv.Below.root hrootA hev
+  cases r0 with
+  | Err _ =>
+    obtain ⟨_, he⟩ := verdict_err h
+    cases he
+  | Ok val =>
+    obtain ⟨hr, rfl⟩ := verdict_ok h
+    cases hr
+    obtain ⟨a, har, hsc, hus, hevd⟩ := hout
+    have heA : (evalOrigin W Δ G1.handles nbe.ROOT e).Allows Δ :=
+      evalOrigin_allows_of_env (by rw [hp1.ghost.envOrigin hroot]; exact hrootA)
+    exact ⟨G1, a, hp1, har, fun k => hsc k CEnv.Below.root, hus Δ heA, Evidence.replays hevd heA⟩
+
+theorem types_agree_true (W : World) (hPinD2 : PinD2StringFallback W) {G : Ghost} {Δ : Ctx}
+    {en en' : nbe.Engine} {x y : nbe.V} {ax ay : CVal} (hinv : Inv W G Δ en)
+    (hx : ReadsVal (EngineRd en) x ax) (hy : ReadsVal (EngineRd en) y ay) (hbx : ax.Below en.d.val)
+    (hby : ay.Below en.d.val) (hax : (G.handles.val x).Allows Δ) (hay : (G.handles.val y).Allows Δ)
+    (h : nbe.Engine.types_agree en x y = ok (.Ok true, en')) :
+    ∃ G', EnginePost W G Δ en en' G' ∧ ConvReplays W G'.locals Δ ax ay := by
+  unfold nbe.Engine.types_agree at h
+  obtain ⟨⟨r0, en1⟩, hcv, h⟩ := bind_eq_ok h
+  obtain ⟨G1, hp1, hout⟩ := engine_conv_types_sound W hPinD2 hinv hx hy hbx hby hax hay hcv
+  cases r0 with
+  | Err _ =>
+    obtain ⟨_, he⟩ := verdict_err h
+    cases he
+  | Ok b =>
+    obtain ⟨hr, rfl⟩ := verdict_ok h
+    cases hr
+    exact ⟨G1, hp1, ConversionEvidence.replays (hout rfl) (LocalOrigin.join_allows hax hay)⟩
+
+/-- `Checker::defeq` accepting: both terms evaluate, and their values convert. -/
+theorem checker_defeq_true (W : World) (hPinD2 : PinD2StringFallback W) {G : Ghost} {Δ : Ctx}
+    {ck ck' : check.Checker} {a b : U32} (hinv : Inv W G Δ ck.en)
+    (h : check.Checker.defeq ck a b = ok (.Ok true, ck')) :
+    ∃ G' va vb, EnginePost W G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
+      Replays W G'.locals Δ (.eval CEnv.empty a va) ∧ Replays W G'.locals Δ (.eval CEnv.empty b vb) ∧
+      ConvReplays W G'.locals Δ va vb := by
+  unfold check.Checker.defeq at h
+  obtain ⟨⟨r0, en1⟩, h0, h⟩ := bind_eq_ok h
+  cases r0 with
+  | Err _ =>
+    have := (Prod.mk.inj (Result.ok_injective h)).1
+    cases this
+  | Ok va =>
+    obtain ⟨G1, a1, hp1, hr1, hb1, ha1, hev1⟩ := eval_term_ok W hPinD2 hinv h0
+    obtain ⟨⟨r1, en2⟩, h1, h⟩ := bind_eq_ok h
+    cases r1 with
+    | Err _ =>
+      have := (Prod.mk.inj (Result.ok_injective h)).1
+      cases this
+    | Ok vb =>
+      obtain ⟨G2, b2, hp2, hr2, hb2, ha2, hev2⟩ := eval_term_ok W hPinD2 hp1.inv h1
+      obtain ⟨⟨r2, en3⟩, h2, h⟩ := bind_eq_ok h
+      obtain ⟨rfl, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      obtain ⟨G3, hp3, hconv⟩ := types_agree_true W hPinD2 hp2.inv (hr1.mono hp2.ext) hr2 (hb1 _) (hb2 _)
+        (by rw [hp2.ghost.valOrigin hr1]; exact ha1) ha2 h2
+      have hp23 := hp2.trans hp3
+      exact ⟨G3, a1, b2, (hp1.trans hp2).trans hp3, rfl,
+        hev1.mono (WorldExtends.refl _) hp23.ghost.locals, hev2.mono (WorldExtends.refl _) hp3.ghost.locals,
+        hconv⟩
+
+include hF in
+/-- `Checker::infer_sort` as a quoting step: an engine call, then interning the sort's level. -/
+theorem infer_sort_post {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e l : U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (h : check.Checker.infer_sort ck e true = ok (.Ok l, ck')) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧ ∃ τ u,
+      Replays (engineWorld ck'.en) G'.locals Δ (.infer .full CEnv.empty e τ) ∧
+      Replays (engineWorld ck'.en) G'.locals Δ (.whnf τ (.sort u)) := by
+  have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
+  obtain ⟨G1, en1, t1, hp1, hls1, rfl, τ, u, hce⟩ := infer_sort_sound (engineWorld ck.en) ho.pinD2 hinv h
+  have hq1 := QuotePost.of_engine ho hp1
+  obtain ⟨hinv1, ho1, hX1, hsc1, hxL1⟩ := hq1.inv.level_step hF hq1.outer hls1
+  have hq := hq1.trans (QuotePost.of_terms hinv1 ho1 (by rw [hsc1]; exact ArenaExtends.refl _) hxL1
+    (by rw [hsc1]; exact ArenaExtends.refl _) hX1)
+  have heA : (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e).Allows Δ :=
+    evalOrigin_allows_of_env hrootA
+  refine ⟨G1, hq, rfl, τ, u, ?_, ?_⟩
+  · exact (Replays.of_frames (fun Δ' hf => (hce Δ' hf).1) heA).mono hq.wx (fun _ _ _ h => h)
+  · exact (Replays.of_frames (fun Δ' hf => (hce Δ' hf).2) heA).mono hq.wx (fun _ _ _ h => h)
+
+include hF in
+/-- `Checker::certify` (`check.rs:398-412`): accepting a reduct `w` of `e` other than `e` certifies
+that both are types whose values convert. -/
+theorem certify_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (h : check.Checker.certify ck e w = ok (.Ok (), ck')) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
+      (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) := by
+  unfold check.Checker.certify at h
+  split at h
+  · rename_i hwe
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    exact ⟨G, QuotePost.refl hinv ho, rfl, .inl hwe⟩
+  · obtain ⟨⟨r0, ck1⟩, hs1, h⟩ := bind_eq_ok h
+    cases r0 with
+    | Err _ =>
+      have := (Prod.mk.inj (Result.ok_injective h)).1
+      cases this
+    | Ok l1 =>
+      obtain ⟨G1, hq1, hck1, τe, ue, hre1, hre2⟩ := infer_sort_post hF hinv ho hs1
+      obtain ⟨⟨r1, ck2⟩, hs2, h⟩ := bind_eq_ok h
+      cases r1 with
+      | Err _ =>
+        have := (Prod.mk.inj (Result.ok_injective h)).1
+        cases this
+      | Ok l2 =>
+        obtain ⟨G2, hq2, hck2, τw, uw, hrw1, hrw2⟩ := infer_sort_post hF hq1.inv hq1.outer hs2
+        obtain ⟨⟨r2, ck3⟩, hd, h⟩ := bind_eq_ok h
+        cases r2 with
+        | Err _ =>
+          have := (Prod.mk.inj (Result.ok_injective h)).1
+          cases this
+        | Ok bv =>
+          simp only [Aeneas.Std.uncurry_apply_pair] at h
+          split at h
+          · rename_i hbv
+            subst hbv
+            obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+            obtain ⟨G3, va, vb, hp3, hck3, hrva, hrvb, hconv⟩ :=
+              checker_defeq_true (engineWorld ck2.en) hq2.outer.pinD2 hq2.inv hd
+            have hq3 := QuotePost.of_engine hq2.outer hp3
+            have hq23 := hq2.trans hq3
+            refine ⟨G3, (hq1.trans hq2).trans hq3, ?_, .inr ⟨τe, ue, τw, uw, va, vb,
+              hre1.mono hq23.wx hq23.ghost.locals, hre2.mono hq23.wx hq23.ghost.locals,
+              hrw1.mono hq3.wx hq3.ghost.locals, hrw2.mono hq3.wx hq3.ghost.locals,
+              hrva.mono hq3.wx (fun _ _ _ h => h), hrvb.mono hq3.wx (fun _ _ _ h => h),
+              hconv.mono hq3.wx (fun _ _ _ h => h)⟩⟩
+            rw [hck3, hck2, hck1]
+          · obtain ⟨_, _, h⟩ := bind_eq_ok h
+            have := (Prod.mk.inj (Result.ok_injective h)).1
+            cases this
+
+include hF in
+/-- `Checker::reduce` (`check.rs:383-395`): the reduct is a term of the written store. -/
+theorem reduce_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.reduce ck e = ok (.Ok w, ck')) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
+      w.val < arenaLen ck'.en.t.scope.nodes := by
+  unfold check.Checker.reduce at h
+  obtain ⟨b, _, h⟩ := bind_eq_ok h
+  split at h
+  · obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+    cases hr
+    exact ⟨G, QuotePost.refl hinv ho, rfl, he⟩
+  · obtain ⟨⟨r0, en1⟩, hev, h⟩ := bind_eq_ok h
+    cases r0 with
+    | Err _ =>
+      have := (Prod.mk.inj (Result.ok_injective h)).1
+      cases this
+    | Ok val =>
+      obtain ⟨G1, a, hp1, hr1, hb1, ha1, -⟩ := eval_term_ok (engineWorld ck.en) ho.pinD2 hinv hev
+      have hq1 := QuotePost.of_engine ho hp1
+      obtain ⟨⟨r1, en2⟩, hwh, h⟩ := bind_eq_ok h
+      cases r1 with
+      | Err _ =>
+        have := (Prod.mk.inj (Result.ok_injective h)).1
+        cases this
+      | Ok val1 =>
+        unfold nbe.Engine.weak_head at hwh
+        obtain ⟨⟨r2, en2'⟩, hw2, hwh⟩ := bind_eq_ok hwh
+        cases r2 with
+        | Err _ =>
+          obtain ⟨_, hx⟩ := verdict_err hwh
+          cases hx
+        | Ok val2 =>
+          obtain ⟨hr, rfl⟩ := verdict_ok hwh
+          cases hr
+          obtain ⟨G2, hp2, hout2⟩ := engine_whnf_sound (engineWorld en1) hq1.outer.pinD2 hq1.inv hr1 (hb1 _) ha1 hw2
+          have hq2 := QuotePost.of_engine hq1.outer hp2
+          obtain ⟨⟨r3, en3⟩, hrb, h⟩ := bind_eq_ok h
+          obtain ⟨hr3, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+          unfold nbe.Engine.read_back at hrb
+          obtain ⟨⟨r4, en4⟩, hq, hrb⟩ := bind_eq_ok hrb
+          cases r4 with
+          | Err _ =>
+            obtain ⟨_, hx⟩ := verdict_err hrb
+            rw [hx] at hr3
+            cases hr3
+          | Ok val4 =>
+            obtain ⟨hr4, rfl⟩ := verdict_ok hrb
+            rw [hr4] at hr3
+            cases hr3
+            obtain ⟨bv, hbr, hbsc, hbus, -⟩ := hout2
+            obtain ⟨G3, hq3, hout3⟩ := quote_inv hF hq2.inv hq2.outer hbr (by rw [hp2.sameD]; exact hbsc _ (hb1 _))
+              (hbus Δ ha1) hq
+            exact ⟨G3, (hq1.trans hq2).trans hq3, rfl, hout3 _ rfl⟩
+
+include hF in
+/-- `Checker::whnf` (`check.rs:377-381`): the weak head normal form is a term of the written store,
+and either the term itself or a certified reduct. -/
+theorem checker_whnf_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e w : U32}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (he : e.val < arenaLen ck.en.t.scope.nodes) (h : check.Checker.whnf ck e = ok (.Ok w, ck')) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
+      w.val < arenaLen ck'.en.t.scope.nodes ∧ (w = e ∨ WhnfCert (engineWorld ck'.en) G'.locals Δ e w) := by
+  unfold check.Checker.whnf at h
+  obtain ⟨⟨r0, ck1⟩, hred, h⟩ := bind_eq_ok h
+  cases r0 with
+  | Err _ =>
+    have := (Prod.mk.inj (Result.ok_injective h)).1
+    cases this
+  | Ok val =>
+    obtain ⟨G1, hq1, hck1, hlt1⟩ := reduce_ok hF hinv ho he hred
+    obtain ⟨⟨r1, ck2⟩, hcert, h⟩ := bind_eq_ok h
+    cases r1 with
+    | Err _ =>
+      have := (Prod.mk.inj (Result.ok_injective h)).1
+      cases this
+    | Ok u =>
+      obtain ⟨hr, rfl⟩ := Prod.mk.inj (Result.ok_injective h)
+      cases hr
+      obtain ⟨G2, hq2, hck2, hc⟩ := certify_ok hF hq1.inv hq1.outer hcert
+      exact ⟨G2, hq1.trans hq2, by rw [hck2, hck1], hq2.lt hq1.outer hlt1, hc⟩
+
+#print axioms checker_whnf_ok
 
 end Layered.Check
