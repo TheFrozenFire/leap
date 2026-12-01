@@ -20,7 +20,7 @@ namespace Layered.Terms
 theorem NodeSame.refl (n : expr_ast.Node) : NodeSame n n := by
   cases n <;> simp [NodeSame]
 
-private theorem cast_usize_val (a : U32) : (UScalar.cast .Usize a).val = a.val := by
+theorem cast_usize_val (a : U32) : (UScalar.cast .Usize a).val = a.val := by
   simp
 
 /-- A reused index holds a node structurally equal to the requested one. -/
@@ -318,7 +318,7 @@ theorem terms_node_spec {t t' : term.Terms} {node : expr_ast.Node} {i : U32}
 
 /-! ### Structural comparison (`verified_structural::same`) -/
 
-private theorem arena_index_cell {α : Type} {a : verified_arena.Arena α} {i : Usize} {x : α}
+theorem arena_index_cell {α : Type} {a : verified_arena.Arena α} {i : Usize} {x : α}
     (hwf : InMemoryArenaWF a)
     (h : verified_arena.Arena.Insts.CoreOpsIndexIndexUsizeT.index a i = ok x) :
     arenaCell a i.val = some x := by
