@@ -661,7 +661,7 @@ impl BuildKernel {
                         let old = std::mem::replace(st, Store::empty());
                         let (new, out) = crate::ingest::read_module(old, &bytes);
                         *st = new;
-                        super::Answer::Whnf(out[0].value().expect("the reduct's definition"))
+                        super::Answer::Whnf(out[0].ready_value().expect("the reduct's definition"))
                     }
                     super::Op::IsDefEq => super::Answer::IsDefEq(bytes == [1]),
                     super::Op::Check => super::Answer::Checked,
@@ -1001,7 +1001,7 @@ enum Confirmed {
 
 /// Whether `a` and `b` are one constant: the same name, universe parameters, kind, type and value.
 fn same(a: &Const, b: &Const) -> bool {
-    a.name == b.name && a.lparams == b.lparams && a.ty == b.ty && a.value() == b.value() && a.unsafe_ == b.unsafe_
+    a.name == b.name && a.lparams == b.lparams && a.ty == b.ty && a.value_identity() == b.value_identity() && a.unsafe_ == b.unsafe_
         && std::mem::discriminant(&a.kind) == std::mem::discriminant(&b.kind)
 }
 
@@ -1032,7 +1032,7 @@ impl<'a> Declarations<'a> {
     }
 
     fn get_indexed(self, name: Name) -> Option<(usize, &'a Const)> {
-        self.index_of(name).map(|i| (i, self.env.at(i)))
+        self.index_of(name).map(|i| (i, self.env.at_eager(i)))
     }
 }
 
@@ -1093,7 +1093,7 @@ impl Worker {
         self.kept.resolve(env);
         if let Some(branch) = env.branch {
             self.kept.parked.extend(cs.iter().filter(|c| branch.contains_key(&c.name)).filter_map(|&c| {
-                let (index, installed) = env.env.get_indexed(c.name)?;
+                let (index, installed) = env.env.get_indexed(st, c.name)?;
                 std::ptr::eq(c, installed).then_some(Installation { name: c.name, index })
             }));
         }
@@ -1303,7 +1303,7 @@ impl Kept {
             }
         }).collect();
         pending.extend(self.parked.iter().filter_map(|&Installation { name, index }| {
-            (env.index_of(name) == Some(index)).then(|| env.env.at(index))
+            (env.index_of(name) == Some(index)).then(|| env.env.at_eager(index))
         }));
         pending.sort_by_key(|c| env.index_of(c.name).unwrap_or(usize::MAX));
         pending.dedup_by_key(|c| c.name);
@@ -1639,7 +1639,7 @@ fn requests(kernel: &mut Kernel, input: &mut impl Read, output: &mut impl Write,
                 };
                 let queries = cs.split_off(at);
                 let params = queries[0].lparams.clone();
-                let terms: Vec<Expr> = queries.iter().map(|q| q.value().expect("a query definition")).collect();
+                let terms: Vec<Expr> = queries.iter().map(|q| q.ready_value().expect("a query definition")).collect();
                 kernel.query(st, &params, &cs, &terms, nlocals as usize, op).map(|answer| match answer {
                     super::Answer::Whnf(e) => {
                         let c = Const { name: Name::ANON, lparams: params, ty: e, kind: Kind::Def { value: e, hints: Hints::Opaque, all: Block::Alone, partial: false }, unsafe_: false };
@@ -2177,7 +2177,7 @@ mod tests {
         let p_ref = st.cnst(p.name, &[]);
         let h = Const { name: st.names.of("Format.h"), lparams: vec![], ty: p_ref, kind: Kind::Axiom, unsafe_: false };
         let h_ref = st.cnst(h.name, &[]);
-        let thm = Const { name: st.names.of("Format.thm"), lparams: vec![], ty: p_ref, kind: Kind::Thm { value: h_ref, all: Block::Alone }, unsafe_: false };
+        let thm = Const { name: st.names.of("Format.thm"), lparams: vec![], ty: p_ref, kind: Kind::Thm { value: h_ref.into(), all: Block::Alone }, unsafe_: false };
         let opaque = Const { name: st.names.of("Format.opaque"), lparams: vec![u], ty: sort, kind: Kind::Opaque { value: ax_ref, all: Block::Alone }, unsafe_: false };
         let one = st.lv.succ(crate::level::LevelStore::ZERO);
         let type0 = st.sort(one);
@@ -2409,7 +2409,7 @@ mod tests {
         env.point(0);
         let earlier = kept.with_parked((&env).into(), &[]);
         assert_eq!(earlier.len(), 1);
-        assert!(std::ptr::eq(earlier[0], env.at(0)));
+        assert!(std::ptr::eq(earlier[0], env.at_eager(0)));
         kept.remove_replayed((&env).into(), &earlier);
         assert!(kept.parked.is_empty());
     }
@@ -2450,7 +2450,7 @@ mod tests {
         let good = Const { name: st.names.of("good"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         let other = Const { name: st.names.of("other"), ..good.clone() };
         let after = Const { name: st.names.of("after"), ..good.clone() };
-        let bad = Const { name: st.names.of("bad"), kind: Kind::Thm { value: prop, all: Block::Alone }, ..good.clone() };
+        let bad = Const { name: st.names.of("bad"), kind: Kind::Thm { value: prop.into(), all: Block::Alone }, ..good.clone() };
         let packet = |c: &Const| Writer::transport(&st, &[c]);
         let declared = |c: &Const| Request::Declared(name(&st, c.name));
         let mut input = Vec::new();
@@ -2555,7 +2555,7 @@ mod tests {
         let prop = st.prop();
         let first = Const { name: st.names.of("first"), lparams: vec![], ty: prop, kind: Kind::Axiom, unsafe_: false };
         // Its value is not a proof of its type, which is a proposition: an axiom at the type replaces it.
-        let bad_thm = Const { name: st.names.of("badThm"), kind: Kind::Thm { value: prop, all: Block::Alone }, ..first.clone() };
+        let bad_thm = Const { name: st.names.of("badThm"), kind: Kind::Thm { value: prop.into(), all: Block::Alone }, ..first.clone() };
         // Its type names no constant: no replacement is accepted either.
         let nope = st.names.of("Nope");
         let nope = st.cnst(nope, &[]);
@@ -2721,8 +2721,8 @@ mod tests {
         let ty = st.pi(Name::ANON, BI::Default, prop, body);
         let value = st.lam(Name::ANON, BI::Default, x, x);
         let value = st.lam(Name::ANON, BI::Default, prop, value);
-        let good = Const { name: st.names.of("identity"), lparams: vec![], ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false };
-        let bad = Const { name: st.names.num(good.name, 17), kind: Kind::Thm { value: prop, all: Block::Alone }, ..good.clone() };
+        let good = Const { name: st.names.of("identity"), lparams: vec![], ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false };
+        let bad = Const { name: st.names.num(good.name, 17), kind: Kind::Thm { value: prop.into(), all: Block::Alone }, ..good.clone() };
         let other = Const { name: st.names.of("other"), ty: prop, kind: Kind::Axiom, ..good.clone() };
         let mut input = Vec::new();
         for c in [&good, &good, &bad, &other] { send(&mut input, &check(Writer::transport(&st, &[c]))).unwrap(); }

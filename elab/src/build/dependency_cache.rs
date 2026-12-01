@@ -200,7 +200,7 @@ mod tests {
         let root = std::env::temp_dir().join(format!("leap-dependency-cache-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         let (from, to, out) = (root.join("from"), root.join("to"), root.join("out"));
-        let files = [PathBuf::from("artifacts/a.leap"), PathBuf::from("index/k")];
+        let files = [PathBuf::from("artifacts/a.oleap"), PathBuf::from("index/k")];
         for (f, text) in files.iter().zip(["artifact", "{\"artifact\":\"a\"}"]) {
             std::fs::create_dir_all(from.join(f).parent().unwrap()).unwrap();
             std::fs::write(from.join(f), text).unwrap();
@@ -212,7 +212,7 @@ mod tests {
         std::fs::write(to.join("index/k"), "kept").unwrap();
         let staging = tempdir(&to, "test").unwrap();
         assert_eq!(unpack(&archive, &staging, &to).unwrap(), 2);
-        assert_eq!(std::fs::read_to_string(to.join("artifacts/a.leap")).unwrap(), "artifact");
+        assert_eq!(std::fs::read_to_string(to.join("artifacts/a.oleap")).unwrap(), "artifact");
         assert_eq!(std::fs::read_to_string(to.join("index/k")).unwrap(), "kept");
         let _ = std::fs::remove_dir_all(&root);
     }

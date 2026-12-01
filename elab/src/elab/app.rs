@@ -523,9 +523,11 @@ impl<C: Core> Elab<C> {
         let consts0 = self.m.env().len();
         let r = f(self);
         let mut added: Vec<(Name, Vec<Name>, Expr)> = Vec::new();
-        for c in self.m.env().since(consts0) {
-            if let crate::env::Kind::Def { value, .. } | crate::env::Kind::Thm { value, .. } = c.kind {
+        for c in self.m.env().since(self.m.st_ref(), consts0) {
+            if let crate::env::Kind::Def { value, .. } = c.kind {
                 added.push((c.name, c.lparams.clone(), value));
+            } else if let crate::env::Kind::Thm { ref value, .. } = c.kind {
+                added.push((c.name, c.lparams.clone(), self.m.thm_value(value)));
             }
         }
         for d in &self.aux_decls[s.aux_decls.min(self.aux_decls.len())..] {
@@ -2315,7 +2317,7 @@ mod replay_tests {
                 assert!(el.m.aux_const(kept).is_none());
                 assert!(!el.m.is_assigned(goal));
                 assert_eq!(el.messages.len(), 0);
-                assert!(el.m.env.get(permanent).is_none());
+                assert!(el.m.env_get(permanent).is_none());
                 assert_eq!(el.m.kernel_pending.as_slice(), &[pending]);
                 declare(el, temporary);
                 add(el, discarded);
@@ -2334,8 +2336,8 @@ mod replay_tests {
             assert!(!el.branch_decls.contains(&kept));
             assert_eq!(el.m.info().red.get(&kept), Some(&Red::Reducible));
             assert!(el.m.info().red.get(&discarded).is_none());
-            assert!(el.m.env.get(permanent).is_some());
-            assert!(el.m.env.get(temporary).is_none());
+            assert!(el.m.env_get(permanent).is_some());
+            assert!(el.m.env_get(temporary).is_none());
             assert_eq!(el.m.kernel_pending, queue);
             assert_eq!(el.messages.iter().map(|m| m.text()).collect::<Vec<_>>(), ["current"]);
         }

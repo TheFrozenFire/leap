@@ -1474,7 +1474,7 @@ impl<C: Core> Elab<C> {
             return false;
         }
         for (inst, _) in defs {
-            let Some(ci) = self.m.env().get(inst) else { continue };
+            let Some(ci) = self.m.env_get(inst) else { continue };
             let mut t = ci.ty;
             while let E::Pi(_, _, _, b) = self.m.st().get(t) {
                 t = b;

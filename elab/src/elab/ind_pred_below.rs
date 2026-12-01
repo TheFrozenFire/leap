@@ -273,7 +273,7 @@ impl<C: Core> Elab<C> {
             names.push(self.m.st().names.str(b, "rec"));
         }
         for n in names {
-            let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");
+            let added = self.m.env_get(n).cloned().expect("a constant declare_inductive added");
             self.effects.consts.push(added);
         }
         for &b in &ctx.below_names {
@@ -390,7 +390,7 @@ impl<C: Core> Elab<C> {
             })();
             self.m.set_lctx(saved);
             let (ty, value) = r?;
-            let c = Const { name: ctx.brec_on_names[i], lparams: ctx.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false };
+            let c = Const { name: ctx.brec_on_names[i], lparams: ctx.lparams.clone(), ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false };
             self.add_derived(c, exported, &[])?;
         }
         Ok(())

@@ -28,6 +28,7 @@ mod probe;
 mod tactic_dump;
 mod gate;
 mod record;
+mod record_bin;
 mod run;
 mod stack;
 mod syntax;
@@ -179,7 +180,7 @@ fn command() {
             let (mut st, env, _) = env::load(std::path::Path::new(&args[2]));
             for a in &args[3..] {
                 let n = st.names.of(a);
-                match env.get(n) {
+                match env.get(&st, n) {
                     Some(c) => println!("{a}: {:?}", c.lparams.iter().map(|p| st.names.display(*p)).collect::<Vec<_>>()),
                     None => println!("{a}: not found"),
                 }
@@ -217,7 +218,7 @@ fn command() {
             for a in &args[3..] {
                 let mut m2 = m;
                 let n = m2.st.names.of(a);
-                let t = m2.env.get(n).map(|c| (c.ty, c.value()));
+                let t = m2.env.get(&m2.st, n).map(|c| (c.ty, m2.env.value(&m2.st, c)));
                 match t {
                     Some((t, v)) => {
                         println!("{a} : {}", pp::pp(&m2, t, 20));
@@ -404,8 +405,16 @@ fn replay(mut e: elab::Elab<meta::Meta>, args: &[String]) {
 
 /// Load the environment snapshot and its elaboration data.
 pub fn load(env_dir: &str) -> meta::Meta {
-    let dir = std::path::Path::new(env_dir);
-    let (st, env, stamp) = env::load(dir);
+    load_from(std::path::Path::new(env_dir), None)
+}
+
+/// Like [`load`], resolving lazy `.oleap` dependency artifacts against `artifacts_dir`.
+pub fn load_with_artifacts(env_dir: &str, artifacts_dir: &std::path::Path) -> meta::Meta {
+    load_from(std::path::Path::new(env_dir), Some(artifacts_dir))
+}
+
+fn load_from(dir: &std::path::Path, artifacts_dir: Option<&std::path::Path>) -> meta::Meta {
+    let (st, env, stamp) = env::load_in(dir, artifacts_dir);
     let mut info = info::Info::read(dir, stamp);
     // Deserialized maps are at their exact capacity, where the misses most lookups are probe far: room for as
     // many entries again.

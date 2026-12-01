@@ -43,7 +43,7 @@ mod tests {
             kind: Kind::Def { value: annotated, hints: Hints::Abbrev, all: crate::env::Block::Alone, partial: false }, unsafe_: false };
         let packet = Writer::module(&st, &[&c], &FxHashMap::default());
         let (_, cs) = crate::ingest::read_module(st, &packet);
-        assert_eq!(cs[0].value(), Some(term));
+        assert_eq!(cs[0].ready_value(), Some(term));
     }
 
     #[test]
@@ -101,16 +101,10 @@ impl<'a> Writer<'a> {
         w.out
     }
 
-    /// The declarations and equation sources needed to reconstruct a checked module.
+    /// The declarations and equation sources needed to reconstruct a checked module, in the random-access binary
+    /// layout (`const_section`) with non-proof nodes partitioned ahead of theorem-proof-only nodes.
     pub(crate) fn checkpoint(st: &'a Store, cs: &[&Const], env: &crate::env::Env) -> Vec<u8> {
-        let mut w = Writer::new(st);
-        w.metadata = true;
-        w.constants(cs, |_| {});
-        for c in cs {
-            if let Some(info) = env.structural.get(&c.name) { w.structural_eqn(c.name, info); }
-            if let Some(info) = env.wf.get(&c.name) { w.wf_eqn(c.name, info); }
-        }
-        w.out
+        super::const_section::write(st, cs, env)
     }
 
     fn wf_eqn(&mut self, name: Name, info: &crate::env::WfEqnInfo) {
@@ -501,7 +495,7 @@ impl<'a> Writer<'a> {
                 self.bool(c.unsafe_);
             }
             Kind::Thm { value, .. } => {
-                let value = self.expr(*value);
+                let value = self.expr(value.expect_ready());
                 let all = self.names_of(c.all());
                 self.out.push(33);
                 self.raw(&head);

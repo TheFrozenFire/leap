@@ -16,8 +16,8 @@ shutil.rmtree(new, ignore_errors=True)
 os.makedirs(f'{new}/artifacts')
 for line in open(f'{src}/modules.txt'):
     module, h = line.split()
-    found = next(p for p in [f'{src}/artifacts/{h}.leap', *glob.glob(f'{d}/leap/*/artifacts/{h}.leap'), f'{d}/ours/artifacts/{h}.leap'] if os.path.exists(p))
-    os.link(found, f'{new}/artifacts/{h}.leap')
+    found = next(p for p in [f'{src}/artifacts/{h}.oleap', *glob.glob(f'{d}/leap/*/artifacts/{h}.oleap'), f'{d}/ours/artifacts/{h}.oleap'] if os.path.exists(p))
+    os.link(found, f'{new}/artifacts/{h}.oleap')
 for f in ('modules.txt', 'format', 'head.jsonl', 'builtin-parser.jsonl', 'leapmeta-key', 'leapmeta-revision', 'producer-revision'):
     shutil.copy(f'{src}/{f}', f'{new}/{f}')
 shutil.copytree(f'{src}/bin', f'{new}/bin')

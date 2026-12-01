@@ -244,6 +244,8 @@ pub fn holds_mutable_cells(r: &Region) -> bool {
 /// A compacted region's bytes.
 pub struct Compacted {
     pub bytes: Vec<u8>,
+    /// Whether the compacted region contains any mutable cell (`Ref`, `Thunk`, `Task`).
+    pub has_mutable_cells: bool,
 }
 
 /// The objects reachable from `root` as a compacted region at base address `base`, which [`map_section`] maps
@@ -320,6 +322,7 @@ impl Compactor {
         let mut b: Vec<u8> = Vec::new();
         let mut out = vec![0u8; HEADER + 8];
         let mut has_closures = false;
+        let mut has_mutable_cells = false;
         // Each closure's function name, by the closure.
         let mut fun_names: rustc_hash::FxHashMap<usize, O> = rustc_hash::FxHashMap::default();
         // The objects whose children are being written: an object met again among them is a cycle, which only a
@@ -360,6 +363,7 @@ impl Compactor {
                         ARRAY => todo.extend((0..array_size(o)).map(|i| (array_get(o, i), false))),
                         SCALAR_ARRAY | STRING | MPZ => {}
                         THUNK | TASK | REF => {
+                            has_mutable_cells = true;
                             let v = if t == REF && shared_ref(o) {
                                 let value = read_ref(o, false);
                                 ref_values.insert(o as usize, Replacement(value));
@@ -556,7 +560,7 @@ impl Compactor {
         self.replacements.extend(replaced.into_values());
         self.replacements.extend(ref_values.into_values());
         self.size = start + end;
-        Ok(Compacted { bytes: out })
+        Ok(Compacted { bytes: out, has_mutable_cells })
     }
 }
 

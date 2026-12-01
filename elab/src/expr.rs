@@ -442,13 +442,10 @@ struct Slab<T: Copy> {
     mapping: std::sync::Arc<SlabMapping<T>>,
     ptr: *mut T,
     len: usize,
-    plen: usize,
+    plen: std::cell::Cell<usize>,
     persistent_capacity: usize,
     /// Largest local prefix truncated since unused pages were returned to the OS.
     truncated: usize,
-    /// Where the file-backed part of the persistent region starts, in bytes, once it has one: the pages before are the
-    /// anonymous memory the first backing found written.
-    backed_from: Option<usize>,
 }
 
 /// The owner of a slab reservation. A persisted prefix keeps it mapped after the writer leaves.
@@ -491,11 +488,11 @@ impl<T: Copy> Slab<T> {
         };
         assert!(p != libc::MAP_FAILED, "mapping the term store");
         let ptr = p.cast::<T>();
-        Slab { mapping: std::sync::Arc::new(SlabMapping { ptr, bytes }), ptr, len: 0, plen: 0, persistent_capacity, truncated: 0, backed_from: None }
+        Slab { mapping: std::sync::Arc::new(SlabMapping { ptr, bytes }), ptr, len: 0, plen: std::cell::Cell::new(0), persistent_capacity, truncated: 0 }
     }
     #[inline(always)]
     fn at(&self, i: usize) -> &T {
-        debug_assert!(i < self.len || (i >= LOCAL_CAP && i < LOCAL_CAP + self.plen));
+        debug_assert!(i < self.len || (i >= LOCAL_CAP && i < LOCAL_CAP + self.plen.get()));
         // SAFETY: `i` is below `len` or in the persisted part, both written and inside the mapping.
         unsafe { &*self.ptr.add(i) }
     }
@@ -528,66 +525,106 @@ impl<T: Copy> Slab<T> {
         }
         self.truncated = self.len;
     }
-    fn persisted_capacity_bytes(&self) -> usize {
-        self.persistent_capacity * std::mem::size_of::<T>()
-    }
-
-    /// Back the persistent region from the page that holds its next entry on with `file`, at the same position from
-    /// `offset`, which first gets a copy of the entries persisted on that page. The pages before keep their mapping: in a
-    /// process forked from one that backed them, the parent's file, which the two share.
-    fn map_persisted(&mut self, file: &std::fs::File, offset: usize, page: usize) -> std::io::Result<()> {
-        use std::os::{fd::AsRawFd, unix::fs::FileExt};
-        assert!(std::sync::Arc::get_mut(&mut self.mapping).is_some(), "mapping a slab with live readers");
-        let end = self.plen * std::mem::size_of::<T>();
-        let from = end / page * page;
-        // SAFETY: the `plen` entries from `LOCAL_CAP` are written, and their type is plain data.
-        let base = unsafe { self.ptr.add(LOCAL_CAP).cast::<u8>() };
-        let written = unsafe { std::slice::from_raw_parts(base.add(from), end - from) };
-        file.write_all_at(written, (offset + from) as u64)?;
-        let bytes = self.persisted_capacity_bytes() - from;
-        // SAFETY: replace the persistent region of this slab's reservation from `from` with a mapping of the same contents.
-        let mapped = unsafe {
-            libc::mmap(base.add(from).cast(), bytes, libc::PROT_READ | libc::PROT_WRITE, libc::MAP_SHARED | libc::MAP_FIXED,
-                file.as_raw_fd(), (offset + from) as libc::off_t)
-        };
-        if mapped == libc::MAP_FAILED { return Err(std::io::Error::last_os_error()); }
-        // A sparse lookup of an old expression should bring in its own page.
-        if unsafe { libc::madvise(mapped, bytes, libc::MADV_RANDOM) } != 0 {
-            return Err(std::io::Error::last_os_error());
-        }
-        self.backed_from.get_or_insert(from);
-        Ok(())
-    }
-
-    fn release_persisted(&mut self, page: usize) {
-        let Some(from) = self.backed_from else { return };
-        let end = self.plen * std::mem::size_of::<T>() / page * page;
-        if end <= from { return; }
-        // SAFETY: these pages of the slab's persistent region are file-backed. Releasing their page mappings leaves the
-        // stored entries in the file so their IDs and values remain valid.
-        let result = unsafe {
-            libc::madvise(self.ptr.add(LOCAL_CAP).cast::<u8>().add(from).cast(), end - from, libc::MADV_DONTNEED)
-        };
-        assert_eq!(result, 0, "release persisted term pages: {}", std::io::Error::last_os_error());
-    }
-
     fn local(&self) -> &[T] {
         // SAFETY: the first `len` entries are written.
         unsafe { std::slice::from_raw_parts(self.ptr, self.len) }
     }
     fn persisted(&self) -> &[T] {
         // SAFETY: the `plen` entries from `LOCAL_CAP` are written.
-        unsafe { std::slice::from_raw_parts(self.ptr.add(LOCAL_CAP), self.plen) }
+        unsafe { std::slice::from_raw_parts(self.ptr.add(LOCAL_CAP), self.plen.get()) }
     }
     fn persisted_prefix(&self) -> PersistedSlab<T> {
-        PersistedSlab { mapping: self.mapping.clone(), len: self.plen }
+        PersistedSlab { mapping: self.mapping.clone(), len: self.plen.get() }
     }
 
     fn persist(&mut self, x: T) {
-        debug_assert!(self.plen < self.persistent_capacity);
+        self.persist_shared(x);
+    }
+    /// Append `x` to the persistent segment through `&self`. Sound because the slab is a fixed
+    /// mmap reservation and writes occur strictly past `LOCAL_CAP + plen`.
+    fn persist_shared(&self, x: T) {
+        let plen = self.plen.get();
+        debug_assert!(plen < self.persistent_capacity);
         // SAFETY: the caller reserves this index in the mapping's persistent part.
-        unsafe { self.ptr.add(LOCAL_CAP + self.plen).write(x) };
-        self.plen += 1;
+        unsafe { self.ptr.add(LOCAL_CAP + plen).write(x) };
+        self.plen.set(plen + 1);
+    }
+}
+
+const CHUNK_BASE: usize = 64;
+const CHUNK_SLOTS: usize = 26;
+
+/// Append-only fixed-address arena for persisted pool values, allowing `&self` appends without
+/// invalidating `&T` references to earlier elements.
+struct ChunkedArena<T> {
+    chunks: [std::cell::Cell<*mut std::mem::MaybeUninit<T>>; CHUNK_SLOTS],
+    len: std::cell::Cell<usize>,
+}
+
+impl<T> ChunkedArena<T> {
+    fn new() -> Self {
+        Self {
+            chunks: [const { std::cell::Cell::new(std::ptr::null_mut()) }; CHUNK_SLOTS],
+            len: std::cell::Cell::new(0),
+        }
+    }
+    #[inline]
+    fn len(&self) -> usize {
+        self.len.get()
+    }
+    #[inline]
+    fn chunk_pos(idx: usize) -> (usize, usize) {
+        let shifted = idx + CHUNK_BASE;
+        let c = (usize::BITS - 1 - shifted.leading_zeros()) as usize - 6;
+        let off = shifted - (CHUNK_BASE << c);
+        (c, off)
+    }
+    fn push_shared(&self, val: T) -> usize {
+        let idx = self.len.get();
+        let (c, off) = Self::chunk_pos(idx);
+        let mut ptr = self.chunks[c].get();
+        if ptr.is_null() {
+            let cap = CHUNK_BASE << c;
+            ptr = if std::mem::size_of::<T>() == 0 {
+                std::ptr::NonNull::dangling().as_ptr()
+            } else {
+                let layout = std::alloc::Layout::array::<std::mem::MaybeUninit<T>>(cap).expect("arena layout");
+                let raw = unsafe { std::alloc::alloc(layout).cast::<std::mem::MaybeUninit<T>>() };
+                if raw.is_null() { std::alloc::handle_alloc_error(layout); }
+                raw
+            };
+            self.chunks[c].set(ptr);
+        }
+        // SAFETY: `off < (CHUNK_BASE << c)` and `idx == self.len`, so this slot is uninitialized and unaliased.
+        unsafe { (*ptr.add(off)).write(val); }
+        self.len.set(idx + 1);
+        idx
+    }
+    #[inline]
+    fn get(&self, idx: usize) -> &T {
+        assert!(idx < self.len.get(), "persisted pool index out of bounds");
+        let (c, off) = Self::chunk_pos(idx);
+        // SAFETY: `idx < self.len`, so the slot was initialized and is never moved or mutated.
+        unsafe { (*self.chunks[c].get().add(off)).assume_init_ref() }
+    }
+}
+
+impl<T> Drop for ChunkedArena<T> {
+    fn drop(&mut self) {
+        let len = self.len.get();
+        for idx in 0..len {
+            let (c, off) = Self::chunk_pos(idx);
+            unsafe { (*self.chunks[c].get().add(off)).assume_init_drop(); }
+        }
+        if std::mem::size_of::<T>() != 0 {
+            for (c, cell) in self.chunks.iter().enumerate() {
+                let ptr = cell.get();
+                if !ptr.is_null() {
+                    let layout = std::alloc::Layout::array::<std::mem::MaybeUninit<T>>(CHUNK_BASE << c).expect("arena layout");
+                    unsafe { std::alloc::dealloc(ptr.cast(), layout); }
+                }
+            }
+        }
     }
 }
 
@@ -596,51 +633,52 @@ impl<T: Copy> Slab<T> {
 /// equality compares literals by value.
 pub struct Pool<T> {
     local: Vec<T>,
-    persisted: Vec<T>,
+    persisted: ChunkedArena<T>,
     /// Pool indices, built on first use; values stay in their owning segments.
-    index: Option<hashbrown::HashTable<u32>>,
+    index: std::cell::RefCell<Option<hashbrown::HashTable<u32>>>,
 }
 
 impl<T> Pool<T> {
-    fn value<'a>(local: &'a [T], persisted: &'a [T], i: u32) -> &'a T {
-        if i >= PERSIST_BASE { &persisted[(i - PERSIST_BASE) as usize] } else { &local[i as usize] }
+    fn value<'a>(local: &'a [T], persisted: &'a ChunkedArena<T>, i: u32) -> &'a T {
+        if i >= PERSIST_BASE { persisted.get((i - PERSIST_BASE) as usize) } else { &local[i as usize] }
     }
 }
 
 impl<T: Eq + std::hash::Hash> Pool<T> {
     pub fn new(local: Vec<T>) -> Pool<T> {
-        Pool { local, persisted: Vec::new(), index: None }
+        Pool { local, persisted: ChunkedArena::new(), index: std::cell::RefCell::new(None) }
     }
     /// The number of entries outside the persistent segment.
     pub fn len(&self) -> usize {
         self.local.len()
     }
-    fn index(&mut self) {
-        if self.index.is_some() { return; }
-        let mut index = hashbrown::HashTable::with_capacity(self.local.len() + self.persisted.len());
-        let value = |i| Self::value(&self.local, &self.persisted, i);
-        for i in (0..self.local.len() as u32).chain((0..self.persisted.len() as u32).map(|i| PERSIST_BASE + i)) {
-            let hash = rustc_hash::FxBuildHasher.hash_one(value(i));
-            index.entry(hash, |&j| value(j) == value(i), |&j| rustc_hash::FxBuildHasher.hash_one(value(j))).insert(i);
-        }
-        self.index = Some(index);
+    fn build_index<'a>(local: &[T], persisted: &ChunkedArena<T>, slot: &'a mut Option<hashbrown::HashTable<u32>>) -> &'a mut hashbrown::HashTable<u32> {
+        slot.get_or_insert_with(|| {
+            let mut index = hashbrown::HashTable::with_capacity(local.len() + persisted.len());
+            let value = |i| Self::value(local, persisted, i);
+            for i in (0..local.len() as u32).chain((0..persisted.len() as u32).map(|i| PERSIST_BASE + i)) {
+                let hash = rustc_hash::FxBuildHasher.hash_one(value(i));
+                index.entry(hash, |&j| value(j) == value(i), |&j| rustc_hash::FxBuildHasher.hash_one(value(j))).insert(i);
+            }
+            index
+        })
     }
     /// The index of `x`, added if it is new.
     pub fn intern(&mut self, x: T) -> u32 {
-        self.index();
+        let index = Self::build_index(&self.local, &self.persisted, self.index.get_mut());
         let hash = rustc_hash::FxBuildHasher.hash_one(&x);
-        if let Some(&i) = self.index.as_ref().unwrap().find(hash, |&i| self[i as usize] == x) {
+        if let Some(&i) = index.find(hash, |&i| Self::value(&self.local, &self.persisted, i) == &x) {
             return i;
         }
         let i = self.local.len() as u32;
         self.local.push(x);
         let (local, persisted) = (&self.local, &self.persisted);
-        self.index.as_mut().unwrap().insert_unique(hash, i,
+        index.insert_unique(hash, i,
             |&j| rustc_hash::FxBuildHasher.hash_one(Self::value(local, persisted, j)));
         i
     }
     pub fn truncate(&mut self, n: usize) {
-        if let Some(index) = &mut self.index {
+        if let Some(index) = self.index.get_mut() {
             for (i, x) in self.local.iter().enumerate().skip(n) {
                 // A value persisted since keeps its persisted index.
                 if let Ok(entry) = index.find_entry(rustc_hash::FxBuildHasher.hash_one(x), |&j| j == i as u32) {
@@ -654,18 +692,35 @@ impl<T: Eq + std::hash::Hash> Pool<T> {
         self.local.iter()
     }
     fn persist(&mut self, x: T) -> u32 {
-        self.index();
+        let index = Self::build_index(&self.local, &self.persisted, self.index.get_mut());
         let hash = rustc_hash::FxBuildHasher.hash_one(&x);
-        if let Some(&i) = self.index.as_ref().unwrap().find(hash, |&i| self[i as usize] == x)
+        if let Some(&i) = index.find(hash, |&i| Self::value(&self.local, &self.persisted, i) == &x)
             && i >= PERSIST_BASE
         {
             return i;
         }
-        self.persisted.push(x);
-        let i = PERSIST_BASE + self.persisted.len() as u32 - 1;
+        let idx = self.persisted.push_shared(x) as u32;
+        let i = PERSIST_BASE + idx;
         let (local, persisted) = (&self.local, &self.persisted);
         let value = |j| Self::value(local, persisted, j);
-        self.index.as_mut().unwrap().entry(hash, |&j| value(j) == value(i),
+        index.entry(hash, |&j| value(j) == value(i),
+            |&j| rustc_hash::FxBuildHasher.hash_one(value(j))).insert(i);
+        i
+    }
+    /// Intern `x` into the persistent segment through `&self`.
+    pub(crate) fn persist_shared(&self, x: T) -> u32 {
+        let mut slot = self.index.borrow_mut();
+        let index = Self::build_index(&self.local, &self.persisted, &mut slot);
+        let hash = rustc_hash::FxBuildHasher.hash_one(&x);
+        if let Some(&i) = index.find(hash, |&i| Self::value(&self.local, &self.persisted, i) == &x)
+            && i >= PERSIST_BASE
+        {
+            return i;
+        }
+        let idx = self.persisted.push_shared(x) as u32;
+        let i = PERSIST_BASE + idx;
+        let value = |j| Self::value(&self.local, &self.persisted, j);
+        index.entry(hash, |&j| value(j) == value(i),
             |&j| rustc_hash::FxBuildHasher.hash_one(value(j))).insert(i);
         i
     }
@@ -674,7 +729,7 @@ impl<T: Eq + std::hash::Hash> Pool<T> {
 impl<T> std::ops::Index<usize> for Pool<T> {
     type Output = T;
     fn index(&self, i: usize) -> &T {
-        if i >= PERSIST_BASE as usize { &self.persisted[i - PERSIST_BASE as usize] } else { &self.local[i] }
+        if i >= PERSIST_BASE as usize { self.persisted.get(i - PERSIST_BASE as usize) } else { &self.local[i] }
     }
 }
 
@@ -719,10 +774,9 @@ pub struct Exprs {
     base_id_mask: u32,
     nodes: Slab<StoredNode>,
     properties: Slab<u32>,
-    persistent_page_size: Option<usize>,
     local: LocalTable,
     /// The index of the persisted terms: all of them, or in a lane those it persisted itself (`zygote_index`).
-    pindex: PersistedIndex,
+    pindex: std::cell::RefCell<PersistedIndex>,
     /// In a lane, the index of the terms the zygote had persisted when it forked the lane: read, never written, so
     /// the lane does not copy its pages ([`Exprs::layer_for_lane`]).
     zygote_index: Option<PersistedIndex>,
@@ -730,7 +784,7 @@ pub struct Exprs {
     /// none). It starts at `1 << CACHE_MIN_BITS` slots and grows fourfold, emptied, each time interning missed it more
     /// often than it has slots, up to `1 << FRONT_BITS`: a short-lived store (a realization's, a kernel request's)
     /// zeroes a few pages, not a table sized for a module's terms.
-    front: Box<[u32]>,
+    front: Box<[std::cell::Cell<u32>]>,
     /// The shift of a hash that leaves its front slot: 32 minus the front's bits.
     front_shift: u32,
     front_misses: usize,
@@ -768,11 +822,10 @@ impl Exprs {
             base_id_mask: index_mask(base_len),
             nodes: Slab::new(persistent_capacity),
             properties: Slab::new(persistent_capacity),
-            persistent_page_size: None,
             local: LocalTable::new(),
-            pindex: PersistedIndex::new(0),
+            pindex: std::cell::RefCell::new(PersistedIndex::new(0)),
             zygote_index: None,
-            front: vec![0; 1 << CACHE_MIN_BITS].into_boxed_slice(),
+            front: (0..(1 << CACHE_MIN_BITS)).map(|_| std::cell::Cell::new(0)).collect(),
             front_shift: 32 - CACHE_MIN_BITS,
             front_misses: 0,
             inst1: vec![[0; 4]; 1 << CACHE_MIN_BITS].into_boxed_slice(),
@@ -895,7 +948,7 @@ impl Exprs {
 
     /// The number of terms in the persistent segment.
     pub fn persisted_len(&self) -> usize {
-        self.nodes.plen
+        self.nodes.plen.get()
     }
     /// Whether `e` outlives the declaration: it is in the environment, made before the checkpoint, or persisted.
     pub fn is_lasting(&self, e: Expr) -> bool {
@@ -1061,7 +1114,7 @@ impl Exprs {
     #[inline]
     pub fn intern(&mut self, lv: &LevelStore, n: Node) -> Expr {
         let h = hash_node(&n);
-        let f = self.front[(h >> self.front_shift) as usize];
+        let f = self.front[(h >> self.front_shift) as usize].get();
         if f != 0 && self.same_term(Expr(f - 1), &n) {
             return Expr(f - 1);
         }
@@ -1070,14 +1123,14 @@ impl Exprs {
         if self.front_misses > self.front.len() && self.front.len() < FRONT_SIZE {
             self.grow_front();
         }
-        self.front[(h >> self.front_shift) as usize] = e.0 + 1;
+        self.front[(h >> self.front_shift) as usize].set(e.0 + 1);
         e
     }
 
     #[inline(never)]
     fn grow_front(&mut self) {
         let bits = (32 - self.front_shift + 2).min(FRONT_BITS);
-        self.front = vec![0; 1 << bits].into_boxed_slice();
+        self.front = (0..(1 << bits)).map(|_| std::cell::Cell::new(0)).collect();
         self.front_shift = 32 - bits;
         self.front_misses = 0;
     }
@@ -1089,7 +1142,7 @@ impl Exprs {
         {
             return e;
         }
-        if self.nodes.plen > 0 && !self.has_local_child(&n) && let Some(idx) = self.persisted_find(h, &n) {
+        if self.nodes.plen.get() > 0 && !self.has_local_child(&n) && let Some(idx) = self.persisted_find_mut(h, &n) {
             return Expr(self.persist_start() + idx);
         }
         let slot = match self.local.find(h, &n, self.nodes.local()) {
@@ -1133,36 +1186,68 @@ impl Exprs {
         {
             return Some(Expr(self.persist_start() + idx));
         }
-        let slot = match self.pindex.find_or_slot(h, &n, self.nodes.persisted()) {
+        let slot = match self.pindex.get_mut().find_or_slot(h, &n, self.nodes.persisted()) {
             Ok(idx) => return Some(Expr(self.persist_start() + idx)),
             Err(slot) => slot,
         };
-        if self.nodes.plen == self.nodes.persistent_capacity {
+        let plen = self.nodes.plen.get();
+        if plen == self.nodes.persistent_capacity {
             return None;
         }
         let properties = self.compute_properties(lv, &n);
-        let idx = self.nodes.plen as u32;
+        let idx = plen as u32;
         self.nodes.persist(StoredNode::pack(self.cache_spine(n)));
         self.properties.persist(properties);
-        self.pindex.insert(slot, h, idx, self.nodes.persisted());
+        self.pindex.get_mut().insert(slot, h, idx, self.nodes.persisted());
         let e = Expr(self.persist_start() + idx);
         // A local copy may sit in the front cache: from now on interning finds the persisted one.
-        self.front[(h >> self.front_shift) as usize] = e.0 + 1;
+        self.front[(h >> self.front_shift) as usize].set(e.0 + 1);
+        Some(e)
+    }
+    /// Intern a lasting node into the persistent segment through `&self`, for lazy constant decoding.
+    pub(crate) fn intern_persisted_shared(&self, lv: &LevelStore, n: Node) -> Option<Expr> {
+        let h = hash_node(&n);
+        if self.may_be_base(&n)
+            && let Some(e) = self.base_find(&n, h)
+        {
+            return Some(e);
+        }
+        if let Some(z) = &self.zygote_index
+            && let Some(idx) = z.find(h, &n, self.nodes.persisted())
+        {
+            return Some(Expr(self.persist_start() + idx));
+        }
+        let mut pindex = self.pindex.borrow_mut();
+        let slot = match pindex.find_or_slot(h, &n, self.nodes.persisted()) {
+            Ok(idx) => return Some(Expr(self.persist_start() + idx)),
+            Err(slot) => slot,
+        };
+        let plen = self.nodes.plen.get();
+        if plen == self.nodes.persistent_capacity {
+            return None;
+        }
+        let properties = self.compute_properties(lv, &n);
+        let idx = plen as u32;
+        self.nodes.persist_shared(StoredNode::pack(self.cache_spine(n)));
+        self.properties.persist_shared(properties);
+        pindex.insert(slot, h, idx, self.nodes.persisted());
+        let e = Expr(self.persist_start() + idx);
+        self.front[(h >> self.front_shift) as usize].set(e.0 + 1);
         Some(e)
     }
     /// The position in the persistent segment of the persisted term equal to `n` (hash `h`): the zygote's, then this
     /// process's own.
     #[inline]
-    fn persisted_find(&self, h: u32, n: &Node) -> Option<u32> {
+    fn persisted_find_mut(&mut self, h: u32, n: &Node) -> Option<u32> {
         let persisted = self.nodes.persisted();
-        self.zygote_index.as_ref().and_then(|z| z.find(h, n, persisted)).or_else(|| self.pindex.find(h, n, persisted))
+        self.zygote_index.as_ref().and_then(|z| z.find(h, n, persisted)).or_else(|| self.pindex.get_mut().find(h, n, persisted))
     }
     /// In a lane just forked from the zygote: the persisted index becomes a read-only layer under a fresh one for the
     /// terms the lane persists, so that the lane's interning writes no page of the zygote's index.
     pub(crate) fn layer_for_lane(&mut self) {
         assert!(self.zygote_index.is_none(), "a lane forked from a lane");
-        let own = PersistedIndex::new(self.nodes.plen);
-        self.zygote_index = Some(std::mem::replace(&mut self.pindex, own));
+        let own = PersistedIndex::new(self.nodes.plen.get());
+        self.zygote_index = Some(std::mem::replace(self.pindex.get_mut(), own));
     }
     /// The id of the first persisted term.
     #[inline]
@@ -1253,7 +1338,7 @@ impl Exprs {
         let cap = ((self.nodes.len() + 1) * 4).next_power_of_two().max(1 << 12);
         let cap = if self.local.slots.len() > 4 * cap { cap } else { self.local.slots.len() };
         self.local.rebuild(cap, self.nodes.local().iter().map(StoredNode::hash));
-        self.front.fill(0);
+        for c in &mut *self.front { *c.get_mut() = 0; }
         self.inst1_gen = self.inst1_gen.wrapping_add(1);
         if self.inst1_gen == 0 {
             self.inst1.fill([0; 4]);
@@ -1264,36 +1349,10 @@ impl Exprs {
         self.kvs.truncate(k);
     }
 
-    /// Back the terms this process persists from now on with an unlinked file of its own, so old proof pages can be
-    /// reclaimed. A lane forked from the process that loaded the dependencies backs its own this way, so that neither
-    /// writes the other's file, and shares the pages of those persisted before the fork with it.
-    pub(crate) fn back_persisted_terms(&mut self, dir: &std::path::Path) -> std::io::Result<()> {
-        use std::os::{fd::FromRawFd, unix::ffi::OsStrExt};
-        let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-        assert!(page > 0, "the OS page size");
-        let page = page as usize;
-        let properties = self.nodes.persisted_capacity_bytes().next_multiple_of(page);
-        let mut name = std::ffi::CString::new(dir.join(".leap-terms-XXXXXX").as_os_str().as_bytes())?
-            .into_bytes_with_nul();
-        // SAFETY: mkostemp replaces the six Xs in this writable, NUL-terminated name.
-        let fd = unsafe { libc::mkostemp(name.as_mut_ptr().cast(), libc::O_CLOEXEC) };
-        if fd < 0 { return Err(std::io::Error::last_os_error()); }
-        let file = unsafe { std::fs::File::from_raw_fd(fd) };
-        std::fs::remove_file(std::ffi::OsStr::from_bytes(&name[..name.len() - 1]))?;
-        file.set_len((properties + self.properties.persisted_capacity_bytes()) as u64)?;
-        self.nodes.map_persisted(&file, 0, page)?;
-        self.properties.map_persisted(&file, properties, page)?;
-        self.persistent_page_size = Some(page);
-        Ok(())
-    }
-
     pub(crate) fn release_file_pages(&mut self) {
         if let Some(base) = std::sync::Arc::get_mut(&mut self.base_nodes) {
             base.release_pages();
         }
-        let Some(page) = self.persistent_page_size else { return; };
-        self.nodes.release_persisted(page);
-        self.properties.release_persisted(page);
     }
 
     /// Return unused local term pages at a module or kernel-request boundary, keeping live and persisted terms.
@@ -1581,54 +1640,14 @@ mod tests {
     }
 
     #[test]
-    fn file_backed_persisted_pages_keep_term_ids_and_properties_after_release() {
-        let mut st = crate::env::Store::empty();
-        st.ex.back_persisted_terms(&std::env::temp_dir()).unwrap();
-        let nodes: Vec<_> = (0..4096).map(|i| {
-            st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))).unwrap()
-        }).collect();
-        st.ex.release_file_pages();
-        for (i, e) in nodes.into_iter().enumerate() {
-            let i = i as u32;
-            assert_eq!(st.ex.get(e), E::BVar(i));
-            assert_eq!(st.ex.lbr(e), i + 1);
-            assert_eq!(st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))), Some(e));
-        }
-        let node = Node::of(E::BVar(4096));
-        let e = st.ex.intern_persisted(&st.lv, node).unwrap();
-        st.ex.release_file_pages();
-        assert_eq!(st.ex.lbr(e), 4097);
-    }
-
-    /// Backing the persisted terms with a file, and again with another, as a forked lane does, keeps every entry.
-    #[test]
-    fn backing_persisted_terms_again_keeps_every_entry() {
-        let mut st = crate::env::Store::empty();
-        let before: Vec<_> = (0..3000).map(|i| st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))).unwrap()).collect();
-        st.ex.back_persisted_terms(&std::env::temp_dir()).unwrap();
-        let earlier = st.ex.nodes.ptr;
-        let backed: Vec<_> = (3000..6000).map(|i| st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))).unwrap()).collect();
-        st.ex.back_persisted_terms(&std::env::temp_dir()).unwrap();
-        assert_eq!(st.ex.nodes.ptr, earlier, "the slab keeps its addresses");
-        st.ex.release_file_pages();
-        for (i, e) in before.into_iter().chain(backed).enumerate() {
-            assert_eq!(st.ex.get(e), E::BVar(i as u32));
-            assert_eq!(st.ex.lbr(e), i as u32 + 1);
-        }
-        let after = st.ex.intern_persisted(&st.lv, Node::of(E::BVar(6000))).unwrap();
-        st.ex.release_file_pages();
-        assert_eq!(st.ex.get(after), E::BVar(6000));
-    }
-
-    #[test]
     fn the_persisted_index_finds_every_term_across_closed_and_merged_runs() {
         let mut st = crate::env::Store::empty();
         let n = 5 * OPEN_RUN as u32 + 17;
         let first: Vec<_> = (0..n).map(|i| st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i))).unwrap()).collect();
         // Five closed runs became one of four and one of one; the sixth is open.
-        let sizes: Vec<usize> = st.ex.pindex.closed.iter().map(|run| run.table.len).collect();
+        let sizes: Vec<usize> = st.ex.pindex.get_mut().closed.iter().map(|run| run.table.len).collect();
         assert_eq!(sizes, [4 * OPEN_RUN, OPEN_RUN]);
-        assert_eq!(st.ex.pindex.open.table.len, 17);
+        assert_eq!(st.ex.pindex.get_mut().open.table.len, 17);
         for (i, &e) in first.iter().enumerate() {
             assert_eq!(st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i as u32))), Some(e));
         }
@@ -1639,24 +1658,7 @@ mod tests {
         for (i, &e) in first.iter().chain(&own).enumerate() {
             assert_eq!(st.ex.intern_persisted(&st.lv, Node::of(E::BVar(i as u32))), Some(e));
         }
-        assert_eq!(st.ex.nodes.plen, (n + 2 * OPEN_RUN as u32) as usize);
-    }
-
-    #[test]
-    fn file_backing_covers_the_last_persistent_expression_id() {
-        let mut st = crate::env::Store::empty();
-        st.ex.back_persisted_terms(&std::env::temp_dir()).unwrap();
-        let i = LOCAL_CAP + st.ex.nodes.persistent_capacity - 1;
-        assert_eq!(st.ex.persist_start() as usize + i - LOCAL_CAP, (EXPR_ID_END - 1) as usize);
-        // Only these pages are touched. The slab still has an empty logical persistent prefix.
-        unsafe {
-            let node = st.ex.nodes.ptr.add(i);
-            let property = st.ex.properties.ptr.add(i);
-            node.write(StoredNode::pack(Node::of(E::BVar(7))));
-            property.write(8);
-            assert_eq!(node.read().unpack().view(), E::BVar(7));
-            assert_eq!(property.read(), 8);
-        }
+        assert_eq!(st.ex.nodes.plen.get(), (n + 2 * OPEN_RUN as u32) as usize);
     }
 
     #[test]

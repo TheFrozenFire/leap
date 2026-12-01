@@ -7,6 +7,7 @@ pub(crate) mod dependency_cache;
 pub(crate) mod cache;
 mod checkpoint;
 pub(crate) mod compare_artifacts;
+pub(crate) mod const_section;
 pub mod driver;
 pub mod equiv;
 #[cfg(test)]

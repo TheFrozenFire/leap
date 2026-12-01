@@ -106,9 +106,9 @@ impl Stripe {
     }
 
     /// Import module `k`, `module`, from the artifact its status row `row` names.
-    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value) -> bool {
+    pub(super) fn restore(&self, cx: &mut Cx, k: usize, module: &str, row: &Value, verify: bool) -> bool {
         let hash = crate::artifact::of_hex(row["artifact"].as_str().expect("a built module's artifact")).expect("an artifact hash");
-        let Some([ingest, kernel, rest]) = restore_artifact(cx, k, module, &hash) else { return false };
+        let Some([ingest, kernel, rest]) = restore_artifact(cx, k, module, &hash, verify) else { return false };
         let [n, i, kn, r] = self.restores.get();
         self.restores.set([n + 1, i + ingest, kn + kernel, r + rest]);
         true
@@ -117,11 +117,13 @@ impl Stripe {
 
 /// Import module `k`, `module`, from its artifact `hash` in the build's store, which must be the artifact this build
 /// would make of it (its header and manifest the build's): the instructions it took (reading, the kernel section, the
-/// rest), or none when it is another's.
-pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate::artifact::Hash) -> Option<[u64; 3]> {
-    // An artifact the build did not make comes from another process's store, often another machine's.
+/// rest), or none when it is another's. When `verify` is true (artifacts arriving from outside this build's own lanes),
+/// every section's BLAKE3 hash is checked before installing.
+pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate::artifact::Hash, verify: bool) -> Option<[u64; 3]> {
     let artifact = Artifact::open(&cx.artifacts.dir, hash).unwrap_or_else(|e| panic!("{module}: {e}"));
-    artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+    if verify {
+        artifact.verify().unwrap_or_else(|e| panic!("{module}: {e}"));
+    }
     if artifact.header != cx.artifacts.header(k, artifact.header.origin)
         || artifact.manifest().unwrap_or_else(|e| panic!("{module}: {e}")) != cx.artifacts.manifest(k) { return None; }
     let section = |s| artifact.section(s).unwrap_or_else(|e| panic!("{module}: {e}"));
@@ -131,21 +133,40 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     }
     let t0 = crate::instr::count_with_workers();
     super::driver::enter_module(cx, module);
-    crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact).expect("read module entries");
+    crate::elab::lean_meta::install_module_entries(&mut cx.e, module, &artifact, output.entries_immutable, output.ir_immutable).expect("read module entries");
     let meta = &mut cx.e.m;
     let index = meta.modules.as_ref().expect("the build's modules").current.expect("the module entered");
-    let st = std::mem::replace(&mut meta.st, crate::env::Store::empty());
-    let (st, consts, wf, structural) = crate::ingest::read_module_persisted(st, index, section(Section::Constants), FxHashMap::default());
-    meta.st = st;
-    for (n, mut w) in wf {
-        w.ty = meta.st.persist(w.ty).expect("persist well-founded type");
-        w.value = meta.st.persist(w.value).expect("persist well-founded value");
-        meta.env.wf.insert(n, w);
+    let (const_off, const_len, _) = artifact.place(Section::Constants).unwrap_or_else(|e| panic!("{module}: {e}"));
+    let mapped = crate::env::MappedModule::open(&artifact.file, const_off, const_len)
+        .unwrap_or_else(|e| panic!("{module}: map constants: {e}"));
+    let sec = mapped.section();
+    let mut name_memo = super::const_section::DecodeMemo::default();
+    let mut const_entries = Vec::with_capacity(sec.const_count());
+    let mut wf_names = Vec::with_capacity(sec.wf_count());
+    let mut structural_names = Vec::with_capacity(sec.structural_count());
+    {
+        let empty = FxHashMap::default();
+        let mut sink = super::const_section::MutStoreSink { st: &mut meta.st, persist: true, renamed: &empty };
+        for i in 0..sec.const_count() {
+            let (name_id, lparams) = sec.const_name_and_lparams(i);
+            let name = sec.decode_name(name_id, &mut sink, &mut name_memo);
+            const_entries.push((i as u32, name, lparams));
+        }
+        for i in 0..sec.wf_count() {
+            let name = sec.decode_name(sec.wf_name_id(i), &mut sink, &mut name_memo);
+            wf_names.push((i as u32, name));
+        }
+        for i in 0..sec.structural_count() {
+            let name = sec.decode_name(sec.structural_name_id(i), &mut sink, &mut name_memo);
+            structural_names.push((i as u32, name));
+        }
     }
-    for (n, mut s) in structural {
-        s.ty = meta.st.persist(s.ty).expect("persist structural type");
-        s.value = meta.st.persist(s.value).expect("persist structural value");
-        meta.env.structural.insert(n, s);
+    let mapped_mod = meta.env.add_mapped_module(mapped);
+    for (wf_idx, name) in wf_names {
+        meta.env.push_lazy_wf(name, mapped_mod, wf_idx, index);
+    }
+    for (struct_idx, name) in structural_names {
+        meta.env.push_lazy_structural(name, mapped_mod, struct_idx, index);
     }
     let mut forms = FxHashMap::default();
     for (key, form) in [("absent", Exported::Absent), ("axioms", Exported::Axiom)] {
@@ -153,12 +174,17 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
             forms.insert(crate::info::name(&mut meta.st.names, n), form);
         }
     }
-    let first = meta.env.len();
-    cx.artifacts.record_partial_axioms(k, &meta.st, &consts, &output.visibility);
-    for c in consts {
-        let form = forms.get(&c.name).copied().unwrap_or(Exported::AsIs);
-        if !meta.adopt_const(&c, form) {
+    cx.artifacts.record_partial_axioms_json(k, &mut meta.st.names, &output.partial_axioms);
+    for (const_idx, name, lparams) in const_entries {
+        let form = forms.get(&name).copied().unwrap_or(Exported::AsIs);
+        if meta.loaded_copy(name).is_some() {
+            let c = meta.env.decode_mapped_const(mapped_mod, const_idx, &meta.st);
+            if meta.adopt_const(&c, form) {
+                continue;
+            }
             meta.add_const(c, form);
+        } else {
+            meta.add_lazy_const(name, (mapped_mod, const_idx), lparams, form);
         }
     }
     let t1 = crate::instr::count_with_workers();
@@ -177,8 +203,7 @@ pub(super) fn restore_artifact(cx: &mut Cx, k: usize, module: &str, hash: &crate
     let t2 = crate::instr::count_with_workers();
     cx.e.restore_recursion(&output.recursion);
     let meta = &mut cx.e.m;
-    for line in std::str::from_utf8(section(Section::Records)).expect("UTF-8 records").lines() {
-        let record = crate::record::Record::from_json(&mut meta.st.names, &crate::json::J::parse(line)).expect("checkpoint record");
+    for record in crate::record_bin::decode(&mut meta.st.names, section(Section::Records)).expect("checkpoint records") {
         meta.add_held_entry(&record);
     }
     crate::elab::lean_meta::drop_records(module);
@@ -197,11 +222,15 @@ impl Stripe {
     /// Install published module `k` from its checkpoint `row` into `held`, restoring it from its artifact when it is built
     /// or stood in and `held` has every module of the build it imports.
     pub(super) fn install(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held) -> Install {
+        self.install_checked(cx, layout, k, row, held, true)
+    }
+
+    pub(super) fn install_checked(&self, cx: &mut Cx, layout: &Layout, k: usize, row: &Value, held: &mut Held, verify: bool) -> Install {
         let m = &layout.names[k];
         assert_eq!(row["module"], m.as_str(), "checkpoint at build index {k}");
         let imports = || layout.imports[k].iter().map(|&(j, _)| j).filter(|&j| j >= layout.deps);
         if row.get("artifact").is_none() || !imports().all(|j| held.present[j]) { return Install::Left; }
-        if !self.restore(cx, k, m, row) { return Install::Stale; }
+        if !self.restore(cx, k, m, row, verify) { return Install::Stale; }
         held.present[k] = true;
         held.on_stand_ins[k] = layout.imports[k].iter().any(|&(j, _)| held.on_stand_ins[j]) || row["onStandIns"] == true || row["standIn"] == true;
         if let Some(reference) = &mut cx.reference { reference.drop_module(m, layout.stock[k]); }
@@ -289,6 +318,8 @@ pub(super) struct Zygote<'a> {
     /// Live progress stream (`progress.jsonl` in the build's output directory), written as modules publish.
     progress: fs::File,
     reported: Vec<bool>,
+    /// Modules whose checkpoint came from outside this run's lanes (pre-existing checkpoint or user cache) and must be verified.
+    needs_verify: Vec<bool>,
 }
 
 impl<'a> Zygote<'a> {
@@ -301,9 +332,10 @@ impl<'a> Zygote<'a> {
         let progress = fs::File::options().create(true).write(true).append(true)
             .open(cx.out.join("progress.jsonl")).expect("the build's progress stream");
         let n = layout.names.len();
+        let needs_verify = (0..n).map(|k| lane.is_published(k)).collect();
         Zygote { cx, layout, stripe, lane, held, settled: vec![false; n], trace, kernels: 0, root: lanes.root.clone(), restages: 0,
             learned: Default::default(), cache,
-            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), progress, reported: vec![false; n] }
+            uncached: vec![false; n], published: vec![None; n], parser_reports: Default::default(), progress, reported: vec![false; n], needs_verify }
     }
 
     /// Append any newly published module status rows to `out/progress.jsonl` so `leap build` streams progress live.
@@ -371,6 +403,7 @@ impl<'a> Zygote<'a> {
                     fs::write(&file, &entry.messages).unwrap_or_else(|e| panic!("{}: {e}", file.display()));
                 }
                 // A plan's build, the one the user's cache serves, stands nothing in.
+                self.needs_verify[k] = true;
                 self.lane.publish(&self.stripe, k, &serde_json::json!({"module": m, "status": "built", "artifact": crate::artifact::hex(&entry.artifact),
                     "cached": true, "onStandIns": false}));
             }
@@ -396,7 +429,7 @@ impl<'a> Zygote<'a> {
             if self.lane.imports[k].iter().any(|&j| !self.settled[j]) { continue; }
             let row = self.stripe.load(k, false).expect("a published module's checkpoint");
             let start = (crate::instr::count_with_workers(), crate::instr::cycles_with_workers());
-            let install = self.stripe.install(self.cx, self.layout, k, &row, self.held);
+            let install = self.stripe.install_checked(self.cx, self.layout, k, &row, self.held, self.needs_verify[k]);
             if install == Install::Stale {
                 self.stripe.unpublish(k);
                 self.lane.withdraw(k);

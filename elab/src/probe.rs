@@ -18,7 +18,7 @@ pub fn run(m: &mut Meta) {
     for (c, t) in goals {
         let cn = m.n(c);
         let tn = m.n(t);
-        let Some(ci) = m.env.get(cn) else { println!("no class {c}"); continue };
+        let Some(ci) = m.env.get(&m.st, cn) else { println!("no class {c}"); continue };
         let nl = ci.lparams.len();
         let us: Vec<_> = (0..nl).map(|_| m.new_lmvar()).collect();
         let cls = m.st.cnst(cn, &us);

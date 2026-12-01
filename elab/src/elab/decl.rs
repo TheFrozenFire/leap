@@ -346,7 +346,7 @@ impl AuxDecl {
         use crate::env::Kind;
         let all = self.all.clone();
         match self.kind {
-            AuxKind::Thm | AuxKind::ExposedThm => Kind::Thm { value, all },
+            AuxKind::Thm | AuxKind::ExposedThm => Kind::Thm { value: value.into(), all },
             AuxKind::Def(hints) => Kind::Def { value, hints, all, partial: self.partial },
             AuxKind::Opaque => Kind::Opaque { value, all },
             AuxKind::Axiom => Kind::Axiom,
@@ -486,9 +486,10 @@ impl<C: Core> Elab<C> {
             self.branch_decls.insert(d.name);
         }
         let c = d.constant();
+        let val = self.m.const_value(&c);
         let st = self.m.st_ref();
         if let Some(axiom) = &d.kernel_replacement
-            && std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e))
+            && std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e))
         {
             self.m.add_aux((**axiom).clone(), d.exported);
         } else {
@@ -500,8 +501,9 @@ impl<C: Core> Elab<C> {
     /// Keep the native declaration overlay closed so it can survive a realization snapshot. The pending
     /// declaration retains its original terms for `addDecl` and its diagnostic.
     pub(super) fn add_preliminary_aux(&mut self, mut c: crate::env::Const, exported: crate::modules::Exported) {
+        let val = self.m.const_value(&c);
         let st = self.m.st_ref();
-        if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
+        if std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
             c = self.provisional_malformed_const(&c).0;
         }
         self.m.add_aux(c, exported);
@@ -694,7 +696,7 @@ impl<C: Core> Elab<C> {
             .filter(|(_, d)| !self.m.branch_hides(d.name))
             .map(|(i, d)| (d.name, i)).collect();
         let mut reached = rustc_hash::FxHashSet::default();
-        let mut todo: Vec<_> = cs.iter().flat_map(|c| std::iter::once(c.ty).chain(c.value())).collect();
+        let mut todo: Vec<_> = cs.iter().flat_map(|c| std::iter::once(c.ty).chain(self.m.const_value(c))).collect();
         let mut names = Vec::new();
         while let Some(e) = todo.pop() {
             self.m.st_ref().find_const(e, &mut |name| {
@@ -730,8 +732,9 @@ impl<C: Core> Elab<C> {
                 return (**axiom).clone();
             }
             let c = d.constant();
+            let val = self.m.const_value(&c);
             let st = self.m.st_ref();
-            if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
+            if std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
                 let (preliminary, _, axiom) = self.provisional_malformed_const(&c);
                 axiom.unwrap_or(preliminary)
             } else {
@@ -2131,7 +2134,7 @@ impl<C: Core> Elab<C> {
         let any_const_sorry = names.iter().any(|&name| {
             let Some(c) = self.m.find(name) else { return false };
             let ty = c.ty;
-            let val = c.value();
+            let val = self.m.const_value(c);
             self.has_sorry(ty) || val.is_some_and(|v| self.has_sorry(v))
         });
         if any_const_sorry {

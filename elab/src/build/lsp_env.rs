@@ -599,8 +599,7 @@ impl LspSession {
 
         lean_meta::set_build_imports(&roots, &layout.names[layout.deps..], images, false);
 
-        let mut m = crate::load(snap.to_str().expect("UTF-8 snap path"));
-        m.st.ex.back_persisted_terms(&work_dir).map_err(|e| (0, e.to_string()))?;
+        let mut m = crate::load_with_artifacts(snap.to_str().expect("UTF-8 snap path"), &base.dir.join("artifacts"));
         let set_renames: FxHashMap<u32, Vec<(Name, Name)>> =
             super::deps::renames(&set_data, &mut m.st.names)
                 .into_iter()
@@ -653,9 +652,8 @@ impl LspSession {
         let restored_ps = cached_ps.is_some();
         let ps = cached_ps.unwrap_or_else(|| {
             let st = &mut e.m.st;
-            let mut tables = crate::parse::parsers::Plain {
-                names: &mut st.names,
-                ex: &st.ex,
+            let mut tables = crate::parse::parsers::PlainStore {
+                st,
                 env: &e.m.env,
                 ns: &crate::parse::parsers::TopScope,
             };
@@ -740,7 +738,7 @@ impl LspSession {
         // Restore strict transitive root-package imports (if any) from `set_dir/artifacts`.
         for (idx, dep_mod) in extra.iter().enumerate() {
             let k = layout.deps + idx;
-            if checkpoint::restore_artifact(&mut cx, k, &dep_mod.header.module, &dep_mod.hash).is_none() {
+            if checkpoint::restore_artifact(&mut cx, k, &dep_mod.header.module, &dep_mod.hash, false).is_none() {
                 return Err((
                     0,
                     format!(

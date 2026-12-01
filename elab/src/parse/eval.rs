@@ -479,7 +479,7 @@ impl<'a, 'b> Eval<'a, 'b> {
 
     /// The number of arguments of `c` when it is a function to parsers.
     fn parser_fn_arity(&self, c: Name) -> Option<usize> {
-        let ci = self.src.env().get(c)?;
+        let ci = self.src.env_get(c)?;
         if !matches!(ci.kind, Kind::Def { .. }) {
             return None;
         }
@@ -536,7 +536,7 @@ impl<'a, 'b> Eval<'a, 'b> {
     fn proj(&mut self, v: V, i: u32) -> R<V> {
         match v {
             V::App(Head::Ctor(c), args) => {
-                let np = match &self.src.env().get(c).ok_or("unknown constructor")?.kind {
+                let np = match &self.src.env_get(c).ok_or("unknown constructor")?.kind {
                     Kind::Ctor { nparams, .. } => *nparams as usize,
                     _ => return Err(format!("projection {i} of {} (under {:?})", self.src.names().display(c), self.trail.iter().rev().take(4).map(|n| self.src.names().display(*n)).collect::<Vec<_>>())),
                 };
@@ -569,7 +569,7 @@ impl<'a, 'b> Eval<'a, 'b> {
             Partial(Name, Expr, u8),
             Opaque,
         }
-        let c = self.src.env().get(n).ok_or_else(|| format!("unknown constant {}", self.src.names().display(n)))?;
+        let c = self.src.env_get(n).ok_or_else(|| format!("unknown constant {}", self.src.names().display(n)))?;
         let of = match &c.kind {
             Kind::Ctor { .. } => Of::Ctor,
             Kind::Rec { .. } => Of::Rec,
@@ -582,8 +582,8 @@ impl<'a, 'b> Eval<'a, 'b> {
         let of = match of {
             Of::Opaque => {
                 let imp = self.src.names_mut().mk(n, Part::Str(self.kn.unsafe_rec));
-                let Some(c) = self.src.env().get(imp) else { return Err(format!("opaque {}", self.src.names().display(n))) };
-                let Some(value) = c.value() else { return Err(format!("opaque {}", self.src.names().display(n))) };
+                let Some(c) = self.src.env_get(imp) else { return Err(format!("opaque {}", self.src.names().display(n))) };
+                let Some(value) = c.ready_value() else { return Err(format!("opaque {}", self.src.names().display(n))) };
                 match self.parser_fn_params(c.ty) {
                     Some(k) => Of::Partial(imp, value, k),
                     None => Of::Def(value, false),
@@ -660,7 +660,7 @@ impl<'a, 'b> Eval<'a, 'b> {
                     Head::Rec(r) => self.recursor(r, args),
                     Head::Partial(imp, k) => {
                         if args.len() == k as usize {
-                            let value = self.src.env().get(imp).and_then(|c| c.value()).ok_or("partial def without a value")?;
+                            let value = self.src.env_get(imp).and_then(|c| c.ready_value()).ok_or("partial def without a value")?;
                             self.partial_app(imp, value, args)
                         } else {
                             Ok(V::App(h, Rc::new(args)))
@@ -719,7 +719,7 @@ impl<'a, 'b> Eval<'a, 'b> {
     }
 
     fn recursor(&mut self, r: Name, args: Vec<Th>) -> R<V> {
-        let Kind::Rec { nparams, nindices, nmotives, nminors, rules, k, .. } = &self.src.env().get(r).unwrap().kind else { unreachable!() };
+        let Kind::Rec { nparams, nindices, nmotives, nminors, rules, k, .. } = &self.src.env_get(r).unwrap().kind else { unreachable!() };
         let (np, nmot, nmin) = (*nparams as usize, *nmotives as usize, *nminors as usize);
         let major = np + nmot + nmin + *nindices as usize;
         if args.len() <= major {
@@ -932,7 +932,7 @@ impl<'a, 'b> Eval<'a, 'b> {
     /// The parser the definition of combinator `c` applied to `args` unfolds to.
     fn unfold(&mut self, c: &str, args: &[Th]) -> R<Pid> {
         let n = self.src.names_mut().of(c);
-        let body = self.src.env().get(n).and_then(|c| c.value()).ok_or_else(|| format!("the definition of {c}"))?;
+        let body = self.src.env_get(n).and_then(|c| c.ready_value()).ok_or_else(|| format!("the definition of {c}"))?;
         let mut f = self.eval(&Rc::new(Vec::new()), body)?;
         for x in args {
             f = self.apply(f, x.clone())?;
@@ -1325,7 +1325,7 @@ impl Interp for Rt<'_, '_> {
     }
     fn is_parser_decl(&mut self, n: Name) -> bool {
         let parser_types: Vec<Name> = ["Lean.Parser.Parser", "Lean.Parser.TrailingParser", "Lean.ParserDescr", "Lean.TrailingParserDescr"].iter().map(|t| self.src.names_mut().of(t)).collect();
-        self.src.env().get(n).is_some_and(|c| matches!(self.src.ex().get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)))
+        self.src.env_get(n).is_some_and(|c| matches!(self.src.ex().get(c.ty), crate::expr::E::Const(t, _) if parser_types.contains(&t)))
     }
     fn resolve_parser(&mut self, id: Name, opened: &[Name]) -> Vec<Name> {
         let resolved = self.src.resolve_global(id, opened);

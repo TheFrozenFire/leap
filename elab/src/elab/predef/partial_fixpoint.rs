@@ -556,7 +556,8 @@ impl<C: Core> Elab<C> {
             return Some(info);
         }
         let k = self.m.find(c)?.clone();
-        let v = self.m.st().strip_mdata(k.value()?);
+        let val = self.m.const_value(&k)?;
+        let v = self.m.st().strip_mdata(val);
         let saved = self.m.lctx();
         let r = (|| {
             let (xs, body) = self.lambda_telescope(v);
@@ -641,14 +642,14 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, value) = r?;
-        self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
+        self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         Ok(true)
     }
 
     /// `deltaExpand e (· == d)`: the occurrences of `d` replaced by its value, beta-reduced.
     fn delta_expand_const(&mut self, e: Expr, d: Name) -> Expr {
         let Some(k) = self.m.find(d).cloned() else { return e };
-        let Some(v) = k.value() else { return e };
+        let Some(v) = self.m.const_value(&k) else { return e };
         let v = self.m.st().strip_mdata(v);
         self.m.st().replace(e, &mut |st, x, _| {
             let (f, args) = st.app_args(x);

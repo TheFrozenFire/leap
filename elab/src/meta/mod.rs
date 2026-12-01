@@ -2018,7 +2018,7 @@ impl Meta {
             if self.searching > 0 {
                 self.searched_hidden.set(true);
             }
-            return seen.map(|i| i as usize).filter(|&i| KERNEL || !self.is_kernel_only(i)).map(|i| self.env.at(i));
+            return seen.map(|i| i as usize).filter(|&i| KERNEL || !self.is_kernel_only(i)).map(|i| self.env.at(&self.st, i));
         }
         if !self.aux.is_empty()
             && let Some(entry) = self.aux.entry(n)

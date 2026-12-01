@@ -782,7 +782,8 @@ impl<C: Core> Elab<C> {
             let mi = self.m.st().apps(motive, &ism);
             let hn = self.m.n("h");
             let catch_all = self.m.st().pi(hn, BI::Default, hyp, mi);
-            let mut e = self.m.st().apps(c.value().expect("casesOn value"), &params);
+            let val = self.m.const_value(&c).expect("casesOn value");
+            let mut e = self.m.st().apps(val, &params);
             let else_n = self.m.n("else");
             let else_n = self.inaccessible(else_n);
             let body = self.m.st().pi(else_n, BI::Default, catch_all, mi);
@@ -926,7 +927,7 @@ impl<C: Core> Elab<C> {
         })();
         self.m.set_lctx(saved);
         let (ty, value) = r?;
-        Ok(crate::env::Const { name: thm, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
+        Ok(crate::env::Const { name: thm, lparams: c.lparams.clone(), ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })
     }
 
     pub(super) fn sparse_cases_on_record(&self, name: Name, si: &crate::info::SparseCasesOnInfo) -> crate::record::Record {

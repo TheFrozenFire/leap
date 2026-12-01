@@ -114,7 +114,7 @@ def core_graph():
     graph = {}
     for line in (ours / 'modules.txt').read_text().splitlines():
         module, digest = line.split(' ')
-        b = (ours / 'artifacts' / f'{digest}.leap').read_bytes()[:1 << 16]
+        b = (ours / 'artifacts' / f'{digest}.oleap').read_bytes()[:1 << 16]
 
         def text(at):
             n = struct.unpack_from('<I', b, at)[0]

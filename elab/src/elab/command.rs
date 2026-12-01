@@ -997,7 +997,7 @@ impl<C: Core> Elab<C> {
         let value = crate::env::strip_unexported_mdata(self.m.st(), el.value);
         let theorem = el.kind == super::decl::DeclKind::Theorem || (el.kind == super::decl::DeclKind::Instance && self.m.is_prop(ty)?);
         let kind = match el.kind {
-            _ if theorem => crate::env::Kind::Thm { value, all: el.all },
+            _ if theorem => crate::env::Kind::Thm { value: value.into(), all: el.all },
             super::decl::DeclKind::Abbrev => crate::env::Kind::Def { value, hints: crate::env::Hints::Abbrev, all: el.all, partial: false },
             super::decl::DeclKind::Opaque => crate::env::Kind::Opaque { value, all: el.all },
             _ => crate::env::Kind::Def { value, hints: el.hints.unwrap_or_else(|| self.regular_hints(value)), all: el.all, partial: false },
@@ -1507,7 +1507,7 @@ impl<C: Core> Elab<C> {
         }
         // The block's recursors: each type's, then the nested occurrences' auxiliary ones (`rec_<i>`).
         let mut rec_names: Vec<Name> = block.iter().map(|c| c.name).collect();
-        let nested = match self.m.env().get(types[0]).map(|c| &c.kind) {
+        let nested = match self.m.env_get(types[0]).map(|c| &c.kind) {
             Some(crate::env::Kind::Induct { nnested, .. }) => *nnested,
             _ => 0,
         };
@@ -1518,7 +1518,7 @@ impl<C: Core> Elab<C> {
             rec_names.push(self.m.st().names.str(types[0], &format!("rec_{i}")));
         }
         for n in rec_names {
-            let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");
+            let added = self.m.env_get(n).cloned().expect("a constant declare_inductive added");
             self.effects.consts.push(added);
         }
         self.compile_published(&types)?;
@@ -1599,7 +1599,7 @@ impl<C: Core> Elab<C> {
             let mut docs = Vec::new();
             let mut binders = Vec::new();
             for f in &state.view.fields {
-                if self.m.env().get(f.decl).is_some() {
+                if self.m.env_get(f.decl).is_some() {
                     if f.doc.nargs() > 0 {
                         docs.push(self.inductive_doc(f.decl, f.id.clone(), f.binders.clone(), f.doc.arg(0)));
                     }
@@ -1781,7 +1781,7 @@ impl<C: Core> Elab<C> {
         let Some(axiom) = self.add_as_axiom(&names, None) else { return Ok(()) };
         let name = axiom.name;
         self.install_const(axiom, crate::modules::Exported::AsIs)?;
-        let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+        let added = self.m.env_get(name).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         Ok(())
     }
@@ -1802,7 +1802,7 @@ impl<C: Core> Elab<C> {
         };
         self.install_const(c, exported)?;
         self.register_name_prefixes(n)?;
-        let added = self.m.env().get(n).cloned().expect("a constant add_const added");
+        let added = self.m.env_get(n).cloned().expect("a constant add_const added");
         self.effects.consts.push(added);
         self.tag_construction(n, tags);
         Ok(())
@@ -1879,7 +1879,7 @@ impl<C: Core> Elab<C> {
                 self.mark_meta(n);
             }
             // A single constructor's `@[macro_inline]`.
-            if matches!(self.m.env().get(ind).map(|c| &c.kind), Some(crate::env::Kind::Induct { ctors, .. }) if ctors.len() == 1) {
+            if matches!(self.m.env_get(ind).map(|c| &c.kind), Some(crate::env::Kind::Induct { ctors, .. }) if ctors.len() == 1) {
                 self.set_inline(n, 2);
             }
             self.compile_later(&[n]);
@@ -1946,9 +1946,9 @@ impl<C: Core> Elab<C> {
         }
         // Lean's `mkNoConfusion`, for a type that eliminates into every universe and is not a proposition.
         let cases_on = self.m.st().names.str(ind, "casesOn");
-        let large = self.m.env().get(cases_on).map(|c| c.lparams.len()) > self.m.env().get(ind).map(|c| c.lparams.len());
+        let large = self.m.env_get(cases_on).map(|c| c.lparams.len()) > self.m.env_get(ind).map(|c| c.lparams.len());
         // `isPropFormerType`: the type's result sort, a definition in the way unfolded.
-        let ty = self.m.env().get(ind).map(|c| c.ty).expect("an inductive type");
+        let ty = self.m.env_get(ind).map(|c| c.ty).expect("an inductive type");
         let prop = self.type_former_level(ty)? == Some(crate::level::LevelStore::ZERO);
         let no_conf_enum = self.m.n("noConfusionEnum");
         let ctor_idx = self.m.st().names.str(ind, "ctorIdx");
@@ -1965,7 +1965,7 @@ impl<C: Core> Elab<C> {
             let c = self.mk_no_confusion_const(ind)?;
             let n = c.name;
             self.add_derived(c, exported, &["reducible", "protected"])?;
-            let Some(crate::env::Kind::Induct { nparams, nindices, .. }) = self.m.env().get(ind).map(|c| c.kind.clone()) else { unreachable!("an inductive type") };
+            let Some(crate::env::Kind::Induct { nparams, nindices, .. }) = self.m.env_get(ind).map(|c| c.kind.clone()) else { unreachable!("an inductive type") };
             let k = nparams + nindices + 1;
             let shape = crate::record::NoConfusionShape::Sides { lhs: (nparams + nindices + 1) as u32, rhs: (2 * nparams + 2 * nindices + 2) as u32 };
             let rec = crate::record::Record::NoConfusion { name: n, arity: (1 + 3 * k) as u32, shape };
@@ -1983,7 +1983,7 @@ impl<C: Core> Elab<C> {
     /// Lean's structure finalization: the projections (`mkProjections`) with their projection records, the
     /// structure's record (`registerStructure`, `setStructureParents`), and a class's (`addClass`).
     fn prefinalize_structure(&mut self, s: Name, state: &mut super::inductive::StructureState, parameters: &super::inductive::StructureParameters) -> R<Vec<Name>> {
-        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.env().get(s).map(|c| c.kind.clone()) else {
+        let Some(crate::env::Kind::Induct { ctors, .. }) = self.m.env_get(s).map(|c| c.kind.clone()) else {
             return err("not an inductive type");
         };
         let projs = self.without_sorry_warning(|me| me.mk_projections(s, state))?;
@@ -2033,7 +2033,7 @@ impl<C: Core> Elab<C> {
             me.fork_command_aux_names(1);
             // Lean's `addDefaults`: `S.x._default`, the default value as an abbreviation over the parameters and the
             // fields it uses.
-            let lparams = me.m.env().get(s).map(|c| c.lparams.clone()).expect("the structure");
+            let lparams = me.m.env_get(s).map(|c| c.lparams.clone()).expect("the structure");
             for default in std::mem::take(&mut state.defaults) {
                 let (field, value) = (default.field, default.value);
                 let proj = fields.iter().find(|f| f.name == field).map(|f| f.proj_fn).unwrap_or_else(|| me.m.st().names.append_scoped(s, field));
@@ -2279,8 +2279,9 @@ impl<C: Core> Elab<C> {
         let branch = self.branch_decls.remove(&name);
         let mut preliminary = None;
         let refusal = if let Some(axiom) = &replacement {
+            let val = self.m.const_value(&c);
             let st = self.m.st_ref();
-            if std::iter::once(c.ty).chain(c.value()).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
+            if std::iter::once(c.ty).chain(val).any(|e| st.ex.has_any_mvar(e) || st.has_fvar(e)) {
                 preliminary = Some(self.preliminary_decl_info(&c)?);
                 c = axiom.clone();
             }
@@ -2294,7 +2295,7 @@ impl<C: Core> Elab<C> {
             self.publish_realized_const(c, exported)?;
         } else {
             self.install_const(c, exported)?;
-            let added = self.m.env().get(name).cloned().expect("a constant add_const added");
+            let added = self.m.env_get(name).cloned().expect("a constant add_const added");
             self.effects.consts.push(added);
         }
         if !branch {
@@ -2678,7 +2679,7 @@ impl<C: Core> Elab<C> {
         use crate::level::LevelStore;
         let quot = self.m.n("Quot");
         // The kernel's `quotInit`: the module sees the quotient primitives already.
-        if self.m.sees_name(quot) && self.m.env().get(quot).is_some_and(|c| matches!(c.kind, Kind::Quot(_))) {
+        if self.m.sees_name(quot) && self.m.env_get(quot).is_some_and(|c| matches!(c.kind, Kind::Quot(_))) {
             return Ok(Vec::new());
         }
         let quot_mk = self.m.n("Quot.mk");

@@ -151,6 +151,37 @@ impl DependencySet {
         }).collect()
     }
 
+    /// Read `Section::Module` once in parallel for [`super::driver::deps_snapshot`]: skips `parser` while returning
+    /// `SetModuleData`, the raw `visibility` JSON line, and `partial_axioms` for each module in build order.
+    pub(crate) fn snapshot_module_data(&self) -> (Vec<SetModuleData>, Vec<String>, Vec<Vec<serde_json::Value>>) {
+        #[derive(serde::Deserialize)]
+        struct Raw {
+            renames: Vec<(serde_json::Value, serde_json::Value)>,
+            recursion: serde_json::Value,
+            visibility: serde_json::Value,
+            #[serde(default)]
+            partial_axioms: Vec<serde_json::Value>,
+        }
+        let rows = super::par::map(&self.modules, |module| {
+            let a = module.open();
+            let raw: Raw = serde_json::from_slice(a.section(Section::Module).unwrap_or_else(|e| panic!("{}: {e}", a.header.module)))
+                .expect("module data");
+            let is_module = raw.visibility["module"].as_bool().expect("module visibility flag");
+            let vis_line = raw.visibility.to_string();
+            let set_data = SetModuleData { renames: raw.renames, recursion: raw.recursion, visibility: SetVisibility { module: is_module } };
+            (set_data, vis_line, raw.partial_axioms)
+        });
+        let mut set_data = Vec::with_capacity(rows.len());
+        let mut visibility = Vec::with_capacity(rows.len());
+        let mut partial_axioms = Vec::with_capacity(rows.len());
+        for (d, v, p) in rows {
+            set_data.push(d);
+            visibility.push(v);
+            partial_axioms.push(p);
+        }
+        (set_data, visibility, partial_axioms)
+    }
+
     /// The renaming of stock's auxiliary declarations to the set's modules' own ([`renames`]).
     pub fn renaming(&self, names: &mut crate::name::Names) -> super::equiv::RecordRenaming {
         let pairs: Vec<_> = renames(&self.module_data(), names).into_iter().flatten().collect();

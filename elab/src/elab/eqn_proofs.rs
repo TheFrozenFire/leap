@@ -61,10 +61,10 @@ impl<C: Core> Elab<C> {
         }
         let exported = self.realized_export(for_const, &c, lean_reserved);
         let pending: Vec<Name> = self.aux_decls.iter().map(|d| d.name).collect();
-        let value = c.value();
+        let value = self.m.const_value(&c);
         if self.mentions_any(c.ty, &pending) || value.is_some_and(|v| self.mentions_any(v, &pending)) {
             let (value, kind) = match c.kind {
-                Kind::Thm { value, .. } => (value, super::decl::AuxKind::Thm),
+                Kind::Thm { value, .. } => (self.m.thm_value(&value), super::decl::AuxKind::Thm),
                 Kind::Def { value, hints, .. } => (value, super::decl::AuxKind::Def(hints)),
                 _ => return err("a realized constant is a theorem or a definition"),
             };
@@ -91,7 +91,7 @@ impl<C: Core> Elab<C> {
         } else if !self.m.adopt_const(&c, exported) && !self.m.adopt_stand_in_realization(&c, exported) {
             return err(format!("{} differs from the one another module realized", self.m.st_ref().names.display(name)));
         }
-        let added = self.m.env().get(name).cloned().expect("a realized constant");
+        let added = self.m.env_get(name).cloned().expect("a realized constant");
         self.effects.consts.push(added);
         Ok(())
     }
@@ -133,7 +133,7 @@ impl<C: Core> Elab<C> {
             if self.in_file
                 && self.module_file
                 && !self.m.st_ref().names.is_private(n)
-                && let Some(c) = self.m.env().get(n).cloned()
+                && let Some(c) = self.m.env_get(n).cloned()
                 && matches!(c.kind, Kind::Thm { .. })
             {
                 self.m.adopt_const(&c, Exported::Axiom);
@@ -227,7 +227,7 @@ impl<C: Core> Elab<C> {
             return Ok(());
         }
         let value = self.prove_cond_eq_thm(for_const, ty, 0, 0)?;
-        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
+        self.add_realized_const(for_const, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })
     }
 
     /// `mkArrow`: its binder named by `mkFreshUserName`.
@@ -390,7 +390,7 @@ impl<C: Core> Elab<C> {
             let value = self.m.mk_lambda(&bs, proof)?;
             let mut lparams = c.lparams.clone();
             lparams.extend([u, v]);
-            Ok(Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })
+            Ok(Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })
         })();
         self.m.set_lctx(saved);
         self.add_realized_const(m, r?)?;
