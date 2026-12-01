@@ -244,7 +244,66 @@ theorem check_recursor_names_sound {inp : parse.Input} {recnames names : Slice U
   intro rn hrn
   exact loop _ _ h rfl rn (by simpa [sliceRest] using hrn)
 
+/-- `inductive::check_ind_metadata` (`inductive.rs:749-759`): every type of an accepted block has the
+block's safety, parameter count, universe parameters and member list. -/
+theorem check_ind_metadata_sound {inds : Slice inductive.Ind} {np : Usize} {ps names : Slice U32}
+    {unsafe_ : Bool} (h : inductive.check_ind_metadata inds np ps names unsafe_ = ok (.Ok ())) :
+    ∀ i ∈ inds.val, i.d.unsafe_ = unsafe_ ∧ i.params = np ∧ i.d.params.val = ps.val ∧ i.all.val = names.val := by
+  have loop : ∀ (iter : core.slice.iter.Iter inductive.Ind) r,
+      inductive.check_ind_metadata_loop ps names iter np unsafe_ = ok r → r = .Ok () →
+      ∀ i ∈ sliceRest iter, i.d.unsafe_ = unsafe_ ∧ i.params = np ∧ i.d.params.val = ps.val ∧
+        i.all.val = names.val := by
+    intro iter
+    induction hlen : (sliceRest iter).length generalizing iter with
+    | zero =>
+      intro r _ _ i hi
+      rw [List.length_eq_zero_iff.mp hlen] at hi
+      cases hi
+    | succ k ih =>
+      intro r h hr i hi
+      unfold inductive.check_ind_metadata_loop at h
+      obtain ⟨⟨o, iter1⟩, hn, h⟩ := bind_eq_ok h
+      obtain ⟨ho, hrest⟩ := slice_next_rest hn
+      simp only [Aeneas.Std.uncurry_apply_pair] at h
+      cases hR : sliceRest iter with
+      | nil => rw [hR] at hlen; cases hlen
+      | cons y ys =>
+        rw [hR] at ho hrest hi
+        simp only [List.head?_cons] at ho
+        subst ho
+        simp only [List.tail_cons] at hrest
+        dsimp only at h
+        split at h
+        · unwind h
+          all_goals (cases Result.ok_injective h; cases hr)
+        rename_i hun
+        split at h
+        · unwind h
+          all_goals (cases Result.ok_injective h; cases hr)
+        rename_i hnp
+        obtain ⟨b, hb, h⟩ := bind_eq_ok h
+        split at h
+        · unwind h
+          all_goals (cases Result.ok_injective h; cases hr)
+        rename_i hbf
+        obtain ⟨b1, hb1, h⟩ := bind_eq_ok h
+        split at h
+        · unwind h
+          all_goals (cases Result.ok_injective h; cases hr)
+        rename_i hb1f
+        rcases List.mem_cons.mp hi with rfl | hi
+        · refine ⟨by simpa using hun, UScalar.eq_of_val_eq (by simpa using hnp), ?_, ?_⟩
+          · by_contra hne; exact hbf ((vec_ne_u32 hb).mpr hne)
+          · by_contra hne; exact hb1f ((vec_ne_u32 hb1).mpr hne)
+        · exact ih iter1 (by rw [hrest]; simp [hR] at hlen; omega) r h hr i (by rw [hrest]; exact hi)
+  unfold inductive.check_ind_metadata
+    SharedSlice.Insts.CoreIterTraitsCollectIntoIteratorSharedIter.into_iter at h
+  simp only [bind_ok] at h
+  intro i hi
+  exact loop _ _ h rfl i (by simpa [sliceRest] using hi)
+
 #print axioms reserve_names_sound
 #print axioms check_recursor_names_sound
+#print axioms check_ind_metadata_sound
 
 end Layered.Check
