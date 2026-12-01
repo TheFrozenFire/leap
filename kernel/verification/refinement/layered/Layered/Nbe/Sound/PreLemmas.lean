@@ -1028,8 +1028,8 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
       · intro cname us cls occ rc ls t h1 h2 h3 h4 _
         exact .const h1 h2 h3 h4
       · intro ι η owner field recv recv' occ sSort c hi ls v ps_raw fieldIdx dec
-          h1 h2 h3 h4 hlt h5 _ h6 h7 h8 ih hb
-        cases hb with | proj hrb => exact .proj h1 h2 h3 h4 hlt h5 (ih hrb) h6 h7 h8
+          h1 h2 h3 h4 hlt h5 _ h6 h7 h8 h9 ih hb
+        cases hb with | proj hrb => exact .proj h1 h2 h3 h4 hlt h5 (ih hrb) h6 h7 h8 h9
       · intro u lv h1 _; exact .sort h1
       · intro k t h1 _; exact .nat h1
       · intro e s t h1 h2 _; exact .str h1 h2
@@ -1037,10 +1037,10 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
         cases hb with
         | neutral hhb hab =>
           exact .neutral (ihh hhb) hlen (fun i hi => iha i hi (hab _ (List.getElem_mem hi)))
-      · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
+      · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 hcb h3 _ h5 hp5 h6 hp6 ih hb
         cases hb with
         | lam hσ =>
-          refine .lam vals h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
+          refine .lam vals h1 h2 hcb h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 hp5 h6 hp6
           cases hσ with
           | @mk s cs hcells =>
             have hc := h3 i hi hsupp
@@ -1050,10 +1050,10 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
             | some opt =>
               simp [hget] at hc; subst hc
               exact hcells _ (List.mem_of_getElem? hget)
-      · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
+      · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 hcb h3 _ h5 hp5 h6 hp6 ih hb
         cases hb with
         | pi hσ =>
-          refine .pi vals h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
+          refine .pi vals h1 h2 hcb h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 hp5 h6 hp6
           cases hσ with
           | @mk s cs hcells =>
             have hc := h3 i hi hsupp
@@ -1063,10 +1063,10 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
             | some opt =>
               simp [hget] at hc; subst hc
               exact hcells _ (List.mem_of_getElem? hget)
-      · intro dom body σ ps₀ hnd₀ k m' Ξ' ls sub D b B vals _ h1 h2 h3 _ h5 h6 ihd ih hb
+      · intro dom body σ ps₀ hnd₀ k m' Ξ' ls sub D b B vals _ h1 h2 hcb h3 _ h5 hp5 h6 ihd ih hb
         cases hb with
         | lamType hdb hσ =>
-          refine .lamType vals (ihd hdb) h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
+          refine .lamType vals (ihd hdb) h1 h2 hcb h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 hp5 h6
           cases hσ with
           | @mk s cs hcells =>
             have hc := h3 i hi hsupp
@@ -1088,8 +1088,8 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
   · intro cname us cls occ rc ls t h1 h2 h3 h4 _
     exact .const h1 h2 h3 h4
   · intro ι η owner field recv recv' occ sSort c hi ls v ps_raw fieldIdx dec
-      h1 h2 h3 h4 hlt h5 _ h6 h7 h8 ih hb
-    cases hb with | proj hrb => exact .proj h1 h2 h3 h4 hlt h5 (ih hrb) h6 h7 h8
+      h1 h2 h3 h4 hlt h5 _ h6 h7 h8 h9 ih hb
+    cases hb with | proj hrb => exact .proj h1 h2 h3 h4 hlt h5 (ih hrb) h6 h7 h8 h9
   · intro u lv h1 _; exact .sort h1
   · intro k t h1 _; exact .nat h1
   · intro e s t h1 h2 _; exact .str h1 h2
@@ -1097,10 +1097,10 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
     cases hb with
     | neutral hhb hab =>
       exact .neutral (ihh hhb) hlen (fun i hi => iha i hi (hab _ (List.getElem_mem hi)))
-  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
+  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 hcb h3 _ h5 hp5 h6 hp6 ih hb
     cases hb with
     | lam hσ =>
-      refine .lam vals h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
+      refine .lam vals h1 h2 hcb h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 hp5 h6 hp6
       cases hσ with
       | @mk s cs hcells =>
         have hc := h3 i hi hsupp
@@ -1110,10 +1110,10 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
         | some opt =>
           simp [hget] at hc; subst hc
           exact hcells _ (List.mem_of_getElem? hget)
-  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih hb
+  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 hcb h3 _ h5 hp5 h6 hp6 ih hb
     cases hb with
     | pi hσ =>
-      refine .pi vals h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
+      refine .pi vals h1 h2 hcb h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 hp5 h6 hp6
       cases hσ with
       | @mk s cs hcells =>
         have hc := h3 i hi hsupp
@@ -1123,10 +1123,10 @@ theorem CHeadRep_frame_and_RepC_frame {W : World} {L : LogicalWorld} {d : Nat} {
         | some opt =>
           simp [hget] at hc; subst hc
           exact hcells _ (List.mem_of_getElem? hget)
-  · intro dom body σ ps₀ hnd₀ k m' Ξ' ls sub D b B vals _ h1 h2 h3 _ h5 h6 ihd ih hb
+  · intro dom body σ ps₀ hnd₀ k m' Ξ' ls sub D b B vals _ h1 h2 hcb h3 _ h5 hp5 h6 ihd ih hb
     cases hb with
     | lamType hdb hσ =>
-      refine .lamType vals (ihd hdb) h1 h2 h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 h6
+      refine .lamType vals (ihd hdb) h1 h2 hcb h3 (fun i hi hsupp => ih i hi hsupp ?_) h5 hp5 h6
       cases hσ with
       | @mk s cs hcells =>
         have hc := h3 i hi hsupp
@@ -1210,36 +1210,36 @@ theorem repC_wk {W : World} : RepCWkProp W := by
   · intro cname us cls occ rc ls t h1 h2 h3 h4
     exact CHeadRep.const h1 h2 h3 h4
   · intro ι η owner field recv recv' occ sSort c hi ls v ps_raw fieldIdx dec
-      h1 h2 h3 h4 hlt h5 _ h6 h7 h8 ih
+      h1 h2 h3 h4 hlt h5 _ h6 h7 h8 h9 ih
     rw [canonicalProjTerm_wk]
     have h6' : L.E[Γ.snoc D] ⊢ recv'.wk : .ind η sSort ls (fun p => (ps_raw p).wk) hi.elim := by
       have hw := Defeq.wk D h6
       have hind : (fun i => Expr.wkFrom n (hi.elim i : Expr L.ζ L.ps.length n)) = hi.elim :=
         funext fun i => hi.elim i
       simpa [Expr.wk, Expr.wkFrom_ind, hind] using hw
-    exact .proj h1 h2 h3 h4 hlt h5 ih h6' h7 h8
+    exact .proj h1 h2 h3 h4 hlt h5 ih h6' h7 h8 h9
   · intro u lv h1; exact .sort h1
   · intro k t h1; exact RepC.nat h1
   · intro e s t h1 h2; exact RepC.str h1 h2
   · intro h args h' args' _ hlen _ ihh iha
     rw [applyArgs_wk]
     exact .neutral ihh (by simpa using hlen) (fun i hi => by simpa using iha i hi)
-  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih
+  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 hcb h3 _ h5 hp5 h6 hp6 ih
     have het : Metalean.Checker.Value.EnvTyped L.E (Γ.snoc D) (fun v => (sub v).wk) := fun v =>
       let ⟨T, hT⟩ := h2 v; ⟨T.wk, Defeq.wk D hT⟩
     rw [Expr.wk, Expr.wkFrom_lam (Nat.le_refl n), ← Expr.wk, subst_wk_eq, subst_lift_wk_eq]
-    exact RepC.lam vals h1 het h3 (fun i hi hs => ih i hi hs) h5 h6
-  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 h3 _ h5 h6 ih
+    exact RepC.lam vals h1 het hcb h3 (fun i hi hs => ih i hi hs) h5 hp5 h6 hp6
+  · intro dom body σ ps₀ hnd₀ k m Ξ ls sub d' b vals h1 h2 hcb h3 _ h5 hp5 h6 hp6 ih
     have het : Metalean.Checker.Value.EnvTyped L.E (Γ.snoc D) (fun v => (sub v).wk) := fun v =>
       let ⟨T, hT⟩ := h2 v; ⟨T.wk, Defeq.wk D hT⟩
     rw [Expr.wk, Expr.wkFrom_forallE (Nat.le_refl n), ← Expr.wk, subst_wk_eq, subst_lift_wk_eq]
-    exact RepC.pi vals h1 het h3 (fun i hi hs => ih i hi hs) h5 h6
-  · intro dom body σ ps₀ hnd₀ k m' Ξ' ls sub D₀ b B vals _ h1 h2 h3 _ h5 h6 ihd ih
+    exact RepC.pi vals h1 het hcb h3 (fun i hi hs => ih i hi hs) h5 hp5 h6 hp6
+  · intro dom body σ ps₀ hnd₀ k m' Ξ' ls sub D₀ b B vals _ h1 h2 hcb h3 _ h5 hp5 h6 ihd ih
     have het : Metalean.Checker.Value.EnvTyped L.E (Γ.snoc D) (fun v => (sub v).wk) := fun v =>
       let ⟨T, hT⟩ := h2 v; ⟨T.wk, Defeq.wk D hT⟩
     have h6' := defeq_wk_snoc (D := D) h6
     rw [subst_lift_wk_eq] at h6'
     rw [Expr.wk, Expr.wkFrom_forallE (Nat.le_refl n), ← Expr.wk]
-    exact RepC.lamType vals ihd h1 het h3 (fun i hi hs => ih i hi hs) h5 h6'
+    exact RepC.lamType vals ihd h1 het hcb h3 (fun i hi hs => ih i hi hs) h5 hp5 h6'
 
 end Layered.Nbe.Sound

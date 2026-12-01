@@ -1098,15 +1098,15 @@ theorem sound_spinesAbsent {W : World} {g : GenContextC} {Δ : Ctx}
     hdecl, hdef, hsafe, hlamsTo, hixk, havBody, hpisTo, hndPi, havRest⟩ := habs
   cases hhRep with
   | @const _ _ _ occ rc lvList t₀ hres hco hls hden =>
-    obtain ⟨rc', hndP, ty₀, uTy, hco', htyDen, htySort, hdenAll, hdefSound, _, _, _, _⟩ :=
+    obtain ⟨rc', hndP, ty₀, uTy, hco', htyDen, _, htySort, hdenAll, hdefSound, _, _, _, _⟩ :=
       hL.declSound n d occ hdecl hres
     rw [hco] at hco'; cases hco'
     have hlvLen : lvList.length = d.params.length := by
-      obtain ⟨tRep, hdenRep, _⟩ := hdenAll (List.replicate d.params.length Level.zero) (by simp)
+      obtain ⟨tRep, hdenRep, _⟩ := hdenAll (List.replicate d.params.length (Level.zero : Level L.ps.length)) (by simp)
       have hlen := denoteCoord_length_unique hden hdenRep
       simpa using hlen
     let lsFun : Param d.params.length → Level L.ps.length := fun i => lvList[i.val]'(by omega)
-    obtain ⟨v₀, hvDen, hvTy, hdeltaFn⟩ := hdefSound value hints hdef hsafe
+    obtain ⟨v₀, hvDen, _, hvTy, hdeltaFn⟩ := hdefSound value hints hdef hsafe
     have hdelta₀ : L.E[.nil] ⊢ t₀ ≡ v₀{lsFun} : ty₀{lsFun} := hdeltaFn lvList hlvLen t₀ hden
     have hdelta : L.E[Γ] ⊢ t₀.wkClosed ≡ (v₀{lsFun}).wkClosed : (ty₀{lsFun}).wkClosed :=
       Defeq.wkClosed_defeq hΓ hdelta₀
@@ -1238,119 +1238,124 @@ theorem sound_checkValueLamSame {W : World} {g : GenContextC} {Δ : Ctx}
     (hσk : σ.Below k) (hdvk : dv.Below k)
     (ihBody : SoundnessMotive W g Δ (.checkValue true (σ.push (.rigidVar k dv)) body tb)) :
     SoundnessMotive W g Δ (.checkValue true σ v t) := by
-  intro hnl hu L hL hps hLu dep n len mt Γ β Ξ Ξ_t sub t' u hΓ hctx hsubEq hβ hσB hσid hσ htDen htTy
+  intro hnl hu L hL hps hLu dep n len mt Γ β Ξ Ξ_t sub t' u hΓ hctx hsubEq hβ hσB hσid hσ htDen htpt htTy
   have hLndT := hL.nodesAgree t _ hndT
   cases htDen with
   | @pi _ _ _ _ _ _ _ a' tb' hndT' haDen_t htbDen =>
     rw [hLndT] at hndT'; cases hndT'
-    have ⟨⟨uA, haSort⟩, ⟨uB, htbSort⟩⟩ := Defeq.forallE_inv htTy
-    -- 1. Retarget `a'` from `Ξ_t` to `Ξ` via `exprDenotes_retarget`!
-    have haDen : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) a a' :=
-      exprDenotes_retarget hΓ hctx hsubEq haDen_t haSort
-    -- 2. Evaluate `a` to `dv`
-    have hLEv : WorldAgreesC W g (Form.inputNames W Δ (.eval σ a dv)) L :=
-      hL.of_sub (fun x hx => by
-        rcases hx with hx | hx | hx
-        · exact .inl hx
-        · exact .inr (.inl hx)
-        · exact .inr (.inr (.inl (.lamDom hndV hx))))
-    have hσA : CEnvRepOn W L Γ β σ L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W a i) :=
-      hσ.mono (fun _ hi => .inl (fun hav => hi (avoids_lam_dom_cv hndV hav)))
-    have haSort_instL : L.E[Γ] ⊢ Expr.subst sub (a'{Level.param (ℓ := L.ps.length)}) : .sort uA := by
-      simpa using haSort
-    obtain ⟨_, D', hDRep, hADEq_raw⟩ :=
-      ihEv.2 hnl L hLEv dep Γ β L.ps L.hnodup len Ξ Level.param sub a' hΓ hβ hσB hσA haDen
-        ⟨.sort uA, haSort_instL⟩
-    have hADEq : L.E[Γ] ⊢ a'.subst sub ≡ D' : .sort uA := by
-      simpa using hADEq_raw (.sort uA) haSort_instL
-    -- 3. Move to `Γ' := Γ.snoc D'`, `Ξ' := Ξ.snocVar a'`, `Ξ_t' := Ξ_t.snocVar a'`, `β' := extendRigid (restrictRigid β k) k`
-    let β₀ : Nat → Option (Var n) := restrictRigid β k
-    have hβ₀ : RigidDomBelow β₀ k := RigidDomBelow.restrict
-    have hβ₀Eq : ∀ lvl < k, β lvl = β₀ lvl := restrictRigid_agree β k
-    have hDRep₀ : RepC W L Γ β₀ dv D' := repC_frame L k Γ β β₀ dv D' hdvk hβ₀Eq hDRep
-    have hσRep₀ : CEnvRepOn W L Γ β₀ σ L.ps L.hnodup len Level.param sub
-        (fun i => ¬ Avoids W body (i + 1) ∨ ¬ Avoids W tb (i + 1)) := by
-      refine ⟨hσ.1, hσ.2.1, fun i hi hs => ?_⟩
-      have hsup : ¬ Avoids W v i ∨ ¬ Avoids W t i := by
-        rcases hs with hb | htb
-        · exact .inl (fun hav => hb (avoids_lam_body_cv hndV hav))
-        · exact .inr (fun hav => htb (avoids_pi_body_cv hndT hav))
-      obtain ⟨val, hcell, hvRep⟩ := hσ.2.2 i hi hsup
-      have hvB : val.Below k := by
-        cases hσk with
-        | @mk s cs hc =>
-          simp only [CEnv.cell, CEnv.cells] at hcell
-          cases hg : cs[i]? with
-          | none => simp [hg] at hcell
-          | some opt => simp [hg] at hcell; subst hcell; exact hc val (List.mem_of_getElem? hg)
-      exact ⟨val, hcell, repC_frame L k Γ β β₀ val _ hvB hβ₀Eq hvRep⟩
-    let Γ' := Γ.snoc D'
-    let β' := extendRigid β₀ k
-    have hΓ' : L.E[Γ'] ⊢ ok := hΓ.snoc ⟨uA, hADEq.right⟩
-    have hβ' : RigidDomBelow β' (k + 1) := hβ₀.extend
-    have hrvB : (CVal.rigidVar k dv).Below (k + 1) := CVal.Below.rigidVar hdvk
-    have hσ'B : (σ.push (.rigidVar k dv)).Below (k + 1) := (hσk.mono (Nat.le_succ k)).push hrvB
-    have hσ'Rep : CEnvRepOn W L Γ' β' (σ.push (.rigidVar k dv)) L.ps L.hnodup (len + 1)
-        Level.param sub.lift (fun i => ¬ Avoids W body i ∨ ¬ Avoids W tb i) :=
-      CEnvRepOn.wk_snoc_rigid hΓ' hσk hdvk hDRep₀ hσRep₀
-    have haSubLet : L.E[Γ] ⊢ a'.subst sub ≡ a'.subst Ξ.letSubst : .sort uA :=
-      Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsubEq haSort
-    have haLetD' : L.E[Γ] ⊢ a'.subst Ξ.letSubst ≡ D' : .sort uA := haSubLet.symm.trans hADEq
-    have hctx' : CtxEquiv L.E (Ξ.snocVar a').toCtx Γ' :=
-      .snoc hctx (.ofDefEq (ctxEquiv_toLeft hctx haLetD'))
-    have hsubEq' : SubstEquiv L.E Γ' sub.lift (Ξ.snocVar a').letSubst := substEquiv_lift hsubEq
-    have htbSort' : L.E[Γ'] ⊢ tb'.subst sub.lift : .sort uB := Defeq.snocConv hADEq htbSort
-    have hfootDv : ∀ c, CValNames W.node dv c →
-        CFootprint W g (Form.inputNames W Δ (.checkValue true σ v t)) c :=
-      fun c hc => (ihEv.1 c hc).of_sub (fun x hx => by
-        rcases hx with hx | hx | hx
-        · exact .inl hx
-        · exact .inr (.inl hx)
-        · exact .inr (.inr (.inl (.lamDom hndV hx))))
-    have hLBody : WorldAgreesC W g (Form.inputNames W Δ
-        (.checkValue true (σ.push (.rigidVar k dv)) body tb)) L := by
-      refine hL.mono ?_
-      rintro c (hc | hc | hc | hc)
-      · exact .ofKey (.inl hc)
-      · rcases CEnvNames.of_push hc with hv | hs
-        · cases hv with
-          | neuHead hh => cases hh with | rigid hr => exact hfootDv c hr
-          | neuSpine hm _ => cases hm
-        · exact .ofKey (.inr (.inl hs))
-      · exact .ofKey (.inr (.inr (.inl (.lamBody hndV hc))))
-      · exact .ofKey (.inr (.inr (.inr (.piBody hndT hc))))
-    -- 4. Check body recursively
-    have hφ_tb : Leap.EndStatement.liftFree (fun _ : Std.U32 => (none : Option (Var len))) =
-        (fun _ : Std.U32 => (none : Option (Var (len + 1)))) := by funext _; rfl
-    rw [hφ_tb] at htbDen
-    obtain ⟨b', hbDen, hbTy, hbAlt⟩ :=
-      ihBody hnl hu L hLBody hps hLu (k + 1) Γ' β' (Ξ.snocVar a') (Ξ_t.snocVar a') sub.lift tb' uB
-        hΓ' hctx' hsubEq' hβ' hσ'B hσid hσ'Rep htbDen htbSort'
-    -- 5. Assemble `.lam a' b'` and its typing
-    have hbTy_a' : L.E[Γ.snoc (a'.subst sub)] ⊢ b'.subst sub.lift : tb'.subst sub.lift :=
-      Defeq.snocConv hADEq.symm hbTy
-    have hlamTy : L.E[Γ] ⊢ (Expr.lam a' b').subst sub : (Expr.forallE a' tb').subst sub :=
-      Defeq.lamDF haSort htbSort htbSort hbTy_a' hbTy_a'
-    refine ⟨.lam a' b', .lam (hL.nodesAgree v _ hndV) haDen hbDen, hlamTy, ?_⟩
-    -- 6. Alternate-reading agreement using `exprDenotes_unique_defeq` + `exprDenotes_snocVar_conv`!
-    intro v₂ hv₂
-    have hLndV := hL.nodesAgree v _ hndV
-    cases hv₂ with
-    | @lam _ _ _ _ _ _ _ a₂ b₂ hndV' ha₂ hb₂ =>
-      rw [hLndV] at hndV'; cases hndV'
-      have ha₁₂ : L.E[Γ] ⊢ a'.subst sub ≡ a₂.subst sub : .sort uA :=
-        exprDenotes_unique_defeq hΓ hctx hsubEq haDen ha₂ haSort
-      have ha₂Let : L.E[Γ] ⊢ a₂.subst sub ≡ a₂.subst Ξ.letSubst : .sort uA :=
-        Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsubEq ha₁₂.right
-      have hctx₂_eq : L.E[Ξ.toCtx] ⊢ a₂.subst Ξ.letSubst ≡ a'.subst Ξ.letSubst : .sort uA :=
-        ctxEquiv_toLeft hctx (ha₂Let.symm.trans (ha₁₂.symm.trans haSubLet))
-      rw [hφ_tb] at hb₂
-      have hb₂' := exprDenotes_snocVar_conv hctx₂_eq hb₂
-      have hb₁₂_Γ' : L.E[Γ'] ⊢ b'.subst sub.lift ≡ b₂.subst sub.lift : tb'.subst sub.lift :=
-        hbAlt b₂ hb₂'
-      have hb₁₂_a' : L.E[Γ.snoc (a'.subst sub)] ⊢ b'.subst sub.lift ≡ b₂.subst sub.lift : tb'.subst sub.lift :=
-        Defeq.snocConv hADEq.symm hb₁₂_Γ'
-      exact Defeq.lamDF ha₁₂ htbSort (Defeq.snocConv ha₁₂ htbSort) hb₁₂_a' (Defeq.snocConv ha₁₂ hb₁₂_a')
+    cases htpt with
+    | pi hndT'' hapt htbpt =>
+      rw [hLndT] at hndT''; cases hndT''
+      have ⟨⟨uA, haSort⟩, ⟨uB, htbSort⟩⟩ := Defeq.forallE_inv htTy
+      -- 1. Retarget `a'` from `Ξ_t` to `Ξ` via `exprDenotes_retarget`!
+      have haDen : ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) a a' :=
+        exprDenotes_retarget hΓ hctx hsubEq haDen_t haSort
+      -- 2. Evaluate `a` to `dv`
+      have hLEv : WorldAgreesC W g (Form.inputNames W Δ (.eval σ a dv)) L :=
+        hL.of_sub (fun x hx => by
+          rcases hx with hx | hx | hx
+          · exact .inl hx
+          · exact .inr (.inl hx)
+          · exact .inr (.inr (.inl (.lamDom hndV hx))))
+      have hσA : CEnvRepOn W L Γ β σ L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W a i) :=
+        hσ.mono (fun _ hi => .inl (fun hav => hi (avoids_lam_dom_cv hndV hav)))
+      have haSort_instL : L.E[Γ] ⊢ Expr.subst sub (a'{Level.param (ℓ := L.ps.length)}) : .sort uA := by
+        simpa using haSort
+      obtain ⟨_, D', hDRep, hADEq_raw⟩ :=
+        ihEv.2 hnl L hLEv dep Γ β L.ps L.hnodup len Ξ Level.param sub a' hΓ hβ hσB hσA haDen hapt
+          ⟨.sort uA, haSort_instL⟩
+      have hADEq : L.E[Γ] ⊢ a'.subst sub ≡ D' : .sort uA := by
+        simpa using hADEq_raw (.sort uA) haSort_instL
+      -- 3. Move to `Γ' := Γ.snoc D'`, `Ξ' := Ξ.snocVar a'`, `Ξ_t' := Ξ_t.snocVar a'`, `β' := extendRigid (restrictRigid β k) k`
+      let β₀ : Nat → Option (Var n) := restrictRigid β k
+      have hβ₀ : RigidDomBelow β₀ k := RigidDomBelow.restrict
+      have hβ₀Eq : ∀ lvl < k, β lvl = β₀ lvl := restrictRigid_agree β k
+      have hDRep₀ : RepC W L Γ β₀ dv D' := repC_frame L k Γ β β₀ dv D' hdvk hβ₀Eq hDRep
+      have hσRep₀ : CEnvRepOn W L Γ β₀ σ L.ps L.hnodup len Level.param sub
+          (fun i => ¬ Avoids W body (i + 1) ∨ ¬ Avoids W tb (i + 1)) := by
+        refine ⟨hσ.1, hσ.2.1, hσ.2.2.1, fun i hi hs => ?_⟩
+        have hsup : ¬ Avoids W v i ∨ ¬ Avoids W t i := by
+          rcases hs with hb | htb
+          · exact .inl (fun hav => hb (avoids_lam_body_cv hndV hav))
+          · exact .inr (fun hav => htb (avoids_pi_body_cv hndT hav))
+        obtain ⟨val, hcell, hvRep⟩ := hσ.2.2.2 i hi hsup
+        have hvB : val.Below k := by
+          cases hσk with
+          | @mk s cs hc =>
+            simp only [CEnv.cell, CEnv.cells] at hcell
+            cases hg : cs[i]? with
+            | none => simp [hg] at hcell
+            | some opt => simp [hg] at hcell; subst hcell; exact hc val (List.mem_of_getElem? hg)
+        exact ⟨val, hcell, repC_frame L k Γ β β₀ val _ hvB hβ₀Eq hvRep⟩
+      let Γ' := Γ.snoc D'
+      let β' := extendRigid β₀ k
+      have hΓ' : L.E[Γ'] ⊢ ok := hΓ.snoc ⟨uA, hADEq.right⟩
+      have hβ' : RigidDomBelow β' (k + 1) := hβ₀.extend
+      have hrvB : (CVal.rigidVar k dv).Below (k + 1) := CVal.Below.rigidVar hdvk
+      have hσ'B : (σ.push (.rigidVar k dv)).Below (k + 1) := (hσk.mono (Nat.le_succ k)).push hrvB
+      have hσ'Rep : CEnvRepOn W L Γ' β' (σ.push (.rigidVar k dv)) L.ps L.hnodup (len + 1)
+          Level.param sub.lift (fun i => ¬ Avoids W body i ∨ ¬ Avoids W tb i) :=
+        CEnvRepOn.wk_snoc_rigid hΓ' hσk hdvk hDRep₀ hσRep₀
+      have haSubLet : L.E[Γ] ⊢ a'.subst sub ≡ a'.subst Ξ.letSubst : .sort uA :=
+        Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsubEq haSort
+      have haLetD' : L.E[Γ] ⊢ a'.subst Ξ.letSubst ≡ D' : .sort uA := haSubLet.symm.trans hADEq
+      have hctx' : CtxEquiv L.E (Ξ.snocVar a').toCtx Γ' :=
+        .snoc hctx (.ofDefEq (ctxEquiv_toLeft hctx haLetD'))
+      have hsubEq' : SubstEquiv L.E Γ' sub.lift (Ξ.snocVar a').letSubst := substEquiv_lift hsubEq
+      have htbSort' : L.E[Γ'] ⊢ tb'.subst sub.lift : .sort uB := Defeq.snocConv hADEq htbSort
+      have hfootDv : ∀ c, CValNames W.node dv c →
+          CFootprint W g (Form.inputNames W Δ (.checkValue true σ v t)) c :=
+        fun c hc => (ihEv.1 c hc).of_sub (fun x hx => by
+          rcases hx with hx | hx | hx
+          · exact .inl hx
+          · exact .inr (.inl hx)
+          · exact .inr (.inr (.inl (.lamDom hndV hx))))
+      have hLBody : WorldAgreesC W g (Form.inputNames W Δ
+          (.checkValue true (σ.push (.rigidVar k dv)) body tb)) L := by
+        refine hL.mono ?_
+        rintro c (hc | hc | hc | hc)
+        · exact .ofKey (.inl hc)
+        · rcases CEnvNames.of_push hc with hv | hs
+          · cases hv with
+            | neuHead hh => cases hh with | rigid hr => exact hfootDv c hr
+            | neuSpine hm _ => cases hm
+          · exact .ofKey (.inr (.inl hs))
+        · exact .ofKey (.inr (.inr (.inl (.lamBody hndV hc))))
+        · exact .ofKey (.inr (.inr (.inr (.piBody hndT hc))))
+      -- 4. Check body recursively
+      have hφ_tb : Leap.EndStatement.liftFree (fun _ : Std.U32 => (none : Option (Var len))) =
+          (fun _ : Std.U32 => (none : Option (Var (len + 1)))) := by funext _; rfl
+      rw [hφ_tb] at htbDen
+      obtain ⟨b', hbDen, hbpt, hbTy, hbAlt⟩ :=
+        ihBody hnl hu L hLBody hps hLu (k + 1) Γ' β' (Ξ.snocVar a') (Ξ_t.snocVar a') sub.lift tb' uB
+          hΓ' hctx' hsubEq' hβ' hσ'B hσid hσ'Rep htbDen htbpt htbSort'
+      -- 5. Assemble `.lam a' b'` and its typing
+      have hbTy_a' : L.E[Γ.snoc (a'.subst sub)] ⊢ b'.subst sub.lift : tb'.subst sub.lift :=
+        Defeq.snocConv hADEq.symm hbTy
+      have hlamTy : L.E[Γ] ⊢ (Expr.lam a' b').subst sub : (Expr.forallE a' tb').subst sub :=
+        Defeq.lamDF haSort htbSort htbSort hbTy_a' hbTy_a'
+      refine ⟨.lam a' b', .lam (hL.nodesAgree v _ hndV) haDen hbDen,
+        .lam (hL.nodesAgree v _ hndV) hapt hbpt, hlamTy, ?_⟩
+      -- 6. Alternate-reading agreement using `exprDenotes_unique_defeq` + `exprDenotes_snocVar_conv`!
+      intro v₂ hv₂
+      have hLndV := hL.nodesAgree v _ hndV
+      cases hv₂ with
+      | @lam _ _ _ _ _ _ _ a₂ b₂ hndV' ha₂ hb₂ =>
+        rw [hLndV] at hndV'; cases hndV'
+        have ha₁₂ : L.E[Γ] ⊢ a'.subst sub ≡ a₂.subst sub : .sort uA :=
+          exprDenotes_unique_defeq hΓ hctx hsubEq haDen ha₂ haSort
+        have ha₂Let : L.E[Γ] ⊢ a₂.subst sub ≡ a₂.subst Ξ.letSubst : .sort uA :=
+          Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsubEq ha₁₂.right
+        have hctx₂_eq : L.E[Ξ.toCtx] ⊢ a₂.subst Ξ.letSubst ≡ a'.subst Ξ.letSubst : .sort uA :=
+          ctxEquiv_toLeft hctx (ha₂Let.symm.trans (ha₁₂.symm.trans haSubLet))
+        rw [hφ_tb] at hb₂
+        have hb₂' := exprDenotes_snocVar_conv hctx₂_eq hb₂
+        have hb₁₂_Γ' : L.E[Γ'] ⊢ b'.subst sub.lift ≡ b₂.subst sub.lift : tb'.subst sub.lift :=
+          hbAlt b₂ hb₂'
+        have hb₁₂_a' : L.E[Γ.snoc (a'.subst sub)] ⊢ b'.subst sub.lift ≡ b₂.subst sub.lift : tb'.subst sub.lift :=
+          Defeq.snocConv hADEq.symm hb₁₂_Γ'
+        exact Defeq.lamDF ha₁₂ htbSort (Defeq.snocConv ha₁₂ htbSort) hb₁₂_a' (Defeq.snocConv ha₁₂ hb₁₂_a')
+      | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
     | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
   | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
 
@@ -1371,200 +1376,205 @@ theorem sound_checkValueLamDiff {W : World} {g : GenContextC} {Δ : Ctx}
     (hσk : σ.Below k) (hdvk : dv.Below k)
     (ihBody : SoundnessMotive W g Δ (.checkValue false (σ.push (.rigidVar k dv)) body tb)) :
     SoundnessMotive W g Δ (.checkValue allSame σ v t) := by
-  intro hnl hu L hL hps hLu dep n len mt Γ β Ξ Ξ_t sub t' u hΓ hctx hsubEq hβ hσB hσid hσ htDen htTy
+  intro hnl hu L hL hps hLu dep n len mt Γ β Ξ Ξ_t sub t' u hΓ hctx hsubEq hβ hσB hσid hσ htDen htpt htTy
   have hLndT := hL.nodesAgree t _ hndT
   cases htDen with
   | @pi _ _ _ _ _ _ _ b' tb' hndT' hbDen_t htbDen =>
     rw [hLndT] at hndT'; cases hndT'
-    have ⟨⟨uB_dom, hbSort⟩, ⟨uB_cod, htbSort⟩⟩ := Defeq.forallE_inv htTy
-    -- 1. Footprint agreements for premises
-    have hLInfA : WorldAgreesC W g (Form.inputNames W Δ (.infer .full σ a dt)) L :=
-      hL.of_sub (fun x hx => by
-        rcases hx with hx | hx | hx
-        · exact .inl hx
-        · exact .inr (.inl hx)
-        · exact .inr (.inr (.inl (.lamDom hndV hx))))
-    have hfootDt : ∀ c, CValNames W.node dt c →
-        CFootprint W g (Form.inputNames W Δ (.checkValue allSame σ v t)) c :=
-      fun c hc => (ihInfA.1.1 c hc).of_sub (fun x hx => by
-        rcases hx with hx | hx | hx
-        · exact .inl hx
-        · exact .inr (.inl hx)
-        · exact .inr (.inr (.inl (.lamDom hndV hx))))
-    have hLWhnfA : WorldAgreesC W g (Form.inputNames W Δ (.whnf dt (.sort uA))) L :=
-      hL.mono (fun c hc => by rcases hc with hc | hc; exact .ofKey (.inl hc); exact hfootDt c hc)
-    have hLEvA : WorldAgreesC W g (Form.inputNames W Δ (.eval σ a dv)) L :=
-      hL.of_sub (fun x hx => by
-        rcases hx with hx | hx | hx
-        · exact .inl hx
-        · exact .inr (.inl hx)
-        · exact .inr (.inr (.inl (.lamDom hndV hx))))
-    have hLEvB : WorldAgreesC W g (Form.inputNames W Δ (.eval σ b bv)) L :=
-      hL.of_sub (fun x hx => by
-        rcases hx with hx | hx | hx
-        · exact .inl hx
-        · exact .inr (.inl hx)
-        · exact .inr (.inr (.inr (.piDom hndT hx))))
-    have hfootDv : ∀ c, CValNames W.node dv c →
-        CFootprint W g (Form.inputNames W Δ (.checkValue allSame σ v t)) c :=
-      fun c hc => (ihEvA.1 c hc).of_sub (fun x hx => by
-        rcases hx with hx | hx | hx
-        · exact .inl hx
-        · exact .inr (.inl hx)
-        · exact .inr (.inr (.inl (.lamDom hndV hx))))
-    have hfootBv : ∀ c, CValNames W.node bv c →
-        CFootprint W g (Form.inputNames W Δ (.checkValue allSame σ v t)) c :=
-      fun c hc => (ihEvB.1 c hc).of_sub (fun x hx => by
-        rcases hx with hx | hx | hx
-        · exact .inl hx
-        · exact .inr (.inl hx)
-        · exact .inr (.inr (.inr (.piDom hndT hx))))
-    -- 2. Infer `a` under `Ξ` and evaluate both `a` (under `Ξ`) and `b` (under `Ξ_t`)
-    have hσA : CEnvRepOn W L Γ β σ L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W a i) :=
-      hσ.mono (fun _ hi => .inl (fun hav => hi (avoids_lam_dom_cv hndV hav)))
-    have hσB_env : CEnvRepOn W L Γ β σ L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W b i) :=
-      hσ.mono (fun _ hi => .inr (fun hav => hi (avoids_pi_dom_cv hndT hav)))
-    obtain ⟨hdtB, a', dt', haDen, hdtRep, haTy, haAlt⟩ :=
-      ihInfA.2 hnl hu L hLInfA hps hLu dep Γ β Ξ sub hΓ hctx hsubEq hβ hσB hσid hσA
-    have ⟨uDt, hdtSort⟩ := haTy.regular
-    obtain ⟨_, S', hSRep, hdtSEq⟩ :=
-      ihWhnfA.2 hnl L hLWhnfA dep Γ β dt' hΓ hβ hdtB hdtRep ⟨.sort uDt, hdtSort⟩
-    cases hSRep with
-    | @sort _ uA_lv _ =>
-      have haSort : L.E[Γ] ⊢ a'.subst sub : .sort uA_lv :=
-        Defeq.defeqDF (hdtSEq (.sort uDt) hdtSort) haTy
-      have haSort_instL : L.E[Γ] ⊢ Expr.subst sub (a'{Level.param (ℓ := L.ps.length)}) : .sort uA_lv := by
-        simpa using haSort
-      obtain ⟨hdvB, D', hDRep, hADEq_raw⟩ :=
-        ihEvA.2 hnl L hLEvA dep Γ β L.ps L.hnodup len Ξ Level.param sub a' hΓ hβ hσB hσA haDen
-          ⟨.sort uA_lv, haSort_instL⟩
-      have hADEq : L.E[Γ] ⊢ a'.subst sub ≡ D' : .sort uA_lv := by
-        simpa using hADEq_raw (.sort uA_lv) haSort_instL
-      have hbSort_instL : L.E[Γ] ⊢ Expr.subst sub (b'{Level.param (ℓ := L.ps.length)}) : .sort uB_dom := by
-        simpa using hbSort
-      obtain ⟨hbvB, B', hBRep, hBBEq_raw⟩ :=
-        ihEvB.2 hnl L hLEvB dep Γ β L.ps L.hnodup len Ξ_t Level.param sub b' hΓ hβ hσB hσB_env hbDen_t
-          ⟨.sort uB_dom, hbSort_instL⟩
-      have hBBEq : L.E[Γ] ⊢ b'.subst sub ≡ B' : .sort uB_dom := by
-        simpa using hBBEq_raw (.sort uB_dom) hbSort_instL
-      -- 3. Convert `dv ≡ bv` in either direction
-      have hDBEq : L.E[Γ] ⊢ D' ≡ B' : .sort uA_lv := by
-        cases hdir : dir with
-        | true =>
-          have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv dv bv)) L :=
-            hL.mono (fun c hc => by
-              rcases hc with hc | hc | hc
-              · exact .ofKey (.inl hc)
-              · exact hfootDv c hc
-              · exact hfootBv c hc)
-          exact ihConv1 hdir hnl L hLC dep Γ β D' B' (.sort uA_lv) (.sort uB_dom)
-            hΓ hβ hdvB hbvB hDRep hBRep hADEq.right hBBEq.right
-        | false =>
-          have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv bv dv)) L :=
-            hL.mono (fun c hc => by
-              rcases hc with hc | hc | hc
-              · exact .ofKey (.inl hc)
-              · exact hfootBv c hc
-              · exact hfootDv c hc)
-          have hsym := ihConv2 hdir hnl L hLC dep Γ β B' D' (.sort uB_dom) (.sort uA_lv)
-            hΓ hβ hbvB hdvB hBRep hDRep hBBEq.right hADEq.right
-          exact Defeq.retype L.hE hΓ hsym.symm hADEq.right
-      have hBD_eq : L.E[Γ] ⊢ b'.subst sub ≡ D' : .sort uB_dom :=
-        hBBEq.trans (Defeq.retype L.hE hΓ hDBEq.symm hBBEq.right)
-      have hAB_eq : L.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : .sort uA_lv :=
-        hADEq.trans (Defeq.retype L.hE hΓ hBD_eq.symm hADEq.right)
-      -- 4. Move to `Γ' := Γ.snoc D'`, `Ξ' := Ξ.snocVar a'`, `Ξ_t' := Ξ_t.snocVar b'`
-      let β₀ : Nat → Option (Var n) := restrictRigid β k
-      have hβ₀ : RigidDomBelow β₀ k := RigidDomBelow.restrict
-      have hβ₀Eq : ∀ lvl < k, β lvl = β₀ lvl := restrictRigid_agree β k
-      have hDRep₀ : RepC W L Γ β₀ dv D' := repC_frame L k Γ β β₀ dv D' hdvk hβ₀Eq hDRep
-      have hσRep₀ : CEnvRepOn W L Γ β₀ σ L.ps L.hnodup len Level.param sub
-          (fun i => ¬ Avoids W body (i + 1) ∨ ¬ Avoids W tb (i + 1)) := by
-        refine ⟨hσ.1, hσ.2.1, fun i hi hs => ?_⟩
-        have hsup : ¬ Avoids W v i ∨ ¬ Avoids W t i := by
-          rcases hs with hb | htb
-          · exact .inl (fun hav => hb (avoids_lam_body_cv hndV hav))
-          · exact .inr (fun hav => htb (avoids_pi_body_cv hndT hav))
-        obtain ⟨val, hcell, hvRep⟩ := hσ.2.2 i hi hsup
-        have hvB : val.Below k := by
-          cases hσk with
-          | @mk s cs hc =>
-            simp only [CEnv.cell, CEnv.cells] at hcell
-            cases hg : cs[i]? with
-            | none => simp [hg] at hcell
-            | some opt => simp [hg] at hcell; subst hcell; exact hc val (List.mem_of_getElem? hg)
-        exact ⟨val, hcell, repC_frame L k Γ β β₀ val _ hvB hβ₀Eq hvRep⟩
-      let Γ' := Γ.snoc D'
-      let β' := extendRigid β₀ k
-      have hΓ' : L.E[Γ'] ⊢ ok := hΓ.snoc ⟨uA_lv, hADEq.right⟩
-      have hβ' : RigidDomBelow β' (k + 1) := hβ₀.extend
-      have hrvB : (CVal.rigidVar k dv).Below (k + 1) := CVal.Below.rigidVar hdvk
-      have hσ'B : (σ.push (.rigidVar k dv)).Below (k + 1) := (hσk.mono (Nat.le_succ k)).push hrvB
-      have hσ'Rep : CEnvRepOn W L Γ' β' (σ.push (.rigidVar k dv)) L.ps L.hnodup (len + 1)
-          Level.param sub.lift (fun i => ¬ Avoids W body i ∨ ¬ Avoids W tb i) :=
-        CEnvRepOn.wk_snoc_rigid hΓ' hσk hdvk hDRep₀ hσRep₀
-      have haSubLet : L.E[Γ] ⊢ a'.subst sub ≡ a'.subst Ξ.letSubst : .sort uA_lv :=
-        Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsubEq haSort
-      have haLetD' : L.E[Γ] ⊢ a'.subst Ξ.letSubst ≡ D' : .sort uA_lv := haSubLet.symm.trans hADEq
-      have hctx' : CtxEquiv L.E (Ξ.snocVar a').toCtx Γ' :=
-        .snoc hctx (.ofDefEq (ctxEquiv_toLeft hctx haLetD'))
-      have hsubEq' : SubstEquiv L.E Γ' sub.lift (Ξ.snocVar a').letSubst := substEquiv_lift hsubEq
-      have htbSort' : L.E[Γ'] ⊢ tb'.subst sub.lift : .sort uB_cod := Defeq.snocConv hBD_eq htbSort
-      have hLBody : WorldAgreesC W g (Form.inputNames W Δ
-          (.checkValue false (σ.push (.rigidVar k dv)) body tb)) L := by
-        refine hL.mono ?_
-        rintro c (hc | hc | hc | hc)
-        · exact .ofKey (.inl hc)
-        · rcases CEnvNames.of_push hc with hv | hs
-          · cases hv with
-            | neuHead hh => cases hh with | rigid hr => exact hfootDv c hr
-            | neuSpine hm _ => cases hm
-          · exact .ofKey (.inr (.inl hs))
-        · exact .ofKey (.inr (.inr (.inl (.lamBody hndV hc))))
-        · exact .ofKey (.inr (.inr (.inr (.piBody hndT hc))))
-      -- 5. Check body recursively
-      have hφ_tb : Leap.EndStatement.liftFree (fun _ : Std.U32 => (none : Option (Var len))) =
-          (fun _ : Std.U32 => (none : Option (Var (len + 1)))) := by funext _; rfl
-      rw [hφ_tb] at htbDen
-      obtain ⟨body', hbDen, hbTy, hbAlt⟩ :=
-        ihBody hnl hu L hLBody hps hLu (k + 1) Γ' β' (Ξ.snocVar a') (Ξ_t.snocVar b') sub.lift tb' uB_cod
-          hΓ' hctx' hsubEq' hβ' hσ'B hσid hσ'Rep htbDen htbSort'
-      -- 6. Assemble `.lam a' body'` and convert its Π-type from `a'` to `b'`
-      have htbSort_a' : L.E[Γ.snoc (a'.subst sub)] ⊢ tb'.subst sub.lift : .sort uB_cod :=
-        Defeq.snocConv hADEq.symm htbSort'
-      have hbTy_a' : L.E[Γ.snoc (a'.subst sub)] ⊢ body'.subst sub.lift : tb'.subst sub.lift :=
-        Defeq.snocConv hADEq.symm hbTy
-      have hlamTy_a' : L.E[Γ] ⊢ (Expr.lam a' body').subst sub : .forallE (a'.subst sub) (tb'.subst sub.lift) :=
-        Defeq.lamDF haSort htbSort_a' htbSort_a' hbTy_a' hbTy_a'
-      have hPiEq : L.E[Γ] ⊢ .forallE (a'.subst sub) (tb'.subst sub.lift) ≡
-          .forallE (b'.subst sub) (tb'.subst sub.lift) : .sort (uA_lv.imax uB_cod) :=
-        Defeq.forallEDF hAB_eq htbSort_a' htbSort
-      have hlamTy : L.E[Γ] ⊢ (Expr.lam a' body').subst sub : (Expr.forallE b' tb').subst sub :=
-        Defeq.defeqDF hPiEq hlamTy_a'
-      refine ⟨.lam a' body', .lam (hL.nodesAgree v _ hndV) haDen hbDen, hlamTy, ?_⟩
-      -- 7. Alternate-reading agreement via `haAlt` + `exprDenotes_snocVar_conv` + `hbAlt`
-      intro v₂ hv₂
-      have hLndV := hL.nodesAgree v _ hndV
-      cases hv₂ with
-      | @lam _ _ _ _ _ _ _ a₂ body₂ hndV' ha₂ hb₂ =>
-        rw [hLndV] at hndV'; cases hndV'
-        have ha₁₂ : L.E[Γ] ⊢ a'.subst sub ≡ a₂.subst sub : .sort uA_lv :=
-          Defeq.defeqDF (hdtSEq (.sort uDt) hdtSort) (haAlt a₂ ha₂)
-        have ha₂Let : L.E[Γ] ⊢ a₂.subst sub ≡ a₂.subst Ξ.letSubst : .sort uA_lv :=
-          Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsubEq ha₁₂.right
-        have hctx₂_eq : L.E[Ξ.toCtx] ⊢ a₂.subst Ξ.letSubst ≡ a'.subst Ξ.letSubst : .sort uA_lv :=
-          ctxEquiv_toLeft hctx (ha₂Let.symm.trans (ha₁₂.symm.trans haSubLet))
-        rw [hφ_tb] at hb₂
-        have hb₂' := exprDenotes_snocVar_conv hctx₂_eq hb₂
-        have hb₁₂_Γ' : L.E[Γ'] ⊢ body'.subst sub.lift ≡ body₂.subst sub.lift : tb'.subst sub.lift :=
-          hbAlt body₂ hb₂'
-        have hb₁₂_a' : L.E[Γ.snoc (a'.subst sub)] ⊢ body'.subst sub.lift ≡ body₂.subst sub.lift : tb'.subst sub.lift :=
-          Defeq.snocConv hADEq.symm hb₁₂_Γ'
-        have hlamEq_a' : L.E[Γ] ⊢ (Expr.lam a' body').subst sub ≡ (Expr.lam a₂ body₂).subst sub :
-            .forallE (a'.subst sub) (tb'.subst sub.lift) :=
-          Defeq.lamDF ha₁₂ htbSort_a' (Defeq.snocConv ha₁₂ htbSort_a') hb₁₂_a' (Defeq.snocConv ha₁₂ hb₁₂_a')
-        exact Defeq.defeqDF hPiEq hlamEq_a'
-      | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+    cases htpt with
+    | pi hndT'' hbpt htbpt =>
+      rw [hLndT] at hndT''; cases hndT''
+      have ⟨⟨uB_dom, hbSort⟩, ⟨uB_cod, htbSort⟩⟩ := Defeq.forallE_inv htTy
+      -- 1. Footprint agreements for premises
+      have hLInfA : WorldAgreesC W g (Form.inputNames W Δ (.infer .full σ a dt)) L :=
+        hL.of_sub (fun x hx => by
+          rcases hx with hx | hx | hx
+          · exact .inl hx
+          · exact .inr (.inl hx)
+          · exact .inr (.inr (.inl (.lamDom hndV hx))))
+      have hfootDt : ∀ c, CValNames W.node dt c →
+          CFootprint W g (Form.inputNames W Δ (.checkValue allSame σ v t)) c :=
+        fun c hc => (ihInfA.1.1 c hc).of_sub (fun x hx => by
+          rcases hx with hx | hx | hx
+          · exact .inl hx
+          · exact .inr (.inl hx)
+          · exact .inr (.inr (.inl (.lamDom hndV hx))))
+      have hLWhnfA : WorldAgreesC W g (Form.inputNames W Δ (.whnf dt (.sort uA))) L :=
+        hL.mono (fun c hc => by rcases hc with hc | hc; exact .ofKey (.inl hc); exact hfootDt c hc)
+      have hLEvA : WorldAgreesC W g (Form.inputNames W Δ (.eval σ a dv)) L :=
+        hL.of_sub (fun x hx => by
+          rcases hx with hx | hx | hx
+          · exact .inl hx
+          · exact .inr (.inl hx)
+          · exact .inr (.inr (.inl (.lamDom hndV hx))))
+      have hLEvB : WorldAgreesC W g (Form.inputNames W Δ (.eval σ b bv)) L :=
+        hL.of_sub (fun x hx => by
+          rcases hx with hx | hx | hx
+          · exact .inl hx
+          · exact .inr (.inl hx)
+          · exact .inr (.inr (.inr (.piDom hndT hx))))
+      have hfootDv : ∀ c, CValNames W.node dv c →
+          CFootprint W g (Form.inputNames W Δ (.checkValue allSame σ v t)) c :=
+        fun c hc => (ihEvA.1 c hc).of_sub (fun x hx => by
+          rcases hx with hx | hx | hx
+          · exact .inl hx
+          · exact .inr (.inl hx)
+          · exact .inr (.inr (.inl (.lamDom hndV hx))))
+      have hfootBv : ∀ c, CValNames W.node bv c →
+          CFootprint W g (Form.inputNames W Δ (.checkValue allSame σ v t)) c :=
+        fun c hc => (ihEvB.1 c hc).of_sub (fun x hx => by
+          rcases hx with hx | hx | hx
+          · exact .inl hx
+          · exact .inr (.inl hx)
+          · exact .inr (.inr (.inr (.piDom hndT hx))))
+      -- 2. Infer `a` under `Ξ` and evaluate both `a` (under `Ξ`) and `b` (under `Ξ_t`)
+      have hσA : CEnvRepOn W L Γ β σ L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W a i) :=
+        hσ.mono (fun _ hi => .inl (fun hav => hi (avoids_lam_dom_cv hndV hav)))
+      have hσB_env : CEnvRepOn W L Γ β σ L.ps L.hnodup len Level.param sub (fun i => ¬ Avoids W b i) :=
+        hσ.mono (fun _ hi => .inr (fun hav => hi (avoids_pi_dom_cv hndT hav)))
+      obtain ⟨hdtB, a', dt', haDen, hapt, hdtRep, haTy, haAlt⟩ :=
+        ihInfA.2 hnl hu L hLInfA hps hLu dep Γ β Ξ sub hΓ hctx hsubEq hβ hσB hσid hσA
+      have ⟨uDt, hdtSort⟩ := haTy.regular
+      obtain ⟨_, S', hSRep, hdtSEq⟩ :=
+        ihWhnfA.2 hnl L hLWhnfA dep Γ β dt' hΓ hβ hdtB hdtRep ⟨.sort uDt, hdtSort⟩
+      cases hSRep with
+      | @sort _ uA_lv _ =>
+        have haSort : L.E[Γ] ⊢ a'.subst sub : .sort uA_lv :=
+          Defeq.defeqDF (hdtSEq (.sort uDt) hdtSort) haTy
+        have haSort_instL : L.E[Γ] ⊢ Expr.subst sub (a'{Level.param (ℓ := L.ps.length)}) : .sort uA_lv := by
+          simpa using haSort
+        obtain ⟨hdvB, D', hDRep, hADEq_raw⟩ :=
+          ihEvA.2 hnl L hLEvA dep Γ β L.ps L.hnodup len Ξ Level.param sub a' hΓ hβ hσB hσA haDen hapt
+            ⟨.sort uA_lv, haSort_instL⟩
+        have hADEq : L.E[Γ] ⊢ a'.subst sub ≡ D' : .sort uA_lv := by
+          simpa using hADEq_raw (.sort uA_lv) haSort_instL
+        have hbSort_instL : L.E[Γ] ⊢ Expr.subst sub (b'{Level.param (ℓ := L.ps.length)}) : .sort uB_dom := by
+          simpa using hbSort
+        obtain ⟨hbvB, B', hBRep, hBBEq_raw⟩ :=
+          ihEvB.2 hnl L hLEvB dep Γ β L.ps L.hnodup len Ξ_t Level.param sub b' hΓ hβ hσB hσB_env hbDen_t hbpt
+            ⟨.sort uB_dom, hbSort_instL⟩
+        have hBBEq : L.E[Γ] ⊢ b'.subst sub ≡ B' : .sort uB_dom := by
+          simpa using hBBEq_raw (.sort uB_dom) hbSort_instL
+        -- 3. Convert `dv ≡ bv` in either direction
+        have hDBEq : L.E[Γ] ⊢ D' ≡ B' : .sort uA_lv := by
+          cases hdir : dir with
+          | true =>
+            have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv dv bv)) L :=
+              hL.mono (fun c hc => by
+                rcases hc with hc | hc | hc
+                · exact .ofKey (.inl hc)
+                · exact hfootDv c hc
+                · exact hfootBv c hc)
+            exact ihConv1 hdir hnl L hLC dep Γ β D' B' (.sort uA_lv) (.sort uB_dom)
+              hΓ hβ hdvB hbvB hDRep hBRep hADEq.right hBBEq.right
+          | false =>
+            have hLC : WorldAgreesC W g (Form.inputNames W Δ (.conv bv dv)) L :=
+              hL.mono (fun c hc => by
+                rcases hc with hc | hc | hc
+                · exact .ofKey (.inl hc)
+                · exact hfootBv c hc
+                · exact hfootDv c hc)
+            have hsym := ihConv2 hdir hnl L hLC dep Γ β B' D' (.sort uB_dom) (.sort uA_lv)
+              hΓ hβ hbvB hdvB hBRep hDRep hBBEq.right hADEq.right
+            exact Defeq.retype L.hE hΓ hsym.symm hADEq.right
+        have hBD_eq : L.E[Γ] ⊢ b'.subst sub ≡ D' : .sort uB_dom :=
+          hBBEq.trans (Defeq.retype L.hE hΓ hDBEq.symm hBBEq.right)
+        have hAB_eq : L.E[Γ] ⊢ a'.subst sub ≡ b'.subst sub : .sort uA_lv :=
+          hADEq.trans (Defeq.retype L.hE hΓ hBD_eq.symm hADEq.right)
+        -- 4. Move to `Γ' := Γ.snoc D'`, `Ξ' := Ξ.snocVar a'`, `Ξ_t' := Ξ_t.snocVar b'`
+        let β₀ : Nat → Option (Var n) := restrictRigid β k
+        have hβ₀ : RigidDomBelow β₀ k := RigidDomBelow.restrict
+        have hβ₀Eq : ∀ lvl < k, β lvl = β₀ lvl := restrictRigid_agree β k
+        have hDRep₀ : RepC W L Γ β₀ dv D' := repC_frame L k Γ β β₀ dv D' hdvk hβ₀Eq hDRep
+        have hσRep₀ : CEnvRepOn W L Γ β₀ σ L.ps L.hnodup len Level.param sub
+            (fun i => ¬ Avoids W body (i + 1) ∨ ¬ Avoids W tb (i + 1)) := by
+          refine ⟨hσ.1, hσ.2.1, hσ.2.2.1, fun i hi hs => ?_⟩
+          have hsup : ¬ Avoids W v i ∨ ¬ Avoids W t i := by
+            rcases hs with hb | htb
+            · exact .inl (fun hav => hb (avoids_lam_body_cv hndV hav))
+            · exact .inr (fun hav => htb (avoids_pi_body_cv hndT hav))
+          obtain ⟨val, hcell, hvRep⟩ := hσ.2.2.2 i hi hsup
+          have hvB : val.Below k := by
+            cases hσk with
+            | @mk s cs hc =>
+              simp only [CEnv.cell, CEnv.cells] at hcell
+              cases hg : cs[i]? with
+              | none => simp [hg] at hcell
+              | some opt => simp [hg] at hcell; subst hcell; exact hc val (List.mem_of_getElem? hg)
+          exact ⟨val, hcell, repC_frame L k Γ β β₀ val _ hvB hβ₀Eq hvRep⟩
+        let Γ' := Γ.snoc D'
+        let β' := extendRigid β₀ k
+        have hΓ' : L.E[Γ'] ⊢ ok := hΓ.snoc ⟨uA_lv, hADEq.right⟩
+        have hβ' : RigidDomBelow β' (k + 1) := hβ₀.extend
+        have hrvB : (CVal.rigidVar k dv).Below (k + 1) := CVal.Below.rigidVar hdvk
+        have hσ'B : (σ.push (.rigidVar k dv)).Below (k + 1) := (hσk.mono (Nat.le_succ k)).push hrvB
+        have hσ'Rep : CEnvRepOn W L Γ' β' (σ.push (.rigidVar k dv)) L.ps L.hnodup (len + 1)
+            Level.param sub.lift (fun i => ¬ Avoids W body i ∨ ¬ Avoids W tb i) :=
+          CEnvRepOn.wk_snoc_rigid hΓ' hσk hdvk hDRep₀ hσRep₀
+        have haSubLet : L.E[Γ] ⊢ a'.subst sub ≡ a'.subst Ξ.letSubst : .sort uA_lv :=
+          Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsubEq haSort
+        have haLetD' : L.E[Γ] ⊢ a'.subst Ξ.letSubst ≡ D' : .sort uA_lv := haSubLet.symm.trans hADEq
+        have hctx' : CtxEquiv L.E (Ξ.snocVar a').toCtx Γ' :=
+          .snoc hctx (.ofDefEq (ctxEquiv_toLeft hctx haLetD'))
+        have hsubEq' : SubstEquiv L.E Γ' sub.lift (Ξ.snocVar a').letSubst := substEquiv_lift hsubEq
+        have htbSort' : L.E[Γ'] ⊢ tb'.subst sub.lift : .sort uB_cod := Defeq.snocConv hBD_eq htbSort
+        have hLBody : WorldAgreesC W g (Form.inputNames W Δ
+            (.checkValue false (σ.push (.rigidVar k dv)) body tb)) L := by
+          refine hL.mono ?_
+          rintro c (hc | hc | hc | hc)
+          · exact .ofKey (.inl hc)
+          · rcases CEnvNames.of_push hc with hv | hs
+            · cases hv with
+              | neuHead hh => cases hh with | rigid hr => exact hfootDv c hr
+              | neuSpine hm _ => cases hm
+            · exact .ofKey (.inr (.inl hs))
+          · exact .ofKey (.inr (.inr (.inl (.lamBody hndV hc))))
+          · exact .ofKey (.inr (.inr (.inr (.piBody hndT hc))))
+        -- 5. Check body recursively
+        have hφ_tb : Leap.EndStatement.liftFree (fun _ : Std.U32 => (none : Option (Var len))) =
+            (fun _ : Std.U32 => (none : Option (Var (len + 1)))) := by funext _; rfl
+        rw [hφ_tb] at htbDen
+        obtain ⟨body', hbDen, hbodypt, hbTy, hbAlt⟩ :=
+          ihBody hnl hu L hLBody hps hLu (k + 1) Γ' β' (Ξ.snocVar a') (Ξ_t.snocVar b') sub.lift tb' uB_cod
+            hΓ' hctx' hsubEq' hβ' hσ'B hσid hσ'Rep htbDen htbpt htbSort'
+        -- 6. Assemble `.lam a' body'` and convert its Π-type from `a'` to `b'`
+        have htbSort_a' : L.E[Γ.snoc (a'.subst sub)] ⊢ tb'.subst sub.lift : .sort uB_cod :=
+          Defeq.snocConv hADEq.symm htbSort'
+        have hbTy_a' : L.E[Γ.snoc (a'.subst sub)] ⊢ body'.subst sub.lift : tb'.subst sub.lift :=
+          Defeq.snocConv hADEq.symm hbTy
+        have hlamTy_a' : L.E[Γ] ⊢ (Expr.lam a' body').subst sub : .forallE (a'.subst sub) (tb'.subst sub.lift) :=
+          Defeq.lamDF haSort htbSort_a' htbSort_a' hbTy_a' hbTy_a'
+        have hPiEq : L.E[Γ] ⊢ .forallE (a'.subst sub) (tb'.subst sub.lift) ≡
+            .forallE (b'.subst sub) (tb'.subst sub.lift) : .sort (uA_lv.imax uB_cod) :=
+          Defeq.forallEDF hAB_eq htbSort_a' htbSort
+        have hlamTy : L.E[Γ] ⊢ (Expr.lam a' body').subst sub : (Expr.forallE b' tb').subst sub :=
+          Defeq.defeqDF hPiEq hlamTy_a'
+        refine ⟨.lam a' body', .lam (hL.nodesAgree v _ hndV) haDen hbDen,
+          .lam (hL.nodesAgree v _ hndV) hapt hbodypt, hlamTy, ?_⟩
+        -- 7. Alternate-reading agreement via `haAlt` + `exprDenotes_snocVar_conv` + `hbAlt`
+        intro v₂ hv₂
+        have hLndV := hL.nodesAgree v _ hndV
+        cases hv₂ with
+        | @lam _ _ _ _ _ _ _ a₂ body₂ hndV' ha₂ hb₂ =>
+          rw [hLndV] at hndV'; cases hndV'
+          have ha₁₂ : L.E[Γ] ⊢ a'.subst sub ≡ a₂.subst sub : .sort uA_lv :=
+            Defeq.defeqDF (hdtSEq (.sort uDt) hdtSort) (haAlt a₂ ha₂)
+          have ha₂Let : L.E[Γ] ⊢ a₂.subst sub ≡ a₂.subst Ξ.letSubst : .sort uA_lv :=
+            Metalean.Checker.Value.Defeq.subst_congr_or_eq L.hE hΓ hsubEq ha₁₂.right
+          have hctx₂_eq : L.E[Ξ.toCtx] ⊢ a₂.subst Ξ.letSubst ≡ a'.subst Ξ.letSubst : .sort uA_lv :=
+            ctxEquiv_toLeft hctx (ha₂Let.symm.trans (ha₁₂.symm.trans haSubLet))
+          rw [hφ_tb] at hb₂
+          have hb₂' := exprDenotes_snocVar_conv hctx₂_eq hb₂
+          have hb₁₂_Γ' : L.E[Γ'] ⊢ body'.subst sub.lift ≡ body₂.subst sub.lift : tb'.subst sub.lift :=
+            hbAlt body₂ hb₂'
+          have hb₁₂_a' : L.E[Γ.snoc (a'.subst sub)] ⊢ body'.subst sub.lift ≡ body₂.subst sub.lift : tb'.subst sub.lift :=
+            Defeq.snocConv hADEq.symm hb₁₂_Γ'
+          have hlamEq_a' : L.E[Γ] ⊢ (Expr.lam a' body').subst sub ≡ (Expr.lam a₂ body₂).subst sub :
+              .forallE (a'.subst sub) (tb'.subst sub.lift) :=
+            Defeq.lamDF ha₁₂ htbSort_a' (Defeq.snocConv ha₁₂ htbSort_a') hb₁₂_a' (Defeq.snocConv ha₁₂ hb₁₂_a')
+          exact Defeq.defeqDF hPiEq hlamEq_a'
+        | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
+    | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
   | _ => exfalso; simp_all only [Option.some.injEq, reduceCtorEq]
 
 end Layered.Nbe.Sound

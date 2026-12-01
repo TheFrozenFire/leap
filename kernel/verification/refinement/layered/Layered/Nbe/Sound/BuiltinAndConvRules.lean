@@ -172,17 +172,24 @@ theorem sound_inferNat {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade} {σ
       exact .ofSpelling ⟨`Nat, hnatMem, hgnat⟩
     | neuSpine hv _ => cases hv
   have hIO : MotiveInferIO W g Δ σ e (.neutral (.const n List.nil cls) List.nil) := by
-    refine ⟨hfoot, fun _ L hL dep m Γ β ps₀ hnd₀ len m' Ξ lsFun sub e' hΓ _ _ _ hden _ => ?_⟩
+    refine ⟨hfoot, fun _ L hL dep m Γ β ps₀ hnd₀ len m' Ξ lsFun sub e' hΓ _ _ _ hden _ _ => ?_⟩
     have hLnd := hL.nodesAgree e _ hnd
     cases hden with
     | @natLit _ _ _ _ _ _ t₀ hnd' hlit₀ =>
       rw [hLnd] at hnd'; cases hnd'
       obtain ⟨occ, hresOcc, hsupOcc⟩ :=
         resolve_known_safe hL hnatMem hkm.nat hkn hdecl hsafe
-      obtain ⟨natT, hlitC, hnatAll⟩ := hL.reservedBuiltins.1 n d hgnat hdecl hsafe
-      obtain ⟨t, hlitN, htTy⟩ := hnatAll k.val
+      obtain ⟨natT0, hlitC0, hnatAll⟩ := hL.reservedBuiltins.1 n d hgnat hdecl hsafe
+      obtain ⟨t0, hlitN0, htTy0⟩ := hnatAll k.val
+      let ls0 : Param 0 → Level L.ps.length := Fin.elim0
+      let natT : Expr L.ζ L.ps.length 0 := natT0{ls0}
+      let t : Expr L.ζ L.ps.length 0 := t0{ls0}
+      have hlitC : litC L.E L.B `Nat List.nil = some natT := by
+        simpa [natT] using litC_instL ls0 hlitC0
+      have hlitN : litN L.E L.B k.val = some t := litN_instL ls0 hlitN0
+      have htTy : L.E[.nil] ⊢ t : natT := htTy0.instLevel ls0
       have hlit₀' : litN L.E L.B k.val = some (t₀{lsFun}) := litN_instL lsFun hlit₀
-      rw [hlitN] at hlit₀'; cases hlit₀'
+      have hteq : t₀{lsFun} = t := Option.some.inj (hlit₀'.symm.trans hlitN)
       unfold litC at hlitC
       rw [hsupOcc] at hlitC
       simp only [Bind.bind, Option.bind] at hlitC
@@ -193,7 +200,7 @@ theorem sound_inferNat {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade} {σ
         have hRep : RepC W L Γ β (.neutral (.const n List.nil cls) List.nil) natT.wkClosed :=
           RepC.neutral (args' := List.nil) (.const hresOcc hco .nil hlitC) rfl (fun _ hi => by cases hi)
         refine ⟨.neutral .const (fun _ ha => by cases ha), natT.wkClosed, hRep, ?_⟩
-        rw [Expr.wkClosed_instL_subst]
+        rw [Expr.wkClosed_instL_subst, hteq]
         exact Defeq.wkClosed_defeq hΓ htTy
     | _ => simp_all
   cases gr with
@@ -202,8 +209,15 @@ theorem sound_inferNat {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade} {σ
     refine ⟨hIO, fun _ _ L hL _ _ dep m len Γ β Ξ sub hΓ _ _ _ _ _ _ => ?_⟩
     obtain ⟨occ, hresOcc, hsupOcc⟩ :=
       resolve_known_safe hL hnatMem hkm.nat hkn hdecl hsafe
-    obtain ⟨natT, hlitC, hnatAll⟩ := hL.reservedBuiltins.1 n d hgnat hdecl hsafe
-    obtain ⟨t, hlitN, htTy⟩ := hnatAll k.val
+    obtain ⟨natT0, hlitC0, hnatAll⟩ := hL.reservedBuiltins.1 n d hgnat hdecl hsafe
+    obtain ⟨t0, hlitN0, htTy0⟩ := hnatAll k.val
+    let ls0 : Param 0 → Level L.ps.length := Fin.elim0
+    let natT : Expr L.ζ L.ps.length 0 := natT0{ls0}
+    let t : Expr L.ζ L.ps.length 0 := t0{ls0}
+    have hlitC : litC L.E L.B `Nat List.nil = some natT := by
+      simpa [natT] using litC_instL ls0 hlitC0
+    have hlitN : litN L.E L.B k.val = some t := litN_instL ls0 hlitN0
+    have htTy : L.E[.nil] ⊢ t : natT := htTy0.instLevel ls0
     unfold litC at hlitC
     rw [hsupOcc] at hlitC
     simp only [Bind.bind, Option.bind] at hlitC
@@ -217,7 +231,7 @@ theorem sound_inferNat {W : World} {g : GenContextC} {Δ : Ctx} {gr : Grade} {σ
         rw [Expr.wkClosed_subst]
         exact Defeq.wkClosed_defeq hΓ htTy
       refine ⟨.neutral .const (fun _ ha => by cases ha), t.wkClosed, natT.wkClosed,
-        .natLit (hL.nodesAgree e _ hnd) hlitN, hRep, htyΓ, ?_⟩
+        .natLit (hL.nodesAgree e _ hnd) hlitN, .natLit (hL.nodesAgree e _ hnd), hRep, htyΓ, ?_⟩
       intro e₂ he₂
       have hLnd := hL.nodesAgree e _ hnd
       cases he₂ with
@@ -247,7 +261,7 @@ private theorem known_row_litC {W : World} {g : GenContextC} {K : Std.U32 → Pr
           litC L.E L.B sp ls = some t ∧ denoteCoord L.E L.B rc ls = some t ∧
           (L.E[.nil] ⊢ t : ty₀{lsFun})) := by
   obtain ⟨occ, hresOcc, hsupOcc⟩ := resolve_known_safe hL hsp hkm hslot hdecl hsafe
-  obtain ⟨rc, hnd, ty₀, u, hco, htyDen, htySort, hinst, _, _, _, _, _⟩ :=
+  obtain ⟨rc, hnd, ty₀, u, hco, htyDen, _, htySort, hinst, _, _, _, _, _⟩ :=
     hL.declSound n d occ hdecl hresOcc
   refine ⟨occ, rc, hnd, ty₀, u, hresOcc, hsupOcc, hco, htyDen, htySort, ?_⟩
   intro ls hlen
@@ -622,8 +636,14 @@ theorem sound_stringFullSchema {W : World} {g : GenContextC} {Δ : Ctx}
       known_row_litC hL hmCons hkm.list_cons hkCons hdCons hsCons
     obtain ⟨occNat, hresNat, hsupNat⟩ :=
       resolve_known_safe hL hmNat hkm.nat hkNat hdNat hsNat
-    obtain ⟨natT, hlitNatC, hnatAll⟩ :=
+    obtain ⟨natT0, hlitNatC0, hnatAll0⟩ :=
       hL.reservedBuiltins.1 nNat dNat (hkm.nat.symm.trans hkNat) hdNat hsNat
+    let ls0 : Param 0 → Level L.ps.length := Fin.elim0
+    let natT : Expr L.ζ L.ps.length 0 := natT0{ls0}
+    have hlitNatC : litC L.E L.B `Nat List.nil = some natT := by
+      simpa [natT] using litC_instL ls0 hlitNatC0
+    have hnatAll : ∀ k : Nat, ∃ t : Expr L.ζ L.ps.length 0, litN L.E L.B k = some t ∧ (L.E[.nil] ⊢ t : natT) :=
+      fun k => let ⟨t0, ht0, hty0⟩ := hnatAll0 k; ⟨t0{ls0}, litN_instL ls0 ht0, hty0.instLevel ls0⟩
     have hcoNat_rc : ∃ rcNat, L.B.coord occNat = some rcNat ∧ denoteCoord L.E L.B rcNat List.nil = some natT := by
       unfold litC at hlitNatC
       rw [hsupNat] at hlitNatC
