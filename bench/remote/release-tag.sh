@@ -2,8 +2,8 @@
 # bench/remote/release-tag.sh TAG VM: release TAG of leap: release/build.sh on TAG's commit (a worktree of it, with this
 # checkout's release/ beside its sources as .release/), run on the Boat VM VM (remote-run's REMOTE_VM) over the shared
 # data's artifact toolchain set of TAG's LeapMeta, then release/cache.sh (its binary cache) on a pool xlarge, into
-# ~/artifacts/leap-releases/TAG. Publishing it is a step of its own, once the release is checked:
-# release/publish.sh ~/artifacts/leap-releases/TAG ~/sites/leap-release/current.
+# ~/artifacts/leap-releases/TAG, then release/publish.sh into the release site's web root (~/sites/leap-release/current).
+# TAG is a commit with a clean nightly that passed the CI; trying the published release (dogfooding) informs the next one.
 set -euo pipefail
 tag=$1 vm=$2
 repo=$(cd "$(dirname "$0")/../.." && pwd)
@@ -27,4 +27,4 @@ cp -r "$repo/release" "$tree/.release"
 [ "$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["revision"])' "$tree/dist/metadata.json")" = "$revision" ]
 mkdir -p "$(dirname "$dist")"
 mv "$tree/dist" "$dist"
-echo "release-tag.sh: $tag is in $dist; publish it with: release/publish.sh $dist ~/sites/leap-release/current"
+bash "$repo/release/publish.sh" "$dist" "$HOME/sites/leap-release/current"
