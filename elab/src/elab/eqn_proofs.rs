@@ -165,7 +165,8 @@ impl<C: Core> Elab<C> {
     /// the public view, and reserved names escaping an asynchronous theorem proof are found with their original info
     /// through `allRealizations`. Non-reserved realizations made in an asynchronous proof stay on that proof branch.
     pub(super) fn realized_export(&mut self, for_const: Name, c: &Const, lean_reserved: bool) -> Exported {
-        if !self.module_file && !self.async_proof {
+        let async_proof = self.async_proof || self.async_context;
+        if !self.module_file && !async_proof {
             return Exported::AsIs;
         }
         let action = self.reserved_name(c.name);
@@ -174,7 +175,7 @@ impl<C: Core> Elab<C> {
         let wf_induct = action.is_none() && self.wf_fun_ind_name(c.name);
         let reserved = lean_reserved || action.is_some() || wf_induct
             || (congr && self.m.contains_public(for_const));
-        let proof_local = self.async_proof && !reserved;
+        let proof_local = async_proof && !reserved;
         if proof_local {
             // Congruence names under private parents are reserved in the private environment, where
             // map-declaration extensions export their entries even though the public constant is absent.
@@ -186,7 +187,7 @@ impl<C: Core> Elab<C> {
             return Exported::AsIs;
         }
         let private = self.m.st_ref().names.is_private(c.name);
-        let original_view = private || self.async_proof;
+        let original_view = private || async_proof;
         if proof_local {
             Exported::Absent
         } else if private && self.m.module_of(for_const).is_none() && self.m.contains_public(for_const) {

@@ -715,6 +715,10 @@ pub struct Elab<C: Core> {
     pub async_branch: bool,
     /// An asynchronous theorem proof exports reserved realizations through their original constant info.
     pub async_proof: bool,
+    /// Lean code called the native work running in an asynchronous elaboration's environment (`asyncCtx?`): a
+    /// proof's, which a tactic's `ContextInfo` keeps for a linter's `runMetaM` after the command. It realizes as the
+    /// proof does.
+    pub(crate) async_context: bool,
     /// The command's heartbeat budget's start while an asynchronous proof runs on a budget of its own, which the command
     /// does not count, as the proof's task counts its heartbeats on its own thread (`wrapAsyncAsSnapshot`).
     pub(crate) command_heartbeats: Option<u64>,
@@ -994,6 +998,7 @@ impl<C: Core> Elab<C> {
             replayed: Vec::new(),
             async_branch: false,
             async_proof: false,
+            async_context: false,
             command_heartbeats: None,
             arith_atom_zeta: None,
             in_example: false,

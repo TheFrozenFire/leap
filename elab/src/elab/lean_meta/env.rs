@@ -3289,6 +3289,12 @@ pub(super) fn exporting(env: O) -> bool {
     unsafe { ctor_num_objs(env) == 8 && *ctor_scalar(env, 8, 0) != 0 }
 }
 
+/// Whether `env` (borrowed, an `Environment`) is an asynchronous elaboration's (`asyncCtx?`, a theorem proof's): Lean
+/// code that kept it (a tactic's `ContextInfo`) runs in that proof's context.
+pub(super) fn async_context(env: O) -> bool {
+    unsafe { ctor_num_objs(env) == 8 && !is_scalar(ctor_get(env, 4)) }
+}
+
 /// Constant `n` in the public environment (Lean's `addDecl` exports): absent when private, an axiom when its value is
 /// not exposed (a theorem, or a definition elaborated outside the public scope).
 fn public_constant<C: Core>(h: &mut H<C>, n: Name) -> Option<O> {
