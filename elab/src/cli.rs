@@ -3006,6 +3006,54 @@ pub fn lake_options_command(args: &[String]) -> i32 {
     0
 }
 
+/// `bundle-programs DIR`: build leap's built-in helper programs (`LakeOptions` resolver and `LeapServer` LSP adapter)
+/// over the active toolchain set and copy their module artifacts and manifests into `DIR/<kind>/<key>/` for release
+/// tarballs so first-run `leap build` and `lake serve` do not compile them from source.
+pub fn bundle_programs_command(args: &[String]) -> i32 {
+    let [out] = args else { fail("expected `bundle-programs DIR`") };
+    let out = std::path::absolute(out).expect("bundle-programs output directory");
+    let base = std::env::var_os("LEAP_TOOLCHAIN").map_or_else(toolchain_set, PathBuf::from);
+    use_toolchain(&base);
+    let base_set = load_set(&base);
+    let on = ("LEAP_TOOLCHAIN", base.display().to_string());
+    let programs = [
+        ("resolver", "LakeOptions", LAKE_OPTIONS),
+        ("lsp-server", "LeapServer", LEAP_SERVER),
+    ];
+    for (kind, module, source) in programs {
+        let set_dir = program_set(&base, kind, module, source, std::slice::from_ref(&on));
+        let built_set = crate::build::deps::DependencySet::load(&set_dir);
+        let key = program_set_key(&base_set, source);
+        let dest = out.join(kind).join(key);
+        let store = dest.join("artifacts");
+        std::fs::create_dir_all(&store)
+            .unwrap_or_else(|e| fail(&format!("{}: {e}", store.display())));
+        let mut modules = Vec::new();
+        for m in &built_set.modules[base_set.modules.len()..] {
+            let to = crate::artifact::path(&store, &m.hash);
+            if let Some(parent) = to.parent() {
+                std::fs::create_dir_all(parent)
+                    .unwrap_or_else(|e| fail(&format!("{}: {e}", parent.display())));
+            }
+            std::fs::copy(&m.path, &to)
+                .unwrap_or_else(|e| fail(&format!("{}: {e}", to.display())));
+            modules.push((m.header.module.clone(), crate::artifact::hex(&m.hash)));
+        }
+        assert!(!modules.is_empty(), "bundle-programs built no modules for {module}");
+        let manifest = BundledProgramManifest {
+            format: crate::artifact::hex(&crate::artifact::toolchain()),
+            modules,
+        };
+        let manifest_path = dest.join("built.json");
+        std::fs::write(
+            &manifest_path,
+            serde_json::to_vec(&manifest).expect("serialize bundled program manifest"),
+        )
+        .unwrap_or_else(|e| fail(&format!("{}: {e}", manifest_path.display())));
+    }
+    0
+}
+
 /// The source of stock's elaboration-data exporter (bench/term-elab/TermElab.lean), whose `meta` mode writes what each
 /// module gives its importers.
 const TERM_ELAB: &str = include_str!("../../bench/term-elab/TermElab.lean");
@@ -3028,26 +3076,99 @@ pub fn meta_export(args: &[String]) -> i32 {
     code
 }
 
-fn program_set_dir(base: &Path, kind: &str, source: &str) -> (std::rc::Rc<crate::build::deps::DependencySet>, PathBuf) {
-    let base_set = load_set(base);
+fn program_set_key(base_set: &crate::build::deps::DependencySet, source: &str) -> String {
     let mut key = blake3::Hasher::new();
     key.update(&base_set.key());
     key.update(source.as_bytes());
-    let dir = crate::elab::lean_meta::cache_dir().join(kind).join(&key.finalize().to_hex()[..32]);
+    key.finalize().to_hex()[..32].to_owned()
+}
+
+fn program_set_dir(base: &Path, kind: &str, source: &str) -> (std::rc::Rc<crate::build::deps::DependencySet>, PathBuf) {
+    let base_set = load_set(base);
+    let key = program_set_key(&base_set, source);
+    let dir = crate::elab::lean_meta::cache_dir().join(kind).join(key);
     (base_set, dir)
 }
 
-fn program_set_cached(base: &Path, kind: &str, source: &str) -> bool {
-    let (_, dir) = program_set_dir(base, kind, source);
+#[derive(serde::Serialize, serde::Deserialize)]
+struct BundledProgramManifest {
+    format: String,
+    modules: Vec<(String, String)>,
+}
+
+fn bundled_program_built(bundled: &Path) -> Option<Vec<(String, crate::artifact::Hash)>> {
+    let bytes = std::fs::read(bundled.join("built.json")).ok()?;
+    let manifest: BundledProgramManifest = serde_json::from_slice(&bytes).ok()?;
+    if manifest.format != crate::artifact::hex(&crate::artifact::toolchain()) || manifest.modules.is_empty() {
+        return None;
+    }
+    let store = bundled.join("artifacts");
+    let mut built = Vec::with_capacity(manifest.modules.len());
+    for (module, hex) in manifest.modules {
+        let hash = crate::artifact::of_hex(&hex).ok()?;
+        if !crate::artifact::path(&store, &hash).is_file() {
+            return None;
+        }
+        built.push((module, hash));
+    }
+    Some(built)
+}
+
+fn materialize_bundled_program(
+    bundled: &Path,
+    base: &Path,
+    base_set: &crate::build::deps::DependencySet,
+    dir: &Path,
+) -> bool {
+    let Some(built) = bundled_program_built(bundled) else {
+        return false;
+    };
+    let work = dir.with_extension(format!("{}.tmp", std::process::id()));
+    let _ = std::fs::remove_dir_all(&work);
+    if std::fs::create_dir_all(&work).is_err() {
+        return false;
+    }
+    crate::build::deps::DependencySet::write(
+        &work.join("set"),
+        base_set,
+        &bundled.join("artifacts"),
+        &built,
+        &base.join("head.jsonl"),
+    );
+    if let Some(parent) = dir.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    if std::fs::rename(&work, dir).is_err() {
+        let _ = std::fs::remove_dir_all(&work);
+    }
     dir.join("set/modules.txt").is_file()
+}
+
+fn program_set_cached(base: &Path, kind: &str, source: &str) -> bool {
+    let (base_set, dir) = program_set_dir(base, kind, source);
+    if dir.join("set/modules.txt").is_file() {
+        return true;
+    }
+    let key = program_set_key(&base_set, source);
+    exe_root()
+        .map(|root| root.join("programs").join(kind).join(key))
+        .is_some_and(|bundled| bundled_program_built(&bundled).is_some())
 }
 
 /// The set of the base set `base` and leap's build of the program module `module`, of source `source`, over it, with the
 /// environment variables `env` and no stock file (`LEAP_LEAN_PATH`): made once per base set and source, in
-/// `~/.cache/leap/KIND/KEY`.
+/// `~/.cache/leap/KIND/KEY`. When a release bundles the pre-built module artifact under `<root>/programs/KIND/KEY`,
+/// materializes the set directly without elaborating from source.
 fn program_set(base: &Path, kind: &str, module: &str, source: &str, env: &[(&str, String)]) -> PathBuf {
     let (base_set, dir) = program_set_dir(base, kind, source);
     if dir.join("set/modules.txt").is_file() { return dir.join("set"); }
+    let key = program_set_key(&base_set, source);
+    if let Some(root) = exe_root() {
+        let bundled = root.join("programs").join(kind).join(key);
+        if materialize_bundled_program(&bundled, base, &base_set, &dir) {
+            return dir.join("set");
+        }
+    }
     // Built beside its place and renamed into it, so that a program's set exists only complete.
     let work = dir.with_extension(format!("{}.tmp", std::process::id()));
     let _ = std::fs::remove_dir_all(&work);
@@ -4256,5 +4377,38 @@ mod tests {
         assert_eq!(super::lake_main(&s(&["env", "lean", "--help"])), 0);
         assert_eq!(super::lake_main(&s(&["env", "lean", "--version"])), 0);
         assert_eq!(super::lake_main(&s(&["env", "true"])), 0);
+    }
+
+    #[test]
+    fn bundled_program_manifest_validation() {
+        let tmp = super::TempDir::new("leap-bundled-program");
+        let hash = [0xabu8; 32];
+        let hex = crate::artifact::hex(&hash);
+        let artifact_path = crate::artifact::path(&tmp.path().join("artifacts"), &hash);
+        std::fs::create_dir_all(artifact_path.parent().unwrap()).unwrap();
+        std::fs::write(&artifact_path, b"placeholder").unwrap();
+
+        let valid = super::BundledProgramManifest {
+            format: crate::artifact::hex(&crate::artifact::toolchain()),
+            modules: vec![("LeapServer".into(), hex.clone())],
+        };
+        std::fs::write(tmp.path().join("built.json"), serde_json::to_vec(&valid).unwrap()).unwrap();
+        assert_eq!(
+            super::bundled_program_built(tmp.path()),
+            Some(vec![("LeapServer".into(), hash)])
+        );
+
+        // Wrong artifact format is rejected.
+        let wrong_fmt = super::BundledProgramManifest {
+            format: "0000".into(),
+            modules: vec![("LeapServer".into(), hex)],
+        };
+        std::fs::write(tmp.path().join("built.json"), serde_json::to_vec(&wrong_fmt).unwrap()).unwrap();
+        assert_eq!(super::bundled_program_built(tmp.path()), None);
+
+        // Missing artifact file is rejected even with matching format.
+        std::fs::write(tmp.path().join("built.json"), serde_json::to_vec(&valid).unwrap()).unwrap();
+        std::fs::remove_file(&artifact_path).unwrap();
+        assert_eq!(super::bundled_program_built(tmp.path()), None);
     }
 }
