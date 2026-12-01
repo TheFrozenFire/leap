@@ -193,6 +193,7 @@ pub struct HandlerScope {
 
 /// An enclosing scope (Lean's `Command.Scope` below the current one): the `namespace` or `section` component that
 /// opened the current one (`Name::ANON` for an anonymous section), and the scope it replaced.
+#[derive(Clone)]
 pub struct OuterScope {
     pub header: Name,
     pub saved: Scope,
@@ -860,7 +861,7 @@ impl<C: Core> Elab<C> {
         }
         self.def_deriving(c, name)?;
         self.after_compile_ranges.push((name, source.clone()));
-        self.log_goals_accomplished_fork();
+        self.log_goals_accomplished_fork(std::slice::from_ref(c), &[name], &[false]);
         Ok(())
     }
 
@@ -974,7 +975,7 @@ impl<C: Core> Elab<C> {
                         me.after_compile_ranges.push((name, source.clone()));
                     }
                 }
-                me.log_goals_accomplished_fork();
+                me.log_goals_accomplished_fork(&cmds, &names, examples);
                 Ok(())
             })
         })

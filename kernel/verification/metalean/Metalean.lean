@@ -227,6 +227,8 @@ public import Metalean.SetSemantics.Consistency.Inductive
 public import Metalean.SetSemantics.Consistency.Main
 public import Metalean.SetSemantics.Consistency.NestedInductive
 public import Metalean.SetSemantics.Consistency.NestedModel
+public import Metalean.SetSemantics.Consistency.NestedZero
+public import Metalean.SetSemantics.Consistency.PropInd
 public import Metalean.SetSemantics.Consistency.RelativeSoundness
 public import Metalean.SetSemantics.Denotation
 public import Metalean.SetSemantics.Environment.Inductive.Constructor
