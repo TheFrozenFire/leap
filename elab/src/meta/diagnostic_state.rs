@@ -136,12 +136,7 @@ impl Version {
             cursor = &branch.ancestor;
         }
         let from = cursor.0.trail;
-        if history.revision != m.assignment_revision() || history.end != m.trail.len() {
-            history.revision = m.assignment_revision();
-            history.end = m.trail.len();
-            history.floor = history.end;
-            history.live.0.clear();
-        }
+        history.sync(m);
         for pos in (from..history.floor).rev() {
             if let Some(var) = undo_variable(&m.trail[pos]) {
                 history.live.add(var, pos);
@@ -149,6 +144,81 @@ impl Version {
         }
         history.floor = history.floor.min(from);
         Indexed { from, branches, history }
+    }
+
+    /// Local-bearing expression metavariable assignments active at this version, below `limit`.
+    /// Maintained lazily along the trail so elaboration pays nothing when no tactic info is projected,
+    /// and shared structurally across adjacent versions.
+    pub(super) fn fvar_assignments(&self, m: &Meta, history: &mut History, limit: u32) -> im::OrdMap<u32, Expr> {
+        let mut cursor = self;
+        let mut branches = smallvec::SmallVec::<[&Branch; 4]>::new();
+        while let Some(branch) = cursor.0.branch.get() {
+            branches.push(branch);
+            cursor = &branch.ancestor;
+        }
+        let from = cursor.0.trail;
+        history.sync(m);
+        let ex = &m.st.ex;
+        let fvars = history.fvars.get_or_insert_with(|| {
+            let mut cursor_map = im::OrdMap::new();
+            for (i, &slot) in m.massign.iter().enumerate() {
+                if let Some(e) = slot && ex.has_fvar(e) {
+                    cursor_map.insert(i as u32, e);
+                }
+            }
+            FVarHistory {
+                floor_assign: FxHashMap::default(),
+                step_floor: history.end,
+                steps: Vec::new(),
+                cursor: 0,
+                cursor_map,
+            }
+        });
+        for pos in (from..fvars.step_floor).rev() {
+            let (i, before) = match m.trail[pos] {
+                Undo::Assign(i) => (i, None),
+                Undo::SetAssignment(i, old) | Undo::Reassign(i, old) => (i, Some(old)),
+                _ => continue,
+            };
+            let after = fvars.floor_assign.insert(i, before).unwrap_or_else(|| m.assignment(i));
+            let before_fvar = before.filter(|&e| ex.has_fvar(e));
+            let after_fvar = after.filter(|&e| ex.has_fvar(e));
+            if before_fvar != after_fvar {
+                fvars.steps.push(FVarStep { pos, mvar: i, before: before_fvar, after: after_fvar });
+            }
+        }
+        fvars.step_floor = fvars.step_floor.min(from);
+        while fvars.cursor < fvars.steps.len() && fvars.steps[fvars.cursor].pos >= from {
+            let step = &fvars.steps[fvars.cursor];
+            match step.before {
+                Some(e) => { fvars.cursor_map.insert(step.mvar, e); }
+                None => { fvars.cursor_map.remove(&step.mvar); }
+            }
+            fvars.cursor += 1;
+        }
+        while fvars.cursor > 0 && fvars.steps[fvars.cursor - 1].pos < from {
+            fvars.cursor -= 1;
+            let step = &fvars.steps[fvars.cursor];
+            match step.after {
+                Some(e) => { fvars.cursor_map.insert(step.mvar, e); }
+                None => { fvars.cursor_map.remove(&step.mvar); }
+            }
+        }
+        let mut map = fvars.cursor_map.clone();
+        for branch in branches.into_iter().rev() {
+            for change in branch.writes[branch.start..].iter().rev() {
+                if let Change::Assignment(i, val) = *change {
+                    match val.filter(|&e| ex.has_fvar(e)) {
+                        Some(e) => { map.insert(i, e); }
+                        None => { map.remove(&i); }
+                    }
+                }
+            }
+        }
+        if map.get_max().is_some_and(|&(k, _)| k >= limit) {
+            map = map.split(&limit).0;
+        }
+        map
     }
 }
 
@@ -180,6 +250,21 @@ impl Index {
     }
 }
 
+struct FVarStep {
+    pos: usize,
+    mvar: u32,
+    before: Option<Expr>,
+    after: Option<Expr>,
+}
+
+struct FVarHistory {
+    floor_assign: FxHashMap<u32, Option<Expr>>,
+    step_floor: usize,
+    steps: Vec<FVarStep>,
+    cursor: usize,
+    cursor_map: im::OrdMap<u32, Expr>,
+}
+
 /// Only the writes reached by a reader's versions are indexed, once for all its projections. A projection
 /// visits the writes of its reachable variables, without scanning unrelated undo entries at each node.
 pub(crate) struct History {
@@ -188,11 +273,24 @@ pub(crate) struct History {
     end: usize,
     floor: usize,
     branches: FxHashMap<*const Change, (Rc<[Change]>, Index)>,
+    fvars: Option<FVarHistory>,
 }
 
 impl Default for History {
     fn default() -> Self {
-        Self { live: Index::default(), revision: u64::MAX, end: 0, floor: 0, branches: FxHashMap::default() }
+        Self { live: Index::default(), revision: u64::MAX, end: 0, floor: 0, branches: FxHashMap::default(), fvars: None }
+    }
+}
+
+impl History {
+    fn sync(&mut self, m: &Meta) {
+        if self.revision != m.assignment_revision() || self.end != m.trail.len() {
+            self.revision = m.assignment_revision();
+            self.end = m.trail.len();
+            self.floor = self.end;
+            self.live.0.clear();
+            self.fvars = None;
+        }
     }
 }
 
@@ -227,16 +325,6 @@ impl Indexed<'_> {
             }
         }
         (decl, assignment, delayed)
-    }
-
-    pub(super) fn assignment(&self, m: &Meta, id: u32) -> Option<Expr> {
-        let mut assignment = m.assignment(id);
-        for change in self.changes(m, Variable::Expr(id)) {
-            if let Change::Assignment(_, value) = change {
-                assignment = value;
-            }
-        }
-        assignment
     }
 
     pub(super) fn level(&self, m: &Meta, id: u32) -> (u32, Option<Level>) {
