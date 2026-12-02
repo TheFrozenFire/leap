@@ -1538,6 +1538,153 @@ theorem openedTele_sound {W : Nbe.World} {g : GenContextC} {T : LocalTable} {Δ 
 
 #print axioms openedTele_sound
 
+open Layered.Nbe.Physical Leap.Refinement.Levels in
+/-- `Input::is_def_eq_under` answering `true` (`parse/query.rs:41-50`): after its flush, over a flushed
+input satisfying the term-store and environment invariants, for every well-formed telescope read from the
+first operand's peeled binders, any two readings of the peeled bodies typed at a common type are
+definitionally equal in the telescope's context, in every logical world agreeing with the opened checker's
+world on the opened bodies, the opened locals' types and the materialized local frame. -/
+theorem is_def_eq_under_sound (hF : NativeAuthorizedFrame) {g : GenContextC} {rows : U32 → Option env.Decl}
+    {kn : nbe.Known} {inp inp' : parse.Input} {params : alloc.vec.Vec U32} {a b : U32} {n : Usize}
+    (h : parse.query.Input.is_def_eq_under inp params a b n = Result.ok (.Ok true, inp')) :
+    ∃ (inp1 : parse.Input) (ck1 : check.Checker) (ra rb : U32), parse.Input.flush inp = Result.ok (.Ok (), inp1) ∧
+      inp' = { inp1 with t := inp'.t } ∧
+      (StoreOK inp1.t.u.levels inp1.t.scope → LevelArenaWF inp1.t.u.levels → InstOK inp1.t →
+        (∀ (k : Nat) (m : scope_backend.Meta), arenaCell inp1.t.scope.«meta» k = some m → m.free.val = 0) →
+        EnvOK inp1.t inp1.env synthetic.Context.LIVE rows →
+        nbe.Known.new inp1.env synthetic.Context.LIVE = Result.ok kn →
+        (∀ m, (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn).authorized m →
+          NatReservedOK (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)) →
+        PinD2StringFallback (staticWorld inp1.t inp1.env synthetic.Context.LIVE kn) →
+        a.val < arenaLen inp1.t.scope.nodes → b.val < arenaLen inp1.t.scope.nodes →
+        ∃ Δfin : Ctx, ∀ (L : LogicalWorld),
+          WorldAgreesC (engineWorld ck1.en) g (fun c => OpenPairNames (engineWorld ck1.en) Δfin ra rb c ∨
+            ∃ z ∈ ck1.en.locals.val, CTermNames (engineWorld ck1.en).node z.1 c) L →
+          ∀ (bs₁ : List (U32 ⊕ (U32 × U32))) (body₁ : U32),
+            peelWrittenBinders L.nodes n.val a = some (bs₁, body₁) →
+          ∀ (m : Nat) (Ξ : LocalTele L.ζ L.ps.length n.val m), PeelTeleReads L bs₁ Ξ → LocalTeleWF L.E Ξ →
+          ∀ (bs₂ : List (U32 ⊕ (U32 × U32))) (body₂ : U32),
+            peelWrittenBinders L.nodes n.val b = some (bs₂, body₂) →
+          ∀ (e₁ e₂ : Expr L.ζ L.ps.length n.val) (T : Expr L.ζ L.ps.length m),
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₁ e₁ →
+            ExprProjTeleOK L.E L.B L.nodes body₁ e₁ →
+            ExprDenotes L.E .all L.B L.nodes L.srcLevels L.ps L.hnodup Ξ (fun _ => none) body₂ e₂ →
+            ExprProjTeleOK L.E L.B L.nodes body₂ e₂ →
+            (L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst : T) → (L.E[Ξ.toCtx] ⊢ e₂.subst Ξ.letSubst : T) →
+            L.E[Ξ.toCtx] ⊢ e₁.subst Ξ.letSubst ≡ e₂.subst Ξ.letSubst : T) := by
+  obtain ⟨inp1, s, ck, ck1, ls, bs, ra, rb, ck', hfl, hs, hck, hrun, hbs, hdef, hout⟩ := is_def_eq_under_frame h
+  cases hrun with
+  | @cons _ _ _ _ _ _ q1 c1 ls1 bodyA r1 t1 bs1 _ _ _ hsA hsubA hpushA hqA hrun2 =>
+  cases hrun2 with
+  | @cons _ _ _ _ _ _ q2 c2 ls2 bodyB r2 t2 bs2 _ _ _ hsB hsubB hpushB _ hrun3 =>
+  cases hrun3 with
+  | nil =>
+  obtain ⟨rfl, rfl⟩ : r1 = ra ∧ r2 = rb := by
+    have e1 := vec_push_val hpushA
+    have e2 := vec_push_val hpushB
+    rw [e1] at e2
+    rw [e2] at hbs
+    simpa [alloc.vec.Vec.new] using hbs
+  refine ⟨inp1, { c2 with en := { c2.en with t := t2 } }, r1, r2, hfl, by rw [hout], ?_⟩
+  intro hok hlw hinst hpin hE hK hNat hPinD2 hlta hltb
+  have hst := (store_default_inv (W := staticWorld inp1.t inp1.env synthetic.Context.LIVE kn)
+    (env := inp1.env) hs).1
+  obtain ⟨G', Δ, hinv, ho, -, -, hckt, -, -, -, hloc, hmeta, -⟩ :=
+    checker_with_safety_ok (rows := rows) (by unfold check.Checker.new at hck; exact hck) hok hlw hinst hpin hE hK
+      (worldOf_static _ _ _) hNat hPinD2 hst
+  obtain ⟨ta, hta⟩ := ho.decodes (by rw [hckt]; exact hlta)
+  obtain ⟨tb, htb⟩ := ho.decodes (by rw [hckt]; exact hltb)
+  have hnil : List.Forall₂ (RawTermDenotes (arenaCell ck.en.t.scope.nodes)) (alloc.vec.Vec.new U32).val
+      ([] : List RawTerm) := .nil
+  have hne0 : (alloc.vec.Vec.new U32).val ≠ [] → ck.en.locals.val ≠ [] := fun h => absurd rfl h
+  obtain ⟨hpA, hmA, -, hneA, tbA, fsA, htbA, hfsA⟩ := openSteps_post hF hsA hinv ho hmeta hta hnil hne0
+  obtain ⟨hpSA, hrA⟩ := subst_many_post hF (rows := rows) (values := alloc.vec.Vec.deref ls1) hpA.inv hpA.outer
+    hmA (by simpa [alloc.vec.Vec.deref] using hneA) htbA (by simpa [alloc.vec.Vec.deref] using hfsA) hsubA
+  have hq1 : q1 ≠ 0#usize := fun h0 => by subst h0; simp at hqA
+  obtain ⟨hc2, hls2, bsB, hpeelB⟩ := openSteps_later hsB hq1 hpSA.outer.store.terms.nodesWF
+  rw [hls2] at hsubB
+  have hinv2 : Inv (engineWorld c2.en) G' Δ c2.en := by rw [hc2]; exact hpSA.inv
+  have ho2 : OuterOK rows c2.en := by rw [hc2]; exact hpSA.outer
+  have hm2 : c2.en.«meta».val = [] := by rw [hc2]; exact hmA
+  have hx12 : ArenaExtends c1.en.t.scope.nodes c2.en.t.scope.nodes := by rw [hc2]; exact hpSA.xN
+  rw [← hc2] at hpeelB
+  obtain ⟨tbB, htbB⟩ := peelWrittenBinders_raw n.val hpeelB (htb.mono (hpA.xN.trans hx12))
+  obtain ⟨hpSB, hrB⟩ := subst_many_post hF (rows := rows) (values := alloc.vec.Vec.deref ls1) hinv2
+    ho2 hm2 (by rw [hc2]; simpa [alloc.vec.Vec.deref] using hneA) htbB
+    (by simpa [alloc.vec.Vec.deref] using hfsA.imp (fun _ _ h => RawTermDenotes.mono hx12 h)) hsubB
+  obtain ⟨G'', va, vb, hpost, -, hEvA, hEvB, hConv⟩ :=
+    checker_defeq_true _ hpSB.outer.pinD2 hpSB.inv hdef
+  obtain ⟨bsA, xs, ids, zs, hpeelA, hls1, hlocs1, hxs, hob⟩ :=
+    openSteps_first hF hsA hinv ho hmeta hta hnil hne0 rfl
+  refine ⟨{ Δ with locals := G''.locals Δ.context }, ?_⟩
+  intro L hL bs₁ body₁ hpeel1 m Ξ hP hwf bs₂ body₂ hpeel2 e₁ e₂ T hd1 hp1 hd2 hp2 ht1 ht2
+  have hnd : ∀ u : U32, (engineWorld { c2 with en := { c2.en with t := t2 } }.en).node u = L.nodes u.val := by
+    intro u
+    cases hw : (engineWorld { c2 with en := { c2.en with t := t2 } }.en).node u with
+    | some nd => exact (hL.nodesAgree u nd hw).symm
+    | none =>
+      cases hl : L.nodes u.val with
+      | none => rfl
+      | some nd => rw [hL.nodesAgreeInv u nd hl] at hw; cases hw
+  have hnd' : ∀ u : U32, arenaCell t2.scope.nodes u.val = L.nodes u.val := hnd
+  have hx2 : ArenaExtends t1.scope.nodes t2.scope.nodes := by
+    have := hpSB.xN; rw [hc2] at this; exact this
+  have hxA : ArenaExtends c1.en.t.scope.nodes t2.scope.nodes := hx12.trans hpSB.xN
+  have hA1 : peelWrittenBinders L.nodes n.val a = some (bsA, bodyA) := by
+    rw [← peelWrittenBinders_congr hnd' n.val a]; exact peelWrittenBinders_mono hxA n.val a hpeelA
+  have hB1 : peelWrittenBinders L.nodes n.val b = some (bsB, bodyB) := by
+    rw [← peelWrittenBinders_congr hnd' n.val b]; exact peelWrittenBinders_mono hpSB.xN n.val b hpeelB
+  rw [hA1] at hpeel1
+  rw [hB1] at hpeel2
+  obtain ⟨rfl, rfl⟩ : bsA = bs₁ ∧ bodyA = body₁ := by simpa using hpeel1
+  obtain ⟨rfl, rfl⟩ : bsB = bs₂ ∧ bodyB = body₂ := by simpa using hpeel2
+  have hlen0 : ck.en.locals.val.length = 0 := by rw [hloc]; rfl
+  rw [hlen0] at hob
+  have hobL : OpenedBinders L.nodes List.nil 0 bsA ids zs := OpenedBinders.congr hnd' (hob.mono hxA)
+  have hlenids : ids.length = n.val := by rw [(OpenedBinders.length hobL).1, hP.length]
+  have hlocF : ({ c2 with en := { c2.en with t := t2 } } : check.Checker).en.locals.val = zs := by
+    change c2.en.locals.val = zs
+    rw [hc2]
+    change c1.en.locals.val = zs
+    rw [hlocs1, hloc]; rfl
+  have hOL : ∀ lid l, G''.locals Δ.context lid = some l → ∃ tyExpr, zs[l.index]? = some (tyExpr, l.value) ∧
+      Replays (engineWorld ({ c2 with en := { c2.en with t := t2 } } : check.Checker).en) G''.locals Δ
+        (.eval CEnv.empty tyExpr l.ty) := by
+    intro lid l hl
+    obtain ⟨tyExpr, hget, hev⟩ := hpost.inv.extra.openLocals lid l hl
+    rw [hpost.sameLocalsVec, hlocF] at hget
+    exact ⟨tyExpr, hget, Evidence.replays hev rfl⟩
+  obtain ⟨ρ, hΓ, hEnv, hrig, hfresh, hFree, hLoc⟩ := openedTele_sound hL.knownMatch hL hnd hOL
+    (fun c hc => .inl (.inl hc)) (fun z hz c hc => .inr ⟨z, by rw [hlocF]; exact hz, hc⟩) hP hwf hlenids hobL
+    (List.prefix_refl _)
+  have hnd_ids := (OpenedBinders.ids_ge hobL).2
+  have hfsE : fsA = ids.map .free := by
+    have h1 : List.Forall₂ (RawTermDenotes (arenaCell c1.en.t.scope.nodes)) xs fsA := by
+      have := hfsA; rw [hls1] at this; simpa [alloc.vec.Vec.new] using this
+    exact freeArgs_eq hxs h1
+  subst hfsE
+  have hbodyA : RawTermDenotes L.nodes bodyA tbA := rawTermDenotes_congr hnd' (htbA.mono hxA)
+  have hbodyB : RawTermDenotes L.nodes bodyB tbB := rawTermDenotes_congr hnd' (htbB.mono hpSB.xN)
+  have hraL : RawTermDenotes L.nodes r1 (tbA.substBlock (ids.map .free) 0) := rawTermDenotes_congr hnd' (hrA.mono hx2)
+  have hrbL : RawTermDenotes L.nodes r2 (tbB.substBlock (ids.map .free) 0) := rawTermDenotes_congr hnd' hrB
+  have hmbA := exprDenotes_maxBound hd1 hbodyA
+  have hmbB := exprDenotes_maxBound hd2 hbodyB
+  obtain ⟨hdA, hpA'⟩ := exprDenotes_openFree_aux (k := 0) (fun _ => none) ids (fun _ _ => rfl) hnd_ids hd1 hp1
+    0 (by omega) (fun fv => by simp [liftFreeN, liftFreeN_apply]) hbodyA (by omega) hraL
+  obtain ⟨hdB, hpB'⟩ := exprDenotes_openFree_aux (k := 0) (fun _ => none) ids (fun _ _ => rfl) hnd_ids hd2 hp2
+    0 (by omega) (fun fv => by simp [liftFreeN, liftFreeN_apply]) hbodyB (by omega) hrbL
+  have havA : ∀ i, i < n.val → Avoids (engineWorld ({ c2 with en := { c2.en with t := t2 } } : check.Checker).en) r1 i :=
+    fun i _ => avoids_of_maxBound hnd hraL (d := 0)
+      (by simpa using maxBound_substBlock_free ids tbA 0 (by omega)) (Nat.zero_le i)
+  have havB : ∀ i, i < n.val → Avoids (engineWorld ({ c2 with en := { c2.en with t := t2 } } : check.Checker).en) r2 i :=
+    fun i _ => avoids_of_maxBound hnd hrbL (d := 0)
+      (by simpa using maxBound_substBlock_free ids tbB 0 (by omega)) (Nat.zero_le i)
+  exact (checker_defeq_sound hL.knownMatch hEvA hEvB hConv L (hL.of_sub fun c hc => .inl hc) 0 Ξ.toCtx ρ Ξ _
+    Ξ.letSubst e₁ e₂ T T hΓ hEnv (fun lvl h => absurd (hrig lvl) h) hLoc hFree havA havB hdA hpA' hdB hpB'
+    ht1 ht2).1
+
+#print axioms is_def_eq_under_sound
+
 end
 
 end Layered.Check
