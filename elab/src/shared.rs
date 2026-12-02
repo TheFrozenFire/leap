@@ -121,11 +121,17 @@ impl<K, V> Default for LaneMap<K, V> {
 
 impl<K: Eq + std::hash::Hash, V> LaneMap<K, V> {
     #[inline]
-    pub fn get(&self, key: &K) -> Option<&V> {
+    pub fn get<Q: Eq + std::hash::Hash + ?Sized>(&self, key: &Q) -> Option<&V>
+    where
+        K: std::borrow::Borrow<Q>,
+    {
         self.zygote.get(key).or_else(|| self.own.get(key))
     }
     pub fn insert(&mut self, key: K, value: V) {
         self.own.insert(key, value);
+    }
+    pub fn remove_own(&mut self, key: &K) -> Option<V> {
+        self.own.remove(key)
     }
     pub fn len(&self) -> usize { self.zygote.len() + self.own.len() }
     /// In a lane just forked from the zygote: the entries so far become the zygote's layer.
