@@ -209,7 +209,7 @@ impl Builder {
                 let (name, lparams, ty) = self.common(r);
                 let value = self.expr(r);
                 let all = Block::of(name, self.names_of(r));
-                self.add(Const { name, lparams, ty, kind: Kind::Thm { value, all }, unsafe_: false });
+                self.add(Const { name, lparams, ty, kind: Kind::Thm { value: crate::env::LazyExpr::ready(value), all }, unsafe_: false });
             }
             34 => {
                 let (name, lparams, ty) = self.common(r);
@@ -396,9 +396,21 @@ pub fn build(dir: &std::path::Path, snap: &std::path::Path) -> (Store, Env, Vec<
         b.exprs.clear();
         let bytes = export(i);
         let slice = bytes.as_deref().unwrap_or(&[]);
-        let mut r = R { b: slice, at: 0 };
-        while r.at < slice.len() {
-            b.record(&mut r);
+        if crate::build::const_section::is_const_section(slice) {
+            let (consts, wf, structural) = crate::build::const_section::read_all(&mut b.st, b.module, slice, &b.renamed, b.persist);
+            for c in consts {
+                if matches!(c.kind, Kind::Def { partial: true, .. }) && !b.persist {
+                    b.partial_definitions.push((b.module, c.name));
+                }
+                b.add(c);
+            }
+            b.wf.extend(wf);
+            b.structural.extend(structural);
+        } else {
+            let mut r = R { b: slice, at: 0 };
+            while r.at < slice.len() {
+                b.record(&mut r);
+            }
         }
         let st = &b.st;
         let bounds = [st.names.len(), st.names.sym_count(), st.lv.len(), st.lv.list_len(), st.ex.len(), st.ex.bignats.len(), st.ex.strs.len(), b.consts.len()];
@@ -439,7 +451,11 @@ pub fn read_module_persisted(st: Store, module: u32, bytes: &[u8], renamed: FxHa
     read_module_with(st, module, bytes, renamed, true)
 }
 
-fn read_module_with(st: Store, module: u32, bytes: &[u8], renamed: FxHashMap<Name, Name>, persist: bool) -> (Store, Vec<Const>, FxHashMap<Name, crate::env::WfEqnInfo>, FxHashMap<Name, crate::env::StructuralEqnInfo>) {
+fn read_module_with(mut st: Store, module: u32, bytes: &[u8], renamed: FxHashMap<Name, Name>, persist: bool) -> (Store, Vec<Const>, FxHashMap<Name, crate::env::WfEqnInfo>, FxHashMap<Name, crate::env::StructuralEqnInfo>) {
+    if crate::build::const_section::is_const_section(bytes) {
+        let (consts, wf, structural) = crate::build::const_section::read_all(&mut st, module, bytes, &renamed, persist);
+        return (st, consts, wf, structural);
+    }
     let mut b = Builder { st, module, renamed, wf: FxHashMap::default(), structural: FxHashMap::default(), consts: Vec::new(), index: FxHashMap::default(), dups: Vec::new(), partial_definitions: Vec::new(), names: vec![Name::ANON], levels: vec![LevelStore::ZERO], exprs: Vec::new(), persist };
     let mut r = R { b: bytes, at: 0 };
     while r.at < bytes.len() {

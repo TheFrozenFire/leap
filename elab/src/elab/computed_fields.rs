@@ -61,7 +61,7 @@ impl<C: Core> Elab<C> {
     }
 
     fn ctors_of(&self, ind: Name) -> R<Vec<Name>> {
-        match self.m.env().get(ind).map(|c| &c.kind) {
+        match self.m.env_get(ind).map(|c| &c.kind) {
             Some(Kind::Induct { ctors, .. }) => Ok(ctors.clone()),
             _ => err(format!("'{}' is not an inductive type", self.m.st_ref().names.display(ind))),
         }
@@ -69,7 +69,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `mkComputedFieldOverrides`.
     fn mk_computed_field_overrides(&mut self, ind: Name, comp_fields: &[Name], inlines: &FxHashMap<Name, u8>) -> R<()> {
-        let Some(c) = self.m.env().get(ind).cloned() else {
+        let Some(c) = self.m.env_get(ind).cloned() else {
             return err(format!("unknown constant '{}'", self.m.st_ref().names.display(ind)));
         };
         let Kind::Induct { nparams, ctors, .. } = c.kind.clone() else {
@@ -151,7 +151,7 @@ impl<C: Core> Elab<C> {
 
     /// Lean's `isScalarField`: a constructor without fields.
     fn is_scalar_ctor(&self, ctor: Name) -> bool {
-        matches!(self.m.env().get(ctor).map(|c| &c.kind), Some(Kind::Ctor { nfields: 0, .. }))
+        matches!(self.m.env_get(ctor).map(|c| &c.kind), Some(Kind::Ctor { nfields: 0, .. }))
     }
 
     /// The type of constructor `ctor` at the type's parameters, as locals for its fields, and its result type.
@@ -210,7 +210,7 @@ impl<C: Core> Elab<C> {
         let mut names: Vec<Name> = block.iter().map(|c| c.name).collect();
         names.push(rec);
         for n in names {
-            let added = self.m.env().get(n).cloned().expect("a constant declare_inductive added");
+            let added = self.m.env_get(n).cloned().expect("a constant declare_inductive added");
             self.effects.consts.push(added);
         }
         Ok(name)
@@ -251,7 +251,7 @@ impl<C: Core> Elab<C> {
         let mut args = vec![None; cx.params.len() + cx.indices.len()];
         args.push(Some(ctor_term));
         let v = self.mk_app_opt_m(cf, &args)?;
-        let wf = self.m.env().wf.get(&cf).map(|w| (w.value, w.lparams.clone()));
+        let wf = self.m.wf_info(cf).map(|w| (w.value, w.lparams.clone()));
         let v = match wf {
             Some((value, lps)) => {
                 let (f, vargs) = self.m.st().app_args(v);
@@ -292,7 +292,7 @@ impl<C: Core> Elab<C> {
     fn override_cases_on(&mut self, cx: &Ctx) -> R<()> {
         let impl_name = self.suffixed(cx.name, &["_impl"]);
         let cases_name = self.suffixed(cx.name, &["casesOn"]);
-        let Some(cases_on) = self.m.env().get(cases_name).cloned() else {
+        let Some(cases_on) = self.m.env_get(cases_name).cloned() else {
             return err(format!("unknown constant '{}'", self.m.st_ref().names.display(cases_name)));
         };
         self.add_cases_on(impl_name, crate::modules::Exported::AsIs)?;

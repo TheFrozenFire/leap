@@ -88,7 +88,7 @@ impl<C: Core> Elab<C> {
         }
         // After addDecl, attributes may run in a public scope even when importers
         // see the definition as an axiom. Use the export recorded on the constant.
-        if c == self.decl_name && !(self.in_file && self.m.env().get(c).is_some()) {
+        if c == self.decl_name && !(self.in_file && self.m.env_get(c).is_some()) {
             return self.exporting();
         }
         if let Some(d) = self.aux_decls.iter().rev().find(|d| d.name == c) {
@@ -175,7 +175,7 @@ impl<C: Core> Elab<C> {
                     };
                     Ok((ty, value))
                 }))?;
-                me.add_realized_const(c, Const { name, lparams: info.lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
+                me.add_realized_const(c, Const { name, lparams: info.lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
                 me.infer_eqn_defeq_attr(c, name, ty, value)?;
                 Ok(())
             }))?;
@@ -229,7 +229,7 @@ impl<C: Core> Elab<C> {
                 {
                     let us: Vec<crate::level::Level> = k.lparams.iter().map(|&l| self.m.st().lv.param(l)).collect();
                     let value = self.m.st().cnst(theirs, &us);
-                    self.add_realized_const(c, Const { name, lparams: k.lparams, ty: k.ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
+                    self.add_realized_const(c, Const { name, lparams: k.lparams, ty: k.ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
                     return Ok(Some(name));
                 }
             }
@@ -262,7 +262,7 @@ impl<C: Core> Elab<C> {
 
     fn structural_unfold_eqn(&mut self, c: Name, name: Name) -> R<Option<Name>> {
         // Structural `mkUnfoldEq` uses the registered pre-definition, including unused lets.
-        let Some(info) = self.m.env().structural.get(&c).cloned() else { return Ok(None) };
+        let Some(info) = self.m.structural_info(c).cloned() else { return Ok(None) };
         let lparams = info.lparams;
         let v = self.m.st().strip_mdata(info.value);
         let (ty, rfl) = self.unfold_eq_type(c, &lparams, v, false)?;
@@ -283,7 +283,7 @@ impl<C: Core> Elab<C> {
         };
         let ty = self.m.let_to_have(ty)?;
         if let Some(value) = proof {
-            self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value, all: Block::Alone }, unsafe_: false })?;
+            self.add_realized_const(c, Const { name, lparams, ty, kind: Kind::Thm { value: value.into(), all: Block::Alone }, unsafe_: false })?;
         } else {
             self.realize_unfold_eqn(c, name, lparams, ty, rfl)?;
         }
@@ -295,7 +295,8 @@ impl<C: Core> Elab<C> {
         let k = self.m.find(c).cloned().unwrap();
         let saved = self.m.lctx();
         let terms = (|| -> R<_> {
-            let (xs, rhs) = self.lambda_telescope_clean(k.value().unwrap());
+            let v = self.m.const_value(&k).unwrap();
+            let (xs, rhs) = self.lambda_telescope_clean(v);
             let us: Vec<_> = k.lparams.iter().map(|&p| self.m.st().lv.param(p)).collect();
             let head = self.cnst(c, &us);
             let lhs = self.m.st().apps(head, &xs);
@@ -396,7 +397,7 @@ impl<C: Core> Elab<C> {
     /// an unsafe constant.
     pub(in crate::elab) fn thm_or_unsafe_def(&mut self, name: Name, lparams: Vec<Name>, ty: Expr, value: Expr) -> Const {
         let unsafe_ = self.mentions_unsafe(ty) || self.mentions_unsafe(value);
-        let kind = if unsafe_ { Kind::Def { value, hints: crate::env::Hints::Opaque, partial: false, all: Block::Alone } } else { Kind::Thm { value, all: Block::Alone } };
+        let kind = if unsafe_ { Kind::Def { value, hints: crate::env::Hints::Opaque, partial: false, all: Block::Alone } } else { Kind::Thm { value: value.into(), all: Block::Alone } };
         Const { name, lparams, ty, kind, unsafe_ }
     }
 
@@ -453,7 +454,7 @@ impl<C: Core> Elab<C> {
             Some(u) => self.m.find(u).unwrap().ty,
             None => {
                 let k = self.m.find(c).cloned().unwrap();
-                let v = k.value().unwrap();
+                let v = self.m.const_value(&k).unwrap();
                 // `unfoldThmType` constructs only the statement; `tryURefl` belongs to proof construction.
                 let saved = self.m.lctx();
                 let r = (|| {

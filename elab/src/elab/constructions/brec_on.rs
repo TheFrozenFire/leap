@@ -13,7 +13,7 @@ impl<C: Core> Elab<C> {
     /// The recursors of `ind` (its own, then its nested occurrences' `rec_<i>`) with their `below` and `brecOn`
     /// names, `None` when `ind` has none (not recursive, or a proposition).
     fn recursive_construction_names(&mut self, ind: Name) -> R<Option<(usize, Vec<Name>, Vec<(Name, Name, Name)>)>> {
-        let Some(c) = self.m.env().get(ind).cloned() else { return err("unknown inductive type") };
+        let Some(c) = self.m.env_get(ind).cloned() else { return err("unknown inductive type") };
         let Kind::Induct { nparams, is_rec, all, nnested, .. } = &c.kind else { return err("not an inductive type") };
         if !is_rec {
             return Ok(None);
@@ -88,7 +88,7 @@ impl<C: Core> Elab<C> {
     fn below_from_rec(&mut self, rec: Name, np: usize, name: Name) -> R<Const> {
         let saved = self.m.lctx();
         let r = (|| {
-            let c = self.m.env().get(rec).cloned().ok_or_else(|| crate::meta::Ex::Error("unknown recursor".into()))?;
+            let c = self.m.env_get(rec).cloned().ok_or_else(|| crate::meta::Ex::Error("unknown recursor".into()))?;
             let Kind::Rec { nmotives, nminors, .. } = c.kind else { return err("not a recursor") };
             let nm = nmotives as usize;
             let nn = nminors as usize;
@@ -170,7 +170,7 @@ impl<C: Core> Elab<C> {
 
     /// `mkBRecOnFromRec`: a recursor into motive/below pairs, its first projection, and its equation by cases.
     fn brec_on_from_rec(&mut self, rec: Name, np: usize, all: &[Name], name: Name, exported: Exported) -> R<()> {
-        let c = self.m.env().get(rec).cloned().ok_or_else(|| crate::meta::Ex::Error("unknown recursor".into()))?;
+        let c = self.m.env_get(rec).cloned().ok_or_else(|| crate::meta::Ex::Error("unknown recursor".into()))?;
         let Kind::Rec { nmotives, nminors, .. } = c.kind else { return err("not a recursor") };
         let nm = nmotives as usize;
         let nn = nminors as usize;
@@ -266,7 +266,7 @@ impl<C: Core> Elab<C> {
         let value = self.m.mk_lambda(&args, value)?;
         let ty = self.m.mk_forall(&args, ty)?;
         let eq = self.m.st().names.str(name, "eq");
-        let kind = if c.unsafe_ { Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false } } else { Kind::Thm { value, all: Block::Alone } };
+        let kind = if c.unsafe_ { Kind::Def { value, hints: Hints::Opaque, all: Block::Alone, partial: false } } else { Kind::Thm { value: value.into(), all: Block::Alone } };
         self.add_derived(Const { name: eq, lparams: c.lparams, ty, kind, unsafe_: c.unsafe_ }, exported, &["protected"])
     }
 }

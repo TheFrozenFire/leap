@@ -181,7 +181,7 @@ impl Out {
         let ty = persist(c.ty);
         let kind = match c.kind {
             crate::env::Kind::Def { value, hints, all, partial } => crate::env::Kind::Def { value: persist(value), hints, all, partial },
-            crate::env::Kind::Thm { value, all } => crate::env::Kind::Thm { value: persist(value), all },
+            crate::env::Kind::Thm { value, all } => crate::env::Kind::Thm { value: persist(value.expect_ready()).into(), all },
             crate::env::Kind::Opaque { value, all } => crate::env::Kind::Opaque { value: persist(value), all },
             crate::env::Kind::Axiom => crate::env::Kind::Axiom,
             _ => unreachable!("an inductive constant of a generated definition"),

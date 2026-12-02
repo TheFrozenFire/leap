@@ -2,7 +2,6 @@
 use super::*;
 use crate::json::J;
 use crate::record::{Record, Tag};
-use std::io::BufRead;
 
 fn name(names: &mut Names, v: &J) -> Name {
     let mut n = Name::ANON;
@@ -24,6 +23,26 @@ fn u(v: &J) -> u32 {
 }
 
 impl Info {
+    /// Apply one module's elaboration records (binary `LREC` or JSONL) for `module`.
+    pub(crate) fn load_bytes(&mut self, names: &mut Names, bytes: &[u8], module: u32, label: &str) {
+        if crate::record_bin::is_binary(bytes) {
+            for r in crate::record_bin::decode(names, bytes).unwrap_or_else(|e| panic!("{label}: {e}")) {
+                // An imported module's `extraModUses` entries are dropped on import (`addImportedFn _ := {}`).
+                if !matches!(r, Record::ExtraModUse { .. }) {
+                    self.apply_record(names, &r, module, None);
+                }
+            }
+        } else {
+            for line in std::str::from_utf8(bytes).unwrap_or_else(|e| panic!("{label}: {e}")).lines() {
+                if line.is_empty() {
+                    continue;
+                }
+                let v = J::parse(line);
+                self.record(names, &v, module);
+            }
+        }
+    }
+
     /// The data `TermElab.lean meta` wrote to `dir`: `head.jsonl`, then `i.jsonl` for each module in import order
     /// (`modules.txt`).
     pub fn load(names: &mut Names, dir: &std::path::Path) -> Info {
@@ -33,15 +52,8 @@ impl Info {
         for (k, f) in files.enumerate() {
             // `head.jsonl` holds Lean's builtin entries, which every declaration sees.
             let module = if k == 0 { ALWAYS } else { k as u32 - 1 };
-            let input = std::io::BufReader::new(std::fs::File::open(dir.join(&f)).unwrap_or_else(|e| panic!("{f}: {e}")));
-            for line in input.lines() {
-                let line = line.expect("read meta");
-                if line.is_empty() {
-                    continue;
-                }
-                let v = J::parse(&line);
-                info.record(names, &v, module);
-            }
+            let bytes = std::fs::read(dir.join(&f)).unwrap_or_else(|e| panic!("{f}: {e}"));
+            info.load_bytes(names, &bytes, module, &f);
         }
         info.view(names, |_, _| true);
         info

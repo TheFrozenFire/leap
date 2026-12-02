@@ -63,6 +63,26 @@ impl Artifacts {
         }));
     }
 
+    pub(super) fn partial_axioms_json<'a>(st: &crate::env::Store,
+        consts: impl IntoIterator<Item = &'a crate::env::Const>, visibility: &serde_json::Value,
+    ) -> Vec<serde_json::Value> {
+        let Some(axioms) = visibility["axioms"].as_array().filter(|axioms| !axioms.is_empty()) else { return Vec::new() };
+        consts.into_iter().filter_map(|c| {
+            if !matches!(c.kind, crate::env::Kind::Def { partial: true, .. }) {
+                return None;
+            }
+            let j = crate::record::name_json(&st.names, c.name);
+            axioms.contains(&j).then_some(j)
+        }).collect()
+    }
+
+    pub(super) fn record_partial_axioms_json(&mut self, k: usize, names: &mut crate::name::Names, partial_axioms: &[serde_json::Value]) {
+        for j in partial_axioms {
+            let n = crate::info::name(names, j);
+            self.partial_axioms.push((k as u32, wire_name(names, n)));
+        }
+    }
+
     /// The partial definitions the build's modules export as axioms, by module.
     pub(super) fn partial_axioms(&self) -> &[(u32, WireName)] {
         &self.partial_axioms

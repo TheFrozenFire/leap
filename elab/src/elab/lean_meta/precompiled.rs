@@ -56,6 +56,11 @@ pub fn set_precompiled(modules: impl IntoIterator<Item = String>) {
     PRECOMPILED.with(|p| *p.borrow_mut() = modules.into_iter().collect());
 }
 
+/// Whether Lake precompiles build module `module`.
+pub(super) fn is_precompiled(module: &str) -> bool {
+    PRECOMPILED.with(|p| p.borrow().contains(module))
+}
+
 /// Give the runtime the native code of build module `module`, of IR declarations `decls` (an array, borrowed), when
 /// Lake precompiles it.
 pub(super) fn load<C: Core>(rt: &mut Rt<MetaHost<C>>, module: &str, name: Ref<'_, Name>, decls: Ref<'_, Array<Any>>, exports: &[(O, String)], content: [u8; 32]) {

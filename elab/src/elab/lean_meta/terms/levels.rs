@@ -301,7 +301,17 @@ pub(super) fn constant_val(info: Ref<lean::ConstantInfo>) -> Ref<lean::ConstantV
     match info.view() {
         V::AxiomInfo(v) => v.val().to_constant_val(),
         V::DefnInfo(v) => v.val().to_constant_val(),
-        V::ThmInfo(v) => v.val().to_constant_val(),
+        V::ThmInfo(v) => {
+            let val = v.val();
+            if val.is_external() {
+                unsafe {
+                    let cv = *((val.raw() as *const u8).add(lean_rt::layout::EXTERNAL_FIELDS as usize) as *const lean_rt::obj::O);
+                    Ref::from_raw(cv).cast()
+                }
+            } else {
+                val.to_constant_val()
+            }
+        }
         V::OpaqueInfo(v) => v.val().to_constant_val(),
         V::QuotInfo(v) => v.val().to_constant_val(),
         V::InductInfo(v) => v.val().to_constant_val(),

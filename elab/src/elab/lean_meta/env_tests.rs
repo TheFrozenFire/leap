@@ -244,7 +244,7 @@ fn check_attribute_declarations() {
     let result = add_decl_in(rt, &args).unwrap() as O;
     assert_eq!(unsafe { tag(result) }, 0);
     dec(result);
-    assert!(matches!(elab.m.find(theorem).unwrap().kind, Kind::Thm { value: proof, .. } if proof == value));
+    assert!(matches!(elab.m.find(theorem).unwrap().kind, Kind::Thm { value: ref v, .. } if v.get_ready() == Some(value)));
     assert_eq!(elab.effects.consts.len(), 1);
     assert_eq!(elab.effects.consts[0].name, theorem);
     assert_eq!(rt.host.exts.added_at.get(&theorem.0).map(|b| b.epoch), Some(1));

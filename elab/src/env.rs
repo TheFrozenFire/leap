@@ -5,8 +5,9 @@ use crate::level::{LNode, Level, LevelStore, Levels};
 use crate::name::{MapPrefix, MapVec, Name, Names};
 use num_bigint::BigUint;
 use std::path::Path;
+use std::rc::Rc;
 use std::sync::{Arc, OnceLock};
-use std::sync::atomic::{AtomicPtr, Ordering};
+use std::sync::atomic::{AtomicPtr, AtomicU32, Ordering};
 mod index;
 
 /// The environment in which an inductive declaration installs the kernel's generated nested recursors.
@@ -46,12 +47,65 @@ impl Block {
     }
 }
 
+/// A theorem's proof term: either already interned in the store (`expr != u32::MAX`) or a lazy handle into a mapped
+/// module artifact (`source = (mapped_mod_idx, local_node_idx)`), decoded on first read.
+#[derive(Debug)]
+pub struct LazyExpr {
+    expr: AtomicU32,
+    source: (u32, u32),
+}
+
+impl Clone for LazyExpr {
+    fn clone(&self) -> Self {
+        Self { expr: AtomicU32::new(self.expr.load(Ordering::Acquire)), source: self.source }
+    }
+}
+
+impl From<Expr> for LazyExpr {
+    #[inline]
+    fn from(e: Expr) -> Self { Self::ready(e) }
+}
+
+impl LazyExpr {
+    #[inline]
+    pub fn ready(e: Expr) -> Self {
+        Self { expr: AtomicU32::new(e.0), source: (u32::MAX, 0) }
+    }
+    #[inline]
+    pub fn lazy(module: u32, node: u32) -> Self {
+        Self { expr: AtomicU32::new(u32::MAX), source: (module, node) }
+    }
+    #[inline]
+    pub fn get_ready(&self) -> Option<Expr> {
+        let e = self.expr.load(Ordering::Acquire);
+        (e != u32::MAX).then_some(Expr(e))
+    }
+    #[inline]
+    pub fn expect_ready(&self) -> Expr {
+        self.get_ready().expect("lazy theorem proof not materialized")
+    }
+    #[inline]
+    pub fn source(&self) -> Option<(u32, u32)> {
+        (self.source.0 != u32::MAX).then_some(self.source)
+    }
+    #[inline]
+    pub(crate) fn set(&self, e: Expr) {
+        self.expr.store(e.0, Ordering::Release);
+    }
+    /// Identity for caching without forcing lazy proof decoding.
+    #[inline]
+    pub fn identity(&self) -> (u32, u32) {
+        let e = self.expr.load(Ordering::Acquire);
+        if e != u32::MAX { (e, u32::MAX) } else { self.source }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub enum Kind {
     Axiom,
     /// `partial`: Lean's `DefinitionSafety.partial` (the constant is then not `unsafe_`).
     Def { value: Expr, hints: Hints, all: Block, partial: bool },
-    Thm { value: Expr, all: Block },
+    Thm { value: LazyExpr, all: Block },
     Opaque { value: Expr, all: Block },
     /// 0 type, 1 ctor, 2 lift, 3 ind
     Quot(u8),
@@ -70,9 +124,37 @@ pub struct Const {
 }
 
 impl Const {
-    pub fn value(&self) -> Option<Expr> {
-        match self.kind {
-            Kind::Def { value, .. } | Kind::Thm { value, .. } | Kind::Opaque { value, .. } => Some(value),
+    /// Whether this constant carries a value (definition, theorem, or opaque), without forcing lazy proof decoding.
+    #[inline]
+    pub fn has_value(&self) -> bool {
+        matches!(self.kind, Kind::Def { .. } | Kind::Thm { .. } | Kind::Opaque { .. })
+    }
+    /// The constant's value when it is already materialized (always `Some` for `Def`/`Opaque`, and for `Thm` whose
+    /// proof has been decoded or elaborated locally; `None` for lazy unmaterialized theorems and valueless kinds).
+    #[inline]
+    pub fn value_if_ready(&self) -> Option<Expr> {
+        match &self.kind {
+            Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(*value),
+            Kind::Thm { value, .. } => value.get_ready(),
+            _ => None,
+        }
+    }
+    /// The constant's value, panicking if called on an unmaterialized lazy theorem (use `Env::value` when the constant
+    /// may be a lazy imported theorem).
+    #[inline]
+    pub fn ready_value(&self) -> Option<Expr> {
+        match &self.kind {
+            Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(*value),
+            Kind::Thm { value, .. } => Some(value.expect_ready()),
+            _ => None,
+        }
+    }
+    /// Value identity for version/cache keys without forcing lazy proof decoding.
+    #[inline]
+    pub fn value_identity(&self) -> Option<(u32, u32)> {
+        match &self.kind {
+            Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some((value.0, u32::MAX)),
+            Kind::Thm { value, .. } => Some(value.identity()),
             _ => None,
         }
     }
@@ -240,11 +322,20 @@ fn const_records(dir: &Path) -> &'static [u8] {
     &bytes[4..]
 }
 
-/// Snapshot declarations retain their wire representation until a caller needs their kernel data.
+#[derive(Clone, Copy)]
+struct LazyImportedMeta {
+    name: Name,
+    mod_idx: u32,
+    const_idx: u32,
+    lparams: u32,
+}
+
+/// Snapshot declarations retain their wire representation (or lazy artifact handle) until a caller needs their kernel data.
 #[derive(Default)]
 struct ImportedConstants {
     bytes: &'static [u8],
     starts: Vec<usize>,
+    lazy: Option<Box<[LazyImportedMeta]>>,
     decoded: Box<[AtomicPtr<Const>]>,
 }
 
@@ -257,22 +348,76 @@ impl ImportedConstants {
             read_const::<false>(&mut r);
         }
         let decoded = (0..starts.len()).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect();
-        Self { bytes, starts, decoded }
+        Self { bytes, starts, lazy: None, decoded }
+    }
+
+    fn from_lazy(entries: Vec<LazyImportedMeta>) -> Self {
+        let decoded = (0..entries.len()).map(|_| AtomicPtr::new(std::ptr::null_mut())).collect();
+        Self { bytes: &[], starts: Vec::new(), lazy: Some(entries.into_boxed_slice()), decoded }
+    }
+
+    #[inline]
+    fn len(&self) -> usize {
+        match &self.lazy {
+            Some(l) => l.len(),
+            None => self.starts.len(),
+        }
+    }
+
+    #[inline]
+    fn name_at(&self, i: usize) -> Name {
+        match &self.lazy {
+            Some(l) => l[i].name,
+            None => Name(R(self.bytes, self.starts[i]).u32()),
+        }
     }
 
     fn get(&self, i: usize) -> &Const {
         let slot = &self.decoded[i];
         let mut ptr = slot.load(Ordering::Acquire);
         if ptr.is_null() {
+            assert!(self.lazy.is_none(), "eager access to undecoded lazy dependency constant {i}");
             ptr = self.decode(i, slot);
         }
         // SAFETY: slots publish a fully decoded constant and keep it alive for this cache's lifetime.
         unsafe { &*ptr }
     }
 
+    #[inline]
+    fn get_with(&self, i: usize, mapped: &[Rc<MappedModule>], st: &Store) -> &Const {
+        let slot = &self.decoded[i];
+        let mut ptr = slot.load(Ordering::Acquire);
+        if ptr.is_null() {
+            ptr = match &self.lazy {
+                Some(l) => self.decode_lazy(l[i], slot, mapped, st),
+                None => self.decode(i, slot),
+            };
+        }
+        // SAFETY: slots publish a fully decoded constant and keep it alive for this cache's lifetime.
+        unsafe { &*ptr }
+    }
+
+    #[inline]
+    fn lparam_count(&self, i: usize) -> usize {
+        match &self.lazy {
+            Some(l) => l[i].lparams as usize,
+            None => R(self.bytes, self.starts[i] + 4).u32() as usize,
+        }
+    }
+
     #[cold]
     fn decode(&self, i: usize, slot: &AtomicPtr<Const>) -> *mut Const {
         let decoded = Box::into_raw(Box::new(read_const::<true>(&mut R(self.bytes, self.starts[i]))));
+        Self::publish_slot(slot, decoded)
+    }
+
+    #[cold]
+    fn decode_lazy(&self, meta: LazyImportedMeta, slot: &AtomicPtr<Const>, mapped: &[Rc<MappedModule>], st: &Store) -> *mut Const {
+        let decoded = Box::into_raw(Box::new(mapped[meta.mod_idx as usize].decode_const(meta.mod_idx, meta.const_idx, st)));
+        Self::publish_slot(slot, decoded)
+    }
+
+    fn publish_slot(slot: &AtomicPtr<Const>, decoded: *mut Const) -> *mut Const {
         match slot.compare_exchange(std::ptr::null_mut(), decoded, Ordering::Release, Ordering::Acquire) {
             Ok(_) => decoded,
             Err(published) => {
@@ -305,41 +450,209 @@ pub(crate) struct Walk {
     steps: std::rc::Rc<[(Name, u32, u32)]>,
 }
 
+struct MappedSlice {
+    _mmap: memmap2::Mmap,
+    /// Slice of `Section::Constants` inside `_mmap`.
+    /// SAFETY: `_mmap` owns the mapping at a fixed address and outlives `data`.
+    data: &'static [u8],
+}
+
+fn map_const_slice(file: &std::fs::File, offset: usize, len: usize) -> std::io::Result<MappedSlice> {
+    assert!(len > 0, "empty constants section");
+    let page = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+    assert!(page > 0, "OS page size");
+    let page = page as usize;
+    let aligned = (offset / page) * page;
+    let prefix = offset - aligned;
+    // SAFETY: artifacts are immutable files written atomically by rename.
+    let mmap = unsafe { memmap2::MmapOptions::new().offset(aligned as u64).len(prefix + len).map(file)? };
+    let _ = mmap.advise(memmap2::Advice::Random);
+    let data: &'static [u8] = unsafe { std::slice::from_raw_parts(mmap.as_ptr().add(prefix), len) };
+    Ok(MappedSlice { _mmap: mmap, data })
+}
+
+enum MappedBacking {
+    Eager(MappedSlice),
+    Deferred {
+        path: std::path::PathBuf,
+        offset: usize,
+        len: usize,
+        slice: OnceLock<MappedSlice>,
+    },
+}
+
+/// A mapped artifact's `Section::Constants`, held for on-demand constant, `wf`, `structural`, and proof decoding.
+pub struct MappedModule {
+    backing: MappedBacking,
+    /// Per-module decode memo in this process (lane), allocated on first constant decode.
+    memo: std::cell::RefCell<Option<Box<crate::build::const_section::DecodeMemo>>>,
+}
+
+impl MappedModule {
+    /// Map `Section::Constants` (`offset..offset+len`) from `file` with `MADV_RANDOM` so sparse lookups do not
+    /// trigger sequential readahead of unused constants or theorem proofs.
+    pub fn open(file: &std::fs::File, offset: usize, len: usize) -> std::io::Result<Self> {
+        Ok(Self { backing: MappedBacking::Eager(map_const_slice(file, offset, len)?), memo: std::cell::RefCell::new(None) })
+    }
+
+    /// Defer opening and mapping `Section::Constants` at `path[offset..offset+len]` until the first constant, proof,
+    /// `wf`, or `structural` lookup in this module (holds zero file descriptors and zero mappings when unused).
+    pub fn deferred(path: std::path::PathBuf, offset: usize, len: usize) -> Self {
+        Self {
+            backing: MappedBacking::Deferred { path, offset, len, slice: OnceLock::new() },
+            memo: std::cell::RefCell::new(None),
+        }
+    }
+
+    fn data(&self) -> &[u8] {
+        match &self.backing {
+            MappedBacking::Eager(s) => s.data,
+            MappedBacking::Deferred { path, offset, len, slice } => {
+                slice.get_or_init(|| {
+                    let file = std::fs::File::open(path).unwrap_or_else(|e| panic!("open lazy dependency artifact {}: {e}", path.display()));
+                    map_const_slice(&file, *offset, *len).unwrap_or_else(|e| panic!("map lazy dependency artifact {}: {e}", path.display()))
+                }).data
+            }
+        }
+    }
+
+    pub(crate) fn section(&self) -> crate::build::const_section::ConstSection<'_> {
+        crate::build::const_section::ConstSection::parse(self.data()).expect("mapped constants section")
+    }
+
+    fn decode_const(&self, mod_idx: u32, const_idx: u32, st: &Store) -> Const {
+        let sec = self.section();
+        let mut guard = self.memo.borrow_mut();
+        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
+        let mut sink = crate::build::const_section::SharedStoreSink { st };
+        sec.decode_const(const_idx as usize, Some(mod_idx), &mut sink, memo)
+    }
+
+    fn decode_expr(&self, node_idx: u32, st: &Store) -> Expr {
+        let sec = self.section();
+        let mut guard = self.memo.borrow_mut();
+        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
+        let mut sink = crate::build::const_section::SharedStoreSink { st };
+        sec.decode_expr(node_idx, &mut sink, memo)
+    }
+
+    fn decode_wf(&self, wf_idx: u32, module: u32, st: &Store) -> WfEqnInfo {
+        let sec = self.section();
+        let mut guard = self.memo.borrow_mut();
+        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
+        let mut sink = crate::build::const_section::SharedStoreSink { st };
+        sec.decode_wf(wf_idx as usize, module, &mut sink, memo).1
+    }
+
+    fn decode_structural(&self, struct_idx: u32, module: u32, st: &Store) -> StructuralEqnInfo {
+        let sec = self.section();
+        let mut guard = self.memo.borrow_mut();
+        let memo = guard.get_or_insert_with(|| Box::new(crate::build::const_section::DecodeMemo::default()));
+        let mut sink = crate::build::const_section::SharedStoreSink { st };
+        sec.decode_structural(struct_idx as usize, module, &mut sink, memo).1
+    }
+}
+
+/// A lazy artifact-backed `WfEqnInfo`, decoded on first lookup in a lane.
+#[derive(Clone, Debug)]
+pub struct LazyWf {
+    source: (u32, u32, u32),
+    decoded: OnceLock<Box<WfEqnInfo>>,
+}
+
+/// A lazy artifact-backed `StructuralEqnInfo`, decoded on first lookup in a lane.
+#[derive(Clone, Debug)]
+pub struct LazyStructural {
+    source: (u32, u32, u32),
+    decoded: OnceLock<Box<StructuralEqnInfo>>,
+}
+
 const CONSTANT_CHUNK: usize = 256;
 
 #[derive(Clone, Default)]
 struct ConstantPrefix {
-    chunks: Arc<Vec<Arc<[OnceLock<Const>]>>>,
+    chunks: Arc<Vec<Arc<[OnceLock<Box<Const>>]>>>,
     len: usize,
 }
 
 impl ConstantPrefix {
     #[inline]
-    fn at(&self, index: usize) -> &Const {
+    fn slot(&self, index: usize) -> &OnceLock<Box<Const>> {
         assert!(index < self.len, "constant outside the published prefix");
-        self.chunks[index / CONSTANT_CHUNK][index % CONSTANT_CHUNK].get().expect("published constant")
+        &self.chunks[index / CONSTANT_CHUNK][index % CONSTANT_CHUNK]
+    }
+    #[inline]
+    fn at(&self, index: usize) -> &Const {
+        self.slot(index).get().expect("published constant")
     }
 }
 
+#[derive(Clone, Copy)]
+struct LocalMeta {
+    name: Name,
+    /// `(mapped_mod_idx, const_idx)` when lazy; `(u32::MAX, 0)` when eager.
+    source: (u32, u32),
+    lparams: u32,
+}
+
 #[derive(Default)]
-struct LocalConstants(ConstantPrefix);
+struct LocalConstants {
+    prefix: ConstantPrefix,
+    meta: Vec<LocalMeta>,
+}
 
 impl LocalConstants {
-    fn push(&mut self, constant: Const) {
-        let index = self.0.len;
+    fn reserve_slot(&mut self) -> usize {
+        let index = self.prefix.len;
         if index % CONSTANT_CHUNK == 0 {
             let chunk = (0..CONSTANT_CHUNK).map(|_| OnceLock::new()).collect::<Vec<_>>();
-            Arc::make_mut(&mut self.0.chunks).push(chunk.into());
+            Arc::make_mut(&mut self.prefix.chunks).push(chunk.into());
         }
-        self.0.chunks[index / CONSTANT_CHUNK][index % CONSTANT_CHUNK]
-            .set(constant).expect("a new constant position");
-        self.0.len += 1;
+        self.prefix.len += 1;
+        index
     }
 
-    fn len(&self) -> usize { self.0.len }
+    fn push(&mut self, constant: Const) {
+        let meta = LocalMeta { name: constant.name, source: (u32::MAX, 0), lparams: constant.lparams.len() as u32 };
+        let index = self.reserve_slot();
+        self.meta.push(meta);
+        self.prefix.chunks[index / CONSTANT_CHUNK][index % CONSTANT_CHUNK]
+            .set(Box::new(constant)).expect("a new constant position");
+    }
 
-    fn iter(&self) -> impl Iterator<Item = &Const> {
-        (0..self.len()).map(|i| self.0.at(i))
+    fn push_lazy(&mut self, name: Name, source: (u32, u32), lparams: u32) {
+        self.reserve_slot();
+        self.meta.push(LocalMeta { name, source, lparams });
+    }
+
+    #[inline]
+    fn len(&self) -> usize { self.prefix.len }
+
+    #[inline]
+    fn name_at(&self, index: usize) -> Name { self.meta[index].name }
+
+    #[inline]
+    fn lparam_count(&self, index: usize) -> usize { self.meta[index].lparams as usize }
+
+    #[inline]
+    fn at(&self, index: usize, mapped: &[Rc<MappedModule>], st: &Store) -> &Const {
+        let slot = self.prefix.slot(index);
+        if let Some(c) = slot.get() {
+            return c;
+        }
+        self.decode_lazy(index, slot, mapped, st)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn decode_lazy<'a>(&self, index: usize, slot: &'a OnceLock<Box<Const>>, mapped: &[Rc<MappedModule>], st: &Store) -> &'a Const {
+        let (mod_idx, const_idx) = self.meta[index].source;
+        assert!(mod_idx != u32::MAX, "uninitialized eager constant slot {index}");
+        slot.get_or_init(|| Box::new(mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st))).as_ref()
+    }
+
+    fn iter<'a>(&'a self, mapped: &'a [Rc<MappedModule>], st: &'a Store) -> impl Iterator<Item = &'a Const> {
+        (0..self.len()).map(move |i| self.at(i, mapped, st))
     }
 }
 
@@ -429,7 +742,7 @@ impl PublishedConstants {
     }
 
     pub(crate) fn at(&self, index: usize) -> Option<&Const> {
-        let imported = self.imported.starts.len();
+        let imported = self.imported.len();
         if index < imported { return Some(self.imported.get(index)); }
         let local = index - imported;
         (local < self.local.len).then(|| self.local.at(local))
@@ -439,6 +752,8 @@ impl PublishedConstants {
 pub struct Env {
     imported: Arc<ImportedConstants>,
     consts: LocalConstants,
+    /// Mapped artifact `Section::Constants` backing lazy constants, `wf`, `structural`, and theorem proofs.
+    mapped: Vec<Rc<MappedModule>>,
     /// The constant of each name id, `u32::MAX` for names without one: the snapshot's, mapped, then those
     /// [`Env::push`] adds.
     index: MapVec<u32>,
@@ -446,6 +761,9 @@ pub struct Env {
     /// The functions defined by well-founded recursion, outside the constant index.
     pub wf: crate::shared::Shared<rustc_hash::FxHashMap<Name, WfEqnInfo>>,
     pub structural: crate::shared::Shared<rustc_hash::FxHashMap<Name, StructuralEqnInfo>>,
+    /// Lazy artifact-backed `wf` and `structural` entries, decoded on first lookup.
+    pub wf_lazy: crate::shared::Shared<rustc_hash::FxHashMap<Name, LazyWf>>,
+    pub structural_lazy: crate::shared::Shared<rustc_hash::FxHashMap<Name, LazyStructural>>,
     revisions: MapVec<ConstantRevision>,
     revision: usize,
     /// The latest walk [`Env::enter`] took, which the next entry with the same revisions takes again.
@@ -473,9 +791,109 @@ impl Env {
             index.set(c.name.0 as usize, i as u32);
         }
         let index_base = Arc::new(IndexBase::Constants(consts.len()));
-        Env { imported: Arc::default(), consts: consts.into_iter().collect(), index, index_base, wf: Default::default(),
-            structural: Default::default(), revisions: MapVec::default(), revision: 0, last_walk: None, repeated,
+        Env { imported: Arc::default(), consts: consts.into_iter().collect(), mapped: Vec::new(), index, index_base,
+            wf: Default::default(), structural: Default::default(), wf_lazy: Default::default(),
+            structural_lazy: Default::default(), revisions: MapVec::default(), revision: 0, last_walk: None, repeated,
             kernel_only: Default::default() }
+    }
+
+    pub(crate) fn add_mapped_module(&mut self, module: MappedModule) -> u32 {
+        let idx = u32::try_from(self.mapped.len()).expect("mapped module count fits in u32");
+        self.mapped.push(Rc::new(module));
+        idx
+    }
+
+    pub(crate) fn decode_mapped_const(&self, mod_idx: u32, const_idx: u32, st: &Store) -> Const {
+        self.mapped[mod_idx as usize].decode_const(mod_idx, const_idx, st)
+    }
+
+    pub(crate) fn push_lazy_wf(&mut self, name: Name, mapped_mod: u32, wf_idx: u32, module: u32) {
+        self.wf_lazy.insert(name, LazyWf { source: (mapped_mod, wf_idx, module), decoded: OnceLock::new() });
+    }
+
+    pub(crate) fn push_lazy_structural(&mut self, name: Name, mapped_mod: u32, struct_idx: u32, module: u32) {
+        self.structural_lazy.insert(name, LazyStructural { source: (mapped_mod, struct_idx, module), decoded: OnceLock::new() });
+    }
+
+    pub fn wf_get(&self, st: &Store, name: Name) -> Option<&WfEqnInfo> {
+        if let Some(w) = self.wf.get(&name) {
+            return Some(w);
+        }
+        let lazy = self.wf_lazy.get(&name)?;
+        Some(lazy.decoded.get_or_init(|| {
+            let (m, idx, module) = lazy.source;
+            Box::new(self.mapped[m as usize].decode_wf(idx, module, st))
+        }))
+    }
+
+    pub fn structural_get(&self, st: &Store, name: Name) -> Option<&StructuralEqnInfo> {
+        if let Some(s) = self.structural.get(&name) {
+            return Some(s);
+        }
+        let lazy = self.structural_lazy.get(&name)?;
+        Some(lazy.decoded.get_or_init(|| {
+            let (m, idx, module) = lazy.source;
+            Box::new(self.mapped[m as usize].decode_structural(idx, module, st))
+        }))
+    }
+
+    /// Register a lazy artifact-backed constant without decoding its terms.
+    pub(crate) fn push_lazy(&mut self, name: Name, source: (u32, u32), lparams: u32) -> usize {
+        let (i, n) = (self.len(), name.0 as usize);
+        while self.index.len() <= n {
+            self.index.push(u32::MAX);
+        }
+        assert!(self.index[n] == u32::MAX, "a second constant of one name");
+        self.revise(name, i as u32);
+        self.consts.push_lazy(name, source, lparams);
+        i
+    }
+
+    /// Register a lazy artifact-backed constant whose name already exists outside the current import closure.
+    pub(crate) fn push_repeated_lazy(&mut self, name: Name, source: (u32, u32), lparams: u32) -> usize {
+        let i = self.len();
+        let old = self.index_of(name).expect("a constant of the name") as u32;
+        self.repeated.entry(name).or_insert_with(|| vec![old]).push(i as u32);
+        self.revise(name, i as u32);
+        self.consts.push_lazy(name, source, lparams);
+        i
+    }
+
+    /// Number of universe parameters of `n`, without decoding `n`'s constant or terms.
+    #[inline]
+    pub fn lparam_count(&self, n: Name) -> Option<usize> {
+        let i = self.index_of(n)?;
+        let count = self.imported.len();
+        Some(if i < count { self.imported.lparam_count(i) } else { self.consts.lparam_count(i - count) })
+    }
+
+    /// Resolve a theorem's proof term, decoding from its mapped artifact on first access.
+    #[inline]
+    pub fn thm_value(&self, st: &Store, value: &LazyExpr) -> Expr {
+        if let Some(e) = value.get_ready() {
+            return e;
+        }
+        let (mod_idx, node_idx) = value.source().expect("lazy theorem proof source");
+        let e = self.decode_lazy_expr(st, mod_idx, node_idx);
+        value.set(e);
+        e
+    }
+
+    /// Decode an expression node from a mapped module artifact into the persistent segment of `st`.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn decode_lazy_expr(&self, st: &Store, mod_idx: u32, node_idx: u32) -> Expr {
+        self.mapped[mod_idx as usize].decode_expr(node_idx, st)
+    }
+
+    /// The value of `c`, decoding a lazy theorem proof on demand if needed.
+    #[inline]
+    pub fn value(&self, st: &Store, c: &Const) -> Option<Expr> {
+        match &c.kind {
+            Kind::Def { value, .. } | Kind::Opaque { value, .. } => Some(*value),
+            Kind::Thm { value, .. } => Some(self.thm_value(st, value)),
+            _ => None,
+        }
     }
 
     pub(crate) fn mark_kernel_only(&mut self, i: usize) {
@@ -514,7 +932,7 @@ impl Env {
     }
     /// How many constants the snapshot has (the dependencies', the kernel's base).
     pub fn imported_len(&self) -> usize {
-        self.imported.starts.len()
+        self.imported.len()
     }
     /// Whether more than one constant has name `n`.
     pub fn is_repeated(&self, n: Name) -> bool {
@@ -543,30 +961,49 @@ impl Env {
         }
     }
     pub fn len(&self) -> usize {
-        self.imported.starts.len() + self.consts.len()
+        self.imported.len() + self.consts.len()
     }
     #[inline]
-    pub fn at(&self, i: usize) -> &Const {
-        let count = self.imported.starts.len();
-        if i < count { self.imported.get(i) } else { self.consts.0.at(i - count) }
+    pub fn at(&self, st: &Store, i: usize) -> &Const {
+        let count = self.imported.len();
+        if i < count { self.imported.get_with(i, &self.mapped, st) } else { self.consts.at(i - count, &self.mapped, st) }
+    }
+    /// Read an already-materialized constant (snapshot or current-module declaration) without a `Store`.
+    #[inline]
+    pub(crate) fn at_eager(&self, i: usize) -> &Const {
+        let count = self.imported.len();
+        if i < count { self.imported.get(i) } else { self.consts.prefix.at(i - count) }
+    }
+    #[inline]
+    pub(crate) fn get_eager(&self, n: Name) -> Option<&Const> {
+        let i = self.index_of(n)?;
+        Some(self.at_eager(i))
+    }
+    #[inline]
+    pub(crate) fn get_indexed_eager(&self, n: Name) -> Option<(usize, &Const)> {
+        let i = self.index_of(n)?;
+        Some((i, self.at_eager(i)))
     }
     pub fn name_at(&self, i: usize) -> Name {
-        match self.imported.starts.get(i) {
-            Some(&start) => Name(R(self.imported.bytes, start).u32()),
-            None => self.consts.0.at(i - self.imported.starts.len()).name,
-        }
+        let count = self.imported.len();
+        if i < count { self.imported.name_at(i) } else { self.consts.name_at(i - count) }
     }
     pub(crate) fn publish(&self) -> PublishedConstants {
         // SAFETY: the journal only appends. Selecting a branch changes the current index and cursor.
         let revisions = unsafe { self.revisions.publish_prefix(self.revisions.len()) };
-        PublishedConstants { imported: self.imported.clone(), local: self.consts.0.clone(),
+        PublishedConstants { imported: self.imported.clone(), local: self.consts.prefix.clone(),
             base: self.index_base.clone(), revisions, revision: self.revision }
     }
 
     /// The constants from the `i`-th on, in the order they were added.
-    pub fn since(&self, i: usize) -> impl ExactSizeIterator<Item = &Const> {
+    pub fn since<'a>(&'a self, st: &'a Store, i: usize) -> impl ExactSizeIterator<Item = &'a Const> {
         assert!(i <= self.len());
-        (i..self.len()).map(|j| self.at(j))
+        (i..self.len()).map(move |j| self.at(st, j))
+    }
+    /// The names of constants from the `i`-th on, without decoding lazy constants.
+    pub fn names_since(&self, i: usize) -> impl ExactSizeIterator<Item = Name> + '_ {
+        assert!(i <= self.len());
+        (i..self.len()).map(move |j| self.name_at(j))
     }
     /// Drop the constant named `n` from the index: `get` no longer finds it, and a constant of its name may be added.
     pub fn forget(&mut self, n: Name) {
@@ -656,19 +1093,23 @@ impl Env {
         constant_walk(self.revisions.as_slice(), self.revision, target)
     }
     #[inline]
-    pub fn get(&self, n: Name) -> Option<&Const> {
-        self.get_indexed(n).map(|(_, c)| c)
+    pub fn get(&self, st: &Store, n: Name) -> Option<&Const> {
+        self.get_indexed(st, n).map(|(_, c)| c)
     }
     /// The constant named `n` with its position among the environment's constants.
     #[inline]
-    pub fn get_indexed(&self, n: Name) -> Option<(usize, &Const)> {
+    pub fn get_indexed(&self, st: &Store, n: Name) -> Option<(usize, &Const)> {
         let i = self.index_of(n)?;
-        Some((i, self.at(i)))
+        Some((i, self.at(st, i)))
     }
     #[inline]
     pub fn index_of(&self, n: Name) -> Option<usize> {
         let i = *self.index.as_slice().get(n.0 as usize)?;
         (i != u32::MAX).then_some(i as usize)
+    }
+    #[inline]
+    pub fn contains(&self, n: Name) -> bool {
+        self.index_of(n).is_some()
     }
 }
 
@@ -1037,8 +1478,8 @@ pub fn save(dir: &Path, st: &Store, env: &Env, env_names: u32, export: &Path, mo
     replace(&dir.join("env.bin"), &w.0)?;
     // Constants and the constant of each name.
     let mut w = W(Vec::new());
-    for c in env.consts.iter() {
-        write_const(&mut w, c);
+    for c in env.consts.iter(&env.mapped, st) {
+        write_const(&mut w, env, st, c);
     }
     replace_parts(&dir.join("consts.bin"), &[&crate::info::CONSTS_FORMAT.to_le_bytes(), env.imported.bytes, &w.0])?;
     replace(&dir.join("const_index.bin"), bytemuck::cast_slice(env.index.as_slice()))?;
@@ -1156,8 +1597,137 @@ pub fn env_names(dir: &Path) -> Names {
     names
 }
 
+const LAZY_DEPS_FILE: &str = "lazy_deps.bin";
+const LAZY_DEPS_MAGIC: &[u8; 8] = b"LDEPS001";
+
+/// Inputs for [`save_lazy_deps`]: a dependency snapshot backed directly by `.oleap` `Section::Constants`
+/// without materializing `nodes.bin`, `info.bin`, `table.bin`, `consts.bin`, or a term index.
+pub struct LazyDepsSpec<'a> {
+    pub fallback_artifacts_dir: &'a Path,
+    pub modules: &'a [([u8; 32], u64, u64)],
+    /// `(name, mapped_mod_idx, const_idx, lparams)` in build order (deduplicated).
+    pub consts: &'a [(Name, u32, u32, u32)],
+    /// `(name, mapped_mod_idx, wf_idx, module_idx)`.
+    pub wf_lazy: &'a [(Name, u32, u32, u32)],
+    /// `(name, mapped_mod_idx, struct_idx, module_idx)`.
+    pub structural_lazy: &'a [(Name, u32, u32, u32)],
+    pub const_index: &'a [u32],
+    pub module_recs: &'a [ModuleRec],
+    pub dups: &'a [[u32; 2]],
+    pub modules_txt: &'a str,
+    pub imports_txt: &'a str,
+    pub visibility_jsonl: &'a str,
+    pub export_format: &'a str,
+}
+
+/// Write a lazy dependency snapshot to `dir`, backed by `.oleap` `Section::Constants` rather than eager node/constant tables.
+pub fn save_lazy_deps(dir: &Path, names: &Names, env_names: u32, spec: &LazyDepsSpec<'_>) -> std::io::Result<u64> {
+    std::fs::create_dir_all(dir)?;
+    let stamp = save_names(dir, names)?;
+    // Minimal env.bin: env_names plus zero levels, level lists, bignats, strs, kvs.
+    let mut env_w = W(Vec::with_capacity(24));
+    env_w.u32(env_names);
+    for _ in 0..5 { env_w.u32(0); }
+    replace(&dir.join("env.bin"), &env_w.0)?;
+    // Empty base term tables: `load_exprs` yields 0 base nodes and skips building `~/.cache/leap/term-index`.
+    for empty in ["nodes.bin", "info.bin", "table.bin"] {
+        replace(&dir.join(empty), &[])?;
+    }
+    replace(&dir.join("const_index.bin"), bytemuck::cast_slice(spec.const_index))?;
+    replace(&dir.join("modules.bin"), bytemuck::cast_slice(spec.module_recs))?;
+    replace(&dir.join("dups.bin"), bytemuck::cast_slice(spec.dups))?;
+    replace(&dir.join("modules.txt"), spec.modules_txt.as_bytes())?;
+    replace(&dir.join("imports.txt"), spec.imports_txt.as_bytes())?;
+    replace(&dir.join("visibility.jsonl"), spec.visibility_jsonl.as_bytes())?;
+    replace(&dir.join("export-format"), spec.export_format.as_bytes())?;
+    write_wf(dir, &Default::default())?;
+    write_structural(dir, &Default::default())?;
+    let mut w = W(Vec::new());
+    w.0.extend_from_slice(LAZY_DEPS_MAGIC);
+    let fallback = spec.fallback_artifacts_dir.to_str().expect("UTF-8 artifacts directory").as_bytes();
+    w.bytes(fallback);
+    w.u32(u32::try_from(spec.modules.len()).expect("module count fits in u32"));
+    for &(hash, offset, len) in spec.modules {
+        w.0.extend_from_slice(&hash);
+        w.0.extend_from_slice(&offset.to_le_bytes());
+        w.0.extend_from_slice(&len.to_le_bytes());
+    }
+    w.u32(u32::try_from(spec.consts.len()).expect("constant count fits in u32"));
+    for &(name, mod_idx, const_idx, lparams) in spec.consts {
+        w.u32(name.0);
+        w.u32(mod_idx);
+        w.u32(const_idx);
+        w.u32(lparams);
+    }
+    w.u32(u32::try_from(spec.wf_lazy.len()).expect("wf count fits in u32"));
+    for &(name, mod_idx, wf_idx, module) in spec.wf_lazy {
+        w.u32(name.0);
+        w.u32(mod_idx);
+        w.u32(wf_idx);
+        w.u32(module);
+    }
+    w.u32(u32::try_from(spec.structural_lazy.len()).expect("structural count fits in u32"));
+    for &(name, mod_idx, struct_idx, module) in spec.structural_lazy {
+        w.u32(name.0);
+        w.u32(mod_idx);
+        w.u32(struct_idx);
+        w.u32(module);
+    }
+    replace(&dir.join(LAZY_DEPS_FILE), &w.0)?;
+    Ok(stamp)
+}
+
+fn read_lazy_deps(
+    path: &Path,
+    artifacts_dir: Option<&Path>,
+) -> (ImportedConstants, Vec<Rc<MappedModule>>, rustc_hash::FxHashMap<Name, LazyWf>, rustc_hash::FxHashMap<Name, LazyStructural>) {
+    let data = std::fs::read(path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
+    assert!(data.len() >= 8 && &data[..8] == LAZY_DEPS_MAGIC, "{}: bad lazy_deps header", path.display());
+    let mut r = R(&data, 8);
+    let fallback = std::path::PathBuf::from(std::str::from_utf8(r.bytes()).expect("UTF-8 artifacts dir"));
+    let store_dir = artifacts_dir.unwrap_or(&fallback);
+    let n_mods = r.u32() as usize;
+    let mut mapped = Vec::with_capacity(n_mods);
+    for _ in 0..n_mods {
+        let mut hash = [0u8; 32];
+        hash.copy_from_slice(&r.0[r.1..r.1 + 32]);
+        r.1 += 32;
+        let offset = u64::from_le_bytes(r.0[r.1..r.1 + 8].try_into().unwrap()) as usize;
+        r.1 += 8;
+        let len = u64::from_le_bytes(r.0[r.1..r.1 + 8].try_into().unwrap()) as usize;
+        r.1 += 8;
+        mapped.push(Rc::new(MappedModule::deferred(crate::artifact::path(store_dir, &hash), offset, len)));
+    }
+    let n_consts = r.u32() as usize;
+    let mut consts = Vec::with_capacity(n_consts);
+    for _ in 0..n_consts {
+        consts.push(LazyImportedMeta { name: Name(r.u32()), mod_idx: r.u32(), const_idx: r.u32(), lparams: r.u32() });
+    }
+    let n_wf = r.u32() as usize;
+    let mut wf_lazy = rustc_hash::FxHashMap::with_capacity_and_hasher(n_wf, Default::default());
+    for _ in 0..n_wf {
+        let name = Name(r.u32());
+        let source = (r.u32(), r.u32(), r.u32());
+        wf_lazy.insert(name, LazyWf { source, decoded: OnceLock::new() });
+    }
+    let n_struct = r.u32() as usize;
+    let mut structural_lazy = rustc_hash::FxHashMap::with_capacity_and_hasher(n_struct, Default::default());
+    for _ in 0..n_struct {
+        let name = Name(r.u32());
+        let source = (r.u32(), r.u32(), r.u32());
+        structural_lazy.insert(name, LazyStructural { source, decoded: OnceLock::new() });
+    }
+    assert!(r.done(), "{}: trailing bytes", path.display());
+    (ImportedConstants::from_lazy(consts), mapped, wf_lazy, structural_lazy)
+}
+
 /// The snapshot in `dir` and its stamp.
 pub fn load(dir: &Path) -> (Store, Env, u64) {
+    load_in(dir, None)
+}
+
+/// Like [`load`], resolving lazy `.oleap` dependency artifacts against `artifacts_dir` when present.
+pub fn load_in(dir: &Path, artifacts_dir: Option<&Path>) -> (Store, Env, u64) {
     let data = std::fs::read(dir.join("env.bin")).expect("env.bin");
     let mut r = R(&data, 0);
     let env_names = r.u32();
@@ -1193,9 +1763,17 @@ pub fn load(dir: &Path) -> (Store, Env, u64) {
     let index_path = dir.join("const_index.bin");
     let index_file = std::fs::File::open(&index_path).unwrap_or_else(|e| panic!("{}: {e}", index_path.display()));
     let index = MapVec::from_file(&index_file);
-    let env = Env { imported: Arc::new(ImportedConstants::read(const_records(dir))), consts: LocalConstants::default(),
-        index, index_base: Arc::new(IndexBase::File(index_file)), wf: read_wf(dir).expect("wf.bin").into(),
-        structural: read_structural(dir).expect("structural.bin").into(), revisions: MapVec::default(),
+    let lazy_path = dir.join(LAZY_DEPS_FILE);
+    let (imported, mapped, wf_lazy, structural_lazy) = if lazy_path.is_file() {
+        let (imp, mods, wf, st_lazy) = read_lazy_deps(&lazy_path, artifacts_dir);
+        (Arc::new(imp), mods, wf.into(), st_lazy.into())
+    } else {
+        (Arc::new(ImportedConstants::read(const_records(dir))), Vec::new(), Default::default(), Default::default())
+    };
+    let env = Env { imported, consts: LocalConstants::default(),
+        mapped, index, index_base: Arc::new(IndexBase::File(index_file)), wf: read_wf(dir).expect("wf.bin").into(),
+        structural: read_structural(dir).expect("structural.bin").into(), wf_lazy,
+        structural_lazy, revisions: MapVec::default(),
         revision: 0, last_walk: None, repeated: Default::default(), kernel_only: Default::default() };
     (Store { names, lv, ex, pool: MapPool::default(), fvar_alias: Default::default() }, env, stamp)
 }
@@ -1210,7 +1788,7 @@ pub fn rehash(dir: &Path) -> std::io::Result<()> {
     replace(&dir.join("table.bin"), bytemuck::cast_slice(&table))
 }
 
-fn write_const(w: &mut W, c: &Const) {
+fn write_const(w: &mut W, env: &Env, st: &Store, c: &Const) {
     w.u32(c.name.0);
     w.names(&c.lparams);
     w.u32(c.ty.0);
@@ -1233,7 +1811,7 @@ fn write_const(w: &mut W, c: &Const) {
         }
         Kind::Thm { value, all } => {
             w.u32(2);
-            w.u32(value.0);
+            w.u32(env.thm_value(st, value).0);
             w.block(all);
         }
         Kind::Opaque { value, all } => {
@@ -1312,7 +1890,7 @@ fn read_const<const DECODE: bool>(r: &mut R) -> Const {
             let partial = r.u32() != 0;
             Kind::Def { value, hints, all: read_block::<DECODE>(r, name), partial }
         }
-        2 => Kind::Thm { value: Expr(r.u32()), all: read_block::<DECODE>(r, name) },
+        2 => Kind::Thm { value: LazyExpr::ready(Expr(r.u32())), all: read_block::<DECODE>(r, name) },
         3 => Kind::Opaque { value: Expr(r.u32()), all: read_block::<DECODE>(r, name) },
         4 => Kind::Quot(r.u32() as u8),
         5 => Kind::Induct {
@@ -1384,8 +1962,9 @@ mod structural_source_tests {
         let view = env.publish();
         env.push(declaration(CONSTANT_CHUNK as u32));
         env.push(declaration(CONSTANT_CHUNK as u32 + 1));
+        let st = Store::empty();
         let last = CONSTANT_CHUNK - 2;
-        let address = env.at(last) as *const Const as usize;
+        let address = env.at(&st, last) as *const Const as usize;
         drop(env);
         std::thread::spawn(move || {
             let constant = view.at(last).unwrap();
@@ -1422,11 +2001,13 @@ mod structural_source_tests {
                 is_rec: true, reflexive: false, nnested: 2 }),
             c(3, Kind::Def { value: Expr(16), hints: Hints::Regular(9), all: Block::Alone, partial: false }),
             c(4, Kind::Def { value: Expr(17), hints: Hints::Opaque, all: Block::Mutual(vec![Name(4), Name(6)]), partial: true }),
-            c(5, Kind::Thm { value: Expr(18), all: Block::Mutual(vec![Name(9), Name(5)]) }),
+            c(5, Kind::Thm { value: LazyExpr::ready(Expr(18)), all: Block::Mutual(vec![Name(9), Name(5)]) }),
             c(6, Kind::Opaque { value: Expr(19), all: Block::Alone }),
         ];
+        let st = Store::empty();
+        let env = Env::new(Vec::new());
         let mut wire = W(Vec::new());
-        for decl in &cs { write_const(&mut wire, decl); }
+        for decl in &cs { write_const(&mut wire, &env, &st, decl); }
         let base = ImportedConstants::read(wire.0.leak());
         assert_eq!(base.starts.len(), cs.len());
         assert!(base.decoded.iter().all(|cell| cell.load(Ordering::Relaxed).is_null()));
@@ -1438,7 +2019,7 @@ mod structural_source_tests {
                 assert!(std::ptr::eq(reader.join().unwrap(), decoded));
             });
             let mut encoded = W(Vec::new());
-            write_const(&mut encoded, base.get(i));
+            write_const(&mut encoded, &env, &st, base.get(i));
             let end = base.starts.get(i + 1).copied().unwrap_or(base.bytes.len());
             assert_eq!(encoded.0, &base.bytes[base.starts[i]..end]);
             assert!(std::ptr::eq(base.get(i), base.get(i)));
@@ -1495,5 +2076,77 @@ mod structural_source_tests {
             env.leave(&walk);
             assert_eq!((env.revision(), index(&env)), module);
         }
+    }
+
+    #[test]
+    fn lazy_deps_snapshot_decodes_constants_and_proofs_on_demand() {
+        let mut st = Store::empty();
+        let u = st.names.of("u");
+        let a_name = st.names.of("LazyDeps.A");
+        let thm_name = st.names.of("LazyDeps.thm");
+        let wf_name = st.names.of("LazyDeps.f");
+        let prop = st.prop();
+        let proof = st.cnst(a_name, &[]);
+        let ax = Const { name: a_name, lparams: vec![u], ty: prop, kind: Kind::Axiom, unsafe_: false };
+        let thm = Const { name: thm_name, lparams: vec![], ty: prop, kind: Kind::Thm { value: proof.into(), all: Block::Alone }, unsafe_: false };
+        let wf = WfEqnInfo {
+            lparams: vec![], ty: prop, value: proof, decl_names: vec![a_name],
+            non_rec: wf_name, num_fixed: 1, perms: vec![vec![Some(0)]], rev_deps: vec![vec![vec![]]], module: 0,
+        };
+        let mut env = Env::new(vec![ax, thm]);
+        env.wf.insert(a_name, wf.clone());
+        let cs: Vec<&Const> = (0..env.len()).map(|i| env.at(&st, i)).collect();
+        let const_bytes = crate::build::const_section::write(&st, &cs, &env);
+        assert_eq!(crate::build::const_section::ConstSection::parse(&const_bytes).unwrap().wf_count(), 1);
+
+        let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_nanos();
+        let root = std::env::temp_dir().join(format!("leap-lazy-deps-{}-{nonce}", std::process::id()));
+        let store_dir = root.join("artifacts");
+        let snap_dir = root.join("snap");
+        let header = crate::artifact::Header {
+            module: "LazyDeps".into(), origin: crate::artifact::Origin::Built, base: [0; 32], direct: vec![],
+        };
+        let hash = crate::artifact::store(&store_dir, &header, &[], &[(crate::artifact::Section::Constants, &const_bytes)]).unwrap();
+        let art = crate::artifact::Artifact::open(&store_dir, &hash).unwrap();
+        let (off, len, _) = art.place(crate::artifact::Section::Constants).unwrap();
+        drop(art);
+
+        let max_n = a_name.0.max(thm_name.0) as usize + 1;
+        let mut const_index = vec![u32::MAX; max_n];
+        const_index[a_name.0 as usize] = 0;
+        const_index[thm_name.0 as usize] = 1;
+        let spec = LazyDepsSpec {
+            fallback_artifacts_dir: &store_dir,
+            modules: &[(hash, off as u64, len as u64)],
+            consts: &[(a_name, 0, 0, 1), (thm_name, 0, 1, 0)],
+            wf_lazy: &[(a_name, 0, 0, 0)],
+            structural_lazy: &[],
+            const_index: &const_index,
+            module_recs: &[ModuleRec { hash: 0, bounds: [0, 0, 0, 0, 0, 0, 0, 2] }],
+            dups: &[],
+            modules_txt: "LazyDeps\n",
+            imports_txt: "\n",
+            visibility_jsonl: "{\"module\":false,\"absent\":[],\"axioms\":[]}\n",
+            export_format: "leap-artifact-test\n",
+        };
+        save_lazy_deps(&snap_dir, &st.names, st.names.len() as u32, &spec).unwrap();
+        assert_eq!(std::fs::metadata(snap_dir.join("nodes.bin")).unwrap().len(), 0);
+        assert!(!snap_dir.join("consts.bin").exists());
+
+        let (st2, env2, _) = load_in(&snap_dir, Some(&store_dir));
+        assert_eq!(env2.imported_len(), 2);
+        assert_eq!(env2.len(), 2);
+        assert_eq!(env2.lparam_count(a_name), Some(1));
+        assert_eq!(env2.lparam_count(thm_name), Some(0));
+        // Theorem decodes without materializing its proof; `thm_value` materializes it on demand.
+        let c_thm = env2.get(&st2, thm_name).unwrap();
+        assert!(c_thm.value_if_ready().is_none(), "lazy theorem proof must stay unmaterialized until read");
+        let materialized = env2.value(&st2, c_thm).unwrap();
+        assert_eq!(st2.ex.get(materialized), expr::E::Const(a_name, Levels(0)));
+        assert_eq!(c_thm.value_if_ready(), Some(materialized));
+        let wf2 = env2.wf_get(&st2, a_name).unwrap();
+        assert_eq!(wf2.num_fixed, 1);
+        assert_eq!(wf2.non_rec, wf_name);
+        std::fs::remove_dir_all(root).unwrap();
     }
 }
