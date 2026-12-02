@@ -12,6 +12,7 @@ import Layered.Check.InductiveSoundness
 import Layered.Check.NativeFrame
 import Layered.Check.RecursorRule
 import Layered.Check.ReserveNames
+import Layered.Check.Stage1Bridge
 import Layered.Check.TypeFormers
 
 /-!

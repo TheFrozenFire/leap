@@ -13,7 +13,7 @@ This module formalizes that staged family-only axiom extension:
   `E₀` with `k ≤ nsorts` opaque axioms `T_s : Π params, Π (indices s), Sort level`.
 - `famAxEnv_envWF`: `EnvWF E₀` plus telescope well-formedness of `params` and `indices` gives
   `EnvWF (famAxEnv E₀ params indices level)`.
-- `substFamAx`: structural translation from `famAxSigs ζ₀ ι.nlevels ι.nsorts` into
+- `substFamAxM`: structural translation from `famAxSigs ζ₀ ι.nlevels ι.nsorts` into
   `ζ₀.snoc (.inductive ι)`, sending every predecessor head `η₀` to `.there η₀` and every family
   axiom `s` at levels `ls` to `(indHeadSpec (E₀.snoc (.inductive I)) .here s ls).term.wkClosed`.
 - `famAx_to_noRec`: every `Defeq` derivation in `famAxEnv` translates directly into
@@ -219,7 +219,7 @@ theorem famAxEnvAux_get_fam {ζ₀ : Sigs} {ℓ₀ np nsorts : Nat} {ni : Fin ns
       rw [← Sigs.Prefix.toHeadRen_comp]
       rfl
 
-/-! ### 2. Structural Translation `substFamAx` (`famAxSigs → ζ₀.snoc (.inductive ι)`) -/
+/-! ### 2. Structural Translation `substFamAxM` (`famAxSigs → ζ₀.snoc (.inductive ι)`) -/
 
 /-- Closed `indHeadSpec` term for sort `s` of `I` at levels `ls`, in `ζ₀.snoc (.inductive ι)`. -/
 def famIndTerm {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
@@ -238,55 +238,87 @@ theorem famIndTerm_instL {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : In
   simp only [Ctx.instL_instL, Expr.inst_ind, Expr.inst_sort, Level.inst_inst]
   congr 1
 
-/-- Structural translation of expressions from `famAxSigs ζ₀ ι.nlevels ι.nsorts` into
+/-- Structural mapping of `k` family axioms (`Fin k`) into closed expressions in
+`ζ₀.snoc (.inductive ι)` commuting with universe instantiation. -/
+structure FamMap {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (k : Nat) where
+  nindices : Fin k → Nat
+  indices : (j : Fin k) → Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + nindices j)
+  term : (j : Fin k) → {ℓ : Nat} → (Fin ι.nlevels → Level ℓ) → Expr (ζ₀.snoc (.inductive ι)) ℓ 0
+  term_instL : ∀ j {ℓ₁ ℓ₂} (ls : Fin ι.nlevels → Level ℓ₁) (ls' : Param ℓ₁ → Level ℓ₂),
+    (term j ls){ls'} = term j (fun i => (ls i){ls'})
+
+/-- The `k`-axiom family-only environment associated with `M : FamMap E₀ I k`. -/
+abbrev FamMap.env {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat}
+    (M : FamMap E₀ I k) : Env (famAxSigs ζ₀ ι.nlevels k) :=
+  famAxEnv E₀ I.params M.indices I.level
+
+/-- Typed family-axiom target extending `FamMap E₀ I k` with `DefeqNoRec` typing of every
+family-axiom target term `term j ls`. Instantiated at `k = ι.nsorts` (`famTargetPrimary`) for
+World 2 and at `k = ι.nsorts + ι.nnested` (`famTargetExtended`) for World 1 of nested checking. -/
+structure FamTarget {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (k : Nat)
+    extends FamMap E₀ I k where
+  term_noRec_typed : ∀ j {ℓ n} (Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n)
+    (ls : Fin ι.nlevels → Level ℓ),
+    DefeqNoRec E₀ I Γ (term j ls).wkClosed (term j ls).wkClosed
+      (((I.params ++ indices j).pi (.sort I.level)).map (.step .refl)){ls}.wkClosed
+
+/-- Primary `nsorts`-axiom structural map (`famIndTerm`). -/
+def famMapPrimary {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) :
+    FamMap E₀ I ι.nsorts where
+  nindices := ι.nindices
+  indices := I.indices
+  term := fun s {_} ls => famIndTerm E₀ I s ls
+  term_instL := fun s {_ _} ls ls' => famIndTerm_instL E₀ I s ls ls'
+
+/-- Structural translation of expressions from `famAxSigs ζ₀ ι.nlevels k` into
 `ζ₀.snoc (.inductive ι)`: predecessor heads lift via `.there`, and family axioms `s` map to
-`(famIndTerm E₀ I s ls).wkClosed`. -/
-def substFamAx {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) {ℓ : Nat} :
-    {n : Nat} → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n →
+`(M.term s ls).wkClosed`. -/
+def substFamAxM {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k) {ℓ : Nat} :
+    {n : Nat} → Expr (famAxSigs ζ₀ ι.nlevels k) ℓ n →
       Expr (ζ₀.snoc (.inductive ι)) ℓ n
   | _, .var v => .var v
   | _, .sort l => .sort l
   | _, .const (kind := kind) (nlevels := nl) η ls =>
-    match classifyFamAxHead ζ₀ ι.nlevels ι.nsorts η with
+    match classifyFamAxHead ζ₀ ι.nlevels k η with
     | .base η₀ => .const (.there η₀) ls
-    | .fam s => (famIndTerm E₀ I s ls).wkClosed
+    | .fam s => (M.term s ls).wkClosed
   | _, .ind η s ls ps is =>
     let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
-    .ind (.there η₀) s ls (fun p => substFamAx E₀ I (ps p)) (fun i => substFamAx E₀ I (is i))
+    .ind (.there η₀) s ls (fun p => substFamAxM M (ps p)) (fun i => substFamAxM M (is i))
   | _, .ctor η s c ls ps fds recFds =>
     let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
-    .ctor (.there η₀) s c ls (fun p => substFamAx E₀ I (ps p))
-      (fun f => substFamAx E₀ I (fds f)) (fun r => substFamAx E₀ I (recFds r))
+    .ctor (.there η₀) s c ls (fun p => substFamAxM M (ps p))
+      (fun f => substFamAxM M (fds f)) (fun r => substFamAxM M (recFds r))
   | _, .recr η s ls l ps ms mins is maj =>
     let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
-    .recr (.there η₀) s ls l (fun p => substFamAx E₀ I (ps p))
-      (fun t => substFamAx E₀ I (ms t)) (fun t c => substFamAx E₀ I (mins t c))
-      (fun i => substFamAx E₀ I (is i)) (substFamAx E₀ I maj)
+    .recr (.there η₀) s ls l (fun p => substFamAxM M (ps p))
+      (fun t => substFamAxM M (ms t)) (fun t c => substFamAxM M (mins t c))
+      (fun i => substFamAxM M (is i)) (substFamAxM M maj)
   | _, .quot η l α r =>
     let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
-    .quot (.there η₀) l (substFamAx E₀ I α) (substFamAx E₀ I r)
+    .quot (.there η₀) l (substFamAxM M α) (substFamAxM M r)
   | _, .quotMk η l α r a =>
     let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
-    .quotMk (.there η₀) l (substFamAx E₀ I α) (substFamAx E₀ I r) (substFamAx E₀ I a)
+    .quotMk (.there η₀) l (substFamAxM M α) (substFamAxM M r) (substFamAxM M a)
   | _, .quotLift η l₁ l₂ α r β f h a =>
     let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
-    .quotLift (.there η₀) l₁ l₂ (substFamAx E₀ I α) (substFamAx E₀ I r)
-      (substFamAx E₀ I β) (substFamAx E₀ I f) (substFamAx E₀ I h) (substFamAx E₀ I a)
+    .quotLift (.there η₀) l₁ l₂ (substFamAxM M α) (substFamAxM M r)
+      (substFamAxM M β) (substFamAxM M f) (substFamAxM M h) (substFamAxM M a)
   | _, .quotInd η l α r β f a =>
     let η₀ := (unstepFamAxHead (by intro h; cases h) η).1
-    .quotInd (.there η₀) l (substFamAx E₀ I α) (substFamAx E₀ I r)
-      (substFamAx E₀ I β) (substFamAx E₀ I f) (substFamAx E₀ I a)
-  | _, .app f a => .app (substFamAx E₀ I f) (substFamAx E₀ I a)
-  | _, .lam t b => .lam (substFamAx E₀ I t) (substFamAx E₀ I b)
-  | _, .forallE t b => .forallE (substFamAx E₀ I t) (substFamAx E₀ I b)
-  | _, .letE t v b => .letE (substFamAx E₀ I t) (substFamAx E₀ I v) (substFamAx E₀ I b)
+    .quotInd (.there η₀) l (substFamAxM M α) (substFamAxM M r)
+      (substFamAxM M β) (substFamAxM M f) (substFamAxM M a)
+  | _, .app f a => .app (substFamAxM M f) (substFamAxM M a)
+  | _, .lam t b => .lam (substFamAxM M t) (substFamAxM M b)
+  | _, .forallE t b => .forallE (substFamAxM M t) (substFamAxM M b)
+  | _, .letE t v b => .letE (substFamAxM M t) (substFamAxM M v) (substFamAxM M b)
 
-/-- Apply `substFamAx` entry-by-entry across a telescope. -/
-def substFamAxCtx {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) {ℓ : Nat} :
-    {a b : Nat} → Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ a b →
+/-- Apply `substFamAxM` entry-by-entry across a telescope. -/
+def substFamAxCtxM {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k) {ℓ : Nat} :
+    {a b : Nat} → Ctx (famAxSigs ζ₀ ι.nlevels k) ℓ a b →
       Ctx (ζ₀.snoc (.inductive ι)) ℓ a b
   | _, _, .nil => .nil
-  | _, _, .snoc Δ t => .snoc (substFamAxCtx E₀ I Δ) (substFamAx E₀ I t)
+  | _, _, .snoc Δ t => .snoc (substFamAxCtxM M Δ) (substFamAxM M t)
 
 /-- `Head.map` along `famAxPrefix` is injective. -/
 theorem head_map_famAxPrefix_inj {ζ₀ : Sigs} {ℓ₀ : Nat} :
@@ -324,338 +356,364 @@ theorem unstepFamAxHead_base {ζ₀ : Sigs} {ℓ₀ k : Nat} {sig : Sig}
   have h := (unstepFamAxHead hne (η₀.map (famAxPrefix ζ₀ ℓ₀ k))).2
   exact (head_map_famAxPrefix_inj k h).symm
 
-/-- `substFamAx` commutes with variable renaming. -/
-theorem substFamAx_rename {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+/-- `substFamAxM` commutes with variable renaming. -/
+theorem substFamAxM_rename {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k)
     {ℓ m n : Nat} (r : Ren m n) :
-    ∀ (e : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ m),
-      (substFamAx E₀ I e).rename r = substFamAx E₀ I (e.rename r)
+    ∀ (e : Expr (famAxSigs ζ₀ ι.nlevels k) ℓ m),
+      (substFamAxM M e).rename r = substFamAxM M (e.rename r)
   | .var _ => rfl
   | .sort _ => rfl
   | .const η ls => by
-    simp only [substFamAx, Expr.rename]
-    cases classifyFamAxHead ζ₀ ι.nlevels ι.nsorts η with
+    simp only [substFamAxM, Expr.rename]
+    cases classifyFamAxHead ζ₀ ι.nlevels k η with
     | base _ => rfl
-    | fam s => exact Expr.wkClosed_rename r (famIndTerm E₀ I s ls)
+    | fam s => exact Expr.wkClosed_rename r (M.term s ls)
   | .ind η s ls ps is => by
-    simp only [substFamAx, Expr.rename]
+    simp only [substFamAxM, Expr.rename]
     congr 1
-    · funext p; exact substFamAx_rename E₀ I r (ps p)
-    · funext i; exact substFamAx_rename E₀ I r (is i)
+    · funext p; exact substFamAxM_rename M r (ps p)
+    · funext i; exact substFamAxM_rename M r (is i)
   | .ctor η s c ls ps fds recFds => by
-    simp only [substFamAx, Expr.rename]
+    simp only [substFamAxM, Expr.rename]
     congr 1
-    · funext p; exact substFamAx_rename E₀ I r (ps p)
-    · funext f; exact substFamAx_rename E₀ I r (fds f)
-    · funext j; exact substFamAx_rename E₀ I r (recFds j)
+    · funext p; exact substFamAxM_rename M r (ps p)
+    · funext f; exact substFamAxM_rename M r (fds f)
+    · funext j; exact substFamAxM_rename M r (recFds j)
   | .recr η s ls l ps ms mins is maj => by
-    simp only [substFamAx, Expr.rename]
+    simp only [substFamAxM, Expr.rename]
     congr 1
-    · funext p; exact substFamAx_rename E₀ I r (ps p)
-    · funext t; exact substFamAx_rename E₀ I r (ms t)
-    · funext t c; exact substFamAx_rename E₀ I r (mins t c)
-    · funext i; exact substFamAx_rename E₀ I r (is i)
-    · exact substFamAx_rename E₀ I r maj
+    · funext p; exact substFamAxM_rename M r (ps p)
+    · funext t; exact substFamAxM_rename M r (ms t)
+    · funext t c; exact substFamAxM_rename M r (mins t c)
+    · funext i; exact substFamAxM_rename M r (is i)
+    · exact substFamAxM_rename M r maj
   | .quot η l α ρ => by
-    simp only [substFamAx, Expr.rename, substFamAx_rename E₀ I r α, substFamAx_rename E₀ I r ρ]
+    simp only [substFamAxM, Expr.rename, substFamAxM_rename M r α, substFamAxM_rename M r ρ]
   | .quotMk η l α ρ a => by
-    simp only [substFamAx, Expr.rename, substFamAx_rename E₀ I r α, substFamAx_rename E₀ I r ρ,
-      substFamAx_rename E₀ I r a]
+    simp only [substFamAxM, Expr.rename, substFamAxM_rename M r α, substFamAxM_rename M r ρ,
+      substFamAxM_rename M r a]
   | .quotLift η l₁ l₂ α ρ β f h a => by
-    simp only [substFamAx, Expr.rename, substFamAx_rename E₀ I r α, substFamAx_rename E₀ I r ρ,
-      substFamAx_rename E₀ I r β, substFamAx_rename E₀ I r f, substFamAx_rename E₀ I r h,
-      substFamAx_rename E₀ I r a]
+    simp only [substFamAxM, Expr.rename, substFamAxM_rename M r α, substFamAxM_rename M r ρ,
+      substFamAxM_rename M r β, substFamAxM_rename M r f, substFamAxM_rename M r h,
+      substFamAxM_rename M r a]
   | .quotInd η l α ρ β f a => by
-    simp only [substFamAx, Expr.rename, substFamAx_rename E₀ I r α, substFamAx_rename E₀ I r ρ,
-      substFamAx_rename E₀ I r β, substFamAx_rename E₀ I r f, substFamAx_rename E₀ I r a]
+    simp only [substFamAxM, Expr.rename, substFamAxM_rename M r α, substFamAxM_rename M r ρ,
+      substFamAxM_rename M r β, substFamAxM_rename M r f, substFamAxM_rename M r a]
   | .app f a => by
-    simp only [substFamAx, Expr.rename, substFamAx_rename E₀ I r f, substFamAx_rename E₀ I r a]
+    simp only [substFamAxM, Expr.rename, substFamAxM_rename M r f, substFamAxM_rename M r a]
   | .lam t b => by
-    simp only [substFamAx, Expr.rename, substFamAx_rename E₀ I r t, substFamAx_rename E₀ I r.lift b]
+    simp only [substFamAxM, Expr.rename, substFamAxM_rename M r t, substFamAxM_rename M r.lift b]
   | .forallE t b => by
-    simp only [substFamAx, Expr.rename, substFamAx_rename E₀ I r t, substFamAx_rename E₀ I r.lift b]
+    simp only [substFamAxM, Expr.rename, substFamAxM_rename M r t, substFamAxM_rename M r.lift b]
   | .letE t v b => by
-    simp only [substFamAx, Expr.rename, substFamAx_rename E₀ I r t, substFamAx_rename E₀ I r v,
-      substFamAx_rename E₀ I r.lift b]
+    simp only [substFamAxM, Expr.rename, substFamAxM_rename M r t, substFamAxM_rename M r v,
+      substFamAxM_rename M r.lift b]
 
-@[simp] theorem substFamAx_wkFrom {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ n : Nat} (cut : Nat) (e : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) :
-    substFamAx E₀ I (e.wkFrom cut) = (substFamAx E₀ I e).wkFrom cut :=
-  (substFamAx_rename E₀ I (Ren.wkFrom cut) e).symm
+@[simp] theorem substFamAxM_wkFrom {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k)
+    {ℓ n : Nat} (cut : Nat) (e : Expr (famAxSigs ζ₀ ι.nlevels k) ℓ n) :
+    substFamAxM M (e.wkFrom cut) = (substFamAxM M e).wkFrom cut :=
+  (substFamAxM_rename M (Ren.wkFrom cut) e).symm
 
-@[simp] theorem substFamAx_wk {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ n : Nat} (e : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) :
-    substFamAx E₀ I e.wk = (substFamAx E₀ I e).wk :=
-  substFamAx_wkFrom E₀ I n e
+@[simp] theorem substFamAxM_wk {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k)
+    {ℓ n : Nat} (e : Expr (famAxSigs ζ₀ ι.nlevels k) ℓ n) :
+    substFamAxM M e.wk = (substFamAxM M e).wk :=
+  substFamAxM_wkFrom M n e
 
-@[simp] theorem substFamAx_wkN {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ n : Nat} (e : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) (k : Nat) :
-    substFamAx E₀ I (e.wkN k) = (substFamAx E₀ I e).wkN k := by
-  simp only [Expr.wkN_eq_rename, ← substFamAx_rename]
+@[simp] theorem substFamAxM_wkN {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat} (M : FamMap E₀ I kf)
+    {ℓ n : Nat} (e : Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n) (k : Nat) :
+    substFamAxM M (e.wkN k) = (substFamAxM M e).wkN k := by
+  simp only [Expr.wkN_eq_rename, ← substFamAxM_rename]
 
-theorem substFamAx_apps {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ n k : Nat} (f : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
-    (xs : Fin k → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) :
-    substFamAx E₀ I (f.apps xs) = (substFamAx E₀ I f).apps (fun j => substFamAx E₀ I (xs j)) := by
+theorem substFamAxM_apps {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat} (M : FamMap E₀ I kf)
+    {ℓ n k : Nat} (f : Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
+    (xs : Fin k → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n) :
+    substFamAxM M (f.apps xs) = (substFamAxM M f).apps (fun j => substFamAxM M (xs j)) := by
   induction k with
   | zero => rfl
   | succ k ih =>
-    simp only [Expr.apps, Fin.foldl_succ_last, substFamAx]
-    exact congrArg (fun g => Expr.app g (substFamAx E₀ I (xs (Fin.last k))))
+    simp only [Expr.apps, Fin.foldl_succ_last, substFamAxM]
+    exact congrArg (fun g => Expr.app g (substFamAxM M (xs (Fin.last k))))
       (ih (fun i => xs i.castSucc))
 
-/-- `substFamAx` commutes with substitution. -/
-theorem substFamAx_subst {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ m n : Nat} (σ : Subst (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ m n) :
-    ∀ (e : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ m),
-      (substFamAx E₀ I e).subst (fun v => substFamAx E₀ I (σ v)) = substFamAx E₀ I (e.subst σ)
+/-- `substFamAxM` commutes with substitution. -/
+theorem substFamAxM_subst {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k)
+    {ℓ m n : Nat} (σ : Subst (famAxSigs ζ₀ ι.nlevels k) ℓ m n) :
+    ∀ (e : Expr (famAxSigs ζ₀ ι.nlevels k) ℓ m),
+      (substFamAxM M e).subst (fun v => substFamAxM M (σ v)) = substFamAxM M (e.subst σ)
   | .var _ => rfl
   | .sort _ => rfl
   | .const η ls => by
-    cases hc : classifyFamAxHead ζ₀ ι.nlevels ι.nsorts η with
-    | base _ => simp [substFamAx, hc]
+    cases hc : classifyFamAxHead ζ₀ ι.nlevels k η with
+    | base _ => simp [substFamAxM, hc]
     | fam s =>
-      simp only [substFamAx, hc, Expr.subst]
+      simp only [substFamAxM, hc, Expr.subst]
       rw [Expr.wkClosed_subst]
   | .ind η s ls ps is => by
-    simp only [substFamAx, Expr.subst]
+    simp only [substFamAxM, Expr.subst]
     congr 1
-    · funext p; exact substFamAx_subst E₀ I σ (ps p)
-    · funext i; exact substFamAx_subst E₀ I σ (is i)
+    · funext p; exact substFamAxM_subst M σ (ps p)
+    · funext i; exact substFamAxM_subst M σ (is i)
   | .ctor η s c ls ps fds recFds => by
-    simp only [substFamAx, Expr.subst]
+    simp only [substFamAxM, Expr.subst]
     congr 1
-    · funext p; exact substFamAx_subst E₀ I σ (ps p)
-    · funext f; exact substFamAx_subst E₀ I σ (fds f)
-    · funext j; exact substFamAx_subst E₀ I σ (recFds j)
+    · funext p; exact substFamAxM_subst M σ (ps p)
+    · funext f; exact substFamAxM_subst M σ (fds f)
+    · funext j; exact substFamAxM_subst M σ (recFds j)
   | .recr η s ls l ps ms mins is maj => by
-    simp only [substFamAx, Expr.subst]
+    simp only [substFamAxM, Expr.subst]
     congr 1
-    · funext p; exact substFamAx_subst E₀ I σ (ps p)
-    · funext t; exact substFamAx_subst E₀ I σ (ms t)
-    · funext t c; exact substFamAx_subst E₀ I σ (mins t c)
-    · funext i; exact substFamAx_subst E₀ I σ (is i)
-    · exact substFamAx_subst E₀ I σ maj
+    · funext p; exact substFamAxM_subst M σ (ps p)
+    · funext t; exact substFamAxM_subst M σ (ms t)
+    · funext t c; exact substFamAxM_subst M σ (mins t c)
+    · funext i; exact substFamAxM_subst M σ (is i)
+    · exact substFamAxM_subst M σ maj
   | .quot η l α ρ => by
-    simp only [substFamAx, Expr.subst, substFamAx_subst E₀ I σ α, substFamAx_subst E₀ I σ ρ]
+    simp only [substFamAxM, Expr.subst, substFamAxM_subst M σ α, substFamAxM_subst M σ ρ]
   | .quotMk η l α ρ a => by
-    simp only [substFamAx, Expr.subst, substFamAx_subst E₀ I σ α, substFamAx_subst E₀ I σ ρ,
-      substFamAx_subst E₀ I σ a]
+    simp only [substFamAxM, Expr.subst, substFamAxM_subst M σ α, substFamAxM_subst M σ ρ,
+      substFamAxM_subst M σ a]
   | .quotLift η l₁ l₂ α ρ β f h a => by
-    simp only [substFamAx, Expr.subst, substFamAx_subst E₀ I σ α, substFamAx_subst E₀ I σ ρ,
-      substFamAx_subst E₀ I σ β, substFamAx_subst E₀ I σ f, substFamAx_subst E₀ I σ h,
-      substFamAx_subst E₀ I σ a]
+    simp only [substFamAxM, Expr.subst, substFamAxM_subst M σ α, substFamAxM_subst M σ ρ,
+      substFamAxM_subst M σ β, substFamAxM_subst M σ f, substFamAxM_subst M σ h,
+      substFamAxM_subst M σ a]
   | .quotInd η l α ρ β f a => by
-    simp only [substFamAx, Expr.subst, substFamAx_subst E₀ I σ α, substFamAx_subst E₀ I σ ρ,
-      substFamAx_subst E₀ I σ β, substFamAx_subst E₀ I σ f, substFamAx_subst E₀ I σ a]
+    simp only [substFamAxM, Expr.subst, substFamAxM_subst M σ α, substFamAxM_subst M σ ρ,
+      substFamAxM_subst M σ β, substFamAxM_subst M σ f, substFamAxM_subst M σ a]
   | .app f a => by
-    simp only [substFamAx, Expr.subst, substFamAx_subst E₀ I σ f, substFamAx_subst E₀ I σ a]
+    simp only [substFamAxM, Expr.subst, substFamAxM_subst M σ f, substFamAxM_subst M σ a]
   | .lam t b => by
-    have hlift : Subst.lift (fun v => substFamAx E₀ I (σ v)) = fun v => substFamAx E₀ I (σ.lift v) := by
+    have hlift : Subst.lift (fun v => substFamAxM M (σ v)) = fun v => substFamAxM M (σ.lift v) := by
       funext v
       cases v using Fin.lastCases with
-      | last => simp [Subst.lift_last, substFamAx]
+      | last => simp [Subst.lift_last, substFamAxM]
       | cast w => simp [Subst.lift_castSucc]
-    simp only [substFamAx, Expr.subst, substFamAx_subst E₀ I σ t, hlift, substFamAx_subst E₀ I σ.lift b]
+    simp only [substFamAxM, Expr.subst, substFamAxM_subst M σ t, hlift, substFamAxM_subst M σ.lift b]
   | .forallE t b => by
-    have hlift : Subst.lift (fun v => substFamAx E₀ I (σ v)) = fun v => substFamAx E₀ I (σ.lift v) := by
+    have hlift : Subst.lift (fun v => substFamAxM M (σ v)) = fun v => substFamAxM M (σ.lift v) := by
       funext v
       cases v using Fin.lastCases with
-      | last => simp [Subst.lift_last, substFamAx]
+      | last => simp [Subst.lift_last, substFamAxM]
       | cast w => simp [Subst.lift_castSucc]
-    simp only [substFamAx, Expr.subst, substFamAx_subst E₀ I σ t, hlift, substFamAx_subst E₀ I σ.lift b]
+    simp only [substFamAxM, Expr.subst, substFamAxM_subst M σ t, hlift, substFamAxM_subst M σ.lift b]
   | .letE t v b => by
-    have hlift : Subst.lift (fun w => substFamAx E₀ I (σ w)) = fun w => substFamAx E₀ I (σ.lift w) := by
+    have hlift : Subst.lift (fun w => substFamAxM M (σ w)) = fun w => substFamAxM M (σ.lift w) := by
       funext w
       cases w using Fin.lastCases with
-      | last => simp [Subst.lift_last, substFamAx]
+      | last => simp [Subst.lift_last, substFamAxM]
       | cast u => simp [Subst.lift_castSucc]
-    simp only [substFamAx, Expr.subst, substFamAx_subst E₀ I σ t, substFamAx_subst E₀ I σ v,
-      hlift, substFamAx_subst E₀ I σ.lift b]
+    simp only [substFamAxM, Expr.subst, substFamAxM_subst M σ t, substFamAxM_subst M σ v,
+      hlift, substFamAxM_subst M σ.lift b]
 
-/-- `substFamAx` commutes with single-variable instantiation `.inst`. -/
-theorem substFamAx_inst {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ n : Nat} (b : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ (n + 1))
-    (a : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) :
-    (substFamAx E₀ I b).inst (substFamAx E₀ I a) = substFamAx E₀ I (b.inst a) := by
+/-- `substFamAxM` commutes with single-variable instantiation `.inst`. -/
+theorem substFamAxM_inst {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k)
+    {ℓ n : Nat} (b : Expr (famAxSigs ζ₀ ι.nlevels k) ℓ (n + 1))
+    (a : Expr (famAxSigs ζ₀ ι.nlevels k) ℓ n) :
+    (substFamAxM M b).inst (substFamAxM M a) = substFamAxM M (b.inst a) := by
   unfold Expr.inst
-  rw [← substFamAx_subst]
+  rw [← substFamAxM_subst]
   congr 1
   funext v
-  cases v using Fin.lastCases <;> simp [Subst.extend, Subst.id, substFamAx]
+  cases v using Fin.lastCases <;> simp [Subst.extend, Subst.id, substFamAxM]
 
-/-- `substFamAx` commutes with universe-level instantiation. -/
-theorem substFamAx_instL {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+/-- `substFamAxM` commutes with universe-level instantiation. -/
+theorem substFamAxM_instL {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k)
     {ℓ₁ ℓ₂ n : Nat} (ls' : Param ℓ₁ → Level ℓ₂) :
-    ∀ (e : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ₁ n),
-      (substFamAx E₀ I e){ls'} = substFamAx E₀ I e{ls'}
+    ∀ (e : Expr (famAxSigs ζ₀ ι.nlevels k) ℓ₁ n),
+      (substFamAxM M e){ls'} = substFamAxM M e{ls'}
   | .var _ => rfl
   | .sort _ => rfl
   | .const η ls => by
-    cases hc : classifyFamAxHead ζ₀ ι.nlevels ι.nsorts η with
-    | base _ => simp [substFamAx, hc, Expr.inst_const]
+    cases hc : classifyFamAxHead ζ₀ ι.nlevels k η with
+    | base _ => simp [substFamAxM, hc, Expr.inst_const]
     | fam s =>
-      simp only [substFamAx, hc, Expr.inst_const]
-      rw [Expr.instL_wkClosed, famIndTerm_instL]
+      simp only [substFamAxM, hc, Expr.inst_const]
+      rw [Expr.instL_wkClosed, M.term_instL]
       rfl
   | .ind η s ls ps is => by
-    simp only [substFamAx, Expr.inst_ind]
+    simp only [substFamAxM, Expr.inst_ind]
     congr 1
-    · funext p; exact substFamAx_instL E₀ I ls' (ps p)
-    · funext i; exact substFamAx_instL E₀ I ls' (is i)
+    · funext p; exact substFamAxM_instL M ls' (ps p)
+    · funext i; exact substFamAxM_instL M ls' (is i)
   | .ctor η s c ls ps fds recFds => by
-    simp only [substFamAx, Expr.inst_ctor]
+    simp only [substFamAxM, Expr.inst_ctor]
     congr 1
-    · funext p; exact substFamAx_instL E₀ I ls' (ps p)
-    · funext f; exact substFamAx_instL E₀ I ls' (fds f)
-    · funext j; exact substFamAx_instL E₀ I ls' (recFds j)
+    · funext p; exact substFamAxM_instL M ls' (ps p)
+    · funext f; exact substFamAxM_instL M ls' (fds f)
+    · funext j; exact substFamAxM_instL M ls' (recFds j)
   | .recr η s ls l ps ms mins is maj => by
-    simp only [substFamAx, Expr.inst_recr]
+    simp only [substFamAxM, Expr.inst_recr]
     congr 1
-    · funext p; exact substFamAx_instL E₀ I ls' (ps p)
-    · funext t; exact substFamAx_instL E₀ I ls' (ms t)
-    · funext t c; exact substFamAx_instL E₀ I ls' (mins t c)
-    · funext i; exact substFamAx_instL E₀ I ls' (is i)
-    · exact substFamAx_instL E₀ I ls' maj
+    · funext p; exact substFamAxM_instL M ls' (ps p)
+    · funext t; exact substFamAxM_instL M ls' (ms t)
+    · funext t c; exact substFamAxM_instL M ls' (mins t c)
+    · funext i; exact substFamAxM_instL M ls' (is i)
+    · exact substFamAxM_instL M ls' maj
   | .quot η l α ρ => by
-    simp only [substFamAx, Expr.inst_quot, substFamAx_instL E₀ I ls' α, substFamAx_instL E₀ I ls' ρ]
+    simp only [substFamAxM, Expr.inst_quot, substFamAxM_instL M ls' α, substFamAxM_instL M ls' ρ]
   | .quotMk η l α ρ a => by
-    simp only [substFamAx, Expr.inst_quotMk, substFamAx_instL E₀ I ls' α, substFamAx_instL E₀ I ls' ρ,
-      substFamAx_instL E₀ I ls' a]
+    simp only [substFamAxM, Expr.inst_quotMk, substFamAxM_instL M ls' α, substFamAxM_instL M ls' ρ,
+      substFamAxM_instL M ls' a]
   | .quotLift η l₁ l₂ α ρ β f h a => by
-    simp only [substFamAx, Expr.inst_quotLift, substFamAx_instL E₀ I ls' α, substFamAx_instL E₀ I ls' ρ,
-      substFamAx_instL E₀ I ls' β, substFamAx_instL E₀ I ls' f, substFamAx_instL E₀ I ls' h,
-      substFamAx_instL E₀ I ls' a]
+    simp only [substFamAxM, Expr.inst_quotLift, substFamAxM_instL M ls' α, substFamAxM_instL M ls' ρ,
+      substFamAxM_instL M ls' β, substFamAxM_instL M ls' f, substFamAxM_instL M ls' h,
+      substFamAxM_instL M ls' a]
   | .quotInd η l α ρ β f a => by
-    simp only [substFamAx, Expr.inst_quotInd, substFamAx_instL E₀ I ls' α, substFamAx_instL E₀ I ls' ρ,
-      substFamAx_instL E₀ I ls' β, substFamAx_instL E₀ I ls' f, substFamAx_instL E₀ I ls' a]
+    simp only [substFamAxM, Expr.inst_quotInd, substFamAxM_instL M ls' α, substFamAxM_instL M ls' ρ,
+      substFamAxM_instL M ls' β, substFamAxM_instL M ls' f, substFamAxM_instL M ls' a]
   | .app f a => by
-    simp only [substFamAx, InstLevel.inst, Expr.instL]
-    exact congrArg₂ Expr.app (substFamAx_instL E₀ I ls' f) (substFamAx_instL E₀ I ls' a)
+    simp only [substFamAxM, InstLevel.inst, Expr.instL]
+    exact congrArg₂ Expr.app (substFamAxM_instL M ls' f) (substFamAxM_instL M ls' a)
   | .lam t b => by
-    simp only [substFamAx, Expr.inst_lam, substFamAx_instL E₀ I ls' t, substFamAx_instL E₀ I ls' b]
+    simp only [substFamAxM, Expr.inst_lam, substFamAxM_instL M ls' t, substFamAxM_instL M ls' b]
   | .forallE t b => by
-    simp only [substFamAx, Expr.inst_forallE, substFamAx_instL E₀ I ls' t, substFamAx_instL E₀ I ls' b]
+    simp only [substFamAxM, Expr.inst_forallE, substFamAxM_instL M ls' t, substFamAxM_instL M ls' b]
   | .letE t v b => by
-    simp only [substFamAx, Expr.inst_letE, substFamAx_instL E₀ I ls' t, substFamAx_instL E₀ I ls' v,
-      substFamAx_instL E₀ I ls' b]
+    simp only [substFamAxM, Expr.inst_letE, substFamAxM_instL M ls' t, substFamAxM_instL M ls' v,
+      substFamAxM_instL M ls' b]
 
-private theorem substFamAx_of_prefix_head {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+private theorem substFamAxM_of_prefix_head {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k)
     {ℓ n : Nat} :
     ∀ (e : Expr ζ₀ ℓ n),
-      substFamAx E₀ I (e.mapHead (famAxPrefix ζ₀ ι.nlevels ι.nsorts).toHeadRen) =
+      substFamAxM M (e.mapHead (famAxPrefix ζ₀ ι.nlevels k).toHeadRen) =
         e.mapHead (Sigs.Prefix.step .refl).toHeadRen
   | .var _ => rfl
   | .sort _ => rfl
   | .const η₀ ls => by
-    simp only [Expr.mapHead, Sigs.Prefix.toHeadRen, substFamAx, classifyFamAxHead_base]; rfl
+    simp only [Expr.mapHead, Sigs.Prefix.toHeadRen, substFamAxM, classifyFamAxHead_base]; rfl
   | .ind η₀ s ls ps is => by
-    simp only [Expr.mapHead, Sigs.Prefix.toHeadRen, substFamAx, unstepFamAxHead_base]
+    simp only [Expr.mapHead, Sigs.Prefix.toHeadRen, substFamAxM, unstepFamAxHead_base]
     exact congrArg₂ (Expr.ind (.there η₀) s ls)
-      (funext fun p => substFamAx_of_prefix_head E₀ I (ps p))
-      (funext fun i => substFamAx_of_prefix_head E₀ I (is i))
+      (funext fun p => substFamAxM_of_prefix_head M (ps p))
+      (funext fun i => substFamAxM_of_prefix_head M (is i))
   | .ctor η₀ s c ls ps fds recFds => by
-    simp only [Expr.mapHead, substFamAx]
+    simp only [Expr.mapHead, substFamAxM]
     have hη : (unstepFamAxHead (by intro h; cases h)
-        ((famAxPrefix ζ₀ ι.nlevels ι.nsorts).toHeadRen.apply η₀)).1 = η₀ :=
+        ((famAxPrefix ζ₀ ι.nlevels k).toHeadRen.apply η₀)).1 = η₀ :=
       unstepFamAxHead_base (by intro h; cases h) η₀
     rw [hη]
-    have hps := funext fun p => substFamAx_of_prefix_head E₀ I (ps p)
-    have hfds := funext fun f => substFamAx_of_prefix_head E₀ I (fds f)
-    have hrec := funext fun j => substFamAx_of_prefix_head E₀ I (recFds j)
+    have hps := funext fun p => substFamAxM_of_prefix_head M (ps p)
+    have hfds := funext fun f => substFamAxM_of_prefix_head M (fds f)
+    have hrec := funext fun j => substFamAxM_of_prefix_head M (recFds j)
     rw [hps, hfds, hrec]; rfl
   | .recr η₀ s ls l ps ms mins is maj => by
-    simp only [Expr.mapHead, substFamAx]
+    simp only [Expr.mapHead, substFamAxM]
     have hη : (unstepFamAxHead (by intro h; cases h)
-        ((famAxPrefix ζ₀ ι.nlevels ι.nsorts).toHeadRen.apply η₀)).1 = η₀ :=
+        ((famAxPrefix ζ₀ ι.nlevels k).toHeadRen.apply η₀)).1 = η₀ :=
       unstepFamAxHead_base (by intro h; cases h) η₀
     rw [hη]
-    have hps := funext fun p => substFamAx_of_prefix_head E₀ I (ps p)
-    have hms := funext fun t => substFamAx_of_prefix_head E₀ I (ms t)
-    have hmins := funext fun t => funext fun c => substFamAx_of_prefix_head E₀ I (mins t c)
-    have his := funext fun i => substFamAx_of_prefix_head E₀ I (is i)
-    have hmaj := substFamAx_of_prefix_head E₀ I maj
+    have hps := funext fun p => substFamAxM_of_prefix_head M (ps p)
+    have hms := funext fun t => substFamAxM_of_prefix_head M (ms t)
+    have hmins := funext fun t => funext fun c => substFamAxM_of_prefix_head M (mins t c)
+    have his := funext fun i => substFamAxM_of_prefix_head M (is i)
+    have hmaj := substFamAxM_of_prefix_head M maj
     rw [hps, hms, hmins, his, hmaj]; rfl
   | .quot η₀ l α ρ => by
-    simp only [Expr.mapHead, substFamAx]
+    simp only [Expr.mapHead, substFamAxM]
     have hη : (unstepFamAxHead (by intro h; cases h)
-        ((famAxPrefix ζ₀ ι.nlevels ι.nsorts).toHeadRen.apply η₀)).1 = η₀ :=
+        ((famAxPrefix ζ₀ ι.nlevels k).toHeadRen.apply η₀)).1 = η₀ :=
       unstepFamAxHead_base (by intro h; cases h) η₀
-    rw [hη, substFamAx_of_prefix_head E₀ I α, substFamAx_of_prefix_head E₀ I ρ]; rfl
+    rw [hη, substFamAxM_of_prefix_head M α, substFamAxM_of_prefix_head M ρ]; rfl
   | .quotMk η₀ l α ρ a => by
-    simp only [Expr.mapHead, substFamAx]
+    simp only [Expr.mapHead, substFamAxM]
     have hη : (unstepFamAxHead (by intro h; cases h)
-        ((famAxPrefix ζ₀ ι.nlevels ι.nsorts).toHeadRen.apply η₀)).1 = η₀ :=
+        ((famAxPrefix ζ₀ ι.nlevels k).toHeadRen.apply η₀)).1 = η₀ :=
       unstepFamAxHead_base (by intro h; cases h) η₀
-    rw [hη, substFamAx_of_prefix_head E₀ I α, substFamAx_of_prefix_head E₀ I ρ,
-      substFamAx_of_prefix_head E₀ I a]; rfl
+    rw [hη, substFamAxM_of_prefix_head M α, substFamAxM_of_prefix_head M ρ,
+      substFamAxM_of_prefix_head M a]; rfl
   | .quotLift η₀ l₁ l₂ α ρ β f h a => by
-    simp only [Expr.mapHead, substFamAx]
+    simp only [Expr.mapHead, substFamAxM]
     have hη : (unstepFamAxHead (by intro h; cases h)
-        ((famAxPrefix ζ₀ ι.nlevels ι.nsorts).toHeadRen.apply η₀)).1 = η₀ :=
+        ((famAxPrefix ζ₀ ι.nlevels k).toHeadRen.apply η₀)).1 = η₀ :=
       unstepFamAxHead_base (by intro h; cases h) η₀
-    rw [hη, substFamAx_of_prefix_head E₀ I α, substFamAx_of_prefix_head E₀ I ρ,
-      substFamAx_of_prefix_head E₀ I β, substFamAx_of_prefix_head E₀ I f,
-      substFamAx_of_prefix_head E₀ I h, substFamAx_of_prefix_head E₀ I a]; rfl
+    rw [hη, substFamAxM_of_prefix_head M α, substFamAxM_of_prefix_head M ρ,
+      substFamAxM_of_prefix_head M β, substFamAxM_of_prefix_head M f,
+      substFamAxM_of_prefix_head M h, substFamAxM_of_prefix_head M a]; rfl
   | .quotInd η₀ l α ρ β f a => by
-    simp only [Expr.mapHead, substFamAx]
+    simp only [Expr.mapHead, substFamAxM]
     have hη : (unstepFamAxHead (by intro h; cases h)
-        ((famAxPrefix ζ₀ ι.nlevels ι.nsorts).toHeadRen.apply η₀)).1 = η₀ :=
+        ((famAxPrefix ζ₀ ι.nlevels k).toHeadRen.apply η₀)).1 = η₀ :=
       unstepFamAxHead_base (by intro h; cases h) η₀
-    rw [hη, substFamAx_of_prefix_head E₀ I α, substFamAx_of_prefix_head E₀ I ρ,
-      substFamAx_of_prefix_head E₀ I β, substFamAx_of_prefix_head E₀ I f,
-      substFamAx_of_prefix_head E₀ I a]; rfl
+    rw [hη, substFamAxM_of_prefix_head M α, substFamAxM_of_prefix_head M ρ,
+      substFamAxM_of_prefix_head M β, substFamAxM_of_prefix_head M f,
+      substFamAxM_of_prefix_head M a]; rfl
   | .app f a => by
-    simp only [Expr.mapHead, substFamAx,
-      substFamAx_of_prefix_head E₀ I f, substFamAx_of_prefix_head E₀ I a]
+    simp only [Expr.mapHead, substFamAxM,
+      substFamAxM_of_prefix_head M f, substFamAxM_of_prefix_head M a]
   | .lam t b => by
-    simp only [Expr.mapHead, substFamAx,
-      substFamAx_of_prefix_head E₀ I t, substFamAx_of_prefix_head E₀ I b]
+    simp only [Expr.mapHead, substFamAxM,
+      substFamAxM_of_prefix_head M t, substFamAxM_of_prefix_head M b]
   | .forallE t b => by
-    simp only [Expr.mapHead, substFamAx,
-      substFamAx_of_prefix_head E₀ I t, substFamAx_of_prefix_head E₀ I b]
+    simp only [Expr.mapHead, substFamAxM,
+      substFamAxM_of_prefix_head M t, substFamAxM_of_prefix_head M b]
   | .letE t v b => by
-    simp only [Expr.mapHead, substFamAx,
-      substFamAx_of_prefix_head E₀ I t, substFamAx_of_prefix_head E₀ I v,
-      substFamAx_of_prefix_head E₀ I b]
+    simp only [Expr.mapHead, substFamAxM,
+      substFamAxM_of_prefix_head M t, substFamAxM_of_prefix_head M v,
+      substFamAxM_of_prefix_head M b]
 
-/-- On any predecessor expression lifted via `famAxPrefix`, `substFamAx` is exact prefix lifting
+/-- On any predecessor expression lifted via `famAxPrefix`, `substFamAxM` is exact prefix lifting
 `.map (.step .refl)`. -/
-theorem substFamAx_of_prefix {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+theorem substFamAxM_of_prefix {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k)
     {ℓ n : Nat} (e : Expr ζ₀ ℓ n) :
-    substFamAx E₀ I (e.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = e.map (.step .refl) := by
-  simpa only [Expr.map_eq_mapHead] using substFamAx_of_prefix_head E₀ I e
+    substFamAxM M (e.map (famAxPrefix ζ₀ ι.nlevels k)) = e.map (.step .refl) := by
+  simpa only [Expr.map_eq_mapHead] using substFamAxM_of_prefix_head M e
 
-theorem substFamAxCtx_of_prefix {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+theorem substFamAxCtxM_of_prefix {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k)
     {ℓ a b : Nat} (Δ : Ctx ζ₀ ℓ a b) :
-    substFamAxCtx E₀ I (Δ.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = Δ.map (.step .refl) := by
+    substFamAxCtxM M (Δ.map (famAxPrefix ζ₀ ι.nlevels k)) = Δ.map (.step .refl) := by
   induction Δ with
-  | nil => simp [Ctx.map, Tele.map, substFamAxCtx]
-  | snoc Δ t ih => simp [Ctx.map, Tele.map, substFamAxCtx, ih, substFamAx_of_prefix]
+  | nil => simp [Ctx.map, Tele.map, substFamAxCtxM]
+  | snoc Δ t ih => simp [Ctx.map, Tele.map, substFamAxCtxM, ih, substFamAxM_of_prefix]
 
-theorem substFamAxCtx_append {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ a b c : Nat} (Γ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ a b)
-    (Δ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ b c) :
-    substFamAxCtx E₀ I (Γ ++ Δ) = substFamAxCtx E₀ I Γ ++ substFamAxCtx E₀ I Δ := by
+theorem substFamAxCtxM_append {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k)
+    {ℓ a b c : Nat} (Γ : Ctx (famAxSigs ζ₀ ι.nlevels k) ℓ a b)
+    (Δ : Ctx (famAxSigs ζ₀ ι.nlevels k) ℓ b c) :
+    substFamAxCtxM M (Γ ++ Δ) = substFamAxCtxM M Γ ++ substFamAxCtxM M Δ := by
   induction Δ with
-  | nil => simp [Tele.append_nil, substFamAxCtx]
-  | snoc Δ t ih => simp only [Tele.append_snoc, substFamAxCtx, ih]
+  | nil => simp [Tele.append_nil, substFamAxCtxM]
+  | snoc Δ t ih => simp only [Tele.append_snoc, substFamAxCtxM, ih]
 
-theorem substFamAxCtx_get {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ n : Nat} (Γ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ 0 n) (v : Var n) :
-    (substFamAxCtx E₀ I Γ).get v = substFamAx E₀ I (Γ.get v) := by
+theorem substFamAxCtxM_get {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {k : Nat} (M : FamMap E₀ I k)
+    {ℓ n : Nat} (Γ : Ctx (famAxSigs ζ₀ ι.nlevels k) ℓ 0 n) (v : Var n) :
+    (substFamAxCtxM M Γ).get v = substFamAxM M (Γ.get v) := by
   induction Γ with
   | nil => exact v.elim0
   | snoc Γ t ih =>
     cases v using Fin.lastCases with
     | last =>
-      simp only [substFamAxCtx, Ctx.get_last, Expr.wk, Expr.wkFrom]
-      exact substFamAx_rename E₀ I (Ren.wkFrom _) t
+      simp only [substFamAxCtxM, Ctx.get_last, Expr.wk, Expr.wkFrom]
+      exact substFamAxM_rename M (Ren.wkFrom _) t
     | cast w =>
       have hne : w.val ≠ _ := Nat.ne_of_lt w.isLt
-      simp only [substFamAxCtx, Ctx.get, Fin.val_castSucc, hne, ↓reduceDIte, Expr.wk, Expr.wkFrom]
+      simp only [substFamAxCtxM, Ctx.get, Fin.val_castSucc, hne, ↓reduceDIte, Expr.wk, Expr.wkFrom]
       have hcast : w.castSucc.castLT (Nat.lt_of_le_of_ne (Nat.le_of_lt_succ w.castSucc.isLt) hne) = w :=
         Fin.ext rfl
-      rw [hcast, ih w, substFamAx_rename]
+      rw [hcast, ih w, substFamAxM_rename]
+
+/-- Backwards-compatible primary (`k = ι.nsorts`) expression translation. -/
+abbrev substFamAx {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) {ℓ n : Nat}
+    (e : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) : Expr (ζ₀.snoc (.inductive ι)) ℓ n :=
+  substFamAxM (famMapPrimary E₀ I) e
+
+/-- Backwards-compatible primary (`k = ι.nsorts`) telescope translation. -/
+abbrev substFamAxCtx {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) {ℓ a b : Nat}
+    (Δ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ a b) : Ctx (ζ₀.snoc (.inductive ι)) ℓ a b :=
+  substFamAxCtxM (famMapPrimary E₀ I) Δ
+
+theorem substFamAx_of_prefix {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+    {ℓ n : Nat} (e : Expr ζ₀ ℓ n) :
+    substFamAx E₀ I (e.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = e.map (.step .refl) :=
+  substFamAxM_of_prefix (famMapPrimary E₀ I) e
+
+theorem substFamAxCtx_of_prefix {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+    {ℓ a b : Nat} (Δ : Ctx ζ₀ ℓ a b) :
+    substFamAxCtx E₀ I (Δ.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = Δ.map (.step .refl) :=
+  substFamAxCtxM_of_prefix (famMapPrimary E₀ I) Δ
+
+theorem substFamAxCtx_append {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+    {ℓ a b c : Nat} (Γ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ a b)
+    (Δ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ b c) :
+    substFamAxCtx E₀ I (Γ ++ Δ) = substFamAxCtx E₀ I Γ ++ substFamAxCtx E₀ I Δ :=
+  substFamAxCtxM_append (famMapPrimary E₀ I) Γ Δ
 
 /-- `famIndTerm` contains no `.ctor .here` or `.recr .here` occurrences. -/
 theorem famIndTerm_noSelfCtorRecr {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
@@ -686,22 +744,22 @@ theorem substFamAx_noSelfCtorRecr {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀
   | .sort _ => trivial
   | .const η ls => by
     cases hc : classifyFamAxHead ζ₀ ι.nlevels ι.nsorts η with
-    | base _ => simp [substFamAx, hc, Expr.NoSelfCtorRecr]
+    | base _ => simp [substFamAx, substFamAxM, hc, Expr.NoSelfCtorRecr]
     | fam s =>
-      simp only [substFamAx, hc]
+      simp only [substFamAx, substFamAxM, famMapPrimary, hc]
       rw [Expr.wkClosed_eq_rename]
       exact (famIndTerm_noSelfCtorRecr E₀ I s ls).rename _
   | .ind η s ls ps is => by
-    simp only [substFamAx, Expr.NoSelfCtorRecr]
+    simp only [substFamAx, substFamAxM, Expr.NoSelfCtorRecr]
     exact ⟨fun p => substFamAx_noSelfCtorRecr E₀ I (ps p),
       fun i => substFamAx_noSelfCtorRecr E₀ I (is i)⟩
   | .ctor η s c ls ps fds recFds => by
-    simp only [substFamAx, Expr.NoSelfCtorRecr]
+    simp only [substFamAx, substFamAxM, Expr.NoSelfCtorRecr]
     exact ⟨fun p => substFamAx_noSelfCtorRecr E₀ I (ps p),
       fun f => substFamAx_noSelfCtorRecr E₀ I (fds f),
       fun r => substFamAx_noSelfCtorRecr E₀ I (recFds r)⟩
   | .recr η s ls l ps ms mins is maj => by
-    simp only [substFamAx, Expr.NoSelfCtorRecr]
+    simp only [substFamAx, substFamAxM, Expr.NoSelfCtorRecr]
     exact ⟨fun p => substFamAx_noSelfCtorRecr E₀ I (ps p),
       fun t => substFamAx_noSelfCtorRecr E₀ I (ms t),
       fun t c => substFamAx_noSelfCtorRecr E₀ I (mins t c),
@@ -893,76 +951,76 @@ theorem famIndTerm_noRec_typed {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {
 
 /-! ### 4. Main Bridge Theorem: `famAxEnv` → `DefeqNoRec E₀ I` -/
 
-private theorem substFamAx_paramType {ζ₀ : Sigs} {ι ι' : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+private theorem substFamAxM_paramType {ζ₀ : Sigs} {ι ι' : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat} (M : FamMap E₀ I kf)
     (η₀ : Head ζ₀ (.inductive ι')) {ℓ n : Nat} (ls : Fin ι'.nlevels → Level ℓ)
-    (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) (p : Fin ι'.nparams) :
-    substFamAx E₀ I (((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.paramType ls ps p) =
+    (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n) (p : Fin ι'.nparams) :
+    substFamAxM M (((M.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.paramType ls ps p) =
       ((E₀.snoc (.inductive I)).get (.there η₀)).block.paramType ls
-        (fun q => substFamAx E₀ I (ps q)) p := by
-  have hget := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) η₀
-  have hblk : ((famAxEnv E₀ I.params I.indices I.level).get
-      (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block =
-      (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+        (fun q => substFamAxM M (ps q)) p := by
+  have hget := famAxEnvAux_get_base E₀ I.params M.indices I.level kf (Nat.le_refl _) η₀
+  have hblk : ((M.env).get
+      (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block =
+      (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf) := by
     rw [hget]; cases E₀.get η₀; rfl
   have hblk1 : ((E₀.snoc (.inductive I)).get (.there η₀)).block =
       (E₀.get η₀).block.map (.step .refl) := by
     change ((E₀.get η₀).map (.step .refl)).block = _; cases E₀.get η₀; rfl
   rw [hblk, hblk1]
   unfold Inductive.paramType
-  simp only [Inductive.map, ctx_entry_map, ← substFamAx_subst, ← substFamAx_instL, substFamAx_of_prefix]
+  simp only [Inductive.map, ctx_entry_map, ← substFamAxM_subst, ← substFamAxM_instL, substFamAxM_of_prefix]
 
-private theorem substFamAx_allMotiveType {ζ₀ : Sigs} {ι ι' : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+private theorem substFamAxM_allMotiveType {ζ₀ : Sigs} {ι ι' : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat} (M : FamMap E₀ I kf)
     (η₀ : Head ζ₀ (.inductive ι')) {ℓ n : Nat} (ls : Fin ι'.nlevels → Level ℓ)
-    (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
+    (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
     (l : Level ℓ) (t : ι'.SortIdx) :
-    substFamAx E₀ I ((famAxEnv E₀ I.params I.indices I.level).allMotiveType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls ps l t) =
+    substFamAxM M ((M.env).allMotiveType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls ps l t) =
       (E₀.snoc (.inductive I)).allMotiveType (.there η₀) ls
-        (fun q => substFamAx E₀ I (ps q)) l t := by
-  let hpreF := famAxEnvPrefix E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
-  have hpreFsigs : hpreF.sigs = famAxPrefix ζ₀ ι.nlevels ι.nsorts :=
-    famAxEnvPrefix_sigs E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
-  have h1 : (E₀.allMotiveType η₀ ls (fun p => .var p) l t).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-      (famAxEnv E₀ I.params I.indices I.level).allMotiveType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls (fun p => .var p) l t := by
+        (fun q => substFamAxM M (ps q)) l t := by
+  let hpreF := famAxEnvPrefix E₀ I.params M.indices I.level kf (Nat.le_refl _)
+  have hpreFsigs : hpreF.sigs = famAxPrefix ζ₀ ι.nlevels kf :=
+    famAxEnvPrefix_sigs E₀ I.params M.indices I.level kf (Nat.le_refl _)
+  have h1 : (E₀.allMotiveType η₀ ls (fun p => .var p) l t).map (famAxPrefix ζ₀ ι.nlevels kf) =
+      (M.env).allMotiveType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls (fun p => .var p) l t := by
     have hm := Env.allMotiveType_map hpreF η₀ ls (fun p => .var p) l t
     rw [hpreFsigs] at hm
     exact hm
   have h2 : (E₀.allMotiveType η₀ ls (fun p => .var p) l t).map (.step .refl) =
       (E₀.snoc (.inductive I)).allMotiveType (.there η₀) ls (fun p => .var p) l t :=
     Env.allMotiveType_map (E₁ := E₀) (Env.Prefix.step (entry := .inductive I) .refl) η₀ ls (fun p => .var p) l t
-  have hsubL : (famAxEnv E₀ I.params I.indices I.level).allMotiveType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls ps l t =
-      ((famAxEnv E₀ I.params I.indices I.level).allMotiveType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls (fun p => .var p) l t).subst ps := by
+  have hsubL : (M.env).allMotiveType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls ps l t =
+      ((M.env).allMotiveType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls (fun p => .var p) l t).subst ps := by
     rw [Env.allMotiveType_subst]; rfl
   have hsubR : (E₀.snoc (.inductive I)).allMotiveType (.there η₀) ls
-        (fun q => substFamAx E₀ I (ps q)) l t =
+        (fun q => substFamAxM M (ps q)) l t =
       ((E₀.snoc (.inductive I)).allMotiveType (.there η₀) ls (fun p => .var p) l t).subst
-        (fun q => substFamAx E₀ I (ps q)) := by
+        (fun q => substFamAxM M (ps q)) := by
     rw [Env.allMotiveType_subst]; rfl
-  rw [hsubL, ← h1, ← substFamAx_subst, substFamAx_of_prefix, h2, hsubR]
+  rw [hsubL, ← h1, ← substFamAxM_subst, substFamAxM_of_prefix, h2, hsubR]
 
-private theorem substFamAx_allCaseFnType {ζ₀ : Sigs} {ι ι' : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+private theorem substFamAxM_allCaseFnType {ζ₀ : Sigs} {ι ι' : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat} (M : FamMap E₀ I kf)
     (η₀ : Head ζ₀ (.inductive ι')) {ℓ n : Nat} (ls : Fin ι'.nlevels → Level ℓ)
-    (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
-    (ms : ι'.SortIdx → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
+    (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
+    (ms : ι'.SortIdx → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
     (t : ι'.SortIdx) (c : Fin (ι'.allNctors t)) :
-    substFamAx E₀ I ((famAxEnv E₀ I.params I.indices I.level).allCaseFnType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls ps ms t c) =
+    substFamAxM M ((M.env).allCaseFnType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls ps ms t c) =
       (E₀.snoc (.inductive I)).allCaseFnType (.there η₀) ls
-        (fun q => substFamAx E₀ I (ps q)) (fun u => substFamAx E₀ I (ms u)) t c := by
-  let hpreF := famAxEnvPrefix E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
-  have hpreFsigs : hpreF.sigs = famAxPrefix ζ₀ ι.nlevels ι.nsorts :=
-    famAxEnvPrefix_sigs E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
+        (fun q => substFamAxM M (ps q)) (fun u => substFamAxM M (ms u)) t c := by
+  let hpreF := famAxEnvPrefix E₀ I.params M.indices I.level kf (Nat.le_refl _)
+  have hpreFsigs : hpreF.sigs = famAxPrefix ζ₀ ι.nlevels kf :=
+    famAxEnvPrefix_sigs E₀ I.params M.indices I.level kf (Nat.le_refl _)
   let psV {ζ : Sigs} : Fin ι'.nparams → Expr ζ ℓ ι'.motivesEnd :=
     fun p => .var ⟨p.val, by dsimp [IndSig.motivesEnd]; omega⟩
   let msV {ζ : Sigs} : ι'.SortIdx → Expr ζ ℓ ι'.motivesEnd := fun u =>
     match u with
     | .inl s' => .var ⟨ι'.nparams + s'.val, by dsimp [IndSig.motivesEnd]; omega⟩
     | .inr a' => .var ⟨ι'.nparams + ι'.nsorts + a'.val, by dsimp [IndSig.motivesEnd]; omega⟩
-  let sub1 : Subst (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ ι'.motivesEnd n := fun v =>
+  let sub1 : Subst (famAxSigs ζ₀ ι.nlevels kf) ℓ ι'.motivesEnd n := fun v =>
     if h1 : v.val < ι'.nparams then ps ⟨v.val, h1⟩
     else if h2 : v.val < ι'.nparams + ι'.nsorts then ms (.inl ⟨v.val - ι'.nparams, by omega⟩)
     else ms (.inr ⟨v.val - ι'.nparams - ι'.nsorts, by have hv := v.isLt; dsimp [IndSig.motivesEnd] at hv; omega⟩)
@@ -975,13 +1033,13 @@ private theorem substFamAx_allCaseFnType {ζ₀ : Sigs} {ι ι' : IndSig} (E₀ 
     | inr a' => simp [msV, sub1, show ¬ (ι'.nparams + ι'.nsorts + a'.val < ι'.nparams) by omega,
         show ¬ (ι'.nparams + ι'.nsorts + a'.val < ι'.nparams + ι'.nsorts) by omega,
         show ι'.nparams + ι'.nsorts + a'.val - ι'.nparams - ι'.nsorts = a'.val by omega]
-  have h1 : (E₀.allCaseFnType η₀ ls psV msV t c).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-      (famAxEnv E₀ I.params I.indices I.level).allCaseFnType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls psV msV t c := by
+  have h1 : (E₀.allCaseFnType η₀ ls psV msV t c).map (famAxPrefix ζ₀ ι.nlevels kf) =
+      (M.env).allCaseFnType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls psV msV t c := by
     have hm := Env.allCaseFnType_map hpreF η₀ ls psV msV t c
     rw [hpreFsigs] at hm
-    have hps : (fun p => (psV p).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = psV := funext fun _ => rfl
-    have hms : (fun u => (msV u).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = msV := by
+    have hps : (fun p => (psV p).map (famAxPrefix ζ₀ ι.nlevels kf)) = psV := funext fun _ => rfl
+    have hms : (fun u => (msV u).map (famAxPrefix ζ₀ ι.nlevels kf)) = msV := by
       funext u; cases u <;> rfl
     simpa only [hps, hms] using hm
   have h2 : (E₀.allCaseFnType η₀ ls psV msV t c).map (.step .refl) =
@@ -995,15 +1053,15 @@ private theorem substFamAx_allCaseFnType {ζ₀ : Sigs} {ι ι' : IndSig} (E₀ 
     have hs : hpre2.sigs = Sigs.Prefix.step (sig := .inductive ι) .refl := rfl
     rw [hps, hms, hs] at hm
     exact hm
-  have hsubL : (famAxEnv E₀ I.params I.indices I.level).allCaseFnType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls ps ms t c =
-      ((famAxEnv E₀ I.params I.indices I.level).allCaseFnType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls psV msV t c).subst sub1 := by
+  have hsubL : (M.env).allCaseFnType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls ps ms t c =
+      ((M.env).allCaseFnType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls psV msV t c).subst sub1 := by
     rw [Env.allCaseFnType_subst, hpsSub, hmsSub]
   have hsubR : (E₀.snoc (.inductive I)).allCaseFnType (.there η₀) ls
-        (fun q => substFamAx E₀ I (ps q)) (fun u => substFamAx E₀ I (ms u)) t c =
+        (fun q => substFamAxM M (ps q)) (fun u => substFamAxM M (ms u)) t c =
       ((E₀.snoc (.inductive I)).allCaseFnType (.there η₀) ls psV msV t c).subst
-        (fun v => substFamAx E₀ I (sub1 v)) := by
+        (fun v => substFamAxM M (sub1 v)) := by
     rw [Env.allCaseFnType_subst]
     congr 1
     · funext p; simp [psV, sub1, p.isLt]
@@ -1013,94 +1071,94 @@ private theorem substFamAx_allCaseFnType {ζ₀ : Sigs} {ι ι' : IndSig} (E₀ 
       | inr a' => simp [msV, sub1, show ¬ (ι'.nparams + ι'.nsorts + a'.val < ι'.nparams) by omega,
           show ¬ (ι'.nparams + ι'.nsorts + a'.val < ι'.nparams + ι'.nsorts) by omega,
           show ι'.nparams + ι'.nsorts + a'.val - ι'.nparams - ι'.nsorts = a'.val by omega]
-  rw [hsubL, ← h1, ← substFamAx_subst, substFamAx_of_prefix, h2, hsubR]
+  rw [hsubL, ← h1, ← substFamAxM_subst, substFamAxM_of_prefix, h2, hsubR]
 
-private theorem substFamAx_allIndexType {ζ₀ : Sigs} {ι ι' : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+private theorem substFamAxM_allIndexType {ζ₀ : Sigs} {ι ι' : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat} (M : FamMap E₀ I kf)
     (η₀ : Head ζ₀ (.inductive ι')) {ℓ n : Nat} (ls : Fin ι'.nlevels → Level ℓ)
     (s : ι'.SortIdx)
-    (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
-    (is : Fin (ι'.allNindices s) → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
+    (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
+    (is : Fin (ι'.allNindices s) → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
     (i : Fin (ι'.allNindices s)) :
-    substFamAx E₀ I ((famAxEnv E₀ I.params I.indices I.level).allIndexType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls s ps is i) =
+    substFamAxM M ((M.env).allIndexType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls s ps is i) =
       (E₀.snoc (.inductive I)).allIndexType (.there η₀) ls s
-        (fun q => substFamAx E₀ I (ps q)) (fun j => substFamAx E₀ I (is j)) i := by
-  let hpreF := famAxEnvPrefix E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
-  have hpreFsigs : hpreF.sigs = famAxPrefix ζ₀ ι.nlevels ι.nsorts :=
-    famAxEnvPrefix_sigs E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
+        (fun q => substFamAxM M (ps q)) (fun j => substFamAxM M (is j)) i := by
+  let hpreF := famAxEnvPrefix E₀ I.params M.indices I.level kf (Nat.le_refl _)
+  have hpreFsigs : hpreF.sigs = famAxPrefix ζ₀ ι.nlevels kf :=
+    famAxEnvPrefix_sigs E₀ I.params M.indices I.level kf (Nat.le_refl _)
   let psV {ζ : Sigs} : Fin ι'.nparams → Expr ζ ℓ (ι'.nparams + ι'.allNindices s) :=
     fun p => .var ⟨p.val, by omega⟩
   let isV {ζ : Sigs} : Fin (ι'.allNindices s) → Expr ζ ℓ (ι'.nparams + ι'.allNindices s) :=
     fun j => .var ⟨ι'.nparams + j.val, by omega⟩
-  have h1 : (E₀.allIndexType η₀ ls s psV isV i).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-      (famAxEnv E₀ I.params I.indices I.level).allIndexType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls s psV isV i := by
+  have h1 : (E₀.allIndexType η₀ ls s psV isV i).map (famAxPrefix ζ₀ ι.nlevels kf) =
+      (M.env).allIndexType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls s psV isV i := by
     have hm := Env.allIndexType_map hpreF η₀ ls s psV isV i
     rw [hpreFsigs] at hm
     exact hm
   have h2 : (E₀.allIndexType η₀ ls s psV isV i).map (.step .refl) =
       (E₀.snoc (.inductive I)).allIndexType (.there η₀) ls s psV isV i :=
     Env.allIndexType_map (E₁ := E₀) (Env.Prefix.step (entry := .inductive I) .refl) η₀ ls s psV isV i
-  have hsubL : (famAxEnv E₀ I.params I.indices I.level).allIndexType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls s ps is i =
-      ((famAxEnv E₀ I.params I.indices I.level).allIndexType
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls s psV isV i).subst (Fin.append ps is) := by
+  have hsubL : (M.env).allIndexType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls s ps is i =
+      ((M.env).allIndexType
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls s psV isV i).subst (Fin.append ps is) := by
     rw [Env.allIndexType_subst]
     congr 1
     · funext p; exact (Fin.append_left ps is p).symm
     · funext j; exact (Fin.append_right ps is j).symm
   have hsubR : (E₀.snoc (.inductive I)).allIndexType (.there η₀) ls s
-        (fun q => substFamAx E₀ I (ps q)) (fun j => substFamAx E₀ I (is j)) i =
+        (fun q => substFamAxM M (ps q)) (fun j => substFamAxM M (is j)) i =
       ((E₀.snoc (.inductive I)).allIndexType (.there η₀) ls s psV isV i).subst
-        (fun v => substFamAx E₀ I (Fin.append ps is v)) := by
+        (fun v => substFamAxM M (Fin.append ps is v)) := by
     rw [Env.allIndexType_subst]
     congr 1
     · funext p
       have hL : (Fin.append ps is (Fin.castAdd (ι'.allNindices s) p)) = ps p :=
         Fin.append_left ps is p
-      exact (congrArg (substFamAx E₀ I) hL).symm
+      exact (congrArg (substFamAxM M) hL).symm
     · funext j
       have hR : (Fin.append ps is (Fin.natAdd ι'.nparams j)) = is j :=
         Fin.append_right ps is j
-      exact (congrArg (substFamAx E₀ I) hR).symm
-  rw [hsubL, ← h1, ← substFamAx_subst, substFamAx_of_prefix, h2, hsubR]
+      exact (congrArg (substFamAxM M) hR).symm
+  rw [hsubL, ← h1, ← substFamAxM_subst, substFamAxM_of_prefix, h2, hsubR]
 
-private theorem substFamAx_recField_instantiatedType {ζ₀ : Sigs} {ι ι' : IndSig}
-    (E₀ : Env ζ₀) (I : Inductive ζ₀ ι) (η₀ : Head ζ₀ (.inductive ι'))
+private theorem substFamAxM_recField_instantiatedType {ζ₀ : Sigs} {ι ι' : IndSig}
+    {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat} (M : FamMap E₀ I kf) (η₀ : Head ζ₀ (.inductive ι'))
     {ℓ n : Nat} (s : Fin ι'.nsorts) (c : Fin (ι'.nctors s)) (ls : Fin ι'.nlevels → Level ℓ)
-    (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
-    (fds : Fin (ι'.ctors s c).nfields → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
+    (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
+    (fds : Fin (ι'.ctors s c).nfields → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
     (f : Fin (ι'.ctors s c).nrecFields) :
-    substFamAx E₀ I
-      (((((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.ctors s c).recursive f).instantiatedType
-        ((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls ps (Fin.append ps fds)) =
+    substFamAxM M
+      (((((M.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.ctors s c).recursive f).instantiatedType
+        ((M.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls ps (Fin.append ps fds)) =
       ((((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).recursive f).instantiatedType
         ((E₀.snoc (.inductive I)).get (.there η₀)).block (.there η₀) ls
-        (fun q => substFamAx E₀ I (ps q))
-        (Fin.append (fun q => substFamAx E₀ I (ps q)) (fun g => substFamAx E₀ I (fds g))) := by
-  have hget := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) η₀
-  have hblk : ((famAxEnv E₀ I.params I.indices I.level).get
-      (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block =
-      (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+        (fun q => substFamAxM M (ps q))
+        (Fin.append (fun q => substFamAxM M (ps q)) (fun g => substFamAxM M (fds g))) := by
+  have hget := famAxEnvAux_get_base E₀ I.params M.indices I.level kf (Nat.le_refl _) η₀
+  have hblk : ((M.env).get
+      (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block =
+      (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf) := by
     rw [hget]; cases E₀.get η₀; rfl
   have hblk1 : ((E₀.snoc (.inductive I)).get (.there η₀)).block =
       (E₀.get η₀).block.map (.step .refl) := by
     change ((E₀.get η₀).map (.step .refl)).block = _; cases E₀.get η₀; rfl
   have h1 : ((((E₀.get η₀).block.ctors s c).recursive f).instantiatedType
       (E₀.get η₀).block η₀ ls (fun p => .var ⟨p.val, by omega⟩)
-      (fun v => .var v)).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-    (((((famAxEnv E₀ I.params I.indices I.level).get
-      (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.ctors s c).recursive f).instantiatedType
-      ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block
-      (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls
+      (fun v => .var v)).map (famAxPrefix ζ₀ ι.nlevels kf) =
+    (((((M.env).get
+      (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.ctors s c).recursive f).instantiatedType
+      ((M.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block
+      (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls
       (fun p => .var ⟨p.val, by omega⟩) (fun v => .var v)) := by
     rw [hblk]
     exact RecField.instantiatedType_map (((E₀.get η₀).block.ctors s c).recursive f) (E₀.get η₀).block
-      (famAxPrefix ζ₀ ι.nlevels ι.nsorts) η₀ ls (fun p => .var ⟨p.val, by omega⟩) (fun v => .var v)
+      (famAxPrefix ζ₀ ι.nlevels kf) η₀ ls (fun p => .var ⟨p.val, by omega⟩) (fun v => .var v)
   have h2 : ((((E₀.get η₀).block.ctors s c).recursive f).instantiatedType
       (E₀.get η₀).block η₀ ls (fun p => .var ⟨p.val, by omega⟩)
       (fun v => .var v)).map (.step .refl) =
@@ -1110,16 +1168,16 @@ private theorem substFamAx_recField_instantiatedType {ζ₀ : Sigs} {ι ι' : In
     rw [hblk1]
     exact RecField.instantiatedType_map (((E₀.get η₀).block.ctors s c).recursive f) (E₀.get η₀).block
       (Sigs.Prefix.step .refl) η₀ ls (fun p => .var ⟨p.val, by omega⟩) (fun v => .var v)
-  have hsub1 : ((((famAxEnv E₀ I.params I.indices I.level).get
-      (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.ctors s c).recursive f).instantiatedType
-      ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block
-      (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls ps (Fin.append ps fds) =
-    (((((famAxEnv E₀ I.params I.indices I.level).get
-      (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.ctors s c).recursive f).instantiatedType
-      ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block
-      (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls
+  have hsub1 : ((((M.env).get
+      (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.ctors s c).recursive f).instantiatedType
+      ((M.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block
+      (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls ps (Fin.append ps fds) =
+    (((((M.env).get
+      (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.ctors s c).recursive f).instantiatedType
+      ((M.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block
+      (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls
       (fun p => .var ⟨p.val, by omega⟩) (fun v => .var v)).subst (Fin.append ps fds) := by
     rw [RecField.instantiatedType_subst]
     congr 1
@@ -1127,225 +1185,221 @@ private theorem substFamAx_recField_instantiatedType {ζ₀ : Sigs} {ι ι' : In
     exact (Fin.append_left ps fds p).symm
   have hsub2 : ((((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).recursive f).instantiatedType
       ((E₀.snoc (.inductive I)).get (.there η₀)).block (.there η₀) ls
-      (fun q => substFamAx E₀ I (ps q))
-      (Fin.append (fun q => substFamAx E₀ I (ps q)) (fun g => substFamAx E₀ I (fds g))) =
+      (fun q => substFamAxM M (ps q))
+      (Fin.append (fun q => substFamAxM M (ps q)) (fun g => substFamAxM M (fds g))) =
     (((((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).recursive f).instantiatedType
       ((E₀.snoc (.inductive I)).get (.there η₀)).block (.there η₀) ls
       (fun p => .var ⟨p.val, by omega⟩) (fun v => .var v)).subst
-      (Fin.append (fun q => substFamAx E₀ I (ps q)) (fun g => substFamAx E₀ I (fds g))) := by
+      (Fin.append (fun q => substFamAxM M (ps q)) (fun g => substFamAxM M (fds g))) := by
     rw [RecField.instantiatedType_subst]
     congr 1
     funext p
-    exact (Fin.append_left (fun q => substFamAx E₀ I (ps q)) (fun g => substFamAx E₀ I (fds g)) p).symm
-  rw [hsub1, ← h1, ← substFamAx_subst, substFamAx_of_prefix, h2, hsub2]
+    exact (Fin.append_left (fun q => substFamAxM M (ps q)) (fun g => substFamAxM M (fds g)) p).symm
+  rw [hsub1, ← h1, ← substFamAxM_subst, substFamAxM_of_prefix, h2, hsub2]
   congr 1; funext v; cases v using Fin.addCases <;> simp
 
-private theorem substFamAx_quotRelType {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
-    {ℓ n : Nat} (α : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) :
-    substFamAx E₀ I (Quot.relType α) = Quot.relType (substFamAx E₀ I α) := by
-  simp [Quot.relType, substFamAx]
+private theorem substFamAxM_quotRelType {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat} (M : FamMap E₀ I kf)
+    {ℓ n : Nat} (α : Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n) :
+    substFamAxM M (Quot.relType α) = Quot.relType (substFamAxM M α) := by
+  simp [Quot.relType, substFamAxM]
 
-private theorem substFamAx_quotCompatType {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+private theorem substFamAxM_quotCompatType {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι} {kf : Nat} (M : FamMap E₀ I kf)
     (η₀ : Head ζ₀ .quot) {ℓ n : Nat} (l₂ : Level ℓ)
-    (α r β f : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) :
-    substFamAx E₀ I (Quot.compatType ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).eqHead l₂ α r β f) =
+    (α r β f : Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n) :
+    substFamAxM M (Quot.compatType ((M.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).eqHead l₂ α r β f) =
       Quot.compatType ((E₀.snoc (.inductive I)).get (.there η₀)).eqHead l₂
-        (substFamAx E₀ I α) (substFamAx E₀ I r) (substFamAx E₀ I β) (substFamAx E₀ I f) := by
-  have hget := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) η₀
-  have heqH : ((famAxEnv E₀ I.params I.indices I.level).get
-      (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).eqHead =
-      (E₀.get η₀).eqHead.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+        (substFamAxM M α) (substFamAxM M r) (substFamAxM M β) (substFamAxM M f) := by
+  have hget := famAxEnvAux_get_base E₀ I.params M.indices I.level kf (Nat.le_refl _) η₀
+  have heqH : ((M.env).get
+      (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).eqHead =
+      (E₀.get η₀).eqHead.map (famAxPrefix ζ₀ ι.nlevels kf) := by
     rw [hget]; cases E₀.get η₀; rfl
   have heqH1 : ((E₀.snoc (.inductive I)).get (.there η₀)).eqHead =
       .there (E₀.get η₀).eqHead := by
     change ((E₀.get η₀).map (.step .refl)).eqHead = _; cases E₀.get η₀; rfl
   rw [heqH, heqH1]
   unfold Quot.compatType Quot.eqApp
-  simp only [Expr.appList, List.foldl, substFamAx, unstepFamAxHead_base, substFamAx_wk]
+  simp only [Expr.appList, List.foldl, substFamAxM, unstepFamAxHead_base, substFamAxM_wk]
   congr 1; congr 1; congr 1; congr 1
   · funext p
     cases p using Fin.cases with
-    | zero => simp [substFamAx_wk]
+    | zero => simp [substFamAxM_wk]
     | succ q =>
       cases q using Fin.cases with
-      | zero => simp [substFamAx, substFamAx_wk]
+      | zero => simp [substFamAxM, substFamAxM_wk]
       | succ u => exact u.elim0
   · funext i
     cases i using Fin.cases with
-    | zero => simp [substFamAx, substFamAx_wk]
+    | zero => simp [substFamAxM, substFamAxM_wk]
     | succ u => exact u.elim0
 
 /-- **Main Bridge (`famAx_to_noRec`):** every `Defeq` derivation in the family-only axiom world
-`famAxEnv E₀ I.params I.indices I.level` translates directly into `DefeqNoRec E₀ I` under
-`substFamAx E₀ I`, requiring ONLY `TeleWF` of `I.params` and `I.indices` (not `InductiveBlockWF`). -/
-theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
-    (hp : TeleWF E₀ (fun _ => True) .nil I.params)
-    (hi : ∀ s, TeleWF E₀ (fun _ => True) I.params (I.indices s))
-    {ℓ n : Nat} {Γ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ 0 n}
-    {e₁ e₂ t : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n}
-    (h : (famAxEnv E₀ I.params I.indices I.level)[Γ] ⊢ e₁ ≡ e₂ : t) :
-    DefeqNoRec E₀ I (substFamAxCtx E₀ I Γ)
-      (substFamAx E₀ I e₁) (substFamAx E₀ I e₂) (substFamAx E₀ I t) := by
+`T.env` translates directly into `DefeqNoRec E₀ I` under
+`substFamAxM T.toFamMap`, requiring ONLY `TeleWF` of `I.params` and `I.indices` (not `InductiveBlockWF`). -/
+theorem famAxTarget_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {kf : Nat} (T : FamTarget E₀ I kf)
+    {ℓ n : Nat} {Γ : Ctx (famAxSigs ζ₀ ι.nlevels kf) ℓ 0 n}
+    {e₁ e₂ t : Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n}
+    (h : T.env[Γ] ⊢ e₁ ≡ e₂ : t) :
+    DefeqNoRec E₀ I (substFamAxCtxM T.toFamMap Γ)
+      (substFamAxM T.toFamMap e₁) (substFamAxM T.toFamMap e₂) (substFamAxM T.toFamMap t) := by
   induction h with
   | @var n Γ v l _ ih =>
-    rw [← substFamAxCtx_get E₀ I Γ v] at ih ⊢
+    rw [← substFamAxCtxM_get T.toFamMap Γ v] at ih ⊢
     exact .var ih
   | symm _ ih => exact .symm ih
   | trans _ _ ih₁ ih₂ => exact .trans ih₁ ih₂
   | sortDF => exact .sortDF
   | @constDF n nl kind Γ η ls l _ _ iht =>
-    cases hc : classifyFamAxHead ζ₀ ι.nlevels ι.nsorts η with
+    cases hc : classifyFamAxHead ζ₀ ι.nlevels kf η with
     | base η₀ =>
-      have hget := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) η₀
-      have hct : ((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).constType =
-          (E₀.get η₀).constType.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+      have hget := famAxEnvAux_get_base E₀ I.params T.indices I.level kf (Nat.le_refl _) η₀
+      have hct : ((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).constType =
+          (E₀.get η₀).constType.map (famAxPrefix ζ₀ ι.nlevels kf) := by
         rw [hget]; cases E₀.get η₀ <;> rfl
       have hct1 : ((E₀.snoc (.inductive I)).get (.there η₀)).constType =
           (E₀.get η₀).constType.map (.step .refl) := by
         change ((E₀.get η₀).map (.step .refl)).constType = _
         cases E₀.get η₀ <;> rfl
-      have htyEq : substFamAx E₀ I (((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).constType{ls}.wkClosed (n := n)) =
+      have htyEq : substFamAxM T.toFamMap (((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).constType{ls}.wkClosed (n := n)) =
           ((E₀.snoc (.inductive I)).get (.there η₀)).constType{ls}.wkClosed (n := n) := by
-        rw [hct, hct1, Expr.wkClosed_eq_rename, ← substFamAx_rename, ← substFamAx_instL,
-          substFamAx_of_prefix, Expr.wkClosed_eq_rename]
-      simp only [substFamAx, hc]
+        rw [hct, hct1, Expr.wkClosed_eq_rename, ← substFamAxM_rename, ← substFamAxM_instL,
+          substFamAxM_of_prefix, Expr.wkClosed_eq_rename]
+      simp only [substFamAxM, hc]
       rw [htyEq] at iht ⊢
       exact DefeqR.constDF iht trivial
     | fam s =>
-      have hct := famAxEnvAux_get_fam E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) s
-      have htyEq : substFamAx E₀ I (((famAxEnv E₀ I.params I.indices I.level).get
-          (famAxHeadOf ζ₀ ι.nlevels ι.nsorts s)).constType{ls}.wkClosed (n := n)) =
-          (((I.params ++ I.indices s).pi (.sort I.level)).map (.step .refl)){ls}.wkClosed (n := n) := by
-        rw [hct, Expr.wkClosed_eq_rename, ← substFamAx_rename, ← substFamAx_instL,
-          substFamAx_of_prefix, Expr.wkClosed_eq_rename]
+      have hct := famAxEnvAux_get_fam E₀ I.params T.indices I.level kf (Nat.le_refl _) s
+      have htyEq : substFamAxM T.toFamMap (((T.env).get
+          (famAxHeadOf ζ₀ ι.nlevels kf s)).constType{ls}.wkClosed (n := n)) =
+          (((I.params ++ T.indices s).pi (.sort I.level)).map (.step .refl)){ls}.wkClosed (n := n) := by
+        rw [hct, Expr.wkClosed_eq_rename, ← substFamAxM_rename, ← substFamAxM_instL,
+          substFamAxM_of_prefix, Expr.wkClosed_eq_rename]
         rfl
-      simp only [substFamAx, hc]
+      simp only [substFamAxM, hc]
       rw [htyEq]
-      exact famIndTerm_noRec_typed hp hi (substFamAxCtx E₀ I Γ) s ls
+      exact T.term_noRec_typed s (substFamAxCtxM T.toFamMap Γ) ls
   | @indDF n Γ ι' η s ls ps₁ ps₂ is₁ is₂ _ _ _ ihps ihis =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    have hget := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) η₀
-    have hblk : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block =
-        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+    have hget := famAxEnvAux_get_base E₀ I.params T.indices I.level kf (Nat.le_refl _) η₀
+    have hblk : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block =
+        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf) := by
       rw [hget]; cases E₀.get η₀; rfl
     have hblk1 : ((E₀.snoc (.inductive I)).get (.there η₀)).block =
         (E₀.get η₀).block.map (.step .refl) := by
       change ((E₀.get η₀).map (.step .refl)).block = _
       cases E₀.get η₀; rfl
-    have hpt := substFamAx_paramType E₀ I η₀ ls ps₁
-    have hit : ∀ i, substFamAx E₀ I (((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.indexType ls s ps₁ is₁ i) =
+    have hpt := substFamAxM_paramType T.toFamMap η₀ ls ps₁
+    have hit : ∀ i, substFamAxM T.toFamMap (((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.indexType ls s ps₁ is₁ i) =
         ((E₀.snoc (.inductive I)).get (.there η₀)).block.indexType ls s
-          (fun q => substFamAx E₀ I (ps₁ q)) (fun j => substFamAx E₀ I (is₁ j)) i := fun i => by
+          (fun q => substFamAxM T.toFamMap (ps₁ q)) (fun j => substFamAxM T.toFamMap (is₁ j)) i := fun i => by
       rw [hblk, hblk1]
       unfold Inductive.indexType
-      simp only [Inductive.map, Ctx.proj_eq_entry, ctx_entry_map, ← substFamAx_subst,
-        ← substFamAx_instL, substFamAx_of_prefix]
+      simp only [Inductive.map, Ctx.proj_eq_entry, ctx_entry_map, ← substFamAxM_subst,
+        ← substFamAxM_instL, substFamAxM_of_prefix]
       congr 1; funext v
       cases v using Fin.addCases with
       | left q => simp [Fin.append_left]
       | right j => simp [Fin.append_right]
-    simp only [substFamAx, unstepFamAxHead_base]
-    have hlv : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.level =
+    simp only [substFamAxM, unstepFamAxHead_base]
+    have hlv : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.level =
         ((E₀.snoc (.inductive I)).get (.there η₀)).block.level := by
       rw [hblk, hblk1]; rfl
     rw [hlv]
     exact DefeqR.indDF (fun p => hpt p ▸ ihps p) (fun i => hit i ▸ ihis i) trivial
   | @ctorDF n Γ ι' η s c ls ps₁ ps₂ fds₁ fds₂ recFds₁ recFds₂ fLv rLv _ _ _ _ _ _ _ ihps ihf ihr ihft ihrt iht =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    have hget := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) η₀
-    have hblk : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block =
-        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+    have hget := famAxEnvAux_get_base E₀ I.params T.indices I.level kf (Nat.le_refl _) η₀
+    have hblk : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block =
+        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf) := by
       rw [hget]; cases E₀.get η₀; rfl
     have hblk1 : ((E₀.snoc (.inductive I)).get (.there η₀)).block =
         (E₀.get η₀).block.map (.step .refl) := by
       change ((E₀.get η₀).map (.step .refl)).block = _
       cases E₀.get η₀; rfl
-    have hpt := substFamAx_paramType E₀ I η₀ ls ps₁
-    have hord : ∀ f, substFamAx E₀ I
-        (((((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.ctors s c).ordinary f).type{ls}.subst
+    have hpt := substFamAxM_paramType T.toFamMap η₀ ls ps₁
+    have hord : ∀ f, substFamAxM T.toFamMap
+        (((((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.ctors s c).ordinary f).type{ls}.subst
           (Fin.append ps₁ fun previous : Fin f.val => fds₁ (previous.castLE f.isLt.le))) =
         ((((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).ordinary f).type{ls}.subst
-          (Fin.append (fun q => substFamAx E₀ I (ps₁ q)) fun previous : Fin f.val =>
-            substFamAx E₀ I (fds₁ (previous.castLE f.isLt.le))) := fun f => by
+          (Fin.append (fun q => substFamAxM T.toFamMap (ps₁ q)) fun previous : Fin f.val =>
+            substFamAxM T.toFamMap (fds₁ (previous.castLE f.isLt.le))) := fun f => by
       rw [hblk, hblk1]
-      simp only [Inductive.map, Ctor.map, Field.map, ← substFamAx_subst, ← substFamAx_instL, substFamAx_of_prefix]
+      simp only [Inductive.map, Ctor.map, Field.map, ← substFamAxM_subst, ← substFamAxM_instL, substFamAxM_of_prefix]
       congr 1; funext v; cases v using Fin.addCases <;> simp [Fin.append_left, Fin.append_right]
-    have hrecT := substFamAx_recField_instantiatedType E₀ I η₀ s c ls ps₁ fds₁
-    have hofe : ∀ (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
-        (fds : Fin (ι'.ctors s c).nfields → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) f,
-        substFamAx E₀ I
-        ((((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.ctors s c).ordinaryFieldExpr ls ps fds f) =
+    have hrecT := substFamAxM_recField_instantiatedType T.toFamMap η₀ s c ls ps₁ fds₁
+    have hofe : ∀ (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
+        (fds : Fin (ι'.ctors s c).nfields → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n) f,
+        substFamAxM T.toFamMap
+        ((((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.ctors s c).ordinaryFieldExpr ls ps fds f) =
         (((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).ordinaryFieldExpr ls
-          (fun q => substFamAx E₀ I (ps q)) (fun g => substFamAx E₀ I (fds g)) f := fun ps fds f => by
+          (fun q => substFamAxM T.toFamMap (ps q)) (fun g => substFamAxM T.toFamMap (fds g)) f := fun ps fds f => by
       rw [hblk, hblk1]
       simp only [Ctor.ordinaryFieldExpr, Inductive.map, Ctor.map, Field.map,
-        ← substFamAx_subst, ← substFamAx_instL, substFamAx_of_prefix]
+        ← substFamAxM_subst, ← substFamAxM_instL, substFamAxM_of_prefix]
       congr 1; funext v; cases v using Fin.addCases <;> simp [Fin.append_left, Fin.append_right]
-    have hrfe : ∀ (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
-        (fds : Fin (ι'.ctors s c).nfields → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) f,
-        substFamAx E₀ I
-        ((((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.ctors s c).recursiveFieldExpr
-          ((famAxEnv E₀ I.params I.indices I.level).get
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls ps fds f) =
+    have hrfe : ∀ (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
+        (fds : Fin (ι'.ctors s c).nfields → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n) f,
+        substFamAxM T.toFamMap
+        ((((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.ctors s c).recursiveFieldExpr
+          ((T.env).get
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls ps fds f) =
         (((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).recursiveFieldExpr
           ((E₀.snoc (.inductive I)).get (.there η₀)).block (.there η₀) ls
-          (fun q => substFamAx E₀ I (ps q)) (fun g => substFamAx E₀ I (fds g)) f := fun ps fds f =>
-      substFamAx_recField_instantiatedType E₀ I η₀ s c ls ps fds f
-    have hti : ∀ (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
-        (fds : Fin (ι'.ctors s c).nfields → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n) i,
-        substFamAx E₀ I
-        ((((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.ctors s c).targetIndex ls ps fds i) =
+          (fun q => substFamAxM T.toFamMap (ps q)) (fun g => substFamAxM T.toFamMap (fds g)) f := fun ps fds f =>
+      substFamAxM_recField_instantiatedType T.toFamMap η₀ s c ls ps fds f
+    have hti : ∀ (ps : Fin ι'.nparams → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
+        (fds : Fin (ι'.ctors s c).nfields → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n) i,
+        substFamAxM T.toFamMap
+        ((((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.ctors s c).targetIndex ls ps fds i) =
         (((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).targetIndex ls
-          (fun q => substFamAx E₀ I (ps q)) (fun g => substFamAx E₀ I (fds g)) i := fun ps fds i => by
+          (fun q => substFamAxM T.toFamMap (ps q)) (fun g => substFamAxM T.toFamMap (fds g)) i := fun ps fds i => by
       rw [hblk, hblk1]
       simp only [Ctor.targetIndex, Inductive.map, Ctor.map,
-        ← substFamAx_subst, ← substFamAx_instL, substFamAx_of_prefix]
+        ← substFamAxM_subst, ← substFamAxM_instL, substFamAxM_of_prefix]
       congr 1; funext v; cases v using Fin.addCases <;> simp [Fin.append_left, Fin.append_right]
-    simp only [substFamAx, unstepFamAxHead_base] at iht ⊢
-    have hlv : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.level =
+    simp only [substFamAxM, unstepFamAxHead_base] at iht ⊢
+    have hlv : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.level =
         ((E₀.snoc (.inductive I)).get (.there η₀)).block.level := by rw [hblk, hblk1]; rfl
-    have hti1 : (fun i => substFamAx E₀ I
-        ((((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.ctors s c).targetIndex ls ps₁ fds₁ i)) =
+    have hti1 : (fun i => substFamAxM T.toFamMap
+        ((((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.ctors s c).targetIndex ls ps₁ fds₁ i)) =
         (((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).targetIndex ls
-          (fun q => substFamAx E₀ I (ps₁ q)) (fun g => substFamAx E₀ I (fds₁ g)) := funext (hti ps₁ fds₁)
-    have hti2 : (fun i => substFamAx E₀ I
-        ((((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.ctors s c).targetIndex ls ps₂ fds₂ i)) =
+          (fun q => substFamAxM T.toFamMap (ps₁ q)) (fun g => substFamAxM T.toFamMap (fds₁ g)) := funext (hti ps₁ fds₁)
+    have hti2 : (fun i => substFamAxM T.toFamMap
+        ((((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.ctors s c).targetIndex ls ps₂ fds₂ i)) =
         (((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).targetIndex ls
-          (fun q => substFamAx E₀ I (ps₂ q)) (fun g => substFamAx E₀ I (fds₂ g)) := funext (hti ps₂ fds₂)
+          (fun q => substFamAxM T.toFamMap (ps₂ q)) (fun g => substFamAxM T.toFamMap (fds₂ g)) := funext (hti ps₂ fds₂)
     rw [hti1]
     exact DefeqR.ctorDF
       (fun p => hpt p ▸ ihps p)
       (fun f => hord f ▸ ihf f)
       (fun f => hrecT f ▸ ihr f)
-      (fun f => by simpa only [substFamAx, hofe] using ihft f)
-      (fun f => by simpa only [substFamAx, hrfe] using ihrt f)
+      (fun f => by simpa only [substFamAxM, hofe] using ihft f)
+      (fun f => by simpa only [substFamAxM, hrfe] using ihrt f)
       (by rwa [hti1, hti2, hlv] at iht)
       trivial
   | @recrDF n Γ ι' η s ls l ps₁ ps₂ ms₁ ms₂ mins₁ mins₂ is₁ is₂ maj₁ maj₂ hal _ _ _ _ _ _ _
       ihps ihms ihmins ihis ihmaj ihres =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    let hpreF := famAxEnvPrefix E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
-    have hpreFsigs : hpreF.sigs = famAxPrefix ζ₀ ι.nlevels ι.nsorts :=
-      famAxEnvPrefix_sigs E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
-    have hget := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) η₀
-    have hblk : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block =
-        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+    have hget := famAxEnvAux_get_base E₀ I.params T.indices I.level kf (Nat.le_refl _) η₀
+    have hblk : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block =
+        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf) := by
       rw [hget]; cases E₀.get η₀; rfl
     have hblk1 : ((E₀.snoc (.inductive I)).get (.there η₀)).block =
         (E₀.get η₀).block.map (.step .refl) := by
@@ -1355,63 +1409,63 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
       rw [hblk1, Inductive.recAllowed_map]
       rw [hblk, Inductive.recAllowed_map] at hal
       exact hal
-    have hpt := substFamAx_paramType E₀ I η₀ ls ps₁
-    have hmot := substFamAx_allMotiveType E₀ I η₀ ls ps₁ l
-    have hcase := substFamAx_allCaseFnType E₀ I η₀ ls ps₁ ms₁
-    have hidx := substFamAx_allIndexType E₀ I η₀ ls s ps₁ is₁
-    have hsortT : substFamAx E₀ I
-        (((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.sortType
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) s ls ps₁ is₁) =
+    have hpt := substFamAxM_paramType T.toFamMap η₀ ls ps₁
+    have hmot := substFamAxM_allMotiveType T.toFamMap η₀ ls ps₁ l
+    have hcase := substFamAxM_allCaseFnType T.toFamMap η₀ ls ps₁ ms₁
+    have hidx := substFamAxM_allIndexType T.toFamMap η₀ ls s ps₁ is₁
+    have hsortT : substFamAxM T.toFamMap
+        (((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.sortType
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) s ls ps₁ is₁) =
         ((E₀.snoc (.inductive I)).get (.there η₀)).block.sortType (.there η₀) s ls
-          (fun q => substFamAx E₀ I (ps₁ q)) (fun j => substFamAx E₀ I (is₁ j)) := by
+          (fun q => substFamAxM T.toFamMap (ps₁ q)) (fun j => substFamAxM T.toFamMap (is₁ j)) := by
       cases s with
-      | inl s₀ => simp [Inductive.sortType, substFamAx, unstepFamAxHead_base]
+      | inl s₀ => simp [Inductive.sortType, substFamAxM, unstepFamAxHead_base]
       | inr a₀ =>
         let psV {ζ : Sigs} : Fin ι'.nparams → Expr ζ ℓ (ι'.nparams + ι'.auxNindices a₀) :=
           fun p => .var ⟨p.val, by omega⟩
         let isV {ζ : Sigs} : Fin (ι'.auxNindices a₀) → Expr ζ ℓ (ι'.nparams + ι'.auxNindices a₀) :=
           fun j => .var ⟨ι'.nparams + j.val, by omega⟩
         have h1 : ((E₀.get η₀).block.sortType η₀ (.inr a₀) ls psV isV).map
-            (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-            ((famAxEnv E₀ I.params I.indices I.level).get
-              (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.sortType
-              (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) (.inr a₀) ls psV isV := by
+            (famAxPrefix ζ₀ ι.nlevels kf) =
+            ((T.env).get
+              (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.sortType
+              (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) (.inr a₀) ls psV isV := by
           rw [hblk]
-          exact Inductive.sortType_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels ι.nsorts) ls psV
+          exact Inductive.sortType_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels kf) ls psV
             η₀ (.inr a₀) isV
         have h2 : ((E₀.get η₀).block.sortType η₀ (.inr a₀) ls psV isV).map (.step .refl) =
             ((E₀.snoc (.inductive I)).get (.there η₀)).block.sortType (.there η₀) (.inr a₀) ls psV isV := by
           rw [hblk1]
           exact Inductive.sortType_map (E₀.get η₀).block (Sigs.Prefix.step (sig := .inductive ι) .refl)
             ls psV η₀ (.inr a₀) isV
-        have hsubL : ((famAxEnv E₀ I.params I.indices I.level).get
-              (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.sortType
-              (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) (.inr a₀) ls ps₁ is₁ =
-            (((famAxEnv E₀ I.params I.indices I.level).get
-              (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.sortType
-              (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) (.inr a₀) ls psV isV).subst
+        have hsubL : ((T.env).get
+              (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.sortType
+              (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) (.inr a₀) ls ps₁ is₁ =
+            (((T.env).get
+              (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.sortType
+              (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) (.inr a₀) ls psV isV).subst
               (Fin.append ps₁ is₁) := by
           rw [Inductive.sortType_subst]; congr 1
           · funext p; exact (Fin.append_left ps₁ is₁ p).symm
           · funext j; exact (Fin.append_right ps₁ is₁ j).symm
         have hsubR : ((E₀.snoc (.inductive I)).get (.there η₀)).block.sortType (.there η₀) (.inr a₀) ls
-              (fun q => substFamAx E₀ I (ps₁ q)) (fun j => substFamAx E₀ I (is₁ j)) =
+              (fun q => substFamAxM T.toFamMap (ps₁ q)) (fun j => substFamAxM T.toFamMap (is₁ j)) =
             (((E₀.snoc (.inductive I)).get (.there η₀)).block.sortType (.there η₀) (.inr a₀) ls psV isV).subst
-              (fun v => substFamAx E₀ I (Fin.append ps₁ is₁ v)) := by
+              (fun v => substFamAxM T.toFamMap (Fin.append ps₁ is₁ v)) := by
           rw [Inductive.sortType_subst]; congr 1
-          · funext p; exact (congrArg (substFamAx E₀ I) (Fin.append_left ps₁ is₁ p)).symm
-          · funext j; exact (congrArg (substFamAx E₀ I) (Fin.append_right ps₁ is₁ j)).symm
-        rw [hsubL, ← h1, ← substFamAx_subst, substFamAx_of_prefix, h2, hsubR]
-    have hmres : ∀ (ms : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
-        (is : Fin (ι'.allNindices s) → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n)
-        (maj : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n),
-        substFamAx E₀ I (Inductive.motiveResult ms is maj) =
-        Inductive.motiveResult (substFamAx E₀ I ms) (fun j => substFamAx E₀ I (is j))
-          (substFamAx E₀ I maj) := fun ms is maj => by
+          · funext p; exact (congrArg (substFamAxM T.toFamMap) (Fin.append_left ps₁ is₁ p)).symm
+          · funext j; exact (congrArg (substFamAxM T.toFamMap) (Fin.append_right ps₁ is₁ j)).symm
+        rw [hsubL, ← h1, ← substFamAxM_subst, substFamAxM_of_prefix, h2, hsubR]
+    have hmres : ∀ (ms : Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
+        (is : Fin (ι'.allNindices s) → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n)
+        (maj : Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n),
+        substFamAxM T.toFamMap (Inductive.motiveResult ms is maj) =
+        Inductive.motiveResult (substFamAxM T.toFamMap ms) (fun j => substFamAxM T.toFamMap (is j))
+          (substFamAxM T.toFamMap maj) := fun ms is maj => by
       unfold Inductive.motiveResult
-      simp only [substFamAx, substFamAx_apps]
-    simp only [substFamAx, unstepFamAxHead_base, hmres] at ihres ⊢
+      simp only [substFamAxM, substFamAxM_apps]
+    simp only [substFamAxM, unstepFamAxHead_base, hmres] at ihres ⊢
     exact DefeqR.recrDF hal'
       (fun p => hpt p ▸ ihps p)
       (fun t => hmot t ▸ ihms t)
@@ -1420,7 +1474,7 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
       (hsortT ▸ ihmaj)
       ihres trivial
   | appDF _ _ _ _ _ iht iht' ihf iha ihres =>
-    simp only [← substFamAx_inst] at ihres ⊢
+    simp only [← substFamAxM_inst] at ihres ⊢
     exact .appDF iht iht' ihf iha ihres
   | lamDF _ _ _ _ _ iht iht' iht₂' ihe₁ ihe₂ =>
     exact .lamDF iht iht' iht₂' ihe₁ ihe₂
@@ -1429,20 +1483,20 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
   | defeqDF _ _ iht ihe =>
     exact .defeqDF iht ihe
   | beta _ _ _ _ _ _ iht iht' ihe' ihe ihte ihee =>
-    simp only [← substFamAx_inst] at ihte ihee ⊢
+    simp only [← substFamAxM_inst] at ihte ihee ⊢
     exact .beta iht iht' ihe' ihe ihte ihee
   | zeta _ _ _ _ iht ihv ihr ihe =>
-    simp only [← substFamAx_inst] at ihe ⊢
+    simp only [← substFamAxM_inst] at ihe ⊢
     exact .zeta iht ihv ihr ihe
   | eta _ _ _ _ _ iht iht' ihtw ihew ihe =>
-    simp only [substFamAx, substFamAx_wk, substFamAx_wkFrom] at ihtw ihew ⊢
+    simp only [substFamAxM, substFamAxM_wk, substFamAxM_wkFrom] at ihtw ihew ⊢
     exact .eta iht iht' ihtw ihew ihe
   | @etaStruct n Γ ι' η s c ls ps is maj hs _ _ _ _ ihps ihmaj ihreb =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    have hget := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) η₀
-    have hblk : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block =
-        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+    have hget := famAxEnvAux_get_base E₀ I.params T.indices I.level kf (Nat.le_refl _) η₀
+    have hblk : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block =
+        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf) := by
       rw [hget]; cases E₀.get η₀; rfl
     have hblk1 : ((E₀.snoc (.inductive I)).get (.there η₀)).block =
         (E₀.get η₀).block.map (.step .refl) := by
@@ -1453,34 +1507,34 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
       exact ⟨hs.ctor_unique, hs.no_nested, hs.no_indices, hs.no_recursive, hs.projectable⟩
     have hs1 : ((E₀.snoc (.inductive I)).get (.there η₀)).block.IsStructure s c := by
       rw [hblk1]; exact hs0.map (.step .refl)
-    have hpt := substFamAx_paramType E₀ I η₀ ls ps
-    have hreb : substFamAx E₀ I
-        (hs.rebuildTerm (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls ps maj) =
-        hs1.rebuildTerm (.there η₀) ls (fun q => substFamAx E₀ I (ps q)) (substFamAx E₀ I maj) := by
+    have hpt := substFamAxM_paramType T.toFamMap η₀ ls ps
+    have hreb : substFamAxM T.toFamMap
+        (hs.rebuildTerm (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls ps maj) =
+        hs1.rebuildTerm (.there η₀) ls (fun q => substFamAxM T.toFamMap (ps q)) (substFamAxM T.toFamMap maj) := by
       let psV {ζ : Sigs} : Fin ι'.nparams → Expr ζ ℓ (ι'.nparams + 1) := fun p => .var ⟨p.val, by omega⟩
       let majV {ζ : Sigs} : Expr ζ ℓ (ι'.nparams + 1) := .var (Fin.last ι'.nparams)
-      have h1 : (hs0.rebuildTerm η₀ ls psV majV).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-          hs.rebuildTerm (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls psV majV := by
+      have h1 : (hs0.rebuildTerm η₀ ls psV majV).map (famAxPrefix ζ₀ ι.nlevels kf) =
+          hs.rebuildTerm (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls psV majV := by
         simp [hblk, psV, majV]
       have h2 : (hs0.rebuildTerm η₀ ls psV majV).map (.step .refl) =
           hs1.rebuildTerm (.there η₀) ls psV majV := by
         simp [hblk1, psV, majV]; rfl
-      have hsub1 : hs.rebuildTerm (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls ps maj =
-          (hs.rebuildTerm (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls psV majV).subst
+      have hsub1 : hs.rebuildTerm (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls ps maj =
+          (hs.rebuildTerm (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls psV majV).subst
             (Subst.extend ps maj) := by
         rw [Inductive.IsStructure.rebuildTerm_subst]
         congr 1
         · funext p; exact (Subst.extend_castSucc ps maj p).symm
         · simp [majV, Subst.extend_last]
-      have hsub2 : hs1.rebuildTerm (.there η₀) ls (fun q => substFamAx E₀ I (ps q)) (substFamAx E₀ I maj) =
+      have hsub2 : hs1.rebuildTerm (.there η₀) ls (fun q => substFamAxM T.toFamMap (ps q)) (substFamAxM T.toFamMap maj) =
           (hs1.rebuildTerm (.there η₀) ls psV majV).subst
-            (fun v => substFamAx E₀ I (Subst.extend ps maj v)) := by
+            (fun v => substFamAxM T.toFamMap (Subst.extend ps maj v)) := by
         rw [Inductive.IsStructure.rebuildTerm_subst]
         congr 1
-        · funext p; exact (congrArg (substFamAx E₀ I) (Subst.extend_castSucc ps maj p)).symm
+        · funext p; exact (congrArg (substFamAxM T.toFamMap) (Subst.extend_castSucc ps maj p)).symm
         · simp [majV, Subst.extend_last]
-      rw [hsub1, ← h1, ← substFamAx_subst, substFamAx_of_prefix, h2, hsub2]
-    simp only [substFamAx, unstepFamAxHead_base] at ihmaj ihreb ⊢
+      rw [hsub1, ← h1, ← substFamAxM_subst, substFamAxM_of_prefix, h2, hsub2]
+    simp only [substFamAxM, unstepFamAxHead_base] at ihmaj ihreb ⊢
     rw [hreb] at ihreb ⊢
     exact DefeqR.etaStruct hs1 (fun p => hpt p ▸ ihps p) ihmaj ihreb trivial
   | proofIrrel _ _ _ ihp ih1 ih2 =>
@@ -1488,13 +1542,10 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
   | @iota n Γ ι' η s c ls u ps ms mins fds recFds hal _ _ _ _ _ _ _ _ _
       ihps ihms ihmins ihf ihr iht ihl ihra =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    let hpreF := famAxEnvPrefix E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
-    have hpreFsigs : hpreF.sigs = famAxPrefix ζ₀ ι.nlevels ι.nsorts :=
-      famAxEnvPrefix_sigs E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
-    have hget := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) η₀
-    have hblk : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block =
-        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+    have hget := famAxEnvAux_get_base E₀ I.params T.indices I.level kf (Nat.le_refl _) η₀
+    have hblk : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block =
+        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf) := by
       rw [hget]; cases E₀.get η₀; rfl
     have hblk1 : ((E₀.snoc (.inductive I)).get (.there η₀)).block =
         (E₀.get η₀).block.map (.step .refl) := by
@@ -1502,20 +1553,20 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
       cases E₀.get η₀; rfl
     have hal' : ((E₀.snoc (.inductive I)).get (.there η₀)).block.RecAllowed ls u := by
       rw [hblk1, Inductive.recAllowed_map]; rw [hblk, Inductive.recAllowed_map] at hal; exact hal
-    have hpt := substFamAx_paramType E₀ I η₀ ls ps
-    have hmot := substFamAx_allMotiveType E₀ I η₀ ls ps u
-    have hcase := substFamAx_allCaseFnType E₀ I η₀ ls ps ms
-    have hord : ∀ f, substFamAx E₀ I
-        (((((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.ctors s c).ordinary f).type{ls}.subst
+    have hpt := substFamAxM_paramType T.toFamMap η₀ ls ps
+    have hmot := substFamAxM_allMotiveType T.toFamMap η₀ ls ps u
+    have hcase := substFamAxM_allCaseFnType T.toFamMap η₀ ls ps ms
+    have hord : ∀ f, substFamAxM T.toFamMap
+        (((((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.ctors s c).ordinary f).type{ls}.subst
           (Fin.append ps fun previous : Fin f.val => fds (previous.castLE f.isLt.le))) =
         ((((E₀.snoc (.inductive I)).get (.there η₀)).block.ctors s c).ordinary f).type{ls}.subst
-          (Fin.append (fun q => substFamAx E₀ I (ps q)) fun previous : Fin f.val =>
-            substFamAx E₀ I (fds (previous.castLE f.isLt.le))) := fun f => by
+          (Fin.append (fun q => substFamAxM T.toFamMap (ps q)) fun previous : Fin f.val =>
+            substFamAxM T.toFamMap (fds (previous.castLE f.isLt.le))) := fun f => by
       rw [hblk, hblk1]
-      simp only [Inductive.map, Ctor.map, Field.map, ← substFamAx_subst, ← substFamAx_instL, substFamAx_of_prefix]
+      simp only [Inductive.map, Ctor.map, Field.map, ← substFamAxM_subst, ← substFamAxM_instL, substFamAxM_of_prefix]
       congr 1; funext v; cases v using Fin.addCases <;> simp [Fin.append_left, Fin.append_right]
-    have hrecT := substFamAx_recField_instantiatedType E₀ I η₀ s c ls ps fds
+    have hrecT := substFamAxM_recField_instantiatedType T.toFamMap η₀ s c ls ps fds
     -- Transport `iotaType`, `iotaLhs`, `iotaRhs` via variable-template substitution + prefix lift:
     let mTot := ι'.casesEnd + (ι'.ctors s c).nfields + (ι'.ctors s c).nrecFields
     let psV {ζ : Sigs} : Fin ι'.nparams → Expr ζ ℓ mTot := fun p => .var ⟨p.val, by dsimp [mTot, IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
@@ -1535,7 +1586,7 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
       .var ⟨ι'.casesEnd + f.val, by dsimp [mTot]; omega⟩
     let recFdsV {ζ : Sigs} : Fin (ι'.ctors s c).nrecFields → Expr ζ ℓ mTot := fun r =>
       .var ⟨ι'.casesEnd + (ι'.ctors s c).nfields + r.val, by dsimp [mTot]; omega⟩
-    let subIota : Subst (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ mTot n := fun v =>
+    let subIota : Subst (famAxSigs ζ₀ ι.nlevels kf) ℓ mTot n := fun v =>
       if h1 : v.val < ι'.nparams then ps ⟨v.val, h1⟩
       else if h2 : v.val < ι'.nparams + ι'.nsorts then ms (.inl ⟨v.val - ι'.nparams, by omega⟩)
       else if h3 : v.val < ι'.motivesEnd then ms (.inr ⟨v.val - ι'.nparams - ι'.nsorts, by dsimp [IndSig.motivesEnd] at h3; omega⟩)
@@ -1616,49 +1667,49 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
       have h4 : ¬ (ι'.casesEnd + (ι'.ctors s c).nfields + r.val < ι'.casesEnd) := by omega
       have h6 : ¬ (ι'.casesEnd + (ι'.ctors s c).nfields + r.val < ι'.casesEnd + (ι'.ctors s c).nfields) := by omega
       simp [h1, h2, h3, h4, h6, show ι'.casesEnd + (ι'.ctors s c).nfields + r.val - ι'.casesEnd - (ι'.ctors s c).nfields = r.val by omega]
-    have hpsS' : (fun p => (psV p).subst (fun v => substFamAx E₀ I (subIota v))) =
-        fun p => substFamAx E₀ I (ps p) := by
+    have hpsS' : (fun p => (psV p).subst (fun v => substFamAxM T.toFamMap (subIota v))) =
+        fun p => substFamAxM T.toFamMap (ps p) := by
       funext p; have h := congrFun hpsS p; simp only [psV, Expr.subst] at h ⊢; rw [h]
-    have hmsS' : (fun w => (msV w).subst (fun v => substFamAx E₀ I (subIota v))) =
-        fun w => substFamAx E₀ I (ms w) := by
+    have hmsS' : (fun w => (msV w).subst (fun v => substFamAxM T.toFamMap (subIota v))) =
+        fun w => substFamAxM T.toFamMap (ms w) := by
       funext w; have h := congrFun hmsS w; cases w <;> (simp only [msV, Expr.subst] at h ⊢; rw [h])
-    have hminsS' : (fun t c₁ => (minsV t c₁).subst (fun v => substFamAx E₀ I (subIota v))) =
-        fun t c₁ => substFamAx E₀ I (mins t c₁) := by
+    have hminsS' : (fun t c₁ => (minsV t c₁).subst (fun v => substFamAxM T.toFamMap (subIota v))) =
+        fun t c₁ => substFamAxM T.toFamMap (mins t c₁) := by
       funext t c₁; have h := congrFun (congrFun hminsS t) c₁; cases t <;> (simp only [minsV, Expr.subst] at h ⊢; rw [h])
-    have hfdsS' : (fun f => (fdsV f).subst (fun v => substFamAx E₀ I (subIota v))) =
-        fun f => substFamAx E₀ I (fds f) := by
+    have hfdsS' : (fun f => (fdsV f).subst (fun v => substFamAxM T.toFamMap (subIota v))) =
+        fun f => substFamAxM T.toFamMap (fds f) := by
       funext f; have h := congrFun hfdsS f; simp only [fdsV, Expr.subst] at h ⊢; rw [h]
-    have hrecFdsS' : (fun r => (recFdsV r).subst (fun v => substFamAx E₀ I (subIota v))) =
-        fun r => substFamAx E₀ I (recFds r) := by
+    have hrecFdsS' : (fun r => (recFdsV r).subst (fun v => substFamAxM T.toFamMap (subIota v))) =
+        fun r => substFamAxM T.toFamMap (recFds r) := by
       funext r; have h := congrFun hrecFdsS r; simp only [recFdsV, Expr.subst] at h ⊢; rw [h]
-    have hpsM1 : (fun p => (psV (ζ := ζ₀) p).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = psV := funext fun _ => rfl
+    have hpsM1 : (fun p => (psV (ζ := ζ₀) p).map (famAxPrefix ζ₀ ι.nlevels kf)) = psV := funext fun _ => rfl
     have hpsM2 : (fun p => (psV (ζ := ζ₀) p).map (Sigs.Prefix.step (sig := .inductive ι) .refl)) = psV := funext fun _ => rfl
-    have hmsM1 : (fun w => (msV (ζ := ζ₀) w).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = msV := by
+    have hmsM1 : (fun w => (msV (ζ := ζ₀) w).map (famAxPrefix ζ₀ ι.nlevels kf)) = msV := by
       funext w; cases w <;> rfl
     have hmsM2 : (fun w => (msV (ζ := ζ₀) w).map (Sigs.Prefix.step (sig := .inductive ι) .refl)) = msV := by
       funext w; cases w <;> rfl
-    have hminsM1 : (fun t c₁ => (minsV (ζ := ζ₀) t c₁).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = minsV := by
+    have hminsM1 : (fun t c₁ => (minsV (ζ := ζ₀) t c₁).map (famAxPrefix ζ₀ ι.nlevels kf)) = minsV := by
       funext t c₁; cases t <;> rfl
     have hminsM2 : (fun t c₁ => (minsV (ζ := ζ₀) t c₁).map (Sigs.Prefix.step (sig := .inductive ι) .refl)) = minsV := by
       funext t c₁; cases t <;> rfl
-    have hfdsM1 : (fun f => (fdsV (ζ := ζ₀) f).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = fdsV := funext fun _ => rfl
+    have hfdsM1 : (fun f => (fdsV (ζ := ζ₀) f).map (famAxPrefix ζ₀ ι.nlevels kf)) = fdsV := funext fun _ => rfl
     have hfdsM2 : (fun f => (fdsV (ζ := ζ₀) f).map (Sigs.Prefix.step (sig := .inductive ι) .refl)) = fdsV := funext fun _ => rfl
-    have hrecFdsM1 : (fun r => (recFdsV (ζ := ζ₀) r).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = recFdsV := funext fun _ => rfl
+    have hrecFdsM1 : (fun r => (recFdsV (ζ := ζ₀) r).map (famAxPrefix ζ₀ ι.nlevels kf)) = recFdsV := funext fun _ => rfl
     have hrecFdsM2 : (fun r => (recFdsV (ζ := ζ₀) r).map (Sigs.Prefix.step (sig := .inductive ι) .refl)) = recFdsV := funext fun _ => rfl
-    have hiotaT : substFamAx E₀ I
-        (((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.iotaType
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls ps ms s c fds recFds) =
+    have hiotaT : substFamAxM T.toFamMap
+        (((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.iotaType
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls ps ms s c fds recFds) =
         ((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaType (.there η₀) ls
-          (fun p => substFamAx E₀ I (ps p)) (fun w => substFamAx E₀ I (ms w)) s c
-          (fun f => substFamAx E₀ I (fds f)) (fun r => substFamAx E₀ I (recFds r)) := by
+          (fun p => substFamAxM T.toFamMap (ps p)) (fun w => substFamAxM T.toFamMap (ms w)) s c
+          (fun f => substFamAxM T.toFamMap (fds f)) (fun r => substFamAxM T.toFamMap (recFds r)) := by
       have h1 : ((E₀.get η₀).block.iotaType η₀ ls psV msV s c fdsV recFdsV).map
-          (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-          ((famAxEnv E₀ I.params I.indices I.level).get
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.iotaType
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls psV msV s c fdsV recFdsV := by
+          (famAxPrefix ζ₀ ι.nlevels kf) =
+          ((T.env).get
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.iotaType
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls psV msV s c fdsV recFdsV := by
         rw [hblk]
-        have hm := Inductive.iotaType_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels ι.nsorts)
+        have hm := Inductive.iotaType_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels kf)
           η₀ ls psV msV s c fdsV recFdsV
         rw [hpsM1, hmsM1, hfdsM1, hrecFdsM1] at hm; exact hm
       have h2 : ((E₀.get η₀).block.iotaType η₀ ls psV msV s c fdsV recFdsV).map (.step .refl) =
@@ -1669,23 +1720,23 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
           η₀ ls psV msV s c fdsV recFdsV
         rw [hpsM2, hmsM2, hfdsM2, hrecFdsM2] at hm; exact hm
       conv_lhs => rw [← hpsS, ← hmsS, ← hfdsS, ← hrecFdsS, ← Inductive.iotaType_subst, ← h1,
-        ← substFamAx_subst, substFamAx_of_prefix, h2, Inductive.iotaType_subst,
+        ← substFamAxM_subst, substFamAxM_of_prefix, h2, Inductive.iotaType_subst,
         hpsS', hmsS', hfdsS', hrecFdsS']
-    have hiotaL : substFamAx E₀ I
-        (((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.iotaLhs
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls u ps ms mins s c fds recFds) =
+    have hiotaL : substFamAxM T.toFamMap
+        (((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.iotaLhs
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls u ps ms mins s c fds recFds) =
         ((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaLhs (.there η₀) ls u
-          (fun p => substFamAx E₀ I (ps p)) (fun w => substFamAx E₀ I (ms w))
-          (fun t c₁ => substFamAx E₀ I (mins t c₁)) s c
-          (fun f => substFamAx E₀ I (fds f)) (fun r => substFamAx E₀ I (recFds r)) := by
+          (fun p => substFamAxM T.toFamMap (ps p)) (fun w => substFamAxM T.toFamMap (ms w))
+          (fun t c₁ => substFamAxM T.toFamMap (mins t c₁)) s c
+          (fun f => substFamAxM T.toFamMap (fds f)) (fun r => substFamAxM T.toFamMap (recFds r)) := by
       have h1 : ((E₀.get η₀).block.iotaLhs η₀ ls u psV msV minsV s c fdsV recFdsV).map
-          (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-          ((famAxEnv E₀ I.params I.indices I.level).get
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.iotaLhs
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls u psV msV minsV s c fdsV recFdsV := by
+          (famAxPrefix ζ₀ ι.nlevels kf) =
+          ((T.env).get
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.iotaLhs
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls u psV msV minsV s c fdsV recFdsV := by
         rw [hblk]
-        have hm := Inductive.iotaLhs_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels ι.nsorts)
+        have hm := Inductive.iotaLhs_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels kf)
           η₀ ls u psV msV minsV s c fdsV recFdsV
         rw [hpsM1, hmsM1, hminsM1, hfdsM1, hrecFdsM1] at hm; exact hm
       have h2 : ((E₀.get η₀).block.iotaLhs η₀ ls u psV msV minsV s c fdsV recFdsV).map (.step .refl) =
@@ -1696,23 +1747,23 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
           η₀ ls u psV msV minsV s c fdsV recFdsV
         rw [hpsM2, hmsM2, hminsM2, hfdsM2, hrecFdsM2] at hm; exact hm
       conv_lhs => rw [← hpsS, ← hmsS, ← hminsS, ← hfdsS, ← hrecFdsS, ← Inductive.iotaLhs_subst, ← h1,
-        ← substFamAx_subst, substFamAx_of_prefix, h2, Inductive.iotaLhs_subst,
+        ← substFamAxM_subst, substFamAxM_of_prefix, h2, Inductive.iotaLhs_subst,
         hpsS', hmsS', hminsS', hfdsS', hrecFdsS']
-    have hiotaR : substFamAx E₀ I
-        (((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.iotaRhs
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls u ps ms mins s c fds recFds) =
+    have hiotaR : substFamAxM T.toFamMap
+        (((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.iotaRhs
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls u ps ms mins s c fds recFds) =
         ((E₀.snoc (.inductive I)).get (.there η₀)).block.iotaRhs (.there η₀) ls u
-          (fun p => substFamAx E₀ I (ps p)) (fun w => substFamAx E₀ I (ms w))
-          (fun t c₁ => substFamAx E₀ I (mins t c₁)) s c
-          (fun f => substFamAx E₀ I (fds f)) (fun r => substFamAx E₀ I (recFds r)) := by
+          (fun p => substFamAxM T.toFamMap (ps p)) (fun w => substFamAxM T.toFamMap (ms w))
+          (fun t c₁ => substFamAxM T.toFamMap (mins t c₁)) s c
+          (fun f => substFamAxM T.toFamMap (fds f)) (fun r => substFamAxM T.toFamMap (recFds r)) := by
       have h1 : ((E₀.get η₀).block.iotaRhs η₀ ls u psV msV minsV s c fdsV recFdsV).map
-          (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-          ((famAxEnv E₀ I.params I.indices I.level).get
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.iotaRhs
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls u psV msV minsV s c fdsV recFdsV := by
+          (famAxPrefix ζ₀ ι.nlevels kf) =
+          ((T.env).get
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.iotaRhs
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls u psV msV minsV s c fdsV recFdsV := by
         rw [hblk]
-        have hm := Inductive.iotaRhs_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels ι.nsorts)
+        have hm := Inductive.iotaRhs_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels kf)
           η₀ ls u psV msV minsV s c fdsV recFdsV
         rw [hpsM1, hmsM1, hminsM1, hfdsM1, hrecFdsM1] at hm; exact hm
       have h2 : ((E₀.get η₀).block.iotaRhs η₀ ls u psV msV minsV s c fdsV recFdsV).map (.step .refl) =
@@ -1723,7 +1774,7 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
           η₀ ls u psV msV minsV s c fdsV recFdsV
         rw [hpsM2, hmsM2, hminsM2, hfdsM2, hrecFdsM2] at hm; exact hm
       conv_lhs => rw [← hpsS, ← hmsS, ← hminsS, ← hfdsS, ← hrecFdsS, ← Inductive.iotaRhs_subst, ← h1,
-        ← substFamAx_subst, substFamAx_of_prefix, h2, Inductive.iotaRhs_subst,
+        ← substFamAxM_subst, substFamAxM_of_prefix, h2, Inductive.iotaRhs_subst,
         hpsS', hmsS', hminsS', hfdsS', hrecFdsS']
     rw [hiotaT] at iht ihl ihra ⊢
     rw [hiotaL] at ihl ⊢
@@ -1734,13 +1785,13 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
   | @auxIota n Γ ι' η a c ls u ps ms mins fds recFds hal _ _ _ _ _ _ _ _ _
       ihps ihms ihmins ihf ihr iht ihl ihra =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    let hpreF := famAxEnvPrefix E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
-    have hpreFsigs : hpreF.sigs = famAxPrefix ζ₀ ι.nlevels ι.nsorts :=
-      famAxEnvPrefix_sigs E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
-    have hget := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) η₀
-    have hblk : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block =
-        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+    let hpreF := famAxEnvPrefix E₀ I.params T.indices I.level kf (Nat.le_refl _)
+    have hpreFsigs : hpreF.sigs = famAxPrefix ζ₀ ι.nlevels kf :=
+      famAxEnvPrefix_sigs E₀ I.params T.indices I.level kf (Nat.le_refl _)
+    have hget := famAxEnvAux_get_base E₀ I.params T.indices I.level kf (Nat.le_refl _) η₀
+    have hblk : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block =
+        (E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf) := by
       rw [hget]; cases E₀.get η₀; rfl
     have hblk1 : ((E₀.snoc (.inductive I)).get (.there η₀)).block =
         (E₀.get η₀).block.map (.step .refl) := by
@@ -1748,9 +1799,9 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
       cases E₀.get η₀; rfl
     have hal' : ((E₀.snoc (.inductive I)).get (.there η₀)).block.RecAllowed ls u := by
       rw [hblk1, Inductive.recAllowed_map]; rw [hblk, Inductive.recAllowed_map] at hal; exact hal
-    have hpt := substFamAx_paramType E₀ I η₀ ls ps
-    have hmot := substFamAx_allMotiveType E₀ I η₀ ls ps u
-    have hcase := substFamAx_allCaseFnType E₀ I η₀ ls ps ms
+    have hpt := substFamAxM_paramType T.toFamMap η₀ ls ps
+    have hmot := substFamAxM_allMotiveType T.toFamMap η₀ ls ps u
+    have hcase := substFamAxM_allCaseFnType T.toFamMap η₀ ls ps ms
     -- Aux ordinary & recursive field types + auxIota{Type,Lhs,Rhs}:
     let mTot := ι'.casesEnd + (ι'.auxCtors a c).ctorNfields + (ι'.auxCtors a c).ctorNrecFields
     let psV {ζ : Sigs} : Fin ι'.nparams → Expr ζ ℓ mTot := fun p => .var ⟨p.val, by dsimp [mTot, IndSig.casesEnd, IndSig.motivesEnd]; omega⟩
@@ -1770,7 +1821,7 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
       .var ⟨ι'.casesEnd + f.val, by dsimp [mTot]; omega⟩
     let recFdsV {ζ : Sigs} : Fin (ι'.auxCtors a c).ctorNrecFields → Expr ζ ℓ mTot := fun r =>
       .var ⟨ι'.casesEnd + (ι'.auxCtors a c).ctorNfields + r.val, by dsimp [mTot]; omega⟩
-    let subAux : Subst (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ mTot n := fun v =>
+    let subAux : Subst (famAxSigs ζ₀ ι.nlevels kf) ℓ mTot n := fun v =>
       if h1 : v.val < ι'.nparams then ps ⟨v.val, h1⟩
       else if h2 : v.val < ι'.nparams + ι'.nsorts then ms (.inl ⟨v.val - ι'.nparams, by omega⟩)
       else if h3 : v.val < ι'.motivesEnd then ms (.inr ⟨v.val - ι'.nparams - ι'.nsorts, by dsimp [IndSig.motivesEnd] at h3; omega⟩)
@@ -1851,99 +1902,99 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
       have h4 : ¬ (ι'.casesEnd + (ι'.auxCtors a c).ctorNfields + r.val < ι'.casesEnd) := by omega
       have h6 : ¬ (ι'.casesEnd + (ι'.auxCtors a c).ctorNfields + r.val < ι'.casesEnd + (ι'.auxCtors a c).ctorNfields) := by omega
       simp [h1, h2, h3, h4, h6, show ι'.casesEnd + (ι'.auxCtors a c).ctorNfields + r.val - ι'.casesEnd - (ι'.auxCtors a c).ctorNfields = r.val by omega]
-    have hpsS' : (fun p => (psV p).subst (fun v => substFamAx E₀ I (subAux v))) =
-        fun p => substFamAx E₀ I (ps p) := by
+    have hpsS' : (fun p => (psV p).subst (fun v => substFamAxM T.toFamMap (subAux v))) =
+        fun p => substFamAxM T.toFamMap (ps p) := by
       funext p; have h := congrFun hpsS p; simp only [psV, Expr.subst] at h ⊢; rw [h]
-    have hmsS' : (fun w => (msV w).subst (fun v => substFamAx E₀ I (subAux v))) =
-        fun w => substFamAx E₀ I (ms w) := by
+    have hmsS' : (fun w => (msV w).subst (fun v => substFamAxM T.toFamMap (subAux v))) =
+        fun w => substFamAxM T.toFamMap (ms w) := by
       funext w; have h := congrFun hmsS w; cases w <;> (simp only [msV, Expr.subst] at h ⊢; rw [h])
-    have hminsS' : (fun t c₁ => (minsV t c₁).subst (fun v => substFamAx E₀ I (subAux v))) =
-        fun t c₁ => substFamAx E₀ I (mins t c₁) := by
+    have hminsS' : (fun t c₁ => (minsV t c₁).subst (fun v => substFamAxM T.toFamMap (subAux v))) =
+        fun t c₁ => substFamAxM T.toFamMap (mins t c₁) := by
       funext t c₁; have h := congrFun (congrFun hminsS t) c₁; cases t <;> (simp only [minsV, Expr.subst] at h ⊢; rw [h])
-    have hfdsS' : (fun f => (fdsV f).subst (fun v => substFamAx E₀ I (subAux v))) =
-        fun f => substFamAx E₀ I (fds f) := by
+    have hfdsS' : (fun f => (fdsV f).subst (fun v => substFamAxM T.toFamMap (subAux v))) =
+        fun f => substFamAxM T.toFamMap (fds f) := by
       funext f; have h := congrFun hfdsS f; simp only [fdsV, Expr.subst] at h ⊢; rw [h]
-    have hrecFdsS' : (fun r => (recFdsV r).subst (fun v => substFamAx E₀ I (subAux v))) =
-        fun r => substFamAx E₀ I (recFds r) := by
+    have hrecFdsS' : (fun r => (recFdsV r).subst (fun v => substFamAxM T.toFamMap (subAux v))) =
+        fun r => substFamAxM T.toFamMap (recFds r) := by
       funext r; have h := congrFun hrecFdsS r; simp only [recFdsV, Expr.subst] at h ⊢; rw [h]
-    have hpsM1 : (fun p => (psV (ζ := ζ₀) p).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = psV := funext fun _ => rfl
+    have hpsM1 : (fun p => (psV (ζ := ζ₀) p).map (famAxPrefix ζ₀ ι.nlevels kf)) = psV := funext fun _ => rfl
     have hpsM2 : (fun p => (psV (ζ := ζ₀) p).map (Sigs.Prefix.step (sig := .inductive ι) .refl)) = psV := funext fun _ => rfl
-    have hmsM1 : (fun w => (msV (ζ := ζ₀) w).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = msV := by
+    have hmsM1 : (fun w => (msV (ζ := ζ₀) w).map (famAxPrefix ζ₀ ι.nlevels kf)) = msV := by
       funext w; cases w <;> rfl
     have hmsM2 : (fun w => (msV (ζ := ζ₀) w).map (Sigs.Prefix.step (sig := .inductive ι) .refl)) = msV := by
       funext w; cases w <;> rfl
-    have hminsM1 : (fun t c₁ => (minsV (ζ := ζ₀) t c₁).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = minsV := by
+    have hminsM1 : (fun t c₁ => (minsV (ζ := ζ₀) t c₁).map (famAxPrefix ζ₀ ι.nlevels kf)) = minsV := by
       funext t c₁; cases t <;> rfl
     have hminsM2 : (fun t c₁ => (minsV (ζ := ζ₀) t c₁).map (Sigs.Prefix.step (sig := .inductive ι) .refl)) = minsV := by
       funext t c₁; cases t <;> rfl
-    have hfdsM1 : (fun f => (fdsV (ζ := ζ₀) f).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = fdsV := funext fun _ => rfl
+    have hfdsM1 : (fun f => (fdsV (ζ := ζ₀) f).map (famAxPrefix ζ₀ ι.nlevels kf)) = fdsV := funext fun _ => rfl
     have hfdsM2 : (fun f => (fdsV (ζ := ζ₀) f).map (Sigs.Prefix.step (sig := .inductive ι) .refl)) = fdsV := funext fun _ => rfl
-    have hrecFdsM1 : (fun r => (recFdsV (ζ := ζ₀) r).map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) = recFdsV := funext fun _ => rfl
+    have hrecFdsM1 : (fun r => (recFdsV (ζ := ζ₀) r).map (famAxPrefix ζ₀ ι.nlevels kf)) = recFdsV := funext fun _ => rfl
     have hrecFdsM2 : (fun r => (recFdsV (ζ := ζ₀) r).map (Sigs.Prefix.step (sig := .inductive ι) .refl)) = recFdsV := funext fun _ => rfl
     have hauxP : ∀ q : Fin ((E₀.get η₀).block.auxSorts a).containerSig.nparams,
-        substFamAx E₀ I (((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)).auxParams
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) a ls ps q) =
+        substFamAxM T.toFamMap (((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf)).auxParams
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) a ls ps q) =
         ((E₀.get η₀).block.map (.step .refl)).auxParams (.there η₀) a ls
-          (fun p => substFamAx E₀ I (ps p)) q := fun q => by
+          (fun p => substFamAxM T.toFamMap (ps p)) q := fun q => by
       have h1 : ((E₀.get η₀).block.auxParams η₀ a ls (fun p => .var p) q).map
-          (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-          ((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)).auxParams
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) a ls (fun p => .var p) q :=
-        Inductive.auxParams_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels ι.nsorts) ls
+          (famAxPrefix ζ₀ ι.nlevels kf) =
+          ((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf)).auxParams
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) a ls (fun p => .var p) q :=
+        Inductive.auxParams_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels kf) ls
           (fun p => .var p) η₀ a q
       have h2 : ((E₀.get η₀).block.auxParams η₀ a ls (fun p => .var p) q).map (.step .refl) =
           ((E₀.get η₀).block.map (.step .refl)).auxParams (.there η₀) a ls (fun p => .var p) q :=
         Inductive.auxParams_map (E₀.get η₀).block (Sigs.Prefix.step (sig := .inductive ι) .refl) ls
           (fun p => .var p) η₀ a q
-      have hs1 : ((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)).auxParams
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) a ls ps q =
-          (((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)).auxParams
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) a ls (fun p => .var p) q).subst ps := by
+      have hs1 : ((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf)).auxParams
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) a ls ps q =
+          (((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf)).auxParams
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) a ls (fun p => .var p) q).subst ps := by
         unfold Inductive.auxParams; simp only [Expr.subst_subst]; rfl
       have hs2 : ((E₀.get η₀).block.map (.step .refl)).auxParams (.there η₀) a ls
-            (fun p => substFamAx E₀ I (ps p)) q =
+            (fun p => substFamAxM T.toFamMap (ps p)) q =
           (((E₀.get η₀).block.map (.step .refl)).auxParams (.there η₀) a ls (fun p => .var p) q).subst
-            (fun p => substFamAx E₀ I (ps p)) := by
+            (fun p => substFamAxM T.toFamMap (ps p)) := by
         unfold Inductive.auxParams; simp only [Expr.subst_subst]; rfl
-      rw [hs1, ← h1, ← substFamAx_subst, substFamAx_of_prefix, h2, hs2]
-    have hauxOrd : ∀ f : Fin (ι'.auxCtors a c).ctorNfields, substFamAx E₀ I
-        (let I' := ((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block
+      rw [hs1, ← h1, ← substFamAxM_subst, substFamAxM_of_prefix, h2, hs2]
+    have hauxOrd : ∀ f : Fin (ι'.auxCtors a c).ctorNfields, substFamAxM T.toFamMap
+        (let I' := ((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block
          let aux := I'.auxSorts a
-         let I_a := ((famAxEnv E₀ I.params I.indices I.level).get aux.head).block
+         let I_a := ((T.env).get aux.head).block
          let c' := c.cast aux.nctors_eq.symm
          ((I_a.ctors aux.sort c').ordinary (f.cast (aux.ctorArity_eq c).1.symm)).type{I'.auxLevels a ls}.subst
-           (Fin.append (I'.auxParams (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) a ls ps)
+           (Fin.append (I'.auxParams (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) a ls ps)
              fun previous : Fin f.val => fds (previous.castLE f.isLt.le))) =
         (let I' := ((E₀.snoc (.inductive I)).get (.there η₀)).block
          let aux := I'.auxSorts a
          let I_a := ((E₀.snoc (.inductive I)).get aux.head).block
          let c' := c.cast aux.nctors_eq.symm
          ((I_a.ctors aux.sort c').ordinary (f.cast (aux.ctorArity_eq c).1.symm)).type{I'.auxLevels a ls}.subst
-           (Fin.append (I'.auxParams (.there η₀) a ls (fun p => substFamAx E₀ I (ps p)))
-             fun previous : Fin f.val => substFamAx E₀ I (fds (previous.castLE f.isLt.le)))) := fun f => by
-      have hauxHead := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _)
+           (Fin.append (I'.auxParams (.there η₀) a ls (fun p => substFamAxM T.toFamMap (ps p)))
+             fun previous : Fin f.val => substFamAxM T.toFamMap (fds (previous.castLE f.isLt.le)))) := fun f => by
+      have hauxHead := famAxEnvAux_get_base E₀ I.params T.indices I.level kf (Nat.le_refl _)
         ((E₀.get η₀).block.auxSorts a).head
-      have hblkA : ((famAxEnv E₀ I.params I.indices I.level).get
-          (((E₀.get η₀).block.auxSorts a).head.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block =
-          (E₀.get ((E₀.get η₀).block.auxSorts a).head).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+      have hblkA : ((T.env).get
+          (((E₀.get η₀).block.auxSorts a).head.map (famAxPrefix ζ₀ ι.nlevels kf))).block =
+          (E₀.get ((E₀.get η₀).block.auxSorts a).head).block.map (famAxPrefix ζ₀ ι.nlevels kf) := by
         rw [hauxHead]; cases E₀.get ((E₀.get η₀).block.auxSorts a).head; rfl
       have hblkA1 : ((E₀.snoc (.inductive I)).get (.there ((E₀.get η₀).block.auxSorts a).head)).block =
           (E₀.get ((E₀.get η₀).block.auxSorts a).head).block.map (.step .refl) := by
         change ((E₀.get ((E₀.get η₀).block.auxSorts a).head).map (.step .refl)).block = _
         cases E₀.get ((E₀.get η₀).block.auxSorts a).head; rfl
       dsimp only
-      generalize hB1 : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block = B1
+      generalize hB1 : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block = B1
       generalize hB2 : ((E₀.snoc (.inductive I)).get (.there η₀)).block = B2
       rw [hblk] at hB1; rw [hblk1] at hB2; subst hB1; subst hB2
-      have hblkA' : ((famAxEnv E₀ I.params I.indices I.level).get
-          (((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)).auxSorts a).head).block =
-          (E₀.get ((E₀.get η₀).block.auxSorts a).head).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := hblkA
+      have hblkA' : ((T.env).get
+          (((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf)).auxSorts a).head).block =
+          (E₀.get ((E₀.get η₀).block.auxSorts a).head).block.map (famAxPrefix ζ₀ ι.nlevels kf) := hblkA
       have hblkA1' : ((E₀.snoc (.inductive I)).get
           (((E₀.get η₀).block.map (.step .refl)).auxSorts a).head).block =
           (E₀.get ((E₀.get η₀).block.auxSorts a).head).block.map (.step .refl) := hblkA1
-      rw [hblkA', hblkA1', Inductive.auxLevels_map, Inductive.auxLevels_map, ← substFamAx_subst]
+      rw [hblkA', hblkA1', Inductive.auxLevels_map, Inductive.auxLevels_map, ← substFamAxM_subst]
       congr 1
       · funext v
         cases v using Fin.addCases with
@@ -1954,25 +2005,25 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
           rw [Fin.append_right]
           exact Eq.symm (Fin.append_right
             (((Inductive.map (Sigs.Prefix.step (sig := .inductive ι) .refl) (E₀.get η₀).block).auxParams
-              (.there η₀) a ls fun p => substFamAx E₀ I (ps p)))
-            (fun previous => substFamAx E₀ I (fds (Fin.castLE (by omega) previous))) j)
+              (.there η₀) a ls fun p => substFamAxM T.toFamMap (ps p)))
+            (fun previous => substFamAxM T.toFamMap (fds (Fin.castLE (by omega) previous))) j)
       · let e0 := (((E₀.get ((E₀.get η₀).block.auxSorts a).head).block.ctors
             ((E₀.get η₀).block.auxSorts a).sort
             (c.cast ((E₀.get η₀).block.auxSorts a).nctors_eq.symm)).ordinary
             (f.cast (((E₀.get η₀).block.auxSorts a).ctorArity_eq c).1.symm)).type
-        change substFamAx E₀ I ((e0.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)){(E₀.get η₀).block.auxLevels a ls}) =
+        change substFamAxM T.toFamMap ((e0.map (famAxPrefix ζ₀ ι.nlevels kf)){(E₀.get η₀).block.auxLevels a ls}) =
           (e0.map (.step .refl)){(E₀.get η₀).block.auxLevels a ls}
-        rw [← substFamAx_instL, substFamAx_of_prefix]
-    have hauxRec : ∀ f : Fin (ι'.auxCtors a c).ctorNrecFields, substFamAx E₀ I
-        (let I' := ((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block
+        rw [← substFamAxM_instL, substFamAxM_of_prefix]
+    have hauxRec : ∀ f : Fin (ι'.auxCtors a c).ctorNrecFields, substFamAxM T.toFamMap
+        (let I' := ((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block
          let aux := I'.auxSorts a
-         let I_a := ((famAxEnv E₀ I.params I.indices I.level).get aux.head).block
+         let I_a := ((T.env).get aux.head).block
          let c' := c.cast aux.nctors_eq.symm
          ((I_a.ctors aux.sort c').recursive (f.cast (aux.ctorArity_eq c).2.symm)).instantiatedType
            I_a aux.head (I'.auxLevels a ls)
-           (I'.auxParams (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) a ls ps)
-           (Fin.append (I'.auxParams (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) a ls ps)
+           (I'.auxParams (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) a ls ps)
+           (Fin.append (I'.auxParams (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) a ls ps)
              fun g => fds (g.cast (aux.ctorArity_eq c).1))) =
         (let I' := ((E₀.snoc (.inductive I)).get (.there η₀)).block
          let aux := I'.auxSorts a
@@ -1980,17 +2031,17 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
          let c' := c.cast aux.nctors_eq.symm
          ((I_a.ctors aux.sort c').recursive (f.cast (aux.ctorArity_eq c).2.symm)).instantiatedType
            I_a aux.head (I'.auxLevels a ls)
-           (I'.auxParams (.there η₀) a ls (fun p => substFamAx E₀ I (ps p)))
-           (Fin.append (I'.auxParams (.there η₀) a ls (fun p => substFamAx E₀ I (ps p)))
-             fun g => substFamAx E₀ I (fds (g.cast (aux.ctorArity_eq c).1)))) := fun f => by
+           (I'.auxParams (.there η₀) a ls (fun p => substFamAxM T.toFamMap (ps p)))
+           (Fin.append (I'.auxParams (.there η₀) a ls (fun p => substFamAxM T.toFamMap (ps p)))
+             fun g => substFamAxM T.toFamMap (fds (g.cast (aux.ctorArity_eq c).1)))) := fun f => by
       let aux0 := (E₀.get η₀).block.auxSorts a
       let I_a0 := (E₀.get aux0.head).block
       let c'0 := c.cast aux0.nctors_eq.symm
       let r0 := (I_a0.ctors aux0.sort c'0).recursive (f.cast (aux0.ctorArity_eq c).2.symm)
-      have hauxHead := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) aux0.head
-      have hblkA : ((famAxEnv E₀ I.params I.indices I.level).get
-          (aux0.head.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block =
-          I_a0.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+      have hauxHead := famAxEnvAux_get_base E₀ I.params T.indices I.level kf (Nat.le_refl _) aux0.head
+      have hblkA : ((T.env).get
+          (aux0.head.map (famAxPrefix ζ₀ ι.nlevels kf))).block =
+          I_a0.map (famAxPrefix ζ₀ ι.nlevels kf) := by
         rw [hauxHead]; dsimp [I_a0]; cases E₀.get aux0.head; rfl
       have hblkA1 : ((E₀.snoc (.inductive I)).get (.there aux0.head)).block =
           I_a0.map (.step .refl) := by
@@ -1998,32 +2049,32 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
         change ((E₀.get aux0.head).map (.step .refl)).block = _
         cases E₀.get aux0.head; rfl
       dsimp only
-      generalize hB1 : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block = B1
+      generalize hB1 : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block = B1
       generalize hB2 : ((E₀.snoc (.inductive I)).get (.there η₀)).block = B2
       rw [hblk] at hB1; rw [hblk1] at hB2; subst hB1; subst hB2
-      have hblkA' : ((famAxEnv E₀ I.params I.indices I.level).get
-          (((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)).auxSorts a).head).block =
-          I_a0.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := hblkA
+      have hblkA' : ((T.env).get
+          (((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf)).auxSorts a).head).block =
+          I_a0.map (famAxPrefix ζ₀ ι.nlevels kf) := hblkA
       have hblkA1' : ((E₀.snoc (.inductive I)).get
           (((E₀.get η₀).block.map (.step .refl)).auxSorts a).head).block =
           I_a0.map (.step .refl) := hblkA1
       rw [hblkA', hblkA1', Inductive.auxLevels_map, Inductive.auxLevels_map]
       have h1 : (r0.instantiatedType I_a0 aux0.head ((E₀.get η₀).block.auxLevels a ls)
           (fun p => .var ⟨p.val, by omega⟩) (fun v => .var v)).map
-          (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-          (r0.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)).instantiatedType
-            (I_a0.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
-            (aux0.head.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
+          (famAxPrefix ζ₀ ι.nlevels kf) =
+          (r0.map (famAxPrefix ζ₀ ι.nlevels kf)).instantiatedType
+            (I_a0.map (famAxPrefix ζ₀ ι.nlevels kf))
+            (aux0.head.map (famAxPrefix ζ₀ ι.nlevels kf))
             ((E₀.get η₀).block.auxLevels a ls)
             (fun p => .var ⟨p.val, by omega⟩) (fun v => .var v) := by
         have hm := RecField.instantiatedType_map r0 I_a0
-          (famAxPrefix ζ₀ ι.nlevels ι.nsorts) aux0.head
+          (famAxPrefix ζ₀ ι.nlevels kf) aux0.head
           ((E₀.get η₀).block.auxLevels a ls) (fun p => .var ⟨p.val, by omega⟩) (fun v => .var v)
-        have hpsM : (fun (i : Fin aux0.containerSig.nparams) => Expr.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)
+        have hpsM : (fun (i : Fin aux0.containerSig.nparams) => Expr.map (famAxPrefix ζ₀ ι.nlevels kf)
             (Expr.var (ζ := ζ₀) (ℓ := ℓ) (n := aux0.containerSig.nparams + (aux0.containerSig.ctors aux0.sort c'0).nfields) ⟨i.val, by omega⟩)) =
             (fun (p : Fin aux0.containerSig.nparams) => Expr.var ⟨p.val, by omega⟩) := funext fun _ => rfl
-        have hsubM : Subst.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)
+        have hsubM : Subst.map (famAxPrefix ζ₀ ι.nlevels kf)
             (fun v : Fin (aux0.containerSig.nparams + (aux0.containerSig.ctors aux0.sort c'0).nfields) =>
               Expr.var (ζ := ζ₀) (ℓ := ℓ) v) =
             (fun v => Expr.var v) := funext fun _ => rfl
@@ -2048,25 +2099,25 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
             (fun v => Expr.var v) := funext fun _ => rfl
         rw [hpsM, hsubM] at hm
         exact hm
-      let aps1 : Fin aux0.containerSig.nparams → Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n :=
-        ((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)).auxParams
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) a ls ps
+      let aps1 : Fin aux0.containerSig.nparams → Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n :=
+        ((E₀.get η₀).block.map (famAxPrefix ζ₀ ι.nlevels kf)).auxParams
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) a ls ps
       let aps2 : Fin aux0.containerSig.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n :=
         ((E₀.get η₀).block.map pS).auxParams (.there η₀) a ls
-          (fun p => substFamAx E₀ I (ps p))
+          (fun p => substFamAxM T.toFamMap (ps p))
       let afd1 : Fin (aux0.containerSig.ctors aux0.sort c'0).nfields →
-          Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n :=
+          Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n :=
         fun g => fds (g.cast (aux0.ctorArity_eq c).1)
       let afd2 : Fin (aux0.containerSig.ctors aux0.sort c'0).nfields →
           Expr (ζ₀.snoc (.inductive ι)) ℓ n :=
-        fun g => substFamAx E₀ I (fds (g.cast (aux0.ctorArity_eq c).1))
-      have hsub1 : (r0.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)).instantiatedType
-            (I_a0.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
-            (aux0.head.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
+        fun g => substFamAxM T.toFamMap (fds (g.cast (aux0.ctorArity_eq c).1))
+      have hsub1 : (r0.map (famAxPrefix ζ₀ ι.nlevels kf)).instantiatedType
+            (I_a0.map (famAxPrefix ζ₀ ι.nlevels kf))
+            (aux0.head.map (famAxPrefix ζ₀ ι.nlevels kf))
             ((E₀.get η₀).block.auxLevels a ls) aps1 (Fin.append aps1 afd1) =
-          ((r0.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)).instantiatedType
-            (I_a0.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
-            (aux0.head.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
+          ((r0.map (famAxPrefix ζ₀ ι.nlevels kf)).instantiatedType
+            (I_a0.map (famAxPrefix ζ₀ ι.nlevels kf))
+            (aux0.head.map (famAxPrefix ζ₀ ι.nlevels kf))
             ((E₀.get η₀).block.auxLevels a ls)
             (fun p => .var ⟨p.val, by omega⟩) (fun v => .var v)).subst (Fin.append aps1 afd1) := by
         rw [RecField.instantiatedType_subst]; congr 1; funext p
@@ -2080,29 +2131,29 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
             (fun p => .var ⟨p.val, by omega⟩) (fun v => .var v)).subst (Fin.append aps2 afd2) := by
         rw [RecField.instantiatedType_subst]; congr 1; funext p
         exact (Fin.append_left aps2 afd2 p).symm
-      change substFamAx E₀ I ((r0.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)).instantiatedType
-          (I_a0.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
-          (aux0.head.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))
+      change substFamAxM T.toFamMap ((r0.map (famAxPrefix ζ₀ ι.nlevels kf)).instantiatedType
+          (I_a0.map (famAxPrefix ζ₀ ι.nlevels kf))
+          (aux0.head.map (famAxPrefix ζ₀ ι.nlevels kf))
           ((E₀.get η₀).block.auxLevels a ls) aps1 (Fin.append aps1 afd1)) =
         (r0.map pS).instantiatedType (I_a0.map pS) (.there aux0.head)
           ((E₀.get η₀).block.auxLevels a ls) aps2 (Fin.append aps2 afd2)
-      rw [hsub1, ← h1, ← substFamAx_subst, substFamAx_of_prefix, h2, hsub2]
+      rw [hsub1, ← h1, ← substFamAxM_subst, substFamAxM_of_prefix, h2, hsub2]
       congr 1; funext v
       cases v using Fin.addCases with
       | left q => rw [Fin.append_left]; exact (hauxP q).trans (Fin.append_left _ _ q).symm
       | right g => rw [Fin.append_right]; exact (Fin.append_right aps2 afd2 g).symm
     let hpre2 : E₀.as ⟶ (E₀.snoc (.inductive I)).as := Env.Prefix.step .refl
     have hpre2sigs : hpre2.sigs = Sigs.Prefix.step (sig := .inductive ι) .refl := rfl
-    have hauxT : substFamAx E₀ I
-        ((famAxEnv E₀ I.params I.indices I.level).auxIotaType
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls ps ms a c fds recFds) =
+    have hauxT : substFamAxM T.toFamMap
+        ((T.env).auxIotaType
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls ps ms a c fds recFds) =
         (E₀.snoc (.inductive I)).auxIotaType (.there η₀) ls
-          (fun p => substFamAx E₀ I (ps p)) (fun w => substFamAx E₀ I (ms w)) a c
-          (fun f => substFamAx E₀ I (fds f)) (fun r => substFamAx E₀ I (recFds r)) := by
+          (fun p => substFamAxM T.toFamMap (ps p)) (fun w => substFamAxM T.toFamMap (ms w)) a c
+          (fun f => substFamAxM T.toFamMap (fds f)) (fun r => substFamAxM T.toFamMap (recFds r)) := by
       have h1 : (E₀.auxIotaType η₀ ls psV msV a c fdsV recFdsV).map
-          (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-          (famAxEnv E₀ I.params I.indices I.level).auxIotaType
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls psV msV a c fdsV recFdsV := by
+          (famAxPrefix ζ₀ ι.nlevels kf) =
+          (T.env).auxIotaType
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls psV msV a c fdsV recFdsV := by
         have hm := Env.auxIotaType_map η₀ ls psV msV hpreF a c fdsV recFdsV
         rw [hpreFsigs, hpsM1, hmsM1, hfdsM1, hrecFdsM1] at hm; exact hm
       have h2 : (E₀.auxIotaType η₀ ls psV msV a c fdsV recFdsV).map (.step .refl) =
@@ -2110,19 +2161,19 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
         have hm := Env.auxIotaType_map η₀ ls psV msV hpre2 a c fdsV recFdsV
         rw [hpre2sigs, hpsM2, hmsM2, hfdsM2, hrecFdsM2] at hm; exact hm
       conv_lhs => rw [← hpsS, ← hmsS, ← hfdsS, ← hrecFdsS, ← Env.auxIotaType_subst, ← h1,
-        ← substFamAx_subst, substFamAx_of_prefix, h2, Env.auxIotaType_subst,
+        ← substFamAxM_subst, substFamAxM_of_prefix, h2, Env.auxIotaType_subst,
         hpsS', hmsS', hfdsS', hrecFdsS']
-    have hauxL : substFamAx E₀ I
-        ((famAxEnv E₀ I.params I.indices I.level).auxIotaLhs
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls u ps ms mins a c fds recFds) =
+    have hauxL : substFamAxM T.toFamMap
+        ((T.env).auxIotaLhs
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls u ps ms mins a c fds recFds) =
         (E₀.snoc (.inductive I)).auxIotaLhs (.there η₀) ls u
-          (fun p => substFamAx E₀ I (ps p)) (fun w => substFamAx E₀ I (ms w))
-          (fun t c₁ => substFamAx E₀ I (mins t c₁)) a c
-          (fun f => substFamAx E₀ I (fds f)) (fun r => substFamAx E₀ I (recFds r)) := by
+          (fun p => substFamAxM T.toFamMap (ps p)) (fun w => substFamAxM T.toFamMap (ms w))
+          (fun t c₁ => substFamAxM T.toFamMap (mins t c₁)) a c
+          (fun f => substFamAxM T.toFamMap (fds f)) (fun r => substFamAxM T.toFamMap (recFds r)) := by
       have h1 : (E₀.auxIotaLhs η₀ ls u psV msV minsV a c fdsV recFdsV).map
-          (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-          (famAxEnv E₀ I.params I.indices I.level).auxIotaLhs
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls u psV msV minsV a c fdsV recFdsV := by
+          (famAxPrefix ζ₀ ι.nlevels kf) =
+          (T.env).auxIotaLhs
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls u psV msV minsV a c fdsV recFdsV := by
         have hm := Env.auxIotaLhs_map η₀ ls u psV msV minsV hpreF a c fdsV recFdsV
         rw [hpreFsigs, hpsM1, hmsM1, hminsM1, hfdsM1, hrecFdsM1] at hm; exact hm
       have h2 : (E₀.auxIotaLhs η₀ ls u psV msV minsV a c fdsV recFdsV).map (.step .refl) =
@@ -2130,23 +2181,23 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
         have hm := Env.auxIotaLhs_map η₀ ls u psV msV minsV hpre2 a c fdsV recFdsV
         rw [hpre2sigs, hpsM2, hmsM2, hminsM2, hfdsM2, hrecFdsM2] at hm; exact hm
       conv_lhs => rw [← hpsS, ← hmsS, ← hminsS, ← hfdsS, ← hrecFdsS, ← Env.auxIotaLhs_subst, ← h1,
-        ← substFamAx_subst, substFamAx_of_prefix, h2, Env.auxIotaLhs_subst,
+        ← substFamAxM_subst, substFamAxM_of_prefix, h2, Env.auxIotaLhs_subst,
         hpsS', hmsS', hminsS', hfdsS', hrecFdsS']
-    have hauxR : substFamAx E₀ I
-        (((famAxEnv E₀ I.params I.indices I.level).get
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.auxIotaRhs
-          (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls u ps ms mins a c fds recFds) =
+    have hauxR : substFamAxM T.toFamMap
+        (((T.env).get
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.auxIotaRhs
+          (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls u ps ms mins a c fds recFds) =
         ((E₀.snoc (.inductive I)).get (.there η₀)).block.auxIotaRhs (.there η₀) ls u
-          (fun p => substFamAx E₀ I (ps p)) (fun w => substFamAx E₀ I (ms w))
-          (fun t c₁ => substFamAx E₀ I (mins t c₁)) a c
-          (fun f => substFamAx E₀ I (fds f)) (fun r => substFamAx E₀ I (recFds r)) := by
+          (fun p => substFamAxM T.toFamMap (ps p)) (fun w => substFamAxM T.toFamMap (ms w))
+          (fun t c₁ => substFamAxM T.toFamMap (mins t c₁)) a c
+          (fun f => substFamAxM T.toFamMap (fds f)) (fun r => substFamAxM T.toFamMap (recFds r)) := by
       have h1 : ((E₀.get η₀).block.auxIotaRhs η₀ ls u psV msV minsV a c fdsV recFdsV).map
-          (famAxPrefix ζ₀ ι.nlevels ι.nsorts) =
-          ((famAxEnv E₀ I.params I.indices I.level).get
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).block.auxIotaRhs
-            (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) ls u psV msV minsV a c fdsV recFdsV := by
+          (famAxPrefix ζ₀ ι.nlevels kf) =
+          ((T.env).get
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).block.auxIotaRhs
+            (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) ls u psV msV minsV a c fdsV recFdsV := by
         rw [hblk]
-        have hm := Inductive.auxIotaRhs_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels ι.nsorts)
+        have hm := Inductive.auxIotaRhs_map (E₀.get η₀).block (famAxPrefix ζ₀ ι.nlevels kf)
           η₀ ls u psV msV minsV a c fdsV recFdsV
         rw [hpsM1, hmsM1, hminsM1, hfdsM1, hrecFdsM1] at hm; exact hm
       have h2 : ((E₀.get η₀).block.auxIotaRhs η₀ ls u psV msV minsV a c fdsV recFdsV).map (.step .refl) =
@@ -2157,7 +2208,7 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
           η₀ ls u psV msV minsV a c fdsV recFdsV
         rw [hpsM2, hmsM2, hminsM2, hfdsM2, hrecFdsM2] at hm; exact hm
       conv_lhs => rw [← hpsS, ← hmsS, ← hminsS, ← hfdsS, ← hrecFdsS, ← Inductive.auxIotaRhs_subst, ← h1,
-        ← substFamAx_subst, substFamAx_of_prefix, h2, Inductive.auxIotaRhs_subst,
+        ← substFamAxM_subst, substFamAxM_of_prefix, h2, Inductive.auxIotaRhs_subst,
         hpsS', hmsS', hminsS', hfdsS', hrecFdsS']
     rw [hauxT] at iht ihl ihra ⊢
     rw [hauxL] at ihl ⊢
@@ -2167,14 +2218,14 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
       (fun f => hauxRec f ▸ ihr f) iht ihl ihra trivial
   | @delta n nl Γ η ls l _ _ _ iht ihv =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    have hget := famAxEnvAux_get_base E₀ I.params I.indices I.level ι.nsorts (Nat.le_refl _) η₀
-    have hct : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).constType =
-        (E₀.get η₀).constType.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+    have hget := famAxEnvAux_get_base E₀ I.params T.indices I.level kf (Nat.le_refl _) η₀
+    have hct : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).constType =
+        (E₀.get η₀).constType.map (famAxPrefix ζ₀ ι.nlevels kf) := by
       rw [hget]; cases E₀.get η₀; rfl
-    have hval : ((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).defValue =
-        (E₀.get η₀).defValue.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts) := by
+    have hval : ((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).defValue =
+        (E₀.get η₀).defValue.map (famAxPrefix ζ₀ ι.nlevels kf) := by
       rw [hget]; cases E₀.get η₀; rfl
     have hct1 : ((E₀.snoc (.inductive I)).get (.there η₀)).constType =
         (E₀.get η₀).constType.map (.step .refl) := by
@@ -2182,70 +2233,120 @@ theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Indu
     have hval1 : ((E₀.snoc (.inductive I)).get (.there η₀)).defValue =
         (E₀.get η₀).defValue.map (.step .refl) := by
       change ((E₀.get η₀).map (.step .refl)).defValue = _; cases E₀.get η₀; rfl
-    have htyEq : substFamAx E₀ I (((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).constType{ls}.wkClosed (n := n)) =
+    have htyEq : substFamAxM T.toFamMap (((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).constType{ls}.wkClosed (n := n)) =
         ((E₀.snoc (.inductive I)).get (.there η₀)).constType{ls}.wkClosed (n := n) := by
-      rw [hct, hct1, Expr.wkClosed_eq_rename, ← substFamAx_rename, ← substFamAx_instL,
-        substFamAx_of_prefix, Expr.wkClosed_eq_rename]
-    have hvEq : substFamAx E₀ I (((famAxEnv E₀ I.params I.indices I.level).get
-        (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts))).defValue{ls}.wkClosed (n := n)) =
+      rw [hct, hct1, Expr.wkClosed_eq_rename, ← substFamAxM_rename, ← substFamAxM_instL,
+        substFamAxM_of_prefix, Expr.wkClosed_eq_rename]
+    have hvEq : substFamAxM T.toFamMap (((T.env).get
+        (η₀.map (famAxPrefix ζ₀ ι.nlevels kf))).defValue{ls}.wkClosed (n := n)) =
         ((E₀.snoc (.inductive I)).get (.there η₀)).defValue{ls}.wkClosed (n := n) := by
-      rw [hval, hval1, Expr.wkClosed_eq_rename, ← substFamAx_rename, ← substFamAx_instL,
-        substFamAx_of_prefix, Expr.wkClosed_eq_rename]
-    simp only [substFamAx, classifyFamAxHead_base]
+      rw [hval, hval1, Expr.wkClosed_eq_rename, ← substFamAxM_rename, ← substFamAxM_instL,
+        substFamAxM_of_prefix, Expr.wkClosed_eq_rename]
+    simp only [substFamAxM, classifyFamAxHead_base]
     rw [htyEq] at iht ihv ⊢
     rw [hvEq] at ihv ⊢
     exact DefeqR.delta iht ihv trivial
   | @quotDF n Γ η l α₁ α₂ r₁ r₂ _ _ _ ihα ihr =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    simp only [substFamAx, unstepFamAxHead_base]
-    exact DefeqR.quotDF ihα (substFamAx_quotRelType E₀ I α₁ ▸ ihr) trivial
+    simp only [substFamAxM, unstepFamAxHead_base]
+    exact DefeqR.quotDF ihα (substFamAxM_quotRelType T.toFamMap α₁ ▸ ihr) trivial
   | @quotMkDF n Γ η l α₁ α₂ r₁ r₂ a₁ a₂ _ _ _ _ ihα ihr iha =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    simp only [substFamAx, unstepFamAxHead_base]
-    exact DefeqR.quotMkDF ihα (substFamAx_quotRelType E₀ I α₁ ▸ ihr) iha trivial
+    simp only [substFamAxM, unstepFamAxHead_base]
+    exact DefeqR.quotMkDF ihα (substFamAxM_quotRelType T.toFamMap α₁ ▸ ihr) iha trivial
   | @quotLiftDF n Γ η l₁ l₂ α₁ α₂ r₁ r₂ β₁ β₂ f₁ f₂ h₁ h₂ a₁ a₂ _ _ _ _ _ _ _
       ihα ihr ihβ ihf ihh iha =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    simp only [substFamAx, unstepFamAxHead_base, substFamAx_wk] at ihf iha ⊢
-    exact DefeqR.quotLiftDF ihα (substFamAx_quotRelType E₀ I α₁ ▸ ihr) ihβ ihf
-      (substFamAx_quotCompatType E₀ I η₀ l₂ α₁ r₁ β₁ f₁ ▸ ihh) iha trivial
+    simp only [substFamAxM, unstepFamAxHead_base, substFamAxM_wk] at ihf iha ⊢
+    exact DefeqR.quotLiftDF ihα (substFamAxM_quotRelType T.toFamMap α₁ ▸ ihr) ihβ ihf
+      (substFamAxM_quotCompatType T.toFamMap η₀ l₂ α₁ r₁ β₁ f₁ ▸ ihh) iha trivial
   | @quotIndDF n Γ η l α₁ α₂ r₁ r₂ β₁ β₂ f₁ f₂ a₁ a₂ _ _ _ _ _ _ _
       ihα ihr ihβ ihf iha ihres =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    have hmot : substFamAx E₀ I (Quot.motiveType (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) l α₁ r₁) =
-        Quot.motiveType (.there η₀) l (substFamAx E₀ I α₁) (substFamAx E₀ I r₁) := by
-      simp [Quot.motiveType, substFamAx, unstepFamAxHead_base]
-    have hmin : substFamAx E₀ I (Quot.minorType (η₀.map (famAxPrefix ζ₀ ι.nlevels ι.nsorts)) l α₁ r₁ β₁) =
-        Quot.minorType (.there η₀) l (substFamAx E₀ I α₁) (substFamAx E₀ I r₁) (substFamAx E₀ I β₁) := by
-      simp [Quot.minorType, substFamAx, unstepFamAxHead_base]
-    simp only [substFamAx, unstepFamAxHead_base] at iha ihres ⊢
-    exact DefeqR.quotIndDF ihα (substFamAx_quotRelType E₀ I α₁ ▸ ihr) (hmot ▸ ihβ) (hmin ▸ ihf)
+    have hmot : substFamAxM T.toFamMap (Quot.motiveType (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) l α₁ r₁) =
+        Quot.motiveType (.there η₀) l (substFamAxM T.toFamMap α₁) (substFamAxM T.toFamMap r₁) := by
+      simp [Quot.motiveType, substFamAxM, unstepFamAxHead_base]
+    have hmin : substFamAxM T.toFamMap (Quot.minorType (η₀.map (famAxPrefix ζ₀ ι.nlevels kf)) l α₁ r₁ β₁) =
+        Quot.minorType (.there η₀) l (substFamAxM T.toFamMap α₁) (substFamAxM T.toFamMap r₁) (substFamAxM T.toFamMap β₁) := by
+      simp [Quot.minorType, substFamAxM, unstepFamAxHead_base]
+    simp only [substFamAxM, unstepFamAxHead_base] at iha ihres ⊢
+    exact DefeqR.quotIndDF ihα (substFamAxM_quotRelType T.toFamMap α₁ ▸ ihr) (hmot ▸ ihβ) (hmin ▸ ihf)
       iha ihres trivial
   | @quotIota n Γ η l₁ l₂ α r β f h a _ _ _ _ _ _ _ _ _
       ihα ihr ihβ ihf ihh iha ihl ihra =>
     obtain ⟨η₀, rfl⟩ := unstepFamAxHead (by intro h; cases h) η
-    simp only [substFamAx, unstepFamAxHead_base, substFamAx_wk] at ihf ihl ihra ⊢
-    exact DefeqR.quotIota ihα (substFamAx_quotRelType E₀ I α ▸ ihr) ihβ ihf
-      (substFamAx_quotCompatType E₀ I η₀ l₂ α r β f ▸ ihh) iha ihl ihra trivial
+    simp only [substFamAxM, unstepFamAxHead_base, substFamAxM_wk] at ihf ihl ihra ⊢
+    exact DefeqR.quotIota ihα (substFamAxM_quotRelType T.toFamMap α ▸ ihr) ihβ ihf
+      (substFamAxM_quotCompatType T.toFamMap η₀ l₂ α r β f ▸ ihh) iha ihl ihra trivial
 
 /-- `TypeEq` transport from `famAxEnv` into `TypeEqNoRec E₀ I`. -/
+theorem famAxTarget_to_typeEqNoRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {kf : Nat} (T : FamTarget E₀ I kf)
+    {ℓ n : Nat} {Γ : Ctx (famAxSigs ζ₀ ι.nlevels kf) ℓ 0 n}
+    {t₁ t₂ : Expr (famAxSigs ζ₀ ι.nlevels kf) ℓ n}
+    (h : T.env[Γ] ⊢ t₁ ≡ t₂ typ) :
+    TypeEqNoRec E₀ I (substFamAxCtxM T.toFamMap Γ)
+      (substFamAxM T.toFamMap t₁) (substFamAxM T.toFamMap t₂) := by
+  induction h with
+  | single d =>
+    obtain ⟨u, hd⟩ := d
+    exact .single ⟨u, famAxTarget_to_noRec T hd⟩
+  | tail _ d ih =>
+    obtain ⟨u, hd⟩ := d
+    exact .tail ih ⟨u, famAxTarget_to_noRec T hd⟩
+
+/-- `TeleWF` transport from `famAxEnv` into `TeleWFNoRec E₀ I`. -/
+theorem famAxTarget_to_teleWFNoRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {kf : Nat} (T : FamTarget E₀ I kf)
+    {ℓ a b : Nat} {P : Level ℓ → Prop}
+    {Γ : Ctx (famAxSigs ζ₀ ι.nlevels kf) ℓ 0 a}
+    {Δ : Ctx (famAxSigs ζ₀ ι.nlevels kf) ℓ a b}
+    (h : TeleWF T.env P Γ Δ) :
+    TeleWFNoRec E₀ I P (substFamAxCtxM T.toFamMap Γ) (substFamAxCtxM T.toFamMap Δ) := by
+  induction h with
+  | nil =>
+    simp only [substFamAxCtxM]
+    exact Tele.Forall.nil
+  | snoc _ ht ih =>
+    obtain ⟨u, hPu, hty⟩ := ht
+    change TeleWFNoRec E₀ I P (substFamAxCtxM T.toFamMap Γ) ((substFamAxCtxM T.toFamMap _).snoc _)
+    refine .snoc ih ⟨u, hPu, ?_⟩
+    have h1 := famAxTarget_to_noRec T hty
+    rw [substFamAxCtxM_append] at h1
+    exact h1
+
+
+/-- Primary (`k = ι.nsorts`) typed family target (`World 2`). -/
+def famTargetPrimary {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    (hp : TeleWF E₀ (fun _ => True) .nil I.params)
+    (hi : ∀ s, TeleWF E₀ (fun _ => True) I.params (I.indices s)) :
+    FamTarget E₀ I ι.nsorts where
+  toFamMap := famMapPrimary E₀ I
+  term_noRec_typed := fun s {_ _} Γ ls => famIndTerm_noRec_typed hp hi Γ s ls
+
+/-- Backwards-compatible primary (`k = ι.nsorts`) `Defeq → DefeqNoRec` bridge. -/
+theorem famAx_to_noRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    (hp : TeleWF E₀ (fun _ => True) .nil I.params)
+    (hi : ∀ s, TeleWF E₀ (fun _ => True) I.params (I.indices s))
+    {ℓ n : Nat} {Γ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ 0 n}
+    {e₁ e₂ t : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n}
+    (h : (famAxEnv E₀ I.params I.indices I.level)[Γ] ⊢ e₁ ≡ e₂ : t) :
+    DefeqNoRec E₀ I (substFamAxCtx E₀ I Γ)
+      (substFamAx E₀ I e₁) (substFamAx E₀ I e₂) (substFamAx E₀ I t) :=
+  famAxTarget_to_noRec (famTargetPrimary hp hi) h
+
+/-- Backwards-compatible primary (`k = ι.nsorts`) `TypeEq → TypeEqNoRec` bridge. -/
 theorem famAx_to_typeEqNoRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
     (hp : TeleWF E₀ (fun _ => True) .nil I.params)
     (hi : ∀ s, TeleWF E₀ (fun _ => True) I.params (I.indices s))
     {ℓ n : Nat} {Γ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ 0 n}
     {t₁ t₂ : Expr (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ n}
     (h : (famAxEnv E₀ I.params I.indices I.level)[Γ] ⊢ t₁ ≡ t₂ typ) :
-    TypeEqNoRec E₀ I (substFamAxCtx E₀ I Γ) (substFamAx E₀ I t₁) (substFamAx E₀ I t₂) := by
-  induction h with
-  | single d =>
-    obtain ⟨u, hd⟩ := d
-    exact .single ⟨u, famAx_to_noRec hp hi hd⟩
-  | tail _ d ih =>
-    obtain ⟨u, hd⟩ := d
-    exact .tail ih ⟨u, famAx_to_noRec hp hi hd⟩
+    TypeEqNoRec E₀ I (substFamAxCtx E₀ I Γ) (substFamAx E₀ I t₁) (substFamAx E₀ I t₂) :=
+  famAxTarget_to_typeEqNoRec (famTargetPrimary hp hi) h
 
-/-- `TeleWF` transport from `famAxEnv` into `TeleWFNoRec E₀ I`. -/
+/-- Backwards-compatible primary (`k = ι.nsorts`) `TeleWF → TeleWFNoRec` bridge. -/
 theorem famAx_to_teleWFNoRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
     (hp : TeleWF E₀ (fun _ => True) .nil I.params)
     (hi : ∀ s, TeleWF E₀ (fun _ => True) I.params (I.indices s))
@@ -2253,18 +2354,8 @@ theorem famAx_to_teleWFNoRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I 
     {Γ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ 0 a}
     {Δ : Ctx (famAxSigs ζ₀ ι.nlevels ι.nsorts) ℓ a b}
     (h : TeleWF (famAxEnv E₀ I.params I.indices I.level) P Γ Δ) :
-    TeleWFNoRec E₀ I P (substFamAxCtx E₀ I Γ) (substFamAxCtx E₀ I Δ) := by
-  induction h with
-  | nil =>
-    simp only [substFamAxCtx]
-    exact Tele.Forall.nil
-  | snoc _ ht ih =>
-    obtain ⟨u, hPu, hty⟩ := ht
-    change TeleWFNoRec E₀ I P (substFamAxCtx E₀ I Γ) ((substFamAxCtx E₀ I _).snoc _)
-    refine .snoc ih ⟨u, hPu, ?_⟩
-    have h1 := famAx_to_noRec hp hi hty
-    rw [substFamAxCtx_append] at h1
-    exact h1
+    TeleWFNoRec E₀ I P (substFamAxCtx E₀ I Γ) (substFamAxCtx E₀ I Δ) :=
+  famAxTarget_to_teleWFNoRec (famTargetPrimary hp hi) h
 
 /-! ### 5. β-Saturation of `famIndTerm` and `CtxEquivNoRec` / `TeleEquivNoRec` Transport -/
 
@@ -2713,13 +2804,491 @@ theorem teleWFNoRec_of_teleEquiv {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀}
       obtain ⟨u, hB⟩ := typeEqNoRec_right_isType hAB
       exact .snoc (ih hWF') ⟨u, trivial, defeqNoRec_ctxEquiv (hΔ'.toCtxEquiv hΓ) hB⟩
 
+/-! ### 6. Extended (`nsorts + nnested`) Family Target (`World 1`) & `TypeEqNoRec` Pi Congruence -/
+
+/-- Universe instantiation for `TypeEqNoRec`. -/
+theorem typeEqNoRec_instL {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ₁ ℓ₂ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ₁ 0 n}
+    {A B : Expr (ζ₀.snoc (.inductive ι)) ℓ₁ n} (ls : Param ℓ₁ → Level ℓ₂)
+    (hAB : TypeEqNoRec E₀ I Γ A B) :
+    TypeEqNoRec E₀ I Γ{ls} A{ls} B{ls} := by
+  induction hAB with
+  | single d =>
+    obtain ⟨u, hd⟩ := d
+    exact .single ⟨u{ls}, by simpa [Expr.inst_sort] using hd.instLevel ls⟩
+  | tail _ d ih =>
+    obtain ⟨u, hd⟩ := d
+    exact .tail ih ⟨u{ls}, by simpa [Expr.inst_sort] using hd.instLevel ls⟩
+
+/-- Left endpoint of `TypeEqNoRec` is a well-formed type in `DefeqNoRec`. -/
+theorem typeEqNoRec_left_isType {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {A B : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    (hAB : TypeEqNoRec E₀ I Γ A B) :
+    ∃ u, DefeqNoRec E₀ I Γ A A (.sort u) :=
+  typeEqNoRec_right_isType (typeEqNoRec_symm hAB)
+
+/-- One-binder `Π`-congruence in `TypeEqNoRec` (domain + codomain). -/
+theorem typeEqNoRec_forallE {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {A₁ A₂ : Expr (ζ₀.snoc (.inductive ι)) ℓ n}
+    {B₁ B₂ : Expr (ζ₀.snoc (.inductive ι)) ℓ (n + 1)}
+    (hA : TypeEqNoRec E₀ I Γ A₁ A₂) (hB : TypeEqNoRec E₀ I (Γ.snoc A₁) B₁ B₂) :
+    TypeEqNoRec E₀ I Γ (.forallE A₁ B₁) (.forallE A₂ B₂) := by
+  have hDom : ∀ {X Y : Expr (ζ₀.snoc (.inductive ι)) ℓ n},
+      TypeEqNoRec E₀ I Γ X Y →
+      (∃ u, DefeqNoRec E₀ I (Γ.snoc X) B₁ B₁ (.sort u)) →
+      TypeEqNoRec E₀ I Γ (.forallE X B₁) (.forallE Y B₁) := by
+    intro X Y hXY hBX
+    induction hXY with
+    | single d =>
+      obtain ⟨uX, hd⟩ := d
+      obtain ⟨uB, hB1⟩ := hBX
+      have hB2 := DefeqR.snocConv hd hB1
+      exact .single ⟨Level.imax uX uB, DefeqR.forallEDF hd hB1 hB2⟩
+    | @tail M N hXM d ih =>
+      obtain ⟨uM, hd⟩ := d
+      obtain ⟨uB, hB1⟩ := hBX
+      have hBM : DefeqNoRec E₀ I (Γ.snoc M) B₁ B₁ (.sort uB) := by
+        clear ih hd
+        induction hXM with
+        | single d0 => obtain ⟨_, hd0⟩ := d0; exact DefeqR.snocConv hd0 hB1
+        | tail _ d0 ih0 => obtain ⟨_, hd0⟩ := d0; exact DefeqR.snocConv hd0 ih0
+      have hBN := DefeqR.snocConv hd hBM
+      exact .tail ih ⟨Level.imax uM uB, DefeqR.forallEDF hd hBM hBN⟩
+  have hCod : ∀ {P Q : Expr (ζ₀.snoc (.inductive ι)) ℓ (n + 1)},
+      TypeEqNoRec E₀ I (Γ.snoc A₂) P Q →
+      TypeEqNoRec E₀ I Γ (.forallE A₂ P) (.forallE A₂ Q) := by
+    intro P Q hPQ
+    obtain ⟨uA, hA2⟩ := typeEqNoRec_right_isType hA
+    induction hPQ with
+    | single d =>
+      obtain ⟨uB, hd⟩ := d
+      exact .single ⟨Level.imax uA uB, DefeqR.forallEDF hA2 hd hd⟩
+    | tail _ d ih =>
+      obtain ⟨uB, hd⟩ := d
+      exact .tail ih ⟨Level.imax uA uB, DefeqR.forallEDF hA2 hd hd⟩
+  have hstep1 : ∀ {X Y : Expr (ζ₀.snoc (.inductive ι)) ℓ n} {u : Level ℓ},
+      DefeqNoRec E₀ I Γ X Y (.sort u) →
+      ∀ {C₁ C₂}, TypeEqNoRec E₀ I (Γ.snoc X) C₁ C₂ →
+      TypeEqNoRec E₀ I (Γ.snoc Y) C₁ C₂ := by
+    intro X Y u hXY C₁ C₂ hC
+    induction hC with
+    | single d => obtain ⟨w, hd⟩ := d; exact .single ⟨w, DefeqR.snocConv hXY hd⟩
+    | tail _ d ih => obtain ⟨w, hd⟩ := d; exact .tail ih ⟨w, DefeqR.snocConv hXY hd⟩
+  have hB_in_A2 : TypeEqNoRec E₀ I (Γ.snoc A₂) B₁ B₂ := by
+    clear hCod hDom
+    induction hA with
+    | single d => obtain ⟨u, hd⟩ := d; exact hstep1 hd hB
+    | tail _ d ih => obtain ⟨u, hd⟩ := d; exact hstep1 hd ih
+  exact typeEqNoRec_trans (hDom hA (typeEqNoRec_left_isType hB)) (hCod hB_in_A2)
+
+/-- Multi-binder telescope `Π`-congruence in `TypeEqNoRec`: equivalent telescopes `Δ₁ ≈ Δ₂` and
+equivalent bodies `b₁ ≈ b₂` yield `TypeEqNoRec E₀ I Γ (Δ₁.pi b₁) (Δ₂.pi b₂)`. -/
+theorem typeEqNoRec_pi_congr {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    {ℓ n m : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    {Δ₁ Δ₂ : Ctx (ζ₀.snoc (.inductive ι)) ℓ n m}
+    (hΔ : TeleEquivNoRec E₀ I Γ Δ₁ Δ₂) :
+    ∀ {b₁ b₂ : Expr (ζ₀.snoc (.inductive ι)) ℓ m},
+      TypeEqNoRec E₀ I (Γ ++ Δ₁) b₁ b₂ →
+      TypeEqNoRec E₀ I Γ (Δ₁.pi b₁) (Δ₂.pi b₂) := by
+  induction hΔ with
+  | nil => intro _ _ hb; exact hb
+  | snoc _ hAB ih =>
+    intro b₁ b₂ hb
+    exact ih (typeEqNoRec_forallE hAB hb)
+
+/-- Closed η-expanded term for an auxiliary nested sort `a : Fin ι.nnested` over an `E₀`-typed
+index telescope `auxIndices a`, translating World-1 auxiliary axioms to `sortType .here (.inr a)`. -/
+def famAuxTerm {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+    (auxIndices : (a : Fin ι.nnested) → Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + ι.auxNindices a))
+    {ℓ : Nat} (a : Fin ι.nnested) (ls : Fin ι.nlevels → Level ℓ) :
+    Expr (ζ₀.snoc (.inductive ι)) ℓ 0 :=
+  (((I.params ++ auxIndices a){ls}).map (.step .refl)).lam
+    (((E₀.snoc (.inductive I)).get .here).block.sortType .here (.inr a) ls
+      (fun p => .var ⟨p.val, by omega⟩)
+      (fun i => .var ⟨ι.nparams + i.val, by dsimp [IndSig.allNindices]; omega⟩))
+
+theorem famAuxTerm_instL {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+    (auxIndices : (a : Fin ι.nnested) → Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + ι.auxNindices a))
+    {ℓ₁ ℓ₂ : Nat} (a : Fin ι.nnested) (ls : Fin ι.nlevels → Level ℓ₁)
+    (ls' : Param ℓ₁ → Level ℓ₂) :
+    (famAuxTerm E₀ I auxIndices a ls){ls'} = famAuxTerm E₀ I auxIndices a (fun j => (ls j){ls'}) := by
+  unfold famAuxTerm
+  rw [Ctx.lam_instL, Inductive.sortType_instL]
+  simp only [Ctx.map_instL, Ctx.instL_instL]
+  rfl
+
+private theorem auxParams_here_var {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+    {ℓ n : Nat} (a : Fin ι.nnested) (ls : Fin ι.nlevels → Level ℓ)
+    (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (q : Fin (I.auxSorts a).containerSig.nparams) :
+    ((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls ps q =
+      (((I.auxSorts a).params q){ls}).subst ps := by
+  change ((((I.auxSorts a).params q).mapHead
+      ((Sigs.Prefix.step (sig := .inductive ι) .refl).toHeadRen.liftSelf _)).instSelf .here){ls}.subst ps = _
+  have h := Expr.instSelf_prefix_liftSelf (pre₀ := Sigs.Prefix.refl) ((I.auxSorts a).params q)
+  have h1 : (((I.auxSorts a).params q).mapHead
+      ((Sigs.Prefix.step (sig := .inductive ι) .refl).toHeadRen.liftSelf _)).instSelf .here =
+      (I.auxSorts a).params q :=
+    h.trans ((Expr.functor _ _).map_id_apply _ ((I.auxSorts a).params q))
+  rw [h1]
+
+/-- `famAuxTerm E₀ I auxIndices a ls` is well-typed in `DefeqNoRec E₀ I` using ONLY Stage-0
+`TeleWF` of `I.params` and `auxIndices a`, World-2 `AuxSortWF.params` (`hauxParams`), container
+index alignment (`hauxIdxEq`), and container level equality (`hlevelEq`) — zero circularity. -/
+theorem famAuxTerm_noRec_typed {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    (auxIndices : (a : Fin ι.nnested) → Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + ι.auxNindices a))
+    (hp : TeleWF E₀ (fun _ => True) .nil I.params)
+    (a : Fin ι.nnested)
+    (hauxIdx : TeleWF E₀ (fun _ => True) I.params (auxIndices a))
+    (hauxParams : ∀ q : Fin (I.auxSorts a).containerSig.nparams,
+      DefeqNoRec E₀ I (I.params.map (.step .refl))
+        ((I.auxSorts a).params q) ((I.auxSorts a).params q)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
+          (I.auxSorts a).levels (I.auxSorts a).params q))
+    (hauxIdxEq : ∀ i : Fin ((I.auxSorts a).containerSig.nindices (I.auxSorts a).sort),
+      TypeEqNoRec E₀ I ((I.params ++ auxIndices a).map (.step .refl))
+        (((I.params ++ auxIndices a).map (.step .refl)).get
+          ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.indexType
+          (I.auxSorts a).levels (I.auxSorts a).sort
+          (fun q => ((I.auxSorts a).params q).subst (fun p => .var ⟨p.val, by omega⟩))
+          (fun j => .var ⟨ι.nparams + (j.cast (I.auxSorts a).nindices_eq).val, by omega⟩) i))
+    (hlevelEq : (E₀.get (I.auxSorts a).head).block.level{(I.auxSorts a).levels} = I.level)
+    {ℓ n : Nat} (Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n)
+    (ls : Fin ι.nlevels → Level ℓ) :
+    DefeqNoRec E₀ I Γ (famAuxTerm E₀ I auxIndices a ls).wkClosed
+      (famAuxTerm E₀ I auxIndices a ls).wkClosed
+      (((I.params ++ auxIndices a).pi (.sort I.level)).map (.step .refl)){ls}.wkClosed := by
+  let pStep : ζ₀ ⟶ ζ₀.snoc (.inductive ι) := .step .refl
+  have harg0 : TeleWF E₀ (fun _ => True) .nil (I.params ++ auxIndices a) :=
+    hp.append (by simpa using hauxIdx)
+  have harg : TeleWF E₀ (fun _ => True) .nil ((I.params ++ auxIndices a){ls}) := by
+    simpa using harg0.instLevel (Q := fun _ => True) ls (fun _ => trivial)
+  have hargNoRec : TeleWFNoRec E₀ I (fun _ => True) .nil
+      (((I.params ++ auxIndices a){ls}).map pStep) := by
+    simpa [Ctx.map] using teleWF_map_noRec (I := I) harg
+  have hgetVar := ctxWF_noRec_var hargNoRec
+  let Δ := ((I.params ++ auxIndices a){ls}).map pStep
+  let subP : Subst (ζ₀.snoc (.inductive ι)) ℓ ι.nparams (ι.nparams + ι.auxNindices a) :=
+    fun p => .var ⟨p.val, by omega⟩
+  have hsubP : SubstWFR (E₀.snoc (.inductive I)) .noRec
+      ((I.params.map pStep){ls}) Δ subP := fun p => by
+    have hv := hgetVar ⟨p.val, by omega⟩
+    have hty : (((I.params.map pStep){ls}).get p).subst subP = Δ.get ⟨p.val, by omega⟩ := by
+      rw [ctx_get_eq_entry_subst, ctx_get_eq_entry_subst, ← Ctx.entry_map, ← Ctx.entry_instL,
+        ← Ctx.entry_instL, ← Ctx.entry_map,
+        Ctx.entry_append_left I.params (auxIndices a) (Nat.zero_le _) p.isLt (by omega),
+        Expr.subst_subst]
+      rw [Expr.map_instL]
+      rfl
+    rw [hty]; exact hv
+  have hpsA : ∀ q : Fin (I.auxSorts a).containerSig.nparams,
+      DefeqNoRec E₀ I Δ
+        (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP q)
+        (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP q)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
+          (((E₀.snoc (.inductive I)).get .here).block.auxLevels a ls)
+          (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP) q) := fun q => by
+    have hq0 := (hauxParams q).instLevel ls
+    have hq1 := hq0.substitution hsubP
+    rw [auxParams_here_var]
+    have hptEq :
+        ((((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
+          (I.auxSorts a).levels (I.auxSorts a).params q){ls}).subst subP =
+        ((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
+          (((E₀.snoc (.inductive I)).get .here).block.auxLevels a ls)
+          (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP) q := by
+      rw [Inductive.paramType_instL, Inductive.paramType_subst]
+      congr 1
+      funext r
+      exact (auxParams_here_var E₀ I a ls subP r).symm
+    rwa [hptEq] at hq1
+  have hisA : ∀ i : Fin ((I.auxSorts a).containerSig.nindices (I.auxSorts a).sort),
+      DefeqNoRec E₀ I Δ
+        (.var ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩)
+        (.var ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.indexType
+          (((E₀.snoc (.inductive I)).get .here).block.auxLevels a ls) (I.auxSorts a).sort
+          (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP)
+          (fun j => .var ⟨ι.nparams + (j.cast (I.auxSorts a).nindices_eq).val, by omega⟩) i) := fun i => by
+    have hv := hgetVar ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩
+    have heq := typeEqNoRec_instL ls (hauxIdxEq i)
+    have hΔEq : ((I.params ++ auxIndices a).map pStep){ls} = Δ := by
+      simp [Δ, Ctx.map_instL]
+    rw [hΔEq] at heq
+    have hgetEq : (((I.params ++ auxIndices a).map pStep).get
+        ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩){ls} =
+        Δ.get ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩ := by
+      rw [← hΔEq, Ctx.get_instL]
+    rw [hgetEq] at heq
+    have hitEq :
+        ((((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.indexType
+          (I.auxSorts a).levels (I.auxSorts a).sort
+          (fun q => ((I.auxSorts a).params q).subst (fun p => .var ⟨p.val, by omega⟩))
+          (fun j => .var ⟨ι.nparams + (j.cast (I.auxSorts a).nindices_eq).val, by omega⟩) i)){ls} =
+        ((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.indexType
+          (((E₀.snoc (.inductive I)).get .here).block.auxLevels a ls) (I.auxSorts a).sort
+          (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP)
+          (fun j => .var ⟨ι.nparams + (j.cast (I.auxSorts a).nindices_eq).val, by omega⟩) i := by
+      rw [Inductive.indexType_instL]
+      congr 1
+      funext q
+      change (((I.auxSorts a).params q).subst (fun p => .var ⟨p.val, by omega⟩)){ls} = _
+      rw [auxParams_here_var, Expr.instL_subst]
+      rfl
+    rw [hitEq] at heq
+    exact typeEqNoRec_retype heq hv
+  have hind : DefeqNoRec E₀ I Δ
+      (((E₀.snoc (.inductive I)).get .here).block.sortType .here (.inr a) ls subP
+        (fun i => .var ⟨ι.nparams + i.val, by dsimp [IndSig.allNindices]; omega⟩))
+      (((E₀.snoc (.inductive I)).get .here).block.sortType .here (.inr a) ls subP
+        (fun i => .var ⟨ι.nparams + i.val, by dsimp [IndSig.allNindices]; omega⟩))
+      (.sort I.level{ls}) := by
+    have hraw := DefeqR.indDF (E := E₀.snoc (.inductive I)) (K := .noRec)
+      (η := .there (I.auxSorts a).head) (s := (I.auxSorts a).sort)
+      (ls := fun k => ((I.auxSorts a).levels k){ls}) hpsA hisA trivial
+    have hlv : (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.level){
+        fun k => ((I.auxSorts a).levels k){ls}} = I.level{ls} := by
+      have hblkL : ((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.level =
+          (E₀.get (I.auxSorts a).head).block.level := by
+        change ((E₀.get (I.auxSorts a).head).map (.step .refl)).block.level = _
+        cases E₀.get (I.auxSorts a).head; rfl
+      rw [hblkL, ← Level.inst_inst, hlevelEq]
+    rw [hlv] at hraw
+    exact hraw
+  have hclosed : DefeqNoRec E₀ I .nil (famAuxTerm E₀ I auxIndices a ls)
+      (famAuxTerm E₀ I auxIndices a ls) (Δ.pi (.sort I.level{ls})) := by
+    exact ctx_lam_typed_R (Γ := .nil) (Δ := Δ) hargNoRec .sortDF (by simpa [Δ] using hind)
+  have hpiEq : Δ.pi (.sort I.level{ls}) =
+      (((I.params ++ auxIndices a).pi (.sort I.level)).map pStep){ls} := by
+    simp only [Δ]
+    rw [Ctx.map_pi, Ctx.pi_instL]
+    simp [Ctx.map_instL]
+  rw [← hpiEq]
+  exact hclosed.wkClosed (Γ := Γ)
+
+/-- **β-saturation of `famAuxTerm` in `DefeqNoRec`:** applying `(famAuxTerm E₀ I auxIndices a ls).wkClosed`
+to well-typed parameters `ps` and auxiliary indices `is` β-reduces definitionally to
+`((E₀.snoc (.inductive I)).get .here).block.sortType .here (.inr a) ls ps is` at `.sort I.level{ls}`. -/
+theorem famAuxTerm_apps_defeqNoRec {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    (auxIndices : (a : Fin ι.nnested) → Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + ι.auxNindices a))
+    (hp : TeleWF E₀ (fun _ => True) .nil I.params)
+    (a : Fin ι.nnested)
+    (hauxIdx : TeleWF E₀ (fun _ => True) I.params (auxIndices a))
+    (hauxParams : ∀ q : Fin (I.auxSorts a).containerSig.nparams,
+      DefeqNoRec E₀ I (I.params.map (.step .refl))
+        ((I.auxSorts a).params q) ((I.auxSorts a).params q)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
+          (I.auxSorts a).levels (I.auxSorts a).params q))
+    (hauxIdxEq : ∀ i : Fin ((I.auxSorts a).containerSig.nindices (I.auxSorts a).sort),
+      TypeEqNoRec E₀ I ((I.params ++ auxIndices a).map (.step .refl))
+        (((I.params ++ auxIndices a).map (.step .refl)).get
+          ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.indexType
+          (I.auxSorts a).levels (I.auxSorts a).sort
+          (fun q => ((I.auxSorts a).params q).subst (fun p => .var ⟨p.val, by omega⟩))
+          (fun j => .var ⟨ι.nparams + (j.cast (I.auxSorts a).nindices_eq).val, by omega⟩) i))
+    (hlevelEq : (E₀.get (I.auxSorts a).head).block.level{(I.auxSorts a).levels} = I.level)
+    {ℓ n : Nat} {Γ : Ctx (ζ₀.snoc (.inductive ι)) ℓ 0 n}
+    (ls : Fin ι.nlevels → Level ℓ)
+    (ps : Fin ι.nparams → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (is : Fin (ι.auxNindices a) → Expr (ζ₀.snoc (.inductive ι)) ℓ n)
+    (hxs : SubstWFR (E₀.snoc (.inductive I)) .noRec
+      (((I.params ++ auxIndices a){ls}).map (.step .refl)) Γ (Fin.append ps is)) :
+    DefeqNoRec E₀ I Γ
+      (((famAuxTerm E₀ I auxIndices a ls).wkClosed (n := n)).apps (Fin.append ps is))
+      (((E₀.snoc (.inductive I)).get .here).block.sortType .here (.inr a) ls ps is)
+      (.sort I.level{ls}) := by
+  let pStep : ζ₀ ⟶ ζ₀.snoc (.inductive ι) := .step .refl
+  have harg0 : TeleWF E₀ (fun _ => True) .nil (I.params ++ auxIndices a) :=
+    hp.append (by simpa using hauxIdx)
+  have harg : TeleWF E₀ (fun _ => True) .nil ((I.params ++ auxIndices a){ls}) := by
+    simpa using harg0.instLevel (Q := fun _ => True) ls (fun _ => trivial)
+  have hargNoRec : TeleWFNoRec E₀ I (fun _ => True) .nil
+      (((I.params ++ auxIndices a){ls}).map pStep) := by
+    simpa [Ctx.map] using teleWF_map_noRec (I := I) harg
+  let Δ := ((I.params ++ auxIndices a){ls}).map pStep
+  let subP : Subst (ζ₀.snoc (.inductive ι)) ℓ ι.nparams (ι.nparams + ι.auxNindices a) :=
+    fun p => .var ⟨p.val, by omega⟩
+  have hgetVar := ctxWF_noRec_var hargNoRec
+  have hsubP : SubstWFR (E₀.snoc (.inductive I)) .noRec
+      ((I.params.map pStep){ls}) Δ subP := fun p => by
+    have hv := hgetVar ⟨p.val, by omega⟩
+    have hty : (((I.params.map pStep){ls}).get p).subst subP = Δ.get ⟨p.val, by omega⟩ := by
+      rw [ctx_get_eq_entry_subst, ctx_get_eq_entry_subst, ← Ctx.entry_map, ← Ctx.entry_instL,
+        ← Ctx.entry_instL, ← Ctx.entry_map,
+        Ctx.entry_append_left I.params (auxIndices a) (Nat.zero_le _) p.isLt (by omega),
+        Expr.subst_subst, Expr.map_instL]
+      rfl
+    rw [hty]; exact hv
+  have hpsA : ∀ q : Fin (I.auxSorts a).containerSig.nparams,
+      DefeqNoRec E₀ I Δ
+        (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP q)
+        (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP q)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
+          (((E₀.snoc (.inductive I)).get .here).block.auxLevels a ls)
+          (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP) q) := fun q => by
+    have hq1 := ((hauxParams q).instLevel ls).substitution hsubP
+    rw [auxParams_here_var]
+    have hptEq :
+        ((((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
+          (I.auxSorts a).levels (I.auxSorts a).params q){ls}).subst subP =
+        ((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
+          (((E₀.snoc (.inductive I)).get .here).block.auxLevels a ls)
+          (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP) q := by
+      rw [Inductive.paramType_instL, Inductive.paramType_subst]
+      congr 1; funext r; exact (auxParams_here_var E₀ I a ls subP r).symm
+    rwa [hptEq] at hq1
+  have hisA : ∀ i : Fin ((I.auxSorts a).containerSig.nindices (I.auxSorts a).sort),
+      DefeqNoRec E₀ I Δ
+        (.var ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩)
+        (.var ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.indexType
+          (((E₀.snoc (.inductive I)).get .here).block.auxLevels a ls) (I.auxSorts a).sort
+          (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP)
+          (fun j => .var ⟨ι.nparams + (j.cast (I.auxSorts a).nindices_eq).val, by omega⟩) i) := fun i => by
+    have hv := hgetVar ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩
+    have heq := typeEqNoRec_instL ls (hauxIdxEq i)
+    have hΔEq : ((I.params ++ auxIndices a).map pStep){ls} = Δ := by simp [Δ, Ctx.map_instL]
+    rw [hΔEq] at heq
+    have hgetEq : (((I.params ++ auxIndices a).map pStep).get
+        ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩){ls} =
+        Δ.get ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩ := by
+      rw [← hΔEq, Ctx.get_instL]
+    rw [hgetEq] at heq
+    have hitEq :
+        ((((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.indexType
+          (I.auxSorts a).levels (I.auxSorts a).sort
+          (fun q => ((I.auxSorts a).params q).subst (fun p => .var ⟨p.val, by omega⟩))
+          (fun j => .var ⟨ι.nparams + (j.cast (I.auxSorts a).nindices_eq).val, by omega⟩) i)){ls} =
+        ((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.indexType
+          (((E₀.snoc (.inductive I)).get .here).block.auxLevels a ls) (I.auxSorts a).sort
+          (((E₀.snoc (.inductive I)).get .here).block.auxParams .here a ls subP)
+          (fun j => .var ⟨ι.nparams + (j.cast (I.auxSorts a).nindices_eq).val, by omega⟩) i := by
+      rw [Inductive.indexType_instL]
+      congr 1; funext q
+      change (((I.auxSorts a).params q).subst (fun p => .var ⟨p.val, by omega⟩)){ls} = _
+      rw [auxParams_here_var, Expr.instL_subst]; rfl
+    rw [hitEq] at heq
+    exact typeEqNoRec_retype heq hv
+  have hind : DefeqNoRec E₀ I Δ
+      (((E₀.snoc (.inductive I)).get .here).block.sortType .here (.inr a) ls subP
+        (fun i => .var ⟨ι.nparams + i.val, by dsimp [IndSig.allNindices]; omega⟩))
+      (((E₀.snoc (.inductive I)).get .here).block.sortType .here (.inr a) ls subP
+        (fun i => .var ⟨ι.nparams + i.val, by dsimp [IndSig.allNindices]; omega⟩))
+      (.sort I.level{ls}) := by
+    have hraw := DefeqR.indDF (E := E₀.snoc (.inductive I)) (K := .noRec)
+      (η := .there (I.auxSorts a).head) (s := (I.auxSorts a).sort)
+      (ls := fun k => ((I.auxSorts a).levels k){ls}) hpsA hisA trivial
+    have hlv : (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.level){
+        fun k => ((I.auxSorts a).levels k){ls}} = I.level{ls} := by
+      have hblkL : ((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.level =
+          (E₀.get (I.auxSorts a).head).block.level := by
+        change ((E₀.get (I.auxSorts a).head).map (.step .refl)).block.level = _
+        cases E₀.get (I.auxSorts a).head; rfl
+      rw [hblkL, ← Level.inst_inst, hlevelEq]
+    rw [hlv] at hraw
+    exact hraw
+  have hbeta := ctx_lam_wkClosed_apps_beta_R (Δ := Δ)
+    (body := ((E₀.snoc (.inductive I)).get .here).block.sortType .here (.inr a) ls subP
+      (fun i => .var ⟨ι.nparams + i.val, by dsimp [IndSig.allNindices]; omega⟩))
+    (ret := .sort I.level{ls}) (xs := Fin.append ps is) hargNoRec .sortDF hind hxs
+  have hsubBody :
+      ((((E₀.snoc (.inductive I)).get .here).block.sortType .here (.inr a) ls subP
+        (fun i => .var ⟨ι.nparams + i.val, by dsimp [IndSig.allNindices]; omega⟩))).subst (Fin.append ps is) =
+      ((E₀.snoc (.inductive I)).get .here).block.sortType .here (.inr a) ls ps is := by
+    rw [Inductive.sortType_subst]
+    congr 1
+    · funext p; exact Fin.append_left ps is p
+    · funext i; exact Fin.append_right ps is i
+  rw [hsubBody] at hbeta
+  exact hbeta
+
+/-- Extended (`k = ι.nsorts + ι.nnested`) structural map combining primary sorts (`0 .. nsorts - 1`)
+and auxiliary nested sorts (`nsorts .. nsorts + nnested - 1`) for World 1 (`generate_auxiliary`). -/
+def famMapExtended {ζ₀ : Sigs} {ι : IndSig} (E₀ : Env ζ₀) (I : Inductive ζ₀ ι)
+    (auxIndices : (a : Fin ι.nnested) → Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + ι.auxNindices a)) :
+    FamMap E₀ I (ι.nsorts + ι.nnested) where
+  nindices := Fin.append ι.nindices ι.auxNindices
+  indices := fun j =>
+    j.addCases
+      (fun s => (I.indices s).castEnd (by rw [Fin.append_left]))
+      (fun a => (auxIndices a).castEnd (by rw [Fin.append_right]))
+  term := fun j {_} ls =>
+    j.addCases (fun s => famIndTerm E₀ I s ls) (fun a => famAuxTerm E₀ I auxIndices a ls)
+  term_instL := fun j {_ _} ls ls' => by
+    cases j using Fin.addCases with
+    | left s => simpa using famIndTerm_instL E₀ I s ls ls'
+    | right a => simpa using famAuxTerm_instL E₀ I auxIndices a ls ls'
+
+private theorem tele_castEnd_pi {ζ : Sigs} {ℓ a b b' : Nat} (h : b = b')
+    (Δ : Ctx ζ ℓ 0 a) (T : Ctx ζ ℓ a b) (u : Level ℓ) :
+    (Δ ++ T.castEnd h).pi (.sort (n := b') u) = (Δ ++ T).pi (.sort (n := b) u) := by
+  subst h; rfl
+
+/-- Extended (`k = ι.nsorts + ι.nnested`) typed family target (`World 1`), built non-circularly
+from Stage-0 `hp`/`hi`/`hauxIdx` + World-2 `hauxParams` + `hauxIdxEq` + `hlevelEq`. -/
+def famTargetExtended {ζ₀ : Sigs} {ι : IndSig} {E₀ : Env ζ₀} {I : Inductive ζ₀ ι}
+    (auxIndices : (a : Fin ι.nnested) → Ctx ζ₀ ι.nlevels ι.nparams (ι.nparams + ι.auxNindices a))
+    (hp : TeleWF E₀ (fun _ => True) .nil I.params)
+    (hi : ∀ s, TeleWF E₀ (fun _ => True) I.params (I.indices s))
+    (hauxIdx : ∀ a, TeleWF E₀ (fun _ => True) I.params (auxIndices a))
+    (hauxParams : ∀ a (q : Fin (I.auxSorts a).containerSig.nparams),
+      DefeqNoRec E₀ I (I.params.map (.step .refl))
+        ((I.auxSorts a).params q) ((I.auxSorts a).params q)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.paramType
+          (I.auxSorts a).levels (I.auxSorts a).params q))
+    (hauxIdxEq : ∀ a (i : Fin ((I.auxSorts a).containerSig.nindices (I.auxSorts a).sort)),
+      TypeEqNoRec E₀ I ((I.params ++ auxIndices a).map (.step .refl))
+        (((I.params ++ auxIndices a).map (.step .refl)).get
+          ⟨ι.nparams + (i.cast (I.auxSorts a).nindices_eq).val, by omega⟩)
+        (((E₀.snoc (.inductive I)).get (.there (I.auxSorts a).head)).block.indexType
+          (I.auxSorts a).levels (I.auxSorts a).sort
+          (fun q => ((I.auxSorts a).params q).subst (fun p => .var ⟨p.val, by omega⟩))
+          (fun j => .var ⟨ι.nparams + (j.cast (I.auxSorts a).nindices_eq).val, by omega⟩) i))
+    (hlevelEq : ∀ a, (E₀.get (I.auxSorts a).head).block.level{(I.auxSorts a).levels} = I.level) :
+    FamTarget E₀ I (ι.nsorts + ι.nnested) where
+  toFamMap := famMapExtended E₀ I auxIndices
+  term_noRec_typed := fun j {_ _} Γ ls => by
+    cases j using Fin.addCases with
+    | left s =>
+      have hpi : (I.params ++ (famMapExtended E₀ I auxIndices).indices (Fin.castAdd ι.nnested s)).pi (.sort I.level) =
+          (I.params ++ I.indices s).pi (.sort I.level) := by
+        have h1 : (famMapExtended E₀ I auxIndices).indices (Fin.castAdd ι.nnested s) =
+            (I.indices s).castEnd (by dsimp [famMapExtended]; rw [Fin.append_left]) := by
+          dsimp [famMapExtended]; exact Fin.addCases_left s
+        rw [h1]; exact tele_castEnd_pi _ _ _ _
+      have ht : (famMapExtended E₀ I auxIndices).term (Fin.castAdd ι.nnested s) ls = famIndTerm E₀ I s ls := by
+        dsimp [famMapExtended]; exact Fin.addCases_left s
+      rw [ht, hpi]
+      exact famIndTerm_noRec_typed hp hi Γ s ls
+    | right a =>
+      have hpi : (I.params ++ (famMapExtended E₀ I auxIndices).indices (Fin.natAdd ι.nsorts a)).pi (.sort I.level) =
+          (I.params ++ auxIndices a).pi (.sort I.level) := by
+        have h1 : (famMapExtended E₀ I auxIndices).indices (Fin.natAdd ι.nsorts a) =
+            (auxIndices a).castEnd (by dsimp [famMapExtended]; rw [Fin.append_right]) := by
+          dsimp [famMapExtended]; exact Fin.addCases_right a
+        rw [h1]; exact tele_castEnd_pi _ _ _ _
+      have ht : (famMapExtended E₀ I auxIndices).term (Fin.natAdd ι.nsorts a) ls = famAuxTerm E₀ I auxIndices a ls := by
+        dsimp [famMapExtended]; exact Fin.addCases_right a
+      rw [ht, hpi]
+      exact famAuxTerm_noRec_typed auxIndices hp a (hauxIdx a) (hauxParams a) (hauxIdxEq a) (hlevelEq a) Γ ls
+
 #print axioms famAxEnv_envWF
+#print axioms famAxTarget_to_noRec
+#print axioms famAxTarget_to_typeEqNoRec
+#print axioms famAxTarget_to_teleWFNoRec
 #print axioms famAx_to_noRec
 #print axioms famAx_to_typeEqNoRec
 #print axioms famAx_to_teleWFNoRec
 #print axioms famIndTerm_apps_defeqNoRec
+#print axioms famAuxTerm_noRec_typed
+#print axioms famAuxTerm_apps_defeqNoRec
 #print axioms defeqNoRec_ctxEquiv
 #print axioms typeEqNoRec_ctxEquiv
+#print axioms typeEqNoRec_pi_congr
 #print axioms teleWFNoRec_of_teleEquiv
 
 end Layered.Check
