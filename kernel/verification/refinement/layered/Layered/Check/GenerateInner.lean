@@ -783,4 +783,89 @@ theorem declare_checked_inductives_ok {ctx : synthetic.Context} {inp inp' : pars
 
 #print axioms declare_checked_inductives_ok
 
+/-! ### `eliminates_only_into_prop` -/
+
+theorem readsVal_sort_inv {R : Rd} {v : nbe.V} {l : U32} {b : CVal} (hs : R.slotVal v = some (.«Sort» l))
+    (h : ReadsVal R v b) : ∃ u, b = .sort u ∧ R.LvlReads l u := by
+  cases h with
+  | sort h1 h2 => rw [hs] at h1; cases h1; exact ⟨_, rfl, h2⟩
+  | neutral h1 _ _ => rw [hs] at h1; cases h1
+  | lam h1 _ => rw [hs] at h1; cases h1
+  | pi h1 _ => rw [hs] at h1; cases h1
+  | lamType h1 _ _ => rw [hs] at h1; cases h1
+  | nat h1 _ => rw [hs] at h1; cases h1
+  | str h1 => rw [hs] at h1; cases h1
+  | unused h1 => rw [hs] at h1; cases h1
+
+/-- `Checker::is_prop` (`check.rs:366-370`): the checker's engine is a post-state of `Inv`, and a
+`true` answer certifies, in every frame of the checker's scope that the term's origin allows, that the
+term infers to a type whose weak head is `Prop`. -/
+theorem checker_is_prop_ok {G : Ghost} {Δ : Ctx} {ck ck' : check.Checker} {e : U32} {b : Bool}
+    (hinv : Inv (engineWorld ck.en) G Δ ck.en) (ho : OuterOK rows ck.en)
+    (h : check.Checker.is_prop ck e = ok (.Ok b, ck')) :
+    ∃ G', QuotePost rows G Δ ck.en ck'.en G' ∧ ck' = { ck with en := ck'.en } ∧
+      (b = true → ∃ τ, ∀ Δ', OFrame G'.locals Δ (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e) Δ' →
+        Derives (engineWorld ck.en) Δ' (.infer .io CEnv.empty e τ) ∧
+        Derives (engineWorld ck.en) Δ' (.whnf τ (.sort .zero))) := by
+  have hroot : EnvRep (EngineRd ck.en) nbe.ROOT CEnv.empty := envRep_root_id hinv.cache.substRoots
+  have hrootA : (G.handles.env nbe.ROOT).Allows Δ := by rw [hinv.cache.substRootsOrigin.1]; trivial
+  unfold check.Checker.is_prop at h
+  obtain ⟨⟨r, en⟩, hit, h⟩ := bind_eq_ok h
+  unfold nbe.Engine.infer_term at hit
+  obtain ⟨⟨ri, eni⟩, hinf, hit⟩ := bind_eq_ok hit
+  obtain ⟨G1, hp1, hinfOut⟩ := engine_infer_sound (engineWorld ck.en) ho.pinD2 hinv hroot CEnv.Below.root hrootA hinf
+  cases ri with
+  | Err _ =>
+    obtain ⟨_, rfl⟩ := verdict_err hit
+    cases (Prod.mk.inj (Result.ok_injective h)).1
+  | Ok val =>
+    obtain ⟨rfl, rfl⟩ := verdict_ok hit
+    obtain ⟨τ, hvR, hvSc, hvUs, hvEv⟩ := hinfOut
+    have hvEv' : Evidence (engineWorld ck.en) G1.locals (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e)
+        (.infer .io CEnv.empty e τ) := hvEv
+    have heA : (evalOrigin (engineWorld ck.en) Δ G.handles nbe.ROOT e).Allows Δ := evalOrigin_allows_of_env hrootA
+    obtain ⟨⟨r1, en1⟩, hsz, h⟩ := bind_eq_ok h
+    cases Result.ok_injective h
+    unfold nbe.Engine.is_sort_zero at hsz
+    obtain ⟨⟨rw, enw⟩, hwh, hsz⟩ := bind_eq_ok hsz
+    obtain ⟨G2, hp2, hwOut⟩ := engine_whnf_sound (engineWorld ck.en) ho.pinD2 hp1.inv hvR (hvSc _ CEnv.Below.root)
+      (hvUs Δ heA) hwh
+    cases rw with
+    | Err _ =>
+      obtain ⟨⟨r2, en2⟩, hver, hsz⟩ := bind_eq_ok hsz
+      obtain ⟨_, rfl⟩ := verdict_err hver
+      cases Result.ok_injective hsz
+    | Ok w =>
+      obtain ⟨⟨r2, en2⟩, hver, hz2⟩ := bind_eq_ok hsz
+      obtain ⟨rfl, rfl⟩ := verdict_ok hver
+      obtain ⟨bv, hbR, -, hbUs, hbEv⟩ := hwOut
+      obtain ⟨vw, hvw, hz3⟩ := bind_eq_ok hz2
+      obtain ⟨v2, hv2, hz4⟩ := bind_eq_ok hz3
+      obtain ⟨_, _, _, hsv⟩ := view_val_spec hvw hv2
+      have hp12 := hp1.trans hp2
+      cases v2 with
+      | «Sort» l =>
+        try simp only at hz4
+        obtain ⟨⟨bb, en3⟩, hleq, hz5⟩ := bind_eq_ok hz4
+        obtain ⟨u, rfl, hl⟩ := readsVal_sort_inv hsv hbR
+        have hzero : (EngineRd en2).LvlReads 0#u32 Lvl.zero := LvlEval.zero_of_wf hp2.inv.levels
+        obtain ⟨hp3, hsound, -⟩ := Inv.of_level_eq hp2.inv hl hzero hleq
+        have hq := QuotePost.of_engine ho (hp12.trans hp3)
+        cases bb with
+        | true =>
+          cases Result.ok_injective hz5
+          refine ⟨G2, hq, rfl, fun _ => ⟨τ, fun Δ' hf => ⟨?_, ?_⟩⟩⟩
+          · exact Evidence.oreplay hvEv' (fun _ h => h) hp2.ghost.locals Δ' hf
+          · rw [← hsound rfl]
+            exact Evidence.oreplay hbEv hvUs (fun _ _ _ h => h) Δ' hf
+        | false =>
+          cases Result.ok_injective hz5
+          exact ⟨G2, hq, rfl, fun h => by cases h⟩
+      | _ =>
+        all_goals
+          cases Result.ok_injective hz4
+          exact ⟨G2, QuotePost.of_engine ho hp12, rfl, fun h => by cases h⟩
+
+#print axioms checker_is_prop_ok
+
 end Layered.Check
