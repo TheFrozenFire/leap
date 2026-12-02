@@ -251,4 +251,90 @@ theorem generate_phase3 {rows1 rows2 : U32 → Option env.Decl} {ck3 : check.Che
 
 #print axioms generate_phase3
 
+/-- A `Positive` telescope walk of `check_ctor` records shapes that each denote: a recursive field's
+family handle denotes a raw term and its count is its index arity. -/
+theorem ctorTele_shapes {nodes : Nat → Option expr_ast.Node} {W : World} {T : LocalTable} {Δ : Ctx}
+    {ckF : check.Checker} {np : Usize} {ps : Slice U32} {ul : Lvl} {inds : Slice inductive.Ind}
+    {lvls : Slice U32}
+    {s s'' : List (U32 × RawTerm) × alloc.vec.Vec U32 × alloc.vec.Vec (Option (U32 × Usize))} {e ef : U32}
+    {xs : List U32} (h : CtorTele nodes (CtorStep rows W T Δ ckF np ps ul .Positive inds lvls) s e xs s'' ef) :
+    ∀ rs, List.Forall₂ (ShapeDen ckF.en.t.scope.nodes) s.2.2.val rs →
+      ∃ rs', List.Forall₂ (ShapeDen ckF.en.t.scope.nodes) s''.2.2.val rs' := by
+  induction h with
+  | stop => exact fun rs h => ⟨rs, h⟩
+  | @pi s s' s'' e a b x ef xs hc hp ht ih =>
+    intro rs hrs
+    obtain ⟨ck0, q, ra, d, -, -, -, -, -, -, -, hP, hFd⟩ := hp
+    by_cases hlt : s.1.length < np.val
+    · obtain ⟨-, -, hsh, -⟩ := hP hlt
+      exact ih rs (by rw [hsh]; exact hrs)
+    · obtain ⟨-, -, -, -, -, hpos⟩ := hFd (Nat.le_of_not_lt hlt)
+      obtain ⟨_, _, _, _, -, -, -, -, -, -, -, -, -, -, -, -, hsh⟩ := hpos rfl
+      rcases hsh with ⟨-, hsh, -⟩ | ⟨fam, xs', i3, pps, rfam, -, hsh, -, -, -, hi3⟩
+      · exact ih (rs ++ [none]) (by rw [hsh]; exact List.rel_append hrs (.cons trivial .nil))
+      · exact ih (rs ++ [some (_, xs'.len.val)])
+          (by rw [hsh]; exact List.rel_append hrs (.cons ⟨hi3, rfl⟩ .nil))
+
+/-- The constructors' certificates of `check_ctors` and their types' raw terms give the raw
+constructors `recursor_declarations` reads. -/
+theorem ctorRaw_of_certs {W : World} {T : LocalTable} {Δ : Ctx} {ck' : check.Checker}
+    {inds : Slice inductive.Ind} {params levels : Slice U32} {ul : Lvl} {Q : check.Checker → Prop} :
+    ∀ {cs : List inductive.Ctor} {shs : List (alloc.vec.Vec (Option (U32 × Usize)))},
+      List.Forall₂ (fun x sh => ∃ ck0 : check.Checker, Q ck0 ∧
+        CtorCert rows W T Δ ck0 ck' x inds params levels ul .Positive sh) cs shs →
+      (∀ c ∈ cs, ∃ raw, RawTermDenotes (arenaCell ck'.en.t.scope.nodes) c.d.ty raw) →
+      ∃ crs, List.Forall₂ (CtorRaw ck'.en.t.scope.nodes) (cs.zip shs) crs
+  | _, _, .nil, _ => ⟨[], .nil⟩
+  | c :: cs, sh :: shs, .cons ⟨_, _, _, _, _, _, _, _, _, _, _, _, hT, _⟩ t, hty => by
+    obtain ⟨raw, hr⟩ := hty c List.mem_cons_self
+    obtain ⟨rs, hrs⟩ := ctorTele_shapes hT [] .nil
+    obtain ⟨crs, hcrs⟩ := ctorRaw_of_certs t fun c' hc' => hty c' (List.mem_cons_of_mem _ hc')
+    exact ⟨(c, raw, rs) :: crs, .cons ⟨rfl, hr, hrs⟩ hcrs⟩
+
+/-- The eliminator universe of a family that may eliminate into any sort (`inductive.rs:1049-1056`):
+a fresh universe name, interned into the environment, and its level, interned into the term store. -/
+theorem elim_universe_ok {rows' : U32 → Option env.Decl} {t t' : term.Terms} {ev ev' : env.Environment}
+    {ps : Slice U32} {n elim : U32}
+    (hok : StoreOK t.u.levels t.scope) (hlw : LevelArenaWF t.u.levels) (hinst : InstOK t)
+    (hE : EnvOK t ev synthetic.Context.LIVE rows') (hfu : inductive.fresh_universe ev ps = ok (n, ev'))
+    (hl : term.Terms.level t (level_ast.Univ.Param n) = ok (elim, t')) :
+    StoreOK t'.u.levels t'.scope ∧ LevelArenaWF t'.u.levels ∧ InstOK t' ∧ t'.scope = t.scope ∧
+      ArenaExtends t.u.levels t'.u.levels ∧ arenaCell t'.u.levels elim.val = some (level_ast.Univ.Param n) ∧
+      EnvOK t' ev' synthetic.Context.LIVE rows' ∧ ArenaExtends ev.names ev'.names := by
+  obtain ⟨hk, hg, hkeep, hc⟩ := fresh_universe_interns hfu
+  obtain ⟨ht', hok', hlw', hinst', hxL, hcell⟩ := terms_level_ok hok hlw hinst hl
+  have hsc : t'.scope = t.scope := by rw [ht']
+  refine ⟨hok', hlw', hinst', hsc, hxL, hcell, ?_, (hkeep hE.namesWF).2⟩
+  exact (hE.intern hk hg hkeep hc).grow (by rw [hsc]; exact ArenaExtends.refl _) hlw.mem hlw'.mem hxL
+
+/-- The fourth phase of `generate_inner` (`inductive.rs:1057-1060`): a fresh checker over the term store
+and the environment with the eliminator universe, under the recursors' universe parameters. -/
+theorem generate_phase4 {rows2 : U32 → Option env.Decl} {ck5 : check.Checker} {G5 : Ghost} {Δ5 : Ctx}
+    {t7 : term.Terms} {e : env.Environment} {v1 : alloc.vec.Vec U32} {unsafe_ : Bool} {ck7 : check.Checker}
+    (hinv5 : Inv (engineWorld ck5.en) G5 Δ5 ck5.en) (ho5 : OuterOK rows2 ck5.en)
+    (hnat5 : NatReservedOK (engineWorld ck5.en))
+    (hold5 : ∀ n, ck5.en.known.string = some n → ((engineWorld ck5.en).decl n).isSome)
+    (hauth : AuthorizedMono) (hctx5 : ck5.en.context = synthetic.Context.LIVE)
+    (hok7 : StoreOK t7.u.levels t7.scope) (hlw7 : LevelArenaWF t7.u.levels) (hinst7 : InstOK t7)
+    (hpin7 : ∀ (k : Nat) (m : scope_backend.Meta), arenaCell t7.scope.«meta» k = some m → m.free.val = 0)
+    (hE7 : EnvOK t7 e synthetic.Context.LIVE rows2)
+    (hxN7 : ArenaExtends ck5.en.t.scope.nodes t7.scope.nodes) (hxL7 : ArenaExtends ck5.en.t.u.levels t7.u.levels)
+    (hnames7 : ArenaExtends ck5.en.env.names e.names)
+    (hkn7 : nbe.Known.new e synthetic.Context.LIVE = ok ck5.en.known)
+    (hws : check.Checker.with_safety t7 e synthetic.Context.LIVE ck5.en.s v1 unsafe_ = ok ck7) :
+    ∃ (G7 : Ghost) (Δ7 : Ctx), Inv (engineWorld ck7.en) G7 Δ7 ck7.en ∧ OuterOK rows2 ck7.en ∧
+      WorldExtends (engineWorld ck5.en) (engineWorld ck7.en) ∧ StoreInv (engineWorld ck7.en) G7 ck7.en.s e ∧
+      ck7.en.t = t7 ∧ ck7.en.env = e ∧ ck7.en.context = synthetic.Context.LIVE ∧ ck7.en.known = ck5.en.known ∧
+      ck7.en.locals.val = [] ∧ ck7.en.«meta».val = [] ∧ Δ7.params = v1.val ∧ Δ7.unsafe_ = unsafe_ ∧
+      Δ7.partial_ = false := by
+  obtain ⟨G7, Δ7, hinv7, ho7, hX7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hm7, hp7, hu7, hpa7, -⟩ :=
+    checker_with_safety_extends hinv5.toStoreInv ho5 hws hok7 hlw7 hinst7 hpin7 hE7 (fun _ _ h => h) hxN7 hxL7
+      hnames7 hkn7
+      (fun n ha => hauth _ _ _ _ rows2 rows2 n hxN7 hxL7 ho5.env.table hE7.table (fun _ _ h => h) hnames7
+        (by rw [← hctx5]; exact ha))
+      (fun n hn _ => hold5 n hn) hnat5
+  exact ⟨G7, Δ7, hinv7, ho7, hX7, hst7, ht7, hev7, hctx7, hkn7', hloc7, hm7, hp7, hu7, hpa7⟩
+
+#print axioms generate_phase4
+
 end Layered.Check

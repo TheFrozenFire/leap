@@ -27,18 +27,6 @@ private theorem quotient_name_of {x : Str}
   simp only [Str.Insts.CoreCmpPartialEqStr.eq, bind_ok]
   rcases hx with rfl | rfl | rfl | rfl <;> simp
 
-private theorem take_terms {t t' d : term.Terms}
-    (h : core.mem.take term.Terms.Insts.CoreDefaultDefault t = ok (t', d)) : t' = t := by
-  unfold core.mem.take at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact (Prod.mk.inj (Result.ok_injective h)).1.symm
-
-private theorem take_store {s s' d : nbe.Store}
-    (h : core.mem.take nbe.Store.Insts.CoreDefaultDefault s = ok (s', d)) : s' = s := by
-  unfold core.mem.take at h
-  obtain ⟨_, _, h⟩ := bind_eq_ok h
-  exact (Prod.mk.inj (Result.ok_injective h)).1.symm
-
 /-- `Checker::new` over a term store and environment, without overlays. -/
 private theorem checker_new_fields {t : term.Terms} {ev : env.Environment} {s : nbe.Store}
     {params : alloc.vec.Vec U32} {ck : check.Checker}

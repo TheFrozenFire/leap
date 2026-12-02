@@ -279,4 +279,18 @@ theorem declare_loop_envOK :
     simp [List.drop_eq_nil_of_le hge]
     exact hE
 
+/-- Taking the term store out of its slot yields it. -/
+theorem take_terms {t t' d : term.Terms}
+    (h : core.mem.take term.Terms.Insts.CoreDefaultDefault t = ok (t', d)) : t' = t := by
+  unfold core.mem.take at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact (Prod.mk.inj (Result.ok_injective h)).1.symm
+
+/-- Taking the checking store out of its slot yields it. -/
+theorem take_store {s s' d : nbe.Store}
+    (h : core.mem.take nbe.Store.Insts.CoreDefaultDefault s = ok (s', d)) : s' = s := by
+  unfold core.mem.take at h
+  obtain ⟨_, _, h⟩ := bind_eq_ok h
+  exact (Prod.mk.inj (Result.ok_injective h)).1.symm
+
 end Layered.Check
