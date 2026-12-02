@@ -593,6 +593,7 @@ fn build_with(inputs: &super::Inputs, out: &Path, targets: &super::Targets, lane
         cx.e.m.info.layer_for_lane();
         cx.e.m.env.layer_for_lane();
         if let Some(m) = cx.e.m.modules.as_mut() { m.layer_for_lane(); }
+        cx.ps.layer_for_lane();
         crate::elab::lean_meta::layer_for_lane(&mut cx.e);
         crate::elab::lean_meta::begin_learning();
         startup = crate::instr::count_with_workers();

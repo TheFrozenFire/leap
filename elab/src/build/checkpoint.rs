@@ -632,7 +632,7 @@ impl<'a> Zygote<'a> {
             let report = fs::read_to_string(&path).unwrap_or_else(|e| panic!("{}: {e}", path.display()));
             let boot = self.cx.parser_boot.as_ref().map(|(ex, env)| (ex, env));
             let mut src = crate::parse::parsers::Src::new(&mut self.cx.e, boot);
-            read += self.cx.ps.read_reported(&mut src, &report);
+            read += self.cx.ps.read_reported(&mut src, &self.cx.export, m, &report);
         }
         if read > 0 { eprintln!("[learned] {read} parser declarations read"); }
     }

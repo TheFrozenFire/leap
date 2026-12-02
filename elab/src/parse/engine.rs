@@ -351,9 +351,45 @@ pub struct Graph {
     /// The declarations read where Lean does not run (the builtin tables) that failed to run in Lean too.
     #[serde(skip)]
     pub lean_unreadable: rustc_hash::FxHashSet<Name>,
+    /// In a forked lane, avoid writing to inherited zygote `infos`/`decls` pages.
+    #[serde(skip)]
+    lane_mode: bool,
+    #[serde(skip)]
+    lane_infos: FxHashMap<Pid, Rc<PInfo>>,
+    #[serde(skip)]
+    lane_decls: FxHashMap<Name, Option<Pid>>,
 }
 
 impl Graph {
+    pub fn layer_for_lane(&mut self) {
+        self.lane_mode = true;
+    }
+    pub fn decl_get(&self, d: &Name) -> Option<Pid> {
+        if self.lane_mode
+            && let Some(&entry) = self.lane_decls.get(d)
+        {
+            return entry;
+        }
+        self.decls.get(d).copied()
+    }
+    pub fn decl_insert(&mut self, d: Name, p: Pid) {
+        if self.lane_mode {
+            self.lane_decls.insert(d, Some(p));
+        } else {
+            self.decls.insert(d, p);
+        }
+    }
+    pub fn decl_remove(&mut self, d: &Name) {
+        if self.lane_mode {
+            if self.decls.contains_key(d) {
+                self.lane_decls.insert(*d, None);
+            } else {
+                self.lane_decls.remove(d);
+            }
+        } else {
+            self.decls.remove(d);
+        }
+    }
     pub fn add(&mut self, p: P) -> Pid {
         self.nodes.push(p);
         self.infos.push(None);
@@ -365,7 +401,11 @@ impl Graph {
     }
     pub fn set(&mut self, id: Pid, p: P) {
         self.nodes[id as usize] = p;
-        self.infos[id as usize] = None;
+        if self.lane_mode {
+            self.lane_infos.remove(&id);
+        } else {
+            self.infos[id as usize] = None;
+        }
     }
     /// A parser named by `parserOfStack` reads its declaration's cached info. Intermediate
     /// combinators can compute theirs again from the graph if a later parser uses them.
@@ -380,15 +420,29 @@ impl Graph {
     }
     /// The info of a parser whose info was computed.
     pub fn info_cached(&self, id: Pid) -> Rc<PInfo> {
+        if self.lane_mode
+            && let Some(i) = self.lane_infos.get(&id)
+        {
+            return i.clone();
+        }
         self.infos[id as usize].clone().expect("parser info computed")
     }
     /// The parser's info, as Lean's combinators compute it.
     pub fn info(&mut self, id: Pid) -> Rc<PInfo> {
+        if self.lane_mode
+            && let Some(i) = self.lane_infos.get(&id)
+        {
+            return i.clone();
+        }
         if let Some(i) = &self.infos[id as usize] {
             return i.clone();
         }
         let i = self.compute_info(id);
-        self.infos[id as usize] = Some(i.clone());
+        if self.lane_mode {
+            self.lane_infos.insert(id, i.clone());
+        } else {
+            self.infos[id as usize] = Some(i.clone());
+        }
         i
     }
     fn compute_info(&mut self, id: Pid) -> Rc<PInfo> {
@@ -1405,7 +1459,7 @@ impl<'a> Engine<'a> {
                             }
                         },
                         [d] => {
-                            let Some(&p) = self.g.decls.get(d) else {
+                            let Some(p) = self.g.decl_get(d) else {
                                 // Read between parses: the driver reads it and parses the command again.
                                 self.needed.push(*d);
                                 return s.mk_unexpected("parser not read yet", true);
