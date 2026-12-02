@@ -4829,7 +4829,38 @@ pub fn changed_plain_extensions<C: Core>(rt: &mut Rt<H<C>>, env0: O, env: O) -> 
     Ok(out)
 }
 
+/// `auxLemmasExt`'s module state at the start of a forked proof body ([`crate::elab::Elab::aux_lemma_cache_mark`]).
+pub(crate) struct AuxLemmaMark {
+    index: usize,
+    state: Option<State>,
+}
+
 impl<C: Core> crate::elab::Elab<C> {
+    /// The module's `auxLemmasExt` state as a forked proof body starts, which the body's end restores
+    /// ([`Self::restore_aux_lemma_cache`]).
+    pub(in crate::elab) fn aux_lemma_cache_mark(&mut self) -> Option<AuxLemmaMark> {
+        if !super::Meta::<C>::loaded() { return None; }
+        let mut meta = super::Meta::enter(self)?;
+        let rt = &mut meta.rt;
+        let ext = State(rt.call(rt.host.fns.aux_lemma_cache[0], &[]).unwrap_or_else(|e| panic!("meta layer: auxLemmasExt: {e:?}")) as O);
+        let index = ext_idx(ext.0);
+        Some(AuxLemmaMark { index, state: rt.host.exts.base.get(&index).cloned() })
+    }
+    /// Lean's `auxLemmasExt` as it was at `mark`: what Lean code added to it in a forked proof body stays on the
+    /// body's branch (`asyncMode := .local`), as the native elaborator's own auxiliary lemmas do.
+    pub(in crate::elab) fn restore_aux_lemma_cache(&mut self, mark: AuxLemmaMark) {
+        let Some(mut meta) = super::Meta::enter(self) else { return };
+        let rt = &mut meta.rt;
+        let result = match mark.state {
+            Some(state) => install_state(rt, mark.index, state, "proof branch").map(drop),
+            None => {
+                rt.host.exts.base.remove(&mark.index);
+                Ok(())
+            }
+        };
+        drop(meta);
+        result.unwrap_or_else(|e| panic!("meta layer: restoring auxLemmasExt: {e:?}"))
+    }
     /// Enter the auxiliary lemma `name` the native elaborator made into the `auxLemmasExt` of the environment Lean
     /// code sees (the caller's in a Lean callback), so that Lean's `mkAuxLemma` finds it as it finds its own.
     pub(in crate::elab) fn share_aux_lemma(&mut self, name: Name, lparams: &[Name], ty: crate::expr::Expr, private: bool, defeq: bool) {
