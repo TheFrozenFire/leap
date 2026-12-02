@@ -528,3 +528,10 @@ fn simp_all_explicit_local_hyp_does_not_self_simplify() {
 fn simp_congruence_instances_in_the_callers_zeta_delta() {
     check_project(&[("CompPoly", include_str!("../fixtures/simp_congr_instance_caller_zeta.lean"))]);
 }
+
+/// A theorem given to `simp` erases its converse from the simp set in both directions, so a forward argument under a
+/// local `simp ←` attribute does not loop.
+#[test]
+fn simp_arg_erases_its_converse() {
+    check_project(&[("CompPoly", include_str!("../fixtures/simp_arg_erases_converse.lean"))]);
+}

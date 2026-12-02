@@ -434,8 +434,8 @@ impl<C: Core> Elab<C> {
         Ok(SimpArgResult::AddEntries(thms.into_iter().map(SimpEntry::Thm).collect()))
     }
 
-    /// `uneraseSimpEntry` then `addSimpEntry`: a theorem no longer erased, added (`addSimpTheorem`, the forward
-    /// theorem of a `←` one erased if present: `eraseFwdIfBwd`); a declaration to unfold.
+    /// `uneraseSimpEntry` then `addSimpEntry`: a theorem no longer erased, added (`addSimpTheorem`, its converse
+    /// erased if present: `eraseFwdIfBwd`); a declaration to unfold.
     /// Lean's `BEq SimpTheorem`: two local simp theorems match when their proof terms are equal (`Expr.eqv`).
     fn local_proof_eq(&self, a: LocalProof, b: LocalProof) -> bool {
         match (a, b) {
@@ -475,17 +475,17 @@ impl<C: Core> Elab<C> {
         }
     }
 
-    /// What adding a theorem of origin `o` does besides indexing it: no longer erased (`uneraseSimpEntry`), the forward
-    /// theorem of a `←` one erased if present (`eraseFwdIfBwd`), a lemma of the set (`lemmaNames`).
+    /// What adding a theorem of origin `o` does besides indexing it: no longer erased (`uneraseSimpEntry`), its
+    /// converse erased if present, the forward theorem of a `←` one and the `←` theorem of a forward one
+    /// (`eraseFwdIfBwd`, by `Origin.converse`), a lemma of the set (`lemmaNames`).
     pub(crate) fn note_added_origin(&mut self, ctx: &mut SimpCtx, o: &Origin) {
         let id = o.id();
         ctx.erased.remove(&id);
         ctx.overlay_version += 1;
-        if let Origin::Decl { name, post, inv: true } = *o {
-            let fwd = Origin::Decl { name, post, inv: false };
-            if self.is_lemma(ctx, &fwd) {
-                self.erase_core(ctx, &fwd);
-            }
+        if let Some(c) = o.converse()
+            && self.is_lemma(ctx, &c)
+        {
+            self.erase_core(ctx, &c);
         }
         ctx.lemma_names.insert(id);
     }
