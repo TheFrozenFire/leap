@@ -678,4 +678,117 @@ theorem LocalClosed.mono_todo {inp : parse.Input} {nodes : Nat → Option expr_a
 
 #print axioms marked_resize
 
+
+/-- `check_dependencies_for` (`parse.rs:1652-1675`): when it succeeds, every constant named at or below
+its root is declared, and the checked nodes stay closed. -/
+theorem dep_for_ok {self self' : parse.Input} {root owner_id : U32}
+    (hid : owner_id ≠ core.num.U32.MAX) (hwf : InMemoryArenaWF self.t.scope.nodes)
+    (hlc : LocalClosed self (arenaCell self.t.scope.nodes) self.dep_graph.owner [])
+    (h : parse.Input.check_dependencies_for self root owner_id = ok (.Ok (), self')) :
+    self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
+      LocalClosed self' (arenaCell self.t.scope.nodes) self'.dep_graph.owner [] ∧
+      ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n := by
+  unfold parse.Input.check_dependencies_for at h
+  obtain ⟨sc, hsc, h⟩ := bind_eq_ok h
+  simp only [term.Terms.Insts.CoreOpsDerefDerefStorage.deref] at hsc
+  cases Result.ok_injective hsc
+  obtain ⟨nn, -, h⟩ := bind_eq_ok h
+  obtain ⟨v, hv, h⟩ := bind_eq_ok h
+  have hmv : ∀ u, Marked v u ↔ Marked self.dep_graph.owner u := by
+    split at hv
+    · rename_i hlt
+      have hle : self.dep_graph.owner.val.length ≤ nn.val := by
+        have h1 : (alloc.vec.Vec.len self.dep_graph.owner).val < nn.val := hlt
+        exact Nat.le_of_lt (by simpa [alloc.vec.Vec.len] using h1)
+      exact marked_resize hle hv
+    · cases Result.ok_injective hv; exact fun _ => Iff.rfl
+  have hlcv : ∀ (inp : parse.Input), inp.views = self.views → inp.env = self.env →
+      ∀ (w : alloc.vec.Vec U32), (∀ u, Marked w u ↔ Marked v u) →
+      LocalClosed inp (arenaCell self.t.scope.nodes) w [] := by
+    intro inp hvw hen w hw u x hm hx
+    obtain ⟨h1, h2⟩ := hlc u x ((hmv u).mp ((hw u).mp hm)) hx
+    refine ⟨fun n hn => (declared_congr hvw hen).mpr (h1 n hn), fun c hc => ?_⟩
+    rcases h2 c hc with hc | hc | hc
+    · exact .inl ((hw c).mpr ((hmv c).mpr hc))
+    · cases hc
+    · exact .inr (.inr hc)
+  generalize hnj0 : parse.NON_JOB_OWNER = nj0 at h
+  obtain ⟨nj, hnj, h⟩ := bind_eq_ok h
+  obtain ⟨i2, hi2, h⟩ := bind_eq_ok h
+  simp only [lift] at hi2
+  cases Result.ok_injective hi2
+  obtain ⟨rp, hrp, h⟩ := bind_eq_ok h
+  have hrp' := owner_index hrp
+  rw [U32.cast_Usize_val_eq] at hrp'
+  have hroot : rp ≠ core.num.U32.MAX → ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n :=
+    fun hne n hr => LocalClosed.reach (hlcv self rfl rfl v (fun _ => Iff.rfl)) hr ⟨rp, hrp', hne⟩
+  obtain ⟨s1, hs1, hk⟩ := bind_eq_ok h
+  have fast : ∀ (x : parse.Input), s1 = .inr (.Ok (), x) → x.t = self.t → x.env = self.env →
+      x.views = self.views → (∀ u, Marked x.dep_graph.owner u ↔ Marked v u) → rp ≠ core.num.U32.MAX →
+      self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
+        LocalClosed self' (arenaCell self.t.scope.nodes) self'.dep_graph.owner [] ∧
+        ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n := by
+    intro x he ht hen hvw hm hne
+    subst he
+    obtain ⟨-, rfl⟩ := Prod.mk.inj (Result.ok_injective hk)
+    exact ⟨ht, hen, hvw, hlcv x hvw hen _ hm, hroot hne⟩
+  have slow : s1 = .inl () →
+      self'.t = self.t ∧ self'.env = self.env ∧ self'.views = self.views ∧
+        LocalClosed self' (arenaCell self.t.scope.nodes) self'.dep_graph.owner [] ∧
+        ∀ n, ConstReach (arenaCell self.t.scope.nodes) root n → Declared self n := by
+    intro he
+    subst he
+    obtain ⟨⟨tk, v1⟩, -, hk⟩ := bind_eq_ok hk
+    obtain ⟨todo1, htc, hk⟩ := bind_eq_ok hk
+    have htc' : todo1.val = [] := by unfold alloc.vec.Vec.clear at htc; cases Result.ok_injective htc; rfl
+    obtain ⟨todo2, htp, hk⟩ := bind_eq_ok hk
+    have htp' : todo2.val = [root] := by rw [push_val htp, htc']; rfl
+    obtain ⟨⟨result, self1, todo3⟩, hl, hk⟩ := bind_eq_ok hk
+    obtain ⟨hres, rfl⟩ := Prod.mk.inj (Result.ok_injective hk)
+    unfold parse.Input.check_dependencies_for_loop at hl
+    obtain ⟨h1, h2, h3, h4, h5⟩ := dep_for_loop_ok owner_id _ hid todo2 _ _ hl hres hwf [root]
+      ((hlcv { self with dep_graph := { self.dep_graph with owner := v }, dep_todo := v1 } rfl rfl v
+        (fun _ => Iff.rfl)).mono_todo (fun c hc => by cases hc))
+      (fun g hg => by simp only [List.mem_singleton] at hg; subst hg; exact .inr (.inl (by rw [htp']; simp)))
+    refine ⟨h1, h2, h3, fun u x hm hx => ?_, fun n hr => ?_⟩
+    · obtain ⟨c1, c2⟩ := h4 u x hm hx
+      exact ⟨fun n hn => (declared_congr rfl rfl).mpr ((declared_congr h3 h2).mpr ((declared_congr h3 h2).mp (c1 n hn))), c2⟩
+    · rcases h5 root (List.mem_singleton_self _) with hm | hm
+      · exact (declared_congr h3 h2).mp (LocalClosed.reach h4 hr hm)
+      · exact absurd hr (hm n)
+  split at hs1
+  · -- a job owner
+    split at hs1
+    · rename_i heq
+      cases Result.ok_injective hs1
+      exact fast _ rfl rfl rfl rfl (fun _ => Iff.rfl) (heq ▸ hid)
+    · generalize hcu0 : parse.CHECKED_UNOWNED = cu at hs1
+      change (do let i3 ← cu; if rp < i3 then _ else _) = ok s1 at hs1
+      obtain ⟨i3, hi3, hs1⟩ := bind_eq_ok hs1
+      split at hs1
+      · rename_i hlt
+        have hne : rp ≠ core.num.U32.MAX := fun he => by
+          subst he
+          have hb1 : i3.val < 2 ^ 32 := by have := i3.hmax; simpa using this
+          have hb2 : (core.num.U32.MAX).val = 2 ^ 32 - 1 := rfl
+          have hb3 : (core.num.U32.MAX).val < i3.val := hlt
+          omega
+        obtain ⟨_, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨nd, -, hs1⟩ := bind_eq_ok hs1
+        obtain ⟨bc, -, hs1⟩ := bind_eq_ok hs1
+        split at hs1
+        · exact slow (Result.ok_injective hs1).symm
+        · obtain ⟨dg, hre, hs1⟩ := bind_eq_ok hs1
+          exact fast _ (Result.ok_injective hs1).symm rfl rfl rfl
+            (fun u => by rw [record_edge_owner hre]) hne
+      · exact slow (Result.ok_injective hs1).symm
+  · -- the non-job owner
+    split at hs1
+    · rename_i hne
+      cases Result.ok_injective hs1
+      exact fast _ rfl rfl rfl rfl (fun _ => Iff.rfl) (by simpa using hne)
+    · exact slow (Result.ok_injective hs1).symm
+
+#print axioms dep_for_ok
+
 end Layered.Check
