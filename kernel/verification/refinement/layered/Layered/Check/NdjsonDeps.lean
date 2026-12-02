@@ -1,4 +1,5 @@
 import Layered.Check.NdjsonBuilders
+import Layered.Check.HasOcc
 
 /-!
 # Install-Time Dependency Checks (`parse.rs:1631-1825`)
@@ -21,13 +22,6 @@ namespace Layered.Check
 def nodeConsts : expr_ast.Node → List U32
   | .Const n _ => [n]
   | .Proj n _ _ => [n]
-  | _ => []
-
-/-- The children of a node. -/
-def nodeChildren : expr_ast.Node → List U32
-  | .App a b | .Lam a b | .Pi a b => [a, b]
-  | .Let a b c => [a, b, c]
-  | .Proj _ _ a => [a]
   | _ => []
 
 /-- The constant `n` is named at or below the node `u`. -/
