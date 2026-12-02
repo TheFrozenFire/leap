@@ -799,6 +799,26 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
           RawTermDenotes (arenaCell ck3.en.t.scope.nodes) c0.d.ty rc ∧
           FieldsFixedOrProp (engineWorld ck5.en) G5.locals Δ5 ck5.en rc params.val.length pqs)) ∧
       t7.scope = ck5.en.t.scope ∧ ArenaExtends ck5.en.t.u.levels t7.u.levels ∧
+      names.val = inds.val.map (·.d.name) ∧
+      (∃ (t0 : term.Terms) (ck0 : check.Checker) (input1 : parse.Input) (ck2 : check.Checker)
+          (input2 : parse.Input) (ck4 : check.Checker),
+        term.Terms.param_levels inp.t (alloc.vec.Vec.deref i0.d.params) = ok (levels, t0) ∧
+        check.Checker.with_safety t0 inp.env synthetic.Context.LIVE inp.checks i0.d.params i0.d.unsafe_ = ok ck0 ∧
+        inductive.check_formers_and_domains ck0 inds ctors i0.params (alloc.vec.Vec.new U32) =
+          ok (.Ok (res, ils), ck1, params) ∧
+        inductive.has_recursive_ctor ck1.en.t inp.env synthetic.Context.LIVE ctors (alloc.vec.Vec.deref names) =
+          ok recursive ∧
+        inductive.declare_checked_inductives { inp with t := ck1.en.t, checks := ck1.en.s } inds ctors
+          (alloc.vec.Vec.deref names) recursive res (alloc.vec.Vec.deref ils) = ok (.Ok (), input1) ∧
+        check.Checker.continuing input1.t input1.env synthetic.Context.LIVE input1.checks i0.d.params i0.d.unsafe_
+          ck1.en.locals ck1.en.local_binders = ok ck2 ∧
+        inductive.check_ctors ck2 ctors inds (alloc.vec.Vec.deref params) (alloc.vec.Vec.deref levels) res
+          (alloc.vec.Vec.deref names) .Positive = ok (.Ok (reflexive, shapes), ck3) ∧
+        inductive.declare_constructors { input1 with t := ck3.en.t, checks := ck3.en.s } ctors i0.params =
+          ok (.Ok (), input2) ∧
+        check.Checker.continuing input2.t input2.env synthetic.Context.LIVE input2.checks i0.d.params i0.d.unsafe_
+          ck3.en.locals ck3.en.local_binders = ok ck4 ∧
+        inductive.eliminates_only_into_prop ck4 inds ctors (alloc.vec.Vec.deref params) res = ok (.Ok b, ck5)) ∧
       ((∀ (k : Nat) (m : scope_backend.Meta), arenaCell t7.scope.«meta» k = some m → m.free.val = 0) →
         ∃ (ck7 : check.Checker) (G7 : Ghost) (Δ7 : Ctx) (ck8 : check.Checker) (recps : alloc.vec.Vec U32) (k : Bool)
           (elim : U32),
@@ -842,9 +862,23 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
                   rows))))) := by
   unfold inductive.generate_inner at h
   -- phase 1
-  obtain ⟨_, -, h1⟩ := bind_eq_ok h
-  obtain ⟨_, -, h2⟩ := bind_eq_ok h1
-  obtain ⟨names, -, h3⟩ := bind_eq_ok h2
+  simp only [core.slice.Slice.iter, core.iter.traits.iterator.Iterator.map.default, bind_ok] at h
+  obtain ⟨names, hnames, h3⟩ := bind_eq_ok h
+  have hnv : names.val = inds.val.map (·.d.name) := by
+    unfold core.iter.traits.iterator.Iterator.collect.default core.iter.traits.collect.FromIteratorVec
+      alloc.vec.FromIteratorVec.from_iter at hnames
+    simp only [core.iter.traits.collect.IntoIterator.Blanket.into_iter, bind_ok] at hnames
+    obtain ⟨l, hl, hnames⟩ := bind_eq_ok hnames
+    have hl' := iterToList_spec (map_pops
+      (f := inductive.generate_inner.closure.Insts.CoreOpsFunctionFnMutTupleShared0IndU32) slice_pops
+      (g := fun _ (x : inductive.Ind) => x.d.name)
+      (fun _ _ _ _ hc => ⟨(Prod.mk.inj (Result.ok_injective hc)).1.symm,
+        (Prod.mk.inj (Result.ok_injective hc)).2.symm⟩)) _ _ _ hl
+    split at hnames
+    · cases Result.ok_injective hnames
+      rw [alloc.vec.Vec.from_val, hl']
+      simp [sliceRest]
+    · simp at hnames
   obtain ⟨i1, hi1, h4⟩ := bind_eq_ok h3
   have hi0 : inds.val[0]? = some i1 := by simpa using slice_index_usize_eq hi1
   obtain ⟨ps, hps, h5⟩ := bind_eq_ok h4
@@ -1150,7 +1184,9 @@ theorem generate_inner_ok (hEH : ExposeHeadPreservesHpin) (hauth : AuthorizedMon
     hinv1, hX1, ho1.env, hpar1, huns1, hpart1, hrl, hlv, hall, hallC, hgI1, hrun, hplen, hrecF, hcs, hds, hils,
     hinv3, hX3, ho3.levels, hxN3, hxL3, hpar3, huns3, hpart3,
     hcerts.imp fun _ _ ⟨ck0, he, hc, hcert⟩ => ⟨ck0, by rw [he, hev3], hc, hcert⟩,
-    hinv5, hX5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hxL7, fun hpin => ?_⟩
+    hinv5, hX5, ho5.levels, hxN5, hxL5, hpar5, huns5, hpart5, hb, hsc7, hxL7, hnv,
+    ⟨_, _, input1, _, input2, _, hpl, hws, hfd, hrec, hdci, by rw [hit1, hic1]; exact hc2, hcc, hdc, by rw [hit2, hic2]; exact hc4, heo⟩,
+    fun hpin => ?_⟩
   -- phase 4
   obtain ⟨G7, Δ7, hinv7, ho7, hX7, -, ht7, hev7, hctx7, -, -, hm7, hp7, -, -⟩ :=
     generate_phase4 hinv5 ho5 hNR hok7 hlw7 hinst7 hpin hE7

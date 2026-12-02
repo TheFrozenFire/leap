@@ -1829,7 +1829,7 @@ theorem inductive_add_typed_generate_inner
   obtain ⟨i0', ck1, G1, Δ1, ul, params, pqs, names, levels, ds, ck3, G3, Δ3, shapes,
     ck5, G5, Δ5, b, t7, hi0', hinv1, hX1, hE_ck1, hΔ1p, hΔ1u, hΔ1pa, hlv1, hlvls1, hall1, _, hgI1, hrun1,
     hplen1, _, hCtorsFilt, hds1, hilsLen, hinv3, hX3, hlw3, hxN13, hxL13, hΔ3p, hΔ3u, hΔ3pa, hcerts3,
-    hinv5, hX5, hlw5, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7Sc, ht7Lv, hPhase45⟩ :=
+    hinv5, hX5, hlw5, hxN35, hxL35, hΔ5p, hΔ5u, hΔ5pa, hb5, ht7Sc, ht7Lv, _, _, hPhase45⟩ :=
     generate_inner_ok hF hEH hauth hccr hNR hok2 hlw2 hinst2 hpin2 hE2 hK2 hW2 hPin2' hst2' hnt2
       hstr2
       (fun i hi => (hindF2 i hi).1)
