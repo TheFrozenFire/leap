@@ -3,9 +3,10 @@ import Layered.Check.GenerateInnerOk
 /-!
 # Checking an Inductive Block
 
-The steps of `inductive.rs:check_block` around the block's generation: the recursor names reserved
-for the block's types, and the inductive metadata rows that replace the formers' rows once the block
-is generated.
+The steps of `inductive.rs:check_block` around the block's generation: the string literal checks,
+which keep the environment, the terms and the checking store; the recursor names reserved for the
+block's types; and the inductive metadata rows that replace the formers' rows once the block is
+generated.
 -/
 
 set_option autoImplicit false
@@ -169,5 +170,149 @@ theorem reserved_recursor_names_ok {t : term.Terms} {ctx : synthetic.Context} {r
     (hkeep hE.namesWF).2, hE.intern hk hg hkeep hc⟩
 
 #print axioms reserved_recursor_names_ok
+
+/-- The input an early-exit loop over an input ends with. -/
+def litOut : _root_.Sum parse.Input (core.result.Result Unit (error_ast.Error error.Diagnostic) × parse.Input) →
+    parse.Input
+  | .inl i => i
+  | .inr p => p.2
+
+/-- An input step keeps the environment, the terms and the checking store. -/
+def InputFrame (i i' : parse.Input) : Prop := i'.env = i.env ∧ i'.t = i.t ∧ i'.checks = i.checks
+
+theorem InputFrame.refl (i : parse.Input) : InputFrame i i := ⟨rfl, rfl, rfl⟩
+
+theorem InputFrame.trans {a b c : parse.Input} (h1 : InputFrame a b) (h2 : InputFrame b c) : InputFrame a c :=
+  ⟨h2.1.trans h1.1, h2.2.1.trans h1.2.1, h2.2.2.trans h1.2.2⟩
+
+theorem string_literal_support_input {self self' : parse.Input}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.string_literal_support self = ok (r, self')) : InputFrame self self' := by
+  unfold parse.Input.string_literal_support at h
+  unwind h
+  all_goals (cases Result.ok_injective h; exact InputFrame.refl _)
+
+theorem check_string_literals_loop_input (i : parse.Input) :
+    ∀ (ret : alloc.vec.Vec U32)
+      (seen : std.collections.hash.set.HashSet U32 rustc_hash.FxBuildHasher alloc.alloc.Global) s,
+      parse.Input.check_string_literals_loop ret i seen = ok s → InputFrame i (litOut s) := by
+  partial_induct parse.Input.check_string_literals_loop
+  intro loop ih ret seen s h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; first | exact InputFrame.refl _ | exact string_literal_support_input ‹_›)
+    | exact ih _ _ _ h
+
+/-- `Input::check_string_literals` keeps the environment, the terms and the checking store. -/
+theorem check_string_literals_input {self self' : parse.Input} {root : U32}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : parse.Input.check_string_literals self root = ok (r, self')) : InputFrame self self' := by
+  unfold parse.Input.check_string_literals at h
+  split at h
+  · cases Result.ok_injective h; exact InputFrame.refl _
+  · obtain ⟨_, -, h1⟩ := bind_eq_ok h
+    obtain ⟨_, -, h2⟩ := bind_eq_ok h1
+    obtain ⟨s, hs, h3⟩ := bind_eq_ok h2
+    have hf := check_string_literals_loop_input _ _ _ s hs
+    cases s with
+    | inl i => cases Result.ok_injective h3; exact hf
+    | inr p => cases Result.ok_injective h3; exact hf
+
+theorem check_block_literals_loop0_input :
+    ∀ iter (input : parse.Input) s, inductive.check_block_literals_loop0 iter input = ok s →
+      InputFrame input (litOut s) := by
+  partial_induct inductive.check_block_literals_loop0
+  intro loop ih iter input s h
+  obtain ⟨⟨o, iter1⟩, -, h1⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none => cases Result.ok_injective h1; exact InputFrame.refl _
+  | some d =>
+    simp only at h1
+    obtain ⟨⟨r, input1⟩, hcs, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    have hf := check_string_literals_input hcs
+    cases r with
+    | Ok _ => exact hf.trans (ih iter1 input1 s h2)
+    | Err _ => cases Result.ok_injective h2; exact hf
+
+theorem check_block_literals_rules_input (recs : alloc.vec.Vec inductive.Rec) (n : U32) (ps : alloc.vec.Vec U32)
+    (ty : U32) (i i1 i2 i3 : Usize) (rules : alloc.vec.Vec env.Rule) (b : Bool) (i4 : U32) (u pa : Bool)
+    (id : Option (alloc.sync.Arc env.Identity)) (all : alloc.vec.Vec U32)
+    (iter1 : core.slice.iter.Iter inductive.Rec) :
+    ∀ iter2 (input : parse.Input) s,
+      inductive.check_block_literals_loop1_loop0 iter2 input recs n ps ty i i1 i2 i3 rules b i4 u pa id all iter1
+        = ok s → InputFrame input (litOut s) := by
+  partial_induct inductive.check_block_literals_loop1_loop0
+  intro loop ih iter2 input s h
+  unwind h
+  all_goals first
+    | (cases Result.ok_injective h; exact InputFrame.refl _)
+    | exact (check_string_literals_input ‹_›).trans (ih _ _ _ h)
+    | (cases Result.ok_injective h; exact check_string_literals_input ‹_›)
+
+theorem check_block_literals_loop1_input :
+    ∀ iter (input : parse.Input) recs s, inductive.check_block_literals_loop1 iter input recs = ok s →
+      InputFrame input (litOut s) := by
+  partial_induct inductive.check_block_literals_loop1
+  intro loop ih iter input recs s h
+  obtain ⟨⟨o, iter1⟩, -, h1⟩ := bind_eq_ok h
+  try simp only [Aeneas.Std.uncurry_apply_pair] at h1
+  cases o with
+  | none => cases Result.ok_injective h1; exact InputFrame.refl _
+  | some r =>
+    simp only at h1
+    obtain ⟨⟨r1, input1⟩, hcs, h2⟩ := bind_eq_ok h1
+    try simp only [Aeneas.Std.uncurry_apply_pair] at h2
+    have hf := check_string_literals_input hcs
+    obtain ⟨s1, hs1, h3⟩ := bind_eq_ok h2
+    cases r1 with
+    | Err _ =>
+      cases Result.ok_injective hs1
+      cases Result.ok_injective h3
+      exact hf
+    | Ok _ =>
+      simp only at hs1
+      split at hs1
+      · obtain ⟨_, -, hs2⟩ := bind_eq_ok hs1
+        obtain ⟨s2, hs2', hs3⟩ := bind_eq_ok hs2
+        have hf2 := check_block_literals_rules_input _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ _ s2 hs2'
+        cases s2 with
+        | inl input2 =>
+          cases Result.ok_injective hs3
+          exact hf.trans (hf2.trans (ih _ _ _ s h3))
+        | inr p =>
+          cases Result.ok_injective hs3
+          cases Result.ok_injective h3
+          exact hf.trans hf2
+      · cases Result.ok_injective hs1
+        exact hf.trans (ih _ _ _ s h3)
+
+/-- `inductive::check_block_literals` (`inductive.rs:640-655`) keeps the environment, the terms and the
+checking store. -/
+theorem check_block_literals_input {input input' : parse.Input} {inds : Slice inductive.Ind}
+    {ctors : Slice inductive.Ctor} {recursors : inductive.BlockRecords}
+    {r : core.result.Result Unit (error_ast.Error error.Diagnostic)}
+    (h : inductive.check_block_literals input inds ctors recursors = ok (r, input')) : InputFrame input input' := by
+  unfold inductive.check_block_literals at h
+  iterate 5 obtain ⟨_, -, h⟩ := bind_eq_ok h
+  obtain ⟨s, hs, h1⟩ := bind_eq_ok h
+  have hf := check_block_literals_loop0_input _ _ s hs
+  cases s with
+  | inr p => cases Result.ok_injective h1; exact hf
+  | inl input1 =>
+    simp only at h1
+    cases recursors with
+    | Generated => cases Result.ok_injective h1; exact hf
+    | Export recs =>
+      simp only at h1
+      obtain ⟨_, -, h2⟩ := bind_eq_ok h1
+      obtain ⟨s1, hs1, h3⟩ := bind_eq_ok h2
+      have hf1 := check_block_literals_loop1_input _ _ _ s1 hs1
+      cases s1 with
+      | inl input2 => cases Result.ok_injective h3; exact hf.trans hf1
+      | inr p => cases Result.ok_injective h3; exact hf.trans hf1
+
+#print axioms check_block_literals_input
 
 end Layered.Check
