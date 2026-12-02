@@ -1,2 +1,3 @@
 veil projects/veil Veil
 duper projects/Duper duper
+mathfin projects/formal-mathfin MathFin MathFinExamples MathFinTest MathFinFrontier Challenge Palomar.FTAP.Challenge Palomar.MartingaleRepresentation.Challenge
